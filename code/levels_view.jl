@@ -18,15 +18,9 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ishovered cursor show_tooltip! hide_tooltip! redraw_in! rect
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon icon_cache
-@use "github.com/jkroso/UI.jl/Interface/Semantic/SVG" SVGPath
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! sync_mouse! SVGPath Icon icon_cache
 @use "../markdown" words
 @use "../blocks/sheet" parts
-@use "github.com/jkroso/UI.jl/Interface/draw" sync_mouse!
 @use "../base" exports...
 @use "./julia_levels" exports...
 @use "../blocks/json_view" exports...

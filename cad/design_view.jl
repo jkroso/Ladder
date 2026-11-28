@@ -24,11 +24,8 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" tabstop tabbed! USUAL_PX
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode Theme with_theme describe window_of focus handled version
-@use "github.com/jkroso/UI.jl/Interface/draw" cursor hittest redraw_in! rect popup! close_popup!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode Theme describe version window_of focus tabstop tabbed! with_theme handled hittest rect popup! close_popup! cursor redraw_in!
+@use "github.com/jkroso/UI.jl/Interface/abstract" USUAL_PX
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../markdown" words
 @use "../blocks/sheet" SHEET Given sheetcells parts

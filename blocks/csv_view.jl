@@ -47,12 +47,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI with_theme describe detach! window_of focus handled carry! onblur
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor hittest rect popup! close_popup! MouseScroll
-@use "github.com/jkroso/UI.jl/Interface/window" system_menu
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll system_menu Icon
 @use "../files/pictures" natural
 @use "../markdown" Kind words
 @use "./sheet" parts known shown

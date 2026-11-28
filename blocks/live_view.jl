@@ -12,13 +12,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI GeometricUI with_theme adopt_theme! describe reuse! detach! window_of handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor show_tooltip! hide_tooltip! rect popup! close_popup!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/STLViewer" STLViewer Mesh load!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Player" AudioPlayer VideoPlayer pause!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause!
+@use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme!
 @use "../code/highlight" tokens left_open
 @use "./sheet" parts shown
 @use "../term/view" => Terms

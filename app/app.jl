@@ -15,9 +15,7 @@ include("start.jl")
 @use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters!
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl/Interface/abstract" focus window_of
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" load_icon
-@use "github.com/jkroso/UI.jl/Interface/draw" frame popups
+@use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon
 @use GeometryBasics: Vec2
 # What the live blocks of the example pages load. A file that's loaded now is
 # in the app. The app can't load a file that it hasn't seen.

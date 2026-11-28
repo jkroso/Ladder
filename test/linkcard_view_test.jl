@@ -9,11 +9,10 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const C, px = K.Cards, K.px
+const C = K.Cards
 
 const dir = mktempdir()
 K.MEDIA_CACHE[] = joinpath(dir, "cache")

@@ -5,8 +5,7 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
-const px = K.px
+@use "github.com/jkroso/UI.jl"...
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")

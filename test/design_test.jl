@@ -15,14 +15,12 @@
 @use "../cad/design" => Models
 @use "../cad/pieces" => Pieces
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Typed Keys onkey onmouse onscroll ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups scene draw
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/MiniFB.jl/skia" gpus GPU srgb
 @use ModernGL...
 @use Skia
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const px = K.px
 const V = K.Designs
 K.RUN_WAIT[] = Inf   # what ⌘Return runs in a field has come back when the key's handler ends
 

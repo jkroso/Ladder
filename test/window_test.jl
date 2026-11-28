@@ -6,11 +6,10 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease Keys onkey
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 
 @use "../main" => K
 @use "./drive" drive
-const px, window_of, focus = K.px, K.window_of, K.focus
 
 const dir = mktempdir()
 const page = joinpath(dir, "notes.md")

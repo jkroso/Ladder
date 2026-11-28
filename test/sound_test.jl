@@ -6,14 +6,13 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window MouseMove onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Player" parts
 @use GeometryBasics: Vec2
 
 @use "../main" => K
 @use "./drive" drive
-const px, num = K.px, K.num
+const num = K.num
 
 const dir = mktempdir()
 cp(joinpath(@__DIR__, "..", "pages", "hello.m4a"), joinpath(dir, "hello.m4a"))

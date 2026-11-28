@@ -8,7 +8,7 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
 
@@ -40,7 +40,6 @@ ENV["FAKE_WEB"] = web
 ENV["PATH"] = bin * ":" * ENV["PATH"]
 
 @use "../main" => K
-const px = K.px
 K.MEDIA_CACHE[] = joinpath(dir, "cache")
 
 const site = "http://host:9330/walkthrough/projects/3f9c"

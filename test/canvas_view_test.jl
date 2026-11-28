@@ -7,12 +7,10 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse onscroll Typed ontype onfiledrop
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect onpinch
-@use "github.com/jkroso/UI.jl/Interface/save" save_png save_scene
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
-const px = K.px
 const C = K.Canvases
 
 # What the board opens in the browser goes here, and nowhere else

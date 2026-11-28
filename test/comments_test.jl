@@ -7,11 +7,9 @@
 @use "../main" => K
 @use "../markdown" spans
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
-const px = K.px
 
 @testset "the markup of a comment" begin
   ss = spans("A {==big **red** dog==}{>>Too loud?<<} ran. {>>Lone<<}")

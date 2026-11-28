@@ -5,10 +5,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI Theme light
-@use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme light describe rect TextInput
 @use "./markdown" Cell Line words
 @use "./blocks/spreadsheet" Value
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
@@ -16,7 +13,6 @@
 @use "./flow" exports...
 @use "./buffer" exports...
 @use "./folder_page" exports...
-@use "github.com/jkroso/UI.jl/Interface/draw" rect
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "./blocks/sheet" Result parts shown folded
 @use "./blocks/chart" => Charts

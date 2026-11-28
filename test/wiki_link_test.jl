@@ -9,10 +9,9 @@
 @use "../markdown" spans wikitarget
 @use "../html" html
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const px = K.px
 
 "The spans of `text` as (text, markup, link)"
 parts(text) = [(s.text, s.markup, s.link) for s in spans(text)]

@@ -10,14 +10,10 @@
 #     measure(Face(SANS, "", 13px, colours.ink, false), "Downloads")
 #     use!(NIGHT)                 # draw with the night theme's colours from now on
 
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" WrapMode
-@use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/MiniFB.jl/skia" measure_text
 @use Skia
 @use Colors: @colorant_str, RGBA, Colorant
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
 
 export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_type, codefont, codestyle,
        codeslant, SYMBOL_FONT, Palette, SEPIA, PAPER, NIGHT, THEMES, colours, SITE, SITE_MEASURE, SITE_RULE,

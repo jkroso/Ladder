@@ -28,8 +28,7 @@
 @use "./engine" => Engines
 @use "./scene" => Scenes
 @use "github.com/jkroso/JSON.jl" => JSON
-@use "github.com/jkroso/UI.jl/Interface/abstract" window_of
-@use "github.com/jkroso/UI.jl/Interface/draw" redraw_in!
+@use "github.com/jkroso/UI.jl"...
 
 const LIMIT = 180                        # seconds that a function waits for SolidCraft's program
 

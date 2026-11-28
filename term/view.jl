@@ -44,11 +44,7 @@
 @use "github.com/jkroso/MiniFB.jl" onkey onmouse ontype onscroll KeyPress KeyRelease MouseMove Typed Keys flt
 @use "github.com/jkroso/MiniFB.jl/skia" fontmgr
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific" ConcreteRect
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe handled window_of focus
-@use "github.com/jkroso/UI.jl/Interface/draw" draw cursor rect redraw_in! MouseScroll clipboard clipboard! with_clip
-@use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI describe window_of focus handled draw rect clipboard clipboard! cursor redraw_in! MouseScroll with_clip skia_font
 @use Colors: RGBA
 @use Skia
 @use "./screen" => Screens

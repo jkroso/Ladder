@@ -9,10 +9,9 @@
 @use Test: @test, @testset, @test_throws
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "./drive" drive
-const px = K.px
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")

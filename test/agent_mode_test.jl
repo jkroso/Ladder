@@ -8,11 +8,9 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype onfiledrop
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
-@use "github.com/jkroso/UI.jl/Interface/save" save_scene
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring
 @use "./drive" drive
-const px = K.px
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")

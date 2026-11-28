@@ -9,9 +9,8 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window Typed Keys ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
-const px = K.px
 
 # The folder is the test's own each time, so that two test processes that run at once don't write the same files
 const dir = mktempdir()

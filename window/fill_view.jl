@@ -31,16 +31,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI GeometricUI with_theme describe detach! window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor show_tooltip! hide_tooltip! show_menu! redraw_in! rect MouseScroll Pinch onpinch with_clip with_round_clip
-@use "github.com/jkroso/UI.jl/Interface/image" image_source has_image
-@use "github.com/jkroso/UI.jl/Interface/window" fills_screen fill_screen!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/STLViewer" STLViewer
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Player" VideoPlayer pause! controls_show
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" Mermaid
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer VideoPlayer pause! controls_show Mermaid
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" => Diagrams
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" natural pdf_pages pdf_page pdf_size

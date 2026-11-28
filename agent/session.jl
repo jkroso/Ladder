@@ -13,14 +13,10 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" window_of
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" stop!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of save_png stop!
 @use "./for_agents" => Offer
 @use "./for_agents" on_main
 @use "./repl" => Repls
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
 @use "github.com/jkroso/JSON.jl" JSONObject json_value write_json
 @use Dates: Dates
 @use Base64: base64encode

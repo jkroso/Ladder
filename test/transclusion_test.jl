@@ -8,12 +8,10 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame hittest clipboard rect
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc sel msg nsstring
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const px = K.px
 
 # ⌘V reads a clipboard that only this test uses, and ⌘C in a window that isn't on the screen writes to none
 const pb = K.Pasteboard.private_board()

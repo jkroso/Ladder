@@ -6,10 +6,8 @@
 @use "../main" => K
 K.RUN_WAIT[] = Inf   # the code runs in a thread of its own, and each result is there when the key's handler ends
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
-const px = K.px
 
 const dir = mktempdir()
 const file = joinpath(dir, "walls.jl")

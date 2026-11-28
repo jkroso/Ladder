@@ -10,8 +10,8 @@
 # macOS has no picture for the file. A picture is made once and kept, so it
 # costs nothing to ask for it in every frame. This file only works on macOS.
 
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
-@use "github.com/jkroso/UI.jl/Interface/image" register_image has_image
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const QuickLook = "/System/Library/Frameworks/QuickLook.framework/QuickLook"

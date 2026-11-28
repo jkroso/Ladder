@@ -7,10 +7,8 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
-const px = K.px
 
 const dir = mktempdir()
 const page = joinpath(dir, "callouts.md")

@@ -6,10 +6,9 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window Keys MouseMove onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame popups
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const px = K.px
 
 "The words of each Text in the layout `x`, from the top"
 texts(x) = begin

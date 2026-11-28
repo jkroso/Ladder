@@ -8,9 +8,8 @@
 @use "../main" => K
 @use "../blocks/sheet" tally known name_values needed
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
-const px = K.px
 
 @testset "a sheet with names from outside it" begin
   given = [("Kitchen floor", "18m^2"), ("Coats", "3")]

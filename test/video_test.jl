@@ -5,14 +5,14 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups pasteboard
+@use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/draw" pasteboard
 @use "github.com/jkroso/UI.jl/Interface/media" span ready playing
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Player" parts speed
 @use GeometryBasics: Vec2
 
 @use "../main" => K
 @use "./drive" drive
-const px = K.px
 
 @testset "a link names part of a file" begin
   @test K.media_part("walk.mov") == ("walk.mov", 0.0, Inf)

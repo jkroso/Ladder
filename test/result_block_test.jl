@@ -8,10 +8,8 @@
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
 @use GeometryBasics: Vec2
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
-const px = K.px
 
 # Every run has come back when a frame ends
 K.RUN_WAIT[] = Inf

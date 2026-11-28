@@ -2,12 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" describe window_of focus
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor show_tooltip! hide_tooltip!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon icon_cache
-@use "github.com/jkroso/UI.jl/Interface/Semantic/SVG" SVGPath
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts
 @use "../web/browser" => Browsers

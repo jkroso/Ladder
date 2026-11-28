@@ -7,10 +7,9 @@
 @use "../main" => K
 @use "../blocks/sheet" number_at nudged
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame cursor
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const px = K.px
 
 @testset "the one number of a piece of code" begin
   @test number_at("16") == (0, 2) && number_at("16m") == (0, 2) && number_at(" 2.4m ") == (1, 4)

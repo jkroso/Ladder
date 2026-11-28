@@ -18,13 +18,7 @@
 @use "github.com/jkroso/MiniFB.jl" flt
 @use "github.com/jkroso/MiniFB.jl/skia" measure_text sk_color
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe theme inputs
-@use "github.com/jkroso/UI.jl/Interface/draw" draw
-@use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" load_icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/SVG" render_svg
+@use "github.com/jkroso/UI.jl"...
 @use Colors: Colorant, RGBA, RGB, red, green, blue, alpha
 @use Skia
 

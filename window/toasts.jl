@@ -2,11 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode describe window_of handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ishovered cursor redraw_in! popup! close_popup!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! Icon
 @use "../markdown" words
 @use "../agent/waiters" => Agent
 @use "./update" => Update

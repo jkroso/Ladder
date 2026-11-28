@@ -9,14 +9,12 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 
 include(joinpath(@__DIR__, "png_fake.jl"))   # `write_png` writes a small picture
 @use "./map_fake" => Fake                    # a pretend program for Apple's maps: no MapKit and no network
 
-const px = K.px
 @use "../folders/macfolders" => M
 @use "../files/picture_words" => W
 @use "./drive" drive

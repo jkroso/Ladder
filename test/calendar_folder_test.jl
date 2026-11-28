@@ -9,11 +9,9 @@
 @use Dates: Dates, Date, Day
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
-const px = K.px
 
 # Wednesday 18 November 2026 counts as today
 K.calendar_day[] = Date(2026, 11, 18)

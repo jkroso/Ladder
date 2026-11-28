@@ -3,11 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" WrapMode with_theme describe reuse! window_of
-@use "github.com/jkroso/UI.jl/Interface/draw" cursor
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon
 @use "../markdown" Kind Line callout
 @use "../markdown" COMMENT
 @use "../code/highlight" tokens

@@ -9,12 +9,11 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window MouseMove onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect onscroll
+@use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/draw" onscroll
 @use GeometryBasics: Vec2
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
 @use "./drive" drive
 
-const px = K.px
 const G = K.Git
 
 const dir = mktempdir()

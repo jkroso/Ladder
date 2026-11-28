@@ -32,14 +32,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode with_theme describe window_of handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor show_tooltip! hide_tooltip! redraw_in! rect with_round_clip
-@use "github.com/jkroso/UI.jl/Interface/image" image_source
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/STLViewer" STLViewer Mesh load!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Player" VideoPlayer
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_round_clip image_source Icon STLViewer Mesh load! VideoPlayer
 @use "../files/pictures" picture thumbnail finder_icon pdf_pages
 @use "../html" escape
 @use "../markdown" words

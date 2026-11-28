@@ -1,8 +1,7 @@
 # The app's own updates, and its extensions' new code: what a window does about them in each frame, and what the settings page shows and does
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "github.com/jkroso/UI.jl/Interface/abstract" window_of
-@use "github.com/jkroso/UI.jl/Interface/draw" redraw_in!
+@use "github.com/jkroso/UI.jl" window_of redraw_in!
 @use "./update" => Update
 @use "../base" exports...
 @use "../blocks/live_view" reads!

@@ -6,7 +6,7 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype onscroll
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups onpinch
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 
 # Centient's server is looked for in this folder, and the one there is the fake
@@ -16,7 +16,7 @@ ENV["CENTIENT_SIDECAR"] = dir
 
 @use "../main" => K
 @use "./drive" drive
-const P, px = K.Plans, K.px
+const P = K.Plans
 
 # The example plan is of a house 16 m by 10 m, at 1:100. `house` gives the point of the page that's
 # so many metres from the bottom left corner of the house.

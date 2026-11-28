@@ -1,10 +1,7 @@
 # The mouse on the page: the place under a point, a click on a link, and a word or a line that a click picks
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" hittest
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus handled hittest
 @use "../markdown" Kind words isdone
 @use "../blocks/sheet" number_at
 @use "../blocks/repeats" => Repeats

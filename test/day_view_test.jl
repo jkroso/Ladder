@@ -8,11 +8,9 @@
 @use Dates: Dates, Date, Day
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
-const px = K.px
 
 const TODAY = Date(2026, 11, 20)   # a Friday
 const dir = mktempdir()

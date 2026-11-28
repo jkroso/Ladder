@@ -23,12 +23,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe window_of handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ishovered cursor open_url redraw_in!
-@use "github.com/jkroso/UI.jl/Interface/image" image_aspect
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of handled ishovered cursor open_url redraw_in! image_aspect Icon
 @use "../files/pictures" picture
 @use "../markdown" words
 @use "./linkcard" => Cards

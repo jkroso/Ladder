@@ -8,11 +8,9 @@
 @use Test: @test, @testset, @test_throws
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Typed Keys onkey onmouse onscroll ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect clipboard clipboard!
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const px = K.px
 const Terms = K.Terms
 const Screens = Terms.Screens
 

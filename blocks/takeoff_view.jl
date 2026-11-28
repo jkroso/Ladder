@@ -65,15 +65,8 @@
 @use "github.com/jkroso/MiniFB.jl/skia" rounded_rectangle
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode with_theme describe reuse! window_of focus handled inputs version
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor show_tooltip! hide_tooltip! redraw_in! rect popup! close_popup! MouseScroll Pinch onpinch placed! with_clip with_round_clip
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe inputs version reuse! window_of focus with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch placed! with_clip with_round_clip image_source skia_font onpinch TextInput Icon
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
-@use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
-@use "github.com/jkroso/UI.jl/Interface/image" image_source
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" TextInput
 @use "../files/pictures" pdf_pages pdf_page pdf_size pdf_part pdf_lines
 @use "../html" escape
 @use "../markdown" words

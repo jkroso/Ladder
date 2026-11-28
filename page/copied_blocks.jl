@@ -1,10 +1,7 @@
 # A block that's copied pastes into another page as a part of its page, like ![[costs#^prices]]
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" open_url redraw_in! clipboard!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus handled clipboard! open_url redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
 @use "../markdown" wikitarget
 @use "../files/eml" => Eml

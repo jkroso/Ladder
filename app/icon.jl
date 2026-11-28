@@ -8,11 +8,7 @@
 # Mac app icons: the canvas is 1024 pixels square, and the page is 824 pixels
 # wide in the middle of it.
 
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" describe WrapMode
-@use "github.com/jkroso/UI.jl/Interface/draw" draw
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw save_png
 @use "github.com/jkroso/Font.jl/units" px
 @use Colors: @colorant_str, RGBA
 @use "./facts" ICON_FILE

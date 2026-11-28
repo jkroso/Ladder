@@ -8,13 +8,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"...
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI Theme handled window_of describe
-@use "github.com/jkroso/UI.jl/Interface/draw" cursor ishovered show_menu! viewport MouseScroll
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled show_menu! ishovered cursor viewport MouseScroll image_aspect Icon
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/image" image_aspect
 @use Colors: @colorant_str, RGBA
 @use "./files/eml" => Eml
 @use "./folders/folders" => Folders

@@ -6,12 +6,11 @@
 @use Test: @test, @testset
 @use Dates: Dates, Date, Day
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype onscroll
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups onpinch
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "../main" => K
 @use "./drive" drive middle
-const S, px = K.Schedules, K.px
+const S = K.Schedules
 
 # 9 November 2026 is a Monday
 const MON = Date(2026, 11, 9)

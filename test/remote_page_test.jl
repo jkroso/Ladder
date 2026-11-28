@@ -8,11 +8,9 @@
 @use "../main" => K
 @use "../files/remote" => Remote
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
 @use "./drive" drive middle
-const px = K.px
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")

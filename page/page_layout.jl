@@ -1,8 +1,7 @@
 # The page's lines, laid out: where the page starts, how wide its text is, and an item for each line and block
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
 @use "../markdown" Kind Line isdivider front_matter MATTER TOML_MATTER MATH
 @use "../markdown" COMMENT
 @use "../blocks/sheet" parts

@@ -7,10 +7,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ishovered cursor hide_menu!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled hide_menu! ishovered cursor toggle_inspector!
 @use "../markdown" Kind MATH
 @use "../blocks/sheet" parts
 @use "../blocks/spreadsheet" letters
@@ -23,7 +20,6 @@ const BUILDING_APP = haskey(ENV, "KIP_FROZEN") && ccall(:jl_generating_output, C
 # The layout inspector is a tool for working on Ladder's layout, so the app
 # that's built leaves it out. Its @use line stays on a line of its own, where Kip finds it.
 if !BUILDING_APP
-  @use "github.com/jkroso/UI.jl/Interface/inspector" toggle_inspector!
 end
 @use "../base" exports...
 @use "../additions" exports...

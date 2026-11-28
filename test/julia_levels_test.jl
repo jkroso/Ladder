@@ -10,11 +10,9 @@
 @use "../main" => K
 K.RUN_WAIT[] = Inf   # the code runs in a thread of its own, and each result is there when the key's handler ends
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
-const px = K.px
 
 const dir = mktempdir()
 const sums = joinpath(dir, "sums.jl")

@@ -9,15 +9,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI with_theme describe reuse! window_of handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor show_tooltip! hide_tooltip! redraw_in! rect popup! Pinch onpinch clipboard!
-@use "github.com/jkroso/UI.jl/Interface/fonts" weight_of
-@use "github.com/jkroso/UI.jl/Interface/image" image_source
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Player" VideoPlayer card_bottom
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" AudioRecorder record! stop! plays
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect clipboard! popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! Pinch image_source weight_of onpinch Icon VideoPlayer card_bottom AudioRecorder record! stop!
+@use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" plays
 @use "github.com/jkroso/UI.jl/Interface/media" recording
 @use "./pictures" natural
 @use "./transcribe" Transcription check! finished phrases words_between

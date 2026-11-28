@@ -64,11 +64,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI GeometricUI WrapMode describe reuse! handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor redraw_in! MouseScroll
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode describe reuse! handled draw ui ishovered cursor redraw_in! MouseScroll Icon
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "./highlight" tokens

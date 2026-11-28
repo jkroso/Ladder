@@ -28,13 +28,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI with_theme describe window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor open_url show_tooltip! hide_tooltip! show_menu! redraw_in! rect with_round_clip clipboard!
-@use "github.com/jkroso/UI.jl/Interface/image" image_source
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect clipboard! show_menu! show_tooltip! hide_tooltip! ishovered cursor open_url redraw_in! with_round_clip image_source TextInput Icon
 @use "../markdown" Kind words
 @use "./sheet" parts shown
 @use "./spreadsheet" letters

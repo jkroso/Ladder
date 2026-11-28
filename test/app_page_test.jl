@@ -8,9 +8,8 @@
 @use Test: @test, @testset, @test_throws
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window Typed Keys ontype KeyPress
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
-const px = K.px
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")

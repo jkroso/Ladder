@@ -5,11 +5,10 @@
 # take it out again at the end.
 
 @use Test: @test, @testset
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" msg nsstring with_pool
 @use "../spelling" => Spelling
 @use "../main" => K
-const px = K.px
 
 const WORD = "Zorblatixen"   # a word that no dictionary has
 const dir = mktempdir()

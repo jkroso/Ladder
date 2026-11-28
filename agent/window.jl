@@ -40,12 +40,9 @@
 @use Skia
 @use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe window_of handled
-@use "github.com/jkroso/UI.jl/Interface/draw" draw ishovered cursor redraw_in! box_path
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of handled draw ishovered cursor redraw_in! nswindow
+@use "github.com/jkroso/UI.jl/Interface/draw" box_path
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg with_pool send
-@use "github.com/jkroso/UI.jl/Interface/window" nswindow
 @use Colors: RGBA
 @use "../base" exports...
 @use "../page/slides_view" exports...

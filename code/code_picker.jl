@@ -5,13 +5,7 @@
 # and what it shows the code of is in code_thing.jl.
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/draw" redraw_in! rect
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" load_icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/SVG" render_svg
-@use "github.com/jkroso/UI.jl/Interface/draw" popup_at
-@use "github.com/jkroso/UI.jl/Interface/draw" draw_tool draw_tool_under tool_input tool_cursor
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe rect draw_tool draw_tool_under tool_input tool_cursor redraw_in! popup_at render_svg load_icon
 @use Colors: @colorant_str, RGBA
 @use "../base" exports...
 @use "./run_code" exports...

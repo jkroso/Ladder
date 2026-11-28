@@ -7,13 +7,11 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
 
 @use "../main" => K
-const px = K.px
 
 # Each kind: the code of a diagram of it, and code of it with a line that can't be read
 const KINDS = [

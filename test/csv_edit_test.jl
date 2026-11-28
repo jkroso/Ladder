@@ -7,13 +7,11 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use GeometryBasics: Vec2
 @use Dates: Date
 @use "./drive" drive middle
-const px = K.px
 
 const dir = mktempdir()
 file(name, text) = (path = joinpath(dir, name); write(path, text); path)

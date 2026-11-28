@@ -3,13 +3,8 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/draw" scene
-@use "github.com/jkroso/UI.jl/Interface/abstract" WrapMode describe
-@use "github.com/jkroso/UI.jl/Interface/draw" draw rect
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw rect scene nswindow
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool send
-@use "github.com/jkroso/UI.jl/Interface/window" nswindow
 @use "../markdown" Kind spans
 @use "../base" exports...
 @use "../files/file_view" exports...

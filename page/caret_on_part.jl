@@ -1,10 +1,7 @@
 # The caret on a part of the page as a whole: the line round it, and what Return does there
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI GeometricUI window_of focus tabstop tabbed!
-@use "github.com/jkroso/UI.jl/Interface/draw" scene
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus tabstop tabbed! scene
 @use "../markdown" MATTER TOML_MATTER MATH
 @use "../blocks/columns" => Columns
 @use "../base" exports...

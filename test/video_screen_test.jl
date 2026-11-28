@@ -7,12 +7,10 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease Keys onkey
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/media" ready playing
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Player" parts controls_show pause!
-@use "github.com/jkroso/UI.jl/Interface/window" fills_screen
+@use "github.com/jkroso/UI.jl/Interface/Semantic/Player" parts
 @use "../main" => K
-const px = K.px
 
 const ffmpeg = something(Sys.which("ffmpeg"), "/opt/homebrew/bin/ffmpeg")
 if Sys.isapple() && isfile(ffmpeg)

@@ -9,10 +9,9 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window MouseMove onmouse Keys
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const px = K.px
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")

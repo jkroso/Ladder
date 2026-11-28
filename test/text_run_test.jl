@@ -10,10 +10,8 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease Keys onkey
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect scene draw draw_tool window_tool
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
-const px = K.px
 
 # The folder is the test's own each time, so that two test processes that run at once don't write the same files
 const dir = mktempdir()

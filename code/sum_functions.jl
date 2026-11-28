@@ -1,10 +1,8 @@
 # A sum that makes a function, like a generator, becomes a function with no arguments, so Julia compiles it only once
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode describe handled carry!
-@use "github.com/jkroso/UI.jl/Interface/draw" cursor redraw_in! Changed onchanged
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe carry! handled cursor redraw_in!
+@use "github.com/jkroso/UI.jl/Interface/draw" Changed onchanged
 @use "../markdown" words
 @use "../blocks/sheet" units shown
 @use "./guard" => Guard

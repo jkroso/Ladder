@@ -12,12 +12,10 @@
 @use "./webpage_fake" => Fake
 @use "./map_fake" png
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups clipboard
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
-const px = K.px
 const W = K.Webpages
 
 W.OPENER[] = Fake.opener

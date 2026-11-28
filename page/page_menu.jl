@@ -1,11 +1,7 @@
 # The menu of the page, which a right-click on the page opens
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" window_of focus
-@use "github.com/jkroso/UI.jl/Interface/draw" ishovered
-@use "github.com/jkroso/UI.jl/Interface/window" system_menu
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ishovered system_menu
 @use "../spelling" guesses
 @use "../markdown" Kind Line Cell tablecells front_matter
 @use "../blocks/sheet" SHEET

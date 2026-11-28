@@ -8,12 +8,8 @@
 # they say at the end.
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/draw" redraw_in!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe redraw_in! SVGPath icon_cache
 @use "github.com/jkroso/JSON.jl" JSONObject json_value
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" icon_cache
-@use "github.com/jkroso/UI.jl/Interface/Semantic/SVG" SVGPath
 @use Colors: @colorant_str
 @use "../base" exports...
 

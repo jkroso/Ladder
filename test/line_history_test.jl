@@ -9,10 +9,9 @@
 @use "../main" => K
 @use "../folders/git" => Git
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Typed Keys onkey onmouse ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame popups
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
-const px = K.px
 
 const repo = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(repo, ".settings")

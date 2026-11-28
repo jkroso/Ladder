@@ -6,9 +6,8 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
-const px = K.px
 
 @testset "the links in a page's lines that name a file" begin
   line = "See [[A]], [[B|words]], [[ C #Head]] and ![[d.png]], [e](e.md#x), ![f](f%20g.png) and [w](https://x.org)"

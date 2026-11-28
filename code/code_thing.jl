@@ -32,16 +32,10 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe window_of
-@use "github.com/jkroso/UI.jl/Interface/draw" hittest redraw_in! rect
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" load_icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/SVG" render_svg
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of hittest rect invalidate_layout! set_tool! window_tool redraw_in! render_svg load_icon
 @use "../markdown" Kind Span classify words front_matter wikitarget
 @use "../blocks/math" => Maths
 @use "../blocks/columns" => Columns
-@use "github.com/jkroso/UI.jl/Interface/draw" set_tool! window_tool invalidate_layout!
 @use Colors: @colorant_str, RGBA
 @use "../base" exports...
 @use "../additions" exports...

@@ -8,13 +8,11 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 
 include(joinpath(@__DIR__, "dsstore_fake.jl"))   # `store` makes the bytes of a .DS_Store file
 
-const px = K.px
 @use "../folders/macfolders" => M
 @use "../folders/trash" => T
 @use "./drive" drive middle

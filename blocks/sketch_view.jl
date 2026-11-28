@@ -38,15 +38,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" tabbed!
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI with_theme describe reuse! window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor redraw_in! MouseScroll Pinch onpinch with_clip
-@use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon icon_cache
-@use "github.com/jkroso/UI.jl/Interface/Semantic/SVG" SVGPath
-@use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus tabbed! with_theme handled draw ui ishovered cursor redraw_in! MouseScroll Pinch with_clip skia_font onpinch TextInput SVGPath Icon icon_cache
 @use "../files/pictures" picture
 @use "../markdown" words
 @use "./sheet" parts

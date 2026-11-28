@@ -38,12 +38,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode with_theme describe window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor show_tooltip! hide_tooltip! redraw_in! Pinch onpinch with_clip with_round_clip
-@use "github.com/jkroso/UI.jl/Interface/image" image_source has_image
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus with_theme handled draw ui show_tooltip! hide_tooltip! ishovered cursor redraw_in! Pinch with_clip with_round_clip image_source register_image has_image onpinch Icon
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../files/pictures" picture
 @use "../html" escape
@@ -51,7 +46,6 @@
 @use "./sheet" parts shown
 @use "./map" => Maps
 @use Colors: @colorant_str, RGBA
-@use "github.com/jkroso/UI.jl/Interface/image" register_image
 @use "../base" exports...
 @use "./sketch_view" exports...
 @use "../window/fill_view" pinch_open
@@ -61,7 +55,6 @@ export MAP, MAP_PAUSE, MAP_ROUND, MAP_SLACK, MapView, MapArea, map_place, map_wi
        map_address, map_pin_in, map_full!, pin_bend, pin_ink, pinned_png, map_drop!, map_html, OTHER_PIN,
        PIN_REACH, page_places, map_others, map_around, other_point, other_at
 
-@use "github.com/jkroso/UI.jl/Interface/image" register_image
 
 const MAP = Maps.MAP
 # Seconds that a map keeps one width before Ladder asks for a picture that wide, and that a pin

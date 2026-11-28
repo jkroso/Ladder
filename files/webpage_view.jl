@@ -33,11 +33,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe
-@use "github.com/jkroso/UI.jl/Interface/draw" redraw_in!
-@use "github.com/jkroso/UI.jl/Interface/window" dark_mode
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe redraw_in! dark_mode
 @use "../html" html
 @use "../blocks/sheet" shown
 @use "github.com/jkroso/Units.jl" => Units

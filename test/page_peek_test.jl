@@ -8,8 +8,7 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window Keys
-@use "github.com/jkroso/UI.jl/Interface/draw" frame popups
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
 "The words of each Text in the layout `x`, from the top"
 texts(x) = begin
@@ -21,7 +20,6 @@ texts(x) = begin
   end
   out
 end
-const px = K.px
 
 # The folder is the test's own each time, so that two test processes that run at once don't write the same files
 const dir = mktempdir()

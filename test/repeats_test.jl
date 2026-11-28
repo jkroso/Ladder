@@ -7,8 +7,7 @@
 @use "../blocks/repeats" => R
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
-const px = K.px
+@use "github.com/jkroso/UI.jl"...
 
 const today = Date(2026, 11, 22)
 

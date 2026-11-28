@@ -8,12 +8,11 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups _soon
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/draw" _soon
 @use GeometryBasics: Vec2
 @use Dates: DateTime, Second, Minute
 @use "./drive" drive middle
-const px = K.px
 const T = K.Timelogs
 
 # The time that the block reads as now. A test moves it on.

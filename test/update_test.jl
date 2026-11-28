@@ -11,8 +11,7 @@
 @use Test: @test, @testset
 @use "../window/update" => Update
 @use "../main" => K
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
-const px = K.px
+@use "github.com/jkroso/UI.jl"...
 
 const NAME = "test.ladder.update"
 const RULE = "identifier \"$NAME\""

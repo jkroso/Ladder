@@ -3,11 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" light window_of
-@use "github.com/jkroso/UI.jl/Interface/draw" ui
-@use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font light describe window_of ui skia_font
 @use "../markdown" Kind spans words opens_callout
 @use "../code/highlight" tokens
 @use "../blocks/sheet" SHEET parts

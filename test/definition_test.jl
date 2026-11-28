@@ -7,7 +7,7 @@
 @use Test: @test, @testset, @test_throws
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame cursor popups
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
 "The words of each Text in the layout `x`, from the top"
 texts(x) = begin
@@ -20,7 +20,6 @@ texts(x) = begin
   out
 end
 @use GeometryBasics: Vec2
-const px = K.px
 
 # The folder is the test's own each time, so that two test processes that run at once don't write the same files
 const dir = mktempdir()

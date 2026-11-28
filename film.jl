@@ -26,12 +26,10 @@
 
 @use "./main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect draw scene popups window_tool draw_tool
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use Colors: @colorant_str, RGBA
 @use Dates: Date
-const px = K.px
 
 const FPS = 20            # frames in each second of the film
 const WIDE, TALL = 1280, 800

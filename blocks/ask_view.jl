@@ -12,15 +12,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/Specific" skia_cap_height
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode with_theme describe window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ishovered cursor
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" TextInput
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Slider" Slider
-@use "github.com/jkroso/UI.jl/Interface/Semantic/ColorPicker" ColorPicker
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of focus with_theme handled ishovered cursor TextInput Slider Icon ColorPicker
 @use "../html" escape
 @use "./sheet" parts
 @use "./ask" => Asks

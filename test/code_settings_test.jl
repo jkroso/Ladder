@@ -8,11 +8,9 @@
 @use Test: @test, @testset, @test_throws
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey onscroll Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect draw scene
+@use "github.com/jkroso/UI.jl"...
 @use Skia
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
 @use "./drive" drive
-const px = K.px
 
 const dir = mktempdir()
 const file = joinpath(dir, "long.jl")

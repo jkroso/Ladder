@@ -11,11 +11,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw show_tooltip!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" Mermaid problem
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe draw ui show_tooltip! Mermaid
+@use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../markdown" Kind Span words
 @use "./sheet" shown
 @use "./math" => Maths

@@ -4,14 +4,10 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" WrapMode window_of
-@use "github.com/jkroso/UI.jl/Interface/draw" redraw_in! popup! close_popup!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe window_of popup! close_popup! redraw_in! Bubble
 @use "../markdown" Kind
 @use "../blocks/sheet" number_at
 @use "../folders/git" => Git
-@use "github.com/jkroso/UI.jl/Interface/draw" Bubble
 @use Colors: RGBA
 @use Dates: Dates
 @use "../base" exports...

@@ -29,10 +29,7 @@
 # its own zoom again when the slides end.
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" window_of focus handled version
-@use "github.com/jkroso/UI.jl/Interface/draw" cursor hittest redraw_in!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe version window_of focus handled hittest cursor redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../markdown" spans
 @use "./slides" => Slides

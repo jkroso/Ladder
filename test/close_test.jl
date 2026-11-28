@@ -7,11 +7,9 @@
 @use "../main" => K
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" KeyPress Keys onkey Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
 
-const px = K.px
 const cmd, opt = Keys.cmd, Keys.opt
 
 const dir = mktempdir()

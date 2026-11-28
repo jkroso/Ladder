@@ -16,14 +16,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI with_theme describe handled version
-@use "github.com/jkroso/UI.jl/Interface/draw" ishovered cursor
-@use "github.com/jkroso/UI.jl/Interface/image" image_source
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/STLViewer" STLViewer Mesh load!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Player" AudioPlayer VideoPlayer
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer
 @use "./pictures" natural thumbnail pdf_pages
 @use "../markdown" Kind Line words
 @use "../blocks/sheet" parts

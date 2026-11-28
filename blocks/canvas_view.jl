@@ -45,13 +45,8 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI with_theme describe window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor redraw_in! rect MouseScroll Pinch onpinch with_clip with_round_clip
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source image_aspect onpinch TextInput
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
-@use "github.com/jkroso/UI.jl/Interface/image" image_aspect image_source
-@use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" TextInput
 @use "../files/pictures" picture
 @use "../markdown" words
 @use "./sheet" parts

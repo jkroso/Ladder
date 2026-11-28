@@ -1,13 +1,7 @@
 # What shows for each kind of file, in the page: a zip, a CSV file, a Markdown file, the pages of a PDF, and a file that isn't Markdown
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" describe reuse! focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" cursor rect
-@use "github.com/jkroso/UI.jl/Interface/image" image_aspect
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Player" AudioPlayer VideoPlayer
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe reuse! focus handled rect cursor image_aspect Icon AudioPlayer VideoPlayer
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ThreeMF" => ThreeMF
 @use "./pictures" picture thumbnail pdf_pages pdf_page
 @use "../markdown" classify words

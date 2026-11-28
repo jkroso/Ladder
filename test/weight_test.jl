@@ -9,11 +9,9 @@
 @use Test: @test, @testset, @test_throws
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl/Interface/draw" frame draw scene
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use Skia
 @use "./drive" drive
-const px = K.px
 
 const dir = mktempdir()
 const file = joinpath(dir, "notes.md")

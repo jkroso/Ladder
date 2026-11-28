@@ -7,8 +7,7 @@
 
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use Skia
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
+@use "github.com/jkroso/UI.jl"...
 @use "./look" exports...
 
 export plan_sampling, paint_picture, ink, path_through, trace, write_ink, round_box, disc

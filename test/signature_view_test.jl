@@ -6,12 +6,10 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse onscroll Typed ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use Dates: DateTime
 @use "./drive" drive middle
-const px = K.px
 const S = K.Signatures
 
 # The clock says 14 minutes past 9 on 18 November 2026, until a test moves it on

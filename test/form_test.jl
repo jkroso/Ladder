@@ -8,11 +8,9 @@
 @use "../blocks/forms" => F
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys Typed onkey ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect scene draw draw_tool window_tool focus popups
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/testing" click!
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
 @use "./drive" drive
-const px = K.px
 
 @testset "what a form's block says, and what each field takes" begin
   @test F.query(["title: New job", "to: Jobs 2", "Due: day", "no colon"]) == F.Form(title="New job", to="Jobs 2", says=["Due" => "day"])

@@ -35,9 +35,7 @@
 # on a node that's covered. Ladder's tests were written for these.
 
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI
+@use "github.com/jkroso/UI.jl" SemanticUI rect frame save_png
 @use "github.com/jkroso/Font.jl/units" px
 @use GeometryBasics: Vec2
 

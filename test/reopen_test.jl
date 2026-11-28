@@ -6,10 +6,9 @@
 @use "../main" => K
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" KeyPress Keys onkey
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
 
-const px = K.px
 const dir = mktempdir()
 # The settings and the place that these tests keep go to files of their own, not to the ones that Ladder uses
 K.SETTINGS_FILE[] = joinpath(dir, "settings")

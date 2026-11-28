@@ -8,12 +8,10 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype onfiledrop
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect popups clipboard
+@use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc sel nsstring
-@use "github.com/jkroso/UI.jl/Interface/save" save_png save_scene
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
-const px = K.px
 const C = K.Contacts
 
 # What the block opens goes here, and nowhere else

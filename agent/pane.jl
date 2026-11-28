@@ -3,13 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode describe reuse! window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" draw ishovered cursor show_tooltip! hide_tooltip! redraw_in! rect popup! close_popup! with_clip
-@use "github.com/jkroso/UI.jl/Interface/image" image_aspect
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" stop!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! popups with_clip image_aspect Icon stop!
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" thumbnail
 @use "../merge" unified
@@ -18,7 +12,6 @@
 @use "github.com/jkroso/JSON.jl" JSONNumber write_json
 @use "../web/browser" => Browsers
 @use "../web/source" => Sources
-@use "github.com/jkroso/UI.jl/Interface/draw" popups
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use Colors: RGBA
 @use InteractiveUtils: clipboard

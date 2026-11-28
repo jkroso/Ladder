@@ -25,12 +25,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/Specific" skia_cap_height
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI WrapMode describe reuse! window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw ishovered cursor redraw_in! rect popup! close_popup! placed! with_clip clipboard!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon
 @use "../markdown" words
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts shown
@@ -39,7 +34,6 @@
 @use "../blocks/changes" => Diffs
 @use "./git" => Git
 @use "./zip" => Zips
-@use "github.com/jkroso/UI.jl/Interface/draw" popups
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use Colors: @colorant_str, RGBA

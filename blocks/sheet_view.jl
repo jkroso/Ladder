@@ -15,12 +15,8 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" WrapMode describe
-@use "github.com/jkroso/UI.jl/Interface/draw" ui draw show_tooltip!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw ui show_tooltip! register_font
 @use "github.com/jkroso/UI.jl/Interface/objc" sel
-@use "github.com/jkroso/UI.jl/Interface/fonts" register_font
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "../code/highlight" tokens

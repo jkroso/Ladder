@@ -6,13 +6,11 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype onscroll
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect onpinch hittest MouseScroll
-@use "github.com/jkroso/UI.jl/Interface/save" save_png
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 
 @use "../main" => K
 @use "./drive" drive middle
-const px = K.px
 
 const dir = mktempdir()
 cp(joinpath(@__DIR__, "..", "pages", "plan.pdf"), joinpath(dir, "plan.pdf"))

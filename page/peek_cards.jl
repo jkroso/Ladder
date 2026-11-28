@@ -2,17 +2,12 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" WrapMode describe window_of focus
-@use "github.com/jkroso/UI.jl/Interface/draw" ishovered show_tooltip! hide_tooltip! popup!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe window_of focus popup! show_tooltip! hide_tooltip! ishovered popups Icon
 @use "../markdown" Kind classify words front_matter wikitarget
 @use "../code/highlight" left_open
 @use "../blocks/sheet" shown nudged ident
 @use "../blocks/spreadsheet" moved
 @use "../blocks/contact" => Contacts
-@use "github.com/jkroso/UI.jl/Interface/draw" popups
 @use Colors: RGBA
 @use "../base" exports...
 @use "../additions" exports...

@@ -33,17 +33,11 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe reuse! window_of focus handled
-@use "github.com/jkroso/UI.jl/Interface/draw" draw ishovered cursor show_tooltip! redraw_in! rect popup! close_popup! placed!
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" stop!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! ishovered cursor redraw_in! placed! popups popup_at Icon stop!
 @use "../markdown" Kind classify
 @use "./waiters" => Agent
 @use "./for_agents" on_main
 @use "../blocks/changes" => Diffs
-@use "github.com/jkroso/UI.jl/Interface/draw" popups popup_at
 @use Colors: @colorant_str, RGBA
 @use "../base" exports...
 @use "../additions" exports...

@@ -17,9 +17,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress MouseMove onkey onmouse
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI describe theme handled
-@use "github.com/jkroso/UI.jl/Interface/draw" rect cursor changed!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius SemanticUI describe theme handled rect cursor changed!
 
 "How much of something is done, from 0 to 1, and what it's called"
 @def mutable struct Progress <: SemanticUI

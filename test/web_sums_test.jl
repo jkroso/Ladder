@@ -6,7 +6,7 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl" frame
 @use "github.com/jkroso/Units.jl" m mm g kg kW W yr Percent J
 @use "github.com/jkroso/Units.jl/Money" => Cash
 @use "./drive" drive

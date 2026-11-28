@@ -5,13 +5,11 @@
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl/Interface/draw" frame rect
-@use "github.com/jkroso/UI.jl/Interface/window" swipe_button click_button!
+@use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 
 @use "../main" => K
 @use "./drive" drive
-const px = K.px
 const cmd, ctrl, opt, shift = Keys.cmd, Keys.ctrl, Keys.opt, Keys.shft
 
 const dir = mktempdir()

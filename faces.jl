@@ -9,11 +9,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" fontmgr
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl/Interface/Geometric"...
-@use "github.com/jkroso/UI.jl/Interface/Specific"...
-@use "github.com/jkroso/UI.jl/Interface/abstract" SemanticUI GeometricUI WrapMode light describe detach! inputs Theme
-@use "github.com/jkroso/UI.jl/Interface/fonts" weight_of weight_name isitalic installed_faces skia_font
-@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode Theme light describe inputs detach! skia_font installed_faces weight_of weight_name isitalic Icon
 @use "./html" NOTE
 @use "./markdown" Kind Line Span spans words isdone MATTER TOML_MATTER opens_callout
 @use "./markdown" COMMENT
