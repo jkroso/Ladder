@@ -42,10 +42,11 @@ const EditableImageObject = Union{ArtFile,RasterFile,FSObject}
 FS.kind(::ImageDirectory, path::FSPath) = folder_kind(path)
 
 entry_icon(::ImageDirectory) = "image"
-push!(BLOCK_ICONS, "image")
+push!(BLOCK_ICONS, "image", "cursor", "crop", "pencil", "arrow-up-right", "type", "1-circle", "eye-slash", "eyedropper")
 
 const ART_PROJECT_FILE = "project.art"
 art_project_path(d::ImageDirectory) = joinpath(path_of(d), ART_PROJECT_FILE)
+folder_preview_path(d::ImageDirectory) = (p = art_project_path(d); isfile(p) ? p : nothing)
 
 "A click on an `ImageDirectory` in the sidebar opens its canvas and lists its assets."
 open!(e, d::ImageDirectory; record=true) = (open!(e, string(d.path); record); go_folder!(e, string(d.path)))
@@ -207,12 +208,12 @@ image_tick!(e) = begin
   nothing
 end
 
-"Create a preview node for a `.art` file in a breadcrumb peek."
+"Create a clean canvas preview node for a `.art` file in a `view` block or breadcrumb peek."
 art_preview(l::Breadcrumb, path) = begin
   v = l.viewer
   (v isa Images.ImageView && v.path == path) && return v
   hush!(l)
-  l.viewer = own!(l, Images.ImageView(path=String(path)))
+  l.viewer = own!(l, Images.ImageView(path=String(path), preview_only=true, height=260px))
 end
 
 function _create_image_project!(e, dir::AbstractString)

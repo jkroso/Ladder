@@ -229,6 +229,10 @@ function _draw_image_layer!(canvas::Ptr{Skia.sk_canvas_t}, l::Docs.Layer, cw::In
       Skia.sk_canvas_translate(canvas, Float32(-cx), Float32(-cy))
     end
 
+    # Effective visible card frame: target box for "cover", fitted rect for "contain"/"fill"
+    is_cover = lowercase(l.fit) == "cover"
+    bx, by, bw, bh = is_cover ? (l.pos[1], l.pos[2], dw, dh) : (fx, fy, fw, fh)
+
     # Draw drop shadow first outside any rounded clip
     if !Docs.is_default(l.shadow)
       sp = Skia.sk_paint_new()
@@ -236,8 +240,8 @@ function _draw_image_layer!(canvas::Ptr{Skia.sk_canvas_t}, l::Docs.Layer, cw::In
       try
         Skia.sk_paint_set_antialias(sp, true)
         Skia.sk_paint_set_color(sp, 0xff000000)
-        rr = Ref(_skrect(fx, fy, fw, fh))
-        rad = Float32(max(0.0, min(l.radius, min(fw, fh) * 0.5)))
+        rr = Ref(_skrect(bx, by, bw, bh))
+        rad = Float32(max(0.0, min(l.radius, min(bw, bh) * 0.5)))
         if rad > 0.0f0
           GC.@preserve rr Skia.sk_canvas_draw_round_rect(canvas, pointer_from_objref(rr), rad, rad, sp)
         else
@@ -253,15 +257,15 @@ function _draw_image_layer!(canvas::Ptr{Skia.sk_canvas_t}, l::Docs.Layer, cw::In
     if l.radius > 1e-6
       path = Skia.sk_path_new()
       try
-        rr = Ref(_skrect(fx, fy, fw, fh))
-        rad = Float32(min(l.radius, min(fw, fh) * 0.5))
+        rr = Ref(_skrect(bx, by, bw, bh))
+        rad = Float32(min(l.radius, min(bw, bh) * 0.5))
         GC.@preserve rr Skia.sk_path_add_rounded_rect(path, pointer_from_objref(rr), rad, rad, Skia.SK_PATH_DIRECTION_CW)
         Skia.sk_canvas_clip_path_with_operation(canvas, path, Skia.SK_CLIP_OP_INTERSECT, true)
       finally
         Skia.sk_path_delete(path)
       end
-    elseif lowercase(l.fit) == "cover"
-      cr = Ref(_skrect(l.pos[1], l.pos[2], dw, dh))
+    elseif is_cover
+      cr = Ref(_skrect(bx, by, bw, bh))
       GC.@preserve cr Skia.sk_canvas_clip_rect_with_operation(canvas, pointer_from_objref(cr), Skia.SK_CLIP_OP_INTERSECT, true)
     end
 

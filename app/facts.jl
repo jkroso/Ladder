@@ -38,6 +38,7 @@ const WELCOME_ASSETS = (
   "marketing-demo/.ladder", "marketing-demo/project.cut",
   "marketing-demo/clips/ladder-walkthrough.mp4", "marketing-demo/clips/3d-model.mp4",
   "marketing-demo/audio/bed.m4a", "marketing-demo/exports/ladder-demo.srt",
+  "poster/.ladder", "poster/project.art", "poster/assets/house.png",
 )
 const WELCOME_FILES = (WELCOME_PAGES..., WELCOME_CODE..., WELCOME_ASSETS...)
 

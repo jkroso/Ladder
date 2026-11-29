@@ -1,0 +1,5 @@
+Ladder shows this folder as a kind of its own: Image.
+
+```julia
+Ladder.ImageDirectory
+```

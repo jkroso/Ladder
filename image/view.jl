@@ -30,8 +30,8 @@
 const grow = GrowType.Grow
 const CLEAR = RGBA(0.0, 0.0, 0.0, 0.0)
 
-const TOPBAR_H = 40px
-const RAIL_W = 46px
+const TOPBAR_H = 44px
+const RAIL_W = 48px
 const INSPECTOR_W = 246px
 const STATUS_H = 26px
 const TOOL_BAR_H = 32px
@@ -47,15 +47,21 @@ const ACCENT_ORANGE = 0xfff97316
 const ACCENT_RED = 0xffef4444
 const TIP_INK = colorant"rgb(236,236,238)"
 
-const TOOL_LIST = (
-  (:select,     "V", "Select & move layers (V)"),
-  (:crop,       "C", "Crop & straighten (C)"),
-  (:pen,        "B", "Freehand pen / highlighter (B)"),
-  (:shape,      "S", "Arrow, rectangle, oval, or line (S)"),
-  (:text,       "T", "Add or edit text (T)"),
-  (:redact,     "R", "Blur / pixelate / smart text redaction (R)"),
-  (:badge,      "N", "Stamp numbered step badges (N)"),
-  (:eyedropper, "I", "Sample pixel colour (I)"),
+const TOOL_GROUPS = (
+  (
+    (:select,     "cursor",         "Select & move layers  V"),
+    (:crop,       "crop",           "Crop & straighten  C"),
+  ),
+  (
+    (:pen,        "pencil",         "Freehand pen / highlighter  B"),
+    (:shape,      "arrow-up-right", "Arrow, rectangle, oval, or line  S"),
+    (:text,       "type",           "Add or edit text  T"),
+    (:badge,      "1-circle",       "Stamp numbered step badges  N"),
+  ),
+  (
+    (:redact,     "eye-slash",      "Blur / pixelate / OCR redaction  R"),
+    (:eyedropper, "eyedropper",     "Sample pixel colour  I"),
+  ),
 )
 
 const SWATCH_COLORS = (
@@ -90,6 +96,7 @@ tip_label(s, t=theme()) = Box(padding(8px, 5px), Text(String(s), size=11.5px, fa
   act::Any = nothing
   other::Any = nothing
   tip::String = ""
+  tip_side::Symbol = :bottom
   quiet::Bool = false
 end
 
@@ -101,14 +108,14 @@ onkey(::Press, ::KeyRelease{Keys.mouse_left}) = nothing
 onmouse(p::Press, e::MouseMove) = begin
   Keys.mouse_left in e.window.keys && return nothing
   (p.quiet || isempty(p.tip) || rect(p) === nothing) ||
-    show_tooltip!(e.window, tip_label(p.tip, theme(p)), p, placement=:bottom, gap=5px)
+    show_tooltip!(e.window, tip_label(p.tip, theme(p)), p, placement=p.tip_side, gap=6px)
   handled
 end
 
 @def mutable struct Grip <: SemanticUI
   inside::Any = nothing
 end
-describe(g::Grip) = Box(width(grow=grow), height(28px), Alignment.Start, g.inside)
+describe(g::Grip) = Row(width(grow=grow), height(grow=grow), Alignment.Center, g.inside)
 onkey(g::Grip, ::KeyPress{Keys.mouse_left}) = (w = window_of(g); w === nothing || drag_window!(w); handled)
 onkey(::Grip, ::KeyRelease{Keys.mouse_left}) = nothing
 
@@ -139,8 +146,8 @@ cursor(::SliderBar) = :hand
 function _slider_val_at(s::SliderBar, mx)::Float64
   r = rect(s)
   r === nothing && return s.val
-  left = num(r.left) + 2.0
-  w = max(10.0, num(r.width) - 4.0)
+  left = num(r.left) + 6.0
+  w = max(10.0, num(r.width) - 12.0)
   t = clamp((num(mx) - left) / w, 0.0, 1.0)
   s.lo + t * (s.hi - s.lo)
 end
@@ -181,25 +188,27 @@ function draw(canvas, _size, box::ConcreteRect, s::SliderBar)
   t = theme(s)
   dk = is_dark(t)
 
-  # Track
+  # Track (inset by 6px so the 5px radius knob stays cleanly inside bounds)
   ty = y + h - 7.0f0
   track_h = 4.0f0
+  pad_x = 6.0f0
+  track_w = max(4.0f0, w - 2.0f0 * pad_x)
   p = Skia.sk_paint_new()
   try
     Skia.sk_paint_set_antialias(p, true)
     Skia.sk_paint_set_color(p, dk ? 0xff363942 : 0xffd4d7de)
-    tr = Ref(Skia.sk_rect_t(x + 2.0f0, ty, x + w - 2.0f0, ty + track_h))
+    tr = Ref(Skia.sk_rect_t(x + pad_x, ty, x + pad_x + track_w, ty + track_h))
     GC.@preserve tr Skia.sk_canvas_draw_round_rect(canvas, pointer_from_objref(tr), 2.0f0, 2.0f0, p)
 
     frac = clamp((s.val - s.lo) / max(1e-6, s.hi - s.lo), 0.0, 1.0)
     def_frac = clamp((s.default_val - s.lo) / max(1e-6, s.hi - s.lo), 0.0, 1.0)
-    x0 = x + 2.0f0 + Float32(min(frac, def_frac)) * (w - 4.0f0)
-    x1 = x + 2.0f0 + Float32(max(frac, def_frac)) * (w - 4.0f0)
+    x0 = x + pad_x + Float32(min(frac, def_frac)) * track_w
+    x1 = x + pad_x + Float32(max(frac, def_frac)) * track_w
     Skia.sk_paint_set_color(p, ACCENT_BLUE)
     fr = Ref(Skia.sk_rect_t(x0, ty, max(x0 + 2.0f0, x1), ty + track_h))
     GC.@preserve fr Skia.sk_canvas_draw_round_rect(canvas, pointer_from_objref(fr), 2.0f0, 2.0f0, p)
 
-    kx = x + 2.0f0 + Float32(frac) * (w - 4.0f0)
+    kx = x + pad_x + Float32(frac) * track_w
     Skia.sk_paint_set_color(p, 0xffffffff)
     Skia.sk_canvas_draw_circle(canvas, kx, ty + track_h * 0.5f0, 5.0f0, p)
     Skia.sk_paint_set_style(p, Skia.SK_PAINT_STYLE_STROKE)
@@ -296,6 +305,9 @@ end
 
   # Chrome & integration callbacks
   on_promote::Any = nothing        # optional callback (project_dir::String) -> nothing when promoted to ImageDirectory
+  preview_only::Bool = false       # true inside `view` blocks / breadcrumb peeks (clean canvas without toolbars)
+  fill::Bool = false               # true while filling the window from a `view` block
+  height::px = 260px               # height in a `view` block when not filling the window
 
   # UI layout & panels
   inspector_open::Bool = false     # starts clean for plain rasters, open for .art
@@ -1619,7 +1631,7 @@ function _build_topbar(v::ImageView)
       border(1px, :solid, line_c)[:bottom], padding(10px, 0px),
       Alignment.Center, child_gap=6px,
       Box(width(corner_room(v))),
-      Grip(inside=file_part(v, 220px, bg)),
+      Grip(inside=file_part(v, 420px, bg)),
       _chip("$(zpct)%", !v.fits && abs(_effective_zoom(v) - 1.0) < 0.02, () -> set_zoom!(v, 1.0); tip="100% actual pixels (⌘1)"),
       _chip("Fit", v.fits, () -> fit_view!(v); tip="Fit to window (⌘0)"),
       _chip("Compare", v.compare_split, () -> (v.compare_split = !v.compare_split); tip="Toggle Before/After split (or hold \\)"),
@@ -1632,20 +1644,46 @@ end
 function _build_tool_rail(v::ImageView)
   t = theme()
   dk = is_dark(t)
-  bg = dk ? colorant"#1b1d22" : colorant"#f2f3f6"
+  bg = dk ? colorant"#1b1d22" : colorant"#f5f6f8"
   line_c = dk ? colorant"#2e313b" : colorant"#dfe2e8"
+  dim_fg = faded(t.text, dk ? 0.78 : 0.72)
+
+  items = Any[]
+  for (gi, grp) in enumerate(TOOL_GROUPS)
+    if gi > 1
+      push!(items, Box(width(24px), height(1px), background(line_c)))
+    end
+    for (sym, icon_name, tip) in grp
+      push!(items, Press(tip=tip, tip_side=:right, act=_ -> select_tool!(v, sym), look=hov -> begin
+        active = v.tool === sym
+        cbg = active ? faded(colorant"#3b82f6", dk ? 0.28 : 0.16) :
+              hov ? faded(t.text, dk ? 0.10 : 0.07) : CLEAR
+        bd = active ? border(1px, :solid, faded(colorant"#3b82f6", dk ? 0.45 : 0.30)) : border(1px, :solid, CLEAR)
+        fg = active ? colorant"#3b82f6" : hov ? t.text : dim_fg
+        Box(width(32px), height(32px), radius(7px), background(cbg), bd,
+            Alignment.Center, justify=Alignment.Center,
+            Icon(icon_name, size=15px, color=fg))
+      end))
+    end
+  end
+
+  # Active drawing / annotation colour indicator at the bottom of the rail
+  rgba = Filters.parse_hex_rgba(v.active_color)
+  swatch_c = RGBA(rgba[1] / 255, rgba[2] / 255, rgba[3] / 255, 1.0)
+  push!(items, Box(height(grow=grow)))
+  push!(items, Press(tip="Active colour: $(v.active_color) (click to cycle)", tip_side=:right, act=_ -> begin
+    idx = something(findfirst(c -> lowercase(c) == lowercase(v.active_color), SWATCH_COLORS), 0)
+    v.active_color = SWATCH_COLORS[mod1(idx + 1, length(SWATCH_COLORS))]
+  end, look=hov ->
+    Box(width(26px), height(26px), radius(13px),
+        background(hov ? faded(t.text, dk ? 0.10 : 0.07) : CLEAR),
+        Alignment.Center, justify=Alignment.Center,
+        Box(width(18px), height(18px), radius(9px), background(swatch_c),
+            border(1.5px, :solid, dk ? colorant"#ffffff44" : colorant"#00000028")))))
 
   Column(width(RAIL_W), height(grow=grow), background(bg),
-         border(1px, :solid, line_c)[:right], padding(0px, 8px),
-         Alignment.Center, child_gap=6px,
-         [Press(tip=tip, act=_ -> select_tool!(v, sym), look=hov -> begin
-            active = v.tool === sym
-            cbg = active ? faded(colorant"#3b82f6", dk ? 0.30 : 0.18) :
-                  hov ? faded(t.text, dk ? 0.10 : 0.07) : CLEAR
-            fg = active ? colorant"#3b82f6" : t.text
-            Box(width(30px), height(30px), radius(6px), background(cbg), Alignment.Center,
-                words(key_lbl, 12px, color=fg, weight=active ? "Bold" : "Medium"))
-          end) for (sym, key_lbl, tip) in TOOL_LIST]...)
+         border(1px, :solid, line_c)[:right], padding(0px, 10px),
+         Alignment.Center, child_gap=6px, items...)
 end
 
 function _build_tool_options(v::ImageView)
@@ -1887,7 +1925,20 @@ end
 
 function describe(v::ImageView)
   ensure_loaded!(v)
+  if v.preview_only && v.doc !== nothing && isfile(v.path)
+    mt = Float64(mtime(v.path))
+    mt != v.disk_mtime && reload!(v)
+  end
   v.stage === nothing && (v.stage = CanvasStage(owner=v))
+  if v.preview_only
+    t = theme()
+    dk = is_dark(t)
+    line_c = dk ? colorant"#2e313b" : colorant"#dfe2e8"
+    return v.fill ?
+      Box(width(grow=grow), height(grow=grow), clip=true, v.stage) :
+      Box(width(grow=grow), height(v.height), radius(6px),
+          border(1px, :solid, line_c), clip=true, v.stage)
+  end
   er = edge_rounds(v)
   rad_prop = er === nothing ? radius(0px) : radius(er...)
 

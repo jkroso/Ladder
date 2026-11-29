@@ -1,0 +1,43 @@
+size: 1200x750
+bg: #0f172a
+
+layer backdrop
+  fill: linear 135deg #1e293b #334155
+
+layer photo
+  image: assets/house.png
+  fit: cover
+  pos: 80, 65
+  size: 1040x620
+  radius: 16
+  shadow: 0, 18, 38, #00000055
+
+layer tone
+  adjust:
+    exposure: 0.06
+    contrast: 1.06
+    saturation: 1.08
+    warmth: 0.08
+    vignette: 0.14
+
+layer pointer
+  arrow: 920, 225 -> 745, 295
+  color: #ef4444
+  width: 5
+
+layer step1
+  badge: 1
+  at: 938, 220
+  bg: #ef4444
+  size: 36
+
+layer caption
+  text: "Ready for handover"
+  at: 112, 588
+  font: Helvetica Neue
+  size: 28
+  weight: 600
+  color: #ffffff
+  bg: #0f172acc
+  padding: 10, 18
+  radius: 10
