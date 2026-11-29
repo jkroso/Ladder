@@ -10,6 +10,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe version
 @use "./markdown" Kind Line classify front_matter
 @use "./code/highlight" left_open
+@use "./shared" SyncDict
 @use "./blocks/sheet" parts
 @use "./blocks/spreadsheet" moved
 @use "./merge" changes combine follow
@@ -640,14 +641,14 @@ const LAST_RUN = Ref{Any}(nothing)
 const fetches = Dict{String,Any}()
 
 "What the card of the page's front matter is called: `f(e)` gives the word, or nothing for FRONTMATTER"
-const MATTER_TITLES = Dict{Symbol,Any}()
+const MATTER_TITLES = SyncDict{Symbol,Any}()
 
 """
 What shows in place of the card of the page's front matter, while the caret
 isn't in it: `f(e, rows)` gives a node, or nothing to leave the card. `rows`
 are the front matter's keys, each as its line, the key and what it's set to.
 """
-const MATTER_CARDS = Dict{Symbol,Any}()
+const MATTER_CARDS = SyncDict{Symbol,Any}()
 
 # A file that a page makes goes in a folder called .media beside the page: a
 # picture that's pasted, a recording, a copy of a temporary file. Only the page

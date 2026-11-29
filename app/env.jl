@@ -20,6 +20,12 @@ extension_file(::Nothing) = false
 "A quote mark or a backslash in `text`, written so a TOML string keeps it"
 toml_string(text::AbstractString) = replace(replace(text, "\\" => "\\\\"), "\"" => "\\\"")
 
+import Pkg, TOML
+
+"A key-value map written as a TOML inline table, like `{path = \"/a/b\"}`"
+toml_inline(d::AbstractDict) =
+  "{" * join(("$k = \"$(toml_string(string(v)))\"" for (k, v) in sort!(collect(d), by=first)), ", ") * "}"
+
 """
 The text of the app's project. `rows` are `(name, uuid, file, folder)`.
 `file` is the package's source file, or nothing. `folder` is the package's
@@ -27,24 +33,52 @@ folder, or nothing. `registered` holds the uuid of each package a registry
 lists, and `stdlibs` the uuid of each of Julia's own libraries.
 
 An extension is left out. A package that no registry lists, and that isn't
-one of Julia's own, names its folder.
+one of Julia's own, names its folder. When `existing` is the text of an
+already-written project file, packages that extensions added to it are kept
+so `Pkg.add` doesn't run again on the next start.
 """
-env_project(rows, registered, stdlibs) = begin
-  deps = String[]
-  sources = String[]
+env_project(rows, registered, stdlibs; existing::Union{Nothing,AbstractString}=nothing) = begin
+  deps = Dict{String,String}()
+  sources = Dict{String,Any}()
+  extras = Dict{String,Any}()
+  if existing !== nothing
+    parsed = try TOML.parse(existing) catch; nothing end
+    if parsed isa AbstractDict
+      for (k, v) in get(parsed, "deps", Dict())
+        v isa AbstractString && (deps[String(k)] = String(v))
+      end
+      for (k, v) in get(parsed, "sources", Dict())
+        sources[String(k)] = v
+      end
+      for (k, v) in parsed
+        k in ("deps", "sources") || (extras[String(k)] = v)
+      end
+    end
+  end
   seen = Set{String}()
   for (name, uuid, file, folder) in sort!(collect(rows), by=first)
-    (extension_file(file) || name in seen) && continue
+    if extension_file(file)
+      delete!(deps, name)
+      delete!(sources, name)
+      continue
+    end
+    name in seen && continue
     push!(seen, name)
-    push!(deps, "$name = \"$uuid\"")
-    (folder === nothing || uuid in stdlibs || uuid in registered) && continue
-    push!(sources, "$name = {path = \"$(toml_string(folder))\"}")
+    deps[name] = uuid
+    if folder === nothing || uuid in stdlibs || uuid in registered
+      delete!(sources, name)
+    else
+      sources[name] = Dict("path" => folder)
+    end
   end
-  text = "[deps]\n" * join(deps, "\n") * "\n"
-  isempty(sources) ? text : text * "\n[sources]\n" * join(sources, "\n") * "\n"
+  dep_lines = ["$k = \"$(toml_string(v))\"" for (k, v) in sort!(collect(deps), by=first)]
+  source_lines = ["$k = $(v isa AbstractDict ? toml_inline(v) : "\"$(toml_string(string(v)))\"")"
+                  for (k, v) in sort!(collect(sources), by=first)]
+  text = "[deps]\n" * join(dep_lines, "\n") * "\n"
+  isempty(source_lines) || (text *= "\n[sources]\n" * join(source_lines, "\n") * "\n")
+  isempty(extras) || (text *= "\n" * sprint(TOML.print, extras))
+  text
 end
-
-import Pkg
 
 "The registries this Julia can read, or nothing when it can't read any"
 open_registries() = begin
@@ -57,7 +91,21 @@ open_registries() = begin
 end
 
 "True when a registry lists `uuid`"
-in_registry(regs, uuid::Base.UUID) = regs !== nothing && any(r -> haskey(r, uuid), regs)
+in_registry(regs, uuid::Base.UUID) = regs !== nothing && try any(r -> haskey(r, uuid), regs) catch; false end
+
+"The UUID strings of currently loaded modules that a registry lists. Captured at build time (from APP_REGISTERED if bundle.jl passed it) so startup doesn't scan registries."
+app_registered() = begin
+  preset = get(ENV, "APP_REGISTERED", "")
+  isempty(preset) || return Set{String}(split(preset, ',', keepempty=false))
+  regs = open_registries()
+  out = Set{String}()
+  regs === nothing && return out
+  for id in keys(Base.loaded_modules)
+    id.uuid === nothing && continue
+    in_registry(regs, id.uuid) && push!(out, string(id.uuid))
+  end
+  out
+end
 
 "The folder of the package `m`, or nothing when it has none or this process may not read it.
 The app's self-test may not read ~/.julia, and a stat there stops the build."
@@ -73,19 +121,19 @@ package_folder(m::Module) = begin
   readable ? folder : nothing
 end
 
-"The project file for the packages loaded in this Julia"
-app_env_project() = begin
-  regs = open_registries()
+"The project file for the packages loaded in this Julia, preserving extra packages already in `existing`"
+app_env_project(; existing::Union{Nothing,AbstractString}=nothing, registered::Union{Nothing,AbstractSet{String}}=nothing) = begin
+  regs = (registered === nothing || isempty(registered)) ? open_registries() : nothing
   rows = Tuple{String,String,Union{Nothing,String},Union{Nothing,String}}[]
   stdlibs = Set{String}()
-  registered = Set{String}()
+  known = registered === nothing ? Set{String}() : Set{String}(registered)
   for id in keys(Base.loaded_modules)
     id.uuid === nothing && continue
     uuid = string(id.uuid)
     Base.is_stdlib(id) && push!(stdlibs, uuid)
-    in_registry(regs, id.uuid) && push!(registered, uuid)
+    regs !== nothing && in_registry(regs, id.uuid) && push!(known, uuid)
     m = Base.loaded_modules[id]
     push!(rows, (id.name, uuid, pathof(m), package_folder(m)))
   end
-  env_project(rows, registered, stdlibs)
+  env_project(rows, known, stdlibs; existing)
 end

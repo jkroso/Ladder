@@ -154,6 +154,18 @@ show_opened!(e) = begin
   nothing
 end
 
+"Refresh every open window on thread 1 once background startup has finished registering kinds and hooks"
+refresh_after_startup!() = begin
+  for ed in copy(editors)
+    state_of(ed, FoundObject).found = nothing
+    state_of(ed, TextObjectKept).found = nothing
+    Base.invokelatest(list_files!, ed)
+    Base.invokelatest(show_opened!, ed)
+    redraw_in!(ed, 0)
+  end
+  nothing
+end
+
 # The sidebar's folder, and each folder and file in it, is an object of the
 # file system (FS.jl): a `File`, a `Directory`, or a kind of directory, which
 # is a type under `AbstractDirectory`. Each directory makes the objects of what
@@ -185,7 +197,7 @@ last time has that kind now.
 list_files!(e) = begin
   empty!(e.entries)
   d = isdir(e.folder) ? FS.get(FSPath(e.folder)) : nothing
-  found = d isa AbstractDirectory ? entries(e, d) : FSObject[]
+  found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
   d isa AbstractDirectory && (e.entries[e.folder] = d)
   e.listed = String[joinpath(e.folder, o.path.name) for o in found]
   foreach((path, o) -> e.entries[path] = o, e.listed, found)
@@ -278,7 +290,7 @@ page_object(e) = begin
   (e.buf.view == :file && !isempty(path)) || return nothing
   haskey(e.entries, path) && return e.entries[path]
   kept = state_of(e, FoundObject).found
-  kept !== nothing && kept[1] == path && time() - kept[2] < 1 && return kept[3]
+  kept !== nothing && kept[1] == path && (STARTUP_LOADING[] || time() - kept[2] < 1) && return kept[3]
   o = try object(e, path) catch; nothing end
   state_of(e, FoundObject).found = (path, time(), o)
   o
@@ -366,7 +378,7 @@ text_object(e) = begin
   haskey(e.entries, path) && return e.entries[path]
   s = state_of(e, TextObjectKept)
   kept = s.found
-  kept !== nothing && kept[1] == path && time() - kept[2] < 1 && return kept[3]
+  kept !== nothing && kept[1] == path && (STARTUP_LOADING[] || time() - kept[2] < 1) && return kept[3]
   o = try object(e, path) catch; nothing end
   s.found = (path, time(), o)
   o
@@ -626,7 +638,16 @@ describe_window(e::Editor) = begin
   folder_pages_tick!(e)   # it can show a folder in the page: before all from zoom_tick! down that asks which file shows
   startup_tick!(e)  # the words under the top bar: after remote_tick!, whose words it shows in this frame, and before bar_tick!, since it reads where the bar was
   frame_ticks!(e)   # the work with no order, which each file added with `each_frame!`: before bar_tick!, as words of it can hang from the bar
-  foreach(f -> f(e), values(EACH_FRAME))   # what code from the startup page does in each frame, like a look for new email
+  # On a live window's very first frame (or while startup.md is still loading on
+  # a worker thread), paint the page before running startup extensions' EACH_FRAME hooks.
+  if !STARTUP_LOADING[] && !isempty(EACH_FRAME)
+    if win !== nothing && isopen(win) && !haskey(e.nodes, :painted)
+      e.nodes[:painted] = true
+      redraw_in!(e, 0)
+    else
+      foreach(f -> Base.invokelatest(f, e), values(EACH_FRAME))   # what code from the startup page does in each frame, like a look for new email
+    end
+  end
   zoom_tick!(e)     # after all that scrolls or shows another file: the page under what fills the window stays where it was
   slide_tick!(e)    # after all that moves the caret or changes the text: the caret's slide shows, and the slides have no caret and no sidebar
   screen_tick!(e)   # before bar_tick!: a bar that hides in full screen goes in the frame that the window fills its screen
@@ -667,7 +688,7 @@ describe_window(e::Editor) = begin
     win.wake = soon ? 0.05 : win.focus === e ? 0.51 - mod(time() - e.blink, 0.5) :
                win.focus === nothing ? 0.0 : 0.25
   end
-  window_view(e, window_object(e))
+  Base.invokelatest(window_view, e, window_object(e))
 end
 
 # The window is made by `window_view`, for the object of the file or the folder

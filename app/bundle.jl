@@ -44,6 +44,7 @@
 module Bundle
 
 using JuliaC, Kip
+import Pkg, TOML
 @use "./facts" => Facts
 
 option(name, default) = get(ENV, "APP_$name", default)
@@ -82,6 +83,28 @@ prepare_project() = begin
   kip = option("KIP", "")
   isempty(kip) || run(`$(Base.julia_cmd()) --startup-file=no --project=$project -e "using Pkg; Pkg.develop(path=ARGS[1])" $kip`)
   project
+end
+
+"Comma-separated UUIDs of packages in `project`'s Manifest.toml that a registry lists, so the built app doesn't have to scan registries on every start"
+registered_manifest_uuids(project) = begin
+  manifest = joinpath(project, "Manifest.toml")
+  isfile(manifest) || return ""
+  regs = try Pkg.Registry.reachable_registries() catch; return "" end
+  isempty(regs) && return ""
+  parsed = TOML.parsefile(manifest)
+  deps = get(parsed, "deps", Dict())
+  out = String[]
+  for entries in values(deps), entry in entries
+    u = get(entry, "uuid", nothing)
+    u isa AbstractString || continue
+    uuid = try Base.UUID(u) catch; continue end
+    any(r -> haskey(r, uuid), regs) && push!(out, String(u))
+  end
+  for id in keys(Base.loaded_modules)
+    id.uuid === nothing && continue
+    any(r -> haskey(r, id.uuid), regs) && push!(out, string(id.uuid))
+  end
+  join(sort!(unique!(out)), ",")
 end
 
 # --- the packages Kip gets from GitHub ------------------------------------------
@@ -171,6 +194,7 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   # those while it builds an app, so Kip includes the files directly instead.
   ENV["KIP_FROZEN"] = "1"
   ENV["KIP_DIR"] = package_links(packages)
+  ENV["APP_REGISTERED"] = registered_manifest_uuids(project)
   changed = uncommitted(packages)
   isempty(changed) || println("Building with the changes that aren't committed in ", join(changed, ", ", " and "))
 
@@ -406,7 +430,7 @@ end
 # The libraries the app calls into. Each package that wraps a library loads all
 # of that library's files when the app starts, so many more load than are used.
 # ICU is one: Skia's package lists it, but Skia on macOS uses Apple's text APIs.
-const called = ("libskia", "libglfw", "libfontconfig")
+const called = ("libskia", "libglfw", "libfontconfig", "libsqlite3")
 
 install_name(path) = String(strip(last(split(readchomp(`otool -D $path`), '\n'))))
 links(path) = [String(first(split(strip(l)))) for l in split(readchomp(`otool -L $path`), '\n')[2:end]]

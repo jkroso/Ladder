@@ -43,7 +43,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        inside_path, issettings, job_tip, ladder_runs, load_settings!, make_job!, mark, mark_pointed,
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
-       rename_key!, ring_part, run_startup!, scrub!, settings_page, show_no_file!, startup_page!,
+       rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
        toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object
 
 "The editor of the window that `node`, a part of a page, is part of"
@@ -865,6 +865,12 @@ function ring_part end
 
 "Run the code of the startup page: each of its `julia` blocks, from the top, in one module, which this gives."
 function run_startup! end
+
+"Run the code of the startup page on a background worker thread so the window opens immediately."
+function start_startup_async! end
+
+"Refresh open windows on thread 1 once background startup has finished loading extensions."
+function refresh_after_startup! end
 
 "Take hold of the number at `found`, which `scrub_at` gave, with the mouse at `pos`"
 function scrub! end

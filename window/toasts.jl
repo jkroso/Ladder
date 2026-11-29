@@ -155,7 +155,8 @@ open_editor(args) = begin
   Agent.announce()   # an agent's script knows from now on that this Ladder can send it a page
   home = startup_page!()
   Folders.page!()   # the page that lists what you ignore, which the Settings page links to
-  run_startup!(home)
+  async_startup = Threads.nthreads(:default) >= 2 && isfile(home)
+  async_startup || run_startup!(home)
   was = isempty(paths) ? take_place!() : nothing
   # The code of the startup page can have made methods since this function started, like those of a kind of folder
   e = was === nothing ? build_editor(isempty(paths) ? home : paths[1]) : Base.invokelatest(place_editor, was)
@@ -166,11 +167,12 @@ open_editor(args) = begin
   e.size = paper_window(screen_room(), e.side)
   w = window!(e, title="Ladder", size=e.size)
   was === nothing || put_place!(e, was)
+  async_startup && start_startup_async!(home)
   # This returns when the last window has closed. The window is drawn with the methods of the startup page's code too.
   Base.invokelatest(display, w)
   keep_place!(quit_editor(e))
   # What code from the startup page does last, like the end of a look for email
-  foreach(f -> Base.invokelatest(f), values(AT_QUIT))
+  STARTUP_LOADING[] || foreach(f -> Base.invokelatest(f), values(AT_QUIT))
   # Each extension moves up to the new code that Ladder fetched, which loads the next time that Ladder opens
   x = Update.extensions()
   Update.quit!(x)

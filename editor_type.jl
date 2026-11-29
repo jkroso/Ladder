@@ -10,6 +10,7 @@
 @use "./blocks/spreadsheet" Value
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use "./look" exports...
+@use "./shared" SyncDict
 @use "./flow" exports...
 @use "./buffer" exports...
 @use "./folder_page" exports...
@@ -745,13 +746,13 @@ the page with levels of its own. See "the top of an email" in email_head.jl.
 end
 
 "What code does in each frame of each window: `f(e)`"
-const EACH_FRAME = Dict{Symbol,Any}()
+const EACH_FRAME = SyncDict{Symbol,Any}()
 
 "What code does when Ladder quits, after its last window has closed: `f()`"
-const AT_QUIT = Dict{Symbol,Any}()
+const AT_QUIT = SyncDict{Symbol,Any}()
 
 "More buttons for the right end of the top bar, for the page that shows: `f(e)` gives the nodes, or `()`"
-const BAR_PARTS = Dict{Symbol,Any}()
+const BAR_PARTS = SyncDict{Symbol,Any}()
 
 """
 What a button of the top bar does, when code from the startup page made it
@@ -762,7 +763,7 @@ A button that turns something on and off can have `on=f(e)`, which is true
 while that's on: the button is shaded then, as the sidebar's button is. A
 button whose work takes a while can have `busy=f(e)`: it spins while that's true.
 """
-const BUTTONS = Dict{Symbol,Any}()
+const BUTTONS = SyncDict{Symbol,Any}()
 
 """
 An agent that Ladder can start: the name that Settings shows, its command,

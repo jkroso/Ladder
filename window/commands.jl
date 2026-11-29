@@ -1268,11 +1268,11 @@ end
 # writes a method for the type: see `list_files!`.
 
 "More names for the code of a window's pages: `f(m, e)` adds them to the module `m` that the code runs in"
-const PAGE_NAMES = Dict{Symbol,Any}()
+const PAGE_NAMES = SyncDict{Symbol,Any}()
 "A key that code takes while a field of a live block has the keyboard: `f(e, w, K)` is true when it took the key `K`"
-const FIELD_KEYS = Dict{Symbol,Any}()
+const FIELD_KEYS = SyncDict{Symbol,Any}()
 "More folders whose pages show in the settings window as pages of the settings, each by a name"
-const SETTINGS_FOLDERS = Dict{Symbol,String}()
+const SETTINGS_FOLDERS = SyncDict{Symbol,String}()
 
 """
 Add a kind of block to the Insert menu of a page, before the item called
@@ -1292,7 +1292,11 @@ add_insert!(name::AbstractString, lines, caret; before="Link Card") = begin
 end
 
 "The buttons that code from the startup page adds to the top bar for the page that shows"
-bar_parts(e) = Tuple(Iterators.flatten(f(e) for f in values(BAR_PARTS)))
+bar_parts(e) = begin
+  loading = STARTUP_LOADING[]
+  allowed = loading ? STARTUP_BUILTIN_BAR_KEYS[] : nothing
+  Tuple(Iterators.flatten(Base.invokelatest(f, e) for (k, f) in pairs(BAR_PARTS) if !loading || k in allowed))
+end
 
 # `add_commands!` is in additions.jl, with `add_command!`.
 

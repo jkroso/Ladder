@@ -140,7 +140,7 @@ Show the file that showed before the one that shows now. It's false when no
 file showed before. A folder's own page can take a step back of its own first,
 as the page of a repository goes from a commit back to its files: see `page_back!`.
 """
-go_back!(e) = (o = page_object(e); o !== nothing && page_back!(e, o)) || step_back!(e, e.back, e.ahead)
+go_back!(e) = (o = page_object(e); o !== nothing && Bool(Base.invokelatest(page_back!, e, o))) || step_back!(e, e.back, e.ahead)
 
 "Show the file that `go_back!` left. It's false when there is none, or when another file was opened since."
 go_forward!(e) = step_back!(e, e.ahead, e.back)

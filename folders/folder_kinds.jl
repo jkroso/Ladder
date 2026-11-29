@@ -492,7 +492,7 @@ site's name, like "x.com": see "a site with a viewer of its own". The folder
 is the one of that name in the browser folder, wherever the browser folder is.
 Code from the startup page adds a site here.
 """
-const SITE_KINDS = Dict{String,Any}()
+const SITE_KINDS = SyncDict{String,Any}()
 
 "The kind that Ladder gives the folder at `path` by itself, from where it is or from what's in it. It's `FS.Directory` for a folder of no kind."
 found_kind(path::AbstractString) = begin

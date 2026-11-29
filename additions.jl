@@ -9,10 +9,10 @@
 #     add_command!(push_branch!, name=:push, title="Send the branch's new commits")   # git_page.jl
 #     each_frame!(publish_tick!)                                                       # blog_page.jl
 
-@use "./shared" open_palette!
+@use "./shared" open_palette! STARTUP_LOADING
 
 export ADDED_COMMANDS, Command, FRAME_TICKS, add_command!, add_commands!, each_frame!, first_words,
-       frame_ticks!, list_commands!
+       frame_ticks!, list_commands!, flush_commands!
 
 # --- commands ----------------------------------------------------------------------------
 
@@ -60,13 +60,33 @@ kind, its keys, and what it does. A command that has the name of one that's
 in the group takes its place. Two groups can each have a command with one
 name: see `COMMANDS`.
 """
+const PENDING_COMMANDS_LOCK = ReentrantLock()
+const PENDING_COMMANDS = Tuple{String,Vector{Command}}[]
+
 add_commands!(group::AbstractString, commands) = begin
+  if STARTUP_LOADING[] && Threads.threadid() != 1
+    @lock PENDING_COMMANDS_LOCK push!(PENDING_COMMANDS, (String(group), collect(Command, commands)))
+    return nothing
+  end
   for c in commands
     k = findfirst(((g, o),) -> g == group && o.name == c.name, ADDED_COMMANDS)
     k === nothing ? push!(ADDED_COMMANDS, String(group) => c) : (ADDED_COMMANDS[k] = String(group) => c)
   end
   # Until commands.jl has loaded there are no lists to put them in. It takes them from `ADDED_COMMANDS` when it makes the lists.
   isempty(methods(list_commands!)) || list_commands!(group, commands)
+  nothing
+end
+
+"Apply commands that a background startup thread registered, on thread 1"
+flush_commands!() = begin
+  queued = @lock PENDING_COMMANDS_LOCK begin
+    out = copy(PENDING_COMMANDS)
+    empty!(PENDING_COMMANDS)
+    out
+  end
+  for (group, commands) in queued
+    add_commands!(group, commands)
+  end
   nothing
 end
 

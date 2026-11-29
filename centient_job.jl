@@ -220,7 +220,7 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   side = max(isempty(more) && isempty(checks) ? 250px : 330px, said) + (isempty(mode) ? 0px : MODE_W)
   # What the page itself puts at the right end, like its buttons, has the room that it needs there, with the bar's
   # own parts. So a page's buttons never lie over the middle of the bar, which would take their clicks.
-  own_ends = shown ? page_actions(e, page_object(e)) : ()
+  own_ends = shown ? (o = page_object(e); o === nothing ? () : Base.invokelatest(page_actions, e, o)) : ()
   isempty(own_ends) || (side = max(side, describe(Row(Alignment.Start, own_ends...), (9999px, 9999px)).width + 10px + said + LOCK_W +
                                          (isempty(mode) ? 0px : MODE_W) + (isempty(outside) ? 0px : 40px)))
   ended_rename!(e)
@@ -245,7 +245,7 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   # A side menu with a compact form is always there, so the bar's own button that shows and hides the sidebar goes.
   # The menu can have a button of its own in that place: see `side_button`.
   toggles = !full && side_least(e) == 0px
-  own_button = full || toggles ? nothing : side_button(window_parts(e).side_menu)
+  own_button = full || toggles ? nothing : (m = window_parts(e).side_menu; m === nothing ? nothing : Base.invokelatest(side_button, m))
   buttons = full ? () : ((toggles ? (button(e, :panel, "layout-sidebar"),) : own_button === nothing ? () : (own_button,))..., hidden_button(e)...)
   # The two arrows are at the sidebar's right edge, as far in as the right end of a row of its list. They
   # ride on that edge while the sidebar slides open, once it has passed the other buttons.
@@ -308,7 +308,7 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
       (page_covered(e) || nofile(e) ? right_part(e) :
        readonly(b) && (page_object(e) isa BlogFolder || page_object(e) isa NewsFolder) ? (more..., mode..., outside...) :
        shown ? (own_ends..., (isempty(b.about) ? () : (said_part(b.about, side - LOCK_W - (isempty(outside) ? 0px : 40px) - (isempty(mode) ? 0px : MODE_W + grown)),))...,
-                      (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || !shows_lock(e, page_object(e)) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session and a CSV file
+                      (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || !(o = page_object(e); o === nothing ? true : Bool(Base.invokelatest(shows_lock, e, o))) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session and a CSV file
                       mode...,
                       outside...,
                       right_part(e)...) :   # as a folder in a repository has git's panel
