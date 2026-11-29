@@ -22,6 +22,7 @@
 @use "./blog_page" exports...
 @use "./git_page" exports...
 @use "./news_page" exports...
+@use "../video/video_view" VideoDirectory
 
 export ask_web_folders!, FOLDER_PAGE_KINDS, folder_page_lines, FOLDER_PAGE_STOPPED,
        FOLDER_PAGES_DUE, FOLDER_PAGES_RAN, folder_pages_tick!, FOLDER_PAGES_WORLD, folder_pages!,
@@ -538,7 +539,7 @@ end
 kind_name(T::Type) = replace(replace(string(nameof(T)), r"Directory$" => ""), r"(?<=[a-z0-9])(?=[A-Z])" => " ")
 
 "The kinds of folder of Ladder's own that Show Folder As offers. Code from the startup page can add a type of Ladder's."
-const OWN_KINDS = Any[DesktopDirectory, NotesDirectory, BlogDirectory, DownloadsDirectory, PicturesDirectory, ScreenshotsDirectory, NewsDirectory]
+const OWN_KINDS = Any[DesktopDirectory, NotesDirectory, BlogDirectory, DownloadsDirectory, PicturesDirectory, ScreenshotsDirectory, NewsDirectory, VideoDirectory]
 
 """
 A kind of folder, for a command to take. `from` is one of Ladder's own types,

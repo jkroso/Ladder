@@ -250,16 +250,16 @@ end
 
 base_dir(v::VideoView)::String = isempty(v.path) ? pwd() : dirname(abspath(v.path))
 
-function file_part(v::VideoView, room, ground)
+function file_part(v, room, ground)
   t = theme(v)
   name = isempty(v.path) ? "Untitled.cut" : basename(v.path)
   label = edited(v) ? "$name — edited" : name
   words(label, 12.5px; color=t.text, weight="Medium")
 end
 
-corner_room(::VideoView) = 0px
-button_line(::VideoView) = nothing
-edge_rounds(::VideoView) = nothing
+corner_room(v) = 0px
+button_line(v) = nothing
+edge_rounds(v) = nothing
 
 "Hook to detect when a text input has keyboard focus so bare shortcuts pass through."
 editing_text(::VideoView, w) = w !== nothing && w.focus isa TextInput
@@ -295,9 +295,23 @@ function _cancel_drag!(v::VideoView)
   v
 end
 
+"Flush any focused inspector text input (`:insp_text` or `:insp_bg`) before saving."
+function _flush_focused_inputs!(v::VideoView)
+  w = window_of(v)
+  w === nothing && return nothing
+  f = w.focus
+  if f === get(v.parts, :insp_text, nothing)
+    apply_inspector_text!(v) || (v.text_edit_ver = -1)
+  elseif f === get(v.parts, :insp_bg, nothing)
+    apply_project_bg!(v) || (v.bg_edit_ver = -1)
+  end
+  nothing
+end
+
 "Save the document to disk, updating `disk_mtime` and showing a brief toast."
 function save!(v::VideoView)::Bool
   v.readonly && return false
+  _flush_focused_inputs!(v)
   doc = load!(v)
   target = isempty(doc.path) ? v.path : doc.path
   if isempty(target)
@@ -463,6 +477,28 @@ function _request_waveform!(v::VideoView, abs_path::String)
   nothing
 end
 
+"Poll running background transcriptions and exports; returns `true` while any remain active."
+function poll_background!(v::VideoView)::Bool
+  Media.poll_transcriptions!(v.transcripts)
+  if v.export_job !== nothing && !v.export_job.done
+    if Export.poll!(v.export_job)
+      if v.export_job.ok
+        set_status!(v, "Exported $(basename(v.export_job.out_path))"; duration=4.0)
+      else
+        set_status!(v, "Export failed: $(v.export_job.problem)"; duration=5.0)
+      end
+    end
+  end
+  !isempty(v.transcripts.active) || (v.export_job !== nothing && !v.export_job.done)
+end
+
+"Pause both the timeline clock and all active native clip players."
+function pause!(v::VideoView)
+  Playback.pause!(v.clock)
+  Playback.pause_all!(v.pool)
+  v
+end
+
 """
 Advance playback clock, synchronize the `ClipPool`, poll transcriptions,
 waveforms, media probes, and export jobs. Returns `true` when another frame should be scheduled.
@@ -474,26 +510,14 @@ function tick!(v::VideoView)::Bool
   _sync_text_inputs!(v)
   Playback.tick!(v.clock, doc.cut)
   Playback.sync!(v.pool, doc.cut, v.clock; base_dir=base_dir(v))
-  Media.poll_transcriptions!(v.transcripts)
-
-  if v.export_job !== nothing && !v.export_job.done
-    if Export.poll!(v.export_job)
-      if v.export_job.ok
-        set_status!(v, "Exported $(basename(v.export_job.out_path))"; duration=4.0)
-      else
-        set_status!(v, "Export failed: $(v.export_job.problem)"; duration=5.0)
-      end
-    end
-  end
+  bg_active = poll_background!(v)
 
   playing = v.clock.playing
-  transcribing = !isempty(v.transcripts.active)
-  exporting = v.export_job !== nothing && !v.export_job.done
   buffering = any(cp -> !Playback.failed(cp) && !Playback.ready(cp), values(v.pool.players))
   pending_wf = _has_pending_waveforms(v)
   pending_pr = _has_pending_probes(v)
 
-  playing || transcribing || exporting || buffering || pending_wf || pending_pr
+  playing || bg_active || buffering || pending_wf || pending_pr
 end
 
 "Pause playback, release native players and image caches, and cancel any active export."
@@ -2381,13 +2405,6 @@ onkey(v::VideoView, ev::KeyPress{K}) where K = begin
   # Command shortcuts (never swallow unhandled ⌘ keys like ⌘E, ⌘W, ⌘Q, ⌘P)
   if cmd
     if only_cmd && K == Keys.s && !v.readonly
-      if in_text
-        if w.focus === get(v.parts, :insp_text, nothing)
-          apply_inspector_text!(v) || (v.text_edit_ver = -1)
-        elseif w.focus === get(v.parts, :insp_bg, nothing)
-          apply_project_bg!(v) || (v.bg_edit_ver = -1)
-        end
-      end
       save!(v)
       redraw_in!(v, 0)
       return handled
@@ -3545,7 +3562,7 @@ describe(v::VideoView) = begin
 end
 
 export VideoView, ViewerCanvas, TimelineCanvas,
-       load!, edited, save!, reload!, tick!, close!, base_dir,
+       load!, edited, save!, reload!, tick!, poll_background!, pause!, close!, base_dir,
        file_part, corner_room, button_line, edge_rounds,
        ordered_tracks, time_to_x, x_to_time, snap_time, hit_timeline, viewer_comp_rect,
        describe_side_panel, describe_media_panel, describe_transcript_panel,
