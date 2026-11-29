@@ -107,9 +107,6 @@ end
 "An editor that shows no file yet"
 blank_editor() = begin
   e = Editor()
-  load_sheet_font()
-  load_omni_font()
-  load_site_font()
   window_parts(e).input = own!(e, TextInput(placeholder="Find a file", font_family=SANS, font_size=15px,
                                               look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text)))
   e
@@ -606,6 +603,7 @@ hold!(e::Editor, ::Nothing) = (next_frame(e).hold = nothing; nothing)
 describe_window(e::Editor) = begin
   # A page of a blog looks as the blog's site does, whatever the theme. Text laid out in the other look is laid out again.
   look = page_look(e)
+  look == :site && load_site_font()
   look == e.look || (e.look = look; restyle!(e))
   colours_over[], pane_dark[] = nothing, false   # the page's colours, whatever the last frame left
   use!(look == :site ? SITE : look == :news ? NEWS : getproperty(THEMES, e.theme))

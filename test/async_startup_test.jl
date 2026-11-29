@@ -100,6 +100,40 @@ try
     K.untoast!(:startup)
     close(w)
   end
+
+  @testset "startup_stanzas prioritizes the active folder's extension and falls back on custom code" begin
+    write(K.startup_page(), """
+    # Startup
+
+    ```julia
+    @use "github.com/jkroso/Mail.lad" => Mail
+    Mail.start(Ladder)
+    @use "github.com/jkroso/Centient.lad" => Books
+    Books.start(Ladder)
+    @use "github.com/jkroso/X.lad" => X
+    X.start(Ladder)
+    ```
+    """)
+    stanzas = K.startup_stanzas(K.startup_page())
+    @test stanzas !== nothing && length(stanzas) == 3
+    @test [s.name for s in stanzas] == ["Mail", "Centient", "X"]
+    @test K.match_startup_stanza(stanzas, "/Users/jake/Mail/Inbox") == 1
+    @test K.match_startup_stanza(stanzas, "/Users/jake/Centient/Acme") == 2
+    @test K.match_startup_stanza(stanzas, "/Users/jake/web/x.com/home") == 3
+    @test K.match_startup_stanza(stanzas, "/Users/jake/welcome/examples.md") === nothing
+
+    # Custom code disables reordering
+    write(K.startup_page(), """
+    # Startup
+
+    ```julia
+    x = 1
+    @use "github.com/jkroso/Mail.lad" => Mail
+    Mail.start(Ladder)
+    ```
+    """)
+    @test K.startup_stanzas(K.startup_page()) === nothing
+  end
 finally
   K.SETTINGS_FILE[] = was_settings
   K.STARTUP_FOLDER[] = was_startup

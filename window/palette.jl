@@ -146,8 +146,11 @@ const OMNI_NAME, OMNI_MATCH = "SemiBold", "Heavy"
 # The keys beside a command stay in the Mac's font, because Manrope has no ⌘, ⇧, ⌥ or ⌃.
 const OMNI_FONT_FILES = [normpath(joinpath(@__DIR__, "..", "fonts", "Manrope-$w.ttf")) for w in ("Regular", "Medium", "SemiBold", "Bold", "ExtraBold")]
 const omni_family = Ref(SANS)
+const OMNI_LOADED = Ref(false)
+const SITE_LOADED = Ref(false)
+__init__() = (OMNI_LOADED[] = false; SITE_LOADED[] = false)
 "The family of the palette's text: Manrope once its files are read, and the Mac's font before that or without them"
-omni_font() = omni_family[]
+omni_font() = (OMNI_LOADED[] || load_omni_font(); omni_family[])
 """
 `family`, after the font files `files` are read, or else `fallback`: when a
 file isn't there, or can't be read. The app's self-test runs where it can see
@@ -155,17 +158,16 @@ Ladder's folder but can't read what's in it.
 """
 font_from(files, family, fallback) = all(isfile, files) && (try foreach(register_font, files); true catch; false end) ? family : fallback
 """
-Read the palette's font from its files. As with the sheet's font, a built app
-forgets them when it starts. The files are looked for each time, not when the
-app is built, because a built app can run on a Mac that doesn't have them.
+Read the palette's font from its files once per process. As with the sheet's font,
+a built app forgets registered fonts when it starts, so `__init__` resets the flag.
 """
-load_omni_font() = omni_family[] = font_from(OMNI_FONT_FILES, "Manrope", SANS)
+load_omni_font() = (OMNI_LOADED[] && return omni_family[]; OMNI_LOADED[] = true; omni_family[] = font_from(OMNI_FONT_FILES, "Manrope", SANS))
 
 # The text of a page of a blog is in Literata, the typeface of the blog's site. fonts/ has its upright and
 # italic faces in three weights, with the font's licence (Literata-OFL.txt). Without them it's in Charter.
 const SITE_FONT_FILES = [normpath(joinpath(@__DIR__, "..", "fonts", "Literata-$s.ttf")) for s in ("Regular", "Italic", "SemiBold", "SemiBoldItalic", "Bold", "BoldItalic")]
-"Read the typeface of a blog's pages from its files, as `load_omni_font` reads the palette's"
-load_site_font() = SITE_FONT[] = font_from(SITE_FONT_FILES, "Literata", SERIF)
+"Read the typeface of a blog's pages from its files once per process, as `load_omni_font` reads the palette's"
+load_site_font() = (SITE_LOADED[] && return SITE_FONT[]; SITE_LOADED[] = true; SITE_FONT[] = font_from(SITE_FONT_FILES, "Literata", SERIF))
 """
 The name of the face of the palette's font for `weight`. A font from a file is
 found only by the name of its weight, spelled as UI.jl spells it: \"SemiBold\",
