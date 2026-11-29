@@ -1,7 +1,9 @@
-# Tests for pdf/document.jl. Run them with `julia -O0 --project=. test/pdf_model_test.jl`.
+# Tests for pdf/document.jl and pdf/commands.jl.
+# Run them with `julia -O0 --project=. test/pdf_model_test.jl`.
 
-@use Test: @test, @testset
+@use Test: @test, @testset, @test_throws
 @use "../pdf/document" => PDF
+@use "../pdf/commands" => PDFCmd
 
 @testset "Rect geometry" begin
   r0 = PDF.Rect()
@@ -391,4 +393,589 @@ end
   @test edge_parsed["prénom"] == "José — 日本語"
   @test edge_parsed["lead_nl"] == "\nSecond line"
   @test edge_parsed["trail_nl"] == "First line\n"
+end
+
+
+# ---------------------------------------------------------------------------
+# Command Layer Tests (pdf/commands.jl)
+# ---------------------------------------------------------------------------
+
+function _sample_doc()
+  p1 = PDF.PageInfo(index=1, source_index=1, width=612, height=792)
+  p2 = PDF.PageInfo(index=2, source_index=2, width=612, height=792)
+  p3 = PDF.PageInfo(index=3, source_index=3, width=612, height=792)
+  PDF.Document(
+    path="/tmp/sample.pdf",
+    title="Sample",
+    pages=[p1, p2, p3],
+    fields=[
+      PDF.FormField(id="f1", name="full_name", kind=:text, page=1, rect=PDF.Rect(50, 700, 200, 20), value="Alice"),
+      PDF.FormField(id="f2", name="code", kind=:text, page=1, rect=PDF.Rect(50, 660, 100, 20), value="", max_len=5),
+      PDF.FormField(id="f3", name="locked", kind=:text, page=1, rect=PDF.Rect(50, 620, 100, 20), value="fixed", read_only=true),
+      PDF.FormField(id="f4", name="agree", kind=:checkbox, page=2, rect=PDF.Rect(50, 700, 16, 16), on_state="Agree", checked=false),
+      PDF.FormField(id="r1", name="tier", kind=:radio, page=2, rect=PDF.Rect(50, 660, 16, 16), on_state="Basic", checked=true),
+      PDF.FormField(id="r2", name="tier", kind=:radio, page=2, rect=PDF.Rect(120, 660, 16, 16), on_state="Pro", checked=false),
+      PDF.FormField(id="r3", name="tier", kind=:radio, page=2, rect=PDF.Rect(190, 660, 16, 16), on_state="Max", checked=false),
+      PDF.FormField(id="c1", name="country", kind=:choice, page=3, rect=PDF.Rect(50, 700, 150, 20), value="AU", options=["AU", "NZ", "CA"]),
+      PDF.FormField(id="sf1", name="detected_date", kind=:text, page=3, rect=PDF.Rect(50, 650, 100, 20), value="2026-01-01", synthetic=true),
+    ],
+    annotations=[
+      PDF.Annot(id="a1", kind=:freetext, page=1, rect=PDF.Rect(100, 500, 120, 30), text="Hello"),
+      PDF.Annot(id="a2", kind=:note, page=2, rect=PDF.Rect(200, 400, 24, 24), text="Check this"),
+      PDF.Annot(id="a3", kind=:stamp, page=3, rect=PDF.Rect(300, 300, 80, 30), stamp_label="DRAFT"),
+    ],
+    outline=[
+      PDF.OutlineNode(title="Part 1", page=1, children=[
+        PDF.OutlineNode(title="Sub 1.1", page=2),
+        PDF.OutlineNode(title="Sub 1.2", page=3),
+      ]),
+      PDF.OutlineNode(title="Part 2", page=2),
+      PDF.OutlineNode(title="Appendix", page=3),
+    ],
+    page_texts=["Page one text", "Page two text", "Page three text"],
+    text_edits=[
+      PDF.TextEdit(id="t1", page=1, rect=PDF.Rect(10, 10, 50, 12), original="foo", replacement="bar"),
+      PDF.TextEdit(id="t2", page=3, rect=PDF.Rect(20, 20, 50, 12), original="baz", replacement="qux"),
+    ],
+    redactions=[
+      PDF.Redaction(id="red1", page=2, rect=PDF.Rect(10, 20, 80, 14), label="PII"),
+      PDF.Redaction(id="red2", page=3, rect=PDF.Rect(30, 40, 80, 14), label="SSN"),
+    ],
+  )
+end
+
+@testset "EditState undo/redo, versions, and batch!" begin
+  s = PDFCmd.EditState(_sample_doc())
+  @test !PDFCmd.edited(s)
+  @test !PDFCmd.can_undo(s)
+  @test !PDFCmd.can_redo(s)
+  @test PDFCmd.undo_label(s) == ""
+  @test PDFCmd.redo_label(s) == ""
+  @test !PDFCmd.undo!(s)
+  @test !PDFCmd.redo!(s)
+
+  # Basic edit + mark_saved! + undo back to saved_version + redo
+  @test PDFCmd.set_field!(s, "full_name", "Bob")
+  @test s.doc.fields[1].value == "Bob"
+  @test PDFCmd.edited(s)
+  @test PDFCmd.can_undo(s)
+  @test !PDFCmd.can_redo(s)
+  @test !isempty(PDFCmd.undo_label(s))
+
+  PDFCmd.mark_saved!(s)
+  @test !PDFCmd.edited(s)
+  saved_v = s.version
+
+  @test PDFCmd.set_field!(s, "full_name", "Carol")
+  @test PDFCmd.edited(s)
+  @test s.version != saved_v
+
+  # Undo back to saved_version -> edited(s) becomes false again!
+  @test PDFCmd.undo!(s)
+  @test s.doc.fields[1].value == "Bob"
+  @test s.version == saved_v
+  @test !PDFCmd.edited(s)
+  @test PDFCmd.can_redo(s)
+  @test !isempty(PDFCmd.redo_label(s))
+
+  # Redo -> edited(s) is true again
+  @test PDFCmd.redo!(s)
+  @test s.doc.fields[1].value == "Carol"
+  @test PDFCmd.edited(s)
+
+  # Diverging history: save at Carol, undo to Bob, make new edit Dave -> saved_version unreachable!
+  PDFCmd.mark_saved!(s)
+  @test !PDFCmd.edited(s)
+  @test PDFCmd.undo!(s) # back to Bob
+  @test PDFCmd.edited(s)
+  @test PDFCmd.set_field!(s, "full_name", "Dave")
+  @test !PDFCmd.can_redo(s)
+  @test PDFCmd.edited(s) # MUST stay true even though version advanced by 1 step!
+  @test PDFCmd.undo!(s) # back to Bob
+  @test PDFCmd.edited(s)
+  @test PDFCmd.redo!(s) # forward to Dave
+  @test s.doc.fields[1].value == "Dave"
+  @test PDFCmd.edited(s)
+
+  # Snapshot immutability across repeated undo/redo + edits
+  @test PDFCmd.undo!(s) # Bob
+  @test s.doc.fields[1].value == "Bob"
+  @test PDFCmd.redo!(s) # Dave
+  @test s.doc.fields[1].value == "Dave"
+  @test PDFCmd.undo!(s) # Bob
+  @test s.doc.fields[1].value == "Bob"
+
+  # max_undo cap
+  s_cap = PDFCmd.EditState(_sample_doc(); max_undo=3)
+  for i in 1:6
+    PDFCmd.set_field!(s_cap, "full_name", "Name $i")
+  end
+  @test length(s_cap.undo) == 3
+  @test PDFCmd.undo!(s_cap) && s_cap.doc.fields[1].value == "Name 5"
+  @test PDFCmd.undo!(s_cap) && s_cap.doc.fields[1].value == "Name 4"
+  @test PDFCmd.undo!(s_cap) && s_cap.doc.fields[1].value == "Name 3"
+  @test !PDFCmd.undo!(s_cap)
+
+  # batch!: single UndoStep for multiple commands, nested batch!
+  s_b = PDFCmd.EditState(_sample_doc())
+  res = PDFCmd.batch!(s_b, "Fill Application") do
+    PDFCmd.set_field!(s_b, "full_name", "Eve")
+    PDFCmd.batch!(s_b, "Inner Step") do
+      PDFCmd.set_field!(s_b, "agree", true)
+      PDFCmd.set_field!(s_b, "tier", "Pro")
+    end
+    :done
+  end
+  @test res == :done
+  @test length(s_b.undo) == 1
+  @test PDFCmd.undo_label(s_b) == "Fill Application"
+  @test s_b.doc.fields[1].value == "Eve"
+  @test s_b.doc.fields[4].checked == true
+  @test s_b.doc.fields[6].checked == true
+  @test s_b.doc.fields[5].checked == false
+
+  @test PDFCmd.undo!(s_b)
+  @test s_b.doc.fields[1].value == "Alice"
+  @test s_b.doc.fields[4].checked == false
+  @test s_b.doc.fields[5].checked == true
+  @test s_b.doc.fields[6].checked == false
+
+  # No-op batch pushes no undo step
+  s_noop = PDFCmd.EditState(_sample_doc())
+  PDFCmd.batch!(s_noop, "Empty") do
+    PDFCmd.set_field!(s_noop, "locked", "try")
+  end
+  @test !PDFCmd.can_undo(s_noop)
+  @test !PDFCmd.edited(s_noop)
+
+  # Exception rollback in outermost batch!
+  s_err = PDFCmd.EditState(_sample_doc())
+  @test_throws ErrorException PDFCmd.batch!(s_err, "Failing Batch") do
+    PDFCmd.set_field!(s_err, "full_name", "Mutated")
+    error("boom")
+  end
+  @test s_err.doc.fields[1].value == "Alice"
+  @test s_err.batch_depth == 0
+  @test s_err.batch_before === nothing
+  @test !PDFCmd.can_undo(s_err)
+  @test !PDFCmd.edited(s_err)
+
+  # Caught exception rollback in nested batch!
+  s_nest = PDFCmd.EditState(_sample_doc())
+  PDFCmd.batch!(s_nest, "Outer Resilient") do
+    PDFCmd.set_field!(s_nest, "full_name", "Kept")
+    try
+      PDFCmd.batch!(s_nest, "Inner Fails") do
+        PDFCmd.set_field!(s_nest, "agree", true)
+        error("inner boom")
+      end
+    catch
+    end
+  end
+  @test s_nest.doc.fields[1].value == "Kept"
+  @test s_nest.doc.fields[4].checked == false
+  @test length(s_nest.undo) == 1
+  @test PDFCmd.undo_label(s_nest) == "Outer Resilient"
+
+  # Direct document mutation inside batch! is detected; undo!/redo! rejected inside batch!
+  s_dir = PDFCmd.EditState(_sample_doc())
+  PDFCmd.batch!(s_dir, "Rename") do
+    s_dir.doc.title = "Renamed"
+  end
+  @test length(s_dir.undo) == 1 && s_dir.doc.title == "Renamed"
+  @test PDFCmd.undo!(s_dir) && s_dir.doc.title == "Sample"
+  @test_throws ErrorException PDFCmd.batch!(s_dir, "Bad") do
+    PDFCmd.undo!(s_dir)
+  end
+end
+
+@testset "Form commands" begin
+  s = PDFCmd.EditState(_sample_doc())
+
+  # set_field! by id, by name, by_id=true
+  @test PDFCmd.set_field!(s, "f1", "Grace"; by_id=true)
+  @test s.doc.fields[1].value == "Grace"
+  @test_throws ArgumentError PDFCmd.set_field!(s, "full_name", "X"; by_id=true)
+  @test_throws ArgumentError PDFCmd.set_field!(s, "nonexistent", "X")
+
+  # No-op when value unchanged
+  u_before = length(s.undo)
+  @test !PDFCmd.set_field!(s, "full_name", "Grace")
+  @test length(s.undo) == u_before
+
+  # max_len: default preserves exact value; enforce_maxlen=true truncates
+  @test PDFCmd.set_field!(s, "code", "12345678")
+  @test s.doc.fields[2].value == "12345678"
+  @test PDFCmd.set_field!(s, "code", "ABCDEFGH"; enforce_maxlen=true)
+  @test s.doc.fields[2].value == "ABCDE"
+
+  # read_only respected unless force=true
+  @test !PDFCmd.set_field!(s, "locked", "hacked")
+  @test s.doc.fields[3].value == "fixed"
+  @test PDFCmd.set_field!(s, "locked", "override"; force=true)
+  @test s.doc.fields[3].value == "override"
+
+  # Checkbox: Bool and string variants + custom on_state case-insensitively
+  @test PDFCmd.set_field!(s, "agree", true) && s.doc.fields[4].checked
+  @test PDFCmd.set_field!(s, "agree", "false") && !s.doc.fields[4].checked
+  @test PDFCmd.set_field!(s, "agree", "1") && s.doc.fields[4].checked
+  @test PDFCmd.set_field!(s, "agree", "0") && !s.doc.fields[4].checked
+  @test PDFCmd.set_field!(s, "agree", "YES") && s.doc.fields[4].checked
+  @test PDFCmd.set_field!(s, "agree", "off") && !s.doc.fields[4].checked
+  @test PDFCmd.set_field!(s, "agree", "on") && s.doc.fields[4].checked
+  @test PDFCmd.set_field!(s, "agree", "") && !s.doc.fields[4].checked
+  @test PDFCmd.set_field!(s, "agree", "agree") && s.doc.fields[4].checked # matches on_state="Agree"
+
+  # Radio: Bool true unchecks siblings, Bool false unchecks target
+  @test PDFCmd.set_field!(s, "r2", true)
+  @test !s.doc.fields[5].checked && s.doc.fields[6].checked && !s.doc.fields[7].checked
+  @test PDFCmd.set_field!(s, "r2", false)
+  @test !s.doc.fields[5].checked && !s.doc.fields[6].checked && !s.doc.fields[7].checked
+
+  # Radio: AbstractString by on_state, by id, empty string unchecks all, invalid throws
+  @test PDFCmd.set_field!(s, "tier", "Max")
+  @test !s.doc.fields[5].checked && !s.doc.fields[6].checked && s.doc.fields[7].checked
+  @test PDFCmd.set_field!(s, "tier", "r1")
+  @test s.doc.fields[5].checked && !s.doc.fields[6].checked && !s.doc.fields[7].checked
+  @test PDFCmd.set_field!(s, "tier", "")
+  @test !s.doc.fields[5].checked && !s.doc.fields[6].checked && !s.doc.fields[7].checked
+  @test_throws ArgumentError PDFCmd.set_field!(s, "tier", "NoSuchOption")
+
+  # Choice
+  @test PDFCmd.set_field!(s, "country", "CA")
+  @test s.doc.fields[8].value == "CA"
+
+  # clear_form!: include_synthetic=false keeps synthetic fields and read-only fields
+  s_cl = PDFCmd.EditState(_sample_doc())
+  PDFCmd.set_field!(s_cl, "agree", true)
+  u_before = length(s_cl.undo)
+  cleared = PDFCmd.clear_form!(s_cl; include_synthetic=false)
+  @test cleared > 0
+  @test length(s_cl.undo) == u_before + 1
+  @test s_cl.doc.fields[1].value == ""       # full_name cleared
+  @test s_cl.doc.fields[3].value == "fixed"  # read_only preserved
+  @test !s_cl.doc.fields[4].checked          # agree cleared
+  @test !s_cl.doc.fields[5].checked          # tier r1 cleared
+  @test s_cl.doc.fields[8].value == ""       # country cleared
+  @test s_cl.doc.fields[9].value == "2026-01-01" # synthetic preserved
+  @test PDFCmd.undo!(s_cl)
+  @test s_cl.doc.fields[1].value == "Alice"
+  @test s_cl.doc.fields[4].checked == true
+
+  # clear_form! with include_synthetic=true clears synthetic too
+  PDFCmd.clear_form!(s_cl; include_synthetic=true)
+  @test s_cl.doc.fields[9].value == ""
+  @test s_cl.doc.fields[3].value == "fixed"
+
+  # apply_structured_updates! round-trip with format_structured_text + parse_structured_updates
+  s_st = PDFCmd.EditState(_sample_doc())
+  txt = PDF.format_structured_text(s_st.doc)
+  # Unchanged text produces 0 undo steps
+  PDFCmd.apply_structured_updates!(s_st, PDF.parse_structured_updates(txt))
+  @test !PDFCmd.can_undo(s_st)
+
+  edited_txt = replace(txt,
+    "full_name: Alice" => "full_name: Ada Lovelace",
+    "agree: false" => "agree: true",
+    "tier: Basic" => "tier: Max",
+    "country: AU" => "country: NZ",
+  ) * "\n"
+  updates = PDF.parse_structured_updates(edited_txt)
+  updates["unknown_extra"] = "ignored"
+  PDFCmd.apply_structured_updates!(s_st, updates)
+  @test length(s_st.undo) == 1
+  @test PDFCmd.undo_label(s_st) == "Apply Form Text Edits"
+  @test s_st.doc.fields[1].value == "Ada Lovelace"
+  @test s_st.doc.fields[4].checked == true
+  @test !s_st.doc.fields[5].checked && s_st.doc.fields[7].checked
+  @test s_st.doc.fields[8].value == "NZ"
+  @test PDFCmd.undo!(s_st)
+  @test s_st.doc.fields[1].value == "Alice"
+  @test s_st.doc.fields[5].checked == true
+
+  # set_synthetic_fields! (per-page and all-pages) without touching native fields
+  s_syn = PDFCmd.EditState(_sample_doc())
+  native_ids_before = [f.id for f in s_syn.doc.fields if !f.synthetic]
+  PDFCmd.set_synthetic_fields!(s_syn, [
+    PDF.FormField(name="p1_line", page=1, rect=PDF.Rect(50, 500, 100, 16)),
+  ]; page=1)
+  @test [f.id for f in s_syn.doc.fields if !f.synthetic] == native_ids_before
+  @test any(f -> f.synthetic && f.name == "detected_date" && f.page == 3, s_syn.doc.fields)
+  @test any(f -> f.synthetic && f.name == "p1_line" && f.page == 1 && !isempty(f.id), s_syn.doc.fields)
+
+  # Replacing all pages drops page 1 & page 3 synthetic fields, keeps native
+  PDFCmd.set_synthetic_fields!(s_syn, [
+    PDF.FormField(name="all_new", page=2, rect=PDF.Rect(50, 400, 100, 16)),
+  ])
+  @test [f.id for f in s_syn.doc.fields if !f.synthetic] == native_ids_before
+  syn_only = [f for f in s_syn.doc.fields if f.synthetic]
+  @test length(syn_only) == 1 && syn_only[1].name == "all_new"
+  @test_throws ArgumentError PDFCmd.set_synthetic_fields!(s_syn, PDF.FormField[]; page=99)
+  @test_throws ArgumentError PDFCmd.set_synthetic_fields!(s_syn, [PDF.FormField(name="bad", page=99)])
+  @test PDFCmd.undo!(s_syn)
+  @test count(f -> f.synthetic, s_syn.doc.fields) == 2
+end
+
+@testset "Annotation commands" begin
+  s = PDFCmd.EditState(_sample_doc())
+
+  # add_annot! with auto ID and deep copy isolation
+  orig = PDF.Annot(kind=:highlight, page=1, rect=PDF.Rect(10, 20, 100, 15),
+    quads=[PDF.Rect(10, 20, 50, 15), PDF.Rect(60, 20, 50, 15)], text="important")
+  added = PDFCmd.add_annot!(s, orig)
+  @test !isempty(added.id)
+  @test length(s.doc.annotations) == 4
+  orig.text = "mutated externally"
+  @test s.doc.annotations[end].text == "important"
+
+  # Reject invalid page and duplicate ID
+  @test_throws ArgumentError PDFCmd.add_annot!(s, PDF.Annot(page=0))
+  @test_throws ArgumentError PDFCmd.add_annot!(s, PDF.Annot(page=99))
+  @test_throws ArgumentError PDFCmd.add_annot!(s, PDF.Annot(id="a1", page=1))
+
+  # update_annot!
+  PDFCmd.update_annot!(s, added.id; text="updated", color="#00ff00", opacity=0.5, stroke_width=3)
+  a_ref = s.doc.annotations[end]
+  @test a_ref.text == "updated" && a_ref.color == "#00ff00" && a_ref.opacity == 0.5 && a_ref.stroke_width == 3.0
+  @test_throws ArgumentError PDFCmd.update_annot!(s, "missing"; text="x")
+  @test_throws ArgumentError PDFCmd.update_annot!(s, added.id; nonexistent_prop=123)
+
+  # move_annot!: translates rect, quads, strokes, line_points
+  PDFCmd.move_annot!(s, added.id, 15, -5)
+  @test a_ref.rect == PDF.Rect(25, 15, 100, 15)
+  @test a_ref.quads == [PDF.Rect(25, 15, 50, 15), PDF.Rect(75, 15, 50, 15)]
+  @test a_ref.line_points == (0.0, 0.0, 0.0, 0.0) # not polluted on non-line annot
+
+  line = PDFCmd.add_annot!(s, PDF.Annot(kind=:arrow, page=1, rect=PDF.Rect(10, 10, 40, 20),
+    line_points=(10.0, 10.0, 50.0, 30.0)))
+  PDFCmd.move_annot!(s, line.id, 5, 10)
+  @test line.rect == PDF.Rect(15, 20, 40, 20)
+  @test line.line_points == (15.0, 20.0, 55.0, 40.0)
+
+  # No-op move
+  u_cnt = length(s.undo)
+  PDFCmd.move_annot!(s, line.id, 0, 0)
+  @test length(s.undo) == u_cnt
+  @test_throws ArgumentError PDFCmd.move_annot!(s, "missing", 1, 1)
+
+  # resize_annot!: scales strokes proportionally on :ink and :signature
+  sig = PDFCmd.add_annot!(s, PDF.Annot(
+    kind=:signature, page=1, rect=PDF.Rect(100, 100, 100, 50),
+    strokes=[[(100.0, 100.0), (150.0, 125.0), (200.0, 150.0)]],
+  ))
+  PDFCmd.resize_annot!(s, sig.id, PDF.Rect(200, 300, 200, 100))
+  @test sig.rect == PDF.Rect(200, 300, 200, 100)
+  @test sig.strokes == [[(200.0, 300.0), (300.0, 350.0), (400.0, 400.0)]]
+
+  # Move ink strokes too
+  PDFCmd.move_annot!(s, sig.id, 10, -20)
+  @test sig.strokes == [[(210.0, 280.0), (310.0, 330.0), (410.0, 380.0)]]
+
+  # Undo move and resize
+  @test PDFCmd.undo!(s)
+  sig_now = only(filter(a -> a.id == sig.id, s.doc.annotations))
+  @test sig_now.strokes == [[(200.0, 300.0), (300.0, 350.0), (400.0, 400.0)]]
+  @test PDFCmd.undo!(s)
+  sig_orig = only(filter(a -> a.id == sig.id, s.doc.annotations))
+  @test sig_orig.rect == PDF.Rect(100, 100, 100, 50)
+  @test sig_orig.strokes == [[(100.0, 100.0), (150.0, 125.0), (200.0, 150.0)]]
+
+  # Degenerate vertical :ink stroke resizes cleanly without NaN
+  vline = PDFCmd.add_annot!(s, PDF.Annot(
+    kind=:ink, page=1, rect=PDF.Rect(50, 100, 0, 40),
+    strokes=[[(50.0, 100.0), (50.0, 140.0)]],
+  ))
+  PDFCmd.resize_annot!(s, vline.id, PDF.Rect(20, 200, 10, 80))
+  @test vline.rect == PDF.Rect(20, 200, 10, 80)
+  @test vline.strokes == [[(25.0, 200.0), (25.0, 280.0)]]
+
+  # delete_annot!
+  @test !PDFCmd.delete_annot!(s, "missing")
+  @test PDFCmd.delete_annot!(s, "a2")
+  @test !any(a -> a.id == "a2", s.doc.annotations)
+  @test PDFCmd.undo!(s)
+  @test any(a -> a.id == "a2", s.doc.annotations)
+end
+
+@testset "Page commands and cross-document index remapping" begin
+  # reorder_pages!: [3, 1, 2] means old 3 -> 1, old 1 -> 2, old 2 -> 3
+  s = PDFCmd.EditState(_sample_doc())
+  @test_throws ArgumentError PDFCmd.reorder_pages!(s, [1, 2])
+  @test_throws ArgumentError PDFCmd.reorder_pages!(s, [1, 1, 2])
+  @test_throws ArgumentError PDFCmd.reorder_pages!(s, [1, 2, 4])
+
+  PDFCmd.reorder_pages!(s, [3, 1, 2])
+  @test [p.index for p in s.doc.pages] == [1, 2, 3]
+  @test [p.source_index for p in s.doc.pages] == [3, 1, 2]
+  @test s.doc.page_texts == ["Page three text", "Page one text", "Page two text"]
+  # Fields remapped: f1 (1->2), f4 (2->3), c1 (3->1)
+  @test only(filter(f -> f.id == "f1", s.doc.fields)).page == 2
+  @test only(filter(f -> f.id == "f4", s.doc.fields)).page == 3
+  @test only(filter(f -> f.id == "c1", s.doc.fields)).page == 1
+  # Annotations remapped: a1 (1->2), a2 (2->3), a3 (3->1)
+  @test only(filter(a -> a.id == "a1", s.doc.annotations)).page == 2
+  @test only(filter(a -> a.id == "a2", s.doc.annotations)).page == 3
+  @test only(filter(a -> a.id == "a3", s.doc.annotations)).page == 1
+  # Recursive outline remapped!
+  @test s.doc.outline[1].page == 2
+  @test s.doc.outline[1].children[1].page == 3
+  @test s.doc.outline[1].children[2].page == 1
+  @test s.doc.outline[2].page == 3
+  @test s.doc.outline[3].page == 1
+  # Text edits & redactions remapped!
+  @test only(filter(t -> t.id == "t1", s.doc.text_edits)).page == 2
+  @test only(filter(t -> t.id == "t2", s.doc.text_edits)).page == 1
+  @test only(filter(r -> r.id == "red1", s.doc.redactions)).page == 3
+  @test only(filter(r -> r.id == "red2", s.doc.redactions)).page == 1
+
+  # Undo reorder restores everything
+  @test PDFCmd.undo!(s)
+  @test [p.source_index for p in s.doc.pages] == [1, 2, 3]
+  @test s.doc.outline[1].children[2].page == 3
+  @test only(filter(f -> f.id == "c1", s.doc.fields)).page == 3
+
+  # rotate_page!
+  @test PDFCmd.rotate_page!(s, 2, 90) == 90
+  @test s.doc.pages[2].rotation == 90
+  @test PDFCmd.rotate_page!(s, 2, -180) == 270
+  @test s.doc.pages[2].rotation == 270
+  @test_throws ArgumentError PDFCmd.rotate_page!(s, 0, 90)
+  @test_throws ArgumentError PDFCmd.rotate_page!(s, 4, 90)
+  u_before = length(s.undo)
+  @test PDFCmd.rotate_page!(s, 2, 360) == 270 # no-op
+  @test length(s.undo) == u_before
+
+  # crop_page!
+  crop = PDF.Rect(50, 50, 400, 600)
+  PDFCmd.crop_page!(s, 1, crop)
+  @test s.doc.pages[1].crop_box == crop
+  PDFCmd.crop_page!(s, 1, nothing)
+  @test s.doc.pages[1].crop_box === nothing
+  @test_throws ArgumentError PDFCmd.crop_page!(s, 1, PDF.Rect(0, 0, 0, 100))
+  @test_throws ArgumentError PDFCmd.crop_page!(s, 9, crop)
+
+  # insert_blank_page! at position 2 (between old 1 and old 2)
+  s_ins = PDFCmd.EditState(_sample_doc())
+  bp = PDFCmd.insert_blank_page!(s_ins, 2; width=595, height=842)
+  @test bp.blank && bp.source_index == 0 && bp.index == 2 && bp.width == 595.0 && bp.height == 842.0
+  @test length(s_ins.doc.pages) == 4
+  @test [p.index for p in s_ins.doc.pages] == [1, 2, 3, 4]
+  @test s_ins.doc.page_texts == ["Page one text", "", "Page two text", "Page three text"]
+  # Page 1 items stay at 1; pages 2, 3 shift to 3, 4
+  @test only(filter(f -> f.id == "f1", s_ins.doc.fields)).page == 1
+  @test only(filter(f -> f.id == "f4", s_ins.doc.fields)).page == 3
+  @test only(filter(f -> f.id == "c1", s_ins.doc.fields)).page == 4
+  @test only(filter(a -> a.id == "a2", s_ins.doc.annotations)).page == 3
+  @test s_ins.doc.outline[1].page == 1
+  @test s_ins.doc.outline[1].children[1].page == 3
+  @test s_ins.doc.outline[1].children[2].page == 4
+  @test only(filter(t -> t.id == "t2", s_ins.doc.text_edits)).page == 4
+  @test only(filter(r -> r.id == "red1", s_ins.doc.redactions)).page == 3
+  # Insert at end (n+1)
+  PDFCmd.insert_blank_page!(s_ins, 5)
+  @test length(s_ins.doc.pages) == 5 && s_ins.doc.pages[5].blank
+  @test_throws ArgumentError PDFCmd.insert_blank_page!(s_ins, 0)
+  @test_throws ArgumentError PDFCmd.insert_blank_page!(s_ins, 7)
+  @test_throws ArgumentError PDFCmd.insert_blank_page!(s_ins, 1; width=0)
+
+  # insert_pdf_pages!
+  s_merge = PDFCmd.EditState(_sample_doc())
+  ext_pages = [
+    PDF.PageInfo(source_index=1, source_path="/tmp/other.pdf", width=500, height=700),
+    PDF.PageInfo(source_index=2, source_path="/tmp/other.pdf", width=500, height=700),
+  ]
+  PDFCmd.insert_pdf_pages!(s_merge, 2, ext_pages; new_texts=["Ext 1", "Ext 2"])
+  @test length(s_merge.doc.pages) == 5
+  @test [p.index for p in s_merge.doc.pages] == [1, 2, 3, 4, 5]
+  @test s_merge.doc.pages[2].source_path == "/tmp/other.pdf"
+  @test s_merge.doc.page_texts == ["Page one text", "Ext 1", "Ext 2", "Page two text", "Page three text"]
+  @test only(filter(f -> f.id == "f1", s_merge.doc.fields)).page == 1
+  @test only(filter(f -> f.id == "f4", s_merge.doc.fields)).page == 4
+  @test only(filter(f -> f.id == "c1", s_merge.doc.fields)).page == 5
+  @test s_merge.doc.outline[1].children[2].page == 5
+  @test_throws ArgumentError PDFCmd.insert_pdf_pages!(s_merge, 2, ext_pages; new_texts=["only one"])
+  @test_throws ArgumentError PDFCmd.insert_pdf_pages!(s_merge, 99, ext_pages)
+
+  # delete_pages!: delete page 2 -> old 1 stays 1, old 3 becomes 2
+  s_del = PDFCmd.EditState(_sample_doc())
+  @test_throws ArgumentError PDFCmd.delete_pages!(s_del, [1, 2, 3]) # cannot delete all
+  @test_throws ArgumentError PDFCmd.delete_pages!(s_del, [0])
+  @test_throws ArgumentError PDFCmd.delete_pages!(s_del, [4])
+
+  PDFCmd.delete_pages!(s_del, [2])
+  @test length(s_del.doc.pages) == 2
+  @test [p.index for p in s_del.doc.pages] == [1, 2]
+  @test [p.source_index for p in s_del.doc.pages] == [1, 3]
+  @test s_del.doc.page_texts == ["Page one text", "Page three text"]
+  # Items on deleted page 2 removed; items on page 3 remapped to 2
+  @test !any(f -> f.id == "f4", s_del.doc.fields)
+  @test !any(f -> f.name == "tier", s_del.doc.fields)
+  @test only(filter(f -> f.id == "c1", s_del.doc.fields)).page == 2
+  @test !any(a -> a.id == "a2", s_del.doc.annotations)
+  @test only(filter(a -> a.id == "a3", s_del.doc.annotations)).page == 2
+  @test !any(r -> r.id == "red1", s_del.doc.redactions)
+  @test only(filter(r -> r.id == "red2", s_del.doc.redactions)).page == 2
+  @test only(filter(t -> t.id == "t2", s_del.doc.text_edits)).page == 2
+  # Outline: Part 1 (p1) keeps Sub 1.2 (now p2), drops Sub 1.1 (p2); drops Part 2 (p2); Appendix -> p2
+  @test length(s_del.doc.outline) == 2
+  @test s_del.doc.outline[1].title == "Part 1" && s_del.doc.outline[1].page == 1
+  @test length(s_del.doc.outline[1].children) == 1
+  @test s_del.doc.outline[1].children[1].title == "Sub 1.2" && s_del.doc.outline[1].children[1].page == 2
+  @test s_del.doc.outline[2].title == "Appendix" && s_del.doc.outline[2].page == 2
+
+  # Deleting page 1 where parent outline "Part 1" pointed to p1 but has child "Sub 1.2" on p2:
+  # Parent survives with page retargeted to child's surviving page (1)
+  PDFCmd.delete_pages!(s_del, [1])
+  @test length(s_del.doc.pages) == 1
+  @test s_del.doc.outline[1].title == "Part 1" && s_del.doc.outline[1].page == 1
+  @test s_del.doc.outline[1].children[1].page == 1
+
+  # Undo both deletions restores full 3-page document
+  @test PDFCmd.undo!(s_del)
+  @test PDFCmd.undo!(s_del)
+  @test length(s_del.doc.pages) == 3
+  @test any(a -> a.id == "a2", s_del.doc.annotations)
+  @test length(s_del.doc.outline) == 3
+end
+
+@testset "Phase 2 text edits and redactions" begin
+  s = PDFCmd.EditState(_sample_doc())
+
+  # add_text_edit! & delete_text_edit!
+  te = PDFCmd.add_text_edit!(s, PDF.TextEdit(page=2, rect=PDF.Rect(50, 50, 80, 12), original="old", replacement="new"))
+  @test !isempty(te.id)
+  @test length(s.doc.text_edits) == 3
+  @test_throws ArgumentError PDFCmd.add_text_edit!(s, PDF.TextEdit(page=99))
+  @test_throws ArgumentError PDFCmd.add_text_edit!(s, PDF.TextEdit(id="t1", page=1))
+
+  @test !PDFCmd.delete_text_edit!(s, "missing")
+  @test PDFCmd.delete_text_edit!(s, te.id)
+  @test length(s.doc.text_edits) == 2
+  @test PDFCmd.undo!(s)
+  @test any(t -> t.id == te.id, s.doc.text_edits)
+
+  # mark_redaction!, delete_redaction!, clear_redactions!
+  r = PDFCmd.mark_redaction!(s, PDF.Redaction(page=1, rect=PDF.Rect(10, 10, 60, 14), label="SECRET"))
+  @test !isempty(r.id)
+  @test length(s.doc.redactions) == 3
+  @test_throws ArgumentError PDFCmd.mark_redaction!(s, PDF.Redaction(page=0))
+  @test_throws ArgumentError PDFCmd.mark_redaction!(s, PDF.Redaction(id="red1", page=1))
+
+  @test !PDFCmd.delete_redaction!(s, "missing")
+  @test PDFCmd.delete_redaction!(s, r.id)
+  @test length(s.doc.redactions) == 2
+
+  # clear_redactions! per page
+  @test_throws ArgumentError PDFCmd.clear_redactions!(s; page=99)
+  @test PDFCmd.clear_redactions!(s; page=2) == 1
+  @test length(s.doc.redactions) == 1 && s.doc.redactions[1].page == 3
+  @test PDFCmd.clear_redactions!(s; page=2) == 0 # no-op
+
+  # clear_redactions! all pages
+  @test PDFCmd.clear_redactions!(s) == 1
+  @test isempty(s.doc.redactions)
+  @test PDFCmd.undo!(s)
+  @test length(s.doc.redactions) == 1
+  @test PDFCmd.undo!(s)
+  @test length(s.doc.redactions) == 2
 end
