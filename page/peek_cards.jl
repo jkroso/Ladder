@@ -353,6 +353,10 @@ stays on. A node made from names that the page's sums and sheets give, like
 !`ProgressBar(value=done / jobs)`, is made again, so it follows the numbers.
 `also` is what else the sums read, as `inline_given!` gives it: when that
 changes, every sum runs again.
+
+A name that no part of the page gives any more goes from the page's module:
+see `forget_gone!`. Each sum and live block that uses it runs again, even one
+over the change, so its error shows at once.
 """
 inline_tick!(e) = begin
   b = e.buf
@@ -362,19 +366,25 @@ inline_tick!(e) = begin
   seen !== nothing && seen[1] == b.version && return e
   codes = inline_codes(e, b)
   also = inline_given!(e)
-  e.nodes[key] = (b.version, codes, also)
+  gave, gone = forget_gone!(e, seen === nothing ? nothing : get(seen, 4, nothing))
+  e.nodes[key] = (b.version, codes, also, gave)
   seen === nothing && return e
-  also == seen[3] || (CODE_RUNS[] += 1)   # a row of a sheet has a new value, so the page's `check` blocks run again
-  (codes == seen[2] && also == seen[3]) && return e
+  (also == seen[3] && isempty(gone)) || (CODE_RUNS[] += 1)   # a name has a new value, or none, so the page's `check` blocks run again
+  (codes == seen[2] && also == seen[3] && isempty(gone)) && return e
   from = also == seen[3] ? something(findfirst(i -> i > length(seen[2]) || seen[2][i] != codes[i], eachindex(codes)), length(codes) + 1) : 1
   counts = Dict{String,Int}()
-  # The names that the page's sums and sheets give
-  names = Set{Symbol}(Iterators.flatten((filter(!isnothing, sum_name.(codes)), (Symbol(ident(name)) for (name, _) in page_given(e)))))
+  # The names that the page's sums and sheets give, and the ones that went
+  names = Set{Symbol}(Iterators.flatten((filter(!isnothing, sum_name.(codes)), (Symbol(ident(name)) for (name, _) in page_given(e)), gone)))
   for (i, code) in enumerate(codes)
     n = counts[code] = get(counts, code, 0) + 1
-    i >= from || continue
+    (i >= from || (!isempty(gone) && follows(code, gone))) || continue
     was = get(e.nodes, (:inline, b.path, code, n), nothing)
     (was isa Tuple || (was isa Shown && follows(code, names))) && delete!(e.nodes, (:inline, b.path, code, n))
+  end
+  # A live block that uses a name that went runs again too. What it made is kept until then, as `rerun!` keeps it.
+  isempty(gone) || for k in collect(keys(e.nodes))
+    (k isa Tuple && length(k) == 3 && k[1] == :live && k[2] == b.path && uses_any(k[3], gone)) || continue
+    e.nodes[(:replaced, k)] = pop!(e.nodes, k)
   end
   # A sum that the page no longer has is forgotten too, so that it runs if it comes back
   for k in collect(keys(e.nodes))

@@ -307,11 +307,10 @@ end
 end
 
 @testset "Julia code gets the names that the page's code made when it ran" begin
+  # Code that no line of the page holds, like an agent's, makes the name. A name
+  # that a line of the page made goes when the line goes: see forget_names_test.jl.
+  @test !K.run_code(e, "total_paint = 5")[3]
   fresh!(9)
-  typed("total_paint = 5")
-  key(Keys.enter, Keys.cmd)   # runs the line
-  @test !only(K.outcomes(e)).failed
-  fresh!(9)   # the line is gone from the text
   typed("tot")
   @test first(names()) == "total_paint"
   # ... and the names that a live block has

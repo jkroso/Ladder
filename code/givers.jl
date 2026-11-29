@@ -14,10 +14,11 @@
 @use "./levels_view" exports...
 @use "../window/showed_before" note_place!
 @use "../blocks/columns_view" item_under
+@use "./run_code" made_workspace
 
 export NO_GIVERS, block_givers!, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
        inline_given!, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
-       value_name_at, CmdCard, cmd_card
+       value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any
 
 # --- where the value of a name comes from ---------------------------------------------------------------
 #
@@ -460,4 +461,71 @@ inline_given!(e) = begin
     end
   end
   hash(given)
+end
+
+# --- a name that the page no longer gives -----------------------------------------------
+#
+# A name keeps its value in the page's module after you delete the part of the
+# page that gave it, like the sum !`area = 5`, the row "Area" of a sheet or
+# the line `area = 5` of a `julia` block. Without more, a sum that still uses
+# `area` would show the old value, and its error would only show when Ladder
+# next opened the page. So when a change to the page takes away the last part
+# that gives a name, the name goes from the module, and each sum and live
+# block that uses it runs again, and shows the error.
+
+"The names that the page at each path gave values to, when a window last looked: see `forget_gone!`"
+const GAVE = Dict{String,Set{Symbol}}()
+
+"""
+The names that the page of `e` gives values to now, and the names that it
+gave values to before and gives none to now. `before` is what this gave for
+the page last time, or nothing when the window first shows the page: then
+it's what any window last saw of the page, so a part that went while no
+window showed the page counts too. Each name that went is taken out of the
+page's module: see `forget!`.
+"""
+forget_gone!(e, before) = begin
+  gave = Set{Symbol}(Symbol(n) for n in keys(name_givers(e)))
+  path = e.buf.path
+  foreign(path) && return (gave, Set{Symbol}())
+  if !isempty(path)
+    key = page_key(path)
+    before = something(before, get(GAVE, key, gave))
+    GAVE[key] = gave
+  end
+  before === nothing && return (gave, Set{Symbol}())
+  gone = setdiff(before, gave)
+  # A page whose code hasn't run yet has no module, and nothing to take out of it. The module isn't made for this.
+  m = made_workspace(e)
+  m === nothing || foreach(n -> forget!(m, n), gone)
+  ours = get(e.nodes, (:given_names, e.buf.path), nothing)
+  ours === nothing || setdiff!(ours, gone)
+  (gave, gone)
+end
+
+"""
+Take the name `n` out of the module `m` of a page, so that code that uses it
+fails, as it would in a new module. A name that a module that `m` uses also
+gives, like the unit `m` or a name of the window, gets that value back. A name
+that `m` has from another module stays. True when `m` had a value of its own.
+"""
+forget!(m::Module, n::Symbol) = begin
+  (n in (:Usual, :Kip, :eval, :include) || !Base.invokelatest(isdefined, m, n)) && return false
+  kind = Base.invokelatest(Base.binding_kind, m, n)
+  Base.is_some_imported(kind) && return false
+  from = Base.invokelatest(() -> unique(objectid, [getglobal(u, n) for u in ccall(:jl_module_usings, Any, (Any,), m)
+                                                   if Base.isexported(u, n) && isdefined(u, n)]))
+  # A name that two of the modules give, with two values, has none in a new module
+  (length(from) == 1 && !Base.is_defined_const_binding(kind)) || Base.delete_binding(m, n)
+  length(from) == 1 && Core.eval(m, Expr(:global, Expr(:(=), n, QuoteNode(only(from)))))
+  true
+end
+
+"True when the code `code`, of one line or more, uses one of the names `names`"
+uses_any(code::AbstractString, names) = begin
+  isempty(names) && return false
+  found = false
+  look(x) = x isa Symbol ? (x in names && (found = true)) : x isa Expr && foreach(look, x.args)
+  look(try Meta.parseall(code) catch; nothing end)
+  found
 end
