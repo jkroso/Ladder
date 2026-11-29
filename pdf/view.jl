@@ -36,7 +36,7 @@
 @use "./render" => PDFRender
 @use "./content_edit" => ContentEdit
 
-export PDFEditorView, PDFCanvas, PDFInlineInput, SignaturePad, SavedSigPreview, PageThumbCard,
+export PDFEditorView, PDFCanvas, PDFInlineInput, Card, ModalBackdrop, SignaturePad, SavedSigPreview, PageThumbCard,
        file_part, corner_room, button_line, edge_rounds,
        new_inline_editor, inline_text, inline_set_text!, inline_focus!, inline_is_focused,
        open_profile_file!, notify_user!,
@@ -52,7 +52,7 @@ export PDFEditorView, PDFCanvas, PDFInlineInput, SignaturePad, SavedSigPreview, 
        set_zoom!, zoom_in!, zoom_out!, zoom_fit_width!, zoom_fit_page!, zoom_actual!,
        set_view_mode!, step_page!, set_mode!, set_tool!,
        hit_form_field, hit_annot, activate_field!, activate_annot_text!, activate_text_edit!,
-       commit_inline_edit!, cancel_inline_edit!, sync_inline_bounds!,
+       commit_inline_edit!, cancel_inline_edit!, sync_inline_bounds!, commit_annot_note!,
        tab_field!, toggle_active_field!, open_choice_menu!,
        fill_from_profile!, detect_flat_fields!, clear_form!, flatten_copy!, page_spans!,
        reorder_page!, move_page!, insert_pdf_file!, extract_selected_pages!,
@@ -353,6 +353,52 @@ end
 describe(g::Grip) = Box(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Start, clip_x=true, g.inside)
 onkey(g::Grip, ::KeyPress{Keys.mouse_left}) = (w = window_of(g); w === nothing || drag_window!(w); handled)
 onkey(::Grip, ::KeyRelease{Keys.mouse_left}) = handled
+
+"Floating card/modal surface that absorbs pointer, scroll, and pinch events."
+@def mutable struct Card <: SemanticUI
+  body::Any = nothing
+end
+
+describe(c::Card) = c.body isa Function ? c.body() : c.body
+onkey(::Card, ::KeyPress{Keys.mouse_left}) = handled
+onkey(::Card, ::KeyPress{Keys.mouse_right}) = handled
+onkey(::Card, ::KeyRelease{Keys.mouse_left}) = handled
+onmouse(::Card, ::MouseMove) = handled
+onscroll(::Card, ::MouseScroll) = handled
+onpinch(::Card, ::Pinch) = handled
+
+"Dimmed modal backdrop hosting a centered modal `Card`; closes on outside click and absorbs scroll/pinch."
+@def mutable struct ModalBackdrop <: SemanticUI
+  color::Any = RGBA(0.0, 0.0, 0.0, 0.25)
+  act::Any = nothing
+  inside::Any = nothing
+end
+
+describe(b::ModalBackdrop) = Column(
+  width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center,
+  background(b.color),
+  b.inside
+)
+onkey(b::ModalBackdrop, e::KeyPress{Keys.mouse_left}) = (b.act === nothing || b.act(e); handled)
+onkey(::ModalBackdrop, ::KeyPress{Keys.mouse_right}) = handled
+onkey(::ModalBackdrop, ::KeyRelease{Keys.mouse_left}) = handled
+onmouse(::ModalBackdrop, ::MouseMove) = handled
+onscroll(::ModalBackdrop, ::MouseScroll) = handled
+onpinch(::ModalBackdrop, ::Pinch) = handled
+
+function _card!(v, key, body)
+  c = _part!(Card, v, key)
+  c.body = body
+  c
+end
+
+function _backdrop!(v, key, color, act, inside=nothing)
+  b = _part!(ModalBackdrop, v, key)
+  b.color = color
+  b.act = act
+  b.inside = inside
+  b
+end
 
 """
 Standalone inline text editor wrapping `UI.TextInput` for form fields and FreeText
@@ -818,6 +864,7 @@ or call `load!(v)` explicitly. All mutations flow through `v.state::PDFCmd.EditS
   page_drag::Any = nothing
   annot_note_input::Any = nothing
   annot_note_id::String = ""
+  annot_note_synced_text::String = ""
 
   sig_picker_open::Bool = false
   sig_picker_tab::Symbol = :saved      # :saved, :draw, :type
@@ -1210,6 +1257,27 @@ function _measure_image_size(path::AbstractString)::Tuple{Float64,Float64}
   (180.0, 120.0)
 end
 
+"""
+Build a `vw × vh` view-space box anchored at `pdf_pt` (or page center when `nothing`),
+clamped inside `display_size(pinfo)`, and convert back into unrotated PDF coordinates.
+Handles 0°/90°/180°/270° rotated pages and crop boxes accurately.
+"""
+function _view_box_to_pdf_rect(pinfo::PDFDoc.PageInfo,
+                               pdf_pt::Union{Nothing,NTuple{2,Float64}},
+                               vw::Real, vh::Real;
+                               center::Bool=true,
+                               pad::Float64=8.0)::PDFDoc.Rect
+  dw, dh = PDFDoc.display_size(pinfo)
+  fw = min(Float64(vw), max(8.0, dw - 2.0 * pad))
+  fh = min(Float64(vh), max(8.0, dh - 2.0 * pad))
+  vx, vy = pdf_pt === nothing ? (dw * 0.5, dh * 0.5) : PDFDoc.pdf_to_view(pinfo, pdf_pt[1], pdf_pt[2])
+  rx = center ? (vx - fw * 0.5) : vx
+  ry = vy - fh * 0.5
+  rx = clamp(rx, pad, max(pad, dw - fw - pad))
+  ry = clamp(ry, pad, max(pad, dh - fh - pad))
+  PDFDoc.view_rect_to_pdf(pinfo, PDFDoc.Rect(rx, ry, fw, fh))
+end
+
 "Insert an `:image` annotation from `img_path` onto `page`, preserving aspect ratio."
 function insert_image!(v::PDFEditorView, img_path::AbstractString;
                        page::Int=v.current_page,
@@ -1225,13 +1293,11 @@ function insert_image!(v::PDFEditorView, img_path::AbstractString;
   sc = min(max_side / max(1.0, iw), max_side / max(1.0, ih), 1.0)
   w = max(24.0, iw * sc)
   h = max(24.0, ih * sc)
-  cx, cy = pt === nothing ? (pinfo.width * 0.5, pinfo.height * 0.5) : pt
-  rx = clamp(cx - w * 0.5, 8.0, max(8.0, pinfo.width - w - 8.0))
-  ry = clamp(cy - h * 0.5, 8.0, max(8.0, pinfo.height - h - 8.0))
+  r = _view_box_to_pdf_rect(pinfo, pt, w, h; center=true)
   a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
     kind=:image,
     page=pg,
-    rect=PDFDoc.Rect(rx, ry, w, h),
+    rect=r,
     image_path=ap,
     opacity=v.prop_opacity,
   ))
@@ -1626,6 +1692,21 @@ function _hsep(pal)
   Box(width(grow=grow), height(1px), background(pal.line))
 end
 
+function commit_annot_note!(v::PDFEditorView)::Bool
+  (v.state === nothing || v.annot_note_input === nothing || isempty(v.annot_note_id)) && return false
+  idx = findfirst(a -> a.id == v.annot_note_id, v.state.doc.annotations)
+  idx === nothing && return false
+  txt = v.annot_note_input.text
+  if v.state.doc.annotations[idx].text != txt
+    PDFCmd.update_annot!(v.state, v.annot_note_id; text=txt)
+    v.annot_note_synced_text = txt
+    redraw_in!(v, 0)
+    return true
+  end
+  v.annot_note_synced_text = txt
+  false
+end
+
 "Render the collapsible right inspector panel (240px wide)."
 function describe_inspector(v::PDFEditorView)
   v.inspector_open || return nothing
@@ -1713,20 +1794,25 @@ function describe_inspector(v::PDFEditorView)
         )
         v.annot_note_input = _own!(v, ti)
         v.annot_note_id = aid
+        v.annot_note_synced_text = sel.text
       else
         v.annot_note_input.color = pal.ink
-        if v.annot_note_id != aid
+        if v.annot_note_id != aid || sel.text != v.annot_note_synced_text
           v.annot_note_input.text = sel.text
           v.annot_note_input.cursor = v.annot_note_input.anchor = length(sel.text)
           v.annot_note_id = aid
-        elseif v.annot_note_input.text != sel.text
-          # Sync live inspector edits into annotation state
-          PDFCmd.update_annot!(v.state, aid; text=v.annot_note_input.text)
+          v.annot_note_synced_text = sel.text
         end
       end
-      push!(sections, _section_heading(sel.kind == :freetext ? "Text" : "Comment", pal))
+      note_dirty = v.annot_note_input.text != sel.text
+      push!(sections, Row(width(grow=grow), Alignment.Center,
+        _section_heading(sel.kind == :freetext ? "Text" : "Comment", pal),
+        Box(width(grow=grow)),
+        (note_dirty ? (_pill_button!(v, :insp_note_apply, "Apply"; accent=true,
+                                     tip="Apply comment edit  Enter",
+                                     act=_ -> commit_annot_note!(v)),) : ())...))
       push!(sections, Box(width(grow=grow), height(58px), radius(6px),
-                          background(pal.bg), border(1px, :solid, pal.line),
+                          background(pal.bg), border(1px, :solid, note_dirty ? pal.accent : pal.line),
                           v.annot_note_input))
     end
   else
@@ -1901,10 +1987,7 @@ function _apply_saved_signature!(v::PDFEditorView, sig::PDFForms.SavedSignature;
   rect = if target_field !== nothing
     PDFDoc.normalize_rect(target_field.rect)
   else
-    w, h = 180.0, 56.0
-    cx, cy = target_pt === nothing ? (pinfo.width * 0.5, pinfo.height * 0.5) : target_pt
-    PDFDoc.Rect(clamp(cx - w * 0.5, 8.0, max(8.0, pinfo.width - w - 8.0)),
-                clamp(cy - h * 0.5, 8.0, max(8.0, pinfo.height - h - 8.0)), w, h)
+    _view_box_to_pdf_rect(pinfo, target_pt, 180.0, 56.0; center=true)
   end
 
   if sig.kind == :drawn && !isempty(sig.signature.strokes)
@@ -2161,13 +2244,29 @@ function _describe_signature_picker(v::PDFEditorView, pal)
   elseif v.sig_picker_tab == :draw
     pad = _part!(() -> SignaturePad(of=v), v, :sig_pad)
     pad.of = v
-    if v.sig_label_input !== nothing
+    if v.sig_label_input === nothing
+      ti = TextInput(
+        text="Default",
+        cursor=7,
+        anchor=0,
+        placeholder="Signature label",
+        font_family=SANS,
+        font_size=12px,
+        color=pal.ink,
+        look=(_, inner) -> Row(width(grow=grow), height(grow=grow), padding(8px, 0px), Alignment.Center, clip=true, inner)
+      )
+      v.sig_label_input = _own!(v, ti)
+    else
       v.sig_label_input.color = pal.ink
     end
-    has_strokes = !isempty(v.sig_draw_strokes)
+    has_strokes = !isempty(v.sig_draw_strokes) || (v.sig_draw_draft !== nothing && !isempty(v.sig_draw_draft))
 
     Column(width(grow=grow), child_gap=10px, Alignment.Start,
       pad,
+      Row(width(grow=grow), child_gap=8px, Alignment.Center,
+        label("Name:", 12px, color=pal.dim),
+        Box(width(grow=grow), height(28px), radius(6px), background(pal.bg), border(1px, :solid, pal.line),
+            v.sig_label_input)),
       Row(width(grow=grow), child_gap=8px, Alignment.Center,
         color_row,
         Box(width(grow=grow)),
@@ -2178,6 +2277,8 @@ function _describe_signature_picker(v::PDFEditorView, pal)
         Box(width(grow=grow)),
         _pill_button!(v, :sig_use_drawn, "Use Signature"; accent=true, disabled=!has_strokes,
                       act=_ -> begin
+                        _finish_sig_pad_stroke!(v)
+                        isempty(v.sig_draw_strokes) && return
                         lbl = v.sig_label_input === nothing ? "Default" : String(strip(v.sig_label_input.text))
                         sig_obj = if v.sig_save_to_profile
                           save_drawn_signature!(v, lbl, v.sig_draw_strokes; color=v.sig_draw_color, persist=true)
@@ -2231,26 +2332,21 @@ function _describe_signature_picker(v::PDFEditorView, pal)
                       end)))
   end
 
-  backdrop = _press!(v, :sig_backdrop; act=_ -> close_signature_picker!(v)) do _
-    Box(width(grow=grow), height(grow=grow), background(RGBA(0.0, 0.0, 0.0, 0.28)))
-  end
+  modal = _card!(v, :sig_modal_card,
+    Column(fixed(464px), padding(16px), child_gap=12px, radius(12px),
+           background(pal.float), border(1px, :solid, pal.line), lifted, Alignment.Start,
+      Row(width(grow=grow), child_gap=6px, Alignment.Center,
+        Icon("pen", size=14px, color=pal.accent),
+        label("Signature", 14px, color=pal.ink, weight="Semibold"),
+        Box(width(grow=grow)),
+        tab_btn(:saved, "Saved"),
+        tab_btn(:draw, "Draw"),
+        tab_btn(:type, "Type"),
+        _icon_btn!(v, :sig_close, "x", "Close  Esc";
+                   act=_ -> close_signature_picker!(v), box_w=24px, box_h=24px, size=11px)),
+      tab_body))
 
-  modal = Column(fixed(464px), padding(16px), child_gap=12px, radius(12px),
-                 background(pal.float), border(1px, :solid, pal.line), lifted, Alignment.Start,
-    Row(width(grow=grow), child_gap=6px, Alignment.Center,
-      Icon("pen", size=14px, color=pal.accent),
-      label("Signature", 14px, color=pal.ink, weight="Semibold"),
-      Box(width(grow=grow)),
-      tab_btn(:saved, "Saved"),
-      tab_btn(:draw, "Draw"),
-      tab_btn(:type, "Type"),
-      _icon_btn!(v, :sig_close, "x", "Close  Esc";
-                 act=_ -> close_signature_picker!(v), box_w=24px, box_h=24px, size=11px)),
-    tab_body)
-
-  Stack(width(grow=grow), height(grow=grow), Alignment.Center,
-    backdrop,
-    Column(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center, modal))
+  _backdrop!(v, :sig_backdrop, RGBA(0.0, 0.0, 0.0, 0.28), _ -> close_signature_picker!(v), modal)
 end
 
 # ---------------------------------------------------------------------------
@@ -2417,6 +2513,7 @@ function run_ocr_async!(v::PDFEditorView; pages=nothing)::Bool
   end
 
   in_path = abspath(v.path)
+  started_mtime = isfile(in_path) ? Float64(mtime(in_path)) : Float64(v.disk_mtime)
   pw = v.password
   pg_arg = pages === nothing ? nothing : collect(Int, pages)
 
@@ -2424,8 +2521,7 @@ function run_ocr_async!(v::PDFEditorView; pages=nothing)::Bool
     tmp_out = joinpath(dirname(in_path), ".$(basename(in_path)).ocr.$(getpid()).$(time_ns()).pdf")
     try
       res = PDFBridge.ocr_pdf(in_path, tmp_out; pages=pg_arg, password=pw)
-      isfile(tmp_out) && mv(tmp_out, in_path; force=true)
-      res
+      (res=res, tmp_out=tmp_out)
     catch
       isfile(tmp_out) && rm(tmp_out; force=true)
       rethrow()
@@ -2436,15 +2532,34 @@ function run_ocr_async!(v::PDFEditorView; pages=nothing)::Bool
     label = "Running OCR…",
     started = time(),
     task = t,
-    on_done = (res, err) -> begin
+    on_done = (payload, err) -> begin
       if err !== nothing
         notify_user!(v, "OCR failed: $(sprint(showerror, err))"; duration=5.0)
       else
-        _evict_pictures_pdf!(in_path)
-        PDFRender.clear_cache!(v.cache)
-        load!(v; password=v.password)
-        n_pg = length(res.pages_ocr)
-        notify_user!(v, "OCR complete: $(res.words_found) words on $(n_pg) $(n_pg == 1 ? "page" : "pages")")
+        res = payload.res
+        tmp_out = payload.tmp_out
+        same_doc = v.state !== nothing &&
+                   !isempty(v.path) &&
+                   abspath(v.path) == in_path &&
+                   !edited(v) &&
+                   isfile(in_path) &&
+                   Float64(mtime(in_path)) == started_mtime
+        if same_doc && isfile(tmp_out)
+          try
+            mv(tmp_out, in_path; force=true)
+            _evict_pictures_pdf!(in_path)
+            PDFRender.clear_cache!(v.cache)
+            load!(v; password=v.password)
+            n_pg = length(res.pages_ocr)
+            notify_user!(v, "OCR complete: $(res.words_found) words on $(n_pg) $(n_pg == 1 ? "page" : "pages")")
+          catch mv_err
+            isfile(tmp_out) && rm(tmp_out; force=true)
+            notify_user!(v, "OCR apply failed: $(sprint(showerror, mv_err))"; duration=5.0)
+          end
+        else
+          isfile(tmp_out) && rm(tmp_out; force=true)
+          notify_user!(v, "OCR skipped because the document changed"; duration=4.0)
+        end
       end
       redraw_in!(v, 0)
       nothing
@@ -2589,69 +2704,68 @@ function _describe_export_sheet(v::PDFEditorView, pal)
   dir0 = isempty(v.path) ? "" : dirname(v.path)
   stem0 = isempty(v.path) ? "document" : splitext(basename(v.path))[1]
 
-  backdrop = _press!(v, :exp_backdrop; act=_ -> close_export_menu!(v)) do _
-    Box(width(grow=grow), height(grow=grow), background(RGBA(0.0, 0.0, 0.0, 0.25)))
-  end
+  sheet = _card!(v, :exp_sheet_card,
+    Column(fixed(360px), padding(16px), child_gap=8px, radius(12px),
+           background(pal.float), border(1px, :solid, pal.line), lifted, Alignment.Start,
+      Row(width(grow=grow), Alignment.Center,
+        Icon("download", size=14px, color=pal.accent),
+        Box(width(6px)),
+        label("Export & Utilities", 14px, color=pal.ink, weight="Semibold"),
+        Box(width(grow=grow)),
+        _icon_btn!(v, :exp_close, "x", "Close  Esc";
+                   act=_ -> close_export_menu!(v), box_w=24px, box_h=24px, size=11px)),
+      action_row(:save, "save", "Save  ⌘S", "Write changes back to $(basename(v.path))",
+                 _ -> (save!(v); close_export_menu!(v)); disabled=is_locked),
+      action_row(:save_as, "file-earmark-arrow-down", "Save As…  ⇧⌘S", "Save a copy to a new file",
+                 e -> begin
+                   p = choose_save_file(e.window, stem0 * "-copy.pdf"; dir=dir0)
+                   p === nothing && return
+                   save_as!(v, p)
+                   close_export_menu!(v)
+                 end; disabled=is_locked),
+      action_row(:flatten, "file-earmark-pdf", "Save Flattened Copy…", "Bake form fields and annotations into page content",
+                 e -> begin
+                   p = choose_save_file(e.window, stem0 * "-flattened.pdf"; dir=dir0)
+                   p === nothing && return
+                   flatten_copy!(v; out_path=p)
+                   close_export_menu!(v)
+                 end; disabled=is_locked),
+      action_row(:png, "image", "Export Pages as PNG…", "Render crisp 2× PNG images of every page",
+                 e -> begin
+                   d = choose_open_directory(e.window; dir=dir0)
+                   d === nothing && return
+                   export_pages_png!(v, d)
+                   close_export_menu!(v)
+                 end; disabled=is_locked),
+      action_row(:ocr, "search", ocr_busy ? "Running OCR…" : "Run OCR (Searchable Text)",
+                 "Recognize scanned text via Apple Vision in background",
+                 _ -> (run_ocr_async!(v); close_export_menu!(v)); disabled=(is_locked || ocr_busy)),
+      action_row(:compress, "file-earmark", "Compress PDF…", "Reduce file size while preserving vector pages",
+                 e -> begin
+                   p = choose_save_file(e.window, stem0 * "-compressed.pdf"; dir=dir0)
+                   p === nothing && return
+                   compress_copy!(v; out_path=p)
+                   close_export_menu!(v)
+                 end; disabled=is_locked),
+      _hsep(pal),
+      Row(width(grow=grow), child_gap=6px, Alignment.Center,
+        Icon("lock", size=12px, color=pal.dim),
+        label("Password Protection", 12px, color=pal.ink, weight="Medium")),
+      Row(width(grow=grow), child_gap=6px, Alignment.Center,
+        Box(width(grow=grow), height(30px), radius(6px), background(pal.bg), border(1px, :solid, pal.line),
+            v.export_pw_input),
+        _pill_button!(v, :exp_set_pw, "Set"; accent=true, disabled=is_locked,
+                      act=_ -> begin
+                        pw = v.export_pw_input === nothing ? "" : v.export_pw_input.text
+                        if set_password!(v, pw) && v.export_pw_input !== nothing
+                          v.export_pw_input.text = ""
+                          v.export_pw_input.cursor = v.export_pw_input.anchor = 0
+                        end
+                      end),
+        _pill_button!(v, :exp_rm_pw, "Remove"; disabled=(is_locked || !is_encrypted),
+                      act=_ -> remove_password!(v)))))
 
-  sheet = Column(fixed(360px), padding(16px), child_gap=8px, radius(12px),
-                 background(pal.float), border(1px, :solid, pal.line), lifted, Alignment.Start,
-    Row(width(grow=grow), Alignment.Center,
-      Icon("download", size=14px, color=pal.accent),
-      Box(width(6px)),
-      label("Export & Utilities", 14px, color=pal.ink, weight="Semibold"),
-      Box(width(grow=grow)),
-      _icon_btn!(v, :exp_close, "x", "Close  Esc";
-                 act=_ -> close_export_menu!(v), box_w=24px, box_h=24px, size=11px)),
-    action_row(:save, "save", "Save  ⌘S", "Write changes back to $(basename(v.path))",
-               _ -> (save!(v); close_export_menu!(v)); disabled=is_locked),
-    action_row(:save_as, "file-earmark-arrow-down", "Save As…", "Save a copy to a new file",
-               e -> begin
-                 p = choose_save_file(e.window, stem0 * "-copy.pdf"; dir=dir0)
-                 p === nothing || save_as!(v, p)
-                 close_export_menu!(v)
-               end; disabled=is_locked),
-    action_row(:flatten, "file-earmark-pdf", "Save Flattened Copy…", "Bake form fields and annotations into page content",
-               e -> begin
-                 p = choose_save_file(e.window, stem0 * "-flattened.pdf"; dir=dir0)
-                 flatten_copy!(v; out_path=p)
-                 close_export_menu!(v)
-               end; disabled=is_locked),
-    action_row(:png, "image", "Export Pages as PNG…", "Render crisp 2× PNG images of every page",
-               e -> begin
-                 d = choose_open_directory(e.window; dir=dir0)
-                 d === nothing || export_pages_png!(v, d)
-                 close_export_menu!(v)
-               end; disabled=is_locked),
-    action_row(:ocr, "search", ocr_busy ? "Running OCR…" : "Run OCR (Searchable Text)",
-               "Recognize scanned text via Apple Vision in background",
-               _ -> (run_ocr_async!(v); close_export_menu!(v)); disabled=(is_locked || ocr_busy)),
-    action_row(:compress, "file-earmark", "Compress PDF…", "Reduce file size while preserving vector pages",
-               e -> begin
-                 p = choose_save_file(e.window, stem0 * "-compressed.pdf"; dir=dir0)
-                 compress_copy!(v; out_path=p)
-                 close_export_menu!(v)
-               end; disabled=is_locked),
-    _hsep(pal),
-    Row(width(grow=grow), child_gap=6px, Alignment.Center,
-      Icon("lock", size=12px, color=pal.dim),
-      label("Password Protection", 12px, color=pal.ink, weight="Medium")),
-    Row(width(grow=grow), child_gap=6px, Alignment.Center,
-      Box(width(grow=grow), height(30px), radius(6px), background(pal.bg), border(1px, :solid, pal.line),
-          v.export_pw_input),
-      _pill_button!(v, :exp_set_pw, "Set"; accent=true, disabled=is_locked,
-                    act=_ -> begin
-                      pw = v.export_pw_input === nothing ? "" : v.export_pw_input.text
-                      if set_password!(v, pw) && v.export_pw_input !== nothing
-                        v.export_pw_input.text = ""
-                        v.export_pw_input.cursor = v.export_pw_input.anchor = 0
-                      end
-                    end),
-      _pill_button!(v, :exp_rm_pw, "Remove"; disabled=(is_locked || !is_encrypted),
-                    act=_ -> remove_password!(v))))
-
-  Stack(width(grow=grow), height(grow=grow), Alignment.Center,
-    backdrop,
-    Column(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center, sheet))
+  _backdrop!(v, :exp_backdrop, RGBA(0.0, 0.0, 0.0, 0.25), _ -> close_export_menu!(v), sheet)
 end
 
 # ---------------------------------------------------------------------------
@@ -2781,7 +2895,7 @@ function on_canvas_tool_press!(v::PDFEditorView, page::Int, px_pdf::Float64, py_
 
   # 4. Sticky Note (:note): 24×24pt icon, selects, opens Inspector + note editor
   if t == :note
-    r = PDFDoc.Rect(px_pdf - 12.0, py_pdf - 12.0, 24.0, 24.0)
+    r = _view_box_to_pdf_rect(doc.pages[page], (px_pdf, py_pdf), 24.0, 24.0; center=true)
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
       kind=:note, page=page, rect=r, text="",
       color=v.prop_color, opacity=v.prop_opacity,
@@ -2834,7 +2948,7 @@ function on_canvas_tool_press!(v::PDFEditorView, page::Int, px_pdf::Float64, py_
     lbl = uppercase(raw_lbl) == "DATE" ? Dates.format(Dates.today(), "yyyy-mm-dd") : uppercase(raw_lbl)
     sw = clamp(length(lbl) * 11.5 + 24.0, 96.0, 220.0)
     sh = 34.0
-    r = PDFDoc.Rect(px_pdf - sw * 0.5, py_pdf - sh * 0.5, sw, sh)
+    r = _view_box_to_pdf_rect(doc.pages[page], (px_pdf, py_pdf), sw, sh; center=true)
     col = lowercase(strip(v.prop_color)) == "#ffeb3b" ? "#e53935" : v.prop_color
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
       kind=:stamp, page=page, rect=r, stamp_label=lbl, text=lbl,
@@ -3079,7 +3193,7 @@ function on_canvas_tool_release!(v::PDFEditorView, lx::Float64, ly::Float64, w):
     pg = ds.page
     _clear_drafts!(v)
     r = if hypot(cx - x0, cy - y0) < 8.0
-      PDFDoc.Rect(x0, y0 - 14.0, 180.0, 28.0)
+      _view_box_to_pdf_rect(doc.pages[pg], (x0, y0), 180.0, 28.0; center=false)
     else
       nr = PDFDoc.normalize_rect(x0, y0, cx, cy)
       PDFDoc.Rect(nr.x, nr.y, max(40.0, nr.w), max(20.0, nr.h))
@@ -3249,6 +3363,7 @@ function load!(v::PDFEditorView; password::AbstractString=v.password)
   v.active_text_edit_span = nothing
   v.active_text_edit_id = ""
   v.annot_note_id = ""
+  v.annot_note_synced_text = ""
   v.page_anchor = 0
   v.page_drag = nothing
   empty!(v.dirty_field_ids)
@@ -3256,6 +3371,10 @@ function load!(v::PDFEditorView; password::AbstractString=v.password)
   empty!(v.search_hits)
   v.active_hit_idx = 0
   empty!(v.selected_pages)
+  # Prune cached dynamic UI parts (keep persistent canvas/topbar grip if present)
+  for k in collect(keys(v.parts))
+    k in (:canvas, :topbar_grip) || delete!(v.parts, k)
+  end
   v.error_message = ""
   v.unlock_error = ""
   v.draft_page = 0
@@ -3365,9 +3484,21 @@ end
 "Release all cached Skia tiles, thumbnails, decoded images, and CoreGraphics document handles."
 function close!(v::PDFEditorView)
   cancel_inline_edit!(v)
+  job = v.bg_job
+  v.bg_job = nothing
+  if job !== nothing && hasproperty(job, :task) && job.task isa Task && istaskdone(job.task)
+    try
+      payload = fetch(job.task)
+      if payload isa NamedTuple && hasproperty(payload, :tmp_out) && isfile(payload.tmp_out)
+        rm(payload.tmp_out; force=true)
+      end
+    catch
+    end
+  end
   PDFRender.clear_cache!(v.cache)
   _evict_pictures_pdf!(v.path)
   empty!(v.page_spans_cache)
+  empty!(v.parts)
   nothing
 end
 
@@ -3385,12 +3516,19 @@ function poll_background!(v::PDFEditorView)::Bool
     needs_redraw = true
   end
 
-  # 2. Inline editor focus-loss commit
+  # 2. Inline editor & inspector comment focus-loss commit
+  w = window_of(v)
   if v.inline_editor !== nothing
-    w = window_of(v)
     if w !== nothing && !inline_is_focused(v.inline_editor, w)
       commit_inline_edit!(v)
       needs_redraw = true
+    end
+  end
+  if v.annot_note_input !== nothing && !isempty(v.annot_note_id)
+    if w !== nothing && w.focus !== v.annot_note_input
+      if commit_annot_note!(v)
+        needs_redraw = true
+      end
     end
   end
 
@@ -3824,6 +3962,7 @@ function step_page!(v::PDFEditorView, delta::Int)
 end
 
 function set_mode!(v::PDFEditorView, m::Symbol)
+  commit_inline_edit!(v)
   if m == v.mode && m != :view
     v.mode = :view
     v.toolbar_open = false
@@ -3972,6 +4111,7 @@ function commit_inline_edit!(v::PDFEditorView)
           if v.annot_note_input !== nothing && v.annot_note_id == aid
             v.annot_note_input.text = val
             v.annot_note_input.cursor = v.annot_note_input.anchor = length(val)
+            v.annot_note_synced_text = val
           end
           changed = true
         end
@@ -4794,18 +4934,19 @@ function _describe_locked_overlay(v::PDFEditorView, pal)
   end
 
   Column(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center,
-    Column(fixed(320px), padding(20px), child_gap=12px, radius(10px),
-           background(pal.float), border(1px, :solid, pal.line), lifted, Alignment.Start,
-      Row(child_gap=8px, Alignment.Center,
-        Icon("lock", size=15px, color=pal.accent),
-        label("Password Required", 14px, color=pal.ink, weight="Semibold")),
-      label("Enter the password to view $(basename(v.path)).", 12px, color=pal.dim),
-      Box(width(grow=grow), height(32px), radius(6px),
-          background(pal.bg), border(1px, :solid, pal.line),
-        v.unlock_input),
-      (isempty(v.unlock_error) ? () : (label(v.unlock_error, 11.5px, color=pal.err_ink),))...,
-      Row(width(grow=grow), justify=Alignment.End,
-        _pill_button!(v, :unlock_btn, "Unlock"; accent=true, act=_ -> unlock!(v)))))
+    _card!(v, :locked_card,
+      Column(fixed(320px), padding(20px), child_gap=12px, radius(10px),
+             background(pal.float), border(1px, :solid, pal.line), lifted, Alignment.Start,
+        Row(child_gap=8px, Alignment.Center,
+          Icon("lock", size=15px, color=pal.accent),
+          label("Password Required", 14px, color=pal.ink, weight="Semibold")),
+        label("Enter the password to view $(basename(v.path)).", 12px, color=pal.dim),
+        Box(width(grow=grow), height(32px), radius(6px),
+            background(pal.bg), border(1px, :solid, pal.line),
+          v.unlock_input),
+        (isempty(v.unlock_error) ? () : (label(v.unlock_error, 11.5px, color=pal.err_ink),))...,
+        Row(width(grow=grow), justify=Alignment.End,
+          _pill_button!(v, :unlock_btn, "Unlock"; accent=true, act=_ -> unlock!(v))))))
 end
 
 function _describe_find_bar(v::PDFEditorView, pal)
@@ -4822,17 +4963,18 @@ function _describe_find_bar(v::PDFEditorView, pal)
 
   Column(width(grow=grow), height(grow=grow), Alignment.End, justify=Alignment.Start,
          padding(12px, 16px, 0px, 0px),
-    Row(fixed(FIND_BAR_W), height(34px), padding(8px, 0px), child_gap=4px, radius(8px),
-        Alignment.Center, background(pal.float), border(1px, :solid, pal.line), lifted,
-      Icon("search", size=12px, color=pal.dim),
-      Box(width(grow=grow), height(24px), ti),
-      (isempty(count_str) ? () : (Box(padding(4px, 0px), label(count_str, 11.5px, color=pal.dim)),))...,
-      _icon_btn!(v, :find_prev, "chevron-up", "Previous Match  ⇧⌘G";
-                 act=_ -> next_find_hit!(v, -1), disabled=(n_hits == 0), box_w=22px, box_h=22px, size=11px),
-      _icon_btn!(v, :find_next, "chevron-down", "Next Match  ⌘G";
-                 act=_ -> next_find_hit!(v, 1), disabled=(n_hits == 0), box_w=22px, box_h=22px, size=11px),
-      _icon_btn!(v, :find_close, "x", "Close Find  Esc";
-                 act=_ -> close_find!(v), box_w=22px, box_h=22px, size=11px)))
+    _card!(v, :find_bar_card,
+      Row(fixed(FIND_BAR_W), height(34px), padding(8px, 0px), child_gap=4px, radius(8px),
+          Alignment.Center, background(pal.float), border(1px, :solid, pal.line), lifted,
+        Icon("search", size=12px, color=pal.dim),
+        Box(width(grow=grow), height(24px), ti),
+        (isempty(count_str) ? () : (Box(padding(4px, 0px), label(count_str, 11.5px, color=pal.dim)),))...,
+        _icon_btn!(v, :find_prev, "chevron-up", "Previous Match  ⇧⌘G";
+                   act=_ -> next_find_hit!(v, -1), disabled=(n_hits == 0), box_w=22px, box_h=22px, size=11px),
+        _icon_btn!(v, :find_next, "chevron-down", "Next Match  ⌘G";
+                   act=_ -> next_find_hit!(v, 1), disabled=(n_hits == 0), box_w=22px, box_h=22px, size=11px),
+        _icon_btn!(v, :find_close, "x", "Close Find  Esc";
+                   act=_ -> close_find!(v), box_w=22px, box_h=22px, size=11px))))
 end
 
 function _describe_status_toast(v::PDFEditorView, pal)
@@ -4859,37 +5001,38 @@ function _describe_bottom_pill(v::PDFEditorView, pal)
 
   Column(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.End,
          padding(0px, 0px, 14px, 0px),
-    Row(height(BOTTOM_PILL_H), padding(6px, 0px), child_gap=2px, radius(999px),
-        Alignment.Center, background(pal.pill), border(1px, :solid, pal.line), lifted,
-      _icon_btn!(v, :pill_prev, "chevron-left", "Previous Page";
-                 act=_ -> step_page!(v, -1), disabled=(v.current_page <= 1), box_w=24px, box_h=24px, size=11px),
-      Box(padding(4px, 0px), label("$(v.current_page) / $(n)", 12px, color=pal.ink)),
-      _icon_btn!(v, :pill_next, "chevron-right", "Next Page";
-                 act=_ -> step_page!(v, 1), disabled=(v.current_page >= n), box_w=24px, box_h=24px, size=11px),
-      _vsep(pal),
-      _icon_btn!(v, :pill_zout, "dash", "Zoom Out  ⌘-";
-                 act=_ -> zoom_out!(v), disabled=(v.effective_scale <= MIN_ZOOM + 1e-3), box_w=24px, box_h=24px, size=12px),
-      _press!(v, :pill_pct; tip="Reset to 100%  ⌘1", act=_ -> zoom_actual!(v)) do hovered
-        Box(height(24px), padding(5px, 0px), radius(5px), Alignment.Center,
-            background(hovered ? pal.hover : clear),
-          label(pct, 12px, color=pal.ink))
-      end,
-      _icon_btn!(v, :pill_zin, "plus", "Zoom In  ⌘+";
-                 act=_ -> zoom_in!(v), disabled=(v.effective_scale >= MAX_ZOOM - 1e-3), box_w=24px, box_h=24px, size=12px),
-      _press!(v, :pill_fit; tip="Toggle Fit Width / Fit Page  ⌘0",
-              act=_ -> (v.fit_mode == :width ? zoom_fit_page!(v) : zoom_fit_width!(v))) do hovered
-        active = v.fit_mode != :custom
-        Box(height(24px), padding(6px, 0px), radius(5px), Alignment.Center,
-            background(active ? pal.select : hovered ? pal.hover : clear),
-          label(v.fit_mode == :page ? "Page" : "Fit", 11.5px, color=active ? pal.accent : pal.dim, weight="Medium"))
-      end,
-      _vsep(pal),
-      _press!(v, :pill_view; tip="Switch Scroll / Single / Spread",
-              act=_ -> set_view_mode!(v, next_mode)) do hovered
-        Box(height(24px), padding(6px, 0px), radius(5px), Alignment.Center,
-            background(hovered ? pal.hover : clear),
-          label(mode_label, 11.5px, color=pal.dim, weight="Medium"))
-      end))
+    _card!(v, :bottom_pill_card,
+      Row(height(BOTTOM_PILL_H), padding(6px, 0px), child_gap=2px, radius(999px),
+          Alignment.Center, background(pal.pill), border(1px, :solid, pal.line), lifted,
+        _icon_btn!(v, :pill_prev, "chevron-left", "Previous Page";
+                   act=_ -> step_page!(v, -1), disabled=(v.current_page <= 1), box_w=24px, box_h=24px, size=11px),
+        Box(padding(4px, 0px), label("$(v.current_page) / $(n)", 12px, color=pal.ink)),
+        _icon_btn!(v, :pill_next, "chevron-right", "Next Page";
+                   act=_ -> step_page!(v, 1), disabled=(v.current_page >= n), box_w=24px, box_h=24px, size=11px),
+        _vsep(pal),
+        _icon_btn!(v, :pill_zout, "dash", "Zoom Out  ⌘-";
+                   act=_ -> zoom_out!(v), disabled=(v.effective_scale <= MIN_ZOOM + 1e-3), box_w=24px, box_h=24px, size=12px),
+        _press!(v, :pill_pct; tip="Reset to 100%  ⌘1", act=_ -> zoom_actual!(v)) do hovered
+          Box(height(24px), padding(5px, 0px), radius(5px), Alignment.Center,
+              background(hovered ? pal.hover : clear),
+            label(pct, 12px, color=pal.ink))
+        end,
+        _icon_btn!(v, :pill_zin, "plus", "Zoom In  ⌘+";
+                   act=_ -> zoom_in!(v), disabled=(v.effective_scale >= MAX_ZOOM - 1e-3), box_w=24px, box_h=24px, size=12px),
+        _press!(v, :pill_fit; tip="Toggle Fit Width / Fit Page  ⌘0",
+                act=_ -> (v.fit_mode == :width ? zoom_fit_page!(v) : zoom_fit_width!(v))) do hovered
+          active = v.fit_mode != :custom
+          Box(height(24px), padding(6px, 0px), radius(5px), Alignment.Center,
+              background(active ? pal.select : hovered ? pal.hover : clear),
+            label(v.fit_mode == :page ? "Page" : "Fit", 11.5px, color=active ? pal.accent : pal.dim, weight="Medium"))
+        end,
+        _vsep(pal),
+        _press!(v, :pill_view; tip="Switch Scroll / Single / Spread",
+                act=_ -> set_view_mode!(v, next_mode)) do hovered
+          Box(height(24px), padding(6px, 0px), radius(5px), Alignment.Center,
+              background(hovered ? pal.hover : clear),
+            label(mode_label, 11.5px, color=pal.dim, weight="Medium"))
+        end)))
 end
 
 function _describe_inline_overlay(v::PDFEditorView)
@@ -4986,6 +5129,7 @@ function _insert_blank_after_current!(v::PDFEditorView)
   pg = clamp(v.current_page, 0, length(doc.pages))
   w, h = pg >= 1 ? (doc.pages[pg].width, doc.pages[pg].height) : (612.0, 792.0)
   PDFCmd.insert_blank_page!(v.state, pg + 1; width=w, height=h)
+  empty!(v.page_spans_cache)
   scroll_to_page!(v, pg + 1)
   nothing
 end
@@ -5073,10 +5217,12 @@ end
 # ---------------------------------------------------------------------------
 
 function _place_fill_stamp!(v::PDFEditorView, page::Int, px_pdf::Float64, py_pdf::Float64)
-  v.state === nothing && return
+  doc = doc_of(v)
+  (doc === nothing || !(1 <= page <= length(doc.pages))) && return
+  pinfo = doc.pages[page]
   t = v.tool
   if t == :fill_text
-    r = PDFDoc.Rect(px_pdf, py_pdf - 14.0, 160.0, 22.0)
+    r = _view_box_to_pdf_rect(pinfo, (px_pdf, py_pdf), 160.0, 22.0; center=false)
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
       kind=:freetext, page=page, rect=r, text="",
       color=v.prop_text_color, font_name=v.prop_font_name, font_size=v.prop_font_size,
@@ -5085,13 +5231,13 @@ function _place_fill_stamp!(v::PDFEditorView, page::Int, px_pdf::Float64, py_pdf
   elseif t == :fill_check || t == :fill_cross || t == :fill_dot
     kind = t == :fill_check ? :check : (t == :fill_cross ? :cross : :dot)
     sz = kind == :dot ? 10.0 : 14.0
-    r = PDFDoc.Rect(px_pdf - sz * 0.5, py_pdf - sz * 0.5, sz, sz)
+    r = _view_box_to_pdf_rect(pinfo, (px_pdf, py_pdf), sz, sz; center=true)
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(kind=kind, page=page, rect=r, color=v.prop_text_color))
     v.selected_annot_id = a.id
     redraw_in!(v, 0)
   elseif t == :fill_date
     today_str = Dates.format(Dates.today(), "yyyy-mm-dd")
-    r = PDFDoc.Rect(px_pdf, py_pdf - 8.0, 96.0, 18.0)
+    r = _view_box_to_pdf_rect(pinfo, (px_pdf, py_pdf), 96.0, 18.0; center=false)
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
       kind=:freetext, page=page, rect=r, text=today_str,
       color=v.prop_text_color, font_name=v.prop_font_name, font_size=v.prop_font_size,
@@ -5263,6 +5409,7 @@ onkey(c::PDFCanvas, e::KeyPress{Keys.mouse_left}) = begin
   if v.tool in (:fill_text, :fill_check, :fill_cross, :fill_dot, :fill_date)
     commit_inline_edit!(v)
     _place_fill_stamp!(v, pg, px_pdf, py_pdf)
+    v.inline_editor === nothing && focus(c)
     return handled
   end
 
@@ -5270,6 +5417,7 @@ onkey(c::PDFCanvas, e::KeyPress{Keys.mouse_left}) = begin
   if v.tool != :select
     commit_inline_edit!(v)
     if on_canvas_tool_press!(v, pg, px_pdf, py_pdf, w)
+      (v.inline_editor === nothing && !v.sig_picker_open) && focus(c)
       return handled
     end
   end
@@ -5430,36 +5578,82 @@ onpinch(c::PDFCanvas, e::Pinch) = begin
 end
 
 # ---------------------------------------------------------------------------
-# Keyboard Shortcuts on `PDFEditorView`
+# Window-Wide Drag Cleanup & Keyboard Shortcuts on `PDFEditorView`
 # ---------------------------------------------------------------------------
 
-function _is_typing_input(v::PDFEditorView, w)::Bool
+onkey(v::PDFEditorView, e::KeyRelease{Keys.mouse_left}) = begin
+  cleaned = false
+  if v.page_drag !== nothing
+    _commit_page_drag!(v)
+    cleaned = true
+  end
+  if v.sig_draw_draft !== nothing
+    _finish_sig_pad_stroke!(v)
+    cleaned = true
+  end
+  if v.pan_grab !== nothing
+    v.pan_grab = nothing
+    cleaned = true
+  end
+  if v.selecting
+    v.selecting = false
+    cleaned = true
+  end
+  if v.drag_state !== nothing
+    lx, ly = canvas_local(v, num(e.window.mouse[1]), num(e.window.mouse[2]))
+    on_canvas_tool_release!(v, lx, ly, e.window)
+    cleaned = true
+  end
+  cleaned ? handled : nothing
+end
+
+function _in_text_input(v::PDFEditorView, w)::Bool
   w === nothing && return false
   f = w.focus
   f === nothing && return false
   v.inline_editor !== nothing && inline_is_focused(v.inline_editor, w) && return true
   v.find_input !== nothing && f === v.find_input && return true
   v.unlock_input !== nothing && f === v.unlock_input && return true
+  v.annot_note_input !== nothing && f === v.annot_note_input && return true
+  v.sig_type_input !== nothing && f === v.sig_type_input && return true
+  v.sig_label_input !== nothing && f === v.sig_label_input && return true
+  v.export_pw_input !== nothing && f === v.export_pw_input && return true
   f isa TextInput && return true
   false
 end
 
+_is_typing_input(v::PDFEditorView, w)::Bool = _in_text_input(v, w)
+@inline _modal_open(v::PDFEditorView)::Bool = v.sig_picker_open || v.export_sheet_open
+
 onkey(v::PDFEditorView, e::KeyPress{Keys.s}) = begin
-  _mods(e.window) == (true, false, false, false) ? (save!(v); handled) : nothing
+  m = _mods(e.window)
+  if m == (true, false, false, false)
+    save!(v)
+    return handled
+  elseif m == (true, true, false, false)
+    dir0 = isempty(v.path) ? "" : dirname(v.path)
+    stem0 = isempty(v.path) ? "document" : splitext(basename(v.path))[1]
+    p = choose_save_file(e.window, stem0 * "-copy.pdf"; dir=dir0)
+    p === nothing || save_as!(v, p)
+    return handled
+  end
+  nothing
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.z}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   m = _mods(e.window)
   m == (true, false, false, false) ? (undo!(v); handled) :
   m == (true, true, false, false) ? (redo!(v); handled) : nothing
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.f}) = begin
+  _modal_open(v) && return nothing
   _mods(e.window) == (true, false, false, false) ? (open_find!(v); handled) : nothing
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.g}) = begin
+  _modal_open(v) && return nothing
   m = _mods(e.window)
   if m == (true, false, false, false)
     v.find_open || open_find!(v)
@@ -5474,7 +5668,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.g}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.c}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   if _mods(e.window) == (true, false, false, false) && !isempty(v.selection_text)
     copy_selection!(v, e.window)
     return handled
@@ -5505,18 +5699,19 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.var"1"}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.left_bracket}) = begin
-  _mods(e.window) == (true, false, false, false) ? (_rotate_current!(v, -90); handled) : nothing
+  _modal_open(v) && return nothing
+  _mods(e.window) == (true, false, false, false) ? (rotate_selected_pages!(v, -90); handled) : nothing
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.right_bracket}) = begin
-  _mods(e.window) == (true, false, false, false) ? (_rotate_current!(v, 90); handled) : nothing
+  _modal_open(v) && return nothing
+  _mods(e.window) == (true, false, false, false) ? (rotate_selected_pages!(v, 90); handled) : nothing
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.tab}) = begin
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   m = _mods(e.window)
   if m == (false, false, false, false) || m == (false, true, false, false)
-    v.find_open && e.window.focus === v.find_input && return nothing
-    v.unlock_input !== nothing && e.window.focus === v.unlock_input && return nothing
     tab_field!(v, m[2] ? -1 : 1) && return handled
   end
   nothing
@@ -5532,6 +5727,10 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.enter}) = begin
       v.export_pw_input.text = ""
       v.export_pw_input.cursor = v.export_pw_input.anchor = 0
     end
+    return handled
+  elseif v.annot_note_input !== nothing && w.focus === v.annot_note_input
+    commit_annot_note!(v)
+    focus(_canvas(v))
     return handled
   elseif v.find_open && v.find_input !== nothing && w.focus === v.find_input
     if v.find_input.text != v.find_query
@@ -5580,7 +5779,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.escape}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.space}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   _unmod(e.window) || return nothing
   if toggle_active_field!(v, e.window)
     return handled
@@ -5589,7 +5788,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.space}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.backspace}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   if _unmod(e.window) && delete_selected_annot!(v)
     return handled
   end
@@ -5597,7 +5796,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.backspace}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.delete}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   if _unmod(e.window) && delete_selected_annot!(v)
     return handled
   end
@@ -5615,7 +5814,7 @@ function _scroll_by!(v::PDFEditorView, dy::Float64)
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.pagedown}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   _unmod(e.window) || return nothing
   if v.view_mode == :single || v.view_mode == :spread
     step_page!(v, 1)
@@ -5626,7 +5825,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.pagedown}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.pageup}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   _unmod(e.window) || return nothing
   if v.view_mode == :single || v.view_mode == :spread
     step_page!(v, -1)
@@ -5637,7 +5836,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.pageup}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.down}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   m = _mods(e.window)
   if !isempty(v.selected_annot_id) && (m == (false, false, false, false) || m == (false, true, false, false))
     _nudge_selected_annot!(v, 0.0, m[2] ? 10.0 : 1.0)
@@ -5653,7 +5852,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.down}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.up}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   m = _mods(e.window)
   if !isempty(v.selected_annot_id) && (m == (false, false, false, false) || m == (false, true, false, false))
     _nudge_selected_annot!(v, 0.0, m[2] ? -10.0 : -1.0)
@@ -5669,7 +5868,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.up}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.right}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   m = _mods(e.window)
   if !isempty(v.selected_annot_id) && (m == (false, false, false, false) || m == (false, true, false, false))
     _nudge_selected_annot!(v, m[2] ? 10.0 : 1.0, 0.0)
@@ -5681,7 +5880,7 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.right}) = begin
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.left}) = begin
-  _is_typing_input(v, e.window) && return nothing
+  (_in_text_input(v, e.window) || _modal_open(v)) && return nothing
   m = _mods(e.window)
   if !isempty(v.selected_annot_id) && (m == (false, false, false, false) || m == (false, true, false, false))
     _nudge_selected_annot!(v, m[2] ? -10.0 : -1.0, 0.0)
@@ -5692,20 +5891,23 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.left}) = begin
   handled
 end
 
-# Single-letter tool shortcuts when not typing in an input field
+# Single-letter tool shortcuts when not typing in an input field or modal
 ontype(v::PDFEditorView, e::Typed) = begin
   w = e.window
-  _is_typing_input(v, w) && return nothing
+  (_in_text_input(v, w) || _modal_open(v)) && return nothing
   (Keys.cmd in w.keys || Keys.ctrl in w.keys || Keys.opt in w.keys) && return nothing
   doc = doc_of(v)
   (doc === nothing || doc.locked) && return nothing
 
-  ch = lowercase(String(e.char))
+  ch = lowercase(string(e.char))
   if ch == "v"
     set_tool!(v, :select; mode=:view)
     return handled
   elseif ch == "f"
     set_tool!(v, :fill_text; mode=:fill)
+    return handled
+  elseif ch == "d"
+    set_tool!(v, :fill_date; mode=:fill)
     return handled
   elseif ch == "h"
     set_tool!(v, :highlight; mode=:annotate)
