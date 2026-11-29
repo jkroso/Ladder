@@ -90,16 +90,16 @@ func capturing(_ pattern: String) -> String {
   return """
   (() => {
     const want = new RegExp(\(quoted)[0])
-    const pass = (url, status, body) => { try { webkit.messageHandlers.ladder.postMessage({url: String(url), status: status, body: body}) } catch (e) {} }
+    const pass = (url, status, body, sent) => { try { webkit.messageHandlers.ladder.postMessage({url: String(url), status: status, body: body, sent: typeof sent == 'string' && sent.length <= 65536 ? sent : ''}) } catch (e) {} }
     const open = XMLHttpRequest.prototype.open
     XMLHttpRequest.prototype.open = function (method, url) { this.__ladder = String(url); return open.apply(this, arguments) }
     const send = XMLHttpRequest.prototype.send
-    XMLHttpRequest.prototype.send = function () {
+    XMLHttpRequest.prototype.send = function (sent) {
       if (want.test(this.__ladder || '')) this.addEventListener('load', () => {
         try {
           const text = this.responseType == '' || this.responseType == 'text' ? this.responseText :
                        this.responseType == 'json' ? JSON.stringify(this.response) : null
-          if (text != null) pass(this.__ladder, this.status, text)
+          if (text != null) pass(this.__ladder, this.status, text, sent)
         } catch (e) {}
       })
       return send.apply(this, arguments)
@@ -109,7 +109,8 @@ func capturing(_ pattern: String) -> String {
       const asked = get.apply(this, arguments)
       try {
         const url = typeof input == 'string' ? input : (input && input.url) || String(input)
-        if (want.test(url)) asked.then(r => r.clone().text().then(t => pass(url, r.status, t))).catch(() => {})
+        const sent = init && typeof init.body == 'string' ? init.body : ''
+        if (want.test(url)) asked.then(r => r.clone().text().then(t => pass(url, r.status, t, sent))).catch(() => {})
       } catch (e) {}
       return asked
     }
@@ -193,7 +194,9 @@ final class Page: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUIDe
     guard let said = message.body as? [String: Any], let url = said["url"] as? String, let body = said["body"] as? String else { return }
     let whole = URL(string: url, relativeTo: web.url)?.absoluteString ?? url
     guard let file = host.keep(body) else { return }
-    emit(["event": "data", "page": name, "url": whole, "status": (said["status"] as? Int) ?? 0, "file": file])
+    var event: [String: Any] = ["event": "data", "page": name, "url": whole, "status": (said["status"] as? Int) ?? 0, "file": file]
+    if let sent = said["sent"] as? String, !sent.isEmpty { event["sent"] = sent }
+    emit(event)
   }
 
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
