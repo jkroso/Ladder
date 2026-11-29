@@ -25,7 +25,7 @@
 @use "./blocks/chart" => Charts
 @use "./blocks/save" => Saves
 
-export look, table_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
+export look, table_text, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, Buffer, readonly, protected, isremote,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        READ, refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
@@ -131,8 +131,11 @@ Base.@kwdef mutable struct Buffer
   sent::Vector{String} = [""]           # the text as it was when you last sent it to an agent, or when the file was opened
 end
 
-"True when the file is only shown. Ladder changes Markdown files, the files of code in `CODE_FILES` and CSV files, and no others."
-readonly(b::Buffer) = !(b.view in (:markdown, :code) || table_text(b))
+"True when `b` shows the structured `:text` representation of a PDF file (form fields and page text)."
+pdf_text(b::Buffer) = b.view == :text && lowercase(splitext(b.path)[2]) == ".pdf" && isfile(b.path)
+
+"True when the file is only shown. Ladder changes Markdown files, the files of code in `CODE_FILES`, CSV files, and PDF `:text` form fields."
+readonly(b::Buffer) = !(b.view in (:markdown, :code) || table_text(b) || pdf_text(b))
 
 """
 True when Ladder shows the file at `path` as a page and never changes it: the
@@ -235,6 +238,12 @@ refresh!(b::Buffer) = begin
     new = look(b.path, b.view)
     b.view, b.about = new.view, new.about
     lines = new.lines
+  elseif pdf_text(b)
+    # A PDF's `:text` buffer holds formatted structured text, never the raw binary PDF bytes on disk.
+    dirty(b) && return
+    new = look(b.path, :text)
+    lines = new.lines
+    b.disk = copy(lines)
   else
     theirs = Eml.isemail(b.path) ? (try Eml.render(b.path) catch; b.disk end) : text(b.path)
     theirs == b.disk && return
@@ -448,7 +457,7 @@ A page from a web server is a file of the browser folder: ⌘S writes your chang
 there, and never to the server. See "the browser folder". What an agent said
 is in no file of its own: a session's file keeps it.
 """
-writes(b::Buffer) = !(isempty(b.path) || readonly(b) || b.fixed || Eml.isemail(b.path) || isremote(b.path) || is_reply(b.path))
+writes(b::Buffer) = !(isempty(b.path) || readonly(b) || b.fixed || pdf_text(b) || Eml.isemail(b.path) || isremote(b.path) || is_reply(b.path))
 
 save!(b::Buffer) = begin
   writes(b) || return

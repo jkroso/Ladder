@@ -44,7 +44,8 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
-       toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object
+       toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object,
+       pdf_shown, pdfs, unsaved_pdfs, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!
 
 "The editor of the window that `node`, a part of a page, is part of"
 function editor end
@@ -902,4 +903,28 @@ function whole_node end
 
 "The object that the window is about: the file or the folder that it shows."
 function window_object end
+
+"True when the page currently shows a `.pdf` file in the PDF editor"
+function pdf_shown end
+
+"The PDF editors that are open in the window of `e`"
+function pdfs end
+
+"The PDF editors of the window of `e` that have unsaved changes"
+function unsaved_pdfs end
+
+"Close every PDF editor of the window of `e`: the window has closed"
+function close_pdfs! end
+
+"Poll background tasks and maintain open PDF editors in each frame"
+function pdf_tick! end
+
+"Build an editable structured `:text` buffer for the PDF at `path`"
+function pdf_text_look end
+
+"Switch a PDF buffer between `:file`, `:text`, `:hex`, and `:bits` levels"
+function pdf_level! end
+
+"Handle `⌘S` for a PDF in `:text` or `:file` mode; returns `true` when handled"
+function pdf_save_page! end
 

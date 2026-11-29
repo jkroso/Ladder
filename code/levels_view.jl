@@ -30,6 +30,7 @@
 @use "../files/email_view" exports...
 @use "../term/terminal_view" term_page
 @use "../files/webpage_view" html_page
+@use "../files/pictures" pdf_page
 
 export MODE_W, TITLE_ROOM, SNAKE, snake, level_picture, mode_part, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
        LEVELS_KEY, STOP_W, TRACK_W, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
@@ -173,7 +174,8 @@ levels(d::Document) = begin
   views = file_views(b)
   isempty(views) && return full_block(e) === nothing ? PAGE_LEVELS : BLOCK_LEVELS
   length(views) == 3 ? FILE_LEVELS : (FILE_LEVELS..., json_page(b) ? "the tree of the file's values" : html_page(b) ? "the page that the HTML makes" :
-                                                    term_page(b) ? "the terminal that the file keeps" : chat_page(b) ? "the session that the file keeps" : "the file's table")
+                                                    term_page(b) ? "the terminal that the file keeps" : chat_page(b) ? "the session that the file keeps" :
+                                                    pdf_page(b) ? "the PDF editor for the file" : "the file's table")
 end
 
 level(d::Document) = begin

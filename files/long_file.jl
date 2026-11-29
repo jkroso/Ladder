@@ -253,14 +253,12 @@ model_shown(e) = model_part(e) !== nothing
 "What the top bar says of a file that's only shown: how big it is and when it changed"
 file_about(path) = bytes(filesize(path)) * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", mtime(path))
 
-"What of the file at `path` fills its own page as a picture does: a picture, or the first page of a PDF file. Nothing for any other file."
+"What of the file at `path` fills its own page as a picture does: a picture. Nothing for any other file."
 file_fill(path) = begin
   ext = lowercase(splitext(path)[2])
   if ext in PICTURES || ext in MAC_PICTURES
     key = picture_key(path)
     key === nothing ? nothing : (:picture, key)
-  elseif Sys.isapple() && ext == ".pdf"
-    pdf_pages(path) > 0 ? (:pdf, path, 1) : nothing
   end
 end
 

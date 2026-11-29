@@ -220,6 +220,7 @@ web server is a file in the browser folder, so it's written there and never to
 the server.
 """
 save_page!(e) = begin
+  pdf_save_page!(e) && return nothing
   write_blocks!(e)   # what a block that a file defines holds now goes into its lines
   for (key, node) in collect(e.nodes)
     (key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path) || continue

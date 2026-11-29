@@ -40,6 +40,7 @@
 @use "./sketch_view" exports...
 @use "./csv_view" exports...
 @use "../term/terminal_view" term_page
+@use "../files/pictures" pdf_page
 
 export JSONS, MOST_JSON, JSON_STEP, JSON_ARROW, JSON_PAD, MOST_STRING, JSON_READ, json_of, json_page,
        json_items, json_length, json_holder, json_count, json_copy, JSONRow, JSONTree, plant!, json_rows,
@@ -322,6 +323,7 @@ file_level!(e, view::Symbol) = begin
   # the file's, so a change that isn't saved is written first. See "changing a CSV file".
   table_text(b) && view in (:file, :text) && return table_level!(e, view)
   table_text(b) && b.saved != b.version && save!(b)
+  pdf_page(b) && return pdf_level!(e, view)
   edits = table_text(b)
   at = place_in_file(e)
   # A terminal writes its file a moment after its shell writes. It writes it now, so that the file's text is what the terminal shows.

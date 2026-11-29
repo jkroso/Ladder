@@ -359,7 +359,7 @@ table of the other. So has an HTML file: the page that its HTML makes.
 """
 file_views(b::Buffer) = begin
   (b.view in FILE_VIEWS && !isdir(b.path)) || return ()   # a folder that shows in the page has one way to show
-  (json_page(b) || html_page(b) || term_page(b) || chat_page(b)) && return FILE_VIEWS
+  (json_page(b) || html_page(b) || term_page(b) || chat_page(b) || pdf_page(b)) && return FILE_VIEWS
   ext = lowercase(splitext(b.path)[2])
   ext in TABLES ? (text_file(b.path) ? FILE_VIEWS : ()) :
   viewed(ext) || !text_file(b.path) ? () : FILE_VIEWS[1:3]
@@ -409,6 +409,7 @@ CSV file. A file that has no text shows as `look` shows it.
 """
 look(path, view::Symbol) = begin
   view in (:file, :text) && table_edits(path) && return table_look(path, view)
+  view == :text && lowercase(splitext(path)[2]) == ".pdf" && isfile(path) && return pdf_text_look(path)
   view == :bits && return Buffer(path=path, view=:bits, lines=bitlines(path), about=bits_about(path))
   view == :hex && return Buffer(path=path, view=:hex, lines=hexlines(path), about=hex_about(path))
   # A terminal's file is read each time, since its shell writes it while it shows
