@@ -18,14 +18,17 @@
 # without rewriting this core layer.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype onscroll
+@use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype onscroll onfiledrop
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode Theme describe reuse! window_of focus theme handled draw hittest rect popup! close_popup! show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip drag_window! onpinch TextInput Icon clipboard!
+@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue
 @use Skia
 @use Dates: Dates
 @use InteractiveUtils: clipboard
 @use "../look" SANS SERIF MONO TOPBAR_H colours dark_page tint lifted label elide fixed grow clear num
 @use "../files/pictures" => Pictures
+@use "../blocks/sketch" => Sketches
+@use "../blocks/signature" => Signatures
 @use "./document" => PDFDoc
 @use "./commands" => PDFCmd
 @use "./bridge" => PDFBridge
@@ -33,22 +36,31 @@
 @use "./render" => PDFRender
 @use "./content_edit" => ContentEdit
 
-export PDFEditorView, PDFCanvas, PDFInlineInput,
+export PDFEditorView, PDFCanvas, PDFInlineInput, SignaturePad, SavedSigPreview, PageThumbCard,
        file_part, corner_room, button_line, edge_rounds,
        new_inline_editor, inline_text, inline_set_text!, inline_focus!, inline_is_focused,
        open_profile_file!, notify_user!,
-       describe_sidebar, describe_inspector, open_signature_picker!, open_export_menu!,
+       describe_sidebar, describe_inspector,
+       open_signature_picker!, close_signature_picker!,
+       open_export_menu!, close_export_menu!,
        on_canvas_tool_press!, on_canvas_tool_drag!, on_canvas_tool_release!,
-       doc_of, page_count, load!, reload!, edited, save!, close!, poll_background!,
+       choose_open_file, choose_save_file, choose_open_directory,
+       doc_of, page_count, load!, reload!, edited, save!, save_as!, close!, poll_background!,
        undo!, redo!,
        compute_page_layouts!, canvas_local, screen_to_page_pdf, page_pdf_to_screen, page_pdf_rect_to_screen,
        scroll_to_page!, scroll_to_rect!,
        set_zoom!, zoom_in!, zoom_out!, zoom_fit_width!, zoom_fit_page!, zoom_actual!,
        set_view_mode!, step_page!, set_mode!, set_tool!,
-       hit_form_field, hit_annot, activate_field!, activate_annot_text!,
+       hit_form_field, hit_annot, activate_field!, activate_annot_text!, activate_text_edit!,
        commit_inline_edit!, cancel_inline_edit!, sync_inline_bounds!,
        tab_field!, toggle_active_field!, open_choice_menu!,
        fill_from_profile!, detect_flat_fields!, clear_form!, flatten_copy!, page_spans!,
+       reorder_page!, move_page!, insert_pdf_file!, extract_selected_pages!,
+       rotate_selected_pages!, delete_selected_pages!,
+       duplicate_selected_annot!, delete_selected_annot!, insert_image!,
+       place_signature!, save_drawn_signature!, save_typed_signature!,
+       apply_redactions_now!, export_pages_png!, run_ocr_async!, compress_copy!,
+       set_password!, remove_password!, handle_file_drop!,
        open_find!, close_find!, run_find!, next_find_hit!,
        clear_selection!, copy_selection!, unlock!
 
@@ -62,12 +74,36 @@ const ZOOM_FACTOR = 1.2
 const PAGE_GAP_Y = 16.0
 const SPREAD_GAP_X = 14.0
 const CANVAS_PAD = 24.0
+const SIDEBAR_W = 220px
+const INSPECTOR_W = 240px
 const TOOL_STRIP_H = 36px
 const FORM_BANNER_H = 32px
 const BOTTOM_PILL_H = 32px
 const FIND_BAR_W = 310px
 const SELECT_THROTTLE_S = 0.08
 const DOUBLE_CLICK_S = 0.38
+
+const SWATCH_COLORS = (
+  ("#ffeb3b", "Yellow"),
+  ("#81c784", "Green"),
+  ("#64b5f6", "Blue"),
+  ("#f48fb1", "Pink"),
+  ("#e53935", "Red"),
+  ("#1a237e", "Ink"),
+  ("#111111", "Black"),
+)
+
+const SIG_COLORS = (
+  ("#1a237e", "Blue Ink"),
+  ("#111111", "Black"),
+  ("#b71c1c", "Red"),
+)
+
+const STAMP_LABELS = ("APPROVED", "DRAFT", "CONFIDENTIAL", "FINAL", "VOID", "REVIEWED", "DATE")
+const FONT_FAMILIES = ("Helvetica", "Times", "Courier")
+const STROKE_WIDTHS = (1.0, 2.0, 4.0, 6.0)
+const OPACITY_STEPS = (0.25, 0.50, 0.75, 1.0)
+const IMAGE_EXTS = Set{String}([".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif", ".heic", ".bmp", ".gif"])
 
 const PageLayout = NamedTuple{(:page, :x, :y, :w, :h),Tuple{Int,Float64,Float64,Float64,Float64}}
 
@@ -102,6 +138,98 @@ function _color_to_argb(c::Colorant)::UInt32
   g = round(UInt8, clamp(k.g, 0.0, 1.0) * 255.0)
   b = round(UInt8, clamp(k.b, 0.0, 1.0) * 255.0)
   (UInt32(a) << 24) | (UInt32(r) << 16) | (UInt32(g) << 8) | UInt32(b)
+end
+
+function _hex_to_rgba(hex::AbstractString; alpha::Real=1.0)::RGBA{Float64}
+  argb = PDFRender.parse_hex_color(hex, alpha)
+  a = Float64((argb >> 24) & 0xff) / 255.0
+  r = Float64((argb >> 16) & 0xff) / 255.0
+  g = Float64((argb >> 8) & 0xff) / 255.0
+  b = Float64(argb & 0xff) / 255.0
+  RGBA{Float64}(r, g, b, a)
+end
+
+# ---------------------------------------------------------------------------
+# Native macOS File Dialogs (Isolated so Headless Tests Never Block)
+# ---------------------------------------------------------------------------
+
+function _has_live_window(w)::Bool
+  Sys.isapple() && w !== nothing && hasproperty(w, :glfw) && !isempty(getproperty(w, :glfw))
+end
+
+"Open a macOS `NSOpenPanel` for selecting a file; returns `nothing` in headless tests or on cancel."
+function choose_open_file(w; dir::AbstractString="", types::AbstractVector{<:AbstractString}=String[])::Union{Nothing,String}
+  _has_live_window(w) || return nothing
+  path = try
+    with_pool() do
+      panel = msg(cls("NSOpenPanel"), "openPanel")
+      if !isempty(dir) && isdir(dir)
+        msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(abspath(String(dir)))))
+      end
+      if !isempty(types)
+        arr = msg(cls("NSMutableArray"), "array")
+        for ext in types
+          clean = lstrip(lowercase(String(ext)), '.')
+          isempty(clean) || msg(arr, "addObject:", nsstring(clean))
+        end
+        msg(panel, "setAllowedFileTypes:", arr)
+      end
+      ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
+      jstring(msg(msg(panel, "URL"), "path"))
+    end
+  catch
+    nothing
+  end
+  if hasproperty(w, :keys) && (Keys.mouse_left in w.keys)
+    w.keys ⊻= Keys.mouse_left
+  end
+  path
+end
+
+"Open a macOS `NSSavePanel` with `default_name`; returns `nothing` in headless tests or on cancel."
+function choose_save_file(w, default_name::AbstractString; dir::AbstractString="")::Union{Nothing,String}
+  _has_live_window(w) || return nothing
+  path = try
+    with_pool() do
+      panel = msg(cls("NSSavePanel"), "savePanel")
+      isempty(default_name) || msg(panel, "setNameFieldStringValue:", nsstring(String(default_name)))
+      if !isempty(dir) && isdir(dir)
+        msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(abspath(String(dir)))))
+      end
+      ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
+      jstring(msg(msg(panel, "URL"), "path"))
+    end
+  catch
+    nothing
+  end
+  if hasproperty(w, :keys)
+    w.keys = Keys(0)
+  end
+  path
+end
+
+"Open a macOS `NSOpenPanel` configured to choose a directory; returns `nothing` in headless tests or on cancel."
+function choose_open_directory(w; dir::AbstractString="")::Union{Nothing,String}
+  _has_live_window(w) || return nothing
+  path = try
+    with_pool() do
+      panel = msg(cls("NSOpenPanel"), "openPanel")
+      ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Bool), panel, sel("setCanChooseFiles:"), false)
+      ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Bool), panel, sel("setCanChooseDirectories:"), true)
+      ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Bool), panel, sel("setCanCreateDirectories:"), true)
+      if !isempty(dir) && isdir(dir)
+        msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(abspath(String(dir)))))
+      end
+      ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
+      jstring(msg(msg(panel, "URL"), "path"))
+    end
+  catch
+    nothing
+  end
+  if hasproperty(w, :keys) && (Keys.mouse_left in w.keys)
+    w.keys ⊻= Keys.mouse_left
+  end
+  path
 end
 
 """
@@ -355,6 +483,249 @@ end
 
 describe(::PDFCanvas) = Box(width(grow=grow), height(grow=grow))
 
+function _draw_smooth_skia_stroke(ctx, pts::AbstractVector{NTuple{2,Float64}}, color_argb::UInt32, width_px::Float64)
+  isempty(pts) && return
+  paint = Skia.sk_paint_new()
+  Skia.sk_paint_set_antialias(paint, true)
+  Skia.sk_paint_set_color(paint, color_argb)
+  Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_STROKE)
+  Skia.sk_paint_set_stroke_width(paint, Float32(max(1.0, width_px)))
+  Skia.sk_paint_set_stroke_cap(paint, Skia.SK_STROKE_CAP_ROUND)
+  Skia.sk_paint_set_stroke_join(paint, Skia.SK_STROKE_JOIN_ROUND)
+  if length(pts) == 1
+    Skia.sk_canvas_draw_point(ctx, Float32(pts[1][1]), Float32(pts[1][2]), paint)
+  else
+    path = Skia.sk_path_new()
+    Skia.sk_path_move_to(path, Float32(pts[1][1]), Float32(pts[1][2]))
+    for i in 2:(length(pts) - 1)
+      mx = (pts[i][1] + pts[i + 1][1]) * 0.5
+      my = (pts[i][2] + pts[i + 1][2]) * 0.5
+      Skia.sk_path_quad_to(path, Float32(pts[i][1]), Float32(pts[i][2]), Float32(mx), Float32(my))
+    end
+    Skia.sk_path_line_to(path, Float32(pts[end][1]), Float32(pts[end][2]))
+    Skia.sk_canvas_draw_path(ctx, path, paint)
+    Skia.sk_path_delete(path)
+  end
+  Skia.sk_paint_delete(paint)
+  nothing
+end
+
+"Interactive Skia drawing pad (420×130 coordinate space matching `blocks/signature.jl`)."
+@def mutable struct SignaturePad <: SemanticUI
+  of::Any = nothing
+end
+
+describe(pad::SignaturePad) = begin
+  pal = _palette(pad.of)
+  Box(fixed(px(Signatures.WIDE)), height(px(Signatures.TALL)), radius(8px),
+      background(colorant"rgb(255,255,255)"), border(1px, :solid, pal.line),
+      name="Signature Pad")
+end
+
+cursor(::SignaturePad) = :crosshair
+
+function _sig_pad_local(v, pos)::NTuple{2,Float64}
+  bx, by, bw, bh = v.sig_pad_rect
+  sx = bw > 0.0 ? bw / Signatures.WIDE : 1.0
+  sy = bh > 0.0 ? bh / Signatures.TALL : 1.0
+  ((num(pos[1]) - bx) / sx, (num(pos[2]) - by) / sy)
+end
+
+draw(ctx, size, ui::ConcreteRect, pad::SignaturePad) = begin
+  v = pad.of::PDFEditorView
+  left, top, w, h = num(ui.left), num(ui.top), num(ui.width), num(ui.height)
+  v.sig_pad_rect = (left, top, w, h)
+  (w <= 0.0 || h <= 0.0) && return nothing
+  sx = w / Signatures.WIDE
+  sy = h / Signatures.TALL
+  at(p) = (left + p[1] * sx, top + p[2] * sy)
+
+  with_round_clip(ctx, ui.left, ui.top, ui.width, ui.height, 8px) do
+    # Signature baseline and paper-form ✕ mark
+    guide = Skia.sk_paint_new()
+    Skia.sk_paint_set_antialias(guide, true)
+    Skia.sk_paint_set_color(guide, 0xFFD0D5DD)
+    Skia.sk_paint_set_style(guide, Skia.SK_PAINT_STYLE_STROKE)
+    Skia.sk_paint_set_stroke_width(guide, 1f0)
+    p1 = at((Signatures.EDGE, Signatures.LINE))
+    p2 = at((Signatures.WIDE - Signatures.EDGE, Signatures.LINE))
+    Skia.sk_canvas_draw_line(ctx, Float32(p1[1]), Float32(p1[2]), Float32(p2[1]), Float32(p2[2]), guide)
+    Skia.sk_paint_set_color(guide, 0xFF98A2B3)
+    Skia.sk_paint_set_stroke_width(guide, Float32(max(1.0, 1.4 * sx)))
+    for (a, b) in Signatures.CROSS
+      ca, cb = at(a), at(b)
+      Skia.sk_canvas_draw_line(ctx, Float32(ca[1]), Float32(ca[2]), Float32(cb[1]), Float32(cb[2]), guide)
+    end
+    Skia.sk_paint_delete(guide)
+
+    ink_argb = PDFRender.parse_hex_color(v.sig_draw_color, 1.0)
+    sw = max(1.4, Signatures.INK * sx)
+    for stroke in v.sig_draw_strokes
+      _draw_smooth_skia_stroke(ctx, NTuple{2,Float64}[at(pt) for pt in stroke], ink_argb, sw)
+    end
+    if v.sig_draw_draft !== nothing && !isempty(v.sig_draw_draft)
+      _draw_smooth_skia_stroke(ctx, NTuple{2,Float64}[at(pt) for pt in v.sig_draw_draft], ink_argb, sw)
+    end
+  end
+  nothing
+end
+
+onkey(pad::SignaturePad, e::KeyPress{Keys.mouse_left}) = begin
+  v = pad.of::PDFEditorView
+  pt = _sig_pad_local(v, e.window.mouse)
+  v.sig_draw_draft = NTuple{2,Float64}[pt]
+  redraw_in!(v, 0)
+  handled
+end
+
+onmouse(pad::SignaturePad, e::MouseMove) = begin
+  v = pad.of::PDFEditorView
+  v.sig_draw_draft === nothing && return nothing
+  if !(Keys.mouse_left in e.window.keys)
+    _finish_sig_pad_stroke!(v)
+    return handled
+  end
+  pt = _sig_pad_local(v, e.position)
+  if hypot(pt[1] - v.sig_draw_draft[end][1], pt[2] - v.sig_draw_draft[end][2]) >= 1.0
+    push!(v.sig_draw_draft, pt)
+    redraw_in!(v, 0)
+  end
+  handled
+end
+
+onkey(pad::SignaturePad, ::KeyRelease{Keys.mouse_left}) = begin
+  v = pad.of::PDFEditorView
+  _finish_sig_pad_stroke!(v)
+  handled
+end
+
+function _finish_sig_pad_stroke!(v)
+  pts = v.sig_draw_draft
+  v.sig_draw_draft = nothing
+  (pts === nothing || isempty(pts)) && return
+  clean = length(pts) == 1 ? NTuple{2,Float64}[pts[1], pts[1]] : Sketches.simplify(pts, Signatures.SLACK)
+  push!(v.sig_draw_strokes, clean)
+  redraw_in!(v, 0)
+  nothing
+end
+
+"Compact Skia preview widget for a saved drawn signature inside the Signature Picker."
+@def mutable struct SavedSigPreview <: SemanticUI
+  strokes::Vector{Vector{NTuple{2,Float64}}} = Vector{NTuple{2,Float64}}[]
+  color::String = "#1a237e"
+end
+
+describe(::SavedSigPreview) = Box(fixed(180px), height(48px), radius(6px),
+                                  background(colorant"rgb(255,255,255)"),
+                                  border(1px, :solid, colorant"rgba(0,0,0,0.08)"))
+
+draw(ctx, size, ui::ConcreteRect, p::SavedSigPreview) = begin
+  left, top, w, h = num(ui.left), num(ui.top), num(ui.width), num(ui.height)
+  (w <= 0.0 || h <= 0.0 || isempty(p.strokes)) && return nothing
+  sc = min((w - 12.0) / Signatures.WIDE, (h - 8.0) / Signatures.TALL)
+  ox = left + (w - Signatures.WIDE * sc) * 0.5
+  oy = top + (h - Signatures.TALL * sc) * 0.5
+  argb = PDFRender.parse_hex_color(p.color, 1.0)
+  sw = max(1.2, Signatures.INK * sc * 1.15)
+  with_round_clip(ctx, ui.left, ui.top, ui.width, ui.height, 6px) do
+    for stroke in p.strokes
+      pts = NTuple{2,Float64}[(ox + pt[1] * sc, oy + pt[2] * sc) for pt in stroke]
+      _draw_smooth_skia_stroke(ctx, pts, argb, sw)
+    end
+  end
+  nothing
+end
+
+"Interactive page thumbnail card supporting click, ⌘/⇧ multi-select, and drag-and-drop reorder."
+@def mutable struct PageThumbCard <: SemanticUI
+  of::Any = nothing
+  page::Int = 1
+  content::Any = nothing
+end
+
+describe(card::PageThumbCard) = card.content
+cursor(::PageThumbCard) = :hand
+
+onkey(card::PageThumbCard, e::KeyPress{Keys.mouse_left}) = begin
+  v = card.of::PDFEditorView
+  w = e.window
+  pg = card.page
+  cmd, shft, _, _ = _mods(w)
+  if cmd
+    if pg in v.selected_pages
+      delete!(v.selected_pages, pg)
+    else
+      push!(v.selected_pages, pg)
+    end
+    v.page_anchor = pg
+    redraw_in!(v, 0)
+  elseif shft
+    anchor = v.page_anchor > 0 ? v.page_anchor : v.current_page
+    lo, hi = minmax(anchor, pg)
+    empty!(v.selected_pages)
+    for k in lo:hi
+      push!(v.selected_pages, k)
+    end
+    redraw_in!(v, 0)
+  else
+    empty!(v.selected_pages)
+    push!(v.selected_pages, pg)
+    v.page_anchor = pg
+    scroll_to_page!(v, pg)
+    v.page_drag = (from=pg, start_y=num(w.mouse[2]), target=pg, moved=false)
+  end
+  handled
+end
+
+onmouse(card::PageThumbCard, e::MouseMove) = begin
+  v = card.of::PDFEditorView
+  pd = v.page_drag
+  pd === nothing && return nothing
+  if !(Keys.mouse_left in e.window.keys)
+    _commit_page_drag!(v)
+    return handled
+  end
+  my = num(e.position[2])
+  if !pd.moved && abs(my - pd.start_y) < 10.0
+    return handled
+  end
+  n = page_count(v)
+  # Determine target page slot from card rects
+  target = pd.from
+  for k in 1:n
+    c = get(v.parts, (:pg_card, k), nothing)
+    r = c === nothing ? nothing : rect(c)
+    r === nothing && continue
+    mid_y = num(r.top) + num(r.height) * 0.5
+    if my >= mid_y
+      target = k
+    end
+  end
+  if my < (let c1 = get(v.parts, (:pg_card, 1), nothing); r1 = c1 === nothing ? nothing : rect(c1); r1 === nothing ? my : num(r1.top) + num(r1.height) * 0.5 end)
+    target = 1
+  end
+  v.page_drag = (from=pd.from, start_y=pd.start_y, target=clamp(target, 1, max(1, n)), moved=true)
+  redraw_in!(v, 0)
+  handled
+end
+
+onkey(card::PageThumbCard, ::KeyRelease{Keys.mouse_left}) = begin
+  v = card.of::PDFEditorView
+  _commit_page_drag!(v)
+  handled
+end
+
+function _commit_page_drag!(v)
+  pd = v.page_drag
+  v.page_drag = nothing
+  pd === nothing && return
+  if pd.moved && pd.from != pd.target
+    reorder_page!(v, pd.from, pd.target)
+  end
+  redraw_in!(v, 0)
+  nothing
+end
+
 # ---------------------------------------------------------------------------
 # `PDFEditorView` State
 # ---------------------------------------------------------------------------
@@ -402,6 +773,10 @@ or call `load!(v)` explicitly. All mutations flow through `v.state::PDFCmd.EditS
   active_field_id::String = ""
   active_annot_id::String = ""
   selected_annot_id::String = ""
+  selected_redaction_id::String = ""
+  selected_text_edit_id::String = ""
+  active_text_edit_span::Union{Nothing,PDFDoc.TextSpan} = nothing
+  active_text_edit_id::String = ""
   inline_editor::Any = nothing
   inline_bounds::Tuple{Float64,Float64,Float64,Float64} = (0.0, 0.0, 0.0, 0.0)
   inline_page::Int = 0
@@ -426,7 +801,7 @@ or call `load!(v)` explicitly. All mutations flow through `v.state::PDFCmd.EditS
   unlock_input::Any = nothing
   unlock_error::String = ""
 
-  # Shared tool properties (for Task 8 inspector & drawing tools)
+  # Shared tool properties (inspector & drawing tools)
   prop_color::String = "#ffeb3b"
   prop_fill_color::String = ""
   prop_text_color::String = "#111111"
@@ -436,7 +811,31 @@ or call `load!(v)` explicitly. All mutations flow through `v.state::PDFCmd.EditS
   prop_opacity::Float64 = 1.0
   prop_stamp_label::String = "APPROVED"
 
-  # Background jobs, status, autofill profile & Task 8 shared slots
+  # Sidebar, Inspector, Signature Pad & Export Sheet state
+  folded_outline::Set{String} = Set{String}()
+  notes_filter::Symbol = :all          # :all, :notes, :fields
+  page_anchor::Int = 0
+  page_drag::Any = nothing
+  annot_note_input::Any = nothing
+  annot_note_id::String = ""
+
+  sig_picker_open::Bool = false
+  sig_picker_tab::Symbol = :saved      # :saved, :draw, :type
+  sig_picker_target_field::Union{Nothing,PDFDoc.FormField} = nothing
+  sig_picker_target_page::Int = 0
+  sig_picker_target_pt::Union{Nothing,NTuple{2,Float64}} = nothing
+  sig_draw_strokes::Vector{Vector{NTuple{2,Float64}}} = Vector{NTuple{2,Float64}}[]
+  sig_draw_draft::Union{Nothing,Vector{NTuple{2,Float64}}} = nothing
+  sig_draw_color::String = "#1a237e"
+  sig_save_to_profile::Bool = true
+  sig_label_input::Any = nothing
+  sig_type_input::Any = nothing
+  sig_pad_rect::NTuple{4,Float64} = (0.0, 0.0, 420.0, 130.0)
+
+  export_sheet_open::Bool = false
+  export_pw_input::Any = nothing
+
+  # Background jobs, status, autofill profile & draft slots
   status_message::String = ""
   status_until::Float64 = 0.0
   error_message::String = ""
@@ -507,169 +906,2304 @@ function notify_user!(v::PDFEditorView, msg::AbstractString; duration::Float64=3
   nothing
 end
 
-# Task 8 Clean Extension Seams (default implementations work standalone in Task 7)
+# ---------------------------------------------------------------------------
+# Annotation Geometry, Page Organizer, Signature & Phase 2 Actions (Task 8)
+# ---------------------------------------------------------------------------
 
-"Render the optional left sidebar when `v.sidebar_open`. Extended by Task 8."
+function _selected_annot(v::PDFEditorView)::Union{Nothing,PDFDoc.Annot}
+  doc = doc_of(v)
+  (doc === nothing || isempty(v.selected_annot_id)) && return nothing
+  idx = findfirst(a -> a.id == v.selected_annot_id, doc.annotations)
+  idx === nothing ? nothing : doc.annotations[idx]
+end
+
+function _annot_pdf_bounds(a::PDFDoc.Annot)::Union{Nothing,PDFDoc.Rect}
+  if !isempty(a.rect)
+    return PDFDoc.normalize_rect(a.rect)
+  elseif !isempty(a.quads)
+    r = PDFDoc.union_rect(a.quads)
+    return isempty(r) ? nothing : r
+  elseif a.kind == :line || a.kind == :arrow
+    lp = a.line_points
+    (lp[1] == 0.0 && lp[2] == 0.0 && lp[3] == 0.0 && lp[4] == 0.0) && return nothing
+    return PDFDoc.normalize_rect(lp[1], lp[2], lp[3], lp[4])
+  elseif !isempty(a.strokes)
+    minx, miny = Inf, Inf
+    maxx, maxy = -Inf, -Inf
+    any_pt = false
+    for st in a.strokes, (px, py) in st
+      any_pt = true
+      px < minx && (minx = px); px > maxx && (maxx = px)
+      py < miny && (miny = py); py > maxy && (maxy = py)
+    end
+    any_pt || return nothing
+    return PDFDoc.normalize_rect(minx, miny, maxx, maxy)
+  end
+  nothing
+end
+
+function _annot_screen_bounds(v::PDFEditorView, a::PDFDoc.Annot)::Union{Nothing,NTuple{4,Float64}}
+  b = _annot_pdf_bounds(a)
+  b === nothing && return nothing
+  sr = page_pdf_rect_to_screen(v, a.page, b)
+  sr === nothing && return nothing
+  rx, ry, rw, rh = sr
+  if a.kind == :line || a.kind == :arrow || rw == 0.0 || rh == 0.0
+    pad = max(4.0, a.stroke_width * v.effective_scale)
+    if rw < pad
+      rx -= (pad - rw) * 0.5
+      rw = pad
+    end
+    if rh < pad
+      ry -= (pad - rh) * 0.5
+      rh = pad
+    end
+  end
+  (rx, ry, rw, rh)
+end
+
+function _annot_kind_title(kind::Symbol)::String
+  kind == :highlight ? "Highlight" :
+  kind == :underline ? "Underline" :
+  kind == :strikeout ? "Strikethrough" :
+  kind == :freetext  ? "Text Box" :
+  kind == :note      ? "Sticky Note" :
+  kind == :ink       ? "Freehand Ink" :
+  kind == :line      ? "Line" :
+  kind == :arrow     ? "Arrow" :
+  kind == :rect      ? "Rectangle" :
+  kind == :oval      ? "Oval" :
+  kind == :stamp     ? "Stamp" :
+  kind == :image     ? "Image" :
+  kind == :signature ? "Signature" :
+  kind == :check     ? "Checkmark" :
+  kind == :cross     ? "Cross Mark" :
+  kind == :dot       ? "Dot Mark" :
+  kind == :redact    ? "Redaction" : string(kind)
+end
+
+function _annot_kind_icon(kind::Symbol)::String
+  kind in (:highlight, :underline, :strikeout) ? "pencil" :
+  kind == :freetext ? "type" :
+  kind == :note ? "sticky" :
+  kind in (:ink, :signature) ? "pen" :
+  kind == :rect ? "square" :
+  kind == :oval ? "circle" :
+  kind == :image ? "image" :
+  kind in (:line, :arrow) ? "arrow-right" :
+  kind == :check ? "check" : "file-earmark-text"
+end
+
+function _target_pages(v::PDFEditorView)::Vector{Int}
+  n = page_count(v)
+  n == 0 && return Int[]
+  sel = sort!(Int[p for p in v.selected_pages if 1 <= p <= n])
+  isempty(sel) ? Int[clamp(v.current_page, 1, n)] : sel
+end
+
+"Move 1-based page `from_page` to position `to_page` via `PDFCmd.reorder_pages!`."
+function reorder_page!(v::PDFEditorView, from_page::Integer, to_page::Integer)::Bool
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && return false
+  n = length(doc.pages)
+  f = clamp(Int(from_page), 1, n)
+  t = clamp(Int(to_page), 1, n)
+  f == t && return false
+  commit_inline_edit!(v)
+  order = collect(1:n)
+  val = splice!(order, f)
+  insert!(order, t, val)
+  PDFCmd.reorder_pages!(v.state, order)
+  empty!(v.page_spans_cache)
+  v.selected_pages = Set{Int}([t])
+  v.page_anchor = t
+  scroll_to_page!(v, t)
+  true
+end
+
+"Shift page `page` by `delta` (`-1` up, `+1` down) in the document."
+function move_page!(v::PDFEditorView, page::Integer, delta::Integer)::Bool
+  reorder_page!(v, page, Int(page) + Int(delta))
+end
+
+"Inspect `pdf_path` and insert all of its pages cleanly after `after_page` via `PDFCmd.insert_pdf_pages!`."
+function insert_pdf_file!(v::PDFEditorView, pdf_path::AbstractString; after_page::Int=v.current_page)::Int
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && return 0
+  ap = abspath(String(pdf_path))
+  isfile(ap) || (notify_user!(v, "File not found: $(basename(ap))"); return 0)
+  commit_inline_edit!(v)
+  other = try
+    PDFBridge.inspect(ap)
+  catch err
+    notify_user!(v, "Could not read PDF: $(sprint(showerror, err))"; duration=4.0)
+    return 0
+  end
+  if other.locked
+    notify_user!(v, "Cannot insert password-locked PDF: $(basename(ap))"; duration=4.0)
+    return 0
+  end
+  isempty(other.pages) && return 0
+  new_pages = PDFDoc.PageInfo[]
+  for p in other.pages
+    pc = deepcopy(p)
+    pc.source_path = ap
+    pc.source_index = p.index
+    pc.blank = false
+    push!(new_pages, pc)
+  end
+  pos = clamp(after_page, 0, length(doc.pages)) + 1
+  PDFCmd.insert_pdf_pages!(v.state, pos, new_pages; new_texts=other.page_texts)
+  empty!(v.page_spans_cache)
+  scroll_to_page!(v, pos)
+  n_ins = length(new_pages)
+  notify_user!(v, "Inserted $(n_ins) $(n_ins == 1 ? "page" : "pages") from $(basename(ap))")
+  n_ins
+end
+
+"Rotate selected pages (or `v.current_page`) by `delta_deg` degrees clockwise."
+function rotate_selected_pages!(v::PDFEditorView, delta_deg::Int=90)::Int
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && return 0
+  commit_inline_edit!(v)
+  pages = _target_pages(v)
+  isempty(pages) && return 0
+  PDFCmd.batch!(v.state, "Rotate Pages") do
+    for pg in pages
+      PDFCmd.rotate_page!(v.state, pg, delta_deg)
+    end
+  end
+  compute_page_layouts!(v, v.canvas_rect[3], v.canvas_rect[4])
+  redraw_in!(v, 0)
+  length(pages)
+end
+
+"Delete selected pages (or `v.current_page`), refusing to delete the last remaining page."
+function delete_selected_pages!(v::PDFEditorView)::Int
+  doc = doc_of(v)
+  (doc === nothing || doc.locked || length(doc.pages) <= 1) && return 0
+  commit_inline_edit!(v)
+  pages = _target_pages(v)
+  if isempty(pages) || length(pages) >= length(doc.pages)
+    notify_user!(v, "Cannot delete all pages from document")
+    return 0
+  end
+  n_del = PDFCmd.delete_pages!(v.state, pages)
+  empty!(v.selected_pages)
+  empty!(v.page_spans_cache)
+  scroll_to_page!(v, clamp(pages[1], 1, page_count(v)))
+  notify_user!(v, "Deleted $(n_del) $(n_del == 1 ? "page" : "pages")")
+  n_del
+end
+
+"Extract selected pages (or `pages`) into a new standalone PDF at `out_path`."
+function extract_selected_pages!(v::PDFEditorView, out_path::AbstractString;
+                                 pages::Union{Nothing,AbstractVector{<:Integer}}=nothing)::Union{Nothing,String}
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && return nothing
+  commit_inline_edit!(v)
+  n = length(doc.pages)
+  target = pages === nothing ? _target_pages(v) : sort!(Int[Int(p) for p in pages if 1 <= p <= n])
+  isempty(target) && return nothing
+  out_abs = abspath(String(out_path))
+  try
+    if edited(v)
+      mktempdir() do tmpdir
+        staged = joinpath(tmpdir, "staged.pdf")
+        PDFBridge.save_pdf(v.path, staged, doc; password=v.password)
+        PDFBridge.extract_pages(staged, out_abs, target; password=v.password)
+      end
+    else
+      PDFBridge.extract_pages(v.path, out_abs, target; password=v.password)
+    end
+    notify_user!(v, "Extracted $(length(target)) $(length(target) == 1 ? "page" : "pages") to $(basename(out_abs))")
+    out_abs
+  catch err
+    notify_user!(v, "Extract failed: $(sprint(showerror, err))"; duration=5.0)
+    nothing
+  end
+end
+
+"Duplicate the currently selected annotation slightly offset on the same page."
+function duplicate_selected_annot!(v::PDFEditorView)::Union{Nothing,PDFDoc.Annot}
+  v.state === nothing && return nothing
+  a = _selected_annot(v)
+  a === nothing && return nothing
+  cp = deepcopy(a)
+  cp.id = ""
+  dx, dy = 14.0, -14.0
+  cp.rect = PDFDoc.Rect(cp.rect.x + dx, cp.rect.y + dy, cp.rect.w, cp.rect.h)
+  if !isempty(cp.quads)
+    cp.quads = [PDFDoc.Rect(q.x + dx, q.y + dy, q.w, q.h) for q in cp.quads]
+  end
+  if !isempty(cp.strokes)
+    cp.strokes = [[(pt[1] + dx, pt[2] + dy) for pt in st] for st in cp.strokes]
+  end
+  if cp.kind in (:line, :arrow) || cp.line_points != (0.0, 0.0, 0.0, 0.0)
+    x1, y1, x2, y2 = cp.line_points
+    cp.line_points = (x1 + dx, y1 + dy, x2 + dx, y2 + dy)
+  end
+  added = PDFCmd.add_annot!(v.state, cp)
+  v.selected_annot_id = added.id
+  redraw_in!(v, 0)
+  added
+end
+
+"Delete the currently selected annotation, pending redaction, or pending text edit."
+function delete_selected_annot!(v::PDFEditorView)::Bool
+  v.state === nothing && return false
+  if !isempty(v.selected_annot_id)
+    ok = PDFCmd.delete_annot!(v.state, v.selected_annot_id)
+    v.selected_annot_id = ""
+    v.annot_note_id = ""
+    redraw_in!(v, 0)
+    return ok
+  elseif !isempty(v.selected_redaction_id)
+    ok = PDFCmd.delete_redaction!(v.state, v.selected_redaction_id)
+    v.selected_redaction_id = ""
+    redraw_in!(v, 0)
+    return ok
+  elseif !isempty(v.selected_text_edit_id)
+    ok = PDFCmd.delete_text_edit!(v.state, v.selected_text_edit_id)
+    v.selected_text_edit_id = ""
+    redraw_in!(v, 0)
+    return ok
+  end
+  false
+end
+
+function _measure_image_size(path::AbstractString)::Tuple{Float64,Float64}
+  ap = abspath(String(path))
+  isfile(ap) || return (180.0, 120.0)
+  try
+    bytes = read(ap)
+    if !isempty(bytes)
+      sz = GC.@preserve bytes begin
+        data = Skia.sk_data_new_with_copy(pointer(bytes), UInt64(length(bytes)))
+        if data == C_NULL
+          nothing
+        else
+          img = Skia.sk_image_new_from_encoded(data)
+          Skia.sk_data_unref(data)
+          if img == C_NULL
+            nothing
+          else
+            w = Float64(Skia.sk_image_get_width(img))
+            h = Float64(Skia.sk_image_get_height(img))
+            Skia.sk_image_unref(img)
+            (w > 0.0 && h > 0.0) ? (w, h) : nothing
+          end
+        end
+      end
+      sz !== nothing && return sz
+    end
+  catch
+  end
+  try
+    key = Pictures.picture(ap)
+    if key !== nothing
+      nat = Pictures.natural(key)
+      nat !== nothing && nat[1] > 0 && nat[2] > 0 && return nat
+    end
+  catch
+  end
+  (180.0, 120.0)
+end
+
+"Insert an `:image` annotation from `img_path` onto `page`, preserving aspect ratio."
+function insert_image!(v::PDFEditorView, img_path::AbstractString;
+                       page::Int=v.current_page,
+                       pt::Union{Nothing,NTuple{2,Float64}}=nothing,
+                       max_side::Float64=220.0)::Union{Nothing,PDFDoc.Annot}
+  doc = doc_of(v)
+  (doc === nothing || doc.locked || isempty(doc.pages)) && return nothing
+  ap = abspath(String(img_path))
+  isfile(ap) || (notify_user!(v, "Image not found: $(basename(ap))"); return nothing)
+  pg = clamp(page, 1, length(doc.pages))
+  pinfo = doc.pages[pg]
+  iw, ih = _measure_image_size(ap)
+  sc = min(max_side / max(1.0, iw), max_side / max(1.0, ih), 1.0)
+  w = max(24.0, iw * sc)
+  h = max(24.0, ih * sc)
+  cx, cy = pt === nothing ? (pinfo.width * 0.5, pinfo.height * 0.5) : pt
+  rx = clamp(cx - w * 0.5, 8.0, max(8.0, pinfo.width - w - 8.0))
+  ry = clamp(cy - h * 0.5, 8.0, max(8.0, pinfo.height - h - 8.0))
+  a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+    kind=:image,
+    page=pg,
+    rect=PDFDoc.Rect(rx, ry, w, h),
+    image_path=ap,
+    opacity=v.prop_opacity,
+  ))
+  v.selected_annot_id = a.id
+  notify_user!(v, "Inserted image $(basename(ap))")
+  redraw_in!(v, 0)
+  a
+end
+
+function _markup_color_for(v::PDFEditorView, kind::Symbol)::String
+  c = lowercase(strip(v.prop_color))
+  if kind == :underline && (isempty(c) || c == "#ffeb3b")
+    return "#1565c0"
+  elseif kind == :strikeout && (isempty(c) || c == "#ffeb3b")
+    return "#e53935"
+  end
+  isempty(c) ? "#ffeb3b" : v.prop_color
+end
+
+function _create_markup_from_selection!(v::PDFEditorView, kind::Symbol)::Union{Nothing,PDFDoc.Annot}
+  v.state === nothing && return nothing
+  (v.selection_page <= 0 || isempty(v.selection_quads)) && return nothing
+  bounds = PDFDoc.union_rect(v.selection_quads)
+  isempty(bounds) && return nothing
+  a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+    kind=kind,
+    page=v.selection_page,
+    rect=bounds,
+    quads=copy(v.selection_quads),
+    text=v.selection_text,
+    color=_markup_color_for(v, kind),
+    opacity=(kind == :highlight ? min(v.prop_opacity, 0.45) : v.prop_opacity),
+  ))
+  clear_selection!(v)
+  v.selected_annot_id = a.id
+  redraw_in!(v, 0)
+  a
+end
+
+function _erase_at!(v::PDFEditorView, page::Int, px_pdf::Float64, py_pdf::Float64; tol::Float64=8.0)::Bool
+  doc = doc_of(v)
+  doc === nothing && return false
+  pt = (px_pdf, py_pdf)
+  for i in length(doc.annotations):-1:1
+    a = doc.annotations[i]
+    a.page == page || continue
+    a.kind in (:ink, :signature) || continue
+    reach = tol + max(1.0, a.stroke_width) * 0.5
+    hit = false
+    for st in a.strokes
+      if length(st) == 1
+        hypot(pt[1] - st[1][1], pt[2] - st[1][2]) <= reach && (hit = true; break)
+      else
+        for k in 1:(length(st) - 1)
+          if Sketches.apart(pt, st[k], st[k + 1]) <= reach
+            hit = true
+            break
+          end
+        end
+      end
+      hit && break
+    end
+    if hit
+      aid = a.id
+      PDFCmd.delete_annot!(v.state, aid)
+      v.selected_annot_id == aid && (v.selected_annot_id = "")
+      redraw_in!(v, 0)
+      return true
+    end
+  end
+  false
+end
+
+function _nudge_selected_annot!(v::PDFEditorView, vx_step::Float64, vy_step::Float64)::Bool
+  doc = doc_of(v)
+  a = _selected_annot(v)
+  (doc === nothing || a === nothing || !(1 <= a.page <= length(doc.pages))) && return false
+  pinfo = doc.pages[a.page]
+  p0 = PDFDoc.view_to_pdf(pinfo, 0.0, 0.0)
+  p1 = PDFDoc.view_to_pdf(pinfo, vx_step, vy_step)
+  PDFCmd.move_annot!(v.state, a.id, p1[1] - p0[1], p1[2] - p0[2])
+  redraw_in!(v, 0)
+  true
+end
+
+# ---------------------------------------------------------------------------
+# Left Sidebar (`describe_sidebar`, 220px, 3 tabs: Pages | TOC | Notes)
+# ---------------------------------------------------------------------------
+
+function _append_outline_items!(items::Vector{Any}, v::PDFEditorView, pal,
+                                nodes::Vector{PDFDoc.OutlineNode}, depth::Int, prefix::String)
+  for (i, node) in enumerate(nodes)
+    key = isempty(prefix) ? string(i) : "$(prefix).$(i)"
+    has_kids = !isempty(node.children)
+    folded = key in v.folded_outline
+    pg = node.page
+    indent = px(6 + min(depth, 5) * 12)
+    text_room = max(56px, px(152 - min(depth, 5) * 12))
+
+    chev = if has_kids
+      _press!(v, (:toc_fold, key); act=_ -> begin
+        if key in v.folded_outline
+          delete!(v.folded_outline, key)
+        else
+          push!(v.folded_outline, key)
+        end
+        redraw_in!(v, 0)
+      end) do hov
+        Box(width(16px), height(18px), radius(4px), Alignment.Center, justify=Alignment.Center,
+            background(hov ? pal.hover : clear),
+          Icon(folded ? "chevron-right" : "chevron-down", size=10px, color=pal.dim))
+      end
+    else
+      Box(width(16px), height(18px))
+    end
+
+    row_btn = _press!(v, (:toc_item, key); act=_ -> scroll_to_page!(v, pg)) do hovered
+      Row(width(grow=grow), padding(4px, 5px), radius(6px), Alignment.Center,
+          background(hovered ? pal.hover : clear),
+        Box(width(grow=grow), clip_x=true, label(elide(node.title, 12px, text_room), 12px, color=pal.ink)),
+        Box(padding(4px, 0px, 0px, 0px), label(string(pg), 11px, color=pal.dim)))
+    end
+
+    push!(items, Row(width(grow=grow), padding(0px, 4px, 0px, indent), child_gap=2px, Alignment.Center,
+                     chev, row_btn))
+    if has_kids && !folded
+      _append_outline_items!(items, v, pal, node.children, depth + 1, key)
+    end
+  end
+  nothing
+end
+
+function _describe_sidebar_pages(v::PDFEditorView, pal, doc)
+  n = page_count(v)
+  items = Any[]
+  pd = v.page_drag
+  for pg in 1:n
+    pinfo = doc.pages[pg]
+    dw, dh = PDFDoc.display_size(pinfo)
+    thumb_w = 148.0
+    thumb_h = clamp(thumb_w * (dh / max(1.0, dw)), 56.0, 208.0)
+
+    is_sel = (pg in v.selected_pages) || (isempty(v.selected_pages) && pg == v.current_page)
+    is_cur = (pg == v.current_page)
+
+    thumb_key = pinfo.blank ? nothing : PDFRender.thumbnail_key(v.cache, doc, pg; wide=220)
+    thumb_box = if thumb_key !== nothing
+      Box(fixed(px(thumb_w)), height(px(thumb_h)), radius(4px), clip=true,
+          border(is_sel ? 2px : 1px, :solid, is_sel ? pal.accent : pal.line),
+          background(colorant"rgb(255,255,255)"),
+        Image(thumb_key, fixed(px(thumb_w)), height(px(thumb_h))))
+    else
+      Box(fixed(px(thumb_w)), height(px(thumb_h)), radius(4px), Alignment.Center, justify=Alignment.Center,
+          background(colorant"rgb(255,255,255)"),
+          border(is_sel ? 2px : 1px, :solid, is_sel ? pal.accent : pal.line),
+        label(pinfo.blank ? "Blank" : "Page $(pg)", 11px, color=pal.faint))
+    end
+
+    rot_badge = pinfo.rotation != 0 ? (
+      Box(padding(4px, 1px), radius(4px), background(pal.hover),
+        label("$(pinfo.rotation)°", 10px, color=pal.dim)),
+    ) : ()
+
+    move_btns = if is_cur && n > 1
+      (
+        _icon_btn!(v, (:pg_up, pg), "chevron-up", "Move Page Up";
+                   act=_ -> move_page!(v, pg, -1), disabled=(pg <= 1), box_w=18px, box_h=18px, size=10px),
+        _icon_btn!(v, (:pg_dn, pg), "chevron-down", "Move Page Down";
+                   act=_ -> move_page!(v, pg, 1), disabled=(pg >= n), box_w=18px, box_h=18px, size=10px),
+      )
+    else
+      ()
+    end
+
+    if pd !== nothing && pd.moved && pd.target == pg && pd.from != pg
+      push!(items, Box(width(grow=grow), height(2px), radius(1px), background(pal.accent)))
+    end
+
+    card = _part!(() -> PageThumbCard(of=v, page=pg), v, (:pg_card, pg))
+    card.of = v
+    card.page = pg
+    card.content = Column(width(grow=grow), padding(6px, 8px), child_gap=4px, radius(8px), Alignment.Center,
+                          background(is_sel ? pal.select : clear),
+      thumb_box,
+      Row(fixed(px(thumb_w)), Alignment.Center, child_gap=4px,
+        Box(padding(5px, 1px), radius(999px),
+            background(is_cur ? pal.accent : pal.hover),
+          label(string(pg), 10.5px, color=is_cur ? pal.on_accent : pal.dim, weight="Medium")),
+        rot_badge...,
+        Box(width(grow=grow)),
+        move_btns...))
+    push!(items, card)
+  end
+
+  sel_pages = _target_pages(v)
+  can_del = n > 1 && length(sel_pages) < n
+  footer = Row(width(grow=grow), height(34px), padding(4px, 6px), child_gap=3px, Alignment.Center,
+               justify=Alignment.Center, border(1px, :solid, pal.line)[:top], background(pal.strip),
+    _pill_button!(v, :sb_pg_blank, "+ Blank"; tip="Insert blank page",
+                  act=_ -> _insert_blank_after_current!(v)),
+    _pill_button!(v, :sb_pg_pdf, "+ PDF"; tip="Insert pages from another PDF…",
+                  act=e -> begin
+                    p = choose_open_file(e.window; dir=(isempty(v.path) ? "" : dirname(v.path)), types=["pdf"])
+                    p === nothing || insert_pdf_file!(v, p; after_page=v.current_page)
+                  end),
+    _icon_btn!(v, :sb_pg_rot, "arrow-clockwise", "Rotate selected +90°";
+               act=_ -> rotate_selected_pages!(v, 90), box_w=24px, box_h=24px, size=11px),
+    _icon_btn!(v, :sb_pg_ext, "download", "Extract selected pages…";
+               act=e -> begin
+                 stem = isempty(v.path) ? "extracted" : splitext(basename(v.path))[1] * "-extracted"
+                 out = choose_save_file(e.window, stem * ".pdf"; dir=(isempty(v.path) ? "" : dirname(v.path)))
+                 out === nothing || extract_selected_pages!(v, out)
+               end, box_w=24px, box_h=24px, size=11px),
+    _icon_btn!(v, :sb_pg_del, "trash", "Delete selected pages";
+               act=_ -> delete_selected_pages!(v), disabled=!can_del, box_w=24px, box_h=24px, size=11px))
+
+  Column(width(grow=grow), height(grow=grow), Alignment.Start,
+    Scroll(width(grow=grow), height(grow=grow),
+           Column(width(grow=grow), padding(6px), child_gap=6px, Alignment.Center, items...)),
+    footer)
+end
+
+function _describe_sidebar_notes(v::PDFEditorView, pal, doc)
+  filt_btn(f::Symbol, title::String) = _pill_button!(v, (:notes_filt, f), title;
+                                                     active=(v.notes_filter == f),
+                                                     act=_ -> (v.notes_filter = f; redraw_in!(v, 0)))
+
+  filter_row = Row(width(grow=grow), padding(6px, 6px), child_gap=4px, Alignment.Center,
+                   border(1px, :solid, pal.line)[:bottom],
+    filt_btn(:all, "All"),
+    filt_btn(:notes, "Notes"),
+    filt_btn(:fields, "Fields"))
+
+  items = Any[]
+  if doc !== nothing && !doc.locked
+    show_notes = v.notes_filter in (:all, :notes)
+    show_fields = v.notes_filter in (:all, :fields)
+    for pg in 1:length(doc.pages)
+      pg_annots = show_notes ? [a for a in doc.annotations if a.page == pg] : PDFDoc.Annot[]
+      pg_fields = show_fields ? [f for f in doc.fields if f.page == pg && f.kind != :button] : PDFDoc.FormField[]
+      (isempty(pg_annots) && isempty(pg_fields)) && continue
+
+      push!(items, Box(width(grow=grow), padding(6px, 6px, 2px, 6px),
+                       label("Page $(pg)", 11px, color=pal.dim, weight="Semibold")))
+
+      for a in pg_annots
+        aid = a.id
+        summary = !isempty(strip(a.text)) ? strip(a.text) :
+                  !isempty(strip(a.stamp_label)) ? strip(a.stamp_label) :
+                  _annot_kind_title(a.kind)
+        is_sel = (v.selected_annot_id == aid)
+        dot_col = _hex_to_rgba(a.color)
+        row_p = _press!(v, (:sb_annot, aid); act=_ -> begin
+          v.selected_annot_id = aid
+          v.active_field_id = ""
+          v.inspector_open = true
+          b = _annot_pdf_bounds(a)
+          b === nothing ? scroll_to_page!(v, pg) : scroll_to_rect!(v, pg, b)
+          redraw_in!(v, 0)
+        end) do hov
+          Row(width(grow=grow), padding(6px, 5px), child_gap=6px, radius(6px), Alignment.Center,
+              background(is_sel ? pal.select : hov ? pal.hover : clear),
+            Box(fixed(8px), height(8px), radius(4px), background(dot_col),
+                border(1px, :solid, colorant"rgba(0,0,0,0.18)")),
+            Icon(_annot_kind_icon(a.kind), size=11px, color=pal.dim),
+            Box(width(grow=grow), clip_x=true, label(elide(summary, 11.5px, 118px), 11.5px, color=pal.ink)),
+            label("p.$(pg)", 10.5px, color=pal.faint))
+        end
+        del_btn = _icon_btn!(v, (:sb_annot_del, aid), "x", "Delete annotation";
+                             act=_ -> begin
+                               PDFCmd.delete_annot!(v.state, aid)
+                               v.selected_annot_id == aid && (v.selected_annot_id = "")
+                               redraw_in!(v, 0)
+                             end, box_w=20px, box_h=20px, size=10px)
+        push!(items, Row(width(grow=grow), child_gap=2px, Alignment.Center, row_p, del_btn))
+      end
+
+      for f in pg_fields
+        fid = f.id
+        fname = !isempty(strip(f.label)) ? strip(f.label) : (!isempty(strip(f.name)) ? strip(f.name) : f.id)
+        fval = f.kind in (:checkbox, :radio) ? (f.checked ? "☑" : "☐") :
+               (isempty(strip(f.value)) ? "—" : strip(f.value))
+        is_act = (v.active_field_id == fid)
+        row_p = _press!(v, (:sb_field, fid); act=_ -> begin
+          v.selected_annot_id = ""
+          v.active_field_id = fid
+          scroll_to_rect!(v, pg, f.rect)
+          if f.kind == :text && !f.read_only
+            activate_field!(v, f)
+          else
+            redraw_in!(v, 0)
+          end
+        end) do hov
+          Row(width(grow=grow), padding(6px, 5px), child_gap=6px, radius(6px), Alignment.Center,
+              background(is_act ? pal.select : hov ? pal.hover : clear),
+            Icon(f.kind in (:checkbox, :radio) ? "check2-square" : "input-cursor-text", size=11px, color=pal.accent),
+            Column(width(grow=grow), Alignment.Start, clip_x=true,
+              label(elide(fname, 11.5px, 134px), 11.5px, color=pal.ink),
+              label(elide(fval, 10.5px, 134px), 10.5px, color=pal.dim)),
+            label("p.$(pg)", 10.5px, color=pal.faint))
+        end
+        push!(items, row_p)
+      end
+    end
+  end
+
+  list_body = if isempty(items)
+    msg = v.notes_filter == :fields ? "No form fields" :
+          v.notes_filter == :notes ? "No annotations yet" : "No annotations or fields"
+    Box(padding(14px), label(msg, 12px, color=pal.dim))
+  else
+    Scroll(width(grow=grow), height(grow=grow),
+           Column(width(grow=grow), padding(6px), child_gap=2px, Alignment.Start, items...))
+  end
+
+  Column(width(grow=grow), height(grow=grow), Alignment.Start, filter_row, list_body)
+end
+
+"Render the collapsible left sidebar (220px wide, 3 tabs: Pages, TOC, Notes)."
 function describe_sidebar(v::PDFEditorView)
   v.sidebar_open || return nothing
   pal = _palette(v)
   doc = doc_of(v)
-  n = page_count(v)
-  tab_btn(tab::Symbol, title::String) = begin
-    on = v.sidebar_tab == tab
-    _pill_button!(v, (:sb_tab, tab), title; active=on,
-                  act=_ -> (v.sidebar_tab = tab))
-  end
+  tab_btn(tab::Symbol, title::String) = _pill_button!(v, (:sb_tab, tab), title;
+                                                      active=(v.sidebar_tab == tab),
+                                                      act=_ -> (v.sidebar_tab = tab; redraw_in!(v, 0)))
+
   body = if v.sidebar_tab == :toc
     if doc === nothing || isempty(doc.outline)
       Box(padding(14px), label("No table of contents", 12px, color=pal.dim))
     else
       items = Any[]
-      for (i, node) in enumerate(doc.outline)
-        pg = node.page
-        p = _press!(v, (:toc_item, i); act=_ -> scroll_to_page!(v, pg)) do hovered
-          Row(width(grow=grow), padding(8px, 6px), radius(6px), Alignment.Center,
-              background(hovered ? pal.hover : clear),
-            Box(width(grow=grow), clip_x=true, label(elide(node.title, 12px, 150px), 12px, color=pal.ink)),
-            label(string(pg), 11px, color=pal.dim))
-        end
-        push!(items, p)
-      end
+      _append_outline_items!(items, v, pal, doc.outline, 0, "")
       Scroll(width(grow=grow), height(grow=grow),
              Column(width(grow=grow), padding(6px), child_gap=2px, Alignment.Start, items...))
     end
   elseif v.sidebar_tab == :notes
-    if doc === nothing || isempty(doc.annotations)
-      Box(padding(14px), label("No annotations yet", 12px, color=pal.dim))
-    else
-      items = Any[]
-      for (i, a) in enumerate(doc.annotations)
-        aid = a.id
-        pg = a.page
-        summary = isempty(a.text) ? string(a.kind) : a.text
-        p = _press!(v, (:note_item, i); act=_ -> (v.selected_annot_id = aid; scroll_to_page!(v, pg))) do hovered
-          Row(width(grow=grow), padding(8px, 6px), radius(6px), Alignment.Center,
-              background(v.selected_annot_id == aid ? pal.select : hovered ? pal.hover : clear),
-            Box(width(grow=grow), clip_x=true, label(elide(summary, 12px, 150px), 12px, color=pal.ink)),
-            label("p.$(pg)", 11px, color=pal.dim))
-        end
-        push!(items, p)
-      end
-      Scroll(width(grow=grow), height(grow=grow),
-             Column(width(grow=grow), padding(6px), child_gap=2px, Alignment.Start, items...))
-    end
-  else # :pages
-    items = Any[]
-    for pg in 1:n
-      on = (pg == v.current_page)
-      p = _press!(v, (:pg_item, pg); act=_ -> scroll_to_page!(v, pg)) do hovered
-        Row(width(grow=grow), padding(10px, 7px), radius(6px), Alignment.Center,
-            background(on ? pal.select : hovered ? pal.hover : clear),
-          Icon("file-earmark", size=12px, color=on ? pal.accent : pal.dim),
-          Box(width(6px)),
-          label("Page $(pg)", 12.5px, color=pal.ink, weight=on ? "Medium" : ""))
-      end
-      push!(items, p)
-    end
-    Scroll(width(grow=grow), height(grow=grow),
-           Column(width(grow=grow), padding(6px), child_gap=2px, Alignment.Start, items...))
+    _describe_sidebar_notes(v, pal, doc)
+  else
+    doc === nothing || doc.locked ?
+      Box(padding(14px), label("No pages", 12px, color=pal.dim)) :
+      _describe_sidebar_pages(v, pal, doc)
   end
 
-  Column(fixed(210px), height(grow=grow), background(pal.bar),
+  Column(fixed(SIDEBAR_W), height(grow=grow), background(pal.bar),
          border(1px, :solid, pal.line)[:right], Alignment.Start,
     Row(width(grow=grow), height(34px), padding(6px, 0px), child_gap=4px, Alignment.Center,
-        border(1px, :solid, pal.line)[:bottom],
+        justify=Alignment.Center, border(1px, :solid, pal.line)[:bottom],
       tab_btn(:pages, "Pages"),
       tab_btn(:toc, "TOC"),
       tab_btn(:notes, "Notes")),
     body)
 end
 
-"Render the optional right inspector panel when `v.inspector_open`. Extended by Task 8."
-describe_inspector(v::PDFEditorView) = nothing
+# ---------------------------------------------------------------------------
+# Right Inspector (`describe_inspector`, 240px wide)
+# ---------------------------------------------------------------------------
 
-"""
-Activate a signature form field or signature placement. Default places the first
-saved signature from `pdf-profile.md` (if present); Task 8 extends this with a
-full draw/type/image signature pad popup.
-"""
-function open_signature_picker!(v::PDFEditorView, field::Union{Nothing,PDFDoc.FormField}, w)
-  v.state === nothing && return
-  prof = _ensure_profile!(v)
-  if !isempty(prof.signatures)
-    sig = prof.signatures[1]
-    if field !== nothing
-      if sig.kind == :drawn && !isempty(sig.signature.strokes)
-        strokes = PDFForms.signature_strokes_in_rect(sig, field.rect)
-        PDFCmd.add_annot!(v.state, PDFDoc.Annot(
-          kind=:signature,
-          page=field.page,
-          rect=field.rect,
-          strokes=strokes,
-          color=sig.color,
-          stroke_width=1.8,
-        ))
-        notify_user!(v, "Placed signature “$(sig.label)”")
-      elseif sig.kind == :image && !isempty(sig.image_path) && isfile(sig.image_path)
-        PDFCmd.add_annot!(v.state, PDFDoc.Annot(
-          kind=:image,
-          page=field.page,
-          rect=field.rect,
-          image_path=sig.image_path,
-        ))
-        notify_user!(v, "Placed signature image “$(sig.label)”")
-      elseif !isempty(sig.text)
-        if PDFCmd.set_field!(v.state, field.id, sig.text; by_id=true)
-          field.synthetic || push!(v.dirty_field_ids, field.id)
+function _swatch_row(v::PDFEditorView, pal, key_prefix, current_hex::String, on_pick::Function;
+                     include_none::Bool=false, colors=SWATCH_COLORS)
+  cur_l = lowercase(strip(current_hex))
+  swatches = Any[]
+  if include_none
+    on = isempty(cur_l)
+    push!(swatches, _press!(v, (key_prefix, :none); tip="No fill", act=_ -> on_pick("")) do hov
+      Box(fixed(20px), height(20px), radius(10px), Alignment.Center, justify=Alignment.Center,
+          background(pal.bg),
+          border(on ? 2px : 1px, :solid, on ? pal.accent : (hov ? pal.ink : pal.line)),
+        Icon("x", size=10px, color=pal.dim))
+    end)
+  end
+  for (hex, name) in colors
+    on = (cur_l == lowercase(hex))
+    rgba = _hex_to_rgba(hex)
+    h = hex
+    push!(swatches, _press!(v, (key_prefix, h); tip=name, act=_ -> on_pick(h)) do hov
+      Box(fixed(20px), height(20px), radius(10px), Alignment.Center, justify=Alignment.Center,
+          border(on ? 2px : 1px, :solid, on ? pal.accent : (hov ? pal.ink : clear)),
+        Box(fixed(14px), height(14px), radius(7px), background(rgba),
+            border(1px, :solid, colorant"rgba(0,0,0,0.16)")))
+    end)
+  end
+  Row(width(grow=grow), child_gap=5px, Alignment.Center, swatches...)
+end
+
+function _section_heading(title::String, pal)
+  Box(width(grow=grow), padding(4px, 0px, 2px, 0px),
+    label(uppercase(title), 10px, color=pal.faint, weight="Semibold"))
+end
+
+function _hsep(pal)
+  Box(width(grow=grow), height(1px), background(pal.line))
+end
+
+"Render the collapsible right inspector panel (240px wide)."
+function describe_inspector(v::PDFEditorView)
+  v.inspector_open || return nothing
+  pal = _palette(v)
+  doc = doc_of(v)
+  sel = _selected_annot(v)
+
+  sections = Any[]
+
+  if sel !== nothing
+    aid = sel.id
+    push!(sections, Row(width(grow=grow), Alignment.Center,
+      label(_annot_kind_title(sel.kind), 13px, color=pal.ink, weight="Semibold"),
+      Box(width(grow=grow)),
+      _icon_btn!(v, :insp_dup, "copy", "Duplicate annotation";
+                 act=_ -> duplicate_selected_annot!(v), box_w=24px, box_h=24px, size=11px),
+      _icon_btn!(v, :insp_del, "trash", "Delete annotation";
+                 act=_ -> delete_selected_annot!(v), box_w=24px, box_h=24px, size=11px)))
+
+    # Color swatches
+    push!(sections, _section_heading("Color", pal))
+    push!(sections, _swatch_row(v, pal, :insp_col, sel.color,
+                                hex -> (PDFCmd.update_annot!(v.state, aid; color=hex); redraw_in!(v, 0))))
+
+    # Optional Fill color swatches for :rect, :oval, :freetext
+    if sel.kind in (:rect, :oval, :freetext)
+      fill_palette = (("#ffffff", "White"), SWATCH_COLORS[1:5]...)
+      push!(sections, _section_heading("Fill", pal))
+      push!(sections, _swatch_row(v, pal, :insp_fill, sel.fill_color,
+                                  hex -> (PDFCmd.update_annot!(v.state, aid; fill_color=hex); redraw_in!(v, 0));
+                                  include_none=true, colors=fill_palette))
+    end
+
+    # Font size & family for :freetext / :stamp
+    if sel.kind in (:freetext, :stamp)
+      fs = sel.font_size > 0 ? sel.font_size : 12.0
+      cur_fam = isempty(sel.font_name) ? "Helvetica" : sel.font_name
+      next_fam = FONT_FAMILIES[mod1(something(findfirst(==(cur_fam), FONT_FAMILIES), 1) + 1, length(FONT_FAMILIES))]
+      push!(sections, _section_heading("Typography", pal))
+      push!(sections, Row(width(grow=grow), child_gap=4px, Alignment.Center,
+        _pill_button!(v, :insp_fs_dn, "A-"; tip="Decrease font size",
+                      act=_ -> (PDFCmd.update_annot!(v.state, aid; font_size=max(6.0, fs - 2.0)); redraw_in!(v, 0))),
+        Box(padding(4px, 0px), label("$(round(Int, fs))pt", 11.5px, color=pal.ink)),
+        _pill_button!(v, :insp_fs_up, "A+"; tip="Increase font size",
+                      act=_ -> (PDFCmd.update_annot!(v.state, aid; font_size=min(72.0, fs + 2.0)); redraw_in!(v, 0))),
+        Box(width(grow=grow)),
+        _pill_button!(v, :insp_fam, cur_fam; tip="Cycle font family",
+                      act=_ -> (PDFCmd.update_annot!(v.state, aid; font_name=next_fam); redraw_in!(v, 0)))))
+    end
+
+    # Stroke width for drawing shapes
+    if sel.kind in (:ink, :line, :arrow, :rect, :oval, :signature)
+      push!(sections, _section_heading("Stroke Width", pal))
+      sw_btns = [
+        _pill_button!(v, (:insp_sw, sw), "$(round(Int, sw))pt";
+                      active=isapprox(sel.stroke_width, sw; atol=0.25),
+                      act=_ -> (PDFCmd.update_annot!(v.state, aid; stroke_width=sw); redraw_in!(v, 0)))
+        for sw in STROKE_WIDTHS
+      ]
+      push!(sections, Row(width(grow=grow), child_gap=4px, Alignment.Center, sw_btns...))
+    end
+
+    # Opacity buttons
+    push!(sections, _section_heading("Opacity", pal))
+    op_btns = [
+      _pill_button!(v, (:insp_op, op), "$(round(Int, op * 100))%";
+                    active=isapprox(sel.opacity, op; atol=0.06),
+                    act=_ -> (PDFCmd.update_annot!(v.state, aid; opacity=op); redraw_in!(v, 0)))
+      for op in OPACITY_STEPS
+    ]
+    push!(sections, Row(width(grow=grow), child_gap=3px, Alignment.Center, op_btns...))
+
+    # Editable comment / body text box for :note, :highlight, :underline, :strikeout, :freetext
+    if sel.kind in (:note, :highlight, :underline, :strikeout, :freetext)
+      if v.annot_note_input === nothing
+        ti = TextInput(
+          text=sel.text,
+          cursor=length(sel.text),
+          anchor=0,
+          placeholder="Add comment or text…",
+          font_family=SANS,
+          font_size=12px,
+          color=pal.ink,
+          look=(_, inner) -> Row(width(grow=grow), height(grow=grow), padding(6px, 4px), Alignment.Start, clip=true, inner)
+        )
+        v.annot_note_input = _own!(v, ti)
+        v.annot_note_id = aid
+      else
+        v.annot_note_input.color = pal.ink
+        if v.annot_note_id != aid
+          v.annot_note_input.text = sel.text
+          v.annot_note_input.cursor = v.annot_note_input.anchor = length(sel.text)
+          v.annot_note_id = aid
+        elseif v.annot_note_input.text != sel.text
+          # Sync live inspector edits into annotation state
+          PDFCmd.update_annot!(v.state, aid; text=v.annot_note_input.text)
         end
-        notify_user!(v, "Signed as $(sig.text)")
       end
-      redraw_in!(v, 0)
-      return
+      push!(sections, _section_heading(sel.kind == :freetext ? "Text" : "Comment", pal))
+      push!(sections, Box(width(grow=grow), height(58px), radius(6px),
+                          background(pal.bg), border(1px, :solid, pal.line),
+                          v.annot_note_input))
+    end
+  else
+    # Active tool defaults
+    push!(sections, label("Tool Defaults", 13px, color=pal.ink, weight="Semibold"))
+
+    push!(sections, _section_heading("Color", pal))
+    push!(sections, _swatch_row(v, pal, :def_col, v.prop_color,
+                                hex -> (v.prop_color = hex;
+                                        v.tool in (:freetext, :fill_text, :fill_date) && (v.prop_text_color = hex);
+                                        redraw_in!(v, 0))))
+
+    next_fam = FONT_FAMILIES[mod1(something(findfirst(==(v.prop_font_name), FONT_FAMILIES), 1) + 1, length(FONT_FAMILIES))]
+    push!(sections, _section_heading("Typography", pal))
+    push!(sections, Row(width(grow=grow), child_gap=4px, Alignment.Center,
+      _pill_button!(v, :def_fs_dn, "A-"; act=_ -> (v.prop_font_size = max(6.0, v.prop_font_size - 2.0); redraw_in!(v, 0))),
+      Box(padding(4px, 0px), label("$(round(Int, v.prop_font_size))pt", 11.5px, color=pal.ink)),
+      _pill_button!(v, :def_fs_up, "A+"; act=_ -> (v.prop_font_size = min(72.0, v.prop_font_size + 2.0); redraw_in!(v, 0))),
+      Box(width(grow=grow)),
+      _pill_button!(v, :def_fam, v.prop_font_name; act=_ -> (v.prop_font_name = next_fam; redraw_in!(v, 0)))))
+
+    push!(sections, _section_heading("Stroke Width", pal))
+    sw_btns = [
+      _pill_button!(v, (:def_sw, sw), "$(round(Int, sw))pt";
+                    active=isapprox(v.prop_stroke_width, sw; atol=0.25),
+                    act=_ -> (v.prop_stroke_width = sw; redraw_in!(v, 0)))
+      for sw in STROKE_WIDTHS
+    ]
+    push!(sections, Row(width(grow=grow), child_gap=4px, Alignment.Center, sw_btns...))
+
+    push!(sections, _section_heading("Opacity", pal))
+    op_btns = [
+      _pill_button!(v, (:def_op, op), "$(round(Int, op * 100))%";
+                    active=isapprox(v.prop_opacity, op; atol=0.06),
+                    act=_ -> (v.prop_opacity = op; redraw_in!(v, 0)))
+      for op in OPACITY_STEPS
+    ]
+    push!(sections, Row(width(grow=grow), child_gap=3px, Alignment.Center, op_btns...))
+
+    if v.tool == :stamp || v.mode == :sign
+      push!(sections, _section_heading("Stamp Label", pal))
+      row1 = [_pill_button!(v, (:def_stamp, lbl), lbl; active=(v.prop_stamp_label == lbl),
+                            act=_ -> (v.prop_stamp_label = lbl; v.tool = :stamp; redraw_in!(v, 0)))
+              for lbl in STAMP_LABELS[1:3]]
+      row2 = [_pill_button!(v, (:def_stamp, lbl), lbl; active=(v.prop_stamp_label == lbl),
+                            act=_ -> (v.prop_stamp_label = lbl; v.tool = :stamp; redraw_in!(v, 0)))
+              for lbl in STAMP_LABELS[4:7]]
+      push!(sections, Row(width(grow=grow), child_gap=4px, Alignment.Center, row1...))
+      push!(sections, Row(width(grow=grow), child_gap=4px, Alignment.Center, row2...))
     end
   end
-  # Fallback when no saved signature exists yet: type signature directly into field if available
-  if field !== nothing && !field.read_only
-    activate_field!(v, field)
+
+  # Autofill Profile & Quick Actions section
+  push!(sections, _hsep(pal))
+  push!(sections, _section_heading("Autofill Profile", pal))
+  prof = v.profile === nothing ? _ensure_profile!(v) : v.profile
+  if isempty(prof.fields)
+    push!(sections, label("No profile set up yet", 11.5px, color=pal.dim))
   else
-    notify_user!(v, "No saved signatures in pdf-profile.md yet")
+    shown_keys = isempty(prof.field_order) ? sort!(collect(keys(prof.fields))) : prof.field_order
+    for k in shown_keys[1:min(4, length(shown_keys))]
+      haskey(prof.fields, k) || continue
+      val = strip(prof.fields[k])
+      isempty(val) && continue
+      push!(sections, Row(width(grow=grow), child_gap=6px, Alignment.Center,
+        label(k * ":", 11px, color=pal.dim),
+        Box(width(grow=grow), clip_x=true, label(elide(val, 11px, 145px), 11px, color=pal.ink))))
+    end
+  end
+  push!(sections, Column(width(grow=grow), child_gap=4px, Alignment.Start,
+    _pill_button!(v, :insp_edit_prof, "Edit Profile"; icon="person",
+                  act=_ -> open_profile_file!(v, PDFForms.default_profile_path())),
+    _pill_button!(v, :insp_fill_prof, "Fill from Profile"; icon="ui-checks-grid",
+                  act=_ -> fill_from_profile!(v)),
+    _pill_button!(v, :insp_detect, "Detect Flat Fields"; icon="search",
+                  act=_ -> detect_flat_fields!(v))))
+
+  # Document Actions section
+  push!(sections, _hsep(pal))
+  push!(sections, _section_heading("Document Actions", pal))
+  is_locked = doc === nothing || doc.locked
+  push!(sections, Column(width(grow=grow), child_gap=4px, Alignment.Start,
+    _pill_button!(v, :insp_flat, "Save Flattened Copy…"; disabled=is_locked,
+                  act=_ -> flatten_copy!(v)),
+    _pill_button!(v, :insp_ocr, v.bg_job === nothing ? "Run OCR…" : "Running OCR…";
+                  disabled=(is_locked || v.bg_job !== nothing),
+                  act=_ -> run_ocr_async!(v)),
+    _pill_button!(v, :insp_comp, "Compress PDF…"; disabled=is_locked,
+                  act=_ -> compress_copy!(v)),
+    _pill_button!(v, :insp_pw, "Password…"; icon="lock", disabled=(doc === nothing),
+                  act=_ -> open_export_menu!(v))))
+
+  Column(fixed(INSPECTOR_W), height(grow=grow), background(pal.bar),
+         border(1px, :solid, pal.line)[:left], Alignment.Start,
+    Row(width(grow=grow), height(34px), padding(0px, 10px, 0px, 10px), Alignment.Center,
+        border(1px, :solid, pal.line)[:bottom],
+      label("Inspector", 12px, color=pal.ink, weight="Semibold"),
+      Box(width(grow=grow)),
+      _icon_btn!(v, :insp_close, "x", "Close Inspector";
+                 act=_ -> (v.inspector_open = false; redraw_in!(v, 0)), box_w=22px, box_h=22px, size=11px)),
+    Scroll(width(grow=grow), height(grow=grow),
+           Column(width(grow=grow), padding(10px), child_gap=8px, Alignment.Start, sections...)))
+end
+
+# ---------------------------------------------------------------------------
+# Signature Picker Modal & Programmatic Helpers
+# ---------------------------------------------------------------------------
+
+"Save a drawn signature (in 420×130 box coordinates) to `v.profile` (and `pdf-profile.md` if `persist=true`)."
+function save_drawn_signature!(v::PDFEditorView, label::AbstractString,
+                               strokes::Vector{Vector{NTuple{2,Float64}}};
+                               color::AbstractString="#1a237e",
+                               persist::Bool=true)::PDFForms.SavedSignature
+  prof = _ensure_profile!(v)
+  s = Signatures.Signature()
+  s.name = get(prof.fields, "name", "")
+  now_dt = Dates.now()
+  for st in strokes
+    isempty(st) && continue
+    Signatures.sign!(s, NTuple{2,Float64}[(Float64(p[1]), Float64(p[2])) for p in st], now_dt)
+  end
+  saved = PDFForms.SavedSignature(
+    label=String(strip(label)),
+    kind=:drawn,
+    signature=s,
+    color=String(color)
+  )
+  stored = PDFForms.add_signature!(prof, saved)
+  if persist
+    try
+      PDFForms.save_profile(prof)
+    catch
+    end
+  end
+  v.profile = prof
+  stored
+end
+
+"Save a typed signature to `v.profile` (and `pdf-profile.md` if `persist=true`)."
+function save_typed_signature!(v::PDFEditorView, label::AbstractString, text::AbstractString;
+                               color::AbstractString="#1a237e",
+                               font::AbstractString="Snell Roundhand",
+                               persist::Bool=true)::PDFForms.SavedSignature
+  prof = _ensure_profile!(v)
+  saved = PDFForms.SavedSignature(
+    label=String(strip(label)),
+    kind=:typed,
+    text=String(strip(text)),
+    font=String(font),
+    color=String(color)
+  )
+  stored = PDFForms.add_signature!(prof, saved)
+  if persist
+    try
+      PDFForms.save_profile(prof)
+    catch
+    end
+  end
+  v.profile = prof
+  stored
+end
+
+function _apply_saved_signature!(v::PDFEditorView, sig::PDFForms.SavedSignature;
+                                 target_field::Union{Nothing,PDFDoc.FormField}=v.sig_picker_target_field,
+                                 target_page::Int=v.sig_picker_target_page,
+                                 target_pt::Union{Nothing,NTuple{2,Float64}}=v.sig_picker_target_pt)
+  doc = doc_of(v)
+  (doc === nothing || doc.locked || isempty(doc.pages)) && return nothing
+  pg = target_field !== nothing ? target_field.page : clamp(target_page > 0 ? target_page : v.current_page, 1, length(doc.pages))
+  pinfo = doc.pages[pg]
+
+  rect = if target_field !== nothing
+    PDFDoc.normalize_rect(target_field.rect)
+  else
+    w, h = 180.0, 56.0
+    cx, cy = target_pt === nothing ? (pinfo.width * 0.5, pinfo.height * 0.5) : target_pt
+    PDFDoc.Rect(clamp(cx - w * 0.5, 8.0, max(8.0, pinfo.width - w - 8.0)),
+                clamp(cy - h * 0.5, 8.0, max(8.0, pinfo.height - h - 8.0)), w, h)
+  end
+
+  if sig.kind == :drawn && !isempty(sig.signature.strokes)
+    strokes = PDFForms.signature_strokes_in_rect(sig, rect)
+    a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+      kind=:signature,
+      page=pg,
+      rect=rect,
+      strokes=strokes,
+      color=sig.color,
+      stroke_width=1.8,
+    ))
+    v.selected_annot_id = a.id
+    notify_user!(v, "Placed signature “$(sig.label)”")
+    redraw_in!(v, 0)
+    return a
+  elseif sig.kind == :image && !isempty(sig.image_path) && isfile(sig.image_path)
+    a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+      kind=:image,
+      page=pg,
+      rect=rect,
+      image_path=sig.image_path,
+    ))
+    v.selected_annot_id = a.id
+    notify_user!(v, "Placed signature image “$(sig.label)”")
+    redraw_in!(v, 0)
+    return a
+  elseif !isempty(sig.text)
+    if target_field !== nothing && !target_field.read_only
+      if PDFCmd.set_field!(v.state, target_field.id, sig.text; by_id=true)
+        target_field.synthetic || push!(v.dirty_field_ids, target_field.id)
+      end
+      notify_user!(v, "Signed as $(sig.text)")
+      redraw_in!(v, 0)
+      return target_field
+    else
+      a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+        kind=:freetext,
+        page=pg,
+        rect=rect,
+        text=sig.text,
+        color=sig.color,
+        font_name="Times",
+        font_size=clamp(rect.h * 0.45, 14.0, 26.0),
+      ))
+      v.selected_annot_id = a.id
+      notify_user!(v, "Placed signature “$(sig.text)”")
+      redraw_in!(v, 0)
+      return a
+    end
   end
   nothing
 end
 
-"Open the Export action menu anchored under the Export button. Extended by Task 8."
-function open_export_menu!(v::PDFEditorView, w)
-  w === nothing && return
-  items = String[
-    "Save  ⌘S",
-    "Save Flattened Copy…",
-    "Fill from Profile",
-    "Detect Flat Form Fields",
-    "Edit Autofill Profile…",
-  ]
-  btn = get(v.parts, (:mode, :export), nothing)
-  r = btn === nothing ? nothing : rect(btn)
-  mx = r === nothing ? w.mouse[1] : max(8px, r.left + r.width - 200px)
-  my = r === nothing ? w.mouse[2] : (r.top + r.height + 4px)
-  show_menu!(w, items, mx, my, 210px, theme=theme(v), item_height=28px, lift=3.0, onselect=idx -> begin
-    idx == 1 && save!(v)
-    idx == 2 && flatten_copy!(v)
-    idx == 3 && fill_from_profile!(v)
-    idx == 4 && detect_flat_fields!(v)
-    idx == 5 && open_profile_file!(v, PDFForms.default_profile_path())
-    nothing
-  end)
+"Programmatically place a saved signature (by `label`, or first saved signature) onto `page` inside `rect`."
+function place_signature!(v::PDFEditorView, page::Integer, rect::PDFDoc.Rect;
+                          label::AbstractString="",
+                          sig::Union{Nothing,PDFForms.SavedSignature}=nothing)
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && return nothing
+  chosen = sig
+  if chosen === nothing
+    prof = _ensure_profile!(v)
+    isempty(prof.signatures) && return nothing
+    if isempty(strip(label))
+      chosen = prof.signatures[1]
+    else
+      low = lowercase(strip(String(label)))
+      idx = findfirst(s -> lowercase(strip(s.label)) == low, prof.signatures)
+      chosen = idx === nothing ? prof.signatures[1] : prof.signatures[idx]
+    end
+  end
+  pg = clamp(Int(page), 1, length(doc.pages))
+  r = PDFDoc.normalize_rect(rect)
+  if chosen.kind == :drawn && !isempty(chosen.signature.strokes)
+    strokes = PDFForms.signature_strokes_in_rect(chosen, r)
+    a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+      kind=:signature, page=pg, rect=r, strokes=strokes, color=chosen.color, stroke_width=1.8
+    ))
+    v.selected_annot_id = a.id
+    redraw_in!(v, 0)
+    return a
+  elseif chosen.kind == :image && !isempty(chosen.image_path) && isfile(chosen.image_path)
+    a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+      kind=:image, page=pg, rect=r, image_path=chosen.image_path
+    ))
+    v.selected_annot_id = a.id
+    redraw_in!(v, 0)
+    return a
+  elseif !isempty(chosen.text)
+    a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+      kind=:freetext, page=pg, rect=r, text=chosen.text, color=chosen.color,
+      font_name="Times", font_size=clamp(r.h * 0.45, 14.0, 26.0)
+    ))
+    v.selected_annot_id = a.id
+    redraw_in!(v, 0)
+    return a
+  end
   nothing
 end
 
-"Task 8 extension hook for non-select drawing/markup tool press on the canvas. Returns `true` if handled."
-on_canvas_tool_press!(v::PDFEditorView, page::Int, px_pdf::Float64, py_pdf::Float64, w)::Bool = false
+"Open the floating Signature Picker modal (Saved / Draw / Type tabs)."
+function open_signature_picker!(v::PDFEditorView;
+                                target_field::Union{Nothing,PDFDoc.FormField}=nothing,
+                                target_page::Int=0,
+                                target_pt::Union{Nothing,NTuple{2,Float64}}=nothing,
+                                tab::Union{Nothing,Symbol}=nothing)
+  v.state === nothing && return v
+  commit_inline_edit!(v)
+  prof = _ensure_profile!(v)
+  v.export_sheet_open = false
+  v.sig_picker_open = true
+  v.sig_picker_target_field = target_field
+  v.sig_picker_target_page = target_page > 0 ? target_page : (target_field !== nothing ? target_field.page : v.current_page)
+  v.sig_picker_target_pt = target_pt
+  v.sig_picker_tab = tab !== nothing ? tab : (isempty(prof.signatures) ? :draw : :saved)
+  if v.sig_type_input === nothing
+    default_name = get(prof.fields, "name", "")
+    ti = TextInput(
+      text=default_name,
+      cursor=length(default_name),
+      anchor=0,
+      placeholder="Type your signature…",
+      font_family=SANS,
+      font_size=13px,
+      color=colours.ink,
+      look=(_, inner) -> Row(width(grow=grow), height(grow=grow), padding(8px, 0px), Alignment.Center, clip=true, inner)
+    )
+    v.sig_type_input = _own!(v, ti)
+  elseif isempty(v.sig_type_input.text) && haskey(prof.fields, "name")
+    v.sig_type_input.text = prof.fields["name"]
+    v.sig_type_input.cursor = v.sig_type_input.anchor = length(v.sig_type_input.text)
+  end
+  if v.sig_label_input === nothing
+    ti = TextInput(
+      text="Default",
+      cursor=7,
+      anchor=0,
+      placeholder="Signature label",
+      font_family=SANS,
+      font_size=12px,
+      color=colours.ink,
+      look=(_, inner) -> Row(width(grow=grow), height(grow=grow), padding(8px, 0px), Alignment.Center, clip=true, inner)
+    )
+    v.sig_label_input = _own!(v, ti)
+  end
+  redraw_in!(v, 0)
+  v
+end
 
-"Task 8 extension hook for canvas drag while a tool or annotation drag is active. Returns `true` if handled."
-on_canvas_tool_drag!(v::PDFEditorView, lx::Float64, ly::Float64, w)::Bool = false
+function open_signature_picker!(v::PDFEditorView, field::Union{Nothing,PDFDoc.FormField}, w=nothing)
+  open_signature_picker!(v; target_field=field, target_page=(field === nothing ? v.current_page : field.page))
+end
 
-"Task 8 extension hook for canvas pointer release while a tool or annotation drag is active. Returns `true` if handled."
-on_canvas_tool_release!(v::PDFEditorView, lx::Float64, ly::Float64, w)::Bool = false
+function close_signature_picker!(v::PDFEditorView)
+  v.sig_picker_open = false
+  v.sig_draw_draft = nothing
+  v.sig_picker_target_field = nothing
+  v.sig_picker_target_pt = nothing
+  redraw_in!(v, 0)
+  v
+end
+
+function _describe_signature_picker(v::PDFEditorView, pal)
+  v.sig_picker_open || return nothing
+  prof = v.profile === nothing ? _ensure_profile!(v) : v.profile
+
+  tab_btn(t::Symbol, title::String) = _pill_button!(v, (:sig_tab, t), title;
+                                                    active=(v.sig_picker_tab == t),
+                                                    act=_ -> (v.sig_picker_tab = t; redraw_in!(v, 0)))
+
+  save_toggle = _press!(v, :sig_save_chk; act=_ -> (v.sig_save_to_profile = !v.sig_save_to_profile; redraw_in!(v, 0))) do hov
+    Row(child_gap=6px, padding(4px, 3px), radius(6px), Alignment.Center, background(hov ? pal.hover : clear),
+      Icon(v.sig_save_to_profile ? "check2-square" : "square", size=13px,
+           color=v.sig_save_to_profile ? pal.accent : pal.dim),
+      label("Save to Profile", 12px, color=pal.ink))
+  end
+
+  color_row = _swatch_row(v, pal, :sig_col, v.sig_draw_color,
+                          hex -> (v.sig_draw_color = hex; redraw_in!(v, 0));
+                          colors=SIG_COLORS)
+
+  tab_body = if v.sig_picker_tab == :saved
+    cards = Any[]
+    for (i, sig) in enumerate(prof.signatures)
+      s = sig
+      preview = if s.kind == :drawn
+        pv = _part!(() -> SavedSigPreview(), v, (:sig_prev, i))
+        pv.strokes = s.signature.strokes
+        pv.color = s.color
+        pv
+      elseif s.kind == :typed
+        Box(fixed(180px), height(48px), radius(6px), Alignment.Center, justify=Alignment.Center,
+            background(colorant"rgb(255,255,255)"), border(1px, :solid, pal.line), clip=true,
+          Text(s.text, size=22px, family=isempty(s.font) ? "Snell Roundhand" : s.font,
+               color=_hex_to_rgba(s.color), wrap=WrapMode.none))
+      else
+        Box(fixed(180px), height(48px), radius(6px), Alignment.Center, justify=Alignment.Center,
+            background(colorant"rgb(255,255,255)"), border(1px, :solid, pal.line),
+          label(elide(basename(s.image_path), 11.5px, 160px), 11.5px, color=pal.dim))
+      end
+
+      use_row = _press!(v, (:sig_use, i); act=_ -> begin
+        _apply_saved_signature!(v, s)
+        close_signature_picker!(v)
+      end) do hov
+        Row(width(grow=grow), padding(6px, 6px), child_gap=10px, radius(8px), Alignment.Center,
+            background(hov ? pal.hover : clear), border(1px, :solid, hov ? pal.accent : pal.line),
+          preview,
+          Column(width(grow=grow), Alignment.Start,
+            label(s.label, 12.5px, color=pal.ink, weight="Medium"),
+            label(string(s.kind), 11px, color=pal.dim)))
+      end
+
+      del_btn = _icon_btn!(v, (:sig_del, i), "x", "Delete saved signature";
+                           act=_ -> begin
+                             PDFForms.delete_signature!(prof, s.label)
+                             try PDFForms.save_profile(prof) catch end
+                             redraw_in!(v, 0)
+                           end, box_w=24px, box_h=24px, size=11px)
+
+      push!(cards, Row(width(grow=grow), child_gap=4px, Alignment.Center, use_row, del_btn))
+    end
+
+    list_el = if isempty(cards)
+      Box(width(grow=grow), height(110px), Alignment.Center, justify=Alignment.Center,
+        label("No saved signatures yet — draw or type one!", 12px, color=pal.dim))
+    else
+      Scroll(width(grow=grow), height(min=120px, max=210px),
+             Column(width(grow=grow), child_gap=6px, Alignment.Start, cards...))
+    end
+
+    Column(width(grow=grow), child_gap=10px, Alignment.Start,
+      list_el,
+      Row(width(grow=grow), Alignment.Center,
+        _pill_button!(v, :sig_import_img, "Import Image…"; icon="image",
+                      act=e -> begin
+                        p = choose_open_file(e.window; dir=(isempty(v.path) ? "" : dirname(v.path)),
+                                             types=["png", "jpg", "jpeg", "webp", "tiff"])
+                        if p !== nothing
+                          sig_img = PDFForms.SavedSignature(label=splitext(basename(p))[1], kind=:image, image_path=abspath(p))
+                          if v.sig_save_to_profile
+                            PDFForms.add_signature!(prof, sig_img)
+                            try PDFForms.save_profile(prof) catch end
+                          end
+                          _apply_saved_signature!(v, sig_img)
+                          close_signature_picker!(v)
+                        end
+                      end),
+        Box(width(grow=grow)),
+        _pill_button!(v, :sig_go_draw, "Draw New"; accent=true,
+                      act=_ -> (v.sig_picker_tab = :draw; redraw_in!(v, 0)))))
+
+  elseif v.sig_picker_tab == :draw
+    pad = _part!(() -> SignaturePad(of=v), v, :sig_pad)
+    pad.of = v
+    if v.sig_label_input !== nothing
+      v.sig_label_input.color = pal.ink
+    end
+    has_strokes = !isempty(v.sig_draw_strokes)
+
+    Column(width(grow=grow), child_gap=10px, Alignment.Start,
+      pad,
+      Row(width(grow=grow), child_gap=8px, Alignment.Center,
+        color_row,
+        Box(width(grow=grow)),
+        _pill_button!(v, :sig_clear, "Clear"; disabled=!has_strokes,
+                      act=_ -> (empty!(v.sig_draw_strokes); v.sig_draw_draft = nothing; redraw_in!(v, 0)))),
+      Row(width(grow=grow), child_gap=8px, Alignment.Center,
+        save_toggle,
+        Box(width(grow=grow)),
+        _pill_button!(v, :sig_use_drawn, "Use Signature"; accent=true, disabled=!has_strokes,
+                      act=_ -> begin
+                        lbl = v.sig_label_input === nothing ? "Default" : String(strip(v.sig_label_input.text))
+                        sig_obj = if v.sig_save_to_profile
+                          save_drawn_signature!(v, lbl, v.sig_draw_strokes; color=v.sig_draw_color, persist=true)
+                        else
+                          s = Signatures.Signature()
+                          for st in v.sig_draw_strokes
+                            Signatures.sign!(s, st, Dates.now())
+                          end
+                          PDFForms.SavedSignature(label=isempty(lbl) ? "Signature" : lbl, kind=:drawn,
+                                                  signature=s, color=v.sig_draw_color)
+                        end
+                        _apply_saved_signature!(v, sig_obj)
+                        empty!(v.sig_draw_strokes)
+                        close_signature_picker!(v)
+                      end)))
+
+  else # :type
+    if v.sig_type_input === nothing
+      ti = TextInput(text=get(prof.fields, "name", ""), placeholder="Type your signature…",
+                     font_family=SANS, font_size=13px, color=pal.ink,
+                     look=(_, inner) -> Row(width(grow=grow), height(grow=grow), padding(8px, 0px), Alignment.Center, clip=true, inner))
+      v.sig_type_input = _own!(v, ti)
+    else
+      v.sig_type_input.color = pal.ink
+    end
+    typed_txt = strip(v.sig_type_input.text)
+    has_txt = !isempty(typed_txt)
+
+    Column(width(grow=grow), child_gap=10px, Alignment.Start,
+      Box(width(grow=grow), height(32px), radius(6px), background(pal.bg), border(1px, :solid, pal.line),
+          v.sig_type_input),
+      Box(fixed(px(Signatures.WIDE)), height(92px), radius(8px), Alignment.Center, justify=Alignment.Center,
+          background(colorant"rgb(255,255,255)"), border(1px, :solid, pal.line), clip=true,
+        Text(has_txt ? typed_txt : "Signature preview",
+             size=30px, family="Snell Roundhand",
+             color=has_txt ? _hex_to_rgba(v.sig_draw_color) : pal.faint,
+             wrap=WrapMode.none)),
+      Row(width(grow=grow), child_gap=8px, Alignment.Center, color_row),
+      Row(width(grow=grow), child_gap=8px, Alignment.Center,
+        save_toggle,
+        Box(width(grow=grow)),
+        _pill_button!(v, :sig_use_typed, "Use Signature"; accent=true, disabled=!has_txt,
+                      act=_ -> begin
+                        sig_obj = if v.sig_save_to_profile
+                          save_typed_signature!(v, typed_txt, typed_txt; color=v.sig_draw_color, persist=true)
+                        else
+                          PDFForms.SavedSignature(label=typed_txt, kind=:typed, text=typed_txt, color=v.sig_draw_color)
+                        end
+                        _apply_saved_signature!(v, sig_obj)
+                        close_signature_picker!(v)
+                      end)))
+  end
+
+  backdrop = _press!(v, :sig_backdrop; act=_ -> close_signature_picker!(v)) do _
+    Box(width(grow=grow), height(grow=grow), background(RGBA(0.0, 0.0, 0.0, 0.28)))
+  end
+
+  modal = Column(fixed(464px), padding(16px), child_gap=12px, radius(12px),
+                 background(pal.float), border(1px, :solid, pal.line), lifted, Alignment.Start,
+    Row(width(grow=grow), child_gap=6px, Alignment.Center,
+      Icon("pen", size=14px, color=pal.accent),
+      label("Signature", 14px, color=pal.ink, weight="Semibold"),
+      Box(width(grow=grow)),
+      tab_btn(:saved, "Saved"),
+      tab_btn(:draw, "Draw"),
+      tab_btn(:type, "Type"),
+      _icon_btn!(v, :sig_close, "x", "Close  Esc";
+                 act=_ -> close_signature_picker!(v), box_w=24px, box_h=24px, size=11px)),
+    tab_body)
+
+  Stack(width(grow=grow), height(grow=grow), Alignment.Center,
+    backdrop,
+    Column(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center, modal))
+end
+
+# ---------------------------------------------------------------------------
+# Phase 2 Direct Text Edit, Permanent Redaction & Export/Utilities Actions
+# ---------------------------------------------------------------------------
+
+"Mount the inline editor directly over baked PDF `span` on `page` for Phase 2 direct text editing."
+function activate_text_edit!(v::PDFEditorView, page::Integer, span::PDFDoc.TextSpan;
+                             existing_id::AbstractString="")
+  v.state === nothing && return
+  commit_inline_edit!(v)
+  clear_selection!(v)
+  v.active_field_id = ""
+  v.active_annot_id = ""
+  v.selected_annot_id = ""
+  v.active_text_edit_span = deepcopy(span)
+  v.active_text_edit_id = String(existing_id)
+  scroll_to_rect!(v, page, span.rect)
+
+  fs = max(9.0, (span.font_size > 0 ? span.font_size : 12.0) * v.effective_scale)
+  ed = new_inline_editor(
+    v, span.text, false, fs, :left;
+    on_change = _ -> nothing,
+    on_commit = _ -> (commit_inline_edit!(v); focus(_canvas(v)); nothing),
+    on_tab = _ -> (commit_inline_edit!(v); focus(_canvas(v)); nothing),
+    on_escape = () -> (cancel_inline_edit!(v); focus(_canvas(v)); nothing),
+  )
+  v.inline_editor = _own!(v, ed)
+  v.inline_page = Int(page)
+  v.inline_pdf_rect = PDFDoc.normalize_rect(span.rect)
+  sync_inline_bounds!(v)
+  inline_focus!(v.inline_editor)
+  redraw_in!(v, 0)
+  nothing
+end
+
+"""
+Permanently apply all pending `doc.redactions` via `ContentEdit.apply_redactions!`,
+reloading cleanly from disk and invalidating all caches. Returns `true` on success.
+"""
+function apply_redactions_now!(v::PDFEditorView)::Bool
+  doc = doc_of(v)
+  (doc === nothing || doc.locked || isempty(doc.redactions)) && return false
+  commit_inline_edit!(v)
+  pending = deepcopy(doc.redactions)
+  n = length(pending)
+
+  # Persist any unsaved form/annot/text changes first so redactions apply on latest content
+  if edited(v)
+    save!(v) || return false
+  end
+
+  try
+    ContentEdit.apply_redactions!(v.path, v.path, pending; password=v.password)
+    _evict_pictures_pdf!(v.path)
+    PDFRender.clear_cache!(v.cache)
+    load!(v; password=v.password)
+    v.selected_redaction_id = ""
+    notify_user!(v, "Applied $(n) permanent $(n == 1 ? "redaction" : "redactions")")
+    redraw_in!(v, 0)
+    true
+  catch err
+    msg = "Redaction failed: $(sprint(showerror, err))"
+    v.error_message = msg
+    notify_user!(v, msg; duration=5.0)
+    false
+  end
+end
+
+"Save the current PDF to a new path `out_path` and switch `v` to that file."
+function save_as!(v::PDFEditorView, out_path::AbstractString)::Bool
+  v.state === nothing && return false
+  out_abs = abspath(String(out_path))
+  ok = save!(v; out_path=out_abs)
+  if ok
+    v.path = out_abs
+    v.state.doc.path = out_abs
+    for (i, p) in enumerate(v.state.doc.pages)
+      p.index = i
+      p.source_index = i
+      p.source_path = ""
+      p.blank = false
+    end
+    if !isempty(v.state.doc.text_edits)
+      empty!(v.state.doc.text_edits)
+    end
+    PDFCmd.mark_saved!(v.state)
+    v.disk_mtime = isfile(out_abs) ? mtime(out_abs) : 0.0
+    empty!(v.dirty_field_ids)
+    empty!(v.page_spans_cache)
+    notify_user!(v, "Saved as $(basename(out_abs))")
+  end
+  ok
+end
+
+function _encode_bgra_png(W::Int, H::Int, pixels::Vector{UInt32})::Vector{UInt8}
+  Sys.isapple() || return UInt8[]
+  GC.@preserve pixels begin
+    with_pool() do
+      cs = ccall((:CGColorSpaceCreateDeviceRGB, Pictures.CoreGraphics), Ptr{Cvoid}, ())
+      ctx = ccall((:CGBitmapContextCreate, Pictures.CoreGraphics), Ptr{Cvoid},
+                  (Ptr{Cvoid}, Csize_t, Csize_t, Csize_t, Csize_t, Ptr{Cvoid}, UInt32),
+                  pointer(pixels), Csize_t(W), Csize_t(H), Csize_t(8), Csize_t(4 * W), cs, UInt32(2 | 8192))
+      Pictures.release(cs)
+      ctx == C_NULL && return UInt8[]
+      cg = ccall((:CGBitmapContextCreateImage, Pictures.CoreGraphics), Ptr{Cvoid}, (Ptr{Cvoid},), ctx)
+      Pictures.release(ctx)
+      cg == C_NULL && return UInt8[]
+      bytes = Pictures.png(cg)
+      Pictures.release(cg)
+      bytes
+    end
+  end
+end
+
+"Render `pages` (default: all pages) to PNG files in `out_dir` at `scale`. Returns written file paths."
+function export_pages_png!(v::PDFEditorView, out_dir::AbstractString;
+                           pages::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+                           scale::Real=2.0)::Vector{String}
+  doc = doc_of(v)
+  (doc === nothing || doc.locked || isempty(doc.pages)) && return String[]
+  commit_inline_edit!(v)
+  dir_abs = abspath(String(out_dir))
+  mkpath(dir_abs)
+  n = length(doc.pages)
+  target = pages === nothing ? collect(1:n) : Int[Int(p) for p in pages if 1 <= p <= n]
+  stem = isempty(v.path) ? "page" : splitext(basename(v.path))[1]
+  written = String[]
+  try
+    for pg in target
+      W, H, pixels = PDFRender.render_page_offscreen(
+        doc, pg;
+        scale=scale,
+        dpr=1.0,
+        cache=v.cache,
+        show_form_tint=false,
+        dirty_field_ids=v.dirty_field_ids,
+      )
+      bytes = _encode_bgra_png(W, H, pixels)
+      isempty(bytes) && error("PNG encoding unavailable on this platform")
+      out_file = joinpath(dir_abs, "$(stem)-page-$(lpad(pg, 3, '0')).png")
+      write(out_file, bytes)
+      push!(written, out_file)
+    end
+    notify_user!(v, "Exported $(length(written)) PNG $(length(written) == 1 ? "file" : "files")")
+  catch err
+    notify_user!(v, "PNG export failed: $(sprint(showerror, err))"; duration=5.0)
+  end
+  written
+end
+
+"""
+Run Apple Vision OCR asynchronously on a background thread (`Threads.@spawn`).
+Shows live progress in the toolbar while running, and reloads cleanly on completion
+when polled by `poll_background!(v)`.
+"""
+function run_ocr_async!(v::PDFEditorView; pages=nothing)::Bool
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && (notify_user!(v, "Unlock PDF before running OCR"); return false)
+  v.bg_job !== nothing && (notify_user!(v, "A background task is already running"); return false)
+  commit_inline_edit!(v)
+  if edited(v)
+    save!(v) || return false
+  end
+
+  in_path = abspath(v.path)
+  pw = v.password
+  pg_arg = pages === nothing ? nothing : collect(Int, pages)
+
+  t = Threads.@spawn begin
+    tmp_out = joinpath(dirname(in_path), ".$(basename(in_path)).ocr.$(getpid()).$(time_ns()).pdf")
+    try
+      res = PDFBridge.ocr_pdf(in_path, tmp_out; pages=pg_arg, password=pw)
+      isfile(tmp_out) && mv(tmp_out, in_path; force=true)
+      res
+    catch
+      isfile(tmp_out) && rm(tmp_out; force=true)
+      rethrow()
+    end
+  end
+
+  v.bg_job = (
+    label = "Running OCR…",
+    started = time(),
+    task = t,
+    on_done = (res, err) -> begin
+      if err !== nothing
+        notify_user!(v, "OCR failed: $(sprint(showerror, err))"; duration=5.0)
+      else
+        _evict_pictures_pdf!(in_path)
+        PDFRender.clear_cache!(v.cache)
+        load!(v; password=v.password)
+        n_pg = length(res.pages_ocr)
+        notify_user!(v, "OCR complete: $(res.words_found) words on $(n_pg) $(n_pg == 1 ? "page" : "pages")")
+      end
+      redraw_in!(v, 0)
+      nothing
+    end
+  )
+  notify_user!(v, "Running OCR in background…"; duration=2.0)
+  redraw_in!(v, 0.1)
+  true
+end
+
+"Write a compressed copy of the PDF (`<stem>-compressed.pdf` by default) via `PDFBridge.compress_pdf`."
+function compress_copy!(v::PDFEditorView;
+                        out_path::Union{Nothing,AbstractString}=nothing,
+                        dpi::Real=150,
+                        quality::Real=0.72)::Union{Nothing,String}
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && (notify_user!(v, "Unlock PDF before compressing"); return nothing)
+  commit_inline_edit!(v)
+  stem, ext = splitext(v.path)
+  dest = out_path === nothing ? (stem * "-compressed" * (isempty(ext) ? ".pdf" : ext)) : String(out_path)
+  dest_abs = abspath(dest)
+  try
+    res = if edited(v)
+      mktempdir() do tmpdir
+        staged = joinpath(tmpdir, "staged.pdf")
+        PDFBridge.save_pdf(v.path, staged, doc; password=v.password)
+        PDFBridge.compress_pdf(staged, dest_abs; dpi=dpi, quality=quality, password=v.password)
+      end
+    else
+      PDFBridge.compress_pdf(v.path, dest_abs; dpi=dpi, quality=quality, password=v.password)
+    end
+    kb = max(1, round(Int, res.compressed_bytes / 1024))
+    pct = res.original_bytes > 0 ? round(Int, (1.0 - res.compressed_bytes / res.original_bytes) * 100) : 0
+    suffix = pct > 0 ? " (saved $(pct)%)" : ""
+    notify_user!(v, "Compressed to $(kb) KB$(suffix): $(basename(dest_abs))")
+    dest_abs
+  catch err
+    notify_user!(v, "Compress failed: $(sprint(showerror, err))"; duration=5.0)
+    nothing
+  end
+end
+
+"Encrypt `v.path` with `new_pw` using `PDFBridge.save_pdf`."
+function set_password!(v::PDFEditorView, new_pw::AbstractString)::Bool
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && return false
+  pw_str = String(new_pw)
+  isempty(pw_str) && (notify_user!(v, "Enter a non-empty password"); return false)
+  commit_inline_edit!(v)
+  try
+    PDFBridge.save_pdf(v.path, v.path, doc; password=v.password, user_password=pw_str, owner_password=pw_str)
+    v.password = pw_str
+    doc.encrypted = true
+    PDFCmd.mark_saved!(v.state)
+    v.disk_mtime = isfile(v.path) ? mtime(v.path) : 0.0
+    _evict_pictures_pdf!(v.path)
+    PDFRender.invalidate_path!(v.cache, v.path)
+    notify_user!(v, "Password protection enabled")
+    redraw_in!(v, 0)
+    true
+  catch err
+    notify_user!(v, "Set password failed: $(sprint(showerror, err))"; duration=5.0)
+    false
+  end
+end
+
+"Remove encryption from `v.path` using `PDFBridge.save_pdf`."
+function remove_password!(v::PDFEditorView)::Bool
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && return false
+  commit_inline_edit!(v)
+  try
+    PDFBridge.save_pdf(v.path, v.path, doc; password=v.password, remove_password=true)
+    v.password = ""
+    doc.encrypted = false
+    PDFCmd.mark_saved!(v.state)
+    v.disk_mtime = isfile(v.path) ? mtime(v.path) : 0.0
+    _evict_pictures_pdf!(v.path)
+    PDFRender.invalidate_path!(v.cache, v.path)
+    notify_user!(v, "Password protection removed")
+    redraw_in!(v, 0)
+    true
+  catch err
+    notify_user!(v, "Remove password failed: $(sprint(showerror, err))"; duration=5.0)
+    false
+  end
+end
+
+# ---------------------------------------------------------------------------
+# Export & Utilities Modal Sheet (`open_export_menu!`)
+# ---------------------------------------------------------------------------
+
+"Open the Export & Utilities modal sheet."
+function open_export_menu!(v::PDFEditorView, w=nothing)
+  v.sig_picker_open = false
+  v.export_sheet_open = true
+  if v.export_pw_input === nothing
+    ti = TextInput(
+      text="",
+      placeholder="New password…",
+      hidden=true,
+      font_family=SANS,
+      font_size=12.5px,
+      color=colours.ink,
+      look=(_, inner) -> Row(width(grow=grow), height(grow=grow), padding(8px, 0px), Alignment.Center, clip=true, inner)
+    )
+    v.export_pw_input = _own!(v, ti)
+  end
+  redraw_in!(v, 0)
+  v
+end
+
+function close_export_menu!(v::PDFEditorView)
+  v.export_sheet_open = false
+  redraw_in!(v, 0)
+  v
+end
+
+function _describe_export_sheet(v::PDFEditorView, pal)
+  v.export_sheet_open || return nothing
+  doc = doc_of(v)
+  is_locked = doc === nothing || doc.locked
+  is_encrypted = doc !== nothing && (doc.encrypted || !isempty(v.password))
+  ocr_busy = v.bg_job !== nothing
+
+  if v.export_pw_input !== nothing
+    v.export_pw_input.color = pal.ink
+  end
+
+  action_row(key, icon::String, title::String, subtitle::String, act; disabled::Bool=false) =
+    _press!(v, (:exp_act, key); act=act, disabled=disabled) do hov
+      Row(width(grow=grow), padding(8px, 7px), child_gap=10px, radius(8px), Alignment.Center,
+          background(hov ? pal.hover : clear),
+        Box(fixed(28px), height(28px), radius(6px), Alignment.Center, justify=Alignment.Center,
+            background(pal.strip),
+          Icon(icon, size=13px, color=disabled ? pal.faint : pal.accent)),
+        Column(width(grow=grow), Alignment.Start,
+          label(title, 12.5px, color=disabled ? pal.faint : pal.ink, weight="Medium"),
+          label(subtitle, 11px, color=pal.dim)))
+    end
+
+  dir0 = isempty(v.path) ? "" : dirname(v.path)
+  stem0 = isempty(v.path) ? "document" : splitext(basename(v.path))[1]
+
+  backdrop = _press!(v, :exp_backdrop; act=_ -> close_export_menu!(v)) do _
+    Box(width(grow=grow), height(grow=grow), background(RGBA(0.0, 0.0, 0.0, 0.25)))
+  end
+
+  sheet = Column(fixed(360px), padding(16px), child_gap=8px, radius(12px),
+                 background(pal.float), border(1px, :solid, pal.line), lifted, Alignment.Start,
+    Row(width(grow=grow), Alignment.Center,
+      Icon("download", size=14px, color=pal.accent),
+      Box(width(6px)),
+      label("Export & Utilities", 14px, color=pal.ink, weight="Semibold"),
+      Box(width(grow=grow)),
+      _icon_btn!(v, :exp_close, "x", "Close  Esc";
+                 act=_ -> close_export_menu!(v), box_w=24px, box_h=24px, size=11px)),
+    action_row(:save, "save", "Save  ⌘S", "Write changes back to $(basename(v.path))",
+               _ -> (save!(v); close_export_menu!(v)); disabled=is_locked),
+    action_row(:save_as, "file-earmark-arrow-down", "Save As…", "Save a copy to a new file",
+               e -> begin
+                 p = choose_save_file(e.window, stem0 * "-copy.pdf"; dir=dir0)
+                 p === nothing || save_as!(v, p)
+                 close_export_menu!(v)
+               end; disabled=is_locked),
+    action_row(:flatten, "file-earmark-pdf", "Save Flattened Copy…", "Bake form fields and annotations into page content",
+               e -> begin
+                 p = choose_save_file(e.window, stem0 * "-flattened.pdf"; dir=dir0)
+                 flatten_copy!(v; out_path=p)
+                 close_export_menu!(v)
+               end; disabled=is_locked),
+    action_row(:png, "image", "Export Pages as PNG…", "Render crisp 2× PNG images of every page",
+               e -> begin
+                 d = choose_open_directory(e.window; dir=dir0)
+                 d === nothing || export_pages_png!(v, d)
+                 close_export_menu!(v)
+               end; disabled=is_locked),
+    action_row(:ocr, "search", ocr_busy ? "Running OCR…" : "Run OCR (Searchable Text)",
+               "Recognize scanned text via Apple Vision in background",
+               _ -> (run_ocr_async!(v); close_export_menu!(v)); disabled=(is_locked || ocr_busy)),
+    action_row(:compress, "file-earmark", "Compress PDF…", "Reduce file size while preserving vector pages",
+               e -> begin
+                 p = choose_save_file(e.window, stem0 * "-compressed.pdf"; dir=dir0)
+                 compress_copy!(v; out_path=p)
+                 close_export_menu!(v)
+               end; disabled=is_locked),
+    _hsep(pal),
+    Row(width(grow=grow), child_gap=6px, Alignment.Center,
+      Icon("lock", size=12px, color=pal.dim),
+      label("Password Protection", 12px, color=pal.ink, weight="Medium")),
+    Row(width(grow=grow), child_gap=6px, Alignment.Center,
+      Box(width(grow=grow), height(30px), radius(6px), background(pal.bg), border(1px, :solid, pal.line),
+          v.export_pw_input),
+      _pill_button!(v, :exp_set_pw, "Set"; accent=true, disabled=is_locked,
+                    act=_ -> begin
+                      pw = v.export_pw_input === nothing ? "" : v.export_pw_input.text
+                      if set_password!(v, pw) && v.export_pw_input !== nothing
+                        v.export_pw_input.text = ""
+                        v.export_pw_input.cursor = v.export_pw_input.anchor = 0
+                      end
+                    end),
+      _pill_button!(v, :exp_rm_pw, "Remove"; disabled=(is_locked || !is_encrypted),
+                    act=_ -> remove_password!(v))))
+
+  Stack(width(grow=grow), height(grow=grow), Alignment.Center,
+    backdrop,
+    Column(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center, sheet))
+end
+
+# ---------------------------------------------------------------------------
+# Canvas Interactive Tool Handlers (`on_canvas_tool_press!` / `_drag!` / `_release!`)
+# ---------------------------------------------------------------------------
+
+function _page_pdf_clamped(v::PDFEditorView, page::Int, lx::Float64, ly::Float64)::Union{Nothing,NTuple{2,Float64}}
+  doc = doc_of(v)
+  (doc === nothing || !(1 <= page <= length(doc.pages)) || v.effective_scale <= 0.0) && return nothing
+  lay = _layout_for_page(v, page)
+  lay === nothing && return nothing
+  cx = lx + v.scroll_x
+  cy = ly + v.scroll_y
+  vx = (cx - lay.x) / v.effective_scale
+  vy = (cy - lay.y) / v.effective_scale
+  PDFDoc.view_to_pdf(doc.pages[page], vx, vy)
+end
+
+function _resize_rect_in_view(pinfo::PDFDoc.PageInfo, orig_pdf::PDFDoc.Rect, handle::Symbol,
+                              cur_pdf_x::Float64, cur_pdf_y::Float64)::PDFDoc.Rect
+  vr = PDFDoc.pdf_rect_to_view(pinfo, orig_pdf)
+  vx, vy = PDFDoc.pdf_to_view(pinfo, cur_pdf_x, cur_pdf_y)
+  x1, y1, x2, y2 = vr.x, vr.y, vr.x + vr.w, vr.y + vr.h
+  if handle in (:nw, :w, :sw); x1 = vx; end
+  if handle in (:ne, :e, :se); x2 = vx; end
+  if handle in (:nw, :n, :ne); y1 = vy; end
+  if handle in (:sw, :s, :se); y2 = vy; end
+  nx1, nx2 = minmax(x1, x2)
+  ny1, ny2 = minmax(y1, y2)
+  min_sz = 8.0
+  if nx2 - nx1 < min_sz
+    if handle in (:nw, :w, :sw)
+      nx1 = nx2 - min_sz
+    else
+      nx2 = nx1 + min_sz
+    end
+  end
+  if ny2 - ny1 < min_sz
+    if handle in (:nw, :n, :ne)
+      ny1 = ny2 - min_sz
+    else
+      ny2 = ny1 + min_sz
+    end
+  end
+  pa = PDFDoc.view_to_pdf(pinfo, nx1, ny1)
+  pb = PDFDoc.view_to_pdf(pinfo, nx2, ny2)
+  PDFDoc.normalize_rect(pa[1], pa[2], pb[1], pb[2])
+end
+
+function _hit_text_span(spans::Vector{PDFDoc.TextSpan}, px_pdf::Float64, py_pdf::Float64; tol::Float64=3.0)::Union{Nothing,PDFDoc.TextSpan}
+  best = nothing
+  best_d = Inf
+  for sp in spans
+    r = PDFDoc.normalize_rect(sp.rect)
+    isempty(r) && continue
+    padded = PDFDoc.Rect(r.x - tol, r.y - tol, r.w + 2tol, r.h + 2tol)
+    if PDFDoc.contains_point(padded, px_pdf, py_pdf)
+      cx, cy = r.x + r.w * 0.5, r.y + r.h * 0.5
+      d = hypot(px_pdf - cx, py_pdf - cy)
+      if d < best_d
+        best_d = d
+        best = sp
+      end
+    end
+  end
+  best
+end
+
+"Handle canvas tool press (drawing, markup, stamp, image, signature, edit text, redact, and select drag/resize)."
+function on_canvas_tool_press!(v::PDFEditorView, page::Int, px_pdf::Float64, py_pdf::Float64, w)::Bool
+  doc = doc_of(v)
+  (doc === nothing || doc.locked || !(1 <= page <= length(doc.pages))) && return false
+  t = v.tool
+
+  # 1. Select mode: start move drag on selected annotation (resize handles handled prior in PDFCanvas press)
+  if t == :select
+    a = _selected_annot(v)
+    if a !== nothing && a.page == page
+      b = _annot_pdf_bounds(a)
+      if b !== nothing
+        v.drag_state = (
+          kind = :move,
+          annot_id = a.id,
+          annot_kind = a.kind,
+          page = page,
+          orig_rect = b,
+          orig_line = a.line_points,
+          start_pdf = (px_pdf, py_pdf),
+          cur_pdf = (px_pdf, py_pdf),
+        )
+        v.draft_page = page
+        if a.kind in (:line, :arrow)
+          v.draft_line = a.line_points
+          v.draft_rect = nothing
+        else
+          v.draft_rect = b
+          v.draft_line = nothing
+        end
+        return true
+      end
+    end
+    return false
+  end
+
+  # 2. Text markup tools (:highlight, :underline, :strikeout)
+  if t in (:highlight, :underline, :strikeout)
+    clear_selection!(v)
+    v.selected_annot_id = ""
+    v.selection_page = page
+    v.select_anchor = (px_pdf, py_pdf)
+    v.drag_state = (kind=:markup_select, tool=t, page=page, anchor=(px_pdf, py_pdf))
+    redraw_in!(v, 0)
+    return true
+  end
+
+  # 3. FreeText box (:freetext): click places 180×28pt, drag places custom box
+  if t == :freetext
+    v.selected_annot_id = ""
+    v.draft_page = page
+    v.draft_rect = PDFDoc.Rect(px_pdf, py_pdf, 0.0, 0.0)
+    v.draft_line = nothing
+    v.draft_stroke = nothing
+    v.drag_state = (kind=:freetext_create, page=page, start_pdf=(px_pdf, py_pdf), cur_pdf=(px_pdf, py_pdf))
+    redraw_in!(v, 0)
+    return true
+  end
+
+  # 4. Sticky Note (:note): 24×24pt icon, selects, opens Inspector + note editor
+  if t == :note
+    r = PDFDoc.Rect(px_pdf - 12.0, py_pdf - 12.0, 24.0, 24.0)
+    a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+      kind=:note, page=page, rect=r, text="",
+      color=v.prop_color, opacity=v.prop_opacity,
+    ))
+    v.selected_annot_id = a.id
+    v.inspector_open = true
+    activate_annot_text!(v, a)
+    return true
+  end
+
+  # 5. Shapes (:line, :arrow, :rect, :oval)
+  if t in (:line, :arrow, :rect, :oval)
+    v.selected_annot_id = ""
+    v.draft_page = page
+    v.draft_stroke = nothing
+    if t in (:line, :arrow)
+      v.draft_line = (px_pdf, py_pdf, px_pdf, py_pdf)
+      v.draft_rect = nothing
+    else
+      v.draft_rect = PDFDoc.Rect(px_pdf, py_pdf, 0.0, 0.0)
+      v.draft_line = nothing
+    end
+    v.drag_state = (kind=:shape, tool=t, page=page, start_pdf=(px_pdf, py_pdf), cur_pdf=(px_pdf, py_pdf))
+    redraw_in!(v, 0)
+    return true
+  end
+
+  # 6. Freehand Pen (:ink)
+  if t == :ink
+    v.selected_annot_id = ""
+    v.draft_page = page
+    v.draft_stroke = NTuple{2,Float64}[(px_pdf, py_pdf)]
+    v.draft_rect = nothing
+    v.draft_line = nothing
+    v.drag_state = (kind=:ink, page=page)
+    redraw_in!(v, 0)
+    return true
+  end
+
+  # 7. Eraser (:eraser)
+  if t == :eraser
+    _erase_at!(v, page, px_pdf, py_pdf)
+    v.drag_state = (kind=:eraser, page=page)
+    return true
+  end
+
+  # 8. Stamp (:stamp)
+  if t == :stamp
+    raw_lbl = isempty(strip(v.prop_stamp_label)) ? "APPROVED" : strip(v.prop_stamp_label)
+    lbl = uppercase(raw_lbl) == "DATE" ? Dates.format(Dates.today(), "yyyy-mm-dd") : uppercase(raw_lbl)
+    sw = clamp(length(lbl) * 11.5 + 24.0, 96.0, 220.0)
+    sh = 34.0
+    r = PDFDoc.Rect(px_pdf - sw * 0.5, py_pdf - sh * 0.5, sw, sh)
+    col = lowercase(strip(v.prop_color)) == "#ffeb3b" ? "#e53935" : v.prop_color
+    a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+      kind=:stamp, page=page, rect=r, stamp_label=lbl, text=lbl,
+      color=col, font_name=v.prop_font_name, font_size=14.0, opacity=v.prop_opacity,
+    ))
+    v.selected_annot_id = a.id
+    redraw_in!(v, 0)
+    return true
+  end
+
+  # 9. Image (:image)
+  if t == :image
+    p = choose_open_file(w; dir=(isempty(v.path) ? "" : dirname(v.path)),
+                         types=["png", "jpg", "jpeg", "webp", "tiff", "heic"])
+    if p !== nothing
+      insert_image!(v, p; page=page, pt=(px_pdf, py_pdf))
+    else
+      notify_user!(v, "Drop a PNG/JPG onto the page or choose an image file")
+    end
+    return true
+  end
+
+  # 10. Signature (:signature)
+  if t == :signature
+    open_signature_picker!(v; target_page=page, target_pt=(px_pdf, py_pdf))
+    return true
+  end
+
+  # 11. Phase 2 Direct Text Edit (:edit_text)
+  if t == :edit_text
+    # Check existing pending TextEdits first so user can re-edit them
+    for te in Iterators.reverse(doc.text_edits)
+      te.page == page || continue
+      if PDFDoc.contains_point(PDFDoc.Rect(te.rect.x - 3.0, te.rect.y - 3.0, te.rect.w + 6.0, te.rect.h + 6.0), px_pdf, py_pdf)
+        sp = PDFDoc.TextSpan(page=page, rect=te.rect, text=te.replacement,
+                             font_name=te.font_name, font_size=te.font_size, color=te.color)
+        activate_text_edit!(v, page, sp; existing_id=te.id)
+        return true
+      end
+    end
+    spans = page_spans!(v, page)
+    sp = _hit_text_span(spans, px_pdf, py_pdf)
+    if sp !== nothing
+      activate_text_edit!(v, page, sp)
+      return true
+    end
+    notify_user!(v, "Click directly on a line of text to edit it")
+    return true
+  end
+
+  # 12. Phase 2 Redact (:redact)
+  if t == :redact
+    v.selected_annot_id = ""
+    v.draft_page = page
+    v.draft_rect = PDFDoc.Rect(px_pdf, py_pdf, 0.0, 0.0)
+    v.draft_line = nothing
+    v.draft_stroke = nothing
+    v.drag_state = (kind=:redact, page=page, start_pdf=(px_pdf, py_pdf), cur_pdf=(px_pdf, py_pdf))
+    redraw_in!(v, 0)
+    return true
+  end
+
+  false
+end
+
+# Support 5-arg tuple convention `(v, page, pdf_pt, screen_pt, ev)`
+function on_canvas_tool_press!(v::PDFEditorView, page::Integer,
+                               pdf_pt::NTuple{2,<:Real}, screen_pt, ev)::Bool
+  w = ev !== nothing && hasproperty(ev, :window) ? ev.window : ev
+  on_canvas_tool_press!(v, Int(page), Float64(pdf_pt[1]), Float64(pdf_pt[2]), w)
+end
+
+"Handle canvas pointer drag while a tool, move, or resize interaction is active."
+function on_canvas_tool_drag!(v::PDFEditorView, lx::Float64, ly::Float64, w)::Bool
+  ds = v.drag_state
+  ds === nothing && return false
+  doc = doc_of(v)
+  doc === nothing && return false
+  if w !== nothing && hasproperty(w, :keys) && !(Keys.mouse_left in w.keys)
+    return on_canvas_tool_release!(v, lx, ly, w)
+  end
+
+  pt = _page_pdf_clamped(v, ds.page, lx, ly)
+  pt === nothing && return true
+  cx, cy = pt
+
+  if ds.kind == :move
+    dx = cx - ds.start_pdf[1]
+    dy = cy - ds.start_pdf[2]
+    v.drag_state = (
+      kind=:move, annot_id=ds.annot_id, annot_kind=ds.annot_kind, page=ds.page,
+      orig_rect=ds.orig_rect, orig_line=ds.orig_line, start_pdf=ds.start_pdf, cur_pdf=(cx, cy)
+    )
+    if ds.annot_kind in (:line, :arrow)
+      x1, y1, x2, y2 = ds.orig_line
+      v.draft_line = (x1 + dx, y1 + dy, x2 + dx, y2 + dy)
+    else
+      r = ds.orig_rect
+      v.draft_rect = PDFDoc.Rect(r.x + dx, r.y + dy, r.w, r.h)
+    end
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :resize
+    pinfo = doc.pages[ds.page]
+    nr = _resize_rect_in_view(pinfo, ds.orig_rect, ds.handle, cx, cy)
+    v.draft_page = ds.page
+    v.draft_rect = nr
+    v.drag_state = (
+      kind=:resize, annot_id=ds.annot_id, annot_kind=ds.annot_kind, page=ds.page,
+      handle=ds.handle, orig_rect=ds.orig_rect, orig_line=ds.orig_line, new_rect=nr
+    )
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :markup_select
+    update_selection!(v, ds.page, cx, cy; force=false)
+    return true
+
+  elseif ds.kind == :freetext_create || ds.kind == :redact
+    v.draft_page = ds.page
+    v.draft_rect = PDFDoc.normalize_rect(ds.start_pdf[1], ds.start_pdf[2], cx, cy)
+    v.drag_state = (kind=ds.kind, page=ds.page, start_pdf=ds.start_pdf, cur_pdf=(cx, cy))
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :shape
+    v.draft_page = ds.page
+    if ds.tool in (:line, :arrow)
+      v.draft_line = (ds.start_pdf[1], ds.start_pdf[2], cx, cy)
+    else
+      v.draft_rect = PDFDoc.normalize_rect(ds.start_pdf[1], ds.start_pdf[2], cx, cy)
+    end
+    v.drag_state = (kind=:shape, tool=ds.tool, page=ds.page, start_pdf=ds.start_pdf, cur_pdf=(cx, cy))
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :ink
+    if v.draft_stroke === nothing
+      v.draft_stroke = NTuple{2,Float64}[(cx, cy)]
+    elseif isempty(v.draft_stroke) || hypot(cx - v.draft_stroke[end][1], cy - v.draft_stroke[end][2]) >= 1.2
+      push!(v.draft_stroke, (cx, cy))
+    end
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :eraser
+    _erase_at!(v, ds.page, cx, cy)
+    return true
+  end
+
+  false
+end
+
+function on_canvas_tool_drag!(v::PDFEditorView, page::Integer,
+                              pdf_pt::NTuple{2,<:Real}, screen_pt::NTuple{2,<:Real}, ev)::Bool
+  w = ev !== nothing && hasproperty(ev, :window) ? ev.window : ev
+  on_canvas_tool_drag!(v, Float64(screen_pt[1]), Float64(screen_pt[2]), w)
+end
+
+function _clear_drafts!(v::PDFEditorView)
+  v.drag_state = nothing
+  v.draft_page = 0
+  v.draft_stroke = nothing
+  v.draft_rect = nothing
+  v.draft_line = nothing
+  nothing
+end
+
+"Commit active tool, move, or resize drag on pointer release."
+function on_canvas_tool_release!(v::PDFEditorView, lx::Float64, ly::Float64, w)::Bool
+  ds = v.drag_state
+  if ds === nothing
+    _clear_drafts!(v)
+    return false
+  end
+  doc = doc_of(v)
+  if doc === nothing || doc.locked
+    _clear_drafts!(v)
+    return false
+  end
+
+  pt = _page_pdf_clamped(v, ds.page, lx, ly)
+
+  if ds.kind == :move
+    cx, cy = pt === nothing ? ds.cur_pdf : pt
+    dx = cx - ds.start_pdf[1]
+    dy = cy - ds.start_pdf[2]
+    _clear_drafts!(v)
+    if hypot(dx, dy) >= 0.5
+      PDFCmd.move_annot!(v.state, ds.annot_id, dx, dy)
+    end
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :resize
+    nr = if pt !== nothing
+      _resize_rect_in_view(doc.pages[ds.page], ds.orig_rect, ds.handle, pt[1], pt[2])
+    else
+      ds.new_rect
+    end
+    orig_r = ds.orig_rect
+    aid = ds.annot_id
+    akind = ds.annot_kind
+    orig_lp = ds.orig_line
+    _clear_drafts!(v)
+    if nr != orig_r && !isempty(nr)
+      if akind in (:line, :arrow)
+        x1, y1, x2, y2 = orig_lp
+        sx = orig_r.w > 1e-3 ? nr.w / orig_r.w : 1.0
+        sy = orig_r.h > 1e-3 ? nr.h / orig_r.h : 1.0
+        nx1 = orig_r.w > 1e-3 ? nr.x + (x1 - orig_r.x) * sx : nr.x
+        ny1 = orig_r.h > 1e-3 ? nr.y + (y1 - orig_r.y) * sy : nr.y
+        nx2 = orig_r.w > 1e-3 ? nr.x + (x2 - orig_r.x) * sx : nr.x + nr.w
+        ny2 = orig_r.h > 1e-3 ? nr.y + (y2 - orig_r.y) * sy : nr.y + nr.h
+        PDFCmd.update_annot!(v.state, aid; rect=nr, line_points=(nx1, ny1, nx2, ny2))
+      else
+        PDFCmd.resize_annot!(v.state, aid, nr)
+      end
+    end
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :markup_select
+    tool = ds.tool
+    pg = ds.page
+    _clear_drafts!(v)
+    if pt !== nothing
+      update_selection!(v, pg, pt[1], pt[2]; force=true)
+    end
+    if !isempty(v.selection_quads)
+      _create_markup_from_selection!(v, tool)
+    else
+      clear_selection!(v)
+      redraw_in!(v, 0)
+    end
+    return true
+
+  elseif ds.kind == :freetext_create
+    x0, y0 = ds.start_pdf
+    cx, cy = pt === nothing ? ds.cur_pdf : pt
+    pg = ds.page
+    _clear_drafts!(v)
+    r = if hypot(cx - x0, cy - y0) < 8.0
+      PDFDoc.Rect(x0, y0 - 14.0, 180.0, 28.0)
+    else
+      nr = PDFDoc.normalize_rect(x0, y0, cx, cy)
+      PDFDoc.Rect(nr.x, nr.y, max(40.0, nr.w), max(20.0, nr.h))
+    end
+    a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+      kind=:freetext, page=pg, rect=r, text="",
+      color=v.prop_text_color, fill_color=v.prop_fill_color,
+      font_name=v.prop_font_name, font_size=v.prop_font_size,
+      opacity=v.prop_opacity,
+    ))
+    activate_annot_text!(v, a)
+    return true
+
+  elseif ds.kind == :shape
+    x0, y0 = ds.start_pdf
+    cx, cy = pt === nothing ? ds.cur_pdf : pt
+    pg = ds.page
+    tool = ds.tool
+    _clear_drafts!(v)
+    if hypot(cx - x0, cy - y0) >= 3.0
+      nr = PDFDoc.normalize_rect(x0, y0, cx, cy)
+      a = if tool in (:line, :arrow)
+        PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+          kind=tool, page=pg, rect=nr, line_points=(x0, y0, cx, cy),
+          color=v.prop_color, stroke_width=v.prop_stroke_width, opacity=v.prop_opacity,
+        ))
+      else
+        PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+          kind=tool, page=pg, rect=nr,
+          color=v.prop_color, fill_color=v.prop_fill_color,
+          stroke_width=v.prop_stroke_width, opacity=v.prop_opacity,
+        ))
+      end
+      v.selected_annot_id = a.id
+    end
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :ink
+    pts = v.draft_stroke
+    pg = ds.page
+    _clear_drafts!(v)
+    if pts !== nothing && !isempty(pts)
+      simplified = length(pts) == 1 ? NTuple{2,Float64}[pts[1], pts[1]] : Sketches.simplify(pts, 0.6)
+      minx = minimum(p[1] for p in simplified)
+      maxx = maximum(p[1] for p in simplified)
+      miny = minimum(p[2] for p in simplified)
+      maxy = maximum(p[2] for p in simplified)
+      pad = max(2.0, v.prop_stroke_width)
+      bbox = PDFDoc.Rect(minx - pad, miny - pad, max(4.0, maxx - minx + 2pad), max(4.0, maxy - miny + 2pad))
+      a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
+        kind=:ink, page=pg, rect=bbox, strokes=[simplified],
+        color=v.prop_color, stroke_width=v.prop_stroke_width, opacity=v.prop_opacity,
+      ))
+      v.selected_annot_id = a.id
+    end
+    redraw_in!(v, 0)
+    return true
+
+  elseif ds.kind == :eraser
+    _clear_drafts!(v)
+    return true
+
+  elseif ds.kind == :redact
+    x0, y0 = ds.start_pdf
+    cx, cy = pt === nothing ? ds.cur_pdf : pt
+    pg = ds.page
+    _clear_drafts!(v)
+    nr = PDFDoc.normalize_rect(x0, y0, cx, cy)
+    if nr.w >= 4.0 && nr.h >= 4.0
+      red = PDFCmd.mark_redaction!(v.state, PDFDoc.Redaction(page=pg, rect=nr, color="#000000", label=""))
+      v.selected_redaction_id = red.id
+    end
+    redraw_in!(v, 0)
+    return true
+  end
+
+  _clear_drafts!(v)
+  false
+end
+
+function on_canvas_tool_release!(v::PDFEditorView, page::Integer,
+                                 pdf_pt::NTuple{2,<:Real}, screen_pt::NTuple{2,<:Real}, ev)::Bool
+  w = ev !== nothing && hasproperty(ev, :window) ? ev.window : ev
+  on_canvas_tool_release!(v, Float64(screen_pt[1]), Float64(screen_pt[2]), w)
+end
+
+# ---------------------------------------------------------------------------
+# Drag-and-Drop File Support (`.pdf` merge + `.png`/`.jpg` image insert)
+# ---------------------------------------------------------------------------
+
+"Handle dropped file paths on `v`: `.pdf` files merge after `v.current_page`; images insert onto canvas."
+function handle_file_drop!(v::PDFEditorView, paths; drop_pos=nothing)::Int
+  doc = doc_of(v)
+  (doc === nothing || doc.locked) && return 0
+  handled_count = 0
+  for raw in paths
+    p = rstrip(String(raw), '/')
+    isfile(p) || continue
+    ext = lowercase(splitext(p)[2])
+    if ext == ".pdf"
+      n = insert_pdf_file!(v, p; after_page=v.current_page)
+      n > 0 && (handled_count += 1)
+    elseif ext in IMAGE_EXTS
+      pg = v.current_page
+      pt = nothing
+      if drop_pos !== nothing
+        lx, ly = canvas_local(v, num(drop_pos[1]), num(drop_pos[2]))
+        hit = screen_to_page_pdf(v, lx, ly)
+        if hit !== nothing
+          pg = hit[1]
+          pt = (hit[2], hit[3])
+        end
+      end
+      a = insert_image!(v, p; page=pg, pt=pt)
+      a !== nothing && (handled_count += 1)
+    end
+  end
+  handled_count
+end
+
+onfiledrop(v::PDFEditorView, w, paths) = (handle_file_drop!(v, paths; drop_pos=(w === nothing ? nothing : w.mouse)); nothing)
+onfiledrop(c::PDFCanvas, w, paths) = (handle_file_drop!(c.of::PDFEditorView, paths; drop_pos=(w === nothing ? nothing : w.mouse)); nothing)
+onfiledrop(card::PageThumbCard, w, paths) = (handle_file_drop!(card.of::PDFEditorView, paths; drop_pos=nothing); nothing)
 
 # ---------------------------------------------------------------------------
 # Document Lifecycle (`load!`, `reload!`, `edited`, `save!`, `close!`, `poll_background!`)
@@ -710,6 +3244,13 @@ function load!(v::PDFEditorView; password::AbstractString=v.password)
   v.active_field_id = ""
   v.active_annot_id = ""
   v.selected_annot_id = ""
+  v.selected_redaction_id = ""
+  v.selected_text_edit_id = ""
+  v.active_text_edit_span = nothing
+  v.active_text_edit_id = ""
+  v.annot_note_id = ""
+  v.page_anchor = 0
+  v.page_drag = nothing
   empty!(v.dirty_field_ids)
   empty!(v.page_spans_cache)
   empty!(v.search_hits)
@@ -906,6 +3447,8 @@ function undo!(v::PDFEditorView)::Bool
   ok = PDFCmd.undo!(v.state)
   if ok
     _mark_changed_native_fields!(v, before)
+    v.annot_note_id = ""
+    empty!(v.page_spans_cache)
     v.current_page = clamp(v.current_page, 1, max(1, page_count(v)))
     if !isempty(v.selected_annot_id) && !any(a -> a.id == v.selected_annot_id, v.state.doc.annotations)
       v.selected_annot_id = ""
@@ -927,6 +3470,8 @@ function redo!(v::PDFEditorView)::Bool
   ok = PDFCmd.redo!(v.state)
   if ok
     _mark_changed_native_fields!(v, before)
+    v.annot_note_id = ""
+    empty!(v.page_spans_cache)
     v.current_page = clamp(v.current_page, 1, max(1, page_count(v)))
     compute_page_layouts!(v, v.canvas_rect[3], v.canvas_rect[4])
     redraw_in!(v, 0)
@@ -1153,6 +3698,7 @@ function scroll_to_page!(v::PDFEditorView, page::Integer)
       v.scroll_y = clamp(lay.y - CANVAS_PAD, 0.0, max_sy)
     end
   end
+  v.current_page = pg
   sync_inline_bounds!(v)
   redraw_in!(v, 0)
   v
@@ -1315,6 +3861,10 @@ function set_tool!(v::PDFEditorView, tool::Symbol; mode::Union{Nothing,Symbol}=n
   elseif tool != :select && v.mode == :view
     v.toolbar_open = true
   end
+  # If real text is already selected, clicking/pressing Highlight, Underline, or Strikeout marks it immediately!
+  if tool in (:highlight, :underline, :strikeout) && v.selection_page > 0 && !isempty(v.selection_quads)
+    _create_markup_from_selection!(v, tool)
+  end
   redraw_in!(v, 0)
   v
 end
@@ -1382,19 +3932,24 @@ function sync_inline_bounds!(v::PDFEditorView)
   v.inline_bounds
 end
 
-"Commit the active inline form field or FreeText annotation edit into `v.state` and unmount it."
+"Commit the active inline form field, FreeText/Note annotation, or Phase 2 text edit into `v.state` and unmount it."
 function commit_inline_edit!(v::PDFEditorView)
   ed = v.inline_editor
   ed === nothing && return false
   val = inline_text(ed)
   fid = v.active_field_id
   aid = v.active_annot_id
+  te_span = v.active_text_edit_span
+  te_id = v.active_text_edit_id
+  te_page = v.inline_page
 
   v.inline_editor = nothing
   v.inline_bounds = (0.0, 0.0, 0.0, 0.0)
   v.inline_page = 0
   v.inline_pdf_rect = PDFDoc.Rect()
   v.active_annot_id = ""
+  v.active_text_edit_span = nothing
+  v.active_text_edit_id = ""
 
   changed = false
   if v.state !== nothing
@@ -1414,8 +3969,46 @@ function commit_inline_edit!(v::PDFEditorView)
       if idx !== nothing
         if v.state.doc.annotations[idx].text != val
           PDFCmd.update_annot!(v.state, aid; text=val)
+          if v.annot_note_input !== nothing && v.annot_note_id == aid
+            v.annot_note_input.text = val
+            v.annot_note_input.cursor = v.annot_note_input.anchor = length(val)
+          end
           changed = true
         end
+      end
+    elseif te_span !== nothing && te_page > 0
+      if !isempty(te_id)
+        old_idx = findfirst(t -> t.id == te_id, v.state.doc.text_edits)
+        if old_idx !== nothing
+          old_te = v.state.doc.text_edits[old_idx]
+          if val != old_te.replacement
+            PDFCmd.batch!(v.state, "Edit Text") do
+              PDFCmd.delete_text_edit!(v.state, te_id)
+              if val != old_te.original
+                te = PDFCmd.add_text_edit!(v.state, PDFDoc.TextEdit(
+                  page=old_te.page, rect=old_te.rect, original=old_te.original, replacement=val,
+                  font_name=old_te.font_name, font_size=old_te.font_size, color=old_te.color
+                ))
+                v.selected_text_edit_id = te.id
+              else
+                v.selected_text_edit_id = ""
+              end
+            end
+            changed = true
+          end
+        end
+      elseif val != te_span.text
+        te = PDFCmd.add_text_edit!(v.state, PDFDoc.TextEdit(
+          page=te_page,
+          rect=te_span.rect,
+          original=te_span.text,
+          replacement=val,
+          font_name=isempty(te_span.font_name) ? "Helvetica" : te_span.font_name,
+          font_size=(te_span.font_size > 0 ? te_span.font_size : 12.0),
+          color=isempty(te_span.color) ? "#000000" : te_span.color,
+        ))
+        v.selected_text_edit_id = te.id
+        changed = true
       end
     end
   end
@@ -1432,6 +4025,8 @@ function cancel_inline_edit!(v::PDFEditorView)
   v.inline_page = 0
   v.inline_pdf_rect = PDFDoc.Rect()
   v.active_annot_id = ""
+  v.active_text_edit_span = nothing
+  v.active_text_edit_id = ""
   redraw_in!(v, 0)
   nothing
 end
@@ -1642,8 +4237,7 @@ function page_spans!(v::PDFEditorView, page::Integer)::Vector{PDFDoc.TextSpan}
     (pinfo.blank || pinfo.source_index <= 0) && return PDFDoc.TextSpan[]
     src = isempty(pinfo.source_path) ? v.path : pinfo.source_path
     try
-      _, spans = PDFBridge.page_text(src, pinfo.source_index; password=v.password)
-      spans
+      ContentEdit.extract_text_blocks(src, pinfo.source_index; password=v.password)
     catch
       PDFDoc.TextSpan[]
     end
@@ -1709,14 +4303,15 @@ function clear_form!(v::PDFEditorView)::Int
   n
 end
 
-"Write a flattened copy (`<stem>-flattened.pdf`) baking all form values and annotations into page content."
-function flatten_copy!(v::PDFEditorView)::Union{Nothing,String}
+"Write a flattened copy (`<stem>-flattened.pdf` by default) baking all form values and annotations into page content."
+function flatten_copy!(v::PDFEditorView; out_path::Union{Nothing,AbstractString}=nothing)::Union{Nothing,String}
   v.state === nothing && return nothing
   doc = v.state.doc
   doc.locked && (notify_user!(v, "Unlock PDF before flattening"); return nothing)
   commit_inline_edit!(v)
   stem, ext = splitext(v.path)
-  out_path = stem * "-flattened" * (isempty(ext) ? ".pdf" : ext)
+  dest = out_path === nothing ? (stem * "-flattened" * (isempty(ext) ? ".pdf" : ext)) : String(out_path)
+  dest_abs = abspath(dest)
   try
     mktempdir() do tmpdir
       staged = joinpath(tmpdir, "staged.pdf")
@@ -1724,10 +4319,10 @@ function flatten_copy!(v::PDFEditorView)::Union{Nothing,String}
       if !isempty(doc.text_edits)
         ContentEdit.apply_text_edits!(staged, staged, doc.text_edits; password=v.password)
       end
-      PDFBridge.flatten_pdf(staged, out_path; password=v.password)
+      PDFBridge.flatten_pdf(staged, dest_abs; password=v.password)
     end
-    notify_user!(v, "Saved flattened copy: $(basename(out_path))")
-    out_path
+    notify_user!(v, "Saved flattened copy: $(basename(dest_abs))")
+    dest_abs
   catch err
     notify_user!(v, "Flatten failed: $(sprint(showerror, err))"; duration=5.0)
     nothing
@@ -1980,6 +4575,19 @@ function _describe_topbar(v::PDFEditorView, pal)
   bl = button_line(v)
   bar_h = bl === nothing ? TOPBAR_H : max(TOPBAR_H, 2 * bl)
 
+  bg_pill = if v.bg_job !== nothing
+    lbl = (v.bg_job isa NamedTuple && hasproperty(v.bg_job, :label)) ? v.bg_job.label : "Working…"
+    dots = "." ^ (1 + (floor(Int, time() * 3) % 3))
+    (
+      Row(height(24px), padding(8px, 0px), child_gap=4px, radius(999px), Alignment.Center,
+          background(pal.select),
+        Icon("stopwatch", size=11px, color=pal.accent),
+        label(replace(lbl, "…" => "") * dots, 11.5px, color=pal.accent, weight="Medium")),
+    )
+  else
+    ()
+  end
+
   Row(width(grow=grow), height(bar_h), padding(0px, 10px, 0px, 10px), child_gap=4px,
       Alignment.Center, background(pal.bar),
       border(1px, :solid, pal.line)[:bottom],
@@ -1989,22 +4597,30 @@ function _describe_topbar(v::PDFEditorView, pal)
                active=v.sidebar_open),
     Box(width(4px)),
     grip,
+    bg_pill...,
     mode_btn(:fill, "Fill", "Fill form fields and flat blanks"),
     mode_btn(:annotate, "Annotate", "Highlight, comment, and draw"),
     mode_btn(:sign, "Sign", "Place signatures, stamps, and images"),
     mode_btn(:pages, "Pages", "Organize, rotate, insert, and delete pages"),
     mode_btn(:edit, "Edit", "Direct text editing and redaction"),
     _pill_button!(v, (:mode, :export), "Export"; tip="Save, flatten, OCR, and export",
+                  active=v.export_sheet_open,
                   act=e -> open_export_menu!(v, e.window)),
     _vsep(pal),
     _icon_btn!(v, :tb_find, "search", "Find in PDF  ⌘F";
                act=_ -> (v.find_open ? close_find!(v) : open_find!(v)),
                active=v.find_open),
+    _icon_btn!(v, :tb_inspector, "sliders", "Toggle Inspector";
+               act=_ -> (v.inspector_open = !v.inspector_open; redraw_in!(v, 0)),
+               active=v.inspector_open),
     edit_controls...)
 end
 
 function _describe_tool_strip(v::PDFEditorView, pal)
-  (v.toolbar_open || v.mode != :view) || return nothing
+  doc = doc_of(v)
+  n_reds = (doc === nothing || doc.locked) ? 0 : length(doc.redactions)
+  show_strip = v.toolbar_open || v.mode != :view || n_reds > 0
+  show_strip || return nothing
 
   tool_btn(tool::Symbol, title::String, tip::String; icon::String="") =
     _pill_button!(v, (:tool, tool), title; icon=icon, tip=tip, active=(v.tool == tool),
@@ -2055,18 +4671,26 @@ function _describe_tool_strip(v::PDFEditorView, pal)
       tool_btn(:stamp, "Stamp", "Place stamp"),
       tool_btn(:image, "Image", "Insert image"),
       tool_btn(:fill_date, "Date", "Insert today's date"),
+      _vsep(pal),
+      _pill_button!(v, :sign_open_pad, "Signatures…"; tip="Open saved & draw signature pad",
+                    act=_ -> open_signature_picker!(v; target_page=v.current_page)),
     ])
   elseif v.mode == :pages
     append!(items, Any[
-      _pill_button!(v, :pg_rot_l, "Rotate Left"; tip="Rotate current page -90°  ⌘[",
-                    act=_ -> _rotate_current!(v, -90)),
-      _pill_button!(v, :pg_rot_r, "Rotate Right"; tip="Rotate current page +90°  ⌘]",
-                    act=_ -> _rotate_current!(v, 90)),
+      _pill_button!(v, :pg_rot_l, "Rotate Left"; tip="Rotate selected pages -90°  ⌘[",
+                    act=_ -> rotate_selected_pages!(v, -90)),
+      _pill_button!(v, :pg_rot_r, "Rotate Right"; tip="Rotate selected pages +90°  ⌘]",
+                    act=_ -> rotate_selected_pages!(v, 90)),
       _pill_button!(v, :pg_blank, "Insert Blank"; tip="Insert blank page after current page",
                     act=_ -> _insert_blank_after_current!(v)),
-      _pill_button!(v, :pg_del, "Delete Page"; tip="Delete current page",
+      _pill_button!(v, :pg_ins_pdf, "Insert PDF…"; tip="Merge another PDF after current page",
+                    act=function(e)
+                      p = choose_open_file(e.window; dir=(isempty(v.path) ? "" : dirname(v.path)), types=["pdf"])
+                      p === nothing || insert_pdf_file!(v, p; after_page=v.current_page)
+                    end),
+      _pill_button!(v, :pg_del, "Delete Page"; tip="Delete selected pages",
                     disabled=(page_count(v) <= 1),
-                    act=_ -> _delete_current_page!(v)),
+                    act=_ -> delete_selected_pages!(v)),
     ])
   elseif v.mode == :edit
     append!(items, Any[
@@ -2074,6 +4698,26 @@ function _describe_tool_strip(v::PDFEditorView, pal)
       tool_btn(:edit_text, "Edit Text", "Edit baked PDF text in place"),
       tool_btn(:redact, "Redact", "Mark area for permanent redaction"),
     ])
+  end
+
+  if n_reds > 0
+    isempty(items) || push!(items, _vsep(pal))
+    crimson_bg = colorant"rgb(198,40,40)"
+    crimson_hov = colorant"rgb(168,28,28)"
+    apply_btn = _press!(v, :red_apply; tip="Permanently remove underlying text & content in marked areas",
+                        act=_ -> apply_redactions_now!(v)) do hov
+      Row(height(26px), padding(10px, 0px), child_gap=5px, radius(6px), Alignment.Center,
+          background(hov ? crimson_hov : crimson_bg),
+        Icon("exclamation-triangle", size=11px, color=colorant"rgb(255,255,255)"),
+        label("Apply Redactions Permanently", 12px, color=colorant"rgb(255,255,255)", weight="Semibold"))
+    end
+    clear_btn = _pill_button!(v, :red_clear, "Clear"; tip="Clear pending redaction marks",
+                              act=_ -> (PDFCmd.clear_redactions!(v.state); v.selected_redaction_id = ""; redraw_in!(v, 0)))
+    push!(items, Row(height(28px), padding(6px, 0px), child_gap=6px, radius(7px), Alignment.Center,
+                     background(pal.err_bg), border(1px, :solid, pal.err_line),
+      label("$(n_reds) pending $(n_reds == 1 ? "redaction" : "redactions")", 12px, color=pal.err_ink, weight="Semibold"),
+      apply_btn,
+      clear_btn))
   end
 
   isempty(items) && return nothing
@@ -2257,6 +4901,15 @@ function _describe_inline_overlay(v::PDFEditorView)
   # Hide visually if completely scrolled out of viewport
   (bx + bw <= 0.0 || by + bh <= 0.0 || bx >= vw || by >= vh) && return nothing
 
+  # Give sticky notes a comfortable pop-out text box so you can type right away
+  if !isempty(v.active_annot_id)
+    a = _selected_annot(v)
+    if a !== nothing && a.kind == :note
+      bw = max(bw, 180.0)
+      bh = max(bh, 56.0)
+    end
+  end
+
   Box(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Start, clip=true,
       padding(px(max(0.0, by)), 0px, 0px, px(max(0.0, bx))),
     Box(fixed(px(max(16.0, bw))), height(px(max(16.0, bh))), Alignment.Start, v.inline_editor))
@@ -2274,6 +4927,10 @@ function _describe_canvas_stack(v::PDFEditorView, pal)
   toast_layer === nothing || push!(layers, toast_layer)
   pill_layer = _describe_bottom_pill(v, pal)
   pill_layer === nothing || push!(layers, pill_layer)
+  sig_layer = _describe_signature_picker(v, pal)
+  sig_layer === nothing || push!(layers, sig_layer)
+  exp_layer = _describe_export_sheet(v, pal)
+  exp_layer === nothing || push!(layers, exp_layer)
 
   Stack(width(grow=grow), height(grow=grow), Alignment.Start, layers...)
 end
@@ -2402,8 +5059,8 @@ draw(ctx, size, ui::ConcreteRect, c::PDFCanvas) = begin
         draft_stroke = (v.draft_page == lay.page) ? v.draft_stroke : nothing,
         draft_rect = (v.draft_page == lay.page) ? v.draft_rect : nothing,
         draft_line = (v.draft_page == lay.page) ? v.draft_line : nothing,
-        draft_kind = v.tool,
-        draft_color = v.prop_color,
+        draft_kind = (v.drag_state !== nothing && hasproperty(v.drag_state, :annot_kind) && v.drag_state.kind == :move && v.drag_state.annot_kind == :arrow) ? :arrow : v.tool,
+        draft_color = (v.drag_state !== nothing && hasproperty(v.drag_state, :kind) && v.drag_state.kind in (:move, :resize)) ? "#1a73e8" : v.prop_color,
         draft_stroke_width = v.prop_stroke_width,
       )
     end
@@ -2450,6 +5107,7 @@ cursor(c::PDFCanvas) = begin
   v.pan_grab !== nothing && return :grabbing
   w = window_of(c)
   w !== nothing && (Keys.space in w.keys) && return :grab
+  v.tool == :edit_text && return :ibeam
   if v.tool in (:fill_text, :fill_check, :fill_cross, :fill_dot, :fill_date,
                 :highlight, :underline, :strikeout, :freetext, :note,
                 :line, :arrow, :rect, :oval, :ink, :eraser, :signature, :stamp, :image, :redact)
@@ -2457,6 +5115,13 @@ cursor(c::PDFCanvas) = begin
   end
   if w !== nothing && doc_of(v) !== nothing
     lx, ly = canvas_local(v, num(w.mouse[1]), num(w.mouse[2]))
+    sel = _selected_annot(v)
+    if sel !== nothing
+      sb = _annot_screen_bounds(v, sel)
+      if sb !== nothing && PDFRender.hit_resize_handle(sb, lx, ly; tol=7.0) != :none
+        return :crosshair
+      end
+    end
     hit = screen_to_page_pdf(v, lx, ly)
     if hit !== nothing
       f = hit_form_field(doc_of(v), hit[1], hit[2], hit[3])
@@ -2521,39 +5186,76 @@ onkey(c::PDFCanvas, e::KeyPress{Keys.mouse_left}) = begin
   pg, px_pdf, py_pdf = hit
   v.current_page = pg
 
-  # 1. Interactive form fields take priority in :select and :fill_* tools
-  if v.tool in (:select, :fill_text, :fill_check, :fill_cross, :fill_dot, :fill_date)
-    f = hit_form_field(doc, pg, px_pdf, py_pdf)
-    if f !== nothing
-      if f.kind == :text
-        activate_field!(v, f)
-      elseif f.kind == :checkbox
-        commit_inline_edit!(v)
-        v.active_field_id = f.id
-        v.selected_annot_id = ""
-        if !f.read_only && PDFCmd.set_field!(v.state, f.id, !f.checked; by_id=true)
-          f.synthetic || push!(v.dirty_field_ids, f.id)
+  # 0. Selected annotation 8-handle resize takes top priority in :select mode
+  if v.tool == :select && !isempty(v.selected_annot_id)
+    sel = _selected_annot(v)
+    if sel !== nothing && sel.page == pg
+      sb = _annot_screen_bounds(v, sel)
+      if sb !== nothing
+        h = PDFRender.hit_resize_handle(sb, lx, ly; tol=7.0)
+        if h != :none
+          commit_inline_edit!(v)
+          clear_selection!(v)
+          orig_b = _annot_pdf_bounds(sel)
+          if orig_b !== nothing
+            v.drag_state = (
+              kind = :resize,
+              annot_id = sel.id,
+              annot_kind = sel.kind,
+              page = pg,
+              handle = h,
+              orig_rect = orig_b,
+              orig_line = sel.line_points,
+              new_rect = orig_b,
+            )
+            v.draft_page = pg
+            v.draft_rect = orig_b
+            v.draft_line = nothing
+            focus(c)
+            redraw_in!(v, 0)
+            return handled
+          end
         end
-        focus(c)
-        redraw_in!(v, 0)
-      elseif f.kind == :radio
-        commit_inline_edit!(v)
-        v.active_field_id = f.id
-        v.selected_annot_id = ""
-        if !f.read_only && PDFCmd.set_field!(v.state, f.id, true; by_id=true)
-          _mark_radio_siblings_dirty!(v, f)
-        end
-        focus(c)
-        redraw_in!(v, 0)
-      elseif f.kind == :choice
-        open_choice_menu!(v, f, w)
-      elseif f.kind == :signature
-        commit_inline_edit!(v)
-        v.active_field_id = f.id
-        v.selected_annot_id = ""
-        open_signature_picker!(v, f, w)
       end
-      return handled
+    end
+  end
+
+  # 1. Interactive form fields take priority in :select (unless clicking already-selected annot) and :fill_* tools
+  if v.tool in (:select, :fill_text, :fill_check, :fill_cross, :fill_dot, :fill_date)
+    sel_hit = (v.tool == :select && !isempty(v.selected_annot_id)) ? hit_annot(doc, pg, px_pdf, py_pdf) : nothing
+    if sel_hit === nothing || sel_hit.id != v.selected_annot_id
+      f = hit_form_field(doc, pg, px_pdf, py_pdf)
+      if f !== nothing
+        if f.kind == :text
+          activate_field!(v, f)
+        elseif f.kind == :checkbox
+          commit_inline_edit!(v)
+          v.active_field_id = f.id
+          v.selected_annot_id = ""
+          if !f.read_only && PDFCmd.set_field!(v.state, f.id, !f.checked; by_id=true)
+            f.synthetic || push!(v.dirty_field_ids, f.id)
+          end
+          focus(c)
+          redraw_in!(v, 0)
+        elseif f.kind == :radio
+          commit_inline_edit!(v)
+          v.active_field_id = f.id
+          v.selected_annot_id = ""
+          if !f.read_only && PDFCmd.set_field!(v.state, f.id, true; by_id=true)
+            _mark_radio_siblings_dirty!(v, f)
+          end
+          focus(c)
+          redraw_in!(v, 0)
+        elseif f.kind == :choice
+          open_choice_menu!(v, f, w)
+        elseif f.kind == :signature
+          commit_inline_edit!(v)
+          v.active_field_id = f.id
+          v.selected_annot_id = ""
+          open_signature_picker!(v, f, w)
+        end
+        return handled
+      end
     end
   end
 
@@ -2564,7 +5266,7 @@ onkey(c::PDFCanvas, e::KeyPress{Keys.mouse_left}) = begin
     return handled
   end
 
-  # 3. Delegate non-select tools to Task 8 extension hook
+  # 3. Delegate non-select tools to Task 8 tool handler
   if v.tool != :select
     commit_inline_edit!(v)
     if on_canvas_tool_press!(v, pg, px_pdf, py_pdf, w)
@@ -2572,17 +5274,19 @@ onkey(c::PDFCanvas, e::KeyPress{Keys.mouse_left}) = begin
     end
   end
 
-  # 4. Select mode: hit existing annotations or begin text selection drag
+  # 4. Select mode: hit existing annotations, pending redactions/text edits, or begin text selection drag
   commit_inline_edit!(v)
   v.active_field_id = ""
   a = hit_annot(doc, pg, px_pdf, py_pdf)
   if a !== nothing
     clear_selection!(v)
     v.selected_annot_id = a.id
+    v.selected_redaction_id = ""
+    v.selected_text_edit_id = ""
     if is_double && a.kind in (:freetext, :note)
       activate_annot_text!(v, a)
     else
-      # Give Task 8 a chance to start annotation drag/resize if loaded
+      is_double && (v.inspector_open = true)
       on_canvas_tool_press!(v, pg, px_pdf, py_pdf, w)
       focus(c)
       redraw_in!(v, 0)
@@ -2590,7 +5294,41 @@ onkey(c::PDFCanvas, e::KeyPress{Keys.mouse_left}) = begin
     return handled
   end
 
+  # Check pending redaction or text edit hit so Backspace/Delete removes it
+  for red in Iterators.reverse(doc.redactions)
+    red.page == pg || continue
+    if PDFDoc.contains_point(red.rect, px_pdf, py_pdf)
+      clear_selection!(v)
+      v.selected_annot_id = ""
+      v.selected_redaction_id = red.id
+      v.selected_text_edit_id = ""
+      focus(c)
+      redraw_in!(v, 0)
+      return handled
+    end
+  end
+  for te in Iterators.reverse(doc.text_edits)
+    te.page == pg || continue
+    if PDFDoc.contains_point(te.rect, px_pdf, py_pdf)
+      clear_selection!(v)
+      v.selected_annot_id = ""
+      v.selected_redaction_id = ""
+      v.selected_text_edit_id = te.id
+      if is_double
+        sp = PDFDoc.TextSpan(page=pg, rect=te.rect, text=te.replacement,
+                             font_name=te.font_name, font_size=te.font_size, color=te.color)
+        activate_text_edit!(v, pg, sp; existing_id=te.id)
+      else
+        focus(c)
+        redraw_in!(v, 0)
+      end
+      return handled
+    end
+  end
+
   v.selected_annot_id = ""
+  v.selected_redaction_id = ""
+  v.selected_text_edit_id = ""
   clear_selection!(v)
   v.selecting = true
   v.selection_page = pg
@@ -2789,6 +5527,12 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.enter}) = begin
   if v.unlock_input !== nothing && w.focus === v.unlock_input
     unlock!(v)
     return handled
+  elseif v.export_sheet_open && v.export_pw_input !== nothing && w.focus === v.export_pw_input
+    if set_password!(v, v.export_pw_input.text)
+      v.export_pw_input.text = ""
+      v.export_pw_input.cursor = v.export_pw_input.anchor = 0
+    end
+    return handled
   elseif v.find_open && v.find_input !== nothing && w.focus === v.find_input
     if v.find_input.text != v.find_query
       run_find!(v, v.find_input.text)
@@ -2802,7 +5546,13 @@ end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.escape}) = begin
   _unmod(e.window) || return nothing
-  if v.find_open
+  if v.sig_picker_open
+    close_signature_picker!(v)
+    return handled
+  elseif v.export_sheet_open
+    close_export_menu!(v)
+    return handled
+  elseif v.find_open
     close_find!(v)
     return handled
   elseif v.inline_editor !== nothing
@@ -2813,9 +5563,12 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.escape}) = begin
     clear_selection!(v)
     redraw_in!(v, 0)
     return handled
-  elseif !isempty(v.active_field_id) || !isempty(v.selected_annot_id)
+  elseif !isempty(v.active_field_id) || !isempty(v.selected_annot_id) ||
+         !isempty(v.selected_redaction_id) || !isempty(v.selected_text_edit_id)
     v.active_field_id = ""
     v.selected_annot_id = ""
+    v.selected_redaction_id = ""
+    v.selected_text_edit_id = ""
     redraw_in!(v, 0)
     return handled
   elseif v.tool != :select
@@ -2837,10 +5590,7 @@ end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.backspace}) = begin
   _is_typing_input(v, e.window) && return nothing
-  if _unmod(e.window) && v.state !== nothing && !isempty(v.selected_annot_id)
-    PDFCmd.delete_annot!(v.state, v.selected_annot_id)
-    v.selected_annot_id = ""
-    redraw_in!(v, 0)
+  if _unmod(e.window) && delete_selected_annot!(v)
     return handled
   end
   nothing
@@ -2848,10 +5598,7 @@ end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.delete}) = begin
   _is_typing_input(v, e.window) && return nothing
-  if _unmod(e.window) && v.state !== nothing && !isempty(v.selected_annot_id)
-    PDFCmd.delete_annot!(v.state, v.selected_annot_id)
-    v.selected_annot_id = ""
-    redraw_in!(v, 0)
+  if _unmod(e.window) && delete_selected_annot!(v)
     return handled
   end
   nothing
@@ -2891,6 +5638,11 @@ end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.down}) = begin
   _is_typing_input(v, e.window) && return nothing
+  m = _mods(e.window)
+  if !isempty(v.selected_annot_id) && (m == (false, false, false, false) || m == (false, true, false, false))
+    _nudge_selected_annot!(v, 0.0, m[2] ? 10.0 : 1.0)
+    return handled
+  end
   _unmod(e.window) || return nothing
   if v.view_mode == :single && v.content_size[2] <= v.canvas_rect[4] + 2.0
     step_page!(v, 1)
@@ -2902,6 +5654,11 @@ end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.up}) = begin
   _is_typing_input(v, e.window) && return nothing
+  m = _mods(e.window)
+  if !isempty(v.selected_annot_id) && (m == (false, false, false, false) || m == (false, true, false, false))
+    _nudge_selected_annot!(v, 0.0, m[2] ? -10.0 : -1.0)
+    return handled
+  end
   _unmod(e.window) || return nothing
   if v.view_mode == :single && v.content_size[2] <= v.canvas_rect[4] + 2.0
     step_page!(v, -1)
@@ -2913,6 +5670,11 @@ end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.right}) = begin
   _is_typing_input(v, e.window) && return nothing
+  m = _mods(e.window)
+  if !isempty(v.selected_annot_id) && (m == (false, false, false, false) || m == (false, true, false, false))
+    _nudge_selected_annot!(v, m[2] ? 10.0 : 1.0, 0.0)
+    return handled
+  end
   _unmod(e.window) || return nothing
   step_page!(v, 1)
   handled
@@ -2920,6 +5682,11 @@ end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.left}) = begin
   _is_typing_input(v, e.window) && return nothing
+  m = _mods(e.window)
+  if !isempty(v.selected_annot_id) && (m == (false, false, false, false) || m == (false, true, false, false))
+    _nudge_selected_annot!(v, m[2] ? -10.0 : -1.0, 0.0)
+    return handled
+  end
   _unmod(e.window) || return nothing
   step_page!(v, -1)
   handled
@@ -2956,7 +5723,13 @@ ontype(v::PDFEditorView, e::Typed) = begin
     set_tool!(v, :note; mode=:annotate)
     return handled
   elseif ch == "s"
-    set_tool!(v, :signature; mode=:sign)
+    if v.mode == :annotate
+      shapes = (:rect, :oval, :arrow, :line)
+      nxt = shapes[mod1(something(findfirst(==(v.tool), shapes), 0) + 1, length(shapes))]
+      set_tool!(v, nxt; mode=:annotate)
+    else
+      set_tool!(v, :signature; mode=:sign)
+    end
     return handled
   elseif ch == "p"
     set_tool!(v, :ink; mode=:annotate)
