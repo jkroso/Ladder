@@ -35,6 +35,9 @@ const WELCOME_ASSETS = (
   "knot.mp4", "hello.m4a", "plan.pdf", "costs.csv", "orders.json",
   "photos/1 footings.png", "photos/2 frame.png", "photos/3 roof.png",
   "photos/4 bricks.png", "photos/5 window.png", "photos/6 finished.png",
+  "marketing-demo/.ladder", "marketing-demo/project.cut",
+  "marketing-demo/clips/ladder-walkthrough.mp4", "marketing-demo/clips/3d-model.mp4",
+  "marketing-demo/audio/bed.m4a", "marketing-demo/exports/ladder-demo.srt",
 )
 const WELCOME_FILES = (WELCOME_PAGES..., WELCOME_CODE..., WELCOME_ASSETS...)
 

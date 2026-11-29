@@ -703,6 +703,45 @@ In the editor, the design fills the window. A toolbar is at the top, a browser i
 - **Colours.** A body shows the colour that it has in SolidCraft: its own, or the colour of its material.
 - **Saving.** ⌘Z takes back the last change, and ⇧⌘Z does it again. ⌘S writes the file. Until then, a change isn't in the file. So a window asks before it closes with changes that aren't saved.
 
+## Video projects
+
+A video project is a folder whose `.ladder` file gives it the kind `Video`, with a plain-text `project.cut` file inside it alongside its clips and music. Like a SolidCraft design, Ladder shows it in two ways: a `view` block embeds a live preview in your page, and opening the folder opens the full timeline editor.
+
+```view
+marketing-demo
+aspect: 16:9
+```
+
+This block shows the video project in the folder `marketing-demo`, which is beside this page. Click the preview or press Space to play it here, or click the first button beside its top right corner to fill the window.
+
+To edit the project, click the second button beside its top right corner. The window opens the folder in the video editor, and ⌘⌥← comes back to this page:
+
+- **The timeline.** Drag clips to move or snap them, drag their edges to trim (hold ⌥ for a ripple trim, ⌥⇧ to slip), press S to split at the playhead, and ⇧Backspace to ripple delete.
+- **Side panels.** Switch between **Media** (drop clips in), **Transcript** (transcribe on-device, click a phrase to seek, or cut a phrase to split and ripple-delete it), and **Inspector** (drag its left edge to widen or narrow it).
+- **Plain text with ⌘E.** Open `project.cut` and press ⌘E to edit the project directly as syntax-highlighted text, then ⌘E again to return to the timeline.
+- **Agent mode.** Ask an agent to inspect footage, detect silences, make rough cuts, add titles or captions, and export MP4, ProRes, WebM, audio, still frames, or SRT subtitles. Every agent edit shares your ⌘Z undo history.
+
+Run **New Video** or **Show Folder As → Video** from ⌘⇧P to turn any folder into a video project.
+
+## Image projects
+
+An image project is a folder whose `.ladder` file gives it the kind `Image`, with a plain-text `project.art` file inside it alongside its source photos, pasted layers, and masks. Like a SolidCraft design or a video project, Ladder shows it in two ways: a `view` block embeds a live preview in your page, and opening the folder opens the full layered image editor. You can also open any `.png`, `.jpg`, `.heic`, or `.webp` directly to edit it in place.
+
+```view
+poster
+aspect: 16:10
+```
+
+This block shows the image project in the folder `poster`, which is beside this page. Click the first button beside its top right corner to fill the window, or click the second button to open it in the image editor (and press ⌘⌥← to come back):
+
+- **Tools & canvas.** Pinch or ⌘-scroll to zoom, hold Space to pan, hold `\` (or click **Compare**) for Before/After, and use the left rail for Select (`V`), Crop (`C`), Pen/Highlighter (`B`), Shapes & Arrows (`S`), Text (`T`), Redact (`R`), Step Badges (`N`), and Eyedropper (`I`).
+- **Inspector & layers.** Press `Tab` (or click **Inspect**) to open the live RGB histogram, colour and tone sliders, presets, macOS Vision **Remove BG** and **OCR** text redaction, Screenshot **Beautify**, and the layer stack with blend modes and masks.
+- **Plain text with ⌘E.** Open `project.art` and press ⌘E to edit layers, coordinates, and adjustments directly as text, then ⌘E again to return to the canvas.
+- **Smart save & export.** Pressing ⌘S on a plain raster saves flat edits in place; if you add layers or masks, Ladder lets you save flattened or promote the file into an `Image` project folder. Press ⌘⇧E to export PNG, JPEG, WebP, HEIC, or TIFF.
+- **Agent mode.** Ask an agent to inspect layers or colours, crop, adjust tone, add callouts, remove backgrounds, redact sensitive text with OCR, or export — every change updates live and undoes with ⌘Z.
+
+Run **New Image** or **Show Folder As → Image** from ⌘⇧P to turn any folder into an image project.
+
 ## Takeoffs
 
 A code block in the language `takeoff` shows a plan that you measure from: a page of a PDF file, or a picture. Drop the file on the block, or click the block to choose it. This one has the plan of a small house, with its power points and lights counted, a run of cable measured and the kitchen floor measured.

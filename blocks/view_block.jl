@@ -48,6 +48,8 @@
 @use "../web/browser" => Browsers
 @use "../files/remote" => Remote
 @use "../cad/view" => Designs
+@use "../image/view" => Images
+@use "../video/view" => Videos
 @use "../base" exports...
 @use "./linkcard_view" exports...
 @use "../window/fill_view" exports...
@@ -285,13 +287,17 @@ view_content(v::ViewBlock, e) = begin
   l = view_crumb(v)
   path = v.target
   if isdir(path)
-    l.at = path
-    names = listing(path)
-    folders = count(n -> isdir(joinpath(path, n)), names)
-    held = filter(!isempty, [how_many(length(names) - folders, "file"), how_many(folders, "folder")])
-    about = isempty(held) ? basename(path) : basename(path) * "  ·  " * join(held, " and ")
-    return Column(block_look()..., padding(6px), child_gap=1px, name="View", contents(l)...,
-                  Box(padding(10px, 6px, 0px, 10px), label(about, 12px, color=colours.dim)))
+    preview = folder_preview_path(object(e, path))
+    if preview === nothing
+      l.at = path
+      names = listing(path)
+      folders = count(n -> isdir(joinpath(path, n)), names)
+      held = filter(!isempty, [how_many(length(names) - folders, "file"), how_many(folders, "folder")])
+      about = isempty(held) ? basename(path) : basename(path) * "  ·  " * join(held, " and ")
+      return Column(block_look()..., padding(6px), child_gap=1px, name="View", contents(l)...,
+                    Box(padding(10px, 6px, 0px, 10px), label(about, 12px, color=colours.dim)))
+    end
+    path = preview
   end
   # A player that was made for another file stops when the block names another
   l.viewer !== nothing && l.viewer.path != path && (hush!(l); l.viewer = nothing)
@@ -310,12 +316,13 @@ view_content(v::ViewBlock, e) = begin
     nothing
   end
   content === nothing && (content = label("This file has no preview", 12px, color=colours.dim))
-  # A model or a video is as tall as the block's line `aspect:` says, except while it fills the window
-  (l.viewer isa STLViewer || l.viewer isa VideoPlayer || l.viewer isa Designs.DesignView) && !zoomed_node(e, l.viewer) && (l.viewer.height = view_high(v, e))
+  # A model, video, design, video project or image project is as tall as the block's line `aspect:` says, except while it fills the window
+  (l.viewer isa STLViewer || l.viewer isa VideoPlayer || l.viewer isa Designs.DesignView || l.viewer isa Videos.VideoView || l.viewer isa Images.ImageView) &&
+    !zoomed_node(e, l.viewer) && (l.viewer.height = view_high(v, e))
   # A model in a view has no line under it, as it has under a path: the model is all that shows
   l.viewer isa STLViewer && (l.viewer.foot = false; return bare_view(content))
-  # A SolidCraft design is the same: the design is all that shows
-  l.viewer isa Designs.DesignView && return bare_view(content)
+  # A SolidCraft design, video project or image project is the same: the viewer is all that shows
+  (l.viewer isa Designs.DesignView || l.viewer isa Videos.VideoView || l.viewer isa Images.ImageView) && return bare_view(content)
   Column(block_look()..., padding(6px), child_gap=8px, name="View", content, Box(padding(4px, 0px), label(about, 12px, color=colours.dim)))
 end
 

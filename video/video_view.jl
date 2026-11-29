@@ -36,6 +36,7 @@ push!(BLOCK_ICONS, "film", "skip-start-fill", "caret-left-fill", "play-fill", "p
 
 const PROJECT_FILE = "project.cut"
 project_path(d::VideoDirectory) = joinpath(path_of(d), PROJECT_FILE)
+folder_preview_path(d::VideoDirectory) = (p = project_path(d); isfile(p) ? p : nothing)
 
 "A click on a `VideoDirectory` in the sidebar opens it in the page and lists its folder."
 open!(e, d::VideoDirectory; record=true) = (open!(e, string(d.path); record); go_folder!(e, string(d.path)))

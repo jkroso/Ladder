@@ -39,6 +39,8 @@
 @use "../blocks/spreadsheet" moved
 @use "../web/browser" => Browsers
 @use "../cad/view" => Designs
+@use "../image/view" => Images
+@use "../video/view" => Videos
 @use Colors: RGBA
 @use "../base" exports...
 @use "../blocks/math_view" exports...
@@ -380,7 +382,7 @@ zoom_in!(e, what, from=nothing) = begin
   elseif what[1] == :node
     r = rect(what[2])
     # A model fills the window with no frame, so it has that to get back too. A page of the web is sized by its block.
-    v.home = what[2] isa Union{STLViewer,Designs.DesignView} ? (what[2].height, what[2].fill) : what[2] isa Browsers.Browser ? nothing : what[2].height
+    v.home = what[2] isa Union{STLViewer,Designs.DesignView,Videos.VideoView,Images.ImageView} ? (what[2].height, what[2].fill) : what[2] isa Browsers.Browser ? nothing : what[2].height
     v.held = r !== nothing ? r.height : what[2] isa Browsers.Browser ? what[2].high : what[2].height
   end
   # A page of the web has the keyboard, for its fields and its keys. Esc comes back from it when the page doesn't take it.
@@ -557,8 +559,8 @@ describe(v::ZoomView) = begin
     b.zoom = round(Float64(e.zoom), digits=2)
     b.wide, b.high = w, max(40px, h - above_page(e))
     return Stack(width(grow=grow), height(grow=grow), Alignment.Start, b)
-  elseif what[1] == :node && what[2] isa Designs.DesignView
-    # A SolidCraft design that's only shown has all of the window under the top bar, as a model has. Esc puts the document back.
+  elseif what[1] == :node && what[2] isa Union{Designs.DesignView,Videos.VideoView,Images.ImageView}
+    # A SolidCraft design, video project or image project that's only shown has all of the window under the top bar, as a model has. Esc puts the document back.
     node = what[2]
     node.fill = true
     shows = with_theme(() -> geometry(node), component_theme(e.zoom))

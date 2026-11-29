@@ -48,7 +48,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
        cut_page, video_shown, videos, unsaved_videos, close_videos!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, image_tick!, art_preview,
-       folder_pages!, find_object_again!
+       folder_pages!, find_object_again!, folder_preview_path
 
 "The editor of the window that `node`, a part of a page, is part of"
 function editor end
@@ -984,4 +984,7 @@ function folder_pages! end
 
 "Find the object of what the page of `e` shows again, the next time that something asks for it"
 function find_object_again! end
+
+"The file inside a special folder that a `view` block previews instead of listing the folder, or nothing."
+folder_preview_path(::Any) = nothing
 

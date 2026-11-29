@@ -618,4 +618,48 @@ bg: #102030
   @test isempty(K.videos(e))
 end
 
+@testset "Embedding a VideoDirectory in a Markdown view block" begin
+  doc_md = joinpath(root, "embed_test.md")
+  write(doc_md, """
+  # Embedded video project
+
+  ```view
+  edit_video
+  aspect: 16:9
+  ```
+
+  ```view
+  plain_video
+  ```
+  """)
+
+  K.open!(e, doc_md)
+  frames(4)
+  K.run_folder_pages!()
+  frames(4)
+
+  vb_video = e.nodes[(:block, K.VIEW_BLOCK, doc_md, 1)]
+  @test vb_video.target == edit_dir
+  @test vb_video.crumb !== nothing
+  @test vb_video.crumb.viewer isa Videos.VideoView
+  @test vb_video.crumb.viewer.readonly == true
+  @test vb_video.crumb.viewer.path == joinpath(edit_dir, "project.cut")
+  # Clicking the fill-window action zooms the embedded VideoView and restores cleanly on zoom_out!
+  fills = K.view_fills(vb_video, e)
+  @test fills !== nothing && fills[1] == :node && fills[2] === vb_video.crumb.viewer
+  K.zoom_in!(e, fills)
+  frames(2)
+  @test vb_video.crumb.viewer.fill == true
+  K.zoom_out!(K.zoom_view(e))
+  frames(2)
+  @test vb_video.crumb.viewer.fill == false
+
+  # A plain folder with project.cut and NO .ladder still renders as a folder listing (no auto-detection)
+  vb_plain = e.nodes[(:block, K.VIEW_BLOCK, doc_md, 2)]
+  @test vb_plain.target == plain_dir
+  @test vb_plain.crumb === nothing || !(vb_plain.crumb.viewer isa Videos.VideoView)
+
+  K.hush!(vb_video.crumb)
+end
+
 close(w)
