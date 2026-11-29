@@ -8,7 +8,10 @@
 @use "../pdf/bridge" => Bridge
 @use "../pdf/content_edit" => ContentEdit
 @use "../pdf/forms" => PDFForms
+@use "../pdf/render" => PDFRender
 @use "../files/pictures" => Pictures
+@use Skia
+@use "github.com/jkroso/UI.jl" has_image
 
 const REPO_ROOT = dirname(@__DIR__)
 
@@ -899,6 +902,366 @@ const REPO_ROOT = dirname(@__DIR__)
       @test length(checks) == 1
       @test checks[1].rect.x ≈ 72.0 atol=2.0
       @test checks[1].rect.y ≈ 600.0 atol=2.0
+    end
+
+    @testset "Retina Tiled Renderer & Live Skia Overlay Engine" begin
+      # 1. Color parsing
+      @test PDFRender.parse_hex_color("#ffeb3b") == 0xFFFFEB3B
+      @test PDFRender.parse_hex_color("2196f3") == 0xFF2196F3
+      @test PDFRender.parse_hex_color("#f0a") == 0xFFFF00AA
+      @test PDFRender.parse_hex_color("#00ff0080") == 0x8000FF00
+      @test PDFRender.parse_hex_color("#ff0000", 0.5) == 0x80FF0000
+      @test PDFRender.parse_hex_color("#ff000080", 0.5) == 0x40FF0000
+      @test PDFRender.parse_hex_color("") == 0xFF000000
+      @test PDFRender.parse_hex_color("not-a-color", 0.25) == 0x40000000
+
+      # 2. hit_resize_handle on all 8 handles + interior/outside
+      vr = PDFDoc.Rect(100.0, 200.0, 80.0, 40.0)
+      @test PDFRender.hit_resize_handle(vr, 100.0, 200.0) == :nw
+      @test PDFRender.hit_resize_handle(vr, 140.0, 200.0) == :n
+      @test PDFRender.hit_resize_handle(vr, 180.0, 200.0) == :ne
+      @test PDFRender.hit_resize_handle(vr, 180.0, 220.0) == :e
+      @test PDFRender.hit_resize_handle(vr, 180.0, 240.0) == :se
+      @test PDFRender.hit_resize_handle(vr, 140.0, 240.0) == :s
+      @test PDFRender.hit_resize_handle(vr, 100.0, 240.0) == :sw
+      @test PDFRender.hit_resize_handle(vr, 100.0, 220.0) == :w
+      # Near handle within tolerance
+      @test PDFRender.hit_resize_handle(vr, 103.0, 204.0; tol=6.0) == :nw
+      @test PDFRender.hit_resize_handle((100.0, 200.0, 80.0, 40.0), 178.0, 238.0; tol=6.0) == :se
+      # Interior & outside
+      @test PDFRender.hit_resize_handle(vr, 140.0, 220.0) == :none
+      @test PDFRender.hit_resize_handle(vr, 50.0, 50.0) == :none
+      @test PDFRender.hit_resize_handle(vr, 100.0, 190.0; tol=6.0) == :none
+
+      # Pixel sampling helper for BGRA UInt32 offscreen buffers (0xAARRGGBB)
+      function rect_nonwhite_count(W::Int, H::Int, pixels::Vector{UInt32},
+                                   x0::Real, y0::Real, rw::Real, rh::Real;
+                                   thresh::Int=245)
+        ix0 = clamp(floor(Int, x0), 0, W - 1)
+        iy0 = clamp(floor(Int, y0), 0, H - 1)
+        ix1 = clamp(ceil(Int, x0 + rw) - 1, 0, W - 1)
+        iy1 = clamp(ceil(Int, y0 + rh) - 1, 0, H - 1)
+        cnt = 0
+        for y in iy0:iy1, x in ix0:ix1
+          p = pixels[y * W + x + 1]
+          r = Int((p >> 16) & 0xff)
+          g = Int((p >> 8) & 0xff)
+          b = Int(p & 0xff)
+          if r < thresh || g < thresh || b < thresh
+            cnt += 1
+          end
+        end
+        cnt
+      end
+
+      function sample_rgb(W::Int, H::Int, pixels::Vector{UInt32}, x::Real, y::Real)
+        ix = clamp(round(Int, x), 0, W - 1)
+        iy = clamp(round(Int, y), 0, H - 1)
+        p = pixels[iy * W + ix + 1]
+        (Int((p >> 16) & 0xff), Int((p >> 8) & 0xff), Int(p & 0xff))
+      end
+
+      # 3. TileCache rendering on pages/plan.pdf (normal, zoomed, rotated delta, cropped delta, hit reuse, LRU, invalidation)
+      plan_path = joinpath(REPO_ROOT, "pages", "plan.pdf")
+      plan_doc = Bridge.inspect(plan_path)
+      cache = PDFRender.TileCache(max_tiles=16, max_thumbs=4)
+
+      # Direct tile render + cache hit reuse
+      img1 = PDFRender.render_page_bitmap!(cache, plan_path, 1, 1.0, 0, 0, 256, 256)
+      @test img1 != C_NULL
+      n_tiles_1 = length(cache.tiles)
+      tick_1 = cache.tick
+      img2 = PDFRender.render_page_bitmap!(cache, plan_path, 1, 1.0, 0, 0, 256, 256)
+      @test img2 == img1
+      @test length(cache.tiles) == n_tiles_1
+      @test cache.tick > tick_1
+
+      # Offscreen render of plan.pdf at scale=0.5, dpr=1.0 and zoomed scale=1.0, dpr=2.0
+      pw0, ph0, pix0 = PDFRender.render_page_offscreen(plan_doc, 1; scale=0.5, dpr=1.0, cache=cache)
+      @test pw0 == round(Int, plan_doc.pages[1].width * 0.5)
+      @test ph0 == round(Int, plan_doc.pages[1].height * 0.5)
+      @test rect_nonwhite_count(pw0, ph0, pix0, 0, 0, pw0, ph0) > 100
+
+      # In-memory 90° rotation delta transform (without modifying file on disk!)
+      rot_plan = PDFDoc.deepcopy_doc(plan_doc)
+      rot_plan.pages[1].rotation = mod(rot_plan.pages[1].rotation + 90, 360)
+      rw90, rh90, pix90 = PDFRender.render_page_offscreen(rot_plan, 1; scale=0.5, dpr=1.0, cache=cache)
+      @test rw90 == ph0
+      @test rh90 == pw0
+      @test rect_nonwhite_count(rw90, rh90, pix90, 0, 0, rw90, rh90) > 100
+
+      # In-memory 180° & 270° rotations + crop_box delta transform
+      rot_plan.pages[1].rotation = mod(plan_doc.pages[1].rotation + 270, 360)
+      rw270, rh270, pix270 = PDFRender.render_page_offscreen(rot_plan, 1; scale=0.5, dpr=1.0, cache=cache)
+      @test rw270 == ph0 && rh270 == pw0
+      @test rect_nonwhite_count(rw270, rh270, pix270, 0, 0, rw270, rh270) > 100
+
+      crop_plan = PDFDoc.deepcopy_doc(plan_doc)
+      crop_plan.pages[1].crop_box = PDFDoc.Rect(40.0, 40.0, 300.0, 220.0)
+      cw_c, ch_c, pix_c = PDFRender.render_page_offscreen(crop_plan, 1; scale=1.0, dpr=1.0, cache=cache)
+      @test cw_c == 300 && ch_c == 220
+      @test length(pix_c) == 300 * 220
+
+      # LRU tile eviction with tight cap
+      small_cache = PDFRender.TileCache(max_tiles=2, max_thumbs=2)
+      @test PDFRender.render_page_bitmap!(small_cache, plan_path, 1, 1.0, 0, 0, 64, 64) != C_NULL
+      @test PDFRender.render_page_bitmap!(small_cache, plan_path, 1, 1.0, 64, 0, 64, 64) != C_NULL
+      @test length(small_cache.tiles) == 2
+      @test PDFRender.render_page_bitmap!(small_cache, plan_path, 1, 1.0, 128, 0, 64, 64) != C_NULL
+      @test length(small_cache.tiles) == 2
+      PDFRender.clear_cache!(small_cache)
+      @test isempty(small_cache.tiles)
+
+      # invalidate_page! & clear_cache!
+      @test !isempty(cache.tiles)
+      PDFRender.invalidate_page!(cache, plan_path, 1)
+      @test isempty(cache.tiles)
+
+      # 4. thumbnail_key caching & eviction + blank page
+      form_doc = Bridge.inspect(form_path)
+      push!(form_doc.pages, PDFDoc.PageInfo(index=3, source_index=0, width=612.0, height=792.0, blank=true))
+      thumb_cache = PDFRender.TileCache(max_tiles=8, max_thumbs=2)
+      @test PDFRender.thumbnail_key(thumb_cache, form_doc, 3; wide=120) === nothing # blank page
+
+      tk1 = PDFRender.thumbnail_key(thumb_cache, form_doc, 1; wide=120)
+      @test tk1 !== nothing && has_image(tk1)
+      tick_t1 = thumb_cache.tick
+      @test PDFRender.thumbnail_key(thumb_cache, form_doc, 1; wide=120) == tk1
+      @test thumb_cache.tick > tick_t1
+
+      tk2 = PDFRender.thumbnail_key(thumb_cache, form_doc, 2; wide=120)
+      @test tk2 !== nothing && tk2 != tk1 && length(thumb_cache.thumbs) == 2
+      # Adding a 3rd distinct thumbnail evicts oldest (tk1) via Pictures.forget_picture
+      tk3 = PDFRender.thumbnail_key(thumb_cache, plan_doc, 1; wide=120)
+      @test tk3 !== nothing && length(thumb_cache.thumbs) == 2
+      @test !has_image(tk1)
+      @test has_image(tk2) && has_image(tk3)
+      PDFRender.clear_cache!(thumb_cache)
+      @test isempty(thumb_cache.thumbs)
+      @test !has_image(tk2) && !has_image(tk3)
+
+      # Blank page renders crisp white paper without adding tile entries
+      blank_cache = PDFRender.TileCache()
+      bw, bh, bpix = PDFRender.render_page_offscreen(form_doc, 3; scale=0.5, dpr=1.0, cache=blank_cache)
+      @test bw == 306 && bh == 396
+      @test isempty(blank_cache.tiles)
+      @test rect_nonwhite_count(bw, bh, bpix, 0, 0, bw, bh) == 0
+
+      # 5. Full live overlay rendering & exact pixel assertions on fixture PDF
+      ov_doc = Bridge.inspect(form_path)
+      # Clear existing AcroForm fields on page 1 so we control exact coordinates cleanly
+      ov_doc.fields = PDFDoc.FormField[
+        PDFDoc.FormField(id="f_txt", name="name", kind=:text, page=1,
+                         rect=PDFDoc.Rect(40, 520, 140, 22), value="Ada Lovelace"),
+        PDFDoc.FormField(id="f_active", name="active_box", kind=:text, page=1,
+                         rect=PDFDoc.Rect(200, 520, 100, 22), value="HiddenWhileEditing"),
+        PDFDoc.FormField(id="f_comb", name="pin", kind=:text, page=1,
+                         rect=PDFDoc.Rect(320, 520, 100, 22), value="1234", comb=true, max_len=4),
+        PDFDoc.FormField(id="f_choice", name="country", kind=:choice, page=1,
+                         rect=PDFDoc.Rect(440, 520, 110, 22), value="Australia", options=["Australia", "USA"]),
+        PDFDoc.FormField(id="f_chk", name="agree", kind=:checkbox, page=1,
+                         rect=PDFDoc.Rect(40, 480, 20, 20), checked=true),
+        PDFDoc.FormField(id="f_rad", name="tier", kind=:radio, page=1,
+                         rect=PDFDoc.Rect(80, 480, 20, 20), checked=true),
+        PDFDoc.FormField(id="f_sig", name="sig", kind=:signature, page=1,
+                         rect=PDFDoc.Rect(120, 476, 120, 28), value=""),
+        PDFDoc.FormField(id="f_syn", name="flat", kind=:text, page=1,
+                         rect=PDFDoc.Rect(260, 480, 120, 22), value="Synthetic", synthetic=true),
+      ]
+
+      # Tiny 1x1 red PNG for :image annotation
+      red_png = joinpath(dir, "red_dot.png")
+      write(red_png, UInt8[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
+        0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54,
+        0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00,
+        0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+        0xae, 0x42, 0x60, 0x82
+      ])
+
+      ov_doc.annotations = PDFDoc.Annot[
+        PDFDoc.Annot(id="ov_hl", kind=:highlight, page=1, rect=PDFDoc.Rect(40, 420, 120, 20),
+                     quads=[PDFDoc.Rect(40, 420, 120, 20)], color="#ffeb3b", opacity=1.0),
+        PDFDoc.Annot(id="ov_ul", kind=:underline, page=1, rect=PDFDoc.Rect(180, 420, 100, 20),
+                     quads=[PDFDoc.Rect(180, 420, 100, 20)], color="#1565c0"),
+        PDFDoc.Annot(id="ov_so", kind=:strikeout, page=1, rect=PDFDoc.Rect(300, 420, 100, 20),
+                     quads=[PDFDoc.Rect(300, 420, 100, 20)], color="#d32f2f"),
+        PDFDoc.Annot(id="ov_ft", kind=:freetext, page=1, rect=PDFDoc.Rect(420, 415, 130, 30),
+                     text="Live FreeText", color="#111111", fill_color="#fffde7", font_size=12.0),
+        PDFDoc.Annot(id="ov_nt", kind=:note, page=1, rect=PDFDoc.Rect(40, 360, 26, 26),
+                     text="Sticky comment", color="#fbc02d"),
+        PDFDoc.Annot(id="ov_ink", kind=:ink, page=1, rect=PDFDoc.Rect(90, 355, 80, 35),
+                     strokes=[[(95.0, 360.0), (130.0, 385.0), (165.0, 360.0)]], color="#2e7d32", stroke_width=4.0),
+        PDFDoc.Annot(id="ov_ln", kind=:line, page=1, rect=PDFDoc.Rect(190, 355, 70, 30),
+                     line_points=(195.0, 360.0, 255.0, 380.0), color="#000000", stroke_width=2.0),
+        PDFDoc.Annot(id="ov_ar", kind=:arrow, page=1, rect=PDFDoc.Rect(280, 355, 80, 30),
+                     line_points=(285.0, 360.0, 355.0, 380.0), color="#e91e63", stroke_width=2.5),
+        PDFDoc.Annot(id="ov_rc", kind=:rect, page=1, rect=PDFDoc.Rect(380, 355, 60, 35),
+                     color="#3f51b5", fill_color="#c5cae9", stroke_width=2.0),
+        PDFDoc.Annot(id="ov_ov", kind=:oval, page=1, rect=PDFDoc.Rect(460, 355, 60, 35),
+                     color="#009688", stroke_width=2.0),
+        PDFDoc.Annot(id="ov_st", kind=:stamp, page=1, rect=PDFDoc.Rect(40, 280, 130, 40),
+                     stamp_label="APPROVED", color="#2e7d32"),
+        PDFDoc.Annot(id="ov_sg", kind=:signature, page=1, rect=PDFDoc.Rect(190, 280, 100, 40),
+                     strokes=[[(195.0, 290.0), (235.0, 315.0), (285.0, 295.0)]], color="#0d47a1", stroke_width=2.5),
+        PDFDoc.Annot(id="ov_im", kind=:image, page=1, rect=PDFDoc.Rect(310, 280, 36, 36),
+                     image_path=red_png),
+        PDFDoc.Annot(id="ov_im_missing", kind=:image, page=1, rect=PDFDoc.Rect(360, 280, 36, 36),
+                     image_path=joinpath(dir, "does_not_exist.png")),
+        PDFDoc.Annot(id="ov_ck", kind=:check, page=1, rect=PDFDoc.Rect(410, 285, 22, 22), color="#2e7d32"),
+        PDFDoc.Annot(id="ov_cr", kind=:cross, page=1, rect=PDFDoc.Rect(445, 285, 22, 22), color="#c62828"),
+        PDFDoc.Annot(id="ov_dt", kind=:dot, page=1, rect=PDFDoc.Rect(480, 285, 18, 18), color="#000000"),
+        PDFDoc.Annot(id="ov_rd", kind=:redact, page=1, rect=PDFDoc.Rect(510, 285, 60, 20), color="#000000"),
+      ]
+
+      ov_doc.redactions = PDFDoc.Redaction[
+        PDFDoc.Redaction(id="pend_red", page=1, rect=PDFDoc.Rect(40, 210, 140, 24),
+                         color="#000000", label="REDACTED"),
+      ]
+      ov_doc.text_edits = PDFDoc.TextEdit[
+        PDFDoc.TextEdit(id="pend_te", page=1, rect=PDFDoc.Rect(220, 210, 160, 22),
+                        original="Old", replacement="Edited Live", font_size=13.0, color="#111111"),
+      ]
+
+      hits = PDFDoc.SearchHit[
+        PDFDoc.SearchHit(page=1, quads=[PDFDoc.Rect(40, 150, 80, 18)], snippet="hit 1"),
+        PDFDoc.SearchHit(page=1, quads=[PDFDoc.Rect(140, 150, 80, 18)], snippet="hit 2"),
+      ]
+      sel_quads = PDFDoc.Rect[PDFDoc.Rect(240, 150, 90, 18)]
+
+      ov_cache = PDFRender.TileCache()
+      W, H, pix = PDFRender.render_page_offscreen(
+        ov_doc, 1;
+        scale=1.0, dpr=1.0, cache=ov_cache,
+        show_form_tint=true,
+        active_field_id="f_active",
+        selected_annot_id="ov_rc",
+        search_hits=hits,
+        active_hit=2,
+        selection_quads=sel_quads,
+        draft_stroke=[(40.0, 90.0), (80.0, 110.0), (120.0, 90.0)],
+        draft_rect=PDFDoc.Rect(150, 85, 70, 30),
+        draft_line=(250.0, 90.0, 330.0, 110.0),
+        draft_kind=:arrow
+      )
+      @test W == 612 && H == 792
+      @test haskey(ov_cache.loaded_images, abspath(red_png))
+
+      pinfo = ov_doc.pages[1]
+      vrect(r) = PDFDoc.pdf_rect_to_view(pinfo, r)
+
+      # Checkbox (checked): non-white pixels inside box (checkmark + border)
+      chk_v = vrect(PDFDoc.Rect(40, 480, 20, 20))
+      @test rect_nonwhite_count(W, H, pix, chk_v.x, chk_v.y, chk_v.w, chk_v.h; thresh=180) >= 15
+
+      # Radio (checked): dark dot right at center
+      rad_v = vrect(PDFDoc.Rect(80, 480, 20, 20))
+      rr_c, rg_c, rb_c = sample_rgb(W, H, pix, rad_v.x + rad_v.w / 2, rad_v.y + rad_v.h / 2)
+      @test rr_c < 80 && rg_c < 80 && rb_c < 80
+
+      # Highlight (yellowish): red & green bright, blue noticeably lower
+      hl_v = vrect(PDFDoc.Rect(40, 420, 120, 20))
+      hr, hg, hb = sample_rgb(W, H, pix, hl_v.x + hl_v.w / 2, hl_v.y + hl_v.h / 2)
+      @test hr > 230 && hg > 220 && hb < 210
+
+      # Ink stroke (greenish): non-white pixels along stroke path
+      ink_v = vrect(PDFDoc.Rect(90, 355, 80, 35))
+      @test rect_nonwhite_count(W, H, pix, ink_v.x, ink_v.y, ink_v.w, ink_v.h; thresh=200) >= 30
+
+      # Stamp ("APPROVED" green badge): non-white pixels inside stamp
+      st_v = vrect(PDFDoc.Rect(40, 280, 130, 40))
+      @test rect_nonwhite_count(W, H, pix, st_v.x, st_v.y, st_v.w, st_v.h; thresh=235) >= 200
+
+      # Image annotation (solid red 1x1 PNG stretched to 36x36): red center pixel
+      im_v = vrect(PDFDoc.Rect(310, 280, 36, 36))
+      ir, ig, ib = sample_rgb(W, H, pix, im_v.x + im_v.w / 2, im_v.y + im_v.h / 2)
+      @test ir > 200 && ig < 40 && ib < 40
+
+      # Pending Redaction box: dark / reddish pixels inside rect
+      red_v = vrect(PDFDoc.Rect(40, 210, 140, 24))
+      @test rect_nonwhite_count(W, H, pix, red_v.x, red_v.y, red_v.w, red_v.h; thresh=200) >= 1000
+
+      # Pending Text Edit: non-white replacement text glyphs drawn inside rect
+      te_v = vrect(PDFDoc.Rect(220, 210, 160, 22))
+      @test rect_nonwhite_count(W, H, pix, te_v.x, te_v.y, te_v.w, te_v.h; thresh=180) >= 25
+
+      # Active search hit (amber/orange): red high, green medium, blue lower
+      ah_v = vrect(PDFDoc.Rect(140, 150, 80, 18))
+      ar, ag, ab = sample_rgb(W, H, pix, ah_v.x + ah_v.w / 2, ah_v.y + ah_v.h / 2)
+      @test ar > 220 && ab < 180
+
+      # Selection quad (macOS blue): blue > red
+      sq_v = vrect(PDFDoc.Rect(240, 150, 90, 18))
+      sr, sg, sb = sample_rgb(W, H, pix, sq_v.x + sq_v.w / 2, sq_v.y + sq_v.h / 2)
+      @test sb > sr + 20
+
+      # Selected annotation resize handle (:nw corner of ov_rc): blue handle border around corner
+      rc_v = vrect(PDFDoc.Rect(380, 355, 60, 35))
+      # Handle center at (rc_v.x, rc_v.y) is white interior, and (rc_v.x - 3.5, rc_v.y) is blue stroke
+      hc_r, hc_g, hc_b = sample_rgb(W, H, pix, rc_v.x, rc_v.y)
+      @test hc_r > 230 && hc_g > 230 && hc_b > 230
+      hb_r, hb_g, hb_b = sample_rgb(W, H, pix, rc_v.x - 3.5, rc_v.y)
+      @test hb_b > hb_r + 40
+
+      # Clean up cache & confirm zero lingering entries
+      PDFRender.clear_cache!(ov_cache)
+      @test isempty(ov_cache.tiles)
+      @test isempty(ov_cache.thumbs)
+      @test isempty(ov_cache.loaded_images)
+
+      # 6. Pixel-exact verification of in-memory delta rotation (0/90/180/270) & crop_box
+      #    using a known text span on form_path ("Ladder Application Form")
+      _, f_spans = Bridge.page_text(form_path, 1)
+      hdr_span = only(filter(s -> occursin("Ladder Application Form", s.text), f_spans))
+      rot_cache = PDFRender.TileCache()
+      for rot_deg in (0, 90, 180, 270)
+        rd = Bridge.inspect(form_path)
+        rd.pages[1].rotation = rot_deg
+        rw, rh, rpix = PDFRender.render_page_offscreen(rd, 1; scale=1.0, dpr=1.0, cache=rot_cache, show_form_tint=false)
+        expected_w, expected_h = PDFDoc.display_size(rd.pages[1])
+        @test rw == round(Int, expected_w) && rh == round(Int, expected_h)
+        hv = PDFDoc.pdf_rect_to_view(rd.pages[1], hdr_span.rect)
+        # Dark text glyphs must land inside the exact transformed span rect
+        @test rect_nonwhite_count(rw, rh, rpix, hv.x - 2, hv.y - 2, hv.w + 4, hv.h + 4; thresh=180) >= 80
+      end
+      # In-memory crop_box centered around hdr_span
+      cd = Bridge.inspect(form_path)
+      cd.pages[1].crop_box = PDFDoc.Rect(
+        max(0.0, hdr_span.rect.x - 20.0),
+        max(0.0, hdr_span.rect.y - 20.0),
+        hdr_span.rect.w + 40.0,
+        hdr_span.rect.h + 40.0
+      )
+      cw_h, ch_h, cpix_h = PDFRender.render_page_offscreen(cd, 1; scale=1.0, dpr=1.0, cache=rot_cache, show_form_tint=false)
+      hv_c = PDFDoc.pdf_rect_to_view(cd.pages[1], hdr_span.rect)
+      @test rect_nonwhite_count(cw_h, ch_h, cpix_h, hv_c.x - 2, hv_c.y - 2, hv_c.w + 4, hv_c.h + 4; thresh=180) >= 80
+
+      # Verify active_field_id suppresses Skia text draw for the active field (so inline editor takes over)
+      af_v = vrect(PDFDoc.Rect(200, 520, 100, 22))
+      # Active field has only light translucent blue tint (no dark text pixels < 120)
+      @test rect_nonwhite_count(W, H, pix, af_v.x + 3, af_v.y + 3, af_v.w - 6, af_v.h - 6; thresh=120) == 0
+
+      # Verify offscreen clip culling and fast_preview mode in draw_page_base!
+      surf_info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(200), Int32(200)))
+      GC.@preserve surf_info begin
+        s = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(surf_info), C_NULL)
+        try
+          cctx = Skia.sk_surface_get_canvas(s)
+          # Completely outside clip_rect -> culled (returns false)
+          @test PDFRender.draw_page_base!(cctx, rot_cache, form_doc, 1, 1000.0, 1000.0, 1.0, 1.0, (0.0, 0.0, 200.0, 200.0)) == false
+          # Visible with fast_preview=true -> draws and returns true
+          @test PDFRender.draw_page_base!(cctx, rot_cache, form_doc, 1, 0.0, 0.0, 0.3, 1.0, (0.0, 0.0, 200.0, 200.0); fast_preview=true) == true
+        finally
+          Skia.sk_surface_unref(s)
+        end
+      end
+
+      PDFRender.invalidate_cache!(rot_cache)
+      @test isempty(rot_cache.tiles) && isempty(rot_cache.thumbs)
     end
   end
 end
