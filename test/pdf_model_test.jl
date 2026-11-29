@@ -1141,6 +1141,47 @@ end
   @test length(prof2.signatures) == 3
   @test !PDFForms.delete_signature!(prof2, "DoesNotExist")
 
+  # Drawn signature custom color persists inside ```signature``` without polluting sig.other
+  colored_drawn = PDFForms.SavedSignature(
+    label="Red Ink",
+    kind=:drawn,
+    signature=Signatures.Signature("Jake Rosoman", DateTime(2026, 11, 30, 10, 15), [[(10.0, 20.0), (80.0, 40.0)]], ["note: kept"]),
+    color="#b71c1c"
+  )
+  black_drawn = PDFForms.SavedSignature(
+    label="Black Ink",
+    kind=:drawn,
+    signature=Signatures.Signature("Jake Rosoman", nothing, [[(5.0, 10.0), (50.0, 25.0)]], String[]),
+    color="#000000"
+  )
+  color_prof = PDFForms.PDFProfile(signatures=[s1, colored_drawn, black_drawn])
+  color_md1 = PDFForms.format_profile(color_prof)
+  @test occursin("color: #b71c1c", color_md1)
+  @test occursin("color: #000000", color_md1)
+  # Default #1a237e drawn signature does not emit a redundant color line
+  @test !occursin("color: #1a237e", color_md1)
+  color_prof2 = PDFForms.parse_profile(color_md1)
+  @test length(color_prof2.signatures) == 3
+  @test color_prof2.signatures[1].color == "#1a237e"
+  @test color_prof2.signatures[2].color == "#b71c1c"
+  @test color_prof2.signatures[2].signature.other == ["note: kept"]
+  @test color_prof2.signatures[3].color == "#000000"
+  @test isempty(color_prof2.signatures[3].signature.other)
+  @test PDFForms.format_profile(color_prof2) == color_md1
+
+  # Blank-label add_signature! picks first unused "Signature N" without colliding after deletion
+  seq_prof = PDFForms.PDFProfile()
+  a0 = PDFForms.add_signature!(seq_prof, PDFForms.SavedSignature(label="", kind=:typed, text="zero"))
+  a1 = PDFForms.add_signature!(seq_prof, PDFForms.SavedSignature(label="", kind=:typed, text="one"))
+  a2 = PDFForms.add_signature!(seq_prof, PDFForms.SavedSignature(label="", kind=:typed, text="two"))
+  @test [s.label for s in seq_prof.signatures] == ["Default", "Signature 1", "Signature 2"]
+  @test PDFForms.delete_signature!(seq_prof, "Signature 1")
+  a3 = PDFForms.add_signature!(seq_prof, PDFForms.SavedSignature(label="", kind=:typed, text="replacement"))
+  @test a3.label == "Signature 1"
+  @test length(seq_prof.signatures) == 3
+  @test only(filter(s -> s.label == "Signature 2", seq_prof.signatures)).text == "two"
+  @test only(filter(s -> s.label == "Signature 1", seq_prof.signatures)).text == "replacement"
+
   # save_profile creates parent dirs, load_profile reads back; missing file returns empty profile
   mktempdir() do dir
     missing_path = joinpath(dir, "nope", "pdf-profile.md")
@@ -1321,6 +1362,54 @@ end
   @test only(filter(f -> f.id == "f_date", st.doc.fields)).value == ""
   @test only(filter(f -> f.id == "f_choice_ok", st.doc.fields)).value == ""
   @test !PDFCmd.edited(st)
+
+  # Negative guards preserved across hierarchy, slashes, and name -> label fallback
+  guard_fields = [
+    PDF.FormField(id="g_wit_lbl", name="witness_name", label="Full Name", kind=:text, page=1),
+    PDF.FormField(id="g_dob_lbl", name="dob", label="Date", kind=:text, page=1),
+    PDF.FormField(id="g_exp_lbl", name="expiry_date", label="Date", kind=:text, page=1),
+    PDF.FormField(id="g_start_lbl", name="start_date", label="Date", kind=:text, page=1),
+    PDF.FormField(id="g_hier_wit", name="witness.name", label="Full Name", kind=:text, page=1),
+    PDF.FormField(id="g_xfa_wit", name="topmostSubform[0].Witness[0].Name[0]", label="Full Name", kind=:text, page=1),
+    PDF.FormField(id="g_hier_spouse", name="spouse.email", label="Email", kind=:text, page=1),
+    PDF.FormField(id="g_hier_exp", name="expiry.date", label="Date", kind=:text, page=1),
+    PDF.FormField(id="g_xfa_emg", name="topmostSubform[0].Page1[0].EmergencyContact[0].Phone[0]", label="Phone", kind=:text, page=1),
+    PDF.FormField(id="g_slash_emg", name="f_emg", label="Emergency Contact / Phone", kind=:text, page=1),
+    PDF.FormField(id="g_slash_wit", name="f_wit", label="Witness / Date", kind=:text, page=1),
+    PDF.FormField(id="g_slash_exp", name="f_exp_slash", label="Expiry / Date", kind=:text, page=1),
+    PDF.FormField(id="g_ok_hier", name="topmostSubform[0].Page1[0].Applicant[0].Email[0]", kind=:text, page=1),
+  ]
+  guard_matches = Dict(PDFForms.match_profile(guard_fields, prof; today=day))
+  @test collect(keys(guard_matches)) == ["g_ok_hier"]
+  @test guard_matches["g_ok_hier"] == "ada@analytical.org"
+
+  # Synonymous profile keys canonicalize without overwriting explicit canonical keys
+  syn_prof = PDFForms.PDFProfile(
+    fields=Dict("full_name" => "Grace Hopper", "zip" => "02138"),
+    field_order=["full_name", "zip"]
+  )
+  syn_fields = [
+    PDF.FormField(id="s_name", name="name", kind=:text, page=1),
+    PDF.FormField(id="s_first", name="first_name", kind=:text, page=1),
+    PDF.FormField(id="s_last", name="last_name", kind=:text, page=1),
+    PDF.FormField(id="s_init", name="initials", kind=:text, page=1),
+    PDF.FormField(id="s_pc", name="postcode", kind=:text, page=1),
+  ]
+  syn_matches = Dict(PDFForms.match_profile(syn_fields, syn_prof; today=day))
+  @test syn_matches["s_name"] == "Grace Hopper"
+  @test syn_matches["s_first"] == "Grace"
+  @test syn_matches["s_last"] == "Hopper"
+  @test syn_matches["s_init"] == "GH"
+  @test syn_matches["s_pc"] == "02138"
+
+  # Explicit canonical `name` takes precedence over synonymous `full_name`
+  explicit_prof = PDFForms.PDFProfile(
+    fields=Dict("name" => "Ada Lovelace", "full_name" => "Other Name"),
+    field_order=["full_name", "name"]
+  )
+  exp_matches = Dict(PDFForms.match_profile(syn_fields[1:2], explicit_prof; today=day))
+  @test exp_matches["s_name"] == "Ada Lovelace"
+  @test exp_matches["s_first"] == "Ada"
 end
 
 @testset "Flat-form blank & checkbox detection (detect_flat_fields_from_lines)" begin

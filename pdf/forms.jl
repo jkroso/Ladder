@@ -24,6 +24,8 @@ export SavedSignature, PDFProfile, PROFILE_PATH, LINES_FN,
 # Profile & Saved Signatures Data Model
 # ---------------------------------------------------------------------------
 
+const DEFAULT_SIG_COLOR = "#1a237e"
+
 "A reusable signature stored in `pdf-profile.md`: drawn (vector strokes), typed, or image."
 @def mutable struct SavedSignature
   label::String = "Default"
@@ -31,7 +33,7 @@ export SavedSignature, PDFProfile, PROFILE_PATH, LINES_FN,
   signature::Signatures.Signature = Signatures.Signature()  # for :drawn (blocks/signature.jl)
   text::String = ""                                         # for :typed
   font::String = "Snell Roundhand"                          # for :typed
-  color::String = "#1a237e"                                 # for :drawn / :typed
+  color::String = DEFAULT_SIG_COLOR                         # for :drawn / :typed
   image_path::String = ""                                   # for :image
 end
 
@@ -100,6 +102,27 @@ function _parse_kv(line::AbstractString)
   (k, v)
 end
 
+function _parse_drawn_signature_block(label::String, block_lines::Vector{String})::SavedSignature
+  sig = Signatures.signature(block_lines)
+  color = DEFAULT_SIG_COLOR
+  kept_other = String[]
+  for line in sig.other
+    c = Signatures.said("color", line)
+    if c !== nothing
+      isempty(c) || (color = c)
+    else
+      push!(kept_other, line)
+    end
+  end
+  sig.other = kept_other
+  SavedSignature(
+    label=isempty(label) ? "Default" : label,
+    kind=:drawn,
+    signature=sig,
+    color=color
+  )
+end
+
 function _parse_pdf_signature_block(label::String, block_lines::Vector{String})::SavedSignature
   kv = Dict{String,String}()
   for line in block_lines
@@ -157,9 +180,8 @@ function parse_profile(text::AbstractString)::PDFProfile
         in_fence = false
         lang = lowercase(strip(fence_lang))
         if lang == "signature"
-          sig = Signatures.signature(fence_lines)
           lbl = isempty(current_sig_label) ? "Default" : current_sig_label
-          push!(profile.signatures, SavedSignature(label=lbl, kind=:drawn, signature=sig))
+          push!(profile.signatures, _parse_drawn_signature_block(lbl, fence_lines))
         elseif lang == "pdf-signature"
           lbl = isempty(current_sig_label) ? "Signature" : current_sig_label
           push!(profile.signatures, _parse_pdf_signature_block(lbl, fence_lines))
@@ -248,9 +270,8 @@ function parse_profile(text::AbstractString)::PDFProfile
   if in_fence
     lang = lowercase(strip(fence_lang))
     if lang == "signature"
-      sig = Signatures.signature(fence_lines)
       lbl = isempty(current_sig_label) ? "Default" : current_sig_label
-      push!(profile.signatures, SavedSignature(label=lbl, kind=:drawn, signature=sig))
+      push!(profile.signatures, _parse_drawn_signature_block(lbl, fence_lines))
     elseif lang == "pdf-signature"
       lbl = isempty(current_sig_label) ? "Signature" : current_sig_label
       push!(profile.signatures, _parse_pdf_signature_block(lbl, fence_lines))
@@ -308,8 +329,14 @@ function format_profile(profile::PDFProfile)::String
       println(io, "### ", lbl)
       if s.kind == :drawn
         println(io, "```signature")
-        for line in Signatures.written(s.signature)
+        written_lines = Signatures.written(s.signature)
+        for line in written_lines
           println(io, line)
+        end
+        col = String(strip(s.color))
+        if !isempty(col) && lowercase(col) != lowercase(DEFAULT_SIG_COLOR) &&
+           !any(l -> Signatures.said("color", l) !== nothing, written_lines)
+          println(io, "color: ", col)
         end
         println(io, "```")
       elseif s.kind == :image
@@ -370,7 +397,16 @@ case-insensitive trimmed `label`). Returns the stored copy.
 function add_signature!(profile::PDFProfile, sig::SavedSignature)::SavedSignature
   copy_sig = deepcopy(sig)
   if isempty(strip(copy_sig.label))
-    copy_sig.label = isempty(profile.signatures) ? "Default" : "Signature $(length(profile.signatures) + 1)"
+    if isempty(profile.signatures)
+      copy_sig.label = "Default"
+    else
+      used = Set(lowercase(strip(s.label)) for s in profile.signatures)
+      n = 1
+      while "signature $(n)" in used
+        n += 1
+      end
+      copy_sig.label = "Signature $(n)"
+    end
   else
     copy_sig.label = String(strip(copy_sig.label))
   end
@@ -468,6 +504,11 @@ const _NON_TODAY_DATE_TOKENS = Set{String}([
   "arrival", "departure", "appointment", "from", "to", "until",
 ])
 
+const _DATE_SUBJECT_TOKENS = Set{String}([
+  "date", "dated", "today", "todays", "dob", "birth", "birthday", "birthdate",
+  "expiry", "expire", "expires", "expiration", "exp", "day", "month", "year",
+])
+
 const _SYNONYMS = Dict{String,Symbol}(
   # first_name
   "first_name" => :first_name, "firstname" => :first_name,
@@ -538,12 +579,38 @@ function _is_boilerplate_segment(seg::AbstractString)::Bool
   isempty(s) || s in _XFA_BOILERPLATE || s == "p"
 end
 
-"Split an identifier or human label into normalized lowercase tokens."
-function _tokenize_field_text(raw::AbstractString)::Vector{String}
+function _tokenize_segment(raw::AbstractString)::Vector{String}
   s = strip(String(raw))
   isempty(s) && return String[]
+  # Strip trailing bracket indices and parenthetical format hints like `(YYYY-MM-DD)`
+  s = replace(s, r"\[\d+\]" => "")
+  s = replace(s, r"\([^)]*\)" => " ")
+  # Normalize possessives like `Applicant's` -> `Applicant`, `Today's` -> `Todays`
+  s = replace(s, r"(?i)\btoday['’]s\b" => "todays")
+  s = replace(s, r"['’]s\b" => "")
+  # Split camelCase / PascalCase / acronym boundaries: `firstName` -> `first Name`, `taxID` -> `tax ID`, `PDFName` -> `PDF Name`
+  s = replace(s, r"([a-z0-9])([A-Z])" => s"\1 \2")
+  s = replace(s, r"([A-Z]+)([A-Z][a-z])" => s"\1 \2")
+  # Replace punctuation / separators with spaces
+  s = replace(s, r"[^A-Za-z0-9]+" => " ")
+  tokens = String[lowercase(String(t)) for t in split(s) if !isempty(t)]
+  while length(tokens) > 1 && tokens[1] in _FIELD_PREFIX_NOISE
+    popfirst!(tokens)
+  end
+  tokens
+end
 
-  # Strip XFA/AcroForm hierarchical path prefixes like `topmostSubform[0].Page1[0].Email[0]`
+"""
+Return `(leaf_tokens, context_tokens)` for a field identifier or human label.
+For hierarchical dot-separated AcroForm/XFA names (e.g. `topmostSubform[0].Witness[0].Name[0]`),
+`leaf_tokens` are the tokens of the final non-boilerplate segment, while `context_tokens`
+include tokens across ALL non-boilerplate segments so negative guards (`witness`, `spouse`,
+`expiry`, etc.) are preserved across the hierarchy.
+"""
+function _extract_field_tokens(raw::AbstractString)::Tuple{Vector{String},Vector{String}}
+  s = strip(String(raw))
+  isempty(s) && return (String[], String[])
+
   if occursin('.', s) && !occursin(' ', s)
     parts = split(s, '.')
     cleaned_parts = String[]
@@ -552,31 +619,24 @@ function _tokenize_field_text(raw::AbstractString)::Vector{String}
       _is_boilerplate_segment(p) || push!(cleaned_parts, p)
     end
     if !isempty(cleaned_parts)
-      s = cleaned_parts[end]
+      leaf = _tokenize_segment(cleaned_parts[end])
+      ctx = String[]
+      for cp in cleaned_parts
+        append!(ctx, _tokenize_segment(cp))
+      end
+      return (leaf, ctx)
     else
-      s = replace(String(parts[end]), r"\[\d+\]$" => "", r"^#" => "")
+      fallback = _tokenize_segment(replace(String(parts[end]), r"\[\d+\]$" => "", r"^#" => ""))
+      return (fallback, fallback)
     end
-  else
-    # Strip trailing bracket indices and parenthetical format hints like `(YYYY-MM-DD)`
-    s = replace(s, r"\[\d+\]" => "")
-    s = replace(s, r"\([^)]*\)" => " ")
-    # Normalize possessives like `Applicant's` -> `Applicant`, `Today's` -> `Todays`
-    s = replace(s, r"(?i)\btoday['’]s\b" => "todays")
-    s = replace(s, r"['’]s\b" => "")
   end
 
-  # Split camelCase / PascalCase / acronym boundaries: `firstName` -> `first Name`, `taxID` -> `tax ID`, `PDFName` -> `PDF Name`
-  s = replace(s, r"([a-z0-9])([A-Z])" => s"\1 \2")
-  s = replace(s, r"([A-Z]+)([A-Z][a-z])" => s"\1 \2")
-  # Replace punctuation / separators with spaces
-  s = replace(s, r"[^A-Za-z0-9]+" => " ")
-
-  tokens = String[lowercase(String(t)) for t in split(s) if !isempty(t)]
-  while length(tokens) > 1 && tokens[1] in _FIELD_PREFIX_NOISE
-    popfirst!(tokens)
-  end
-  tokens
+  toks = _tokenize_segment(s)
+  (toks, toks)
 end
+
+"Split an identifier or human label into normalized lowercase tokens."
+_tokenize_field_text(raw::AbstractString)::Vector{String} = _extract_field_tokens(raw)[1]
 
 function _norm_key(raw::AbstractString)::String
   join(_tokenize_field_text(raw), "_")
@@ -584,12 +644,40 @@ end
 
 function _build_profile_lookup(profile::PDFProfile)::Dict{String,String}
   lookup = Dict{String,String}()
-  for (k, v) in profile.fields
-    val = String(strip(v))
+  ordered_raw = Pair{String,String}[]
+  seen = Set{String}()
+
+  # Process in deterministic `field_order` first, then sorted remaining keys
+  for k in profile.field_order
+    haskey(profile.fields, k) || continue
+    k in seen && continue
+    push!(seen, k)
+    val = String(strip(profile.fields[k]))
     isempty(val) && continue
     nk = _norm_key(k)
     isempty(nk) && continue
     lookup[nk] = val
+    push!(ordered_raw, nk => val)
+  end
+  for k in sort!(collect(keys(profile.fields)))
+    k in seen && continue
+    val = String(strip(profile.fields[k]))
+    isempty(val) && continue
+    nk = _norm_key(k)
+    isempty(nk) && continue
+    lookup[nk] = val
+    push!(ordered_raw, nk => val)
+  end
+
+  # Canonicalize synonymous profile keys (e.g. `full_name` -> `name`, `zip` -> `postcode`)
+  # without overwriting explicit canonical keys.
+  for (nk, val) in ordered_raw
+    compact = replace(nk, "_" => "")
+    canon = get(_SYNONYMS, nk, get(_SYNONYMS, compact, nothing))
+    if canon !== nothing && canon !== :today
+      ckey = String(canon)
+      haskey(lookup, ckey) || (lookup[ckey] = val)
+    end
   end
 
   # Derive `first_name`, `last_name`, `initials` from `name` when absent
@@ -619,31 +707,67 @@ function _format_today(today::Date, lookup::Dict{String,String})::String
   end
 end
 
-function _resolve_tokens(tokens::Vector{String}, lookup::Dict{String,String}, today::Date)::Union{Nothing,String}
-  isempty(tokens) && return nothing
-  key = join(tokens, "_")
-  compact = join(tokens, "")
+_has_third_party_guard(tokens::Vector{String})::Bool =
+  any(t -> t in _THIRD_PARTY_TOKENS, tokens)
 
-  # 1. Exact normalized match against user profile keys (supports `abn`, `tax_id`, `dob`, custom keys)
-  if key != "date_format" && haskey(lookup, key)
-    return lookup[key]
+_has_non_today_date_guard(tokens::Vector{String})::Bool =
+  any(t -> t in _NON_TODAY_DATE_TOKENS, tokens) &&
+  any(t -> t in _DATE_SUBJECT_TOKENS, tokens)
+
+function _resolve_tokens(leaf_tokens::Vector{String},
+                         context_tokens::Vector{String},
+                         lookup::Dict{String,String},
+                         today::Date)::Union{Nothing,Symbol,String}
+  isempty(leaf_tokens) && isempty(context_tokens) && return nothing
+
+  ctx_key = join(context_tokens, "_")
+  ctx_compact = join(context_tokens, "")
+  leaf_key = join(leaf_tokens, "_")
+  leaf_compact = join(leaf_tokens, "")
+
+  # 1. Exact normalized match on full context key against user profile keys
+  #    (supports `abn`, `tax_id`, `dob`, and explicit custom keys like `witness_name`)
+  if !isempty(ctx_key) && ctx_key != "date_format" && haskey(lookup, ctx_key)
+    return lookup[ctx_key]
   end
-  if compact != "dateformat" && haskey(lookup, compact)
-    return lookup[compact]
+  if !isempty(ctx_compact) && ctx_compact != "dateformat" && haskey(lookup, ctx_compact)
+    return lookup[ctx_compact]
   end
 
-  # 2. Avoid filling third-party person fields (witness, emergency contact, spouse, etc.)
-  #    with the user's own personal details unless matched explicitly above.
-  if any(t -> t in _THIRD_PARTY_TOKENS, tokens)
-    return nothing
+  # 2. Third-party negative guard across full hierarchy/context (witness, spouse, emergency, etc.)
+  if _has_third_party_guard(context_tokens)
+    return :blocked
   end
 
-  # 3. Direct synonym lookup on full key or compact key
-  target = get(_SYNONYMS, key, get(_SYNONYMS, compact, nothing))
+  # 3. Handle DOB explicitly before general non-today date guard: fill from profile if present,
+  #    otherwise return `:blocked` so a DOB field never falls back to a generic `"Date"` label.
+  ctx_syn = get(_SYNONYMS, ctx_key, get(_SYNONYMS, ctx_compact, nothing))
+  leaf_syn = get(_SYNONYMS, leaf_key, get(_SYNONYMS, leaf_compact, nothing))
+  if ctx_syn === :dob || leaf_syn === :dob
+    for dk in ("dob", "date_of_birth", "birth_date", "birthdate")
+      haskey(lookup, dk) && return lookup[dk]
+    end
+    return :blocked
+  end
 
-  # 4. Try stripping a single leading owner qualifier (e.g. `applicant_email_address` -> `email_address`)
-  if target === nothing && length(tokens) >= 2 && tokens[1] in _OWNER_PREFIXES
-    sub = tokens[2:end]
+  # 4. Non-today date guard across full hierarchy/context (`expiry.date`, `start_date`, `Expiry / Date`, etc.)
+  if _has_non_today_date_guard(context_tokens)
+    return :blocked
+  end
+
+  # 5. Exact normalized match on leaf key against user profile keys (safe now that guards passed)
+  if !isempty(leaf_key) && leaf_key != "date_format" && haskey(lookup, leaf_key)
+    return lookup[leaf_key]
+  end
+  if !isempty(leaf_compact) && leaf_compact != "dateformat" && haskey(lookup, leaf_compact)
+    return lookup[leaf_compact]
+  end
+
+  # 6. Synonym lookup (full context first, then leaf, then stripping a single leading owner qualifier)
+  target = ctx_syn !== nothing ? ctx_syn : leaf_syn
+
+  if target === nothing && length(leaf_tokens) >= 2 && leaf_tokens[1] in _OWNER_PREFIXES
+    sub = leaf_tokens[2:end]
     sub_key = join(sub, "_")
     if sub_key != "date_format" && haskey(lookup, sub_key)
       return lookup[sub_key]
@@ -651,9 +775,13 @@ function _resolve_tokens(tokens::Vector{String}, lookup::Dict{String,String}, to
     target = get(_SYNONYMS, sub_key, get(_SYNONYMS, join(sub, ""), nothing))
   end
 
-  # 5. Guard against filling non-today dates (`date_of_birth`, `expiry_date`, `start_date`, etc.)
-  if target === :today && any(t -> t in _NON_TODAY_DATE_TOKENS, tokens)
-    target = nothing
+  if target === nothing && length(context_tokens) >= 2 && context_tokens[1] in _OWNER_PREFIXES
+    sub = context_tokens[2:end]
+    sub_key = join(sub, "_")
+    if sub_key != "date_format" && haskey(lookup, sub_key)
+      return lookup[sub_key]
+    end
+    target = get(_SYNONYMS, sub_key, get(_SYNONYMS, join(sub, ""), nothing))
   end
 
   target === nothing && return nothing
@@ -664,7 +792,7 @@ function _resolve_tokens(tokens::Vector{String}, lookup::Dict{String,String}, to
     for dk in ("dob", "date_of_birth", "birth_date", "birthdate")
       haskey(lookup, dk) && return lookup[dk]
     end
-    return nothing
+    return :blocked
   else
     tkey = String(target)
     return get(lookup, tkey, nothing)
@@ -680,19 +808,25 @@ function _match_choice_option(val::String, options::Vector{String})::Union{Nothi
   nothing
 end
 
-function _resolve_raw_text(raw::AbstractString, lookup::Dict{String,String}, today::Date)::Union{Nothing,String}
+function _resolve_raw_text(raw::AbstractString, lookup::Dict{String,String}, today::Date)::Union{Nothing,Symbol,String}
   isempty(strip(raw)) && return nothing
-  res = _resolve_tokens(_tokenize_field_text(raw), lookup, today)
+  leaf, ctx = _extract_field_tokens(raw)
+  res = _resolve_tokens(leaf, ctx, lookup, today)
+  res === :blocked && return :blocked
   res !== nothing && return res
 
   # Handle slash-separated human labels like `Post Code / ZIP` or `City / Suburb`
   # after stripping parenthetical format hints like `(DD/MM/YYYY)`.
+  # Note: negative guards on the full label already returned `:blocked` above,
+  # so `Emergency Contact / Phone` and `Witness / Date` never split to match `Phone`/`Date`.
   cleaned = replace(String(raw), r"\([^)]*\)" => " ")
   if occursin('/', cleaned)
     for part in split(cleaned, '/')
       pt = strip(part)
       isempty(pt) && continue
-      res = _resolve_tokens(_tokenize_field_text(pt), lookup, today)
+      p_leaf, p_ctx = _extract_field_tokens(pt)
+      res = _resolve_tokens(p_leaf, p_ctx, lookup, today)
+      res === :blocked && return :blocked
       res !== nothing && return res
     end
   end
@@ -722,22 +856,26 @@ function match_profile(fields::AbstractVector{PDFDoc.FormField},
     fid = isempty(f.id) ? f.name : f.id
     isempty(fid) && continue
 
-    # Match against `name` first, then `label` (helpful for opaque XFA names like `f1_01`).
-    matched::Union{Nothing,String} = nothing
+    # Match against `name` first, then `label` (helpful for opaque XFA names like `f1_01`),
+    # while honoring negative guards (`:blocked`) from `name` without falling back to `label`.
+    matched::Union{Nothing,Symbol,String} = nothing
     if !isempty(f.name)
       matched = _resolve_raw_text(f.name, lookup, today)
     end
+    matched === :blocked && continue
     if matched === nothing && !isempty(f.label)
       matched = _resolve_raw_text(f.label, lookup, today)
     end
-    matched === nothing && continue
+    (matched === nothing || matched === :blocked) && continue
 
+    val = matched::String
     if f.kind == :choice
-      matched = _match_choice_option(matched, f.options)
-      matched === nothing && continue
+      cval = _match_choice_option(val, f.options)
+      cval === nothing && continue
+      val = cval
     end
 
-    push!(out, fid => matched)
+    push!(out, fid => val)
   end
 
   out
