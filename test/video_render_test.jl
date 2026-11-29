@@ -8,6 +8,7 @@
 @use "../video/media" => Media
 @use "../video/compose" => Compose
 @use "../video/export" => Export
+@use "../video/playback" => Playback
 
 @testset "Media: ffmpeg/ffprobe binary lookup" begin
   ffmpeg = Media.find_bin("ffmpeg")
@@ -765,6 +766,367 @@ end
       # At t=0.9 of a 2.0s linear fade-in, alpha ≈ 0.45 => red channel ≈ 115 (well below full 255!)
       @test 80 <= Int(mp[1]) <= 165
       @test Int(mp[2]) <= 20 && Int(mp[3]) <= 20
+    end
+  end
+end
+
+@testset "Playback: TimelineClock, source_time, effective_volume, and ClipPool" begin
+  @testset "TimelineClock" begin
+    cut = Cuts.Cut(fps=25.0, work=(1.0, 3.0), clips=[
+      Cuts.Clip(id="v1", kind=:video, at=0.0, dur=5.0),
+    ])
+    clock = Playback.TimelineClock()
+    @test clock.playhead == 0.0
+    @test !clock.playing
+    @test clock.rate == 1.0
+    @test !clock.loop_work
+    @test !clock.scrubbing
+
+    # Paused tick updates last_wall and does not advance playhead
+    @test !Playback.tick!(clock, cut; now=10.0)
+    @test clock.playhead == 0.0
+    @test clock.last_wall == 10.0
+
+    # Play and tick forward
+    Playback.play!(clock, cut; rate=1.0, now=10.0)
+    @test clock.playing && clock.rate == 1.0 && !clock.scrubbing
+    @test Playback.tick!(clock, cut; now=10.2)
+    @test clock.playhead ≈ 0.2
+
+    # Large wall jump clamps dt to 0.25s
+    @test Playback.tick!(clock, cut; now=15.0)
+    @test clock.playhead ≈ 0.45
+
+    # Scrubbing pauses tick progression
+    clock.scrubbing = true
+    @test !Playback.tick!(clock, cut; now=15.2)
+    @test clock.playhead ≈ 0.45
+    clock.scrubbing = false
+    clock.last_wall = 15.2
+
+    # Pause and toggle
+    Playback.pause!(clock)
+    @test !clock.playing
+    Playback.toggle!(clock, cut; now=16.0)
+    @test clock.playing
+    Playback.toggle!(clock, cut; now=16.1)
+    @test !clock.playing
+
+    # Seek clamps to [0, duration]
+    Playback.seek!(clock, -2.0, cut; now=17.0)
+    @test clock.playhead == 0.0
+    Playback.seek!(clock, 99.0, cut; now=17.0)
+    @test clock.playhead == 5.0
+    Playback.seek!(clock, 2.5, cut; now=17.0)
+    @test clock.playhead == 2.5
+
+    # step_frames! pauses and steps by n / fps
+    Playback.play!(clock, cut; now=17.0)
+    Playback.step_frames!(clock, 5, cut)
+    @test !clock.playing
+    @test clock.playhead ≈ 2.7
+    Playback.step_frames!(clock, -10, cut)
+    @test clock.playhead ≈ 2.3
+
+    # Forward stop at end when loop_work == false
+    Playback.seek!(clock, 4.9, cut; now=20.0)
+    Playback.play!(clock, cut; rate=1.0, now=20.0)
+    @test Playback.tick!(clock, cut; now=20.2)
+    @test clock.playhead == 5.0
+    @test !clock.playing
+
+    # play! at end wraps back to start
+    Playback.play!(clock, cut; rate=1.0, now=21.0)
+    @test clock.playing && clock.playhead == 0.0
+
+    # Forward looping inside work range (1.0..3.0)
+    clock.loop_work = true
+    Playback.seek!(clock, 2.9, cut; now=22.0)
+    Playback.play!(clock, cut; rate=1.0, now=22.0)
+    @test Playback.tick!(clock, cut; now=22.2)
+    @test clock.playing
+    @test clock.playhead ≈ 1.1
+
+    # play! at/past work end wraps to work start
+    Playback.pause!(clock)
+    Playback.seek!(clock, 3.5, cut; now=23.0)
+    Playback.play!(clock, cut; rate=1.0, now=23.0)
+    @test clock.playhead == 1.0
+
+    # Reverse playback with loop_work == true wraps inside work range
+    Playback.seek!(clock, 1.05, cut; now=24.0)
+    Playback.play!(clock, cut; rate=-1.0, now=24.0)
+    @test Playback.tick!(clock, cut; now=24.1)
+    @test clock.playing
+    @test 1.0 < clock.playhead <= 3.0
+
+    # Reverse playback with loop_work == false clamps at 0.0 and pauses
+    clock.loop_work = false
+    Playback.seek!(clock, 0.05, cut; now=25.0)
+    Playback.play!(clock, cut; rate=-1.0, now=25.0)
+    @test Playback.tick!(clock, cut; now=25.2)
+    @test clock.playhead == 0.0
+    @test !clock.playing
+
+    # J/K/L shuttle! cycling forward, reverse, and stop
+    Playback.seek!(clock, 2.0, cut; now=30.0)
+    Playback.shuttle!(clock, 1, cut; now=30.0)
+    @test clock.playing && clock.rate == 1.0
+    Playback.shuttle!(clock, 1, cut; now=30.0)
+    @test clock.playing && clock.rate == 1.5
+    Playback.shuttle!(clock, 1, cut; now=30.0)
+    @test clock.playing && clock.rate == 2.0
+    Playback.shuttle!(clock, 1, cut; now=30.0)
+    @test clock.playing && clock.rate == 1.0
+
+    # Reverse shuttle
+    Playback.shuttle!(clock, -1, cut; now=30.0)
+    @test clock.playing && clock.rate == -1.0
+    Playback.shuttle!(clock, -1, cut; now=30.0)
+    @test clock.playing && clock.rate == -1.5
+    Playback.shuttle!(clock, -1, cut; now=30.0)
+    @test clock.playing && clock.rate == -2.0
+    Playback.shuttle!(clock, -1, cut; now=30.0)
+    @test clock.playing && clock.rate == -1.0
+
+    # K stops shuttle
+    Playback.shuttle!(clock, 0, cut; now=30.0)
+    @test !clock.playing
+
+    # Zero-duration cut behaves safely without NaN or throwing
+    empty_cut = Cuts.Cut()
+    empty_clock = Playback.TimelineClock()
+    Playback.seek!(empty_clock, 5.0, empty_cut; now=40.0)
+    @test empty_clock.playhead == 0.0
+    Playback.play!(empty_clock, empty_cut; rate=1.0, now=40.0)
+    @test !Playback.tick!(empty_clock, empty_cut; now=40.1)
+    @test empty_clock.playhead == 0.0
+    @test !empty_clock.playing
+    Playback.step_frames!(empty_clock, 3, empty_cut; now=41.0)
+    @test empty_clock.playhead == 0.0
+
+    # NaN inputs never poison TimelineClock state
+    nan_clock = Playback.TimelineClock()
+    Playback.seek!(nan_clock, NaN, cut; now=NaN)
+    @test nan_clock.playhead == 0.0 && isfinite(nan_clock.last_wall)
+    Playback.play!(nan_clock, cut; rate=NaN, now=NaN)
+    @test nan_clock.rate == 1.0 && isfinite(nan_clock.last_wall)
+    @test !Playback.tick!(nan_clock, cut; now=NaN)
+    nan_clock.playhead = NaN
+    nan_clock.last_wall = 50.0
+    Playback.tick!(nan_clock, cut; now=50.1)
+    @test isfinite(nan_clock.playhead) && nan_clock.playhead ≈ 0.1
+  end
+
+  @testset "source_time and effective_volume" begin
+    v = Cuts.Clip(id="v", kind=:video, at=2.0, dur=4.0, in_pt=10.0, speed=1.5,
+                  gain_db=-6.0, fade_in=1.0, fade_out=1.0)
+    @test Playback.source_time(v, 1.99) === nothing
+    @test Playback.source_time(v, 2.0) ≈ 10.0
+    @test Playback.source_time(v, 4.0) ≈ 13.0
+    @test Playback.source_time(v, 6.0) === nothing
+    @test Playback.source_time(v, NaN) === nothing
+    @test Playback.effective_volume(v, NaN) == 0.0
+
+    v_off = Cuts.deep_copy(v)
+    v_off.on = false
+    @test Playback.source_time(v_off, 3.0) === nothing
+    @test Playback.effective_volume(v_off, 3.0) == 0.0
+
+    v_muted = Cuts.deep_copy(v)
+    v_muted.muted = true
+    @test Playback.effective_volume(v_muted, 3.5) == 0.0
+
+    g6 = 10.0^(-6.0 / 20.0)
+    @test Playback.effective_volume(v, 1.5) == 0.0
+    @test Playback.effective_volume(v, 2.5) ≈ 0.5 * g6
+    @test Playback.effective_volume(v, 4.0) ≈ g6
+    @test Playback.effective_volume(v, 5.5) ≈ 0.5 * g6
+
+    a = Cuts.Clip(id="a", kind=:audio, track="a1", at=0.0, dur=2.0, gain_db=0.0)
+    @test Playback.effective_volume(a, 1.0) ≈ 1.0
+    a_boost = Cuts.Clip(id="ab", kind=:audio, track="a1", at=0.0, dur=2.0, gain_db=6.0)
+    @test Playback.effective_volume(a_boost, 1.0) ≈ 10.0^(6.0 / 20.0)
+
+    txt = Cuts.Clip(id="t", kind=:text, at=0.0, dur=2.0, text="Hi")
+    @test Playback.effective_volume(txt, 1.0) == 0.0
+  end
+
+  if Sys.isapple()
+    @testset "macOS AVFoundation ClipPool lifecycle" begin
+      ffmpeg = Media.find_bin("ffmpeg")
+      mktempdir() do dir
+        mp4 = joinpath(dir, "sample.mp4")
+        run(pipeline(`$ffmpeg -v error -y
+          -f lavfi -i color=c=0x2080ff:s=160x90:r=30:d=2.0
+          -f lavfi -i sine=f=440:r=44100:d=2.0
+          -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $mp4`,
+          stdout=devnull, stderr=devnull))
+        wav = joinpath(dir, "bed.wav")
+        run(pipeline(`$ffmpeg -v error -y -f lavfi -i sine=f=660:r=16000:d=1.5 $wav`,
+          stdout=devnull, stderr=devnull))
+
+        cut = Cuts.Cut(width=320, height=180, fps=30.0, clips=[
+          Cuts.Clip(id="main", kind=:video, track="v1", src="sample.mp4", at=0.0, dur=2.0),
+          Cuts.Clip(id="bed", kind=:audio, track="a1", src="bed.wav", at=0.5, dur=1.5, gain_db=-6.0),
+          Cuts.Clip(id="far", kind=:video, track="v1", src="sample.mp4", at=10.0, dur=2.0),
+        ])
+
+        pool = Playback.ClipPool()
+        clock = Playback.TimelineClock()
+
+        # At t = 0.2: main is active, bed (at 0.5) is in 1.5s lookahead, far (at 10.0) is outside window
+        Playback.seek!(clock, 0.2, cut; now=100.0)
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=100.0)
+        @test haskey(pool.players, "main")
+        @test haskey(pool.players, "bed")
+        @test !haskey(pool.players, "far")
+        @test pool.players["main"].player != C_NULL
+        @test pool.players["main"].has_video
+        @test pool.players["bed"].player != C_NULL
+        @test !pool.players["bed"].has_video
+        @test !pool.players["main"].playing
+        @test !pool.players["bed"].playing
+
+        # Play at t = 1.0: both main and bed become active & playing
+        Playback.seek!(clock, 1.0, cut; now=101.0)
+        Playback.play!(clock, cut; rate=1.0, now=101.0)
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=101.0)
+        @test pool.players["main"].playing
+        @test pool.players["bed"].playing
+
+        # frame_provider returns a Ptr{Skia.sk_image_t} cleanly
+        fp = Playback.frame_provider(pool, cut, clock; base_dir=dir)
+        img = fp(cut.clips[1], 1.0)
+        @test img isa Ptr{Compose.Skia.sk_image_t}
+
+        # Reverse shuttle pauses AVPlayer audio while stepping video frames
+        Playback.shuttle!(clock, -1, cut; now=101.2)
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=101.2)
+        @test !pool.players["main"].playing
+        @test !pool.players["bed"].playing
+
+        # Pumping CFRunLoop decodes a real Skia frame from AVPlayerItemVideoOutput
+        cf_mode = unsafe_load(Ptr{Ptr{Cvoid}}(Base.Libc.Libdl.dlsym(
+          Base.Libc.Libdl.dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"),
+          :kCFRunLoopDefaultMode,
+        )))
+        Playback.pause!(clock)
+        Playback.seek!(clock, 0.4, cut; now=101.5)
+        cp_main = pool.players["main"]
+        for i in 1:40
+          ccall((:CFRunLoopRunInMode, "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"),
+                Int32, (Ptr{Cvoid}, Float64, Bool), cf_mode, 0.02, false)
+          Playback.sync!(pool, cut, clock; base_dir=dir, now=101.5 + 0.02 * i)
+          cp_main.still != C_NULL && break
+        end
+        @test Playback.ready(cp_main)
+        @test !Playback.failed(cp_main)
+        @test cp_main.output != C_NULL
+        @test cp_main.still != C_NULL
+        @test isfinite(cp_main.still_t) && abs(cp_main.still_t - 0.4) < 0.15
+        live_png = joinpath(dir, "av_live.png")
+        Compose.render_frame(cut, 0.4, live_png; base_dir=dir, frame_provider=fp)
+        live_px = Compose.read_png_pixel(live_png, 160, 90)
+        @test Int(live_px[3]) > 180 && Int(live_px[1]) < 80 && live_px[4] == 0xff
+
+        # Paused audio-only clip does NOT re-seek repeatedly once settled
+        Playback.seek!(clock, 1.0, cut; now=102.0)
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=102.0)
+        cp_bed = pool.players["bed"]
+        for i in 1:30
+          ccall((:CFRunLoopRunInMode, "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"),
+                Int32, (Ptr{Cvoid}, Float64, Bool), cf_mode, 0.01, false)
+          Playback.ready(cp_bed) && abs(Playback.position(cp_bed) - 0.5) < 0.02 && break
+        end
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=102.5)
+        settled_seek = cp_bed.last_seek
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=103.5)
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=104.5)
+        @test cp_bed.last_seek == settled_seek
+
+        # Async seek cooldown during playback prevents cancelling an in-flight seek
+        Playback.seek!(clock, 1.4, cut; now=105.0)
+        Playback.play!(clock, cut; rate=1.0, now=105.0)
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=105.0)
+        inflight_seek = cp_main.last_seek
+        Playback.tick!(clock, cut; now=105.05)
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=105.05)
+        @test cp_main.last_seek == inflight_seek
+
+        # Missing media file in cut is skipped cleanly without throwing
+        missing_cut = Cuts.Cut(width=320, height=180, fps=30.0, clips=[
+          Cuts.Clip(id="ghost", kind=:video, track="v1", src="does_not_exist.mp4", at=0.0, dur=2.0),
+        ])
+        missing_pool = Playback.ClipPool()
+        Playback.sync!(missing_pool, missing_cut, Playback.TimelineClock(); base_dir=dir, now=106.0)
+        @test isempty(missing_pool.players)
+        Playback.close!(missing_pool)
+
+        # Direct ClipPlayer unit methods: position, volume!, rate!, seek!, pause!, close!, missing file
+        direct = Playback.ClipPlayer(mp4; has_video=true, preview_w=160, preview_h=90)
+        @test direct.player != C_NULL
+        @test Playback.volume!(direct, 0.5) === direct
+        @test Playback.seek!(direct, 0.5; exact=true, now=110.0) === direct
+        @test direct.last_seek_t ≈ 0.5
+        @test Playback.rate!(direct, 1.25) === direct
+        @test direct.playing && direct.play_rate ≈ 1.25
+        @test Playback.pause!(direct) === direct
+        @test !direct.playing && direct.play_rate == 0.0
+        @test Playback.position(direct) >= 0.0
+        Playback.close!(direct)
+        @test direct.player == C_NULL && direct.still == C_NULL
+        Playback.close!(direct) # idempotent
+        @test direct.player == C_NULL
+
+        bad_direct = Playback.ClipPlayer(joinpath(dir, "missing_direct.mp4"))
+        @test Playback.failed(bad_direct)
+        @test !Playback.ready(bad_direct)
+        @test Playback.position(bad_direct) == 0.0
+        Playback.close!(bad_direct)
+
+        # GC finalizer path runs safely without allocating/crashing
+        let tmp_cp = Playback.ClipPlayer(mp4; has_video=true)
+          @test tmp_cp.player != C_NULL
+        end
+        GC.gc()
+
+        # pause_all! stops all players
+        Playback.play!(clock, cut; rate=1.0, now=107.0)
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=107.0)
+        Playback.pause_all!(pool)
+        @test !pool.players["main"].playing
+        @test !pool.players["bed"].playing
+
+        # Removing a clip from cut releases its player on next sync!
+        pop!(cut.clips) # remove far
+        pop!(cut.clips) # remove bed
+        Playback.sync!(pool, cut, clock; base_dir=dir, now=108.0)
+        @test haskey(pool.players, "main")
+        @test !haskey(pool.players, "bed")
+
+        # Pool evicts LRU inactive players when > POOL_MAX_PLAYERS (12)
+        many_clips = [Cuts.Clip(id="c$(i)", kind=:video, track="v1", src="sample.mp4",
+                                at=Float64((i - 1) * 3), dur=2.0) for i in 1:15]
+        many_cut = Cuts.Cut(width=320, height=180, fps=30.0, clips=many_clips)
+        many_pool = Playback.ClipPool()
+        many_clock = Playback.TimelineClock()
+        for i in 1:15
+          Playback.seek!(many_clock, Float64((i - 1) * 3) + 0.5, many_cut; now=200.0 + i)
+          Playback.sync!(many_pool, many_cut, many_clock; base_dir=dir, now=200.0 + i)
+        end
+        @test length(many_pool.players) <= Playback.POOL_MAX_PLAYERS
+        @test haskey(many_pool.players, "c15")
+        @test !haskey(many_pool.players, "c1")
+        Playback.close!(many_pool)
+        @test isempty(many_pool.players)
+
+        # close!(pool) releases everything and is idempotent
+        Playback.close!(pool)
+        @test isempty(pool.players)
+        Playback.close!(pool)
+        @test isempty(pool.players)
+      end
     end
   end
 end
