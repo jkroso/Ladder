@@ -407,6 +407,7 @@ Guard.LADDER[] = @__MODULE__
 @use "./cad/view" => Designs
 @use "./cad/agent" => DesignTools
 @use "./pdf/view" => PDFViews
+@use "./pdf/agent" => PDFTools
 @use "./folders/notes" => Notes
 @use "./folders/zip" => Zips
 @use "./folders/macfile" => MacFiles
