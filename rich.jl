@@ -98,14 +98,15 @@ function file_line end
 #
 # As plain text, the part of the page nearest the caret shows its markup. In a
 # line of text, that's the run that the caret is in: bold words, a link, inline
-# code, a formula. With the caret in plain words, no run shows its markup. With
-# the caret in what starts the line, like the # of a heading, that shows. The
-# rest of the line still reads as rich text, so a long paragraph keeps its look
-# while it's changed. The same goes for the cell of a table. A line that shows
-# as one thing, like a picture, shows all its markup, and so does the whole of a
-# code block or a diagram. The caret goes anywhere: the run that it goes into
-# shows its markup, so it never stops among characters that don't show. Every
-# other part of the page still shows as rich text.
+# code, a formula. With the caret in plain words, no run shows its markup. A
+# heading shows its # marks wherever the caret is on it. With the caret in what
+# starts another line, like the - of a list item, that shows. The rest of the
+# line still reads as rich text, so a long paragraph keeps its look while it's
+# changed. The same goes for the cell of a table. A line that shows as one
+# thing, like a picture, shows all its markup, and so does the whole of a code
+# block or a diagram. The caret goes anywhere: the run that it goes into shows
+# its markup, so it never stops among characters that don't show. Every other
+# part of the page still shows as rich text.
 
 "The kinds of line whose text shows without its markup in rich text"
 const TEXT_KINDS = (Kind.paragraph, Kind.heading, Kind.bullet, Kind.ordered, Kind.todo, Kind.blockquote)
@@ -141,15 +142,16 @@ by_runs(b::Buffer, i::Int) =
 """
 The columns of line `i` that show their markup as plain text, as a list of the
 first and last column of each run, or nothing when none do. They're the run
-that the caret is in, like bold words, a link or inline code, or what starts
-the line when the caret is in that, like the # of a heading. The rest of the
-line reads as rich text. With a selection, the run at its other end shows its
-markup too, so that neither end moves. It's always nothing as rich text, and
-for a line that shows all its markup: see `israw`.
+that the caret is in, like bold words, a link or inline code, the # marks of a
+heading, or what starts another line when the caret is in that, like the - of a
+list item. The rest of the line reads as rich text. With a selection, the run
+at its other end shows its markup too, so that neither end moves. It's always
+nothing as rich text, and for a line that shows all its markup: see `israw`.
 """
 raw_part(b::Buffer, i::Int) = begin
   (alone(b, i) && !rich(b) && b.view == :markdown) || return nothing
-  if kinds(b)[i].kind == Kind.table
+  k = kinds(b)[i].kind
+  if k == Kind.table
     # A row of a table that's drawn as a grid shows the run that the caret is in, inside its cell
     run = table(b, i)
     (run !== nothing && i != run[1] + 1) || return nothing
@@ -158,6 +160,8 @@ raw_part(b::Buffer, i::Int) = begin
   end
   lead, runs = marked_runs(b, i)
   out = Tuple{Int,Int}[]
+  # A heading's # marks style the whole line, so they show wherever the caret is on it
+  k == Kind.heading && lead > 0 && push!(out, (0, lead))
   for col in (b.anchor[2], b.caret[2])
     # What starts the line shows while the caret is in it. At its end the caret is at the start of the text, which shows anyway.
     found = col < lead ? [(0, lead)] : runs_at(runs, col)
