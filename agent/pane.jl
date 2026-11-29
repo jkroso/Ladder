@@ -46,7 +46,8 @@ export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom,
        pane_tick!, reply_tick!, reply_changed, changed_replies, changes_told, send_tip, pane_button,
        pane_face, pane_head, pane_talk, words_block, code_wrapped, talk_row, step_row, pane_foot,
        pane_slot, model_shows, pane_model, model_words, model_face, model_wide, MODEL_BUTTON_ROOM,
-       MODEL_GAP, one_line, solid_on_glass, send_button, section_now, section_in_view, OUTLINE_STEP,
+       MODEL_GAP, pane_mode, mode_words, has_modes, mode_wide, buttons_wide, MODE_GAP, pane_mode!, next_mode!,
+       MODE_MENU, MODE_MENU_W, ModeMenu, ModeMenuRow, choose_mode!, one_line, solid_on_glass, send_button, section_now, section_in_view, OUTLINE_STEP,
        widen_for_agent!, narrow_from_agent!, agent_mode!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
        TALK_MARK, chats, pane_wide, pane_context, talk_mark, talk_body, talk_part, talk_parts,
        talk_text, read_talk, load_talk!, chat_part, TALK_SLIDE, TalkRoom, said_nothing, talk_page,
@@ -143,8 +144,8 @@ end
 What a key does in the words that you type to the agent, before their editor
 does what it does with a key: `handled` when the key is done with, or :text
 when it's the editor's. Return gives the words to the agent, ⇧Return starts a
-new line, and ↑ and ↓ bring back the words that you gave before: see
-`recall_key!`. The rest is as in a reply: see `pane_key!`.
+new line, ↑ and ↓ bring back the words that you gave before (see
+`recall_key!`), and ⇧Tab puts the agent in its next mode (see `next_mode!`). The rest is as in a reply: see `pane_key!`.
 """
 owner_key!(o::PaneField, e, w, K, command, select) = begin
   p = o.pane
@@ -152,6 +153,8 @@ owner_key!(o::PaneField, e, w, K, command, select) = begin
   # While the list of commands shows over the words, the arrows, Tab and Return are the list's
   slash_key!(p, w, K) && return handled
   K == Keys.enter && unmodified(w) && (send_words!(p); return handled)
+  # ⇧Tab puts the agent in its next mode, as it does in Claude Code
+  K == Keys.tab && only_held(w, Keys.shft) && next_mode!(p) && return handled
   pane_key!(p, w, K, command)
 end
 
@@ -185,7 +188,7 @@ session!(p::AgentPane, e) = begin
   if s === nothing
     b = e.buf
     agent = pane_agent(p, e)
-    s = AgentSession(agent=agent, dir=agent_dir(e), page=writes(b) ? truepath(b.path) : "", turns=by_turns(agent), model=chosen_model(agent))
+    s = AgentSession(agent=agent, dir=agent_dir(e), page=writes(b) ? truepath(b.path) : "", turns=by_turns(agent), model=chosen_model(agent), mode=chosen_mode(agent))
   end
   has_code(s) && beside!(s, p)
   # An agent that works by turns has no program between turns: `say!` starts one
@@ -407,6 +410,7 @@ the agent: see `pane_model!`.
 """
 choose_model!(p::AgentPane, under, w) = begin
   any(q -> q.key == MODEL_MENU, popups(w)) && return (close_popup!(w, MODEL_MENU); nothing)
+  close_popup!(w, MODE_MENU)
   r = rect(under)
   r === nothing && return nothing
   e = editor(p)
@@ -499,6 +503,136 @@ onkey(m::ModelMenu, ev::KeyPress{Keys.enter}) = begin
   close_popup!(ev.window, MODEL_MENU)
   e = editor(p)
   pane_model!(p, row_choice(pane_agent(p, e), rows[m.over].second, pane_model(p, e)).id)
+  handled
+end
+
+# --- the mode's button: how much the agent asks you ---
+
+"""
+The mode of the agent of the pane `p`, by Ladder's name for it: the one that
+its session is in, else the one that a new session would start in. It's ""
+for an agent that never asks, like Codex.
+"""
+pane_mode(p::AgentPane, e) = (s = p.session; s !== nothing && !isempty(s.mode) && s.agent == pane_agent(p, e) ? s.mode : chosen_mode(pane_agent(p, e)))
+
+"The words on the mode's button of the pane `p`: the mode's name"
+mode_words(p::AgentPane, e) = (m = mode_of(pane_mode(p, e)); m === nothing ? "" : m.name)
+
+"True when the pane `p` has a mode's button: its agent has more than one mode"
+has_modes(p::AgentPane, e) = length(agent_modes(pane_agent(p, e))) > 1
+
+"How wide the mode's button of the pane `p` is: its words, the chevron and the room round them, or 0 when it has none"
+mode_wide(p::AgentPane, e) = has_modes(p, e) ? px(ceil(num(measure(model_face(e), mode_words(p, e)) + MODEL_BUTTON_ROOM))) : 0px
+
+"How much room the buttons that show beside the send button take: the mode's and the model's, with the gap between them"
+buttons_wide(p::AgentPane, e) = (m = mode_wide(p, e); model_wide(p, e) + (m > 0px ? m + MODE_GAP : 0px))
+
+const MODE_GAP = 4px   # between the mode's button and the model's
+
+"""
+Make the mode `id` the one of the agent of the pane `p`: of its session, and
+of the sessions with that agent that you start after it. See "how much an
+agent asks you".
+"""
+pane_mode!(p::AgentPane, id::AbstractString) = begin
+  e = editor(p)
+  agent = pane_agent(p, e)
+  mode_chosen!(e, agent, id)
+  s = p.session
+  s === nothing || s.agent != agent || mode!(s, id)
+  redraw_in!(e, SOON)
+  nothing
+end
+
+"Put the agent of the pane `p` in its next mode, after its last mode its first, as ⇧Tab does in Claude Code. False when the agent has only one mode."
+next_mode!(p::AgentPane) = begin
+  e = editor(p)
+  has_modes(p, e) || return false
+  modes = agent_modes(pane_agent(p, e))
+  k = something(findfirst(m -> m.id == pane_mode(p, e), modes), 0)
+  pane_mode!(p, modes[mod1(k + 1, length(modes))].id)
+  true
+end
+
+const MODE_MENU = :mode_menu
+const MODE_MENU_W = 300px
+
+"The menu of the modes of the pane's agent, over the mode's button. `over` is the row that the mouse or an arrow key is on, or 0."
+@def mutable struct ModeMenu <: SemanticUI
+  of::Any = nothing
+  over::Int = 0
+end
+
+"A row of the menu of the modes: the mode `mode`, an `AgentMode`, its name and what the agent does in it"
+@def mutable struct ModeMenuRow <: SemanticUI
+  menu::Any = nothing
+  mode::Any = nothing
+  index::Int = 0
+end
+
+"""
+Show the modes of the agent of the pane `p` in a menu over `under`, the
+mode's button, with its right edge in line with the model's button. The mode that
+the agent is in has a tick. A click on one puts the agent in it: see
+`pane_mode!`.
+"""
+choose_mode!(p::AgentPane, under, w) = begin
+  any(q -> q.key == MODE_MENU, popups(w)) && return (close_popup!(w, MODE_MENU); nothing)
+  close_popup!(w, MODEL_MENU)
+  r = rect(under)
+  r === nothing && return nothing
+  e = editor(p)
+  menu = node!(() -> ModeMenu(of=p), e, :mode_menu)
+  menu.over = 0
+  # The menu's right edge is in line with the model's button, at the right of this one
+  left = r.left + buttons_wide(p, e) - MODE_MENU_W
+  popup!(w, menu, anchor=(left, r.top, MODE_MENU_W, r.height), placement=:top, gap=6px,
+         width=MODE_MENU_W, key=MODE_MENU, theme=component_theme(e.zoom))
+  nothing
+end
+
+describe(m::ModeMenu) = with_pane_colours(!on_page(m.of)) do
+  p = m.of
+  e = editor(p)
+  agent = pane_agent(p, e)
+  rows = Any[]
+  for (k, mode) in enumerate(agent_modes(agent))
+    row = node!(() -> ModeMenuRow(menu=m), e, (:mode_row, agent, mode.id))
+    row.mode, row.index = mode, k
+    push!(rows, row)
+  end
+  Column(width(grow=grow), Alignment.Start, padding(4px), child_gap=1px, radius(8px), name="Mode menu",
+         background(colours.float), border(1px, :solid, colours.line), shadow(0px, 6px, 20px, RGBA(0, 0, 0, 0.35)),
+    rows...)
+end
+
+describe(r::ModeMenuRow) = begin
+  p = r.menu.of
+  e = editor(p)
+  mode = r.mode
+  face = Face(SANS, "", 11.5px, colours.dim, false)
+  # A label is as tall as its capitals, so each line has a row as tall as a line of its words
+  about = (Row(height(face.size * 1.4), Alignment.Center, label(l, face.size, color=colours.dim)) for l in wrapped(face, mode.about, num(MODE_MENU_W - 50px)))
+  Row(width(grow=grow), Alignment.Center, padding(10px, 6px), child_gap=8px, radius(5px), name="Mode row",
+      background(ishovered(r) || r.menu.over == r.index ? on_glass(0.1) : clear),
+    Column(width(grow=grow), Alignment.Start,
+      Row(height(19px), Alignment.Center, label(mode.name, 13px, color=colours.ink)),
+      about...),
+    Box(fixed(12px), height(12px), Alignment.Center, justify=Alignment.Center,
+      (pane_mode(p, e) == mode.id ? (Icon("check", size=12px, color=colours.dim),) : ())...))
+end
+
+cursor(::ModeMenuRow) = :hand
+onmouse(r::ModeMenuRow, ::MouseMove) = (r.menu.over = r.index; nothing)
+onkey(r::ModeMenuRow, ev::KeyPress{Keys.mouse_left}) = (close_popup!(ev.window, MODE_MENU); pane_mode!(r.menu.of, r.mode.id); handled)
+# The arrows move over the rows, and Return chooses the row that they're on
+onkey(m::ModeMenu, ::KeyPress{Keys.down}) = (n = length(agent_modes(pane_agent(m.of, editor(m.of)))); m.over = n == 0 ? 0 : mod1(m.over + 1, n); redraw_in!(editor(m.of), SOON); handled)
+onkey(m::ModeMenu, ::KeyPress{Keys.up}) = (n = length(agent_modes(pane_agent(m.of, editor(m.of)))); m.over = n == 0 ? 0 : mod1(m.over - 1, n); redraw_in!(editor(m.of), SOON); handled)
+onkey(m::ModeMenu, ev::KeyPress{Keys.enter}) = begin
+  modes = agent_modes(pane_agent(m.of, editor(m.of)))
+  m.over in eachindex(modes) || return handled
+  close_popup!(ev.window, MODE_MENU)
+  pane_mode!(m.of, modes[m.over].id)
   handled
 end
 
@@ -1663,8 +1797,8 @@ end
 The foot of the agent's pane: the field that you type in, with the button
 that sends or stops at its right. With one line of words it's one line
 tall. The words wrap before the button, which stays at the last line. While
-the mouse is over the field, the model's button shows beside it, and the last
-line of words ends before that too.
+the mouse is over the field, the buttons of the mode and the model show beside
+it, and the last line of words ends before them too.
 """
 pane_foot(p::AgentPane, e, room) = begin
   s = p.session
@@ -1687,7 +1821,7 @@ pane_foot(p::AgentPane, e, room) = begin
   end
   # While the model's button shows, the words flow round it: the last line ends before it, and its last words go onto
   # a new line when they'd reach it. The room stays while the mouse is on the send button, whose pill then covers it.
-  model_room = model_shows(p, e) ? model_wide(p, e) + MODEL_GAP : 0px
+  model_room = model_shows(p, e) ? buttons_wide(p, e) + MODEL_GAP : 0px
   end_room(sub) == model_room || (ties(sub).end_room = model_room)
   # The ends come from the first line as it was last laid out. When it's laid out at another height, the words go again.
   pane_layout!(sub, room_for(one_line(sub, line)))
@@ -1709,7 +1843,7 @@ pane_foot(p::AgentPane, e, room) = begin
   shows = model_shows(p, e) && !ishovered(pane_button(p, :send))
   # What the slot leaves for its words: less its ends, the send button and the gap before it, and the room at each side of the words.
   # While the model's button shows, the words of the hint stop before it.
-  words_room = pane_wide(p, e) - 2(PANE_X - 4px) - left - right - (SEND_ROOM - 28px) - 28px - 8px - (shows ? model_wide(p, e) + SEND_ROOM - 28px : 0px)
+  words_room = pane_wide(p, e) - 2(PANE_X - 4px) - left - right - (SEND_ROOM - 28px) - 28px - 8px - (shows ? buttons_wide(p, e) + SEND_ROOM - 28px : 0px)
   empty = sub.buf.lines == [""]
   text = empty ? Stack(width(grow=grow), height(tall), Alignment.Start,
                        Row(width(grow=grow), height(tall), Alignment.Center,
@@ -1719,8 +1853,11 @@ pane_foot(p::AgentPane, e, room) = begin
     Column(width(grow=grow), Alignment.Start, pictures..., Box(width(grow=grow), padding(0px, 4px), text)),   # one line of words is as tall as the button, or taller
     Box(fixed(28px), height(over + 28px + drop)))
   # The buttons are over the words, at their right end. The last line of words ends before the model's button, and the send button opens over it.
+  # The mode's button is at the left of the model's, a little closer to it than the model's is to Send
+  mode = has_modes(p, e) ? (pane_button(p, :mode),) : ()
+  pair = shows ? (Row(Alignment.Start, padding(over, 0px, drop, 0px), child_gap=MODE_GAP, mode..., pane_button(p, :model)),) : ()   # top, right, bottom, left
   buttons = Row(width(grow=grow), Alignment.Start, justify=Alignment.End, child_gap=SEND_ROOM - 28px,
-    (shows ? (Box(padding(over, 0px, drop, 0px), pane_button(p, :model)),) : ())...,
+    pair...,
     Box(padding(over, 0px, drop, 0px), pane_button(p, s !== nothing && s.busy && empty ? :stop : :send)))
   holder = pane_slot(p)
   holder.inside = Row(width(grow=grow), padding(6px, right, 6px, left), radius(ends),   # top, right, bottom, left
@@ -1733,14 +1870,14 @@ end
 pane_slot(p::AgentPane) = get!(() -> own!(p, PaneSlot(of=p)), p.parts, :slot)
 
 """
-True while the model's button of the pane `p` shows: while the mouse is over
-the slot that you type in, as it was last drawn, and while the button's menu
-is open.
+True while the model's button of the pane `p` shows, and the mode's: while
+the mouse is over the slot that you type in, as it was last drawn, and while
+the menu of either is open.
 """
 model_shows(p::AgentPane, e) = begin
   w = window_of(e)
   w === nothing && return false
-  any(q -> q.key == MODEL_MENU, popups(w)) && return true
+  any(q -> q.key in (MODEL_MENU, MODE_MENU), popups(w)) && return true
   r = rect(pane_slot(p))
   r === nothing && return false
   x, y = w.mouse
@@ -1806,6 +1943,14 @@ describe(b::PaneButton) = begin
     Row(fixed(model_wide(p, e)), height(28px), Alignment.Center, padding(10px, 0px), child_gap=5px, radius(14px), name="Model",
         background(solid_on_glass(e, over || open ? 0.16 : 0.07)),
       Box(label(model_words(p, e), model_face(e).size, color=ink)),
+      Icon("chevron-down", size=8px, color=ink))
+  elseif b.action == :mode
+    w = window_of(e)
+    open = w !== nothing && any(q -> q.key == MODE_MENU, popups(w))
+    ink = over || open ? colours.ink : colours.dim
+    Row(fixed(mode_wide(p, e)), height(28px), Alignment.Center, padding(10px, 0px), child_gap=5px, radius(14px), name="Mode",
+        background(solid_on_glass(e, over || open ? 0.16 : 0.07)),
+      Box(label(mode_words(p, e), model_face(e).size, color=ink)),
       Icon("chevron-down", size=8px, color=ink))
   elseif b.action == :unattach
     Box(fixed(20px), height(20px), radius(10px), Alignment.Center, justify=Alignment.Center, name="Take away",
@@ -1876,6 +2021,7 @@ onkey(b::PaneButton, ev::KeyPress{Keys.mouse_left}) = begin
   p, s = b.of, b.of.session
   b.action == :agent && return (hide_tooltip!(ev.window); choose_agent!(p, b, ev.window); handled)
   b.action == :model && return (hide_tooltip!(ev.window); choose_model!(p, b, ev.window); handled)
+  b.action == :mode && return (hide_tooltip!(ev.window); choose_mode!(p, b, ev.window); handled)
   b.action == :send && send_words!(p)
   b.action == :stop && s !== nothing && stop!(s)
   b.action == :new && new_session!(p)
@@ -1894,6 +2040,7 @@ onmouse(b::PaneButton, ev::MouseMove) = begin
         b.action == :stop ? "Stop the agent. What it changed so far stays." :
         b.action == :new ? "End this session, and start a new one" : b.action == :agent ? "Choose the agent" :
         b.action == :model ? "Choose the model" :
+        b.action == :mode ? "Choose how much $(pane_agent(b.of, editor(b.of))) asks you. ⇧Tab changes it too." :
         b.action == :unattach ? "Don't send this picture" : ""
   r = isempty(tip) ? nothing : rect(b)
   r === nothing || show_tooltip!(ev.window, tip_label(tip), r.left, r.top, r.width, r.height; placement=:bottom, gap=6px)
@@ -2234,7 +2381,7 @@ load_talk!(p::AgentPane, e) = begin
   s = p.session
   if s === nothing
     agent = !isempty(kept.agent) ? kept.agent : SESSION_COMMAND[] === nothing ? agent_kind(e.ai).name : e.ai
-    s = p.session = AgentSession(agent=agent, dir=dirname(abspath(p.file)), file=p.file, turns=by_turns(agent), model=chosen_model(agent))
+    s = p.session = AgentSession(agent=agent, dir=dirname(abspath(p.file)), file=p.file, turns=by_turns(agent), model=chosen_model(agent), mode=chosen_mode(agent))
   end
   s.id, s.items = kept.id, kept.items
   # The model that the session worked with goes on with it. A file with none has the model that you chose last.

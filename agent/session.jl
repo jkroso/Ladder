@@ -39,7 +39,8 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
        BESIDE_COMMANDS, goes_beside, beside_command, run_beside!, beside_said,
        ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, CLAUDE_SESSIONS, SESSIONS_MOST,
        TITLE_READS, claude_folders, quick_field, claude_said, claude_title, claude_sessions, claude_history,
-       acp_list!, acp_sessions, session_loaded!, resume!, pane_agent, on_page
+       acp_list!, acp_sessions, session_loaded!, resume!, pane_agent, on_page, claude_mode, ASKS_YOU, mode!,
+       mode_note, mode_answer!, acp_mode
 
 "Words that you gave the agent. `about` is what the window showed then, like the heading that the caret was under. `pictures` are the files of the pictures that went with them, and `changed` is how many of the agent's replies you had changed."
 @def mutable struct YouSaid
@@ -145,6 +146,7 @@ program has stopped. `busy` is true while the agent works on what you said.
   running::String = ""         # the model that the agent says it works with now, by its full name, or "" before it says
   was_model::String = ""       # the model before the change that Ladder asked Claude Code for, which comes back if Claude Code says no
   later::Any = nothing         # a note on a new model, with whether it's bad, to show when the agent has done: see `model_note!`
+  mode::String = ""            # how much the agent asks you, by Ladder's name for it, or "" for the agent's usual mode: see "how much an agent asks you"
   talk::Any = nothing          # Ladder's talk with Antigravity's program: see `AcpTalk`
   repl::Any = nothing          # the Julia code that the agent runs inside Ladder: see "the code that an agent runs"
   brief::String = ""           # what the agent is told of where it is, when it's other than what a pane's session is told
@@ -202,8 +204,11 @@ session_options(s::AgentSession) = begin
   ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
    "--permission-prompt-tool", "stdio", "--append-system-prompt", session_brief(s),
    (isempty(s.model) ? String[] : ["--model", s.model])..., (isempty(id) ? String[] : ["--resume", id])...,
-   "--mcp-config", code_config(s), "--allowedTools", "mcp__ladder__julia", looks..., rule...]
+   claude_mode(s)..., "--mcp-config", code_config(s), "--allowedTools", "mcp__ladder__julia", looks..., rule...]
 end
+
+"The option that starts Claude Code in the mode of the session `s`, when that's other than its usual one"
+claude_mode(s::AgentSession) = (own = isempty(s.mode) ? nothing : mode_name(s.agent, s.mode); own === nothing || own in ("", "default") ? String[] : ["--permission-mode", own])
 
 "True while the program of the session `s` runs"
 running(s::AgentSession) = s.process !== nothing && process_running(s.process)
@@ -424,6 +429,51 @@ model!(s::AgentSession, id::AbstractString) = begin
   s
 end
 
+"Claude Code's tools that ask you a question, which only you can answer, so Ladder doesn't allow them by itself"
+const ASKS_YOU = ("AskUserQuestion",)
+
+"""
+Make the mode `id` the one that the session `s` is in, by Ladder's name for
+it: see "how much an agent asks you". The programs of Claude Code and
+Antigravity change their mode while they run. Any other program, and one
+that has stopped or still starts, gets the mode when it starts. In "Never
+ask", what the agent asks for now is allowed.
+"""
+mode!(s::AgentSession, id::AbstractString) = begin
+  id = String(id)
+  own = mode_name(s.agent, id)
+  (own === nothing || s.mode == id) && return s
+  was, s.mode = s.mode, id
+  if speaks_acp(s) && running(s) && s.talk !== nothing && s.talk.ready
+    isempty(own) || own == mode_name(s.agent, was) || acp_call!(s, "session/set_mode", Dict("sessionId" => s.id, "modeId" => own), (:mode, id, was))
+  elseif !s.turns && !speaks_acp(s) && running(s)
+    tell!(s, Dict("type" => "control_request", "request_id" => "ladder-mode-$(s.asked += 1)", "request" => Dict("subtype" => "set_permission_mode", "mode" => own)))
+  end
+  if id == "never"
+    for it in s.items
+      it isa AgentWants && it.answer == :none && !(it.tool in ASKS_YOU) && answer!(s, it, true)
+    end
+  end
+  isempty(s.items) || model_note!(s, mode_note(s.agent, id))
+  s.version += 1
+  s
+end
+
+"The note that says that the agent called `agent` is now in the mode `id`"
+mode_note(agent, id) = (m = mode_of(id); m === nothing ? "" : "$agent is in $(m.name) mode now. It $(lowercasefirst(m.about))")
+
+"""
+Take Claude Code's answer `r` to a change of mode that Ladder asked for.
+When it says no, it stays in the mode that it was in, which it says in a line
+of its own, and the session says why.
+"""
+mode_answer!(s::AgentSession, r) = begin
+  json_field(r, "subtype") == "success" && return s
+  why = json_field(r, "error")
+  model_note!(s, "$(s.agent) didn't change its mode" * (why isa String && !isempty(why) ? ": $why" : "."), true)
+  s
+end
+
 """
 Show the note `words` on the model of the session `s`. While the agent
 works, it waits for the agent to finish, so it doesn't split what the
@@ -475,9 +525,14 @@ take_line!(s::AgentSession, line::AbstractString) = begin
     json_field(o, "subtype") == "commands_changed" && commands!(s, claude_commands(json_field(o, "commands")))
     # Its /compact, or Claude Code itself when the session grew long
     json_field(o, "subtype") == "compact_boundary" && note!(s, "$(s.agent) summed up what was said so far, to make room.")
+    # Its mode, at the start of each turn and when it changes, as when the agent leaves its plan mode
+    own = json_field(o, "permissionMode")
+    own isa String && (now = mode_from(s.agent, own, s.mode); now === nothing || (s.mode = now))
   elseif kind == "control_response"
     r = json_field(o, "response")
-    json_field(r, "request_id") == "ladder-start" ? commands!(s, claude_commands(json_field(json_field(r, "response"), "commands"))) : model_answer!(s, r)
+    asked = json_field(r, "request_id")
+    asked == "ladder-start" ? commands!(s, claude_commands(json_field(json_field(r, "response"), "commands"))) :
+      asked isa String && startswith(asked, "ladder-mode-") ? mode_answer!(s, r) : model_answer!(s, r)
   elseif kind == "stream_event"
     stream_event!(s, json_field(o, "event"))
   elseif kind == "assistant"
@@ -511,6 +566,8 @@ take_line!(s::AgentSession, line::AbstractString) = begin
     if json_field(r, "subtype") == "can_use_tool" && id isa String && name isa String
       input = json_field(r, "input")
       command = json_field(input, "command")
+      # In "Never ask", Ladder allows it. A question for you still shows, as only you can answer it.
+      s.mode == "never" && !(name in ASKS_YOU) && return (answer!(s, AgentWants(id=id, tool=name, input=input), true); s.version += 1; s)
       push!(s.items, AgentWants(id=id, tool=name, input=input, words=lowercasefirst(tool_words(name, input)),
                                 detail=name == "Bash" && command isa String ? command : ""))
     end
@@ -623,11 +680,11 @@ tool_icon(name::AbstractString) =
 # pane shows Allow and Refuse. Ladder ran `agy -p` and `grok -p` before, which
 # have no one to ask, and which can't take a tool from Ladder.
 #
-# A session with Antigravity is in its accept-edits mode: it changes files in
-# the session's folder without asking, and asks before anything else that its
-# settings don't allow. Grok has no such mode to set. It asks as its own
-# settings say: with `permission_mode = "always-approve"` in
-# ~/.grok/config.toml it never asks.
+# A session with Antigravity is in the mode that you chose, or else in its
+# accept-edits mode: it changes files in the session's folder without asking,
+# and asks before anything else that its settings don't allow. Grok has no
+# modes to set. It asks as its own settings say, unless you chose "Never ask":
+# see "how much an agent asks you".
 #
 # Grok's program also sends lines of its own, whose method starts with
 # `_x.ai/`: how its tool servers start, its hooks, its notices. Ladder
@@ -693,6 +750,9 @@ acp_session!(s::AgentSession) = begin
   # An earlier session that you chose is loaded: the agent then says again all that was said in it. See "the commands of a session".
   s.loading ? acp_call!(s, "session/load", params, :load) : acp_call!(s, "session/resume", params, :resume)
 end
+
+"The name that the ACP program of the session `s` has for the session's mode, or \"\" when the agent has no modes of its own, as Grok hasn't"
+acp_mode(s::AgentSession) = something(mode_name(s.agent, isempty(s.mode) ? get(USUAL_MODES, agent_kind(s.agent).name, "") : s.mode), "")
 
 "The program of the session `s` has the session. It gets the session's model, when that's another than the one it works with, and then what you said meanwhile."
 acp_model!(s::AgentSession) = isempty(s.model) || s.model == s.running ? acp_ready!(s) :
@@ -808,11 +868,17 @@ acp_answer!(s::AgentSession, what, result, error) = begin
     id isa String && (s.id = id)
     model = json_field(json_field(result, "models"), "currentModelId")
     model isa String && (s.running = model)
-    # Grok has no accept-edits mode: it asks as its own settings say
-    agent_kind(s.agent).name == "Antigravity" ? acp_call!(s, "session/set_mode", Dict("sessionId" => s.id, "modeId" => "accept-edits"), :mode) : acp_model!(s)
+    # Grok has no modes of its own: it asks as its own settings say
+    own = acp_mode(s)
+    isempty(own) ? acp_model!(s) : acp_call!(s, "session/set_mode", Dict("sessionId" => s.id, "modeId" => own), :mode)
   elseif what == :mode
-    error === nothing || note!(s, "$(s.agent) didn't take its accept-edits mode, so it can ask before each change: $why", true)
+    m = mode_of(isempty(s.mode) ? get(USUAL_MODES, agent_kind(s.agent).name, "") : s.mode)
+    error === nothing || note!(s, "$(s.agent) didn't change to $(m === nothing ? acp_mode(s) : m.name) mode, so it can ask more than that mode would: $why", true)
     acp_model!(s)
+  elseif what isa Tuple && first(what) == :mode
+    # A mode that you chose while the program ran. When the agent says no, the session says why, and is in the mode before.
+    _, asked, was = what
+    error === nothing || s.mode != asked || ((s.mode = was); model_note!(s, "$(s.agent) didn't change its mode: $why", true))
   elseif what isa Tuple && first(what) == :model
     _, asked, was = what
     if error === nothing
@@ -858,6 +924,10 @@ acp_update!(s::AgentSession, u) = begin
     acp_step!(s, u)
   elseif kind == "available_commands_update"
     commands!(s, acp_commands(json_field(u, "availableCommands")))
+  elseif kind == "current_mode_update"
+    # The agent changed its mode, or said the mode that Ladder asked for
+    own = json_field(u, "currentModeId")
+    own isa String && (now = mode_from(s.agent, own, s.mode); now === nothing || (s.mode = now))
   elseif kind == "user_message_chunk" && s.loading
     # What you said in an earlier session, which the agent says again as it loads the session
     words = json_field(json_field(u, "content"), "text")
@@ -926,8 +996,9 @@ acp_asks!(s::AgentSession, id, params) = begin
   # The agent's Julia code runs in Ladder without this question: the sandbox asks you before a step of it that could harm
   code_tool(tool) && return acp_choose!(s, AgentWants(input=(id, json_field(params, "options"))), "allow_once")
   input = acp_input(json_field(call, "rawInput"))
-  # Nor does reading a picture that `look()` saved, which is in a folder of Ladder's and not in the session's
-  tool == "Read" && a_look(json_field(input, "file_path")) && return acp_choose!(s, AgentWants(input=(id, json_field(params, "options"))), "allow_once")
+  # Nor does reading a picture that `look()` saved, which is in a folder of Ladder's and not in the session's.
+  # In "Never ask", nothing asks you.
+  (s.mode == "never" || tool == "Read" && a_look(json_field(input, "file_path"))) && return acp_choose!(s, AgentWants(input=(id, json_field(params, "options"))), "allow_once")
   command = json_field(input, "command")
   push!(s.items, AgentWants(id=id isa String ? id : sprint(write_json, id), tool=tool, input=(id, json_field(params, "options")),
                             words=lowercasefirst(tool_words(tool, input)), detail=tool == "Bash" && command isa String ? command : ""))
@@ -1023,10 +1094,11 @@ end
 """
 The sandbox stopped the code `code` of the agent of the session `s` before
 the action `action`. The pane asks you, and this waits for your answer on
-the code's thread: true when you allow it. A turn that ends, or that you
+the code's thread: true when you allow it. In "Never ask", it's allowed. A turn that ends, or that you
 stop, answers no.
 """
 code_asks!(s::AgentSession, action, code) = begin
+  s.mode == "never" && return true   # in "Never ask", nothing asks you
   box = Channel{Bool}(1)
   on_main() do
     push!(s.items, AgentWants(id="ladder-code-$(length(s.items))", tool="Julia", words="$(action.words), with this Julia code", detail=String(code), input=box))

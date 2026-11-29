@@ -50,14 +50,15 @@ say() { printf '%s\n' "$1"; }
 done_() { say '{"type":"result","subtype":"success","is_error":false,"result":""}'; }
 # It's given Claude Code's options. A model like sonnet is claude-sonnet-5-5, and with none it's Opus.
 model=opus
+mode=default
 session=test-session
 # Ladder runs /usage beside a turn in a program of its own, which prints one line of JSON and ends, as `claude -p /usage --output-format json` does
 case " $* " in *' /usage '*)
   say '{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"Current week (all models): 50% used\nCurrent week (Fable): 11% used","local_command":"usage"}'
   exit 0 ;;
 esac
-while [ $# -gt 0 ]; do [ "$1" = "--model" ] && model="$2"; [ "$1" = "--resume" ] && session="$2"; shift; done
-say '{"type":"system","subtype":"init","session_id":"'"$session"'","model":"claude-'"$model"'-5-5"}'
+while [ $# -gt 0 ]; do [ "$1" = "--model" ] && model="$2"; [ "$1" = "--resume" ] && session="$2"; [ "$1" = "--permission-mode" ] && mode="$2"; shift; done
+say '{"type":"system","subtype":"init","session_id":"'"$session"'","model":"claude-'"$model"'-5-5","permissionMode":"'"$mode"'"}'
 while IFS= read -r line; do
   # Ladder's first line asks what the program can do. Its answer lists Claude Code's commands.
   case "$line" in *'"initialize"'*)
@@ -78,6 +79,12 @@ while IFS= read -r line; do
       model=${wants:-opus}
       say '{"type":"control_response","response":{"subtype":"success","request_id":"'"$asked"'","response":{"model":"claude-'"$model"'-5-5"}}}' ;;
     esac ;;
+  *'"set_permission_mode"'*)
+    # It says its new mode in a line of its own, as Claude Code 2.1.332 does
+    asked=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+    mode=$(printf '%s' "$line" | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p')
+    say '{"type":"control_response","response":{"subtype":"success","request_id":"'"$asked"'","response":{"mode":"'"$mode"'"}}}'
+    say '{"type":"system","subtype":"status","status":null,"permissionMode":"'"$mode"'","session_id":"'"$session"'"}' ;;
   *'"control_response"'*)
     case "$line" in
     *'"allow"'*)
@@ -230,7 +237,9 @@ while IFS= read -r line; do
     *'"sessionId":"gone"'*) say '{"jsonrpc":"2.0","error":{"code":-32002,"message":"Resource not found: gone"},"id":"'"$id"'"}' ;;
     *) sid=$(printf '%s' "$line" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p'); answer "$id" '{"sessionId":"'"$sid"'","models":{"currentModelId":"'"$model"'"}}' ;;
     esac ;;
-  *'"session/set_mode"'*) answer "$id" '{}' ;;
+  *'"session/set_mode"'*)
+    answer "$id" '{}'
+    update '{"sessionUpdate":"current_mode_update","currentModeId":"'"$(printf '%s' "$line" | sed -n 's/.*"modeId":"\([^"]*\)".*/\1/p')"'"}' ;;
   *'"session/set_model"'*)
     case "$line" in
     *'"modelId":"bad-model"'*) say '{"jsonrpc":"2.0","error":{"code":-32602,"message":"invalid model selection: model bad-model is not recognized\nAvailable models:\n  Gemini 4 Neon (High)"},"id":"'"$id"'"}' ;;
@@ -1154,7 +1163,7 @@ try
     "The lines on the screen of the last line of your words, and where the last of them ends"
     screen_lines() = pane.field.layout[end].content.lines
     words_end() = (s = last(last(screen_lines()).segs); s.x + s.w)
-    pane.field.buf.lines = ["Calculate the value of compute"]
+    pane.field.buf.lines = ["Calculate compute"]
     frames()
     words = (pane.field.width, length(screen_lines()), named("Agent foot").height)
     on_slot()
@@ -1162,11 +1171,11 @@ try
     button, send = named("Model"), named("Send")
     @test button !== nothing && K.model_words(pane, e) == "Opus 5.5"
     @test button.left + button.width <= send.left && button.top == send.top && button.height == send.height
-    # Words that end before it move for none of it
+    # Words that end before it, and before the mode's button at its left, move for none of them
     @test (pane.field.width, length(screen_lines()), named("Agent foot").height) == words
-    @test named("Typed words").left + words_end() + K.MODEL_GAP <= button.left
-    # A click beside it still goes to the words, and one on it goes to it
-    mouse_to(button.left - 20px, button.top + 14px)
+    @test named("Typed words").left + words_end() + K.MODEL_GAP <= named("Mode").left
+    # A click beside them still goes to the words, and one on it goes to it
+    mouse_to(named("Mode").left - 20px, button.top + 14px)
     @test named("Model") !== nothing && K.editor(K.hittest(w)) === pane.field
     mouse_to(button.left + 10px, button.top + 10px)
     @test K.hittest(w) isa K.PaneButton && K.hittest(w).action == :model
@@ -1176,7 +1185,7 @@ try
     text = "Calculate the current value of a gigawatt of compute, and the cost of it in a year"
     pane.field.buf.lines = [text]
     frames()
-    while words_end() <= pane.field.width - K.model_wide(pane, e) - K.MODEL_GAP
+    while words_end() <= pane.field.width - K.buttons_wide(pane, e) - K.MODEL_GAP
       text *= " more"
       pane.field.buf.lines = [text]
       frames()
@@ -1187,7 +1196,7 @@ try
     button, send = named("Model"), named("Send")
     after = [[s.text for s in vl.segs] for vl in screen_lines()]
     @test length(after) == length(before) + 1 && after[1:end-2] == before[1:end-1]
-    @test named("Typed words").left + words_end() + K.MODEL_GAP <= button.left
+    @test named("Typed words").left + words_end() + K.MODEL_GAP <= named("Mode").left
     @test named("Agent foot").height > tall && button.top == send.top
     # Its words are all still there, and the caret goes on them as they show
     @test join(join.(after)) == text
@@ -1319,6 +1328,136 @@ try
     e.remember = false
     K.pane_agent!(pane, "Claude")
     empty!(K.MODELS_CHOSEN[])
+    frames()
+  end
+
+  @testset "The mode's button says how much the agent asks you, and its menu or ⇧Tab changes it, also while the agent's program runs" begin
+    K.agent_mode(e) || (K.agent_mode!(e); frames(w, 3))
+    K.pane_agent!(pane, "Claude")
+    K.new_session!(pane)
+    empty!(K.MODES_CHOSEN[])
+    pane.field.buf.lines = [""]
+    frames()
+    # Each agent has the modes that it can be in. Grok has no modes of its own, and Codex never asks.
+    @test [m.name for m in K.agent_modes("Claude")] == ["Ask", "Edits", "Auto", "Plan", "Never ask"] == [m.name for m in K.agent_modes("Antigravity")]
+    @test [m.name for m in K.agent_modes("Grok")] == ["Ask", "Never ask"] && isempty(K.agent_modes("Codex"))
+    @test K.chosen_mode("Claude") == "ask" && K.chosen_mode("Antigravity") == "edits" && K.chosen_mode("Grok") == "ask" && K.chosen_mode("Codex") == ""
+    # The button shows at the left of the model's, while the mouse is over the box that you type in, and the words end before it
+    pane.field.buf.lines = [join(("Paint the shed" for _ in 1:6), " and ")]
+    on_slot()
+    mode, model, send = named("Mode"), named("Model"), named("Send")
+    @test mode !== nothing && K.mode_words(pane, e) == "Ask"
+    @test mode.left + mode.width + K.MODE_GAP == model.left && mode.top == model.top == send.top
+    seg = last(last(pane.field.layout[end].content.lines).segs)
+    @test named("Typed words").left + seg.x + seg.w + K.MODEL_GAP <= mode.left
+    pane.field.buf.lines = [""]
+    # Its menu lists the modes, each with what the agent does in it, and a tick on the one that it's in
+    click((mode.left + 10px, mode.top + 10px))
+    frames()
+    rows() = [r for r in flat(only(p for p in K.popups(w) if p.key == K.MODE_MENU).scene) if hasproperty(r.from, :name) && r.from.name == "Mode row"]
+    icons(r) = [x.from.from.name for x in flat(r) if hasproperty(x.from, :from) && x.from.from isa K.Icon]
+    @test [r.from.from.mode.name for r in rows()] == ["Ask", "Edits", "Auto", "Plan", "Never ask"]
+    @test icons(rows()[1]) == ["check"] && all(r -> isempty(icons(r)), rows()[2:end])
+    @test all(r -> r.top + r.height <= mode.top, rows()) && named("Model") !== nothing
+    # Before a session, a click chooses the mode that the session starts in
+    edits = rows()[2]
+    click((edits.left + 20px, edits.top + 10px))
+    @test !any(p -> p.key == K.MODE_MENU, K.popups(w)) && K.chosen_mode("Claude") == "edits" && K.mode_words(pane, e) == "Edits"
+    pane.field.buf.lines = ["Hello"]
+    K.send_words!(pane)
+    s = pane.session
+    ok = until(() -> !s.busy)
+    options = K.session_options(s)
+    @test ok && s.mode == "edits" && options[findfirst(==("--permission-mode"), options) + 1] == "acceptEdits"
+    # While the program runs, ⇧Tab puts Claude Code in its next mode, and the session says so. Tab alone doesn't.
+    n = length(items())
+    K.focus(pane.field)
+    key(Keys.tab, Keys.shft)
+    ok = until(() -> occursin("\"subtype\":\"set_permission_mode\"", last(heard_lines())) && occursin("\"mode\":\"auto\"", last(heard_lines())))
+    @test ok && length(items()) == n + 1 && s.mode == "auto" && K.chosen_mode("Claude") == "auto" && K.mode_words(pane, e) == "Auto"
+    @test last(items()) isa K.SessionNote && last(items()).words == "Claude is in Auto mode now. It asks only before a step that it can't undo." && !last(items()).bad
+    key(Keys.tab)
+    frames()
+    @test s.mode == "auto" && !occursin("\"mode\":\"plan\"", last(heard_lines()))
+    # The agent can change its mode itself, as when it leaves its plan mode, and the button follows
+    K.take_line!(s, """{"type":"system","subtype":"status","permissionMode":"plan"}""")
+    @test s.mode == "plan" && K.mode_words(pane, e) == "Plan" && K.chosen_mode("Claude") == "auto"
+    # In Never ask, Claude Code is in its bypassPermissions mode, and Ladder allows what it still asks for, with no question
+    K.pane_mode!(pane, "never")
+    ok = until(() -> s.mode == "never" && occursin("\"mode\":\"bypassPermissions\"", last(heard_lines())))
+    pane.field.buf.lines = ["Please run it"]
+    K.send_words!(pane)
+    ok = ok && until(() -> !s.busy)
+    @test ok && !any(it -> it isa K.AgentWants, items()[n+1:end]) && last(items()).text == "It ran."
+    @test any(l -> occursin("\"behavior\":\"allow\"", l) && occursin("\"request_id\":\"r1\"", l), heard_lines())
+    # A question that waits when you choose Never ask is allowed then
+    K.pane_mode!(pane, "ask")
+    ok = until(() -> occursin("\"mode\":\"default\"", last(heard_lines())))
+    pane.field.buf.lines = ["Please run it"]
+    K.send_words!(pane)
+    ok = ok && until(() -> last(items()) isa K.AgentWants)
+    wants = last(items())
+    K.pane_mode!(pane, "never")
+    ok = ok && until(() -> !s.busy)
+    # The note on the mode waits for the turn to end, so it doesn't split what the agent says
+    @test ok && wants.answer == :allowed && items()[end-1].text == "It ran." && last(items()).words == "Claude is in Never ask mode now. It takes every step without asking you."
+    # Antigravity starts in the mode that you chose for it, and changes its mode while it runs
+    K.pane_mode!(pane, "ask")
+    K.pane_agent!(pane, "Antigravity")
+    frames()
+    @test K.mode_words(pane, e) == "Edits"
+    K.pane_mode!(pane, "auto")
+    pane.field.buf.lines = ["Read the plan"]
+    K.send_words!(pane)
+    g = pane.session
+    ok = until(() -> !g.busy)
+    started = acp_lines()[findlast(l -> occursin("\"method\":\"initialize\"", l), acp_lines()):end]
+    @test ok && g.mode == "auto" && occursin("\"method\":\"session/set_mode\"", started[3]) && occursin("\"modeId\":\"auto\"", started[3])
+    K.pane_mode!(pane, "plan")
+    ok = until(() -> occursin("\"modeId\":\"plan\"", last(acp_lines())))
+    @test ok && g.mode == "plan" && last(g.items).words == "Antigravity is in Plan mode now. It reads and makes a plan, and changes nothing."
+    # In Never ask, Antigravity is in its auto mode, and Ladder allows each step that it asks for
+    K.pane_mode!(pane, "never")
+    ok = until(() -> occursin("\"modeId\":\"auto\"", last(acp_lines())))
+    @test ok && g.mode == "never" && K.mode_words(pane, e) == "Never ask"
+    n = length(g.items)
+    pane.field.buf.lines = ["Please run it"]
+    K.send_words!(pane)
+    ok = until(() -> !g.busy)
+    @test ok && !any(it -> it isa K.AgentWants, g.items[n+1:end]) && last(g.items).text == "It ran."
+    @test any(l -> occursin("\"id\":\"7\"", l) && occursin("\"optionId\":\"allow\"", l), acp_lines())
+    # From Never ask back to Auto, its mode is the same, so Ladder only stops allowing by itself
+    before = length(acp_lines())
+    K.pane_mode!(pane, "auto")
+    frames()
+    @test g.mode == "auto" && length(acp_lines()) == before
+    # Grok has no modes to set, but in Never ask Ladder allows each step that it asks for too
+    K.pane_agent!(pane, "Grok")
+    frames()
+    @test K.mode_words(pane, e) == "Ask"
+    K.pane_mode!(pane, "never")
+    pane.field.buf.lines = ["Please run it"]
+    K.send_words!(pane)
+    r = pane.session
+    ok = until(() -> !r.busy && last(r.items) isa K.AgentReply)
+    @test ok && r.agent == "Grok" && !any(it -> it isa K.AgentWants, r.items) && !any(l -> occursin("session/set_mode", l) && occursin("grok-1", l), acp_lines())
+    # Codex never asks, so it has no button
+    K.pane_agent!(pane, "Codex")
+    on_slot()
+    @test named("Mode") === nothing && named("Model") !== nothing
+    # The settings file keeps the mode of each agent, and leaves out a mode that Ladder doesn't know
+    e.remember = true
+    K.mode_chosen!(e, "Claude", "plan")
+    @test occursin("\nmodes=Antigravity:auto,Claude:plan,Grok:never\n", read(K.settings_file(), String))
+    empty!(K.MODES_CHOSEN[])
+    K.load_settings!(e)
+    @test K.MODES_CHOSEN[] == Dict("Claude" => "plan", "Antigravity" => "auto", "Grok" => "never")
+    write(K.settings_file(), replace(read(K.settings_file(), String), "modes=" => "modes=Codex:yolo,"))
+    K.load_settings!(e)
+    @test K.MODES_CHOSEN[] == Dict("Claude" => "plan", "Antigravity" => "auto", "Grok" => "never")
+    e.remember = false
+    K.pane_agent!(pane, "Claude")
+    empty!(K.MODES_CHOSEN[])
     frames()
   end
 

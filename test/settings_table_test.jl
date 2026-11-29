@@ -40,13 +40,14 @@ simple(v) = v isa Dict ? sort!([string(k) => simple(x) for (k, x) in v]) : v isa
 "Every setting that the settings file keeps, with what the sidebar of `e` lists"
 state(e) = Pair{Symbol,Any}[[f => simple(getfield(e, f)) for f in FIELDS]...,
   :listed => basename.(e.listed),
-  :agentshidden => simple(K.AGENTS_HIDDEN[]), :models => simple(K.MODELS_CHOSEN[]), :pagecard => simple(K.PAGE_CARD_CHOSEN[]),
+  :agentshidden => simple(K.AGENTS_HIDDEN[]), :models => simple(K.MODELS_CHOSEN[]), :modes => simple(K.MODES_CHOSEN[]), :pagecard => simple(K.PAGE_CARD_CHOSEN[]),
   (Symbol("term.", f) => getfield(K.TERM_SETTINGS, f) for f in TERM_FIELDS)...]
 
 "An editor with every setting as it is when Ladder first starts"
 usual() = begin
   K.AGENTS_HIDDEN[] = Set{String}()
   K.MODELS_CHOSEN[] = Dict{String,String}()
+  K.MODES_CHOSEN[] = Dict{String,String}()
   K.PAGE_CARD_CHOSEN[] = nothing
   foreach((f, v) -> setfield!(K.TERM_SETTINGS, f, v), TERM_FIELDS, TERM_USUAL)
   e = K.Editor()
@@ -59,6 +60,7 @@ other() = begin
   e = usual()
   K.AGENTS_HIDDEN[] = Set(["Grok"])
   K.MODELS_CHOSEN[] = Dict("Claude" => "opus", "Codex" => "gpt-5", "Grok" => "")
+  K.MODES_CHOSEN[] = Dict("Antigravity" => "auto", "Claude" => "plan")
   K.PAGE_CARD_CHOSEN[] = 600px
   foreach((f, v) -> setfield!(K.TERM_SETTINGS, f, v), TERM_FIELDS, TERM_OTHER)
   e.theme = :night; e.font = "Helvetica"; e.weight = 300; e.zoom = 1.5; e.widest = 800px; e.plain = true
@@ -116,7 +118,7 @@ const USUAL_STATE = [:theme => :sepia, :font => "Charter", :weight => 400, :zoom
   :wrap => true, :numbers => true, :shade => false, :beside => false, :indent => 2, :code_scale => 0.86,
   :code_font => ".SF NS Mono", :code_weight => 300, :guide => 0, :bundle => "Ladder", :rebound => [],
   :side => 230.0, :hidden => false, :right => true, :own => false, :pinned => false, :hide_bar => :never,
-  :listed => [], :agentshidden => [], :models => [], :pagecard => nothing, Symbol("term.caret") => :block,
+  :listed => [], :agentshidden => [], :models => [], :modes => [], :pagecard => nothing, Symbol("term.caret") => :block,
   Symbol("term.blink") => false, Symbol("term.copies") => false, Symbol("term.meta") => false,
   Symbol("term.bell") => :flash, Symbol("term.most") => 10000, Symbol("term.again") => true]
 
@@ -126,7 +128,8 @@ const OTHER_STATE = [:theme => :night, :font => "Helvetica", :weight => 300, :zo
   :code_font => "Menlo", :code_weight => 500, :guide => 100, :bundle => "VS Code",
   :rebound => ["bold" => "cmd+shift+b, ctrl+b", "save" => "ctrl+s"], :side => 300.0, :hidden => true,
   :right => false, :own => true, :pinned => true, :hide_bar => :full_screen, :listed => [],
-  :agentshidden => ["Grok"], :models => ["Claude" => "opus", "Codex" => "gpt-5", "Grok" => ""], :pagecard => 600.0,
+  :agentshidden => ["Grok"], :models => ["Claude" => "opus", "Codex" => "gpt-5", "Grok" => ""],
+  :modes => ["Antigravity" => "auto", "Claude" => "plan"], :pagecard => 600.0,
   Symbol("term.caret") => :underline, Symbol("term.blink") => true, Symbol("term.copies") => true,
   Symbol("term.meta") => true, Symbol("term.bell") => :none, Symbol("term.most") => 50000,
   Symbol("term.again") => false]
@@ -136,7 +139,7 @@ const USUAL_TEXT =
   "theme=sepia\nfont=Charter\nweight=400\nzoom=1.0\nwidth=780.0\nplain=false\nspelling=true\nupdates=true\n" *
   "autosave=false\npeeks=true\nagent=Claude\nglide=true\nwrap=true\nnumbers=true\nshade=false\nbeside=false\n" *
   "indent=2\ncode=0.86\ncodefont=.SF NS Mono\ncodeweight=300\nguide=0\nsidebar=230.0\nhidden=false\nright=true\n" *
-  "ownmessage=false\npinned=false\nhidebar=never\npagecard=\nagentshidden=\nmodels=\nterm.caret=block\n" *
+  "ownmessage=false\npinned=false\nhidebar=never\npagecard=\nagentshidden=\nmodels=\nmodes=\nterm.caret=block\n" *
   "term.blink=false\nterm.copies=false\nterm.meta=false\nterm.bell=flash\nterm.most=10000\nterm.again=true\n" *
   "keys=Ladder\n"
 
@@ -146,7 +149,7 @@ const OTHER_TEXT =
   "autosave=true\npeeks=false\nagent=Codex\nglide=false\nwrap=false\nnumbers=false\nshade=true\nbeside=true\n" *
   "indent=4\ncode=1.2\ncodefont=Menlo\ncodeweight=500\nguide=100\nsidebar=300.0\nhidden=true\nright=false\n" *
   "ownmessage=true\npinned=true\nhidebar=full_screen\npagecard=600.0\nagentshidden=Grok\n" *
-  "models=Claude:opus,Codex:gpt-5\nterm.caret=underline\nterm.blink=true\nterm.copies=true\nterm.meta=true\n" *
+  "models=Claude:opus,Codex:gpt-5\nmodes=Antigravity:auto,Claude:plan\nterm.caret=underline\nterm.blink=true\nterm.copies=true\nterm.meta=true\n" *
   "term.bell=none\nterm.most=50000\nterm.again=false\nkeys=VS Code\nkey.bold=cmd+shift+b, ctrl+b\nkey.save=ctrl+s\n"
 
 # What reading OTHER_TEXT changes in an editor with every setting as it first is. The model of Grok was "", which the file leaves out.
@@ -156,7 +159,8 @@ const OTHER_INTO_USUAL = [:theme => :night, :font => "Helvetica", :weight => 300
   :code_font => "Menlo", :code_weight => 500, :guide => 100, :bundle => "VS Code",
   :rebound => ["bold" => "cmd+shift+b, ctrl+b", "save" => "ctrl+s"], :side => 300.0, :hidden => true,
   :right => false, :own => true, :pinned => true, :hide_bar => :full_screen, :listed => [".dot.md", "a.md"],
-  :agentshidden => ["Grok"], :models => ["Claude" => "opus", "Codex" => "gpt-5"], :pagecard => 600.0,
+  :agentshidden => ["Grok"], :models => ["Claude" => "opus", "Codex" => "gpt-5"],
+  :modes => ["Antigravity" => "auto", "Claude" => "plan"], :pagecard => 600.0,
   Symbol("term.caret") => :underline, Symbol("term.blink") => true, Symbol("term.copies") => true,
   Symbol("term.meta") => true, Symbol("term.bell") => :none, Symbol("term.most") => 50000,
   Symbol("term.again") => false]
@@ -167,7 +171,7 @@ const USUAL_INTO_OTHER = [:theme => :sepia, :font => "Charter", :weight => 400, 
   :wrap => true, :numbers => true, :shade => false, :beside => false, :indent => 2, :code_scale => 0.86,
   :code_font => ".SF NS Mono", :code_weight => 300, :guide => 0, :bundle => "Ladder", :side => 230.0,
   :hidden => false, :right => true, :own => false, :pinned => false, :hide_bar => :never, :listed => ["a.md"],
-  :agentshidden => [], :models => [], :pagecard => nothing, Symbol("term.caret") => :block,
+  :agentshidden => [], :models => [], :modes => [], :pagecard => nothing, Symbol("term.caret") => :block,
   Symbol("term.blink") => false, Symbol("term.copies") => false, Symbol("term.meta") => false,
   Symbol("term.bell") => :flash, Symbol("term.most") => 10000, Symbol("term.again") => true]
 
@@ -346,6 +350,9 @@ const LINES = [
   "models=nocolon" => ([], [:models => []]),
   "models=" => ([], [:models => []]),
   "models=Claude:a:b" => ([:models => ["Claude" => "a:b"]], [:models => ["Claude" => "a:b"]]),
+  "modes=Antigravity:never" => ([:modes => ["Antigravity" => "never"]], [:modes => ["Antigravity" => "never"]]),
+  "modes=Claude:plan,Grok:yolo,nocolon" => ([:modes => ["Claude" => "plan"]], [:modes => ["Claude" => "plan"]]),
+  "modes=" => ([], [:modes => []]),
   "pagecard=500" => ([:pagecard => 500.0], [:pagecard => 500.0]),
   "pagecard=500.6" => ([:pagecard => 501.0], [:pagecard => 501.0]),
   "pagecard=100" => ([:pagecard => 240.0], [:pagecard => 240.0]),

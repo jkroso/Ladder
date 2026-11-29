@@ -17,7 +17,9 @@ export AGENT_KINDS, AGENTS_RENAMED, agent_renamed, AGENTS_HIDDEN, agent_listed!,
        agent_command, AgentModel, model_list, KNOWN_MODELS, AGENT_MODELS, MODELS_ASKING,
        MODELS_ASKED, agent_models, ask_models!, claude_models, claude_list, grok_models, grok_list,
        antigravity_models, antigravity_list, codex_models, pretty_model, model_of, model_name,
-       MODELS_CHOSEN, chosen_model, model_chosen!, models_setting, json_field, agent_json,
+       MODELS_CHOSEN, chosen_model, model_chosen!, models_setting, AgentMode, AGENT_MODES, MODE_NAMES,
+       USUAL_MODES, agent_modes, mode_of, mode_name, mode_from, MODES_CHOSEN, chosen_mode, mode_chosen!,
+       modes_setting, json_field, agent_json,
        AGENT_COMMAND, CLAUDE_LOGO, GROK_LOGO, OPENAI_LOGO, GEMINI_LOGO, ANTIGRAVITY_LOGO,
        AGENT_LOGOS, agent_logo, listed_agents, kind_command, agent_kind
 
@@ -312,6 +314,95 @@ end
 
 "The line of the settings file that keeps the model of each agent: each agent's name, a colon and the model, with commas between them"
 models_setting() = join(("$agent:$id" for (agent, id) in sort!(collect(MODELS_CHOSEN[])) if !isempty(id)), ',')
+
+# --- how much an agent asks you ---
+#
+# An agent asks you before a step that it may not take by itself, and the
+# pane shows Allow and Refuse. Its mode says which steps those are. The
+# button beside the model's button shows the mode of the agent's session,
+# and a click there chooses another. Claude Code and Antigravity each have
+# modes of their own, and change to another while they run. Grok has none:
+# it asks as its own settings say. In "Never ask", Ladder allows each step
+# that the agent asks for, so that you aren't asked, whatever the agent.
+
+"""
+How much an agent asks you before a step. `id` is Ladder's name for it,
+`name` is what the button and the menu say, and `about` says what the agent
+does in it.
+"""
+struct AgentMode
+  id::String
+  name::String
+  about::String
+end
+
+"The modes that Ladder knows, from the one that asks the most to the one that asks nothing"
+const AGENT_MODES = [
+  AgentMode("ask", "Ask", "Asks before it changes a file or runs a command."),
+  AgentMode("edits", "Edits", "Changes files in its folder without asking, and asks before a command."),
+  AgentMode("auto", "Auto", "Asks only before a step that it can't undo."),
+  AgentMode("plan", "Plan", "Reads and makes a plan, and changes nothing."),
+  AgentMode("never", "Never ask", "Takes every step without asking you.")]
+
+"""
+The modes of each agent, by Ladder's name, with the agent's own name for
+each. In "Never ask", Antigravity is in its auto mode, and Ladder allows
+what it still asks for. Grok's modes are Ladder's alone. An agent that's
+not here, like Codex, never asks.
+"""
+const MODE_NAMES = Dict(
+  "Claude" => Dict("ask" => "default", "edits" => "acceptEdits", "auto" => "auto", "plan" => "plan", "never" => "bypassPermissions"),
+  "Antigravity" => Dict("ask" => "default", "edits" => "accept-edits", "auto" => "auto", "plan" => "plan", "never" => "auto"),
+  "Grok" => Dict("ask" => "", "never" => ""))
+
+"The mode that a session of each agent is in when you haven't chosen one"
+const USUAL_MODES = Dict("Claude" => "ask", "Antigravity" => "edits", "Grok" => "ask")
+
+"The modes that the agent called `agent` can be in, in the order of `AGENT_MODES`: none for an agent that never asks"
+agent_modes(agent::AbstractString) = (named = get(MODE_NAMES, agent_renamed(agent), nothing); named === nothing ? AgentMode[] : [m for m in AGENT_MODES if haskey(named, m.id)])
+
+"The mode that Ladder calls `id`, or nothing"
+mode_of(id::AbstractString) = (k = findfirst(m -> m.id == id, AGENT_MODES); k === nothing ? nothing : AGENT_MODES[k])
+
+"The name of the mode `id` of the agent called `agent` in its own words, like acceptEdits. It's \"\" for a mode that's Ladder's alone, and nothing for one that the agent hasn't got."
+mode_name(agent::AbstractString, id::AbstractString) = get(get(MODE_NAMES, agent_renamed(agent), Dict{String,String}()), id, nothing)
+
+"""
+Ladder's name for the mode that the agent called `agent` calls `own`, or
+nothing. With `now`, the mode that the session is in, it's `now` when that's
+one of the modes that the agent calls `own`, as "Never ask" and "Auto" are
+for Antigravity.
+"""
+mode_from(agent::AbstractString, own::AbstractString, now::AbstractString="") = begin
+  named = get(MODE_NAMES, agent_renamed(agent), Dict{String,String}())
+  get(named, now, nothing) == own && return String(now)
+  for m in AGENT_MODES
+    get(named, m.id, nothing) == own && return m.id
+  end
+  nothing
+end
+
+"The mode of each agent that you chose last, by Ladder's name for it. The settings file keeps it."
+const MODES_CHOSEN = Ref(Dict{String,String}())
+
+"The mode that a new session of the agent called `agent` starts in, or \"\" for an agent that never asks"
+chosen_mode(agent::AbstractString) = begin
+  agent = agent_renamed(agent)
+  isempty(agent_modes(agent)) && return ""
+  id = get(MODES_CHOSEN[], agent, "")
+  mode_name(agent, id) === nothing ? get(USUAL_MODES, agent, "ask") : id
+end
+
+"Make the mode `id` the one that new sessions of the agent called `agent` start in. The settings keep it."
+mode_chosen!(e, agent::AbstractString, id::AbstractString) = begin
+  get(MODES_CHOSEN[], agent, "") == id && return e
+  MODES_CHOSEN[][String(agent)] = String(id)
+  save_settings!(e)
+  e
+end
+
+"The line of the settings file that keeps the mode of each agent: each agent's name, a colon and the mode, with commas between them"
+modes_setting() = join(("$agent:$id" for (agent, id) in sort!(collect(MODES_CHOSEN[])) if !isempty(id)), ',')
 
 "The value of `key` in the JSON object `o`, or nothing"
 json_field(o, key) = o isa JSONObject && (k = findfirst(==(key), o.keys); k !== nothing) ? o.values[k] : nothing

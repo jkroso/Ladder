@@ -294,13 +294,13 @@ end
 """
 The lines of the settings file that no row of SETTINGS makes: how wide the
 page's card of agent mode is, the agents that you took out of the lists, the
-model of each agent, the terminal's settings, the bundle of key bindings, and
+model of each agent, how much each agent asks you, the terminal's settings, the bundle of key bindings, and
 a line for each command that has other keys than the bundle's, like
 key.save=ctrl+s.
 """
 kept_text(e) = begin
   changed = join(["key.$name=$(e.rebound[name])\n" for name in sort!(collect(keys(e.rebound)))])
-  "pagecard=$(page_card_setting())\nagentshidden=$(join(sort!(collect(AGENTS_HIDDEN[])), ','))\nmodels=$(models_setting())\n$(term_settings_text())keys=$(e.bundle)\n$changed"
+  "pagecard=$(page_card_setting())\nagentshidden=$(join(sort!(collect(AGENTS_HIDDEN[])), ','))\nmodels=$(models_setting())\nmodes=$(modes_setting())\n$(term_settings_text())keys=$(e.bundle)\n$changed"
 end
 
 "Take the line of the settings file called `name`, when it's one of those that `kept_text` writes. Any other line is left out."
@@ -315,6 +315,9 @@ read_kept!(e, name, value) = begin
   elseif name == "models"
     # The model of each agent that you chose last, like Claude:sonnet, with commas between them. An agent that has another name now has other models.
     MODELS_CHOSEN[] = Dict(String(a) => String(m) for (a, m) in (split(pair, ':', limit=2) for pair in split(value, ',') if occursin(':', pair)) if !isempty(m) && !haskey(AGENTS_RENAMED, a))
+  elseif name == "modes"
+    # How much each agent asks you, as you chose last, like Antigravity:auto, with commas between them
+    MODES_CHOSEN[] = Dict(String(a) => String(m) for (a, m) in (split(pair, ':', limit=2) for pair in split(value, ',') if occursin(':', pair)) if mode_of(m) !== nothing)
   elseif startswith(name, "term.")
     # A setting of the terminal, like term.caret=bar
     read_term_setting!(chopprefix(name, "term."), value)
