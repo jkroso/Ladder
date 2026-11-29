@@ -4,7 +4,9 @@
 # `julia -O0 --project=. test/video_render_test.jl`
 
 @use Test: @test, @testset, @test_throws
+@use "../video/cut" => Cuts
 @use "../video/media" => Media
+@use "../video/compose" => Compose
 
 @testset "Media: ffmpeg/ffprobe binary lookup" begin
   ffmpeg = Media.find_bin("ffmpeg")
@@ -204,6 +206,335 @@ end
       listed = Media.list_project_media(proj)
       @test listed == ["a.mp4", "audio/e.m4a", "b.wav", "c.png", "clips/d.mov"]
       @test Media.list_project_media(joinpath(dir, "nonexistent")) == String[]
+    end
+  end
+end
+
+@testset "Compose: pure geometry, envelope, color, and cue helpers" begin
+  @testset "fade_alpha" begin
+    c = Cuts.Clip(id="c1", kind=:image, at=2.0, dur=4.0, fade_in=1.0, fade_out=1.0)
+    @test Compose.fade_alpha(c, 1.5) == 0.0
+    @test Compose.fade_alpha(c, 2.0) ≈ 0.0
+    @test Compose.fade_alpha(c, 2.5) ≈ 0.5
+    @test Compose.fade_alpha(c, 3.0) ≈ 1.0
+    @test Compose.fade_alpha(c, 4.0) ≈ 1.0
+    @test Compose.fade_alpha(c, 5.0) ≈ 1.0
+    @test Compose.fade_alpha(c, 5.5) ≈ 0.5
+    @test Compose.fade_alpha(c, 6.0) ≈ 0.0
+    @test Compose.fade_alpha(c, 6.5) == 0.0
+
+    # No fades: full alpha inside [at, at + dur]
+    c_flat = Cuts.Clip(id="c2", kind=:video, at=1.0, dur=2.0)
+    @test Compose.fade_alpha(c_flat, 0.99) == 0.0
+    @test Compose.fade_alpha(c_flat, 1.0) == 1.0
+    @test Compose.fade_alpha(c_flat, 2.0) == 1.0
+    @test Compose.fade_alpha(c_flat, 3.0) == 1.0
+    @test Compose.fade_alpha(c_flat, 3.01) == 0.0
+
+    # Overlapping fades take min(a_in, a_out)
+    c_short = Cuts.Clip(id="c3", kind=:video, at=0.0, dur=1.0, fade_in=1.0, fade_out=1.0)
+    @test Compose.fade_alpha(c_short, 0.5) ≈ 0.5
+  end
+
+  @testset "compute_fit_rect" begin
+    # 16:9 (1600x900) into 4:3 (400x300)
+    x, y, w, h = Compose.compute_fit_rect(1600, 900, 400, 300, "contain")
+    @test x ≈ 0.0 && y ≈ 37.5 && w ≈ 400.0 && h ≈ 225.0
+
+    x, y, w, h = Compose.compute_fit_rect(1600, 900, 400, 300, "cover")
+    @test x ≈ -200.0 / 3.0 && y ≈ 0.0 && w ≈ 1600.0 / 3.0 && h ≈ 300.0
+
+    # 4:3 (400x300) into 16:9 (1600x900)
+    x, y, w, h = Compose.compute_fit_rect(400, 300, 1600, 900, "contain")
+    @test x ≈ 200.0 && y ≈ 0.0 && w ≈ 1200.0 && h ≈ 900.0
+
+    x, y, w, h = Compose.compute_fit_rect(400, 300, 1600, 900, "cover")
+    @test x ≈ 0.0 && y ≈ -150.0 && w ≈ 1600.0 && h ≈ 1200.0
+
+    # Zero/non-positive dimensions guarded safely
+    @test Compose.compute_fit_rect(0, 100, 320, 180, "contain") == (0.0, 0.0, 320.0, 180.0)
+    @test Compose.compute_fit_rect(100, 100, 0, 180, "cover") == (0.0, 0.0, 0.0, 0.0)
+  end
+
+  @testset "parse_hex_rgba" begin
+    @test Compose.parse_hex_rgba("#102030") == (0x10, 0x20, 0x30, 0xff)
+    @test Compose.parse_hex_rgba("#f0a") == (0xff, 0x00, 0xaa, 0xff)
+    @test Compose.parse_hex_rgba("#f0a8") == (0xff, 0x00, 0xaa, 0x88)
+    @test Compose.parse_hex_rgba("#11223344") == (0x11, 0x22, 0x33, 0x44)
+    @test Compose.parse_hex_rgba("invalid", (0x01, 0x02, 0x03, 0x04)) == (0x01, 0x02, 0x03, 0x04)
+    @test Compose.parse_hex_rgba("#éé", (0x01, 0x02, 0x03, 0x04)) == (0x01, 0x02, 0x03, 0x04)
+    @test Compose.parse_hex_rgba("+123", (0x01, 0x02, 0x03, 0x04)) == (0x01, 0x02, 0x03, 0x04)
+    @test Compose.parse_hex_rgba("#gggggg", (0x01, 0x02, 0x03, 0x04)) == (0x01, 0x02, 0x03, 0x04)
+  end
+
+  @testset "active_cue" begin
+    caps = Cuts.Clip(id="subs", kind=:captions, dur=5.0, cues=[
+      Cuts.CaptionCue(0.5, 2.0, "First"),
+      Cuts.CaptionCue(2.0, 4.0, "Second"),
+    ])
+    @test Compose.active_cue(caps, 0.2) === nothing
+    @test Compose.active_cue(caps, 0.5).text == "First"
+    @test Compose.active_cue(caps, 1.99).text == "First"
+    @test Compose.active_cue(caps, 2.0).text == "Second"
+    @test Compose.active_cue(caps, 4.0).text == "Second"
+    @test Compose.active_cue(caps, 4.1) === nothing
+  end
+
+  @testset "build_color_matrix" begin
+    @test Compose.build_color_matrix(Dict{String,Float64}()) === nothing
+    @test Compose.build_color_matrix(Dict("brightness" => 0.0, "contrast" => 1.0, "saturation" => 1.0)) === nothing
+
+    mb = Compose.build_color_matrix(Dict("brightness" => 0.1))
+    @test mb isa Vector{Float32} && length(mb) == 20
+    @test mb[1] ≈ 1.0f0 && mb[5] ≈ 0.1f0 && mb[10] ≈ 0.1f0 && mb[15] ≈ 0.1f0 && mb[19] ≈ 1.0f0
+
+    mc = Compose.build_color_matrix(Dict("contrast" => 1.5))
+    @test mc isa Vector{Float32} && length(mc) == 20
+    @test mc[1] ≈ 1.5f0 && mc[5] ≈ -0.25f0
+
+    ms = Compose.build_color_matrix(Dict("saturation" => 0.0))
+    @test ms isa Vector{Float32} && length(ms) == 20
+    @test ms[1] ≈ 0.2126f0 && ms[2] ≈ 0.7152f0 && ms[3] ≈ 0.0722f0
+    @test ms[6] ≈ 0.2126f0 && ms[7] ≈ 0.7152f0 && ms[8] ≈ 0.0722f0
+  end
+end
+
+@testset "Compose: Skia offscreen rendering and overlays" begin
+  ffmpeg = Media.find_bin("ffmpeg")
+
+  mktempdir() do dir
+    # Solid red 100x100 PNG image
+    red_png = joinpath(dir, "red.png")
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0xff0000:s=100x100:d=0.1 -frames:v 1 $red_png`, stdout=devnull, stderr=devnull))
+    @test isfile(red_png)
+
+    # Synthetic blue 160x90 MP4 video
+    blue_mp4 = joinpath(dir, "blue.mp4")
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0x0040ff:s=160x90:r=30:d=1.0 -c:v libx264 -pix_fmt yuv420p -an $blue_mp4`, stdout=devnull, stderr=devnull))
+    @test isfile(blue_mp4)
+
+    cut = Cuts.Cut(width=320, height=180, fps=30.0, bg="#102030", clips=[
+      Cuts.Clip(
+        id="red_img", kind=:image, track="v1", src="red.png",
+        at=0.0, dur=3.0, fit="contain", fade_in=1.0,
+      ),
+      Cuts.Clip(
+        id="title", kind=:text, track="v2", text="TOP TITLE",
+        at=0.0, dur=3.0, pos="top", font_size=18.0, color="#ffffff", bg="#000000cc",
+      ),
+      Cuts.Clip(
+        id="subs", kind=:captions, track="v3", caption_style="bottom",
+        at=0.0, dur=3.0, font_size=16.0, color="#ffffff",
+        cues=[Cuts.CaptionCue(0.8, 2.5, "Active caption line")],
+      ),
+    ])
+
+    @testset "render_frame with image fade, text, and captions" begin
+      f0 = Compose.render_frame(cut, 0.0, joinpath(dir, "frame_0.png"); base_dir=dir)
+      f5 = Compose.render_frame(cut, 0.5, joinpath(dir, "frame_05.png"); base_dir=dir)
+      f1 = Compose.render_frame(cut, 1.0, joinpath(dir, "frame_1.png"); base_dir=dir)
+
+      @test isfile(f0) && isfile(f5) && isfile(f1)
+      @test read(f0)[1:4] == UInt8[0x89, 0x50, 0x4e, 0x47]
+
+      # Center pixel (160, 90): clear of top title & bottom captions
+      p0 = Compose.read_png_pixel(f0, 160, 90)
+      @test abs(Int(p0[1]) - 0x10) <= 2 && abs(Int(p0[2]) - 0x20) <= 2 && abs(Int(p0[3]) - 0x30) <= 2 && p0[4] == 0xff
+
+      # At t = 0.5, fade_in = 1.0 => ~50% blend of red (255,0,0) over #102030 (16,32,48)
+      p5 = Compose.read_png_pixel(f5, 160, 90)
+      @test 110 <= Int(p5[1]) <= 160
+      @test Int(p5[2]) <= 24
+      @test Int(p5[3]) <= 34
+      @test p5[4] == 0xff
+
+      # At t = 1.0, image is at full opacity => solid red at center
+      p1 = Compose.read_png_pixel(f1, 160, 90)
+      @test Int(p1[1]) >= 245 && Int(p1[2]) <= 10 && Int(p1[3]) <= 10 && p1[4] == 0xff
+
+      # At t = 1.0, caption cue (0.8..2.5) is active in the bottom region: bright white caption pixels exist there
+      bg = (0x10, 0x20, 0x30)
+      w1, h1, buf1 = Compose.read_png_rgba(f1)
+      @test w1 == 320 && h1 == 180
+      cap_has_white = false
+      for y in 135:175, x in 60:260
+        idx = 4 * (y * w1 + x) + 1
+        if Int(buf1[idx]) > 180 && Int(buf1[idx+1]) > 180 && Int(buf1[idx+2]) > 180
+          cap_has_white = true
+          break
+        end
+      end
+      @test cap_has_white
+
+      # At t = 0.0, caption cue is NOT active => bottom-center region stays pure bg #102030
+      w0, h0, buf0 = Compose.read_png_rgba(f0)
+      @test w0 == 320 && h0 == 180
+      cap_at_0 = false
+      for y in 140:175, x in 100:220
+        idx = 4 * (y * w0 + x) + 1
+        if buf0[idx] != bg[1] || buf0[idx+1] != bg[2] || buf0[idx+2] != bg[3]
+          cap_at_0 = true
+          break
+        end
+      end
+      @test !cap_at_0
+    end
+
+    @testset "render_frame with color fx, blur, crop, and ImageCache" begin
+      # Brightness boost on a dark gray image
+      gray_png = joinpath(dir, "gray.png")
+      run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0x404040:s=100x100:d=0.1 -frames:v 1 $gray_png`, stdout=devnull, stderr=devnull))
+      fx_cut = Cuts.Cut(width=160, height=90, bg="#000000", clips=[
+        Cuts.Clip(
+          id="fx_img", kind=:image, track="v1", src="gray.png",
+          at=0.0, dur=1.0, fit="cover",
+          crop=(0.25, 0.0, 0.0, 0.0),
+          fx=Dict("brightness" => 0.25, "blur" => 1.5),
+        ),
+      ])
+      fx_out = Compose.render_frame(fx_cut, 0.5, joinpath(dir, "fx_frame.png"); base_dir=dir)
+      # Left 25% is cropped away -> black bg
+      @test Compose.read_png_pixel(fx_out, 10, 45) == (0x00, 0x00, 0x00, 0xff)
+      # Right center has gray (64) + 0.25*255 (~64) ≈ 128
+      p_fx = Compose.read_png_pixel(fx_out, 110, 45)
+      @test 115 <= Int(p_fx[1]) <= 145 && abs(Int(p_fx[1]) - Int(p_fx[2])) <= 3
+
+      # ImageCache load, hit, and clear!
+      cache = Compose.ImageCache()
+      img1 = Compose.load_image!(cache, gray_png)
+      img2 = Compose.load_image!(cache, gray_png)
+      @test img1 != C_NULL && img1 == img2
+      @test length(cache.entries) == 1
+      Compose.clear!(cache)
+      @test isempty(cache.entries)
+    end
+
+    @testset "render_frame with synthetic video clip via ffmpeg_frame_image" begin
+      vcut = Cuts.Cut(width=320, height=180, fps=30.0, bg="#102030", clips=[
+        Cuts.Clip(id="vid", kind=:video, track="v1", src="blue.mp4", at=0.0, dur=1.0, fit="cover"),
+      ])
+      vf = Compose.render_frame(vcut, 0.3, joinpath(dir, "video_frame.png"); base_dir=dir)
+      @test isfile(vf)
+      vp = Compose.read_png_pixel(vf, 160, 90)
+      # Blue video frame should have strong blue channel and clearly differ from bg #102030
+      @test Int(vp[3]) > 180 && Int(vp[1]) < 60 && vp[4] == 0xff
+    end
+
+    @testset "render_overlay_png for text and captions" begin
+      text_clip = cut.clips[2]
+      text_png = Compose.render_overlay_png(text_clip, cut, joinpath(dir, "text_overlay.png"))
+      @test isfile(text_png)
+      @test read(text_png)[1:4] == UInt8[0x89, 0x50, 0x4e, 0x47]
+      # Bottom-left corner should be fully transparent
+      @test Compose.read_png_pixel(text_png, 2, 177)[4] == 0x00
+      # Top center area should have opaque/visible pixels
+      wt, ht, buft = Compose.read_png_rgba(text_png)
+      @test wt == 320 && ht == 180
+      has_text_alpha = false
+      for y in 5:60, x in 100:220
+        if buft[4 * (y * wt + x) + 4] > 0x00
+          has_text_alpha = true
+          break
+        end
+      end
+      @test has_text_alpha
+
+      # Text clip without pill background (drop-shadow legibility path)
+      nobg_clip = Cuts.Clip(id="t_nobg", kind=:text, text="Clean Title", at=0.0, dur=2.0,
+                            pos="center", font_size=22.0, color="#ffffff", bg="")
+      nobg_png = Compose.render_overlay_png(nobg_clip, cut, joinpath(dir, "nobg_overlay.png"))
+      @test Compose.read_png_pixel(nobg_png, 2, 2)[4] == 0x00
+      wn, hn, bufn = Compose.read_png_rgba(nobg_png)
+      @test any(y -> any(x -> bufn[4 * (y * wn + x) + 4] > 0x00, 80:240), 65:115)
+
+      cap_clip = cut.clips[3]
+      cap_png = Compose.render_overlay_png(cap_clip, cut, joinpath(dir, "cap_overlay.png"); cue=cap_clip.cues[1])
+      @test isfile(cap_png)
+      # Top-left corner should be fully transparent
+      @test Compose.read_png_pixel(cap_png, 2, 2)[4] == 0x00
+      # Bottom area should have non-zero alpha pixels
+      wc, hc, bufc = Compose.read_png_rgba(cap_png)
+      @test wc == 320 && hc == 180
+      has_cap_alpha = false
+      for y in 125:178, x in 60:260
+        if bufc[4 * (y * wc + x) + 4] > 0x00
+          has_cap_alpha = true
+          break
+        end
+      end
+      @test has_cap_alpha
+    end
+
+    @testset "draw_composition! clips and scales into sub-rect dst" begin
+      sub_out = joinpath(dir, "subrect.png")
+      info = Ref(Compose.Skia.sk_image_info_t(
+        C_NULL, Compose.Skia.SK_COLOR_TYPE_RGBA_8888, Compose.Skia.SK_ALPHA_TYPE_PREMUL,
+        Int32(200), Int32(120),
+      ))
+      surface = GC.@preserve info Compose.Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+      try
+        canvas = Compose.Skia.sk_surface_get_canvas(surface)
+        Compose.Skia.sk_canvas_clear(canvas, 0xff00ff00) # green surround
+        Compose.draw_composition!(canvas, cut, 1.0, (20.0, 15.0, 160.0, 90.0); base_dir=dir)
+        Compose._save_surface_png(surface, sub_out)
+      finally
+        Compose.Skia.sk_surface_unref(surface)
+      end
+      # Outside dst stays untouched green
+      @test Compose.read_png_pixel(sub_out, 5, 5) == (0x00, 0xff, 0x00, 0xff)
+      # Center of dst (20 + 80, 15 + 45) = (100, 60) is solid red from v1 image
+      ps = Compose.read_png_pixel(sub_out, 100, 60)
+      @test Int(ps[1]) >= 245 && Int(ps[2]) <= 10 && Int(ps[3]) <= 10 && ps[4] == 0xff
+    end
+
+    @testset "polish regressions: center-offset text pos, track stacking, NaN safety, long-token wrap" begin
+      # 1. Unified center-offset pos=(x, y) for :text
+      # On a 320x180 canvas, center is (160, 90); pos=(0, 0) draws at center, pos=(80, -40) draws around (240, 50)
+      t_center = Cuts.Clip(id="tc", kind=:text, text="HI", at=0.0, dur=1.0,
+                           pos=(0.0, 0.0), font_size=20.0, color="#ffffff", bg="#ff0000ff")
+      tc_png = Compose.render_overlay_png(t_center, cut, joinpath(dir, "t_center.png"))
+      @test Compose.read_png_pixel(tc_png, 160, 90)[4] == 0xff
+      @test Compose.read_png_pixel(tc_png, 240, 50)[4] == 0x00
+
+      t_off = Cuts.Clip(id="to", kind=:text, text="HI", at=0.0, dur=1.0,
+                        pos=(80.0, -40.0), font_size=20.0, color="#ffffff", bg="#ff0000ff")
+      to_png = Compose.render_overlay_png(t_off, cut, joinpath(dir, "t_off.png"))
+      @test Compose.read_png_pixel(to_png, 240, 50)[4] == 0xff
+      @test Compose.read_png_pixel(to_png, 160, 90)[4] == 0x00
+
+      # 2. Out-of-order track stacking: v2 listed BEFORE v1 still renders on top of v1
+      green_png = joinpath(dir, "green_top.png")
+      run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0x00ff00:s=100x100:d=0.1 -frames:v 1 $green_png`, stdout=devnull, stderr=devnull))
+      stack_cut = Cuts.Cut(width=160, height=90, bg="#000000", clips=[
+        Cuts.Clip(id="top_v2", kind=:image, track="v2", src="green_top.png", at=0.0, dur=2.0, fit="cover"),
+        Cuts.Clip(id="bot_v1", kind=:image, track="v1", src="red.png", at=0.0, dur=2.0, fit="cover"),
+      ])
+      stack_out = Compose.render_frame(stack_cut, 0.5, joinpath(dir, "stack.png"); base_dir=dir)
+      sp = Compose.read_png_pixel(stack_out, 80, 45)
+      @test Int(sp[2]) >= 245 && Int(sp[1]) <= 10 && Int(sp[3]) <= 10
+
+      # 3. NaN opacity, NaN crop, and NaN dst are guarded safely without throwing
+      nan_cut = Cuts.Cut(width=160, height=90, bg="#102030", clips=[
+        Cuts.Clip(id="nan_op", kind=:image, track="v1", src="red.png", at=0.0, dur=2.0, opacity=NaN),
+        Cuts.Clip(id="nan_crop", kind=:image, track="v2", src="green_top.png", at=0.0, dur=2.0,
+                  crop=(NaN, 0.0, 0.0, 0.0), opacity=0.0),
+      ])
+      nan_out = Compose.render_frame(nan_cut, 0.5, joinpath(dir, "nan_safe.png"); base_dir=dir)
+      @test Compose.read_png_pixel(nan_out, 80, 45) == (0x10, 0x20, 0x30, 0xff)
+
+      # 4. Long unspaced token and CJK wrapping split cleanly within max_w
+      font = Compose._clip_font(Cuts.Clip(kind=:text, font_size=18.0))
+      long_url = "https://example.com/very/long/unspaced/path/segment/that/must/wrap"
+      wrapped_url = Compose._wrap_text(font.raw, long_url, 120.0)
+      @test length(wrapped_url) > 1
+      @test join(wrapped_url) == long_url
+      @test all(line -> Compose._measure_text(font.raw, line) <= 120.0, wrapped_url)
+
+      cjk = "日本語のとても長い文章でスペースがありませんので折り返します"
+      wrapped_cjk = Compose._wrap_text(font.raw, cjk, 120.0)
+      @test length(wrapped_cjk) > 1
+      @test join(wrapped_cjk) == cjk
+      @test all(line -> Compose._measure_text(font.raw, line) <= 120.0, wrapped_cjk)
     end
   end
 end
