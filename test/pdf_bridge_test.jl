@@ -4,6 +4,8 @@
 @use Test: @test, @testset, @test_throws
 @use "../pdf/document" => PDFDoc
 @use "../pdf/bridge" => Bridge
+@use "../pdf/content_edit" => ContentEdit
+@use "../files/pictures" => Pictures
 
 const REPO_ROOT = dirname(@__DIR__)
 
@@ -487,6 +489,272 @@ const REPO_ROOT = dirname(@__DIR__)
       @test plan_doc.pages[1].width > 0 && plan_doc.pages[1].height > 0
 
       @test_throws ErrorException Bridge.inspect(joinpath(dir, "does_not_exist.pdf"))
+    end
+
+    @testset "Phase 2 Content Editing & True Stream-Level Redaction" begin
+      @test ContentEdit.has_mutool() == (ContentEdit.mutool_path() !== nothing)
+      if ContentEdit.has_mutool()
+        @test isfile(ContentEdit.mutool_path())
+      end
+
+      # Helper to render the center of a PDF bottom-left rect via files/pictures.jl pdf_part
+      # and return mean (r, g, b) in 0..255 (BGRA packed UInt32: B=low byte, G, R, A=high byte).
+      function sample_rect_center_rgb(pdf_path::AbstractString, page::Integer, rect::PDFDoc.Rect)
+        sz = Pictures.pdf_size(pdf_path, page)
+        @test sz !== nothing
+        pw, ph = sz
+        k = 2.0
+        cx_pdf = rect.x + rect.w / 2.0
+        cy_pdf = rect.y + rect.h / 2.0
+        # Convert PDF bottom-left center to top-left pixel coordinates
+        cx_px = cx_pdf * k
+        cy_px = (ph - cy_pdf) * k
+        w_px = 6
+        h_px = 6
+        px = Pictures.pdf_part(pdf_path, page, k, cx_px - w_px / 2.0, cy_px - h_px / 2.0, w_px, h_px)
+        @test px !== nothing && length(px) == w_px * h_px
+        rs = [Int((p >> 16) & 0xff) for p in px]
+        gs = [Int((p >> 8) & 0xff) for p in px]
+        bs = [Int(p & 0xff) for p in px]
+        (sum(rs) / length(rs), sum(gs) / length(gs), sum(bs) / length(bs))
+      end
+
+      # Helper to verify raw bytes (and decompressed streams when mutool is installed) do not contain secret
+      function verify_no_byte_leak(pdf_path::AbstractString, secret::AbstractString, tmpdir::AbstractString)
+        raw_bytes = read(pdf_path)
+        @test findfirst(codeunits(secret), raw_bytes) === nothing
+        if ContentEdit.has_mutool()
+          decomp = joinpath(tmpdir, "decomp_$(basename(pdf_path))")
+          run(Cmd(String[ContentEdit.mutool_path(), "clean", "-d", pdf_path, decomp]))
+          decomp_bytes = read(decomp)
+          @test findfirst(codeunits(secret), decomp_bytes) === nothing
+        end
+      end
+
+      # Locate target rects on form_path
+      ssn_hits = Bridge.search(form_path, "123-45-6789")
+      @test length(ssn_hits) == 1 && ssn_hits[1].page == 1 && !isempty(ssn_hits[1].quads)
+      ssn_rect = PDFDoc.union_rect(ssn_hits[1].quads)
+
+      blocks = ContentEdit.extract_text_blocks(form_path, 1)
+      @test !isempty(blocks)
+      inv_blocks = filter(b -> occursin("Invoice Total: \$100.00", b.text), blocks)
+      @test length(inv_blocks) == 1
+      inv_span = inv_blocks[1]
+      @test inv_span.page == 1
+      @test inv_span.rect.w > 50 && inv_span.rect.h > 8
+      @test inv_span.font_size ≈ 12.0 atol=1.0
+
+      backends = ContentEdit.has_mutool() ? [("mutool", true), ("fallback", false)] : [("fallback", false)]
+
+      for (label, use_mt) in backends
+        @testset "True Redaction ($(label))" begin
+          out_red = joinpath(dir, "redacted_$(label).pdf")
+          red = PDFDoc.Redaction(id="r1", page=1, rect=ssn_rect, color="#000000", label="")
+          ContentEdit.apply_redactions!(form_path, out_red, [red]; use_mutool=use_mt)
+          @test isfile(out_red)
+
+          # 1. page_text must NOT contain redacted digits
+          txt1, _ = Bridge.page_text(out_red, 1)
+          @test !occursin("123-45-6789", txt1)
+
+          # 2. search must find ZERO matches
+          @test isempty(Bridge.search(out_red, "123-45-6789"))
+
+          # 3. Raw & decompressed PDF bytes must NOT leak redacted digits
+          verify_no_byte_leak(out_red, "123-45-6789", dir)
+
+          # 4. Page 2, metadata, outline, and (for mutool) untouched Page 1 text remain intact
+          red_doc = Bridge.inspect(out_red)
+          @test length(red_doc.pages) == 2
+          @test red_doc.title == "Ladder Test Form"
+          @test red_doc.author == "Ladder"
+          @test length(red_doc.outline) == 2
+          @test occursin("Page Two Terms and Conditions", red_doc.page_texts[2])
+          if use_mt
+            @test occursin("Public Header", txt1)
+            @test occursin("Invoice Total: \$100.00", txt1)
+            @test !isempty(red_doc.fields)
+          end
+
+          # 5. Rendering the redacted rect via files/pictures.jl pdf_part shows dark/black pixels!
+          r_mean, g_mean, b_mean = sample_rect_center_rgb(out_red, 1, ssn_rect)
+          @test r_mean < 20.0 && g_mean < 20.0 && b_mean < 20.0
+
+          # 6. Custom color + overlay label redaction
+          out_labeled = joinpath(dir, "redacted_labeled_$(label).pdf")
+          red_lbl = PDFDoc.Redaction(id="r2", page=1, rect=ssn_rect, color="#880000", label="REDACTED")
+          ContentEdit.apply_redactions!(form_path, out_labeled, [red_lbl]; use_mutool=use_mt)
+          @test isempty(Bridge.search(out_labeled, "123-45-6789"))
+          verify_no_byte_leak(out_labeled, "123-45-6789", dir)
+          if use_mt
+            txt_lbl, _ = Bridge.page_text(out_labeled, 1)
+            @test occursin("REDACTED", txt_lbl)
+          end
+
+          # 7. In-place safety (in_path == out_path)
+          inplace_red = joinpath(dir, "inplace_red_$(label).pdf")
+          cp(form_path, inplace_red; force=true)
+          ContentEdit.apply_redactions!(inplace_red, inplace_red, [red]; use_mutool=use_mt)
+          @test isempty(Bridge.search(inplace_red, "123-45-6789"))
+          verify_no_byte_leak(inplace_red, "123-45-6789", dir)
+        end
+
+        @testset "In-Place Text Edit ($(label))" begin
+          out_ed = joinpath(dir, "edited_$(label).pdf")
+          edit = PDFDoc.TextEdit(
+            id="t1",
+            page=1,
+            rect=inv_span.rect,
+            original=inv_span.text,
+            replacement="Invoice Total: \$250.00",
+            font_name=inv_span.font_name,
+            font_size=inv_span.font_size,
+            color=inv_span.color
+          )
+          ContentEdit.apply_text_edits!(form_path, out_ed, [edit]; use_mutool=use_mt)
+          @test isfile(out_ed)
+
+          # 1. page_text contains replacement and does NOT contain old amount
+          txt1, spans1 = Bridge.page_text(out_ed, 1)
+          @test occursin("250.00", txt1)
+          @test !occursin("100.00", txt1)
+
+          # 2. search finds "250.00" on page 1 and does NOT find "100.00"
+          hits_new = Bridge.search(out_ed, "250.00")
+          @test length(hits_new) >= 1 && hits_new[1].page == 1
+          @test isempty(Bridge.search(out_ed, "100.00"))
+
+          # 3. Untouched text on page 1, page 2, metadata, and outline remain intact
+          @test occursin("Public Header", txt1)
+          ed_doc = Bridge.inspect(out_ed)
+          @test length(ed_doc.pages) == 2
+          @test ed_doc.title == "Ladder Test Form"
+          @test ed_doc.author == "Ladder"
+          @test length(ed_doc.outline) == 2
+          @test occursin("Page Two Terms and Conditions", ed_doc.page_texts[2])
+
+          # 4. Unicode replacement text
+          out_uni = joinpath(dir, "edited_unicode_$(label).pdf")
+          edit_uni = PDFDoc.TextEdit(
+            id="t_uni",
+            page=1,
+            rect=inv_span.rect,
+            original=inv_span.text,
+            replacement="Invoice Total: €250.00",
+            font_name=inv_span.font_name,
+            font_size=inv_span.font_size,
+            color="#112233"
+          )
+          ContentEdit.apply_text_edits!(form_path, out_uni, [edit_uni]; use_mutool=use_mt)
+          txt_uni, _ = Bridge.page_text(out_uni, 1)
+          @test occursin("€250.00", txt_uni)
+          @test !occursin("100.00", txt_uni)
+
+          # 5. Partial-line edit ("$100.00" -> "$999.99") + text deletion ("Public Header" -> "")
+          amt_rect = PDFDoc.union_rect(Bridge.search(form_path, "\$100.00")[1].quads)
+          pub_rect = PDFDoc.union_rect(Bridge.search(form_path, "Public Header")[1].quads)
+          out_partial = joinpath(dir, "edited_partial_$(label).pdf")
+          ContentEdit.apply_text_edits!(form_path, out_partial, [
+            PDFDoc.TextEdit(page=1, rect=amt_rect, original="\$100.00", replacement="\$999.99", font_name="Helvetica", font_size=12.0),
+            PDFDoc.TextEdit(page=1, rect=pub_rect, original="Public Header", replacement=""),
+          ]; use_mutool=use_mt)
+          txt_part, _ = Bridge.page_text(out_partial, 1)
+          @test occursin("999.99", txt_part)
+          @test !occursin("100.00", txt_part)
+          @test occursin("Invoice Total", txt_part)
+          @test !occursin("Public Header", txt_part)
+
+          # 6. In-place safety (in_path == out_path)
+          inplace_ed = joinpath(dir, "inplace_ed_$(label).pdf")
+          cp(form_path, inplace_ed; force=true)
+          ContentEdit.apply_text_edits!(inplace_ed, inplace_ed, [edit]; use_mutool=use_mt)
+          @test !isempty(Bridge.search(inplace_ed, "250.00"))
+          @test isempty(Bridge.search(inplace_ed, "100.00"))
+        end
+      end
+
+      @testset "Rotated 90° page redaction & text edit" begin
+        rot_doc = Bridge.inspect(form_path)
+        rot_doc.pages[1].rotation = 90
+        rot_path = joinpath(dir, "rot90.pdf")
+        Bridge.save_pdf(form_path, rot_path, rot_doc)
+        rot_ssn = PDFDoc.union_rect(Bridge.search(rot_path, "123-45-6789")[1].quads)
+        rot_inv = PDFDoc.union_rect(Bridge.search(rot_path, "Invoice Total: \$100.00")[1].quads)
+        for (label, use_mt) in backends
+          rot_red = joinpath(dir, "rot_red_$(label).pdf")
+          ContentEdit.apply_redactions!(rot_path, rot_red, [PDFDoc.Redaction(page=1, rect=rot_ssn)]; use_mutool=use_mt)
+          @test isempty(Bridge.search(rot_red, "123-45-6789"))
+          verify_no_byte_leak(rot_red, "123-45-6789", dir)
+
+          rot_ed = joinpath(dir, "rot_ed_$(label).pdf")
+          ContentEdit.apply_text_edits!(
+            rot_path, rot_ed,
+            [PDFDoc.TextEdit(page=1, rect=rot_inv, original="Invoice Total: \$100.00", replacement="Invoice Total: \$777.00")];
+            use_mutool=use_mt
+          )
+          t_rot, _ = Bridge.page_text(rot_ed, 1)
+          @test occursin("777.00", t_rot)
+          @test !occursin("100.00", t_rot)
+        end
+      end
+
+      @testset "Empty no-op safety, encrypted PDFs, and error handling" begin
+        # Empty redactions/edits in-place & to new path
+        noop_copy = joinpath(dir, "noop_copy.pdf")
+        ContentEdit.apply_redactions!(form_path, noop_copy, PDFDoc.Redaction[])
+        @test isfile(noop_copy) && filesize(noop_copy) == filesize(form_path)
+        ContentEdit.apply_redactions!(noop_copy, noop_copy, PDFDoc.Redaction[])
+        @test filesize(noop_copy) == filesize(form_path)
+
+        noop_copy2 = joinpath(dir, "noop_copy2.pdf")
+        ContentEdit.apply_text_edits!(form_path, noop_copy2, PDFDoc.TextEdit[])
+        @test isfile(noop_copy2) && filesize(noop_copy2) == filesize(form_path)
+        ContentEdit.apply_text_edits!(noop_copy2, noop_copy2, PDFDoc.TextEdit[])
+        @test filesize(noop_copy2) == filesize(form_path)
+
+        # Password-protected PDF redaction & text edit (both backends)
+        enc_in = joinpath(dir, "ce_encrypted.pdf")
+        Bridge.save_pdf(form_path, enc_in, Bridge.inspect(form_path); user_password="secret", owner_password="owner")
+        for (label, use_mt) in backends
+          enc_red = joinpath(dir, "ce_enc_red_$(label).pdf")
+          ContentEdit.apply_redactions!(
+            enc_in, enc_red,
+            [PDFDoc.Redaction(page=1, rect=ssn_rect, color="#000000")];
+            password="secret", use_mutool=use_mt
+          )
+          @test Bridge.inspect(enc_red).locked == true
+          @test isempty(Bridge.search(enc_red, "123-45-6789"; password="secret"))
+
+          enc_ed = joinpath(dir, "ce_enc_ed_$(label).pdf")
+          ContentEdit.apply_text_edits!(
+            enc_in, enc_ed,
+            [PDFDoc.TextEdit(page=1, rect=inv_span.rect, original=inv_span.text, replacement="Invoice Total: \$399.00", font_name=inv_span.font_name, font_size=inv_span.font_size)];
+            password="secret", use_mutool=use_mt
+          )
+          @test Bridge.inspect(enc_ed).locked == true
+          @test !isempty(Bridge.search(enc_ed, "399.00"; password="secret"))
+          @test isempty(Bridge.search(enc_ed, "100.00"; password="secret"))
+        end
+
+        # Error cases: missing file & out-of-range page
+        @test_throws ErrorException ContentEdit.apply_redactions!(
+          joinpath(dir, "missing.pdf"), joinpath(dir, "out.pdf"),
+          [PDFDoc.Redaction(page=1, rect=ssn_rect)]
+        )
+        for (_, use_mt) in backends
+          @test_throws ErrorException ContentEdit.apply_redactions!(
+            form_path, joinpath(dir, "bad_page_r.pdf"),
+            [PDFDoc.Redaction(page=99, rect=ssn_rect)];
+            use_mutool=use_mt
+          )
+          @test_throws ErrorException ContentEdit.apply_text_edits!(
+            form_path, joinpath(dir, "bad_page_t.pdf"),
+            [PDFDoc.TextEdit(page=99, rect=inv_span.rect, replacement="X")];
+            use_mutool=use_mt
+          )
+        end
+      end
     end
   end
 end

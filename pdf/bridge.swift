@@ -10,6 +10,8 @@
 //   extract <in.pdf> <out.pdf> <pages_csv> [--password <pw>]
 //   ocr <in.pdf> <out.pdf> [--pages 1,2] [--password <pw>]
 //   compress <in.pdf> <out.pdf> [--dpi 150] [--quality 0.72] [--password <pw>]
+//   redact-fallback <in.pdf> <out.pdf> <ops.json> [--password <pw>]
+//   edit-text-fallback <in.pdf> <out.pdf> <ops.json> [--password <pw>]
 //   make-fixture <out.pdf>
 //   make-scanned-fixture <out.pdf>
 
@@ -120,6 +122,10 @@ struct PDFBridge {
       cmdOCR(rest)
     case "compress":
       cmdCompress(rest)
+    case "redact-fallback":
+      cmdRedactFallback(rest)
+    case "edit-text-fallback":
+      cmdEditTextFallback(rest)
     case "make-fixture":
       cmdMakeFixture(rest)
     case "make-scanned-fixture":
@@ -2039,6 +2045,528 @@ struct PDFBridge {
       "original_bytes": originalBytes,
       "compressed_bytes": compressedBytes
     ])
+  }
+
+  // -------------------------------------------------------------------------
+  // Subcommand 9b & 9c: redact-fallback & edit-text-fallback
+  // -------------------------------------------------------------------------
+
+  static func stripFontSubsetPrefix(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.count > 7 {
+      let plusIdx = trimmed.index(trimmed.startIndex, offsetBy: 6)
+      if trimmed[plusIdx] == "+" {
+        let prefix = trimmed[..<plusIdx]
+        if prefix.allSatisfy({ $0 >= "A" && $0 <= "Z" }) {
+          return String(trimmed[trimmed.index(after: plusIdx)...])
+        }
+      }
+    }
+    return trimmed
+  }
+
+  static func resolveCTFont(name: String, size: CGFloat) -> CTFont {
+    let pts = max(4.0, size)
+    let clean = stripFontSubsetPrefix(name)
+    if !clean.isEmpty, let nsFont = NSFont(name: clean, size: pts) {
+      return nsFont as CTFont
+    }
+    let low = clean.lowercased()
+    let isBold = low.contains("bold") || low.contains("black") || low.contains("heavy") || low.contains("semibold")
+    let isItalic = low.contains("italic") || low.contains("oblique")
+    let fallbackName: String
+    if low.contains("courier") || low.contains("mono") || low.contains("menlo") || low.contains("monaco") || low.contains("consolas") {
+      if isBold && isItalic { fallbackName = "Courier-BoldOblique" }
+      else if isBold { fallbackName = "Courier-Bold" }
+      else if isItalic { fallbackName = "Courier-Oblique" }
+      else { fallbackName = "Courier" }
+    } else if low.contains("times") || low.contains("serif") || low.contains("georgia") || low.contains("garamond") || low.contains("palatino") {
+      if isBold && isItalic { fallbackName = "Times-BoldItalic" }
+      else if isBold { fallbackName = "Times-Bold" }
+      else if isItalic { fallbackName = "Times-Italic" }
+      else { fallbackName = "Times-Roman" }
+    } else {
+      if isBold && isItalic { fallbackName = "Helvetica-BoldOblique" }
+      else if isBold { fallbackName = "Helvetica-Bold" }
+      else if isItalic { fallbackName = "Helvetica-Oblique" }
+      else { fallbackName = "Helvetica" }
+    }
+    return CTFontCreateWithName(fallbackName as CFString, pts, nil)
+  }
+
+  static func contrastingTextColor(for bg: NSColor) -> NSColor {
+    guard let rgb = bg.usingColorSpace(.sRGB) else { return NSColor.white }
+    let lum = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
+    return lum < 0.5 ? NSColor.white : NSColor.black
+  }
+
+  static func drawCenteredLabel(_ label: String, in rect: CGRect, fillColor: NSColor, in ctx: CGContext) {
+    let text = label.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, rect.width > 4.0, rect.height > 4.0 else { return }
+    let fg = contrastingTextColor(for: fillColor)
+    var fontSize = max(4.0, min(rect.height * 0.72, 18.0))
+    var font = CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
+    var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fg]))
+    var ascent: CGFloat = 0
+    var descent: CGFloat = 0
+    var leading: CGFloat = 0
+    var lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+    let maxW = rect.width * 0.90
+    if lineWidth > maxW && lineWidth > 0.1 {
+      fontSize = max(4.0, fontSize * (maxW / lineWidth))
+      font = CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
+      line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fg]))
+      lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+    }
+    let tx = rect.midX - lineWidth / 2.0
+    let ty = rect.midY - (ascent - descent) / 2.0
+    ctx.saveGState()
+    ctx.clip(to: rect)
+    ctx.setTextDrawingMode(.fill)
+    ctx.textMatrix = .identity
+    ctx.textPosition = CGPoint(x: tx, y: ty)
+    CTLineDraw(line, ctx)
+    ctx.restoreGState()
+  }
+
+  static func sampleBackgroundColor(in bmpCtx: CGContext, rect: CGRect, scale: CGFloat, pxW: Int, pxH: Int) -> CGColor {
+    guard let data = bmpCtx.data else {
+      return CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+    }
+    let bytesPerRow = bmpCtx.bytesPerRow
+    let ptr = data.assumingMemoryBound(to: UInt8.self)
+
+    // Convert bottom-left PDF rect (in displayed coords) to top-down bitmap pixel coordinates
+    let x0 = Int(floor(rect.minX * scale))
+    let x1 = Int(ceil(rect.maxX * scale))
+    let yTop = pxH - 1 - Int(ceil(rect.maxY * scale))
+    let yBot = pxH - 1 - Int(floor(rect.minY * scale))
+
+    var rs: [UInt8] = []
+    var gs: [UInt8] = []
+    var bs: [UInt8] = []
+
+    func samplePixel(_ px: Int, _ py: Int) {
+      guard px >= 0 && px < pxW && py >= 0 && py < pxH else { return }
+      let off = py * bytesPerRow + px * 4
+      rs.append(ptr[off])
+      gs.append(ptr[off + 1])
+      bs.append(ptr[off + 2])
+    }
+
+    let pad = 3
+    let steps = 6
+    for s in 0...steps {
+      let t = CGFloat(s) / CGFloat(steps)
+      let sx = x0 + Int(round(CGFloat(max(1, x1 - x0)) * t))
+      samplePixel(sx, yTop - pad)
+      samplePixel(sx, yBot + pad)
+      let sy = yTop + Int(round(CGFloat(max(1, yBot - yTop)) * t))
+      samplePixel(x0 - pad, sy)
+      samplePixel(x1 + pad, sy)
+    }
+
+    guard !rs.isEmpty else {
+      return CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+    }
+    rs.sort(); gs.sort(); bs.sort()
+    let mid = rs.count / 2
+    return CGColor(
+      red: CGFloat(rs[mid]) / 255.0,
+      green: CGFloat(gs[mid]) / 255.0,
+      blue: CGFloat(bs[mid]) / 255.0,
+      alpha: 1.0
+    )
+  }
+
+  static func cmdRedactFallback(_ rawArgs: [String]) {
+    let parsed = parseArgs(rawArgs, valuedFlags: ["--password"])
+    guard parsed.positionals.count >= 3 else {
+      fail("Usage: redact-fallback <in.pdf> <out.pdf> <ops.json> [--password <pw>]")
+    }
+    let inPath = parsed.positionals[0]
+    let outPath = parsed.positionals[1]
+    let opsPath = parsed.positionals[2]
+    let password = parsed.options["--password"]
+
+    guard FileManager.default.fileExists(atPath: opsPath) else {
+      exitNotFound(opsPath)
+    }
+    let opsData: Data
+    do {
+      opsData = try Data(contentsOf: URL(fileURLWithPath: opsPath))
+    } catch {
+      fail("Could not read redaction ops JSON: \(error.localizedDescription)")
+    }
+    guard let ops = try? JSONSerialization.jsonObject(with: opsData) as? [String: Any] else {
+      fail("Invalid redaction ops JSON in \(opsPath)")
+    }
+
+    let doc = loadPDF(inPath, password: password)
+    let origOutline = snapshotOutline(doc.outlineRoot, doc: doc)
+    let docAttrs = doc.documentAttributes ?? [:]
+    let wasEncrypted = doc.isEncrypted
+
+    struct RedactItem {
+      let rect: CGRect
+      let color: NSColor
+      let label: String
+    }
+
+    var byPage: [Int: [RedactItem]] = [:]
+    let rawReds = (ops["redactions"] as? [[String: Any]]) ?? []
+    for item in rawReds {
+      let pageNum = (item["page"] as? NSNumber)?.intValue ?? 0
+      guard pageNum >= 1 && pageNum <= doc.pageCount else {
+        fail("Redaction page index \(pageNum) out of range (1..\(doc.pageCount))")
+      }
+      guard let rawRect = arrayToRect(item["rect"])?.standardized, rawRect.width > 0 && rawRect.height > 0 else {
+        continue
+      }
+      let colorHex = (item["color"] as? String) ?? "#000000"
+      let color = hexToColor(colorHex, alpha: 1.0) ?? NSColor.black
+      let label = (item["label"] as? String) ?? ""
+      byPage[pageNum, default: []].append(RedactItem(rect: rawRect, color: color, label: label))
+    }
+
+    let outDoc = PDFDocument()
+    var retainedDocs: [PDFDocument] = [doc]
+    var pageMap: [Int: PDFPage] = [:]
+    var pagesRedacted: [Int] = []
+
+    for i in 0..<doc.pageCount {
+      guard let page = doc.page(at: i) else { continue }
+      let pageNum = i + 1
+      guard let reds = byPage[pageNum], !reds.isEmpty else {
+        outDoc.insert(page, at: i)
+        pageMap[pageNum] = page
+        continue
+      }
+
+      let disp = displayedSize(of: page)
+      let dpi: CGFloat = 300.0
+      let scale = dpi / 72.0
+      let pxW = max(1, Int(ceil(disp.width * scale)))
+      let pxH = max(1, Int(ceil(disp.height * scale)))
+      let cs = CGColorSpaceCreateDeviceRGB()
+      let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+      guard let bmpCtx = CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: pxW * 4, space: cs, bitmapInfo: bitmapInfo.rawValue) else {
+        fail("Could not allocate bitmap context for redaction on page \(pageNum)")
+      }
+      bmpCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+      bmpCtx.fill(CGRect(x: 0, y: 0, width: pxW, height: pxH))
+      bmpCtx.scaleBy(x: scale, y: scale)
+      page.displaysAnnotations = true
+      page.draw(with: .cropBox, to: bmpCtx)
+
+      let xform = page.transform(for: .cropBox)
+      for r in reds {
+        let dr = r.rect.applying(xform).standardized
+        bmpCtx.saveGState()
+        bmpCtx.setFillColor(r.color.cgColor)
+        bmpCtx.fill(dr)
+        bmpCtx.restoreGState()
+        if !r.label.isEmpty {
+          drawCenteredLabel(r.label, in: dr, fillColor: r.color, in: bmpCtx)
+        }
+      }
+
+      guard let cgImg = bmpCtx.makeImage() else {
+        fail("Could not create redacted bitmap image on page \(pageNum)")
+      }
+
+      let holder: PDFDocument
+      let newPage: PDFPage
+      do {
+        (holder, newPage) = try makePDFPageFromCGDraw(size: disp) { ctx, mediaBox in
+          ctx.draw(cgImg, in: mediaBox)
+        }
+      } catch {
+        fail("Could not build redacted PDF page \(pageNum): \(error.localizedDescription)")
+      }
+      retainedDocs.append(holder)
+      outDoc.insert(newPage, at: i)
+      pageMap[pageNum] = newPage
+      pagesRedacted.append(pageNum)
+    }
+
+    outDoc.documentAttributes = docAttrs
+    if let rebuilt = rebuildOutline(origOutline, pageMap: pageMap) {
+      outDoc.outlineRoot = rebuilt
+    }
+
+    var writeOpts: [PDFDocumentWriteOption: Any] = [:]
+    if wasEncrypted, let pw = password, !pw.isEmpty {
+      writeOpts[.userPasswordOption] = pw
+      writeOpts[.ownerPasswordOption] = pw
+    }
+
+    atomicWrite(to: outPath) { tmpURL in
+      let ok = writeOpts.isEmpty ? outDoc.write(to: tmpURL) : outDoc.write(to: tmpURL, withOptions: writeOpts)
+      if !ok {
+        throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write redacted PDF"])
+      }
+    }
+    _ = retainedDocs.count
+
+    emitJSON(["ok": true, "pages_redacted": pagesRedacted])
+  }
+
+  static func cmdEditTextFallback(_ rawArgs: [String]) {
+    let parsed = parseArgs(rawArgs, valuedFlags: ["--password"])
+    guard parsed.positionals.count >= 3 else {
+      fail("Usage: edit-text-fallback <in.pdf> <out.pdf> <ops.json> [--password <pw>]")
+    }
+    let inPath = parsed.positionals[0]
+    let outPath = parsed.positionals[1]
+    let opsPath = parsed.positionals[2]
+    let password = parsed.options["--password"]
+
+    guard FileManager.default.fileExists(atPath: opsPath) else {
+      exitNotFound(opsPath)
+    }
+    let opsData: Data
+    do {
+      opsData = try Data(contentsOf: URL(fileURLWithPath: opsPath))
+    } catch {
+      fail("Could not read text-edit ops JSON: \(error.localizedDescription)")
+    }
+    guard let ops = try? JSONSerialization.jsonObject(with: opsData) as? [String: Any] else {
+      fail("Invalid text-edit ops JSON in \(opsPath)")
+    }
+
+    let doc = loadPDF(inPath, password: password)
+    let origOutline = snapshotOutline(doc.outlineRoot, doc: doc)
+    let docAttrs = doc.documentAttributes ?? [:]
+    let wasEncrypted = doc.isEncrypted
+
+    struct EditItem {
+      let rect: CGRect
+      let replacement: String
+      let fontName: String
+      let fontSize: CGFloat
+      let color: NSColor
+    }
+
+    struct PreservedSpan {
+      let text: String
+      let bounds: CGRect
+    }
+
+    var byPage: [Int: [EditItem]] = [:]
+    let rawEdits = (ops["edits"] as? [[String: Any]]) ?? []
+    for item in rawEdits {
+      let pageNum = (item["page"] as? NSNumber)?.intValue ?? 0
+      guard pageNum >= 1 && pageNum <= doc.pageCount else {
+        fail("Text edit page index \(pageNum) out of range (1..\(doc.pageCount))")
+      }
+      guard let rawRect = arrayToRect(item["rect"])?.standardized, rawRect.width > 0 && rawRect.height > 0 else {
+        continue
+      }
+      let replacement = (item["replacement"] as? String) ?? ""
+      let fontName = (item["font_name"] as? String) ?? "Helvetica"
+      let fontSize = CGFloat((item["font_size"] as? NSNumber)?.doubleValue ?? 12.0)
+      let colorHex = (item["color"] as? String) ?? "#000000"
+      let color = hexToColor(colorHex, alpha: 1.0) ?? NSColor.black
+      byPage[pageNum, default: []].append(EditItem(
+        rect: rawRect,
+        replacement: replacement,
+        fontName: fontName,
+        fontSize: max(4.0, fontSize),
+        color: color
+      ))
+    }
+
+    let outDoc = PDFDocument()
+    var retainedDocs: [PDFDocument] = [doc]
+    var pageMap: [Int: PDFPage] = [:]
+    var pagesEdited: [Int] = []
+
+    for i in 0..<doc.pageCount {
+      guard let page = doc.page(at: i) else { continue }
+      let pageNum = i + 1
+      guard let edits = byPage[pageNum], !edits.isEmpty else {
+        outDoc.insert(page, at: i)
+        pageMap[pageNum] = page
+        continue
+      }
+
+      let disp = displayedSize(of: page)
+      let xform = page.transform(for: .cropBox)
+      let expandedEditRects = edits.map { $0.rect.insetBy(dx: -0.25, dy: -0.5) }
+
+      // Collect non-overlapping original text lines so untouched text on this page stays searchable
+      var preserved: [PreservedSpan] = []
+      if let fullSel = page.selection(for: page.bounds(for: .cropBox)) {
+        for lineSel in fullSel.selectionsByLine() {
+          let lb = lineSel.bounds(for: page)
+          if lb.isEmpty { continue }
+          if !expandedEditRects.contains(where: { $0.intersects(lb) }) {
+            let s = (lineSel.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty {
+              preserved.append(PreservedSpan(text: s, bounds: lb.applying(xform).standardized))
+            }
+          } else {
+            // Preserve only character runs on this line that do NOT intersect any edit rect.
+            // Query both string and bounds from the same single-char PDFSelection so character
+            // indices never drift across synthetic newlines in page.string.
+            let rangeCount = lineSel.numberOfTextRanges(on: page)
+            for rIdx in 0..<rangeCount {
+              let rng = lineSel.range(at: rIdx, on: page)
+              if rng.location == NSNotFound || rng.length <= 0 { continue }
+              var runChars = ""
+              var runBox = CGRect.null
+              func flushRun() {
+                let trimmed = runChars.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && !runBox.isNull && !runBox.isEmpty {
+                  preserved.append(PreservedSpan(text: trimmed, bounds: runBox.applying(xform).standardized))
+                }
+                runChars = ""
+                runBox = CGRect.null
+              }
+              let endLoc = rng.location + rng.length
+              for ci in rng.location..<endLoc {
+                guard let charSel = page.selection(for: NSRange(location: ci, length: 1)) else { continue }
+                let cb = charSel.bounds(for: page)
+                let ch = charSel.string ?? ""
+                if !cb.isEmpty && expandedEditRects.contains(where: { $0.intersects(cb) }) {
+                  flushRun()
+                } else {
+                  runChars += ch
+                  if !cb.isEmpty {
+                    runBox = runBox.isNull ? cb : runBox.union(cb)
+                  }
+                }
+              }
+              flushRun()
+            }
+          }
+        }
+      }
+
+      // Render original page at 300 DPI and cleanly erase each edited rect with sampled background color
+      let dpi: CGFloat = 300.0
+      let scale = dpi / 72.0
+      let pxW = max(1, Int(ceil(disp.width * scale)))
+      let pxH = max(1, Int(ceil(disp.height * scale)))
+      let cs = CGColorSpaceCreateDeviceRGB()
+      let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+      guard let bmpCtx = CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: pxW * 4, space: cs, bitmapInfo: bitmapInfo.rawValue) else {
+        fail("Could not allocate bitmap context for text edit on page \(pageNum)")
+      }
+      bmpCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+      bmpCtx.fill(CGRect(x: 0, y: 0, width: pxW, height: pxH))
+      bmpCtx.saveGState()
+      bmpCtx.scaleBy(x: scale, y: scale)
+      page.displaysAnnotations = true
+      page.draw(with: .cropBox, to: bmpCtx)
+      bmpCtx.restoreGState()
+
+      // Sample all background colors before filling any patches so adjacent edits don't interfere
+      let dispEditRects: [CGRect] = edits.map { $0.rect.applying(xform).standardized }
+      let bgColors: [CGColor] = dispEditRects.map { sampleBackgroundColor(in: bmpCtx, rect: $0, scale: scale, pxW: pxW, pxH: pxH) }
+      for (dr, bg) in zip(dispEditRects, bgColors) {
+        bmpCtx.saveGState()
+        bmpCtx.scaleBy(x: scale, y: scale)
+        bmpCtx.setFillColor(bg)
+        bmpCtx.fill(dr.insetBy(dx: -0.75, dy: -0.75))
+        bmpCtx.restoreGState()
+      }
+
+      guard let cgImg = bmpCtx.makeImage() else {
+        fail("Could not create patched bitmap image on page \(pageNum)")
+      }
+
+      let holder: PDFDocument
+      let newPage: PDFPage
+      do {
+        (holder, newPage) = try makePDFPageFromCGDraw(size: disp) { ctx, mediaBox in
+          // 1. Draw rasterized background with original edited text removed
+          ctx.draw(cgImg, in: mediaBox)
+
+          // 2. Re-embed untouched text spans invisibly so rest of page stays searchable
+          for span in preserved {
+            let r = span.bounds
+            guard r.width > 0.5 && r.height > 0.5 else { continue }
+            let fSize = max(4.0, r.height * 0.85)
+            let font = CTFontCreateWithName("Helvetica" as CFString, fSize, nil)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: span.text, attributes: [.font: font]))
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            var leading: CGFloat = 0
+            let lw = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+            let sx = lw > 0.1 ? (r.width / lw) : 1.0
+            ctx.saveGState()
+            ctx.setTextDrawingMode(.invisible)
+            ctx.textMatrix = CGAffineTransform(a: sx, b: 0, c: 0, d: 1.0, tx: r.origin.x, ty: r.origin.y + descent)
+            CTLineDraw(line, ctx)
+            ctx.restoreGState()
+          }
+
+          // 3. Draw replacement text as crisp visible CoreText vector PDF text
+          for (idx, e) in edits.enumerated() {
+            guard !e.replacement.isEmpty else { continue }
+            let dr = dispEditRects[idx]
+            let font = resolveCTFont(name: e.fontName, size: e.fontSize)
+            let ascent = CTFontGetAscent(font)
+            let descent = CTFontGetDescent(font)
+            let lines = e.replacement
+              .replacingOccurrences(of: "\r\n", with: "\n")
+              .replacingOccurrences(of: "\r", with: "\n")
+              .split(separator: "\n", omittingEmptySubsequences: false)
+              .map(String.init)
+            let lineStep = e.fontSize * 1.2
+            let firstBaselineY: CGFloat
+            if lines.count <= 1 {
+              firstBaselineY = dr.minY + descent
+            } else {
+              firstBaselineY = dr.maxY - ascent
+            }
+            let attrs: [NSAttributedString.Key: Any] = [
+              .font: font,
+              .foregroundColor: e.color
+            ]
+            ctx.saveGState()
+            ctx.setTextDrawingMode(.fill)
+            for (li, lineText) in lines.enumerated() {
+              if lineText.isEmpty { continue }
+              let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: lineText, attributes: attrs))
+              ctx.textMatrix = .identity
+              ctx.textPosition = CGPoint(x: dr.minX, y: firstBaselineY - CGFloat(li) * lineStep)
+              CTLineDraw(ctLine, ctx)
+            }
+            ctx.restoreGState()
+          }
+        }
+      } catch {
+        fail("Could not build edited PDF page \(pageNum): \(error.localizedDescription)")
+      }
+      retainedDocs.append(holder)
+      outDoc.insert(newPage, at: i)
+      pageMap[pageNum] = newPage
+      pagesEdited.append(pageNum)
+    }
+
+    outDoc.documentAttributes = docAttrs
+    if let rebuilt = rebuildOutline(origOutline, pageMap: pageMap) {
+      outDoc.outlineRoot = rebuilt
+    }
+
+    var writeOpts: [PDFDocumentWriteOption: Any] = [:]
+    if wasEncrypted, let pw = password, !pw.isEmpty {
+      writeOpts[.userPasswordOption] = pw
+      writeOpts[.ownerPasswordOption] = pw
+    }
+
+    atomicWrite(to: outPath) { tmpURL in
+      let ok = writeOpts.isEmpty ? outDoc.write(to: tmpURL) : outDoc.write(to: tmpURL, withOptions: writeOpts)
+      if !ok {
+        throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write text-edited PDF"])
+      }
+    }
+    _ = retainedDocs.count
+
+    emitJSON(["ok": true, "pages_edited": pagesEdited])
   }
 
   // -------------------------------------------------------------------------

@@ -9,6 +9,7 @@
 export compile, inspect, page_text, search, select_text,
        save_pdf, flatten_pdf, extract_pages, merge_pdf,
        ocr_pdf, compress_pdf, unlock_pdf,
+       redact_fallback, edit_text_fallback,
        make_test_form, make_scanned_fixture
 
 const BRIDGE_SWIFT = joinpath(@__DIR__, "bridge.swift")
@@ -530,6 +531,67 @@ function unlock_pdf(in_path::AbstractString, out_path::AbstractString, password:
   doc = inspect(in_path; password=password)
   doc.locked && error("Could not unlock PDF with provided password")
   save_pdf(in_path, out_path, doc; password=password, remove_password=true)
+end
+
+"""
+Zero-dependency macOS fallback redaction: rasterizes only pages containing `redactions`
+at 300 DPI with solid fill + optional overlay label baked into pixels, leaving untouched
+pages as crisp original vector pages. Guarantees zero hidden text leaks.
+"""
+function redact_fallback(in_path::AbstractString, out_path::AbstractString,
+                         redactions::AbstractVector{PDFDoc.Redaction};
+                         password::AbstractString="")
+  reds_json = Dict{String,Any}[]
+  for r in redactions
+    nr = PDFDoc.normalize_rect(r.rect)
+    isempty(nr) && continue
+    push!(reds_json, Dict{String,Any}(
+      "page" => r.page,
+      "rect" => _rect_vec(nr),
+      "color" => isempty(r.color) ? "#000000" : r.color,
+      "label" => r.label
+    ))
+  end
+  ops = Dict{String,Any}("redactions" => reds_json)
+  mktempdir() do tmpdir
+    ops_path = joinpath(tmpdir, "redact_ops.json")
+    write(ops_path, write_json(ops))
+    args = String["redact-fallback", _pw_flags(password)..., "--", abspath(String(in_path)), abspath(String(out_path)), ops_path]
+    _run_bridge(args)
+  end
+  abspath(String(out_path))
+end
+
+"""
+Zero-dependency macOS fallback in-place text editing: erases original glyphs inside each
+`edit.rect` on affected pages (preserving non-overlapping text as searchable and untouched
+pages as crisp original vectors) and draws `edit.replacement` as crisp CoreText PDF text.
+"""
+function edit_text_fallback(in_path::AbstractString, out_path::AbstractString,
+                            edits::AbstractVector{PDFDoc.TextEdit};
+                            password::AbstractString="")
+  edits_json = Dict{String,Any}[]
+  for e in edits
+    nr = PDFDoc.normalize_rect(e.rect)
+    isempty(nr) && continue
+    push!(edits_json, Dict{String,Any}(
+      "page" => e.page,
+      "rect" => _rect_vec(nr),
+      "original" => e.original,
+      "replacement" => e.replacement,
+      "font_name" => isempty(e.font_name) ? "Helvetica" : e.font_name,
+      "font_size" => e.font_size > 0 ? e.font_size : 12.0,
+      "color" => isempty(e.color) ? "#000000" : e.color
+    ))
+  end
+  ops = Dict{String,Any}("edits" => edits_json)
+  mktempdir() do tmpdir
+    ops_path = joinpath(tmpdir, "edit_text_ops.json")
+    write(ops_path, write_json(ops))
+    args = String["edit-text-fallback", _pw_flags(password)..., "--", abspath(String(in_path)), abspath(String(out_path)), ops_path]
+    _run_bridge(args)
+  end
+  abspath(String(out_path))
 end
 
 # ---------------------------------------------------------------------------
