@@ -634,14 +634,14 @@ const REPO_ROOT = dirname(@__DIR__)
           @test length(ed_doc.outline) == 2
           @test occursin("Page Two Terms and Conditions", ed_doc.page_texts[2])
 
-          # 4. Unicode replacement text
+          # 4. Unicode & tab-normalized replacement text
           out_uni = joinpath(dir, "edited_unicode_$(label).pdf")
           edit_uni = PDFDoc.TextEdit(
             id="t_uni",
             page=1,
             rect=inv_span.rect,
             original=inv_span.text,
-            replacement="Invoice Total: €250.00",
+            replacement="Invoice\tTotal: €250.00",
             font_name=inv_span.font_name,
             font_size=inv_span.font_size,
             color="#112233"
@@ -650,6 +650,7 @@ const REPO_ROOT = dirname(@__DIR__)
           txt_uni, _ = Bridge.page_text(out_uni, 1)
           @test occursin("€250.00", txt_uni)
           @test !occursin("100.00", txt_uni)
+          @test !occursin('\t', txt_uni)
 
           # 5. Partial-line edit ("$100.00" -> "$999.99") + text deletion ("Public Header" -> "")
           amt_rect = PDFDoc.union_rect(Bridge.search(form_path, "\$100.00")[1].quads)
@@ -681,12 +682,40 @@ const REPO_ROOT = dirname(@__DIR__)
         Bridge.save_pdf(form_path, rot_path, rot_doc)
         rot_ssn = PDFDoc.union_rect(Bridge.search(rot_path, "123-45-6789")[1].quads)
         rot_inv = PDFDoc.union_rect(Bridge.search(rot_path, "Invoice Total: \$100.00")[1].quads)
+        rot_pub = PDFDoc.union_rect(Bridge.search(rot_path, "Public Header")[1].quads)
         for (label, use_mt) in backends
+          # 1. Rotated labeled redaction
           rot_red = joinpath(dir, "rot_red_$(label).pdf")
-          ContentEdit.apply_redactions!(rot_path, rot_red, [PDFDoc.Redaction(page=1, rect=rot_ssn)]; use_mutool=use_mt)
+          ContentEdit.apply_redactions!(
+            rot_path, rot_red,
+            [PDFDoc.Redaction(page=1, rect=rot_ssn, color="#000000", label="REDACTED")];
+            use_mutool=use_mt
+          )
           @test isempty(Bridge.search(rot_red, "123-45-6789"))
           verify_no_byte_leak(rot_red, "123-45-6789", dir)
+          if use_mt
+            t_red, _ = Bridge.page_text(rot_red, 1)
+            @test occursin("REDACTED", t_red)
+            lbl_hits = Bridge.search(rot_red, "REDACTED")
+            @test !isempty(lbl_hits)
+            qlbl = PDFDoc.union_rect(lbl_hits[1].quads)
+            @test qlbl.w > qlbl.h
+            @test abs((qlbl.x + qlbl.w / 2.0) - (rot_ssn.x + rot_ssn.w / 2.0)) < 6.0
+            @test abs((qlbl.y + qlbl.h / 2.0) - (rot_ssn.y + rot_ssn.h / 2.0)) < 6.0
+          else
+            # Fallback bakes 90° rotation into landscape 792x612 page;
+            # PDF 90° CW maps unrotated (x, y) -> displayed (y, 612 - x).
+            rot_red_doc = Bridge.inspect(rot_red)
+            @test rot_red_doc.pages[1].width ≈ 792.0 atol=1.0
+            @test rot_red_doc.pages[1].height ≈ 612.0 atol=1.0
+            baked_ssn = PDFDoc.Rect(rot_ssn.y, 612.0 - (rot_ssn.x + rot_ssn.w), rot_ssn.h, rot_ssn.w)
+            # Sample near one end of the redacted bar (away from centered label text) to confirm solid black fill
+            edge_box = PDFDoc.Rect(baked_ssn.x, baked_ssn.y + 1.0, baked_ssn.w, 4.0)
+            rr, gg, bb = sample_rect_center_rgb(rot_red, 1, edge_box)
+            @test rr < 30.0 && gg < 30.0 && bb < 30.0
+          end
 
+          # 2. Rotated text edit + bounding-box geometry assertions
           rot_ed = joinpath(dir, "rot_ed_$(label).pdf")
           ContentEdit.apply_text_edits!(
             rot_path, rot_ed,
@@ -696,6 +725,31 @@ const REPO_ROOT = dirname(@__DIR__)
           t_rot, _ = Bridge.page_text(rot_ed, 1)
           @test occursin("777.00", t_rot)
           @test !occursin("100.00", t_rot)
+          @test occursin("Public Header", t_rot)
+
+          hits_777 = Bridge.search(rot_ed, "777.00")
+          hits_pub = Bridge.search(rot_ed, "Public Header")
+          @test length(hits_777) == 1 && !isempty(hits_777[1].quads)
+          @test length(hits_pub) == 1 && !isempty(hits_pub[1].quads)
+          q777 = PDFDoc.union_rect(hits_777[1].quads)
+          qpub = PDFDoc.union_rect(hits_pub[1].quads)
+          if use_mt
+            # MuPDF keeps /Rotate 90 and unrotated PDF coordinates matching rot_inv / rot_pub
+            @test q777.w > q777.h
+            @test abs(q777.y - rot_inv.y) < 4.0
+            @test qpub.w > qpub.h
+            @test abs(qpub.y - rot_pub.y) < 4.0
+          else
+            # Fallback bakes 90° CW rotation into landscape 792x612 page: text runs vertically (h > w)
+            rot_ed_doc = Bridge.inspect(rot_ed)
+            @test rot_ed_doc.pages[1].width ≈ 792.0 atol=1.0
+            @test rot_ed_doc.pages[1].height ≈ 612.0 atol=1.0
+            @test rot_ed_doc.pages[1].rotation == 0
+            @test q777.h > q777.w
+            @test abs(q777.x - rot_inv.y) < 6.0
+            @test qpub.h > qpub.w
+            @test abs(qpub.x - rot_pub.y) < 6.0
+          end
         end
       end
 

@@ -553,10 +553,13 @@ function redact_fallback(in_path::AbstractString, out_path::AbstractString,
     ))
   end
   ops = Dict{String,Any}("redactions" => reds_json)
+  if !isempty(password)
+    ops["password"] = String(password)
+  end
   mktempdir() do tmpdir
     ops_path = joinpath(tmpdir, "redact_ops.json")
     write(ops_path, write_json(ops))
-    args = String["redact-fallback", _pw_flags(password)..., "--", abspath(String(in_path)), abspath(String(out_path)), ops_path]
+    args = String["redact-fallback", "--", abspath(String(in_path)), abspath(String(out_path)), ops_path]
     _run_bridge(args)
   end
   abspath(String(out_path))
@@ -585,10 +588,13 @@ function edit_text_fallback(in_path::AbstractString, out_path::AbstractString,
     ))
   end
   ops = Dict{String,Any}("edits" => edits_json)
+  if !isempty(password)
+    ops["password"] = String(password)
+  end
   mktempdir() do tmpdir
     ops_path = joinpath(tmpdir, "edit_text_ops.json")
     write(ops_path, write_json(ops))
-    args = String["edit-text-fallback", _pw_flags(password)..., "--", abspath(String(in_path)), abspath(String(out_path)), ops_path]
+    args = String["edit-text-fallback", "--", abspath(String(in_path)), abspath(String(out_path)), ops_path]
     _run_bridge(args)
   end
   abspath(String(out_path))

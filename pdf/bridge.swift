@@ -2187,7 +2187,6 @@ struct PDFBridge {
     let inPath = parsed.positionals[0]
     let outPath = parsed.positionals[1]
     let opsPath = parsed.positionals[2]
-    let password = parsed.options["--password"]
 
     guard FileManager.default.fileExists(atPath: opsPath) else {
       exitNotFound(opsPath)
@@ -2201,6 +2200,9 @@ struct PDFBridge {
     guard let ops = try? JSONSerialization.jsonObject(with: opsData) as? [String: Any] else {
       fail("Invalid redaction ops JSON in \(opsPath)")
     }
+
+    let opsPassword = (ops["password"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let password = opsPassword ?? parsed.options["--password"]
 
     let doc = loadPDF(inPath, password: password)
     let origOutline = snapshotOutline(doc.outlineRoot, doc: doc)
@@ -2260,16 +2262,18 @@ struct PDFBridge {
       page.draw(with: .cropBox, to: bmpCtx)
 
       let xform = page.transform(for: .cropBox)
+      bmpCtx.saveGState()
+      bmpCtx.concatenate(xform)
       for r in reds {
-        let dr = r.rect.applying(xform).standardized
         bmpCtx.saveGState()
         bmpCtx.setFillColor(r.color.cgColor)
-        bmpCtx.fill(dr)
+        bmpCtx.fill(r.rect)
         bmpCtx.restoreGState()
         if !r.label.isEmpty {
-          drawCenteredLabel(r.label, in: dr, fillColor: r.color, in: bmpCtx)
+          drawCenteredLabel(r.label, in: r.rect, fillColor: r.color, in: bmpCtx)
         }
       }
+      bmpCtx.restoreGState()
 
       guard let cgImg = bmpCtx.makeImage() else {
         fail("Could not create redacted bitmap image on page \(pageNum)")
@@ -2320,7 +2324,6 @@ struct PDFBridge {
     let inPath = parsed.positionals[0]
     let outPath = parsed.positionals[1]
     let opsPath = parsed.positionals[2]
-    let password = parsed.options["--password"]
 
     guard FileManager.default.fileExists(atPath: opsPath) else {
       exitNotFound(opsPath)
@@ -2334,6 +2337,9 @@ struct PDFBridge {
     guard let ops = try? JSONSerialization.jsonObject(with: opsData) as? [String: Any] else {
       fail("Invalid text-edit ops JSON in \(opsPath)")
     }
+
+    let opsPassword = (ops["password"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let password = opsPassword ?? parsed.options["--password"]
 
     let doc = loadPDF(inPath, password: password)
     let origOutline = snapshotOutline(doc.outlineRoot, doc: doc)
@@ -2393,9 +2399,10 @@ struct PDFBridge {
 
       let disp = displayedSize(of: page)
       let xform = page.transform(for: .cropBox)
-      let expandedEditRects = edits.map { $0.rect.insetBy(dx: -0.25, dy: -0.5) }
+      let expandedEditRects = edits.map { $0.rect.insetBy(dx: -0.5, dy: -0.5) }
 
-      // Collect non-overlapping original text lines so untouched text on this page stays searchable
+      // Collect non-overlapping original text lines (in unrotated PDF user space)
+      // so untouched text on this page stays searchable with exact rotated geometry.
       var preserved: [PreservedSpan] = []
       if let fullSel = page.selection(for: page.bounds(for: .cropBox)) {
         for lineSel in fullSel.selectionsByLine() {
@@ -2404,7 +2411,7 @@ struct PDFBridge {
           if !expandedEditRects.contains(where: { $0.intersects(lb) }) {
             let s = (lineSel.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !s.isEmpty {
-              preserved.append(PreservedSpan(text: s, bounds: lb.applying(xform).standardized))
+              preserved.append(PreservedSpan(text: s, bounds: lb))
             }
           } else {
             // Preserve only character runs on this line that do NOT intersect any edit rect.
@@ -2419,7 +2426,7 @@ struct PDFBridge {
               func flushRun() {
                 let trimmed = runChars.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty && !runBox.isNull && !runBox.isEmpty {
-                  preserved.append(PreservedSpan(text: trimmed, bounds: runBox.applying(xform).standardized))
+                  preserved.append(PreservedSpan(text: trimmed, bounds: runBox))
                 }
                 runChars = ""
                 runBox = CGRect.null
@@ -2462,16 +2469,17 @@ struct PDFBridge {
       page.draw(with: .cropBox, to: bmpCtx)
       bmpCtx.restoreGState()
 
-      // Sample all background colors before filling any patches so adjacent edits don't interfere
+      // Sample all background colors in display bitmap space before filling any patches
       let dispEditRects: [CGRect] = edits.map { $0.rect.applying(xform).standardized }
       let bgColors: [CGColor] = dispEditRects.map { sampleBackgroundColor(in: bmpCtx, rect: $0, scale: scale, pxW: pxW, pxH: pxH) }
-      for (dr, bg) in zip(dispEditRects, bgColors) {
-        bmpCtx.saveGState()
-        bmpCtx.scaleBy(x: scale, y: scale)
+      bmpCtx.saveGState()
+      bmpCtx.scaleBy(x: scale, y: scale)
+      bmpCtx.concatenate(xform)
+      for (e, bg) in zip(edits, bgColors) {
         bmpCtx.setFillColor(bg)
-        bmpCtx.fill(dr.insetBy(dx: -0.75, dy: -0.75))
-        bmpCtx.restoreGState()
+        bmpCtx.fill(e.rect.insetBy(dx: -0.5, dy: -0.5))
       }
+      bmpCtx.restoreGState()
 
       guard let cgImg = bmpCtx.makeImage() else {
         fail("Could not create patched bitmap image on page \(pageNum)")
@@ -2483,6 +2491,11 @@ struct PDFBridge {
         (holder, newPage) = try makePDFPageFromCGDraw(size: disp) { ctx, mediaBox in
           // 1. Draw rasterized background with original edited text removed
           ctx.draw(cgImg, in: mediaBox)
+
+          // Apply the exact page crop/rotation transform so preserved and replacement
+          // CoreText matches page.draw(with: .cropBox, to:) on 0/90/180/270 deg pages.
+          ctx.saveGState()
+          ctx.concatenate(xform)
 
           // 2. Re-embed untouched text spans invisibly so rest of page stays searchable
           for span in preserved {
@@ -2504,23 +2517,24 @@ struct PDFBridge {
           }
 
           // 3. Draw replacement text as crisp visible CoreText vector PDF text
-          for (idx, e) in edits.enumerated() {
+          for e in edits {
             guard !e.replacement.isEmpty else { continue }
-            let dr = dispEditRects[idx]
+            let r = e.rect
             let font = resolveCTFont(name: e.fontName, size: e.fontSize)
             let ascent = CTFontGetAscent(font)
             let descent = CTFontGetDescent(font)
             let lines = e.replacement
               .replacingOccurrences(of: "\r\n", with: "\n")
               .replacingOccurrences(of: "\r", with: "\n")
+              .replacingOccurrences(of: "\t", with: "    ")
               .split(separator: "\n", omittingEmptySubsequences: false)
               .map(String.init)
             let lineStep = e.fontSize * 1.2
             let firstBaselineY: CGFloat
             if lines.count <= 1 {
-              firstBaselineY = dr.minY + descent
+              firstBaselineY = r.minY + descent
             } else {
-              firstBaselineY = dr.maxY - ascent
+              firstBaselineY = r.maxY - ascent
             }
             let attrs: [NSAttributedString.Key: Any] = [
               .font: font,
@@ -2532,11 +2546,13 @@ struct PDFBridge {
               if lineText.isEmpty { continue }
               let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: lineText, attributes: attrs))
               ctx.textMatrix = .identity
-              ctx.textPosition = CGPoint(x: dr.minX, y: firstBaselineY - CGFloat(li) * lineStep)
+              ctx.textPosition = CGPoint(x: r.minX, y: firstBaselineY - CGFloat(li) * lineStep)
               CTLineDraw(ctLine, ctx)
             }
             ctx.restoreGState()
           }
+
+          ctx.restoreGState()
         }
       } catch {
         fail("Could not build edited PDF page \(pageNum): \(error.localizedDescription)")

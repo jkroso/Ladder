@@ -238,29 +238,34 @@ function measureTextWidth(font, str, fontSize) {
   return adv * fontSize;
 }
 
+function cloneDict(pdf, dictObj) {
+  var copy = pdf.newDictionary();
+  var resolved = (dictObj && dictObj.isIndirect()) ? dictObj.resolve() : dictObj;
+  if (resolved && resolved.isDictionary()) {
+    resolved.forEach(function(val, key) {
+      copy.put(key, val);
+    });
+  }
+  return copy;
+}
+
 function ensurePageFontDict(pdf, pageDict) {
   var res = pageDict.get("Resources");
   if (!res || res.isNull()) {
     var inherited = pageDict.getInheritable("Resources");
-    res = pdf.newDictionary();
-    if (inherited && !inherited.isNull()) {
-      var inh = inherited.isIndirect() ? inherited.resolve() : inherited;
-      if (inh && inh.isDictionary()) {
-        inh.forEach(function(val, key) {
-          res.put(key, val);
-        });
-      }
-    }
+    res = (inherited && !inherited.isNull()) ? cloneDict(pdf, inherited) : pdf.newDictionary();
     pageDict.put("Resources", res);
   } else if (res.isIndirect()) {
-    res = res.resolve();
+    res = cloneDict(pdf, res);
+    pageDict.put("Resources", res);
   }
   var fontDict = res.get("Font");
   if (!fontDict || fontDict.isNull()) {
     fontDict = pdf.newDictionary();
     res.put("Font", fontDict);
   } else if (fontDict.isIndirect()) {
-    fontDict = fontDict.resolve();
+    fontDict = cloneDict(pdf, fontDict);
+    res.put("Font", fontDict);
   }
   return fontDict;
 }
@@ -365,7 +370,7 @@ for (var pi = 0; pi < pageOrder.length; pi++) {
     ops += "q " + fmtNum(rgb[0]) + " " + fmtNum(rgb[1]) + " " + fmtNum(rgb[2]) + " rg " +
            fmtNum(r[0]) + " " + fmtNum(r[1]) + " " + fmtNum(r[2]) + " " + fmtNum(r[3]) + " re f Q\\n";
 
-    var label = (reds[ri].label || "").replace(/^\\s+|\\s+\$/g, "");
+    var label = (reds[ri].label || "").replace(/\\t/g, "    ").replace(/^\\s+|\\s+\$/g, "");
     if (label.length > 0 && r[2] > 4 && r[3] > 4) {
       var useCID = !isPurePrintableASCII(label);
       var fEntry = allocFont("Helvetica-Bold", useCID);
@@ -455,7 +460,7 @@ for (var pi = 0; pi < pageOrder.length; pi++) {
     var fSize = Math.max(4.0, Number(ed.font_size) || 12.0);
     var rgb = parseHexRGB(ed.color, [0, 0, 0]);
     var base14 = resolveBase14Name(ed.font_name || "Helvetica");
-    var normText = rep.replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n");
+    var normText = rep.replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n").replace(/\\t/g, "    ");
     var lines = normText.split("\\n");
     var lineStep = fSize * 1.2;
     var firstY = (lines.length <= 1) ? (r[1] + 0.22 * fSize) : (r[1] + r[3] - 0.85 * fSize);
