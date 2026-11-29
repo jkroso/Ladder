@@ -28,7 +28,7 @@
 const grow = GrowType.Grow
 const CLEAR = RGBA(0.0, 0.0, 0.0, 0.0)
 
-const TOPBAR_H = 40px
+const TOPBAR_H = 44px
 const TRANSPORT_H = 36px
 const TIMELINE_BAR_H = 32px
 
@@ -124,7 +124,7 @@ end
   inside::Any = nothing
 end
 
-describe(g::Grip) = Box(width(grow=grow), height(28px), Alignment.Start, g.inside)
+describe(g::Grip) = Row(width(grow=grow), height(28px), Alignment.Center, g.inside)
 onkey(g::Grip, ::KeyPress{Keys.mouse_left}) = (w = window_of(g); w === nothing || drag_window!(w); handled)
 onkey(::Grip, ::KeyRelease{Keys.mouse_left}) = nothing
 
