@@ -140,6 +140,52 @@ onkey(::OverlayCard, ::KeyPress{Keys.mouse_right}) = handled
 onmouse(::OverlayCard, e::MouseMove) = Keys.mouse_left in e.window.keys ? nothing : handled
 
 "Custom Skia canvas rendering the live composition preview."
+const SIDE_DEFAULT_W = 320.0
+const SIDE_MIN_W = 240.0
+const SIDE_MAX_W = 560.0
+const SIDE_EDGE_W = 6.0
+
+@def mutable struct SideEdge <: SemanticUI
+  of::Any = nothing   # owning VideoView
+end
+
+describe(s::SideEdge) = begin
+  v = s.of
+  t = v === nothing ? theme(s) : theme(v)
+  active = v !== nothing && v.drag !== nothing && v.drag.kind == :side_resize
+  line_col = (active || ishovered(s)) ? t.accent : t.line
+  line_w = (active || ishovered(s)) ? 2px : 1px
+  Row(width(px(SIDE_EDGE_W)), height(grow=grow), Alignment.Center, justify=Alignment.Center, name="SideEdge",
+    Box(width(line_w), height(grow=grow), background(line_col)))
+end
+
+cursor(::SideEdge) = :resize_x
+
+onkey(s::SideEdge, e::KeyPress{Keys.mouse_left}) = begin
+  v = s.of
+  v === nothing && return nothing
+  v.drag = (kind=:side_resize, start_x=num(e.window.mouse[1]), orig_w=v.side_width)
+  redraw_in!(v, 0)
+  handled
+end
+
+onmouse(s::SideEdge, e::MouseMove) = begin
+  v = s.of
+  (v === nothing || v.drag === nothing || v.drag.kind != :side_resize) && return nothing
+  if !(Keys.mouse_left in e.window.keys)
+    _finish_drag!(v)
+    return handled
+  end
+  _update_side_drag!(v, num(e.position[1]), e.window) ? handled : nothing
+end
+
+onkey(s::SideEdge, ::KeyRelease{Keys.mouse_left}) = begin
+  v = s.of
+  v === nothing && return nothing
+  _finish_drag!(v)
+  handled
+end
+
 @def mutable struct ViewerCanvas <: SemanticUI
   of::Any = nothing
 end
@@ -170,7 +216,7 @@ end
   image_cache::Compose.ImageCache = Compose.ImageCache()
   selected::Vector{String} = String[]
   side_tab::Symbol = :media          # :media, :transcript, :inspector, :none
-  side_width::Float64 = 268.0
+  side_width::Float64 = SIDE_DEFAULT_W
   px_per_sec::Float64 = 60.0
   scroll_x::Float64 = 0.0
   timeline_h::Float64 = 220.0
@@ -1682,6 +1728,17 @@ onkey(c::ViewerCanvas, e::KeyPress{Keys.mouse_left}) = begin
   handled
 end
 
+function _update_side_drag!(v::VideoView, mx::Float64, w)::Bool
+  d = v.drag
+  (d === nothing || d.kind != :side_resize) && return false
+  vr = rect(v)
+  view_w = vr === nothing ? 1000.0 : num(vr.width)
+  max_w = clamp(view_w - 260.0, SIDE_MIN_W, SIDE_MAX_W)
+  v.side_width = clamp(round(d.orig_w + (d.start_x - mx)), SIDE_MIN_W, max_w)
+  redraw_in!(v, 0)
+  true
+end
+
 function _update_viewer_drag!(v::VideoView, mx::Float64, my::Float64)
   d = v.drag
   d === nothing && return false
@@ -1783,7 +1840,8 @@ onmouse(c::ViewerCanvas, e::MouseMove) = begin
     _finish_drag!(v)
     return handled
   end
-  _update_viewer_drag!(v, num(e.position[1]), num(e.position[2])) ? handled : nothing
+  mx, my = num(e.position[1]), num(e.position[2])
+  (_update_side_drag!(v, mx, e.window) || _update_viewer_drag!(v, mx, my)) ? handled : nothing
 end
 
 onkey(c::ViewerCanvas, ::KeyRelease{Keys.mouse_left}) = begin
@@ -2327,6 +2385,9 @@ onmouse(tl::TimelineCanvas, e::MouseMove) = begin
   v = tl.of
   v === nothing && return nothing
   mx, my = num(e.position[1]), num(e.position[2])
+  if _update_side_drag!(v, mx, e.window)
+    return handled
+  end
   v.hover_hit = hit_timeline(v, mx, my, v.timeline_area)
   v.drag === nothing && return nothing
   if !(Keys.mouse_left in e.window.keys)
@@ -2370,7 +2431,7 @@ onmouse(v::VideoView, e::MouseMove) = begin
     return handled
   end
   mx, my = num(e.position[1]), num(e.position[2])
-  if _update_viewer_drag!(v, mx, my) || _update_timeline_drag!(v, mx, my, e.window)
+  if _update_side_drag!(v, mx, e.window) || _update_viewer_drag!(v, mx, my) || _update_timeline_drag!(v, mx, my, e.window)
     return handled
   end
   nothing
@@ -2934,10 +2995,11 @@ function describe_media_panel(v::VideoView)
           tr_controls...)))
   end
 
+  inner_w = _side_inner_w(v)
   scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :media_scroll)
   Column(width(grow=grow), height(grow=grow), child_gap=6px, Alignment.Start,
     header_row,
-    reuse!(scroll, Column(width(grow=grow), padding(0px, 2px), child_gap=6px, Alignment.Start, rows...)))
+    reuse!(scroll, Column(width(px(inner_w)), padding(0px, 2px), child_gap=6px, Alignment.Start, rows...)))
 end
 
 # --- Tab 2: Live Transcript Rough-Cut Editor Panel -----------------------------------
@@ -3024,11 +3086,12 @@ function describe_transcript_panel(v::VideoView)
         cut_btn))
   end
 
+  inner_w = _side_inner_w(v)
   scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :transcript_scroll)
   Column(width(grow=grow), height(grow=grow), child_gap=6px, Alignment.Start,
     action_row,
     progress_rows...,
-    reuse!(scroll, Column(width(grow=grow), padding(0px, 2px), child_gap=5px, Alignment.Start, cards...)))
+    reuse!(scroll, Column(width(px(inner_w)), padding(0px, 2px), child_gap=5px, Alignment.Start, cards...)))
 end
 
 # --- Tab 3: Inspector Panel (Project Settings & Selected Clip) -----------------------
@@ -3125,7 +3188,7 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
     Row(width(grow=grow), child_gap=4px, Alignment.Center,
       words("Track", 11px; color=t.dim),
       Box(width(grow=grow)),
-      (_pill_btn(v, (:insp_trk, trk), trk; on=(clip.track == trk), off=locked,
+      (_pill_btn(v, (:insp_trk, trk), trk; pad_x=6px, on=(clip.track == trk), off=locked,
                  act=_ -> set_clip_prop!(v, cid; track=trk)) for trk in track_opts)...),
     _insp_kv(v, "Start (at)", Cuts.format_time(clip.at)),
     Row(width(grow=grow), child_gap=4px,
@@ -3197,12 +3260,12 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
     transform_rows = Any[
       _insp_kv(v, "Opacity", "$(round(Int, clip.opacity * 100))%"),
       Row(width(grow=grow), child_gap=3px,
-        _pill_btn(v, :insp_op_dn, "−"; pad_x=7px, off=locked,
+        _pill_btn(v, :insp_op_dn, "−"; pad_x=5px, off=locked,
                   act=_ -> set_clip_prop!(v, cid; opacity=clamp(round(clip.opacity - 0.05; digits=2), 0.0, 1.0))),
-        (_pill_btn(v, (:insp_op, op), "$(round(Int, op * 100))%"; grow_w=true, off=locked,
+        (_pill_btn(v, (:insp_op, op), "$(round(Int, op * 100))%"; pad_x=4px, grow_w=true, off=locked,
                    on=(abs(clip.opacity - op) < 0.01),
                    act=_ -> set_clip_prop!(v, cid; opacity=op)) for op in OPACITY_PRESETS)...,
-        _pill_btn(v, :insp_op_up, "+"; pad_x=7px, off=locked,
+        _pill_btn(v, :insp_op_up, "+"; pad_x=5px, off=locked,
                   act=_ -> set_clip_prop!(v, cid; opacity=clamp(round(clip.opacity + 0.05; digits=2), 0.0, 1.0)))),
       _insp_kv(v, "Scale", "$(Cuts.format_num(round(clip.scale; digits=2)))×"),
       Row(width(grow=grow), child_gap=4px,
@@ -3213,20 +3276,23 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
         _pill_btn(v, :insp_sc_up, "+0.05"; grow_w=true, off=locked,
                   act=_ -> set_clip_prop!(v, cid; scale=clamp(round(clip.scale + 0.05; digits=2), 0.05, 5.0)))),
       Row(width(grow=grow), child_gap=4px, Alignment.Center,
-        words("Pos: $pos_str", 10.5px; color=t.dim),
-        Box(width(grow=grow)),
-        _pill_btn(v, :insp_pos_reset, "Reset (0,0)"; off=locked,
+        Box(width(grow=grow), Alignment.Start, clip_x=true,
+          words("Pos: $pos_str", 10.5px; color=t.dim)),
+        _pill_btn(v, (:insp_pos, "center"), "Center"; pad_x=6px, off=locked,
+                  on=(clip.pos == "center" || clip.pos == ""),
+                  act=_ -> set_clip_prop!(v, cid; pos="center")),
+        _pill_btn(v, :insp_pos_reset, "Reset"; pad_x=6px, off=locked, tip="Reset position to (0, 0)",
                   act=_ -> set_clip_prop!(v, cid; pos=(0.0, 0.0)))),
       Row(width(grow=grow), child_gap=3px,
-        (_pill_btn(v, (:insp_pos, p), p; grow_w=true, off=locked,
+        (_pill_btn(v, (:insp_pos, p), p; pad_x=5px, grow_w=true, off=locked,
                    on=(clip.pos == p),
                    act=_ -> set_clip_prop!(v, cid; pos=p))
          for p in ("top-left", "top", "top-right"))...),
       Row(width(grow=grow), child_gap=3px,
-        (_pill_btn(v, (:insp_pos, p), p; grow_w=true, off=locked,
+        (_pill_btn(v, (:insp_pos, p), p; pad_x=5px, grow_w=true, off=locked,
                    on=(clip.pos == p),
                    act=_ -> set_clip_prop!(v, cid; pos=p))
-         for p in ("center", "bottom-left", "bottom", "bottom-right"))...),
+         for p in ("bottom-left", "bottom", "bottom-right"))...),
     ]
     if clip.kind == :video || clip.kind == :image
       push!(transform_rows,
@@ -3348,15 +3414,16 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
     cue_box = if isempty(cue_rows)
       words("No caption cues.", 10.5px; color=t.dim)
     else
+      cue_w = max(140.0, _side_inner_w(v) - 18.0)
       cscroll = get!(() -> Scroll(width(grow=grow), height(max=180px)), v.parts, :insp_cue_scroll)
-      reuse!(cscroll, Column(width(grow=grow), child_gap=2px, Alignment.Start, cue_rows...))
+      reuse!(cscroll, Column(width(px(cue_w)), child_gap=2px, Alignment.Start, cue_rows...))
     end
     push!(sections,
       _insp_section(v, "Captions",
         Row(width(grow=grow), child_gap=4px, Alignment.Center,
           words("Place", 10.5px; color=t.dim),
           Box(width(grow=grow)),
-          (_pill_btn(v, (:insp_cap_pos, st), uppercasefirst(st);
+          (_pill_btn(v, (:insp_cap_pos, st), uppercasefirst(st); pad_x=7px,
                      on=(clip.caption_style == st), off=locked,
                      act=_ -> set_clip_prop!(v, cid; caption_style=st))
            for st in ("top", "middle", "bottom"))...),
@@ -3372,18 +3439,22 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
   Column(width(grow=grow), child_gap=8px, Alignment.Start, sections...)
 end
 
+"Usable content width inside the right side panel."
+_side_inner_w(v::VideoView) = max(180.0, v.side_width - SIDE_EDGE_W - 22.0)
+
 "Render the Inspector tab (Project Settings when 0 or >1 clips selected; Clip Inspector when 1 clip selected)."
 function describe_inspector_panel(v::VideoView)
   doc = load!(v)
   sel = _single_selected_clip(v, doc)
   content = sel === nothing ? _describe_project_inspector(v, doc) : _describe_clip_inspector(v, doc, sel)
+  inner_w = _side_inner_w(v)
   scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :inspector_scroll)
-  reuse!(scroll, Column(width(grow=grow), padding(0px, 2px), Alignment.Start, content))
+  reuse!(scroll, Column(width(px(inner_w)), padding(0px, 2px), Alignment.Start, content))
 end
 
-# --- Collapsible right side panel container ------------------------------------------
+# --- Collapsible & resizable right side panel container ------------------------------
 
-"Render the collapsible right side panel (`:media`, `:transcript`, `:inspector`, or `:none`)."
+"Render the collapsible, resizable right side panel (`:media`, `:transcript`, `:inspector`, or `:none`)."
 function describe_side_panel(v::VideoView)
   v.side_tab == :none && return nothing
   load!(v)
@@ -3397,14 +3468,19 @@ function describe_side_panel(v::VideoView)
     describe_inspector_panel(v)
   end
 
-  Column(width(px(v.side_width)), height(grow=grow), padding(10px), child_gap=8px, Alignment.Start,
-         background(t.surface), border(1px, :solid, t.line)[:left],
-    Row(width(grow=grow), Alignment.Center,
-      Box(width(grow=grow), Alignment.Start, words(title, 12.5px; color=t.text, weight="Semibold")),
-      _toolbar_btn(v, :side_close, "✕"; h=22px, pad_x=6px, tip="Close panel",
-                   act=_ -> (v.side_tab = :none; _sync_text_inputs!(v); redraw_in!(v, 0)))),
-    Box(width(grow=grow), height(1px), background(t.line)),
-    body)
+  edge = get!(() -> SideEdge(of=v), v.parts, :side_edge)
+  edge.of = v
+  panel_w = max(SIDE_MIN_W - SIDE_EDGE_W, v.side_width - SIDE_EDGE_W)
+
+  Row(width(px(v.side_width)), height(grow=grow), Alignment.Start, background(t.surface),
+    edge,
+    Column(width(px(panel_w)), height(grow=grow), padding(10px), child_gap=8px, Alignment.Start,
+      Row(width(grow=grow), Alignment.Center,
+        Box(width(grow=grow), Alignment.Start, words(title, 12.5px; color=t.text, weight="Semibold")),
+        _toolbar_btn(v, :side_close, "×"; h=22px, pad_x=6px, tip="Close panel",
+                     act=_ -> (v.side_tab = :none; _sync_text_inputs!(v); redraw_in!(v, 0)))),
+      Box(width(grow=grow), height(1px), background(t.line)),
+      body))
 end
 
 # --- Full Export Sheet Overlay -------------------------------------------------------
@@ -3480,7 +3556,7 @@ function describe_export_sheet(v::VideoView)
            shadow(0, 8, 24, RGBA(0, 0, 0, dark(t) ? 0.5 : 0.18)),
       Row(width(grow=grow), Alignment.Center,
         Box(width(grow=grow), Alignment.Start, words("Export Project", 13.5px; color=t.text, weight="Semibold")),
-        _toolbar_btn(v, :exp_close_x, "✕"; h=22px, pad_x=6px, tip="Close (Esc)",
+        _toolbar_btn(v, :exp_close_x, "×"; h=22px, pad_x=6px, tip="Close (Esc)",
                      act=_ -> (v.export_open = false; _sync_text_inputs!(v); redraw_in!(v, 0)))),
       Box(width(grow=grow), height(1px), background(t.line)),
       words("FORMAT", 10px; color=t.dim, weight="Semibold"),

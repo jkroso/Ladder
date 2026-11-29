@@ -1591,7 +1591,7 @@ end
 
     v = VideoViews.VideoView(path=cut_path, side_tab=:media)
     w = Window(v, size=(1000px, 640px))
-    (; frames, click, key) = drive(w)
+    (; frames, click, key, press, at, release) = drive(w)
     frames()
     doc = VideoViews.load!(v)
 
@@ -1933,6 +1933,58 @@ end
       @test !VideoViews.edited(v)
       @test occursin("Flushed On Save", read(cut_path, String))
       focus(v)
+    end
+
+    # Side panel default width, no horizontal clipping in Inspector, and SideEdge resize drag
+    let
+      @test v.side_width == VideoViews.SIDE_DEFAULT_W
+      @test v.side_width >= 300.0
+      v.side_tab = :inspector
+      cap_clips = filter(c -> c.kind == :captions, doc.cut.clips)
+      @test !isempty(cap_clips)
+      v.selected = [cap_clips[1].id]
+      frames()
+
+      edge = v.parts[:side_edge]
+      er = rect(edge)
+      @test er !== nothing
+      @test VideoViews.cursor(edge) == :resize_x
+
+      # Every inspector button in the caption clip view must fit within the window right edge (no clipping)
+      vr = rect(v)
+      @test vr !== nothing
+      right_edge = VideoViews.num(vr.left + vr.width)
+      for key_name in ((:insp_trk, "v3"), (:insp_pos, "bottom-right"), (:insp_cap_pos, "bottom"), :insp_pos_reset)
+        btn = get(v.parts, key_name, nothing)
+        br = btn === nothing ? nothing : rect(btn)
+        @test br !== nothing
+        @test VideoViews.num(br.left + br.width) <= right_edge + 0.5
+      end
+
+      # Drag SideEdge left by 80px -> side panel widens by ~80px
+      orig_w = v.side_width
+      ex = VideoViews.num(er.left + er.width / 2)
+      ey = VideoViews.num(er.top + er.height / 2)
+      press((ex, ey))
+      @test v.drag !== nothing && v.drag.kind == :side_resize
+      at((ex - 80.0, ey))
+      frames()
+      @test v.side_width ≈ orig_w + 80.0 atol=1.0
+      # Drag far right -> clamps at SIDE_MIN_W
+      at((ex + 400.0, ey))
+      frames()
+      @test v.side_width == VideoViews.SIDE_MIN_W
+      # Drag far left -> clamps at SIDE_MAX_W (or view_w - 260)
+      at((ex - 800.0, ey))
+      frames()
+      @test v.side_width <= VideoViews.SIDE_MAX_W
+      @test v.side_width >= VideoViews.SIDE_MIN_W
+      release()
+      frames()
+      @test v.drag === nothing
+      # Reset width back to default
+      v.side_width = VideoViews.SIDE_DEFAULT_W
+      frames()
     end
 
     VideoViews.close!(v)
