@@ -31,7 +31,8 @@ const CutFile = Union{FS.File{:cut},FS.File{:CUT}}
 FS.kind(::VideoDirectory, path::FSPath) = folder_kind(path)
 
 entry_icon(::VideoDirectory) = "film"
-push!(BLOCK_ICONS, "film")
+push!(BLOCK_ICONS, "film", "skip-start-fill", "caret-left-fill", "play-fill", "pause-fill",
+      "caret-right-fill", "skip-end-fill", "x-lg", "lock-fill", "slash-circle")
 
 const PROJECT_FILE = "project.cut"
 project_path(d::VideoDirectory) = joinpath(path_of(d), PROJECT_FILE)

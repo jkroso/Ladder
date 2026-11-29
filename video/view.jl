@@ -12,7 +12,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -2129,7 +2129,7 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
             if cw >= 18.0
               lbl = _clip_display_label(clip)
               if clip.lock
-                lbl = "🔒 " * lbl
+                lbl = "[locked] " * lbl
               end
               lbl_col = clip.on ? 0xf2ffffff : 0x88ffffff
               _sk_text(canvas, paint, font_lbl, lbl, cx0 + 6.0, cy0 + 13.0, lbl_col)
@@ -2628,6 +2628,36 @@ function _toolbar_btn(v::VideoView, key, label::AbstractString;
   end
 end
 
+function _icon_btn(v::VideoView, key, icon_name::AbstractString;
+                   act, other=nothing, tip::String="", on::Bool=false,
+                   strong::Bool=false, off::Bool=false, h::px=26px, pad_x::px=7px, icon_size::px=13px)
+  t = theme(v)
+  press!(v, key; act=off ? nothing : act, other=off ? nothing : other, tip=tip) do hovered
+    bg = if strong
+      off ? faded(t.accent, 0.35) : (hovered ? faded(t.accent, 0.88) : t.accent)
+    elseif on
+      faded(t.accent, 0.22)
+    elseif hovered && !off
+      t.hover
+    else
+      CLEAR
+    end
+    fg = if strong
+      off ? faded(t.on_accent, 0.65) : t.on_accent
+    elseif off
+      faded(t.dim, 0.45)
+    elseif on
+      t.accent
+    else
+      t.text
+    end
+    bd = on ? border(1px, :solid, faded(t.accent, 0.55)) : border(1px, :solid, CLEAR)
+    Box(height(h), padding(pad_x, 0px), radius(6px), background(bg), bd,
+        Alignment.Center, justify=Alignment.Center,
+      Icon(icon_name, size=icon_size, color=fg))
+  end
+end
+
 function describe_topbar(v::VideoView)
   doc = load!(v)
   t = theme(v)
@@ -2701,17 +2731,17 @@ function describe_transport(v::VideoView)
 
   Row(width(grow=grow), height(TRANSPORT_H), padding(10px, 0px), child_gap=4px, Alignment.Center,
       background(t.surface), border(1px, :solid, t.line)[:top],
-    _toolbar_btn(v, :t_start, "⏮"; tip="Jump to start", pad_x=7px,
-                 act=_ -> (Playback.seek!(v.clock, 0.0, cut); redraw_in!(v, 0))),
-    _toolbar_btn(v, :t_prev, "◀"; tip="Previous frame (←)", pad_x=7px,
-                 act=_ -> (Playback.step_frames!(v.clock, -1, cut); redraw_in!(v, 0))),
-    _toolbar_btn(v, :t_play, v.clock.playing ? "⏸" : "▶";
-                 on=v.clock.playing, tip="Play / Pause (Space)", pad_x=10px,
-                 act=_ -> (Playback.toggle!(v.clock, cut); redraw_in!(v, 0))),
-    _toolbar_btn(v, :t_next, "▶"; tip="Next frame (→)", pad_x=7px,
-                 act=_ -> (Playback.step_frames!(v.clock, 1, cut); redraw_in!(v, 0))),
-    _toolbar_btn(v, :t_end, "⏭"; tip="Jump to end", pad_x=7px,
-                 act=_ -> (Playback.seek!(v.clock, Cuts.duration(cut), cut); redraw_in!(v, 0))),
+    _icon_btn(v, :t_start, "skip-start-fill"; tip="Jump to start", pad_x=7px, icon_size=13px,
+              act=_ -> (Playback.seek!(v.clock, 0.0, cut); redraw_in!(v, 0))),
+    _icon_btn(v, :t_prev, "caret-left-fill"; tip="Previous frame (←)", pad_x=7px, icon_size=12px,
+              act=_ -> (Playback.step_frames!(v.clock, -1, cut); redraw_in!(v, 0))),
+    _icon_btn(v, :t_play, v.clock.playing ? "pause-fill" : "play-fill";
+              on=v.clock.playing, tip="Play / Pause (Space)", pad_x=10px, icon_size=14px,
+              act=_ -> (Playback.toggle!(v.clock, cut); redraw_in!(v, 0))),
+    _icon_btn(v, :t_next, "caret-right-fill"; tip="Next frame (→)", pad_x=7px, icon_size=12px,
+              act=_ -> (Playback.step_frames!(v.clock, 1, cut); redraw_in!(v, 0))),
+    _icon_btn(v, :t_end, "skip-end-fill"; tip="Jump to end", pad_x=7px, icon_size=13px,
+              act=_ -> (Playback.seek!(v.clock, Cuts.duration(cut), cut); redraw_in!(v, 0))),
     Box(width(8px)),
     Box(padding(8px, 3px), radius(5px), background(faded(t.line, 0.45)),
       Text(tc, size=11.5px, family=t.mono, color=t.text, wrap=WrapMode.none)),
@@ -2820,7 +2850,7 @@ function _swatch_btn(v::VideoView, key, hex::String;
     Box(width(20px), height(20px), radius(5px), background(col),
         border(on ? 2px : 1px, :solid, ring),
         Alignment.Center, justify=Alignment.Center,
-      (is_none ? (words("∅", 10px; color=t.dim),) : ())...)
+      (is_none ? (Icon("slash-circle", size=11px, color=t.dim),) : ())...)
   end
 end
 
@@ -3176,7 +3206,7 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
         _pill_btn(v, :insp_on, clip.on ? "Enabled" : "Disabled"; grow_w=true,
                   on=clip.on, off=locked, tip="Toggle clip visibility/playback",
                   act=_ -> set_clip_prop!(v, cid; on=!clip.on)),
-        _pill_btn(v, :insp_lock, clip.lock ? "🔒 Locked" : "Unlocked"; grow_w=true,
+        _pill_btn(v, :insp_lock, clip.lock ? "Locked" : "Unlocked"; grow_w=true,
                   on=clip.lock, off=v.readonly, tip="Lock/unlock clip against edits",
                   act=_ -> set_clip_prop!(v, cid; lock=!clip.lock)))))
 
@@ -3477,8 +3507,8 @@ function describe_side_panel(v::VideoView)
     Column(width(px(panel_w)), height(grow=grow), padding(10px), child_gap=8px, Alignment.Start,
       Row(width(grow=grow), Alignment.Center,
         Box(width(grow=grow), Alignment.Start, words(title, 12.5px; color=t.text, weight="Semibold")),
-        _toolbar_btn(v, :side_close, "×"; h=22px, pad_x=6px, tip="Close panel",
-                     act=_ -> (v.side_tab = :none; _sync_text_inputs!(v); redraw_in!(v, 0)))),
+        _icon_btn(v, :side_close, "x-lg"; h=22px, pad_x=6px, icon_size=11px, tip="Close panel",
+                  act=_ -> (v.side_tab = :none; _sync_text_inputs!(v); redraw_in!(v, 0)))),
       Box(width(grow=grow), height(1px), background(t.line)),
       body))
 end
@@ -3556,8 +3586,8 @@ function describe_export_sheet(v::VideoView)
            shadow(0, 8, 24, RGBA(0, 0, 0, dark(t) ? 0.5 : 0.18)),
       Row(width(grow=grow), Alignment.Center,
         Box(width(grow=grow), Alignment.Start, words("Export Project", 13.5px; color=t.text, weight="Semibold")),
-        _toolbar_btn(v, :exp_close_x, "×"; h=22px, pad_x=6px, tip="Close (Esc)",
-                     act=_ -> (v.export_open = false; _sync_text_inputs!(v); redraw_in!(v, 0)))),
+        _icon_btn(v, :exp_close_x, "x-lg"; h=22px, pad_x=6px, icon_size=11px, tip="Close (Esc)",
+                  act=_ -> (v.export_open = false; _sync_text_inputs!(v); redraw_in!(v, 0)))),
       Box(width(grow=grow), height(1px), background(t.line)),
       words("FORMAT", 10px; color=t.dim, weight="Semibold"),
       Column(width(grow=grow), child_gap=4px, Alignment.Start,
