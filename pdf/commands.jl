@@ -39,7 +39,6 @@ end
   batch_depth::Int = 0
   batch_label::String = ""
   batch_before::Union{Nothing,PDFDoc.Document} = nothing
-  batch_dirty::Bool = false
   max_undo::Int = 200
 end
 
@@ -190,8 +189,7 @@ end
 
 function _record!(f::Function, s::EditState, label::AbstractString)
   if s.batch_depth > 0
-    changed, res = f()
-    changed && (s.batch_dirty = true)
+    _, res = f()
     return res
   end
   before = PDFDoc.deepcopy_doc(s.doc)
@@ -213,7 +211,6 @@ function batch!(f::Function, s::EditState, label::AbstractString="Edit")
   if s.batch_depth == 0
     s.batch_before = PDFDoc.deepcopy_doc(s.doc)
     s.batch_label = String(label)
-    s.batch_dirty = false
     s.batch_depth = 1
     res = try
       f()
@@ -222,29 +219,24 @@ function batch!(f::Function, s::EditState, label::AbstractString="Edit")
       s.batch_depth = 0
       s.batch_label = ""
       s.batch_before = nothing
-      s.batch_dirty = false
       rethrow()
     end
     before = s.batch_before
-    dirty = s.batch_dirty
     lbl = s.batch_label
     s.batch_depth = 0
     s.batch_label = ""
     s.batch_before = nothing
-    s.batch_dirty = false
-    if dirty || !_docs_equal(before, s.doc)
+    if !_docs_equal(before, s.doc)
       _push_undo!(s, lbl, before)
     end
     return res
   else
     inner_before = PDFDoc.deepcopy_doc(s.doc)
-    prev_dirty = s.batch_dirty
     s.batch_depth += 1
     res = try
       f()
     catch
       s.doc = inner_before
-      s.batch_dirty = prev_dirty
       s.batch_depth -= 1
       rethrow()
     end
@@ -329,6 +321,29 @@ function _find_radio_sibling(siblings::Vector{PDFDoc.FormField}, val_str::String
   nothing
 end
 
+function _select_radio_sibling!(siblings::Vector{PDFDoc.FormField},
+                                target::PDFDoc.FormField,
+                                force::Bool)::Bool
+  (target.read_only && !force) && return false
+  if !force && any(g -> g !== target && g.checked && g.read_only, siblings)
+    return false
+  end
+  needs_change = !target.checked ||
+                 (!isempty(target.value) && target.value != target.on_state) ||
+                 any(g -> g !== target && (!g.read_only || force) && (g.checked || !isempty(g.value)), siblings)
+  needs_change || return false
+  for g in siblings
+    if g === target
+      g.checked = true
+      g.value = g.on_state
+    elseif !g.read_only || force
+      g.checked = false
+      g.value = ""
+    end
+  end
+  true
+end
+
 # ---------------------------------------------------------------------------
 # Form Commands
 # ---------------------------------------------------------------------------
@@ -368,20 +383,15 @@ function set_field!(s::EditState, id_or_name::AbstractString, value;
       siblings = !isempty(f.name) ? [g for g in s.doc.fields if g.kind == :radio && g.name == f.name] : [f]
       changed = false
       if value isa Bool
-        if f.read_only && !force
-          return (false, false)
-        end
         if value
-          for g in siblings
-            desired = (g === f)
-            if (g === f || !g.read_only || force) && g.checked != desired
-              g.checked = desired
-              changed = true
-            end
-          end
+          changed = _select_radio_sibling!(siblings, f, force)
         else
-          if f.checked
+          if f.read_only && !force
+            return (false, false)
+          end
+          if f.checked || !isempty(f.value)
             f.checked = false
+            f.value = ""
             changed = true
           end
         end
@@ -389,23 +399,15 @@ function set_field!(s::EditState, id_or_name::AbstractString, value;
         vs = String(value)
         if isempty(strip(vs))
           for g in siblings
-            if (!g.read_only || force) && g.checked
+            if (!g.read_only || force) && (g.checked || !isempty(g.value))
               g.checked = false
+              g.value = ""
               changed = true
             end
           end
         else
           target = _find_radio_sibling(siblings, vs)
-          if target.read_only && !force
-            return (false, false)
-          end
-          for g in siblings
-            desired = (g === target)
-            if (g === target || !g.read_only || force) && g.checked != desired
-              g.checked = desired
-              changed = true
-            end
-          end
+          changed = _select_radio_sibling!(siblings, target, force)
         end
       end
       (changed, changed)
@@ -573,32 +575,39 @@ end
 "Update one or more fields on annotation `id` in a single undoable step."
 function update_annot!(s::EditState, id::AbstractString; kw...)::PDFDoc.Annot
   idx = _find_annot_index(s.doc, id)
-  for k in keys(kw)
-    k in _UPDATABLE_ANNOT_FIELDS || throw(ArgumentError("Unknown annotation field: $(k)"))
-  end
   isempty(kw) && return s.doc.annotations[idx]
+
+  # Pre-validate and pre-coerce all kwargs before mutating so errors never partially apply.
+  updates = Tuple{Symbol,Any}[]
+  sizehint!(updates, length(kw))
+  for (k, raw) in pairs(kw)
+    k in _UPDATABLE_ANNOT_FIELDS || throw(ArgumentError("Unknown annotation field: $(k)"))
+    val = if k === :rect
+      raw isa PDFDoc.Rect || throw(ArgumentError("rect must be a PDFDoc.Rect"))
+      PDFDoc.normalize_rect(raw)
+    elseif k === :quads
+      PDFDoc.Rect[PDFDoc.normalize_rect(q) for q in raw]
+    elseif k in (:text, :color, :fill_color, :font_name, :stamp_label, :image_path, :author, :created, :modified)
+      String(raw)
+    elseif k in (:stroke_width, :opacity, :font_size)
+      Float64(raw)
+    elseif k === :align
+      Symbol(raw)
+    elseif k === :strokes
+      Vector{NTuple{2,Float64}}[[(Float64(pt[1]), Float64(pt[2])) for pt in st] for st in raw]
+    elseif k === :line_points
+      length(raw) == 4 || throw(ArgumentError("line_points must have 4 elements"))
+      (Float64(raw[1]), Float64(raw[2]), Float64(raw[3]), Float64(raw[4]))
+    else
+      raw
+    end
+    push!(updates, (k, val))
+  end
 
   _record!(s, "Update Annotation") do
     a = s.doc.annotations[idx]
     changed = false
-    for (k, raw) in pairs(kw)
-      val = if k === :rect
-        PDFDoc.normalize_rect(raw)
-      elseif k === :quads
-        PDFDoc.Rect[PDFDoc.normalize_rect(q) for q in raw]
-      elseif k in (:text, :color, :fill_color, :font_name, :stamp_label, :image_path, :author, :created, :modified)
-        String(raw)
-      elseif k in (:stroke_width, :opacity, :font_size)
-        Float64(raw)
-      elseif k === :align
-        Symbol(raw)
-      elseif k === :strokes
-        Vector{NTuple{2,Float64}}[[(Float64(pt[1]), Float64(pt[2])) for pt in st] for st in raw]
-      elseif k === :line_points
-        (Float64(raw[1]), Float64(raw[2]), Float64(raw[3]), Float64(raw[4]))
-      else
-        raw
-      end
+    for (k, val) in updates
       if getfield(a, k) != val
         setfield!(a, k, val)
         changed = true
@@ -814,10 +823,12 @@ function insert_blank_page!(s::EditState, at::Integer;
       blank=true,
     )
     insert!(s.doc.pages, pos, new_page)
-    while length(s.doc.page_texts) < n
-      push!(s.doc.page_texts, "")
+    if !isempty(s.doc.page_texts)
+      while length(s.doc.page_texts) < n
+        push!(s.doc.page_texts, "")
+      end
+      insert!(s.doc.page_texts, pos, "")
     end
-    insert!(s.doc.page_texts, pos, "")
     old_to_new = Dict{Int,Int}(p => (p >= pos ? p + 1 : p) for p in 1:n)
     _remap_doc_pages!(s.doc, old_to_new)
     (true, new_page)
@@ -831,10 +842,10 @@ function insert_pdf_pages!(s::EditState, at::Integer,
   n = length(s.doc.pages)
   pos = Int(at)
   (1 <= pos <= n + 1) || throw(ArgumentError("Insert position $(pos) out of range 1:$(n + 1)"))
-  isempty(new_pages) && return PDFDoc.PageInfo[]
   if !isempty(new_texts) && length(new_texts) != length(new_pages)
     throw(ArgumentError("new_texts length ($(length(new_texts))) must match new_pages length ($(length(new_pages))) or be empty"))
   end
+  isempty(new_pages) && return PDFDoc.PageInfo[]
 
   _record!(s, "Insert Pages") do
     k = length(new_pages)

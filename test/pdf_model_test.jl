@@ -540,10 +540,17 @@ end
   @test s_b.doc.fields[5].checked == true
   @test s_b.doc.fields[6].checked == false
 
-  # No-op batch pushes no undo step
+  # No-op batch pushes no undo step (including cancelling A -> B -> A edits)
   s_noop = PDFCmd.EditState(_sample_doc())
   PDFCmd.batch!(s_noop, "Empty") do
     PDFCmd.set_field!(s_noop, "locked", "try")
+  end
+  @test !PDFCmd.can_undo(s_noop)
+  @test !PDFCmd.edited(s_noop)
+
+  PDFCmd.batch!(s_noop, "Cancelling") do
+    PDFCmd.set_field!(s_noop, "full_name", "Temporary")
+    PDFCmd.set_field!(s_noop, "full_name", "Alice")
   end
   @test !PDFCmd.can_undo(s_noop)
   @test !PDFCmd.edited(s_noop)
@@ -635,11 +642,33 @@ end
   # Radio: AbstractString by on_state, by id, empty string unchecks all, invalid throws
   @test PDFCmd.set_field!(s, "tier", "Max")
   @test !s.doc.fields[5].checked && !s.doc.fields[6].checked && s.doc.fields[7].checked
+  @test s.doc.fields[5].value == "" && s.doc.fields[6].value == "" && s.doc.fields[7].value == "Max"
   @test PDFCmd.set_field!(s, "tier", "r1")
   @test s.doc.fields[5].checked && !s.doc.fields[6].checked && !s.doc.fields[7].checked
+  @test s.doc.fields[5].value == "Basic" && s.doc.fields[6].value == "" && s.doc.fields[7].value == ""
   @test PDFCmd.set_field!(s, "tier", "")
   @test !s.doc.fields[5].checked && !s.doc.fields[6].checked && !s.doc.fields[7].checked
+  @test s.doc.fields[5].value == "" && s.doc.fields[6].value == "" && s.doc.fields[7].value == ""
+  # Verify format_structured_text has no stale radio value fallback after unchecking
+  @test PDF.parse_structured_updates(PDF.format_structured_text(s.doc))["tier"] == ""
   @test_throws ArgumentError PDFCmd.set_field!(s, "tier", "NoSuchOption")
+
+  # Radio: read-only checked sibling blocks checking another sibling (never two checked at once)
+  s_ro_rad = PDFCmd.EditState(PDF.Document(
+    pages=[PDF.PageInfo(index=1)],
+    fields=[
+      PDF.FormField(id="ro1", name="choice_ro", kind=:radio, page=1, on_state="A", checked=true, value="A", read_only=true),
+      PDF.FormField(id="ro2", name="choice_ro", kind=:radio, page=1, on_state="B", checked=false, value="", read_only=false),
+    ],
+  ))
+  @test !PDFCmd.set_field!(s_ro_rad, "ro2", true)
+  @test s_ro_rad.doc.fields[1].checked && !s_ro_rad.doc.fields[2].checked
+  @test !PDFCmd.set_field!(s_ro_rad, "choice_ro", "B")
+  @test s_ro_rad.doc.fields[1].checked && !s_ro_rad.doc.fields[2].checked
+  @test !PDFCmd.can_undo(s_ro_rad)
+  @test PDFCmd.set_field!(s_ro_rad, "choice_ro", "B"; force=true)
+  @test !s_ro_rad.doc.fields[1].checked && s_ro_rad.doc.fields[2].checked
+  @test s_ro_rad.doc.fields[1].value == "" && s_ro_rad.doc.fields[2].value == "B"
 
   # Choice
   @test PDFCmd.set_field!(s, "country", "CA")
@@ -739,6 +768,17 @@ end
   @test a_ref.text == "updated" && a_ref.color == "#00ff00" && a_ref.opacity == 0.5 && a_ref.stroke_width == 3.0
   @test_throws ArgumentError PDFCmd.update_annot!(s, "missing"; text="x")
   @test_throws ArgumentError PDFCmd.update_annot!(s, added.id; nonexistent_prop=123)
+
+  # update_annot! pre-coerces all kwargs before mutating (no partial mutation in caught batch!)
+  u_before_bad = length(s.undo)
+  PDFCmd.batch!(s, "Catch Bad Update") do
+    try
+      PDFCmd.update_annot!(s, added.id; text="should_not_stick", line_points=(1.0, 2.0))
+    catch
+    end
+  end
+  @test a_ref.text == "updated"
+  @test length(s.undo) == u_before_bad
 
   # move_annot!: translates rect, quads, strokes, line_points
   PDFCmd.move_annot!(s, added.id, 15, -5)
@@ -878,6 +918,12 @@ end
   @test_throws ArgumentError PDFCmd.insert_blank_page!(s_ins, 7)
   @test_throws ArgumentError PDFCmd.insert_blank_page!(s_ins, 1; width=0)
 
+  # insert_blank_page! preserves empty page_texts when document has no extracted page_texts
+  s_notxt = PDFCmd.EditState(PDF.Document(pages=[PDF.PageInfo(index=1)]))
+  PDFCmd.insert_blank_page!(s_notxt, 2)
+  @test length(s_notxt.doc.pages) == 2
+  @test isempty(s_notxt.doc.page_texts)
+
   # insert_pdf_pages!
   s_merge = PDFCmd.EditState(_sample_doc())
   ext_pages = [
@@ -894,6 +940,7 @@ end
   @test only(filter(f -> f.id == "c1", s_merge.doc.fields)).page == 5
   @test s_merge.doc.outline[1].children[2].page == 5
   @test_throws ArgumentError PDFCmd.insert_pdf_pages!(s_merge, 2, ext_pages; new_texts=["only one"])
+  @test_throws ArgumentError PDFCmd.insert_pdf_pages!(s_merge, 2, PDF.PageInfo[]; new_texts=["stray"])
   @test_throws ArgumentError PDFCmd.insert_pdf_pages!(s_merge, 99, ext_pages)
 
   # delete_pages!: delete page 2 -> old 1 stays 1, old 3 becomes 2
