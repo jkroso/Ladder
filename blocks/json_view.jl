@@ -35,6 +35,7 @@
 @use "./sheet" parts shown
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
 @use "../term/view" => Terms
+@use "../image/view" => Images
 @use InteractiveUtils: clipboard
 @use "../base" exports...
 @use "./sketch_view" exports...
@@ -328,10 +329,23 @@ file_level!(e, view::Symbol) = begin
   term_page(b) && (v = get(e.nodes, (:term, b.path), nothing); v === nothing || Terms.save!(v))
   # A session's file is written now too, so that its text is what the session shows
   chat_page(b) && (p = get(e.nodes, (:chat, b.path), nothing); p === nothing || keep_talk!(p))
+  # Save any visual edits to a .art image project before stepping down to text mode
+  if art_page(b) && b.view == :file
+    v = get(e.nodes, (:image, b.path), nothing)
+    v isa Images.ImageView && Images.edited(v) && Images.save!(v)
+  end
+  # Save any text edits to a .art file before stepping back up to the visual image editor
+  if art_page(b) && b.view == :text && b.saved != b.version
+    save!(b)
+  end
   shown = look(b.path, view)
   b.lines, b.about, b.view = shown.lines, shown.about, shown.view
   b.caret = b.anchor = (1, 0)
   b.saved = b.version += 1
+  if view == :file && art_page(b)
+    v = get(e.nodes, (:image, b.path), nothing)
+    v isa Images.ImageView && Images.reload!(v)
+  end
   # A step back from the bytes to the text, or on, would put lines of one level in place of the other's
   (edits || table_text(b)) && (empty!(b.undo); empty!(b.redo))
   table_text(b) && (b.disk = copy(b.lines))

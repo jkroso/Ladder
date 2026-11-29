@@ -30,6 +30,7 @@
 @use "../markdown" words
 @use "../blocks/sheet" SHEET Given sheetcells parts
 @use "./view" => Designs
+@use "../image/view" => Images
 @use "github.com/jkroso/UI.jl/Interface/draw" tab!
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use Colors: @colorant_str, RGBA
@@ -563,7 +564,7 @@ that aren't saved: this asks about them, and the window closes when the
 answer is Save or Don't Save.
 """
 closes!(e, w) = begin
-  waiting = unsaved_designs(e)
+  waiting = Any[unsaved_designs(e); unsaved_images(e)]
   (isempty(waiting) || state_of(e, CloseAnyway).on) && return true
   ask = CloseAsk(of=e, window=w)
   wide = 380px
@@ -593,6 +594,13 @@ end
 save_and_close!(a::CloseAsk) = begin
   isempty(a.saving) || return
   a.problem = ""
+  for v in unsaved_images(a.of)
+    try
+      Images.save!(v; force_flatten=true) || (a.problem = "$(basename(v.path)) wasn't saved")
+    catch err
+      a.problem = "$(basename(v.path)) wasn't saved: $(trouble(err))"
+    end
+  end
   a.saving = unsaved_designs(a.of)
   for v in a.saving
     Designs.Designs.save!(v.model; then=problem -> begin
@@ -601,13 +609,15 @@ save_and_close!(a::CloseAsk) = begin
       isempty(a.saving) && isempty(a.problem) && close_now!(a)
     end)
   end
-  isempty(a.saving) && close_now!(a)
+  isempty(a.saving) && isempty(a.problem) && close_now!(a)
   nothing
 end
 
 describe(a::CloseAsk) = begin
   t = component_theme(a.of.zoom)
-  waiting = unsaved_designs(a.of)
+  wd = unsaved_designs(a.of)
+  wi = unsaved_images(a.of)
+  waiting = Any[wd; wi]
   # A design that the window doesn't show now gets SolidCraft's answers here
   if !isempty(a.saving)
     foreach(v -> v.model === nothing || Designs.Designs.tick!(v.model), a.saving)
@@ -623,11 +633,13 @@ describe(a::CloseAsk) = begin
       Text(words, size=12.5px, subfamily="Medium", color=strong ? t.on_accent : t.text, wrap=WrapMode.none))
     b
   end
+  what = isempty(wi) ? (length(waiting) == 1 ? "this design" : "these designs") :
+         isempty(wd) ? (length(waiting) == 1 ? "this image" : "these images") : "these files"
   says = isempty(waiting) ? "Nothing is left to save." :
          "$names $(length(waiting) == 1 ? "has" : "have") changes that aren't saved. If you don't save them, Ladder loses them when this window closes."
   Column(width(grow=GrowType.Grow), padding(18px), child_gap=14px, radius(10px), background(t.surface), border(1px, :solid, t.line),
          shadow(0, 8, 28, RGBA(0, 0, 0, 0.3)), Alignment.Start,
-    Box(Alignment.Start, Text("Save the changes to $(length(waiting) == 1 ? "this design" : "these designs")?", size=14px, subfamily="Semibold", color=t.text)),
+    Box(Alignment.Start, Text("Save the changes to $what?", size=14px, subfamily="Semibold", color=t.text)),
     Box(width(grow=GrowType.Grow), Alignment.Start, Text(says, size=12.5px, color=t.dim)),
     (isempty(a.problem) ? () : (Box(width(grow=GrowType.Grow), Alignment.Start, Text(a.problem, size=12px, color=colorant"rgb(226,96,84)")),))...,
     Row(width(grow=GrowType.Grow), child_gap=8px,

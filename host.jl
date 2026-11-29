@@ -44,7 +44,9 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
-       toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object
+       toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object,
+       art_page, art_shown, image_shown, images, unsaved_images, close_images!, image_tick!, art_preview,
+       folder_pages!, find_object_again!
 
 "The editor of the window that `node`, a part of a page, is part of"
 function editor end
@@ -902,4 +904,34 @@ function whole_node end
 
 "The object that the window is about: the file or the folder that it shows."
 function window_object end
+
+"True when the page shows a `.art` image project file at one of its levels"
+function art_page end
+
+"True when the page shows a `.art` image project in the image editor"
+function art_shown end
+
+"True when the page shows an image editor (`ImageDirectory`, `.art`, or raster image)"
+function image_shown end
+
+"The image editors that are open in the window of `e`"
+function images end
+
+"The image editors of the window of `e` that have changes that aren't in their files"
+function unsaved_images end
+
+"Close every image editor of the window of `e`: the window has closed"
+function close_images! end
+
+"See to the image editors that the window doesn't show now"
+function image_tick! end
+
+"What shows the `.art` image project at `path` under a path and in a `view` block"
+function art_preview end
+
+"Run the `.ladder` page of the folder at `path`, and of each folder that it's in, when it waits"
+function folder_pages! end
+
+"Find the object of what the page of `e` shows again, the next time that something asks for it"
+function find_object_again! end
 

@@ -810,7 +810,7 @@ end
 # theme's colours.
 
 "How the page that's in the window looks: :site for a page of a blog, on the Mac or on a web server, as its site has it, :news for a newspaper's front page or article, or :own, as the settings say"
-page_look(e) = !term_page(e.buf) && (page_blog_folder(e) !== nothing || web_blog_page(e)) ? :site : news_look(e) ? :news : :own
+page_look(e) = !term_page(e.buf) && !art_page(e.buf) && (page_blog_folder(e) !== nothing || web_blog_page(e)) ? :site : news_look(e) ? :news : :own
 
 "True when the page that shows is from a web server, in a folder of a blog there: see \"a web folder's own page\""
 web_blog_page(e) = (o = text_object(e); o isa WebPage && o.parent isa WebFolder{<:BlogFolder})

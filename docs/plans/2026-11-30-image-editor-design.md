@@ -318,31 +318,31 @@ Once we lock in the decisions in Section 1, implementation proceeds task-by-task
 
 ### Milestones & Tasks
 
-- [ ] **Task 1 — Document Model & Plain-Text Format (`image/doc.jl`)**
+- [x] **Task 1 — Document Model & Plain-Text Format (`image/doc.jl`)**
   - Define `ImageDoc`, `Layer` variants, `Adjustments`, `Mask`, canonical `.art` parser/serializer with warning recovery and `extra` key preservation.
   - *Verify:* `test/image_doc_test.jl` — parse/format round-trips, default omission, malformed line recovery.
-- [ ] **Task 2 — Command Engine & Batch Undo/Redo (`image/commands.jl`)**
+- [x] **Task 2 — Command Engine & Batch Undo/Redo (`image/commands.jl`)**
   - Implement all typed mutations (crop, rotate, flip, resize, add/update/move/duplicate/delete layer, adjust, mask, batch transactions, undo/redo, dirty tracking).
   - *Verify:* Extend `test/image_doc_test.jl` — invariants and undo/redo symmetry for every command.
-- [ ] **Task 3 — Native Image I/O & Filter Math (`image/io.jl`, `image/filters.jl`)**
+- [x] **Task 3 — Native Image I/O & Filter Math (`image/io.jl`, `image/filters.jl`)**
   - Multi-format decode/encode via Skia + ImageIO, EXIF orientation normalization, pasteboard read/write, color matrices, highlights/shadows LUTs, histogram, color sampler.
   - *Verify:* `test/image_render_test.jl` — PNG/JPEG/HEIC/WebP round-trips, EXIF rotation, matrix/LUT numerical checks, histogram accuracy.
-- [ ] **Task 4 — Skia Compositor & Offscreen Export (`image/render.jl`)**
+- [x] **Task 4 — Skia Compositor & Offscreen Export (`image/render.jl`)**
   - Layer compositing with blend modes, opacity, rounded/vector/alpha masks, adjustment layers, backdrop blur/pixelate redaction, arrows/shapes/badges/text/strokes, drop shadows, full-res export.
   - *Verify:* Extend `test/image_render_test.jl` — headless pixel assertions for every layer kind, blend mode, adjustment, redaction region, and crop/rotate export.
-- [ ] **Task 5 — macOS Vision Smart Tools (`image/vision.jl`)**
+- [x] **Task 5 — macOS Vision Smart Tools (`image/vision.jl`)**
   - On-device `VNRecognizeTextRequest` with bounding boxes (for smart text redaction) and `VNGenerateForegroundInstanceMaskRequest` (for one-click background removal), async/gc-safe with clean fallbacks.
   - *Verify:* Extend `test/image_render_test.jl` — OCR box detection on synthetic text PNG + mask attachment command test.
-- [ ] **Task 6 — `ImageView` Canvas & Core Tools (`image/view.jl`)**
+- [x] **Task 6 — `ImageView` Canvas & Core Tools (`image/view.jl`)**
   - Viewport (zoom, pinch, pan, checkerboard, Before/After compare, status bar), interactive Crop/Straighten overlay, Select/Move/Resize/Rotate handles, Shape/Arrow/Text/Badge/Pen/Redact/Eyedropper tools.
   - *Verify:* `test/image_view_test.jl` — headless window tests for zoom/pan, crop, tool drags, shortcuts, undo/redo.
-- [ ] **Task 7 — Inspector, Layers Panel & Export Sheet (`image/view.jl`)**
+- [x] **Task 7 — Inspector, Layers Panel & Export Sheet (`image/view.jl`)**
   - Adjustment sliders + presets + live RGB histogram, drag-reorderable Layers list with visibility/opacity/blend/mask controls, Vision action buttons (`Remove BG`, `Smart Redact`, `Beautify`), Export sheet.
   - *Verify:* Extend `test/image_view_test.jl` — slider drags, layer reordering, preset application, export output check.
-- [ ] **Task 8 — Ladder Integration & `⌘E` Source Mode (`image/image_view.jl`, `main.jl`)**
+- [x] **Task 8 — Ladder Integration & `⌘E` Source Mode (`image/image_view.jl`, `main.jl`)**
   - Wire `ImageDirectory`, `.art`, and raster files into Ladder (`page_view`, `page_fills`, `page_covers`, `crumb_in_page`, `page_edited`, `OWN_KINDS`, `FILE_VIEWS`, `new_image!`, unsaved close prompt, smart `⌘S` promotion, Markdown inline edit hook).
   - *Verify:* Extend `test/image_view_test.jl` — open raster, `ImageDirectory`, & `.art`, `⌘E` text edit round-trip, save reload, unsaved guard.
-- [ ] **Task 9 — Agent Mode Integration (`image/agent.jl`)**
+- [x] **Task 9 — Agent Mode Integration (`image/agent.jl`)**
   - Register `Offer.about`, `Offer.status`, `Offer.tools` with `on_main`, covering inspection, geometry, adjustments, annotations, Vision smart redaction/background removal, and export.
   - *Verify:* Extend `test/image_view_test.jl` — end-to-end agent tool calls + single-step undo verification.
 

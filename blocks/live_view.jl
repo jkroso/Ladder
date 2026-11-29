@@ -18,6 +18,7 @@
 @use "./sheet" parts shown
 @use "../term/view" => Terms
 @use "../cad/view" => Designs
+@use "../image/view" => Images
 @use "../folders/folders" => Folders
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "../base" exports...
@@ -495,7 +496,7 @@ player(l::Breadcrumb, path, Player) = begin
 end
 
 "Stop the sound or the video that the breadcrumb's player is playing, and end the program of a SolidCraft design that it shows"
-hush!(l::Breadcrumb) = (l.viewer isa Union{AudioPlayer,VideoPlayer} && pause!(l.viewer); l.viewer isa Designs.DesignView && Designs.close!(l.viewer); l)
+hush!(l::Breadcrumb) = (l.viewer isa Union{AudioPlayer,VideoPlayer} && pause!(l.viewer); l.viewer isa Designs.DesignView && Designs.close!(l.viewer); l.viewer isa Images.ImageView && Images.close!(l.viewer); l)
 
 """
 What shows the SolidCraft design at `path` under a path and in a `view` block:

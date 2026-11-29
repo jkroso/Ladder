@@ -537,6 +537,7 @@ act!(v::ZoomView, action, w) = begin
   a == :fit && return fit_now!(v)
   a == :page && return turn!(v, action[2])
   a == :close && return zoom_out!(v)
+  a == :edit_img && return (p = v.what isa Tuple && length(v.what) >= 2 ? String(v.what[2]) : ""; zoom_out!(v); isfile(p) && open!(editor(v), p); handled)
   a == :screen && return screen!(v, !v.screen)
   handled
 end
@@ -617,6 +618,9 @@ describe(v::ZoomView) = begin
     push!(buttons, button!(v, :back, (:page, -1), icon="chevron-left", tip="The page before  $before", off=v.page <= 1),
           Box(Alignment.Center, padding(4px, 0px), label("Page $(v.page) of $(v.pages)", 12px, color=colours.dim)),
           button!(v, :on, (:page, 1), icon="chevron-right", tip="The next page  $next", off=v.page >= v.pages))
+  end
+  if what[1] == :picture && !v.bare && what[2] isa AbstractString && isfile(what[2])
+    push!(buttons, button!(v, :edit_img, :edit_img, icon="pencil", tip="Edit in Image Editor"))
   end
   v.bare || push!(buttons, close)
   # On the page of a file itself the bar lies over the foot of the picture, so it shows only while the mouse is near it
