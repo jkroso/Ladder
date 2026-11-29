@@ -315,6 +315,8 @@ end
   @test names(e) == ["Sepia", "Paper", "Night"] && field(e) == ""
   key(w, Keys.down)
   @test e.theme == :paper && p.before == :sepia
+  # The palette's own colours follow: grey on the paper theme, not Centient's cream
+  @test K.omni(e) === K.OMNI_PAPER && K.OMNI_PAPER.bar != K.OMNI_LIGHT.bar
   key(w, Keys.down)
   @test said(e, 1) == K.Colours(:night) && p.at == 1 && e.theme == :night
   # Return takes the row, and Theme runs at once: it changes nothing that you'd want to look at first
@@ -366,6 +368,17 @@ end
   @test e.theme == :paper
   K.close_palette!(e)
   @test e.theme == :sepia
+  # The list starts on the colours that the page has, not on the first row, so the row that's chosen is the one that shows
+  K.theme!(e, :paper)
+  take(w, "theme")
+  @test p.pick == 2 && said(e, 1) === K.UNSAID && e.theme == :paper
+  key(w, Keys.down)
+  @test e.theme == :night
+  key(w, Keys.up); key(w, Keys.up)
+  @test e.theme == :sepia
+  K.close_palette!(e)
+  @test e.theme == :paper
+  K.theme!(e, :sepia)
   close(w)
 end
 

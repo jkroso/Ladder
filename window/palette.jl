@@ -33,13 +33,13 @@
 export Argument, CommandPalette, OMNI_BAR_X, OMNI_BAR_Y, OMNI_BLUR, OMNI_BOTTOM, OMNI_CHIP_H,
        OMNI_CHOICES_MOST, OMNI_DARK, OMNI_FADE, OMNI_FIELD_H, OMNI_FONT_FILES, OMNI_GAP, OMNI_GO,
        OMNI_GO_INK, OMNI_GO_LINE, OMNI_KNOB, OMNI_LEFT, OMNI_LIGHT, OMNI_LIST_MOST, OMNI_MATCH,
-       OMNI_NAME, OMNI_POP_GAP, OMNI_RIGHT, OMNI_RISE, OMNI_ROW, OMNI_ROW_ONE, OMNI_SWITCH_OFF,
+       OMNI_NAME, OMNI_PAPER, OMNI_POP_GAP, OMNI_RIGHT, OMNI_RISE, OMNI_ROW, OMNI_ROW_ONE, OMNI_SWITCH_OFF,
        OMNI_SWITCH_ON, OMNI_TAG, OMNI_TAG_INK, OMNI_TOP, OMNI_WORDS_LEAST, OMNI_WORDS_MOST,
        OMNI_WRONG, PaletteBar, PaletteCatch, PaletteChip, PaletteFrost, PaletteLens, PaletteMore,
        PaletteRow, PaletteRun, SITE_FONT_FILES, UNSAID, Unsaid, Wanted, adds_things, askable,
        askable_types, best_fits, blur_under, chip_choices, chip_letters, chip_name, chip_points,
        chip_tip, chip_typed, chip_value, chip_wide, chooses, chosen_path, click_chip, clicked_thing,
-       close_palette!, command_fit, counts_from, drawn_for, focus_taken, font_from, hit_past,
+       close_palette!, command_fit, counts_from, listed_from, drawn_for, focus_taken, font_from, hit_past,
        in_palette, key_signs, load_omni_font, load_site_font, match_parts, method_keywords,
        next_mark, omni, omni_at, omni_family, omni_field, omni_font, omni_key, omni_weight,
        omni_wide, on_palette, paler, palette_address, palette_advanced!, palette_args,
@@ -179,7 +179,7 @@ const OMNI_RISE = 0.18         # seconds for the bar to slide up or down
 const OMNI_BLUR = 10.0         # how far the page under the strip is blurred, in pixels
 const OMNI_FADE = 48.0         # how far above the bar's top line the blur fades out
 
-"The colours of the palette on a light page and on a dark one, which are those of Centient's omnibar"
+"The colours of the palette on a sepia page and on a dark one, which are those of Centient's omnibar"
 const OMNI_LIGHT = (
   bar=colorant"#f2ebda", bar_line=colorant"#c4b89c",
   chip=colorant"#faf6ec", chip_line=colorant"#ddd4c0", hover=colorant"#e8dfc8", complete=colorant"#e8f5e9",
@@ -198,12 +198,27 @@ const OMNI_DARK = (
   key=colorant"#424242", key_line=colorant"#2a2a2a", key_ink=colorant"#aaaaaa",
   key_on=RGBA(1, 1, 1, 0.15), key_on_line=RGBA(0, 0, 0, 0.3), key_on_ink=RGBA(1, 1, 1, 0.85),
   tip=colorant"#18181b", tip_ink=colorant"#fafafa", toast=colorant"#27272a")
+"""
+The colours of the palette on a page of the paper theme. Centient has no such
+theme, so these are its light colours in grey: each is as light as the cream
+one, and 10 lighter where it's behind something, so the bar stands on white as
+Centient's stands on cream. The green of a chip that's done stays.
+"""
+const OMNI_PAPER = (
+  bar=colorant"#f5f5f5", bar_line=colorant"#c2c2c2",
+  chip=colorant"#ffffff", chip_line=colorant"#dedede", hover=colorant"#e9e9e9", complete=colorant"#e8f5e9",
+  drop=colorant"#f5f5f5", drop_line=colorant"#aeaeae", selected=colorant"#e9e9e9", rule=colorant"#dedede",
+  ink=colorant"#171717", ink2=colorant"#404040", muted=colorant"#686868", placeholder=colorant"#9e9e9e",
+  run=colorant"#dedede", run_hover=colorant"#d3d3d3", run_ink=colorant"#404040",
+  key=colorant"#ebebeb", key_line=colorant"#c2c2c2", key_ink=colorant"#404040",
+  key_on=colorant"#d8d8d8", key_on_line=colorant"#aeaeae", key_on_ink=colorant"#171717",
+  tip=colorant"#171717", tip_ink=colorant"#f5f5f5", toast=colorant"#ffffff")
 const OMNI_TAG, OMNI_TAG_INK = colorant"#4c1d95", colorant"#e9d5ff"       # the command's name
 const OMNI_GO, OMNI_GO_INK, OMNI_GO_LINE = colorant"#22c55e", colorant"#052e16", colorant"#86efac"   # the Run button while Return runs the command
 const OMNI_SWITCH_ON, OMNI_SWITCH_OFF, OMNI_KNOB = colorant"#8b5cf6", colorant"#374151", colorant"#e2e8f0"
 const OMNI_WRONG = colorant"#b42318"
 
-omni(e) = e.theme == :night ? OMNI_DARK : OMNI_LIGHT
+omni(e) = e.theme == :night ? OMNI_DARK : e.theme == :paper ? OMNI_PAPER : OMNI_LIGHT
 
 "What a chip holds before anything is said for it"
 struct Unsaid end
@@ -1186,6 +1201,8 @@ go_chip!(e, p::CommandPalette, k::Int) = begin
   palette_text!(e, p, typed && x !== UNSAID ? worded(x) : "", select=true)
   # A chip on a line that doesn't show puts the chips on as many lines as they need
   p.wrap || palette_fits(e, p, p.at) || (p.wrap = true)
+  # A list whose chip has nothing starts on the row that the window shows now, as Theme's does
+  x === UNSAID && p.command !== nothing && p.at <= length(chips) && (x = something(listed_from(e, Val(p.command.name), p.at), UNSAID))
   p.pick = something(findfirst(r -> isequal(r.value, x), palette_rows(e, p)), 1)
   palette_focus!(e, p)
 end
@@ -1216,6 +1233,15 @@ end
 "The number that ↑ and ↓ count from in chip `k` of the command `name` while the chip has nothing: 0, or for Text Size the size that the text is now"
 counts_from(e, ::Val, k) = 0
 counts_from(e, ::Val{:text_size}, k) = text_size(e)
+
+"""
+The row that a list starts on in chip `k` of the command `name` while the chip
+has nothing: nothing, which is the first row, or for Theme the colours that the
+page has now. So the row that's chosen is the one that the window shows, and
+↑ and ↓ go from there.
+"""
+listed_from(e, ::Val, k) = nothing
+listed_from(e, ::Val{:theme}, k) = Colours(e.theme)
 
 "Go on from the chip that the keyboard is in to the next one, or to the Run button after the last. A command that runs at once runs when its last chip has something."
 palette_next!(e, p::CommandPalette) = run_when_ready!(e, p) || go_chip!(e, p, p.at + 1)
