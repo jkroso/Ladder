@@ -13,3 +13,5 @@
 /pages/settings/.media
 *.bak
 /.playwright-mcp
+.cut-cache/
+/pages/marketing-demo/exports/*.mp4

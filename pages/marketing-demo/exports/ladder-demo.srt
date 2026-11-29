@@ -1,0 +1,35 @@
+1
+00:00:03,200 --> 00:00:06,100
+Every page is a plain Markdown file.
+
+2
+00:00:06,200 --> 00:00:08,900
+Press Cmd+E to drop straight down to the raw text.
+
+3
+00:00:09,200 --> 00:00:12,000
+One to-do item shows as text, a Kanban card, and a schedule bar.
+
+4
+00:00:12,100 --> 00:00:14,800
+Drag a card — Ladder writes the change straight back to text.
+
+5
+00:00:15,200 --> 00:00:19,300
+Drag any number in a live sheet, and every dependent row updates at once.
+
+6
+00:00:19,700 --> 00:00:22,400
+Hold Cmd+Option to inspect the exact Julia code drawing any component.
+
+7
+00:00:22,500 --> 00:00:25,300
+Edit the code, press Cmd+Return, and the interface updates live.
+
+8
+00:00:25,600 --> 00:00:27,900
+Inspect 3D models, CAD designs, terminals, and video projects in one place.
+
+9
+00:00:28,100 --> 00:00:30,300
+Run any command by name with Cmd+Shift+P — and switch themes in a keystroke.

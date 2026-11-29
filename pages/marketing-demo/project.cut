@@ -1,0 +1,232 @@
+# Ladder — Marketing Demo
+# Open this folder in Ladder to edit visually, or press ⌘E on project.cut to edit as text.
+
+size: 1920x1080
+fps: 30
+bg: #121316
+work: 0:00..0:33.50
+
+marker 0:00 #6a8dff "Intro"
+marker 0:03 #3cb371 "Abstraction"
+marker 0:09 #3cb371 "Connected"
+marker 0:15 #e89b3c "Live Sums"
+marker 0:19.50 #e05d44 "Malleable UI"
+marker 0:25.50 #9b72f2 "3D & Media"
+marker 0:28 #6a8dff "Night Mode"
+marker 0:30.50 #6a8dff "Outro"
+
+# --- Intro title card (0:00 - 0:03) ---
+
+clip intro-title
+  text: "Ladder"
+  track: v2
+  at: 0:00.20 for 2.6s
+  pos: 0, -48
+  size: 112
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.4s
+  fade-out: 0.4s
+
+clip intro-sub
+  text: "The composability of the CLI, brought to the GUI."
+  track: v2
+  at: 0:00.55 for 2.25s
+  pos: 0, 56
+  size: 38
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.4s
+  fade-out: 0.4s
+
+# --- Main video sequence on v1 ---
+
+clip abstraction
+  video: clips/ladder-walkthrough.mp4
+  track: v1
+  at: 0:03
+  cut: 0:00.20..0:06.20
+  fit: cover
+  crop: 0, 0, 0, 0.11
+  scale: 1.08
+  fade-in: 0.35s
+
+clip connected
+  video: clips/ladder-walkthrough.mp4
+  track: v1
+  at: 0:09
+  cut: 0:06.60..0:13.20
+  speed: 1.1
+  fit: cover
+  crop: 0, 0, 0, 0.11
+  scale: 1.08
+
+clip live-sums
+  video: clips/ladder-walkthrough.mp4
+  track: v1
+  at: 0:15
+  cut: 0:21.80..0:26.80
+  speed: 1.111
+  fit: cover
+  crop: 0, 0, 0, 0.11
+  scale: 1.12
+  pos: 0, -40
+
+clip malleable-code
+  video: clips/ladder-walkthrough.mp4
+  track: v1
+  at: 0:19.50
+  cut: 0:28.50..0:37.50
+  speed: 1.5
+  fit: cover
+  crop: 0, 0, 0, 0.11
+  scale: 1.08
+
+clip model-3d
+  video: clips/3d-model.mp4
+  track: v1
+  at: 0:25.50
+  cut: 0:00..0:03.75
+  speed: 1.5
+  fit: contain
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip night-mode
+  video: clips/ladder-walkthrough.mp4
+  track: v1
+  at: 0:28
+  cut: 0:42.20..0:45.95
+  speed: 1.5
+  fit: cover
+  crop: 0, 0, 0, 0.11
+  scale: 1.08
+  fade-out: 0.45s
+
+# --- Chapter badges on v2 ---
+
+clip ch-abstraction
+  text: "1 · Ladder of abstraction"
+  track: v2
+  at: 0:03.30 for 5.3s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip ch-connected
+  text: "2 · Everything talks to everything"
+  track: v2
+  at: 0:09.30 for 5.3s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip ch-sums
+  text: "3 · Live sums & sheets"
+  track: v2
+  at: 0:15.30 for 3.9s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip ch-malleable
+  text: "4 · Inspect & change any UI live"
+  track: v2
+  at: 0:19.80 for 5.3s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip ch-3d
+  text: "5 · Native 3D, CAD & video"
+  track: v2
+  at: 0:25.70 for 2.1s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.2s
+  fade-out: 0.2s
+
+clip ch-night
+  text: "6 · Command palette & themes"
+  track: v2
+  at: 0:28.20 for 2.0s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.2s
+  fade-out: 0.2s
+
+# --- Outro title card (0:30.50 - 0:33.50) ---
+
+clip outro-title
+  text: "Ladder"
+  track: v2
+  at: 0:30.70 for 2.6s
+  pos: 0, -48
+  size: 104
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.4s
+  fade-out: 0.4s
+
+clip outro-url
+  text: "Everything is an object.  ·  github.com/jkroso/Ladder"
+  track: v2
+  at: 0:31.00 for 2.3s
+  pos: 0, 54
+  size: 34
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.4s
+  fade-out: 0.4s
+
+# --- Editable captions on v3 ---
+
+clip captions
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 34
+  color: #ffffff
+  bg: #121316d0
+    0:03.20..0:06.10 | Every page is a plain Markdown file.
+    0:06.20..0:08.90 | Press Cmd+E to drop straight down to the raw text.
+    0:09.20..0:12.00 | One to-do item shows as text, a Kanban card, and a schedule bar.
+    0:12.10..0:14.80 | Drag a card — Ladder writes the change straight back to text.
+    0:15.20..0:19.30 | Drag any number in a live sheet, and every dependent row updates at once.
+    0:19.70..0:22.40 | Hold Cmd+Option to inspect the exact Julia code drawing any component.
+    0:22.50..0:25.30 | Edit the code, press Cmd+Return, and the interface updates live.
+    0:25.60..0:27.90 | Inspect 3D models, CAD designs, terminals, and video projects in one place.
+    0:28.10..0:30.30 | Run any command by name with Cmd+Shift+P — and switch themes in a keystroke.
+
+# --- Ambient music bed on a1 ---
+
+clip music-bed
+  audio: audio/bed.m4a
+  track: a1
+  at: 0:00
+  cut: 0:00..0:33.50
+  gain: -14dB
+  fade-in: 1.0s
+  fade-out: 2.0s
