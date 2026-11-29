@@ -407,6 +407,7 @@ Guard.LADDER[] = @__MODULE__
 @use "./cad/view" => Designs
 @use "./cad/agent" => DesignTools
 @use "./video/view" => Videos
+@use "./video/agent" => VideoTools
 @use "./folders/notes" => Notes
 @use "./folders/zip" => Zips
 @use "./folders/macfile" => MacFiles
