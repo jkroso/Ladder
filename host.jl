@@ -45,7 +45,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
        toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object,
-       pdf_shown, pdfs, unsaved_pdfs, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!
+       pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!
 
 "The editor of the window that `node`, a part of a page, is part of"
 function editor end
@@ -912,6 +912,9 @@ function pdfs end
 
 "The PDF editors of the window of `e` that have unsaved changes"
 function unsaved_pdfs end
+
+"Commit and save an unsaved PDF editor or `:text` buffer item returned by `unsaved_pdfs`"
+function save_unsaved_pdf! end
 
 "Close every PDF editor of the window of `e`: the window has closed"
 function close_pdfs! end

@@ -30,7 +30,6 @@
 @use "../markdown" words
 @use "../blocks/sheet" SHEET Given sheetcells parts
 @use "./view" => Designs
-@use "../pdf/view" => PDFViews
 @use "github.com/jkroso/UI.jl/Interface/draw" tab!
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use Colors: @colorant_str, RGBA
@@ -594,11 +593,11 @@ end
 save_and_close!(a::CloseAsk) = begin
   isempty(a.saving) || return
   a.problem = ""
-  for v in unsaved_pdfs(a.of)
+  for item in unsaved_pdfs(a.of)
     try
-      PDFViews.save!(v) || (a.problem = "$(basename(v.path)) wasn't saved")
+      save_unsaved_pdf!(a.of, item) || (a.problem = "$(basename(item.path)) wasn't saved")
     catch err
-      a.problem = "$(basename(v.path)) wasn't saved: $(trouble(err))"
+      a.problem = "$(basename(item.path)) wasn't saved: $(trouble(err))"
     end
   end
   a.saving = unsaved_designs(a.of)

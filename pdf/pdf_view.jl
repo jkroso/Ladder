@@ -254,7 +254,7 @@ onkey(f::PDFFieldEditor, ::KeyPress) = f.took ? (f.took = false; handled) : noth
 
 owner_key!(f::PDFFieldEditor, sub, w, K, command, select) = begin
   if K == Keys.enter
-    if (!f.multiline && unmodified(w)) || only_held(w, Keys.cmd)
+    if (!f.multiline && (unmodified(w) || only_held(w, Keys.shft))) || only_held(w, Keys.cmd)
       f.took = false
       f.on_commit === nothing || f.on_commit(PDFViews.inline_text(f))
       return handled
@@ -277,9 +277,25 @@ owner_key!(f::PDFFieldEditor, sub, w, K, command, select) = begin
   end
   b = sub.buf
   if command == :undo && isempty(b.undo)
+    v = f.parent
+    if v isa PDFViews.PDFEditorView
+      PDFViews.commit_inline_edit!(v)
+      PDFViews.undo!(v)
+      focus(v)
+      f.took = true
+      return handled
+    end
     f.took = false
     return nothing
   elseif command == :redo && isempty(b.redo)
+    v = f.parent
+    if v isa PDFViews.PDFEditorView
+      PDFViews.commit_inline_edit!(v)
+      PDFViews.redo!(v)
+      focus(v)
+      f.took = true
+      return handled
+    end
     f.took = false
     return nothing
   end
@@ -327,16 +343,12 @@ page_view(e, o::PDFFile) = pdf_part(e, string(o.path))
 page_fills(e, ::PDFFile) = true
 page_covers(e, ::PDFFile) = true
 crumb_in_page(e, ::PDFFile) = true
-page_edited(e, o::PDFFile) = (v = _find_pdf_view(e, string(o.path)); v !== nothing && PDFViews.edited(v))
+page_edited(e, o::PDFFile) = (v = _find_pdf_view(e, string(o.path)); v !== nothing && (PDFViews.edited(v) || _has_dirty_inline_edit(v)))
 
 PDFViews.file_part(v::PDFViews.PDFEditorView, room, ground) = begin
   e = _pdf_editor(v)
-  if e !== nothing && crumb_in_page(e)
-    return page_crumb(e, room, ground)
-  end
-  raw = isempty(v.path) ? "Untitled PDF" : basename(v.path)
-  name = PDFViews.edited(v) ? raw * " — edited" : raw
-  label(elide(name, 13px, room), 13px, color=colours.ink, weight="Medium")
+  e !== nothing && crumb_in_page(e) ? page_crumb(e, room, ground) :
+    invoke(PDFViews.file_part, Tuple{Any,Any,Any}, v, room, ground)
 end
 
 PDFViews.corner_room(v::PDFViews.PDFEditorView) = (e = _pdf_editor(v); e !== nothing && crumb_in_page(e) ? bar_corner(e) : 0px)
@@ -411,9 +423,15 @@ function pdf_text_look(path::AbstractString)
   for ed in editors
     v = _find_pdf_view(ed, p)
     if v !== nothing && v.state !== nothing
-      PDFViews.commit_inline_edit!(v)
-      doc = v.state.doc
-      break
+      if !PDFViews.edited(v) && !_has_dirty_inline_edit(v) && isfile(p) && Float64(mtime(p)) != v.disk_mtime
+        PDFViews.reload!(v)
+      else
+        PDFViews.commit_inline_edit!(v)
+      end
+      if v.state !== nothing
+        doc = v.state.doc
+        break
+      end
     end
   end
   if doc === nothing
@@ -527,27 +545,125 @@ function pdf_save_page!(e)::Bool
 end
 
 # ---------------------------------------------------------------------------
-# Lifecycle (`pdfs`, `unsaved_pdfs`, `close_pdfs!`, `pdf_tick!`)
+# Lifecycle (`pdfs`, `unsaved_pdfs`, `save_unsaved_pdf!`, `close_pdfs!`, `pdf_tick!`)
 # ---------------------------------------------------------------------------
+
+"True when `v` has an active uncommitted inline edit whose text differs from the underlying document."
+function _has_dirty_inline_edit(v::PDFViews.PDFEditorView)::Bool
+  ed = v.inline_editor
+  (ed === nothing || v.state === nothing) && return false
+  val = PDFViews.inline_text(ed)
+  doc = v.state.doc
+  if !isempty(v.active_field_id)
+    idx = findfirst(f -> f.id == v.active_field_id, doc.fields)
+    idx === nothing && return false
+    return val != doc.fields[idx].value
+  elseif !isempty(v.active_annot_id)
+    idx = findfirst(a -> a.id == v.active_annot_id, doc.annotations)
+    idx === nothing && return false
+    return val != doc.annotations[idx].text
+  elseif v.active_text_edit_span !== nothing
+    return val != v.active_text_edit_span.text
+  elseif !isempty(v.active_text_edit_id)
+    idx = findfirst(t -> t.id == v.active_text_edit_id, doc.text_edits)
+    idx === nothing && return false
+    return val != doc.text_edits[idx].replacement
+  end
+  false
+end
+
+"Return the dirty `:text` Buffer for `path` in `e`, or `nothing`."
+function _dirty_pdf_text_buffer(e, path::AbstractString)
+  ap = abspath(String(path))
+  for b in values(e.buffers)
+    if pdf_text(b) && dirty(b) && abspath(b.path) == ap
+      return b
+    end
+  end
+  if pdf_text(e.buf) && dirty(e.buf) && abspath(e.buf.path) == ap
+    return e.buf
+  end
+  nothing
+end
 
 "All `PDFEditorView` instances currently open in the window of `e`."
 pdfs(e) = PDFViews.PDFEditorView[v for (key, v) in e.nodes if key isa Tuple && length(key) == 2 && key[1] === :pdf_editor && v isa PDFViews.PDFEditorView]
 
-"Open `PDFEditorView` instances in `e` with unsaved changes."
+"""
+Return open PDF editors or dirty PDF `:text` buffers in `e` that have unsaved changes.
+Purely side-effect-free (safe to call every frame from `describe(a::CloseAsk)`):
+detects committed edits, uncommitted inline `PDFFieldEditor` edits, and dirty `:text` buffers.
+"""
 unsaved_pdfs(e) = begin
-  # Sync any dirty PDF `:text` buffers into their views so CloseAsk sees and saves them cleanly.
-  for b in values(e.buffers)
-    pdf_text(b) && dirty(b) && _sync_text_buffer_to_pdf!(e, b)
+  out = Any[]
+  seen = Set{String}()
+  for v in pdfs(e)
+    if PDFViews.edited(v) || _has_dirty_inline_edit(v) || _dirty_pdf_text_buffer(e, v.path) !== nothing
+      push!(out, v)
+      isempty(v.path) || push!(seen, abspath(v.path))
+    end
   end
-  pdf_text(e.buf) && dirty(e.buf) && _sync_text_buffer_to_pdf!(e, e.buf)
-  filter(PDFViews.edited, pdfs(e))
+  for b in values(e.buffers)
+    if pdf_text(b) && dirty(b)
+      ap = abspath(b.path)
+      if !(ap in seen)
+        push!(out, b)
+        push!(seen, ap)
+      end
+    end
+  end
+  if pdf_text(e.buf) && dirty(e.buf)
+    ap = abspath(e.buf.path)
+    if !(ap in seen)
+      push!(out, e.buf)
+      push!(seen, ap)
+    end
+  end
+  out
 end
 
-"Close every `PDFEditorView` in `e` when its window closes."
+"""
+Commit any active inline edit and sync any dirty `:text` buffer for `item`
+(a `PDFEditorView` or PDF `:text` `Buffer`), save to disk, and mark matching `:text` buffers clean.
+"""
+function save_unsaved_pdf!(e, item)::Bool
+  p = item.path
+  v = item isa PDFViews.PDFEditorView ? item : _ensure_pdf_view!(e, p)
+  (v === nothing || v.state === nothing) && return false
+  PDFViews.commit_inline_edit!(v)
+  tb = _dirty_pdf_text_buffer(e, p)
+  if tb !== nothing
+    updates = PDFDoc.parse_structured_updates(join(tb.lines, '\n'))
+    _apply_structured_updates_to_view!(v, updates)
+  end
+  ok = PDFViews.save!(v)
+  if ok
+    mt = isfile(v.path) ? mtime(v.path) : 0.0
+    ap = abspath(v.path)
+    READ[v.path] = mt
+    for b in values(e.buffers)
+      if pdf_text(b) && abspath(b.path) == ap
+        READ[b.path] = mt
+        b.disk = copy(b.lines)
+        b.saved = b.version
+      end
+    end
+    if pdf_text(e.buf) && abspath(e.buf.path) == ap
+      READ[e.buf.path] = mt
+      e.buf.disk = copy(e.buf.lines)
+      e.buf.saved = e.buf.version
+    end
+  end
+  ok
+end
+
+"Close every `PDFEditorView` in `e` when its window closes (deleting by actual cache key)."
 close_pdfs!(e) = begin
-  for v in pdfs(e)
-    PDFViews.close!(v)
-    delete!(e.nodes, (:pdf_editor, v.path))
+  for (key, v) in collect(e.nodes)
+    if key isa Tuple && length(key) == 2 && key[1] === :pdf_editor && v isa PDFViews.PDFEditorView
+      PDFViews.close!(v)
+      delete!(e.nodes, key)
+    end
   end
   nothing
 end
@@ -555,19 +671,22 @@ end
 """
 Maintain open PDF views in each frame: poll running background tasks (such as OCR)
 and request redraws while active, return focus if a hidden PDF view still holds it,
-and drop views whose file was deleted on disk.
+and drop views whose file was deleted on disk (deleting by actual cache key).
 """
 pdf_tick!(e) = begin
-  vs = pdfs(e)
-  isempty(vs) && return nothing
+  entries = Tuple{Any,PDFViews.PDFEditorView}[
+    (key, v) for (key, v) in e.nodes
+    if key isa Tuple && length(key) == 2 && key[1] === :pdf_editor && v isa PDFViews.PDFEditorView
+  ]
+  isempty(entries) && return nothing
   shown_path = pdf_shown(e) ? e.buf.path : nothing
   shown = shown_path === nothing ? nothing : _find_pdf_view(e, shown_path)
   w = window_of(e)
-  for v in vs
+  for (key, v) in entries
     if !isfile(v.path)
       w !== nothing && _in_node(w.focus, v) && focus(e)
       PDFViews.close!(v)
-      delete!(e.nodes, (:pdf_editor, v.path))
+      delete!(e.nodes, key)
       continue
     end
     if v !== shown

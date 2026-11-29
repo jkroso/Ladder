@@ -263,12 +263,11 @@ file_fill(path) = begin
 end
 
 """
-The view that covers the page's space with the picture or the PDF file that
-shows, or nothing if the page shows no such file. It's what fills the window
-for a picture in a document, without the room round it and the button that
-closes it: the picture fits the page's space, a pinch or a scroll with ⌘ makes
-it bigger, a drag moves it, and a PDF file turns its pages. Its bar of buttons
-shows while the mouse is over the foot of the page.
+The view that covers the page's space with the picture that shows, or nothing
+if the page shows no picture. It's what fills the window for a picture in a
+document, without the room round it and the button that closes it: the picture
+fits the page's space, a pinch or a scroll with ⌘ makes it bigger, and a drag
+moves it. Its bar of buttons shows while the mouse is over the foot of the page.
 """
 file_zoom(e) = begin
   b = e.buf
@@ -283,10 +282,10 @@ file_zoom(e) = begin
     v.read = read
     if !same_what(v.what, what)
       v.what, v.path, v.zoom, v.fits, v.grab = what, b.path, 0.0, true, nothing
-      what[1] == :pdf && ((v.page, v.pages) = (1, max(1, pdf_pages(b.path))))
     end
   end
-  about = v.what[1] == :pdf ? "$(v.pages) page$(v.pages == 1 ? "" : "s")" : (s = subject_size(v); s === nothing ? "" : "$(round(Int, s[1])) × $(round(Int, s[2]))")
+  s = subject_size(v)
+  about = s === nothing ? "" : "$(round(Int, s[1])) × $(round(Int, s[2]))"
   b.about = (isempty(about) ? "" : about * "  ·  ") * file_about(b.path)
   v
 end
@@ -300,14 +299,14 @@ video_part(e) = begin
   p
 end
 
-"True when the file that shows covers the page's whole space: a model, a picture, a PDF file or a video"
+"True when the file that shows covers the page's whole space: a model, a picture or a video"
 file_covers(e) = model_shown(e) || file_zoom(e) !== nothing || video_part(e) !== nothing
 
 """
-Do what the key `K` does to the picture, the PDF file or the video that covers
-a file's own page. It's `handled`, or nothing for a key that the page takes as
-it always does. The keys that change the size of a page's text change the size
-of a picture, and the arrows turn the pages of a PDF file.
+Do what the key `K` does to the picture or the video that covers a file's own
+page. It's `handled`, or nothing for a key that the page takes as it always
+does. The keys that change the size of a page's text change the size of a
+picture.
 """
 file_key!(e, K, w, command) = begin
   v = file_zoom(e)
@@ -315,7 +314,6 @@ file_key!(e, K, w, command) = begin
     command == :bigger && return zoom_by!(v, ZOOM_STEP, view_middle(v)...)
     command == :smaller && return zoom_by!(v, 1 / ZOOM_STEP, view_middle(v)...)
     command == :usual_size && return fit_now!(v)
-    unmodified(w) && v.what[1] == :pdf && K in (Keys.left, Keys.right, Keys.up, Keys.down) && return turn!(v, K in (Keys.left, Keys.up) ? -1 : 1)
     return nothing
   end
   p = video_part(e)

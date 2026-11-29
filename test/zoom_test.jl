@@ -329,21 +329,25 @@ end
   write_pdf(joinpath(dir, "three.pdf"), 3)
   K.open!(e, joinpath(dir, "three.pdf"))
   frames(3)
-  v = K.file_zoom(e)
-  @test v !== nothing && v.bare && v.what[1] == :pdf && v.page == 1 && v.pages == 3
-  r = rect(v.parts[:area])
-  @test (r.left, r.top, r.width, r.height) == (0px, K.TOPBAR_H, 1000px, 1400px - K.TOPBAR_H)
-  s = K.subject_size(v)
-  @test v.zoom ≈ min(1000 / s[1], (1400 - K.num(K.TOPBAR_H)) / s[2])
+  o = K.page_object(e)
+  @test o isa K.PDFFile && K.page_covers(e, o) && K.crumb_in_page(e, o) && K.crumb_in_page(e)
+  @test K.file_zoom(e) === nothing
+  v = K.page_view(e, o)
+  @test v isa K.PDFViews.PDFEditorView && K.PDFViews.page_count(v) == 3 && v.current_page == 1
+  r = rect(v)
+  @test (r.left, r.top, r.width, r.height) == (0px, 0px, 1000px, 1400px)
+  z0 = v.zoom
+  K.PDFViews.zoom_in!(v)
+  @test v.zoom > z0
   key(Keys.right)
-  @test v.page == 2
+  @test v.current_page == 2
   key(Keys.left)
-  @test v.page == 1
-  @test occursin("3 pages", e.buf.about)
+  @test v.current_page == 1
   # The plan has one page, with drawing on it
   K.open!(e, joinpath(dir, "plan.pdf"))
   frames(3)
-  @test K.file_zoom(e).pages == 1 && occursin("1 page ", e.buf.about)
+  vp = K.page_view(e, K.page_object(e))
+  @test vp isa K.PDFViews.PDFEditorView && K.PDFViews.page_count(vp) == 1
   shot("10-pdf")
 end
 

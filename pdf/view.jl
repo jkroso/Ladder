@@ -908,7 +908,7 @@ PDFEditorView(path::AbstractString; kwargs...) = PDFEditorView(; path=String(pat
 Render the document name or Ladder path breadcrumb inside the top bar within
 width `room` on background color `ground`.
 """
-function file_part(v::PDFEditorView, room, ground)
+function file_part(v, room, ground)
   pal = _palette(v)
   raw = isempty(v.path) ? "Untitled PDF" : basename(v.path)
   name = edited(v) ? raw * " — edited" : raw
@@ -917,20 +917,20 @@ function file_part(v::PDFEditorView, room, ground)
 end
 
 "Left-side topbar inset reserved for macOS traffic lights when `crumb_in_page`."
-corner_room(v::PDFEditorView) = 0px
+corner_room(v) = 0px
 
 "Vertical center line of window traffic lights when flush with the window top, or `nothing`."
-button_line(v::PDFEditorView) = nothing
+button_line(v) = nothing
 
 "Corner radii `(tl, tr, br, bl)` of the enclosing window or Agent Mode card, or `nothing`."
-edge_rounds(v::PDFEditorView) = nothing
+edge_rounds(v) = nothing
 
 """
 Construct an inline text editor for active form fields and FreeText annotations.
 Default uses `PDFInlineInput` (`UI.TextInput`); `pdf/pdf_view.jl` may specialize
 this to Ladder's `small_editor`.
 """
-function new_inline_editor(v::PDFEditorView, text::AbstractString, multiline::Bool,
+function new_inline_editor(v, text::AbstractString, multiline::Bool,
                            font_size::Float64, align::Symbol;
                            on_change=nothing, on_commit=nothing,
                            on_tab=nothing, on_escape=nothing)
@@ -940,13 +940,13 @@ function new_inline_editor(v::PDFEditorView, text::AbstractString, multiline::Bo
 end
 
 "Open `pdf-profile.md` at `path` in the host editor. Default shows its path in the status banner."
-function open_profile_file!(v::PDFEditorView, path::AbstractString)
+function open_profile_file!(v, path::AbstractString)
   notify_user!(v, "Profile file: $(path)")
   nothing
 end
 
 "Show a transient user notification banner on `v` (host may also trigger a Ladder toast)."
-function notify_user!(v::PDFEditorView, msg::AbstractString; duration::Float64=3.0)
+function notify_user!(v, msg::AbstractString; duration::Float64=3.0)
   v.status_message = String(msg)
   v.status_until = time() + max(0.5, duration)
   redraw_in!(v, max(0.5, duration) + 0.05)
