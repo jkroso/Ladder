@@ -6,6 +6,9 @@
 # here is trusted Ladder code:
 #   - Every read or mutation touching `PDFEditorView` runs on the main thread
 #     via `on_main`.
+#   - All file paths passed by the agent are canonically confined (resolving
+#     symlinks and `..`) to the PDF's directory, `tempdir()`, or explicit
+#     allowed profile roots, and never overwrite the open PDF in place.
 #   - Every return value is a plain Julia value (NamedTuples, Strings, Numbers,
 #     Bools, Vectors) — never live `SemanticUI` nodes or mutable `PDFDoc` structs.
 #   - Multi-step mutations batch cleanly via `PDFCmd.batch!` so a single ⌘Z
@@ -25,14 +28,36 @@
 @use "github.com/jkroso/UI.jl" window_of redraw_in!
 
 # ---------------------------------------------------------------------------
-# Internal Helpers (Pure Value Serialization & Main-Thread Guards)
+# Internal Helpers (Main-Thread Guards, Path Confinement & Plain Serialization)
 # ---------------------------------------------------------------------------
 
-_redraw!(v::PDFEditorView) = (window_of(v) === nothing || redraw_in!(v, 0); nothing)
+function _require_main_thread()
+  Threads.threadid() == 1 || error("Internal helper must run on main thread")
+  nothing
+end
+
+function _redraw!(v::PDFEditorView)
+  _require_main_thread()
+  window_of(v) === nothing || redraw_in!(v, 0)
+  nothing
+end
 
 _rect_tuple(r::PDFDoc.Rect)::NTuple{4,Float64} = (Float64(r.x), Float64(r.y), Float64(r.w), Float64(r.h))
 
+function _require_finite(val::Real, name::AbstractString)::Float64
+  f = Float64(val)
+  isfinite(f) || throw(ArgumentError("$(name) must be finite (got $(val))."))
+  f
+end
+
+function _require_positive_finite(val::Real, name::AbstractString)::Float64
+  f = _require_finite(val, name)
+  f > 0.0 || throw(ArgumentError("$(name) must be positive (got $(val))."))
+  f
+end
+
 function _require_doc(v::PDFEditorView; allow_locked::Bool=false)::PDFDoc.Document
+  _require_main_thread()
   if v.state === nothing && !isempty(v.path) && isfile(v.path)
     PDFViews.load!(v)
   end
@@ -40,6 +65,95 @@ function _require_doc(v::PDFEditorView; allow_locked::Bool=false)::PDFDoc.Docume
   doc = v.state.doc
   (!allow_locked && doc.locked) && error("PDF is password-locked. Unlock it before reading or modifying its contents.")
   doc
+end
+
+"Resolve `path` canonically, expanding symlinks on the longest existing ancestor (including dangling symlinks)."
+function _canonical_path(path::AbstractString, depth::Int=0)::String
+  depth > 40 && error("Too many symbolic link levels while resolving path.")
+  p = abspath(String(path))
+  if ispath(p)
+    return realpath(p)
+  end
+
+  tail = String[]
+  cur = p
+  while !ispath(cur) && !islink(cur)
+    parent = dirname(cur)
+    parent == cur && break
+    base = basename(cur)
+    !isempty(base) && pushfirst!(tail, base)
+    cur = parent
+  end
+
+  resolved_base = if islink(cur)
+    pdir = dirname(cur)
+    canon_pdir = ispath(pdir) ? realpath(pdir) : _canonical_path(pdir, depth + 1)
+    link_target = readlink(cur)
+    next_p = isabspath(link_target) ? link_target : joinpath(canon_pdir, link_target)
+    _canonical_path(next_p, depth + 1)
+  elseif ispath(cur)
+    realpath(cur)
+  else
+    abspath(cur)
+  end
+
+  out = resolved_base
+  for comp in tail
+    if comp == ".."
+      out = dirname(out)
+    elseif comp != "." && !isempty(comp)
+      out = joinpath(out, comp)
+    end
+  end
+  normpath(out)
+end
+
+function _is_inside_dir(canon_path::String, canon_dir::String)::Bool
+  base = rstrip(canon_dir, '/')
+  isempty(base) && (base = "/")
+  canon_path == base && return true
+  prefix = base == "/" ? "/" : base * "/"
+  startswith(canon_path, prefix)
+end
+
+"""
+Resolve `path` relative to `base_dir` and verify its canonical real path stays within
+`base_dir`, `tempdir()` (when `allow_temp=true`), or any directory in `extra_roots`.
+Rejects empty paths, NUL bytes, `../` traversals, and symlinks pointing outside allowed roots.
+"""
+function _confined_path(base_dir::AbstractString, path::AbstractString;
+                        allow_temp::Bool=true,
+                        extra_roots::Vector{String}=String[],
+                        must_exist::Bool=false)::String
+  raw = String(path)
+  occursin('\0', raw) && error("Path cannot contain NUL bytes.")
+  s = strip(raw)
+  isempty(s) && error("Path cannot be empty.")
+  joined = isabspath(s) ? s : joinpath(String(base_dir), s)
+  canon = _canonical_path(joined)
+
+  roots = String[_canonical_path(base_dir)]
+  allow_temp && push!(roots, _canonical_path(tempdir()))
+  for er in extra_roots
+    isempty(strip(er)) || push!(roots, _canonical_path(er))
+  end
+
+  any(r -> _is_inside_dir(canon, r), roots) ||
+    error("Path '$(path)' escapes the PDF directory and allowed roots.")
+
+  if must_exist && !ispath(canon)
+    error("File not found: $(path)")
+  end
+  canon
+end
+
+function _confined_output_path(in_path::AbstractString, out_path::AbstractString)::String
+  in_canon = _canonical_path(in_path)
+  base_dir = dirname(abspath(String(in_path)))
+  out_canon = _confined_path(base_dir, out_path; allow_temp=true, must_exist=false)
+  out_canon == in_canon && error("Refusing to overwrite the open PDF in place; pass a different output path.")
+  isdir(out_canon) && error("Output path cannot be an existing directory: $(out_path)")
+  out_canon
 end
 
 function _check_page(doc::PDFDoc.Document, page::Integer)::Int
@@ -51,9 +165,19 @@ end
 
 function _coerce_rect(raw)::PDFDoc.Rect
   if raw isa PDFDoc.Rect
-    return PDFDoc.normalize_rect(raw)
+    return PDFDoc.normalize_rect(PDFDoc.Rect(
+      _require_finite(raw.x, "rect.x"),
+      _require_finite(raw.y, "rect.y"),
+      _require_finite(raw.w, "rect.w"),
+      _require_finite(raw.h, "rect.h"),
+    ))
   elseif (raw isa Tuple || raw isa AbstractVector) && length(raw) == 4
-    return PDFDoc.normalize_rect(PDFDoc.Rect(Float64(raw[1]), Float64(raw[2]), Float64(raw[3]), Float64(raw[4])))
+    return PDFDoc.normalize_rect(PDFDoc.Rect(
+      _require_finite(raw[1], "rect[1]"),
+      _require_finite(raw[2], "rect[2]"),
+      _require_finite(raw[3], "rect[3]"),
+      _require_finite(raw[4], "rect[4]"),
+    ))
   else
     throw(ArgumentError("Expected a rectangle (x, y, w, h), got $(repr(raw))."))
   end
@@ -120,6 +244,7 @@ function _snapshot_native_fields(doc::PDFDoc.Document)::Dict{String,Tuple{String
 end
 
 function _mark_dirty_fields!(v::PDFEditorView, before::Dict{String,Tuple{String,Bool}})
+  _require_main_thread()
   doc = v.state.doc
   for f in doc.fields
     f.synthetic && continue
@@ -128,6 +253,32 @@ function _mark_dirty_fields!(v::PDFEditorView, before::Dict{String,Tuple{String,
       push!(v.dirty_field_ids, f.id)
     end
   end
+  nothing
+end
+
+function _sync_after_page_change!(v::PDFEditorView)
+  _require_main_thread()
+  doc = v.state.doc
+  empty!(v.page_spans_cache)
+  PDFRender.clear_cache!(v.cache)
+  v.current_page = clamp(v.current_page, 1, max(1, PDFViews.page_count(v)))
+  if !isempty(v.selected_annot_id) && !any(a -> a.id == v.selected_annot_id, doc.annotations)
+    v.selected_annot_id = ""
+  end
+  if !isempty(v.annot_note_id) && !any(a -> a.id == v.annot_note_id, doc.annotations)
+    v.annot_note_id = ""
+  end
+  if !isempty(v.active_field_id) && !any(f -> f.id == v.active_field_id, doc.fields)
+    v.active_field_id = ""
+  end
+  if !isempty(v.selected_redaction_id) && !any(r -> r.id == v.selected_redaction_id, doc.redactions)
+    v.selected_redaction_id = ""
+  end
+  if !isempty(v.selected_text_edit_id) && !any(t -> t.id == v.selected_text_edit_id, doc.text_edits)
+    v.selected_text_edit_id = ""
+  end
+  PDFViews.compute_page_layouts!(v, v.canvas_rect[3], v.canvas_rect[4])
+  _redraw!(v)
   nothing
 end
 
@@ -405,8 +556,16 @@ function fill_from_profile!(v::PDFEditorView;
   on_main() do
     doc = _require_doc(v)
     PDFViews.commit_inline_edit!(v)
-    prof = profile_path === nothing ? PDFForms.load_profile() : PDFForms.load_profile(String(profile_path))
-    profile_path === nothing && (v.profile = prof)
+    prof = if profile_path === nothing
+      p = PDFForms.load_profile()
+      v.profile = p
+      p
+    else
+      base_dir = dirname(abspath(v.path))
+      default_prof_dir = dirname(abspath(PDFForms.default_profile_path()))
+      resolved = _confined_path(base_dir, profile_path; allow_temp=true, extra_roots=String[default_prof_dir], must_exist=true)
+      PDFForms.load_profile(resolved)
+    end
     before = _snapshot_native_fields(doc)
     filled_ids = PDFForms.fill_from_profile!(v.state, prof; overwrite=Bool(overwrite))
     _mark_dirty_fields!(v, before)
@@ -444,6 +603,11 @@ end
 "Place a FreeText annotation at PDF point `(x, y)` on 1-based `page`."
 function place_text!(v::PDFEditorView, page::Integer, x::Real, y::Real, text::AbstractString;
                      width::Real=180.0, height::Real=22.0, size::Real=12.0, color::AbstractString="#111111")
+  fx = _require_finite(x, "x")
+  fy = _require_finite(y, "y")
+  fw = max(4.0, _require_positive_finite(width, "width"))
+  fh = max(4.0, _require_positive_finite(height, "height"))
+  fs = max(4.0, _require_positive_finite(size, "size"))
   on_main() do
     doc = _require_doc(v)
     pg = _check_page(doc, page)
@@ -451,9 +615,9 @@ function place_text!(v::PDFEditorView, page::Integer, x::Real, y::Real, text::Ab
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
       kind = :freetext,
       page = pg,
-      rect = PDFDoc.Rect(x, y, max(4.0, Float64(width)), max(4.0, Float64(height))),
+      rect = PDFDoc.Rect(fx, fy, fw, fh),
       text = String(text),
-      font_size = max(4.0, Float64(size)),
+      font_size = fs,
       color = String(color),
     ))
     v.selected_annot_id = a.id
@@ -467,12 +631,14 @@ function place_check!(v::PDFEditorView, page::Integer, x::Real, y::Real;
                       kind::Symbol=:check, size::Real=14.0, color::AbstractString="#111111")
   k = Symbol(kind)
   k in (:check, :cross, :dot) || throw(ArgumentError("kind must be :check, :cross, or :dot (got $(repr(kind)))."))
-  s = max(4.0, Float64(size))
+  fx = _require_finite(x, "x")
+  fy = _require_finite(y, "y")
+  s = max(4.0, _require_positive_finite(size, "size"))
   on_main() do
     doc = _require_doc(v)
     pg = _check_page(doc, page)
     PDFViews.commit_inline_edit!(v)
-    r = PDFDoc.Rect(Float64(x) - s / 2.0, Float64(y) - s / 2.0, s, s)
+    r = PDFDoc.Rect(fx - s / 2.0, fy - s / 2.0, s, s)
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
       kind = k,
       page = pg,
@@ -489,13 +655,24 @@ end
 function place_signature!(v::PDFEditorView, page::Integer, x::Real, y::Real, w::Real, h::Real;
                           name::AbstractString="Default",
                           profile_path::Union{Nothing,AbstractString}=nothing)
+  fx = _require_finite(x, "x")
+  fy = _require_finite(y, "y")
+  fw = _require_positive_finite(w, "w")
+  fh = _require_positive_finite(h, "h")
   on_main() do
     doc = _require_doc(v)
     pg = _check_page(doc, page)
-    r = PDFDoc.normalize_rect(PDFDoc.Rect(x, y, w, h))
+    r = PDFDoc.normalize_rect(PDFDoc.Rect(fx, fy, fw, fh))
     isempty(r) && throw(ArgumentError("Signature rectangle must have positive width and height."))
     PDFViews.commit_inline_edit!(v)
-    prof = profile_path === nothing ? PDFForms.load_profile() : PDFForms.load_profile(String(profile_path))
+    base_dir = dirname(abspath(v.path))
+    default_prof_dir = dirname(abspath(PDFForms.default_profile_path()))
+    prof, prof_dir = if profile_path === nothing
+      (PDFForms.load_profile(), default_prof_dir)
+    else
+      resolved = _confined_path(base_dir, profile_path; allow_temp=true, extra_roots=String[default_prof_dir], must_exist=true)
+      (PDFForms.load_profile(resolved), dirname(resolved))
+    end
     isempty(prof.signatures) && error("No saved signatures found in $(profile_path === nothing ? "pdf-profile.md" : profile_path).")
     low = lowercase(strip(String(name)))
     idx = isempty(low) ? 1 : findfirst(s -> lowercase(strip(s.label)) == low, prof.signatures)
@@ -507,7 +684,14 @@ function place_signature!(v::PDFEditorView, page::Integer, x::Real, y::Real, w::
       avail = join((s.label for s in prof.signatures), ", ")
       error("Signature \"$(name)\" not found. Available signatures: $(avail).")
     end
-    a = PDFViews.place_signature!(v, pg, r; sig=chosen)
+    sig_to_place = chosen
+    if chosen.kind == :image
+      canon_img = _confined_path(base_dir, chosen.image_path; allow_temp=true,
+                                 extra_roots=String[default_prof_dir, prof_dir], must_exist=true)
+      sig_to_place = deepcopy(chosen)
+      sig_to_place.image_path = canon_img
+    end
+    a = PDFViews.place_signature!(v, pg, r; sig=sig_to_place)
     a === nothing && error("Could not place signature \"$(chosen.label)\" (empty strokes/text or missing image).")
     _redraw!(v)
     _annot_summary(a)
@@ -556,6 +740,8 @@ end
 "Place a sticky `:note` annotation at PDF point `(x, y)` on 1-based `page`."
 function add_note!(v::PDFEditorView, page::Integer, x::Real, y::Real, text::AbstractString;
                    color::AbstractString="#ffeb3b")
+  fx = _require_finite(x, "x")
+  fy = _require_finite(y, "y")
   on_main() do
     doc = _require_doc(v)
     pg = _check_page(doc, page)
@@ -563,7 +749,7 @@ function add_note!(v::PDFEditorView, page::Integer, x::Real, y::Real, text::Abst
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
       kind = :note,
       page = pg,
-      rect = PDFDoc.Rect(x, y, 24.0, 24.0),
+      rect = PDFDoc.Rect(fx, fy, 24.0, 24.0),
       text = String(text),
       color = String(color),
     ))
@@ -576,6 +762,8 @@ end
 "Place a `:stamp` annotation with text `label` at PDF point `(x, y)` on 1-based `page`."
 function add_stamp!(v::PDFEditorView, page::Integer, x::Real, y::Real, label::AbstractString;
                     color::AbstractString="#c62828")
+  fx = _require_finite(x, "x")
+  fy = _require_finite(y, "y")
   lbl = String(strip(String(label)))
   isempty(lbl) && throw(ArgumentError("Stamp label must not be empty."))
   w = max(110.0, length(lbl) * 10.5 + 24.0)
@@ -587,7 +775,7 @@ function add_stamp!(v::PDFEditorView, page::Integer, x::Real, y::Real, label::Ab
     a = PDFCmd.add_annot!(v.state, PDFDoc.Annot(
       kind = :stamp,
       page = pg,
-      rect = PDFDoc.Rect(x, y, w, h),
+      rect = PDFDoc.Rect(fx, fy, w, h),
       stamp_label = lbl,
       color = String(color),
     ))
@@ -635,11 +823,7 @@ function reorder_pages!(v::PDFEditorView, order::AbstractVector{<:Integer})
     _require_doc(v)
     PDFViews.commit_inline_edit!(v)
     PDFCmd.reorder_pages!(v.state, ord)
-    empty!(v.page_spans_cache)
-    PDFRender.clear_cache!(v.cache)
-    v.current_page = clamp(v.current_page, 1, max(1, PDFViews.page_count(v)))
-    PDFViews.compute_page_layouts!(v, v.canvas_rect[3], v.canvas_rect[4])
-    _redraw!(v)
+    _sync_after_page_change!(v)
     [_page_summary(p) for p in v.state.doc.pages]
   end
 end
@@ -651,10 +835,7 @@ function rotate_page!(v::PDFEditorView, page::Integer, degrees::Integer)
     pg = _check_page(doc, page)
     PDFViews.commit_inline_edit!(v)
     new_rot = PDFCmd.rotate_page!(v.state, pg, Int(degrees))
-    empty!(v.page_spans_cache)
-    PDFRender.clear_cache!(v.cache)
-    PDFViews.compute_page_layouts!(v, v.canvas_rect[3], v.canvas_rect[4])
-    _redraw!(v)
+    _sync_after_page_change!(v)
     (page = pg, rotation = new_rot)
   end
 end
@@ -667,18 +848,18 @@ function delete_pages!(v::PDFEditorView, pages::Union{Integer,AbstractVector{<:I
     PDFViews.commit_inline_edit!(v)
     n_del = PDFCmd.delete_pages!(v.state, pgs)
     empty!(v.selected_pages)
-    empty!(v.page_spans_cache)
-    PDFRender.clear_cache!(v.cache)
-    v.current_page = clamp(v.current_page, 1, max(1, PDFViews.page_count(v)))
-    PDFViews.compute_page_layouts!(v, v.canvas_rect[3], v.canvas_rect[4])
-    _redraw!(v)
+    _sync_after_page_change!(v)
     (deleted = n_del, remaining = PDFViews.page_count(v))
   end
 end
 
 "Insert all pages from the PDF at `path` after 1-based page `after` (default: end of document)."
 function merge_pdf!(v::PDFEditorView, path::AbstractString; after::Union{Nothing,Integer}=nothing)
-  ap = abspath(String(path))
+  ap = on_main() do
+    _require_doc(v)
+    base_dir = dirname(abspath(v.path))
+    _confined_path(base_dir, path; allow_temp=true, must_exist=true)
+  end
   isfile(ap) || error("PDF file not found: $(path)")
   other = PDFBridge.inspect(ap)
   other.locked && error("Cannot merge password-locked PDF: $(path)")
@@ -698,10 +879,7 @@ function merge_pdf!(v::PDFEditorView, path::AbstractString; after::Union{Nothing
     insert_after = after === nothing ? n : clamp(Int(after), 0, n)
     pos = insert_after + 1
     PDFCmd.insert_pdf_pages!(v.state, pos, new_pages; new_texts=other.page_texts)
-    empty!(v.page_spans_cache)
-    PDFRender.clear_cache!(v.cache)
-    PDFViews.compute_page_layouts!(v, v.canvas_rect[3], v.canvas_rect[4])
-    _redraw!(v)
+    _sync_after_page_change!(v)
     (inserted = length(new_pages), total_pages = length(v.state.doc.pages))
   end
 end
@@ -716,30 +894,33 @@ function extract_pages!(v::PDFEditorView, pages::Union{Integer,AbstractVector{<:
     for p in pgs
       _check_page(doc, p)
     end
+    in_path = abspath(v.path)
+    out_abs = _confined_output_path(in_path, out_path)
     needs_stage = PDFViews.edited(v) || !isempty(doc.text_edits)
     (
-      in_path = abspath(v.path),
+      in_path = in_path,
+      out_abs = out_abs,
       pw = v.password,
       needs_stage = needs_stage,
       doc_copy = needs_stage ? PDFDoc.deepcopy_doc(doc) : nothing,
     )
   end
-  out_abs = abspath(String(out_path))
-  mkpath(dirname(out_abs))
+  mkpath(dirname(snap.out_abs))
   if snap.needs_stage
     _with_staged_pdf(snap.in_path, snap.doc_copy, snap.pw) do staged
-      PDFBridge.extract_pages(staged, out_abs, pgs; password=snap.pw)
+      PDFBridge.extract_pages(staged, snap.out_abs, pgs; password=snap.pw)
     end
   else
-    PDFBridge.extract_pages(snap.in_path, out_abs, pgs; password=snap.pw)
+    PDFBridge.extract_pages(snap.in_path, snap.out_abs, pgs; password=snap.pw)
   end
-  (path = out_abs, pages = pgs)
+  (path = snap.out_abs, pages = pgs)
 end
 
 "Record a direct in-place text replacement on `page` matching `old_text_or_rect` (search string or `(x, y, w, h)` rect)."
 function edit_text!(v::PDFEditorView, page::Integer, old_text_or_rect, replacement::AbstractString;
                     font_size::Union{Nothing,Real}=nothing,
                     color::Union{Nothing,AbstractString}=nothing)
+  fsize_arg = font_size === nothing ? nothing : _require_positive_finite(font_size, "font_size")
   rep_raw = String(replacement)
   resolved = if old_text_or_rect isa AbstractString
     needle = String(old_text_or_rect)
@@ -774,7 +955,7 @@ function edit_text!(v::PDFEditorView, page::Integer, old_text_or_rect, replaceme
       original = hit.text,
       replacement = new_str,
       font_name = isempty(hit.font_name) ? "Helvetica" : hit.font_name,
-      font_size = font_size === nothing ? (hit.font_size > 0 ? hit.font_size : 12.0) : Float64(font_size),
+      font_size = fsize_arg === nothing ? (hit.font_size > 0 ? hit.font_size : 12.0) : fsize_arg,
       color = color === nothing ? (isempty(hit.color) ? "#000000" : hit.color) : String(color),
     )
   else
@@ -786,7 +967,7 @@ function edit_text!(v::PDFEditorView, page::Integer, old_text_or_rect, replaceme
       original = "",
       replacement = rep_raw,
       font_name = "Helvetica",
-      font_size = font_size === nothing ? 12.0 : Float64(font_size),
+      font_size = fsize_arg === nothing ? 12.0 : fsize_arg,
       color = color === nothing ? "#000000" : String(color),
     )
   end
@@ -860,6 +1041,7 @@ end
 
 "Run Apple Vision OCR synchronously on `pages` (default: all pages), embedding a searchable text layer and reloading the editor."
 function ocr!(v::PDFEditorView; pages::Union{Nothing,Integer,AbstractVector{<:Integer}}=nothing)
+  sentinel = (; label = "Agent OCR", task = nothing, on_done = nothing)
   prep = on_main() do
     doc = _require_doc(v)
     v.bg_job !== nothing && error("A background PDF task is already running; wait for it to finish before running OCR.")
@@ -874,53 +1056,70 @@ function ocr!(v::PDFEditorView; pages::Union{Nothing,Integer,AbstractVector{<:In
     if PDFViews.edited(v)
       PDFViews.save!(v) || error(isempty(v.error_message) ? "Failed to save pending edits before OCR." : v.error_message)
     end
-    (in_path = abspath(v.path), pw = v.password, pg_arg = pg_arg)
+    in_path = abspath(v.path)
+    started_mtime = isfile(in_path) ? Float64(mtime(in_path)) : Float64(v.disk_mtime)
+    v.bg_job = sentinel
+    (in_path = in_path, pw = v.password, pg_arg = pg_arg, started_mtime = started_mtime)
   end
 
   tmp_out = joinpath(dirname(prep.in_path), ".$(basename(prep.in_path)).ocr.$(getpid()).$(time_ns()).pdf")
-  res = try
-    PDFBridge.ocr_pdf(prep.in_path, tmp_out; pages=prep.pg_arg, password=prep.pw)
-  catch
-    isfile(tmp_out) && rm(tmp_out; force=true)
-    rethrow()
-  end
-
-  on_main() do
-    try
+  try
+    res = PDFBridge.ocr_pdf(prep.in_path, tmp_out; pages=prep.pg_arg, password=prep.pw)
+    return on_main() do
+      same_doc = v.state !== nothing &&
+                 !isempty(v.path) &&
+                 abspath(v.path) == prep.in_path &&
+                 !PDFViews.edited(v) &&
+                 isfile(prep.in_path) &&
+                 Float64(mtime(prep.in_path)) == prep.started_mtime
+      if !same_doc
+        isfile(tmp_out) && rm(tmp_out; force=true)
+        error("OCR skipped because the document changed")
+      end
       mv(tmp_out, prep.in_path; force=true)
       PDFViews.reload!(v; force=true)
       _redraw!(v)
-    catch
-      isfile(tmp_out) && rm(tmp_out; force=true)
-      rethrow()
+      (pages_ocr = res.pages_ocr, words_found = res.words_found)
     end
-    (pages_ocr = res.pages_ocr, words_found = res.words_found)
+  catch
+    isfile(tmp_out) && rm(tmp_out; force=true)
+    rethrow()
+  finally
+    on_main() do
+      v.bg_job === sentinel && (v.bg_job = nothing)
+      nothing
+    end
   end
 end
 
 "Write a compressed copy of the PDF (including unsaved edits) to `out_path`."
 function compress!(v::PDFEditorView, out_path::AbstractString; dpi::Real=150, quality::Real=0.72)
+  fdpi = _require_positive_finite(dpi, "dpi")
+  fqual = _require_finite(quality, "quality")
+  (0.0 < fqual <= 1.0) || throw(ArgumentError("quality must be in (0, 1] (got $(quality))."))
   snap = on_main() do
     doc = _require_doc(v)
     PDFViews.commit_inline_edit!(v)
+    in_path = abspath(v.path)
+    out_abs = _confined_output_path(in_path, out_path)
     needs_stage = PDFViews.edited(v) || !isempty(doc.text_edits)
     (
-      in_path = abspath(v.path),
+      in_path = in_path,
+      out_abs = out_abs,
       pw = v.password,
       needs_stage = needs_stage,
       doc_copy = needs_stage ? PDFDoc.deepcopy_doc(doc) : nothing,
     )
   end
-  out_abs = abspath(String(out_path))
-  mkpath(dirname(out_abs))
+  mkpath(dirname(snap.out_abs))
   res = if snap.needs_stage
     _with_staged_pdf(snap.in_path, snap.doc_copy, snap.pw) do staged
-      PDFBridge.compress_pdf(staged, out_abs; dpi=dpi, quality=quality, password=snap.pw)
+      PDFBridge.compress_pdf(staged, snap.out_abs; dpi=fdpi, quality=fqual, password=snap.pw)
     end
   else
-    PDFBridge.compress_pdf(snap.in_path, out_abs; dpi=dpi, quality=quality, password=snap.pw)
+    PDFBridge.compress_pdf(snap.in_path, snap.out_abs; dpi=fdpi, quality=fqual, password=snap.pw)
   end
-  (path = out_abs, original_bytes = res.original_bytes, compressed_bytes = res.compressed_bytes)
+  (path = snap.out_abs, original_bytes = res.original_bytes, compressed_bytes = res.compressed_bytes)
 end
 
 "Save a flattened read-only copy to `out_path` with all form fields, annotations, and pending text edits baked into page content."
@@ -928,14 +1127,15 @@ function flatten_save!(v::PDFEditorView, out_path::AbstractString)
   snap = on_main() do
     doc = _require_doc(v)
     PDFViews.commit_inline_edit!(v)
-    (in_path = abspath(v.path), pw = v.password, doc_copy = PDFDoc.deepcopy_doc(doc))
+    in_path = abspath(v.path)
+    out_abs = _confined_output_path(in_path, out_path)
+    (in_path = in_path, out_abs = out_abs, pw = v.password, doc_copy = PDFDoc.deepcopy_doc(doc))
   end
-  out_abs = abspath(String(out_path))
-  mkpath(dirname(out_abs))
+  mkpath(dirname(snap.out_abs))
   _with_staged_pdf(snap.in_path, snap.doc_copy, snap.pw) do staged
-    PDFBridge.flatten_pdf(staged, out_abs; password=snap.pw)
+    PDFBridge.flatten_pdf(staged, snap.out_abs; password=snap.pw)
   end
-  out_abs
+  snap.out_abs
 end
 
 "Undo the most recent edit step (as ⌘Z does)."
@@ -951,10 +1151,12 @@ save!(v::PDFEditorView) = on_main(() -> (_require_doc(v); PDFViews.save!(v)))
 # Offer Integration (`Offer.about`, `Offer.status`, `Offer.tools`)
 # ---------------------------------------------------------------------------
 
-Offer.about(v::PDFEditorView) =
-  "The window shows a PDF ($(isempty(v.path) ? "unsaved PDF" : v.path)) open in Ladder's interactive PDF editor and form filler. " *
+function Offer.about(v::PDFEditorView)
+  p = on_main(() -> v.path)
+  "The window shows a PDF ($(isempty(p) ? "unsaved PDF" : p)) open in Ladder's interactive PDF editor and form filler. " *
   "Read and modify the live document through the functions below rather than editing the file directly: coordinates are in PDF points (bottom-left origin, 1-based page numbers), and every change flows through the shared undo stack (⌘Z). " *
   "Call `save!(shown)` when persisting changes to disk, and call `look()` to capture a screenshot of the visible window so you can visually verify your work."
+end
 
 function Offer.status(v::PDFEditorView)
   on_main() do

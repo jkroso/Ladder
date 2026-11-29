@@ -791,6 +791,82 @@ end
         @test re_ag.pages[2].rotation == 90
         @test any(a -> a.kind == :highlight, re_ag.annotations)
         @test any(a -> a.kind == :signature && !isempty(a.strokes), re_ag.annotations)
+
+        # Path confinement & sandbox-escape negative tests
+        outside_abs = joinpath(homedir(), ".ladder_pdf_agent_escape_probe.pdf")
+        outside_rel = joinpath(fill("..", 12)..., "etc", "hosts")
+        sym_file_escape = joinpath(tmpdir, "sym_escape_file.pdf")
+        sym_dir_escape = joinpath(tmpdir, "sym_escape_dir")
+        sym_dangling_escape = joinpath(tmpdir, "sym_dangling_escape.pdf")
+        sym_self = joinpath(tmpdir, "sym_self.pdf")
+        symlink("/etc/hosts", sym_file_escape)
+        symlink("/etc", sym_dir_escape)
+        symlink(outside_abs, sym_dangling_escape)
+        symlink(ag_path, sym_self)
+
+        # Reject escapes outside PDF dir & tempdir() via absolute path, ../ traversal, and symlinks
+        for bad_out in (outside_abs, outside_rel, sym_dangling_escape, joinpath(sym_dir_escape, "escaped.pdf"), "bad\0name.pdf", "")
+          _, f1 = Repls.run_code(r, "extract_pages!(shown, [1], $(repr(bad_out)))")
+          @test f1
+          _, f2 = Repls.run_code(r, "compress!(shown, $(repr(bad_out)))")
+          @test f2
+          _, f3 = Repls.run_code(r, "flatten_save!(shown, $(repr(bad_out)))")
+          @test f3
+        end
+        @test !isfile(outside_abs)
+
+        for bad_in in ("/etc/hosts", outside_rel, sym_file_escape, joinpath(sym_dir_escape, "hosts"))
+          _, fm = Repls.run_code(r, "merge_pdf!(shown, $(repr(bad_in)))")
+          @test fm
+          _, fp = Repls.run_code(r, "fill_from_profile!(shown; profile_path=$(repr(bad_in)))")
+          @test fp
+          _, fs = Repls.run_code(r, "place_signature!(shown, 1, 100, 100, 120, 40; profile_path=$(repr(bad_in)))")
+          @test fs
+        end
+
+        # Reject :image signature whose image_path escapes allowed roots
+        bad_img_prof = joinpath(tmpdir, "bad_img_profile.md")
+        write(bad_img_prof, """
+        # PDF Profile
+
+        ## Signatures
+
+        ### EvilImg
+        ```pdf-signature
+        kind: image
+        path: /etc/hosts
+        ```
+        """)
+        _, fimg = Repls.run_code(r, "place_signature!(shown, 1, 100, 100, 120, 40; name=\"EvilImg\", profile_path=$(repr(bad_img_prof)))")
+        @test fimg
+
+        # Reject overwriting the open PDF in place (directly or via symlink)
+        for self_target in (ag_path, basename(ag_path), sym_self)
+          out_e, fe = Repls.run_code(r, "extract_pages!(shown, [1], $(repr(self_target)))")
+          @test fe && occursin("overwrite", lowercase(out_e))
+          out_c, fc = Repls.run_code(r, "compress!(shown, $(repr(self_target)))")
+          @test fc && occursin("overwrite", lowercase(out_c))
+          out_f, ff = Repls.run_code(r, "flatten_save!(shown, $(repr(self_target)))")
+          @test ff && occursin("overwrite", lowercase(out_f))
+        end
+
+        # Reject non-finite (NaN / Inf) numeric inputs cleanly
+        for bad_call in (
+          "place_text!(shown, 1, NaN, 100, \"hi\")",
+          "place_text!(shown, 1, 100, 100, \"hi\"; width=Inf)",
+          "place_check!(shown, 1, Inf, 100)",
+          "place_signature!(shown, 1, 100, 100, NaN, 40; profile_path=$(repr(profile_path)))",
+          "add_note!(shown, 1, -Inf, 100, \"hi\")",
+          "add_stamp!(shown, 1, 100, NaN, \"APPROVED\")",
+          "highlight!(shown, 1, [(NaN, 100, 50, 12)])",
+          "edit_text!(shown, 1, (100, 100, Inf, 12), \"x\")",
+          "redact!(shown, 1, [(100, NaN, 50, 12)])",
+          "compress!(shown, $(repr(joinpath(tmpdir, "bad_comp.pdf"))); dpi=NaN)",
+          "compress!(shown, $(repr(joinpath(tmpdir, "bad_comp.pdf"))); quality=Inf)",
+        )
+          _, fbad = Repls.run_code(r, bad_call)
+          @test fbad
+        end
       finally
         Repls.close!(r)
       end
