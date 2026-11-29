@@ -11,6 +11,7 @@
 
 include("start.jl")
 include("env.jl")
+include("extensions.jl")
 
 @use "./facts" => Facts
 @use ".." => LadderMod
@@ -132,6 +133,7 @@ unpack(dir) = begin
   repos = joinpath(dir, "source")
   env = joinpath(dir, "env")
   welcome = joinpath(dir, "Welcome")
+  extensions = joinpath(welcome, "settings", "extensions")
   stamp = joinpath(dir, ".unpacked")
   fresh = isfile(stamp) && read(stamp, String) == UNPACK_STAMP &&
           isdir(repos) && isdir(welcome) &&
@@ -173,6 +175,8 @@ unpack(dir) = begin
     chmod(command, 0o755)
     put(stamp, UNPACK_STAMP)
   end
+  mkpath(extensions)
+  migrate_extensions!(repos, extensions)
   repos_real = realpath(repos)
   for (old, at, _) in sources
     file = joinpath(repos_real, at)
@@ -180,7 +184,8 @@ unpack(dir) = begin
     # A method names its file as it was on the Mac that built the app. This says where the file is here.
     SOURCE_FILES[old] = file
   end
-  setglobal!(Kip, :repos, repos)
+  setglobal!(Kip, :repos, extensions)
+  setglobal!(Kip, :fallback_repos, [repos])
   setglobal!(Kip, :refs, joinpath(dir, "refs"))
   # A file that the app wasn't built with, like one that defines a kind of block, is loaded from its
   # source. Kip compiles such a file with a Julia that the app doesn't have, so it's told not to try.
@@ -644,10 +649,14 @@ end
 self_test() = begin
   dir = mktempdir()
   welcome = unpack(dir)
+  extensions = joinpath(dirname(welcome), "settings", "extensions")
+  Kip.repos == extensions || error("Kip.repos was not set to settings/extensions")
+  Kip.fallback_repos == [joinpath(dir, "source")] || error("Kip.fallback_repos was not set to source")
   # Run unpack a second time to exercise the stamped fast path too
   unpack(dir) == welcome || error("Stamped unpack returned a different welcome path")
   check_pages(dirname(welcome))
   check_startup(dir)
+  isempty(readdir(extensions)) || error("Bundled packages leaked into settings/extensions: ", join(readdir(extensions), ", "))
   check_cache(dir) && Core.println(Core.stdout, "The app compiled a cache of a package and loaded it.")
   warm_up()
   check_terminal(shell=true)

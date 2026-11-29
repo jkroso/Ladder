@@ -12,7 +12,7 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        levels, type_name, add_row!, field_text, hold!, keep!, narrowed, tip, caret, pointed, press!,
        chip_words, choice_input, choose!, choosing_tick!, chosen, draw_drag, hush!, key_given!, locate, marks,
        more_words, name_row!, own_button, stop_choosing!, theme!, turn!, works_here, step!, locked, asks,
-       add_to_favourites!, page_covers, remove_from_favourites!, choices_for, put_back!, runs_at_once,
+       add_to_favourites!, page_covers, remove_from_favourites!, choices_for, typed_as, put_back!, runs_at_once,
        sidenote, worded, matter_view, on_own_page, table_view, web_kind, table_item, page_side, page_outline, side_name,
        page_back!, wide_words, chip_click, chip_kind, chip_start, look!, look_of, put_look!, shown_at, drag!,
        hint, head_in_charge, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
@@ -221,6 +221,9 @@ function remove_from_favourites! end
 
 "What the palette's list offers for a chip of the type `T` in the window of `e`, from the nearest"
 function choices_for end
+
+"The value of type `T` that `text` means when typed into a palette chip, or nothing"
+function typed_as end
 
 "Give the command `name` the bundle's shortcuts again"
 function put_back! end

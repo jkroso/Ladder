@@ -253,7 +253,9 @@ reread!(v::FileBlock, lines) = begin
 end
 
 "True when Kip has the GitHub repository `repo` on this Mac, so that nothing has to come from GitHub"
-here(repo::AbstractString) = isdir(joinpath(Kip.repos, repo))
+here(repo::AbstractString) =
+  isdir(joinpath(Kip.repos, repo)) ||
+  (isdefined(Kip, :fallback_repos) && any(d -> isdir(joinpath(d, repo)), Kip.fallback_repos))
 
 "The module of the file or the repository `source`. A path like `./progress.jl` starts from the folder of the page."
 source_module(e, source::AbstractString) = begin

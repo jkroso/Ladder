@@ -11,10 +11,13 @@
 @use "../blocks/file_blocks" exports...
 @use "./toasts" exports...
 @use "./commands" exports...
+@use "./update" => Update
 @use "../folders/git_page" said_result
 
 export STARTUP, STARTUP_FOLDER, STARTUP_SHOWS, STARTUP_TASK, page_commands, result_tick!, startup_text,
-       startup_tick!, stopped_tick!, startup_stanzas, match_startup_stanza
+       startup_tick!, stopped_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
+       startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
+       install_extension!, install_tick!, INSTALL_TASK, INSTALL_NOTICE, INSTALL_CLONE
 
 # --- the startup page ------------------------------------------------------------------
 #
@@ -94,6 +97,120 @@ const STARTUP_BG_RESULT = Ref(("", 0.0))
 
 const USE_LAD_LINE = r"^\s*@use\s+\"[^\"]*[/\\]([A-Za-z0-9_]+)\.lad\"\s*=>\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:#.*)?$"
 const START_LAD_LINE = r"^\s*([A-Za-z_][A-Za-z0-9_]*)\.start\s*\("
+const EXTENSIONS_HEADING = r"^##\s+Extensions\s*$"i
+const CHECKED_ITEM = r"^\s*[-*]\s+\[[xX]\]\s+(.+)$"
+const ANY_TODO_ITEM = r"^\s*[-*]\s+\[[ xX]\]\s+(.+)$"
+
+"Short display name for an extension repository like `Mail.lad` -> `Mail`."
+extension_name(repo::AbstractString) = replace(String(repo), r"\.(?:lad|jl)$"i => "")
+
+"Valid Julia identifier derived from an extension name."
+extension_alias(name::AbstractString) = begin
+  clean = replace(String(name), r"[^A-Za-z0-9_]" => "_")
+  isempty(clean) && return "Ext"
+  occursin(r"^[0-9]", clean) ? "_" * clean : clean
+end
+
+"Parse a GitHub repository reference (`user/repo`, `github.com/user/repo`, or `https://github.com/user/repo`) into `(user, repo)`, or `nothing`."
+parse_github_repo(text::AbstractString) = begin
+  m = match(r"^(?:(?:https?://)?github\.com/)?([\w\-.]+)/([\w\-.]+?)(?:\.git)?/?$", strip(text))
+  m === nothing ? nothing : (String(m[1]), String(m[2]))
+end
+
+"Extract the link target or first token from the text of a Markdown checklist item."
+extension_item_target(rest::AbstractString) = begin
+  m = match(r"\[([^\]]+)\]\(([^)]+)\)", rest)
+  m !== nothing && return strip(String(m[2]))
+  tok = first(split(strip(rest)))
+  strip(String(tok), ('`',))
+end
+
+"Resolve a toggle link target from `startup.md` (in `base_dir`) into `(name, alias, spec)`, or `nothing`."
+extension_spec(target::AbstractString, base_dir::AbstractString) = begin
+  s = strip(target)
+  isempty(s) && return nothing
+  if (m = match(r"^(?:https?://)?(github\.com/([\w\-.]+)/([\w\-.]+?))(?:\.git)?/?$", s)) !== nothing
+    name = extension_name(m[3])
+    return (name=name, alias=extension_alias(name), spec="github.com/$(m[2])/$(m[3])")
+  end
+  if (m = match(r"^(?:\./)?extensions/([\w\-.]+)/([\w\-.]+?)/?$", s)) !== nothing
+    name = extension_name(m[2])
+    return (name=name, alias=extension_alias(name), spec="github.com/$(m[1])/$(m[2])")
+  end
+  full = startswith(s, "~/") ? homedir() * s[2:end] : normpath(joinpath(base_dir, s))
+  repos_root = normpath(Kip.repos)
+  if startswith(full, repos_root * "/")
+    parts = splitpath(relpath(full, repos_root))
+    if length(parts) >= 2
+      name = extension_name(parts[2])
+      return (name=name, alias=extension_alias(name), spec="github.com/$(parts[1])/$(parts[2])")
+    end
+  end
+  if isdir(full) || isfile(full)
+    name = extension_name(basename(full))
+    return (name=name, alias=extension_alias(name), spec=full)
+  end
+  nothing
+end
+
+"""
+Return the enabled (`- [x]`) extensions listed under `## Extensions` in `path`.
+Unchecked (`- [ ]`) entries are skipped so toggling a checkbox enables or
+disables an extension on startup without deleting it.
+"""
+startup_extensions(path::AbstractString) = begin
+  out = NamedTuple{(:name, :alias, :spec, :line),Tuple{String,String,String,Int}}[]
+  isfile(path) || return out
+  base_dir = dirname(path)
+  in_section = false
+  for (i, raw) in enumerate(eachline(path))
+    s = strip(raw)
+    if occursin(EXTENSIONS_HEADING, s)
+      in_section = true
+      continue
+    elseif in_section && startswith(s, '#')
+      in_section = false
+      continue
+    end
+    in_section || continue
+    m = match(CHECKED_ITEM, raw)
+    m === nothing && continue
+    info = extension_spec(extension_item_target(m[1]), base_dir)
+    info === nothing && continue
+    push!(out, (name=info.name, alias=info.alias, spec=info.spec, line=i))
+  end
+  out
+end
+
+"Synthetic `@use` lines covering both `julia` blocks and checked `## Extensions` toggles, for `.lad` cache preloading/building."
+startup_cache_code(path::AbstractString) = begin
+  parts = String[]
+  for ext in startup_extensions(path)
+    startswith(ext.spec, "github.com/") && push!(parts, "@use \"$(ext.spec)\" => $(ext.alias)")
+  end
+  for (_, code) in page_code(path)
+    push!(parts, code)
+  end
+  join(parts, "\n")
+end
+
+"Load and start one toggle-enabled extension from `startup.md` in module `m`."
+run_startup_extension!(m::Module, path::AbstractString, ext) = begin
+  try
+    mod = Base.invokelatest(Kip.require, ext.spec, dirname(path))
+    alias = Symbol(ext.alias)
+    isdefined(m, alias) || Core.eval(m, :(const $alias = $mod))
+    if Base.invokelatest(isdefined, mod, :start)
+      fn = Base.invokelatest(getglobal, mod, :start)
+      if Base.invokelatest(hasmethod, fn, Tuple{Module})
+        Base.invokelatest(fn, Guard.LADDER[])
+      end
+    end
+    mod
+  catch err
+    error("Line $(ext.line) of $(basename(path)): $(trouble(err))")
+  end
+end
 
 """
 Split a startup page whose `julia` blocks are purely independent `@use "…/<Name>.lad" => Alias`
@@ -177,16 +294,20 @@ code_module!(path::AbstractString) = (PAGE_MODULES[page_key(path)] = code_module
 ladder_runs(path::AbstractString) = basename(path) == FOLDER_PAGE || page_key(path) == page_key(startup_page())
 
 """
-Run the code of the startup page: each of its `julia` blocks, from the top, in
-one module, which this gives. In that module `Ladder` is this module. Code
-that fails stops the code after it, and `STARTUP[]` then says what failed.
+Run the code of the startup page: each checked extension under `## Extensions`,
+then each of its `julia` blocks, from the top, in one module, which this gives.
+In that module `Ladder` is this module. Code that fails stops what follows it,
+and `STARTUP[]` then says what failed.
 """
 run_startup!(path=startup_page()) = begin
   m = code_module!(path)
   STARTUP[] = try
     if isfile(path)
       preload = EXT_CACHE_PRELOAD[]
-      preload === nothing || try Base.invokelatest(preload, join(last.(page_code(path)), "\n")) catch end
+      preload === nothing || try Base.invokelatest(preload, startup_cache_code(path)) catch end
+      for ext in startup_extensions(path)
+        run_startup_extension!(m, path, ext)
+      end
       Base.invokelatest(run_page!, m, path)
     end
     ("", time())
@@ -216,6 +337,8 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
   STARTUP_READY_TO_FLUSH[] = false
   STARTUP_PARTIAL_FLUSH[] = false
   STARTUP_LOADING[] = true
+  exts = startup_extensions(path)
+  ext_first = match_startup_stanza(exts, active)
   stanzas = startup_stanzas(path)
   first_idx = match_startup_stanza(stanzas, active)
   ordered = if first_idx !== nothing && length(stanzas) > 1
@@ -225,9 +348,28 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
   end
   STARTUP_TASK[] = Threads.@spawn begin
     preload = EXT_CACHE_PRELOAD[]
-    all_code = try join(last.(page_code(path)), "\n") catch; "" end
+    all_code = try startup_cache_code(path) catch; "" end
     result = try
-      if ordered !== nothing
+      if ext_first !== nothing && (length(exts) > 1 || !isempty(page_code(path)))
+        ordered_exts = [exts[ext_first]; exts[1:ext_first-1]; exts[ext_first+1:end]]
+        preload === nothing || try Base.invokelatest(preload, "@use \"$(ordered_exts[1].spec)\"") catch end
+        run_startup_extension!(m, path, ordered_exts[1])
+        precompile_startup_hooks!()
+        wake = STARTUP_WAKE[]
+        if wake != C_NULL
+          STARTUP_PARTIAL_FLUSH[] = true
+          ccall(wake, Cvoid, ())
+          t0 = time()
+          while STARTUP_PARTIAL_FLUSH[] && time() - t0 < 0.1
+            sleep(0.002)
+          end
+        end
+        for ext in @view ordered_exts[2:end]
+          preload === nothing || try Base.invokelatest(preload, "@use \"$(ext.spec)\"") catch end
+          run_startup_extension!(m, path, ext)
+        end
+        Base.invokelatest(run_page!, m, path)
+      elseif isempty(exts) && ordered !== nothing
         # Run the active folder's extension first and let thread 1 refresh before loading the rest
         preload === nothing || try Base.invokelatest(preload, ordered[1].code) catch end
         run_startup_stanza!(m, path, ordered[1])
@@ -248,6 +390,9 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
         end
       else
         preload === nothing || try Base.invokelatest(preload, all_code) catch end
+        for ext in exts
+          run_startup_extension!(m, path, ext)
+        end
         Base.invokelatest(run_page!, m, path)
       end
       ("", time())
@@ -270,6 +415,237 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
     nothing
   end
   m
+end
+
+# --- installing extensions ---------------------------------------------------------------
+#
+# Install Extension clones an extension from GitHub into `Kip.repos` (which is
+# `Welcome/settings/extensions/` in the built app), loads and starts it right
+# away, and adds a checked toggle under `## Extensions` in `startup.md` pointing
+# to the extension's folder. Unchecking the box in `startup.md` disables it on
+# the next launch without deleting it, and ⌘-clicking the link opens its folder.
+
+"""
+An extension repository that Install Extension can install from GitHub.
+`name` is what the palette shows, `spec` is `"github.com/user/repo"`, and
+`about` is a short description for built-in suggestions.
+"""
+struct ExtensionChoice
+  name::String
+  spec::String
+  about::String
+end
+
+const KNOWN_EXTENSIONS = (
+  ExtensionChoice("Mail.lad", "github.com/jkroso/Mail.lad", "email client for ~/Mail"),
+  ExtensionChoice("Media.lad", "github.com/jkroso/Media.lad", "films and shows library"),
+  ExtensionChoice("X.lad", "github.com/jkroso/X.lad", "viewer for x.com"),
+  ExtensionChoice("Centient.lad", "github.com/jkroso/Centient.lad", "accounting books"),
+)
+
+"True when the extension repository `spec` (`github.com/user/repo`) is already in `Kip.repos`."
+extension_installed(spec::AbstractString) = begin
+  pair = parse_github_repo(spec)
+  pair === nothing ? false : isdir(joinpath(Kip.repos, pair[1], pair[2]))
+end
+
+choices_for(::Type{ExtensionChoice}, e) = collect(KNOWN_EXTENSIONS)
+typed_as(::Type{ExtensionChoice}, text) = begin
+  pair = parse_github_repo(text)
+  pair === nothing && return nothing
+  spec = "github.com/$(pair[1])/$(pair[2])"
+  i = findfirst(k -> lowercase(k.spec) == lowercase(spec), KNOWN_EXTENSIONS)
+  i === nothing || return KNOWN_EXTENSIONS[i]
+  ExtensionChoice("$(pair[1])/$(pair[2])", spec, "")
+end
+worded(x::ExtensionChoice) = x.name
+sidenote(x::ExtensionChoice) = begin
+  installed = extension_installed(x.spec)
+  if isempty(x.about)
+    installed ? "installed" : "from GitHub"
+  else
+    installed ? "$(x.about) · installed" : x.about
+  end
+end
+
+"Link target written in `page` for an installed extension at `Kip.repos/<user>/<repo>`."
+extension_link(page::AbstractString, user::AbstractString, repo::AbstractString) = begin
+  repo_dir = normpath(joinpath(Kip.repos, user, repo))
+  page_dir = normpath(dirname(page))
+  if startswith(repo_dir, page_dir * "/")
+    relpath(repo_dir, page_dir)
+  else
+    home = homedir()
+    startswith(repo_dir, home * "/") ? "~" * repo_dir[length(home)+1:end] : repo_dir
+  end
+end
+
+"""
+Add (or re-check) a Markdown toggle `- [x] [Name](extensions/user/repo)` under
+`## Extensions` in `page` (`startup.md`). Returns the written toggle line.
+"""
+add_startup_extension!(page::AbstractString, spec::AbstractString) = begin
+  pair = parse_github_repo(spec)
+  pair === nothing && error("Not a GitHub repository: $spec")
+  user, repo = pair
+  canon = "github.com/$user/$repo"
+  label = extension_name(repo)
+  link = extension_link(page, user, repo)
+  item = "- [x] [$label]($link)"
+  base_dir = dirname(page)
+  raw = isfile(page) ? read(page, String) : ""
+  lines = isempty(raw) ? String[] : String.(split(chomp(raw), '\n'))
+  heading = findfirst(l -> occursin(EXTENSIONS_HEADING, strip(l)), lines)
+  if heading !== nothing
+    next_h = findnext(l -> startswith(strip(l), '#'), lines, heading + 1)
+    stop = next_h === nothing ? length(lines) : next_h - 1
+    existing = nothing
+    for k in (heading + 1):stop
+      m = match(ANY_TODO_ITEM, lines[k])
+      m === nothing && continue
+      info = extension_spec(extension_item_target(m[1]), base_dir)
+      if info !== nothing && lowercase(info.spec) == lowercase(canon)
+        existing = k
+        break
+      end
+    end
+    if existing !== nothing
+      lines[existing] = item
+    else
+      last_nonblank = findlast(k -> !isempty(strip(lines[k])), heading:stop)
+      at = last_nonblank === nothing ? heading : (heading:stop)[last_nonblank]
+      if at == heading
+        insert!(lines, heading + 1, "")
+        insert!(lines, heading + 2, item)
+      else
+        insert!(lines, at + 1, item)
+      end
+      # Ensure a blank line remains before the following heading
+      if next_h !== nothing
+        new_next = findnext(l -> startswith(strip(l), '#'), lines, heading + 1)
+        if new_next !== nothing && !isempty(strip(lines[new_next - 1]))
+          insert!(lines, new_next, "")
+        end
+      end
+    end
+  else
+    code_h = findfirst(l -> occursin(r"^##\s+Code that runs when Ladder starts\s*$"i, strip(l)), lines)
+    if code_h !== nothing
+      block = ["## Extensions", "", item, ""]
+      if code_h > 1 && !isempty(strip(lines[code_h - 1]))
+        pushfirst!(block, "")
+      end
+      splice!(lines, code_h:(code_h - 1), block)
+    else
+      while !isempty(lines) && isempty(strip(lines[end]))
+        pop!(lines)
+      end
+      isempty(lines) || push!(lines, "")
+      append!(lines, ["## Extensions", "", item])
+    end
+  end
+  mkpath(dirname(page))
+  write(page, join(lines, "\n") * "\n")
+  item
+end
+
+const INSTALL_TASK = Ref{Any}(nothing)
+const INSTALL_NOTICE = Ref(("", 0.0))
+const INSTALL_CLONE = Ref{Any}(nothing)
+
+"Finish installing `choice` on thread 1 after its repository is on disk: load, start, and add its toggle to `startup.md`."
+finish_install_extension!(choice::ExtensionChoice) = begin
+  pair = parse_github_repo(choice.spec)
+  pair === nothing && return nothing
+  _, repo = pair
+  try
+    page = startup_page!()
+    m = get!(() -> code_module(page), PAGE_MODULES, page_key(page))
+    mod = Base.invokelatest(Kip.require, choice.spec, dirname(page))
+    alias = Symbol(extension_alias(extension_name(repo)))
+    isdefined(m, alias) || Core.eval(m, :(const $alias = $mod))
+    started = false
+    if Base.invokelatest(isdefined, mod, :start)
+      fn = Base.invokelatest(getglobal, mod, :start)
+      if Base.invokelatest(hasmethod, fn, Tuple{Module})
+        Base.invokelatest(fn, Guard.LADDER[])
+        started = true
+      end
+    end
+    add_startup_extension!(page, choice.spec)
+    flush_icons!()
+    flush_commands!()
+    refresh_after_startup!()
+    x = Update.extensions_updater[]
+    x === nothing || Update.look!(x)
+    untoast!(:install_extension)
+    INSTALL_NOTICE[] = (started ? "Installed $repo." : "Installed $repo in settings/extensions.", time())
+  catch err
+    INSTALL_NOTICE[] = ("", 0.0)
+    toast!(:install_extension, "Couldn't install $repo", trouble(err))
+  end
+  foreach(ed -> redraw_in!(ed, 0), editors)
+  nothing
+end
+
+"""
+Install an extension from GitHub into the settings folder (`settings/extensions`
+in the app), add a toggle for it to `startup.md`, and start it right away.
+"""
+install_extension!(e, extension::ExtensionChoice) = begin
+  pair = parse_github_repo(extension.spec)
+  pair === nothing && error("Not a GitHub repository: $(extension.spec)")
+  user, repo = pair
+  if INSTALL_TASK[] !== nothing
+    INSTALL_NOTICE[] = ("Already installing an extension…", time())
+    return nothing
+  end
+  if isdir(joinpath(Kip.repos, user, repo))
+    finish_install_extension!(extension)
+    return nothing
+  end
+  untoast!(:install_extension)
+  INSTALL_NOTICE[] = ("Installing $repo…", time())
+  cloner = something(INSTALL_CLONE[], Kip.getrepo)
+  INSTALL_TASK[] = Threads.@spawn begin
+    err = try
+      Base.invokelatest(cloner, user, repo)
+      nothing
+    catch ex
+      ex
+    end
+    wake = STARTUP_WAKE[]
+    wake == C_NULL || ccall(wake, Cvoid, ())
+    (extension, err)
+  end
+  redraw_in!(e, 0.1)
+  nothing
+end
+add_command!(install_extension!, title="Install an extension from GitHub into the settings folder and add its toggle to startup.md")
+
+"Complete any background extension clone on thread 1, and show install status under the top bar."
+install_tick!(e) = begin
+  t = INSTALL_TASK[]
+  if t !== nothing
+    if istaskdone(t)
+      INSTALL_TASK[] = nothing
+      choice, err = try
+        fetch(t)
+      catch ex
+        (ExtensionChoice("", "", ""), ex)
+      end
+      if err !== nothing
+        INSTALL_NOTICE[] = ("", 0.0)
+        name = isempty(choice.name) ? "extension" : basename(choice.spec)
+        toast!(:install_extension, "Couldn't install $name", trouble(err))
+      else
+        finish_install_extension!(choice)
+      end
+    else
+      redraw_in!(e, 0.1)
+    end
+  end
+  stopped_tick!(e, :install_extension, INSTALL_NOTICE[]...)
 end
 
 # --- a page's own commands ---
@@ -328,6 +704,7 @@ startup_tick!(e) = begin
     STARTUP_TASK[] = nothing
     refresh_after_startup!()
   end
+  install_tick!(e)
   toasts_tick!(e)
   result_tick!(e)
 end

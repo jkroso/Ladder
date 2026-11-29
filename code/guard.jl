@@ -863,7 +863,7 @@ use_action(spec) = begin
   m = isdefined(@__MODULE__, :Kip) ? match(Kip.gh_shorthand, spec) : nothing
   if m !== nothing
     user, repo = m.captures[1], m.captures[2]
-    isdir(joinpath(Kip.repos, user, repo)) && return nothing
+    (isdefined(Kip, :hasrepo) ? Kip.hasrepo(user, repo) : isdir(joinpath(Kip.repos, user, repo))) && return nothing
     return Action("package github.com/$user/$repo", "load the package $user/$repo from GitHub, which isn't on your Mac yet")
   end
   Action("code $spec", "run the code of $(basename(spec)) outside the sandbox")
