@@ -108,6 +108,32 @@ end
   @test !isdefined(m, :x) && failed("x + 1")
 end
 
+@testset "a sum that went wrong for want of a name runs again once it has one" begin
+  # ⌘Return gives the name that the julia block gave before
+  @test failed("x + 1")
+  K.run_code(e, "x = 5")
+  frames()
+  @test said("x + 1") == "6"
+  # With ⌘E, the sum that the caret is in shows its code, and it doesn't run while the caret is there
+  e.plain = true
+  K.focus(e)
+  i = line("Each panel")
+  at = findfirst("area = 5", e.buf.lines[i])
+  e.buf.caret = e.buf.anchor = (i, at.start + 1)
+  frames()
+  @test K.raw_part(e.buf, i) !== nothing
+  K.edit!(e.buf, (i, at.start - 1), (i, at.stop), "")
+  frames()
+  @test !isdefined(m, :area) && failed("twice = 2area")
+  # Undo brings the sum back with the caret in it, so it doesn't run as its line is laid out. The sum
+  # after it runs first and goes wrong. Then the sheet under them runs it, and the sum that went wrong follows.
+  K.undo!(e.buf); frames(); frames()
+  @test e.buf.lines[i] == split(PAGE, '\n')[i]
+  @test K.raw_part(e.buf, i) !== nothing
+  @test isdefined(m, :area) && said("twice = 2area") == "10"
+  e.plain = false
+end
+
 @testset "a name that no part of the page gave stays" begin
   @test isdefined(m, :secret) && m.secret == 1
 end

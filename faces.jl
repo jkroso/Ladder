@@ -504,7 +504,7 @@ made(e, code::String, n::Int) = begin
   get!(e.nodes, key) do
     sums_run[] += 1
     out = evaluate(e, code, key=key, inline=true)
-    out isa Tuple && (keep_value!(e, code, n, out[2]); return out)
+    out isa Tuple && (keep_value!(e, code, n, out); return out)
     shown = Shown(value=out, inline=true)
     out isa SemanticUI && own!(shown, out)
     shown

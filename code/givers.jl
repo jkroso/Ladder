@@ -18,7 +18,7 @@
 
 export NO_GIVERS, block_givers!, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
        inline_given!, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
-       value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any
+       value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any, want!, wanted!
 
 # --- where the value of a name comes from ---------------------------------------------------------------
 #
@@ -424,10 +424,14 @@ end
 """
 Keep what the `n`th sum `code` of the page came to, when it gives a name and
 didn't go wrong, so that `sheet_given` can give it to the sheets under it.
+`out` is what the sum shows, and true when that says what went wrong. A sum
+that went wrong for want of a name runs again once the name has a value:
+see `want!`.
 """
-keep_value!(e, code::String, n::Int, failed::Bool) = begin
+keep_value!(e, code::String, n::Int, (text, failed)::Tuple) = begin
   values = get!(() -> Dict{Tuple{String,Int},Any}(), e.nodes, (:sum_values, e.buf.path))
   delete!(values, (code, n))
+  failed && want!(e, code, n, text)
   name = sum_name(code)
   (failed || name === nothing) && return
   # A drag makes a new sum on each step, so the values of sums that the page no longer has are forgotten
@@ -519,6 +523,51 @@ forget!(m::Module, n::Symbol) = begin
   (length(from) == 1 && !Base.is_defined_const_binding(kind)) || Base.delete_binding(m, n)
   length(from) == 1 && Core.eval(m, Expr(:global, Expr(:(=), n, QuoteNode(only(from)))))
   true
+end
+
+# --- a sum that went wrong for want of a name -------------------------------------------
+#
+# The sums run from the top of the page down, as their lines are laid out. A
+# sum that gives a name can still run after the sums that use the name: one
+# whose code shows, as the caret is in it, runs when the caret leaves it, or
+# when a sheet under it asks for it. And a `julia` block gives its names when
+# ⌘Return runs it. A sum that ran before that went wrong, since the name had no
+# value then. So it runs again once the name has one. Undo brings back a sum
+# that gave a name, and the sums that went wrong without it then follow.
+
+"""
+Note that the `n`th sum `code` of the page went wrong for want of a name,
+when `text`, what the sum shows, says so and the page's module hasn't got the
+name. `wanted!` runs the sum again once the name has a value. A name that the
+module has, and the sum still lacks, is another module's or a local one, and
+isn't noted, so the sum doesn't run again and again.
+"""
+want!(e, code::String, n::Int, text::AbstractString) = begin
+  found = match(r"^UndefVarError: `([^`]+)` not defined in `", text)
+  found === nothing && return
+  name = Symbol(found[1])
+  m = made_workspace(e)
+  (m === nothing || Base.invokelatest(isdefined, m, name)) && return
+  wanting = get!(() -> Dict{Symbol,Set{Tuple{String,Int}}}(), e.nodes, (:wanting, e.buf.path))
+  push!(get!(Set{Tuple{String,Int}}, wanting, name), (code, n))
+  nothing
+end
+
+"Run again each sum of the page that went wrong for want of a name that now has a value: see `want!`. It runs when its line is next laid out."
+wanted!(e) = begin
+  wanting = get(e.nodes, (:wanting, e.buf.path), nothing)
+  (wanting === nothing || isempty(wanting)) && return
+  m = made_workspace(e)
+  m === nothing && return
+  for (name, sums) in collect(wanting)
+    Base.invokelatest(isdefined, m, name) || continue
+    delete!(wanting, name)
+    for (code, n) in sums
+      key = (:inline, e.buf.path, code, n)
+      was = get(e.nodes, key, nothing)
+      was isa Tuple && was[2] && delete!(e.nodes, key)
+    end
+  end
 end
 
 "True when the code `code`, of one line or more, uses one of the names `names`"

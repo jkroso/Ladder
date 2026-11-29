@@ -356,11 +356,13 @@ changes, every sum runs again.
 
 A name that no part of the page gives any more goes from the page's module:
 see `forget_gone!`. Each sum and live block that uses it runs again, even one
-over the change, so its error shows at once.
+over the change, so its error shows at once. A sum that went wrong for want of
+a name runs again once the name has a value: see `wanted!`.
 """
 inline_tick!(e) = begin
   b = e.buf
   b.view == :markdown || return e
+  wanted!(e)
   key = (:inline_seen, b.path)
   seen = get(e.nodes, key, nothing)
   seen !== nothing && seen[1] == b.version && return e
