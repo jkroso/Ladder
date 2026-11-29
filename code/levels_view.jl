@@ -174,6 +174,7 @@ levels(d::Document) = begin
   isempty(views) && return full_block(e) === nothing ? PAGE_LEVELS : BLOCK_LEVELS
   length(views) == 3 ? FILE_LEVELS : (FILE_LEVELS..., json_page(b) ? "the tree of the file's values" : html_page(b) ? "the page that the HTML makes" :
                                                     term_page(b) ? "the terminal that the file keeps" : chat_page(b) ? "the session that the file keeps" :
+                                                    cut_page(b) ? "the video editor for the file" :
                                                     art_page(b) ? "the image editor for the file" : "the file's table")
 end
 

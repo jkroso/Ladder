@@ -211,7 +211,7 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   checks = check_part(e)
   mode = mode_part(e)
   # A CSV file's table has the bar of a file that's only shown, with no lock: see "changing a CSV file"
-  shown = readonly(b) || table_text(b)
+  shown = readonly(b) || table_text(b) || cut_source(b)
   outside = shown ? outside_button(e) : ()
   # What a file that's only shown says of itself, like how many rows a CSV file has, can need more room than that.
   # The words move aside as the slider of the levels opens, so then they need its room too.

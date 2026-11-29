@@ -30,6 +30,7 @@
 @use "../markdown" words
 @use "../blocks/sheet" SHEET Given sheetcells parts
 @use "./view" => Designs
+@use "../video/view" => Videos
 @use "../image/view" => Images
 @use "github.com/jkroso/UI.jl/Interface/draw" tab!
 @use "github.com/jkroso/URI.jl/FS" => FS
@@ -564,7 +565,7 @@ that aren't saved: this asks about them, and the window closes when the
 answer is Save or Don't Save.
 """
 closes!(e, w) = begin
-  waiting = Any[unsaved_designs(e); unsaved_images(e)]
+  waiting = Any[unsaved_designs(e); unsaved_videos(e); unsaved_images(e)]
   (isempty(waiting) || state_of(e, CloseAnyway).on) && return true
   ask = CloseAsk(of=e, window=w)
   wide = 380px
@@ -594,6 +595,13 @@ end
 save_and_close!(a::CloseAsk) = begin
   isempty(a.saving) || return
   a.problem = ""
+  for v in unsaved_videos(a.of)
+    try
+      Videos.save!(v) || (a.problem = "$(basename(v.path)) wasn't saved")
+    catch err
+      a.problem = "$(basename(v.path)) wasn't saved: $(trouble(err))"
+    end
+  end
   for v in unsaved_images(a.of)
     try
       Images.save!(v; force_flatten=true) || (a.problem = "$(basename(v.path)) wasn't saved")
@@ -616,8 +624,9 @@ end
 describe(a::CloseAsk) = begin
   t = component_theme(a.of.zoom)
   wd = unsaved_designs(a.of)
+  wv = unsaved_videos(a.of)
   wi = unsaved_images(a.of)
-  waiting = Any[wd; wi]
+  waiting = Any[wd; wv; wi]
   # A design that the window doesn't show now gets SolidCraft's answers here
   if !isempty(a.saving)
     foreach(v -> v.model === nothing || Designs.Designs.tick!(v.model), a.saving)
@@ -633,8 +642,9 @@ describe(a::CloseAsk) = begin
       Text(words, size=12.5px, subfamily="Medium", color=strong ? t.on_accent : t.text, wrap=WrapMode.none))
     b
   end
-  what = isempty(wi) ? (length(waiting) == 1 ? "this design" : "these designs") :
-         isempty(wd) ? (length(waiting) == 1 ? "this image" : "these images") : "these files"
+  what = (isempty(wv) && isempty(wi)) ? (length(waiting) == 1 ? "this design" : "these designs") :
+         (isempty(wd) && isempty(wi)) ? (length(waiting) == 1 ? "this video" : "these videos") :
+         (isempty(wd) && isempty(wv)) ? (length(waiting) == 1 ? "this image" : "these images") : "these files"
   says = isempty(waiting) ? "Nothing is left to save." :
          "$names $(length(waiting) == 1 ? "has" : "have") changes that aren't saved. If you don't save them, Ladder loses them when this window closes."
   Column(width(grow=GrowType.Grow), padding(18px), child_gap=14px, radius(10px), background(t.surface), border(1px, :solid, t.line),

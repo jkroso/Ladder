@@ -45,6 +45,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
        toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object,
+       cut_page, video_shown, videos, unsaved_videos, close_videos!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, image_tick!, art_preview,
        folder_pages!, find_object_again!
 
@@ -904,6 +905,27 @@ function whole_node end
 
 "The object that the window is about: the file or the folder that it shows."
 function window_object end
+
+"True when the page shows a `.cut` video project file at one of its levels"
+function cut_page end
+
+"True when the page shows a video project in the video editor"
+function video_shown end
+
+"The video editors that are open in the window of `e`"
+function videos end
+
+"The video editors of the window of `e` that have changes that aren't in their files"
+function unsaved_videos end
+
+"Close every video editor of the window of `e`: the window has closed"
+function close_videos! end
+
+"See to the video editors that the window doesn't show now, and poll background jobs"
+function video_tick! end
+
+"What shows the `.cut` video project at `path` under a path and in a `view` block"
+function video end
 
 "True when the page shows a `.art` image project file at one of its levels"
 function art_page end

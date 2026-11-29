@@ -251,6 +251,9 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
     println("Pruning removed ", mb(prune_libraries(contents, loaded; imaged)))
     println("Stand-ins for unused libraries saved ", mb(stub_unused_libraries(contents)))
     self_test(contents, executable)
+  elseif imaged
+    println("Trimming macOS-unused artifacts saved ", mb(trim_artifacts(contents)))
+    self_test(contents, executable)
   end
 
   sign(app; signer, releasing)
@@ -462,6 +465,31 @@ stub_unused_libraries(contents) = begin
   end
   for dir in readdir(artifacts, join=true)
     for part in ("bin", "include", "lib/pkgconfig", "lib/cmake", "share/man", "share/doc", "share/info", "logs")
+      rm(joinpath(dir, part), recursive=true, force=true)
+    end
+    foreach(rm, filter(endswith(".a"), files_in(dir)))
+  end
+  before - disk_size(artifacts)
+end
+
+"""
+For `APP_FORM=image` builds (which keep plugin libraries like libiconv intact):
+replace macOS-unused ICU dylibs (~44 MB, eagerly dlopened by ICU_jll even though
+Skia uses Apple's CoreText) with empty stubs, and remove non-runtime build files
+(headers, static archives, docs, pkgconfig/cmake). Returns how many bytes it freed.
+"""
+trim_artifacts(contents) = begin
+  artifacts = joinpath(contents, "share", "julia", "artifacts")
+  isdir(artifacts) || return 0
+  before = disk_size(artifacts)
+  for p in filter(p -> endswith(p, ".dylib") && startswith(basename(p), "libicu"), files_in(artifacts))
+    stub = p * ".stub"
+    run(`clang -dynamiclib -x c /dev/null -install_name $(install_name(p)) -o $stub`)
+    mv(stub, p, force=true)
+  end
+  for dir in readdir(artifacts, join=true)
+    isdir(dir) || continue
+    for part in ("include", "lib/pkgconfig", "lib/cmake", "share/man", "share/doc", "share/info", "logs")
       rm(joinpath(dir, part), recursive=true, force=true)
     end
     foreach(rm, filter(endswith(".a"), files_in(dir)))

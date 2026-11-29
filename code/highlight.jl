@@ -282,6 +282,7 @@ read_line(text, name, open) = begin
   end
   isrepl(name) && return repl_line(text, name, open)
   isdiff(name) && return (diff_line(text), '\0')
+  iscut(name) && return (cut_line(text), '\0')
   isshell(name) && return shell_line(text, name, open)
   if iscss(name)
     chars = collect(text)
@@ -917,6 +918,213 @@ diff_line(text) = begin
   end
   [Token(0, s, occursin(DIFF_FILE, s) ? :keyword : s[1] == '+' ? :added : s[1] == '-' ? :removed :
                occursin(DIFF_NOTE, s) ? :comment : :plain)]
+end
+
+# --- .cut video projects ---------------------------------------------------------------------------
+#
+# Block headers (`clip`, `marker`) and media-kind keys (`video`, `audio`, `image`, `text`,
+# `captions`) have the colour of a keyword, clip ids and track lanes (`v1`, `a1`) the colour of
+# a call, property keys (`at`, `cut`, `scale`, `fade-in`) the colour of a type, paths, strings
+# and hex colours the colour of a string, and timecodes, numbers, dimensions, gains and booleans
+# the colour of a number.
+
+"True when `name` is a Ladder video project file (`.cut`)"
+iscut(name) = lowercase(name) == "cut"
+
+const CUT_KIND_KEYS = Set(["video", "audio", "image", "text", "captions"])
+const CUT_PATH_KEYS = Set(["video", "audio", "image", "font"])
+const CUT_WORDS = Set(["for", "cover", "contain", "center", "top", "bottom", "middle", "left", "right",
+                       "top-left", "top-right", "bottom-left", "bottom-right",
+                       "brightness", "contrast", "saturation", "blur", "bold", "normal"])
+const CUT_BOOLS = Set(["true", "false"])
+const CUT_NUM = r"^[+-]?(?:\d+:\d+(?::\d+)?(?:\.\d+)?|\d+x\d+|\d+(?:\.\d+)?(?:ms|s|dB|db|px|x)?)(?=$|[\s,.)#])"
+
+"End index of a `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa` hex colour at `chars[i]`, or 0"
+cut_hex_end(chars, i) = begin
+  n = length(chars)
+  (i <= n && chars[i] == '#') || return 0
+  j = i + 1
+  while j <= n && isxdigit(chars[j])
+    j += 1
+  end
+  len = j - i - 1
+  (len in (3, 4, 6, 8) && (j > n || isspace(chars[j]) || chars[j] in ",)")) ? j - 1 : 0
+end
+
+"End index of a double-quoted string starting at `chars[i]`"
+cut_quote_end(chars, i) = begin
+  n = length(chars)
+  j = i + 1
+  while j <= n
+    chars[j] == '\\' && (j += 2; continue)
+    chars[j] == '"' && return j
+    j += 1
+  end
+  n
+end
+
+"Where a trailing `# comment` starts in `chars[from:end]` outside quotes and hex colours, or 0"
+cut_comment_at(chars, from) = begin
+  n = length(chars)
+  i = from
+  while i <= n
+    c = chars[i]
+    if c == '"'
+      i = cut_quote_end(chars, i) + 1
+    elseif c == '#' && (i == from || isspace(chars[i-1])) && cut_hex_end(chars, i) == 0
+      return i
+    else
+      i += 1
+    end
+  end
+  0
+end
+
+"Mark values (timecodes, numbers, `..`, hex colours, quoted strings, keywords, comments) in `chars[i:n]`"
+cut_values!(marks, chars, i, n) = begin
+  while i <= n
+    c = chars[i]
+    if isspace(c) || c == ','
+      i += 1
+    elseif c == '"'
+      k = cut_quote_end(chars, i)
+      push!(marks, (i, k, :string))
+      i = k + 1
+    elseif c == '#'
+      h = cut_hex_end(chars, i)
+      if h > 0
+        push!(marks, (i, h, :string))
+        i = h + 1
+      elseif i == 1 || isspace(chars[i-1])
+        push!(marks, (i, n, :comment))
+        return
+      else
+        i += 1
+      end
+    elseif c == '.' && i < n && chars[i+1] == '.'
+      push!(marks, (i, i + 1, :keyword))
+      i += 2
+    elseif (isdigit(c) || ((c == '+' || c == '-') && i < n && isdigit(chars[i+1]))) &&
+           (i == 1 || isspace(chars[i-1]) || chars[i-1] in ",.:")
+      m = match(CUT_NUM, String(chars[i:n]))
+      if m !== nothing
+        k = i + length(m.match) - 1
+        push!(marks, (i, k, :number))
+        i = k + 1
+      else
+        i += 1
+      end
+    elseif isletter(c) || c == '_'
+      k = i
+      while k < n && (isletter(chars[k+1]) || isdigit(chars[k+1]) || chars[k+1] in ('_', '-'))
+        k += 1
+      end
+      w = lowercase(String(chars[i:k]))
+      if w in CUT_BOOLS
+        push!(marks, (i, k, :number))
+      elseif w in CUT_WORDS
+        push!(marks, (i, k, :keyword))
+      end
+      i = k + 1
+    else
+      i += 1
+    end
+  end
+end
+
+"The parts of a line of a `.cut` video project file"
+cut_line(text) = begin
+  chars = collect(text)
+  n = length(chars)
+  n == 0 && return Token[]
+  marks = Tuple{Int,Int,Symbol}[]
+  i = 1
+  while i <= n && isspace(chars[i])
+    i += 1
+  end
+  i > n && return marked(chars, marks)
+  # Full-line comment
+  if chars[i] == '#'
+    push!(marks, (i, n, :comment))
+    return marked(chars, marks)
+  end
+  # Indented caption cue line: `0:03.20..0:06.10 | text`
+  if i > 1 && isdigit(chars[i])
+    bar = findnext(==('|'), chars, i)
+    dots = bar === nothing ? nothing : found(chars, "..", i, bar - 1)
+    if bar !== nothing && dots !== nothing
+      t1_end = dots - 1
+      while t1_end >= i && isspace(chars[t1_end]); t1_end -= 1 end
+      t2_start = dots + 2
+      while t2_start < bar && isspace(chars[t2_start]); t2_start += 1 end
+      t2_end = bar - 1
+      while t2_end >= t2_start && isspace(chars[t2_end]); t2_end -= 1 end
+      t1_end >= i && push!(marks, (i, t1_end, :number))
+      push!(marks, (dots, dots + 1, :keyword))
+      t2_end >= t2_start && push!(marks, (t2_start, t2_end, :number))
+      push!(marks, (bar, bar, :keyword))
+      txt = bar + 1
+      while txt <= n && isspace(chars[txt]); txt += 1 end
+      txt <= n && push!(marks, (txt, n, :string))
+      return marked(chars, marks)
+    end
+  end
+  # Top-level `clip <id>` or `marker <time> [#color] "<label>"`
+  if i == 1 && isletter(chars[1])
+    k = 1
+    while k < n && isletter(chars[k+1]); k += 1 end
+    head = lowercase(String(chars[1:k]))
+    if head == "clip" && (k == n || isspace(chars[k+1]))
+      push!(marks, (1, k, :keyword))
+      j = k + 1
+      while j <= n && isspace(chars[j]); j += 1 end
+      if j <= n
+        cpos = cut_comment_at(chars, j)
+        id_end = cpos > 0 ? cpos - 1 : n
+        while id_end >= j && isspace(chars[id_end]); id_end -= 1 end
+        id_end >= j && push!(marks, (j, id_end, :call))
+        cpos > 0 && push!(marks, (cpos, n, :comment))
+      end
+      return marked(chars, marks)
+    elseif head == "marker" && k < n && isspace(chars[k+1])
+      push!(marks, (1, k, :keyword))
+      cut_values!(marks, chars, k + 1, n)
+      return marked(chars, marks)
+    end
+  end
+  # `key: value` line (header or indented clip property)
+  if isletter(chars[i]) || chars[i] == '_'
+    k = i
+    while k < n && (isletter(chars[k+1]) || isdigit(chars[k+1]) || chars[k+1] in ('_', '-'))
+      k += 1
+    end
+    colon = k + 1
+    while colon <= n && chars[colon] == ' '; colon += 1 end
+    if colon <= n && chars[colon] == ':'
+      key = lowercase(String(chars[i:k]))
+      push!(marks, (i, k, key in CUT_KIND_KEYS ? :keyword : :type))
+      v = colon + 1
+      while v <= n && isspace(chars[v]); v += 1 end
+      v > n && return marked(chars, marks)
+      cpos = cut_comment_at(chars, v)
+      vend = cpos > 0 ? cpos - 1 : n
+      while vend >= v && isspace(chars[vend]); vend -= 1 end
+      if key in CUT_PATH_KEYS
+        vend >= v && push!(marks, (v, vend, :string))
+      elseif key == "track"
+        vend >= v && push!(marks, (v, vend, :call))
+      elseif key == "captions"
+        val = lowercase(String(chars[v:vend]))
+        vend >= v && push!(marks, (v, vend, val in ("top", "middle", "bottom") ? :keyword : :string))
+      else
+        cut_values!(marks, chars, v, vend)
+      end
+      cpos > 0 && push!(marks, (cpos, n, :comment))
+      return marked(chars, marks)
+    end
+  end
+  cut_values!(marks, chars, i, n)
+  marked(chars, marks)
 end
 
 # --- shells ----------------------------------------------------------------------------------------

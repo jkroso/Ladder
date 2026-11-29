@@ -21,7 +21,7 @@
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject
 @use "./files/remote" => Remote
 
-export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, TERMINALS, CHATS, ARTS, SOUNDS, VIDEOS, ZIPS,
+export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
        series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu,
        ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, app_name, PAGE_TITLES,
@@ -48,6 +48,8 @@ const MODELS = (".stl", ".3mf", ".glb", ".gltf")   # the files of 3D models that
 const TERMINALS = (".vt",)   # the files that keep what a terminal shows: see "a terminal's file"
 
 const CHATS = (".chat",)     # the files that keep a session of an agent: see "a session's file"
+
+const CUTS = (".cut",)       # the files that keep a non-destructive video edit timeline
 
 const ARTS = (".art",)       # the files that keep a non-destructive layered image composition
 
@@ -81,6 +83,7 @@ file_icon(path) = begin
   ext in MODELS || ext in DESIGNS ? "box" :
   ext in TERMINALS ? "terminal" :
   ext in CHATS ? "chat-text" :
+  ext in CUTS ? "film" :
   ext in ARTS ? "image" :
   ext == ".pdf" ? "file-earmark-pdf" :
   ext in ZIPS ? "file-earmark-zip" :

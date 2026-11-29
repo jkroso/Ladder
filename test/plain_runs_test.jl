@@ -104,10 +104,23 @@ end
 
 @testset "what starts a line shows while the caret is in it" begin
   e, w = window(PAGE)
-  caret!(e, w, 1, 4)
+  # A heading's # marks style the whole line, so they show wherever the caret is on it
+  for c in (0, 2, 4, length(e.buf.lines[1]))
+    caret!(e, w, 1, c)
+    @test drawn(e, 1) == "# Title"
+  end
+  # Once the caret leaves the heading, its # marks hide again
+  caret!(e, w, 3, 1)
   @test drawn(e, 1) == "Title"
-  caret!(e, w, 1, 0)
-  @test drawn(e, 1) == "# Title"
+  # A heading with inline markup shows its # marks anywhere on it, and an inline run's markup only while the caret is in it
+  eh, wh = window("## A **bold** heading\n\nPlain.\n")
+  hl = eh.buf.lines[1]
+  caret!(eh, wh, 1, at(hl, "heading"))
+  @test drawn(eh, 1) == "## A bold heading"
+  caret!(eh, wh, 1, at(hl, "bold") + 1)
+  @test drawn(eh, 1) == "## A **bold** heading"
+  caret!(eh, wh, 3, 1)
+  @test drawn(eh, 1) == "A bold heading"
   # A list item's bullet stays while the caret is in its words, and in a run of them
   item = e.buf.lines[6]
   caret!(e, w, 6, at(item, "item"))

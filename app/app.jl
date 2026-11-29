@@ -13,7 +13,8 @@ include("start.jl")
 include("env.jl")
 
 @use "./facts" => Facts
-@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE
+@use ".." => LadderMod
+@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/Font.jl/units" px
 @use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon
@@ -34,7 +35,7 @@ include("env.jl")
 # Julia's own libraries and packages that code from the startup page uses, like
 # SQLite and Tables for X.lad. Loading them before `warm_up` puts them in the
 # image so they don't trigger Pkg or invalidate compiled methods at startup.
-import LibCURL, NetworkOptions, Sockets, Dates, Base64, Random, Libdl, SQLite, Tables
+import LibCURL, NetworkOptions, Sockets, Dates, Base64, Random, Libdl, SQLite, Tables, SHA
 
 building && start_packages()
 
@@ -92,6 +93,24 @@ const BUILTIN_REGISTERED = app_registered()
 "The text of the `ladder` command for the terminal, which shows a file or what a pipe sends: see plugin/bin/ladder"
 const ladder_command = read(Facts.CLI_FILE, String)
 
+"SHA-256 stamp of all bundled sources, welcome pages, and CLI script; if dir/.unpacked matches, unpack skips all disk reads"
+const UNPACK_STAMP = begin
+  ctx = SHA.SHA256_CTX()
+  for (_, at, text) in sort(sources, by=x -> x[2])
+    SHA.update!(ctx, codeunits(at)); SHA.update!(ctx, UInt8[0])
+    SHA.update!(ctx, codeunits(text)); SHA.update!(ctx, UInt8[0])
+  end
+  for p in sort(packages)
+    SHA.update!(ctx, codeunits(p)); SHA.update!(ctx, UInt8[0])
+  end
+  for (name, text) in sort!(collect(pages), by=first)
+    SHA.update!(ctx, codeunits(name)); SHA.update!(ctx, UInt8[0])
+    SHA.update!(ctx, codeunits(text)); SHA.update!(ctx, UInt8[0])
+  end
+  SHA.update!(ctx, codeunits(ladder_command))
+  bytes2hex(SHA.digest!(ctx))
+end
+
 "Ladder's folder for its own files"
 support() = Facts.support_dir()
 
@@ -104,33 +123,68 @@ Returns the path of the welcome page. A page you changed is kept until a newer
 version of the app has a page that's different from the one it wrote. A page
 that an older version wrote, and this version doesn't have, is deleted unless
 you changed it.
+
+When `dir/.unpacked` already matches `UNPACK_STAMP` (normal launches after the
+first launch of this version), skips reading and comparing the 350+ bundled
+files on disk and only wires up Kip's in-memory paths.
 """
 unpack(dir) = begin
   repos = joinpath(dir, "source")
-  for (old, at, text) in sources
-    file = joinpath(repos, at)
-    put(file, text)
-    Kip.modules[realpath(file)] = Kip.modules[old]
-    # A method names its file as it was on the Mac that built the app. This says where the file is here.
-    SOURCE_FILES[old] = realpath(file)
+  env = joinpath(dir, "env")
+  welcome = joinpath(dir, "Welcome")
+  stamp = joinpath(dir, ".unpacked")
+  fresh = isfile(stamp) && read(stamp, String) == UNPACK_STAMP &&
+          isdir(repos) && isdir(welcome) &&
+          isfile(joinpath(env, "Project.toml")) &&
+          isfile(joinpath(welcome, "welcome.md"))
+  if !fresh
+    for (_, at, text) in sources
+      put(joinpath(repos, at), text)
+    end
+    # Kip loads a registered package by name if its folder has a Project.toml with a name
+    foreach(p -> put(joinpath(repos, p, "Project.toml"), "name = \"$(splitext(basename(p))[1])\"\n"), packages)
+    # Kip gives the file's module `using Kip`, which looks for a package called Kip. This folder says
+    # that it's the Kip that's in the app already. It says the same of every other package that the
+    # app has, so code that the startup page loads can use each of them by its name.
+    # An extension is left out, and a package that no registry lists names its
+    # folder. Extra packages that extensions added previously are kept, so
+    # Pkg.add doesn't run again on the next start: see env.jl.
+    proj = joinpath(env, "Project.toml")
+    existing = isfile(proj) ? read(proj, String) : nothing
+    put(proj, app_env_project(; existing, registered=BUILTIN_REGISTERED))
+    for (name, text) in pages
+      file, was = joinpath(welcome, name), joinpath(dir, "written", name)
+      # Leave a page alone if you changed it and this version's page is the one it wrote before
+      (isfile(file) && isfile(was) && read(was, String) == text) && continue
+      put(file, text)
+      put(was, text)
+    end
+    # A page that moved, like a page of the settings, leaves the place that an older version wrote it to
+    for (folder, _, names) in walkdir(joinpath(dir, "written")), n in names
+      was = joinpath(folder, n)
+      name = relpath(was, joinpath(dir, "written"))
+      haskey(pages, name) && continue
+      file = joinpath(welcome, name)
+      (!isfile(file) || read(file) == read(was)) && (rm(file, force=true); rm(was))
+    end
+    # The command for the terminal is in a folder that the user's PATH can name, as the welcome page says
+    command = joinpath(dir, "bin", Facts.PROGRAM)
+    put(command, ladder_command)
+    chmod(command, 0o755)
+    put(stamp, UNPACK_STAMP)
   end
-  # Kip loads a registered package by name if its folder has a Project.toml with a name
-  foreach(p -> put(joinpath(repos, p, "Project.toml"), "name = \"$(splitext(basename(p))[1])\"\n"), packages)
+  repos_real = realpath(repos)
+  for (old, at, _) in sources
+    file = joinpath(repos_real, at)
+    Kip.modules[file] = Kip.modules[old]
+    # A method names its file as it was on the Mac that built the app. This says where the file is here.
+    SOURCE_FILES[old] = file
+  end
   setglobal!(Kip, :repos, repos)
   setglobal!(Kip, :refs, joinpath(dir, "refs"))
   # A file that the app wasn't built with, like one that defines a kind of block, is loaded from its
   # source. Kip compiles such a file with a Julia that the app doesn't have, so it's told not to try.
   ENV["KIP_FROZEN"] = "1"
-  # Kip gives the file's module `using Kip`, which looks for a package called Kip. This folder says
-  # that it's the Kip that's in the app already. It says the same of every other package that the
-  # app has, so code that the startup page loads can use each of them by its name.
-  env = joinpath(dir, "env")
-  # An extension is left out, and a package that no registry lists names its
-  # folder. Extra packages that extensions added previously are kept, so
-  # Pkg.add doesn't run again on the next start: see env.jl.
-  proj = joinpath(env, "Project.toml")
-  existing = isfile(proj) ? read(proj, String) : nothing
-  put(proj, app_env_project(; existing, registered=BUILTIN_REGISTERED))
   env in LOAD_PATH || push!(LOAD_PATH, env)
   # Julia looks for a package's name in the active project first. That was Ladder's own project on
   # the Mac that built the app, and its file isn't on this Mac. So the app's own list is the active one.
@@ -138,31 +192,13 @@ unpack(dir) = begin
   # For a line like `@use Dates`, Kip looks first in the folder that the app was started in, which can
   # be any folder, and one that the app may not read. The app's own list is the place to look.
   setglobal!(Kip, :initial_pwd, env)
-  welcome = joinpath(dir, "Welcome")
-  for (name, text) in pages
-    file, was = joinpath(welcome, name), joinpath(dir, "written", name)
-    # Leave a page alone if you changed it and this version's page is the one it wrote before
-    (isfile(file) && isfile(was) && read(was, String) == text) && continue
-    put(file, text)
-    put(was, text)
-  end
-  # A page that moved, like a page of the settings, leaves the place that an older version wrote it to
-  for (folder, _, names) in walkdir(joinpath(dir, "written")), n in names
-    was = joinpath(folder, n)
-    name = relpath(was, joinpath(dir, "written"))
-    haskey(pages, name) && continue
-    file = joinpath(welcome, name)
-    (!isfile(file) || read(file) == read(was)) && (rm(file, force=true); rm(was))
-  end
+  welcome_real = realpath(welcome)
   for (name, file) in code_files
-    Kip.modules[realpath(joinpath(welcome, name))] = Kip.modules[file]
+    real = joinpath(welcome_real, name)
+    Kip.modules[real] = Kip.modules[file]
     # The code of a block of the welcome pages shows in the copy that's beside those pages, which a save loads again
-    SOURCE_FILES[file] = realpath(joinpath(welcome, name))
+    SOURCE_FILES[file] = real
   end
-  # The command for the terminal is in a folder that the user's PATH can name, as the welcome page says
-  command = joinpath(dir, "bin", Facts.PROGRAM)
-  put(command, ladder_command)
-  chmod(command, 0o755)
   pages_dir[] = welcome
   joinpath(welcome, "welcome.md")
 end
@@ -525,6 +561,32 @@ end
 "True in an app whose image is a file of its own (APP_FORM=image in bundle.jl), with Julia's own starter beside the app's. Only that app can compile a cache."
 can_cache() = isfile(joinpath(Sys.BINDIR, "julia")) && endswith(unsafe_string(Base.JLOptions().image_file), ".dylib")
 
+include("ext_cache.jl")
+
+ext_cache_dir() = joinpath(support(), "ext-cache")
+
+preload_startup_exts!(code::AbstractString) = begin
+  cache_root = ext_cache_dir()
+  for dir in ext_dirs_in_code(code)
+    preload_ext_cache!(cache_root, dir, UNPACK_STAMP)
+  end
+  nothing
+end
+
+build_startup_exts!(code::AbstractString) = begin
+  cache_root = ext_cache_dir()
+  active = Set{String}()
+  for dir in ext_dirs_in_code(code)
+    ext_cache_ready(dir) || continue
+    g = try ext_graph(dir) catch; continue end
+    g === nothing && continue
+    push!(active, ext_cache_id(g.dir, g.order, UNPACK_STAMP).name)
+    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod)
+  end
+  isempty(active) || prune_stale_ext_caches!(cache_root, active)
+  nothing
+end
+
 """
 Compile a cache of a package that the app wasn't built with, and load the
 package from it. Julia compiles a cache in a second process, which starts from
@@ -554,13 +616,37 @@ check_cache(dir) = begin
     filter!(!=(depot), DEPOT_PATH)
     filter!(!=(pkg), LOAD_PATH)
   end
+  # Also verify compiling and preloading a cache-ready `.lad` extension against LadderMod
+  lad = joinpath(dir, "Demo.lad")
+  mkpath(lad)
+  write(joinpath(lad, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(lad, "view.jl"), """
+@use "./host" ladder
+const Ladder = ladder[]
+const REGISTERED = Ref(false)
+demo_register!() = (REGISTERED[] = true; nothing)
+__init__() = demo_register!()
+Base.generating_output() || demo_register!()
+""")
+  write(joinpath(lad, "main.jl"), """
+@use "./host" ladder
+start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+""")
+  ext_root = joinpath(dir, "ext-cache")
+  build_ext_cache!(ext_root, lad, UNPACK_STAMP, LadderMod) || error("The app didn't compile a `.lad` extension cache")
+  preload_ext_cache!(ext_root, lad, UNPACK_STAMP) || error("The app didn't preload the `.lad` extension cache")
+  v = Base.invokelatest(Kip.require(joinpath(lad, "main.jl"), lad).start, LadderMod)
+  Base.invokelatest(getglobal, v, :REGISTERED)[] || error("A cached `.lad` extension didn't run `__init__()`")
   true
 end
 
 "The app's self-test: the pages as the app writes them out, the code of a startup page, a cache of a package if the app can compile one, then some typing, then a shell in a terminal's file"
 self_test() = begin
   dir = mktempdir()
-  check_pages(dirname(unpack(dir)))
+  welcome = unpack(dir)
+  # Run unpack a second time to exercise the stamped fast path too
+  unpack(dir) == welcome || error("Stamped unpack returned a different welcome path")
+  check_pages(dirname(welcome))
   check_startup(dir)
   check_cache(dir) && Core.println(Core.stdout, "The app compiled a cache of a package and loaded it.")
   warm_up()
@@ -572,6 +658,10 @@ end
 open_ladder(args) = begin
   move_old_folders!()   # before the pages are written into the app's folder
   unpack(support())     # the startup page links to these pages
+  if can_cache()
+    EXT_CACHE_PRELOAD[] = preload_startup_exts!
+    EXT_CACHE_BUILD[] = build_startup_exts!
+  end
   # The window opens the files that macOS asks for: one you double-clicked to start the app, and any after that
   Opened.listen()
   inbox[] = Opened.files

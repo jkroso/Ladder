@@ -356,3 +356,35 @@ end
   # A language that's neither here nor in syntax/ is one colour
   @test parts("anything at all", "cobol") == ["anything at all" => :plain]
 end
+
+@testset ".cut video projects" begin
+  cut(line) = parts(line, "cut")
+  # Header keys, dimensions, time ranges, hex colours and comments
+  @test cut("# Marketing demo") == ["# Marketing demo" => :comment]
+  @test cut("size: 1920x1080") == ["size" => :type, ": " => :plain, "1920x1080" => :number]
+  @test cut("fps: 30 # smooth") == ["fps" => :type, ": " => :plain, "30" => :number, "# smooth" => :comment]
+  @test cut("bg: #121316 # dark") == ["bg" => :type, ": " => :plain, "#121316" => :string, "# dark" => :comment]
+  @test cut("work: 0:00..0:33.50") == ["work" => :type, ": " => :plain, "0:00" => :number, ".." => :keyword, "0:33.50" => :number]
+  # Markers and clip headers
+  @test cut("marker 0:12 #e05d44 \"Demo\"") == ["marker" => :keyword, "0:12" => :number, "#e05d44" => :string, "\"Demo\"" => :string]
+  @test cut("clip intro-title # hero") == ["clip" => :keyword, "intro-title" => :call, "# hero" => :comment]
+  # Media-kind keys, paths, tracks, cuts, speeds, gains, booleans, presets and fx
+  @test cut("  video: clips/walk.mp4 # main") == ["video" => :keyword, ": " => :plain, "clips/walk.mp4" => :string, "# main" => :comment]
+  @test cut("  track: v1") == ["track" => :type, ": " => :plain, "v1" => :call]
+  @test cut("  at: 0:01 for 3s") == ["at" => :type, ": " => :plain, "0:01" => :number, "for" => :keyword, "3s" => :number]
+  @test cut("  cut: 0:04.20..0:16.20") == ["cut" => :type, ": " => :plain, "0:04.20" => :number, ".." => :keyword, "0:16.20" => :number]
+  @test cut("  gain: -14dB") == ["gain" => :type, ": " => :plain, "-14dB" => :number]
+  @test cut("  muted: true") == ["muted" => :type, ": " => :plain, "true" => :number]
+  @test cut("  pos: top-right") == ["pos" => :type, ": " => :plain, "top-right" => :keyword]
+  @test cut("  pos: 0, -48") == ["pos" => :type, ": " => :plain, "0" => :number, ", " => :plain, "-48" => :number]
+  @test cut("  fx: brightness 0.05, blur 4") == ["fx" => :type, ": " => :plain, "brightness" => :keyword, "0.05" => :number, ", " => :plain, "blur" => :keyword, "4" => :number]
+  @test cut("  text: \"How \\\"Ladder\\\" works\"") == ["text" => :keyword, ": " => :plain, "\"How \\\"Ladder\\\" works\"" => :string]
+  # Captions placement vs .srt path, and indented caption cues
+  @test cut("  captions: bottom") == ["captions" => :keyword, ": " => :plain, "bottom" => :keyword]
+  @test cut("  captions: subs/talk.srt") == ["captions" => :keyword, ": " => :plain, "subs/talk.srt" => :string]
+  @test cut("    0:03.20..0:06.10 | Press Cmd+E — é") ==
+    ["0:03.20" => :number, ".." => :keyword, "0:06.10" => :number, "|" => :keyword, "Press Cmd+E — é" => :string]
+  # Whole-line fidelity and statelessness
+  @test whole("  video: clips/walk #2.mp4", "cut") && whole("    0:03.20..0:06.10 | é — text", "cut")
+  @test left_open("clip intro", "cut") == '\0' && parts("", "cut") == []
+end
