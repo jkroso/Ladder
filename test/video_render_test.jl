@@ -4,11 +4,18 @@
 # `julia -O0 --project=. test/video_render_test.jl`
 
 @use Test: @test, @testset, @test_throws
+@use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove onkey onmouse onscroll onfiledrop
+@use "github.com/jkroso/Font.jl/units" px
+@use "github.com/jkroso/UI.jl" rect frame MouseScroll
+@use GeometryBasics: Vec2
+@use "./drive" drive
 @use "../video/cut" => Cuts
+@use "../video/commands" => Commands
 @use "../video/media" => Media
 @use "../video/compose" => Compose
 @use "../video/export" => Export
 @use "../video/playback" => Playback
+@use "../video/view" => VideoViews
 
 @testset "Media: ffmpeg/ffprobe binary lookup" begin
   ffmpeg = Media.find_bin("ffmpeg")
@@ -1127,6 +1134,409 @@ end
         Playback.close!(pool)
         @test isempty(pool.players)
       end
+    end
+  end
+end
+
+@testset "VideoView core: layout helpers, headless Window render, shortcuts, drag & drop" begin
+  ffmpeg = Media.find_bin("ffmpeg")
+
+  mktempdir() do root
+    dir = joinpath(root, "project")
+    mkpath(dir)
+    # Create a tiny synthetic PNG and MP4 for real composition rendering
+    img_png = joinpath(dir, "card.png")
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0x2266aa:s=160x90:d=0.1 -frames:v 1 $img_png`,
+      stdout=devnull, stderr=devnull))
+    ext_dir = joinpath(root, "external")
+    mkpath(ext_dir)
+    ext_png = joinpath(ext_dir, "dropped_still.png")
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0xcc4422:s=160x90:d=0.1 -frames:v 1 $ext_png`,
+      stdout=devnull, stderr=devnull))
+
+    cut_path = joinpath(dir, "demo.cut")
+    write(cut_path, """
+    size: 640x360
+    fps: 30
+    bg: #101418
+
+    marker 2:00 "Beat"
+
+    clip hero
+      image: card.png
+      track: v1
+      at: 0:00 for 6s
+      fade-in: 0.5s
+      fade-out: 0.5s
+
+    clip title
+      text: "Hello Ladder"
+      track: v2
+      at: 0:01 for 3s
+      pos: top
+
+    clip bed
+      audio: missing_bed.wav
+      track: a1
+      at: 0:00 for 5s
+    """)
+
+    @testset "pure helpers: ordered_tracks, time/x mapping, snap_time, hit_timeline" begin
+      v = VideoViews.VideoView(path=cut_path, px_per_sec=100.0, scroll_x=0.0)
+      doc = VideoViews.load!(v)
+      @test doc isa Commands.Document
+      @test !VideoViews.edited(v)
+      @test VideoViews.base_dir(v) == abspath(dir)
+      @test VideoViews.ordered_tracks(doc.cut) == ["v2", "v1", "a1"]
+
+      # Default empty cut still guarantees v1 and a1
+      @test VideoViews.ordered_tracks(Cuts.default_cut()) == ["v1", "a1"]
+
+      # Multi-track ordering: video descending, audio ascending
+      multi = Cuts.Cut(clips=[
+        Cuts.Clip(id="c1", kind=:video, track="v1", dur=1.0),
+        Cuts.Clip(id="c3", kind=:text, track="v3", dur=1.0),
+        Cuts.Clip(id="a2", kind=:audio, track="a2", dur=1.0),
+      ])
+      @test VideoViews.ordered_tracks(multi) == ["v3", "v1", "a1", "a2"]
+
+      # time_to_x / x_to_time round-trip
+      x0 = 54.0
+      @test VideoViews.time_to_x(v, 2.5, x0) ≈ 304.0
+      @test VideoViews.x_to_time(v, 304.0, x0) ≈ 2.5
+      @test VideoViews.x_to_time(v, 10.0, x0) == 0.0
+
+      # snap_time snaps to 0.0, playhead, clip starts/ends (respecting exclude_id), and markers
+      v.clock.playhead = 4.2
+      @test VideoViews.snap_time(v, 0.04) == 0.0
+      @test VideoViews.snap_time(v, 4.25) ≈ 4.2
+      @test VideoViews.snap_time(v, 1.05) ≈ 1.0                  # title start
+      @test VideoViews.snap_time(v, 5.95) ≈ 6.0                  # hero end
+      @test VideoViews.snap_time(v, 5.95; exclude_id="hero") ≈ 5.95
+      @test VideoViews.snap_time(v, 120.04) ≈ 120.0              # marker at 2:00
+      @test VideoViews.snap_time(v, 3.25) ≈ 3.25                 # outside snap tolerance
+
+      # hit_timeline against a concrete timeline rect (0, 0, 800, 220)
+      # tracks = ["v2", "v1", "a1"], RULER_H = 24, LANE_H = 34, LANE_HEADER_W = 54
+      r = (0.0, 0.0, 800.0, 220.0)
+      @test VideoViews.hit_timeline(v, 100.0, 10.0, r) == :ruler
+      @test VideoViews.hit_timeline(v, 20.0, 10.0, r) == :none   # gutter
+      # Row 1 = v2 (y in 24..58), "title" spans 1.0..4.0s => x in 154..454
+      @test VideoViews.hit_timeline(v, 156.0, 40.0, r) == (:trim_in, "title")
+      @test VideoViews.hit_timeline(v, 452.0, 40.0, r) == (:trim_out, "title")
+      @test VideoViews.hit_timeline(v, 250.0, 40.0, r) == (:clip, "title")
+      @test VideoViews.hit_timeline(v, 600.0, 40.0, r) == (:track_bg, "v2")
+      # Row 2 = v1 (y in 58..92), "hero" spans 0.0..6.0s => x in 54..654
+      @test VideoViews.hit_timeline(v, 300.0, 75.0, r) == (:clip, "hero")
+      # Row 3 = a1 (y in 92..126), "bed" spans 0.0..5.0s => x in 54..554
+      @test VideoViews.hit_timeline(v, 200.0, 110.0, r) == (:clip, "bed")
+      @test VideoViews.hit_timeline(v, 200.0, 180.0, r) == :none
+      VideoViews.close!(v)
+    end
+
+    @testset "headless Window render, keyboard shortcuts, mouse drag & file drop" begin
+      v = VideoViews.VideoView(path=cut_path)
+      w = Window(v, size=(1000px, 640px))
+      (; frames, at, press, release, click, key) = drive(w)
+      frames()
+
+      doc = VideoViews.load!(v)
+      @test v.viewer_node !== nothing
+      @test v.timeline_node !== nothing
+      @test v.viewer_area[3] > 100.0 && v.viewer_area[4] > 100.0
+      @test v.timeline_area[3] > 200.0 && v.timeline_area[4] >= 150.0
+      @test w.focus === v
+
+      # Space toggles playback on/off
+      @test !v.clock.playing
+      key(Keys.space)
+      @test v.clock.playing
+      key(Keys.space)
+      @test !v.clock.playing
+
+      # J / K / L shuttle & arrow stepping
+      key(Keys.l)
+      @test v.clock.playing && v.clock.rate ≈ 1.0
+      key(Keys.k)
+      @test !v.clock.playing && v.clock.rate ≈ 1.0
+      Playback.seek!(v.clock, 2.0, doc.cut)
+      key(Keys.right)
+      @test v.clock.playhead ≈ 2.0 + 1.0 / 30.0 atol=1e-4
+      key(Keys.left)
+      @test v.clock.playhead ≈ 2.0 atol=1e-4
+
+      # S splits topmost visual clip ("title" on v2 spans 1.0..4.0) at playhead 2.0
+      v.selected = ["title"]
+      n_before = length(doc.cut.clips)
+      key(Keys.s)
+      @test length(doc.cut.clips) == n_before + 1
+      @test VideoViews.edited(v)
+      @test length(v.selected) == 1 && v.selected[1] != "title"
+      tail_id = v.selected[1]
+
+      # ⌘Z undoes split, ⌘⇧Z redoes split
+      key(Keys.z, Keys.cmd)
+      @test length(doc.cut.clips) == n_before
+      @test !VideoViews.edited(v)
+      key(Keys.z, Keys.cmd, Keys.shft)
+      @test length(doc.cut.clips) == n_before + 1
+      @test VideoViews.edited(v)
+
+      # I / O sets work range around playhead
+      Playback.seek!(v.clock, 1.5, doc.cut)
+      key(Keys.i)
+      @test doc.cut.work !== nothing && doc.cut.work[1] ≈ 1.5
+      Playback.seek!(v.clock, 4.5, doc.cut)
+      key(Keys.o)
+      @test doc.cut.work !== nothing && doc.cut.work[1] ≈ 1.5 && doc.cut.work[2] ≈ 4.5
+
+      # M adds a marker at current playhead
+      m_before = length(doc.cut.markers)
+      key(Keys.m)
+      @test length(doc.cut.markers) == m_before + 1
+      @test doc.cut.markers[end].at ≈ 4.5
+
+      # Click the split tail clip on row 1 (v2) to select it, then drag it right by +1s
+      tl_r = v.timeline_area
+      track_x0 = tl_r[1] + VideoViews.LANE_HEADER_W
+      tail_clip = Commands.find_clip(doc, tail_id)
+      @test tail_clip !== nothing
+      tail_mid_x = VideoViews.time_to_x(v, tail_clip.at + tail_clip.dur * 0.5, track_x0)
+      v2_mid_y = tl_r[2] + VideoViews.RULER_H + VideoViews.LANE_H * 0.5
+      orig_tail_at = tail_clip.at
+      press((tail_mid_x, v2_mid_y))
+      @test v.selected == [tail_id]
+      at((tail_mid_x + v.px_per_sec, v2_mid_y))
+      release()
+      @test abs(Commands.find_clip(doc, tail_id).at - (orig_tail_at + 1.0)) < 0.15
+
+      # Backspace deletes the selected split tail clip
+      key(Keys.backspace)
+      @test Commands.find_clip(doc, tail_id) === nothing
+      @test isempty(v.selected)
+
+      # Plain click on ViewerCanvas toggles playback; drag with active selected visual clip updates pos
+      vc_r = v.viewer_area
+      vc_mid = (vc_r[1] + vc_r[3] * 0.5, vc_r[2] + vc_r[4] * 0.5)
+      @test !v.clock.playing
+      click(vc_mid)
+      @test v.clock.playing
+      click(vc_mid)
+      @test !v.clock.playing
+
+      Playback.seek!(v.clock, 1.5, doc.cut)
+      v.selected = ["title"]
+      frames()
+      press(vc_mid)
+      at((vc_mid[1] + 24.0, vc_mid[2] + 12.0))
+      release()
+      @test Commands.find_clip(doc, "title").pos isa Tuple{Real,Real}
+
+      # ⌘= / ⌘- zooms timeline
+      pps0 = v.px_per_sec
+      key(Keys.equal, Keys.cmd)
+      @test v.px_per_sec > pps0
+      key(Keys.minus, Keys.cmd)
+      @test v.px_per_sec ≈ pps0 atol=1e-3
+
+      # Unhandled ⌘ shortcut (e.g. ⌘E) returns nothing so Ladder can handle it
+      w.keys |= Keys.cmd
+      @test onkey(v, KeyPress{Keys.e}(0, w)) === nothing
+      w.keys ⊻= Keys.cmd
+
+      # ⌘S saves changes to disk and clears edited(v)
+      @test VideoViews.edited(v)
+      key(Keys.s, Keys.cmd)
+      @test !VideoViews.edited(v)
+      @test occursin("work: 0:01.50..0:04.50", read(cut_path, String))
+
+      # Dragging on timeline ruler scrubs playhead
+      scrub_x = VideoViews.time_to_x(v, 3.0, track_x0)
+      press((scrub_x, tl_r[2] + 10.0))
+      at((VideoViews.time_to_x(v, 2.5, track_x0), tl_r[2] + 10.0))
+      release()
+      @test abs(v.clock.playhead - 2.5) < 0.1
+      @test !v.clock.scrubbing
+
+      # Dropping an external image copies it into project dir and appends a clip on v1
+      clips_before_drop = length(doc.cut.clips)
+      onfiledrop(v, w, [ext_png])
+      frames()
+      @test length(doc.cut.clips) == clips_before_drop + 1
+      @test isfile(joinpath(dir, "dropped_still.png"))
+      @test doc.cut.clips[end].src == "dropped_still.png"
+      @test doc.cut.clips[end].track == "v1"
+
+      # Side panel tabs, export sheet, and parse warnings strip render cleanly
+      v.side_tab = :inspector; frames()
+      v.side_tab = :transcript; frames()
+      v.side_tab = :none; frames()
+      v.export_open = true; frames()
+      v.export_open = false; frames()
+
+      # reload!(v) picks up external edits to the .cut file
+      write(cut_path, "size: 640x360\nfps: 30\nbad line here\n\nclip reloaded\n  text: \"Fresh\"\n  at: 0:00 for 2s\n")
+      VideoViews.reload!(v)
+      frames()
+      @test length(doc.cut.clips) == 1 && doc.cut.clips[1].id == "reloaded"
+      @test !isempty(doc.warnings)
+
+      # Readonly compact mode renders cleanly, rejects mutations, and passes ⌘=/⌘-/Esc through
+      ro = VideoViews.VideoView(path=cut_path, readonly=true, fill=false, height=280px)
+      rw = Window(ro, size=(640px, 320px))
+      frame(rw); frame(rw)
+      @test ro.viewer_area[3] > 100.0
+      ro_doc = VideoViews.load!(ro)
+      ro_v0 = ro_doc.version
+      @test !VideoViews.save!(ro)
+      @test !VideoViews.undo!(ro)
+      @test !VideoViews.redo!(ro)
+      @test !VideoViews.split_at_playhead!(ro)
+      @test VideoViews.delete_selected!(ro) == 0
+      @test VideoViews.add_marker_at_playhead!(ro) === nothing
+      @test VideoViews.add_text_clip!(ro) === nothing
+      @test VideoViews.add_captions_clip!(ro) === nothing
+      @test ro_doc.version == ro_v0
+      @test onkey(ro, KeyPress{Keys.escape}(0, rw)) === nothing
+      rw.keys |= Keys.cmd
+      @test onkey(ro, KeyPress{Keys.equal}(0, rw)) === nothing
+      @test onkey(ro, KeyPress{Keys.minus}(0, rw)) === nothing
+      rw.keys ⊻= Keys.cmd
+
+      VideoViews.close!(ro)
+      VideoViews.close!(v)
+      @test isempty(v.pool.players)
+      @test isempty(v.image_cache.entries)
+    end
+
+    @testset "trim, ripple trim-in at at==0, ⌥⇧ slip, scroll pan/zoom, ⇧⌫ ripple delete, ⇧←/⇧→, stuck drag & multi-drop batch" begin
+      ext_png2 = joinpath(ext_dir, "dropped_still2.png")
+      cp(ext_png, ext_png2; force=true)
+
+      t_cut_path = joinpath(dir, "interactions.cut")
+      write(t_cut_path, """
+      size: 640x360
+      fps: 30
+
+      clip lead
+        video: card.png
+        track: v1
+        at: 0:00
+        cut: 0:02..0:05
+
+      clip follow
+        video: card.png
+        track: v1
+        at: 0:03
+        cut: 0:00..0:02
+      """)
+
+      v = VideoViews.VideoView(path=t_cut_path, px_per_sec=80.0)
+      w = Window(v, size=(1000px, 640px))
+      (; frames, at, press, release, key) = drive(w)
+      frames()
+      doc = VideoViews.load!(v)
+
+      tl_r = v.timeline_area
+      track_x0 = tl_r[1] + VideoViews.LANE_HEADER_W
+      v1_mid_y = tl_r[2] + VideoViews.RULER_H + VideoViews.LANE_H * 0.5
+
+      # 1. Ripple trim-in at at == 0.0: ⌥-dragging left edge of `lead` left by -1.0s
+      #    keeps at == 0.0, lowers in_pt from 2.0 -> 1.0, extends dur 3.0 -> 4.0, shifts `follow` 3.0 -> 4.0
+      lead_x0 = VideoViews.time_to_x(v, 0.0, track_x0) + 2.0
+      press((lead_x0, v1_mid_y), Keys.opt)
+      at((lead_x0 - v.px_per_sec, v1_mid_y))
+      release(Keys.opt)
+      lead = Commands.find_clip(doc, "lead")
+      follow = Commands.find_clip(doc, "follow")
+      @test lead.at ≈ 0.0
+      @test lead.in_pt ≈ 1.0 atol=0.1
+      @test lead.dur ≈ 4.0 atol=0.1
+      @test follow.at ≈ 4.0 atol=0.1
+
+      # 2. Normal trim-out on `follow` shortens dur by -0.5s
+      f_end_x = VideoViews.time_to_x(v, Cuts.clip_end(follow), track_x0) - 2.0
+      orig_fdur = follow.dur
+      press((f_end_x, v1_mid_y))
+      at((f_end_x - 0.5 * v.px_per_sec, v1_mid_y))
+      release()
+      @test Commands.find_clip(doc, "follow").dur ≈ orig_fdur - 0.5 atol=0.1
+
+      # 3. ⌥⇧ slip drag on already-selected `lead` keeps it selected and shifts in_pt/out_pt without moving at/dur
+      v.selected = ["lead"]
+      lead_mid_x = VideoViews.time_to_x(v, 2.0, track_x0)
+      in0 = Commands.find_clip(doc, "lead").in_pt
+      out0 = Commands.find_clip(doc, "lead").out_pt
+      dur0 = Commands.find_clip(doc, "lead").dur
+      press((lead_mid_x, v1_mid_y), Keys.opt, Keys.shft)
+      @test v.selected == ["lead"]
+      at((lead_mid_x + 0.5 * v.px_per_sec, v1_mid_y))
+      release(Keys.opt, Keys.shft)
+      slipped = Commands.find_clip(doc, "lead")
+      @test v.selected == ["lead"]
+      @test slipped.at ≈ 0.0
+      @test slipped.dur ≈ dur0 atol=1e-6
+      @test slipped.in_pt ≈ in0 + 0.5 atol=0.1
+      @test slipped.out_pt ≈ out0 + 0.5 atol=0.1
+
+      # 4. ⇧→ / ⇧← steps by ±1s (±fps frames)
+      Playback.seek!(v.clock, 1.0, doc.cut)
+      key(Keys.right, Keys.shft)
+      @test v.clock.playhead ≈ 2.0 atol=1e-3
+      key(Keys.left, Keys.shft)
+      @test v.clock.playhead ≈ 1.0 atol=1e-3
+
+      # 5. ⌘⇧= (Cmd+Plus) also zooms in
+      pps_before = v.px_per_sec
+      key(Keys.equal, Keys.cmd, Keys.shft)
+      @test v.px_per_sec > pps_before
+
+      # 6. onscroll pan & ⌘+scroll zoom (including cursor over left gutter clamped cleanly)
+      onscroll(v.timeline_node, MouseScroll(Vec2{px}(px(-4), px(0)), w, true))
+      @test v.scroll_x > 0.0
+      pps_pre_scroll = v.px_per_sec
+      w.mouse = typeof(w.mouse)(px(10), px(v1_mid_y))  # over left gutter (< track_x0)
+      w.keys |= Keys.cmd
+      onscroll(v.timeline_node, MouseScroll(Vec2{px}(px(0), px(2)), w, true))
+      w.keys ⊻= Keys.cmd
+      @test v.px_per_sec > pps_pre_scroll
+      @test isfinite(v.scroll_x) && v.scroll_x >= 0.0
+      v.scroll_x = 0.0
+
+      # 7. Releasing a playhead scrub over a topbar Press button clears scrubbing & drag
+      press((VideoViews.time_to_x(v, 1.5, track_x0), tl_r[2] + 10.0))
+      @test v.clock.scrubbing && v.drag !== nothing
+      # Move over topbar Export button and release
+      btn_r = rect(v.parts[:export_btn])
+      at((Float64(btn_r.left.value + btn_r.width.value * 0.5), Float64(btn_r.top.value + btn_r.height.value * 0.5)))
+      release()
+      @test !v.clock.scrubbing && v.drag === nothing
+
+      # 8. Mid-drag mutation cancels drag safely
+      press((lead_mid_x, v1_mid_y))
+      @test v.drag !== nothing && v.drag.kind == :move
+      at((lead_mid_x + 40.0, v1_mid_y))
+      VideoViews.undo!(v)
+      @test v.drag === nothing
+      release()
+
+      # 9. ⇧⌫ ripple delete removes `lead` and pulls `follow` back to at == 0.0
+      v.selected = ["lead"]
+      key(Keys.backspace, Keys.shft)
+      @test Commands.find_clip(doc, "lead") === nothing
+      @test Commands.find_clip(doc, "follow").at ≈ 0.0 atol=1e-4
+
+      # 10. Multi-file drop adds all dropped files in a single undoable batch
+      hist_before = doc.cursor
+      clips_before = length(doc.cut.clips)
+      onfiledrop(v, w, [ext_png, ext_png2])
+      frames()
+      @test length(doc.cut.clips) == clips_before + 2
+      @test doc.cursor == hist_before + 1
+      VideoViews.undo!(v)
+      @test length(doc.cut.clips) == clips_before
+
+      VideoViews.close!(v)
     end
   end
 end
