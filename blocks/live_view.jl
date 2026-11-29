@@ -18,6 +18,7 @@
 @use "./sheet" parts shown
 @use "../term/view" => Terms
 @use "../cad/view" => Designs
+@use "../video/view" => Videos
 @use "../folders/folders" => Folders
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "../base" exports...
@@ -494,8 +495,8 @@ player(l::Breadcrumb, path, Player) = begin
   l.viewer = own!(l, Player === VideoPlayer ? VideoPlayer(path=path, height=MODEL_HEIGHT) : AudioPlayer(path=path))
 end
 
-"Stop the sound or the video that the breadcrumb's player is playing, and end the program of a SolidCraft design that it shows"
-hush!(l::Breadcrumb) = (l.viewer isa Union{AudioPlayer,VideoPlayer} && pause!(l.viewer); l.viewer isa Designs.DesignView && Designs.close!(l.viewer); l)
+"Stop the sound or the video that the breadcrumb's player is playing, and end the program of a SolidCraft design or video view that it shows"
+hush!(l::Breadcrumb) = (l.viewer isa Union{AudioPlayer,VideoPlayer} && pause!(l.viewer); l.viewer isa Designs.DesignView && Designs.close!(l.viewer); l.viewer isa Videos.VideoView && Videos.close!(l.viewer); l)
 
 """
 What shows the SolidCraft design at `path` under a path and in a `view` block:
@@ -507,6 +508,14 @@ design(l::Breadcrumb, path) = begin
   (v isa Designs.DesignView && v.path == path) && return v
   hush!(l)
   l.viewer = own!(l, Designs.DesignView(path=path, readonly=true, fill=false, height=MODEL_HEIGHT))
+end
+
+"What shows the `.cut` video project at `path` under a path and in a `view` block: a readonly preview player."
+video(l::Breadcrumb, path) = begin
+  v = l.viewer
+  (v isa Videos.VideoView && v.path == path) && return v
+  hush!(l)
+  l.viewer = own!(l, Videos.VideoView(path=path, readonly=true, fill=false, height=MODEL_HEIGHT))
 end
 
 """

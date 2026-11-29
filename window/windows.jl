@@ -28,6 +28,7 @@
 @use "../code/code_names" exports...
 @use "../code/code_nav" exports...
 @use "../cad/design_view" exports...
+@use "../video/video_view" exports...
 @use "../files/media_view" exports...
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
@@ -652,6 +653,7 @@ describe_window(e::Editor) = begin
   bar_tick!(e)      # after all whose words hang from the bar, and after screen_tick!
   run_tick!(e)      # it takes what the page's code came to: before file_checks_tick!, which runs the checks again after code ran
   term_tick!(e)     # the terminals that the window doesn't show: after all that can show another file
+  video_tick!(e)    # the video editors that the window doesn't show: pause playback and poll background jobs
   # These three give the agents' tasks their turn, and what one finds depends on the ones before it. ask_tick! runs the code
   # that an agent changed and can put its answer in the page: before the checks, line_tick! and app_tick!. chat_tick! sees to
   # the sessions that the window doesn't show: after all that can show another file.
@@ -778,7 +780,7 @@ the screen. A test's window isn't, so the windows that it opens aren't either.
 """
 show_window!(w, by) = (by !== nothing && isopen(by) && open(w); w)
 
-onclose(e::Editor, ::Window) = (Base.filter!(o -> o !== e, editors); close_designs!(e); close_terminals!(e); close_agent!(e); close_chats!(e); close_asks!(e); nothing)
+onclose(e::Editor, ::Window) = (Base.filter!(o -> o !== e, editors); close_designs!(e); close_videos!(e); close_terminals!(e); close_agent!(e); close_chats!(e); close_asks!(e); nothing)
 
 """
 A window that shows the Markdown file or the folder at `path`, with the
