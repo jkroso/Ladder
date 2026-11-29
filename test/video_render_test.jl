@@ -7,6 +7,7 @@
 @use "../video/cut" => Cuts
 @use "../video/media" => Media
 @use "../video/compose" => Compose
+@use "../video/export" => Export
 
 @testset "Media: ffmpeg/ffprobe binary lookup" begin
   ffmpeg = Media.find_bin("ffmpeg")
@@ -535,6 +536,235 @@ end
       @test length(wrapped_cjk) > 1
       @test join(wrapped_cjk) == cjk
       @test all(line -> Compose._measure_text(font.raw, line) <= 120.0, wrapped_cjk)
+    end
+  end
+end
+
+@testset "Export: end-to-end MP4, Audio M4A, SRT, Still PNG, work range, and error cleanup" begin
+  ffmpeg = Media.find_bin("ffmpeg")
+
+  mktempdir() do dir
+    # 1. Synthetic 2.0s 320x180 30fps blue MP4 with 440Hz sine audio
+    src_mp4 = joinpath(dir, "clip.mp4")
+    run(pipeline(`$ffmpeg -v error -y
+      -f lavfi -i color=c=0x1040d0:s=320x180:r=30:d=2.0
+      -f lavfi -i sine=f=440:r=44100:d=2.0
+      -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $src_mp4`,
+      stdout=devnull, stderr=devnull))
+    @test isfile(src_mp4)
+
+    # 2. Synthetic 1.5s 880Hz WAV audio bed
+    bed_wav = joinpath(dir, "bed.wav")
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i sine=f=880:r=16000:d=1.5 $bed_wav`,
+      stdout=devnull, stderr=devnull))
+    @test isfile(bed_wav)
+
+    # 3. Synthetic red 80x80 PNG image overlay
+    red_png = joinpath(dir, "badge.png")
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0xff0000:s=80x80:d=0.1 -frames:v 1 $red_png`,
+      stdout=devnull, stderr=devnull))
+    @test isfile(red_png)
+
+    cut = Cuts.Cut(
+      width=320, height=180, fps=30.0, bg="#102030", work=(0.5, 1.5),
+      clips=[
+        Cuts.Clip(
+          id="main", kind=:video, track="v1", src="clip.mp4",
+          at=0.0, in_pt=0.0, out_pt=2.0, dur=2.0, fit="cover",
+        ),
+        Cuts.Clip(
+          id="badge", kind=:image, track="v2", src="badge.png",
+          at=0.2, dur=1.6, fit="contain", scale=0.4, pos="top-right",
+        ),
+        Cuts.Clip(
+          id="title", kind=:text, track="v2", text="HELLO LADDER",
+          at=0.0, dur=2.0, pos="top", font_size=18.0, color="#ffffff", bg="#000000cc",
+          fade_in=0.2,
+        ),
+        Cuts.Clip(
+          id="subs", kind=:captions, track="v3", caption_style="bottom",
+          at=0.0, dur=2.0, font_size=16.0, color="#ffffff",
+          cues=[
+            Cuts.CaptionCue(0.2, 0.9, "First caption"),
+            Cuts.CaptionCue(1.0, 1.8, "Second caption"),
+          ],
+        ),
+        Cuts.Clip(
+          id="bed", kind=:audio, track="a1", src="bed.wav",
+          at=0.5, in_pt=0.0, out_pt=1.5, dur=1.5, gain_db=-10.0, fade_in=0.2, fade_out=0.2,
+        ),
+      ],
+    )
+
+    @testset "MP4 full export" begin
+      out_mp4 = joinpath(dir, "exports", "full.mp4")
+      job = Export.start_export(cut, out_mp4; base_dir=dir, preset="mp4")
+      Export.wait_export!(job; timeout=60.0)
+      @test job.done
+      @test job.ok
+      @test job.progress == 1.0
+      @test isempty(job.problem)
+      @test isfile(out_mp4)
+      @test isempty(job.temp_dir) || !isdir(job.temp_dir)
+
+      info = Media.probe(out_mp4)
+      @test info.width == 320 && info.height == 180
+      @test abs(info.dur - 2.0) <= 0.2
+      @test info.has_video && info.has_audio
+
+      # Extract a frame at t=0.6 and verify blue video + top title + bottom caption pixels
+      probe_png = joinpath(dir, "exported_frame.png")
+      run(pipeline(`$ffmpeg -v error -y -ss 0.6 -i $out_mp4 -frames:v 1 $probe_png`,
+        stdout=devnull, stderr=devnull))
+      @test isfile(probe_png)
+      center_px = Compose.read_png_pixel(probe_png, 160, 90)
+      @test Int(center_px[3]) > 150 && Int(center_px[1]) < 80
+      # Bottom caption region has bright white text pixels from Skia overlay
+      w_p, h_p, buf_p = Compose.read_png_rgba(probe_png)
+      @test w_p == 320 && h_p == 180
+      @test any(y -> any(x -> begin
+        idx = 4 * (y * w_p + x) + 1
+        Int(buf_p[idx]) > 180 && Int(buf_p[idx + 1]) > 180 && Int(buf_p[idx + 2]) > 180
+      end, 60:260), 130:175)
+    end
+
+    @testset "MP4 work_only export" begin
+      out_work = joinpath(dir, "exports", "work.mp4")
+      job = Export.start_export(cut, out_work; base_dir=dir, preset="mp4", work_only=true)
+      Export.wait_export!(job; timeout=60.0)
+      @test job.done && job.ok
+      @test isfile(out_work)
+      winfo = Media.probe(out_work)
+      @test winfo.width == 320 && winfo.height == 180
+      @test abs(winfo.dur - 1.0) <= 0.2
+      @test winfo.has_video && winfo.has_audio
+    end
+
+    @testset "Audio-only M4A export" begin
+      out_m4a = joinpath(dir, "exports", "audio.m4a")
+      job = Export.start_export(cut, out_m4a; base_dir=dir, preset="audio")
+      Export.wait_export!(job; timeout=60.0)
+      @test job.done && job.ok && job.progress == 1.0
+      @test isfile(out_m4a)
+      ainfo = Media.probe(out_m4a)
+      @test ainfo.has_audio && !ainfo.has_video
+      @test abs(ainfo.dur - 2.0) <= 0.25
+    end
+
+    @testset "SRT export (full and work_only)" begin
+      out_srt = joinpath(dir, "exports", "captions.srt")
+      job = Export.start_export(cut, out_srt; base_dir=dir, preset="srt")
+      @test job.done && job.ok && job.progress == 1.0
+      @test isfile(out_srt)
+      parsed = Cuts.parse_srt(read(out_srt, String))
+      @test parsed == [
+        Cuts.CaptionCue(0.2, 0.9, "First caption"),
+        Cuts.CaptionCue(1.0, 1.8, "Second caption"),
+      ]
+
+      out_srt_work = joinpath(dir, "exports", "captions_work.srt")
+      wjob = Export.start_export(cut, out_srt_work; base_dir=dir, preset="srt", work_only=true)
+      @test wjob.done && wjob.ok
+      wparsed = Cuts.parse_srt(read(out_srt_work, String))
+      @test length(wparsed) == 2
+      @test wparsed[1].start ≈ 0.0 && wparsed[1].stop ≈ 0.4 && wparsed[1].text == "First caption"
+      @test wparsed[2].start ≈ 0.5 && wparsed[2].stop ≈ 1.0 && wparsed[2].text == "Second caption"
+    end
+
+    @testset "Still PNG export" begin
+      out_png = joinpath(dir, "exports", "still.png")
+      job = Export.start_export(cut, out_png; base_dir=dir, preset="png", at=0.5)
+      @test job.done && job.ok && job.progress == 1.0
+      @test isfile(out_png)
+      pinfo = Media.probe(out_png)
+      @test pinfo.width == 320 && pinfo.height == 180
+      px = Compose.read_png_pixel(out_png, 160, 90)
+      @test Int(px[3]) > 150 && Int(px[1]) < 80 && px[4] == 0xff
+    end
+
+    @testset "External .srt captions clip + cancel!" begin
+      ext_srt_path = joinpath(dir, "external.srt")
+      write(ext_srt_path, Cuts.format_srt([Cuts.CaptionCue(0.1, 0.8, "External cue")]))
+      ext_cut = Cuts.Cut(width=160, height=90, fps=30.0, clips=[
+        Cuts.Clip(id="ext_caps", kind=:captions, track="v2", src="external.srt", at=1.0, dur=2.0),
+      ])
+      ov_dir = joinpath(dir, "ov_ext")
+      specs = Export.prepare_overlays(ext_cut, ov_dir; base_dir=dir, range=(0.0, 3.0))
+      @test length(specs) == 1
+      @test specs[1].t_start ≈ 1.1 && specs[1].t_end ≈ 1.8 && isfile(specs[1].path)
+
+      ext_out_srt = joinpath(dir, "exports", "ext_out.srt")
+      ejob = Export.start_export(ext_cut, ext_out_srt; base_dir=dir, preset="srt")
+      @test ejob.done && ejob.ok
+      @test Cuts.parse_srt(read(ext_out_srt, String)) == [Cuts.CaptionCue(1.1, 1.8, "External cue")]
+
+      # cancel! terminates job and cleans up temp_dir
+      cancel_out = joinpath(dir, "exports", "cancelled.mp4")
+      cjob = Export.start_export(cut, cancel_out; base_dir=dir, preset="mp4")
+      Export.cancel!(cjob)
+      @test cjob.done && !cjob.ok && cjob.problem == "Cancelled"
+      @test isempty(cjob.temp_dir) || !isdir(cjob.temp_dir)
+    end
+
+    @testset "Failed export sets problem and cleans temp_dir" begin
+      bad_cut = Cuts.Cut(width=160, height=90, fps=30.0, clips=[
+        Cuts.Clip(id="missing", kind=:video, track="v1", src="does_not_exist.mp4", at=0.0, dur=1.0),
+      ])
+      bad_out = joinpath(dir, "exports", "fail.mp4")
+      fjob = Export.start_export(bad_cut, bad_out; base_dir=dir, preset="mp4")
+      Export.wait_export!(fjob; timeout=30.0)
+      @test fjob.done && !fjob.ok
+      @test !isempty(fjob.problem)
+      @test isempty(fjob.temp_dir) || !isdir(fjob.temp_dir)
+    end
+
+    @testset "Review regressions: large blur, extreme crop, mixed audio stereo/48kHz, work_only mid-fade" begin
+      # 1. Large blur (80 on 320x180) + near-extreme crop + fully-cropped clip export cleanly
+      fx_cut = Cuts.Cut(width=320, height=180, fps=30.0, bg="#000000", clips=[
+        Cuts.Clip(id="blur_v", kind=:video, track="v1", src="clip.mp4",
+                  at=0.0, dur=0.6, fit="contain", crop=(0.99, 0.0, 0.0, 0.0),
+                  fx=Dict("brightness" => 0.1, "blur" => 80.0)),
+        Cuts.Clip(id="gone_img", kind=:image, track="v2", src="badge.png",
+                  at=0.0, dur=0.6, crop=(0.5, 0.0, 0.5, 0.0)),
+      ])
+      fx_mp4 = joinpath(dir, "exports", "blur_crop.mp4")
+      fx_job = Export.start_export(fx_cut, fx_mp4; base_dir=dir, preset="mp4")
+      Export.wait_export!(fx_job; timeout=60.0)
+      @test fx_job.done && fx_job.ok && isfile(fx_mp4)
+
+      # 2. Mixed 16kHz mono WAV + 48kHz stereo WAV stays 48kHz stereo in exported M4A
+      stereo48 = joinpath(dir, "stereo48.wav")
+      run(pipeline(`$ffmpeg -v error -y -f lavfi -i "sine=f=440:r=48000:d=1.0,aformat=channel_layouts=stereo" $stereo48`,
+        stdout=devnull, stderr=devnull))
+      mix_cut = Cuts.Cut(width=320, height=180, fps=30.0, clips=[
+        Cuts.Clip(id="mono16", kind=:audio, track="a1", src="bed.wav", at=0.0, dur=1.0),
+        Cuts.Clip(id="st48", kind=:audio, track="a2", src="stereo48.wav", at=0.0, dur=1.0),
+      ])
+      mix_m4a = joinpath(dir, "exports", "mixed_stereo.m4a")
+      mjob = Export.start_export(mix_cut, mix_m4a; base_dir=dir, preset="audio")
+      Export.wait_export!(mjob; timeout=60.0)
+      @test mjob.done && mjob.ok && isfile(mix_m4a)
+      ffprobe = Media.find_bin("ffprobe")
+      a_meta = read(`$ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,channels -of default=nw=1 $mix_m4a`, String)
+      @test occursin("sample_rate=48000", a_meta)
+      @test occursin("channels=2", a_meta)
+
+      # 3. work_only mid-fade stops mid-ramp (red image with 2.0s fade_in cropped to work 0..1s -> ~50% red near t=0.95)
+      fade_cut = Cuts.Cut(width=160, height=90, fps=30.0, bg="#000000", work=(0.0, 1.0), clips=[
+        Cuts.Clip(id="r", kind=:image, track="v1", src="badge.png",
+                  at=0.0, dur=2.0, fit="cover", fade_in=2.0),
+      ])
+      fade_mp4 = joinpath(dir, "exports", "mid_fade.mp4")
+      wjob = Export.start_export(fade_cut, fade_mp4; base_dir=dir, preset="mp4", work_only=true)
+      Export.wait_export!(wjob; timeout=60.0)
+      @test wjob.done && wjob.ok && isfile(fade_mp4)
+      mid_png = joinpath(dir, "mid_fade_end.png")
+      run(pipeline(`$ffmpeg -v error -y -ss 0.9 -i $fade_mp4 -frames:v 1 $mid_png`,
+        stdout=devnull, stderr=devnull))
+      mp = Compose.read_png_pixel(mid_png, 80, 45)
+      # At t=0.9 of a 2.0s linear fade-in, alpha ≈ 0.45 => red channel ≈ 115 (well below full 255!)
+      @test 80 <= Int(mp[1]) <= 165
+      @test Int(mp[2]) <= 20 && Int(mp[3]) <= 20
     end
   end
 end

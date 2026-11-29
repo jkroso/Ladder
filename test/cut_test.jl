@@ -6,6 +6,7 @@
 @use "../video/cut" => Cuts
 @use "../video/commands" => Commands
 @use "../video/media" => Media
+@use "../video/export" => Export
 
 @testset "timecodes" begin
   # Seconds and fractions
@@ -1329,4 +1330,246 @@ end
   ]
   edge_cues = Media.cues_from_transcript(edge; max_chars=12, max_dur=4.5)
   @test edge_cues == [Cuts.CaptionCue(2.0, 3.0, "Supercalifragilisticexpialidocious")]
+end
+
+@testset "Export: presets, atempo_chain, export_range, build_ffmpeg_args" begin
+  @testset "PRESETS and preset_ext" begin
+    @test Export.PRESETS == ("mp4", "prores", "webm", "audio", "png", "srt")
+    @test Export.preset_ext("mp4") == ".mp4"
+    @test Export.preset_ext("MP4") == ".mp4"
+    @test Export.preset_ext("prores") == ".mov"
+    @test Export.preset_ext("webm") == ".webm"
+    @test Export.preset_ext("audio") == ".m4a"
+    @test Export.preset_ext("png") == ".png"
+    @test Export.preset_ext("srt") == ".srt"
+    @test_throws ErrorException Export.preset_ext("avi")
+  end
+
+  @testset "atempo_chain" begin
+    @test Export.atempo_chain(1.0) == ""
+    @test Export.atempo_chain(1.5) == "atempo=1.5"
+    @test Export.atempo_chain(2.0) == "atempo=2.0"
+    @test Export.atempo_chain(4.0) == "atempo=2.0,atempo=2.0"
+    @test Export.atempo_chain(3.0) == "atempo=2.0,atempo=1.5"
+    @test Export.atempo_chain(0.5) == "atempo=0.5"
+    @test Export.atempo_chain(0.25) == "atempo=0.5,atempo=0.5"
+    @test Export.atempo_chain(0.4) == "atempo=0.5,atempo=0.8"
+    @test_throws ErrorException Export.atempo_chain(0.0)
+    @test_throws ErrorException Export.atempo_chain(-1.0)
+    @test_throws ErrorException Export.atempo_chain(NaN)
+  end
+
+  @testset "export_range" begin
+    cut = Cuts.Cut(clips=[Cuts.Clip(id="v1", kind=:video, src="a.mp4", at=0.0, dur=10.0)])
+    @test Export.export_range(cut) == (0.0, 10.0)
+    @test Export.export_range(cut; work_only=true) == (0.0, 10.0)
+
+    cut.work = (2.0, 6.5)
+    @test Export.export_range(cut; work_only=false) == (0.0, 10.0)
+    @test Export.export_range(cut; work_only=true) == (2.0, 6.5)
+  end
+
+  # Helper to extract -filter_complex value from ffmpeg arg vector
+  function _get_fc(args::Vector{String})
+    idx = findfirst(==("-filter_complex"), args)
+    idx === nothing ? "" : args[idx + 1]
+  end
+
+  @testset "build_ffmpeg_args: video trim, speed, scale, crop, fx, fades, overlays, multi-audio" begin
+    cut = Cuts.Cut(width=1280, height=720, fps=30.0, bg="#102030", clips=[
+      Cuts.Clip(
+        id="talk", kind=:video, track="v1", src="talk.mp4",
+        at=0.0, in_pt=2.0, out_pt=8.0, dur=4.0, speed=1.5,
+        fit="contain", scale=0.8, pos=(20.0, -10.0),
+        crop=(0.1, 0.0, 0.1, 0.0), opacity=0.85, fade_in=0.5, fade_out=0.4,
+        fx=Dict("brightness" => 0.1, "contrast" => 1.2, "saturation" => 1.1, "blur" => 3.0),
+        gain_db=-3.0,
+      ),
+      Cuts.Clip(
+        id="logo", kind=:image, track="v2", src="logo.png",
+        at=1.0, dur=2.0, fit="contain", pos="top-right", opacity=0.9, fade_in=0.2,
+      ),
+      Cuts.Clip(
+        id="off_clip", kind=:video, track="v1", src="ignored.mp4",
+        at=0.0, dur=3.0, on=false,
+      ),
+      Cuts.Clip(
+        id="bgm", kind=:audio, track="a1", src="music.wav",
+        at=0.5, in_pt=1.0, out_pt=4.5, dur=3.5, gain_db=-12.0, fade_in=0.3, fade_out=0.5,
+      ),
+    ])
+
+    overlays = [
+      Export.OverlaySpec("/tmp/title.png", 0.5, 3.0, 0.9, 0.25, 0.25, "v3", 10),
+    ]
+
+    args = Export.build_ffmpeg_args(
+      cut, "/out/final.mp4";
+      base_dir="/proj",
+      overlays=overlays,
+      preset="mp4",
+      video_codec="libx264",
+      has_audio_fn=p -> endswith(p, "talk.mp4"),
+    )
+
+    fc = _get_fc(args)
+    @test !isempty(fc)
+
+    # Disabled clip is absent
+    @test !any(a -> occursin("ignored.mp4", a), args)
+
+    # Inputs include video, looped image, looped overlay, and audio
+    @test "/proj/talk.mp4" in args
+    @test "/proj/logo.png" in args
+    @test "/tmp/title.png" in args
+    @test "/proj/music.wav" in args
+    @test count(==("-loop"), args) == 2
+
+    # Base canvas uses cut bg, dimensions, fps, duration
+    @test occursin("color=c=0x102030:s=1280x720:r=30:d=4,format=rgba[base0]", fc)
+
+    # Video clip trim, speed, fps, scale, crop, fx, opacity, fade, overlay
+    @test occursin("trim=start=2:end=8", fc)
+    @test occursin("setpts=(PTS-STARTPTS)/1.5+0/TB", fc)
+    @test occursin("fps=30", fc)
+    @test occursin("force_original_aspect_ratio=decrease", fc)
+    @test occursin("crop=", fc)
+    @test occursin("eq=brightness=0.1:contrast=1.2:saturation=1.1", fc)
+    @test occursin("boxblur=", fc)
+    @test occursin("colorchannelmixer=aa=0.85", fc)
+    @test occursin("fade=t=in:st=0:d=0.5:alpha=1", fc)
+    @test occursin("fade=t=out:st=3.6:d=0.4:alpha=1", fc)
+    @test occursin("enable='between(t,0,4)':eof_action=pass", fc)
+
+    # Overlay input composited in track order after v1 & v2
+    @test occursin("enable='between(t,0.5,3)':eof_action=pass", fc)
+    @test occursin("format=yuv420p[vout]", fc)
+
+    # Multi-track audio: atempo for talk.mp4, adelay for bgm, amix=inputs=2
+    @test occursin("atrim=start=2:end=8", fc)
+    @test occursin("atempo=1.5", fc)
+    @test occursin("adelay=500:all=1", fc)
+    @test occursin("afade=t=in:st=0:d=0.3", fc)
+    @test occursin("afade=t=out:st=3:d=0.5", fc)
+    @test occursin("amix=inputs=2:duration=first:dropout_transition=0:normalize=0,atrim=0:4[aout]", fc)
+
+    # Codec args for libx264 MP4
+    @test "-map" in args && "[vout]" in args && "[aout]" in args
+    @test "-c:v" in args && "libx264" in args && "-crf" in args && "18" in args
+    @test "-c:a" in args && "aac" in args && "-movflags" in args && "+faststart" in args
+    @test args[end] == "/out/final.mp4"
+  end
+
+  @testset "build_ffmpeg_args: work_only rebasing, muted/no-audio, and presets" begin
+    cut = Cuts.Cut(width=640, height=360, fps=24.0, bg="#000000", work=(2.0, 5.0), clips=[
+      Cuts.Clip(id="early", kind=:video, track="v1", src="early.mp4", at=0.0, dur=1.5),
+      Cuts.Clip(id="mid", kind=:video, track="v1", src="mid.mp4", at=1.0, in_pt=0.5, out_pt=6.5, dur=6.0, muted=true),
+      Cuts.Clip(id="late", kind=:video, track="v1", src="late.mp4", at=6.0, dur=2.0),
+    ])
+    ov_in = Export.OverlaySpec("/tmp/ov_in.png", 1.5, 4.0, 1.0, 0.0, 0.0, "v2", 2)
+    ov_out = Export.OverlaySpec("/tmp/ov_out.png", 5.5, 7.0, 1.0, 0.0, 0.0, "v2", 3)
+
+    args = Export.build_ffmpeg_args(
+      cut, "/out/work.mp4";
+      base_dir="/proj",
+      overlays=[ov_in, ov_out],
+      preset="mp4",
+      work_only=true,
+      has_audio_fn=_ -> true,
+    )
+    fc = _get_fc(args)
+
+    # Only mid and ov_in overlap [2.0, 5.0] -> duration 3.0s
+    @test !any(a -> occursin("early.mp4", a), args)
+    @test !any(a -> occursin("late.mp4", a), args)
+    @test !any(a -> occursin("ov_out.png", a), args)
+    @test "/proj/mid.mp4" in args
+    @test "/tmp/ov_in.png" in args
+    @test occursin("d=3,format=rgba[base0]", fc)
+    # mid starts at 1.0 with in_pt=0.5; clipped to [2.0, 5.0] => src_in=1.5, src_out=4.5, out_s=0, out_e=3
+    @test occursin("trim=start=1.5:end=4.5", fc)
+    @test occursin("enable='between(t,0,3)'", fc)
+    # ov_in [1.5, 4.0] clipped & rebased to [0, 2]
+    @test occursin("enable='between(t,0,2)'", fc)
+    # mid is muted => no audio stream => -an
+    @test "-an" in args
+    @test !("[aout]" in args)
+    # On Apple default mp4 uses h264_videotoolbox
+    if Sys.isapple()
+      @test "h264_videotoolbox" in args
+    else
+      @test "libx264" in args
+    end
+
+    # ProRes preset
+    pr_args = Export.build_ffmpeg_args(cut, "/out/master.mov"; base_dir="/proj", preset="prores", has_audio_fn=_ -> false)
+    pr_fc = _get_fc(pr_args)
+    @test occursin("format=yuv422p10le[vout]", pr_fc)
+    @test "prores_ks" in pr_args && "-profile:v" in pr_args && "2" in pr_args
+
+    # WebM preset
+    wm_args = Export.build_ffmpeg_args(cut, "/out/web.webm"; base_dir="/proj", preset="webm", has_audio_fn=_ -> false)
+    @test "libvpx-vp9" in wm_args && "-crf" in wm_args && "30" in wm_args
+
+    # Audio-only preset on cut with no audio generates silent anullsrc
+    au_args = Export.build_ffmpeg_args(cut, "/out/silent.m4a"; base_dir="/proj", preset="audio", work_only=true, has_audio_fn=_ -> false)
+    au_fc = _get_fc(au_args)
+    @test "-vn" in au_args && "aac" in au_args && "[aout]" in au_args && !("[vout]" in au_args)
+    @test occursin("anullsrc=r=48000:cl=stereo,atrim=0:3[aout]", au_fc)
+  end
+
+  @testset "build_ffmpeg_args: review regressions (boxblur bounds, extreme crop, audio norm, work_only fades, gain clamp, dash paths)" begin
+    # 1. Large blur, near-extreme crop, fully-cropped clip skipped, extreme gain clamped, audio normalized
+    cut = Cuts.Cut(width=320, height=180, fps=30.0, bg="#000000", clips=[
+      Cuts.Clip(
+        id="blur_crop", kind=:video, track="v1", src="a.mp4",
+        at=0.0, dur=2.0, fit="contain", crop=(0.99, 0.0, 0.0, 0.0),
+        fx=Dict("brightness" => 0.05, "blur" => 80.0), gain_db=10000.0,
+      ),
+      Cuts.Clip(
+        id="gone_crop", kind=:image, track="v2", src="gone.png",
+        at=0.0, dur=2.0, crop=(0.5, 0.0, 0.5, 0.0),
+      ),
+      Cuts.Clip(
+        id="quiet_bed", kind=:audio, track="a1", src="-dash.wav",
+        at=0.0, dur=2.0, gain_db=-1000.0,
+      ),
+    ])
+
+    args = Export.build_ffmpeg_args(cut, "-weird.mp4"; base_dir="", preset="mp4",
+                                    video_codec="libx264", has_audio_fn=_ -> true)
+    fc = _get_fc(args)
+
+    # Fully-cropped clip omitted from inputs and filtergraph
+    @test !any(a -> occursin("gone.png", a), args)
+    # Near-extreme crop runs in rgba with clamped bounds
+    @test occursin("format=rgba,crop=w='max(1,iw*0.01)':h='max(1,ih*1)':x='min(iw-max(1,iw*0.01),iw*0.99)':y='min(ih-max(1,ih*1),ih*0)'", fc)
+    # boxblur runs after format=rgba with dynamic luma/chroma/alpha expressions
+    @test occursin("format=rgba,boxblur=lr='max(0,min(80,floor((min(w,h)-1)/2)))':lp=1:cr='max(0,min(80,floor((min(cw,ch)-1)/2)))':cp=1:ar='max(0,min(80,floor((min(w,h)-1)/2)))':ap=1", fc)
+    # Audio branches normalize to 48kHz stereo fltp before adelay/amix
+    @test occursin("aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,adelay=", fc)
+    # Extreme gain_db clamped cleanly to [-120, 60] (never Inf)
+    @test occursin("volume=1000,", fc)
+    @test occursin("volume=0.000001,", fc)
+    # Dash-prefixed relative input and output paths guarded with "./"
+    @test "./-dash.wav" in args
+    @test args[end] == "./-weird.mp4"
+
+    # 2. Right-cropped fade_in and fade_out under work_only preserve full fade duration (stop mid-ramp)
+    fade_cut = Cuts.Cut(width=320, height=180, fps=30.0, work=(0.0, 1.0), clips=[
+      Cuts.Clip(id="v", kind=:video, track="v1", src="a.mp4",
+                at=0.0, dur=4.0, fade_in=2.0, fade_out=2.0),
+    ])
+    f1_fc = _get_fc(Export.build_ffmpeg_args(fade_cut, "/out/f1.mp4"; work_only=true, has_audio_fn=_ -> true))
+    @test occursin("fade=t=in:st=0:d=2:alpha=1", f1_fc)
+    @test occursin("afade=t=in:st=0:d=2", f1_fc)
+
+    fade_cut.work = (1.0, 3.0)
+    f2_fc = _get_fc(Export.build_ffmpeg_args(fade_cut, "/out/f2.mp4"; work_only=true, has_audio_fn=_ -> true))
+    # Left-cropped fade_in finishes at 2.0 (1.0s left), right-cropped fade_out starts at 2.0 (1.0s into work) with full d=2
+    @test occursin("fade=t=in:st=0:d=1:alpha=1", f2_fc)
+    @test occursin("fade=t=out:st=1:d=2:alpha=1", f2_fc)
+    @test occursin("afade=t=in:st=0:d=1", f2_fc)
+    @test occursin("afade=t=out:st=1:d=2", f2_fc)
+  end
 end
