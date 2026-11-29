@@ -51,3 +51,37 @@ end
   @test occursin("[deps]", text)
   @test !occursin("[sources]", text)
 end
+
+@testset "packages already added to the project are kept, while stale extensions are removed" begin
+  sqlite = "0aa819cd-b072-5ff4-a722-6bc24af294d9"
+  custom = "cccccccc-dddd-4eee-8fff-111111111111"
+  existing = """
+  [deps]
+  Dates = "$dates"
+  SQLite = "$sqlite"
+  CustomPkg = "$custom"
+  StaticArraysStatisticsExt = "$ext"
+
+  [sources]
+  CustomPkg = {path = "/tmp/CustomPkg"}
+
+  [compat]
+  SQLite = "1.11"
+  """
+  rows = [
+    ("Dates", dates, nothing, nothing),
+    ("StaticArraysStatisticsExt", ext, "/pkgs/StaticArrays/ext/StaticArraysStatisticsExt.jl", "/pkgs/StaticArrays"),
+  ]
+  text = env_project(rows, Set{String}(), Set([dates]); existing)
+  @test occursin("Dates = \"$dates\"", text)
+  @test occursin("SQLite = \"$sqlite\"", text)
+  @test occursin("CustomPkg = \"$custom\"", text)
+  @test occursin("CustomPkg = {path = \"/tmp/CustomPkg\"}", text)
+  @test occursin("[compat]", text)
+  @test occursin("SQLite = \"1.11\"", text)
+  @test !occursin("StaticArraysStatisticsExt", text)
+
+  # Corrupt existing file falls back cleanly
+  fallback = env_project(rows, Set{String}(), Set([dates]); existing="not valid = = toml [")
+  @test occursin("Dates = \"$dates\"", fallback)
+end

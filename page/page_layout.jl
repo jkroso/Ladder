@@ -42,8 +42,9 @@ sheet_page(b::Buffer) = b.view == :file && lowercase(splitext(b.path)[2]) in TAB
 
 "How far under the top bar the page starts. A CSV file's table and a JSON file's tree start nearer than the text of a page does, and a kind of folder can say how near its own page starts."
 page_top(e) = begin
-  own = page_top(e, page_object(e))
-  own !== nothing ? own : sheet_page(e.buf) || (e.buf.view == :file && json_page(e.buf)) ? SHEET_ABOVE : PAGE_TOP
+  o = page_object(e)
+  own = o === nothing ? nothing : Base.invokelatest(page_top, e, o)
+  own !== nothing ? convert(px, own) : sheet_page(e.buf) || (e.buf.view == :file && json_page(e.buf)) ? SHEET_ABOVE : PAGE_TOP
 end
 
 """
@@ -58,7 +59,7 @@ page_top(e, o) = nothing
 page_margin(e, o) = nothing
 
 "How much room the page has at each side: the least beside a page's text, or what the kind of the file or folder that shows says"
-page_x(e) = something(page_margin(e, page_object(e)), PAGE_X)
+page_x(e) = (o = page_object(e); o === nothing ? PAGE_X : convert(px, something(Base.invokelatest(page_margin, e, o), PAGE_X)))
 
 """
 How much of the window's width the panel at the right takes from the page's

@@ -204,7 +204,8 @@ lines are at the top of the window, so a box that opens under them has room to
 show. A kind of folder whose own page has no text to type at its end can have
 less: see `page_bottom(e, o)`.
 """
-page_bottom(e) = numbered(e.buf) ? max(PAGE_BOTTOM, e.scroll.viewport - CODE_END) : something(page_bottom(e, page_object(e)), PAGE_BOTTOM)
+page_bottom(e) = numbered(e.buf) ? max(PAGE_BOTTOM, e.scroll.viewport - CODE_END) :
+  (o = page_object(e); o === nothing ? PAGE_BOTTOM : convert(px, something(Base.invokelatest(page_bottom, e, o), PAGE_BOTTOM)))
 
 "The room under the page that `page_view` gives for `o`, or nothing for a page's own room"
 page_bottom(e, o) = nothing

@@ -373,7 +373,7 @@ sidebar_view(s::Sidebar, dark::Bool) = begin
   wide = panel_w(e)
   shows = wide * opened(e)
   # A folder shows as a tree of its files, unless code from the startup page lists it another way, as a folder of emails is listed
-  own = folder_view(e, directory(e))
+  own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d))
   list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, padding(0px, 8px, 12px, 8px),
                                        with_theme(() -> describe!(fill_tree!(e, file_tree(e))), panel_theme())) : own.list
   own_scroll!(e.files_scroll)   # the tabs' scroll comes and goes over it
@@ -437,11 +437,11 @@ Find the side menu of the window of `e` for this frame, before anything is
 laid out: the page beside it needs its width. `side_part` shows it.
 """
 side_tick!(e) = begin
-  menu = side_menu(e, window_object(e))
+  menu = Base.invokelatest(side_menu, e, window_object(e))
   own = !(menu isa Sidebar)
   window_parts(e).side_menu = menu
   state_of(e, OwnSideMenu).own = own
-  least = own ? clamp(compact_width(menu), 0px, panel_w(e)) : 0px
+  least = own ? clamp(convert(px, Base.invokelatest(compact_width, menu)), 0px, panel_w(e)) : 0px
   state_of(e, OwnSideMenu).least = least
   # In agent mode the agent's pane is beside the side menu, and it gives the menu its room: see `menu_room`. While the
   # menu slides, the pane is as wide as it is beside the open menu, so its words don't wrap again in each frame.
@@ -487,4 +487,4 @@ end
 own_side_menu(e) = state_of(e, OwnSideMenu).own
 
 "True when the sidebar shows Ladder's own tree of the folder's files, and not a list or a menu that a kind of folder made"
-files_listed(e) = !own_side_menu(e) && folder_view(e, directory(e)).list === nothing
+files_listed(e) = !own_side_menu(e) && (d = directory(e); d === nothing || Base.invokelatest(folder_view, e, d).list === nothing)

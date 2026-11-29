@@ -16,7 +16,9 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        sidenote, worded, matter_view, on_own_page, table_view, web_kind, table_item, page_side, page_outline, side_name,
        page_back!, wide_words, chip_click, chip_kind, chip_start, look!, look_of, put_look!, shown_at, drag!,
        hint, head_in_charge, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
-       page_bottom, holds_words, move!, open_palette!, show_code!
+       page_bottom, holds_words, move!, open_palette!, show_code!,
+       SyncDict, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
+       STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS
 
 "A drag on the part `v` ended: what moved is written down"
 function drop! end
@@ -331,3 +333,82 @@ function open_palette! end
 
 "Show the method `m` in a window beside the window of `e`"
 function show_code! end
+
+"True while startup.md's code is running on a background worker thread"
+const STARTUP_LOADING = Threads.Atomic{Bool}(false)
+
+"Optional C callback (glfwPostEmptyEvent) to wake the UI event loop when background startup finishes"
+const STARTUP_WAKE = Ref{Ptr{Cvoid}}(C_NULL)
+
+"Keys in BAR_PARTS that existed before background startup began, so thread 1 only runs built-ins while extensions load"
+const STARTUP_BUILTIN_BAR_KEYS = Ref{Set{Symbol}}(Set{Symbol}())
+
+"""
+A thread-safe Dict for Ladder's extension tables (`EACH_FRAME`, `BAR_PARTS`,
+`PAGE_TITLES`, `BUTTONS`, `BLOCKS`, `SITE_KINDS`, etc.) so `startup.md` can
+register extensions on a worker thread while the window paints on thread 1.
+"""
+struct SyncDict{K,V} <: AbstractDict{K,V}
+  dict::Dict{K,V}
+  lock::ReentrantLock
+end
+SyncDict{K,V}() where {K,V} = SyncDict{K,V}(Dict{K,V}(), ReentrantLock())
+Base.length(d::SyncDict) = @lock d.lock length(d.dict)
+Base.isempty(d::SyncDict) = @lock d.lock isempty(d.dict)
+Base.haskey(d::SyncDict, k) = @lock d.lock haskey(d.dict, k)
+Base.getindex(d::SyncDict, k) = @lock d.lock d.dict[k]
+Base.setindex!(d::SyncDict, v, k) = (@lock d.lock (d.dict[k] = v); d)
+Base.delete!(d::SyncDict, k) = (@lock d.lock delete!(d.dict, k); d)
+Base.empty!(d::SyncDict) = (@lock d.lock empty!(d.dict); d)
+Base.get(d::SyncDict, k, default) = @lock d.lock get(d.dict, k, default)
+Base.get(f::Union{Function,Type}, d::SyncDict, k) = @lock d.lock get(f, d.dict, k)
+Base.get!(d::SyncDict, k, default) = @lock d.lock get!(d.dict, k, default)
+Base.get!(f::Union{Function,Type}, d::SyncDict, k) = @lock d.lock get!(f, d.dict, k)
+Base.keys(d::SyncDict) = @lock d.lock collect(keys(d.dict))
+Base.values(d::SyncDict) = @lock d.lock collect(values(d.dict))
+Base.pairs(d::SyncDict) = @lock d.lock collect(pairs(d.dict))
+Base.copy(d::SyncDict) = @lock d.lock copy(d.dict)
+Base.iterate(d::SyncDict) = (snap = @lock d.lock collect(pairs(d.dict)); isempty(snap) ? nothing : (snap[1], (snap, 2)))
+Base.iterate(::SyncDict, (snap, i)) = i > length(snap) ? nothing : (snap[i], (snap, i + 1))
+
+"""
+Proxy for UI.jl's `icon_cache`. On thread 1 it reads and writes UI.jl's dict
+directly. When a background startup thread registers SVG icons, writes stage in
+a locked `pending` dict so thread 1's `load_icon` never races with a rehash,
+and `flush_icons!()` merges them into `ui` on thread 1 when startup finishes.
+"""
+struct IconCacheProxy <: AbstractDict{String,Any}
+  ui::Dict
+  pending::Dict{String,Any}
+  lock::ReentrantLock
+end
+IconCacheProxy(ui::Dict) = IconCacheProxy(ui, Dict{String,Any}(), ReentrantLock())
+const ICON_CACHE_PROXY = Ref{Union{Nothing,IconCacheProxy}}(nothing)
+Base.haskey(p::IconCacheProxy, k) =
+  Threads.threadid() == 1 ? haskey(p.ui, k) : (@lock p.lock haskey(p.pending, k))
+Base.getindex(p::IconCacheProxy, k) =
+  Threads.threadid() == 1 ? p.ui[k] : (@lock p.lock p.pending[k])
+Base.setindex!(p::IconCacheProxy, v, k) = begin
+  if Threads.threadid() == 1
+    p.ui[k] = v
+  else
+    @lock p.lock (p.pending[k] = v)
+  end
+  p
+end
+Base.delete!(p::IconCacheProxy, k) = (Threads.threadid() == 1 ? delete!(p.ui, k) : (@lock p.lock delete!(p.pending, k)); p)
+Base.length(p::IconCacheProxy) = length(p.ui)
+Base.keys(p::IconCacheProxy) = keys(p.ui)
+Base.values(p::IconCacheProxy) = values(p.ui)
+Base.iterate(p::IconCacheProxy, s...) = iterate(p.ui, s...)
+flush_icons!() = begin
+  p = ICON_CACHE_PROXY[]
+  p === nothing && return nothing
+  @lock p.lock begin
+    for (k, v) in p.pending
+      haskey(p.ui, k) || (p.ui[k] = v)
+    end
+    empty!(p.pending)
+  end
+  nothing
+end

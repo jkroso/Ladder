@@ -13,7 +13,7 @@ include("start.jl")
 include("env.jl")
 
 @use "./facts" => Facts
-@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters!
+@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/Font.jl/units" px
 @use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon
@@ -31,9 +31,10 @@ include("env.jl")
 @use "github.com/jkroso/Units.jl/Imperial.jl" => imperial_units
 @use "github.com/jkroso/Units.jl/Colloquial.jl" => colloquial_units
 @use "github.com/jkroso/Units.jl/Typography.jl" => typography_units
-# Julia's own libraries that code from the startup page is likely to use, like the one that talks to a
-# server. The app has no source of them, so a library that isn't loaded now can't be loaded later.
-import LibCURL, NetworkOptions, Sockets, Dates, Base64, Random, Libdl
+# Julia's own libraries and packages that code from the startup page uses, like
+# SQLite and Tables for X.lad. Loading them before `warm_up` puts them in the
+# image so they don't trigger Pkg or invalidate compiled methods at startup.
+import LibCURL, NetworkOptions, Sockets, Dates, Base64, Random, Libdl, SQLite, Tables
 
 building && start_packages()
 
@@ -85,6 +86,9 @@ const packages = [joinpath(m[1], m[2]) for m in (match(r"^github\.com/([^/]+)/([
 "The Julia files that the pages load, and where each one was when the app was built"
 const code_files = Dict(name => realpath(joinpath(PAGES, name)) for name in Facts.WELCOME_CODE)
 
+"The UUIDs of built-in loaded packages listed in a registry, captured at build time so startup doesn't scan registries"
+const BUILTIN_REGISTERED = app_registered()
+
 "The text of the `ladder` command for the terminal, which shows a file or what a pipe sends: see plugin/bin/ladder"
 const ladder_command = read(Facts.CLI_FILE, String)
 
@@ -122,8 +126,11 @@ unpack(dir) = begin
   # app has, so code that the startup page loads can use each of them by its name.
   env = joinpath(dir, "env")
   # An extension is left out, and a package that no registry lists names its
-  # folder. Otherwise Pkg stops when the startup page adds a package: see env.jl.
-  put(joinpath(env, "Project.toml"), app_env_project())
+  # folder. Extra packages that extensions added previously are kept, so
+  # Pkg.add doesn't run again on the next start: see env.jl.
+  proj = joinpath(env, "Project.toml")
+  existing = isfile(proj) ? read(proj, String) : nothing
+  put(proj, app_env_project(; existing, registered=BUILTIN_REGISTERED))
   env in LOAD_PATH || push!(LOAD_PATH, env)
   # Julia looks for a package's name in the active project first. That was Ladder's own project on
   # the Mac that built the app, and its file isn't on this Mac. So the app's own list is the active one.
@@ -411,6 +418,28 @@ warm_up() = begin
   isfile(victim) || error("The sandbox let a page from the web delete a file")
   BROWSER_FOLDER[] = ""
   empty!(SANDBOX_ASKS)
+  # Settings, pinned title path, and reopening the last place: all run on startup
+  open!(e, joinpath(dir, "welcome.md"))
+  was_settings = SETTINGS_FILE[]
+  SETTINGS_FILE[] = joinpath(dir, "settings")
+  e.remember = true
+  save_settings!(e)
+  load_settings!(e)
+  e.remember = false
+  SETTINGS_FILE[] = was_settings
+  e.pinned = true; frame(w); frame(w); e.pinned = false; frame(w)
+  was_place = PLACE_FILE[]
+  PLACE_FILE[] = joinpath(dir, "place")
+  keep_place!(e)
+  kept = take_place!()
+  PLACE_FILE[] = was_place
+  if kept !== nothing
+    e2 = place_editor(kept)
+    w2 = window!(e2, title="warm place", size=(1100px, 800px))
+    put_place!(e2, kept)
+    frame(w2)
+    close(w2)
+  end
   # The app is built with the list of windows as the warm-up leaves it, so it must leave none
   close(w)
   isempty(editors) || error("A window that closed is still in the list of the windows that are open")
@@ -479,14 +508,18 @@ check_startup(dir) = begin
   mkpath(STARTUP_FOLDER[])
   write(joinpath(STARTUP_FOLDER[], "more.jl"), "@use Dates: Date\nday() = Date(2026, 11, 18)\n")
   write(startup_page(), "# Home\n\n```julia\n@use \"./more\" day\n@use LibCURL: curl_version\n" *
+                        "@use SQLite: DB, DBInterface\n@use Tables: columnnames, getcolumn\n" *
                         "@use \"github.com/jkroso/Units.jl\" week hr\n@use \"github.com/jkroso/Units.jl/Money.jl\" AUD\n" *
-                        "const said = (string(day()), unsafe_string(curl_version()), Ladder.startup_page(), string(convert(AUD/hr, 168AUD/week)))\n```\n")
+                        "db = DB()\n" *
+                        "row = first(DBInterface.execute(db, \"SELECT 1 + 1 AS n\"))\n" *
+                        "const said = (string(day()), unsafe_string(curl_version()), Ladder.startup_page(), string(convert(AUD/hr, 168AUD/week)), getcolumn(row, first(columnnames(row))))\n```\n")
   m = run_startup!()
   STARTUP_FOLDER[] = was
   isempty(STARTUP[][1]) || error("The code of a startup page failed: ", STARTUP[][1])
   said = Base.invokelatest(getglobal, m, :said)
   said[1] == "2026-11-18" || error("The code of a startup page gave the wrong day")
   said[4] == "1.00 AUD/hr" || error("The code of a startup page gave the wrong wage: ", said[4])
+  said[5] == 2 || error("The code of a startup page gave the wrong SQLite answer: ", said[5])
 end
 
 "True in an app whose image is a file of its own (APP_FORM=image in bundle.jl), with Julia's own starter beside the app's. Only that app can compile a cache."
@@ -543,6 +576,7 @@ open_ladder(args) = begin
   Opened.listen()
   inbox[] = Opened.files
   Opened.wake[] = Libdl.dlsym(Libdl.dlopen(GLFW.libglfw), :glfwPostEmptyEvent)
+  STARTUP_WAKE[] = Opened.wake[]
   open_editor(args)
 end
 

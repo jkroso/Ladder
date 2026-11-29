@@ -15,7 +15,7 @@
 @use "./folders/folders" => Folders
 @use "./markdown" front_matter
 @use "./look" exports...
-@use "./shared" open!
+@use "./shared" open! SyncDict STARTUP_LOADING
 @use "./host" exports...
 @use "./files/pictures" picture
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject
@@ -187,12 +187,13 @@ const OPENERS = Dict{String,Tuple{String,Float64}}()
 app_name(path) = splitext(basename(path))[1]
 
 "What the top bar calls the page that shows: `f(e)` gives the words, or nothing to leave the file's name"
-const PAGE_TITLES = Dict{Symbol,Any}()
+const PAGE_TITLES = SyncDict{Symbol,Any}()
 
 "What the first function of `table` that has an answer gives for `args`, or nothing when none has one"
 first_answer(table, args...) = begin
+  STARTUP_LOADING[] && return nothing
   for f in values(table)
-    found = f(args...)
+    found = Base.invokelatest(f, args...)
     found === nothing || return found
   end
   nothing

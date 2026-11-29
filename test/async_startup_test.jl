@@ -1,0 +1,107 @@
+# Tests for asynchronous startup.md loading on a background worker thread.
+# Run with `KIP_FROZEN=1 julia -O0 --threads=2,1 --project=. test/async_startup_test.jl`.
+
+using Test, Kip
+@use "../main" => K
+@use "github.com/jkroso/UI.jl" frame SVGPath
+@use "github.com/jkroso/Font.jl/units" px
+
+dir = mktempdir()
+page = joinpath(dir, "doc.md")
+write(page, "# Hello\n\nA page.\n")
+
+was_settings = K.SETTINGS_FILE[]
+was_startup = K.STARTUP_FOLDER[]
+K.SETTINGS_FILE[] = joinpath(dir, "settings")
+K.STARTUP_FOLDER[] = joinpath(dir, "startup")
+mkpath(K.STARTUP_FOLDER[])
+
+try
+  @testset "SyncDict is thread-safe under concurrent reads and writes" begin
+    d = K.SyncDict{Symbol,Int}()
+    t = Threads.@spawn begin
+      for i in 1:500
+        d[Symbol("k", i)] = i
+      end
+    end
+    for _ in 1:500
+      _ = length(d)
+      _ = values(d)
+      _ = get(d, :k1, 0)
+    end
+    wait(t)
+    @test length(d) == 500 && d[:k500] == 500
+  end
+
+  @testset "start_startup_async! loads on a worker thread and flushes cleanly on thread 1" begin
+    @test Threads.nthreads(:default) >= 2
+    ran_on = Ref(0)
+    seen = Ref(0)
+    K.EACH_FRAME[:async_test] = e -> (seen[] += 1)
+    delete!(K.EACH_FRAME, :async_test)
+
+    write(K.startup_page(), """
+    # Startup
+
+    ```julia
+    Ladder.EACH_FRAME[:async_test] = e -> (global _async_ticks = get(e.nodes, :async_ticks, 0) + 1; e.nodes[:async_ticks] = _async_ticks)
+    Ladder.icon_cache["async-test-icon"] = (paths=[Ladder.SVGPath(d="M0 0 L1 1")], viewbox=(0f0, 0f0, 16f0, 16f0))
+    Ladder.add_command!(e -> nothing, name=:async_test_cmd, title="Async test command")
+    const _worker_tid = Threads.threadid()
+    ```
+    """)
+
+    e = K.build_editor(page)
+    w = K.window!(e, title="async test", size=(900px, 600px))
+    frame(w)
+    m = K.start_startup_async!(K.startup_page())
+    t = K.STARTUP_TASK[]
+    @test t !== nothing
+
+    # Keep rendering on thread 1 while startup finishes on worker thread
+    deadline = time() + 15
+    while (K.STARTUP_LOADING[] || !istaskdone(t)) && time() < deadline
+      frame(w)
+      sleep(0.005)
+    end
+    wait(t)
+    # Next frame on thread 1 flushes staged icons, commands, and enables EACH_FRAME
+    frame(w)
+    frame(w)
+
+    @test !K.STARTUP_LOADING[]
+    @test Base.invokelatest(getglobal, m, :_worker_tid) != 1
+    @test haskey(K.icon_cache, "async-test-icon")
+    @test haskey(K.COMMANDS, :async_test_cmd)
+    @test get(e.nodes, :async_ticks, 0) >= 1
+    @test isempty(K.STARTUP[][1])
+
+    delete!(K.EACH_FRAME, :async_test)
+    delete!(K.icon_cache, "async-test-icon")
+    close(w)
+  end
+
+  @testset "start_startup_async! surfaces errors via toast on thread 1" begin
+    write(K.startup_page(), """
+    # Startup
+
+    ```julia
+    error("boom in async startup")
+    ```
+    """)
+    e = K.build_editor(page)
+    w = K.window!(e, title="async err test", size=(900px, 600px))
+    K.start_startup_async!(K.startup_page())
+    t = K.STARTUP_TASK[]
+    t === nothing || wait(t)
+    frame(w)
+    @test occursin("boom in async startup", K.STARTUP[][1])
+    @test any(it -> it.key == :startup && occursin("boom in async startup", it.words), K.TOASTS)
+    K.untoast!(:startup)
+    close(w)
+  end
+finally
+  K.SETTINGS_FILE[] = was_settings
+  K.STARTUP_FOLDER[] = was_startup
+  rm(dir, recursive=true, force=true)
+end
