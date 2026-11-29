@@ -133,7 +133,7 @@ end
 "Inspect `path` and return a populated `PDFDoc.Document`."
 function inspect(path::AbstractString; password::AbstractString="")::PDFDoc.Document
   abs_path = abspath(String(path))
-  args = String["inspect", abs_path, _pw_flags(password)...]
+  args = String["inspect", _pw_flags(password)..., "--", abs_path]
   raw = _run_bridge(args)
 
   pages = PDFDoc.PageInfo[]
@@ -143,11 +143,12 @@ function inspect(path::AbstractString; password::AbstractString="")::PDFDoc.Docu
     h = _float(p, "height", 792.0)
     rot = PDFDoc.normalize_rotation(_int(p, "rotation", 0))
     cb_raw = get(p, "crop_box", nothing)
+    mb_raw = get(p, "media_box", nothing)
     crop_box = nothing
     if cb_raw isa AbstractVector && length(cb_raw) == 4
       cb = _parse_rect(cb_raw)
-      if !(isapprox(cb.x, 0.0; atol=1e-3) && isapprox(cb.y, 0.0; atol=1e-3) &&
-           isapprox(cb.w, w; atol=1e-3) && isapprox(cb.h, h; atol=1e-3))
+      mb = (mb_raw isa AbstractVector && length(mb_raw) == 4) ? _parse_rect(mb_raw) : PDFDoc.Rect(0.0, 0.0, w, h)
+      if !isapprox(cb, mb; atol=1e-3)
         crop_box = cb
       end
     end
@@ -239,7 +240,7 @@ end
 
 "Extract full text and line-level `TextSpan`s from 1-based `page` of `path`."
 function page_text(path::AbstractString, page::Integer; password::AbstractString="")::Tuple{String,Vector{PDFDoc.TextSpan}}
-  args = String["text", abspath(String(path)), string(Int(page)), _pw_flags(password)...]
+  args = String["text", _pw_flags(password)..., "--", abspath(String(path)), string(Int(page))]
   raw = _run_bridge(args)
   full = _str(raw, "text")
   spans = PDFDoc.TextSpan[]
@@ -258,7 +259,7 @@ end
 
 "Case-insensitive full-document text search returning `Vector{PDFDoc.SearchHit}`."
 function search(path::AbstractString, query::AbstractString; password::AbstractString="")::Vector{PDFDoc.SearchHit}
-  args = String["search", abspath(String(path)), String(query), _pw_flags(password)...]
+  args = String["search", _pw_flags(password)..., "--", abspath(String(path)), String(query)]
   raw = _run_bridge(args)
   hits = PDFDoc.SearchHit[]
   raw isa AbstractVector || return hits
@@ -276,9 +277,9 @@ end
 function select_text(path::AbstractString, page::Integer, x1::Real, y1::Real, x2::Real, y2::Real;
                      password::AbstractString="")::Tuple{String,Vector{PDFDoc.Rect}}
   args = String[
-    "select", abspath(String(path)), string(Int(page)),
-    string(Float64(x1)), string(Float64(y1)), string(Float64(x2)), string(Float64(y2)),
-    _pw_flags(password)...
+    "select", _pw_flags(password)..., "--",
+    abspath(String(path)), string(Int(page)),
+    string(Float64(x1)), string(Float64(y1)), string(Float64(x2)), string(Float64(y2))
   ]
   raw = _run_bridge(args)
   (_str(raw, "text"), _parse_quads(get(raw, "quads", Any[])))
@@ -305,6 +306,9 @@ function _serialize_doc_ops(doc::PDFDoc.Document;
     )
     if p.crop_box !== nothing
       pd["crop_box"] = _rect_vec(p.crop_box)
+      pd["reset_crop"] = false
+    else
+      pd["reset_crop"] = true
     end
     push!(pages_json, pd)
   end
@@ -391,7 +395,7 @@ function save_pdf(in_path::AbstractString, out_path::AbstractString, doc::PDFDoc
   mktempdir() do tmpdir
     ops_path = joinpath(tmpdir, "ops.json")
     write(ops_path, write_json(ops))
-    args = String["save", abspath(String(in_path)), abspath(String(out_path)), ops_path, _pw_flags(password)...]
+    args = String["save", _pw_flags(password)..., "--", abspath(String(in_path)), abspath(String(out_path)), ops_path]
     _run_bridge(args)
   end
   abspath(String(out_path))
@@ -399,7 +403,7 @@ end
 
 "Bake all form field values and annotations permanently into page content."
 function flatten_pdf(in_path::AbstractString, out_path::AbstractString; password::AbstractString="")
-  args = String["flatten", abspath(String(in_path)), abspath(String(out_path)), _pw_flags(password)...]
+  args = String["flatten", _pw_flags(password)..., "--", abspath(String(in_path)), abspath(String(out_path))]
   _run_bridge(args)
   abspath(String(out_path))
 end
@@ -409,7 +413,7 @@ function extract_pages(in_path::AbstractString, out_path::AbstractString, pages:
                        password::AbstractString="")
   isempty(pages) && throw(ArgumentError("pages must not be empty"))
   csv = join((string(Int(p)) for p in pages), ",")
-  args = String["extract", abspath(String(in_path)), abspath(String(out_path)), csv, _pw_flags(password)...]
+  args = String["extract", _pw_flags(password)..., "--", abspath(String(in_path)), abspath(String(out_path)), csv]
   _run_bridge(args)
   abspath(String(out_path))
 end
@@ -423,7 +427,9 @@ function merge_pdf(base_path::AbstractString, add_path::AbstractString, out_path
   base_abs = abspath(String(base_path))
   add_abs = abspath(String(add_path))
   base_doc = inspect(base_abs; password=password)
+  base_doc.locked && error("Base PDF is password-protected and could not be unlocked: $(base_path)")
   add_doc = inspect(add_abs)
+  add_doc.locked && error("PDF to merge is password-protected: $(add_path)")
 
   n_base = length(base_doc.pages)
   n_add = length(add_doc.pages)
@@ -490,7 +496,7 @@ end
 "Run Apple Vision OCR on `in_path` and embed an invisible selectable text layer into `out_path`."
 function ocr_pdf(in_path::AbstractString, out_path::AbstractString;
                  pages=nothing, password::AbstractString="")
-  args = String["ocr", abspath(String(in_path)), abspath(String(out_path))]
+  args = String["ocr"]
   if pages !== nothing
     csv = join((string(Int(p)) for p in pages), ",")
     if !isempty(csv)
@@ -498,6 +504,7 @@ function ocr_pdf(in_path::AbstractString, out_path::AbstractString;
     end
   end
   append!(args, _pw_flags(password))
+  push!(args, "--", abspath(String(in_path)), abspath(String(out_path)))
   raw = _run_bridge(args)
   ocr_pages = Int[round(Int, Float64(x)) for x in get(raw, "pages_ocr", Any[])]
   (pages_ocr=ocr_pages, words_found=_int(raw, "words_found", 0))
@@ -507,10 +514,12 @@ end
 function compress_pdf(in_path::AbstractString, out_path::AbstractString;
                       dpi::Real=150, quality::Real=0.72, password::AbstractString="")
   args = String[
-    "compress", abspath(String(in_path)), abspath(String(out_path)),
+    "compress",
     "--dpi", string(Float64(dpi)),
     "--quality", string(Float64(quality)),
-    _pw_flags(password)...
+    _pw_flags(password)...,
+    "--",
+    abspath(String(in_path)), abspath(String(out_path))
   ]
   raw = _run_bridge(args)
   (original_bytes=_int(raw, "original_bytes", 0), compressed_bytes=_int(raw, "compressed_bytes", 0))

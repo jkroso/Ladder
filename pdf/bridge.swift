@@ -85,11 +85,14 @@ final class LadderImageAnnotation: PDFAnnotation {
 
 @main
 struct PDFBridge {
-  static let ladderSubjPrefix = "ladder:"
   static let subjKey = PDFAnnotationKey(rawValue: "/Subj")
   static let ladderMetaKey = PDFAnnotationKey(rawValue: "/LadderMeta")
   static let creationDateKey = PDFAnnotationKey(rawValue: "/CreationDate")
   static let caOpacityKey = PDFAnnotationKey(rawValue: "/CA")
+  static let managedAnnotationSubtypes: Set<String> = [
+    "Highlight", "Underline", "StrikeOut", "FreeText", "Text",
+    "Ink", "Line", "Square", "Circle", "Stamp", "Redact"
+  ]
 
   static func main() {
     let rawArgs = Array(CommandLine.arguments.dropFirst())
@@ -160,9 +163,13 @@ struct PDFBridge {
   static func parseArgs(_ args: [String], valuedFlags: Set<String>) -> ParsedArgs {
     var out = ParsedArgs()
     var i = 0
+    var afterSeparator = false
     while i < args.count {
       let arg = args[i]
-      if valuedFlags.contains(arg) {
+      if !afterSeparator && arg == "--" {
+        afterSeparator = true
+        i += 1
+      } else if !afterSeparator && valuedFlags.contains(arg) {
         guard i + 1 < args.count else {
           fail("Missing value for flag \(arg)")
         }
@@ -186,7 +193,7 @@ struct PDFBridge {
     }
     let tmpName = ".\(outURL.lastPathComponent).tmp.\(ProcessInfo.processInfo.processIdentifier).\(UUID().uuidString)"
     let tmpURL = dirURL.appendingPathComponent(tmpName)
-    defer {
+    let cleanup = {
       if FileManager.default.fileExists(atPath: tmpURL.path) {
         try? FileManager.default.removeItem(at: tmpURL)
       }
@@ -194,13 +201,16 @@ struct PDFBridge {
     do {
       try writer(tmpURL)
     } catch {
+      cleanup()
       fail("Failed writing \(outPath): \(error.localizedDescription)")
     }
     guard FileManager.default.fileExists(atPath: tmpURL.path) else {
+      cleanup()
       fail("Output was not created at \(tmpURL.path)")
     }
     if rename(tmpURL.path, outURL.path) != 0 {
       let errStr = String(cString: strerror(errno))
+      cleanup()
       fail("Failed moving temp file to \(outURL.path): \(errStr)")
     }
   }
@@ -331,48 +341,84 @@ struct PDFBridge {
     return fmt.date(from: str)
   }
 
+  static func humanSubject(for kind: String) -> String {
+    switch kind {
+    case "highlight": return "Highlight"
+    case "underline": return "Underline"
+    case "strikeout": return "Strikeout"
+    case "freetext": return "FreeText"
+    case "note": return "Note"
+    case "ink": return "Ink"
+    case "line": return "Line"
+    case "arrow": return "Arrow"
+    case "rect": return "Rectangle"
+    case "oval": return "Oval"
+    case "stamp": return "Stamp"
+    case "image": return "Image"
+    case "signature": return "Signature"
+    case "check": return "Checkmark"
+    case "cross": return "Cross"
+    case "dot": return "Dot"
+    case "redact": return "Redaction"
+    default: return "Annotation"
+    }
+  }
+
   static func extractLadderMeta(from annot: PDFAnnotation) -> [String: Any]? {
     if let raw = annot.value(forAnnotationKey: ladderMetaKey) as? String,
        let data = raw.data(using: .utf8),
        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
       return obj
     }
-    if let subj = annot.value(forAnnotationKey: subjKey) as? String,
-       subj.hasPrefix(ladderSubjPrefix) {
-      let jsonPart = String(subj.dropFirst(ladderSubjPrefix.count))
-      if let data = jsonPart.data(using: .utf8),
-         let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-        return obj
-      }
-    }
     return nil
   }
 
-  static func attachLadderMeta(_ meta: [String: Any], to annot: PDFAnnotation) {
+  static func isManagedAnnotation(_ annot: PDFAnnotation) -> Bool {
+    let subtype = cleanSubtype(annot.type)
+    if subtype == "Widget" || subtype == "Popup" || subtype == "Link" || subtype.isEmpty {
+      return false
+    }
+    if managedAnnotationSubtypes.contains(subtype) {
+      return true
+    }
+    return extractLadderMeta(from: annot) != nil
+  }
+
+  static func attachLadderMeta(_ meta: [String: Any], kind: String, to annot: PDFAnnotation) {
     guard let data = try? JSONSerialization.data(withJSONObject: meta, options: []),
           let str = String(data: data, encoding: .utf8) else { return }
-    annot.setValue(ladderSubjPrefix + str, forAnnotationKey: subjKey)
+    annot.setValue(humanSubject(for: kind), forAnnotationKey: subjKey)
     annot.setValue(str, forAnnotationKey: ladderMetaKey)
   }
 
-  static func makeBlankPage(width: CGFloat, height: CGFloat) -> PDFPage {
-    let w = max(1.0, width)
-    let h = max(1.0, height)
+  static func makePDFPageFromCGDraw(size: CGSize, _ draw: (CGContext, CGRect) throws -> Void) throws -> (PDFDocument, PDFPage) {
+    let w = max(1.0, size.width)
+    let h = max(1.0, size.height)
     let data = NSMutableData()
     var box = CGRect(x: 0, y: 0, width: w, height: h)
     guard let consumer = CGDataConsumer(data: data as CFMutableData),
           let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else {
-      fail("Could not create blank PDF page context")
+      throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not create CGPDFContext"])
     }
     ctx.beginPage(mediaBox: &box)
-    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-    ctx.fill(box)
+    try draw(ctx, box)
     ctx.endPage()
     ctx.closePDF()
     guard let tmpDoc = PDFDocument(data: data as Data), let page = tmpDoc.page(at: 0) else {
-      fail("Could not materialize blank PDFPage")
+      throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not materialize PDFPage"])
     }
-    return page
+    return (tmpDoc, page)
+  }
+
+  static func makeBlankPage(width: CGFloat, height: CGFloat) -> (PDFDocument, PDFPage) {
+    do {
+      return try makePDFPageFromCGDraw(size: CGSize(width: width, height: height)) { ctx, box in
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(box)
+      }
+    } catch {
+      fail("Could not create blank PDFPage: \(error.localizedDescription)")
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -380,15 +426,7 @@ struct PDFBridge {
   // -------------------------------------------------------------------------
 
   static func widgetOnState(_ annot: PDFAnnotation) -> String {
-    // 1. Standard PDF /Opt array on button widgets holds explicit export value(s)
-    if let opts = annot.value(forAnnotationKey: .widgetOptions) as? [Any],
-       let first = opts.first as? String {
-      let clean = first.hasPrefix("/") ? String(first.dropFirst()) : first
-      if !clean.isEmpty && clean != "Off" {
-        return clean
-      }
-    }
-    // 2. Check /AP -> /N dictionary keys for explicit non-"Off" state name
+    // 1. Check /AP -> /N dictionary keys for explicit per-widget non-"Off" state name
     if let ap = annot.value(forAnnotationKey: .appearanceDictionary) as? [AnyHashable: Any],
        let normal = ap["/N"] as? [AnyHashable: Any] ?? ap["N"] as? [AnyHashable: Any] {
       for k in normal.keys {
@@ -397,6 +435,15 @@ struct PDFBridge {
         if !clean.isEmpty && clean != "Off" {
           return clean
         }
+      }
+    }
+    // 2. Single-element /Opt array (per-widget export value; ignore multi-element group /Opt arrays)
+    if let opts = annot.value(forAnnotationKey: .widgetOptions) as? [Any],
+       opts.count == 1,
+       let first = opts.first as? String {
+      let clean = first.hasPrefix("/") ? String(first.dropFirst()) : first
+      if !clean.isEmpty && clean != "Off" {
+        return clean
       }
     }
     // 3. Fallback to PDFKit's buttonWidgetStateString
@@ -685,26 +732,89 @@ struct PDFBridge {
   }
 
   // -------------------------------------------------------------------------
-  // Outline Helper
+  // Outline Helpers
   // -------------------------------------------------------------------------
+
+  struct OutlineSnapshot {
+    let title: String
+    let origPage: Int?      // 1-based original page index, or nil if no page destination
+    let point: CGPoint?
+    let children: [OutlineSnapshot]
+  }
+
+  static func extractDestination(_ node: PDFOutline, in doc: PDFDocument) -> (Int?, CGPoint?) {
+    if let dest = node.destination, let p = dest.page {
+      let idx = doc.index(for: p)
+      if idx != NSNotFound { return (idx + 1, dest.point) }
+    }
+    if let goTo = node.action as? PDFActionGoTo, let p = goTo.destination.page {
+      let idx = doc.index(for: p)
+      if idx != NSNotFound { return (idx + 1, goTo.destination.point) }
+    }
+    return (nil, nil)
+  }
+
+  static func snapshotOutline(_ root: PDFOutline?, doc: PDFDocument) -> [OutlineSnapshot] {
+    guard let root = root else { return [] }
+    var items: [OutlineSnapshot] = []
+    for i in 0..<root.numberOfChildren {
+      guard let child = root.child(at: i) else { continue }
+      let (pg, pt) = extractDestination(child, in: doc)
+      items.append(OutlineSnapshot(
+        title: child.label ?? "",
+        origPage: pg,
+        point: pt,
+        children: snapshotOutline(child, doc: doc)
+      ))
+    }
+    return items
+  }
+
+  static func rebuildOutline(_ snapshots: [OutlineSnapshot], pageMap: [Int: PDFPage]) -> PDFOutline? {
+    func buildNode(_ snap: OutlineSnapshot) -> PDFOutline? {
+      let mappedChildren = snap.children.compactMap { buildNode($0) }
+      if let origPage = snap.origPage {
+        guard let targetPage = pageMap[origPage] else {
+          // Omit entries whose target page was deleted (unless they have surviving children)
+          if mappedChildren.isEmpty { return nil }
+          let node = PDFOutline()
+          node.label = snap.title
+          for child in mappedChildren { node.insertChild(child, at: node.numberOfChildren) }
+          return node
+        }
+        let node = PDFOutline()
+        node.label = snap.title
+        let pt = snap.point ?? CGPoint(x: 0, y: targetPage.bounds(for: .cropBox).height)
+        node.destination = PDFDestination(page: targetPage, at: pt)
+        for child in mappedChildren { node.insertChild(child, at: node.numberOfChildren) }
+        return node
+      } else {
+        let node = PDFOutline()
+        node.label = snap.title
+        for child in mappedChildren { node.insertChild(child, at: node.numberOfChildren) }
+        return node
+      }
+    }
+
+    let top = snapshots.compactMap { buildNode($0) }
+    guard !top.isEmpty else { return nil }
+    let root = PDFOutline()
+    for node in top {
+      root.insertChild(node, at: root.numberOfChildren)
+    }
+    return root
+  }
 
   static func walkOutline(_ node: PDFOutline, doc: PDFDocument) -> [[String: Any]] {
     var result: [[String: Any]] = []
     for i in 0..<node.numberOfChildren {
       guard let child = node.child(at: i) else { continue }
       let title = child.label ?? ""
-      var pageNum = 1
-      if let destPage = child.destination?.page {
-        let idx = doc.index(for: destPage)
-        if idx != NSNotFound { pageNum = idx + 1 }
-      } else if let goTo = child.action as? PDFActionGoTo, let destPage = goTo.destination.page {
-        let idx = doc.index(for: destPage)
-        if idx != NSNotFound { pageNum = idx + 1 }
-      }
+      let (pg, _) = extractDestination(child, in: doc)
       let children = walkOutline(child, doc: doc)
       result.append([
         "title": title,
-        "page": pageNum,
+        "page": pg ?? 1,
         "children": children
       ])
     }
@@ -749,12 +859,14 @@ struct PDFBridge {
       guard let page = doc.page(at: i) else { continue }
       let pageNum = i + 1
       let crop = page.bounds(for: .cropBox)
+      let media = page.bounds(for: .mediaBox)
       pagesOut.append([
         "index": pageNum,
         "width": Double(crop.size.width),
         "height": Double(crop.size.height),
         "rotation": normalizeRotation(page.rotation),
-        "crop_box": rectToArray(crop)
+        "crop_box": rectToArray(crop),
+        "media_box": rectToArray(media)
       ])
       pageTextsOut.append(page.string ?? "")
 
@@ -1233,7 +1345,7 @@ struct PDFBridge {
     if !quads.isEmpty { meta["quads"] = quads }
     if !strokes.isEmpty { meta["strokes"] = strokes }
     if kind == "line" || kind == "arrow" { meta["line_points"] = linePoints }
-    attachLadderMeta(meta, to: annot)
+    attachLadderMeta(meta, kind: kind, to: annot)
 
     return annot
   }
@@ -1267,8 +1379,11 @@ struct PDFBridge {
 
     let inDoc = loadPDF(inPath, password: password)
 
-    // Cache of loaded source documents by path. When the same source page is
-    // referenced more than once, reload a fresh PDFDocument to avoid page aliasing.
+    // Snapshot original outline BEFORE pages are moved/inserted into outDoc
+    let origOutline = snapshotOutline(inDoc.outlineRoot, doc: inDoc)
+
+    // Retain all loaded source & helper PDFDocuments until after outDoc.write(to:)
+    var retainedDocs: [PDFDocument] = [inDoc]
     var sourceDocs: [String: PDFDocument] = [inPath: inDoc]
     var usedPageKeys = Set<String>()
 
@@ -1277,6 +1392,7 @@ struct PDFBridge {
       let key = "\(path)#\(oneBasedIndex)"
       if usedPageKeys.contains(key) {
         let freshDoc = loadPDF(path, password: path == inPath ? password : nil)
+        retainedDocs.append(freshDoc)
         return getPage(freshDoc, oneBased: oneBasedIndex)
       }
       usedPageKeys.insert(key)
@@ -1286,6 +1402,7 @@ struct PDFBridge {
       } else {
         doc = loadPDF(path, password: nil)
         sourceDocs[path] = doc
+        retainedDocs.append(doc)
       }
       return getPage(doc, oneBased: oneBasedIndex)
     }
@@ -1308,19 +1425,24 @@ struct PDFBridge {
         let width = CGFloat((pSpec["width"] as? NSNumber)?.doubleValue ?? 612.0)
         let height = CGFloat((pSpec["height"] as? NSNumber)?.doubleValue ?? 792.0)
         let rotation = normalizeRotation((pSpec["rotation"] as? NSNumber)?.intValue ?? 0)
+        let resetCrop = (pSpec["reset_crop"] as? Bool) ?? false
 
         let page: PDFPage
         if isBlank || srcIdx <= 0 {
-          page = makeBlankPage(width: width, height: height)
+          let (blankDoc, blankPage) = makeBlankPage(width: width, height: height)
+          retainedDocs.append(blankDoc)
+          page = blankPage
         } else {
           page = fetchPage(sourcePath: srcPath, oneBasedIndex: srcIdx)
-          if srcPath.isEmpty {
+          if srcPath.isEmpty && sourceToOutPage[srcIdx] == nil {
             sourceToOutPage[srcIdx] = page
           }
         }
         page.rotation = rotation
         if let crop = arrayToRect(pSpec["crop_box"]), crop.width > 0 && crop.height > 0 {
           page.setBounds(crop, for: .cropBox)
+        } else if resetCrop {
+          page.setBounds(page.bounds(for: .mediaBox), for: .cropBox)
         }
         outDoc.insert(page, at: i)
       }
@@ -1336,32 +1458,17 @@ struct PDFBridge {
     }
     outDoc.documentAttributes = outAttrs
 
-    // Rebuild outline if present on inDoc
-    if let inRoot = inDoc.outlineRoot, inRoot.numberOfChildren > 0 {
-      func cloneOutline(_ src: PDFOutline) -> PDFOutline {
-        let dst = PDFOutline()
-        dst.label = src.label
-        if let srcPage = src.destination?.page {
-          let origIdx = inDoc.index(for: srcPage)
-          if origIdx != NSNotFound, let mapped = sourceToOutPage[origIdx + 1] {
-            dst.destination = PDFDestination(page: mapped, at: src.destination?.point ?? CGPoint(x: 0, y: mapped.bounds(for: .cropBox).height))
-          }
-        }
-        for i in 0..<src.numberOfChildren {
-          if let child = src.child(at: i) {
-            dst.insertChild(cloneOutline(child), at: dst.numberOfChildren)
-          }
-        }
-        return dst
-      }
-      outDoc.outlineRoot = cloneOutline(inRoot)
+    // Rebuild outline from pre-insertion snapshot (omitting deleted pages)
+    if let rebuilt = rebuildOutline(origOutline, pageMap: sourceToOutPage) {
+      outDoc.outlineRoot = rebuilt
     }
 
-    // Replace non-widget annotations BEFORE materializing filled synthetic fields
+    // Replace managed non-widget annotations BEFORE materializing filled synthetic fields.
+    // Unmanaged PDF annotations (Link, Popup, etc.) are always preserved.
     if let annotSpecs = ops["annotations"] as? [[String: Any]] {
       for i in 0..<outDoc.pageCount {
         guard let page = outDoc.page(at: i) else { continue }
-        let toRemove = page.annotations.filter { cleanSubtype($0.type) != "Widget" }
+        let toRemove = page.annotations.filter { isManagedAnnotation($0) }
         for old in toRemove {
           page.removeAnnotation(old)
         }
@@ -1384,10 +1491,20 @@ struct PDFBridge {
         byPage[p, default: []].append(f)
       }
 
-      for (pageNum, fields) in byPage {
+      for (pageNum, rawFields) in byPage {
         guard pageNum >= 1 && pageNum <= outDoc.pageCount, let page = outDoc.page(at: pageNum - 1) else { continue }
         let widgets = page.annotations.filter { cleanSubtype($0.type) == "Widget" }
         var usedWidgetIndices = Set<Int>()
+
+        // Apply unchecked button updates (.offState) BEFORE checked updates (.onState)
+        // so clearing a radio sibling never overwrites the shared parent /V set by the checked sibling.
+        let fields = rawFields.sorted { a, b in
+          let ak = (a["kind"] as? String) ?? "text"
+          let bk = (b["kind"] as? String) ?? "text"
+          let aOff = (ak == "radio" || ak == "checkbox") && !((a["checked"] as? Bool) ?? false)
+          let bOff = (bk == "radio" || bk == "checkbox") && !((b["checked"] as? Bool) ?? false)
+          return aOff && !bOff
+        }
 
         for f in fields {
           let synthetic = (f["synthetic"] as? Bool) ?? false
@@ -1401,15 +1518,17 @@ struct PDFBridge {
 
           if synthetic {
             // Write filled synthetic flat-form fields as standard annotations
-            if (kind == "checkbox" || kind == "radio") && checked {
-              if let mark = buildAnnotation(from: [
-                "id": fId,
-                "kind": "check",
-                "rect": rectToArray(fRect),
-                "color": "#000000",
-                "stroke_width": 2.0
-              ]) {
-                page.addAnnotation(mark)
+            if kind == "checkbox" || kind == "radio" {
+              if checked {
+                if let mark = buildAnnotation(from: [
+                  "id": fId,
+                  "kind": "check",
+                  "rect": rectToArray(fRect),
+                  "color": "#000000",
+                  "stroke_width": 2.0
+                ]) {
+                  page.addAnnotation(mark)
+                }
               }
             } else if !value.isEmpty {
               let fontSize = max(9.0, min(14.0, Double(fRect.height) * 0.65))
@@ -1442,23 +1561,28 @@ struct PDFBridge {
             }
           }
 
-          // 2. For radio: match name + on_state (or closest rect with same name)
+          // 2. For radio: prefer matching fieldName + on_state (tie-breaking by closest rect),
+          //    otherwise closest rect with same fieldName
           if matchedIdx == nil && kind == "radio" && !fName.isEmpty {
-            var bestIdx: Int? = nil
-            var bestDist = CGFloat.infinity
+            var bestOnStateIdx: Int? = nil
+            var bestOnStateDist = CGFloat.infinity
+            var bestNameIdx: Int? = nil
+            var bestNameDist = CGFloat.infinity
             for (wi, w) in widgets.enumerated() where !usedWidgetIndices.contains(wi) {
               guard (w.fieldName ?? "") == fName else { continue }
-              if widgetOnState(w) == onState {
-                bestIdx = wi
-                break
-              }
               let d = rectCenterDistance(w.bounds, fRect)
-              if d < bestDist {
-                bestDist = d
-                bestIdx = wi
+              if widgetOnState(w) == onState {
+                if d < bestOnStateDist {
+                  bestOnStateDist = d
+                  bestOnStateIdx = wi
+                }
+              }
+              if d < bestNameDist {
+                bestNameDist = d
+                bestNameIdx = wi
               }
             }
-            matchedIdx = bestIdx
+            matchedIdx = bestOnStateIdx ?? bestNameIdx
           }
 
           // 3. Match by fieldName + closest rect
@@ -1502,7 +1626,11 @@ struct PDFBridge {
           case "checkbox", "radio":
             if !onState.isEmpty && onState != "Off" {
               widget.buttonWidgetStateString = onState
-              widget.setValue([onState], forAnnotationKey: .widgetOptions)
+              // Preserve multi-element group /Opt arrays from external PDFs; only set single-item /Opt otherwise
+              let existingOpts = widget.value(forAnnotationKey: .widgetOptions) as? [Any]
+              if existingOpts == nil || (existingOpts?.count ?? 0) <= 1 {
+                widget.setValue([onState], forAnnotationKey: .widgetOptions)
+              }
             }
             widget.buttonWidgetState = checked ? .onState : .offState
           case "signature":
@@ -1519,16 +1647,22 @@ struct PDFBridge {
       }
     }
 
-    // Write options (encryption / password removal)
+    // Write options (encryption / password preservation / password removal)
     let removePassword = (ops["remove_password"] as? Bool) ?? false
     let userPW = (ops["user_password"] as? String) ?? ""
     let ownerPW = (ops["owner_password"] as? String) ?? ""
     var writeOpts: [PDFDocumentWriteOption: Any] = [:]
-    if !removePassword && (!userPW.isEmpty || !ownerPW.isEmpty) {
-      if !userPW.isEmpty {
-        writeOpts[.userPasswordOption] = userPW
+    if !removePassword {
+      if !userPW.isEmpty || !ownerPW.isEmpty {
+        if !userPW.isEmpty {
+          writeOpts[.userPasswordOption] = userPW
+        }
+        writeOpts[.ownerPasswordOption] = ownerPW.isEmpty ? userPW : ownerPW
+      } else if inDoc.isEncrypted, let pw = password, !pw.isEmpty {
+        // Preserve encryption when saving an encrypted document without remove_password=true
+        writeOpts[.userPasswordOption] = pw
+        writeOpts[.ownerPasswordOption] = pw
       }
-      writeOpts[.ownerPasswordOption] = ownerPW.isEmpty ? userPW : ownerPW
     }
 
     atomicWrite(to: outPath) { tmpURL in
@@ -1537,6 +1671,7 @@ struct PDFBridge {
         throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "PDFDocument.write returned false"])
       }
     }
+    _ = retainedDocs.count
 
     emitJSON(["ok": true, "pages": outDoc.pageCount])
   }
@@ -1609,11 +1744,13 @@ struct PDFBridge {
     let indices = parsePagesCSV(pagesCSV, maxPage: doc.pageCount)
 
     let outDoc = PDFDocument()
+    var retainedDocs: [PDFDocument] = [doc]
     var used = Set<Int>()
     for (pos, oneBased) in indices.enumerated() {
       let page: PDFPage
       if used.contains(oneBased) {
         let fresh = loadPDF(inPath, password: password)
+        retainedDocs.append(fresh)
         page = getPage(fresh, oneBased: oneBased)
       } else {
         used.insert(oneBased)
@@ -1627,6 +1764,7 @@ struct PDFBridge {
         throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write extracted PDF"])
       }
     }
+    _ = retainedDocs.count
 
     emitJSON(["ok": true, "pages": outDoc.pageCount])
   }
@@ -1676,7 +1814,8 @@ struct PDFBridge {
     guard parsed.positionals.count >= 2 else {
       fail("Usage: ocr <in.pdf> <out.pdf> [--pages 1,2] [--password <pw>]")
     }
-    let doc = loadPDF(parsed.positionals[0], password: parsed.options["--password"])
+    let password = parsed.options["--password"]
+    let doc = loadPDF(parsed.positionals[0], password: password)
     let outPath = parsed.positionals[1]
 
     let targetPages: Set<Int>
@@ -1686,66 +1825,103 @@ struct PDFBridge {
       targetPages = Set(1...max(1, doc.pageCount))
     }
 
+    let origOutline = snapshotOutline(doc.outlineRoot, doc: doc)
+    let origAttrs = doc.documentAttributes ?? [:]
+    let wasEncrypted = doc.isEncrypted
+
+    let outDoc = PDFDocument()
+    var retainedDocs: [PDFDocument] = [doc]
+    var pageMap: [Int: PDFPage] = [:]
     var pagesOCR: [Int] = []
     var wordsFound = 0
 
-    atomicWrite(to: outPath) { tmpURL in
-      guard let ctx = CGContext(tmpURL as CFURL, mediaBox: nil, nil) else {
-        throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not create CGPDFContext"])
-      }
-      for i in 0..<doc.pageCount {
-        guard let page = doc.page(at: i) else { continue }
-        let pageNum = i + 1
-        let disp = displayedSize(of: page)
-        var mediaBox = CGRect(origin: .zero, size: disp)
+    for i in 0..<doc.pageCount {
+      guard let page = doc.page(at: i) else { continue }
+      let pageNum = i + 1
 
-        ctx.beginPage(mediaBox: &mediaBox)
-        ctx.saveGState()
-        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        ctx.fill(mediaBox)
-        page.displaysAnnotations = true
-        page.draw(with: .cropBox, to: ctx)
-        ctx.restoreGState()
-
-        if targetPages.contains(pageNum), let cgImg = renderPageToCGImage(page, dpi: 250.0) {
-          let observations = try recognizeText(in: cgImg)
-          pagesOCR.append(pageNum)
-
-          for obs in observations {
-            guard let candidate = obs.topCandidates(1).first else { continue }
-            let text = candidate.string
-            if text.isEmpty { continue }
-            wordsFound += text.split(whereSeparator: \.isWhitespace).count
-
-            let bb = obs.boundingBox
-            let rx = bb.origin.x * disp.width
-            let ry = bb.origin.y * disp.height
-            let rw = bb.size.width * disp.width
-            let rh = bb.size.height * disp.height
-            guard rw > 0.5 && rh > 0.5 else { continue }
-
-            let fontSize = max(4.0, rh * 0.85)
-            let font = CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
-            let attrs: [NSAttributedString.Key: Any] = [.font: font]
-            let attrStr = NSAttributedString(string: text, attributes: attrs)
-            let line = CTLineCreateWithAttributedString(attrStr)
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            var leading: CGFloat = 0
-            let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-            let scaleX = lineWidth > 0.1 ? (rw / lineWidth) : 1.0
-
-            ctx.saveGState()
-            ctx.setTextDrawingMode(.invisible)
-            ctx.textMatrix = CGAffineTransform(a: scaleX, b: 0, c: 0, d: 1.0, tx: rx, ty: ry + descent)
-            CTLineDraw(line, ctx)
-            ctx.restoreGState()
-          }
+      if targetPages.contains(pageNum), let cgImg = renderPageToCGImage(page, dpi: 250.0) {
+        let observations: [VNRecognizedTextObservation]
+        do {
+          observations = try recognizeText(in: cgImg)
+        } catch {
+          fail("Vision OCR failed on page \(pageNum): \(error.localizedDescription)")
         }
-        ctx.endPage()
+        pagesOCR.append(pageNum)
+        let disp = displayedSize(of: page)
+
+        let holder: PDFDocument
+        let ocrPage: PDFPage
+        do {
+          (holder, ocrPage) = try makePDFPageFromCGDraw(size: disp) { ctx, mediaBox in
+            ctx.saveGState()
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(mediaBox)
+            page.displaysAnnotations = true
+            page.draw(with: .cropBox, to: ctx)
+            ctx.restoreGState()
+
+            for obs in observations {
+              guard let candidate = obs.topCandidates(1).first else { continue }
+              let text = candidate.string
+              if text.isEmpty { continue }
+              wordsFound += text.split(whereSeparator: \.isWhitespace).count
+
+              let bb = obs.boundingBox
+              let rx = bb.origin.x * disp.width
+              let ry = bb.origin.y * disp.height
+              let rw = bb.size.width * disp.width
+              let rh = bb.size.height * disp.height
+              guard rw > 0.5 && rh > 0.5 else { continue }
+
+              let fontSize = max(4.0, rh * 0.85)
+              let font = CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
+              let attrs: [NSAttributedString.Key: Any] = [.font: font]
+              let attrStr = NSAttributedString(string: text, attributes: attrs)
+              let line = CTLineCreateWithAttributedString(attrStr)
+              var ascent: CGFloat = 0
+              var descent: CGFloat = 0
+              var leading: CGFloat = 0
+              let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+              let scaleX = lineWidth > 0.1 ? (rw / lineWidth) : 1.0
+
+              ctx.saveGState()
+              ctx.setTextDrawingMode(.invisible)
+              ctx.textMatrix = CGAffineTransform(a: scaleX, b: 0, c: 0, d: 1.0, tx: rx, ty: ry + descent)
+              CTLineDraw(line, ctx)
+              ctx.restoreGState()
+            }
+          }
+        } catch {
+          fail("Could not build OCR page \(pageNum): \(error.localizedDescription)")
+        }
+        retainedDocs.append(holder)
+        outDoc.insert(ocrPage, at: i)
+        pageMap[pageNum] = ocrPage
+      } else {
+        // Untouched page: keep original PDFPage intact (widgets, annotations, vectors)
+        outDoc.insert(page, at: i)
+        pageMap[pageNum] = page
       }
-      ctx.closePDF()
     }
+
+    outDoc.documentAttributes = origAttrs
+    if let rebuilt = rebuildOutline(origOutline, pageMap: pageMap) {
+      outDoc.outlineRoot = rebuilt
+    }
+
+    var writeOpts: [PDFDocumentWriteOption: Any] = [:]
+    if wasEncrypted, let pw = password, !pw.isEmpty {
+      writeOpts[.userPasswordOption] = pw
+      writeOpts[.ownerPasswordOption] = pw
+    }
+
+    atomicWrite(to: outPath) { tmpURL in
+      let ok = writeOpts.isEmpty ? outDoc.write(to: tmpURL) : outDoc.write(to: tmpURL, withOptions: writeOpts)
+      if !ok {
+        throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write OCR PDF"])
+      }
+    }
+    _ = retainedDocs.count
 
     emitJSON([
       "pages_ocr": pagesOCR,
@@ -1793,48 +1969,68 @@ struct PDFBridge {
     }
     let inPath = parsed.positionals[0]
     let outPath = parsed.positionals[1]
+    let password = parsed.options["--password"]
     let dpi = CGFloat(Double(parsed.options["--dpi"] ?? "150") ?? 150.0)
     let quality = CGFloat(Double(parsed.options["--quality"] ?? "0.72") ?? 0.72)
 
-    let doc = loadPDF(inPath, password: parsed.options["--password"])
+    let doc = loadPDF(inPath, password: password)
     let origAttrs = try? FileManager.default.attributesOfItem(atPath: inPath)
     let originalBytes = (origAttrs?[.size] as? NSNumber)?.intValue ?? 0
 
-    atomicWrite(to: outPath) { tmpURL in
-      guard let ctx = CGContext(tmpURL as CFURL, mediaBox: nil, nil) else {
-        throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not create CGPDFContext"])
-      }
-      for i in 0..<doc.pageCount {
-        guard let page = doc.page(at: i) else { continue }
-        let disp = displayedSize(of: page)
-        var mediaBox = CGRect(origin: .zero, size: disp)
-        let vecSize = vectorPageByteSize(page)
+    let origOutline = snapshotOutline(doc.outlineRoot, doc: doc)
+    let docAttrs = doc.documentAttributes ?? [:]
+    let wasEncrypted = doc.isEncrypted
 
-        var drewJPEG = false
-        if let rendered = renderPageToCGImage(page, dpi: max(36.0, dpi)),
-           let jpgData = encodeJPEG(rendered, quality: quality),
-           jpgData.count + 1024 < vecSize,
-           let provider = CGDataProvider(data: jpgData as CFData),
-           let jpgImg = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) {
-          ctx.beginPage(mediaBox: &mediaBox)
-          ctx.draw(jpgImg, in: mediaBox)
-          ctx.endPage()
-          drewJPEG = true
-        }
+    let outDoc = PDFDocument()
+    var retainedDocs: [PDFDocument] = [doc]
+    var pageMap: [Int: PDFPage] = [:]
 
-        if !drewJPEG {
-          ctx.beginPage(mediaBox: &mediaBox)
-          ctx.saveGState()
-          ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-          ctx.fill(mediaBox)
-          page.displaysAnnotations = true
-          page.draw(with: .cropBox, to: ctx)
-          ctx.restoreGState()
-          ctx.endPage()
-        }
+    for i in 0..<doc.pageCount {
+      guard let page = doc.page(at: i) else { continue }
+      let pageNum = i + 1
+      let disp = displayedSize(of: page)
+      let vecSize = vectorPageByteSize(page)
+
+      var insertedCompressed = false
+      if let rendered = renderPageToCGImage(page, dpi: max(36.0, dpi)),
+         let jpgData = encodeJPEG(rendered, quality: quality),
+         jpgData.count + 1024 < vecSize,
+         let provider = CGDataProvider(data: jpgData as CFData),
+         let jpgImg = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+         let (holder, compPage) = try? makePDFPageFromCGDraw(size: disp, { ctx, mediaBox in
+           ctx.draw(jpgImg, in: mediaBox)
+         }) {
+        retainedDocs.append(holder)
+        outDoc.insert(compPage, at: i)
+        pageMap[pageNum] = compPage
+        insertedCompressed = true
       }
-      ctx.closePDF()
+
+      if !insertedCompressed {
+        // Keep original vector/interactive page intact without flattening
+        outDoc.insert(page, at: i)
+        pageMap[pageNum] = page
+      }
     }
+
+    outDoc.documentAttributes = docAttrs
+    if let rebuilt = rebuildOutline(origOutline, pageMap: pageMap) {
+      outDoc.outlineRoot = rebuilt
+    }
+
+    var writeOpts: [PDFDocumentWriteOption: Any] = [:]
+    if wasEncrypted, let pw = password, !pw.isEmpty {
+      writeOpts[.userPasswordOption] = pw
+      writeOpts[.ownerPasswordOption] = pw
+    }
+
+    atomicWrite(to: outPath) { tmpURL in
+      let ok = writeOpts.isEmpty ? outDoc.write(to: tmpURL) : outDoc.write(to: tmpURL, withOptions: writeOpts)
+      if !ok {
+        throw NSError(domain: "PDFBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to write compressed PDF"])
+      }
+    }
+    _ = retainedDocs.count
 
     let compAttrs = try? FileManager.default.attributesOfItem(atPath: outPath)
     let compressedBytes = (compAttrs?[.size] as? NSNumber)?.intValue ?? 0
@@ -1915,7 +2111,7 @@ struct PDFBridge {
 
     guard let doc = PDFDocument(data: data as Data),
           let page1 = doc.page(at: 0),
-          doc.pageCount >= 2 else {
+          let page2 = doc.page(at: 1) else {
       fail("Could not load generated fixture PDF")
     }
 
@@ -2003,6 +2199,11 @@ struct PDFBridge {
     sig.setValue("Applicant Signature", forAnnotationKey: .widgetTextLabelUI)
     sig.border = fieldBorder
     page1.addAnnotation(sig)
+
+    // 7. Standard Link annotation on Page 2 (used to verify unmanaged annotations survive save)
+    let link = PDFAnnotation(bounds: CGRect(x: 72, y: 650, width: 180, height: 20), forType: .link, withProperties: nil)
+    link.url = URL(string: "https://julialang.org")
+    page2.addAnnotation(link)
 
     // Outline was already written into the base PDF via CGPDFContextSetOutline above.
 

@@ -98,6 +98,11 @@ const REPO_ROOT = dirname(@__DIR__)
       @test length(hits2) >= 1
       @test hits2[1].page == 2
 
+      # Searching for flag-like string "--password" must not break CLI arg parsing
+      flag_hits = Bridge.search(form_path, "--password")
+      @test flag_hits isa Vector{PDFDoc.SearchHit}
+      @test isempty(flag_hits)
+
       # Selection using bounding rect of the header span
       sel_txt, sel_quads = Bridge.select_text(
         form_path, 1,
@@ -142,7 +147,7 @@ const REPO_ROOT = dirname(@__DIR__)
         f.page = (f.page == 1) ? 2 : 1
       end
 
-      # Add synthetic flat-form fields (text + checkbox) to verify materialization
+      # Add synthetic flat-form fields (text + checked checkbox + unchecked checkbox with non-empty value)
       push!(doc.fields, PDFDoc.FormField(
         id="syn_txt", name="flat_city", kind=:text, page=3,
         rect=PDFDoc.Rect(72, 700, 180, 22), value="Melbourne", synthetic=true
@@ -151,8 +156,26 @@ const REPO_ROOT = dirname(@__DIR__)
         id="syn_chk", name="flat_ok", kind=:checkbox, page=3,
         rect=PDFDoc.Rect(72, 660, 16, 16), checked=true, synthetic=true
       ))
+      push!(doc.fields, PDFDoc.FormField(
+        id="syn_unchk", name="flat_no", kind=:checkbox, page=3,
+        rect=PDFDoc.Rect(110, 660, 16, 16), value="Yes", checked=false, synthetic=true
+      ))
 
-      # Add comprehensive annotations on page 2 (the form page) and page 1
+      # Write a tiny valid 1x1 PNG for :image annotation round-trip
+      img_path = joinpath(dir, "tiny.png")
+      write(img_path, UInt8[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
+        0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54,
+        0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00,
+        0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+        0xae, 0x42, 0x60, 0x82
+      ])
+
+      # Add comprehensive annotations (all 17 kinds) on page 2 (the form page) and page 1
       doc.annotations = [
         PDFDoc.Annot(id="a_hl", kind=:highlight, page=2, rect=PDFDoc.Rect(72, 696, 120, 16),
                      quads=[PDFDoc.Rect(72, 696, 120, 16)], color="#ffeb3b", opacity=0.6, author="Jake"),
@@ -178,6 +201,8 @@ const REPO_ROOT = dirname(@__DIR__)
                      stamp_label="APPROVED", color="#2e7d32"),
         PDFDoc.Annot(id="a_sg", kind=:signature, page=2, rect=PDFDoc.Rect(440, 130, 120, 40),
                      strokes=[[(445.0, 140.0), (480.0, 165.0), (550.0, 145.0)]], color="#0d47a1", stroke_width=2.0),
+        PDFDoc.Annot(id="a_im", kind=:image, page=2, rect=PDFDoc.Rect(440, 200, 48, 48),
+                     image_path=img_path, color="#000000"),
         PDFDoc.Annot(id="a_ck", kind=:check, page=1, rect=PDFDoc.Rect(72, 600, 18, 18), color="#2e7d32"),
         PDFDoc.Annot(id="a_cr", kind=:cross, page=1, rect=PDFDoc.Rect(100, 600, 18, 18), color="#c62828"),
         PDFDoc.Annot(id="a_dt", kind=:dot, page=1, rect=PDFDoc.Rect(130, 600, 12, 12), color="#000000"),
@@ -219,10 +244,25 @@ const REPO_ROOT = dirname(@__DIR__)
       @test basic_w.checked == false
 
       @test rfield("country")[1].value == "Australia"
+      @test rfield("signature")[1].value == "Ada Lovelace"
 
-      # Verify ALL 16 explicit annotations + 2 materialized synthetic flat-form annotations round-tripped cleanly
-      @test length(reloaded.annotations) == 18
+      # Verify outline survived page reorder with updated page numbers
+      @test length(reloaded.outline) == 2
+      ol_by_title = Dict(n.title => n.page for n in reloaded.outline)
+      @test ol_by_title["Page 2"] == 1
+      @test ol_by_title["Page 1"] == 2
+
+      # Verify Link annotation on original page 2 survived save_pdf AND /Subj has no raw ladder:{...} JSON
+      raw_saved_bytes = String(read(saved_path))
+      @test occursin("https://julialang.org", raw_saved_bytes)
+      @test occursin("/Subtype /Link", raw_saved_bytes)
+      @test !occursin("ladder:{", raw_saved_bytes)
+
+      # Verify ALL 17 explicit annotations + 2 materialized synthetic flat-form annotations round-tripped cleanly
+      # (and unchecked synthetic checkbox syn_unchk was NOT materialized!)
+      @test length(reloaded.annotations) == 19
       by_id = Dict(a.id => a for a in reloaded.annotations)
+      @test !haskey(by_id, "syn_unchk")
       @test by_id["a_hl"].kind == :highlight && length(by_id["a_hl"].quads) == 1 && by_id["a_hl"].author == "Jake"
       @test by_id["a_ul"].kind == :underline && by_id["a_ul"].color == "#2196f3"
       @test by_id["a_so"].kind == :strikeout && by_id["a_so"].color == "#f44336"
@@ -238,12 +278,64 @@ const REPO_ROOT = dirname(@__DIR__)
       @test by_id["a_ov"].kind == :oval && by_id["a_ov"].color == "#009688"
       @test by_id["a_st"].kind == :stamp && by_id["a_st"].stamp_label == "APPROVED"
       @test by_id["a_sg"].kind == :signature && length(by_id["a_sg"].strokes) == 1
+      @test by_id["a_im"].kind == :image && by_id["a_im"].image_path == img_path && by_id["a_im"].rect.w ≈ 48.0
       @test by_id["a_ck"].kind == :check && by_id["a_ck"].page == 1
       @test by_id["a_cr"].kind == :cross && by_id["a_cr"].page == 1
       @test by_id["a_dt"].kind == :dot && by_id["a_dt"].page == 1
       @test by_id["a_rd"].kind == :redact && by_id["a_rd"].page == 1
       @test by_id["syn_txt"].kind == :freetext && by_id["syn_txt"].text == "Melbourne" && by_id["syn_txt"].page == 3
       @test by_id["syn_chk"].kind == :check && by_id["syn_chk"].page == 3
+
+      # Verify radio switch ("Pro" -> "Basic") applies .offState before .onState cleanly
+      switched_path = joinpath(dir, "radio_switched.pdf")
+      for f in reloaded.fields
+        if f.name == "tier"
+          f.checked = (f.on_state == "Basic")
+        end
+      end
+      Bridge.save_pdf(saved_path, switched_path, reloaded)
+      re_sw = Bridge.inspect(switched_path)
+      sw_tiers = filter(f -> f.name == "tier", re_sw.fields)
+      @test only(filter(t -> t.on_state == "Basic", sw_tiers)).checked == true
+      @test only(filter(t -> t.on_state == "Pro", sw_tiers)).checked == false
+
+      # Verify crop_box set + reset and page deletion (with outline pruning)
+      @testset "crop_box set/reset and page deletion" begin
+        crop_doc = Bridge.inspect(form_path)
+        @test crop_doc.pages[1].crop_box === nothing
+        crop_doc.pages[1].crop_box = PDFDoc.Rect(50.0, 60.0, 400.0, 600.0)
+        cropped_path = joinpath(dir, "cropped.pdf")
+        Bridge.save_pdf(form_path, cropped_path, crop_doc)
+
+        c1 = Bridge.inspect(cropped_path)
+        @test c1.pages[1].crop_box !== nothing
+        @test c1.pages[1].crop_box.x ≈ 50.0 atol=1.0
+        @test c1.pages[1].crop_box.y ≈ 60.0 atol=1.0
+        @test c1.pages[1].width ≈ 400.0 atol=1.0
+        @test c1.pages[1].height ≈ 600.0 atol=1.0
+
+        # Reset crop_box back to nothing -> restores full mediaBox (612 x 792)
+        c1.pages[1].crop_box = nothing
+        uncropped_path = joinpath(dir, "uncropped.pdf")
+        Bridge.save_pdf(cropped_path, uncropped_path, c1)
+        c2 = Bridge.inspect(uncropped_path)
+        @test c2.pages[1].crop_box === nothing
+        @test c2.pages[1].width ≈ 612.0 atol=1.0
+        @test c2.pages[1].height ≈ 792.0 atol=1.0
+
+        # Delete page 1 -> only page 2 survives, and outline omits deleted Page 1
+        del_doc = Bridge.inspect(form_path)
+        del_doc.pages = [del_doc.pages[2]]
+        del_doc.pages[1].index = 1
+        del_doc.fields = PDFDoc.FormField[]
+        deleted_path = joinpath(dir, "deleted_p1.pdf")
+        Bridge.save_pdf(form_path, deleted_path, del_doc)
+        d_re = Bridge.inspect(deleted_path)
+        @test length(d_re.pages) == 1
+        @test occursin("Page Two Terms and Conditions", d_re.page_texts[1])
+        @test length(d_re.outline) == 1
+        @test d_re.outline[1].title == "Page 2" && d_re.outline[1].page == 1
+      end
 
       # Flatten test on this filled & annotated PDF
       @testset "flatten_pdf" begin
@@ -301,9 +393,13 @@ const REPO_ROOT = dirname(@__DIR__)
       @test res_vec.compressed_bytes > 0
       comp_vec_doc = Bridge.inspect(comp_vec)
       @test length(comp_vec_doc.pages) == 2
+      # Vector-only pages kept untouched: AcroForm fields, metadata, and outline preserved!
+      @test !isempty(comp_vec_doc.fields)
+      @test comp_vec_doc.title == "Ladder Test Form"
+      @test length(comp_vec_doc.outline) == 2
     end
 
-    @testset "ocr_pdf on scanned fixture" begin
+    @testset "ocr_pdf on scanned fixture + selective --pages preservation" begin
       pre_txt, pre_spans = Bridge.page_text(scanned_path, 1)
       @test isempty(strip(pre_txt))
       @test isempty(pre_spans)
@@ -323,9 +419,22 @@ const REPO_ROOT = dirname(@__DIR__)
       @test length(hits) >= 1
       @test hits[1].page == 1
       @test !isempty(hits[1].quads)
+
+      # Selective OCR on page 2 of merged PDF (page 1 = AcroForm, page 2 = scanned, page 3 = Page Two)
+      # must leave page 1's AcroForm widgets, metadata, and outline completely intact!
+      merged_path = joinpath(dir, "merged.pdf")
+      sel_ocr_path = joinpath(dir, "merged_ocr_p2.pdf")
+      sel_stats = Bridge.ocr_pdf(merged_path, sel_ocr_path; pages=[2])
+      @test sel_stats.pages_ocr == [2]
+      @test sel_stats.words_found >= 3
+      sel_doc = Bridge.inspect(sel_ocr_path)
+      @test length(sel_doc.pages) == 3
+      @test !isempty(sel_doc.fields)
+      @test sel_doc.title == "Ladder Test Form"
+      @test occursin("RECEIPT", uppercase(sel_doc.page_texts[2]))
     end
 
-    @testset "password encryption and unlock_pdf" begin
+    @testset "password encryption, preservation on save, locked merge error, and unlock_pdf" begin
       doc = Bridge.inspect(form_path)
       enc_path = joinpath(dir, "encrypted.pdf")
       Bridge.save_pdf(form_path, enc_path, doc; user_password="secret", owner_password="owner")
@@ -336,11 +445,30 @@ const REPO_ROOT = dirname(@__DIR__)
       @test locked_doc.locked == true
       @test isempty(locked_doc.pages)
 
+      # Merging a locked PDF without password must throw clearly
+      @test_throws ErrorException Bridge.merge_pdf(enc_path, form_path, joinpath(dir, "bad_merge1.pdf"))
+      @test_throws ErrorException Bridge.merge_pdf(form_path, enc_path, joinpath(dir, "bad_merge2.pdf"))
+
       unlocked_inspect = Bridge.inspect(enc_path; password="secret")
       @test unlocked_inspect.encrypted == true
       @test unlocked_inspect.locked == false
       @test length(unlocked_inspect.pages) == 2
       @test occursin("Ladder Application Form", unlocked_inspect.page_texts[1])
+
+      # Saving an encrypted PDF WITHOUT remove_password=true must PRESERVE encryption
+      for f in unlocked_inspect.fields
+        if f.name == "full_name"
+          f.value = "Encrypted Edit"
+        end
+      end
+      enc_edited = joinpath(dir, "encrypted_edited.pdf")
+      Bridge.save_pdf(enc_path, enc_edited, unlocked_inspect; password="secret")
+      re_locked = Bridge.inspect(enc_edited)
+      @test re_locked.encrypted == true
+      @test re_locked.locked == true
+      re_unlocked = Bridge.inspect(enc_edited; password="secret")
+      @test !re_unlocked.locked
+      @test only(filter(f -> f.name == "full_name", re_unlocked.fields)).value == "Encrypted Edit"
 
       unlocked_path = joinpath(dir, "unlocked.pdf")
       Bridge.unlock_pdf(enc_path, unlocked_path, "secret")
