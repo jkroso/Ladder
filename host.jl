@@ -45,7 +45,9 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
        toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object,
-       pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!
+       pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
+       cut_page, video_shown, videos, unsaved_videos, close_videos!, video_tick!, video,
+       folder_pages!, find_object_again!
 
 "The editor of the window that `node`, a part of a page, is part of"
 function editor end
@@ -930,4 +932,31 @@ function pdf_level! end
 
 "Handle `⌘S` for a PDF in `:text` or `:file` mode; returns `true` when handled"
 function pdf_save_page! end
+
+"True when the page shows a `.cut` video project file at one of its levels"
+function cut_page end
+
+"True when the page shows a video project in the video editor"
+function video_shown end
+
+"The video editors that are open in the window of `e`"
+function videos end
+
+"The video editors of the window of `e` that have changes that aren't in their files"
+function unsaved_videos end
+
+"Close every video editor of the window of `e`: the window has closed"
+function close_videos! end
+
+"See to the video editors that the window doesn't show now, and poll background jobs"
+function video_tick! end
+
+"What shows the `.cut` video project at `path` under a path and in a `view` block"
+function video end
+
+"Run the `.ladder` page of the folder at `path`, and of each folder that it's in, when it waits"
+function folder_pages! end
+
+"Find the object of what the page of `e` shows again, the next time that something asks for it"
+function find_object_again! end
 

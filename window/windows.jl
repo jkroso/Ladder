@@ -29,6 +29,7 @@
 @use "../code/code_nav" exports...
 @use "../cad/design_view" exports...
 @use "../pdf/pdf_view" exports...
+@use "../video/video_view" exports...
 @use "../files/media_view" exports...
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
@@ -108,9 +109,6 @@ end
 "An editor that shows no file yet"
 blank_editor() = begin
   e = Editor()
-  load_sheet_font()
-  load_omni_font()
-  load_site_font()
   window_parts(e).input = own!(e, TextInput(placeholder="Find a file", font_family=SANS, font_size=15px,
                                               look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text)))
   e
@@ -607,6 +605,7 @@ hold!(e::Editor, ::Nothing) = (next_frame(e).hold = nothing; nothing)
 describe_window(e::Editor) = begin
   # A page of a blog looks as the blog's site does, whatever the theme. Text laid out in the other look is laid out again.
   look = page_look(e)
+  look == :site && load_site_font()
   look == e.look || (e.look = look; restyle!(e))
   colours_over[], pane_dark[] = nothing, false   # the page's colours, whatever the last frame left
   use!(look == :site ? SITE : look == :news ? NEWS : getproperty(THEMES, e.theme))
@@ -656,6 +655,7 @@ describe_window(e::Editor) = begin
   run_tick!(e)      # it takes what the page's code came to: before file_checks_tick!, which runs the checks again after code ran
   term_tick!(e)     # the terminals that the window doesn't show: after all that can show another file
   pdf_tick!(e)      # the PDF editors: poll background tasks (OCR) and drop deleted files
+  video_tick!(e)    # the video editors that the window doesn't show: pause playback and poll background jobs
   # These three give the agents' tasks their turn, and what one finds depends on the ones before it. ask_tick! runs the code
   # that an agent changed and can put its answer in the page: before the checks, line_tick! and app_tick!. chat_tick! sees to
   # the sessions that the window doesn't show: after all that can show another file.
@@ -782,7 +782,7 @@ the screen. A test's window isn't, so the windows that it opens aren't either.
 """
 show_window!(w, by) = (by !== nothing && isopen(by) && open(w); w)
 
-onclose(e::Editor, ::Window) = (Base.filter!(o -> o !== e, editors); close_designs!(e); close_pdfs!(e); close_terminals!(e); close_agent!(e); close_chats!(e); close_asks!(e); nothing)
+onclose(e::Editor, ::Window) = (Base.filter!(o -> o !== e, editors); close_designs!(e); close_pdfs!(e); close_videos!(e); close_terminals!(e); close_agent!(e); close_chats!(e); close_asks!(e); nothing)
 
 """
 A window that shows the Markdown file or the folder at `path`, with the

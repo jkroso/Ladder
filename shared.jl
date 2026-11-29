@@ -18,7 +18,8 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        hint, head_in_charge, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
        page_bottom, holds_words, move!, open_palette!, show_code!,
        SyncDict, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
-       STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS
+       STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS,
+       EXT_CACHE_PRELOAD, EXT_CACHE_BUILD
 
 "A drag on the part `v` ended: what moved is written down"
 function drop! end
@@ -342,6 +343,12 @@ const STARTUP_WAKE = Ref{Ptr{Cvoid}}(C_NULL)
 
 "Keys in BAR_PARTS that existed before background startup began, so thread 1 only runs built-ins while extensions load"
 const STARTUP_BUILTIN_BAR_KEYS = Ref{Set{Symbol}}(Set{Symbol}())
+
+"Optional callback `(code::AbstractString) -> nothing` to preload compiled `.lad` extension caches before running startup code."
+const EXT_CACHE_PRELOAD = Ref{Any}(nothing)
+
+"Optional callback `(code::AbstractString) -> nothing` to compile `.lad` extension caches in the background after startup finishes."
+const EXT_CACHE_BUILD = Ref{Any}(nothing)
 
 """
 A thread-safe Dict for Ladder's extension tables (`EACH_FRAME`, `BAR_PARTS`,

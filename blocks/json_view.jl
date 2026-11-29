@@ -35,6 +35,7 @@
 @use "./sheet" parts shown
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
 @use "../term/view" => Terms
+@use "../video/view" => Videos
 @use InteractiveUtils: clipboard
 @use "../base" exports...
 @use "./sketch_view" exports...
@@ -322,21 +323,42 @@ file_level!(e, view::Symbol) = begin
   # A CSV file's table and its text are the same lines, so a change at one level shows at the other. Its bytes are
   # the file's, so a change that isn't saved is written first. See "changing a CSV file".
   table_text(b) && view in (:file, :text) && return table_level!(e, view)
-  table_text(b) && b.saved != b.version && save!(b)
+  (table_text(b) || cut_source(b)) && b.saved != b.version && save!(b)
   pdf_page(b) && return pdf_level!(e, view)
-  edits = table_text(b)
+  edits = table_text(b) || cut_source(b)
   at = place_in_file(e)
   # A terminal writes its file a moment after its shell writes. It writes it now, so that the file's text is what the terminal shows.
   term_page(b) && (v = get(e.nodes, (:term, b.path), nothing); v === nothing || Terms.save!(v))
   # A session's file is written now too, so that its text is what the session shows
   chat_page(b) && (p = get(e.nodes, (:chat, b.path), nothing); p === nothing || keep_talk!(p))
+  # A video project pauses playback and saves unsaved timeline edits before stepping down to text/bytes
+  if cut_page(b) && b.view == :file
+    v = get(e.nodes, (:video, b.path), nothing)
+    if v isa Videos.VideoView
+      Videos.pause!(v)
+      Videos.edited(v) && Videos.save!(v)
+    end
+  end
   shown = look(b.path, view)
   b.lines, b.about, b.view = shown.lines, shown.about, shown.view
+  cut_source(b) && (b.fixed = shown.fixed)
   b.caret = b.anchor = (1, 0)
-  b.saved = b.version += 1
+  b.saved = b.version = (stamp[] += 1)
   # A step back from the bytes to the text, or on, would put lines of one level in place of the other's
-  (edits || table_text(b)) && (empty!(b.undo); empty!(b.redo))
-  table_text(b) && (b.disk = copy(b.lines))
+  (edits || table_text(b) || cut_source(b)) && (empty!(b.undo); empty!(b.redo))
+  if table_text(b) || cut_source(b)
+    b.disk = copy(b.lines)
+    if cut_source(b)
+      b.told = copy(b.lines)
+      b.sent = b.told
+      isfile(b.path) && (READ[b.path] = mtime(b.path))
+    end
+  end
+  # Returning to the visual video editor reloads any changes made in text mode
+  if view == :file && cut_page(b)
+    v = get(e.nodes, (:video, b.path), nothing)
+    v isa Videos.VideoView && Videos.reload!(v)
+  end
   e.scroll.offset = 0px
   # The window stays at the same place in the file, between its bits, its bytes and its text
   line = line_of_byte(b, at)

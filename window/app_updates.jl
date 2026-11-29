@@ -41,7 +41,7 @@ updates!(e, on::Bool) = begin
 end
 
 "True when a page that's open in a window has changes that aren't in its file"
-unsaved() = any(o -> dirty(o.buf) || any(dirty, values(o.buffers)) || !isempty(unsaved_designs(o)), editors)
+unsaved() = any(o -> dirty(o.buf) || any(dirty, values(o.buffers)) || !isempty(unsaved_designs(o)) || !isempty(unsaved_videos(o)), editors)
 
 """
 What happens to the app's update in each frame. Only a window of the app looks

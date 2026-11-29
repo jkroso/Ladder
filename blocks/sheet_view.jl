@@ -59,6 +59,7 @@ cellnames(rows::Int, cols::Int) = [letters(c) * string(r) for r in 1:rows for c 
 
 "Lay out the spreadsheet whose code block opens on line `from` and closes on line `to`"
 spreadgrid(e, from::Int, to::Int) = begin
+  load_sheet_font()
   b = e.buf
   caret = alone(b, b.caret[1]) && from < b.caret[1] < to ? b.caret : nothing
   build() = begin
@@ -231,12 +232,14 @@ const SHEET_Y = 4px     # above the first row and below the last
 const RAISE = 0.28      # of the size of the text: how far a character from the spare font goes up, twice over
 const RESULT_X = 8px    # beside the text of what a row comes to
 
+const SHEET_LOADED = Ref(false)
+__init__() = (SHEET_LOADED[] = false)
+
 """
-Read the sheet's font from its file. A request for a weight of this font by
-name can come back in another weight, so the file is read itself. This runs each time an
-editor is made, because a built app forgets its fonts when it starts.
+Read the sheet's font from its file once per process, on first sheet or
+spreadsheet layout. `__init__` resets the flag when a built app starts.
 """
-load_sheet_font() = isempty(SHEET_FILE) || register_font(SHEET_FILE)
+load_sheet_font() = (SHEET_LOADED[] && return nothing; SHEET_LOADED[] = true; isempty(SHEET_FILE) || register_font(SHEET_FILE); nothing)
 
 """
 The lines that open and close the sheet that line `i` is in, or nothing. A
@@ -316,6 +319,7 @@ end
 
 "Lay out the sheet whose code block opens on line `from` and closes on line `to`"
 sheetgrid(e, from::Int, to::Int) = begin
+  load_sheet_font()
   b = e.buf
   caret = from < b.caret[1] < to && b.caret[1] == b.anchor[1] ? b.caret : nothing
   # The layout holds the number of each row's line, so it's kept for these lines only

@@ -14,7 +14,7 @@
 @use "../folders/git_page" said_result
 
 export STARTUP, STARTUP_FOLDER, STARTUP_SHOWS, STARTUP_TASK, page_commands, result_tick!, startup_text,
-       startup_tick!, stopped_tick!
+       startup_tick!, stopped_tick!, startup_stanzas, match_startup_stanza
 
 # --- the startup page ------------------------------------------------------------------
 #
@@ -88,8 +88,67 @@ const STARTUP = Ref(("", 0.0))
 const STARTUP_SHOWS = 12.0   # seconds that the window says what a command of the page gave back
 const STARTUP_TASK = Ref{Any}(nothing)
 const STARTUP_READY_TO_FLUSH = Threads.Atomic{Bool}(false)
+const STARTUP_PARTIAL_FLUSH = Threads.Atomic{Bool}(false)
 const STARTUP_BG_LOCK = ReentrantLock()
 const STARTUP_BG_RESULT = Ref(("", 0.0))
+
+const USE_LAD_LINE = r"^\s*@use\s+\"[^\"]*[/\\]([A-Za-z0-9_]+)\.lad\"\s*=>\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:#.*)?$"
+const START_LAD_LINE = r"^\s*([A-Za-z_][A-Za-z0-9_]*)\.start\s*\("
+
+"""
+Split a startup page whose `julia` blocks are purely independent `@use "…/<Name>.lad" => Alias`
+plus `Alias.start(…)` stanzas into `(name, alias, line, code)` tuples.
+Returns `nothing` if the page contains any other top-level code so custom scripts never reorder.
+"""
+startup_stanzas(path::AbstractString) = begin
+  blocks = page_code(path)
+  isempty(blocks) && return nothing
+  stanzas = NamedTuple{(:name, :alias, :line, :lines),Tuple{String,String,Int,Vector{String}}}[]
+  for (start_line, code) in blocks
+    for (i, raw) in enumerate(split(code, '\n'))
+      s = strip(raw)
+      (isempty(s) || startswith(s, '#')) && continue
+      if (m = match(USE_LAD_LINE, raw)) !== nothing
+        push!(stanzas, (name=String(m[1]), alias=String(m[2]), line=start_line + i - 1, lines=String[String(raw)]))
+      elseif !isempty(stanzas) && (m = match(START_LAD_LINE, raw)) !== nothing && String(m[1]) == stanzas[end].alias
+        ex = Meta.parse(raw; raise=false)
+        (ex isa Expr && ex.head == :incomplete) && return nothing
+        push!(stanzas[end].lines, String(raw))
+      else
+        return nothing
+      end
+    end
+  end
+  isempty(stanzas) ? nothing : [(name=s.name, alias=s.alias, line=s.line, code=join(s.lines, "\n")) for s in stanzas]
+end
+
+"Index of the extension stanza matching the active folder/file path (e.g. ~/Mail, ~/Centient, ~/web/x.com), or `nothing`."
+match_startup_stanza(stanzas, active::AbstractString) = begin
+  (isempty(active) || stanzas === nothing || isempty(stanzas)) && return nothing
+  parts = [lowercase(p) for p in split(active, ('/', '\\', '\n'); keepempty=false)]
+  isempty(parts) && return nothing
+  findfirst(stanzas) do s
+    n = lowercase(s.name)
+    any(p -> p == n || startswith(p, n * "."), parts)
+  end
+end
+
+precompile_startup_hooks!() = begin
+  for tbl in (EACH_FRAME, BAR_PARTS, PAGE_TITLES)
+    for fn in values(tbl)
+      try Base.invokelatest(precompile, fn, (Editor,)) catch end
+    end
+  end
+  nothing
+end
+
+run_startup_stanza!(m::Module, path::AbstractString, stanza) = begin
+  try
+    Base.invokelatest(run_in, m, "\n"^(stanza.line - 1) * stanza.code, path)
+  catch err
+    error("Line $(err isa LoadError ? err.line : stanza.line) of $(basename(path)): $(trouble(err))")
+  end
+end
 
 """
 A new module for the code of the startup page, or of a folder's page, at
@@ -125,7 +184,11 @@ that fails stops the code after it, and `STARTUP[]` then says what failed.
 run_startup!(path=startup_page()) = begin
   m = code_module!(path)
   STARTUP[] = try
-    isfile(path) && Base.invokelatest(run_page!, m, path)
+    if isfile(path)
+      preload = EXT_CACHE_PRELOAD[]
+      preload === nothing || try Base.invokelatest(preload, join(last.(page_code(path)), "\n")) catch end
+      Base.invokelatest(run_page!, m, path)
+    end
     ("", time())
   catch err
     (trouble(err), time())
@@ -140,34 +203,70 @@ end
 Run the startup page on a background worker thread so the window opens at once,
 precompiling any newly registered `EACH_FRAME`, `BAR_PARTS` and `PAGE_TITLES`
 callbacks on that worker thread before handing off to thread 1.
+When `active` matches one of the `.lad` extensions in `startup.md`, that extension
+runs first and flushes immediately before the remaining extensions load.
 Falls back to synchronous `run_startup!` when running with fewer than 2 default threads.
 """
-start_startup_async!(path=startup_page()) = begin
+start_startup_async!(path=startup_page(); active::AbstractString="") = begin
   (isfile(path) && Threads.nthreads(:default) >= 2) || return run_startup!(path)
   # Create the startup module and snapshot built-in bar keys on thread 1 before spawning
   m = code_module!(path)
   sizehint!(FS.kinds, 128)
   STARTUP_BUILTIN_BAR_KEYS[] = Set{Symbol}(keys(BAR_PARTS))
   STARTUP_READY_TO_FLUSH[] = false
+  STARTUP_PARTIAL_FLUSH[] = false
   STARTUP_LOADING[] = true
+  stanzas = startup_stanzas(path)
+  first_idx = match_startup_stanza(stanzas, active)
+  ordered = if first_idx !== nothing && length(stanzas) > 1
+    [stanzas[first_idx]; stanzas[1:first_idx-1]; stanzas[first_idx+1:end]]
+  else
+    nothing
+  end
   STARTUP_TASK[] = Threads.@spawn begin
+    preload = EXT_CACHE_PRELOAD[]
+    all_code = try join(last.(page_code(path)), "\n") catch; "" end
     result = try
-      Base.invokelatest(run_page!, m, path)
+      if ordered !== nothing
+        # Run the active folder's extension first and let thread 1 refresh before loading the rest
+        preload === nothing || try Base.invokelatest(preload, ordered[1].code) catch end
+        run_startup_stanza!(m, path, ordered[1])
+        precompile_startup_hooks!()
+        wake = STARTUP_WAKE[]
+        if wake != C_NULL
+          STARTUP_PARTIAL_FLUSH[] = true
+          ccall(wake, Cvoid, ())
+          # Briefly wait for thread 1 to flush and refresh without racing FS.kinds
+          t0 = time()
+          while STARTUP_PARTIAL_FLUSH[] && time() - t0 < 0.1
+            sleep(0.002)
+          end
+        end
+        for stanza in @view ordered[2:end]
+          preload === nothing || try Base.invokelatest(preload, stanza.code) catch end
+          run_startup_stanza!(m, path, stanza)
+        end
+      else
+        preload === nothing || try Base.invokelatest(preload, all_code) catch end
+        Base.invokelatest(run_page!, m, path)
+      end
       ("", time())
     catch err
       (trouble(err), time())
     end
     # Precompile newly registered hooks off the UI thread so frame handoff doesn't stall
-    for tbl in (EACH_FRAME, BAR_PARTS, PAGE_TITLES)
-      for fn in values(tbl)
-        try Base.invokelatest(precompile, fn, (Editor,)) catch end
-      end
-    end
+    precompile_startup_hooks!()
     @lock STARTUP_BG_LOCK (STARTUP_BG_RESULT[] = result)
+    STARTUP_PARTIAL_FLUSH[] = false
     STARTUP_READY_TO_FLUSH[] = true
     STARTUP_LOADING[] = false
     wake = STARTUP_WAKE[]
     wake == C_NULL || ccall(wake, Cvoid, ())
+    # Build any missing `.lad` extension caches in the background after startup handoff is complete
+    builder = EXT_CACHE_BUILD[]
+    if isempty(result[1]) && builder !== nothing && !isempty(all_code)
+      try Base.invokelatest(builder, all_code) catch end
+    end
     nothing
   end
   m
@@ -214,6 +313,11 @@ result_tick!(e) = (r = said_result(e); r === nothing || stopped_tick!(e, :result
 "Finish background startup on thread 1, then show toasts for startup/folder page errors and command results"
 startup_tick!(e) = begin
   if STARTUP_LOADING[]
+    if Threads.atomic_xchg!(STARTUP_PARTIAL_FLUSH, false)
+      flush_icons!()
+      flush_commands!()
+      refresh_after_startup!()
+    end
     redraw_in!(e, 0.1)
   elseif Threads.atomic_xchg!(STARTUP_READY_TO_FLUSH, false)
     flush_icons!()
