@@ -584,7 +584,7 @@ const NEWS_WIDEST = 1140px
 
 "True when the window shows a front page of a folder of news, or an article of one, which have a newspaper's look"
 news_look(e) = begin
-  (term_page(e.buf) || cut_page(e.buf)) && return false
+  (term_page(e.buf) || cut_page(e.buf) || art_page(e.buf)) && return false
   o = page_object(e)
   o isa NewsFolder && return true
   o === nothing || return false

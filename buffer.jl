@@ -16,7 +16,7 @@
 @use "./merge" changes combine follow
 @use "./files/eml" => Eml
 @use "./files/remote" => Remote
-@use "./folder_page" MARKDOWN ZIPS CUTS
+@use "./folder_page" MARKDOWN ZIPS CUTS ARTS
 @use "./look" exports...
 @use "./flow" exports...
 @use "./blocks/schedule" => Schedules
@@ -25,7 +25,7 @@
 @use "./blocks/chart" => Charts
 @use "./blocks/save" => Saves
 
-export look, table_text, cut_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
+export look, table_text, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, Buffer, readonly, protected, isremote,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        READ, refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
@@ -138,8 +138,12 @@ pdf_text(b::Buffer) = b.view == :text && lowercase(splitext(b.path)[2]) == ".pdf
 cut_source(b::Buffer) = b.view == :text && lowercase(splitext(b.path)[2]) in CUTS && isfile(b.path) &&
                         (n = filesize(b.path); n == 0 || (n <= MOST_PAGE && text_file(b.path)))
 
-"True when the file is only shown. Ladder changes Markdown files, the files of code in `CODE_FILES`, CSV files, `.cut` text, and PDF `:text` form fields."
-readonly(b::Buffer) = !(b.view in (:markdown, :code) || table_text(b) || cut_source(b) || pdf_text(b))
+"True when `b` shows the text of a `.art` image project file that its page changes"
+art_source(b::Buffer) = b.view == :text && lowercase(splitext(b.path)[2]) in ARTS && isfile(b.path) &&
+                        (n = filesize(b.path); n == 0 || (n <= MOST_PAGE && text_file(b.path)))
+
+"True when the file is only shown. Ladder changes Markdown files, the files of code in `CODE_FILES`, CSV files, `.cut` text, `.art` text, and PDF `:text` form fields."
+readonly(b::Buffer) = !(b.view in (:markdown, :code) || table_text(b) || cut_source(b) || art_source(b) || pdf_text(b))
 
 """
 True when Ladder shows the file at `path` as a page and never changes it: the

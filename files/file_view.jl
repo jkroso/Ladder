@@ -176,7 +176,7 @@ end
 # --- what shows for each kind of file --------------------------------------------------------------
 
 "Every icon that `file_icon` can give, and those of a file that's only shown: of a binary file, and of the button that opens the file in its own app. The built app reads them all when it's made."
-const FILE_ICONS = ("file-earmark", "file-earmark-text", "file-earmark-image", "file-earmark-music", "file-earmark-play", "box", "terminal", "chat-text", "film",
+const FILE_ICONS = ("file-earmark", "file-earmark-text", "file-earmark-image", "file-earmark-music", "file-earmark-play", "box", "terminal", "chat-text", "film", "image",
                     "file-earmark-pdf", "file-earmark-zip", "file-earmark-spreadsheet", "file-earmark-font", "file-earmark-richtext",
                     "file-earmark-code", "file-earmark-binary", "box-arrow-up-right", "chevron-left", "chevron-right")
 
@@ -210,6 +210,9 @@ peek(l::Breadcrumb, path, ext, note) = begin
     return fillable(l, (:node, viewer), viewer, wide=:grow)
   elseif ext in CUTS
     viewer = video(l, path)
+    return fillable(l, (:node, viewer), viewer, wide=:grow)
+  elseif ext in ARTS
+    viewer = art_preview(l, path)
     return fillable(l, (:node, viewer), viewer, wide=:grow)
   elseif ext in TERMINALS
     return terminal(l, path)
@@ -339,6 +342,8 @@ look(path; tree=true) = begin
     return Buffer(path=path, view=:file)   # the session that it keeps: see "a session's file"
   elseif tree && ext in CUTS
     return Buffer(path=path, view=:file)   # the video editor for the .cut project file
+  elseif tree && ext in ARTS
+    return Buffer(path=path, view=:file)   # the image editor for the .art project file
   elseif !viewed(ext)
     shown = text_look(path)
     shown === nothing || return shown
@@ -364,7 +369,7 @@ table of the other. So has an HTML file: the page that its HTML makes.
 """
 file_views(b::Buffer) = begin
   (b.view in FILE_VIEWS && !isdir(b.path)) || return ()   # a folder that shows in the page has one way to show
-  (json_page(b) || html_page(b) || term_page(b) || chat_page(b) || cut_page(b) || pdf_page(b)) && return FILE_VIEWS
+  (json_page(b) || html_page(b) || term_page(b) || chat_page(b) || cut_page(b) || art_page(b) || pdf_page(b)) && return FILE_VIEWS
   ext = lowercase(splitext(b.path)[2])
   ext in TABLES ? (text_file(b.path) ? FILE_VIEWS : ()) :
   viewed(ext) || !text_file(b.path) ? () : FILE_VIEWS[1:3]
@@ -415,7 +420,7 @@ CSV file. A file that has no text shows as `look` shows it.
 look(path, view::Symbol) = begin
   view in (:file, :text) && table_edits(path) && return table_look(path, view)
   view == :text && lowercase(splitext(path)[2]) == ".pdf" && isfile(path) && return pdf_text_look(path)
-  if view == :text && lowercase(splitext(path)[2]) in CUTS && isfile(path) && (filesize(path) == 0 || (filesize(path) <= MOST_PAGE && text_file(path)))
+  if view == :text && lowercase(splitext(path)[2]) in (CUTS..., ARTS...) && isfile(path) && (filesize(path) == 0 || (filesize(path) <= MOST_PAGE && text_file(path)))
     lines = text(path)
     b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), view=:text, fixed=protected(path))
     b.sent = b.told
@@ -424,7 +429,7 @@ look(path, view::Symbol) = begin
   view == :bits && return Buffer(path=path, view=:bits, lines=bitlines(path), about=bits_about(path))
   view == :hex && return Buffer(path=path, view=:hex, lines=hexlines(path), about=hex_about(path))
   # A terminal's file is read each time, since its shell writes it while it shows
-  (view == :text && (text_file(path) || lowercase(splitext(path)[2]) in (TERMINALS..., CHATS..., CUTS...))) || return look(path)
+  (view == :text && (text_file(path) || lowercase(splitext(path)[2]) in (TERMINALS..., CHATS..., CUTS..., ARTS...))) || return look(path)
   something(text_look(path), look(path))
 end
 

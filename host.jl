@@ -47,6 +47,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object,
        pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
        cut_page, video_shown, videos, unsaved_videos, close_videos!, video_tick!, video,
+       art_page, art_shown, image_shown, images, unsaved_images, close_images!, image_tick!, art_preview,
        folder_pages!, find_object_again!
 
 "The editor of the window that `node`, a part of a page, is part of"
@@ -953,6 +954,30 @@ function video_tick! end
 
 "What shows the `.cut` video project at `path` under a path and in a `view` block"
 function video end
+
+"True when the page shows a `.art` image project file at one of its levels"
+function art_page end
+
+"True when the page shows a `.art` image project in the image editor"
+function art_shown end
+
+"True when the page shows an image editor (`ImageDirectory`, `.art`, or raster image)"
+function image_shown end
+
+"The image editors that are open in the window of `e`"
+function images end
+
+"The image editors of the window of `e` that have changes that aren't in their files"
+function unsaved_images end
+
+"Close every image editor of the window of `e`: the window has closed"
+function close_images! end
+
+"See to the image editors that the window doesn't show now"
+function image_tick! end
+
+"What shows the `.art` image project at `path` under a path and in a `view` block"
+function art_preview end
 
 "Run the `.ladder` page of the folder at `path`, and of each folder that it's in, when it waits"
 function folder_pages! end

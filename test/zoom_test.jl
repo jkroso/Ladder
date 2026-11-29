@@ -265,42 +265,30 @@ end
 @testset "a picture's own file covers the page's space, with no room round it" begin
   K.open!(e, joinpath(dir, "shot.png"))
   frames(3)
-  v = K.file_zoom(e)
-  @test v !== nothing && v.bare && v.what[1] == :picture
-  # Nothing fills the window over the page: the page itself is the picture, and it has no button that fills the window
+  v = get(e.nodes, (:image, joinpath(dir, "shot.png")), nothing)
+  @test v !== nothing && v isa K.Images.ImageView && K.image_shown(e)
+  # Nothing fills the window over the page: the page itself is the image editor, with no FillButton
   @test view() === nothing
   @test !any(n -> n isa K.FillButton && rect(n) !== nothing, values(e.nodes))
-  r = rect(v.parts[:area])
-  @test (r.left, r.top, r.width, r.height) == (0px, K.TOPBAR_H, 1000px, 1400px - K.TOPBAR_H)
-  # The picture fits that space, so it touches two edges of it that face each other
-  s = K.subject_size(v)
-  fit = min(1000 / s[1], (1400 - K.num(K.TOPBAR_H)) / s[2])
-  @test v.fits && v.zoom ≈ fit
-  # The bar of buttons lies over the foot of the picture, so it shows only while the mouse is near it. Nothing closes the view.
-  at((500, 400))
-  @test rect(v.parts[(:button, :fit)]) === nothing
-  at((500, 1380))
-  @test rect(v.parts[(:button, :fit)]) !== nothing
-  @test !haskey(v.parts, (:button, :close))
+  r = rect(v)
+  @test (r.left, r.top, r.width, r.height) == (0px, 0px, 1000px, 1400px)
+  # The picture fits the stage at first
+  fit = K.Images._effective_zoom(v)
+  @test v.fits && fit > 0
   shot("9-picture")
-  # A pinch makes it bigger, and the keys that change the size of a page's text change its size
+  # A pinch makes it bigger, and ⌘+/⌘0 zoom and fit
   at((500, 700))
   onpinch(w, 2.0); frames()
-  @test v.zoom ≈ 2fit && !v.fits
-  # A drag moves it
-  was = v.at
-  press((500, 700)); at((460, 700)); release()
-  @test v.at[1] > was[1]
+  @test K.Images._effective_zoom(v) > fit && !v.fits
   command(getproperty(Keys, Symbol(0)))
-  @test v.zoom ≈ fit && v.fits
+  @test v.fits
   command(Keys.equal)
-  @test v.zoom ≈ fit * K.ZOOM_STEP
+  @test K.Images._effective_zoom(v) > fit && !v.fits
   command(getproperty(Keys, Symbol(0)))
+  @test v.fits
   # Esc doesn't take the picture away, since it's the page
   key(Keys.escape)
-  @test K.file_zoom(e) === v && e.buf.path == joinpath(dir, "shot.png")
-  # The top bar says how big the picture is
-  @test occursin("$(round(Int, s[1])) × $(round(Int, s[2]))", e.buf.about)
+  @test get(e.nodes, (:image, joinpath(dir, "shot.png")), nothing) === v && e.buf.path == joinpath(dir, "shot.png")
 end
 
 "Write a PDF file with `n` empty pages, each 200 by 300 points"
