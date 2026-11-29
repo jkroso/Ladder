@@ -2,8 +2,9 @@
 # and canonical formatter. Run with:
 # `julia -O0 --project=. test/cut_test.jl`
 
-@use Test: @test, @testset
+@use Test: @test, @testset, @test_throws
 @use "../video/cut" => Cuts
+@use "../video/commands" => Commands
 
 @testset "timecodes" begin
   # Seconds and fractions
@@ -456,4 +457,640 @@ end
   @test cut.clips[1].fx["blur"] == 1.0
   @test length(cut.clips[1].cues) == 1
   @test length(cut.clips[1].extra) == 1
+end
+
+@testset "Commands: Document lifecycle, open/save/reload" begin
+  doc = Commands.Document()
+  @test doc.path == ""
+  @test doc.cursor == 0 && doc.saved_cursor == 0 && doc.version == 0
+  @test !Commands.edited(doc)
+  @test !Commands.can_undo(doc) && !Commands.can_redo(doc)
+  @test Commands.undo_label(doc) == "" && Commands.redo_label(doc) == ""
+  @test !Commands.undo!(doc) && !Commands.redo!(doc)
+
+  mktempdir() do dir
+    missing_path = joinpath(dir, "new.cut")
+    d_new = Commands.open_document(missing_path)
+    @test d_new.path == missing_path
+    @test isempty(d_new.cut.clips) && isempty(d_new.warnings)
+    @test !Commands.edited(d_new)
+
+    Commands.add_clip!(d_new; id="c1", kind=:video, src="a.mp4", at=0.0, in_pt=0.0, out_pt=5.0)
+    @test Commands.edited(d_new)
+    Commands.save!(d_new)
+    @test !Commands.edited(d_new)
+    @test isfile(missing_path)
+
+    # Re-open saved file
+    d_loaded = Commands.open_document(missing_path)
+    @test length(d_loaded.cut.clips) == 1
+    @test d_loaded.cut.clips[1].id == "c1"
+    @test isempty(d_loaded.warnings)
+    @test !Commands.edited(d_loaded)
+
+    # Reload from raw text (with warning) resets history and clears edited
+    Commands.add_clip!(d_loaded; id="c2", kind=:text, text="Hi", at=5.0)
+    @test Commands.edited(d_loaded) && Commands.can_undo(d_loaded)
+    v_before = d_loaded.version
+    Commands.reload_text!(d_loaded, "size: 1280x720\nfps: -1\nclip reloaded\n  text: \"Ok\"\n  at: 0:00 for 2s\n")
+    @test d_loaded.cut.width == 1280 && d_loaded.cut.height == 720
+    @test length(d_loaded.cut.clips) == 1 && d_loaded.cut.clips[1].id == "reloaded"
+    @test length(d_loaded.warnings) == 1
+    @test !Commands.can_undo(d_loaded) && !Commands.can_redo(d_loaded)
+    @test d_loaded.cursor == 0 && d_loaded.saved_cursor == 0
+    @test !Commands.edited(d_loaded)
+    @test d_loaded.version == v_before + 1
+  end
+
+  # Saving without path throws
+  @test_throws ErrorException Commands.save!(doc)
+end
+
+@testset "Commands: undo/redo, rollback, saved_cursor, MAX_HISTORY, nested batch!" begin
+  doc = Commands.Document()
+  Commands.add_clip!(doc; id="a", kind=:video, src="a.mp4", at=0.0, in_pt=0.0, out_pt=4.0)
+  Commands.add_clip!(doc; id="b", kind=:video, src="b.mp4", at=4.0, in_pt=0.0, out_pt=4.0)
+  @test doc.cursor == 2 && Commands.edited(doc)
+  @test Commands.can_undo(doc) && !Commands.can_redo(doc)
+  @test !isempty(Commands.undo_label(doc))
+
+  # Save at cursor 2, undo to 1, branch with a new edit -> saved_cursor becomes -1
+  Commands.mark_saved!(doc)
+  @test !Commands.edited(doc)
+  @test Commands.undo!(doc)
+  @test doc.cursor == 1 && Commands.edited(doc) && Commands.can_redo(doc)
+  @test !isempty(Commands.redo_label(doc))
+  Commands.add_clip!(doc; id="c", kind=:video, src="c.mp4", at=4.0, in_pt=0.0, out_pt=3.0)
+  @test doc.saved_cursor == -1
+  @test Commands.edited(doc)
+  @test !Commands.can_redo(doc)
+  # Undoing back to cursor 0 still shows edited == true because saved branch was truncated
+  @test Commands.undo!(doc)
+  @test Commands.undo!(doc)
+  @test doc.cursor == 0 && Commands.edited(doc)
+
+  # Redo back to cursor 2 restores "c", not "b"
+  @test Commands.redo!(doc) && Commands.redo!(doc)
+  @test Commands.find_clip(doc.cut, "c") !== nothing
+  @test Commands.find_clip(doc.cut, "b") === nothing
+
+  # Rollback on error inside commit!
+  v_before = doc.version
+  len_before = length(doc.history)
+  @test_throws ErrorException Commands.commit!(doc, "Fail op") do cut
+    cut.width = 640
+    error("boom")
+  end
+  @test doc.cut.width == 1920
+  @test doc.version == v_before
+  @test length(doc.history) == len_before
+
+  # Nested batch! collapses into a single history entry
+  doc2 = Commands.Document()
+  Commands.batch!(doc2, "Outer batch") do
+    Commands.add_clip!(doc2; id="x", kind=:video, src="x.mp4", at=0.0, in_pt=0.0, out_pt=5.0)
+    Commands.batch!(doc2, "Inner batch") do
+      Commands.move_clip!(doc2, "x"; at=2.0)
+      Commands.set_prop!(doc2, "x"; opacity=0.5)
+    end
+  end
+  @test length(doc2.history) == 1
+  @test doc2.history[1].label == "Outer batch"
+  @test doc2.batch_depth == 0 && doc2.batch_before === nothing
+  @test Commands.find_clip(doc2.cut, "x").at == 2.0
+  @test Commands.find_clip(doc2.cut, "x").opacity == 0.5
+  @test Commands.undo!(doc2)
+  @test isempty(doc2.cut.clips)
+  @test Commands.redo!(doc2)
+  @test Commands.find_clip(doc2.cut, "x").at == 2.0
+
+  # Failed nested batch! rolls back everything cleanly
+  @test_throws ErrorException Commands.batch!(doc2, "Failing outer") do
+    Commands.move_clip!(doc2, "x"; at=10.0)
+    Commands.batch!(doc2, "Failing inner") do
+      Commands.set_prop!(doc2, "x"; opacity=0.1)
+      error("inner failure")
+    end
+  end
+  @test doc2.batch_depth == 0 && doc2.batch_before === nothing
+  @test Commands.find_clip(doc2.cut, "x").at == 2.0
+  @test Commands.find_clip(doc2.cut, "x").opacity == 0.5
+  @test length(doc2.history) == 1
+
+  # MAX_HISTORY trimming adjusts cursor and saved_cursor cleanly
+  doc3 = Commands.Document()
+  Commands.mark_saved!(doc3) # saved_cursor == 0
+  for i in 1:(Commands.MAX_HISTORY + 5)
+    Commands.commit!(doc3, "Step $i") do cut
+      cut.width = 1000 + i
+    end
+  end
+  @test length(doc3.history) == Commands.MAX_HISTORY
+  @test doc3.cursor == Commands.MAX_HISTORY
+  @test doc3.saved_cursor == -1  # initial saved state fell off the back
+  @test Commands.edited(doc3)
+
+  # When saved_cursor is within retained window, trimming shifts it down accurately
+  doc4 = Commands.Document()
+  for i in 1:10
+    Commands.commit!(doc4, "Step $i") do cut
+      cut.width = 1000 + i
+    end
+  end
+  Commands.mark_saved!(doc4) # saved_cursor == 10
+  for i in 11:(Commands.MAX_HISTORY + 3)
+    Commands.commit!(doc4, "Step $i") do cut
+      cut.width = 1000 + i
+    end
+  end
+  @test length(doc4.history) == Commands.MAX_HISTORY
+  @test doc4.saved_cursor == 7 # 10 - 3
+  @test Commands.edited(doc4)
+  # Undo back to cursor == 7 -> state matches saved state (width == 1010) and edited == false
+  while doc4.cursor > 7
+    Commands.undo!(doc4)
+  end
+  @test doc4.cut.width == 1010
+  @test !Commands.edited(doc4)
+end
+
+@testset "Commands: add_clip!, move_clip!, delete_clips! (normal & ripple)" begin
+  doc = Commands.Document()
+  @test Commands.min_dur(doc.cut) ≈ 1.0 / 30.0
+
+  # Auto unique IDs and defaults
+  c1 = Commands.add_clip!(doc; kind=:video, src="a.mp4", at=0.0, in_pt=0.0, out_pt=4.0)
+  @test c1.id == "clip-1" && c1.dur ≈ 4.0 && c1.track == "v1"
+
+  c2 = Commands.add_clip!(doc, Cuts.Clip(id="clip-1", kind=:video, src="b.mp4", at=4.0, in_pt=0.0, out_pt=4.0, dur=4.0))
+  @test c2.id == "clip-1-2"
+
+  ca = Commands.add_clip!(doc; id="bgm", kind=:audio, src="song.mp3", at=0.0, in_pt=0.0, out_pt=10.0)
+  @test ca.track == "a1" && ca.dur ≈ 10.0
+
+  ct = Commands.add_clip!(doc; id="title", kind=:text, text="Hello", at=1.0)
+  @test ct.dur ≈ 3.0 && ct.track == "v1"
+
+  # Empty placeholder captions clip allowed with dur=0
+  cc = Commands.add_clip!(doc, Cuts.Clip(id="empty-subs", kind=:captions))
+  @test cc.dur == 0.0
+
+  # Validation rejections
+  @test_throws ErrorException Commands.add_clip!(doc; kind=:video, src="a.mp4", at=-1.0, dur=2.0)
+  @test_throws ErrorException Commands.add_clip!(doc; kind=:video, src="a.mp4", at=0.0, dur=0.001)
+  @test_throws ErrorException Commands.add_clip!(doc; kind=:video, src="a.mp4", at=0.0, dur=2.0, speed=0.0)
+  @test_throws ErrorException Commands.add_clip!(doc; kind=:video, src="a.mp4", at=0.0, dur=2.0, speed=-1.0)
+
+  # move_clip!
+  Commands.move_clip!(doc, "title"; at=2.5, track="v2")
+  @test Commands.find_clip(doc.cut, "title").at == 2.5
+  @test Commands.find_clip(doc.cut, "title").track == "v2"
+  @test_throws ErrorException Commands.move_clip!(doc, "title"; at=-0.5)
+  @test_throws ErrorException Commands.move_clip!(doc, "title"; track="")
+  @test_throws ErrorException Commands.move_clip!(doc, "missing"; at=1.0)
+
+  # Locked clip cannot be moved or deleted
+  Commands.set_prop!(doc, "title"; lock=true)
+  @test_throws ErrorException Commands.move_clip!(doc, "title"; at=3.0)
+  @test_throws ErrorException Commands.delete_clips!(doc, ["title"])
+  @test Commands.find_clip(doc.cut, "title") !== nothing
+
+  # Ripple delete tests
+  rdoc = Commands.Document()
+  Commands.add_clip!(rdoc; id="a", kind=:video, src="a.mp4", at=0.0, in_pt=0.0, out_pt=4.0)
+  Commands.add_clip!(rdoc; id="b", kind=:video, src="b.mp4", at=4.0, in_pt=0.0, out_pt=3.0)
+  Commands.add_clip!(rdoc; id="c", kind=:video, src="c.mp4", at=7.0, in_pt=0.0, out_pt=5.0)
+  Commands.add_clip!(rdoc; id="d", kind=:video, src="d.mp4", at=12.0, in_pt=0.0, out_pt=2.0)
+  Commands.add_clip!(rdoc; id="aud", kind=:audio, src="m.wav", at=4.0, in_pt=0.0, out_pt=6.0)
+
+  # Lock upstream clip "a": ripple deleting "b" does NOT move "a", so it succeeds
+  Commands.set_prop!(rdoc, "a"; lock=true)
+  n = Commands.delete_clips!(rdoc, ["b"]; ripple=true)
+  @test n == 1
+  @test Commands.find_clip(rdoc.cut, "b") === nothing
+  @test Commands.find_clip(rdoc.cut, "a").at ≈ 0.0
+  @test Commands.find_clip(rdoc.cut, "c").at ≈ 4.0
+  @test Commands.find_clip(rdoc.cut, "d").at ≈ 9.0
+  @test Commands.find_clip(rdoc.cut, "aud").at ≈ 4.0  # different track untouched
+  Commands.undo!(rdoc)
+
+  # Lock downstream clip "d": ripple deleting "b" would have to move "d" -> reject & rollback!
+  Commands.set_prop!(rdoc, "d"; lock=true)
+  @test_throws ErrorException Commands.delete_clips!(rdoc, ["b"]; ripple=true)
+  @test Commands.find_clip(rdoc.cut, "b") !== nothing
+  @test Commands.find_clip(rdoc.cut, "c").at ≈ 7.0
+  Commands.set_prop!(rdoc, "d"; lock=false)
+
+  # Non-contiguous multi-clip ripple delete ("b" [4..7] and "d" [12..14])
+  # Plus another clip after "d" to verify both gaps close
+  Commands.add_clip!(rdoc; id="e", kind=:video, src="e.mp4", at=14.0, in_pt=0.0, out_pt=3.0)
+  n2 = Commands.delete_clips!(rdoc, ["b", "d"]; ripple=true)
+  @test n2 == 2
+  @test Commands.find_clip(rdoc.cut, "c").at ≈ 4.0
+  @test Commands.find_clip(rdoc.cut, "e").at ≈ 9.0
+
+  # Ripple delete rejects when a surviving clip crosses into removed interval
+  xdoc = Commands.Document()
+  Commands.add_clip!(xdoc; id="del", kind=:video, src="a.mp4", at=2.0, in_pt=0.0, out_pt=6.0)
+  Commands.add_clip!(xdoc; id="cross", kind=:video, src="b.mp4", at=4.0, in_pt=0.0, out_pt=5.0)
+  @test_throws ErrorException Commands.delete_clips!(xdoc, ["del"]; ripple=true)
+  @test Commands.find_clip(xdoc.cut, "del") !== nothing
+end
+
+@testset "Commands: trim_clip! (normal, ripple, speed, clamping)" begin
+  doc = Commands.Document()
+  Commands.add_clip!(doc; id="v1", kind=:video, src="a.mp4", at=2.0, in_pt=2.0, out_pt=12.0, speed=2.0)
+  # dur = (12 - 2) / 2 = 5.0, occupies [2.0, 7.0]
+  Commands.add_clip!(doc; id="v2", kind=:video, src="b.mp4", at=7.0, in_pt=0.0, out_pt=4.0)
+
+  # Normal in_delta (+1.0s): in_pt advances by 1*2 = 2 -> 4.0, dur becomes 4.0, at becomes 3.0; v2 stays at 7.0
+  Commands.trim_clip!(doc, "v1"; in_delta=1.0)
+  v1 = Commands.find_clip(doc.cut, "v1")
+  @test v1.in_pt ≈ 4.0 && v1.out_pt ≈ 12.0 && v1.dur ≈ 4.0 && v1.at ≈ 3.0
+  @test Commands.find_clip(doc.cut, "v2").at ≈ 7.0
+
+  # Extend left past in_pt == 0 (-5.0s requested, only 4.0/2.0 = 2.0s available before in_pt hits 0)
+  Commands.trim_clip!(doc, "v1"; in_delta=-5.0)
+  v1 = Commands.find_clip(doc.cut, "v1")
+  @test v1.in_pt ≈ 0.0 && v1.dur ≈ 6.0 && v1.at ≈ 1.0
+
+  # Ripple in_delta (+1.0s): at stays at 1.0, in_pt -> 2.0, dur -> 5.0, v2 shifts left by 1.0 -> 6.0
+  Commands.trim_clip!(doc, "v1"; in_delta=1.0, ripple=true)
+  v1 = Commands.find_clip(doc.cut, "v1")
+  @test v1.at ≈ 1.0 && v1.in_pt ≈ 2.0 && v1.dur ≈ 5.0
+  @test Commands.find_clip(doc.cut, "v2").at ≈ 6.0
+
+  # Ripple out_delta (-2.0s): dur -> 3.0, out_pt -> 12 - 4 = 8.0, v2 shifts left by 2.0 -> 4.0
+  Commands.trim_clip!(doc, "v1"; out_delta=-2.0, ripple=true)
+  v1 = Commands.find_clip(doc.cut, "v1")
+  @test v1.dur ≈ 3.0 && v1.out_pt ≈ 8.0 && v1.at ≈ 1.0
+  @test Commands.find_clip(doc.cut, "v2").at ≈ 4.0
+
+  # Ripple out_delta (+1.5s): dur -> 4.5, out_pt -> 11.0, v2 shifts right by 1.5 -> 5.5
+  Commands.trim_clip!(doc, "v1"; out_delta=1.5, ripple=true)
+  v1 = Commands.find_clip(doc.cut, "v1")
+  @test v1.dur ≈ 4.5 && v1.out_pt ≈ 11.0
+  @test Commands.find_clip(doc.cut, "v2").at ≈ 5.5
+
+  # Trimming below min_dur rejects
+  @test_throws ErrorException Commands.trim_clip!(doc, "v1"; out_delta=-4.49)
+  @test_throws ErrorException Commands.trim_clip!(doc, "v1"; in_delta=4.49)
+
+  # Ripple trim rejects if downstream clip is locked
+  Commands.set_prop!(doc, "v2"; lock=true)
+  @test_throws ErrorException Commands.trim_clip!(doc, "v1"; out_delta=-1.0, ripple=true)
+  @test Commands.find_clip(doc.cut, "v1").dur ≈ 4.5
+  @test Commands.find_clip(doc.cut, "v2").at ≈ 5.5
+end
+
+@testset "Commands: split_clip! (video & captions) and slip_clip!" begin
+  doc = Commands.Document()
+  Commands.add_clip!(doc; id="intro", kind=:video, src="talk.mp4", at=1.0, in_pt=2.0, out_pt=14.0,
+                     speed=1.5, fade_in=1.0, fade_out=1.0)
+  # dur = 12 / 1.5 = 8.0, occupies [1.0, 9.0]
+
+  head, tail = Commands.split_clip!(doc, "intro", 4.0)
+  @test head.id == "intro" && tail.id == "intro-2"
+  @test head.at ≈ 1.0 && head.dur ≈ 3.0
+  @test head.in_pt ≈ 2.0 && head.out_pt ≈ 2.0 + 3.0 * 1.5
+  @test head.fade_in ≈ 1.0 && head.fade_out == 0.0
+  @test tail.at ≈ 4.0 && tail.dur ≈ 5.0
+  @test tail.in_pt ≈ 6.5 && tail.out_pt ≈ 14.0
+  @test tail.fade_in == 0.0 && tail.fade_out ≈ 1.0
+
+  # Splitting too close to edges rejects
+  @test_throws ErrorException Commands.split_clip!(doc, "intro", 1.01)
+  @test_throws ErrorException Commands.split_clip!(doc, "intro", 3.99)
+  @test_throws ErrorException Commands.split_clip!(doc, "intro", 0.5)
+
+  # Split with explicit tail_id and fade clamping
+  head2, tail2 = Commands.split_clip!(doc, "intro", 1.5; tail_id="mid")
+  @test tail2.id == "mid"
+  @test head2.dur ≈ 0.5 && head2.fade_in ≈ 0.5  # clamped from 1.0 to 0.5
+
+  # Split captions clip cleanly across boundary
+  cues = [
+    Cuts.CaptionCue(0.0, 2.0, "Before"),
+    Cuts.CaptionCue(2.5, 5.5, "Straddling"),
+    Cuts.CaptionCue(6.0, 8.0, "After"),
+  ]
+  Commands.add_clip!(doc; id="subs", kind=:captions, track="v3", at=10.0, dur=8.0, cues=cues)
+  ch, ct = Commands.split_clip!(doc, "subs", 14.0)  # local_split = 4.0
+  @test ch.at ≈ 10.0 && ch.dur ≈ 4.0
+  @test ct.at ≈ 14.0 && ct.dur ≈ 4.0
+  @test ch.cues == [Cuts.CaptionCue(0.0, 2.0, "Before"), Cuts.CaptionCue(2.5, 4.0, "Straddling")]
+  @test ct.cues == [Cuts.CaptionCue(0.0, 1.5, "Straddling"), Cuts.CaptionCue(2.0, 4.0, "After")]
+
+  # slip_clip!
+  sdoc = Commands.Document()
+  Commands.add_clip!(sdoc; id="v", kind=:video, src="a.mp4", at=3.0, in_pt=2.0, out_pt=10.0, speed=2.0)
+  # dur = 4.0, src_dur = 8.0
+  Commands.slip_clip!(sdoc, "v", 1.0) # shift = +2.0
+  v = Commands.find_clip(sdoc.cut, "v")
+  @test v.at ≈ 3.0 && v.dur ≈ 4.0 && v.in_pt ≈ 4.0 && v.out_pt ≈ 12.0
+
+  # Slip backward past 0 clamps in_pt to 0 while keeping src_dur == 8.0
+  Commands.slip_clip!(sdoc, "v", -10.0)
+  v = Commands.find_clip(sdoc.cut, "v")
+  @test v.at ≈ 3.0 && v.dur ≈ 4.0 && v.in_pt ≈ 0.0 && v.out_pt ≈ 8.0
+
+  # Cannot slip text clip or locked clip
+  Commands.add_clip!(sdoc; id="t", kind=:text, text="Hi", at=0.0)
+  @test_throws ErrorException Commands.slip_clip!(sdoc, "t", 1.0)
+  Commands.set_prop!(sdoc, "v"; lock=true)
+  @test_throws ErrorException Commands.slip_clip!(sdoc, "v", 1.0)
+end
+
+@testset "Commands: set_prop! (lock toggle, speed recalc, validation)" begin
+  doc = Commands.Document()
+  Commands.add_clip!(doc; id="v", kind=:video, src="a.mp4", at=0.0, in_pt=2.0, out_pt=10.0)
+  @test Commands.find_clip(doc.cut, "v").dur ≈ 8.0
+
+  # Speed change recalculates dur
+  Commands.set_prop!(doc, "v"; speed=2.0)
+  v = Commands.find_clip(doc.cut, "v")
+  @test v.speed ≈ 2.0 && v.dur ≈ 4.0
+
+  # Speed change with explicit dur keeps explicit dur
+  Commands.set_prop!(doc, "v"; speed=1.0, dur=5.0)
+  v = Commands.find_clip(doc.cut, "v")
+  @test v.speed ≈ 1.0 && v.dur ≈ 5.0
+
+  # Various valid properties
+  Commands.set_prop!(doc, "v";
+    gain_db=-6.0, muted=true, on=false, opacity=0.75, scale=1.2,
+    pos="bottom-left", crop=(0.1, 0.0, 0.1, 0.0), fade_in=0.5, fade_out=0.25,
+    fx=Dict("blur" => 3.0), fit="contain", track="v2"
+  )
+  v = Commands.find_clip(doc.cut, "v")
+  @test v.gain_db ≈ -6.0 && v.muted && !v.on && v.opacity ≈ 0.75 && v.scale ≈ 1.2
+  @test v.pos == "bottom-left" && v.crop == (0.1, 0.0, 0.1, 0.0)
+  @test v.fade_in ≈ 0.5 && v.fade_out ≈ 0.25 && v.fx["blur"] ≈ 3.0
+  @test v.fit == "contain" && v.track == "v2"
+
+  Commands.set_prop!(doc, "v"; pos=(12.0, -4.5), crop=nothing)
+  @test Commands.find_clip(doc.cut, "v").pos == (12.0, -4.5)
+  @test Commands.find_clip(doc.cut, "v").crop === nothing
+
+  # Lock & unlock rules
+  Commands.set_prop!(doc, "v"; lock=true)
+  @test Commands.find_clip(doc.cut, "v").lock
+  @test_throws ErrorException Commands.set_prop!(doc, "v"; opacity=0.2)
+  @test_throws ErrorException Commands.set_prop!(doc, "v"; lock=false, opacity=0.2)
+  @test Commands.find_clip(doc.cut, "v").lock  # still locked after failed edit
+  Commands.set_prop!(doc, "v"; lock=false)
+  @test !Commands.find_clip(doc.cut, "v").lock
+  Commands.set_prop!(doc, "v"; opacity=0.2)
+  @test Commands.find_clip(doc.cut, "v").opacity ≈ 0.2
+
+  # Unknown prop and invalid values reject
+  @test_throws ErrorException Commands.set_prop!(doc, "v"; nonexistent=1)
+  @test_throws ErrorException Commands.set_prop!(doc, "v"; opacity=1.5)
+  @test_throws ErrorException Commands.set_prop!(doc, "v"; fit="stretch")
+  @test_throws ErrorException Commands.set_prop!(doc, "v"; align="justify")
+end
+
+@testset "Commands: cut_ranges! (keep=false and keep=true)" begin
+  # keep=false with overlapping/unsorted ranges inside a single clip
+  doc = Commands.Document()
+  Commands.add_clip!(doc; id="talk", kind=:video, src="talk.mp4", at=0.0, in_pt=0.0, out_pt=20.0)
+  Commands.add_clip!(doc; id="bgm", kind=:audio, src="bgm.wav", at=0.0, in_pt=0.0, out_pt=20.0)
+
+  hist_before = length(doc.history)
+  Commands.cut_ranges!(doc, [(10.0, 14.0), (2.0, 5.0), (4.0, 6.0)]; keep=false, track="v1")
+  # Merged removed intervals: [2, 6] (4s) and [10, 14] (4s) -> kept: [0..2], [6..10], [14..20] = 12s
+  @test length(doc.history) == hist_before + 1  # single batch undo entry!
+  v1_clips = sort(filter(c -> c.track == "v1", doc.cut.clips); by=c -> c.at)
+  @test length(v1_clips) == 3
+  @test v1_clips[1].at ≈ 0.0 && v1_clips[1].dur ≈ 2.0 && v1_clips[1].in_pt ≈ 0.0 && v1_clips[1].out_pt ≈ 2.0
+  @test v1_clips[2].at ≈ 2.0 && v1_clips[2].dur ≈ 4.0 && v1_clips[2].in_pt ≈ 6.0 && v1_clips[2].out_pt ≈ 10.0
+  @test v1_clips[3].at ≈ 6.0 && v1_clips[3].dur ≈ 6.0 && v1_clips[3].in_pt ≈ 14.0 && v1_clips[3].out_pt ≈ 20.0
+  # Audio track untouched
+  @test Commands.find_clip(doc.cut, "bgm").dur ≈ 20.0
+
+  # Single undo restores original clip completely
+  @test Commands.undo!(doc)
+  @test length(filter(c -> c.track == "v1", doc.cut.clips)) == 1
+  @test Commands.find_clip(doc.cut, "talk").dur ≈ 20.0
+
+  # keep=true: keep only [2..5] and [12..16] -> tightly joined at [0..3] and [3..7]
+  Commands.cut_ranges!(doc, [(12.0, 16.0), (2.0, 5.0)]; keep=true, track="v1")
+  v1_kept = sort(filter(c -> c.track == "v1", doc.cut.clips); by=c -> c.at)
+  @test length(v1_kept) == 2
+  @test v1_kept[1].at ≈ 0.0 && v1_kept[1].dur ≈ 3.0 && v1_kept[1].in_pt ≈ 2.0 && v1_kept[1].out_pt ≈ 5.0
+  @test v1_kept[2].at ≈ 3.0 && v1_kept[2].dur ≈ 4.0 && v1_kept[2].in_pt ≈ 12.0 && v1_kept[2].out_pt ≈ 16.0
+
+  # Undo once restores [0..20]
+  @test Commands.undo!(doc)
+  @test Commands.find_clip(doc.cut, "talk").dur ≈ 20.0
+
+  # Locked clip on track rejects and rolls back entire cut_ranges!
+  Commands.set_prop!(doc, "talk"; lock=true)
+  @test_throws ErrorException Commands.cut_ranges!(doc, [(2.0, 5.0)]; keep=false, track="v1")
+  @test length(filter(c -> c.track == "v1", doc.cut.clips)) == 1
+  @test Commands.find_clip(doc.cut, "talk").dur ≈ 20.0
+
+  # Multi-clip + gap with keep=true joins kept pieces tightly and clears empty ranges
+  gdoc = Commands.Document()
+  Commands.add_clip!(gdoc; id="a", kind=:video, src="a.mp4", at=0.0, in_pt=0.0, out_pt=4.0)
+  Commands.add_clip!(gdoc; id="b", kind=:video, src="b.mp4", at=6.0, in_pt=0.0, out_pt=4.0)
+  Commands.cut_ranges!(gdoc, [(1.0, 3.0), (7.0, 9.0)]; keep=true, track="v1")
+  gclips = sort(filter(c -> c.track == "v1", gdoc.cut.clips); by=c -> c.at)
+  @test length(gclips) == 2
+  @test gclips[1].at ≈ 0.0 && gclips[1].dur ≈ 2.0 && gclips[1].in_pt ≈ 1.0 && gclips[1].out_pt ≈ 3.0
+  @test gclips[2].at ≈ 2.0 && gclips[2].dur ≈ 2.0 && gclips[2].in_pt ≈ 1.0 && gclips[2].out_pt ≈ 3.0
+
+  # keep=true with empty ranges clears the track
+  Commands.cut_ranges!(gdoc, Tuple{Float64,Float64}[]; keep=true, track="v1")
+  @test isempty(gdoc.cut.clips)
+  Commands.undo!(gdoc)
+  @test length(gdoc.cut.clips) == 2
+
+  # Caught inner error inside batch! rolls back inner partial mutation
+  bdoc = Commands.Document()
+  Commands.add_clip!(bdoc; id="k", kind=:video, src="k.mp4", at=0.0, in_pt=2.0, out_pt=6.0)
+  Commands.batch!(bdoc, "Outer survives inner failure") do
+    Commands.set_prop!(bdoc, "k"; opacity=0.8)
+    try
+      Commands.batch!(bdoc, "Inner fail") do
+        Commands.set_prop!(bdoc, "k"; opacity=0.3, out_pt=1.0) # out_pt < in_pt fails
+      end
+    catch
+    end
+  end
+  @test Commands.find_clip(bdoc.cut, "k").opacity ≈ 0.8
+  @test Commands.find_clip(bdoc.cut, "k").out_pt ≈ 6.0
+end
+
+@testset "Commands: markers, work range, project settings" begin
+  doc = Commands.Document()
+  Commands.add_marker!(doc, 2.5, "Intro"; color="#ff0000")
+  Commands.add_marker!(doc, 10.0, "Demo")
+  @test length(doc.cut.markers) == 2
+  @test doc.cut.markers[1] == Cuts.Marker(2.5, "Intro", "#ff0000")
+  @test_throws ErrorException Commands.add_marker!(doc, -1.0, "Bad")
+
+  # Delete by index and by at
+  Commands.delete_marker!(doc, 1)
+  @test length(doc.cut.markers) == 1 && doc.cut.markers[1].label == "Demo"
+  Commands.delete_marker!(doc; at=10.0)
+  @test isempty(doc.cut.markers)
+  @test_throws ErrorException Commands.delete_marker!(doc, 1)
+  @test_throws ErrorException Commands.delete_marker!(doc; at=5.0)
+
+  # Work range
+  Commands.set_work!(doc, (1.0, 12.5))
+  @test doc.cut.work == (1.0, 12.5)
+  Commands.set_work!(doc, nothing)
+  @test doc.cut.work === nothing
+  @test_throws ErrorException Commands.set_work!(doc, (10.0, 5.0))
+  @test_throws ErrorException Commands.set_work!(doc, (-1.0, 5.0))
+
+  # Project settings
+  Commands.set_project!(doc; width=1280, height=720, fps=60, bg="#112233")
+  @test doc.cut.width == 1280 && doc.cut.height == 720
+  @test doc.cut.fps == 60.0 && doc.cut.bg == "#112233"
+  @test_throws ErrorException Commands.set_project!(doc; width=0)
+  @test_throws ErrorException Commands.set_project!(doc; fps=-30)
+  @test_throws ErrorException Commands.set_project!(doc; bg="")
+
+  # Undo reverts project settings
+  @test Commands.undo!(doc)
+  @test doc.cut.width == 1920 && doc.cut.fps == 30.0
+end
+
+@testset "Commands: review regressions (atomic save, captions trim, validation, no-ops, batch guards)" begin
+  # 1. Atomic save!(doc, new_path) creates parent dirs, updates path, leaves no stray temp files
+  mktempdir() do dir
+    doc = Commands.Document()
+    Commands.add_clip!(doc; id="a", kind=:text, text="Hello", at=0.0)
+    target = joinpath(dir, "nested", "project.cut")
+    Commands.save!(doc, target)
+    @test doc.path == target
+    @test !Commands.edited(doc)
+    @test isfile(target)
+    @test readdir(joinpath(dir, "nested")) == ["project.cut"]
+    # Overwriting an existing file atomically also leaves only the target file
+    Commands.set_prop!(doc, "a"; text="Updated")
+    @test Commands.edited(doc)
+    Commands.save!(doc)
+    @test !Commands.edited(doc)
+    @test readdir(joinpath(dir, "nested")) == ["project.cut"]
+    @test occursin("Updated", read(target, String))
+  end
+
+  # 2. split_clip! with explicit dur > (out_pt - in_pt)/speed keeps tail.out_pt >= tail.in_pt
+  sdoc = Commands.Document()
+  Commands.add_clip!(sdoc, Cuts.Clip(id="v", kind=:video, src="a.mp4", at=0.0, dur=10.0,
+                                     in_pt=0.0, out_pt=4.0, speed=1.0))
+  h, t = Commands.split_clip!(sdoc, "v", 6.0)
+  @test h.in_pt ≈ 0.0 && h.out_pt ≈ 6.0 && h.dur ≈ 6.0
+  @test t.in_pt ≈ 6.0 && t.out_pt ≈ 6.0 && t.out_pt >= t.in_pt && t.dur ≈ 4.0
+
+  # 3. trim_clip! on :captions shifts cues and clips/drops outside [0, new_dur]
+  cdoc = Commands.Document()
+  cues = [
+    Cuts.CaptionCue(0.0, 2.0, "A"),
+    Cuts.CaptionCue(2.0, 5.0, "B"),
+    Cuts.CaptionCue(6.0, 8.0, "C"),
+  ]
+  Commands.add_clip!(cdoc; id="caps", kind=:captions, track="v3", at=2.0, dur=8.0, cues=cues)
+  # Left trim inward by +3.0 -> A dropped, B clipped to [0, 2], C shifted to [3, 5]
+  Commands.trim_clip!(cdoc, "caps"; in_delta=3.0)
+  caps = Commands.find_clip(cdoc.cut, "caps")
+  @test caps.at ≈ 5.0 && caps.dur ≈ 5.0
+  @test caps.cues == [Cuts.CaptionCue(0.0, 2.0, "B"), Cuts.CaptionCue(3.0, 5.0, "C")]
+  # Right trim inward by -1.5 (new_dur = 3.5) -> C clipped to [3.0, 3.5]
+  Commands.trim_clip!(cdoc, "caps"; out_delta=-1.5)
+  caps = Commands.find_clip(cdoc.cut, "caps")
+  @test caps.dur ≈ 3.5
+  @test caps.cues == [Cuts.CaptionCue(0.0, 2.0, "B"), Cuts.CaptionCue(3.0, 3.5, "C")]
+  # Left extend outward by -1.0 -> cues shift right by +1.0
+  Commands.trim_clip!(cdoc, "caps"; in_delta=-1.0)
+  caps = Commands.find_clip(cdoc.cut, "caps")
+  @test caps.at ≈ 4.0 && caps.dur ≈ 4.5
+  @test caps.cues == [Cuts.CaptionCue(1.0, 3.0, "B"), Cuts.CaptionCue(4.0, 4.5, "C")]
+
+  # 4. Comprehensive validation in add_clip! & set_prop!, fade clamping, whitespace-only id
+  vdoc = Commands.Document()
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:video, src="a.mp4", dur=2.0, gain_db=Inf))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:video, src="a.mp4", dur=2.0, fit="stretch"))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:text, text="x", dur=2.0, align="justify"))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:captions, dur=2.0, caption_style="left"))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:text, text="x", dur=2.0, font_size=0.0))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:text, text="x", dur=2.0, font_weight=0))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:video, src="a.mp4", dur=2.0, fx=Dict("" => 1.0)))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:video, src="a.mp4", dur=2.0, fx=Dict("blur" => NaN)))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:captions, dur=2.0, cues=[Cuts.CaptionCue(0.0, Inf, "bad")]))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:captions, dur=2.0, cues=[Cuts.CaptionCue(2.0, 1.0, "rev")]))
+  @test_throws ErrorException Commands.add_clip!(vdoc, Cuts.Clip(kind=:video, src="a.mp4", dur=2.0, in_pt=5.0, out_pt=0.0))
+
+  # Whitespace-only id gets auto-assigned and fades clamp to dur on add_clip! and set_prop!
+  wc = Commands.add_clip!(vdoc; id="   ", kind=:video, src="a.mp4", at=0.0, in_pt=0.0, out_pt=4.0,
+                          fade_in=10.0, fade_out=8.0)
+  @test wc.id == "clip-1" && wc.fade_in ≈ 4.0 && wc.fade_out ≈ 4.0
+  Commands.set_prop!(vdoc, wc.id; speed=2.0) # dur -> 2.0, fades clamp to 2.0
+  wc = Commands.find_clip(vdoc.cut, "clip-1")
+  @test wc.dur ≈ 2.0 && wc.fade_in ≈ 2.0 && wc.fade_out ≈ 2.0
+  Commands.set_prop!(vdoc, wc.id; dur=1.0)
+  wc = Commands.find_clip(vdoc.cut, "clip-1")
+  @test wc.fade_in ≈ 1.0 && wc.fade_out ≈ 1.0
+  @test_throws ErrorException Commands.set_prop!(vdoc, wc.id; fx=Dict("  " => 1.0))
+  @test_throws ErrorException Commands.set_prop!(vdoc, wc.id; cues=[Cuts.CaptionCue(-1.0, 1.0, "neg")])
+
+  # 5. cut_ranges! no-ops, 0-duration boundary preservation, and sub-frame overhangs
+  ndoc = Commands.Document()
+  # Empty track no-op
+  Commands.cut_ranges!(ndoc, [(0.0, 5.0)]; keep=false, track="v1")
+  @test isempty(ndoc.history) && ndoc.version == 0
+  Commands.add_clip!(ndoc; id="main", kind=:video, src="a.mp4", at=0.0, in_pt=0.0, out_pt=10.0)
+  h0, v0 = length(ndoc.history), ndoc.version
+  # Ranges strictly past track_end -> no history entry or version bump
+  Commands.cut_ranges!(ndoc, [(10.0, 15.0), (20.0, 25.0)]; keep=false, track="v1")
+  @test length(ndoc.history) == h0 && ndoc.version == v0
+
+  # 0-duration clips sitting on cut boundaries lo / hi survive (hi shifts left), interior deleted
+  zdoc = Commands.Document()
+  Commands.add_clip!(zdoc, Cuts.Clip(id="z-lo", kind=:captions, track="v1", at=2.0, dur=0.0))
+  Commands.add_clip!(zdoc, Cuts.Clip(id="z-mid", kind=:captions, track="v1", at=3.0, dur=0.0))
+  Commands.add_clip!(zdoc, Cuts.Clip(id="z-hi", kind=:captions, track="v1", at=5.0, dur=0.0))
+  Commands.cut_ranges!(zdoc, [(2.0, 5.0)]; keep=false, track="v1")
+  @test Commands.find_clip(zdoc.cut, "z-lo") !== nothing && Commands.find_clip(zdoc.cut, "z-lo").at ≈ 2.0
+  @test Commands.find_clip(zdoc.cut, "z-mid") === nothing
+  @test Commands.find_clip(zdoc.cut, "z-hi") !== nothing && Commands.find_clip(zdoc.cut, "z-hi").at ≈ 2.0
+
+  # Sub-frame boundary overhang trimming on left and right edges
+  odoc = Commands.Document()
+  Commands.add_clip!(odoc; id="v", kind=:video, src="a.mp4", at=0.0, in_pt=0.0, out_pt=10.0)
+  Commands.cut_ranges!(odoc, [(0.01, 0.02)]; keep=false, track="v1")
+  v = Commands.find_clip(odoc.cut, "v")
+  @test v !== nothing && v.at ≈ 0.01 && v.dur ≈ 9.98 && v.in_pt ≈ 0.02
+  Commands.undo!(odoc)
+  Commands.cut_ranges!(odoc, [(9.98, 9.99)]; keep=false, track="v1")
+  v = Commands.find_clip(odoc.cut, "v")
+  @test v !== nothing && v.at ≈ 0.0 && v.dur ≈ 9.98 && v.out_pt ≈ 9.98
+
+  # 6. No-op commands skip empty history entries; undo!/redo! rejected inside active batch!
+  noop_doc = Commands.Document()
+  Commands.add_clip!(noop_doc; id="x", kind=:video, src="a.mp4", at=1.0, in_pt=0.0, out_pt=5.0)
+  h1, v1 = length(noop_doc.history), noop_doc.version
+  Commands.move_clip!(noop_doc, "x")
+  Commands.trim_clip!(noop_doc, "x"; in_delta=0.0, out_delta=0.0)
+  Commands.slip_clip!(noop_doc, "x", 0.0)
+  Commands.set_project!(noop_doc)
+  @test length(noop_doc.history) == h1 && noop_doc.version == v1
+
+  @test_throws ErrorException Commands.batch!(noop_doc, "Bad undo in batch") do
+    Commands.move_clip!(noop_doc, "x"; at=4.0)
+    Commands.undo!(noop_doc)
+  end
+  @test noop_doc.batch_depth == 0 && Commands.find_clip(noop_doc.cut, "x").at ≈ 1.0
+
+  Commands.move_clip!(noop_doc, "x"; at=2.0)
+  Commands.undo!(noop_doc)
+  @test Commands.can_redo(noop_doc)
+  @test_throws ErrorException Commands.batch!(noop_doc, "Bad redo in batch") do
+    Commands.redo!(noop_doc)
+  end
+  @test noop_doc.batch_depth == 0 && Commands.find_clip(noop_doc.cut, "x").at ≈ 1.0
 end
