@@ -1923,7 +1923,25 @@ end
       @test VideoViews.set_clip_prop!(v, txt_clip.id; lock=false)
       frames()
 
-      # 5. ⌘S while editing :insp_text flushes pending text before saving
+      # 5. Auto-apply text while typing (no Apply button), single-step undo coalescing, and ⌘S flush
+      @test !haskey(v.parts, :insp_text_apply)
+      @test !haskey(v.parts, :proj_bg_apply)
+      before_live = Commands.find_clip(doc, txt_clip.id).text
+      c0 = doc.cursor
+      focus(text_inp)
+      frames()
+      text_inp.text = "Live 1"
+      frames()
+      @test Commands.find_clip(doc, txt_clip.id).text == "Live 1"
+      text_inp.text = "Live 123"
+      frames()
+      @test Commands.find_clip(doc, txt_clip.id).text == "Live 123"
+      @test doc.cursor == c0 + 1   # coalesced into a single undo entry
+      focus(v)
+      frames()
+      @test VideoViews.undo!(v)
+      @test Commands.find_clip(doc, txt_clip.id).text == before_live
+
       focus(text_inp)
       frames()
       text_inp.text = "Flushed On Save"

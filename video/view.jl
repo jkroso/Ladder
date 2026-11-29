@@ -253,8 +253,10 @@ end
   text_edit_clip::String = ""
   text_edit_ver::Int = -1
   text_edit_was_focused::Bool = false
+  text_edit_coalesce::Bool = false
   bg_edit_ver::Int = -1
   bg_edit_was_focused::Bool = false
+  bg_edit_coalesce::Bool = false
   export_out_synced::String = ""
 end
 
@@ -1349,8 +1351,10 @@ function reset_clip_fx!(v::VideoView, clip_id::AbstractString)::Bool
   set_clip_prop!(v, clip_id; fx=Dict{String,Float64}())
 end
 
-"Commit the inspector text `TextInput` to the selected `:text` clip if modified."
-function apply_inspector_text!(v::VideoView; clip_id::AbstractString="")::Bool
+"Commit the inspector text `TextInput` to the selected `:text` clip if modified.
+When `coalesce=true` and the top undo entry is already an edit of the same clip's text,
+updates that entry in place so continuous typing undoes in a single `⌘Z`."
+function apply_inspector_text!(v::VideoView; clip_id::AbstractString="", coalesce::Bool=false)::Bool
   v.readonly && return false
   inp = get(v.parts, :insp_text, nothing)
   inp isa TextInput || return false
@@ -1360,20 +1364,64 @@ function apply_inspector_text!(v::VideoView; clip_id::AbstractString="")::Bool
   clip = Commands.find_clip(doc, cid)
   (clip === nothing || clip.kind != :text || clip.lock) && return false
   inp.text == clip.text && return false
-  ok = set_clip_prop!(v, clip.id; text=inp.text)
+  label = "Edit text $(clip.id)"
+  if coalesce && doc.batch_depth == 0 && doc.cursor > 0 && doc.cursor == length(doc.history) &&
+     doc.history[doc.cursor].label == label
+    clip.text = inp.text
+    doc.history[doc.cursor] = Commands.HistoryEntry(label, doc.history[doc.cursor].before, Cuts.deep_copy(doc.cut))
+    doc.version += 1
+    v.text_edit_ver = doc.version
+    v.text_edit_clip = clip.id
+    redraw_in!(v, 0)
+    return true
+  end
+  ok = try
+    Commands.commit!(doc, label) do cut
+      c = Commands.find_clip(cut, clip.id)
+      c === nothing && error("Clip not found")
+      c.text = inp.text
+    end
+    redraw_in!(v, 0)
+    true
+  catch e
+    set_status!(v, sprint(showerror, e); duration=3.0)
+    false
+  end
   ok && (v.text_edit_ver = doc.version; v.text_edit_clip = clip.id)
   ok
 end
 
+"True when `s` is a complete `#rgb`, `#rgba`, `#rrggbb`, or `#rrggbbaa` hex colour."
+_is_valid_hex_color(s::AbstractString) = occursin(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", strip(s))
+
 "Commit the project background color `TextInput` to `doc.cut.bg` if valid and modified."
-function apply_project_bg!(v::VideoView)::Bool
+function apply_project_bg!(v::VideoView; coalesce::Bool=false)::Bool
   v.readonly && return false
   inp = get(v.parts, :insp_bg, nothing)
   inp isa TextInput || return false
   doc = load!(v)
-  val = strip(inp.text)
-  (isempty(val) || val == doc.cut.bg) && return false
-  ok = set_project_settings!(v; bg=val)
+  val = String(strip(inp.text))
+  (isempty(val) || !_is_valid_hex_color(val) || val == doc.cut.bg) && return false
+  label = "Set project background"
+  if coalesce && doc.batch_depth == 0 && doc.cursor > 0 && doc.cursor == length(doc.history) &&
+     doc.history[doc.cursor].label == label
+    doc.cut.bg = val
+    doc.history[doc.cursor] = Commands.HistoryEntry(label, doc.history[doc.cursor].before, Cuts.deep_copy(doc.cut))
+    doc.version += 1
+    v.bg_edit_ver = doc.version
+    redraw_in!(v, 0)
+    return true
+  end
+  ok = try
+    Commands.commit!(doc, label) do cut
+      cut.bg = val
+    end
+    redraw_in!(v, 0)
+    true
+  catch e
+    set_status!(v, sprint(showerror, e); duration=3.0)
+    false
+  end
   ok && (v.bg_edit_ver = doc.version)
   ok
 end
@@ -1472,20 +1520,34 @@ function _sync_text_inputs!(v::VideoView)
   w = window_of(v)
   sel = _single_selected_clip(v, doc)
 
-  # 1. Inspector :text clip text field
+  # 1. Inspector :text clip text field (auto-applies live while typing)
   text_inp = get(v.parts, :insp_text, nothing)
   text_mounted = !v.readonly && v.side_tab == :inspector && sel !== nothing && sel.kind == :text
   text_focused = w !== nothing && text_inp isa TextInput && w.focus === text_inp
   if text_focused && !text_mounted
-    !isempty(v.text_edit_clip) && (apply_inspector_text!(v; clip_id=v.text_edit_clip) || (v.text_edit_ver = -1))
+    !isempty(v.text_edit_clip) && (apply_inspector_text!(v; clip_id=v.text_edit_clip, coalesce=v.text_edit_coalesce) || (v.text_edit_ver = -1))
     focus(v)
     text_focused = false
     v.text_edit_was_focused = false
+    v.text_edit_coalesce = false
+  elseif text_focused && text_mounted
+    if text_inp.text != sel.text
+      if sel.lock
+        text_inp.text = sel.text
+        text_inp.cursor = text_inp.anchor = length(text_inp.text)
+      else
+        if apply_inspector_text!(v; clip_id=sel.id, coalesce=v.text_edit_coalesce)
+          v.text_edit_coalesce = true
+        end
+      end
+    end
   elseif v.text_edit_was_focused && !text_focused && !isempty(v.text_edit_clip)
-    apply_inspector_text!(v; clip_id=v.text_edit_clip) || (v.text_edit_ver = -1)
+    apply_inspector_text!(v; clip_id=v.text_edit_clip, coalesce=v.text_edit_coalesce) || (v.text_edit_ver = -1)
+    v.text_edit_coalesce = false
   end
   v.text_edit_was_focused = text_focused
   if !text_focused
+    v.text_edit_coalesce = false
     if text_mounted
       if text_inp isa TextInput && (v.text_edit_clip != sel.id || v.text_edit_ver != doc.version)
         text_inp.text = sel.text
@@ -1499,23 +1561,34 @@ function _sync_text_inputs!(v::VideoView)
     end
   end
 
-  # 2. Inspector project bg hex field
+  # 2. Inspector project bg hex field (auto-applies live when valid hex)
   bg_inp = get(v.parts, :insp_bg, nothing)
   bg_mounted = !v.readonly && v.side_tab == :inspector && sel === nothing
   bg_focused = w !== nothing && bg_inp isa TextInput && w.focus === bg_inp
   if bg_focused && !bg_mounted
-    apply_project_bg!(v) || (v.bg_edit_ver = -1)
+    apply_project_bg!(v; coalesce=v.bg_edit_coalesce) || (v.bg_edit_ver = -1)
     focus(v)
     bg_focused = false
     v.bg_edit_was_focused = false
+    v.bg_edit_coalesce = false
+  elseif bg_focused && bg_mounted
+    if bg_inp.text != doc.cut.bg && _is_valid_hex_color(bg_inp.text)
+      if apply_project_bg!(v; coalesce=v.bg_edit_coalesce)
+        v.bg_edit_coalesce = true
+      end
+    end
   elseif v.bg_edit_was_focused && !bg_focused
-    apply_project_bg!(v) || (v.bg_edit_ver = -1)
+    apply_project_bg!(v; coalesce=v.bg_edit_coalesce) || (v.bg_edit_ver = -1)
+    v.bg_edit_coalesce = false
   end
   v.bg_edit_was_focused = bg_focused
-  if !bg_focused && bg_inp isa TextInput && v.bg_edit_ver != doc.version
-    bg_inp.text = doc.cut.bg
-    bg_inp.cursor = bg_inp.anchor = length(bg_inp.text)
-    v.bg_edit_ver = doc.version
+  if !bg_focused
+    v.bg_edit_coalesce = false
+    if bg_inp isa TextInput && v.bg_edit_ver != doc.version
+      bg_inp.text = doc.cut.bg
+      bg_inp.cursor = bg_inp.anchor = length(bg_inp.text)
+      v.bg_edit_ver = doc.version
+    end
   end
 
   # 3. Export output path field (two-way sync)
@@ -3177,9 +3250,7 @@ function _describe_project_inspector(v::VideoView, doc::Commands.Document)
     _insp_section(v, "Background",
       bg_swatches,
       Row(width(grow=grow), child_gap=4px, Alignment.Center,
-        _input_box(v, bg_inp; h=24px),
-        _pill_btn(v, :proj_bg_apply, "Apply"; h=24px, off=ro,
-                  act=_ -> apply_project_bg!(v)))),
+        _input_box(v, bg_inp; h=24px))),
     _insp_section(v, "Summary",
       _insp_kv(v, "Duration", format_timecode(Cuts.duration(cut))),
       _insp_kv(v, "Clips", "$(length(cut.clips))"),
@@ -3388,9 +3459,7 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
     push!(sections,
       _insp_section(v, "Text",
         Row(width(grow=grow), child_gap=4px, Alignment.Center,
-          _input_box(v, text_inp; h=26px),
-          _pill_btn(v, :insp_text_apply, "Apply"; h=26px, off=locked,
-                    act=_ -> apply_inspector_text!(v; clip_id=cid))),
+          _input_box(v, text_inp; h=26px)),
         _insp_kv(v, "Font Size", "$(round(Int, clip.font_size))px"),
         Row(width(grow=grow), child_gap=4px,
           (_pill_btn(v, (:insp_fs, d), d > 0 ? "+$d" : "$d"; grow_w=true, off=locked,
