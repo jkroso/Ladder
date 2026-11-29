@@ -148,8 +148,10 @@ mutable struct TileCache
   thumbs::Dict{Any,Tuple{Int,String}}
   loaded_images::Dict{String,Ptr{Cvoid}}
   loaded_image_mtimes::Dict{String,Float64}
+  loaded_image_ticks::Dict{String,Int}
   max_tiles::Int
   max_thumbs::Int
+  max_images::Int
   tick::Int
 end
 
@@ -163,25 +165,29 @@ function _finalize_tile_cache!(cache::TileCache)
   end
   empty!(cache.loaded_images)
   empty!(cache.loaded_image_mtimes)
+  empty!(cache.loaded_image_ticks)
   empty!(cache.thumbs)
   nothing
 end
 
-function TileCache(; max_tiles::Int=32, max_thumbs::Int=64)
+function TileCache(; max_tiles::Int=32, max_thumbs::Int=64, max_images::Int=32)
   c = TileCache(
     Dict{Any,Tuple{Int,Ptr{Cvoid}}}(),
     Dict{Any,Tuple{Int,String}}(),
     Dict{String,Ptr{Cvoid}}(),
     Dict{String,Float64}(),
+    Dict{String,Int}(),
     max(1, max_tiles),
     max(1, max_thumbs),
+    max(1, max_images),
     0
   )
   finalizer(_finalize_tile_cache!, c)
   c
 end
 
-TileCache(max_tiles::Int, max_thumbs::Int=64) = TileCache(; max_tiles=max_tiles, max_thumbs=max_thumbs)
+TileCache(max_tiles::Int, max_thumbs::Int=64, max_images::Int=32) =
+  TileCache(; max_tiles=max_tiles, max_thumbs=max_thumbs, max_images=max_images)
 
 "Release all cached Skia tile images, loaded annotation images, and sidebar thumbnails."
 function clear_cache!(cache::TileCache)
@@ -198,6 +204,7 @@ function clear_cache!(cache::TileCache)
   end
   empty!(cache.loaded_images)
   empty!(cache.loaded_image_mtimes)
+  empty!(cache.loaded_image_ticks)
   nothing
 end
 
@@ -294,6 +301,26 @@ function _evict_thumbs!(cache::TileCache, protect_key=nothing)
   end
 end
 
+function _evict_images!(cache::TileCache, protect_key=nothing)
+  while length(cache.loaded_images) > cache.max_images
+    oldest_key = nothing
+    oldest_tick = typemax(Int)
+    for k in keys(cache.loaded_images)
+      k == protect_key && continue
+      t = get(cache.loaded_image_ticks, k, 0)
+      if t < oldest_tick
+        oldest_tick = t
+        oldest_key = k
+      end
+    end
+    oldest_key === nothing && break
+    ptr = pop!(cache.loaded_images, oldest_key)
+    delete!(cache.loaded_image_mtimes, oldest_key)
+    delete!(cache.loaded_image_ticks, oldest_key)
+    ptr == C_NULL || Skia.sk_image_unref(ptr)
+  end
+end
+
 function _load_annotation_image!(cache::Union{Nothing,TileCache}, image_path::AbstractString)::Tuple{Ptr{Cvoid},Bool}
   isempty(image_path) && return (C_NULL, false)
   ap = abspath(String(image_path))
@@ -302,11 +329,14 @@ function _load_annotation_image!(cache::Union{Nothing,TileCache}, image_path::Ab
   if cache !== nothing
     existing = get(cache.loaded_images, ap, C_NULL)
     if existing != C_NULL && get(cache.loaded_image_mtimes, ap, -1.0) == mt
+      cache.tick += 1
+      cache.loaded_image_ticks[ap] = cache.tick
       return (existing, false)
     elseif existing != C_NULL
       Skia.sk_image_unref(existing)
       delete!(cache.loaded_images, ap)
       delete!(cache.loaded_image_mtimes, ap)
+      delete!(cache.loaded_image_ticks, ap)
     end
   end
   bytes = try
@@ -317,14 +347,21 @@ function _load_annotation_image!(cache::Union{Nothing,TileCache}, image_path::Ab
   isempty(bytes) && return (C_NULL, false)
   img = GC.@preserve bytes begin
     data = Skia.sk_data_new_with_copy(pointer(bytes), UInt64(length(bytes)))
-    im = Skia.sk_image_new_from_encoded(data)
-    Skia.sk_data_unref(data)
-    im
+    if data == C_NULL
+      C_NULL
+    else
+      im = Skia.sk_image_new_from_encoded(data)
+      Skia.sk_data_unref(data)
+      im
+    end
   end
   img == C_NULL && return (C_NULL, false)
   if cache !== nothing
+    cache.tick += 1
     cache.loaded_images[ap] = img
     cache.loaded_image_mtimes[ap] = mt
+    cache.loaded_image_ticks[ap] = cache.tick
+    _evict_images!(cache, ap)
     return (img, false)
   end
   (img, true)
@@ -369,9 +406,13 @@ function render_page_bitmap!(cache::TileCache, path::AbstractString, source_inde
   ))
   img = GC.@preserve info pixels begin
     data = Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4 * Int(tw) * Int(th)))
-    im = Skia.sk_image_new_raster_data(info, data, Csize_t(4 * Int(tw)))
-    Skia.sk_data_unref(data)
-    im
+    if data == C_NULL
+      C_NULL
+    else
+      im = Skia.sk_image_new_raster_data(info, data, Csize_t(4 * Int(tw)))
+      Skia.sk_data_unref(data)
+      im
+    end
   end
   img == C_NULL && return C_NULL
 
@@ -501,7 +542,8 @@ function draw_page_base!(ctx, cache::TileCache, doc::PDFDoc.Document, page_idx::
   ph_px = vh * sc
 
   cx, cy, cw, ch = Float64(clip_rect[1]), Float64(clip_rect[2]), Float64(clip_rect[3]), Float64(clip_rect[4])
-  margin = draw_shadow ? 12.0 : 1.0
+  (cw <= 0.0 || ch <= 0.0) && return false
+  margin = draw_shadow ? 18.0 : 1.0
   if px0 + pw_px + margin < cx || py0 + ph_px + margin < cy ||
      px0 - margin > cx + cw || py0 - margin > cy + ch
     return false
@@ -522,6 +564,7 @@ function draw_page_base!(ctx, cache::TileCache, doc::PDFDoc.Document, page_idx::
       geom = _disk_page_geometry(src_path, page_info.source_index)
       if geom !== nothing
         disk_box, disk_rot, dw, dh = geom
+        target_box = page_info.crop_box === nothing ? disk_box : PDFDoc.normalize_rect(page_info.crop_box)
         target_rot = PDFDoc.normalize_rotation(page_info.rotation)
         delta_rot = mod(target_rot - disk_rot, 360)
 
@@ -539,10 +582,11 @@ function draw_page_base!(ctx, cache::TileCache, doc::PDFDoc.Document, page_idx::
           vy1 = clamp((iy1 - py0) / sc, 0.0, vh)
 
           # Map visible corners target-view -> unrotated PDF -> on-disk view points
+          # Using `target_box` preserves non-zero MediaBox origins when `crop_box === nothing`.
           dx_min, dy_min = Inf, Inf
           dx_max, dy_max = -Inf, -Inf
           for (tvx, tvy) in ((vx0, vy0), (vx1, vy0), (vx1, vy1), (vx0, vy1))
-            ux, uy = PDFDoc.view_to_pdf(page_info, tvx, tvy)
+            ux, uy = _box_rot_view_to_pdf(target_box, target_rot, tvx, tvy)
             ddx, ddy = _box_rot_pdf_to_view(disk_box, disk_rot, ux, uy)
             dx_min = min(dx_min, ddx)
             dy_min = min(dy_min, ddy)
@@ -557,7 +601,7 @@ function draw_page_base!(ctx, cache::TileCache, doc::PDFDoc.Document, page_idx::
           if dx_max > dx_min && dy_max > dy_min
             # Where on-disk (0, 0) lands in target view points
             p0_pdf_x, p0_pdf_y = _box_rot_view_to_pdf(disk_box, disk_rot, 0.0, 0.0)
-            p0_vx, p0_vy = PDFDoc.pdf_to_view(page_info, p0_pdf_x, p0_pdf_y)
+            p0_vx, p0_vy = _box_rot_pdf_to_view(target_box, target_rot, p0_pdf_x, p0_pdf_y)
 
             Skia.sk_canvas_save(ctx)
             Skia.sk_canvas_clip_rect_with_operation(ctx, _sk_rect(px0, py0, pw_px, ph_px),
@@ -991,13 +1035,15 @@ function hit_resize_handle(view_rect, mx::Real, my::Real; tol::Real=6.0)::Symbol
   best
 end
 
-function _annot_pdf_bounds(a::PDFDoc.Annot)::PDFDoc.Rect
+function _annot_pdf_bounds(a::PDFDoc.Annot)::Union{Nothing,PDFDoc.Rect}
   if !isempty(a.rect)
     return PDFDoc.normalize_rect(a.rect)
   elseif !isempty(a.quads)
-    return PDFDoc.union_rect(a.quads)
+    r = PDFDoc.union_rect(a.quads)
+    return isempty(r) ? nothing : r
   elseif a.kind == :line || a.kind == :arrow
     lp = a.line_points
+    (lp[1] == 0.0 && lp[2] == 0.0 && lp[3] == 0.0 && lp[4] == 0.0) && return nothing
     return PDFDoc.normalize_rect(lp[1], lp[2], lp[3], lp[4])
   elseif !isempty(a.strokes)
     xs = Float64[]
@@ -1005,10 +1051,10 @@ function _annot_pdf_bounds(a::PDFDoc.Annot)::PDFDoc.Rect
     for s in a.strokes, (px, py) in s
       push!(xs, px); push!(ys, py)
     end
-    isempty(xs) && return PDFDoc.Rect()
+    isempty(xs) && return nothing
     return PDFDoc.normalize_rect(minimum(xs), minimum(ys), maximum(xs), maximum(ys))
   end
-  PDFDoc.Rect()
+  nothing
 end
 
 function _draw_selection_handles(ctx, rx::Float64, ry::Float64, rw::Float64, rh::Float64)
@@ -1049,6 +1095,8 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
                              page_idx::Integer, ox::Real, oy::Real, scale::Real;
                              show_form_tint::Bool=true,
                              active_field_id::Union{Nothing,AbstractString}=nothing,
+                             dirty_field_ids::AbstractSet{<:AbstractString}=Set{String}(),
+                             mask_native_fields::Bool=false,
                              active_annot_id::Union{Nothing,AbstractString}=nothing,
                              selected_annot_id::Union{Nothing,AbstractString}=nothing,
                              search_hits::AbstractVector{PDFDoc.SearchHit}=PDFDoc.SearchHit[],
@@ -1130,6 +1178,15 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
     rx, ry, rw, rh = to_canvas_rect(f.rect)
     (rw > 0.0 && rh > 0.0) || continue
     is_active = (active_field_id !== nothing && f.id == active_field_id)
+    needs_opaque_mask = !f.synthetic && (is_active || mask_native_fields || (f.id in dirty_field_ids))
+
+    # Paint an opaque paper backing rect over edited/active native AcroForm widgets
+    # so old on-disk appearance streams never ghost behind updated values before save.
+    if needs_opaque_mask
+      mask_p = _fill_paint(0xFFFFFFFF)
+      Skia.sk_canvas_draw_rect(ctx, _sk_rect(rx, ry, rw, rh), mask_p)
+      Skia.sk_paint_delete(mask_p)
+    end
 
     if show_form_tint
       if f.synthetic
@@ -1244,10 +1301,12 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
       lw = max(1.2, 1.5 * sc)
       sp = _stroke_paint(col, lw)
       for q in quads
-        qx, qy, qw, qh = to_canvas_rect(q)
-        (qw > 0.0 && qh > 0.0) || continue
-        ly = qy + qh - lw * 0.5
-        Skia.sk_canvas_draw_line(ctx, Float32(qx), Float32(ly), Float32(qx + qw), Float32(ly), sp)
+        qn = PDFDoc.normalize_rect(q)
+        isempty(qn) && continue
+        inset = min(qn.h * 0.25, (lw * 0.5) / sc)
+        x1, y1 = to_canvas_pt(qn.x, qn.y + inset)
+        x2, y2 = to_canvas_pt(qn.x + qn.w, qn.y + inset)
+        Skia.sk_canvas_draw_line(ctx, Float32(x1), Float32(y1), Float32(x2), Float32(y2), sp)
       end
       Skia.sk_paint_delete(sp)
 
@@ -1257,10 +1316,12 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
       lw = max(1.2, 1.5 * sc)
       sp = _stroke_paint(col, lw)
       for q in quads
-        qx, qy, qw, qh = to_canvas_rect(q)
-        (qw > 0.0 && qh > 0.0) || continue
-        ly = qy + qh * 0.5
-        Skia.sk_canvas_draw_line(ctx, Float32(qx), Float32(ly), Float32(qx + qw), Float32(ly), sp)
+        qn = PDFDoc.normalize_rect(q)
+        isempty(qn) && continue
+        mid_y = qn.y + qn.h * 0.5
+        x1, y1 = to_canvas_pt(qn.x, mid_y)
+        x2, y2 = to_canvas_pt(qn.x + qn.w, mid_y)
+        Skia.sk_canvas_draw_line(ctx, Float32(x1), Float32(y1), Float32(x2), Float32(y2), sp)
       end
       Skia.sk_paint_delete(sp)
 
@@ -1453,9 +1514,22 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
   # 8. Selection Bounding Box & 8 Resize Handles
   if selected_annot !== nothing
     bounds = _annot_pdf_bounds(selected_annot)
-    if !isempty(bounds)
+    if bounds !== nothing
       rx, ry, rw, rh = to_canvas_rect(bounds)
-      _draw_selection_handles(ctx, rx, ry, rw, rh)
+      if selected_annot.kind == :line || selected_annot.kind == :arrow || rw == 0.0 || rh == 0.0
+        pad = max(4.0, selected_annot.stroke_width * sc)
+        if rw < pad
+          rx -= (pad - rw) * 0.5
+          rw = pad
+        end
+        if rh < pad
+          ry -= (pad - rh) * 0.5
+          rh = pad
+        end
+      end
+      if rw > 0.0 && rh > 0.0
+        _draw_selection_handles(ctx, rx, ry, rw, rh)
+      end
     end
   end
 
@@ -1520,8 +1594,9 @@ function render_page_offscreen(doc::PDFDoc.Document, page_idx::Integer;
         snap = Skia.sk_surface_make_image_snapshot(surface)
         snap == C_NULL && error("Failed to snapshot Skia surface")
         try
-          Skia.sk_image_read_pixels(snap, pointer_from_objref(surf_info), pointer(pixels),
-                                    UInt64(4 * W), Cint(0), Cint(0), Skia.SK_IMAGE_CACHING_HINT_ALLOW)
+          ok = Skia.sk_image_read_pixels(snap, pointer_from_objref(surf_info), pointer(pixels),
+                                         UInt64(4 * W), Cint(0), Cint(0), Skia.SK_IMAGE_CACHING_HINT_ALLOW)
+          ok || error("Failed to read pixels from Skia snapshot ($W x $H)")
         finally
           Skia.sk_image_unref(snap)
         end

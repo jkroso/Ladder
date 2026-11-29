@@ -1251,8 +1251,9 @@ const REPO_ROOT = dirname(@__DIR__)
         s = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(surf_info), C_NULL)
         try
           cctx = Skia.sk_surface_get_canvas(s)
-          # Completely outside clip_rect -> culled (returns false)
+          # Completely outside clip_rect or zero-sized clip_rect -> culled (returns false)
           @test PDFRender.draw_page_base!(cctx, rot_cache, form_doc, 1, 1000.0, 1000.0, 1.0, 1.0, (0.0, 0.0, 200.0, 200.0)) == false
+          @test PDFRender.draw_page_base!(cctx, rot_cache, form_doc, 1, 0.0, 0.0, 1.0, 1.0, (0.0, 0.0, 0.0, 200.0)) == false
           # Visible with fast_preview=true -> draws and returns true
           @test PDFRender.draw_page_base!(cctx, rot_cache, form_doc, 1, 0.0, 0.0, 0.3, 1.0, (0.0, 0.0, 200.0, 200.0); fast_preview=true) == true
         finally
@@ -1262,6 +1263,148 @@ const REPO_ROOT = dirname(@__DIR__)
 
       PDFRender.invalidate_cache!(rot_cache)
       @test isempty(rot_cache.tiles) && isempty(rot_cache.thumbs)
+
+      # 7. Rotated-page (90°) :underline & :strikeout follow PDF baseline/midline vertically
+      rot_mk_doc = PDFDoc.Document(
+        pages=[PDFDoc.PageInfo(index=1, source_index=0, width=612.0, height=792.0, rotation=90, blank=true)],
+        annotations=[
+          PDFDoc.Annot(id="r_ul", kind=:underline, page=1, rect=PDFDoc.Rect(100, 300, 120, 20),
+                       quads=[PDFDoc.Rect(100, 300, 120, 20)], color="#1565c0"),
+          PDFDoc.Annot(id="r_so", kind=:strikeout, page=1, rect=PDFDoc.Rect(100, 400, 120, 20),
+                       quads=[PDFDoc.Rect(100, 400, 120, 20)], color="#d32f2f"),
+          PDFDoc.Annot(id="h_arr", kind=:arrow, page=1, rect=PDFDoc.Rect(),
+                       line_points=(100.0, 500.0, 220.0, 500.0), color="#000000", stroke_width=2.0),
+        ]
+      )
+      rmw, rmh, rmpix = PDFRender.render_page_offscreen(
+        rot_mk_doc, 1; scale=1.0, dpr=1.0, selected_annot_id="h_arr"
+      )
+      @test rmw == 792 && rmh == 612
+      # Underline at rot=90: PDF baseline y ≈ 300.75, x ∈ [100, 220] -> view x ≈ 301, y ∈ [100, 220]
+      ul_r, ul_g, ul_b = sample_rgb(rmw, rmh, rmpix, 301, 160)
+      @test ul_b > ul_r + 60
+      # Opposite side of quad (view x = 318, y = 160) must remain white
+      ul_wr, ul_wg, ul_wb = sample_rgb(rmw, rmh, rmpix, 318, 160)
+      @test ul_wr > 245 && ul_wg > 245 && ul_wb > 245
+      # Strikeout at rot=90: PDF midline y = 410, x ∈ [100, 220] -> view x = 410, y ∈ [100, 220]
+      so_r, so_g, so_b = sample_rgb(rmw, rmh, rmpix, 410, 160)
+      @test so_r > so_b + 60
+      so_wr, so_wg, so_wb = sample_rgb(rmw, rmh, rmpix, 403, 160)
+      @test so_wr > 245 && so_wg > 245 && so_wb > 245
+      # Axis-aligned :arrow selection handles (padded bounds around view x=500, y ∈ [100, 220]):
+      # Blue selection box/handle pixels appear around the padded top-left corner (498, 100)
+      @test rect_nonwhite_count(rmw, rmh, rmpix, 492, 94, 14, 14; thresh=230) >= 10
+
+      # 8. dirty_field_ids opaque masking prevents AcroForm ghosting before save
+      filled_disk = joinpath(dir, "acro_filled_disk.pdf")
+      fd_save = Bridge.inspect(form_path)
+      for f in fd_save.fields
+        if f.name == "full_name"
+          f.value = "OLD ON DISK VALUE"
+        elseif f.name == "agree"
+          f.checked = true
+        end
+      end
+      Bridge.save_pdf(form_path, filled_disk, fd_save)
+      fd_live = Bridge.inspect(filled_disk)
+      fn_field = only(filter(f -> f.name == "full_name", fd_live.fields))
+      ag_field = only(filter(f -> f.name == "agree", fd_live.fields))
+      # Clear/uncheck in memory without saving to disk
+      fn_field.value = ""
+      ag_field.checked = false
+      mw, mh, mpix = PDFRender.render_page_offscreen(
+        fd_live, 1; scale=1.0, dpr=1.0,
+        show_form_tint=false,
+        dirty_field_ids=Set([fn_field.id, ag_field.id])
+      )
+      fn_v = PDFDoc.pdf_rect_to_view(fd_live.pages[1], fn_field.rect)
+      ag_v = PDFDoc.pdf_rect_to_view(fd_live.pages[1], ag_field.rect)
+      # Inside both cleared/unchecked fields there must be ZERO dark ghost pixels from disk!
+      @test rect_nonwhite_count(mw, mh, mpix, fn_v.x + 2, fn_v.y + 2, fn_v.w - 4, fn_v.h - 4; thresh=180) == 0
+      @test rect_nonwhite_count(mw, mh, mpix, ag_v.x + 3, ag_v.y + 3, ag_v.w - 6, ag_v.h - 6; thresh=180) == 0
+
+      # 9. Multi-tile (> 1024px) Retina rendering on pages/plan.pdf + invalidate_path!
+      mt_cache = PDFRender.TileCache(max_tiles=32, max_thumbs=8)
+      mtw, mth, mtpix = PDFRender.render_page_offscreen(plan_doc, 1; scale=1.0, dpr=2.0, cache=mt_cache)
+      @test mtw > 1024 && mth > 1024
+      @test length(mt_cache.tiles) >= 4
+      @test rect_nonwhite_count(mtw, mth, mtpix, 0, 0, mtw, mth) > 500
+      @test PDFRender.thumbnail_key(mt_cache, plan_doc, 1; wide=120) !== nothing
+      # Also populate tiles & thumb for a second PDF (form_path)
+      @test PDFRender.render_page_bitmap!(mt_cache, form_path, 1, 1.0, 0, 0, 64, 64) != C_NULL
+      tk_form = PDFRender.thumbnail_key(mt_cache, form_doc, 1; wide=120)
+      @test tk_form !== nothing
+      # invalidate_path!(mt_cache, plan_path) must evict ONLY plan_path tiles & thumbs
+      PDFRender.invalidate_path!(mt_cache, plan_path)
+      @test all(k -> k[1] == abspath(form_path), keys(mt_cache.tiles))
+      @test length(mt_cache.tiles) == 1
+      @test all(k -> k[1] == abspath(form_path), keys(mt_cache.thumbs))
+      @test has_image(tk_form)
+      PDFRender.clear_cache!(mt_cache)
+
+      # 10. loaded_images LRU eviction (max_images=2)
+      png_a = joinpath(dir, "lru_a.png")
+      png_b = joinpath(dir, "lru_b.png")
+      png_c = joinpath(dir, "lru_c.png")
+      for p in (png_a, png_b, png_c)
+        cp(red_png, p; force=true)
+      end
+      img_doc = PDFDoc.Document(
+        pages=[PDFDoc.PageInfo(index=1, source_index=0, width=300.0, height=200.0, blank=true)],
+        annotations=[
+          PDFDoc.Annot(id="ia", kind=:image, page=1, rect=PDFDoc.Rect(10, 10, 30, 30), image_path=png_a),
+          PDFDoc.Annot(id="ib", kind=:image, page=1, rect=PDFDoc.Rect(60, 10, 30, 30), image_path=png_b),
+          PDFDoc.Annot(id="ic", kind=:image, page=1, rect=PDFDoc.Rect(110, 10, 30, 30), image_path=png_c),
+        ]
+      )
+      img_cache = PDFRender.TileCache(max_tiles=4, max_thumbs=4, max_images=2)
+      PDFRender.render_page_offscreen(img_doc, 1; scale=1.0, dpr=1.0, cache=img_cache)
+      @test length(img_cache.loaded_images) == 2
+      @test !haskey(img_cache.loaded_images, abspath(png_a))
+      @test haskey(img_cache.loaded_images, abspath(png_b))
+      @test haskey(img_cache.loaded_images, abspath(png_c))
+      PDFRender.clear_cache!(img_cache)
+      @test isempty(img_cache.loaded_images)
+
+      # 11. Non-zero MediaBox origin PDF renders without (bx, -by) shift
+      nz_path = joinpath(dir, "nonzero_origin.pdf")
+      let
+        # MediaBox [100 50 400 350] => origin (100, 50), size 300x300.
+        # Solid black rect at PDF (150, 100, 100, 100) sits centered at view (50..150, 150..250)?
+        # Wait: in PDF coords y ∈ [100, 200] relative to origin y=50 is local ly ∈ [50, 150],
+        # so view vy = 300 - ly ∈ [150, 250], vx = 150 - 100 = 50..150; center at (100, 200).
+        stream = "0 0 0 rg 150 100 100 100 re f\n"
+        objs = String[
+          "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+          "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+          "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [100 50 400 350] /Contents 4 0 R >>\nendobj\n",
+          "4 0 obj\n<< /Length $(ncodeunits(stream)) >>\nstream\n$(stream)endstream\nendobj\n",
+        ]
+        io = IOBuffer()
+        write(io, "%PDF-1.4\n")
+        offs = Int[]
+        for o in objs
+          push!(offs, position(io)); write(io, o)
+        end
+        xp = position(io)
+        write(io, "xref\n0 $(length(objs) + 1)\n0000000000 65535 f \n")
+        for off in offs
+          write(io, lpad(string(off), 10, '0'), " 00000 n \n")
+        end
+        write(io, "trailer\n<< /Size $(length(objs) + 1) /Root 1 0 R >>\nstartxref\n$(xp)\n%%EOF\n")
+        write(nz_path, take!(io))
+      end
+      nz_doc = Bridge.inspect(nz_path)
+      @test nz_doc.pages[1].width ≈ 300.0 atol=1.0
+      @test nz_doc.pages[1].height ≈ 300.0 atol=1.0
+      nzw, nzh, nzpix = PDFRender.render_page_offscreen(nz_doc, 1; scale=1.0, dpr=1.0)
+      @test nzw == 300 && nzh == 300
+      # Black square is at view x ∈ [50, 150], y ∈ [150, 250] -> center (100, 200) must be black!
+      nr, ng, nb = sample_rgb(nzw, nzh, nzpix, 100, 200)
+      @test nr < 20 && ng < 20 && nb < 20
+      # Top-right corner (250, 50) must be white (would be black/shifted if origin weren't handled)
+      nwr, nwg, nwb = sample_rgb(nzw, nzh, nzpix, 250, 50)
+      @test nwr > 245 && nwg > 245 && nwb > 245
     end
   end
 end
