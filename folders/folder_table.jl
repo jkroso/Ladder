@@ -133,7 +133,7 @@ folder_items!(e, t::FolderTable) = begin
   time() - t.read < 1 && t.hidden == e.hidden && t.read > Folders.changed() && return t.items
   t.read, t.hidden = time(), e.hidden
   d = try object(e, t.path) catch; nothing end
-  found = d isa AbstractDirectory ? entries(e, d) : FSObject[]
+  found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
   paths = String[joinpath(t.path, o.path.name) for o in found]
   # What the table leaves out, like hidden files, still counts in the folder's size. With a folder in it that
   # isn't read, like ~/Library, that size is never known, so its hidden folders, like ~/.julia, aren't read for it.

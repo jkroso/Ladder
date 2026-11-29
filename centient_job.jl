@@ -331,7 +331,7 @@ at the buttons of the bar's right end. `bar_space(e).title` is how wide
 that was in the last frame. What a kind of folder shows there starts at the
 page's left edge, unless `crumb_centred` says it stays in the middle.
 """
-bread_crumb(e, o) = bread_crumb(e, o.parent, o)
+bread_crumb(e, o) = Base.invokelatest(bread_crumb, e, o.parent, o)
 bread_crumb(e, ::Nothing) = bread_crumb(e, nothing, nothing)
 bread_crumb(e, d, o) = node!(Title, e, :title)
 
