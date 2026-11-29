@@ -4512,6 +4512,10 @@ end
 function run_find!(v::PDFEditorView, query::AbstractString)
   q = String(query)
   v.find_query = q
+  if v.find_input !== nothing && v.find_input.text != q
+    v.find_input.text = q
+    v.find_input.cursor = v.find_input.anchor = length(q)
+  end
   doc = doc_of(v)
   if doc === nothing || doc.locked || isempty(strip(q))
     empty!(v.search_hits)
