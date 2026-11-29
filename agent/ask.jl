@@ -1024,7 +1024,7 @@ describe(a::AskBox) = begin
   field = Box(width(grow=grow), padding(2px, 2px),
               Box(width(grow=grow), padding(8px, 7px), radius(6px), border(1px, :solid, c.line), background(c.frame), text))
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Ask",
+      shadow(0, 6, 16, c.shade), name="Ask",
     Column(width(grow=grow), Alignment.Start, child_gap=4px, (isempty(a.answers) && isempty(unanswered(e, a)) ? () : (answer_part(a),))..., field,
       Row(width(grow=grow), padding(4px, 2px, 4px, 8px), Alignment.Center, child_gap=6px,   # top, right, bottom, left
         Column(width(grow=grow), Alignment.Start, rows...),

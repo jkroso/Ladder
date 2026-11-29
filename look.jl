@@ -324,6 +324,9 @@ tip_label(words) = Box(padding(10px, 7px), label(words, 12px, color=TIP_INK))
 "True when the page's theme is a dark one"
 dark_page() = RGBA(colours.bg).r < 0.5
 
+"True when the page's theme is a warm cream one, like sepia"
+warm_page() = (c = RGBA(colours.bg); c.r >= 0.5 && c.r - c.b > 0.02)
+
 """
 What's behind the plan's paper, round the table of measures and at the foot of
 a takeoff: the theme's colour for things that float over the page, which is a
@@ -364,11 +367,15 @@ float_row(name, short=""; picked=false, on=false, icon="", tint=nothing) = begin
     (isempty(short) ? () : (Box(label(short, 12px, color=c.dim)),))...)
 end
 
-"The colours of the list: Centient's cream in a light page, and the page's own in a dark one"
+"The colours of the list: Centient's cream in a warm light page, grey in a paper one, and the page's own in a dark one"
 found_colours() = dark_page() ?
-  (frame=colours.float, pick=colours.active, ink=colours.ink, dim=colours.dim, line=colorant"rgb(86,86,94)", rule=colours.line) :
+  (frame=colours.float, pick=colours.active, ink=colours.ink, dim=colours.dim, line=colorant"rgb(86,86,94)", rule=colours.line,
+   shade=RGBA(0, 0, 0, 0.4)) :
+  warm_page() ?
   (frame=colorant"rgb(233,224,202)", pick=colorant"rgb(224,212,185)", ink=colorant"rgb(27,23,16)", dim=colorant"rgb(110,104,88)",
-   line=colorant"rgb(176,164,136)", rule=colorant"rgb(221,212,192)")
+   line=colorant"rgb(176,164,136)", rule=colorant"rgb(221,212,192)", shade=RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)) :
+  (frame=colorant"rgb(245,245,245)", pick=colorant"rgb(233,233,233)", ink=colorant"rgb(23,23,23)", dim=colorant"rgb(104,104,104)",
+   line=colorant"rgb(174,174,174)", rule=colorant"rgb(222,222,222)", shade=RGBA(0, 0, 0, 0.14))
 
 "A thin line between two groups of buttons"
 rule() = Box(width(9px), height(16px), Alignment.Center, Box(width(1px), height(16px), background(colours.line)))

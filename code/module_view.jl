@@ -643,7 +643,7 @@ describe(m::NameMenu) = begin
      Box(width(grow=grow), padding(4px, 2px),
        Box(width(grow=grow), height(28px), padding(8px, 0px), radius(6px), border(1px, :solid, c.line), background(c.frame), t.field)))
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Names menu",
+      shadow(0, 6, 16, c.shade), name="Names menu",
     Column(width(grow=grow), Alignment.Start,
       section("SORT"), order(:asc), order(:desc),
       Box(width(grow=grow), height(13px), Alignment.Center, Box(width(grow=grow), height(1px), background(c.rule))),

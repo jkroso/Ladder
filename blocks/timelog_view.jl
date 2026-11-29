@@ -238,7 +238,7 @@ describe(l::TaskOffers) = begin
   scroll.height = height(n <= MOST_TASKS ? n * high : MOST_TASKS * high - high / 2)
   l.pick == v.pick || (l.pick = v.pick; v.pick > 0 && scroll_into_view!(scroll, high * (v.pick - 1), high * v.pick))
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Tasks",
+      shadow(0, 6, 16, c.shade), name="Tasks",
     reuse!(scroll, Column(width(grow=grow), Alignment.Start, [block_part!(() -> TaskOffer(of=v, k=k), v, (:offer, k)) for k in 1:n]...)))
 end
 

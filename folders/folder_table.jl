@@ -404,7 +404,7 @@ describe(m::FolderMenu) = begin
     (section("MODIFIED"), end_field("From", :when_lo), end_field("To", :when_hi), help)
   end
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Column menu",
+      shadow(0, 6, 16, c.shade), name="Column menu",
     Column(width(grow=grow), Alignment.Start,
       section("SORT"), folder_part!(() -> FolderOrder(table=t, desc=false), t, (:order, false)),
       folder_part!(() -> FolderOrder(table=t, desc=true), t, (:order, true)),

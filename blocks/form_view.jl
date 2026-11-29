@@ -372,7 +372,7 @@ describe(m::FormMonth) = begin
   day(n) = (d = block_part!(() -> MonthDay(of=v), v, (:month_day, n)); d.day = start + Day(n); d)
   weeks = [Row(width(grow=grow), Alignment.Center, [day(7week + n) for n in 0:6]...) for week in 0:5]
   Box(width(grow=grow), padding(8px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Month",
+      shadow(0, 6, 16, c.shade), name="Month",
     Column(width(grow=grow), Alignment.Start, head, names, weeks...))
 end
 

@@ -803,6 +803,8 @@ end
 describe(l::FolderList) = begin
   field = get(l.parts, :field, nothing)
   if field !== nothing
+    c = found_colours()
+    field.color, field.placeholder_color = c.ink, colours.faint
     # New words in the field choose the rows again, and the list beside goes
     typed = String(strip(field.text))
     typed == l.typed || (rows!(l, typed); w = window_of(l); w === nothing || close_folder_lists!(l.of, w, l.level))
@@ -1176,6 +1178,7 @@ describe(s::TitleSearch) = begin
   field.placeholder = s.under > 0 ? "Search under " * place : "Search " * place
   search_rows!(s)
   c = found_colours()
+  field.color, field.placeholder_color = c.ink, colours.faint
   chips = [get!(() -> own!(s, SearchChip(of=s, kind=k)), s.parts, (:chip, k)) for k in s.wants]
   kinds = get!(() -> own!(s, SearchButton(of=s)), s.parts, :kinds)
   top = Row(width(grow=grow), height(grow=grow), child_gap=5px, Alignment.Center,
@@ -1332,6 +1335,8 @@ end
 
 describe(m::SearchMenu) = begin
   f = m.parts[:field]
+  c = found_colours()
+  f.color, f.placeholder_color = c.ink, colours.faint
   typed = String(strip(f.text))
   typed == m.typed || menu_rows!(m, typed)
   n, high = length(m.rows), FLOAT_ROW

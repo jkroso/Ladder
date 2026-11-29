@@ -670,7 +670,7 @@ describe(m::FilterMenu) = begin
     (section("SHOW"), [pick(:value, value=text, count=n) for (text, n) in values]...)
   hide = s !== nothing && length(s.columns) > 1 ? (between(), pick(:hide)) : ()
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Column menu",
+      shadow(0, 6, 16, c.shade), name="Column menu",
     Column(width(grow=grow), Alignment.Start, section("SORT"), pick(:asc), pick(:desc), between(), fewer..., hide...))
 end
 

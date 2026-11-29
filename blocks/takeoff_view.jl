@@ -1649,7 +1649,7 @@ float_list(input, body; name="List") = begin
     (Box(width(grow=grow), padding(2px, 2px),
        Box(width(grow=grow), height(28px), padding(8px, 0px), radius(6px), border(1px, :solid, c.line), background(c.frame), input)),)
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name=name,
+      shadow(0, 6, 16, c.shade), name=name,
     Column(width(grow=grow), Alignment.Start, child_gap=4px, field..., body))
 end
 
@@ -1844,7 +1844,7 @@ describe(l::FoundList) = begin
     reuse!(scroll, Column(width(grow=grow), Alignment.Start, [part!(() -> FoundRow(of=v, k=k), v, (:found, k)) for k in 1:n]...))
   end
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Found",
+      shadow(0, 6, 16, c.shade), name="Found",
     Column(width(grow=grow), Alignment.Start, child_gap=4px,
       Column(width(grow=grow), Alignment.Start, radius(5px), border(1px, :solid, c.line), background(c.frame), clip=true, body),
       (item ? (part!(() -> CatalogueFoot(of=v), v, :catalogue_foot),) : ())...))
@@ -2024,7 +2024,7 @@ describe(m::ColumnMenu) = begin
   section(words) = Row(width(grow=grow), height(22px), padding(8px, 0px), Alignment.Center, label(words, 10px, color=c.dim, weight="Semibold"))
   order(dir) = part!(() -> SortRow(of=v, key=m.key, dir=dir), v, (:sort, m.key, dir))
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Column menu",
+      shadow(0, 6, 16, c.shade), name="Column menu",
     Column(width(grow=grow), Alignment.Start,
       section("SORT"), order(:asc), order(:desc),
       Box(width(grow=grow), height(13px), Alignment.Center, Box(width(grow=grow), height(1px), background(c.rule))),

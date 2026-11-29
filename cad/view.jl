@@ -178,9 +178,13 @@ onkey(::Grip, ::KeyRelease{Keys.mouse_left}) = handled
 
 "The colours of a menu: those of the menu of a table's column"
 menu_colours(t) = dark(t) ?
-  (frame=t.surface, pick=t.select, ink=t.text, dim=t.dim, line=colorant"rgb(86,86,94)", rule=t.line) :
+  (frame=t.surface, pick=t.select, ink=t.text, dim=t.dim, line=colorant"rgb(86,86,94)", rule=t.line,
+   shade=RGBA(0, 0, 0, 0.4)) :
+  (s = RGBA(t.surface); s.r - s.b > 0.02) ?
   (frame=colorant"rgb(233,224,202)", pick=colorant"rgb(224,212,185)", ink=colorant"rgb(27,23,16)", dim=colorant"rgb(110,104,88)",
-   line=colorant"rgb(176,164,136)", rule=colorant"rgb(221,212,192)")
+   line=colorant"rgb(176,164,136)", rule=colorant"rgb(221,212,192)", shade=RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)) :
+  (frame=colorant"rgb(245,245,245)", pick=colorant"rgb(233,233,233)", ink=colorant"rgb(23,23,23)", dim=colorant"rgb(104,104,104)",
+   line=colorant"rgb(174,174,174)", rule=colorant"rgb(222,222,222)", shade=RGBA(0, 0, 0, 0.14))
 
 """
 A menu that floats over the editor. Each of `items` is a line, `icon => words`
@@ -228,7 +232,7 @@ describe(m::Menu) = begin
   # A new box for each rule: one box in two places of a layout never finishes its layout
   rule() = Box(width(grow=grow), height(13px), Alignment.Center, Box(width(grow=grow), height(1px), background(c.rule)))
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)),
+      shadow(0, 6, 16, c.shade),
     Column(width(grow=grow), Alignment.Start, title..., (l === nothing ? rule() : l for l in m.lines)...))
 end
 
@@ -1595,7 +1599,7 @@ describe(o::Offers) = begin
   c = menu_colours(theme(o))
   length(o.rows) == length(o.names) || (o.rows = Any[Offer(of=o, i=i) for i in eachindex(o.names)])
   Box(width(grow=grow), padding(5px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Parameters",
+      shadow(0, 6, 16, c.shade), name="Parameters",
     Column(width(grow=grow), Alignment.Start, o.rows...))
 end
 

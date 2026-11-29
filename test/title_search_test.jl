@@ -373,3 +373,33 @@ end
   click(middle(trail().marks[1]))
   @test K.full_block(e) === nothing && !s.full && e.buf.caret[1] == 1
 end
+
+@testset "the search dropdown follows the page's theme" begin
+  K.open!(e, plan); frames()
+  caret!(11)
+  K.theme!(e, :sepia); frames()
+  sepia = K.found_colours()
+  open!(0)
+  shot("title-search-sepia")
+  @test K.search_field(search()).color == sepia.ink
+  key(Keys.escape)
+
+  K.theme!(e, :paper); frames()
+  paper = K.found_colours()
+  @test paper.frame != sepia.frame
+  @test K.RGBA(paper.frame).r == K.RGBA(paper.frame).g == K.RGBA(paper.frame).b
+  open!(0)
+  shot("title-search-paper")
+  @test K.search_field(search()).color == paper.ink
+  key(Keys.escape)
+
+  K.theme!(e, :night); frames()
+  night = K.found_colours()
+  @test night.frame == K.NIGHT.float && night.frame != paper.frame
+  open!(0)
+  shot("title-search-night")
+  @test K.search_field(search()).color == night.ink
+  key(Keys.escape)
+
+  K.theme!(e, :sepia); frames()
+end

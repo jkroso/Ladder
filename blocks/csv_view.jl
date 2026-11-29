@@ -550,7 +550,7 @@ describe(m::SheetMenu) = begin
   changes = sheet_edits(v) && sheet_whole(v) ?
     (rule(), [sheet_part!(() -> SheetAction(of=v, what=a), v, (:action, a)) for a in COLUMN_ACTIONS if a != :delete || length(s.widths) > 1]...) : ()
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
-      shadow(0, 6, 16, RGBA(60 / 255, 45 / 255, 20 / 255, 0.2)), name="Column menu",
+      shadow(0, 6, 16, c.shade), name="Column menu",
     Column(width(grow=grow), Alignment.Start,
       section("SORT"), order(:asc), order(:desc), rule(), between..., listed..., contains..., changes...))
 end
