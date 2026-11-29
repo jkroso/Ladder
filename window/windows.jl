@@ -250,7 +250,7 @@ a folder aren't read: nodes, or `()`. A kind of folder has a method with three
 arguments to say it for each thing that it holds: `entry_marks(e, d, o)`,
 where `d` is the directory that holds `o`.
 """
-entry_marks(e, o::FSObject) = entry_marks(e, o.parent, o)
+entry_marks(e, o::FSObject) = Base.invokelatest(entry_marks, e, o.parent, o)
 entry_marks(e, d, o) = ()
 
 """
@@ -389,7 +389,7 @@ page_foot(e) = begin
   b = e.buf
   (b.view == :markdown && !isempty(b.path) && !filled(e) && slideshow(e) === nothing) || return nothing
   o = text_object(e)
-  o === nothing ? nothing : with_theme(() -> page_foot(e, o.parent, o), component_theme(e.zoom))
+  o === nothing ? nothing : with_theme(() -> Base.invokelatest(page_foot, e, o.parent, o), component_theme(e.zoom))
 end
 
 
@@ -724,7 +724,7 @@ for the folder, and `window_view(e, d, o)` for each thing `o` that it holds.
 Such a window needs `window_over(e)...` at its end to keep the top bar, the
 file finder and the command palette.
 """
-window_view(e, o) = window_view(e, o.parent, o)
+window_view(e, o) = Base.invokelatest(window_view, e, o.parent, o)
 window_view(e, ::Nothing) = window_view(e, nothing, nothing)
 window_view(e, d, o) = Stack(width(grow=grow), height(grow=grow), Alignment.Start, name="Editor", window_body(e), window_over(e)...)
 

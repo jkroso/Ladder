@@ -411,7 +411,7 @@ menu draws its compact form. Such a menu is always there, so the top bar's own
 button that shows and hides the sidebar goes. A method of `side_button` for the
 menu's node gives a button of the menu's own for that place.
 """
-side_menu(e, o) = side_menu(e, o.parent, o)
+side_menu(e, o) = Base.invokelatest(side_menu, e, o.parent, o)
 side_menu(e, ::Nothing) = side_menu(e, nothing, nothing)
 side_menu(e, d, o) = node!(Sidebar, e, :sidebar)
 
