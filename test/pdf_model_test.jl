@@ -1,9 +1,12 @@
-# Tests for pdf/document.jl and pdf/commands.jl.
+# Tests for pdf/document.jl, pdf/commands.jl, and pdf/forms.jl.
 # Run them with `julia -O0 --project=. test/pdf_model_test.jl`.
 
 @use Test: @test, @testset, @test_throws
+@use Dates: Date, DateTime
+@use "../blocks/signature" => Signatures
 @use "../pdf/document" => PDF
 @use "../pdf/commands" => PDFCmd
+@use "../pdf/forms" => PDFForms
 
 @testset "Rect geometry" begin
   r0 = PDF.Rect()
@@ -1025,4 +1028,436 @@ end
   @test length(s.doc.redactions) == 1
   @test PDFCmd.undo!(s)
   @test length(s.doc.redactions) == 2
+end
+
+# ---------------------------------------------------------------------------
+# Form Intelligence, Autofill Profile & Flat-Form Detection (pdf/forms.jl)
+# ---------------------------------------------------------------------------
+
+@testset "pdf-profile.md parse, format, save/load, and signature management" begin
+  sample_md = """
+  # PDF Profile
+
+  ## Autofill
+  name: Jake Rosoman
+  first_name: Jake
+  last_name: Rosoman
+  initials: JR
+  email: jake@example.com
+  phone: +61 400 000 000
+  address: 12 Wattle Street
+  city: Sydney
+  state: NSW
+  postcode: 2000
+  country: Australia
+  company: Ladder
+  abn: 12 345 678 901
+
+  ## Signatures
+
+  ### Default
+  ```signature
+  name: Jake Rosoman
+  signed: 2026-11-30 09:00
+  pen 52,80 60,71.5 74,90
+  pen 90,62 96,88
+  custom_meta: kept
+  ```
+
+  ### Typed
+  ```pdf-signature
+  kind: typed
+  text: Jake Rosoman
+  font: Snell Roundhand
+  color: #1a237e
+  ```
+
+  ### Stamp Image
+  ```pdf-signature
+  kind: image
+  path: /Users/jake/sigs/stamp.png
+  ```
+
+  ## Notes
+  Keep passport details offline.
+
+  ## Custom Checklist
+  - Verify dates
+  - Check ABN
+  """
+
+  # Parse with CRLF normalization
+  prof = PDFForms.parse_profile(replace(sample_md, "\n" => "\r\n"))
+  @test prof.fields["name"] == "Jake Rosoman"
+  @test prof.fields["email"] == "jake@example.com"
+  @test prof.fields["abn"] == "12 345 678 901"
+  @test prof.field_order[1:3] == ["name", "first_name", "last_name"]
+  @test prof.field_order[end] == "abn"
+
+  @test length(prof.signatures) == 3
+  s1, s2, s3 = prof.signatures
+  @test s1.label == "Default" && s1.kind == :drawn
+  @test s1.signature.name == "Jake Rosoman"
+  @test s1.signature.when == DateTime(2026, 11, 30, 9, 0)
+  @test length(s1.signature.strokes) == 2
+  @test s1.signature.strokes[1] == [(52.0, 80.0), (60.0, 71.5), (74.0, 90.0)]
+  @test s1.signature.other == ["custom_meta: kept"]
+
+  @test s2.label == "Typed" && s2.kind == :typed
+  @test s2.text == "Jake Rosoman" && s2.font == "Snell Roundhand" && s2.color == "#1a237e"
+
+  @test s3.label == "Stamp Image" && s3.kind == :image
+  @test s3.image_path == "/Users/jake/sigs/stamp.png"
+
+  @test any(l -> l == "## Notes", prof.extra)
+  @test any(l -> l == "Keep passport details offline.", prof.extra)
+  @test any(l -> l == "## Custom Checklist", prof.extra)
+  @test any(l -> l == "- Check ABN", prof.extra)
+
+  # Format -> parse -> format idempotence
+  formatted1 = PDFForms.format_profile(prof)
+  prof2 = PDFForms.parse_profile(formatted1)
+  formatted2 = PDFForms.format_profile(prof2)
+  @test formatted1 == formatted2
+  @test prof2.fields == prof.fields
+  @test prof2.field_order == prof.field_order
+  @test length(prof2.signatures) == 3
+  @test prof2.signatures[1].signature.strokes == s1.signature.strokes
+  @test prof2.signatures[1].signature.other == ["custom_meta: kept"]
+  @test prof2.signatures[2].font == "Snell Roundhand"
+  @test prof2.signatures[3].image_path == "/Users/jake/sigs/stamp.png"
+  @test prof2.extra == prof.extra
+
+  # add_signature! (append & replace) and delete_signature!
+  extra_sig = PDFForms.SavedSignature(label="Initials", kind=:typed, text="JR", font="Zapfino", color="#000000")
+  PDFForms.add_signature!(prof2, extra_sig)
+  @test length(prof2.signatures) == 4
+  @test prof2.signatures[4].label == "Initials"
+  # Replace case-insensitively
+  PDFForms.add_signature!(prof2, PDFForms.SavedSignature(label="initials", kind=:typed, text="J.R.", font="Helvetica", color="#111111"))
+  @test length(prof2.signatures) == 4
+  @test prof2.signatures[4].text == "J.R."
+  @test PDFForms.delete_signature!(prof2, "INITIALS")
+  @test length(prof2.signatures) == 3
+  @test !PDFForms.delete_signature!(prof2, "DoesNotExist")
+
+  # save_profile creates parent dirs, load_profile reads back; missing file returns empty profile
+  mktempdir() do dir
+    missing_path = joinpath(dir, "nope", "pdf-profile.md")
+    empty_prof = PDFForms.load_profile(missing_path)
+    @test isempty(empty_prof.fields) && isempty(empty_prof.signatures)
+
+    nested_path = joinpath(dir, "nested", "settings", "pdf-profile.md")
+    PDFForms.save_profile(nested_path, prof)
+    @test isfile(nested_path)
+    loaded = PDFForms.load_profile(nested_path)
+    @test PDFForms.format_profile(loaded) == formatted1
+
+    # default_profile_path with dir kwarg and PROFILE_PATH override
+    @test PDFForms.default_profile_path(dir=dir) == joinpath(dir, "pdf-profile.md")
+    prev = PDFForms.PROFILE_PATH[]
+    try
+      PDFForms.PROFILE_PATH[] = nested_path
+      @test PDFForms.default_profile_path() == nested_path
+    finally
+      PDFForms.PROFILE_PATH[] = prev
+    end
+    @test endswith(PDFForms.default_profile_path(), joinpath("pages", "settings", "pdf-profile.md"))
+  end
+end
+
+@testset "signature_strokes_in_rect geometry & aspect preservation" begin
+  drawn = PDFForms.SavedSignature(
+    label="Default",
+    kind=:drawn,
+    signature=Signatures.Signature("Jake", nothing, [
+      [(0.0, 0.0), (420.0, 0.0), (420.0, 130.0), (0.0, 130.0)],
+      [(210.0, 65.0), (210.0, 100.0)],
+    ], String[])
+  )
+
+  # 1. Exact aspect match (210 x 65 = 0.5x scale of 420 x 130)
+  r_exact = PDF.Rect(100.0, 200.0, 210.0, 65.0)
+  st = PDFForms.signature_strokes_in_rect(drawn, r_exact)
+  @test length(st) == 2
+  # Top-left (0, 0) in signature box -> PDF top-left (100, 265)
+  @test st[1][1][1] ≈ 100.0 && st[1][1][2] ≈ 265.0
+  # Top-right (420, 0) -> PDF top-right (310, 265)
+  @test st[1][2][1] ≈ 310.0 && st[1][2][2] ≈ 265.0
+  # Bottom-right (420, 130) -> PDF bottom-right (310, 200)
+  @test st[1][3][1] ≈ 310.0 && st[1][3][2] ≈ 200.0
+  # Bottom-left (0, 130) -> PDF bottom-left (100, 200)
+  @test st[1][4][1] ≈ 100.0 && st[1][4][2] ≈ 200.0
+  # Center (210, 65) -> PDF center (205, 232.5)
+  @test st[2][1][1] ≈ 205.0 && st[2][1][2] ≈ 232.5
+
+  # 2. Wider rect (420 x 65): scale limited by height (0.5), horizontally centered with 105pt margins
+  r_wide = PDF.Rect(50.0, 100.0, 420.0, 65.0)
+  st_w = PDFForms.signature_strokes_in_rect(drawn, r_wide)
+  @test st_w[1][1][1] ≈ 155.0 && st_w[1][1][2] ≈ 165.0
+  @test st_w[1][3][1] ≈ 365.0 && st_w[1][3][2] ≈ 100.0
+  @test (st_w[1][2][1] - st_w[1][1][1]) / (st_w[1][1][2] - st_w[1][4][2]) ≈ (420.0 / 130.0) atol=1e-9
+
+  # 3. Taller rect (210 x 200): scale limited by width (0.5), vertically centered
+  r_tall = PDF.Rect(0.0, 0.0, 210.0, 200.0)
+  st_t = PDFForms.signature_strokes_in_rect(drawn, r_tall)
+  @test st_t[1][4][1] ≈ 0.0 && st_t[1][4][2] ≈ 67.5
+  @test st_t[1][2][1] ≈ 210.0 && st_t[1][2][2] ≈ 132.5
+
+  # 4. Non-drawn or empty rect returns empty
+  typed = PDFForms.SavedSignature(label="Typed", kind=:typed, text="Jake")
+  @test isempty(PDFForms.signature_strokes_in_rect(typed, r_exact))
+  @test isempty(PDFForms.signature_strokes_in_rect(drawn, PDF.Rect()))
+end
+
+@testset "Smart autofill match_profile & fill_from_profile!" begin
+  # Profile with `name` only (first_name, last_name, initials derived automatically!)
+  prof = PDFForms.PDFProfile(
+    fields=Dict(
+      "name" => "Ada Augusta Lovelace",
+      "email" => "ada@analytical.org",
+      "phone" => "+44 20 7946 0958",
+      "address" => "10 Downing St",
+      "city" => "London",
+      "state" => "NSW",
+      "postcode" => "SW1A 2AA",
+      "country" => "australia",
+      "company" => "Engine Works",
+      "abn" => "99 888 777 666",
+    )
+  )
+
+  p1 = PDF.PageInfo(index=1, width=612, height=792)
+  doc = PDF.Document(
+    pages=[p1],
+    fields=[
+      PDF.FormField(id="f_full", name="topmostSubform[0].Page1[0].f1_01", label="Printed Name:", kind=:text, page=1),
+      PDF.FormField(id="f_first", name="firstName", kind=:text, page=1),
+      PDF.FormField(id="f_last", name="family_name", kind=:text, page=1),
+      PDF.FormField(id="f_init", name="Initials", kind=:text, page=1),
+      PDF.FormField(id="f_email", name="topmostSubform[0].Page1[0].EmailAddress[0]", kind=:text, page=1),
+      PDF.FormField(id="f_phone", name="mobile", kind=:text, page=1),
+      PDF.FormField(id="f_addr", name="street_address", kind=:text, page=1),
+      PDF.FormField(id="f_city", name="suburb", kind=:text, page=1),
+      PDF.FormField(id="f_state", name="province", kind=:text, page=1),
+      PDF.FormField(id="f_post", name="Post Code / ZIP", kind=:text, page=1),
+      PDF.FormField(id="f_comp", name="organisation", kind=:text, page=1),
+      PDF.FormField(id="f_abn", name="ABN", kind=:text, page=1),
+      PDF.FormField(id="f_date", name="date_signed", kind=:text, page=1),
+      PDF.FormField(id="f_dob", name="date_of_birth", label="Date of Birth (DD/MM/YYYY)", kind=:text, page=1),
+      PDF.FormField(id="f_dob2", name="DOB", kind=:text, page=1),
+      PDF.FormField(id="f_exp", name="expiry_date", kind=:text, page=1),
+      PDF.FormField(id="f_start", name="start_date", kind=:text, page=1),
+      PDF.FormField(id="f_witness", name="witness_name", kind=:text, page=1),
+      PDF.FormField(id="f_choice_ok", name="country", kind=:choice, page=1, options=["Australia", "Canada", "UK"]),
+      PDF.FormField(id="f_choice_miss", name="nation", kind=:choice, page=1, options=["Canada", "UK"]),
+      PDF.FormField(id="f_ro", name="full_name", kind=:text, page=1, read_only=true),
+      PDF.FormField(id="f_prefilled", name="applicant_name", kind=:text, page=1, value="Already Filled"),
+      PDF.FormField(id="f_chk", name="name", kind=:checkbox, page=1),
+      PDF.FormField(id="f_rad", name="country", kind=:radio, page=1, on_state="Australia"),
+      PDF.FormField(id="f_sig", name="signature", kind=:signature, page=1),
+      PDF.FormField(id="f_btn", name="name", kind=:button, page=1),
+    ]
+  )
+
+  day = Date(2026, 11, 30)
+  matches = Dict(PDFForms.match_profile(doc.fields, prof; today=day, overwrite=false))
+  @test matches["f_full"] == "Ada Augusta Lovelace"
+  @test matches["f_first"] == "Ada"
+  @test matches["f_last"] == "Lovelace"
+  @test matches["f_init"] == "AAL"
+  @test matches["f_email"] == "ada@analytical.org"
+  @test matches["f_phone"] == "+44 20 7946 0958"
+  @test matches["f_addr"] == "10 Downing St"
+  @test matches["f_city"] == "London"
+  @test matches["f_state"] == "NSW"
+  @test matches["f_post"] == "SW1A 2AA"
+  @test matches["f_comp"] == "Engine Works"
+  @test matches["f_abn"] == "99 888 777 666"
+  @test matches["f_date"] == "2026-11-30"
+  @test matches["f_choice_ok"] == "Australia" # case-insensitive match preserving option casing!
+
+  # Must NOT fill DOB, expiry_date, start_date, witness_name, unmatched choice, read_only, prefilled, or non-text/choice
+  @test !haskey(matches, "f_dob")
+  @test !haskey(matches, "f_dob2")
+  @test !haskey(matches, "f_exp")
+  @test !haskey(matches, "f_start")
+  @test !haskey(matches, "f_witness")
+  @test !haskey(matches, "f_choice_miss")
+  @test !haskey(matches, "f_ro")
+  @test !haskey(matches, "f_prefilled")
+  @test !haskey(matches, "f_chk")
+  @test !haskey(matches, "f_rad")
+  @test !haskey(matches, "f_sig")
+  @test !haskey(matches, "f_btn")
+
+  # Explicit dob + custom date_format + overwrite=true
+  prof2 = deepcopy(prof)
+  prof2.fields["dob"] = "1815-12-10"
+  prof2.fields["date_format"] = "dd/mm/yyyy"
+  prof2.fields["first_name"] = "Augusta"
+  matches2 = Dict(PDFForms.match_profile(doc.fields, prof2; today=day, overwrite=true))
+  @test matches2["f_first"] == "Augusta"
+  @test matches2["f_date"] == "30/11/2026"
+  @test matches2["f_dob"] == "1815-12-10"
+  @test matches2["f_dob2"] == "1815-12-10"
+  @test matches2["f_prefilled"] == "Ada Augusta Lovelace"
+  @test !haskey(matches2, "f_ro") # read_only still respected
+
+  # fill_from_profile! executes in a single undoable batch!
+  st = PDFCmd.EditState(doc)
+  filled = PDFForms.fill_from_profile!(st, prof; today=day, overwrite=false)
+  @test length(filled) == 14
+  @test length(st.undo) == 1
+  @test PDFCmd.undo_label(st) == "Fill from Profile"
+  @test only(filter(f -> f.id == "f_full", st.doc.fields)).value == "Ada Augusta Lovelace"
+  @test only(filter(f -> f.id == "f_date", st.doc.fields)).value == "2026-11-30"
+  @test only(filter(f -> f.id == "f_dob", st.doc.fields)).value == ""
+  @test only(filter(f -> f.id == "f_prefilled", st.doc.fields)).value == "Already Filled"
+
+  # Single undo reverts ALL 14 fields at once
+  @test PDFCmd.undo!(st)
+  @test only(filter(f -> f.id == "f_full", st.doc.fields)).value == ""
+  @test only(filter(f -> f.id == "f_date", st.doc.fields)).value == ""
+  @test only(filter(f -> f.id == "f_choice_ok", st.doc.fields)).value == ""
+  @test !PDFCmd.edited(st)
+end
+
+@testset "Flat-form blank & checkbox detection (detect_flat_fields_from_lines)" begin
+  p1 = PDF.PageInfo(index=1, source_index=1, width=612.0, height=792.0, rotation=0)
+
+  # Helper to build a TextSpan from top-left view coords
+  vspan(txt, vx, vy, vw, vh; page_info=p1) =
+    PDF.TextSpan(page=page_info.index, rect=PDF.view_rect_to_pdf(page_info, PDF.Rect(vx, vy, vw, vh)), text=txt)
+
+  # Helper to emit 4 lines of a rectangle in view coords (matching files/pictures.jl step_re)
+  rect_lines(x, y, w, h) = [
+    (x, y, x + w, y),
+    (x + w, y, x + w, y + h),
+    (x + w, y + h, x, y + h),
+    (x, y + h, x, y),
+  ]
+
+  lines = NTuple{4,Float64}[
+    # Full-page header rule (580pt > 92% of 612) -> MUST BE IGNORED
+    (16.0, 50.0, 596.0, 50.0),
+    # Underlined heading text -> MUST BE IGNORED
+    (72.0, 82.0, 220.0, 82.0),
+    # Collinear segmented baseline for "Full Name:" (2 pieces with 2pt gap and 0.5pt dy) -> MERGED into 1 text field
+    (150.0, 120.0, 250.0, 120.0),
+    (252.0, 120.5, 360.0, 120.5),
+    # Baseline with label ABOVE ("Email Address")
+    (72.0, 180.0, 280.0, 180.0),
+    # Baseline overlapping existing native field -> MUST BE IGNORED
+    (150.0, 220.0, 350.0, 220.0),
+    # Short decorative tick (20pt < 40pt) -> MUST BE IGNORED
+    (72.0, 250.0, 92.0, 250.0),
+    # Closed rectangular text box (no duplicate field above top border!)
+    rect_lines(150.0, 270.0, 200.0, 20.0)...,
+    # Dense 4-column table horizontal rule with 3 interior vertical dividers -> MUST BE IGNORED
+    (72.0, 340.0, 472.0, 340.0),
+    (172.0, 320.0, 172.0, 360.0),
+    (272.0, 320.0, 272.0, 360.0),
+    (372.0, 320.0, 372.0, 360.0),
+    # Empty 12x12 checkbox square (drawn twice to test deduplication) beside "Agree to terms"
+    rect_lines(72.0, 400.0, 12.0, 12.0)...,
+    rect_lines(72.2, 400.2, 12.0, 12.0)...,
+    # 12x12 square WITH text inside it ("[1]") -> MUST BE IGNORED
+    rect_lines(260.0, 400.0, 12.0, 12.0)...,
+    # Non-square small box (20x8, aspect 2.5) -> MUST BE IGNORED
+    rect_lines(340.0, 400.0, 20.0, 8.0)...,
+    # Checkbox with label on the LEFT ("Opt in:")
+    rect_lines(150.0, 440.0, 14.0, 14.0)...,
+  ]
+
+  spans = PDF.TextSpan[
+    vspan("Application Title", 72.0, 68.0, 140.0, 13.0), # sits directly on y=82 underline
+    vspan("Full", 72.0, 106.0, 24.0, 13.0),
+    vspan("Name:", 100.0, 106.0, 40.0, 13.0),
+    vspan("Email Address", 72.0, 146.0, 95.0, 12.0),   # sits 16pt above field top (162) -> above-label
+    vspan("Native:", 72.0, 206.0, 50.0, 13.0),
+    vspan("Phone:", 72.0, 274.0, 55.0, 13.0),
+    vspan("Agree to terms", 92.0, 400.0, 100.0, 12.0),
+    vspan("1", 262.0, 401.0, 8.0, 10.0),               # inside square at (260, 400)
+    vspan("Opt in:", 95.0, 441.0, 45.0, 12.0),
+  ]
+
+  native_existing = [
+    PDF.FormField(id="native_1", name="native_field", kind=:text, page=1,
+      rect=PDF.view_rect_to_pdf(p1, PDF.Rect(150.0, 202.0, 200.0, 20.0)), synthetic=false),
+  ]
+
+  detected = PDFForms.detect_flat_fields_from_lines(lines, p1, spans; existing_fields=native_existing)
+  @test length(detected) == 5
+  @test all(f -> f.synthetic && f.page == 1, detected)
+  @test [f.id for f in detected] == ["flat_p1_1", "flat_p1_2", "flat_p1_3", "flat_p1_4", "flat_p1_5"]
+
+  # 1. Merged Full Name baseline
+  f1 = detected[1]
+  @test f1.kind == :text
+  @test f1.label == "Full Name" && f1.name == "full_name"
+  vr1 = PDF.pdf_rect_to_view(p1, f1.rect)
+  @test vr1.x ≈ 150.0 atol=1.0
+  @test vr1.w ≈ 210.0 atol=1.0
+  @test vr1.h ≈ 18.0 atol=1.0
+
+  # 2. Email Address (above-label)
+  f2 = detected[2]
+  @test f2.kind == :text
+  @test f2.label == "Email Address" && f2.name == "email_address"
+
+  # 3. Phone closed rectangular text box (only 1 field, inside the 20pt box)
+  f3 = detected[3]
+  @test f3.kind == :text
+  @test f3.label == "Phone" && f3.name == "phone"
+  vr3 = PDF.pdf_rect_to_view(p1, f3.rect)
+  @test vr3.x ≈ 150.0 atol=1.0
+  @test vr3.y ≈ 272.0 atol=2.5
+  @test vr3.w ≈ 200.0 atol=1.0
+
+  # 4. Checkbox "Agree to terms" (label to right, deduplicated)
+  f4 = detected[4]
+  @test f4.kind == :checkbox
+  @test f4.label == "Agree to terms" && f4.name == "agree_to_terms"
+  vr4 = PDF.pdf_rect_to_view(p1, f4.rect)
+  @test vr4.x ≈ 72.0 atol=1.0
+  @test vr4.y ≈ 400.0 atol=1.0
+  @test vr4.w ≈ 12.0 atol=1.0
+  @test vr4.h ≈ 12.0 atol=1.0
+
+  # 5. Checkbox "Opt in" (label to left fallback)
+  f5 = detected[5]
+  @test f5.kind == :checkbox
+  @test f5.label == "Opt in" && f5.name == "opt_in"
+
+  # Rotated 90° page on page index 2: view coords convert cleanly to unrotated PDF points & sort in reading order
+  p2_rot = PDF.PageInfo(index=2, source_index=2, width=612.0, height=792.0, rotation=90)
+  rot_lines = NTuple{4,Float64}[
+    (160.0, 200.0, 360.0, 200.0),  # second row in view
+    (160.0, 100.0, 360.0, 100.0),  # first row in view
+  ]
+  rot_spans = PDF.TextSpan[
+    vspan("Date:", 90.0, 186.0, 50.0, 13.0; page_info=p2_rot),
+    vspan("Name:", 90.0, 86.0, 50.0, 13.0; page_info=p2_rot),
+  ]
+  rot_det = PDFForms.detect_flat_fields_from_lines(rot_lines, p2_rot, rot_spans)
+  @test length(rot_det) == 2
+  @test [f.id for f in rot_det] == ["flat_p2_1", "flat_p2_2"]
+  @test [f.name for f in rot_det] == ["name", "date"]
+  # Verify PDF rect round-trips back to view rect accurately
+  rvr1 = PDF.pdf_rect_to_view(p2_rot, rot_det[1].rect)
+  @test rvr1.x ≈ 160.0 atol=1.0
+  @test rvr1.y ≈ 82.0 atol=1.0
+  @test rvr1.w ≈ 200.0 atol=1.0
+  @test rvr1.h ≈ 18.0 atol=1.0
+  # Unrotated PDF rect on a 90° CW rotated page has swapped dimensions (w ≈ 18, h ≈ 200)
+  @test rot_det[1].rect.w ≈ 18.0 atol=1.0
+  @test rot_det[1].rect.h ≈ 200.0 atol=1.0
+
+  # detect_flat_fields wrapper with lines_fn returning (lines, ends) tuple & blank page no-op
+  wrapped = PDFForms.detect_flat_fields("/tmp/fake.pdf", p2_rot, rot_spans;
+    lines_fn=(path, pg) -> (pg == 2 ? (rot_lines, fill(0x03, length(rot_lines))) : nothing))
+  @test [f.name for f in wrapped] == ["name", "date"]
+  blank_p = PDF.PageInfo(index=3, source_index=0, blank=true)
+  @test isempty(PDFForms.detect_flat_fields("/tmp/fake.pdf", blank_p, PDF.TextSpan[]; lines_fn=(p, n) -> rot_lines))
 end

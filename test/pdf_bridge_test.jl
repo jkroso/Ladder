@@ -2,9 +2,12 @@
 # Run with: `julia -O0 --project=. test/pdf_bridge_test.jl`
 
 @use Test: @test, @testset, @test_throws
+@use Dates: Date
 @use "../pdf/document" => PDFDoc
+@use "../pdf/commands" => PDFCmd
 @use "../pdf/bridge" => Bridge
 @use "../pdf/content_edit" => ContentEdit
+@use "../pdf/forms" => PDFForms
 @use "../files/pictures" => Pictures
 
 const REPO_ROOT = dirname(@__DIR__)
@@ -809,6 +812,93 @@ const REPO_ROOT = dirname(@__DIR__)
           )
         end
       end
+    end
+
+    @testset "Flat-form blank detection, autofill & save round-trip" begin
+      function write_flat_form_pdf(out_path::AbstractString)
+        stream = """
+        BT /F1 12 Tf 72 700 Td (Name:) Tj ET
+        1 w 120 698 m 340 698 l S
+        BT /F1 12 Tf 72 650 Td (Date:) Tj ET
+        1 w 120 648 m 260 648 l S
+        1 w 72 600 12 12 re S
+        BT /F1 12 Tf 92 602 Td (Agree) Tj ET
+        """
+        objs = String[
+          "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+          "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+          "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n",
+          "4 0 obj\n<< /Length $(ncodeunits(stream)) >>\nstream\n$(stream)endstream\nendobj\n",
+          "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        ]
+        io = IOBuffer()
+        write(io, "%PDF-1.4\n")
+        offsets = Int[]
+        for obj in objs
+          push!(offsets, position(io))
+          write(io, obj)
+        end
+        xref_pos = position(io)
+        write(io, "xref\n0 $(length(objs) + 1)\n")
+        write(io, "0000000000 65535 f \n")
+        for off in offsets
+          write(io, lpad(string(off), 10, '0'), " 00000 n \n")
+        end
+        write(io, "trailer\n<< /Size $(length(objs) + 1) /Root 1 0 R >>\nstartxref\n$(xref_pos)\n%%EOF\n")
+        write(out_path, take!(io))
+        out_path
+      end
+
+      flat_form_path = joinpath(dir, "flat_form.pdf")
+      write_flat_form_pdf(flat_form_path)
+      @test isfile(flat_form_path)
+
+      doc = Bridge.inspect(flat_form_path)
+      @test length(doc.pages) == 1
+      @test isempty(doc.fields) # zero native AcroForm widgets
+
+      lines_res = Pictures.pdf_lines(flat_form_path, 1)
+      @test lines_res !== nothing
+      lines, _ = lines_res
+      @test length(lines) >= 6 # 2 baselines + 4 checkbox edges
+
+      _, spans = Bridge.page_text(flat_form_path, 1)
+      @test !isempty(spans)
+
+      detected = PDFForms.detect_flat_fields_from_lines(lines, doc.pages[1], spans)
+      @test length(detected) == 3
+      @test all(f -> f.synthetic && f.page == 1, detected)
+      @test [f.kind for f in detected] == [:text, :text, :checkbox]
+      @test [f.name for f in detected] == ["name", "date", "agree"]
+
+      # Also verify detect_flat_fields auto-discovers Pictures.pdf_lines
+      detected_auto = PDFForms.detect_flat_fields(flat_form_path, doc.pages[1], spans)
+      @test [f.name for f in detected_auto] == ["name", "date", "agree"]
+
+      # Attach synthetic fields, autofill via profile, tick checkbox, and save
+      state = PDFCmd.EditState(doc)
+      PDFCmd.set_synthetic_fields!(state, detected; page=1)
+
+      prof = PDFForms.PDFProfile(fields=Dict("name" => "Jake Rosoman"))
+      filled_ids = PDFForms.fill_from_profile!(state, prof; today=Date(2026, 11, 30))
+      @test length(filled_ids) == 2
+
+      agree_f = only(filter(f -> f.name == "agree", state.doc.fields))
+      @test PDFCmd.set_field!(state, agree_f.id, true)
+
+      filled_flat_path = joinpath(dir, "flat_form_filled.pdf")
+      Bridge.save_pdf(flat_form_path, filled_flat_path, state.doc)
+      @test isfile(filled_flat_path)
+
+      reloaded = Bridge.inspect(filled_flat_path)
+      @test length(reloaded.annotations) == 3
+      freetexts = filter(a -> a.kind == :freetext, reloaded.annotations)
+      checks = filter(a -> a.kind == :check, reloaded.annotations)
+      @test length(freetexts) == 2
+      @test Set(a.text for a in freetexts) == Set(["Jake Rosoman", "2026-11-30"])
+      @test length(checks) == 1
+      @test checks[1].rect.x ≈ 72.0 atol=2.0
+      @test checks[1].rect.y ≈ 600.0 atol=2.0
     end
   end
 end
