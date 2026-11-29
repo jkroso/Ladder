@@ -10,6 +10,7 @@
 # Support, so the pages and their live blocks work on a Mac without the source.
 
 include("start.jl")
+include("env.jl")
 
 @use "./facts" => Facts
 @use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters!
@@ -120,8 +121,9 @@ unpack(dir) = begin
   # that it's the Kip that's in the app already. It says the same of every other package that the
   # app has, so code that the startup page loads can use each of them by its name.
   env = joinpath(dir, "env")
-  deps = sort!(unique!(["$(id.name) = \"$(id.uuid)\"" for id in keys(Base.loaded_modules) if id.uuid !== nothing]))
-  put(joinpath(env, "Project.toml"), "[deps]\n" * join(deps, "\n") * "\n")
+  # An extension is left out, and a package that no registry lists names its
+  # folder. Otherwise Pkg stops when the startup page adds a package: see env.jl.
+  put(joinpath(env, "Project.toml"), app_env_project())
   env in LOAD_PATH || push!(LOAD_PATH, env)
   # Julia looks for a package's name in the active project first. That was Ladder's own project on
   # the Mac that built the app, and its file isn't on this Mac. So the app's own list is the active one.
