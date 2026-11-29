@@ -6,7 +6,7 @@
 @use Test: @test, @testset, @test_throws
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove onkey onmouse onscroll onfiledrop
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl" rect frame MouseScroll
+@use "github.com/jkroso/UI.jl" rect frame MouseScroll focus
 @use GeometryBasics: Vec2
 @use "./drive" drive
 @use "../video/cut" => Cuts
@@ -1538,5 +1538,403 @@ end
 
       VideoViews.close!(v)
     end
+  end
+end
+
+@testset "VideoView panels: Media, Transcript, Inspector & Export sheet" begin
+  ffmpeg = Media.find_bin("ffmpeg")
+
+  mktempdir() do dir
+    # Empty project folder test for Media Bin empty state
+    empty_dir = joinpath(dir, "empty_proj")
+    mkpath(empty_dir)
+    empty_cut = joinpath(empty_dir, "blank.cut")
+    write(empty_cut, "size: 640x360\nfps: 30\n")
+    v_empty = VideoViews.VideoView(path=empty_cut, side_tab=:media)
+    w_empty = Window(v_empty, size=(1000px, 640px))
+    frame(w_empty); frame(w_empty)
+    @test isempty(v_empty.media_files)
+    VideoViews.close!(v_empty)
+
+    # Full project folder with synthetic MP4, WAV, and PNG
+    proj = joinpath(dir, "proj")
+    mkpath(proj)
+
+    sample_mp4 = joinpath(proj, "sample.mp4")
+    run(pipeline(`$ffmpeg -v error -y
+      -f lavfi -i color=c=0x1e5aa8:s=320x180:r=30:d=4.0
+      -f lavfi -i sine=f=440:r=44100:d=4.0
+      -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $sample_mp4`,
+      stdout=devnull, stderr=devnull))
+
+    sample_wav = joinpath(proj, "voice.wav")
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i sine=f=520:r=16000:d=2.0 $sample_wav`,
+      stdout=devnull, stderr=devnull))
+
+    sample_png = joinpath(proj, "logo.png")
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0xee4422:s=160x90:d=0.1 -frames:v 1 $sample_png`,
+      stdout=devnull, stderr=devnull))
+
+    cut_path = joinpath(proj, "panels_demo.cut")
+    write(cut_path, """
+    size: 640x360
+    fps: 30
+    bg: #101418
+    work: 0:00.50..0:02.50
+
+    clip intro_txt
+      text: "Opening Title"
+      track: v2
+      at: 0:00 for 3s
+      pos: top
+    """)
+
+    v = VideoViews.VideoView(path=cut_path, side_tab=:media)
+    w = Window(v, size=(1000px, 640px))
+    (; frames, click, key) = drive(w)
+    frames()
+    doc = VideoViews.load!(v)
+
+    @testset "Side panel tab switching renders cleanly" begin
+      for tab in (:media, :transcript, :inspector, :none, :media)
+        v.side_tab = tab
+        frames()
+        @test v.side_tab == tab
+      end
+      # Wait briefly for non-blocking background probes to drain into media_cache
+      for _ in 1:40
+        VideoViews.tick!(v)
+        haskey(v.media_cache, abspath(sample_mp4)) && break
+        sleep(0.05)
+      end
+      @test sort(v.media_files) == ["logo.png", "sample.mp4", "voice.wav"]
+      @test haskey(v.media_cache, abspath(sample_mp4))
+      @test v.media_cache[abspath(sample_mp4)].width == 320
+      frames()
+    end
+
+    @testset "Media Bin: add_media_to_timeline! & undo" begin
+      n0 = length(doc.cut.clips)
+      added_v = VideoViews.add_media_to_timeline!(v, "sample.mp4")
+      @test added_v !== nothing
+      @test added_v.kind == :video && added_v.track == "v1"
+      @test added_v.src == "sample.mp4"
+      @test abs(added_v.dur - 4.0) < 0.25
+      @test v.selected == [added_v.id]
+      @test length(doc.cut.clips) == n0 + 1
+      frames()
+
+      # Undo removes the added clip cleanly
+      @test VideoViews.undo!(v)
+      @test length(doc.cut.clips) == n0
+      @test isempty(v.selected)
+
+      # Re-add video, audio (to a1), and image (3.0s to v1)
+      added_v = VideoViews.add_media_to_timeline!(v, "sample.mp4")
+      @test added_v !== nothing && added_v.track == "v1"
+      added_a = VideoViews.add_media_to_timeline!(v, "voice.wav")
+      @test added_a !== nothing && added_a.kind == :audio && added_a.track == "a1"
+      @test abs(added_a.dur - 2.0) < 0.25
+      added_i = VideoViews.add_media_to_timeline!(v, "logo.png")
+      @test added_i !== nothing && added_i.kind == :image && added_i.track == "v1"
+      @test added_i.dur ≈ Cuts.DEFAULT_STILL_DUR
+      # Undo image & audio so sample.mp4 stays the sole v1 clip for transcript tests
+      @test VideoViews.undo!(v)
+      @test VideoViews.undo!(v)
+      @test length([c for c in doc.cut.clips if c.track == "v1"]) == 1
+
+      # Readonly guard rejects add_media_to_timeline!
+      v.readonly = true
+      @test VideoViews.add_media_to_timeline!(v, "logo.png") === nothing
+      v.readonly = false
+      frames()
+    end
+
+    @testset "Transcript tab: phrase cards, seek, cut_transcript_phrase!, single-step undo & captions" begin
+      v.side_tab = :transcript
+      v.transcripts.cache[abspath(sample_mp4)] = Media.Phrase[
+        Media.Phrase(0.0, 1.2, "Welcome to Ladder video editor."),
+        Media.Phrase(1.2, 2.4, "Um let us cut this filler sentence."),
+        Media.Phrase(2.4, 3.8, "Now we jump right into the demo."),
+      ]
+      v.transcripts.errors[joinpath(proj, "failed.wav")] = "Sample error"
+      Playback.seek!(v.clock, 1.5, doc.cut)
+      frames()
+
+      phrases = Media.project_transcript(doc.cut, v.transcripts; base_dir=VideoViews.base_dir(v))
+      @test length(phrases) == 3
+      @test phrases[2].text == "Um let us cut this filler sentence."
+
+      # Clicking phrase 3 body seeks playhead to phrase 3 start (2.4s)
+      ph3_node = v.parts[(:tr_phrase, 3)]
+      ph3_r = rect(ph3_node)
+      @test ph3_r !== nothing
+      click((Float64(ph3_r.left.value + ph3_r.width.value * 0.5),
+             Float64(ph3_r.top.value + ph3_r.height.value * 0.5)))
+      @test v.clock.playhead ≈ 2.4 atol=1e-3
+
+      # Cutting phrase 2 (1.2..2.4s) splits & ripple-deletes it from v1 in ONE undoable batch
+      hist_before = doc.cursor
+      v1_before = [c for c in doc.cut.clips if c.track == "v1"]
+      @test length(v1_before) == 1
+      orig_dur = v1_before[1].dur
+
+      @test VideoViews.cut_transcript_phrase!(v, phrases[2])
+      frames()
+      @test doc.cursor == hist_before + 1
+      v1_after = sort!([c for c in doc.cut.clips if c.track == "v1"]; by=c -> c.at)
+      @test length(v1_after) == 2
+      @test v1_after[1].at ≈ 0.0
+      @test v1_after[1].dur ≈ 1.2 atol=1e-3
+      @test v1_after[2].at ≈ 1.2 atol=1e-3
+      @test abs((v1_after[1].dur + v1_after[2].dur) - (orig_dur - 1.2)) < 0.05
+
+      # Projected transcript now has only phrases 1 and 3, shifted earlier!
+      phrases_after_cut = Media.project_transcript(doc.cut, v.transcripts; base_dir=VideoViews.base_dir(v))
+      @test length(phrases_after_cut) == 2
+      @test phrases_after_cut[1].text == "Welcome to Ladder video editor."
+      @test phrases_after_cut[2].text == "Now we jump right into the demo."
+      @test phrases_after_cut[2].t_start ≈ 1.2 atol=1e-3
+
+      # Single ⌘Z undoes the entire split + ripple delete!
+      key(Keys.z, Keys.cmd)
+      frames()
+      v1_undone = [c for c in doc.cut.clips if c.track == "v1"]
+      @test length(v1_undone) == 1
+      @test v1_undone[1].dur ≈ orig_dur atol=1e-4
+
+      # generate_captions_from_transcript! creates a :captions clip on top video track with expected cues
+      delete!(v.transcripts.errors, joinpath(proj, "failed.wav"))
+      cap_clip = VideoViews.generate_captions_from_transcript!(v)
+      @test cap_clip !== nothing
+      @test cap_clip.kind == :captions
+      @test cap_clip.track == "v3"
+      @test length(cap_clip.cues) == 3
+      @test cap_clip.cues[1].text == "Welcome to Ladder video editor."
+      @test cap_clip.cues[3].text == "Now we jump right into the demo."
+      @test v.selected == [cap_clip.id]
+
+      # Calling generate_captions_from_transcript! again replaces the existing :captions clip in one batch
+      hist_cap = doc.cursor
+      cap_clip2 = VideoViews.generate_captions_from_transcript!(v)
+      @test cap_clip2 !== nothing
+      @test doc.cursor == hist_cap + 1
+      @test count(c -> c.kind == :captions, doc.cut.clips) == 1
+      frames()
+    end
+
+    @testset "Inspector tab: Project Settings, :video, :text, and :captions clips" begin
+      v.side_tab = :inspector
+
+      # 1. No selection -> Project Settings
+      empty!(v.selected)
+      frames()
+      @test VideoViews.set_project_settings!(v; width=1280, height=720, fps=60.0, bg="#1e293b")
+      @test doc.cut.width == 1280 && doc.cut.height == 720 && doc.cut.fps == 60.0 && doc.cut.bg == "#1e293b"
+      @test VideoViews.undo!(v)
+      @test doc.cut.width == 640 && doc.cut.height == 360
+
+      # Multi-selection -> still renders Project Settings cleanly
+      vid_clip = first(c for c in doc.cut.clips if c.kind == :video)
+      txt_clip = Commands.find_clip(doc, "intro_txt")
+      cap_clip = first(c for c in doc.cut.clips if c.kind == :captions)
+      v.selected = [vid_clip.id, txt_clip.id]
+      frames()
+
+      # 2. :video clip selected -> Header, Timing, Audio, Transform, Effects
+      v.selected = [vid_clip.id]
+      frames()
+      @test VideoViews.set_clip_prop!(v, vid_clip.id; speed=1.5)
+      @test Commands.find_clip(doc, vid_clip.id).speed ≈ 1.5
+      @test VideoViews.set_clip_prop!(v, vid_clip.id; gain_db=-4.0, muted=true, fade_in=0.5, fade_out=0.3)
+      c_aud = Commands.find_clip(doc, vid_clip.id)
+      @test c_aud.gain_db ≈ -4.0 && c_aud.muted && c_aud.fade_in ≈ 0.5 && c_aud.fade_out ≈ 0.3
+      @test VideoViews.set_clip_prop!(v, vid_clip.id; opacity=0.75, scale=0.85, pos="top-right", fit="contain")
+      c_tr = Commands.find_clip(doc, vid_clip.id)
+      @test c_tr.opacity ≈ 0.75 && c_tr.scale ≈ 0.85 && c_tr.pos == "top-right" && c_tr.fit == "contain"
+      @test VideoViews.set_clip_fx!(v, vid_clip.id, "brightness", 0.15)
+      @test VideoViews.set_clip_fx!(v, vid_clip.id, "blur", 2.0)
+      @test Commands.find_clip(doc, vid_clip.id).fx["brightness"] ≈ 0.15
+      @test Commands.find_clip(doc, vid_clip.id).fx["blur"] ≈ 2.0
+      frames()
+      @test VideoViews.reset_clip_fx!(v, vid_clip.id)
+      @test isempty(Commands.find_clip(doc, vid_clip.id).fx)
+      # Lock prevents other edits until unlocked
+      @test VideoViews.set_clip_prop!(v, vid_clip.id; lock=true)
+      @test !VideoViews.set_clip_prop!(v, vid_clip.id; opacity=0.5)
+      @test VideoViews.set_clip_prop!(v, vid_clip.id; lock=false)
+      @test VideoViews.set_clip_prop!(v, vid_clip.id; speed=1.0, muted=false, opacity=1.0, scale=1.0, pos=(0.0, 0.0), fit="cover")
+      frames()
+
+      # 3. :text clip selected -> TextInput editing + editing_text guard + style controls
+      v.selected = [txt_clip.id]
+      frames()
+      text_inp = v.parts[:insp_text]
+      @test text_inp.text == "Opening Title"
+      focus(text_inp)
+      @test VideoViews.editing_text(v, w)
+      # Bare space while typing in TextInput must NOT toggle playback
+      @test !v.clock.playing
+      key(Keys.space)
+      @test !v.clock.playing
+      text_inp.text = "Updated Headline"
+      key(Keys.enter)
+      @test w.focus === v
+      @test Commands.find_clip(doc, txt_clip.id).text == "Updated Headline"
+      @test VideoViews.set_clip_prop!(v, txt_clip.id; font_size=48.0, align="left", color="#facc15", bg="#000000aa")
+      c_txt = Commands.find_clip(doc, txt_clip.id)
+      @test c_txt.font_size ≈ 48.0 && c_txt.align == "left" && c_txt.color == "#facc15" && c_txt.bg == "#000000aa"
+      frames()
+
+      # 4. :captions clip selected -> placement, font_size, cue list click-to-seek
+      v.selected = [cap_clip.id]
+      frames()
+      @test VideoViews.set_clip_prop!(v, cap_clip.id; caption_style="top", font_size=32.0)
+      c_cap = Commands.find_clip(doc, cap_clip.id)
+      @test c_cap.caption_style == "top" && c_cap.font_size ≈ 32.0
+      frames()
+      cue2_node = v.parts[(:insp_cue, 2)]
+      cue2_r = rect(cue2_node)
+      @test cue2_r !== nothing
+      click((Float64(cue2_r.left.value + cue2_r.width.value * 0.5),
+             Float64(cue2_r.top.value + cue2_r.height.value * 0.5)))
+      @test v.clock.playhead ≈ c_cap.at + c_cap.cues[2].start atol=1e-3
+    end
+
+    @testset "Export sheet: presets, output path sync, SRT & PNG exports, Esc close" begin
+      v.export_open = true
+      frames()
+      @test v.export_out == joinpath("exports", "panels_demo.mp4")
+
+      # Switching presets automatically updates default output extension
+      for (preset, ext) in (("prores", ".mov"), ("webm", ".webm"), ("audio", ".m4a"),
+                            ("png", ".png"), ("srt", ".srt"))
+        VideoViews.set_export_preset!(v, preset)
+        @test v.export_preset == preset
+        @test endswith(v.export_out, ext)
+        frames()
+      end
+
+      # Start actual SRT export via start_export_job!
+      VideoViews.set_export_preset!(v, "srt")
+      srt_job = VideoViews.start_export_job!(v)
+      VideoViews.tick!(v)
+      frames()
+      @test srt_job.done && srt_job.ok
+      @test isfile(srt_job.out_path)
+      exported_cues = Cuts.parse_srt(read(srt_job.out_path, String))
+      @test length(exported_cues) == 3
+      @test exported_cues[1].text == "Welcome to Ladder video editor."
+
+      # Start actual Still PNG export via start_export_job!
+      Playback.seek!(v.clock, 0.5, doc.cut)
+      VideoViews.set_export_preset!(v, "png")
+      png_job = VideoViews.start_export_job!(v)
+      VideoViews.tick!(v)
+      frames()
+      @test png_job.done && png_job.ok
+      @test isfile(png_job.out_path)
+      @test read(png_job.out_path)[1:4] == UInt8[0x89, 0x50, 0x4e, 0x47]
+
+      # Esc closes export sheet cleanly
+      focus(v)
+      key(Keys.escape)
+      @test !v.export_open
+      frames()
+    end
+
+    @testset "Review regressions: TextInput focus/sync, locked revert & ⌘S flush" begin
+      # 1. Clearing export_out_input while focused is NOT overwritten on subsequent frames
+      v.export_open = true
+      frames()
+      out_inp = v.parts[:export_out_input]
+      focus(out_inp)
+      @test VideoViews.editing_text(v, w)
+      out_inp.text = ""
+      frames()
+      frames()
+      @test out_inp.text == ""
+      @test v.export_out == ""
+
+      # Switching preset picks up pending export_out_input text before replacing extension
+      out_inp.text = "custom/out.mp4"
+      VideoViews.set_export_preset!(v, "webm")
+      @test v.export_out == "custom/out.webm"
+      @test out_inp.text == "custom/out.webm"
+
+      # 2. Closing Export while export_out_input has focus returns focus to v
+      focus(out_inp)
+      @test VideoViews.editing_text(v, w)
+      v.export_open = false
+      frames()
+      @test w.focus === v
+      @test !VideoViews.editing_text(v, w)
+
+      # 3. Switching side_tab away from :inspector while :insp_text or :insp_bg has focus returns focus to v
+      v.side_tab = :inspector
+      empty!(v.selected)
+      frames()
+      bg_inp = v.parts[:insp_bg]
+      focus(bg_inp)
+      @test VideoViews.editing_text(v, w)
+      v.side_tab = :media
+      frames()
+      @test w.focus === v
+      @test !VideoViews.editing_text(v, w)
+
+      txt_clip = Commands.find_clip(doc, "intro_txt")
+      v.side_tab = :inspector
+      v.selected = [txt_clip.id]
+      frames()
+      text_inp = v.parts[:insp_text]
+      focus(text_inp)
+      @test VideoViews.editing_text(v, w)
+      v.side_tab = :none
+      frames()
+      @test w.focus === v
+      @test !VideoViews.editing_text(v, w)
+
+      # 4. Blurring and pressing Enter on a locked :text clip revert insp_text.text cleanly
+      v.side_tab = :inspector
+      v.selected = [txt_clip.id]
+      frames()
+      orig_txt = Commands.find_clip(doc, txt_clip.id).text
+      @test VideoViews.set_clip_prop!(v, txt_clip.id; lock=true)
+      frames()
+
+      # Press Enter on locked :text clip -> reverts
+      focus(text_inp)
+      frames()
+      text_inp.text = "Should Not Stick Enter"
+      key(Keys.enter)
+      frames()
+      @test w.focus === v
+      @test Commands.find_clip(doc, txt_clip.id).text == orig_txt
+      @test text_inp.text == orig_txt
+
+      # Blur on locked :text clip -> reverts
+      focus(text_inp)
+      frames()
+      text_inp.text = "Should Not Stick Blur"
+      focus(v)
+      frames()
+      @test Commands.find_clip(doc, txt_clip.id).text == orig_txt
+      @test text_inp.text == orig_txt
+      @test VideoViews.set_clip_prop!(v, txt_clip.id; lock=false)
+      frames()
+
+      # 5. ⌘S while editing :insp_text flushes pending text before saving
+      focus(text_inp)
+      frames()
+      text_inp.text = "Flushed On Save"
+      key(Keys.s, Keys.cmd)
+      frames()
+      @test Commands.find_clip(doc, txt_clip.id).text == "Flushed On Save"
+      @test !VideoViews.edited(v)
+      @test occursin("Flushed On Save", read(cut_path, String))
+      focus(v)
+    end
+
+    VideoViews.close!(v)
   end
 end

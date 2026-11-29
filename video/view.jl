@@ -1,18 +1,18 @@
 # Core interactive UI for Ladder's `.cut` non-destructive video editor:
 # top bar, aspect-preserving Skia composition viewer, transport bar,
-# interactive multi-track Skia timeline, keyboard shortcuts, and file drop.
+# interactive multi-track Skia timeline, side panel tabs (Media Bin, Live
+# Transcript rough-cut editor, Clip/Project Inspector), Export sheet,
+# keyboard shortcuts, and file drop.
 #
 #     VideoView(path="demo.cut")
 #
-# Task 8 expands `describe_side_panel(v)` and `describe_export_sheet(v)` with
-# full Media, Transcript, Inspector, and Export controls; Task 9 wires the
-# chrome hooks (`file_part`, `corner_room`, `button_line`, `edge_rounds`) into
-# Ladder's main window.
+# Task 9 wires the chrome hooks (`file_part`, `corner_room`, `button_line`,
+# `edge_rounds`) into Ladder's main window.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -170,7 +170,7 @@ end
   image_cache::Compose.ImageCache = Compose.ImageCache()
   selected::Vector{String} = String[]
   side_tab::Symbol = :media          # :media, :transcript, :inspector, :none
-  side_width::Float64 = 240.0
+  side_width::Float64 = 268.0
   px_per_sec::Float64 = 60.0
   scroll_x::Float64 = 0.0
   timeline_h::Float64 = 220.0
@@ -198,6 +198,18 @@ end
   waveform_lock::ReentrantLock = ReentrantLock()
   waveform_pending::Set{String} = Set{String}()
   waveform_inbox::Vector{Pair{String,Vector{Float32}}} = Pair{String,Vector{Float32}}[]
+  media_files::Vector{String} = String[]
+  media_files_at::Float64 = 0.0
+  probe_lock::ReentrantLock = ReentrantLock()
+  probe_pending::Set{String} = Set{String}()
+  probe_failed::Set{String} = Set{String}()
+  probe_inbox::Vector{Pair{String,Union{Nothing,Media.MediaInfo}}} = Pair{String,Union{Nothing,Media.MediaInfo}}[]
+  text_edit_clip::String = ""
+  text_edit_ver::Int = -1
+  text_edit_was_focused::Bool = false
+  bg_edit_ver::Int = -1
+  bg_edit_was_focused::Bool = false
+  export_out_synced::String = ""
 end
 
 "Return or create a persistent child node under `key` with parent set to `v`."
@@ -315,7 +327,7 @@ function reload!(v::VideoView)
   doc
 end
 
-"Cached media probe helper keyed by absolute file path."
+"Cached media probe helper keyed by absolute file path (probes synchronously on miss)."
 function probe_cached!(v::VideoView, path::AbstractString)::Union{Nothing,Media.MediaInfo}
   p = abspath(String(path))
   isfile(p) || return nothing
@@ -326,8 +338,78 @@ function probe_cached!(v::VideoView, path::AbstractString)::Union{Nothing,Media.
   end
   cdir = isempty(v.transcripts.cache_dir) ? nothing : v.transcripts.cache_dir
   info = try Media.probe(p; cache_dir=cdir) catch; nothing end
-  info !== nothing && (v.media_cache[p] = info)
+  if info !== nothing
+    v.media_cache[p] = info
+    lock(v.probe_lock) do
+      delete!(v.probe_failed, p)
+    end
+  end
   info
+end
+
+"Drain background media probe results onto the UI thread."
+function _drain_probes!(v::VideoView)::Bool
+  got = false
+  lock(v.probe_lock) do
+    if !isempty(v.probe_inbox)
+      for (p, info) in v.probe_inbox
+        if info !== nothing
+          v.media_cache[p] = info
+          delete!(v.probe_failed, p)
+        else
+          push!(v.probe_failed, p)
+        end
+        delete!(v.probe_pending, p)
+      end
+      empty!(v.probe_inbox)
+      got = true
+    end
+  end
+  got
+end
+
+function _has_pending_probes(v::VideoView)::Bool
+  lock(v.probe_lock) do
+    !isempty(v.probe_pending) || !isempty(v.probe_inbox)
+  end
+end
+
+"Non-blocking media probe lookup for UI rendering; queues a background probe on miss."
+function _probe_nonblocking!(v::VideoView, path::AbstractString)::Union{Nothing,Media.MediaInfo}
+  p = abspath(String(path))
+  isfile(p) || return nothing
+  cached = get(v.media_cache, p, nothing)
+  mt = Float64(mtime(p))
+  if cached !== nothing && cached.mtime == mt
+    return cached
+  end
+  should_spawn = lock(v.probe_lock) do
+    if p in v.probe_failed || p in v.probe_pending
+      false
+    elseif length(v.probe_pending) >= 4
+      false
+    else
+      push!(v.probe_pending, p)
+      true
+    end
+  end
+  if should_spawn
+    cdir = isempty(v.transcripts.cache_dir) ? nothing : v.transcripts.cache_dir
+    Threads.@spawn begin
+      info = try
+        isfile(p) ? Media.probe(p; cache_dir=cdir) : nothing
+      catch
+        nothing
+      end
+      lock(v.probe_lock) do
+        push!(v.probe_inbox, p => info)
+      end
+    end
+    redraw_in!(v, 0.05)
+  elseif _has_pending_probes(v)
+    redraw_in!(v, 0.05)
+  end
+  nothing
 end
 
 "Drain background waveform peak results onto the UI thread."
@@ -383,11 +465,13 @@ end
 
 """
 Advance playback clock, synchronize the `ClipPool`, poll transcriptions,
-waveforms, and export jobs. Returns `true` when another frame should be scheduled.
+waveforms, media probes, and export jobs. Returns `true` when another frame should be scheduled.
 """
 function tick!(v::VideoView)::Bool
   doc = load!(v)
   _drain_waveforms!(v)
+  _drain_probes!(v)
+  _sync_text_inputs!(v)
   Playback.tick!(v.clock, doc.cut)
   Playback.sync!(v.pool, doc.cut, v.clock; base_dir=base_dir(v))
   Media.poll_transcriptions!(v.transcripts)
@@ -407,8 +491,9 @@ function tick!(v::VideoView)::Bool
   exporting = v.export_job !== nothing && !v.export_job.done
   buffering = any(cp -> !Playback.failed(cp) && !Playback.ready(cp), values(v.pool.players))
   pending_wf = _has_pending_waveforms(v)
+  pending_pr = _has_pending_probes(v)
 
-  playing || transcribing || exporting || buffering || pending_wf
+  playing || transcribing || exporting || buffering || pending_wf || pending_pr
 end
 
 "Pause playback, release native players and image caches, and cancel any active export."
@@ -929,6 +1014,7 @@ function drop_files!(v::VideoView, paths)
 
   if !isempty(added)
     v.selected = added
+    v.media_files_at = 0.0
     set_status!(v, "Added $(length(added)) clip(s)")
     redraw_in!(v, 0)
   end
@@ -936,6 +1022,451 @@ function drop_files!(v::VideoView, paths)
 end
 
 onfiledrop(v::VideoView, w::Window, paths) = drop_files!(v, paths)
+
+# --- Media Bin, Transcript, Inspector & Export actions -------------------------------
+
+"Refresh the cached list of media files in `base_dir(v)`."
+function refresh_media_bin!(v::VideoView; force::Bool=true)::Vector{String}
+  now = time()
+  if force || v.media_files_at == 0.0 || (now - v.media_files_at) > 2.0
+    v.media_files = Media.list_project_media(base_dir(v))
+    v.media_files_at = now
+    if force
+      lock(v.probe_lock) do
+        empty!(v.probe_failed)
+      end
+      redraw_in!(v, 0)
+    end
+  end
+  v.media_files
+end
+
+"""
+Append project media file `rel_path` onto `v1` (video/image) or `a1` (audio)
+using its probed duration (defaulting to `3.0`s for images or unprobed clips),
+select it, and return the newly added `Cuts.Clip` (or `nothing`).
+"""
+function add_media_to_timeline!(v::VideoView, rel_path::AbstractString)
+  v.readonly && return nothing
+  _cancel_drag!(v)
+  doc = load!(v)
+  rel_s = String(rel_path)
+  full_path = Media.resolve_path(rel_s, base_dir(v))
+  kind = Media.media_kind(full_path)
+  kind == :other && return nothing
+
+  info = probe_cached!(v, full_path)
+  dur = if kind == :image
+    Cuts.DEFAULT_STILL_DUR
+  elseif info !== nothing && info.dur > 0.0
+    info.dur
+  else
+    3.0
+  end
+
+  trk = kind == :audio ? "a1" : "v1"
+  trk_end = 0.0
+  for c in doc.cut.clips
+    c.track == trk && (trk_end = max(trk_end, Cuts.clip_end(c)))
+  end
+
+  stem = splitext(basename(rel_s))[1]
+  base_id = isempty(stem) ? "clip" : replace(stem, r"[^A-Za-z0-9_-]+" => "_")
+
+  try
+    clip = if kind == :image
+      Commands.add_clip!(doc; kind=:image, id=base_id, track="v1",
+                         src=rel_s, at=trk_end, dur=dur)
+    else
+      Commands.add_clip!(doc; kind=kind, id=base_id, track=trk,
+                         src=rel_s, at=trk_end, in_pt=0.0, out_pt=dur, dur=dur)
+    end
+    v.selected = [clip.id]
+    set_status!(v, "Added $(basename(rel_s))")
+    redraw_in!(v, 0)
+    return clip
+  catch e
+    set_status!(v, sprint(showerror, e); duration=3.0)
+    return nothing
+  end
+end
+
+"Start or load cached on-device transcription for `rel_path`."
+function transcribe_media!(v::VideoView, rel_path::AbstractString)::Symbol
+  load!(v)
+  full_path = abspath(Media.resolve_path(String(rel_path), base_dir(v)))
+  res = Media.start_transcription!(v.transcripts, full_path)
+  name = basename(full_path)
+  if res == :started
+    set_status!(v, "Transcribing $(name)…")
+  elseif res == :cached
+    set_status!(v, "Loaded transcript for $(name)")
+  elseif res == :running
+    set_status!(v, "Already transcribing $(name)")
+  elseif res == :error
+    err = get(v.transcripts.errors, full_path, "Transcription failed")
+    set_status!(v, err; duration=4.0)
+  end
+  redraw_in!(v, 0)
+  res
+end
+
+"Start transcription for every video/audio source used in `doc.cut` not yet transcribed."
+function transcribe_all!(v::VideoView)::Int
+  doc = load!(v)
+  bdir = base_dir(v)
+  seen = Set{String}()
+  started = 0
+  total_sources = 0
+  for c in doc.cut.clips
+    (c.kind == :video || c.kind == :audio) || continue
+    isempty(strip(c.src)) && continue
+    abs_p = abspath(Media.resolve_path(c.src, bdir))
+    abs_p in seen && continue
+    push!(seen, abs_p)
+    total_sources += 1
+    if haskey(v.transcripts.cache, abs_p) || haskey(v.transcripts.cache, c.src) ||
+       haskey(v.transcripts.active, abs_p)
+      continue
+    end
+    res = Media.start_transcription!(v.transcripts, abs_p)
+    (res == :started || res == :cached) && (started += 1)
+  end
+  if total_sources == 0
+    set_status!(v, "No video/audio clips to transcribe")
+  elseif started == 0
+    set_status!(v, "All timeline clips already transcribed")
+  else
+    set_status!(v, "Transcribing $(started) file(s)…")
+  end
+  redraw_in!(v, 0)
+  started
+end
+
+"""
+Non-destructively cut (split and ripple-delete) a projected transcript phrase from
+the timeline in a single undoable batch.
+"""
+function cut_transcript_phrase!(v::VideoView, phrase::Media.TimelinePhrase)::Bool
+  v.readonly && return false
+  _cancel_drag!(v)
+  doc = load!(v)
+  clip = Commands.find_clip(doc, phrase.clip_id)
+  trk = clip !== nothing ? clip.track : "v1"
+  span = max(0.0, phrase.t_end - phrase.t_start)
+  try
+    Commands.cut_ranges!(doc, [(phrase.t_start, phrase.t_end)]; keep=false, track=trk)
+    _prune_selection!(v, doc.cut)
+    new_t = if v.clock.playhead >= phrase.t_end
+      max(0.0, v.clock.playhead - span)
+    elseif v.clock.playhead > phrase.t_start
+      phrase.t_start
+    else
+      v.clock.playhead
+    end
+    Playback.seek!(v.clock, new_t, doc.cut)
+    Playback.sync!(v.pool, doc.cut, v.clock; base_dir=base_dir(v))
+    set_status!(v, "Cut phrase ($(Cuts.format_dur(span)))")
+    redraw_in!(v, 0)
+    return true
+  catch e
+    set_status!(v, sprint(showerror, e); duration=3.0)
+    return false
+  end
+end
+
+"""
+Convert the current projected timeline transcript into a `:captions` clip on the
+top video track, replacing any existing unlocked `:captions` clip inside a single
+undoable `Commands.batch!`.
+"""
+function generate_captions_from_transcript!(v::VideoView)
+  v.readonly && return nothing
+  _cancel_drag!(v)
+  doc = load!(v)
+  phrases = Media.project_transcript(doc.cut, v.transcripts; base_dir=base_dir(v))
+  if isempty(phrases)
+    set_status!(v, "No transcript phrases to caption")
+    return nothing
+  end
+  cues = Media.cues_from_transcript(phrases)
+  if isempty(cues)
+    set_status!(v, "No caption cues generated")
+    return nothing
+  end
+
+  max_v = 1
+  for c in doc.cut.clips
+    c.kind == :captions && continue
+    Cuts.is_audio_track(c.track) && continue
+    ord = Cuts.track_order(c.track)
+    ord[1] == 1 && (max_v = max(max_v, ord[2]))
+  end
+  trk = "v$(max_v + 1)"
+  dur_t = max(Commands.min_dur(doc.cut), maximum(q.stop for q in cues))
+
+  try
+    new_clip = Commands.batch!(doc, "Generate captions from transcript") do
+      old_ids = String[c.id for c in doc.cut.clips if c.kind == :captions && !c.lock]
+      !isempty(old_ids) && Commands.delete_clips!(doc, old_ids; ripple=false)
+      Commands.add_clip!(doc; kind=:captions, id="captions", track=trk,
+                         at=0.0, dur=dur_t, caption_style="bottom", cues=cues)
+    end
+    v.selected = [new_clip.id]
+    set_status!(v, "Generated $(length(cues)) caption cue(s)")
+    redraw_in!(v, 0)
+    return new_clip
+  catch e
+    set_status!(v, sprint(showerror, e); duration=3.0)
+    return nothing
+  end
+end
+
+function _single_selected_clip(v::VideoView, doc::Commands.Document)::Union{Nothing,Cuts.Clip}
+  length(v.selected) == 1 || return nothing
+  Commands.find_clip(doc, v.selected[1])
+end
+
+"Update project composition settings (`width`, `height`, `fps`, `bg`) via `Commands.set_project!`."
+function set_project_settings!(v::VideoView; width=nothing, height=nothing, fps=nothing, bg=nothing)::Bool
+  v.readonly && return false
+  doc = load!(v)
+  try
+    Commands.set_project!(doc; width=width, height=height, fps=fps, bg=bg)
+    redraw_in!(v, 0)
+    return true
+  catch e
+    set_status!(v, sprint(showerror, e); duration=3.0)
+    return false
+  end
+end
+
+"Update validated properties on `clip_id` via `Commands.set_prop!`."
+function set_clip_prop!(v::VideoView, clip_id::AbstractString; kwargs...)::Bool
+  v.readonly && return false
+  doc = load!(v)
+  try
+    Commands.set_prop!(doc, clip_id; kwargs...)
+    Playback.sync!(v.pool, doc.cut, v.clock; base_dir=base_dir(v))
+    redraw_in!(v, 0)
+    return true
+  catch e
+    set_status!(v, sprint(showerror, e); duration=3.0)
+    return false
+  end
+end
+
+"Set a single effect parameter (`brightness`, `contrast`, `saturation`, `blur`) on `clip_id`."
+function set_clip_fx!(v::VideoView, clip_id::AbstractString, key::AbstractString, val::Real)::Bool
+  v.readonly && return false
+  doc = load!(v)
+  clip = Commands.find_clip(doc, clip_id)
+  clip === nothing && return false
+  k = lowercase(strip(String(key)))
+  new_fx = copy(clip.fx)
+  fv = round(Float64(val); digits=3)
+  default_v = (k == "contrast" || k == "saturation") ? 1.0 : 0.0
+  if abs(fv - default_v) < 1e-4
+    delete!(new_fx, k)
+  else
+    new_fx[k] = fv
+  end
+  set_clip_prop!(v, clip_id; fx=new_fx)
+end
+
+"Reset all visual effects (`fx`) on `clip_id`."
+function reset_clip_fx!(v::VideoView, clip_id::AbstractString)::Bool
+  set_clip_prop!(v, clip_id; fx=Dict{String,Float64}())
+end
+
+"Commit the inspector text `TextInput` to the selected `:text` clip if modified."
+function apply_inspector_text!(v::VideoView; clip_id::AbstractString="")::Bool
+  v.readonly && return false
+  inp = get(v.parts, :insp_text, nothing)
+  inp isa TextInput || return false
+  doc = load!(v)
+  cid = isempty(clip_id) ? (length(v.selected) == 1 ? v.selected[1] : v.text_edit_clip) : String(clip_id)
+  isempty(cid) && return false
+  clip = Commands.find_clip(doc, cid)
+  (clip === nothing || clip.kind != :text || clip.lock) && return false
+  inp.text == clip.text && return false
+  ok = set_clip_prop!(v, clip.id; text=inp.text)
+  ok && (v.text_edit_ver = doc.version; v.text_edit_clip = clip.id)
+  ok
+end
+
+"Commit the project background color `TextInput` to `doc.cut.bg` if valid and modified."
+function apply_project_bg!(v::VideoView)::Bool
+  v.readonly && return false
+  inp = get(v.parts, :insp_bg, nothing)
+  inp isa TextInput || return false
+  doc = load!(v)
+  val = strip(inp.text)
+  (isempty(val) || val == doc.cut.bg) && return false
+  ok = set_project_settings!(v; bg=val)
+  ok && (v.bg_edit_ver = doc.version)
+  ok
+end
+
+"Compute the default relative export output path (`exports/<stem><ext>`)."
+function default_export_path(v::VideoView, preset::AbstractString=v.export_preset)::String
+  stem = isempty(v.path) ? "export" : splitext(basename(v.path))[1]
+  isempty(stem) && (stem = "export")
+  joinpath("exports", stem * Export.preset_ext(preset))
+end
+
+"Switch `v.export_preset` and automatically update the `v.export_out` extension."
+function set_export_preset!(v::VideoView, preset::AbstractString)::String
+  p = lowercase(strip(String(preset)))
+  p in Export.PRESETS || error("Unsupported export preset '$preset'")
+  inp = get(v.parts, :export_out_input, nothing)
+  if inp isa TextInput && inp.text != v.export_out_synced
+    v.export_out = inp.text
+    v.export_out_synced = inp.text
+  end
+  old_ext = Export.preset_ext(v.export_preset)
+  new_ext = Export.preset_ext(p)
+  v.export_preset = p
+
+  cur = strip(v.export_out)
+  if isempty(cur)
+    v.export_out = default_export_path(v, p)
+  else
+    base, ext = splitext(cur)
+    known_exts = (".mp4", ".mov", ".webm", ".m4a", ".png", ".srt", lowercase(old_ext))
+    if isempty(ext) || lowercase(ext) in known_exts
+      v.export_out = base * new_ext
+    else
+      v.export_out = cur * new_ext
+    end
+  end
+
+  if inp isa TextInput
+    inp.text = v.export_out
+    inp.cursor = inp.anchor = length(inp.text)
+    v.export_out_synced = v.export_out
+  end
+  redraw_in!(v, 0)
+  v.export_out
+end
+
+"Start an export job for `v` using current preset, scope, output path, and playhead."
+function start_export_job!(v::VideoView)::Export.ExportJob
+  doc = load!(v)
+  if v.export_job !== nothing && !v.export_job.done
+    Export.cancel!(v.export_job)
+  end
+  inp = get(v.parts, :export_out_input, nothing)
+  if inp isa TextInput && inp.text != v.export_out_synced
+    v.export_out = inp.text
+    v.export_out_synced = inp.text
+  end
+  raw_out = strip(v.export_out)
+  rel_out = isempty(raw_out) ? default_export_path(v, v.export_preset) : String(raw_out)
+  v.export_out = rel_out
+  if inp isa TextInput
+    inp.text = rel_out
+    v.export_out_synced = rel_out
+  end
+  resolved_out = Media.resolve_path(rel_out, base_dir(v))
+  work_only = v.export_work_only && doc.cut.work !== nothing
+
+  job = try
+    Export.start_export(doc.cut, resolved_out;
+      base_dir=base_dir(v), preset=v.export_preset,
+      work_only=work_only, at=v.clock.playhead)
+  catch e
+    Export.ExportJob(
+      out_path=resolved_out, preset=v.export_preset,
+      done=true, ok=false, problem=sprint(showerror, e),
+    )
+  end
+
+  v.export_job = job
+  if job.done
+    if job.ok
+      set_status!(v, "Exported $(basename(job.out_path))"; duration=4.0)
+    else
+      set_status!(v, "Export failed: $(job.problem)"; duration=5.0)
+    end
+  else
+    set_status!(v, "Exporting $(basename(job.out_path))…"; duration=3.0)
+  end
+  redraw_in!(v, 0)
+  job
+end
+
+"Synchronize persistent inspector and export `TextInput` fields on focus/blur and document changes."
+function _sync_text_inputs!(v::VideoView)
+  doc = load!(v)
+  w = window_of(v)
+  sel = _single_selected_clip(v, doc)
+
+  # 1. Inspector :text clip text field
+  text_inp = get(v.parts, :insp_text, nothing)
+  text_mounted = !v.readonly && v.side_tab == :inspector && sel !== nothing && sel.kind == :text
+  text_focused = w !== nothing && text_inp isa TextInput && w.focus === text_inp
+  if text_focused && !text_mounted
+    !isempty(v.text_edit_clip) && (apply_inspector_text!(v; clip_id=v.text_edit_clip) || (v.text_edit_ver = -1))
+    focus(v)
+    text_focused = false
+    v.text_edit_was_focused = false
+  elseif v.text_edit_was_focused && !text_focused && !isempty(v.text_edit_clip)
+    apply_inspector_text!(v; clip_id=v.text_edit_clip) || (v.text_edit_ver = -1)
+  end
+  v.text_edit_was_focused = text_focused
+  if !text_focused
+    if text_mounted
+      if text_inp isa TextInput && (v.text_edit_clip != sel.id || v.text_edit_ver != doc.version)
+        text_inp.text = sel.text
+        text_inp.cursor = text_inp.anchor = length(text_inp.text)
+        v.text_edit_clip = sel.id
+        v.text_edit_ver = doc.version
+      end
+    else
+      v.text_edit_clip = ""
+      v.text_edit_ver = -1
+    end
+  end
+
+  # 2. Inspector project bg hex field
+  bg_inp = get(v.parts, :insp_bg, nothing)
+  bg_mounted = !v.readonly && v.side_tab == :inspector && sel === nothing
+  bg_focused = w !== nothing && bg_inp isa TextInput && w.focus === bg_inp
+  if bg_focused && !bg_mounted
+    apply_project_bg!(v) || (v.bg_edit_ver = -1)
+    focus(v)
+    bg_focused = false
+    v.bg_edit_was_focused = false
+  elseif v.bg_edit_was_focused && !bg_focused
+    apply_project_bg!(v) || (v.bg_edit_ver = -1)
+  end
+  v.bg_edit_was_focused = bg_focused
+  if !bg_focused && bg_inp isa TextInput && v.bg_edit_ver != doc.version
+    bg_inp.text = doc.cut.bg
+    bg_inp.cursor = bg_inp.anchor = length(bg_inp.text)
+    v.bg_edit_ver = doc.version
+  end
+
+  # 3. Export output path field (two-way sync)
+  exp_inp = get(v.parts, :export_out_input, nothing)
+  exp_mounted = !v.readonly && v.export_open
+  exp_focused = w !== nothing && exp_inp isa TextInput && w.focus === exp_inp
+  if exp_inp isa TextInput
+    if v.export_out != v.export_out_synced
+      exp_inp.text = v.export_out
+      exp_inp.cursor = exp_inp.anchor = length(exp_inp.text)
+      v.export_out_synced = v.export_out
+    elseif exp_inp.text != v.export_out
+      v.export_out = exp_inp.text
+      v.export_out_synced = exp_inp.text
+    end
+    if exp_focused && !exp_mounted
+      focus(v)
+    end
+  end
+  nothing
+end
 
 # --- Skia drawing helpers ------------------------------------------------------------
 
@@ -1850,6 +2381,13 @@ onkey(v::VideoView, ev::KeyPress{K}) where K = begin
   # Command shortcuts (never swallow unhandled ⌘ keys like ⌘E, ⌘W, ⌘Q, ⌘P)
   if cmd
     if only_cmd && K == Keys.s && !v.readonly
+      if in_text
+        if w.focus === get(v.parts, :insp_text, nothing)
+          apply_inspector_text!(v) || (v.text_edit_ver = -1)
+        elseif w.focus === get(v.parts, :insp_bg, nothing)
+          apply_project_bg!(v) || (v.bg_edit_ver = -1)
+        end
+      end
       save!(v)
       redraw_in!(v, 0)
       return handled
@@ -1870,6 +2408,57 @@ onkey(v::VideoView, ev::KeyPress{K}) where K = begin
       return handled
     end
     return nothing
+  end
+
+  # Commit or cancel focused inspector / export TextInputs on Enter / Esc
+  if in_text && no_mod && !v.readonly
+    f = w.focus
+    if K == Keys.enter
+      if f === get(v.parts, :insp_text, nothing)
+        apply_inspector_text!(v) || (v.text_edit_ver = -1)
+        v.text_edit_was_focused = false
+        focus(v)
+        _sync_text_inputs!(v)
+        redraw_in!(v, 0)
+        return handled
+      elseif f === get(v.parts, :insp_bg, nothing)
+        apply_project_bg!(v) || (v.bg_edit_ver = -1)
+        v.bg_edit_was_focused = false
+        focus(v)
+        _sync_text_inputs!(v)
+        redraw_in!(v, 0)
+        return handled
+      elseif f === get(v.parts, :export_out_input, nothing)
+        v.export_out = f.text
+        v.export_out_synced = f.text
+        focus(v)
+        redraw_in!(v, 0)
+        return handled
+      end
+    elseif K == Keys.escape
+      if f === get(v.parts, :insp_text, nothing)
+        v.text_edit_ver = -1
+        v.text_edit_was_focused = false
+        focus(v)
+        _sync_text_inputs!(v)
+        redraw_in!(v, 0)
+        return handled
+      elseif f === get(v.parts, :insp_bg, nothing)
+        v.bg_edit_ver = -1
+        v.bg_edit_was_focused = false
+        focus(v)
+        _sync_text_inputs!(v)
+        redraw_in!(v, 0)
+        return handled
+      elseif f === get(v.parts, :export_out_input, nothing)
+        v.export_out = f.text
+        v.export_out_synced = f.text
+        v.export_open = false
+        focus(v)
+        redraw_in!(v, 0)
+        return handled
+      end
+    end
   end
 
   # Bare / Shift-only shortcuts are skipped when typing in a text field
@@ -1982,7 +2571,7 @@ function describe_topbar(v::VideoView)
     v, (:side_tab, sym), lbl;
     on=(v.side_tab == sym),
     tip="Toggle $lbl panel",
-    act=_ -> (v.side_tab = (v.side_tab == sym ? :none : sym); redraw_in!(v, 0)),
+    act=_ -> (v.side_tab = (v.side_tab == sym ? :none : sym); _sync_text_inputs!(v); redraw_in!(v, 0)),
   )
 
   Row(width(grow=grow), height(TOPBAR_H), padding(8px, 0px), child_gap=4px, Alignment.Center,
@@ -1994,7 +2583,14 @@ function describe_topbar(v::VideoView)
     tab_btn(:inspector, "Inspector"),
     Box(width(1px), height(18px), background(t.line)),
     _toolbar_btn(v, :export_btn, "Export"; on=v.export_open, tip="Export video / audio / captions",
-                 act=_ -> (v.export_open = !v.export_open; redraw_in!(v, 0))),
+                 act=_ -> begin
+                   v.export_open = !v.export_open
+                   if v.export_open && isempty(strip(v.export_out))
+                     v.export_out = default_export_path(v)
+                   end
+                   _sync_text_inputs!(v)
+                   redraw_in!(v, 0)
+                 end),
     _toolbar_btn(v, :undo_btn, "Undo"; off=!Commands.can_undo(doc), tip="Undo (⌘Z)",
                  act=_ -> undo!(v)),
     _toolbar_btn(v, :redo_btn, "Redo"; off=!Commands.can_redo(doc), tip="Redo (⌘⇧Z)",
@@ -2080,29 +2676,708 @@ function describe_timeline_toolbar(v::VideoView)
                  act=_ -> zoom_timeline!(v, 1.25)))
 end
 
-"""
-Hook for the collapsible right side panel (`:media`, `:transcript`, `:inspector`, or `:none`).
-Task 8 expands this with interactive Media browser, Transcript editor, and Clip Inspector.
-"""
-function describe_side_panel(v::VideoView)
-  v.side_tab == :none && return nothing
+# --- shared side-panel & export-sheet UI helpers -------------------------------------
+
+const SIZE_PRESETS = (
+  ("1920×1080", 1920, 1080),
+  ("1280×720", 1280, 720),
+  ("1080×1920", 1080, 1920),
+  ("3840×2160", 3840, 2160),
+)
+const FPS_PRESETS = (24.0, 30.0, 60.0)
+const BG_SWATCHES = ("#000000", "#101418", "#1e293b", "#18181b", "#ffffff")
+const TEXT_COLOR_SWATCHES = ("#ffffff", "#000000", "#facc15", "#ef4444", "#3b82f6", "#22c55e")
+const TEXT_BG_SWATCHES = ("", "#000000aa", "#000000ff", "#ffffffcc", "#1e3a8acc", "#dc2626cc")
+const CLIP_SPEED_PRESETS = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+const FADE_PRESETS = (0.0, 0.3, 0.5, 1.0, 2.0)
+const OPACITY_PRESETS = (0.25, 0.5, 0.75, 1.0)
+
+const EXPORT_PRESET_UI = (
+  ("mp4", "MP4 (H.264)"),
+  ("prores", "ProRes (.mov)"),
+  ("webm", "WebM"),
+  ("audio", "Audio (.m4a)"),
+  ("png", "Still (.png)"),
+  ("srt", "Captions (.srt)"),
+)
+
+function _pill_btn(v::VideoView, key, label::AbstractString;
+                   act, tip::String="", on::Bool=false, off::Bool=false,
+                   h::px=22px, pad_x::px=6px, grow_w::Bool=false)
+  t = theme(v)
+  press!(v, key; act=off ? nothing : act, tip=tip) do hovered
+    bg = if on
+      faded(t.accent, 0.22)
+    elseif hovered && !off
+      t.hover
+    else
+      faded(t.line, dark(t) ? 0.45 : 0.55)
+    end
+    fg = if off
+      faded(t.dim, 0.45)
+    elseif on
+      t.accent
+    else
+      t.text
+    end
+    bd = on ? border(1px, :solid, faded(t.accent, 0.6)) : border(1px, :solid, CLEAR)
+    Box((grow_w ? (width(grow=grow),) : ())..., height(h), padding(pad_x, 0px), radius(5px),
+        background(bg), bd, Alignment.Center, justify=Alignment.Center,
+      words(label, 10.5px; color=fg, weight=on ? "Semibold" : "Medium"))
+  end
+end
+
+function _swatch_btn(v::VideoView, key, hex::String;
+                     act, on::Bool=false, off::Bool=false, tip::String="")
+  t = theme(v)
+  is_none = isempty(strip(hex))
+  col = if is_none
+    faded(t.line, 0.5)
+  else
+    r, g, b, a = Compose.parse_hex_rgba(hex, (0x00, 0x00, 0x00, 0xff))
+    RGBA(r / 255.0, g / 255.0, b / 255.0, max(0.25, a / 255.0))
+  end
+  press!(v, key; act=off ? nothing : act, tip=isempty(tip) ? (is_none ? "No background" : hex) : tip) do hovered
+    ring = on ? t.accent : (hovered && !off ? t.text : t.line)
+    Box(width(20px), height(20px), radius(5px), background(col),
+        border(on ? 2px : 1px, :solid, ring),
+        Alignment.Center, justify=Alignment.Center,
+      (is_none ? (words("∅", 10px; color=t.dim),) : ())...)
+  end
+end
+
+function _text_input!(v::VideoView, key; placeholder::String="", font_size=12px)::TextInput
+  part!(v, key) do
+    TextInput(placeholder=placeholder, font_size=font_size,
+              look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
+  end
+end
+
+function _input_box(v::VideoView, inp::TextInput; h::px=26px)
+  t = theme(v)
+  w = window_of(v)
+  focused = w !== nothing && w.focus === inp
+  bg = dark(t) ? RGBA(0.08, 0.09, 0.11, 1.0) : RGBA(1.0, 1.0, 1.0, 1.0)
+  Box(width(grow=grow), height(h), padding(7px, 0px), radius(6px), Alignment.Center,
+      background(bg), border(1px, :solid, focused ? t.accent : t.line),
+    Box(width(grow=grow), height(grow=grow), inp))
+end
+
+function _kind_badge(kind::Symbol)
+  lbl, col = if kind == :video
+    ("VID", RGBA(0.17, 0.36, 0.52, 1.0))
+  elseif kind == :audio
+    ("AUD", RGBA(0.13, 0.48, 0.34, 1.0))
+  elseif kind == :image
+    ("IMG", RGBA(0.12, 0.49, 0.52, 1.0))
+  elseif kind == :text
+    ("TXT", RGBA(0.72, 0.42, 0.11, 1.0))
+  elseif kind == :captions
+    ("CAP", RGBA(0.36, 0.27, 0.66, 1.0))
+  else
+    ("FILE", RGBA(0.35, 0.40, 0.48, 1.0))
+  end
+  Box(padding(5px, 2px), radius(4px), background(col), Alignment.Center, justify=Alignment.Center,
+    words(lbl, 9.5px; color=RGBA(1.0, 1.0, 1.0, 0.95), weight="Semibold"))
+end
+
+function _card_bg(t)
+  dark(t) ? RGBA(1.0, 1.0, 1.0, 0.04) : RGBA(0.0, 0.0, 0.0, 0.03)
+end
+
+function _insp_section(v::VideoView, title::String, children...)
+  t = theme(v)
+  Column(width(grow=grow), padding(8px), child_gap=6px, Alignment.Start, radius(7px),
+         background(_card_bg(t)), border(1px, :solid, faded(t.line, 0.7)),
+    words(uppercase(title), 10px; color=t.dim, weight="Semibold"),
+    children...)
+end
+
+function _insp_kv(v::VideoView, label::String, val::String)
+  t = theme(v)
+  Row(width(grow=grow), Alignment.Center,
+    words(label, 11px; color=t.dim),
+    Box(width(grow=grow)),
+    Text(val, size=11px, family=t.mono, color=t.text, wrap=WrapMode.none))
+end
+
+function _progress_bar(v::VideoView, frac::Real, bar_w::Float64; h::px=6px)
+  t = theme(v)
+  p = clamp(Float64(frac), 0.0, 1.0)
+  fill_w = max(0.0, p * bar_w)
+  Box(width(px(bar_w)), height(h), radius(3px), background(faded(t.line, 0.8)), Alignment.Start,
+    Box(width(px(fill_w)), height(h), radius(3px), background(t.accent)))
+end
+
+function _relative_display_path(v::VideoView, p::AbstractString)::String
+  s = String(p)
+  b = base_dir(v)
+  try
+    rel = relpath(abspath(s), abspath(b))
+    startswith(rel, "..") ? s : rel
+  catch
+    s
+  end
+end
+
+# --- Tab 1: Media Bin Panel ----------------------------------------------------------
+
+"Render the Media Bin tab listing project video, audio, and image files."
+function describe_media_panel(v::VideoView)
+  load!(v)
+  t = theme(v)
+  files = refresh_media_bin!(v; force=false)
+  bdir = base_dir(v)
+
+  header_row = Row(width(grow=grow), Alignment.Center, child_gap=6px,
+    Box(width(grow=grow), Alignment.Start,
+      words(isempty(files) ? "No media files" : "$(length(files)) file(s)", 11px; color=t.dim)),
+    _pill_btn(v, :media_refresh, "Refresh"; tip="Rescan project folder",
+              act=_ -> refresh_media_bin!(v; force=true)))
+
+  if isempty(files)
+    return Column(width(grow=grow), height(grow=grow), child_gap=8px, Alignment.Start,
+      header_row,
+      Box(width(grow=grow), padding(10px, 14px), radius(7px), background(_card_bg(t)),
+          border(1px, :solid, faded(t.line, 0.7)), Alignment.Start,
+        Text("Drop video, audio, or image files here to start editing.",
+             size=11.5px, color=t.dim, wrap=WrapMode.words)))
+  end
+
+  rows = Any[]
+  for (idx, rel_p) in enumerate(files)
+    full_p = Media.resolve_path(rel_p, bdir)
+    abs_p = abspath(full_p)
+    kind = Media.media_kind(full_p)
+    info = _probe_nonblocking!(v, full_p)
+
+    meta_str = if info !== nothing
+      if kind == :video
+        res = (info.width > 0 && info.height > 0) ? " · $(info.width)×$(info.height)" : ""
+        "$(Cuts.format_time(info.dur))$(res)"
+      elseif kind == :audio
+        Cuts.format_time(info.dur)
+      elseif kind == :image
+        (info.width > 0 && info.height > 0) ? "$(info.width)×$(info.height)" : "Image"
+      else
+        String(kind)
+      end
+    else
+      pending = lock(v.probe_lock) do; abs_p in v.probe_pending end
+      pending ? "Probing…" : String(kind)
+    end
+
+    # Transcription inline state for video/audio
+    tr_controls = Any[]
+    if kind == :video || kind == :audio
+      active_job = get(v.transcripts.active, abs_p, nothing)
+      cached_ok = haskey(v.transcripts.cache, abs_p) || haskey(v.transcripts.cache, rel_p)
+      err_msg = get(v.transcripts.errors, abs_p, "")
+      if active_job !== nothing
+        downloading = hasproperty(active_job, :downloading) && Bool(active_job.downloading)
+        done_f = hasproperty(active_job, :done) ? clamp(Float64(active_job.done), 0.0, 1.0) : 0.0
+        lbl = downloading ? "Downloading…" : (done_f > 0.01 ? "Transcribing $(round(Int, done_f * 100))%" : "Transcribing…")
+        push!(tr_controls,
+          Box(padding(6px, 2px), radius(4px), background(faded(t.accent, 0.16)),
+            words(lbl, 10px; color=t.accent, weight="Medium")))
+      elseif cached_ok
+        green_col = dark(t) ? colorant"rgb(74,222,128)" : colorant"rgb(22,163,74)"
+        push!(tr_controls,
+          Box(padding(6px, 2px), radius(4px), background(faded(green_col, 0.16)),
+            words("Transcribed", 10px; color=green_col, weight="Medium")))
+      elseif !isempty(err_msg)
+        red_col = dark(t) ? colorant"rgb(248,113,113)" : colorant"rgb(220,38,38)"
+        short_err = length(err_msg) > 36 ? first(err_msg, 35) * "…" : err_msg
+        push!(tr_controls,
+          Row(width(grow=grow), child_gap=4px, Alignment.Center,
+            Box(width(grow=grow), Alignment.Start, clip_x=true,
+              words(short_err, 10px; color=red_col)),
+            _pill_btn(v, (:media_tr, idx), "Retry"; tip="Retry transcription",
+                      act=_ -> transcribe_media!(v, rel_p))))
+      else
+        push!(tr_controls,
+          _pill_btn(v, (:media_tr, idx), "Transcribe"; tip="Transcribe audio on-device",
+                    act=_ -> transcribe_media!(v, rel_p)))
+      end
+    end
+
+    push!(rows,
+      Column(width(grow=grow), padding(7px), child_gap=5px, Alignment.Start, radius(6px),
+             background(_card_bg(t)), border(1px, :solid, faded(t.line, 0.7)),
+        Row(width(grow=grow), child_gap=6px, Alignment.Center,
+          _kind_badge(kind),
+          Box(width(grow=grow), Alignment.Start, clip_x=true,
+            words(rel_p, 11.5px; color=t.text, weight="Medium")),
+          _pill_btn(v, (:media_add, idx), "+"; pad_x=7px, off=v.readonly,
+                    tip="Append $(basename(rel_p)) to timeline",
+                    act=_ -> add_media_to_timeline!(v, rel_p))),
+        Row(width(grow=grow), child_gap=6px, Alignment.Center,
+          Box(width(grow=grow), Alignment.Start, clip_x=true,
+            words(meta_str, 10.5px; color=t.dim)),
+          tr_controls...)))
+  end
+
+  scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :media_scroll)
+  Column(width(grow=grow), height(grow=grow), child_gap=6px, Alignment.Start,
+    header_row,
+    reuse!(scroll, Column(width(grow=grow), padding(0px, 2px), child_gap=6px, Alignment.Start, rows...)))
+end
+
+# --- Tab 2: Live Transcript Rough-Cut Editor Panel -----------------------------------
+
+"Render the Live Transcript rough-cut editor tab."
+function describe_transcript_panel(v::VideoView)
   doc = load!(v)
   t = theme(v)
-  title = v.side_tab == :media ? "Media" : v.side_tab == :transcript ? "Transcript" : "Inspector"
+  bdir = base_dir(v)
+  phrases = Media.project_transcript(doc.cut, v.transcripts; base_dir=bdir)
 
-  summary = if v.side_tab == :media
-    files = Media.list_project_media(base_dir(v))
-    isempty(files) ? "Drop video, audio, or image files onto the editor." : "$(length(files)) project media file(s)"
-  elseif v.side_tab == :transcript
-    phrases = Media.project_transcript(doc.cut, v.transcripts; base_dir=base_dir(v))
-    isempty(phrases) ? "No transcript yet." : "$(length(phrases)) phrase(s) on timeline"
-  else
-    if isempty(v.selected)
-      "Select a clip to inspect its properties."
-    else
-      c = Commands.find_clip(doc, v.selected[1])
-      c === nothing ? "No clip selected." : "$(c.id) ($(c.kind)) on $(c.track)"
+  action_row = Row(width(grow=grow), child_gap=5px, Alignment.Center,
+    _pill_btn(v, :tr_all, "Transcribe All"; grow_w=true,
+              tip="Transcribe all video/audio sources on timeline",
+              act=_ -> transcribe_all!(v)),
+    _pill_btn(v, :tr_gen_caps, "Generate Captions"; grow_w=true,
+              off=(v.readonly || isempty(phrases)),
+              tip="Create/replace captions clip from transcript",
+              act=_ -> generate_captions_from_transcript!(v)))
+
+  progress_rows = Any[]
+  bar_w = max(80.0, v.side_width - 42.0)
+  for (abs_p, job) in sort!(collect(v.transcripts.active); by=first)
+    downloading = hasproperty(job, :downloading) && Bool(job.downloading)
+    done_f = hasproperty(job, :done) ? clamp(Float64(job.done), 0.0, 1.0) : 0.0
+    status_txt = downloading ? "Downloading…" : (done_f > 0.01 ? "$(round(Int, done_f * 100))%" : "Starting…")
+    push!(progress_rows,
+      Column(width(grow=grow), padding(7px), child_gap=4px, Alignment.Start, radius(6px),
+             background(faded(t.accent, 0.1)), border(1px, :solid, faded(t.accent, 0.35)),
+        Row(width(grow=grow), child_gap=6px, Alignment.Center,
+          Box(width(grow=grow), Alignment.Start, clip_x=true,
+            words(basename(abs_p), 11px; color=t.text, weight="Medium")),
+          words(status_txt, 10.5px; color=t.accent, weight="Semibold")),
+        _progress_bar(v, downloading ? 0.15 : done_f, bar_w; h=4px)))
+  end
+
+  for (abs_p, err_msg) in sort!(collect(v.transcripts.errors); by=first)
+    red_col = dark(t) ? colorant"rgb(248,113,113)" : colorant"rgb(220,38,38)"
+    push!(progress_rows,
+      Column(width(grow=grow), padding(7px), child_gap=2px, Alignment.Start, radius(6px),
+             background(faded(red_col, 0.1)), border(1px, :solid, faded(red_col, 0.35)),
+        words(basename(abs_p), 10.5px; color=red_col, weight="Semibold"),
+        Text(err_msg, size=10.5px, color=red_col, wrap=WrapMode.words)))
+  end
+
+  if isempty(phrases) && isempty(progress_rows)
+    return Column(width(grow=grow), height(grow=grow), child_gap=8px, Alignment.Start,
+      action_row,
+      Box(width(grow=grow), padding(10px, 14px), radius(7px), background(_card_bg(t)),
+          border(1px, :solid, faded(t.line, 0.7)), Alignment.Start,
+        Text("No transcript yet. Click Transcribe All or transcribe clips in Media to rough-cut by deleting phrases.",
+             size=11.5px, color=t.dim, wrap=WrapMode.words)))
+  end
+
+  ph_head = v.clock.playhead
+  cards = Any[]
+  for (idx, ph) in enumerate(phrases)
+    is_active = ph_head >= ph.t_start - 1e-6 && ph_head < ph.t_end
+    ts_str = Cuts.format_time(ph.t_start)
+
+    body = press!(v, (:tr_phrase, idx);
+                  tip="Seek to $ts_str",
+                  act=_ -> begin
+                    Playback.seek!(v.clock, ph.t_start, doc.cut)
+                    Playback.sync!(v.pool, doc.cut, v.clock; base_dir=bdir)
+                    redraw_in!(v, 0)
+                  end) do hovered
+      bg = is_active ? faded(t.accent, 0.18) : (hovered ? t.hover : CLEAR)
+      Column(width(grow=grow), padding(6px, 5px), child_gap=2px, Alignment.Start, radius(5px),
+             background(bg),
+        Text(ts_str, size=10px, family=t.mono, color=is_active ? t.accent : t.dim, wrap=WrapMode.none),
+        Text(ph.text, size=11.5px, color=t.text, wrap=WrapMode.words))
     end
+
+    cut_btn = _pill_btn(v, (:tr_cut, idx), "×"; h=22px, pad_x=6px, off=v.readonly,
+                        tip="Cut phrase from timeline (split & ripple delete)",
+                        act=_ -> cut_transcript_phrase!(v, ph))
+
+    card_bd = is_active ? border(1px, :solid, faded(t.accent, 0.65)) : border(1px, :solid, faded(t.line, 0.7))
+    push!(cards,
+      Row(width(grow=grow), padding(3px), child_gap=4px, Alignment.Start, radius(6px),
+          background(_card_bg(t)), card_bd,
+        body,
+        cut_btn))
+  end
+
+  scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :transcript_scroll)
+  Column(width(grow=grow), height(grow=grow), child_gap=6px, Alignment.Start,
+    action_row,
+    progress_rows...,
+    reuse!(scroll, Column(width(grow=grow), padding(0px, 2px), child_gap=5px, Alignment.Start, cards...)))
+end
+
+# --- Tab 3: Inspector Panel (Project Settings & Selected Clip) -----------------------
+
+function _describe_project_inspector(v::VideoView, doc::Commands.Document)
+  cut = doc.cut
+  t = theme(v)
+  ro = v.readonly
+
+  size_row1 = Row(width(grow=grow), child_gap=4px,
+    (_pill_btn(v, (:proj_sz, lbl), lbl; grow_w=true, off=ro,
+               on=(cut.width == w && cut.height == h),
+               act=_ -> set_project_settings!(v; width=w, height=h))
+     for (lbl, w, h) in SIZE_PRESETS[1:2])...)
+  size_row2 = Row(width(grow=grow), child_gap=4px,
+    (_pill_btn(v, (:proj_sz, lbl), lbl; grow_w=true, off=ro,
+               on=(cut.width == w && cut.height == h),
+               act=_ -> set_project_settings!(v; width=w, height=h))
+     for (lbl, w, h) in SIZE_PRESETS[3:4])...)
+
+  fps_row = Row(width(grow=grow), child_gap=4px,
+    (_pill_btn(v, (:proj_fps, f), "$(Int(f)) fps"; grow_w=true, off=ro,
+               on=(abs(cut.fps - f) < 0.05),
+               act=_ -> set_project_settings!(v; fps=f))
+     for f in FPS_PRESETS)...)
+
+  bg_inp = _text_input!(v, :insp_bg; placeholder="#000000", font_size=11.5px)
+  if v.bg_edit_ver != doc.version && !v.bg_edit_was_focused
+    bg_inp.text = cut.bg
+    bg_inp.cursor = bg_inp.anchor = length(bg_inp.text)
+    v.bg_edit_ver = doc.version
+  end
+
+  bg_swatches = Row(width(grow=grow), child_gap=5px, Alignment.Center,
+    (_swatch_btn(v, (:proj_bg_sw, hex), hex; off=ro,
+                 on=(lowercase(strip(cut.bg)) == lowercase(hex)),
+                 act=_ -> set_project_settings!(v; bg=hex))
+     for hex in BG_SWATCHES)...)
+
+  multi_note = length(v.selected) > 1 ? (
+    Box(width(grow=grow), padding(7px, 5px), radius(6px), background(faded(t.accent, 0.14)),
+      words("$(length(v.selected)) clips selected — showing project", 10.5px; color=t.accent)),
+  ) : ()
+
+  Column(width(grow=grow), child_gap=8px, Alignment.Start,
+    multi_note...,
+    _insp_section(v, "Project Settings",
+      _insp_kv(v, "Resolution", "$(cut.width)×$(cut.height)"),
+      size_row1,
+      size_row2,
+      _insp_kv(v, "Frame Rate", "$(Cuts.format_num(cut.fps)) fps"),
+      fps_row),
+    _insp_section(v, "Background",
+      bg_swatches,
+      Row(width(grow=grow), child_gap=4px, Alignment.Center,
+        _input_box(v, bg_inp; h=24px),
+        _pill_btn(v, :proj_bg_apply, "Apply"; h=24px, off=ro,
+                  act=_ -> apply_project_bg!(v)))),
+    _insp_section(v, "Summary",
+      _insp_kv(v, "Duration", format_timecode(Cuts.duration(cut))),
+      _insp_kv(v, "Clips", "$(length(cut.clips))"),
+      _insp_kv(v, "Tracks", "$(length(ordered_tracks(cut)))"),
+      _insp_kv(v, "Markers", "$(length(cut.markers))")))
+end
+
+function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cuts.Clip)
+  t = theme(v)
+  cid = clip.id
+  locked = v.readonly || clip.lock
+  md = Commands.min_dur(doc.cut)
+
+  sections = Any[]
+
+  # 1. Header section: id, kind, on toggle, lock toggle
+  push!(sections,
+    _insp_section(v, "Clip",
+      Row(width(grow=grow), child_gap=6px, Alignment.Center,
+        _kind_badge(clip.kind),
+        Box(width(grow=grow), Alignment.Start, clip_x=true,
+          words(clip.id, 12px; color=t.text, weight="Semibold"))),
+      Row(width(grow=grow), child_gap=5px, Alignment.Center,
+        _pill_btn(v, :insp_on, clip.on ? "Enabled" : "Disabled"; grow_w=true,
+                  on=clip.on, off=locked, tip="Toggle clip visibility/playback",
+                  act=_ -> set_clip_prop!(v, cid; on=!clip.on)),
+        _pill_btn(v, :insp_lock, clip.lock ? "🔒 Locked" : "Unlocked"; grow_w=true,
+                  on=clip.lock, off=v.readonly, tip="Lock/unlock clip against edits",
+                  act=_ -> set_clip_prop!(v, cid; lock=!clip.lock)))))
+
+  # 2. Timing section: track, at, dur, plus cut & speed for video/audio
+  track_opts = clip.kind == :audio ? ["a1", "a2", "a3"] : ["v1", "v2", "v3"]
+  clip.track in track_opts || push!(track_opts, clip.track)
+
+  timing_rows = Any[
+    Row(width(grow=grow), child_gap=4px, Alignment.Center,
+      words("Track", 11px; color=t.dim),
+      Box(width(grow=grow)),
+      (_pill_btn(v, (:insp_trk, trk), trk; on=(clip.track == trk), off=locked,
+                 act=_ -> set_clip_prop!(v, cid; track=trk)) for trk in track_opts)...),
+    _insp_kv(v, "Start (at)", Cuts.format_time(clip.at)),
+    Row(width(grow=grow), child_gap=4px,
+      (_pill_btn(v, (:insp_at, d), d > 0 ? "+$(d)s" : "$(d)s"; grow_w=true, off=locked,
+                 act=_ -> set_clip_prop!(v, cid; at=max(0.0, round(clip.at + d; digits=3))))
+       for d in (-0.5, -0.1, 0.1, 0.5))...),
+    _insp_kv(v, "Duration", Cuts.format_time(clip.dur)),
+    Row(width(grow=grow), child_gap=4px,
+      (_pill_btn(v, (:insp_dur, d), d > 0 ? "+$(d)s" : "$(d)s"; grow_w=true, off=locked,
+                 act=_ -> set_clip_prop!(v, cid; dur=max(md, round(clip.dur + d; digits=3))))
+       for d in (-0.5, -0.1, 0.1, 0.5))...),
+  ]
+  if clip.kind == :video || clip.kind == :audio
+    push!(timing_rows,
+      _insp_kv(v, "Source Cut", "$(Cuts.format_time(clip.in_pt))..$(Cuts.format_time(clip.out_pt))"),
+      _insp_kv(v, "Speed", "$(Cuts.format_num(round(clip.speed; digits=2)))×"),
+      Row(width(grow=grow), child_gap=4px,
+        (_pill_btn(v, (:insp_spd, s), "$(Cuts.format_num(s))×"; grow_w=true, off=locked,
+                   on=(abs(clip.speed - s) < 0.01),
+                   act=_ -> set_clip_prop!(v, cid; speed=s))
+         for s in CLIP_SPEED_PRESETS[1:3])...),
+      Row(width(grow=grow), child_gap=4px,
+        (_pill_btn(v, (:insp_spd, s), "$(Cuts.format_num(s))×"; grow_w=true, off=locked,
+                   on=(abs(clip.speed - s) < 0.01),
+                   act=_ -> set_clip_prop!(v, cid; speed=s))
+         for s in CLIP_SPEED_PRESETS[4:6])...))
+  end
+  push!(sections, _insp_section(v, "Timing", timing_rows...))
+
+  # 3. Audio section (for :video / :audio)
+  if clip.kind == :video || clip.kind == :audio
+    gain_str = @sprintf("%+.0f dB", clip.gain_db)
+    push!(sections,
+      _insp_section(v, "Audio",
+        Row(width(grow=grow), child_gap=5px, Alignment.Center,
+          words("Audio", 11px; color=t.dim),
+          Box(width(grow=grow)),
+          _pill_btn(v, :insp_muted, clip.muted ? "Muted" : "Active"; on=clip.muted, off=locked,
+                    act=_ -> set_clip_prop!(v, cid; muted=!clip.muted))),
+        _insp_kv(v, "Gain", gain_str),
+        Row(width(grow=grow), child_gap=4px,
+          _pill_btn(v, :insp_gain_dn, "-2 dB"; grow_w=true, off=locked,
+                    act=_ -> set_clip_prop!(v, cid; gain_db=clamp(round(clip.gain_db - 2.0; digits=1), -60.0, 24.0))),
+          _pill_btn(v, :insp_gain_0, "0 dB"; grow_w=true, off=locked, on=(abs(clip.gain_db) < 0.05),
+                    act=_ -> set_clip_prop!(v, cid; gain_db=0.0)),
+          _pill_btn(v, :insp_gain_up, "+2 dB"; grow_w=true, off=locked,
+                    act=_ -> set_clip_prop!(v, cid; gain_db=clamp(round(clip.gain_db + 2.0; digits=1), -60.0, 24.0)))),
+        _insp_kv(v, "Fade In", Cuts.format_dur(clip.fade_in)),
+        Row(width(grow=grow), child_gap=3px,
+          (_pill_btn(v, (:insp_fi, fv), Cuts.format_dur(fv); grow_w=true, off=locked,
+                     on=(abs(clip.fade_in - fv) < 0.02),
+                     act=_ -> set_clip_prop!(v, cid; fade_in=min(fv, clip.dur)))
+           for fv in FADE_PRESETS)...),
+        _insp_kv(v, "Fade Out", Cuts.format_dur(clip.fade_out)),
+        Row(width(grow=grow), child_gap=3px,
+          (_pill_btn(v, (:insp_fo, fv), Cuts.format_dur(fv); grow_w=true, off=locked,
+                     on=(abs(clip.fade_out - fv) < 0.02),
+                     act=_ -> set_clip_prop!(v, cid; fade_out=min(fv, clip.dur)))
+           for fv in FADE_PRESETS)...)))
+  end
+
+  # 4. Transform & Blend section (for visual clips)
+  if clip.kind != :audio
+    pos_str = if clip.pos isa Tuple{Real,Real}
+      "($(round(Int, clip.pos[1])), $(round(Int, clip.pos[2])))"
+    else
+      isempty(strip(String(clip.pos))) ? "center" : String(clip.pos)
+    end
+    transform_rows = Any[
+      _insp_kv(v, "Opacity", "$(round(Int, clip.opacity * 100))%"),
+      Row(width(grow=grow), child_gap=3px,
+        _pill_btn(v, :insp_op_dn, "−"; pad_x=7px, off=locked,
+                  act=_ -> set_clip_prop!(v, cid; opacity=clamp(round(clip.opacity - 0.05; digits=2), 0.0, 1.0))),
+        (_pill_btn(v, (:insp_op, op), "$(round(Int, op * 100))%"; grow_w=true, off=locked,
+                   on=(abs(clip.opacity - op) < 0.01),
+                   act=_ -> set_clip_prop!(v, cid; opacity=op)) for op in OPACITY_PRESETS)...,
+        _pill_btn(v, :insp_op_up, "+"; pad_x=7px, off=locked,
+                  act=_ -> set_clip_prop!(v, cid; opacity=clamp(round(clip.opacity + 0.05; digits=2), 0.0, 1.0)))),
+      _insp_kv(v, "Scale", "$(Cuts.format_num(round(clip.scale; digits=2)))×"),
+      Row(width(grow=grow), child_gap=4px,
+        _pill_btn(v, :insp_sc_dn, "-0.05"; grow_w=true, off=locked,
+                  act=_ -> set_clip_prop!(v, cid; scale=clamp(round(clip.scale - 0.05; digits=2), 0.05, 5.0))),
+        _pill_btn(v, :insp_sc_1, "1.0×"; grow_w=true, off=locked, on=(abs(clip.scale - 1.0) < 0.01),
+                  act=_ -> set_clip_prop!(v, cid; scale=1.0)),
+        _pill_btn(v, :insp_sc_up, "+0.05"; grow_w=true, off=locked,
+                  act=_ -> set_clip_prop!(v, cid; scale=clamp(round(clip.scale + 0.05; digits=2), 0.05, 5.0)))),
+      Row(width(grow=grow), child_gap=4px, Alignment.Center,
+        words("Pos: $pos_str", 10.5px; color=t.dim),
+        Box(width(grow=grow)),
+        _pill_btn(v, :insp_pos_reset, "Reset (0,0)"; off=locked,
+                  act=_ -> set_clip_prop!(v, cid; pos=(0.0, 0.0)))),
+      Row(width(grow=grow), child_gap=3px,
+        (_pill_btn(v, (:insp_pos, p), p; grow_w=true, off=locked,
+                   on=(clip.pos == p),
+                   act=_ -> set_clip_prop!(v, cid; pos=p))
+         for p in ("top-left", "top", "top-right"))...),
+      Row(width(grow=grow), child_gap=3px,
+        (_pill_btn(v, (:insp_pos, p), p; grow_w=true, off=locked,
+                   on=(clip.pos == p),
+                   act=_ -> set_clip_prop!(v, cid; pos=p))
+         for p in ("center", "bottom-left", "bottom", "bottom-right"))...),
+    ]
+    if clip.kind == :video || clip.kind == :image
+      push!(transform_rows,
+        Row(width(grow=grow), child_gap=4px, Alignment.Center,
+          words("Fit", 11px; color=t.dim),
+          Box(width(grow=grow)),
+          _pill_btn(v, :insp_fit_cover, "Cover"; on=(clip.fit == "cover"), off=locked,
+                    act=_ -> set_clip_prop!(v, cid; fit="cover")),
+          _pill_btn(v, :insp_fit_contain, "Contain"; on=(clip.fit == "contain"), off=locked,
+                    act=_ -> set_clip_prop!(v, cid; fit="contain"))))
+    end
+    if clip.kind != :video
+      push!(transform_rows,
+        _insp_kv(v, "Fade In", Cuts.format_dur(clip.fade_in)),
+        Row(width(grow=grow), child_gap=3px,
+          (_pill_btn(v, (:insp_fi, fv), Cuts.format_dur(fv); grow_w=true, off=locked,
+                     on=(abs(clip.fade_in - fv) < 0.02),
+                     act=_ -> set_clip_prop!(v, cid; fade_in=min(fv, clip.dur)))
+           for fv in FADE_PRESETS)...),
+        _insp_kv(v, "Fade Out", Cuts.format_dur(clip.fade_out)),
+        Row(width(grow=grow), child_gap=3px,
+          (_pill_btn(v, (:insp_fo, fv), Cuts.format_dur(fv); grow_w=true, off=locked,
+                     on=(abs(clip.fade_out - fv) < 0.02),
+                     act=_ -> set_clip_prop!(v, cid; fade_out=min(fv, clip.dur)))
+           for fv in FADE_PRESETS)...))
+    end
+    push!(sections, _insp_section(v, "Transform & Blend", transform_rows...))
+  end
+
+  # 5. Effects (fx) section (for visual media clips)
+  if clip.kind == :video || clip.kind == :image
+    fx_row(name::String, key::String, default_v::Float64, step::Float64, lo::Float64, hi::Float64) = begin
+      cur = get(clip.fx, key, default_v)
+      Row(width(grow=grow), child_gap=4px, Alignment.Center,
+        Box(width(74px), Alignment.Start, words(name, 10.5px; color=t.dim)),
+        _pill_btn(v, (:insp_fx_dn, key), "−"; pad_x=7px, off=locked,
+                  act=_ -> set_clip_fx!(v, cid, key, clamp(cur - step, lo, hi))),
+        Box(width(grow=grow), Alignment.Center, justify=Alignment.Center,
+          Text(Cuts.format_num(round(cur; digits=2)), size=10.5px, family=t.mono, color=t.text, wrap=WrapMode.none)),
+        _pill_btn(v, (:insp_fx_up, key), "+"; pad_x=7px, off=locked,
+                  act=_ -> set_clip_fx!(v, cid, key, clamp(cur + step, lo, hi))))
+    end
+    push!(sections,
+      _insp_section(v, "Effects",
+        fx_row("Brightness", "brightness", 0.0, 0.05, -1.0, 1.0),
+        fx_row("Contrast", "contrast", 1.0, 0.1, 0.0, 3.0),
+        fx_row("Saturation", "saturation", 1.0, 0.1, 0.0, 3.0),
+        fx_row("Blur", "blur", 0.0, 1.0, 0.0, 30.0),
+        Row(width(grow=grow), justify=Alignment.End,
+          _pill_btn(v, :insp_fx_reset, "Reset FX"; off=(locked || isempty(clip.fx)),
+                    act=_ -> reset_clip_fx!(v, cid)))))
+  end
+
+  # 6. Text section (for :text)
+  if clip.kind == :text
+    text_inp = _text_input!(v, :insp_text; placeholder="Title text…", font_size=12px)
+    if !v.text_edit_was_focused && (v.text_edit_clip != cid || v.text_edit_ver != doc.version)
+      text_inp.text = clip.text
+      text_inp.cursor = text_inp.anchor = length(text_inp.text)
+      v.text_edit_clip = cid
+      v.text_edit_ver = doc.version
+    end
+    push!(sections,
+      _insp_section(v, "Text",
+        Row(width(grow=grow), child_gap=4px, Alignment.Center,
+          _input_box(v, text_inp; h=26px),
+          _pill_btn(v, :insp_text_apply, "Apply"; h=26px, off=locked,
+                    act=_ -> apply_inspector_text!(v; clip_id=cid))),
+        _insp_kv(v, "Font Size", "$(round(Int, clip.font_size))px"),
+        Row(width(grow=grow), child_gap=4px,
+          (_pill_btn(v, (:insp_fs, d), d > 0 ? "+$d" : "$d"; grow_w=true, off=locked,
+                     act=_ -> set_clip_prop!(v, cid; font_size=clamp(clip.font_size + d, 8.0, 240.0)))
+           for d in (-4, -1, 1, 4))...),
+        Row(width(grow=grow), child_gap=4px, Alignment.Center,
+          words("Align", 10.5px; color=t.dim),
+          Box(width(grow=grow)),
+          (_pill_btn(v, (:insp_align, a), uppercasefirst(a); on=(clip.align == a), off=locked,
+                     act=_ -> set_clip_prop!(v, cid; align=a))
+           for a in ("left", "center", "right"))...),
+        Row(width(grow=grow), child_gap=4px, Alignment.Center,
+          words("Color", 10.5px; color=t.dim),
+          Box(width(grow=grow)),
+          (_swatch_btn(v, (:insp_tcol, hex), hex; off=locked,
+                       on=(lowercase(strip(clip.color)) == lowercase(hex)),
+                       act=_ -> set_clip_prop!(v, cid; color=hex))
+           for hex in TEXT_COLOR_SWATCHES)...),
+        Row(width(grow=grow), child_gap=4px, Alignment.Center,
+          words("Pill BG", 10.5px; color=t.dim),
+          Box(width(grow=grow)),
+          (_swatch_btn(v, (:insp_tbg, hex), hex; off=locked,
+                       on=(lowercase(strip(clip.bg)) == lowercase(hex)),
+                       act=_ -> set_clip_prop!(v, cid; bg=hex))
+           for hex in TEXT_BG_SWATCHES)...)))
+  end
+
+  # 7. Captions section (for :captions)
+  if clip.kind == :captions
+    cues = Export._clip_cues(clip, base_dir(v))
+    cue_rows = Any[]
+    for (ci, cue) in enumerate(cues)
+      abs_t = clip.at + cue.start
+      ts = Cuts.format_time(abs_t)
+      is_now = v.clock.playhead >= abs_t - 1e-6 && v.clock.playhead < clip.at + cue.stop
+      push!(cue_rows,
+        press!(v, (:insp_cue, ci); tip="Seek to $ts",
+               act=_ -> begin
+                 Playback.seek!(v.clock, abs_t, doc.cut)
+                 Playback.sync!(v.pool, doc.cut, v.clock; base_dir=base_dir(v))
+                 redraw_in!(v, 0)
+               end) do hovered
+          bg = is_now ? faded(t.accent, 0.2) : (hovered ? t.hover : CLEAR)
+          Row(width(grow=grow), padding(5px, 4px), child_gap=6px, Alignment.Start, radius(4px),
+              background(bg),
+            Text(ts, size=10px, family=t.mono, color=is_now ? t.accent : t.dim, wrap=WrapMode.none),
+            Box(width(grow=grow), Alignment.Start,
+              Text(cue.text, size=10.5px, color=t.text, wrap=WrapMode.words)))
+        end)
+    end
+    cue_box = if isempty(cue_rows)
+      words("No caption cues.", 10.5px; color=t.dim)
+    else
+      cscroll = get!(() -> Scroll(width(grow=grow), height(max=180px)), v.parts, :insp_cue_scroll)
+      reuse!(cscroll, Column(width(grow=grow), child_gap=2px, Alignment.Start, cue_rows...))
+    end
+    push!(sections,
+      _insp_section(v, "Captions",
+        Row(width(grow=grow), child_gap=4px, Alignment.Center,
+          words("Place", 10.5px; color=t.dim),
+          Box(width(grow=grow)),
+          (_pill_btn(v, (:insp_cap_pos, st), uppercasefirst(st);
+                     on=(clip.caption_style == st), off=locked,
+                     act=_ -> set_clip_prop!(v, cid; caption_style=st))
+           for st in ("top", "middle", "bottom"))...),
+        _insp_kv(v, "Font Size", "$(round(Int, clip.font_size))px"),
+        Row(width(grow=grow), child_gap=4px,
+          (_pill_btn(v, (:insp_cfs, d), d > 0 ? "+$d" : "$d"; grow_w=true, off=locked,
+                     act=_ -> set_clip_prop!(v, cid; font_size=clamp(clip.font_size + d, 8.0, 160.0)))
+           for d in (-4, -1, 1, 4))...),
+        _insp_kv(v, "Cues", "$(length(cues))"),
+        cue_box))
+  end
+
+  Column(width(grow=grow), child_gap=8px, Alignment.Start, sections...)
+end
+
+"Render the Inspector tab (Project Settings when 0 or >1 clips selected; Clip Inspector when 1 clip selected)."
+function describe_inspector_panel(v::VideoView)
+  doc = load!(v)
+  sel = _single_selected_clip(v, doc)
+  content = sel === nothing ? _describe_project_inspector(v, doc) : _describe_clip_inspector(v, doc, sel)
+  scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :inspector_scroll)
+  reuse!(scroll, Column(width(grow=grow), padding(0px, 2px), Alignment.Start, content))
+end
+
+# --- Collapsible right side panel container ------------------------------------------
+
+"Render the collapsible right side panel (`:media`, `:transcript`, `:inspector`, or `:none`)."
+function describe_side_panel(v::VideoView)
+  v.side_tab == :none && return nothing
+  load!(v)
+  t = theme(v)
+  title = v.side_tab == :media ? "Media" : v.side_tab == :transcript ? "Transcript" : "Inspector"
+  body = if v.side_tab == :media
+    describe_media_panel(v)
+  elseif v.side_tab == :transcript
+    describe_transcript_panel(v)
+  else
+    describe_inspector_panel(v)
   end
 
   Column(width(px(v.side_width)), height(grow=grow), padding(10px), child_gap=8px, Alignment.Start,
@@ -2110,72 +3385,113 @@ function describe_side_panel(v::VideoView)
     Row(width(grow=grow), Alignment.Center,
       Box(width(grow=grow), Alignment.Start, words(title, 12.5px; color=t.text, weight="Semibold")),
       _toolbar_btn(v, :side_close, "✕"; h=22px, pad_x=6px, tip="Close panel",
-                   act=_ -> (v.side_tab = :none; redraw_in!(v, 0)))),
+                   act=_ -> (v.side_tab = :none; _sync_text_inputs!(v); redraw_in!(v, 0)))),
     Box(width(grow=grow), height(1px), background(t.line)),
-    Text(summary, size=11.5px, color=t.dim))
+    body)
 end
 
-"""
-Hook for the floating Export sheet overlay when `v.export_open == true`.
-Task 8 expands this with full output path editing, preset options, and progress controls.
-"""
+# --- Full Export Sheet Overlay -------------------------------------------------------
+
+"Render the floating Export sheet overlay when `v.export_open == true`."
 function describe_export_sheet(v::VideoView)
   v.export_open || return nothing
   doc = load!(v)
   t = theme(v)
 
+  out_inp = _text_input!(v, :export_out_input; placeholder="exports/output.mp4", font_size=12px)
+  w = window_of(v)
+  out_focused = w !== nothing && w.focus === out_inp
+  if !out_focused && isempty(strip(v.export_out))
+    v.export_out = default_export_path(v, v.export_preset)
+  end
+  if v.export_out != v.export_out_synced
+    out_inp.text = v.export_out
+    out_inp.cursor = out_inp.anchor = length(out_inp.text)
+    v.export_out_synced = v.export_out
+  end
+
   card = part!(OverlayCard, v, :export_sheet)
   card.look = () -> begin
-    preset_btn(p::String) = _toolbar_btn(
-      v, (:exp_preset, p), uppercase(p); h=24px, pad_x=8px,
-      on=(v.export_preset == p),
-      act=_ -> (v.export_preset = p; redraw_in!(v, 0)),
-    )
-
     job = v.export_job
     running = job !== nothing && !job.done
-    status_line = if job === nothing
-      "Ready to export $(uppercase(v.export_preset))"
-    elseif !job.done
-      "Exporting… $(round(Int, job.progress * 100))%"
-    elseif job.ok
-      "Exported: $(basename(job.out_path))"
+    has_work = doc.cut.work !== nothing
+    use_work = v.export_work_only && has_work
+
+    preset_btn(p::String, lbl::String) = _pill_btn(
+      v, (:exp_preset, p), lbl; h=26px, pad_x=8px, grow_w=true,
+      on=(v.export_preset == p), off=running,
+      act=_ -> set_export_preset!(v, p),
+    )
+
+    t0, t1 = Export.export_range(doc.cut; work_only=use_work)
+    scope_desc = if v.export_preset == "png"
+      "Still frame at $(Cuts.format_time(v.clock.playhead))"
     else
-      "Error: $(job.problem)"
+      "$(Cuts.format_time(t0)) .. $(Cuts.format_time(t1)) ($(Cuts.format_dur(max(0.0, t1 - t0))))"
     end
 
-    Column(width(340px), padding(14px), child_gap=10px, Alignment.Start, radius(10px),
+    progress_section = if running
+      pct = round(Int, clamp(job.progress, 0.0, 1.0) * 100)
+      (Column(width(grow=grow), padding(8px), child_gap=6px, Alignment.Start, radius(6px),
+              background(faded(t.accent, 0.1)), border(1px, :solid, faded(t.accent, 0.35)),
+         Row(width(grow=grow), Alignment.Center,
+           words("Exporting $(uppercase(job.preset))…", 11px; color=t.text, weight="Medium"),
+           Box(width(grow=grow)),
+           Text("$(pct)%", size=11px, family=t.mono, color=t.accent, wrap=WrapMode.none)),
+         _progress_bar(v, job.progress, 344.0; h=7px)),)
+    elseif job !== nothing && job.done
+      if job.ok
+        green_col = dark(t) ? colorant"rgb(74,222,128)" : colorant"rgb(22,163,74)"
+        rel_out = _relative_display_path(v, job.out_path)
+        (Box(width(grow=grow), padding(8px, 6px), radius(6px),
+             background(faded(green_col, 0.14)), border(1px, :solid, faded(green_col, 0.45)),
+             Alignment.Start,
+           Text("Exported to $rel_out", size=11.5px, color=green_col, wrap=WrapMode.words)),)
+      else
+        red_col = dark(t) ? colorant"rgb(248,113,113)" : colorant"rgb(220,38,38)"
+        (Box(width(grow=grow), padding(8px, 6px), radius(6px),
+             background(faded(red_col, 0.14)), border(1px, :solid, faded(red_col, 0.45)),
+             Alignment.Start,
+           Text("Export failed: $(job.problem)", size=11.5px, color=red_col, wrap=WrapMode.words)),)
+      end
+    else
+      ()
+    end
+
+    Column(width(390px), padding(14px), child_gap=10px, Alignment.Start, radius(10px),
            background(t.surface), border(1px, :solid, t.line),
            shadow(0, 8, 24, RGBA(0, 0, 0, dark(t) ? 0.5 : 0.18)),
       Row(width(grow=grow), Alignment.Center,
-        Box(width(grow=grow), Alignment.Start, words("Export Project", 13px; color=t.text, weight="Semibold")),
-        _toolbar_btn(v, :exp_close, "✕"; h=22px, pad_x=6px,
-                     act=_ -> (v.export_open = false; redraw_in!(v, 0)))),
-      Row(width(grow=grow), child_gap=4px, (preset_btn(p) for p in Export.PRESETS)...),
-      Row(width(grow=grow), child_gap=8px, Alignment.Center,
-        _toolbar_btn(v, :exp_work, v.export_work_only ? "✓ Work range only" : "Full timeline";
-                     h=24px, on=v.export_work_only, off=(doc.cut.work === nothing),
-                     act=_ -> (v.export_work_only = !v.export_work_only; redraw_in!(v, 0)))),
-      Text(status_line, size=11.5px, color=t.dim),
+        Box(width(grow=grow), Alignment.Start, words("Export Project", 13.5px; color=t.text, weight="Semibold")),
+        _toolbar_btn(v, :exp_close_x, "✕"; h=22px, pad_x=6px, tip="Close (Esc)",
+                     act=_ -> (v.export_open = false; _sync_text_inputs!(v); redraw_in!(v, 0)))),
+      Box(width(grow=grow), height(1px), background(t.line)),
+      words("FORMAT", 10px; color=t.dim, weight="Semibold"),
+      Column(width(grow=grow), child_gap=4px, Alignment.Start,
+        Row(width(grow=grow), child_gap=4px, (preset_btn(p, l) for (p, l) in EXPORT_PRESET_UI[1:3])...),
+        Row(width(grow=grow), child_gap=4px, (preset_btn(p, l) for (p, l) in EXPORT_PRESET_UI[4:6])...)),
+      words("RANGE", 10px; color=t.dim, weight="Semibold"),
+      Row(width(grow=grow), child_gap=5px, Alignment.Center,
+        _pill_btn(v, :exp_scope_full, "Full timeline"; h=25px, grow_w=true,
+                  on=!use_work, off=running,
+                  act=_ -> (v.export_work_only = false; redraw_in!(v, 0))),
+        _pill_btn(v, :exp_scope_work, "Work range"; h=25px, grow_w=true,
+                  on=use_work, off=(running || !has_work),
+                  tip=has_work ? "Export work range only" : "Set work range with I / O first",
+                  act=_ -> (v.export_work_only = true; redraw_in!(v, 0)))),
+      words(scope_desc, 11px; color=t.dim),
+      words("OUTPUT PATH", 10px; color=t.dim, weight="Semibold"),
+      _input_box(v, out_inp; h=28px),
+      progress_section...,
       Row(width(grow=grow), child_gap=6px, justify=Alignment.End,
+        _toolbar_btn(v, :exp_close_btn, "Close";
+                     act=_ -> (v.export_open = false; _sync_text_inputs!(v); redraw_in!(v, 0))),
         (running ? (
-          _toolbar_btn(v, :exp_cancel, "Cancel"; act=_ -> (Export.cancel!(job); redraw_in!(v, 0))),
+          _toolbar_btn(v, :exp_cancel, "Cancel";
+                       act=_ -> (Export.cancel!(job); redraw_in!(v, 0))),
         ) : (
-          _toolbar_btn(v, :exp_start, "Export"; strong=true, act=_ -> begin
-            stem = isempty(v.path) ? "export" : splitext(basename(v.path))[1]
-            out_path = isempty(strip(v.export_out)) ?
-              joinpath(base_dir(v), "exports", stem * Export.preset_ext(v.export_preset)) :
-              Media.resolve_path(v.export_out, base_dir(v))
-            try
-              v.export_job = Export.start_export(doc.cut, out_path;
-                base_dir=base_dir(v), preset=v.export_preset,
-                work_only=v.export_work_only, at=v.clock.playhead)
-              set_status!(v, v.export_job.done ? "Exported $(basename(out_path))" : "Exporting…")
-            catch e
-              set_status!(v, sprint(showerror, e); duration=4.0)
-            end
-            redraw_in!(v, 0)
-          end),
+          _toolbar_btn(v, :exp_start, "Start Export"; strong=true,
+                       act=_ -> start_export_job!(v)),
         ))...))
   end
 
@@ -2232,4 +3548,10 @@ export VideoView, ViewerCanvas, TimelineCanvas,
        load!, edited, save!, reload!, tick!, close!, base_dir,
        file_part, corner_room, button_line, edge_rounds,
        ordered_tracks, time_to_x, x_to_time, snap_time, hit_timeline, viewer_comp_rect,
-       describe_side_panel, describe_export_sheet
+       describe_side_panel, describe_media_panel, describe_transcript_panel,
+       describe_inspector_panel, describe_export_sheet,
+       refresh_media_bin!, add_media_to_timeline!, transcribe_media!, transcribe_all!,
+       cut_transcript_phrase!, generate_captions_from_transcript!,
+       set_project_settings!, set_clip_prop!, set_clip_fx!, reset_clip_fx!,
+       apply_inspector_text!, apply_project_bg!,
+       default_export_path, set_export_preset!, start_export_job!
