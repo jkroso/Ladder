@@ -5,6 +5,7 @@
 @use Test: @test, @testset, @test_throws
 @use "../video/cut" => Cuts
 @use "../video/commands" => Commands
+@use "../video/media" => Media
 
 @testset "timecodes" begin
   # Seconds and fractions
@@ -1093,4 +1094,239 @@ end
     Commands.redo!(noop_doc)
   end
   @test noop_doc.batch_depth == 0 && Commands.find_clip(noop_doc.cut, "x").at ≈ 1.0
+end
+
+@testset "Media: cache keys, path resolution, media_kind, fps parsing & TranscriptStore" begin
+  @test Media.cache_dir("/tmp/project/film.cut") == "/tmp/project/.cut-cache"
+  @test Media.resolve_path("/abs/clip.mp4", "/base/dir") == "/abs/clip.mp4"
+  @test Media.resolve_path("clips/a.mp4", "/base/dir") == "/base/dir/clips/a.mp4"
+  @test Media.resolve_path("../shared/b.mov", "/base/dir") == "/base/shared/b.mov"
+
+  @test Media.media_kind("talk.mp4") == :video
+  @test Media.media_kind("CLIP.MOV") == :video
+  @test Media.media_kind("clip.webm") == :video
+  @test Media.media_kind("voice.m4a") == :audio
+  @test Media.media_kind("song.WAV") == :audio
+  @test Media.media_kind("sound.caf") == :audio
+  @test Media.media_kind("slide.png") == :image
+  @test Media.media_kind("photo.JPEG") == :image
+  @test Media.media_kind("film.cut") == :other
+  @test Media.media_kind("notes.txt") == :other
+
+  @test Media.parse_fps("30000/1001") ≈ 30000.0 / 1001.0
+  @test Media.parse_fps("30/1") ≈ 30.0
+  @test Media.parse_fps("24") ≈ 24.0
+  @test Media.parse_fps("0/0") == 0.0
+  @test Media.parse_fps("30/0") == 0.0
+  @test Media.parse_fps("N/A") == 0.0
+  @test Media.parse_fps("") == 0.0
+  @test Media.parse_fps(nothing) == 0.0
+  @test Media.parse_fps(true) == 0.0
+  @test Media.parse_fps(false) == 0.0
+
+  mktempdir() do dir
+    # source_key on nonexistent path is deterministic and valid hex
+    missing_file = joinpath(dir, "does_not_exist.mp4")
+    km1 = Media.source_key(missing_file)
+    km2 = Media.source_key(missing_file)
+    @test km1 == km2
+    @test length(km1) == 16 && all(c -> c in "0123456789abcdef", km1)
+
+    f = joinpath(dir, "sample.mp4")
+    write(f, "hello")
+    k1 = Media.source_key(f)
+    k2 = Media.source_key(f)
+    @test k1 == k2
+    @test !isempty(k1) && all(c -> c in "0123456789abcdef", k1)
+
+    # Modifying file invalidates source_key
+    write(f, "hello world longer")
+    k3 = Media.source_key(f)
+    @test k3 != k1
+
+    # TranscriptStore disk cache round-trip
+    cdir = joinpath(dir, ".cut-cache")
+    store = Media.TranscriptStore(cdir)
+    @test Media.load_cached_transcript(store, f) === nothing
+    sample_phrases = [
+      Media.Phrase(0.2, 1.8, "Welcome to Ladder."),
+      Media.Phrase(2.1, 4.5, "Let's edit some video."),
+    ]
+    Media.save_cached_transcript(store, f, sample_phrases)
+    loaded = Media.load_cached_transcript(store, f)
+    @test loaded == sample_phrases
+
+    # start_transcription! hits disk cache (:cached) and in-memory cache (:cached)
+    @test Media.start_transcription!(store, f) == :cached
+    @test store.cache[abspath(f)] == sample_phrases
+    @test Media.start_transcription!(store, f) == :cached
+    @test isempty(store.active)
+    @test !Media.poll_transcriptions!(store)
+
+    # start_transcription! on missing file returns :error and populates store.errors
+    @test Media.start_transcription!(store, missing_file) == :error
+    @test haskey(store.errors, abspath(missing_file))
+    @test isempty(store.active)
+
+    # Corrupted transcript cache JSON recovers gracefully (returns nothing)
+    f_corrupt = joinpath(dir, "corrupt_cache.mp4")
+    write(f_corrupt, "data")
+    bad_tcache = joinpath(cdir, "$(Media.source_key(f_corrupt)).transcript.json")
+    write(bad_tcache, "{not valid json")
+    @test Media.load_cached_transcript(store, f_corrupt) === nothing
+    write(bad_tcache, "{\"wrong_key\": 123}")
+    @test Media.load_cached_transcript(store, f_corrupt) === nothing
+
+    # poll_transcriptions! converts finished Transcribe.Transcription into Phrases & persists to disk
+    f2 = joinpath(dir, "clip2.mp4")
+    write(f2, "clip2 bytes")
+    store2 = Media.TranscriptStore(cdir)
+    done_job = Media.Transcribe.Transcription(abspath(f2), nothing, "", "", 1.0, false,
+                                            "0.5\t2.0\tHello world\n2.5\t4.0\tSecond line\n", "")
+    store2.active[abspath(f2)] = done_job
+    @test Media.poll_transcriptions!(store2)
+    @test isempty(store2.active)
+    @test store2.cache[abspath(f2)] == [
+      Media.Phrase(0.5, 2.0, "Hello world"),
+      Media.Phrase(2.5, 4.0, "Second line"),
+    ]
+    @test Media.load_cached_transcript(store2, f2) == store2.cache[abspath(f2)]
+
+    # poll_transcriptions! records errors from failed Transcription jobs
+    f3 = joinpath(dir, "bad.mp4")
+    write(f3, "bad")
+    err_job = Media.Transcribe.Transcription(abspath(f3), nothing, "", "", 0.0, false, nothing, "No speech found")
+    store2.active[abspath(f3)] = err_job
+    @test Media.poll_transcriptions!(store2)
+    @test isempty(store2.active)
+    @test store2.errors[abspath(f3)] == "No speech found"
+    @test !haskey(store2.cache, abspath(f3))
+  end
+end
+
+@testset "Media: project_transcript" begin
+  cut = Cuts.default_cut()
+  # Clip 1: normal speed, trimmed to [2.0, 10.0] placed at timeline 1.0 (timeline [1.0, 9.0])
+  push!(cut.clips, Cuts.Clip(id="c1", kind=:video, track="v1", src="talk.mp4",
+                             at=1.0, in_pt=2.0, out_pt=10.0, dur=8.0, speed=1.0))
+  # Clip 2: 2x speed, trimmed to [10.0, 18.0] -> dur=4.0, placed at timeline 10.0
+  push!(cut.clips, Cuts.Clip(id="c2", kind=:video, track="v1", src="clips/fast.mp4",
+                             at=10.0, in_pt=10.0, out_pt=18.0, dur=4.0, speed=2.0))
+  # Clip 3: audio clip placed earlier at timeline 0.0 (tests sorting by t_start)
+  push!(cut.clips, Cuts.Clip(id="vo", kind=:audio, track="a1", src="voice.wav",
+                             at=0.0, in_pt=0.0, out_pt=1.0, dur=1.0, speed=1.0))
+  # Clip 4: muted video clip (must be skipped)
+  push!(cut.clips, Cuts.Clip(id="muted-v", kind=:video, track="v2", src="talk.mp4",
+                             at=20.0, in_pt=0.0, out_pt=10.0, dur=10.0, muted=true))
+  # Clip 5: disabled clip (must be skipped)
+  push!(cut.clips, Cuts.Clip(id="off-v", kind=:video, track="v2", src="talk.mp4",
+                             at=30.0, in_pt=0.0, out_pt=10.0, dur=10.0, on=false))
+  # Clip 6: text clip (must be skipped)
+  push!(cut.clips, Cuts.Clip(id="title", kind=:text, track="v2", text="Hi", at=0.0, dur=3.0))
+
+  base_dir = "/proj"
+  transcripts = Dict{String,Vector{Media.Phrase}}(
+    "talk.mp4" => [
+      Media.Phrase(0.0, 1.5, "Before cut"),           # completely before in_pt=2.0 -> dropped
+      Media.Phrase(1.5, 3.0, "Clipped start"),        # clipped to [2.0, 3.0] -> timeline [1.0, 2.0]
+      Media.Phrase(4.0, 6.5, "Middle phrase"),        # [4.0, 6.5] -> timeline [3.0, 5.5]
+      Media.Phrase(9.0, 12.0, "Clipped end"),         # clipped to [9.0, 10.0] -> timeline [8.0, 9.0]
+      Media.Phrase(10.0, 10.00005, "Tiny sliver"),    # dropped (overlap <= 1e-4)
+    ],
+    "/proj/clips/fast.mp4" => [
+      Media.Phrase(10.0, 14.0, "Double speed first"), # [10, 14] at 2x -> timeline [10.0, 12.0]
+      Media.Phrase(16.0, 20.0, "Double speed end"),   # clipped [16, 18] at 2x -> timeline [13.0, 14.0]
+    ],
+    "voice.wav" => [
+      Media.Phrase(0.1, 0.9, "Intro voiceover"),      # timeline [0.1, 0.9]
+    ],
+  )
+
+  projected = Media.project_transcript(cut, transcripts; base_dir=base_dir)
+  @test length(projected) == 6
+  # Sorted by t_start: voiceover first, then c1 phrases, then c2 phrases
+  @test projected[1] == Media.TimelinePhrase("vo", "voice.wav", 0.1, 0.9, 0.1, 0.9, "Intro voiceover")
+  @test projected[2].clip_id == "c1" && projected[2].text == "Clipped start"
+  @test projected[2].src_start ≈ 2.0 && projected[2].src_end ≈ 3.0
+  @test projected[2].t_start ≈ 1.0 && projected[2].t_end ≈ 2.0
+  @test projected[3].clip_id == "c1" && projected[3].text == "Middle phrase"
+  @test projected[3].t_start ≈ 3.0 && projected[3].t_end ≈ 5.5
+  @test projected[4].clip_id == "c1" && projected[4].text == "Clipped end"
+  @test projected[4].src_start ≈ 9.0 && projected[4].src_end ≈ 10.0
+  @test projected[4].t_start ≈ 8.0 && projected[4].t_end ≈ 9.0
+  @test projected[5].clip_id == "c2" && projected[5].text == "Double speed first"
+  @test projected[5].t_start ≈ 10.0 && projected[5].t_end ≈ 12.0
+  @test projected[6].clip_id == "c2" && projected[6].text == "Double speed end"
+  @test projected[6].src_start ≈ 16.0 && projected[6].src_end ≈ 18.0
+  @test projected[6].t_start ≈ 13.0 && projected[6].t_end ≈ 14.0
+
+  # Convenience overload project_transcript(cut, store)
+  tstore = Media.TranscriptStore()
+  for (k, v) in transcripts
+    tstore.cache[k] = v
+  end
+  @test Media.project_transcript(cut, tstore; base_dir=base_dir) == projected
+end
+
+@testset "Media: cues_from_transcript" begin
+  # Normal short phrases pass through directly
+  short = [
+    Media.TimelinePhrase("c1", "a.mp4", 0.0, 2.0, 0.0, 2.0, "Hello world."),
+    Media.TimelinePhrase("c1", "a.mp4", 2.5, 4.5, 2.5, 4.5, "Welcome to Ladder."),
+  ]
+  cues = Media.cues_from_transcript(short)
+  @test cues == [
+    Cuts.CaptionCue(0.0, 2.0, "Hello world."),
+    Cuts.CaptionCue(2.5, 4.5, "Welcome to Ladder."),
+  ]
+
+  # Long phrase wraps cleanly on word boundaries with proportional timing
+  long_text = "This is a much longer spoken sentence that definitely needs to wrap onto multiple subtitle cues cleanly"
+  long_ph = [Media.TimelinePhrase("c1", "a.mp4", 0.0, 6.0, 10.0, 16.0, long_text)]
+  wrapped = Media.cues_from_transcript(long_ph; max_chars=36, max_dur=4.5)
+  @test length(wrapped) >= 3
+  @test wrapped[1].start ≈ 10.0
+  @test wrapped[end].stop ≈ 16.0
+  @test join([c.text for c in wrapped], " ") == long_text
+  @test all(c -> length(c.text) <= 36, wrapped)
+  @test all(c -> (c.stop - c.start) <= 4.5 + 1e-6, wrapped)
+  for i in 1:(length(wrapped) - 1)
+    @test wrapped[i].stop ≈ wrapped[i + 1].start
+  end
+  # Check proportionality to character counts
+  total_chars = sum(length(c.text) for c in wrapped)
+  for c in wrapped
+    @test (c.stop - c.start) ≈ 6.0 * (length(c.text) / total_chars)
+  end
+
+  # Multi-byte Unicode text wraps by character count without corrupting codepoints
+  uni_text = "Café résumé naïve über 日本語テスト 🎬編集 素晴らしい動画"
+  uni_ph = [Media.TimelinePhrase("c1", "a.mp4", 0.0, 4.0, 2.0, 6.0, uni_text)]
+  uni_cues = Media.cues_from_transcript(uni_ph; max_chars=18, max_dur=4.5)
+  @test length(uni_cues) >= 2
+  @test uni_cues[1].start ≈ 2.0 && uni_cues[end].stop ≈ 6.0
+  @test join([c.text for c in uni_cues], " ") == uni_text
+  @test all(c -> length(c.text) <= 18, uni_cues)
+  uni_total = sum(length(c.text) for c in uni_cues)
+  for c in uni_cues
+    @test (c.stop - c.start) ≈ 4.0 * (length(c.text) / uni_total)
+  end
+
+  # Short text with long duration splits to respect max_dur
+  slow_ph = [Media.TimelinePhrase("c1", "a.mp4", 0.0, 9.0, 0.0, 9.0, "One two three four five six")]
+  slow_cues = Media.cues_from_transcript(slow_ph; max_chars=48, max_dur=4.5)
+  @test length(slow_cues) >= 2
+  @test slow_cues[1].start ≈ 0.0 && slow_cues[end].stop ≈ 9.0
+  @test join([c.text for c in slow_cues], " ") == "One two three four five six"
+
+  # Single huge word stays intact; empty/zero-dur/non-finite phrases skipped
+  edge = [
+    Media.TimelinePhrase("c1", "a.mp4", 0.0, 1.0, 0.0, 1.0, "   "),
+    Media.TimelinePhrase("c1", "a.mp4", 1.0, 1.0, 1.0, 1.0, "Zero duration"),
+    Media.TimelinePhrase("c1", "a.mp4", 0.0, 1.0, NaN, 2.0, "NaN start"),
+    Media.TimelinePhrase("c1", "a.mp4", 0.0, 1.0, 1.0, Inf, "Inf end"),
+    Media.TimelinePhrase("c1", "a.mp4", 2.0, 3.0, 2.0, 3.0, "Supercalifragilisticexpialidocious"),
+  ]
+  edge_cues = Media.cues_from_transcript(edge; max_chars=12, max_dur=4.5)
+  @test edge_cues == [Cuts.CaptionCue(2.0, 3.0, "Supercalifragilisticexpialidocious")]
 end
