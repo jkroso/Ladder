@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of popup! close_popup! redraw_in! popups Bubble
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of popup! close_popup! redraw_in! popups Bubble SemanticUI drag_window!
 @use "./markdown" words front_matter
 @use "./blocks/sheet" shown
 @use "./centient" => Centient
@@ -27,8 +27,9 @@
 @use "./window/right_panel" exports...
 @use "./term/terminal_view" term_shown
 @use "./window/tabs" files_listed menu_w side_button side_least
+@use "./window/title_path" bar_name title_edited
 
-export JOB_SHOWS, JobAsk, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, job,
+export JOB_SHOWS, JobAsk, BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, job,
        job_args, job_part, job_tick!, job_words, making, matter_value, progress_address, said_face,
        said_part, JobState
 
@@ -200,10 +201,28 @@ history_buttons(e) = e.panel || agent_shows(e) ? (button(e, :back, "arrow-left")
 # Over a web page the bar has the page's colours. See `bar_inks`.
 describe(t::TopBar) = (inks = bar_inks(editor(t)); with_colours(() -> bar_row(t, inks), inks[3]))
 
-bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
+"""
+The right end of the top bar, on its own, while the page's card runs up to the
+window's top: see `card_high`. The TopBar is then only the bar's left end, over
+the agent's pane, and this is over the panel at the right. Nothing of the bar
+lies over the page between them, so the page takes the clicks there.
+"""
+@def mutable struct BarEnd <: SemanticUI end
+describe(b::BarEnd) = (inks = bar_inks(editor(b)); with_colours(() -> bar_row(b, inks; part=:right), inks[3]))
+onkey(b::BarEnd, ::KeyPress{Keys.mouse_left}) = drag_window!(window_of(b))
+
+"What lies over the window's top right besides the top bar: the bar's right end on its own, at the window's right edge, while the page's card runs up to the window's top"
+bar_end(e) = card_high(e) ? (Row(width(grow=grow), height(bar_height(e)), justify=Alignment.End, offset_y=bar_top(e), node!(BarEnd, e, :bar_end)),) : ()
+
+"""
+The top bar of the window of `t`'s editor, from its left end to its right
+end. With `part` `:right`, only its right end, for a `BarEnd`. While the page's
+card runs up to the window's top, the TopBar is only the left end.
+"""
+bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=:all) = begin
   e = editor(t)
   # While the page shows as slides or as an app, the bar is empty. It's still what you drag to move the window.
-  (slideshow(e) === nothing && !as_app(e)) || return Row(width(grow=grow), height(bar_height(e)), name="TopBar", offset_y=bar_top(e))
+  (slideshow(e) === nothing && !as_app(e)) || return part == :right ? Box() : Row(width(grow=grow), height(bar_height(e)), name="TopBar", offset_y=bar_top(e))
   b = e.buf
   # The buttons that code from the startup page adds for the page that shows, like the ones that answer an email,
   # and the ones of a page of a blog, which publish it
@@ -304,6 +323,9 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   on_card || (side = min(side, max(side - grown, wide - room - left)))
   beside > 0px && (side = max(side, min(left, wide - room - left)))
   inpage || (bar_space(e).title = wide - room - left - side)   # the name is cut short to fit in it. In the page, the page says how much room it has.
+  # In agent mode a web page's name is in the bar over the agent's pane, after the agent's heading, so it lies on no
+  # part of the page: see `name_on_pane`. It has the room that the heading leaves.
+  on_pane = dark && !full && name_on_pane(e)
   # The path that the file's name opens into goes when the middle of the bar shows something else
   !inpage && !(crumb isa Title) && (w = window_of(e); w !== nothing && any(p -> p.key == :title_trail, popups(w)) && close_popup!(w, :title_trail))
   # The top bar lies over the top of the sidebar. The file's name is in the
@@ -311,24 +333,47 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   # In agent mode the agent's heading is over the agent's pane. So it starts after the bar's buttons, or at the
   # sidebar's edge when that's further right, with its logo over the left edge of the talk.
   before_head = dark ? max(0px, menu_w(e) + PANE_LEFT - 7px - mac_buttons_room(e) - 32px * length(buttons)) : 0px
+  head = dark ? pane_head(agent_pane(e), e) : ()
+  if on_pane
+    # The name and the words of how the agent's session goes share the room that the rest leaves. The name has up to
+    # 140px first, then the words what they need, then the name the rest. Each is cut short with an … to fit.
+    p = agent_pane(e)
+    wide_of(parts) = describe(Row(Alignment.Start, parts...), (9999px, 9999px)).width
+    bare = wide_of(pane_head(p, e; grows=false, says=0px))
+    words = wide_of(pane_head(p, e; grows=false)) - bare   # the words with the gap before them
+    free = max(over - need - before_head - bare - 2px * (length(head) + 1), 0px)
+    named = crumb isa Title ? measure(Face(SANS, "", 13px, colours.ink, false), bar_name(e)) + (title_edited(e) ? 70px : 16px) : free
+    says = min(words, max(free - min(named, 140px), 0px))
+    bar_space(e).title = min(named, free - says)
+    head = (pane_head(p, e; says=says - 4px)[1], Box(height(grow=grow), crumb), head[2:end]...)
+  end
   # Each part is described and drawn with its own colours. With none but the page's, the bar needs no marks.
   marked = any(!isnothing, inks)
   mark(p) = marked ? (ColourMark(palette=p),) : ()
-  start = with_colours(inks[1]) do
-    Row(fixed(left + room), height(grow=grow),
-      # The close, minimise and zoom buttons sit over the first 84px. In full screen they're hidden, and the buttons slide left.
-      Row(fixed(over), height(grow=grow), padding(0px, 8px, 0px, mac_buttons_room(e)), child_gap=2px,
-        buttons..., (dark ? (Box(fixed(before_head), height(grow=grow)), pane_head(agent_pane(e), e)...) : (Box(width(grow=grow)),))..., arrows...))   # in agent mode, the heading of the agent's pane
+  ends = with_colours(inks[1]) do
+    # The close, minimise and zoom buttons sit over the first 84px. In full screen they're hidden, and the buttons slide left.
+    Row(fixed(over), height(grow=grow), padding(0px, 8px, 0px, mac_buttons_room(e)), child_gap=2px,
+      buttons..., (dark ? (Box(fixed(before_head), height(grow=grow)), head...) : (Box(width(grow=grow)),))..., arrows...)   # in agent mode, the heading of the agent's pane
   end
+  start = Row(fixed(left + room), height(grow=grow), ends)
   # Over a page that shows the path itself, the bar ends with its left end. The page under the rest takes the clicks there.
   bh = bar_height(e)
   card_top = dark && !full ? PAGE_CARD_GAP : 0px
+  # While a web page's card runs up to the window's top, the bar is in two pieces: the left end, over the agent's pane,
+  # and the right end, a BarEnd over the panel at the right. The page between them takes the clicks. See `card_high`.
+  if on_pane && card_high(e)
+    part == :right && return Row(height(bh), name="Bar end", mark(inks[3])...,
+                                 Row(height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), bar_ends(side)...),
+                                 mark(nothing)...)
+    return Row(fixed(over), height(bh), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., ends, mark(nothing)...)
+  end
+  part == :right && return Box()   # the bar is in one piece, so its right end is in the TopBar
   inpage && return Row(fixed(left + room), height(bh), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., start, mark(nothing)...)
   Row(width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e),
     mark(inks[1])...,
     start,
     mark(inks[2])...,
-    with_colours(() -> Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true, crumb), inks[2]),
+    with_colours(() -> Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true, (on_pane ? () : (crumb,))...), inks[2]),
     mark(inks[3])...,
     Row(fixed(side + beside), height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), bar_ends(side)...),
     mark(nothing)...)

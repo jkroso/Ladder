@@ -225,9 +225,12 @@ True when a click on the file's name pinned the path open, so it stays when
 the mouse leaves it. It's a setting: each window has the path pinned, and it
 stays pinned the next time the app opens. A page that shows the path itself,
 like a SolidCraft design in its toolbar, has little room for it, so there the
-path shows only while the mouse is over the name: see `crumb_in_page`.
+path shows only while the mouse is over the name: see `crumb_in_page`. So
+does a web page in agent mode, whose name is in the bar over the agent's
+pane, where a pinned path would lie over the agent's heading: see
+`name_on_pane`.
 """
-trail_pinned(e) = e.pinned && !crumb_in_page(e)
+trail_pinned(e) = e.pinned && !crumb_in_page(e) && !name_on_pane(e)
 
 "How wide each name of `steps` is in the top bar. The file's name is a little bolder."
 title_widths(steps) = [measure(Face(SANS, i == length(steps) ? "Medium" : "", 13px, colours.ink, false), n) + 2TT_PAD
@@ -456,7 +459,9 @@ show_title_trail!(e, t, w, path) = begin
   # In the page the path stays in the name's room, so it lies over nothing else of the page
   inpage && (x = clamp(x, lo, max(lo, lo + room - total)))
   x = clamp(x, start, max(start, wide - 8px - total))
+  # Over the agent's pane the name is in the middle of the bar's height, as the agent's heading is: see `name_on_pane`
   top = inpage ? r.top + (r.height - TT_H) / 2 :
+        agent_shows(e) && name_on_pane(e) ? bar_top(e) + (bar_height(e) - TT_H) / 2 :
         agent_shows(e) ? bar_top(e) + PAGE_CARD_GAP + (bar_height(e) - PAGE_CARD_GAP - TT_H) / 2 :
         bar_top(e) + (TOPBAR_H - TT_H) / 2
   popup!(w, v, anchor=(x, top), placement=:below, gap=0px, width=total, key=:title_trail, modal=false, theme=menu_theme())
@@ -611,7 +616,7 @@ cursor(::TitleArrow) = :hand
 # A click on the file's name pins the path. In a page that shows the path itself the path is never pinned, so there it does nothing.
 onkey(c::TitleCrumb, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(c)
-  c.last ? (crumb_in_page(e) || pin_trail!(e)) : title_go!(e, ev.window, c.path)
+  c.last ? (crumb_in_page(e) || name_on_pane(e) || pin_trail!(e)) : title_go!(e, ev.window, c.path)
   handled
 end
 

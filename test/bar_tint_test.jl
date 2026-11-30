@@ -8,7 +8,7 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
-@use "github.com/jkroso/UI.jl" rect popups frame save_png
+@use "github.com/jkroso/UI.jl" rect popups frame save_png hittest
 @use GeometryBasics: Vec2
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use "./drive" drive
@@ -197,7 +197,7 @@ end
   any(p -> p.key == :title_trail, popups(w)) && @test near(colour_at((K.num(path.left) + 4, K.num(path.top + path.height / 2))), rgb(K.colours.bg))
 end
 
-@testset "in agent mode the top of the page's card has the page's colour" begin
+@testset "in agent mode a web page's name is over the agent's pane, and its card runs up to the window's top" begin
   K.open!(e, site)
   frames()
   K.level!(e, 4)
@@ -206,13 +206,68 @@ end
   K.agent_mode!(e)
   frames()
   settle()
-  @test K.agent_shows(e) && rgb(K.bar_tint(e)) == (20, 40, 70)
-  # The two ends of the bar lie over the dark panes, and its middle over the card
-  inks = K.bar_inks(e)
-  @test inks[1] === K.PANE_COLOURS && inks[2] === K.TINT_COLOURS && inks[3] === K.PANE_COLOURS
+  # The mouse on the page, so the path over the name is closed
+  w.mouse = typeof(w.mouse)(px(800), px(400))
+  onmouse(w, MouseMove(Vec2{px}(px(800), px(400)), w))
+  frames()
+  @test !any(p -> p.key == :title_trail, popups(w))
+  @test K.agent_shows(e) && K.name_on_pane(e) && K.card_high(e) && rgb(K.bar_tint(e)) == (20, 40, 70)
+  # With the outline at the right, the card and the page run up to the window's top, as the panes do
+  card = rect(e.nodes[:page_card])
+  @test card.top == K.under_bar(e) == K.PAGE_CARD_GAP
+  # The file's name is in the bar over the agent's pane, left of the card, in the middle of the bar's height
+  title = rect(e.nodes[:title])
+  @test title.left + title.width <= card.left && title.left > 200px
+  @test abs(K.num(title.top + title.height / 2 - K.bar_height(e) / 2)) <= 1
+  # The bar has the panes' colours, and the glass is beside the name
+  @test all(p -> p === K.PANE_COLOURS, K.bar_inks(e))
+  @test near(colour_at((K.num(title.left) - 4, K.num(title.top + title.height / 2))), rgb(K.glass_colour(e)))
+  # The page's dark header is at the card's top, with nothing of the bar over it, and the page takes the clicks there.
+  # Its words are on the header's first line, so the colours are looked at under them, still in the bar's height.
   left, wide = K.page_card_span(e)
-  @test near(colour_at((K.num(left + wide) - 30, K.num(K.TOPBAR_H) - 3)), (20, 40, 70))
+  @test all(x -> near(colour_at((x, 36)), (20, 40, 70)), K.num(left) + 20:10:K.num(left + wide) - 20)
+  over = hittest(w, Vec2{px}(left + wide / 2, 20px))
+  @test !(over isa K.TopBar) && !(over isa K.BarEnd)
+  # The bar's right end is on its own, over the outline, with its buttons
+  ends = rect(e.nodes[:bar_end])
+  @test ends.left >= card.left + card.width && ends.left + ends.width == w.size[1]
+  @test hittest(w, Vec2{px}(ends.left + ends.width - 20px, 20px)) !== nothing
+  # A pinned path shows only while the mouse is on the name, so it never lies over the agent's heading
+  e.pinned = true
+  frames()
+  @test !K.trail_pinned(e) && !any(p -> p.key == :title_trail, popups(w))
+  e.pinned = false
+  # The path over the name lies on the glass too
+  x, y = K.num(title.left + title.width / 2), K.num(title.top + title.height / 2)
+  w.mouse = typeof(w.mouse)(px(x), px(y))
+  onmouse(w, MouseMove(Vec2{px}(px(x), px(y)), w))
+  frames(1)
+  sleep(K.TT_WAIT + 0.05)
+  frames()
+  @test any(p -> p.key == :title_trail, popups(w))
+  path = rect(K.state_of(e, K.TitlePathState).trail)
+  @test abs(K.num(path.top + path.height / 2 - K.bar_height(e) / 2)) <= 1
+  @test near(colour_at((K.num(path.left) + 4, K.num(path.top + path.height / 2))), rgb(K.PANE_COLOURS.bg))
+  shot("bar-tint-agent-path")
+  w.mouse = typeof(w.mouse)(px(x), px(400))
+  onmouse(w, MouseMove(Vec2{px}(px(x), px(400)), w))
+  frames()
   shot("bar-tint-agent")
+  # With no outline, the bar's right end lies over the card, so the card starts under the bar
+  K.toggle_right!(e)
+  K.state_of(e, K.RightSlide).slid = (0.0, 0.0)
+  frames(3)
+  @test !K.card_high(e) && rect(e.nodes[:page_card]).top == K.under_bar(e) == K.bar_height(e)
+  shot("bar-tint-agent-no-outline")
+  K.toggle_right!(e)
+  K.state_of(e, K.RightSlide).slid = (0.0, 0.0)
+  frames(3)
+  @test K.card_high(e)
+  # A page of Markdown has its card near the window's top, with the file's name on the card
+  K.open!(e, notes)
+  frames()
+  @test !K.name_on_pane(e) && rect(e.nodes[:page_card]).top == K.PAGE_CARD_GAP
+  @test K.bar_inks(e)[2] === nothing
   K.agent_mode!(e)
   frames()
   @test !K.agent_shows(e)

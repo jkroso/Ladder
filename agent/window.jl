@@ -46,6 +46,7 @@
 @use Colors: RGBA
 @use "../base" exports...
 @use "../page/slides_view" exports...
+@use "../files/webpage_view" html_shown
 
 export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_height, PAGE_CARD_ROUND, WINDOW_ROUND, PAGE_CARD_LEAST,
        PAGE_CARD_NARROWEST, PAGE_CARD_CHOSEN, PANE_X, PANE_LEFT, SEND_GROWS, SEND_ROOM, REPLY_SIZE,
@@ -54,11 +55,11 @@ export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_h
        page_card!, page_card_span, page_card_round, glass_colour, glass, on_glass, PANE_COLOURS, PAGE_KEPT, colours_over,
        pane_dark, over_colours!, with_colours, with_pane_colours, PaneColours, ColourMark, pane_mark,
        agent_body, GLASS_ALPHA, GLASS_BLUR, see_through, SURFACE_OPACITY, see_through!, glass_window!,
-       blur_behind!, AgentMode
+       blur_behind!, AgentMode, name_on_pane, card_high, card_top, CardDragged
 
 # A wait of 0 would leave the window waiting for a key or the mouse: its loop reads a wake of 0 as no wake at all
 const SOON = 0.001                       # seconds: the wait for a frame that should come at once
-const AGENT_W = 400px                    # how wide the agent's pane is in the window that agent mode makes. A wider window gives it more.
+const AGENT_W = 480px                    # how wide the agent's pane is in the window that agent mode makes. A wider window gives it more, and the card gives up room for it.
 const AGENT_MIN = 300px                  # the agent's pane is never narrower than this while the window has room for it
 const OUTLINE_W = 260px                  # how wide the outline is, in a window that has room for it
 const PAGE_CARD_GAP = 8px                # between the page's card and the window's edges, and between it and each pane
@@ -182,12 +183,23 @@ stands up, as tall as the window. A window that's too narrow for that beside
 the agent's pane and the sidebar makes it narrower, and it's never narrower than
 `PAGE_CARD_LEAST` while there's room for that. A drag of the strip at its
 left edge gives it another width (see `CardEdge`). It keeps its width while
-a pane slides, so the page's text doesn't wrap again on each frame.
+a pane slides, so the page's text doesn't wrap again on each frame. Until you
+drag that strip in the window, the agent's pane keeps `AGENT_W`, and the card
+gives up room for it, down to `PAGE_CARD_LEAST`: a window on a small screen
+can't grow enough for both when agent mode starts.
 """
 page_card_wide(e) = begin
   w, h = window_size(e)
-  room = w - menu_room(e) - AGENT_MIN - outline_room(e) - 2PAGE_CARD_GAP
-  px(round(num(max(min(room, something(PAGE_CARD_CHOSEN[], page_shape_wide(h))), PAGE_CARD_NARROWEST))))
+  beside = menu_room(e) + outline_room(e) + 2PAGE_CARD_GAP
+  room = w - beside - AGENT_MIN
+  want = something(PAGE_CARD_CHOSEN[], page_shape_wide(h))
+  state_of(e, CardDragged).dragged || (want = min(want, max(w - beside - AGENT_W, PAGE_CARD_LEAST)))
+  px(round(num(max(min(room, want), PAGE_CARD_NARROWEST))))
+end
+
+"Whether you dragged the strip at the left edge of the page's card in a window, since agent mode started there: see `page_card_wide`"
+@def mutable struct CardDragged
+  dragged::Bool = false
 end
 
 "What the settings file says about the page's card: the width you gave it, or nothing while it has a page's shape"
@@ -202,6 +214,7 @@ allows, and keep the width in the settings. The agent's pane gets the rest
 of the window. `nothing` gives the card a page's shape again.
 """
 page_card!(e, wide) = begin
+  state_of(e, CardDragged).dragged = wide !== nothing
   if wide !== nothing
     room = window_size(e)[1] - menu_room(e) - AGENT_MIN - outline_room(e) - 2PAGE_CARD_GAP
     wide = px(round(num(clamp(wide, PAGE_CARD_NARROWEST, max(PAGE_CARD_NARROWEST, room)))))
@@ -341,7 +354,7 @@ agent_body(e) = begin
   Row(width(grow=grow), height(grow=grow), Alignment.Start, background(glass(e)), name="Agent mode",
     (side > wide ? (side_part(e),) : ())...,
     Row(fixed(wide), height(grow=grow), Alignment.Start, agent_pane(e)),
-    Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(PAGE_CARD_GAP, 0px, PAGE_CARD_GAP, max(0px, left - side - EDGE_W)),   # top, right, bottom, left
+    Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(card_top(e), 0px, PAGE_CARD_GAP, max(0px, left - side - EDGE_W)),   # top, right, bottom, left
       node!(CardEdge, e, :card_edge),
       node!(PageCard, e, :page_card)),
     right_panel(e)...)
@@ -378,16 +391,37 @@ end
 
 describe(c::PageCard) = begin
   e = editor(c)
-  # The top of the card is under the top bar. Over a web page it has the page's colour, as the bar's middle has.
-  # A page that shows the file's path itself, like a SolidCraft design, starts at the card's top: see `under_bar`.
+  # The top of the card is under the top bar. A page that shows the file's path itself, like a SolidCraft design,
+  # starts at the card's top: see `under_bar`. So does a web page, which has its name over the agent's pane: see `name_on_pane`.
   tint = bar_tint(e)
   left, right = page_card_round(e)
   fb = full_block(e)
   content = fb === nothing ? node!(Page, e, :page) : geometry(fb)
+  top = under_bar(e) - card_top(e)
   Column(fixed(page_card_wide(e)), height(grow=grow), Alignment.Start, radius(left, right, right, left), background(colours.bg), clip=true, name="Page card",
-    Box(width(grow=grow), height(under_bar(e) - PAGE_CARD_GAP), (tint === nothing ? () : (background(tint),))...),
+    (top > 0px ? (Box(width(grow=grow), height(top), (tint === nothing ? () : (background(tint),))...),) : ())...,
     content)
 end
+
+"""
+True when the file's name is in the top bar over the agent's pane, after the
+agent's heading, and not over the page's card: in agent mode, for a web page.
+With the name over the top of the card, which had the page's colour, the name
+looked like a part of the page.
+"""
+name_on_pane(e) = agent_shows(e) && html_shown(e) && full_block(e) === nothing && !page_covered(e)
+
+"""
+True when the page's card runs up to the window's top, with no top bar over
+it, for a page whose name is over the agent's pane (see `name_on_pane`). The
+bar's right end then lies over the panel at the right, like the outline. With
+no panel there, or one that has slid shut, the card starts under the bar,
+which holds the right end's buttons over the card.
+"""
+card_high(e) = name_on_pane(e) && right_view(e) !== nothing && right_opened(e) > 0
+
+"How far down the window the page's card starts in agent mode: under the top bar for a web page with no panel at its right (see `card_high`), else near the window's top"
+card_top(e) = name_on_pane(e) ? max(under_bar(e), PAGE_CARD_GAP) : PAGE_CARD_GAP
 
 drawing_full_size(e::Editor) = agent_shows(e) ? (page_card_wide(e), max(window_size(e)[2] - under_bar(e) - PAGE_CARD_GAP, 1px)) :
   (window_size(e)[1], max(window_size(e)[2] - above_page(e), 1px))

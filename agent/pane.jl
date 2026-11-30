@@ -1674,14 +1674,18 @@ opens into a menu of the agents, how its session goes, and the button
 that starts a new session. It's in the top bar, over
 the pane, between the window's own buttons and the two arrows, so the talk
 has all of the pane's height. A name that's too long for a narrow pane is
-cut off at the button.
+cut off at the button. With `grows` false the line is only as wide as what's
+in it, to measure it. With `says` the words of how the session goes are cut
+short to that width, with an …, and left out when there's too little room
+for any of them, as when the file's name shares the line: see `name_on_pane`.
 """
-pane_head(p::AgentPane, e) = begin
+pane_head(p::AgentPane, e; grows::Bool=true, says=nothing) = begin
   s = p.session
   goes = s === nothing ? "No session yet" : s.busy ? "Working" : !(s.turns || running(s)) ? "Stopped" : "In $(basename(s.dir))"
-  (Row(width(grow=grow), height(grow=grow), Alignment.Center, padding(0px, 6px, 0px, 0px), child_gap=4px, clip=true, name="Agent head",
+  says === nothing || (goes = says < 30px ? "" : elide(goes, 12px, says))
+  (Row((grows ? (width(grow=grow),) : ())..., height(grow=grow), Alignment.Center, padding(0px, 6px, 0px, 0px), child_gap=4px, clip=grows, name="Agent head",
      pane_button(p, :agent),
-     Box(label(goes, 12px, color=colours.dim))),
+     (isempty(goes) ? () : (Box(label(goes, 12px, color=colours.dim)),))...),
    (s === nothing ? () : (Box(fixed(30px), height(grow=grow), Alignment.Center, justify=Alignment.Center, pane_button(p, :new)),))...)
 end
 
@@ -2279,6 +2283,7 @@ agent_mode!(e) = begin
     side_was = side_w(e)   # the sidebar stays as it is, open or closed: only you show it and hide it
     p.was = (;)
     state_of(e, AgentMode).on = true
+    state_of(e, CardDragged).dragged = false   # the agent's pane opens at its own width: see `page_card_wide`
     widen_for_agent!(e, w, p, side_was)
     see_through!(e, w, GLASS_ALPHA < 1)
     p.field === nothing && pane_field!(p)

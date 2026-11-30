@@ -415,9 +415,11 @@ crumb_in_page(e) = (o = page_object(e); o !== nothing && !filled(e) && page_cove
 """
 How much room the page leaves at its top for the top bar. A page that shows
 the file's path itself leaves none: it starts at the top of the window, or in
-agent mode at the top of the page's card.
+agent mode at the top of the page's card. So does a web page in agent mode,
+whose name is over the agent's pane, while a panel at the right holds the
+bar's right end: see `card_high`.
 """
-under_bar(e) = crumb_in_page(e) ? (agent_shows(e) ? PAGE_CARD_GAP : 0px) : above_page(e)
+under_bar(e) = crumb_in_page(e) || card_high(e) ? (agent_shows(e) ? PAGE_CARD_GAP : 0px) : above_page(e)
 
 """
 The path of the file, for a page that shows the path itself (see
@@ -754,7 +756,7 @@ window_over(e) = begin
   # The command palette has nothing behind it that dims the page, and it shows while it slides down after it closes
   popup = palette_shows(e) ? (palette(e),) : e.popup == :none ? () : (node!(Backdrop, e, :backdrop), finder(e))
   (panel_edge(e)..., tablebar(e)..., put_back_over(e)..., outcome_over(e)..., callbox(e)..., suggestbox(e)..., findbar(e)..., sound_over(e)..., fill_over(e)..., task_over(e)..., slides_over(e)..., takeoff_over(e)..., zoom_over(e)...,
-   (screening(e) || bar_shown(e) == 0 ? () : (bar_back(e)..., node!(TopBar, e, :topbar)))...,   # a video that fills the screen is all that the window shows
+   (screening(e) || bar_shown(e) == 0 ? () : (bar_back(e)..., node!(TopBar, e, :topbar), bar_end(e)...))...,   # a video that fills the screen is all that the window shows
    popup...)
 end
 

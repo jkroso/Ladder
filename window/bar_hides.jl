@@ -163,10 +163,13 @@ bar_back(e) = begin
   if agent_shows(e)
     # Under a bar that doesn't hide is the top of the page's card, which has the web page's colour: see `describe(c::PageCard)`.
     # Over a page that shows the path itself the bar has no middle, so it lies only on the agent's pane.
-    (hides && !inpage) || return ()
-    # In agent mode only the page's card has a colour of its own, so the bar lies on that
+    # A web page's card that runs up to the window's top has none of the bar over it either: see `card_high`.
+    (hides && !inpage && !card_high(e)) || return ()
+    # In agent mode only the page's card has a colour of its own, so the bar lies on that. Over a web page the bar
+    # has the glass's colour, as it has when it doesn't hide, so the file's name doesn't look like part of the page.
     left, wide = page_card_span(e)
-    paper, rule = tint === nothing ? (colours.bg, colours.line) : (tint, tint_colours!(tint).line)
+    paper, rule = name_on_pane(e) ? (glass_colour(e), glass_colour(e)) :
+                  tint === nothing ? (colours.bg, colours.line) : (tint, tint_colours!(tint).line)
     return (Row(width(grow=grow), height(bar_height(e)), Alignment.Start, offset_y=bar_top(e), padding(0px, 0px, 0px, left),
               Box(fixed(wide), height(grow=grow), background(paper), border(1px, :solid, rule)[:bottom])),)
   end

@@ -569,7 +569,7 @@ try
     csv = joinpath(dir, "sizes.csv")
     write(csv, "name,size\nsmall,1\nbig,2\n")
     ec = K.build_editor(csv)
-    wc = Window(ec, size=(900px, 700px))
+    wc = Window(ec, size=(1000px, 700px))
     frames(wc, 3)
     @test ec.right   # the setting shows the panel at the right, so only the missing outline hides it
     K.agent_mode!(ec)
@@ -582,8 +582,8 @@ try
     @test card.from.radius.tr == card.from.radius.br == K.WINDOW_ROUND - K.PAGE_CARD_GAP
     # The top bar has no button for an outline
     @test !any(r -> hasproperty(r.from, :from) && r.from.from isa K.ToolButton && r.from.from.action == :right_panel, rects)
-    # The agent's pane and a card in the shape of a sheet of paper fit in 900px, so the window stays as wide as it was
-    @test wc.size[1] == 900px
+    # The agent's pane and a card in the shape of a sheet of paper fit in 1000px, so the window stays as wide as it was
+    @test K.AGENT_W + K.page_shape_wide(700px) + 2K.PAGE_CARD_GAP <= 1000px && wc.size[1] == 1000px
     # The table's text, a level down, has no outline either
     K.level!(ec, 3)
     frames(wc, 3)
@@ -1005,6 +1005,26 @@ try
     K.load_settings!(e)
     @test K.PAGE_CARD_CHOSEN[] === nothing
     e.remember = false
+    frames(w, 2)
+  end
+
+  @testset "A card's width from an earlier drag leaves the agent's pane its own width when agent mode starts" begin
+    # A width that a drag in a wider window gave the card, with too little room in this one for it and the pane
+    size_was = w.size
+    w.size = typeof(w.size)(1600px, size_was[2])
+    frames(w, 2)
+    @test K.agent_shows(e)
+    room = w.size[1] - K.menu_room(e) - K.outline_room(e) - 2K.PAGE_CARD_GAP
+    K.PAGE_CARD_CHOSEN[] = room - K.AGENT_MIN
+    K.state_of(e, K.CardDragged).dragged = false   # as when agent mode starts
+    frames(w, 2)
+    @test K.page_card_wide(e) == room - K.AGENT_W && K.agent_wide(e) == K.AGENT_W
+    # A drag in this window gives the card the room it asks for, down to the pane's least width
+    K.page_card!(e, room - K.AGENT_MIN)
+    frames(w, 2)
+    @test K.state_of(e, K.CardDragged).dragged && K.page_card_wide(e) == room - K.AGENT_MIN && K.agent_wide(e) == K.AGENT_MIN
+    K.page_card!(e, nothing)
+    w.size = size_was
     frames(w, 2)
   end
 
