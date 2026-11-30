@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Work with Agents — Ladder</title>
+  <meta name="description" content="Work side-by-side with Claude, Gemini (Antigravity), Codex, and Grok on live documents, images, video, and 3D CAD—with visual choice cards, diffs, and shared ⌘Z undo.">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/icon.png" alt="Ladder icon" width="30" height="30">
+        <span>Ladder</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="features.html">Features</a>
+        <a href="agents.html" aria-current="page">Agents</a>
+        <a href="extensions.html">Extensions</a>
+        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button class="level-toggle js-level-toggle" type="button" aria-pressed="false" title="Drop down a level to view Markdown source (⌘E)">
+          <svg class="icon-ladder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="7" y1="3" x2="7" y2="21"></line>
+            <line x1="17" y1="3" x2="17" y2="21"></line>
+            <line x1="7" y1="7" x2="17" y2="7"></line>
+            <line x1="7" y1="12" x2="17" y2="12"></line>
+            <line x1="7" y1="17" x2="17" y2="17"></line>
+          </svg>
+          <svg class="icon-snake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 18c0-3 3-4 7-4s7-1 7-4-3-4-7-4c-2.5 0-4.5.7-5.5 2"></path>
+            <circle cx="17.5" cy="7.5" r="0.8" fill="currentColor"></circle>
+          </svg>
+          <span class="level-label">Source</span>
+          <kbd>⌘E</kbd>
+        </button>
+
+        <a class="btn btn-primary btn-sm js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"></path>
+            <path d="m7 11 5 5 5-5"></path>
+            <path d="M5 20h14"></path>
+          </svg>
+          <span>Download <span class="hide-xs">for Mac</span></span>
+        </a>
+
+        <button class="menu-btn" id="menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-drawer">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-drawer" id="mobile-drawer">
+      <nav aria-label="Mobile navigation">
+        <a href="index.html">Home</a>
+        <a href="features.html">Features</a>
+        <a href="agents.html" aria-current="page">Agents</a>
+        <a href="extensions.html">Extensions</a>
+        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="source-banner" role="status">
+    <div class="container source-banner-inner">
+      <span><strong>Snake level · Markdown source.</strong> Press <kbd>⌘E</kbd> to climb back up to the rendered page.</span>
+      <button type="button" class="js-level-toggle">Climb back up</button>
+    </div>
+  </div>
+
+  <main>
+    <section class="page-hero" data-md-section data-md-file="agents.md">
+      <div class="container rendered-view">
+        <span class="kicker">Work with Agents</span>
+        <h1>Your AI shouldn't live inside a cramped chat box.</h1>
+        <p>
+          In Ladder, your AI sits right beside the thing you're making—whether that's a project plan, a spreadsheet, an image, a video edit, or a 3D part. Bring Claude, Gemini (Antigravity), Codex, or Grok, and work directly on the same files.
+        </p>
+        <div class="page-hero-actions">
+          <a class="btn btn-primary js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">Download Free for Mac</a>
+          <a class="btn btn-secondary" href="features.html">See All Features</a>
+        </div>
+      </div>
+
+      <template class="md-source">
+---
+title: Work with Agents
+about: Side-by-side AI collaboration across documents, media, and terminals
+---
+
+# Your AI shouldn't live inside a cramped chat box.
+
+In Ladder, your AI sits right beside the thing you're making—whether that's a project plan, a spreadsheet, an image, a video edit, or a 3D part. Bring **Claude**, **Antigravity (Gemini)**, **Codex**, or **Grok**, and work directly on the same files.
+      </template>
+    </section>
+
+    <!-- 1. AGENT MODE -->
+    <section class="section" data-md-section data-md-file="agent-mode.md">
+      <div class="container rendered-view">
+        <div class="section-head">
+          <span class="kicker">01 · Agent Mode (⌘⌥A)</span>
+          <h2>One keystroke puts your AI beside any file.</h2>
+          <p>
+            Press <kbd>⌘⌥A</kbd> and the window opens into three balanced panes: your agent on the left, your live page in the middle on a sheet of paper, and the document's outline on the right.
+          </p>
+        </div>
+
+        <div class="cards-3">
+          <article class="card">
+            <h3>Use the Agents You Already Have</h3>
+            <p>
+              Switch freely between <strong>Claude</strong>, <strong>Antigravity (Gemini)</strong>, <strong>Codex</strong>, and <strong>Grok</strong>. Change models, adjust reasoning effort, paste screenshots, or resume earlier terminal sessions with <code>/resume</code>.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>Rich, Editable Replies</h3>
+            <p>
+              What an agent writes renders as a real Ladder page: tables, charts, maths, diagrams, draggable sums, and interactive questions. Click straight into the agent's reply to edit words, drag a slider, or tick a choice—your next message sends your edits automatically.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>Five Clear Permission Modes</h3>
+            <p>
+              Press <kbd>⇧Tab</kbd> to switch between <strong>Ask</strong>, <strong>Edits</strong>, <strong>Auto</strong>, <strong>Plan</strong>, and <strong>Never ask</strong>. You always see every step the agent takes, and you can also open full-page <code>.chat</code> sessions with <kbd>⌘⇧A</kbd> saved as plain Markdown.
+            </p>
+          </article>
+        </div>
+      </div>
+
+      <template class="md-source">
+## 01 · Agent Mode (`⌘⌥A`)
+
+- **Multi-agent native:** Switch between Claude, Antigravity (Gemini), Codex, and Grok—plus `/resume` for earlier sessions.
+- **Rich, editable replies:** Agents answer with real diagrams, tables, draggable sums, sliders, and choice cards.
+- **Five permission modes (`⇧Tab`):** `Ask`, `Edits`, `Auto`, `Plan`, and `Never ask`. Full-window `.chat` sessions (`⌘⇧A`) save straight to Markdown.
+      </template>
+    </section>
+
+    <!-- 2. INTERACTIVE COLLABORATION BLOCKS & CLI -->
+    <section class="section section-bordered" data-md-section data-md-file="cli-collaboration.md">
+      <div class="container rendered-view">
+        <div class="section-head">
+          <span class="kicker">02 · Visual Decisions &amp; CLI Collaboration</span>
+          <h2>Agents show you choices, sliders, and diffs—not walls of terminal text.</h2>
+          <p>
+            From any terminal agent, <code>ladder show plan.md</code> opens a collaborative page and <code>ladder wait plan.md</code> listens for your edits. Tick boxes, leave margin comments, accept or reject diffs, then press <kbd>⌘Return</kbd> to send only what you changed back to the agent.
+          </p>
+        </div>
+
+        <div class="cards-2">
+          <article class="card">
+            <h3>Interactive <code>ask</code> Blocks</h3>
+            <p>
+              Instead of asking five questions in a noisy scrollback buffer, an agent drops clean choice cards, multi-select checklists, range sliders, and colour pickers straight onto the page.
+            </p>
+            <div class="mock-ask-box" style="margin-top:6px;">
+              <div class="mock-ask-q">How should the hero look?</div>
+              <div class="mock-opt"><span class="mock-radio on"></span> Warm Sepia with working ⌘E toggle</div>
+              <div class="mock-opt"><span class="mock-radio"></span> Crisp Paper light mode</div>
+              <div style="margin-top:10px; display:flex; align-items:center; justify-content:space-between; font-size:0.78rem; color:var(--dim); border-top:1px solid var(--line); padding-top:8px;">
+                <span>Accent colour</span>
+                <span style="display:inline-flex; align-items:center; gap:6px; font-family:var(--font-mono); color:var(--ink-strong);">
+                  <span style="width:14px; height:14px; border-radius:4px; background:#9c5626; display:inline-block;"></span>
+                  #9c5626
+                </span>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <h3>Reviewable <code>changes</code> Diffs</h3>
+            <p>
+              Agents can propose edits in a live diff block before touching your files. Accept or reject each change individually, click any line to leave a comment, and watch Ladder apply accepted hunks cleanly.
+            </p>
+            <div class="diff-box" style="margin-top:6px;">
+              <div class="diff-head">
+                <span>greet.jl · Change 1</span>
+                <div class="diff-btns">
+                  <span class="diff-btn ok">Accept</span>
+                  <span class="diff-btn no">Reject</span>
+                </div>
+              </div>
+              <div class="diff-lines">
+                <div class="diff-line"> greet(name) = begin</div>
+                <div class="diff-line del">-  println("Hello ", name)</div>
+                <div class="diff-line add">+  isempty(name) &amp;&amp; return</div>
+                <div class="diff-line add">+  println("Hello, ", name, "!")</div>
+                <div class="diff-line"> end</div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="card card-recessed" style="margin-top:20px;">
+          <h3>Pipe any terminal output straight into Ladder</h3>
+          <p>
+            Too big for the terminal? Pipe JSON, CSV, Markdown, or git logs to <code>ladder</code>—JSON opens as an expandable tree, CSV as a sortable table, and Markdown as a formatted page.
+          </p>
+          <div class="code-card">git log --stat -20 | ladder --name "last 20 commits"
+ladder show plan.md &amp;&amp; ladder wait plan.md --as Gemini</div>
+        </div>
+      </div>
+
+      <template class="md-source">
+## 02 · Visual Decisions & CLI Collaboration
+
+From any terminal agent:
+
+```bash
+ladder show plan.md
+ladder wait plan.md --as Gemini
+```
+
+- **`ask` blocks:** Radio buttons, checkboxes, sliders, and colour pickers on the page.
+- **`changes` blocks:** Per-hunk Accept / Reject diffs with inline comments.
+- **Pipe anything:** `git log --stat -20 | ladder` opens output as a clean tree, table, or page.
+      </template>
+    </section>
+
+    <!-- 3. AI ACROSS MEDIA & AUTONOMOUS NEWS -->
+    <section class="section section-bordered" data-md-section data-md-file="media-agents.md">
+      <div class="container rendered-view">
+        <div class="section-head">
+          <span class="kicker">03 · Beyond Text</span>
+          <h2>Agents that edit your videos, images, 3D parts, and morning news.</h2>
+          <p>
+            Because every project in Ladder is backed by clean local files and live inspection tools, agents don't just write text—they work directly inside every editor, sharing your <kbd>⌘Z</kbd> undo stack.
+          </p>
+        </div>
+
+        <div class="cards-2">
+          <article class="card">
+            <h3>Video &amp; Image Editing</h3>
+            <p>
+              Ask your agent to inspect raw footage, detect silences, assemble a rough cut, add chapter captions, and export MP4 or SRT subtitles. On an image, ask it to adjust tone, add numbered callouts, remove the background, or redact private text via OCR.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>3D CAD &amp; Live Drawings</h3>
+            <p>
+              Say *"make the bracket 25 mm tall"* on a SolidCraft <code>.sc</code> design and watch the 3D geometry update live—nothing saves to disk until you press <kbd>⌘S</kbd>. Draw alongside an agent on a live canvas with shared selection and undo.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>Ask Agent About One Thing</h3>
+            <p>
+              Select a paragraph, click a chart, or point to any block on screen and run <strong>Ask Agent</strong>. Ladder marks it with a letter chip (<code>A</code>, <code>B</code>) so you can simply say *"make A shorter"* or *"match A to B"*.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>Your Autonomous Morning Paper</h3>
+            <p>
+              Describe what you care about in <code>~/News/Interests.md</code>. Every day, agents research stories, pull in your RSS feeds and Apple Podcasts, and learn from your clicks and thumbs-up marks in <code>feedback.csv</code>. Select any quote to ask Grok follow-up questions inline.
+            </p>
+          </article>
+        </div>
+      </div>
+
+      <template class="md-source">
+## 03 · Agents Beyond Text
+
+- **Video & Image:** Cut silences, add titles/captions, remove backgrounds, redact text via OCR—all with shared `⌘Z` undo.
+- **3D CAD & Drawing:** Modify SolidCraft `.sc` dimensions live while you watch.
+- **Ask Agent About One Thing:** Point to any block (`A`, `B`) and ask for targeted edits.
+- **Autonomous Daily News:** Agents write your daily paper from `Interests.md` and improve from `feedback.csv`.
+      </template>
+    </section>
+
+    <section class="section section-tight">
+      <div class="container">
+        <div class="download-band">
+          <h2>Give your AI a real workspace on your Mac.</h2>
+          <p>Download Ladder free and press ⌘⌥A on your very first page.</p>
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">Download Ladder <span class="js-version">v0.6.0</span></a>
+            <a class="btn btn-secondary btn-lg" href="extensions.html">Next: Explore Extensions →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span><strong>ladder.software</strong> · Free for Mac · Everything stays a local file.</span>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="features.html">Features</a>
+        <a href="extensions.html">Extensions</a>
+        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/jkroso/Ladder/releases/latest" target="_blank" rel="noopener">Releases</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
+</body>
+</html>

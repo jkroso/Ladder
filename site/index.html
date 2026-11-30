@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ladder — Level up your computer, for you and your AI</title>
+  <meta name="description" content="Ladder makes everything a living object, which your AI shapes to your needs.">
+  <meta property="og:title" content="Ladder — Level up your computer, for you and your AI">
+  <meta property="og:description" content="One calm Mac workspace where your files and folders come alive—for you and your AI.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ladder.software/">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/icon.png" alt="Ladder icon" width="30" height="30">
+        <span>Ladder</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="features.html">Features</a>
+        <a href="agents.html">Agents</a>
+        <a href="extensions.html">Extensions</a>
+        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button class="level-toggle js-level-toggle" type="button" aria-pressed="false" title="Drop down a level to view Markdown source (⌘E)">
+          <svg class="icon-ladder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="7" y1="3" x2="7" y2="21"></line>
+            <line x1="17" y1="3" x2="17" y2="21"></line>
+            <line x1="7" y1="7" x2="17" y2="7"></line>
+            <line x1="7" y1="12" x2="17" y2="12"></line>
+            <line x1="7" y1="17" x2="17" y2="17"></line>
+          </svg>
+          <svg class="icon-snake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 18c0-3 3-4 7-4s7-1 7-4-3-4-7-4c-2.5 0-4.5.7-5.5 2"></path>
+            <circle cx="17.5" cy="7.5" r="0.8" fill="currentColor"></circle>
+          </svg>
+          <span class="level-label">Source</span>
+          <kbd>⌘E</kbd>
+        </button>
+
+        <a class="btn btn-primary btn-sm js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"></path>
+            <path d="m7 11 5 5 5-5"></path>
+            <path d="M5 20h14"></path>
+          </svg>
+          <span>Download <span class="hide-xs">for Mac</span></span>
+        </a>
+
+        <button class="menu-btn" id="menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-drawer">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-drawer" id="mobile-drawer">
+      <nav aria-label="Mobile navigation">
+        <a href="index.html" aria-current="page">Home</a>
+        <a href="features.html">Features</a>
+        <a href="agents.html">Agents</a>
+        <a href="extensions.html">Extensions</a>
+        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="source-banner" role="status">
+    <div class="container source-banner-inner">
+      <span><strong>Snake level · Markdown source.</strong> Every page in Ladder is a plain file underneath. Press <kbd>⌘E</kbd> to climb back up.</span>
+      <button type="button" class="js-level-toggle">Climb back up</button>
+    </div>
+  </div>
+
+  <main>
+    <!-- HERO -->
+    <section class="hero" data-md-section data-md-file="home.md">
+      <div class="container rendered-view">
+        <div class="hero-header">
+          <div class="eyebrow">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span>Free for Mac · Apple Silicon · <span class="js-version">v0.6.0</span></span>
+          </div>
+          <h1>Level up your computer, for you and your AI.</h1>
+          <p class="hero-sub">
+            Ladder makes everything a living object, which your AI shapes to your needs.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"></path>
+                <path d="m7 11 5 5 5-5"></path>
+                <path d="M5 20h14"></path>
+              </svg>
+              <span>Download Free for Mac</span>
+            </a>
+            <a class="btn btn-secondary btn-lg" href="extensions.html">Explore Extensions</a>
+          </div>
+          <p class="hero-meta">Apple Silicon · macOS 12 or later · Notarised &amp; auto-updating · Try pressing <kbd>⌘E</kbd> on this page</p>
+        </div>
+
+        <div class="video-stage">
+          <div class="window-frame">
+            <div class="window-chrome">
+              <div class="window-dots" aria-hidden="true">
+                <span class="dot-r"></span>
+                <span class="dot-y"></span>
+                <span class="dot-g"></span>
+              </div>
+              <span class="window-title">Ladder — 33-second walkthrough</span>
+              <span class="window-chrome-right">⌘E · ⌘⌥A · ⌘⇧P</span>
+            </div>
+            <div class="video-wrap">
+              <video id="hero-video" preload="metadata" playsinline poster="assets/ladder-demo-poster.jpg">
+                <source src="assets/ladder-demo.mp4" type="video/mp4">
+              </video>
+              <div class="video-play-overlay" id="video-overlay" role="button" tabindex="0" aria-label="Play 33-second Ladder walkthrough">
+                <div class="play-circle">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <polygon points="7,4 20,12 7,20"></polygon>
+                  </svg>
+                </div>
+                <span class="play-label">Watch the 33-second walkthrough</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="chapter-bar" role="group" aria-label="Video chapters">
+            <button class="chapter-btn active" type="button" data-time="0"><span class="chapter-time">0:00</span> Intro</button>
+            <button class="chapter-btn" type="button" data-time="3"><span class="chapter-time">0:03</span> Abstraction</button>
+            <button class="chapter-btn" type="button" data-time="9"><span class="chapter-time">0:09</span> Connected views</button>
+            <button class="chapter-btn" type="button" data-time="15"><span class="chapter-time">0:15</span> Live sums</button>
+            <button class="chapter-btn" type="button" data-time="19.5"><span class="chapter-time">0:19</span> Malleable UI</button>
+            <button class="chapter-btn" type="button" data-time="25.5"><span class="chapter-time">0:25</span> 3D &amp; media</button>
+            <button class="chapter-btn" type="button" data-time="28"><span class="chapter-time">0:28</span> Night mode</button>
+          </div>
+        </div>
+      </div>
+
+      <template class="md-source">
+---
+title: Ladder
+site: https://ladder.software
+version: 0.6.0
+price: Free for Mac (Apple Silicon, macOS 12+)
+---
+
+# Level up your computer, for you and your AI.
+
+Ladder makes everything a living object, which your AI shapes to your needs.
+
+- [Download Free for Mac](https://github.com/jkroso/Ladder/releases/latest)
+- [Explore Extensions](extensions.html)
+
+```view
+marketing-demo
+aspect: 16:9
+```
+      </template>
+    </section>
+
+    <!-- STUDIO WORKBENCH TABBED SHOWCASE -->
+    <section class="section section-bordered" id="workbench" data-md-section data-md-file="workbench.md">
+      <div class="container rendered-view">
+        <div class="section-head">
+          <span class="kicker">One workspace, every medium</span>
+          <h2>Stop bouncing between ten apps and a chat box.</h2>
+          <p>
+            Ladder brings your files and folders to life in one place. Every tool shares the same keyboard shortcuts, the same local files, and the same AI agents.
+          </p>
+        </div>
+
+        <div class="workbench-tabs" role="tablist" aria-label="Ladder capabilities">
+          <button class="workbench-tab" role="tab" id="tab-docs" aria-selected="true" aria-controls="panel-docs" tabindex="0">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>
+            Documents
+          </button>
+          <button class="workbench-tab" role="tab" id="tab-agents" aria-selected="false" aria-controls="panel-agents" tabindex="-1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="3"></rect><line x1="9" y1="4" x2="9" y2="18"></line><line x1="8" y1="21" x2="16" y2="21"></line></svg>
+            AI Agents
+          </button>
+          <button class="workbench-tab" role="tab" id="tab-folders" aria-selected="false" aria-controls="panel-folders" tabindex="-1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path></svg>
+            Folders as Apps
+          </button>
+          <button class="workbench-tab" role="tab" id="tab-media" aria-selected="false" aria-controls="panel-media" tabindex="-1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polygon points="10 9 15 12 10 15"></polygon></svg>
+            Media &amp; CAD
+          </button>
+          <button class="workbench-tab" role="tab" id="tab-plain" aria-selected="false" aria-controls="panel-plain" tabindex="-1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="3" x2="7" y2="21"></line><line x1="17" y1="3" x2="17" y2="21"></line><line x1="7" y1="8" x2="17" y2="8"></line><line x1="7" y1="16" x2="17" y2="16"></line></svg>
+            Plain Files (⌘E)
+          </button>
+        </div>
+
+        <!-- Tab 1: Documents -->
+        <div class="workbench-panel active" role="tabpanel" id="panel-docs" aria-labelledby="tab-docs">
+          <div class="workbench-copy">
+            <h3>Documents that calculate, schedule, and sync.</h3>
+            <p>
+              Write naturally without seeing syntax clutter. One list of tasks automatically feeds a Kanban board, a draggable schedule, and a monthly calendar—and dragging a number in a sentence updates every sum after it.
+            </p>
+            <ul class="check-list">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Live inline sums &amp; sheets with real units (<code>m</code>, <code>kWh</code>, <code>AUD</code>, <code>USD</code>)</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Diagrams, charts, CSV/JSON tables, PDF takeoffs, and instant slide decks</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Transclusions: embed live sections of one page inside another</span>
+              </li>
+            </ul>
+            <a class="text-link" href="features.html">
+              <span>See the full Features tour</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </a>
+          </div>
+
+          <div class="mock-card" aria-label="Preview of a Ladder document with live sums and synced Kanban board">
+            <div class="mock-bar">
+              <span class="mock-bar-path">Renovation › Bathroom.md</span>
+              <span class="mock-bar-pill">Ladder · Level 2</span>
+            </div>
+            <div class="mock-body">
+              <div class="mock-doc-title">The bathroom</div>
+              <p class="mock-sum-line">
+                At <span class="sum-val">16.4 m²</span> and <span class="sum-val">$85 / m²</span>, tiles come to <span class="sum-out">$1,394</span> including 10% allowance.
+              </p>
+              <div class="mini-board">
+                <div class="mini-col">
+                  <div class="mini-col-head"><span>To do</span><span>1</span></div>
+                  <div class="mini-task">Tile the walls</div>
+                </div>
+                <div class="mini-col">
+                  <div class="mini-col-head"><span>Doing</span><span>1</span></div>
+                  <div class="mini-task">Lay the new pipe</div>
+                </div>
+                <div class="mini-col">
+                  <div class="mini-col-head"><span>Done</span><span>1</span></div>
+                  <div class="mini-task done">✓ Strip old tiles</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: AI Agents -->
+        <div class="workbench-panel" role="tabpanel" id="panel-agents" aria-labelledby="tab-agents">
+          <div class="workbench-copy">
+            <h3>Work side-by-side with your AI—not inside a chat box.</h3>
+            <p>
+              Press <kbd>⌘⌥A</kbd> on any document, image, video, or 3D design to open Agent Mode. Your AI replies with interactive diagrams, sliders, choice cards, and diffs you can accept or reject one change at a time.
+            </p>
+            <ul class="check-list">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Supports <strong>Claude</strong>, <strong>Antigravity (Gemini)</strong>, <strong>Codex</strong>, and <strong>Grok</strong></span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Agents edit real video cuts, images, PDFs, and CAD parts with shared <kbd>⌘Z</kbd> undo</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>CLI agents open collaborative pages via <code>ladder show</code> &amp; <code>ladder wait</code></span>
+              </li>
+            </ul>
+            <a class="text-link" href="agents.html">
+              <span>Explore Work with Agents</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </a>
+          </div>
+
+          <div class="mock-agent" aria-label="Preview of Ladder Agent Mode beside a document">
+            <div class="mock-agent-pane">
+              <div class="mock-agent-head">
+                <span>Agent Mode</span>
+                <span>⌘⌥A</span>
+              </div>
+              <div class="agent-pills">
+                <span class="agent-pill active">Claude</span>
+                <span class="agent-pill">Gemini</span>
+                <span class="agent-pill">Codex</span>
+                <span class="agent-pill">Grok</span>
+              </div>
+              <div class="mock-msg user">Compare hosting options for the launch and let me pick on the page.</div>
+              <div class="mock-step">✓ Edited launch-plan.md (+18 lines)</div>
+              <div class="mock-msg">Added a comparison and choice card on the right—click an option or press ⌘Return.</div>
+            </div>
+            <div class="mock-agent-sheet">
+              <div class="mock-paper">
+                <div class="mock-doc-title" style="font-size:1rem;">Launch Plan</div>
+                <div class="mock-ask-box">
+                  <div class="mock-ask-q">Where should we deploy v1?</div>
+                  <div class="mock-opt"><span class="mock-radio on"></span> Cloudflare Pages</div>
+                  <div class="mock-opt"><span class="mock-radio"></span> GitHub Pages</div>
+                  <div class="mock-opt"><span class="mock-radio"></span> Keep static for any host</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Folders as Apps -->
+        <div class="workbench-panel" role="tabpanel" id="panel-folders" aria-labelledby="tab-folders">
+          <div class="workbench-copy">
+            <h3>Turn any folder into the app you need.</h3>
+            <p>
+              Instead of locking your life inside separate apps, Ladder changes how a folder behaves. Your <code>~/News</code> folder becomes a daily newspaper written by agents. Your <code>~/mail</code> folder becomes an email client. Your shortcuts never change.
+            </p>
+            <ul class="check-list">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Built-in folder kinds: <strong>Blog</strong>, <strong>News</strong>, <strong>Git</strong>, <strong>Notes</strong>, <strong>Pictures</strong>, <strong>Downloads</strong>, <strong>Desktop</strong></span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Install extensions like <code>Mail.lad</code> and <code>Media.lad</code> straight from GitHub</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Auto-updates extensions in the background—no separate installers</span>
+              </li>
+            </ul>
+            <a class="text-link" href="extensions.html">
+              <span>Browse Extensions &amp; Folder Kinds</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </a>
+          </div>
+
+          <div class="mock-card" aria-label="Preview of Ladder folder types">
+            <div class="mock-bar">
+              <span class="mock-bar-path">~ › Show Folder As…</span>
+              <span class="mock-bar-pill">⌘⇧P</span>
+            </div>
+            <div class="mock-body">
+              <div class="mock-folder-grid">
+                <div class="mock-folder-tile">
+                  <div class="mock-folder-name">~/News</div>
+                  <div class="mock-folder-role">A daily paper researched by agents + RSS &amp; Apple Podcasts.</div>
+                  <span class="mock-folder-tag">Built-in</span>
+                </div>
+                <div class="mock-folder-tile">
+                  <div class="mock-folder-name">~/blog</div>
+                  <div class="mock-folder-role">Typeset pages with one-click Publish to the web.</div>
+                  <span class="mock-folder-tag">Built-in</span>
+                </div>
+                <div class="mock-folder-tile">
+                  <div class="mock-folder-name">~/mail</div>
+                  <div class="mock-folder-role">Full email client powered by Mail.lad on local files.</div>
+                  <span class="mock-folder-tag">Extension</span>
+                </div>
+                <div class="mock-folder-tile">
+                  <div class="mock-folder-name">~/media</div>
+                  <div class="mock-folder-role">Poster-grid film &amp; show library via Media.lad.</div>
+                  <span class="mock-folder-tag">Extension</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Media & CAD -->
+        <div class="workbench-panel" role="tabpanel" id="panel-media" aria-labelledby="tab-media">
+          <div class="workbench-copy">
+            <h3>Native video, image, PDF, and 3D CAD—backed by plain text.</h3>
+            <p>
+              Open a video folder for a multi-track timeline with on-device transcription. Open an image for layers, macOS Vision background removal, and OCR redaction. Open a SolidCraft part for parametric 3D CAD. Every project embeds right inside any page.
+            </p>
+            <ul class="check-list">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Video projects</strong> (<code>project.cut</code>): edit by timeline, transcript, text, or AI</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Image projects</strong> (<code>project.art</code>): layers, masks, callouts, Vision Remove BG &amp; OCR</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>PDF Takeoffs &amp; SolidCraft CAD</strong>: snap-measure architectural plans or link 3D dimensions to page sums</span>
+              </li>
+            </ul>
+            <a class="text-link" href="features.html#editors">
+              <span>See all built-in editors</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </a>
+          </div>
+
+          <div class="mock-timeline" aria-label="Preview of Ladder video timeline">
+            <div class="window-chrome">
+              <div class="window-dots" aria-hidden="true">
+                <span class="dot-r"></span><span class="dot-y"></span><span class="dot-g"></span>
+              </div>
+              <span class="window-title">marketing-demo / project.cut</span>
+              <span class="window-chrome-right">30 fps · 0:33.5</span>
+            </div>
+            <div class="mock-tracks">
+              <div class="mock-track-row">
+                <span class="mock-track-id">v3</span>
+                <div class="mock-track-lane">
+                  <div class="mock-clip clip-v2" style="width:94%;">Editable captions · Transcript synced</div>
+                </div>
+              </div>
+              <div class="mock-track-row">
+                <span class="mock-track-id">v2</span>
+                <div class="mock-track-lane">
+                  <div class="mock-clip clip-v2" style="width:22%;">Intro title</div>
+                  <div class="mock-clip clip-v2" style="width:52%;">Chapter badges</div>
+                  <div class="mock-clip clip-v2" style="width:20%;">Outro</div>
+                </div>
+              </div>
+              <div class="mock-track-row">
+                <span class="mock-track-id">v1</span>
+                <div class="mock-track-lane">
+                  <div class="mock-clip clip-v1" style="width:30%;">Abstraction</div>
+                  <div class="mock-clip clip-v1" style="width:28%;">Live Sums</div>
+                  <div class="mock-clip clip-v1" style="width:24%;">3D &amp; CAD</div>
+                  <div class="mock-clip clip-v1" style="width:18%;">Night</div>
+                </div>
+              </div>
+              <div class="mock-track-row">
+                <span class="mock-track-id">a1</span>
+                <div class="mock-track-lane">
+                  <div class="mock-clip clip-a1" style="width:100%;">audio/bed.m4a · -14 dB · fade-in 1.0s</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 5: Plain Files (⌘E) -->
+        <div class="workbench-panel" role="tabpanel" id="panel-plain" aria-labelledby="tab-plain">
+          <div class="workbench-copy">
+            <h3>Nothing is trapped. Drop down a level anytime with ⌘E.</h3>
+            <p>
+              Like snakes and ladders, you choose how high or low you want to work. Stay up at the rich visual interface—or press <kbd>⌘E</kbd> on a document, video cut, image project, CSV, or JSON file to inspect and edit the exact text underneath.
+            </p>
+            <ul class="check-list">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>100% local files on your Mac—Git-friendly, Spotlight-friendly, zero cloud lock-in</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Because every project is plain text, any AI agent can read and edit it cleanly</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Try it right now: press <kbd>⌘E</kbd> or click the ladder icon in the top bar</span>
+              </li>
+            </ul>
+            <button type="button" class="btn btn-secondary btn-sm js-level-toggle">Try ⌘E on this website</button>
+          </div>
+
+          <div class="mock-card" aria-label="Preview of raw Markdown source behind a Ladder page">
+            <div class="mock-bar">
+              <span class="mock-bar-path">Bathroom.md</span>
+              <span class="mock-bar-pill">Snake · Raw text</span>
+            </div>
+            <div class="mock-body">
+              <pre class="mock-code-pre"><span class="tok-mark">#</span> <span class="tok-h">The bathroom</span>
+
+At <span class="tok-code">!`area = 16.4m^2`</span> and <span class="tok-code">!`rate = 85AUD/m^2`</span>,
+tiles come to <span class="tok-code">!`area * rate * 1.1`</span>.
+
+<span class="tok-mark">-</span> <span class="tok-check">[x]</span> Strip old tiles
+<span class="tok-mark">-</span> <span class="tok-check">[ ]</span> Lay the new pipe
+<span class="tok-mark">-</span> <span class="tok-check">[ ]</span> Tile the walls
+
+<span class="tok-fence">```board</span>
+Lay the new pipe | Doing
+<span class="tok-fence">```</span></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <template class="md-source">
+## Stop bouncing between ten apps and a chat box.
+
+Ladder brings your files and folders to life in one place. Every tool shares the same keyboard shortcuts, the same local files, and the same AI agents.
+
+- **Documents:** Live inline sums with units, synced Kanban boards, draggable schedules, diagrams, charts, and transclusions.
+- **AI Agents:** Side-by-side Agent Mode (`⌘⌥A`) for Claude, Antigravity (Gemini), Codex, and Grok—with `ask` forms, `changes` diffs, and shared `⌘Z` undo.
+- **Folders as Apps:** Built-in Blog, News, Git, Notes, Pictures, and Downloads—plus GitHub extensions like `Mail.lad` and `Media.lad`.
+- **Media & CAD:** Plain-text video projects (`project.cut`), layered image projects (`project.art`), PDF takeoffs, and SolidCraft 3D CAD.
+- **Plain Files (`⌘E`):** Drop down a level anytime from rich UI to clean source text. Zero lock-in.
+      </template>
+    </section>
+
+    <!-- BUILT-IN EDITORS STRIP -->
+    <section class="section section-bordered" data-md-section data-md-file="editors.md">
+      <div class="container rendered-view">
+        <div class="section-head">
+          <span class="kicker">Built right in</span>
+          <h2>Five full editors, all living in your folders.</h2>
+          <p>
+            Every one opens straight from your file tree, embeds cleanly inside any document, drops to plain text with <kbd>⌘E</kbd>, and works with your AI.
+          </p>
+        </div>
+
+        <div class="editors-grid">
+          <article class="editor-card">
+            <div class="icon-badge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="7" y1="4" x2="7" y2="20"></line><line x1="17" y1="4" x2="17" y2="20"></line><line x1="2" y1="12" x2="22" y2="12"></line></svg>
+            </div>
+            <div>
+              <h3>Video Editor</h3>
+              <span class="editor-ext">project.cut</span>
+            </div>
+            <p>Multi-track timeline, ripple trim, on-device transcript cutting, captions, and MP4/ProRes export.</p>
+          </article>
+
+          <article class="editor-card">
+            <div class="icon-badge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+            </div>
+            <div>
+              <h3>Image Editor</h3>
+              <span class="editor-ext">project.art</span>
+            </div>
+            <p>Layers, masks, callouts, live RGB histogram, macOS Vision Remove BG, and OCR text redaction.</p>
+          </article>
+
+          <article class="editor-card">
+            <div class="icon-badge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"></path><path d="m2 17 10 5 10-5"></path><path d="m2 12 10 5 10-5"></path></svg>
+            </div>
+            <div>
+              <h3>3D CAD</h3>
+              <span class="editor-ext">*.sc · SolidCraft</span>
+            </div>
+            <p>Parametric sketches, extrude, fillet, and holes—linked live to numbers in your documents.</p>
+          </article>
+
+          <article class="editor-card">
+            <div class="icon-badge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><path d="M9 15h6"></path><path d="M9 11h2"></path></svg>
+            </div>
+            <div>
+              <h3>PDF &amp; Takeoffs</h3>
+              <span class="editor-ext">*.pdf · takeoff</span>
+            </div>
+            <p>Count fixtures, snap-measure lengths and areas off architectural plans, and feed sheets directly.</p>
+          </article>
+
+          <article class="editor-card">
+            <div class="icon-badge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+            </div>
+            <div>
+              <h3>Terminals</h3>
+              <span class="editor-ext">*.vt</span>
+            </div>
+            <p>Shell sessions saved as files in your folder—complete with colours, history, and live resumption.</p>
+          </article>
+        </div>
+      </div>
+
+      <template class="md-source">
+## Five full editors, all living in your folders.
+
+| Editor | File | What it does |
+|---|---|---|
+| **Video Editor** | `project.cut` | Multi-track timeline, ripple trim, transcript cutting, captions, MP4/ProRes export |
+| **Image Editor** | `project.art` | Layers, masks, callouts, live RGB histogram, macOS Vision Remove BG & OCR redaction |
+| **3D CAD** | `*.sc` | Parametric SolidCraft designs linked directly to sums in your pages |
+| **PDF & Takeoffs** | `*.pdf` | Count items and snap-measure lengths and areas straight off plans |
+| **Terminals** | `*.vt` | Persistent shell sessions saved as files right inside your project folders |
+      </template>
+    </section>
+
+    <!-- EXTENSIONS PLATFORM BAND -->
+    <section class="section section-tight" data-md-section data-md-file="extensions-preview.md">
+      <div class="container rendered-view">
+        <div class="platform-band">
+          <div>
+            <span class="kicker">The Extension Ecosystem</span>
+            <h2>Ladder is free. Extensions turn your folders into anything.</h2>
+            <p>
+              Just as apps expand macOS, extensions expand Ladder—except you don't learn a new interface for each one. Install an extension to give any folder new superpowers, or build and sell your own extensions without writing a standalone desktop app from scratch.
+            </p>
+            <div style="display:flex; gap:12px; flex-wrap:wrap;">
+              <a class="btn btn-primary" href="extensions.html">Explore Extensions</a>
+              <a class="btn btn-secondary" href="extensions.html#makers">Build &amp; sell on Ladder</a>
+            </div>
+          </div>
+
+          <div class="ext-mini-list">
+            <div class="ext-mini-item">
+              <div>
+                <strong>Mail.lad</strong>
+                <span>Turns your <code>~/mail</code> folder into a fast, keyboard-driven email client.</span>
+              </div>
+              <span class="pill pill-accent">Extension</span>
+            </div>
+            <div class="ext-mini-item">
+              <div>
+                <strong>Media.lad</strong>
+                <span>Turns <code>~/media</code> into a poster-wall library for your films and shows.</span>
+              </div>
+              <span class="pill pill-accent">Extension</span>
+            </div>
+            <div class="ext-mini-item">
+              <div>
+                <strong>News &amp; Blog</strong>
+                <span>Built-in folder kinds for an AI-written daily paper and one-click publishing.</span>
+              </div>
+              <span class="pill">Built-in</span>
+            </div>
+            <div class="ext-mini-item">
+              <div>
+                <strong>Ladder Extension Store</strong>
+                <span>Discover, install, and support third-party folder extensions—coming soon.</span>
+              </div>
+              <span class="pill">Coming soon</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <template class="md-source">
+## Ladder is free. Extensions turn your folders into anything.
+
+Just as apps expand macOS, extensions expand Ladder—without forcing you to learn new keyboard shortcuts or move your files into a proprietary database.
+
+- **Mail.lad** — Turns `~/mail` into a fast email client
+- **Media.lad** — Turns `~/media` into a poster-grid film library
+- **News & Blog** — Built-in daily newspaper and one-click static site publishing
+- **Extension Store (Coming soon)** — Build and sell third-party extensions on Ladder
+
+See [extensions.html](extensions.html) for the full ecosystem.
+      </template>
+    </section>
+
+    <!-- FINAL DOWNLOAD BAND -->
+    <section class="section section-tight" data-md-section data-md-file="download.md">
+      <div class="container rendered-view">
+        <div class="download-band">
+          <img src="assets/icon.png" alt="Ladder app icon" width="56" height="56">
+          <h2>Ready to bring your Mac to life?</h2>
+          <p>
+            Download Ladder free. It opens straight onto an interactive Welcome page where you can try every feature on your own files.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"></path>
+                <path d="m7 11 5 5 5-5"></path>
+                <path d="M5 20h14"></path>
+              </svg>
+              <span>Download Ladder <span class="js-version">v0.6.0</span></span>
+            </a>
+            <a class="btn btn-secondary btn-lg" href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">View on GitHub</a>
+          </div>
+          <p class="download-specs">
+            Requires Apple Silicon Mac · macOS 12+ (macOS 26+ for on-device audio &amp; video transcription) · Auto-updates built in
+          </p>
+        </div>
+      </div>
+
+      <template class="md-source">
+## Download Ladder
+
+1. Download `Ladder-0.6.0.zip` from [GitHub Releases](https://github.com/jkroso/Ladder/releases/latest).
+2. Unzip and move **Ladder** to your Applications folder.
+3. Open it to explore the interactive Welcome page.
+
+Requires a Mac with Apple Silicon and macOS 12 or later (macOS 26+ for on-device transcription). Ladder updates itself and its installed extensions automatically.
+      </template>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span><strong>ladder.software</strong> · Free for Mac · Everything stays a local file.</span>
+      <div class="footer-links">
+        <a href="features.html">Features</a>
+        <a href="agents.html">Agents</a>
+        <a href="extensions.html">Extensions</a>
+        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/jkroso/Ladder/releases/latest" target="_blank" rel="noopener">Releases</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
+</body>
+</html>
