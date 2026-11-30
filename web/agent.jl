@@ -16,13 +16,14 @@
 @use "./files" => Webfiles
 
 """
-Hard-refresh the HTML page `v` from disk: clear its cached stylesheets, scripts,
-images, and assets, re-read the HTML and linked files, restart JavaScript from
-scratch on the main task, and wait for the reloaded page to render. Call this
-after editing linked CSS, JS, or assets before calling `look()`.
+Hard-refresh the HTML page `v`: clear its in-memory cache, bypass and overwrite
+any HTTP disk cache entries, re-read the HTML and all linked stylesheets,
+scripts, and assets, restart JavaScript from scratch on the main task, and wait
+for the reloaded page to render. Call this after editing linked CSS, JS, or
+assets before calling `look()`.
 """
 reload!(v::HTMLPage) = begin
-  wait_for_frame!(v; before=_ -> (v.read = -1.0))
+  wait_for_frame!(v; before=_ -> (v.hard = true))
   deadline = time() + Browsers.PATIENCE + 2.0
   waited = false
   while time() < deadline

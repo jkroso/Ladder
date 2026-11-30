@@ -224,6 +224,7 @@ html_shown(e) = e.buf.view == :file && html_page(e.buf)
   path::String = ""
   read::Float64 = 0.0      # when the file had last changed, as the page last read it
   browser::Any = nothing   # the Browser that lays the page out and shows it
+  hard::Bool = false       # true when the next reload bypasses and overwrites the HTTP disk cache
 end
 
 "The HTMLPage of the HTML file that the page shows. A file that another file takes the window from loses its page, and its scripts end."
@@ -259,15 +260,16 @@ describe(v::HTMLPage) = begin
   # A file that changed on the disk shows afresh, as after a browser's reload. A page of the browser folder has its HTML
   # from the file, so it gets a new Browser.
   at = mtime(v.path)
-  if at != v.read
-    v.read = at
+  if at != v.read || v.hard
+    hard = v.hard
+    v.read, v.hard = at, false
     if in_browser(v.path)
       b.view.live === nothing || close(b.view.live)
       v.browser = nothing
       b = html_browser(v)
-      Webfiles.forget!(b.files; again=true)
+      Webfiles.forget!(b.files; again=true, hard)
     else
-      Browsers.reload!(b)
+      Browsers.reload!(b; hard)
     end
   end
   carry_sums!(v, b)
