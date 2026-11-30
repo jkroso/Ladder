@@ -335,17 +335,12 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   before_head = dark ? max(0px, menu_w(e) + PANE_LEFT - 7px - mac_buttons_room(e) - 32px * length(buttons)) : 0px
   head = dark ? pane_head(agent_pane(e), e) : ()
   if on_pane
-    # The name and the words of how the agent's session goes share the room that the rest leaves. The name has up to
-    # 140px first, then the words what they need, then the name the rest. Each is cut short with an … to fit.
-    p = agent_pane(e)
-    wide_of(parts) = describe(Row(Alignment.Start, parts...), (9999px, 9999px)).width
-    bare = wide_of(pane_head(p, e; grows=false, says=0px))
-    words = wide_of(pane_head(p, e; grows=false)) - bare   # the words with the gap before them
+    # The file's name has the room that the rest leaves, and is cut short with an … to fit
+    bare = describe(Row(Alignment.Start, pane_head(agent_pane(e), e; grows=false)...), (9999px, 9999px)).width
     free = max(over - need - before_head - bare - 2px * (length(head) + 1), 0px)
     named = crumb isa Title ? measure(Face(SANS, "", 13px, colours.ink, false), bar_name(e)) + (title_edited(e) ? 70px : 16px) : free
-    says = min(words, max(free - min(named, 140px), 0px))
-    bar_space(e).title = min(named, free - says)
-    head = (pane_head(p, e; says=says - 4px)[1], Box(height(grow=grow), crumb), head[2:end]...)
+    bar_space(e).title = min(named, free)
+    head = (head[1], Box(height(grow=grow), crumb), head[2:end]...)
   end
   # Each part is described and drawn with its own colours. With none but the page's, the bar needs no marks.
   marked = any(!isnothing, inks)

@@ -1670,22 +1670,17 @@ onkey(p::AgentPane, ::KeyPress{Keys.mouse_left}) = (p.field === nothing || focus
 
 """
 The heading of the agent's pane: the agent's logo and name, which a click
-opens into a menu of the agents, how its session goes, and the button
-that starts a new session. It's in the top bar, over
+opens into a menu of the agents, and the button that starts a new session.
+The talk shows when the agent is at work, so the heading doesn't say it. It's in the top bar, over
 the pane, between the window's own buttons and the two arrows, so the talk
 has all of the pane's height. A name that's too long for a narrow pane is
 cut off at the button. With `grows` false the line is only as wide as what's
-in it, to measure it. With `says` the words of how the session goes are cut
-short to that width, with an …, and left out when there's too little room
-for any of them, as when the file's name shares the line: see `name_on_pane`.
+in it, to measure it, as when the file's name shares the line: see `name_on_pane`.
 """
-pane_head(p::AgentPane, e; grows::Bool=true, says=nothing) = begin
+pane_head(p::AgentPane, e; grows::Bool=true) = begin
   s = p.session
-  goes = s === nothing ? "No session yet" : s.busy ? "Working" : !(s.turns || running(s)) ? "Stopped" : "In $(basename(s.dir))"
-  says === nothing || (goes = says < 30px ? "" : elide(goes, 12px, says))
   (Row((grows ? (width(grow=grow),) : ())..., height(grow=grow), Alignment.Center, padding(0px, 6px, 0px, 0px), child_gap=4px, clip=grows, name="Agent head",
-     pane_button(p, :agent),
-     (isempty(goes) ? () : (Box(label(goes, 12px, color=colours.dim)),))...),
+     pane_button(p, :agent)),
    (s === nothing ? () : (Box(fixed(30px), height(grow=grow), Alignment.Center, justify=Alignment.Center, pane_button(p, :new)),))...)
 end
 
