@@ -1467,6 +1467,62 @@ try
     frames()
   end
 
+  @testset "In a narrow pane the buttons go under the words that you type, and always show" begin
+    K.agent_mode(e) || (K.agent_mode!(e); frames(w, 3))
+    K.pane_agent!(pane, "Claude")
+    away() = mouse_to(named("Agent").left + 20px, named("Agent").top + 200px)
+    pane.field.buf.lines = ["another game"]
+    away()
+    # In a wide pane the words have room beside the buttons, which show only while the mouse is over the box
+    @test named("Model") === nothing && named("Agent buttons") === nothing
+    # A wide card leaves the agent's pane its least width. Beside the buttons the words would have too little room there.
+    K.page_card!(e, 3000px)
+    frames(w, 3)
+    @test named("Agent").width == K.AGENT_MIN
+    words, mode, model, send = named("Typed words"), named("Mode"), named("Model"), named("Send")
+    drive(w).shot("narrow-pane-buttons-under")
+    # The buttons show with the mouse away, in a row under the words, at its right end
+    @test mode !== nothing && model !== nothing && named("Agent buttons") !== nothing
+    @test mode.top >= words.top + words.height && mode.top == model.top == send.top
+    @test mode.left + mode.width + K.MODE_GAP == model.left && model.left + model.width < send.left
+    # The words have the box's whole width: they're on one line, as far from its right side as from its left
+    slot = K.rect(K.pane_slot(pane))
+    @test length(pane.field.layout[end].content.lines) == 1 && 0px <= words.width - pane.field.width < 1px
+    @test abs(K.num(slot.left + slot.width - words.left - words.width) - K.num(words.left - slot.left)) <= 1
+    # The send button's middle is the middle of the box's round corner at its foot
+    @test abs(K.num(slot.top + slot.height - send.top - 14px) - K.num(slot.left + slot.width - send.left - 14px)) <= 0.5
+    # The mouse moves nothing, and a click on the model's button opens its menu
+    tall = named("Agent foot").height
+    on_slot()
+    @test named("Agent foot").height == tall && named("Model").top == model.top && named("Typed words").width == words.width
+    model_click()
+    @test any(q -> q.key == K.MODEL_MENU, K.popups(w))
+    model_click()
+    @test !any(q -> q.key == K.MODEL_MENU, K.popups(w))
+    # On the send button, its pill opens over the row and the others hide. The row keeps its height.
+    mouse_to(send.left + 14px, send.top + 14px)
+    frames(w, 20)
+    @test named("Model") === nothing && named("About") !== nothing && named("Agent foot").height == tall
+    # A wider pane puts the buttons back beside the words, where they show only while the mouse is over the box
+    K.page_card!(e, nothing)
+    K.PAGE_CARD_CHOSEN[] = nothing
+    away()
+    frames(w, 3)
+    @test named("Agent buttons") === nothing && named("Model") === nothing
+    pane.field.buf.lines = [""]
+    frames()
+  end
+
+  @testset "⌘⌥A leaves agent mode, and again starts it" begin
+    K.agent_mode(e) || (K.agent_mode!(e); frames(w, 3))
+    key(Keys.a, Keys.cmd, Keys.opt)
+    frames(w, 3)
+    @test !K.agent_mode(e) && named("Agent") === nothing
+    key(Keys.a, Keys.cmd, Keys.opt)
+    frames(w, 3)
+    @test K.agent_mode(e) && named("Agent") !== nothing && w.focus === pane.field
+  end
+
   @testset "A pasted picture goes with your words, and its button takes it away" begin
     K.agent_mode(e) || (K.agent_mode!(e); frames(w, 3))
     # ⌘V reads a clipboard that only this test uses

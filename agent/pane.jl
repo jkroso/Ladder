@@ -1835,6 +1835,11 @@ that sends or stops at its right. With one line of words it's one line
 tall. The words wrap before the button, which stays at the last line. While
 the mouse is over the field, the buttons of the mode and the model show beside
 it, and the last line of words ends before them too.
+
+When the pane is so narrow that the words beside those buttons would have
+less than `WORDS_LEAST`, the buttons go under the words, in a row of their
+own with the send button, and they always show. The words then have the
+slot's whole width.
 """
 pane_foot(p::AgentPane, e, room) = begin
   s = p.session
@@ -1848,16 +1853,22 @@ pane_foot(p::AgentPane, e, room) = begin
     ends = (max(one + 8px, 28px) + 14px) / 2   # one line of words, the room over and under it, and the border
     (ends, max(6px, ends - 15px), max(14px, ends - 5px))   # the ends, and the room at the right and the left of the words
   end
-  # The words are as wide as the slot leaves them: less the room at each side of the slot, its border, its ends, the send
-  # button and the gap before it. The model's button lies over the end of the last line of words. It's a whole number of
-  # pixels, as a box a hair narrower than its words would grow the pane by that hair.
+  # The room that the slot leaves inside it: less the room at each side of the slot, its border and its ends
+  within(one) = (round_ends = sides(one); pane_wide(p, e) - 2(PANE_X - 4px) - 2px - round_ends[2] - round_ends[3])
+  # The buttons go under the words when the words beside them would have too little room. It doesn't hang on the
+  # mouse, so the slot doesn't grow and shrink as the mouse comes and goes.
+  under = within(one_line(sub, line)) - SEND_ROOM - buttons_wide(p, e) - MODEL_GAP < WORDS_LEAST * talk_zoom(e)
+  # The words are as wide as the slot leaves them, less the send button and the gap before it. The model's button lies
+  # over the end of the last line of words. With the buttons under them, the words have the whole width, with as
+  # much room at their right as at their left. It's a whole number of pixels, as a box a hair narrower than its words
+  # would grow the pane by that hair.
   room_for(one) = begin
     _, right, left = sides(one)
-    max(40px, px(floor(num(pane_wide(p, e) - 2(PANE_X - 4px) - 2px - left - right - SEND_ROOM))))
+    max(40px, px(floor(num(within(one) - (under ? left - right : SEND_ROOM)))))
   end
   # While the model's button shows, the words flow round it: the last line ends before it, and its last words go onto
   # a new line when they'd reach it. The room stays while the mouse is on the send button, whose pill then covers it.
-  model_room = model_shows(p, e) ? buttons_wide(p, e) + MODEL_GAP : 0px
+  model_room = !under && model_shows(p, e) ? buttons_wide(p, e) + MODEL_GAP : 0px
   end_room(sub) == model_room || (ties(sub).end_room = model_room)
   # The ends come from the first line as it was last laid out. When it's laid out at another height, the words go again.
   pane_layout!(sub, room_for(one_line(sub, line)))
@@ -1874,31 +1885,43 @@ pane_foot(p::AgentPane, e, room) = begin
   over = max(above + tall + 8px, 28px + drop) - 28px - drop
   doc = Box(width(grow=grow), height(tall), Alignment.Start, clip=true, name="Typed words", node!(Document, sub, :document))
   who = pane_agent(p, e)
-  # The model's button shows only while the mouse is over the slot, or while its menu is open.
-  # While the mouse is on the send button, that opens over where the model's button would be.
-  shows = model_shows(p, e) && !ishovered(pane_button(p, :send))
+  # The model's button shows only while the mouse is over the slot, or while its menu is open, or always when it's
+  # under the words. While the mouse is on the send button, that opens over where the model's button would be.
+  shows = (under || model_shows(p, e)) && !ishovered(pane_button(p, :send))
   # What the slot leaves for its words: less its ends, the send button and the gap before it, and the room at each side of the words.
-  # While the model's button shows, the words of the hint stop before it.
-  words_room = pane_wide(p, e) - 2(PANE_X - 4px) - left - right - (SEND_ROOM - 28px) - 28px - 8px - (shows ? buttons_wide(p, e) + SEND_ROOM - 28px : 0px)
+  # While the model's button shows beside them, the words of the hint stop before it.
+  words_room = under ? inside - 6px :
+    pane_wide(p, e) - 2(PANE_X - 4px) - left - right - (SEND_ROOM - 28px) - 28px - 8px - (shows ? buttons_wide(p, e) + SEND_ROOM - 28px : 0px)
   empty = sub.buf.lines == [""]
   text = empty ? Stack(width(grow=grow), height(tall), Alignment.Start,
                        Row(width(grow=grow), height(tall), Alignment.Center,
                            label(shortened(pane_face(e, colours.faint), slot ? "Ask $who, or say what to do" : "Ask $who, or say what to change", words_room - 2px), REPLY_SIZE * talk_zoom(e), color=colours.faint)), doc) : doc
+  mode = has_modes(p, e) ? (pane_button(p, :mode),) : ()
+  send = pane_button(p, s !== nothing && s.busy && empty ? :stop : :send)
+  holder = pane_slot(p)
+  slot_of(content) = Row(width(grow=grow), padding(6px, right, 6px, left), radius(ends),   # top, right, bottom, left
+                         background(on_glass(0.07)), border(1px, :solid, on_glass(0.1)), content)
+  if under
+    # The words, then a row of the buttons under them, at its right. The send button's middle is the middle of the
+    # round end at the foot. The row keeps its height while the mouse is on the send button and the others hide.
+    holder.inside = slot_of(Column(width(grow=grow), Alignment.Start, child_gap=4px,
+      Box(width(grow=grow), padding(0px, left - right, 0px, 0px), Column(width(grow=grow), Alignment.Start, pictures..., Box(width(grow=grow), padding(0px, 4px), text))),   # top, right, bottom, left
+      Row(width(grow=grow), Alignment.Start, justify=Alignment.End, padding(0px, 0px, drop, 0px), child_gap=SEND_ROOM - 28px, name="Agent buttons",
+        (shows ? (Row(Alignment.Start, child_gap=MODE_GAP, mode..., pane_button(p, :model)),) : ())...,
+        send)))
+    return Box(width(grow=grow), padding(4px, PANE_X - 4px, slot ? 18px : PANE_X - 4px, PANE_X - 4px), name="Agent foot", holder)
+  end
   # The words, with room at their right for the send button
   words = Row(width(grow=grow), Alignment.End, child_gap=SEND_ROOM - 28px,
     Column(width(grow=grow), Alignment.Start, pictures..., Box(width(grow=grow), padding(0px, 4px), text)),   # one line of words is as tall as the button, or taller
     Box(fixed(28px), height(over + 28px + drop)))
   # The buttons are over the words, at their right end. The last line of words ends before the model's button, and the send button opens over it.
   # The mode's button is at the left of the model's, a little closer to it than the model's is to Send
-  mode = has_modes(p, e) ? (pane_button(p, :mode),) : ()
   pair = shows ? (Row(Alignment.Start, padding(over, 0px, drop, 0px), child_gap=MODE_GAP, mode..., pane_button(p, :model)),) : ()   # top, right, bottom, left
   buttons = Row(width(grow=grow), Alignment.Start, justify=Alignment.End, child_gap=SEND_ROOM - 28px,
     pair...,
-    Box(padding(over, 0px, drop, 0px), pane_button(p, s !== nothing && s.busy && empty ? :stop : :send)))
-  holder = pane_slot(p)
-  holder.inside = Row(width(grow=grow), padding(6px, right, 6px, left), radius(ends),   # top, right, bottom, left
-                      background(on_glass(0.07)), border(1px, :solid, on_glass(0.1)),
-                    Stack(width(grow=grow), Alignment.Start, words, buttons))
+    Box(padding(over, 0px, drop, 0px), send))
+  holder.inside = slot_of(Stack(width(grow=grow), Alignment.Start, words, buttons))
   Box(width(grow=grow), padding(4px, PANE_X - 4px, slot ? 18px : PANE_X - 4px, PANE_X - 4px), name="Agent foot", holder)
 end
 
@@ -1944,6 +1967,7 @@ model_wide(p::AgentPane, e) = px(ceil(num(measure(model_face(e), model_words(p, 
 
 const MODEL_BUTTON_ROOM = 33px   # the room on the model's button that's not its words: 10px at each end, the chevron and the gap before it
 const MODEL_GAP = 6px            # the least room between the words and the model's button, while the button shows
+const WORDS_LEAST = 120px        # the least room for the words beside the buttons of the mode and the model: with less, the buttons go under the words
 
 "How tall one line of the words in `sub` is, as it lays them out: as tall as its first line. Before it lays them out, `line`."
 one_line(sub, line) = begin
@@ -2259,7 +2283,7 @@ agent_mode!(e) = begin
   redraw_in!(e, SOON)
   nothing
 end
-add_command!(agent_mode!, title="Show an agent's session at the left of the page and the page's outline at its right, in a wider window. Again puts the window back.")
+add_command!(agent_mode!, title="Show an agent's session at the left of the page and the page's outline at its right, in a wider window. Again puts the window back.", keys="cmd+opt+a")
 works_here(e, ::Val{:agent_mode}) = agent_mode(e) || !nofile(e)
 "End the session of agent mode. Your next words there start a new one."
 end_agent_session!(e) = (new_session!(agent_pane(top_editor(e))); nothing)
