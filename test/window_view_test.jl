@@ -190,9 +190,16 @@ end
   @test !(:panel in bar_buttons()) && :back in bar_buttons()
   # the menu's own button is in that place
   @test "fold" in bar()
-  # the kind says that its page has no lock in the top bar. A plain folder's page has one.
+  # a writable folder has no lock in the top bar; a read-only one does, unless its kind says `shows_lock` is false
   locked() = any(r -> r.from isa K.ReadOnly, (c.from for c in flat(K.rect(e.nodes[:topbar])) if hasproperty(c.from, :from)))
   @test !locked() && "New load" in bar()
+  chmod(depot, 0o555)
+  try
+    frames()
+    @test !locked()
+  finally
+    chmod(depot, 0o755)
+  end
   # what its page has there gets the room that it needs, so none of it lies over the middle of the bar
   ends() = drawn("TopBar").children[end]
   @test ends().width == 250px
@@ -203,9 +210,17 @@ end
   @test ends().width == 250px
   # and how much room its page has over it and at its sides
   @test K.page_top(e) == 2px && K.page_x(e) == 10px
-  K.open!(e, joinpath(dir, "plain")); frames()
-  @test locked() && !("New load" in bar())
+  plain = joinpath(dir, "plain")
+  K.open!(e, plain); frames()
+  @test !locked() && !("New load" in bar())
   @test K.page_top(e) == K.PAGE_TOP && K.page_x(e) == K.PAGE_X
+  chmod(plain, 0o555)
+  try
+    frames()
+    @test locked()
+  finally
+    chmod(plain, 0o755)
+  end
   K.open!(e, depot); frames()
   # closed, the menu is its compact form: as wide as the kind says, from the top of the window to the bottom
   K.toggle_panel!(e); sleep(0.3); frames()

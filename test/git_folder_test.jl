@@ -167,6 +167,15 @@ end
   b = e.nodes[:right_panel]
   @test rect(b) !== nothing && K.num(rect(b).left) > 1000
   @test K.tip(b) == "Hide git's panel"
+  # A writable folder in a repository has no "Read only" lock in the top bar; a read-only one does
+  has_lock(node) = (hasproperty(node, :from) && node.from isa K.ReadOnly) || (node isa K.GeometricUI && any(has_lock, node.children))
+  @test !has_lock(K.describe(e.nodes[:topbar]))
+  chmod(src, 0o555)
+  try
+    @test has_lock(K.describe(e.nodes[:topbar]))
+  finally
+    chmod(src, 0o755)
+  end
   page, q = rect(e.nodes[(:folder_page, src)]), rect(p)
   @test page !== nothing && q !== nothing
   @test K.num(q.left) >= K.num(page.left) + K.num(page.width) - 1

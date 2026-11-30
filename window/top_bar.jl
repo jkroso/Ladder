@@ -6,6 +6,7 @@
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts
 @use "../web/browser" => Browsers
+@use "github.com/jkroso/URI.jl/FS" AbstractDirectory
 @use Colors: @colorant_str, RGBA
 @use "../base" exports...
 @use "./fill_view" filled
@@ -263,11 +264,12 @@ lock_part(e) = node!(() -> ReadOnly(), e, :read_only)
 
 """
 True when the top bar has a lock while the page shows `o`, a file or a folder
-that's only shown: nothing can be typed in it. A kind of folder whose own page
-takes changes its own way, as a company's books take a new invoice, has a
-method of this that says false.
+that's only shown: nothing can be typed in it. A folder that you can write to
+has no lock, and a kind of folder whose own page takes changes its own way, as
+a company's books take a new invoice, has a method of this that says false.
 """
 shows_lock(e, o) = true
+shows_lock(e, d::AbstractDirectory) = (p = path_of(d); isdir(p) && !iswritable(p))
 
 """
 What the right end of the top bar has for the page of `o`, a file or a folder
