@@ -15,11 +15,13 @@
 
 export TileCache, clear_cache!, invalidate_cache!, invalidate_page!, invalidate_path!,
        render_page_bitmap!, thumbnail_key, draw_page_base!,
-       parse_hex_color, resize_handle_positions, hit_resize_handle,
+       parse_hex_color, resize_handle_positions, hit_resize_handle, selection_frame,
        draw_page_overlays!, render_page_offscreen
 
 const TILE_SIZE = 1024
 const HANDLE_HALF = 3.5
+# How far the selection frame sits outside the selected object, so no handle covers it.
+const HANDLE_GAP = HANDLE_HALF + 1.5
 
 const LINEAR_SAMPLING = Skia.sk_sampling_options_t(
   0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
@@ -990,6 +992,17 @@ end
 @inline _rect_tuple(r::NTuple{4,<:Real})::NTuple{4,Float64} = (Float64(r[1]), Float64(r[2]), Float64(r[3]), Float64(r[4]))
 
 """
+The frame drawn round a selected object at `view_rect`: the same rectangle grown by
+`HANDLE_GAP` on each side. Its handles lie outside the object, so a small object such as
+a check mark stays visible. Hit tests of the handles use this frame too.
+"""
+function selection_frame(view_rect)::NTuple{4,Float64}
+  x, y, w, h = _rect_tuple(view_rect)
+  g = HANDLE_GAP
+  (x - g, y - g, w + 2g, h + 2g)
+end
+
+"""
 Return the 8 `(kind::Symbol, x::Float64, y::Float64)` resize handle anchor
 positions for `view_rect` (either `PDFDoc.Rect` or `(x, y, w, h)` tuple):
 4 corners (`:nw`, `:ne`, `:se`, `:sw`) and 4 edge midpoints (`:n`, `:e`, `:s`, `:w`).
@@ -1528,7 +1541,7 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
         end
       end
       if rw > 0.0 && rh > 0.0
-        _draw_selection_handles(ctx, rx, ry, rw, rh)
+        _draw_selection_handles(ctx, selection_frame((rx, ry, rw, rh))...)
       end
     end
   end

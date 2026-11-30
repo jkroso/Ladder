@@ -16,7 +16,7 @@
 export SavedSignature, PDFProfile, PROFILE_PATH, LINES_FN,
        default_profile_path, parse_profile, format_profile,
        load_profile, save_profile,
-       add_signature!, delete_signature!, signature_strokes_in_rect,
+       add_signature!, delete_signature!, signature_stroke_bounds, signature_natural_size, signature_strokes_in_rect,
        match_profile, fill_from_profile!,
        detect_flat_fields_from_lines, detect_flat_fields
 
@@ -94,11 +94,27 @@ function _trim_blank_edges(lines::Vector{String})::Vector{String}
 end
 
 function _parse_kv(line::AbstractString)
-  idx = findfirst(':', line)
+  s = strip(line)
+  if startswith(s, "- ") || startswith(s, "* ")
+    s = strip(s[3:end])
+  end
+  idx = findfirst(':', s)
   idx === nothing && return nothing
-  k = String(strip(line[1:prevind(line, idx)]))
+  k_raw = strip(s[1:prevind(s, idx)])
+  v_raw = strip(s[nextind(s, idx):end])
+  # Support optional Markdown bold around the key: `**Full Name:** Jane` or `**Full Name**: Jane`
+  if startswith(k_raw, "**")
+    k_raw = strip(k_raw[3:end])
+  end
+  if endswith(k_raw, "**")
+    k_raw = strip(k_raw[1:prevind(k_raw, end, 2)])
+  end
+  if startswith(v_raw, "**")
+    v_raw = strip(v_raw[3:end])
+  end
+  k = String(k_raw)
   isempty(k) && return nothing
-  v = String(strip(line[nextind(line, idx):end]))
+  v = String(v_raw)
   (k, v)
 end
 
@@ -238,6 +254,7 @@ function parse_profile(text::AbstractString)::PDFProfile
       push!(profile.extra, raw)
     elseif section == :autofill
       isempty(trimmed) && continue
+      startswith(trimmed, ">") && continue
       if startswith(trimmed, "#")
         push!(profile.extra, raw)
         continue
@@ -311,12 +328,15 @@ function format_profile(profile::PDFProfile)::String
 
   println(io)
   println(io, "## Autofill")
+  println(io)
+  println(io, "> Type your details after each colon. **Fill with Profile** uses these values to autofill matching PDF form fields (leave any line blank to skip it).")
+  println(io)
   for k in ordered_keys
     v = profile.fields[k]
     if isempty(v)
-      println(io, k, ":")
+      println(io, "- ", k, ":")
     else
-      println(io, k, ": ", v)
+      println(io, "- ", k, ": ", v)
     end
   end
 
@@ -437,9 +457,67 @@ function delete_signature!(profile::PDFProfile, label::AbstractString)::Bool
 end
 
 """
-Map a `:drawn` `SavedSignature`'s vector strokes from `blocks/signature.jl`'s
-`420 × 130` top-left box into a PDF bottom-left `Rect`, preserving aspect ratio
-and centering cleanly inside `rect`.
+Compute the tight bounding box `(xmin, ymin, xmax, ymax)` of all drawn stroke
+points in signature-pad coordinates, or `nothing` if no points exist.
+"""
+function signature_stroke_bounds(sig::SavedSignature)::Union{Nothing,NTuple{4,Float64}}
+  sig.kind == :drawn || return nothing
+  xmin = Inf; ymin = Inf; xmax = -Inf; ymax = -Inf
+  found = false
+  for stroke in sig.signature.strokes
+    for (px, py) in stroke
+      fx, fy = Float64(px), Float64(py)
+      (isfinite(fx) && isfinite(fy)) || continue
+      found = true
+      fx < xmin && (xmin = fx)
+      fy < ymin && (ymin = fy)
+      fx > xmax && (xmax = fx)
+      fy > ymax && (ymax = fy)
+    end
+  end
+  found ? (xmin, ymin, xmax, ymax) : nothing
+end
+
+"""
+Natural PDF bounding box size `(width_pt, height_pt)` tightly fitted to `sig`'s
+actual stroke aspect ratio (rather than the full 420×130 drawing pad).
+"""
+function signature_natural_size(sig::SavedSignature;
+                                base_height::Float64=56.0,
+                                pad_pt::Float64=4.0)::Tuple{Float64,Float64}
+  if sig.kind == :drawn
+    b = signature_stroke_bounds(sig)
+    if b !== nothing
+      xmin, ymin, xmax, ymax = b
+      bw = max(xmax - xmin, 6.0)
+      bh = max(ymax - ymin, 6.0)
+      scale = base_height / Float64(Signatures.TALL)
+      # Keep very small initials legible while capping wide full-name signatures
+      max_dim = max(bw * scale, bh * scale)
+      if max_dim < 28.0
+        scale = 28.0 / max(bw, bh)
+      end
+      if bw * scale > 220.0
+        scale = 220.0 / bw
+      end
+      if bh * scale > 72.0
+        scale = min(scale, 72.0 / bh)
+      end
+      return (bw * scale + 2.0 * pad_pt, bh * scale + 2.0 * pad_pt)
+    end
+    return (120.0, 44.0)
+  elseif sig.kind == :typed
+    w = clamp(length(strip(sig.text)) * 11.5 + 18.0, 56.0, 220.0)
+    return (w, 34.0)
+  else
+    return (140.0, 48.0)
+  end
+end
+
+"""
+Transform a drawn `SavedSignature` into PDF page coordinates fitting cleanly
+inside `rect` while preserving aspect ratio (cropped tightly to the signature's
+actual strokes rather than the full 420×130 input pad).
 """
 function signature_strokes_in_rect(sig::SavedSignature, rect::PDFDoc.Rect)::Vector{Vector{NTuple{2,Float64}}}
   sig.kind == :drawn || return Vector{NTuple{2,Float64}}[]
@@ -447,8 +525,11 @@ function signature_strokes_in_rect(sig::SavedSignature, rect::PDFDoc.Rect)::Vect
   r = PDFDoc.normalize_rect(rect)
   isempty(r) && return Vector{NTuple{2,Float64}}[]
 
-  box_w = Float64(Signatures.WIDE)
-  box_h = Float64(Signatures.TALL)
+  b = signature_stroke_bounds(sig)
+  b === nothing && return Vector{NTuple{2,Float64}}[]
+  xmin, ymin, xmax, ymax = b
+  box_w = max(xmax - xmin, 1.0)
+  box_h = max(ymax - ymin, 1.0)
   scale = min(r.w / box_w, r.h / box_h)
   sw = box_w * scale
   sh = box_h * scale
@@ -462,7 +543,7 @@ function signature_strokes_in_rect(sig::SavedSignature, rect::PDFDoc.Rect)::Vect
     pts = NTuple{2,Float64}[]
     sizehint!(pts, length(stroke))
     for (px, py) in stroke
-      push!(pts, (ox + Float64(px) * scale, oy + (box_h - Float64(py)) * scale))
+      push!(pts, (ox + (Float64(px) - xmin) * scale, oy + (ymax - Float64(py)) * scale))
     end
     push!(out, pts)
   end

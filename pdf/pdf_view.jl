@@ -44,26 +44,64 @@ for _ic in PDF_ICONS
   _ic in BLOCK_ICONS || push!(BLOCK_ICONS, _ic)
 end
 
+const DEFAULT_PROFILE_FIELDS = (
+  "Full Name",
+  "Email",
+  "Phone",
+  "Address",
+  "City",
+  "State",
+  "Postal Code",
+  "Country",
+  "Company",
+  "Job Title",
+  "Website",
+)
+
 const DEFAULT_PROFILE_TEMPLATE = """
 # PDF Profile
 
 ## Autofill
-Full Name:
-First Name:
-Last Name:
-Email:
-Phone:
-Address:
-City:
-State:
-Postal Code:
-Country:
-Company:
-Job Title:
-Website:
+
+> Type your details after each colon. **Fill with Profile** uses these values to autofill matching PDF form fields (leave any line blank to skip it).
+
+- Full Name:
+- Email:
+- Phone:
+- Address:
+- City:
+- State:
+- Postal Code:
+- Country:
+- Company:
+- Job Title:
+- Website:
 
 ## Signatures
 """
+
+"Ensure `path` exists and has starter autofill field prompts if its Autofill section is empty."
+function _ensure_profile_template_file!(p::AbstractString)
+  if !isfile(p)
+    dir = dirname(p)
+    isdir(dir) || mkpath(dir)
+    write(p, DEFAULT_PROFILE_TEMPLATE)
+    return p
+  end
+  prof = try
+    PDFForms.load_profile(p)
+  catch
+    return p
+  end
+  if isempty(prof.fields)
+    for k in DEFAULT_PROFILE_FIELDS
+      prof.fields[k] = ""
+      push!(prof.field_order, k)
+    end
+    PDFForms.save_profile(prof, p)
+  end
+  p
+end
 
 # ---------------------------------------------------------------------------
 # Predicates & Tree Helpers
@@ -178,7 +216,7 @@ function PDFFieldEditor(text::AbstractString, multiline::Bool, font_size::Float6
   buf.caret = buf.anchor = line_end(buf, length(lines))
   f = PDFFieldEditor(
     multiline=multiline,
-    font_size=max(7.0, Float64(font_size)),
+    font_size=max(4.0, Float64(font_size)),
     align=align,
     last_text=join(lines, '\n'),
     on_change=on_change,
@@ -197,9 +235,27 @@ function _follow_pdf_field!(f::PDFFieldEditor)
   sub.numbers = sub.shade = false
   sub.guide = 0
   sub.wrap = f.multiline
-  sub.font, sub.look, sub.weight = SANS, :own, 400
-  sub.zoom = clamp(f.font_size, 8.0, 28.0) / num(TEXT_SIZE)
-  key = (sub.zoom, sub.font, sub.wrap)
+  # Match the edited PDF span's family/weight when editing baked PDF text
+  span = (f.parent isa PDFViews.PDFEditorView) ? f.parent.active_text_edit_span : nothing
+  fam = SANS
+  wt = 400
+  if span !== nothing && !isempty(span.font_name)
+    low = lowercase(span.font_name)
+    if occursin("courier", low) || occursin("mono", low) || occursin("consol", low)
+      fam = MONO
+    elseif occursin("times", low) || occursin("serif", low) || occursin("georgia", low) || occursin("garamond", low)
+      fam = SERIF
+    end
+    if occursin("bold", low) || occursin("black", low) || occursin("heavy", low)
+      wt = 700
+    elseif occursin("medium", low) || occursin("semibold", low)
+      wt = 500
+    end
+  end
+  sub.font, sub.look, sub.weight = fam, :own, wt
+  cs = sub.code_scale > 0 ? sub.code_scale : CODE_SCALE
+  sub.zoom = clamp(f.font_size, 4.0, 96.0) / (num(TEXT_SIZE) * cs)
+  key = (sub.zoom, sub.font, sub.weight, sub.wrap, cs)
   style = state_of(sub, PDFFieldStyle)
   style.key == key || (style.key = key; empty!(sub.flows))
   f
@@ -220,20 +276,22 @@ describe(f::PDFFieldEditor) = begin
 
   r = rect(f)
   parent_w = (f.parent isa PDFViews.PDFEditorView && f.parent.inline_bounds[3] > 0.0) ? px(f.parent.inline_bounds[3]) : 160px
-  wide = r !== nothing && r.width > 12px ? r.width : parent_w
-  room = max(wide - 8px, 16px)
+  wide = r !== nothing && r.width > 10px ? r.width : parent_w
+  # Single-line PDF text edits must never reflow/wrap when entering edit mode.
+  room = max(wide - 6px, 12px)
+  layout_w = f.multiline ? room : max(room, 4000px)
   # Render on crisp white PDF paper with dark PAPER ink regardless of dark mode.
   with_colours(PAPER) do
-    layout!(sub, room)
-    tall = isempty(sub.layout) ? px(clamp(f.font_size, 8.0, 28.0) * 1.35) : lowest(sub, sub.layout)
+    layout!(sub, layout_w)
+    tall = isempty(sub.layout) ? px(clamp(f.font_size, 4.0, 96.0) * 1.25) : lowest(sub, sub.layout)
     with_theme(unscaled(theme(f))) do
       doc_node = Row(fixed(room), height(tall), Alignment.Start, clip_x=true, node!(Document, sub, :document))
       Box(width(grow=grow), height(grow=grow),
-          padding(1px, 3px),
+          padding(2px, 0px),
           f.multiline ? Alignment.Start : Alignment.Center,
           justify=(f.align == :center ? Alignment.Center : f.align == :right ? Alignment.End : Alignment.Start),
-          background(RGBA(1.0, 1.0, 1.0, 0.96)),
-          border(1.5px, :solid, colorant"rgb(26,115,232)"),
+          background(RGBA(1.0, 1.0, 1.0, 1.0)),
+          border(1px, :solid, colorant"rgb(26,115,232)"),
           radius(2px),
           clip=true,
           doc_node)
@@ -325,8 +383,14 @@ function PDFViews.new_inline_editor(v::PDFViews.PDFEditorView, text::AbstractStr
                                     font_size::Float64, align::Symbol;
                                     on_change=nothing, on_commit=nothing,
                                     on_tab=nothing, on_escape=nothing)
-  if _pdf_editor(v) === nothing
+  # Use PDFInlineInput (exact PDF font family, size, color, and baseline) for baked PDF text edits
+  # so switching a PDF text node into edit mode never changes font or shifts pixels.
+  if _pdf_editor(v) === nothing || (!multiline && v.active_text_edit_span !== nothing)
+    sp = v.active_text_edit_span
+    fam = sp === nothing ? SANS : PDFViews._pdf_span_font_family(sp.font_name)
+    col = (sp === nothing || isempty(strip(sp.color))) ? colorant"rgb(20,20,24)" : PDFViews._hex_to_rgba(sp.color)
     return PDFViews.PDFInlineInput(text, multiline, font_size, align;
+                                   font_family=fam, color=col,
                                    on_change=on_change, on_commit=on_commit,
                                    on_tab=on_tab, on_escape=on_escape)
   end
@@ -364,11 +428,7 @@ end
 
 function PDFViews.open_profile_file!(v::PDFViews.PDFEditorView, path::AbstractString)
   p = abspath(String(path))
-  if !isfile(p)
-    dir = dirname(p)
-    isdir(dir) || mkpath(dir)
-    write(p, DEFAULT_PROFILE_TEMPLATE)
-  end
+  _ensure_profile_template_file!(p)
   e = _pdf_editor(v)
   if e !== nothing
     open!(e, p)
@@ -378,12 +438,11 @@ function PDFViews.open_profile_file!(v::PDFViews.PDFEditorView, path::AbstractSt
   nothing
 end
 
-function PDFViews.notify_user!(v::PDFViews.PDFEditorView, msg::AbstractString; duration::Float64=2.5)
-  v.status_message = String(msg)
-  v.status_until = time() + max(0.5, duration)
-  redraw_in!(v, max(0.5, duration) + 0.05)
-  e = _pdf_editor(v)
-  e === nothing || say_result!(e, String(msg))
+function PDFViews.notify_user!(v::PDFViews.PDFEditorView, msg::AbstractString;
+                               duration::Float64=3.0,
+                               action_label::AbstractString="",
+                               action=nothing)
+  PDFViews._set_status_toast!(v, msg; duration=duration, action_label=action_label, action=action)
   nothing
 end
 
@@ -762,11 +821,7 @@ end
 "Open `pdf-profile.md` (creating a starter template if missing) to edit PDF autofill values and signatures."
 function open_pdf_autofill_profile!(e)
   p = abspath(PDFForms.default_profile_path())
-  if !isfile(p)
-    dir = dirname(p)
-    isdir(dir) || mkpath(dir)
-    write(p, DEFAULT_PROFILE_TEMPLATE)
-  end
+  _ensure_profile_template_file!(p)
   open!(e, p)
   p
 end

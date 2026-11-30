@@ -15,6 +15,7 @@
 @use "../pdf/bridge" => PDFBridge
 @use "../pdf/forms" => PDFForms
 @use "../pdf/view" => PDFViews
+@use "../pdf/render" => PDFRender
 @use "../pdf/agent" => PDFTools
 @use "../agent/for_agents" => Offer
 @use "../agent/repl" => Repls
@@ -387,6 +388,28 @@ end
       @test v.selected_annot_id == ft_a.id
       @test v.inspector_open == true
 
+      # The handles sit a few pixels outside the object. A drag on the :se handle moves the
+      # right edge as far as the pointer moves, with no jump out to where the press was.
+      se = _pdf_point_window(v, 1, 520.0, 680.0)
+      g = PDFRender.HANDLE_GAP
+      grab = (se[1] + g, se[2] + g)
+      press(grab); at((grab[1] + 20, grab[2])); release()
+      frames()
+      ft_now = only(filter(a -> a.id == ft_a.id, v.state.doc.annotations))
+      @test ft_now.rect.x ≈ 340.0 atol=0.5
+      @test ft_now.rect.w ≈ 180.0 + 20 / v.effective_scale atol=0.5
+      @test ft_now.rect.h ≈ 28.0 atol=0.5
+
+      # Switching to an irrelevant tool/mode automatically deselects the selected object,
+      # while switching to :select or a relevant tool keeps it selected.
+      PDFViews.set_tool!(v, :freetext)
+      @test v.selected_annot_id == ft_a.id
+      PDFViews.set_tool!(v, :select)
+      @test v.selected_annot_id == ft_a.id
+      PDFViews.set_mode!(v, :edit)
+      @test isempty(v.selected_annot_id)
+      PDFViews.set_mode!(v, :view)
+
       # Rotate page 2 by 90° and reorder pages [2, 1]
       empty!(v.selected_pages)
       push!(v.selected_pages, 2)
@@ -574,7 +597,7 @@ end
       inv_span = only(filter(s -> occursin("100.00", s.text), spans1))
       PDFViews.activate_text_edit!(v, 1, inv_span)
       frames()
-      @test v.inline_editor isa K.PDFFieldEditor
+      @test v.inline_editor isa PDFViews.PDFInlineInput
       PDFViews.inline_set_text!(v.inline_editor, replace(inv_span.text, "100.00" => "250.00"))
       PDFViews.commit_inline_edit!(v)
       @test length(v.state.doc.text_edits) == 1
