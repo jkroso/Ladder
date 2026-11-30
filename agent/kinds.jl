@@ -31,8 +31,10 @@ const AGENT_KINDS = [
             # Haiku writes a message in a few seconds. Safe mode starts with no plugins, MCP servers or hooks, so it starts quickly.
             ["--model", "haiku", "--output-format", "text", "--safe-mode", "--no-session-persistence", "-p"], true),
   # Google's Antigravity. In its plan mode it reads files, and the plan that it writes goes in a folder of its own, not in yours.
+  # For commit messages, omit --mode plan (which makes agy write an implementation_plan.md instead of replying with the message).
   AgentKind("Antigravity", "agy", ["~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"],
-            ["--mode", "accept-edits", "-p"], ["--mode", "plan", "-p"]),
+            ["--mode", "accept-edits", "-p"], ["--mode", "plan", "-p"],
+            ["--output-format", "text", "--disable-slash-commands", "--effort", "low", "-p"], false),
   AgentKind("Codex", "codex", ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin"],
             ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check"],
             ["exec", "--sandbox", "read-only", "--skip-git-repo-check"]),

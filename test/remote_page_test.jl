@@ -135,6 +135,7 @@ const w = Window(e, size=(1000px, 800px))
 const (; frames, at, typed, key, shot) = drive(w, frames=3)
 frames()
 said() = something(K.said_result(e), ("", 0.0))[1]
+toasted(key) = (i = findfirst(t -> t.key == key, K.TOASTS); i === nothing ? "" : K.TOASTS[i].words)
 
 @testset "addresses" begin
   @test Remote.typed("example.com/notes.md") == "https://example.com/notes.md"
@@ -221,8 +222,9 @@ end
   n, m = length(asked), length(browsed)
   K.follow!(e, "[[Ideas]]"); K.follow!(e, "file:///etc/hosts"); K.follow!(e, "/etc/hosts")
   frames()
-  # A path is from the top of the site, which has no such page, and words say so
-  @test asked[n+1:end] == ["https://example.com/etc/hosts"] && browsed[m+1:end] == [] && said() == "example.com has no page at that address."
+  # A path is from the top of the site, which has no such page, and a toast says so
+  @test asked[n+1:end] == ["https://example.com/etc/hosts"] && browsed[m+1:end] == [] && toasted(:remote_page) == "example.com has no page at that address." && said() == ""
+  @test any(p -> p.key == :toasts, popups(w)) && !any(p -> p.key == :result, popups(w))
   @test address() == "https://example.com/notes.md"
 end
 
@@ -298,14 +300,15 @@ end
   K.Browsers.follow!(e.nodes[(:html, e.buf.path)].browser, "https://example.com/site/#low")
   frames()
   @test address() == "https://example.com/site/" && length(asked) == n
-  # A link that the server has nothing for says so, and the window keeps its page. The browser folder keeps no page of it.
+  # A link that the server has nothing for says so in a toast, and the window keeps its page. The browser folder keeps no page of it.
   K.Browsers.follow!(e.nodes[(:html, e.buf.path)].browser, "https://example.com/site/gone.html")
   frames()
-  @test address() == "https://example.com/site/" && said() == "example.com has no page at that address." && isempty(browsed)
+  @test address() == "https://example.com/site/" && toasted(:remote_page) == "example.com has no page at that address." && isempty(browsed)
   @test !ispath(joinpath(dir, "Browser", "example.com", "site", "gone.html"))
   # So does a typed address
+  K.untoast!(:remote_page)
   K.navigate!(e, "example.com/site/gone.html"); frames()
-  @test said() == "example.com has no page at that address." && address() == "https://example.com/site/"
+  @test toasted(:remote_page) == "example.com has no page at that address." && address() == "https://example.com/site/"
   # A PDF file opens in the browser, and the window keeps its page
   K.Browsers.follow!(e.nodes[(:html, e.buf.path)].browser, "https://example.com/site/report.pdf")
   frames()
@@ -338,15 +341,16 @@ end
   # No such page, a page that Ladder may not read, and a server that doesn't answer
   empty!(browsed)
   K.navigate!(e, "example.com/none.md"); frames()
-  @test e.buf.path == at && said() == "example.com has no page at that address." && isempty(browsed)
+  @test e.buf.path == at && toasted(:remote_page) == "example.com has no page at that address." && isempty(browsed)
   K.navigate!(e, "example.com/secret.md"); frames()
-  @test e.buf.path == at && said() == "example.com doesn't let Ladder read that page."
+  @test e.buf.path == at && toasted(:remote_page) == "example.com doesn't let Ladder read that page."
   K.navigate!(e, "down.example.com/a.md"); frames()
-  @test e.buf.path == at && said() == "down.example.com didn't answer."
-  # Words that aren't an address ask for nothing
+  @test e.buf.path == at && toasted(:remote_page) == "down.example.com didn't answer."
+  # Words that aren't an address ask for nothing, and say so in a toast
   n = length(asked)
   K.navigate!(e, "notes"); frames()
-  @test length(asked) == n && occursin("isn't a file, a folder or a web address", said())
+  @test length(asked) == n && occursin("isn't a file, a folder or a web address", toasted(:navigate))
+  K.untoast!(:remote_page); K.untoast!(:navigate)
 end
 
 @testset "the page runs its code in the sandbox and shows no file of the Mac" begin
@@ -786,14 +790,16 @@ end
   @test K.typed_path(e, "file://localhost" * replace(plan, " " => "%20")) == plan
   # A web address isn't a path, even when the page's folder has a folder of its name
   @test K.typed_path(e, "example.com/notes.md") === nothing && K.typed_path(e, "notes") === nothing
-  # A path where nothing is says so, and the page stays
+  # A path where nothing is says so in a toast, and the page stays
   K.open!(e, plan); frames()
   K.navigate!(e, joinpath(folder, "none.md")); frames()
-  @test e.buf.path == plan && said() == "There's no file or folder at $(K.tilde(joinpath(folder, "none.md")))."
+  @test e.buf.path == plan && toasted(:navigate) == "There's no file or folder at $(K.tilde(joinpath(folder, "none.md")))."
   # From a page of the web, a name that isn't an address is no path
   K.navigate!(e, "example.com/notes.md"); frames()
+  @test toasted(:navigate) == ""
   K.navigate!(e, "plan.md"); frames()
-  @test address() == "https://example.com/notes.md" && occursin("isn't a file, a folder or a web address", said())
+  @test address() == "https://example.com/notes.md" && occursin("isn't a file, a folder or a web address", toasted(:navigate))
+  K.untoast!(:navigate)
   # A path that's typed in the list of commands has Navigate first, and Return goes there
   rows() = K.palette_rows(e, K.palette(e))
   key(Keys.p, Keys.cmd, Keys.shft)

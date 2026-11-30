@@ -220,7 +220,8 @@ in a repository.
 push_or_pull!(e, root, what) = begin
   haskey(GIT_RUNS, root) && return e
   s = Git.state(root)
-  job = try Git.start(root, send_command(what, s)) catch; return say_result!(e, "git didn't start.") end
+  job = try Git.start(root, send_command(what, s)) catch; toast!((:git_send, root), "Couldn't $what", "git didn't start."); redraw_in!(e, 0); return e end
+  untoast!((:git_send, root))
   GIT_RUNS[root] = (what=what, run=job, e=e, since=time(), branch=s.branch, follows=s.follows)
   redraw_in!(e, 0)
   e
@@ -290,7 +291,16 @@ git_run_tick!(e) = for (root, r) in collect(GIT_RUNS)
   delete!(GIT_RUNS, root)
   Git.forget!()   # git's panel asks git again, for the commits to push and to pull
   words = late ? "git didn't finish in $(round(Int, PUSH_LIMIT)) seconds, so Ladder stopped it." : git_said(r, success(p), said)
-  say_result!(r.e, words)
+  if !late && success(p)
+    untoast!((:git_send, root))
+    say_result!(r.e, words)
+  else
+    progress = get(r, :words, "")
+    said_now = said_result(r.e)
+    !isempty(progress) && said_now !== nothing && said_now[1] == progress && unsay_result!(r.e)
+    toast!((:git_send, root), "Couldn't $(r.what)", words)
+    redraw_in!(r.e, 0)
+  end
   r.e === e || redraw_in!(e, 0)
 end
 
@@ -457,7 +467,12 @@ end
 said_result(e) = state_of(e, BarWords).said
 
 "Take away what the window of `e` says under its top bar"
-unsay_result!(e) = (state_of(e, BarWords).said = nothing)
+unsay_result!(e) = begin
+  state_of(e, BarWords).said = nothing
+  w = window_of(e)
+  w === nothing || close_popup!(w, :result)
+  nothing
+end
 
 "Say `words` under the top bar of `e` again when they're still there, so that they stay while something takes long"
 keep_saying!(e, words) = begin
@@ -564,7 +579,7 @@ tick_file!(e, root, rel) = begin
     Git.act(root, `add -- $rel`)
   end
   Git.forget!()
-  done || say_result!(e, "git couldn't do it: " * git_reason(why))
+  done ? untoast!((:git_stage, root)) : toast!((:git_stage, root), "Couldn't update $(basename(rel))", "git couldn't do it: " * git_reason(why))
   redraw_in!(e, 0)
   e
 end
@@ -1053,6 +1068,7 @@ commit_file!(e, file::FS.File, message::String) = begin
   Git.forget!()
   redraw_in!(e, 0)
   done || error("git didn't commit it: " * String(first(split(isempty(strip(why)) ? "it gave no reason" : strip(why), '\n'))))
+  untoast!(:commit)
   nothing
 end
 add_command!(commit_file!, name=:commit, title="Commit the file to its git repository, with words that say what changed")
@@ -1150,7 +1166,8 @@ message_prompt(root; piped=true) = begin
   "Write the git commit message for the change in the diff that $(piped ? "you read on stdin" : "comes at the end of these words"). " *
   "Write it as the recent messages of this repository are written: a first line of less than 72 characters " *
   "that says what the change does, and then a blank line and a short body only when the change needs one. " *
-  "Reply with the message alone, with no quotes and no code fence." *
+  "Reply with the message alone, with no quotes and no code fence. " *
+  "Don't run any commands or tools, and don't change any files." *
   (isempty(examples) ? "" : "\n\nThe recent messages, newest first:\n\n" * join(examples, "\n\n---\n\n"))
 end
 
@@ -1208,6 +1225,23 @@ end
 "The diff of `rel` from the text `was` to the text `now`, as git writes it"
 text_diff(rel, was, now) = join(change_diff(rel, was, now), "\n")
 
+"The diff of a new untracked file `f` in `root`, or a short binary-file note when it isn't UTF-8 text"
+fresh_file_diff(root, f) = begin
+  bytes = try read(joinpath(root, f)) catch; UInt8[] end
+  (0x00 in bytes || !isvalid(String, bytes)) && return "diff --git a/$f b/$f\nnew file\nBinary files /dev/null and b/$f differ"
+  text_diff(f, "", String(bytes))
+end
+
+"Short summary of all changed files when a diff is too long to pass in full"
+diff_summary(root, what, fresh) = begin
+  stat = what == :all ? something(Git.ask(root, `diff --stat HEAD`), "") :
+         what == :staged ? something(Git.ask(root, `diff --cached --stat`), "") : ""
+  parts = String[]
+  isempty(strip(stat)) || push!(parts, strip(stat))
+  isempty(fresh) || push!(parts, "New files:\n" * join(fresh, "\n"))
+  isempty(parts) ? "" : "Summary of all changed files:\n" * join(parts, "\n\n") * "\n\n"
+end
+
 "The text of the file at `rel` in the last commit of the repository at `root`, or \"\" for a file that it hasn't got"
 committed_text(root, rel) = something(Git.at_commit(root, "HEAD", rel), "")
 
@@ -1239,11 +1273,12 @@ commit_now!(e, what::Symbol) = begin
     save_for_commit!(e, root, path, what)
     rel = relpath(realpath(path), realpath(root))
     part = nothing
+    fresh = String[]
     diff = if what == :all
       tracked = something(Git.ask(root, `diff HEAD`), "")
-      fresh = split(something(Git.ask(root, `ls-files --others --exclude-standard`), ""), '\n', keepempty=false)
+      fresh = String.(split(something(Git.ask(root, `ls-files --others --exclude-standard`), ""), '\n', keepempty=false))
       # A file that git doesn't keep yet has no diff of its own, so its lines are the diff
-      join([tracked; [text_diff(f, "", try read(joinpath(root, f), String) catch; "" end) for f in first(fresh, 20)]], "\n")
+      join([tracked; [fresh_file_diff(root, f) for f in first(fresh, 20)]], "\n")
     elseif what == :part
       part, diff = ticked_text(e, rel)
       diff
@@ -1254,7 +1289,11 @@ commit_now!(e, what::Symbol) = begin
     end
     what == :staged && isempty(strip(diff)) && error("Tick the files to commit.")
     isempty(strip(diff)) && error("$(what == :all ? basename(root) : basename(path)) has no change to commit.")
-    length(diff) > MOST_DIFF && (diff = first(diff, MOST_DIFF) * "\n… (the diff goes on)")
+    if length(diff) > MOST_DIFF
+      summary = diff_summary(root, what, fresh)
+      room = max(0, MOST_DIFF - length(summary))
+      diff = summary * first(diff, room) * "\n… (the diff goes on)"
+    end
     talk = commit_talk(e)
     who = talk === nothing ? e.ai : talk.session.agent
     task = if talk === nothing
@@ -1265,10 +1304,12 @@ commit_now!(e, what::Symbol) = begin
       shown, told = talk_prompt(root, what, basename(path), diff)
       @async clean_message(ask_talk!(talk, shown, told); who)
     end
+    untoast!(:commit)
     state_of(e, CommitState).writing = (task=task, what=what, root=root, path=path, rel=rel, part=part, who=who)
     redraw_in!(e, 0.05)
   catch err
-    say_result!(e, trouble(err))
+    toast!(:commit, "Couldn't commit", trouble(err))
+    redraw_in!(e, 0)
   end
   e
 end
@@ -1337,6 +1378,7 @@ commit_all_files!(e, message::String) = begin
   isempty(root) && error("git doesn't keep $(basename(e.buf.path))")
   save_for_commit!(e, root, e.buf.path, :all)
   commit_all!(e, root, String(words))
+  untoast!(:commit)
   say_result!(e, "Committed all changed files")
   nothing
 end
@@ -1349,6 +1391,7 @@ commit_staged_files!(e, message::String) = begin
   root = repo_of(e)
   isempty(root) && error("git doesn't keep $(basename(e.buf.path))")
   commit_staged!(e, root, String(words))
+  untoast!(:commit)
   say_result!(e, "Committed the ticked files")
   nothing
 end
@@ -1365,6 +1408,7 @@ commit_ticked!(e, message::String) = begin
   rel = relpath(realpath(path), realpath(root))
   part, _ = ticked_text(e, rel)
   commit_text!(e, root, rel, part, String(words))
+  untoast!(:commit)
   say_result!(e, "Committed the ticked changes of $(basename(path))")
   nothing
 end
@@ -1390,7 +1434,8 @@ commit_tick!(e) = begin
     fetch(w.task)
   catch err
     err = err isa TaskFailedException ? err.task.exception : err
-    say_result!(e, trouble(err))
+    toast!(:commit, "Couldn't write commit message", trouble(err))
+    redraw_in!(e, 0)
     # A message that you write commits the whole file, as the button did before
     w.what == :file && (focus(e); open_palette!(e, :commit))
     return
@@ -1400,9 +1445,11 @@ commit_tick!(e) = begin
     w.what == :all ? commit_all!(e, w.root, message) :
     w.what == :staged ? commit_staged!(e, w.root, message) : commit_text!(e, w.root, w.rel, w.part, message)
     what = w.what == :all ? "all changed files" : w.what == :staged ? "the ticked files" : basename(w.path)
+    untoast!(:commit)
     say_result!(e, "Committed $what: $(first(split(message, '\n')))")
   catch err
-    say_result!(e, trouble(err))
+    toast!(:commit, "Couldn't commit", trouble(err))
+    redraw_in!(e, 0)
   end
   nothing
 end

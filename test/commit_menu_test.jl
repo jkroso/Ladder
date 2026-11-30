@@ -37,6 +37,7 @@ script(body) = (f = joinpath(dir, "message-$(hash(body)).sh"); write(f, "#!/bin/
 const WRITES = script("""cat > "$(joinpath(dir, "stdin.txt"))"\nprintf '%s' "\$1" > "$(joinpath(dir, "prompt.txt"))"\nprintf '```\\nSay what the page is for\\n\\nIt says who it is for too.\\n\\nCo-Authored-By: Claude Haiku <noreply@anthropic.com>\\n```\\n'\n""")
 const SLOW = script("""cat > /dev/null\nsleep 1\necho "Say it slowly"\n""")
 const FAILS = script("""cat > /dev/null\necho "Your credit is used up" >&2\nexit 1\n""")
+const EMPTY = script("""cat > /dev/null\n""")
 given() = read(joinpath(dir, "stdin.txt"), String)
 K.MESSAGE_COMMAND[] = WRITES
 
@@ -53,6 +54,7 @@ list_open() = any(p -> p.key == K.COMMIT_LIST, popups(w))
 choose(way) = (click(rect(K.state_of(e, K.CommitState).more)); click(rect(e.nodes[(:commit_way, way)])); frames())
 commit_button() = K.state_of(e, K.CommitState).button
 said() = something(K.said_result(e), ("", 0.0))[1]
+toast_for(key) = (i = findfirst(t -> t.key == key, K.TOASTS); i === nothing ? nothing : K.TOASTS[i])
 subjects() = split(chomp(git("log", "--format=%s")), '\n')
 "Close the palette, and draw until it has slid away"
 close_palette() = (K.close_palette!(e); t = time(); while K.palette_shows(e) && time() - t < 2; frames(1); sleep(0.02) end; frames())
@@ -107,18 +109,38 @@ end
   K.MESSAGE_COMMAND[] = WRITES
 end
 
-@testset "when Claude can't write the message, the window says why, and the palette asks for one" begin
+@testset "when Claude can't write the message, a toast says why, and the palette asks for one" begin
+  K.unsay_result!(e)
   K.MESSAGE_COMMAND[] = FAILS
   write(page, COMMITTED)
   K.refresh!(e.buf)
   again()
   click(rect(commit_button()))
   committed()
-  @test occursin("Your credit is used up", said())
+  t = toast_for(:commit)
+  @test t !== nothing && t.title == "Couldn't write commit message" && occursin("Your credit is used up", t.words)
+  @test said() == "" && any(p -> p.key == :toasts, popups(w)) && !any(p -> p.key == :result, popups(w))
   @test e.popup == :commands && K.palette(e).command.name == :commit
   @test subjects()[1] == "Say it slowly"   # no commit
   close_palette()
+  # An empty message from the agent also shows as a toast, not a top-bar tooltip
+  K.MESSAGE_COMMAND[] = EMPTY
+  click(rect(commit_button()))
+  committed()
+  t = toast_for(:commit)
+  @test t !== nothing && t.title == "Couldn't write commit message" && t.words == "Claude wrote an empty message."
+  @test said() == "" && any(p -> p.key == :toasts, popups(w)) && !any(p -> p.key == :result, popups(w))
+  close_palette()
   K.MESSAGE_COMMAND[] = WRITES
+  # A successful commit clears the error toast
+  click(rect(commit_button()))
+  committed()
+  @test toast_for(:commit) === nothing
+  @test subjects()[1] == "Say what the page is for"
+  # Leave page with the same change as before for subsequent tests
+  write(page, replace(COMMITTED, "What this is." => "What this is, and what it's for."))
+  K.refresh!(e.buf)
+  again()
 end
 
 @testset "the chevron's list has the three ways, and a switch that makes you write the message" begin
@@ -275,6 +297,16 @@ end
   words = read(joinpath(dir, "words.txt"), String)
   @test read(joinpath(dir, "first.txt"), String) == "--quick" && isempty(read(joinpath(dir, "piped.txt"), String))
   @test occursin("comes at the end of these words", words) && occursin("The diff:", words) && occursin("+The end today.", words)
+  @test occursin("Don't run any commands or tools", words)
+  # Untracked binary files (with NUL bytes) become a short binary-file note rather than breaking argv
+  write(joinpath(repo, "pic.png"), UInt8[0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02])
+  again()
+  K.commit_now!(e, :all)
+  committed()
+  @test toast_for(:commit) === nothing && occursin("Binary files /dev/null and b/pic.png differ", read(joinpath(dir, "words.txt"), String))
+  # Antigravity runs print mode without --mode plan (which makes agy write a plan artifact instead of a commit message)
+  a = K.agent_kind("Antigravity")
+  @test !a.piped && !("plan" in a.message) && "--output-format" in a.message && "--disable-slash-commands" in a.message && last(a.message) == "-p"
   # Claude Code reads the diff on its stdin, and Haiku writes it
   e.ai = "Claude"
   k = K.agent_kind("Claude")

@@ -128,7 +128,7 @@ works_here(e, ::Val{:ask_for_checks}) = julia_file(e)
 """
 What a click at the mouse of the window `w` does on a button beside a check
 of a file of Julia code: Fix It or Show Steps. It's true when the click was on
-one. What goes wrong shows under the top bar.
+one. What goes wrong shows in a toast.
 """
 check_button!(e, w) = begin
   found = check_buttons(e)
@@ -138,9 +138,11 @@ check_button!(e, w) = begin
     (left <= x <= left + wide && top <= y <= top + tall) || continue
     try
       Base.invokelatest(action == :fix ? fix_check! : show_steps!, e, check)
+      untoast!(:check_action)
     catch err
       err isa InterruptException && rethrow()
-      say_result!(e, first(split(sprint(showerror, err), '\n')))
+      toast!(:check_action, action == :fix ? "Couldn't fix check" : "Couldn't show steps", trouble(err))
+      redraw_in!(e, 0)
     end
     return true
   end

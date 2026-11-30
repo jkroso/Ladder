@@ -414,20 +414,26 @@ Markdown or of HTML goes in the browser folder, and the window shows it. Ask
 for a page that the window shows already, and what came takes its place, as
 `take_page!` says. Anything else that the server sent, like a PDF file, opens
 in your browser. When the server sent nothing, or said that it has no such
-page, words under the top bar say so, and the window keeps its page. The page
-of what went wrong that a server sends with that isn't kept.
+page, a toast says so, and the window keeps its page. The page of what went
+wrong that a server sends with that isn't kept.
 """
 land_page!(e, a::PageAsked, got) = begin
   unsay_getting!(e)
   page = Remote.ismarkdown(got)
   if !Remote.ok(got)
-    say_result!(e, Remote.problem(got))
+    toast!(:remote_page, "Couldn't open $(Remote.label(a.address))", Remote.problem(got))
+    redraw_in!(e, 0)
   elseif page || Remote.ishtml(got)
     path = browser_path(got.address; page, html=!page)
-    path === nothing && return say_result!(e, "The browser folder can't keep $(Remote.label(got.address)).")
+    if path === nothing
+      toast!(:remote_page, "Couldn't save page", "The browser folder can't keep $(Remote.label(got.address)).")
+      redraw_in!(e, 0)
+      return e
+    end
     take_page!(e, a, path, got.address, Vector{UInt8}(join(Remote.lines(got), "\n")))
   else
     # A picture, a PDF file, or a page that's neither Markdown nor HTML: a browser shows those
+    untoast!(:remote_page)
     BROWSER[](a.address)
     a.else_browser || say_result!(e, "$(Remote.host(a.address)) sent no page that Ladder shows, so your browser has it.")
   end
@@ -446,12 +452,17 @@ take_page!(e, a::PageAsked, path, address, bytes) = begin
   b = get(e.buffers, path, nothing)
   mine = isfile(path) && (changed_here(path) || (b !== nothing && dirty(b)))
   if !mine
-    keep_got!(path, address, bytes) === nothing && return say_result!(e, "The browser folder can't keep $(Remote.label(address)).")
+    if keep_got!(path, address, bytes) === nothing
+      toast!(:remote_page, "Couldn't save page", "The browser folder can't keep $(Remote.label(address)).")
+      redraw_in!(e, 0)
+      return e
+    end
   elseif read(path) == bytes
     mark_file!(path, GOT_MARK, fingerprint(bytes))   # what came is what you have, so nothing is changed after all
   elseif a.reload || fingerprint(bytes) != got_mark(path)
     state_of(e, ReloadAsk).page = (path, String(address), bytes)
   end
+  untoast!(:remote_page)
   show_page!(e, a, path)
 end
 
@@ -573,11 +584,21 @@ else there opens in your browser.
 navigate!(e, address::String) = begin
   path = typed_path(e, address)
   if path !== nothing
-    ispath(path) || return (say_result!(e, "There's no file or folder at $(tilde(path))."); e)
+    if !ispath(path)
+      toast!(:navigate, "Couldn't navigate", "There's no file or folder at $(tilde(path)).")
+      redraw_in!(e, 0)
+      return e
+    end
+    untoast!(:navigate)
     return show_path!(e, path)
   end
   to = Remote.typed(address)
-  to === nothing && return (say_result!(e, "“$(strip(address))” isn't a file, a folder or a web address. Write one like ~/Desktop or example.com/notes.md."); e)
+  if to === nothing
+    toast!(:navigate, "Couldn't navigate", "“$(strip(address))” isn't a file, a folder or a web address. Write one like ~/Desktop or example.com/notes.md.")
+    redraw_in!(e, 0)
+    return e
+  end
+  untoast!(:navigate)
   get_page!(e, to)
 end
 add_command!(navigate!, title="Go to a file or a folder, like ~/Desktop, or a web address, like example.com/notes.md: Markdown on the web shows here, and the rest in your browser", keys="cmd+l")

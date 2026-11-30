@@ -42,7 +42,9 @@ settle() = (frames(2); G.wait!(); frames(2); G.wait!(); frames(2))
 "Ask git again now, as the window does after some seconds"
 again() = (G.forget!(); settle())
 button(what) = e.nodes[(:git_button, repo, what)]
-"Draw until git has finished. It gives what Ladder said under the top bar."
+"The toast with `key`, or nothing"
+toast_for(key) = (i = findfirst(t -> t.key == key, K.TOASTS); i === nothing ? nothing : K.TOASTS[i])
+"Draw until git has finished. It gives what Ladder said under the top bar, or the error toast's words when git failed."
 finish() = begin
   t = time()
   while !isempty(K.GIT_RUNS) && time() - t < 30
@@ -50,7 +52,8 @@ finish() = begin
     sleep(0.05)
   end
   settle()
-  first(K.said_result(e))
+  toast = toast_for((:git_send, repo))
+  toast !== nothing ? toast.words : first(K.said_result(e))
 end
 "Click the Pull or the Push button, and draw until git has finished. It gives what Ladder said under the top bar."
 press(what) = (click(middle(button(what))); finish())
@@ -137,10 +140,15 @@ end
   git(other, "push")
   commit(repo, "More here")
   mine = head(repo)
+  K.unsay_result!(e)
   @test press(:pull) == "main and origin/main each have commits that the other hasn't, so git didn't pull. To join them, click the arrow at the right of Pull, or run Merge or Rebase in the command palette."
+  @test toast_for((:git_send, repo)).title == "Couldn't pull" && K.said_result(e) === nothing
+  @test any(p -> p.key == :toasts, popups(w)) && !any(p -> p.key == :result, popups(w))
   @test button(:pull).words == "Pull 1" && button(:push).words == "Push 1"
   @test press(:push) == "origin/main has commits that main hasn't got, so git didn't push. Pull them first."
+  @test toast_for((:git_send, repo)).title == "Couldn't push" && K.said_result(e) === nothing
   @test head(repo) == mine && head(hub, "main") == head(other)
+  K.untoast!((:git_send, repo))
   git(repo, "reset", "--hard", "origin/main")
 end
 
@@ -188,6 +196,7 @@ end
   mine = head(repo)
   write(joinpath(repo, "Readme.md"), "# Work, not committed\n")
   @test join_by(:rebase) == "git doesn't rebase while files have changes that aren't committed, so nothing changed. Commit them, or merge."
+  @test toast_for((:git_send, repo)).title == "Couldn't rebase"
   @test head(repo) == mine && read(joinpath(repo, "Readme.md"), String) == "# Work, not committed\n"
   git(repo, "checkout", "--", "Readme.md")
 end
@@ -198,8 +207,10 @@ end
   mine = head(repo)
   ours = read(joinpath(repo, "same.md"), String)
   @test join_by(:merge) == "main and origin/main change the same lines of same.md, so Ladder undid the merge. Nothing changed."
+  @test toast_for((:git_send, repo)).title == "Couldn't merge"
   @test head(repo) == mine && !isfile(joinpath(repo, ".git", "MERGE_HEAD")) && read(joinpath(repo, "same.md"), String) == ours
   @test join_by(:rebase) == "main and origin/main change the same lines of same.md, so Ladder undid the rebase. Nothing changed."
+  @test toast_for((:git_send, repo)).title == "Couldn't rebase"
   @test head(repo) == mine && !isdir(joinpath(repo, ".git", "rebase-merge")) && read(joinpath(repo, "same.md"), String) == ours
   @test isempty(G.state(repo).changes)
   git(repo, "reset", "--hard", "origin/main")
@@ -272,10 +283,12 @@ end
   @test "Merge" in listed(e) && "Rebase" in listed(e)
   @test run_command(:pull) == "Pulling the new commits of origin/side into side…"
   @test finish() == "side and origin/side each have commits that the other hasn't, so git didn't pull. To join them, click the arrow at the right of Pull, or run Merge or Rebase in the command palette."
+  @test toast_for((:git_send, repo)).title == "Couldn't pull" && K.said_result(e) === nothing
   withenv(me...) do
     @test run_command(:merge) == "Merging origin/side into side…"
     @test finish() == "Merged origin/side into side."
   end
+  @test toast_for((:git_send, repo)) === nothing
   @test length(split(strip(read(`git -C $repo log -1 --format=%P`, String)))) == 2
   @test !("Merge" in listed(e))
 end
