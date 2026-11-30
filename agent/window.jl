@@ -47,7 +47,7 @@
 @use "../base" exports...
 @use "../page/slides_view" exports...
 
-export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, PAGE_CARD_ROUND, WINDOW_ROUND, PAGE_CARD_LEAST,
+export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_height, PAGE_CARD_ROUND, WINDOW_ROUND, PAGE_CARD_LEAST,
        PAGE_CARD_NARROWEST, PAGE_CARD_CHOSEN, PANE_X, PANE_LEFT, SEND_GROWS, SEND_ROOM, REPLY_SIZE,
        REPLY_NAME, reply_page, OutlinePane, OutlineRow, PageCard, CardEdge, PaneButton, PaneSlot, agent_pane,
        agent_mode, agent_shows, outline_room, menu_room, agent_wide, page_card_wide, page_card_setting, page_shape_wide,
@@ -62,6 +62,7 @@ const AGENT_W = 400px                    # how wide the agent's pane is in the w
 const AGENT_MIN = 300px                  # the agent's pane is never narrower than this while the window has room for it
 const OUTLINE_W = 260px                  # how wide the outline is, in a window that has room for it
 const PAGE_CARD_GAP = 8px                # between the page's card and the window's edges, and between it and each pane
+const AGENT_TOPBAR_H = 40px              # compact top bar height in agent mode (32px inside PageCard)
 const PAGE_CARD_ROUND = 14px             # how round the corners of the page's card are, where they're beside a pane
 const WINDOW_ROUND = 16px                # how round macOS makes the corners of a window: AppKit's _cornerRadius on macOS 26 and later
 const PAGE_CARD_LEAST = 420px            # the card is never narrower than this while the window has room for it
@@ -154,6 +155,9 @@ agent_mode(e) = state_of(e, AgentMode).on
 
 "True while the window of `e` shows the agent's pane, the page's card and the outline. Something that fills the window, slides and a page shown as an app have it all."
 agent_shows(e) = agent_mode(e) && lowered(e) === nothing && !as_app(e) && slideshow(e) === nothing
+
+"Height of the top bar: compact in agent mode so the page card's header stays sleek."
+bar_height(e) = agent_shows(e) ? AGENT_TOPBAR_H : TOPBAR_H
 
 "How wide the outline is once it's open, or 0px while it's hidden"
 outline_room(e) = e.right && right_view(e) !== nothing ? right_w(e) : 0px

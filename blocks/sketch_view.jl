@@ -55,6 +55,7 @@ export SKETCH, SKETCH_TOOLS, SKETCH_SETTINGS, SKETCH_BAR, HANDLE, HANDLE_REACH, 
        draw_handles, edited_shape, typed_shape, typed_index, type_words!, draw_typing, sketch_html,
        StrokeAnimation, LIVE_DELAY, ANIM_SPEED, bounds_union, enqueue_animation!, finish_animation!,
        animation_done, draw_stroke_animation, note_user_change!, clear_user_delta!, tick_drawing_live!, live_button!,
+       DrawingToolbar, floating_pill, floating_bar_look,
        DRAWING_CLIP, clip_write!, clip_read, copy_drawing!, copied_drawing, copy_sketch!, paste_sketch!, duplicate_sketch!
 
 const SKETCH = Sketches.SKETCH
@@ -129,6 +130,32 @@ end
 @def mutable struct InkDot <: SemanticUI
   of::Any = nothing
   colour::Symbol = :ink
+end
+
+"A SolidCraft-styled floating toolbar pill over a fullscreen drawing canvas that absorbs pointer events."
+@def mutable struct DrawingToolbar <: SemanticUI
+  of::Any = nothing
+  content::Any = nothing
+end
+describe(t::DrawingToolbar) = t.content
+cursor(::DrawingToolbar) = :arrow
+onmouse(::DrawingToolbar, ::MouseMove) = handled
+onscroll(::DrawingToolbar, ::MouseScroll) = handled
+onkey(t::DrawingToolbar, ::KeyPress{Keys.mouse_left}) = (v = t.of; v === nothing || focus(keyboard_part(v)); handled)
+
+"SolidCraft-inspired floating card styling (translucent surface, 9px radius, hairline border, soft shadow)."
+floating_bar_look() = (
+  background(RGBA(colours.float, 0.97)),
+  radius(9px),
+  border(1px, :solid, colours.line),
+  shadow(0, 3, 14, RGBA(0, 0, 0, dark_page() ? 0.35 : 0.12)),
+)
+
+"Wrap `items` in a SolidCraft-styled floating pill toolbar owned by `v`."
+floating_pill(v, key, items...; height_px=38px) = begin
+  tb = block_part!(() -> DrawingToolbar(of=v), v, (:toolbar, key))
+  tb.content = Row(height(height_px), padding(6px, 0px), child_gap=2px, Alignment.Center, floating_bar_look()..., items...)
+  tb
 end
 
 reread!(v::SketchView, lines) = begin
@@ -479,17 +506,36 @@ describe(v::SketchView) = begin
     # The last button puts a sketch that fills the window back in the page. In the page, the button beside its top
     # right corner makes it fill the window.
     full = v.full ? (block_button!(v, :full, :full, icon="fullscreen-exit", tip="Back to the page  esc"),) : ()
-    tools = ([block_button!(v, tool, (:tool, tool), icon=icon, tip=tip, on=v.tool == tool) for (tool, icon, tip) in SKETCH_TOOLS]..., rule(),
-             [block_part!(() -> InkDot(of=v, colour=c), v, (:ink, c)) for c in Sketches.COLOURS]..., beside...,
-             Box(width(grow=grow)), live_button!(v)...,
-             (v.picked > 0 ? (block_button!(v, :delete, :delete, icon="trash", tip="Take the selected shape away  Delete"),) : ())..., full...)
-    # The second row is there all the time in a narrow sketch, so that the drawing stays where it is when a shape is selected
-    bars = (block_bar(tools...), (narrow(v) ? (block_bar(settings..., Box(width(grow=grow))),) : ())...)
-    # In the page its tools are over its drawing, so that you draw where it is
-    v.full || return Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v), Column(block_look()..., clip=true, name="Sketch", bars..., sketch_area(v)), wide=:grow))
-    # In the window it takes all the room under the top bar. The wheel scrolls through a drawing that's taller than that.
+    dots = [block_part!(() -> InkDot(of=v, colour=c), v, (:ink, c)) for c in Sketches.COLOURS]
+    tool_btns = [block_button!(v, tool, (:tool, tool), icon=icon, tip=tip, on=v.tool == tool) for (tool, icon, tip) in SKETCH_TOOLS]
+    del = v.picked > 0 ? (rule(), block_button!(v, :delete, :delete, icon="trash", tip="Take the selected shape away  Delete")) : ()
+    if !v.full
+      tools = (tool_btns..., rule(), dots..., beside...,
+               Box(width(grow=grow)), live_button!(v)...,
+               (v.picked > 0 ? (block_button!(v, :delete, :delete, icon="trash", tip="Take the selected shape away  Delete"),) : ())...)
+      # The second row is there all the time in a narrow sketch, so that the drawing stays where it is when a shape is selected
+      bars = (block_bar(tools...), (narrow(v) ? (block_bar(settings..., Box(width(grow=grow))),) : ())...)
+      return Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v), Column(block_look()..., clip=true, name="Sketch", bars..., sketch_area(v)), wide=:grow))
+    end
+    # Fullscreen: edge-to-edge drawing with SolidCraft-styled floating pill toolbars
     list = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :list)
-    Column(width(grow=grow), height(grow=grow), Alignment.Start, background(takeoff_back()), name="Sketch", bars..., reuse!(list, sketch_area(v)))
+    live = live_button!(v)
+    top_pill = floating_pill(v, :top_actions, live..., (isempty(live) ? () : (rule(),))..., full...)
+    main_pill = if narrow(v) && !isempty(settings)
+      tb = block_part!(() -> DrawingToolbar(of=v), v, (:toolbar, :main))
+      tb.content = Column(padding(6px, 4px), child_gap=4px, Alignment.Center, floating_bar_look()...,
+                          Row(height(30px), child_gap=2px, Alignment.Center, tool_btns..., rule(), dots..., del...),
+                          Row(height(28px), child_gap=2px, Alignment.Center, settings...))
+      tb
+    else
+      floating_pill(v, :main, tool_btns..., rule(), dots..., (isempty(settings) ? () : (rule(), settings...))..., del...)
+    end
+    Stack(width(grow=grow), height(grow=grow), Alignment.Start, background(takeoff_back()), name="Sketch",
+      reuse!(list, sketch_area(v)),
+      Column(width(grow=grow), height(grow=grow), padding(10px, 12px, 12px, 12px), Alignment.Start,
+        Row(width(grow=grow), justify=Alignment.End, top_pill),
+        Box(width(grow=grow), height(grow=grow)),
+        Row(width(grow=grow), justify=Alignment.Center, main_pill)))
   end
 end
 
@@ -502,8 +548,8 @@ end
 # A pinch on a sketch in the page doesn't make it fill the window. Only the button beside its top right corner does.
 onpinch(::SketchView, ::Pinch) = nothing
 
-"How tall the drawing is in a sketch that fills the window, when its shapes need less: its container minus the sketch's buttons"
-full_room(v::SketchView) = num(drawing_full_size(editor(v))[2] - (narrow(v) ? 76px : 38px))
+"How tall the drawing is in a sketch that fills the window, when its shapes need less: its full container height"
+full_room(v::SketchView) = num(drawing_full_size(editor(v))[2])
 
 act!(v::SketchView, action, w) = begin
   settle_number!(v)

@@ -49,7 +49,7 @@ hide_bar!(e, how::Symbol) = (how in first.(BAR_HIDINGS) && (e.hide_bar = how); s
 hides_bar(e) = e.hide_bar == :always || (e.hide_bar == :full_screen && e.full_screen)
 
 "How much room the top bar keeps at the top of the window, over the page. A bar that hides keeps none: it shows over the page."
-above_page(e) = (hides_bar(e) ? 0px : TOPBAR_H) + (agent_shows(e) ? PAGE_CARD_GAP : 0px)   # in agent mode, the page's card starts a little under the window's top
+above_page(e) = hides_bar(e) ? (agent_shows(e) ? PAGE_CARD_GAP : 0px) : bar_height(e)
 
 "What a window keeps of a top bar that hides, between frames"
 @def mutable struct HidingBar
@@ -71,10 +71,10 @@ bar_shown(e) = hides_bar(e) ? ((from, at) = bar_slid(e); eased(from, bar_out(e) 
 bar_sliding(e) = hides_bar(e) && time() - bar_slid(e)[2] < SLIDE_TIME
 
 "Where the top bar's top is: 0 while the bar shows, and as far above the window as the bar is tall while it hides"
-bar_top(e) = px(round(num((bar_shown(e) - 1) * TOPBAR_H)))
+bar_top(e) = px(round(num((bar_shown(e) - 1) * bar_height(e))))
 
 "How far down the window the top bar reaches now"
-bar_bottom(e) = TOPBAR_H + bar_top(e)
+bar_bottom(e) = bar_height(e) + bar_top(e)
 
 "Start the top bar sliding down into the window, or with `out` false, back up out of it"
 slide_bar!(e, out::Bool) = begin
@@ -167,7 +167,7 @@ bar_back(e) = begin
     # In agent mode only the page's card has a colour of its own, so the bar lies on that
     left, wide = page_card_span(e)
     paper, rule = tint === nothing ? (colours.bg, colours.line) : (tint, tint_colours!(tint).line)
-    return (Row(width(grow=grow), height(TOPBAR_H), Alignment.Start, offset_y=bar_top(e), padding(0px, 0px, 0px, left),
+    return (Row(width(grow=grow), height(bar_height(e)), Alignment.Start, offset_y=bar_top(e), padding(0px, 0px, 0px, left),
               Box(fixed(wide), height(grow=grow), background(paper), border(1px, :solid, rule)[:bottom])),)
   end
   full = filled(e)

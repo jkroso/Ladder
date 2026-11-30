@@ -475,13 +475,27 @@ describe(v::CanvasView) = begin
     # The last button puts a board that fills the window back in the page. In the page, the button beside its top
     # right corner makes it fill the window.
     full = v.full ? (block_button!(v, :full, :full, icon="fullscreen-exit", tip="Back to the page  esc"),) : ()
-    bar = block_bar(tools..., rule(), dots..., text_sizes_bar(v)..., rule(),
-                    block_button!(v, :picture, :picture, icon="image", words="Add Picture…", tip="Put a picture from a file on the board"),
-                    block_button!(v, :fit, :fit, icon="fullscreen", words="Fit", tip="Show the whole board"),
-                    Box(width(grow=grow)), live_button!(v)..., picked..., full...)
-    # In the page its tools are over the board, so that you change it where it is
-    v.full || return Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v), Column(block_look()..., clip=true, name="Canvas", bar, canvas_area(v)), wide=:grow))
-    Column(width(grow=grow), height(grow=grow), Alignment.Start, background(canvas_back()), name="Canvas", bar, canvas_area(v))
+    if !v.full
+      bar = block_bar(tools..., rule(), dots..., text_sizes_bar(v)..., rule(),
+                      block_button!(v, :picture, :picture, icon="image", words="Add Picture…", tip="Put a picture from a file on the board"),
+                      block_button!(v, :fit, :fit, icon="fullscreen", words="Fit", tip="Show the whole board"),
+                      Box(width(grow=grow)), live_button!(v)..., picked...)
+      return Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v), Column(block_look()..., clip=true, name="Canvas", bar, canvas_area(v)), wide=:grow))
+    end
+    # Fullscreen: edge-to-edge infinite canvas with SolidCraft-styled floating pill toolbars
+    live = live_button!(v)
+    top_pill = floating_pill(v, :top_actions, live..., (isempty(live) ? () : (rule(),))..., full...)
+    main_pill = floating_pill(v, :main,
+      tools..., rule(), dots..., text_sizes_bar(v)..., rule(),
+      block_button!(v, :picture, :picture, icon="image", words="Add Picture…", tip="Put a picture from a file on the board"),
+      block_button!(v, :fit, :fit, icon="fullscreen", words="Fit", tip="Show the whole board"),
+      (isempty(picked) ? () : (rule(), picked...))...)
+    Stack(width(grow=grow), height(grow=grow), Alignment.Start, background(canvas_back()), name="Canvas",
+      canvas_area(v),
+      Column(width(grow=grow), height(grow=grow), padding(10px, 12px, 12px, 12px), Alignment.Start,
+        Row(width(grow=grow), justify=Alignment.End, top_pill),
+        Box(width(grow=grow), height(grow=grow)),
+        Row(width(grow=grow), justify=Alignment.Center, main_pill)))
   end
 end
 

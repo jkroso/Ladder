@@ -451,7 +451,9 @@ show_title_trail!(e, t, w, path) = begin
   # In the page the path stays in the name's room, so it lies over nothing else of the page
   inpage && (x = clamp(x, lo, max(lo, lo + room - total)))
   x = clamp(x, start, max(start, wide - 8px - total))
-  top = inpage ? r.top + (r.height - TT_H) / 2 : bar_top(e) + (TOPBAR_H - TT_H) / 2
+  top = inpage ? r.top + (r.height - TT_H) / 2 :
+        agent_shows(e) ? bar_top(e) + PAGE_CARD_GAP + (bar_height(e) - PAGE_CARD_GAP - TT_H) / 2 :
+        bar_top(e) + (TOPBAR_H - TT_H) / 2
   popup!(w, v, anchor=(x, top), placement=:below, gap=0px, width=total, key=:title_trail, modal=false, theme=menu_theme())
   nothing
 end

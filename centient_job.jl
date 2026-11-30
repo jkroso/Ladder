@@ -203,7 +203,7 @@ describe(t::TopBar) = (inks = bar_inks(editor(t)); with_colours(() -> bar_row(t,
 bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   e = editor(t)
   # While the page shows as slides or as an app, the bar is empty. It's still what you drag to move the window.
-  (slideshow(e) === nothing && !as_app(e)) || return Row(width(grow=grow), height(TOPBAR_H), name="TopBar", offset_y=bar_top(e))
+  (slideshow(e) === nothing && !as_app(e)) || return Row(width(grow=grow), height(bar_height(e)), name="TopBar", offset_y=bar_top(e))
   b = e.buf
   # The buttons that code from the startup page adds for the page that shows, like the ones that answer an email,
   # and the ones of a page of a blog, which publish it
@@ -321,14 +321,16 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
         buttons..., (dark ? (Box(fixed(before_head), height(grow=grow)), pane_head(agent_pane(e), e)...) : (Box(width(grow=grow)),))..., arrows...))   # in agent mode, the heading of the agent's pane
   end
   # Over a page that shows the path itself, the bar ends with its left end. The page under the rest takes the clicks there.
-  inpage && return Row(fixed(left + room), height(TOPBAR_H), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., start, mark(nothing)...)
-  Row(width(grow=grow), height(TOPBAR_H), name="TopBar", offset_y=bar_top(e),
+  bh = bar_height(e)
+  card_top = dark && !full ? PAGE_CARD_GAP : 0px
+  inpage && return Row(fixed(left + room), height(bh), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., start, mark(nothing)...)
+  Row(width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e),
     mark(inks[1])...,
     start,
     mark(inks[2])...,
-    with_colours(() -> Box(width(grow=grow), height(grow=grow), clip=true, crumb), inks[2]),
+    with_colours(() -> Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true, crumb), inks[2]),
     mark(inks[3])...,
-    Row(fixed(side + beside), height(grow=grow), justify=Alignment.End, padding(0px, 10px, 0px, 0px), bar_ends(side)...),
+    Row(fixed(side + beside), height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), bar_ends(side)...),
     mark(nothing)...)
 end
 
