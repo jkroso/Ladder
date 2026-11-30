@@ -378,6 +378,15 @@ end
       @test any(a -> a.kind == :ink && a.page == 1 && !isempty(a.strokes), v.state.doc.annotations)
       PDFViews.set_tool!(v, :select; mode=:view)
 
+      # Single-clicking an annotation automatically opens the Inspector panel
+      v.inspector_open = false
+      v.selected_annot_id = ""
+      frames()
+      click(_pdf_point_window(v, 1, 430.0, 694.0))
+      frames()
+      @test v.selected_annot_id == ft_a.id
+      @test v.inspector_open == true
+
       # Rotate page 2 by 90° and reorder pages [2, 1]
       empty!(v.selected_pages)
       push!(v.selected_pages, 2)
