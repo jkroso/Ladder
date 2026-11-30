@@ -8,6 +8,7 @@
 @use "../base" exports...
 @use "../additions" exports...
 @use "../blocks/takeoff_view" exports...
+@use "../agent/window" agent_shows
 
 export __init__, full_takeoff, go_back!, go_forward!, go_place!, hidden!, ignore!, ignored_changed!,
        ignored_tick!, jump_list, last_shown, place_back, place_now, showable, step_back!,
@@ -218,6 +219,7 @@ full_takeoff(e) = (v = full_block(e); v isa TakeoffView ? v : nothing)
 
 "The block that fills the window, over the page and the sidebar and under the top bar"
 takeoff_over(e) = begin
+  agent_shows(e) && return ()
   v = full_block(e)
   v === nothing ? () : (Box(width(grow=grow), height(grow=grow), padding(above_page(e), 0px, 0px, 0px), background(colours.bg), geometry(v)),)
 end

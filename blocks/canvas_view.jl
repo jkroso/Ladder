@@ -127,6 +127,14 @@ const MOST_GLANCE = 2_000_000    # bytes: a page that's bigger shows no lines on
   full::Bool = false                       # it fills the window, over the page
   tall::px = 0px                           # how tall it was in the page when it was last laid out there
   pinned::px = 0px                         # how far the page was scrolled when it filled the window
+  batching::Bool = false                   # suppresses intermediate buffer writes inside batch!
+  batch_dirty::Bool = false                # true when batch! has pending changes to commit
+  animating::Any = nothing                 # active StrokeAnimation playing back agent strokes, or nothing
+  live::Bool = false                       # Live watch mode: auto-send turn after user finishes drawing
+  live_due::Float64 = 0.0                  # wall-clock deadline for idle debounce, or 0.0 when idle
+  live_pending::Int = 0                    # user strokes added since last Live send
+  user_added::Int = 0                      # user strokes/cards added since last agent edit
+  user_bounds::Any = nothing               # NTuple{4,Float64} bounding box of recent user additions
 end
 
 "The part of a canvas that the board is drawn in"
@@ -161,7 +169,17 @@ reread!(v::CanvasView, lines) = begin
 end
 
 "Write the board into its block. Its lines are the ones that it holds now, so it isn't read again."
-commit!(v::CanvasView) = (new = Canvases.written(v.data); v.lines = new; write_block!(v, CANVAS, new))
+commit!(v::CanvasView) = v.batching ? (v.batch_dirty = true; v) : (new = Canvases.written(v.data); v.lines = new; write_block!(v, CANVAS, new))
+
+finish_animation!(v::CanvasView) = begin
+  a = v.animating
+  a isa StrokeAnimation || return v
+  v.animating = nothing
+  isempty(a.shapes) && return v
+  append!(v.data.strokes, a.shapes)
+  commit!(v)
+  v
+end
 
 canvas_area(v::CanvasView) = block_part!(() -> CanvasArea(of=v), v, :area)
 keyboard_part(v::CanvasView) = canvas_area(v)
@@ -460,7 +478,7 @@ describe(v::CanvasView) = begin
     bar = block_bar(tools..., rule(), dots..., text_sizes_bar(v)..., rule(),
                     block_button!(v, :picture, :picture, icon="image", words="Add Picture…", tip="Put a picture from a file on the board"),
                     block_button!(v, :fit, :fit, icon="fullscreen", words="Fit", tip="Show the whole board"),
-                    Box(width(grow=grow)), picked..., full...)
+                    Box(width(grow=grow)), live_button!(v)..., picked..., full...)
     # In the page its tools are over the board, so that you change it where it is
     v.full || return Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v), Column(block_look()..., clip=true, name="Canvas", bar, canvas_area(v)), wide=:grow))
     Column(width(grow=grow), height(grow=grow), Alignment.Start, background(canvas_back()), name="Canvas", bar, canvas_area(v))
@@ -484,10 +502,14 @@ onpinch(::CanvasView, ::Pinch) = nothing
 act!(v::CanvasView, action, w) = begin
   # A button for the size of the words changes the words that are being typed, and they stay open. Any other button keeps them.
   (action isa Tuple && action[1] == :size) || finish_typing!(v)
+  drawing_active!(editor(v), v)
   if action == :delete
     delete_picked!(v)
   elseif action == :full
     return full!(v, !v.full)
+  elseif action == :live
+    v.live = !v.live
+    v.live || (v.live_due = 0.0; v.live_pending = 0)
   elseif action == :fit
     v.zoom = 0.0
   elseif action == :picture
@@ -806,11 +828,12 @@ draw(ctx, size, ui::ConcreteRect, a::CanvasArea) = begin
   (v.zoom <= 0 || (!v.full && was[3] != v.box[3])) && fit_board!(v, v.box[3], v.box[4])
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
     round_box(ctx, v.box..., 0, fill=canvas_back())
-    isempty(v.data.cards) && isempty(v.data.strokes) && v.draft === nothing &&
+    isempty(v.data.cards) && isempty(v.data.strokes) && v.draft === nothing && v.animating === nothing &&
       write_ink(ctx, readonly(e.buf) ? "Nothing is on this board" : "Click twice to write a note, or paste a picture, a link or a page",
                 v.box[1] + 16, v.box[2] + 28, Face(SANS, "", 13px, colours.faint, false))
     x0, y0 = v.box[1] - v.at[1] * v.zoom, v.box[2] - v.at[2] * v.zoom
     draw_board_ink(ctx, e, v.data, docdir(e), x0, y0, v.zoom; picked=v.picked)
+    v.animating isa StrokeAnimation && draw_stroke_animation(ctx, v.animating, x0, y0, v.zoom)
     v.draft === nothing || draw_shape(ctx, v.draft, x0, y0, v.zoom)
     draw_canvas_marks(ctx, v)
   end
@@ -1124,6 +1147,9 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
   v, w = a.of, ev.window
   # A click changes the board in the page too. With ⌥ held, the page shows the block's lines.
   v.full || !only_held(v, Keys.opt) || return nothing
+  drawing_active!(editor(v), v)
+  finish_animation!(v)
+  v.live_due = 0.0
   v.zoom > 0 || return handled
   x, y = num(w.mouse[1]), num(w.mouse[2])
   p = board_place(v, x, y)
@@ -1225,6 +1251,7 @@ canvas_drop!(v::CanvasView) = begin
     length(d.points) >= 2 || return v   # a click without a drag draws nothing
     push!(v.data.strokes, d)
     commit!(v)
+    note_user_change!(v, Sketches.bounds(d))
   elseif what == :join && moved && p isa Canvases.Card && at !== nothing
     target = card_under(v, at)
     if target === nothing
@@ -1314,7 +1341,11 @@ onmouse(v::CanvasView, ::MouseMove) = v.full || (held(v, Keys.mouse_left) && v.g
 onkey(v::CanvasView, ::KeyPress{Keys.mouse_left}) = v.full ? (focus(canvas_area(v)); handled) : nothing
 
 block_tick!(v::CanvasView) = begin
+  if v.animating isa StrokeAnimation
+    animation_done(v.animating) ? finish_animation!(v) : redraw_in!(v, 0.016)
+  end
   v.grab !== nothing && !held(v, Keys.mouse_left) && canvas_drop!(v)
+  tick_drawing_live!(v)
   w = window_of(v)
   # A click somewhere else took the keyboard from the words that were being typed. They're kept.
   v.typing !== nothing && w !== nothing && w.focus !== canvas_input(v) && finish_typing!(v)

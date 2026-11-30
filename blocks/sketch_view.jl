@@ -50,7 +50,9 @@ export SKETCH, SKETCH_TOOLS, SKETCH_SETTINGS, SKETCH_BAR, HANDLE, HANDLE_REACH, 
        SketchView, SketchArea, InkDot, sketch_colour, sketch_area, sketch_input, sketch_room, sketch_scale,
        picked_shape, new_shape, shown_settings, setting, most, stepped, number_input, set_setting!,
        settle_number!, stepper, sketch_place, sketch_measure, narrow, draw_curve, draw_shape, handle_under,
-       draw_handles, edited_shape, typed_shape, typed_index, type_words!, draw_typing, sketch_html
+       draw_handles, edited_shape, typed_shape, typed_index, type_words!, draw_typing, sketch_html,
+       StrokeAnimation, LIVE_DELAY, ANIM_SPEED, bounds_union, enqueue_animation!, finish_animation!,
+       animation_done, draw_stroke_animation, note_user_change!, clear_user_delta!, tick_drawing_live!, live_button!
 
 const SKETCH = Sketches.SKETCH
 "The tools of a sketch: the icon of each one's button, and what the button's tooltip says"
@@ -58,7 +60,7 @@ const SKETCH_TOOLS = ((:select, "cursor", "Select a shape, and drag it to move i
                       (:line, "slash-lg", "Draw a line"), (:arrow, "arrow-up-right", "Draw an arrow"), (:box, "square", "Draw a box"),
                       (:oval, "circle", "Draw an oval"), (:text, "type", "Write words: click where they go, and type them there"))
 push!(BLOCK_ICONS, "pencil", "slash-lg", "arrow-up-right", "square", "circle", "type", "trash", "cursor",
-      "border-width", "fonts", "dash", "plus", "arrows-fullscreen", "fullscreen-exit")
+      "border-width", "fonts", "dash", "plus", "arrows-fullscreen", "fullscreen-exit", "broadcast")
 """
 For each part of how a shape is drawn: its icon at the top of a sketch, what
 the tooltips of its two buttons say, and how much one click changes it.
@@ -106,6 +108,14 @@ end
   full::Bool = false                       # it fills the window, over the page
   tall::px = 0px                           # how tall it was in the page when it was last laid out there
   pinned::px = 0px                         # how far the page was scrolled when it filled the window
+  batching::Bool = false                   # suppresses intermediate buffer writes inside batch!
+  batch_dirty::Bool = false                # true when batch! has pending changes to commit
+  animating::Any = nothing                 # active StrokeAnimation playing back agent strokes, or nothing
+  live::Bool = false                       # Live watch mode: auto-send turn after user finishes drawing
+  live_due::Float64 = 0.0                  # wall-clock deadline for idle debounce, or 0.0 when idle
+  live_pending::Int = 0                    # user strokes added since last Live send
+  user_added::Int = 0                      # user shapes/strokes added since last agent edit
+  user_bounds::Any = nothing               # NTuple{4,Float64} bounding box of recent user additions
 end
 
 "The part of a sketch that's drawn in"
@@ -144,8 +154,8 @@ sketch_input(v::SketchView) = block_part!(v, :input) do
             look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
 end
 
-"How much room the sketch has from side to side: the page's text, or the window when it fills the window"
-sketch_room(v::SketchView) = v.full ? window_size(editor(v))[1] : editor(v).width
+"How much room the sketch has from side to side: the page's text, or its container when it fills the window"
+sketch_room(v::SketchView) = v.full ? drawing_full_size(editor(v))[1] : editor(v).width
 
 "How many px of the window one of the sketch's own measure is"
 sketch_scale(v::SketchView) = v.box[3] > 0 ? v.box[3] / Sketches.WIDE : num(sketch_room(v) - (v.full ? 0px : 2px)) / Sketches.WIDE
@@ -243,7 +253,191 @@ sketch_place(v::SketchView, w) = (s = sketch_scale(v); ((num(w.mouse[1]) - v.box
 sketch_measure(text, size) = num(measure(Face(SANS, "", px(size), colours.ink, false), text))
 
 "Write the sketch into its block"
-commit!(v::SketchView) = write_block!(v, SKETCH, Sketches.written(v.data))
+commit!(v::SketchView) = v.batching ? (v.batch_dirty = true; v) : write_block!(v, SKETCH, Sketches.written(v.data))
+
+# --- live stroke animation & Live watch (shared with CanvasView) -------------------------
+
+const LIVE_DELAY = 1.8      # seconds of idle after pen-up before Live watch sends a turn
+const ANIM_SPEED = 450.0    # default canvas units per second for progressive stroke playback
+const ANIM_GAP = 14.0       # virtual pen-lift gap between strokes in canvas units
+
+"A sequence of pen strokes played back progressively on a sketch or canvas, then committed in one undo step."
+mutable struct StrokeAnimation
+  shapes::Vector{Sketches.Shape}
+  lengths::Vector{Vector{Float64}}
+  starts::Vector{Float64}
+  total::Float64
+  started::Float64
+  speed::Float64
+end
+
+_stroke_cumlen(pts::Vector{Sketches.Place}) = begin
+  ls = Vector{Float64}(undef, length(pts))
+  isempty(pts) && return ls
+  ls[1] = 0.0
+  for i in 2:length(pts)
+    ls[i] = ls[i-1] + hypot(pts[i][1] - pts[i-1][1], pts[i][2] - pts[i-1][2])
+  end
+  ls
+end
+
+StrokeAnimation(shapes::Vector{Sketches.Shape}; speed::Real=ANIM_SPEED, now::Float64=time()) = begin
+  lens = [_stroke_cumlen(s.points) for s in shapes]
+  starts = Float64[]
+  cur = 0.0
+  for (i, ls) in enumerate(lens)
+    i > 1 && (cur += ANIM_GAP)
+    push!(starts, cur)
+    cur += isempty(ls) ? 0.0 : ls[end]
+  end
+  # Cap playback duration so large drawings still finish briskly (~0.25s–2.2s)
+  eff_speed = max(Float64(speed), cur / 2.2)
+  StrokeAnimation(copy(shapes), lens, starts, max(cur, 1e-6), now, eff_speed)
+end
+
+"Append additional strokes onto a running animation, or start a new one on `v`."
+enqueue_animation!(v, shapes::Vector{Sketches.Shape}; speed::Real=ANIM_SPEED, now::Float64=time()) = begin
+  isempty(shapes) && return v
+  if v.animating isa StrokeAnimation
+    a = v.animating
+    cur = a.total
+    for s in shapes
+      ls = _stroke_cumlen(s.points)
+      cur += ANIM_GAP
+      push!(a.shapes, s)
+      push!(a.lengths, ls)
+      push!(a.starts, cur)
+      cur += isempty(ls) ? 0.0 : ls[end]
+    end
+    a.total = max(cur, 1e-6)
+    rem = max(0.0, a.total - (now - a.started) * a.speed)
+    a.speed = max(a.speed, rem / 2.2)
+  else
+    v.animating = StrokeAnimation(shapes; speed=speed, now=now)
+  end
+  w = window_of(v)
+  w === nothing || redraw_in!(v, 0.016)
+  v
+end
+
+animation_done(a::StrokeAnimation, now::Float64=time()) = (now - a.started) * a.speed >= a.total
+
+"Commit all pending animated strokes immediately to `v` in a single undoable step."
+finish_animation!(v::SketchView) = begin
+  a = v.animating
+  a isa StrokeAnimation || return v
+  v.animating = nothing
+  isempty(a.shapes) && return v
+  append!(v.data.shapes, a.shapes)
+  commit!(v)
+  v
+end
+
+"Render the revealed prefix of `a` plus a subtle live ink nib indicator."
+draw_stroke_animation(ctx, a::StrokeAnimation, x0, y0, s, now::Float64=time()) = begin
+  dist = max(0.0, (now - a.started) * a.speed)
+  tip = nothing
+  for (i, shape) in enumerate(a.shapes)
+    st = a.starts[i]
+    dist < st && break
+    ls = a.lengths[i]
+    len = isempty(ls) ? 0.0 : ls[end]
+    local_d = dist - st
+    if local_d >= len || length(shape.points) < 2
+      draw_shape(ctx, shape, x0, y0, s)
+      isempty(shape.points) || (tip = (shape.points[end], shape.colour))
+    else
+      k = findlast(d -> d <= local_d, ls)
+      k = k === nothing ? 1 : min(k, length(shape.points) - 1)
+      seg = ls[k+1] - ls[k]
+      frac = seg > 1e-9 ? clamp((local_d - ls[k]) / seg, 0.0, 1.0) : 1.0
+      p1, p2 = shape.points[k], shape.points[k+1]
+      pend = (p1[1] + frac * (p2[1] - p1[1]), p1[2] + frac * (p2[2] - p1[2]))
+      pts = Sketches.Place[shape.points[1:k]; pend]
+      partial = Sketches.Shape(:pen, shape.colour, pts, "", shape.width, shape.radius, shape.size)
+      draw_shape(ctx, partial, x0, y0, s)
+      tip = (pend, shape.colour)
+      break
+    end
+  end
+  if tip !== nothing && dist < a.total
+    c = sketch_colour(tip[2])
+    px_x, px_y = Float32(x0 + tip[1][1] * s), Float32(y0 + tip[1][2] * s)
+    for (col, r) in ((RGBA(c, 0.25), 7.0f0), (c, 3.2f0))
+      p = ink(col)
+      Skia.sk_canvas_draw_circle(ctx, px_x, px_y, r, p)
+      Skia.sk_paint_delete(p)
+    end
+  end
+end
+
+"Union of two `(l, t, r, b)` bounding boxes (handling `nothing`)."
+bounds_union(a, b) = a === nothing ? b : b === nothing ? a : (min(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), max(a[4], b[4]))
+
+"Record a user-made addition with bounds `b` on `v`, updating recent-delta tracking and Live debounce."
+note_user_change!(v, b) = begin
+  e = editor(v)
+  drawing_active!(e, v)
+  v.user_added += 1
+  v.user_bounds = bounds_union(v.user_bounds, b)
+  if v.live
+    v.live_pending += 1
+    v.live_due = time() + LIVE_DELAY
+    w = window_of(v)
+    w === nothing || redraw_in!(v, 0.2)
+  end
+  v
+end
+
+clear_user_delta!(v) = (v.user_added = 0; v.user_bounds = nothing; v)
+
+"Quiet Live watch button shown on the drawing toolbar while Agent Mode is active (or while Live is on)."
+live_button!(v) = begin
+  e = editor(v)
+  ready = drawing_agent_ready(e)
+  (ready != :off || v.live) || return ()
+  words = !v.live ? "Live" : ready == :busy ? "Thinking…" : v.live_pending > 0 ? "Sending…" : "Live"
+  tip = v.live ? "Live watch is on — click to pause automatic turns after drawing" :
+                 "Live watch: automatically send your strokes to the agent after a short pause"
+  (block_button!(v, :live, :live, icon="broadcast", words=words, tip=tip, on=v.live),)
+end
+
+"Advance Live watch idle debounce in `block_tick!`, dispatching a turn when the user pauses drawing."
+tick_drawing_live!(v; now::Float64=time()) = begin
+  (v.live && v.live_pending > 0 && v.draft === nothing && v.grab === nothing) || return false
+  e = editor(v)
+  ready = drawing_agent_ready(e)
+  if ready == :off
+    v.live_due = 0.0
+    return false
+  elseif ready == :busy
+    v.live_due = now + 0.5
+    redraw_in!(v, 0.25)
+    return false
+  elseif v.live_due <= 0.0
+    v.live_due = now + LIVE_DELAY
+    redraw_in!(v, 0.25)
+    return false
+  elseif now < v.live_due
+    redraw_in!(v, min(0.25, max(0.05, v.live_due - now)))
+    return false
+  end
+  n = v.live_pending
+  b = v.user_bounds
+  v.live_pending = 0
+  v.live_due = 0.0
+  where = b === nothing ? "" : " in region [$(round(Int, b[1])), $(round(Int, b[2]))]–[$(round(Int, b[3])), $(round(Int, b[4]))]"
+  summary = "I drew $n new stroke$(n == 1 ? "" : "s")$where. Look at the snapshot and respond on the canvas."
+  snap_path = try
+    res = drawing_snapshot(v; grid=true)
+    res isa AbstractDict ? get(res, "path", nothing) : nothing
+  catch
+    nothing
+  end
+  sent = drawing_live_send!(e, v, summary, snap_path)
+  sent && clear_user_delta!(v)
+  sent
+end
 
 describe(::InkDot) = Box(fixed(22px), height(26px), name="Colour")
 
@@ -284,7 +478,7 @@ describe(v::SketchView) = begin
     full = v.full ? (block_button!(v, :full, :full, icon="fullscreen-exit", tip="Back to the page  esc"),) : ()
     tools = ([block_button!(v, tool, (:tool, tool), icon=icon, tip=tip, on=v.tool == tool) for (tool, icon, tip) in SKETCH_TOOLS]..., rule(),
              [block_part!(() -> InkDot(of=v, colour=c), v, (:ink, c)) for c in Sketches.COLOURS]..., beside...,
-             Box(width(grow=grow)),
+             Box(width(grow=grow)), live_button!(v)...,
              (v.picked > 0 ? (block_button!(v, :delete, :delete, icon="trash", tip="Take the selected shape away  Delete"),) : ())..., full...)
     # The second row is there all the time in a narrow sketch, so that the drawing stays where it is when a shape is selected
     bars = (block_bar(tools...), (narrow(v) ? (block_bar(settings..., Box(width(grow=grow))),) : ())...)
@@ -305,13 +499,14 @@ end
 # A pinch on a sketch in the page doesn't make it fill the window. Only the button beside its top right corner does.
 onpinch(::SketchView, ::Pinch) = nothing
 
-"How tall the drawing is in a sketch that fills the window, when its shapes need less: the window, under the top bar and the sketch's buttons"
-full_room(v::SketchView) = num(window_size(editor(v))[2] - above_page(editor(v)) - (narrow(v) ? 76px : 38px))
+"How tall the drawing is in a sketch that fills the window, when its shapes need less: its container minus the sketch's buttons"
+full_room(v::SketchView) = num(drawing_full_size(editor(v))[2] - (narrow(v) ? 76px : 38px))
 
 act!(v::SketchView, action, w) = begin
   settle_number!(v)
   # A button beside a number changes the words that are being typed, and they stay open. Any other button adds them first.
   (action isa Tuple && action[1] == :set) || answer!(v)
+  drawing_active!(editor(v), v)
   if action == :delete
     1 <= v.picked <= length(v.data.shapes) || return handled
     deleteat!(v.data.shapes, v.picked)
@@ -319,6 +514,9 @@ act!(v::SketchView, action, w) = begin
     commit!(v)
   elseif action == :full
     return full!(v, !v.full)
+  elseif action == :live
+    v.live = !v.live
+    v.live || (v.live_due = 0.0; v.live_pending = 0)
   elseif action[1] == :tool
     v.tool = action[2]
     v.tool == :select || (v.picked = 0)
@@ -433,7 +631,7 @@ draw(ctx, size, ui::ConcreteRect, a::SketchArea) = begin
   v.box[3] > 0 || return
   s = sketch_scale(v)
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
-    isempty(v.data.shapes) && v.draft === nothing && v.asking === nothing &&
+    isempty(v.data.shapes) && v.draft === nothing && v.asking === nothing && v.animating === nothing &&
       write_ink(ctx, readonly(editor(v).buf) ? "Nothing is drawn here" : "Drag here to draw", v.box[1] + 16, v.box[2] + 28, Face(SANS, "", 13px, colours.faint, false))
     for (k, shape) in enumerate(v.data.shapes)
       k == v.editing && continue   # words that are being changed show as they're typed
@@ -441,6 +639,7 @@ draw(ctx, size, ui::ConcreteRect, a::SketchArea) = begin
       k == v.picked && draw_shape(ctx, shape, v.box[1], v.box[2], s, glow=true)
       draw_shape(ctx, shape, v.box[1], v.box[2], s)
     end
+    v.animating isa StrokeAnimation && draw_stroke_animation(ctx, v.animating, v.box[1], v.box[2], s)
     v.draft === nothing || draw_shape(ctx, v.draft, v.box[1], v.box[2], s)
     # And it has a circle on each place that a drag moves
     chosen = picked_shape(v)
@@ -525,6 +724,9 @@ onkey(a::SketchArea, ev::KeyPress{Keys.mouse_left}) = begin
   v, w = a.of, ev.window
   # A click draws in the page too. With ⌥ held, the page shows the block's lines.
   v.full || !only_held(v, Keys.opt) || return nothing
+  drawing_active!(editor(v), v)
+  finish_animation!(v)
+  v.live_due = 0.0
   readonly(editor(v).buf) && return handled
   p = sketch_place(v, w)
   twice = click_twice!(v, num(w.mouse[1]), num(w.mouse[2]))
@@ -587,6 +789,7 @@ drop!(v::SketchView) = begin
     (d.kind == :pen ? length(d.points) < 2 : Sketches.slight(d)) && return v
     push!(v.data.shapes, d)
     commit!(v)
+    note_user_change!(v, Sketches.bounds(d))
   elseif g !== nothing && g[2]
     commit!(v)
   end
@@ -607,8 +810,10 @@ answer!(v::SketchView) = begin
     isempty(words) ? (deleteat!(v.data.shapes, k); v.picked = 0) : (old.text = words)
     commit!(v)
   elseif k == 0 && !isempty(words)
-    push!(v.data.shapes, new_shape(v, :text, [p], words))
+    shape = new_shape(v, :text, [p], words)
+    push!(v.data.shapes, shape)
     commit!(v)
+    note_user_change!(v, Sketches.bounds(shape, sketch_measure))
   end
   handled
 end
@@ -644,7 +849,11 @@ end
 onscroll(v::SketchView, ::MouseScroll) = v.full ? handled : nothing
 
 block_tick!(v::SketchView) = begin
+  if v.animating isa StrokeAnimation
+    animation_done(v.animating) ? finish_animation!(v) : redraw_in!(v, 0.016)
+  end
   (v.draft !== nothing || v.grab !== nothing) && !held(v, Keys.mouse_left) && drop!(v)
+  tick_drawing_live!(v)
   # A click somewhere else took the keyboard from the words that were being typed. They're added.
   w = window_of(v)
   v.asking !== nothing && w !== nothing && w.focus !== sketch_input(v) && answer!(v)

@@ -30,7 +30,7 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
        tool_words, tool_icon, ACP_COMMAND, AcpTalk, ACP_OPTIONS, speaks_acp, by_turns, acp_call!, acp_reply!,
        acp_start!, acp_session!, acp_model!, acp_ready!, acp_failed!, acp_prompt!, acp_message, acp_stop!,
        acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!, has_code,
-       agent_shown, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, code_asks!,
+       agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, code_asks!,
        release_code!, code_config, code_servers, code_step, code_tool, guide_once!, BRIEF_CODE, BRIEF_SHOWN,
        TURN_COMMAND, TOOL_NAMES, turn_command, turn_options, fault_line, turn_ended!, more_words!, end_words!,
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
@@ -1042,12 +1042,70 @@ end
 "True when the agent of the session `s` has the tool that runs Julia code in Ladder: its program stays for the session, and takes a tool from Ladder"
 has_code(s::AgentSession) = !s.turns
 
+"The drawing block (`SketchView` or `CanvasView`) that the user last interacted with in this window"
+@def mutable struct ActiveDrawing
+  last::Any = nothing
+  path::String = ""
+end
+
+drawing_active!(e::Editor, v) = begin
+  st = state_of(e, ActiveDrawing)
+  st.last = v
+  st.path = e.buf.path
+  nothing
+end
+
+_has_offer(x) = x !== nothing && (!isempty(Offer.about(x)) || !isempty(Offer.tools(x)))
+
+_block_on_page(e, v) = any(pairs(e.nodes)) do (key, node)
+  node === v && key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path
+end
+
 """
-The thing that the page of `e` shows, for an agent: what `page_view` gives
-for the page's file or folder, or else the file's or the folder's object.
-It's nothing for a page of text, which an agent changes in its file.
+The active offered block view on the current Markdown page of `e`, or nothing.
+Prefers: (1) fullscreen block, (2) focused block, (3) last interacted block,
+(4) block enclosing the caret, or (5) the sole offered block on the page.
+"""
+active_block(e) = begin
+  e.buf.view == :markdown || return nothing
+  fb = full_block(e)
+  _has_offer(fb) && return fb
+  w = window_of(e)
+  if w !== nothing && w.focus !== nothing
+    node = w.focus
+    for _ in 1:8
+      node === nothing && break
+      if hasproperty(node, :of) && _has_offer(node.of) && _block_on_page(e, node.of)
+        return node.of
+      end
+      _has_offer(node) && _block_on_page(e, node) && return node
+      node = hasproperty(node, :parent) ? getproperty(node, :parent) : nothing
+    end
+  end
+  st = state_of(e, ActiveDrawing)
+  st.path == e.buf.path && _has_offer(st.last) && _block_on_page(e, st.last) && return st.last
+  found = Any[]
+  caret_line = e.buf.caret[1]
+  for (key, node) in e.nodes
+    key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path || continue
+    _has_offer(node) || continue
+    if hasproperty(node, :first) && hasproperty(node, :last) && node.first > 0 && node.first <= caret_line <= node.last
+      return node
+    end
+    push!(found, node)
+  end
+  length(found) == 1 ? found[1] : nothing
+end
+
+"""
+The thing that the page of `e` shows, for an agent: an active offered block
+(like a fullscreen or focused `SketchView` / `CanvasView`), or what `page_view`
+gives for the page's file or folder, or else the file's or the folder's object.
+It's nothing for a plain page of text, which an agent changes in its file.
 """
 agent_shown(e) = begin
+  b = active_block(e)
+  b === nothing || return b
   o = page_object(e)
   o === nothing && return nothing
   v = page_view(e, o)

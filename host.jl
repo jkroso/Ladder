@@ -48,7 +48,8 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
        cut_page, video_shown, videos, unsaved_videos, close_videos!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, image_tick!, art_preview,
-       folder_pages!, find_object_again!, folder_preview_path
+       folder_pages!, find_object_again!, folder_preview_path,
+       drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
 
 "The editor of the window that `node`, a part of a page, is part of"
 function editor end
@@ -987,4 +988,19 @@ function find_object_again! end
 
 "The file inside a special folder that a `view` block previews instead of listing the folder, or nothing."
 folder_preview_path(::Any) = nothing
+
+"Record `v` as the last interacted drawing block (`SketchView` or `CanvasView`) on editor `e`."
+drawing_active!(e, v) = nothing
+
+"Send a Live-watch turn for drawing block `v` on editor `e` with `summary` and optional `snapshot_path`."
+drawing_live_send!(e, v, summary::AbstractString, snapshot_path::Union{Nothing,AbstractString}=nothing) = false
+
+"Status of the agent pane beside `e`: `:off` (not in agent mode), `:idle` (ready), or `:busy` (mid-turn)."
+drawing_agent_ready(e) = :off
+
+"Available `(width, height)` in px for a fullscreen block on editor `e` (respecting PageCard in agent mode)."
+function drawing_full_size end
+
+"Render a clean offscreen PNG snapshot of drawing block `v`, returning its metadata Dict."
+function drawing_snapshot end
 

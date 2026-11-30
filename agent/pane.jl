@@ -685,7 +685,9 @@ page_context(e) = begin
       "$range Its exact text:\n<selection>\n$words\n</selection>"
   end
   caret = "The caret is on line $n, column $(b.caret[2] + 1)" * (isempty(under) ? "" : ", under the heading \"$under\"") * "."
-  told = "<ladder>\n$shows$seen\n$caret\n$picked\n</ladder>"
+  shown = agent_shown(e)
+  now = shown === nothing ? "" : Offer.status(shown)
+  told = "<ladder>\n$shows$seen\n$caret\n$picked$(isempty(now) ? "" : "\n" * now)\n</ladder>"
   # The few words for you say that a selection goes too
   some = lo == hi ? "" : lo[1] == hi[1] ? " · selection" : " · $(hi[1] - lo[1] + 1) lines selected"
   ((isempty(under) ? name(b) : under) * some, told)
@@ -882,6 +884,40 @@ send_words!(p::AgentPane) = begin
   typing && focus(p.field)
   redraw_in!(e, SOON)
   nothing
+end
+
+drawing_agent_ready(e::Editor) = begin
+  agent_shows(e) || return :off
+  p = state_of(e, AgentMode).pane
+  p isa AgentPane || return :off
+  s = p.session
+  s === nothing && return :idle
+  running(s) ? :busy : :idle
+end
+
+drawing_live_send!(e::Editor, v, summary::AbstractString, snapshot_path::Union{Nothing,AbstractString}=nothing) = begin
+  drawing_agent_ready(e) == :idle || return false
+  p = agent_pane(e)
+  b = e.buf
+  s = try
+    writes(b) && (dirty(b) || !isfile(b.path)) && save!(b)
+    session!(p, e)
+  catch err
+    p.error = err isa ErrorException ? err.msg : sprint(showerror, err)
+    redraw_in!(e, SOON)
+    return false
+  end
+  running(s) && return false
+  p.error = ""
+  about, told = pane_context(p, e)
+  changes = changes_told(s)
+  guide = on_page(p) ? "" : guide_once!(s, e)
+  pics = (snapshot_path !== nothing && isfile(snapshot_path)) ? String[String(snapshot_path)] : String[]
+  say!(s, String(summary), about, join(filter(!isempty, [guide, told, changes]), "\n\n"); pictures=pics)
+  foreach(it -> it isa AgentReply && (it.saw = nothing), s.items)
+  p.follow = true
+  redraw_in!(e, SOON)
+  true
 end
 
 # --- the words that you gave before ---

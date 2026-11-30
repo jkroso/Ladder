@@ -378,10 +378,15 @@ describe(c::PageCard) = begin
   # A page that shows the file's path itself, like a SolidCraft design, starts at the card's top: see `under_bar`.
   tint = bar_tint(e)
   left, right = page_card_round(e)
+  fb = full_block(e)
+  content = fb === nothing ? node!(Page, e, :page) : geometry(fb)
   Column(fixed(page_card_wide(e)), height(grow=grow), Alignment.Start, radius(left, right, right, left), background(colours.bg), clip=true, name="Page card",
     Box(width(grow=grow), height(under_bar(e) - PAGE_CARD_GAP), (tint === nothing ? () : (background(tint),))...),
-    node!(Page, e, :page))
+    content)
 end
+
+drawing_full_size(e::Editor) = agent_shows(e) ? (page_card_wide(e), max(window_size(e)[2] - under_bar(e) - PAGE_CARD_GAP, 1px)) :
+  (window_size(e)[1], max(window_size(e)[2] - above_page(e), 1px))
 
 # A box cuts its children off at its straight edges. So what the page shows in the card's corners, like a picture
 # that's as wide as the card, is painted over with the glass, and then a thin line goes round the card.
