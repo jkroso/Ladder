@@ -287,3 +287,109 @@ end
     Pasteboard.other[] = prev_pb
   end
 end
+
+@testset "Select All, multi-selection, and context menu" begin
+  prev_pb = Pasteboard.other[]
+  Sys.isapple() && (Pasteboard.other[] = Pasteboard.private_board())
+  pick_menu(name) = begin
+    menu = only(p for p in popups(w) if p.key == :menu)
+    k = findfirst(==(name), menu.content.items)
+    k === nothing && error("Menu missing '$name': $(menu.content.items)")
+    click((round(Int, menu.scene.left.value) + 40, round(Int, menu.scene.top.value) + 1 + 28 * (k - 1) + 14))
+    frames()
+  end
+  try
+    # --- CanvasView: ⌘A, Esc, full_block select_all!, right-click menu, multi copy/paste/dup/delete ---
+    K.full!(cv, true); frames()
+    cv.tool = :pen
+    K.clear_canvas_selection!(cv)
+    total_c = length(cv.data.cards)
+    total_s = length(cv.data.strokes)
+    @test total_c >= 1 && total_s >= 1
+
+    # ⌘A selects every card and stroke and switches to :select
+    key(Keys.a, Keys.cmd)
+    @test cv.tool == :select
+    @test length(K.canvas_selected(cv)) == total_c + total_s
+
+    # Esc clears the entire multi-selection
+    key(Keys.escape)
+    @test isempty(K.canvas_selected(cv)) && cv.picked === nothing
+
+    # Global select_all!(e) while fullscreen delegates to CanvasView
+    K.focus(e); frames()
+    K.select_all!(e); frames()
+    @test length(K.canvas_selected(cv)) == total_c + total_s
+
+    # Right-click context menu on CanvasArea shows Select All and runs it
+    K.clear_canvas_selection!(cv); frames()
+    r = rect(cv.parts[:area])
+    mx, my = round(Int, K.num(r.left + r.width / 2)), round(Int, K.num(r.top + r.height / 2))
+    at((mx, my))
+    key(Keys.mouse_right)
+    menu = only(p for p in popups(w) if p.key == :menu)
+    @test "Select All" in menu.content.items
+    pick_menu("Select All")
+    @test length(K.canvas_selected(cv)) == total_c + total_s
+
+    # Multi-selection copy + paste clones every selected card & stroke
+    key(Keys.c, Keys.cmd)
+    key(Keys.v, Keys.cmd)
+    @test length(cv.data.cards) == 2 * total_c
+    @test length(cv.data.strokes) == 2 * total_s
+    @test length(K.canvas_selected(cv)) == total_c + total_s
+
+    # Delete removes all selected items in ONE undoable step
+    key(Keys.backspace)
+    @test length(cv.data.cards) == total_c && length(cv.data.strokes) == total_s
+    K.undo!(e.buf); frames()
+    @test length(cv.data.cards) == 2 * total_c && length(cv.data.strokes) == 2 * total_s
+    # Clean back to original count
+    K.undo!(e.buf); frames()
+    @test length(cv.data.cards) == total_c && length(cv.data.strokes) == total_s
+    K.full!(cv, false); frames()
+
+    # --- SketchView: ⌘A, Esc, full_block select_all!, right-click menu, multi copy/paste/dup/delete ---
+    K.full!(sv, true); frames()
+    sv.tool = :pen
+    K.clear_selection!(sv)
+    total_sh = length(sv.data.shapes)
+    @test total_sh >= 2
+
+    key(Keys.a, Keys.cmd)
+    @test sv.tool == :select
+    @test length(K.selected_indices(sv)) == total_sh
+
+    key(Keys.escape)
+    @test isempty(K.selected_indices(sv)) && sv.picked == 0
+
+    K.focus(e); frames()
+    K.select_all!(e); frames()
+    @test length(K.selected_indices(sv)) == total_sh
+
+    # Right-click context menu on SketchArea shows Select All and runs it
+    K.clear_selection!(sv); frames()
+    sr = rect(sv.parts[:area])
+    smx, smy = round(Int, K.num(sr.left + sr.width / 2)), round(Int, K.num(sr.top + sr.height / 2))
+    at((smx, smy))
+    key(Keys.mouse_right)
+    smenu = only(p for p in popups(w) if p.key == :menu)
+    @test "Select All" in smenu.content.items
+    pick_menu("Select All")
+    @test length(K.selected_indices(sv)) == total_sh
+
+    # Multi-selection duplicate + delete + single undo
+    key(Keys.d, Keys.cmd)
+    @test length(sv.data.shapes) == 2 * total_sh
+    @test length(K.selected_indices(sv)) == total_sh
+    key(Keys.backspace)
+    @test length(sv.data.shapes) == total_sh
+    K.undo!(e.buf); frames()
+    @test length(sv.data.shapes) == 2 * total_sh
+    K.undo!(e.buf); frames()
+    @test length(sv.data.shapes) == total_sh
+    K.full!(sv, false); frames()
+  finally
+    Pasteboard.other[] = prev_pb
+  end
+end

@@ -38,7 +38,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus tabbed! with_theme handled draw ui ishovered cursor redraw_in! MouseScroll Pinch with_clip skia_font onpinch TextInput SVGPath Icon icon_cache
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus tabbed! with_theme handled draw ui ishovered cursor redraw_in! MouseScroll Pinch with_clip skia_font onpinch TextInput SVGPath Icon icon_cache system_menu
 @use "../files/pictures" picture
 @use "../markdown" words
 @use "./sheet" parts
@@ -55,8 +55,9 @@ export SKETCH, SKETCH_TOOLS, SKETCH_SETTINGS, SKETCH_BAR, HANDLE, HANDLE_REACH, 
        draw_handles, edited_shape, typed_shape, typed_index, type_words!, draw_typing, sketch_html,
        StrokeAnimation, LIVE_DELAY, ANIM_SPEED, bounds_union, enqueue_animation!, finish_animation!,
        animation_done, draw_stroke_animation, note_user_change!, clear_user_delta!, tick_drawing_live!, live_button!,
-       DrawingToolbar, floating_pill, floating_bar_look,
-       DRAWING_CLIP, clip_write!, clip_read, copy_drawing!, copied_drawing, copy_sketch!, paste_sketch!, duplicate_sketch!
+       DrawingToolbar, floating_pill, floating_bar_look, DRAWING_MENU,
+       DRAWING_CLIP, clip_write!, clip_read, copy_drawing!, copied_drawing, copy_sketch!, paste_sketch!, duplicate_sketch!,
+       selected_indices, is_selected, clear_selection!, select_all_sketch!, sketch_context_menu!
 
 const SKETCH = Sketches.SKETCH
 "The tools of a sketch: the icon of each one's button, and what the button's tooltip says"
@@ -100,6 +101,7 @@ end
   next::Dict{Symbol,Float64} = Dict(:width => Sketches.WIDTH, :radius => Sketches.RADIUS, :size => Sketches.TEXT_SIZE)
   draft::Any = nothing                     # the shape that's being drawn, or nothing
   picked::Int = 0                          # the place of the shape that's selected, or 0
+  selected::Set{Int} = Set{Int}()          # multi-selected shape indices (e.g. Select All or Shift-click)
   # A drag of the selected shape: where the mouse was last, whether the shape has changed, and the number of
   # the circle that's dragged, or 0 when the whole shape is
   grab::Any = nothing
@@ -162,9 +164,21 @@ reread!(v::SketchView, lines) = begin
   lines == v.lines && return v
   v.lines = lines
   v.data = Sketches.sketch(lines)
-  v.picked = min(v.picked, length(v.data.shapes))
+  n = length(v.data.shapes)
+  v.picked = min(v.picked, n)
+  filter!(i -> 1 <= i <= n, v.selected)
   v
 end
+
+"Sorted list of selected shape indices in `v` (union of `v.selected` and `v.picked`)."
+selected_indices(v::SketchView) = begin
+  n = length(v.data.shapes)
+  s = Set{Int}(i for i in v.selected if 1 <= i <= n)
+  1 <= v.picked <= n && push!(s, v.picked)
+  sort!(collect(s))
+end
+is_selected(v::SketchView, k::Int) = k == v.picked || k in v.selected
+clear_selection!(v::SketchView) = (v.picked = 0; empty!(v.selected); v)
 
 "The colour that a sketch draws the colour called `name` in"
 sketch_colour(name::Symbol) = begin
@@ -483,11 +497,17 @@ end
 
 cursor(::InkDot) = :hand
 
-# A click on a colour gives it to the shape that's selected, and to the shapes that are drawn next
+# A click on a colour gives it to the selected shape(s), and to the shapes that are drawn next
 onkey(d::InkDot, ::KeyPress{Keys.mouse_left}) = begin
   v = d.of
   v.colour = d.colour
-  v.picked > 0 && (v.data.shapes[v.picked].colour = d.colour; commit!(v))
+  sel = selected_indices(v)
+  if !isempty(sel)
+    for i in sel
+      v.data.shapes[i].colour = d.colour
+    end
+    commit!(v)
+  end
   v.asking === nothing || focus(sketch_input(v))   # the words that are being typed take the colour, and the keyboard stays with them
   handled
 end
@@ -508,11 +528,11 @@ describe(v::SketchView) = begin
     full = v.full ? (block_button!(v, :full, :full, icon="fullscreen-exit", tip="Back to the page  esc"),) : ()
     dots = [block_part!(() -> InkDot(of=v, colour=c), v, (:ink, c)) for c in Sketches.COLOURS]
     tool_btns = [block_button!(v, tool, (:tool, tool), icon=icon, tip=tip, on=v.tool == tool) for (tool, icon, tip) in SKETCH_TOOLS]
-    del = v.picked > 0 ? (rule(), block_button!(v, :delete, :delete, icon="trash", tip="Take the selected shape away  Delete")) : ()
+    del = !isempty(selected_indices(v)) ? (rule(), block_button!(v, :delete, :delete, icon="trash", tip="Take the selected shape away  Delete")) : ()
     if !v.full
       tools = (tool_btns..., rule(), dots..., beside...,
                Box(width(grow=grow)), live_button!(v)...,
-               (v.picked > 0 ? (block_button!(v, :delete, :delete, icon="trash", tip="Take the selected shape away  Delete"),) : ())...)
+               (!isempty(selected_indices(v)) ? (block_button!(v, :delete, :delete, icon="trash", tip="Take the selected shape away  Delete"),) : ())...)
       # The second row is there all the time in a narrow sketch, so that the drawing stays where it is when a shape is selected
       bars = (block_bar(tools...), (narrow(v) ? (block_bar(settings..., Box(width(grow=grow))),) : ())...)
       return Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v), Column(block_look()..., clip=true, name="Sketch", bars..., sketch_area(v)), wide=:grow))
@@ -541,7 +561,7 @@ end
 
 "In the page a sketch shows only its drawing, so words that were being typed are added and no shape stays selected."
 before_fill!(v::SketchView, on::Bool) = begin
-  on || (settle_number!(v); answer!(v); v.picked = 0; v.draft = v.grab = nothing)
+  on || (settle_number!(v); answer!(v); clear_selection!(v); v.draft = v.grab = nothing)
   v.box = (0.0, 0.0, 0.0, 0.0)   # it's another size now, so how big it's drawn is worked out afresh
 end
 
@@ -557,9 +577,12 @@ act!(v::SketchView, action, w) = begin
   (action isa Tuple && action[1] == :set) || answer!(v)
   drawing_active!(editor(v), v)
   if action == :delete
-    1 <= v.picked <= length(v.data.shapes) || return handled
-    deleteat!(v.data.shapes, v.picked)
-    v.picked = 0
+    sel = selected_indices(v)
+    isempty(sel) && return handled
+    for i in reverse(sel)
+      deleteat!(v.data.shapes, i)
+    end
+    clear_selection!(v)
     commit!(v)
   elseif action == :full
     return full!(v, !v.full)
@@ -568,7 +591,7 @@ act!(v::SketchView, action, w) = begin
     v.live || (v.live_due = 0.0; v.live_pending = 0)
   elseif action[1] == :tool
     v.tool = action[2]
-    v.tool == :select || (v.picked = 0)
+    v.tool == :select || clear_selection!(v)
   elseif action[1] == :set
     # A button beside a number changes it for the shape that's selected, and for the shapes that are drawn next
     _, name, up = action
@@ -684,14 +707,14 @@ draw(ctx, size, ui::ConcreteRect, a::SketchArea) = begin
       write_ink(ctx, readonly(editor(v).buf) ? "Nothing is drawn here" : "Drag here to draw", v.box[1] + 16, v.box[2] + 28, Face(SANS, "", 13px, colours.faint, false))
     for (k, shape) in enumerate(v.data.shapes)
       k == v.editing && continue   # words that are being changed show as they're typed
-      # The shape that's selected glows
-      k == v.picked && draw_shape(ctx, shape, v.box[1], v.box[2], s, glow=true)
+      # Selected shapes glow
+      is_selected(v, k) && draw_shape(ctx, shape, v.box[1], v.box[2], s, glow=true)
       draw_shape(ctx, shape, v.box[1], v.box[2], s)
     end
     v.animating isa StrokeAnimation && draw_stroke_animation(ctx, v.animating, v.box[1], v.box[2], s)
     v.draft === nothing || draw_shape(ctx, v.draft, v.box[1], v.box[2], s)
-    # And it has a circle on each place that a drag moves
-    chosen = picked_shape(v)
+    # Single selected shape has a circle on each place that a drag moves
+    chosen = length(selected_indices(v)) == 1 ? picked_shape(v) : nothing
     chosen === nothing || draw_handles(ctx, v, chosen, s)
     v.asking === nothing || draw_typing(ctx, v, s)
   end
@@ -793,17 +816,33 @@ onkey(a::SketchArea, ev::KeyPress{Keys.mouse_left}) = begin
   words = k !== nothing && v.data.shapes[k].kind == :text
   if v.tool == :select
     # A circle of the shape that's selected is taken before a shape is
-    h = handle_under(v, w)
+    h = length(selected_indices(v)) <= 1 ? handle_under(v, w) : nothing
     h === nothing || (k = v.picked)
     # Two clicks on words change them where they are
-    h === nothing && words && twice && return type_words!(v, v.data.shapes[k].points[1], k, p)
-    v.picked = something(k, 0)
-    v.grab = k === nothing ? nothing : (p, false, something(h, 0))
+    h === nothing && words && twice && return (empty!(v.selected); type_words!(v, v.data.shapes[k].points[1], k, p))
+    if only_held(ev, Keys.shft) && h === nothing && k !== nothing
+      cur = Set(selected_indices(v))
+      k in cur ? delete!(cur, k) : push!(cur, k)
+      v.selected = cur
+      v.picked = isempty(cur) ? 0 : (k in cur ? k : maximum(cur))
+      v.grab = nothing
+    else
+      if k === nothing
+        clear_selection!(v)
+      elseif !(k in v.selected && h === nothing)
+        empty!(v.selected)
+        v.picked = k
+      else
+        v.picked = k
+      end
+      v.grab = k === nothing ? nothing : (p, false, something(h, 0))
+    end
   elseif v.tool == :text
+    empty!(v.selected)
     # A click on words changes them. Anywhere else, new words go where the click was: the middle of their height is at the mouse.
     words ? type_words!(v, v.data.shapes[k].points[1], k, p) : type_words!(v, (p[1], p[2] + 0.35v.next[:size]))
   else
-    v.picked = 0
+    clear_selection!(v)
     v.draft = new_shape(v, v.tool, v.tool == :pen ? [p] : [p, p])
   end
   handled
@@ -821,8 +860,15 @@ onmouse(a::SketchArea, ev::MouseMove) = begin
   elseif (shape = picked_shape(v)) !== nothing
     from, _, h = v.grab
     (p == from) && return handled
-    # A circle goes where the mouse is, and takes its place of the shape with it. Without one, the whole shape moves.
-    h == 0 ? Sketches.move!(shape, p[1] - from[1], p[2] - from[2]) : Sketches.pull!(shape, h, p)
+    # A circle goes where the mouse is, and takes its place of the shape with it. Without one, all selected shapes move.
+    if h == 0
+      dx, dy = p[1] - from[1], p[2] - from[2]
+      for i in selected_indices(v)
+        Sketches.move!(v.data.shapes[i], dx, dy)
+      end
+    else
+      Sketches.pull!(shape, h, p)
+    end
     v.grab = (p, true, h)
   end
   handled   # the drag is the sketch's, so the page's text doesn't select
@@ -929,7 +975,7 @@ end
 onkey(a::SketchArea, ev::KeyPress{Keys.escape}) = begin
   unmodified(ev) || return nothing
   v = a.of
-  v.picked > 0 && return (v.picked = 0; handled)
+  !isempty(selected_indices(v)) && return (clear_selection!(v); handled)
   v.tool == :select || return (v.tool = :select; handled)
   v.full ? full!(v, false) : nothing
 end
@@ -953,24 +999,48 @@ copied_drawing(text::AbstractString) = begin
   c !== nothing && c.text == String(strip(text)) ? c : nothing
 end
 
-"Copy (or cut) the selected shape of `v` onto the clipboard."
+"Select all shapes in `v`."
+select_all_sketch!(v::SketchView) = begin
+  answer!(v)
+  settle_number!(v)
+  v.tool = :select
+  n = length(v.data.shapes)
+  v.selected = n > 1 ? Set(1:n) : Set{Int}()
+  v.picked = n
+  focus(sketch_area(v))
+  handled
+end
+
+"Copy (or cut) all selected shapes of `v` onto the clipboard."
 copy_sketch!(v::SketchView; cut::Bool=false) = begin
-  s = picked_shape(v)
-  s === nothing && return handled
-  lines = Sketches.written(Sketches.Sketch([s], String[]))
+  sel = selected_indices(v)
+  isempty(sel) && return handled
+  items = [v.data.shapes[i] for i in sel]
+  lines = Sketches.written(Sketches.Sketch(items, String[]))
   isempty(lines) && return handled
-  copy_drawing!(editor(v), :shape, s, lines[1])
+  if length(items) == 1
+    copy_drawing!(editor(v), :shape, items[1], lines[1])
+  else
+    copy_drawing!(editor(v), :shapes, items, join(lines, "\n"))
+  end
   if cut && !readonly(editor(v).buf)
-    deleteat!(v.data.shapes, v.picked)
-    v.picked = 0
+    for i in reverse(sel)
+      deleteat!(v.data.shapes, i)
+    end
+    clear_selection!(v)
     commit!(v)
   end
   handled
 end
 
-_place_pasted_shape!(v::SketchView, s::Sketches.Shape, w, n::Int) = begin
-  l, t, r, b = Sketches.bounds(s, sketch_measure)
-  cx, cy = (l + r) / 2, (t + b) / 2
+_place_pasted_shapes!(v::SketchView, shapes::Vector{Sketches.Shape}, w, n::Int) = begin
+  isempty(shapes) && return shapes
+  b = nothing
+  for s in shapes
+    b = bounds_union(b, Sketches.bounds(s, sketch_measure))
+  end
+  l, t, r, bot = b
+  cx, cy = (l + r) / 2, (t + bot) / 2
   mx, my = w === nothing ? (-1e9, -1e9) : (num(w.mouse[1]), num(w.mouse[2]))
   in_box = v.box[3] > 0 && v.box[1] <= mx <= v.box[1] + v.box[3] && v.box[2] <= my <= v.box[2] + v.box[4]
   dx, dy = if in_box
@@ -979,67 +1049,126 @@ _place_pasted_shape!(v::SketchView, s::Sketches.Shape, w, n::Int) = begin
   else
     (20.0 * n, 20.0 * n)
   end
-  # Keep horizontally within the 720-wide sketch canvas
   if l + dx < 4.0
     dx = 4.0 - l
   elseif r + dx > Sketches.WIDE - 4.0
     dx = Sketches.WIDE - 4.0 - r
   end
   t + dy < 4.0 && (dy = 4.0 - t)
-  Sketches.move!(s, dx, dy)
+  for s in shapes
+    Sketches.move!(s, dx, dy)
+  end
+  shapes
 end
 
-"Paste a copied shape (or valid sketch lines from the clipboard) into `v`."
+"Paste copied shape(s) (or valid sketch lines from the clipboard) into `v`."
 paste_sketch!(v::SketchView, w) = begin
   readonly(editor(v).buf) && return handled
   finish_animation!(v)
   text = clip_read()
   isempty(text) && return handled
   c = copied_drawing(text)
-  if c !== nothing && c.kind == :shape
+  if c !== nothing && c.kind in (:shape, :shapes)
     n = c.pastes + 1
     DRAWING_CLIP[] = (text=c.text, kind=c.kind, item=c.item, pastes=n)
-    s = deepcopy(c.item)
-    _place_pasted_shape!(v, s, w, n)
-    push!(v.data.shapes, s)
+    clones = c.kind == :shape ? Sketches.Shape[deepcopy(c.item)] : Sketches.Shape[deepcopy(s) for s in c.item]
+    _place_pasted_shapes!(v, clones, w, n)
+    first_i = length(v.data.shapes) + 1
+    append!(v.data.shapes, clones)
+    v.selected = length(clones) > 1 ? Set(first_i:length(v.data.shapes)) : Set{Int}()
     v.picked = length(v.data.shapes)
     commit!(v)
-    note_user_change!(v, Sketches.bounds(s, sketch_measure))
+    for s in clones
+      note_user_change!(v, Sketches.bounds(s, sketch_measure))
+    end
     return handled
   end
   parsed = Sketches.sketch(split(text, '\n'))
   if !isempty(parsed.shapes) && isempty(parsed.other)
-    for s in parsed.shapes
-      _place_pasted_shape!(v, s, w, 1)
-      push!(v.data.shapes, s)
-      note_user_change!(v, Sketches.bounds(s, sketch_measure))
-    end
+    _place_pasted_shapes!(v, parsed.shapes, w, 1)
+    first_i = length(v.data.shapes) + 1
+    append!(v.data.shapes, parsed.shapes)
+    v.selected = length(parsed.shapes) > 1 ? Set(first_i:length(v.data.shapes)) : Set{Int}()
     v.picked = length(v.data.shapes)
     commit!(v)
+    for s in parsed.shapes
+      note_user_change!(v, Sketches.bounds(s, sketch_measure))
+    end
   end
   handled
 end
 
-"Duplicate the selected shape of `v` in place with a slight offset."
+"Duplicate the selected shape(s) of `v` in place with a slight offset."
 duplicate_sketch!(v::SketchView) = begin
   readonly(editor(v).buf) && return handled
-  s = picked_shape(v)
-  s === nothing && return handled
+  sel = selected_indices(v)
+  isempty(sel) && return handled
   finish_animation!(v)
-  clone = deepcopy(s)
-  _place_pasted_shape!(v, clone, nothing, 1)
-  push!(v.data.shapes, clone)
+  clones = Sketches.Shape[deepcopy(v.data.shapes[i]) for i in sel]
+  _place_pasted_shapes!(v, clones, nothing, 1)
+  first_i = length(v.data.shapes) + 1
+  append!(v.data.shapes, clones)
+  v.selected = length(clones) > 1 ? Set(first_i:length(v.data.shapes)) : Set{Int}()
   v.picked = length(v.data.shapes)
   commit!(v)
-  note_user_change!(v, Sketches.bounds(clone, sketch_measure))
+  for s in clones
+    note_user_change!(v, Sketches.bounds(s, sketch_measure))
+  end
   handled
+end
+
+const DRAWING_MENU = ["Cut", "Copy", "Paste", "Duplicate", "-", "Delete", "-", "Select All"]
+
+"Open the native context menu for `v` on right-click."
+sketch_context_menu!(v::SketchView, w) = begin
+  e = editor(v)
+  ro = readonly(e.buf)
+  has_sel = !isempty(selected_indices(v))
+  has_any = !isempty(v.data.shapes)
+  off = Int[]
+  for (i, label) in enumerate(DRAWING_MENU)
+    if label == "Copy" && !has_sel
+      push!(off, i)
+    elseif label in ("Cut", "Duplicate", "Delete") && (ro || !has_sel)
+      push!(off, i)
+    elseif label == "Paste" && ro
+      push!(off, i)
+    elseif label == "Select All" && !has_any
+      push!(off, i)
+    end
+  end
+  act(i...) = begin
+    item = get(DRAWING_MENU, last(i), "")
+    item == "Cut" ? copy_sketch!(v; cut=true) :
+    item == "Copy" ? copy_sketch!(v) :
+    item == "Paste" ? paste_sketch!(v, w) :
+    item == "Duplicate" ? duplicate_sketch!(v) :
+    item == "Delete" ? act!(v, :delete, w) :
+    item == "Select All" ? select_all_sketch!(v) : nothing
+    redraw_in!(v, 0.001)
+  end
+  system_menu(w, DRAWING_MENU, act; off) || drawn_menu!(w, DRAWING_MENU, act; off)
+  handled
+end
+
+onkey(a::SketchArea, ev::KeyPress{Keys.mouse_right}) = begin
+  v, w = a.of, ev.window
+  focus(a)
+  p = sketch_place(v, w)
+  k = Sketches.hit(v.data, p, 7.0, sketch_measure)
+  if k !== nothing && !is_selected(v, k)
+    empty!(v.selected)
+    v.picked = k
+  end
+  sketch_context_menu!(v, w)
 end
 
 onkey(a::SketchArea, ev::KeyPress{K}) where K = begin
   v = a.of
   w = ev.window
-  K in (Keys.backspace, Keys.delete) && unmodified(ev) && return v.picked > 0 ? act!(v, :delete, w) : handled
+  K in (Keys.backspace, Keys.delete) && unmodified(ev) && return !isempty(selected_indices(v)) ? act!(v, :delete, w) : handled
   if only_held(ev, Keys.cmd)
+    K == Keys.a && return select_all_sketch!(v)
     K == Keys.c && return copy_sketch!(v)
     K == Keys.x && return copy_sketch!(v; cut=true)
     K == Keys.v && return paste_sketch!(v, w)

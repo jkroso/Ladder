@@ -45,7 +45,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source image_aspect onpinch TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source image_aspect onpinch TextInput system_menu
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../files/pictures" picture
 @use "../markdown" words
@@ -77,6 +77,7 @@ export CANVAS, CANVAS_TOOLS, NOTE_PAD, CARD_ROUND, NOTE_LEADING, TEXT_LEADING, P
        index_near, typed_place, sync_typing!, start_typing!, finish_typing!, type_newline!,
        caret_up_down!, add_joined!, add_after!, delete_picked!, undo_canvas!, add_card!, text_card,
        page_name_for, put_on_board!, drop_place, copy_canvas!, duplicate_canvas!, paste_canvas!, choose_pictures!, open_card!,
+       canvas_selected, is_canvas_selected, clear_canvas_selection!, select_all_canvas!, canvas_context_menu!,
        canvas_at, canvas_drop!, canvas_html, keep_copy, keep_pasted, passing
 
 const CANVAS = Canvases.CANVAS
@@ -112,6 +113,7 @@ const MOST_GLANCE = 2_000_000    # bytes: a page that's bigger shows no lines on
   colour::Symbol = :ink                    # the colour of the pen and of the next text
   size::Float64 = Canvases.TEXT_SIZE       # how big the words of the next text are
   picked::Any = nothing                    # the card, the line between cards or the line drawn by hand that's selected, or nothing
+  selected::Vector{Any} = Any[]            # multi-selected cards & strokes (e.g. Select All or Shift-click)
   # A drag: what it does (:move, :width, :join, :draw or :pan), where the mouse was last in the window, and whether it moved
   grab::Any = nothing
   draft::Any = nothing                     # the line that's being drawn by hand, or nothing
@@ -164,7 +166,27 @@ reread!(v::CanvasView, lines) = begin
   v.data = Canvases.canvas(lines)
   # What was selected is found again by its place, as after ⌘Z
   v.picked = same_in(old, v.data, v.picked)
+  v.selected = Any[y for x in v.selected for y in (same_in(old, v.data, x),) if y !== nothing]
   v.typing = same_in(old, v.data, v.typing)
+  v
+end
+
+"All selected cards, strokes, or joins in `v` (union of `v.selected` and `v.picked`)."
+canvas_selected(v::CanvasView) = begin
+  out = Any[]
+  for x in v.selected
+    any(y -> y === x, out) || push!(out, x)
+  end
+  if v.picked !== nothing && !any(y -> y === v.picked, out)
+    push!(out, v.picked)
+  end
+  out
+end
+is_canvas_selected(v::CanvasView, x) = x !== nothing && (x === v.picked || any(y -> y === x, v.selected))
+clear_canvas_selection!(v::CanvasView) = (v.picked = nothing; empty!(v.selected); v)
+set_canvas_selection!(v::CanvasView, items::Vector{Any}) = begin
+  v.selected = length(items) > 1 ? items : Any[]
+  v.picked = isempty(items) ? nothing : items[end]
   v
 end
 
@@ -471,7 +493,7 @@ describe(v::CanvasView) = begin
       return Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v), Column(block_look()..., clip=true, name="Canvas", canvas_area(v)), wide=:grow))
     tools = [block_button!(v, tool, (:tool, tool), icon=icon, tip=tip, on=v.tool == tool) for (tool, icon, tip) in CANVAS_TOOLS]
     dots = [block_part!(() -> CanvasDot(of=v, colour=c), v, (:ink, c)) for c in Canvases.COLOURS]
-    picked = v.picked === nothing ? () : (block_button!(v, :delete, :delete, icon="trash", tip="Take away what's selected  Delete"),)
+    picked = isempty(canvas_selected(v)) ? () : (block_button!(v, :delete, :delete, icon="trash", tip="Take away what's selected  Delete"),)
     # The last button puts a board that fills the window back in the page. In the page, the button beside its top
     # right corner makes it fill the window.
     full = v.full ? (block_button!(v, :full, :full, icon="fullscreen-exit", tip="Back to the page  esc"),) : ()
@@ -504,7 +526,7 @@ describe(a::CanvasArea) = (v = a.of; Box(width(grow=grow), v.full ? height(grow=
 
 "In the page a canvas shows the whole board, so words that were being typed are kept and nothing stays selected."
 before_fill!(v::CanvasView, on::Bool) = begin
-  on || (finish_typing!(v); v.picked = v.grab = v.draft = v.reach = nothing)
+  on || (finish_typing!(v); clear_canvas_selection!(v); v.grab = v.draft = v.reach = nothing)
   v.zoom = 0.0   # it's another size now, so it shows the whole board
   v.box = (0.0, 0.0, 0.0, 0.0)
 end
@@ -530,7 +552,7 @@ act!(v::CanvasView, action, w) = begin
     return choose_pictures!(v, w)
   elseif action[1] == :tool
     v.tool = action[2]
-    v.tool == :select || (v.picked = nothing)
+    v.tool == :select || clear_canvas_selection!(v)
   elseif action[1] == :size
     resize_text!(v, action[2])
   end
@@ -566,12 +588,24 @@ end
 
 cursor(::CanvasDot) = :hand
 
-# A click on a colour gives it to the pen, to the next text, and to the text or the line drawn by hand that's selected
+# A click on a colour gives it to the pen, to the next text, and to selected texts / pen strokes
 onkey(d::CanvasDot, ::KeyPress{Keys.mouse_left}) = begin
   v = d.of
   v.colour = d.colour
-  t = colour_target(v)
-  t === nothing || (t.colour = d.colour; t === v.typing || commit!(v))
+  sel = canvas_selected(v)
+  if length(sel) > 1 && v.typing === nothing
+    changed = false
+    for x in sel
+      if x isa Sketches.Shape || (x isa Canvases.Card && x.kind == :text)
+        x.colour = d.colour
+        changed = true
+      end
+    end
+    changed && commit!(v)
+  else
+    t = colour_target(v)
+    t === nothing || (t.colour = d.colour; t === v.typing || commit!(v))
+  end
   focus(v.typing === nothing ? canvas_area(v) : canvas_input(v))   # words that are being typed keep the keyboard
   handled
 end
@@ -752,17 +786,18 @@ cards, then the lines drawn by hand over them. The board's place 0,0 is at
 `(x0, y0)` in the window, and `z` px are one of its measure. What's `picked`
 is in the colour of a selection.
 """
-draw_board_ink(ctx, e, data, dir, x0, y0, z; depth=0, picked=nothing) = begin
+draw_board_ink(ctx, e, data, dir, x0, y0, z; depth=0, picked=nothing, selected=()) = begin
   size(c) = card_size(e, c, dir)
   at(p) = (x0 + p[1] * z, y0 + p[2] * z)
   wide = clamp(1.4z, 0.6, 2.2)
+  sel(x) = x === picked || any(y -> y === x, selected)
   for j in data.joins
     curve = Canvases.join_curve(Canvases.edges(j[1], size(j[1])), Canvases.edges(j[2], size(j[2])))
-    draw_join(ctx, at.(curve), j === picked ? colours.accent : colours.dim, j === picked ? wide + 1 : wide)
+    draw_join(ctx, at.(curve), sel(j) ? colours.accent : colours.dim, sel(j) ? wide + 1 : wide)
   end
   foreach(card -> draw_card(ctx, e, card, x0, y0, z, dir; depth), data.cards)
   for s in data.strokes
-    s === picked && draw_shape(ctx, s, x0, y0, z, glow=true)
+    sel(s) && draw_shape(ctx, s, x0, y0, z, glow=true)
     draw_shape(ctx, s, x0, y0, z)
   end
 end
@@ -782,16 +817,18 @@ being typed with their caret.
 draw_canvas_marks(ctx, v::CanvasView) = begin
   w = window_of(v)
   mx, my = w === nothing ? (-1e9, -1e9) : (num(w.mouse[1]), num(w.mouse[2]))
+  sel = canvas_selected(v)
   hot = v.grab === nothing ? knob_under(v, mx, my) : v.grab[1] in (:width, :join) ? (v.grab[1], v.picked) : nothing
   p = v.picked
-  if p isa Canvases.Card
-    x, y = window_place(v, p.at)
-    W, H = card_size(v, p) .* v.zoom
+  for item in sel
+    item isa Canvases.Card || continue
+    x, y = window_place(v, item.at)
+    W, H = card_size(v, item) .* v.zoom
     round_box(ctx, x - 2, y - 2, W + 4, H + 4, CARD_ROUND * v.zoom + 2, line=colours.accent, wide=2.0)
-    if p !== v.typing && v.tool == :select
-      draw_knob(ctx, width_knob(v, p), hot == (:width, p))
-      draw_knob(ctx, join_knob(v, p), hot == (:join, p))
-    end
+  end
+  if length(sel) == 1 && p isa Canvases.Card && p !== v.typing && v.tool == :select
+    draw_knob(ctx, width_knob(v, p), hot == (:width, p))
+    draw_knob(ctx, join_knob(v, p), hot == (:join, p))
   end
   # The card that the mouse is near shows the circle that draws a line from it
   hot !== nothing && hot[2] !== p && draw_knob(ctx, join_knob(v, hot[2]), true)
@@ -846,7 +883,7 @@ draw(ctx, size, ui::ConcreteRect, a::CanvasArea) = begin
       write_ink(ctx, readonly(e.buf) ? "Nothing is on this board" : "Click twice to write a note, or paste a picture, a link or a page",
                 v.box[1] + 16, v.box[2] + 28, Face(SANS, "", 13px, colours.faint, false))
     x0, y0 = v.box[1] - v.at[1] * v.zoom, v.box[2] - v.at[2] * v.zoom
-    draw_board_ink(ctx, e, v.data, docdir(e), x0, y0, v.zoom; picked=v.picked)
+    draw_board_ink(ctx, e, v.data, docdir(e), x0, y0, v.zoom; picked=v.picked, selected=v.selected)
     v.animating isa StrokeAnimation && draw_stroke_animation(ctx, v.animating, x0, y0, v.zoom)
     v.draft === nothing || draw_shape(ctx, v.draft, x0, y0, v.zoom)
     draw_canvas_marks(ctx, v)
@@ -889,6 +926,7 @@ sync_typing!(v::CanvasView) = (v.typing === nothing || (v.typing.content = canva
 "Start typing in the note or the text `card`, with the caret nearest `p`, a place on the board, or at the end of its words"
 start_typing!(v::CanvasView, card, p=nothing; fresh=false) = begin
   field = canvas_input(v)
+  empty!(v.selected)
   v.typing, v.fresh, v.was = card, fresh, card.content
   v.picked = card
   v.grab = nothing
@@ -1005,12 +1043,15 @@ add_after!(v::CanvasView, how) = begin
   add_joined!(v, card, how)
 end
 
-"Take away the card, the line between cards or the line drawn by hand that's selected"
+"Take away every selected card, join, and hand-drawn stroke in one undoable step."
 delete_picked!(v::CanvasView) = begin
-  p, d = v.picked, v.data
-  p === nothing && return handled
-  v.picked = nothing
-  p isa Canvases.Card ? Canvases.remove!(d, p) : p isa Pair ? filter!(j -> j !== p, d.joins) : filter!(s -> s !== p, d.strokes)
+  sel = canvas_selected(v)
+  isempty(sel) && return handled
+  d = v.data
+  clear_canvas_selection!(v)
+  for p in sel
+    p isa Canvases.Card ? Canvases.remove!(d, p) : p isa Pair ? filter!(j -> j !== p, d.joins) : filter!(s -> s !== p, d.strokes)
+  end
   commit!(v)
   handled
 end
@@ -1019,7 +1060,7 @@ end
 undo_canvas!(v::CanvasView, command) = begin
   b = editor(v).buf
   command == :redo ? redo!(b) : undo!(b)
-  v.picked = nothing
+  clear_canvas_selection!(v)
   handled
 end
 
@@ -1028,6 +1069,7 @@ add_card!(v::CanvasView, card, at) = begin
   wh = card_size(v, card)
   card.at = Canvases.free_place(v.data, (at[1] - wh[1] / 2, at[2] - 20), wh, c -> card_size(v, c))
   push!(v.data.cards, card)
+  empty!(v.selected)
   v.picked = card
   commit!(v)
   show_place!(v, card)
@@ -1075,66 +1117,114 @@ drop_place(v::CanvasView, w) = begin
   Canvases.inside((x, y), (v.box[1], v.box[2], v.box[1] + v.box[3], v.box[2] + v.box[4])) ? board_place(v, x, y) : board_middle(v)
 end
 
-"Copy (or cut) the selected card or pen stroke of `v` onto the clipboard."
-copy_canvas!(v::CanvasView; cut::Bool=false) = begin
-  p = v.picked
-  p === nothing && return handled
-  if p isa Sketches.Shape
-    lines = Sketches.written(Sketches.Sketch([p], String[]))
-    isempty(lines) && return handled
-    copy_drawing!(editor(v), :shape, p, lines[1])
-  elseif p isa Canvases.Card
-    lines = Canvases.written(Canvases.Canvas([p], Sketches.Shape[], Pair{Canvases.Card,Canvases.Card}[], String[]))
-    isempty(lines) && return handled
-    copy_drawing!(editor(v), :card, p, join(lines, "\n"))
+"Select every card and stroke on `v`."
+select_all_canvas!(v::CanvasView) = begin
+  finish_typing!(v)
+  v.tool = :select
+  set_canvas_selection!(v, Any[v.data.cards...; v.data.strokes...])
+  focus(canvas_area(v))
+  handled
+end
+
+_group_bounds(v::CanvasView, cards::Vector{Canvases.Card}, strokes::Vector{Sketches.Shape}) = begin
+  b = nothing
+  for c in cards
+    b = bounds_union(b, Canvases.edges(c, card_size(v, c)))
+  end
+  for s in strokes
+    b = bounds_union(b, Sketches.bounds(s))
+  end
+  b
+end
+
+_place_pasted_group!(v::CanvasView, cards::Vector{Canvases.Card}, strokes::Vector{Sketches.Shape}, w, n::Int) = begin
+  b = _group_bounds(v, cards, strokes)
+  b === nothing && return nothing
+  cx, cy = (b[1] + b[3]) / 2, (b[2] + b[4]) / 2
+  mx, my = w === nothing ? (-1e9, -1e9) : (num(w.mouse[1]), num(w.mouse[2]))
+  in_box = v.zoom > 0 && v.box[3] > 0 && Canvases.inside((mx, my), (v.box[1], v.box[2], v.box[1] + v.box[3], v.box[2] + v.box[4]))
+  dx, dy = if in_box
+    at = board_place(v, mx, my)
+    hypot(at[1] - cx, at[2] - cy) > 24.0 / max(v.zoom, 0.25) ? (at[1] - cx, at[2] - cy) : (24.0 * n, 24.0 * n)
   else
-    return handled
+    (24.0 * n, 24.0 * n)
+  end
+  for c in cards
+    Canvases.move!(c, dx, dy)
+  end
+  for s in strokes
+    Sketches.move!(s, dx, dy)
+  end
+  nothing
+end
+
+"Copy (or cut) all selected cards and pen strokes of `v` onto the clipboard."
+copy_canvas!(v::CanvasView; cut::Bool=false) = begin
+  sel = canvas_selected(v)
+  isempty(sel) && return handled
+  sel_cards = Canvases.Card[x for x in sel if x isa Canvases.Card]
+  sel_strokes = Sketches.Shape[x for x in sel if x isa Sketches.Shape]
+  (isempty(sel_cards) && isempty(sel_strokes)) && return handled
+  if length(sel_cards) == 0 && length(sel_strokes) == 1
+    lines = Sketches.written(Sketches.Sketch(sel_strokes, String[]))
+    isempty(lines) || copy_drawing!(editor(v), :shape, sel_strokes[1], lines[1])
+  elseif length(sel_cards) == 1 && length(sel_strokes) == 0
+    lines = Canvases.written(Canvases.Canvas(sel_cards, Sketches.Shape[], Pair{Canvases.Card,Canvases.Card}[], String[]))
+    isempty(lines) || copy_drawing!(editor(v), :card, sel_cards[1], join(lines, "\n"))
+  else
+    sel_joins = Tuple{Int,Int}[]
+    for (a, b) in v.data.joins
+      ia = findfirst(c -> c === a, sel_cards)
+      ib = findfirst(c -> c === b, sel_cards)
+      (ia === nothing || ib === nothing) || push!(sel_joins, (ia, ib))
+    end
+    tmp_joins = Pair{Canvases.Card,Canvases.Card}[sel_cards[ia] => sel_cards[ib] for (ia, ib) in sel_joins]
+    lines = Canvases.written(Canvases.Canvas(sel_cards, sel_strokes, tmp_joins, String[]))
+    isempty(lines) || copy_drawing!(editor(v), :group, (cards=sel_cards, strokes=sel_strokes, joins=sel_joins), join(lines, "\n"))
   end
   cut && !readonly(editor(v).buf) && delete_picked!(v)
   handled
 end
 
-_place_pasted_stroke!(v::CanvasView, s::Sketches.Shape, w, n::Int) = begin
-  l, t, r, b = Sketches.bounds(s)
-  cx, cy = (l + r) / 2, (t + b) / 2
-  mx, my = w === nothing ? (-1e9, -1e9) : (num(w.mouse[1]), num(w.mouse[2]))
-  in_box = v.zoom > 0 && v.box[3] > 0 && Canvases.inside((mx, my), (v.box[1], v.box[2], v.box[1] + v.box[3], v.box[2] + v.box[4]))
-  dx, dy = if in_box
-    at = board_place(v, mx, my)
-    hypot(at[1] - cx, at[2] - cy) > 24.0 / max(v.zoom, 0.25) ? (at[1] - cx, at[2] - cy) : (20.0 * n, 20.0 * n)
-  else
-    (20.0 * n, 20.0 * n)
-  end
-  Sketches.move!(s, dx, dy)
-end
+_place_pasted_stroke!(v::CanvasView, s::Sketches.Shape, w, n::Int) = _place_pasted_group!(v, Canvases.Card[], Sketches.Shape[s], w, n)
 
-"Duplicate the selected card or pen stroke of `v` with a slight offset."
+"Duplicate all selected cards and pen strokes of `v` with a slight offset."
 duplicate_canvas!(v::CanvasView) = begin
   readonly(editor(v).buf) && return handled
-  p = v.picked
-  p === nothing && return handled
+  sel = canvas_selected(v)
+  isempty(sel) && return handled
   finish_animation!(v)
-  if p isa Sketches.Shape
-    s = deepcopy(p)
-    Sketches.move!(s, 20.0, 20.0)
-    push!(v.data.strokes, s)
-    v.picked = s
-    commit!(v)
-    note_user_change!(v, Sketches.bounds(s))
-  elseif p isa Canvases.Card
-    c = deepcopy(p)
-    c.at = (c.at[1] + 24.0, c.at[2] + 24.0)
-    push!(v.data.cards, c)
-    v.picked = c
-    commit!(v)
-    show_place!(v, c)
+  sel_cards = Canvases.Card[x for x in sel if x isa Canvases.Card]
+  sel_strokes = Sketches.Shape[x for x in sel if x isa Sketches.Shape]
+  (isempty(sel_cards) && isempty(sel_strokes)) && return handled
+  new_cards = Canvases.Card[deepcopy(c) for c in sel_cards]
+  new_strokes = Sketches.Shape[deepcopy(s) for s in sel_strokes]
+  d = isempty(sel_cards) ? 20.0 : 24.0
+  for c in new_cards
+    Canvases.move!(c, d, d)
   end
+  for s in new_strokes
+    Sketches.move!(s, d, d)
+  end
+  append!(v.data.cards, new_cards)
+  append!(v.data.strokes, new_strokes)
+  for (a, b) in v.data.joins
+    ia = findfirst(c -> c === a, sel_cards)
+    ib = findfirst(c -> c === b, sel_cards)
+    (ia === nothing || ib === nothing) || Canvases.join!(v.data, new_cards[ia], new_cards[ib])
+  end
+  set_canvas_selection!(v, Any[new_cards...; new_strokes...])
+  commit!(v)
+  for s in new_strokes
+    note_user_change!(v, Sketches.bounds(s))
+  end
+  isempty(new_cards) || show_place!(v, new_cards[end])
   handled
 end
 
 """
 Put what the clipboard holds on the board, as a paste in the page does:
-files that were copied in the Finder, a copied stroke or card from a drawing,
+files that were copied in the Finder, copied strokes or cards from a drawing,
 a picture that was copied as itself, a web address as a card of its page, a
 wiki link as a card of the page, and any other text as a note.
 """
@@ -1145,7 +1235,7 @@ paste_canvas!(v::CanvasView, w) = begin
   paths = Pasteboard.files()
   isempty(paths) || return put_on_board!(v, paths, at)
   text = clip_read()
-  # A drawing object (stroke or card) copied inside Ladder
+  # Drawing object(s) (stroke, card, or multi-selection group) copied inside Ladder
   c = isempty(text) ? nothing : copied_drawing(text)
   if c !== nothing
     n = c.pastes + 1
@@ -1155,25 +1245,50 @@ paste_canvas!(v::CanvasView, w) = begin
       s.kind = :pen
       _place_pasted_stroke!(v, s, w, n)
       push!(v.data.strokes, s)
-      v.picked = s
+      set_canvas_selection!(v, Any[s])
       commit!(v)
       note_user_change!(v, Sketches.bounds(s))
       return handled
+    elseif c.kind == :shapes
+      st = Sketches.Shape[]
+      for raw_s in c.item
+        raw_s.kind in (:pen, :line) || continue
+        s = deepcopy(raw_s)
+        s.kind = :pen
+        push!(st, s)
+      end
+      if !isempty(st)
+        _place_pasted_group!(v, Canvases.Card[], st, w, n)
+        append!(v.data.strokes, st)
+        set_canvas_selection!(v, Any[st...])
+        commit!(v)
+        for s in st
+          note_user_change!(v, Sketches.bounds(s))
+        end
+        return handled
+      end
     elseif c.kind == :card
       card = deepcopy(c.item)
-      wh = card_size(v, card)
-      cx, cy = card.at[1] + wh[1] / 2, card.at[2] + wh[2] / 2
-      mx, my = w === nothing ? (-1e9, -1e9) : (num(w.mouse[1]), num(w.mouse[2]))
-      in_box = v.zoom > 0 && v.box[3] > 0 && Canvases.inside((mx, my), (v.box[1], v.box[2], v.box[1] + v.box[3], v.box[2] + v.box[4]))
-      card.at = if in_box && hypot(at[1] - cx, at[2] - cy) > 24.0 / max(v.zoom, 0.25)
-        (at[1] - wh[1] / 2, at[2] - wh[2] / 2)
-      else
-        (card.at[1] + 24.0 * n, card.at[2] + 24.0 * n)
-      end
+      _place_pasted_group!(v, Canvases.Card[card], Sketches.Shape[], w, n)
       push!(v.data.cards, card)
-      v.picked = card
+      set_canvas_selection!(v, Any[card])
       commit!(v)
       show_place!(v, card)
+      return handled
+    elseif c.kind == :group
+      new_cards = Canvases.Card[deepcopy(k) for k in c.item.cards]
+      new_strokes = Sketches.Shape[deepcopy(s) for s in c.item.strokes]
+      _place_pasted_group!(v, new_cards, new_strokes, w, n)
+      append!(v.data.cards, new_cards)
+      append!(v.data.strokes, new_strokes)
+      for (ia, ib) in c.item.joins
+        (1 <= ia <= length(new_cards) && 1 <= ib <= length(new_cards)) && Canvases.join!(v.data, new_cards[ia], new_cards[ib])
+      end
+      set_canvas_selection!(v, Any[new_cards...; new_strokes...])
+      commit!(v)
+      for s in new_strokes
+        note_user_change!(v, Sketches.bounds(s))
+      end
       return handled
     end
   end
@@ -1181,14 +1296,18 @@ paste_canvas!(v::CanvasView, w) = begin
   if !isempty(text)
     parsed = Sketches.sketch(split(text, '\n'))
     if !isempty(parsed.shapes) && isempty(parsed.other) && all(s -> s.kind in (:pen, :line), parsed.shapes)
+      st = Sketches.Shape[]
       for s in parsed.shapes
         s.kind = :pen
-        _place_pasted_stroke!(v, s, w, 1)
-        push!(v.data.strokes, s)
-        v.picked = s
+        push!(st, s)
+      end
+      _place_pasted_group!(v, Canvases.Card[], st, w, 1)
+      append!(v.data.strokes, st)
+      set_canvas_selection!(v, Any[st...])
+      commit!(v)
+      for s in st
         note_user_change!(v, Sketches.bounds(s))
       end
-      commit!(v)
       return handled
     end
   end
@@ -1197,6 +1316,38 @@ paste_canvas!(v::CanvasView, w) = begin
   path = found === nothing ? nothing : keep_pasted(e, found...)
   path === nothing || return put_on_board!(v, [path], at)
   isempty(text) ? handled : add_card!(v, text_card(text), at)
+end
+
+"Open the native context menu for `v` on right-click."
+canvas_context_menu!(v::CanvasView, w) = begin
+  e = editor(v)
+  ro = readonly(e.buf)
+  has_sel = !isempty(canvas_selected(v))
+  has_any = !isempty(v.data.cards) || !isempty(v.data.strokes)
+  off = Int[]
+  for (i, label) in enumerate(DRAWING_MENU)
+    if label == "Copy" && !has_sel
+      push!(off, i)
+    elseif label in ("Cut", "Duplicate", "Delete") && (ro || !has_sel)
+      push!(off, i)
+    elseif label == "Paste" && ro
+      push!(off, i)
+    elseif label == "Select All" && !has_any
+      push!(off, i)
+    end
+  end
+  act(i...) = begin
+    item = get(DRAWING_MENU, last(i), "")
+    item == "Cut" ? copy_canvas!(v; cut=true) :
+    item == "Copy" ? copy_canvas!(v) :
+    item == "Paste" ? paste_canvas!(v, w) :
+    item == "Duplicate" ? duplicate_canvas!(v) :
+    item == "Delete" ? delete_picked!(v) :
+    item == "Select All" ? select_all_canvas!(v) : nothing
+    redraw_in!(v, 0.001)
+  end
+  system_menu(w, DRAWING_MENU, act; off) || drawn_menu!(w, DRAWING_MENU, act; off)
+  handled
 end
 
 "Ask which pictures go on the board, with macOS's own panel"
@@ -1286,11 +1437,12 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
   # A page that can't change can still be moved round
   readonly(editor(v).buf) && (v.grab = (:pan, (x, y), false); return handled)
   if v.tool == :pen
-    v.picked = nothing
+    clear_canvas_selection!(v)
     v.draft = Sketches.Shape(:pen, v.colour, [p])
     v.grab = (:draw, (x, y), false)
     return handled
   elseif v.tool == :text
+    empty!(v.selected)
     card = card_under(v, p)
     card !== nothing && card.kind == :text && return start_typing!(v, card, p)
     # The middle of the first line of the new words is at the mouse
@@ -1300,6 +1452,7 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
   end
   knob = knob_under(v, x, y)
   if knob !== nothing
+    empty!(v.selected)
     v.picked = knob[2]
     v.grab = (knob[1], (x, y), false)
     knob[1] == :join && (v.reach = p)
@@ -1307,32 +1460,74 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
   end
   card = card_under(v, p)
   if card !== nothing
+    if only_held(ev, Keys.shft)
+      sel = canvas_selected(v)
+      if any(x -> x === card, sel)
+        filter!(x -> x !== card, sel)
+      else
+        push!(sel, card)
+      end
+      v.selected = length(sel) > 1 ? sel : Any[]
+      v.picked = isempty(sel) ? nothing : (any(x -> x === card, sel) ? card : sel[end])
+      return handled
+    end
     # Two clicks on a note or a text change its words, and two on a card of a page or a web page open it
     if twice && card === v.picked
+      empty!(v.selected)
       Canvases.wordy(card) && return start_typing!(v, card, p)
       card.kind in (:page, :link) && return open_card!(v, card)
     end
+    is_canvas_selected(v, card) || empty!(v.selected)
     v.picked = card
     v.grab = (:move, (x, y), false)
     return handled
   end
   line = Canvases.stroke_at(v.data, p; reach=6 / v.zoom)
   if line !== nothing
+    if only_held(ev, Keys.shft)
+      sel = canvas_selected(v)
+      if any(x -> x === line, sel)
+        filter!(x -> x !== line, sel)
+      else
+        push!(sel, line)
+      end
+      v.selected = length(sel) > 1 ? sel : Any[]
+      v.picked = isempty(sel) ? nothing : (any(x -> x === line, sel) ? line : sel[end])
+      return handled
+    end
+    is_canvas_selected(v, line) || empty!(v.selected)
     v.picked = line
     v.grab = (:move, (x, y), false)
     return handled
   end
   line = Canvases.join_at(v.data, p, c -> card_size(v, c); reach=6 / v.zoom)
-  line === nothing || return (v.picked = line; handled)
+  line === nothing || return (empty!(v.selected); v.picked = line; handled)
   # Two clicks on an empty place make a note there, and a drag moves round the board
   if twice
+    clear_canvas_selection!(v)
     new = Canvases.Card(:note, (p[1] - 2NOTE_PAD, p[2] - NOTE_PAD - word_lead(Canvases.Card(:note, (0, 0))) / 2))
     push!(v.data.cards, new)
     return start_typing!(v, new; fresh=true)
   end
-  v.picked = nothing
+  clear_canvas_selection!(v)
   v.grab = (:pan, (x, y), false)
   handled
+end
+
+onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_right}) = begin
+  v, w = a.of, ev.window
+  v.zoom > 0 || return handled
+  finish_typing!(v)
+  focus(a)
+  x, y = num(w.mouse[1]), num(w.mouse[2])
+  p = board_place(v, x, y)
+  hit = card_under(v, p)
+  hit === nothing && (hit = Canvases.stroke_at(v.data, p; reach=6 / v.zoom))
+  if hit !== nothing && !is_canvas_selected(v, hit)
+    empty!(v.selected)
+    v.picked = hit
+  end
+  canvas_context_menu!(v, w)
 end
 
 onmouse(a::CanvasArea, ev::MouseMove) = begin
@@ -1346,10 +1541,10 @@ onmouse(a::CanvasArea, ev::MouseMove) = begin
   p = v.picked
   if what == :pan
     v.at = (v.at[1] - dx, v.at[2] - dy)
-  elseif what == :move && p isa Canvases.Card
-    Canvases.move!(p, dx, dy)
-  elseif what == :move && p isa Sketches.Shape
-    Sketches.move!(p, dx, dy)
+  elseif what == :move && !isempty(canvas_selected(v))
+    for item in canvas_selected(v)
+      item isa Canvases.Card ? Canvases.move!(item, dx, dy) : item isa Sketches.Shape && Sketches.move!(item, dx, dy)
+    end
   elseif what == :width && p isa Canvases.Card
     p.kind == :text && p.width == 0 && (p.width = card_size(v, p)[1])   # a text with no width gets the width of its words
     Canvases.set!(p, :width, p.width + dx)
@@ -1389,11 +1584,12 @@ canvas_drop!(v::CanvasView) = begin
     elseif target !== p
       Canvases.join!(v.data, p, target) && commit!(v)
     end
-  elseif what in (:move, :width) && moved && p isa Canvases.Card
-    # A card that's moved goes over the others
-    what == :move && (filter!(c -> c !== p, v.data.cards); push!(v.data.cards, p))
-    commit!(v)
-  elseif what == :move && moved && p isa Sketches.Shape
+  elseif what in (:move, :width) && moved && !isempty(canvas_selected(v))
+    # A single card that's moved goes over the others
+    if what == :move && length(canvas_selected(v)) == 1 && p isa Canvases.Card
+      filter!(c -> c !== p, v.data.cards)
+      push!(v.data.cards, p)
+    end
     commit!(v)
   end
   v
@@ -1422,7 +1618,7 @@ onkey(a::CanvasArea, ev::KeyPress{K}) where K = begin
   ro = readonly(editor(v).buf)
   p = v.picked
   if K == Keys.escape && unmodified(ev)
-    p === nothing || return (v.picked = nothing; handled)
+    isempty(canvas_selected(v)) || return (clear_canvas_selection!(v); handled)
     v.tool == :select || return (v.tool = :select; handled)
     return v.full ? full!(v, false) : nothing
   elseif K in (Keys.backspace, Keys.delete) && unmodified(ev)
@@ -1435,6 +1631,8 @@ onkey(a::CanvasArea, ev::KeyPress{K}) where K = begin
     p isa Canvases.Card || return handled
     Canvases.wordy(p) && !ro && return start_typing!(v, p)
     return p.kind in (:page, :link) ? open_card!(v, p) : handled
+  elseif K == Keys.a && only_held(ev, Keys.cmd)
+    return select_all_canvas!(v)
   elseif K == Keys.c && only_held(ev, Keys.cmd)
     return copy_canvas!(v)
   elseif K == Keys.x && only_held(ev, Keys.cmd)

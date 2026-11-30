@@ -97,6 +97,9 @@ cut!(e) = begin
   run === nothing ? each_selection!(() -> type!(e, ""), e) : delete_lines!(e)
 end
 select_all!(e) = begin
+  fb = full_block(e)
+  fb isa CanvasView && return (select_all_canvas!(fb); nothing)
+  fb isa SketchView && return (select_all_sketch!(fb); nothing)
   b = e.buf
   b.reading = false   # a selection shows the caret's end of it
   # In a part of another page, it's all of the part
