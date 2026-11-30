@@ -29,6 +29,7 @@
 @use "./window" exports...
 @use "./page" exports...
 @use "./recall" exports...
+@use "./pointing" exports...
 @use "../window/showed_before" note_place!
 
 export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom, page_symbols,
@@ -663,7 +664,10 @@ page_context(e) = begin
   seen = part === nothing ? "" : "\nThe section in view is \"$(part.title)\"."
   if html_shown(e)
     picked, some = html_picked(e)
-    return ((part === nothing ? name(b) : part.title) * some, "<ladder>\n$shows$seen\n$picked\n</ladder>")
+    # The parts of the page that you pointed at go too: see "parts of a web page that you point at"
+    points = points_told(e)
+    return ((part === nothing ? name(b) : part.title) * some * points_words(e),
+            "<ladder>\n$shows$seen\n$picked$(isempty(points) ? "" : "\n" * points)\n</ladder>")
   end
   if !(b.view in (:markdown, :code))
     # A thing that isn't text says what it shows now: see "the code that an agent runs"
@@ -873,8 +877,9 @@ send_words!(p::AgentPane) = begin
     changes = changes_told(s)
     guide = on_page(p) ? "" : guide_once!(s, e)
     say!(s, words, about, join(filter(!isempty, [guide, told, changes]), "\n\n"); pictures=pictures, changed=length(edited))
-    # The agent knows what each reply says now
+    # The agent knows what each reply says now, and the parts of the page that you pointed at went with your words
     foreach(it -> it isa AgentReply && (it.saw = nothing), s.items)
+    on_page(p) || drop_points!(e)
   end
   p.follow = true
   # A new field takes the keyboard, when the old one had it

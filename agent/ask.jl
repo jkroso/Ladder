@@ -51,6 +51,7 @@
 @use "./page" exports...
 @use "./pane" exports...
 @use "../code/code_thing" exports...
+@use "./pointing" WebPart part_name part_line part_told
 @use "../window/showed_before" note_place!
 
 @use "../folders/git_page" change_diff
@@ -273,6 +274,12 @@ part_choice(x) = begin
   from, to = starts[k], k == length(starts) ? length(lines) : starts[k+1] - 1
   while to > from && isempty(strip(lines[to])); to -= 1 end
   ToChange(x isa TextRun ? x.kind : worded(typeof(x)), "drawn at $(code_label(m))", file, from, to, x, m.module)
+end
+
+"What Ask Agent offers for an element of a web page: the line of its HTML file where its tag starts"
+part_choice(x::WebPart) = begin
+  line = max(part_line(x.file, x.element), 1)
+  ToChange(part_name(x.element), "written at $(basename(x.file)):$line", x.file, line, line, x, nothing)
 end
 
 "A block of a kind that a file defines holds what the file's function made, which that file draws. It comes before the block."
@@ -1625,6 +1632,7 @@ end
 
 "The thing `c` of Ask Agent, in words for the agent of the page of `e`: what it is, the page's lines that show it, and the code that draws it"
 thing_told(e, c::ToChange) = begin
+  c.node isa WebPart && return "A part of the page that the HTML file $(c.file) makes: $(part_told(c.file, c.node.element))"
   if c.node isa PickedText
     where = c.first == c.last ? "line $(c.first)" : "lines $(c.first) to $(c.last)"
     of = !isempty(e.buf.path) && page_key(e.buf.path) == c.file ? "the page" : "the file $(c.file)"

@@ -45,6 +45,9 @@
 @use "../page/slides_view" exports...
 @use "./run_code" exports...
 @use "../agent/page" exports...
+@use "../agent/pointing" WebPart web_part part_name part_line WrittenAt
+@use "../blocks/json_view" file_level!
+@use "../window/showed_before" note_place!
 
 export SOURCE_FILES, drawn_by, BUILT_JULIA, JULIA_CODE, code_under, TextRun, pick_name, run_kind,
        span_kind, run_on, RUN_ROOM, text_run, code_label, code_picker, picks, code_tick!, asks_whom,
@@ -189,9 +192,15 @@ julia_file(m::Method, path::AbstractString) = begin
   end
 end
 
-"The thing under the mouse of the window `w` that has code to show, with the method that draws it: the nearest part of the window whose method is in a file on this Mac. It's nothing over a place with none."
+"""
+The thing under the mouse of the window `w` that has code to show, with the
+method that draws it: the nearest part of the window whose method is in a
+file on this Mac. On the page that an HTML file makes, it's the element
+under the mouse, with where the file writes it: see "parts of a web page that
+you point at". It's nothing over a place with none.
+"""
 code_under(w) = begin
-  node = text_run(hittest(w), w)
+  node = web_part(text_run(hittest(w), w), w)
   while node !== nothing
     m = drawn_by(node)
     m === nothing || code_place(m) === nothing || return (node, m)
@@ -223,9 +232,14 @@ end
 
 drawn_by(r::TextRun) = r.code
 
-"What the label over a thing calls the part `x` of the window: the name of its type, or what a run of text is"
+# An element of a web page is written in its HTML file, at the line of its tag
+drawn_by(p::WebPart) = WrittenAt(p.file, part_line(p.file, p.element))
+code_place(s::WrittenAt) = (s.file, max(s.line, 1))
+
+"What the label over a thing calls the part `x` of the window: the name of its type, what a run of text is, or an element of a web page as CSS picks it"
 pick_name(x) = string(nameof(typeof(x)))
 pick_name(r::TextRun) = r.kind
+pick_name(p::WebPart) = part_name(p.element)
 
 """
 What the run `seg` of a line's text is, and the method that gives it its look,
@@ -332,6 +346,7 @@ code_label(m::Method) = begin
   name == "main.jl" && (name = joinpath(basename(dirname(file)), name))
   "$name:$line"
 end
+code_label(s::WrittenAt) = s.line > 0 ? "$(basename(s.file)):$(s.line)" : basename(s.file)
 
 "The picker of the code of a window, once something has asked for it: see `code_picker`"
 @def mutable struct MadePicker
@@ -370,6 +385,7 @@ frame too, so it's the same when it's the same kind of block from the same line.
 same_thing(a, b) = a === b
 same_thing(a::TextRun, b::TextRun) = (a.line, a.from, a.to) == (b.line, b.from, b.to)
 same_thing(a::Block, b::Block) = a === b || (typeof(a) === typeof(b) && a.first == b.first && editor(a) === editor(b))
+same_thing(a::WebPart, b::WebPart) = a.element === b.element
 
 """
 The part of the window that is `x` in this frame. A block of the page is made
@@ -894,6 +910,22 @@ show_code!(e, m::Method) = begin
   k = findfirst(o -> o !== e && !isempty(o.buf.path) && (o.buf.path == file || page_key(o.buf.path) == file), editors)
   # Julia knows the line that the method was on when its file was loaded. The file can have changed since, on the disk or in its window.
   show_place!(e, file, settled_line(m, k === nothing ? text(file) : editors[k].buf.lines, line))
+end
+
+"""
+Show the line of an HTML file where the tag of a part of its page starts.
+When the window of `e` shows that page, it goes down a level to the file's
+text, as ⌘E does, and ⌘⌥← comes back to the page.
+"""
+show_code!(e, s::WrittenAt) = begin
+  line = max(s.line, 1)
+  b = e.buf
+  b.path == s.file || return show_place!(e, s.file, line)
+  note_place!(e)
+  b.view == :text || file_level!(e, :text)
+  show_line!(e, line)
+  hold!(e, line, 24px - PAGE_TOP)
+  e
 end
 
 """

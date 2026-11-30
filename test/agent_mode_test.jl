@@ -466,6 +466,105 @@ try
     K.close_agent!(eh)
   end
 
+  @testset "⌘⌥ and a click on the page of an HTML file points at a part of it, which goes to the agent with the next message" begin
+    html = joinpath(dir, "site.html")
+    write(html, """<!DOCTYPE html><title>Site</title>
+      <body style="margin:0;font:16px/20px Helvetica">
+      <h1 style="margin:0;height:40px">Ladder</h1>
+      <p>Words before the button.</p>
+      <a class="buy" href="#"
+         style="display:block;width:200px;height:40px">Download</a>
+      <p id="note" style="margin:10px;padding:5px;border:2px solid black;width:100px">Note</p>
+      <div id="more" style="height:1500px"></div>
+      </body>""")
+    eh = K.build_editor(html)
+    wh = Window(eh, size=(900px, 700px))
+    (; frames, click, at) = drive(wh, latest=true)
+    frames(3)
+    K.agent_mode!(eh)
+    frames(3)
+    b = eh.nodes[(:html, html)].browser
+    tagged(name) = only(unique(q.element for q in b.view.page.list.places if q.element.tag == name))
+    a, h1 = tagged("a"), tagged("h1")
+    middle(x) = (r = K.part_box(b, x); (r.left + r.width / 2, r.top + r.height / 2))
+    lines = readlines(html)
+    L, H = findfirst(l -> startswith(l, "<a class"), lines), findfirst(l -> startswith(l, "<h1"), lines)
+    # With ⌘ and ⌥ down, the line goes round the element under the mouse, not the whole page. Its label names it as CSS does, with its line in the file.
+    at(middle(a))
+    wh.keys |= Keys.cmd | Keys.opt
+    found = K.code_under(wh)
+    @test found !== nothing && found[1] isa K.WebPart && found[1].element === a
+    @test K.pick_name(found[1]) == "a.buy" && K.code_label(found[2]) == "site.html:$L"
+    @test K.rect(found[1]) == K.part_box(b, a)
+    frames(1)   # it's lit while the keys are down
+    wh.keys ⊻= Keys.cmd | Keys.opt
+    # It's lit as a browser's inspector lights it: its margin, its border, its padding and its content, and a label with its size
+    note = K.Browsers.named(b, "note")
+    z = b.view.page.zoom
+    margin, edge, inner, content = only(K.inspect_layers(b, note))
+    across(q) = q[3] - q[1]
+    down(q) = q[4] - q[2]
+    @test across(margin) ≈ 134z && across(edge) ≈ 114z && across(inner) ≈ 110z && across(content) ≈ 100z
+    @test down(content) ≈ 20z && down(edge) ≈ 34z && margin[2] ≈ edge[2] - 10z && content[1] ≈ edge[1] + 7z
+    @test K.inspect_words(b, note, "site.html:9") == ("p#note", "114 × 34", "site.html:9")
+    # One with no margin, border or padding is all content
+    @test allequal(only(K.inspect_layers(b, a)))
+    # In agent mode, a click points at it, and it goes with the next message, with its tag as the file writes it
+    @test isempty(K.pointed_at(eh)) && K.page_context(eh)[1] == "Ladder"
+    click(middle(a), Keys.cmd, Keys.opt)
+    @test K.pointed_at(eh) == [a] && K.code_picker(eh).chosen === nothing
+    about, told = K.page_context(eh)
+    @test about == "Ladder · 1 point"
+    @test endswith(told, "Nothing is selected.\nThe user pointed at a part of the page, which shows the number 1 by it:\n" *
+      "1. <a class=\"buy\" href=\"#\" style=\"display:block;width:200px;height:40px\">, at line $L, column 1 of the file. " *
+      "Its words, as the page shows them: \"Download\".\n</ladder>")
+    click(middle(h1), Keys.cmd, Keys.opt)
+    @test K.pointed_at(eh) == [a, h1] && K.page_context(eh)[1] == "Ladder · 2 points"
+    @test occursin("The user pointed at 2 parts of the page, which show these numbers by them:\n1. <a class=", K.page_context(eh)[2])
+    @test occursin("\n2. <h1 style=\"margin:0;height:40px\">, at line $H, column 1 of the file. Its words, as the page shows them: \"Ladder\".", K.page_context(eh)[2])
+    # A click on a part again stops pointing at it, and the rest count again from 1
+    click(middle(a), Keys.cmd, Keys.opt)
+    @test K.pointed_at(eh) == [h1] && occursin("\n1. <h1 style=", K.page_context(eh)[2])
+    click(middle(a), Keys.cmd, Keys.opt)
+    @test K.pointed_at(eh) == [h1, a]
+    # A plain click on the page goes to the page, and leaves them
+    click(middle(a))
+    @test K.pointed_at(eh) == [h1, a]
+    # Their lines follow the page as it scrolls
+    top = K.part_box(b, a).top
+    K.Browsers.scroll!(b, 20)
+    frames()
+    @test K.part_box(b, a).top == top - 20px
+    K.Browsers.scroll!(b, 0)
+    frames()
+    # They go to the agent with your words, and then they're gone
+    ph = K.agent_pane(eh)
+    ph.field.buf.lines = ["Make 2 smaller"]
+    K.send_words!(ph)
+    for _ in 1:250
+      frames(1)
+      ph.session !== nothing && !ph.session.busy && break
+      sleep(0.02)
+    end
+    said = last(heard_lines())
+    @test occursin("Make 2 smaller", said) && occursin("The user pointed at 2 parts of the page", said)
+    @test occursin("\\n2. <a class=\\\"buy\\\"", said)
+    @test isempty(K.pointed_at(eh))
+    rm(heard)   # the tests after this one read what the agent heard from their own first message
+    # What the agent is told at the start says how to read them
+    @test occursin("point at parts of such a page", K.session_brief())
+    # Out of agent mode, a click chooses the part, and Show Code shows the line of the file where its tag starts
+    K.agent_mode!(eh)
+    frames(3)
+    click(middle(a), Keys.cmd, Keys.opt)
+    t = K.code_picker(eh)
+    @test t.chosen !== nothing && t.chosen[1] isa K.WebPart && isempty(K.pointed_at(eh))
+    show = t.buttons[findfirst(x -> x[1] == :show_code, t.buttons)][2]
+    click((show[1] + show[3] / 2, show[2] + show[4] / 2))
+    @test eh.buf.view == :text && eh.buf.caret[1] == L
+    K.close_agent!(eh)
+  end
+
   @testset "A file of a kind that has no outline, like a table, has nothing at the right, and the window grows only for the agent and the card" begin
     csv = joinpath(dir, "sizes.csv")
     write(csv, "name,size\nsmall,1\nbig,2\n")

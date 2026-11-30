@@ -14,6 +14,8 @@
 @use "./code_thing" exports...
 @use "../agent/ask" exports...
 @use "./check_fails" exports...
+@use "../agent/window" agent_shows
+@use "../agent/pointing" WebPart point_at! draw_points draw_inspected
 
 export CODE_BUTTONS, unchoose!, code_act!, CODE_BUTTON_FILL, draw_chosen
 
@@ -83,6 +85,8 @@ tool_input(t::CodePicker, w, ::KeyPress{Keys.mouse_left}) = begin
   picks(t, w) || return false
   found = code_under(w)
   t.swallow = true   # the window's parts see neither the press nor the release
+  # In agent mode, a click on a part of a web page points at it for your next message: see "parts of a web page that you point at"
+  found !== nothing && found[1] isa WebPart && agent_shows(t.editor) && (point_at!(t.editor, found[1].element); return true)
   # The thing keeps its line after the keys go up, with a button on its top edge for each thing to do with it
   found === nothing || (t.chosen = found; redraw_in!(t.editor, 0))
   true
@@ -147,6 +151,7 @@ end
 # These lines and labels are under the window's popups, so that the field of a request and its answers cover them.
 draw_tool_under(ctx, w, t::CodePicker, scene) = begin
   mark_chips(ctx, w, t.editor)
+  draw_points(ctx, w, t.editor)   # the parts of a web page that you pointed at, with their numbers
   mark_preview(ctx, w, t.editor)
   # The words that each request in place is about, while you type it and while its answers show. A label that would
   # cover one drawn before it goes a row higher.
@@ -194,6 +199,8 @@ draw_tool(ctx, w, t::CodePicker, scene) = begin
   node, m = found
   # The thing that a click chose has its line already, with its buttons
   t.chosen !== nothing && same_thing(t.chosen[1], node) && return nothing
+  # An element of a web page is lit as a browser's inspector lights it: see "the part under the mouse, as an inspector lights it"
+  node isa WebPart && return draw_inspected(ctx, w, node, code_label(m))
   r = try rect(node) catch; nothing end
   r === nothing && return nothing
   pick_mark(ctx, w, r, "$(pick_name(node))  ·  $(code_label(m))")
