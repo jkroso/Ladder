@@ -41,8 +41,9 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
        opening_line, codex_line!, SlashCommand, OWN_COMMANDS, AGENT_COMMANDS, EarlierSession, commands!,
        one_line_of, claude_commands, acp_commands, own_command, slash_commands, slash_named, goes_bare,
-       BESIDE_COMMANDS, ANTIGRAVITY_COMMANDS, goes_beside, beside_command, run_beside!, beside_said,
-       antigravity_beside, antigravity_usage, antigravity_credits,
+       BESIDE_COMMANDS, ANTIGRAVITY_COMMANDS, GROK_COMMANDS, goes_beside, beside_command, grok_usage_command,
+       run_beside!, beside_said, antigravity_beside, antigravity_usage, antigravity_credits,
+       grok_beside, grok_session_usage,
        ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, in_words, CLAUDE_SESSIONS, SESSIONS_MOST,
        TITLE_READS, claude_folders, quick_field, claude_said, claude_title, claude_sessions, claude_history,
        acp_list!, acp_sessions, session_loaded!, resume!, pane_agent, on_page, claude_mode, ASKS_YOU, mode!,
@@ -1675,10 +1676,10 @@ slash_commands(p::AgentPane) = begin
   for c in get(AGENT_COMMANDS, (s.agent, s.dir), SlashCommand[])
     any(o -> o.name == c.name, list) || push!(list, c)
   end
-  if agent_kind(s.agent).name == "Antigravity"
-    for c in ANTIGRAVITY_COMMANDS
-      any(o -> o.name == c.name, list) || push!(list, c)
-    end
+  who = agent_kind(s.agent).name
+  extra = who == "Antigravity" ? ANTIGRAVITY_COMMANDS : who == "Grok" ? GROK_COMMANDS : SlashCommand[]
+  for c in extra
+    any(o -> o.name == c.name, list) || push!(list, c)
   end
   list
 end
@@ -1720,30 +1721,56 @@ const ANTIGRAVITY_COMMANDS = [
   SlashCommand("quota", "Show remaining model quota and reset times", "", false),
   SlashCommand("credits", "Show remaining AI credits", "", false)]
 
+"Grok's commands that `grok agent stdio` doesn't list or run, so Ladder lists them and runs `grok usage` in a program of its own"
+const GROK_COMMANDS = [
+  SlashCommand("usage", "Show plan and session token and cost usage", "", false)]
+
 """
 True when `words` are a command that a program of its own runs beside the
 session `s`. For Claude Code, that's while a turn is under way, and only when
 Claude Code listed the command (with an API key it has no /usage). For
-Antigravity, `agy acp` doesn't handle /usage, /quota or /credits at all, so
-they always run in a program of their own (`agy -p`).
+Antigravity and Grok, their ACP programs don't handle /usage (or Antigravity's
+/quota and /credits), so they always run in a program of their own.
 """
 goes_beside(s::AgentSession, words::AbstractString) = begin
   named = slash_named(words)
   (named === nothing || s.turns) && return false
   who = agent_kind(s.agent).name
   who == "Antigravity" && return any(c -> c.name == named[1], ANTIGRAVITY_COMMANDS)
+  who == "Grok" && return any(c -> c.name == named[1], GROK_COMMANDS)
   (!s.busy || speaks_acp(s) || who != "Claude") && return false
   named[1] in BESIDE_COMMANDS && any(c -> c.name == named[1], get(AGENT_COMMANDS, (s.agent, s.dir), SlashCommand[]))
 end
 
 "The command that runs the agent's command `words` in a program of its own, beside the session `s`. Safe mode starts Claude Code with no plugins, MCP servers or hooks, so it starts quickly."
 beside_command(s::AgentSession, words::AbstractString) = begin
-  if agent_kind(s.agent).name == "Antigravity"
+  who = agent_kind(s.agent).name
+  if who == "Antigravity"
     options = ["-p", String(words), "--output-format", "json"]
     return ACP_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), options) : `$(ACP_COMMAND[]) $options`
+  elseif who == "Grok"
+    return grok_usage_command(s)
   end
   options = ["-p", String(words), "--output-format", "json", "--safe-mode", "--no-session-persistence"]
   SESSION_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), options) : `$(SESSION_COMMAND[]) $options`
+end
+
+"The command that asks Grok for usage: plan limits with no extra arguments, or a session's persisted tokens and cost with its ID"
+grok_usage_command(s::AgentSession, extra::String...) = begin
+  options = String["usage", extra...]
+  ACP_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), options) : `$(ACP_COMMAND[]) $options`
+end
+
+"Run `command` in `dir` with stdin closed, returning `(stdout, stderr, ok)`"
+run_capture(command, dir) = begin
+  out, err = IOBuffer(), IOBuffer()
+  ok = try
+    success(pipeline(Cmd(command; dir=dir), stdin=devnull, stdout=out, stderr=err))
+  catch e
+    print(err, sprint(showerror, e))
+    false
+  end
+  (String(take!(out)), String(take!(err)), ok)
 end
 
 """
@@ -1757,16 +1784,17 @@ run_beside!(s::AgentSession, words::AbstractString) = begin
   push!(s.items, it)
   s.beside += 1
   s.version += 1
-  command = Cmd(beside_command(s, words); dir=s.dir)
+  who, sid, dir = agent_kind(s.agent).name, s.id, s.dir
+  command = who == "Grok" ? nothing : beside_command(s, words)
   @async begin
-    out, err = IOBuffer(), IOBuffer()
-    ok = try
-      success(pipeline(command, stdin=devnull, stdout=out, stderr=err))
-    catch e
-      print(err, sprint(showerror, e))
-      false
+    text, bad = if who == "Grok"
+      plan_out, plan_err, plan_ok = run_capture(grok_usage_command(s), dir)
+      sess_out, sess_err, sess_ok = isempty(sid) ? ("", "", false) : run_capture(grok_usage_command(s, sid), dir)
+      grok_beside(plan_out, plan_err, plan_ok, sess_out, sess_err, sess_ok, !isempty(sid))
+    else
+      out, err, ok = run_capture(command, dir)
+      beside_said(out, err, ok)
     end
-    text, bad = beside_said(String(take!(out)), String(take!(err)), ok)
     it.reply.text, it.bad = isempty(text) ? "$(s.agent) ran $(first(split(words))). It gave nothing to show here." : text, bad
     it.reply.whole = true
     it.reply.n += 1
@@ -1858,6 +1886,72 @@ antigravity_credits(data) = begin
   isempty(left) && return ""
   upgrade = json_field(data, "upgrade_uri")
   "Remaining credits: $left" * (upgrade isa String && !isempty(upgrade) ? "\n\n[Upgrade]($upgrade)" : "")
+end
+
+"Whole number `x` with commas between thousands, like \"5,602,270\""
+grouped_int(x::Real) = replace(string(round(Int, x)), r"(?<=\d)(?=(\d{3})+$)" => ",")
+
+"An amount in US dollars, like \"\$3.79\" or \"\$0.0042\""
+usd_words(usd::Real) = begin
+  usd < 0 && return "-" * usd_words(-usd)
+  if usd > 0 && usd < 0.01
+    d, f = divrem(round(Int, usd * 10_000), 10_000)
+    return "\$$(d)." * lpad(f, 4, '0')
+  end
+  d, c = divrem(round(Int, usd * 100), 100)
+  "\$$(d)." * lpad(c, 2, '0')
+end
+
+"Grok's persisted session usage from `grok usage <session_id>`, as Markdown"
+grok_session_usage(out::AbstractString) = begin
+  o = agent_json(strip(out))
+  sess = json_field(o, "session")
+  sess === nothing && return ""
+  model = json_field(sess, "primaryModelId")
+  head = model isa String && !isempty(model) ? "**Session usage** (`$model`)" : "**Session usage**"
+  lines = String[head]
+  turns, calls = json_number(json_field(sess, "turnCount")), json_number(json_field(sess, "modelCalls"))
+  if turns !== nothing
+    t = round(Int, turns)
+    extra = calls !== nothing ? " ($(grouped_int(calls)) model " * (round(Int, calls) == 1 ? "call" : "calls") * ")" : ""
+    push!(lines, "- Turns: $(grouped_int(t))$extra")
+  end
+  total = json_number(json_field(sess, "totalTokens"))
+  if total !== nothing
+    bits = String[]
+    for (key, name) in (("inputTokens", "input"), ("cachedReadTokens", "cached"), ("outputTokens", "output"), ("reasoningTokens", "reasoning"))
+      v = json_number(json_field(sess, key))
+      v !== nothing && (key in ("inputTokens", "outputTokens") || v > 0) && push!(bits, "$(grouped_int(v)) $name")
+    end
+    detail = isempty(bits) ? "" : " (" * join(bits, ", ") * ")"
+    push!(lines, "- Tokens: $(grouped_int(total)) total$detail")
+  end
+  ticks = json_number(json_field(sess, "costUsdTicks"))
+  ticks !== nothing && push!(lines, "- Cost: $(usd_words(ticks / 1e10))")
+  length(lines) > 1 ? join(lines, "\n") : ""
+end
+
+"""
+What `grok usage` (for plan limits) and `grok usage <session_id>` (for this
+session's persisted tokens and cost) printed, formatted as Markdown, and
+whether it says what went wrong.
+"""
+grok_beside(plan_out::AbstractString, plan_err::AbstractString, plan_ok::Bool,
+            sess_out::AbstractString, sess_err::AbstractString, sess_ok::Bool, has_session::Bool) = begin
+  plan = plan_ok ? String(strip(plan_out)) : ""
+  sess = sess_ok ? grok_session_usage(sess_out) : ""
+  plan_why = plan_ok ? "" : (w = fault_line(plan_err); isempty(w) ? fault_line(plan_out) : w)
+  sess_why = sess_ok ? "" : (w = fault_line(sess_err); isempty(w) ? fault_line(sess_out) : w)
+  tui_only = occursin("inside grok", lowercase(plan_why)) || occursin("plan's usage", lowercase(plan_why))
+  note = "Plan limits aren't available from `grok usage` yet; run `/usage` inside Grok's terminal to see them."
+  !isempty(plan) && !isempty(sess) && return ("$plan\n\n$sess", false)
+  !isempty(plan) && return (plan, false)
+  !isempty(sess) && return (tui_only ? "$sess\n\n$note" : sess, false)
+  if tui_only && (!has_session || occursin("no usage recorded", lowercase(sess_why)))
+    return ("No usage recorded for this session yet.\n\n$note", false)
+  end
+  why = isempty(plan_why) ? sess_why : plan_why
+  (isempty(why) ? "The command didn't run." : why, true)
 end
 
 """

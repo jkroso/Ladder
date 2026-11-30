@@ -198,6 +198,15 @@ case " $* " in
   say '{"conversation_id":"","status":"SUCCESS","response":"Remaining credits\t0\n","num_turns":0,"command":{"name":"credits","data":{"remaining_credits":0,"upgrade_uri":"https://antigravity.google/g1-upgrade"}}}'
   exit 0 ;;
 esac
+# Ladder runs Grok's /usage via `grok usage` and `grok usage <session_id>`
+if [ "$1" = "usage" ]; then
+  if [ -n "$2" ]; then
+    printf '{\n  "sessionId": "%s",\n  "session": {\n    "inputTokens": 5562962,\n    "outputTokens": 39308,\n    "cachedReadTokens": 5045760,\n    "reasoningTokens": 26565,\n    "totalTokens": 5602270,\n    "modelCalls": 76,\n    "costUsdTicks": 37931320000,\n    "turnCount": 12,\n    "primaryModelId": "grok-4.7-build"\n  }\n}\n' "$2"
+    exit 0
+  fi
+  echo "Error: \`grok usage\` can't show your plan's usage here yet. Run /usage inside grok instead." >&2
+  exit 1
+fi
 answer() { say '{"jsonrpc":"2.0","result":'"$2"',"id":"'"$1"'"}'; }
 update() { say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"'"$sid"'","update":'"$1"'}}'; }
 run() { printf '{"sessionUpdate":"%s","toolCallId":"call_2","name":"run_command","status":"%s","kind":"execute","title":"make paint","rawInput":{"CommandLine":"make paint","toolSummary":"Make the paint"}}' "$1" "$2"; }
@@ -1981,6 +1990,72 @@ try
     ok = until(() -> it.reply.whole)
     @test ok && !it.bad && occursin("Weekly Limit: 42% remaining", it.reply.text) && s.busy && length(acp_lines()) == n
     delete!(K.AGENT_COMMANDS, ("Antigravity", s.dir))
+    K.pane_agent!(pane, "Claude")
+    frames()
+    until(() -> !K.running(s))
+  end
+
+  @testset "Grok's /usage runs grok usage in a program of its own, whether idle or busy" begin
+    sess_json = """
+    {
+      "sessionId": "grok-1",
+      "session": {
+        "inputTokens": 5562962,
+        "outputTokens": 39308,
+        "cachedReadTokens": 5045760,
+        "reasoningTokens": 26565,
+        "totalTokens": 5602270,
+        "modelCalls": 76,
+        "costUsdTicks": 37931320000,
+        "turnCount": 12,
+        "primaryModelId": "grok-4.7-build"
+      }
+    }
+    """
+    tui_err = "Error: `grok usage` can't show your plan's usage here yet. Run /usage inside grok instead.\n"
+    text, bad = K.grok_beside("", tui_err, false, sess_json, "", true, true)
+    @test !bad && occursin("**Session usage** (`grok-4.7-build`)", text) &&
+          occursin("- Turns: 12 (76 model calls)", text) &&
+          occursin("- Tokens: 5,602,270 total (5,562,962 input, 5,045,760 cached, 39,308 output, 26,565 reasoning)", text) &&
+          occursin("- Cost: \$3.79", text) &&
+          occursin("Plan limits aren't available from `grok usage` yet", text)
+    text, bad = K.grok_beside("Plan usage: 30% used\n", "", true, sess_json, "", true, true)
+    @test !bad && startswith(text, "Plan usage: 30% used\n\n**Session usage**")
+    text, bad = K.grok_beside("", tui_err, false, "", "Error: No usage recorded for session 'grok-1'.\n", false, true)
+    @test !bad && occursin("No usage recorded for this session yet.", text)
+    text, bad = K.grok_beside("", "Error: not logged in\n", false, "", "Error: not logged in\n", false, true)
+    @test bad && text == "Error: not logged in"
+
+    K.pane_agent!(pane, "Grok")
+    frames()
+    menu = K.slash_menu(pane)
+    K.focus(pane.field)
+    typed("/")
+    ok = until(() -> pane.session !== nothing && pane.session.id == "grok-1" && any(r -> r[2].name == "usage", menu.rows))
+    s = pane.session
+    @test ok && any(r -> r[2].name == "usage", menu.rows)
+    # Idle /usage runs grok usage without sending /usage to the model
+    n = length(acp_lines())
+    pane.field.buf.lines = ["/usage"]
+    K.send_words!(pane)
+    it = last(items())
+    @test it isa K.RanBeside && it.words == "/usage" && !s.busy && pane.field.buf.lines == [""]
+    ok = until(() -> it.reply.whole)
+    @test ok && !it.bad && occursin("**Session usage** (`grok-4.7-build`)", it.reply.text) && occursin("- Cost: \$3.79", it.reply.text)
+    @test !any(l -> occursin("session/prompt", l) && occursin("/usage", l), acp_lines()[n+1:end])
+    # While Grok works on a turn, /usage runs beside it without disturbing the turn
+    pane.field.buf.lines = ["go slow"]
+    K.send_words!(pane)
+    ok = until(() -> s.busy && any(x -> x isa K.AgentStep && x.state == :going, items()))
+    @test ok
+    n = length(acp_lines())
+    pane.field.buf.lines = ["/usage"]
+    K.send_words!(pane)
+    it = last(items())
+    @test it isa K.RanBeside && it.words == "/usage" && s.busy
+    ok = until(() -> it.reply.whole)
+    @test ok && !it.bad && occursin("- Turns: 12 (76 model calls)", it.reply.text) && s.busy && length(acp_lines()) == n
+    delete!(K.AGENT_COMMANDS, ("Grok", s.dir))
     K.pane_agent!(pane, "Claude")
     frames()
     until(() -> !K.running(s))
