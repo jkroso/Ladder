@@ -1650,12 +1650,12 @@ try
     frames()
   end
 
-  @testset "⌘⌥A leaves agent mode, and again starts it" begin
+  @testset "⌘⇧A leaves agent mode, and again starts it" begin
     K.agent_mode(e) || (K.agent_mode!(e); frames(w, 3))
-    key(Keys.a, Keys.cmd, Keys.opt)
+    key(Keys.a, Keys.cmd, Keys.shft)
     frames(w, 3)
     @test !K.agent_mode(e) && named("Agent") === nothing
-    key(Keys.a, Keys.cmd, Keys.opt)
+    key(Keys.a, Keys.cmd, Keys.shft)
     frames(w, 3)
     @test K.agent_mode(e) && named("Agent") !== nothing && w.focus === pane.field
   end

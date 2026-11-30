@@ -145,7 +145,7 @@ try
 
   @testset "New Agent Session makes a file for your agent, and shows the session over the page" begin
     c = K.COMMANDS[:new_agent_session]
-    @test c.keys == "cmd+shift+a" && "New Agent Session" in K.file_menu(dir) && "New Agent Session" in K.FOLDER_MENU
+    @test c.keys == "cmd+opt+a" && "New Agent Session" in K.file_menu(dir) && "New Agent Session" in K.FOLDER_MENU
     K.new_agent_session!(e, dir)
     frames(w, 4)
     @test e.buf.path == chat && isfile(chat) && K.chat_shown(e) && chat in K.tabs(e)
@@ -363,18 +363,18 @@ try
     @test !(p in K.chats(e)) && !haskey(e.nodes, (:chat, chat))
   end
 
-  @testset "⌘⇧A starts a session in the folder of the file that shows, from a page and from a session" begin
+  @testset "⌘⌥A starts a session in the folder of the file that shows, from a page and from a session" begin
     K.open!(e, notes)
     frames(w, 3)
     K.focus(e)
-    key(Keys.a, Keys.cmd, Keys.shft)
+    key(Keys.a, Keys.cmd, Keys.opt)
     frames(w, 4)
     first_one = e.buf.path
     @test first_one != notes && dirname(first_one) == dir && occursin(r"^Claude( \d+)?\.chat$", basename(first_one)) && K.chat_shown(e) && e.popup == :none
     p = e.nodes[(:chat, first_one)]
     @test w.focus === p.field && isempty(p.session.items) && p.session.agent == "Claude"
     # From the words of a session, the key is the window's
-    key(Keys.a, Keys.cmd, Keys.shft)
+    key(Keys.a, Keys.cmd, Keys.opt)
     frames(w, 4)
     @test e.buf.path != first_one && endswith(e.buf.path, ".chat") && K.chat_shown(e) && isfile(first_one)
   end

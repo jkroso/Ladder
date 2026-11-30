@@ -95,9 +95,9 @@ const Shortcut = Tuple{Vararg{Stroke}}
 
 "What a window keeps of its key bindings and of the keys that were just pressed, between frames"
 @def mutable struct KeysState
-  # The key bindings as `keys_now` last made them, with the bundle, the changed shortcuts and the count of commands that they were made for
+  # The key bindings as `keys_now` last made them, with the bundle, the changed shortcuts, the count of commands and how many times a command was put in the list
   made::Union{Nothing,@NamedTuple{bundle::String, rebound::Dict{Symbol,String}, of::Dict{Symbol,Vector{Shortcut}}, commands::Dict{Shortcut,Symbol},
-                                  also::Dict{Shortcut,Vector{Symbol}}, starts::Set{Stroke}, count::Int}} = nothing
+                                  also::Dict{Shortcut,Vector{Symbol}}, starts::Set{Stroke}, count::Int, read::Int}} = nothing
   stroke::Union{Nothing,Stroke} = nothing   # the first key of a shortcut of two, while the window waits for the second
   mute::Float64 = 0.0                       # when a key that types a character ran a command, so that its character is dropped
   stepped::Int = -1                         # the version of the text after `step_value!` last changed it
@@ -764,10 +764,14 @@ then stands for the one that was added last.
 """
 const COMMANDS = Dict{Symbol,Command}(c.name => c for c in Command[reduce(vcat, last.(COMMAND_GROUPS)); last.(ADDED_COMMANDS)])
 
+"How many times a command was put in the list. A window reads the shortcuts again when this changes, because a command's keys can change while the count of commands stays the same."
+const KEYS_READ = Ref(0)
+
 list_commands!(group::AbstractString, commands) = begin
   put_commands!(COMMAND_GROUPS, group, commands)
   in_order!(COMMAND_GROUPS)
   foreach(c -> COMMANDS[c.name] = c, commands)
+  KEYS_READ[] += 1
   nothing
 end
 
@@ -820,7 +824,7 @@ command of each shortcut, and `starts` each stroke that starts a shortcut of two
 keys_now(e) = begin
   made = state_of(e, KeysState).made
   # Code from the startup page can add commands, so the bindings are made again when there are more
-  made !== nothing && made.bundle == e.bundle && made.rebound === e.rebound && made.count == length(COMMANDS) && return made
+  made !== nothing && made.bundle == e.bundle && made.rebound === e.rebound && made.count == length(COMMANDS) && made.read == KEYS_READ[] && return made
   of = bundle_keys(e.bundle)
   for (name, text) in e.rebound
     haskey(of, name) && (of[name] = read_shortcuts(text))
@@ -832,7 +836,7 @@ keys_now(e) = begin
     haskey(commands, s) ? push!(get!(Vector{Symbol}, also, s), c.name) : (commands[s] = c.name)
   end
   starts = Set{Stroke}(first(s) for s in keys(commands) if length(s) == 2)
-  state_of(e, KeysState).made = (bundle=e.bundle, rebound=e.rebound, of=of, commands=commands, also=also, starts=starts, count=length(COMMANDS))
+  state_of(e, KeysState).made = (bundle=e.bundle, rebound=e.rebound, of=of, commands=commands, also=also, starts=starts, count=length(COMMANDS), read=KEYS_READ[])
 end
 
 """

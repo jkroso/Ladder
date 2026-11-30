@@ -2288,7 +2288,7 @@ agent_mode!(e) = begin
   redraw_in!(e, SOON)
   nothing
 end
-add_command!(agent_mode!, title="Show an agent's session at the left of the page and the page's outline at its right, in a wider window. Again puts the window back.", keys="cmd+opt+a")
+add_command!(agent_mode!, title="Show an agent's session at the left of the page and the page's outline at its right, in a wider window. Again puts the window back.", keys="cmd+shift+a")
 works_here(e, ::Val{:agent_mode}) = agent_mode(e) || !nofile(e)
 "End the session of agent mode. Your next words there start a new one."
 end_agent_session!(e) = (new_session!(agent_pane(top_editor(e))); nothing)
@@ -2639,7 +2639,7 @@ new_agent_session!(e, dir) = begin
   nothing
 end
 new_agent_session!(e, d::AbstractDirectory) = new_agent_session!(e, path_of(d))
-add_command!(new_agent_session!; group="The file or the folder in focus", title="Start a session with your agent in the folder, shown as a page", keys="cmd+shift+a")
+add_command!(new_agent_session!; group="The file or the folder in focus", title="Start a session with your agent in the folder, shown as a page", keys="cmd+opt+a")
 
 # --- the conversation writes the message of a commit ---
 #

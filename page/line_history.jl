@@ -117,4 +117,4 @@ end
 
 
 
-# ⌘⇧A starts a session at once, in the folder of the file that shows
+# ⌘⌥A starts a session at once, in the folder of the file that shows

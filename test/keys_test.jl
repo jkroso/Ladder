@@ -158,6 +158,10 @@ end
   e, w = window("- a\n  - b\n", name="two.md")
   b = e.buf
   @test K.keys_now(e).also[first(K.read_shortcuts("cmd+right_bracket"))] == [:test_next]
+  # The window read those shortcuts. Giving the command other keys makes it read them again.
+  K.add_commands!("Tests", [K.Command(:test_next, "Go to the next one", :window, "cmd+shift+a", (e, w, _) -> (went[] += 1))])
+  @test K.keys_now(e).of[:test_next] == K.read_shortcuts("cmd+shift+a")
+  K.add_commands!("Tests", [K.Command(:test_next, "Go to the next one", :window, "cmd+right_bracket", (e, w, _) -> (went[] += 1))])
   # On a page that you can change, Ladder's ⌘] has a use, and it moves the line in
   caret!(e, w, 2, 4)
   key(w, Keys.right_bracket, cmd)
