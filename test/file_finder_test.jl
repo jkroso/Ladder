@@ -88,6 +88,34 @@ end
   @test e.popup == :none && basename(e.buf.path) == "julia.md"
 end
 
+@testset "a path or a file:// address that's typed opens what's there" begin
+  site = mkpath(joinpath(dir, "my site"))
+  page = joinpath(site, "index.html")
+  write(page, "<!DOCTYPE html><title>Site</title><p>Hello</p>")
+  e, w = window()
+  # A file:// address writes a space as %20
+  key(w, Keys.o, Keys.cmd)
+  typed(w, "file://" * replace(page, " " => "%20"))
+  @test isempty(rows(e)) && K.finder_path(e) == page
+  @test K.picker_none(e) == "Press Return to open $(K.tilde(page))"
+  key(w, Keys.enter)
+  @test e.popup == :none && e.buf.path == page
+  # A path where nothing is says so, and Return leaves the finder open to fix it
+  key(w, Keys.o, Keys.cmd)
+  typed(w, joinpath(site, "none.md"))
+  @test K.picker_none(e) == "There's no file or folder at $(K.tilde(joinpath(site, "none.md")))"
+  key(w, Keys.enter)
+  @test e.popup == :finder && e.buf.path == page
+  key(w, Keys.escape)
+  # A path from ~ opens too
+  if startswith(dir, homedir() * "/")
+    key(w, Keys.o, Keys.cmd)
+    typed(w, "~" * joinpath(dir, "julia.md")[ncodeunits(homedir())+1:end])
+    key(w, Keys.enter)
+    @test e.popup == :none && basename(e.buf.path) == "julia.md"
+  end
+end
+
 @testset "a short window lists only the rows that fit, and ↓ stops at the last of them" begin
   e, w = window(700, 330)
   key(w, Keys.o, Keys.cmd)
@@ -148,7 +176,7 @@ end
     @test e.popup == :none && e.folder == new
     # ⌘O still finds a page of the folder
     key(w, Keys.o, Keys.cmd)
-    @test e.popup == :finder && K.input(e).placeholder == "Find a file, or type a web address"
+    @test e.popup == :finder && K.input(e).placeholder == "Find a file, or type a path or a web address"
     key(w, Keys.escape)
   finally
     K.HOME[] = ""

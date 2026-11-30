@@ -4,6 +4,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus cursor redraw_in!
 @use "../markdown" words
 @use "../files/remote" => Remote
+@use "../files/remote_page" typed_path
 @use "../folders/folders" => Folders
 @use Colors: RGBA
 @use "../base" exports...
@@ -12,7 +13,7 @@
 @use "./palette" exports...
 @use "./showed_before" input
 
-export FINDER_MOST, FINDER_TOP, FINDER_WIDE, finder, finder_address, finder_place, finder_shown,
+export FINDER_MOST, FINDER_TOP, FINDER_WIDE, finder, finder_address, finder_path, finder_place, finder_shown,
        letter_runs, matches, open_picker!, picker_none, picker_open!, project_list, project_place
 
 # --- the file finder and the project picker ------------------------------------------------
@@ -27,11 +28,15 @@ export FINDER_MOST, FINDER_TOP, FINDER_WIDE, finder, finder_address, finder_plac
 # as a click on a folder in the top bar's path opens it. `e.popup` is
 # `:finder` or `:projects` while one shows.
 #
+# The file finder also takes a web address, like example.com/notes.md, and a
+# path of the Mac, like ~/notes.md, /Users/sam/site/index.html or a file://
+# address, as Navigate (⌘L) does. Return shows what's there.
+#
 # Both have the command palette's colours, its font and its rows. The list is
 # in the same box as the field, so the two are as wide as each other.
 
 "Open the file finder"
-open_finder!(e) = (list_files!(e); open_picker!(e, :finder, "Find a file, or type a web address"))
+open_finder!(e) = (list_files!(e); open_picker!(e, :finder, "Find a file, or type a path or a web address"))
 
 "Open the project picker. A search for the projects starts on a second thread."
 open_projects!(e) = (project_list(e); open_picker!(e, :projects, "Find a project"))
@@ -115,8 +120,11 @@ finder_key!(e, K) = begin
     e.popup = :none
     focus(e)
   elseif K == Keys.enter
+    # A path that's typed shows what's there, as a link to it does. Where nothing is, the finder stays, and its list says so.
+    path = finder_path(e)
     # An address on the web that's typed in the file finder is asked for: see "a page from a web server"
     address = finder_address(e)
+    path !== nothing ? (ispath(path) && (e.popup = :none; focus(e); show_path!(e, path))) :
     address !== nothing ? (e.popup = :none; focus(e); get_page!(e, address)) :
     isempty(found) ? (e.popup = :none; focus(e)) : picker_open!(e, found[clamp(e.picked, 1, length(found))])
   elseif K == Keys.down
@@ -144,8 +152,17 @@ cursor(::FinderInput) = :ibeam
 "The web address that's typed in the file finder, or nothing when what's typed isn't one. No file's name has a / in it, so an address fits no file."
 finder_address(e) = e.popup == :finder ? Remote.typed(input(e).text) : nothing
 
+"""
+The file or the folder that's typed in the file finder as a path, or nothing
+when what's typed isn't one. A path starts with /, ~ or file://, as Navigate's
+does, so the name of a file, like `notes.md`, isn't one. It needn't be there.
+"""
+finder_path(e) = e.popup == :finder ? typed_path(e, input(e).text, near=false) : nothing
+
 "What the list says when it has no row"
 picker_none(e) =
+  finder_path(e) !== nothing ?
+    (ispath(finder_path(e)) ? "Press Return to open $(tilde(finder_path(e)))" : "There's no file or folder at $(tilde(finder_path(e)))") :
   finder_address(e) !== nothing ? "Press Return to open $(Remote.label(finder_address(e)))" :
   e.popup == :finder ? "No file has that name" :
   Folders.searching() !== nothing && isempty(project_list(e)) ? "Looking for projects…" :
