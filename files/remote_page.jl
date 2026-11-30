@@ -605,23 +605,29 @@ add_command!(navigate!, title="Go to a file or a folder, like ~/Desktop, or a we
 
 """
 The path of the Mac that `text` names when it's typed for Navigate, or nothing
-when it names none. A path starts with /, ~ or file://. With `near`, other
-words that aren't a web address are a path from the folder of the page that
-shows, like `notes/plans.md` or `../Canon`, when that's a file or a folder.
+when it names none. A path starts with /, ~ or file://. A name with no / in
+it that can be a computer's, like `notes.md` or `x.com`, is the file or the
+folder of that name in the folder of the page that shows, when one is there.
+When none is, it's the computer's: see `Remote.web_name`. In the browser
+folder, a folder like `x.com` is a site's, so its name is the site. With
+`near`, other words that aren't a web address are a path from the page's
+folder too, like `notes/plans.md` or `../Canon`, when that's a file or a folder.
 A page from a web server has no such folder. A path that starts as a path's
 does needn't be there. Its capitals are those of the file or the folder that's
 there, so /users/jake is /Users/jake, as the Finder names it.
 """
 typed_path(e, text::AbstractString; near=true) = begin
   t = String(strip(text))
+  bare = !occursin('/', t) && Remote.typed(t) !== nothing   # a name like notes.md or x.com
   path = if occursin(r"^file://"i, t)
     Remote.unescaped(replace(t[8:end], r"^localhost(?=/)"i => ""))
   elseif startswith(t, '/') || t == "~" || startswith(t, "~/")
     expanduser(t)
-  elseif near && !isempty(t) && !in_browser(e.buf.path) && Remote.typed(t) === nothing
+  elseif (bare || near && Remote.typed(t) === nothing) && !isempty(t) && !in_browser(e.buf.path)
     from = docdir(e)
-    (isempty(from) || !ispath(joinpath(from, t))) && return nothing
-    joinpath(from, t)
+    at = joinpath(from, t)
+    (isempty(from) || !ispath(at) || bare && from == browser_folder() && isdir(at)) && return nothing
+    at
   else
     return nothing
   end

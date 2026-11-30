@@ -144,8 +144,12 @@ toasted(key) = (i = findfirst(t -> t.key == key, K.TOASTS); i === nothing ? "" :
   # What follows the computer's name can have spaces, which are written as a browser writes them
   @test Remote.typed("example.com/my notes.md") == "https://example.com/my%20notes.md" && Remote.typed("https://exa mple.com/a.md") === nothing
   @test Remote.against("https://example.com/a/b.md", "../images/air cost.png") == "https://example.com/images/air%20cost.png"
-  # The name of a file isn't an address, and neither are words
-  @test Remote.typed("notes.md") === nothing && Remote.typed("some words/here") === nothing && Remote.typed("") === nothing
+  # Words aren't an address, and nor is a number
+  @test Remote.typed("some words/here") === nothing && Remote.typed("words") === nothing && Remote.typed("") === nothing
+  @test Remote.typed("1.5") === nothing && Remote.typed("e.g") === nothing
+  # The name of a computer by itself is an address. A file's name can be one too: where it's typed, the file is looked for first.
+  @test Remote.typed("x.com") == "https://x.com/" && Remote.typed(" abc.net.au ") == "https://abc.net.au/" && Remote.typed("notes.md") == "https://notes.md/"
+  @test Remote.typed("localhost:8000") == "http://localhost:8000/" && Remote.typed("127.0.0.1:8000") == "http://127.0.0.1:8000/"
   @test Remote.against("https://example.com/a/b.md", "../c.md#top") == "https://example.com/c.md#top"
   @test Remote.against("https://example.com/a/b.md#x", "d.md") == "https://example.com/a/d.md"
   @test Remote.against("https://example.com/a/b.md", "/e.md") == "https://example.com/e.md"
@@ -790,14 +794,19 @@ end
   @test K.typed_path(e, "file://localhost" * replace(plan, " " => "%20")) == plan
   # A web address isn't a path, even when the page's folder has a folder of its name
   @test K.typed_path(e, "example.com/notes.md") === nothing && K.typed_path(e, "notes") === nothing
+  # A name like my.app is the file or the folder of the page's folder when one is there, and a site's when none is
+  app = mkpath(joinpath(K.docdir(e), "my.app"))
+  @test K.typed_path(e, "my.app") == app && K.typed_path(e, "my.app", near=false) == app && K.typed_path(e, "x.com") === nothing
+  @test K.navigate_place(e, "x.com") == "https://x.com/" && K.navigate_place(e, "none.md") == "https://none.md/"
   # A path where nothing is says so in a toast, and the page stays
   K.open!(e, plan); frames()
   K.navigate!(e, joinpath(folder, "none.md")); frames()
   @test e.buf.path == plan && toasted(:navigate) == "There's no file or folder at $(K.tilde(joinpath(folder, "none.md")))."
-  # From a page of the web, a name that isn't an address is no path
+  # From a page of the web, which has no folder, a name like plan.md is a site's, and words are nothing
   K.navigate!(e, "example.com/notes.md"); frames()
   @test toasted(:navigate) == ""
-  K.navigate!(e, "plan.md"); frames()
+  @test K.navigate_place(e, "plan.md") == "https://plan.md/"
+  K.navigate!(e, "plan"); frames()
   @test address() == "https://example.com/notes.md" && occursin("isn't a file, a folder or a web address", toasted(:navigate))
   K.untoast!(:navigate)
   # A path that's typed in the list of commands has Navigate first, and Return goes there
@@ -807,10 +816,12 @@ end
   @test first(rows()).name == "Navigate" && first(rows()).note == "Go to " * K.tilde(plan)
   key(Keys.enter)
   @test e.popup == :none && e.buf.path == plan
-  # A name from the page's folder there is no path, so the commands list as they always do
+  # A file's name there is the file of the page's folder. Words are no path, so the commands list as they always do.
   key(Keys.p, Keys.cmd, Keys.shft)
   typed("other.md")
-  @test K.palette_address(e, K.palette(e)) === nothing
+  @test K.palette_address(e, K.palette(e)) == other
+  foreach(_ -> key(Keys.backspace), 1:3)
+  @test K.input(e).text == "other" && K.palette_address(e, K.palette(e)) === nothing
   key(Keys.escape); key(Keys.escape)
   # ⌘L takes a path, as it takes a web address
   key(Keys.l, Keys.cmd)

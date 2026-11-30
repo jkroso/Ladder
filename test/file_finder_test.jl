@@ -116,6 +116,34 @@ end
   end
 end
 
+@testset "a name like x.com is a file first, and a site when no file has it" begin
+  page, table = joinpath(dir, "x.company.md"), joinpath(dir, "data.csv")
+  write(page, "# Company\n")
+  write(table, "a,b\n1,2\n")
+  e, w = window()
+  try
+    # "x.com" has the letters of this page's name in order, so the page is listed, and Return opens it
+    key(w, Keys.o, Keys.cmd)
+    typed(w, "x.com")
+    @test names(e) == ["x.company"]
+    key(w, Keys.enter)
+    @test e.popup == :none && e.buf.path == page
+    # A file of the folder that the list doesn't have, as it lists only pages, is next
+    key(w, Keys.o, Keys.cmd)
+    typed(w, "data.csv")
+    @test isempty(rows(e)) && K.finder_path(e) == table && K.picker_none(e) == "Press Return to open $(K.tilde(table))"
+    key(w, Keys.escape)
+    # A name that nothing has is a site's
+    key(w, Keys.o, Keys.cmd)
+    typed(w, "zz.io")
+    @test isempty(rows(e)) && K.finder_path(e) === nothing && K.finder_address(e) == "https://zz.io/"
+    @test K.picker_none(e) == "Press Return to open zz.io"
+    key(w, Keys.escape)
+  finally
+    rm(page); rm(table)
+  end
+end
+
 @testset "a short window lists only the rows that fit, and ↓ stops at the last of them" begin
   e, w = window(700, 330)
   key(w, Keys.o, Keys.cmd)

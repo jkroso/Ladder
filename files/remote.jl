@@ -26,6 +26,7 @@
 # cookie and no password.
 #
 #     typed("example.com/notes.md")              # "https://example.com/notes.md": what typed words mean, or nothing
+#     typed("x.com")                             # "https://x.com/". So is notes.md: where it's typed, its file is looked for first.
 #     against("https://example.com/a/b.md", "../c.md#top")   # "https://example.com/c.md#top"
 #     label("https://example.com/a/b.md")        # "example.com/a/b.md", for the top bar
 
@@ -78,18 +79,36 @@ path(address::AbstractString) = (m = match(r"^https?://[^/?#]*([^?#]*)"i, addres
 named_markdown(address::AbstractString) = lowercase(splitext(path(address))[2]) in MARKDOWN_ENDS
 
 """
+True when `host`, typed with no / after it, can be the name of a computer: this
+Mac, like localhost:8000, the numbers of one, like 192.168.1.2, or a name whose
+last part is two letters or more, like x.com or abc.net.au. A number like 1.5
+isn't one. A file's name, like notes.md, can be: where it's typed, the file of
+that name is looked for first, and the computer only when there's no file.
+See `typed_path` in remote_page.jl.
+"""
+web_name(host::AbstractString) = begin
+  name = lowercase(replace(host, r":\d+$" => ""))
+  (name in ("localhost", "[::1]") || occursin(r"^\d{1,3}(\.\d{1,3}){3}$", name)) && return true
+  occursin(r"\.[a-z]{2,}$", name)
+end
+
+"""
 The address that `text` means when someone types it, or nothing when it isn't
 an address. An address can start with https:// or http://. Without that, it
-needs the name of a computer and a /, like `example.com/notes.md`, so that
-the name of a file, like `notes.md`, isn't one. A computer that's this Mac,
-like `localhost:8000/`, is asked with http. What follows the computer's name
-can have spaces, as in `example.com/my notes.md`.
+needs the name of a computer, like `example.com/notes.md`. The name can be all
+there is, like `x.com`: see `web_name`. A file's name, like `notes.md`, is an
+address too, so where a name is typed, its file is looked for first. A
+computer that's this Mac, like `localhost:8000`, is asked with http. What
+follows the computer's name can have spaces, as in `example.com/my notes.md`.
 """
 typed(text::AbstractString) = begin
   t = String(strip(text))
   isempty(t) && return nothing
   if !occursin(r"^https?://"i, t)
-    occursin(r"^(localhost|\[::1\]|[\w-]+(\.[\w-]+)+)(:\d+)?/"i, t) || return nothing
+    m = match(r"^(localhost|\[::1\]|[\w-]+(\.[\w-]+)+)(:\d+)?(/|$)"i, t)
+    m === nothing && return nothing
+    # With no / after it, the name has to be one that a computer can have
+    m[4] == "" && !web_name(t) && return nothing
     t = (occursin(r"^(localhost|127\.|\[::1\])"i, t) ? "http://" : "https://") * t
   end
   # The name of the computer has no space in it. A space in what follows is written %20, as a browser writes it.

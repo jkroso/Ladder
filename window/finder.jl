@@ -30,7 +30,9 @@ export FINDER_MOST, FINDER_TOP, FINDER_WIDE, finder, finder_address, finder_path
 #
 # The file finder also takes a web address, like example.com/notes.md, and a
 # path of the Mac, like ~/notes.md, /Users/sam/site/index.html or a file://
-# address, as Navigate (⌘L) does. Return shows what's there.
+# address, as Navigate (⌘L) does. Return shows what's there. A name like
+# x.com is a file first: a page that the list has, then any file of that name
+# in the page's folder, and the site only when there's neither.
 #
 # Both have the command palette's colours, its font and its rows. The list is
 # in the same box as the field, so the two are as wide as each other.
@@ -120,13 +122,15 @@ finder_key!(e, K) = begin
     e.popup = :none
     focus(e)
   elseif K == Keys.enter
-    # A path that's typed shows what's there, as a link to it does. Where nothing is, the finder stays, and its list says so.
+    # A page that the list has comes first. Then a path that's typed shows what's there, as a link to it does.
+    # Where nothing is, the finder stays, and its list says so.
     path = finder_path(e)
-    # An address on the web that's typed in the file finder is asked for: see "a page from a web server"
+    # Then an address on the web that's typed in the file finder is asked for: see "a page from a web server"
     address = finder_address(e)
+    !isempty(found) ? picker_open!(e, found[clamp(e.picked, 1, length(found))]) :
     path !== nothing ? (ispath(path) && (e.popup = :none; focus(e); show_path!(e, path))) :
     address !== nothing ? (e.popup = :none; focus(e); get_page!(e, address)) :
-    isempty(found) ? (e.popup = :none; focus(e)) : picker_open!(e, found[clamp(e.picked, 1, length(found))])
+    (e.popup = :none; focus(e))
   elseif K == Keys.down
     e.picked = min(e.picked + 1, max(1, length(found)))
   elseif K == Keys.up
@@ -149,13 +153,18 @@ describe(f::FinderInput) = Row(width(grow=grow), height(grow=grow), padding(0px,
 onkey(f::FinderInput, ::KeyPress{Keys.mouse_left}) = focus(input(editor(f)))
 cursor(::FinderInput) = :ibeam
 
-"The web address that's typed in the file finder, or nothing when what's typed isn't one. No file's name has a / in it, so an address fits no file."
+"""
+The web address that's typed in the file finder, or nothing when what's typed
+isn't one. An address can be the name of a computer, like x.com. Return goes
+there only when no page and no file has that name.
+"""
 finder_address(e) = e.popup == :finder ? Remote.typed(input(e).text) : nothing
 
 """
 The file or the folder that's typed in the file finder as a path, or nothing
 when what's typed isn't one. A path starts with /, ~ or file://, as Navigate's
-does, so the name of a file, like `notes.md`, isn't one. It needn't be there.
+does, and it needn't be there. A name like `data.csv` is the file of that
+name in the page's folder, when it's there. See `typed_path`.
 """
 finder_path(e) = e.popup == :finder ? typed_path(e, input(e).text, near=false) : nothing
 
