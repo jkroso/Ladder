@@ -312,6 +312,8 @@ flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) 
 "The rectangle with the name `name` in the window, or nothing"
 named(name) = (k = findfirst(r -> hasproperty(r.from, :name) && r.from.name == name, flat(K.rect(e))); k === nothing ? nothing : flat(K.rect(e))[k])
 heard_lines() = isfile(heard) ? readlines(heard) : String[]
+"How far the file's name in the top bar is from the middle of the page's card. The name is in the middle of its node: the headings after it have as much empty room before it."
+off_card_middle() = (c = named("Page card"); t = K.rect(e.nodes[:title]); abs(K.num(t.left + t.width / 2) - K.num(c.left + c.width / 2)))
 const pane = K.agent_pane(e)
 items() = pane.session.items
 "Move the mouse to `x`, `y`"
@@ -342,6 +344,8 @@ try
     # The card has the shape of a sheet of paper that stands up, and the page's text is on it
     @test isapprox(K.num(card.height) / K.num(card.width), √2, atol=0.01)
     @test e.origin[1] >= card.left + K.PAGE_X && e.origin[1] + e.width <= card.left + card.width - K.PAGE_X
+    # The file's name in the top bar is in the middle of the card
+    @test off_card_middle() <= 1
     # The words that you type have the keyboard
     @test w.focus === pane.field
     # A wider window gives the agent's pane the new room. The card keeps its width, beside the outline.
@@ -771,6 +775,8 @@ try
     frames(w, 2)
     @test named("Outline") === nothing && named("Page card").left + named("Page card").width + K.PAGE_CARD_GAP == w.size[1]
     @test named("Agent").width > was[1]
+    # The file's name in the top bar stays in the middle of the card, which is too narrow for the right end's usual room
+    @test off_card_middle() <= 1
     # The card's right corners are in the window's corners, and have the window's curve, the gap less round
     r = named("Page card").from.radius
     @test r.tl == r.bl == K.PAGE_CARD_ROUND && r.tr == r.br == K.WINDOW_ROUND - K.PAGE_CARD_GAP
