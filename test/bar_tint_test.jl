@@ -197,7 +197,7 @@ end
   any(p -> p.key == :title_trail, popups(w)) && @test near(colour_at((K.num(path.left) + 4, K.num(path.top + path.height / 2))), rgb(K.colours.bg))
 end
 
-@testset "in agent mode a web page's name is over the agent's pane, and its card runs up to the window's top" begin
+@testset "in agent mode a web page's card runs up to the window's top with its name over the agent's pane, or with no outline starts under the bar with its name over the card" begin
   K.open!(e, site)
   frames()
   K.level!(e, 4)
@@ -258,6 +258,12 @@ end
   K.state_of(e, K.RightSlide).slid = (0.0, 0.0)
   frames(3)
   @test !K.card_high(e) && rect(e.nodes[:page_card]).top == K.under_bar(e) == K.bar_height(e)
+  # The file's name is back in the bar's middle, over the card, on the glass, and no longer over the agent's pane
+  card, title = rect(e.nodes[:page_card]), rect(e.nodes[:title])
+  @test K.web_card(e) && !K.name_on_pane(e) && all(p -> p === K.PANE_COLOURS, K.bar_inks(e))
+  @test card.left <= title.left && title.left + title.width <= card.left + card.width && title.top + title.height <= card.top
+  @test abs(K.num(title.left + title.width / 2 - (card.left + card.width / 2))) <= 4
+  @test near(colour_at((K.num(title.left) - 4, K.num(title.top + title.height / 2))), rgb(K.glass_colour(e)))
   shot("bar-tint-agent-no-outline")
   K.toggle_right!(e)
   K.state_of(e, K.RightSlide).slid = (0.0, 0.0)

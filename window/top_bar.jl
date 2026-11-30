@@ -100,12 +100,12 @@ end
 The colours of the top bar's three parts, its left end, its middle and its
 right end: each a Palette, or nothing for the page's own. In agent mode the
 two ends lie over the dark panes, and the middle over the page's card, but
-for a web page, whose name is over the agent's pane: see `name_on_pane`. Over a
+for a web page, which has the glass under the bar: see `web_card`. Over a
 web page the bar has the page's colours, but where an end lies over the
 sidebar or a panel at the right.
 """
 bar_inks(e) = begin
-  agent_shows(e) && name_on_pane(e) && return (PANE_COLOURS, PANE_COLOURS, PANE_COLOURS)
+  web_card(e) && return (PANE_COLOURS, PANE_COLOURS, PANE_COLOURS)
   tint = bar_tint(e)
   p = tint === nothing ? nothing : tint_colours!(tint)
   agent_shows(e) && return (PANE_COLOURS, p, PANE_COLOURS)

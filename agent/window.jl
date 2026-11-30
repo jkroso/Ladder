@@ -55,7 +55,7 @@ export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_h
        page_card!, page_card_span, page_card_round, glass_colour, glass, on_glass, PANE_COLOURS, PAGE_KEPT, colours_over,
        pane_dark, over_colours!, with_colours, with_pane_colours, PaneColours, ColourMark, pane_mark,
        agent_body, GLASS_ALPHA, GLASS_BLUR, see_through, SURFACE_OPACITY, see_through!, glass_window!,
-       blur_behind!, AgentMode, name_on_pane, card_high, card_top, CardDragged
+       blur_behind!, AgentMode, web_card, name_on_pane, card_high, card_top, CardDragged
 
 # A wait of 0 would leave the window waiting for a key or the mouse: its loop reads a wake of 0 as no wake at all
 const SOON = 0.001                       # seconds: the wait for a frame that should come at once
@@ -392,7 +392,7 @@ end
 describe(c::PageCard) = begin
   e = editor(c)
   # The top of the card is under the top bar. A page that shows the file's path itself, like a SolidCraft design,
-  # starts at the card's top: see `under_bar`. So does a web page, which has its name over the agent's pane: see `name_on_pane`.
+  # starts at the card's top: see `under_bar`. So does a web page with the outline at its right: see `card_high`.
   tint = bar_tint(e)
   left, right = page_card_round(e)
   fb = full_block(e)
@@ -404,24 +404,32 @@ describe(c::PageCard) = begin
 end
 
 """
-True when the file's name is in the top bar over the agent's pane, after the
-agent's heading, and not over the page's card: in agent mode, for a web page.
-With the name over the top of the card, which had the page's colour, the name
-looked like a part of the page.
+True when the page's card shows a web page in agent mode. Its card never has
+the top bar over it, which had the page's colour, so that the file's name
+looked like a part of the page. The card starts under the bar, with the name
+on the glass over it, or runs up to the window's top: see `card_high`.
 """
-name_on_pane(e) = agent_shows(e) && html_shown(e) && full_block(e) === nothing && !page_covered(e)
+web_card(e) = agent_shows(e) && html_shown(e) && full_block(e) === nothing && !page_covered(e)
 
 """
-True when the page's card runs up to the window's top, with no top bar over
-it, for a page whose name is over the agent's pane (see `name_on_pane`). The
-bar's right end then lies over the panel at the right, like the outline. With
-no panel there, or one that has slid shut, the card starts under the bar,
-which holds the right end's buttons over the card.
+True when a web page's card runs up to the window's top, with no top bar over
+it (see `web_card`). The bar's right end then lies over the panel at the
+right, like the outline, and the file's name is in the bar over the agent's
+pane: see `name_on_pane`. With no panel there, or one that has slid shut, the
+card starts under the bar, which holds the name and the right end's buttons
+over the card.
 """
-card_high(e) = name_on_pane(e) && right_view(e) !== nothing && right_opened(e) > 0
+card_high(e) = web_card(e) && right_view(e) !== nothing && right_opened(e) > 0
+
+"""
+True when the file's name is in the top bar over the agent's pane, after the
+agent's heading: while a web page's card runs up to the window's top, so that
+the bar has no middle over the card. See `card_high`.
+"""
+name_on_pane(e) = card_high(e)
 
 "How far down the window the page's card starts in agent mode: under the top bar for a web page with no panel at its right (see `card_high`), else near the window's top"
-card_top(e) = name_on_pane(e) ? max(under_bar(e), PAGE_CARD_GAP) : PAGE_CARD_GAP
+card_top(e) = web_card(e) ? max(under_bar(e), PAGE_CARD_GAP) : PAGE_CARD_GAP
 
 drawing_full_size(e::Editor) = agent_shows(e) ? (page_card_wide(e), max(window_size(e)[2] - under_bar(e) - PAGE_CARD_GAP, 1px)) :
   (window_size(e)[1], max(window_size(e)[2] - above_page(e), 1px))

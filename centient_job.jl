@@ -323,8 +323,8 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   on_card || (side = min(side, max(side - grown, wide - room - left)))
   beside > 0px && (side = max(side, min(left, wide - room - left)))
   inpage || (bar_space(e).title = wide - room - left - side)   # the name is cut short to fit in it. In the page, the page says how much room it has.
-  # In agent mode a web page's name is in the bar over the agent's pane, after the agent's heading, so it lies on no
-  # part of the page: see `name_on_pane`. It has the room that the heading leaves.
+  # While a web page's card runs up to the window's top, the bar has no middle over it, so the file's name is over the
+  # agent's pane, after the agent's heading: see `name_on_pane`. It has the room that the heading leaves.
   on_pane = dark && !full && name_on_pane(e)
   # The path that the file's name opens into goes when the middle of the bar shows something else
   !inpage && !(crumb isa Title) && (w = window_of(e); w !== nothing && any(p -> p.key == :title_trail, popups(w)) && close_popup!(w, :title_trail))
