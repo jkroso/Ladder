@@ -1545,7 +1545,7 @@ ask_session!(e, dir) = begin
     s = state_of(e, AsksState).session = AgentSession(agent=agent, dir=dir, model=chosen_model(agent), brief=BRIEF_ASKS)
     r = repl!(s)
     r.shown = () -> agent_shown(e)
-    r.look = () -> on_main(() -> window_picture(e))
+    r.look = () -> window_picture(e)
   end
   running(s) || start!(s, session_command(s))
   s

@@ -17,6 +17,7 @@
 @use "github.com/jkroso/JSON.jl" => JSON
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey Typed ontype
 @use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use "./drive" drive
 
 const dir = realpath(mktempdir())
@@ -298,5 +299,87 @@ else
   finally
     pane.session === nothing || K.close!(pane.session)
     foreach(K.Designs.close!, K.designs(e))
+  end
+end
+
+@testset "look() and reload!(shown) work on a window showing an HTML page with scripts and linked assets" begin
+  site_dir = mktempdir(dir)
+  css_file = joinpath(site_dir, "style.css")
+  js_file = joinpath(site_dir, "main.js")
+  page = joinpath(site_dir, "live.html")
+  write(css_file, "#top { width: 100vw; height: 50vh; background: #e84855; }\n")
+  write(js_file, "document.getElementById('bottom').style.background = '#f4a261'; var ticks = 0; setInterval(() => { ticks += 1 }, 50);\n")
+  write(page, """<!DOCTYPE html>
+  <html><head><title>Live Test</title><link rel="stylesheet" href="style.css"></head>
+  <body style="margin:0;background:#ffffff">
+    <div id="top"></div>
+    <div id="bottom" style="width:100vw;height:50vh"></div>
+    <script src="main.js"></script>
+  </body></html>""")
+  eh = K.build_editor(page)
+  wh = Window(eh, size=(1100px, 760px))
+  (; frames) = drive(wh, latest=true)
+  until(f; limit=20) = begin
+    from = time()
+    while time() - from < limit
+      frames(1)
+      f() && return true
+      sleep(0.01)
+    end
+    false
+  end
+  frames(3)
+  K.agent_mode!(eh)
+  frames(3)
+  pane = K.agent_pane(eh)
+  K.session!(pane, eh)
+  frames(2)
+  has_colour(dots, r, g, b) = any(c -> abs(Int((c >> 16) & 0xff) - r) <= 4 && abs(Int((c >> 8) & 0xff) - g) <= 4 && abs(Int(c & 0xff) - b) <= 4, dots)
+  run_html(code) = begin
+    t = Threads.@spawn Repls.run_code(pane.session.repl, $code)
+    @test until(() -> istaskdone(t); limit=15)
+    fetch(t)
+  end
+  try
+    b = K.html_browser(K.html_part(eh))
+    @test b.view.live !== nothing && !b.failed
+    # `shown` is the HTMLPage, with `reload!(shown)` offered in its guide
+    @test K.agent_shown(eh) isa K.HTMLPage
+    g = K.guide_once!(pane.session, eh)
+    @test occursin("<ladder-guide>", g) && occursin("reload!(shown)", g)
+    said, failed = run_html("status(shown)")
+    @test !failed && occursin("Live Test", said)
+    # Calling look() from the agent's worker thread renders the live HTML page without triggering JSC's main-task guard
+    path, failed = run_html("look()")
+    @test !failed && isfile(path) && startswith(path, K.agent_looks()) && endswith(path, ".png")
+    dots = pixels(path)
+    @test has_colour(dots, 0xe8, 0x48, 0x55) && has_colour(dots, 0xf4, 0xa2, 0x61)
+    @test !b.failed && b.view.live !== nothing && isopen(b.view.live)
+    # Editing ONLY linked CSS and JS (not live.html) and calling reload!(shown) hard-refreshes cached files and restarts scripts
+    old_live = b.view.live
+    write(css_file, "#top { width: 100vw; height: 50vh; background: #264653; }\n")
+    write(js_file, "document.getElementById('bottom').style.background = '#2a9d8f';\n")
+    b.rest = time() + 60.0   # even if the browser was resting, a hard refresh must lay out immediately
+    path2, failed2 = run_html("reload!(shown); look()")
+    @test !failed2 && isfile(path2)
+    dots2 = pixels(path2)
+    @test has_colour(dots2, 0x26, 0x46, 0x53) && has_colour(dots2, 0x2a, 0x9d, 0x8f)
+    @test !has_colour(dots2, 0xe8, 0x48, 0x55) && !has_colour(dots2, 0xf4, 0xa2, 0x61)
+    @test !b.failed && b.view.live !== nothing && b.view.live !== old_live && isopen(b.view.live)
+    # Closing the window wakes a waiting look() with an error instead of hanging
+    t = Threads.@spawn K.window_picture(eh)
+    sleep(0.05)
+    K.onclose(eh, wh)
+    for _ in 1:200
+      istaskdone(t) && break
+      sleep(0.01)
+    end
+    @test istaskdone(t)
+    closed_err = try fetch(t); nothing catch err; err end
+    @test closed_err isa TaskFailedException && occursin("window is closed", sprint(showerror, closed_err.task.exception))
+  finally
+    pane.session === nothing || K.close!(pane.session)
+    b = K.html_browser(K.html_part(eh))
+    b.view.live === nothing || close(b.view.live)
   end
 end

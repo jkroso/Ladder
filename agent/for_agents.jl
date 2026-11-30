@@ -80,6 +80,10 @@ look() = begin
   f()
 end
 
+"What wakes the UI event loop when a background thread schedules work on the main thread. Set once the UI loads."
+const WAKE_MAIN = Ref{Any}(nothing)
+wake_main!() = (f = WAKE_MAIN[]; f === nothing || f(); nothing)
+
 """
 Run `f` on the main thread, which draws the windows, and give what `f` gives.
 The code of a page and the code of an agent each run in a thread of their
@@ -93,6 +97,7 @@ on_main(f) = begin
   t.sticky = true
   ccall(:jl_set_task_tid, Cint, (Any, Cint), t, 0)
   schedule(t)
+  wake_main!()
   try
     fetch(t)
   catch err

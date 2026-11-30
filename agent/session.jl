@@ -12,15 +12,19 @@
 # thing and ends, so a session with it starts it again for each turn.
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use GLFW
+@use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of save_png stop!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw scene popups window_tool draw_tool draw_tool_under redraw_in! window_of save_png stop!
 @use "./for_agents" => Offer
 @use "./for_agents" on_main
 @use "./repl" => Repls
+@use "../web/jsc" => JSC
 @use "github.com/jkroso/JSON.jl" JSONObject json_value write_json
 @use Dates: Dates
 @use Base64: base64encode
 @use "../base" exports...
+@use "../files/webpage_view" html_shown html_part
 @use "./kinds" exports...
 
 export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, BRIEF_SHOWS,
@@ -30,7 +34,8 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
        tool_words, tool_icon, ACP_COMMAND, AcpTalk, ACP_OPTIONS, speaks_acp, by_turns, acp_call!, acp_reply!,
        acp_start!, acp_session!, acp_model!, acp_ready!, acp_failed!, acp_prompt!, acp_message, acp_stop!,
        acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!, has_code,
-       agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, code_asks!,
+       agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture,
+       wait_for_frame!, look_starting!, look_drawn!, close_looks!, code_asks!,
        release_code!, code_config, code_servers, code_step, code_tool, guide_once!, BRIEF_CODE, BRIEF_SHOWN,
        TURN_COMMAND, TOOL_NAMES, turn_command, turn_options, fault_line, turn_ended!, more_words!, end_words!,
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
@@ -1106,6 +1111,7 @@ It's nothing for a plain page of text, which an agent changes in its file.
 agent_shown(e) = begin
   b = active_block(e)
   b === nothing || return b
+  html_shown(e) && return html_part(e)
   o = page_object(e)
   o === nothing && return nothing
   v = page_view(e, o)
@@ -1118,11 +1124,13 @@ repl!(s::AgentSession) = begin
   s.repl = Repls.Repl(s.agent, s.dir; ask=(action, code) -> code_asks!(s, action, code))
 end
 
+Offer.WAKE_MAIN[] = () -> (MiniFB.looping[] && GLFW.PostEmptyEvent(); nothing)
+
 "Make the window that the pane `p` is in the one that the code of the session `s` works with: `shown` is what its page shows, and `look()` is its picture"
 beside!(s::AgentSession, p) = begin
   r = repl!(s)
   r.shown = () -> on_page(p) ? nothing : agent_shown(editor(p))
-  r.look = () -> on_main(() -> window_picture(editor(p)))
+  r.look = () -> window_picture(on_main(() -> editor(p)))
   s
 end
 
@@ -1135,18 +1143,144 @@ a_look(path) = path isa AbstractString && startswith(normpath(path), joinpath(no
 
 const LOOK_MOST = 1568                   # px: the longer side of a picture that an agent takes whole
 
+# Callers of `look()` from another thread or an @async task wait here for the window's next
+# frame to run on thread 1's main task (where JavaScriptCore can run for HTML pages).
+const LOOK_WAITERS = IdDict{Any, Vector{Tuple{Channel{Symbol}, Ref{Symbol}}}}()
+const LOOK_LOCK = ReentrantLock()
+const PAINTING_PICTURE = Ref(false)
+
+"Note that a new frame of `e` is starting on the main task, so any waiting `look()` takes this frame"
+look_starting!(e) = begin
+  @lock LOOK_LOCK begin
+    list = get(LOOK_WAITERS, e, nothing)
+    list === nothing || for (_, state) in list
+      state[] == :waiting && (state[] = :drawing)
+    end
+  end
+  nothing
+end
+
+"Wake any `look()` waiting on `e` once its fresh frame has finished drawing"
+look_drawn!(e) = begin
+  PAINTING_PICTURE[] && return nothing
+  ready = Channel{Symbol}[]
+  @lock LOOK_LOCK begin
+    list = get(LOOK_WAITERS, e, nothing)
+    if list !== nothing
+      keep = Tuple{Channel{Symbol}, Ref{Symbol}}[]
+      for entry in list
+        entry[2][] == :drawing ? push!(ready, entry[1]) : push!(keep, entry)
+      end
+      isempty(keep) ? delete!(LOOK_WAITERS, e) : (LOOK_WAITERS[e] = keep)
+    end
+  end
+  for ch in ready
+    isready(ch) || put!(ch, :drawn)
+  end
+  nothing
+end
+
+"Wake any `look()` waiting on `e` when its window closes"
+close_looks!(e) = begin
+  ready = Channel{Symbol}[]
+  @lock LOOK_LOCK begin
+    list = pop!(LOOK_WAITERS, e, nothing)
+    list === nothing || for (ch, _) in list
+      push!(ready, ch)
+    end
+  end
+  for ch in ready
+    isready(ch) || put!(ch, :closed)
+  end
+  nothing
+end
+
+"Paint what the window `w` last laid out: its app, its popups and its tool's marks"
+paint_window(ctx, size, w) = begin
+  s = scene(w)
+  s === nothing && return
+  PAINTING_PICTURE[] = true
+  try
+    draw(ctx, size, s)
+    t = window_tool(w)
+    t === nothing || draw_tool_under(ctx, w, t, s)
+    for popup in popups(w)
+      popup.scene === nothing || draw(ctx, popup.scene.size, popup.scene)
+    end
+    t === nothing || draw_tool(ctx, w, t, s)
+  finally
+    PAINTING_PICTURE[] = false
+  end
+end
+
+"Save what the window `w` last laid out as a PNG for an agent, and give the file's path"
+paint_window_png(w) = begin
+  path = joinpath(mkpath(agent_looks()), "window-$(objectid(w) % 100000).png")
+  k = min(2.0, LOOK_MOST / max(num(w.size[1]), num(w.size[2]), 1))
+  save_png(path, w.size; scale=(k, k)) do ctx, size
+    paint_window(ctx, size, w)
+  end
+  path
+end
+
+"""
+Wait for the next frame of the window of `e` to run on thread 1's main task
+(where JavaScriptCore may run for HTML pages), and give the window's root
+editor. If `before` is given, it runs on the main thread right before the frame
+is requested. On thread 1's main task, runs `before` and `frame(w)` directly.
+"""
+wait_for_frame!(e; before=nothing) = begin
+  if Threads.threadid() == 1 && JSC.athome()
+    w = window_of(e)
+    w === nothing && error("The session's window is closed.")
+    before === nothing || before(w)
+    frame(w)
+    return w.ui
+  end
+  ch = Channel{Symbol}(1)
+  root = on_main() do
+    w = window_of(e)
+    w === nothing && return nothing
+    r = w.ui
+    before === nothing || before(w)
+    @lock LOOK_LOCK push!(get!(() -> Tuple{Channel{Symbol}, Ref{Symbol}}[], LOOK_WAITERS, r), (ch, Ref(:waiting)))
+    stale!(w)
+    redraw_in!(r, 0)
+    r
+  end
+  root === nothing && error("The session's window is closed.")
+  Offer.wake_main!()
+  try
+    take!(ch) == :closed && error("The session's window is closed.")
+  finally
+    @lock LOOK_LOCK begin
+      list = get(LOOK_WAITERS, root, nothing)
+      if list !== nothing
+        filter!(entry -> entry[1] !== ch, list)
+        isempty(list) && delete!(LOOK_WAITERS, root)
+      end
+    end
+  end
+  root
+end
+
 """
 Save a picture of the window of `e` as it is now, for an agent to read, and
 give the PNG file's path. The picture has no more pixels than an agent takes
 whole. Each window keeps one picture, so the folder doesn't fill.
+
+From another thread or an `@async` task, this waits for the window's next frame
+to run on the main task — where JavaScriptCore may run for HTML pages — and
+then paints that frame's laid-out scene to PNG without calling `frame` off the
+main task.
 """
 window_picture(e) = begin
-  w = window_of(e)
-  w === nothing && error("The session's window is closed.")
-  path = joinpath(mkpath(agent_looks()), "window-$(objectid(w) % 100000).png")
-  k = min(2.0, LOOK_MOST / max(num(w.size[1]), num(w.size[2]), 1))
-  save_png(path, w; scale=(k, k))
-  path
+  root = wait_for_frame!(e)
+  on_main() do
+    w = window_of(root)
+    w === nothing && error("The session's window is closed.")
+    paint_window_png(w)
+  end
 end
 
 """

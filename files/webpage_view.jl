@@ -259,7 +259,17 @@ describe(v::HTMLPage) = begin
   # A file that changed on the disk shows afresh, as after a browser's reload. A page of the browser folder has its HTML
   # from the file, so it gets a new Browser.
   at = mtime(v.path)
-  at == v.read || (v.read = at; in_browser(v.path) ? (v.browser = nothing; b = html_browser(v)) : Browsers.reload!(b))
+  if at != v.read
+    v.read = at
+    if in_browser(v.path)
+      b.view.live === nothing || close(b.view.live)
+      v.browser = nothing
+      b = html_browser(v)
+      Webfiles.forget!(b.files; again=true)
+    else
+      Browsers.reload!(b)
+    end
+  end
   carry_sums!(v, b)
   b.zoom = round(Float64(e.zoom), digits=2)
   b.wide, b.high = page_room(e)

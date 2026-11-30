@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../blocks/sheet" shown
 @use "../blocks/spreadsheet" moved
@@ -34,6 +34,7 @@
 @use "../files/media_view" exports...
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
+@use "../agent/session" look_starting! look_drawn! close_looks!
 @use "../agent/window" exports...
 @use "../agent/pane" exports...
 @use "../code/code_thing" exports...
@@ -583,6 +584,7 @@ close_file_or_window!(e, w) = (issettings(e) || (nofile(e) && isempty(tabs(e)) &
 # --- the whole window ---------------------------------------------------------------------
 
 describe(e::Editor) = begin
+  look_starting!(e)
   scene = describe_window(e)
   # A folder's page that waits runs when the frame is made, so that no part of a frame meets code that's
   # newer than the frame. The next frame is drawn with what the page loaded.
@@ -593,6 +595,8 @@ describe(e::Editor) = begin
   ask_reload!(e)   # when a page came changed from its server over changes of your own
   scene
 end
+
+draw(ctx, size, ui::ConcreteRect, e::Editor) = look_drawn!(e)
 
 """
 Keep line `line` of the page of `e` at `top` under the top of the page's space
@@ -786,7 +790,7 @@ the screen. A test's window isn't, so the windows that it opens aren't either.
 """
 show_window!(w, by) = (by !== nothing && isopen(by) && open(w); w)
 
-onclose(e::Editor, ::Window) = (Base.filter!(o -> o !== e, editors); close_designs!(e); close_pdfs!(e); close_videos!(e); close_images!(e); close_terminals!(e); close_agent!(e); close_chats!(e); close_asks!(e); nothing)
+onclose(e::Editor, ::Window) = (close_looks!(e); Base.filter!(o -> o !== e, editors); close_designs!(e); close_pdfs!(e); close_videos!(e); close_images!(e); close_terminals!(e); close_agent!(e); close_chats!(e); close_asks!(e); nothing)
 
 """
 A window that shows the Markdown file or the folder at `path`, with the
