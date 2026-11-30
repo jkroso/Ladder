@@ -57,11 +57,12 @@ export SKETCH, SKETCH_TOOLS, SKETCH_SETTINGS, SKETCH_BAR, HANDLE, HANDLE_REACH, 
        animation_done, draw_stroke_animation, note_user_change!, clear_user_delta!, tick_drawing_live!, live_button!,
        DrawingToolbar, floating_pill, floating_bar_look, DRAWING_MENU,
        DRAWING_CLIP, clip_write!, clip_read, copy_drawing!, copied_drawing, copy_sketch!, paste_sketch!, duplicate_sketch!,
-       selected_indices, is_selected, clear_selection!, select_all_sketch!, sketch_context_menu!
+       selected_indices, is_selected, clear_selection!, select_all_sketch!, sketch_context_menu!,
+       boxes_overlap, shape_in_box, draw_marquee
 
 const SKETCH = Sketches.SKETCH
 "The tools of a sketch: the icon of each one's button, and what the button's tooltip says"
-const SKETCH_TOOLS = ((:select, "cursor", "Select a shape, and drag it to move it"), (:pen, "pencil", "Draw by hand"),
+const SKETCH_TOOLS = ((:select, "cursor", "Select shapes, drag a box to select many, or drag selected shapes to move them"), (:pen, "pencil", "Draw by hand"),
                       (:line, "slash-lg", "Draw a line"), (:arrow, "arrow-up-right", "Draw an arrow"), (:box, "square", "Draw a box"),
                       (:oval, "circle", "Draw an oval"), (:text, "type", "Write words: click where they go, and type them there"))
 push!(BLOCK_ICONS, "pencil", "slash-lg", "arrow-up-right", "square", "circle", "type", "trash", "cursor",
@@ -103,8 +104,9 @@ end
   picked::Int = 0                          # the place of the shape that's selected, or 0
   selected::Set{Int} = Set{Int}()          # multi-selected shape indices (e.g. Select All or Shift-click)
   # A drag of the selected shape: where the mouse was last, whether the shape has changed, and the number of
-  # the circle that's dragged, or 0 when the whole shape is
+  # the circle that's dragged, 0 when the whole shape is, or -1 for a drag-select marquee
   grab::Any = nothing
+  marquee::Any = nothing                   # active drag-select box (p0, p1, base_indices) in sketch coords, or nothing
   asking::Any = nothing                    # the place in the drawing where words are being typed, or nothing
   editing::Int = 0                         # the place among the shapes of the words that are being changed, or 0 when the words are new
   clicked::NTuple{3,Float64} = (0.0, 0.0, 0.0)   # when and where the drawing was last clicked
@@ -561,7 +563,7 @@ end
 
 "In the page a sketch shows only its drawing, so words that were being typed are added and no shape stays selected."
 before_fill!(v::SketchView, on::Bool) = begin
-  on || (settle_number!(v); answer!(v); clear_selection!(v); v.draft = v.grab = nothing)
+  on || (settle_number!(v); answer!(v); clear_selection!(v); v.draft = v.grab = v.marquee = nothing)
   v.box = (0.0, 0.0, 0.0, 0.0)   # it's another size now, so how big it's drawn is worked out afresh
 end
 
@@ -697,6 +699,57 @@ draw_handles(ctx, v::SketchView, shape, s) = begin
   end
 end
 
+"True when two axis-aligned boxes `(l, t, r, b)` overlap."
+boxes_overlap(a::NTuple{4,Float64}, b::NTuple{4,Float64}) =
+  a[1] <= b[3] && a[3] >= b[1] && a[2] <= b[4] && a[4] >= b[2]
+
+"True when segment `(a, b)` intersects axis-aligned rectangle `box = (l, t, r, bot)` (Liang-Barsky)."
+seg_in_box(a::NTuple{2,Float64}, b::NTuple{2,Float64}, box::NTuple{4,Float64}) = begin
+  l, t, r, bot = box
+  dx, dy = b[1] - a[1], b[2] - a[2]
+  t0, t1 = 0.0, 1.0
+  for (p, q) in ((-dx, a[1] - l), (dx, r - a[1]), (-dy, a[2] - t), (dy, bot - a[2]))
+    if p == 0.0
+      q < 0.0 && return false
+    else
+      u = q / p
+      if p < 0.0
+        u > t1 && return false
+        u > t0 && (t0 = u)
+      else
+        u < t0 && return false
+        u < t1 && (t1 = u)
+      end
+    end
+  end
+  t0 <= t1
+end
+
+"True when shape `s` intersects the axis-aligned rectangle `box = (l, t, r, bot)`."
+shape_in_box(s::Sketches.Shape, box::NTuple{4,Float64}, measure=nothing) = begin
+  sb = measure === nothing ? Sketches.bounds(s) : Sketches.bounds(s, measure)
+  boxes_overlap(sb, box) || return false
+  if s.kind in (:pen, :line, :arrow)
+    pts = s.points
+    isempty(pts) && return false
+    length(pts) == 1 && return (box[1] <= pts[1][1] <= box[3] && box[2] <= pts[1][2] <= box[4])
+    for i in 1:length(pts)-1
+      seg_in_box(pts[i], pts[i+1], box) && return true
+    end
+    return false
+  end
+  true
+end
+
+"Draw a translucent accent marquee selection rectangle between `(x0, y0)` and `(x1, y1)` in window pixels."
+draw_marquee(ctx, x0::Real, y0::Real, x1::Real, y1::Real) = begin
+  l, r = minmax(Float64(x0), Float64(x1))
+  t, b = minmax(Float64(y0), Float64(y1))
+  (r - l > 1.0 || b - t > 1.0) || return nothing
+  round_box(ctx, l, t, max(r - l, 1.0), max(b - t, 1.0), 2.0,
+            fill=RGBA(colours.accent, 0.12), line=RGBA(colours.accent, 0.8), wide=1.25)
+end
+
 draw(ctx, size, ui::ConcreteRect, a::SketchArea) = begin
   v = a.of
   v.box = (num(ui.left), num(ui.top), num(ui.width), num(ui.height))
@@ -716,6 +769,10 @@ draw(ctx, size, ui::ConcreteRect, a::SketchArea) = begin
     # Single selected shape has a circle on each place that a drag moves
     chosen = length(selected_indices(v)) == 1 ? picked_shape(v) : nothing
     chosen === nothing || draw_handles(ctx, v, chosen, s)
+    if v.marquee !== nothing
+      p0, p1, _ = v.marquee
+      draw_marquee(ctx, v.box[1] + p0[1] * s, v.box[2] + p0[2] * s, v.box[1] + p1[1] * s, v.box[2] + p1[2] * s)
+    end
     v.asking === nothing || draw_typing(ctx, v, s)
   end
 end
@@ -788,7 +845,8 @@ cursor(a::SketchArea) = begin
   v = a.of
   readonly(editor(v).buf) && return :arrow
   v.tool == :select || return v.tool == :text ? :ibeam : :crosshair
-  v.grab !== nothing || handle_under(v, window_of(a)) !== nothing ? :hand : :arrow
+  v.marquee !== nothing && return :crosshair
+  (v.grab !== nothing && v.grab[3] != -1) || handle_under(v, window_of(a)) !== nothing ? :hand : :arrow
 end
 cursor(::SketchView) = :arrow
 
@@ -823,19 +881,24 @@ onkey(a::SketchArea, ev::KeyPress{Keys.mouse_left}) = begin
     if only_held(ev, Keys.shft) && h === nothing && k !== nothing
       cur = Set(selected_indices(v))
       k in cur ? delete!(cur, k) : push!(cur, k)
-      v.selected = cur
+      v.selected = length(cur) > 1 ? cur : Set{Int}()
       v.picked = isempty(cur) ? 0 : (k in cur ? k : maximum(cur))
       v.grab = nothing
+      v.marquee = nothing
+    elseif k === nothing
+      # Left-drag on empty space draws a marquee selection box (Shift adds to selection)
+      base = only_held(ev, Keys.shft) ? Set(selected_indices(v)) : (clear_selection!(v); Set{Int}())
+      v.marquee = (p, p, base)
+      v.grab = (p, false, -1)
     else
-      if k === nothing
-        clear_selection!(v)
-      elseif !(k in v.selected && h === nothing)
+      v.marquee = nothing
+      if !(k in v.selected && h === nothing)
         empty!(v.selected)
         v.picked = k
       else
         v.picked = k
       end
-      v.grab = k === nothing ? nothing : (p, false, something(h, 0))
+      v.grab = (p, false, something(h, 0))
     end
   elseif v.tool == :text
     empty!(v.selected)
@@ -848,6 +911,9 @@ onkey(a::SketchArea, ev::KeyPress{Keys.mouse_left}) = begin
   handled
 end
 
+onkey(a::SketchArea, ::KeyRelease{Keys.mouse_left}) =
+  (a.of.draft !== nothing || a.of.grab !== nothing) ? (drop!(a.of); handled) : nothing
+
 onmouse(a::SketchArea, ev::MouseMove) = begin
   v, w = a.of, ev.window
   (v.draft === nothing && v.grab === nothing) && return nothing
@@ -857,6 +923,19 @@ onmouse(a::SketchArea, ev::MouseMove) = begin
     d = v.draft
     # A line drawn by hand gets a new place when the mouse has moved a little
     d.kind == :pen ? (hypot((p .- d.points[end])...) >= 1.5 && push!(d.points, p)) : (d.points[2] = p)
+  elseif v.grab !== nothing && v.grab[3] == -1 && v.marquee !== nothing
+    p0, _, base = v.marquee
+    v.marquee = (p0, p, base)
+    box = (min(p0[1], p[1]), min(p0[2], p[2]), max(p0[1], p[1]), max(p0[2], p[2]))
+    if box[3] - box[1] > 2.0 || box[4] - box[2] > 2.0
+      sel = copy(base)
+      for (i, sh) in enumerate(v.data.shapes)
+        shape_in_box(sh, box, sketch_measure) && push!(sel, i)
+      end
+      v.selected = length(sel) > 1 ? sel : Set{Int}()
+      v.picked = isempty(sel) ? 0 : maximum(sel)
+    end
+    v.grab = (p, true, -1)
   elseif (shape = picked_shape(v)) !== nothing
     from, _, h = v.grab
     (p == from) && return handled
@@ -877,7 +956,7 @@ end
 "The mouse let go. The shape that was drawn joins the sketch, and a shape that moved or changed is written down."
 drop!(v::SketchView) = begin
   d, g = v.draft, v.grab
-  v.draft = v.grab = nothing
+  v.draft = v.grab = v.marquee = nothing
   if d !== nothing
     d.kind == :pen && (d.points = Sketches.simplify(d.points))
     # A click without a drag draws nothing
@@ -885,7 +964,7 @@ drop!(v::SketchView) = begin
     push!(v.data.shapes, d)
     commit!(v)
     note_user_change!(v, Sketches.bounds(d))
-  elseif g !== nothing && g[2]
+  elseif g !== nothing && g[2] && g[3] != -1
     commit!(v)
   end
   v

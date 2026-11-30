@@ -8,7 +8,7 @@
 @use "../agent/for_agents" => Offer
 @use "../agent/repl" => Repls
 @use "../pasteboard" => Pasteboard
-@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys
+@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
 
@@ -392,4 +392,87 @@ end
   finally
     Pasteboard.other[] = prev_pb
   end
+end
+
+@testset "Drag-select marquee (left mouse) and middle-mouse pan" begin
+  # --- CanvasView: left-drag marquee selection & middle-drag pan ---
+  K.full!(cv, true); frames()
+  cv.tool = :select
+  K.clear_canvas_selection!(cv)
+  # Ensure a known card and stroke exist and are visible
+  K.DrawingTools.pen!(cv, [(260, 260), (340, 340)]; colour="red", animate=false)
+  cv.zoom = 0.0; frames()   # fit board
+  c1 = cv.data.cards[1]
+  s_diag = cv.data.strokes[end]
+  at_before = cv.at
+
+  # Left-drag a marquee box around the diagonal stroke (260,260)-(340,340): selects it without panning
+  p_start = K.window_place(cv, (240.0, 240.0))
+  p_end = K.window_place(cv, (360.0, 360.0))
+  press(p_start)
+  at(p_end)
+  @test cv.marquee !== nothing
+  @test K.cursor(cv.parts[:area]) == :crosshair
+  @test cv.at == at_before
+  @test K.is_canvas_selected(cv, s_diag)
+  release()
+  @test cv.marquee === nothing && cv.grab === nothing
+  @test K.is_canvas_selected(cv, s_diag)
+
+  # Left-dragging a tiny box in the hollow corner of the diagonal stroke's AABB does NOT select it
+  K.clear_canvas_selection!(cv); frames()
+  press(K.window_place(cv, (325.0, 262.0)))
+  at(K.window_place(cv, (338.0, 275.0)))
+  release()
+  @test !K.is_canvas_selected(cv, s_diag)
+
+  # Shift+left-drag marquee adds another item to the current selection
+  cv.picked = s_diag
+  c_edges = K.Canvases.edges(c1, K.card_size(cv, c1))
+  press(K.window_place(cv, (c_edges[1] - 12, c_edges[2] - 12)), Keys.shft)
+  at(K.window_place(cv, (c_edges[3] + 12, c_edges[4] + 12)))
+  release(Keys.shft)
+  @test K.is_canvas_selected(cv, s_diag) && K.is_canvas_selected(cv, c1)
+
+  # Middle-mouse drag pans the board (even while :pen tool is selected!)
+  cv.tool = :pen
+  z = cv.zoom
+  from_at = cv.at
+  r = rect(cv.parts[:area])
+  m0 = (round(Int, K.num(r.left + r.width * 0.5)), round(Int, K.num(r.top + r.height * 0.5)))
+  m1 = (m0[1] + 80, m0[2] - 40)
+  at(m0)
+  w.keys |= Keys.mouse_middle
+  onkey(w, KeyPress{Keys.mouse_middle}(0, w))
+  frames()
+  @test cv.grab !== nothing && cv.grab[1] == :pan
+  @test K.cursor(cv.parts[:area]) == :hand
+  at(m1)
+  @test all(cv.at .≈ (from_at[1] - 80 / z, from_at[2] + 40 / z))
+  w.keys ⊻= Keys.mouse_middle
+  onkey(w, KeyRelease{Keys.mouse_middle}(0, w))
+  frames()
+  @test cv.grab === nothing
+  cv.tool = :select
+  K.full!(cv, false); frames()
+
+  # --- SketchView: left-drag marquee selection ---
+  K.full!(sv, true); frames()
+  sv.tool = :select
+  K.clear_selection!(sv)
+  n_sh = length(sv.data.shapes)
+  @test n_sh >= 2
+  # Drag a box covering the entire sketch coordinate space
+  s = K.sketch_scale(sv)
+  sp0 = (sv.box[1] + 1.0, sv.box[2] + 1.0)
+  sp1 = (sv.box[1] + sv.box[3] - 1.0, sv.box[2] + sv.box[4] - 1.0)
+  press(sp0)
+  at(sp1)
+  @test sv.marquee !== nothing
+  @test K.cursor(sv.parts[:area]) == :crosshair
+  @test length(K.selected_indices(sv)) == n_sh
+  release()
+  @test sv.marquee === nothing && sv.grab === nothing
+  @test length(K.selected_indices(sv)) == n_sh
+  K.full!(sv, false); frames()
 end

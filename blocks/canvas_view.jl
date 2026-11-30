@@ -82,7 +82,7 @@ export CANVAS, CANVAS_TOOLS, NOTE_PAD, CARD_ROUND, NOTE_LEADING, TEXT_LEADING, P
 
 const CANVAS = Canvases.CANVAS
 "The tools of a canvas: the icon of each one's button, and what the button's tooltip says"
-const CANVAS_TOOLS = ((:select, "cursor", "Select a card and drag it. Click twice to write a note."),
+const CANVAS_TOOLS = ((:select, "cursor", "Select cards and strokes, or drag a box to select many. Middle-drag to pan. Click twice to write a note."),
                       (:text, "type", "Write words on the board: click where they go"),
                       (:pen, "pencil", "Draw by hand"))
 push!(BLOCK_ICONS, "sticky", "cursor", "type", "pencil", "image", "fullscreen", "fullscreen-exit", "trash", "dash", "plus")
@@ -114,8 +114,9 @@ const MOST_GLANCE = 2_000_000    # bytes: a page that's bigger shows no lines on
   size::Float64 = Canvases.TEXT_SIZE       # how big the words of the next text are
   picked::Any = nothing                    # the card, the line between cards or the line drawn by hand that's selected, or nothing
   selected::Vector{Any} = Any[]            # multi-selected cards & strokes (e.g. Select All or Shift-click)
-  # A drag: what it does (:move, :width, :join, :draw or :pan), where the mouse was last in the window, and whether it moved
+  # A drag: what it does (:move, :width, :join, :draw, :marquee or :pan), where the mouse was last in the window, and whether it moved
   grab::Any = nothing
+  marquee::Any = nothing                   # active drag-select box (p0, p1, base_selected) in board coords, or nothing
   draft::Any = nothing                     # the line that's being drawn by hand, or nothing
   reach::Any = nothing                     # the end of the line that's being drawn from a card, a place on the board, or nothing
   typing::Any = nothing                    # the note or the text whose words are being typed, or nothing
@@ -526,7 +527,7 @@ describe(a::CanvasArea) = (v = a.of; Box(width(grow=grow), v.full ? height(grow=
 
 "In the page a canvas shows the whole board, so words that were being typed are kept and nothing stays selected."
 before_fill!(v::CanvasView, on::Bool) = begin
-  on || (finish_typing!(v); clear_canvas_selection!(v); v.grab = v.draft = v.reach = nothing)
+  on || (finish_typing!(v); clear_canvas_selection!(v); v.grab = v.draft = v.reach = v.marquee = nothing)
   v.zoom = 0.0   # it's another size now, so it shows the whole board
   v.box = (0.0, 0.0, 0.0, 0.0)
 end
@@ -841,6 +842,12 @@ draw_canvas_marks(ctx, v::CanvasView) = begin
       W, H = card_size(v, target) .* v.zoom
       round_box(ctx, x - 2, y - 2, W + 4, H + 4, CARD_ROUND * v.zoom + 2, line=RGBA(colours.accent, 0.5), wide=2.0)
     end
+  end
+  if v.marquee !== nothing
+    p0, p1, _ = v.marquee
+    x0, y0 = window_place(v, p0)
+    x1, y1 = window_place(v, p1)
+    draw_marquee(ctx, x0, y0, x1, y1)
   end
   v.typing === nothing || draw_caret(ctx, v)
 end
@@ -1404,9 +1411,9 @@ cursor(a::CanvasArea) = begin
   v = a.of
   w = window_of(a)
   (w === nothing || v.zoom <= 0) && return :arrow
+  v.grab !== nothing && return v.grab[1] == :pan ? :hand : v.grab[1] == :marquee ? :crosshair : :arrow
   v.tool == :pen && return :crosshair
   v.tool == :text && return :ibeam
-  v.grab !== nothing && return v.grab[1] == :pan ? :hand : :arrow
   x, y = num(w.mouse[1]), num(w.mouse[2])
   knob_under(v, x, y) === nothing || return :hand
   typed_place(v, board_place(v, x, y)) === nothing ? :arrow : :ibeam
@@ -1434,14 +1441,13 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
   end
   finish_typing!(v)
   focus(a)
-  # A page that can't change can still be moved round
-  readonly(editor(v).buf) && (v.grab = (:pan, (x, y), false); return handled)
-  if v.tool == :pen
+  ro = readonly(editor(v).buf)
+  if !ro && v.tool == :pen
     clear_canvas_selection!(v)
     v.draft = Sketches.Shape(:pen, v.colour, [p])
     v.grab = (:draw, (x, y), false)
     return handled
-  elseif v.tool == :text
+  elseif !ro && v.tool == :text
     empty!(v.selected)
     card = card_under(v, p)
     card !== nothing && card.kind == :text && return start_typing!(v, card, p)
@@ -1450,7 +1456,7 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
     push!(v.data.cards, new)
     return start_typing!(v, new; fresh=true)
   end
-  knob = knob_under(v, x, y)
+  knob = ro ? nothing : knob_under(v, x, y)
   if knob !== nothing
     empty!(v.selected)
     v.picked = knob[2]
@@ -1474,12 +1480,12 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
     # Two clicks on a note or a text change its words, and two on a card of a page or a web page open it
     if twice && card === v.picked
       empty!(v.selected)
-      Canvases.wordy(card) && return start_typing!(v, card, p)
+      !ro && Canvases.wordy(card) && return start_typing!(v, card, p)
       card.kind in (:page, :link) && return open_card!(v, card)
     end
     is_canvas_selected(v, card) || empty!(v.selected)
     v.picked = card
-    v.grab = (:move, (x, y), false)
+    ro || (v.grab = (:move, (x, y), false))
     return handled
   end
   line = Canvases.stroke_at(v.data, p; reach=6 / v.zoom)
@@ -1497,22 +1503,42 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
     end
     is_canvas_selected(v, line) || empty!(v.selected)
     v.picked = line
-    v.grab = (:move, (x, y), false)
+    ro || (v.grab = (:move, (x, y), false))
     return handled
   end
   line = Canvases.join_at(v.data, p, c -> card_size(v, c); reach=6 / v.zoom)
   line === nothing || return (empty!(v.selected); v.picked = line; handled)
-  # Two clicks on an empty place make a note there, and a drag moves round the board
-  if twice
+  # Two clicks on an empty place make a note there; otherwise a left-drag marquee-selects items
+  if !ro && twice && !only_held(ev, Keys.shft)
     clear_canvas_selection!(v)
     new = Canvases.Card(:note, (p[1] - 2NOTE_PAD, p[2] - NOTE_PAD - word_lead(Canvases.Card(:note, (0, 0))) / 2))
     push!(v.data.cards, new)
     return start_typing!(v, new; fresh=true)
   end
-  clear_canvas_selection!(v)
+  base = only_held(ev, Keys.shft) ? canvas_selected(v) : (clear_canvas_selection!(v); Any[])
+  v.marquee = (p, p, base)
+  v.grab = (:marquee, (x, y), false)
+  handled
+end
+
+onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_middle}) = begin
+  v, w = a.of, ev.window
+  v.zoom > 0 || return handled
+  drawing_active!(editor(v), v)
+  finish_animation!(v)
+  finish_typing!(v)
+  focus(a)
+  x, y = num(w.mouse[1]), num(w.mouse[2])
+  v.marquee = nothing
   v.grab = (:pan, (x, y), false)
   handled
 end
+
+onkey(a::CanvasArea, ::KeyRelease{Keys.mouse_middle}) =
+  a.of.grab !== nothing && a.of.grab[1] == :pan ? (canvas_drop!(a.of); handled) : nothing
+
+onkey(a::CanvasArea, ::KeyRelease{Keys.mouse_left}) =
+  a.of.grab !== nothing && a.of.grab[1] != :pan ? (canvas_drop!(a.of); handled) : nothing
 
 onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_right}) = begin
   v, w = a.of, ev.window
@@ -1533,14 +1559,30 @@ end
 onmouse(a::CanvasArea, ev::MouseMove) = begin
   v, w = a.of, ev.window
   v.grab === nothing && return nothing
-  Keys.mouse_left in w.keys || return handled
   what, from, _ = v.grab
+  btn = what == :pan ? Keys.mouse_middle : Keys.mouse_left
+  btn in w.keys || (canvas_drop!(v); return handled)
   x, y = num(w.mouse[1]), num(w.mouse[2])
   (x, y) == from && return handled
   dx, dy = (x - from[1]) / v.zoom, (y - from[2]) / v.zoom
   p = v.picked
   if what == :pan
     v.at = (v.at[1] - dx, v.at[2] - dy)
+  elseif what == :marquee && v.marquee !== nothing
+    p0, _, base = v.marquee
+    p1 = board_place(v, x, y)
+    v.marquee = (p0, p1, base)
+    box = (min(p0[1], p1[1]), min(p0[2], p1[2]), max(p0[1], p1[1]), max(p0[2], p1[2]))
+    if box[3] - box[1] > 2.0 / v.zoom || box[4] - box[2] > 2.0 / v.zoom
+      hit = Any[base...]
+      for c in v.data.cards
+        boxes_overlap(Canvases.edges(c, card_size(v, c)), box) && !any(y -> y === c, hit) && push!(hit, c)
+      end
+      for s in v.data.strokes
+        shape_in_box(s, box) && !any(y -> y === s, hit) && push!(hit, s)
+      end
+      set_canvas_selection!(v, hit)
+    end
   elseif what == :move && !isempty(canvas_selected(v))
     for item in canvas_selected(v)
       item isa Canvases.Card ? Canvases.move!(item, dx, dy) : item isa Sketches.Shape && Sketches.move!(item, dx, dy)
@@ -1563,7 +1605,7 @@ end
 "The mouse let go. A line that was drawn joins the board, a line from a card joins it to the card it ends on, and a card that moved is written down."
 canvas_drop!(v::CanvasView) = begin
   g, d, at = v.grab, v.draft, v.reach
-  v.grab = v.draft = v.reach = nothing
+  v.grab = v.draft = v.reach = v.marquee = nothing
   g === nothing && return v
   what, _, moved = g
   p = v.picked
@@ -1668,15 +1710,19 @@ onkey(v::CanvasView, ev::KeyPress{K}) where K = begin
   end
   nothing
 end
-onmouse(v::CanvasView, ::MouseMove) = v.full || (held(v, Keys.mouse_left) && v.grab !== nothing) ? handled : nothing
+onmouse(v::CanvasView, ::MouseMove) = v.full || ((held(v, Keys.mouse_left) || held(v, Keys.mouse_middle)) && v.grab !== nothing) ? handled : nothing
 # A click beside a button of a canvas that fills the window is the canvas's, and not the page's under it
 onkey(v::CanvasView, ::KeyPress{Keys.mouse_left}) = v.full ? (focus(canvas_area(v)); handled) : nothing
+onkey(v::CanvasView, ::KeyPress{Keys.mouse_middle}) = v.full ? (focus(canvas_area(v)); handled) : nothing
 
 block_tick!(v::CanvasView) = begin
   if v.animating isa StrokeAnimation
     animation_done(v.animating) ? finish_animation!(v) : redraw_in!(v, 0.016)
   end
-  v.grab !== nothing && !held(v, Keys.mouse_left) && canvas_drop!(v)
+  if v.grab !== nothing
+    btn = v.grab[1] == :pan ? Keys.mouse_middle : Keys.mouse_left
+    held(v, btn) || canvas_drop!(v)
+  end
   tick_drawing_live!(v)
   w = window_of(v)
   # A click somewhere else took the keyboard from the words that were being typed. They're kept.
