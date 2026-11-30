@@ -1,0 +1,118 @@
+# Ladder — Native 3D Models & SolidCraft Parametric CAD
+# Open this folder in Ladder to edit visually, or press ⌘E on project.cut to edit as text.
+
+size: 1920x1080
+fps: 30
+bg: #121316
+work: 0:00..0:20.60
+
+marker 0:00 #6a8dff "Intro"
+marker 0:02.20 #9b72f2 "SolidCraft CAD Editor"
+marker 0:09.80 #3cb371 "Embedded 3D & CAD"
+marker 0:18.60 #6a8dff "Outro"
+
+# --- Intro title card (0:00 - 0:02.20) ---
+
+clip intro-title
+  text: "3D & Parametric CAD"
+  track: v2
+  at: 0:00.15 for 1.9s
+  pos: 0, -40
+  size: 80
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip intro-sub
+  text: "Design parametric SolidCraft parts and orbit live 3D models inside any document."
+  track: v2
+  at: 0:00.40 for 1.65s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Stitched feature clips on v1 ---
+
+clip solidcraft-editor
+  video: clips/01-solidcraft-editor.mp4
+  track: v1
+  at: 0:02.20
+  cut: 0:00..0:07.60
+  fit: cover
+  fade-in: 0.3s
+
+clip cad-in-document
+  video: clips/02-cad-in-document.mp4
+  track: v1
+  at: 0:09.80
+  cut: 0:00..0:08.80
+  fit: cover
+  fade-out: 0.35s
+
+# --- Chapter badges on v2 ---
+
+clip badge-cad
+  text: "1 · SolidCraft parametric CAD (*.sc)"
+  track: v2
+  at: 0:02.45 for 7.1s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip badge-embed
+  text: "2 · Live 3D & CAD embedded in documents"
+  track: v2
+  at: 0:10.05 for 8.3s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+# --- Outro card (0:18.60 - 0:20.60) ---
+
+clip outro-title
+  text: "Ladder"
+  track: v2
+  at: 0:18.75 for 1.7s
+  pos: 0, -36
+  size: 88
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip outro-sub
+  text: "Breathe life into your ideas.  ·  ladder.software"
+  track: v2
+  at: 0:18.95 for 1.5s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Editable captions on v3 ---
+
+clip captions
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 34
+  color: #ffffff
+  bg: #121316d0
+    0:02.40..0:06.20 | Open any .sc design straight from your folder in Ladder's native CAD editor.
+    0:06.35..0:09.60 | Orbit, inspect sketches and features, and drive dimensions with Julia formulas.
+    0:10.00..0:14.20 | Embed parametric parts inside a document and link them to live page sums.
+    0:14.35..0:18.45 | Inspect .stl and .glb 3D meshes right beside your notes.

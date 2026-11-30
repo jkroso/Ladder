@@ -1,0 +1,119 @@
+# Ladder — The Ladder of Abstraction
+# Open this folder in Ladder to edit visually, or press ⌘E on project.cut to edit as text.
+
+size: 1920x1080
+fps: 30
+bg: #121316
+work: 0:00..0:18.70
+
+marker 0:00 #6a8dff "Intro"
+marker 0:02.20 #3cb371 "Markdown Levels"
+marker 0:08.45 #e05d44 "Inspect & Edit Code"
+marker 0:16.70 #6a8dff "Outro"
+
+# --- Intro title card (0:00 - 0:02.20) ---
+
+clip intro-title
+  text: "The Ladder of Abstraction"
+  track: v2
+  at: 0:00.15 for 1.9s
+  pos: 0, -40
+  size: 76
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip intro-sub
+  text: "Drop down to plain text or live code anytime — and climb straight back up."
+  track: v2
+  at: 0:00.40 for 1.65s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Stitched feature clips on v1 ---
+
+clip markdown-levels
+  video: clips/01-markdown-levels.mp4
+  track: v1
+  at: 0:02.20
+  cut: 0:00..0:06.25
+  fit: cover
+  fade-in: 0.3s
+
+clip inspect-live-code
+  video: clips/02-inspect-live-code.mp4
+  track: v1
+  at: 0:08.45
+  cut: 0:00..0:08.25
+  fit: cover
+  fade-out: 0.35s
+
+# --- Chapter badges on v2 ---
+
+clip badge-markdown
+  text: "1 · Markdown & raw text (⌘E)"
+  track: v2
+  at: 0:02.45 for 5.75s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip badge-code
+  text: "2 · Inspect & edit live UI code (⌘⌥)"
+  track: v2
+  at: 0:08.70 for 7.75s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+# --- Outro card (0:16.70 - 0:18.70) ---
+
+clip outro-title
+  text: "Ladder"
+  track: v2
+  at: 0:16.85 for 1.7s
+  pos: 0, -36
+  size: 88
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip outro-sub
+  text: "Breathe life into your ideas.  ·  ladder.software"
+  track: v2
+  at: 0:17.05 for 1.5s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Editable captions on v3 ---
+
+clip captions
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 34
+  color: #ffffff
+  bg: #121316d0
+    0:02.40..0:05.00 | Every Ladder page renders cleanly while staying a plain Markdown file.
+    0:05.10..0:08.20 | Press Cmd+E to drop straight down to the raw text and back up again.
+    0:08.65..0:11.60 | Hold Cmd+Option to inspect the exact Julia code drawing any component.
+    0:11.75..0:14.80 | Jump into the file, change the code, and press Cmd+Return to reload live.
+    0:14.95..0:16.60 | The interface updates immediately — no rebuild, no restart.

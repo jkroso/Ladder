@@ -1,0 +1,137 @@
+# Ladder — Built-In Studio Editors (Images, Video, Terminals & Palette)
+# Open this folder in Ladder to edit visually, or press ⌘E on project.cut to edit as text.
+
+size: 1920x1080
+fps: 30
+bg: #121316
+work: 0:00..0:20.90
+
+marker 0:00 #6a8dff "Intro"
+marker 0:02.20 #e05d44 "Image Editor"
+marker 0:07.55 #9b72f2 "Video Editor"
+marker 0:13.25 #3cb371 "Terminal & Palette"
+marker 0:18.90 #6a8dff "Outro"
+
+# --- Intro title card (0:00 - 0:02.20) ---
+
+clip intro-title
+  text: "Built-In Studio Editors"
+  track: v2
+  at: 0:00.15 for 1.9s
+  pos: 0, -40
+  size: 78
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip intro-sub
+  text: "Layered images, multi-track video, and persistent terminals — all backed by plain text."
+  track: v2
+  at: 0:00.40 for 1.65s
+  pos: 0, 44
+  size: 30
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Stitched feature clips on v1 ---
+
+clip image-editor
+  video: clips/01-image-editor.mp4
+  track: v1
+  at: 0:02.20
+  cut: 0:00..0:05.35
+  fit: cover
+  fade-in: 0.3s
+
+clip video-editor
+  video: clips/02-video-editor.mp4
+  track: v1
+  at: 0:07.55
+  cut: 0:00..0:05.70
+  fit: cover
+
+clip terminal-and-palette
+  video: clips/03-terminal-and-palette.mp4
+  track: v1
+  at: 0:13.25
+  cut: 0:00..0:05.65
+  fit: cover
+  fade-out: 0.35s
+
+# --- Chapter badges on v2 ---
+
+clip badge-image
+  text: "1 · Layered Image Editor (project.art)"
+  track: v2
+  at: 0:02.45 for 4.85s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip badge-video
+  text: "2 · Multi-Track Video Editor (project.cut)"
+  track: v2
+  at: 0:07.80 for 5.2s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip badge-term
+  text: "3 · Persistent Terminals (*.vt) & Command Palette"
+  track: v2
+  at: 0:13.50 for 5.15s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+# --- Outro card (0:18.90 - 0:20.90) ---
+
+clip outro-title
+  text: "Ladder"
+  track: v2
+  at: 0:19.05 for 1.7s
+  pos: 0, -36
+  size: 88
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip outro-sub
+  text: "Breathe life into your ideas.  ·  ladder.software"
+  track: v2
+  at: 0:19.25 for 1.5s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Editable captions on v3 ---
+
+clip captions
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 34
+  color: #ffffff
+  bg: #121316d0
+    0:02.40..0:07.35 | Edit layered images with a live histogram — and press Cmd+E to inspect project.art.
+    0:07.75..0:13.05 | Stitch multi-track video timelines backed by plain-text .cut files.
+    0:13.45..0:18.75 | Save terminal sessions as .vt files and run any command via Cmd+Shift+P.

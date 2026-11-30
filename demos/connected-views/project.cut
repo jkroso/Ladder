@@ -1,0 +1,118 @@
+# Ladder — Connected Views (Tasks, Boards, Schedules & Day Slider)
+# Open this folder in Ladder to edit visually, or press ⌘E on project.cut to edit as text.
+
+size: 1920x1080
+fps: 30
+bg: #121316
+work: 0:00..0:17.40
+
+marker 0:00 #6a8dff "Intro"
+marker 0:02.20 #3cb371 "Tasks & Kanban Board"
+marker 0:08.70 #e89b3c "Schedule & Day Slider"
+marker 0:15.40 #6a8dff "Outro"
+
+# --- Intro title card (0:00 - 0:02.20) ---
+
+clip intro-title
+  text: "Connected Views"
+  track: v2
+  at: 0:00.15 for 1.9s
+  pos: 0, -40
+  size: 80
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip intro-sub
+  text: "One plain-text checklist drives your Kanban board, schedule, and day slider."
+  track: v2
+  at: 0:00.40 for 1.65s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Stitched feature clips on v1 ---
+
+clip tasks-and-board
+  video: clips/01-tasks-and-board.mp4
+  track: v1
+  at: 0:02.20
+  cut: 0:00..0:06.50
+  fit: cover
+  fade-in: 0.3s
+
+clip schedule-and-day
+  video: clips/02-schedule-and-day.mp4
+  track: v1
+  at: 0:08.70
+  cut: 0:00..0:06.70
+  fit: cover
+  fade-out: 0.35s
+
+# --- Chapter badges on v2 ---
+
+clip badge-board
+  text: "1 · Synced checklist & Kanban board"
+  track: v2
+  at: 0:02.45 for 6.0s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip badge-day
+  text: "2 · Interactive schedule & time-travel day slider"
+  track: v2
+  at: 0:08.95 for 6.2s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+# --- Outro card (0:15.40 - 0:17.40) ---
+
+clip outro-title
+  text: "Ladder"
+  track: v2
+  at: 0:15.55 for 1.7s
+  pos: 0, -36
+  size: 88
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip outro-sub
+  text: "Breathe life into your ideas.  ·  ladder.software"
+  track: v2
+  at: 0:15.75 for 1.5s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Editable captions on v3 ---
+
+clip captions
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 34
+  color: #ffffff
+  bg: #121316d0
+    0:02.40..0:05.30 | Tick a task once — the board and schedule update together.
+    0:05.45..0:08.50 | Drag a card across columns and Ladder writes the state back to Markdown.
+    0:08.90..0:13.10 | Scrub the day slider to see how your entire plan looks on any date.
+    0:13.25..0:15.25 | One click returns every block to today.

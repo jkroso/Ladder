@@ -20,7 +20,7 @@
 @use "./for_agents" on_main
 @use "./repl" => Repls
 @use "../web/jsc" => JSC
-@use "github.com/jkroso/JSON.jl" JSONObject json_value write_json
+@use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
 @use Dates: Dates
 @use Base64: base64encode
 @use "../base" exports...
@@ -41,8 +41,9 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
        opening_line, codex_line!, SlashCommand, OWN_COMMANDS, AGENT_COMMANDS, EarlierSession, commands!,
        one_line_of, claude_commands, acp_commands, own_command, slash_commands, slash_named, goes_bare,
-       BESIDE_COMMANDS, goes_beside, beside_command, run_beside!, beside_said,
-       ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, CLAUDE_SESSIONS, SESSIONS_MOST,
+       BESIDE_COMMANDS, ANTIGRAVITY_COMMANDS, goes_beside, beside_command, run_beside!, beside_said,
+       antigravity_beside, antigravity_usage, antigravity_credits,
+       ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, in_words, CLAUDE_SESSIONS, SESSIONS_MOST,
        TITLE_READS, claude_folders, quick_field, claude_said, claude_title, claude_sessions, claude_history,
        acp_list!, acp_sessions, session_loaded!, resume!, pane_agent, on_page, claude_mode, ASKS_YOU, mode!,
        mode_note, mode_answer!, acp_mode
@@ -1674,6 +1675,11 @@ slash_commands(p::AgentPane) = begin
   for c in get(AGENT_COMMANDS, (s.agent, s.dir), SlashCommand[])
     any(o -> o.name == c.name, list) || push!(list, c)
   end
+  if agent_kind(s.agent).name == "Antigravity"
+    for c in ANTIGRAVITY_COMMANDS
+      any(o -> o.name == c.name, list) || push!(list, c)
+    end
+  end
   list
 end
 
@@ -1708,20 +1714,34 @@ end
 "Claude Code's commands that show the same in each session, so a program of their own can run them beside a turn. /cost and /stats are other names of /usage."
 const BESIDE_COMMANDS = ("usage", "cost", "stats")
 
+"Antigravity's commands that `agy acp` doesn't list or run, so Ladder lists them and runs each in a program of its own"
+const ANTIGRAVITY_COMMANDS = [
+  SlashCommand("usage", "Show remaining model quota and reset times", "", false),
+  SlashCommand("quota", "Show remaining model quota and reset times", "", false),
+  SlashCommand("credits", "Show remaining AI credits", "", false)]
+
 """
 True when `words` are a command that a program of its own runs beside the
-turn that the agent of the session `s` works on now. The agent must have
-listed the command: with an API key, Claude Code has no /usage, and the
-words would go to the model.
+session `s`. For Claude Code, that's while a turn is under way, and only when
+Claude Code listed the command (with an API key it has no /usage). For
+Antigravity, `agy acp` doesn't handle /usage, /quota or /credits at all, so
+they always run in a program of their own (`agy -p`).
 """
 goes_beside(s::AgentSession, words::AbstractString) = begin
   named = slash_named(words)
-  (named === nothing || !s.busy || s.turns || speaks_acp(s) || agent_kind(s.agent).name != "Claude") && return false
+  (named === nothing || s.turns) && return false
+  who = agent_kind(s.agent).name
+  who == "Antigravity" && return any(c -> c.name == named[1], ANTIGRAVITY_COMMANDS)
+  (!s.busy || speaks_acp(s) || who != "Claude") && return false
   named[1] in BESIDE_COMMANDS && any(c -> c.name == named[1], get(AGENT_COMMANDS, (s.agent, s.dir), SlashCommand[]))
 end
 
-"The command that runs the agent's command `words` in a program of its own, beside the session `s`. Safe mode starts with no plugins, MCP servers or hooks, so it starts quickly."
+"The command that runs the agent's command `words` in a program of its own, beside the session `s`. Safe mode starts Claude Code with no plugins, MCP servers or hooks, so it starts quickly."
 beside_command(s::AgentSession, words::AbstractString) = begin
+  if agent_kind(s.agent).name == "Antigravity"
+    options = ["-p", String(words), "--output-format", "json"]
+    return ACP_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), options) : `$(ACP_COMMAND[]) $options`
+  end
   options = ["-p", String(words), "--output-format", "json", "--safe-mode", "--no-session-persistence"]
   SESSION_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), options) : `$(SESSION_COMMAND[]) $options`
 end
@@ -1758,22 +1778,86 @@ end
 
 """
 What a command that ran beside a turn printed, from `out`, the line of JSON
-that Claude Code printed, and `err`, what it wrote of a fault. `ok` is false
-when the program failed. Gives the text and whether it says what went wrong.
+that Claude Code or Antigravity printed, and `err`, what it wrote of a fault.
+`ok` is false when the program failed. Gives the text and whether it says what
+went wrong.
 """
-beside_said(out::AbstractString, err::AbstractString, ok::Bool) = begin
-  o = nothing
+beside_said(out::AbstractString, err::AbstractString, ok::Bool; now::Real=time()) = begin
+  o, agy = nothing, nothing
   for line in split(out, '\n')
     x = agent_json(line)
     json_field(x, "type") == "result" && (o = x)
+    (json_field(x, "status") !== nothing || json_field(x, "command") !== nothing) && (agy = x)
   end
+  o === nothing && agy !== nothing && return antigravity_beside(agy, err, ok; now=now)
   said = json_field(o, "result")
   said = said isa String ? String(strip(said)) : ""
   if o === nothing || !ok || json_field(o, "is_error") === true
     why = isempty(said) ? fault_line(err) : said
+    isempty(why) && (why = fault_line(out))
     return (isempty(why) ? "The command didn't run." : why, true)
   end
   (said, false)
+end
+
+"What Antigravity printed for a command like /usage or /credits, formatted as Markdown, and whether it says what went wrong"
+antigravity_beside(o, err::AbstractString, ok::Bool; now::Real=time()) = begin
+  status = json_field(o, "status")
+  said = json_field(o, "response")
+  said = said isa String ? String(strip(said)) : ""
+  if !ok || (status isa String && uppercase(status) != "SUCCESS")
+    bad = json_field(o, "error")
+    why = bad isa String ? String(strip(bad)) : (m = json_field(bad, "message"); m isa String ? String(strip(m)) : "")
+    isempty(why) && (why = said)
+    isempty(why) && (why = fault_line(err))
+    return (isempty(why) ? "The command didn't run." : why, true)
+  end
+  cmd = json_field(o, "command")
+  name, data = json_field(cmd, "name"), json_field(cmd, "data")
+  if name == "usage"
+    shown = antigravity_usage(data; now=now)
+    isempty(shown) || return (shown, false)
+  elseif name == "credits"
+    shown = antigravity_credits(data)
+    isempty(shown) || return (shown, false)
+  end
+  (said, false)
+end
+
+"A number from JSON as a Float64, or nothing"
+json_number(x) = x isa Real ? Float64(x) : x isa JSONNumber ? tryparse(Float64, x.text) : nothing
+
+"Antigravity's quota groups from `agy -p /usage --output-format json`, as Markdown"
+antigravity_usage(data; now::Real=time()) = begin
+  groups = json_field(data, "groups")
+  groups isa AbstractVector || return ""
+  parts = String[]
+  for g in groups
+    title = json_field(g, "name")
+    buckets = json_field(g, "buckets")
+    (title isa String && buckets isa AbstractVector) || continue
+    lines = String["**$title**"]
+    for b in buckets
+      label = json_field(b, "name")
+      frac = json_number(json_field(b, "remaining_fraction"))
+      (label isa String && frac !== nothing) || continue
+      label = replace(label, r"\s+Remaining$"i => "")
+      pct = clamp(round(Int, 100 * frac), 0, 100)
+      when = pct < 100 ? in_words(iso_time(json_field(b, "reset_time")), now) : ""
+      push!(lines, "- $label: $pct% remaining" * (isempty(when) ? "" : " (resets $when)"))
+    end
+    length(lines) > 1 && push!(parts, join(lines, "\n"))
+  end
+  join(parts, "\n\n")
+end
+
+"Antigravity's remaining AI credits from `agy -p /credits --output-format json`, as Markdown"
+antigravity_credits(data) = begin
+  left = json_field(data, "remaining_credits")
+  left = left isa JSONNumber ? left.text : left isa Real ? string(left) : ""
+  isempty(left) && return ""
+  upgrade = json_field(data, "upgrade_uri")
+  "Remaining credits: $left" * (upgrade isa String && !isempty(upgrade) ? "\n\n[Upgrade]($upgrade)" : "")
 end
 
 """
@@ -1828,6 +1912,19 @@ ago_words(at::Real, now::Real=time()) = begin
   d = now - at
   d < 90 ? "just now" : d < 3600 ? "$(round(Int, d / 60)) min ago" : d < 86400 ? "$(round(Int, d / 3600)) hr ago" : d < 2 * 86400 ? "yesterday" :
     Dates.format(Dates.unix2datetime(at) + (Dates.now() - Dates.now(Dates.UTC)), "d u")
+end
+
+"How long until `at` is, in a few words: \"in 58m\", \"in 3h 20m\", \"in 5d 18h\", or \"\" when it's not ahead"
+in_words(at::Real, now::Real=time()) = begin
+  d = round(Int, at - now)
+  d <= 0 && return ""
+  d < 60 && return "in under a minute"
+  m = div(d, 60)
+  m < 60 && return "in $(m)m"
+  h, m = divrem(m, 60)
+  h < 24 && return m == 0 ? "in $(h)h" : "in $(h)h $(m)m"
+  days, h = divrem(h, 24)
+  h == 0 ? "in $(days)d" : "in $(days)d $(h)h"
 end
 
 # --- the earlier sessions of Claude Code ---

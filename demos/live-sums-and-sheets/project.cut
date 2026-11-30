@@ -1,0 +1,119 @@
+# Ladder — Live Sums, Units & Sheets
+# Open this folder in Ladder to edit visually, or press ⌘E on project.cut to edit as text.
+
+size: 1920x1080
+fps: 30
+bg: #121316
+work: 0:00..0:21.10
+
+marker 0:00 #6a8dff "Intro"
+marker 0:02.20 #e89b3c "Inline Sums"
+marker 0:10.40 #3cb371 "Sheets, Solver & Ranges"
+marker 0:19.10 #6a8dff "Outro"
+
+# --- Intro title card (0:00 - 0:02.20) ---
+
+clip intro-title
+  text: "Live Sums & Sheets"
+  track: v2
+  at: 0:00.15 for 1.9s
+  pos: 0, -40
+  size: 80
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip intro-sub
+  text: "Drag any number with real units — every sentence, sheet, and chart follows."
+  track: v2
+  at: 0:00.40 for 1.65s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Stitched feature clips on v1 ---
+
+clip inline-sums
+  video: clips/01-inline-sums.mp4
+  track: v1
+  at: 0:02.20
+  cut: 0:00..0:08.20
+  fit: cover
+  fade-in: 0.3s
+
+clip live-sheet
+  video: clips/02-live-sheet.mp4
+  track: v1
+  at: 0:10.40
+  cut: 0:00..0:08.70
+  fit: cover
+  fade-out: 0.35s
+
+# --- Chapter badges on v2 ---
+
+clip badge-inline
+  text: "1 · Draggable inline sums & prose"
+  track: v2
+  at: 0:02.45 for 7.7s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip badge-sheet
+  text: "2 · Unit-aware sheets, backward solver & charts"
+  track: v2
+  at: 0:10.65 for 8.2s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+# --- Outro card (0:19.10 - 0:21.10) ---
+
+clip outro-title
+  text: "Ladder"
+  track: v2
+  at: 0:19.25 for 1.7s
+  pos: 0, -36
+  size: 88
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip outro-sub
+  text: "Breathe life into your ideas.  ·  ladder.software"
+  track: v2
+  at: 0:19.45 for 1.5s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Editable captions on v3 ---
+
+clip captions
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 34
+  color: #ffffff
+  bg: #121316d0
+    0:02.40..0:06.10 | Drag a number right inside a sentence to explore a model live.
+    0:06.25..0:10.20 | Downstream prose, progress bars, tables, and charts update as you drag.
+    0:10.60..0:14.20 | Sheet blocks carry physical units like metres, litres, and dollars.
+    0:14.35..0:16.70 | Solve backwards with ? to find the input that hits a target answer.
+    0:16.85..0:18.95 | Sweep a range with "to" and plot the curve automatically.

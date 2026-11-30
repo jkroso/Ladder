@@ -383,11 +383,28 @@
     });
   }
 
+  /* ------------------------------------------------------------------------
+     6. Floating Rounded Topbar on Scroll
+     ------------------------------------------------------------------------ */
+  function initScrolledTopbar() {
+    const topbar = document.querySelector('.topbar');
+    if (!topbar) return;
+
+    function sync() {
+      const y = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+      topbar.classList.toggle('is-scrolled', y > 12);
+    }
+
+    sync();
+    window.addEventListener('scroll', sync, { passive: true });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     initSourceMode();
     initLatestRelease();
     initHeroVideo();
     initTabs();
     initMobileMenu();
+    initScrolledTopbar();
   });
 })();

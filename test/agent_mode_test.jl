@@ -189,6 +189,15 @@ const acp_agent = joinpath(dir, "acp-agent")
 write(acp_agent, replace(raw"""
 #!/bin/sh
 say() { printf '%s\n' "$1"; }
+# Ladder runs Antigravity's /usage, /quota and /credits in a program of their own, as `agy -p /usage --output-format json` does
+case " $* " in
+*' /usage '*|*' /quota '*)
+  say '{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t42%\t2099-01-01T00:00:00Z\n","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"name":"Weekly Limit Remaining","remaining_fraction":0.42,"reset_time":"2099-01-01T00:00:00Z"},{"name":"Five Hour Limit Remaining","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}'
+  exit 0 ;;
+*' /credits '*)
+  say '{"conversation_id":"","status":"SUCCESS","response":"Remaining credits\t0\n","num_turns":0,"command":{"name":"credits","data":{"remaining_credits":0,"upgrade_uri":"https://antigravity.google/g1-upgrade"}}}'
+  exit 0 ;;
+esac
 answer() { say '{"jsonrpc":"2.0","result":'"$2"',"id":"'"$1"'"}'; }
 update() { say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"'"$sid"'","update":'"$1"'}}'; }
 run() { printf '{"sessionUpdate":"%s","toolCallId":"call_2","name":"run_command","status":"%s","kind":"execute","title":"make paint","rawInput":{"CommandLine":"make paint","toolSummary":"Make the paint"}}' "$1" "$2"; }
@@ -1926,6 +1935,57 @@ try
     filter!(c -> c.name != "usage", listed)
   end
 
+  @testset "Antigravity's /usage, /quota and /credits run in a program of their own, whether idle or busy" begin
+    # Formatting Antigravity's JSON output for /usage and /credits, and reporting errors
+    now = K.iso_time("2026-12-01T00:00:00Z")
+    text, bad = K.beside_said("""{"conversation_id":"","status":"SUCCESS","response":"raw","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"name":"Weekly Limit Remaining","remaining_fraction":0.416,"reset_time":"2026-12-06T18:00:00Z"},{"name":"Five Hour Limit Remaining","remaining_fraction":0.824,"reset_time":"2026-12-01T00:58:00Z"}]},{"name":"Claude and GPT models","buckets":[{"name":"Weekly Limit Remaining","remaining_fraction":1,"reset_time":"2026-12-06T08:00:00Z"},{"name":"Five Hour Limit Remaining","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}""", "", true; now=now)
+    @test !bad && text == "**Gemini Models**\n- Weekly Limit: 42% remaining (resets in 5d 18h)\n- Five Hour Limit: 82% remaining (resets in 58m)\n\n**Claude and GPT models**\n- Weekly Limit: 100% remaining\n- Five Hour Limit: 100% remaining"
+    text, bad = K.beside_said("""{"status":"SUCCESS","response":"raw","command":{"name":"credits","data":{"remaining_credits":25,"upgrade_uri":"https://antigravity.google/g1-upgrade"}}}""", "", true)
+    @test !bad && text == "Remaining credits: 25\n\n[Upgrade](https://antigravity.google/g1-upgrade)"
+    text, bad = K.beside_said("""{"status":"ERROR","error":"No account quota with GEMINI_API_KEY"}""", "", false)
+    @test bad && text == "No account quota with GEMINI_API_KEY"
+    text, bad = K.beside_said("Quota is unavailable for API key sessions.\n", "", false)
+    @test bad && text == "Quota is unavailable for API key sessions."
+
+    K.pane_agent!(pane, "Antigravity")
+    frames()
+    # When idle, /usage runs in a program of its own instead of going to the model
+    pane.field.buf.lines = ["/usage"]
+    n = length(acp_lines())
+    K.send_words!(pane)
+    s = pane.session
+    it = last(items())
+    @test it isa K.RanBeside && it.words == "/usage" && !s.busy && pane.field.buf.lines == [""]
+    ok = until(() -> it.reply.whole)
+    @test ok && !it.bad && occursin("**Gemini Models**", it.reply.text) && occursin("Weekly Limit: 42% remaining", it.reply.text) && occursin("Five Hour Limit: 100% remaining", it.reply.text)
+    @test !any(l -> occursin("session/prompt", l) && occursin("/usage", l), acp_lines()[n+1:end])
+
+    # /credits works too
+    pane.field.buf.lines = ["/credits"]
+    K.send_words!(pane)
+    it = last(items())
+    @test it isa K.RanBeside && it.words == "/credits"
+    ok = until(() -> it.reply.whole)
+    @test ok && !it.bad && occursin("Remaining credits: 0", it.reply.text)
+
+    # While Antigravity works on a turn, /quota runs beside it without disturbing the turn
+    pane.field.buf.lines = ["go slow"]
+    K.send_words!(pane)
+    ok = until(() -> s.busy && any(x -> x isa K.AgentStep && x.state == :going, items()))
+    @test ok
+    n = length(acp_lines())
+    pane.field.buf.lines = ["/quota"]
+    K.send_words!(pane)
+    it = last(items())
+    @test it isa K.RanBeside && it.words == "/quota" && s.busy
+    ok = until(() -> it.reply.whole)
+    @test ok && !it.bad && occursin("Weekly Limit: 42% remaining", it.reply.text) && s.busy && length(acp_lines()) == n
+    delete!(K.AGENT_COMMANDS, ("Antigravity", s.dir))
+    K.pane_agent!(pane, "Claude")
+    frames()
+    until(() -> !K.running(s))
+  end
+
   @testset "/resume lists the earlier sessions of the folder, also those of a terminal, and goes on with the one that you choose" begin
     # The files that Claude Code keeps for the folder: a session with a title, one with only its first words, and a program that ran once
     kept = K.CLAUDE_SESSIONS[] = joinpath(dir, "claude-sessions")
@@ -2008,10 +2068,10 @@ try
     menu = K.slash_menu(pane)
     K.focus(pane.field)
     typed("/")
-    ok = until(() -> pane.session !== nothing && length(menu.rows) == 6)
+    ok = until(() -> pane.session !== nothing && !isempty(pane.session.id) && length(menu.rows) == 9)
     s = pane.session
-    # A name that the agent lists twice shows once
-    @test ok && [x.name for (_, x) in menu.rows] == ["resume", "new", "clear", "model", "goal", "compact"] && menu.rows[5][2].hint == "<objective>"
+    # A name that the agent lists twice shows once; Antigravity's own CLI commands are listed too
+    @test ok && [x.name for (_, x) in menu.rows] == ["resume", "new", "clear", "model", "goal", "compact", "usage", "quota", "credits"] && menu.rows[5][2].hint == "<objective>"
     @test s.id == "acp-1" && !s.busy
     typed("resume ")
     ok = until(() -> s.earlier !== nothing && !s.looking && first(first(menu.rows)) == :session)

@@ -1199,12 +1199,17 @@ const REPO_ROOT = dirname(@__DIR__)
       sr, sg, sb = sample_rgb(W, H, pix, sq_v.x + sq_v.w / 2, sq_v.y + sq_v.h / 2)
       @test sb > sr + 20
 
-      # Selected annotation resize handle (:nw corner of ov_rc): blue handle border around corner
+      # Selected annotation resize handle (:nw corner of ov_rc): the frame sits outside the
+      # object, so the handle's centre is off the object's corner and covers none of it
       rc_v = vrect(PDFDoc.Rect(380, 355, 60, 35))
-      # Handle center at (rc_v.x, rc_v.y) is white interior, and (rc_v.x - 3.5, rc_v.y) is blue stroke
-      hc_r, hc_g, hc_b = sample_rgb(W, H, pix, rc_v.x, rc_v.y)
+      fx, fy, fw, fh = PDFRender.selection_frame((rc_v.x, rc_v.y, rc_v.w, rc_v.h))
+      @test fx < rc_v.x - PDFRender.HANDLE_HALF && fy < rc_v.y - PDFRender.HANDLE_HALF
+      @test fx + fw > rc_v.x + rc_v.w + PDFRender.HANDLE_HALF
+      # Handle center at (fx, fy) is white interior, and its left edge (fx - 3.5, fy) is blue
+      # stroke. The pixel left of x = fx - 3.5 is the one the 1.25px stroke covers.
+      hc_r, hc_g, hc_b = sample_rgb(W, H, pix, fx, fy)
       @test hc_r > 230 && hc_g > 230 && hc_b > 230
-      hb_r, hb_g, hb_b = sample_rgb(W, H, pix, rc_v.x - 3.5, rc_v.y)
+      hb_r, hb_g, hb_b = sample_rgb(W, H, pix, floor(fx - PDFRender.HANDLE_HALF), fy)
       @test hb_b > hb_r + 40
 
       # Clean up cache & confirm zero lingering entries

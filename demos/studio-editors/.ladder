@@ -1,0 +1,5 @@
+Ladder shows this folder as a kind of its own: Video.
+
+```julia
+Ladder.VideoDirectory
+```

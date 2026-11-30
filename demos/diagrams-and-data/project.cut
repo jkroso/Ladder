@@ -1,0 +1,118 @@
+# Ladder — Diagrams, Spreadsheets, Charts & PDF Takeoffs
+# Open this folder in Ladder to edit visually, or press ⌘E on project.cut to edit as text.
+
+size: 1920x1080
+fps: 30
+bg: #121316
+work: 0:00..0:18.70
+
+marker 0:00 #6a8dff "Intro"
+marker 0:02.20 #9b72f2 "Diagrams & Charts"
+marker 0:09.60 #e89b3c "Spreadsheets, Takeoffs & CSV"
+marker 0:16.70 #6a8dff "Outro"
+
+# --- Intro title card (0:00 - 0:02.20) ---
+
+clip intro-title
+  text: "Diagrams & Data"
+  track: v2
+  at: 0:00.15 for 1.9s
+  pos: 0, -40
+  size: 80
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip intro-sub
+  text: "Mermaid diagrams, live charts, formula spreadsheets, and PDF plan takeoffs."
+  track: v2
+  at: 0:00.40 for 1.65s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Stitched feature clips on v1 ---
+
+clip diagrams-and-charts
+  video: clips/01-diagrams-and-charts.mp4
+  track: v1
+  at: 0:02.20
+  cut: 0:00..0:07.40
+  fit: cover
+  fade-in: 0.3s
+
+clip spreadsheets-and-takeoffs
+  video: clips/02-spreadsheets-and-takeoffs.mp4
+  track: v1
+  at: 0:09.60
+  cut: 0:00..0:07.10
+  fit: cover
+  fade-out: 0.35s
+
+# --- Chapter badges on v2 ---
+
+clip badge-diagrams
+  text: "1 · Native Mermaid diagrams & charts"
+  track: v2
+  at: 0:02.45 for 6.9s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+clip badge-data
+  text: "2 · Formula spreadsheets, PDF takeoffs & CSV"
+  track: v2
+  at: 0:09.85 for 6.6s
+  pos: top-right
+  size: 26
+  weight: 700
+  color: #f6f4ef
+  bg: #181a1fd8
+  fade-in: 0.25s
+  fade-out: 0.25s
+
+# --- Outro card (0:16.70 - 0:18.70) ---
+
+clip outro-title
+  text: "Ladder"
+  track: v2
+  at: 0:16.85 for 1.7s
+  pos: 0, -36
+  size: 88
+  weight: 700
+  color: #f6f4ef
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+clip outro-sub
+  text: "Breathe life into your ideas.  ·  ladder.software"
+  track: v2
+  at: 0:17.05 for 1.5s
+  pos: 0, 44
+  size: 32
+  weight: 400
+  color: #c8c4ba
+  fade-in: 0.3s
+  fade-out: 0.3s
+
+# --- Editable captions on v3 ---
+
+clip captions
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 34
+  color: #ffffff
+  bg: #121316d0
+    0:02.40..0:06.10 | Flowcharts, mind maps, and bar charts render natively right inside your page.
+    0:06.25..0:09.40 | Press Cmd+E anytime to inspect or edit their plain-text blocks.
+    0:09.80..0:13.20 | Formula spreadsheets and scaled PDF takeoffs live side-by-side in one document.
+    0:13.35..0:16.55 | Open any CSV as a typed table — and drop to raw CSV text with Cmd+E.
