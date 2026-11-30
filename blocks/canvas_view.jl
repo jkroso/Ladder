@@ -76,7 +76,7 @@ export CANVAS, CANVAS_TOOLS, NOTE_PAD, CARD_ROUND, NOTE_LEADING, TEXT_LEADING, P
        draw_inner_board, draw_board_ink, draw_knob, draw_canvas_marks, draw_caret, caret_line,
        index_near, typed_place, sync_typing!, start_typing!, finish_typing!, type_newline!,
        caret_up_down!, add_joined!, add_after!, delete_picked!, undo_canvas!, add_card!, text_card,
-       page_name_for, put_on_board!, drop_place, paste_canvas!, choose_pictures!, open_card!,
+       page_name_for, put_on_board!, drop_place, copy_canvas!, duplicate_canvas!, paste_canvas!, choose_pictures!, open_card!,
        canvas_at, canvas_drop!, canvas_html, keep_copy, keep_pasted, passing
 
 const CANVAS = Canvases.CANVAS
@@ -1061,18 +1061,123 @@ drop_place(v::CanvasView, w) = begin
   Canvases.inside((x, y), (v.box[1], v.box[2], v.box[1] + v.box[3], v.box[2] + v.box[4])) ? board_place(v, x, y) : board_middle(v)
 end
 
+"Copy (or cut) the selected card or pen stroke of `v` onto the clipboard."
+copy_canvas!(v::CanvasView; cut::Bool=false) = begin
+  p = v.picked
+  p === nothing && return handled
+  if p isa Sketches.Shape
+    lines = Sketches.written(Sketches.Sketch([p], String[]))
+    isempty(lines) && return handled
+    copy_drawing!(editor(v), :shape, p, lines[1])
+  elseif p isa Canvases.Card
+    lines = Canvases.written(Canvases.Canvas([p], Sketches.Shape[], Pair{Canvases.Card,Canvases.Card}[], String[]))
+    isempty(lines) && return handled
+    copy_drawing!(editor(v), :card, p, join(lines, "\n"))
+  else
+    return handled
+  end
+  cut && !readonly(editor(v).buf) && delete_picked!(v)
+  handled
+end
+
+_place_pasted_stroke!(v::CanvasView, s::Sketches.Shape, w, n::Int) = begin
+  l, t, r, b = Sketches.bounds(s)
+  cx, cy = (l + r) / 2, (t + b) / 2
+  mx, my = w === nothing ? (-1e9, -1e9) : (num(w.mouse[1]), num(w.mouse[2]))
+  in_box = v.zoom > 0 && v.box[3] > 0 && Canvases.inside((mx, my), (v.box[1], v.box[2], v.box[1] + v.box[3], v.box[2] + v.box[4]))
+  dx, dy = if in_box
+    at = board_place(v, mx, my)
+    hypot(at[1] - cx, at[2] - cy) > 24.0 / max(v.zoom, 0.25) ? (at[1] - cx, at[2] - cy) : (20.0 * n, 20.0 * n)
+  else
+    (20.0 * n, 20.0 * n)
+  end
+  Sketches.move!(s, dx, dy)
+end
+
+"Duplicate the selected card or pen stroke of `v` with a slight offset."
+duplicate_canvas!(v::CanvasView) = begin
+  readonly(editor(v).buf) && return handled
+  p = v.picked
+  p === nothing && return handled
+  finish_animation!(v)
+  if p isa Sketches.Shape
+    s = deepcopy(p)
+    Sketches.move!(s, 20.0, 20.0)
+    push!(v.data.strokes, s)
+    v.picked = s
+    commit!(v)
+    note_user_change!(v, Sketches.bounds(s))
+  elseif p isa Canvases.Card
+    c = deepcopy(p)
+    c.at = (c.at[1] + 24.0, c.at[2] + 24.0)
+    push!(v.data.cards, c)
+    v.picked = c
+    commit!(v)
+    show_place!(v, c)
+  end
+  handled
+end
+
 """
 Put what the clipboard holds on the board, as a paste in the page does:
-files that were copied in the Finder, a picture that was copied as itself, a
-web address as a card of its page, a wiki link as a card of the page, and any
-other text as a note.
+files that were copied in the Finder, a copied stroke or card from a drawing,
+a picture that was copied as itself, a web address as a card of its page, a
+wiki link as a card of the page, and any other text as a note.
 """
 paste_canvas!(v::CanvasView, w) = begin
   e = editor(v)
+  finish_animation!(v)
   at = drop_place(v, w)
   paths = Pasteboard.files()
   isempty(paths) || return put_on_board!(v, paths, at)
-  text = String(strip(replace(Sys.isapple() ? Pasteboard.text() : clipboard(), "\r\n" => "\n", '\r' => '\n')))
+  text = clip_read()
+  # A drawing object (stroke or card) copied inside Ladder
+  c = isempty(text) ? nothing : copied_drawing(text)
+  if c !== nothing
+    n = c.pastes + 1
+    DRAWING_CLIP[] = (text=c.text, kind=c.kind, item=c.item, pastes=n)
+    if c.kind == :shape && c.item.kind in (:pen, :line)
+      s = deepcopy(c.item)
+      s.kind = :pen
+      _place_pasted_stroke!(v, s, w, n)
+      push!(v.data.strokes, s)
+      v.picked = s
+      commit!(v)
+      note_user_change!(v, Sketches.bounds(s))
+      return handled
+    elseif c.kind == :card
+      card = deepcopy(c.item)
+      wh = card_size(v, card)
+      cx, cy = card.at[1] + wh[1] / 2, card.at[2] + wh[2] / 2
+      mx, my = w === nothing ? (-1e9, -1e9) : (num(w.mouse[1]), num(w.mouse[2]))
+      in_box = v.zoom > 0 && v.box[3] > 0 && Canvases.inside((mx, my), (v.box[1], v.box[2], v.box[1] + v.box[3], v.box[2] + v.box[4]))
+      card.at = if in_box && hypot(at[1] - cx, at[2] - cy) > 24.0 / max(v.zoom, 0.25)
+        (at[1] - wh[1] / 2, at[2] - wh[2] / 2)
+      else
+        (card.at[1] + 24.0 * n, card.at[2] + 24.0 * n)
+      end
+      push!(v.data.cards, card)
+      v.picked = card
+      commit!(v)
+      show_place!(v, card)
+      return handled
+    end
+  end
+  # Raw `pen ...` line(s) copied from source text
+  if !isempty(text)
+    parsed = Sketches.sketch(split(text, '\n'))
+    if !isempty(parsed.shapes) && isempty(parsed.other) && all(s -> s.kind in (:pen, :line), parsed.shapes)
+      for s in parsed.shapes
+        s.kind = :pen
+        _place_pasted_stroke!(v, s, w, 1)
+        push!(v.data.strokes, s)
+        v.picked = s
+        note_user_change!(v, Sketches.bounds(s))
+      end
+      commit!(v)
+      return handled
+    end
+  end
   # A picture that's copied from a web page comes with its address as text, and the picture is what's wanted
   found = isempty(text) || occursin(r"^\w+://\S+$", text) ? Pasteboard.media() : nothing
   path = found === nothing ? nothing : keep_pasted(e, found...)
@@ -1198,7 +1303,12 @@ onkey(a::CanvasArea, ev::KeyPress{Keys.mouse_left}) = begin
     return handled
   end
   line = Canvases.stroke_at(v.data, p; reach=6 / v.zoom)
-  line === nothing && (line = Canvases.join_at(v.data, p, c -> card_size(v, c); reach=6 / v.zoom))
+  if line !== nothing
+    v.picked = line
+    v.grab = (:move, (x, y), false)
+    return handled
+  end
+  line = Canvases.join_at(v.data, p, c -> card_size(v, c); reach=6 / v.zoom)
   line === nothing || return (v.picked = line; handled)
   # Two clicks on an empty place make a note there, and a drag moves round the board
   if twice
@@ -1224,6 +1334,8 @@ onmouse(a::CanvasArea, ev::MouseMove) = begin
     v.at = (v.at[1] - dx, v.at[2] - dy)
   elseif what == :move && p isa Canvases.Card
     Canvases.move!(p, dx, dy)
+  elseif what == :move && p isa Sketches.Shape
+    Sketches.move!(p, dx, dy)
   elseif what == :width && p isa Canvases.Card
     p.kind == :text && p.width == 0 && (p.width = card_size(v, p)[1])   # a text with no width gets the width of its words
     Canvases.set!(p, :width, p.width + dx)
@@ -1267,6 +1379,8 @@ canvas_drop!(v::CanvasView) = begin
     # A card that's moved goes over the others
     what == :move && (filter!(c -> c !== p, v.data.cards); push!(v.data.cards, p))
     commit!(v)
+  elseif what == :move && moved && p isa Sketches.Shape
+    commit!(v)
   end
   v
 end
@@ -1307,6 +1421,12 @@ onkey(a::CanvasArea, ev::KeyPress{K}) where K = begin
     p isa Canvases.Card || return handled
     Canvases.wordy(p) && !ro && return start_typing!(v, p)
     return p.kind in (:page, :link) ? open_card!(v, p) : handled
+  elseif K == Keys.c && only_held(ev, Keys.cmd)
+    return copy_canvas!(v)
+  elseif K == Keys.x && only_held(ev, Keys.cmd)
+    return copy_canvas!(v; cut=true)
+  elseif K == Keys.d && only_held(ev, Keys.cmd)
+    return ro ? handled : duplicate_canvas!(v)
   elseif K == Keys.v && only_held(ev, Keys.cmd)
     return ro ? handled : paste_canvas!(v, w)
   elseif (command = command_of(editor(v), w, K)) in (:undo, :redo)

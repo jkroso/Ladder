@@ -224,6 +224,30 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   isempty(own_ends) || (side = max(side, describe(Row(Alignment.Start, own_ends...), (9999px, 9999px)).width + 10px + said + LOCK_W +
                                          (isempty(mode) ? 0px : MODE_W) + (isempty(outside) ? 0px : 40px)))
   ended_rename!(e)
+  # The parts of the bar's right end, when it has the room `side`.
+  # A file that's only shown has no words to count. The bar has a lock, after what the file says of itself. A file with levels
+  # has the snake or the ladder too. It's after the words, which are longer at one level than at another,
+  # so that it stays where it is, under the mouse, when a click on its slider changes the level. The
+  # slider opens out to the left, and the parts before it move aside to make room.
+  # The words have the room that the picture or the slider, the button after it and the edge leave them.
+  # What covers the page's whole space, like a desktop, is no file that's only shown, so the bar says nothing of it.
+  # Nor does it say anything when the window shows no file.
+  # A folder of a blog that shows only its list has the blog's buttons in place of the words, and the
+  # front page of a folder of news has its buttons: Interests and the one that gets the news
+  # A page that has a panel at the right has the button that hides it, at the end
+  bar_ends(side) =
+    page_covered(e) || nofile(e) ? right_part(e) :
+    readonly(b) && (page_object(e) isa BlogFolder || page_object(e) isa NewsFolder) ? (more..., mode..., outside...) :
+    shown ? (own_ends..., (isempty(b.about) ? () : (said_part(b.about, side - LOCK_W - (isempty(outside) ? 0px : 40px) - (isempty(mode) ? 0px : MODE_W + grown)),))...,
+             (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || !(o = page_object(e); o === nothing ? true : Bool(Base.invokelatest(shows_lock, e, o))) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session and a CSV file
+             mode...,
+             outside...,
+             right_part(e)...) :   # as a folder in a repository has git's panel
+            (more..., job_part(e)..., agent_part(e)..., checks..., diff_part(e)..., commit_part(e)..., mode...,
+             # A page that's never changed has a lock at the end
+             (b.fixed ? (lock_part(e),) : ())...,
+             # In agent mode, the button that hides the outline is at the end
+             (agent_shows(e) ? right_part(e) : ())...)
   # The two ends of the bar are as wide as each other, so the file's name is in the middle of the space beside
   # the sidebar. A window can be too narrow for that, with a wide sidebar or more buttons at its right end. Then the
   # left end gives up its room, so the right end stays in the window and the name keeps some room. With the
@@ -238,8 +262,9 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   side = max(side - beside, 0px)
   # While something fills the window, the sidebar isn't there. The bar has none of the sidebar's buttons
   # then, not the one that shows it either, and the file's name is in the middle of the window.
-  full = filled(e)
+  # In agent mode, a full_block fills only PageCard beside the agent pane, so the agent pane's header stays.
   dark = agent_shows(e)
+  full = dark ? (lowered(e) !== nothing || zooming(e) !== nothing) : filled(e)
   showing = full ? 0.0 : dark ? 1.0 : opened(e)   # how far the sidebar shows, from 0 to 1. The agent's pane is always there.
   room = full ? 0px : side_w(e)      # how wide it is now. A side menu's compact form keeps some width while it's closed.
   # A side menu with a compact form is always there, so the bar's own button that shows and hides the sidebar goes.
@@ -264,10 +289,19 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
   own = !inpage && !crumb_centred(crumb)
   left = own || inpage ? max(need - room, 0px) :
                          max(150px * (1 - showing), need - room, min(side, wide - room - side - TITLE_ROOM))
+  # In agent mode the name is in the middle of the page's card, so the two ends are always as wide as each other. The
+  # card is narrow, so the right end keeps only the room that its buttons need past the outline, and the name, with
+  # the headings after it, has the rest. What a file that's only shown says of itself also has its usual room, while
+  # that leaves the name its least room.
+  on_card = dark && !full && !own && !inpage
+  if on_card
+    least = describe(Row(Alignment.Start, bar_ends(0px)...), (9999px, 9999px)).width + 10px - beside
+    left = side = max(need - room, least, said > 0px ? min(side, (wide - room - TITLE_ROOM) / 2) : 0px)
+  end
   bar_space(e).past_side = left   # the page that shows the path leaves this room at its top left: see `bar_corner`
   # The slider never pushes the right end out of a narrow window, so the ladder stays under the mouse. The words
-  # before the slider lose their start then: see `said_part`.
-  side = min(side, max(side - grown, wide - room - left))
+  # before the slider lose their start then: see `said_part`. On the card, the right end has the slider's room already.
+  on_card || (side = min(side, max(side - grown, wide - room - left)))
   beside > 0px && (side = max(side, min(left, wide - room - left)))
   inpage || (bar_space(e).title = wide - room - left - side)   # the name is cut short to fit in it. In the page, the page says how much room it has.
   # The path that the file's name opens into goes when the middle of the bar shows something else
@@ -294,29 +328,7 @@ bar_row(t::TopBar, inks=(nothing, nothing, nothing)) = begin
     mark(inks[2])...,
     with_colours(() -> Box(width(grow=grow), height(grow=grow), clip=true, crumb), inks[2]),
     mark(inks[3])...,
-    Row(fixed(side + beside), height(grow=grow), justify=Alignment.End, padding(0px, 10px, 0px, 0px),
-      # A file that's only shown has no words to count. The bar has a lock, after what the file says of itself. A file with levels
-      # has the snake or the ladder too. It's after the words, which are longer at one level than at another,
-      # so that it stays where it is, under the mouse, when a click on its slider changes the level. The
-      # slider opens out to the left, and the parts before it move aside to make room.
-      # The words have the room that the picture or the slider, the button after it and the edge leave them.
-      # What covers the page's whole space, like a desktop, is no file that's only shown, so the bar says nothing of it.
-      # Nor does it say anything when the window shows no file.
-      # A folder of a blog that shows only its list has the blog's buttons in place of the words, and the
-      # front page of a folder of news has its buttons: Interests and the one that gets the news
-      # A page that has a panel at the right has the button that hides it, at the end
-      (page_covered(e) || nofile(e) ? right_part(e) :
-       readonly(b) && (page_object(e) isa BlogFolder || page_object(e) isa NewsFolder) ? (more..., mode..., outside...) :
-       shown ? (own_ends..., (isempty(b.about) ? () : (said_part(b.about, side - LOCK_W - (isempty(outside) ? 0px : 40px) - (isempty(mode) ? 0px : MODE_W + grown)),))...,
-                      (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || !(o = page_object(e); o === nothing ? true : Bool(Base.invokelatest(shows_lock, e, o))) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session and a CSV file
-                      mode...,
-                      outside...,
-                      right_part(e)...) :   # as a folder in a repository has git's panel
-                     (more..., job_part(e)..., agent_part(e)..., checks..., diff_part(e)..., commit_part(e)..., mode...,
-                      # A page that's never changed has a lock at the end
-                      (b.fixed ? (lock_part(e),) : ())...,
-                      # In agent mode, the button that hides the outline is at the end
-                      (agent_shows(e) ? right_part(e) : ())...))...),
+    Row(fixed(side + beside), height(grow=grow), justify=Alignment.End, padding(0px, 10px, 0px, 0px), bar_ends(side)...),
     mark(nothing)...)
 end
 

@@ -49,6 +49,18 @@ text(pb::Object) = begin
   with_pool(() -> jstring(msg(pb, "stringForType:", nsstring("public.utf8-plain-text"))))
 end
 
+"Put `s` on the clipboard `pb` as UTF-8 text."
+set_text!(s::AbstractString, pb::Object=board()) = begin
+  Sys.isapple() || return String(s)
+  with_pool() do
+    msg(pb, "clearContents")
+    ccall((:objc_msgSend, libobjc), Bool, (Object, Object, Object, Object),
+          pb, sel("setString:forType:"), nsstring(String(s)), nsstring("public.utf8-plain-text"))
+  end
+  HELD[] = nothing
+  String(s)
+end
+
 "The files and folders that the clipboard holds, as paths: what ⌘C in the Finder copies"
 files() = (h = HELD[]; h === nothing ? files(board()) : copy(h.files))
 files(pb::Object) = begin

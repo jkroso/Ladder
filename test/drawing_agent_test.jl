@@ -7,6 +7,7 @@
 @use "../main" => K
 @use "../agent/for_agents" => Offer
 @use "../agent/repl" => Repls
+@use "../pasteboard" => Pasteboard
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
@@ -64,6 +65,10 @@ const cv = e.nodes[(:block, K.CANVAS, page, 1)]
   @test ap_r !== nothing && ca_r !== nothing
   @test K.num(ca_r.left) >= K.num(ap_r.left + ap_r.width) - 2
   @test isempty(K.takeoff_over(e))
+  # TopBar keeps full room for the agent picker (Agent head) while a block fills PageCard
+  flat_r(r, out=Any[]) = (push!(out, r); try foreach(c -> flat_r(c, out), r.children) catch end; out)
+  heads = [r for r in flat_r(rect(e)) if hasproperty(r.from, :name) && r.from.name == "Agent head"]
+  @test !isempty(heads) && K.num(heads[1].width) >= 150
 
   # Markdown page_context includes Offer.status of the active canvas
   _, told = K.page_context(e)
@@ -216,4 +221,69 @@ end
   @test K.drawing_agent_ready(e) == :off
   @test !K.tick_drawing_live!(sv; now=sv.live_due + 10.0)
   sv.live = false
+end
+
+@testset "Copy, cut, paste, duplicate, and drag-move strokes & cards" begin
+  prev_pb = Pasteboard.other[]
+  Sys.isapple() && (Pasteboard.other[] = Pasteboard.private_board())
+  try
+    # --- CanvasView: copy/paste/cut/duplicate a pen stroke ---
+    K.focus(cv.parts[:area]); frames()
+    n0 = length(cv.data.strokes)
+    @test n0 >= 1
+    orig = cv.data.strokes[1]
+    orig_pts = copy(orig.points)
+    cv.picked = orig
+    # ⌘C then ⌘V pastes a cloned stroke offset from the original and selects it
+    key(Keys.c, Keys.cmd)
+    key(Keys.v, Keys.cmd)
+    @test length(cv.data.strokes) == n0 + 1
+    pasted = cv.data.strokes[end]
+    @test cv.picked === pasted
+    @test pasted.colour == orig.colour && pasted.points != orig_pts
+
+    # ⌘D duplicates the selected stroke
+    key(Keys.d, Keys.cmd)
+    @test length(cv.data.strokes) == n0 + 2
+
+    # ⌘X cuts the selected stroke, ⌘V brings it back
+    key(Keys.x, Keys.cmd)
+    @test length(cv.data.strokes) == n0 + 1
+    key(Keys.v, Keys.cmd)
+    @test length(cv.data.strokes) == n0 + 2
+
+    # Copy/paste a card on CanvasView too
+    nc0 = length(cv.data.cards)
+    cv.picked = cv.data.cards[1]
+    key(Keys.c, Keys.cmd)
+    key(Keys.v, Keys.cmd)
+    @test length(cv.data.cards) == nc0 + 1
+    @test cv.picked === cv.data.cards[end] && cv.picked.content == cv.data.cards[1].content
+
+    # --- SketchView: copy/paste/cut/duplicate a shape ---
+    K.focus(sv.parts[:area]); frames()
+    ns0 = length(sv.data.shapes)
+    @test ns0 >= 1
+    sv.picked = 1
+    key(Keys.c, Keys.cmd)
+    key(Keys.v, Keys.cmd)
+    @test length(sv.data.shapes) == ns0 + 1
+    @test sv.picked == ns0 + 1
+    key(Keys.d, Keys.cmd)
+    @test length(sv.data.shapes) == ns0 + 2
+    key(Keys.x, Keys.cmd)
+    @test length(sv.data.shapes) == ns0 + 1
+
+    # Cross-copy: copy a line/pen from SketchView and paste onto CanvasView
+    K.DrawingTools.pen!(sv, [(20, 20), (80, 40)]; colour="green", animate=false)
+    sv.picked = length(sv.data.shapes)
+    key(Keys.c, Keys.cmd)
+    K.focus(cv.parts[:area]); frames()
+    cs_before = length(cv.data.strokes)
+    key(Keys.v, Keys.cmd)
+    @test length(cv.data.strokes) == cs_before + 1
+    @test cv.data.strokes[end].colour == :green
+  finally
+    Pasteboard.other[] = prev_pb
+  end
 end

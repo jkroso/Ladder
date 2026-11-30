@@ -43,6 +43,8 @@
 @use "../markdown" words
 @use "./sheet" parts
 @use "./sketch" => Sketches
+@use "../pasteboard" => Pasteboard
+@use InteractiveUtils: clipboard
 @use Colors: RGBA
 @use "../base" exports...
 
@@ -52,7 +54,8 @@ export SKETCH, SKETCH_TOOLS, SKETCH_SETTINGS, SKETCH_BAR, HANDLE, HANDLE_REACH, 
        settle_number!, stepper, sketch_place, sketch_measure, narrow, draw_curve, draw_shape, handle_under,
        draw_handles, edited_shape, typed_shape, typed_index, type_words!, draw_typing, sketch_html,
        StrokeAnimation, LIVE_DELAY, ANIM_SPEED, bounds_union, enqueue_animation!, finish_animation!,
-       animation_done, draw_stroke_animation, note_user_change!, clear_user_delta!, tick_drawing_live!, live_button!
+       animation_done, draw_stroke_animation, note_user_change!, clear_user_delta!, tick_drawing_live!, live_button!,
+       DRAWING_CLIP, clip_write!, clip_read, copy_drawing!, copied_drawing, copy_sketch!, paste_sketch!, duplicate_sketch!
 
 const SKETCH = Sketches.SKETCH
 "The tools of a sketch: the icon of each one's button, and what the button's tooltip says"
@@ -884,10 +887,119 @@ onkey(a::SketchArea, ev::KeyPress{Keys.escape}) = begin
   v.tool == :select || return (v.tool = :select; handled)
   v.full ? full!(v, false) : nothing
 end
-onkey(a::SketchArea, ::KeyPress{K}) where K = begin
+# --- shared drawing clipboard (SketchView & CanvasView) ---------------------------------
+
+"Last copied drawing object (`:shape` or `:card`) paired with the clipboard text written for it."
+const DRAWING_CLIP = Ref{Any}(nothing)
+
+clip_write!(e, text::AbstractString) = Sys.isapple() ? Pasteboard.set_text!(text) : copy_text!(e, text)
+clip_read() = String(strip(replace(Sys.isapple() ? Pasteboard.text() : clipboard(), "\r\n" => "\n", '\r' => '\n')))
+
+copy_drawing!(e, kind::Symbol, item, text::AbstractString) = begin
+  t = String(strip(text))
+  DRAWING_CLIP[] = (text=t, kind=kind, item=deepcopy(item), pastes=0)
+  clip_write!(e, t)
+  t
+end
+
+copied_drawing(text::AbstractString) = begin
+  c = DRAWING_CLIP[]
+  c !== nothing && c.text == String(strip(text)) ? c : nothing
+end
+
+"Copy (or cut) the selected shape of `v` onto the clipboard."
+copy_sketch!(v::SketchView; cut::Bool=false) = begin
+  s = picked_shape(v)
+  s === nothing && return handled
+  lines = Sketches.written(Sketches.Sketch([s], String[]))
+  isempty(lines) && return handled
+  copy_drawing!(editor(v), :shape, s, lines[1])
+  if cut && !readonly(editor(v).buf)
+    deleteat!(v.data.shapes, v.picked)
+    v.picked = 0
+    commit!(v)
+  end
+  handled
+end
+
+_place_pasted_shape!(v::SketchView, s::Sketches.Shape, w, n::Int) = begin
+  l, t, r, b = Sketches.bounds(s, sketch_measure)
+  cx, cy = (l + r) / 2, (t + b) / 2
+  mx, my = w === nothing ? (-1e9, -1e9) : (num(w.mouse[1]), num(w.mouse[2]))
+  in_box = v.box[3] > 0 && v.box[1] <= mx <= v.box[1] + v.box[3] && v.box[2] <= my <= v.box[2] + v.box[4]
+  dx, dy = if in_box
+    p = sketch_place(v, w)
+    hypot(p[1] - cx, p[2] - cy) > 24.0 ? (p[1] - cx, p[2] - cy) : (20.0 * n, 20.0 * n)
+  else
+    (20.0 * n, 20.0 * n)
+  end
+  # Keep horizontally within the 720-wide sketch canvas
+  if l + dx < 4.0
+    dx = 4.0 - l
+  elseif r + dx > Sketches.WIDE - 4.0
+    dx = Sketches.WIDE - 4.0 - r
+  end
+  t + dy < 4.0 && (dy = 4.0 - t)
+  Sketches.move!(s, dx, dy)
+end
+
+"Paste a copied shape (or valid sketch lines from the clipboard) into `v`."
+paste_sketch!(v::SketchView, w) = begin
+  readonly(editor(v).buf) && return handled
+  finish_animation!(v)
+  text = clip_read()
+  isempty(text) && return handled
+  c = copied_drawing(text)
+  if c !== nothing && c.kind == :shape
+    n = c.pastes + 1
+    DRAWING_CLIP[] = (text=c.text, kind=c.kind, item=c.item, pastes=n)
+    s = deepcopy(c.item)
+    _place_pasted_shape!(v, s, w, n)
+    push!(v.data.shapes, s)
+    v.picked = length(v.data.shapes)
+    commit!(v)
+    note_user_change!(v, Sketches.bounds(s, sketch_measure))
+    return handled
+  end
+  parsed = Sketches.sketch(split(text, '\n'))
+  if !isempty(parsed.shapes) && isempty(parsed.other)
+    for s in parsed.shapes
+      _place_pasted_shape!(v, s, w, 1)
+      push!(v.data.shapes, s)
+      note_user_change!(v, Sketches.bounds(s, sketch_measure))
+    end
+    v.picked = length(v.data.shapes)
+    commit!(v)
+  end
+  handled
+end
+
+"Duplicate the selected shape of `v` in place with a slight offset."
+duplicate_sketch!(v::SketchView) = begin
+  readonly(editor(v).buf) && return handled
+  s = picked_shape(v)
+  s === nothing && return handled
+  finish_animation!(v)
+  clone = deepcopy(s)
+  _place_pasted_shape!(v, clone, nothing, 1)
+  push!(v.data.shapes, clone)
+  v.picked = length(v.data.shapes)
+  commit!(v)
+  note_user_change!(v, Sketches.bounds(clone, sketch_measure))
+  handled
+end
+
+onkey(a::SketchArea, ev::KeyPress{K}) where K = begin
   v = a.of
-  K in (Keys.backspace, Keys.delete) && unmodified(window_of(a)) && return v.picked > 0 ? act!(v, :delete, window_of(a)) : handled
-  if (command = command_of(editor(v), window_of(a), K)) in (:undo, :redo)
+  w = ev.window
+  K in (Keys.backspace, Keys.delete) && unmodified(ev) && return v.picked > 0 ? act!(v, :delete, w) : handled
+  if only_held(ev, Keys.cmd)
+    K == Keys.c && return copy_sketch!(v)
+    K == Keys.x && return copy_sketch!(v; cut=true)
+    K == Keys.v && return paste_sketch!(v, w)
+    K == Keys.d && return duplicate_sketch!(v)
+  end
+  if (command = command_of(editor(v), w, K)) in (:undo, :redo)
     b = editor(v).buf
     command == :redo ? redo!(b) : undo!(b)
     return handled
