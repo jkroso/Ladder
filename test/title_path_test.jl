@@ -307,4 +307,66 @@ end
   @test off_middle() > 20
 end
 
+@testset "the folder dropdown shows special folder types by their icon and name" begin
+  flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+  row_icons(r) = [x.from.from.name for x in flat(r) if hasproperty(x.from, :from) && x.from.from isa K.Icon]
+  row_texts(r) = [String(x.from.content) for x in flat(r) if x isa K.ConcreteText]
+  # `top` is a DownloadsDirectory in `dir`
+  at((550, 400)); frames()
+  hover!()
+  click(middle(arrow(dir)))
+  l = list()
+  @test "top" in l.names
+  @test K.folder_row_icon(l, "top") == "download"
+  @test row_icons(rect(row(l, "top"))) == ["download", "chevron-right"]
+  key(Keys.escape)
+
+  # Folders with `.ladder` pages (VideoDirectory, ImageDirectory, and a custom kind) show their icons even if never met before
+  vid = mkpath(joinpath(sub, "marketing-demo"))
+  img = mkpath(joinpath(sub, "poster"))
+  write(joinpath(vid, ".ladder"), "Ladder shows this folder as a kind of its own: Video.\n\n```julia\nLadder.VideoDirectory\n```\n")
+  write(joinpath(img, ".ladder"), "Ladder shows this folder as a kind of its own: Image.\n\n```julia\nLadder.ImageDirectory\n```\n")
+  custom = mkpath(joinpath(sub, "vault"))
+  write(joinpath(custom, ".ladder"), """
+    ```julia
+    Ladder.@def struct VaultDirectory <: Ladder.AbstractDirectory end
+    Ladder.entry_icon(::VaultDirectory) = "lock"
+    Ladder.entry_name(::VaultDirectory) = "My Vault"
+    VaultDirectory
+    ```
+    """)
+  pkg = mkpath(joinpath(sub, "Thing.app"))
+
+  hover!()
+  click(middle(arrow(plain)))
+  @test row_icons(rect(row(list(), "Sub"))) == ["folder", "chevron-right"]
+  @test row_icons(rect(row(list(), "a.md"))) == ["file-earmark-text"]
+  # Open `Sub` beside `Plain` — its `.ladder` pages haven't run yet, so they run after the frame and the open list updates
+  rest!(list(), "Sub")
+  frames()
+  inner = list(2)
+  @test row_icons(rect(row(inner, "marketing-demo"))) == ["film", "chevron-right"]
+  @test row_icons(rect(row(inner, "poster"))) == ["image", "chevron-right"]
+  @test row_icons(rect(row(inner, "vault"))) == ["lock", "chevron-right"]
+  @test row_texts(rect(row(inner, "vault"))) == ["My Vault"]
+  # A macOS bundle (`.app`) is not treated as an expandable folder and gets a file icon, not a folder icon
+  @test !("Thing.app" in inner.folders)
+  @test row_icons(rect(row(inner, "Thing.app"))) == ["file-earmark"]
+  key(Keys.escape)
+
+  # Reopening directly on `sub` shows the icons and filters by display name
+  K.open!(e, c); frames()
+  hover!()
+  click(middle(arrow(sub)))
+  l = list()
+  @test row_icons(rect(row(l, "marketing-demo"))) == ["film", "chevron-right"]
+  @test row_icons(rect(row(l, "poster"))) == ["image", "chevron-right"]
+  @test row_icons(rect(row(l, "vault"))) == ["lock", "chevron-right"]
+  @test row_texts(rect(row(l, "vault"))) == ["My Vault"]
+  typed("my vault")
+  @test list().names == ["vault"]
+  key(Keys.escape)
+  K.open!(e, a); frames()
+end
+
 K.HOME[] = ""

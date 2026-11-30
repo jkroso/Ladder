@@ -6,10 +6,14 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! ishovered cursor redraw_in! placed! popups sync_mouse! drag_window! TextInput Icon
+@use "github.com/jkroso/URI.jl/FSPath" FSPath
+@use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use "../markdown" Kind
 @use "../blocks/find" => Searches
 @use "../files/remote" => Remote
 @use "../folders/folders" => Folders
+@use "../folders/trash" => Trash
+@use "../folders/folder_kinds" FOLDER_PAGES_RAN pages_callable
 @use "../base" exports...
 @use "../blocks/takeoff_view" exports...
 @use "./fill_view" exports...
@@ -32,6 +36,7 @@ export FolderList, FolderRow, PartArrow, RUN_ICONS, SearchButton, SearchChip, Se
        TT_ROWS, TT_WAIT, TitleArrow, TitleCrumb, TitleGap, TitlePart, TitleSearch, TitleTrail,
        ask_search!, bar_name, caret_run, close_folder_lists!, close_search_menu!,
        close_title_search!, crumb_tip!, edited_wide, focus_parts, folder_arrow, folder_lists,
+       folder_object, folder_row_icon, folder_row_name,
        heading_mark, kind_options, left_list!, left_search!, list_key, listing_parts, menu_rows!,
        open_beside!, open_folder_list!, open_search_menu!, open_title_search!, part_goes,
        part_width, parts_wide, pin_trail!, read_folder!, rest_tick!, rows!, search_box,
@@ -632,8 +637,9 @@ title_go!(e, w, path) = (close_folder_lists!(e, w); close_popup!(w, :title_trail
 "What's in the folder `dir`, by name, its folders first, or nothing when it can't be read. Hidden ones, and the ones that you ignore, show while the sidebar shows them."
 title_listing(e, dir) = begin
   names = try readdir(dir) catch; return nothing end
+  trash = Sys.isapple() && dir == homedir() ? basename(Trash.trash()) : ""
   ignored = Folders.ignored()
-  filter!(n -> n != ".DS_Store" && (e.hidden || !left_out(joinpath(dir, n), ignored)), names)
+  filter!(n -> n != ".DS_Store" && (e.hidden || !left_out(joinpath(dir, n), ignored) || n == trash), names)
   folder(n) = (p = joinpath(dir, n); isdir(p) && !ispackage(p))
   kinds = Dict(n => folder(n) for n in names)
   sort!(names, by=n -> (!kinds[n], lowercase(n)))
@@ -673,6 +679,9 @@ const TT_AIM = 18px            # how far the caret of the list under a › is fr
   arrow::Any = nothing                    # the › that it drops from, at level 1
   all::Vector{String} = String[]          # what's in the folder, its folders first
   folders::Set{String} = Set{String}()    # which of those are folders
+  dir_obj::Any = nothing                  # the FS object of `dir`, or nothing
+  objects::Dict{String,Any} = Dict{String,Any}()  # the FS object of each name that has been looked up
+  ran::Int = 0                            # how many times folders' .ladder pages had run when `objects` were found
   names::Vector{String} = String[]        # the rows: those that have the words typed in the field, no more than TT_MOST
   more::Int = 0                           # how many more have the words typed
   unread::Bool = false                    # Ladder can't read the folder
@@ -716,23 +725,45 @@ end
 "Give the keyboard back to the page when the field of the list `l`, which has gone, has it"
 left_list!(e, w, l) = (w.focus === get(l.parts, :field, nothing) && focus(e); nothing)
 
+"The FS object of the entry `name` in the list `l`, found once for each name until a folder's `.ladder` page runs again"
+folder_object(l::FolderList, name::String) = get!(l.objects, name) do
+  d = l.dir_obj
+  d === nothing && (d = l.dir_obj = try FS.get(FSPath(l.dir)) catch; nothing end)
+  d isa AbstractDirectory ? (try FS.child(d, name) catch; nothing end) : nothing
+end
+
+"The icon of row `name` in the list `l`: its kind's icon for a special folder or file, or a plain folder or file icon"
+folder_row_icon(l::FolderList, name::String) = begin
+  o = folder_object(l, name)
+  folder = name in l.folders
+  folder ? (o === nothing ? "folder" : entry_icon(o)) :
+           o === nothing || o isa AbstractDirectory ? file_icon(joinpath(l.dir, name)) : entry_icon(o)
+end
+
+"The name shown for row `name` in the list `l`: its kind's name, as the Trash has, or its file name"
+folder_row_name(l::FolderList, name::String) = (o = folder_object(l, name); o === nothing ? name : entry_name(o))
+
 "Read what's in the folder of the list `l`, and make the list wide enough for its names"
 read_folder!(l::FolderList) = begin
   found = title_listing(l.of, l.dir)
   l.unread = found === nothing
   names, kinds = something(found, (String[], Dict{String,Bool}()))
   l.all, l.folders = names, Set{String}(n for n in names if kinds[n])
+  l.dir_obj = nothing
+  empty!(l.objects)
   face = Face(SANS, "Semibold", 13px, colours.ink, false)
-  l.wide = clamp(maximum((measure(face, n) for n in first(names, TT_MOST)), init=0px) + TT_ROOM, TT_NARROW, TT_BROAD)
+  l.wide = clamp(maximum((measure(face, folder_row_name(l, n)) for n in first(names, TT_MOST)), init=0px) + TT_ROOM, TT_NARROW, TT_BROAD)
+  l.ran = pages_callable() ? FOLDER_PAGES_RAN[] : -1
   rows!(l, "")
 end
 
 "Make the rows of `l` the names that have every word of `typed`. Its first name that starts with them is picked."
 rows!(l::FolderList, typed) = begin
   words = split(lowercase(typed))
-  found = filter(n -> all(w -> occursin(w, lowercase(n)), words), l.all)
+  shown(n) = (o = get(l.objects, n, nothing); o === nothing ? n : entry_name(o))
+  found = filter(n -> all(w -> occursin(w, lowercase(shown(n))), words), l.all)
   l.typed, l.names, l.more = typed, first(found, TT_MOST), max(0, length(found) - TT_MOST)
-  start = findfirst(n -> startswith(lowercase(n), lowercase(typed)), l.names)
+  start = findfirst(n -> startswith(lowercase(shown(n)), lowercase(typed)), l.names)
   l.pick = isempty(l.names) ? 0 : isempty(typed) ? 1 : something(start, 1)
   l
 end
@@ -803,6 +834,11 @@ rest_tick!(l::FolderList) = begin
 end
 
 describe(l::FolderList) = begin
+  if l.ran != FOLDER_PAGES_RAN[] && pages_callable()
+    l.dir_obj = nothing
+    empty!(l.objects)
+    l.ran = FOLDER_PAGES_RAN[]
+  end
   field = get(l.parts, :field, nothing)
   if field !== nothing
     c = found_colours()
@@ -838,9 +874,9 @@ describe(r::FolderRow) = begin
   folder = name in l.folders
   Row(width(grow=grow), height(FLOAT_ROW), padding(8px, 0px), radius(6px), child_gap=8px, Alignment.Center, name="Thing",
       background(l.pick == r.k || l.open == path ? c.pick : c.frame),
-    Icon(folder ? "folder" : file_icon(path), size=13px, color=c.dim),
+    Icon(folder_row_icon(l, name), size=13px, color=c.dim),
     Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true,
-      label(elide(name, 13px, l.wide - TT_ROOM), 13px, color=c.ink, weight=inside_path(l.of.buf.path, path) ? "Semibold" : "")),
+      label(elide(folder_row_name(l, name), 13px, l.wide - TT_ROOM), 13px, color=c.ink, weight=inside_path(l.of.buf.path, path) ? "Semibold" : "")),
     (folder ? (Icon("chevron-right", size=8px, color=c.dim),) : ())...)
 end
 
