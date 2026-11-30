@@ -139,12 +139,30 @@ onkey(::OverlayCard, ::KeyRelease{Keys.mouse_left}) = nothing
 onkey(::OverlayCard, ::KeyPress{Keys.mouse_right}) = handled
 onmouse(::OverlayCard, e::MouseMove) = Keys.mouse_left in e.window.keys ? nothing : handled
 
-"Custom Skia canvas rendering the live composition preview."
-const SIDE_DEFAULT_W = 320.0
+const SIDE_DEFAULT_W = 320.0   # the panel at the right, with the edge that makes it wider
 const SIDE_MIN_W = 240.0
 const SIDE_MAX_W = 560.0
 const SIDE_EDGE_W = 6.0
 
+"""
+How far the panel at the right is from the edges of the stage that it lies
+over, as SolidCraft's panels lie over the design
+"""
+const PANEL_GAP = 8.0
+"How round the corners of the panel at the right are"
+const PANEL_ROUND = 10px
+"How tall the line with the name of the panel at the right is"
+const PANEL_HEAD_H = 40.0
+
+"How a panel over the stage looks: the theme's surface, a little see-through, with a border, round corners and a shadow"
+panel_look(t) = (background(faded(t.surface, 0.97)), radius(PANEL_ROUND), border(1px, :solid, t.line),
+                 shadow(0, 3, 14, RGBA(0, 0, 0, dark(t) ? 0.35 : 0.12)))
+
+"""
+The edge at the left of the panel at the right, in the gap between the panel
+and the stage. A drag of it makes the panel wider or narrower. It shows a line
+only while the mouse is on it.
+"""
 @def mutable struct SideEdge <: SemanticUI
   of::Any = nothing   # owning VideoView
 end
@@ -153,10 +171,9 @@ describe(s::SideEdge) = begin
   v = s.of
   t = v === nothing ? theme(s) : theme(v)
   active = v !== nothing && v.drag !== nothing && v.drag.kind == :side_resize
-  line_col = (active || ishovered(s)) ? t.accent : t.line
-  line_w = (active || ishovered(s)) ? 2px : 1px
+  line_col = (active || ishovered(s)) ? t.accent : CLEAR
   Row(width(px(SIDE_EDGE_W)), height(grow=grow), Alignment.Center, justify=Alignment.Center, name="SideEdge",
-    Box(width(line_w), height(grow=grow), background(line_col)))
+    Box(width(2px), height(grow=grow), background(line_col)))
 end
 
 cursor(::SideEdge) = :resize_x
@@ -186,6 +203,7 @@ onkey(s::SideEdge, ::KeyRelease{Keys.mouse_left}) = begin
   handled
 end
 
+"Custom Skia canvas rendering the live composition preview."
 @def mutable struct ViewerCanvas <: SemanticUI
   of::Any = nothing
 end
@@ -714,10 +732,17 @@ function hit_timeline(v::VideoView, px_x::Real, px_y::Real, r::NTuple{4,Float64}
   (:track_bg, trk)
 end
 
-"Compute aspect-preserving letterboxed composition rect inside viewer rect `r`."
+"How much of the stage's right side the panel at the right covers, with its gap: 0 while no panel is open"
+side_room(v::VideoView)::Float64 = v.readonly || v.side_tab == :none ? 0.0 : v.side_width + PANEL_GAP
+
+"""
+Compute aspect-preserving letterboxed composition rect inside viewer rect `r`,
+left of the panel that lies over the right of the stage, so that it covers none of the video.
+"""
 function viewer_comp_rect(v::VideoView, r::NTuple{4,Float64})::NTuple{4,Float64}
   rx, ry, rw, rh = r
   pad = VIEWER_PAD
+  rw = max(rw - side_room(v), 1.0)
   iw = max(1.0, rw - 2.0 * pad)
   ih = max(1.0, rh - 2.0 * pad)
   cut = load!(v).cut
@@ -1683,6 +1708,8 @@ end
 function draw_viewer!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4,Float64})
   rx, ry, rw, rh = r
   (canvas == C_NULL || rw <= 0.0 || rh <= 0.0) && return nothing
+  # The panel at the right is as tall as the stage at most, which it learns from this area: a new one draws it again
+  r != v.viewer_area && v.side_tab != :none && redraw_in!(v, 0)
   v.viewer_area = r
 
   doc = load!(v)
@@ -2741,11 +2768,14 @@ function describe_topbar(v::VideoView)
   r = rect(grip)
   room = r === nothing ? 480px : max(r.width - 12px, 40px)
   toast_visible = !isempty(v.status_msg) && time() < v.status_until
-  grip.inside = Row(Alignment.Center, child_gap=10px,
-    file_part(v, room, bar_bg),
+  # The file's name is in the middle of its room, as in SolidCraft's toolbar and Ladder's top bar, so a pinned path is
+  # in the middle too. A message after a save or an export shows at the room's right end, so the name never moves for it.
+  grip.inside = Stack(width(grow=grow), height(28px), Alignment.Start,
+    Row(width(grow=grow), height(28px), Alignment.Center, justify=Alignment.Center, file_part(v, room, bar_bg)),
     (toast_visible ? (
-      Box(padding(8px, 3px), radius(5px), background(faded(t.accent, 0.16)),
-        words(v.status_msg, 11px; color=t.accent, weight="Medium")),
+      Row(width(grow=grow), height(28px), Alignment.Center, justify=Alignment.End,
+        Box(padding(8px, 3px), radius(5px), background(faded(t.accent, 0.16)),
+          words(v.status_msg, 11px; color=t.accent, weight="Medium"))),
     ) : ())...)
 
   tab_btn(sym::Symbol, lbl::String) = _toolbar_btn(
@@ -2763,21 +2793,23 @@ function describe_topbar(v::VideoView)
     tab_btn(:transcript, "Transcript"),
     tab_btn(:inspector, "Inspector"),
     Box(width(1px), height(18px), background(t.line)),
-    _toolbar_btn(v, :export_btn, "Export"; on=v.export_open, tip="Export video / audio / captions",
-                 act=_ -> begin
-                   v.export_open = !v.export_open
-                   if v.export_open && isempty(strip(v.export_out))
-                     v.export_out = default_export_path(v)
-                   end
-                   _sync_text_inputs!(v)
-                   redraw_in!(v, 0)
-                 end),
-    _toolbar_btn(v, :undo_btn, "Undo"; off=!Commands.can_undo(doc), tip="Undo (⌘Z)",
-                 act=_ -> undo!(v)),
-    _toolbar_btn(v, :redo_btn, "Redo"; off=!Commands.can_redo(doc), tip="Redo (⌘⇧Z)",
-                 act=_ -> redo!(v)),
-    _toolbar_btn(v, :save_btn, "Save"; strong=edited(v), off=!edited(v), tip="Save (⌘S)",
-                 act=_ -> (save!(v); redraw_in!(v, 0))))
+    # Export, Undo, Redo and Save are symbols, as square as they are tall, with their names in their tips
+    _icon_btn(v, :export_btn, "box-arrow-up"; on=v.export_open, tip="Export video / audio / captions",
+              pad_x=5px, icon_size=14px,
+              act=_ -> begin
+                v.export_open = !v.export_open
+                if v.export_open && isempty(strip(v.export_out))
+                  v.export_out = default_export_path(v)
+                end
+                _sync_text_inputs!(v)
+                redraw_in!(v, 0)
+              end),
+    _icon_btn(v, :undo_btn, "arrow-counterclockwise"; off=!Commands.can_undo(doc), tip="Undo (⌘Z)",
+              pad_x=5px, icon_size=14px, act=_ -> undo!(v)),
+    _icon_btn(v, :redo_btn, "arrow-clockwise"; off=!Commands.can_redo(doc), tip="Redo (⌘⇧Z)",
+              pad_x=5px, icon_size=14px, act=_ -> redo!(v)),
+    _icon_btn(v, :save_btn, "save"; strong=edited(v), off=!edited(v), tip="Save (⌘S)",
+              pad_x=5px, icon_size=14px, act=_ -> (save!(v); redraw_in!(v, 0))))
 end
 
 function describe_warnings(v::VideoView)
@@ -3017,7 +3049,7 @@ function describe_media_panel(v::VideoView)
               act=_ -> refresh_media_bin!(v; force=true)))
 
   if isempty(files)
-    return Column(width(grow=grow), height(grow=grow), child_gap=8px, Alignment.Start,
+    return Column(width(grow=grow), child_gap=8px, Alignment.Start,
       header_row,
       Box(width(grow=grow), padding(10px, 14px), radius(7px), background(_card_bg(t)),
           border(1px, :solid, faded(t.line, 0.7)), Alignment.Start,
@@ -3098,11 +3130,7 @@ function describe_media_panel(v::VideoView)
           tr_controls...)))
   end
 
-  inner_w = _side_inner_w(v)
-  scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :media_scroll)
-  Column(width(grow=grow), height(grow=grow), child_gap=6px, Alignment.Start,
-    header_row,
-    reuse!(scroll, Column(width(px(inner_w)), padding(0px, 2px), child_gap=6px, Alignment.Start, rows...)))
+  Column(width(grow=grow), child_gap=6px, Alignment.Start, header_row, rows...)
 end
 
 # --- Tab 2: Live Transcript Rough-Cut Editor Panel -----------------------------------
@@ -3124,7 +3152,7 @@ function describe_transcript_panel(v::VideoView)
               act=_ -> generate_captions_from_transcript!(v)))
 
   progress_rows = Any[]
-  bar_w = max(80.0, v.side_width - 42.0)
+  bar_w = max(80.0, _side_inner_w(v) - 16.0)   # inside a row's padding and border
   for (abs_p, job) in sort!(collect(v.transcripts.active); by=first)
     downloading = hasproperty(job, :downloading) && Bool(job.downloading)
     done_f = hasproperty(job, :done) ? clamp(Float64(job.done), 0.0, 1.0) : 0.0
@@ -3149,7 +3177,7 @@ function describe_transcript_panel(v::VideoView)
   end
 
   if isempty(phrases) && isempty(progress_rows)
-    return Column(width(grow=grow), height(grow=grow), child_gap=8px, Alignment.Start,
+    return Column(width(grow=grow), child_gap=8px, Alignment.Start,
       action_row,
       Box(width(grow=grow), padding(10px, 14px), radius(7px), background(_card_bg(t)),
           border(1px, :solid, faded(t.line, 0.7)), Alignment.Start,
@@ -3189,12 +3217,10 @@ function describe_transcript_panel(v::VideoView)
         cut_btn))
   end
 
-  inner_w = _side_inner_w(v)
-  scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :transcript_scroll)
-  Column(width(grow=grow), height(grow=grow), child_gap=6px, Alignment.Start,
+  Column(width(grow=grow), child_gap=6px, Alignment.Start,
     action_row,
     progress_rows...,
-    reuse!(scroll, Column(width(px(inner_w)), padding(0px, 2px), child_gap=5px, Alignment.Start, cards...)))
+    Column(width(grow=grow), child_gap=5px, Alignment.Start, cards...))
 end
 
 # --- Tab 3: Inspector Panel (Project Settings & Selected Clip) -----------------------
@@ -3538,48 +3564,58 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
   Column(width(grow=grow), child_gap=8px, Alignment.Start, sections...)
 end
 
-"Usable content width inside the right side panel."
-_side_inner_w(v::VideoView) = max(180.0, v.side_width - SIDE_EDGE_W - 22.0)
+"How wide the panel at the right is, less the edge at its left that makes it wider"
+_card_w(v::VideoView) = max(SIDE_MIN_W, v.side_width) - SIDE_EDGE_W
+
+"Usable content width inside the right side panel: the card less its border and the room at the sides of its body"
+_side_inner_w(v::VideoView) = max(180.0, _card_w(v) - 2.0 - 24.0)
 
 "Render the Inspector tab (Project Settings when 0 or >1 clips selected; Clip Inspector when 1 clip selected)."
 function describe_inspector_panel(v::VideoView)
   doc = load!(v)
   sel = _single_selected_clip(v, doc)
-  content = sel === nothing ? _describe_project_inspector(v, doc) : _describe_clip_inspector(v, doc, sel)
-  inner_w = _side_inner_w(v)
-  scroll = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :inspector_scroll)
-  reuse!(scroll, Column(width(px(inner_w)), padding(0px, 2px), Alignment.Start, content))
+  sel === nothing ? _describe_project_inspector(v, doc) : _describe_clip_inspector(v, doc, sel)
 end
 
 # --- Collapsible & resizable right side panel container ------------------------------
 
-"Render the collapsible, resizable right side panel (`:media`, `:transcript`, `:inspector`, or `:none`)."
+"""
+The panel at the right (`:media`, `:transcript`, `:inspector`, or nothing for
+`:none`): a card with round corners that lies over the right of the stage, as
+SolidCraft's panels lie over the design. It's as tall as what it shows, and at
+most as tall as the stage less the gaps: past that its body scrolls. Its left
+edge makes it wider.
+"""
 function describe_side_panel(v::VideoView)
   v.side_tab == :none && return nothing
   load!(v)
   t = theme(v)
-  title = v.side_tab == :media ? "Media" : v.side_tab == :transcript ? "Transcript" : "Inspector"
-  body = if v.side_tab == :media
-    describe_media_panel(v)
-  elseif v.side_tab == :transcript
-    describe_transcript_panel(v)
-  else
-    describe_inspector_panel(v)
-  end
+  tab = v.side_tab
+  title, icon = tab == :media ? ("Media", "collection-play") :
+                tab == :transcript ? ("Transcript", "card-text") : ("Inspector", "sliders")
+  body = tab == :media ? describe_media_panel(v) :
+         tab == :transcript ? describe_transcript_panel(v) : describe_inspector_panel(v)
 
   edge = get!(() -> SideEdge(of=v), v.parts, :side_edge)
   edge.of = v
-  panel_w = max(SIDE_MIN_W - SIDE_EDGE_W, v.side_width - SIDE_EDGE_W)
+  card_w = _card_w(v)
+  # The stage's height, from its last frame, less the gaps, the heading, its line and the card's border
+  room = max(120.0, v.viewer_area[4] - 2PANEL_GAP - PANEL_HEAD_H - 3.0)
 
-  Row(width(px(v.side_width)), height(grow=grow), Alignment.Start, background(t.surface),
-    edge,
-    Column(width(px(panel_w)), height(grow=grow), padding(10px), child_gap=8px, Alignment.Start,
-      Row(width(grow=grow), Alignment.Center,
-        Box(width(grow=grow), Alignment.Start, words(title, 12.5px; color=t.text, weight="Semibold")),
-        _icon_btn(v, :side_close, "x-lg"; h=22px, pad_x=6px, icon_size=11px, tip="Close panel",
-                  act=_ -> (v.side_tab = :none; _sync_text_inputs!(v); redraw_in!(v, 0)))),
-      Box(width(grow=grow), height(1px), background(t.line)),
-      body))
+  card = part!(OverlayCard, v, :side_card)
+  card.look = () -> Column(width(px(card_w)), panel_look(t)..., clip=true, Alignment.Start,
+    Row(width(grow=grow), height(px(PANEL_HEAD_H)), padding(0px, 7px, 0px, 12px), child_gap=8px, Alignment.Center,
+        border(1px, :solid, faded(t.line, 0.7))[:bottom],
+      Icon(icon, size=15px, color=t.text),
+      Box(width(grow=grow), Alignment.Start, words(title, 13.5px; color=t.text, weight="Semibold")),
+      _icon_btn(v, :side_close, "x-lg"; h=26px, pad_x=7px, icon_size=12px, tip="Close panel",
+                act=_ -> (v.side_tab = :none; _sync_text_inputs!(v); redraw_in!(v, 0)))),
+    # Each tab keeps how far it was scrolled
+    Scroll(width(grow=grow), height(max=px(room)), key=(:side, tab),
+      Column(width(px(card_w - 2.0)), padding(12px, 10px), Alignment.Start, body)))
+
+  Row(width(grow=grow), padding(px(PANEL_GAP), px(PANEL_GAP), px(PANEL_GAP), 0px), justify=Alignment.End, Alignment.Start,
+    edge, card)
 end
 
 # --- Full Export Sheet Overlay -------------------------------------------------------
@@ -3724,11 +3760,11 @@ describe(v::VideoView) = begin
   main_col = Column(width(grow=grow), h_prop, Alignment.Start, background(t.surface),
     describe_topbar(v),
     (warn_bar === nothing ? () : (warn_bar,))...,
-    Row(width(grow=grow), height(grow=grow), Alignment.Start,
-      Column(width(grow=grow), height(grow=grow), Alignment.Start,
-        _viewer_node!(v),
-        describe_transport(v)),
+    # The panel at the right lies over the stage, and the video fits in the room left of it: see `viewer_comp_rect`
+    Stack(width(grow=grow), height(grow=grow), Alignment.Start,
+      _viewer_node!(v),
       (side === nothing ? () : (side,))...),
+    describe_transport(v),
     describe_timeline_toolbar(v),
     Box(width(grow=grow), height(1px), background(t.line)),
     _timeline_node!(v))

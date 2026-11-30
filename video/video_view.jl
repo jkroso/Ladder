@@ -32,7 +32,8 @@ FS.kind(::VideoDirectory, path::FSPath) = folder_kind(path)
 
 entry_icon(::VideoDirectory) = "film"
 push!(BLOCK_ICONS, "film", "skip-start-fill", "caret-left-fill", "play-fill", "pause-fill",
-      "caret-right-fill", "skip-end-fill", "x-lg", "lock-fill", "slash-circle")
+      "caret-right-fill", "skip-end-fill", "x-lg", "lock-fill", "slash-circle",
+      "collection-play", "card-text", "sliders", "arrow-counterclockwise", "arrow-clockwise", "save", "box-arrow-up")
 
 const PROJECT_FILE = "project.cut"
 project_path(d::VideoDirectory) = joinpath(path_of(d), PROJECT_FILE)
@@ -111,6 +112,9 @@ page_covers(e, ::CutFile) = true
 page_covers(e, ::VideoDirectory) = true
 crumb_in_page(e, ::CutFile) = true
 crumb_in_page(e, ::VideoDirectory) = true
+# The video's top bar has room for the whole path, so a click on the file's name pins it there
+crumb_pins(e, ::CutFile) = true
+crumb_pins(e, ::VideoDirectory) = true
 
 page_edited(e, o::CutFile) = (v = get(e.nodes, (:video, string(o.path)), nothing); v isa Videos.VideoView && Videos.edited(v))
 page_edited(e, d::VideoDirectory) = (v = get(e.nodes, (:video, project_path(d)), nothing); v isa Videos.VideoView && Videos.edited(v))

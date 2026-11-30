@@ -239,6 +239,38 @@ end
   @test K.agent_shown(e) === v
 end
 
+@testset "the path in the video's top bar can be pinned" begin
+  (; at, click, shot) = drive(w, frames=3, latest=true)
+  v = K.agent_shown(e)
+  @test v isa Videos.VideoView && K.crumb_in_page(e) && K.crumb_pins(e)
+  title, grip = e.nodes[:title], v.parts[:grip]
+  trail() = (p = findfirst(p -> p.key == :title_trail, popups(w)); p === nothing ? nothing : popups(w)[p].content)
+  away = (K.num(rect(v.viewer_node).left) + 100.0, K.num(rect(v.viewer_node).top) + 100.0)
+  at(away)
+  @test trail() === nothing
+  # The file's name is in the middle of its room in the video's top bar, as in a design's toolbar
+  @test abs(K.num(rect(title).left + rect(title).width / 2) - K.num(rect(grip).left + rect(grip).width / 2)) <= 2
+  # The mouse over the file's name shows the path, and a click on the name pins it
+  at(title); sleep(K.TT_WAIT + 0.05); frames(3)
+  @test trail() !== nothing
+  name = only(c for c in values(trail().crumbs) if c.last)
+  click(name)
+  @test e.pinned && K.trail_pinned(e)
+  # It stays when the mouse leaves it, in the middle of the video's top bar, with no shadow or border
+  at(away); frames(3)
+  t = trail()
+  @test t !== nothing && t.centred
+  tr, gr = rect(t), rect(grip)
+  @test abs(K.num(tr.left + tr.width / 2) - K.num(gr.left + gr.width / 2)) <= 2
+  @test K.num(tr.left) >= K.num(gr.left) - 0.5 && K.num(tr.left + tr.width) <= K.num(gr.left + gr.width) + 0.5
+  shot("video-path-pinned")
+  # A second click lets it go when the mouse leaves it
+  click(only(c for c in values(trail().crumbs) if c.last))
+  @test !e.pinned && !K.trail_pinned(e)
+  at(away); frames(3)
+  @test trail() === nothing
+end
+
 @testset "New Video command and clean shutdown" begin
   new_parent = joinpath(root, "workspace")
   mkpath(new_parent)

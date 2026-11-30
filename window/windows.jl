@@ -315,6 +315,15 @@ have with `page_crumb`. Only a page that covers the page's space has it: see
 """
 crumb_in_page(e, o) = false
 
+"""
+True when the path in a page that shows it itself (see `crumb_in_page`) can be
+pinned, as the path in the top bar can: a click on the file's name pins it.
+Most such pages have little room for the path, like a SolidCraft design's
+toolbar, so there it shows only while the mouse is over the name. A video's
+top bar has room, so its path can be pinned.
+"""
+crumb_pins(e, o) = false
+
 "True when what `page_view` gives for `o` has changes that aren't in its file. The name of the file says \"— edited\" then."
 page_edited(e, o) = false
 
@@ -412,6 +421,9 @@ end
 
 "True when the page that shows runs up to the top of the window, with the file's path in it: see `crumb_in_page(e, o)`"
 crumb_in_page(e) = (o = page_object(e); o !== nothing && !filled(e) && page_covers(e, o) && crumb_in_page(e, o))
+
+"True when the page that shows has the file's path in it, and that path can be pinned: see `crumb_pins(e, o)`"
+crumb_pins(e) = crumb_in_page(e) && crumb_pins(e, page_object(e))
 
 """
 How much room the page leaves at its top for the top bar. A page that shows

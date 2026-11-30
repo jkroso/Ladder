@@ -225,12 +225,13 @@ True when a click on the file's name pinned the path open, so it stays when
 the mouse leaves it. It's a setting: each window has the path pinned, and it
 stays pinned the next time the app opens. A page that shows the path itself,
 like a SolidCraft design in its toolbar, has little room for it, so there the
-path shows only while the mouse is over the name: see `crumb_in_page`. So
-does a web page in agent mode, whose name is in the bar over the agent's
-pane, where a pinned path would lie over the agent's heading: see
-`name_on_pane`.
+path shows only while the mouse is over the name: see `crumb_in_page`. A
+video's top bar has room, so there it can be pinned: see `crumb_pins`. The
+path of a web page in agent mode shows only on hover too, as its name is in
+the bar over the agent's pane, where a pinned path would lie over the agent's
+heading: see `name_on_pane`.
 """
-trail_pinned(e) = e.pinned && !crumb_in_page(e) && !name_on_pane(e)
+trail_pinned(e) = e.pinned && (!crumb_in_page(e) || crumb_pins(e)) && !name_on_pane(e)
 
 "How wide each name of `steps` is in the top bar. The file's name is a little bolder."
 title_widths(steps) = [measure(Face(SANS, i == length(steps) ? "Medium" : "", 13px, colours.ink, false), n) + 2TT_PAD
@@ -613,10 +614,11 @@ end
 onkey(a::PartArrow, ev::KeyPress{Keys.mouse_left}) = open_title_search!(editor(a), ev.window, a)
 cursor(::TitleArrow) = :hand
 
-# A click on the file's name pins the path. In a page that shows the path itself the path is never pinned, so there it does nothing.
+# A click on the file's name pins the path. In a page that shows the path itself the path is pinned only where it
+# has room (see `crumb_pins`), so elsewhere there it does nothing.
 onkey(c::TitleCrumb, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(c)
-  c.last ? (crumb_in_page(e) || name_on_pane(e) || pin_trail!(e)) : title_go!(e, ev.window, c.path)
+  c.last ? ((crumb_in_page(e) && !crumb_pins(e)) || name_on_pane(e) || pin_trail!(e)) : title_go!(e, ev.window, c.path)
   handled
 end
 

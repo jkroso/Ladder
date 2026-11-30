@@ -8,7 +8,7 @@
 #     entry_icon(o::TrashDirectory) = "trash"     # its icon in the sidebar
 
 export entries, entry_icon, entry_name, entry_marks, folder_view, page_view, page_fills, page_first, page_foot, crumb_in_page,
-       page_edited
+       crumb_pins, page_edited
 
 "What the sidebar of the editor `e` lists of the directory `d`"
 function entries end
@@ -33,6 +33,9 @@ function page_fills end
 
 "True when what `page_view` gives for the object `o` runs up to the top of the window and shows the file's path itself"
 function crumb_in_page end
+
+"True when the path that what `page_view` gives for the object `o` shows itself can be pinned, as a video's top bar has room for"
+function crumb_pins end
 
 "True when what `page_view` gives for the object `o` has changes that aren't in its file, as a SolidCraft design can have"
 function page_edited end
