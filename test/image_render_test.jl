@@ -156,3 +156,19 @@ end
     @test (mask_bytes isa Vector{UInt8}) || (mask_bytes === nothing && !isempty(reason))
   end
 end
+
+@testset "all adjustment presets (including vibrance) and rapid undo/redo render safely" begin
+  doc = Cmds.Document(Docs.default_art(240, 160; bg="#1e293b"))
+  Cmds.add_shape!(doc, "rect", 20, 20, 200, 120; color="#ef4444", fill="#3b82f6")
+  for pr in ("auto", "crisp", "warm", "cool", "vivid", "noir", "sepia", "none")
+    Cmds.apply_preset!(doc, pr)
+    rgba, w, h = Render.render_art_rgba(doc.art)
+    @test (w, h) == (240, 160) && length(rgba) == 4 * 240 * 160
+  end
+  # Rapidly undo past all preset & vibrance steps (and extra undos at cursor 0)
+  for _ in 1:(doc.cursor + 5)
+    Cmds.undo!(doc)
+    rgba, w, h = Render.render_art_rgba(doc.art)
+    @test (w, h) == (240, 160)
+  end
+end

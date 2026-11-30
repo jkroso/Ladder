@@ -42,7 +42,9 @@ const EditableImageObject = Union{ArtFile,RasterFile,FSObject}
 FS.kind(::ImageDirectory, path::FSPath) = folder_kind(path)
 
 entry_icon(::ImageDirectory) = "image"
-push!(BLOCK_ICONS, "image", "cursor", "crop", "pencil", "arrow-up-right", "type", "1-circle", "eye-slash", "eyedropper")
+push!(BLOCK_ICONS, "image", "cursor", "crop", "pencil", "arrow-up-right", "type", "1-circle", "eye-slash", "eyedropper",
+      "eye", "lock", "sliders", "layout-split", "arrow-counterclockwise", "arrow-clockwise", "save", "x",
+      "plus", "dash", "chevron-up", "chevron-down", "chevron-right", "copy", "trash")
 
 const ART_PROJECT_FILE = "project.art"
 art_project_path(d::ImageDirectory) = joinpath(path_of(d), ART_PROJECT_FILE)

@@ -308,7 +308,7 @@ function apply_tone_pass!(buf::Vector{UInt8}, adj::Docs.Adjustments)
       bf = Float32(b) / 255.0f0
       mx = max(rf, max(gf, bf))
       mn = min(rf, min(gf, bf))
-      sat = mx > 1e-5f0 ? (mx - mn) / mx : 0.0f0
+      sat = mx > 1.0f-5 ? (mx - mn) / mx : 0.0f0
       avg = (rf + gf + bf) / 3.0f0
       amt = vib * (1.0f0 - sat) * 0.9f0
       r = round(UInt8, clamp(rf + (rf - avg) * amt, 0.0f0, 1.0f0) * 255.0f0)
