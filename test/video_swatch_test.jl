@@ -80,6 +80,8 @@ clip title
   @test length(shown) == 1
   picker = yellow.picker
   @test picker isa ColorPicker
+  # The card draws the one edge round itself and its arrow, so the picker has no card of its own
+  @test !picker.card
   card, sr = shown[1], rect(yellow)
   @test card.content isa Bubble && card.content.placement == :bottom
   @test num(card.scene.top) >= num(sr.top + sr.height) + num(VideoViews.PICKER_ARROW)

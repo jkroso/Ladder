@@ -3898,7 +3898,7 @@ const DROPPER_W = 18px
 "How long a swatch takes to widen or to narrow, in seconds"
 const SWATCH_WIDEN_S = 0.14
 "How far the arrow of a swatch's picker sticks out toward the swatch"
-const PICKER_ARROW = 7px
+const PICKER_ARROW = 8px
 
 "The colour that the hex code `hex` gives, which shows at least a little of itself when it's see-through"
 swatch_colour(hex::AbstractString) = begin
@@ -4002,7 +4002,7 @@ each colour the keyboard goes back to the video, so ⌘Z undoes it while the pic
 function open_swatch_picker!(s::Swatch, w)
   v = s.of
   see = Compose.parse_hex_rgba(s.hex, (0x00, 0x00, 0x00, 0xff))[4] / 255.0
-  cp = s.picker = ColorPicker(color=hsv_of(s.hex))
+  cp = s.picker = ColorPicker(color=hsv_of(s.hex), card=false)
   s.sent = s.hex
   cp.onchange = p -> begin
     c = convert(RGB, p.color)
@@ -4011,7 +4011,7 @@ function open_swatch_picker!(s::Swatch, w)
     focus(v)
   end
   t = theme(v)
-  # The card has the picker's own colour and edge, so the arrow looks like part of the picker
+  # The card has the colour and the edge that the picker's own card has. The picker leaves its own out, so there's one edge.
   card = Bubble(content=cp, target=s, placement=:bottom, fill=t.surface, line=t.line, corner=8px,
                 arrow=PICKER_ARROW, shade=shadow(0, 6, 24, RGBA(0, 0, 0, dark(t) ? 0.45 : 0.18)))
   s.popup = popup!(w, card; anchor=s, placement=:bottom, gap=PICKER_ARROW + 3px, key=:swatch_picker, theme=t,
