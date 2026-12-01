@@ -46,6 +46,9 @@ end
 "The part of a chart that shows the bars, the lines or the pie"
 @def mutable struct PlotArea <: SemanticUI
   of::Any = nothing
+  down::Bool = false    # the mouse button went down on a group of a treemap or a sunburst, or a name over it
+  was::Any = nothing    # the node that had the keyboard before it went down
+  opens::Any = nothing  # the group that the click opens, as the names that lead to it
 end
 
 reread!(v::ChartView, lines) = begin
@@ -174,10 +177,11 @@ end
 chart_measure(text, size) = num(measure(Face(SANS, "", px(size), colours.ink, false), text))
 
 "The kinds of chart: the icon of each one, and its name in the list of kinds"
-const CHART_KINDS = ((:bars, "bar-chart", "Bars"), (:lines, "graph-up", "Lines"), (:pie, "pie-chart", "Pie"), (:heatmap, "grid-3x3-gap", "Heatmap"),
-                     (:waffle, "grid-fill", "Waffle"), (:slope, "shuffle", "Slope"))
+const CHART_KINDS = ((:bars, "bar-chart", "Bars"), (:lines, "graph-up", "Lines"), (:pie, "pie-chart", "Pie"), (:doughnut, "life-preserver", "Doughnut"), (:heatmap, "grid-3x3-gap", "Heatmap"),
+                     (:waffle, "grid-fill", "Waffle"), (:slope, "shuffle", "Slope"),
+                     (:treemap, "grid-1x2", "Treemap"), (:sunburst, "bullseye", "Sunburst"))
 const CHART_MENU = :chart_menu   # the key of the list that a button at the top of a chart opens
-push!(BLOCK_ICONS, "grid-fill", "shuffle")
+push!(BLOCK_ICONS, "grid-fill", "shuffle", "grid-1x2", "bullseye", "life-preserver")
 push!(BLOCK_ICONS, "list-check", "square", "check2-square", "chevron-down", "grid-3x3-gap")
 
 """
@@ -370,7 +374,10 @@ describe(v::ChartView) = begin
   end
 end
 
-cursor(::Union{ChartView,PlotArea}) = :arrow
+cursor(::ChartView) = :arrow
+# Over a group of a treemap or a sunburst, or a name over it that goes back out, the mouse is a hand: a click opens it
+cursor(a::PlotArea) = (v = a.of; w = window_of(v); w !== nothing && v.spec.kind in Charts.TREE_KINDS &&
+                       Charts.opens(v.marks, num(w.mouse[1]) - v.box[1], num(w.mouse[2]) - v.box[2]) !== nothing ? :hand : :arrow)
 
 act!(v::ChartView, action, w) = begin
   action == :close_picker && return (v.sourcing = false; handled)
@@ -445,6 +452,15 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
       draw_unit(ctx, m, x, y, colour, surface)
     elseif m.kind == :cell
       round_box(ctx, x, y, m.at[3], m.at[4], min(2.0, m.at[3] / 4); fill=colour)
+    elseif m.kind == :chevron
+      trace(ctx, [(x0 + a, y0 + b) for (a, b) in Charts.chevron(m)], colours.dim, 1.3)
+    elseif m.kind == :tile
+      # A box of a treemap is its colour, only as strong as `size` says, so that the page shows through it
+      round_box(ctx, x, y, m.at[3], m.at[4], Charts.tile_corner(m); fill=see_through(colour, m.size))
+    elseif m.kind == :arc
+      # While the mouse is over an arc of a sunburst, or on a row of its table, the other arcs are pale
+      faint = hot !== nothing ? hot.kind == :arc && hot !== m : lit > 0 && m.label != lit
+      trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], surface, Charts.arc_gap(m); fill=see_through(colour, m.size * (faint ? 0.35 : 1.0)), closed=true)
     elseif m.kind == :words
       tint = m.tone in (:ink, :strong) ? colours.ink : m.tone == :surface ? surface : colours.dim
       face = Face(SANS, m.tone == :strong ? "Medium" : "", px(m.size), pale ? see_through(tint, 0.35) : tint, false)
@@ -458,16 +474,22 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
     m.kind == :cell && m.label > 0 && (hot === m || (hot === nothing && lit > 0 && m.label == lit)) || continue
     round_box(ctx, x0 + m.at[1] - 1.5, y0 + m.at[2] - 1.5, m.at[3] + 3, m.at[4] + 3, min(3.0, m.at[3] / 3); line=RGBA(colours.ink, 0.75), wide=1.5)
   end
+  # So has the box of a treemap under the mouse, or of the row that the mouse is on in the table, inside its edge
+  for m in marks
+    m.kind == :tile && m.style == :tile && (hot === m || (hot === nothing && lit > 0 && m.label == lit)) || continue
+    round_box(ctx, x0 + m.at[1] + 0.75, y0 + m.at[2] + 0.75, m.at[3] - 1.5, m.at[4] - 1.5, Charts.tile_corner(m); line=RGBA(colours.ink, 0.55), wide=1.5)
+  end
 end
 
 draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
   v = a.of
   v.box = (num(ui.left), num(ui.top), num(ui.width), num(ui.height))
   v.box[3] > 0 || return
-  v.marks = Charts.plot(shown!(v), v.spec.kind, v.box[3], v.box[4], chart_measure; tab=chart_tab(v))
+  v.marks = Charts.plot(shown!(v), v.spec.kind, v.box[3], v.box[4], chart_measure; tab=chart_tab(v), focus=v.focus)
   # A waffle's cells fly to their new places, and a slope chart's lines slide. The mouse points at where they go.
   kind = v.spec.kind
-  drawn = kind == :waffle ? flown(v, a, shown!(v), v.marks) : kind == :slope ? slid(v, a, shown!(v), v.marks) : v.marks
+  drawn = kind == :waffle ? flown(v, a, shown!(v), v.marks) : kind == :slope ? slid(v, a, shown!(v), v.marks) :
+          kind in Charts.TREE_KINDS ? grown(v, a, v.marks) : v.marks
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
     hot = ishovered(a) ? chart_hit(v) : nothing
     # The row of the table that the mouse is on, in another part of the page, has its bars marked. A calendar's squares
@@ -484,11 +506,78 @@ onmouse(a::PlotArea, ev::MouseMove) = begin
   m = Charts.hit(v.marks, num(ev.position[1]) - v.box[1], num(ev.position[2]) - v.box[2])
   m === nothing && return nothing
   x, y = v.box[1] + m.at[1], v.box[2] + m.at[2]
-  spot = m.kind in (:bar, :cell, :unit, :key) ? (x, y, m.at[3], m.at[4]) :
+  spot = m.kind in (:bar, :cell, :unit, :key, :tile) ? (x, y, m.at[3], m.at[4]) :
+         m.kind == :arc ? (p = Charts.arc_middle(m); (v.box[1] + p[1] - 4, v.box[2] + p[2] - 4, 8.0, 8.0)) :
          m.kind == :line ? ((x + v.box[1] + m.at[3]) / 2 - 4, (y + v.box[2] + m.at[4]) / 2 - 4, 8.0, 8.0) : m.kind == :dot ? (x - 6, y - 6, 12.0, 12.0) :
          (mid = (m.at[3] + m.at[4]) / 2; (x + 0.6m.size * cos(mid) - 4, y + 0.6m.size * sin(mid) - 4, 8.0, 8.0))
   show_tooltip!(ev.window, tip_label(Charts.said(shown!(v), m)), px.(spot)..., placement=:top, gap=6px)
   handled
+end
+
+# --- opening a group of a treemap or a sunburst ------------------------------------------------
+
+"The group of a treemap or a sunburst that a click where the mouse is opens, or nothing"
+group_under_mouse(v::ChartView, w) = Charts.opens(v.marks, num(w.mouse[1]) - v.box[1], num(w.mouse[2]) - v.box[2])
+
+# A click on a group of a treemap or a sunburst opens it. A click on a name over the chart, or on the middle of a
+# sunburst, goes back out. It acts when the mouse button comes up over what it went down on, as a Mac's buttons do.
+# The window sends the release to the node that has the keyboard, so the chart takes the keyboard while the button is down.
+onkey(a::PlotArea, ev::KeyPress{Keys.mouse_left}) = begin
+  v = a.of
+  v.spec.kind in Charts.TREE_KINDS || return nothing
+  path = group_under_mouse(v, ev.window)
+  path === nothing && return nothing
+  a.down, a.was, a.opens = true, ev.window.focus, path
+  focus(a)
+  handled
+end
+onkey(a::PlotArea, ev::KeyRelease{Keys.mouse_left}) = begin
+  a.down || return nothing
+  w = ev.window
+  was, a.down, a.was = a.was, false, nothing
+  w.focus === a && (w.focus = was)
+  group_under_mouse(a.of, w) == a.opens && open_group!(a, a.opens)
+  handled
+end
+
+"""
+How a treemap or a sunburst moves when it opens a group or goes back out: the
+group that it was open at, its marks then, where its whole starts (see
+`Charts.start_of`, worked out at the first frame after), and when it began
+"""
+mutable struct Opening
+  from::Vector{String}
+  marks::Vector{Charts.Mark}
+  start::Any
+  began::Float64
+end
+
+const OPEN_TIME = 0.45   # how long a treemap or a sunburst takes to open a group, in seconds
+
+"Open the group of the chart of `a` that the names in `path` lead to, or go back out to it"
+open_group!(a::PlotArea, path) = begin
+  v = a.of
+  path == v.focus && return
+  v.flight = Opening(copy(v.focus), v.marks, nothing, time())
+  v.focus = copy(path)
+  hide_tooltip!(window_of(v))
+  redraw_in!(a, 0)
+end
+
+"""
+The marks of a treemap or a sunburst on their way to where they go, while it
+opens a group or goes back out. A treemap's boxes grow out of the group's box
+to fill the chart, and a sunburst's arcs swing round from the group's arc.
+While they move, the window draws again at once.
+"""
+grown(v::ChartView, a::PlotArea, marks) = begin
+  o = v.flight
+  o isa Opening || return marks
+  t = (time() - o.began) / OPEN_TIME
+  o.start === nothing && (o.start = something(Charts.start_of(v.spec.kind, o.from, v.focus, o.marks, marks), false))
+  (t >= 1 || o.start === false) && (v.flight = nothing; return marks)
+  redraw_in!(a, 0)
+  Charts.opening(marks, v.spec.kind, o.start, ease(t))
 end
 
 # --- the tabs, and the cells and lines that move ---------------------------------------------

@@ -66,6 +66,19 @@
 # that each have two columns of numbers has a tab for each table, like the
 # regions of two quarters.
 #
+# A treemap (`kind: treemap`) has a box for each row, as big as its number.
+# A sunburst (`kind: sunburst`) has a ring, and an arc of it for each row, as
+# long as its number. Both show groups in groups: the columns of words at the
+# left of the table are the groups, the biggest first, like Region and then
+# Country. `by: Region, Country` names them. An empty cell of a group's column
+# is in the group of the row over it. A treemap has a pale box for each group,
+# with the boxes of its parts in it. A sunburst has a ring for each level, the
+# biggest groups in the middle. A click on a group opens it, so that its parts
+# fill the chart, and the names over the chart go back out. A doughnut
+# (`kind: doughnut`) is a sunburst with one ring: the groups, or the rows of a
+# table with no groups. The first column of numbers sizes the parts. A second one shades a treemap's boxes, like how much
+# each country grew.
+#
 # A row named In all, Total or Sum adds the others up. The chart keeps that
 # row apart from the bars and the slices, and writes it on its own. A cell
 # whose value has a unit, like USD, is read in that unit. The words million
@@ -82,10 +95,11 @@ const CHART = "chart"
 
 "The kinds of chart, and the words that a block can name each one by"
 const KINDS = (bars=("bars", "bar", "columns", "column"), lines=("lines", "line"), pie=("pie", "pies"),
-               heatmap=("heatmap", "heat map", "heatmaps", "heat"), waffle=("waffle", "waffles"), slope=("slope", "slopes", "slopegraph"))
+               heatmap=("heatmap", "heat map", "heatmaps", "heat"), waffle=("waffle", "waffles"), slope=("slope", "slopes", "slopegraph"),
+               treemap=("treemap", "tree map", "treemaps"), sunburst=("sunburst", "sunbursts"), doughnut=("doughnut", "donut", "doughnuts", "donuts"))
 
 mutable struct Chart
-  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle or :slope
+  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle, :slope, :treemap, :sunburst or :doughnut
   title::String
   by::String                     # the column whose words name each bar, or "" for the first column that isn't numbers
   show::Vector{String}           # the columns to draw, or none for every column of numbers
@@ -231,7 +245,11 @@ end
 struct Series
   name::String
   values::Vector{Union{Nothing,Float64}}
+  before::String   # what's written before each of its numbers, like \$, when they all have the same
+  after::String    # and after each, like %
 end
+
+Series(name, values) = Series(name, values, "", "")
 
 "What a chart shows: the name of each bar, and each column of numbers"
 struct Data
@@ -247,11 +265,13 @@ struct Data
   y::String         # and of the numbers on its left
   days_from::Union{Nothing,Date}   # the day of the first name, when the names are each day from it on: a heatmap's calendar
   tables::Vector{String}   # the name of the table that each column comes from, when the chart draws several, or none
+  within::Vector{Vector{String}}   # the groups that each name is in, the biggest first: a treemap's or a sunburst's. None when the names are in no groups.
 end
 
 Data(labels, series, before, after, problem, more=0, apart=nothing, colours=Int[]) = Data(labels, series, before, after, problem, more, apart, colours, "", "")
 Data(labels, series, before, after, problem, more, apart, colours, x, y) = Data(labels, series, before, after, problem, more, apart, colours, x, y, nothing)
 Data(labels, series, before, after, problem, more, apart, colours, x, y, days_from) = Data(labels, series, before, after, problem, more, apart, colours, x, y, days_from, String[])
+Data(labels, series, before, after, problem, more, apart, colours, x, y, days_from, tables) = Data(labels, series, before, after, problem, more, apart, colours, x, y, days_from, tables, Vector{String}[])
 nothing_to_draw(problem) = Data(String[], Series[], "", "", problem)
 
 "The most columns that a chart draws. Each has a colour of its own, and a chart has this many colours."
@@ -307,7 +327,21 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
     idx = [i for i in eachindex(body) if !isempty(cell(body[i], k)) || reading(amount_at(origin + i - 1, k)) !== nothing]
     !isempty(idx) && 2count(i -> readat(i, k) !== nothing, idx) > length(idx)
   end
-  by = !isempty(c.by) ? findfirst(k -> same(head[k], c.by), 1:wide) : by_first ? 1 : findfirst(k -> !numeric(k), 1:wide)
+  # `by` can name several columns, with commas between them: the groups of a treemap or a sunburst, the biggest first,
+  # then the column that names each row. Without it, a treemap's or a sunburst's groups are the columns of words at its left.
+  levels = Int[]
+  if !isempty(c.by) && occursin(',', c.by) && findfirst(k -> same(head[k], c.by), 1:wide) === nothing
+    for name in listed(c.by)
+      k = findfirst(k -> same(head[k], name), 1:wide)
+      k === nothing && return nothing_to_draw("The table has no column called “$(name)”.")
+      push!(levels, k)
+    end
+  elseif isempty(c.by) && !by_first && c.kind in TREE_KINDS
+    while length(levels) < wide && !numeric(length(levels) + 1)
+      push!(levels, length(levels) + 1)
+    end
+  end
+  by = !isempty(levels) ? levels[end] : !isempty(c.by) ? findfirst(k -> same(head[k], c.by), 1:wide) : by_first ? 1 : findfirst(k -> !numeric(k), 1:wide)
   # When every column is numbers, the first names the rows, unless `show` draws it
   by === nothing && isempty(c.by) && wide > 1 && !any(n -> same(head[1], n), c.show) && (by = 1)
   !isempty(c.by) && by === nothing && return nothing_to_draw("The table has no column called “$(c.by)”.")
@@ -319,17 +353,36 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
     push!(shown, k)
   end
   part && !isempty(c.show) && isempty(shown) && return Data(String[], Series[], "", "", "")   # what it shows is in the other tables
-  isempty(shown) && (shown = [k for k in 1:wide if k != by && numeric(k)])
+  isempty(shown) && (shown = [k for k in 1:wide if k != by && !(k in levels) && numeric(k)])
   isempty(shown) && return nothing_to_draw("This table has no column of numbers.")
   labels = by === nothing ? string.(1:length(body)) : column(by)
+  # The groups of each row, the biggest first. An empty cell of a group's column is in the group of the row over it. A row
+  # whose own name is empty, like a group's total, is named by the smallest group that it names.
+  within = Vector{String}[]
+  if length(levels) > 1 && c.kind in TREE_KINDS
+    above = fill("", length(levels) - 1)
+    for (i, row) in enumerate(body)
+      for (j, k) in enumerate(levels[1:end-1])
+        name = cell(row, k)
+        isempty(name) || (above[j] = name; above[j+1:end] .= "")
+      end
+      path = filter(!isempty, [above; labels[i]])
+      labels[i] = isempty(path) ? "" : path[end]
+      push!(within, path[1:end-1])
+    end
+  end
   found = [readat(i, k) for i in eachindex(body), k in shown]
   marks(place) = unique(n[place] for n in found if n !== nothing)
   before, after = marks(2), marks(3)
+  # What each column writes before and after its numbers, when all its numbers have the same
+  own(j, place) = (m = unique(n[place] for n in found[:, j] if n !== nothing); length(m) == 1 ? m[1] : "")
   series = [Series(isempty(head[k]) ? (length(shown) == 1 ? "" : "Column $k") : head[k],
-                   Union{Nothing,Float64}[n === nothing ? nothing : n[1] for n in found[:, j]]) for (j, k) in enumerate(shown)]
+                   Union{Nothing,Float64}[n === nothing ? nothing : n[1] for n in found[:, j]], own(j, 2), own(j, 3)) for (j, k) in enumerate(shown)]
   kept = first(series, most)
+  # A treemap or a sunburst calls its whole by its biggest groups, like All regions
+  under = c.kind in TREE_KINDS && !isempty(levels) ? head[levels[1]] : by === nothing ? "" : head[by]
   d = Data(labels, kept, length(before) == 1 ? before[1] : "", length(after) == 1 ? after[1] : "", "", max(length(series) - most, 0), nothing, Int[],
-           axis_name(c.x, by === nothing ? "" : head[by]), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""))
+           axis_name(c.x, under), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""), nothing, String[], within)
   d = part ? d : without_total(d)
   part ? d : c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : whole(d, c.kind)
 end
@@ -351,8 +404,8 @@ without_total(d::Data) = begin
   keep = [k for k in eachindex(d.labels) if k != i]
   isempty(keep) && return d
   apart = length(d.series) == 1 ? (d.labels[i], d.series[1].values[i]) : nothing
-  Data(d.labels[keep], [Series(s.name, s.values[keep]) for s in d.series], d.before, d.after, d.problem, d.more, apart,
-       isempty(d.colours) ? d.colours : d.colours[keep], d.x, d.y, d.days_from, d.tables)
+  Data(d.labels[keep], [Series(s.name, s.values[keep], s.before, s.after) for s in d.series], d.before, d.after, d.problem, d.more, apart,
+       isempty(d.colours) ? d.colours : d.colours[keep], d.x, d.y, d.days_from, d.tables, isempty(d.within) ? d.within : d.within[keep])
 end
 
 """
@@ -402,6 +455,9 @@ whole(d::Data, kind::Symbol) = begin
     any(s -> any(v -> v !== nothing && v > 0, s.values), d.series) || return nothing_to_draw("A waffle needs numbers that are more than nothing.")
   elseif kind == :slope
     length(d.series) >= 2 || return nothing_to_draw("A slope chart needs two columns of numbers: where each row starts, and where it ends.")
+  elseif kind in TREE_KINDS
+    any(v -> v !== nothing && v > 0, d.series[1].values) ||
+      return nothing_to_draw("A $kind needs numbers that are more than nothing.")
   end
   d
 end
@@ -557,6 +613,10 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:slice`: the middle of its pie, then the two angles that it's between. `size` is the pie's radius, and `points` is its outline.
 - `:rule`: its two ends. `style` is `:strong` for the line of 0.
 - `:swatch`: its left, top, width and height.
+- `:tile`: a box of a treemap: its left, top, width and height. `size` is how strong its colour is, from 0 to 1. `style` is `:group` for the pale box of a group, `:tile` for a part, or `:key` for a shade of the key under it. `text` is what the mouse over it says.
+- `:arc`: a part of a ring of a sunburst or a doughnut: the middle of its rings, then the two angles that it's between. `points` is its outline, `size` is how strong its colour is, and `text` is what the mouse over it says. `style` is `:apart` for a doughnut's, which have wider gaps between them.
+- `:chevron`: the › between two names over a treemap or a sunburst: its middle, then how far it reaches to the left and up and down.
+- `:hole`: the middle of a sunburst: its middle, then its radius. It shows nothing, but a click on it goes back out.
 - `:cell`: a square of a heatmap: its left, top, width and height. `size` is how strong its colour is: 0 for no number or the least, up to 1 for the most.
 - `:words`: where its text starts, ends or has its middle, as `style` says: `:start`, `:end` or `:middle`. `size` is the size of its text, and `tone` is `:ink`, `:dim`, `:strong` for ink a little heavier, or `:surface` for words on a dark square.
 - `:unit`: a cell of a waffle: its left, top, width and height. `style` is its shape: `:square`, `:round`, `:framed`, or `:empty` for a cell of no row.
@@ -581,10 +641,12 @@ struct Mark
   size::Float64
   label::Int
   series::Int
+  path::Union{Nothing,Vector{String}}   # the group of a treemap or a sunburst that a click on it opens, or nothing
 end
 
-Mark(kind, at; points=NTuple{2,Float64}[], text="", colour=0, style=:none, tone=:dim, size=11.0, label=0, series=0) =
-  Mark(kind, Float64.(at), points, text, colour, style, tone, Float64(size), label, series)
+Mark(kind, at; points=NTuple{2,Float64}[], text="", colour=0, style=:none, tone=:dim, size=11.0, label=0, series=0, path=nothing) =
+  Mark(kind, Float64.(at), points, text, colour, style, tone, Float64(size), label, series, path)
+Mark(kind, at, points, text, colour, style, tone, size, label, series) = Mark(kind, at, points, text, colour, style, tone, size, label, series, nothing)
 
 const SMALL = 11.0    # the size of the words of a chart
 const LEGEND_H = 22.0 # how tall a row of the names of the colours is
@@ -597,7 +659,7 @@ How much taller a chart of `d` is than one with no names on its axes, so that
 its bars or lines have the same room. A pie has no axes. The name of the
 numbers on the left shares a row with a total, when the chart has one.
 """
-axis_room(d::Data, kind::Symbol) = kind in (:pie, :heatmap, :waffle, :slope) ? 0.0 : (isempty(d.x) ? 0.0 : AXIS_H) + (isempty(d.y) || d.apart !== nothing ? 0.0 : AXIS_H)
+axis_room(d::Data, kind::Symbol) = kind in (:pie, :heatmap, :waffle, :slope, TREE_KINDS...) ? 0.0 : (isempty(d.x) ? 0.0 : AXIS_H) + (isempty(d.y) || d.apart !== nothing ? 0.0 : AXIS_H)
 
 "`text`, cut short with … so that it's no wider than `room`. `measure(text, size)` says how wide text is."
 fit(text::AbstractString, room::Real, measure, size=SMALL) = begin
@@ -635,10 +697,13 @@ end
 The marks of a chart of `d` that's `wide` wide and `tall` tall. `kind` is
 `:bars`, `:lines`, `:pie`, `:heatmap`, `:waffle` or `:slope`. `measure(text, size)`
 says how wide text is. `tab` is the view that a waffle or a slope chart shows:
-see `tabs`.
+see `tabs`. `focus` names the group that a treemap, a sunburst or a doughnut
+is open at, and the groups that it's in.
 """
-plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1) = begin
+plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=String[]) = begin
   (isempty(d.series) || isempty(d.labels)) && return Mark[]
+  kind == :treemap && return treemap(d, wide, tall, measure; focus)
+  kind in (:sunburst, :doughnut) && return sunburst(d, wide, tall, measure; focus, one=kind == :doughnut)
   if kind in (:waffle, :slope)
     tab = clamp(tab, 1, length(tabs(d, kind)))
     return kind == :waffle ? waffle(d, tabs(d, kind)[tab][2][1], wide, tall, measure) : slope(d, tab, wide, tall, measure)
@@ -1083,9 +1148,11 @@ slope_tall(d::Data) = SLOPE_HEAD + max(SLOPE_LEAST, SLOPE_ROW * length(d.labels)
 
 """
 How tall a chart of `d` is when it's a waffle or a slope chart, which are as
-tall as their rows need. It's nothing for any other kind.
+tall as their rows need, or a treemap, a sunburst or a doughnut. It's nothing
+for any other kind.
 """
-own_height(d::Data, kind::Symbol) = kind == :waffle ? waffle_tall(d) : kind == :slope ? slope_tall(d) : nothing
+own_height(d::Data, kind::Symbol) = kind == :waffle ? waffle_tall(d) : kind == :slope ? slope_tall(d) :
+  kind == :doughnut ? DOUGHNUT_TALL : kind in TREE_KINDS ? TREE_TALL : nothing
 
 """
 Where the names beside one column of a slope chart go, so that no two touch:
@@ -1238,6 +1305,10 @@ hit(marks::Vector{Mark}, x::Real, y::Real) = begin
       hypot(dx, dy) <= m.size || continue
       a = mod(atan(dy, dx) + π / 2, 2π) - π / 2   # the angle, counted from the top as the slices are
       m.at[3] <= a < m.at[4] && return m
+    elseif m.kind == :tile
+      m.at[1] <= x <= m.at[1] + m.at[3] && m.at[2] <= y <= m.at[2] + m.at[4] && return m
+    elseif m.kind == :arc
+      enclosed(m.points, x, y) && return m
     end
   end
   best
@@ -1245,6 +1316,7 @@ end
 
 "What the number that `m` stands for is, in words: the name of its bar, the name of its column and the number. A square of a heatmap can have no number."
 said(d::Data, m::Mark) = begin
+  m.kind in (:tile, :arc) && return m.text   # its groups, its name, its number and its share
   m.style == :slope && return slope_said(d, m)
   s = d.series[m.series]
   v = s.values[m.label]
@@ -1256,6 +1328,549 @@ said(d::Data, m::Mark) = begin
   share = m.kind == :slice ? "  ·  " * percent(v, sum(x -> something(x, 0.0), s.values)) : ""
   name = length(d.series) > 1 && !isempty(s.name) ? "$(d.labels[m.label])  ·  $(s.name)" : d.labels[m.label]
   "$name:  $(v === nothing ? "none" : amount(d, v))$share"
+end
+
+# --- a treemap and a sunburst --------------------------------------------------------------
+#
+# A treemap and a sunburst show what a whole is made of, and what each part of
+# it is made of. A treemap has a box for each part, as big as its number. A
+# sunburst has a ring for each level of groups, and an arc of the ring for each
+# part, as long as its number. A click on a group opens it, so that its parts
+# fill the chart. The names over the chart go back out. A doughnut is a
+# sunburst with one ring, thinner, so a table with no groups is a doughnut of
+# its rows, as a pie is.
+
+"The kinds of chart that show groups in groups"
+const TREE_KINDS = (:treemap, :sunburst, :doughnut)
+const CRUMB_H = 30.0  # the row over a treemap or a sunburst: the names of the groups that it's open at
+const HEAD_H = 24.0   # the name of a group of a treemap, over the boxes of its parts
+const TILE_GAP = 3.0  # between two boxes of a treemap
+const KEY_H = 30.0    # the key of the shades, under a treemap that a second column shades
+const RINGS = (1.0, 0.62, 0.4, 0.28, 0.2)   # how strong the colour of each ring of a sunburst is, from the middle out
+const TREE_TALL = 360.0   # how tall a treemap or a sunburst is
+const DOUGHNUT_TALL = 260.0   # and a doughnut
+
+"A part of a treemap or a sunburst: a row of the table, or a group of rows"
+mutable struct Part
+  name::String
+  value::Float64                  # its number, or what its parts add up to
+  shade::Union{Nothing,Float64}   # its number in the second column, or the mean of its parts' by their size, or nothing
+  row::Int                        # its place among the names of the chart, or 0 for a group
+  colour::Int                     # the place of its colour among the chart's colours
+  parts::Vector{Part}
+end
+
+Part(name) = Part(name, 0.0, nothing, 0, 0, Part[])
+
+"""
+The parts of `d` that a treemap or a sunburst shows: one for each row whose
+number is more than nothing, in the groups that the row is in. A row that
+names a group and no part of it, like the group's own total, adds nothing,
+because the group's parts add up. Rows with the same name in the same group
+are one part.
+"""
+tree(d::Data) = begin
+  root = Part("")
+  sizes = d.series[1].values
+  shades = length(d.series) > 1 ? d.series[2].values : nothing
+  for i in eachindex(d.labels)
+    v = sizes[i]
+    (v === nothing || v <= 0) && continue
+    at = root
+    for name in (isempty(d.within) ? String[] : d.within[i])
+      isempty(name) && continue
+      k = findfirst(p -> p.name == name, at.parts)
+      k === nothing && (push!(at.parts, Part(name)); k = length(at.parts))
+      at = at.parts[k]
+    end
+    k = findfirst(p -> p.name == d.labels[i], at.parts)
+    if k === nothing
+      push!(at.parts, Part(d.labels[i], v, shades === nothing ? nothing : shades[i], i, 0, Part[]))
+    elseif at.parts[k].row > 0
+      at.parts[k].value += v
+    end
+  end
+  settled!(root)
+end
+
+"`p`, with the number of each group worked out from its parts"
+settled!(p::Part) = begin
+  isempty(p.parts) && return p
+  foreach(settled!, p.parts)
+  p.row = 0
+  p.value = sum(q -> q.value, p.parts)
+  shaded = [q for q in p.parts if q.shade !== nothing]
+  p.shade = isempty(shaded) ? nothing : sum(q -> q.shade * q.value, shaded) / sum(q -> q.value, shaded)
+  p
+end
+
+"""
+The group of `root` that the names in `path` lead to, one inside the other,
+and the names that it took to get there. A name that leads to no group stops it.
+"""
+opened(root::Part, path) = begin
+  at, went = root, String[]
+  for name in path
+    k = findfirst(p -> p.name == name && !isempty(p.parts), at.parts)
+    k === nothing && break
+    at = at.parts[k]
+    push!(went, name)
+  end
+  at, went
+end
+
+"How many levels of parts `p` has under it"
+depth(p::Part) = isempty(p.parts) ? 0 : 1 + maximum(depth, p.parts)
+
+"""
+Give each part of `at` a colour of its own, and its parts the same colour.
+When `at` is the whole, and each part is a row, a part has the colour of its
+row's place in the table, as the slice of a pie has. A treemap colours the
+parts of the whole, so a group keeps its colour when it opens. A sunburst
+colours the parts of the group that it's open at, because its arcs have no
+names on them, and the names beside it need a colour each.
+"""
+painted!(at::Part, top::Bool) = begin
+  rows = top && all(p -> isempty(p.parts), at.parts)
+  paint!(p, k) = (p.colour = k; foreach(q -> paint!(q, k), p.parts))
+  for (k, p) in enumerate(at.parts)
+    paint!(p, rows ? p.row : k)
+  end
+  at
+end
+
+"""
+`word` as the name of many: a region is regions, and a country is countries.
+A word that ends in s names many already.
+"""
+plural(word::AbstractString) = begin
+  w = String(strip(word))
+  isempty(w) && return w
+  all(c -> !isletter(c) || isuppercase(c), w) && return w * "s"   # SKU is SKUs
+  w = string(lowercase(first(w))) * w[nextind(w, 1):end]
+  endswith(w, "s") && return w
+  occursin(r"[^aeiou]y$", w) && return w[1:prevind(w, lastindex(w))] * "ies"
+  occursin(r"(x|z|ch|sh)$", w) ? w * "es" : w * "s"
+end
+
+"What a treemap or a sunburst of `d` calls the whole of it: All, and the name of its biggest groups, like All regions"
+everything(d::Data) = isempty(d.x) ? "All" : "All " * plural(d.x)
+
+"What column `j` of `d` writes before and after its numbers"
+marks_of(d::Data, j::Int) = (s = d.series[j]; isempty(s.before) && isempty(s.after) ? (d.before, d.after) : (s.before, s.after))
+
+"A number of column `j` of `d` in words, with what that column writes before and after its numbers"
+amount(d::Data, x::Real, j::Int) = ((before, after) = marks_of(d, j); (x < 0 ? "−" : "") * before * spoken(abs(x)) * after)
+
+"A number of column `j` of `d`, short enough for a box of a treemap: \$18.4M, 8.9K or 12"
+brief(d::Data, x::Real, j::Int=1) = begin
+  before, after = marks_of(d, j)
+  a = abs(x)
+  div, mark = a >= 1e12 ? (1e12, "T") : a >= 1e9 ? (1e9, "B") : a >= 1e6 ? (1e6, "M") : a >= 1e3 ? (1e3, "K") : (1.0, "")
+  n = a / div
+  (x < 0 ? "−" : "") * before * words(div == 1 ? n : round(n, digits=n >= 100 ? 0 : 1)) * mark * after
+end
+
+"""
+The row over a treemap or a sunburst: the whole, then each group that it's
+open at, like All regions › Europe. A click on a name before the last goes
+back out to it. With `total`, what the parts add up to is at the right end.
+"""
+tree_top(d::Data, at::Part, went, wide::Real, measure; total::Bool=true) = begin
+  marks = Mark[]
+  sum_words = total ? brief(d, at.value) : ""
+  total && push!(marks, Mark(:words, (wide - 12, 19, 0, 0), text=sum_words, style=:end, tone=:strong, size=13.0))
+  right = wide - 12 - (total ? measure(sum_words, 13.0) + 16 : 0.0)
+  names = [everything(d); went]
+  x = 12.0
+  for (k, name) in enumerate(names)
+    last = k == length(names)
+    words = fit(name, right - x, measure, 13.0)
+    isempty(words) && break
+    w = measure(words, 13.0)
+    # A name to go back to keeps how wide it is, so that a click can find it
+    push!(marks, Mark(:words, (x, 19, w, 0), text=words, style=:start, tone=last ? :strong : :dim, size=13.0, path=last ? nothing : went[1:k-1]))
+    last && break
+    push!(marks, Mark(:chevron, (x + w + 9, 14.5, 3.5, 0)))
+    x += w + 22
+  end
+  marks
+end
+
+"""
+Where each of `values` goes in the box `(x, y, w, h)`, as a squarified
+treemap lays them out: each box as big as its number, and as near to a square
+as it can be. The numbers are biggest first. Each box is its left, top, width
+and height.
+"""
+squarify(values::Vector{Float64}, x::Real, y::Real, w::Real, h::Real) = begin
+  boxes = NTuple{4,Float64}[]
+  total = sum(values; init=0.0)
+  (total <= 0 || w <= 0 || h <= 0) && return [(Float64(x), Float64(y), 0.0, 0.0) for _ in values]
+  areas = values .* (w * h / total)
+  # How far from square the worst box of a row is, when the row's boxes add up to `s` and the row is `side` long
+  worst(s, most, least, side) = max(side^2 * most / s^2, s^2 / (side^2 * least))
+  i, n = 1, length(areas)
+  while i <= n
+    side = min(w, h)
+    j, s = i, areas[i]
+    while j < n && worst(s + areas[j+1], areas[i], areas[j+1], side) <= worst(s, areas[i], areas[j], side)
+      j += 1
+      s += areas[j]
+    end
+    # The last row takes what's left, so that a little error in the sums leaves no gap
+    thick = j == n ? (w >= h ? w : h) : s / side
+    if w >= h   # the row is a column at the left
+      top = y
+      for k in i:j
+        push!(boxes, (x, top, thick, areas[k] / thick))
+        top += areas[k] / thick
+      end
+      x, w = x + thick, w - thick
+    else        # the row goes along the top
+      left = x
+      for k in i:j
+        push!(boxes, (left, y, areas[k] / thick, thick))
+        left += areas[k] / thick
+      end
+      y, h = y + thick, h - thick
+    end
+    i = j + 1
+  end
+  boxes
+end
+
+"The parts in `parts`, biggest first, each with its box in `(x, y, w, h)`"
+placed(parts::Vector{Part}, x, y, w, h) = (big = sort(parts, by=p -> p.value, rev=true); zip(big, squarify([p.value for p in big], x, y, w, h)))
+
+"The box `(x, y, w, h)` with `g` taken off each side"
+inset((x, y, w, h), g) = (x + g, y + g, w - 2g, h - 2g)
+
+"""
+A box of a treemap for the part `p`, with its name and its number in it where
+they fit. `name` is what the mouse over it calls it, `whole` is the number
+that its share is of, and `opens` the group that a click on it opens.
+"""
+tile!(marks, d::Data, p::Part, (x, y, w, h), name, whole, opens, strength, measure) = begin
+  (w >= 1 && h >= 1) || return marks
+  said = "$name:  $(amount(d, p.value, 1))  ·  $(percent(p.value, whole))"
+  p.row > 0 && p.shade !== nothing && (said *= "  ·  $(d.series[2].name) $(amount(d, p.shade, 2))")
+  push!(marks, Mark(:tile, (x, y, w, h), colour=p.colour, size=strength, style=:tile, label=p.row > 0 ? p.row : -1, series=1, text=said, path=opens))
+  if h >= 22 && w >= 26
+    title = fit(p.name, w - 14, measure, 12.0)
+    isempty(title) || push!(marks, Mark(:words, (x + 7, y + 17, 0, 0), text=title, style=:start, tone=:ink, size=12.0))
+    number = brief(d, p.value)
+    !isempty(title) && h >= 40 && measure(number, 12.0) <= w - 14 &&
+      push!(marks, Mark(:words, (x + 7, y + 33, 0, 0), text=number, style=:start, tone=:ink, size=12.0))
+  end
+  marks
+end
+
+"The name of the group `p` along the top of its box, and what its parts add up to at the right, where it fits"
+heading(d::Data, p::Part, x, y, w, measure) = begin
+  total = brief(d, p.value)
+  room = w - 16 - measure(total, 12.0) - 10
+  both = room >= measure(p.name, 12.0) || room >= 40
+  name = fit(p.name, both ? room : w - 16, measure, 12.0)
+  marks = Mark[]
+  isempty(name) || push!(marks, Mark(:words, (x + 8, y + 16, 0, 0), text=name, style=:start, tone=:strong, size=12.0))
+  both && push!(marks, Mark(:words, (x + w - 8, y + 16, 0, 0), text=total, style=:end, size=12.0))
+  marks
+end
+
+"How strong the colour of a box is for the shade `s`, when the shades go from `lo` to `hi`"
+strength(s, lo, hi) = s === nothing || hi <= lo ? 0.4 : 0.16 + 0.5 * (s - lo) / (hi - lo)
+
+"""
+The key under a treemap that a second column shades: the name of that
+column, its least number, a box of each shade, then its most, with its words
+on the line at `y`
+"""
+shade_key(d::Data, lo::Real, hi::Real, y::Real, measure) = begin
+  marks = Mark[]
+  x = 12.0
+  name = d.series[2].name
+  if !isempty(name)
+    push!(marks, Mark(:words, (x, y, 0, 0), text=name, style=:start, tone=:ink, size=12.0))
+    x += measure(name, 12.0) + 12
+  end
+  least = brief(d, lo, 2)
+  push!(marks, Mark(:words, (x, y, 0, 0), text=least, style=:start, size=12.0))
+  x += measure(least, 12.0) + 8
+  for k in 0:4
+    push!(marks, Mark(:tile, (x, y - 10, 16, 11), colour=0, size=strength(lo + (hi - lo) * k / 4, lo, hi), style=:key))
+    x += 19
+  end
+  push!(marks, Mark(:words, (x + 5, y, 0, 0), text=brief(d, hi, 2), style=:start, size=12.0))
+  marks
+end
+
+"""
+The marks of a treemap of `d`, open at the group that the names in `focus`
+lead to. Each part of that group is a box as big as its number. A part that's
+a group has a pale box, with its name and what its parts add up to at the
+top, and a box for each of its parts under them. A click on it opens it. A
+part that's a row has its name and its number in its box.
+
+When the chart draws a second column of numbers, it shades each box by its
+number in that column: the bigger the number, the stronger the colour. The key
+under the chart says how.
+"""
+treemap(d::Data, wide::Real, tall::Real, measure; focus=String[]) = begin
+  root = tree(d)
+  at, went = opened(root, focus)
+  painted!(root, true)
+  marks = tree_top(d, at, went, wide, measure)
+  shades = length(d.series) > 1 ? Float64[v for v in d.series[2].values if v !== nothing] : Float64[]
+  lo, hi = isempty(shades) ? (0.0, 0.0) : extrema(shades)
+  how(p, plain) = isempty(shades) ? plain : strength(p.shade, lo, hi)
+  bottom = isempty(shades) ? tall - 6 : tall - KEY_H
+  g = TILE_GAP / 2
+  for (p, box) in placed(at.parts, 8.0, CRUMB_H, wide - 16, bottom - CRUMB_H)
+    x, y, w, h = inset(box, g)
+    (w >= 1 && h >= 1) || continue
+    if isempty(p.parts)
+      tile!(marks, d, p, (x, y, w, h), p.name, at.value, nothing, how(p, 0.34), measure)
+      continue
+    end
+    here = [went; p.name]
+    push!(marks, Mark(:tile, (x, y, w, h), colour=p.colour, size=0.12, style=:group, path=here))
+    inner = inset((x, y, w, h), g)
+    if h >= HEAD_H + 16 && w >= 30
+      append!(marks, heading(d, p, x, y, w, measure))
+      inner = (x + g, y + HEAD_H, w - 2g, h - HEAD_H - g)
+    end
+    for (q, box) in placed(p.parts, inner...)
+      tile!(marks, d, q, inset(box, g), p.name * " › " * q.name, at.value, here, how(q, 0.3), measure)
+    end
+  end
+  isempty(shades) || append!(marks, shade_key(d, lo, hi, tall - 10, measure))
+  marks
+end
+
+"The outline of the part of a ring from the angle `a` to the angle `b`, between the radii `inner` and `outer`, round `(cx, cy)`"
+arc_outline(cx, cy, inner, outer, a, b) = begin
+  steps = max(2, ceil(Int, (b - a) / 0.03))
+  out = [(cx + outer * cos(t), cy + outer * sin(t)) for t in range(a, b, length=steps + 1)]
+  back = [(cx + inner * cos(t), cy + inner * sin(t)) for t in range(b, a, length=steps + 1)]
+  [out; back]
+end
+
+"""
+The arcs of the parts of `p`, from the angle `from` to the angle `to`, in
+ring `k` and the rings out from it. `names` is what the mouse over an arc
+calls the groups that it's in, and `whole` is the number that its share is of.
+"""
+arcs!(marks, d::Data, p::Part, went, names, centre, inner, ring, from, to, k, whole; rings=typemax(Int), style=:none) = begin
+  cx, cy = centre
+  span = to - from
+  for q in p.parts   # in the order of the table, as the slices of a pie are
+    a, b = from, from + span * q.value / p.value
+    from = b
+    b - a < 0.002 && continue
+    here = [went; q.name]
+    called = [names; q.name]
+    said = "$(join(called, " › ")):  $(amount(d, q.value, 1))  ·  $(percent(q.value, whole))"
+    push!(marks, Mark(:arc, (cx, cy, a, b), points=arc_outline(cx, cy, inner + (k - 1) * ring, inner + k * ring, a, b), colour=q.colour,
+                      size=RINGS[min(k, length(RINGS))], style=style, label=q.row > 0 ? q.row : -1, series=1, text=said, path=isempty(q.parts) ? nothing : here))
+    isempty(q.parts) || k >= rings || arcs!(marks, d, q, here, called, centre, inner, ring, a, b, k + 1, whole; rings, style)
+  end
+  marks
+end
+
+"""
+The marks of a sunburst of `d`, open at the group that the names in `focus`
+lead to. Each part of that group is an arc of the ring round the middle, as
+long as its number. The parts of each part are arcs of the next ring out, in
+their part's colour but paler. The middle says what it all adds up to, and a
+click there goes back out. A click on the arc of a group opens that group.
+The name of each part of the inner ring, its number and its share are on the
+right, as the pie has them.
+
+With `one`, it's a doughnut: one ring, thinner, with wider gaps between its
+arcs. A doughnut of a table with groups shows the groups, and a click on one
+opens it, so that the ring shows its parts.
+
+A sunburst or a doughnut of a table with no groups can't open anything, so it
+has no row of names over it.
+"""
+sunburst(d::Data, wide::Real, tall::Real, measure; focus=String[], one::Bool=false) = begin
+  root = tree(d)
+  at, went = opened(root, focus)
+  painted!(at, isempty(went))
+  grouped = depth(root) > 1
+  marks = grouped ? tree_top(d, at, went, wide, measure, total=false) : Mark[]
+  isempty(at.parts) && return marks
+  top = grouped ? CRUMB_H : 0.0
+  r = max(min((tall - top - 8) / 2, wide * 0.25), 12.0)
+  cx, cy = 16 + r, top + (tall - top - 8) / 2 + 4
+  hole = one ? 0.7r : 0.36r
+  rings = one ? 1 : depth(at)
+  arcs!(marks, d, at, went, String[], (cx, cy), hole, (r - hole) / rings, -π / 2, 3π / 2, 1, at.value; rings, style=one ? :apart : :none)
+  # The middle: what's open, or the name of the numbers, then what it all adds up to, then its share of the whole or how
+  # many groups it has. The sum is written in full where it fits.
+  room = 2hole - 12
+  n = length(at.parts)
+  name = !isempty(went) ? went[end] : !isempty(d.series[1].name) ? d.series[1].name : everything(d)
+  under = !isempty(went) ? percent(at.value, root.value) * " of all" :
+          !grouped ? "" : isempty(d.x) ? "$n $(n == 1 ? "group" : "groups")" : "$n $(n == 1 ? lowercase(d.x) : plural(d.x))"
+  big = one ? 22.0 : 20.0
+  total = measure(amount(d, at.value, 1), big) <= room ? amount(d, at.value, 1) : brief(d, at.value)
+  y = cy + (isempty(under) ? -9 : 0)
+  push!(marks, Mark(:words, (cx, y - 15, 0, 0), text=fit(name, room, measure, 12.0), style=:middle, size=12.0))
+  push!(marks, Mark(:words, (cx, y + 10, 0, 0), text=fit(total, room, measure, big), style=:middle, tone=:strong, size=big))
+  isempty(under) || push!(marks, Mark(:words, (cx, y + 28, 0, 0), text=fit(under, room, measure, 11.0), style=:middle, size=11.0))
+  push!(marks, Mark(:hole, (cx, cy, hole, 0), path=isempty(went) ? nothing : went[1:end-1]))
+  # The name of each part on the right, with its number and its share in a column after the longest name, where they fit.
+  # A part that the height has no room for is in a last row that counts them.
+  x = cx + r + 32
+  room = wide - x - 16
+  room >= 40 || return marks
+  row = 24.0
+  fits = max(1, floor(Int, (tall - top) / row))
+  listed = n <= fits ? at.parts : at.parts[1:fits-1]
+  shares = ["$(amount(d, q.value, 1))  ·  $(percent(q.value, at.value))" for q in listed]
+  longest = maximum(q -> measure(q.name, 12.0), listed)
+  widest = maximum(s -> measure(s, 12.0), shares)
+  sharing = room - 16 - 32 - widest >= min(longest, 80.0)
+  names = [fit(q.name, sharing ? room - 16 - 32 - widest : room - 16, measure, 12.0) for q in listed]
+  right = x + 16 + min(longest, room - 16 - 32 - widest) + 32 + widest
+  y = cy - row * (length(listed) + (n > length(listed))) / 2
+  for (q, name, share) in zip(listed, names, shares)
+    push!(marks, Mark(:swatch, (x, y + 7, 10, 10), colour=q.colour))
+    push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text=name, style=:start, tone=:ink, size=12.0))
+    sharing && push!(marks, Mark(:words, (right, y + 16, 0, 0), text=share, style=:end, size=12.0))
+    y += row
+  end
+  n > length(listed) && push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text="and $(n - length(listed)) more", style=:start, size=12.0))
+  marks
+end
+
+"How wide the line of the page's colour round the arc `m` is, which keeps it apart from the arcs beside it"
+arc_gap(m::Mark) = m.style == :apart ? 3.0 : 1.5
+
+"The three points of the chevron `m`, from its top to its tip to its bottom"
+chevron(m::Mark) = ((x, y, r) = m.at; [(x - r / 2, y - r), (x + r / 2, y), (x - r / 2, y + r)])
+
+"The radius of the corners of the box `m` of a treemap: round for a group, less for a part, and less again for a shade of the key"
+tile_corner(m::Mark) = min(m.style == :group ? 6.0 : m.style == :key ? 2.0 : 4.0, m.at[3] / 2, m.at[4] / 2)
+
+"True when `(x, y)` is inside the outline `points`"
+enclosed(points, x::Real, y::Real) = begin
+  inside = false
+  j = length(points)
+  for i in eachindex(points)
+    (xi, yi), (xj, yj) = points[i], points[j]
+    (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi && (inside = !inside)
+    j = i
+  end
+  inside
+end
+
+"""
+The group that a click at `(x, y)` opens, as the names that lead to it, or
+nothing. It's a name over a treemap or a sunburst, the middle of a sunburst,
+or the box or the arc of a group.
+"""
+opens(marks::Vector{Mark}, x::Real, y::Real) = begin
+  for m in Iterators.reverse(marks)   # a group's box is under the boxes of its parts
+    m.path === nothing && continue
+    on = m.kind == :words ? m.at[1] - 2 <= x <= m.at[1] + m.at[3] + 2 && m.at[2] - 15 <= y <= m.at[2] + 5 :
+         m.kind == :tile ? m.at[1] <= x <= m.at[1] + m.at[3] && m.at[2] <= y <= m.at[2] + m.at[4] :
+         m.kind == :hole ? hypot(x - m.at[1], y - m.at[2]) <= m.at[3] :
+         m.kind == :arc && enclosed(m.points, x, y)
+    on && return m.path
+  end
+  nothing
+end
+
+"How far from the middle of its rings the outer and the inner edge of the arc `m` of a sunburst are"
+radii(m::Mark) = (hypot(m.points[1][1] - m.at[1], m.points[1][2] - m.at[2]), hypot(m.points[end][1] - m.at[1], m.points[end][2] - m.at[2]))
+
+"The middle of the arc `m` of a sunburst, half way round it and half way across it"
+arc_middle(m::Mark) = begin
+  outer, inner = radii(m)
+  r, a = (outer + inner) / 2, (m.at[3] + m.at[4]) / 2
+  (m.at[1] + r * cos(a), m.at[2] + r * sin(a))
+end
+
+"The box round the boxes of a treemap's parts, as its left, top, width and height, or nothing when it has none"
+bounds(marks::Vector{Mark}) = begin
+  boxes = [m.at for m in marks if m.kind == :tile && m.style != :key]
+  isempty(boxes) && return nothing
+  x, y = minimum(b -> b[1], boxes), minimum(b -> b[2], boxes)
+  (x, y, maximum(b -> b[1] + b[3], boxes) - x, maximum(b -> b[2] + b[4], boxes) - y)
+end
+
+const WHOLE_RING = (-π / 2, 3π / 2)   # the angles that a sunburst's rings go round between
+
+"""
+Where the whole of a treemap or a sunburst starts, as it opens the group `to`
+from the group `from`, or goes back out from `from` to `to`. For a treemap
+it's the box that the box round its parts starts as, and for a sunburst the
+two angles that its ring starts between. When it opens a group, the whole
+starts where that group was. When it goes back out, the group that it was in
+starts as big as the whole. `before` and `after` are its marks before and
+after. It's nothing when it can't tell, as when the table changed.
+"""
+start_of(kind::Symbol, from, to, before::Vector{Mark}, after::Vector{Mark}) = begin
+  area(m) = kind == :treemap ? m.at : (m.at[3], m.at[4])
+  whole = kind == :treemap ? bounds(after) : WHOLE_RING
+  whole === nothing && return nothing
+  if length(to) > length(from) && to[1:length(from)] == from
+    # A sunburst can open a group two rings out. It starts where that arc was.
+    k = something(findfirst(m -> m.kind in (:tile, :arc) && m.path == to, before),
+                  findfirst(m -> m.kind in (:tile, :arc) && m.path == to[1:length(from)+1], before), Some(nothing))
+    k === nothing ? nothing : area(before[k])
+  elseif length(from) > length(to) && from[1:length(to)] == to
+    k = findfirst(m -> m.kind in (:tile, :arc) && m.path == from[1:length(to)+1], after)
+    k === nothing && return nothing
+    # The box or the angles that the whole would be, if the group were as big as the whole
+    inside = area(after[k])
+    if kind == :treemap
+      sx, sy = whole[3] / inside[3], whole[4] / inside[4]
+      (whole[1] - (inside[1] - whole[1]) * sx, whole[2] - (inside[2] - whole[2]) * sy, whole[3] * sx, whole[4] * sy)
+    else
+      k = (whole[2] - whole[1]) / (inside[2] - inside[1])
+      a = whole[1] - (inside[1] - whole[1]) * k
+      (a, a + (whole[2] - whole[1]) * k)
+    end
+  end
+end
+
+"""
+The marks of a treemap or a sunburst part of the way from where its whole
+starts to where it is: `t` goes from 0 to 1, and `start` is as `start_of`
+gives it. The names over the chart stay where they are, and are drawn over the
+boxes that grow past them. The words in the boxes show only near the end, when
+the boxes are nearly big enough for them.
+"""
+opening(marks::Vector{Mark}, kind::Symbol, start, t::Real) = begin
+  lerp(a, b) = a .+ (b .- a) .* t
+  if kind == :treemap
+    whole = bounds(marks)
+    whole === nothing && return marks
+    now = lerp(start, whole)
+    move(x, y) = (now[1] + (x - whole[1]) * now[3] / whole[3], now[2] + (y - whole[2]) * now[4] / whole[4])
+    inside(m) = whole[2] <= m.at[2] <= whole[2] + whole[4]
+    boxes = map(filter(m -> m.kind == :tile && m.style != :key, marks)) do m
+      (x, y), (r, b) = move(m.at[1], m.at[2]), move(m.at[1] + m.at[3], m.at[2] + m.at[4])
+      Mark(m.kind, (x, y, r - x, b - y), m.points, m.text, m.colour, m.style, m.tone, m.size, m.label, m.series, m.path)
+    end
+    words = t < 0.75 ? Mark[] : [Mark(m.kind, (move(m.at[1], m.at[2])..., m.at[3], m.at[4]), m.points, m.text, m.colour, m.style, m.tone, m.size, m.label, m.series, m.path)
+                                 for m in marks if m.kind == :words && inside(m)]
+    rest = filter(m -> !(m.kind == :tile && m.style != :key) && !(m.kind == :words && inside(m)), marks)
+    [boxes; words; rest]
+  else
+    now = lerp(start, WHOLE_RING)
+    turn(a) = clamp(now[1] + (a - WHOLE_RING[1]) * (now[2] - now[1]) / (WHOLE_RING[2] - WHOLE_RING[1]), WHOLE_RING...)
+    map(marks) do m
+      m.kind == :arc || return m
+      a, b = turn(m.at[3]), turn(m.at[4])
+      outer, inner = radii(m)
+      Mark(m.kind, (m.at[1], m.at[2], a, b), arc_outline(m.at[1], m.at[2], inner, outer, a, b), m.text, m.colour, m.style, m.tone, m.size, m.label, m.series, m.path)
+    end
+  end
 end
 
 # --- a chart as a picture for a page of HTML ---------------------------------------------
@@ -1311,6 +1926,15 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
       # A square with no number has the colour of the page's lines. The others are the colour, as strong as their number.
       shade = m.size > 0 ? "fill=\"$colour\"" * (m.size < 1 ? " fill-opacity=\"$(round(m.size, digits=2))\"" : "") : "fill=\"$line\""
       println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"$(c(min(2.0, m.at[3] / 4)))\" $shade/>")
+    elseif m.kind == :tile
+      # A box of a treemap is its colour, only as strong as `size` says, so the page shows through it
+      println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"$(tile_corner(m))\" fill=\"$colour\" fill-opacity=\"$(round(m.size, digits=2))\"/>")
+    elseif m.kind == :chevron
+      println(out, "<polyline points=\"$(through(chevron(m)))\" fill=\"none\" stroke=\"$dim\" stroke-width=\"1.3\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>")
+    elseif m.kind == :arc
+      println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"$(round(m.size, digits=2))\" stroke=\"$surface\" stroke-width=\"$(arc_gap(m))\" stroke-linejoin=\"round\"/>")
+    elseif m.kind == :area
+      println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"0.12\"/>")
     elseif m.kind == :words
       anchor = m.style == :end ? "end" : m.style == :middle ? "middle" : "start"
       println(out, "<text x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" font-size=\"$(c(m.size))\" text-anchor=\"$anchor\" fill=\"$(m.tone in (:ink, :strong) ? ink : m.tone == :surface ? surface : dim)\"$(m.tone == :strong ? " font-weight=\"500\"" : "")>$(xml(m.text))</text>")

@@ -475,3 +475,140 @@ const BOOK = [["Region", "Country", "ARR", "Growth"],
               ["Asia Pacific", "Japan", "2.8", "30%"],
               ["", "India", "1.5", "64%"],
               ["Total", "", "35.9", ""]]
+
+@testset "a treemap" begin
+  c = C.chart(["kind: tree map", "show: ARR"])
+  @test c.kind == :treemap && C.written(c)[1] == "kind: treemap" && C.chart(["sunburst"]).kind == :sunburst
+  d = C.data(c, BOOK, headed=true)
+  # The columns of words at the left are the groups. An empty cell is in the group of the row over it, and the total goes.
+  @test d.problem == "" && d.labels[1:3] == ["United States", "Canada", "Mexico"] && length(d.labels) == 8
+  @test d.within[2] == ["North America"] && d.within[4] == ["Europe"] && d.x == "Region" && C.everything(d) == "All regions"
+  root = C.tree(d)
+  @test [p.name for p in root.parts] == ["North America", "Europe", "Asia Pacific"] && root.value ≈ 35.9
+  @test root.parts[2].value ≈ 10.2 && [p.name for p in root.parts[2].parts] == ["Germany", "France", "United Kingdom"]
+  marks = C.plot(d, :treemap, 700, C.TREE_TALL, measure)
+  groups = filter(m -> m.kind == :tile && m.style == :group, marks)
+  tiles = filter(m -> m.kind == :tile && m.style == :tile, marks)
+  @test length(groups) == 3 && length(tiles) == 8
+  # Each box is as big as its number, and the boxes of a group are inside its box. The name over a group takes some of its room.
+  us, mexico, india = (first(m for m in tiles if startswith(m.text, n)) for n in ("North America › United States", "North America › Mexico", "Asia Pacific › India"))
+  area(m) = m.at[3] * m.at[4]
+  @test area(us) / area(mexico) ≈ 18.4 rtol=0.1
+  na, asia = (first(m for m in groups if m.path == [n]) for n in ("North America", "Asia Pacific"))
+  @test area(na) / area(asia) ≈ 21.4 / 4.3 rtol=0.1
+  @test na.at[1] <= us.at[1] && us.at[1] + us.at[3] <= na.at[1] + na.at[3] && na.at[2] < us.at[2]
+  @test all(m -> 0 <= m.at[1] && m.at[1] + m.at[3] <= 700 && C.CRUMB_H <= m.at[2] && m.at[2] + m.at[4] <= C.TREE_TALL, [groups; tiles])
+  # Each group has a colour, and its parts have the same colour
+  @test us.colour == na.colour == 1 && india.colour == 3
+  texts = [m.text for m in marks if m.kind == :words]
+  @test "All regions" in texts && "35.9" in texts && "North America" in texts && "United States" in texts && "18.4" in texts
+  @test C.said(d, us) == "North America › United States:  18.4  ·  51.3%" && C.hit(marks, us.at[1] + 5, us.at[2] + 5) === us
+  # A click on a part of a group opens the group, and the name of the whole goes back out
+  @test C.opens(marks, us.at[1] + 5, us.at[2] + 5) == ["North America"] && C.opens(marks, 2, 2) === nothing
+  inside = C.plot(d, :treemap, 700, C.TREE_TALL, measure, focus=["Europe"])
+  top = first(m for m in inside if m.kind == :words && m.text == "All regions")
+  @test top.path == String[] && C.opens(inside, top.at[1] + 3, top.at[2] - 4) == String[] && count(m -> m.kind == :chevron, inside) == 1
+  @test count(m -> m.kind == :tile && m.style == :tile, inside) == 3 && "Europe" in [m.text for m in inside if m.kind == :words]
+  # The parts of an open group keep its colour, and their shares are of the group
+  @test all(m -> m.colour == 2, filter(m -> m.kind == :tile, inside))
+  @test any(m -> m.kind == :tile && m.text == "Germany:  4.1  ·  40.2%", inside)
+  # A group that's gone opens the whole
+  @test count(m -> m.kind == :tile && m.style == :group, C.plot(d, :treemap, 700, C.TREE_TALL, measure, focus=["Antarctica"])) == 3
+  # A second column shades the boxes, and the key under the chart says how
+  shaded = C.data(C.chart(["kind: treemap"]), BOOK, headed=true)
+  @test [s.name for s in shaded.series] == ["ARR", "Growth"] && shaded.series[2].after == "%" && shaded.series[1].after == ""
+  marks = C.plot(shaded, :treemap, 700, C.TREE_TALL, measure)
+  india, france = (first(m for m in marks if m.kind == :tile && startswith(m.text, n)) for n in ("Asia Pacific › India", "Europe › France"))
+  @test india.size > france.size && endswith(india.text, "·  Growth 64%")
+  @test count(m -> m.kind == :tile && m.style == :key, marks) == 5 && all(in([m.text for m in marks if m.kind == :words]), ["Growth", "8%", "64%"])
+  # `by` names the groups
+  @test C.data(C.chart(["treemap", "by: Region, Country"]), BOOK, headed=true).within == d.within
+  @test occursin("Area", C.data(C.chart(["treemap", "by: Region, Area"]), BOOK, headed=true).problem)
+  # A table with no groups has a box for each row, in the colour of its row, as a pie's slice has
+  flat = C.data(C.chart(["treemap"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"], ["Bed", "12"]], headed=true)
+  boxes = [m for m in C.plot(flat, :treemap, 500, 300, measure) if m.kind == :tile]
+  @test isempty(flat.within) && length(boxes) == 3 && [m.colour for m in boxes] == [2, 1, 3] && all(m -> m.path === nothing, boxes)
+  @test occursin("more than nothing", C.data(C.chart(["treemap"]), [["a", "-1"], ["b", "0"]]).problem)
+  # Bars of the same table name their bars by the last column of `by`
+  @test C.data(C.chart(["bars", "by: Region, Country"]), BOOK, headed=true).labels[2] == "Canada"
+  svg = C.svg(marks, 700, C.TREE_TALL, colours=["#2a78d6", "#eb6834", "#1baf7a"], ink="#222", dim="#777", line="#ddd", surface="#fff")
+  @test occursin("fill=\"#2a78d6\" fill-opacity=", svg) && occursin(">United States</text>", svg)
+end
+
+@testset "a sunburst" begin
+  d = C.data(C.chart(["kind: sunburst", "show: ARR"]), BOOK, headed=true)
+  marks = C.plot(d, :sunburst, 700, C.TREE_TALL, measure)
+  arcs = filter(m -> m.kind == :arc, marks)
+  @test length(arcs) == 11
+  # The groups are the inner ring, in the order of the table from the top, each as long as its number
+  inner = filter(m -> m.size == 1.0, arcs)
+  @test [m.path for m in inner] == [["North America"], ["Europe"], ["Asia Pacific"]] && inner[1].at[3] ≈ -π / 2
+  @test (inner[1].at[4] - inner[1].at[3]) / 2π ≈ 21.4 / 35.9
+  # Their parts are paler, in the next ring, and a leaf opens nothing
+  us = first(m for m in arcs if startswith(m.text, "North America › United States"))
+  @test us.colour == 1 && us.size < 1 && us.path === nothing && us.at[3] ≈ inner[1].at[3]
+  @test C.said(d, us) == "North America › United States:  18.4  ·  51.3%"
+  middle = C.arc_middle(us)
+  @test C.hit(marks, middle...) === us && C.opens(marks, C.arc_middle(inner[2])...) == ["Europe"]
+  texts = [m.text for m in marks if m.kind == :words]
+  @test all(in(texts), ["All regions", "35.9", "3 regions", "North America", "21.4  ·  59.6%"])
+  # The middle of an open sunburst goes back out, and says the share of the whole
+  open = C.plot(d, :sunburst, 700, C.TREE_TALL, measure, focus=["Europe"])
+  # The parts of the group that a sunburst is open at each have a colour, as the names beside it do
+  @test sort([m.colour for m in open if m.kind == :arc]) == [1, 2, 3]
+  hole = first(m for m in open if m.kind == :hole)
+  @test hole.path == String[] && count(m -> m.kind == :arc, open) == 3 && "28.4% of all" in [m.text for m in open if m.kind == :words]
+  @test C.opens(open, hole.at[1], hole.at[2]) == String[] && first(m for m in marks if m.kind == :hole).path === nothing
+  # As it opens a group, the whole ring starts where that group's arc was
+  start = C.start_of(:sunburst, String[], ["Europe"], marks, open)
+  @test start == (inner[2].at[3], inner[2].at[4])
+  half = C.opening(open, :sunburst, start, 0.0)
+  @test all(m -> inner[2].at[3] - 1e-9 <= m.at[3] && m.at[4] <= inner[2].at[4] + 1e-9, filter(m -> m.kind == :arc, half))
+  @test C.opening(open, :sunburst, start, 1.0)[1].at == open[1].at
+  # Going back out, the group that it was in starts as the whole ring
+  back = C.start_of(:sunburst, ["Europe"], String[], open, marks)
+  @test back[2] - back[1] ≈ 2π * 35.9 / 10.2
+  # A treemap's boxes grow out of the group's box
+  t0 = C.plot(d, :treemap, 700, C.TREE_TALL, measure)
+  t1 = C.plot(d, :treemap, 700, C.TREE_TALL, measure, focus=["Europe"])
+  box = C.start_of(:treemap, String[], ["Europe"], t0, t1)
+  @test box == first(m for m in t0 if m.kind == :tile && m.path == ["Europe"]).at
+  @test all(C.bounds(filter(m -> m.kind == :tile, C.opening(t1, :treemap, box, 0.0))) .≈ box)
+  @test !any(m -> m.kind == :words && m.text == "Germany", C.opening(t1, :treemap, box, 0.5))
+end
+
+@testset "a doughnut" begin
+  @test C.chart(["kind: donut"]).kind == :doughnut && C.written(C.chart(["donut"]))[1] == "kind: doughnut"
+  # A table with no groups is a ring of its rows, in the colours of their rows, with no names over it
+  rooms = C.data(C.chart(["doughnut"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"], ["Bed", "12"]], headed=true)
+  marks = C.plot(rooms, :doughnut, 600, C.DOUGHNUT_TALL, measure)
+  arcs = filter(m -> m.kind == :arc, marks)
+  @test length(arcs) == 3 && [m.colour for m in arcs] == [1, 2, 3] && all(m -> m.style == :apart && m.size == 1 && m.path === nothing, arcs)
+  @test C.arc_gap(arcs[1]) > C.arc_gap(C.Mark(:arc, (0, 0, 0, 1)))
+  # The ring is thin: its hole is most of it
+  outer, inner = C.radii(arcs[1])
+  @test inner / outer ≈ 0.7
+  texts = [m.text for m in marks if m.kind == :words]
+  @test texts[1:2] == ["Area", "48"] && !any(t -> startswith(t, "All"), texts) && "Lounge" in texts && "22  ·  45.8%" in texts
+  @test C.said(rooms, arcs[2]) == "Lounge:  22  ·  45.8%" && C.hit(marks, C.arc_middle(arcs[2])...) === arcs[2]
+  @test C.own_height(rooms, :doughnut) == C.DOUGHNUT_TALL && C.axis_room(rooms, :doughnut) == 0
+  # A table with groups is a ring of its groups, and a click on one opens it
+  d = C.data(C.chart(["kind: doughnut", "show: ARR"]), BOOK, headed=true)
+  marks = C.plot(d, :doughnut, 700, C.DOUGHNUT_TALL, measure)
+  arcs = filter(m -> m.kind == :arc, marks)
+  @test [m.path for m in arcs] == [["North America"], ["Europe"], ["Asia Pacific"]] && "All regions" in [m.text for m in marks if m.kind == :words]
+  europe = C.plot(d, :doughnut, 700, C.DOUGHNUT_TALL, measure, focus=["Europe"])
+  @test [m.text for m in europe if m.kind == :arc] == ["Germany:  4.1  ·  40.2%", "France:  2.2  ·  21.6%", "United Kingdom:  3.9  ·  38.2%"]
+  @test "28.4% of all" in [m.text for m in europe if m.kind == :words]
+  svg = C.svg(marks, 700, C.DOUGHNUT_TALL, colours=["#2a78d6", "#eb6834", "#1baf7a"], ink="#222", dim="#777", line="#ddd", surface="#fff")
+  @test occursin("stroke-width=\"3.0\"", svg) && occursin(">North America</text>", svg)
+end
+
+const USERS = [["Day", "Users", "Signups"],
+               ["Mon", "2,120", "12"],
+               ["Tue", "2,310", "18"],
+               ["Wed", "2,250", "15"],
+               ["Thu", "2,400", "22"],
+               ["Fri", "2,380", "30"],
+               ["Sat", "2,190", "27"],
+               ["Sun", "2,486", "34"]]

@@ -800,7 +800,7 @@ A code block in the language `chart` draws the numbers of a table. It draws the 
 title: Sales and costs
 ```
 
-The first button at its top makes it bars, lines, a pie, a heatmap, a waffle or a slope chart. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
+The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a waffle, a slope chart, a treemap or a sunburst. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
 
 A line in the block can say more. `show: Sales` draws only that column. `by: Month` names the column whose words go under the bars. `from: Spreadsheets` draws the first table under that heading. A chart can hold its own rows too, with a `|` between the cells. To see the block's lines, hold ⌥ and click the chart.
 
@@ -869,6 +869,51 @@ Organic search | 2.5% | 2.4%
 Paid social | 2.3% | 2.6%
 Email | 2.2% | 3.4%
 Referral | 1.8% | 1.7%
+```
+
+A treemap shows what a whole is made of. Each row has a box as big as its number. The columns of words at the left of the table are groups, the biggest first, like a region and then its countries. Each group has a pale box with its name and its total, and the boxes of its rows are inside it. An empty cell in a group's column is in the group of the row above it.
+
+| Region | Country | Sales | Growth |
+|---|---|---|---|
+| Americas | United States | $9,400 | 12% |
+| | Canada | $2,000 | 20% |
+| | Brazil | $1,200 | 35% |
+| Europe | Germany | $4,100 | 40% |
+| | United Kingdom | $3,900 | 22% |
+| | France | $2,200 | 8% |
+| Asia Pacific | Japan | $2,800 | 30% |
+| | Australia | $1,700 | 15% |
+| | India | $1,500 | 60% |
+
+```chart
+kind: treemap
+title: Sales by region
+```
+
+The second column of numbers shades the boxes: the stronger the colour, the more that country grew. The key under the chart says how. Click a group to open it, and its boxes grow to fill the chart. Click All regions, over the chart, to go back out. Move the mouse over a box to see its number and its share.
+
+A sunburst shows the same groups as rings. The inner ring has an arc for each region, as long as its number. The ring outside it has the countries of each region, in the region's colour. The middle says what they all come to. Click an arc of a region to open it, and click the middle to go back out:
+
+```chart
+kind: sunburst
+title: Sales by region
+show: Sales
+```
+
+When the groups aren't the columns at the left, `by: Region, Country` names them, the biggest first.
+
+A doughnut is a sunburst with one ring. A table with no groups makes a ring of its rows, as a pie does, with their total in the middle. A table with groups makes a ring of its groups, and a click on one opens it. This one holds its own rows:
+
+```chart
+kind: doughnut
+title: Visits by source
+
+Source | Visits
+Search | 16,840
+Direct | 8,120
+Newsletter | 5,260
+Referrals | 6,430
+Social | 2,910
 ```
 
 A chart can draw several tables in one. Name them in its `from` line, with commas between them. Or click the chart's table button, hold ⌘, and click each table that you want. The numbers of rows with the same name go in the same place, so the two tables below draw two lines over the same months:
