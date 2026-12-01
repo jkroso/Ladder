@@ -612,3 +612,45 @@ const USERS = [["Day", "Users", "Signups"],
                ["Fri", "2,380", "30"],
                ["Sat", "2,190", "27"],
                ["Sun", "2,486", "34"]]
+
+const USERS = [["Day", "Users", "Signups"],
+               ["Mon", "2,120", "12"],
+               ["Tue", "2,310", "18"],
+               ["Wed", "2,250", "15"],
+               ["Thu", "2,400", "22"],
+               ["Fri", "2,380", "30"],
+               ["Sat", "2,190", "27"],
+               ["Sun", "2,486", "34"]]
+
+@testset "a sparkline" begin
+  # The smooth line goes through each number and never past the numbers on either side of it
+  xs, ys = [0.0, 1, 2, 3, 4], [0.0, 10, 10, 2, 8]
+  line = C.smooth(xs, ys)
+  @test all(p -> any(q -> q == p, line), zip(xs, ys)) && issorted(first.(line))
+  @test all(p -> 0 <= p[2] <= 10, line) && all(p -> p[2] <= 10 + 1e-9, filter(p -> 1 <= p[1] <= 2, line))
+  @test C.smooth([0.0, 1.0], [3.0, 4.0]) == [(0.0, 3.0), (1.0, 4.0)]
+  d = C.data(C.chart(["kind: sparkline"]), USERS, headed=true)
+  @test d.problem == "" && length(d.series) == 2 && C.axis_room(d, :sparkline) == 0
+  # The change is a share of the first number, or the difference when the numbers are shares themselves
+  @test C.change_words(d, 2120, 2486) == "+17.3%" && C.change_words(d, 34, 30) == "−11.8%" && C.change_words(d, 0, 5) == "+5"
+  shares = C.data(C.chart(["sparkline"]), [["Week", "Rate"], ["1", "2.1%"], ["2", "3.4%"]], headed=true)
+  @test C.change_words(shares, 2.1, 3.4) == "+1.3%"
+  # Two columns go side by side when there's room, and one above the other when there isn't
+  @test C.spark_columns(d, 700) == 2 && C.spark_columns(d, 300) == 1 && C.spark_tall(d, 300) > C.spark_tall(d, 700)
+  marks = C.plot(d, :sparkline, 700, C.spark_tall(d, 700), measure)
+  @test count(m -> m.kind == :line, marks) == 2 && count(m -> m.kind == :area, marks) == 2 && count(m -> m.kind == :spot, marks) == 14
+  @test all(in([m.text for m in marks]), ["Users", "2,486", "+17.3%", "Signups", "34", "+183.3%"])
+  @test only(m for m in marks if m.text == "+17.3%").tone == :colour
+  # The end of each line is its last number, at the right
+  users = first(m for m in marks if m.kind == :line && m.colour == 1)
+  @test users.points[end][1] ≈ maximum(m.at[1] + m.at[3] / 2 for m in marks if m.kind == :spot && m.series == 1)
+  # The mouse on a row: the number and the name of that row, a dot there, and the line after it pale
+  spot = first(m for m in marks if m.kind == :spot && m.series == 2 && m.label == 3)
+  @test C.hit(marks, spot.at[1] + 2, spot.at[2] + 40) === spot
+  marks = C.plot(d, :sparkline, 700, C.spark_tall(d, 700), measure, at=3)
+  @test all(in([m.text for m in marks]), ["2,250", "15", "Wed"]) && !any(m -> m.text == "+17.3%", marks)
+  @test count(m -> m.kind == :line && m.style == :after, marks) == 2 && count(m -> m.kind == :dot && m.at[3] == 4, marks) == 2
+  @test C.data(C.chart(["sparkline"]), [["Day", "Users"], ["Mon", "3"]], headed=true).problem == "A sparkline needs two numbers or more, one after the other."
+  svg = C.svg(marks, 700, 200, colours=["#2a78d6", "#eb6834"], ink="#222", dim="#777", line="#ddd", surface="#fff")
+  @test occursin("fill-opacity=\"0.12\"", svg) && occursin("stroke-opacity=\"0.3\"", svg) && occursin(">Wed</text>", svg)
+end

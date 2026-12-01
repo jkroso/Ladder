@@ -800,7 +800,7 @@ A code block in the language `chart` draws the numbers of a table. It draws the 
 title: Sales and costs
 ```
 
-The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a waffle, a slope chart, a treemap or a sunburst. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
+The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a waffle, a slope chart, a treemap, a sunburst or sparklines. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
 
 A line in the block can say more. `show: Sales` draws only that column. `by: Month` names the column whose words go under the bars. `from: Spreadsheets` draws the first table under that heading. A chart can hold its own rows too, with a `|` between the cells. To see the block's lines, hold ⌥ and click the chart.
 
@@ -869,6 +869,22 @@ Organic search | 2.5% | 2.4%
 Paid social | 2.3% | 2.6%
 Email | 2.2% | 3.4%
 Referral | 1.8% | 1.7%
+```
+
+Sparklines are small lines, one for each column of numbers, side by side. Each says its column's last number, and how much it went up or down since its first. Move the mouse along one, and every sparkline says its number on that row, with a dot where the row is. The row is marked in the table too:
+
+```chart
+kind: sparkline
+title: This week
+
+Day | Daily active users | Signups
+Mon | 2,120 | 12
+Tue | 2,310 | 18
+Wed | 2,250 | 15
+Thu | 2,400 | 22
+Fri | 2,380 | 30
+Sat | 2,190 | 27
+Sun | 2,486 | 34
 ```
 
 A treemap shows what a whole is made of. Each row has a box as big as its number. The columns of words at the left of the table are groups, the biggest first, like a region and then its countries. Each group has a pale box with its name and its total, and the boxes of its rows are inside it. An empty cell in a group's column is in the group of the row above it.

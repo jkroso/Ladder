@@ -29,7 +29,7 @@ export CHART_KINDS, CHART_MENU, ChartMenu, ChartMenuButton, ChartMenuRow, PIE_H,
        column_shown, draw_marks, plain_cell, plot_height, plot_wide, row_count, shown!, table_amounts,
        take_chart_row!, toggle_column!
 
-export ChartTab, Flight, Slide, chart_tab, chart_tabs, flown, slid
+export ChartTab, Flight, Slide, chart_tab, chart_tabs, flown, slid, spark_row
 
 const PLOT_H = 260px   # how tall bars and lines are
 const PIE_H = 220px    # and a pie
@@ -179,9 +179,11 @@ chart_measure(text, size) = num(measure(Face(SANS, "", px(size), colours.ink, fa
 "The kinds of chart: the icon of each one, and its name in the list of kinds"
 const CHART_KINDS = ((:bars, "bar-chart", "Bars"), (:lines, "graph-up", "Lines"), (:pie, "pie-chart", "Pie"), (:doughnut, "life-preserver", "Doughnut"), (:heatmap, "grid-3x3-gap", "Heatmap"),
                      (:waffle, "grid-fill", "Waffle"), (:slope, "shuffle", "Slope"),
-                     (:treemap, "grid-1x2", "Treemap"), (:sunburst, "bullseye", "Sunburst"))
+                     (:treemap, "grid-1x2", "Treemap"), (:sunburst, "bullseye", "Sunburst"),
+                     (:sparkline, "activity", "Sparkline"))
 const CHART_MENU = :chart_menu   # the key of the list that a button at the top of a chart opens
 push!(BLOCK_ICONS, "grid-fill", "shuffle", "grid-1x2", "bullseye", "life-preserver")
+push!(BLOCK_ICONS, "activity")
 push!(BLOCK_ICONS, "list-check", "square", "check2-square", "chevron-down", "grid-3x3-gap")
 
 """
@@ -389,8 +391,9 @@ end
 
 describe(a::PlotArea) = Box(width(grow=grow), height(plot_height(a.of)))
 
-"How tall the chart `v` is: a pie, bars and lines with room for the names of their axes, a heatmap as tall as its squares make it, or a waffle or a slope chart with room for each row"
+"How tall the chart `v` is: a pie, bars and lines with room for the names of their axes, a heatmap as tall as its squares make it, a waffle or a slope chart with room for each row, or sparklines with a row for each few columns"
 plot_height(v::ChartView) = (h = Charts.own_height(shown!(v), v.spec.kind)) !== nothing ? px(h) : v.spec.kind == :heatmap ? px(Charts.heat_tall(shown!(v), plot_wide(v), chart_measure)) :
+  v.spec.kind == :sparkline ? px(Charts.spark_tall(shown!(v), plot_wide(v))) :
   (v.spec.kind == :pie ? PIE_H : PLOT_H) + px(Charts.axis_room(shown!(v), v.spec.kind))
 
 "How wide the plot of the chart `v` is: as it was last drawn, or as wide as the page's text before it's drawn"
@@ -420,6 +423,8 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
       colour = (hot !== nothing ? m.label == hot.label : m.label == lit) ? colours.ink : see_through(colours.ink, 0.4)
     end
     pale && (colour = see_through(colour, m.style == :slope ? 0.18 : 0.4))
+    # A sparkline after the row that the mouse is on is pale
+    m.style == :after && (colour = see_through(colour, 0.3))
     # A square of a heatmap is as strong as its number. One with no number is only a shade of the ink.
     m.kind == :cell && (colour = m.size > 0 ? RGBA(colour, m.size) : RGBA(colours.ink, 0.07))
     x, y = x0 + m.at[1], y0 + m.at[2]
@@ -433,6 +438,8 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
       end
     elseif m.kind == :line
       trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], colour, 2.0)
+    elseif m.kind == :area
+      trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], see_through(colour, 0.0), 0.0; fill=see_through(colour, 0.12), closed=true)
     elseif m.kind == :dot
       on = hot === m || (hot === nothing && lit > 0 && m.label == lit)
       r = on ? 5.5 : m.at[3]
@@ -462,7 +469,7 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
       faint = hot !== nothing ? hot.kind == :arc && hot !== m : lit > 0 && m.label != lit
       trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], surface, Charts.arc_gap(m); fill=see_through(colour, m.size * (faint ? 0.35 : 1.0)), closed=true)
     elseif m.kind == :words
-      tint = m.tone in (:ink, :strong) ? colours.ink : m.tone == :surface ? surface : colours.dim
+      tint = m.tone in (:ink, :strong) ? colours.ink : m.tone == :surface ? surface : m.tone == :colour ? colour : colours.dim
       face = Face(SANS, m.tone == :strong ? "Medium" : "", px(m.size), pale ? see_through(tint, 0.35) : tint, false)
       wide = num(measure(face, m.text))
       write_ink(ctx, m.text, m.style == :end ? x - wide : m.style == :middle ? x - wide / 2 : x, y, face)
@@ -485,7 +492,7 @@ draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
   v = a.of
   v.box = (num(ui.left), num(ui.top), num(ui.width), num(ui.height))
   v.box[3] > 0 || return
-  v.marks = Charts.plot(shown!(v), v.spec.kind, v.box[3], v.box[4], chart_measure; tab=chart_tab(v), focus=v.focus)
+  v.marks = Charts.plot(shown!(v), v.spec.kind, v.box[3], v.box[4], chart_measure; tab=chart_tab(v), focus=v.focus, at=spark_row(v, a))
   # A waffle's cells fly to their new places, and a slope chart's lines slide. The mouse points at where they go.
   kind = v.spec.kind
   drawn = kind == :waffle ? flown(v, a, shown!(v), v.marks) : kind == :slope ? slid(v, a, shown!(v), v.marks) :
@@ -500,11 +507,24 @@ draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
   end
 end
 
-# The mouse over a bar, a dot, a slice or a square says its number
+"""
+The row of the table that the sparklines of the chart `v` show, or 0 for
+none: the row that the mouse is on in the sparklines of the plot `a`, or in
+the table, in another part of the page.
+"""
+spark_row(v::ChartView, a::PlotArea) = begin
+  v.spec.kind == :sparkline || return 0
+  m = ishovered(a) ? chart_hit(v) : nothing
+  m !== nothing && m.kind == :spot && return m.label
+  something(findfirst(name -> marked(v, name), shown!(v).labels), 0)
+end
+
+# The mouse over a bar, a dot, a slice or a square says its number. Sparklines say it over their lines, so they have no tooltip.
 onmouse(a::PlotArea, ev::MouseMove) = begin
   v = a.of
   m = Charts.hit(v.marks, num(ev.position[1]) - v.box[1], num(ev.position[2]) - v.box[2])
   m === nothing && return nothing
+  m.kind == :spot && return handled
   x, y = v.box[1] + m.at[1], v.box[2] + m.at[2]
   spot = m.kind in (:bar, :cell, :unit, :key, :tile) ? (x, y, m.at[3], m.at[4]) :
          m.kind == :arc ? (p = Charts.arc_middle(m); (v.box[1] + p[1] - 4, v.box[2] + p[2] - 4, 8.0, 8.0)) :
@@ -777,7 +797,7 @@ chart_html(e, v::ChartView) = begin
   d = shown!(v)
   isempty(d.problem) || return nothing
   wide = 720.0
-  tall = v.spec.kind == :heatmap ? Charts.heat_tall(d, wide, chart_measure) : num(plot_height(v))
+  tall = v.spec.kind == :heatmap ? Charts.heat_tall(d, wide, chart_measure) : v.spec.kind == :sparkline ? Charts.spark_tall(d, wide) : num(plot_height(v))
   picture = Charts.svg(Charts.plot(d, v.spec.kind, wide, tall, chart_measure), wide, tall, colours=css_colour.(SERIES_LIGHT),
                        ink="#2b2622", dim="#6b6259", line="#e6e0d0", surface="#fdfcf9", family="-apple-system, Helvetica, sans-serif")
   title = isempty(v.spec.title) ? "" : "<p><strong>$(escape(v.spec.title))</strong></p>\n"

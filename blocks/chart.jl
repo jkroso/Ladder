@@ -79,6 +79,11 @@
 # table with no groups. The first column of numbers sizes the parts. A second one shades a treemap's boxes, like how much
 # each country grew.
 #
+# A sparkline is a small line of each column of numbers, with the column's
+# name, its last number and how much it changed since its first. Several
+# columns have a sparkline each, side by side. The mouse along one shows every
+# sparkline as of that row.
+#
 # A row named In all, Total or Sum adds the others up. The chart keeps that
 # row apart from the bars and the slices, and writes it on its own. A cell
 # whose value has a unit, like USD, is read in that unit. The words million
@@ -96,7 +101,8 @@ const CHART = "chart"
 "The kinds of chart, and the words that a block can name each one by"
 const KINDS = (bars=("bars", "bar", "columns", "column"), lines=("lines", "line"), pie=("pie", "pies"),
                heatmap=("heatmap", "heat map", "heatmaps", "heat"), waffle=("waffle", "waffles"), slope=("slope", "slopes", "slopegraph"),
-               treemap=("treemap", "tree map", "treemaps"), sunburst=("sunburst", "sunbursts"), doughnut=("doughnut", "donut", "doughnuts", "donuts"))
+               treemap=("treemap", "tree map", "treemaps"), sunburst=("sunburst", "sunbursts"), doughnut=("doughnut", "donut", "doughnuts", "donuts"),
+               sparkline=("sparkline", "sparklines", "spark"))
 
 mutable struct Chart
   kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle, :slope, :treemap, :sunburst or :doughnut
@@ -455,6 +461,8 @@ whole(d::Data, kind::Symbol) = begin
     any(s -> any(v -> v !== nothing && v > 0, s.values), d.series) || return nothing_to_draw("A waffle needs numbers that are more than nothing.")
   elseif kind == :slope
     length(d.series) >= 2 || return nothing_to_draw("A slope chart needs two columns of numbers: where each row starts, and where it ends.")
+  elseif kind == :sparkline
+    any(s -> count(!isnothing, s.values) >= 2, d.series) || return nothing_to_draw("A sparkline needs two numbers or more, one after the other.")
   elseif kind in TREE_KINDS
     any(v -> v !== nothing && v > 0, d.series[1].values) ||
       return nothing_to_draw("A $kind needs numbers that are more than nothing.")
@@ -621,6 +629,12 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:words`: where its text starts, ends or has its middle, as `style` says: `:start`, `:end` or `:middle`. `size` is the size of its text, and `tone` is `:ink`, `:dim`, `:strong` for ink a little heavier, or `:surface` for words on a dark square.
 - `:unit`: a cell of a waffle: its left, top, width and height. `style` is its shape: `:square`, `:round`, `:framed`, or `:empty` for a cell of no row.
 - `:key`: a row of the list beside a waffle, which the mouse can point at: its left, top, width and height. It draws nothing.
+- `:area`: the quiet fill under a sparkline: `points` is its outline. `at` is the box that it's in.
+- `:spot`: the band of a sparkline that stands for a row, which the mouse can point at: its left, top, width and height. It draws nothing.
+
+Words with the `tone` `:colour` are in the mark's colour. A `:line` or a `:dot`
+with the style `:after` is pale: the part of a sparkline after the row that
+the mouse is on.
 
 A `:swatch` of a waffle has the shape of the cells of its row, as `style` says.
 The `:line`, the `:dot`s and the words of a row of a slope chart have the
@@ -659,7 +673,7 @@ How much taller a chart of `d` is than one with no names on its axes, so that
 its bars or lines have the same room. A pie has no axes. The name of the
 numbers on the left shares a row with a total, when the chart has one.
 """
-axis_room(d::Data, kind::Symbol) = kind in (:pie, :heatmap, :waffle, :slope, TREE_KINDS...) ? 0.0 : (isempty(d.x) ? 0.0 : AXIS_H) + (isempty(d.y) || d.apart !== nothing ? 0.0 : AXIS_H)
+axis_room(d::Data, kind::Symbol) = kind in (:pie, :heatmap, :waffle, :slope, :sparkline, TREE_KINDS...) ? 0.0 : (isempty(d.x) ? 0.0 : AXIS_H) + (isempty(d.y) || d.apart !== nothing ? 0.0 : AXIS_H)
 
 "`text`, cut short with … so that it's no wider than `room`. `measure(text, size)` says how wide text is."
 fit(text::AbstractString, room::Real, measure, size=SMALL) = begin
@@ -700,8 +714,9 @@ says how wide text is. `tab` is the view that a waffle or a slope chart shows:
 see `tabs`. `focus` names the group that a treemap, a sunburst or a doughnut
 is open at, and the groups that it's in.
 """
-plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=String[]) = begin
+plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=String[], at::Int=0) = begin
   (isempty(d.series) || isempty(d.labels)) && return Mark[]
+  kind == :sparkline && return sparklines(d, wide, tall, measure; at)
   kind == :treemap && return treemap(d, wide, tall, measure; focus)
   kind in (:sunburst, :doughnut) && return sunburst(d, wide, tall, measure; focus, one=kind == :doughnut)
   if kind in (:waffle, :slope)
@@ -1277,6 +1292,110 @@ tween(a::Mark, b::Mark, t::Real) = begin
   Mark((f == :at ? at : f == :points ? points : getfield(b, f) for f in fieldnames(Mark))...)
 end
 
+# --- a sparkline -------------------------------------------------------------------------
+
+const SPARK_HEAD = 34.0   # the row over a sparkline: its name, its number and how much it changed
+const SPARK_LINE = 60.0   # how tall the line of a sparkline is
+const SPARK_GAP = 24.0    # between two sparklines side by side, and between two rows of them
+const SPARK_LEAST = 220.0 # the narrowest that a sparkline gets, when several share a row
+const SPARK_INSET = 5.0   # over the biggest number and under the smallest, so the line isn't cut
+
+"How many sparklines of `d` go side by side in a chart `wide` wide: one for each column of numbers, as many as fit"
+spark_columns(d::Data, wide::Real) = clamp(floor(Int, (wide - 32 + SPARK_GAP) / (SPARK_LEAST + SPARK_GAP)), 1, max(length(d.series), 1))
+
+"How tall a chart of the sparklines of `d` is when it's `wide` wide: a row for each few columns of numbers"
+spark_tall(d::Data, wide::Real) = (rows = cld(max(length(d.series), 1), spark_columns(d, wide)); 28 + rows * (SPARK_HEAD + SPARK_LINE) + (rows - 1) * SPARK_GAP)
+
+"""
+A smooth line through the points `(xs[k], ys[k])`, with the xs in order: as
+many points along it as it needs to look smooth. Its slope at each point keeps
+it from going past the numbers on either side, so it shows no hill or dip that
+isn't in them.
+"""
+smooth(xs::Vector{Float64}, ys::Vector{Float64}) = begin
+  n = length(xs)
+  n < 3 && return collect(zip(xs, ys))
+  slopes = [(ys[k+1] - ys[k]) / max(xs[k+1] - xs[k], 1e-9) for k in 1:n-1]
+  tangents = zeros(n)
+  for k in 2:n-1
+    a, b = slopes[k-1], slopes[k]
+    tangents[k] = (sign(a) + sign(b)) * min(abs(a), abs(b), abs(a + b) / 4)
+  end
+  tangents[1] = (3slopes[1] - tangents[2]) / 2
+  tangents[n] = (3slopes[n-1] - tangents[n-1]) / 2
+  lo, hi = extrema(ys)
+  steps = clamp(round(Int, 128 / (n - 1)), 1, 16)
+  out = NTuple{2,Float64}[]
+  for k in 1:n-1, s in 0:steps-1
+    t = s / steps
+    h = xs[k+1] - xs[k]
+    y = (2t^3 - 3t^2 + 1) * ys[k] + (t^3 - 2t^2 + t) * h * tangents[k] + (3t^2 - 2t^3) * ys[k+1] + (t^3 - t^2) * h * tangents[k+1]
+    push!(out, (xs[k] + t * h, clamp(y, lo, hi)))
+  end
+  push!(out, (xs[n], ys[n]))
+  out
+end
+
+"""
+How much a number went up or down from `a` to `b`, as a sparkline says it: as
+a share of `a`, like +7.2%. When the numbers are shares themselves, or `a` is
+0, it's the difference, like +1.2%.
+"""
+change_words(d::Data, a::Real, b::Real) = begin
+  diff = b - a
+  sign = diff < 0 ? "−" : "+"
+  occursin('%', d.after) || a == 0 ? sign * d.before * words(abs(diff)) * d.after : sign * words(round(abs(100diff / a), digits=1)) * "%"
+end
+
+"""
+The marks of a sparkline for each column of numbers of `d`, side by side as
+many as fit, in rows. Each has the column's name, its last number and how
+much it changed since its first, over a smooth line with a quiet fill under
+it and a dot at its end. `at` is the row of the table that the mouse is on,
+or 0. Then each sparkline has a dot at that row and says its number and its
+name, and its line is pale after it, so the sparklines read as of that row.
+"""
+sparklines(d::Data, wide::Real, tall::Real, measure; at::Int=0) = begin
+  marks = Mark[]
+  n = length(d.labels)
+  per = spark_columns(d, wide)
+  w = (wide - 32 - (per - 1) * SPARK_GAP) / per
+  step = n > 1 ? w / (n - 1) : w
+  for (j, s) in enumerate(d.series)
+    row, col = divrem(j - 1, per)
+    left, top = 16 + col * (w + SPARK_GAP), 14 + row * (SPARK_HEAD + SPARK_LINE + SPARK_GAP)
+    right, base = left + w, top + SPARK_HEAD + SPARK_LINE
+    known = [i for i in 1:n if s.values[i] !== nothing]
+    isempty(known) && continue
+    lo, hi = extrema(s.values[i] for i in known)
+    x(i) = n > 1 ? left + (i - 1) * step : left + w / 2
+    y(v) = hi > lo ? top + SPARK_HEAD + SPARK_INSET + (hi - v) / (hi - lo) * (SPARK_LINE - 2SPARK_INSET) : top + SPARK_HEAD + SPARK_LINE / 2
+    # The mouse can point at each row, in a band from half way to the row before it to half way to the row after
+    for i in 1:n
+      push!(marks, Mark(:spot, (x(i) - step / 2, top, step, SPARK_HEAD + SPARK_LINE), label=i, series=j))
+    end
+    reading = at in known
+    shown = reading ? at : known[end]
+    said = reading ? d.labels[at] : change_words(d, s.values[known[1]], s.values[known[end]])
+    number = amount(d, s.values[shown])
+    aside = measure(said, 12.0)
+    push!(marks, Mark(:words, (right, top + 20, 0, 0), text=said, style=:end, tone=reading ? :dim : :colour, colour=j, size=12.0),
+                 Mark(:words, (right - aside - 8, top + 21, 0, 0), text=number, style=:end, tone=:ink, size=18.0),
+                 Mark(:words, (left, top + 20, 0, 0), text=fit(column_name(d, j), w - aside - measure(number, 18.0) - 20, measure, 12.0), style=:start, size=12.0))
+    curve = smooth(Float64[x(i) for i in known], Float64[y(s.values[i]) for i in known])
+    push!(marks, Mark(:area, (left, top + SPARK_HEAD, w, SPARK_LINE), points=[curve; (curve[end][1], base); (curve[1][1], base)], colour=j))
+    cut = reading ? x(at) : Inf
+    before = filter(p -> p[1] <= cut + 1e-6, curve)
+    after = filter(p -> p[1] >= cut - 1e-6, curve)
+    length(before) > 1 && push!(marks, Mark(:line, (0, 0, 0, 0), points=before, colour=j, style=:spark))
+    reading && length(after) > 1 && push!(marks, Mark(:line, (0, 0, 0, 0), points=after, colour=j, style=:after))
+    last = known[end]
+    push!(marks, Mark(:dot, (x(last), y(s.values[last]), 3.0, 0), colour=j, style=reading && at != last ? :after : :spark))
+    reading && push!(marks, Mark(:dot, (x(at), y(s.values[at]), 4.0, 0), colour=j, style=:spark))
+  end
+  marks
+end
+
 """
 The mark that stands for a number at the place `(x, y)`, or nothing. A bar
 counts for the whole height of the chart over and under it, and a dot for a
@@ -1289,7 +1408,7 @@ hit(marks::Vector{Mark}, x::Real, y::Real) = begin
     m.label == 0 && continue
     if m.kind == :bar
       m.at[1] - 1 <= x <= m.at[1] + m.at[3] + 1 && return m
-    elseif m.kind in (:cell, :unit, :key)
+    elseif m.kind in (:cell, :unit, :key, :spot)
       m.at[1] - 1 <= x <= m.at[1] + m.at[3] + 1 && m.at[2] - 1 <= y <= m.at[2] + m.at[4] + 1 && return m
     elseif m.kind == :line && m.style == :slope
       # A line of a slope chart counts for a little way over and under it
@@ -1909,9 +2028,9 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
     elseif m.kind == :bar
       println(out, "<path d=\"$(bar_path(m))\" fill=\"$colour\"/>")
     elseif m.kind == :line
-      println(out, "<polyline points=\"$(through(m.points))\" fill=\"none\" stroke=\"$colour\"$(quiet(m) ? " stroke-opacity=\"0.6\"" : "") stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>")
+      println(out, "<polyline points=\"$(through(m.points))\" fill=\"none\" stroke=\"$colour\"$(quiet(m) ? " stroke-opacity=\"0.6\"" : m.style == :after ? " stroke-opacity=\"0.3\"" : "") stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>")
     elseif m.kind == :dot
-      m.at[3] > 0 && println(out, "<circle cx=\"$(c(m.at[1]))\" cy=\"$(c(m.at[2]))\" r=\"$(c(m.at[3]))\" fill=\"$colour\"$(quiet(m) ? " fill-opacity=\"0.6\"" : "") stroke=\"$surface\" stroke-width=\"2\"/>")
+      m.at[3] > 0 && println(out, "<circle cx=\"$(c(m.at[1]))\" cy=\"$(c(m.at[2]))\" r=\"$(c(m.at[3]))\" fill=\"$colour\"$(quiet(m) ? " fill-opacity=\"0.6\"" : m.style == :after ? " fill-opacity=\"0.3\"" : "") stroke=\"$surface\" stroke-width=\"2\"/>")
     elseif m.kind == :slice
       println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" stroke=\"$surface\" stroke-width=\"2\" stroke-linejoin=\"round\"/>")
     elseif m.kind == :swatch
@@ -1935,9 +2054,11 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
       println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"$(round(m.size, digits=2))\" stroke=\"$surface\" stroke-width=\"$(arc_gap(m))\" stroke-linejoin=\"round\"/>")
     elseif m.kind == :area
       println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"0.12\"/>")
+    elseif m.kind == :area
+      println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"0.12\"/>")
     elseif m.kind == :words
       anchor = m.style == :end ? "end" : m.style == :middle ? "middle" : "start"
-      println(out, "<text x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" font-size=\"$(c(m.size))\" text-anchor=\"$anchor\" fill=\"$(m.tone in (:ink, :strong) ? ink : m.tone == :surface ? surface : dim)\"$(m.tone == :strong ? " font-weight=\"500\"" : "")>$(xml(m.text))</text>")
+      println(out, "<text x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" font-size=\"$(c(m.size))\" text-anchor=\"$anchor\" fill=\"$(m.tone in (:ink, :strong) ? ink : m.tone == :surface ? surface : m.tone == :colour ? colour : dim)\"$(m.tone == :strong ? " font-weight=\"500\"" : "")>$(xml(m.text))</text>")
     end
   end
   print(out, "</svg>")
