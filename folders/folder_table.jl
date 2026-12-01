@@ -43,7 +43,7 @@ export FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind,
        folder_items!, folder_sorted, read_size, day_edge, read_when, FOLDER_FIELD_HINTS, folder_field!,
        unread_field, folder_filtered, folder_was, field_keys, clear_filters!, folder_head, folder_part!,
        close_folder_menu!, field_help, folder_item_row, size_cell, Favourite, go_to_favourite!,
-       FolderRow, table_band, chosen_rows
+       FolderRow, table_band, chosen_rows, on_name
 
 "A folder or a file in the table of a folder"
 @def struct FolderItem
@@ -75,6 +75,8 @@ end
   last::String = ""                              # the path of the row that was chosen last, which a click with ⇧ chooses from
   press::Any = nothing                           # where the mouse button went down: (path, at, more, before). See "choosing rows".
   band::Bool = false                             # the mouse has moved far enough since then to draw a box
+  moving::Vector{String} = String[]              # the paths of the rows that a drag from a row's name moves, or none
+  over::String = ""                              # the folder whose row they're over, which they'd go into, or ""
   moved::Tuple{Float64,Float64} = (0.0, 0.0)     # how far it has moved
   shown::Vector{String} = String[]               # the paths of the rows that show, from the top
   buttons::Dict{Any,PageButton} = Dict{Any,PageButton}()
@@ -514,10 +516,16 @@ folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   r
 end
 
-# A chosen row has the colour of chosen text. The row that the mouse is over is darker, unless a box is being drawn.
-describe(r::FolderRow) =
+# A chosen row has the colour of chosen text. The row that the mouse is over is darker, unless a drag is on. The
+# folder that dragged rows would go into has a line round it. Every row has room for that line, so nothing moves.
+describe(r::FolderRow) = begin
+  t = r.table
+  into = r.path == t.over
+  dragging = t.band || !isempty(t.moving)
   Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), radius(6px), child_gap=8px, clip=true, name="Line",
-      background(r.path in r.table.chosen ? colours.select : !r.table.band && ishovered(r) ? colours.hover : clear), r.parts...)
+      background(into ? colours.active : r.path in t.chosen ? colours.select : !dragging && ishovered(r) ? colours.hover : clear),
+      border(1px, :solid, into ? colours.accent : clear), r.parts...)
+end
 
 cursor(::FolderRow) = :hand
 
@@ -551,12 +559,29 @@ describe(t::FolderTable) = begin
     (more > 0 ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = true; nothing), words="Show $more More")),) :
      t.every && length(items) > FOLDER_ROWS_FIRST ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = false; nothing), words="Show Fewer")),) : ())...)
   box = table_band(t)
-  box === nothing && return table
-  l, top, r, b = box
-  Stack(width(grow=grow), Alignment.Start, table,
+  (box === nothing && isempty(t.moving)) && return table
+  over = box === nothing ? () : (let (l, top, r, b) = box
     Box(fixed(px(r - l)), height(px(b - top)), offset_x=px(l), offset_y=px(top), radius(2px),
-        background(colours.select), border(1px, :solid, tint(colours.accent, 0.6))))
+        background(colours.select), border(1px, :solid, tint(colours.accent, 0.6)))
+  end,)
+  # The rows that a drag moves are a card that follows the mouse
+  x, y = t.press.at .+ t.moved
+  card = isempty(t.moving) ? () : (Box(offset_x=px(x + 14), offset_y=px(y + 8), drag_card(t)),)
+  Stack(width(grow=grow), Alignment.Start, table, over..., card...)
 end
+
+"The card that follows the mouse while rows are dragged: the icon and the name of the one row, or how many rows there are"
+drag_card(t::FolderTable) = begin
+  n = length(t.moving)
+  it = n == 1 ? folder_item(t, only(t.moving)) : nothing
+  Row(height(26px), padding(9px, 0px), radius(6px), child_gap=6px, Alignment.Center, background(colours.float),
+      border(1px, :solid, colours.line),
+      Icon(it === nothing ? "files" : entry_icon(it.object), size=13px, color=colours.dim),
+      Box(label(it === nothing ? "$n items" : entry_name(it.object), 12px)))
+end
+
+"The folder or the file of the table `t` at `path`, as it was read last, or nothing"
+folder_item(t::FolderTable, path) = (i = findfirst(it -> it.path == path, t.items); i === nothing ? nothing : t.items[i])
 
 cursor(::FolderTable) = :arrow
 
@@ -564,13 +589,19 @@ cursor(::FolderTable) = :arrow
 #
 # A click on a row opens its folder or file. A click with ⌘ chooses the row,
 # or takes it out of the rows that are chosen, and a click with ⇧ chooses every
-# row from the one that was chosen last. A drag from a row, or from under the
-# rows on a folder's page, draws a box, and the rows that the box touches are
-# chosen, with the ones that were chosen before when ⌘ or ⇧ is held. A click
-# under the rows with no key held chooses none. A chosen row has the colour of
-# chosen text. While rows are chosen, the table has the keyboard: ⌘A chooses
-# every row, ⌘⌫ moves the chosen rows to the Trash, and esc chooses none. A
-# right-click on one of several chosen rows shows a menu for them all.
+# row from the one that was chosen last. A drag from the rest of a row, past
+# its name, or from under the rows on a folder's page, draws a box, and the
+# rows that the box touches are chosen, with the ones that were chosen before
+# when ⌘ or ⇧ is held. A click under the rows with no key held chooses none. A
+# chosen row has the colour of chosen text. While rows are chosen, the table
+# has the keyboard: ⌘A chooses every row, ⌘⌫ moves the chosen rows to the
+# Trash, and esc chooses none. A right-click on one of several chosen rows
+# shows a menu for them all.
+#
+# A drag from a row's icon or name moves the row, with the other chosen rows
+# when it's one of them, as the Finder's list does. A card that follows the
+# mouse says what moves. Let go over a folder's row, and they go into that
+# folder. Let go anywhere else, or press esc, and nothing moves.
 
 "Where `pos`, a place in the window, is in the table `t`, from its top left corner. It's nothing until the table has been drawn."
 table_at(t::FolderTable, pos) = (r = rect(t); r === nothing ? nothing : (num(pos[1]) - num(r.left), num(pos[2]) - num(r.top)))
@@ -604,6 +635,22 @@ row_at(t::FolderTable, pos) = begin
   ""
 end
 
+"""
+True when `pos`, a place in the window, is on the icon or the name of the row
+of the table `t` for `path`, where a drag moves the row
+"""
+on_name(t::FolderTable, path, pos) = begin
+  r, it = row_rect(t, path), folder_item(t, path)
+  (r === nothing || it === nothing) && return false
+  left = num(r.left)
+  # The row's edge and padding, the icon and the gap after it, then the name
+  ends = left + 9 + num(FOLDER_ICON_W) + 8 + num(measure(Face(SANS, "", 13px, colours.ink, false), entry_name(it.object))) + 6
+  left <= num(pos[1]) <= min(ends, left + num(r.width) - 2num(FOLDER_COL_W) - 25)
+end
+
+"True when rows that are dropped on the row of the table `t` for `path` go into it: it's a folder, and not one of them"
+takes_rows(t::FolderTable, path) = (it = folder_item(t, path); it !== nothing && it.folder && isdir(path) && !(path in t.moving))
+
 "Choose every row of the table `t` from the one that was chosen last to the one at `path`"
 choose_to!(t::FolderTable, path) = begin
   a = something(findfirst(==(t.last), t.shown), findfirst(==(path), t.shown))
@@ -634,7 +681,8 @@ onkey(t::FolderTable, ev::KeyPress{Keys.mouse_left}) = begin
   end
   # While rows are chosen the table has the keyboard, and then the page has it again
   (cmd || shift) && !isempty(t.chosen) ? focus(t) : isempty(t.chosen) && w.focus === t && focus(e)
-  t.press = (path=path, at=at, more=cmd || shift, before=before)
+  grab = !(cmd || shift) && !isempty(path) && on_name(t, path, w.mouse)
+  t.press = (path=path, at=at, more=cmd || shift, before=before, grab=grab)
   t.band, t.moved = false, (0.0, 0.0)
   redraw_in!(t, 0)
   handled
@@ -647,10 +695,23 @@ onmouse(t::FolderTable, ev::MouseMove) = begin
   at = table_at(t, ev.position)
   at === nothing && return handled
   t.moved = at .- p.at
-  t.band || hypot(t.moved...) > 4 || return handled
-  if !t.band
-    t.band = true
+  dragging = t.band || !isempty(t.moving)
+  dragging || hypot(t.moved...) > 4 || return handled
+  if !dragging
+    if p.grab
+      # A drag from a row's name moves the row, with the other chosen rows when it's one of them
+      p.path in t.chosen || (t.chosen = Set([p.path]); t.last = p.path)
+      t.moving = chosen_rows(t)
+    else
+      t.band = true
+    end
     focus(t)
+  end
+  if !isempty(t.moving)
+    under = row_at(t, ev.position)
+    t.over = !isempty(under) && takes_rows(t, under) ? under : ""
+    redraw_in!(t, 0)
+    return handled
   end
   l, top, r, b = table_band(t)
   r0 = rect(t)
@@ -666,16 +727,20 @@ onmouse(t::FolderTable, ev::MouseMove) = begin
 end
 
 """
-The mouse button came up on the table `t`. A click with no key held and no
-drag opens the row that it went down on, if the mouse is still over it.
+The mouse button came up on the table `t`. Rows that a drag moved go into the
+folder that they're over. A click with no key held and no drag opens the row
+that it went down on, if the mouse is still over it.
 """
 onkey(t::FolderTable, ev::KeyRelease{Keys.mouse_left}) = begin
   p = t.press
   p === nothing && return nothing
-  dragged = t.band
+  moving, into = t.moving, t.over
+  dragged = t.band || !isempty(moving)
   let_go!(t)
   w = ev.window
-  if !dragged && !p.more && !isempty(p.path) && row_at(t, w.mouse) == p.path
+  if !isempty(moving)
+    isempty(into) || move_into!(t, moving, into)
+  elseif !dragged && !p.more && !isempty(p.path) && row_at(t, w.mouse) == p.path
     e = editor(t)
     empty!(t.chosen)
     t.last = p.path
@@ -685,10 +750,31 @@ onkey(t::FolderTable, ev::KeyRelease{Keys.mouse_left}) = begin
   handled
 end
 
-"End the press of the mouse button on the table `t`, and the box that it drew"
+"End the press of the mouse button on the table `t`, and the box that it drew or the rows that it moved"
 let_go!(t::FolderTable) = begin
-  t.press, t.band, t.moved = nothing, false, (0.0, 0.0)
+  t.press, t.band, t.moved, t.moving, t.over = nothing, false, (0.0, 0.0), String[], ""
   redraw_in!(t, 0)
+  nothing
+end
+
+"""
+Move the folders and files at `paths` into the folder at `into`, as a drag of
+their rows onto its row does. The links to them in the project's pages follow
+them. One whose name the folder has already stays where it is, and a note
+under the top bar says so.
+"""
+move_into!(t::FolderTable, paths, into) = begin
+  e = editor(t)
+  kept = String[]
+  for p in paths
+    to = joinpath(into, basename(p))
+    ispath(to) ? push!(kept, basename(p)) : move!(e, p, to)
+  end
+  setdiff!(t.chosen, paths)
+  t.read = 0.0
+  w = window_of(e)
+  isempty(t.chosen) && w !== nothing && w.focus === t && focus(e)
+  isempty(kept) || say_result!(e, "$(basename(into)) already has $(join(kept, ", ", " and ")), so $(length(kept) == 1 ? "it" : "they") didn't move")
   nothing
 end
 
@@ -697,6 +783,8 @@ onkey(t::FolderTable, ev::KeyPress{K}) where K = begin
   e = editor(t)
   # A key in a field of a column's menu comes here too, when the field has no use for it. It's not the table's.
   (w.focus === t && t.asking == :none) || return nothing
+  # Esc while rows are dragged leaves them where they are
+  K == Keys.escape && t.press !== nothing && return (let_go!(t); handled)
   cmd = only_held(w, Keys.cmd)
   if K == Keys.a && cmd
     t.chosen = Set(t.shown)

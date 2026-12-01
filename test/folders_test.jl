@@ -502,3 +502,67 @@ end
   @test e.buf.path == page && isempty(chosen())
   K.go_home!(e); frames()
 end
+
+@testset "a drag from a row's name moves the row into the folder that it's dropped on" begin
+  K.go_home!(e); frames()
+  v = e.nodes[(:folder_table, home)]
+  row(name) = v.rows[(:item, joinpath(home, name))]
+  chosen() = Set(basename.(v.chosen))
+  # A place on the name of the row of `name`
+  on_name(name) = (K.num(rect(row(name)).left) + 40, middle(row(name))[2])
+  box = mkpath(joinpath(home, "Box"))
+  foreach(n -> made(n), ("one.txt", "two.txt", "three.txt"))
+  @test wait_until(() -> (v.read = 0.0; frames(1); all(n -> joinpath(home, n) in v.shown, ("Box", "one.txt", "two.txt", "three.txt"))))
+  @test K.on_name(v, joinpath(home, "one.txt"), on_name("one.txt"))
+  @test !K.on_name(v, joinpath(home, "one.txt"), middle(row("one.txt")))
+  # A drag from the name of a row that isn't chosen moves that row alone. A card follows the mouse.
+  press(on_name("one.txt"))
+  at(middle(row("Box")))
+  @test v.moving == [joinpath(home, "one.txt")] && v.over == box && !v.band
+  shot("folders-table-move")
+  release()
+  @test isfile(joinpath(box, "one.txt")) && !ispath(joinpath(home, "one.txt"))
+  @test isempty(v.moving) && v.over == "" && e.buf.path == home
+  frames()
+  @test !(joinpath(home, "one.txt") in v.shown)
+  # A drag from the name of one of the chosen rows moves them all
+  click(middle(row("two.txt")), Keys.cmd)
+  click(middle(row("three.txt")), Keys.cmd)
+  press(on_name("three.txt"))
+  at(middle(row("Box")))
+  @test Set(v.moving) == Set(joinpath.(home, ["two.txt", "three.txt"]))
+  shot("folders-table-move-two")
+  release()
+  @test isfile(joinpath(box, "two.txt")) && isfile(joinpath(box, "three.txt")) && isempty(chosen())
+  # A row that's a file, or a row that moves, takes nothing
+  made("four.txt"); made("five.txt")
+  @test wait_until(() -> (v.read = 0.0; frames(1); joinpath(home, "five.txt") in v.shown))
+  press(on_name("four.txt"))
+  at(middle(row("five.txt")))
+  @test v.over == ""
+  at(middle(row("four.txt")) .+ (0, 2))
+  @test v.over == ""
+  release()
+  @test isfile(joinpath(home, "four.txt")) && isfile(joinpath(home, "five.txt"))
+  # Esc while it's dragged leaves it where it was
+  press(on_name("four.txt"))
+  at(middle(row("Box")))
+  @test v.over == box
+  key(Keys.escape)
+  release()
+  @test isfile(joinpath(home, "four.txt")) && !ispath(joinpath(box, "four.txt"))
+  # A name that the folder has already stays where it is, and a note says so
+  made("Box/five.txt", "the one in Box")
+  press(on_name("five.txt"))
+  at(middle(row("Box")))
+  release()
+  @test isfile(joinpath(home, "five.txt")) && read(joinpath(box, "five.txt"), String) == "the one in Box"
+  @test occursin("Box already has five.txt", K.said_result(e)[1])
+  # A drag from past the name still draws a box
+  press(middle(row("four.txt")))
+  at(middle(row("five.txt")))
+  @test v.band && isempty(v.moving)
+  release()
+  @test chosen() == Set(["four.txt", "five.txt"])
+  key(Keys.escape)
+end
