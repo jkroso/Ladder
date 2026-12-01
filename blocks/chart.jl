@@ -2156,12 +2156,12 @@ end
 The row over a treemap or a sunburst: the whole, then each group that it's
 open at, like All regions › Europe. A click on a name before the last goes
 back out to it. With `total`, what the parts add up to is at the right end.
-With `middle`, the row has its middle there, as far as the edges let it.
+With `middle`, the names have their middle there, as far as the left edge and
+the total let them.
 """
 tree_top(d::Data, at::Part, went, wide::Real, measure; total::Bool=true, middle=nothing) = begin
   marks = Mark[]
   sum_words = total ? brief(d, at.value) : ""
-  total && push!(marks, Mark(:words, (wide - 12, 19, 0, 0), text=sum_words, style=:end, tone=:strong, size=13.0))
   right = wide - 12 - (total ? measure(sum_words, 13.0) + 16 : 0.0)
   names = [everything(d); went]
   x = 12.0
@@ -2176,10 +2176,13 @@ tree_top(d::Data, at::Part, went, wide::Real, measure; total::Bool=true, middle=
     push!(marks, Mark(:chevron, (x + w + 9, 14.5, 3.5, 0)))
     x += w + 22
   end
-  (middle === nothing || isempty(marks)) && return marks
-  ends = maximum(m -> m.at[1] + m.at[3], filter(m -> m.kind == :words, marks))
-  move = clamp(middle - (12 + ends) / 2, 0.0, max(wide - 12 - ends, 0.0))
-  [Mark(m.kind, (m.at[1] + move, m.at[2], m.at[3], m.at[4]), m.points, m.text, m.colour, m.style, m.tone, m.size, m.label, m.series, m.path) for m in marks]
+  if middle !== nothing && !isempty(marks)
+    ends = maximum(m -> m.at[1] + m.at[3], filter(m -> m.kind == :words, marks))
+    move = clamp(middle - (12 + ends) / 2, 0.0, max(right - ends, 0.0))
+    marks = [Mark(m.kind, (m.at[1] + move, m.at[2], m.at[3], m.at[4]), m.points, m.text, m.colour, m.style, m.tone, m.size, m.label, m.series, m.path) for m in marks]
+  end
+  total && push!(marks, Mark(:words, (wide - 12, 19, 0, 0), text=sum_words, style=:end, tone=:strong, size=13.0))
+  marks
 end
 
 """
@@ -2305,7 +2308,7 @@ treemap(d::Data, wide::Real, tall::Real, measure; focus=String[]) = begin
   root = tree(d)
   at, went = opened(root, focus)
   painted!(root, true)
-  marks = tree_top(d, at, went, wide, measure)
+  marks = tree_top(d, at, went, wide, measure, middle=wide / 2)
   shades = length(d.series) > 1 ? Float64[v for v in d.series[2].values if v !== nothing] : Float64[]
   lo, hi = isempty(shades) ? (0.0, 0.0) : extrema(shades)
   how(p, plain) = isempty(shades) ? plain : strength(p.shade, lo, hi)

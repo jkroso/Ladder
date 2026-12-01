@@ -635,6 +635,18 @@ end
     names = filter(m -> m.kind == :words && m.at[2] == 19, l)
     @test first(names).text == "All regions" && (first(names).at[1] + last(names).at[1] + last(names).at[3]) / 2 ≈ 600
   end
+  # So do the names over a treemap, and what its parts add up to stays at the right end
+  for f in (String[], ["Europe"])
+    t = C.plot(d, :treemap, 1200, C.TREE_TALL, measure, focus=f)
+    names = filter(m -> m.kind == :words && m.at[2] == 19 && m.style == :start, t)
+    total = only(m for m in t if m.kind == :words && m.at[2] == 19 && m.style == :end)
+    @test first(names).text == "All regions" && (first(names).at[1] + last(names).at[1] + last(names).at[3]) / 2 ≈ 600 && total.at[1] == 1200 - 12
+  end
+  # A long name stops before the total
+  long = C.plot(d, :treemap, 300, C.TREE_TALL, measure, focus=["North America"])
+  names = filter(m -> m.kind == :words && m.at[2] == 19 && m.style == :start, long)
+  total = only(m for m in long if m.kind == :words && m.at[2] == 19 && m.style == :end)
+  @test last(names).at[1] + last(names).at[3] <= total.at[1] - measure(total.text, total.size) - 16 + 1e-9
   # So does a doughnut of rows
   rooms = C.data(C.chart(["doughnut"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"], ["Bed", "12"]], headed=true)
   marks = C.plot(rooms, :doughnut, 1200, C.DOUGHNUT_TALL, measure)
