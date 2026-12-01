@@ -800,7 +800,7 @@ A code block in the language `chart` draws the numbers of a table. It draws the 
 title: Sales and costs
 ```
 
-The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a waffle, a slope chart, a treemap, a sunburst or sparklines. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
+The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a ridgeline, a waffle, a slope chart, a treemap, a sunburst or sparklines. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
 
 A line in the block can say more. `show: Sales` draws only that column. `by: Month` names the column whose words go under the bars. `from: Spreadsheets` draws the first table under that heading. A chart can hold its own rows too, with a `|` between the cells. To see the block's lines, hold ⌥ and click the chart.
 
@@ -841,6 +841,28 @@ Day | Km
 ```
 
 A heatmap of any other table has a square for each cell of numbers, in its row and its column, with the number in it.
+
+A ridgeline shows how the numbers of each column spread out. Each column has a ridge over a line of its own, and the ridge is taller where more of its numbers are. A line goes up through each ridge at its median, the number in the middle. A ridge's colour is stronger as its median is bigger. Move the mouse over a ridge to see its median and the middle half of its numbers:
+
+```chart
+kind: ridgeline
+title: Minutes to get to work
+x: Minutes
+
+Mon | Tue | Wed | Thu | Fri
+32 | 38 | 35 | 33 | 24
+35 | 41 | 33 | 36 | 27
+30 | 36 | 37 | 31 | 22
+34 | 44 | 34 | 38 | 26
+33 | 39 | 39 | 34 | 25
+36 | 37 | 36 | 30 | 29
+31 | 42 | 32 | 35 | 23
+29 | 40 | 35 | 37 | 25
+34 | 35 | 38 | 33 | 28
+33 | 39 | 34 | 32 | 24
+```
+
+A table can have a row for each number instead, with a column that names each number's group, like the month beside each day's highest temperature. Those words repeat, and the ridgeline has a line for each of them: a ridge for each month. It takes the first column whose words repeat, or the column that `by` names.
 
 A waffle is a square of a hundred cells, and each cell is one hundredth of the whole. Each row of the table fills its share of the cells, column by column from the bottom left, in the order of the table. The list beside it gives each row's share. A table with several columns of numbers has a tab for each column, at the right of the waffle's top. Click a tab, and the cells fly to their new rows. Move the mouse over a cell, or over a row of the list, to see its number:
 

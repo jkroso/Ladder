@@ -11,8 +11,8 @@
 "Words that say how many thousands a number is, from the largest"
 const SCALES = (("trillion", 1e12), ("billion", 1e9), ("million", 1e6), ("thousand", 1e3))
 
-"Whether a unit goes right after its number, as % and %/yr and /yr do, with no space between them"
-tight(unit::AbstractString) = startswith(unit, '%') || startswith(unit, '/')
+"Whether a unit goes right after its number, as % and %/yr and /yr and ° do, with no space between them"
+tight(unit::AbstractString) = startswith(unit, '%') || startswith(unit, '/') || startswith(unit, '°')
 
 "`x` times the thousand, million, billion or trillion at the front of `after`. That word comes off `after`."
 scaled(x, after) = begin

@@ -66,6 +66,17 @@
 # that each have two columns of numbers has a tab for each table, like the
 # regions of two quarters.
 #
+# A ridgeline (`kind: ridgeline`) shows how the numbers of each group spread
+# out: a ridge for each group, over a line of its own, and taller where more of
+# its numbers are. A line goes up through each ridge at its median. A table
+# with a row for each number names the group of each row in a column whose
+# words repeat, like the month of each day's highest temperature. The chart
+# takes the first such column, unless `by` names one. A table with no such
+# column has a ridge for each column of numbers. A ridge's colour is stronger
+# as its median is bigger. Rows in groups with several columns of numbers have
+# a tab for each column, like the towns of the same days, and each ridge
+# changes its shape to the new column's when the tab changes.
+#
 # A treemap (`kind: treemap`) has a box for each row, as big as its number.
 # A sunburst (`kind: sunburst`) has a ring, and an arc of it for each row, as
 # long as its number. Both show groups in groups: the columns of words at the
@@ -101,11 +112,12 @@ const CHART = "chart"
 "The kinds of chart, and the words that a block can name each one by"
 const KINDS = (bars=("bars", "bar", "columns", "column"), lines=("lines", "line"), pie=("pie", "pies"),
                heatmap=("heatmap", "heat map", "heatmaps", "heat"), waffle=("waffle", "waffles"), slope=("slope", "slopes", "slopegraph"),
+               ridgeline=("ridgeline", "ridgelines", "ridges", "ridge", "joyplot"),
                treemap=("treemap", "tree map", "treemaps"), sunburst=("sunburst", "sunbursts"), doughnut=("doughnut", "donut", "doughnuts", "donuts"),
                sparkline=("sparkline", "sparklines", "spark"))
 
 mutable struct Chart
-  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle, :slope, :treemap, :sunburst or :doughnut
+  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle, :slope, :ridgeline, :treemap, :sunburst or :doughnut
   title::String
   by::String                     # the column whose words name each bar, or "" for the first column that isn't numbers
   show::Vector{String}           # the columns to draw, or none for every column of numbers
@@ -333,6 +345,9 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
     idx = [i for i in eachindex(body) if !isempty(cell(body[i], k)) || reading(amount_at(origin + i - 1, k)) !== nothing]
     !isempty(idx) && 2count(i -> readat(i, k) !== nothing, idx) > length(idx)
   end
+  ridged = c.kind == :ridgeline
+  # A ridgeline's groups are the first column of words that repeat, like the month of each day
+  grouping(k) = !numeric(k) && (!ridged || repeated(filter(!isempty, column(k))))
   # `by` can name several columns, with commas between them: the groups of a treemap or a sunburst, the biggest first,
   # then the column that names each row. Without it, a treemap's or a sunburst's groups are the columns of words at its left.
   levels = Int[]
@@ -347,9 +362,10 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
       push!(levels, length(levels) + 1)
     end
   end
-  by = !isempty(levels) ? levels[end] : !isempty(c.by) ? findfirst(k -> same(head[k], c.by), 1:wide) : by_first ? 1 : findfirst(k -> !numeric(k), 1:wide)
-  # When every column is numbers, the first names the rows, unless `show` draws it
-  by === nothing && isempty(c.by) && wide > 1 && !any(n -> same(head[1], n), c.show) && (by = 1)
+  by = !isempty(levels) ? levels[end] : !isempty(c.by) ? findfirst(k -> same(head[k], c.by), 1:wide) : by_first ? 1 :
+       something(findfirst(grouping, 1:wide), findfirst(k -> !numeric(k), 1:wide), Some(nothing))
+  # When every column is numbers, the first names the rows, unless `show` draws it. A ridgeline's rows need no names.
+  by === nothing && isempty(c.by) && !ridged && wide > 1 && !any(n -> same(head[1], n), c.show) && (by = 1)
   !isempty(c.by) && by === nothing && return nothing_to_draw("The table has no column called “$(c.by)”.")
   shown = Int[]
   for name in c.show
@@ -385,10 +401,13 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
   series = [Series(isempty(head[k]) ? (length(shown) == 1 ? "" : "Column $k") : head[k],
                    Union{Nothing,Float64}[n === nothing ? nothing : n[1] for n in found[:, j]], own(j, 2), own(j, 3)) for (j, k) in enumerate(shown)]
   kept = first(series, most)
+  alone = length(kept) == 1 ? kept[1].name : ""
+  # A ridgeline has its numbers along the bottom, and the name of its groups over them
+  under, side = ridged ? (alone, by !== nothing && repeated(labels) ? head[by] : "") : (by === nothing ? "" : head[by], alone)
   # A treemap or a sunburst calls its whole by its biggest groups, like All regions
-  under = c.kind in TREE_KINDS && !isempty(levels) ? head[levels[1]] : by === nothing ? "" : head[by]
+  c.kind in TREE_KINDS && !isempty(levels) && (under = head[levels[1]])
   d = Data(labels, kept, length(before) == 1 ? before[1] : "", length(after) == 1 ? after[1] : "", "", max(length(series) - most, 0), nothing, Int[],
-           axis_name(c.x, under), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""), nothing, String[], within)
+           axis_name(c.x, under), axis_name(c.y, side), nothing, String[], within)
   d = part ? d : without_total(d)
   part ? d : c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : whole(d, c.kind)
 end
@@ -429,25 +448,33 @@ joined(c::Chart, ds::Vector{Data}, names::Vector{String}; most::Int=MOST) = begi
   end
   missed = [n for n in c.show if !any(d -> any(s -> same(s.name, n), d.series), ds)]
   isempty(missed) || return nothing_to_draw("No table has a column called “$(missed[1])”.")
-  labels = unique(l for d in ds for l in d.labels)
-  all(isnumber, labels) && sort!(labels, by=l -> number(l)[1])
+  # A ridgeline's rows in groups stay as they are, each table's after the last, so that no two rows with one name become one
+  stacked = c.kind == :ridgeline && any(grouped, ds)
+  labels = stacked ? String[l for d in ds for l in d.labels] : unique(l for d in ds for l in d.labels)
+  stacked || all(isnumber, labels) && sort!(labels, by=l -> number(l)[1])
   place = Dict(l => k for (k, l) in enumerate(labels))
   series, tables = Series[], String[]
-  for (d, name) in zip(ds, names), s in d.series
-    values = Vector{Union{Nothing,Float64}}(nothing, length(labels))
-    for (k, l) in enumerate(d.labels)
-      k <= length(s.values) && (values[place[l]] = s.values[k])
+  start = 0
+  for (d, name) in zip(ds, names)
+    for s in d.series
+      values = Vector{Union{Nothing,Float64}}(nothing, length(labels))
+      for (k, l) in enumerate(d.labels)
+        k <= length(s.values) && (values[stacked ? start + k : place[l]] = s.values[k])
+      end
+      twice = count(d -> any(t -> same(t.name, s.name), d.series), ds) > 1
+      push!(series, Series(twice ? "$(s.name) ($name)" : s.name, values))
+      push!(tables, name)
     end
-    twice = count(d -> any(t -> same(t.name, s.name), d.series), ds) > 1
-    push!(series, Series(twice ? "$(s.name) ($name)" : s.name, values))
-    push!(tables, name)
+    start += length(d.labels)
   end
   isempty(series) && return nothing_to_draw("These tables have no column of numbers.")
   agreed(f) = (marks = unique(f(d) for d in ds if !isempty(d.series)); length(marks) == 1 ? marks[1] : "")
   kept = first(series, most)
-  # The axis under the chart has a name when every table gives it the same one
+  # The axis under the chart has a name when every table gives it the same one. A ridgeline's numbers are under it.
+  alone = length(kept) == 1 ? kept[1].name : ""
+  under, side = c.kind == :ridgeline ? (alone, agreed(d -> d.y)) : (agreed(d -> d.x), alone)
   d = Data(labels, kept, agreed(d -> d.before), agreed(d -> d.after), "", sum(d -> d.more, ds) + max(length(series) - most, 0), nothing, Int[],
-           axis_name(c.x, agreed(d -> d.x)), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""), nothing, first(tables, length(kept)))
+           axis_name(c.x, under), axis_name(c.y, side), nothing, first(tables, length(kept)))
   c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : whole(d, c.kind)
 end
 
@@ -487,11 +514,14 @@ end
 What a chart of `d` can switch between, with tabs at its top: the name of each
 view, and the columns that it draws. A waffle shows one column at a time. A
 slope chart of several tables shows one table at a time, when each table has
-two columns of numbers or more. Any other chart has one view, of every column.
+two columns of numbers or more. A ridgeline of rows in groups shows one column
+at a time, like the towns of the same days. Any other chart has one view, of
+every column.
 """
 tabs(d::Data, kind::Symbol) = begin
   n = length(d.series)
   kind == :waffle && n > 0 && return [(column_name(d, j), [j]) for j in 1:n]
+  kind == :ridgeline && n > 1 && grouped(d) && return [(column_name(d, j), [j]) for j in 1:n]
   if kind == :slope && !isempty(d.tables)
     views = [(t, [j for j in 1:n if d.tables[j] == t]) for t in unique(d.tables)]
     length(views) > 1 && all(v -> length(v[2]) >= 2, views) && return views
@@ -620,7 +650,8 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:dot`: its middle, then its radius.
 - `:slice`: the middle of its pie, then the two angles that it's between. `size` is the pie's radius, and `points` is its outline.
 - `:rule`: its two ends. `style` is `:strong` for the line of 0.
-- `:swatch`: its left, top, width and height.
+- `:swatch`: its left, top, width and height. With `style` `:ramp`, `size` is how strong its colour is, up to 1.
+- `:ridge`: a ridge of a ridgeline: the x of its median, the y of the line that it stands on, then the x of its first and third quartiles. `points` is its outline from left to right, `size` is how strong its colour is, up to 1, and `text` says what its numbers are.
 - `:tile`: a box of a treemap: its left, top, width and height. `size` is how strong its colour is, from 0 to 1. `style` is `:group` for the pale box of a group, `:tile` for a part, or `:key` for a shade of the key under it. `text` is what the mouse over it says.
 - `:arc`: a part of a ring of a sunburst or a doughnut: the middle of its rings, then the two angles that it's between. `points` is its outline, `size` is how strong its colour is, and `text` is what the mouse over it says. `style` is `:apart` for a doughnut's, which have wider gaps between them.
 - `:chevron`: the › between two names over a treemap or a sunburst: its middle, then how far it reaches to the left and up and down.
@@ -709,10 +740,10 @@ end
 
 """
 The marks of a chart of `d` that's `wide` wide and `tall` tall. `kind` is
-`:bars`, `:lines`, `:pie`, `:heatmap`, `:waffle` or `:slope`. `measure(text, size)`
-says how wide text is. `tab` is the view that a waffle or a slope chart shows:
-see `tabs`. `focus` names the group that a treemap, a sunburst or a doughnut
-is open at, and the groups that it's in.
+`:bars`, `:lines`, `:pie`, `:heatmap`, `:ridgeline`, `:waffle` or `:slope`.
+`measure(text, size)` says how wide text is. `tab` is the view that a waffle
+or a slope chart shows: see `tabs`. `focus` names the group that a treemap, a
+sunburst or a doughnut is open at, and the groups that it's in.
 """
 plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=String[], at::Int=0) = begin
   (isempty(d.series) || isempty(d.labels)) && return Mark[]
@@ -724,6 +755,7 @@ plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=S
     return kind == :waffle ? waffle(d, tabs(d, kind)[tab][2][1], wide, tall, measure) : slope(d, tab, wide, tall, measure)
   end
   kind == :pie && return pie(d, wide, tall, measure)
+  kind == :ridgeline && return ridgeline(d, wide, tall, measure; columns=tabs(d, kind)[clamp(tab, 1, length(tabs(d, kind)))][2])
   kind == :heatmap && return d.days_from === nothing ? grid(d, wide, tall, measure) : calendar(d, wide, tall, measure)
   marks, top = legend(d, wide, measure)
   top += 18
@@ -1011,6 +1043,206 @@ grid(d::Data, wide::Real, tall::Real, measure) = begin
   end
   append!(marks, heat_key(d, lo, hi, left + m * across - gap, GRID_TOP + n * h + 10, measure))
   marks
+end
+
+# --- a ridgeline ---------------------------------------------------------------------------
+
+const RIDGE_ROW = 24.0    # how far apart the lines that the ridges stand on are
+const RIDGE_RISE = 1.7    # how many rows the tallest ridge rises over its line
+const RIDGE_HEAD = 28.0   # the row over the ridges, with the name of the groups and the key of the colours
+const RIDGE_STEPS = 120   # the points along the outline of a ridge
+const RIDGE_FAINT = 0.4   # how strong the colour of the ridge with the least median is. That of the most is 1.
+const BINS = 200          # a ridge of more numbers than this puts them in bins first
+
+"True when the names of the rows of a table repeat: two rows or more to a name, on average. A ridgeline has a line for each name then."
+repeated(names) = length(names) > 1 && 2length(unique(names)) <= length(names)
+
+"True when the rows of `d` are in groups, so that a ridgeline of it has a line for each name, and not for each column"
+grouped(d::Data) = repeated(d.labels)
+
+"The lines of a ridgeline of `d`: the name of each group of rows, or of each column"
+ridge_lines(d::Data) = grouped(d) ? unique(d.labels) : [s.name for s in d.series]
+
+"""
+The groups of numbers that a ridgeline of `d` draws, line by line. Each has
+the line that it's on, the place of its column, the first row of the table
+that's in it (0 for a whole column), and its numbers from the least to the
+most. Rows in groups have a group for each name and each column. Otherwise
+each column is a group.
+"""
+ridge_groups(d::Data) = begin
+  out = @NamedTuple{line::Int, series::Int, row::Int, values::Vector{Float64}}[]
+  if grouped(d)
+    for (r, name) in enumerate(ridge_lines(d)), (j, s) in enumerate(d.series)
+      rows = [i for i in eachindex(d.labels) if d.labels[i] == name]
+      push!(out, (line=r, series=j, row=rows[1], values=sort!(Float64[s.values[i] for i in rows if s.values[i] !== nothing])))
+    end
+  else
+    for (j, s) in enumerate(d.series)
+      push!(out, (line=j, series=j, row=0, values=sort!(Float64[v for v in s.values if v !== nothing])))
+    end
+  end
+  out
+end
+
+"The number `p` of the way along the numbers `vs`, which go from the least to the most, as a spreadsheet's PERCENTILE finds it"
+quantile(vs::AbstractVector{Float64}, p::Real) = begin
+  h = (length(vs) - 1) * p + 1
+  k = floor(Int, h)
+  k >= length(vs) ? vs[end] : vs[k] + (h - k) * (vs[k+1] - vs[k])
+end
+
+"""
+How wide the bell curve round each of the numbers `vs` is: Silverman's rule,
+from how far they spread and how many there are. It's `least` at the least, so
+that numbers that are all the same still make a ridge.
+"""
+bandwidth(vs::AbstractVector{Float64}, least::Real) = begin
+  n = length(vs)
+  n < 2 && return Float64(least)
+  mean = sum(vs) / n
+  sd = sqrt(sum(v -> (v - mean)^2, vs) / (n - 1))
+  iqr = (quantile(vs, 0.75) - quantile(vs, 0.25)) / 1.34
+  max(0.9 * (iqr > 0 ? min(sd, iqr) : sd) * n^(-1 / 5), Float64(least))
+end
+
+"""
+How thick the numbers `vs` are at each place of `xs`: a bell curve `h` wide
+round each number, all added up, over how many numbers there are. `vs` go
+from the least to the most. More than `BINS` of them go in bins first, so a
+long file draws as fast as a short table.
+"""
+density(vs::AbstractVector{Float64}, xs, h::Real) = begin
+  isempty(vs) && return zeros(length(xs))
+  lo, hi = vs[1], vs[end]
+  weighed = if length(vs) > BINS && hi > lo
+    counts = zeros(Int, BINS)
+    for v in vs
+      counts[clamp(floor(Int, (v - lo) / (hi - lo) * BINS) + 1, 1, BINS)] += 1
+    end
+    [(lo + (k - 0.5) * (hi - lo) / BINS, c) for (k, c) in enumerate(counts) if c > 0]
+  else
+    [(v, 1) for v in vs]
+  end
+  [sum(w * exp(-0.5 * ((x - v) / h)^2) for (v, w) in weighed) / (length(vs) * h * sqrt(2π)) for x in xs]
+end
+
+"""
+How tall a ridgeline of `d` is: a row for each line, with room over the first
+line for its ridge, the row over the ridges, and room under them for the
+numbers.
+"""
+ridge_height(d::Data) = RIDGE_HEAD + (max(length(ridge_lines(d)), 1) - 1 + RIDGE_RISE) * RIDGE_ROW + 26 + (isempty(d.x) ? 0.0 : AXIS_H)
+
+"""
+The marks of a ridgeline of `d`, `wide` wide and `tall` tall: a line for each
+group, with its name on the left and its ridge over it. A ridge is a bell curve
+round each of its numbers, all added up, so it's taller where more of them are,
+and a line goes up through it at its median. The tallest ridge rises
+`RIDGE_RISE` rows over its line, and the others are in proportion. The numbers
+are along the bottom. A ridge's colour is stronger as its median is bigger, and
+a key at the top right says so.
+
+Rows in groups with several columns of numbers have a tab for each column (see
+`tabs`), and the chart draws the ridges of the `columns` of one tab. Where the
+numbers go, how tall a ridge is and how strong its colour is come from every
+column, so a ridge changes only as much as its numbers do when the tab changes.
+"""
+ridgeline(d::Data, wide::Real, tall::Real, measure; columns=eachindex(d.series)) = begin
+  every = filter(g -> !isempty(g.values), ridge_groups(d))
+  isempty(every) && return Mark[]
+  groups = filter(g -> g.series in columns, every)
+  lines = ridge_lines(d)
+  marks = Mark[]
+  head = 18.0   # where the words of the row over the ridges stand
+  top = RIDGE_HEAD
+  # The numbers along the bottom go a little past the least and the most, for the tails of the ridges,
+  # with a line at each round number between
+  lo, hi = extrema(v for g in every for v in g.values)
+  span = hi > lo ? hi - lo : max(abs(lo), 1.0)
+  hs = [bandwidth(g.values, span / 40) for g in every]
+  pad = min(3maximum(hs), 0.25span)
+  a, b = lo - pad, hi + pad
+  ts = filter(t -> a <= t <= b, ticks(a, b))
+  names = [fit(l, 120, measure) for l in lines]
+  left = 12 + maximum(n -> measure(n, SMALL), names) + 14
+  right, bottom = 14.0, isempty(d.x) ? 26.0 : 26.0 + AXIS_H
+  pw, ph = max(wide - left - right, 10.0), max(tall - top - bottom, 10.0)
+  step = ph / (length(lines) - 1 + RIDGE_RISE)
+  base(r) = top + (RIDGE_RISE + r - 1) * step
+  x(v) = left + (v - a) / (b - a) * pw
+  most = max(abs(a), abs(b))
+  for t in ts
+    push!(marks, Mark(:rule, (x(t), top, x(t), top + ph)))
+    push!(marks, Mark(:words, (x(t), top + ph + 17, 0, 0), text=(t < 0 ? "−" : "") * d.before * short(abs(t), most) * d.after, style=:middle))
+  end
+  across = isempty(d.x) ? "" : fit(d.x, pw, measure)
+  isempty(across) || push!(marks, Mark(:words, (left + pw / 2, top + ph + 17 + AXIS_H, 0, 0), text=across, style=:middle, tone=:ink))
+  for (r, name) in enumerate(names)
+    push!(marks, Mark(:words, (12, base(r) - 4, 0, 0), text=name, style=:start, tone=:ink))
+  end
+  xs = range(a, b, length=RIDGE_STEPS)
+  thick = [density(g.values, xs, h) for (g, h) in zip(every, hs)]
+  peak = maximum(maximum, thick)
+  peak > 0 || (peak = 1.0)
+  medians = [quantile(g.values, 0.5) for g in every]
+  least, greatest = extrema(medians)
+  strength(m) = greatest == least ? 1.0 : RIDGE_FAINT + (1 - RIDGE_FAINT) * (m - least) / (greatest - least)
+  for (g, f, med) in zip(every, thick, medians)
+    g.series in columns || continue
+    y = base(g.line)
+    outline = [(x(xs[k]), y - f[k] / peak * RIDGE_RISE * step) for k in eachindex(xs)]
+    q1, q3 = quantile(g.values, 0.25), quantile(g.values, 0.75)
+    name = lines[g.line]
+    n = length(g.values)
+    words = (isempty(name) ? "" : name * ":  ") * "median $(amount(d, med))  ·  middle half $(amount(d, q1)) to $(amount(d, q3))  ·  " *
+            (n == 1 ? "1 number" : "$n numbers")
+    push!(marks, Mark(:ridge, (x(med), y, x(q1), x(q3)), points=outline, text=words, colour=1, size=strength(med), label=g.row, series=g.series))
+  end
+  # The row over the ridges: the name of the groups on the left, and on the right what the strength of a colour says
+  up = isempty(d.y) ? "" : fit(d.y, wide / 2 - 20, measure)
+  isempty(up) || push!(marks, Mark(:words, (12, head, 0, 0), text=up, style=:start, tone=:ink))
+  if greatest > least
+    from, to = amount(d, least), amount(d, greatest)
+    k = wide - 14 - (measure("Median", SMALL) + 8 + measure(from, SMALL) + 6 + 5 * 13 - 3 + 6 + measure(to, SMALL))
+    if k > 12 + (isempty(up) ? 0.0 : measure(up, SMALL) + 16)
+      push!(marks, Mark(:words, (k, head, 0, 0), text="Median", style=:start))
+      k += measure("Median", SMALL) + 8
+      push!(marks, Mark(:words, (k, head, 0, 0), text=from, style=:start))
+      k += measure(from, SMALL) + 6
+      for i in 0:4
+        push!(marks, Mark(:swatch, (k + 13i, head - 9, 10, 10), colour=1, style=:ramp, size=RIDGE_FAINT + (1 - RIDGE_FAINT) * i / 4))
+      end
+      push!(marks, Mark(:words, (k + 5 * 13 - 3 + 6, head, 0, 0), text=to, style=:start))
+    end
+  end
+  marks
+end
+
+"Where the outline of the ridge `m` is at `x`: its y there, or the y of its line past either end"
+ridge_y(m::Mark, x::Real) = begin
+  ps = m.points
+  k = findfirst(p -> p[1] >= x, ps)
+  k === nothing && return m.at[2]
+  k == 1 && return ps[1][1] == x ? ps[1][2] : m.at[2]
+  (x1, y1), (x2, y2) = ps[k-1], ps[k]
+  x2 == x1 ? y2 : y1 + (y2 - y1) * (x - x1) / (x2 - x1)
+end
+
+"""
+The ridge of `ridges` that the mouse at `(x, y)` is on. It's on the first line
+at or under the mouse, when the mouse is no higher over that line than the
+line before it, or than a ridge rises over the first line. Of several ridges
+on one line, it's the one that's tallest where the mouse is.
+"""
+ridge_hit(ridges::Vector{Mark}, x::Real, y::Real) = begin
+  bases = sort!(unique(m.at[2] for m in ridges))
+  k = findfirst(b -> b >= y - 3, bases)
+  k === nothing && return nothing
+  over = k > 1 ? bases[k] - bases[k-1] :
+         length(bases) > 1 ? RIDGE_RISE * (bases[2] - bases[1]) : bases[1] - minimum(p[2] for m in ridges for p in m.points)
+  y >= bases[k] - over - 3 || return nothing
+  argmin(m -> ridge_y(m, x), filter(m -> m.at[2] == bases[k], ridges))
 end
 
 # --- a waffle ----------------------------------------------------------------------------
@@ -1400,9 +1632,11 @@ end
 The mark that stands for a number at the place `(x, y)`, or nothing. A bar
 counts for the whole height of the chart over and under it, and a dot for a
 little way round it, so that neither is hard to point at. A square of a
-heatmap counts for half the gap round it too.
+heatmap counts for half the gap round it too. A ridge counts for its row.
 """
 hit(marks::Vector{Mark}, x::Real, y::Real) = begin
+  ridges = filter(m -> m.kind == :ridge, marks)
+  isempty(ridges) || return ridge_hit(ridges, x, y)
   best, near = nothing, 14.0
   for m in marks
     m.label == 0 && continue
@@ -1435,6 +1669,7 @@ end
 
 "What the number that `m` stands for is, in words: the name of its bar, the name of its column and the number. A square of a heatmap can have no number."
 said(d::Data, m::Mark) = begin
+  m.kind == :ridge && return m.text   # its median, its middle half and how many numbers it has
   m.kind in (:tile, :arc) && return m.text   # its groups, its name, its number and its share
   m.style == :slope && return slope_said(d, m)
   s = d.series[m.series]
@@ -2034,13 +2269,20 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
     elseif m.kind == :slice
       println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" stroke=\"$surface\" stroke-width=\"2\" stroke-linejoin=\"round\"/>")
     elseif m.kind == :swatch
-      println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"$(m.style == :round ? c(m.at[3] / 2) : "2.5")\" fill=\"$colour\"/>")
+      strength = m.style == :ramp ? " fill-opacity=\"$(round(m.size, digits=2))\"" : ""
+      println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"$(m.style == :round ? c(m.at[3] / 2) : "2.5")\" fill=\"$colour\"$strength/>")
       m.style == :framed && println(out, "<rect x=\"$(c(m.at[1] + 2.5))\" y=\"$(c(m.at[2] + 2.5))\" width=\"$(c(m.at[3] - 5))\" height=\"$(c(m.at[4] - 5))\" rx=\"1\" fill=\"none\" stroke=\"$surface\" stroke-width=\"1\"/>")
     elseif m.kind == :unit
       # A cell of a waffle has round corners, or is round, or has a ring of the page's colour in it
       x, y, w = m.at[1], m.at[2], m.at[3]
       println(out, "<rect x=\"$(c(x))\" y=\"$(c(y))\" width=\"$(c(w))\" height=\"$(c(w))\" rx=\"$(c(m.style == :round ? w / 2 : 0.22w))\" fill=\"$(m.style == :empty ? line : colour)\"/>")
       m.style == :framed && println(out, "<rect x=\"$(c(x + 2.9))\" y=\"$(c(y + 2.9))\" width=\"$(c(w - 5.8))\" height=\"$(c(w - 5.8))\" rx=\"$(c(0.22(w - 5.8)))\" fill=\"none\" stroke=\"$surface\" stroke-width=\"0.8\"/>")
+    elseif m.kind == :ridge && length(m.points) > 1
+      # A fill under its outline, the outline, and a line up from its line at its median
+      ps, y = m.points, m.at[2]
+      println(out, "<path d=\"M$(c(ps[1][1])),$(c(y))L$(through(ps)) $(c(ps[end][1])),$(c(y))Z\" fill=\"$colour\" fill-opacity=\"$(round(0.28m.size, digits=2))\"/>")
+      println(out, "<polyline points=\"$(through(ps))\" fill=\"none\" stroke=\"$colour\" stroke-opacity=\"$(round(m.size, digits=2))\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>")
+      println(out, "<line x1=\"$(c(m.at[1]))\" y1=\"$(c(y))\" x2=\"$(c(m.at[1]))\" y2=\"$(c(ridge_y(m, m.at[1])))\" stroke=\"$colour\" stroke-opacity=\"$(round(0.8m.size, digits=2))\" stroke-width=\"1\"/>")
     elseif m.kind == :cell
       # A square with no number has the colour of the page's lines. The others are the colour, as strong as their number.
       shade = m.size > 0 ? "fill=\"$colour\"" * (m.size < 1 ? " fill-opacity=\"$(round(m.size, digits=2))\"" : "") : "fill=\"$line\""
