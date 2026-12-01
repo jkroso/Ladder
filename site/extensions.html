@@ -4,371 +4,185 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Extensions — Ladder</title>
-  <meta name="description" content="Ladder is free. Extensions turn ordinary folders into email clients, film libraries, blogs, newspapers, and custom workspaces—without switching apps.">
+  <meta name="description" content="Ladder is free. Extensions teach your folders new kinds of behaviour, like an email client or a film library, and your files stay where they are.">
+  <meta property="og:title" content="Extensions — Ladder">
+  <meta property="og:description" content="Extensions teach your folders new kinds of behaviour, and your files stay where they are.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ladder.software/extensions.html">
+  <meta name="theme-color" content="#F3ECDA">
   <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="preload" href="assets/fonts/Literata.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/GeistMono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <a class="brand" href="index.html">
-        <img src="assets/icon.png" alt="Ladder icon" width="30" height="30">
-        <span>Ladder</span>
-      </a>
-
-      <nav class="nav-links" aria-label="Main navigation">
+  <header class="bar" id="bar">
+    <div class="bar-in">
+      <span class="crumbs"><a href="index.html">~</a><span class="sep">/</span><a href="index.html">ladder.software</a><span class="sep">/</span><span class="now" id="crumb-now" data-base="extensions">extensions</span></span>
+      <nav aria-label="Main">
         <a href="features.html">Features</a>
         <a href="agents.html">Agents</a>
         <a href="extensions.html" aria-current="page">Extensions</a>
-        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
-      </nav>
-
-      <div class="nav-actions">
-        <button class="level-toggle js-level-toggle" type="button" aria-pressed="false" title="Drop down a level to view Markdown source (⌘E)">
-          <svg class="icon-ladder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="7" y1="3" x2="7" y2="21"></line>
-            <line x1="17" y1="3" x2="17" y2="21"></line>
-            <line x1="7" y1="7" x2="17" y2="7"></line>
-            <line x1="7" y1="12" x2="17" y2="12"></line>
-            <line x1="7" y1="17" x2="17" y2="17"></line>
-          </svg>
-          <svg class="icon-snake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 18c0-3 3-4 7-4s7-1 7-4-3-4-7-4c-2.5 0-4.5.7-5.5 2"></path>
-            <circle cx="17.5" cy="7.5" r="0.8" fill="currentColor"></circle>
-          </svg>
-          <span class="level-label">Source</span>
-          <kbd>⌘E</kbd>
-        </button>
-
-        <a class="btn btn-primary btn-sm js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3v12"></path>
-            <path d="m7 11 5 5 5-5"></path>
-            <path d="M5 20h14"></path>
-          </svg>
-          <span>Download <span class="hide-xs">for Mac</span></span>
-        </a>
-
-        <button class="menu-btn" id="menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-drawer">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="4" y1="7" x2="20" y2="7"></line>
-            <line x1="4" y1="12" x2="20" y2="12"></line>
-            <line x1="4" y1="17" x2="20" y2="17"></line>
-          </svg>
-        </button>
-      </div>
-    </div>
-
-    <div class="mobile-drawer" id="mobile-drawer">
-      <nav aria-label="Mobile navigation">
-        <a href="index.html">Home</a>
-        <a href="features.html">Features</a>
-        <a href="agents.html">Agents</a>
-        <a href="extensions.html" aria-current="page">Extensions</a>
-        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/jkroso/Ladder">GitHub</a>
+        <a class="get-it js-download" href="https://github.com/jkroso/Ladder/releases/latest">Download</a>
       </nav>
     </div>
   </header>
 
-  <div class="source-banner" role="status">
-    <div class="container source-banner-inner">
-      <span><strong>Snake level · Markdown source.</strong> Press <kbd>⌘E</kbd> to climb back up to the rendered page.</span>
-      <button type="button" class="js-level-toggle">Climb back up</button>
-    </div>
-  </div>
-
   <main>
-    <section class="page-hero" data-md-section data-md-file="extensions.md">
-      <div class="container rendered-view">
-        <span class="kicker">Extensions &amp; Ecosystem</span>
-        <h1>Ladder is free. Extensions turn your folders into anything.</h1>
-        <p>
-          You don't install separate bloated apps that silo your files and invent their own shortcuts. Just as apps expand macOS or Windows, third-party extensions give any folder in Ladder new behaviour—while keeping everything local, composable, and AI-ready.
-        </p>
-        <div class="page-hero-actions">
-          <a class="btn btn-primary js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">Download Ladder Free</a>
-          <a class="btn btn-secondary" href="#makers">Build &amp; Sell Extensions</a>
+    <header class="head">
+      <h1 class="title">Extensions</h1>
+      <div>
+        <p class="lead">Ladder is free. Extensions teach your folders new kinds of behaviour, and your files stay where they are.</p>
+        <div class="links">
+          <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
+            <img src="assets/icon.png" alt="" width="46" height="46">
+            <span><span class="plain">Download for Mac</span><small>Free · <span class="js-version">v0.6.0</span> · Apple Silicon</small></span>
+          </a>
         </div>
       </div>
+    </header>
 
-      <template class="md-source">
----
-title: Extensions
-about: Turn any folder into a purpose-built tool without leaving Ladder
----
+    <div class="read">
+      <nav class="outline" aria-label="On this page">
+        <ol>
+          <i class="dot" aria-hidden="true"></i>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#available">Available</a></li>
+          <li><a href="#builtin">Built in</a></li>
+          <li><a href="#makers">Make your own</a></li>
+        </ol>
+        <p class="left" aria-live="off"></p>
+      </nav>
 
-# Ladder is free. Extensions turn your folders into anything.
+      <div>
+        <section class="sec" id="how" aria-labelledby="h-how">
+          <div class="sec-top">
+            <h2 id="h-how">How it works</h2>
+            <p class="lead">One command changes how a folder behaves.</p>
+            <p class="body">You don't install a separate app with its own keys and its own copy of your files. An extension gives one folder new behaviour, and everything else stays as it was.</p>
+            <ol class="steps demo">
+              <li><h3>Pick a folder</h3><p>Your ~/mail, ~/media or a project folder stays where it is. Nothing goes into a hidden database.</p></li>
+              <li><h3>Choose its kind</h3><p>Press ⌘⇧P and run Show Folder As. Pick a kind that's built in, or type the GitHub address of an extension. Choose Plain to go back. Your files don't change.</p></li>
+              <li><h3>Keep your keys</h3><p>Search, tabs, themes, ⌘E and Agent Mode work as before. The extension changes only what's special about that folder.</p></li>
+            </ol>
+            <p class="note">Ladder writes a small file called .ladder in the folder, and keeps the extension up to date.</p>
+          </div>
+        </section>
 
-Just as apps expand macOS or Windows, third-party extensions give any folder in Ladder new behaviour—while keeping everything local, composable, and AI-ready.
-      </template>
-    </section>
-
-    <!-- 1. HOW IT WORKS -->
-    <section class="section" data-md-section data-md-file="how-extensions-work.md">
-      <div class="container rendered-view">
-        <div class="section-head">
-          <span class="kicker">How It Works</span>
-          <h2>One command transforms any folder—without touching your files.</h2>
-          <p>
-            Open a folder, press <kbd>⌘⇧P</kbd>, and run <strong>Show Folder As</strong>. Choose a built-in kind or paste a GitHub address like <code>github.com/jkroso/Media.lad</code>. Ladder writes a tiny <code>.ladder</code> file in that folder and keeps the extension updated automatically.
-          </p>
-        </div>
-
-        <div class="cards-3">
-          <article class="card">
-            <span class="pill pill-accent" style="width:fit-content;">Step 1</span>
-            <h3>Pick any ordinary folder</h3>
-            <p>
-              Your <code>~/mail</code>, <code>~/media</code>, <code>~/blog</code>, or a client project folder stays right where it is on disk. Nothing gets imported into a hidden database.
-            </p>
-          </article>
-
-          <article class="card">
-            <span class="pill pill-accent" style="width:fit-content;">Step 2</span>
-            <h3>Attach a folder kind</h3>
-            <p>
-              Run <strong>Show Folder As</strong> from <kbd>⌘⇧P</kbd>. Pick a built-in view or install a third-party extension. Switch back to <em>Plain</em> anytime—your files never change.
-            </p>
-          </article>
-
-          <article class="card">
-            <span class="pill pill-accent" style="width:fit-content;">Step 3</span>
-            <h3>Keep every shortcut &amp; AI tool</h3>
-            <p>
-              Search, tabs, themes, <kbd>⌘E</kbd>, and Agent Mode (<kbd>⌘⇧A</kbd>) carry straight over. An extension only changes what's unique to that folder.
-            </p>
-          </article>
-        </div>
-      </div>
-
-      <template class="md-source">
-## How Folder Extensions Work
-
-1. **Pick any ordinary folder** on your Mac (`~/mail`, `~/media`, `~/blog`).
-2. **Run `Show Folder As`** via `⌘⇧P` (or add a `.ladder` file naming a built-in kind or GitHub repo like `github.com/jkroso/Mail.lad`).
-3. **Keep every shortcut & AI tool:** Tabs, search, themes, `⌘E`, and Agent Mode all carry over automatically.
-      </template>
-    </section>
-
-    <!-- 2. FEATURED & STORE EXTENSIONS -->
-    <section class="section section-bordered" data-md-section data-md-file="extension-catalog.md">
-      <div class="container rendered-view">
-        <div class="section-head">
-          <span class="kicker">Featured Extensions</span>
-          <h2>Live extensions today—and the Store taking shape.</h2>
-          <p>
-            Install open-source extensions from GitHub right now. Soon, the <strong>Ladder Extension Store</strong> will let you discover and buy third-party extensions in one click.
-          </p>
-        </div>
-
-        <div class="cards-2" style="margin-bottom:28px;">
-          <article class="card">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-              <h3>Mail.lad</h3>
-              <span class="pill pill-accent">Available on GitHub</span>
+        <section class="sec" id="available" aria-labelledby="h-available">
+          <div class="sec-top">
+            <h2 id="h-available">Available</h2>
+            <p class="lead">Two extensions are on GitHub now.</p>
+            <div class="demo folders">
+              <ul class="tree" role="tablist" aria-label="Extensions" data-tree="ext-view">
+                <li><button type="button" role="tab" data-fv="fv-media" aria-selected="true"><span class="twig">├</span><span>media</span><span class="kind">Media.lad</span></button></li>
+                <li><button type="button" role="tab" data-fv="fv-mail" aria-selected="false"><span class="twig">└</span><span>mail</span><span class="kind">Mail.lad</span></button></li>
+              </ul>
+              <div class="folder-view" id="ext-view">
+                <article class="card fv on" id="fv-media" role="tabpanel" aria-label="Media.lad">
+                  <p class="ttl">Films</p>
+                  <span class="path">~/media · Media.lad</span>
+                  <div class="posters">
+                    <div class="poster" style="background:#7A2E22"><b>Metropolis</b><small>1927</small><i class="seen" style="--p:62%" title="62% watched"></i></div>
+                    <div class="poster" style="background:#24384F"><b>The General</b><small>1926</small></div>
+                    <div class="poster" style="background:#5B4A1F"><b>Nosferatu</b><small>1922</small></div>
+                  </div>
+                  <p style="margin-top:18px;font-size:15px">A folder of films and shows becomes a library: a page of posters, a list of each show's episodes, and a player that knows how far you got. It plays from your own drive, with no subscription.</p>
+                  <a class="plain" style="font:400 13px var(--mono)" href="https://github.com/jkroso/Media.lad">github.com/jkroso/Media.lad</a>
+                </article>
+                <article class="card fv" id="fv-mail" role="tabpanel" aria-label="Mail.lad">
+                  <p class="ttl">Inbox</p>
+                  <span class="path">~/mail · Mail.lad</span>
+                  <ul class="inbox">
+                    <li><span class="dot"></span><span class="who">Priya</span><span class="sub"><b>Brackets</b>the 140 mm ones are back in stock</span><span class="when">9:41</span></li>
+                    <li><span class="dot"></span><span class="who">Council</span><span class="sub"><b>Inspection booked</b>Thursday, 10am</span><span class="when">8:02</span></li>
+                    <li><span class="dot read"></span><span class="who">Sam</span><span class="sub"><b>Re: the shed</b>power goes in on Friday</span><span class="when">Sun</span></li>
+                  </ul>
+                  <p style="margin-top:18px;font-size:15px">~/mail becomes an email client that you drive with the keyboard. Each message stays a file, so you can link to it from a page, search for it, or hand it to your AI.</p>
+                  <a class="plain" style="font:400 13px var(--mono)" href="https://github.com/jkroso/Mail.lad">github.com/jkroso/Mail.lad</a>
+                </article>
+              </div>
             </div>
-            <p>
-              Turns your <code>~/mail</code> folder into a clean, keyboard-first email client. Threads stay local files you can link from project pages, search globally, or triage with your AI agent.
-            </p>
-            <div class="card-meta">
-              <code>github.com/jkroso/Mail.lad</code>
-              <a href="https://github.com/jkroso/Mail.lad" target="_blank" rel="noopener">View repo →</a>
-            </div>
-          </article>
 
-          <article class="card">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-              <h3>Media.lad</h3>
-              <span class="pill pill-accent">Available on GitHub</span>
-            </div>
-            <p>
-              Turns your <code>~/media</code> folder into a Netflix-style poster wall for your films and series—playing straight from your local drive with zero subscription or cloud server.
-            </p>
-            <div class="card-meta">
-              <code>github.com/jkroso/Media.lad</code>
-              <a href="https://github.com/jkroso/Media.lad" target="_blank" rel="noopener">View repo →</a>
-            </div>
-          </article>
-        </div>
-
-        <div class="cards-3">
-          <article class="card card-recessed">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <h3>Finances &amp; Invoices</h3>
-              <span class="pill">Store concept</span>
-            </div>
-            <p>
-              A <code>~/finances</code> folder that reconciles bank CSVs, tracks GST/tax, and turns project takeoffs into client invoices.
-            </p>
-          </article>
-
-          <article class="card card-recessed">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <h3>Client CRM</h3>
-              <span class="pill">Store concept</span>
-            </div>
-            <p>
-              A <code>~/clients</code> folder linking contact cards, call recordings, transcripts, quotes, and follow-up tasks across every deal.
-            </p>
-          </article>
-
-          <article class="card card-recessed">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <h3>Music &amp; Podcasts</h3>
-              <span class="pill">Store concept</span>
-            </div>
-            <p>
-              An audio folder that behaves like a fast local library player with transcripts, chapters, and linked listening notes.
-            </p>
-          </article>
-        </div>
-      </div>
-
-      <template class="md-source">
-## Featured Extensions
-
-- **[Mail.lad](https://github.com/jkroso/Mail.lad)** — Turns `~/mail` into a fast, local-first email client.
-- **[Media.lad](https://github.com/jkroso/Media.lad)** — Turns `~/media` into a poster-wall film & show library.
-
-### Coming to the Ladder Extension Store
-- Finances & Invoices (`~/finances`)
-- Client CRM (`~/clients`)
-- Music & Podcast libraries
-      </template>
-    </section>
-
-    <!-- 3. BUILT-IN FOLDER KINDS -->
-    <section class="section section-bordered" data-md-section data-md-file="builtin-folders.md">
-      <div class="container rendered-view">
-        <div class="section-head">
-          <span class="kicker">Included Out of the Box</span>
-          <h2>Nine built-in folder kinds ship free with Ladder.</h2>
-          <p>
-            Ladder automatically recognises folders like Git repositories, Obsidian vaults, Downloads, and Pictures—and lets you assign any kind to any folder you like.
-          </p>
-        </div>
-
-        <div class="cards-3">
-          <article class="card">
-            <h3>Blog</h3>
-            <p>Typesets every post in Literata on cream paper, hides drafts, and publishes HTML to GitHub Pages in one click.</p>
-          </article>
-          <article class="card">
-            <h3>News</h3>
-            <p>A personal newspaper researched daily by your AI agents alongside RSS/Atom feeds and Apple Podcasts.</p>
-          </article>
-          <article class="card">
-            <h3>Git Repository</h3>
-            <p>Branch graph, changed-file badges, inline diff highlights, staging checkboxes, Push/Pull, and AI commit messages.</p>
-          </article>
-          <article class="card">
-            <h3>Notes Vault</h3>
-            <p>Full Obsidian-compatible wiki links, backlinks ("Linked from"), uncreated-link list, and orphan page finder.</p>
-          </article>
-          <article class="card">
-            <h3>Pictures &amp; Screenshots</h3>
-            <p>Month-grouped photo grid, interactive GPS map of where photos were taken, and on-device OCR text search.</p>
-          </article>
-          <article class="card">
-            <h3>Video &amp; Image Projects</h3>
-            <p>Dedicated <code>project.cut</code> timeline and <code>project.art</code> layered canvas folders that embed straight into pages.</p>
-          </article>
-          <article class="card">
-            <h3>Downloads</h3>
-            <p>Grouped by day like Finder, showing the exact website each downloaded file came from right beside its name.</p>
-          </article>
-          <article class="card">
-            <h3>Desktop</h3>
-            <p>Spatial icon canvas over your Mac wallpaper with Snap to Grid, drag-and-drop folders, and multi-select.</p>
-          </article>
-          <article class="card">
-            <h3>Book Reviews</h3>
-            <p>Dedicated review folder kind showing title, star ratings, and publication year automatically at the top of each note.</p>
-          </article>
-        </div>
-      </div>
-
-      <template class="md-source">
-## Nine Built-In Folder Kinds
-
-- **Blog** — Literata typesetting + one-click static Publish
-- **News** — Agent-written daily paper + RSS + Apple Podcasts
-- **Git Repository** — Commit graph, inline diffs, staging, Push/Pull, AI commit messages
-- **Notes Vault** — Wiki links, backlinks, missing links, orphan finder
-- **Pictures & Screenshots** — Photo map + on-device OCR search
-- **Video & Image Projects** — Native `project.cut` and `project.art` editors
-- **Downloads** — Day-grouped list with source website labels
-- **Desktop** — Spatial wallpaper icon layout
-- **Book Reviews** — Automatic title, stars, and year headers
-      </template>
-    </section>
-
-    <!-- 4. FOR MAKERS — BUILD & SELL -->
-    <section class="section section-bordered" id="makers" data-md-section data-md-file="build-extensions.md">
-      <div class="container rendered-view">
-        <div class="platform-band">
-          <div>
-            <span class="kicker">For Developers &amp; Makers</span>
-            <h2>Build an extension in a weekend—not a standalone Mac app in a year.</h2>
-            <p>
-              Ladder is free because the platform grows through third-party extensions. When you build for Ladder, you don't reinvent windows, tabs, file navigation, search, themes, auto-updates, or AI agents. You only write the view and behaviour that makes your folder special—and ship directly to Ladder users.
-            </p>
-            <div style="display:flex; gap:12px; flex-wrap:wrap;">
-              <a class="btn btn-primary" href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">Explore Ladder on GitHub</a>
-              <a class="btn btn-secondary" href="https://github.com/jkroso/Media.lad" target="_blank" rel="noopener">Inspect Media.lad source</a>
+            <div class="sub">
+              <h3>Ideas for the store</h3>
+              <p class="body">Soon, the Ladder Extension Store will let you find and buy extensions in one click. These are ideas for it. They aren't products yet.</p>
+              <ul class="rows">
+                <li><span class="name">Finances <span class="tag">idea</span></span><div class="what"><p>A ~/finances folder that matches bank CSV files, keeps track of GST and tax, and turns takeoffs into invoices.</p></div></li>
+                <li><span class="name">Clients <span class="tag">idea</span></span><div class="what"><p>A ~/clients folder that links contact cards, call recordings, transcripts, quotes and the tasks that follow each one.</p></div></li>
+                <li><span class="name">Music and podcasts <span class="tag">idea</span></span><div class="what"><p>A folder of sound that plays like a fast library, with transcripts, chapters and notes.</p></div></li>
+              </ul>
             </div>
           </div>
+        </section>
 
-          <div class="code-card" aria-label="Example .ladder file">
-<span class="tok-comment"># Any folder becomes a custom app with one file: .ladder</span>
-
-<span class="tok-fence">```julia</span>
-@use <span class="tok-str">"github.com/jkroso/Media.lad"</span> MediaDirectory
-MediaDirectory
-<span class="tok-fence">```</span>
-
-<span class="tok-comment"># Ladder fetches the extension, caches it,</span>
-<span class="tok-comment"># updates it automatically, and connects it</span>
-<span class="tok-comment"># to every shortcut, theme, and AI agent.</span></div>
-        </div>
-      </div>
-
-      <template class="md-source">
-## Build & Sell Extensions on Ladder
-
-Ladder is free—just like an operating system—and thrives on third-party extensions.
-
-- Skip rebuilding windows, tabs, search, themes, auto-updates, and AI integration.
-- Write only the folder behaviour and custom blocks that make your tool unique.
-- Distribute via GitHub today, and through the upcoming **Ladder Extension Store**.
-      </template>
-    </section>
-
-    <section class="section section-tight">
-      <div class="container">
-        <div class="download-band">
-          <h2>Start with Ladder free—add extensions as you go.</h2>
-          <p>Apple Silicon Mac · macOS 12 or later · Built-in auto-updates for Ladder and every extension you install.</p>
-          <div class="hero-cta">
-            <a class="btn btn-primary btn-lg js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">Download Ladder <span class="js-version">v0.6.0</span></a>
-            <a class="btn btn-secondary btn-lg" href="index.html">Back to Home</a>
+        <section class="sec" id="builtin" aria-labelledby="h-builtin">
+          <div class="sec-top">
+            <h2 id="h-builtin">Built in</h2>
+            <p class="lead">Nine kinds of folder come with Ladder.</p>
+            <p class="body">Ladder knows git repositories, Obsidian vaults, Downloads and Pictures by itself. You can give any folder any kind.</p>
+            <div class="demo kinds">
+              <div><span class="k">Blog</span><span class="w">Typeset posts, private drafts, and one click to publish to GitHub Pages.</span></div>
+              <div><span class="k">News</span><span class="w">A paper that your agents research each day, with your feeds and podcasts.</span></div>
+              <div><span class="k">Git</span><span class="w">A tree of branches, changed files, staging, push and pull, and commit messages from your AI.</span></div>
+              <div><span class="k">Notes</span><span class="w">Obsidian's wiki links, the pages that link to each page, and the pages that nothing links to.</span></div>
+              <div><span class="k">Pictures</span><span class="w">Photos by month, a map of where you took them, and search by the words in them.</span></div>
+              <div><span class="k">Projects</span><span class="w">Video timelines and layered pictures that any page can show.</span><span class="x">project.cut · project.art</span></div>
+              <div><span class="k">Downloads</span><span class="w">Grouped by day, with the site each file came from beside its name.</span></div>
+              <div><span class="k">Desktop</span><span class="w">Your icons over your wallpaper, with snap to grid and drag to move.</span></div>
+              <div><span class="k">Reviews</span><span class="w">The title, the stars and the year of each book, at the top of its note.</span></div>
+            </div>
           </div>
-        </div>
+        </section>
+
+        <section class="sec" id="makers" aria-labelledby="h-makers">
+          <div class="sec-top">
+            <h2 id="h-makers">Make your own</h2>
+            <p class="lead">Build an extension in a weekend, not a Mac app in a year.</p>
+            <p class="body">You don't write windows, tabs, search, themes, updates or agents. Ladder has them. You write only what makes your folder special, in Julia, and share it from GitHub.</p>
+            <p class="body">To Ladder, a folder is an object, and a kind of folder is a type. Media.lad gives the folders of a library their own types, and writes methods for them. A folder becomes a library with two lines in its own page:</p>
+            <div class="demo yours">
+              <div class="codecard">
+                <div class="h"><b>~/media/.ladder</b><span>the folder's own page</span></div>
+<pre>This folder is a media library.
+
+<span class="cm">```julia</span>
+<span class="kw">@use</span> <span class="st">"github.com/jkroso/Media.lad"</span> => Media
+Media.library(Ladder)
+<span class="cm">```</span></pre>
+              </div>
+              <ul class="ext">
+                <li><b>When</b><span>Ladder runs this code when it first meets the folder. Until then, Media.lad isn't loaded.</span></li>
+                <li><b>Updates</b><span>Ladder gets each extension's new code from GitHub, and loads it the next time it opens.</span></li>
+                <li><b>Look inside</b><span>Hold ⌘⌥ and click any part of Ladder to see the Julia code that draws it.</span></li>
+              </ul>
+            </div>
+            <p class="note"><a class="plain" href="https://github.com/jkroso/Media.lad">Read Media.lad's code</a> · <a class="plain" href="https://github.com/jkroso/Ladder">Ladder on GitHub</a></p>
+          </div>
+        </section>
       </div>
+    </div>
+
+    <section class="close" aria-labelledby="h-get">
+      <h2 id="h-get" class="vh">Download Ladder</h2>
+      <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
+        <img src="assets/icon.png" alt="" width="46" height="46">
+        <span><span class="plain">Download Ladder</span><small><span class="js-version">v0.6.0</span> · Apple Silicon · macOS 12+</small></span>
+      </a>
+      <p class="note">Free. Ladder and its extensions update themselves.</p>
+      <p class="next"><a class="plain" href="index.html">Back to the home page</a></p>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <span><strong>ladder.software</strong> · Free for Mac · Everything stays a local file.</span>
-      <div class="footer-links">
-        <a href="index.html">Home</a>
-        <a href="features.html">Features</a>
-        <a href="agents.html">Agents</a>
-        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/jkroso/Ladder/releases/latest" target="_blank" rel="noopener">Releases</a>
-      </div>
-    </div>
+  <footer class="foot">
+    <span>ladder.software · Free for Mac · Everything stays a file</span>
+    <nav aria-label="Footer">
+      <a class="plain" href="index.html">Home</a>
+      <a class="plain" href="features.html">Features</a>
+      <a class="plain" href="agents.html">Agents</a>
+      <a class="plain" href="https://github.com/jkroso/Ladder/releases">Releases</a>
+    </nav>
   </footer>
 
   <script src="js/main.js"></script>

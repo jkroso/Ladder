@@ -4,370 +4,230 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Features — Ladder</title>
-  <meta name="description" content="Explore everything Ladder does: live documents, inline sums, synced boards and schedules, native video, image, PDF and CAD editors, personal news, and one-click blogs.">
+  <meta name="description" content="The editors, levels, connected views, pages, folders and keys of Ladder, the app that opens every kind of file on your Mac.">
+  <meta property="og:title" content="Features — Ladder">
+  <meta property="og:description" content="Video, pictures, 3D parts, PDF plans, terminals, tables and pages, all in one app, each kept as a plain file.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ladder.software/features.html">
+  <meta name="theme-color" content="#F3ECDA">
   <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="preload" href="assets/fonts/Literata.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/GeistMono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <a class="brand" href="index.html">
-        <img src="assets/icon.png" alt="Ladder icon" width="30" height="30">
-        <span>Ladder</span>
-      </a>
-
-      <nav class="nav-links" aria-label="Main navigation">
+  <header class="bar" id="bar">
+    <div class="bar-in">
+      <span class="crumbs"><a href="index.html">~</a><span class="sep">/</span><a href="index.html">ladder.software</a><span class="sep">/</span><span class="now" id="crumb-now" data-base="features">features</span></span>
+      <nav aria-label="Main">
         <a href="features.html" aria-current="page">Features</a>
         <a href="agents.html">Agents</a>
         <a href="extensions.html">Extensions</a>
-        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
-      </nav>
-
-      <div class="nav-actions">
-        <button class="level-toggle js-level-toggle" type="button" aria-pressed="false" title="Drop down a level to view Markdown source (⌘E)">
-          <svg class="icon-ladder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="7" y1="3" x2="7" y2="21"></line>
-            <line x1="17" y1="3" x2="17" y2="21"></line>
-            <line x1="7" y1="7" x2="17" y2="7"></line>
-            <line x1="7" y1="12" x2="17" y2="12"></line>
-            <line x1="7" y1="17" x2="17" y2="17"></line>
-          </svg>
-          <svg class="icon-snake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 18c0-3 3-4 7-4s7-1 7-4-3-4-7-4c-2.5 0-4.5.7-5.5 2"></path>
-            <circle cx="17.5" cy="7.5" r="0.8" fill="currentColor"></circle>
-          </svg>
-          <span class="level-label">Source</span>
-          <kbd>⌘E</kbd>
-        </button>
-
-        <a class="btn btn-primary btn-sm js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3v12"></path>
-            <path d="m7 11 5 5 5-5"></path>
-            <path d="M5 20h14"></path>
-          </svg>
-          <span>Download <span class="hide-xs">for Mac</span></span>
-        </a>
-
-        <button class="menu-btn" id="menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-drawer">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="4" y1="7" x2="20" y2="7"></line>
-            <line x1="4" y1="12" x2="20" y2="12"></line>
-            <line x1="4" y1="17" x2="20" y2="17"></line>
-          </svg>
-        </button>
-      </div>
-    </div>
-
-    <div class="mobile-drawer" id="mobile-drawer">
-      <nav aria-label="Mobile navigation">
-        <a href="index.html">Home</a>
-        <a href="features.html" aria-current="page">Features</a>
-        <a href="agents.html">Agents</a>
-        <a href="extensions.html">Extensions</a>
-        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/jkroso/Ladder">GitHub</a>
+        <a class="get-it js-download" href="https://github.com/jkroso/Ladder/releases/latest">Download</a>
       </nav>
     </div>
   </header>
 
-  <div class="source-banner" role="status">
-    <div class="container source-banner-inner">
-      <span><strong>Snake level · Markdown source.</strong> Press <kbd>⌘E</kbd> to climb back up to the rendered tour.</span>
-      <button type="button" class="js-level-toggle">Climb back up</button>
-    </div>
-  </div>
-
   <main>
-    <section class="page-hero" data-md-section data-md-file="features.md">
-      <div class="container rendered-view">
-        <span class="kicker">Features &amp; Tour</span>
-        <h1>Everything your files can become—without leaving plain disk storage.</h1>
-        <p>
-          Ladder starts as a calm, fast writing and planning environment, then scales effortlessly into calculations, project schedules, media editing, 3D CAD, and personal publishing.
-        </p>
-        <div class="page-hero-actions">
-          <a class="btn btn-primary js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">Download Free for Mac</a>
-          <button type="button" class="btn btn-secondary js-level-toggle">Inspect this page with ⌘E</button>
+    <header class="head">
+      <h1 class="title">Features</h1>
+      <div>
+        <p class="lead">Ladder starts as a calm place to write and plan. Then it opens everything else on your Mac: tables, pictures, video, PDF plans, 3D parts and terminals.</p>
+        <div class="links">
+          <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
+            <img src="assets/icon.png" alt="" width="46" height="46">
+            <span><span class="plain">Download for Mac</span><small>Free · <span class="js-version">v0.6.0</span> · Apple Silicon</small></span>
+          </a>
         </div>
       </div>
+    </header>
 
-      <template class="md-source">
----
-title: Features & Tour
-about: Everything Ladder does on plain local files
----
+    <div class="read">
+      <nav class="outline" aria-label="On this page">
+        <ol>
+          <i class="dot" aria-hidden="true"></i>
+          <li><a href="#editors">Editors</a></li>
+          <li><a href="#levels">Levels</a></li>
+          <li><a href="#connected">Connected</a></li>
+          <li><a href="#pages">Pages</a></li>
+          <li><a href="#folders">Folders</a></li>
+          <li><a href="#keys">Keys</a></li>
+        </ol>
+        <p class="left" aria-live="off"></p>
+      </nav>
 
-# Everything your files can become—without leaving plain disk storage.
+      <div>
+        <section class="sec" id="editors" aria-labelledby="h-editors">
+          <div class="sec-top">
+            <h2 id="h-editors">Editors</h2>
+            <p class="lead">Every kind of file opens in Ladder, and any page can show it.</p>
+            <p class="body">You don't switch apps. Each editor keeps its work in a plain file in your folder, so you, git and your AI can all read it.</p>
+            <ul class="rows demo">
+              <li><span class="name">Video projects<small>project.cut</small></span><div class="what"><p>Make a folder of clips into a video project, with tracks, ripple and slip trims, titles with keyframes, and captions you can edit.</p><p>Ladder writes down what's said, on your Mac. Click a phrase to go to it, or delete a phrase to cut it from the video. ⌘E shows the whole timeline as text.</p></div></li>
+              <li><span class="name">Pictures<small>project.art</small></span><div class="what"><p>Open a PNG, JPEG, HEIC or WebP to crop it, draw arrows, add numbered callouts and change its colours with a live histogram.</p><p>macOS Vision removes the background in one click. It also finds text in the picture, so you can black out what's private.</p></div></li>
+              <li><span class="name">3D parts<small>*.sc · SolidCraft</small></span><div class="what"><p>Design parts with sketches, extrudes, fillets and holes. A size can be a Julia formula, or a number on one of your pages. Drag that number, and the part changes.</p></div></li>
+              <li><span class="name">PDF plans<small>takeoff</small></span><div class="what"><p>Count fittings, and measure lengths and areas off a plan, with windows cut out. Each corner snaps to the plan's lines, and the measures go into a table of costs.</p></div></li>
+              <li><span class="name">Terminals<small>*.vt</small></span><div class="what"><p>A shell that keeps its output and colours in a file in your folder, and starts again where it stopped.</p></div></li>
+              <li><span class="name">Tables and data<small>.csv .tsv .json</small></span><div class="what"><p>A CSV file opens as a table that you sort, filter and change. JSON opens as a tree that you open and close.</p></div></li>
+              <li><span class="name">Web pages<small>.html · any address</small></span><div class="what"><p>Ladder draws HTML with its own engine and runs the page's scripts. A page of yours can show a web page inside it, and you use it where it is.</p></div></li>
+            </ul>
+            <p class="note">Writing down what's said in a recording needs macOS 26 or later.</p>
+          </div>
+        </section>
 
-Ladder starts as a calm, fast writing and planning environment, then scales effortlessly into calculations, project schedules, media editing, 3D CAD, and personal publishing.
-      </template>
-    </section>
+        <section class="sec" id="levels" aria-labelledby="h-levels">
+          <div class="sec-top">
+            <h2 id="h-levels">Levels</h2>
+            <p class="lead">Every file has levels. You choose the one you work at.</p>
+            <p class="body">Rest the mouse on the ladder at the top right of Ladder's window, and it opens into a slider. Slide down from a table to its text, its hex and its bits. Slide from a page to its Markdown, or from a Julia result to LLVM and assembly. ⌘E goes down a level, and ⌘E again comes back up.</p>
+            <div class="demo levels" id="levels-demo" data-csv="Item,Qty,Each\nBrackets,4,12.50\nPine boards,6,18.00\nExterior paint,2,64.00\nScrews,1,9.95\n">
+              <div class="lv-bar">
+                <span><b>budget.csv</b></span>
+                <div class="lv-steps" role="group" aria-label="Level">
+                  <button type="button" data-lv="table" aria-pressed="true" data-note="The top level: budget.csv as a table.">Table</button>
+                  <button type="button" data-lv="text" aria-pressed="false" data-note="One level down: the lines of text that the file holds.">Text</button>
+                  <button type="button" data-lv="hex" aria-pressed="false" data-note="Lower: the file's bytes, in hexadecimal.">Hex</button>
+                  <button type="button" data-lv="bits" aria-pressed="false" data-note="The bottom: the first 48 bytes, as bits.">Bits</button>
+                </div>
+              </div>
+              <div class="lv-body">
+                <div class="lv on" data-lv="table">
+                  <table>
+                    <thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Each</th></tr></thead>
+                    <tbody><tr><td>Brackets</td><td class="n">4</td><td class="n">12.50</td></tr><tr><td>Pine boards</td><td class="n">6</td><td class="n">18.00</td></tr><tr><td>Exterior paint</td><td class="n">2</td><td class="n">64.00</td></tr><tr><td>Screws</td><td class="n">1</td><td class="n">9.95</td></tr></tbody>
+                  </table>
+                </div>
+                <div class="lv" data-lv="text"><pre id="lv-text"></pre></div>
+                <div class="lv" data-lv="hex"><pre id="lv-hex"></pre></div>
+                <div class="lv" data-lv="bits"><pre id="lv-bits"></pre></div>
+              </div>
+              <p class="lv-note" id="lv-note"></p>
+            </div>
+          </div>
+        </section>
 
-    <!-- 1. LADDER OF ABSTRACTION & LIVING DOCUMENTS -->
-    <section class="section" data-md-section data-md-file="documents.md">
-      <div class="container rendered-view">
-        <div class="section-head">
-          <span class="kicker">01 · Living Documents</span>
-          <h2>Clean while you write. Plain text whenever you look underneath.</h2>
-          <p>
-            Each line renders the way it reads—headings, bold, callouts, footnotes, tables, and embeds—with syntax characters kept out of sight until you press <kbd>⌘E</kbd>.
-          </p>
-        </div>
+        <section class="sec" id="connected" aria-labelledby="h-connected">
+          <div class="sec-top">
+            <h2 id="h-connected">Connected</h2>
+            <p class="lead">One set of facts, in every view.</p>
+            <p class="body">Change a number in a sentence, move a card on a board, or stretch a bar in a schedule. Ladder writes each change back into the file.</p>
 
-        <div class="cards-3">
-          <article class="card">
-            <h3>The Ladder of Abstraction</h3>
-            <p>
-              Hover the ladder at the top right to slide between levels: from a rendered page down to raw Markdown, from a CSV table down to text, hex, or bits, or from a Julia result down to LLVM and assembly.
-            </p>
-            <div class="card-meta"><span>Shortcut</span><kbd>⌘E</kbd></div>
-          </article>
-
-          <article class="card">
-            <h3>Live Transclusions</h3>
-            <p>
-              Embed a heading, table, or list from another page with <code>![[schedule#Tasks]]</code>. It isn't a copy—type in it here and the original file updates live. Copy and paste a whole block between pages to link it automatically.
-            </p>
-            <div class="card-meta"><span>Wiki links &amp; renames</span><span>Auto-updated</span></div>
-          </article>
-
-          <article class="card">
-            <h3>Margin Comments &amp; Slides</h3>
-            <p>
-              Highlight words and press <kbd>⌘⌥M</kbd> for Google Docs–style margin cards stored in standard CriticMarkup. Ready to present? Press <kbd>⌃⌘⇧P</kbd> to turn any page into full-screen slides.
-            </p>
-            <div class="card-meta"><span>Slides &amp; App mode</span><kbd>⌃⌘⇧P</kbd></div>
-          </article>
-        </div>
-      </div>
-
-      <template class="md-source">
-## 01 · Living Documents
-
-- **The Ladder of Abstraction (`⌘E`):** Slide between rendered UI, Markdown source, text, hex, and bits—or Julia values, LLVM, and assembly.
-- **Live Transclusions:** `![[schedule#Tasks]]` embeds live lines from another page. Edit here and the source file changes too.
-- **Margin Comments & Slides:** Select words and press `⌘⌥M` for `{==margin comments==}{>>like this<<}`. Press `⌃⌘⇧P` to present any page as slides.
-      </template>
-    </section>
-
-    <!-- 2. CALCULATIONS & CONNECTED VIEWS -->
-    <section class="section section-bordered" data-md-section data-md-file="calculations-and-views.md">
-      <div class="container rendered-view">
-        <div class="section-head">
-          <span class="kicker">02 · Live Numbers &amp; Connected Views</span>
-          <h2>One set of facts. Every view stays in sync.</h2>
-          <p>
-            Change a number in a sentence, drag a card on a board, or extend a bar on a timeline—Ladder writes every change straight back into the plain file.
-          </p>
-        </div>
-
-        <div class="cards-2">
-          <article class="card">
-            <h3>Draggable Inline Sums &amp; Sheets</h3>
-            <p>
-              Put live calculations straight inside your prose or in a <code>sheet</code> block. Numbers understand real units (metres, litres, kWh, AUD, USD). Drag any number with your mouse to watch every dependent sentence, table, chart, and 3D model recalculate in real time—or solve backwards with <code>?</code>.
-            </p>
-            <div class="code-card">Wall length = ? 12m
+            <div class="sub">
+              <h3>Numbers with units</h3>
+              <p class="body">A sum can sit in a sentence or in a sheet. It knows metres, litres, kilowatt-hours and dollars. Drag a number, and every sum, table, chart and 3D part that uses it follows. Put a <code>?</code> where Ladder should work a number out backwards.</p>
+              <div class="demo pair">
+                <article class="card" data-sheet aria-label="A page in Ladder: solar for the shed">
+                  <p class="ttl">Solar for the shed</p>
+                  <span class="path">~/shed/solar.md</span>
+                  <p>The panels make <span class="sum" data-name="kw" data-label="Size of the panels" data-value="6.6" data-step="0.1" data-min="1" data-max="20" data-fmt="n1|kW"></span> in full sun, for about <span class="sum" data-name="sun" data-label="Hours of sun a day" data-value="4.2" data-step="0.1" data-min="1" data-max="9" data-fmt="n1|hours"></span> a day. That's <span class="out" data-expr="kw * sun * 365" data-fmt="n0|kWh"></span> a year.</p>
+                  <p>Power costs <span class="sum" data-name="price" data-label="Price of power" data-value="0.30" data-step="0.01" data-min="0.05" data-max="0.8" data-fmt="cents|a kWh"></span>, so they save <span class="out" data-expr="kw * sun * 365 * price" data-fmt="money"></span> a year, and pay for themselves in <span class="out" data-expr="7400 / (kw * sun * 365 * price)" data-fmt="n1|years"></span>.</p>
+                </article>
+                <div class="codecard">
+                  <div class="h"><b>A sheet</b><span>? works it out backwards</span></div>
+<pre>Wall length = <span class="p">?</span> 12m
 Wall height = 2.4m
 Area = wall length * wall height
-Litres = area * 2 / (16m^2 / litre) = 6litre</div>
-          </article>
-
-          <article class="card">
-            <h3>Checklists → Boards → Schedules → Calendars</h3>
-            <p>
-              Write ordinary <code>- [ ]</code> tasks—even repeating ones like <code>every 3 months</code>. Drop a <code>board</code>, <code>schedule</code>, or <code>calendar</code> block on the page (or across an entire folder) and every view reflects the exact same items. Drag a Gantt bar or move a card, and your Markdown updates automatically.
-            </p>
-            <div class="code-card">- [ ] Pour slab 2026-12-01
-- [ ] Frame walls
-
-```schedule
-Pour slab | 2 days
-Frame walls | 4 days | after Pour slab
-```</div>
-          </article>
-
-          <article class="card">
-            <h3>Tables, CSV, JSON, Charts &amp; Forms</h3>
-            <p>
-              Open any <code>.csv</code> as a typed, sortable, filterable spreadsheet or embed it right inside a document. Draw bar, line, or pie charts directly from any table or sheet. Add <code>load</code>, <code>filter</code>, <code>form</code>, and <code>save</code> blocks to turn a plain page into a lightweight local tool.
-            </p>
-          </article>
-
-          <article class="card">
-            <h3>Diagrams, Sketches, Canvases &amp; Maps</h3>
-            <p>
-              Draw nine kinds of Mermaid diagrams natively (flowcharts, sequences, ER, Gantt, mind maps, timelines)—editable directly on the canvas—plus freehand <code>sketch</code> drawings, spatial <code>canvas</code> boards, interactive street maps, time logs, contact cards, and trackpad signatures.
-            </p>
-          </article>
-        </div>
-      </div>
-
-      <template class="md-source">
-## 02 · Live Numbers & Connected Views
-
-- **Inline Sums & Sheets:** Drag numbers with real units (`m`, `kWh`, `USD`, `AUD`) right inside prose; solve backwards with `?`.
-- **Synced Tasks:** Ordinary `- [ ]` tasks (including repeating tasks like `every 2 weeks`) drive `board`, `schedule`, and `calendar` blocks simultaneously.
-- **Data Blocks:** Native CSV & JSON editors, `chart` blocks (bars, lines, pie), `load`, `filter`, `form`, and `save`.
-- **Visual Blocks:** 9 Mermaid diagram types, `sketch`, `canvas`, `map`, `timelog`, `contact`, and `signature`.
-      </template>
-    </section>
-
-    <!-- 3. BUILT-IN MEDIA & ENGINEERING EDITORS -->
-    <section class="section section-bordered" id="editors" data-md-section data-md-file="native-editors.md">
-      <div class="container rendered-view">
-        <div class="section-head">
-          <span class="kicker">03 · Built-In Studio Editors</span>
-          <h2>Video, images, PDFs, 3D CAD, and terminals—no app switching required.</h2>
-          <p>
-            Every creative and technical file type opens natively in Ladder, embeds as a live <code>view</code> inside any page, and can be edited alongside your AI.
-          </p>
-        </div>
-
-        <div class="cards-2">
-          <article class="card">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-              <h3>Video Projects</h3>
-              <span class="pill pill-accent">project.cut</span>
+Litres = area * 2 / (16m^2 / litre) = 6litre</pre>
+                </div>
+              </div>
+              <div class="pair-legend"><span>Drag a number with a dashed line.</span><span>Ladder finds the wall length that makes 6 litres.</span></div>
             </div>
-            <p>
-              Turn any folder into a video project with multi-track clips, ripple/slip trimming, keyframed titles, and editable captions. Transcribe footage on-device—then click a phrase to seek or delete a phrase to cut the video. Press <kbd>⌘E</kbd> to edit the whole timeline as clean text.
-            </p>
-          </article>
 
-          <article class="card">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-              <h3>Layered Image Editor</h3>
-              <span class="pill pill-accent">project.art</span>
+            <div class="sub">
+              <h3>Tasks, boards, schedules and calendars</h3>
+              <p class="body">Write ordinary to-do items, even ones that repeat, like every 3 months. A board, a schedule or a calendar shows the same items, for one page or a whole folder. Move a card or drag a bar, and the file changes.</p>
+              <div class="demo codecard">
+                <div class="h"><b>~/shed/shed.md</b><span>the lines that the board and the schedule draw</span></div>
+<pre><span class="cm">- [ ]</span> Pour the slab 2026-12-01
+<span class="cm">- [ ]</span> Frame the walls
+
+<span class="cm">```schedule</span>
+Pour the slab | 2 days
+Frame the walls | 4 days | after Pour the slab
+<span class="cm">```</span></pre>
+              </div>
             </div>
-            <p>
-              Open any PNG, JPEG, HEIC, or WebP to crop, annotate, draw arrows, add step badges, adjust colour with a live RGB histogram, or beautify screenshots. Uses macOS Vision on-device for one-click <strong>Remove BG</strong> and <strong>OCR</strong> redaction of sensitive text.
-            </p>
-          </article>
 
-          <article class="card">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-              <h3>SolidCraft Parametric CAD</h3>
-              <span class="pill pill-accent">*.sc</span>
+            <div class="sub">
+              <h3>Tables, charts and forms</h3>
+              <p class="body">A CSV file is a table that you sort and filter, or show inside a page. Charts draw from any table: bars, lines, pies, heatmaps, treemaps and more. Load, filter, form and save blocks make a page into a small tool of your own.</p>
             </div>
-            <p>
-              View and edit parametric 3D designs right inside Ladder—complete with sketches, Extrude, Fillet, Hole, and Julia-powered dimension formulas. Parameters bind directly to sums in your documents, so dragging a number in prose resizes the 3D model live.
-            </p>
-          </article>
-
-          <article class="card">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-              <h3>PDF Takeoffs &amp; Persistent Terminals</h3>
-              <span class="pill pill-accent">takeoff · *.vt</span>
-            </div>
-            <p>
-              Snap-measure counts, cable lengths, and floor areas (with window cut-outs) directly off architectural PDFs into a live cost table. And open <code>.vt</code> files as real shell terminals that save their output, colours, and resumable commands right inside your folder.
-            </p>
-          </article>
-        </div>
-      </div>
-
-      <template class="md-source">
-## 03 · Built-In Studio Editors
-
-- **Video Projects (`project.cut`):** Multi-track timeline, transcript cutting, captions, MP4/ProRes/WebM/SRT export, and `⌘E` plain-text editing.
-- **Image Projects (`project.art`):** Layers, masks, live RGB histogram, annotations, macOS Vision Remove BG, and OCR redaction.
-- **SolidCraft CAD (`*.sc`):** Full parametric 3D editor whose parameters follow live sums in your Markdown documents.
-- **PDF Takeoffs & Terminals (`takeoff`, `*.vt`):** Vector-snapping plan measurements and persistent terminal files.
-      </template>
-    </section>
-
-    <!-- 4. NEWS, BLOG & NATIVE MAC CRAFT -->
-    <section class="section section-bordered" data-md-section data-md-file="publishing-and-craft.md">
-      <div class="container rendered-view">
-        <div class="section-head">
-          <span class="kicker">04 · Personal Media &amp; Mac Craft</span>
-          <h2>Your morning newspaper, your blog, and your Git repos—built in.</h2>
-        </div>
-
-        <div class="cards-3" style="margin-bottom: 36px;">
-          <article class="card">
-            <h3>Autonomous Daily News</h3>
-            <p>
-              Write your topics in <code>Interests.md</code> and add RSS feeds or Apple Podcasts. Once a day, agents research the web and typeset a calm newspaper front page—learning from your likes and reads in <code>feedback.csv</code>.
-            </p>
-          </article>
-
-          <article class="card">
-            <h3>One-Click Blog Publishing</h3>
-            <p>
-              Mark any folder as a <strong>Blog</strong>. Write posts in Literata on cream paper, keep drafts private with <code>draft: true</code>, and click <strong>Publish</strong> to generate static HTML and push straight to GitHub Pages.
-            </p>
-          </article>
-
-          <article class="card">
-            <h3>Git, Photos &amp; Page-as-App</h3>
-            <p>
-              Browse commit graphs, stage files, and let your AI draft commit messages. Search screenshots by the text inside them using on-device OCR. Run <strong>Show As App</strong> to float any page as a clean mini-tool.
-            </p>
-          </article>
-        </div>
-
-        <table class="shortcut-table" aria-label="Essential Ladder keyboard shortcuts">
-          <thead>
-            <tr>
-              <th>Shortcut</th>
-              <th>What it does</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td><kbd>⌘E</kbd></td><td>Drop down a level to edit raw Markdown/source, or climb back up</td></tr>
-            <tr><td><kbd>⌘⇧A</kbd></td><td>Open Agent Mode beside the current page, image, video, or CAD design</td></tr>
-            <tr><td><kbd>⌘⇧P</kbd></td><td>Command palette — run any command, switch themes, or change folder kind</td></tr>
-            <tr><td><kbd>⌘P</kbd> / <kbd>⌘O</kbd></td><td>Jump to any project or file in an instant</td></tr>
-            <tr><td><kbd>⌘Return</kbd></td><td>Send a collaborative page back to a waiting AI agent (or run Julia code)</td></tr>
-            <tr><td><kbd>⌃⌘⇧P</kbd></td><td>Present the current page as full-screen slides</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <template class="md-source">
-## 04 · Personal Media & Mac Craft
-
-- **Autonomous Daily News:** `~/News` combines agent reporting (`Interests.md` + `feedback.csv`), RSS/Atom feeds, and Apple Podcasts on one front page.
-- **One-Click Blog:** Typeset in Literata, keep drafts local, click **Publish** to build and push static HTML.
-- **Git, Pictures & Page-as-App:** Visual git panel with AI commit messages, OCR screenshot search, and frameless mini-app windows.
-
-| Shortcut | What it does |
-|---|---|
-| `⌘E` | Drop down to source or climb back up |
-| `⌘⇧A` | Toggle Agent Mode beside your file |
-| `⌘⇧P` | Open the command palette |
-| `⌘Return` | Send page to a waiting agent |
-| `⌃⌘⇧P` | Show page as slides |
-      </template>
-    </section>
-
-    <section class="section section-tight">
-      <div class="container">
-        <div class="download-band">
-          <h2>See how much lighter your Mac feels in one workspace.</h2>
-          <p>Free for Apple Silicon Macs. Includes the full interactive Welcome tour out of the box.</p>
-          <div class="hero-cta">
-            <a class="btn btn-primary btn-lg js-download-btn" href="https://github.com/jkroso/Ladder/releases/latest">Download Ladder <span class="js-version">v0.6.0</span></a>
-            <a class="btn btn-secondary btn-lg" href="agents.html">Next: Work with Agents →</a>
           </div>
-        </div>
+        </section>
+
+        <section class="sec" id="pages" aria-labelledby="h-pages">
+          <div class="sec-top">
+            <h2 id="h-pages">Pages</h2>
+            <p class="lead">Pages that hold more than words.</p>
+            <p class="body">Markdown is the most common kind of file in Ladder, so its pages do a lot. Each line shows the way it reads, and its marks stay out of sight until you press ⌘E.</p>
+            <div class="demo blocks">
+              <div><b>Parts of other pages</b><span>Show a heading, a table or a list from another page. Type in it, and the other file changes.</span></div>
+              <div><b>Comments in the margin</b><span>Select words and press ⌘⌥M. The comments are saved in the file as CriticMarkup.</span></div>
+              <div><b>Slides</b><span>Press ⌃⌘⇧P to show any page as full-screen slides.</span></div>
+              <div><b>Diagrams</b><span>Nine kinds of Mermaid diagram, which you change where they're drawn.</span></div>
+              <div><b>Sketches and canvases</b><span>Draw by hand, or lay out cards on a board.</span></div>
+              <div><b>Maps</b><span>Street maps that you move and zoom.</span></div>
+              <div><b>Time logs and contacts</b><span>Log hours against tasks, and keep contact cards.</span></div>
+              <div><b>Signatures</b><span>Sign with the trackpad, on the page.</span></div>
+              <div><b>Code that runs</b><span>Julia code runs where it is, and shows what it comes to.</span></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="sec" id="folders" aria-labelledby="h-folders">
+          <div class="sec-top">
+            <h2 id="h-folders">Folders</h2>
+            <p class="lead">Folders that know what they hold.</p>
+            <ul class="rows demo">
+              <li><span class="name">News<small>~/News</small></span><div class="what"><p>Write what you care about in Interests.md, and add RSS feeds or Apple Podcasts. Each day, agents research the news and set it as a front page. They learn from what you read and like.</p></div></li>
+              <li><span class="name">Blog<small>~/blog</small></span><div class="what"><p>Mark a folder as a blog. Keep a post private with <code>draft: true</code>. Click Publish, and Ladder makes the HTML and pushes it to GitHub Pages.</p></div></li>
+              <li><span class="name">Git<small>any repository</small></span><div class="what"><p>See the tree of commits, stage files, and let your AI write the commit message.</p></div></li>
+              <li><span class="name">Pictures<small>~/Pictures</small></span><div class="what"><p>Search your screenshots by the words in them. macOS reads the text, on your Mac.</p></div></li>
+              <li><span class="name">A page as an app<small>Show As App</small></span><div class="what"><p>Show any page in a small window of its own, like a tool.</p></div></li>
+            </ul>
+            <p class="note"><a class="plain" href="extensions.html#builtin">All nine kinds of folder, and extensions that add more</a></p>
+          </div>
+        </section>
+
+        <section class="sec" id="keys" aria-labelledby="h-keys">
+          <div class="sec-top">
+            <h2 id="h-keys">Keys</h2>
+            <p class="lead">A few keys go a long way.</p>
+            <table class="keys demo">
+              <tbody>
+                <tr><th scope="row">⌘E</th><td>Go down a level to the file's text, or back up.</td></tr>
+                <tr><th scope="row">⌘⇧A</th><td>Open Agent Mode beside a page, a picture, a video or a 3D part.</td></tr>
+                <tr><th scope="row">⌘⇧P</th><td>Run any command, change the theme, or set a folder's kind.</td></tr>
+                <tr><th scope="row">⌘P · ⌘O</th><td>Go to any project or file.</td></tr>
+                <tr><th scope="row">⌘Return</th><td>Send a page back to a waiting agent, or run Julia code.</td></tr>
+                <tr><th scope="row">⌃⌘⇧P</th><td>Show the page as full-screen slides.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
+    </div>
+
+    <section class="close" aria-labelledby="h-get">
+      <h2 id="h-get" class="vh">Download Ladder</h2>
+      <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
+        <img src="assets/icon.png" alt="" width="46" height="46">
+        <span><span class="plain">Download Ladder</span><small><span class="js-version">v0.6.0</span> · Apple Silicon · macOS 12+</small></span>
+      </a>
+      <p class="note">Free. It opens on a Welcome page where you can try everything.</p>
+      <p class="next"><a class="plain" href="agents.html">Next: working with agents →</a></p>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <span><strong>ladder.software</strong> · Free for Mac · Everything stays a local file.</span>
-      <div class="footer-links">
-        <a href="index.html">Home</a>
-        <a href="agents.html">Agents</a>
-        <a href="extensions.html">Extensions</a>
-        <a href="https://github.com/jkroso/Ladder" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/jkroso/Ladder/releases/latest" target="_blank" rel="noopener">Releases</a>
-      </div>
-    </div>
+  <footer class="foot">
+    <span>ladder.software · Free for Mac · Everything stays a file</span>
+    <nav aria-label="Footer">
+      <a class="plain" href="index.html">Home</a>
+      <a class="plain" href="agents.html">Agents</a>
+      <a class="plain" href="extensions.html">Extensions</a>
+      <a class="plain" href="https://github.com/jkroso/Ladder/releases">Releases</a>
+    </nav>
   </footer>
 
   <script src="js/main.js"></script>

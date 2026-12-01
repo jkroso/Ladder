@@ -1,0 +1,113 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-01T05:49:16.097Z",
+        "reason": "Agent: open face closest to SF Mono, the font Ladder draws code in; the brief (nodes-web.com) sets its text in a monospace"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "site/drafts/**"
+        ],
+        "createdAt": "2026-12-01T05:49:16.124Z",
+        "reason": "User asked for the styling of nodes-web.com, whose page is #EDEAE1 paper; B and C set Sepia and Night grounds the detector does not read"
+      },
+      {
+        "rule": "layout-transition",
+        "value": "*",
+        "files": [
+          "site/drafts/**"
+        ],
+        "createdAt": "2026-12-01T05:49:16.149Z",
+        "reason": "Agent: the task demo morphs three items between a list, a board and a schedule; their width changes how text wraps, so transform cannot stand in"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/drafts/**"
+        ],
+        "createdAt": "2026-12-01T05:49:16.175Z",
+        "reason": "Agent: split panes, the video frame and the timeline screen are edge-to-edge frames; each child carries its own padding"
+      },
+      {
+        "rule": "all-caps-body",
+        "value": "*",
+        "files": [
+          "site/drafts/**"
+        ],
+        "createdAt": "2026-12-01T05:49:16.200Z",
+        "reason": "Agent: one 34-character label under the download link, as nodes-web.com sets MAC APP STORE"
+      },
+      {
+        "rule": "tiny-text",
+        "value": "*",
+        "files": [
+          "site/drafts/**"
+        ],
+        "createdAt": "2026-12-01T05:49:28.708Z",
+        "reason": "Agent: 11px uppercase section and pane labels, the size nodes-web.com uses for its section labels; body text is 13.5px or more"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "site/drafts/c-night.html"
+        ],
+        "createdAt": "2026-12-01T05:50:01.737Z",
+        "reason": "Agent: false reading checked in Chrome; the text #F1EEE7 sits on #1E1E20 and no element in c-night has the #EDE9DF ground the detector assumes from base.css"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "site/*.html"
+        ],
+        "createdAt": "2026-12-01T06:25:09.197Z",
+        "reason": "User confirmed 2026-12-01: chose Ladder's Sepia theme (#F3ECDA) for the site"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/*.html"
+        ],
+        "createdAt": "2026-12-01T06:25:09.314Z",
+        "reason": "Agent: window, video, plan sheet, timeline screen and compare frames run edge to edge; each child carries its own padding, and bar text is centred in a 38px bar"
+      },
+      {
+        "rule": "tiny-text",
+        "value": "*",
+        "files": [
+          "site/*.html"
+        ],
+        "createdAt": "2026-12-01T06:25:09.342Z",
+        "reason": "Agent: 11px uppercase labels and small file-view labels inside mock windows; body text is 13.5px or more"
+      },
+      {
+        "rule": "all-caps-body",
+        "value": "*",
+        "files": [
+          "site/*.html"
+        ],
+        "createdAt": "2026-12-01T06:25:09.369Z",
+        "reason": "Agent: one 34-character label under each download link, as nodes-web.com sets MAC APP STORE"
+      },
+      {
+        "rule": "layout-transition",
+        "value": "*",
+        "files": [
+          "site/css/style.css"
+        ],
+        "createdAt": "2026-12-01T06:25:09.396Z",
+        "reason": "Agent: the agent demo closes the pauses in a timeline; the clips' widths change, so transform cannot stand in"
+      }
+    ]
+  }
+}
