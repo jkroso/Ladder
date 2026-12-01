@@ -650,6 +650,8 @@ end
   (; frames, click, shot) = drive(w)
   v.side_tab = :none
   frames()
+  # The toolbar has no tab for the Transcript panel. The toast and the clip's menu open it.
+  @test haskey(v.parts, (:side_tab, :inspector)) && !haskey(v.parts, (:side_tab, :transcript))
   doc = VideoViews.load!(v)
   find(id) = doc.cut.clips[findfirst(c -> c.id == id, doc.cut.clips)]
   # A job that runs, which is a program that sleeps and has written that it's 40% done: no real transcription starts

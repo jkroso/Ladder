@@ -3714,7 +3714,7 @@ function describe_topbar(v::VideoView)
     (corner > 0px ? (Box(width(corner), height(28px)),) : ())...,
     grip,
     (media_elsewhere(v) ? () : (tab_btn(:media, "Media"),))...,
-    tab_btn(:transcript, "Transcript"),
+    # The Transcript panel has no tab: Show Transcript in a clip's menu or in the toast of a transcription opens it
     tab_btn(:inspector, "Inspector"),
     Box(width(1px), height(18px), background(t.line)),
     # Export, Undo, Redo and Save are symbols, as square as they are tall, with their names in their tips
