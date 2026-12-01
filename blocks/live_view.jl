@@ -219,7 +219,9 @@ describe(s::Shown) = begin
     what !== nothing && what[1] == :node && zoomed_node(e, s.value) && return Column(width(grow=grow), Alignment.Start, held_room(e))
     inner = s.value isa SemanticUI ? Base.invokelatest(convert, GeometricUI, s.value) : redescribe!(detach!(s.value), t, was)
     what === nothing || (inner = fillable(s, what, inner, wide=fill_wide(s.value)))
-    s.inline ? Row(width(grow=grow), Alignment.Center, inner) : Column(width(grow=grow), Alignment.Start, inner)
+    # A diagram that's narrower than the page is in the middle of it
+    s.inline ? Row(width(grow=grow), Alignment.Center, inner) :
+      Column(width(grow=grow), what !== nothing && what[1] == :diagram ? Alignment.Center : Alignment.Start, inner)
   end
 end
 

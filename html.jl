@@ -173,7 +173,7 @@ th { background: #f1ede2; }
 img, video { max-width: 100%; }
 video { display: block; max-height: 70vh; }
 .diagram { margin: 1em 0; }
-.diagram svg { display: block; max-width: 100%; height: auto; }
+.diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 hr { border: 0; border-top: 1px solid #d8d0bd; margin: 2em 0; }
 li.todo { list-style: none; margin-left: -1.4em; }
 .footnotes { font-size: 0.88em; color: #6b6259; border-top: 1px solid #d8d0bd; margin-top: 3em; }

@@ -89,6 +89,14 @@ diagrams(e) = Dict(n.value.code => n for n in values(e.nodes) if n isa K.Shown &
 end
 shot("kinds.png")
 
+@testset "a $name narrower than the page is in the middle of it" for (name, (good, bad)) in KINDS
+  s = diagrams(e)[good]
+  page, picture = rect(s), rect(s.value)
+  middle_x(r) = K.num(r.left + r.width / 2)
+  @test abs(middle_x(picture) - middle_x(page)) <= 1
+  name == "erDiagram" && @test K.num(picture.width) < K.num(page.width) - 100
+end
+
 @testset "a click and a key on a $name change nothing" for (name, (good, bad)) in KINDS
   lines = copy(e.buf.lines)
   s = diagrams(e)[good]
@@ -115,6 +123,8 @@ end
   out = K.page_html(e)
   @test count("<div class=\"diagram\">", out) == length(KINDS)
   @test count(r"<svg viewBox=\"0 0 \d+ \d+\"", out) == length(KINDS)
+  # A diagram narrower than the page is in the middle of it, as in the editor
+  @test occursin(r"\.diagram svg \{[^}]*margin: 0 auto", out)
   for (name, (good, bad)) in KINDS
     svg = K.diagram_svg(good)
     # Its lines and its words are all shapes, so it looks the same where the font isn't
