@@ -800,7 +800,7 @@ A code block in the language `chart` draws the numbers of a table. It draws the 
 title: Sales and costs
 ```
 
-The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a ridgeline, a waffle, a slope chart, a treemap, a sunburst or sparklines. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
+The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a ridgeline, a violin chart, a waffle, a slope chart, a treemap, a sunburst or sparklines. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
 
 A line in the block can say more. `show: Sales` draws only that column. `by: Month` names the column whose words go under the bars. `from: Spreadsheets` draws the first table under that heading. A chart can hold its own rows too, with a `|` between the cells. To see the block's lines, hold ⌥ and click the chart.
 
@@ -863,6 +863,26 @@ Mon | Tue | Wed | Thu | Fri
 ```
 
 A table can have a row for each number instead, with a column that names each number's group, like the month beside each day's highest temperature. Those words repeat, and the ridgeline has a line for each of them: a ridge for each month. It takes the first column whose words repeat, or the column that `by` names.
+
+A violin chart shows the same as a ridgeline, with its columns side by side: a violin for each, wider where more of its numbers are. The box in a violin holds the middle half of its numbers, and the dot in the box is the median. A violin chart suits a few columns, and a ridgeline suits many. A table with a row for each number has a violin for each group, as a ridgeline has a ridge.
+
+```chart
+kind: violin
+title: Seconds to open the app
+y: Seconds
+
+Old phone | New phone | Laptop
+3.4 | 1.4 | 0.9
+2.9 | 1.2 | 0.8
+4.1 | 1.6 | 1.0
+3.1 | 1.3 | 0.7
+3.8 | 1.9 | 0.9
+2.7 | 1.1 | 1.3
+3.3 | 1.5 | 0.8
+4.6 | 1.4 | 0.9
+3.0 | 2.4 | 1.1
+3.5 | 1.3 | 0.8
+```
 
 A waffle is a square of a hundred cells, and each cell is one hundredth of the whole. Each row of the table fills its share of the cells, column by column from the bottom left, in the order of the table. The list beside it gives each row's share. A table with several columns of numbers has a tab for each column, at the right of the waffle's top. Click a tab, and the cells fly to their new rows. Move the mouse over a cell, or over a row of the list, to see its number:
 

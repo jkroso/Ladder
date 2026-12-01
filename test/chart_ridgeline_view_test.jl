@@ -1,4 +1,4 @@
-# Tests for a ridgeline in a window: its height, the ridge under the mouse, and its tabs. Run them with
+# Tests for a ridgeline and a violin chart in a window: their height, the shape under the mouse, and their tabs. Run them with
 # `KIP_FROZEN=1 julia -O0 --project=. test/chart_ridgeline_view_test.jl`. Set `LADDER_SHOTS` to a folder,
 # and they save a picture of each ridgeline there.
 
@@ -42,6 +42,11 @@ $(join(rows, "\n"))
 kind: ridgeline
 title: Daily highs
 ```
+
+```chart
+kind: violin
+title: Daily highs
+```
 """)
 
 const e = K.build_editor(page)
@@ -82,4 +87,25 @@ end
   @test [r.at[2] for r in ridges(v)] == [r.at[2] for r in zurich] && all(k -> ridges(v)[k].at[1] > zurich[k].at[1], 1:12)
   sleep(1); frames(2)
   shot("ridgeline tabs")
+end
+
+@testset "a violin chart has a violin for each group, side by side" begin
+  v = show_chart(3)
+  d = K.shown!(v)
+  violins(v) = filter(m -> m.kind == :violin, v.marks)
+  @test d.problem == "" && length(violins(v)) == 12 && K.plot_height(v) == px(C.violin_tall(d))
+  @test K.CHART_KINDS[K.chart_kind_place(v)][2] == "symmetry-vertical"
+  # The mouse on July's violin picks it, and says its median
+  jul = violins(v)[7]
+  at((v.box[1] + jul.at[1], v.box[2] + jul.at[2])); frames(2)
+  hot = K.chart_hit(v)
+  @test hot !== nothing && hot.kind == :violin && startswith(C.said(d, hot), "Jul:  median")
+  shot("violin")
+  # Lisbon's tab puts each violin higher, as Lisbon is warmer
+  zurich = violins(v)
+  at((5, 5)); frames(2)
+  click(middle(rect(v.parts[(:tab, 2)]))); frames(2)
+  @test K.chart_tab(v) == 2 && all(m -> m.series == 2, violins(v)) && all(k -> violins(v)[k].at[2] < zurich[k].at[2], 1:12)
+  sleep(1); frames(2)
+  shot("violin tabs")
 end

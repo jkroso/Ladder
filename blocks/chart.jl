@@ -77,6 +77,13 @@
 # a tab for each column, like the towns of the same days, and each ridge
 # changes its shape to the new column's when the tab changes.
 #
+# A violin chart (`kind: violin`) shows the same as a ridgeline, with its
+# groups side by side: a violin for each group, wider where more of its numbers
+# are, on both sides of a line up its middle. A box in each violin goes from
+# its first quartile to its third, with a dot at its median. The numbers go up
+# the left. It finds its groups, and has its tabs, as a ridgeline does. It suits
+# a few groups, and a ridgeline suits many.
+#
 # A treemap (`kind: treemap`) has a box for each row, as big as its number.
 # A sunburst (`kind: sunburst`) has a ring, and an arc of it for each row, as
 # long as its number. Both show groups in groups: the columns of words at the
@@ -112,12 +119,12 @@ const CHART = "chart"
 "The kinds of chart, and the words that a block can name each one by"
 const KINDS = (bars=("bars", "bar", "columns", "column"), lines=("lines", "line"), pie=("pie", "pies"),
                heatmap=("heatmap", "heat map", "heatmaps", "heat"), waffle=("waffle", "waffles"), slope=("slope", "slopes", "slopegraph"),
-               ridgeline=("ridgeline", "ridgelines", "ridges", "ridge", "joyplot"),
+               ridgeline=("ridgeline", "ridgelines", "ridges", "ridge", "joyplot"), violin=("violin", "violins", "violin plot"),
                treemap=("treemap", "tree map", "treemaps"), sunburst=("sunburst", "sunbursts"), doughnut=("doughnut", "donut", "doughnuts", "donuts"),
                sparkline=("sparkline", "sparklines", "spark"))
 
 mutable struct Chart
-  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle, :slope, :ridgeline, :treemap, :sunburst or :doughnut
+  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle, :slope, :ridgeline, :violin, :treemap, :sunburst or :doughnut
   title::String
   by::String                     # the column whose words name each bar, or "" for the first column that isn't numbers
   show::Vector{String}           # the columns to draw, or none for every column of numbers
@@ -345,8 +352,8 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
     idx = [i for i in eachindex(body) if !isempty(cell(body[i], k)) || reading(amount_at(origin + i - 1, k)) !== nothing]
     !isempty(idx) && 2count(i -> readat(i, k) !== nothing, idx) > length(idx)
   end
-  ridged = c.kind == :ridgeline
-  # A ridgeline's groups are the first column of words that repeat, like the month of each day
+  ridged = c.kind in (:ridgeline, :violin)
+  # A ridgeline's or a violin chart's groups are the first column of words that repeat, like the month of each day
   grouping(k) = !numeric(k) && (!ridged || repeated(filter(!isempty, column(k))))
   # `by` can name several columns, with commas between them: the groups of a treemap or a sunburst, the biggest first,
   # then the column that names each row. Without it, a treemap's or a sunburst's groups are the columns of words at its left.
@@ -402,8 +409,9 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
                    Union{Nothing,Float64}[n === nothing ? nothing : n[1] for n in found[:, j]], own(j, 2), own(j, 3)) for (j, k) in enumerate(shown)]
   kept = first(series, most)
   alone = length(kept) == 1 ? kept[1].name : ""
-  # A ridgeline has its numbers along the bottom, and the name of its groups over them
-  under, side = ridged ? (alone, by !== nothing && repeated(labels) ? head[by] : "") : (by === nothing ? "" : head[by], alone)
+  # A ridgeline has its numbers along the bottom, and the name of its groups over them. A violin chart has its groups along the bottom.
+  grouped_by = by !== nothing && repeated(labels) ? head[by] : ""
+  under, side = c.kind == :ridgeline ? (alone, grouped_by) : c.kind == :violin ? (grouped_by, alone) : (by === nothing ? "" : head[by], alone)
   # A treemap or a sunburst calls its whole by its biggest groups, like All regions
   c.kind in TREE_KINDS && !isempty(levels) && (under = head[levels[1]])
   d = Data(labels, kept, length(before) == 1 ? before[1] : "", length(after) == 1 ? after[1] : "", "", max(length(series) - most, 0), nothing, Int[],
@@ -449,7 +457,7 @@ joined(c::Chart, ds::Vector{Data}, names::Vector{String}; most::Int=MOST) = begi
   missed = [n for n in c.show if !any(d -> any(s -> same(s.name, n), d.series), ds)]
   isempty(missed) || return nothing_to_draw("No table has a column called “$(missed[1])”.")
   # A ridgeline's rows in groups stay as they are, each table's after the last, so that no two rows with one name become one
-  stacked = c.kind == :ridgeline && any(grouped, ds)
+  stacked = c.kind in (:ridgeline, :violin) && any(grouped, ds)
   labels = stacked ? String[l for d in ds for l in d.labels] : unique(l for d in ds for l in d.labels)
   stacked || all(isnumber, labels) && sort!(labels, by=l -> number(l)[1])
   place = Dict(l => k for (k, l) in enumerate(labels))
@@ -514,14 +522,14 @@ end
 What a chart of `d` can switch between, with tabs at its top: the name of each
 view, and the columns that it draws. A waffle shows one column at a time. A
 slope chart of several tables shows one table at a time, when each table has
-two columns of numbers or more. A ridgeline of rows in groups shows one column
-at a time, like the towns of the same days. Any other chart has one view, of
-every column.
+two columns of numbers or more. A ridgeline or a violin chart of rows in groups
+shows one column at a time, like the towns of the same days. Any other chart has
+one view, of every column.
 """
 tabs(d::Data, kind::Symbol) = begin
   n = length(d.series)
   kind == :waffle && n > 0 && return [(column_name(d, j), [j]) for j in 1:n]
-  kind == :ridgeline && n > 1 && grouped(d) && return [(column_name(d, j), [j]) for j in 1:n]
+  kind in (:ridgeline, :violin) && n > 1 && grouped(d) && return [(column_name(d, j), [j]) for j in 1:n]
   if kind == :slope && !isempty(d.tables)
     views = [(t, [j for j in 1:n if d.tables[j] == t]) for t in unique(d.tables)]
     length(views) > 1 && all(v -> length(v[2]) >= 2, views) && return views
@@ -652,6 +660,7 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:rule`: its two ends. `style` is `:strong` for the line of 0.
 - `:swatch`: its left, top, width and height. With `style` `:ramp`, `size` is how strong its colour is, up to 1.
 - `:ridge`: a ridge of a ridgeline: the x of its median, the y of the line that it stands on, then the x of its first and third quartiles. `points` is its outline from left to right, `size` is how strong its colour is, up to 1, and `text` says what its numbers are.
+- `:violin`: a violin of a violin chart: the x of its middle, then the y of its median, its first quartile and its third. `points` is its outline, up its right side and down its left, `size` is how strong its colour is, up to 1, and `text` says what its numbers are.
 - `:tile`: a box of a treemap: its left, top, width and height. `size` is how strong its colour is, from 0 to 1. `style` is `:group` for the pale box of a group, `:tile` for a part, or `:key` for a shade of the key under it. `text` is what the mouse over it says.
 - `:arc`: a part of a ring of a sunburst or a doughnut: the middle of its rings, then the two angles that it's between. `points` is its outline, `size` is how strong its colour is, and `text` is what the mouse over it says. `style` is `:apart` for a doughnut's, which have wider gaps between them.
 - `:chevron`: the › between two names over a treemap or a sunburst: its middle, then how far it reaches to the left and up and down.
@@ -756,6 +765,7 @@ plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=S
   end
   kind == :pie && return pie(d, wide, tall, measure)
   kind == :ridgeline && return ridgeline(d, wide, tall, measure; columns=tabs(d, kind)[clamp(tab, 1, length(tabs(d, kind)))][2])
+  kind == :violin && return violins(d, wide, tall, measure; columns=tabs(d, kind)[clamp(tab, 1, length(tabs(d, kind)))][2])
   kind == :heatmap && return d.days_from === nothing ? grid(d, wide, tall, measure) : calendar(d, wide, tall, measure)
   marks, top = legend(d, wide, measure)
   top += 18
@@ -1135,6 +1145,63 @@ numbers.
 ridge_height(d::Data) = RIDGE_HEAD + (max(length(ridge_lines(d)), 1) - 1 + RIDGE_RISE) * RIDGE_ROW + 26 + (isempty(d.x) ? 0.0 : AXIS_H)
 
 """
+What a ridgeline or a violin chart of `d` draws, worked out from every column
+of numbers: each group of numbers that has some (see `ridge_groups`), how thick
+its numbers are at each place of `xs`, its median, and the thickest that any
+group gets. `xs` go from `a` to `b`, a little past the least number and the
+most, for the tails of the curves. `hs` holds how wide each group's bell curves
+are (see `bandwidth`). `least` and `greatest` are the least median and the
+greatest. As they come from every column, a tab changes only the shapes,
+and not where the numbers go. It's nothing when there are no numbers.
+"""
+spreads(d::Data) = begin
+  every = filter(g -> !isempty(g.values), ridge_groups(d))
+  isempty(every) && return nothing
+  lo, hi = extrema(v for g in every for v in g.values)
+  span = hi > lo ? hi - lo : max(abs(lo), 1.0)
+  hs = [bandwidth(g.values, span / 40) for g in every]
+  pad = min(3maximum(hs), 0.25span)
+  a, b = lo - pad, hi + pad
+  xs = range(a, b, length=RIDGE_STEPS)
+  thick = [density(g.values, xs, h) for (g, h) in zip(every, hs)]
+  peak = maximum(maximum, thick)
+  medians = [quantile(g.values, 0.5) for g in every]
+  (; every, a, b, xs, hs, thick, peak=peak > 0 ? peak : 1.0, medians, least=minimum(medians), greatest=maximum(medians))
+end
+
+"How strong the colour of a group of `s` whose median is `m` is: `RIDGE_FAINT` for the least median of `s`, up to 1 for the greatest"
+median_strength(s, m::Real) = s.greatest == s.least ? 1.0 : RIDGE_FAINT + (1 - RIDGE_FAINT) * (m - s.least) / (s.greatest - s.least)
+
+"What the numbers `vs` of the group `name` are, in words: their median, their middle half and how many there are"
+spread_words(d::Data, name::AbstractString, vs) =
+  (isempty(name) ? "" : name * ":  ") * "median $(amount(d, quantile(vs, 0.5)))  ·  middle half $(amount(d, quantile(vs, 0.25))) to " *
+  "$(amount(d, quantile(vs, 0.75)))  ·  " * (length(vs) == 1 ? "1 number" : "$(length(vs)) numbers")
+
+"""
+The row over a ridgeline or a violin chart of `d` that's `wide` wide, with its
+words on the line `head`: `name` on the left, and on the right a key of what the
+strength of a colour says, where there's room for it.
+"""
+spread_head(d::Data, s, name::AbstractString, wide::Real, head::Real, measure) = begin
+  marks = Mark[]
+  up = isempty(name) ? "" : fit(name, wide / 2 - 20, measure)
+  isempty(up) || push!(marks, Mark(:words, (12, head, 0, 0), text=up, style=:start, tone=:ink))
+  s.greatest > s.least || return marks
+  from, to = amount(d, s.least), amount(d, s.greatest)
+  k = wide - 14 - (measure("Median", SMALL) + 8 + measure(from, SMALL) + 6 + 5 * 13 - 3 + 6 + measure(to, SMALL))
+  k > 12 + (isempty(up) ? 0.0 : measure(up, SMALL) + 16) || return marks
+  push!(marks, Mark(:words, (k, head, 0, 0), text="Median", style=:start))
+  k += measure("Median", SMALL) + 8
+  push!(marks, Mark(:words, (k, head, 0, 0), text=from, style=:start))
+  k += measure(from, SMALL) + 6
+  for i in 0:4
+    push!(marks, Mark(:swatch, (k + 13i, head - 9, 10, 10), colour=1, style=:ramp, size=RIDGE_FAINT + (1 - RIDGE_FAINT) * i / 4))
+  end
+  push!(marks, Mark(:words, (k + 5 * 13 - 3 + 6, head, 0, 0), text=to, style=:start))
+  marks
+end
+
+"""
 The marks of a ridgeline of `d`, `wide` wide and `tall` tall: a line for each
 group, with its name on the left and its ridge over it. A ridge is a bell curve
 round each of its numbers, all added up, so it's taller where more of them are,
@@ -1146,23 +1213,18 @@ a key at the top right says so.
 Rows in groups with several columns of numbers have a tab for each column (see
 `tabs`), and the chart draws the ridges of the `columns` of one tab. Where the
 numbers go, how tall a ridge is and how strong its colour is come from every
-column, so a ridge changes only as much as its numbers do when the tab changes.
+column (see `spreads`), so a ridge changes only as much as its numbers do when
+the tab changes.
 """
 ridgeline(d::Data, wide::Real, tall::Real, measure; columns=eachindex(d.series)) = begin
-  every = filter(g -> !isempty(g.values), ridge_groups(d))
-  isempty(every) && return Mark[]
-  groups = filter(g -> g.series in columns, every)
+  s = spreads(d)
+  s === nothing && return Mark[]
   lines = ridge_lines(d)
-  marks = Mark[]
-  head = 18.0   # where the words of the row over the ridges stand
+  # The row over the ridges: the name of the groups on the left, and the key of the colours on the right
+  marks = spread_head(d, s, d.y, wide, 18.0, measure)
   top = RIDGE_HEAD
-  # The numbers along the bottom go a little past the least and the most, for the tails of the ridges,
-  # with a line at each round number between
-  lo, hi = extrema(v for g in every for v in g.values)
-  span = hi > lo ? hi - lo : max(abs(lo), 1.0)
-  hs = [bandwidth(g.values, span / 40) for g in every]
-  pad = min(3maximum(hs), 0.25span)
-  a, b = lo - pad, hi + pad
+  # A line at each round number along the bottom
+  a, b = s.a, s.b
   ts = filter(t -> a <= t <= b, ticks(a, b))
   names = [fit(l, 120, measure) for l in lines]
   left = 12 + maximum(n -> measure(n, SMALL), names) + 14
@@ -1181,42 +1243,96 @@ ridgeline(d::Data, wide::Real, tall::Real, measure; columns=eachindex(d.series))
   for (r, name) in enumerate(names)
     push!(marks, Mark(:words, (12, base(r) - 4, 0, 0), text=name, style=:start, tone=:ink))
   end
-  xs = range(a, b, length=RIDGE_STEPS)
-  thick = [density(g.values, xs, h) for (g, h) in zip(every, hs)]
-  peak = maximum(maximum, thick)
-  peak > 0 || (peak = 1.0)
-  medians = [quantile(g.values, 0.5) for g in every]
-  least, greatest = extrema(medians)
-  strength(m) = greatest == least ? 1.0 : RIDGE_FAINT + (1 - RIDGE_FAINT) * (m - least) / (greatest - least)
-  for (g, f, med) in zip(every, thick, medians)
+  for (g, f, med) in zip(s.every, s.thick, s.medians)
     g.series in columns || continue
     y = base(g.line)
-    outline = [(x(xs[k]), y - f[k] / peak * RIDGE_RISE * step) for k in eachindex(xs)]
-    q1, q3 = quantile(g.values, 0.25), quantile(g.values, 0.75)
-    name = lines[g.line]
-    n = length(g.values)
-    words = (isempty(name) ? "" : name * ":  ") * "median $(amount(d, med))  ·  middle half $(amount(d, q1)) to $(amount(d, q3))  ·  " *
-            (n == 1 ? "1 number" : "$n numbers")
-    push!(marks, Mark(:ridge, (x(med), y, x(q1), x(q3)), points=outline, text=words, colour=1, size=strength(med), label=g.row, series=g.series))
-  end
-  # The row over the ridges: the name of the groups on the left, and on the right what the strength of a colour says
-  up = isempty(d.y) ? "" : fit(d.y, wide / 2 - 20, measure)
-  isempty(up) || push!(marks, Mark(:words, (12, head, 0, 0), text=up, style=:start, tone=:ink))
-  if greatest > least
-    from, to = amount(d, least), amount(d, greatest)
-    k = wide - 14 - (measure("Median", SMALL) + 8 + measure(from, SMALL) + 6 + 5 * 13 - 3 + 6 + measure(to, SMALL))
-    if k > 12 + (isempty(up) ? 0.0 : measure(up, SMALL) + 16)
-      push!(marks, Mark(:words, (k, head, 0, 0), text="Median", style=:start))
-      k += measure("Median", SMALL) + 8
-      push!(marks, Mark(:words, (k, head, 0, 0), text=from, style=:start))
-      k += measure(from, SMALL) + 6
-      for i in 0:4
-        push!(marks, Mark(:swatch, (k + 13i, head - 9, 10, 10), colour=1, style=:ramp, size=RIDGE_FAINT + (1 - RIDGE_FAINT) * i / 4))
-      end
-      push!(marks, Mark(:words, (k + 5 * 13 - 3 + 6, head, 0, 0), text=to, style=:start))
-    end
+    outline = [(x(s.xs[k]), y - f[k] / s.peak * RIDGE_RISE * step) for k in eachindex(s.xs)]
+    push!(marks, Mark(:ridge, (x(med), y, x(quantile(g.values, 0.25)), x(quantile(g.values, 0.75))), points=outline,
+                      text=spread_words(d, lines[g.line], g.values), colour=1, size=median_strength(s, med), label=g.row, series=g.series))
   end
   marks
+end
+
+# --- a violin chart ------------------------------------------------------------------------
+
+const VIOLIN_TALL = 300.0   # how tall a violin chart is, with the names under its violins
+const VIOLIN_WIDEST = 64.0  # the furthest that a violin spreads to each side of its middle
+const VIOLIN_BOX = 7.0      # how wide the box of the middle half of a violin's numbers is
+
+"How tall a violin chart of `d` is, with room under it for the name of its groups"
+violin_tall(d::Data) = VIOLIN_TALL + (isempty(d.x) ? 0.0 : AXIS_H)
+
+"""
+The marks of a violin chart of `d`, `wide` wide and `tall` tall: a violin for
+each group, side by side, with its name under it. A violin is a bell curve round
+each of its numbers, all added up, on both sides of a line up its middle, so
+it's wider where more of them are. It ends a little past its least number and
+its most. The widest violin spreads `VIOLIN_WIDEST` to
+each side, or less where violins would touch, and the others are in proportion.
+A box in each violin goes from its first quartile to its third, with a dot at
+its median. The numbers are up the left. A violin's colour is stronger as its
+median is bigger, and a key at the top right says so. `columns` are those of
+one tab, as a ridgeline has them.
+"""
+violins(d::Data, wide::Real, tall::Real, measure; columns=eachindex(d.series)) = begin
+  s = spreads(d)
+  s === nothing && return Mark[]
+  lines = ridge_lines(d)
+  # The row over the violins: the name of the numbers on the left, and the key of the colours on the right
+  marks = spread_head(d, s, d.y, wide, 18.0, measure)
+  top = RIDGE_HEAD
+  a, b = s.a, s.b
+  ts = filter(t -> a <= t <= b, ticks(a, b))
+  most = max(abs(a), abs(b))
+  beside = [(t < 0 ? "−" : "") * d.before * short(abs(t), most) * d.after for t in ts]
+  left = (isempty(beside) ? 0.0 : maximum(w -> measure(w, SMALL), beside)) + 20
+  right, bottom = 14.0, isempty(d.x) ? 26.0 : 26.0 + AXIS_H
+  pw, ph = max(wide - left - right, 10.0), max(tall - top - bottom, 10.0)
+  y(v) = top + (b - v) / (b - a) * ph
+  for (t, words) in zip(ts, beside)
+    push!(marks, Mark(:rule, (left, y(t), left + pw, y(t))))
+    push!(marks, Mark(:words, (left - 8, y(t) + 4, 0, 0), text=words, style=:end))
+  end
+  # A name goes under every violin where there's room, or under every second or third one where there isn't
+  n = length(lines)
+  band = pw / n
+  middle(r) = left + (r - 0.5) * band
+  every = max(1, ceil(Int, (min(maximum(l -> measure(l, SMALL), lines), 96.0) + 10) / band))
+  for r in 1:every:n
+    words = fit(lines[r], max(band * every - 6, 16.0), measure)
+    isempty(words) || push!(marks, Mark(:words, (middle(r), top + ph + 17, 0, 0), text=words, style=:middle, tone=:ink))
+  end
+  across = isempty(d.x) ? "" : fit(d.x, pw, measure)
+  isempty(across) || push!(marks, Mark(:words, (left + pw / 2, top + ph + 17 + AXIS_H, 0, 0), text=across, style=:middle, tone=:ink))
+  widest = min(VIOLIN_WIDEST, 0.45band)
+  for (g, h, med) in zip(s.every, s.hs, s.medians)
+    g.series in columns || continue
+    x = middle(g.line)
+    # A violin ends three bell curves' widths past its least number and its most, where it's as thin as a line.
+    # It has as many points as any other, so it can slide to another violin's shape.
+    along = range(max(g.values[1] - 3h, a), min(g.values[end] + 3h, b), length=RIDGE_STEPS)
+    f = density(g.values, along, h)
+    side(k) = min(f[k] / s.peak * widest, widest)
+    # Up its right side from the least number, and down its left side again
+    outline = [[(x + side(k), y(along[k])) for k in eachindex(along)]; [(x - side(k), y(along[k])) for k in reverse(eachindex(along))]]
+    push!(marks, Mark(:violin, (x, y(med), y(quantile(g.values, 0.25)), y(quantile(g.values, 0.75))), points=outline,
+                      text=spread_words(d, lines[g.line], g.values), colour=1, size=median_strength(s, med), label=g.row, series=g.series))
+  end
+  marks
+end
+
+"""
+The violin of `violins` that the mouse at `(x, y)` is on: the one whose middle
+is nearest, when the mouse is no further from that than half the way to the
+next violin, or than a violin alone spreads, and is between the top of its
+outline and the bottom.
+"""
+violin_hit(violins::Vector{Mark}, x::Real, y::Real) = begin
+  m = argmin(m -> abs(x - m.at[1]), violins)
+  middles = sort!(unique(v.at[1] for v in violins))
+  reach = length(middles) > 1 ? minimum(diff(middles)) / 2 : maximum(p -> abs(p[1] - m.at[1]), m.points)
+  ys = [p[2] for p in m.points]
+  abs(x - m.at[1]) <= reach && minimum(ys) <= y <= maximum(ys) ? m : nothing
 end
 
 "Where the outline of the ridge `m` is at `x`: its y there, or the y of its line past either end"
@@ -1394,12 +1510,12 @@ const SLOPE_PAD = 12.0    # from the ends of the columns to the biggest and the 
 slope_tall(d::Data) = SLOPE_HEAD + max(SLOPE_LEAST, SLOPE_ROW * length(d.labels)) + 10
 
 """
-How tall a chart of `d` is when it's a waffle or a slope chart, which are as
-tall as their rows need, or a treemap, a sunburst or a doughnut. It's nothing
-for any other kind.
+How tall a chart of `d` is when it's a waffle, a slope chart or a ridgeline,
+which are as tall as their rows need, or a violin chart, a treemap, a sunburst
+or a doughnut. It's nothing for any other kind.
 """
 own_height(d::Data, kind::Symbol) = kind == :waffle ? waffle_tall(d) : kind == :slope ? slope_tall(d) :
-  kind == :doughnut ? DOUGHNUT_TALL : kind in TREE_KINDS ? TREE_TALL : nothing
+  kind == :ridgeline ? ridge_height(d) : kind == :violin ? violin_tall(d) : kind == :doughnut ? DOUGHNUT_TALL : kind in TREE_KINDS ? TREE_TALL : nothing
 
 """
 Where the names beside one column of a slope chart go, so that no two touch:
@@ -1713,11 +1829,14 @@ end
 The mark that stands for a number at the place `(x, y)`, or nothing. A bar
 counts for the whole height of the chart over and under it, and a dot for a
 little way round it, so that neither is hard to point at. A square of a
-heatmap counts for half the gap round it too. A ridge counts for its row.
+heatmap counts for half the gap round it too. A ridge counts for its row, and
+a violin for its part of the width.
 """
 hit(marks::Vector{Mark}, x::Real, y::Real) = begin
   ridges = filter(m -> m.kind == :ridge, marks)
   isempty(ridges) || return ridge_hit(ridges, x, y)
+  bodies = filter(m -> m.kind == :violin, marks)
+  isempty(bodies) || return violin_hit(bodies, x, y)
   best, near = nothing, 14.0
   for m in marks
     m.label == 0 && continue
@@ -1750,7 +1869,7 @@ end
 
 "What the number that `m` stands for is, in words: the name of its bar, the name of its column and the number. A square of a heatmap can have no number."
 said(d::Data, m::Mark) = begin
-  m.kind == :ridge && return m.text   # its median, its middle half and how many numbers it has
+  m.kind in (:ridge, :violin) && return m.text   # its median, its middle half and how many numbers it has
   m.kind in (:tile, :arc) && return m.text   # its groups, its name, its number and its share
   m.style == :slope && return slope_said(d, m)
   s = d.series[m.series]
@@ -2364,6 +2483,12 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
       println(out, "<path d=\"M$(c(ps[1][1])),$(c(y))L$(through(ps)) $(c(ps[end][1])),$(c(y))Z\" fill=\"$colour\" fill-opacity=\"$(round(0.28m.size, digits=2))\"/>")
       println(out, "<polyline points=\"$(through(ps))\" fill=\"none\" stroke=\"$colour\" stroke-opacity=\"$(round(m.size, digits=2))\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>")
       println(out, "<line x1=\"$(c(m.at[1]))\" y1=\"$(c(y))\" x2=\"$(c(m.at[1]))\" y2=\"$(c(ridge_y(m, m.at[1])))\" stroke=\"$colour\" stroke-opacity=\"$(round(0.8m.size, digits=2))\" stroke-width=\"1\"/>")
+    elseif m.kind == :violin && length(m.points) > 2
+      # Its outline, filled, then the box of its middle half and the dot of its median
+      x, w = m.at[1], VIOLIN_BOX
+      println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"$(round(0.28m.size, digits=2))\" stroke=\"$colour\" stroke-opacity=\"$(round(m.size, digits=2))\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>")
+      println(out, "<rect x=\"$(c(x - w / 2))\" y=\"$(c(m.at[4]))\" width=\"$(c(w))\" height=\"$(c(m.at[3] - m.at[4]))\" rx=\"$(c(w / 2))\" fill=\"$colour\" fill-opacity=\"$(round(0.85m.size, digits=2))\"/>")
+      println(out, "<circle cx=\"$(c(x))\" cy=\"$(c(m.at[2]))\" r=\"3\" fill=\"$surface\"/>")
     elseif m.kind == :cell
       # A square with no number has the colour of the page's lines. The others are the colour, as strong as their number.
       shade = m.size > 0 ? "fill=\"$colour\"" * (m.size < 1 ? " fill-opacity=\"$(round(m.size, digits=2))\"" : "") : "fill=\"$line\""

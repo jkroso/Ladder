@@ -117,3 +117,46 @@ end
   @test count("<path", picture) == 2 && count("<polyline", picture) == 2 && occursin("fill-opacity=\"0.28\"", picture)
   @test occursin(">Jul</text>", picture) && occursin("<rect", picture)
 end
+
+@testset "a violin chart" begin
+  c = C.chart(["kind: violin"])
+  @test c.kind == :violin && C.chart(["violins"]).kind == :violin && C.written(c) == ["kind: violin"]
+  d = C.data(c, DAYS, headed=true)
+  # The months are the groups, along the bottom, and the numbers go up the side
+  @test C.ridge_lines(d) == ["Jan", "Jul"] && (d.x, d.y) == ("Month", "High")
+  tall = C.own_height(d, :violin)
+  @test tall == C.violin_tall(d) == C.VIOLIN_TALL + C.AXIS_H
+  marks = C.plot(d, :violin, 600, tall, measure)
+  jan, jul = filter(m -> m.kind == :violin, marks)
+  # Side by side, with July's median higher up, and each box from the first quartile up to the third
+  @test jul.at[1] > jan.at[1] && jul.at[2] < jan.at[2] && jan.at[4] < jan.at[2] < jan.at[3]
+  # A violin is the same on both sides of its middle, and the widest goes VIOLIN_WIDEST to each side
+  n = length(jan.points) ÷ 2
+  @test all(k -> jan.points[k][1] - jan.at[1] ≈ jan.at[1] - jan.points[2n+1-k][1] && jan.points[k][2] ≈ jan.points[2n+1-k][2], 1:n)
+  @test isapprox(maximum(m -> maximum(p -> abs(p[1] - m.at[1]), m.points), (jan, jul)), C.VIOLIN_WIDEST, rtol=0.03)
+  # It ends a little past its least number and its most, so it's a third of the height of the numbers up the side, and not all of it
+  @test all(m -> (ys = [p[2] for p in m.points]; maximum(ys) - minimum(ys) < 150) && length(m.points) == 2C.RIDGE_STEPS, (jan, jul))
+  @test all(m -> 0 <= m.at[1] <= 600 && 0 <= m.at[2] <= tall, marks) && jan.size ≈ C.RIDGE_FAINT && jul.size == 1
+  texts = [m.text for m in marks if m.kind == :words]
+  @test all(in(texts), ["Jan", "Jul", "Month", "High", "Median", "0°"])
+  # The mouse on a violin's part of the width picks it, and says its numbers
+  @test C.hit(marks, jan.at[1] + 5, jan.at[2]) === jan && C.hit(marks, jul.at[1] - 40, jul.at[2]) === jul && C.hit(marks, 2, jan.at[2]) === nothing
+  @test C.said(d, jan) == "Jan:  median 3.5°  ·  middle half 2.75° to 4.25°  ·  8 numbers"
+  # Two towns have a tab each, and a violin keeps its place and its row from one tab to the other
+  both = C.data(c, BOTH, headed=true)
+  @test C.tabs(both, :violin) == [("Zurich", [1]), ("Lisbon", [2])]
+  zurich, lisbon = (filter(m -> m.kind == :violin, C.plot(both, :violin, 600, 300, measure; tab=k)) for k in 1:2)
+  @test [m.at[1] for m in zurich] == [m.at[1] for m in lisbon] && all(k -> lisbon[k].at[2] < zurich[k].at[2], 1:2)
+  @test [m.label for m in zurich] == [m.label for m in lisbon] == [1, 9]
+  # A table with no column of words that repeat has a violin for each column of numbers
+  wide = C.data(c, [["Mon", "Tue"], ["31", "36"], ["29", "33"], ["34", "38"]], headed=true)
+  @test C.ridge_lines(wide) == ["Mon", "Tue"] && (wide.x, wide.y) == ("", "") && length(C.tabs(wide, :violin)) == 1
+  look = (colours=["#2a78d6", "#eb6834"], ink="#222", dim="#777", line="#ddd", surface="#fff")
+  picture = C.svg(marks, 600, tall; look...)
+  @test count("<polygon", picture) == 2 && count("<circle", picture) == 2 && occursin(">Jul</text>", picture)
+end
+
+@testset "a ridgeline's height is its own, for a published page too" begin
+  d = C.data(C.chart(["kind: ridgeline"]), DAYS, headed=true)
+  @test C.own_height(d, :ridgeline) == C.ridge_height(d)
+end
