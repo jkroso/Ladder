@@ -18,7 +18,7 @@ include("extensions.jl")
 @use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon
+@use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon rect
 @use GeometryBasics: Vec2
 # What the live blocks of the example pages load. A file that's loaded now is
 # in the app. The app can't load a file that it hasn't seen.
@@ -332,24 +332,26 @@ warm_up() = begin
   end
   press(Keys.up); press(Keys.right); press(Keys.down); press(Keys.enter)
   press(Keys.backslash, Keys.cmd, Keys.shft); press(Keys.up); press(Keys.enter)
-  # A click on a name in the sidebar, and on the arrow beside it
-  click(60, 88); click(19, 88)
-  # The menu of a file: open it and click away, then rename the file and change your mind
-  right_click(60, 88); click(700, 500)
-  right_click(60, 88); click(80, 104)
-  press(Keys.a); press(Keys.escape); press(Keys.escape)
-  # The menu of the page: open it and click away, then add a block of each kind from its Insert menu.
-  # Ladder draws the menu, 28px for each item. `pick` clicks the item with the name it's given, where
+  # Ladder draws a menu, 28px for each item. `pick` clicks the item with the name it's given, where
   # the menu is: a menu that would run off the bottom of the window moves up, an item that's grey isn't
-  # in it, and the items above Insert change. A recording is left out, since it would record from the
-  # microphone while the app is built.
+  # in it, and the items above Insert change. `x` is a place across the menu.
   items() = only(p for p in popups(w) if p.key == :menu).content.items
-  pick(name) = begin
+  pick(name, x=540) = begin
     menu = only(p for p in popups(w) if p.key == :menu)
     k = findfirst(in((name, name * "  ›")), menu.content.items)
     k === nothing && error("The menu has no item called $name. Its items are ", join(menu.content.items, ", "))
-    click(540, round(Int, menu.scene.top.value) + 1 + 28(k - 1) + 14)
+    click(x, round(Int, menu.scene.top.value) + 1 + 28(k - 1) + 14)
   end
+  # A click on a name in the sidebar, and on the arrow beside it. The files are under the tabs, and a
+  # file that a click opens gets a tab, so the row of the first file is found again before each click.
+  first_file() = (row = rect(LadderMod.file_tree(e).children[1].firstchild); round(Int, (row.top + row.height / 2).value))
+  click(60, first_file()); click(19, first_file())
+  # The menu of a file: open it and click away, then rename the file and change your mind
+  right_click(60, first_file()); click(700, 500)
+  right_click(60, first_file()); pick("Rename", 120)
+  press(Keys.a); press(Keys.escape); press(Keys.escape)
+  # The menu of the page: open it and click away, then add a block of each kind from its Insert menu.
+  # A recording is left out, since it would record from the microphone while the app is built.
   right_click(500, 300); click(900, 600)
   blocks = [x[1] for x in INSERTS if x isa Tuple]
   for block in blocks
