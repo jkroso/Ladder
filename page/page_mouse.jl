@@ -41,6 +41,8 @@ locate(e, (x, y)) = begin
   it.last <= length(e.buf.lines) || return e.buf.caret
   if it.content isa Grid
     g = it.content
+    # A table that's wider than the page's text sticks out left of the text, so a point there is in the table
+    g.left < 0px && (dx = x - e.origin[1])
     # The row and the column under the point
     r = something(findfirst(r -> dy < it.top + cell_origin(g, r, 1)[2] + g.heights[r], eachindex(g.rows)), length(g.rows))
     c = something(findlast(c -> dx >= cell_origin(g, r, c)[1], eachindex(g.widths)), 1)

@@ -136,6 +136,8 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 
 Click a cell and type. Tab goes to the next cell and Return goes down a row. Both add a row when they reach the end of the table.
 
+A table with too many words for the width of the page gets wider than the page, into the room at each side of it, when the window has that room. Make the window wider, and the table gets as much of the new room as its columns need.
+
 ## Tables from a file
 
 A line that holds only a CSV file, written as a picture is, shows the file as a table. The line under this one is `![What the job costs](costs.csv)`.

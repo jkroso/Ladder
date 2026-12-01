@@ -730,8 +730,8 @@ cellpieces(e, i::Int, text::String, lo::Int, hi::Int, base::Face, raw::Bool; ope
   out
 end
 
-"How wide a piece is before it's wrapped"
-wide(p::Piece) = p.node === nothing ? measure(p.face, p.text) : p.node.w
+"How wide a piece is before it's wrapped. A `code` chip has room inside it at each side of its text, as `wrap` gives it."
+wide(p::Piece) = p.node === nothing ? measure(p.face, p.text) + (p.face.chip ? 2(CHIP_X + 1px) : 0px) : p.node.w
 
 "The text of each cell of a row of a table, without the spaces around it"
 celltexts(line::AbstractString) = begin
@@ -775,8 +775,12 @@ share_widths(natural, least, space) =
   sum(least) >= space ? least .* (num(space) / num(sum(least))) :
   least .+ (natural .- least) .* (num(space - sum(least)) / num(sum(natural .- least)))
 
-"Lay out the table in lines `from` to `to` of the document"
-grid(e, from::Int, to::Int) = begin
+"""
+Lay out the table in lines `from` to `to` of the document. A table whose
+columns don't fit across the page's text is wider than the text, up to `room`
+across, and sticks out as far at each side of the text.
+"""
+grid(e, from::Int, to::Int, room=e.width) = begin
   b = e.buf
   caret = from <= b.caret[1] <= to ? b.caret : nothing
   # As plain text, the run that the caret is in shows its markup, inside the caret's cell
@@ -801,16 +805,21 @@ grid(e, from::Int, to::Int) = begin
     natural = [maximum(row -> sum(wide, row[c], init=0px), parts, init=0px) + 2CELL_X for c in 1:ncols]
     natural = [clamp(w, 60px, e.width * 0.75) for w in natural]
     least = [min(natural[c], max(maximum(row -> maximum(unbroken, row[c], init=0px), parts, init=0px) + 2CELL_X, 36px)) for c in 1:ncols]
-    widths = share_widths(natural, least, e.width - 1px * (ncols + 1))
+    lines = 1px * (ncols + 1)   # the line at each side of each column
+    # A table whose columns don't fit across the page's text takes as much more room as they need, up to `room`
+    across = clamp(sum(natural) + lines, e.width, max(room, e.width))
+    widths = share_widths(natural, least, across - lines)
     sides = aligns(b.lines[from+1])
     flows = [[align(wrap(row[c], widths[c] - 2CELL_X; lh, size=base.size, left=CELL_X), widths[c] - 2CELL_X, get(sides, c, :left))
               for c in 1:ncols] for row in parts]
     heights = [maximum(f -> tall(f), row) + 2CELL_Y for row in flows]
-    Grid(rows, widths, heights, cells, flows)
+    g = Grid(rows, widths, heights, cells, flows)
+    # Its left edge is as far left of the text's as its right edge is right of the text's
+    across > e.width ? Grid(g.rows, g.widths, g.heights, g.cells, g.flows, g.head, (e.width - across) / 2, g.values) : g
   end
   # What inline code made can change its size, so a table with some in it is laid out again each time
   any(text -> occursin(INLINE, text), @view b.lines[from:to]) && return build()
-  get!(build, e.flows, (:grid, from, b.lines[from:to], caret, b.plain, open))
+  get!(build, e.flows, (:grid, from, b.lines[from:to], caret, b.plain, open, room))
 end
 
 const TABLE_GAP = 8px   # above and below a table

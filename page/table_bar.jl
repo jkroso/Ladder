@@ -100,8 +100,8 @@ tablebar(e) = begin
   bar = Row(height(BAR_H), padding(3px, 0px), radius(6px), background(colours.float), border(1px, :solid, colours.line), lifted,
     # A spreadsheet has no buttons that move a column's text: a number goes on the right and text on the left
     [node!(() -> TableButton(action=a, label=l), e, (:table, a)) for (a, l) in TABLE_ACTIONS[1:(isspread(it.content) ? 4 : end)]]...)
-  # The page's text is in the middle of the space beside the file panel
+  # The page's text is in the middle of the space beside the file panel. A table that's wider than the text sticks out at its left.
   side, space = page_span(e)
-  left = side + max(PAGE_X, (space - e.width) / 2) + item_room(e, it)[1]
+  left = side + max(PAGE_X, (space - e.width) / 2) + item_room(e, it)[1] + min(it.content.left, 0px)
   (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, left), bar),)
 end

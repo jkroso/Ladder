@@ -15,7 +15,8 @@ window(text; name="page.md") = begin
   path = joinpath(dir, name)
   write(path, text)
   e = K.build_editor(path)
-  w = Window(e, size=(900px, 700px))
+  # A window with no room beside the page's text, so a table is no wider than the text: see wide_table_test.jl
+  w = Window(e, size=(800px, 700px))
   frame(w); frame(w)
   e, w
 end

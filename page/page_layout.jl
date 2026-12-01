@@ -29,7 +29,7 @@
 @use "../window/tabs" side_least
 
 export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room,
-       own_page, unlist!
+       own_page, unlist!, text_room, table_room
 
 # --- the page's lines, laid out ----------------------------------------------------
 #
@@ -69,8 +69,8 @@ agent mode the page's card has its own room, so they lose none.
 """
 right_room(e) = agent_shows(e) || page_covered(e) || right_view(e) === nothing ? 0px : right_w(e) * right_opened(e)
 
-"How wide the page's text is in the window"
-text_width(e) = begin
+"How wide the page's text could be: the room that the window has for it, less the room at each side of the text"
+text_room(e) = begin
   w, _ = window_size(e)
   # While the sidebar slides, the text keeps the width it has beside the
   # sidebar, so it doesn't wrap again on each frame
@@ -81,13 +81,30 @@ text_width(e) = begin
   beside = alone ? 0px : e.panel || sliding(e) ? panel_w(e) : side_least(e)
   # In agent mode, the text is on the page's card, which keeps its width while a pane slides
   # A panel at the right takes its room too
-  room = (agent_shows(e) ? page_card_wide(e) : w - beside - right_room(e)) - 2page_x(e) - gutter(e)
+  (agent_shows(e) ? page_card_wide(e) : w - beside - right_room(e)) - 2page_x(e) - gutter(e)
+end
+
+"How wide the page's text is in the window"
+text_width(e) = begin
+  room = text_room(e)
+  alone = lowered(e) !== nothing
   # A file of code or of text takes all the room that the window has, and so do a CSV file's table and
   # the lines of a block that fill the window. A page is no wider than the settings say. A page of a blog is
   # as wide as its site's text, for as many words to a line. A page with comments leaves room for them at its right.
   numbered(e.buf) || alone || json_page(e.buf) || bytes_page(e.buf) || sheet_page(e.buf) || own_page(e) ? max(room, 240px) :
     clamp(room - comment_room(e), 240px, e.look == :site ? SITE_MEASURE * TEXT_SIZE * e.zoom :
                                          e.look == :news ? NEWS_MEASURE * TEXT_SIZE * e.zoom : e.widest * e.zoom)
+end
+
+"""
+How wide a table on the page can be. A table whose columns don't fit across the
+page's text can be wider than the text, out into the room at each side of it,
+when the window has that room: see `grid`. A page with comments in its margin
+and a page that shows as slides keep their tables as wide as their text.
+"""
+table_room(e) = begin
+  w = text_width(e)
+  comment_room(e) > 0px || slideshow(e) !== nothing || hosted(e) !== nothing ? w : max(w, text_room(e))
 end
 
 """
@@ -138,8 +155,13 @@ keep_plain!(kept::Vector{Union{Nothing,PlainLine}}, b::Buffer, i::Int, line::Lin
   kept[i] = plain ? PlainLine(text, line, flow.raw, flow, tall) : nothing
 end
 
-"Work out what the page shows and how tall each part is, for text that's `width` wide"
-layout!(e, width=text_width(e)) = begin
+"""
+Work out what the page shows and how tall each part is, for text that's `width`
+wide. A table can be as wide as `room`. The window's own page has the room at
+the sides of its text, and a page that's laid out to a width of its own has none.
+"""
+layout!(e) = layout!(e, text_width(e), table_room(e))
+layout!(e, width, room=width) = begin
   b = e.buf
   unlist!(node!(Document, e, :document))   # the document's children are the parts that this layout gives it
   # The page is written as rich text or as plain text, as the switch in the top bar says. After a
@@ -339,7 +361,8 @@ layout!(e, width=text_width(e)) = begin
     end
     # A table needs its line of dashes. It shows as plain lines while the caret is on that line.
     if j > i && isdivider(b.lines[i+1]) && !israw(b, i + 1)
-      content = grid(e, i, j)
+      # A table in a column keeps to the column
+      content = grid(e, i, j, columns === nothing || columns.now === nothing ? room : e.width)
       push!(items, Item(i, j, top, tall(content), content))
       top += tall(content)
       i = j + 1

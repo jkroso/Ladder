@@ -155,7 +155,14 @@ blocks(d::Document, items) = begin
   out
 end
 
-describe(b::Block) = Column(width(grow=grow), Alignment.Start, [describe(editor(b), it) for it in b.items]...)
+"""
+How far a table that's wider than the page's text sticks out at the text's left:
+see `grid`. The table's block moves left that far, so its box is where the table
+is drawn. Nothing else sticks out.
+"""
+overhang(b::Block) = b isa Table && length(b.items) == 1 && b.items[1].content isa Grid ? min(b.items[1].content.left, 0px) : 0px
+
+describe(b::Block) = Column(width(grow=grow), Alignment.Start, offset_x=overhang(b), [describe(editor(b), it) for it in b.items]...)
 
 describe(d::Document) = begin
   e = editor(d)
@@ -196,6 +203,22 @@ cursor(d::Document) = begin
   cmd = only_held(w, Keys.cmd)
   cmd && link_at(e, w.mouse) === nothing && Base.invokelatest(definition, e, locate(e, w.mouse)) !== nothing && return :hand
   (cmd && link_at(e, w.mouse) !== nothing) || (follows_links(e.buf) && unmodified(w) && link_on(e, w.mouse) !== nothing) ? :hand : :ibeam
+end
+
+"""
+A table that's wider than the page's text sticks out at each side of it, where
+the mouse is over the page and not over its text. There the mouse shows what it
+shows over the text. Elsewhere the page leaves the mouse to what it's in.
+"""
+cursor(p::Page) = begin
+  e = editor(p)
+  w = window_of(e)
+  (w === nothing || isempty(e.layout)) && return nothing
+  dx, dy = w.mouse[1] - e.origin[1], w.mouse[2] - e.origin[2]
+  it = e.layout[item_under(e, dx, dy)]
+  g = it.content
+  out = g isa Grid && g.left < 0px && it.top <= dy < it.top + it.tall && g.left <= dx < e.width - g.left
+  out ? cursor(node!(Document, e, :document)) : nothing
 end
 
 """

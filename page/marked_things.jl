@@ -192,9 +192,11 @@ mark_pointed(ctx, e, ui) = begin
       k = findfirst(t -> t.line == it.first, todos)
       k !== nothing && plain_name(todos[k].key) == name && round_box(ctx, left - 6, top, num(wide) + 12, num(it.tall), 5; fill)
     elseif f isa Union{Grid,Sheet}
-      long = f isa Grid ? num(f.left + sum(f.widths, init=0px) + 1px * (length(f.widths) + 1)) : num(wide)
+      # A table that's wider than the page's text starts left of the text
+      out = f isa Grid ? num(min(f.left, 0px)) : 0.0
+      long = f isa Grid ? num(max(f.left, 0px) + sum(f.widths, init=0px) + 1px * (length(f.widths) + 1)) : num(wide)
       for (r, (row, y, high)) in enumerate(named_rows(e, it))
-        plain_name(row) == name && it.first + r != from && round_box(ctx, left, top + num(y), long, num(high), 0; fill)
+        plain_name(row) == name && it.first + r != from && round_box(ctx, left + out, top + num(y), long, num(high), 0; fill)
       end
     end
   end
