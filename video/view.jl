@@ -3864,7 +3864,8 @@ function _insp_slider(v::VideoView, key, value::Real, lo::Real, hi::Real; set, f
   s.value = clamp(Float64(value), s.min, s.max)
   s.marks = Any[Float64(m) for m in marks]
   s.format, s.show_value, s.disabled = format, false, off
-  s.thumb, s.track, s.text_size = 18px, 6px, 11px
+  # The track stretches only 10px past an end. The value beside it moves out as far, and keeps inside its room.
+  s.thumb, s.track, s.stretch, s.text_size = 18px, 6px, 10px, 11px
   s.onchange = sl -> set(sl.value)
   s.oncommit = _ -> focus(v)
   Box(width(grow=grow), Alignment.Center, s)
@@ -3874,18 +3875,18 @@ end
 A row of the Inspector for a number: its name, a slider, its value as `format` writes it,
 and a button that puts back `default`. `set` gets each new value as the slider moves. The
 slider clicks into `default` and the other `marks` as it passes them. The value at the right
-steps back while the tag over the thumb shows it.
+stays while the slider moves. Pulled past its end, the track pushes the value out with it, as
+it pushes the icon at the end of Arc's slider, so the thumb never covers it.
 """
 function _insp_slider_row(v::VideoView, label::String, key, value::Real, lo::Real, hi::Real;
                           format, set, default::Real, off::Bool=false, step::Real=0.0, w=50px,
                           marks=(lo < default < hi ? (default,) : ()))
   slider = _insp_slider(v, key, value, lo, hi; set=set, format=format, off=off, step=step, marks=marks)
-  t = theme(v)
-  shown = 1 - v.parts[(:insp_slider, key)].tag_opacity
+  pushed = max(0.0, v.parts[(:insp_slider, key)].over.x)
   _insp_row(v, label,
     slider,
-    Row(width(w), height(22px), justify=Alignment.End, Alignment.Center,
-      Text(format(value), size=11px, family=t.mono, color=faded(t.text, shown), wrap=WrapMode.none)),
+    Row(width(w), height(22px), Alignment.Center,
+      Box(offset_x=px(pushed), Text(format(value), size=11px, family=theme(v).mono, color=theme(v).text, wrap=WrapMode.none))),
     _insp_reset(v, (:insp_reset, key), abs(Float64(value) - Float64(default)) > 1e-6; off=off,
                 act=_ -> set(Float64(default))))
 end

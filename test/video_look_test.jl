@@ -11,6 +11,7 @@
 @use "github.com/jkroso/Font.jl/units" px
 @use "github.com/jkroso/UI.jl" rect skia_font MouseScroll
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ElasticSlider" rail
+@use "github.com/jkroso/UI.jl" scene
 @use GeometryBasics: Vec2
 @use "./drive" drive
 @use "../video/cut" => Cuts
@@ -22,6 +23,17 @@
 const ffmpeg = Media.find_bin("ffmpeg")
 const dir = realpath(mktempdir())
 num(l) = Float64(hasproperty(l, :value) ? l.value : l)
+
+"The line of text that reads `words` in the layout `r`, or `nothing`"
+text_in(r, words) = begin
+  hasproperty(r, :lines) && return join(r.lines) == words ? r : nothing
+  hasproperty(r, :children) || return nothing
+  for child in r.children
+    found = text_in(child, words)
+    found === nothing || return found
+  end
+  nothing
+end
 
 # A green picture as big as the frame
 const green = joinpath(dir, "green.png")
@@ -474,6 +486,20 @@ end
   v.selected = ["opening"]
   frames()
   @test haskey(v.parts, (:insp_slider, :speed)) && haskey(v.parts, (:insp_slider, :gain))
+  # Pulled past its end, the Volume slider's thumb stops short of the value beside it, which stays
+  s = v.parts[(:insp_slider, :gain)]
+  track = rail(s)
+  y, right = num(track.top) + 1.0, num(track.left) + num(track.width)
+  press((right - num(track.width) * (s.max - s.value) / (s.max - s.min), y))
+  at((right + 100.0, y)); at((right + 300.0, y))
+  value = text_in(scene(w), VideoViews._decibels(s.max))
+  @test value !== nothing && value.from.color == VideoViews.theme(v).text
+  # The thumb swells to 1.28 times its size while it's held. The value moves out with the track,
+  # and stops short of the button beside it.
+  @test s.over.x > 5
+  @test right + s.over.x + 9 * 1.28 < num(value.left)
+  @test num(value.left) + num(value.width) < num(rect(v.parts[(:insp_reset, :gain)]).left)
+  release()
   # With nothing selected, the Inspector shows the project
   v.selected = String[]
   frames()
