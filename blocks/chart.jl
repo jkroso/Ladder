@@ -9,7 +9,8 @@
 #     from: Budget
 #     ```
 #
-# `kind` is `bars`, `lines`, `pie` or `heatmap`. Without it, the chart has bars.
+# `kind` is `bars`, `lines`, `pie`, `heatmap`, `waffle` or `slope`. Without it,
+# the chart has bars.
 # `by` names the column whose words name each bar. Without it, that's the
 # first column that isn't numbers. When every column is numbers, it's the
 # first column, like the years or the sizes along the bottom of a line.
@@ -52,6 +53,19 @@
 # heatmap of any other table has a square for each cell of numbers, in its row
 # and its column.
 #
+# A waffle is a square of ten by ten cells, and each cell is one hundredth of
+# the whole. Each row of the table fills its share of the cells, column by
+# column from the bottom left, in the order of the table. A table with several
+# columns of numbers has a waffle for each, and tabs at the top of the chart
+# switch between them, like the countries of one year.
+#
+# A slope chart has a line for each row, from its number in the first column
+# that it draws to its number in the last. So it shows which rows went up,
+# which went down, and how their order changed. Beside each number on the
+# right is how many places the row went up or down. A chart of several tables
+# that each have two columns of numbers has a tab for each table, like the
+# regions of two quarters.
+#
 # A row named In all, Total or Sum adds the others up. The chart keeps that
 # row apart from the bars and the slices, and writes it on its own. A cell
 # whose value has a unit, like USD, is read in that unit. The words million
@@ -68,10 +82,10 @@ const CHART = "chart"
 
 "The kinds of chart, and the words that a block can name each one by"
 const KINDS = (bars=("bars", "bar", "columns", "column"), lines=("lines", "line"), pie=("pie", "pies"),
-               heatmap=("heatmap", "heat map", "heatmaps", "heat"))
+               heatmap=("heatmap", "heat map", "heatmaps", "heat"), waffle=("waffle", "waffles"), slope=("slope", "slopes", "slopegraph"))
 
 mutable struct Chart
-  kind::Symbol                   # :bars, :lines, :pie or :heatmap
+  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle or :slope
   title::String
   by::String                     # the column whose words name each bar, or "" for the first column that isn't numbers
   show::Vector{String}           # the columns to draw, or none for every column of numbers
@@ -232,10 +246,12 @@ struct Data
   x::String         # the name of the axis under the chart, or ""
   y::String         # and of the numbers on its left
   days_from::Union{Nothing,Date}   # the day of the first name, when the names are each day from it on: a heatmap's calendar
+  tables::Vector{String}   # the name of the table that each column comes from, when the chart draws several, or none
 end
 
 Data(labels, series, before, after, problem, more=0, apart=nothing, colours=Int[]) = Data(labels, series, before, after, problem, more, apart, colours, "", "")
 Data(labels, series, before, after, problem, more, apart, colours, x, y) = Data(labels, series, before, after, problem, more, apart, colours, x, y, nothing)
+Data(labels, series, before, after, problem, more, apart, colours, x, y, days_from) = Data(labels, series, before, after, problem, more, apart, colours, x, y, days_from, String[])
 nothing_to_draw(problem) = Data(String[], Series[], "", "", problem)
 
 "The most columns that a chart draws. Each has a colour of its own, and a chart has this many colours."
@@ -315,7 +331,7 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
   d = Data(labels, kept, length(before) == 1 ? before[1] : "", length(after) == 1 ? after[1] : "", "", max(length(series) - most, 0), nothing, Int[],
            axis_name(c.x, by === nothing ? "" : head[by]), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""))
   d = part ? d : without_total(d)
-  part ? d : c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : d
+  part ? d : c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : whole(d, c.kind)
 end
 
 "Names of a row that adds the others up"
@@ -336,7 +352,7 @@ without_total(d::Data) = begin
   isempty(keep) && return d
   apart = length(d.series) == 1 ? (d.labels[i], d.series[1].values[i]) : nothing
   Data(d.labels[keep], [Series(s.name, s.values[keep]) for s in d.series], d.before, d.after, d.problem, d.more, apart,
-       isempty(d.colours) ? d.colours : d.colours[keep], d.x, d.y)
+       isempty(d.colours) ? d.colours : d.colours[keep], d.x, d.y, d.days_from, d.tables)
 end
 
 """
@@ -357,7 +373,7 @@ joined(c::Chart, ds::Vector{Data}, names::Vector{String}; most::Int=MOST) = begi
   labels = unique(l for d in ds for l in d.labels)
   all(isnumber, labels) && sort!(labels, by=l -> number(l)[1])
   place = Dict(l => k for (k, l) in enumerate(labels))
-  series = Series[]
+  series, tables = Series[], String[]
   for (d, name) in zip(ds, names), s in d.series
     values = Vector{Union{Nothing,Float64}}(nothing, length(labels))
     for (k, l) in enumerate(d.labels)
@@ -365,14 +381,58 @@ joined(c::Chart, ds::Vector{Data}, names::Vector{String}; most::Int=MOST) = begi
     end
     twice = count(d -> any(t -> same(t.name, s.name), d.series), ds) > 1
     push!(series, Series(twice ? "$(s.name) ($name)" : s.name, values))
+    push!(tables, name)
   end
   isempty(series) && return nothing_to_draw("These tables have no column of numbers.")
   agreed(f) = (marks = unique(f(d) for d in ds if !isempty(d.series)); length(marks) == 1 ? marks[1] : "")
   kept = first(series, most)
   # The axis under the chart has a name when every table gives it the same one
   d = Data(labels, kept, agreed(d -> d.before), agreed(d -> d.after), "", sum(d -> d.more, ds) + max(length(series) - most, 0), nothing, Int[],
-           axis_name(c.x, agreed(d -> d.x)), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""))
-  c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : d
+           axis_name(c.x, agreed(d -> d.x)), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""), nothing, first(tables, length(kept)))
+  c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : whole(d, c.kind)
+end
+
+"""
+`d`, or why a waffle or a slope chart of it has nothing to draw. A waffle
+needs a number that's more than nothing. A slope chart needs two columns of
+numbers: where each row starts and where it ends.
+"""
+whole(d::Data, kind::Symbol) = begin
+  if kind == :waffle
+    any(s -> any(v -> v !== nothing && v > 0, s.values), d.series) || return nothing_to_draw("A waffle needs numbers that are more than nothing.")
+  elseif kind == :slope
+    length(d.series) >= 2 || return nothing_to_draw("A slope chart needs two columns of numbers: where each row starts, and where it ends.")
+  end
+  d
+end
+
+"""
+The name of column `j` of `d`. A chart of several tables calls a column by its
+table, when the table gives it only that column, and leaves out the table's
+name that `joined` put after the column's name.
+"""
+column_name(d::Data, j::Int) = begin
+  name = d.series[j].name
+  isempty(d.tables) && return name
+  table = d.tables[j]
+  count(==(table), d.tables) == 1 && return table
+  endswith(name, " ($table)") ? name[1:end-ncodeunits(" ($table)")] : name
+end
+
+"""
+What a chart of `d` can switch between, with tabs at its top: the name of each
+view, and the columns that it draws. A waffle shows one column at a time. A
+slope chart of several tables shows one table at a time, when each table has
+two columns of numbers or more. Any other chart has one view, of every column.
+"""
+tabs(d::Data, kind::Symbol) = begin
+  n = length(d.series)
+  kind == :waffle && n > 0 && return [(column_name(d, j), [j]) for j in 1:n]
+  if kind == :slope && !isempty(d.tables)
+    views = [(t, [j for j in 1:n if d.tables[j] == t]) for t in unique(d.tables)]
+    length(views) > 1 && all(v -> length(v[2]) >= 2, views) && return views
+  end
+  [("", collect(1:n))]
 end
 
 """
@@ -457,6 +517,9 @@ coloured(colours::AbstractVector, k::Integer) = begin
   "#" * join(string(round(Int, shift > 0 ? x + (255 - x) * shift : x * (1 + shift)), base=16, pad=2) for x in parts)
 end
 
+"The place of the colour of row `i` of `d`: its place in the table"
+hue(d::Data, i::Integer) = isempty(d.colours) ? i : d.colours[i]
+
 "A number of the chart `d` in words, with what its table writes before and after each number"
 amount(d::Data, x::Real) = (x < 0 ? "−" : "") * d.before * spoken(abs(x)) * d.after
 
@@ -495,7 +558,13 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:rule`: its two ends. `style` is `:strong` for the line of 0.
 - `:swatch`: its left, top, width and height.
 - `:cell`: a square of a heatmap: its left, top, width and height. `size` is how strong its colour is: 0 for no number or the least, up to 1 for the most.
-- `:words`: where its text starts, ends or has its middle, as `style` says: `:start`, `:end` or `:middle`. `size` is the size of its text, and `tone` is `:ink`, `:dim`, or `:surface` for words on a dark square.
+- `:words`: where its text starts, ends or has its middle, as `style` says: `:start`, `:end` or `:middle`. `size` is the size of its text, and `tone` is `:ink`, `:dim`, `:strong` for ink a little heavier, or `:surface` for words on a dark square.
+- `:unit`: a cell of a waffle: its left, top, width and height. `style` is its shape: `:square`, `:round`, `:framed`, or `:empty` for a cell of no row.
+- `:key`: a row of the list beside a waffle, which the mouse can point at: its left, top, width and height. It draws nothing.
+
+A `:swatch` of a waffle has the shape of the cells of its row, as `style` says.
+The `:line`, the `:dot`s and the words of a row of a slope chart have the
+row's label, and the line and the dots have the style `:slope`.
 
 `colour` is the place of its colour among the chart's colours (see `shade`), or 0
 for the quiet colour of the page's words, as a pie's Other slice has. `label` and
@@ -528,7 +597,7 @@ How much taller a chart of `d` is than one with no names on its axes, so that
 its bars or lines have the same room. A pie has no axes. The name of the
 numbers on the left shares a row with a total, when the chart has one.
 """
-axis_room(d::Data, kind::Symbol) = kind in (:pie, :heatmap) ? 0.0 : (isempty(d.x) ? 0.0 : AXIS_H) + (isempty(d.y) || d.apart !== nothing ? 0.0 : AXIS_H)
+axis_room(d::Data, kind::Symbol) = kind in (:pie, :heatmap, :waffle, :slope) ? 0.0 : (isempty(d.x) ? 0.0 : AXIS_H) + (isempty(d.y) || d.apart !== nothing ? 0.0 : AXIS_H)
 
 "`text`, cut short with … so that it's no wider than `room`. `measure(text, size)` says how wide text is."
 fit(text::AbstractString, room::Real, measure, size=SMALL) = begin
@@ -564,10 +633,16 @@ end
 
 """
 The marks of a chart of `d` that's `wide` wide and `tall` tall. `kind` is
-`:bars`, `:lines` or `:pie`. `measure(text, size)` says how wide text is.
+`:bars`, `:lines`, `:pie`, `:heatmap`, `:waffle` or `:slope`. `measure(text, size)`
+says how wide text is. `tab` is the view that a waffle or a slope chart shows:
+see `tabs`.
 """
-plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure) = begin
+plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1) = begin
   (isempty(d.series) || isempty(d.labels)) && return Mark[]
+  if kind in (:waffle, :slope)
+    tab = clamp(tab, 1, length(tabs(d, kind)))
+    return kind == :waffle ? waffle(d, tabs(d, kind)[tab][2][1], wide, tall, measure) : slope(d, tab, wide, tall, measure)
+  end
   kind == :pie && return pie(d, wide, tall, measure)
   kind == :heatmap && return d.days_from === nothing ? grid(d, wide, tall, measure) : calendar(d, wide, tall, measure)
   marks, top = legend(d, wide, measure)
@@ -858,6 +933,283 @@ grid(d::Data, wide::Real, tall::Real, measure) = begin
   marks
 end
 
+# --- a waffle ----------------------------------------------------------------------------
+
+const GRID = 10           # a waffle is GRID cells wide and GRID tall, so each cell is one hundredth of the whole
+const UNIT_GAP = 3.0      # between two cells of a waffle
+const WAFFLE_TOP = 30.0   # the line over a waffle, which says what the whole is
+const WAFFLE_H = 260.0    # how tall a waffle is, unless its rows need more room
+const KEY_ROW = 28.0      # how tall a row of the names beside a waffle is
+
+"How tall a waffle of `d` is: as tall as its cells, or as its list of rows when that's taller"
+waffle_tall(d::Data) = max(WAFFLE_H, WAFFLE_TOP + KEY_ROW * length(d.labels) + 14)
+
+"""
+The shape of the cells of the row whose colour is at place `k`. They're square
+at the first place. After it they're square, round and framed in turn, so
+rows side by side differ in shape as well as in colour.
+"""
+unit_shape(k::Integer) = k <= 1 ? :square : (:square, :round, :framed)[mod1(k - 1, 3)]
+
+"""
+How many of `cells` cells each of `values` gets: its share of them, rounded so
+that they add up to `cells`. Each gets the whole part of its share first, and
+the cells that are left go to the biggest parts left over, as an election
+shares out seats. A number that's nothing or less gets none.
+"""
+allocate(values, cells::Integer=GRID^2) = begin
+  vs = Float64[v === nothing ? 0.0 : max(Float64(v), 0.0) for v in values]
+  total = sum(vs; init=0.0)
+  counts = zeros(Int, length(vs))
+  total > 0 || return counts
+  exact = vs ./ total .* cells
+  counts .= floor.(Int, exact)
+  for k in sortperm(exact .- counts, rev=true)[1:clamp(cells - sum(counts), 0, length(vs))]
+    counts[k] += 1
+  end
+  counts
+end
+
+"""
+Where cell `slot` of a waffle goes: its left and its top. The cells fill each
+column from the bottom up, then the next column, like a glass filling. `left`
+and `top` are the waffle's corner, and `size` is how big a cell is.
+"""
+unit_at(slot::Integer, left::Real, top::Real, size::Real) = begin
+  col, up = divrem(slot - 1, GRID)
+  (left + col * (size + UNIT_GAP), top + (GRID - 1 - up) * (size + UNIT_GAP))
+end
+
+"The share that `v` is of `total`, as the list beside a waffle says it: a whole number, like 43%, or <1% for a share too small for that"
+share_words(v::Real, total::Real) = total <= 0 ? "0%" : (p = 100v / total; p > 0 && round(p) == 0 ? "<1%" : "$(round(Int, p))%")
+
+"""
+Give the cells of a waffle to its rows, and move as few as possible. `before`
+holds the row and the place of each cell. Each row keeps the cells that it
+had, as many as it still needs. The cells that are over go, in the order of
+their places, to the rows that need more. A row's cells take its places in
+the order that they had theirs, so no two cross on the way. It gives the row
+and the place of each cell, in the order of `before`. A cell with no row has
+"" for it. `keys` names each row, and `counts` says how many cells it gets.
+"""
+reassign(before::Vector{Tuple{String,Int}}, keys::Vector{String}, counts::Vector{Int}) = begin
+  want = Dict(zip(keys, counts))
+  kept = Dict{String,Vector{Int}}()
+  spare = Int[]
+  for id in sortperm(last.(before))
+    key = before[id][1]
+    own = get!(kept, key, Int[])
+    !isempty(key) && length(own) < get(want, key, 0) ? push!(own, id) : push!(spare, id)
+  end
+  after = similar(before)
+  place = 0
+  for (key, n) in zip(keys, counts)
+    own = isempty(key) ? Int[] : get(kept, key, Int[])
+    while length(own) < n && !isempty(spare)
+      push!(own, popfirst!(spare))
+    end
+    for id in sort(own, by=id -> before[id][2])
+      after[id] = (key, place += 1)
+    end
+  end
+  for id in spare
+    after[id] = ("", place += 1)
+  end
+  after
+end
+
+"A name for each of `labels` that no other has: a name that's there twice gets its count after it the second time"
+row_keys(labels) = begin
+  seen = Dict{String,Int}()
+  [(n = seen[l] = get(seen, l, 0) + 1; n == 1 ? String(l) : "$l\0$n") for l in labels]
+end
+
+"""
+The marks of a waffle of column `j` of `d`. A line over it says what the
+whole is. The cells of each row are on the left, and the name and the share
+of each row are on the right. A row keeps its colour and its place in the
+list, even with a share of nothing, so each tab of a waffle has the same rows.
+"""
+waffle(d::Data, j::Int, wide::Real, tall::Real, measure) = begin
+  marks = Mark[]
+  values = Float64[v === nothing ? 0.0 : max(v, 0.0) for v in d.series[j].values]
+  total = sum(values; init=0.0)
+  name = column_name(d, j)
+  whole = amount(d, total)
+  over = isempty(name) || same(d.after, name) ? whole : "$name, $whole"
+  push!(marks, Mark(:words, (16, 18, 0, 0), text=fit(over, wide - 32, measure, 12.0), style=:start, size=12.0))
+  body = tall - WAFFLE_TOP - 14
+  side = max(min(body, wide * 0.42, 300.0), 40.0)
+  size = (side - UNIT_GAP * (GRID - 1)) / GRID
+  left, top = 16.0, WAFFLE_TOP + max(body - side, 0.0) / 2
+  slot = 0
+  for (i, n) in enumerate(allocate(values)), _ in 1:n
+    slot += 1
+    k = hue(d, i)
+    push!(marks, Mark(:unit, (unit_at(slot, left, top, size)..., size, size), colour=k, style=unit_shape(k), label=i, series=j))
+  end
+  # A waffle of nothing has empty cells
+  for s in slot+1:GRID^2
+    push!(marks, Mark(:unit, (unit_at(s, left, top, size)..., size, size), style=:empty))
+  end
+  x = left + side + 28
+  right = min(wide - 16, x + 320)
+  shares = [share_words(v, total) for v in values]
+  room = max(right - x - 18 - maximum(s -> measure(s, 13.0), shares) - 12, 20.0)
+  y = WAFFLE_TOP + max(body - KEY_ROW * length(values), 0.0) / 2
+  for i in eachindex(values)
+    k = hue(d, i)
+    middle = y + KEY_ROW / 2
+    push!(marks, Mark(:key, (x - 6, y, right - x + 12, KEY_ROW), label=i, series=j))
+    push!(marks, Mark(:swatch, (x, middle - 5, 10, 10), colour=k, style=unit_shape(k), label=i, series=j))
+    push!(marks, Mark(:words, (x + 18, middle + 4, 0, 0), text=fit(d.labels[i], room, measure, 12.0), style=:start, tone=:ink, size=12.0, label=i, series=j))
+    push!(marks, Mark(:words, (right, middle + 4.5, 0, 0), text=shares[i], style=:end, tone=:strong, size=13.0, label=i, series=j))
+    y += KEY_ROW
+  end
+  marks
+end
+
+# --- a slope chart -----------------------------------------------------------------------
+
+const SLOPE_HEAD = 30.0   # the names of the two columns, over the lines
+const SLOPE_ROW = 36.0    # how much taller a slope chart is for each row, past its least height
+const SLOPE_LEAST = 200.0
+const SLOPE_SPAN = 460.0  # the furthest apart that the two columns go, so that the lines don't get flat
+const NAME_GAP = 18.0     # the least room from the middle of a name beside a column to the middle of the next
+const SLOPE_PAD = 12.0    # from the ends of the columns to the biggest and the smallest numbers
+
+"How tall a slope chart of `d` is: room for each of its rows"
+slope_tall(d::Data) = SLOPE_HEAD + max(SLOPE_LEAST, SLOPE_ROW * length(d.labels)) + 10
+
+"""
+How tall a chart of `d` is when it's a waffle or a slope chart, which are as
+tall as their rows need. It's nothing for any other kind.
+"""
+own_height(d::Data, kind::Symbol) = kind == :waffle ? waffle_tall(d) : kind == :slope ? slope_tall(d) : nothing
+
+"""
+Where the names beside one column of a slope chart go, so that no two touch:
+each as near as it can be to where it `wants` to be. Names that would be less
+than `gap` apart are a group. A group sits where its names want to be on the
+whole, and stays between `low` and `high`.
+"""
+spread(wants::Vector{Float64}, gap::Real, low::Real, high::Real) = begin
+  groups = [(members=[k], top=wants[k]) for k in sortperm(wants)]
+  changed = true
+  while changed
+    changed = false
+    next = similar(groups, 0)
+    for g in groups
+      if !isempty(next) && next[end].top + length(next[end].members) * gap > g.top
+        members = [next[end].members; g.members]
+        next[end] = (members=members, top=sum(wants[m] - (k - 1) * gap for (k, m) in enumerate(members)) / length(members))
+        changed = true
+      else
+        push!(next, g)
+      end
+    end
+    groups = [(members=g.members, top=clamp(g.top, low, max(low, high - (length(g.members) - 1) * gap))) for g in next]
+  end
+  out = similar(wants)
+  for g in groups, (k, m) in enumerate(g.members)
+    out[m] = g.top + (k - 1) * gap
+  end
+  out
+end
+
+"""
+What a slope chart from column `a` of `d` to column `b` draws: the rows that
+have a number in both, then the place of each row in the order of each
+column, 1 for the biggest.
+"""
+ranks(d::Data, a::Int, b::Int) = begin
+  s0, s1 = d.series[a].values, d.series[b].values
+  rows = [i for i in eachindex(d.labels) if s0[i] !== nothing && s1[i] !== nothing]
+  place(s) = (r = zeros(Int, length(d.labels)); for (k, i) in enumerate(rows[sortperm([s[i] for i in rows], rev=true)]); r[i] = k end; r)
+  rows, place(s0), place(s1)
+end
+
+"A move in the order of a slope chart: ↑2 for two places up, ↓1 for one place down, and = for none"
+move_words(m::Integer) = m > 0 ? "↑$m" : m < 0 ? "↓$(-m)" : "="
+
+"The two columns of the view `tab` of a slope chart of `d`: the first that it draws, and the last"
+slope_ends(d::Data, tab::Int) = (cols = tabs(d, :slope)[tab][2]; (first(cols), last(cols)))
+
+"""
+The marks of the view `tab` of a slope chart of `d`: a line for each row,
+from its number in the first column to its number in the last. Each row's
+name and first number are on the left, and its last number and how many
+places it moved are on the right. Names that would touch move apart, with a
+short line to their dot. The row that went up the most places has the
+chart's first colour, and the others are quiet.
+"""
+slope(d::Data, tab::Int, wide::Real, tall::Real, measure) = begin
+  marks = Mark[]
+  a, b = slope_ends(d, tab)
+  a == b && return [Mark(:words, (wide / 2, tall / 2, 0, 0), text="A slope chart needs two columns of numbers.", style=:middle, size=12.0)]
+  rows, r0, r1 = ranks(d, a, b)
+  isempty(rows) && return marks
+  s0, s1 = d.series[a].values, d.series[b].values
+  first_words = Dict(i => amount(d, s0[i]) for i in rows)
+  last_words = Dict(i => amount(d, s1[i]) for i in rows)
+  moves = Dict(i => r0[i] - r1[i] for i in rows)
+  # Room on the left for each name and its first number, and on the right for each last number and its move
+  on_left = min(maximum(i -> measure(d.labels[i], 12.0) + 8 + measure(first_words[i], 12.0), rows), wide * 0.4)
+  on_right = maximum(i -> measure(last_words[i], 12.0) + 6 + measure(move_words(moves[i]), SMALL), rows)
+  x0, x1 = 16 + on_left + 10, wide - 16 - on_right - 10
+  x1 - x0 > SLOPE_SPAN && ((x0, x1) = (x0 + (x1 - x0 - SLOPE_SPAN) / 2, x1 - (x1 - x0 - SLOPE_SPAN) / 2))
+  x1 = max(x1, x0 + 40)
+  top, bottom = SLOPE_HEAD, tall - 10
+  lo, hi = extrema(Float64[v for i in rows for v in (s0[i], s1[i])])
+  hi - lo < 1e-9 && ((lo, hi) = (lo - 1, hi + 1))
+  y(v) = top + SLOPE_PAD + (hi - v) / (hi - lo) * (bottom - top - 2SLOPE_PAD)
+  l0 = spread([y(s0[i]) for i in rows], NAME_GAP, top + 6, bottom - 6)
+  l1 = spread([y(s1[i]) for i in rows], NAME_GAP, top + 6, bottom - 6)
+  heading = min(x1 - x0, 2(x0 - 8))
+  push!(marks, Mark(:words, (x0, 16, 0, 0), text=fit(column_name(d, a), heading, measure, 12.0), style=:middle, size=12.0),
+               Mark(:words, (x1, 16, 0, 0), text=fit(column_name(d, b), heading, measure, 12.0), style=:middle, size=12.0),
+               Mark(:rule, (x0, top, x0, bottom)), Mark(:rule, (x1, top, x1, bottom)))
+  best = maximum(i -> moves[i], rows)
+  star = best > 0 ? rows[findfirst(i -> moves[i] == best, rows)] : 0
+  for (k, i) in enumerate(rows)
+    y0, y1 = y(s0[i]), y(s1[i])
+    c = i == star ? 1 : 0
+    push!(marks, Mark(:rule, (x0 - 7, l0[k], x0 - 2, y0), style=:strong), Mark(:rule, (x1 + 2, y1, x1 + 7, l1[k]), style=:strong),
+                 Mark(:line, (x0, y0, x1, y1), points=[(x0, y0), (x1, y1)], colour=c, style=:slope, label=i, series=a),
+                 Mark(:dot, (x0, y0, 3.5, 0), colour=c, style=:slope, label=i, series=a),
+                 Mark(:dot, (x1, y1, 3.5, 0), colour=c, style=:slope, label=i, series=a))
+    wide0 = measure(first_words[i], 12.0)
+    push!(marks, Mark(:words, (x0 - 10, l0[k] + 4, 0, 0), text=first_words[i], style=:end, tone=c == 1 ? :strong : :ink, size=12.0, label=i, series=a),
+                 Mark(:words, (x0 - 18 - wide0, l0[k] + 4, 0, 0), text=fit(d.labels[i], x0 - 30 - wide0, measure, 12.0), style=:end,
+                      tone=c == 1 ? :ink : :dim, size=12.0, label=i, series=a),
+                 Mark(:words, (x1 + 10, l1[k] + 4, 0, 0), text=last_words[i], style=:start, tone=c == 1 ? :strong : :ink, size=12.0, label=i, series=a),
+                 Mark(:words, (x1 + 16 + measure(last_words[i], 12.0), l1[k] + 4, 0, 0), text=move_words(moves[i]), style=:start, label=i, series=a))
+  end
+  marks
+end
+
+"What a row of a slope chart is, in words: its two numbers, how much it changed, and how its place in the order moved"
+slope_said(d::Data, m::Mark) = begin
+  a = m.series
+  b = last(first(cols for (_, cols) in tabs(d, :slope) if a in cols))
+  _, r0, r1 = ranks(d, a, b)
+  i = m.label
+  v0, v1 = d.series[a].values[i], d.series[b].values[i]
+  change = v1 == v0 ? "no change" : (v1 > v0 ? "+" : "−") * d.before * spoken(abs(v1 - v0)) * d.after
+  move = r0[i] == r1[i] ? "same place" : r1[i] < r0[i] ? "up $(r0[i] - r1[i]) to place $(r1[i])" : "down $(r1[i] - r0[i]) to place $(r1[i])"
+  "$(d.labels[i]):  $(amount(d, v0)) → $(amount(d, v1))  ·  $change  ·  $move"
+end
+
+"""
+`b`, part of the way from where `a` is: `t` is 0 at `a` and 1 at `b`. It's how
+a mark of a slope chart slides when the chart shows another view.
+"""
+tween(a::Mark, b::Mark, t::Real) = begin
+  at = a.at .+ (b.at .- a.at) .* t
+  points = length(a.points) == length(b.points) ? [p .+ (q .- p) .* t for (p, q) in zip(a.points, b.points)] : b.points
+  Mark((f == :at ? at : f == :points ? points : getfield(b, f) for f in fieldnames(Mark))...)
+end
+
 """
 The mark that stands for a number at the place `(x, y)`, or nothing. A bar
 counts for the whole height of the chart over and under it, and a dot for a
@@ -870,9 +1222,15 @@ hit(marks::Vector{Mark}, x::Real, y::Real) = begin
     m.label == 0 && continue
     if m.kind == :bar
       m.at[1] - 1 <= x <= m.at[1] + m.at[3] + 1 && return m
-    elseif m.kind == :cell
+    elseif m.kind in (:cell, :unit, :key)
       m.at[1] - 1 <= x <= m.at[1] + m.at[3] + 1 && m.at[2] - 1 <= y <= m.at[2] + m.at[4] + 1 && return m
-    elseif m.kind == :dot
+    elseif m.kind == :line && m.style == :slope
+      # A line of a slope chart counts for a little way over and under it
+      x0, y0, x1, y1 = m.at
+      x0 - 10 <= x <= x1 + 10 || continue
+      far = abs(y0 + (y1 - y0) * clamp((x - x0) / max(x1 - x0, 1.0), 0.0, 1.0) - y)
+      far < near && ((best, near) = (m, far))
+    elseif m.kind == :dot && m.style != :slope
       far = hypot(x - m.at[1], y - m.at[2])
       far < near && ((best, near) = (m, far))
     elseif m.kind == :slice
@@ -887,8 +1245,14 @@ end
 
 "What the number that `m` stands for is, in words: the name of its bar, the name of its column and the number. A square of a heatmap can have no number."
 said(d::Data, m::Mark) = begin
+  m.style == :slope && return slope_said(d, m)
   s = d.series[m.series]
   v = s.values[m.label]
+  if m.kind in (:unit, :key)
+    total = sum(x -> x === nothing ? 0.0 : max(x, 0.0), s.values; init=0.0)
+    n = v === nothing ? 0.0 : max(v, 0.0)
+    return "$(d.labels[m.label]):  $(amount(d, n))" * (total > 0 ? "  ·  " * percent(n, total) : "")
+  end
   share = m.kind == :slice ? "  ·  " * percent(v, sum(x -> something(x, 0.0), s.values)) : ""
   name = length(d.series) > 1 && !isempty(s.name) ? "$(d.labels[m.label])  ·  $(s.name)" : d.labels[m.label]
   "$name:  $(v === nothing ? "none" : amount(d, v))$share"
@@ -898,6 +1262,9 @@ end
 
 xml(s::AbstractString) = replace(s, "&" => "&amp;", "<" => "&lt;", ">" => "&gt;", "\"" => "&quot;")
 coord(x::Real) = (r = round(x, digits=1); r == round(r) ? string(round(Int, r)) : string(r))
+
+"True for a line or a dot of a slope chart that's in no colour: it's lighter than the page's quiet words"
+quiet(m::Mark) = m.style == :slope && m.colour == 0
 
 "The outline of a bar, for an SVG path. The end that's away from the line of 0 has round corners."
 bar_path(m::Mark) = begin
@@ -927,20 +1294,26 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
     elseif m.kind == :bar
       println(out, "<path d=\"$(bar_path(m))\" fill=\"$colour\"/>")
     elseif m.kind == :line
-      println(out, "<polyline points=\"$(through(m.points))\" fill=\"none\" stroke=\"$colour\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>")
+      println(out, "<polyline points=\"$(through(m.points))\" fill=\"none\" stroke=\"$colour\"$(quiet(m) ? " stroke-opacity=\"0.6\"" : "") stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>")
     elseif m.kind == :dot
-      m.at[3] > 0 && println(out, "<circle cx=\"$(c(m.at[1]))\" cy=\"$(c(m.at[2]))\" r=\"$(c(m.at[3]))\" fill=\"$colour\" stroke=\"$surface\" stroke-width=\"2\"/>")
+      m.at[3] > 0 && println(out, "<circle cx=\"$(c(m.at[1]))\" cy=\"$(c(m.at[2]))\" r=\"$(c(m.at[3]))\" fill=\"$colour\"$(quiet(m) ? " fill-opacity=\"0.6\"" : "") stroke=\"$surface\" stroke-width=\"2\"/>")
     elseif m.kind == :slice
       println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" stroke=\"$surface\" stroke-width=\"2\" stroke-linejoin=\"round\"/>")
     elseif m.kind == :swatch
-      println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"2.5\" fill=\"$colour\"/>")
+      println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"$(m.style == :round ? c(m.at[3] / 2) : "2.5")\" fill=\"$colour\"/>")
+      m.style == :framed && println(out, "<rect x=\"$(c(m.at[1] + 2.5))\" y=\"$(c(m.at[2] + 2.5))\" width=\"$(c(m.at[3] - 5))\" height=\"$(c(m.at[4] - 5))\" rx=\"1\" fill=\"none\" stroke=\"$surface\" stroke-width=\"1\"/>")
+    elseif m.kind == :unit
+      # A cell of a waffle has round corners, or is round, or has a ring of the page's colour in it
+      x, y, w = m.at[1], m.at[2], m.at[3]
+      println(out, "<rect x=\"$(c(x))\" y=\"$(c(y))\" width=\"$(c(w))\" height=\"$(c(w))\" rx=\"$(c(m.style == :round ? w / 2 : 0.22w))\" fill=\"$(m.style == :empty ? line : colour)\"/>")
+      m.style == :framed && println(out, "<rect x=\"$(c(x + 2.9))\" y=\"$(c(y + 2.9))\" width=\"$(c(w - 5.8))\" height=\"$(c(w - 5.8))\" rx=\"$(c(0.22(w - 5.8)))\" fill=\"none\" stroke=\"$surface\" stroke-width=\"0.8\"/>")
     elseif m.kind == :cell
       # A square with no number has the colour of the page's lines. The others are the colour, as strong as their number.
       shade = m.size > 0 ? "fill=\"$colour\"" * (m.size < 1 ? " fill-opacity=\"$(round(m.size, digits=2))\"" : "") : "fill=\"$line\""
       println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"$(c(min(2.0, m.at[3] / 4)))\" $shade/>")
     elseif m.kind == :words
       anchor = m.style == :end ? "end" : m.style == :middle ? "middle" : "start"
-      println(out, "<text x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" font-size=\"$(c(m.size))\" text-anchor=\"$anchor\" fill=\"$(m.tone == :ink ? ink : m.tone == :surface ? surface : dim)\">$(xml(m.text))</text>")
+      println(out, "<text x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" font-size=\"$(c(m.size))\" text-anchor=\"$anchor\" fill=\"$(m.tone in (:ink, :strong) ? ink : m.tone == :surface ? surface : dim)\"$(m.tone == :strong ? " font-weight=\"500\"" : "")>$(xml(m.text))</text>")
     end
   end
   print(out, "</svg>")

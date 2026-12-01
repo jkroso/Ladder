@@ -15,6 +15,7 @@
 @use "./sheet" folded
 @use "github.com/jkroso/Units.jl" => Units
 @use "./chart" => Charts
+@use "github.com/jkroso/UI.jl" focus inside redraw_in!
 @use Colors: @colorant_str, RGBA
 @use "../base" exports...
 @use "./csv_view" exports...
@@ -27,6 +28,8 @@ export CHART_KINDS, CHART_MENU, ChartMenu, ChartMenuButton, ChartMenuRow, PIE_H,
        chart_html, chart_kind_place, chart_list_open, chart_measure, chart_menu_button, chart_part,
        column_shown, draw_marks, plain_cell, plot_height, plot_wide, row_count, shown!, table_amounts,
        take_chart_row!, toggle_column!
+
+export ChartTab, Flight, Slide, chart_tab, chart_tabs, flown, slid
 
 const PLOT_H = 260px   # how tall bars and lines are
 const PIE_H = 220px    # and a pie
@@ -171,14 +174,16 @@ end
 chart_measure(text, size) = num(measure(Face(SANS, "", px(size), colours.ink, false), text))
 
 "The kinds of chart: the icon of each one, and its name in the list of kinds"
-const CHART_KINDS = ((:bars, "bar-chart", "Bars"), (:lines, "graph-up", "Lines"), (:pie, "pie-chart", "Pie"), (:heatmap, "grid-3x3-gap", "Heatmap"))
+const CHART_KINDS = ((:bars, "bar-chart", "Bars"), (:lines, "graph-up", "Lines"), (:pie, "pie-chart", "Pie"), (:heatmap, "grid-3x3-gap", "Heatmap"),
+                     (:waffle, "grid-fill", "Waffle"), (:slope, "shuffle", "Slope"))
 const CHART_MENU = :chart_menu   # the key of the list that a button at the top of a chart opens
+push!(BLOCK_ICONS, "grid-fill", "shuffle")
 push!(BLOCK_ICONS, "list-check", "square", "check2-square", "chevron-down", "grid-3x3-gap")
 
 """
 A button at the top of a chart that opens a list under it. One is for the
 kind of chart, and shows the icon of the kind that it is now. Its list makes
-the chart bars, lines, a pie or a heatmap. The other is for the columns of numbers. Its
+the chart bars, lines, a pie, a heatmap, a waffle or a slope chart. The other is for the columns of numbers. Its
 list has a tick box for each column of the table, and the chart draws the
 columns that are ticked. Each button is only an icon, so the title has room.
 """
@@ -275,7 +280,7 @@ end
 cursor(::ChartMenuButton) = :hand
 # The button shows what's on now, so its tooltip says what a click does
 onmouse(b::ChartMenuButton, ev::MouseMove) = b.open ? nothing :
-  show_tooltip!(ev.window, tip_label(b.what == :kind ? "Choose bars, lines, a pie or a heatmap" : "Choose the columns that the chart draws"), b,
+  show_tooltip!(ev.window, tip_label(b.what == :kind ? "Choose the kind of chart" : "Choose the columns that the chart draws"), b,
                 placement=:bottom, gap=6px)
 onkey(b::ChartMenuButton, ev::KeyPress{Keys.mouse_left}) = begin
   v = b.of
@@ -350,14 +355,17 @@ describe(v::ChartView) = begin
     title = isempty(v.spec.title) ? () : (Row(width(grow=grow), height(grow=grow), padding(6px, 0px), Alignment.Center, clip=true,
                                               Box(label(v.spec.title, 13px, weight="Semibold"))),)
     buttons = chart_buttons_shown(v)
+    # A waffle or a slope chart that switches between columns or tables has its tabs at the right of the bar
+    switch = chart_tabs(v, d)
+    gap = isempty(title) && !isempty(switch) ? (Box(width(grow=grow)),) : ()
     bar = buttons ?
       block_bar(chart_menu_button(v, :kind), Box(width(4px)), source_button(v), Box(width(4px)), chart_menu_button(v, :columns),
-                (isempty(title) ? () : (rule(), title...))...) :
-      block_bar(title...)
+                (isempty(title) ? () : (rule(), title...))..., gap..., switch...) :
+      block_bar(title..., gap..., switch...)
     plot = isempty(d.problem) ? block_part!(() -> PlotArea(of=v), v, :area) : block_note(d.problem)
     # A chart with no title has no room kept for its bar. The buttons lie over the top of the chart while the mouse is on it.
-    # The list of tables and files goes under the bar, so while it's open the bar has its own room.
-    isempty(title) && !v.sourcing && return Stack(block_look()..., clip=true, name="Chart", plot, (buttons ? (bar,) : ())...)
+    # The list of tables and files goes under the bar, so while it's open the bar has its own room. So has a bar with tabs.
+    isempty(title) && isempty(switch) && !v.sourcing && return Stack(block_look()..., clip=true, name="Chart", plot, (buttons ? (bar,) : ())...)
     Column(block_look()..., clip=true, name="Chart", bar, (v.sourcing ? from_picker_section(v) : ())..., plot)
   end
 end
@@ -374,8 +382,8 @@ end
 
 describe(a::PlotArea) = Box(width(grow=grow), height(plot_height(a.of)))
 
-"How tall the chart `v` is: a pie, bars and lines with room for the names of their axes, or a heatmap as tall as its squares make it"
-plot_height(v::ChartView) = v.spec.kind == :heatmap ? px(Charts.heat_tall(shown!(v), plot_wide(v), chart_measure)) :
+"How tall the chart `v` is: a pie, bars and lines with room for the names of their axes, a heatmap as tall as its squares make it, or a waffle or a slope chart with room for each row"
+plot_height(v::ChartView) = (h = Charts.own_height(shown!(v), v.spec.kind)) !== nothing ? px(h) : v.spec.kind == :heatmap ? px(Charts.heat_tall(shown!(v), plot_wide(v), chart_measure)) :
   (v.spec.kind == :pie ? PIE_H : PLOT_H) + px(Charts.axis_room(shown!(v), v.spec.kind))
 
 "How wide the plot of the chart `v` is: as it was last drawn, or as wide as the page's text before it's drawn"
@@ -387,15 +395,24 @@ chart_hit(v::ChartView) = begin
   w === nothing ? nothing : Charts.hit(v.marks, num(w.mouse[1]) - v.box[1], num(w.mouse[2]) - v.box[2])
 end
 
+"The colour `c` with the opacity `a`"
+see_through(c, a) = (c = convert(RGBA{Float64}, c); RGBA(c.r, c.g, c.b, a))
+
 "Draw the marks of a chart, with the top left corner of the chart at `(x0, y0)`. The mark `hot` is the one under the mouse."
 draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
   surface = takeoff_back()
   for m in marks
     # While the mouse is over a bar or a slice, the others are pale. So are the bars of the other rows,
     # while the mouse is on a row of the chart's table: the row at place `lit`.
-    pale = m.kind in (:bar, :slice) && (hot !== nothing ? (m.label, m.series) != (hot.label, hot.series) : lit > 0 && m.label != lit)
+    # The cells, the names and the shares of a waffle's other rows are pale too, and the lines and the words of a slope chart's.
+    fades = m.kind in (:bar, :slice) || m.label > 0 && (m.kind in (:unit, :swatch, :words) || m.style == :slope)
+    pale = fades && (hot !== nothing ? (m.label, m.series) != (hot.label, hot.series) : lit > 0 && m.label > 0 && m.label != lit)
     colour = m.colour == 0 ? colours.dim : chart_colour(m.colour)
-    pale && (colour = RGBA(colour, 0.4))
+    # A quiet line of a slope chart is a light ink, and full ink while the mouse is on it or on its row of the table
+    if m.style == :slope && m.colour == 0
+      colour = (hot !== nothing ? m.label == hot.label : m.label == lit) ? colours.ink : see_through(colours.ink, 0.4)
+    end
+    pale && (colour = see_through(colour, m.style == :slope ? 0.18 : 0.4))
     # A square of a heatmap is as strong as its number. One with no number is only a shade of the ink.
     m.kind == :cell && (colour = m.size > 0 ? RGBA(colour, m.size) : RGBA(colours.ink, 0.07))
     x, y = x0 + m.at[1], y0 + m.at[2]
@@ -418,11 +435,19 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
     elseif m.kind == :slice
       trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], surface, 2.0; fill=colour, closed=true)
     elseif m.kind == :swatch
-      round_box(ctx, x, y, m.at[3], m.at[4], 2.5; fill=colour)
+      if m.style == :round
+        disc(ctx, x + m.at[3] / 2, y + m.at[4] / 2, m.at[3] / 2, colour)
+      else
+        round_box(ctx, x, y, m.at[3], m.at[4], 2.5; fill=colour)
+        m.style == :framed && round_box(ctx, x + 2.5, y + 2.5, m.at[3] - 5, m.at[4] - 5, 1.0; line=surface, wide=1.0)
+      end
+    elseif m.kind == :unit
+      draw_unit(ctx, m, x, y, colour, surface)
     elseif m.kind == :cell
       round_box(ctx, x, y, m.at[3], m.at[4], min(2.0, m.at[3] / 4); fill=colour)
     elseif m.kind == :words
-      face = Face(SANS, "", px(m.size), m.tone == :ink ? colours.ink : m.tone == :surface ? surface : colours.dim, false)
+      tint = m.tone in (:ink, :strong) ? colours.ink : m.tone == :surface ? surface : colours.dim
+      face = Face(SANS, m.tone == :strong ? "Medium" : "", px(m.size), pale ? see_through(tint, 0.35) : tint, false)
       wide = num(measure(face, m.text))
       write_ink(ctx, m.text, m.style == :end ? x - wide : m.style == :middle ? x - wide / 2 : x, y, face)
     end
@@ -439,14 +464,17 @@ draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
   v = a.of
   v.box = (num(ui.left), num(ui.top), num(ui.width), num(ui.height))
   v.box[3] > 0 || return
-  v.marks = Charts.plot(shown!(v), v.spec.kind, v.box[3], v.box[4], chart_measure)
+  v.marks = Charts.plot(shown!(v), v.spec.kind, v.box[3], v.box[4], chart_measure; tab=chart_tab(v))
+  # A waffle's cells fly to their new places, and a slope chart's lines slide. The mouse points at where they go.
+  kind = v.spec.kind
+  drawn = kind == :waffle ? flown(v, a, shown!(v), v.marks) : kind == :slope ? slid(v, a, shown!(v), v.marks) : v.marks
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
     hot = ishovered(a) ? chart_hit(v) : nothing
     # The row of the table that the mouse is on, in another part of the page, has its bars marked. A calendar's squares
     # are days, which the rows of its table name in their own words, so they aren't marked.
     d = shown!(v)
     lit = hot === nothing && d.days_from === nothing ? something(findfirst(name -> marked(v, name), d.labels), 0) : 0
-    draw_marks(ctx, v.marks, v.box[1], v.box[2], hot; lit)
+    draw_marks(ctx, drawn, v.box[1], v.box[2], hot; lit)
   end
 end
 
@@ -456,10 +484,203 @@ onmouse(a::PlotArea, ev::MouseMove) = begin
   m = Charts.hit(v.marks, num(ev.position[1]) - v.box[1], num(ev.position[2]) - v.box[2])
   m === nothing && return nothing
   x, y = v.box[1] + m.at[1], v.box[2] + m.at[2]
-  spot = m.kind in (:bar, :cell) ? (x, y, m.at[3], m.at[4]) : m.kind == :dot ? (x - 6, y - 6, 12.0, 12.0) :
+  spot = m.kind in (:bar, :cell, :unit, :key) ? (x, y, m.at[3], m.at[4]) :
+         m.kind == :line ? ((x + v.box[1] + m.at[3]) / 2 - 4, (y + v.box[2] + m.at[4]) / 2 - 4, 8.0, 8.0) : m.kind == :dot ? (x - 6, y - 6, 12.0, 12.0) :
          (mid = (m.at[3] + m.at[4]) / 2; (x + 0.6m.size * cos(mid) - 4, y + 0.6m.size * sin(mid) - 4, 8.0, 8.0))
   show_tooltip!(ev.window, tip_label(Charts.said(shown!(v), m)), px.(spot)..., placement=:top, gap=6px)
   handled
+end
+
+# --- the tabs, and the cells and lines that move ---------------------------------------------
+
+"""
+A tab at the top of a waffle or a slope chart. Each is one of the columns or
+the tables that the chart switches between: see `Charts.tabs`. A click on one
+shows it, when the mouse comes up over it, and the cells or the lines move to
+where its numbers put them.
+"""
+@def mutable struct ChartTab <: SemanticUI
+  of::Any = nothing     # the chart
+  k::Int = 0            # its place among the tabs
+  name::String = ""
+  down::Bool = false    # the mouse went down on it
+  was::Any = nothing    # what had the keyboard before the mouse went down
+end
+
+"The view that the chart `v` shows: its tab, kept within the tabs that it has now"
+chart_tab(v::ChartView) = clamp(v.tab, 1, length(Charts.tabs(shown!(v), v.spec.kind)))
+
+"The tabs of the chart `v`, which shows `d`, as a row of the bar at its top. A chart with one view has none."
+chart_tabs(v::ChartView, d) = begin
+  v.spec.kind in (:waffle, :slope) && isempty(d.problem) || return ()
+  views = Charts.tabs(d, v.spec.kind)
+  length(views) > 1 || return ()
+  tabs = map(enumerate(views)) do (k, (name, _))
+    t = block_part!(() -> ChartTab(of=v, k=k), v, (:tab, k))
+    t.name = name
+    t
+  end
+  (Row(height(26px), padding(2px), child_gap=2px, radius(7px), Alignment.Center, name="Tabs", background(RGBA(colours.ink, 0.05)), tabs...),)
+end
+
+describe(t::ChartTab) = begin
+  on = chart_tab(t.of) == t.k
+  # Every tab has a line round it, clear when it's not the one that shows, so that it's as wide either way
+  Box(height(22px), padding(9px, 0px), radius(5px), Alignment.Center, name="Tab", border(1px, :solid, on ? colours.line : clear),
+      background(on ? colours.bg : ishovered(t) ? RGBA(colours.ink, 0.05) : clear),
+    label(Charts.fit(t.name, 140, chart_measure, 12.0), 12px, color=on ? colours.ink : colours.dim, weight=on ? "Medium" : ""))
+end
+
+cursor(::ChartTab) = :hand
+onkey(t::ChartTab, ev::KeyPress{Keys.mouse_left}) = begin
+  t.down, t.was = true, ev.window.focus
+  focus(t)
+  handled
+end
+onkey(t::ChartTab, ev::KeyRelease{Keys.mouse_left}) = begin
+  t.down || return nothing
+  w = ev.window
+  was, t.down, t.was = t.was, false, nothing
+  w.focus === t && (w.focus = was)
+  r = rect(t)
+  r !== nothing && inside(r, w.mouse) && (t.of.tab = t.k)
+  handled
+end
+
+"How far along a move of time `t` is, from 0 to 1, when it starts slow, goes fast and ends slow"
+ease(t) = t < 0.5 ? 4t^3 : 1 - (2 - 2t)^3 / 2
+
+"How far along a move of time `t` is, from 0 to 1, when it starts fast and ends slow"
+ease_out(t) = 1 - (1 - t)^3
+
+const FLY_TIME = 0.62   # how long a cell of a waffle takes to fly to its new place, in seconds
+const FLY_WAIT = 0.32   # how long the last cell waits to go, after the first. The cells go in turn, like a wave.
+const SLIDE_TIME = 0.5  # how long the lines of a slope chart take to slide to their new place
+
+"""
+The cells of a waffle, as they fly to new places when the chart shows another
+tab or its numbers change. Each cell keeps its row while the row still needs
+it, so only the cells that change rows move. See `Charts.reassign`.
+"""
+mutable struct Flight
+  rows::Vector{String}             # the name of each row, in order: see `Charts.row_keys`
+  counts::Vector{Int}              # how many cells each row has
+  to::Vector{Tuple{String,Int}}    # the row and the place of each cell
+  from::Vector{Tuple{String,Int}}  # and where it was before the flight
+  start::Float64                   # when the flight began, or 0 when the cells are still
+end
+
+"""
+The marks of a waffle, with each cell where it is now on its way from its old
+place to its new one. A cell that moves gets smaller half way, and takes the
+colour of its new row there, so it looks as if it's lifted out of one row and
+put down in the other. The cells go in the order of their new places. While a
+cell is on its way, the window draws again at once.
+"""
+flown(v::ChartView, a::PlotArea, d, marks) = begin
+  units = [m for m in marks if m.kind == :unit]
+  length(units) == Charts.GRID^2 || return marks
+  keys = Charts.row_keys(d.labels)
+  counts = [count(m -> m.label == i, units) for i in eachindex(keys)]
+  f = v.flight
+  if !(f isa Flight)
+    to = Charts.reassign([("", s) for s in eachindex(units)], keys, counts)
+    v.flight = Flight(keys, counts, to, to, 0.0)
+    return marks
+  end
+  if f.rows != keys || f.counts != counts
+    f.from, f.to = f.to, Charts.reassign(f.to, keys, counts)
+    f.rows, f.counts, f.start = keys, counts, time()
+  end
+  f.start == 0 && return marks
+  now = time() - f.start
+  row = Dict(k => i for (i, k) in enumerate(keys))
+  moving = false
+  shown = filter(m -> m.kind != :unit, marks)
+  for ((key, place), (old, was)) in zip(f.to, f.from)
+    t = clamp((now - FLY_WAIT * (place - 1) / length(units)) / FLY_TIME, 0.0, 1.0)
+    t < 1 && (moving = true)
+    p, q = units[was].at, units[place].at
+    e = ease(t)
+    size = q[3] * ((key, place) == (old, was) ? 1.0 : 1 - 0.38sin(π * t))
+    x, y = p[1] + (q[1] - p[1]) * e + (q[3] - size) / 2, p[2] + (q[2] - p[2]) * e + (q[3] - size) / 2
+    i = get(row, t < 0.42 ? old : key, 0)
+    k = i == 0 ? 0 : Charts.hue(d, i)
+    push!(shown, Charts.Mark(:unit, (x, y, size, size), colour=k, style=i == 0 ? :empty : Charts.unit_shape(k), label=i, series=units[place].series))
+  end
+  moving ? redraw_in!(a, 0) : (f.start = 0.0)
+  shown
+end
+
+"""
+The marks of a slope chart as they slide from where they were to where they
+go, when the chart shows another tab or its numbers change. A mark of a row
+goes from that row's mark of the same kind. A chart that's only wider or
+narrower than before doesn't slide.
+"""
+mutable struct Slide
+  from::Vector{Charts.Mark}
+  names::Vector{String}            # the name of each row of `from`
+  to::Vector{Charts.Mark}
+  made::Any                        # the tab and the numbers that `to` shows
+  start::Float64                   # when the slide began, or 0 when the lines are still
+end
+
+"The marks `from` of the rows `names`, each part of the way to its mark in `marks`, of the rows of `d`. `t` is how far."
+between(from, names, marks, d, t) = begin
+  seen = Dict{Tuple{String,Symbol,Int},Charts.Mark}()
+  count!(n, m) = (k = (n, m.kind, 1); while haskey(seen, k); k = (n, m.kind, k[3] + 1) end; k)
+  for m in from
+    m.label > 0 && m.label <= length(names) && (seen[count!(names[m.label], m)] = m)
+  end
+  taken = Set{Tuple{String,Symbol,Int}}()
+  map(marks) do m
+    m.label > 0 || return m
+    k = (d.labels[m.label], m.kind, 1)
+    while k in taken; k = (k[1], k[2], k[3] + 1) end
+    push!(taken, k)
+    old = get(seen, k, nothing)
+    old === nothing ? m : Charts.tween(old, m, t)
+  end
+end
+
+"The marks of a slope chart, where they are on their way to where they go. While they move, the window draws again at once."
+slid(v::ChartView, a::PlotArea, d, marks) = begin
+  made = (chart_tab(v), d.labels, [s.values for s in d.series])
+  f = v.flight
+  if !(f isa Slide)
+    v.flight = Slide(marks, d.labels, marks, made, 0.0)
+    return marks
+  end
+  if f.made != made
+    # A slide that hasn't finished starts the next one from where its marks are now
+    now = f.start == 0 ? f.to : between(f.from, f.names, f.to, d, ease_out(clamp((time() - f.start) / SLIDE_TIME, 0.0, 1.0)))
+    f.from, f.names, f.made, f.start = now, copy(d.labels), made, time()
+  end
+  f.to = marks
+  f.start == 0 && return marks
+  t = clamp((time() - f.start) / SLIDE_TIME, 0.0, 1.0)
+  t >= 1 && (f.start = 0.0; return marks)
+  redraw_in!(a, 0)
+  between(f.from, f.names, marks, d, ease_out(t))
+end
+
+"""
+Draw the cell `m` of a waffle, with its top left corner at `(x, y)`: a square
+with round corners, a circle, or a square with a ring in the colour of the
+page `surface` inside its edge. A cell of no row is only a shade of the ink.
+"""
+draw_unit(ctx, m, x, y, colour, surface) = begin
+  w = m.at[3]
+  w > 0 || return
+  if m.style == :empty
+    round_box(ctx, x, y, w, w, 0.22w; fill=RGBA(colours.ink, 0.06))
+  elseif m.style == :round
+    disc(ctx, x + w / 2, y + w / 2, w / 2, colour)
+  else
+    round_box(ctx, x, y, w, w, 0.22w; fill=colour)
+    m.style == :framed && w > 8 && round_box(ctx, x + 2.9, y + 2.9, w - 5.8, w - 5.8, 0.22(w - 5.8); line=surface, wide=0.8)
+  end
 end
 
 "The chart as HTML: its title, and a picture of it"

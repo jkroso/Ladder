@@ -524,6 +524,8 @@ end
   box::NTuple{4,Float64} = (0.0, 0.0, 0.0, 0.0)   # where the chart was last drawn in the window
   sourcing::Bool = false                   # the list of files to draw is open, after Choose a file…
   parts::Dict{Any,Any} = Dict{Any,Any}()   # its buttons, kept between frames
+  tab::Int = 1                             # the column or the table that a waffle or a slope chart shows, by its tab
+  flight::Any = nothing                    # how its cells or its lines move to where they go: see `flown` and `slid`
 end
 
 "The rows that a filter reads, and where they came from"

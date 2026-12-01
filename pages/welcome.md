@@ -800,7 +800,7 @@ A code block in the language `chart` draws the numbers of a table. It draws the 
 title: Sales and costs
 ```
 
-The first button at its top makes it bars, lines, a pie or a heatmap. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
+The first button at its top makes it bars, lines, a pie, a heatmap, a waffle or a slope chart. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
 
 A line in the block can say more. `show: Sales` draws only that column. `by: Month` names the column whose words go under the bars. `from: Spreadsheets` draws the first table under that heading. A chart can hold its own rows too, with a `|` between the cells. To see the block's lines, hold ⌥ and click the chart.
 
@@ -841,6 +841,35 @@ Day | Km
 ```
 
 A heatmap of any other table has a square for each cell of numbers, in its row and its column, with the number in it.
+
+A waffle is a square of a hundred cells, and each cell is one hundredth of the whole. Each row of the table fills its share of the cells, column by column from the bottom left, in the order of the table. The list beside it gives each row's share. A table with several columns of numbers has a tab for each column, at the right of the waffle's top. Click a tab, and the cells fly to their new rows. Move the mouse over a cell, or over a row of the list, to see its number:
+
+```chart
+kind: waffle
+title: Where the money went
+
+Spending | July | August | September
+Rent | $2,400 | $2,400 | $2,400
+Food | $950 | $1,020 | $880
+Getting about | $310 | $560 | $290
+Fun | $420 | $780 | $260
+Savings | $1,100 | $420 | $1,350
+```
+
+A slope chart has a line for each row, from its number in the first column to its number in the last. It shows which rows went up, which went down, and how their order changed. After each row's last number is how many places it went up or down. The row that went up the most places is in colour, and the mouse on a line says what its row did. A chart of several tables that each have two columns of numbers has a tab for each table.
+
+```chart
+kind: slope
+title: Visits that ended in a sale
+
+Channel | Spring | Summer
+Direct | 3.1% | 3.3%
+Paid search | 2.6% | 2.1%
+Organic search | 2.5% | 2.4%
+Paid social | 2.3% | 2.6%
+Email | 2.2% | 3.4%
+Referral | 1.8% | 1.7%
+```
 
 A chart can draw several tables in one. Name them in its `from` line, with commas between them. Or click the chart's table button, hold ⌘, and click each table that you want. The numbers of rows with the same name go in the same place, so the two tables below draw two lines over the same months:
 

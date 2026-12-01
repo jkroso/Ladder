@@ -347,3 +347,131 @@ end
   svg = C.svg(C.plot(d, :heatmap, 600, 160, measure), 600, 160, colours=["#2a78d6"], ink="#222", dim="#777", line="#ddd", surface="#fff")
   @test occursin("fill-opacity=\"0.5\"", svg) && occursin("fill=\"#ddd\"", svg) && occursin(">Commits:  12 in 2025</text>", svg)
 end
+
+const POWER = [["Source", "Germany", "France"],
+               ["Wind and solar", "218 TWh", "64 TWh"],
+               ["Hydro", "20 TWh", "51 TWh"],
+               ["Nuclear", "5 TWh", "335 TWh"],
+               ["Gas", "76 TWh", "30 TWh"],
+               ["Coal", "132 TWh", "0 TWh"],
+               ["Other", "56 TWh", "14 TWh"]]
+
+@testset "a waffle" begin
+  # A cell for each hundredth, shared out by the biggest parts left over, so the cells always add up to 100
+  @test C.allocate([218, 20, 5, 76, 132, 56]) == [43, 4, 1, 15, 26, 11]
+  @test C.allocate([1, 1, 1]) == [34, 33, 33] && sum(C.allocate([0.3, 0.3, 99.4])) == 100
+  @test C.allocate([nothing, -5, 10]) == [0, 0, 100] && C.allocate([0, 0]) == [0, 0]
+  # The first row fills from the bottom left, up each column
+  @test C.unit_at(1, 0, 0, 10) == (0, 9 * 13) && C.unit_at(10, 0, 0, 10) == (0, 0) && C.unit_at(11, 0, 0, 10) == (13, 9 * 13)
+  @test [C.unit_shape(k) for k in 1:8] == [:square, :square, :round, :framed, :square, :round, :framed, :square]
+  @test C.share_words(1, 100) == "1%" && C.share_words(0.2, 100) == "<1%" && C.share_words(0, 100) == "0%" && C.share_words(43.4, 100) == "43%"
+  d = C.data(C.chart(["kind: waffle"]), POWER, headed=true)
+  @test d.problem == "" && d.labels == POWER[2:end] .|> first && length(d.series) == 2
+  # Each column of numbers is a tab
+  @test C.tabs(d, :waffle) == [("Germany", [1]), ("France", [2])] && C.tabs(d, :bars) == [("", [1, 2])]
+  @test C.own_height(d, :waffle) == C.WAFFLE_H && C.own_height(d, :bars) === nothing && C.axis_room(d, :waffle) == 0
+  marks = C.plot(d, :waffle, 600, C.WAFFLE_H, measure)
+  units = filter(m -> m.kind == :unit, marks)
+  @test length(units) == 100 && [count(m -> m.label == i, units) for i in 1:6] == [43, 4, 1, 15, 26, 11]
+  @test units[1].style == :square && units[44].colour == 2 && first(m for m in units if m.label == 3).style == :round
+  @test any(m -> m.text == "Germany, 507 TWh", marks) && any(m -> m.text == "43%" && m.tone == :strong, marks)
+  # The mouse on a cell or on a row of the list says the row's number and its share
+  @test C.hit(marks, units[50].at[1] + 2, units[50].at[2] + 2) === units[50]
+  key = first(m for m in marks if m.kind == :key && m.label == 5)
+  @test C.hit(marks, key.at[1] + 20, key.at[2] + 5) === key
+  @test C.said(d, units[1]) == "Wind and solar:  218 TWh  ·  43%" && C.said(d, key) == "Coal:  132 TWh  ·  26%"
+  # The second tab: France has no coal, but the row stays in the list with its colour
+  marks = C.plot(d, :waffle, 600, C.WAFFLE_H, measure, tab=2)
+  units = filter(m -> m.kind == :unit, marks)
+  @test count(m -> m.label == 5, units) == 0 && count(m -> m.label == 3, units) == 68 && all(m -> m.series == 2, units)
+  @test any(m -> m.text == "France, 494 TWh", marks) && any(m -> m.kind == :words && m.text == "Coal", marks)
+  seen(marks) = [(m.kind, m.at, m.text, m.label, m.series) for m in marks]
+  @test seen(C.plot(d, :waffle, 600, C.WAFFLE_H, measure, tab=9)) == seen(C.plot(d, :waffle, 600, C.WAFFLE_H, measure, tab=2))
+  # Many rows make it taller, so that each has a row of the list
+  many = C.data(C.chart(["waffle"]), [Vector{String}[["Room", "Area"]]; [["Room $k", "$k"] for k in 1:12]], headed=true)
+  @test C.waffle_tall(many) > C.WAFFLE_H && maximum(m -> m.at[2] + m.at[4], C.plot(many, :waffle, 600, C.waffle_tall(many), measure)) <= C.waffle_tall(many)
+  @test C.data(C.chart(["waffle"]), [["Room", "Area"], ["Kitchen", "0"]], headed=true).problem == "A waffle needs numbers that are more than nothing."
+  # Cells keep their rows: a row that grows takes the cells that another gave up, and the rest stay where they are
+  keys = ["a", "b", "c"]
+  before = C.reassign([("", s) for s in 1:10], keys, [5, 3, 2])
+  @test before == [("a", 1), ("a", 2), ("a", 3), ("a", 4), ("a", 5), ("b", 6), ("b", 7), ("b", 8), ("c", 9), ("c", 10)]
+  after = C.reassign(before, keys, [3, 3, 4])
+  @test count(c -> c[1] == "a", after) == 3 && count(c -> c[1] == "c", after) == 4 && sort(last.(after)) == 1:10
+  @test after[1:3] == before[1:3] && all(c -> c[1] == "c", after[4:5])
+  @test C.reassign(before, keys, [0, 0, 0]) == [("", s) for s in 1:10]
+  @test C.row_keys(["a", "b", "a"]) == ["a", "b", "a\0002"]
+  # A picture of it has round and framed cells, and its shares a little heavier
+  svg = C.svg(C.plot(d, :waffle, 600, C.WAFFLE_H, measure), 600, C.WAFFLE_H, colours=["#2a78d6", "#eb6834", "#1baf7a", "#eda100"],
+              ink="#222", dim="#777", line="#ddd", surface="#fff")
+  @test occursin("stroke=\"#fff\" stroke-width=\"0.8\"", svg) && occursin("font-weight=\"500\">43%</text>", svg)
+end
+
+const CHANNELS = [["Channel", "Q1", "Q2"],
+                  ["Direct", "3.1%", "3.3%"],
+                  ["Paid search", "2.6%", "2.1%"],
+                  ["Organic search", "2.5%", "2.4%"],
+                  ["Paid social", "2.3%", "2.6%"],
+                  ["Email", "2.2%", "3.4%"],
+                  ["Referral", "1.8%", "1.7%"]]
+
+@testset "a slope chart" begin
+  d = C.data(C.chart(["kind: slope"]), CHANNELS, headed=true)
+  @test d.problem == "" && d.after == "%" && C.tabs(d, :slope) == [("", [1, 2])]
+  rows, r0, r1 = C.ranks(d, 1, 2)
+  @test rows == 1:6 && r0 == [1, 2, 3, 4, 5, 6] && r1 == [2, 5, 4, 3, 1, 6]
+  @test [C.move_words(m) for m in (4, -1, 0)] == ["↑4", "↓1", "="]
+  tall = C.slope_tall(d)
+  @test C.own_height(d, :slope) == tall && tall == C.SLOPE_HEAD + 6 * C.SLOPE_ROW + 10
+  marks = C.plot(d, :slope, 640, tall, measure)
+  lines = filter(m -> m.kind == :line, marks)
+  @test length(lines) == 6 && all(m -> m.style == :slope, lines)
+  # Email went up the most places, so its line has the first colour, and the others are quiet
+  @test [m.colour for m in lines] == [0, 0, 0, 0, 1, 0]
+  @test all(in([m.text for m in marks]), ["Q1", "Q2", "Email", "2.2%", "3.4%", "↑4", "↓3", "="])
+  # A line goes down from Direct's 3.1% to its 3.3%, as a bigger number is higher
+  @test lines[1].at[4] < lines[1].at[2] && lines[2].at[4] > lines[2].at[2]
+  # Names that would touch move apart
+  starts = sort([m.at[2] for m in marks if m.kind == :words && m.style == :end && endswith(m.text, "%")])
+  @test all(diff(starts) .>= C.NAME_GAP - 1e-9)
+  @test C.spread([10.0, 12.0, 50.0], 18, 0, 100) == [2.0, 20.0, 50.0]
+  @test C.spread([0.0, 1.0], 18, 5, 100) == [5.0, 23.0]
+  # The mouse near a line says what its row did
+  mid = ((lines[5].at[1] + lines[5].at[3]) / 2, (lines[5].at[2] + lines[5].at[4]) / 2)
+  @test C.hit(marks, mid[1], mid[2] + 3) === lines[5]
+  @test C.said(d, lines[5]) == "Email:  2.2% → 3.4%  ·  +1.2%  ·  up 4 to place 1"
+  @test C.said(d, lines[2]) == "Paid search:  2.6% → 2.1%  ·  −0.5%  ·  down 3 to place 5"
+  # One column of numbers isn't enough
+  @test C.data(C.chart(["slope", "show: Q1"]), CHANNELS, headed=true).problem ==
+        "A slope chart needs two columns of numbers: where each row starts, and where it ends."
+  # Several tables with two columns each have a tab each, and their columns keep their own names
+  part(rows) = C.data(C.chart(["slope"]), rows, headed=true, part=true)
+  europe = [["Channel", "Q1", "Q2"], ["Direct", "2%", "2.5%"], ["Email", "1%", "0.5%"]]
+  both = C.joined(C.chart(["slope", "from: Americas, Europe"]), [part(CHANNELS), part(europe)], ["Americas", "Europe"])
+  @test both.tables == ["Americas", "Americas", "Europe", "Europe"]
+  @test C.tabs(both, :slope) == [("Americas", [1, 2]), ("Europe", [3, 4])] && C.column_name(both, 3) == "Q1"
+  marks = C.plot(both, :slope, 640, C.slope_tall(both), measure, tab=2)
+  @test count(m -> m.kind == :line, marks) == 2 && any(m -> m.text == "0.5%", marks) && !any(m -> m.text == "3.4%", marks)
+  email = findfirst(==("Email"), both.labels)
+  @test C.said(both, first(m for m in marks if m.kind == :line && m.label == email)) == "Email:  1% → 0.5%  ·  −0.5%  ·  same place"
+  # Two tables of one column each are where the rows start and where they end
+  before = [["Channel", "Rate"], ["Direct", "2"], ["Email", "1"]]
+  after = [["Channel", "Rate"], ["Direct", "1"], ["Email", "3"]]
+  two = C.joined(C.chart(["slope", "from: Before, After"]), [part(before), part(after)], ["Before", "After"])
+  @test C.tabs(two, :slope) == [("", [1, 2])] && C.column_name(two, 1) == "Before" && C.column_name(two, 2) == "After"
+  # A slide goes part of the way
+  a, b = lines[1], lines[2]
+  @test C.tween(a, b, 0.5).at == (a.at .+ b.at) ./ 2 && C.tween(a, b, 1).points == b.points
+  svg = C.svg(C.plot(d, :slope, 640, tall, measure), 640, tall, colours=["#2a78d6"], ink="#222", dim="#777", line="#ddd", surface="#fff")
+  @test occursin("<polyline", svg) && occursin(">↑4</text>", svg) && occursin("stroke=\"#2a78d6\"", svg)
+end
+
+const BOOK = [["Region", "Country", "ARR", "Growth"],
+              ["North America", "United States", "18.4", "12%"],
+              ["", "Canada", "2", "20%"],
+              ["", "Mexico", "1", "30%"],
+              ["Europe", "Germany", "4.1", "40%"],
+              ["", "France", "2.2", "8%"],
+              ["", "United Kingdom", "3.9", "22%"],
+              ["Asia Pacific", "Japan", "2.8", "30%"],
+              ["", "India", "1.5", "64%"],
+              ["Total", "", "35.9", ""]]
