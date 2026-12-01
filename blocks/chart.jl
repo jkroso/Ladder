@@ -733,6 +733,17 @@ fit(text::AbstractString, room::Real, measure, size=SMALL) = begin
 end
 
 """
+A line of `text` over a chart that's `wide` wide, on the line at `y`, with
+its middle at `middle`. It's cut short with … to fit `margin` in from each
+edge, and moves in from an edge that it would cross.
+"""
+over_line(text::AbstractString, middle::Real, y::Real, wide::Real, margin::Real, measure; size=12.0, tone=:dim) = begin
+  words = fit(text, wide - 2margin, measure, size)
+  half = measure(words, size) / 2
+  Mark(:words, (clamp(middle, margin + half, max(margin + half, wide - margin - half)), y, 0, 0), text=words, style=:middle, tone=tone, size=size)
+end
+
+"""
 The names of the colours, in rows across the top of a chart that's `wide`
 wide. It gives the marks, and how tall the rows are together. A chart of one
 column of numbers has no names: its title says what it shows.
@@ -987,14 +998,14 @@ calendar(d::Data, wide::Real, tall::Real, measure) = begin
   y1, y2 = extrema(years)
   total = sum(v for v in values if v !== nothing; init=0.0)
   head = (isempty(d.y) ? "" : d.y * ":  ") * amount(d, total) * (y1 == y2 ? " in $y1" : " from $y1 to $y2")
-  push!(marks, Mark(:words, (12, 16, 0, 0), text=fit(head, wide - 24, measure, 12.0), style=:start, tone=:ink, size=12.0))
   bs = bands(d)
   top = HEAT_TOP
   # The squares, the words on their left and the key under them are in the middle of the chart, when they don't
-  # fill it. The line over them stays at the left.
+  # fill it. The line over them has its middle over theirs.
   widest = left + maximum(b -> weeks(b...), bs) * p - gap   # the right edge of the last column of squares
   stop = clamp(widest, left + 150, wide - 14)               # and of the key
   shift = max((wide - 12 - max(widest, stop)) / 2, 0.0)
+  push!(marks, over_line(head, shift + (12 + max(widest, stop)) / 2, 16, wide, 12, measure, tone=:ink))
   edge, left, stop = 12 + shift, left + shift, stop + shift
   for (a, b) in bs
     first_monday = monday(a)
@@ -1575,13 +1586,14 @@ waffle(d::Data, j::Int, wide::Real, tall::Real, measure) = begin
   name = column_name(d, j)
   whole = amount(d, total)
   over = isempty(name) || same(d.after, name) ? whole : "$name, $whole"
-  push!(marks, Mark(:words, (16, 18, 0, 0), text=fit(over, wide - 32, measure, 12.0), style=:start, size=12.0))
   body = tall - WAFFLE_TOP - 14
   side = max(min(body, wide * 0.42, 300.0), 40.0)
   size = (side - UNIT_GAP * (GRID - 1)) / GRID
-  # The cells and the names beside them are in the middle of the chart, when they don't fill it
+  # The cells and the names beside them are in the middle of the chart, when they don't fill it, and the line over
+  # them has its middle over theirs
   key = min(wide - 16 - (16 + side + 28), 320.0)   # how wide the names are
   left, top = 16 + max((wide - 32 - side - 28 - key) / 2, 0.0), WAFFLE_TOP + max(body - side, 0.0) / 2
+  push!(marks, over_line(over, left + (side + 28 + key) / 2, 18, wide, 16, measure))
   slot = 0
   for (i, n) in enumerate(allocate(values)), _ in 1:n
     slot += 1
@@ -2144,8 +2156,9 @@ end
 The row over a treemap or a sunburst: the whole, then each group that it's
 open at, like All regions › Europe. A click on a name before the last goes
 back out to it. With `total`, what the parts add up to is at the right end.
+With `middle`, the row has its middle there, as far as the edges let it.
 """
-tree_top(d::Data, at::Part, went, wide::Real, measure; total::Bool=true) = begin
+tree_top(d::Data, at::Part, went, wide::Real, measure; total::Bool=true, middle=nothing) = begin
   marks = Mark[]
   sum_words = total ? brief(d, at.value) : ""
   total && push!(marks, Mark(:words, (wide - 12, 19, 0, 0), text=sum_words, style=:end, tone=:strong, size=13.0))
@@ -2163,7 +2176,10 @@ tree_top(d::Data, at::Part, went, wide::Real, measure; total::Bool=true) = begin
     push!(marks, Mark(:chevron, (x + w + 9, 14.5, 3.5, 0)))
     x += w + 22
   end
-  marks
+  (middle === nothing || isempty(marks)) && return marks
+  ends = maximum(m -> m.at[1] + m.at[3], filter(m -> m.kind == :words, marks))
+  move = clamp(middle - (12 + ends) / 2, 0.0, max(wide - 12 - ends, 0.0))
+  [Mark(m.kind, (m.at[1] + move, m.at[2], m.at[3], m.at[4]), m.points, m.text, m.colour, m.style, m.tone, m.size, m.label, m.series, m.path) for m in marks]
 end
 
 """
@@ -2368,8 +2384,7 @@ sunburst(d::Data, wide::Real, tall::Real, measure; focus=String[], one::Bool=fal
   at, went = opened(root, focus)
   painted!(at, isempty(went))
   grouped = depth(root) > 1
-  marks = grouped ? tree_top(d, at, went, wide, measure, total=false) : Mark[]
-  isempty(at.parts) && return marks
+  isempty(at.parts) && return grouped ? tree_top(d, at, went, wide, measure, total=false) : Mark[]
   top = grouped ? CRUMB_H : 0.0
   r = max(min((tall - top - 8) / 2, wide * 0.25), 12.0)
   # The rings and the names beside them are in the middle of the chart, when they don't fill it. The names
@@ -2379,6 +2394,8 @@ sunburst(d::Data, wide::Real, tall::Real, measure; focus=String[], one::Bool=fal
   fits = max(1, floor(Int, (tall - top) / RING_KEY_ROW))
   beside = aside >= 40 ? 32 + maximum(g -> ring_key(d, g, aside, fits, measure).wide, openable(root)) : 0.0
   cx, cy = 16 + r + max((wide - 32 - 2r - beside) / 2, 0.0), top + (tall - top - 8) / 2 + 4
+  # The names over the chart have their middle over the rings and the names beside them
+  marks = grouped ? tree_top(d, at, went, wide, measure, total=false, middle=cx + beside / 2) : Mark[]
   hole = one ? 0.7r : 0.36r
   rings = one ? 1 : depth(at)
   arcs!(marks, d, at, went, String[], (cx, cy), hole, (r - hole) / rings, -π / 2, 3π / 2, 1, at.value; rings, style=one ? :apart : :none)

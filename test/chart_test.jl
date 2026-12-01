@@ -630,27 +630,34 @@ end
   r = maximum(m -> C.radii(m)[1], filter(m -> m.kind == :arc, levels[1]))
   left = holes[1].at[1] - r
   @test left > 100 && left ≈ 1200 - maximum(right_end, levels)
-  # The names over a sunburst stay at the left
-  @test first(m for m in levels[2] if m.text == "All regions").at[1] == 12
+  # The names over a sunburst have their middle over it
+  for l in levels[2:end]
+    names = filter(m -> m.kind == :words && m.at[2] == 19, l)
+    @test first(names).text == "All regions" && (first(names).at[1] + last(names).at[1] + last(names).at[3]) / 2 ≈ 600
+  end
   # So does a doughnut of rows
   rooms = C.data(C.chart(["doughnut"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"], ["Bed", "12"]], headed=true)
   marks = C.plot(rooms, :doughnut, 1200, C.DOUGHNUT_TALL, measure)
   hole = first(m for m in marks if m.kind == :hole)
   r = maximum(m -> C.radii(m)[1], filter(m -> m.kind == :arc, marks))
   @test hole.at[1] - r > 100 && hole.at[1] - r ≈ 1200 - right_end(marks)
-  # A waffle's cells and names are in the middle, and stay there from tab to tab. The line over them stays at the left.
+  # A waffle's cells and names are in the middle, and stay there from tab to tab. So does the line over them.
   power = C.data(C.chart(["kind: waffle"]), POWER, headed=true)
   tabs = [C.plot(power, :waffle, 1200, C.WAFFLE_H, measure, tab=k) for k in 1:2]
   lefts = [minimum(m -> m.at[1], filter(m -> m.kind == :unit, t)) for t in tabs]
   @test lefts[1] == lefts[2] && lefts[1] > 100 && lefts[1] ≈ 1200 - right_end(filter(m -> m.at[2] > C.WAFFLE_TOP, tabs[1]))
-  @test tabs[1][1].at[1] == 16
+  @test tabs[1][1].style == tabs[2][1].style == :middle && tabs[1][1].at[1] ≈ tabs[2][1].at[1] ≈ 600 && tabs[1][1].text != tabs[2][1].text
   # A waffle that fills the chart starts at the left
   @test minimum(m -> m.at[1], filter(m -> m.kind == :unit, C.plot(power, :waffle, 500, C.WAFFLE_H, measure))) == 16
-  # A calendar of a few days is in the middle, with the line over it at the left
+  # A calendar of a few days is in the middle, and so is the line over it
   days = C.data(C.chart(["kind: heatmap"]), [["Day", "Commits"], ["2025-03-17", "2"], ["2025-03-18", "3"], ["2025-03-20", "6"]])
   marks = C.plot(days, :heatmap, 600, C.heat_tall(days, 600, measure), measure)
   monday = first(m for m in marks if m.text == "Mon")
-  @test monday.at[1] > 100 && monday.at[1] ≈ 600 - right_end(marks[2:end]) && marks[1].at[1] == 12
+  @test monday.at[1] > 100 && monday.at[1] ≈ 600 - right_end(marks[2:end])
+  @test marks[1].text == "Commits:  11 in 2025" && marks[1].style == :middle && marks[1].at[1] ≈ 300
+  # A line too long for the middle of the chart moves in from the edge
+  line = C.over_line("x"^100, 10, 18, 300, 16, measure)
+  @test endswith(line.text, "…") && line.at[1] - measure(line.text, 12.0) / 2 ≈ 16 && right_end([line]) <= 300 - 16
   # A calendar of a year fills the chart
   year = C.data(C.chart(["heatmap"]), [["Day", "Hours"], ["2025-01-01", "3"], ["2025-12-31", "5"]])
   marks = C.plot(year, :heatmap, 700, C.heat_tall(year, 700, measure), measure)
