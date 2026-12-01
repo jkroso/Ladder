@@ -1234,6 +1234,115 @@ end
       VideoViews.close!(v)
     end
 
+    stack_path = joinpath(dir, "stack.cut")
+    write(stack_path, """
+    size: 640x360
+    fps: 30
+
+    clip hero
+      image: card.png
+      track: v1
+      at: 0:00 for 6s
+
+    clip a
+      text: "First"
+      track: v2
+      at: 0:01 for 3s
+
+    clip b
+      text: "Second"
+      track: v2
+      at: 0:02 for 3s
+
+    clip c
+      text: "Alone"
+      track: v2
+      at: 0:06 for 1s
+    """)
+
+    @testset "clips that overlap in a lane stack, and the one under the mouse fills the lane" begin
+      v = VideoViews.VideoView(path=stack_path, px_per_sec=100.0, scroll_x=0.0)
+      doc = VideoViews.load!(v)
+      levels = VideoViews.stack_levels(doc.cut)
+      @test levels["a"] == (1, 2)
+      @test levels["b"] == (2, 2)
+      @test levels["c"] == (1, 1)
+      @test levels["hero"] == (1, 1)
+
+      # Clips that touch don't overlap. A clip takes the top row again once it's free.
+      chain = Cuts.Cut(clips=[
+        Cuts.Clip(id="p", kind=:text, track="v1", at=0.0, dur=1.0),
+        Cuts.Clip(id="q", kind=:text, track="v1", at=1.0, dur=1.0),
+        Cuts.Clip(id="x", kind=:text, track="v2", at=0.0, dur=2.0),
+        Cuts.Clip(id="y", kind=:text, track="v2", at=1.0, dur=2.0),
+        Cuts.Clip(id="z", kind=:text, track="v2", at=2.5, dur=1.5),
+      ])
+      chain_levels = VideoViews.stack_levels(chain)
+      @test chain_levels["p"] == (1, 1) && chain_levels["q"] == (1, 1)
+      @test chain_levels["x"] == (1, 2) && chain_levels["y"] == (2, 2) && chain_levels["z"] == (1, 2)
+      # A clip that ends 0.45 ms after the next starts, from its speed, doesn't stack with it.
+      # At 30 fps, an overlap of 1/60 s or less is not an overlap.
+      sped = Cuts.Cut(fps=30.0, clips=[
+        Cuts.Clip(id="sums", kind=:video, track="v1", at=15.0, dur=5.0 / 1.111),
+        Cuts.Clip(id="code", kind=:video, track="v1", at=19.5, dur=6.0),
+        Cuts.Clip(id="over", kind=:text, track="v2", at=0.0, dur=1.02),
+        Cuts.Clip(id="next", kind=:text, track="v2", at=1.0, dur=1.0),
+      ])
+      sped_levels = VideoViews.stack_levels(sped)
+      @test sped_levels["sums"] == (1, 1) && sped_levels["code"] == (1, 1)
+      @test sped_levels["over"] == (1, 2) && sped_levels["next"] == (2, 2)
+
+      # A lane is 34px: 3px above and below, and two rows of 13.5px with 1px between them
+      @test VideoViews.clip_band(24.0, 1, 1, false) == (27.0, 28.0)
+      @test VideoViews.clip_band(24.0, 1, 2, false) == (27.0, 13.5)
+      @test VideoViews.clip_band(24.0, 2, 2, false) == (41.5, 13.5)
+      @test VideoViews.clip_band(24.0, 2, 2, true) == (27.0, 28.0)
+
+      # v2 is the lane at y 24..58: "a" owns y 24..41 over x 154..454, "b" owns y 41..58 over x 254..554
+      r = (0.0, 0.0, 800.0, 220.0)
+      @test VideoViews.open_clip(v) == ""
+      @test VideoViews.hit_timeline(v, 300.0, 30.0, r) == (:clip, "a")
+      @test VideoViews.hit_timeline(v, 300.0, 50.0, r) == (:clip, "b")
+      @test VideoViews.hit_timeline(v, 200.0, 50.0, r) == (:track_bg, "v2")
+      @test VideoViews.hit_timeline(v, 700.0, 50.0, r) == (:clip, "c")   # alone, so the whole lane
+      # With "a" open, it also owns the part of the lane where no other clip's row is
+      v.hover_hit = (:clip, "a")
+      @test VideoViews.open_clip(v) == "a"
+      @test VideoViews.hit_timeline(v, 200.0, 50.0, r) == (:clip, "a")
+      @test VideoViews.hit_timeline(v, 300.0, 50.0, r) == (:clip, "b")
+      @test VideoViews.hit_timeline(v, 500.0, 30.0, r) == (:track_bg, "v2")
+      # A dragged clip stays open, wherever the mouse is
+      v.drag = (kind=:move, clip_id="b")
+      @test VideoViews.open_clip(v) == "b"
+      v.drag = nothing
+      v.hover_hit = :none
+
+      w = Window(v, size=(1000px, 640px))
+      (; frames, at, shot) = drive(w)
+      frames()
+      tl = v.timeline_area
+      x0 = tl[1] + VideoViews.LANE_HEADER_W
+      lane_y = tl[2] + VideoViews.RULER_H
+      shot("timeline-stacked")
+      # The mouse in the bottom row, left of "b": nothing there until "a" is open
+      at((VideoViews.time_to_x(v, 1.5, x0), lane_y + 25.0))
+      @test v.hover_hit == (:track_bg, "v2")
+      at((VideoViews.time_to_x(v, 1.5, x0), lane_y + 8.0))
+      @test VideoViews.open_clip(v) == "a"
+      shot("timeline-a-open")
+      at((VideoViews.time_to_x(v, 1.5, x0), lane_y + 25.0))
+      @test VideoViews.open_clip(v) == "a"
+      at((VideoViews.time_to_x(v, 3.0, x0), lane_y + 25.0))
+      @test VideoViews.open_clip(v) == "b"
+      shot("timeline-b-open")
+      # Off the timeline, no clip stays open
+      vc = v.viewer_area
+      at((vc[1] + vc[3] / 2, vc[2] + vc[4] / 2))
+      frames()
+      @test VideoViews.open_clip(v) == ""
+      VideoViews.close!(v)
+    end
+
     @testset "headless Window render, keyboard shortcuts, mouse drag & file drop" begin
       v = VideoViews.VideoView(path=cut_path)
       w = Window(v, size=(1000px, 640px))
@@ -1431,7 +1540,8 @@ end
         cut: 0:00..0:02
       """)
 
-      v = VideoViews.VideoView(path=t_cut_path, px_per_sec=80.0)
+      # fitting=false: the timeline keeps 80px a second, and doesn't zoom to fit the video when it opens
+      v = VideoViews.VideoView(path=t_cut_path, px_per_sec=80.0, fitting=false)
       w = Window(v, size=(1000px, 640px))
       (; frames, at, press, release, key) = drive(w)
       frames()
@@ -1972,7 +2082,7 @@ end
       vr = rect(v)
       @test vr !== nothing
       right_edge = VideoViews.num(vr.left + vr.width)
-      for key_name in ((:insp_trk, "v3"), (:insp_pos, "bottom-right"), (:insp_cap_pos, "bottom"), :insp_pos_reset)
+      for key_name in ((:insp_trk, "v3"), (:insp_cap_pos, "bottom"), (:insp_step, :dur, 1), (:insp_slider, :cap_size))
         btn = get(v.parts, key_name, nothing)
         br = btn === nothing ? nothing : rect(btn)
         @test br !== nothing

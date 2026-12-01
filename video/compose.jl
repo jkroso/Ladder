@@ -350,10 +350,12 @@ function _place_text_box(pos, box_w::Float64, box_h::Float64, cw::Float64, ch::F
   (clamp(bx, 0.0, max(0.0, cw - box_w)), clamp(by, 0.0, max(0.0, ch - box_h)))
 end
 
-"Shared renderer for `:text` and `:captions` clips onto composition coordinates `0..cut.width × 0..cut.height`."
-function _draw_styled_text!(canvas::Ptr{Skia.sk_canvas_t}, text::AbstractString,
-                            clip::Cuts.Clip, cut::Cuts.Cut;
-                            pos, bg::AbstractString)
+"""
+How `text` lies in the frame of `cut` as clip `clip` shows it at `pos`: its lines,
+their widths, the font's measures, and its box `(box_x, box_y, box_w, box_h)`
+before the clip's scale. `nothing` when there is nothing to show.
+"""
+function _text_layout(text::AbstractString, clip::Cuts.Clip, cut::Cuts.Cut, pos)
   isempty(strip(text)) && return nothing
   cw = Float64(cut.width)
   ch = Float64(cut.height)
@@ -388,6 +390,62 @@ function _draw_styled_text!(canvas::Ptr{Skia.sk_canvas_t}, text::AbstractString,
   box_w = max_line_w + 2.0 * pad_x
   box_h = length(lines) * line_h + 2.0 * pad_y
   box_x, box_y = _place_text_box(pos, box_w, box_h, cw, ch)
+  (; font, font_raw, fsize, lines, line_widths, ascent, descent, line_h, pad_x, pad_y, box_x, box_y, box_w, box_h)
+end
+
+"The scale of clip `clip`: 1 when it has none, or a bad one."
+_clip_scale(clip::Cuts.Clip)::Float64 = (isfinite(clip.scale) && clip.scale > 0.0) ? Float64(clip.scale) : 1.0
+
+"Where a text clip's words go when it names no place: a title in the middle, captions as their style says."
+function text_pos(clip::Cuts.Clip)
+  (clip.pos isa Tuple{Real,Real} || (clip.pos isa AbstractString && !isempty(strip(clip.pos)))) && return clip.pos
+  clip.kind == :captions ? (isempty(strip(clip.caption_style)) ? "bottom" : clip.caption_style) : "center"
+end
+
+"""
+The box that clip `clip` covers in the frame of `cut` at timeline time `t`, as
+`(x, y, w, h)` in the frame's pixels, after its scale, move and crop, and cut to
+the frame. A video or image needs the size of its pictures, `media_size`: without
+it, the box is the whole frame. `nothing` when the clip shows nothing then.
+"""
+function clip_box(clip::Cuts.Clip, cut::Cuts.Cut, t::Real;
+                  media_size::Union{Nothing,Tuple{<:Real,<:Real}}=nothing)
+  cw = Float64(cut.width)
+  ch = Float64(cut.height)
+  (cw <= 0.0 || ch <= 0.0) && return nothing
+  sc = _clip_scale(clip)
+  x0, y0, x1, y1 = if clip.kind == :text || clip.kind == :captions
+    words = clip.kind == :text ? clip.text : (cue = active_cue(clip, Float64(t) - clip.at); cue === nothing ? "" : cue.text)
+    l = _text_layout(words, clip, cut, text_pos(clip))
+    l === nothing && return nothing
+    mx, my = l.box_x + l.box_w * 0.5, l.box_y + l.box_h * 0.5
+    (mx - l.box_w * sc * 0.5, my - l.box_h * sc * 0.5, mx + l.box_w * sc * 0.5, my + l.box_h * sc * 0.5)
+  elseif media_size === nothing || media_size[1] <= 0 || media_size[2] <= 0
+    (0.0, 0.0, cw, ch)
+  else
+    # As _draw_media_image! places the picture: its layer, cropped, then scaled and moved about the middle
+    fx, fy, fw, fh = compute_fit_rect(media_size[1], media_size[2], cw, ch, clip.fit)
+    ox, oy = _media_pos_offset(clip.pos, fw * sc, fh * sc, cw, ch)
+    lx0, ly0, lx1, ly1 = max(fx, 0.0), max(fy, 0.0), min(fx + fw, cw), min(fy + fh, ch)
+    if clip.crop !== nothing
+      cl, ct, cr, cb = (isfinite(Float64(c)) ? clamp(Float64(c), 0.0, 1.0) : 0.0 for c in clip.crop)
+      lw, lh = lx1 - lx0, ly1 - ly0
+      lx0, lx1, ly0, ly1 = lx0 + cl * lw, lx1 - cr * lw, ly0 + ct * lh, ly1 - cb * lh
+    end
+    place(x, mid, o) = mid + o + sc * (x - mid)
+    (place(lx0, cw * 0.5, ox), place(ly0, ch * 0.5, oy), place(lx1, cw * 0.5, ox), place(ly1, ch * 0.5, oy))
+  end
+  x0, y0, x1, y1 = max(x0, 0.0), max(y0, 0.0), min(x1, cw), min(y1, ch)
+  (x1 <= x0 || y1 <= y0) ? nothing : (x0, y0, x1 - x0, y1 - y0)
+end
+
+"Shared renderer for `:text` and `:captions` clips onto composition coordinates `0..cut.width × 0..cut.height`."
+function _draw_styled_text!(canvas::Ptr{Skia.sk_canvas_t}, text::AbstractString,
+                            clip::Cuts.Clip, cut::Cuts.Cut;
+                            pos, bg::AbstractString)
+  l = _text_layout(text, clip, cut, pos)
+  l === nothing && return nothing
+  (; font, font_raw, fsize, lines, line_widths, ascent, descent, line_h, pad_x, pad_y, box_x, box_y, box_w, box_h) = l
 
   sc = (isfinite(clip.scale) && clip.scale > 0.0) ? Float64(clip.scale) : 1.0
   scaled = abs(sc - 1.0) > 1e-4
@@ -539,21 +597,6 @@ function _draw_media_image!(canvas::Ptr{Skia.sk_canvas_t}, img::Ptr{Skia.sk_imag
 
   Skia.sk_canvas_save(canvas)
   try
-    if clip.crop !== nothing
-      cl, ct, cr, cb = clip.crop
-      cl_f = isfinite(Float64(cl)) ? clamp(Float64(cl), 0.0, 1.0) : 0.0
-      ct_f = isfinite(Float64(ct)) ? clamp(Float64(ct), 0.0, 1.0) : 0.0
-      cr_f = isfinite(Float64(cr)) ? clamp(Float64(cr), 0.0, 1.0) : 0.0
-      cb_f = isfinite(Float64(cb)) ? clamp(Float64(cb), 0.0, 1.0) : 0.0
-      x0 = cl_f * cw
-      y0 = ct_f * ch
-      x1 = (1.0 - cr_f) * cw
-      y1 = (1.0 - cb_f) * ch
-      (x1 <= x0 || y1 <= y0) && return nothing
-      crop_rect = Ref(Skia.sk_rect_t(Float32(x0), Float32(y0), Float32(x1), Float32(y1)))
-      Skia.sk_canvas_clip_rect_with_operation(canvas, crop_rect, Skia.SK_CLIP_OP_INTERSECT, true)
-    end
-
     fx, fy, fw, fh = compute_fit_rect(iw, ih, cw, ch, clip.fit)
     sc = (isfinite(clip.scale) && clip.scale > 0.0) ? Float64(clip.scale) : 1.0
     ox, oy = _media_pos_offset(clip.pos, fw * sc, fh * sc, cw, ch)
@@ -563,6 +606,25 @@ function _draw_media_image!(canvas::Ptr{Skia.sk_canvas_t}, img::Ptr{Skia.sk_imag
       Skia.sk_canvas_scale(canvas, Float32(sc), Float32(sc))
       Skia.sk_canvas_translate(canvas, Float32(-cw * 0.5), Float32(-ch * 0.5))
     end
+
+    # The layer is the part of the picture that the frame holds: a covering picture is cut to
+    # the frame, as the export cuts it. A crop takes its share of each side of the layer, after
+    # the scale and the move, so the preview cuts where the export does.
+    x0, y0 = max(fx, 0.0), max(fy, 0.0)
+    x1, y1 = min(fx + fw, cw), min(fy + fh, ch)
+    if clip.crop !== nothing
+      cl, ct, cr, cb = clip.crop
+      cl_f = isfinite(Float64(cl)) ? clamp(Float64(cl), 0.0, 1.0) : 0.0
+      ct_f = isfinite(Float64(ct)) ? clamp(Float64(ct), 0.0, 1.0) : 0.0
+      cr_f = isfinite(Float64(cr)) ? clamp(Float64(cr), 0.0, 1.0) : 0.0
+      cb_f = isfinite(Float64(cb)) ? clamp(Float64(cb), 0.0, 1.0) : 0.0
+      lw, lh = x1 - x0, y1 - y0
+      x0, x1 = x0 + cl_f * lw, x1 - cr_f * lw
+      y0, y1 = y0 + ct_f * lh, y1 - cb_f * lh
+    end
+    (x1 <= x0 || y1 <= y0) && return nothing
+    layer_rect = Ref(Skia.sk_rect_t(Float32(x0), Float32(y0), Float32(x1), Float32(y1)))
+    Skia.sk_canvas_clip_rect_with_operation(canvas, layer_rect, Skia.SK_CLIP_OP_INTERSECT, true)
 
     paint = Skia.sk_paint_new()
     try

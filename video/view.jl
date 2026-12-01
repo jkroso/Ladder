@@ -12,7 +12,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon Slider
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -36,7 +36,7 @@ const LANE_HEADER_W = 54.0
 const RULER_H = 24.0
 const LANE_H = 34.0
 const TRIM_EDGE_PX = 6.0
-const MIN_PX_PER_SEC = 10.0
+const MIN_PX_PER_SEC = 0.5
 const MAX_PX_PER_SEC = 400.0
 const VIEWER_PAD = 12.0
 
@@ -203,6 +203,55 @@ onkey(s::SideEdge, ::KeyRelease{Keys.mouse_left}) = begin
   handled
 end
 
+"""
+The edge between the viewer and the timeline. Drag it up to make the timeline
+taller, and down to make it shorter.
+"""
+@def mutable struct TimelineEdge <: SemanticUI
+  of::Any = nothing   # owning VideoView
+end
+
+const TIMELINE_EDGE_H = 5.0
+const TIMELINE_MIN_H = 110.0
+const TIMELINE_MAX_H = 520.0
+
+describe(s::TimelineEdge) = begin
+  v = s.of
+  t = v === nothing ? theme(s) : theme(v)
+  hot = ishovered(s) || (v !== nothing && v.drag !== nothing && v.drag.kind == :timeline_resize)
+  Column(width(grow=grow), height(px(TIMELINE_EDGE_H)), Alignment.Center, justify=Alignment.Center,
+         name="TimelineEdge", background(t.surface),
+    Box(width(grow=grow), height(2px), background(hot ? t.accent : CLEAR)))
+end
+
+onkey(s::TimelineEdge, e::KeyPress{Keys.mouse_left}) = begin
+  v = s.of
+  v === nothing && return nothing
+  v.drag = (kind=:timeline_resize, start_y=num(e.window.mouse[2]), orig_h=v.timeline_h)
+  redraw_in!(v, 0)
+  handled
+end
+
+onmouse(s::TimelineEdge, e::MouseMove) = begin
+  v = s.of
+  v === nothing && return nothing
+  redraw_in!(v, 0)
+  (v.drag === nothing || v.drag.kind != :timeline_resize) && return handled
+  if !(Keys.mouse_left in e.window.keys)
+    _finish_drag!(v)
+    return handled
+  end
+  _update_timeline_resize!(v, num(e.position[2]))
+  handled
+end
+
+onkey(s::TimelineEdge, ::KeyRelease{Keys.mouse_left}) = begin
+  v = s.of
+  v === nothing && return nothing
+  _finish_drag!(v)
+  handled
+end
+
 "Custom Skia canvas rendering the live composition preview."
 @def mutable struct ViewerCanvas <: SemanticUI
   of::Any = nothing
@@ -217,7 +266,7 @@ end
 
 describe(tl::TimelineCanvas) = begin
   v = tl.of
-  h = v === nothing ? 220.0 : clamp(Float64(v.timeline_h), 110.0, 520.0)
+  h = v === nothing ? 220.0 : clamp(Float64(v.timeline_h), TIMELINE_MIN_H, TIMELINE_MAX_H)
   Box(width(grow=grow), height(px(h)))
 end
 
@@ -237,6 +286,9 @@ end
   side_width::Float64 = SIDE_DEFAULT_W
   px_per_sec::Float64 = 60.0
   scroll_x::Float64 = 0.0
+  fitting::Bool = true               # the timeline zooms to show the whole video, until a person zooms or scrolls it
+  fit_w::Float64 = 0.0               # the width of the lanes when it last zoomed to fit
+  live_edit::Any = nothing           # the last change a slider or a dragged label made, so a drag is one step of undo
   timeline_h::Float64 = 220.0
   drag::Any = nothing                # :playhead, :move, :trim_in, :trim_out, :slip, :viewer_pos, :viewer_click
   media_cache::Dict{String,Media.MediaInfo} = Dict{String,Media.MediaInfo}()
@@ -514,6 +566,9 @@ function _has_pending_waveforms(v::VideoView)::Bool
   end
 end
 
+"How many peaks a waveform has, over its whole file: enough for a bar every 3px at a close zoom."
+const WAVEFORM_BINS = 1000
+
 "Non-blocking waveform request: spawns background decoding so `draw` never stalls."
 function _request_waveform!(v::VideoView, abs_path::String)
   haskey(v.waveforms, abs_path) && return nothing
@@ -531,9 +586,9 @@ function _request_waveform!(v::VideoView, abs_path::String)
   cdir = isempty(v.transcripts.cache_dir) ? nothing : v.transcripts.cache_dir
   Threads.@spawn begin
     peaks = try
-      Media.waveform(abs_path; bins=200, cache_dir=cdir)
+      Media.waveform(abs_path; bins=WAVEFORM_BINS, cache_dir=cdir)
     catch
-      zeros(Float32, 200)
+      zeros(Float32, WAVEFORM_BINS)
     end
     lock(v.waveform_lock) do
       push!(v.waveform_inbox, abs_path => peaks)
@@ -688,9 +743,109 @@ function snap_time(v::VideoView, t::Real; exclude_id::String="", snap_px::Float6
 end
 
 """
+How far in seconds two clips can overlap and still not stack: half a frame. A
+clip's end comes from its source length over its speed, so a clip that should end
+where the next starts can end a fraction of a millisecond after it.
+"""
+overlap_slack(cut::Cuts.Cut)::Float64 = 0.5 / max(cut.fps, 1.0)
+"The space in pixels between two clips stacked in one lane."
+const STACK_GAP = 1.0
+
+"""
+Where each clip sits in its lane, as `id => (level, levels)`. Clips on one track
+that overlap in time share the lane: they stack in `levels` rows, and `level` 1
+is the top row. A clip that overlaps no other clip gets `(1, 1)` and fills the lane.
+Clips that overlap by less than `overlap_slack` don't stack.
+"""
+function stack_levels(cut::Cuts.Cut)::Dict{String,Tuple{Int,Int}}
+  out = Dict{String,Tuple{Int,Int}}()
+  slack = overlap_slack(cut)
+  by_track = Dict{String,Vector{Cuts.Clip}}()
+  for c in cut.clips
+    push!(get!(() -> Cuts.Clip[], by_track, c.track), c)
+  end
+  for clips in values(by_track)
+    sort!(clips; by=c -> (c.at, Cuts.clip_end(c)))
+    i = 1
+    while i <= length(clips)
+      # A group is a run of clips that each overlap an earlier one of the run
+      j = i
+      group_end = Cuts.clip_end(clips[i])
+      while j < length(clips) && clips[j+1].at < group_end - slack
+        j += 1
+        group_end = max(group_end, Cuts.clip_end(clips[j]))
+      end
+      # Each clip takes the highest row that is free at its start
+      row_ends = Float64[]
+      rows = Int[]
+      for k in i:j
+        c = clips[k]
+        l = findfirst(e -> e <= c.at + slack, row_ends)
+        if l === nothing
+          push!(row_ends, Cuts.clip_end(c))
+          l = length(row_ends)
+        else
+          row_ends[l] = Cuts.clip_end(c)
+        end
+        push!(rows, l)
+      end
+      for k in i:j
+        out[clips[k].id] = (rows[k-i+1], length(row_ends))
+      end
+      i = j + 1
+    end
+  end
+  out
+end
+
+"""
+The top and the height of a clip in the lane whose top is `ly`. A clip that
+shares its lane gets one row of it, unless it is `open`: then it fills the
+lane, so that its name can be read.
+"""
+function clip_band(ly::Real, level::Int, levels::Int, open::Bool)::NTuple{2,Float64}
+  top = Float64(ly) + 3.0
+  full = LANE_H - 6.0
+  (levels <= 1 || open) && return (top, full)
+  h = (full - STACK_GAP * (levels - 1)) / levels
+  (top + (level - 1) * (h + STACK_GAP), h)
+end
+
+"The id of the clip that fills its lane: the one being dragged, or else the one under the mouse."
+function open_clip(v::VideoView)::String
+  d = v.drag
+  d !== nothing && hasproperty(d, :clip_id) && return String(d.clip_id)
+  h = v.hover_hit
+  h isa Tuple && length(h) == 2 && h[1] in (:clip, :trim_in, :trim_out, :fade_in, :fade_out) && return String(h[2])
+  ""
+end
+
+"What `x` is on in clip `c`: one of its two trim edges, its body, or `nothing`."
+function _hit_clip(v::VideoView, c::Cuts.Clip, x::Float64, track_x0::Float64)
+  cx0 = time_to_x(v, c.at, track_x0)
+  cx1 = time_to_x(v, Cuts.clip_end(c), track_x0)
+  cw = cx1 - cx0
+  (x >= cx0 - 2.0 && x <= cx1 + 2.0) || return nothing
+  edge = min(TRIM_EDGE_PX, max(2.0, cw * 0.25))
+  if cw >= 6.0 && x <= cx0 + edge
+    (:trim_in, c.id)
+  elseif cw >= 6.0 && x >= cx1 - edge
+    (:trim_out, c.id)
+  elseif x >= cx0 && x <= cx1
+    (:clip, c.id)
+  else
+    nothing
+  end
+end
+
+"""
 Hit-test window point `(px_x, px_y)` against timeline rectangle `r = (x, y, w, h)`.
 Returns `:ruler`, `(:trim_in, clip_id)`, `(:trim_out, clip_id)`, `(:clip, clip_id)`,
 `(:track_bg, track_name)`, or `:none`.
+
+Clips that overlap in one lane each own a row of it (see `stack_levels`). The
+open clip (see `open_clip`) also owns the rest of the lane over its time, where
+no other clip's row is.
 """
 function hit_timeline(v::VideoView, px_x::Real, px_y::Real, r::NTuple{4,Float64})
   rx, ry, rw, rh = r
@@ -709,23 +864,38 @@ function hit_timeline(v::VideoView, px_x::Real, px_y::Real, r::NTuple{4,Float64}
   (1 <= row <= length(tracks)) || return :none
   trk = tracks[row]
   x < track_x0 && return :none
+  ly = ry + RULER_H + (row - 1) * LANE_H
+  levels = stack_levels(doc.cut)
 
-  # Iterate in reverse so later/topmost overlapping clip wins hit-testing
+  # A fade handle, at a top corner of a clip that fills its lane, comes before any clip's edges or body
+  open = open_clip(v)
   for i in length(doc.cut.clips):-1:1
     c = doc.cut.clips[i]
     c.track == trk || continue
-    cx0 = time_to_x(v, c.at, track_x0)
-    cx1 = time_to_x(v, Cuts.clip_end(c), track_x0)
-    cw = cx1 - cx0
-    if x >= cx0 - 2.0 && x <= cx1 + 2.0
-      edge = min(TRIM_EDGE_PX, max(2.0, cw * 0.25))
-      if cw >= 6.0 && x <= cx0 + edge
-        return (:trim_in, c.id)
-      elseif cw >= 6.0 && x >= cx1 - edge
-        return (:trim_out, c.id)
-      elseif x >= cx0 && x <= cx1
-        return (:clip, c.id)
-      end
+    (get(levels, c.id, (1, 1))[2] == 1 || c.id == open) || continue
+    hit = _hit_fade(v, c, x, y, ly + 3.0, track_x0)
+    hit === nothing || return hit
+  end
+
+  # Iterate in reverse so the later of two touching clips wins hit-testing
+  for i in length(doc.cut.clips):-1:1
+    c = doc.cut.clips[i]
+    c.track == trk || continue
+    level, n = get(levels, c.id, (1, 1))
+    if n > 1
+      row_h = LANE_H / n
+      (ly + (level - 1) * row_h <= y < ly + level * row_h) || continue
+    end
+    hit = _hit_clip(v, c, x, track_x0)
+    hit === nothing || return hit
+  end
+
+  open = open_clip(v)
+  if !isempty(open)
+    i = findfirst(c -> c.id == open && c.track == trk, doc.cut.clips)
+    if i !== nothing
+      hit = _hit_clip(v, doc.cut.clips[i], x, track_x0)
+      hit === nothing || return hit
     end
   end
 
@@ -755,7 +925,7 @@ function _preview_cut(v::VideoView, cut::Cuts.Cut)::Cuts.Cut
   d = v.drag
   (d === nothing || !get(d, :moved, false)) && return cut
   kind = d.kind
-  kind in (:viewer_pos, :move, :trim_in, :trim_out, :slip) || return cut
+  kind in (:viewer_pos, :move, :trim_in, :trim_out, :slip, :fade_in, :fade_out) || return cut
 
   idx = findfirst(c -> c.id == d.clip_id, cut.clips)
   idx === nothing && return cut
@@ -783,6 +953,10 @@ function _preview_cut(v::VideoView, cut::Cuts.Cut)::Cuts.Cut
       base_out = d.orig_out > d.orig_in ? d.orig_out : d.orig_in + d.orig_dur * c.speed
       c.out_pt = max(c.in_pt, base_out + delta * c.speed)
     end
+  elseif kind == :fade_in
+    c.fade_in = d.cur
+  elseif kind == :fade_out
+    c.fade_out = d.cur
   elseif kind == :slip
     if c.kind == :video || c.kind == :audio
       src_dur = d.orig_out > d.orig_in ? (d.orig_out - d.orig_in) : c.dur * c.speed
@@ -996,9 +1170,47 @@ function add_captions_clip!(v::VideoView)
 end
 
 function zoom_timeline!(v::VideoView, factor::Real)
+  v.fitting = false
   v.px_per_sec = clamp(v.px_per_sec * Float64(factor), MIN_PX_PER_SEC, MAX_PX_PER_SEC)
   redraw_in!(v, 0)
   v.px_per_sec
+end
+
+"""
+Zoom the timeline so the whole video fits its width, and scroll it to the start. It
+keeps the whole video in view as the window changes size, until a person zooms or
+scrolls it. `track_w` is the width of the lanes in pixels: the timeline's own, once
+it has been drawn.
+"""
+function fit_timeline!(v::VideoView, track_w::Real=v.timeline_area[3] - LANE_HEADER_W)
+  v.fitting = true
+  _fit!(v, track_w)
+  redraw_in!(v, 0)
+  v.px_per_sec
+end
+
+"Zoom the timeline to show the whole video in lanes `track_w` pixels wide, with no redraw."
+function _fit!(v::VideoView, track_w::Real)
+  track_w > 40.0 || return nothing
+  dur = max(Cuts.duration(load!(v).cut), 1.0)
+  # A little room after the end, so the last clip's edge can be grabbed
+  v.px_per_sec = clamp((track_w - 24.0) / dur, MIN_PX_PER_SEC, MAX_PX_PER_SEC)
+  v.scroll_x = 0.0
+  v.fit_w = Float64(track_w)
+  nothing
+end
+
+"""
+While the timeline is zoomed to fit, zoom it again when its lanes change width, or
+when the video grows past their end. A video that gets shorter keeps the zoom, so
+the clips don't jump after a trim.
+"""
+function _keep_fit!(v::VideoView, track_w::Float64)
+  (v.fitting && v.drag === nothing) || return nothing
+  dur = Cuts.duration(load!(v).cut)
+  past_end = dur * v.px_per_sec > track_w - 4.0
+  (abs(v.fit_w - track_w) > 0.5 || past_end) && _fit!(v, track_w)
+  nothing
 end
 
 function cycle_speed!(v::VideoView)
@@ -1139,45 +1351,50 @@ function refresh_media_bin!(v::VideoView; force::Bool=true)::Vector{String}
 end
 
 """
-Append project media file `rel_path` onto `v1` (video/image) or `a1` (audio)
-using its probed duration (defaulting to `3.0`s for images or unprobed clips),
-select it, and return the newly added `Cuts.Clip` (or `nothing`).
+What the file `rel_path` of the project's folder makes on the timeline: its `kind`
+(`:video`, `:audio` or `:image`), its length `dur` in seconds (`3.0` when the file can't be
+read, and `Cuts.DEFAULT_STILL_DUR` for a picture), and an `id` for its clip made from the
+file's name. `nothing` for another kind of file.
 """
-function add_media_to_timeline!(v::VideoView, rel_path::AbstractString)
+function _media_clip_spec(v::VideoView, rel_path::AbstractString)
+  full_path = Media.resolve_path(String(rel_path), base_dir(v))
+  kind = Media.media_kind(full_path)
+  kind == :other && return nothing
+  info = probe_cached!(v, full_path)
+  dur = kind == :image ? Cuts.DEFAULT_STILL_DUR : info !== nothing && info.dur > 0.0 ? info.dur : 3.0
+  stem = splitext(basename(String(rel_path)))[1]
+  (kind=kind, dur=dur, id=isempty(stem) ? "clip" : replace(stem, r"[^A-Za-z0-9_-]+" => "_"))
+end
+
+"A clip that shows all of the file `rel_path`, as `spec` (from `_media_clip_spec`) says, at `at` seconds on `track`"
+function _media_clip(spec, rel_path::AbstractString, track::AbstractString, at::Real; id::String=spec.id)
+  if spec.kind == :image
+    Cuts.Clip(kind=:image, id=id, track=String(track), src=String(rel_path), at=Float64(at), dur=spec.dur)
+  else
+    Cuts.Clip(kind=spec.kind, id=id, track=String(track), src=String(rel_path), at=Float64(at),
+              in_pt=0.0, out_pt=spec.dur, dur=spec.dur)
+  end
+end
+
+"""
+Add all of the file `rel_path` of the project's folder to the timeline, at `at` seconds on
+`track`. With no `track`, a sound goes on `a1` and a video or a picture on `v1`. With no
+`at`, it goes at the end of its track. It gets the file's length (see `_media_clip_spec`).
+Selects the new clip and returns it, or `nothing`.
+"""
+function add_media_to_timeline!(v::VideoView, rel_path::AbstractString; track=nothing, at=nothing)
   v.readonly && return nothing
   _cancel_drag!(v)
   doc = load!(v)
   rel_s = String(rel_path)
-  full_path = Media.resolve_path(rel_s, base_dir(v))
-  kind = Media.media_kind(full_path)
-  kind == :other && return nothing
-
-  info = probe_cached!(v, full_path)
-  dur = if kind == :image
-    Cuts.DEFAULT_STILL_DUR
-  elseif info !== nothing && info.dur > 0.0
-    info.dur
-  else
-    3.0
-  end
-
-  trk = kind == :audio ? "a1" : "v1"
-  trk_end = 0.0
-  for c in doc.cut.clips
-    c.track == trk && (trk_end = max(trk_end, Cuts.clip_end(c)))
-  end
-
-  stem = splitext(basename(rel_s))[1]
-  base_id = isempty(stem) ? "clip" : replace(stem, r"[^A-Za-z0-9_-]+" => "_")
+  spec = _media_clip_spec(v, rel_s)
+  spec === nothing && return nothing
+  trk = track === nothing ? (spec.kind == :audio ? "a1" : "v1") : String(track)
+  start = at !== nothing ? Float64(at) :
+    maximum((Cuts.clip_end(c) for c in doc.cut.clips if c.track == trk); init=0.0)
 
   try
-    clip = if kind == :image
-      Commands.add_clip!(doc; kind=:image, id=base_id, track="v1",
-                         src=rel_s, at=trk_end, dur=dur)
-    else
-      Commands.add_clip!(doc; kind=kind, id=base_id, track=trk,
-                         src=rel_s, at=trk_end, in_pt=0.0, out_pt=dur, dur=dur)
-    end
+    clip = Commands.add_clip!(doc, _media_clip(spec, rel_s, trk, start))
     v.selected = [clip.id]
     set_status!(v, "Added $(basename(rel_s))")
     redraw_in!(v, 0)
@@ -1187,6 +1404,90 @@ function add_media_to_timeline!(v::VideoView, rel_path::AbstractString)
     return nothing
   end
 end
+
+"The full path of the file that the clip source `src` names"
+_source_path(v::VideoView, src::AbstractString) = abspath(Media.resolve_path(String(src), base_dir(v)))
+
+"How many clips of the project show each file, by the file's full path"
+function _media_uses(v::VideoView)::Dict{String,Int}
+  uses = Dict{String,Int}()
+  for c in load!(v).cut.clips
+    isempty(c.src) && continue
+    p = _source_path(v, c.src)
+    uses[p] = get(uses, p, 0) + 1
+  end
+  uses
+end
+
+"Select the clips that show the file `rel_path` of the project's folder. Returns how many there are."
+function select_media_uses!(v::VideoView, rel_path::AbstractString)::Int
+  p = _source_path(v, rel_path)
+  v.selected = [c.id for c in load!(v).cut.clips if !isempty(c.src) && _source_path(v, c.src) == p]
+  isempty(v.selected) && set_status!(v, "The video doesn't use $(basename(p)) yet")
+  redraw_in!(v, 0)
+  length(v.selected)
+end
+
+"""
+Start a drag of the file `rel_path` from the Media panel, from the press `e`. Let go over
+the timeline, it adds the file there (see `_update_media_drag!`). Let go without a move,
+it selects the clips that show the file.
+"""
+function _start_media_drag!(v::VideoView, rel_path::AbstractString, e)
+  spec = _media_clip_spec(v, rel_path)
+  spec === nothing && return nothing
+  doc = load!(v)
+  # The button comes up at the node that has the keyboard
+  focus(v)
+  v.drag = (kind=:media_place, rel=String(rel_path), spec=spec, ghost=Cuts.unique_clip_id(doc.cut, spec.id),
+            start=(num(e.window.mouse[1]), num(e.window.mouse[2])), moved=false, track=nothing, at=0.0)
+  nothing
+end
+
+"""
+The lane under `my` when it takes a clip of `kind`, or else the first lane that does:
+`a1` for a sound, and `v1` for a video or a picture.
+"""
+function _media_track_at(v::VideoView, my::Float64, kind::Symbol)::String
+  r = v.timeline_area
+  tracks = ordered_tracks(load!(v).cut)
+  row = floor(Int, (my - (r[2] + RULER_H)) / LANE_H) + 1
+  if 1 <= row <= length(tracks) && Cuts.is_audio_track(tracks[row]) == (kind == :audio)
+    return tracks[row]
+  end
+  kind == :audio ? "a1" : "v1"
+end
+
+"""
+Follow the mouse in a drag from the Media panel. Over the timeline, the file lands where
+the mouse is: on the lane under it (see `_media_track_at`) and at its time, snapped to
+the clips near it unless ⌘ is held. Off the timeline it lands nowhere.
+"""
+function _update_media_drag!(v::VideoView, mx::Float64, my::Float64, w)::Bool
+  d = v.drag
+  (d === nothing || d.kind != :media_place) && return false
+  moved = d.moved || hypot(mx - d.start[1], my - d.start[2]) > 3.0
+  r = v.timeline_area
+  track_x0 = r[1] + LANE_HEADER_W
+  over = !v.readonly && track_x0 <= mx <= r[1] + r[3] && r[2] <= my <= r[2] + r[4]
+  trk = over ? _media_track_at(v, my, d.spec.kind) : nothing
+  t = max(0.0, x_to_time(v, mx, track_x0))
+  at = !over ? 0.0 : Keys.cmd in w.keys ? t : snap_time(v, t)
+  v.drag = merge(d, (moved=moved, track=trk, at=at))
+  redraw_in!(v, 0)
+  true
+end
+
+"The cut with the file that a drag from the Media panel would add, where it would land, so the timeline shows it there"
+function _with_placing(v::VideoView, cut::Cuts.Cut)::Cuts.Cut
+  d = v.drag
+  (d === nothing || d.kind != :media_place || !d.moved || d.track === nothing) && return cut
+  Cuts.Cut(width=cut.width, height=cut.height, fps=cut.fps, bg=cut.bg, work=cut.work, markers=cut.markers,
+           clips=[cut.clips; _media_clip(d.spec, d.rel, d.track, d.at; id=d.ghost)], extra=cut.extra)
+end
+
+"The id of the clip that a drag from the Media panel shows on the timeline, or an empty string"
+_placing_id(v::VideoView) = (d = v.drag; d !== nothing && d.kind == :media_place ? d.ghost : "")
 
 "Start or load cached on-device transcription for `rel_path`."
 function transcribe_media!(v::VideoView, rel_path::AbstractString)::Symbol
@@ -1659,6 +1960,25 @@ function _sk_stroke_rect(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint
   nothing
 end
 
+"Fill `path` with `color`."
+function _sk_fill_path(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t}, path::Ptr{Skia.sk_path_t}, color::UInt32)
+  Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
+  Skia.sk_paint_set_color(paint, color)
+  Skia.sk_canvas_draw_path(canvas, path, paint)
+  nothing
+end
+
+"Draw the line of `path` in `color`, `width` pixels wide."
+function _sk_stroke_path(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t}, path::Ptr{Skia.sk_path_t},
+                         color::UInt32, width::Real)
+  Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_STROKE)
+  Skia.sk_paint_set_stroke_width(paint, Float32(width))
+  Skia.sk_paint_set_color(paint, color)
+  Skia.sk_canvas_draw_path(canvas, path, paint)
+  Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
+  nothing
+end
+
 function _sk_round_rect(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
                         x::Real, y::Real, w::Real, h::Real, rad::Real, color::UInt32;
                         stroke_w::Real=0.0)
@@ -1704,6 +2024,23 @@ function _active_selected_visual(v::VideoView, cut::Cuts.Cut)::Union{Nothing,Cut
   (c.at <= t && t < Cuts.clip_end(c)) ? c : nothing
 end
 
+"""
+Where `clip` shows in the viewer, whose frame is drawn in `comp_rect`: `(x, y, w, h)`
+in window pixels, or `nothing` when it shows nothing at the playhead.
+"""
+function _viewer_clip_box(v::VideoView, clip::Cuts.Clip, cut::Cuts.Cut, comp_rect::NTuple{4,Float64})
+  size = nothing
+  if clip.kind in (:video, :image) && !isempty(clip.src)
+    info = get(v.media_cache, abspath(Media.resolve_path(clip.src, base_dir(v))), nothing)
+    info !== nothing && info.width > 0 && info.height > 0 && (size = (info.width, info.height))
+  end
+  box = Compose.clip_box(clip, cut, v.clock.playhead; media_size=size)
+  box === nothing && return nothing
+  cx, cy, cw, _ = comp_rect
+  k = cw / max(cut.width, 1)
+  (cx + box[1] * k, cy + box[2] * k, box[3] * k, box[4] * k)
+end
+
 "Draw the video preview stage and composition into rectangle `r = (x, y, w, h)`."
 function draw_viewer!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4,Float64})
   rx, ry, rw, rh = r
@@ -1739,11 +2076,14 @@ function draw_viewer!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4,F
 
       # Crisp blue selection indicator when a single visual clip is selected & active
       sel_clip = _active_selected_visual(v, render_cut)
-      if sel_clip !== nothing
-        _sk_stroke_rect(canvas, paint, cx + 1.0, cy + 1.0, max(0.0, cw - 2.0), max(0.0, ch - 2.0), SELECT_BLUE_U32, 2.0)
+      # The outline goes round what the clip covers: a title's box, or its picture
+      box = sel_clip === nothing ? nothing : _viewer_clip_box(v, sel_clip, render_cut, comp_rect)
+      if box !== nothing
+        bx, by, bw, bh = box
+        _sk_stroke_rect(canvas, paint, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, SELECT_BLUE_U32, 2.0)
         # Corner handles
         hs = 6.0
-        for (hx, hy) in ((cx, cy), (cx + cw - hs, cy), (cx, cy + ch - hs), (cx + cw - hs, cy + ch - hs))
+        for (hx, hy) in ((bx - 3.0, by - 3.0), (bx + bw - 3.0, by - 3.0), (bx - 3.0, by + bh - 3.0), (bx + bw - 3.0, by + bh - 3.0))
           _sk_fill_rect(canvas, paint, hx, hy, hs, hs, SELECT_BLUE_U32)
         end
       end
@@ -1828,6 +2168,18 @@ onkey(c::ViewerCanvas, e::KeyPress{Keys.mouse_left}) = begin
   handled
 end
 
+"Make the timeline taller or shorter as the mouse drags its edge to `my`. The viewer keeps 160px at least."
+function _update_timeline_resize!(v::VideoView, my::Float64)::Bool
+  d = v.drag
+  (d === nothing || d.kind != :timeline_resize) && return false
+  vr = rect(v)
+  view_h = vr === nothing ? 800.0 : num(vr.height)
+  room = view_h - num(TOPBAR_H) - num(TRANSPORT_H) - num(TIMELINE_BAR_H) - TIMELINE_EDGE_H - 160.0
+  v.timeline_h = clamp(round(d.orig_h + (d.start_y - my)), TIMELINE_MIN_H, clamp(room, TIMELINE_MIN_H, TIMELINE_MAX_H))
+  redraw_in!(v, 0)
+  true
+end
+
 function _update_side_drag!(v::VideoView, mx::Float64, w)::Bool
   d = v.drag
   (d === nothing || d.kind != :side_resize) && return false
@@ -1885,6 +2237,12 @@ function _finish_drag!(v::VideoView)
     if !d.moved
       Playback.toggle!(v.clock, doc.cut)
     end
+  elseif d.kind == :media_place
+    if !d.moved
+      select_media_uses!(v, d.rel)
+    elseif d.track !== nothing
+      add_media_to_timeline!(v, d.rel; track=d.track, at=d.at)
+    end
   elseif v.readonly || (hasproperty(d, :doc_version) && d.doc_version != doc.version)
     v.clock.scrubbing = false
   elseif d.kind == :viewer_pos
@@ -1921,6 +2279,16 @@ function _finish_drag!(v::VideoView)
     catch e
       set_status!(v, sprint(showerror, e); duration=3.0)
     end
+  elseif d.kind in (:fade_in, :fade_out) && d.moved && abs(d.cur - d.orig) > 1e-6
+    try
+      if d.kind == :fade_in
+        Commands.set_prop!(doc, d.clip_id; fade_in=d.cur)
+      else
+        Commands.set_prop!(doc, d.clip_id; fade_out=d.cur)
+      end
+    catch e
+      set_status!(v, sprint(showerror, e); duration=3.0)
+    end
   elseif d.kind == :slip && d.moved && abs(d.delta) > 1e-6
     try
       Commands.slip_clip!(doc, d.clip_id, d.delta)
@@ -1953,25 +2321,107 @@ end
 
 # --- TimelineCanvas Skia draw & interaction ------------------------------------------
 
-const RULER_STEPS = (0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0)
+const RULER_STEPS = (0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0)
 
 function _ruler_step(px_per_sec::Float64)::Float64
   for s in RULER_STEPS
     s * px_per_sec >= 56.0 && return s
   end
-  300.0
+  3600.0
 end
 
 function _clip_display_label(c::Cuts.Clip)::String
   if c.kind == :text && !isempty(strip(c.text))
-    s = replace(strip(c.text), r"\s+" => " ")
-    return length(s) > 28 ? first(s, 27) * "…" : s
+    # The timeline cuts it to fit its clip
+    return replace(strip(c.text), r"\s+" => " ")
   elseif !isempty(strip(c.src))
-    return basename(c.src)
+    # A clip that its maker named shows its name: one named after its file shows the file
+    file = basename(c.src)
+    plain(x) = lowercase(replace(x, r"[^A-Za-z0-9]+" => ""))
+    named = !isempty(strip(c.id)) && !startswith(plain(c.id), plain(first(splitext(file))))
+    return named ? "$(c.id) · $(file)" : file
   elseif !isempty(strip(c.id))
     return c.id
   end
   String(c.kind)
+end
+
+"`text` cut short with an ellipsis so it is no wider than `room` pixels in `font`, or an empty string when not even one letter fits."
+function _fit_text(font::Ptr{Skia.sk_font_t}, text::AbstractString, room::Real)::String
+  s = String(text)
+  Compose._measure_text(font, s) <= room && return s
+  while !isempty(s) && Compose._measure_text(font, s * "…") > room
+    s = String(chop(s))
+  end
+  isempty(s) ? "" : rstrip(s) * "…"
+end
+
+"How far the baseline of `font`'s capitals lies below the middle of a line of it, so the words sit in the middle."
+function _half_cap(font::Ptr{Skia.sk_font_t})::Float64
+  m = Ref{Skia.sk_font_metrics_t}()
+  Skia.sk_font_get_metrics(font, m)
+  cap = Float64(m[].capHeight)
+  (isfinite(cap) && cap > 0.0 ? cap : 7.0) / 2
+end
+
+"""
+Where a clip's name goes in the rectangle `(x0, y0, w, h)`, as `(text, x, baseline, width)`:
+in the middle of it, across and up and down. A name too wide for it starts 6px from
+its left and ends in an ellipsis.
+"""
+function _label_spot(font::Ptr{Skia.sk_font_t}, label::AbstractString,
+                     x0::Float64, y0::Float64, w::Float64, h::Float64)
+  text = _fit_text(font, label, w - 12.0)
+  tw = Compose._measure_text(font, text)
+  (text, x0 + (w - tw) / 2, y0 + h / 2 + _half_cap(font), tw)
+end
+
+"The height in pixels of a marker's label on the ruler."
+const MARKER_CHIP_H = 12.0
+
+"""
+Where each marker's label goes on the ruler, left to right: `(marker, x0, x1, text)`.
+`x0` is the marker's time. A label reaches no further than the next marker, and its
+text is cut short to fit, so labels never cover each other. A marker with no room
+for words gets a label of a few pixels, as a flag.
+"""
+function marker_chips(v::VideoView, cut::Cuts.Cut, track_x0::Float64, right::Float64,
+                      font::Ptr{Skia.sk_font_t}=skia_font("Helvetica Neue", px(9.5), "Medium").raw)
+  ms = sort(cut.markers; by=m -> m.at)
+  chips = NamedTuple{(:marker, :x0, :x1, :text),Tuple{Cuts.Marker,Float64,Float64,String}}[]
+  for (i, m) in enumerate(ms)
+    x0 = time_to_x(v, m.at, track_x0)
+    limit = i < length(ms) ? time_to_x(v, ms[i+1].at, track_x0) - 2.0 : right + 400.0
+    (limit < track_x0 || x0 > right) && continue
+    label = strip(m.label)
+    want = isempty(label) ? 5.0 : Compose._measure_text(font, label) + 9.0
+    x1 = min(x0 + want, limit)
+    # Words that don't fit end in an ellipsis; a label too short for one letter shows none
+    text = x1 < x0 + want ? _fit_text(font, label, x1 - x0 - 9.0) : String(label)
+    push!(chips, (marker=m, x0=x0, x1=max(x1, x0 + 3.0), text=text))
+  end
+  chips
+end
+
+"A waveform peak below this is silence."
+const SILENT_PEAK = 0.015
+
+"True when the source of `clip` has a sound above silence, as far as its waveform is known."
+function _audible(v::VideoView, clip::Cuts.Clip)::Bool
+  isempty(clip.src) && return false
+  peaks = get(v.waveforms, abspath(Media.resolve_path(clip.src, base_dir(v))), nothing)
+  if peaks === nothing
+    _request_waveform!(v, abspath(Media.resolve_path(clip.src, base_dir(v))))
+    return false
+  end
+  any(>=(SILENT_PEAK * 2), peaks)
+end
+
+"True when the timeline shows the name of `clip`: always, but a video's only while the mouse is over it, so its frames are clear, or while it is dragged in from the Media panel."
+function _shows_name(v::VideoView, clip::Cuts.Clip)::Bool
+  (clip.kind != :video || clip.id == _placing_id(v)) && return true
+  h = v.hover_hit
+  h isa Tuple && length(h) == 2 && h[1] in (:clip, :trim_in, :trim_out, :fade_in, :fade_out) && h[2] == clip.id
 end
 
 "Draw waveform peak bars inside clip rectangle `(x0, y0, w, h)` using cached peaks."
@@ -1998,8 +2448,9 @@ function _draw_clip_waveform!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_
 
   step_px = 3.0
   n_bars = max(1, floor(Int, w / step_px))
-  mid_y = y0 + h * 0.62
-  max_amp = h * 0.34
+  # The waves sit in the middle of the clip, as its name does
+  mid_y = y0 + h * 0.5
+  max_amp = h * 0.4
   wf_col = clip.on ? 0x55ffffff : 0x28ffffff
 
   Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
@@ -2010,6 +2461,8 @@ function _draw_clip_waveform!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_
     u = u0 + frac * (u1 - u0)
     b = clamp(round(Int, u * (nbins - 1)) + 1, 1, nbins)
     amp = Float64(peaks[b])
+    # Silence draws nothing, not a dotted line
+    amp < SILENT_PEAK && continue
     bar_h = max(1.0, amp * max_amp * 2.0)
     bx = x0 + i * step_px
     by = mid_y - bar_h * 0.5
@@ -2019,44 +2472,242 @@ function _draw_clip_waveform!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_
   nothing
 end
 
-"Draw fade-in and fade-out translucent diagonal ramps inside a clip rect."
-function _draw_clip_fades!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
-                           v::VideoView, clip::Cuts.Clip,
-                           cx0::Float64, cy0::Float64, cw::Float64, ch::Float64)
-  if clip.fade_in > 1e-4
-    fw = min(cw, clip.fade_in * v.px_per_sec)
-    if fw >= 2.0
-      path = Skia.sk_path_new()
-      try
-        Skia.sk_path_move_to(path, Float32(cx0), Float32(cy0))
-        Skia.sk_path_line_to(path, Float32(cx0 + fw), Float32(cy0))
-        Skia.sk_path_line_to(path, Float32(cx0), Float32(cy0 + ch))
-        Skia.sk_path_close(path)
-        Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
-        Skia.sk_paint_set_color(paint, 0x38000000)
-        Skia.sk_canvas_draw_path(canvas, path, paint)
-      finally
-        Skia.sk_path_delete(path)
-      end
+# --- filmstrips and caption lines in clips ------------------------------------------
+
+"Filmstrips of video files by path (see `Media.filmstrip`): `:making` while one is made, `nothing` when it can't be."
+const FILMSTRIPS = Dict{String,Any}()
+"Pictures of video and image files by path, for the Media panel (see `Media.thumbnail`), kept as `FILMSTRIPS` are"
+const THUMBNAILS = Dict{String,Any}()
+const FILMSTRIP_LOCK = ReentrantLock()
+
+"""
+What `make()` gives for the file at `abs_path`, kept in `table`, or `nothing` while it is
+made. The first call starts `make` on another thread, and the view draws again until it
+is there. When `make` throws, the file gets `nothing` for good.
+"""
+function _made!(make, v::VideoView, table::Dict{String,Any}, abs_path::String)
+  got = lock(() -> get(table, abs_path, missing), FILMSTRIP_LOCK)
+  if got === missing
+    isfile(abs_path) || return nothing
+    lock(() -> (table[abs_path] = :making), FILMSTRIP_LOCK)
+    Threads.@spawn begin
+      made = try make() catch; nothing end
+      lock(() -> (table[abs_path] = made), FILMSTRIP_LOCK)
     end
+    redraw_in!(v, 0.1)
+    return nothing
+  elseif got === :making
+    redraw_in!(v, 0.1)
+    return nothing
   end
-  if clip.fade_out > 1e-4
-    fw = min(cw, clip.fade_out * v.px_per_sec)
-    if fw >= 2.0
-      cx1 = cx0 + cw
-      path = Skia.sk_path_new()
-      try
-        Skia.sk_path_move_to(path, Float32(cx1 - fw), Float32(cy0))
-        Skia.sk_path_line_to(path, Float32(cx1), Float32(cy0))
-        Skia.sk_path_line_to(path, Float32(cx1), Float32(cy0 + ch))
-        Skia.sk_path_close(path)
-        Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
-        Skia.sk_paint_set_color(paint, 0x38000000)
-        Skia.sk_canvas_draw_path(canvas, path, paint)
-      finally
-        Skia.sk_path_delete(path)
-      end
+  got
+end
+
+_cache_dir(v::VideoView) = isempty(v.transcripts.cache_dir) ? nothing : v.transcripts.cache_dir
+
+"The filmstrip of the video file at `abs_path`, or `nothing` while it is made (see `_made!`)"
+_filmstrip(v::VideoView, abs_path::String) =
+  _made!(() -> Media.filmstrip(abs_path; cache_dir=_cache_dir(v)), v, FILMSTRIPS, abs_path)
+
+# The size of a file's picture in the Media panel
+const THUMB_W = 64
+const THUMB_H = 36
+
+"A PNG of the video or image file at `abs_path` for the Media panel, or `nothing` while it is made (see `_made!`)"
+_thumbnail(v::VideoView, abs_path::String) =
+  _made!(() -> Media.thumbnail(abs_path; w=2THUMB_W, h=2THUMB_H, cache_dir=_cache_dir(v)), v, THUMBNAILS, abs_path)
+
+"""
+Draw the frames of the video clip `clip` side by side in its rectangle `(x0, y0, w, h)`,
+each the frame of its source that plays at that point of the timeline. Only frames
+between `left` and `right` are drawn. Returns `true` when it drew them.
+"""
+function _draw_clip_filmstrip!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
+                               v::VideoView, clip::Cuts.Clip,
+                               x0::Float64, y0::Float64, w::Float64, h::Float64,
+                               left::Float64, right::Float64)::Bool
+  (h < 14.0 || w < 4.0 || isempty(clip.src)) && return false
+  made = _filmstrip(v, abspath(Media.resolve_path(clip.src, base_dir(v))))
+  made === nothing && return false
+  png, every, count, cols = made
+  img = Compose.load_image!(v.image_cache, png)
+  img == C_NULL && return false
+  fw = Float64(Skia.sk_image_get_width(img)) / cols
+  fh = Float64(Skia.sk_image_get_height(img)) / cld(count, cols)
+  (fw <= 0.0 || fh <= 0.0) && return false
+  tw = h * fw / fh
+  speed = (isfinite(clip.speed) && clip.speed > 0.0) ? clip.speed : 1.0
+
+  Skia.sk_canvas_save(canvas)
+  try
+    # The frames take the clip's round corners
+    shape = Skia.sk_path_new()
+    try
+      Skia.sk_path_add_rounded_rect(shape, Ref(Skia.sk_rect_t(Float32(x0), Float32(y0), Float32(x0 + w), Float32(y0 + h))),
+                                    5f0, 5f0, Skia.SK_PATH_DIRECTION_CW)
+      Skia.sk_canvas_clip_path_with_operation(canvas, shape, Skia.SK_CLIP_OP_INTERSECT, true)
+    finally
+      Skia.sk_path_delete(shape)
     end
+    Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
+    Skia.sk_paint_set_color(paint, 0xffffffff)
+    x = x0 + max(0, floor(Int, (max(x0, left) - x0) / tw)) * tw
+    stop = min(x0 + w, right)
+    while x < stop
+      t_src = clip.in_pt + ((x + tw * 0.5 - x0) / max(v.px_per_sec, 1e-6)) * speed
+      k = clamp(round(Int, t_src / every), 0, count - 1)
+      sx, sy = (k % cols) * fw, (k ÷ cols) * fh
+      src = Ref(Skia.sk_rect_t(Float32(sx), Float32(sy), Float32(sx + fw), Float32(sy + fh)))
+      dst = Ref(Skia.sk_rect_t(Float32(x), Float32(y0), Float32(x + tw), Float32(y0 + h)))
+      Skia.sk_canvas_draw_image_rect(canvas, img, src, dst, Ref(Compose.SAMPLING), paint, Skia.SRC_RECT_CONSTRAINT_STRICT)
+      x += tw
+    end
+    # A clip that is turned off shows its frames dimmed, as its colour is
+    clip.on || _sk_fill_rect(canvas, paint, x0, y0, w, h, 0x99000000)
+    # A band of the clip's colour along the foot shows what kind of clip it is
+    base = _clip_fill_u32(clip.kind)
+    _sk_fill_rect(canvas, paint, x0, y0 + h - 3.0, w, 3.0, clip.on ? base : _with_alpha(base, 0.38))
+  finally
+    Skia.sk_canvas_restore(canvas)
+  end
+  true
+end
+
+"""
+Draw the lines of captions clip `clip` in its rectangle `(x0, y0, w, h)`: a band for
+each line, as long as the line shows, with its words in the middle of it. The clip's
+own name goes in the middle of the space before its first line, if it fits there.
+Returns `true` when it drew them, so the clip's name isn't drawn again over them.
+"""
+function _draw_caption_lines!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
+                              v::VideoView, clip::Cuts.Clip,
+                              x0::Float64, y0::Float64, w::Float64, h::Float64,
+                              left::Float64, right::Float64)::Bool
+  (h < 20.0 || isempty(clip.cues)) && return false
+  font = skia_font("Helvetica Neue", px(10), "").raw
+  ink = clip.on ? 0xf2ffffff : 0x88ffffff
+  top, bh = y0 + 3.0, h - 6.0
+  for cue in clip.cues
+    cx0 = x0 + cue.start * v.px_per_sec
+    cx1 = x0 + cue.stop * v.px_per_sec
+    (cx1 < left || cx0 > right || cx1 - cx0 < 2.0) && continue
+    _sk_round_rect(canvas, paint, cx0 + 0.5, top, cx1 - cx0 - 1.0, bh, 3.0, 0x2effffff)
+    cx1 - cx0 < 16.0 && continue
+    words, wx, base, _ = _label_spot(font, replace(strip(cue.text), r"\s+" => " "), cx0, top, cx1 - cx0, bh)
+    _sk_text(canvas, paint, font, words, wx, base, ink)
+  end
+  first_x = x0 + minimum(cue.start for cue in clip.cues) * v.px_per_sec
+  name_font = skia_font("Helvetica Neue", px(11), "Medium").raw
+  name = _clip_display_label(clip)
+  if Compose._measure_text(name_font, name) + 12.0 <= first_x - x0
+    text, nx, base, _ = _label_spot(name_font, name, x0, y0, first_x - x0, h)
+    _sk_text(canvas, paint, name_font, text, nx, base, ink)
+  end
+  true
+end
+
+# --- the shape of a clip, and its fades -----------------------------------------------
+
+"How far in from a clip's end a fade handle stays when the fade is short, so it is clear of the trim edge."
+const FADE_HANDLE_MIN = 9.0
+"How far below the top of a clip the middle of a fade handle is."
+const FADE_HANDLE_Y = 4.0
+
+"The lengths in pixels of `clip`'s fade in and fade out in a clip `cw` pixels wide. Two fades never take more than the clip."
+function _fade_px(clip::Cuts.Clip, cw::Float64, px_per_sec::Float64)::Tuple{Float64,Float64}
+  fin = max(0.0, clip.fade_in) * px_per_sec
+  fout = max(0.0, clip.fade_out) * px_per_sec
+  fin + fout > cw && ((fin, fout) = (fin, fout) .* (cw / (fin + fout)))
+  (fin, fout)
+end
+
+"""
+The outline of a clip in the rectangle `(x0, y0, w, h)`: its corners rounded by `rad`,
+except a top corner with a fade, which is cut on a slope `fin` (fade in) or `fout`
+(fade out) pixels long. The caller deletes the path.
+"""
+function _clip_shape(x0::Float64, y0::Float64, w::Float64, h::Float64, rad::Float64,
+                     fin::Float64, fout::Float64)::Ptr{Skia.sk_path_t}
+  x1, y1 = x0 + w, y0 + h
+  r = Float32(max(0.0, min(rad, w / 2, h / 2)))
+  f(x) = Float32(x)
+  p = Skia.sk_path_new()
+  Skia.sk_path_move_to(p, f(x0 + r), f(y1))
+  Skia.sk_path_quad_to(p, f(x0), f(y1), f(x0), f(y1 - r))
+  if fin >= 2.0
+    Skia.sk_path_line_to(p, f(x0 + fin), f(y0))
+  else
+    Skia.sk_path_line_to(p, f(x0), f(y0 + r))
+    Skia.sk_path_quad_to(p, f(x0), f(y0), f(x0 + r), f(y0))
+  end
+  if fout >= 2.0
+    Skia.sk_path_line_to(p, f(x1 - fout), f(y0))
+    Skia.sk_path_line_to(p, f(x1), f(y1 - r))
+  else
+    Skia.sk_path_line_to(p, f(x1 - r), f(y0))
+    Skia.sk_path_quad_to(p, f(x1), f(y0), f(x1), f(y0 + r))
+    Skia.sk_path_line_to(p, f(x1), f(y1 - r))
+  end
+  Skia.sk_path_quad_to(p, f(x1), f(y1), f(x1 - r), f(y1))
+  Skia.sk_path_close(p)
+  p
+end
+
+"Where the fade in and fade out handles of a clip `cw` pixels wide from `cx0` are, across: at the top of each slope."
+function _fade_handle_xs(cx0::Float64, cw::Float64, fin::Float64, fout::Float64)::Tuple{Float64,Float64}
+  hi = max(FADE_HANDLE_MIN, cw - FADE_HANDLE_MIN)
+  (cx0 + clamp(fin, FADE_HANDLE_MIN, hi), cx0 + cw - clamp(fout, FADE_HANDLE_MIN, hi))
+end
+
+"True when a clip drawn `cw` × `ch` pixels has fade handles: it's unlocked, not squeezed into a stacked row, and wide enough for two."
+_has_fade_handles(clip::Cuts.Clip, cw::Float64, ch::Float64, stacked::Bool)::Bool =
+  !clip.lock && !stacked && ch >= 20.0 && cw >= 2 * FADE_HANDLE_MIN + 8.0
+
+"""
+What `(x, y)` is on among the fade handles of clip `c`, whose top is at `top`:
+`(:fade_in, id)`, `(:fade_out, id)`, or `nothing`.
+"""
+function _hit_fade(v::VideoView, c::Cuts.Clip, x::Float64, y::Float64, top::Float64, track_x0::Float64)
+  cx0 = time_to_x(v, c.at, track_x0)
+  cw = time_to_x(v, Cuts.clip_end(c), track_x0) - cx0
+  _has_fade_handles(c, cw, LANE_H - 6.0, false) || return nothing
+  (top - 4.0 <= y <= top + FADE_HANDLE_Y + 6.0) || return nothing
+  hin, hout = _fade_handle_xs(cx0, cw, _fade_px(c, cw, v.px_per_sec)...)
+  abs(x - hin) <= 6.0 && return (:fade_in, c.id)
+  abs(x - hout) <= 6.0 && return (:fade_out, c.id)
+  nothing
+end
+
+"""
+Draw the two fade handles of `clip`, in its rectangle `(cx0, cy0, cw, ch)`, at the tops of its
+slopes. The one under the mouse or being dragged is bigger, and while a fade is dragged its
+length shows beside it.
+"""
+function _draw_fade_handles!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
+                             v::VideoView, clip::Cuts.Clip,
+                             cx0::Float64, cy0::Float64, cw::Float64, ch::Float64,
+                             fin::Float64, fout::Float64)
+  hin, hout = _fade_handle_xs(cx0, cw, fin, fout)
+  d = v.drag
+  dragged = (d !== nothing && d.kind in (:fade_in, :fade_out) && d.clip_id == clip.id) ? d.kind : nothing
+  h = v.hover_hit
+  hot = (h isa Tuple && length(h) == 2 && h[1] in (:fade_in, :fade_out) && h[2] == clip.id) ? h[1] : nothing
+  Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
+  for (kind, hx) in ((:fade_in, hin), (:fade_out, hout))
+    r = (kind == dragged || kind == hot) ? 4.5 : 3.5
+    Skia.sk_paint_set_color(paint, 0x99000000)
+    Skia.sk_canvas_draw_circle(canvas, Float32(hx), Float32(cy0 + FADE_HANDLE_Y), Float32(r + 1.0), paint)
+    Skia.sk_paint_set_color(paint, 0xffffffff)
+    Skia.sk_canvas_draw_circle(canvas, Float32(hx), Float32(cy0 + FADE_HANDLE_Y), Float32(r), paint)
+  end
+  if dragged !== nothing
+    font = skia_font("Helvetica Neue", px(10.5), "Medium").raw
+    secs = dragged == :fade_in ? clip.fade_in : clip.fade_out
+    text = (dragged == :fade_in ? "Fade in " : "Fade out ") * @sprintf("%.2fs", secs)
+    tw = Compose._measure_text(font, text)
+    tx = dragged == :fade_in ? hin + 10.0 : hout - 10.0 - tw
+    _sk_round_rect(canvas, paint, tx - 5.0, cy0 + ch / 2 - 8.0, tw + 10.0, 16.0, 4.0, 0xe6101418)
+    _sk_text(canvas, paint, font, text, tx, cy0 + ch / 2 + _half_cap(font), 0xffffffff)
   end
   nothing
 end
@@ -2066,9 +2717,11 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
   rx, ry, rw, rh = r
   (canvas == C_NULL || rw <= 0.0 || rh <= 0.0) && return nothing
   v.timeline_area = r
+  # A project opens with the whole video in view, and keeps it in view until a person zooms or scrolls
+  _keep_fit!(v, rw - LANE_HEADER_W)
 
   doc = load!(v)
-  cut = _preview_cut(v, doc.cut)
+  cut = _with_placing(v, _preview_cut(v, doc.cut))
   tracks = ordered_tracks(cut)
   track_x0 = rx + LANE_HEADER_W
   track_w = max(1.0, rw - LANE_HEADER_W)
@@ -2101,12 +2754,12 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
       _sk_fill_rect(canvas, paint, rx, ry, rw, RULER_H, ruler_col)
       _sk_fill_rect(canvas, paint, rx, ry, LANE_HEADER_W, rh, gutter_col)
 
-      # Work-range highlight bar on ruler
+      # Work-range highlight bar along the foot of the ruler
       if cut.work !== nothing
         wx0 = clamp(time_to_x(v, cut.work[1], track_x0), track_x0, rx + rw)
         wx1 = clamp(time_to_x(v, cut.work[2], track_x0), track_x0, rx + rw)
         if wx1 > wx0
-          _sk_fill_rect(canvas, paint, wx0, ry + RULER_H - 6.0, wx1 - wx0, 6.0, 0x663b82f6)
+          _sk_fill_rect(canvas, paint, wx0, ry + RULER_H - 3.0, wx1 - wx0, 3.0, 0x663b82f6)
           _sk_fill_rect(canvas, paint, wx0, ry + RULER_H - 6.0, 2.0, 6.0, SELECT_BLUE_U32)
           _sk_fill_rect(canvas, paint, max(wx0, wx1 - 2.0), ry + RULER_H - 6.0, 2.0, 6.0, SELECT_BLUE_U32)
         end
@@ -2137,30 +2790,30 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
           tx = time_to_x(v, t_cur, track_x0)
           if tx >= track_x0 - 40.0 && tx <= rx + rw + 40.0
             _sk_fill_rect(canvas, paint, tx, ry + RULER_H - 10.0, 1.0, 10.0, text_dim)
-            _sk_text(canvas, paint, font_sm, Cuts.format_time(t_cur), tx + 3.0, ry + 12.0, text_dim)
+            _sk_text(canvas, paint, font_sm, Cuts.format_time(t_cur), tx + 3.0, ry + 10.0, text_dim)
           end
           t_cur += step
         end
 
-        # Markers on ruler
-        for m in cut.markers
-          mx = time_to_x(v, m.at, track_x0)
-          (mx < track_x0 - 60.0 || mx > rx + rw + 20.0) && continue
+        # Markers: a label in the marker's colour under the times, whose left edge is the marker's time
+        font_mk = skia_font("Helvetica Neue", px(9.5), "Medium").raw
+        for chip in marker_chips(v, cut, track_x0, rx + rw, font_mk)
+          m = chip.marker
           mc = isempty(m.color) ? DEFAULT_MARKER_U32 : Compose._rgba_to_skcolor(Compose.parse_hex_rgba(m.color, (0xf5, 0x9e, 0x0b, 0xff)))
-          # Small flag diamond/triangle
-          flag = Skia.sk_path_new()
-          try
-            Skia.sk_path_move_to(flag, Float32(mx), Float32(ry + RULER_H - 1.0))
-            Skia.sk_path_line_to(flag, Float32(mx - 4.0), Float32(ry + RULER_H - 8.0))
-            Skia.sk_path_line_to(flag, Float32(mx + 4.0), Float32(ry + RULER_H - 8.0))
-            Skia.sk_path_close(flag)
-            Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
-            Skia.sk_paint_set_color(paint, mc)
-            Skia.sk_canvas_draw_path(canvas, flag, paint)
-          finally
-            Skia.sk_path_delete(flag)
+          top = ry + RULER_H - MARKER_CHIP_H - 1.0
+          _sk_round_rect(canvas, paint, chip.x0, top, chip.x1 - chip.x0, MARKER_CHIP_H, 2.5, mc)
+          # The square left edge stands on the marker's time
+          _sk_fill_rect(canvas, paint, chip.x0, top, 2.5, MARKER_CHIP_H + 1.0, mc)
+          if !isempty(chip.text)
+            Skia.sk_canvas_save(canvas)
+            try
+              text_clip = Ref(Skia.sk_rect_t(Float32(chip.x0), Float32(top), Float32(chip.x1 - 3.0), Float32(top + MARKER_CHIP_H)))
+              Skia.sk_canvas_clip_rect_with_operation(canvas, text_clip, Skia.SK_CLIP_OP_INTERSECT, true)
+              _sk_text(canvas, paint, font_mk, chip.text, chip.x0 + 4.5, top + MARKER_CHIP_H / 2 + _half_cap(font_mk), 0xffffffff)
+            finally
+              Skia.sk_canvas_restore(canvas)
+            end
           end
-          !isempty(m.label) && _sk_text(canvas, paint, font_sm, m.label, mx + 6.0, ry + RULER_H - 3.0, mc)
         end
       finally
         Skia.sk_canvas_restore(canvas)
@@ -2196,14 +2849,24 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
         Skia.sk_canvas_clip_rect_with_operation(canvas, tracks_clip, Skia.SK_CLIP_OP_INTERSECT, true)
 
         track_row = Dict{String,Int}(trk => i for (i, trk) in enumerate(tracks))
-        sel_set = Set(v.selected)
+        # The clip that a drag from the Media panel would add looks selected
+        sel_set = Set([v.selected; _placing_id(v)])
+        # While the mouse is over a file in the Media panel, the clips that show it are outlined
+        shown_file = _hovered_media(v)
+        levels = stack_levels(cut)
+        open = open_clip(v)
+        # The open clip goes last, so that it covers the clips it shares a lane with
+        drawn = [filter(c -> c.id != open, cut.clips); filter(c -> c.id == open, cut.clips)]
 
-        for clip in cut.clips
+        for clip in drawn
           row = get(track_row, clip.track, 0)
           row == 0 && continue
           ly = ry + RULER_H + (row - 1) * LANE_H
-          cy0 = ly + 3.0
-          ch = LANE_H - 6.0
+          level, n = get(levels, clip.id, (1, 1))
+          is_open = clip.id == open
+          stacked = n > 1 && !is_open
+          cy0, ch = clip_band(ly, level, n, is_open)
+          rad = min(5.0, ch * 0.5)
 
           cx0 = time_to_x(v, clip.at, track_x0)
           cx1 = time_to_x(v, Cuts.clip_end(clip), track_x0)
@@ -2212,45 +2875,84 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
 
           base_col = _clip_fill_u32(clip.kind)
           fill_col = clip.on ? base_col : _with_alpha(base_col, 0.38)
-          _sk_round_rect(canvas, paint, cx0, cy0, cw, ch, 5.0, fill_col)
-
-          # Clip inner details (waveform, fades, label) clipped to clip rect
-          Skia.sk_canvas_save(canvas)
-          try
-            c_clip = Ref(Skia.sk_rect_t(Float32(cx0 + 1.0), Float32(cy0), Float32(cx0 + cw - 1.0), Float32(cy0 + ch)))
-            Skia.sk_canvas_clip_rect_with_operation(canvas, c_clip, Skia.SK_CLIP_OP_INTERSECT, true)
-
-            if (clip.kind == :audio || (clip.kind == :video && !clip.muted)) && !isempty(clip.src)
-              _draw_clip_waveform!(canvas, paint, v, clip, cx0, cy0, cw, ch)
-            end
-
-            _draw_clip_fades!(canvas, paint, v, clip, cx0, cy0, cw, ch)
-
-            if cw >= 18.0
-              lbl = _clip_display_label(clip)
-              if clip.lock
-                lbl = "[locked] " * lbl
-              end
-              lbl_col = clip.on ? 0xf2ffffff : 0x88ffffff
-              _sk_text(canvas, paint, font_lbl, lbl, cx0 + 6.0, cy0 + 13.0, lbl_col)
-            end
-          finally
-            Skia.sk_canvas_restore(canvas)
-          end
-
-          # Border (bright crisp outline when selected, subtle edge otherwise)
           is_sel = clip.id in sel_set
           is_hov = (v.hover_hit isa Tuple && length(v.hover_hit) == 2 && v.hover_hit[2] == clip.id)
-          if (is_sel || is_hov) && !clip.lock && cw >= 16.0
-            bar_col = (v.hover_hit isa Tuple && v.hover_hit[1] == :trim_in && v.hover_hit[2] == clip.id) ? 0xe6ffffff : 0x88ffffff
-            _sk_round_rect(canvas, paint, cx0 + 2.5, cy0 + 6.0, 2.5, max(4.0, ch - 12.0), 1.25, bar_col)
-            bar_col_r = (v.hover_hit isa Tuple && v.hover_hit[1] == :trim_out && v.hover_hit[2] == clip.id) ? 0xe6ffffff : 0x88ffffff
-            _sk_round_rect(canvas, paint, cx0 + cw - 5.0, cy0 + 6.0, 2.5, max(4.0, ch - 12.0), 1.25, bar_col_r)
-          end
-          if is_sel
-            _sk_round_rect(canvas, paint, cx0 + 0.5, cy0 + 0.5, max(1.0, cw - 1.0), ch - 1.0, 5.0, 0xffffffff; stroke_w=2.0)
-          else
-            _sk_round_rect(canvas, paint, cx0 + 0.5, cy0 + 0.5, max(1.0, cw - 1.0), ch - 1.0, 5.0, 0x33000000; stroke_w=1.0)
+          # Each fade cuts the clip's top corner on a slope as long as the fade
+          fin, fout = _fade_px(clip, cw, v.px_per_sec)
+          shape = _clip_shape(cx0, cy0, cw, ch, rad, fin, fout)
+          try
+            # A shadow shows that an open clip lies over the others in its lane
+            if n > 1 && is_open
+              shadow = _clip_shape(cx0, cy0 + 1.5, cw, ch, rad, fin, fout)
+              _sk_fill_path(canvas, paint, shadow, 0x55000000)
+              Skia.sk_path_delete(shadow)
+            end
+            _sk_fill_path(canvas, paint, shape, fill_col)
+
+            # What the clip holds stays inside its shape: frames, waveform, captions, name and trim bars
+            Skia.sk_canvas_save(canvas)
+            try
+              Skia.sk_canvas_clip_path_with_operation(canvas, shape, Skia.SK_CLIP_OP_INTERSECT, true)
+
+              # A video shows its frames, and its sound along its foot if it has any
+              framed = clip.kind == :video && _draw_clip_filmstrip!(canvas, paint, v, clip, cx0, cy0, cw, ch, track_x0, rx + rw)
+              waved = false
+              if framed && !clip.muted && _audible(v, clip)
+                _sk_fill_rect(canvas, paint, cx0, cy0 + ch * 0.5, cw, ch * 0.5, 0x66000000)
+                _draw_clip_waveform!(canvas, paint, v, clip, cx0, cy0 + ch * 0.5, cw, ch * 0.5)
+              elseif (clip.kind == :audio || (clip.kind == :video && !clip.muted)) && !isempty(clip.src)
+                _draw_clip_waveform!(canvas, paint, v, clip, cx0, cy0, cw, ch)
+                waved = true
+              end
+              lined = clip.kind == :captions && _draw_caption_lines!(canvas, paint, v, clip, cx0, cy0, cw, ch, track_x0, rx + rw)
+
+              # The clip's name sits in the middle of the part of it in view, across and up and down.
+              # A stacked clip's row is low, so its name is smaller.
+              if cw >= 18.0 && ch >= 11.0 && !lined && _shows_name(v, clip)
+                lbl = _clip_display_label(clip)
+                if clip.lock
+                  lbl = "[locked] " * lbl
+                end
+                lbl_col = clip.on ? 0xf2ffffff : 0x88ffffff
+                font = stacked ? font_sm : font_lbl
+                vx0, vx1 = max(cx0, track_x0), min(cx0 + cw, rx + rw)
+                text, tx, base, tw = _label_spot(font, lbl, vx0, cy0, vx1 - vx0, ch)
+                # Over frames or a waveform, the name has a ground of its own, so it reads
+                ground = framed ? 0xb0101418 : waved ? fill_col : nothing
+                if ground !== nothing && !isempty(text)
+                  _sk_round_rect(canvas, paint, tx - 4.0, cy0 + ch / 2 - 7.5, tw + 8.0, 15.0, 4.0, ground)
+                end
+                _sk_text(canvas, paint, font, text, tx, base, lbl_col)
+              end
+
+              # Trim bars at the two ends, while the mouse is over the clip or it's selected
+              if (is_sel || is_hov) && !clip.lock && cw >= 16.0
+                inset = min(6.0, ch * 0.2)
+                bar_h = max(3.0, ch - 2.0 * inset)
+                bar_col = (v.hover_hit isa Tuple && v.hover_hit[1] == :trim_in && v.hover_hit[2] == clip.id) ? 0xe6ffffff : 0x88ffffff
+                _sk_round_rect(canvas, paint, cx0 + 2.5, cy0 + inset, 2.5, bar_h, 1.25, bar_col)
+                bar_col_r = (v.hover_hit isa Tuple && v.hover_hit[1] == :trim_out && v.hover_hit[2] == clip.id) ? 0xe6ffffff : 0x88ffffff
+                _sk_round_rect(canvas, paint, cx0 + cw - 5.0, cy0 + inset, 2.5, bar_h, 1.25, bar_col_r)
+              end
+            finally
+              Skia.sk_canvas_restore(canvas)
+            end
+
+            # The outline: bright when selected, faint otherwise
+            if shown_file !== nothing && !isempty(clip.src) && _source_path(v, clip.src) == shown_file
+              _sk_stroke_path(canvas, paint, shape, SELECT_BLUE_U32, 2.5)
+            elseif is_sel
+              _sk_stroke_path(canvas, paint, shape, 0xffffffff, 2.0)
+            else
+              _sk_stroke_path(canvas, paint, shape, 0x33000000, 1.0)
+            end
+
+            # Fade handles on the top corners, while the mouse is over the clip or it's selected
+            if (is_sel || is_hov || open_clip(v) == clip.id) && _has_fade_handles(clip, cw, ch, stacked)
+              _draw_fade_handles!(canvas, paint, v, clip, cx0, cy0, cw, ch, fin, fout)
+            end
+          finally
+            Skia.sk_path_delete(shape)
           end
         end
       finally
@@ -2297,6 +2999,8 @@ end
 draw(ctx, size, ui::ConcreteRect, tl::TimelineCanvas) = begin
   v = tl.of
   v === nothing && return nothing
+  # The mouse has left the timeline, so no clip it was over stays open
+  v.drag === nothing && v.hover_hit != :none && !ishovered(tl) && (v.hover_hit = :none)
   r = (num(ui.left), num(ui.top), max(num(ui.width), 1.0), max(num(ui.height), 1.0))
   draw_timeline!(ctx, v, r)
 end
@@ -2305,13 +3009,13 @@ cursor(tl::TimelineCanvas) = begin
   v = tl.of
   v === nothing && return :arrow
   if v.drag !== nothing
-    return v.drag.kind in (:trim_in, :trim_out) ? :resize_x : :hand
+    return v.drag.kind in (:trim_in, :trim_out, :fade_in, :fade_out) ? :resize_x : :hand
   end
   h = v.hover_hit
   if h == :ruler
     return :hand
   elseif h isa Tuple
-    h[1] in (:trim_in, :trim_out) && return :resize_x
+    h[1] in (:trim_in, :trim_out, :fade_in, :fade_out) && return :resize_x
     h[1] == :clip && return :hand
   end
   :arrow
@@ -2346,6 +3050,12 @@ onkey(tl::TimelineCanvas, e::KeyPress{Keys.mouse_left}) = begin
 
   if hit == :ruler
     t = x_to_time(v, mx, track_x0)
+    # A click on a marker's label goes to the marker's own time
+    if my >= r[2] + RULER_H - MARKER_CHIP_H - 1.0
+      chips = marker_chips(v, doc.cut, track_x0, r[1] + r[3])
+      i = findfirst(c -> c.x0 <= mx <= c.x1, chips)
+      i === nothing || (t = chips[i].marker.at)
+    end
     v.clock.scrubbing = true
     Playback.seek!(v.clock, t, doc.cut)
     v.drag = (kind=:playhead, moved=true)
@@ -2373,6 +3083,19 @@ onkey(tl::TimelineCanvas, e::KeyPress{Keys.mouse_left}) = begin
           orig_at=c.at, orig_track=c.track, cur_at=c.at, cur_track=c.track, moved=false,
         )
       end
+    end
+  elseif hit isa Tuple && hit[1] in (:fade_in, :fade_out)
+    cid = hit[2]
+    cid in v.selected || (v.selected = [cid])
+    c = Commands.find_clip(doc, cid)
+    if !v.readonly && c !== nothing && !c.lock
+      orig = hit[1] == :fade_in ? c.fade_in : c.fade_out
+      # When the fades fill the clip, its two handles meet: the first move says which one it drags
+      cx0 = time_to_x(v, c.at, track_x0)
+      cw = time_to_x(v, Cuts.clip_end(c), track_x0) - cx0
+      hin, hout = _fade_handle_xs(cx0, cw, _fade_px(c, cw, v.px_per_sec)...)
+      v.drag = (kind=hit[1], clip_id=cid, doc_version=doc.version, start_x=mx, orig=orig, cur=orig,
+                moved=false, both=abs(hout - hin) < 12.0)
     end
   elseif hit isa Tuple && (hit[1] == :trim_in || hit[1] == :trim_out)
     cid = hit[2]
@@ -2468,6 +3191,23 @@ function _update_timeline_drag!(v::VideoView, mx::Float64, my::Float64, w)::Bool
     )
     redraw_in!(v, 0)
     return true
+  elseif d.kind in (:fade_in, :fade_out)
+    c = Commands.find_clip(doc, d.clip_id)
+    c === nothing && return true
+    # Where both handles meet, a move right shortens the fade out, and a move left the fade in
+    if d.both && !d.moved && abs(mx - d.start_x) > 1.0
+      kind = mx > d.start_x ? :fade_out : :fade_in
+      orig = kind == :fade_in ? c.fade_in : c.fade_out
+      d = merge(d, (kind=kind, orig=orig, cur=orig))
+    end
+    # Right lengthens a fade in and shortens a fade out. The two fades together fit in the clip.
+    dt = (mx - d.start_x) / max(v.px_per_sec, 1e-6)
+    other = d.kind == :fade_in ? c.fade_out : c.fade_in
+    raw = d.kind == :fade_in ? d.orig + dt : d.orig - dt
+    cur = clamp(round(raw, digits=2), 0.0, max(0.0, c.dur - other))
+    v.drag = merge(d, (cur=cur, moved=d.moved || abs(mx - d.start_x) > 1.0))
+    redraw_in!(v, 0)
+    return true
   elseif d.kind == :slip
     dt = (mx - d.start_x) / max(v.px_per_sec, 1e-6)
     moved = d.moved || abs(mx - d.start_x) > 2.0
@@ -2488,7 +3228,12 @@ onmouse(tl::TimelineCanvas, e::MouseMove) = begin
   if _update_side_drag!(v, mx, e.window)
     return handled
   end
-  v.hover_hit = hit_timeline(v, mx, my, v.timeline_area)
+  hit = hit_timeline(v, mx, my, v.timeline_area)
+  if hit != v.hover_hit
+    # A clip under the mouse fills its lane, so the timeline changes as the mouse moves
+    v.hover_hit = hit
+    redraw_in!(v, 0)
+  end
   v.drag === nothing && return nothing
   if !(Keys.mouse_left in e.window.keys)
     _finish_drag!(v)
@@ -2513,10 +3258,12 @@ onscroll(tl::TimelineCanvas, e::MouseScroll) = begin
     mx = max(num(e.window.mouse[1]), track_x0)
     anchor_t = x_to_time(v, mx, track_x0)
     factor = exp(dy * (e.wheel ? 0.15 : 0.02))
+    v.fitting = false
     v.px_per_sec = clamp(v.px_per_sec * factor, MIN_PX_PER_SEC, MAX_PX_PER_SEC)
     v.scroll_x = max(0.0, anchor_t - (mx - track_x0) / v.px_per_sec)
   else
     delta_px = abs(dx) > 0.01 ? -dx * 24.0 : -dy * 24.0
+    v.fitting = false
     v.scroll_x = max(0.0, v.scroll_x + delta_px / max(v.px_per_sec, 1e-6))
   end
   redraw_in!(v, 0)
@@ -2531,7 +3278,8 @@ onmouse(v::VideoView, e::MouseMove) = begin
     return handled
   end
   mx, my = num(e.position[1]), num(e.position[2])
-  if _update_side_drag!(v, mx, e.window) || _update_viewer_drag!(v, mx, my) || _update_timeline_drag!(v, mx, my, e.window)
+  if _update_side_drag!(v, mx, e.window) || _update_timeline_resize!(v, my) || _update_media_drag!(v, mx, my, e.window) ||
+     _update_viewer_drag!(v, mx, my) || _update_timeline_drag!(v, mx, my, e.window)
     return handled
   end
   nothing
@@ -2612,7 +3360,19 @@ onkey(v::VideoView, ev::KeyPress{K}) where K = begin
         focus(v)
         redraw_in!(v, 0)
         return handled
+      elseif (field = _time_field(v, f)) !== nothing
+        # A time typed into the Inspector, such as 0:04.5 or 12.25
+        t = Cuts.parse_time(strip(f.text))
+        t === nothing ? set_status!(v, "\"$(strip(f.text))\" isn't a time") : _set_clip_time!(v, field, t)
+        focus(v)
+        redraw_in!(v, 0)
+        return handled
       end
+    elseif K == Keys.escape && _time_field(v, w.focus) !== nothing
+      # Leave the typed time: the box shows the clip's own time again
+      focus(v)
+      redraw_in!(v, 0)
+      return handled
     elseif K == Keys.escape
       if f === get(v.parts, :insp_text, nothing)
         v.text_edit_ver = -1
@@ -2682,6 +3442,9 @@ onkey(v::VideoView, ev::KeyPress{K}) where K = begin
     return handled
   elseif no_mod && K == Keys.m && !v.readonly
     add_marker_at_playhead!(v)
+    return handled
+  elseif only_shft && K == Keys.z
+    fit_timeline!(v)
     return handled
   elseif no_mod && K == Keys.escape && !v.readonly
     if v.export_open
@@ -2856,9 +3619,12 @@ function describe_transport(v::VideoView)
     _toolbar_btn(v, :t_loop, "Loop"; on=v.clock.loop_work, tip="Loop work range",
                  act=_ -> (v.clock.loop_work = !v.clock.loop_work; redraw_in!(v, 0))),
     (v.readonly ? () : (
-      _toolbar_btn(v, :t_in, "In"; on=has_work, tip="Set work start (I), right-click to clear",
+      # With a work range set, each button shows its end of it
+      _toolbar_btn(v, :t_in, has_work ? "In $(Cuts.format_time(cut.work[1]))" : "In"; on=has_work,
+                   tip="Set work start (I), right-click to clear",
                    act=_ -> set_work_in!(v), other=_ -> clear_work!(v)),
-      _toolbar_btn(v, :t_out, "Out"; on=has_work, tip="Set work end (O), right-click to clear",
+      _toolbar_btn(v, :t_out, has_work ? "Out $(Cuts.format_time(cut.work[2]))" : "Out"; on=has_work,
+                   tip="Set work end (O), right-click to clear",
                    act=_ -> set_work_out!(v), other=_ -> clear_work!(v)),
     ))...)
 end
@@ -2866,7 +3632,6 @@ end
 function describe_timeline_toolbar(v::VideoView)
   t = theme(v)
   has_sel = !isempty(v.selected)
-  zoom_lbl = "$(round(Int, v.px_per_sec))px/s"
 
   Row(width(grow=grow), height(TIMELINE_BAR_H), padding(8px, 0px), child_gap=4px, Alignment.Center,
       background(t.surface), border(1px, :solid, t.line)[:top],
@@ -2882,7 +3647,8 @@ function describe_timeline_toolbar(v::VideoView)
     _toolbar_btn(v, :tl_marker, "Marker"; h=24px, tip="Add marker at playhead (M)",
                  act=_ -> add_marker_at_playhead!(v)),
     Box(width(grow=grow)),
-    words(zoom_lbl, 11px; color=t.dim),
+    _toolbar_btn(v, :tl_zoom_fit, "Fit"; h=24px, tip="Show the whole video (⇧Z)",
+                 act=_ -> fit_timeline!(v)),
     _toolbar_btn(v, :tl_zoom_out, "−"; h=24px, pad_x=8px, tip="Zoom out (⌘-)",
                  act=_ -> zoom_timeline!(v, 1.0 / 1.25)),
     _toolbar_btn(v, :tl_zoom_in, "+"; h=24px, pad_x=8px, tip="Zoom in (⌘=)",
@@ -2998,21 +3764,267 @@ function _card_bg(t)
   dark(t) ? RGBA(1.0, 1.0, 1.0, 0.04) : RGBA(0.0, 0.0, 0.0, 0.03)
 end
 
-function _insp_section(v::VideoView, title::String, children...)
+"""
+A part of the Inspector: its name in small capitals, with `tools` at the right of the
+name, then its rows. `_insp_sections` puts a line between parts.
+"""
+function _insp_section(v::VideoView, title::String, children...; tools=())
   t = theme(v)
-  Column(width(grow=grow), padding(8px), child_gap=6px, Alignment.Start, radius(7px),
-         background(_card_bg(t)), border(1px, :solid, faded(t.line, 0.7)),
-    words(uppercase(title), 10px; color=t.dim, weight="Semibold"),
+  Column(width(grow=grow), padding(0px, 0px, 6px, 0px), child_gap=2px, Alignment.Start,
+    Row(width(grow=grow), height(24px), child_gap=4px, Alignment.Center,
+      Box(width(grow=grow), Alignment.Start, words(uppercase(title), 10px; color=t.dim, weight="Semibold")),
+      tools...),
     children...)
+end
+
+"The parts of the Inspector, one under another, with a thin line between each two"
+function _insp_sections(v::VideoView, sections)
+  t = theme(v)
+  rows = Any[]
+  for (i, sec) in enumerate(sections)
+    i > 1 && push!(rows, Box(width(grow=grow), height(1px), background(faded(t.line, 0.8))))
+    push!(rows, sec)
+  end
+  Column(width(grow=grow), child_gap=6px, Alignment.Start, rows...)
 end
 
 function _insp_kv(v::VideoView, label::String, val::String)
   t = theme(v)
-  Row(width(grow=grow), Alignment.Center,
+  Row(width(grow=grow), height(22px), Alignment.Center,
     words(label, 11px; color=t.dim),
     Box(width(grow=grow)),
-    Text(val, size=11px, family=t.mono, color=t.text, wrap=WrapMode.none))
+    Box(Text(val, size=11px, family=t.mono, color=t.text, wrap=WrapMode.none)))
 end
+
+"How wide the names at the left of the Inspector's rows are"
+const INSP_LABEL_W = 64px
+
+"One row of the Inspector: its name (or a node in its place) at the left, and its controls in the rest"
+function _insp_row(v::VideoView, label, controls...)
+  t = theme(v)
+  name = label isa AbstractString ?
+    Box(width(INSP_LABEL_W), Alignment.Start, clip_x=true, words(label, 11px; color=t.dim)) : label
+  Row(width(grow=grow), height(28px), child_gap=6px, Alignment.Center, name, controls...)
+end
+
+"A value at the right of an Inspector row, as wide as `w` so the controls beside it keep their length"
+_insp_value(v::VideoView, text::AbstractString; w=50px) =
+  Row(width(w), height(22px), justify=Alignment.End, Alignment.Center,
+    Text(String(text), size=11px, family=theme(v).mono, color=theme(v).text, wrap=WrapMode.none))
+
+"""
+A small button that puts a value back to its default, shown only while it differs, so that
+an unchanged row is quiet. Its room stays when it's hidden, so the rows line up.
+"""
+function _insp_reset(v::VideoView, key, differs::Bool; act, off::Bool=false, tip::String="Click to put it back")
+  differs || return Box(width(20px), height(20px))
+  _icon_btn(v, key, "arrow-counterclockwise"; h=20px, pad_x=4px, icon_size=11px, off=off, tip=tip, act=act)
+end
+
+"""
+Set props of clip `cid` from a control that changes them as the mouse moves, such as a
+slider or a dragged label: the changes of one drag make one step of undo. `key` names the
+control. Changes that come more than a second apart, or between other changes, stay apart.
+"""
+function _live_prop!(v::VideoView, cid::AbstractString, key; kwargs...)::Bool
+  v.readonly && return false
+  doc = load!(v)
+  last = v.live_edit
+  joins = last !== nothing && last.key == key && last.clip == cid && last.version == doc.version &&
+          time() - last.at < 1.0 && doc.batch_depth == 0 && doc.cursor == length(doc.history) && doc.cursor >= 1
+  set_clip_prop!(v, cid; kwargs...) || return false
+  if joins && doc.cursor >= 2
+    new, old = doc.history[doc.cursor], doc.history[doc.cursor - 1]
+    doc.history[doc.cursor - 1] = Commands.HistoryEntry(new.label, old.before, new.after)
+    deleteat!(doc.history, doc.cursor)
+    doc.cursor -= 1
+    # A save in the middle of the drag no longer matches a step of the history
+    doc.saved_cursor >= doc.cursor && (doc.saved_cursor = -1)
+  end
+  v.live_edit = (key=key, clip=String(cid), version=doc.version, at=time())
+  true
+end
+
+"""
+A slider in the Inspector, kept under `key`. It shows `value` between `lo` and `hi`, and
+calls `set` with each value it moves to. The keyboard stays with the video, so the arrow
+keys still step through frames.
+"""
+function _insp_slider(v::VideoView, key, value::Real, lo::Real, hi::Real; set, off::Bool=false, step::Real=0.0)
+  s = part!(Slider, v, (:insp_slider, key))
+  s.min, s.max, s.step = Float64(lo), Float64(hi), Float64(step)
+  s.value = clamp(Float64(value), s.min, s.max)
+  s.onchange = sl -> (off || set(sl.value); focus(v))
+  # Room at each end for the knob, which is wider than the end of the track
+  Box(width(grow=grow), height(24px), padding(9px, 0px), Alignment.Center, s)
+end
+
+"""
+A row of the Inspector for a number: its name, a slider, its value as `format` writes it,
+and a button that puts back `default`. `set` gets each new value as the slider moves.
+"""
+function _insp_slider_row(v::VideoView, label::String, key, value::Real, lo::Real, hi::Real;
+                          format, set, default::Real, off::Bool=false, step::Real=0.0, w=50px)
+  _insp_row(v, label,
+    _insp_slider(v, key, value, lo, hi; set=set, off=off, step=step),
+    _insp_value(v, format(value); w=w),
+    _insp_reset(v, (:insp_reset, key), abs(Float64(value) - Float64(default)) > 1e-6; off=off,
+                act=_ -> set(Float64(default))))
+end
+
+"""
+Buttons joined in one row, one for each of `options`: pairs of a value and its label, or of
+a value and an icon's name with `icons=true`. The one for `current` is lit. A click on one
+calls `act` with its value.
+"""
+function _segmented(v::VideoView, key, options, current; act, off::Bool=false, icons::Bool=false,
+                    tips=Dict(), grow_w::Bool=true)
+  t = theme(v)
+  segs = map(options) do (val, lbl)
+    press!(v, (key, val); act=off ? nothing : (_ -> act(val)), tip=get(tips, val, "")) do hovered
+      on = val == current
+      bg = on ? t.surface : (hovered && !off ? faded(t.surface, 0.55) : CLEAR)
+      ink = on ? t.text : (off ? faded(t.dim, 0.5) : t.dim)
+      Box((grow_w ? (width(grow=grow),) : ())..., height(20px), padding(7px, 0px), radius(4px), background(bg),
+          on ? border(1px, :solid, faded(t.line, 0.9)) : border(1px, :solid, CLEAR),
+          Alignment.Center, justify=Alignment.Center,
+        icons ? Icon(lbl, size=12px, color=ink) : words(lbl, 10.5px; color=ink, weight=on ? "Semibold" : "Medium"))
+    end
+  end
+  Row((grow_w ? (width(grow=grow),) : ())..., height(24px), padding(2px), child_gap=2px, radius(6px),
+      background(faded(t.line, 0.55)), Alignment.Center, segs...)
+end
+
+"""
+The name of a time in the Inspector, which you drag sideways to change the time a frame
+for every 3px, as a scrubby label in a design app does. It changes the selected clip's
+`field`: `:at` (its start) or `:dur` (its length).
+"""
+@def mutable struct ScrubLabel <: SemanticUI
+  of::Any = nothing        # the VideoView
+  label::String = ""
+  field::Symbol = :at
+  value::Float64 = 0.0
+  frame::Float64 = 1 / 30
+  off::Bool = false
+  from::Any = nothing      # (x, value) where a drag started
+end
+
+describe(s::ScrubLabel) = begin
+  t = theme(s.of === nothing ? s : s.of)
+  hot = !s.off && (s.from !== nothing || ishovered(s))
+  Box(width(INSP_LABEL_W), Alignment.Start, words(s.label, 11px; color=hot ? t.text : t.dim))
+end
+
+cursor(s::ScrubLabel) = s.off ? nothing : :resize_x
+
+onkey(s::ScrubLabel, e::KeyPress{Keys.mouse_left}) = begin
+  s.off || (s.from = (num(e.window.mouse[1]), s.value))
+  handled
+end
+
+onmouse(s::ScrubLabel, e::MouseMove) = begin
+  if s.from === nothing || !(Keys.mouse_left in e.window.keys)
+    s.from = nothing
+    return nothing
+  end
+  x0, t0 = s.from
+  _set_clip_time!(s.of, s.field, t0 + round((num(e.position[1]) - x0) / 3) * s.frame; live=true)
+  handled
+end
+
+onkey(s::ScrubLabel, ::KeyRelease{Keys.mouse_left}) = (s.from = nothing; handled)
+
+"""
+Set the start (`field` `:at`) or the length (`:dur`) of the one selected clip to `t` seconds,
+moved onto a frame of the project. With `live`, the changes of one drag make one step of undo.
+"""
+function _set_clip_time!(v::VideoView, field::Symbol, t::Real; live::Bool=false)::Bool
+  doc = load!(v)
+  c = _single_selected_clip(v, doc)
+  (c === nothing || c.lock || v.readonly) && return false
+  fps = max(doc.cut.fps, 1.0)
+  t = round(Float64(t) * fps) / fps
+  t = field == :at ? max(0.0, t) : max(Commands.min_dur(doc.cut), t)
+  abs(t - getfield(c, field)) < 1e-9 && return false
+  kw = field == :at ? (at=t,) : (dur=t,)
+  live ? _live_prop!(v, c.id, (:time, field); kw...) : set_clip_prop!(v, c.id; kw...)
+end
+
+"The field (`:at` or `:dur`) of the Inspector's time box `f`, or `nothing` when `f` isn't one"
+_time_field(v::VideoView, f) = (i = findfirst(fld -> get(v.parts, (:insp_time, fld), nothing) === f, (:at, :dur)); i === nothing ? nothing : (:at, :dur)[i])
+
+"""
+A row of the Inspector for a time of the selected clip: a name to drag sideways, a box to
+type a time into (Enter sets it, Esc leaves it), and buttons that step it a frame.
+"""
+function _insp_time_row(v::VideoView, label::String, field::Symbol, value::Float64, fps::Float64; off::Bool=false)
+  lab = part!(ScrubLabel, v, (:insp_scrub, field))
+  lab.of, lab.label, lab.field, lab.value, lab.frame, lab.off = v, label, field, value, 1 / max(fps, 1.0), off
+  inp = _text_input!(v, (:insp_time, field); font_size=11.5px)
+  w = window_of(v)
+  shown = Cuts.format_time(value)
+  if (w === nothing || w.focus !== inp) && inp.text != shown
+    inp.text = shown
+    inp.cursor = inp.anchor = length(shown)
+  end
+  _insp_row(v, lab,
+    _input_box(v, inp; h=24px),
+    _icon_btn(v, (:insp_step, field, -1), "chevron-left"; h=22px, pad_x=4px, icon_size=11px, off=off,
+              tip="Click to go a frame earlier", act=_ -> _set_clip_time!(v, field, value - 1 / max(fps, 1.0))),
+    _icon_btn(v, (:insp_step, field, 1), "chevron-right"; h=22px, pad_x=4px, icon_size=11px, off=off,
+              tip="Click to go a frame later", act=_ -> _set_clip_time!(v, field, value + 1 / max(fps, 1.0))))
+end
+
+"""
+The part of its file that a video or audio clip plays: a bar as long as the file, with that
+part filled, and its times under it.
+"""
+function _source_bar(v::VideoView, clip::Cuts.Clip)
+  t = theme(v)
+  info = get(v.media_cache, abspath(Media.resolve_path(clip.src, base_dir(v))), nothing)
+  total = info === nothing ? 0.0 : info.dur
+  stop = clip.out_pt > clip.in_pt ? clip.out_pt : clip.in_pt + clip.dur * clip.speed
+  span = "$(Cuts.format_time(clip.in_pt)) – $(Cuts.format_time(stop))" * (total > 0 ? "  of $(Cuts.format_time(total))" : "")
+  bar = if total > 0
+    a = clamp(clip.in_pt / total, 0.0, 1.0)
+    b = clamp(stop / total, a, 1.0)
+    Row(width(grow=grow), height(6px), radius(3px), background(faded(t.line, 0.9)), Alignment.Start,
+      Box(width(percent=a), height(6px)),
+      Box(width(percent=max(b - a, 0.015)), height(6px), radius(3px), background(t.accent)))
+  else
+    Box(width(grow=grow), height(6px), radius(3px), background(faded(t.line, 0.9)))
+  end
+  Column(width(grow=grow), child_gap=4px, padding(0px, 4px), Alignment.Start,
+    bar,
+    Text(span, size=10.5px, family=t.mono, color=t.dim, wrap=WrapMode.none))
+end
+
+"The 9 places a clip can sit in the frame, as the rows of a grid"
+const POS_GRID = (("top-left", "top", "top-right"), ("left", "center", "right"), ("bottom-left", "bottom", "bottom-right"))
+
+"""
+Where a clip sits in the frame: a small frame of the project's shape with a dot in each of
+9 places. A click on a dot puts the clip there. A clip moved by hand in the viewer lights
+no dot.
+"""
+function _pos_grid(v::VideoView, clip::Cuts.Clip, cut::Cuts.Cut; off::Bool=false)
+  t = theme(v)
+  cur = clip.pos isa AbstractString ? (isempty(strip(clip.pos)) ? "center" : lowercase(strip(clip.pos))) : ""
+  gw = 88.0
+  gh = clamp(gw * cut.height / max(cut.width, 1), 40.0, 120.0)
+  cell(p) = press!(v, (:insp_pos, p); act=off ? nothing : (_ -> set_clip_prop!(v, clip.id; pos=p)),
+                   tip="Click to put it at the $(replace(p, "-" => " "))") do hovered
+    on = p == cur
+    d = on ? 8px : (hovered && !off ? 7px : 4px)
+    Box(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center,
+      Box(width(d), height(d), radius(d / 2), background(on ? t.accent : (hovered && !off ? t.text : faded(t.dim, 0.7)))))
+  end
+  Column(width(px(gw)), height(px(gh)), padding(2px), radius(5px), border(1px, :solid, t.line),
+         background(faded(t.line, 0.35)),
+    (Row(width(grow=grow), height(grow=grow), (cell(p) for p in r)...) for r in POS_GRID)...)
+end
+
 
 function _progress_bar(v::VideoView, frac::Real, bar_w::Float64; h::px=6px)
   t = theme(v)
@@ -3033,104 +4045,100 @@ function _relative_display_path(v::VideoView, p::AbstractString)::String
   end
 end
 
-# --- Tab 1: Media Bin Panel ----------------------------------------------------------
+# --- Tab 1: Media Panel ----------------------------------------------------------------
 
-"Render the Media Bin tab listing project video, audio, and image files."
+"The file of the Media panel that the mouse is over, as a full path, or `nothing`"
+function _hovered_media(v::VideoView)
+  (v.side_tab == :media && v.drag === nothing) || return nothing
+  for rel in v.media_files
+    p = get(v.parts, (:media_card, rel), nothing)
+    p !== nothing && ishovered(p) && return _source_path(v, rel)
+  end
+  nothing
+end
+
+"What the Media panel says of a file of `kind`, from its probe `info`: its length, and the size of its picture"
+function _media_facts(kind::Symbol, info)::String
+  size = info.width > 0 && info.height > 0 ? "$(info.width)×$(info.height)" : ""
+  kind == :image && return size
+  join(filter(!isempty, [Cuts.format_time(info.dur), kind == :video ? size : ""]), " · ")
+end
+
+"How often the video uses a file, in words"
+_uses_words(n::Int) = n == 0 ? "Not used yet" : n == 1 ? "Used once" : n == 2 ? "Used twice" : "Used $n times"
+
+"""
+A small picture of the file at `abs_path`: a frame of a video, the image itself, or the
+shape of a sound. It shows the symbol of its kind until the picture is made.
+"""
+function _media_thumb(v::VideoView, kind::Symbol, abs_path::String)
+  c = _clip_fill_u32(kind)
+  ground = RGBA(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255, 1.0)
+  frame(inside) = Box(width(THUMB_W * px), height(THUMB_H * px), radius(4px), clip=true, background(ground),
+                      Alignment.Center, justify=Alignment.Center, inside)
+  symbol = Icon(kind == :audio ? "music-note-beamed" : kind == :image ? "image" : "film",
+                size=14px, color=RGBA(1.0, 1.0, 1.0, 0.85))
+  if kind == :audio
+    _request_waveform!(v, abs_path)
+    peaks = get(v.waveforms, abs_path, nothing)
+    (peaks === nothing || isempty(peaks)) && return frame(symbol)
+    chunk = cld(length(peaks), 16)
+    tops = [maximum(@view peaks[i:min(i + chunk - 1, end)]) for i in 1:chunk:length(peaks)]
+    top = max(maximum(tops), 1e-6)
+    return frame(Row(child_gap=2px, Alignment.Center,
+      (Box(width(2px), height(max(2.0, 26.0 * x / top) * px), radius(1px), background(RGBA(1.0, 1.0, 1.0, 0.85)))
+       for x in tops)...))
+  end
+  png = _thumbnail(v, abs_path)
+  png === nothing ? frame(symbol) : frame(Image(png, width(THUMB_W * px), height(THUMB_H * px)))
+end
+
+"""
+The Media panel: the video, sound and picture files in the project's folder, to put on
+the timeline. Each shows a picture, its length, and how often the video uses it. A drag
+puts it on the timeline where it lands, + adds it at the end of its lane, and a click
+selects the clips that show it. While the mouse is over one, the timeline outlines them.
+"""
 function describe_media_panel(v::VideoView)
   load!(v)
   t = theme(v)
   files = refresh_media_bin!(v; force=false)
   bdir = base_dir(v)
+  say(s) = Text(s, size=11px, color=t.dim, wrap=WrapMode.words)
+  isempty(files) && return Column(width(grow=grow), Alignment.Start,
+    say("This video's folder has no video, sound or picture files. Drop some on this window to add them to the video."))
 
-  header_row = Row(width(grow=grow), Alignment.Center, child_gap=6px,
-    Box(width(grow=grow), Alignment.Start,
-      words(isempty(files) ? "No media files" : "$(length(files)) file(s)", 11px; color=t.dim)),
-    _pill_btn(v, :media_refresh, "Refresh"; tip="Rescan project folder",
-              act=_ -> refresh_media_bin!(v; force=true)))
-
-  if isempty(files)
-    return Column(width(grow=grow), child_gap=8px, Alignment.Start,
-      header_row,
-      Box(width(grow=grow), padding(10px, 14px), radius(7px), background(_card_bg(t)),
-          border(1px, :solid, faded(t.line, 0.7)), Alignment.Start,
-        Text("Drop video, audio, or image files here to start editing.",
-             size=11.5px, color=t.dim, wrap=WrapMode.words)))
-  end
-
-  rows = Any[]
-  for (idx, rel_p) in enumerate(files)
-    full_p = Media.resolve_path(rel_p, bdir)
-    abs_p = abspath(full_p)
-    kind = Media.media_kind(full_p)
-    info = _probe_nonblocking!(v, full_p)
-
-    meta_str = if info !== nothing
-      if kind == :video
-        res = (info.width > 0 && info.height > 0) ? " · $(info.width)×$(info.height)" : ""
-        "$(Cuts.format_time(info.dur))$(res)"
-      elseif kind == :audio
-        Cuts.format_time(info.dur)
-      elseif kind == :image
-        (info.width > 0 && info.height > 0) ? "$(info.width)×$(info.height)" : "Image"
-      else
-        String(kind)
-      end
-    else
-      pending = lock(v.probe_lock) do; abs_p in v.probe_pending end
-      pending ? "Probing…" : String(kind)
-    end
-
-    # Transcription inline state for video/audio
-    tr_controls = Any[]
-    if kind == :video || kind == :audio
-      active_job = get(v.transcripts.active, abs_p, nothing)
-      cached_ok = haskey(v.transcripts.cache, abs_p) || haskey(v.transcripts.cache, rel_p)
-      err_msg = get(v.transcripts.errors, abs_p, "")
-      if active_job !== nothing
-        downloading = hasproperty(active_job, :downloading) && Bool(active_job.downloading)
-        done_f = hasproperty(active_job, :done) ? clamp(Float64(active_job.done), 0.0, 1.0) : 0.0
-        lbl = downloading ? "Downloading…" : (done_f > 0.01 ? "Transcribing $(round(Int, done_f * 100))%" : "Transcribing…")
-        push!(tr_controls,
-          Box(padding(6px, 2px), radius(4px), background(faded(t.accent, 0.16)),
-            words(lbl, 10px; color=t.accent, weight="Medium")))
-      elseif cached_ok
-        green_col = dark(t) ? colorant"rgb(74,222,128)" : colorant"rgb(22,163,74)"
-        push!(tr_controls,
-          Box(padding(6px, 2px), radius(4px), background(faded(green_col, 0.16)),
-            words("Transcribed", 10px; color=green_col, weight="Medium")))
-      elseif !isempty(err_msg)
-        red_col = dark(t) ? colorant"rgb(248,113,113)" : colorant"rgb(220,38,38)"
-        short_err = length(err_msg) > 36 ? first(err_msg, 35) * "…" : err_msg
-        push!(tr_controls,
-          Row(width(grow=grow), child_gap=4px, Alignment.Center,
+  uses = _media_uses(v)
+  cards = Any[]
+  for rel in files
+    full = Media.resolve_path(rel, bdir)
+    abs_p = abspath(full)
+    kind = Media.media_kind(full)
+    info = _probe_nonblocking!(v, full)
+    facts = info !== nothing ? _media_facts(kind, info) :
+      lock(() -> abs_p in v.probe_pending, v.probe_lock) ? "Reading the file…" : ""
+    n = get(uses, abs_p, 0)
+    folder = dirname(rel)
+    add = _pill_btn(v, (:media_add, rel), "+"; pad_x=7px, off=v.readonly,
+                    tip="Add it at the end of $(kind == :audio ? "a1" : "v1")",
+                    act=_ -> add_media_to_timeline!(v, rel))
+    push!(cards, press!(v, (:media_card, rel); act=e -> _start_media_drag!(v, rel, e)) do hovered
+      Row(width(grow=grow), padding(5px), child_gap=9px, Alignment.Center, radius(7px),
+          background(hovered ? t.hover : CLEAR),
+        _media_thumb(v, kind, abs_p),
+        Column(width(grow=grow), child_gap=6px, Alignment.Start,
+          Row(width(grow=grow), Alignment.Center,
+            (isempty(folder) ? () : (Box(words(folder * "/", 11.5px; color=t.dim)),))...,
             Box(width(grow=grow), Alignment.Start, clip_x=true,
-              words(short_err, 10px; color=red_col)),
-            _pill_btn(v, (:media_tr, idx), "Retry"; tip="Retry transcription",
-                      act=_ -> transcribe_media!(v, rel_p))))
-      else
-        push!(tr_controls,
-          _pill_btn(v, (:media_tr, idx), "Transcribe"; tip="Transcribe audio on-device",
-                    act=_ -> transcribe_media!(v, rel_p)))
-      end
-    end
-
-    push!(rows,
-      Column(width(grow=grow), padding(7px), child_gap=5px, Alignment.Start, radius(6px),
-             background(_card_bg(t)), border(1px, :solid, faded(t.line, 0.7)),
-        Row(width(grow=grow), child_gap=6px, Alignment.Center,
-          _kind_badge(kind),
-          Box(width(grow=grow), Alignment.Start, clip_x=true,
-            words(rel_p, 11.5px; color=t.text, weight="Medium")),
-          _pill_btn(v, (:media_add, idx), "+"; pad_x=7px, off=v.readonly,
-                    tip="Append $(basename(rel_p)) to timeline",
-                    act=_ -> add_media_to_timeline!(v, rel_p))),
-        Row(width(grow=grow), child_gap=6px, Alignment.Center,
-          Box(width(grow=grow), Alignment.Start, clip_x=true,
-            words(meta_str, 10.5px; color=t.dim)),
-          tr_controls...)))
+              words(basename(rel), 11.5px; color=t.text, weight="Medium"))),
+          Box(words(isempty(facts) ? " " : facts, 10.5px; color=t.dim)),
+          Box(words(_uses_words(n), 10.5px; color=n > 0 ? t.accent : t.dim))),
+        add)
+    end)
   end
-
-  Column(width(grow=grow), child_gap=6px, Alignment.Start, header_row, rows...)
+  Column(width(grow=grow), child_gap=8px, Alignment.Start,
+    say("The files in this video's folder. Drag one onto the timeline, or click + to add it at the end. A click on one selects where the video uses it."),
+    Column(width(grow=grow), child_gap=2px, Alignment.Start, cards...))
 end
 
 # --- Tab 2: Live Transcript Rough-Cut Editor Panel -----------------------------------
@@ -3181,7 +4189,7 @@ function describe_transcript_panel(v::VideoView)
       action_row,
       Box(width(grow=grow), padding(10px, 14px), radius(7px), background(_card_bg(t)),
           border(1px, :solid, faded(t.line, 0.7)), Alignment.Start,
-        Text("No transcript yet. Click Transcribe All or transcribe clips in Media to rough-cut by deleting phrases.",
+        Text("No transcript yet. Click Transcribe All to write out what is said in the video. Then click × on a phrase to cut it out.",
              size=11.5px, color=t.dim, wrap=WrapMode.words)))
   end
 
@@ -3225,27 +4233,13 @@ end
 
 # --- Tab 3: Inspector Panel (Project Settings & Selected Clip) -----------------------
 
+"The frame sizes the Inspector offers, with a short name for each"
+const SIZE_CHOICES = (("1080p", 1920, 1080), ("720p", 1280, 720), ("Upright", 1080, 1920), ("4K", 3840, 2160))
+
 function _describe_project_inspector(v::VideoView, doc::Commands.Document)
   cut = doc.cut
   t = theme(v)
   ro = v.readonly
-
-  size_row1 = Row(width(grow=grow), child_gap=4px,
-    (_pill_btn(v, (:proj_sz, lbl), lbl; grow_w=true, off=ro,
-               on=(cut.width == w && cut.height == h),
-               act=_ -> set_project_settings!(v; width=w, height=h))
-     for (lbl, w, h) in SIZE_PRESETS[1:2])...)
-  size_row2 = Row(width(grow=grow), child_gap=4px,
-    (_pill_btn(v, (:proj_sz, lbl), lbl; grow_w=true, off=ro,
-               on=(cut.width == w && cut.height == h),
-               act=_ -> set_project_settings!(v; width=w, height=h))
-     for (lbl, w, h) in SIZE_PRESETS[3:4])...)
-
-  fps_row = Row(width(grow=grow), child_gap=4px,
-    (_pill_btn(v, (:proj_fps, f), "$(Int(f)) fps"; grow_w=true, off=ro,
-               on=(abs(cut.fps - f) < 0.05),
-               act=_ -> set_project_settings!(v; fps=f))
-     for f in FPS_PRESETS)...)
 
   bg_inp = _text_input!(v, :insp_bg; placeholder="#000000", font_size=11.5px)
   if v.bg_edit_ver != doc.version && !v.bg_edit_was_focused
@@ -3254,226 +4248,192 @@ function _describe_project_inspector(v::VideoView, doc::Commands.Document)
     v.bg_edit_ver = doc.version
   end
 
-  bg_swatches = Row(width(grow=grow), child_gap=5px, Alignment.Center,
-    (_swatch_btn(v, (:proj_bg_sw, hex), hex; off=ro,
-                 on=(lowercase(strip(cut.bg)) == lowercase(hex)),
-                 act=_ -> set_project_settings!(v; bg=hex))
-     for hex in BG_SWATCHES)...)
-
+  size_now = findfirst(c -> cut.width == c[2] && cut.height == c[3], SIZE_CHOICES)
+  fps_i = findfirst(f -> abs(cut.fps - f) < 0.05, FPS_PRESETS)
+  fps_now = fps_i === nothing ? -1.0 : FPS_PRESETS[fps_i]
   multi_note = length(v.selected) > 1 ? (
     Box(width(grow=grow), padding(7px, 5px), radius(6px), background(faded(t.accent, 0.14)),
-      words("$(length(v.selected)) clips selected — showing project", 10.5px; color=t.accent)),
+      words("$(length(v.selected)) clips are selected. Select one to change it.", 10.5px; color=t.accent)),
   ) : ()
 
   Column(width(grow=grow), child_gap=8px, Alignment.Start,
     multi_note...,
-    _insp_section(v, "Project Settings",
-      _insp_kv(v, "Resolution", "$(cut.width)×$(cut.height)"),
-      size_row1,
-      size_row2,
-      _insp_kv(v, "Frame Rate", "$(Cuts.format_num(cut.fps)) fps"),
-      fps_row),
-    _insp_section(v, "Background",
-      bg_swatches,
-      Row(width(grow=grow), child_gap=4px, Alignment.Center,
-        _input_box(v, bg_inp; h=24px))),
-    _insp_section(v, "Summary",
-      _insp_kv(v, "Duration", format_timecode(Cuts.duration(cut))),
-      _insp_kv(v, "Clips", "$(length(cut.clips))"),
-      _insp_kv(v, "Tracks", "$(length(ordered_tracks(cut)))"),
-      _insp_kv(v, "Markers", "$(length(cut.markers))")))
+    _insp_sections(v, [
+      _insp_section(v, "Video",
+        _insp_row(v, "Size",
+          _segmented(v, :proj_sz, [(c[1], c[1]) for c in SIZE_CHOICES], size_now === nothing ? "" : SIZE_CHOICES[size_now][1];
+                     off=ro, tips=Dict(c[1] => "$(c[2]) × $(c[3])" for c in SIZE_CHOICES),
+                     act=name -> (c = SIZE_CHOICES[findfirst(c -> c[1] == name, SIZE_CHOICES)];
+                                  set_project_settings!(v; width=c[2], height=c[3])))),
+        _insp_kv(v, "Pixels", "$(cut.width) × $(cut.height)"),
+        _insp_row(v, "Frame rate",
+          _segmented(v, :proj_fps, [(f, "$(Int(f))") for f in FPS_PRESETS], fps_now;
+                     off=ro, act=f -> set_project_settings!(v; fps=f)),
+          _insp_value(v, "fps"; w=24px))),
+      _insp_section(v, "Background",
+        _insp_row(v, "Colour",
+          Row(width(grow=grow), child_gap=5px, Alignment.Center,
+            (_swatch_btn(v, (:proj_bg_sw, hex), hex; off=ro,
+                         on=(lowercase(strip(cut.bg)) == lowercase(hex)),
+                         act=_ -> set_project_settings!(v; bg=hex))
+             for hex in BG_SWATCHES)...)),
+        _insp_row(v, "Hex", _input_box(v, bg_inp; h=24px))),
+      _insp_section(v, "Summary",
+        _insp_kv(v, "Duration", format_timecode(Cuts.duration(cut))),
+        _insp_kv(v, "Clips", "$(length(cut.clips))"),
+        _insp_kv(v, "Tracks", "$(length(ordered_tracks(cut)))"),
+        _insp_kv(v, "Markers", "$(length(cut.markers))")),
+    ]))
 end
+
+"A number as a percentage, rounded: 0.5 is \"50%\""
+_percent(x::Real) = "$(round(Int, x * 100))%"
+
+"A level in decibels with its sign, and a true minus sign: \"+2 dB\", \"−6 dB\""
+_decibels(x::Real) = (r = round(x; digits=1); (r < 0 ? "−" : "+") * Cuts.format_num(abs(r)) * " dB")
+
+"A length of time in seconds, to the hundredth: \"0.25s\""
+_seconds(x::Real) = @sprintf("%.2fs", x)
+
+"The speeds the speed slider stops at when it comes near them"
+const SPEED_STOPS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
 
 function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cuts.Clip)
   t = theme(v)
   cid = clip.id
   locked = v.readonly || clip.lock
-  md = Commands.min_dur(doc.cut)
+  cut = doc.cut
+  fps = cut.fps
+  media = clip.kind == :video || clip.kind == :audio
+  live(key) = kw -> _live_prop!(v, cid, key; kw...)
 
   sections = Any[]
 
-  # 1. Header section: id, kind, on toggle, lock toggle
+  # The clip: its kind, name and file, with buttons to hide it, silence it and lock it
+  toggles = Any[
+    _icon_btn(v, :insp_on, clip.on ? "eye" : "eye-slash"; on=!clip.on, off=locked,
+              tip=clip.on ? "Shown. Click to hide the clip." : "Hidden. Click to show the clip.",
+              act=_ -> set_clip_prop!(v, cid; on=!clip.on))]
+  media && push!(toggles,
+    _icon_btn(v, :insp_muted, clip.muted ? "volume-mute-fill" : "volume-up-fill"; on=clip.muted, off=locked,
+              tip=clip.muted ? "Silent. Click to hear the clip." : "Heard. Click to silence the clip.",
+              act=_ -> set_clip_prop!(v, cid; muted=!clip.muted)))
+  push!(toggles,
+    _icon_btn(v, :insp_lock, clip.lock ? "lock-fill" : "unlock"; on=clip.lock, off=v.readonly,
+              tip=clip.lock ? "Locked. Click to let it change." : "Click to lock the clip against changes.",
+              act=_ -> set_clip_prop!(v, cid; lock=!clip.lock)))
   push!(sections,
-    _insp_section(v, "Clip",
-      Row(width(grow=grow), child_gap=6px, Alignment.Center,
+    Column(width(grow=grow), child_gap=2px, Alignment.Start,
+      Row(width(grow=grow), height(28px), child_gap=4px, Alignment.Center,
         _kind_badge(clip.kind),
-        Box(width(grow=grow), Alignment.Start, clip_x=true,
-          words(clip.id, 12px; color=t.text, weight="Semibold"))),
-      Row(width(grow=grow), child_gap=5px, Alignment.Center,
-        _pill_btn(v, :insp_on, clip.on ? "Enabled" : "Disabled"; grow_w=true,
-                  on=clip.on, off=locked, tip="Toggle clip visibility/playback",
-                  act=_ -> set_clip_prop!(v, cid; on=!clip.on)),
-        _pill_btn(v, :insp_lock, clip.lock ? "Locked" : "Unlocked"; grow_w=true,
-                  on=clip.lock, off=v.readonly, tip="Lock/unlock clip against edits",
-                  act=_ -> set_clip_prop!(v, cid; lock=!clip.lock)))))
+        Box(width(grow=grow), Alignment.Start, clip_x=true, words(clip.id, 12.5px; color=t.text, weight="Semibold")),
+        toggles...),
+      (isempty(clip.src) ? () : (Box(width(grow=grow), Alignment.Start, clip_x=true, words(clip.src, 10.5px; color=t.dim)),))...))
 
-  # 2. Timing section: track, at, dur, plus cut & speed for video/audio
+  # Time: its track, start and length, and for a video or a sound, the part of its file and its speed
   track_opts = clip.kind == :audio ? ["a1", "a2", "a3"] : ["v1", "v2", "v3"]
   clip.track in track_opts || push!(track_opts, clip.track)
-
-  timing_rows = Any[
-    Row(width(grow=grow), child_gap=4px, Alignment.Center,
-      words("Track", 11px; color=t.dim),
-      Box(width(grow=grow)),
-      (_pill_btn(v, (:insp_trk, trk), trk; pad_x=6px, on=(clip.track == trk), off=locked,
-                 act=_ -> set_clip_prop!(v, cid; track=trk)) for trk in track_opts)...),
-    _insp_kv(v, "Start (at)", Cuts.format_time(clip.at)),
-    Row(width(grow=grow), child_gap=4px,
-      (_pill_btn(v, (:insp_at, d), d > 0 ? "+$(d)s" : "$(d)s"; grow_w=true, off=locked,
-                 act=_ -> set_clip_prop!(v, cid; at=max(0.0, round(clip.at + d; digits=3))))
-       for d in (-0.5, -0.1, 0.1, 0.5))...),
-    _insp_kv(v, "Duration", Cuts.format_time(clip.dur)),
-    Row(width(grow=grow), child_gap=4px,
-      (_pill_btn(v, (:insp_dur, d), d > 0 ? "+$(d)s" : "$(d)s"; grow_w=true, off=locked,
-                 act=_ -> set_clip_prop!(v, cid; dur=max(md, round(clip.dur + d; digits=3))))
-       for d in (-0.5, -0.1, 0.1, 0.5))...),
+  time_rows = Any[
+    _insp_row(v, "Track", _segmented(v, :insp_trk, [(trk, trk) for trk in track_opts], clip.track;
+                                     off=locked, act=trk -> set_clip_prop!(v, cid; track=trk))),
+    _insp_time_row(v, "Start", :at, clip.at, fps; off=locked),
+    _insp_time_row(v, "Length", :dur, clip.dur, fps; off=locked),
   ]
-  if clip.kind == :video || clip.kind == :audio
-    push!(timing_rows,
-      _insp_kv(v, "Source Cut", "$(Cuts.format_time(clip.in_pt))..$(Cuts.format_time(clip.out_pt))"),
-      _insp_kv(v, "Speed", "$(Cuts.format_num(round(clip.speed; digits=2)))×"),
-      Row(width(grow=grow), child_gap=4px,
-        (_pill_btn(v, (:insp_spd, s), "$(Cuts.format_num(s))×"; grow_w=true, off=locked,
-                   on=(abs(clip.speed - s) < 0.01),
-                   act=_ -> set_clip_prop!(v, cid; speed=s))
-         for s in CLIP_SPEED_PRESETS[1:3])...),
-      Row(width(grow=grow), child_gap=4px,
-        (_pill_btn(v, (:insp_spd, s), "$(Cuts.format_num(s))×"; grow_w=true, off=locked,
-                   on=(abs(clip.speed - s) < 0.01),
-                   act=_ -> set_clip_prop!(v, cid; speed=s))
-         for s in CLIP_SPEED_PRESETS[4:6])...))
+  if media
+    push!(time_rows,
+      _insp_row(v, "Source", _source_bar(v, clip)),
+      # The slider runs over the speed's power of 2, so ½× and 2× are as far from 1× as each other
+      _insp_slider_row(v, "Speed", :speed, log2(clip.speed), -2.0, 2.0; off=locked, default=0.0,
+        format=x -> Cuts.format_num(round(2.0^x; digits=2)) * "×",
+        set=x -> begin
+          sp = round(2.0^x; digits=2)
+          near = argmin(s -> abs(log2(s) - x), SPEED_STOPS)
+          abs(log2(near) - x) < 0.04 && (sp = near)
+          live(:speed)((speed=sp,))
+        end))
   end
-  push!(sections, _insp_section(v, "Timing", timing_rows...))
+  push!(sections, _insp_section(v, "Time", time_rows...))
 
-  # 3. Audio section (for :video / :audio)
-  if clip.kind == :video || clip.kind == :audio
-    gain_str = @sprintf("%+.0f dB", clip.gain_db)
+  # Fades: also set by dragging the handles at the top corners of the clip in the timeline.
+  # A slider goes to 5 seconds, or less in a short clip, so a short fade has room on it.
+  fade_top(cur) = max(min(clip.dur, 5.0), cur, 0.1)
+  push!(sections,
+    _insp_section(v, "Fades",
+      _insp_slider_row(v, "Fade in", :fade_in, clip.fade_in, 0.0, fade_top(clip.fade_in); off=locked, default=0.0,
+        format=_seconds, set=x -> live(:fade_in)((fade_in=clamp(round(x; digits=2), 0.0, max(0.0, clip.dur - clip.fade_out)),))),
+      _insp_slider_row(v, "Fade out", :fade_out, clip.fade_out, 0.0, fade_top(clip.fade_out); off=locked, default=0.0,
+        format=_seconds, set=x -> live(:fade_out)((fade_out=clamp(round(x; digits=2), 0.0, max(0.0, clip.dur - clip.fade_in)),)))))
+
+  # Sound
+  if media
     push!(sections,
-      _insp_section(v, "Audio",
-        Row(width(grow=grow), child_gap=5px, Alignment.Center,
-          words("Audio", 11px; color=t.dim),
-          Box(width(grow=grow)),
-          _pill_btn(v, :insp_muted, clip.muted ? "Muted" : "Active"; on=clip.muted, off=locked,
-                    act=_ -> set_clip_prop!(v, cid; muted=!clip.muted))),
-        _insp_kv(v, "Gain", gain_str),
-        Row(width(grow=grow), child_gap=4px,
-          _pill_btn(v, :insp_gain_dn, "-2 dB"; grow_w=true, off=locked,
-                    act=_ -> set_clip_prop!(v, cid; gain_db=clamp(round(clip.gain_db - 2.0; digits=1), -60.0, 24.0))),
-          _pill_btn(v, :insp_gain_0, "0 dB"; grow_w=true, off=locked, on=(abs(clip.gain_db) < 0.05),
-                    act=_ -> set_clip_prop!(v, cid; gain_db=0.0)),
-          _pill_btn(v, :insp_gain_up, "+2 dB"; grow_w=true, off=locked,
-                    act=_ -> set_clip_prop!(v, cid; gain_db=clamp(round(clip.gain_db + 2.0; digits=1), -60.0, 24.0)))),
-        _insp_kv(v, "Fade In", Cuts.format_dur(clip.fade_in)),
-        Row(width(grow=grow), child_gap=3px,
-          (_pill_btn(v, (:insp_fi, fv), Cuts.format_dur(fv); grow_w=true, off=locked,
-                     on=(abs(clip.fade_in - fv) < 0.02),
-                     act=_ -> set_clip_prop!(v, cid; fade_in=min(fv, clip.dur)))
-           for fv in FADE_PRESETS)...),
-        _insp_kv(v, "Fade Out", Cuts.format_dur(clip.fade_out)),
-        Row(width(grow=grow), child_gap=3px,
-          (_pill_btn(v, (:insp_fo, fv), Cuts.format_dur(fv); grow_w=true, off=locked,
-                     on=(abs(clip.fade_out - fv) < 0.02),
-                     act=_ -> set_clip_prop!(v, cid; fade_out=min(fv, clip.dur)))
-           for fv in FADE_PRESETS)...)))
+      _insp_section(v, "Sound",
+        _insp_slider_row(v, "Volume", :gain, clip.gain_db, -30.0, 12.0; off=locked, default=0.0,
+          format=_decibels, set=x -> live(:gain)((gain_db=abs(x) < 0.4 ? 0.0 : round(x; digits=1),)))))
   end
 
-  # 4. Transform & Blend section (for visual clips)
+  # Look: how and where a picture or words show in the frame
   if clip.kind != :audio
-    pos_str = if clip.pos isa Tuple{Real,Real}
-      "($(round(Int, clip.pos[1])), $(round(Int, clip.pos[2])))"
-    else
-      isempty(strip(String(clip.pos))) ? "center" : String(clip.pos)
-    end
-    transform_rows = Any[
-      _insp_kv(v, "Opacity", "$(round(Int, clip.opacity * 100))%"),
-      Row(width(grow=grow), child_gap=3px,
-        _pill_btn(v, :insp_op_dn, "−"; pad_x=5px, off=locked,
-                  act=_ -> set_clip_prop!(v, cid; opacity=clamp(round(clip.opacity - 0.05; digits=2), 0.0, 1.0))),
-        (_pill_btn(v, (:insp_op, op), "$(round(Int, op * 100))%"; pad_x=4px, grow_w=true, off=locked,
-                   on=(abs(clip.opacity - op) < 0.01),
-                   act=_ -> set_clip_prop!(v, cid; opacity=op)) for op in OPACITY_PRESETS)...,
-        _pill_btn(v, :insp_op_up, "+"; pad_x=5px, off=locked,
-                  act=_ -> set_clip_prop!(v, cid; opacity=clamp(round(clip.opacity + 0.05; digits=2), 0.0, 1.0)))),
-      _insp_kv(v, "Scale", "$(Cuts.format_num(round(clip.scale; digits=2)))×"),
-      Row(width(grow=grow), child_gap=4px,
-        _pill_btn(v, :insp_sc_dn, "-0.05"; grow_w=true, off=locked,
-                  act=_ -> set_clip_prop!(v, cid; scale=clamp(round(clip.scale - 0.05; digits=2), 0.05, 5.0))),
-        _pill_btn(v, :insp_sc_1, "1.0×"; grow_w=true, off=locked, on=(abs(clip.scale - 1.0) < 0.01),
-                  act=_ -> set_clip_prop!(v, cid; scale=1.0)),
-        _pill_btn(v, :insp_sc_up, "+0.05"; grow_w=true, off=locked,
-                  act=_ -> set_clip_prop!(v, cid; scale=clamp(round(clip.scale + 0.05; digits=2), 0.05, 5.0)))),
-      Row(width(grow=grow), child_gap=4px, Alignment.Center,
-        Box(width(grow=grow), Alignment.Start, clip_x=true,
-          words("Pos: $pos_str", 10.5px; color=t.dim)),
-        _pill_btn(v, (:insp_pos, "center"), "Center"; pad_x=6px, off=locked,
-                  on=(clip.pos == "center" || clip.pos == ""),
-                  act=_ -> set_clip_prop!(v, cid; pos="center")),
-        _pill_btn(v, :insp_pos_reset, "Reset"; pad_x=6px, off=locked, tip="Reset position to (0, 0)",
-                  act=_ -> set_clip_prop!(v, cid; pos=(0.0, 0.0)))),
-      Row(width(grow=grow), child_gap=3px,
-        (_pill_btn(v, (:insp_pos, p), p; pad_x=5px, grow_w=true, off=locked,
-                   on=(clip.pos == p),
-                   act=_ -> set_clip_prop!(v, cid; pos=p))
-         for p in ("top-left", "top", "top-right"))...),
-      Row(width(grow=grow), child_gap=3px,
-        (_pill_btn(v, (:insp_pos, p), p; pad_x=5px, grow_w=true, off=locked,
-                   on=(clip.pos == p),
-                   act=_ -> set_clip_prop!(v, cid; pos=p))
-         for p in ("bottom-left", "bottom", "bottom-right"))...),
+    look_rows = Any[
+      _insp_slider_row(v, "Opacity", :opacity, clip.opacity, 0.0, 1.0; off=locked, default=1.0,
+        format=_percent, set=x -> live(:opacity)((opacity=round(x; digits=2),))),
+      _insp_slider_row(v, "Scale", :scale, clip.scale, 0.1, 3.0; off=locked, default=1.0,
+        format=_percent, set=x -> live(:scale)((scale=abs(x - 1.0) < 0.02 ? 1.0 : round(x; digits=2),))),
     ]
+    if clip.kind == :captions
+      push!(look_rows,
+        _insp_row(v, "Place",
+          _segmented(v, :insp_cap_pos, [(st, uppercasefirst(st)) for st in ("top", "middle", "bottom")],
+                     clip.caption_style; off=locked, act=st -> set_clip_prop!(v, cid; caption_style=st))))
+    else
+      moved = clip.pos isa Tuple{Real,Real}
+      push!(look_rows,
+        Row(width(grow=grow), child_gap=6px, Alignment.Start, padding(0px, 3px),
+          Box(width(INSP_LABEL_W), height(22px), Alignment.Start, words("Position", 11px; color=t.dim)),
+          _pos_grid(v, clip, cut; off=locked),
+          Column(width(grow=grow), child_gap=7px, Alignment.Start,
+            (moved ? (words("Moved by hand", 10.5px; color=t.dim),
+                      Text("x $(round(Int, clip.pos[1]))  y $(round(Int, clip.pos[2]))", size=11px, family=t.mono, color=t.text, wrap=WrapMode.none),
+                      _pill_btn(v, :insp_pos_reset, "Centre"; off=locked, tip="Click to put it in the middle",
+                                act=_ -> set_clip_prop!(v, cid; pos="center"))) :
+                     (words(replace(clip.pos isa AbstractString && !isempty(strip(clip.pos)) ? clip.pos : "center", "-" => " "), 10.5px; color=t.dim),))...)))
+    end
     if clip.kind == :video || clip.kind == :image
-      push!(transform_rows,
-        Row(width(grow=grow), child_gap=4px, Alignment.Center,
-          words("Fit", 11px; color=t.dim),
-          Box(width(grow=grow)),
-          _pill_btn(v, :insp_fit_cover, "Cover"; on=(clip.fit == "cover"), off=locked,
-                    act=_ -> set_clip_prop!(v, cid; fit="cover")),
-          _pill_btn(v, :insp_fit_contain, "Contain"; on=(clip.fit == "contain"), off=locked,
-                    act=_ -> set_clip_prop!(v, cid; fit="contain"))))
+      push!(look_rows,
+        _insp_row(v, "Fit",
+          _segmented(v, :insp_fit, [("cover", "Fill the frame"), ("contain", "Show it all")], clip.fit;
+                     off=locked, act=f -> set_clip_prop!(v, cid; fit=f),
+                     tips=Dict("cover" => "Cut the edges so the picture fills the frame",
+                               "contain" => "Show the whole picture, with bars at its sides"))))
     end
-    if clip.kind != :video
-      push!(transform_rows,
-        _insp_kv(v, "Fade In", Cuts.format_dur(clip.fade_in)),
-        Row(width(grow=grow), child_gap=3px,
-          (_pill_btn(v, (:insp_fi, fv), Cuts.format_dur(fv); grow_w=true, off=locked,
-                     on=(abs(clip.fade_in - fv) < 0.02),
-                     act=_ -> set_clip_prop!(v, cid; fade_in=min(fv, clip.dur)))
-           for fv in FADE_PRESETS)...),
-        _insp_kv(v, "Fade Out", Cuts.format_dur(clip.fade_out)),
-        Row(width(grow=grow), child_gap=3px,
-          (_pill_btn(v, (:insp_fo, fv), Cuts.format_dur(fv); grow_w=true, off=locked,
-                     on=(abs(clip.fade_out - fv) < 0.02),
-                     act=_ -> set_clip_prop!(v, cid; fade_out=min(fv, clip.dur)))
-           for fv in FADE_PRESETS)...))
-    end
-    push!(sections, _insp_section(v, "Transform & Blend", transform_rows...))
+    push!(sections, _insp_section(v, "Look", look_rows...))
   end
 
-  # 5. Effects (fx) section (for visual media clips)
+  # Colour: changes to a picture's colours and sharpness
   if clip.kind == :video || clip.kind == :image
-    fx_row(name::String, key::String, default_v::Float64, step::Float64, lo::Float64, hi::Float64) = begin
-      cur = get(clip.fx, key, default_v)
-      Row(width(grow=grow), child_gap=4px, Alignment.Center,
-        Box(width(74px), Alignment.Start, words(name, 10.5px; color=t.dim)),
-        _pill_btn(v, (:insp_fx_dn, key), "−"; pad_x=7px, off=locked,
-                  act=_ -> set_clip_fx!(v, cid, key, clamp(cur - step, lo, hi))),
-        Box(width(grow=grow), Alignment.Center, justify=Alignment.Center,
-          Text(Cuts.format_num(round(cur; digits=2)), size=10.5px, family=t.mono, color=t.text, wrap=WrapMode.none)),
-        _pill_btn(v, (:insp_fx_up, key), "+"; pad_x=7px, off=locked,
-                  act=_ -> set_clip_fx!(v, cid, key, clamp(cur + step, lo, hi))))
+    fx_row(name, key, default, lo, hi, format) = begin
+      cur = get(clip.fx, key, default)
+      _insp_slider_row(v, name, (:fx, key), cur, lo, hi; off=locked, default=default, format=format,
+        set=x -> begin
+          fx = copy(clip.fx)
+          val = round(x; digits=2)
+          abs(val - default) < 0.01 ? delete!(fx, key) : (fx[key] = val)
+          live((:fx, key))((fx=fx,))
+        end)
     end
+    signed(x) = (x < 0 ? "−" : "+") * Cuts.format_num(abs(round(x; digits=2)))
     push!(sections,
-      _insp_section(v, "Effects",
-        fx_row("Brightness", "brightness", 0.0, 0.05, -1.0, 1.0),
-        fx_row("Contrast", "contrast", 1.0, 0.1, 0.0, 3.0),
-        fx_row("Saturation", "saturation", 1.0, 0.1, 0.0, 3.0),
-        fx_row("Blur", "blur", 0.0, 1.0, 0.0, 30.0),
-        Row(width(grow=grow), justify=Alignment.End,
-          _pill_btn(v, :insp_fx_reset, "Reset FX"; off=(locked || isempty(clip.fx)),
-                    act=_ -> reset_clip_fx!(v, cid)))))
+      _insp_section(v, "Colour",
+        fx_row("Brightness", "brightness", 0.0, -1.0, 1.0, signed),
+        fx_row("Contrast", "contrast", 1.0, 0.0, 3.0, _percent),
+        fx_row("Saturation", "saturation", 1.0, 0.0, 3.0, _percent),
+        fx_row("Blur", "blur", 0.0, 0.0, 30.0, x -> "$(round(Int, x)) px");
+        tools=isempty(clip.fx) ? () : (_pill_btn(v, :insp_fx_reset, "Reset all"; off=locked,
+                                                tip="Click to put every colour change back",
+                                                act=_ -> reset_clip_fx!(v, cid)),)))
   end
 
-  # 6. Text section (for :text)
+  # Words: what a title says and how it looks
   if clip.kind == :text
     text_inp = _text_input!(v, :insp_text; placeholder="Title text…", font_size=12px)
     if !v.text_edit_was_focused && (v.text_edit_clip != cid || v.text_edit_ver != doc.version)
@@ -3482,38 +4442,35 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
       v.text_edit_clip = cid
       v.text_edit_ver = doc.version
     end
+    weight_now = clip.font_weight >= 650 ? 700 : clip.font_weight >= 450 ? 500 : 400
     push!(sections,
-      _insp_section(v, "Text",
-        Row(width(grow=grow), child_gap=4px, Alignment.Center,
-          _input_box(v, text_inp; h=26px)),
-        _insp_kv(v, "Font Size", "$(round(Int, clip.font_size))px"),
-        Row(width(grow=grow), child_gap=4px,
-          (_pill_btn(v, (:insp_fs, d), d > 0 ? "+$d" : "$d"; grow_w=true, off=locked,
-                     act=_ -> set_clip_prop!(v, cid; font_size=clamp(clip.font_size + d, 8.0, 240.0)))
-           for d in (-4, -1, 1, 4))...),
-        Row(width(grow=grow), child_gap=4px, Alignment.Center,
-          words("Align", 10.5px; color=t.dim),
-          Box(width(grow=grow)),
-          (_pill_btn(v, (:insp_align, a), uppercasefirst(a); on=(clip.align == a), off=locked,
-                     act=_ -> set_clip_prop!(v, cid; align=a))
-           for a in ("left", "center", "right"))...),
-        Row(width(grow=grow), child_gap=4px, Alignment.Center,
-          words("Color", 10.5px; color=t.dim),
-          Box(width(grow=grow)),
-          (_swatch_btn(v, (:insp_tcol, hex), hex; off=locked,
-                       on=(lowercase(strip(clip.color)) == lowercase(hex)),
-                       act=_ -> set_clip_prop!(v, cid; color=hex))
-           for hex in TEXT_COLOR_SWATCHES)...),
-        Row(width(grow=grow), child_gap=4px, Alignment.Center,
-          words("Pill BG", 10.5px; color=t.dim),
-          Box(width(grow=grow)),
-          (_swatch_btn(v, (:insp_tbg, hex), hex; off=locked,
-                       on=(lowercase(strip(clip.bg)) == lowercase(hex)),
-                       act=_ -> set_clip_prop!(v, cid; bg=hex))
-           for hex in TEXT_BG_SWATCHES)...)))
+      _insp_section(v, "Words",
+        Row(width(grow=grow), height(30px), Alignment.Center, _input_box(v, text_inp; h=26px)),
+        _insp_slider_row(v, "Size", :font_size, clip.font_size, 8.0, 240.0; off=locked, default=48.0,
+          format=x -> "$(round(Int, x)) px", set=x -> live(:font_size)((font_size=round(x),))),
+        _insp_row(v, "Weight",
+          _segmented(v, :insp_weight, [(400, "Regular"), (500, "Medium"), (700, "Bold")], weight_now;
+                     off=locked, act=wt -> set_clip_prop!(v, cid; font_weight=wt))),
+        _insp_row(v, "Align",
+          _segmented(v, :insp_align, [("left", "text-left"), ("center", "text-center"), ("right", "text-right")],
+                     clip.align; icons=true, off=locked, act=a -> set_clip_prop!(v, cid; align=a),
+                     tips=Dict("left" => "Line the words up at the left", "center" => "Put the words in the middle",
+                               "right" => "Line the words up at the right"))),
+        _insp_row(v, "Colour",
+          Row(width(grow=grow), child_gap=5px, Alignment.Center,
+            (_swatch_btn(v, (:insp_tcol, hex), hex; off=locked,
+                         on=(lowercase(strip(clip.color)) == lowercase(hex)),
+                         act=_ -> set_clip_prop!(v, cid; color=hex))
+             for hex in TEXT_COLOR_SWATCHES)...)),
+        _insp_row(v, "Behind",
+          Row(width(grow=grow), child_gap=5px, Alignment.Center,
+            (_swatch_btn(v, (:insp_tbg, hex), hex; off=locked,
+                         on=(lowercase(strip(clip.bg)) == lowercase(hex)),
+                         act=_ -> set_clip_prop!(v, cid; bg=hex))
+             for hex in TEXT_BG_SWATCHES)...))))
   end
 
-  # 7. Captions section (for :captions)
+  # Captions: their size, and each line, which a click goes to
   if clip.kind == :captions
     cues = Export._clip_cues(clip, base_dir(v))
     cue_rows = Any[]
@@ -3531,7 +4488,8 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
           bg = is_now ? faded(t.accent, 0.2) : (hovered ? t.hover : CLEAR)
           Row(width(grow=grow), padding(5px, 4px), child_gap=6px, Alignment.Start, radius(4px),
               background(bg),
-            Text(ts, size=10px, family=t.mono, color=is_now ? t.accent : t.dim, wrap=WrapMode.none),
+            # In a Box, so the time is only as wide as its digits: a bare Text in a Row grows
+            Box(Text(ts, size=10px, family=t.mono, color=is_now ? t.accent : t.dim, wrap=WrapMode.none)),
             Box(width(grow=grow), Alignment.Start,
               Text(cue.text, size=10.5px, color=t.text, wrap=WrapMode.words)))
         end)
@@ -3545,23 +4503,13 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
     end
     push!(sections,
       _insp_section(v, "Captions",
-        Row(width(grow=grow), child_gap=4px, Alignment.Center,
-          words("Place", 10.5px; color=t.dim),
-          Box(width(grow=grow)),
-          (_pill_btn(v, (:insp_cap_pos, st), uppercasefirst(st); pad_x=7px,
-                     on=(clip.caption_style == st), off=locked,
-                     act=_ -> set_clip_prop!(v, cid; caption_style=st))
-           for st in ("top", "middle", "bottom"))...),
-        _insp_kv(v, "Font Size", "$(round(Int, clip.font_size))px"),
-        Row(width(grow=grow), child_gap=4px,
-          (_pill_btn(v, (:insp_cfs, d), d > 0 ? "+$d" : "$d"; grow_w=true, off=locked,
-                     act=_ -> set_clip_prop!(v, cid; font_size=clamp(clip.font_size + d, 8.0, 160.0)))
-           for d in (-4, -1, 1, 4))...),
-        _insp_kv(v, "Cues", "$(length(cues))"),
+        _insp_slider_row(v, "Size", :cap_size, clip.font_size, 8.0, 160.0; off=locked, default=48.0,
+          format=x -> "$(round(Int, x)) px", set=x -> live(:cap_size)((font_size=round(x),))),
+        _insp_kv(v, "Lines", "$(length(cues))"),
         cue_box))
   end
 
-  Column(width(grow=grow), child_gap=8px, Alignment.Start, sections...)
+  _insp_sections(v, sections)
 end
 
 "How wide the panel at the right is, less the edge at its left that makes it wider"
@@ -3765,6 +4713,7 @@ describe(v::VideoView) = begin
       _viewer_node!(v),
       (side === nothing ? () : (side,))...),
     describe_transport(v),
+    part!(() -> TimelineEdge(of=v), v, :timeline_edge),
     describe_timeline_toolbar(v),
     Box(width(grow=grow), height(1px), background(t.line)),
     _timeline_node!(v))
@@ -3775,10 +4724,10 @@ end
 export VideoView, ViewerCanvas, TimelineCanvas,
        load!, edited, save!, reload!, tick!, poll_background!, pause!, close!, base_dir,
        file_part, corner_room, button_line, edge_rounds,
-       ordered_tracks, time_to_x, x_to_time, snap_time, hit_timeline, viewer_comp_rect,
+       ordered_tracks, time_to_x, x_to_time, snap_time, hit_timeline, stack_levels, clip_band, open_clip, viewer_comp_rect,
        describe_side_panel, describe_media_panel, describe_transcript_panel,
        describe_inspector_panel, describe_export_sheet,
-       refresh_media_bin!, add_media_to_timeline!, transcribe_media!, transcribe_all!,
+       refresh_media_bin!, add_media_to_timeline!, select_media_uses!, transcribe_media!, transcribe_all!,
        cut_transcript_phrase!, generate_captions_from_transcript!,
        set_project_settings!, set_clip_prop!, set_clip_fx!, reset_clip_fx!,
        apply_inspector_text!, apply_project_bg!,

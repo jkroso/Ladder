@@ -508,6 +508,74 @@ function contact_sheet(path::AbstractString, out_png::AbstractString;
   target
 end
 
+# --- filmstrip -----------------------------------------------------------------------
+
+"""
+Frames of the video at `path` for a timeline to show, as `(png, every, count, cols)`:
+`count` frames, one for each `every` seconds of the video from its start, each
+`height` pixels tall. The PNG holds them left to right in rows of `cols`. A long
+video gets at most `most` frames, spread over its length. With `cache_dir`, the
+PNG is kept there, and a later call for the same file gives it back at once.
+"""
+function filmstrip(path::AbstractString; height::Int=72, most::Int=300, cols::Int=12,
+                   cache_dir=nothing)::Tuple{String,Float64,Int,Int}
+  p = abspath(String(path))
+  isfile(p) || error("Media file not found: $p")
+  info = probe(p; cache_dir=cache_dir)
+  dur = max(info.dur, 0.04)
+  every = max(1.0, dur / most)
+  count = max(1, ceil(Int, dur / every))
+  rows = cld(count, cols)
+  dir = cache_dir === nothing ? joinpath(tempdir(), "ladder-filmstrips") : String(cache_dir)
+  isdir(dir) || mkpath(dir)
+  target = joinpath(dir, "$(source_key(p)).strip-$(height)-$(count).png")
+  isfile(target) && filesize(target) > 0 && return (target, every, count, cols)
+
+  ffmpeg = find_bin("ffmpeg")
+  part = target * ".part.png"
+  vf = "fps=1/$(every),scale=-2:$(height),tile=$(cols)x$(rows)"
+  err = IOBuffer()
+  proc = run(pipeline(ignorestatus(`$ffmpeg -v error -y -i $p -vf $vf -frames:v 1 -update 1 $part`),
+                      stdout=devnull, stderr=err))
+  if !success(proc) || !isfile(part) || filesize(part) == 0
+    isfile(part) && rm(part; force=true)
+    msg = strip(String(take!(err)))
+    error("Failed to make a filmstrip of '$p'" * (isempty(msg) ? "" : ": $msg"))
+  end
+  mv(part, target; force=true)
+  (target, every, count, cols)
+end
+
+"""
+A picture of the video or image file at `path` as a PNG file, `w`×`h` pixels and cut
+to fill that shape. A video shows its frame a tenth of the way in, and no more than 2
+seconds in. With `cache_dir`, the PNG is kept there, and a later call for the same
+file gives it back at once.
+"""
+function thumbnail(path::AbstractString; w::Int=128, h::Int=72, cache_dir=nothing)::String
+  p = abspath(String(path))
+  isfile(p) || error("Media file not found: $p")
+  dir = cache_dir === nothing ? joinpath(tempdir(), "ladder-filmstrips") : String(cache_dir)
+  isdir(dir) || mkpath(dir)
+  target = joinpath(dir, "$(source_key(p)).thumb-$(w)x$(h).png")
+  isfile(target) && filesize(target) > 0 && return target
+
+  at = media_kind(p) == :video ? round(min(2.0, probe(p; cache_dir=cache_dir).dur / 10), digits=3) : 0.0
+  ffmpeg = find_bin("ffmpeg")
+  part = target * ".part.png"
+  vf = "scale=$(w):$(h):force_original_aspect_ratio=increase,crop=$(w):$(h)"
+  err = IOBuffer()
+  proc = run(pipeline(ignorestatus(`$ffmpeg -v error -y -ss $at -i $p -vf $vf -frames:v 1 -update 1 $part`),
+                      stdout=devnull, stderr=err))
+  if !success(proc) || !isfile(part) || filesize(part) == 0
+    isfile(part) && rm(part; force=true)
+    msg = strip(String(take!(err)))
+    error("Failed to make a picture of '$p'" * (isempty(msg) ? "" : ": $msg"))
+  end
+  mv(part, target; force=true)
+  target
+end
+
 # --- transcription bridge & timeline projection --------------------------------------
 
 "One timestamped spoken phrase in a source media file"

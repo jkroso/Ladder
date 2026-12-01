@@ -37,6 +37,9 @@ push!(BLOCK_ICONS, "film", "skip-start-fill", "caret-left-fill", "play-fill", "p
 
 const PROJECT_FILE = "project.cut"
 project_path(d::VideoDirectory) = joinpath(path_of(d), PROJECT_FILE)
+# The icons of the video Inspector's buttons, and of the Media panel's files
+push!(BLOCK_ICONS, "eye", "eye-slash", "unlock", "volume-up-fill", "volume-mute-fill", "text-left",
+      "text-center", "text-right", "chevron-left", "chevron-right", "image", "music-note-beamed")
 folder_preview_path(d::VideoDirectory) = (p = project_path(d); isfile(p) ? p : nothing)
 
 "A click on a `VideoDirectory` in the sidebar opens it in the page and lists its folder."
