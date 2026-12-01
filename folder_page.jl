@@ -8,7 +8,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"...
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled show_menu! ishovered cursor viewport MouseScroll image_aspect Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled show_menu! ishovered cursor viewport MouseScroll image_aspect Icon click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
 @use Colors: @colorant_str, RGBA
 @use "./files/eml" => Eml
@@ -237,7 +237,8 @@ describe(r::PageRow) =
 
 cursor(r::PageRow) = r.act === nothing ? :arrow : :hand
 
-onkey(r::PageRow, ev::KeyPress{Keys.mouse_left}) = r.act === nothing ? nothing : (r.act(ev.window); handled)
+onkey(r::PageRow, ev::KeyPress{Keys.mouse_left}) = r.act === nothing ? nothing : (click_starts!(r, ev); handled)
+onkey(r::PageRow, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> r.act === nothing || r.act(ev.window), r, ev)
 
 "The line of the view `v` that's kept under `key`, with what a click on it does and what it shows now"
 page_row!(v, key, act, parts...) = begin
@@ -275,7 +276,9 @@ describe(b::PageButton) =
 
 cursor(b::PageButton) = b.off ? :arrow : :hand
 
-onkey(b::PageButton, ev::KeyPress{Keys.mouse_left}) = (b.off || b.act === nothing || b.act(ev.window); handled)
+# A click acts when the mouse button comes up over the button: see UI.jl's `click_starts!`
+onkey(b::PageButton, ev::KeyPress{Keys.mouse_left}) = (b.off || b.act === nothing || click_starts!(b, ev); handled)
+onkey(b::PageButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> b.off || b.act === nothing || b.act(ev.window), b, ev)
 
 "The button of the view `v` that's kept under `key`, with what a click on it does and what it shows now"
 page_button!(v, key, act; icon="", words="", off=false) = begin

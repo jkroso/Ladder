@@ -12,7 +12,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider show_menu! ColorPicker popup! popups Bubble system_menu
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider show_menu! ColorPicker popup! popups Bubble system_menu click_starts! click_ends!
 @use Colors: Colorant, RGBA, RGB, HSV, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -91,15 +91,17 @@ end
   other::Any = nothing
   tip::String = ""
   quiet::Bool = false
+  drags::Bool = false   # a drag starts from it, so it acts as soon as the mouse button goes down
 end
 
 describe(p::Press) = (ishovered(p) || (p.quiet = false); p.look(ishovered(p)))
 cursor(::Press) = :hand
 
+# A click acts when the mouse button comes up over the part (see UI.jl's `click_starts!`), and a drag starts at once
 onkey(p::Press, e::KeyPress{Keys.mouse_left}) = begin
   p.quiet = true
   hide_tooltip!(e.window)
-  p.act === nothing || p.act(e)
+  p.drags ? (p.act === nothing || p.act(e)) : click_starts!(p, e)
   handled
 end
 onkey(p::Press, e::KeyPress{Keys.mouse_right}) = begin
@@ -107,7 +109,7 @@ onkey(p::Press, e::KeyPress{Keys.mouse_right}) = begin
   p.other === nothing || p.other(e)
   handled
 end
-onkey(::Press, ::KeyRelease{Keys.mouse_left}) = nothing
+onkey(p::Press, e::KeyRelease{Keys.mouse_left}) = p.drags ? nothing : click_ends!(() -> p.act === nothing || p.act(e), p, e)
 
 const TIP_INK = colorant"rgb(236,236,238)"
 tip_label(s, t=theme()) = Box(padding(8px, 5px), Text(String(s), size=11.5px, family=t.family, color=TIP_INK, wrap=WrapMode.none))
@@ -340,9 +342,9 @@ function part!(make, v::VideoView, key)
 end
 
 "Return or update a persistent `Press` button node under `key`."
-function press!(look, v::VideoView, key; act=nothing, other=nothing, tip="")
+function press!(look, v::VideoView, key; act=nothing, other=nothing, tip="", drags=false)
   p = part!(Press, v, key)
-  p.look, p.act, p.other, p.tip = look, act, other, tip
+  p.look, p.act, p.other, p.tip, p.drags = look, act, other, tip, drags
   p
 end
 
@@ -4496,7 +4498,7 @@ function describe_media_panel(v::VideoView)
     add = _pill_btn(v, (:media_add, rel), "+"; pad_x=7px, off=v.readonly,
                     tip="Add it at the end of $(kind == :audio ? "a1" : "v1")",
                     act=_ -> add_media_to_timeline!(v, rel))
-    push!(cards, press!(v, (:media_card, rel); act=e -> _start_media_drag!(v, rel, e)) do hovered
+    push!(cards, press!(v, (:media_card, rel); act=e -> _start_media_drag!(v, rel, e), drags=true) do hovered
       Row(width(grow=grow), padding(5px), child_gap=9px, Alignment.Center, radius(7px),
           background(hovered ? t.hover : CLEAR),
         _media_thumb(v, kind, abs_p),

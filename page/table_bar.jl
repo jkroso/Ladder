@@ -1,7 +1,7 @@
 # The small bar over a table while the caret is in it: it adds and removes a row or a column
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus ishovered cursor Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus ishovered cursor Icon click_starts! click_ends! handled
 @use "../markdown" tablecells
 @use "../blocks/spreadsheet" spreadtexts
 @use "../base" exports...
@@ -86,7 +86,8 @@ describe(t::TableButton) =
                                     label(t.label, 11px, color=colours.dim))
 
 cursor(::TableButton) = :hand
-onkey(t::TableButton, ::KeyPress{Keys.mouse_left}) = (e = editor(t); tableop!(e, t.action); focus(e))
+onkey(t::TableButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(t, ev); handled)
+onkey(t::TableButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (e = editor(t); tableop!(e, t.action); focus(e)), t, ev)
 
 "The bar over the table the caret is in, placed in the window. Nothing when the caret isn't in a table."
 tablebar(e) = begin

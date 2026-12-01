@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! popups with_clip image_aspect Icon stop!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! popups with_clip image_aspect Icon stop! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" thumbnail
 @use "../merge" unified
@@ -494,7 +494,8 @@ describe(b::EffortButton) = begin
 end
 
 cursor(::EffortButton) = :hand
-onkey(b::EffortButton, ev::KeyPress{Keys.mouse_left}) = (close_popup!(ev.window, MODEL_MENU); pane_model!(b.row.menu.of, b.model.id); handled)
+onkey(b::EffortButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::EffortButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (close_popup!(ev.window, MODEL_MENU); pane_model!(b.row.menu.of, b.model.id); handled), b, ev)
 
 cursor(::ModelMenuRow) = :hand
 onmouse(r::ModelMenuRow, ::MouseMove) = (r.menu.over = r.index; nothing)
@@ -2086,7 +2087,8 @@ send_button(p::AgentPane, e, over::Bool) = begin
       Box(fixed(28px), height(28px), Alignment.Center, justify=Alignment.Center, Icon("arrow-up", size=14px, color=ink))))
 end
 
-onkey(b::PaneButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(b::PaneButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::PaneButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   p, s = b.of, b.of.session
   b.action == :agent && return (hide_tooltip!(ev.window); choose_agent!(p, b, ev.window); handled)
   b.action == :model && return (hide_tooltip!(ev.window); choose_model!(p, b, ev.window); handled)

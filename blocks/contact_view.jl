@@ -28,7 +28,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect clipboard! show_menu! show_tooltip! hide_tooltip! ishovered cursor open_url redraw_in! with_round_clip image_source TextInput Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect clipboard! show_menu! show_tooltip! hide_tooltip! ishovered cursor open_url redraw_in! with_round_clip image_source TextInput Icon click_starts! click_ends!
 @use "../markdown" Kind words
 @use "./sheet" parts shown
 @use "./spreadsheet" letters
@@ -325,7 +325,8 @@ onmouse(b::ContactButton, ev::MouseMove) = begin
   (b.quiet || isempty(b.tip)) && return
   show_tooltip!(ev.window, tip_label(b.tip), b, placement=:bottom, gap=6px)
 end
-onkey(b::ContactButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(b::ContactButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::ContactButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.quiet = true
   hide_tooltip!(ev.window)
   contact_act!(b.of, b.action, ev.window)

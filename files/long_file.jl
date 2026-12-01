@@ -16,7 +16,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer click_starts! click_ends!
 @use "./pictures" natural thumbnail pdf_pages
 @use "../markdown" Kind Line words
 @use "../blocks/sheet" parts
@@ -217,7 +217,8 @@ end
 describe(b::HexButton) = Box(height(30px), padding(14px, 0px), radius(6px), background(ishovered(b) ? colours.active : colours.hover),
                              label("View as hexadecimal", 13px))
 cursor(::HexButton) = :hand
-onkey(b::HexButton, ::KeyPress{Keys.mouse_left}) = (hex!(editor(b)); handled)
+onkey(b::HexButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::HexButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (hex!(editor(b)); handled), b, ev)
 
 cursor(::FileView) = :arrow
 

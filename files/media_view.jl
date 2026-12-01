@@ -9,7 +9,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect clipboard! popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! Pinch image_source weight_of onpinch Icon VideoPlayer card_bottom AudioRecorder record! stop!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect clipboard! popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! Pinch image_source weight_of onpinch Icon VideoPlayer card_bottom AudioRecorder record! stop! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" plays
 @use "github.com/jkroso/UI.jl/Interface/media" recording
 @use "./pictures" natural
@@ -906,7 +906,8 @@ onmouse(b::TranscriptButton, ev::MouseMove) = begin
 end
 
 # While the drop-down is open, a click on the button is outside the drop-down, so it closes it
-onkey(b::TranscriptButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(b::TranscriptButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::TranscriptButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.quiet = true
   hide_tooltip!(ev.window)
   e, p = editor(b), video_of(b.parent)
@@ -961,7 +962,8 @@ end
 
 cursor(::CopyButton) = :hand
 
-onkey(c::CopyButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(c::CopyButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(c, ev); handled)
+onkey(c::CopyButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(c, ev) do
   clipboard!(ev.window, c.text)
   c.copied = time()
   # So that it goes back to saying "Copy to clipboard"
@@ -1100,7 +1102,8 @@ end
 
 cursor(b::TranscribeButton) = transcribing(b.path) ? :arrow : :hand
 
-onkey(b::TranscribeButton, ::KeyPress{Keys.mouse_left}) = begin
+onkey(b::TranscribeButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::TranscribeButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   if !transcribing(b.path)
     transcriptions[b.path] = Transcription(b.path)
     delete!(transcribed, b.path)

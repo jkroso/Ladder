@@ -8,7 +8,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe focus handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe focus handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor Icon click_starts! click_ends!
 @use "../html" html
 @use "../shared" SyncDict
 @use "../markdown" Kind words
@@ -281,7 +281,8 @@ onmouse(b::BlockButton, ev::MouseMove) = begin
   show_tooltip!(ev.window, tip_label(b.tip), b.rect..., placement=:bottom, gap=6px)
 end
 
-onkey(b::BlockButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(b::BlockButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::BlockButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.quiet = true
   hide_tooltip!(ev.window)
   b.off ? handled : act!(b.of, b.action, ev.window)

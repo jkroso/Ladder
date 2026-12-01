@@ -33,7 +33,7 @@ cd(() -> run(pipeline(`zip -q $(two) Readme.md house/notes.md`, stdout=devnull, 
 const e = K.build_editor(joinpath(work, "page.md"))
 e.panel = true   # the sidebar is open, with no slide
 const w = Window(e, size=(1100px, 760px))
-const (; frames, at, click, shot) = drive(w, frames=3, pressed=1, latest=true)
+const (; frames, at, press, release, click, shot) = drive(w, frames=3, pressed=1, latest=true)
 frames()
 
 view(path=file) = e.nodes[(:zip, path)]
@@ -81,6 +81,18 @@ end
   K.go_back!(e)
   frames()
   @test e.buf.path == file
+end
+
+@testset "the button acts when the mouse button comes up on it, so a move off it first does nothing" begin
+  had = w.focus
+  x, y = middle(view().buttons[:unpack])
+  press((x, y))
+  @test view().job === nothing && readdir(work) == ["page.md", "plans.zip", "two things.zip"]
+  at((x, y + 200))
+  release()
+  unpacked(file)
+  @test readdir(work) == ["page.md", "plans.zip", "two things.zip"]
+  @test w.focus === had   # the keyboard stays where it was
 end
 
 @testset "the button unpacks one thing at the top as it is" begin

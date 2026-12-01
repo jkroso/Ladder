@@ -12,7 +12,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme!
 @use "../code/highlight" tokens left_open
 @use "./sheet" parts shown
@@ -451,7 +451,8 @@ onmouse(b::OpenButton, ev::MouseMove) = begin
   handled
 end
 
-onkey(b::OpenButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(b::OpenButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::OpenButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.quiet = true
   hide_tooltip!(ev.window)
   l = b.parent::Breadcrumb

@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache click_starts! click_ends! handled
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts
 @use "../web/browser" => Browsers
@@ -167,7 +167,8 @@ waiting_dot(e) = !e.panel && !isempty(elsewhere(e))
 
 cursor(b::ToolButton) = off(b) ? :arrow : :hand
 
-onkey(b::ToolButton, ::KeyPress{Keys.mouse_left}) = begin
+onkey(b::ToolButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::ToolButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   e = editor(b)
   b.action == :panel && toggle_panel!(e)
   b.action == :outside && open_outside!(e)

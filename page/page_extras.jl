@@ -9,7 +9,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle rounded_rectangle
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../spelling" misspelt learn!
 @use "../html" html footnotes NOTE escape
@@ -308,7 +308,8 @@ describe(b::FindButton) = Box(width(24px), height(24px), radius(5px), background
   Icon(b.action == :previous ? "chevron-up" : b.action == :next ? "chevron-down" : "x-lg", size=11px, color=colours.dim))
 
 cursor(::FindButton) = :hand
-onkey(b::FindButton, ::KeyPress{Keys.mouse_left}) = begin
+onkey(b::FindButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::FindButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   e = editor(b)
   b.action == :close ? close_find!(e) : find_step!(e, b.action == :previous ? -1 : 1)
   handled

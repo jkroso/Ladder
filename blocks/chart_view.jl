@@ -8,7 +8,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor placed! with_clip Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor placed! with_clip Icon click_starts! click_ends!
 @use "../files/pictures" picture
 @use "../html" escape
 @use "../markdown" Kind tablecells
@@ -289,7 +289,8 @@ cursor(::ChartMenuButton) = :hand
 onmouse(b::ChartMenuButton, ev::MouseMove) = b.open ? nothing :
   show_tooltip!(ev.window, tip_label(b.what == :kind ? "Choose the kind of chart" : "Choose the columns that the chart draws"), b,
                 placement=:bottom, gap=6px)
-onkey(b::ChartMenuButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(b::ChartMenuButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::ChartMenuButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   v = b.of
   hide_tooltip!(ev.window)
   names = b.what == :columns ? chart_columns(v) : String[]

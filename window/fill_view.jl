@@ -31,7 +31,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer VideoPlayer pause! controls_show Mermaid
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer VideoPlayer pause! controls_show Mermaid click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" => Diagrams
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" natural pdf_pages pdf_page pdf_size
@@ -332,7 +332,8 @@ onmouse(b::FillButton, ev::MouseMove) = begin
   handled
 end
 
-onkey(b::FillButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(b::FillButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::FillButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.quiet = true
   hide_tooltip!(ev.window)
   f = b.parent

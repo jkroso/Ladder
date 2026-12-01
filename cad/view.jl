@@ -83,7 +83,7 @@
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype onscroll flt
 @use "github.com/jkroso/MiniFB.jl/skia" gpus
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus theme handled draw hittest rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch register_image has_image drag_window! onpinch TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus theme handled draw hittest rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch register_image has_image drag_window! onpinch TextInput click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/abstract" scale
 @use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" => TextInputs
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue
@@ -125,17 +125,23 @@ end
 describe(p::Press) = (ishovered(p) || (p.quiet = false); p.look(ishovered(p)))
 cursor(::Press) = :hand
 
+# A click acts when the mouse button comes up over the part: see UI.jl's `click_starts!`
 onkey(p::Press, e::KeyPress{Keys.mouse_left}) = begin
-  now = time()
-  twice = p.twice !== nothing && now - p.clicked < 0.4
-  p.clicked = twice ? 0.0 : now
   p.quiet = true
   hide_tooltip!(e.window)
-  twice ? p.twice(e) : p.act === nothing || p.act(e)
+  click_starts!(p, e)
   handled
 end
 onkey(p::Press, e::KeyPress{Keys.mouse_right}) = (p.other === nothing || (hide_tooltip!(e.window); p.other(e)); handled)
-onkey(::Press, ::KeyRelease{Keys.mouse_left}) = handled
+onkey(p::Press, e::KeyRelease{Keys.mouse_left}) = begin
+  click_ends!(p, e) do
+    now = time()
+    twice = p.twice !== nothing && now - p.clicked < 0.4
+    p.clicked = twice ? 0.0 : now
+    twice ? p.twice(e) : p.act === nothing || p.act(e)
+  end
+  handled
+end
 
 const TIP_INK = colorant"rgb(236,236,238)"
 # A tip is made when the mouse moves, where no theme is set, so it takes the font of the button's

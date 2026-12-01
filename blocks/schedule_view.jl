@@ -22,7 +22,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor MouseScroll Pinch with_clip onpinch TextInput Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor MouseScroll Pinch with_clip onpinch TextInput Icon click_starts! click_ends!
 @use "../files/transcribe" finished
 @use "../html" escape
 @use "../markdown" words
@@ -1104,7 +1104,8 @@ onmouse(b::DayButton, ev::MouseMove) = begin
   handled
 end
 
-onkey(b::DayButton, ev::KeyPress{Keys.mouse_left}) = begin
+onkey(b::DayButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::DayButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   d = b.parent
   t = task_of(d)
   hide_tooltip!(ev.window)

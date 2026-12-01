@@ -16,7 +16,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus handled popup! close_popup! ishovered cursor TextInput Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus handled popup! close_popup! ishovered cursor TextInput Icon click_starts! click_ends!
 @use "../markdown" Kind words
 @use "./chart" => Charts
 @use "./save" => Saves
@@ -127,7 +127,8 @@ describe(b::SourceButton) = begin
 end
 
 cursor(::SourceButton) = :hand
-onkey(b::SourceButton, ev::KeyPress{Keys.mouse_left}) = open_sources!(b, ev.window)
+onkey(b::SourceButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::SourceButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> open_sources!(b, ev.window), b, ev)
 
 """
 The rows of the list of where the rows of `v` can come from: the table nearest

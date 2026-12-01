@@ -14,7 +14,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll ontype onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll Pinch onpinch with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll Pinch onpinch with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font Icon click_starts! click_ends!
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -168,11 +168,12 @@ end
 
 describe(p::Press) = (ishovered(p) || (p.quiet = false); p.look(!p.disabled && ishovered(p)))
 cursor(p::Press) = p.disabled ? :arrow : :hand
+# A click acts when the mouse button comes up over the part: see UI.jl's `click_starts!`
 onkey(p::Press, e::KeyPress{Keys.mouse_left}) = begin
   p.disabled && return handled
   p.quiet = true
   hide_tooltip!(e.window)
-  p.act === nothing || p.act(e)
+  click_starts!(p, e)
   handled
 end
 onkey(p::Press, e::KeyPress{Keys.mouse_right}) = begin
@@ -181,7 +182,7 @@ onkey(p::Press, e::KeyPress{Keys.mouse_right}) = begin
   p.other === nothing || p.other(e)
   handled
 end
-onkey(::Press, ::KeyRelease{Keys.mouse_left}) = handled
+onkey(p::Press, e::KeyRelease{Keys.mouse_left}) = (click_ends!(() -> p.disabled || p.act === nothing || p.act(e), p, e); handled)
 onmouse(p::Press, e::MouseMove) = begin
   Keys.mouse_left in e.window.keys && return nothing
   (p.quiet || isempty(p.tip) || rect(p) === nothing) ||

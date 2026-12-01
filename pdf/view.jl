@@ -19,7 +19,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype onscroll onfiledrop
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode Theme describe reuse! window_of focus theme handled draw hittest rect popup! close_popup! show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip drag_window! onpinch TextInput Icon clipboard!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode Theme describe reuse! window_of focus theme handled draw hittest rect popup! close_popup! show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip drag_window! onpinch TextInput Icon clipboard! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue
 @use Skia
@@ -318,14 +318,12 @@ end
 describe(p::Press) = (ishovered(p) || (p.quiet = false); p.look(ishovered(p) && !p.disabled))
 cursor(p::Press) = p.disabled ? :arrow : :hand
 
+# A click acts when the mouse button comes up over the part: see UI.jl's `click_starts!`
 onkey(p::Press, e::KeyPress{Keys.mouse_left}) = begin
   p.disabled && return handled
-  now = time()
-  is_twice = p.twice !== nothing && (now - p.clicked) < DOUBLE_CLICK_S
-  p.clicked = is_twice ? 0.0 : now
   p.quiet = true
   hide_tooltip!(e.window)
-  is_twice ? p.twice(e) : (p.act === nothing || p.act(e))
+  click_starts!(p, e)
   handled
 end
 onkey(p::Press, e::KeyPress{Keys.mouse_right}) = begin
@@ -336,7 +334,16 @@ onkey(p::Press, e::KeyPress{Keys.mouse_right}) = begin
   end
   handled
 end
-onkey(::Press, ::KeyRelease{Keys.mouse_left}) = handled
+onkey(p::Press, e::KeyRelease{Keys.mouse_left}) = begin
+  click_ends!(p, e) do
+    p.disabled && return
+    now = time()
+    is_twice = p.twice !== nothing && (now - p.clicked) < DOUBLE_CLICK_S
+    p.clicked = is_twice ? 0.0 : now
+    is_twice ? p.twice(e) : (p.act === nothing || p.act(e))
+  end
+  handled
+end
 
 onmouse(p::Press, e::MouseMove) = begin
   if !p.quiet && !p.disabled && !isempty(p.tip) && rect(p) !== nothing
