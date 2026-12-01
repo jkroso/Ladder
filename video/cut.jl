@@ -89,6 +89,36 @@ end
 "An empty 1080p 30fps project"
 default_cut()::Cut = Cut()
 
+# --- swatches ------------------------------------------------------------------------
+
+"""
+The colours of the row of swatches called `name` in the editor, such as `text-colours`.
+`default` is the row of a file that doesn't change it. A file that changes a row keeps the
+whole row as one line of its header, such as `text-colours: #ffffff #000000 #f97316`, where
+`none` stands for no colour, which shows as "" here.
+"""
+function swatches(cut::Cut, name::AbstractString, default)::Vector{String}
+  i = findfirst(p -> lowercase(p.first) == name, cut.extra)
+  i === nothing && return collect(String, default)
+  row = [c == "none" ? "" : String(c) for c in split(cut.extra[i].second)]
+  isempty(row) ? collect(String, default) : row
+end
+
+"Give swatch `i` of the row `name` the colour `hex`. A row that's back to `default` leaves the header."
+function set_swatch!(cut::Cut, name::AbstractString, default, i::Integer, hex::AbstractString)
+  row = swatches(cut, name, default)
+  1 <= i <= length(row) || error("No swatch $i in the row '$name'")
+  row[i] = String(hex)
+  at = findfirst(p -> lowercase(p.first) == name, cut.extra)
+  if row == collect(String, default)
+    at === nothing || deleteat!(cut.extra, at)
+  else
+    line = String(name) => join((isempty(c) ? "none" : c for c in row), " ")
+    at === nothing ? push!(cut.extra, line) : (cut.extra[at] = line)
+  end
+  row
+end
+
 # --- timecodes -----------------------------------------------------------------------
 
 const RE_MS = r"^(?:\d+(?:\.\d+)?|\.\d+)ms$"i

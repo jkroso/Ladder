@@ -12,8 +12,8 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider
-@use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue, alpha
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider ColorPicker popup! popups
+@use Colors: Colorant, RGBA, RGB, HSV, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
 @use "./cut" => Cuts
@@ -3711,22 +3711,207 @@ function _pill_btn(v::VideoView, key, label::AbstractString;
   end
 end
 
-function _swatch_btn(v::VideoView, key, hex::String;
-                     act, on::Bool=false, off::Bool=false, tip::String="")
+"""
+A colour in a row of swatches. While the mouse is over it, it widens to the right to show an
+eyedropper. A click on the colour calls `act`, and a click on the eyedropper opens a colour
+picker beside the panel. Each colour that the picker picks goes to `edit` as a hex code. A
+swatch with no `edit`, such as the one for no colour, doesn't widen.
+"""
+@def mutable struct Swatch <: SemanticUI
+  of::Any = nothing        # the VideoView
+  hex::String = ""
+  on::Bool = false
+  off::Bool = false
+  act::Any = nothing
+  edit::Any = nothing
+  tip::String = ""
+  quiet::Bool = false      # clicked, so its tip waits until the mouse leaves
+  wide::Float64 = 0.0      # how far it has widened: 0 shut, 1 open
+  stepped::Float64 = 0.0   # when `wide` last moved, from time()
+  dropper::Any = nothing   # the Press of its eyedropper
+  popup::Any = nothing     # the popup of its picker, while it shows
+  picker::Any = nothing    # the ColorPicker in that popup
+  sent::String = ""        # the colour that the picker last gave
+end
+
+const SWATCH = 20px
+"How much wider a swatch is while it shows its eyedropper"
+const DROPPER_W = 18px
+"How long a swatch takes to widen or to narrow, in seconds"
+const SWATCH_WIDEN_S = 0.14
+
+"The colour that the hex code `hex` gives, which shows at least a little of itself when it's see-through"
+swatch_colour(hex::AbstractString) = begin
+  r, g, b, a = Compose.parse_hex_rgba(hex, (0x00, 0x00, 0x00, 0xff))
+  RGBA(r / 255.0, g / 255.0, b / 255.0, max(0.25, a / 255.0))
+end
+
+"The colour that the hex code `hex` gives, as a picker holds it, without its see-through"
+hsv_of(hex::AbstractString) = begin
+  r, g, b, _ = Compose.parse_hex_rgba(hex, (0x00, 0x00, 0x00, 0xff))
+  convert(HSV, RGB(r / 255.0, g / 255.0, b / 255.0))
+end
+
+"Black or white, whichever shows better on the colour `c` over the colour `under`"
+ink_on(c::RGBA, under) = begin
+  a = alpha(c)
+  mix(f) = a * f(c) + (1 - a) * f(under)
+  0.299mix(red) + 0.587mix(green) + 0.114mix(blue) > 0.6 ? RGBA(0.0, 0.0, 0.0, 0.7) : RGBA(1.0, 1.0, 1.0, 0.95)
+end
+
+"True while the picker of `s` shows"
+picking(s::Swatch) = begin
+  w = window_of(s)
+  s.popup !== nothing && w !== nothing && any(p -> p === s.popup, popups(w))
+end
+
+describe(s::Swatch) = begin
+  v = s.of
   t = theme(v)
-  is_none = isempty(strip(hex))
-  col = if is_none
-    faded(t.line, 0.5)
-  else
-    r, g, b, a = Compose.parse_hex_rgba(hex, (0x00, 0x00, 0x00, 0xff))
-    RGBA(r / 255.0, g / 255.0, b / 255.0, max(0.25, a / 255.0))
+  hovered = ishovered(s)
+  hovered || (s.quiet = false)
+  none = isempty(strip(s.hex))
+  can_edit = s.edit !== nothing && !s.off
+  # It widens while the mouse is on it, and stays wide while its picker shows
+  goal = can_edit && (hovered || picking(s)) ? 1.0 : 0.0
+  now = time()
+  step = clamp(now - s.stepped, 0.0, 1 / 30) / SWATCH_WIDEN_S
+  s.stepped = now
+  s.wide = goal > s.wide ? min(goal, s.wide + step) : max(goal, s.wide - step)
+  s.wide == goal || redraw_in!(s, 1 / 60)
+  # A colour that came from somewhere else, such as an undo, shows in the picker too
+  if picking(s) && s.hex != s.sent
+    s.picker.color = hsv_of(s.hex)
+    s.sent = s.hex
   end
-  press!(v, key; act=off ? nothing : act, tip=isempty(tip) ? (is_none ? "No background" : hex) : tip) do hovered
-    ring = on ? t.accent : (hovered && !off ? t.text : t.line)
-    Box(width(20px), height(20px), radius(5px), background(col),
-        border(on ? 2px : 1px, :solid, ring),
-        Alignment.Center, justify=Alignment.Center,
-      (is_none ? (Icon("slash-circle", size=11px, color=t.dim),) : ())...)
+  k = 1 - (1 - s.wide)^3   # eases out
+  col = none ? faded(t.line, 0.5) : swatch_colour(s.hex)
+  ring = s.on || picking(s) ? t.accent : (hovered && !s.off ? t.text : t.line)
+  body = Box(width(SWATCH), height(SWATCH), Alignment.Center, justify=Alignment.Center,
+    (none ? (Icon("slash-circle", size=11px, color=t.dim),) : ())...)
+  can_edit || k > 0 || return Row(width(SWATCH), height(SWATCH), radius(5px), background(col),
+                                  border(s.on ? 2px : 1px, :solid, ring), Alignment.Center, body)
+  if s.dropper === nothing
+    s.dropper = Press()
+    setfield!(s.dropper, :parent, s)
+  end
+  ink = ink_on(col, t.surface)
+  s.dropper.tip = "Change this colour"
+  s.dropper.act = e -> open_swatch_picker!(s, e.window)
+  s.dropper.look = over -> Box(width(DROPPER_W * k), height(SWATCH), Alignment.Center, justify=Alignment.Center,
+                              radius(4px), background(over ? faded(ink, 0.18) : CLEAR),
+                              Icon("eyedropper", size=11px, color=faded(ink, k)))
+  # The eyedropper grows at the right of the colour as the swatch widens. A narrow swatch has
+  # none, so that it's all colour to click.
+  Row(width(SWATCH + DROPPER_W * k), height(SWATCH), radius(5px), background(col), clip=true,
+      border(s.on || picking(s) ? 2px : 1px, :solid, ring), Alignment.Center,
+    body, (k > 0 ? (s.dropper,) : ())...)
+end
+
+cursor(::Swatch) = :hand
+
+onkey(s::Swatch, e::KeyPress{Keys.mouse_left}) = begin
+  s.quiet = true
+  hide_tooltip!(e.window)
+  (s.off || s.act === nothing) || s.act(e)
+  handled
+end
+onkey(::Swatch, ::KeyRelease{Keys.mouse_left}) = nothing
+
+onmouse(s::Swatch, e::MouseMove) = begin
+  Keys.mouse_left in e.window.keys && return nothing
+  (s.quiet || isempty(s.tip) || rect(s) === nothing) ||
+    show_tooltip!(e.window, tip_label(s.tip, theme(s.of)), s, placement=:bottom, gap=5px)
+  handled
+end
+
+"A colour as a hex code: `#rrggbb`, with `aa` after it when it's see-through"
+hex_code(c::Colorant) = begin
+  byte(x) = round(Int, clamp(Float64(x), 0.0, 1.0) * 255)
+  code = @sprintf("#%02x%02x%02x", byte(red(c)), byte(green(c)), byte(blue(c)))
+  alpha(c) < 1 ? code * @sprintf("%02x", byte(alpha(c))) : code
+end
+
+"""
+Open a colour picker for the swatch `s`, to the left of the panel that it's in, level with it.
+The picker starts at the swatch's colour, and each colour it picks goes to the swatch's
+`edit`. A swatch that's see-through stays as see-through. After each colour the keyboard goes
+back to the video, so ⌘Z undoes it while the picker shows.
+"""
+function open_swatch_picker!(s::Swatch, w)
+  v = s.of
+  see = Compose.parse_hex_rgba(s.hex, (0x00, 0x00, 0x00, 0xff))[4] / 255.0
+  cp = s.picker = ColorPicker(color=hsv_of(s.hex))
+  s.sent = s.hex
+  cp.onchange = p -> begin
+    c = convert(RGB, p.color)
+    s.sent = hex_code(RGBA(red(c), green(c), blue(c), see))
+    s.edit === nothing || s.edit(s.sent)
+    focus(v)
+  end
+  # The gap puts it past the left edge of the panel, by the space between the panel and the window's edge
+  card = get(v.parts, :side_card, nothing)
+  cr, sr = card === nothing ? nothing : rect(card), rect(s)
+  gap = cr === nothing || sr === nothing ? 8px : sr.left - cr.left + px(PANEL_GAP)
+  t = theme(v)
+  s.popup = popup!(w, Box(radius(8px), shadow(0, 6, 24, RGBA(0, 0, 0, dark(t) ? 0.45 : 0.18)), cp);
+                   anchor=s, placement=:left, gap=gap, key=:swatch_picker, theme=t,
+                   onclose=() -> (focus(v); redraw_in!(v, 0)))
+  redraw_in!(v, 0)
+  s.popup
+end
+
+"""
+A swatch kept under `key`, for the colour `hex`. A click on it calls `act`. With `edit`, it
+shows an eyedropper while the mouse is on it, which opens a colour picker that gives `edit`
+each colour it picks.
+"""
+function _swatch_btn(v::VideoView, key, hex::String;
+                     act, edit=nothing, on::Bool=false, off::Bool=false, tip::String="")
+  s = part!(Swatch, v, key)
+  none = isempty(strip(hex))
+  s.of, s.hex, s.on, s.off = v, hex, on, off
+  s.act, s.edit = act, none ? nothing : edit
+  s.tip = isempty(tip) ? (none ? "No background" : hex) : tip
+  s
+end
+
+"""
+A row of swatches kept under `key`: the colours of the row `name` of the file, which are
+`default` until a picker changes one. The swatch whose colour is `current` is lit. A click
+on one calls `pick` with its colour. A colour from a swatch's picker changes the swatch, and
+`apply(doc, hex)` gives it to what the row colours, as one step of undo (see `set_swatch!`).
+"""
+function _swatch_row(v::VideoView, key, name::String, default, current::AbstractString;
+                     pick, apply, off::Bool=false)
+  row = Cuts.swatches(load!(v).cut, name, default)
+  Row(width(grow=grow), child_gap=5px, Alignment.Center,
+    # Each is kept by its place in the row, so that it stays the same swatch while its colour changes
+    (_swatch_btn(v, (key, i), hex; off=off, on=lowercase(strip(current)) == lowercase(hex),
+                 act=_ -> pick(hex), edit=h -> set_swatch!(v, name, default, i, h, apply))
+     for (i, hex) in enumerate(row))...)
+end
+
+"""
+Give swatch `i` of the row `name` the colour `hex`, and give the colour to what the row
+colours with `apply(doc, hex)`, as one step of undo. The colours of one drag in the picker
+make one step.
+"""
+function set_swatch!(v::VideoView, name::String, default, i::Int, hex::String, apply)::Bool
+  _live_edit!(v, (:swatch, name, i)) do
+    doc = load!(v)
+    try
+      Commands.batch!(doc, "Change a colour") do
+        Commands.commit!(cut -> Cuts.set_swatch!(cut, name, default, i, hex), doc, "Change a swatch")
+        apply(doc, hex)
+      end
+      Playback.sync!(v.pool, doc.cut, v.clock; base_dir=base_dir(v))
+      redraw_in!(v, 0)
+      true
+    catch e
+      set_status!(v, sprint(showerror, e); duration=3.0)
+      false
+    end
   end
 end
 
@@ -3828,16 +4013,25 @@ end
 
 """
 Set props of clip `cid` from a control that changes them as the mouse moves, such as a
-slider or a dragged label: the changes of one drag make one step of undo. `key` names the
-control. Changes that come more than a second apart, or between other changes, stay apart.
+slider or a dragged label: the changes of one drag make one step of undo (see `_live_edit!`).
+`key` names the control.
 """
-function _live_prop!(v::VideoView, cid::AbstractString, key; kwargs...)::Bool
+_live_prop!(v::VideoView, cid::AbstractString, key; kwargs...)::Bool =
+  _live_edit!(() -> set_clip_prop!(v, cid; kwargs...), v, key, cid)
+
+"""
+Change the project with `change()`, which returns true when it changed it, for a control that
+changes it as the mouse moves, such as a slider, a dragged label or a colour picker: the
+changes of one drag make one step of undo. `key` names the control, and `cid` the clip that it
+changes, if any. Changes that come more than a second apart, or between other changes, stay apart.
+"""
+function _live_edit!(change, v::VideoView, key, cid::AbstractString="")::Bool
   v.readonly && return false
   doc = load!(v)
   last = v.live_edit
   joins = last !== nothing && last.key == key && last.clip == cid && last.version == doc.version &&
           time() - last.at < 1.0 && doc.batch_depth == 0 && doc.cursor == length(doc.history) && doc.cursor >= 1
-  set_clip_prop!(v, cid; kwargs...) || return false
+  change() || return false
   if joins && doc.cursor >= 2
     new, old = doc.history[doc.cursor], doc.history[doc.cursor - 1]
     doc.history[doc.cursor - 1] = Commands.HistoryEntry(new.label, old.before, new.after)
@@ -4292,11 +4486,9 @@ function _describe_project_inspector(v::VideoView, doc::Commands.Document)
           _insp_value(v, "fps"; w=24px))),
       _insp_section(v, "Background",
         _insp_row(v, "Colour",
-          Row(width(grow=grow), child_gap=5px, Alignment.Center,
-            (_swatch_btn(v, (:proj_bg_sw, hex), hex; off=ro,
-                         on=(lowercase(strip(cut.bg)) == lowercase(hex)),
-                         act=_ -> set_project_settings!(v; bg=hex))
-             for hex in BG_SWATCHES)...)),
+          _swatch_row(v, :proj_bg_sw, "bg-colours", BG_SWATCHES, cut.bg; off=ro,
+                      pick=hex -> set_project_settings!(v; bg=hex),
+                      apply=(doc, hex) -> Commands.set_project!(doc; bg=hex))),
         _insp_row(v, "Hex", _input_box(v, bg_inp; h=24px))),
       _insp_section(v, "Summary",
         _insp_kv(v, "Duration", format_timecode(Cuts.duration(cut))),
@@ -4472,17 +4664,13 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
                      tips=Dict("left" => "Line the words up at the left", "center" => "Put the words in the middle",
                                "right" => "Line the words up at the right"))),
         _insp_row(v, "Colour",
-          Row(width(grow=grow), child_gap=5px, Alignment.Center,
-            (_swatch_btn(v, (:insp_tcol, hex), hex; off=locked,
-                         on=(lowercase(strip(clip.color)) == lowercase(hex)),
-                         act=_ -> set_clip_prop!(v, cid; color=hex))
-             for hex in TEXT_COLOR_SWATCHES)...)),
+          _swatch_row(v, :insp_tcol, "text-colours", TEXT_COLOR_SWATCHES, clip.color; off=locked,
+                      pick=hex -> set_clip_prop!(v, cid; color=hex),
+                      apply=(doc, hex) -> Commands.set_prop!(doc, cid; color=hex))),
         _insp_row(v, "Behind",
-          Row(width(grow=grow), child_gap=5px, Alignment.Center,
-            (_swatch_btn(v, (:insp_tbg, hex), hex; off=locked,
-                         on=(lowercase(strip(clip.bg)) == lowercase(hex)),
-                         act=_ -> set_clip_prop!(v, cid; bg=hex))
-             for hex in TEXT_BG_SWATCHES)...))))
+          _swatch_row(v, :insp_tbg, "text-behind", TEXT_BG_SWATCHES, clip.bg; off=locked,
+                      pick=hex -> set_clip_prop!(v, cid; bg=hex),
+                      apply=(doc, hex) -> Commands.set_prop!(doc, cid; bg=hex)))))
   end
 
   # Captions: their size, and each line, which a click goes to
