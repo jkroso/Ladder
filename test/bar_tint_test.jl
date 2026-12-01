@@ -274,6 +274,16 @@ end
   frames()
   @test !K.name_on_pane(e) && rect(e.nodes[:page_card]).top == K.PAGE_CARD_GAP
   @test K.bar_inks(e)[2] === nothing
+  # The bar's right end lies over the outline, so it has the panes' colours. With no outline it lies over the card, so a
+  # button there under the mouse is a little darker than the page, not as dark as the panes.
+  @test K.right_view(e) !== nothing && K.right_opened(e) == 1 && K.bar_inks(e)[3] === K.PANE_COLOURS
+  K.toggle_right!(e)
+  K.state_of(e, K.RightSlide).slid = (0.0, 0.0)
+  frames(3)
+  @test K.right_opened(e) == 0 && K.bar_inks(e) == (K.PANE_COLOURS, nothing, nothing)
+  K.toggle_right!(e)
+  K.state_of(e, K.RightSlide).slid = (0.0, 0.0)
+  frames(3)
   K.agent_mode!(e)
   frames()
   @test !K.agent_shows(e)
