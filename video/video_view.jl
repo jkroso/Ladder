@@ -19,6 +19,7 @@
 @use "../base" exports...
 @use "../additions" exports...
 @use "../agent/window" WINDOW_ROUND agent_shows page_card_round
+@use "../code/levels_view" page_levels
 
 export CutFile, VideoDirectory, PROJECT_FILE, project_path, cut_shown, cut_part, new_video!
 
@@ -131,6 +132,9 @@ end
 Videos.corner_room(v::Videos.VideoView) = (e = _video_editor(v); e !== nothing && crumb_in_page(e) ? bar_corner(e) : 0px)
 
 Videos.button_line(v::Videos.VideoView) = (e = _video_editor(v); e !== nothing && crumb_in_page(e) && under_bar(e) == 0px ? TOPBAR_H / 2 : nothing)
+
+# The toolbar has the top bar's snake or ladder, as tall as its buttons. A click on the ladder goes down to the `.cut` file's text.
+Videos.levels_button(v::Videos.VideoView) = (e = _video_editor(v); e === nothing ? nothing : page_levels(e, 26px))
 
 Videos.edge_rounds(v::Videos.VideoView) = begin
   e = _video_editor(v)

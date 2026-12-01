@@ -23,6 +23,7 @@
 @use "../base" exports...
 @use "../additions" exports...
 @use "../agent/window" WINDOW_ROUND agent_shows page_card_round with_colours
+@use "../code/levels_view" page_levels
 
 export PDFFile, PDFFieldEditor, PDFFieldStyle, pdf_page, pdf_part,
        flatten_pdf_copy!, run_ocr_on_pdf!, compress_pdf_cmd!,
@@ -418,6 +419,9 @@ end
 PDFViews.corner_room(v::PDFViews.PDFEditorView) = (e = _pdf_editor(v); e !== nothing && crumb_in_page(e) ? bar_corner(e) : 0px)
 
 PDFViews.button_line(v::PDFViews.PDFEditorView) = (e = _pdf_editor(v); e !== nothing && crumb_in_page(e) && under_bar(e) == 0px ? TOPBAR_H / 2 : nothing)
+
+# The top bar has the snake or ladder of Ladder's top bar, as tall as its buttons. A click on the ladder goes down to the PDF's text.
+PDFViews.levels_button(v::PDFViews.PDFEditorView) = (e = _pdf_editor(v); e === nothing ? nothing : page_levels(e, 26px))
 
 PDFViews.edge_rounds(v::PDFViews.PDFEditorView) = begin
   e = _pdf_editor(v)

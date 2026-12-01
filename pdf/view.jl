@@ -1133,6 +1133,9 @@ button_line(v) = nothing
 "Corner radii `(tl, tr, br, bl)` of the enclosing window or Agent Mode card, or `nothing`."
 edge_rounds(v) = nothing
 
+"What goes at the right end of the top bar, after Save, or `nothing`. In Ladder it's the snake or the ladder of its top bar, which goes to the file's other levels."
+levels_button(v) = nothing
+
 """
 Construct an inline text editor for active form fields and FreeText annotations.
 Default uses `PDFInlineInput` (`UI.TextInput`); `pdf/pdf_view.jl` may specialize
@@ -5649,7 +5652,9 @@ function _describe_topbar(v::PDFEditorView, pal)
     _icon_btn!(v, :tb_inspector, "sliders", "Toggle Inspector";
                act=_ -> (v.inspector_open = !v.inspector_open; redraw_in!(v, 0)),
                active=v.inspector_open, box_w=26px, box_h=26px, size=14px),
-    edit_controls...)
+    edit_controls...,
+    # It's last, as in Ladder's top bar, so its slider opens out to the left and the ladder stays under the mouse
+    ((l = levels_button(v)) === nothing ? () : (_vsep(pal), l))...)
 end
 
 function _describe_tool_strip(v::PDFEditorView, pal; mode_override::Union{Nothing,Symbol}=nothing)

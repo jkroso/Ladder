@@ -168,6 +168,17 @@ end
       @test !isempty(v.page_layouts)
       @test v.canvas_rect[3] > 200.0 && v.canvas_rect[4] > 200.0
       shot("pdf-1-plan-open")
+
+      # The top bar has the snake or the ladder of Ladder's top bar, at its right end, as tall as its buttons
+      mode, find_btn = e.nodes[:mode], v.parts[:tb_find]
+      mr, fr = rect(mode), rect(find_btn)
+      @test mr.height == fr.height == 26px && mr.left > fr.left + fr.width && mr.top == fr.top
+      @test mr.left + mr.width <= w.size[1]
+      # A click on the ladder goes down to the PDF's text, and ⌘E comes back up
+      click(mode)
+      @test e.buf.view == :text && K.level(e) == 3
+      key(Keys.e, Keys.cmd)
+      @test e.buf.view == :file && K.level(e) == 4
     end
 
     # -------------------------------------------------------------------------

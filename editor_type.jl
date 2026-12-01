@@ -175,6 +175,7 @@ end
 @def mutable struct Mode <: SemanticUI
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
   quiet::Bool = false
+  tall::px = 28px   # how tall it is in a page's own toolbar, as tall as that toolbar's buttons: see `page_levels`
 end
 "The slider that the picture of the level opens into while the mouse is over it: a stop for each level, with the snake at its low end and the ladder at its high end"
 @def mutable struct Levels <: SemanticUI

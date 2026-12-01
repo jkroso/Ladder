@@ -32,7 +32,7 @@
 @use "../files/webpage_view" html_page
 @use "../files/pictures" pdf_page
 
-export MODE_W, TITLE_ROOM, SNAKE, snake, level_picture, mode_part, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
+export MODE_W, TITLE_ROOM, SNAKE, snake, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
        LEVELS_KEY, STOP_W, TRACK_W, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
        slide!, openness, slider_w, slider_grown, track, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
@@ -67,14 +67,17 @@ describe(m::Mode) = begin
   l = slide!(m)
   # While the slider is open, and while it opens out or closes, it's what shows here. It's a part of the row of
   # the top bar, so the parts before it move aside as it opens, and come back as it closes.
-  (l.open || openness(l) > 0) && return Box(height(28px), name="Levels", l)
+  (l.open || openness(l) > 0) && return Box(height(mode_tall(m)), name="Levels", l)
   level_picture(m)
 end
+
+"How tall `m` and its slider are: 28px in the top bar, or as tall as the buttons of the page's own toolbar while it's there"
+mode_tall(m::Mode) = crumb_in_page(editor(m)) ? m.tall : 28px
 
 "The picture that `m` shows while its slider is closed: the ladder at the highest level, and the snake under it"
 level_picture(m::Mode) = begin
   e = editor(m)
-  Box(width(MODE_W), height(28px), radius(6px), Alignment.Center, name=low(e) ? "Plain text" : "Rich text",
+  Box(width(MODE_W), height(mode_tall(m)), radius(6px), Alignment.Center, name=low(e) ? "Plain text" : "Rich text",
       background(ishovered(m) ? colours.hover : clear),
     # Both are drawn for a square 16 wide, so at this size their lines are on whole pixels
     Icon(low(e) ? snake() : "ladder", size=16px, color=colours.dim))
@@ -89,6 +92,21 @@ tip(m::Mode) = (e = editor(m); stop_tip(e, other_level(e)))
 
 "The snake or the ladder for the top bar. A document has one, and so have a file of text that's only shown and a file of Julia code. It's about the part of the page that the caret is in: see `level_part`."
 mode_part(e) = e.buf.view == :markdown || !isempty(file_views(e.buf)) || julia_file(e.buf) ? (node!(Mode, e, :mode),) : ()
+
+"""
+The snake or the ladder for the toolbar of a page that has the file's path in
+it, like a video's or a PDF's, or nothing. Such a page runs up to the window's
+top, and the top bar has only its left end, so the picture isn't there: see
+`crumb_in_page`. It's `tall` high, as the toolbar's buttons are. It's nothing
+for a file with no levels, as the top bar would have none.
+"""
+page_levels(e, tall=28px) = begin
+  crumb_in_page(e) || return nothing
+  m = mode_part(e)
+  isempty(m) && return nothing
+  only(m).tall = tall
+  only(m)
+end
 
 # --- the slider of the levels --------------------------------------------------------------------
 #
@@ -277,8 +295,9 @@ describe(l::Levels) = begin
   time() - l.since < OPENS_IN && redraw_in!(l, 1/60)
   # It opens out to the left from the picture, so the ladder stays where the picture was
   wide = MODE_W + (full - MODE_W) * openness(l)
-  Row(fixed(wide), height(28px), radius(6px), Alignment.Start, background(colours.float), clip=true, name="Levels",
-    Box(Alignment.Start, offset_x=wide - full, Row(fixed(full), height(28px), Alignment.Center, parts...)))
+  tall = mode_tall(l.parent::Mode)
+  Row(fixed(wide), height(tall), radius(6px), Alignment.Start, background(colours.float), clip=true, name="Levels",
+    Box(Alignment.Start, offset_x=wide - full, Row(fixed(full), height(tall), Alignment.Center, parts...)))
 end
 
 "A part of the line that the stops of the slider are on. With no width, it takes the room that it's given."
@@ -312,13 +331,14 @@ describe(s::Stop) = begin
   over = ishovered(s)
   over || (s.quiet = false)
   tint = here ? colours.active : over ? colours.hover : clear
+  tall = mode_tall(s.parent.parent::Mode)
   # The two ends are the snake and the ladder. Both are drawn for a square 16 wide, so at this size their lines are on whole pixels.
   s.level in (1, length(levels(e))) &&
-    return Box(width(MODE_W), height(28px), radius(6px), Alignment.Center, background(tint), name="Stop",
+    return Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(tint), name="Stop",
              Icon(s.level == 1 ? snake() : "ladder", size=16px, color=here ? colours.ink : colours.dim))
   # A level between the ends is a dot on the line: bigger and darker for the level that the window is at
   d = here ? 10px : over ? 8px : 6px
-  Row(fixed(STOP_W), height(28px), Alignment.Center, name="Stop",
+  Row(fixed(STOP_W), height(tall), Alignment.Center, name="Stop",
     track(), Box(width(d), height(d), radius(d / 2), background(here ? colours.ink : over ? colours.dim : colours.marker)), track())
 end
 

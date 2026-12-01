@@ -14,6 +14,7 @@
 @use "../base" exports...
 @use "../additions" exports...
 @use "../agent/window" WINDOW_ROUND agent_shows page_card_round
+@use "../code/levels_view" page_levels
 
 export ArtFile, RasterFile, ImageDirectory, ART_PROJECT_FILE, art_project_path,
        art_page, art_shown, image_shown, image_part, images, unsaved_images,
@@ -164,6 +165,9 @@ Images.corner_room(v::Images.ImageView) =
 
 Images.button_line(v::Images.ImageView) =
   (e = _image_editor(v); e !== nothing && crumb_in_page(e) && under_bar(e) == 0px ? TOPBAR_H / 2 : nothing)
+
+# The toolbar has the top bar's snake or ladder, as tall as its buttons. A click on the ladder goes down to the file's text.
+Images.levels_button(v::Images.ImageView) = (e = _image_editor(v); e === nothing ? nothing : page_levels(e, 26px))
 
 Images.edge_rounds(v::Images.ImageView) = begin
   e = _image_editor(v)

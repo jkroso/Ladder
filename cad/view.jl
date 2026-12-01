@@ -1064,6 +1064,13 @@ corners macOS rounds, or in agent mode the page's card.
 """
 edge_rounds(v) = nothing
 
+"""
+What goes at the right end of the toolbar's top row, after Save, or nothing.
+Here it's nothing. Ladder adds a method that gives the snake or the ladder of
+its top bar, which goes to the file's other levels.
+"""
+levels_button(v) = nothing
+
 "How round a panel's corner is that's in the corner `i` of what the design fills: 1 is the top left, then round to 4, the bottom left"
 corner_round(v, i) = (r = edge_rounds(v); r === nothing ? 9px : max(r[i] - panel_gap(v), 0px))
 
@@ -1153,7 +1160,10 @@ ribbon(v::DesignView) = begin
         grip!(v, panel_colour(t)),
         icon_button(v, :undo, "arrow-counterclockwise", "Undo (⌘Z)"; act=e -> undo!(v), off=get(doc, "undo", 0) == 0),
         icon_button(v, :redo, "arrow-clockwise", "Redo (⇧⌘Z)"; act=e -> redo!(v), off=Designs.redoable(m) == 0),
-        icon_button(v, :save, "save", "Save (⌘S)"; act=e -> save!(v), off=!Designs.edited(m))),
+        icon_button(v, :save, "save", "Save (⌘S)"; act=e -> save!(v), off=!Designs.edited(m)),
+        # It's last, as in Ladder's top bar, so its slider opens out to the left and the ladder stays under the mouse
+        ((l = levels_button(v)) === nothing ? () :
+          (Box(height(28px), Alignment.Center, Box(width(1px), height(18px), background(Ink.faded(t.line, 0.8)))), l))...),
       Row(width(grow=grow), padding(0px, 8px, 0px, 8px), Alignment.Start, child_gap=8px, clip_x=true, shown...))
   end
 end

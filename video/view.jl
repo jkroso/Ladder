@@ -379,6 +379,9 @@ corner_room(v) = 0px
 button_line(v) = nothing
 edge_rounds(v) = nothing
 
+"What goes at the right end of the toolbar, after Save, or `nothing`. In Ladder it's the snake or the ladder of the top bar, which goes to the file's other levels."
+levels_button(v) = nothing
+
 "Hook to detect when a text input has keyboard focus so bare shortcuts pass through."
 editing_text(::VideoView, w) = w !== nothing && w.focus isa TextInput
 
@@ -3572,7 +3575,9 @@ function describe_topbar(v::VideoView)
     _icon_btn(v, :redo_btn, "arrow-clockwise"; off=!Commands.can_redo(doc), tip="Redo (⌘⇧Z)",
               pad_x=5px, icon_size=14px, act=_ -> redo!(v)),
     _icon_btn(v, :save_btn, "save"; strong=edited(v), off=!edited(v), tip="Save (⌘S)",
-              pad_x=5px, icon_size=14px, act=_ -> (save!(v); redraw_in!(v, 0))))
+              pad_x=5px, icon_size=14px, act=_ -> (save!(v); redraw_in!(v, 0))),
+    # It's last, as in the top bar of a page, so its slider opens out to the left and the ladder stays under the mouse
+    ((l = levels_button(v)) === nothing ? () : (Box(width(1px), height(18px), background(t.line)), l))...)
 end
 
 function describe_warnings(v::VideoView)

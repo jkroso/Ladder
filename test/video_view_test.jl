@@ -271,6 +271,40 @@ end
   @test trail() === nothing
 end
 
+@testset "the video's top bar has the snake or the ladder" begin
+  (; frames, at, click, shot) = drive(w, frames=3, latest=true)
+  # The names of the icons in what `node` describes as
+  icons(node, out=String[]) = begin
+    (node isa K.GeometricUI && !(node isa K.Text)) || return out
+    hasproperty(node, :from) && node.from isa K.Icon && push!(out, node.from.name)
+    foreach(n -> icons(n, out), node.children)
+    out
+  end
+  v = K.agent_shown(e)
+  @test v isa Videos.VideoView && K.crumb_in_page(e) && K.level(e) == 4
+  # It's the ladder, at the right end of the video's top bar, after Save, in line with its buttons
+  m, save = e.nodes[:mode], v.parts[:save_btn]
+  r, s = rect(m), rect(save)
+  @test only(icons(K.level_picture(m))) == "ladder"
+  @test r.height == s.height == 26px && K.num(r.left) > K.num(s.left + s.width) && r.top == s.top
+  # The mouse over it opens the slider of the file's four levels, to the left, so the ladder stays under the mouse
+  at(m); sleep(2K.OPENS_IN); frames(3)
+  l = e.nodes[K.LEVELS_KEY]
+  @test l.open && length(l.stops) == 4
+  top = rect(l.stops[4])
+  @test abs(K.num(top.left + top.width) - K.num(r.left + r.width)) <= 1
+  shot("video-levels")
+  # A click on the ladder goes down to the `.cut` file's text, and its top bar has the snake there
+  click(l.stops[4])
+  @test e.buf.view == :text && K.level(e) == 3 && K.cut_source(e.buf)
+  at((10, 300)); sleep(2K.OPENS_IN); frames(3)
+  @test only(icons(K.level_picture(e.nodes[:mode]))) == "snake"
+  # A click on the snake goes back up to the video editor
+  click(e.nodes[:mode])
+  @test e.buf.view == :file && K.level(e) == 4 && K.agent_shown(e) isa Videos.VideoView
+  at((10, 300)); sleep(2K.OPENS_IN); frames(3)
+end
+
 @testset "New Video command and clean shutdown" begin
   new_parent = joinpath(root, "workspace")
   mkpath(new_parent)

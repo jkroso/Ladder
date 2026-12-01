@@ -578,6 +578,8 @@ file_part(v, room, ground) =
 corner_room(v) = 0px
 button_line(v) = nothing
 edge_rounds(v) = nothing
+"What goes at the right end of the toolbar, after Save, or `nothing`. In Ladder it's the snake or the ladder of the top bar, which goes to the file's other levels."
+levels_button(v) = nothing
 
 # --- lifecycle: load, reload, save, close --------------------------------------------
 
@@ -2555,7 +2557,9 @@ function _build_topbar(v::ImageView, pal)
                    act=_ -> (doc === nothing || Cmds.redo!(doc))),
         _icon_btn!(v, pal, :tb_save, "save", is_dirty ? "Save changes  ⌘S" : "Save  ⌘S";
                    active=is_dirty, disabled=!is_dirty, box_w=26px, box_h=26px, size=14px,
-                   act=_ -> save!(v))))
+                   act=_ -> save!(v)),
+        # It's last, as in Ladder's top bar, so its slider opens out to the left and the ladder stays under the mouse
+        ((l = levels_button(v)) === nothing ? () : (_vsep(pal), l))...))
 end
 
 "Collapsible top-left floating Layers panel mirroring the PDF editor's Pages picker."
