@@ -800,11 +800,47 @@ A code block in the language `chart` draws the numbers of a table. It draws the 
 title: Sales and costs
 ```
 
-The first button at its top makes it bars, lines or a pie. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
+The first button at its top makes it bars, lines, a pie or a heatmap. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
 
 A line in the block can say more. `show: Sales` draws only that column. `by: Month` names the column whose words go under the bars. `from: Spreadsheets` draws the first table under that heading. A chart can hold its own rows too, with a `|` between the cells. To see the block's lines, hold ⌥ and click the chart.
 
 Bars and lines have a name under them: the heading of the column whose words go under the bars, like Month above. A chart that draws one column has that column's name at the top of its numbers. `x: The month` and `y: Dollars` name the axes in other words, and `x: none` takes a name away. When every column of a table is numbers, the first column goes under the chart, like the years or the sizes along a line.
+
+A heatmap shades a square for each number, darker for a bigger one. When the rows of the table are named by days, like 2026-10-05 or 5 Oct 2026, the heatmap is a calendar. It has a square for each day and a column for each week, from Monday at the top to Sunday at the bottom. The rows of one day add up, and the line over the calendar says what all the numbers come to. Days more than a year apart get a calendar for each year. Move the mouse over a square to see its day and its number. This one holds its own rows:
+
+```chart
+kind: heatmap
+title: Runs
+
+Day | Km
+2026-09-07 | 5
+2026-09-09 | 8
+2026-09-12 | 12
+2026-09-14 | 5
+2026-09-16 | 6
+2026-09-19 | 15
+2026-09-21 | 4
+2026-09-23 | 8
+2026-09-26 | 18
+2026-09-28 | 5
+2026-10-01 | 7
+2026-10-03 | 10
+2026-10-05 | 5
+2026-10-06 | 3
+2026-10-08 | 9
+2026-10-10 | 21
+2026-10-13 | 6
+2026-10-15 | 8
+2026-10-17 | 12
+2026-10-20 | 5
+2026-10-22 | 10
+2026-10-24 | 16
+2026-10-27 | 6
+2026-10-29 | 7
+2026-10-31 | 14
+```
+
+A heatmap of any other table has a square for each cell of numbers, in its row and its column, with the number in it.
 
 A chart can draw several tables in one. Name them in its `from` line, with commas between them. Or click the chart's table button, hold ⌘, and click each table that you want. The numbers of rows with the same name go in the same place, so the two tables below draw two lines over the same months:
 

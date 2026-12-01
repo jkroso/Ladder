@@ -1,10 +1,10 @@
-# The view of a `chart` block: a table's numbers as bars, as lines or as a pie
+# The view of a `chart` block: a table's numbers as bars, as lines, as a pie or as a heatmap
 #
 # A code block in the language `chart` draws the numbers of a table of the
-# page as bars, as lines or as a pie. chart.jl says how the block is written,
+# page as bars, as lines, as a pie or as a heatmap. chart.jl says how the block is written,
 # and works out where each bar goes. A drop-down at the top of the chart
 # chooses its kind, and another ticks the columns that it draws. The mouse
-# over a bar, a dot or a slice says its number.
+# over a bar, a dot, a slice or a square says its number.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -25,7 +25,7 @@
 export CHART_KINDS, CHART_MENU, ChartMenu, ChartMenuButton, ChartMenuRow, PIE_H, PLOT_H, PlotArea,
        cell_amount, chart_buttons_shown, chart_colour, chart_columns, chart_data, chart_hit,
        chart_html, chart_kind_place, chart_list_open, chart_measure, chart_menu_button, chart_part,
-       column_shown, draw_marks, plain_cell, plot_height, row_count, shown!, table_amounts,
+       column_shown, draw_marks, plain_cell, plot_height, plot_wide, row_count, shown!, table_amounts,
        take_chart_row!, toggle_column!
 
 const PLOT_H = 260px   # how tall bars and lines are
@@ -170,15 +170,15 @@ end
 "How wide `text` is in the font of a chart's words, at the size `size`"
 chart_measure(text, size) = num(measure(Face(SANS, "", px(size), colours.ink, false), text))
 
-"The three kinds of chart: the icon of each one, and its name in the list of kinds"
-const CHART_KINDS = ((:bars, "bar-chart", "Bars"), (:lines, "graph-up", "Lines"), (:pie, "pie-chart", "Pie"))
+"The kinds of chart: the icon of each one, and its name in the list of kinds"
+const CHART_KINDS = ((:bars, "bar-chart", "Bars"), (:lines, "graph-up", "Lines"), (:pie, "pie-chart", "Pie"), (:heatmap, "grid-3x3-gap", "Heatmap"))
 const CHART_MENU = :chart_menu   # the key of the list that a button at the top of a chart opens
-push!(BLOCK_ICONS, "list-check", "square", "check2-square", "chevron-down")
+push!(BLOCK_ICONS, "list-check", "square", "check2-square", "chevron-down", "grid-3x3-gap")
 
 """
 A button at the top of a chart that opens a list under it. One is for the
 kind of chart, and shows the icon of the kind that it is now. Its list makes
-the chart bars, lines or a pie. The other is for the columns of numbers. Its
+the chart bars, lines, a pie or a heatmap. The other is for the columns of numbers. Its
 list has a tick box for each column of the table, and the chart draws the
 columns that are ticked. Each button is only an icon, so the title has room.
 """
@@ -275,7 +275,7 @@ end
 cursor(::ChartMenuButton) = :hand
 # The button shows what's on now, so its tooltip says what a click does
 onmouse(b::ChartMenuButton, ev::MouseMove) = b.open ? nothing :
-  show_tooltip!(ev.window, tip_label(b.what == :kind ? "Choose bars, lines or a pie" : "Choose the columns that the chart draws"), b,
+  show_tooltip!(ev.window, tip_label(b.what == :kind ? "Choose bars, lines, a pie or a heatmap" : "Choose the columns that the chart draws"), b,
                 placement=:bottom, gap=6px)
 onkey(b::ChartMenuButton, ev::KeyPress{Keys.mouse_left}) = begin
   v = b.of
@@ -374,8 +374,12 @@ end
 
 describe(a::PlotArea) = Box(width(grow=grow), height(plot_height(a.of)))
 
-"How tall the chart `v` is: a pie, or bars and lines with room for the names of their axes"
-plot_height(v::ChartView) = (v.spec.kind == :pie ? PIE_H : PLOT_H) + px(Charts.axis_room(shown!(v), v.spec.kind))
+"How tall the chart `v` is: a pie, bars and lines with room for the names of their axes, or a heatmap as tall as its squares make it"
+plot_height(v::ChartView) = v.spec.kind == :heatmap ? px(Charts.heat_tall(shown!(v), plot_wide(v), chart_measure)) :
+  (v.spec.kind == :pie ? PIE_H : PLOT_H) + px(Charts.axis_room(shown!(v), v.spec.kind))
+
+"How wide the plot of the chart `v` is: as it was last drawn, or as wide as the page's text before it's drawn"
+plot_wide(v::ChartView) = v.box[3] > 0 ? v.box[3] : num(editor(v).width)
 
 "The mark of the chart that the mouse is over, or nothing"
 chart_hit(v::ChartView) = begin
@@ -392,6 +396,8 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
     pale = m.kind in (:bar, :slice) && (hot !== nothing ? (m.label, m.series) != (hot.label, hot.series) : lit > 0 && m.label != lit)
     colour = m.colour == 0 ? colours.dim : chart_colour(m.colour)
     pale && (colour = RGBA(colour, 0.4))
+    # A square of a heatmap is as strong as its number. One with no number is only a shade of the ink.
+    m.kind == :cell && (colour = m.size > 0 ? RGBA(colour, m.size) : RGBA(colours.ink, 0.07))
     x, y = x0 + m.at[1], y0 + m.at[2]
     if m.kind == :rule
       trace(ctx, [(x, y), (x0 + m.at[3], y0 + m.at[4])], RGBA(colours.ink, m.style == :strong ? 0.3 : 0.08), 1.0)
@@ -413,11 +419,19 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
       trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], surface, 2.0; fill=colour, closed=true)
     elseif m.kind == :swatch
       round_box(ctx, x, y, m.at[3], m.at[4], 2.5; fill=colour)
+    elseif m.kind == :cell
+      round_box(ctx, x, y, m.at[3], m.at[4], min(2.0, m.at[3] / 4); fill=colour)
     elseif m.kind == :words
-      face = Face(SANS, "", px(m.size), m.tone == :ink ? colours.ink : colours.dim, false)
+      face = Face(SANS, "", px(m.size), m.tone == :ink ? colours.ink : m.tone == :surface ? surface : colours.dim, false)
       wide = num(measure(face, m.text))
       write_ink(ctx, m.text, m.style == :end ? x - wide : m.style == :middle ? x - wide / 2 : x, y, face)
     end
+  end
+  # The square under the mouse, and the squares of the row that the mouse is on in the table, have a ring round them.
+  # It's drawn last, so the squares round it don't cover it.
+  for m in marks
+    m.kind == :cell && m.label > 0 && (hot === m || (hot === nothing && lit > 0 && m.label == lit)) || continue
+    round_box(ctx, x0 + m.at[1] - 1.5, y0 + m.at[2] - 1.5, m.at[3] + 3, m.at[4] + 3, min(3.0, m.at[3] / 3); line=RGBA(colours.ink, 0.75), wide=1.5)
   end
 end
 
@@ -428,19 +442,21 @@ draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
   v.marks = Charts.plot(shown!(v), v.spec.kind, v.box[3], v.box[4], chart_measure)
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
     hot = ishovered(a) ? chart_hit(v) : nothing
-    # The row of the table that the mouse is on, in another part of the page, has its bars marked
-    lit = hot === nothing ? something(findfirst(name -> marked(v, name), shown!(v).labels), 0) : 0
+    # The row of the table that the mouse is on, in another part of the page, has its bars marked. A calendar's squares
+    # are days, which the rows of its table name in their own words, so they aren't marked.
+    d = shown!(v)
+    lit = hot === nothing && d.days_from === nothing ? something(findfirst(name -> marked(v, name), d.labels), 0) : 0
     draw_marks(ctx, v.marks, v.box[1], v.box[2], hot; lit)
   end
 end
 
-# The mouse over a bar, a dot or a slice says its number
+# The mouse over a bar, a dot, a slice or a square says its number
 onmouse(a::PlotArea, ev::MouseMove) = begin
   v = a.of
   m = Charts.hit(v.marks, num(ev.position[1]) - v.box[1], num(ev.position[2]) - v.box[2])
   m === nothing && return nothing
   x, y = v.box[1] + m.at[1], v.box[2] + m.at[2]
-  spot = m.kind == :bar ? (x, y, m.at[3], m.at[4]) : m.kind == :dot ? (x - 6, y - 6, 12.0, 12.0) :
+  spot = m.kind in (:bar, :cell) ? (x, y, m.at[3], m.at[4]) : m.kind == :dot ? (x - 6, y - 6, 12.0, 12.0) :
          (mid = (m.at[3] + m.at[4]) / 2; (x + 0.6m.size * cos(mid) - 4, y + 0.6m.size * sin(mid) - 4, 8.0, 8.0))
   show_tooltip!(ev.window, tip_label(Charts.said(shown!(v), m)), px.(spot)..., placement=:top, gap=6px)
   handled
@@ -450,7 +466,8 @@ end
 chart_html(e, v::ChartView) = begin
   d = shown!(v)
   isempty(d.problem) || return nothing
-  wide, tall = 720.0, num(plot_height(v))
+  wide = 720.0
+  tall = v.spec.kind == :heatmap ? Charts.heat_tall(d, wide, chart_measure) : num(plot_height(v))
   picture = Charts.svg(Charts.plot(d, v.spec.kind, wide, tall, chart_measure), wide, tall, colours=css_colour.(SERIES_LIGHT),
                        ink="#2b2622", dim="#6b6259", line="#e6e0d0", surface="#fdfcf9", family="-apple-system, Helvetica, sans-serif")
   title = isempty(v.spec.title) ? "" : "<p><strong>$(escape(v.spec.title))</strong></p>\n"

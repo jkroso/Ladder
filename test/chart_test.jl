@@ -290,3 +290,60 @@ end
   parts[2] = C.data(C.chart(String[]), [["Year", "Working"], ["0", "90"]], headed=true, by_first=true, part=true)
   @test C.joined(C.chart(["y: %"]), parts, ["Cells", "Chips"]).x == "" && C.joined(C.chart(["y: %"]), parts, ["Cells", "Chips"]).y == "%"
 end
+
+
+@testset "a heatmap" begin
+  # The kind has a name of its own, and is written back with it
+  @test C.chart(["kind: heatmap"]).kind == :heatmap && C.chart(["heat map"]).kind == :heatmap
+  @test C.written(C.chart(["heatmap"])) == ["kind: heatmap"]
+  # Rows named by days are a calendar. The rows of one day add up, a day with no row has no number, and the days are each
+  # day from the first to the last. A time of day after a day is the same day.
+  rows = [["Day", "Commits"], ["2025-03-17", "2"], ["2025-03-18", "3"], ["2025-03-18 4:30 pm", "1"], ["2025-03-20", "6"]]
+  d = C.data(C.chart(["kind: heatmap"]), rows)
+  @test d.problem == "" && d.days_from == C.Date(2025, 3, 17) && d.labels == ["Mon 17 Mar 2025", "Tue 18 Mar 2025", "Wed 19 Mar 2025", "Thu 20 Mar 2025"]
+  @test d.series[1].values == [2.0, 4.0, nothing, 6.0] && d.y == "Commits"
+  # Days written in words and with slashes are days too, and 3/4/2025 has the day first unless a day says otherwise
+  @test C.data(C.chart(["heatmap"]), [["When", "Km"], ["18 Mar 2025", "5"], ["3/4/2025", "2"]]).days_from == C.Date(2025, 3, 18)
+  @test length(C.data(C.chart(["heatmap"]), [["When", "Km"], ["18 Mar 2025", "5"], ["3/4/2025", "2"]]).labels) == 17
+  # Days further apart than 53 weeks have every day of their years, in a band for each year
+  far = C.data(C.chart(["heatmap"]), [["Day", "Hours"], ["2024-06-01", "3"], ["2025-08-01", "5"]])
+  @test far.days_from == C.Date(2024, 1, 1) && length(far.labels) == 366 + 365
+  @test C.bands(far) == [(C.Date(2024, 1, 1), C.Date(2024, 12, 31)), (C.Date(2025, 1, 1), C.Date(2025, 12, 31))]
+  @test C.bands(d) == [(C.Date(2025, 3, 17), C.Date(2025, 3, 20))]
+  # A shade for each quarter of the way to the most, and none for no number or nothing
+  @test [C.level(v, 0, 8) for v in (nothing, 0, 1, 2, 2.1, 6, 8)] == [0, 0, 1, 1, 2, 3, 4]
+  @test C.level(5, 5, 5) == 0
+  # The calendar has a square for each day, Monday at the top, and its line says what the numbers add up to
+  marks = C.plot(d, :heatmap, 600, C.heat_tall(d, 600, measure), measure)
+  cells = filter(m -> m.kind == :cell && m.label > 0, marks)
+  @test length(cells) == 4 && [c.label for c in cells] == 1:4
+  @test cells[1].at[1] == cells[4].at[1] && cells[1].at[2] < cells[2].at[2] < cells[4].at[2]
+  @test [c.size for c in cells] == [0.5, 0.75, 0.0, 1.0]
+  @test any(m -> m.text == "Commits:  12 in 2025", marks) && any(m -> m.text == "Mar", marks)
+  @test all(in([m.text for m in marks]), ["Mon", "Wed", "Fri", "0", "6"])
+  # The key has a square of each shade, which the mouse doesn't point at
+  @test count(m -> m.kind == :cell && m.label == 0, marks) == C.LEVELS + 1
+  @test C.hit(marks, cells[3].at[1] + 2, cells[3].at[2] + 2) === cells[3]
+  @test C.said(d, cells[2]) == "Tue 18 Mar 2025:  4" && C.said(d, cells[3]) == "Wed 19 Mar 2025:  none"
+  # A year has a column for each week and fits the width. Several years have a band each, named by its year.
+  marks = C.plot(far, :heatmap, 700, C.heat_tall(far, 700, measure), measure)
+  cells = filter(m -> m.kind == :cell && m.label > 0, marks)
+  @test length(cells) == 731 && maximum(m -> m.at[1] + m.at[3], cells) <= 700
+  @test any(m -> m.text == "2024", marks) && any(m -> m.text == "2025", marks) && any(m -> m.text == "Hours:  8 from 2024 to 2025", marks)
+  @test maximum(m -> m.at[2] + m.at[4], marks) <= C.heat_tall(far, 700, measure)
+  @test C.heat_tall(far, 360, measure) < C.heat_tall(far, 700, measure)
+  @test C.axis_room(d, :heatmap) == 0
+  # Any other table has a square for each cell of numbers, with its number in it where it fits
+  g = C.data(C.chart(["heatmap"]), TABLE, headed=true)
+  @test g.days_from === nothing && g.labels == ["Jan", "Feb", "Mar"]
+  marks = C.plot(g, :heatmap, 600, C.heat_tall(g, 600, measure), measure)
+  cells = filter(m -> m.kind == :cell && m.label > 0, marks)
+  @test length(cells) == 6 && (cells[1].label, cells[1].series) == (1, 1) && (cells[2].label, cells[2].series) == (1, 2)
+  @test any(m -> m.text == "\$1,200", marks) && any(m -> m.text == "Sales" && m.tone == :ink, marks)
+  @test C.said(g, cells[1]) == "Jan  ·  Sales:  \$1,200" && C.said(g, cells[5]) == "Mar  ·  Sales:  none"
+  # The number on the darkest square is in the page's colour
+  @test only(m for m in marks if m.text == "\$1,500.5" && m.style == :middle).tone == :surface
+  # A picture of it
+  svg = C.svg(C.plot(d, :heatmap, 600, 160, measure), 600, 160, colours=["#2a78d6"], ink="#222", dim="#777", line="#ddd", surface="#fff")
+  @test occursin("fill-opacity=\"0.5\"", svg) && occursin("fill=\"#ddd\"", svg) && occursin(">Commits:  12 in 2025</text>", svg)
+end

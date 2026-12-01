@@ -9,7 +9,7 @@
 #     from: Budget
 #     ```
 #
-# `kind` is `bars`, `lines` or `pie`. Without it, the chart has bars.
+# `kind` is `bars`, `lines`, `pie` or `heatmap`. Without it, the chart has bars.
 # `by` names the column whose words name each bar. Without it, that's the
 # first column that isn't numbers. When every column is numbers, it's the
 # first column, like the years or the sizes along the bottom of a line.
@@ -46,6 +46,12 @@
 # This file reads and writes those lines, and turns the rows of a table into
 # what a chart shows. It draws nothing.
 #
+# A heatmap of a table whose rows are named by days, like 2025-03-18 or
+# 18 Mar 2025, is a calendar: a square for each day, in a column for each week,
+# that's darker as the day's number is bigger. The rows of one day add up. A
+# heatmap of any other table has a square for each cell of numbers, in its row
+# and its column.
+#
 # A row named In all, Total or Sum adds the others up. The chart keeps that
 # row apart from the bars and the slices, and writes it on its own. A cell
 # whose value has a unit, like USD, is read in that unit. The words million
@@ -54,15 +60,18 @@
 @use "github.com/jkroso/Units.jl" => Units
 @use "github.com/jkroso/Units.jl/Money" => Cash
 @use "../numbers" number isnumber tight
+@use "../dates" when dayfirst
+@use Dates: Dates, Date, Day
 
 "The language of a code block that is a chart"
 const CHART = "chart"
 
 "The kinds of chart, and the words that a block can name each one by"
-const KINDS = (bars=("bars", "bar", "columns", "column"), lines=("lines", "line"), pie=("pie", "pies"))
+const KINDS = (bars=("bars", "bar", "columns", "column"), lines=("lines", "line"), pie=("pie", "pies"),
+               heatmap=("heatmap", "heat map", "heatmaps", "heat"))
 
 mutable struct Chart
-  kind::Symbol                   # :bars, :lines or :pie
+  kind::Symbol                   # :bars, :lines, :pie or :heatmap
   title::String
   by::String                     # the column whose words name each bar, or "" for the first column that isn't numbers
   show::Vector{String}           # the columns to draw, or none for every column of numbers
@@ -222,9 +231,11 @@ struct Data
   colours::Vector{Int}   # the colour of each name, for a pie: the place of its row in the table, or 0 for Other. None when each column has a colour.
   x::String         # the name of the axis under the chart, or ""
   y::String         # and of the numbers on its left
+  days_from::Union{Nothing,Date}   # the day of the first name, when the names are each day from it on: a heatmap's calendar
 end
 
 Data(labels, series, before, after, problem, more=0, apart=nothing, colours=Int[]) = Data(labels, series, before, after, problem, more, apart, colours, "", "")
+Data(labels, series, before, after, problem, more, apart, colours, x, y) = Data(labels, series, before, after, problem, more, apart, colours, x, y, nothing)
 nothing_to_draw(problem) = Data(String[], Series[], "", "", problem)
 
 "The most columns that a chart draws. Each has a colour of its own, and a chart has this many colours."
@@ -304,7 +315,7 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
   d = Data(labels, kept, length(before) == 1 ? before[1] : "", length(after) == 1 ? after[1] : "", "", max(length(series) - most, 0), nothing, Int[],
            axis_name(c.x, by === nothing ? "" : head[by]), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""))
   d = part ? d : without_total(d)
-  c.kind == :pie && !part ? slices(d) : d
+  part ? d : c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : d
 end
 
 "Names of a row that adds the others up"
@@ -361,7 +372,7 @@ joined(c::Chart, ds::Vector{Data}, names::Vector{String}; most::Int=MOST) = begi
   # The axis under the chart has a name when every table gives it the same one
   d = Data(labels, kept, agreed(d -> d.before), agreed(d -> d.after), "", sum(d -> d.more, ds) + max(length(series) - most, 0), nothing, Int[],
            axis_name(c.x, agreed(d -> d.x)), axis_name(c.y, length(kept) == 1 ? kept[1].name : ""))
-  c.kind == :pie ? slices(d) : d
+  c.kind == :pie ? slices(d) : c.kind == :heatmap ? heat(d) : d
 end
 
 """
@@ -384,6 +395,47 @@ slices(d::Data) = begin
     parts = [parts[1:SLICES-1]; ("Other", rest, 0)]
   end
   Data(first.(parts), [Series(s.name, Union{Nothing,Float64}[p[2] for p in parts])], d.before, d.after, "", 0, d.apart, last.(parts), d.x, d.y)
+end
+
+"The most weeks that a heatmap's calendar shows in one band. Days further apart have a band for each year."
+const WEEKS = 53
+
+"The Monday of the week that `t` is in"
+monday(t::Date) = t - Day(Dates.dayofweek(t) - 1)
+
+"How many weeks from the one that `a` is in to the one that `b` is in, both counted"
+weeks(a::Date, b::Date) = Dates.value(monday(b) - monday(a)) ÷ 7 + 1
+
+"""
+What a heatmap of `d` shows. When each row is named by a day, like 2025-03-18
+or 18 Mar 2025, with or without a time of day, it's a calendar of the first
+column of numbers. The rows of one day add up, and a day with no row has no
+number. Its names are each day from the first to the last, or every day of
+their years when they're more than `WEEKS` weeks apart. The name of the
+numbers is that column's. Any other table shows as it is: a square for each
+cell, in its row and its column.
+"""
+heat(d::Data) = begin
+  named = [i for i in eachindex(d.labels) if !isempty(strip(d.labels[i]))]
+  isempty(named) && return d
+  first_day = dayfirst(d.labels[named])
+  days = Date[]
+  for i in named
+    t = when(d.labels[i]; dayfirst=first_day)
+    t === nothing && return d
+    push!(days, Date(t))
+  end
+  s = d.series[1]
+  sums = Dict{Date,Float64}()
+  for (i, t) in zip(named, days)
+    v = s.values[i]
+    v === nothing || (sums[t] = get(sums, t, 0.0) + v)
+  end
+  lo, hi = extrema(days)
+  weeks(lo, hi) > WEEKS && ((lo, hi) = (Date(Dates.year(lo), 1, 1), Date(Dates.year(hi), 12, 31)))
+  span = lo:Day(1):hi
+  Data([Dates.format(t, "e d u yyyy") for t in span], [Series(s.name, Union{Nothing,Float64}[get(sums, t, nothing) for t in span])],
+       d.before, d.after, "", 0, nothing, Int[], "", length(d.series) == 1 ? d.y : s.name, lo)
 end
 
 """
@@ -442,7 +494,8 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:slice`: the middle of its pie, then the two angles that it's between. `size` is the pie's radius, and `points` is its outline.
 - `:rule`: its two ends. `style` is `:strong` for the line of 0.
 - `:swatch`: its left, top, width and height.
-- `:words`: where its text starts, ends or has its middle, as `style` says: `:start`, `:end` or `:middle`. `size` is the size of its text, and `tone` is `:ink` or `:dim`.
+- `:cell`: a square of a heatmap: its left, top, width and height. `size` is how strong its colour is: 0 for no number or the least, up to 1 for the most.
+- `:words`: where its text starts, ends or has its middle, as `style` says: `:start`, `:end` or `:middle`. `size` is the size of its text, and `tone` is `:ink`, `:dim`, or `:surface` for words on a dark square.
 
 `colour` is the place of its colour among the chart's colours (see `shade`), or 0
 for the quiet colour of the page's words, as a pie's Other slice has. `label` and
@@ -475,7 +528,7 @@ How much taller a chart of `d` is than one with no names on its axes, so that
 its bars or lines have the same room. A pie has no axes. The name of the
 numbers on the left shares a row with a total, when the chart has one.
 """
-axis_room(d::Data, kind::Symbol) = kind == :pie ? 0.0 : (isempty(d.x) ? 0.0 : AXIS_H) + (isempty(d.y) || d.apart !== nothing ? 0.0 : AXIS_H)
+axis_room(d::Data, kind::Symbol) = kind in (:pie, :heatmap) ? 0.0 : (isempty(d.x) ? 0.0 : AXIS_H) + (isempty(d.y) || d.apart !== nothing ? 0.0 : AXIS_H)
 
 "`text`, cut short with … so that it's no wider than `room`. `measure(text, size)` says how wide text is."
 fit(text::AbstractString, room::Real, measure, size=SMALL) = begin
@@ -516,6 +569,7 @@ The marks of a chart of `d` that's `wide` wide and `tall` tall. `kind` is
 plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure) = begin
   (isempty(d.series) || isempty(d.labels)) && return Mark[]
   kind == :pie && return pie(d, wide, tall, measure)
+  kind == :heatmap && return d.days_from === nothing ? grid(d, wide, tall, measure) : calendar(d, wide, tall, measure)
   marks, top = legend(d, wide, measure)
   top += 18
   # A total goes at the right of a row over the chart, and the name of the numbers at its left
@@ -638,10 +692,177 @@ pie(d::Data, wide::Real, tall::Real, measure) = begin
   marks
 end
 
+# --- a heatmap ---------------------------------------------------------------------------
+
+"How many shades a heatmap's squares have, past the one of no number"
+const LEVELS = 4
+const DAY_MOST = 15.0  # the most room that a day of a calendar has, with the gap after it
+const HEAT_TOP = 30.0  # the line over a calendar, which says what its numbers add up to
+const MONTH_H = 16.0   # the row of the names of the months
+const BAND_GAP = 14.0  # between the years of a calendar
+const HEAT_FOOT = 30.0 # the key of the shades, under a heatmap
+const GRID_TOP = 24.0  # the names of the columns, over a heatmap that isn't a calendar
+const GRID_ROW = 26.0  # the tallest that a row of it is
+
+"The least and the most that the shades of a heatmap of `d` go from and to. The least is 0, unless a number is less."
+heat_range(d::Data) = (ex = extent(d); ex === nothing ? (0.0, 0.0) : (min(ex[1], 0.0), ex[2]))
+
+"The shade of `v`, from 0 for no number or the least to `LEVELS` for the most, in a heatmap whose numbers go from `lo` to `hi`"
+level(v, lo::Real, hi::Real) = v === nothing || hi <= lo ? 0 : clamp(ceil(Int, LEVELS * (v - lo) / (hi - lo) - 1e-9), 0, LEVELS)
+
+"The first and the last day of each band of a calendar of `d`: one band for all its days, or one for each year"
+bands(d::Data) = begin
+  lo = d.days_from
+  hi = lo + Day(length(d.labels) - 1)
+  weeks(lo, hi) <= WEEKS && return [(lo, hi)]
+  [(max(lo, Date(y, 1, 1)), min(hi, Date(y, 12, 31))) for y in Dates.year(lo):Dates.year(hi)]
+end
+
+"The words on the left of a calendar of `d`: the days of the week that have a name, and the year of each band when it has several"
+day_names(d::Data) = (bs = bands(d); ["Mon", "Wed", "Fri", (length(bs) > 1 ? [string(Dates.year(b[1])) for b in bs] : String[])...])
+
+"Where the squares of a calendar of `d` start, past the words on their left"
+calendar_left(d::Data, measure) = 12 + maximum(w -> measure(w, SMALL), day_names(d)) + 8
+
+"The room that a day of a calendar of `d` has, with the gap after it, so that the widest band fits in `wide` and every band in `tall`"
+day_room(d::Data, wide::Real, measure, tall::Real=Inf) = begin
+  bs = bands(d)
+  n = length(bs)
+  across = (wide - calendar_left(d, measure) - 14) / maximum(b -> weeks(b...), bs)
+  down = (tall - HEAT_TOP - HEAT_FOOT - n * MONTH_H - (n - 1) * BAND_GAP) / 7n
+  clamp(min(across, down), 3.0, DAY_MOST)
+end
+
+"How tall a heatmap of `d` is when it's `wide` wide: its squares are as big as the width lets them be"
+heat_tall(d::Data, wide::Real, measure) = begin
+  isempty(d.labels) && return GRID_TOP + HEAT_FOOT
+  d.days_from === nothing && return GRID_TOP + length(d.labels) * grid_row(length(d.labels)) + HEAT_FOOT
+  n = length(bands(d))
+  HEAT_TOP + n * (MONTH_H + 7day_room(d, wide, measure)) + (n - 1) * BAND_GAP + HEAT_FOOT
+end
+
+"How tall a row of a heatmap of `n` rows is. Many rows are thinner, so the heatmap isn't too tall."
+grid_row(n::Int) = clamp(round(420 / n), 6.0, GRID_ROW)
+
+"""
+The key of the shades of a heatmap whose numbers go from `lo` to `hi`: a square
+of each shade, with the least before them and the most after them. Its right
+end is at `right`, and its top at `top`.
+"""
+heat_key(d::Data, lo::Real, hi::Real, right::Real, top::Real, measure) = begin
+  most, least = amount(d, hi), amount(d, lo)
+  x = right - measure(most, SMALL) - 6 - (LEVELS + 1) * 13
+  marks = [Mark(:cell, (x + k * 13, top, 10, 10), colour=1, size=k / LEVELS) for k in 0:LEVELS]
+  push!(marks, Mark(:words, (x - 6, top + 9, 0, 0), text=least, style=:end), Mark(:words, (right, top + 9, 0, 0), text=most, style=:end))
+  marks
+end
+
+"""
+The marks of a calendar of `d`: a square for each day, in a column for each
+week from Monday to Sunday, with the names of the months over them and of
+some days of the week on their left. A line over it says what the numbers add
+up to, and the key of the shades is under it.
+"""
+calendar(d::Data, wide::Real, tall::Real, measure) = begin
+  marks = Mark[]
+  values = d.series[1].values
+  lo, hi = heat_range(d)
+  p = day_room(d, wide, measure, tall)
+  gap = p >= 9 ? 2.0 : 1.0
+  left = calendar_left(d, measure)
+  start = d.days_from
+  # The line over it: what the numbers add up to, in the years of the days that have one
+  years = [Dates.year(start + Day(i - 1)) for i in eachindex(values) if values[i] !== nothing]
+  isempty(years) && (years = [Dates.year(start)])
+  y1, y2 = extrema(years)
+  total = sum(v for v in values if v !== nothing; init=0.0)
+  head = (isempty(d.y) ? "" : d.y * ":  ") * amount(d, total) * (y1 == y2 ? " in $y1" : " from $y1 to $y2")
+  push!(marks, Mark(:words, (12, 16, 0, 0), text=fit(head, wide - 24, measure, 12.0), style=:start, tone=:ink, size=12.0))
+  bs = bands(d)
+  top = HEAT_TOP
+  widest = 0.0
+  for (a, b) in bs
+    first_monday = monday(a)
+    column(t) = Dates.value(monday(t) - first_monday) ÷ 7
+    length(bs) > 1 && push!(marks, Mark(:words, (12, top + 11, 0, 0), text=string(Dates.year(a)), style=:start, tone=:ink))
+    # The name of each month goes over the week of its first day. A name that would touch the one before it is left out,
+    # and so is the name of a month that the band starts late in, when the next month's name would touch it.
+    names = Tuple{Float64,String}[]
+    m = Date(Dates.year(a), Dates.month(a), 1)
+    while m <= b
+      t = max(m, a)
+      push!(names, (left + column(t) * p, Dates.monthabbr(t)))
+      m += Dates.Month(1)
+    end
+    length(names) > 1 && names[2][1] < names[1][1] + measure(names[1][2], SMALL) + 4 && popfirst!(names)
+    ends = -Inf
+    for (x, name) in names
+      x < ends + 4 && continue
+      push!(marks, Mark(:words, (x, top + 11, 0, 0), text=name, style=:start))
+      ends = x + measure(name, SMALL)
+    end
+    rows = top + MONTH_H
+    # Mon, Wed and Fri name their rows, where the rows aren't too thin for them
+    if 2p >= SMALL
+      for (r, name) in ((0, "Mon"), (2, "Wed"), (4, "Fri"))
+        push!(marks, Mark(:words, (12, rows + r * p + (p - gap) / 2 + 4, 0, 0), text=name, style=:start))
+      end
+    end
+    for t in a:Day(1):b
+      i = Dates.value(t - start) + 1
+      x, y = left + column(t) * p, rows + (Dates.dayofweek(t) - 1) * p
+      push!(marks, Mark(:cell, (x, y, p - gap, p - gap), colour=1, size=level(values[i], lo, hi) / LEVELS, label=i, series=1))
+      widest = max(widest, x + p - gap)
+    end
+    top = rows + 7p + BAND_GAP
+  end
+  append!(marks, heat_key(d, lo, hi, clamp(widest, left + 150, wide - 14), top - BAND_GAP + 12, measure))
+  marks
+end
+
+"""
+The marks of a heatmap of a table whose rows aren't days: a square for each
+cell of numbers, in its row and its column, with the number in it where it
+fits. The names of the columns are over them, and of the rows on their left.
+"""
+grid(d::Data, wide::Real, tall::Real, measure) = begin
+  marks = Mark[]
+  n, m = length(d.labels), length(d.series)
+  lo, hi = heat_range(d)
+  h = max(min(grid_row(n), (tall - GRID_TOP - HEAT_FOOT) / n), 2.0)
+  room = min(maximum(l -> measure(l, SMALL), d.labels), wide * 0.35)
+  left = 12 + room + 10
+  across = max((wide - left - 14) / m, 4.0)
+  gap = 2.0
+  for (j, s) in enumerate(d.series)
+    name = fit(s.name, across - 4, measure)
+    isempty(name) || push!(marks, Mark(:words, (left + (j - 0.5) * across - gap / 2, GRID_TOP - 8, 0, 0), text=name, style=:middle, tone=:ink))
+  end
+  # A row has its name where there's room, or every second or third row has where there isn't
+  every = max(1, ceil(Int, 13 / h))
+  for i in 1:n
+    y = GRID_TOP + (i - 1) * h
+    (i - 1) % every == 0 && push!(marks, Mark(:words, (12, y + (h - gap) / 2 + 4, 0, 0), text=fit(d.labels[i], room, measure), style=:start))
+    for (j, s) in enumerate(d.series)
+      v = s.values[i]
+      k = level(v, lo, hi)
+      x = left + (j - 1) * across
+      push!(marks, Mark(:cell, (x, y, across - gap, h - gap), colour=1, size=k / LEVELS, label=i, series=j))
+      # The number goes in its square where it fits, in the page's colour on a dark square
+      words = v === nothing ? "" : amount(d, v)
+      h >= 16 && !isempty(words) && measure(words, SMALL) <= across - gap - 6 &&
+        push!(marks, Mark(:words, (x + (across - gap) / 2, y + (h - gap) / 2 + 4, 0, 0), text=words, style=:middle, tone=k >= 3 ? :surface : :ink))
+    end
+  end
+  append!(marks, heat_key(d, lo, hi, left + m * across - gap, GRID_TOP + n * h + 10, measure))
+  marks
+end
+
 """
 The mark that stands for a number at the place `(x, y)`, or nothing. A bar
 counts for the whole height of the chart over and under it, and a dot for a
-little way round it, so that neither is hard to point at.
+little way round it, so that neither is hard to point at. A square of a
+heatmap counts for half the gap round it too.
 """
 hit(marks::Vector{Mark}, x::Real, y::Real) = begin
   best, near = nothing, 14.0
@@ -649,6 +870,8 @@ hit(marks::Vector{Mark}, x::Real, y::Real) = begin
     m.label == 0 && continue
     if m.kind == :bar
       m.at[1] - 1 <= x <= m.at[1] + m.at[3] + 1 && return m
+    elseif m.kind == :cell
+      m.at[1] - 1 <= x <= m.at[1] + m.at[3] + 1 && m.at[2] - 1 <= y <= m.at[2] + m.at[4] + 1 && return m
     elseif m.kind == :dot
       far = hypot(x - m.at[1], y - m.at[2])
       far < near && ((best, near) = (m, far))
@@ -662,13 +885,13 @@ hit(marks::Vector{Mark}, x::Real, y::Real) = begin
   best
 end
 
-"What the number that `m` stands for is, in words: the name of its bar, the name of its column and the number"
+"What the number that `m` stands for is, in words: the name of its bar, the name of its column and the number. A square of a heatmap can have no number."
 said(d::Data, m::Mark) = begin
   s = d.series[m.series]
   v = s.values[m.label]
   share = m.kind == :slice ? "  ·  " * percent(v, sum(x -> something(x, 0.0), s.values)) : ""
   name = length(d.series) > 1 && !isempty(s.name) ? "$(d.labels[m.label])  ·  $(s.name)" : d.labels[m.label]
-  "$name:  $(amount(d, v))$share"
+  "$name:  $(v === nothing ? "none" : amount(d, v))$share"
 end
 
 # --- a chart as a picture for a page of HTML ---------------------------------------------
@@ -711,9 +934,13 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
       println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" stroke=\"$surface\" stroke-width=\"2\" stroke-linejoin=\"round\"/>")
     elseif m.kind == :swatch
       println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"2.5\" fill=\"$colour\"/>")
+    elseif m.kind == :cell
+      # A square with no number has the colour of the page's lines. The others are the colour, as strong as their number.
+      shade = m.size > 0 ? "fill=\"$colour\"" * (m.size < 1 ? " fill-opacity=\"$(round(m.size, digits=2))\"" : "") : "fill=\"$line\""
+      println(out, "<rect x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" width=\"$(c(m.at[3]))\" height=\"$(c(m.at[4]))\" rx=\"$(c(min(2.0, m.at[3] / 4)))\" $shade/>")
     elseif m.kind == :words
       anchor = m.style == :end ? "end" : m.style == :middle ? "middle" : "start"
-      println(out, "<text x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" font-size=\"$(c(m.size))\" text-anchor=\"$anchor\" fill=\"$(m.tone == :ink ? ink : dim)\">$(xml(m.text))</text>")
+      println(out, "<text x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" font-size=\"$(c(m.size))\" text-anchor=\"$anchor\" fill=\"$(m.tone == :ink ? ink : m.tone == :surface ? surface : dim)\">$(xml(m.text))</text>")
     end
   end
   print(out, "</svg>")

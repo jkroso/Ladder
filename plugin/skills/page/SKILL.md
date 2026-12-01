@@ -103,7 +103,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | A note that the page hides | `%%the note%%` in a line, or lines between a line of `%%` and another. |
 | A question with answers to choose, or a number or a colour for the user to set | An `ask` code block. See below. |
 | Changes to a file, to accept or reject | A `changes` code block. See below. |
-| Numbers as bars, lines or a pie | A `chart` code block. See below. |
+| Numbers as bars, lines, a pie or a heatmap | A `chart` code block. See below. |
 | The page's tasks as cards in columns | A `board` code block. See below. |
 | A place for a person to sign | A `signature` code block. See below. |
 | The card of a person or a company | A `contact` code block. See below. |
@@ -377,7 +377,9 @@ title: Sales and costs
 ```
 ````
 
-`kind` is `bars`, `lines` or `pie`. `show: Sales` draws only that column. `by: Month` names the column whose words name the bars. `from: Budget` draws the first table under the heading "Budget". `from: Budget, Costs` draws both tables in one chart, and rows with the same name, like the same month or the same year, go in the same place. Use it to put the lines of two sheets over the same range in one chart, rather than writing their sums again. A chart under a `filter` or a `load` block draws the rows that the block shows. To draw numbers that are in no table, put the rows in the block, under an empty line, with a `|` between the cells and the names of the columns in the first row. Do not draw two measures with different units in one chart. Bars and lines name their axes: the heading of the column that names the bars goes under the chart, and the name of the one column drawn goes at the top of the numbers. A chart of several columns shows their names over it instead. `x: Batch size` and `y: Tokens a second` name the axes, and `x: none` or `y: none` takes a name away. Give each axis a name that says what it measures, in the headings or in these lines.
+`kind` is `bars`, `lines`, `pie` or `heatmap`. `show: Sales` draws only that column. `by: Month` names the column whose words name the bars. `from: Budget` draws the first table under the heading "Budget". `from: Budget, Costs` draws both tables in one chart, and rows with the same name, like the same month or the same year, go in the same place. Use it to put the lines of two sheets over the same range in one chart, rather than writing their sums again. A chart under a `filter` or a `load` block draws the rows that the block shows. To draw numbers that are in no table, put the rows in the block, under an empty line, with a `|` between the cells and the names of the columns in the first row. Do not draw two measures with different units in one chart. Bars and lines name their axes: the heading of the column that names the bars goes under the chart, and the name of the one column drawn goes at the top of the numbers. A chart of several columns shows their names over it instead. `x: Batch size` and `y: Tokens a second` name the axes, and `x: none` or `y: none` takes a name away. Give each axis a name that says what it measures, in the headings or in these lines.
+
+A `heatmap` shades a square for each number, darker for a bigger one. When the rows are named by days, like `2025-03-18` or `18 Mar 2025`, it is a calendar: a square for each day, a column for each week from Monday to Sunday, and the first column of numbers. Rows of the same day add up, and the line over it gives the total, so use it for numbers that add up, like hours, runs or commits. Days more than 53 weeks apart get a calendar for each year. A heatmap of a table whose rows aren't days has a square for each cell of numbers, with the number in it.
 
 ### A table from a CSV file
 

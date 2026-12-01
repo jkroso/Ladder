@@ -81,6 +81,17 @@ from: Cells, Chips
 ```chart
 from: Cells, Nowhere
 ```
+
+## Runs
+
+| Day | Km |
+|---|---|
+$(join(("| $(K.Dates.Date(2025, 1, 6) + K.Dates.Day(i)) | $(i % 7 == 6 ? 0 : (3i) % 11) |" for i in 0:2:300), "\n"))
+
+```chart
+kind: heatmap
+title: Runs
+```
 """)
 
 const e = K.build_editor(page)
@@ -291,4 +302,44 @@ end
   @test block(4) == ["kind: lines"] && K.source_words(chart(4)) == "The table above" && c.asking === nothing
   K.undo!(e.buf); frames()
   @test block(4) == ["kind: lines", "", "Day | Rain", "Mon | 3 mm", "Tue | 12 mm"] && K.source_words(chart(4)) == "Its own rows"
+end
+
+@testset "a heatmap of days is a calendar" begin
+  v = show_chart(8)
+  d = K.shown!(v)
+  @test d.problem == "" && d.days_from == K.Dates.Date(2025, 1, 6) && d.y == "Km"
+  cells = filter(m -> m.kind == :cell && m.label > 0, v.marks)
+  @test length(cells) == 301 && count(m -> m.size > 0, cells) > 100
+  # The calendar is as tall as its squares make it at the chart's width
+  @test rect(v.parts[:area]).height == K.plot_height(v) == px(C.heat_tall(d, K.plot_wide(v), K.chart_measure))
+  @test maximum(m -> m.at[1] + m.at[3], cells) <= v.box[3]
+  shot("heatmap.png")
+  # The mouse on a square says its day and its number
+  m = cells[3]
+  at((v.box[1] + m.at[1] + 2, v.box[2] + m.at[2] + 2))
+  # The chart makes its marks again each time it draws, so the one under the mouse is a new mark of the same day
+  hit = K.chart_hit(v)
+  @test hit !== nothing && hit.kind == :cell && (hit.label, hit.series) == (3, 1)
+  @test C.said(d, m) == "Wed 8 Jan 2025:  6"
+  @test C.said(d, cells[2]) == "Tue 7 Jan 2025:  none"
+  html = K.page_html(e)
+  @test occursin(">Km:  ", html) && occursin("fill-opacity=", html)
+end
+
+@testset "the list of kinds makes a heatmap of any table" begin
+  K.show_line!(e, 1); frames(3)
+  v = chart(1)
+  hover(v); click(middle(rect(v.parts[:kind])))
+  m = v.parts[(:menu, :kind)]
+  k = findfirst(x -> x[1] == :heatmap, K.CHART_KINDS)
+  @test length(m.rows) == length(K.CHART_KINDS) && K.CHART_KINDS[k][3] == "Heatmap"
+  click(middle(rect(m.rows[k])))
+  @test block(1) == ["kind: heatmap", "title: Sales and costs"] && chart(1).spec.kind == :heatmap
+  v = chart(1)
+  d = K.shown!(v)
+  @test d.days_from === nothing && count(m -> m.kind == :cell && m.label > 0, v.marks) == 6
+  @test rect(v.parts[:area]).height == K.plot_height(v)
+  shot("heatmap grid.png")
+  K.undo!(e.buf); frames()
+  @test block(1) == ["title: Sales and costs"]
 end
