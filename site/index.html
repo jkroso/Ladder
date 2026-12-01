@@ -6,7 +6,7 @@
   <title>Ladder — every file on your Mac, alive for you and your AI</title>
   <meta name="description" content="Ladder opens every kind of file on your Mac as what it is: tables, pictures, video projects, PDFs, 3D parts, terminals, web pages and folders that work like apps. You and your AI work on all of them in one place.">
   <meta property="og:title" content="Ladder — every file on your Mac, alive for you and your AI">
-  <meta property="og:description" content="Ladder opens every kind of file on your Mac as what it is. A 3D part you can resize, a video you can cut, a plan you can measure, a folder that works like an app.">
+  <meta property="og:description" content="Ladder is a general-purpose editor where different kinds of files compose. A note can pass dimensions to a 3D part and read its mass back; a measured floor plan can feed straight into a budget. Everything stays a file on your Mac.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://ladder.software/">
   <meta property="og:image" content="https://ladder.software/assets/ladder-demo-poster.jpg">
@@ -34,7 +34,7 @@
     <header class="hero">
       <div>
         <h1 class="wordmark">Ladder</h1>
-        <p class="lead">Ladder opens every kind of file on your Mac as what it is. A 3D part you can resize, a video you can cut, a plan you can measure, a folder that works like an app. You and your AI work on all of them in one place.</p>
+        <p class="lead">Ladder is a general-purpose editor which can compose different kinds of files. A note can pass dimensions to a 3D part and read its mass back; a measured floor plan can feed straight into a budget. Everything stays a file on your Mac.</p>
         <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
           <img src="assets/icon.png" alt="" width="46" height="46">
           <span>
@@ -48,25 +48,16 @@
         <div class="win" id="win">
           <div class="win-bar">
             <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="path" id="win-path"><span>~</span><span class="sep">/</span><span>shed</span><span class="sep">/</span><b>bracket.sc</b></span>
+            <span class="path" id="win-path"><span>~</span><span class="sep">/</span><span>workshop</span><span class="sep">/</span><b>ladder.sc</b></span>
             <span class="kind" id="win-kind">SolidCraft design</span>
           </div>
           <div class="win-body">
 
-            <div class="wv on" id="wv-sc" role="tabpanel" aria-label="bracket.sc, a SolidCraft design" data-sheet>
-              <div class="design">
-                <div class="stagebox"><svg viewBox="-88 -152 290 312" aria-label="A drawing of the bracket" role="img" data-bracket></svg><span class="view-tag">drag a number to change the part</span></div>
-                <div class="params">
-                  <p class="ph">Parameters</p>
-                  <dl>
-                    <dt>width</dt><dd><span class="sum" data-name="width" data-label="Width of the bracket" data-value="120" data-step="5" data-min="60" data-max="200" data-fmt="n0|mm"></span></dd>
-                    <dt>height</dt><dd><span class="sum" data-name="height" data-label="Height of the bracket" data-value="80" data-step="5" data-min="30" data-max="140" data-fmt="n0|mm"></span></dd>
-                    <dt>thick</dt><dd><span class="sum" data-name="thick" data-label="Thickness of the bracket" data-value="6" data-step="1" data-min="3" data-max="12" data-fmt="n0|mm"></span></dd>
-                    <dt>holes</dt><dd><span class="sum" data-name="holes" data-label="Holes in each plate" data-value="3" data-step="1" data-min="1" data-max="6" data-fmt="n0"></span></dd>
-                    <dt>mass</dt><dd><span class="out" data-expr="(width * 70 * thick + width * thick * (height - thick) - 2 * holes * Math.PI * 16 * thick) / 1000 * 2.7" data-fmt="n0|g"></span></dd>
-                  </dl>
-                  <p class="note">In aluminium. A page can set these numbers too.</p>
-                </div>
+            <div class="wv on" id="wv-sc" role="tabpanel" aria-label="ladder.sc, a SolidCraft design driven by a Ladder page">
+              <div class="design-video">
+                <video autoplay muted loop playsinline preload="auto" poster="assets/ladder-hero-poster.jpg" aria-label="Dragging dimensions in a Ladder page to resize a SolidCraft 3D wooden ladder live">
+                  <source src="assets/ladder-hero.mp4" type="video/mp4">
+                </video>
               </div>
             </div>
 
@@ -173,14 +164,14 @@
           </div>
         </div>
         <div class="switch" role="tablist" aria-label="Open a file">
-          <button type="button" role="tab" aria-selected="true" data-wv="wv-sc" data-path="~/shed/bracket.sc" data-kind="SolidCraft design" data-cap="A 3D part. Drag a number and the part changes.">bracket<span class="x">.sc</span></button>
+          <button type="button" role="tab" aria-selected="true" data-wv="wv-sc" data-path="~/workshop/ladder.sc" data-kind="SolidCraft design" data-cap="Drag a number in the page to resize the 3D ladder and read its mass back.">ladder<span class="x">.sc</span></button>
           <button type="button" role="tab" aria-selected="false" data-wv="wv-cut" data-path="~/Ladder/marketing-demo/project.cut" data-kind="video project" data-cap="The video project that made Ladder's walkthrough, as a timeline.">project<span class="x">.cut</span></button>
           <button type="button" role="tab" aria-selected="false" data-wv="wv-pdf" data-path="~/shed/plan.pdf" data-kind="PDF" data-cap="A PDF plan, with a wall measured, a floor shaded and the power points counted.">plan<span class="x">.pdf</span></button>
           <button type="button" role="tab" aria-selected="false" data-wv="wv-csv" data-path="~/shed/budget.csv" data-kind="CSV table" data-cap="A CSV file, as a table. Change a number and the total follows.">budget<span class="x">.csv</span></button>
           <button type="button" role="tab" aria-selected="false" data-wv="wv-vt" data-path="~/shed/build.vt" data-kind="terminal" data-cap="A terminal, kept as a file. It starts again where it stopped.">build<span class="x">.vt</span></button>
           <button type="button" role="tab" aria-selected="false" data-wv="wv-md" data-path="~/shed/shed.md" data-kind="Markdown page" data-cap="A page, with its tasks drawn as a board.">shed<span class="x">.md</span></button>
         </div>
-        <p class="caption" id="win-cap">A 3D part. Drag a number and the part changes.</p>
+        <p class="caption" id="win-cap">Drag a number in the page to resize the 3D ladder and read its mass back.</p>
       </div>
     </header>
 

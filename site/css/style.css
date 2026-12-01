@@ -114,6 +114,10 @@ a.plain:hover, a:hover > .plain { text-decoration-color: currentColor; color: va
 .out.tick { animation: tick .5s var(--ease); }
 @keyframes tick { from { color: var(--accent); } }
 
+/* bracket.sc: live recorded SolidCraft demo video inside the hero window */
+.design-video { position: relative; height: 100%; background: var(--paper); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.design-video video { width: 100%; height: 100%; object-fit: contain; display: block; cursor: pointer; }
+
 /* bracket.sc: a SolidCraft part and its parameters */
 .design { display: grid; grid-template-columns: minmax(0, 1fr) 196px; height: 100%; }
 .design .stagebox { position: relative; background: radial-gradient(ellipse at 50% 60%, #FBF8F0, #EFE7D4 75%); }

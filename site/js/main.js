@@ -153,19 +153,36 @@
     const tabs = qa('.switch [data-wv]');
     const views = qa('.wv', win);
     const path = q('#win-path'), kind = q('#win-kind'), cap = q('#win-cap');
-    let at = 0, timer = null;
+    let at = 0, timer = null, stopped = false;
     const open = (i) => {
       at = i;
       const t = tabs[i];
       tabs.forEach((b) => b.setAttribute('aria-selected', String(b === t)));
-      views.forEach((v) => v.classList.toggle('on', v.id === t.dataset.wv));
+      views.forEach((v) => {
+        const on = v.id === t.dataset.wv;
+        v.classList.toggle('on', on);
+        const vid = q('video', v);
+        if (vid) {
+          if (on && !reduce) { vid.currentTime = 0; vid.play().catch(() => {}); }
+          else vid.pause();
+        }
+      });
       const parts = t.dataset.path.split('/');
       path.innerHTML = parts.map((p, k) => (k === parts.length - 1 ? `<b>${p}</b>` : `<span>${p}</span>`)).join('<span class="sep">/</span>');
       kind.textContent = t.dataset.kind;
       cap.textContent = t.dataset.cap;
     };
-    const stop = () => { clearInterval(timer); timer = null; };
-    const go = () => { if (!reduce && !timer) timer = setInterval(() => open((at + 1) % tabs.length), 5200); };
+    const stop = () => { stopped = true; clearTimeout(timer); timer = null; };
+    const schedule = () => {
+      if (reduce || stopped) return;
+      clearTimeout(timer);
+      const vid = q('.wv.on video', win);
+      timer = setTimeout(() => { open((at + 1) % tabs.length); schedule(); }, vid ? 14200 : 5200);
+    };
+    const go = () => { if (!reduce && !stopped && !timer) schedule(); };
+    qa('.wv video', win).forEach((vid) => {
+      vid.addEventListener('click', () => { stop(); vid.paused ? vid.play() : vid.pause(); });
+    });
     tabs.forEach((b, i) => {
       b.addEventListener('click', () => { stop(); open(i); });
       b.addEventListener('keydown', (e) => {
