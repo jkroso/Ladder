@@ -388,7 +388,8 @@ try
     # The page is at its top, so you're reading the first section, and none of it yet
     line = K.outline_line(e)
     @test rows[1].now && line.now == 1 && line.part == 0.0
-    @test any(r -> hasproperty(r.from, :content) && r.from.content == "Reading", flat(named("Outline")))
+    # The outline has no foot that names the section: the dot shows it
+    @test !any(r -> hasproperty(r.from, :content) && r.from.content == "Reading", flat(named("Outline")))
     # A click on a heading glides the page to it: it starts at once and takes a moment
     brushes = rows[3]
     at = K.rect(brushes)

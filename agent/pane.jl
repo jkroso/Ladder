@@ -2123,8 +2123,8 @@ end
 # It fills as far down the page as you've read, and a dot on it shows where
 # you're reading. The headings that you've read are a little paler than the
 # one you're reading, and the ones ahead are paler again. The outline's head
-# says how long the rest of the page takes to read, and its foot names the
-# section that you're reading. A click on a heading glides the page to it.
+# says how long the rest of the page takes to read. A click on a heading
+# glides the page to it.
 #
 # You read `READ_AT` under the top of the window, where a click puts a
 # heading. On the last window of the page that place goes down faster than the
@@ -2373,12 +2373,8 @@ describe(o::OutlinePane) = with_pane_colours() do
   l.now, l.part = place === nothing ? (isempty(rows) ? 0 : 1, 0.0) : reading_now(place...)
   foreach(((k, r),) -> r.now = k == l.now, enumerate(rows))
   outline_follows!(o, l, (l.now, l.part) != was)
-  # The foot names the section: a component that you're reading is in the heading over it
-  k = findlast(r -> r.level <= 6, rows[1:l.now])
-  reading = k === nothing ? "" : rows[k].title
   clock = time_left(e, place)
   face = Face(SANS, "Semibold", 14px, colours.ink, false)
-  small = Face(SANS, "", 12px, colours.dim, false)
   Column(width(grow=grow), height(grow=grow), Alignment.Start, name="Outline",
     PaneColours(on=true, across=true),
     Column(width(grow=grow), height(44px), Alignment.Start, padding(PANE_X, 0px), child_gap=2px, justify=Alignment.Center,   # across, down
@@ -2390,11 +2386,6 @@ describe(o::OutlinePane) = with_pane_colours() do
            (clock[2] ? (Icon("check", size=12px, color=colours.string),) : ())...,
            label(clock[1], 12px, color=clock[2] ? colours.ink : colours.dim)),))...)),
     reuse!(o.scroll, Column(width(grow=grow), Alignment.Start, l)),
-    (isempty(reading) ? () : (Column(width(grow=grow), Alignment.Start, padding(0px, PANE_X, 14px, PANE_X), child_gap=10px, name="Reading",
-       Box(width(grow=grow), height(1px), background(on_glass(0.1))),
-       Row(Alignment.Center, child_gap=5px,
-         label("Reading", 12px, color=colours.dim),
-         label(shortened(small, reading, wide - 2PANE_X - 60px), 12px, color=colours.ink))),))...,
     PaneColours(on=false, across=true))
 end
 
