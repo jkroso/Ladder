@@ -438,6 +438,51 @@ try
     @test K.reading_now(600.0, [100.0, 300.0], 500.0) == (2, 1.0)
   end
 
+  @testset "A long outline is in place of the page's scroll bar, so it scrolls with the page" begin
+    long = joinpath(dir, "long.md")
+    write(long, join(("## Part $k\n\n" * join(fill("Words to read in part $k, as many as a page of a long article has. ", 12)) * "\n\n" for k in 1:60)))
+    el = K.build_editor(long)
+    wl = Window(el, size=(900px, 700px))
+    frames(wl, 3)
+    # Agent mode starts with the page far down: the outline shows the row you're reading, though it wasn't laid out yet
+    el.scroll.offset = px(round(K.num(el.scroll.content_height - el.scroll.viewport) * 0.8))
+    frames(wl, 2)
+    @test el.scroll.scrollbar == ScrollbarMode.hover
+    K.agent_mode!(el)
+    frames(wl, 4)
+    o, l = el.nodes[:outline_pane], K.outline_line(el)
+    view() = (r = flat(K.rect(el)); r[findfirst(x -> x.from === o.scroll, r)])
+    in_view() = (s = view(); r = K.rect(l.rows[l.now]); s.top <= r.top && r.top + r.height <= s.top + s.height)
+    @test K.outline_shows(el) && el.scroll.scrollbar == ScrollbarMode.never
+    @test l.now * K.OUTLINE_ROW > o.scroll.viewport   # the row would be under the outline's foot if it didn't scroll
+    @test o.scroll.offset > 0px && in_view()
+    # As the page goes up and down, the row that you're reading stays in view
+    seen = Bool[]
+    for f in (0.0:0.05:1.0..., 0.5, 0.1)
+      el.scroll.offset = px(round(K.num(el.scroll.content_height - el.scroll.viewport) * f))
+      frames(wl, 1)
+      push!(seen, in_view())
+    end
+    @test all(seen)
+    # While the mouse is on the outline, it stays still, so a row doesn't move out from under the mouse
+    s = view()
+    wl.mouse = typeof(wl.mouse)(s.left + 60px, s.top + 100px); onmouse(wl, MouseMove(wl.mouse, wl)); frames(wl, 2)
+    still = o.scroll.offset
+    el.scroll.offset = px(round(K.num(el.scroll.content_height - el.scroll.viewport) * 0.9)); frames(wl, 2)
+    @test K.ishovered(o) && o.scroll.offset == still && !in_view()
+    # The mouse leaves, and the outline stays till the page moves again
+    wl.mouse = typeof(wl.mouse)(300px, 300px); onmouse(wl, MouseMove(wl.mouse, wl)); frames(wl, 2)
+    @test o.scroll.offset == still
+    el.scroll.offset -= 30px; frames(wl, 2)
+    @test in_view()
+    # With the outline hidden, the page has its scroll bar again
+    K.toggle_right!(el); frames(wl, 30)
+    @test !K.outline_shows(el) && el.scroll.scrollbar == ScrollbarMode.hover
+    K.toggle_right!(el); frames(wl, 30)
+    @test el.scroll.scrollbar == ScrollbarMode.never
+    K.close_agent!(el)
+  end
+
   @testset "The outline of an HTML file lists the headings of its page, and the agent is told the one in view" begin
     html = joinpath(dir, "shop.html")
     write(html, """<!DOCTYPE html><title>Our shop</title>

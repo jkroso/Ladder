@@ -53,6 +53,7 @@ export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom,
        OUTLINE_ROW, OUTLINE_LINE_X, OUTLINE_GAP, READ_AT, WORDS_A_MINUTE, OUTLINE_GLIDE, OutlineLine, outline_line,
        PageGlide, read_at, read_from, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
        line_depth, outline_points, point_along, scroll_place, glide_target, set_scroll!, glide_page!, page_glide_tick!,
+       outline_follows!, outline_shows,
        widen_for_agent!, narrow_from_agent!, agent_mode!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
        TALK_MARK, chats, pane_wide, pane_context, talk_mark, talk_body, talk_part, talk_parts,
        talk_text, read_talk, load_talk!, chat_part, TALK_SLIDE, TalkRoom, said_nothing, talk_page,
@@ -2139,6 +2140,8 @@ const BEND_STEPS = 16           # how many straight pieces draw a bend
 const OUTLINE_LINE_ON = 9.0     # px: how far the line goes on under the middle of the last row
 const OUTLINE_DOT = 3.5         # px: the radius of the dot where you're reading
 const OUTLINE_DOT_ROOM = 5.5    # px: the line stops this far from the dot's middle
+const OUTLINE_AHEAD = 0.1       # how much of the ink's colour the line has where you haven't read yet
+const OUTLINE_READ = 0.4        # and where you have: the line stays faint, and the dot shows where you are
 const READ_AT = 28px            # how far under the top of the window you read: a click on a row puts its heading there, with the blank line over it
 const WORDS_A_MINUTE = 230      # how fast a person reads, as the word count reckons it
 const OUTLINE_GLIDE = 0.45      # seconds that the page takes to glide to a heading
@@ -2147,7 +2150,8 @@ const OUTLINE_GLIDE = 0.45      # seconds that the page takes to glide to a head
 The rows of the outline, with the line at their left. `now` is the row of the
 section that you're reading, or 0 when there's no row, and `part` is how much
 of that section you've read, from 0 to 1. `counted` is the text or the page
-whose words `words` counts, with its version: see `words_left`.
+whose words `words` counts, with its version: see `words_left`. `shown` is the
+row that the outline last showed you: see `outline_follows!`.
 """
 @def mutable struct OutlineLine <: SemanticUI
   rows::Vector{Any} = Any[]
@@ -2364,15 +2368,11 @@ describe(o::OutlinePane) = with_pane_colours() do
   l = outline_line(e)
   l.parent === nothing && own!(o, l)
   place = reading_place(e, shown)
+  was = (l.now, l.part)
   l.rows = rows
   l.now, l.part = place === nothing ? (isempty(rows) ? 0 : 1, 0.0) : reading_now(place...)
   foreach(((k, r),) -> r.now = k == l.now, enumerate(rows))
-  # A long outline scrolls to show the row that you've come to, and else stays where you put it
-  if l.now != l.shown && l.now > 0
-    at = 6px + OUTLINE_ROW * (l.now - 1)
-    scroll_into_view!(o.scroll, at - 2OUTLINE_ROW, at + 3OUTLINE_ROW)
-    l.shown = l.now
-  end
+  outline_follows!(o, l, (l.now, l.part) != was)
   # The foot names the section: a component that you're reading is in the heading over it
   k = findlast(r -> r.level <= 6, rows[1:l.now])
   reading = k === nothing ? "" : rows[k].title
@@ -2397,6 +2397,30 @@ describe(o::OutlinePane) = with_pane_colours() do
          label(shortened(small, reading, wide - 2PANE_X - 60px), 12px, color=colours.ink))),))...,
     PaneColours(on=false, across=true))
 end
+
+"""
+The outline is in place of the page's scroll bar, so a long one scrolls with
+the page. Each time the page moves the dot, the outline keeps the dot in its
+middle half, or as near as its ends let it. While the mouse is on the outline,
+it stays still: a row doesn't move out from under the mouse while the page
+glides to it, and you can scroll the outline yourself. It follows again when
+the page next moves. `moved` is true when the dot moved in this frame.
+"""
+outline_follows!(o, l, moved) = begin
+  s = o.scroll
+  # It needs one layout first, to learn how tall it is: till then, the row isn't shown
+  (l.now == 0 || s.viewport <= 0px) && return
+  ishovered(o) && return (l.shown = l.now)
+  moved || l.shown != l.now || return
+  dot = 6px + OUTLINE_ROW * (l.now - 0.5 + l.part)
+  room = s.viewport / 4
+  to = dot < s.offset + room ? dot - room : dot > s.offset + s.viewport - room ? dot - s.viewport + room : s.offset
+  s.offset = clamp(to, 0px, max(0px, s.content_height - s.viewport))
+  l.shown = l.now
+end
+
+"True while agent mode shows the outline at the right. It shows where you are in the page, so the page has no scroll bar then."
+outline_shows(e) = agent_shows(e) && e.right && right_view(e) isa OutlinePane
 
 # The rows, one under the other, with the line drawn over their left
 describe(l::OutlineLine) = Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px), l.rows...)
@@ -2467,7 +2491,7 @@ draw(ctx, size, ui::ConcreteRect, l::OutlineLine) = begin
   Skia.sk_path_add_circle(hole, Float32(dot[1]), Float32(dot[2]), Float32(OUTLINE_DOT_ROOM), Skia.SK_PATH_DIRECTION_CW)
   Skia.sk_canvas_clip_path_with_operation(ctx, hole, Skia.SK_CLIP_OP_DIFFERENCE, true)
   try
-    for (places, colour, wide) in ((ps, tint(colours.ink, 0.2), 1.5), (done, colours.ink, 2.0))
+    for (places, colour, wide) in ((ps, tint(colours.ink, OUTLINE_AHEAD), 1.0), (done, tint(colours.ink, OUTLINE_READ), 1.5))
       length(places) < 2 && continue
       shape = path_through(places, false)
       paint = ink(colour, wide)

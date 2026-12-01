@@ -246,6 +246,8 @@ describe(p::Page) = begin
       with_comments(e, foot === nothing ? node!(Document, e, :document) : Column(Alignment.Start, node!(Document, e, :document), foot))) :
     Row(width(grow=grow), Alignment.Start, padding(page_top(e), 0px, page_bottom(e), PAGE_X + gutter(e)), clip_x=true,
       Box(Alignment.Start, offset_x=-sideways(e), node!(Document, e, :document)))
+  # The outline of agent mode shows where you are in the page, in place of the scroll bar
+  e.scroll.scrollbar = outline_shows(e) ? ScrollbarMode.never : ScrollbarMode.hover
   reuse!(e.scroll, guide_under(e, page))
 end
 
