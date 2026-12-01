@@ -9,6 +9,7 @@
 @use "github.com/jkroso/UI.jl" rect frame save_png
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+@use "../folders/file_changes" => Changes
 
 const px = K.px
 const cmd, opt = Keys.cmd, Keys.opt
@@ -249,8 +250,8 @@ end
   frames(w, 3)
   shot(w, "tabs-many.png")
   @test length(K.tabs(e)) == 30
-  # The tabs take a third of the window under the top bar, and the folder's files are under them
-  third = K.TOPBAR_H + (700px - K.TOPBAR_H) / 3
+  # The tabs take a part of the window under the top bar, and the folder's files are under them
+  third = K.TOPBAR_H + (700px - K.TOPBAR_H) * K.TABS_MOST
   last_row = rect(tab(e, "page 30.md"))
   @test last_row !== nothing
   @test rect(K.file_tree(e)).top < third + 60px
@@ -389,6 +390,72 @@ spinners(e, name) = (r = rect(tab(e, name)); r === nothing ? Any[] : drawn(r, "S
   @test "M" in texts(tab(e, "changed.md").firstchild)
   @test "U" in texts(tab(e, "new.md").firstchild)
   @test !any(in(("M", "U")), texts(tab(e, "kept.md").firstchild))
+  close(w)
+end
+
+@testset "the parts of a file that changed are named" begin
+  @test Changes.part_start("describe(l::TabLabel) = begin", "jl") == "describe(::TabLabel)"
+  @test Changes.part_start("tab_dots(e, path) = begin", "jl") == "tab_dots"
+  @test Changes.part_start("@def mutable struct TabsState", "jl") == "TabsState"
+  @test Changes.part_start("export TABS_MOST, TAB_H", "jl") == "exports"
+  @test Changes.part_start("# --- the files that are open, as tabs -----", "jl") == "the files that are open, as tabs"
+  @test Changes.part_start("end", "jl") === nothing && Changes.part_start("  x = 1", "jl") === nothing
+  @test Changes.part_start("for f in files", "jl") == ""   # starts code that isn't a part
+  @test Changes.part_start("export async function load(a) {", "js") == "load"
+  @test Changes.part_start("int main(void) {", "c") == "main"
+  @test Changes.part_start(".tab > .name {", "css") == ".tab > .name"
+  code = ["f(x) = begin", "  x + 1", "end", "", "g(x) = begin", "  x * 2", "end"]
+  @test Changes.changed_parts(code, [(2:2, 2:2)], "a.jl") == ["f"]
+  @test Changes.changed_parts(code, [(2:2, 2:2), (6:5, 6:7)], "a.jl") == ["f", "g"]
+  # A change that only took lines away counts for the line that's now where they were
+  @test Changes.changed_parts(code, [(4:6, 4:3)], "a.jl") == ["f"]
+  page = ["# Title", "", "## Alpha", "a", "## Beta", "b"]
+  @test Changes.changed_parts(page, [(6:6, 6:6)], "a.md") == ["Beta"]
+  @test Changes.changed_parts(page, [(4:5, 4:6)], "a.md") == ["Alpha", "Beta"]
+  # Imports and exports come last
+  @test Changes.changed_parts(["@use \"./a\" b", "", "f(x) = x"], [(1:1, 1:1), (3:3, 3:3)], "a.jl") == ["f", "imports"]
+  # Plain text has no parts to name
+  @test isempty(Changes.changed_parts(["a", "b"], [(1:1, 1:1)], "a.txt"))
+end
+
+@testset "a tab says what changed in its file since the last commit" begin
+  repo = mktempdir(dir)
+  git(args...) = run(pipeline(setenv(`git -C $repo -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false $args`,
+                                     merge(ENV, Dict("GIT_CONFIG_GLOBAL" => "/dev/null"))), stdout=devnull, stderr=devnull))
+  git("init", "-b", "main")
+  write(joinpath(repo, "kept.md"), "# kept.md\n")
+  write(joinpath(repo, "page.md"), "# Page\n\n## Alpha\n\nOne.\n\n## Beta\n\nTwo.\n")
+  write(joinpath(repo, "code.jl"), "first(x) = x\n\nsecond(x) = begin\n  x * 2\nend\n")
+  git("add", "-A")
+  git("commit", "-m", "First")
+  write(joinpath(repo, "page.md"), "# Page\n\n## Alpha\n\nOne.\n\n## Beta\n\nTwo, and more.\n")
+  write(joinpath(repo, "code.jl"), "first(x) = x\n\nsecond(x) = begin\n  y = x * 2\n  y\nend\n\nthird(x) = x\n")
+  write(joinpath(repo, "new.md"), "# new.md\n\nNew.\n")
+  write(joinpath(repo, "data.bin"), UInt8[0x89, 0x00, 0x0a, 0x01, 0x0a])
+  e = K.build_editor(joinpath(repo, "kept.md"))
+  w = K.window!(e, size=(900px, 700px))
+  sidebar!(e, w)
+  show!(e, w, repo, "page.md", "code.jl", "new.md", "data.bin")
+  said(name) = texts(tab(e, name).firstchild)
+  # git's answer and the count come on other tasks
+  until(done; seconds=10) = (t = time(); while !done() && time() - t < seconds; sleep(0.05); frame(w); end; frame(w); done())
+  @test until(() -> "+1" in said("page.md") && "+4" in said("code.jl") && "+3" in said("new.md"))
+  shot(w, "tab-changes.png")
+  @test "+1" in said("page.md") && "−1" in said("page.md") && "Beta" in said("page.md")
+  @test "+4" in said("code.jl") && "−1" in said("code.jl") && "second, third" in said("code.jl")
+  @test "+3" in said("new.md") && "new file" in said("new.md")
+  # A file with no changes says where it is, and so does one that isn't text
+  @test basename(repo) in said("kept.md")
+  @test basename(repo) in said("data.bin") && !any(startswith("+"), said("data.bin"))
+  @test !any(startswith("+"), said("kept.md"))
+  # Each tab is two lines tall
+  @test rect(tab(e, "kept.md")).height ≈ K.TAB_H
+  # A change that isn't saved counts too, once the text has stayed the same for a moment
+  K.open!(e, joinpath(repo, "page.md")); frames(w)
+  K.edit!(e.buf, (5, length(e.buf.lines[5])), (5, length(e.buf.lines[5])), "\nThree.")
+  frames(w)
+  @test until(() -> "+2" in said("page.md"))
+  @test "Alpha, Beta" in said("page.md")
   close(w)
 end
 

@@ -17,13 +17,15 @@
 @use "./showed_before" exports...
 @use "./top_bar" exports...
 @use "../page/editing" exports...
+@use "../folders/git_marks" git_top
+@use "../folders/file_changes" exports...
 
 export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!,
        drop_gone_tabs!, fill_tabs!, focus_panel!, new_tab, new_tab!, own_scroll!, own_side_menu,
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
-       news_tab, side_button, side_least
+       news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -31,14 +33,19 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
 # sidebar, over the folder, until ⌘W closes it. The tabs are in the order that
 # their files opened, so a new one goes at the bottom. A click on a tab shows
 # its file again, from where it was scrolled to, and the tab of the file that
-# shows is shaded. While the mouse is over a tab, an × at its right end closes
+# shows is shaded. Each tab is two lines tall. Under the name of a file in a
+# git repository that has changes since the last commit, it says how many lines
+# are new and how many went, and the names of the parts that changed, like a
+# page's headings or a file of code's functions: see file_changes.jl. Under any
+# other file's name, it says the folder that the file is in, and under a page
+# from a web server, its site. While the mouse is over a tab, an × at its right end closes
 # it, and so does a click with the middle button. A tab whose file has changes
 # that aren't saved has a dot where the × shows. A tab shows what the tree
 # shows of its file too: git's letter, like M for a file with changes, and a
 # dot when an agent waits for the page. A terminal's tab has a ring that
 # turns while its shell runs a command. A right-click shows the file's menu. A folder that shows in the page has no tab, and nor have the
 # pages of the settings. When two tabs have the same name, each shows the name
-# of its folder after it. When the tabs need more room than a third of the
+# of its folder after it. When the tabs need more room than `TABS_MOST` of the
 # window, they scroll, and the tab of the file that shows stays in sight.
 #
 # ⌘W closes the tab of the file that shows: see "closing a file". ⌘T opens a
@@ -174,8 +181,25 @@ end
   path::String = ""
 end
 
-"The tabs' list. It's a tree with no groups, so its rows look as the rows of the sidebar's tree of files do."
+"The tabs' list. It's a tree with no groups, so the keys and the clicks that work in the sidebar's tree of files work in it too."
 tab_tree(e) = node!(() -> Tree.ListTree(guides=true, frame=false, arrows=false, onchoose=item -> choose_tab!(e, item.firstchild.path)), e, :tab_tree)
+
+"How tall a tab is: room for its name, and for a line under it that says what changed in its file or where the file is"
+const TAB_H = 46px
+
+"A tab's row in the tabs' list. It's taller than a row of the tree of files, since a tab matters more and says more."
+@def mutable struct TabItem <: Tree.TreeItem end
+
+TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
+
+# The list makes each tab's row `TAB_H` tall, and shades the tab of the file that shows, and the tab that the mouse is over
+Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
+  row = Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
+            background(item === tree.focused ? colours.active : Tree.hovered(item) ? colours.hover : clear),
+            Box(width(grow=grow), height(grow=grow), describe!(item.firstchild)))
+  row.from = item
+  row
+end
 
 "The name of the tab of `path`: the file's name, or the last name of the address of a page from a web server. A new tab has no file."
 tab_name(path) = isempty(path) ? "New Tab" : (at = web_address(path); isempty(at) ? basename(path) : Remote.trail(at)[end][1])
@@ -196,20 +220,55 @@ describe(l::TabLabel) = begin
   over && (l.close.path = l.path)
   closer = over && isempty(shortcut)
   folder = tab_folder(e, l.path)
+  # A folder with a tab is a folder of news
+  icon = isempty(l.path) ? "plus-lg" : !isempty(web_address(l.path)) ? "globe" : isdir(l.path) ? "newspaper" : file_icon(l.path)
   # The × has its middle where the last dot has its middle, so it shows in the dot's place: the row's end has less room while it shows
-  Row(width(grow=grow), height(grow=grow), padding(0px, closer ? 8px + 3px - 9px : 8px, 0px, 0px), child_gap=4px, clip=true, name="Tab",
-    # A folder with a tab is a folder of news
-    mark(l, isempty(l.path) ? "plus-lg" : !isempty(web_address(l.path)) ? "globe" : isdir(l.path) ? "newspaper" : file_icon(l.path)),
-    # The name loses its end, and not the × after it, when it's too long for the sidebar
-    Box(width(grow=grow), Alignment.Start, clip_x=true,
+  Row(width(grow=grow), height(grow=grow), padding(10px, closer ? 10px + 3px - 9px : 10px, 0px, 0px), child_gap=6px, clip=true, name="Tab",
+    Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),
+    # The name and the line under it lose their ends, and not the × after them, when they're too long for the sidebar
+    Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true,
       Row(Alignment.Center, child_gap=6px,
-        Box(label(tab_name(l.path), color=colours.ink, weight=shows ? "Semibold" : "")),
-        (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...)),
+        Box(label(tab_name(l.path), 14px, color=colours.ink, weight=shows ? "Semibold" : "")),
+        (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...),
+      tab_line(e, l.path)...),
     tab_marks(e, l.path)...,
     # While ⌘ is held, the keys that show the tab take the place of the × and the dots
     (!isempty(shortcut) ? (Box(label(shortcut, 12px, color=colours.dim)),) :
      # The × takes the place of the dots as the mouse comes over the tab, and nothing moves to make room for it
      closer ? (l.close,) : tab_dots(e, l.path))...)
+end
+
+"""
+What the line under the name of the tab of `path` says. For a file in a git
+repository with changes since the last commit: how many lines are new, in
+green, how many went, in red, and the names of the parts of the file that
+changed. For any other file: the folder that it's in. For a page from a web
+server: its site. A new tab has no line, so its name is in the middle.
+"""
+tab_line(e, path) = begin
+  isempty(path) && return ()
+  under(words, color=colours.faint) = (Box(label(words, 12px; color)),)
+  at = web_address(path)
+  isempty(at) || return under(Remote.trail(at)[1][1])
+  c = file_changes(e, path)
+  (c === nothing || c.added + c.removed == 0) && return under(tab_place(path))
+  tally(n, sign, kind) = n == 0 ? () : (Box(label("$sign$n", 12px, color=git_colour(kind), weight="Medium")),)
+  words = c.new ? "new file" : join(c.parts, ", ")
+  (Row(Alignment.Center, child_gap=5px, name="Changes",
+     tally(c.added, "+", :added)..., tally(c.removed, "−", :deleted)...,
+     (isempty(words) ? () : (Box(label(words, 12px, color=colours.dim)),))...),)
+end
+
+"""
+Where the file at `path` is, in a few words: its folder, from the folder that
+holds its repository, like Ladder/docs, or from the home folder, like ~/Notes
+"""
+tab_place(path) = begin
+  dir = dirname(path)
+  root = git_top(dir)
+  isempty(root) || return relpath(dir, dirname(root))
+  home = homedir()
+  dir == home || startswith(dir, home * "/") ? "~" * dir[length(home)+1:end] : dir
 end
 
 """
@@ -296,10 +355,11 @@ fill_tabs!(e, tree) = begin
   time() - s.checked > 1 && (drop_gone_tabs!(e); s.checked = time())
   ts = tabs(e)
   rows = tab_rows(e)
-  if [item.firstchild.path for item in tree.children] != rows
-    kept = Dict(item.firstchild.path => item for item in tree.children)
+  # A row made before tabs were two lines tall is made again
+  if [item.firstchild.path for item in tree.children] != rows || !all(item -> item isa TabItem, tree.children)
+    kept = Dict(item.firstchild.path => item for item in tree.children if item isa TabItem)
     foreach(detach!, collect(tree.children))
-    foreach(p -> add_child!(tree, get(() -> Tree.Item(TabLabel(path=p)), kept, p)), rows)
+    foreach(p -> add_child!(tree, get(() -> TabItem(TabLabel(path=p)), kept, p)), rows)
   end
   listed = collect(tree.children)
   i = findfirst(item -> item.firstchild.path == e.buf.path, listed)
@@ -318,7 +378,7 @@ place of the folder's files.
 own_scroll!(s) = (getfield(s, :state) === nothing && (s.offset = 0px); s)
 
 "The most of the sidebar's height that the tabs take, as a part of the window's height. More tabs scroll."
-const TABS_MOST = 1/3
+const TABS_MOST = 0.45
 
 """
 The tabs at the top of the sidebar, with a line under them, or nothing when no
@@ -331,9 +391,9 @@ tab_list(e) = begin
   isempty(rows) && return ()
   state_of(e, TabsState).keys_shown = tab_keys_shown!(e)
   tree = fill_tabs!(e, tab_tree(e))
-  high = Tree.ROW_HEIGHT   # the height of a row while the theme's text has its usual size, as the sidebar's has
-  pad = 6px
-  needs = high * length(rows) + 2pad
+  high = TAB_H
+  pad = 8px
+  needs = high * length(rows) + 2pad + 1px   # with the line under the tabs, which takes room in their box
   room = max(high + 2pad, (window_size(e)[2] - above_page(e)) * TABS_MOST)
   scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_scroll)
   at = findfirst(==(e.buf.path), rows)
