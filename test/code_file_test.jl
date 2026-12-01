@@ -286,10 +286,12 @@ end
   K.focus(e)
 end
 
-@testset "a file that isn't Julia, and one that isn't text, are only shown" begin
+@testset "a file of text that isn't Julia changes as its text, and one that isn't text is only shown" begin
   K.open!(e, joinpath(dir, "walls.py")); frames()
-  @test e.buf.view == :text && K.readonly(e.buf)
+  @test e.buf.view == :text && !K.readonly(e.buf)
   typed("x")
+  @test e.buf.lines[1] == "xwall_length = 4.2"
+  key(Keys.z, Keys.cmd)
   @test e.buf.lines[1] == "wall_length = 4.2"
   K.open!(e, joinpath(dir, "bytes.jl")); frames()
   @test K.readonly(e.buf)

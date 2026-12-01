@@ -554,8 +554,8 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i)) = begin
   column = column_at(e, i)
   column === nothing || return column_flow(e, column, i, raw)
   text, line = e.buf.lines[i], kinds(e.buf)[i]
-  if e.buf.view == :code
-    # A line of a file of code is laid out as a line of a file that's only shown is. Inside a docstring its colours differ.
+  if e.buf.view in (:code, :text)
+    # A line of a file of code or of text is laid out as the layout of the whole file has it. Inside a docstring its colours differ.
     spare_flows!(e)
     return get!(() -> file_line(e, text, line, i), e.flows, (:file, text, line, string_opens(e.buf)[i]))
   end

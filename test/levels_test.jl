@@ -266,7 +266,7 @@ end
   @test e.buf.view == :hex && K.level(e) == 2 && length(l.stops) == 3
   # ⌘E goes back up to the text, and down again to the bytes
   other()
-  @test e.buf.view == :text && e.buf.lines == ["Some notes."]
+  @test e.buf.view == :text && e.buf.lines == ["Some notes.", ""]   # the file's lines, which the page changes
   other()
   @test e.buf.view == :hex
   click(middle(rect(stop(3))))

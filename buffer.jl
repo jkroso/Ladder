@@ -16,7 +16,7 @@
 @use "./merge" changes combine follow
 @use "./files/eml" => Eml
 @use "./files/remote" => Remote
-@use "./folder_page" MARKDOWN ZIPS CUTS ARTS
+@use "./folder_page" MARKDOWN ZIPS CUTS ARTS TABLES TERMINALS CHATS
 @use "./look" exports...
 @use "./flow" exports...
 @use "./blocks/schedule" => Schedules
@@ -25,7 +25,7 @@
 @use "./blocks/chart" => Charts
 @use "./blocks/save" => Saves
 
-export look, table_text, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
+export look, table_text, editable_text, text_source, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, Buffer, readonly, protected, isremote,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        READ, refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
@@ -134,16 +134,40 @@ end
 "True when `b` shows the structured `:text` representation of a PDF file (form fields and page text)."
 pdf_text(b::Buffer) = b.view == :text && lowercase(splitext(b.path)[2]) == ".pdf" && isfile(b.path)
 
+"""
+True when the page changes the text of the file at `path`, as code, while it
+shows the file's text: any file of text of up to `MOST_PAGE` bytes, like
+HTML, CSS, a script or a file of settings, and an empty file. A JSON file and
+an HTML file have a level over their text, and their text is the level under
+it. These have their own ways: a PDF file, whose `:text` is its form; a CSV
+file, whose text and table are the same lines (`table_text`); a zip; and the
+file of a terminal or of a session, which its shell or its agent writes. A
+file with a very long line shows its text cut short, and only shows it: see
+`text_look`.
+"""
+editable_text(path) = begin
+  lowercase(splitext(path)[2]) in (".pdf", TABLES..., ZIPS..., TERMINALS..., CHATS...) && return false
+  s = stat(path)   # the page asks each frame, so the disk is asked once
+  isfile(s) || return false
+  n = filesize(s)
+  n == 0 || (n <= MOST_PAGE && text_file(path))
+end
+
+"""
+True when `b` shows the text of a file that the page changes: see
+`editable_text`. Text that's cut short, which the top bar says (`about`), like
+a file with a very long line, is only shown.
+"""
+text_source(b::Buffer) = b.view == :text && isempty(b.about) && editable_text(b.path)
+
 "True when `b` shows the text of a `.cut` video project file that its page changes"
-cut_source(b::Buffer) = b.view == :text && lowercase(splitext(b.path)[2]) in CUTS && isfile(b.path) &&
-                        (n = filesize(b.path); n == 0 || (n <= MOST_PAGE && text_file(b.path)))
+cut_source(b::Buffer) = text_source(b) && lowercase(splitext(b.path)[2]) in CUTS
 
 "True when `b` shows the text of a `.art` image project file that its page changes"
-art_source(b::Buffer) = b.view == :text && lowercase(splitext(b.path)[2]) in ARTS && isfile(b.path) &&
-                        (n = filesize(b.path); n == 0 || (n <= MOST_PAGE && text_file(b.path)))
+art_source(b::Buffer) = text_source(b) && lowercase(splitext(b.path)[2]) in ARTS
 
-"True when the file is only shown. Ladder changes Markdown files, the files of code in `CODE_FILES`, CSV files, `.cut` text, `.art` text, and PDF `:text` form fields."
-readonly(b::Buffer) = !(b.view in (:markdown, :code) || table_text(b) || cut_source(b) || art_source(b) || pdf_text(b))
+"True when the file is only shown. Ladder changes Markdown files, the files of code in `CODE_FILES`, CSV files, the text of any other file of text, and PDF `:text` form fields."
+readonly(b::Buffer) = !(b.view in (:markdown, :code) || table_text(b) || text_source(b) || pdf_text(b))
 
 """
 True when Ladder shows the file at `path` as a page and never changes it: the
@@ -246,6 +270,8 @@ refresh!(b::Buffer) = begin
     new = look(b.path, b.view)
     b.view, b.about = new.view, new.about
     lines = new.lines
+    # A file can become one whose text the page changes, like one whose very long lines went
+    text_source(new) && ((b.disk, b.told, b.sent, b.fixed) = (new.disk, new.told, new.sent, new.fixed))
   elseif pdf_text(b)
     # A PDF's `:text` buffer holds formatted structured text, never the raw binary PDF bytes on disk.
     dirty(b) && return

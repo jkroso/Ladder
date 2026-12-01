@@ -323,7 +323,14 @@ pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing) = begin
     # A line inside a docstring of several lines is all the colour of a string.
     for t in tokens(text, shared_lang(line.lang), i > 0 ? string_open(e.buf, i, text) : '\0')
       colour = t.kind == :plain ? base.color : getfield(colours, t.kind)
-      push!(out, piece(t.text, t.col, Face(base, color=colour, style=t.kind == :comment ? codeslant() : base.style)))
+      f = Face(base, color=colour, style=t.kind == :comment ? codeslant() : base.style)
+      occursin('\t', t.text) || (push!(out, piece(t.text, t.col, f)); continue)
+      # A tab is as wide as a step of indentation. It's one character, which the caret steps over at once.
+      at = t.col
+      for (k, part) in enumerate(eachsplit(t.text, '\t'))
+        k > 1 && (push!(out, piece(" "^e.indent, at, f, atomic=true, n=1)); at += 1)
+        isempty(part) || (push!(out, piece(String(part), at, f)); at += length(part))
+      end
     end
     return out
   elseif k in (Kind.fence, Kind.table, Kind.rule)

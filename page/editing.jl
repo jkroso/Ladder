@@ -29,7 +29,8 @@ export CLOSING, ENDING, OPENERS, OPENING, PAIRS, PAIR_REACH, SLIDE_TIME, backste
        in_long_string, indent!, indent_lines!, neighbour, newline!, next_cell!, opened, pair!,
        parts_of, pass, quotes, screen_edge, shift_lines!, sidebar_room!, sliding, surround!,
        text_size, typed_code, word_step, zoom!, BracketsState, after, opens, toggle_panel!,
-       with_others
+       with_others, code_span, code_step, tab_indented, opens_tag, opened_tag, block_closer, EMPTY_TAGS,
+       TAG_LANGS
 
 # --- editing -----------------------------------------------------------------------------
 
@@ -258,7 +259,10 @@ carry(lead, k::Kind) = begin
 end
 
 # In code, the new line starts under the text of the line before. It starts
-# one step further in after a line that opens a block.
+# one step further in after a line that opens a block. Between a bracket and
+# the one that closes it, like {} or (), or between a tag of HTML and its end,
+# like <div></div>, the closing one goes to a line of its own under the line
+# that opens the block, and the caret goes to the line between them.
 newline!(e, ::Type{CodeBlock}) = begin
   b = e.buf
   i, col = b.caret
@@ -277,17 +281,82 @@ newline!(e, ::Type{CodeBlock}) = begin
   end
   line.kind == Kind.fence && return type!(e, "\n")
   before = head(b.lines[i], col)
-  type!(e, "\n" * match(r"^ *", before).match * (opens(before, line.lang) ? indentation(e, CodeBlock) : ""))
+  lead = match(r"^[ \t]*", before).match   # the line's own indentation, of spaces or tabs
+  opens(before, line.lang) || return type!(e, "\n" * lead)
+  step = code_step(e)
+  shut = block_closer(before, line.lang)
+  (shut === nothing || !startswith(rest(b.lines[i], col), shut)) && return type!(e, "\n" * lead * step)
+  type!(e, "\n" * lead * step * "\n" * lead)
+  b.caret = b.anchor = (i + 1, length(lead) + length(step))
+  touch!(e)
+end
+
+"""
+One step of indentation in the code that the caret is in: as many spaces as
+the settings page says, or a tab in a file that's indented with tabs (see
+`tab_indented`).
+"""
+code_step(e) = tab_indented(e.buf) ? "\t" : indentation(e, CodeBlock)
+
+"""
+True when `b` is a file whose lines are indented with tabs: a Makefile, or a
+file of code or of text with more lines that start with a tab than with a
+space, like most Go files. Its Tab key types a tab, as the file's own lines have.
+"""
+tab_indented(b::Buffer) = begin
+  b.view in (:code, :text) || return false
+  file_lang(b.path) in ("makefile", "gnumakefile", "mk") && return true
+  tabs = spaces = 0
+  for l in Iterators.take(b.lines, 5000)
+    isempty(l) && continue
+    c = first(l)
+    c == '\t' ? (tabs += 1) : c == ' ' && (spaces += 1)
+  end
+  tabs > spaces
 end
 
 const OPENERS = r"^\s*(function|if|elseif|else|for|while|let|try|catch|finally|struct|mutable struct|module|macro|quote)\b"
+
+# The tags of HTML that hold nothing, so they have no tag that closes them
+const EMPTY_TAGS = ("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
+
+const TAG_LANGS = ("html", "htm", "xhtml", "xml", "svg", "vue")   # the languages that a tag opens a block in
+
+"""
+True when the line of HTML or XML `s` ends with a tag that opens, like `<div
+class="a">`, so that what's in the tag goes on the next lines. A tag that
+holds nothing, like `<br>` or `<path/>`, opens nothing.
+"""
+opens_tag(s::AbstractString) = opened_tag(s) !== nothing
+
+"The name of the tag that opens at the end of the line of HTML or XML `s`, like div for `<div class=\"a\">`, or nothing: see `opens_tag`"
+opened_tag(s::AbstractString) = begin
+  m = match(r"<([A-Za-z][\w:.-]*)[^<>]*>$", s)
+  (m === nothing || endswith(s, "/>") || lowercase(m[1]) in EMPTY_TAGS) ? nothing : String(m[1])
+end
+
+"""
+What closes the block that the line of code `before` opens at its end: the
+bracket that closes its last bracket, like ) for (, or the start of the tag
+that closes its last tag, like </div for <div>. Nothing for a line that
+opens a block with no such end, like a line of Python that ends with a :.
+"""
+block_closer(before::AbstractString, lang::AbstractString) = begin
+  s = rstrip(before)
+  isempty(s) && return nothing
+  last(s) in "([{" && return string(PAIRS[last(s)])
+  lowercase(lang) in TAG_LANGS || return nothing
+  name = opened_tag(s)
+  name === nothing ? nothing : "</" * name
+end
 
 "True when a line of code that ends with `text` opens a block, so the next line goes further in"
 opens(text::AbstractString, lang::AbstractString) = begin
   s = rstrip(text)
   isempty(s) && return false
   last(s) in "([{" && return true
-  lowercase(lang) in ("python", "py") && return last(s) == ':'
+  lowercase(lang) in ("python", "py", "yaml", "yml") && return last(s) == ':'
+  lowercase(lang) in TAG_LANGS && return opens_tag(s)
   lowercase(lang) in ("julia", "jl", LIVE, RESULT) || return false
   occursin(r"\b(begin|do( [\w, ]+)?)$", s) || (occursin(OPENERS, s) && !occursin(r"\bend$", s))
 end
@@ -326,9 +395,12 @@ typed_code(b::Buffer, i::Int) = (k = kinds(b)[i]; k.kind == Kind.code && k.lang 
 "How many quotes in `text` start or end a string. One after a \\ is a character of its string."
 quotes(text::AbstractString) = count(r"(?<!\\)\"", text)
 
+"The first and the last line of the code that line `i` is in: the whole file, in a file of code or of text, or the lines inside a code block"
+code_span(b::Buffer, i::Int) = b.view in (:code, :text) ? (1, length(b.lines)) : codeblock(b, i) .+ (1, -1)
+
 "True when line `i` up to `before` is inside a string of several lines: an odd number of \"\"\" come before it in its code"
 in_long_string(b::Buffer, i::Int, before::AbstractString) = begin
-  top = b.view == :code ? 1 : codeblock(b, i)[1] + 1
+  top = code_span(b, i)[1]
   isodd(sum(l -> count("\"\"\"", l), @view(b.lines[top:i-1]), init=0) + count("\"\"\"", before))
 end
 
@@ -427,7 +499,7 @@ bracket_pair(b::Buffer) = begin
   after = col < length(here) ? here[col+1] : before == :comment ? :comment : :code
   # At the edge of a string, the caret is in the code
   part = before == after ? before : :code
-  top, bottom = b.view == :code ? (1, length(b.lines)) : codeblock(b, i) .+ (1, -1)
+  top, bottom = code_span(b, i)
   top, bottom = part == :code ? (max(top, i - PAIR_REACH), min(bottom, i + PAIR_REACH)) : (i, i)
   # The characters of line `l` that are brackets of the caret's part, or nothing when it has none
   brackets(l) = begin
@@ -546,10 +618,11 @@ end
 indent!(e, out::Bool, block) = out ? nothing : type!(e, STEP)
 
 # In code, Tab goes to the next step. With a selection, or with shift, it moves every line the selection touches.
+# In a file that's indented with tabs, a step is a tab.
 indent!(e, out::Bool, ::Type{CodeBlock}) = begin
   b = e.buf
-  tab = indentation(e, CodeBlock)   # as many spaces as the settings page says
-  out || selecting(b) || return type!(e, " " ^ (length(tab) - b.caret[2] % length(tab)))
+  tab = code_step(e)   # as many spaces as the settings page says, or a tab
+  out || selecting(b) || return type!(e, tab == "\t" ? tab : " " ^ (length(tab) - b.caret[2] % length(tab)))
   shift_lines!(e, out, tab, ==(Kind.code))
 end
 
@@ -564,7 +637,7 @@ shift_lines!(e, out::Bool, step::AbstractString, takes) = begin
   lo, hi = minmax(b.caret, b.anchor)
   for i in lo[1]:hi[1]
     takes(kinds(b)[i].kind) || continue
-    n = out ? min(length(step), length(match(r"^ *", b.lines[i]).match)) : length(step)
+    n = out ? min(length(step), length(match(step == "\t" ? r"^\t*" : r"^ *", b.lines[i]).match)) : length(step)
     (isempty(b.lines[i]) || n == 0) && continue
     edit!(b, (i, 0), (i, out ? n : 0), out ? "" : step)
     for (name, (l, col)) in ends
@@ -583,7 +656,7 @@ indent that the settings page gives, and in a list it's a level of the list.
 indent_lines!(e, out::Bool) = begin
   b = e.buf
   t = block(b, b.caret[1])
-  t === CodeBlock ? shift_lines!(e, out, indentation(e, CodeBlock), ==(Kind.code)) :
+  t === CodeBlock ? shift_lines!(e, out, code_step(e), ==(Kind.code)) :
   t === List ? shift_lines!(e, out, STEP, in((Kind.bullet, Kind.ordered, Kind.todo))) : nothing
 end
 

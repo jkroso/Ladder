@@ -504,7 +504,7 @@ file_line(e, text, line::Line, i::Int) = begin
   lh, size = code_size(e) * 1.5 / CODE_SCALE, face(e, line).size
   wraps(e) || return wrap(ps, px(Inf); lh, size)
   # The spaces at the start of the line, and one step more, though half the page is always left for the text
-  indent = match(r"^[ \t]*", text).match
+  indent = replace(match(r"^[ \t]*", text).match, '\t' => " "^e.indent)   # a tab is as wide as a step: see `pieces`
   hang = min(measure(face(e, line), indent * " "^e.indent), e.width / 2)
   wrap(ps, e.width; lh, size, hang)
 end

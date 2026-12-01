@@ -283,9 +283,10 @@ end
 # --- a file that isn't Markdown, in the page -------------------------------------------------
 #
 # A click on a file in the sidebar shows the file in the page, whatever kind of
-# file it is. Ladder changes Markdown files and Julia files, so any other file
-# is only shown, and the top bar has a lock (see `ReadOnly`). The button beside
-# the lock opens the file in the app that the Mac uses for it.
+# file it is. Ladder changes Markdown files, Julia files and the text of any
+# other file of text. A file that isn't text is only shown, and the top bar
+# has a lock (see `ReadOnly`). The button beside the lock opens the file in the
+# app that the Mac uses for it.
 #
 # A Julia file is one block of code, with no lines that open and close it. You
 # type in it as in a `julia` code block of a page: ⌘Return runs the expression
@@ -296,8 +297,13 @@ end
 # its LLVM code or its assembly.
 # "what Julia code ran, down a level" says more.
 #
-#   - A file of text shows its text. A file of code has the colours that a code
-#     block has. You can select the text, copy it and find words in it.
+#   - A file of text shows its text, and you change it as you change a Julia
+#     file: Return starts the new line under the one before, Tab indents, a
+#     bracket comes with the one that closes it, and ⌘S writes the file. A file
+#     of code has the colours that a code block has. Its tabs stay tabs, and a
+#     file whose lines end as Windows ends them keeps them so. A file that the
+#     Mac marks as read-only, one that's longer than `MOST_PAGE`, and one with a
+#     line of more than `MOST_LINE` characters are only shown: see `text_look`.
 #   - A picture, a model, a sound, a video, a PDF file, a CSV file, a Word file
 #     and a font show as they do under a file path, as big as the page has room for.
 #   - A CSV file shows as a table as wide as the window, which you can sort and
@@ -307,6 +313,9 @@ end
 #   - A file of text, a CSV file and a JSON file have levels under what they
 #     show: the file's text, its bytes in hexadecimal, and its bits. The
 #     slider in the top bar goes to each. "the slider of the levels" says more.
+#     So has a file with a viewer of its own that's text, like an SVG
+#     picture: its text is the level under the picture. You change the text
+#     of each of these, and a step up to what it shows writes the change first.
 #   - A zip shows the list of the files in it.
 #   - Any other file is a binary file. The page says so, and a button there
 #     shows the file's bytes in hexadecimal.
@@ -345,20 +354,42 @@ look(path; tree=true) = begin
   elseif tree && ext in ARTS
     return Buffer(path=path, view=:file)   # the image editor for the .art project file
   elseif !viewed(ext)
+    # A file of text shows its text. So does an empty file, like a .css file that was just made.
     shown = text_look(path)
     shown === nothing || return shown
   end
   Buffer(path=path, view=:file)
 end
 
-"The buffer that shows the text of the file at `path`, or nothing if the file isn't text"
+"""
+The buffer that shows the text of the file at `path`, or nothing if the file
+isn't text. The text of a file that the page changes is the file's lines as
+they are (see `editable_text`). Any other text shows with a tab as two spaces,
+and a very long line cut short.
+
+A file with a line of more than `MOST_LINE` characters, like a script that a
+tool squeezed onto one line, is only shown, with its long lines cut short, and
+the top bar says so. The colours of a line and the brackets that glow at the
+caret are worked out from the whole line, so a key in a line of a million
+characters took 40 seconds.
+"""
 text_look(path) = begin
+  lines = editable_text(path) ? text(path) : nothing
+  if lines !== nothing && !any(too_long, lines)
+    b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), view=:text, fixed=protected(path))
+    b.sent = b.told   # nothing has changed from outside yet
+    return b
+  end
   found = try reading(path, tidy=false, most=MOST_PAGE) catch; nothing end
   found === nothing && return nothing
   lines, more = found
-  Buffer(path=path, view=:text, lines=map(shown_line, lines),
-         about=more ? "First $(bytes(MOST_PAGE)) of $(bytes(filesize(path)))" : "")
+  about = more ? "First $(bytes(MOST_PAGE)) of $(bytes(filesize(path)))" :
+          any(too_long, lines) ? "Lines over $(commas(MOST_LINE)) characters are cut short" : ""
+  Buffer(path=path, view=:text, lines=map(shown_line, lines), about=about)
 end
+
+"True when the line `s` is longer than `MOST_LINE` characters"
+too_long(s::AbstractString) = ncodeunits(s) > MOST_LINE && length(s) > MOST_LINE
 
 """
 The ways that the file of `b` can show, from its lowest level to its highest,
@@ -371,8 +402,9 @@ file_views(b::Buffer) = begin
   (b.view in FILE_VIEWS && !isdir(b.path)) || return ()   # a folder that shows in the page has one way to show
   (json_page(b) || html_page(b) || term_page(b) || chat_page(b) || cut_page(b) || art_page(b) || pdf_page(b)) && return FILE_VIEWS
   ext = lowercase(splitext(b.path)[2])
-  ext in TABLES ? (text_file(b.path) ? FILE_VIEWS : ()) :
-  viewed(ext) || !text_file(b.path) ? () : FILE_VIEWS[1:3]
+  text_file(b.path) || return ()
+  # A file with a viewer of its own that's text, like an SVG picture, has its text under what the viewer shows
+  ext in TABLES || viewed(ext) ? FILE_VIEWS : FILE_VIEWS[1:3]
 end
 
 """
@@ -420,12 +452,7 @@ CSV file. A file that has no text shows as `look` shows it.
 look(path, view::Symbol) = begin
   view in (:file, :text) && table_edits(path) && return table_look(path, view)
   view == :text && lowercase(splitext(path)[2]) == ".pdf" && isfile(path) && return pdf_text_look(path)
-  if view == :text && lowercase(splitext(path)[2]) in (CUTS..., ARTS...) && isfile(path) && (filesize(path) == 0 || (filesize(path) <= MOST_PAGE && text_file(path)))
-    lines = text(path)
-    b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), view=:text, fixed=protected(path))
-    b.sent = b.told
-    return b
-  end
+  view == :text && editable_text(path) && return text_look(path)   # the text that the page changes, an empty file's too
   view == :bits && return Buffer(path=path, view=:bits, lines=bitlines(path), about=bits_about(path))
   view == :hex && return Buffer(path=path, view=:hex, lines=hexlines(path), about=hex_about(path))
   # A terminal's file is read each time, since its shell writes it while it shows
