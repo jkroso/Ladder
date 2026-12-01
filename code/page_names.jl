@@ -14,6 +14,7 @@
 @use "../window/app_updates" update_act! extensions_news extensions_act! update_news
 @use "../window/settings" Setting SETTINGS HIDINGS
 @use "../window/bar_hides" hiding_name
+@use "../blocks/chart" => Charts
 
 export page_getter, page_setter
 
@@ -123,6 +124,8 @@ sandbox(e) = begin
   Core.eval(m, :(const news_agents! = $(when -> (News.agents!(Symbol(when)); nothing))))
   Core.eval(m, :(const news_companion = $(() -> (reads!(e, :news); News.companion()))))
   Core.eval(m, :(const news_companion! = $(on -> (News.companion!(Bool(on)); nothing))))
+  # ... and `sparkline`, which draws a small line of numbers in a line of text, like !`sparkline("Signups")`
+  Core.eval(m, :(const sparkline = $(Charts.sparkline)))
   # ... and the names that code from the startup page adds
   foreach(f -> f(m, e), values(PAGE_NAMES))
   # The units that a sheet has, from Units.jl, so that code can work with lengths, times and so on: 12m * 2.4m.

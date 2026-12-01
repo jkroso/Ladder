@@ -291,7 +291,6 @@ end
   @test C.joined(C.chart(["y: %"]), parts, ["Cells", "Chips"]).x == "" && C.joined(C.chart(["y: %"]), parts, ["Cells", "Chips"]).y == "%"
 end
 
-
 @testset "a heatmap" begin
   # The kind has a name of its own, and is written back with it
   @test C.chart(["kind: heatmap"]).kind == :heatmap && C.chart(["heat map"]).kind == :heatmap
@@ -613,15 +612,6 @@ const USERS = [["Day", "Users", "Signups"],
                ["Sat", "2,190", "27"],
                ["Sun", "2,486", "34"]]
 
-const USERS = [["Day", "Users", "Signups"],
-               ["Mon", "2,120", "12"],
-               ["Tue", "2,310", "18"],
-               ["Wed", "2,250", "15"],
-               ["Thu", "2,400", "22"],
-               ["Fri", "2,380", "30"],
-               ["Sat", "2,190", "27"],
-               ["Sun", "2,486", "34"]]
-
 @testset "a sparkline" begin
   # The smooth line goes through each number and never past the numbers on either side of it
   xs, ys = [0.0, 1, 2, 3, 4], [0.0, 10, 10, 2, 8]
@@ -653,4 +643,24 @@ const USERS = [["Day", "Users", "Signups"],
   @test C.data(C.chart(["sparkline"]), [["Day", "Users"], ["Mon", "3"]], headed=true).problem == "A sparkline needs two numbers or more, one after the other."
   svg = C.svg(marks, 700, 200, colours=["#2a78d6", "#eb6834"], ink="#222", dim="#777", line="#ddd", surface="#fff")
   @test occursin("fill-opacity=\"0.12\"", svg) && occursin("stroke-opacity=\"0.3\"", svg) && occursin(">Wed</text>", svg)
+end
+
+@testset "a sparkline in a line of text" begin
+  # Numbers of its own, with what's written before and after them
+  s = C.sparkline(12, 18, nothing, 22)
+  @test s.values == [12, 18, nothing, 22] && isempty(s.column)
+  @test C.sparkline([2USD, 3USD]).after == " USD" && C.sparkline([2USD, 3USD]).values == [2, 3]
+  # Or a column of a table
+  s = C.sparkline("Signups")
+  @test s.column == "Signups" && isempty(s.values) && C.sparkline("Signups", from="Users").from == "Users"
+  @test C.has_column(s, USERS) && !C.has_column(C.sparkline("Visits"), USERS)
+  values, labels = C.spark_column(s, USERS)
+  @test values == [12, 18, 15, 22, 30, 27, 34] && labels[[1, end]] == ["Mon", "Sun"]
+  @test isempty(C.spark_column(C.sparkline("Visits"), USERS)[1])
+  # As a picture it's as big as the text around it, with a dot at its last number
+  svg = C.spark_svg(values, colour="#2a78d6", dim="#777", label="A sparkline of Signups")
+  @test occursin("width=\"4.5em\" height=\"0.8em\"", svg) && occursin("<polyline", svg) && occursin("<circle", svg)
+  @test occursin("aria-label=\"A sparkline of Signups\"", svg)
+  # Too few numbers are a quiet dash
+  @test occursin("<line", C.spark_svg([3.0], colour="#2a78d6", dim="#777")) && !occursin("<polyline", C.spark_svg(Union{Nothing,Float64}[], colour="#2a78d6", dim="#777"))
 end

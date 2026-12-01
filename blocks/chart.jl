@@ -1628,6 +1628,87 @@ sparklines(d::Data, wide::Real, tall::Real, measure; at::Int=0) = begin
   marks
 end
 
+# --- a sparkline in a line of text --------------------------------------------------------
+#
+# Inline code that calls `sparkline` draws a small line in a line of text, as
+# big as a word: !`sparkline("Signups")` draws the column of that name of the
+# first table of the page that has one, or of the table under the heading that
+# `from` names. !`sparkline(12, 18, 15)` draws numbers of its own. Ladder draws
+# it in the window, and a page of HTML has it as a picture: see `spark_svg`.
+
+"What `sparkline` makes: its own numbers, or the column `column` of a table of the page, under the heading `from` or of the first table that has that column"
+struct Sparkline
+  values::Vector{Union{Nothing,Float64}}   # its own numbers, or none when it draws a column
+  column::String
+  from::String
+  before::String   # what's written before each of its own numbers, like $, and after them, like m
+  after::String
+end
+
+"""
+A small line of numbers to show in a line of text, as big as a word. Give it
+the numbers, like `sparkline(12, 18, 15)` or `sparkline(weights)`, or the
+name of a column of a table of the page, like `sparkline("Signups")`. With
+`from`, the table is the one under that heading.
+"""
+sparkline(values::AbstractVector) = begin
+  read = [x === nothing || x === missing ? nothing : reading(x) for x in values]
+  known = filter(!isnothing, read)
+  mark(k) = (m = unique(r[k] for r in known); length(m) == 1 ? m[1] : "")
+  Sparkline(Union{Nothing,Float64}[r === nothing ? nothing : r[1] for r in read], "", "", mark(2), mark(3))
+end
+sparkline(values...) = sparkline(collect(values))
+sparkline(column::AbstractString; from::AbstractString="") = Sparkline(Union{Nothing,Float64}[], String(column), String(from), "", "")
+
+"True when the first row of the cells `rows` of a table names the column of the sparkline `s`"
+has_column(s::Sparkline, rows) = !isempty(rows) && any(cell -> same(cell, s.column), rows[1])
+
+"""
+The numbers of the sparkline `s` in a table with the cells `rows`, as `data`
+reads a table: the numbers, the name of each one's row, and what's written
+before and after them. A column that the table hasn't got, or that has no
+numbers, gives none.
+"""
+spark_column(s::Sparkline, rows; headed::Bool=true, by_first::Bool=false, values=nothing) = begin
+  d = data(Chart(:lines, "", "", [s.column], "", Vector{String}[], String[]), rows; headed, by_first, values)
+  isempty(d.problem) && !isempty(d.series) || return (Union{Nothing,Float64}[], String[], "", "")
+  (d.series[1].values, d.labels, d.before, d.after)
+end
+
+"Where the numbers `values` of a sparkline go in a box `wide` by `tall`: a function that gives the x of each row, and one that gives the y of a number"
+spark_place(values, wide::Real, tall::Real) = begin
+  known = [v for v in values if v !== nothing]
+  lo, hi = isempty(known) ? (0.0, 1.0) : extrema(known)
+  inset = 2.5   # so that the dot at an end isn't cut
+  n = length(values)
+  x(i) = n > 1 ? inset + (i - 1) / (n - 1) * (wide - 2inset) : wide / 2
+  y(v) = hi > lo ? inset + (hi - v) / (hi - lo) * (tall - 2inset) : tall / 2
+  x, y
+end
+
+const SPARK_WIDE = 4.5   # how wide a sparkline in a line of text is, in sizes of the text
+const SPARK_TALL = 0.8   # and how tall: as tall as the text's capitals
+
+"""
+A sparkline of `values` as an SVG picture, to stand in a line of text: a
+smooth line in `colour` with a dot at its last number. It's as big as the
+text around it, so it grows with it. `dim` is the colour of the dash that
+stands for too few numbers, and `label` says what the picture shows.
+"""
+spark_svg(values; colour, dim, label="") = begin
+  wide, tall = 10SPARK_WIDE, 10SPARK_TALL
+  c = coord
+  head = "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"spark\" viewBox=\"0 0 $(c(wide)) $(c(tall))\" width=\"$(SPARK_WIDE)em\" height=\"$(SPARK_TALL)em\" " *
+         "style=\"vertical-align:-0.05em\" role=\"img\" aria-label=\"$(xml(label))\">"
+  rows = [i for i in eachindex(values) if values[i] !== nothing]
+  length(rows) < 2 && return head * "<line x1=\"0\" y1=\"$(c(tall / 2))\" x2=\"$(c(wide))\" y2=\"$(c(tall / 2))\" stroke=\"$dim\" stroke-opacity=\"0.5\" stroke-width=\"0.6\"/></svg>"
+  x, y = spark_place(values, wide, tall)
+  line = smooth(Float64[x(i) for i in rows], Float64[y(values[i]) for i in rows])
+  points = join(("$(c(p[1])),$(c(p[2]))" for p in line), " ")
+  head * "<polyline points=\"$points\" fill=\"none\" stroke=\"$colour\" stroke-width=\"0.9\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>" *
+    "<circle cx=\"$(c(x(rows[end])))\" cy=\"$(c(y(values[rows[end]])))\" r=\"1.2\" fill=\"$colour\"/></svg>"
+end
+
 """
 The mark that stands for a number at the place `(x, y)`, or nothing. A bar
 counts for the whole height of the chart over and under it, and a dot for a
@@ -2294,8 +2375,6 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
       println(out, "<polyline points=\"$(through(chevron(m)))\" fill=\"none\" stroke=\"$dim\" stroke-width=\"1.3\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>")
     elseif m.kind == :arc
       println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"$(round(m.size, digits=2))\" stroke=\"$surface\" stroke-width=\"$(arc_gap(m))\" stroke-linejoin=\"round\"/>")
-    elseif m.kind == :area
-      println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"0.12\"/>")
     elseif m.kind == :area
       println(out, "<polygon points=\"$(through(m.points))\" fill=\"$colour\" fill-opacity=\"0.12\"/>")
     elseif m.kind == :words

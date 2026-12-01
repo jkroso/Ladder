@@ -909,6 +909,8 @@ Sat | 2,190 | 27
 Sun | 2,486 | 34
 ```
 
+A sparkline can stand in a line of text too, as big as a word. Inline code that calls `sparkline` draws one, like the sales of the first table of this section, which went !`sparkline("Sales", from="Charts")` from July to October. It draws the column of that name, of the first table of the page that has one, or of the table under the heading that `from` names. It changes when the table does. `sparkline(12, 18, 15, 22)` draws numbers of its own. Move the mouse along it to see each number.
+
 A treemap shows what a whole is made of. Each row has a box as big as its number. The columns of words at the left of the table are groups, the biggest first, like a region and then its countries. Each group has a pale box with its name and its total, and the boxes of its rows are inside it. An empty cell in a group's column is in the group of the row above it.
 
 | Region | Country | Sales | Growth |
