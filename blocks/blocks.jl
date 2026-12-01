@@ -25,7 +25,7 @@
 
 export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, block_make, block_insert,
        block_is_code, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
-       block_names, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
+       block_names, block_names_version, block_names_whole, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_part!, part!, BlockButton, PlanButton, block_button!, block_look, block_bar, block_note,
        BLOCK_ROUND, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named
@@ -109,6 +109,15 @@ block_tables!(T, e, i::Int, t::Int, under::AbstractString, out) = nothing
 
 "Named values contributed by a block of type `T` for sheets and inline sums"
 block_names(T, lines) = Tuple{String,String}[]
+
+"Named values contributed by the `n`th block of type `T` on the page `e` (defaults to `block_names(T, lines)`)"
+block_names(T, e, lines, n::Int) = block_names(T, lines)
+
+"Version of dynamic values contributed by the `n`th block of type `T` on `e` (0 for static blocks)"
+block_names_version(T, e, n::Int) = UInt(0)
+
+"True when a block of type `T` gives its dynamic values to sheets above it as well as below it (like a 3D design's measured mass)"
+block_names_whole(T) = false
 
 "Map places contributed by a block of type `T`"
 block_places(T, lines) = @NamedTuple{name::String, place::String, line::Int}[]

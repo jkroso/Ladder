@@ -363,17 +363,19 @@ inline_tick!(e) = begin
   b = e.buf
   b.view == :markdown || return e
   wanted!(e)
+  ver = block_names_ver(e)
   key = (:inline_seen, b.path)
   seen = get(e.nodes, key, nothing)
-  seen !== nothing && seen[1] == b.version && return e
+  seen !== nothing && seen[1] == b.version && seen[5] == ver && return e
   codes = inline_codes(e, b)
   also = inline_given!(e)
   gave, gone = forget_gone!(e, seen === nothing ? nothing : get(seen, 4, nothing))
-  e.nodes[key] = (b.version, codes, also, gave)
+  e.nodes[key] = (b.version, codes, also, gave, ver)
   seen === nothing && return e
-  (also == seen[3] && isempty(gone)) || (CODE_RUNS[] += 1)   # a name has a new value, or none, so the page's `check` blocks run again
-  (codes == seen[2] && also == seen[3] && isempty(gone)) && return e
-  from = also == seen[3] ? something(findfirst(i -> i > length(seen[2]) || seen[2][i] != codes[i], eachindex(codes)), length(codes) + 1) : 1
+  (also == seen[3] && isempty(gone) && ver == seen[5]) || (CODE_RUNS[] += 1)   # a name has a new value, or none, so the page's `check` blocks run again
+  ver == seen[5] || (sums_run[] += 1; touch!(e))                                # dynamic block measurements (like a 3D design's mass) changed: sheets re-evaluate
+  (codes == seen[2] && also == seen[3] && isempty(gone) && ver == seen[5]) && return e
+  from = (also == seen[3] && ver == seen[5]) ? something(findfirst(i -> i > length(seen[2]) || seen[2][i] != codes[i], eachindex(codes)), length(codes) + 1) : 1
   counts = Dict{String,Int}()
   # The names that the page's sums and sheets give, and the ones that went
   names = Set{Symbol}(Iterators.flatten((filter(!isnothing, sum_name.(codes)), (Symbol(ident(name)) for (name, _) in page_given(e)), gone)))

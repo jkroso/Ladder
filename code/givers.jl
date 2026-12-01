@@ -16,7 +16,7 @@
 @use "../blocks/columns_view" item_under
 @use "./run_code" made_workspace
 
-export NO_GIVERS, block_givers!, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
+export NO_GIVERS, block_givers!, block_names_ver, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
        inline_given!, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
        value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any, want!, wanted!
 
@@ -92,20 +92,50 @@ givers(e, name::AbstractString) = get(name_givers(e), name, NO_GIVERS)
 
 const NO_GIVERS = Tuple{Pos,Pos}[]
 
+"Combined version of any dynamic block values on the page of `e` (e.g. a 3D SolidCraft design's measured mass)"
+block_names_ver(e) = begin
+  b = e.buf
+  ks = kinds(b)
+  counts = Dict{String,Int}()
+  h = UInt(0)
+  i = 1
+  while i <= length(ks)
+    k = ks[i]
+    if k.kind == Kind.fence && k.level == 0
+      t = codeblock(b, i)[2]
+      if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
+        if haskey(BLOCKS, k.lang)
+          n = counts[k.lang] = get(counts, k.lang, 0) + 1
+          v = block_names_version(BLOCKS[k.lang], e, n)
+          v == UInt(0) || (h = hash((k.lang, n, v), h))
+        end
+        i = t
+      end
+    end
+    i += 1
+  end
+  h
+end
+
 "`givers` for each name of the page. They're found again when the page has changed."
 name_givers(e) = begin
   b = e.buf
-  get!(e.flows, (:name_givers, b.path, b.version)) do
+  ver = block_names_ver(e)
+  get!(e.flows, (:name_givers, b.path, b.version, ver)) do
     out = Dict{String,Vector{Tuple{Pos,Pos}}}()
     give!(name, from, to) = push!(get!(() -> Tuple{Pos,Pos}[], out, name), (from, to))
     ks = kinds(b)
+    counts = Dict{String,Int}()
     i = 1
     while i <= length(ks)
       k = ks[i]
       if k.kind == Kind.fence && k.level == 0
         t = codeblock(b, i)[2]
         if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-          haskey(BLOCKS, k.lang) && block_givers!(give!, e, k.lang, i, t)
+          if haskey(BLOCKS, k.lang)
+            n = counts[k.lang] = get(counts, k.lang, 0) + 1
+            block_givers!(give!, e, k.lang, i, t, n)
+          end
           i = t
         end
       elseif !(k.kind in (Kind.fence, Kind.code))
@@ -132,10 +162,12 @@ line `i` to line `t`, gives. A sum uses the name of a row as Julia knows it:
 \"Wall length\" is `wall_length`. The place is the start of the first line
 of the block that starts with the name, or else has it, or else the block's first line.
 """
-block_givers!(give!, e, lang, i::Int, t::Int) = begin
+block_givers!(give!, e, lang, i::Int, t::Int, n::Int=1) = begin
   lines = e.buf.lines[i+1:t-1]
   isempty(lines) && return
-  for (name, _) in get!(() -> block_names(BLOCKS[lang], lines), e.flows, (:block_names, lang, lines))
+  T = BLOCKS[lang]
+  names = block_names_version(T, e, n) == UInt(0) ? get!(() -> block_names(T, e, lines, n), e.flows, (:block_names, lang, lines)) : block_names(T, e, lines, n)
+  for (name, _) in names
     id = ident(name)
     isempty(id) && continue
     low = lowercase(strip(name))
@@ -358,23 +390,30 @@ list, and the code and the ordinal that `made` keeps the sum by.
 """
 given_and_sums(e, upto::Int, sums::Bool) = begin
   b = e.buf
-  get!(e.flows, (:given_sums, b.path, b.version, upto, sums)) do
+  ver = block_names_ver(e)
+  get!(e.flows, (:given_sums, b.path, b.version, upto, sums, ver)) do
     out = Tuple{String,String}[]
     spots = Tuple{Int,String,Int}[]
     ks = kinds(b)
+    counts = Dict{String,Int}()
     i = 1
-    while i <= length(ks) && i < upto
+    while i <= length(ks)
       k = ks[i]
       if k.kind == Kind.fence && k.level == 0
         t = codeblock(b, i)[2]
         if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-          if t < upto && haskey(BLOCKS, k.lang)
-            got = get!(() -> block_names(BLOCKS[k.lang], b.lines[i+1:t-1]), e.flows, (:block_names, k.lang, b.lines[i+1:t-1]))
-            isempty(got) || append!(out, got)
+          if haskey(BLOCKS, k.lang)
+            n = counts[k.lang] = get(counts, k.lang, 0) + 1
+            T = BLOCKS[k.lang]
+            if t < upto || block_names_whole(T)
+              lines = b.lines[i+1:t-1]
+              got = block_names_version(T, e, n) == UInt(0) ? get!(() -> block_names(T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : block_names(T, e, lines, n)
+              isempty(got) || append!(out, got)
+            end
           end
           i = t
         end
-      elseif sums && !(k.kind in (Kind.fence, Kind.code))
+      elseif i < upto && sums && !(k.kind in (Kind.fence, Kind.code))
         for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
           push!(out, (name, expr))
           push!(spots, (length(out), code, ordinal(e, i, col, code)))
@@ -408,7 +447,8 @@ sheet_given(e, upto::Int) = begin
   b = e.buf
   given, spots = given_and_sums(e, upto, true)
   foreach(((_, code, n),) -> made(e, code, n), spots)
-  get!(e.flows, (:sheet_given, b.path, b.version, upto, sums_run[])) do
+  ver = block_names_ver(e)
+  get!(e.flows, (:sheet_given, b.path, b.version, upto, sums_run[], ver)) do
     values = get(e.nodes, (:sum_values, b.path), nothing)
     out = Tuple{String,Any}[given...]
     values === nothing && return out

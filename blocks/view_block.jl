@@ -44,7 +44,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe focus with_theme handled cursor redraw_in! MouseScroll STLViewer VideoPlayer
 @use "../html" html
 @use "../markdown" words
-@use "./sheet" shown
+@use "./sheet" shown ident
 @use "../web/browser" => Browsers
 @use "../files/remote" => Remote
 @use "../cad/view" => Designs
@@ -422,6 +422,57 @@ view_html(e, v::ViewBlock) = begin
   shown = replace(name, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
   ispicture(v.target) && return "<p><img src=\"$shown\" style=\"max-width:100%\"></p>"
   "<p><a href=\"$shown\">$shown</a></p>"
+end
+
+"The `Designs.DesignView` of the `n`th `view` block on the page `e`, or nothing"
+view_design(e, n::Int) = begin
+  v = get(e.nodes, (:block, VIEW_BLOCK, e.buf.path, n), nothing)
+  (v isa ViewBlock && v.crumb !== nothing && v.crumb.viewer isa Designs.DesignView) ? (v, v.crumb.viewer) : nothing
+end
+
+"The measured physical properties of the `n`th `view` block's SolidCraft design on `e`, as `(stem, props)`, or nothing"
+view_design_props(e, n::Int) = begin
+  got = view_design(e, n)
+  got === nothing && return nothing
+  v, dv = got
+  m = dv.model
+  m === nothing && return nothing
+  p = Designs.Designs.properties(m)
+  p === nothing && return nothing
+  stem = ident(splitext(basename(v.target))[1])
+  isempty(stem) ? nothing : (stem, p)
+end
+
+block_names_whole(::Type{ViewBlock}) = true
+
+block_names_version(::Type{ViewBlock}, e, n::Int) = begin
+  got = view_design_props(e, n)
+  got === nothing ? UInt(0) : hash(got)
+end
+
+block_names(::Type{ViewBlock}, e, lines, n::Int) = begin
+  got = view_design_props(e, n)
+  got === nothing && return Tuple{String,String}[]
+  stem, p = got
+  out = Tuple{String,String}[]
+  parts = String[]
+  if p.mass_g !== nothing
+    mass = p.mass_g >= 1000 ? "$(round(p.mass_g / 1000, digits=2))kg" : "$(round(p.mass_g, digits=1))g"
+    push!(parts, "mass = $mass")
+    push!(out, ("$stem mass", mass))
+  end
+  if p.volume_mm3 !== nothing
+    vol = "$(round(p.volume_mm3 / 1000, digits=1))cm^3"
+    push!(parts, "volume = $vol")
+    push!(out, ("$stem volume", vol))
+  end
+  if p.area_mm2 !== nothing
+    area = "$(round(p.area_mm2 / 1e6, digits=2))m^2"
+    push!(parts, "area = $area")
+    push!(out, ("$stem area", area))
+  end
+  isempty(parts) || pushfirst!(out, (stem, "(" * join(parts, ", ") * ")"))
+  out
 end
 
 BLOCKS[VIEW_BLOCK] = ViewBlock

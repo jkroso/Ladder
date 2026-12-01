@@ -57,13 +57,14 @@ mutable struct Model
   said::String                      # what went wrong with the last change, or ""
   read::Float64                     # when the file had last changed, as it was opened or saved
   parameters::Vector{Any}           # every parameter, as `parameters.list` gives them: the user's, and the lengths of the steps, like d1
+  properties::JSON.Object           # the design's physical properties (`mass_g`, `volume_mm3`, `area_mm2`), as `component.properties` gives them
   joined::Dict{Int,Int}             # where several steps that can be taken back are one change: how many there are, by how many steps could be taken back after them
   rejoined::Dict{Int,Int}           # the same for steps that can be done again, by how many could be done again before them
 end
 
 Model(path) = Model(path, nothing, "", "", JSON.Object(), Shape[], nothing, Dict{String,Vec3}(), Dict{String,Float64}(), Any[],
                     Any[], nothing, true, false, Any[], 0, nothing,
-                    Dict{Int,JSON.Object}(), Any[], Dict{String,JSON.Object}(), 0, 0, "", 0.0, Any[], Dict{Int,Int}(), Dict{Int,Int}())
+                    Dict{Int,JSON.Object}(), Any[], Dict{String,JSON.Object}(), 0, 0, "", 0.0, Any[], JSON.Object(), Dict{Int,Int}(), Dict{Int,Int}())
 
 """
 Open the design at `path`. With no SolidCraft on this Mac, the model says so
@@ -95,6 +96,19 @@ open_design(path::AbstractString; changes=Dict{String,String}()) = begin
   vary!(m, changes)
   refresh!(m)
   finalizer(close!, m)
+end
+
+"The design's physical properties (`mass_g`, `volume_mm3`, `area_mm2`), or nothing until SolidCraft has measured it"
+properties(m::Model) = begin
+  total = get(m.properties, "total", nothing)
+  total isa JSON.Object || return nothing
+  mass = get(total, "mass_g", nothing)
+  vol = get(total, "volume_mm3", nothing)
+  area = get(total, "area_mm2", nothing)
+  (mass isa Real || vol isa Real || area isa Real) || return nothing
+  (mass_g = mass isa Real ? Float64(mass) : nothing,
+   volume_mm3 = vol isa Real ? Float64(vol) : nothing,
+   area_mm2 = area isa Real ? Float64(area) : nothing)
 end
 
 "The design's lists as its file at `path` has them, or nothing when the file can't be read"
@@ -201,6 +215,15 @@ refresh!(m::Model; then=nothing) = free(m) do
       Engines.call!(e, "execute", JSON.Object("command" => "parameters.list", "params" => JSON.Object())) do list, _
         (n == m.asked && m.engine === e) || return
         list isa JSON.Object && get(list, "parameters", nothing) isa Vector && (m.parameters = list["parameters"]; m.version += 1)
+      end
+      # Physical properties (mass, volume, area) so pages showing this design can read them back
+      if isempty(bodies(m))
+        isempty(m.properties) || (m.properties = JSON.Object(); m.version += 1)
+      else
+        Engines.call!(e, "execute", JSON.Object("command" => "component.properties", "params" => JSON.Object())) do props, _
+          (n == m.asked && m.engine === e) || return
+          props isa JSON.Object && (m.properties = props; m.version += 1)
+        end
       end
     else
       problem === nothing || (m.said = problem)
