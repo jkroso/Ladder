@@ -3901,7 +3901,8 @@ function _segmented(v::VideoView, key, options, current; act, off::Bool=false, i
       Box((grow_w ? (width(grow=grow),) : ())..., height(20px), padding(7px, 0px), radius(4px), background(bg),
           on ? border(1px, :solid, faded(t.line, 0.9)) : border(1px, :solid, CLEAR),
           Alignment.Center, justify=Alignment.Center,
-        icons ? Icon(lbl, size=12px, color=ink) : words(lbl, 10.5px; color=ink, weight=on ? "Semibold" : "Medium"))
+        # The words are in a Box as wide as they are, so they sit in the middle. A bare Text takes the whole button and starts at its left.
+        icons ? Icon(lbl, size=12px, color=ink) : Box(words(lbl, 10.5px; color=ink, weight=on ? "Semibold" : "Medium")))
     end
   end
   Row((grow_w ? (width(grow=grow),) : ())..., height(24px), padding(2px), child_gap=2px, radius(6px),

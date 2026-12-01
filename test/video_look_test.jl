@@ -401,6 +401,13 @@ end
   v.selected = ["title"]
   frames()
 
+  # The words of a choice button are in its middle
+  for key in ((:insp_trk, "v2"), (:insp_weight, 700))
+    button = rect(v.parts[key])
+    inner = button.children[1]
+    @test num(inner.left) + num(inner.width) / 2 ≈ num(button.left) + num(button.width) / 2 atol=1
+  end
+
   # A drag along a slider changes the value as it goes, and makes one step of undo
   track = rail(v.parts[(:insp_slider, :opacity)])
   right, y = num(track.left) + num(track.width), num(track.top) + 1.0
