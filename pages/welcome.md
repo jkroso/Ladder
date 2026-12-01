@@ -953,36 +953,39 @@ Sun | 2,486 | 34
 
 A sparkline can stand in a line of text too, as big as a word. Inline code that calls `sparkline` draws one, like the sales of the first table of this section, which went !`sparkline("Sales", from="Charts")` from July to October. It draws the column of that name, of the first table of the page that has one, or of the table under the heading that `from` names. It changes when the table does. `sparkline(12, 18, 15, 22)` draws numbers of its own. Move the mouse along it to see each number.
 
-A treemap shows what a whole is made of. Each row has a box as big as its number. The columns of words at the left of the table are groups, the biggest first, like a region and then its countries. Each group has a pale box with its name and its total, and the boxes of its rows are inside it. An empty cell in a group's column is in the group of the row above it.
+A treemap shows what a whole is made of. Each row has a box as big as its number. The columns of words at the left of the table are groups, the biggest first, like a folder and its subfolders. Each group has a pale box with its name and its total, and the boxes of its rows are inside it. An empty cell in a group's column is in the group of the row above it.
 
-| Region | Country | Sales | Growth |
+| Folder | Subfolder | Size | Growth |
 |---|---|---|---|
-| Americas | United States | $9,400 | 12% |
-| | Canada | $2,000 | 20% |
-| | Brazil | $1,200 | 35% |
-| Europe | Germany | $4,100 | 40% |
-| | United Kingdom | $3,900 | 22% |
-| | France | $2,200 | 8% |
-| Asia Pacific | Japan | $2,800 | 30% |
-| | Australia | $1,700 | 15% |
-| | India | $1,500 | 60% |
+| Media | Photos | 138 GB | 24% |
+| | Videos | 94 GB | 42% |
+| | Music | 28 GB | 6% |
+| Applications | Games | 74 GB | 35% |
+| | Xcode | 46 GB | 18% |
+| | Creative | 26 GB | 10% |
+| Documents | Projects | 58 GB | 50% |
+| | Downloads | 42 GB | 62% |
+| | Mail | 24 GB | 4% |
+| System | Backups | 48 GB | 14% |
+| | macOS | 34 GB | 8% |
+| | Caches | 22 GB | 56% |
 
 ```chart
 kind: treemap
-title: Sales by region
+title: Hard drive space
 ```
 
-The second column of numbers shades the boxes: the stronger the colour, the more that country grew. The key under the chart says how. Click a group to open it, and its boxes grow to fill the chart. Click All regions, over the chart, to go back out. Move the mouse over a box to see its number and its share.
+The second column of numbers shades the boxes: the stronger the colour, the more that folder grew. The key under the chart says how. Click a group to open it, and its boxes grow to fill the chart. Click All folders, over the chart, to go back out. Move the mouse over a box to see its number and its share.
 
-A sunburst shows the same groups as rings. The inner ring has an arc for each region, as long as its number. The ring outside it has the countries of each region, in the region's colour. The middle says what they all come to. Click an arc of a region to open it, and click the middle to go back out:
+A sunburst shows the same groups as rings. The inner ring has an arc for each folder, as long as its number. The ring outside it has its subfolders, in the folder's colour. The middle says what they all come to. Click an arc of a folder to open it, and click the middle to go back out:
 
 ```chart
 kind: sunburst
-title: Sales by region
-show: Sales
+title: Hard drive space
+show: Size
 ```
 
-When the groups aren't the columns at the left, `by: Region, Country` names them, the biggest first.
+When the groups aren't the columns at the left, `by: Folder, Subfolder` names them, the biggest first.
 
 A doughnut is a sunburst with one ring. A table with no groups makes a ring of its rows, as a pie does, with their total in the middle. A table with groups makes a ring of its groups, and a click on one opens it. This one holds its own rows:
 
