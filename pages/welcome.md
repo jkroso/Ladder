@@ -800,7 +800,7 @@ A code block in the language `chart` draws the numbers of a table. It draws the 
 title: Sales and costs
 ```
 
-The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a ridgeline, a violin chart, a waffle, a slope chart, a treemap, a sunburst or sparklines. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
+The first button at its top makes it bars, lines, a pie, a doughnut, a heatmap, a ridgeline, a violin chart, a box plot, a waffle, a slope chart, a treemap, a sunburst or sparklines. The button after the table's name ticks the columns that it draws. Change a number in the table, and the chart changes with it. Move the mouse over a bar to see its number. The buttons show while the mouse is on the chart, and at other times the title has the whole bar.
 
 A line in the block can say more. `show: Sales` draws only that column. `by: Month` names the column whose words go under the bars. `from: Spreadsheets` draws the first table under that heading. A chart can hold its own rows too, with a `|` between the cells. To see the block's lines, hold ⌥ and click the chart.
 
@@ -881,6 +881,26 @@ Old phone | New phone | Laptop
 3.3 | 1.5 | 0.8
 4.6 | 1.4 | 0.9
 3.0 | 2.4 | 1.1
+3.5 | 1.3 | 0.8
+```
+
+A box plot shows the same with a box for each column. The box holds the middle half of its numbers, and the line across it is the median. A whisker goes out from each end of the box to the least number and the most that aren't far from the rest. A number further out is a dot of its own, like the old phone that took 9.8 seconds once. Move the mouse over a box or a dot to see its numbers.
+
+```chart
+kind: box plot
+title: Seconds to open the app
+y: Seconds
+
+Old phone | New phone | Laptop
+3.4 | 1.4 | 0.9
+2.9 | 1.2 | 0.8
+4.1 | 1.6 | 1.0
+3.1 | 1.3 | 0.7
+3.8 | 1.9 | 0.9
+2.7 | 1.1 | 1.1
+3.3 | 1.5 | 0.8
+9.8 | 1.4 | 0.9
+3.0 | 1.8 | 1.1
 3.5 | 1.3 | 0.8
 ```
 

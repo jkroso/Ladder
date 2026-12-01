@@ -160,3 +160,35 @@ end
   d = C.data(C.chart(["kind: ridgeline"]), DAYS, headed=true)
   @test C.own_height(d, :ridgeline) == C.ridge_height(d)
 end
+
+@testset "a box plot" begin
+  c = C.chart(["kind: box plot"])
+  @test c.kind == :boxplot && C.chart(["boxplot"]).kind == :boxplot && C.chart(["kind: box"]).kind == :boxplot && C.written(c) == ["kind: box plot"]
+  # Tukey's whiskers: the least number and the most within one and a half times the height of the middle half
+  @test C.whiskers([1.0, 2, 3, 4, 5]) == (1.0, 5.0) && C.whiskers([1.0, 2, 3, 4, 20]) == (1.0, 4.0)
+  d = C.data(c, DAYS, headed=true)
+  @test C.ridge_lines(d) == ["Jan", "Jul"] && (d.x, d.y) == ("Month", "High") && C.own_height(d, :boxplot) == C.violin_tall(d)
+  marks = C.plot(d, :boxplot, 600, C.violin_tall(d), measure)
+  jan, jul = filter(m -> m.kind == :box, marks)
+  # A box goes from its third quartile at the top down to its first, with its median between and its whiskers outside
+  @test jan.at[2] < jan.points[1][2] < jan.at[2] + jan.at[4] && jan.points[3][2] <= jan.at[2] && jan.points[2][2] >= jan.at[2] + jan.at[4]
+  @test jul.points[1][2] < jan.points[1][2] && jan.at[3] == C.BOX_WIDE && !any(m -> m.style == :far, marks)
+  @test C.said(d, jan) == "Jan:  median 3.5°  ·  middle half 2.75° to 4.25°  ·  8 numbers"
+  @test C.hit(marks, jan.at[1] + 2, jan.points[1][2]) === jan && C.hit(marks, 2, jan.points[1][2]) === nothing
+  # A number far from the others is a dot of its own, over its box, and the mouse can point at it
+  far = C.data(c, [["Mon", "Tue"], ["31", "36"], ["29", "33"], ["34", "38"], ["33", "35"], ["30", "37"], ["60", "34"]], headed=true)
+  marks = C.plot(far, :boxplot, 600, 300, measure)
+  dot = only(m for m in marks if m.style == :far)
+  mon = first(m for m in marks if m.kind == :box)
+  @test dot.series == 1 && dot.at[1] ≈ mon.at[1] + mon.at[3] / 2 && dot.at[2] < mon.points[3][2]
+  @test C.hit(marks, dot.at[1] + 2, dot.at[2] + 2) === dot && C.said(far, dot) == "Mon:  60, far from the others"
+  @test C.said(far, mon) == "Mon:  median 32  ·  middle half 30.25 to 33.75  ·  6 numbers  ·  1 far from the others"
+  # Two towns have a tab each, and a box keeps its place from one tab to the other
+  both = C.data(c, BOTH, headed=true)
+  @test C.tabs(both, :boxplot) == [("Zurich", [1]), ("Lisbon", [2])]
+  zurich, lisbon = (filter(m -> m.kind == :box, C.plot(both, :boxplot, 600, 300, measure; tab=k)) for k in 1:2)
+  @test [m.at[1] for m in zurich] == [m.at[1] for m in lisbon] && all(k -> lisbon[k].points[1][2] < zurich[k].points[1][2], 1:2)
+  look = (colours=["#2a78d6", "#eb6834"], ink="#222", dim="#777", line="#ddd", surface="#fff")
+  picture = C.svg(marks, 600, 300; look...)
+  @test count("<rect", picture) >= 2 && occursin("<circle", picture) && occursin(">Mon</text>", picture)
+end

@@ -1,7 +1,7 @@
-# The view of a `chart` block: a table's numbers as bars, as lines, as a pie, as a heatmap, as ridges or as violins
+# The view of a `chart` block: a table's numbers as bars, as lines, as a pie, as a heatmap, as ridges, as violins or as boxes
 #
 # A code block in the language `chart` draws the numbers of a table of the
-# page as bars, as lines, as a pie, as a heatmap, as ridges or as violins. chart.jl says how the block is written,
+# page as bars, as lines, as a pie, as a heatmap, as ridges, as violins or as boxes. chart.jl says how the block is written,
 # and works out where each bar goes. A drop-down at the top of the chart
 # chooses its kind, and another ticks the columns that it draws. The mouse
 # over a bar, a dot, a slice or a square says its number.
@@ -178,19 +178,19 @@ chart_measure(text, size) = num(measure(Face(SANS, "", px(size), colours.ink, fa
 
 "The kinds of chart: the icon of each one, and its name in the list of kinds"
 const CHART_KINDS = ((:bars, "bar-chart", "Bars"), (:lines, "graph-up", "Lines"), (:pie, "pie-chart", "Pie"), (:doughnut, "life-preserver", "Doughnut"), (:heatmap, "grid-3x3-gap", "Heatmap"),
-                     (:ridgeline, "water", "Ridgeline"), (:violin, "symmetry-vertical", "Violin"),
+                     (:ridgeline, "water", "Ridgeline"), (:violin, "symmetry-vertical", "Violin"), (:boxplot, "align-center", "Box plot"),
                      (:waffle, "grid-fill", "Waffle"), (:slope, "shuffle", "Slope"),
                      (:treemap, "grid-1x2", "Treemap"), (:sunburst, "bullseye", "Sunburst"),
                      (:sparkline, "activity", "Sparkline"))
 const CHART_MENU = :chart_menu   # the key of the list that a button at the top of a chart opens
 push!(BLOCK_ICONS, "grid-fill", "shuffle", "grid-1x2", "bullseye", "life-preserver")
 push!(BLOCK_ICONS, "activity")
-push!(BLOCK_ICONS, "list-check", "square", "check2-square", "chevron-down", "grid-3x3-gap", "water", "symmetry-vertical")
+push!(BLOCK_ICONS, "list-check", "square", "check2-square", "chevron-down", "grid-3x3-gap", "water", "symmetry-vertical", "align-center")
 
 """
 A button at the top of a chart that opens a list under it. One is for the
 kind of chart, and shows the icon of the kind that it is now. Its list makes
-the chart bars, lines, a pie, a heatmap, a ridgeline, a violin chart, a waffle or a slope chart. The other is for the columns of numbers. Its
+the chart bars, lines, a pie, a heatmap, a ridgeline, a violin chart, a box plot, a waffle or a slope chart. The other is for the columns of numbers. Its
 list has a tick box for each column of the table, and the chart draws the
 columns that are ticked. Each button is only an icon, so the title has room.
 """
@@ -363,7 +363,7 @@ describe(v::ChartView) = begin
     title = isempty(v.spec.title) ? () : (Row(width(grow=grow), height(grow=grow), padding(6px, 0px), Alignment.Center, clip=true,
                                               Box(label(v.spec.title, 13px, weight="Semibold"))),)
     buttons = chart_buttons_shown(v)
-    # A waffle, a slope chart, a ridgeline or a violin chart that switches between columns or tables has its tabs at the right of the bar
+    # A waffle, a slope chart, a ridgeline, a violin chart or a box plot that switches between columns or tables has its tabs at the right of the bar
     switch = chart_tabs(v, d)
     gap = isempty(title) && !isempty(switch) ? (Box(width(grow=grow)),) : ()
     bar = buttons ?
@@ -393,7 +393,7 @@ end
 
 describe(a::PlotArea) = Box(width(grow=grow), height(plot_height(a.of)))
 
-"How tall the chart `v` is: a pie, bars and lines with room for the names of their axes, a heatmap as tall as its squares make it, a ridgeline, a waffle or a slope chart with room for each row, a violin chart, or sparklines with a row for each few columns"
+"How tall the chart `v` is: a pie, bars and lines with room for the names of their axes, a heatmap as tall as its squares make it, a ridgeline, a waffle or a slope chart with room for each row, a violin chart or a box plot, or sparklines with a row for each few columns"
 plot_height(v::ChartView) = (h = Charts.own_height(shown!(v), v.spec.kind)) !== nothing ? px(h) : v.spec.kind == :heatmap ? px(Charts.heat_tall(shown!(v), plot_wide(v), chart_measure)) :
   v.spec.kind == :sparkline ? px(Charts.spark_tall(shown!(v), plot_wide(v))) :
   (v.spec.kind == :pie ? PIE_H : PLOT_H) + px(Charts.axis_room(shown!(v), v.spec.kind))
@@ -452,16 +452,38 @@ draw_violin(ctx, m, x0, y0, colour, surface; pale=false, lifted=false) = begin
   disc(ctx, x, y0 + m.at[2], lifted ? 3.5 : 3.0, surface)
 end
 
+"""
+Draw the box `m` of a box plot, with the top left corner of the chart at
+`(x0, y0)`: its whiskers, with a short line across the end of each, its box,
+filled, and the line across the box at its median, all in `colour` as strong as
+`m.size` says. A pale box is faint, while the mouse is on another. A lifted box
+is the one under the mouse: its fill is stronger.
+"""
+draw_box(ctx, m, x0, y0, colour; pale=false, lifted=false) = begin
+  length(m.points) == 3 || return
+  strong = m.size * (pale ? 0.35 : 1.0)
+  x, top, w, h = x0 + m.at[1], y0 + m.at[2], m.at[3], m.at[4]
+  mid = x + w / 2
+  (_, my), (_, lo), (_, hi) = m.points
+  line = see_through(colour, strong)
+  for (a, b) in ((top + h, y0 + lo), (top, y0 + hi))
+    trace(ctx, [(mid, a), (mid, b)], line, 1.5)
+    trace(ctx, [(mid - w / 4, b), (mid + w / 4, b)], line, 1.5)
+  end
+  round_box(ctx, x, top, w, h, 3.0; fill=see_through(colour, (lifted ? 0.45 : 0.28) * strong), line=line, wide=lifted ? 2.0 : 1.5)
+  trace(ctx, [(x, y0 + my), (x + w, y0 + my)], see_through(colour, pale ? 0.35 : 1.0), 2.0)
+end
+
 "Draw the marks of a chart, with the top left corner of the chart at `(x0, y0)`. The mark `hot` is the one under the mouse."
 draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
   surface = takeoff_back()
-  # The ridge or the violin under the mouse is drawn last, over the others
-  order = hot !== nothing && hot.kind in (:ridge, :violin) ? [filter(m -> m !== hot, marks); hot] : marks
+  # The ridge, the violin or the box under the mouse is drawn last, over the others
+  order = hot !== nothing && hot.kind in (:ridge, :violin, :box) ? [filter(m -> m !== hot, marks); hot] : marks
   for m in order
     # While the mouse is over a bar, a slice or a ridge, the others are pale. So are the bars of the other rows,
     # while the mouse is on a row of the chart's table: the row at place `lit`. A ridge of a whole column is of no row.
     # The cells, the names and the shares of a waffle's other rows are pale too, and the lines and the words of a slope chart's.
-    fades = m.kind in (:bar, :slice, :ridge, :violin) || m.label > 0 && (m.kind in (:unit, :swatch, :words) || m.style == :slope)
+    fades = m.kind in (:bar, :slice, :ridge, :violin, :box) || m.label > 0 && (m.kind in (:unit, :swatch, :words) || m.style == :slope)
     pale = fades && (hot !== nothing ? (m.label, m.series) != (hot.label, hot.series) : lit > 0 && m.label > 0 && m.label != lit)
     colour = m.colour == 0 ? colours.dim : chart_colour(m.colour)
     # A quiet line of a slope chart is a light ink, and full ink while the mouse is on it or on its row of the table
@@ -507,6 +529,8 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
       draw_ridge(ctx, m, x0, y0, chart_colour(m.colour); pale, lifted=m === hot)
     elseif m.kind == :violin
       draw_violin(ctx, m, x0, y0, chart_colour(m.colour), surface; pale, lifted=m === hot)
+    elseif m.kind == :box
+      draw_box(ctx, m, x0, y0, chart_colour(m.colour); pale, lifted=m === hot)
     elseif m.kind == :cell
       round_box(ctx, x, y, m.at[3], m.at[4], min(2.0, m.at[3] / 4); fill=colour)
     elseif m.kind == :chevron
@@ -546,7 +570,7 @@ draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
   # A waffle's cells fly to their new places, and a slope chart's lines slide, as do the ridges of a ridgeline.
   # The mouse points at where they go.
   kind = v.spec.kind
-  drawn = kind == :waffle ? flown(v, a, shown!(v), v.marks) : kind in (:slope, :ridgeline, :violin) ? slid(v, a, shown!(v), v.marks) :
+  drawn = kind == :waffle ? flown(v, a, shown!(v), v.marks) : kind in (:slope, Charts.SPREAD_KINDS...) ? slid(v, a, shown!(v), v.marks) :
           kind in Charts.TREE_KINDS ? grown(v, a, v.marks) : v.marks
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
     hot = ishovered(a) ? chart_hit(v) : nothing
@@ -577,7 +601,7 @@ onmouse(a::PlotArea, ev::MouseMove) = begin
   m === nothing && return nothing
   m.kind == :spot && return handled
   x, y = v.box[1] + m.at[1], v.box[2] + m.at[2]
-  spot = m.kind in (:bar, :cell, :unit, :key, :tile) ? (x, y, m.at[3], m.at[4]) :
+  spot = m.kind in (:bar, :cell, :unit, :key, :tile, :box) ? (x, y, m.at[3], m.at[4]) :
          m.kind == :arc ? (p = Charts.arc_middle(m); (v.box[1] + p[1] - 4, v.box[2] + p[2] - 4, 8.0, 8.0)) :
          m.kind == :line ? ((x + v.box[1] + m.at[3]) / 2 - 4, (y + v.box[2] + m.at[4]) / 2 - 4, 8.0, 8.0) : m.kind == :dot ? (x - 6, y - 6, 12.0, 12.0) :
          m.kind == :ridge ? (x - 4, v.box[2] + Charts.ridge_y(m, m.at[1]) - 4, 8.0, 8.0) :
@@ -674,7 +698,7 @@ chart_tab(v::ChartView) = clamp(v.tab, 1, length(Charts.tabs(shown!(v), v.spec.k
 
 "The tabs of the chart `v`, which shows `d`, as a row of the bar at its top. A chart with one view has none."
 chart_tabs(v::ChartView, d) = begin
-  v.spec.kind in (:waffle, :slope, :ridgeline, :violin) && isempty(d.problem) || return ()
+  v.spec.kind in (:waffle, :slope, Charts.SPREAD_KINDS...) && isempty(d.problem) || return ()
   views = Charts.tabs(d, v.spec.kind)
   length(views) > 1 || return ()
   tabs = map(enumerate(views)) do (k, (name, _))

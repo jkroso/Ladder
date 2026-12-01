@@ -84,6 +84,11 @@
 # the left. It finds its groups, and has its tabs, as a ridgeline does. It suits
 # a few groups, and a ridgeline suits many.
 #
+# A box plot (`kind: box plot`) shows the same groups side by side as boxes: a
+# box from the first quartile of each group's numbers to the third, with a line
+# across it at the median, and whiskers out to the least number and the most
+# that aren't far from the box. A number further out is a dot of its own.
+#
 # A treemap (`kind: treemap`) has a box for each row, as big as its number.
 # A sunburst (`kind: sunburst`) has a ring, and an arc of it for each row, as
 # long as its number. Both show groups in groups: the columns of words at the
@@ -120,11 +125,12 @@ const CHART = "chart"
 const KINDS = (bars=("bars", "bar", "columns", "column"), lines=("lines", "line"), pie=("pie", "pies"),
                heatmap=("heatmap", "heat map", "heatmaps", "heat"), waffle=("waffle", "waffles"), slope=("slope", "slopes", "slopegraph"),
                ridgeline=("ridgeline", "ridgelines", "ridges", "ridge", "joyplot"), violin=("violin", "violins", "violin plot"),
+               boxplot=("box plot", "boxplot", "box plots", "boxplots", "box", "boxes", "box and whisker"),
                treemap=("treemap", "tree map", "treemaps"), sunburst=("sunburst", "sunbursts"), doughnut=("doughnut", "donut", "doughnuts", "donuts"),
                sparkline=("sparkline", "sparklines", "spark"))
 
 mutable struct Chart
-  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle, :slope, :ridgeline, :violin, :treemap, :sunburst or :doughnut
+  kind::Symbol                   # :bars, :lines, :pie, :heatmap, :waffle, :slope, :ridgeline, :violin, :boxplot, :treemap, :sunburst or :doughnut
   title::String
   by::String                     # the column whose words name each bar, or "" for the first column that isn't numbers
   show::Vector{String}           # the columns to draw, or none for every column of numbers
@@ -352,8 +358,8 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
     idx = [i for i in eachindex(body) if !isempty(cell(body[i], k)) || reading(amount_at(origin + i - 1, k)) !== nothing]
     !isempty(idx) && 2count(i -> readat(i, k) !== nothing, idx) > length(idx)
   end
-  ridged = c.kind in (:ridgeline, :violin)
-  # A ridgeline's or a violin chart's groups are the first column of words that repeat, like the month of each day
+  ridged = c.kind in SPREAD_KINDS
+  # A ridgeline's, a violin chart's or a box plot's groups are the first column of words that repeat, like the month of each day
   grouping(k) = !numeric(k) && (!ridged || repeated(filter(!isempty, column(k))))
   # `by` can name several columns, with commas between them: the groups of a treemap or a sunburst, the biggest first,
   # then the column that names each row. Without it, a treemap's or a sunburst's groups are the columns of words at its left.
@@ -409,9 +415,9 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
                    Union{Nothing,Float64}[n === nothing ? nothing : n[1] for n in found[:, j]], own(j, 2), own(j, 3)) for (j, k) in enumerate(shown)]
   kept = first(series, most)
   alone = length(kept) == 1 ? kept[1].name : ""
-  # A ridgeline has its numbers along the bottom, and the name of its groups over them. A violin chart has its groups along the bottom.
+  # A ridgeline has its numbers along the bottom, and the name of its groups over them. A violin chart and a box plot have their groups along the bottom.
   grouped_by = by !== nothing && repeated(labels) ? head[by] : ""
-  under, side = c.kind == :ridgeline ? (alone, grouped_by) : c.kind == :violin ? (grouped_by, alone) : (by === nothing ? "" : head[by], alone)
+  under, side = c.kind == :ridgeline ? (alone, grouped_by) : c.kind in SPREAD_KINDS ? (grouped_by, alone) : (by === nothing ? "" : head[by], alone)
   # A treemap or a sunburst calls its whole by its biggest groups, like All regions
   c.kind in TREE_KINDS && !isempty(levels) && (under = head[levels[1]])
   d = Data(labels, kept, length(before) == 1 ? before[1] : "", length(after) == 1 ? after[1] : "", "", max(length(series) - most, 0), nothing, Int[],
@@ -457,7 +463,7 @@ joined(c::Chart, ds::Vector{Data}, names::Vector{String}; most::Int=MOST) = begi
   missed = [n for n in c.show if !any(d -> any(s -> same(s.name, n), d.series), ds)]
   isempty(missed) || return nothing_to_draw("No table has a column called “$(missed[1])”.")
   # A ridgeline's rows in groups stay as they are, each table's after the last, so that no two rows with one name become one
-  stacked = c.kind in (:ridgeline, :violin) && any(grouped, ds)
+  stacked = c.kind in SPREAD_KINDS && any(grouped, ds)
   labels = stacked ? String[l for d in ds for l in d.labels] : unique(l for d in ds for l in d.labels)
   stacked || all(isnumber, labels) && sort!(labels, by=l -> number(l)[1])
   place = Dict(l => k for (k, l) in enumerate(labels))
@@ -522,14 +528,14 @@ end
 What a chart of `d` can switch between, with tabs at its top: the name of each
 view, and the columns that it draws. A waffle shows one column at a time. A
 slope chart of several tables shows one table at a time, when each table has
-two columns of numbers or more. A ridgeline or a violin chart of rows in groups
-shows one column at a time, like the towns of the same days. Any other chart has
+two columns of numbers or more. A ridgeline, a violin chart or a box plot of rows
+in groups shows one column at a time, like the towns of the same days. Any other chart has
 one view, of every column.
 """
 tabs(d::Data, kind::Symbol) = begin
   n = length(d.series)
   kind == :waffle && n > 0 && return [(column_name(d, j), [j]) for j in 1:n]
-  kind in (:ridgeline, :violin) && n > 1 && grouped(d) && return [(column_name(d, j), [j]) for j in 1:n]
+  kind in SPREAD_KINDS && n > 1 && grouped(d) && return [(column_name(d, j), [j]) for j in 1:n]
   if kind == :slope && !isempty(d.tables)
     views = [(t, [j for j in 1:n if d.tables[j] == t]) for t in unique(d.tables)]
     length(views) > 1 && all(v -> length(v[2]) >= 2, views) && return views
@@ -661,6 +667,7 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:swatch`: its left, top, width and height. With `style` `:ramp`, `size` is how strong its colour is, up to 1.
 - `:ridge`: a ridge of a ridgeline: the x of its median, the y of the line that it stands on, then the x of its first and third quartiles. `points` is its outline from left to right, `size` is how strong its colour is, up to 1, and `text` says what its numbers are.
 - `:violin`: a violin of a violin chart: the x of its middle, then the y of its median, its first quartile and its third. `points` is its outline, up its right side and down its left, `size` is how strong its colour is, up to 1, and `text` says what its numbers are.
+- `:box`: a box of a box plot: its left, top, width and height, as a bar has them. `points` holds the middle of the line across it at its median, then the low end of its whiskers and the high end. `size` is how strong its colour is, up to 1, and `text` says what its numbers are. A `:dot` with the style `:far` is a number far from its box, and its `text` says so.
 - `:tile`: a box of a treemap: its left, top, width and height. `size` is how strong its colour is, from 0 to 1. `style` is `:group` for the pale box of a group, `:tile` for a part, or `:key` for a shade of the key under it. `text` is what the mouse over it says.
 - `:arc`: a part of a ring of a sunburst or a doughnut: the middle of its rings, then the two angles that it's between. `points` is its outline, `size` is how strong its colour is, and `text` is what the mouse over it says. `style` is `:apart` for a doughnut's, which have wider gaps between them.
 - `:chevron`: the › between two names over a treemap or a sunburst: its middle, then how far it reaches to the left and up and down.
@@ -766,6 +773,7 @@ plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=S
   kind == :pie && return pie(d, wide, tall, measure)
   kind == :ridgeline && return ridgeline(d, wide, tall, measure; columns=tabs(d, kind)[clamp(tab, 1, length(tabs(d, kind)))][2])
   kind == :violin && return violins(d, wide, tall, measure; columns=tabs(d, kind)[clamp(tab, 1, length(tabs(d, kind)))][2])
+  kind == :boxplot && return boxes(d, wide, tall, measure; columns=tabs(d, kind)[clamp(tab, 1, length(tabs(d, kind)))][2])
   kind == :heatmap && return d.days_from === nothing ? grid(d, wide, tall, measure) : calendar(d, wide, tall, measure)
   marks, top = legend(d, wide, measure)
   top += 18
@@ -1064,6 +1072,9 @@ const RIDGE_STEPS = 120   # the points along the outline of a ridge
 const RIDGE_FAINT = 0.4   # how strong the colour of the ridge with the least median is. That of the most is 1.
 const BINS = 200          # a ridge of more numbers than this puts them in bins first
 
+"The kinds of chart that show how the numbers of each group spread out, and find their groups the same way"
+const SPREAD_KINDS = (:ridgeline, :violin, :boxplot)
+
 "True when the names of the rows of a table repeat: two rows or more to a name, on average. A ridgeline has a line for each name then."
 repeated(names) = length(names) > 1 && 2length(unique(names)) <= length(names)
 
@@ -1259,7 +1270,7 @@ const VIOLIN_TALL = 300.0   # how tall a violin chart is, with the names under i
 const VIOLIN_WIDEST = 64.0  # the furthest that a violin spreads to each side of its middle
 const VIOLIN_BOX = 7.0      # how wide the box of the middle half of a violin's numbers is
 
-"How tall a violin chart of `d` is, with room under it for the name of its groups"
+"How tall a violin chart or a box plot of `d` is, with room under it for the name of its groups"
 violin_tall(d::Data) = VIOLIN_TALL + (isempty(d.x) ? 0.0 : AXIS_H)
 
 """
@@ -1277,8 +1288,35 @@ one tab, as a ridgeline has them.
 violins(d::Data, wide::Real, tall::Real, measure; columns=eachindex(d.series)) = begin
   s = spreads(d)
   s === nothing && return Mark[]
+  marks, y, middle, band = upright(d, s, wide, tall, measure)
+  a, b = s.a, s.b
+  widest = min(VIOLIN_WIDEST, 0.45band)
+  for (g, h, med) in zip(s.every, s.hs, s.medians)
+    g.series in columns || continue
+    x = middle(g.line)
+    # A violin ends three bell curves' widths past its least number and its most, where it's as thin as a line.
+    # It has as many points as any other, so it can slide to another violin's shape.
+    along = range(max(g.values[1] - 3h, a), min(g.values[end] + 3h, b), length=RIDGE_STEPS)
+    f = density(g.values, along, h)
+    side(k) = min(f[k] / s.peak * widest, widest)
+    # Up its right side from the least number, and down its left side again
+    outline = [[(x + side(k), y(along[k])) for k in eachindex(along)]; [(x - side(k), y(along[k])) for k in reverse(eachindex(along))]]
+    push!(marks, Mark(:violin, (x, y(med), y(quantile(g.values, 0.25)), y(quantile(g.values, 0.75))), points=outline,
+                      text=spread_words(d, ridge_lines(d)[g.line], g.values), colour=1, size=median_strength(s, med), label=g.row, series=g.series))
+  end
+  marks
+end
+
+"""
+The frame of a violin chart or a box plot of `d`, `wide` wide and `tall` tall,
+whose numbers go from `s.a` to `s.b` (see `spreads`): the row over it, with the
+name of the numbers on the left and the key of the colours on the right, a line
+at each round number with the number on the left, and the name of each group
+under its place. It gives those marks, where a number goes up the side, where
+the middle of the place of the group on line `r` is, and how wide a place is.
+"""
+upright(d::Data, s, wide::Real, tall::Real, measure) = begin
   lines = ridge_lines(d)
-  # The row over the violins: the name of the numbers on the left, and the key of the colours on the right
   marks = spread_head(d, s, d.y, wide, 18.0, measure)
   top = RIDGE_HEAD
   a, b = s.a, s.b
@@ -1293,7 +1331,7 @@ violins(d::Data, wide::Real, tall::Real, measure; columns=eachindex(d.series)) =
     push!(marks, Mark(:rule, (left, y(t), left + pw, y(t))))
     push!(marks, Mark(:words, (left - 8, y(t) + 4, 0, 0), text=words, style=:end))
   end
-  # A name goes under every violin where there's room, or under every second or third one where there isn't
+  # A name goes under every group where there's room, or under every second or third one where there isn't
   n = length(lines)
   band = pw / n
   middle(r) = left + (r - 0.5) * band
@@ -1304,21 +1342,7 @@ violins(d::Data, wide::Real, tall::Real, measure; columns=eachindex(d.series)) =
   end
   across = isempty(d.x) ? "" : fit(d.x, pw, measure)
   isempty(across) || push!(marks, Mark(:words, (left + pw / 2, top + ph + 17 + AXIS_H, 0, 0), text=across, style=:middle, tone=:ink))
-  widest = min(VIOLIN_WIDEST, 0.45band)
-  for (g, h, med) in zip(s.every, s.hs, s.medians)
-    g.series in columns || continue
-    x = middle(g.line)
-    # A violin ends three bell curves' widths past its least number and its most, where it's as thin as a line.
-    # It has as many points as any other, so it can slide to another violin's shape.
-    along = range(max(g.values[1] - 3h, a), min(g.values[end] + 3h, b), length=RIDGE_STEPS)
-    f = density(g.values, along, h)
-    side(k) = min(f[k] / s.peak * widest, widest)
-    # Up its right side from the least number, and down its left side again
-    outline = [[(x + side(k), y(along[k])) for k in eachindex(along)]; [(x - side(k), y(along[k])) for k in reverse(eachindex(along))]]
-    push!(marks, Mark(:violin, (x, y(med), y(quantile(g.values, 0.25)), y(quantile(g.values, 0.75))), points=outline,
-                      text=spread_words(d, lines[g.line], g.values), colour=1, size=median_strength(s, med), label=g.row, series=g.series))
-  end
-  marks
+  marks, y, middle, band
 end
 
 """
@@ -1333,6 +1357,83 @@ violin_hit(violins::Vector{Mark}, x::Real, y::Real) = begin
   reach = length(middles) > 1 ? minimum(diff(middles)) / 2 : maximum(p -> abs(p[1] - m.at[1]), m.points)
   ys = [p[2] for p in m.points]
   abs(x - m.at[1]) <= reach && minimum(ys) <= y <= maximum(ys) ? m : nothing
+end
+
+# --- a box plot ----------------------------------------------------------------------------
+
+const BOX_WIDE = 28.0   # the widest that a box of a box plot is
+
+"""
+The ends of the whiskers of the numbers `vs`, which go from the least to the
+most: the least number and the most that are no further from the middle half
+than one and a half times its height, as Tukey drew them. A number past them is
+far out.
+"""
+whiskers(vs::AbstractVector{Float64}) = begin
+  q1, q3 = quantile(vs, 0.25), quantile(vs, 0.75)
+  reach = 1.5(q3 - q1)
+  (minimum(v for v in vs if v >= q1 - reach), maximum(v for v in vs if v <= q3 + reach))
+end
+
+"The rows of `d` that hold the numbers of the group `g` of a ridgeline, a violin chart or a box plot (see `ridge_groups`)"
+group_rows(d::Data, g) = begin
+  s = d.series[g.series]
+  name = grouped(d) ? ridge_lines(d)[g.line] : ""
+  [i for i in eachindex(d.labels) if s.values[i] !== nothing && (!grouped(d) || d.labels[i] == name)]
+end
+
+"""
+The marks of a box plot of `d`, `wide` wide and `tall` tall: a box for each
+group, side by side, with its name under it. A box goes from the first quartile
+of its group's numbers to the third, so it holds the middle half of them, and a
+line goes across it at the median. A whisker goes down from it to the least
+number that isn't far out (see `whiskers`), and another goes up to the most. A
+number further out is a dot of its own. The numbers are up the left. A box's
+colour is stronger as its median is bigger, and a key at the top right says so.
+`columns` are those of one tab, as a ridgeline has them.
+"""
+boxes(d::Data, wide::Real, tall::Real, measure; columns=eachindex(d.series)) = begin
+  s = spreads(d)
+  s === nothing && return Mark[]
+  marks, y, middle, band = upright(d, s, wide, tall, measure)
+  lines = ridge_lines(d)
+  w = min(BOX_WIDE, 0.5band)
+  for (g, med) in zip(s.every, s.medians)
+    g.series in columns || continue
+    x = middle(g.line)
+    q1, q3 = quantile(g.values, 0.25), quantile(g.values, 0.75)
+    lo, hi = whiskers(g.values)
+    values = d.series[g.series].values
+    far = [i for i in group_rows(d, g) if !(lo <= values[i] <= hi)]
+    name = lines[g.line]
+    words = spread_words(d, name, g.values) * (isempty(far) ? "" : "  ·  $(length(far)) far from the others")
+    push!(marks, Mark(:box, (x - w / 2, y(q3), w, y(q1) - y(q3)), points=[(x, y(med)), (x, y(lo)), (x, y(hi))], text=words, colour=1,
+                      size=median_strength(s, med), label=g.row, series=g.series))
+    for i in far
+      push!(marks, Mark(:dot, (x, y(values[i]), 3.0, 0), text=(isempty(name) ? "" : name * ":  ") * amount(d, values[i]) * ", far from the others",
+                        colour=1, style=:far, label=i, series=g.series))
+    end
+  end
+  marks
+end
+
+"""
+The mark of a box plot's `marks` that the mouse at `(x, y)` is on: the dot of a
+number far out, within a few points of the mouse, or else the box whose middle
+is nearest, when the mouse is no further from that than half the way to the
+next box, and between the ends of its whiskers. `boxes` are its boxes.
+"""
+box_hit(marks::Vector{Mark}, boxes::Vector{Mark}, x::Real, y::Real) = begin
+  dots = filter(m -> m.kind == :dot && m.style == :far, marks)
+  if !isempty(dots)
+    near = argmin(m -> hypot(x - m.at[1], y - m.at[2]), dots)
+    hypot(x - near.at[1], y - near.at[2]) <= 6 && return near
+  end
+  centre(m) = m.at[1] + m.at[3] / 2
+  m = argmin(m -> abs(x - centre(m)), boxes)
+  middles = sort!(unique(centre(b) for b in boxes))
+  reach = length(middles) > 1 ? minimum(diff(middles)) / 2 : 2m.at[3]
+  abs(x - centre(m)) <= reach && m.points[3][2] - 6 <= y <= m.points[2][2] + 6 ? m : nothing
 end
 
 "Where the outline of the ridge `m` is at `x`: its y there, or the y of its line past either end"
@@ -1511,11 +1612,11 @@ slope_tall(d::Data) = SLOPE_HEAD + max(SLOPE_LEAST, SLOPE_ROW * length(d.labels)
 
 """
 How tall a chart of `d` is when it's a waffle, a slope chart or a ridgeline,
-which are as tall as their rows need, or a violin chart, a treemap, a sunburst
-or a doughnut. It's nothing for any other kind.
+which are as tall as their rows need, or a violin chart, a box plot, a treemap,
+a sunburst or a doughnut. It's nothing for any other kind.
 """
 own_height(d::Data, kind::Symbol) = kind == :waffle ? waffle_tall(d) : kind == :slope ? slope_tall(d) :
-  kind == :ridgeline ? ridge_height(d) : kind == :violin ? violin_tall(d) : kind == :doughnut ? DOUGHNUT_TALL : kind in TREE_KINDS ? TREE_TALL : nothing
+  kind == :ridgeline ? ridge_height(d) : kind in (:violin, :boxplot) ? violin_tall(d) : kind == :doughnut ? DOUGHNUT_TALL : kind in TREE_KINDS ? TREE_TALL : nothing
 
 """
 Where the names beside one column of a slope chart go, so that no two touch:
@@ -1830,13 +1931,15 @@ The mark that stands for a number at the place `(x, y)`, or nothing. A bar
 counts for the whole height of the chart over and under it, and a dot for a
 little way round it, so that neither is hard to point at. A square of a
 heatmap counts for half the gap round it too. A ridge counts for its row, and
-a violin for its part of the width.
+a violin or a box for its part of the width.
 """
 hit(marks::Vector{Mark}, x::Real, y::Real) = begin
   ridges = filter(m -> m.kind == :ridge, marks)
   isempty(ridges) || return ridge_hit(ridges, x, y)
   bodies = filter(m -> m.kind == :violin, marks)
   isempty(bodies) || return violin_hit(bodies, x, y)
+  boxed = filter(m -> m.kind == :box, marks)
+  isempty(boxed) || return box_hit(marks, boxed, x, y)
   best, near = nothing, 14.0
   for m in marks
     m.label == 0 && continue
@@ -1869,7 +1972,7 @@ end
 
 "What the number that `m` stands for is, in words: the name of its bar, the name of its column and the number. A square of a heatmap can have no number."
 said(d::Data, m::Mark) = begin
-  m.kind in (:ridge, :violin) && return m.text   # its median, its middle half and how many numbers it has
+  (m.kind in (:ridge, :violin, :box) || m.style == :far) && return m.text   # its median, its middle half and how many numbers it has
   m.kind in (:tile, :arc) && return m.text   # its groups, its name, its number and its share
   m.style == :slope && return slope_said(d, m)
   s = d.series[m.series]
@@ -2483,6 +2586,18 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
       println(out, "<path d=\"M$(c(ps[1][1])),$(c(y))L$(through(ps)) $(c(ps[end][1])),$(c(y))Z\" fill=\"$colour\" fill-opacity=\"$(round(0.28m.size, digits=2))\"/>")
       println(out, "<polyline points=\"$(through(ps))\" fill=\"none\" stroke=\"$colour\" stroke-opacity=\"$(round(m.size, digits=2))\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>")
       println(out, "<line x1=\"$(c(m.at[1]))\" y1=\"$(c(y))\" x2=\"$(c(m.at[1]))\" y2=\"$(c(ridge_y(m, m.at[1])))\" stroke=\"$colour\" stroke-opacity=\"$(round(0.8m.size, digits=2))\" stroke-width=\"1\"/>")
+    elseif m.kind == :box && length(m.points) == 3
+      # Its whiskers with a short line across each end, its box, and the line across it at its median
+      x, top, w, h = m.at
+      mid = x + w / 2
+      (_, my), (_, lo), (_, hi) = m.points
+      faint = round(m.size, digits=2)
+      for (a, b) in ((top + h, lo), (top, hi))
+        println(out, "<line x1=\"$(c(mid))\" y1=\"$(c(a))\" x2=\"$(c(mid))\" y2=\"$(c(b))\" stroke=\"$colour\" stroke-opacity=\"$faint\" stroke-width=\"1.5\"/>")
+        println(out, "<line x1=\"$(c(mid - w / 4))\" y1=\"$(c(b))\" x2=\"$(c(mid + w / 4))\" y2=\"$(c(b))\" stroke=\"$colour\" stroke-opacity=\"$faint\" stroke-width=\"1.5\"/>")
+      end
+      println(out, "<rect x=\"$(c(x))\" y=\"$(c(top))\" width=\"$(c(w))\" height=\"$(c(h))\" rx=\"3\" fill=\"$colour\" fill-opacity=\"$(round(0.28m.size, digits=2))\" stroke=\"$colour\" stroke-opacity=\"$faint\" stroke-width=\"1.5\"/>")
+      println(out, "<line x1=\"$(c(x))\" y1=\"$(c(my))\" x2=\"$(c(x + w))\" y2=\"$(c(my))\" stroke=\"$colour\" stroke-width=\"2\"/>")
     elseif m.kind == :violin && length(m.points) > 2
       # Its outline, filled, then the box of its middle half and the dot of its median
       x, w = m.at[1], VIOLIN_BOX
