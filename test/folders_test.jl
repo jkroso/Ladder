@@ -114,7 +114,7 @@ K.HOME[] = home
 const e = K.build_editor(page)
 e.panel = true   # the sidebar is open
 const w = Window(e, size=(1100px, 760px))
-const (; frames, at, click, typed, key, shot) = drive(w, frames=3, pressed=1, latest=true)
+const (; frames, at, press, release, click, typed, key, shot) = drive(w, frames=3, pressed=1, latest=true)
 frames()
 
 menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
@@ -408,4 +408,97 @@ end
   @test e.buf.path == favs[2]
   K.go_home!(e); frames()
   @test listed("Alpha") && !listed("Omega")
+end
+
+@testset "⌘, ⇧ and a drag choose several rows, and a right-click shows a menu for them all" begin
+  K.go_home!(e); frames()
+  v = e.nodes[(:folder_table, home)]
+  row(name) = v.rows[(:item, joinpath(home, name))]
+  chosen() = Set(basename.(v.chosen))
+  # The names of the rows from `a` to `b`, as they show
+  span(a, b) = (i = findfirst(==(joinpath(home, a)), v.shown); j = findfirst(==(joinpath(home, b)), v.shown);
+                Set(basename.(v.shown[min(i, j):max(i, j)])))
+  # A click with ⌘ chooses a row and opens nothing, and a second takes it out
+  click(middle(row("Alpha")), Keys.cmd)
+  click(middle(row("Gamma")), Keys.cmd)
+  @test chosen() == Set(["Alpha", "Gamma"]) && e.buf.path == home && w.focus === v
+  click(middle(row("Alpha")), Keys.cmd)
+  @test chosen() == Set(["Gamma"])
+  shot("folders-table-chosen")
+  # A click with ⇧ chooses every row from the one that a click with ⌘ was on last
+  click(middle(row("Mail")), Keys.shft)
+  @test chosen() == union(Set(["Gamma"]), span("Alpha", "Mail")) && length(chosen()) > 2
+  @test !("Library" in chosen())
+  # A right-click on one of them shows a menu for them all
+  right_click(middle(row("Gamma")))
+  @test menu().items == ["Open", "Move to Trash"]
+  key(Keys.escape)
+  @test length(chosen()) > 2
+  # A right-click on a row that isn't chosen chooses none, and shows that row's own menu
+  right_click(middle(row("Library")))
+  @test isempty(chosen()) && "Rename" in menu().items
+  key(Keys.escape)
+  # A drag draws a box, and the rows that it touches are chosen. The button coming up opens nothing.
+  press(middle(row("Alpha")) .- (300, 0))
+  at(middle(row("Gamma")))
+  @test v.band && K.table_band(v) !== nothing
+  shot("folders-table-box")
+  @test chosen() == span("Alpha", "Gamma") && w.focus === v
+  release()
+  @test chosen() == span("Alpha", "Gamma") && e.buf.path == home && K.table_band(v) === nothing
+  shot("folders-table-box-dragged")
+  # A drag with ⌘ keeps the rows that were chosen
+  press(middle(row("page.md")), Keys.cmd)
+  at(middle(row("page.md")) .+ (0, 6))
+  release(Keys.cmd)
+  @test chosen() == union(span("Alpha", "Gamma"), Set(["page.md"]))
+  # Esc chooses none, and the page has the keyboard again
+  key(Keys.escape)
+  @test isempty(chosen()) && w.focus === e
+  # ⌘A chooses every row, and ⌘⌫ moves the chosen ones to the Trash
+  click(middle(row("Beta")), Keys.cmd)
+  key(Keys.a, Keys.cmd)
+  @test chosen() == Set(basename.(v.shown))
+  key(Keys.escape)
+  made("old.txt"); made("older.txt")
+  @test wait_until(() -> (v.read = 0.0; frames(1); joinpath(home, "older.txt") in v.shown))
+  trashed = String[]
+  was = K.trasher[]
+  K.trasher[] = path -> (push!(trashed, path); rm(path; recursive=true); true)
+  try
+    click(middle(row("old.txt")), Keys.cmd)
+    click(middle(row("older.txt")), Keys.cmd)
+    key(Keys.backspace, Keys.cmd)
+    @test Set(trashed) == Set(joinpath.(home, ["old.txt", "older.txt"])) && isempty(chosen()) && w.focus === e
+  finally
+    K.trasher[] = was
+  end
+  frames()
+  @test !(joinpath(home, "old.txt") in v.shown)
+  # A click under the rows chooses none, and a drag from there up draws a box that chooses the rows it reaches
+  below = (middle(row("Library"))[1], K.num(rect(v).top) + K.num(rect(v).height) + 60)
+  click(middle(row("Beta")), Keys.cmd)
+  click(below)
+  @test isempty(chosen()) && e.buf.path == home
+  press(below)
+  at(middle(row("Gamma")))
+  @test chosen() == span("Gamma", "Library")
+  shot("folders-table-box-from-below")
+  release()
+  key(Keys.escape)
+  # ⌘⌫ in the field of a column's menu isn't the table's, so the rows that are chosen stay
+  click(middle(row("Beta")), Keys.cmd)
+  click(middle(v.heads[:name]))
+  @test column_menu()
+  typed("a")
+  key(Keys.backspace, Keys.cmd)
+  @test isdir(favs[2]) && chosen() == Set(["Beta"])
+  key(Keys.escape)
+  K.clear_filters!(v); frames()
+  key(Keys.escape)
+  # A plain click on a row still opens it, and chooses none
+  click(middle(row("Beta")), Keys.cmd)
+  click(middle(row("page.md")))
+  @test e.buf.path == page && isempty(chosen())
+  K.go_home!(e); frames()
 end

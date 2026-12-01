@@ -22,7 +22,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled popup! close_popup! ishovered cursor redraw_in! TextInput Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled popup! close_popup! ishovered cursor redraw_in! TextInput Icon rect system_menu
 @use "../markdown" words
 @use "../blocks/sheet" parts known shown
 @use "../dates" => DatesRead
@@ -42,7 +42,8 @@ export FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind,
        FOLDER_ICON_W, FOLDER_COL_W, FOLDER_ROWS_FIRST, FOLDER_MENU_W, FOLDER_KEY, folder_table!,
        folder_items!, folder_sorted, read_size, day_edge, read_when, FOLDER_FIELD_HINTS, folder_field!,
        unread_field, folder_filtered, folder_was, field_keys, clear_filters!, folder_head, folder_part!,
-       close_folder_menu!, field_help, folder_item_row, size_cell, Favourite, go_to_favourite!
+       close_folder_menu!, field_help, folder_item_row, size_cell, Favourite, go_to_favourite!,
+       FolderRow, table_band, chosen_rows
 
 "A folder or a file in the table of a folder"
 @def struct FolderItem
@@ -56,10 +57,26 @@ export FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind,
   known::Bool = true      # its time is known. A folder's isn't while it's still being read.
 end
 
+"""
+The row of a folder's table for a folder or a file in it. Its clicks and drags
+are the table's: see "choosing rows".
+"""
+@def mutable struct FolderRow <: SemanticUI
+  table::Any = nothing   # the FolderTable that it's on
+  path::String = ""
+  parts::Any = ()        # what the row shows, from the left
+end
+
 "The table of the folders and files in the folder at `path`, with the column that it's sorted by, and what shows fewer rows"
 @def mutable struct FolderTable <: SemanticUI
   path::String = ""
-  rows::Dict{Any,PageRow} = Dict{Any,PageRow}()
+  rows::Dict{Any,FolderRow} = Dict{Any,FolderRow}()   # each row, by (:item, its path)
+  chosen::Set{String} = Set{String}()            # the paths of the rows that are chosen
+  last::String = ""                              # the path of the row that was chosen last, which a click with ⇧ chooses from
+  press::Any = nothing                           # where the mouse button went down: (path, at, more, before). See "choosing rows".
+  band::Bool = false                             # the mouse has moved far enough since then to draw a box
+  moved::Tuple{Float64,Float64} = (0.0, 0.0)     # how far it has moved
+  shown::Vector{String} = String[]               # the paths of the rows that show, from the top
   buttons::Dict{Any,PageButton} = Dict{Any,PageButton}()
   items::Vector{FolderItem} = FolderItem[]       # each folder and file in the folder, as it was read last
   read::Float64 = 0.0                            # when the folder was read
@@ -156,6 +173,8 @@ folder_items!(e, t::FolderTable) = begin
                size=folder ? get(bytes, path, 0) : st === nothing ? 0 : Int(st.size), sized=!folder || haskey(bytes, path),
                when=folder ? max(own, get(deep, path, 0.0)) : own, known=!folder || haskey(deep, path))
   end
+  # A row whose file has gone is no longer chosen
+  intersect!(t.chosen, paths)
   known = whole && all(it -> it.sized, t.items) && all(p -> haskey(bytes, p), out_folders)
   t.bytes = !known ? -1 : sum(it -> it.size, t.items, init=0) + sum(p -> bytes[p], out_folders, init=0) +
                           sum(((p, st),) -> st === nothing || isdir(st) ? 0 : Int(st.size), stats, init=0)
@@ -474,8 +493,7 @@ end
 """
 The row of the table `t` for the folder or the file `it`: its icon, which
 shows its kind, its name, its size, and when it changed. While it's renamed,
-a text field with its name is where the name was, and a click on the row
-does nothing. A click on another row gives it the name that's typed first.
+a text field with its name is where the name was.
 """
 folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   o = it.object
@@ -485,13 +503,23 @@ folder_item_row(t::FolderTable, e, it::FolderItem) = begin
     Box(width(grow=grow), height(22px), padding(5px, 0px), radius(4px), Alignment.Start, background(colours.bg),
         border(1px, :solid, colours.accent), renamer(e)) :
     Box(label(name, 13px, color=ishidden(name) || ignored_shown(e, it.path) ? colours.dim : colours.ink))
-  page_row!(t, (:item, it.path), renamed ? nothing : _ -> (end_table_rename!(e); open_folder!(e, it.path); nothing),
+  length(t.rows) > 4000 && empty!(t.rows)
+  r = get!(() -> own!(t, FolderRow(table=t, path=it.path)), t.rows, (:item, it.path))
+  r.parts = (
     Box(width(FOLDER_ICON_W), Icon(entry_icon(o), size=14px, color=colours.dim)),
     Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px, words, (renamed ? () : entry_marks(e, o))...),
     # Each at the right of its column, under its heading. A Box of their own keeps the words from filling the column.
     Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(size_cell(it), 12px, color=colours.faint))),
     Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(!it.known ? "Reading…" : it.when > 0 ? Git.ago(it.when) : "", 12px, color=colours.faint))))
+  r
 end
+
+# A chosen row has the colour of chosen text. The row that the mouse is over is darker, unless a box is being drawn.
+describe(r::FolderRow) =
+  Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), radius(6px), child_gap=8px, clip=true, name="Line",
+      background(r.path in r.table.chosen ? colours.select : !r.table.band && ishovered(r) ? colours.hover : clear), r.parts...)
+
+cursor(::FolderRow) = :hand
 
 "What the table says of the size of `it`: nothing for a folder that Ladder doesn't read, like ~/Library"
 size_cell(it::FolderItem) = it.sized ? Zips.size_words(it.size) : Folders.unread(it.path) ? "" : "Reading…"
@@ -500,10 +528,14 @@ describe(t::FolderTable) = begin
   e = editor(t)
   folder_items!(e, t)
   redraw_in!(e, 1)   # the folder is read again each second, so a new file gets its row
-  isempty(t.items) && return Column(width(grow=grow), Alignment.Start, name="Table", page_note("This folder is empty."))
+  isempty(t.items) && (empty!(t.shown); return Column(width(grow=grow), Alignment.Start, name="Table", page_note("This folder is empty.")))
   items = folder_filtered(t, folder_sorted(t))
   shown = t.every ? items : items[1:min(FOLDER_ROWS_FIRST, end)]
+  t.shown = [it.path for it in shown]
   more = length(items) - length(shown)
+  # The button can come up where the window doesn't hear it, like over a menu
+  w = window_of(e)
+  t.press === nothing || w === nothing || Keys.mouse_left in w.keys || let_go!(t)
   # The headings are over the rows' icons and words
   heads = Row(width(grow=grow), height(24px), padding(8px, 0px), child_gap=8px, name="Headings",
     (folder_head(t, k) for k in FOLDER_COLUMNS)...)
@@ -512,15 +544,200 @@ describe(t::FolderTable) = begin
     (Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), child_gap=10px, Alignment.Center, name="Shown",
        Box(label(isempty(items) ? "Nothing in this folder matches" : "$(commas(length(items))) of $(commas(length(t.items))) show", 12px, color=colours.dim)),
        page_button!(t, :clear, _ -> (clear_filters!(t); nothing), icon="funnel", words="Show All")),) : ()
-  Column(width(grow=grow), Alignment.Start, name="Table",
+  table = Column(width(grow=grow), Alignment.Start, name="Table",
     heads, Box(width(grow=grow), height(1px), background(colours.line)),
     fewer...,
     [folder_item_row(t, e, it) for it in shown]...,
     (more > 0 ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = true; nothing), words="Show $more More")),) :
      t.every && length(items) > FOLDER_ROWS_FIRST ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = false; nothing), words="Show Fewer")),) : ())...)
+  box = table_band(t)
+  box === nothing && return table
+  l, top, r, b = box
+  Stack(width(grow=grow), Alignment.Start, table,
+    Box(fixed(px(r - l)), height(px(b - top)), offset_x=px(l), offset_y=px(top), radius(2px),
+        background(colours.select), border(1px, :solid, tint(colours.accent, 0.6))))
 end
 
 cursor(::FolderTable) = :arrow
+
+# --- choosing rows ---
+#
+# A click on a row opens its folder or file. A click with ⌘ chooses the row,
+# or takes it out of the rows that are chosen, and a click with ⇧ chooses every
+# row from the one that was chosen last. A drag from a row, or from under the
+# rows on a folder's page, draws a box, and the rows that the box touches are
+# chosen, with the ones that were chosen before when ⌘ or ⇧ is held. A click
+# under the rows with no key held chooses none. A chosen row has the colour of
+# chosen text. While rows are chosen, the table has the keyboard: ⌘A chooses
+# every row, ⌘⌫ moves the chosen rows to the Trash, and esc chooses none. A
+# right-click on one of several chosen rows shows a menu for them all.
+
+"Where `pos`, a place in the window, is in the table `t`, from its top left corner. It's nothing until the table has been drawn."
+table_at(t::FolderTable, pos) = (r = rect(t); r === nothing ? nothing : (num(pos[1]) - num(r.left), num(pos[2]) - num(r.top)))
+
+"""
+The box that a drag in the table `t` draws, as its left, top, right and
+bottom from the table's top left corner, or nothing. It stays in the table,
+or in the folder's page under it when the table is on one.
+"""
+table_band(t::FolderTable) = begin
+  (t.press === nothing || !t.band) && return nothing
+  r = rect(t)
+  r === nothing && return nothing
+  page = t.parent isa FolderPage ? rect(t.parent) : nothing
+  edge = (num(r.width), page === nothing ? num(r.height) : num(page.top) + num(page.height) - num(r.top))
+  a, b = clamp.(t.press.at, 0.0, edge), clamp.(t.press.at .+ t.moved, 0.0, edge)
+  (min(a[1], b[1]), min(a[2], b[2]), max(a[1], b[1]), max(a[2], b[2]))
+end
+
+"Where the row of the table `t` for `path` was drawn last, or nothing"
+row_rect(t::FolderTable, path) = (r = get(t.rows, (:item, path), nothing); r === nothing ? nothing : rect(r))
+
+"The path of the row of the table `t` that's at `pos`, a place in the window, or \"\" for none"
+row_at(t::FolderTable, pos) = begin
+  x, y = num(pos[1]), num(pos[2])
+  for path in t.shown
+    r = row_rect(t, path)
+    r === nothing && continue
+    num(r.top) <= y <= num(r.top) + num(r.height) && num(r.left) <= x <= num(r.left) + num(r.width) && return path
+  end
+  ""
+end
+
+"Choose every row of the table `t` from the one that was chosen last to the one at `path`"
+choose_to!(t::FolderTable, path) = begin
+  a = something(findfirst(==(t.last), t.shown), findfirst(==(path), t.shown))
+  b = findfirst(==(path), t.shown)
+  (a === nothing || b === nothing) && return
+  union!(t.chosen, t.shown[min(a, b):max(a, b)])
+end
+
+onkey(t::FolderTable, ev::KeyPress{Keys.mouse_left}) = begin
+  w = ev.window
+  e = editor(t)
+  path = row_at(t, w.mouse)
+  # A click in the field of a name that's being typed is the field's
+  !isempty(path) && renaming(e, :table) == path && return nothing
+  end_table_rename!(e)
+  at = table_at(t, w.mouse)
+  at === nothing && return handled
+  cmd, shift = only_held(w, Keys.cmd), only_held(w, Keys.shft)
+  before = copy(t.chosen)
+  if cmd && !isempty(path)
+    path in t.chosen ? delete!(t.chosen, path) : push!(t.chosen, path)
+    t.last = path
+  elseif shift && !isempty(path)
+    choose_to!(t, path)
+    t.last = path
+  elseif !(cmd || shift) && isempty(path)
+    empty!(t.chosen)
+  end
+  # While rows are chosen the table has the keyboard, and then the page has it again
+  (cmd || shift) && !isempty(t.chosen) ? focus(t) : isempty(t.chosen) && w.focus === t && focus(e)
+  t.press = (path=path, at=at, more=cmd || shift, before=before)
+  t.band, t.moved = false, (0.0, 0.0)
+  redraw_in!(t, 0)
+  handled
+end
+
+# Each move of a drag comes here, since the button went down on the table
+onmouse(t::FolderTable, ev::MouseMove) = begin
+  p = t.press
+  (p === nothing || !(Keys.mouse_left in ev.window.keys)) && return nothing
+  at = table_at(t, ev.position)
+  at === nothing && return handled
+  t.moved = at .- p.at
+  t.band || hypot(t.moved...) > 4 || return handled
+  if !t.band
+    t.band = true
+    focus(t)
+  end
+  l, top, r, b = table_band(t)
+  r0 = rect(t)
+  x, y = num(r0.left), num(r0.top)
+  touched = filter(t.shown) do path
+    q = row_rect(t, path)
+    q !== nothing && num(q.top) - y <= b && num(q.top) + num(q.height) - y >= top && num(q.left) - x <= r && num(q.left) + num(q.width) - x >= l
+  end
+  t.chosen = union(p.more ? p.before : Set{String}(), touched)
+  isempty(touched) || (t.last = last(touched))
+  redraw_in!(t, 0)
+  handled
+end
+
+"""
+The mouse button came up on the table `t`. A click with no key held and no
+drag opens the row that it went down on, if the mouse is still over it.
+"""
+onkey(t::FolderTable, ev::KeyRelease{Keys.mouse_left}) = begin
+  p = t.press
+  p === nothing && return nothing
+  dragged = t.band
+  let_go!(t)
+  w = ev.window
+  if !dragged && !p.more && !isempty(p.path) && row_at(t, w.mouse) == p.path
+    e = editor(t)
+    empty!(t.chosen)
+    t.last = p.path
+    w.focus === t && focus(e)
+    open_folder!(e, p.path)
+  end
+  handled
+end
+
+"End the press of the mouse button on the table `t`, and the box that it drew"
+let_go!(t::FolderTable) = begin
+  t.press, t.band, t.moved = nothing, false, (0.0, 0.0)
+  redraw_in!(t, 0)
+  nothing
+end
+
+onkey(t::FolderTable, ev::KeyPress{K}) where K = begin
+  w = ev.window
+  e = editor(t)
+  # A key in a field of a column's menu comes here too, when the field has no use for it. It's not the table's.
+  (w.focus === t && t.asking == :none) || return nothing
+  cmd = only_held(w, Keys.cmd)
+  if K == Keys.a && cmd
+    t.chosen = Set(t.shown)
+  elseif K in (Keys.backspace, Keys.delete) && cmd
+    table_trash!(t, chosen_rows(t))
+  elseif K == Keys.escape && unmodified(w)
+    empty!(t.chosen)
+    focus(e)
+  else
+    return nothing   # any other key is the window's, like the one that goes back
+  end
+  redraw_in!(t, 0)
+  handled
+end
+
+"The paths of the rows of the table `t` that are chosen, from the top"
+chosen_rows(t::FolderTable) = filter(in(t.chosen), t.shown)
+
+"Move the folders and files at `paths` to the Trash, and give the keyboard back to the page"
+table_trash!(t::FolderTable, paths) = begin
+  e = editor(t)
+  foreach(p -> trash!(e, p), paths)
+  setdiff!(t.chosen, paths)
+  t.read = 0.0
+  window_of(e) === nothing || window_of(e).focus !== t || focus(e)
+  nothing
+end
+
+"The menu of the rows of the table `t` that are chosen, when there are several: it opens them, or moves them to the Trash"
+chosen_menu!(t::FolderTable, w) = begin
+  paths = chosen_rows(t)
+  items = ["Open", "-", "Move to Trash"]
+  act(i) = begin
+    item = get(items, i, "")
+    item == "Open" ? foreach(p -> open_folder!(editor(t), p), paths) :
+    item == "Move to Trash" ? table_trash!(t, paths) : nothing
+    nothing
+  end
+  system_menu(w, items, act) || drawn_menu!(w, items, act)
+  nothing
+end
 
 """
 Give the folder or the file that's renamed in a folder's table the name
@@ -533,29 +750,43 @@ end_table_rename!(e) = begin
   ended_rename!(e)
 end
 
-# A right-click on a row shows the menu of its folder or file. Rename puts a text field with its name in the row.
+"""
+A right-click on a row shows the menu of its folder or file, where Rename puts
+a text field with its name in the row. On one of several rows that are
+chosen, it shows the menu for them all. On a row that isn't chosen, it
+chooses none.
+"""
 onkey(t::FolderTable, ev::KeyPress{Keys.mouse_right}) = begin
-  for (key, r) in t.rows
-    (key isa Tuple && key[1] == :item && ishovered(r)) || continue
-    e, path = editor(t), key[2]
-    was = renaming(e, :table)
-    end_table_rename!(e)
-    # The one that was renamed may have another path now, so a right-click on its field only gives it the name
-    was == path || file_menu!(e, ev.window, path; at=:table)
-    return handled
-  end
-  nothing
+  e, w = editor(t), ev.window
+  path = row_at(t, w.mouse)
+  isempty(path) && return nothing
+  was = renaming(e, :table)
+  end_table_rename!(e)
+  # The one that was renamed may have another path now, so a right-click on its field only gives it the name
+  was == path && return handled
+  path in t.chosen || empty!(t.chosen)
+  length(t.chosen) > 1 ? chosen_menu!(t, w) : file_menu!(e, w, path; at=:table)
+  handled
 end
 
-# Under the folder's name is what it holds, as a repository's page has it
+# Under the folder's name is what it holds, as a repository's page has it. The page reaches down to the bottom
+# of the window, so a click or a drag under the rows is the table's: see "choosing rows".
 describe(v::FolderPage) = begin
   e = editor(v)
   t = folder_table!(e, v, v.path)
   folder_items!(e, t)
-  Column(width(grow=grow), Alignment.Start, name="Folder",
+  # As tall as the page's room, less what the page has round it. Any taller and the page would scroll. These
+  # are the last frame's heights, which don't change as the page scrolls.
+  r, s = rect(v), e.scroll
+  low = r === nothing ? 0.0 : max(floor(num(s.viewport) - (num(s.content_height) - num(r.height))) - 1, 0.0)
+  Column(width(grow=grow), height(min=px(low)), Alignment.Start, name="Folder",
     page_title("folder", basename(v.path), holds_words(t)),
     t)
 end
+
+onkey(v::FolderPage, ev::KeyPress{Keys.mouse_left}) = onkey(folder_table!(editor(v), v, v.path), ev)
+onmouse(v::FolderPage, ev::MouseMove) = onmouse(folder_table!(editor(v), v, v.path), ev)
+onkey(v::FolderPage, ev::KeyRelease{Keys.mouse_left}) = onkey(folder_table!(editor(v), v, v.path), ev)
 
 cursor(::FolderPage) = :arrow
 
