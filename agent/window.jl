@@ -61,7 +61,7 @@ export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_h
 
 # A wait of 0 would leave the window waiting for a key or the mouse: its loop reads a wake of 0 as no wake at all
 const SOON = 0.001                       # seconds: the wait for a frame that should come at once
-const AGENT_W = 480px                    # how wide the agent's pane is in the window that agent mode makes. A wider window gives it more, and the card gives up room for it.
+const AGENT_W = 640px                    # how wide the agent's pane is in the window that agent mode makes. A wider window gives it more, and the card gives up room for it.
 const AGENT_MIN = 300px                  # the agent's pane is never narrower than this while the window has room for it
 const OUTLINE_W = 260px                  # how wide the outline is, in a window that has room for it
 const PAGE_CARD_GAP = 8px                # between the page's card and the window's edges, and between it and each pane

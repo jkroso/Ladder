@@ -676,7 +676,7 @@ try
     csv = joinpath(dir, "sizes.csv")
     write(csv, "name,size\nsmall,1\nbig,2\n")
     ec = K.build_editor(csv)
-    wc = Window(ec, size=(1000px, 700px))
+    wc = Window(ec, size=(1200px, 700px))
     frames(wc, 3)
     @test ec.right   # the setting shows the panel at the right, so only the missing outline hides it
     K.agent_mode!(ec)
@@ -689,8 +689,8 @@ try
     @test card.from.radius.tr == card.from.radius.br == K.WINDOW_ROUND - K.PAGE_CARD_GAP
     # The top bar has no button for an outline
     @test !any(r -> hasproperty(r.from, :from) && r.from.from isa K.ToolButton && r.from.from.action == :right_panel, rects)
-    # The agent's pane and a card in the shape of a sheet of paper fit in 1000px, so the window stays as wide as it was
-    @test K.AGENT_W + K.page_shape_wide(700px) + 2K.PAGE_CARD_GAP <= 1000px && wc.size[1] == 1000px
+    # The agent's pane and a card in the shape of a sheet of paper fit in 1200px, so the window stays as wide as it was
+    @test K.AGENT_W + K.page_shape_wide(700px) + 2K.PAGE_CARD_GAP <= 1200px && wc.size[1] == 1200px
     # The table's text, a level down, has no outline either
     K.level!(ec, 3)
     frames(wc, 3)
