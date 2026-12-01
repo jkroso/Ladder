@@ -583,11 +583,14 @@ icon_menu!(v::DesktopView, w, name) = begin
   e = editor(v)
   path = joinpath(v.path, name)
   names = sort!(collect(v.chosen))
-  items = length(names) > 1 ? ["Open", "-", "Move to Trash"] : ["Open", "-", file_menu(path)...]
+  paths = joinpath.(v.path, names)
+  # Several icons have each item that the menu of every one of them has, apart from the ones for one alone, like Rename
+  items = length(names) > 1 ? ["Open", "-", several_menu(paths)...] : ["Open", "-", file_menu(path)...]
   act(i) = begin
     item = get(items, i, "")
     item == "Open" ? foreach(n -> desktop_open!(v, n), names) :
-    item == "Move to Trash" ? desktop_trash!(v, names) : file_act!(e, path, item, at=:desktop)
+    item == "Move to Trash" ? desktop_trash!(v, names) :
+    length(names) > 1 ? several_act!(e, paths, item) : file_act!(e, path, item, at=:desktop)
     nothing
   end
   system_menu(w, items, act) || drawn_menu!(w, items, act)

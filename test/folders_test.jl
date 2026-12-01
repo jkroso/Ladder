@@ -429,9 +429,10 @@ end
   click(middle(row("Mail")), Keys.shft)
   @test chosen() == union(Set(["Gamma"]), span("Alpha", "Mail")) && length(chosen()) > 2
   @test !("Library" in chosen())
-  # A right-click on one of them shows a menu for them all
+  # A right-click on one of them shows a menu for them all: each item that the menu of every one of them has,
+  # apart from the ones for one alone, like Rename. Files and folders are chosen, so Copy Link isn't there.
   right_click(middle(row("Gamma")))
-  @test menu().items == ["Open", "Move to Trash"]
+  @test menu().items == ["Open", "Open in New Window", "Duplicate", "Copy Path", "Show in Finder", "Ignore", "Move to Trash"]
   key(Keys.escape)
   @test length(chosen()) > 2
   # A right-click on a row that isn't chosen chooses none, and shows that row's own menu
@@ -508,6 +509,7 @@ end
   v = e.nodes[(:folder_table, home)]
   row(name) = v.rows[(:item, joinpath(home, name))]
   chosen() = Set(basename.(v.chosen))
+  drag() = K.state_of(e, K.RowDrag)
   # A place on the name of the row of `name`
   on_name(name) = (K.num(rect(row(name)).left) + 40, middle(row(name))[2])
   box = mkpath(joinpath(home, "Box"))
@@ -518,11 +520,11 @@ end
   # A drag from the name of a row that isn't chosen moves that row alone. A card follows the mouse.
   press(on_name("one.txt"))
   at(middle(row("Box")))
-  @test v.moving == [joinpath(home, "one.txt")] && v.over == box && !v.band
+  @test drag().paths == [joinpath(home, "one.txt")] && K.drag_over(e) == box && !v.band
   shot("folders-table-move")
   release()
   @test isfile(joinpath(box, "one.txt")) && !ispath(joinpath(home, "one.txt"))
-  @test isempty(v.moving) && v.over == "" && e.buf.path == home
+  @test !K.rows_dragged(e) && K.drag_over(e) == "" && e.buf.path == home
   frames()
   @test !(joinpath(home, "one.txt") in v.shown)
   # A drag from the name of one of the chosen rows moves them all
@@ -530,7 +532,7 @@ end
   click(middle(row("three.txt")), Keys.cmd)
   press(on_name("three.txt"))
   at(middle(row("Box")))
-  @test Set(v.moving) == Set(joinpath.(home, ["two.txt", "three.txt"]))
+  @test Set(drag().paths) == Set(joinpath.(home, ["two.txt", "three.txt"]))
   shot("folders-table-move-two")
   release()
   @test isfile(joinpath(box, "two.txt")) && isfile(joinpath(box, "three.txt")) && isempty(chosen())
@@ -539,15 +541,15 @@ end
   @test wait_until(() -> (v.read = 0.0; frames(1); joinpath(home, "five.txt") in v.shown))
   press(on_name("four.txt"))
   at(middle(row("five.txt")))
-  @test v.over == ""
+  @test K.drag_over(e) == ""
   at(middle(row("four.txt")) .+ (0, 2))
-  @test v.over == ""
+  @test K.drag_over(e) == ""
   release()
   @test isfile(joinpath(home, "four.txt")) && isfile(joinpath(home, "five.txt"))
   # Esc while it's dragged leaves it where it was
   press(on_name("four.txt"))
   at(middle(row("Box")))
-  @test v.over == box
+  @test K.drag_over(e) == box
   key(Keys.escape)
   release()
   @test isfile(joinpath(home, "four.txt")) && !ispath(joinpath(box, "four.txt"))
@@ -561,8 +563,116 @@ end
   # A drag from past the name still draws a box
   press(middle(row("four.txt")))
   at(middle(row("five.txt")))
-  @test v.band && isempty(v.moving)
+  @test v.band && !K.rows_dragged(e)
   release()
   @test chosen() == Set(["four.txt", "five.txt"])
   key(Keys.escape)
+end
+
+@testset "the menu of several rows has the items of their own menus that are for all of them" begin
+  K.go_home!(e); frames()
+  v = e.nodes[(:folder_table, home)]
+  row(name) = v.rows[(:item, joinpath(home, name))]
+  chosen() = Set(basename.(v.chosen))
+  a, b = made("m1.txt"), made("m2.txt")
+  @test wait_until(() -> (v.read = 0.0; frames(1); joinpath(home, "m2.txt") in v.shown))
+  # Two files have Copy Link, two folders have Add to Favourites, and neither has what's for one alone
+  f1, f2 = mkpath(joinpath(home, "F1")), mkpath(joinpath(home, "F2"))
+  files, folders = K.several_menu([a, b]), K.several_menu([f1, f2])
+  @test "Copy Link" in files && "Duplicate" in files && !("Rename" in files) && last(files) == "Move to Trash"
+  @test "Add to Favourites" in folders && !any(in(K.FOR_ONE), folders) && !("Copy Link" in folders)
+  both = K.several_menu([a, favs[1]])
+  @test !("Copy Link" in both) && !("Add to Favourites" in both) && "Copy Path" in both
+  # A folder that's a favourite and one that isn't have neither Add to Favourites nor Remove from Favourites
+  H.favourite!(f1)
+  @test !any(i -> occursin("Favourites", i), K.several_menu([f1, f2]))
+  H.unfavourite!(f1)
+  # No line at either end, and no two lines together
+  for m in (files, folders, both)
+    @test first(m) != "-" && last(m) != "-" && !any(i -> m[i] == m[i+1] == "-", 1:length(m)-1)
+  end
+  # Duplicate in the menu of two rows makes a copy of each
+  click(middle(row("m1.txt")), Keys.cmd)
+  click(middle(row("m2.txt")), Keys.cmd)
+  right_click(middle(row("m2.txt")))
+  @test "Copy Link" in menu().items && !("Rename" in menu().items)
+  choose("Duplicate")
+  @test isfile(joinpath(home, "m1 copy.txt")) && isfile(joinpath(home, "m2 copy.txt"))
+  key(Keys.escape)
+  # A drag from beside the table draws a box too, and a click there chooses none
+  frames()
+  side = K.num(rect(v).left) - 12
+  press((side, middle(row("m1.txt"))[2]))
+  at(middle(row("m2.txt")))
+  @test v.band && chosen() == Set(["m1.txt", "m2.txt"])
+  release()
+  @test chosen() == Set(["m1.txt", "m2.txt"]) && e.buf.path == home
+  click((K.num(rect(v).left) + K.num(rect(v).width) + 12, middle(row("m1.txt"))[2]))
+  @test isempty(chosen()) && e.buf.path == home
+end
+
+@testset "a row that rests on a folder opens it, and a row goes up on the path or into the list under a ›" begin
+  K.go_home!(e); frames()
+  v = e.nodes[(:folder_table, home)]
+  row(t, name) = t.rows[(:item, joinpath(t.path, name))]
+  on_name(t, name) = (K.num(rect(row(t, name)).left) + 40, middle(row(t, name))[2])
+  "Rest the mouse where it is for as long as it takes something to open"
+  rest() = (sleep(K.SPRING_WAIT + 0.15); frames(2))
+  box = joinpath(home, "Box")
+  made("six.txt")
+  @test wait_until(() -> (v.read = 0.0; frames(1); joinpath(home, "six.txt") in v.shown))
+  # A row that rests on a folder's row opens that folder in the page, and the drag goes on there. Beside the
+  # table of that folder, the row goes into it.
+  press(on_name(v, "six.txt"))
+  at(middle(row(v, "Box")))
+  @test K.drag_over(e) == box
+  rest()
+  @test e.buf.path == box && K.rows_dragged(e)
+  inner = e.nodes[(:folder_table, box)]
+  @test wait_until(() -> (frames(1); rect(inner) !== nothing))
+  at((K.num(rect(inner).left) - 12, K.num(rect(inner).top) + 40))
+  @test K.drag_over(e) == box
+  shot("folders-table-move-sprung")
+  release()
+  @test isfile(joinpath(box, "six.txt")) && !ispath(joinpath(home, "six.txt"))
+  @test e.buf.path == box && !K.rows_dragged(e)
+  # The path in the top bar takes a row up: a folder's name there is where it goes
+  was = e.pinned
+  e.pinned = true
+  @test wait_until(() -> (frames(1); trail = K.state_of(e, K.TitlePathState).trail; trail !== nothing && haskey(trail.crumbs, home) && rect(trail.crumbs[home]) !== nothing))
+  trail = K.state_of(e, K.TitlePathState).trail
+  @test wait_until(() -> (inner.read = 0.0; frames(1); joinpath(box, "six.txt") in inner.shown))
+  press(on_name(inner, "six.txt"))
+  at(middle(row(inner, "six.txt")) .+ (0, 8))
+  at(middle(trail.crumbs[home]))
+  @test K.drag_over(e) == home
+  shot("folders-table-move-up")
+  release()
+  @test isfile(joinpath(home, "six.txt")) && !ispath(joinpath(box, "six.txt"))
+  # A row that rests on the › after the folder's name opens the list of what's in it, and a folder in the list takes it
+  deep = mkpath(joinpath(box, "Deep"))
+  @test wait_until(() -> (inner.read = 0.0; frames(1); deep in inner.shown && joinpath(box, "two.txt") in inner.shown))
+  arrow = trail.arrows[box]
+  press(on_name(inner, "two.txt"))
+  at(middle(row(inner, "two.txt")) .+ (0, 8))
+  at(middle(arrow))
+  rest()
+  lists = K.folder_lists(w)
+  @test length(lists) == 1 && only(lists).drag && only(lists).dir == box
+  l = only(lists)
+  k = findfirst(==("Deep"), l.names)
+  frames()
+  at(middle(l.parts[(:row, k)]))
+  @test K.drag_over(e) == deep
+  shot("folders-table-move-list")
+  # The rest of the window still hears the mouse: back over the table, the list's folder isn't where it goes
+  at(middle(row(inner, "three.txt")))
+  @test K.drag_over(e) == ""
+  at(middle(l.parts[(:row, k)]))
+  release()
+  @test isfile(joinpath(deep, "two.txt")) && !ispath(joinpath(box, "two.txt"))
+  frames(2)
+  @test isempty(K.folder_lists(w))
+  e.pinned = was
+  K.go_home!(e); frames()
 end

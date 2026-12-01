@@ -9,7 +9,7 @@
 #     open_folder!(e, "/Users/sam")  # show it in the page
 
 export editor, page_object, object, list_files!, go_folder!, open_folder!, show_path!, free_path,
-       folder_kind, page_top, file_act!, show_in_finder, above_page, under_bar, page_crumb,
+       folder_kind, page_top, file_act!, several_act!, show_in_finder, above_page, under_bar, page_crumb,
        bar_corner, touch!, show_line!, page_day, save_settings!, rerun!, page_room, page_tables,
        layout!, command_of, click_page!, text_object, say_result!, lowered, rewrap!, loaded_module,
        fillable, diagram_html, outcome_face, calendar_today, marked, chat_page, scroll_page!,
@@ -84,6 +84,9 @@ function page_top end
 
 "Do to the file or the folder at `path` what the item `name` of its menu says, in the editor `e`"
 function file_act! end
+
+"Do to each of the files and folders at `paths` what the item `name` of the menu of several says, in the editor `e`"
+function several_act! end
 
 "Open a Finder window on the folder of the file at `path`, with the file selected"
 function show_in_finder end

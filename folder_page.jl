@@ -23,7 +23,7 @@
 
 export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
-       series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu,
+       series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu, several_menu, FOR_ONE,
        ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
        page_note, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
@@ -140,6 +140,28 @@ file_menu(path) = begin
   app = opener(path)
   outside = isempty(app) || app_name(app) == "Ladder" ? String[] : ["Open in $(app_name(app))"]
   ["Open in New Window", outside..., "-", "Rename", "Duplicate", "-", "Copy Path", "Copy Link", "Show in Finder", "-", ignore_item(path), "Move to Trash"]
+end
+
+"The items of the menu of a file or a folder that are for it alone, which the menu of several leaves out"
+const FOR_ONE = ("Rename", "New Page", "New Folder", "New Terminal", "New Agent Session")
+
+"""
+The items of the menu of the files and folders at `paths`, when several are
+chosen: each item of their own menus that every one of them has, apart from
+the ones that are for one alone, like Rename. Each item does its work to every
+one of them: see `several_act!`. "-" is a line between two groups.
+"""
+several_menu(paths) = begin
+  menus = file_menu.(paths)
+  kept = filter(i -> i == "-" || (i ∉ FOR_ONE && all(m -> i in m, menus)), first(menus))
+  # No line at either end, and no two lines together
+  items = String[]
+  for i in kept
+    i == "-" && (isempty(items) || last(items) == "-") && continue
+    push!(items, i)
+  end
+  !isempty(items) && last(items) == "-" && pop!(items)
+  items
 end
 
 "The item of a file's menu that leaves the file or the folder at `path` out of Ladder's lists, or shows it again"

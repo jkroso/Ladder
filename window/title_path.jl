@@ -29,6 +29,7 @@
 @use "./commands" exports...
 @use "./sidebar" exports...
 @use "../blocks/find_view" choice_matches
+@use "../folders/folder_table" drop_folder spring_target spring_open! row_drag_move! rows_dragged drag_over
 
 export FolderList, FolderRow, PartArrow, RUN_ICONS, SearchButton, SearchChip, SearchFound,
        SearchMenu, SearchOption, TS_KEY, TS_MENU, TS_MOST, TS_ROWS, TS_WIDE, TT_AIM, TT_ARROW,
@@ -532,7 +533,8 @@ trail_ground(e) = crumb_in_page(e) ? something(bar_space(e).ground, colours.bg) 
 # A name is shaded only while the mouse is over it, so a pinned path doesn't look as if its file were chosen
 describe(c::TitleCrumb) =
   Box(height(grow=grow), padding(TT_PAD, 0px), radius(5px), Alignment.Center, justify=Alignment.Center, name="Step",
-      background(ishovered(c) ? colours.hover : clear),
+      # The folder that dragged rows would go into is darker still
+      background(drag_over(editor(c)) == c.path ? colours.active : ishovered(c) ? colours.hover : clear),
     label(c.name, 13px, color=c.last ? colours.ink : colours.dim, weight=c.last ? "Medium" : ""))
 
 describe(g::TitleGap) =
@@ -543,6 +545,15 @@ describe(g::TitleGap) =
 # The … shows the names of the folders that it stands for.
 onmouse(c::TitleCrumb, ev::MouseMove) = (c.name == c.full || crumb_tip!(c, ev.window, c.full); nothing)
 onmouse(g::TitleGap, ev::MouseMove) = (isempty(g.names) || crumb_tip!(g, ev.window, join(g.names, " › ")); nothing)
+
+# The path is a popup, so a move over it comes here, not to a table whose rows are dragged: see "moving rows". A
+# folder's name takes them, to move them up, and opens that folder after a while. A › opens the list of its folder.
+onmouse(v::TitleTrail, ev::MouseMove) = rows_dragged(editor(v)) ? row_drag_move!(editor(v), ev.window, ev.position) : nothing
+drop_folder(c::TitleCrumb) = isdir(c.path) ? c.path : ""
+drop_folder(::Union{TitleTrail,TitleGap,TitleArrow,TitlePart,PartArrow}) = ""
+spring_target(c::TitleCrumb) = c.last || !isdir(c.path) ? "" : c.path
+spring_target(a::TitleArrow) = a
+spring_open!(e, w, a::TitleArrow) = (any(l -> l.level == 1 && l.arrow === a, folder_lists(w)) || open_folder_list!(e, w, a; drag=true); nothing)
 
 "Show `words` in a tooltip under `node`, a part of the path. The path is a popup, so the tooltip goes by the node's rectangle: one that follows a node in a popup closes at once."
 crumb_tip!(node, w, words) = (r = rect(node); r === nothing || show_tooltip!(w, tip_label(words), r.left, r.top, r.width, r.height, placement=:bottom, gap=6px); nothing)
@@ -700,6 +711,7 @@ const TT_AIM = 18px            # how far the caret of the list under a › is fr
   side::Symbol = :below                   # where the list is beside the ›, for its caret
   wide::Any = TT_NARROW
   parts::Dict{Any,Any} = Dict{Any,Any}()  # its field, its scroll and its rows
+  drag::Bool = false                      # a drag of rows opened it, so it leaves the mouse to the rest of the window, and goes when the drag ends
 end
 
 "A row of a list of a folder: one thing in the folder"
@@ -780,21 +792,22 @@ Show the list of what's in the folder before the › `a`, under it, with the
 keyboard in its field. What's on the way to the file that shows is picked.
 When the list shows already, the click on its › takes it away.
 """
-open_folder_list!(e, w, a::TitleArrow) = begin
+open_folder_list!(e, w, a::TitleArrow; drag=false) = begin
   was = [l for l in folder_lists(w) if l.level == 1]
   close_folder_lists!(e, w)
   !isempty(was) && only(was).arrow === a && return handled
   r = rect(a)
   r === nothing && return handled
-  l = read_folder!(FolderList(of=e, dir=a.path, arrow=a))
+  l = read_folder!(FolderList(of=e, dir=a.path, arrow=a, drag=drag))
   l.pick = something(findfirst(n -> inside_path(e.buf.path, joinpath(l.dir, n)), l.names), l.pick)
   field = l.parts[:field] = own!(l, TextInput(placeholder="Filter…", font_family=SANS, font_size=13px,
                                                look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text)))
   field.color = colours.ink
   # The caret at the top of the list points at the middle of the ›
+  # A list that a drag opened isn't modal, so the rest of the window still hears the mouse, and its field doesn't take the keyboard
   popup!(w, l, anchor=(r.left + r.width / 2 - TT_AIM, r.top, 0px, r.height), placement=:below, gap=8px, width=l.wide,
-         key=TT_LIST, theme=component_theme(), onclose=() -> (close_folder_lists!(e, w); left_list!(e, w, l)))
-  focus(field)
+         key=TT_LIST, modal=!drag, theme=component_theme(), onclose=() -> (close_folder_lists!(e, w); left_list!(e, w, l)))
+  drag || focus(field)
   redraw_in!(e, 0)   # the › stays shaded while its list shows
   handled
 end
@@ -812,12 +825,12 @@ open_beside!(l::FolderList, k; keys=false) = begin
   r, me = rect(row), rect(l)
   (r === nothing || me === nothing) && return
   close_folder_lists!(e, w, l.level)
-  inner = read_folder!(FolderList(of=e, dir=joinpath(l.dir, l.names[k]), level=l.level + 1))
+  inner = read_folder!(FolderList(of=e, dir=joinpath(l.dir, l.names[k]), level=l.level + 1, drag=l.drag))
   keys || (inner.pick = 0)
   x = me.left + me.width + 2px
   x + inner.wide > window_size(e)[1] - 4px && (x = me.left - inner.wide - 2px)
   popup!(w, inner, anchor=(x, r.top - 7px, 0px, 0px), placement=:below, width=inner.wide, key=list_key(inner.level),
-         theme=component_theme(), onclose=() -> (l.open = ""))
+         modal=!l.drag, theme=component_theme(), onclose=() -> (l.open = ""))
   l.open = inner.dir
   nothing
 end
@@ -841,6 +854,8 @@ rest_tick!(l::FolderList) = begin
 end
 
 describe(l::FolderList) = begin
+  # A list that a drag of rows opened goes when the drag ends
+  l.drag && !rows_dragged(l.of) && (w = window_of(l); w === nothing || close_folder_lists!(l.of, w))
   if l.ran != FOLDER_PAGES_RAN[] && pages_callable()
     l.dir_obj = nothing
     empty!(l.objects)
@@ -890,12 +905,18 @@ end
 cursor(::FolderRow) = :hand
 
 # The mouse picks the row that it's over, as the arrow keys do
-onmouse(r::FolderRow, ::MouseMove) = begin
+onmouse(r::FolderRow, ev::MouseMove) = begin
   l = r.of
   l.pick = l.shown = r.k   # it's in sight already, so the list doesn't scroll to it
   l.rest[1] == r.k || (l.rest = (r.k, time()); redraw_in!(l.of, TT_WAIT + 0.01))
+  # Rows that are dragged go into the folder of this row: see "moving rows"
+  rows_dragged(l.of) && row_drag_move!(l.of, ev.window, ev.position)
   handled
 end
+
+onmouse(l::FolderList, ev::MouseMove) = rows_dragged(l.of) ? row_drag_move!(l.of, ev.window, ev.position) : nothing
+drop_folder(r::FolderRow) = (l = r.of; r.k in eachindex(l.names) && l.names[r.k] in l.folders ? joinpath(l.dir, l.names[r.k]) : "")
+drop_folder(::FolderList) = ""
 
 onkey(r::FolderRow, ev::KeyPress{Keys.mouse_left}) = begin
   l = r.of

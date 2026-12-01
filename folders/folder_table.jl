@@ -22,7 +22,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled popup! close_popup! ishovered cursor redraw_in! TextInput Icon rect system_menu
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled popup! close_popup! ishovered cursor redraw_in! TextInput Icon rect system_menu hittest
 @use "../markdown" words
 @use "../blocks/sheet" parts known shown
 @use "../dates" => DatesRead
@@ -43,7 +43,8 @@ export FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind,
        folder_items!, folder_sorted, read_size, day_edge, read_when, FOLDER_FIELD_HINTS, folder_field!,
        unread_field, folder_filtered, folder_was, field_keys, clear_filters!, folder_head, folder_part!,
        close_folder_menu!, field_help, folder_item_row, size_cell, Favourite, go_to_favourite!,
-       FolderRow, table_band, chosen_rows, on_name
+       TableRow, table_band, chosen_rows, on_name, RowDrag, DragCard, rows_dragged, drag_over, drop_folder,
+       spring_target, spring_open!, row_drag_move!, SPRING_WAIT
 
 "A folder or a file in the table of a folder"
 @def struct FolderItem
@@ -61,7 +62,7 @@ end
 The row of a folder's table for a folder or a file in it. Its clicks and drags
 are the table's: see "choosing rows".
 """
-@def mutable struct FolderRow <: SemanticUI
+@def mutable struct TableRow <: SemanticUI
   table::Any = nothing   # the FolderTable that it's on
   path::String = ""
   parts::Any = ()        # what the row shows, from the left
@@ -70,13 +71,11 @@ end
 "The table of the folders and files in the folder at `path`, with the column that it's sorted by, and what shows fewer rows"
 @def mutable struct FolderTable <: SemanticUI
   path::String = ""
-  rows::Dict{Any,FolderRow} = Dict{Any,FolderRow}()   # each row, by (:item, its path)
+  rows::Dict{Any,TableRow} = Dict{Any,TableRow}()   # each row, by (:item, its path)
   chosen::Set{String} = Set{String}()            # the paths of the rows that are chosen
   last::String = ""                              # the path of the row that was chosen last, which a click with ⇧ chooses from
   press::Any = nothing                           # where the mouse button went down: (path, at, more, before). See "choosing rows".
   band::Bool = false                             # the mouse has moved far enough since then to draw a box
-  moving::Vector{String} = String[]              # the paths of the rows that a drag from a row's name moves, or none
-  over::String = ""                              # the folder whose row they're over, which they'd go into, or ""
   moved::Tuple{Float64,Float64} = (0.0, 0.0)     # how far it has moved
   shown::Vector{String} = String[]               # the paths of the rows that show, from the top
   buttons::Dict{Any,PageButton} = Dict{Any,PageButton}()
@@ -506,7 +505,7 @@ folder_item_row(t::FolderTable, e, it::FolderItem) = begin
         border(1px, :solid, colours.accent), renamer(e)) :
     Box(label(name, 13px, color=ishidden(name) || ignored_shown(e, it.path) ? colours.dim : colours.ink))
   length(t.rows) > 4000 && empty!(t.rows)
-  r = get!(() -> own!(t, FolderRow(table=t, path=it.path)), t.rows, (:item, it.path))
+  r = get!(() -> own!(t, TableRow(table=t, path=it.path)), t.rows, (:item, it.path))
   r.parts = (
     Box(width(FOLDER_ICON_W), Icon(entry_icon(o), size=14px, color=colours.dim)),
     Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px, words, (renamed ? () : entry_marks(e, o))...),
@@ -518,16 +517,17 @@ end
 
 # A chosen row has the colour of chosen text. The row that the mouse is over is darker, unless a drag is on. The
 # folder that dragged rows would go into has a line round it. Every row has room for that line, so nothing moves.
-describe(r::FolderRow) = begin
+describe(r::TableRow) = begin
   t = r.table
-  into = r.path == t.over
-  dragging = t.band || !isempty(t.moving)
+  e = editor(t)
+  into = r.path == drag_over(e)
+  dragging = t.band || rows_dragged(e)
   Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), radius(6px), child_gap=8px, clip=true, name="Line",
       background(into ? colours.active : r.path in t.chosen ? colours.select : !dragging && ishovered(r) ? colours.hover : clear),
       border(1px, :solid, into ? colours.accent : clear), r.parts...)
 end
 
-cursor(::FolderRow) = :hand
+cursor(::TableRow) = :hand
 
 "What the table says of the size of `it`: nothing for a folder that Ladder doesn't read, like ~/Library"
 size_cell(it::FolderItem) = it.sized ? Zips.size_words(it.size) : Folders.unread(it.path) ? "" : "Reading…"
@@ -559,25 +559,11 @@ describe(t::FolderTable) = begin
     (more > 0 ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = true; nothing), words="Show $more More")),) :
      t.every && length(items) > FOLDER_ROWS_FIRST ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = false; nothing), words="Show Fewer")),) : ())...)
   box = table_band(t)
-  (box === nothing && isempty(t.moving)) && return table
-  over = box === nothing ? () : (let (l, top, r, b) = box
+  box === nothing && return table
+  l, top, r, b = box
+  Stack(width(grow=grow), Alignment.Start, table,
     Box(fixed(px(r - l)), height(px(b - top)), offset_x=px(l), offset_y=px(top), radius(2px),
-        background(colours.select), border(1px, :solid, tint(colours.accent, 0.6)))
-  end,)
-  # The rows that a drag moves are a card that follows the mouse
-  x, y = t.press.at .+ t.moved
-  card = isempty(t.moving) ? () : (Box(offset_x=px(x + 14), offset_y=px(y + 8), drag_card(t)),)
-  Stack(width(grow=grow), Alignment.Start, table, over..., card...)
-end
-
-"The card that follows the mouse while rows are dragged: the icon and the name of the one row, or how many rows there are"
-drag_card(t::FolderTable) = begin
-  n = length(t.moving)
-  it = n == 1 ? folder_item(t, only(t.moving)) : nothing
-  Row(height(26px), padding(9px, 0px), radius(6px), child_gap=6px, Alignment.Center, background(colours.float),
-      border(1px, :solid, colours.line),
-      Icon(it === nothing ? "files" : entry_icon(it.object), size=13px, color=colours.dim),
-      Box(label(it === nothing ? "$n items" : entry_name(it.object), 12px)))
+        background(colours.select), border(1px, :solid, tint(colours.accent, 0.6))))
 end
 
 "The folder or the file of the table `t` at `path`, as it was read last, or nothing"
@@ -599,9 +585,7 @@ cursor(::FolderTable) = :arrow
 # shows a menu for them all.
 #
 # A drag from a row's icon or name moves the row, with the other chosen rows
-# when it's one of them, as the Finder's list does. A card that follows the
-# mouse says what moves. Let go over a folder's row, and they go into that
-# folder. Let go anywhere else, or press esc, and nothing moves.
+# when it's one of them, as the Finder's list does: see "moving rows".
 
 "Where `pos`, a place in the window, is in the table `t`, from its top left corner. It's nothing until the table has been drawn."
 table_at(t::FolderTable, pos) = (r = rect(t); r === nothing ? nothing : (num(pos[1]) - num(r.left), num(pos[2]) - num(r.top)))
@@ -648,8 +632,6 @@ on_name(t::FolderTable, path, pos) = begin
   left <= num(pos[1]) <= min(ends, left + num(r.width) - 2num(FOLDER_COL_W) - 25)
 end
 
-"True when rows that are dropped on the row of the table `t` for `path` go into it: it's a folder, and not one of them"
-takes_rows(t::FolderTable, path) = (it = folder_item(t, path); it !== nothing && it.folder && isdir(path) && !(path in t.moving))
 
 "Choose every row of the table `t` from the one that was chosen last to the one at `path`"
 choose_to!(t::FolderTable, path) = begin
@@ -695,23 +677,19 @@ onmouse(t::FolderTable, ev::MouseMove) = begin
   at = table_at(t, ev.position)
   at === nothing && return handled
   t.moved = at .- p.at
-  dragging = t.band || !isempty(t.moving)
-  dragging || hypot(t.moved...) > 4 || return handled
-  if !dragging
+  e = editor(t)
+  moving = state_of(e, RowDrag).from === t
+  moving && return row_drag_move!(e, ev.window, ev.position)
+  t.band || hypot(t.moved...) > 4 || return handled
+  if !t.band
+    focus(t)
     if p.grab
       # A drag from a row's name moves the row, with the other chosen rows when it's one of them
       p.path in t.chosen || (t.chosen = Set([p.path]); t.last = p.path)
-      t.moving = chosen_rows(t)
-    else
-      t.band = true
+      start_row_drag!(t, chosen_rows(t))
+      return row_drag_move!(e, ev.window, ev.position)
     end
-    focus(t)
-  end
-  if !isempty(t.moving)
-    under = row_at(t, ev.position)
-    t.over = !isempty(under) && takes_rows(t, under) ? under : ""
-    redraw_in!(t, 0)
-    return handled
+    t.band = true
   end
   l, top, r, b = table_band(t)
   r0 = rect(t)
@@ -734,12 +712,14 @@ that it went down on, if the mouse is still over it.
 onkey(t::FolderTable, ev::KeyRelease{Keys.mouse_left}) = begin
   p = t.press
   p === nothing && return nothing
-  moving, into = t.moving, t.over
-  dragged = t.band || !isempty(moving)
+  d = state_of(editor(t), RowDrag)
+  moving = d.from === t
+  paths, into = d.paths, d.over
+  dragged = t.band || moving
   let_go!(t)
   w = ev.window
-  if !isempty(moving)
-    isempty(into) || move_into!(t, moving, into)
+  if moving
+    isempty(into) || move_into!(t, paths, into)
   elseif !dragged && !p.more && !isempty(p.path) && row_at(t, w.mouse) == p.path
     e = editor(t)
     empty!(t.chosen)
@@ -752,7 +732,9 @@ end
 
 "End the press of the mouse button on the table `t`, and the box that it drew or the rows that it moved"
 let_go!(t::FolderTable) = begin
-  t.press, t.band, t.moved, t.moving, t.over = nothing, false, (0.0, 0.0), String[], ""
+  t.press, t.band, t.moved = nothing, false, (0.0, 0.0)
+  e = editor(t)
+  state_of(e, RowDrag).from === t && end_row_drag!(e)
   redraw_in!(t, 0)
   nothing
 end
@@ -772,6 +754,9 @@ move_into!(t::FolderTable, paths, into) = begin
   end
   setdiff!(t.chosen, paths)
   t.read = 0.0
+  # The table of the folder that they went into lists them at once, when it shows
+  u = get(e.nodes, (:folder_table, into), nothing)
+  u isa FolderTable && (u.read = 0.0)
   w = window_of(e)
   isempty(t.chosen) && w !== nothing && w.focus === t && focus(e)
   isempty(kept) || say_result!(e, "$(basename(into)) already has $(join(kept, ", ", " and ")), so $(length(kept) == 1 ? "it" : "they") didn't move")
@@ -813,17 +798,24 @@ table_trash!(t::FolderTable, paths) = begin
   nothing
 end
 
-"The menu of the rows of the table `t` that are chosen, when there are several: it opens them, or moves them to the Trash"
+"""
+The menu of the rows of the table `t` that are chosen, when there are several:
+Open, then each item of their own menus that every one of them has, apart from
+the ones for one alone, like Rename. Each item does its work to all of them.
+"""
 chosen_menu!(t::FolderTable, w) = begin
+  e = editor(t)
   paths = chosen_rows(t)
-  items = ["Open", "-", "Move to Trash"]
+  items = ["Open", "-", several_menu(paths)...]
   act(i) = begin
     item = get(items, i, "")
-    item == "Open" ? foreach(p -> open_folder!(editor(t), p), paths) :
-    item == "Move to Trash" ? table_trash!(t, paths) : nothing
+    item == "Open" ? foreach(p -> open_folder!(e, p), paths) :
+    item == "Move to Trash" ? table_trash!(t, paths) : several_act!(e, paths, item)
     nothing
   end
-  system_menu(w, items, act) || drawn_menu!(w, items, act)
+  # A file that isn't on the disk any more can't be opened, copied or shown, as in a file's own menu
+  off = all(ispath, paths) ? Int[] : findall(in(("Open in New Window", "Duplicate", "Show in Finder", "Ignore")), items)
+  system_menu(w, items, act; off) || drawn_menu!(w, items, act; off)
   nothing
 end
 
@@ -856,6 +848,177 @@ onkey(t::FolderTable, ev::KeyPress{Keys.mouse_right}) = begin
   length(t.chosen) > 1 ? chosen_menu!(t, w) : file_menu!(e, w, path; at=:table)
   handled
 end
+
+# --- moving rows ---
+#
+# A drag from a row's icon or name moves the row, with the other chosen rows
+# when it's one of them. A card that follows the mouse says what moves. Let go
+# over a folder, and they go into it:
+#
+#   - a folder's row in the table
+#   - a folder's name in the path in the top bar, to move them up
+#   - a folder in the list under a › of that path
+#   - the page of another folder, beside or under its rows, or a file's row there
+#
+# Rest the mouse on a folder's row, or on a folder's name in the path, for a
+# second, and that folder opens in the page, so the drag goes on there. Rest
+# it on a › of the path, and the list of what's in its folder opens under it.
+# Let go anywhere else, or press esc, and nothing moves.
+#
+# The drag is the window's, not the table's, as the table that it started on
+# goes when another folder opens. The table still hears the mouse, since the
+# button went down on it, apart from over the path and its lists, which are
+# popups: they tell the drag of each move themselves.
+
+"How many seconds the mouse rests on a folder, or on a › of the path, before it opens"
+const SPRING_WAIT = 1.0
+
+"A drag of rows of a folder's table, which moves them into a folder: see \"moving rows\""
+@def mutable struct RowDrag
+  from::Any = nothing                # the FolderTable that it started on, or nothing when no rows are dragged
+  paths::Vector{String} = String[]   # what moves
+  over::String = ""                  # the folder that they'd go into, or ""
+  rest::Any = nothing                # what the mouse rests on that opens after a while: a folder's path, or a › of the path
+  since::Float64 = 0.0               # when the mouse came to rest on it
+  card::Any = nothing                # the DragCard that follows the mouse
+end
+
+"True while rows are dragged in the window of the editor `e`"
+rows_dragged(e) = state_of(e, RowDrag).from !== nothing
+
+"The folder that the rows that are dragged would go into, or \"\""
+drag_over(e) = state_of(e, RowDrag).over
+
+"The card that follows the mouse while rows are dragged, in a popup of its own"
+@def mutable struct DragCard <: SemanticUI
+  of::Any = nothing   # the Editor
+end
+
+# It's the icon and the name of the one row, or how many rows there are
+describe(c::DragCard) = begin
+  d = state_of(c.of, RowDrag)
+  n = length(d.paths)
+  it = n == 1 && d.from !== nothing ? folder_item(d.from, only(d.paths)) : nothing
+  Row(height(26px), padding(9px, 0px), radius(6px), child_gap=6px, Alignment.Center, background(colours.float),
+      border(1px, :solid, colours.line),
+      Icon(it === nothing ? "files" : entry_icon(it.object), size=13px, color=colours.dim),
+      Box(label(it === nothing ? "$n items" : entry_name(it.object), 12px)))
+end
+
+# A mouse that moves fast can land on the card before the card moves
+onmouse(c::DragCard, ev::MouseMove) = row_drag_move!(c.of, ev.window, ev.position)
+
+"Start a drag of the rows of the table `t` at `paths`"
+start_row_drag!(t::FolderTable, paths) = begin
+  e = editor(t)
+  d = state_of(e, RowDrag)
+  d.from, d.paths, d.over, d.rest = t, paths, "", nothing
+  d.card === nothing && (d.card = DragCard(of=e))
+  nothing
+end
+
+"End the drag of rows, if there's one, and take its card away. The lists that it opened under the path go too."
+end_row_drag!(e) = begin
+  d = state_of(e, RowDrag)
+  d.from, d.paths, d.over, d.rest = nothing, String[], "", nothing
+  w = window_of(e)
+  w === nothing || close_popup!(w, :row_drag)
+  redraw_in!(e, 0)
+  nothing
+end
+
+"""
+The folder that rows that are dropped on the node `n` go into: its path, or
+\"\" for none, or nothing to ask the node that it's in. See "moving rows".
+"""
+drop_folder(n) = nothing
+# A folder's row takes them. A file's row is part of the table, which takes them into its own folder.
+drop_folder(r::TableRow) = (it = folder_item(r.table, r.path); it !== nothing && it.folder ? r.path : nothing)
+drop_folder(t::FolderTable) = t.path
+drop_folder(v::FolderPage) = v.path
+
+"""
+What opens when the mouse rests on the node `n` while rows are dragged: a
+folder's path, or something that `spring_open!` opens, or nothing to ask the
+node that it's in. \"\" is nothing, and the nodes that it's in aren't asked.
+"""
+spring_target(n) = nothing
+spring_target(r::TableRow) = (it = folder_item(r.table, r.path); it !== nothing && it.folder ? r.path : "")
+
+"Open what the mouse rested on while rows are dragged: here a folder, in the page"
+spring_open!(e, w, path::AbstractString) = begin
+  d = state_of(e, RowDrag)
+  open_folder!(e, path)
+  # The table where the drag started keeps the keyboard, so esc still stops it
+  d.from === nothing || focus(d.from)
+  nothing
+end
+
+"The first answer of `f` for the node `n` or the nodes that it's in, with \"\" for none"
+ask_up(f, n) = begin
+  while n !== nothing
+    got = f(n)
+    got === nothing || return got
+    n = getfield(n, :parent)
+    while n !== nothing && !(n isa SemanticUI)
+      n = getfield(n, :parent)
+    end
+  end
+  ""
+end
+
+"True when the path `f` is one of the rows that are dragged, or in one of them"
+within(d::RowDrag, f) = any(p -> p == f || startswith(f, p * "/"), d.paths)
+
+"True when the folder at `f` can take the rows that are dragged: it isn't one of them or in one, and they aren't all in it already"
+takes(d::RowDrag, f) = !isempty(f) && isdir(f) && !within(d, f) && !all(p -> dirname(p) == f, d.paths)
+
+"""
+The mouse moved to `pos` in the window `w` while rows are dragged: find the
+folder that they'd go into there and what opens if the mouse rests there, and
+move the card to the mouse.
+"""
+row_drag_move!(e, w, pos) = begin
+  d = state_of(e, RowDrag)
+  d.from === nothing && return nothing
+  # The card isn't what the mouse is over. It moves back in a moment.
+  close_popup!(w, :row_drag)
+  n = hittest(w, pos)
+  f = ask_up(drop_folder, n)
+  d.over = takes(d, f) ? f : ""
+  # A folder that shows already, or one of those that move, doesn't open
+  s = ask_up(spring_target, n)
+  s isa AbstractString && (isempty(s) || s == e.buf.path || !isdir(s) || within(d, s)) && (s = nothing)
+  if !isequal(s, d.rest)
+    d.rest, d.since = s, time()
+    s === nothing || redraw_in!(e, SPRING_WAIT + 0.02)
+  end
+  x, y = num(pos[1]), num(pos[2])
+  popup!(w, d.card, anchor=(px(x + 14), px(y + 10)), placement=:below, gap=0px, key=:row_drag, input=false, modal=false)
+  redraw_in!(e, 0)
+  handled
+end
+
+"""
+In each frame while rows are dragged: open what the mouse has rested on for
+`SPRING_WAIT` seconds. A button that came up where the window didn't hear it
+ends the drag.
+"""
+row_drag_tick!(e) = begin
+  d = state_of(e, RowDrag)
+  d.from === nothing && return
+  w = window_of(e)
+  w === nothing && return
+  Keys.mouse_left in w.keys || return end_row_drag!(e)
+  d.rest === nothing && return
+  wait = SPRING_WAIT - (time() - d.since)
+  wait > 0 && return redraw_in!(e, wait + 0.02)
+  s, d.rest = d.rest, nothing
+  spring_open!(e, w, s)
+  nothing
+end
+
+each_frame!(row_drag_tick!)
 
 # Under the folder's name is what it holds, as a repository's page has it. The page reaches down to the bottom
 # of the window, so a click or a drag under the rows is the table's: see "choosing rows".

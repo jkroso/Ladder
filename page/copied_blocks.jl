@@ -1,8 +1,9 @@
 # A block that's copied pastes into another page as a part of its page, like ![[costs#^prices]]
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus handled clipboard! open_url redraw_in!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus handled clipboard! open_url redraw_in! rect
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
+@use "../folders/folder_table" drop_folder
 @use "../markdown" wikitarget
 @use "../files/eml" => Eml
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
@@ -181,7 +182,22 @@ onkey(d::Document, ev::KeyPress{Keys.mouse_left}) = begin
   # In what an agent said, once it's all said, the click puts the caret there. The pane under it would give the keyboard to the words that you type.
   owner_of(e) isa PaneReply && !e.buf.fixed ? handled : done
 end
-onkey(p::Page, ev::KeyPress{Keys.mouse_left}) = press!(editor(p), ev.window.mouse)
+"""
+The table of the folder whose page shows, when the page shows one, or nothing.
+A click or a drag beside the table or under it is the table's: a click there
+chooses no rows, and a drag draws a box that chooses the rows that it touches.
+"""
+side_table(e) = begin
+  v = get(e.nodes, (:folder_page, e.buf.path), nothing)
+  (v isa FolderPage && rect(v) !== nothing) || return nothing
+  get(e.nodes, (:folder_table, e.buf.path), nothing)
+end
+
+# Rows that are dragged go into the folder whose page shows, when they're dropped beside its table: see "moving rows"
+drop_folder(p::Page) = (e = editor(p); side_table(e) === nothing ? nothing : e.buf.path)
+
+onkey(p::Page, ev::KeyPress{Keys.mouse_left}) = (t = side_table(editor(p)); t === nothing ? press!(editor(p), ev.window.mouse) : onkey(t, ev))
+onkey(p::Page, ev::KeyRelease{Keys.mouse_left}) = (t = side_table(editor(p)); t === nothing ? nothing : onkey(t, ev))
 onmouse(d::Document, ev::MouseMove) = begin
   e = editor(d)
   Base.invokelatest(hover_check!, e, ev.position)
@@ -189,4 +205,4 @@ onmouse(d::Document, ev::MouseMove) = begin
   (note_peeked(e) || Base.invokelatest(note_at, e, ev.position) !== nothing) && redraw_in!(e, 0)
   drag!(e, ev.position)
 end
-onmouse(p::Page, ev::MouseMove) = drag!(editor(p), ev.position)
+onmouse(p::Page, ev::MouseMove) = (t = side_table(editor(p)); t === nothing || t.press === nothing ? drag!(editor(p), ev.position) : onmouse(t, ev))

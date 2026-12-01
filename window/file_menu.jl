@@ -8,6 +8,7 @@
 @use "../folders/folders" => Folders
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use InteractiveUtils: clipboard
+@use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring with_pool
 @use "../base" exports...
 @use "../additions" exports...
 @use "../folders/desktop_page" exports...
@@ -74,6 +75,30 @@ file_act!(e, path, name; at=:sidebar) =
 
 "Open a Finder window on the folder of the file at `path`, with the file selected"
 show_in_finder(path) = (Sys.isapple() && ispath(path) && run(pipeline(`open -R $path`, stdout=devnull, stderr=devnull), wait=false); nothing)
+
+"Open a Finder window with the files and folders at `paths` selected in it"
+show_in_finder(paths::AbstractVector) = begin
+  there = filter(ispath, paths)
+  (Sys.isapple() && !isempty(there)) || return nothing
+  with_pool() do
+    urls = msg(cls("NSMutableArray"), "array")
+    foreach(p -> msg(urls, "addObject:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(p))), there)
+    msg(msg(cls("NSWorkspace"), "sharedWorkspace"), "activateFileViewerSelectingURLs:", urls)
+  end
+  nothing
+end
+
+"""
+Do what the item `name` of the menu of several files says to each of the
+files and folders at `paths`, as `several_menu` lists them. Copy Path and
+Copy Link copy all of them, a line for each, and Show in Finder shows them all
+in one Finder window.
+"""
+several_act!(e, paths, name) =
+  name == "Copy Path" ? clipboard(join(paths, "\n")) :
+  name == "Copy Link" ? clipboard(join(wiki_link.(paths), "\n")) :
+  name == "Show in Finder" ? show_in_finder(paths) :
+  (foreach(p -> file_act!(e, p, name), paths); nothing)
 
 """
 Show the menu of the file or the folder in the sidebar that the mouse is over,
