@@ -31,6 +31,7 @@
 @use "./recall" exports...
 @use "./pointing" exports...
 @use "../window/showed_before" note_place!
+@use "../markdown" words
 
 export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom, page_symbols,
        pane_style!, page_inked, pane_layout!, show_reply!, pane_key!, session!, pane_agent!,
@@ -49,6 +50,9 @@ export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom,
        pane_slot, model_shows, pane_model, model_words, model_face, model_wide, MODEL_BUTTON_ROOM,
        MODEL_GAP, pane_mode, mode_words, has_modes, mode_wide, buttons_wide, MODE_GAP, pane_mode!, next_mode!,
        MODE_MENU, MODE_MENU_W, ModeMenu, ModeMenuRow, choose_mode!, one_line, solid_on_glass, send_button, section_now, section_in_view, OUTLINE_STEP,
+       OUTLINE_ROW, OUTLINE_LINE_X, OUTLINE_GAP, READ_AT, WORDS_A_MINUTE, OUTLINE_GLIDE, OutlineLine, outline_line,
+       PageGlide, read_at, read_from, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
+       line_depth, outline_points, point_along, scroll_place, glide_target, set_scroll!, glide_page!, page_glide_tick!,
        widen_for_agent!, narrow_from_agent!, agent_mode!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
        TALK_MARK, chats, pane_wide, pane_context, talk_mark, talk_body, talk_part, talk_parts,
        talk_text, read_talk, load_talk!, chat_part, TALK_SLIDE, TalkRoom, said_nothing, talk_page,
@@ -2112,33 +2116,218 @@ onmouse(b::PaneButton, ev::MouseMove) = begin
 end
 
 # --- the outline ---
+#
+# The outline reads along with you, as the table of contents of a long article
+# on the web does. A line at the left of its rows bends to each row's level.
+# It fills as far down the page as you've read, and a dot on it shows where
+# you're reading. The headings that you've read are a little paler than the
+# one you're reading, and the ones ahead are paler again. The outline's head
+# says how long the rest of the page takes to read, and its foot names the
+# section that you're reading. A click on a heading glides the page to it.
+#
+# You read `READ_AT` under the top of the window, where a click puts a
+# heading. On the last window of the page that place goes down faster than the
+# page does. So the last sections, which can't come up to the top, are read in
+# turn, and at the foot of the page all of it is read.
 
-"The line of the heading that the top of the window of `e` is in: the last of `entries` that starts above the first lines that show, or 0. A page that an HTML file makes has no lines, and gives the heading's place in `entries`."
-section_now(e, entries) = begin
-  isempty(entries) && return 0
-  if html_shown(e)
-    found, tops = html_outline(e)
-    edge = Browsers.scrolled(html_browser(html_part(e))) + 70   # a heading counts once it's near the top of the window
-    k = findlast(<=(edge), tops)
-    return k === nothing ? 0 : found[k].line
-  end
-  isempty(e.layout) && return 0
-  edge = e.scroll.offset + 70px   # a heading counts once it's near the top of the window
-  line = 1
-  for it in e.layout
-    it.top + PAGE_TOP > edge && break
-    line = it.last
-  end
-  k = findlast(x -> x.level <= 6 && x.line <= line, entries)
-  k === nothing ? 0 : entries[k].line
+const OUTLINE_STEP = 12px       # how far in each level of the outline is
+const OUTLINE_ROW = 28px        # how tall a row of the outline is
+const OUTLINE_LINE_X = 10px     # how far the line is from the left edge of a row of the top level
+const OUTLINE_GAP = 15px        # from the line to a row's words
+const OUTLINE_BEND = 14.0       # px: how tall the line's bend to another level is
+const BEND_STEPS = 16           # how many straight pieces draw a bend
+const OUTLINE_LINE_ON = 9.0     # px: how far the line goes on under the middle of the last row
+const OUTLINE_DOT = 3.5         # px: the radius of the dot where you're reading
+const OUTLINE_DOT_ROOM = 5.5    # px: the line stops this far from the dot's middle
+const READ_AT = 28px            # how far under the top of the window you read: a click on a row puts its heading there, with the blank line over it
+const WORDS_A_MINUTE = 230      # how fast a person reads, as the word count reckons it
+const OUTLINE_GLIDE = 0.45      # seconds that the page takes to glide to a heading
+
+"""
+The rows of the outline, with the line at their left. `now` is the row of the
+section that you're reading, or 0 when there's no row, and `part` is how much
+of that section you've read, from 0 to 1. `counted` is the text or the page
+whose words `words` counts, with its version: see `words_left`.
+"""
+@def mutable struct OutlineLine <: SemanticUI
+  rows::Vector{Any} = Any[]
+  now::Int = 0
+  part::Float64 = 0.0
+  counted::Any = nothing
+  words::Vector{Int} = Int[]          # how many words there are up to the end of each line, or of each run of an HTML page's words
+  tops::Vector{Float64} = Float64[]   # how far down an HTML page each run of its words is, in px
+  shown::Int = 0                      # the row that the outline last scrolled to, to show it
 end
 
-"The heading of the section that's at the top of the window of `e`, which the outline marks, or nothing"
+"The line of the outline of the window of `e`"
+outline_line(e) = state_of(e, OutlineLine)
+
+"""
+A glide of the page to a heading that you clicked in the outline. `line` is
+the heading's line, or its place among the headings of an HTML page, and 0
+while there's no glide. `at` is where the glide last put the window's top: a
+scroll of yours since then ends the glide.
+"""
+@def mutable struct PageGlide
+  line::Int = 0
+  from::Float64 = 0.0
+  since::Float64 = 0.0
+  at::Float64 = NaN
+end
+
+"""
+How far down the page you're reading, in px, when the top of the window is
+`top` px down the page, the window is `tall` px tall and its top can go
+`reach` px down the page
+"""
+read_at(top, tall, reach) = begin
+  lead = min(num(READ_AT), tall)
+  room = tall - lead                # on the last window of the page, the place goes down this much more than the page does
+  left = max(0.0, reach - top)      # how much further the window can go
+  room <= 0 || left >= room ? top + lead : top + lead + room * (1 - left / room)^2
+end
+
+"""
+Where the top of the window goes for you to read at `y` px down the page, as
+`read_at` reckons it, or as near that as the page goes. On the last window of
+the page that puts `y` lower in the window than `READ_AT`.
+"""
+read_from(y, tall, reach) = begin
+  reach <= 0 && return 0.0
+  lead = min(num(READ_AT), tall)
+  room = tall - lead
+  from = reach - room   # where the last window of the page starts
+  (room <= 0 || y - lead <= from) && return clamp(y - lead, 0.0, reach)
+  # Within it, `read_at` is from + u + lead + u²/room for the window's top at from + u
+  c = y - from - lead
+  clamp(from + room * (sqrt(1 + 4c / room) - 1) / 2, 0.0, reach)
+end
+
+"The place in `list` of the last thing whose `key` is `x` or less, or 0. The keys go up along the list."
+last_up_to(key, list, x) = begin
+  lo, hi = 0, length(list)
+  while lo < hi
+    mid = (lo + hi + 1) ÷ 2
+    key(list[mid]) <= x ? (lo = mid) : (hi = mid - 1)
+  end
+  lo
+end
+
+"How far down the page of `e` the top of its text's line `i` is, in px, as the window's scroll counts"
+top_of_line(e, i) = num(PAGE_TOP + e.layout[max(last_up_to(it -> it.first, e.layout, i), 1)].top)
+
+"How far down the page of `e` its text ends, in px"
+page_end_y(e) = isempty(e.layout) ? 0.0 : (it = e.layout[end]; num(PAGE_TOP + it.top + it.tall))
+
+"""
+How far down the page of `e` you're reading, how far down it the top of each
+of `entries` is, and how far down it its words end, in px. Nothing while the
+page isn't laid out yet.
+"""
+reading_place(e, entries) = begin
+  seen = page_seen(e)
+  seen === nothing && return nothing
+  top, tall, reach = seen
+  tops = html_shown(e) ? (t = html_outline(e)[2]; Float64[t[x.line] for x in entries]) : Float64[top_of_line(e, x.line) for x in entries]
+  (read_at(top, tall, reach), tops, reach + tall)
+end
+
+"""
+How far down the page of `e` the top of the window is, how tall the window
+is, and how far down the top can go while words still fill the window, in px.
+Nothing while the page isn't laid out yet.
+"""
+page_seen(e) = begin
+  if html_shown(e)
+    b = html_browser(html_part(e))
+    b.view.page === nothing && return nothing
+    return (Browsers.scrolled(b), num(b.high), Browsers.reach(b))
+  end
+  isempty(e.layout) && return nothing
+  tall = num(e.scroll.viewport)
+  (num(e.scroll.offset), tall, max(0.0, page_end_y(e) - tall))
+end
+
+"""
+Which of the places `tops` you're reading at `at`, and how much of it you've
+read: the last that starts at `at` or over it, or the first while you're over
+them all. The last runs to `ends`.
+"""
+reading_now(at, tops, ends) = begin
+  isempty(tops) && return (0, 0.0)
+  k = findlast(<=(at + 0.5), tops)
+  k === nothing && return (1, 0.0)
+  to = k < length(tops) ? tops[k+1] : max(ends, tops[k])
+  (k, to <= tops[k] ? 1.0 : clamp((at - tops[k]) / (to - tops[k]), 0.0, 1.0))
+end
+
+"The line of the heading that you're reading in the window of `e`: the last of `entries` whose heading you've come to, or 0. A page that an HTML file makes has no lines, and gives the heading's place in `entries`."
+section_now(e, entries) = begin
+  heads = filter(x -> x.level <= 6, entries)
+  isempty(heads) && return 0
+  place = reading_place(e, heads)
+  place === nothing && return 0
+  at, tops, _ = place
+  k = findlast(<=(at + 0.5), tops)
+  k === nothing ? 0 : heads[k].line
+end
+
+"The heading of the section that you're reading in the window of `e`, which the outline marks, or nothing"
 section_in_view(e) = begin
   entries = something(page_outline(e), Entry[])
   now = section_now(e, entries)
   k = findfirst(x -> x.line == now && x.level <= 6, entries)
   k === nothing ? nothing : entries[k]
+end
+
+"""
+How many words of the page of `e` come after the place `at`, in px down the
+page, or nothing for a page that isn't words, like a file of code. The count
+of each line's words is kept until the text or the page changes.
+"""
+words_left(e, at) = begin
+  l = outline_line(e)
+  if html_shown(e)
+    b = html_browser(html_part(e))
+    p = b.view.page
+    p === nothing && return nothing
+    if l.counted !== p
+      ws = Browsers.page_words(b)
+      l.tops = Float64[w.top * p.zoom for w in ws]
+      l.words = cumsum(Int[words((String(w.letters),)) for w in ws])
+      l.counted = p
+    end
+    k = searchsortedlast(l.tops, at)
+    return isempty(l.words) ? 0 : l.words[end] - (k == 0 ? 0 : l.words[k])
+  end
+  bf = e.buf
+  bf.view == :markdown || return nothing
+  if l.counted != (bf, bf.version)
+    l.words = cumsum(Int[words((s,)) for s in bf.lines])
+    l.counted = (bf, bf.version)
+  end
+  (isempty(l.words) || isempty(e.layout)) && return 0
+  # The line that `at` is in counts as much of its words as is under `at`
+  k = last_up_to(it -> num(PAGE_TOP + it.top), e.layout, at)
+  k == 0 && return l.words[end]
+  it = e.layout[k]
+  last = min(it.last, length(l.words))
+  before = it.first > 1 ? l.words[min(it.first - 1, length(l.words))] : 0
+  part = it.tall <= 0px ? 1.0 : clamp((at - num(PAGE_TOP + it.top)) / num(it.tall), 0.0, 1.0)
+  l.words[end] - round(Int, before + part * (l.words[last] - before))
+end
+
+"What the outline's head says of the time that the rest of the page of `e` takes to read, and whether you've read all of it: nothing for a page that isn't words"
+time_left(e, place) = begin
+  place === nothing && return nothing
+  at, _, ends = place
+  n = words_left(e, at)
+  n === nothing && return nothing
+  all = words_left(e, -Inf)
+  all == 0 && return nothing   # a page with no words yet takes no time
+  # A page that fits in the window shows all of it at once
+  page_seen(e)[3] > 0 || return ("$(max(1, round(Int, all / WORDS_A_MINUTE))) min read", false)
+  n == 0 || at >= ends - 0.5 ? ("Finished", true) : ("$(max(1, round(Int, n / WORDS_A_MINUTE))) min left", false)
 end
 
 describe(o::OutlinePane) = with_pane_colours() do
@@ -2154,9 +2343,8 @@ describe(o::OutlinePane) = with_pane_colours() do
   said = html_shown(e) ? html_browser(html_part(e)).title : ""
   named = titled ? first(heads).title : !isempty(said) ? said : isempty(b.path) ? "Untitled" : title(b.path)
   sections = count(x -> x.level == base, titled ? heads[2:end] : heads)
-  now = section_now(e, entries)
   wide = right_w(e)
-  rows = Any[]
+  rows, shown = Any[], Entry[]
   under, depth = 0, 0   # the level of a folded heading, whose lines are left out, and how far in the last heading is
   for (k, x) in enumerate(entries)
     titled && k == 1 && continue   # the title is at the top of the pane
@@ -2168,56 +2356,227 @@ describe(o::OutlinePane) = with_pane_colours() do
     folded && (under = x.level)
     r = get!(() -> own!(o, OutlineRow(of=o)), o.rows, length(rows) + 1)
     r.line, r.caret, r.level, r.title, r.icon = x.line, x.caret, x.level, x.title, x.icon
-    r.depth, r.opens, r.folded, r.now = max(0, x.level <= 6 ? depth : depth + 1), opens, folded, now == x.line
+    r.depth, r.opens, r.folded = max(0, x.level <= 6 ? depth : depth + 1), opens, folded
     push!(rows, r)
+    push!(shown, x)
   end
+  # The row that you're reading, and how much of it: each row that shows runs to the next, so a folded heading has all of its lines
+  l = outline_line(e)
+  l.parent === nothing && own!(o, l)
+  place = reading_place(e, shown)
+  l.rows = rows
+  l.now, l.part = place === nothing ? (isempty(rows) ? 0 : 1, 0.0) : reading_now(place...)
+  foreach(((k, r),) -> r.now = k == l.now, enumerate(rows))
+  # A long outline scrolls to show the row that you've come to, and else stays where you put it
+  if l.now != l.shown && l.now > 0
+    at = 6px + OUTLINE_ROW * (l.now - 1)
+    scroll_into_view!(o.scroll, at - 2OUTLINE_ROW, at + 3OUTLINE_ROW)
+    l.shown = l.now
+  end
+  # The foot names the section: a component that you're reading is in the heading over it
+  k = findlast(r -> r.level <= 6, rows[1:l.now])
+  reading = k === nothing ? "" : rows[k].title
+  clock = time_left(e, place)
   face = Face(SANS, "Semibold", 14px, colours.ink, false)
+  small = Face(SANS, "", 12px, colours.dim, false)
   Column(width(grow=grow), height(grow=grow), Alignment.Start, name="Outline",
     PaneColours(on=true, across=true),
     Column(width(grow=grow), height(44px), Alignment.Start, padding(PANE_X, 0px), child_gap=2px, justify=Alignment.Center,   # across, down
       Row(height(18px), Alignment.Center, label(shortened(face, named, wide - 2PANE_X), 14px, weight="Semibold")),
-      Row(height(16px), Alignment.Center, label(isempty(rows) ? (html_shown(e) ? "No headings" : "No headings yet") : sections == 1 ? "1 section" : "$sections sections", 12px, color=colours.dim))),
-    reuse!(o.scroll, Column(width(grow=grow), Alignment.Start, padding(4px, 8px, 16px, 8px), child_gap=1px, rows...)),
+      Row(width(grow=grow), height(16px), Alignment.Center, child_gap=8px,
+        label(isempty(rows) ? (html_shown(e) ? "No headings" : "No headings yet") : sections == 1 ? "1 section" : "$sections sections", 12px, color=colours.dim),
+        Box(width(grow=grow)),
+        (clock === nothing ? () : (Row(Alignment.Center, child_gap=4px, name="Time left",
+           (clock[2] ? (Icon("check", size=12px, color=colours.string),) : ())...,
+           label(clock[1], 12px, color=clock[2] ? colours.ink : colours.dim)),))...)),
+    reuse!(o.scroll, Column(width(grow=grow), Alignment.Start, l)),
+    (isempty(reading) ? () : (Column(width(grow=grow), Alignment.Start, padding(0px, PANE_X, 14px, PANE_X), child_gap=10px, name="Reading",
+       Box(width(grow=grow), height(1px), background(on_glass(0.1))),
+       Row(Alignment.Center, child_gap=5px,
+         label("Reading", 12px, color=colours.dim),
+         label(shortened(small, reading, wide - 2PANE_X - 60px), 12px, color=colours.ink))),))...,
     PaneColours(on=false, across=true))
 end
 
-const OUTLINE_STEP = 14px   # how far in each level of the outline is
+# The rows, one under the other, with the line drawn over their left
+describe(l::OutlineLine) = Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px), l.rows...)
+
+"How far in the line is at the row `r`: a component's row is in the heading over it, so the line doesn't bend to it"
+line_depth(r) = r.level <= 6 ? r.depth : max(0, r.depth - 1)
+
+"""
+The places that the outline's line goes through, from the middle of the first
+row of `rects` (the rows' rectangles) to under the last, and where the middle
+of each row is along it, in px from its start. Where the next row is at another
+level, the line bends to it halfway, with a curve that starts and ends going
+straight down.
+"""
+outline_points(rows, rects) = begin
+  x(k) = num(rects[k].left + OUTLINE_LINE_X + OUTLINE_STEP * line_depth(rows[k]))
+  y(k) = num(rects[k].top + rects[k].height / 2)
+  ps = [(x(1), y(1))]
+  stops = [0.0]
+  far = 0.0
+  go!(p) = (far += hypot((p .- ps[end])...); push!(ps, p))
+  for k in 2:length(rows)
+    (xa, ya), (xb, yb) = (x(k - 1), y(k - 1)), (x(k), y(k))
+    if xa != xb
+      h = min(OUTLINE_BEND, yb - ya)
+      y0, y1 = (ya + yb) / 2 - h / 2, (ya + yb) / 2 + h / 2
+      go!((xa, y0))
+      # A cubic whose handles are straight down from its ends, halfway down the bend
+      for i in 1:BEND_STEPS
+        t = i / BEND_STEPS
+        s = 1 - t
+        go!((xa + (xb - xa) * (3t^2 - 2t^3), s^3 * y0 + 3s^2 * t * (y0 + h / 2) + 3s * t^2 * (y1 - h / 2) + t^3 * y1))
+      end
+    end
+    go!((xb, yb))
+    push!(stops, far)
+  end
+  go!((ps[end][1], ps[end][2] + OUTLINE_LINE_ON))
+  (ps, stops, far)
+end
+
+"The places of `ps` up to `far` px along them, and the place `far` px along"
+point_along(ps, far) = begin
+  out = [ps[1]]
+  for k in 2:length(ps)
+    d = hypot((ps[k] .- ps[k-1])...)
+    if d >= far
+      p = ps[k-1] .+ (ps[k] .- ps[k-1]) .* (d == 0 ? 0.0 : far / d)
+      push!(out, p)
+      return (out, p)
+    end
+    far -= d
+    push!(out, ps[k])
+  end
+  (out, ps[end])
+end
+
+# The line over the rows' left: its track, the part that you've read, and the dot where you are, with a gap round the dot
+draw(ctx, size, ui::ConcreteRect, l::OutlineLine) = begin
+  n = min(length(l.rows), length(ui.children))
+  (n == 0 || l.now == 0) && return nothing
+  ps, stops, far = outline_points(l.rows, ui.children)
+  k = min(l.now, n)
+  to = k < n ? stops[k+1] : far
+  done, dot = point_along(ps, stops[k] + l.part * (to - stops[k]))
+  Skia.sk_canvas_save(ctx)
+  hole = Skia.sk_path_new()
+  Skia.sk_path_add_circle(hole, Float32(dot[1]), Float32(dot[2]), Float32(OUTLINE_DOT_ROOM), Skia.SK_PATH_DIRECTION_CW)
+  Skia.sk_canvas_clip_path_with_operation(ctx, hole, Skia.SK_CLIP_OP_DIFFERENCE, true)
+  try
+    for (places, colour, wide) in ((ps, tint(colours.ink, 0.2), 1.5), (done, colours.ink, 2.0))
+      length(places) < 2 && continue
+      shape = path_through(places, false)
+      paint = ink(colour, wide)
+      Skia.sk_canvas_draw_path(ctx, shape, paint)
+      Skia.sk_paint_delete(paint)
+      Skia.sk_path_delete(shape)
+    end
+  finally
+    Skia.sk_canvas_restore(ctx)
+    Skia.sk_path_delete(hole)
+  end
+  paint = ink(colours.ink)
+  Skia.sk_canvas_draw_circle(ctx, Float32(dot[1]), Float32(dot[2]), Float32(OUTLINE_DOT), paint)
+  Skia.sk_paint_delete(paint)
+  nothing
+end
 
 describe(r::OutlineRow) = begin
   e = editor(r)
+  l = outline_line(e)
+  k = findfirst(x -> x === r, l.rows)
+  read = k !== nothing && k < l.now
   heading = r.level <= 6
-  colour = r.now || ishovered(r) ? colours.ink : colours.dim
-  face = Face(SANS, r.depth == 0 && heading ? "Medium" : "", 13px, colour, false)
-  room = right_w(e) - 16px - 16px - OUTLINE_STEP * r.depth - 14px - 7px - 14px - 7px
-  Row(width(grow=grow), height(30px), Alignment.Center, radius(7px), padding(0px, 8px, 0px, 8px + OUTLINE_STEP * r.depth), child_gap=7px, name="Outline row",
-      background(r.now ? on_glass(0.09) : ishovered(r) ? on_glass(0.05) : clear),
+  # The one you're reading has the ink of words, the ones that you've read a little less, and the ones ahead are dim
+  colour = r.now || ishovered(r) ? colours.ink : read ? tint(colours.ink, 0.78) : colours.dim
+  face = Face(SANS, "", 13px, colour, false)
+  # A component of the page is a level in from its heading, though the line doesn't bend to it
+  left = OUTLINE_LINE_X + OUTLINE_STEP * line_depth(r) + OUTLINE_GAP + (heading ? 0px : OUTLINE_STEP)
+  arrow = r.opens && (r.folded || ishovered(r))
+  room = right_w(e) - 16px - left - (heading ? 0px : 17px) - 26px
+  Row(width(grow=grow), height(OUTLINE_ROW), Alignment.Center, padding(0px, 6px, 0px, left), child_gap=5px, name="Outline row",
+    (heading ? () : (Icon(r.icon, size=12px, color=colours.faint),))...,
+    Box(label(shortened(face, r.title, max(room, 20px)), 13px, color=colour)),
+    Box(width(grow=grow)),
+    # The arrow of a heading that has lines under it shows while the mouse is on it, and always while they're hidden
     Box(fixed(14px), height(14px), Alignment.Center, justify=Alignment.Center,
-        (r.opens ? (Icon(r.folded ? "chevron-right" : "chevron-down", size=9px, color=colours.dim),) : ())...),
-    Icon(heading ? "text-left" : r.icon, size=13px, color=r.now ? colours.ink : colours.faint),
-    Box(label(shortened(face, r.title, max(room, 20px)), 13px, color=colour, weight=face.style)))
+        (arrow ? (Icon(r.folded ? "chevron-right" : "chevron-down", size=10px, color=colours.dim),) : ())...))
 end
 cursor(::OutlineRow) = :hand
 
-# A click on the arrow of a heading hides the lines under it, or shows them. A click anywhere else on a line goes to it in the page.
+# A click on the arrow at the right of a heading hides the lines under it, or shows them. A click anywhere else on a line glides the page to it.
 onkey(r::OutlineRow, ev::KeyPress{Keys.mouse_left}) = begin
   e, o = editor(r), r.of
   at = rect(r)
-  if r.opens && at !== nothing && ev.window.mouse[1] < at.left + 8px + OUTLINE_STEP * r.depth + 18px
+  if r.opens && at !== nothing && ev.window.mouse[1] > at.left + at.width - 26px
     key = (r.level, r.title)
     key in o.folded ? delete!(o.folded, key) : push!(o.folded, key)
-  elseif html_shown(e)
-    # The heading goes near the top of the window. A page that HTML makes has no caret to move.
-    tops = html_outline(e)[2]
-    1 <= r.line <= length(tops) && Browsers.scroll!(html_browser(html_part(e)), tops[r.line] - 24)
   else
-    note_place!(e)   # ⌘⌥← comes back here
-    show_line!(e, r.caret)
-    # The heading goes near the top of the window. The next frame does it, once it has laid out the page.
-    hold!(e, r.line, 24px - PAGE_TOP)
+    # A page that HTML makes has no caret to move
+    if !html_shown(e)
+      note_place!(e)   # ⌘⌥← comes back here
+      show_line!(e, r.caret)
+      e.reveal = false   # the glide brings the heading to the caret
+    end
+    glide_page!(e, r.line)
   end
   redraw_in!(e, SOON)
   handled
 end
+
+"How far down the page of `e` the top of the window is, in px"
+scroll_place(e) = html_shown(e) ? Browsers.scrolled(html_browser(html_part(e))) : num(e.scroll.offset)
+
+"""
+Where the top of the window of `e` goes for you to read the heading of `line`:
+`READ_AT` under the top, or lower on the last window of the page. `line` is
+the heading's place among the headings of a page that HTML makes.
+"""
+glide_target(e, line) = begin
+  seen = page_seen(e)
+  seen === nothing && return nothing
+  _, tall, reach = seen
+  if html_shown(e)
+    tops = html_outline(e)[2]
+    1 <= line <= length(tops) || return nothing
+    return read_from(tops[line], tall, reach)
+  end
+  read_from(top_of_line(e, line), tall, reach)
+end
+
+"Put the top of the window of `e` `y` px down its page, and give where it went"
+set_scroll!(e, y) = html_shown(e) ? Browsers.scroll!(html_browser(html_part(e)), y) : (e.scroll.offset = px(y); y)
+
+"Glide the page of `e` to the heading of `line`, in `OUTLINE_GLIDE` seconds: see `page_glide_tick!`"
+glide_page!(e, line) = begin
+  g = state_of(e, PageGlide)
+  g.line, g.from, g.since, g.at = line, scroll_place(e), time(), NaN
+  redraw_in!(e, SOON)
+  nothing
+end
+
+"""
+Move the page of `e` on in its glide to a heading, each frame till it's there.
+It goes fast at first and slows as it comes. Each frame works out again where
+the heading is, since the page can change while it glides. A scroll of yours
+ends the glide where it is.
+"""
+page_glide_tick!(e) = begin
+  g = state_of(e, PageGlide)
+  g.line == 0 && return nothing
+  isnan(g.at) || abs(scroll_place(e) - g.at) < 1 || (g.line = 0; return nothing)
+  to = glide_target(e, g.line)
+  to === nothing && (g.line = 0; return nothing)
+  t = min(1.0, (time() - g.since) / OUTLINE_GLIDE)
+  g.at = set_scroll!(e, g.from + (to - g.from) * (1 - (1 - t)^3))
+  t < 1 ? redraw_in!(e, SOON) : (g.line = 0)
+  nothing
+end
+each_frame!(page_glide_tick!)
 
 # --- into agent mode, and out of it ---
 

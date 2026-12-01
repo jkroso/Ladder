@@ -385,18 +385,57 @@ try
     # The page's one biggest heading is the pane's title, and its sections are the headings a level down
     words = [r.from.content for r in flat(named("Outline")) if hasproperty(r.from, :content)]
     @test "The plan" in words && "3 sections" in words
-    # The page is at its top, so the first section is the one that shows
+    # The page is at its top, so you're reading the first section, and none of it yet
+    line = K.outline_line(e)
+    @test rows[1].now && line.now == 1 && line.part == 0.0
+    @test any(r -> hasproperty(r.from, :content) && r.from.content == "Reading", flat(named("Outline")))
+    # A click on a heading glides the page to it: it starts at once and takes a moment
     brushes = rows[3]
     at = K.rect(brushes)
-    click((at.left + at.width - 20px, at.top + at.height / 2))
+    click((at.left + 60px, at.top + at.height / 2))
     @test e.buf.caret[1] == findfirst(==("## Brushes"), e.buf.lines)
-    frames(w, 3)
-    @test brushes.now && e.scroll.offset > 0px
-    # A click on a heading's arrow hides the headings under it
+    @test K.state_of(e, K.PageGlide).line == brushes.line
+    @test until(() -> K.state_of(e, K.PageGlide).line == 0)
+    frames(w, 2)
+    # The heading is where you read, so the dot is on its row, and the rows over it are read
+    @test brushes.now && line.now == 3 && line.part < 0.01 && e.scroll.offset > 0px
+    @test K.top_of_line(e, brushes.line) - K.num(e.scroll.offset) ≈ K.num(K.READ_AT)
+    # A scroll of yours ends a glide where it is
+    K.glide_page!(e, rows[1].line)
+    frames(w, 1)
+    e.scroll.offset += 5px
+    frames(w, 2)
+    @test K.state_of(e, K.PageGlide).line == 0 && !rows[1].now
+    K.glide_page!(e, brushes.line)
+    @test until(() -> K.state_of(e, K.PageGlide).line == 0)
+    # The head says how long the rest of the page takes to read
+    @test any(r -> hasproperty(r.from, :content) && endswith(r.from.content, "min left"), flat(named("Outline")))
+    # A click on the arrow at the right of a heading hides the headings under it
     paint = K.rect(rows[1])
-    click((paint.left + 14px, paint.top + paint.height / 2))
+    click((paint.left + paint.width - 12px, paint.top + paint.height / 2))
     rows = [r.from.from for r in flat(K.rect(e)) if hasproperty(r.from, :from) && r.from.from isa K.OutlineRow]
     @test [r.title for r in rows] == ["Paint", "Brushes", "Done"] && rows[1].folded
+    # The folded heading runs to the next row that shows, and you're still reading Brushes
+    @test rows[2].now
+  end
+
+  @testset "You read a little under the window's top, and faster on the page's last window, so the page's end is read" begin
+    # Far from the end, you read READ_AT under the top
+    @test K.read_at(100.0, 600.0, 2000.0) == 100.0 + K.num(K.READ_AT)
+    # On the last window the place goes down faster, till at the foot of the page it's at the page's end
+    @test K.read_at(2000.0, 600.0, 2000.0) == 2600.0
+    @test 1700.0 + K.num(K.READ_AT) < K.read_at(1700.0, 600.0, 2000.0) < 2300.0
+    # A page that fits in the window is all read
+    @test K.read_at(0.0, 600.0, 0.0) == 600.0
+    # read_from is where the window's top goes for you to read at a place
+    for y in (50.0, 900.0, 1600.0, 1800.0, 2100.0, 2500.0)
+      @test K.read_at(K.read_from(y, 600.0, 2000.0), 600.0, 2000.0) ≈ y
+    end
+    # Which row you're reading and how much of it. The last runs to the page's end.
+    @test K.reading_now(10.0, [100.0, 300.0], 500.0) == (1, 0.0)
+    @test K.reading_now(200.0, [100.0, 300.0], 500.0) == (1, 0.5)
+    @test K.reading_now(400.0, [100.0, 300.0], 500.0) == (2, 0.5)
+    @test K.reading_now(600.0, [100.0, 300.0], 500.0) == (2, 1.0)
   end
 
   @testset "The outline of an HTML file lists the headings of its page, and the agent is told the one in view" begin
@@ -426,14 +465,18 @@ try
     @test "The shop" in words && "3 sections" in words
     # At the top of the page, the section in view is the page's title. The agent hears no caret: the page has none.
     @test K.page_context(eh) == ("The shop", "<ladder>\nThe window shows the file $html.\nThe section in view is \"The shop\".\nNothing is selected.\n</ladder>")
-    # A click on a heading puts it near the top of the window, and the outline marks it
+    # A click on a heading glides the page till the heading is near the top of the window, and the outline marks it
     brushes = rows[3]
     at = K.rect(brushes)
-    wh.mouse = typeof(wh.mouse)(at.left + at.width - 20px, at.top + at.height / 2)
+    wh.mouse = typeof(wh.mouse)(at.left + 60px, at.top + at.height / 2)
     onkey(wh, KeyPress{Keys.mouse_left}(0, wh))
+    from = time()
+    while K.state_of(eh, K.PageGlide).line != 0 && time() - from < 5
+      frames(wh, 1); sleep(0.02)
+    end
     frames(wh, 3)
     top = K.html_outline(eh)[2][brushes.line]   # the page's title is the first of its headings
-    @test abs(K.Browsers.scrolled(b) - (top - 24)) < 1 && brushes.now && !rows[1].now
+    @test abs(K.Browsers.scrolled(b) - (top - K.num(K.READ_AT))) < 1 && brushes.now && !rows[1].now
     @test K.page_context(eh) == ("Brushes", "<ladder>\nThe window shows the file $html.\nThe section in view is \"Brushes\".\nNothing is selected.\n</ladder>")
     # Two clicks on a word select it, and the agent gets its exact text and the paragraph that holds it, as the page shows them
     ws = K.Browsers.page_words(b)

@@ -29,8 +29,10 @@
 # what agent mode is for, so the top bar has no button that hides it, and the
 # sidebar's key does nothing. Leaving agent mode is what takes it away. The
 # outline is the panel at the right (see "the panel at the right"), with its
-# button at the right end of the top bar. A click on a line of the outline
-# goes to that heading.
+# button at the right end of the top bar. It reads along with you: a line at
+# the left of its headings fills as far as you've read, with a dot where you
+# are (see "the outline" in agent/pane.jl). A click on a heading glides the
+# page to it.
 #
 # The outline needs only so much room, and the page has the width of a sheet
 # of paper. So the page's card is beside the outline, and the agent's pane
