@@ -19,6 +19,7 @@
 @use "./tabs" exports...
 @use "./commands" exports...
 @use "./sidebar" items
+@use "../folders/folder_table" FolderTable
 
 export FOLDER_MENU, copy_path, duplicate!, finish_rename!, new_folder!, new_terminal!, repath,
        stop_rename!, wiki_link, NewlyMade, Renaming
@@ -41,7 +42,8 @@ const FOLDER_MENU = ["New Page", "New Folder", "New Terminal", "New Agent Sessio
 """
 Show the menu of the file or the folder at `path`. `at` is where you
 right-clicked: its name in the `:sidebar` or in the `:title` of the top bar,
-or its icon on a `:desktop`. Rename puts the text field there.
+its icon on a `:desktop`, or its row in the `:table` of a folder's page.
+Rename puts the text field there.
 """
 file_menu!(e, w, path; at=:sidebar, items=file_menu(path)) = begin
   act(i) = file_act!(e, path, get(items, i, ""); at)
@@ -178,12 +180,12 @@ end
 "The file or the folder that's being renamed in a window"
 @def mutable struct Renaming
   path::Union{Nothing,String} = nothing   # its path, or nothing when none is being renamed
-  at::Symbol = :sidebar                   # where its name is a text field: :sidebar, :title or :desktop
+  at::Symbol = :sidebar                   # where its name is a text field: :sidebar, :title, :desktop or :table
 end
 
 """
 Start to rename the file or the folder at `path`. Its name becomes a text
-field, in the sidebar or in the top bar, as `at` says. Both show the whole
+field, in the sidebar, the top bar, a desktop or a folder's table, as `at` says. Each shows the whole
 name, so the field has the whole name. The part of a file's name before its
 ending is selected, and all of a folder's name, since a folder has no ending.
 `new` is the kind of thing that it is when it was made a moment ago to be
@@ -202,12 +204,12 @@ rename!(e, path; at=:sidebar, new=nothing) = begin
   got
 end
 
-"The path of the file that's being renamed in `at`, the `:sidebar` or the `:title`. It's \"\" when none is."
+"The path of the file that's being renamed in `at`: the `:sidebar`, the `:title`, a `:desktop` or a folder's `:table`. It's \"\" when none is."
 renaming(e, at) = (r = state_of(e, Renaming); r.at == at ? something(r.path, "") : "")
 
 """
 Take the text field away. The keyboard goes back to the sidebar, or to the
-text when the field was in the top bar or was the name of a new page.
+page when the field was in the top bar or a folder's table, or was the name of a new page.
 """
 stop_rename!(e) = begin
   r = state_of(e, Renaming)
@@ -215,7 +217,7 @@ stop_rename!(e) = begin
   made = state_of(e, NewlyMade)
   new, made.kind = made.kind, nothing
   at, r.at = r.at, :sidebar
-  at == :desktop ? focus_desktop!(e) : at == :title || new == :page ? focus(e) : focus(file_tree(e))
+  at == :desktop ? focus_desktop!(e) : at in (:title, :table) || new == :page ? focus(e) : focus(file_tree(e))
 end
 
 "Return gives the file the name that's typed, and esc leaves it with the name it has"
@@ -305,6 +307,9 @@ move!(e, old, new; links=true) = begin
   end
   e.folder = to(e.folder)
   desktop_moved!(e, old, new)   # an icon of a desktop keeps its place under its new name
+  # The table of its folder is read again at once, so its row has the new name now, not a second later
+  t = get(e.nodes, (:folder_table, dirname(old)), nothing)
+  t isa FolderTable && (t.read = 0.0)
   found === nothing || relink!(e, found, old, new)
   list_files!(e)
 end

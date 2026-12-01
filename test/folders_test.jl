@@ -235,9 +235,9 @@ end
   made("Mail/Inbox/2.eml", "Subject: hello\n\nhello\n")
   @test wait_until(() -> (v.read = 0.0; frames(1); names()[1] == "Mail"))
   shot("folders-table-change")
-  # A right-click shows the row's menu, with no Rename
+  # A right-click shows the row's menu, with Rename: see "Rename in a row's menu puts a text field in the row"
   right_click(middle(row("Code")))
-  @test menu() !== nothing && "Show in Finder" in menu().items && !("Rename" in menu().items)
+  @test menu() !== nothing && "Show in Finder" in menu().items && "Rename" in menu().items
   key(Keys.escape)
   # A click on a folder opens it in the page, as a table of its own, the newest first
   click(middle(row("Code")))
@@ -364,4 +364,48 @@ end
   K.go_back!(e)
   frames()
   @test e.buf.path == code
+end
+
+@testset "Rename in a row's menu puts a text field in the row" begin
+  K.go_home!(e); frames()
+  v = e.nodes[(:folder_table, home)]
+  row(name) = v.rows[(:item, joinpath(home, name))]
+  listed(name) = (v.read = 0.0; frames(1); any(it -> basename(it.path) == name, v.items))
+  inside(a, b) = K.num(a.top) >= K.num(b.top) && K.num(a.top) + K.num(a.height) <= K.num(b.top) + K.num(b.height)
+  right_click(middle(row("Alpha")))
+  choose("Rename")
+  i = K.renamer(e)
+  @test K.renaming(e, :table) == favs[1] && w.focus === i
+  # A folder has no ending, so all of its name is chosen
+  @test i.text == "Alpha" && (i.anchor, i.cursor) == (0, 5)
+  frames()
+  # The field is where the name was, in the row
+  @test rect(i) !== nothing && inside(rect(i), rect(row("Alpha")))
+  # A click in the field puts the caret there, and doesn't open the folder
+  click(middle(i))
+  @test e.buf.path == home && w.focus === i && K.renaming(e, :table) == favs[1]
+  i.anchor, i.cursor = 0, length(i.text)
+  typed("Omega")
+  key(Keys.enter)
+  @test K.renaming(e, :table) == "" && w.focus === e
+  @test !ispath(favs[1]) && isdir(joinpath(home, "Omega"))
+  # The row has the new name at once, not a second later
+  frames()
+  @test any(it -> basename(it.path) == "Omega", v.items) && rect(row("Omega")) !== nothing
+  # A file's name keeps its ending, and esc leaves the name it has
+  right_click(middle(row("list.csv")))
+  choose("Rename")
+  @test (K.renamer(e).anchor, K.renamer(e).cursor) == (0, 4)
+  typed("other")
+  key(Keys.escape)
+  @test K.renaming(e, :table) == "" && isfile(loose) && w.focus === e
+  # A click on another row gives the name that's typed, and then opens that row
+  right_click(middle(row("Omega")))
+  choose("Rename")
+  typed("Alpha")
+  click(middle(row("Beta")))
+  @test K.renaming(e, :table) == "" && isdir(favs[1]) && !ispath(joinpath(home, "Omega"))
+  @test e.buf.path == favs[2]
+  K.go_home!(e); frames()
+  @test listed("Alpha") && !listed("Omega")
 end

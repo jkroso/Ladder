@@ -16,7 +16,8 @@
 # keeps what's typed, and esc puts back what the column had.
 #
 # A click on a folder opens it in the page, and a click on a file shows it. A
-# right-click shows the menu of the folder or the file. The folder is read
+# right-click shows the menu of the folder or the file. Its Rename puts a text
+# field with the name in the row, as the sidebar does. The folder is read
 # again each second, so a new file gets its row.
 
 @use "github.com/jkroso/Prospects.jl" @def
@@ -470,14 +471,23 @@ end
 
 # --- the rows ---
 
-"The row of the table `t` for the folder or the file `it`: its icon, which shows its kind, its name, its size, and when it changed"
+"""
+The row of the table `t` for the folder or the file `it`: its icon, which
+shows its kind, its name, its size, and when it changed. While it's renamed,
+a text field with its name is where the name was, and a click on the row
+does nothing. A click on another row gives it the name that's typed first.
+"""
 folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   o = it.object
   name = entry_name(o)
-  page_row!(t, (:item, it.path), _ -> (open_folder!(e, it.path); nothing),
+  renamed = renaming(e, :table) == it.path
+  words = renamed ?
+    Box(width(grow=grow), height(22px), padding(5px, 0px), radius(4px), Alignment.Start, background(colours.bg),
+        border(1px, :solid, colours.accent), renamer(e)) :
+    Box(label(name, 13px, color=ishidden(name) || ignored_shown(e, it.path) ? colours.dim : colours.ink))
+  page_row!(t, (:item, it.path), renamed ? nothing : _ -> (end_table_rename!(e); open_folder!(e, it.path); nothing),
     Box(width(FOLDER_ICON_W), Icon(entry_icon(o), size=14px, color=colours.dim)),
-    Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px,
-      Box(label(name, 13px, color=ishidden(name) || ignored_shown(e, it.path) ? colours.dim : colours.ink)), entry_marks(e, o)...),
+    Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px, words, (renamed ? () : entry_marks(e, o))...),
     # Each at the right of its column, under its heading. A Box of their own keeps the words from filling the column.
     Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(size_cell(it), 12px, color=colours.faint))),
     Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(!it.known ? "Reading…" : it.when > 0 ? Git.ago(it.when) : "", 12px, color=colours.faint))))
@@ -512,12 +522,26 @@ end
 
 cursor(::FolderTable) = :arrow
 
-# A right-click on a row shows the menu of its folder or file. The name is typed where it shows in the sidebar, so the menu has no Rename.
+"""
+Give the folder or the file that's renamed in a folder's table the name
+that's typed, as a click anywhere else does. A click on a row needs this,
+since the click doesn't take the keyboard from the text field.
+"""
+end_table_rename!(e) = begin
+  isempty(renaming(e, :table)) && return
+  focus(e)
+  ended_rename!(e)
+end
+
+# A right-click on a row shows the menu of its folder or file. Rename puts a text field with its name in the row.
 onkey(t::FolderTable, ev::KeyPress{Keys.mouse_right}) = begin
   for (key, r) in t.rows
     (key isa Tuple && key[1] == :item && ishovered(r)) || continue
-    path = key[2]
-    file_menu!(editor(t), ev.window, path; items=filter(!=("Rename"), file_menu(path)))
+    e, path = editor(t), key[2]
+    was = renaming(e, :table)
+    end_table_rename!(e)
+    # The one that was renamed may have another path now, so a right-click on its field only gives it the name
+    was == path || file_menu!(e, ev.window, path; at=:table)
     return handled
   end
   nothing
