@@ -603,6 +603,60 @@ end
   @test occursin("stroke-width=\"3.0\"", svg) && occursin(">North America</text>", svg)
 end
 
+"How far right the words and the boxes of `marks` go"
+right_end(marks) = maximum(marks) do m
+  m.kind == :words ? (m.style == :end ? m.at[1] : m.style == :middle ? m.at[1] + measure(m.text, m.size) / 2 : m.at[1] + measure(m.text, m.size)) :
+  m.kind in (:swatch, :cell, :unit) ? m.at[1] + m.at[3] : -Inf
+end
+
+@testset "a chart in the middle of its room" begin
+  # A pie and its names have as much room on their left as on their right
+  pie = C.data(C.chart(["pie"]), [["Kitchen", "10 m²"], ["Lounge", "30 m²"]])
+  marks = C.plot(pie, :pie, 1200, 240, measure)
+  slice = first(m for m in marks if m.kind == :slice)
+  left = slice.at[1] - slice.size
+  @test left > 100 && left ≈ 1200 - right_end(marks)
+  # A narrow pie has little room to spare, so it starts near the left
+  narrow = C.data(C.chart(["pie"]), [["Part", "Cost"], ["Converters", "74,996.25 USD"], ["What holds the cells out", "5,109.62 USD"]], headed=true)
+  marks = C.plot(narrow, :pie, 420, 204, measure)
+  slice = first(m for m in marks if m.kind == :slice)
+  @test 16 <= slice.at[1] - slice.size < 30 && slice.at[1] - slice.size ≈ 420 - right_end(marks)
+  # A sunburst's rings stay where they are as a group opens. Its names take the room of the group with the widest,
+  # and that much room is on each side.
+  d = C.data(C.chart(["kind: sunburst", "show: ARR"]), BOOK, headed=true)
+  levels = [C.plot(d, :sunburst, 1200, C.TREE_TALL, measure, focus=f) for f in (String[], ["North America"], ["Europe"], ["Asia Pacific"])]
+  holes = [first(m for m in l if m.kind == :hole) for l in levels]
+  @test allequal(h.at[1] for h in holes) && allequal(h.at[2] for h in holes)
+  r = maximum(m -> C.radii(m)[1], filter(m -> m.kind == :arc, levels[1]))
+  left = holes[1].at[1] - r
+  @test left > 100 && left ≈ 1200 - maximum(right_end, levels)
+  # The names over a sunburst stay at the left
+  @test first(m for m in levels[2] if m.text == "All regions").at[1] == 12
+  # So does a doughnut of rows
+  rooms = C.data(C.chart(["doughnut"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"], ["Bed", "12"]], headed=true)
+  marks = C.plot(rooms, :doughnut, 1200, C.DOUGHNUT_TALL, measure)
+  hole = first(m for m in marks if m.kind == :hole)
+  r = maximum(m -> C.radii(m)[1], filter(m -> m.kind == :arc, marks))
+  @test hole.at[1] - r > 100 && hole.at[1] - r ≈ 1200 - right_end(marks)
+  # A waffle's cells and names are in the middle, and stay there from tab to tab. The line over them stays at the left.
+  power = C.data(C.chart(["kind: waffle"]), POWER, headed=true)
+  tabs = [C.plot(power, :waffle, 1200, C.WAFFLE_H, measure, tab=k) for k in 1:2]
+  lefts = [minimum(m -> m.at[1], filter(m -> m.kind == :unit, t)) for t in tabs]
+  @test lefts[1] == lefts[2] && lefts[1] > 100 && lefts[1] ≈ 1200 - right_end(filter(m -> m.at[2] > C.WAFFLE_TOP, tabs[1]))
+  @test tabs[1][1].at[1] == 16
+  # A waffle that fills the chart starts at the left
+  @test minimum(m -> m.at[1], filter(m -> m.kind == :unit, C.plot(power, :waffle, 500, C.WAFFLE_H, measure))) == 16
+  # A calendar of a few days is in the middle, with the line over it at the left
+  days = C.data(C.chart(["kind: heatmap"]), [["Day", "Commits"], ["2025-03-17", "2"], ["2025-03-18", "3"], ["2025-03-20", "6"]])
+  marks = C.plot(days, :heatmap, 600, C.heat_tall(days, 600, measure), measure)
+  monday = first(m for m in marks if m.text == "Mon")
+  @test monday.at[1] > 100 && monday.at[1] ≈ 600 - right_end(marks[2:end]) && marks[1].at[1] == 12
+  # A calendar of a year fills the chart
+  year = C.data(C.chart(["heatmap"]), [["Day", "Hours"], ["2025-01-01", "3"], ["2025-12-31", "5"]])
+  marks = C.plot(year, :heatmap, 700, C.heat_tall(year, 700, measure), measure)
+  @test first(m for m in marks if m.text == "Mon").at[1] < 20
+end
+
 const USERS = [["Day", "Users", "Signups"],
                ["Mon", "2,120", "12"],
                ["Tue", "2,310", "18"],

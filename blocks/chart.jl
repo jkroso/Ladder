@@ -850,23 +850,17 @@ end
 "The share that `v` is of `total`, like 28.6%"
 percent(v::Real, total::Real) = words(round(100v / total, digits=1)) * "%"
 
-"The marks of a pie of `d`: its slices on the left, and the name and the share of each on the right"
+"""
+The marks of a pie of `d`: its slices on the left, and the name and the share
+of each on the right. The pie and its names are in the middle of the chart,
+when they don't fill it.
+"""
 pie(d::Data, wide::Real, tall::Real, measure) = begin
   marks = Mark[]
   values = Float64[v for v in d.series[1].values]
   hue(i) = isempty(d.colours) ? i : d.colours[i]
   total = sum(values)
   r = max(min(tall - 24, wide * 0.42) / 2, 10.0)
-  cx, cy = 16 + r, tall / 2
-  from = -π / 2
-  for (i, v) in enumerate(values)
-    to = from + 2π * v / total
-    steps = max(2, ceil(Int, (to - from) / 0.05))
-    outline = [(cx, cy); [(cx + r * cos(a), cy + r * sin(a)) for a in range(from, to, length=steps + 1)]]
-    push!(marks, Mark(:slice, (cx, cy, from, to), points=outline, colour=hue(i), size=r, label=i, series=1))
-    from = to
-  end
-  x = cx + r + 28
   row = 24.0
   shares = ["$(amount(d, v))  ·  $(percent(v, total))" for v in values]
   total_words = d.apart === nothing ? "" : amount(d, d.apart[2])
@@ -877,10 +871,21 @@ pie(d::Data, wide::Real, tall::Real, measure) = begin
   # in a column of their own after the longest name, with the total under them,
   # but only where every name fits whole beside them. The names come first: the
   # mouse on a slice says its share.
-  room = max(wide - x - 32, 30.0)
+  room = max(wide - (16 + 2r + 28) - 32, 30.0)
   sharing = room - 40 - widest >= longest
   named = [fit(l, room, measure, 12.0) for l in labels]
-  right = sharing ? x + 16 + longest + 40 + widest : x + 16 + maximum(n -> measure(n, 12.0), named)
+  key = sharing ? 16 + longest + 40 + widest : 16 + maximum(n -> measure(n, 12.0), named)   # from a swatch to the end of its row
+  cx, cy = 16 + r + max((wide - 32 - 2r - 28 - key) / 2, 0.0), tall / 2
+  from = -π / 2
+  for (i, v) in enumerate(values)
+    to = from + 2π * v / total
+    steps = max(2, ceil(Int, (to - from) / 0.05))
+    outline = [(cx, cy); [(cx + r * cos(a), cy + r * sin(a)) for a in range(from, to, length=steps + 1)]]
+    push!(marks, Mark(:slice, (cx, cy, from, to), points=outline, colour=hue(i), size=r, label=i, series=1))
+    from = to
+  end
+  x = cx + r + 28
+  right = x + key
   y = cy - row * length(labels) / 2
   for i in eachindex(values)
     push!(marks, Mark(:swatch, (x, y + 7, 10, 10), colour=hue(i)))
@@ -985,11 +990,16 @@ calendar(d::Data, wide::Real, tall::Real, measure) = begin
   push!(marks, Mark(:words, (12, 16, 0, 0), text=fit(head, wide - 24, measure, 12.0), style=:start, tone=:ink, size=12.0))
   bs = bands(d)
   top = HEAT_TOP
-  widest = 0.0
+  # The squares, the words on their left and the key under them are in the middle of the chart, when they don't
+  # fill it. The line over them stays at the left.
+  widest = left + maximum(b -> weeks(b...), bs) * p - gap   # the right edge of the last column of squares
+  stop = clamp(widest, left + 150, wide - 14)               # and of the key
+  shift = max((wide - 12 - max(widest, stop)) / 2, 0.0)
+  edge, left, stop = 12 + shift, left + shift, stop + shift
   for (a, b) in bs
     first_monday = monday(a)
     column(t) = Dates.value(monday(t) - first_monday) ÷ 7
-    length(bs) > 1 && push!(marks, Mark(:words, (12, top + 11, 0, 0), text=string(Dates.year(a)), style=:start, tone=:ink))
+    length(bs) > 1 && push!(marks, Mark(:words, (edge, top + 11, 0, 0), text=string(Dates.year(a)), style=:start, tone=:ink))
     # The name of each month goes over the week of its first day. A name that would touch the one before it is left out,
     # and so is the name of a month that the band starts late in, when the next month's name would touch it.
     names = Tuple{Float64,String}[]
@@ -1010,18 +1020,17 @@ calendar(d::Data, wide::Real, tall::Real, measure) = begin
     # Mon, Wed and Fri name their rows, where the rows aren't too thin for them
     if 2p >= SMALL
       for (r, name) in ((0, "Mon"), (2, "Wed"), (4, "Fri"))
-        push!(marks, Mark(:words, (12, rows + r * p + (p - gap) / 2 + 4, 0, 0), text=name, style=:start))
+        push!(marks, Mark(:words, (edge, rows + r * p + (p - gap) / 2 + 4, 0, 0), text=name, style=:start))
       end
     end
     for t in a:Day(1):b
       i = Dates.value(t - start) + 1
       x, y = left + column(t) * p, rows + (Dates.dayofweek(t) - 1) * p
       push!(marks, Mark(:cell, (x, y, p - gap, p - gap), colour=1, size=level(values[i], lo, hi) / LEVELS, label=i, series=1))
-      widest = max(widest, x + p - gap)
     end
     top = rows + 7p + BAND_GAP
   end
-  append!(marks, heat_key(d, lo, hi, clamp(widest, left + 150, wide - 14), top - BAND_GAP + 12, measure))
+  append!(marks, heat_key(d, lo, hi, stop, top - BAND_GAP + 12, measure))
   marks
 end
 
@@ -1570,7 +1579,9 @@ waffle(d::Data, j::Int, wide::Real, tall::Real, measure) = begin
   body = tall - WAFFLE_TOP - 14
   side = max(min(body, wide * 0.42, 300.0), 40.0)
   size = (side - UNIT_GAP * (GRID - 1)) / GRID
-  left, top = 16.0, WAFFLE_TOP + max(body - side, 0.0) / 2
+  # The cells and the names beside them are in the middle of the chart, when they don't fill it
+  key = min(wide - 16 - (16 + side + 28), 320.0)   # how wide the names are
+  left, top = 16 + max((wide - 32 - side - 28 - key) / 2, 0.0), WAFFLE_TOP + max(body - side, 0.0) / 2
   slot = 0
   for (i, n) in enumerate(allocate(values)), _ in 1:n
     slot += 1
@@ -1582,7 +1593,7 @@ waffle(d::Data, j::Int, wide::Real, tall::Real, measure) = begin
     push!(marks, Mark(:unit, (unit_at(s, left, top, size)..., size, size), style=:empty))
   end
   x = left + side + 28
-  right = min(wide - 16, x + 320)
+  right = x + key
   shares = [share_words(v, total) for v in values]
   room = max(right - x - 18 - maximum(s -> measure(s, 13.0), shares) - 12, 20.0)
   y = WAFFLE_TOP + max(body - KEY_ROW * length(values), 0.0) / 2
@@ -2006,6 +2017,7 @@ const KEY_H = 30.0    # the key of the shades, under a treemap that a second col
 const RINGS = (1.0, 0.62, 0.4, 0.28, 0.2)   # how strong the colour of each ring of a sunburst is, from the middle out
 const TREE_TALL = 360.0   # how tall a treemap or a sunburst is
 const DOUGHNUT_TALL = 260.0   # and a doughnut
+const RING_KEY_ROW = 24.0     # how tall a row of the names beside a sunburst is
 
 "A part of a treemap or a sunburst: a row of the table, or a group of rows"
 mutable struct Part
@@ -2360,7 +2372,13 @@ sunburst(d::Data, wide::Real, tall::Real, measure; focus=String[], one::Bool=fal
   isempty(at.parts) && return marks
   top = grouped ? CRUMB_H : 0.0
   r = max(min((tall - top - 8) / 2, wide * 0.25), 12.0)
-  cx, cy = 16 + r, top + (tall - top - 8) / 2 + 4
+  # The rings and the names beside them are in the middle of the chart, when they don't fill it. The names
+  # take as much room as those of the group with the widest names, so the rings stay where they are when
+  # a group opens.
+  aside = wide - (16 + 2r + 32) - 16   # the room for the names
+  fits = max(1, floor(Int, (tall - top) / RING_KEY_ROW))
+  beside = aside >= 40 ? 32 + maximum(g -> ring_key(d, g, aside, fits, measure).wide, openable(root)) : 0.0
+  cx, cy = 16 + r + max((wide - 32 - 2r - beside) / 2, 0.0), top + (tall - top - 8) / 2 + 4
   hole = one ? 0.7r : 0.36r
   rings = one ? 1 : depth(at)
   arcs!(marks, d, at, went, String[], (cx, cy), hole, (r - hole) / rings, -π / 2, 3π / 2, 1, at.value; rings, style=one ? :apart : :none)
@@ -2380,27 +2398,42 @@ sunburst(d::Data, wide::Real, tall::Real, measure; focus=String[], one::Bool=fal
   push!(marks, Mark(:hole, (cx, cy, hole, 0), path=isempty(went) ? nothing : went[1:end-1]))
   # The name of each part on the right, with its number and its share in a column after the longest name, where they fit.
   # A part that the height has no room for is in a last row that counts them.
+  aside >= 40 || return marks
   x = cx + r + 32
-  room = wide - x - 16
-  room >= 40 || return marks
-  row = 24.0
-  fits = max(1, floor(Int, (tall - top) / row))
+  key = ring_key(d, at, aside, fits, measure)
+  y = cy - RING_KEY_ROW * (length(key.listed) + !isempty(key.more)) / 2
+  for (q, name, share) in zip(key.listed, key.names, key.shares)
+    push!(marks, Mark(:swatch, (x, y + 7, 10, 10), colour=q.colour))
+    push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text=name, style=:start, tone=:ink, size=12.0))
+    key.sharing && push!(marks, Mark(:words, (x + key.right, y + 16, 0, 0), text=share, style=:end, size=12.0))
+    y += RING_KEY_ROW
+  end
+  isempty(key.more) || push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text=key.more, style=:start, size=12.0))
+  marks
+end
+
+"Each group of the parts of `p`, and `p` itself: each part that a sunburst can be open at"
+openable(p::Part) = isempty(p.parts) ? Part[] : [p; (g for q in p.parts for g in openable(q))...]
+
+"""
+The names beside a sunburst open at `at`, which have `room` and `fits` rows:
+the parts that it lists, the name of each as it fits, the number and the
+share of each, and the last row that counts the parts that it doesn't list.
+`sharing` is true when the shares fit beside the names. `right` is how far
+from a swatch the shares end, and `wide` how far its row goes.
+"""
+ring_key(d::Data, at::Part, room::Real, fits::Int, measure) = begin
+  n = length(at.parts)
   listed = n <= fits ? at.parts : at.parts[1:fits-1]
   shares = ["$(amount(d, q.value, 1))  ·  $(percent(q.value, at.value))" for q in listed]
   longest = maximum(q -> measure(q.name, 12.0), listed)
   widest = maximum(s -> measure(s, 12.0), shares)
   sharing = room - 16 - 32 - widest >= min(longest, 80.0)
   names = [fit(q.name, sharing ? room - 16 - 32 - widest : room - 16, measure, 12.0) for q in listed]
-  right = x + 16 + min(longest, room - 16 - 32 - widest) + 32 + widest
-  y = cy - row * (length(listed) + (n > length(listed))) / 2
-  for (q, name, share) in zip(listed, names, shares)
-    push!(marks, Mark(:swatch, (x, y + 7, 10, 10), colour=q.colour))
-    push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text=name, style=:start, tone=:ink, size=12.0))
-    sharing && push!(marks, Mark(:words, (right, y + 16, 0, 0), text=share, style=:end, size=12.0))
-    y += row
-  end
-  n > length(listed) && push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text="and $(n - length(listed)) more", style=:start, size=12.0))
-  marks
+  more = n > length(listed) ? "and $(n - length(listed)) more" : ""
+  right = 16 + min(longest, room - 16 - 32 - widest) + 32 + widest
+  wide = sharing ? right : 16 + maximum(w -> measure(w, 12.0), [names; more])
+  (; listed, names, shares, more, sharing, right, wide)
 end
 
 "How wide the line of the page's colour round the arc `m` is, which keeps it apart from the arcs beside it"
