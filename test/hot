@@ -1,54 +1,277 @@
 #!/bin/sh
-# Run the tests in one Julia process that stays open. test/hot.jl says how it works.
+# Run the tests in one or more Julia processes that stay open. test/hot.jl says how it works.
 #
-#   test/hot                          start the process, and leave it running
-#   test/hot test/board_view_test.jl  run one test in it, and print the end of its output
-#   test/hot all                      run every test in it, and list what failed
-#   test/hot stop                     end the process
+#   test/hot                          start one worker in the foreground
+#   test/hot start [N]                ensure N background workers are running (default 2)
+#   test/hot add                      start one extra worker in the foreground
+#   test/hot status                   list running workers and queued tests
+#   test/hot test/board_view_test.jl  run one test in an idle worker, and print the end of its output
+#   test/hot all                      run every test across all running workers, and list what failed
+#   test/hot stop [pid]               end all running workers (or one worker by pid)
 #
 # The whole output of a test is in test/.hot/logs. HOT_LINES is how many of its
-# last lines are printed: 40 if you don't say.
+# last lines are printed: 40 if you don't say. Set HOT_NAME=<name> (or HOT_DIR=<dir>)
+# to use a separate worker pool.
 cd "$(dirname "$0")/.." || exit 2
-H=test/.hot
-running() { kill -0 "$(cat $H/pid 2>/dev/null)" 2>/dev/null; }
+SCRIPT=$PWD/test/hot
+
+if [ -n "$HOT_DIR" ]; then
+  case "$HOT_DIR" in /*) abs_H=$HOT_DIR ;; *) abs_H=$PWD/$HOT_DIR ;; esac
+elif [ -n "$HOT_NAME" ]; then
+  abs_H=$PWD/test/.hot/pools/$HOT_NAME
+else
+  abs_H=$PWD/test/.hot
+fi
+H=$abs_H
+
+pid_alive() {
+  [ -n "$1" ] || return 1
+  err=$(kill -0 "$1" 2>&1) && return 0
+  case "$err" in
+    *"Operation not permitted"*|*"not permitted"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+alive_workers() {
+  seen=""
+  if [ -d "$H/workers" ]; then
+    for wf in "$H"/workers/*; do
+      [ -e "$wf" ] || continue
+      p=$(basename "$wf")
+      if pid_alive "$p"; then
+        echo "$p"
+        seen="$seen $p "
+      else
+        rm -f "$wf"
+      fi
+    done
+  fi
+  if [ -e "$H/pid" ]; then
+    p=$(cat "$H/pid" 2>/dev/null)
+    case "$seen" in
+      *" $p "*) ;;
+      *) pid_alive "$p" && echo "$p" ;;
+    esac
+  fi
+}
+
+worker_count() {
+  alive_workers | wc -l | tr -d ' '
+}
+
+running() {
+  [ "$(worker_count)" -gt 0 ]
+}
+
+init_dirs() {
+  mkdir -p "$H/req" "$H/claimed" "$H/logs" "$H/workers"
+}
+
+cleanup_stale() {
+  rm -f "$H"/req/*.req "$H"/claimed/*.req "$H"/*.done
+}
+
+register_pid() {
+  echo "$1" > "$H/workers/$1"
+  old=$(cat "$H/pid" 2>/dev/null)
+  pid_alive "$old" || echo "$1" > "$H/pid"
+}
 
 case "$1" in
 "")
-  running && { echo "The test process is already running. Run a test with: test/hot test/board_view_test.jl" >&2; exit 1; }
-  mkdir -p $H/req $H/logs
-  rm -f $H/req/*.req $H/*.done
-  echo $$ > $H/pid
-  exec julia -O0 --project=. test/hot.jl
+  if [ -n "$HOT_WORKERS" ] && [ "$HOT_WORKERS" -gt 1 ] 2>/dev/null; then
+    exec "$SCRIPT" start "$HOT_WORKERS"
+  fi
+  n=$(worker_count)
+  if [ "$n" -gt 0 ]; then
+    echo "The test process is already running ($n worker(s)). Run a test with: test/hot test/board_view_test.jl, or add a worker with: test/hot add" >&2
+    exit 1
+  fi
+  init_dirs
+  cleanup_stale
+  register_pid $$
+  exec env HOT_DIR="$H" julia -O0 --project=. test/hot.jl
+  ;;
+add)
+  init_dirs
+  running || cleanup_stale
+  register_pid $$
+  exec env HOT_DIR="$H" julia -O0 --project=. test/hot.jl
+  ;;
+_worker)
+  init_dirs
+  register_pid $$
+  exec env HOT_DIR="$H" julia -O0 --project=. test/hot.jl > "$H/logs/worker-$$.log" 2>&1
+  ;;
+start)
+  target=${2:-2}
+  case "$target" in
+    ''|*[!0-9]*) echo "Usage: test/hot start [N]" >&2; exit 2 ;;
+  esac
+  [ "$target" -ge 1 ] || { echo "Worker count must be at least 1." >&2; exit 2; }
+  init_dirs
+  cur=$(worker_count)
+  [ "$cur" -eq 0 ] && cleanup_stale
+  started=""
+  while [ "$cur" -lt "$target" ]; do
+    HOT_DIR="$H" "$SCRIPT" _worker </dev/null >/dev/null 2>&1 &
+    started="$started $!"
+    cur=$((cur + 1))
+  done
+  if [ -n "$started" ]; then
+    # Give spawned shells a moment to register their pids
+    sleep 0.2
+    echo "Started worker(s):$started (pool: $H, total: $(worker_count))"
+  else
+    echo "Already running $(worker_count) worker(s) (pool: $H)."
+  fi
+  ;;
+status)
+  workers=$(alive_workers)
+  if [ -z "$workers" ]; then
+    echo "No test workers running (pool: $H)."
+    exit 0
+  fi
+  n=$(printf "%s\n" "$workers" | wc -l | tr -d ' ')
+  queued=0
+  for q in "$H"/req/*.req; do
+    [ -e "$q" ] || continue
+    case "$(basename "$q")" in stop*.req) ;; *) queued=$((queued + 1)) ;; esac
+  done
+  echo "$n worker(s) running (pool: $H), $queued queued:"
+  for p in $workers; do
+    busy=""
+    for cf in "$H"/claimed/*."$p".req; do
+      [ -e "$cf" ] || continue
+      tpath=$(sed -n '1p' "$cf" 2>/dev/null)
+      busy=$(basename "$tpath")
+      break
+    done
+    if [ -n "$busy" ]; then
+      echo "  pid $p  running $busy"
+    else
+      echo "  pid $p  idle"
+    fi
+  done
   ;;
 stop)
-  running || { echo "The test process isn't running."; exit 0; }
-  printf "stop\n" > $H/req/stop.req
+  workers=$(alive_workers)
+  if [ -z "$workers" ]; then
+    echo "The test process isn't running."
+    exit 0
+  fi
+  mkdir -p "$H/req"
+  if [ -n "$2" ]; then
+    printf "stop\n" > "$H/req/stop-$2.tmp" && mv "$H/req/stop-$2.tmp" "$H/req/stop-$2.req"
+    echo "Sent stop to worker $2."
+    exit 0
+  fi
+  for p in $workers; do
+    if [ -e "$H/workers/$p" ]; then
+      printf "stop\n" > "$H/req/stop-$p.tmp" && mv "$H/req/stop-$p.tmp" "$H/req/stop-$p.req"
+    else
+      # Legacy worker started before per-worker stop files
+      printf "stop\n" > "$H/req/stop.tmp" && mv "$H/req/stop.tmp" "$H/req/stop.req"
+    fi
+  done
+  echo "Sent stop to $(printf "%s\n" "$workers" | wc -l | tr -d ' ') worker(s)."
   ;;
 all)
-  running || { echo "The test process isn't running. Start it in another terminal with: test/hot" >&2; exit 3; }
+  wcount=$(worker_count)
+  [ "$wcount" -gt 0 ] || { echo "The test process isn't running. Start it in another terminal with: test/hot (or test/hot start 2)" >&2; exit 3; }
   failed=""
-  for t in test/*_test.jl; do
-    HOT_LINES=1 "$0" "$t"; rc=$?
-    [ $rc = 3 ] && exit 3
-    [ $rc = 0 ] || failed="$failed $t"
-  done
+  if [ "$wcount" -le 1 ]; then
+    for t in test/*_test.jl; do
+      HOT_LINES=1 HOT_DIR="$H" "$SCRIPT" "$t"; rc=$?
+      [ $rc = 3 ] && exit 3
+      [ $rc = 0 ] || failed="$failed $t"
+    done
+  else
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/hot-all.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT INT TERM
+    active=""
+    idx=0
+    aborted=0
+    reap_finished() {
+      still=""
+      for entry in $active; do
+        jpid=${entry%%:*}
+        jidx=${entry#*:}
+        if kill -0 "$jpid" 2>/dev/null; then
+          still="$still $entry"
+        else
+          wait "$jpid"; jrc=$?
+          cat "$tmp/$jidx.out" 2>/dev/null
+          if [ $jrc -eq 3 ]; then
+            aborted=1
+          elif [ $jrc -ne 0 ]; then
+            jt=$(cat "$tmp/$jidx.name")
+            failed="$failed $jt"
+          fi
+        fi
+      done
+      active=$still
+    }
+    count_active() {
+      c=0
+      for _ in $active; do c=$((c + 1)); done
+      echo "$c"
+    }
+    for t in test/*_test.jl; do
+      while [ "$(count_active)" -ge "$wcount" ]; do
+        reap_finished
+        [ "$aborted" -eq 1 ] && exit 3
+        [ "$(count_active)" -ge "$wcount" ] && sleep 0.2
+      done
+      idx=$((idx + 1))
+      printf "%s" "$t" > "$tmp/$idx.name"
+      HOT_LINES=1 HOT_DIR="$H" "$SCRIPT" "$t" >"$tmp/$idx.out" 2>&1 &
+      active="$active $!:$idx"
+    done
+    while [ -n "$active" ]; do
+      reap_finished
+      [ "$aborted" -eq 1 ] && exit 3
+      [ -n "$active" ] && sleep 0.2
+    done
+  fi
   [ -z "$failed" ] && { echo "Every test passed."; exit 0; }
-  echo "These failed. Tests share the one process here, so run each by itself before you believe it:"
+  echo "These failed. Tests share a worker process here, so run each by itself before you believe it:"
   for t in $failed; do echo "  KIP_FROZEN=1 julia -O0 --project=. $t"; done
   exit 1
   ;;
 *)
-  running || { echo "The test process isn't running. Start it in another terminal with: test/hot" >&2; exit 3; }
+  running || { echo "The test process isn't running. Start it in another terminal with: test/hot (or test/hot start 2)" >&2; exit 3; }
   [ -e "$1" ] || { echo "There's no file $1" >&2; exit 2; }
   case "$1" in /*) test=$1 ;; *) test=$PWD/$1 ;; esac
+  init_dirs
   id=$(date +%s)-$$
-  log=$PWD/$H/logs/$(basename "$1" .jl).log
-  printf "%s\n%s\n%s\n" "$test" "$log" "$PWD/$H/$id.done" > $H/req/$id.tmp && mv $H/req/$id.tmp $H/req/$id.req
-  while [ ! -e $H/$id.done ]; do
-    running || { echo "The test process stopped. The output so far:" >&2; tail -30 "$log" >&2; exit 3; }
+  base=$(basename "$1" .jl)
+  log=$H/logs/${base}-${id}.log
+  latest_log=$H/logs/${base}.log
+  printf "%s\n%s\n%s\n%s\n" "$test" "$log" "$H/$id.done" "$latest_log" > "$H/req/$id.tmp" && mv "$H/req/$id.tmp" "$H/req/$id.req"
+  while [ ! -e "$H/$id.done" ]; do
+    # Check if the specific worker that claimed our request died
+    for cf in "$H"/claimed/"$id".*.req; do
+      [ -e "$cf" ] || continue
+      rest=${cf#"$H/claimed/$id."}
+      wpid=${rest%.req}
+      if ! pid_alive "$wpid" && [ ! -e "$H/$id.done" ]; then
+        rm -f "$cf" "$H/workers/$wpid"
+        echo "The test worker ($wpid) stopped. The output so far:" >&2
+        [ -e "$log" ] && tail -30 "$log" >&2
+        exit 3
+      fi
+    done
+    if ! running && [ ! -e "$H/$id.done" ]; then
+      rm -f "$H/req/$id.req"
+      echo "The test process stopped. The output so far:" >&2
+      [ -e "$log" ] && tail -30 "$log" >&2
+      exit 3
+    fi
     sleep 0.2
   done
-  result=$(cat $H/$id.done); rm -f $H/$id.done
+  result=$(cat "$H/$id.done"); rm -f "$H/$id.done"
   tail -${HOT_LINES:-40} "$log"
   [ "$result" = pass ]
   ;;

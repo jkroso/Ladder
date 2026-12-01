@@ -1,22 +1,28 @@
-# Run the tests in one Julia process that stays open, so that a change to a
-# source file costs a reload of the changed code and not a new start of Julia.
-# The script `test/hot` starts this file and sends it tests:
+# Run the tests in one or more Julia processes that stay open, so that a change
+# to a source file costs a reload of the changed code and not a new start of
+# Julia. The script `test/hot` starts workers and sends them tests:
 #
-#     test/hot                          # start the process, and leave it running
-#     test/hot test/board_view_test.jl  # run one test in it, from another terminal
-#     test/hot all                      # run every test in it, and list what failed
-#     test/hot stop                     # end the process
+#     test/hot                          # start one worker in the foreground
+#     test/hot start 3                  # start a pool of 3 background workers
+#     test/hot add                      # start one extra worker in the foreground
+#     test/hot status                   # list running workers and queued tests
+#     test/hot test/board_view_test.jl  # run one test in an idle worker
+#     test/hot all                      # run every test across all running workers
+#     test/hot stop                     # end all running workers
 #
 # The first test that loads main.jl takes about half a minute, since Kip loads
 # each file from its source here. After that a test takes seconds. Before each
-# test, the process loads what changed in the files that Kip has loaded. The
+# test, the worker loads what changed in the files that Kip has loaded. The
 # code that reads a file and runs what changed in it is UI.jl's own, from its
 # `examples/hot_reload.jl`, so a test sees a change the way the app does when
 # you run it with hot reload.
 #
-# A request is a file in `test/.hot/req` whose name ends in `.req`, with three
-# lines: the test file, the file for its output, and the file to write when
-# the test is done ("pass" or "fail").
+# A request is a file in `<HOT_DIR>/req` whose name ends in `.req`, with three
+# (or four) lines: the test file, the file for its output, the file to write
+# when the test is done ("pass" or "fail"), and optionally a path to copy the
+# finished log to (e.g. `<HOT_DIR>/logs/<name>.log`). Each worker atomically
+# claims a `.req` file by moving it into `<HOT_DIR>/claimed/<id>.<pid>.req`, so
+# multiple workers safely run different tests in parallel from the same queue.
 #
 # What to know:
 #   - A struct with new fields makes its file, and the files that use it, run
@@ -41,7 +47,12 @@ using Kip, Logging
 include("put_back.jl")
 
 ENV["KIP_FROZEN"] = "1"   # Kip loads each file from its source, so each has a module to load changes into
-const REQUESTS = joinpath(@__DIR__, ".hot", "req")
+const HOT_DIR = abspath(get(ENV, "HOT_DIR", joinpath(@__DIR__, ".hot")))
+const REQUESTS = joinpath(HOT_DIR, "req")
+const CLAIMED = joinpath(HOT_DIR, "claimed")
+const WORKERS = joinpath(HOT_DIR, "workers")
+const WORKER_PID = getpid()
+const WORKER_FILE = joinpath(WORKERS, string(WORKER_PID))
 
 # UI.jl's folder is where Kip loads this small file of it from
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc
@@ -133,18 +144,72 @@ run_test(path, log) = open(log, "w") do io
 end
 
 mkpath(REQUESTS)
-say("Ready. Run a test from another terminal: test/hot test/board_view_test.jl")
+mkpath(CLAIMED)
+mkpath(WORKERS)
+write(WORKER_FILE, string(WORKER_PID, "\n"))
+atexit() do
+  rm(WORKER_FILE, force=true)
+end
+
+"Atomically claim one `.req` file from `REQUESTS` for this worker, or return `nothing`."
+function claim_request()
+  names = try
+    sort(filter(endswith(".req"), readdir(REQUESTS)))
+  catch
+    String[]
+  end
+  my_stop = "stop-$(WORKER_PID).req"
+  for name in names
+    startswith(name, "stop-") && name != my_stop && continue
+    src = joinpath(REQUESTS, name)
+    dst = joinpath(CLAIMED, "$(chop(name, tail=4)).$(WORKER_PID).req")
+    try
+      mv(src, dst)
+      return (name, dst)
+    catch
+      # Another worker claimed it first
+    end
+  end
+  nothing
+end
+
+"Write `text` to `dest` atomically via a sibling temp file."
+function write_atomic(dest::String, text::String)
+  tmp = "$(dest).tmp.$(WORKER_PID)"
+  write(tmp, text)
+  mv(tmp, dest; force=true)
+end
+
+say("Worker $(WORKER_PID) ready. Run a test from another terminal: test/hot test/board_view_test.jl")
 while true
-  for name in sort(filter(endswith(".req"), readdir(REQUESTS)))
-    lines = readlines(joinpath(REQUESTS, name))
-    rm(joinpath(REQUESTS, name))
-    name == "stop.req" && exit(0)
+  claimed = claim_request()
+  if claimed === nothing
+    sleep(0.2)
+    continue
+  end
+  name, claimed_path = claimed
+  try
+    lines = readlines(claimed_path)
+    if name == "stop.req" || name == "stop-$(WORKER_PID).req"
+      rm(claimed_path, force=true)
+      exit(0)
+    end
     length(lines) >= 3 || continue
     test, log, done = lines[1:3]
-    say("Running ", short(test))
+    latest_log = length(lines) >= 4 ? lines[4] : ""
+    say("[$(WORKER_PID)] Running ", short(test))
     ok = Base.invokelatest(run_test, abspath(test), log)
-    write(done, ok ? "pass" : "fail")
-    say(ok ? "  passed" : "  FAILED")
+    if !isempty(latest_log) && latest_log != log && isfile(log)
+      try
+        tmp = "$(latest_log).tmp.$(WORKER_PID)"
+        cp(log, tmp; force=true)
+        mv(tmp, latest_log; force=true)
+      catch
+      end
+    end
+    write_atomic(done, ok ? "pass" : "fail")
+    say("[$(WORKER_PID)] ", ok ? "  passed" : "  FAILED")
+  finally
+    rm(claimed_path, force=true)
   end
-  sleep(0.2)
 end
