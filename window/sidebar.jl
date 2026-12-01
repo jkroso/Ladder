@@ -22,6 +22,7 @@
 @use "../page/editing" exports...
 @use "./palette" exports...
 @use "./finder" exports...
+@use "./recent" recent_name
 @use "./commands" TreeTook
 @use "./showed_before" ignored_shown input
 
@@ -40,13 +41,15 @@ describe(r::FileRow) = begin
   ruled = r.finder > 1 && !on && e.picked != r.finder - 1
   changed = haskey(e.buffers, r.path) && dirty(e.buffers[r.path])
   # The letters that were typed are in bold where the name has them
-  parts = [Box(omni_label(text, 14, c.ink, weight=typed ? OMNI_MATCH : OMNI_NAME)) for (text, typed) in letter_runs(basename(r.path), input(e).text)]
+  parts = [Box(omni_label(text, 14, c.ink, weight=typed ? OMNI_MATCH : OMNI_NAME)) for (text, typed) in letter_runs(recent_name(r.path), input(e).text)]
+  # A project, and a place that you opened before, say where they are
+  where = e.popup == :projects ? project_place(r.path) : recent_where(e, r.path)
   Row(width(grow=grow), height(px(OMNI_ROW_ONE)), padding(14px, 0px), child_gap=10px, name="File",
       background(on ? c.selected : c.drop), border(1px, :solid, ruled ? c.rule : clear)[:top],
     Box(width(grow=grow), Alignment.Start, clip_x=true, Row(parts...)),
-    # A page with changes that aren't saved says so at the right, faint, and a project says where it is
+    # A page with changes that aren't saved says so at the right, faint, and a project or a place says where it is
     (changed ? (Box(omni_label("Not saved", 12, on ? c.ink2 : c.muted)),) :
-     e.popup == :projects ? (Box(omni_label(project_place(r.path), 12, on ? c.ink2 : c.muted)),) : ())...)
+     !isempty(where) ? (Box(omni_label(where, 12, on ? c.ink2 : c.muted)),) : ())...)
 end
 
 cursor(::FileRow) = :hand

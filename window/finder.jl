@@ -1,5 +1,6 @@
 # The file finder and the project picker
 
+@use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus cursor redraw_in!
 @use "../markdown" words
@@ -12,14 +13,20 @@
 @use "../page/page_extras" exports...
 @use "./palette" exports...
 @use "./showed_before" input
+@use "./recent" exports...
 
-export FINDER_MOST, FINDER_TOP, FINDER_WIDE, finder, finder_address, finder_path, finder_place, finder_shown,
-       letter_runs, matches, open_picker!, picker_none, picker_open!, project_list, project_place
+export FINDER_MOST, FINDER_TOP, FINDER_WIDE, FinderRecent, finder, finder_address, finder_list, finder_path, finder_place,
+       finder_shown, letter_runs, matches, open_picker!, picker_none, picker_open!, project_list, project_place,
+       recent_where
 
 # --- the file finder and the project picker ------------------------------------------------
 #
-# ⌘O opens the file finder: a bar near the top of the window, with a list of
-# the folder's pages under it. ⌘P opens the project picker, which looks the
+# ⌘O opens the file finder: a bar near the top of the window, with a list
+# under it of the places that you opened last, the newest first, and then
+# the folder's pages: see "the places that you opened last" in recent.jl. A
+# place is a file, a folder or a web page. The page that shows isn't listed
+# among them, so Return goes back to the place before it. A place's row says
+# at its right where the place is. ⌘P opens the project picker, which looks the
 # same and lists projects: the folders that you made favourites, in your
 # order, then the git repositories in your home folder, the one that git last
 # wrote in first. See "the projects" in folders.jl. Type some letters of a
@@ -37,8 +44,17 @@ export FINDER_MOST, FINDER_TOP, FINDER_WIDE, finder, finder_address, finder_path
 # Both have the command palette's colours, its font and its rows. The list is
 # in the same box as the field, so the two are as wide as each other.
 
+"The places that the file finder lists first, as they were when it opened"
+@def mutable struct FinderRecent
+  places::Vector{String} = String[]
+end
+
 "Open the file finder"
-open_finder!(e) = (list_files!(e); open_picker!(e, :finder, "Find a file, or type a path or a web address"))
+open_finder!(e) = begin
+  list_files!(e)
+  state_of(e, FinderRecent).places = recent_places(e)
+  open_picker!(e, :finder, "Find a file, or type a path or a web address")
+end
 
 "Open the project picker. A search for the projects starts on a second thread."
 open_projects!(e) = (project_list(e); open_picker!(e, :projects, "Find a project"))
@@ -63,21 +79,44 @@ end
 "Where the project at `path` is, as its row says: the folder that it's in, with ~ for the home folder"
 project_place(path) = (d = dirname(path); inside_path(d, homedir()) ? "~" * d[ncodeunits(homedir())+1:end] : d)
 
-"Open the row for `path`: a page of the folder, or a project in the window"
+"""
+The places that the file finder lists: the places that you opened last, but
+the one that shows, then the pages of the folder that aren't among them
+"""
+finder_list(e) = begin
+  now = (e.buf.path, web_address(e.buf.path))
+  recent = filter(p -> !(p in now), state_of(e, FinderRecent).places)
+  [recent; filter(!in(recent), e.files)]
+end
+
+"""
+Where the place that the finder's row for `place` opens is, as the row says it
+at its right: a file's folder, with ~ for the home folder. A web page's row
+says nothing there, since its name has its site in it. A page of the folder
+that you haven't opened says nothing too.
+"""
+recent_where(e, place) =
+  isremote(place) || !(place in state_of(e, FinderRecent).places) ? "" : project_place(rstrip(place, '/'))
+
+"Open the row for `path`: a page, a folder or a web page, or a project in the window"
 picker_open!(e, path) =
-  if e.popup == :projects
+  if e.popup == :projects || isdir(path)
     e.popup = :none
     focus(e)
     open_folder!(e, path)
+  elseif isremote(path)
+    e.popup = :none
+    focus(e)
+    get_page!(e, path)
   else
     open!(e, path)
   end
 
-"The pages, or the projects, whose names have the letters typed, in order"
+"The places, or the projects, whose names have the letters typed, in order"
 matches(e) = begin
   q = lowercase(input(e).text)
-  filter(e.popup == :projects ? project_list(e) : e.files) do path
-    name = lowercase(basename(path))
+  filter(e.popup == :projects ? project_list(e) : finder_list(e)) do path
+    name = lowercase(recent_name(path))
     at = firstindex(name)
     all(q) do c
       found = findnext(c, name, at)

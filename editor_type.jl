@@ -240,7 +240,7 @@ end
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
 end
 const Block = Union{Paragraph,Heading,List,Quote,CodeBlock,Table,Rule,LiveBlock,SheetBlock}
-"A row of the file finder's list, or of the project picker's: a page or a project"
+"A row of the file finder's list, or of the project picker's: a page, a folder, a web page's address or a project"
 @def mutable struct FileRow <: SemanticUI
   path::String = ""
   finder::Int = 0    # its place in the list

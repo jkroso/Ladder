@@ -156,6 +156,70 @@ end
   @test basename(e.buf.path) == "$(NAMES[shown]).md"
 end
 
+@testset "⌘O lists the files, folders and web pages that you opened last first, the newest at the top" begin
+  welcome = joinpath(dir, "welcome.md")
+  other = mkpath(joinpath(dir, "other"))
+  notes = joinpath(other, "notes.md")
+  write(notes, "# Notes\n")
+  K.BROWSER_FOLDER[] = mkpath(joinpath(dir, "Browser"))
+  guide = joinpath(mkpath(joinpath(K.BROWSER_FOLDER[], "example.com")), "guide.md")
+  write(guide, "# Guide\n")
+  e, w = window()
+  try
+    # A window that doesn't write its settings, as a test's doesn't, keeps no places and lists none: only the pages of its folder
+    K.open!(e, notes); K.open!(e, welcome); frames(w)
+    @test !isfile(K.recent_file())
+    key(w, Keys.o, Keys.cmd)
+    @test K.finder_shown(e) == [joinpath(dir, "$n.md") for n in NAMES]
+    key(w, Keys.escape)
+    # This window writes its settings, to this test's own file, so it keeps the places that it shows
+    e.remember = true
+    K.open!(e, notes); K.open!(e, other); K.open!(e, guide); K.open!(e, notes); K.open!(e, welcome)
+    frames(w)
+    # A web page is its address. A place is there once, where it was last.
+    @test readlines(K.recent_file()) == [welcome, notes, "https://example.com/guide.md", other]
+    # The page that shows isn't listed. The places come first, newest first, then the folder's pages that aren't among them.
+    key(w, Keys.o, Keys.cmd)
+    @test K.finder_shown(e) == [notes, "https://example.com/guide.md", other, (joinpath(dir, "$n.md") for n in NAMES if n != "welcome")..., welcome]
+    @test K.recent_name.(K.finder_shown(e)[1:3]) == ["notes.md", "example.com/guide.md", "other"]
+    # A place says at its right which folder it's in. A web page's name has its site, and a page of the folder that you didn't open says nothing.
+    @test K.recent_where(e, notes) == K.project_place(notes) && K.recent_where(e, other) == K.project_place(other)
+    @test K.recent_where(e, "https://example.com/guide.md") == "" && K.recent_where(e, joinpath(dir, "julia.md")) == ""
+    # Return with nothing typed goes back to the place before
+    key(w, Keys.enter)
+    @test e.popup == :none && e.buf.path == notes
+    # The letters typed find a web page by its address, and Return shows the page that the browser folder has
+    key(w, Keys.o, Keys.cmd)
+    typed(w, "guide")
+    @test K.finder_shown(e) == ["https://example.com/guide.md"]
+    key(w, Keys.enter)
+    @test e.popup == :none && e.buf.path == guide
+    # A folder opens in the page, and the sidebar lists it
+    key(w, Keys.o, Keys.cmd)
+    typed(w, "other")
+    @test K.finder_shown(e) == [other]
+    key(w, Keys.enter)
+    @test e.popup == :none && e.folder == other
+    # A file that has gone isn't listed
+    rm(notes)
+    key(w, Keys.o, Keys.cmd)
+    @test !(notes in K.finder_shown(e)) && first(K.finder_shown(e)) == "https://example.com/guide.md"
+    key(w, Keys.escape)
+    # The list keeps the newest places, up to RECENT_MOST
+    many = mkpath(joinpath(dir, "many"))
+    for i in 1:K.RECENT_MOST + 5
+      write(joinpath(many, "$i.md"), "# $i\n")
+      K.open!(e, joinpath(many, "$i.md"))
+    end
+    kept = readlines(K.recent_file())
+    @test length(kept) == K.RECENT_MOST && first(kept) == joinpath(dir, "many", "$(K.RECENT_MOST + 5).md")
+  finally
+    e.remember = false
+    K.BROWSER_FOLDER[] = ""
+    rm(K.recent_file(), force=true)
+  end
+end
+
 "A folder at `path` in `home` that's a git repository, which git last wrote in at `when`, as `touch -t` writes a time"
 repository(home, path, when) = begin
   p = mkpath(joinpath(home, path))

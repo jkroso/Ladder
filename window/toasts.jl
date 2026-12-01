@@ -12,6 +12,7 @@
 @use "../code/julia_levels" exports...
 @use "../files/file_view" exports...
 @use "./last_place" exports...
+@use "./recent" keep_recent!
 
 export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, Toasts,
        open_editor, toast_colours, toast_lines, toasts_tick!
@@ -164,6 +165,7 @@ open_editor(args) = begin
   "--night" in args && (e.theme = :night)
   "--paper" in args && (e.theme = :paper)
   e.remember = true
+  keep_recent!(e, e.buf.path)   # the page that it opened on, which showed before the window kept its places
   e.size = paper_window(screen_room(), e.side)
   w = window!(e, title="Ladder", size=e.size)
   was === nothing || put_place!(e, was)

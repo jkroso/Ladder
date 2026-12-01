@@ -60,6 +60,7 @@
 @use "./startup_page" exports...
 @use "./palette" exports...
 @use "./finder" exports...
+@use "./recent" keep_recent!
 @use "./sidebar" exports...
 @use "./bar_hides" bar_back bar_shown bar_tick! hides_bar
 @use "../page/marked_things" point_tick!
@@ -486,6 +487,8 @@ then lists the folder itself, as a click on it in the sidebar does, so the
 sidebar's path and the top bar's end with the same folder, as going back to it
 shows too. For a file, the sidebar lists the folder that it's in. A file that shows
 gets a tab in the sidebar, if it hasn't one: see "the files that are open, as tabs".
+It goes to the top of the places that the file finder lists first: see "the
+places that you opened last".
 """
 open!(e, path; record=true) = begin
   # A link in a part of another page opens its page in the window, not in the part
@@ -498,6 +501,7 @@ open!(e, path; record=true) = begin
   end
   add_tab!(e)   # the file stays open as a tab in the sidebar until ⌘W closes it
   no_new_tab!(e)   # a file that shows in a new tab takes the tab's place
+  keep_recent!(e, path)
   # The sidebar lists a folder that shows, so its path ends where the top bar's does, and the folder that a file is in. It goes on
   # listing the folder that it lists while a page from a web server shows, or a view's copy of a file from one.
   at = isdir(path) ? path : dirname(path)
@@ -812,6 +816,7 @@ page_window(path, like) = begin
   e = build_editor(path)
   same_settings!(e, like)
   e.remember = like.remember
+  keep_recent!(e, e.buf.path)   # it showed its page before it could keep it
   e.size = paper_window(screen_room(), e.side)
   window!(e, title="Ladder", size=e.size)
 end
