@@ -342,9 +342,15 @@ warm_up() = begin
     k === nothing && error("The menu has no item called $name. Its items are ", join(menu.content.items, ", "))
     click(x, round(Int, menu.scene.top.value) + 1 + 28(k - 1) + 14)
   end
-  # A click on a name in the sidebar, and on the arrow beside it. The files are under the tabs, and a
-  # file that a click opens gets a tab, so the row of the first file is found again before each click.
-  first_file() = (row = rect(LadderMod.file_tree(e).children[1].firstchild); round(Int, (row.top + row.height / 2).value))
+  # A click on a name in the sidebar, and on the arrow beside it. The walk down the page has scrolled the
+  # files out of sight, to the headings of the page, so the files go back to the top first. The files are
+  # under the tabs, and a file that a click opens gets a tab, so the row is found again before each click.
+  first_file() = begin
+    e.files_scroll.offset = 0px
+    frame(w)
+    row = rect(LadderMod.file_tree(e).children[1].firstchild)
+    round(Int, (row.top + row.height / 2).value)
+  end
   click(60, first_file()); click(19, first_file())
   # The menu of a file: open it and click away, then rename the file and change your mind
   right_click(60, first_file()); click(700, 500)
