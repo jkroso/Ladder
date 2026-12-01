@@ -7,7 +7,8 @@
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window Keys
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl" rect popups
+@use "github.com/jkroso/UI.jl" rect popups Bubble
+@use "github.com/jkroso/UI.jl/Interface/draw" arrow_point
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ColorPicker" ColorPicker areas
 @use "./drive" drive
 @use "../video/cut" => Cuts
@@ -71,14 +72,18 @@ clip title
   at(none); settle()
   @test num(rect(none).width) == 20 && none.dropper === nothing
 
-  # A click on the eyedropper opens the picker, to the left of the panel
+  # A click on the eyedropper opens the picker. It drops down from the swatch, in a card whose
+  # arrow points up at the middle of the swatch.
   at(yellow); settle()
   click(yellow.dropper)
   shown = [p for p in popups(w) if p.key == :swatch_picker]
   @test length(shown) == 1
   picker = yellow.picker
   @test picker isa ColorPicker
-  @test num(shown[1].scene.left) + num(shown[1].scene.width) < num(rect(v.parts[:side_card]).left)
+  card, sr = shown[1], rect(yellow)
+  @test card.content isa Bubble && card.content.placement == :bottom
+  @test num(card.scene.top) >= num(sr.top + sr.height) + num(VideoViews.PICKER_ARROW)
+  @test num(arrow_point(card.content, card.scene)[1]) ≈ num(sr.left + sr.width / 2) atol=1
   # While it shows, the swatch stays wide
   at((20, 20)); settle()
   @test num(rect(yellow).width) ≈ 38 atol=1

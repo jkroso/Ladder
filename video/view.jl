@@ -12,7 +12,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider show_menu! ColorPicker popup! popups system_menu
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider show_menu! ColorPicker popup! popups Bubble system_menu
 @use Colors: Colorant, RGBA, RGB, HSV, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -3897,6 +3897,8 @@ const SWATCH = 20px
 const DROPPER_W = 18px
 "How long a swatch takes to widen or to narrow, in seconds"
 const SWATCH_WIDEN_S = 0.14
+"How far the arrow of a swatch's picker sticks out toward the swatch"
+const PICKER_ARROW = 7px
 
 "The colour that the hex code `hex` gives, which shows at least a little of itself when it's see-through"
 swatch_colour(hex::AbstractString) = begin
@@ -3991,10 +3993,11 @@ hex_code(c::Colorant) = begin
 end
 
 """
-Open a colour picker for the swatch `s`, to the left of the panel that it's in, level with it.
-The picker starts at the swatch's colour, and each colour it picks goes to the swatch's
-`edit`. A swatch that's see-through stays as see-through. After each colour the keyboard goes
-back to the video, so ⌘Z undoes it while the picker shows.
+Open a colour picker for the swatch `s`. It drops down from the swatch, in a card with an
+arrow that points up at the middle of the swatch. When there's no room under the swatch, it
+goes over it and points down. The picker starts at the swatch's colour, and each colour it
+picks goes to the swatch's `edit`. A swatch that's see-through stays as see-through. After
+each colour the keyboard goes back to the video, so ⌘Z undoes it while the picker shows.
 """
 function open_swatch_picker!(s::Swatch, w)
   v = s.of
@@ -4007,13 +4010,11 @@ function open_swatch_picker!(s::Swatch, w)
     s.edit === nothing || s.edit(s.sent)
     focus(v)
   end
-  # The gap puts it past the left edge of the panel, by the space between the panel and the window's edge
-  card = get(v.parts, :side_card, nothing)
-  cr, sr = card === nothing ? nothing : rect(card), rect(s)
-  gap = cr === nothing || sr === nothing ? 8px : sr.left - cr.left + px(PANEL_GAP)
   t = theme(v)
-  s.popup = popup!(w, Box(radius(8px), shadow(0, 6, 24, RGBA(0, 0, 0, dark(t) ? 0.45 : 0.18)), cp);
-                   anchor=s, placement=:left, gap=gap, key=:swatch_picker, theme=t,
+  # The card has the picker's own colour and edge, so the arrow looks like part of the picker
+  card = Bubble(content=cp, target=s, placement=:bottom, fill=t.surface, line=t.line, corner=8px,
+                arrow=PICKER_ARROW, shade=shadow(0, 6, 24, RGBA(0, 0, 0, dark(t) ? 0.45 : 0.18)))
+  s.popup = popup!(w, card; anchor=s, placement=:bottom, gap=PICKER_ARROW + 3px, key=:swatch_picker, theme=t,
                    onclose=() -> (focus(v); redraw_in!(v, 0)))
   redraw_in!(v, 0)
   s.popup
