@@ -195,6 +195,12 @@ end
       doc = v.state.doc
       @test length(doc.pages) == 2
 
+      # The form bar is under the toolbar, at the right, so the toolbar keeps its room: its ladder is in the window
+      frames()
+      tb, fb, lr = rect(v.parts[:ribbon_card]), rect(v.parts[:form_banner_card]), rect(e.nodes[:mode])
+      @test fb.top >= tb.top + tb.height && fb.left + fb.width == tb.left + tb.width
+      @test lr.left + lr.width <= w.size[1]
+
       # Visual reading order discovery
       ordered = [f for f in PDFDoc.sorted_fields(doc; include_readonly=false) if f.kind != :button]
       @test length(ordered) == 7

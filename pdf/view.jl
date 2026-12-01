@@ -5827,30 +5827,30 @@ function _describe_form_banner(v::PDFEditorView, pal)
   n_native = count(f -> !f.synthetic && f.kind != :button, doc.fields)
   n_native > 0 || return nothing
 
-  Row(width(grow=grow), justify=Alignment.Center,
-    _card!(v, :form_banner_card,
-      Row(height(FORM_BANNER_H), padding(0px, 12px, 0px, 12px), child_gap=6px, radius(_panel_round(v)),
-          Alignment.Center, background(pal.banner_bg),
-          border(1px, :solid, pal.banner_line),
-          shadow(0, 2, 10, RGBA(0, 0, 0, pal.dark ? 0.3 : 0.08)),
-        Icon("ui-checks-grid", size=12px, color=pal.accent),
-        label("This PDF has $(n_native) fillable form $(n_native == 1 ? "field" : "fields")", 12px, color=pal.ink),
-        Box(width(8px)),
-        _pill_button!(v, :fb_fill, "Fill with Profile"; accent=true,
-                      tip="Autofill fields from pdf-profile.md",
-                      act=_ -> fill_from_profile!(v)),
-        _pill_button!(v, :fb_detect, "Detect Fields";
-                      tip="Detect additional flat-form blanks",
-                      act=_ -> detect_flat_fields!(v)),
-        _pill_button!(v, :fb_clear, "Clear Form";
-                      tip="Clear all editable form fields",
-                      act=_ -> clear_form!(v)),
-        _pill_button!(v, :fb_flatten, "Flatten Copy";
-                      tip="Write a read-only flattened PDF copy",
-                      act=_ -> flatten_copy!(v)),
-        _icon_btn!(v, :fb_dismiss, "x", "Dismiss";
-                   act=_ -> (v.form_bar_dismissed = true; redraw_in!(v, 0)),
-                   box_w=22px, box_h=22px, size=11px))))
+  # It's under the toolbar, at the right, so the toolbar keeps its room beside the file's name in a narrow window
+  _card!(v, :form_banner_card,
+    Row(height(FORM_BANNER_H), padding(0px, 12px, 0px, 12px), child_gap=6px, radius(_panel_round(v)),
+        Alignment.Center, background(pal.banner_bg),
+        border(1px, :solid, pal.banner_line),
+        shadow(0, 2, 10, RGBA(0, 0, 0, pal.dark ? 0.3 : 0.08)),
+      Icon("ui-checks-grid", size=12px, color=pal.accent),
+      label("This PDF has $(n_native) fillable form $(n_native == 1 ? "field" : "fields")", 12px, color=pal.ink),
+      Box(width(8px)),
+      _pill_button!(v, :fb_fill, "Fill with Profile"; accent=true,
+                    tip="Autofill fields from pdf-profile.md",
+                    act=_ -> fill_from_profile!(v)),
+      _pill_button!(v, :fb_detect, "Detect Fields";
+                    tip="Detect additional flat-form blanks",
+                    act=_ -> detect_flat_fields!(v)),
+      _pill_button!(v, :fb_clear, "Clear Form";
+                    tip="Clear all editable form fields",
+                    act=_ -> clear_form!(v)),
+      _pill_button!(v, :fb_flatten, "Flatten Copy";
+                    tip="Write a read-only flattened PDF copy",
+                    act=_ -> flatten_copy!(v)),
+      _icon_btn!(v, :fb_dismiss, "x", "Dismiss";
+                 act=_ -> (v.form_bar_dismissed = true; redraw_in!(v, 0)),
+                 box_w=22px, box_h=22px, size=11px)))
 end
 
 function _describe_error_banner(v::PDFEditorView, pal)
@@ -6067,17 +6067,17 @@ function describe(v::PDFEditorView)
   pal = _palette(v)
   gap = _panel_gap(v)
 
-  # Center column: transparent top drag grip (with filename crumb), banners, locked card
+  # Center column: transparent top drag grip (with filename crumb), error banner, locked card
   center_items = Any[_describe_center_grip(v, pal)]
-  form_bar = _describe_form_banner(v, pal)
-  form_bar === nothing || push!(center_items, form_bar)
   err_bar = _describe_error_banner(v, pal)
   err_bar === nothing || push!(center_items, err_bar)
   locked_layer = _describe_locked_overlay(v, pal)
   locked_layer === nothing || push!(center_items, locked_layer)
 
-  # Right column: right-aligned compact toolbar, Find bar, and Inspector
+  # Right column: right-aligned compact toolbar, the form bar under it, Find bar, and Inspector
   right_items = Any[_describe_ribbon(v, pal)]
+  form_bar = _describe_form_banner(v, pal)
+  form_bar === nothing || push!(right_items, form_bar)
   find_bar = _describe_find_bar(v, pal)
   find_bar === nothing || push!(right_items, find_bar)
   insp = describe_inspector(v)
