@@ -213,7 +213,9 @@
 #     last commit show, a button with an eye in the top bar shows those bars
 #     again. The list of files has a dot beside
 #     a page that an agent waits for. While the list is hidden, the dot is
-#     beside the button that shows it.
+#     beside the button that shows it, for a page that isn't showing. The
+#     mouse over that dot says which agent waits, for which page, and in
+#     which project. A click on the dot shows that page.
 #   - The command Word Count says how many words the page has, how many
 #     characters, and how long it takes to read.
 #   - ⌘+ and ⌘- change the text size by a pixel. ⌘0 puts it back.

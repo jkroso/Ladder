@@ -14,7 +14,7 @@
 @use "./kinds" exports...
 @use "../folders/git_page" AgentMarks
 
-export waiters, agents, elsewhere, send!, hand_over!, agent_part, toggle_marks!, whose, sharer,
+export waiters, agents, elsewhere, project_of, waiting_words, show_waiting!, send!, hand_over!, agent_part, toggle_marks!, whose, sharer,
        PageAgents, page_agents, forget_waiters!, marking
 
 "What a window keeps about the agents that its page is shared with"
@@ -59,6 +59,46 @@ elsewhere(e) = begin
   isempty(ws) && return ws
   at = isempty(e.buf.path) ? "" : truepath(e.buf.path)
   filter(w -> w.page != at, ws)
+end
+
+"""
+The name of the project that holds the file at `path`: the folder of its git
+repository, or else the folder that it's in. A hidden folder, like .ladder,
+gives way to the folder that holds it.
+"""
+project_of(path) = begin
+  d = dirname(path)
+  while dirname(d) != d
+    ispath(joinpath(d, ".git")) && return basename(d)
+    d = dirname(d)
+  end
+  d = dirname(path)
+  while startswith(basename(d), ".") && dirname(d) != d
+    d = dirname(d)
+  end
+  basename(d)
+end
+
+"""
+What the dot beside the sidebar's button says: which agent waits for a page
+that isn't showing, which page, and the project that the page is in. A click
+on the dot shows that page: see `show_waiting!`.
+"""
+waiting_words(e) = begin
+  ws = elsewhere(e)
+  isempty(ws) && return ""
+  w = first(ws)
+  words = "$(uppercasefirst(w.name)), in $(project_of(w.page)), waits for your reply on $(basename(w.page))"
+  more = length(ws) - 1
+  more > 0 && (words *= "  ·  Agents wait on $more more page$(more == 1 ? "" : "s")")
+  words * "  ·  Click to show it"
+end
+
+"Show the page that the dot beside the sidebar's button is for: the first page that an agent waits for, of those that aren't showing"
+show_waiting!(e) = begin
+  ws = elsewhere(e)
+  isempty(ws) || open!(e, first(ws).page)
+  e
 end
 
 "Save the page and tell each agent that waits for it what you changed. Nothing happens if no agent waits."

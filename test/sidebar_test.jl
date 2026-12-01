@@ -177,6 +177,24 @@ end
   # The button is whole, and so is the dot: 30px, 4px between them, and 7px
   r = rect(button)
   @test K.num(r.width) == 41 && K.num(r.left) == K.num(plain.left)
+  # The dot is a node of its own. Its tooltip says which agent waits, for which page, and in which project.
+  # The button's own tooltip is about the sidebar only.
+  dot = e.nodes[:wait_dot]
+  @test K.tip(dot) == "Claude, in $(basename(dir)), waits for your reply on waiting.md  ·  Click to show it"
+  @test K.tip(button) == "Show sidebar" * K.hint(e, :sidebar)
+  # The mouse over the dot shows its tooltip, and the button doesn't light up under it
+  move(p) = (w.mouse = typeof(w.mouse)(p...); onmouse(w, MouseMove(Vec2{px}(p...), w)); frames())
+  d = rect(dot)
+  move((d.left + d.width / 2, d.top + d.height / 2))
+  @test K.ishovered(dot) && any(p -> p.key == :tooltip, popups(w))
+  @test K.num(d.left) == K.num(r.left) + 30 && K.num(d.width) == 11 && K.num(d.height) == 28
+  # A click on the dot shows the page that the agent waits for. The sidebar stays closed, and the dot goes.
+  click(dot)
+  @test e.buf.path == realpath(joinpath(dir, "waiting.md")) && !e.panel
+  @test K.num(rect(button).width) == 30
+  # Another page brings the dot back
+  K.open!(e, joinpath(dir, "a.md")); frames()
+  @test K.num(rect(button).width) == 41
   # The dot goes when the agent stops waiting
   rm(joinpath(K.Agent.folder(), "$(getpid()).wait"))
   K.forget_waiters!(e); frames()

@@ -150,13 +150,16 @@ describe(b::ToolButton) = begin
   busy = haskey(BUTTONS, b.action) && get(BUTTONS[b.action], :busy, _ -> false)(e)
   # A half button, like each chevron beside the diff button, is half as tall as the others, with one over the other, and narrow
   half = haskey(BUTTONS, b.action) && get(BUTTONS[b.action], :half, false) !== false
+  # While the sidebar is closed, a dot beside its button says that an agent waits for a page that isn't showing.
+  # The dot is a node of its own, with its own tooltip and click, so the button doesn't light up under it.
+  dot = b.action == :panel && waiting_dot(e) ? node!(() -> WaitDot(), e, :wait_dot) : nothing
+  lit = ishovered(b) && (dot === nothing || !ishovered(dot))
   box = Box(width(half ? 18px : 30px), height(half ? 14px : 28px), radius(half ? 4px : 6px), Alignment.Center, name="Button",
-            background(on ? colours.active : ishovered(b) && !off(b) ? colours.hover : clear),
+            background(on ? colours.active : lit && !off(b) ? colours.hover : clear),
           busy ? Spinner(size=15px) :
           Icon(b.icon, size=half ? 9px : 15px, color=off(b) ? colours.faint : haskey(BUTTONS, b.action) && BUTTONS[b.action].strong ? colours.accent : colours.dim))
-  # While the sidebar is closed, a dot beside its button says that an agent waits for a page that isn't showing
-  (b.action == :panel && waiting_dot(e)) || return box
-  Row(Alignment.Center, child_gap=DOT_GAP, box, Box(width(DOT_W), height(DOT_W), radius(DOT_W / 2), background(colours.accent)))
+  dot === nothing && return box
+  Row(Alignment.Center, box, dot)
 end
 
 const DOT_W = 7px     # how wide the dot beside the sidebar's button is
@@ -164,6 +167,24 @@ const DOT_GAP = 4px   # the room between the button and its dot
 
 "True when the sidebar's button has a dot beside it: the sidebar is closed, and an agent waits for a page that isn't showing"
 waiting_dot(e) = !e.panel && !isempty(elsewhere(e))
+
+# The dot is as tall as the button, and it has the room between them, so the mouse finds it easily. Its tooltip says
+# which agent waits, for which page, and in which project: see `waiting_words`. A click on it shows that page.
+describe(d::WaitDot) = begin
+  ishovered(d) || (d.quiet = false)
+  Box(width(DOT_GAP + DOT_W), height(28px), padding(0px, 0px, 0px, DOT_GAP), Alignment.Center, name="Waiting agent",
+      Box(width(DOT_W), height(DOT_W), radius(DOT_W / 2), background(colours.accent)))
+end
+
+cursor(::WaitDot) = :hand
+
+# The dot is inside the sidebar's button, so it keeps the mouse from the button: the button's tooltip and click are another's
+onmouse(d::WaitDot, ev::MouseMove) = begin
+  d.quiet || show_tooltip!(ev.window, tip_label(tip(d)), d.rect..., placement=:bottom, gap=6px)
+  handled
+end
+onkey(d::WaitDot, ev::KeyPress{Keys.mouse_left}) = (click_starts!(d, ev); handled)
+onkey(d::WaitDot, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (e = editor(d); hush!(d); show_waiting!(e); focus(e)), d, ev)
 
 cursor(b::ToolButton) = off(b) ? :arrow : :hand
 
@@ -187,7 +208,7 @@ end
 # Each button in the top bar says what it does while the mouse is over it. A
 # click hides what it says until the mouse leaves the button.
 
-const Tipped = Union{ToolButton,SendButton,Mode,CheckCount,ReadOnly}
+const Tipped = Union{ToolButton,SendButton,Mode,CheckCount,ReadOnly,WaitDot}
 # The colours of code in a tooltip. A tooltip is dark grey in each theme, so
 # they're the night theme's, with comments lighter so that they can be read.
 const TIP_CODE = (comment=colorant"rgb(150,150,156)", string=NIGHT.string, number=NIGHT.number,
@@ -216,11 +237,7 @@ end
 tip(b::ToolButton) = begin
   e = editor(b)
   if b.action == :panel
-    e.panel && return "Hide sidebar" * hint(e, :sidebar)
-    ws = elsewhere(e)
-    # The dot beside the button is for the first of these
-    isempty(ws) && return "Show sidebar" * hint(e, :sidebar)
-    return "$(uppercasefirst(first(ws).name)) waits for $(basename(first(ws).page))  ·  Show sidebar" * hint(e, :sidebar)
+    return (e.panel ? "Hide sidebar" : "Show sidebar") * hint(e, :sidebar)   # the dot beside it has a tooltip of its own
   end
   b.action == :marks && return marking(e) ? "Hide $(whose(e)) changes" : "Show $(whose(e)) changes"
   b.action == :hidden && return (e.hidden ? "Leave out hidden and ignored files" : "Show hidden and ignored files") * hint(e, :hidden_files)
@@ -244,6 +261,7 @@ tip(s::SendButton) = begin
 end
 
 tip(::ReadOnly) = "Read only"
+tip(d::WaitDot) = waiting_words(editor(d))
 
 const LOCK_W = 26px   # how wide the lock is in the top bar
 

@@ -23,7 +23,7 @@
 @use "./blocks/find" => Searches
 
 export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
-       ToolButton, TableButton, Mode, Levels, Stop, JuliaCode, Title, CheckCount, ReadOnly, SendButton,
+       ToolButton, TableButton, Mode, Levels, Stop, JuliaCode, Title, CheckCount, ReadOnly, SendButton, WaitDot,
        Paragraph, Heading, List, Quote, CodeBlock, Table, Rule, LiveBlock, SheetBlock, Trouble, Block,
        FileRow, FileLabel, Entry, EntryLabel, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, button, FileView,
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
@@ -217,6 +217,15 @@ It's no button. While the mouse is over it, its tooltip says "Read only".
 end
 "The button in the top bar that sends the page to the agent that's waiting for it"
 @def mutable struct SendButton <: SemanticUI
+  rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
+  quiet::Bool = false
+end
+"""
+The dot beside the sidebar's button while an agent waits for a page that the
+window doesn't show. Its tooltip names the agent, the page and its project,
+and a click on it shows the page.
+"""
+@def mutable struct WaitDot <: SemanticUI
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
   quiet::Bool = false
 end
