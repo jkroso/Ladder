@@ -10,6 +10,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window Keys onscroll
 @use "github.com/jkroso/Font.jl/units" px
 @use "github.com/jkroso/UI.jl" rect skia_font MouseScroll
+@use "github.com/jkroso/UI.jl/Interface/Semantic/ElasticSlider" rail
 @use GeometryBasics: Vec2
 @use "./drive" drive
 @use "../video/cut" => Cuts
@@ -401,8 +402,7 @@ end
   frames()
 
   # A drag along a slider changes the value as it goes, and makes one step of undo
-  s = v.parts[(:insp_slider, :opacity)]
-  track = rect(s).children[1]
+  track = rail(v.parts[(:insp_slider, :opacity)])
   right, y = num(track.left) + num(track.width), num(track.top) + 1.0
   steps = doc.cursor
   press((right, y)); at((right - num(track.width) / 4, y)); at((right - num(track.width) / 2, y)); release()
@@ -458,7 +458,7 @@ end
   click(v.parts[:insp_lock])
   @test find("title").lock
   frames()
-  track = rect(v.parts[(:insp_slider, :opacity)]).children[1]
+  track = rail(v.parts[(:insp_slider, :opacity)])
   press((num(track.left) + 2.0, num(track.top) + 1.0)); release()
   frames()
   @test find("title").opacity == 1.0

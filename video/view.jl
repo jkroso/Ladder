@@ -12,7 +12,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon Slider
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -3846,28 +3846,41 @@ function _live_prop!(v::VideoView, cid::AbstractString, key; kwargs...)::Bool
 end
 
 """
-A slider in the Inspector, kept under `key`. It shows `value` between `lo` and `hi`, and
-calls `set` with each value it moves to. The keyboard stays with the video, so the arrow
-keys still step through frames.
+A slider in the Inspector, kept under `key`: an elastic one, whose track stretches past its
+ends and whose thumb clicks into the `marks`. It shows `value` between `lo` and `hi`, and
+calls `set` with each value it moves to. While it moves, a tag over the thumb shows the value
+as `format` writes it. Once a drag is let go, the keyboard goes back to the video, so the
+arrow keys still step through frames.
 """
-function _insp_slider(v::VideoView, key, value::Real, lo::Real, hi::Real; set, off::Bool=false, step::Real=0.0)
-  s = part!(Slider, v, (:insp_slider, key))
+function _insp_slider(v::VideoView, key, value::Real, lo::Real, hi::Real; set, format, off::Bool=false,
+                      step::Real=0.0, marks=())
+  s = part!(ElasticSlider, v, (:insp_slider, key))
   s.min, s.max, s.step = Float64(lo), Float64(hi), Float64(step)
   s.value = clamp(Float64(value), s.min, s.max)
-  s.onchange = sl -> (off || set(sl.value); focus(v))
-  # Room at each end for the knob, which is wider than the end of the track
-  Box(width(grow=grow), height(24px), padding(9px, 0px), Alignment.Center, s)
+  s.marks = Any[Float64(m) for m in marks]
+  s.format, s.show_value, s.disabled = format, false, off
+  s.thumb, s.track, s.text_size = 18px, 6px, 11px
+  s.onchange = sl -> set(sl.value)
+  s.oncommit = _ -> focus(v)
+  Box(width(grow=grow), Alignment.Center, s)
 end
 
 """
 A row of the Inspector for a number: its name, a slider, its value as `format` writes it,
-and a button that puts back `default`. `set` gets each new value as the slider moves.
+and a button that puts back `default`. `set` gets each new value as the slider moves. The
+slider clicks into `default` and the other `marks` as it passes them. The value at the right
+steps back while the tag over the thumb shows it.
 """
 function _insp_slider_row(v::VideoView, label::String, key, value::Real, lo::Real, hi::Real;
-                          format, set, default::Real, off::Bool=false, step::Real=0.0, w=50px)
+                          format, set, default::Real, off::Bool=false, step::Real=0.0, w=50px,
+                          marks=(lo < default < hi ? (default,) : ()))
+  slider = _insp_slider(v, key, value, lo, hi; set=set, format=format, off=off, step=step, marks=marks)
+  t = theme(v)
+  shown = 1 - v.parts[(:insp_slider, key)].tag_opacity
   _insp_row(v, label,
-    _insp_slider(v, key, value, lo, hi; set=set, off=off, step=step),
-    _insp_value(v, format(value); w=w),
+    slider,
+    Row(width(w), height(22px), justify=Alignment.End, Alignment.Center,
+      Text(format(value), size=11px, family=t.mono, color=faded(t.text, shown), wrap=WrapMode.none)),
     _insp_reset(v, (:insp_reset, key), abs(Float64(value) - Float64(default)) > 1e-6; off=off,
                 act=_ -> set(Float64(default))))
 end
@@ -4295,7 +4308,7 @@ _decibels(x::Real) = (r = round(x; digits=1); (r < 0 ? "−" : "+") * Cuts.forma
 "A length of time in seconds, to the hundredth: \"0.25s\""
 _seconds(x::Real) = @sprintf("%.2fs", x)
 
-"The speeds the speed slider stops at when it comes near them"
+"The speeds the speed slider clicks into when it comes near them: its marks"
 const SPEED_STOPS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
 
 function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cuts.Clip)
@@ -4344,13 +4357,8 @@ function _describe_clip_inspector(v::VideoView, doc::Commands.Document, clip::Cu
       _insp_row(v, "Source", _source_bar(v, clip)),
       # The slider runs over the speed's power of 2, so ½× and 2× are as far from 1× as each other
       _insp_slider_row(v, "Speed", :speed, log2(clip.speed), -2.0, 2.0; off=locked, default=0.0,
-        format=x -> Cuts.format_num(round(2.0^x; digits=2)) * "×",
-        set=x -> begin
-          sp = round(2.0^x; digits=2)
-          near = argmin(s -> abs(log2(s) - x), SPEED_STOPS)
-          abs(log2(near) - x) < 0.04 && (sp = near)
-          live(:speed)((speed=sp,))
-        end))
+        marks=log2.(SPEED_STOPS), format=x -> Cuts.format_num(round(2.0^x; digits=2)) * "×",
+        set=x -> live(:speed)((speed=round(2.0^x; digits=2),))))
   end
   push!(sections, _insp_section(v, "Time", time_rows...))
 
