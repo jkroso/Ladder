@@ -11,17 +11,19 @@
 # plain folders containing a `project.cut` file are never auto-detected.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "github.com/jkroso/UI.jl" px window_of focus redraw_in! SemanticUI
+@use "github.com/jkroso/UI.jl" px window_of focus redraw_in! SemanticUI Row Column Box Text width height padding radius background border Alignment GrowType WrapMode Icon describe handled ishovered cursor
+@use "github.com/jkroso/MiniFB.jl" Keys KeyPress MouseMove onkey onmouse
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use "./cut" => Cuts
 @use "./view" => Videos
+@use "./media" => Media
 @use "../base" exports...
 @use "../additions" exports...
 @use "../agent/window" WINDOW_ROUND agent_shows page_card_round
 @use "../code/levels_view" page_levels
 
-export CutFile, VideoDirectory, PROJECT_FILE, project_path, cut_shown, cut_part, new_video!
+export CutFile, VideoDirectory, PROJECT_FILE, project_path, cut_shown, cut_part, new_video!, MediaRow, VideoFolderRow
 
 const CutFile = Union{FS.File{:cut},FS.File{:CUT}}
 
@@ -210,3 +212,175 @@ new_video!(e) = begin
   _create_video_project!(e, dir)
 end
 add_command!(new_video!, title="New Video: create a new video project folder")
+
+# --- the files of a video's folder, in the sidebar ------------------------------------
+#
+# The sidebar is the video's media pane. It lists the video's folder as the tree
+# does, and under each folder, the video, sound and picture files that it holds.
+# Each of those shows a picture of itself, its length and how often the video
+# uses it. A drag puts it on the timeline where it lands, and a click selects the
+# clips that show it. While the mouse is over one, the timeline outlines them.
+
+"A video, sound or picture file of a video's folder, in the sidebar"
+@def mutable struct MediaRow <: SemanticUI
+  path::String = ""      # the file's full path
+  rel::String = ""       # its path from the video's folder, as a clip names it
+  project::String = ""   # the path of the video's project.cut
+  kind::Symbol = :video
+  uses::Int = 0          # how many clips show it
+  inset::Bool = false    # it's in a folder of the video's folder, so it sits under that folder's row
+end
+
+"Any other folder or file of a video's folder, in the sidebar: a click opens it, as it does in the tree"
+@def mutable struct VideoFolderRow <: SemanticUI
+  path::String = ""
+end
+
+"The video editor of the project of the folder `d`, or `nothing` before the page has made it"
+folder_video(e, d::VideoDirectory) = (v = get(e.nodes, (:video, project_path(d)), nothing); v isa Videos.VideoView ? v : nothing)
+
+"""
+The sidebar of a video's folder lists the folder with its video, sound and picture
+files under the folders that hold them (see `MediaRow`). Until the page has made the
+video's editor, it's the tree.
+"""
+folder_view(e, d::VideoDirectory) = (v = folder_video(e, d); (list=v === nothing ? nothing : media_list(e, d, v), bar=nothing))
+
+"""
+The rows of the sidebar of the video folder `d`, whose video is `v`: each folder and
+file that the tree lists, and under each folder the video, sound and picture files in
+it. A folder of exports lists none.
+"""
+function media_list(e, d::VideoDirectory, v::Videos.VideoView)
+  top = string(d.path)
+  files = Videos.refresh_media_bin!(v; force=false)   # the folder's media, read again every 2 seconds
+  uses = Videos._media_uses(v)
+  shown = String[]
+  row(rel, inset) = begin
+    path = joinpath(top, rel)
+    r = node!(MediaRow, e, (:media_row, path))
+    r.path, r.rel, r.project, r.inset = path, rel, v.path, inset
+    r.kind, r.uses = Media.media_kind(path), get(uses, abspath(path), 0)
+    push!(shown, path)
+    r
+  end
+  rows = Any[]
+  for path in e.listed
+    rel = relpath(path, top)
+    if rel in files
+      push!(rows, row(rel, false))
+    else
+      push!(rows, node!(() -> VideoFolderRow(path=path), e, (:video_folder_row, path)))
+      isdir(path) && append!(rows, [row(f, true) for f in files if dirname(f) == rel])
+    end
+  end
+  # The timeline outlines the clips of the file under the mouse: see `Videos.hovered_file`
+  e.nodes[(:media_rows, v.path)] = shown
+  Column(width(grow=grow), Alignment.Start, padding(0px, 8px, 12px, 8px), rows...,
+    Box(width(grow=grow), padding(10px, 4px, 0px, 4px), Alignment.Start,
+      Text(isempty(files) ? "Drop video, sound or picture files on the window to add them to the video." :
+           "Drag a file onto the timeline to use it. A click on one selects its clips.",
+           size=11px, family=SANS, color=colours.faint, wrap=WrapMode.words)))
+end
+
+"The name of the file at `path` in a row of the sidebar, or the field that renames it"
+row_name(e, path, name) = renaming(e, :sidebar) == path ?
+  Box(width(grow=grow), height(22px), padding(5px, 0px), radius(4px), Alignment.Start, background(colours.bg),
+      border(1px, :solid, colours.accent), renamer(e)) :
+  Box(width(grow=grow), Alignment.Start, clip_x=true, name)
+
+"What the sidebar says of a file of the video `v`: its length, or the size of a picture, and how often the video uses it"
+function media_facts(v::Videos.VideoView, r::MediaRow)::String
+  info = Videos._probe_nonblocking!(v, r.path)
+  size = info === nothing ? "" : r.kind != :image ? Cuts.format_time(info.dur) :
+    info.width > 0 && info.height > 0 ? "$(info.width)×$(info.height)" : ""
+  join(filter(!isempty, [size, Videos._uses_words(r.uses)]), " · ")
+end
+
+describe(r::MediaRow) = begin
+  e = editor(r)
+  v = get(e.nodes, (:video, r.project), nothing)
+  made = v isa Videos.VideoView
+  Row(width(grow=grow), height(37px), padding(0px, 8px, 0px, r.inset ? 22px : 0px), child_gap=8px, Alignment.Center,
+      radius(3px), name="Media", background(ishovered(r) ? colours.hover : clear),
+    made ? Videos._media_thumb(v, r.kind, r.path; w=48, h=27) : Box(width(48px), height(27px)),
+    Column(width(grow=grow), child_gap=6px, Alignment.Start,
+      row_name(e, r.path, label(basename(r.path), color=colours.ink)),
+      Box(label(made ? media_facts(v, r) : "", 11px, color=colours.dim))))
+end
+
+cursor(::MediaRow) = :hand
+
+"""
+A press on a file starts to drag it to the timeline, or selects its clips if the
+button comes up without a move: see `Videos._start_media_drag!`. While the page
+shows something else, it shows the video.
+"""
+onkey(r::MediaRow, ev::KeyPress{Keys.mouse_left}) = begin
+  e = editor(r)
+  v = get(e.nodes, (:video, r.project), nothing)
+  if v isa Videos.VideoView && video_shown(e) && _shown_video_path(e) == r.project
+    Videos._start_media_drag!(v, r.rel, ev)
+  else
+    d = object(e, dirname(r.project))
+    d === nothing || open!(e, d)
+  end
+  handled
+end
+
+# Each move of a drag comes to the row that was pressed, and goes on to the video
+onmouse(r::MediaRow, ev::MouseMove) = begin
+  v = get(editor(r).nodes, (:video, r.project), nothing)
+  if Keys.mouse_left in ev.window.keys && v isa Videos.VideoView && v.drag !== nothing && v.drag.kind == :media_place
+    Videos._update_media_drag!(v, Videos.num(ev.position[1]), Videos.num(ev.position[2]), ev.window)
+  end
+  handled
+end
+
+onkey(r::MediaRow, ev::KeyPress{Keys.mouse_right}) = (file_menu!(editor(r), ev.window, r.path); handled)
+
+describe(r::VideoFolderRow) = begin
+  e = editor(r)
+  o = object(e, r.path)
+  shows = r.path == e.buf.path
+  # A file that Ladder only shows is fainter until it's the file that shows, as in the tree
+  ink = o isa AbstractDirectory || shows ? colours.ink : colours.dim
+  Row(width(grow=grow), height(28px), padding(0px, 8px, 0px, 0px), child_gap=4px, Alignment.Center,
+      radius(3px), name="File", background(ishovered(r) ? colours.hover : clear),
+    Box(width(18px), height(grow=grow), Alignment.Center, Icon(o === nothing ? "file-earmark" : entry_icon(o), size=13px, color=colours.dim)),
+    row_name(e, r.path, label(basename(r.path), color=ink, weight=shows ? "Semibold" : "")))
+end
+
+cursor(::VideoFolderRow) = :hand
+
+onkey(r::VideoFolderRow, ::KeyPress{Keys.mouse_left}) = begin
+  e = editor(r)
+  o = object(e, r.path)
+  if o isa AbstractDirectory
+    open!(e, o)
+  elseif r.path != e.buf.path
+    o === nothing ? open!(e, r.path) : open!(e, o)
+  end
+  handled
+end
+
+onkey(r::VideoFolderRow, ev::KeyPress{Keys.mouse_right}) = (file_menu!(editor(r), ev.window, r.path); handled)
+
+# While the sidebar lists the video's folder, its files are there, so the editor has no Media panel
+Videos.media_elsewhere(v::Videos.VideoView) = begin
+  e = _video_editor(v)
+  d = e === nothing ? nothing : directory(e)
+  d isa VideoDirectory && project_path(d) == v.path
+end
+
+# The timeline outlines the clips of the file that the mouse is over in the sidebar
+Videos.hovered_file(v::Videos.VideoView) = begin
+  e = _video_editor(v)
+  if e !== nothing
+    for path in get(e.nodes, (:media_rows, v.path), String[])
+      r = get(e.nodes, (:media_row, path), nothing)
+      r isa MediaRow && ishovered(r) && return abspath(path)
+    end
+  end
+  invoke(Videos.hovered_file, Tuple{Any}, v)
+end

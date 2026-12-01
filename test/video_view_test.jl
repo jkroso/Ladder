@@ -305,6 +305,71 @@ end
   at((10, 300)); sleep(2K.OPENS_IN); frames(3)
 end
 
+@testset "the sidebar of a video's folder is its media pane" begin
+  ffmpeg = Videos.Media.find_bin("ffmpeg")
+  dir = joinpath(root, "media_video")
+  mkpath(joinpath(dir, "clips"))
+  write(joinpath(dir, ".ladder"), "```julia\nLadder.VideoDirectory\n```\n")
+  write(joinpath(dir, "project.cut"), """
+  size: 320x180
+  fps: 24
+
+  clip walk
+    video: clips/walk.mp4
+    track: v1
+    at: 0:00
+    cut: 0:00..0:02
+  """)
+  walk = joinpath(dir, "clips", "walk.mp4")
+  run(pipeline(`$ffmpeg -v error -y -f lavfi -i testsrc=d=2:s=160x90:r=24 -c:v libx264 -pix_fmt yuv420p $walk`, stdout=devnull, stderr=devnull))
+  hum = joinpath(dir, "hum.wav")
+  run(pipeline(`$ffmpeg -v error -y -f lavfi -i sine=f=330:r=16000:d=1.5 $hum`, stdout=devnull, stderr=devnull))
+  K.folder_pages!(dir)
+  d = K.FS.get(FSPath(dir))
+  @test d isa K.VideoDirectory
+  Base.invokelatest(K.open!, e, d)
+  e.panel || Base.invokelatest(K.toggle_panel!, e)
+  # The sidebar slides in
+  (; at, press, release, click) = drive(w, frames=3, latest=true)
+  stop = time() + 1.0
+  while time() < stop
+    frames(1); sleep(0.02)
+  end
+  v = K.page_view(e, d)
+  @test v isa Videos.VideoView && K.directory(e) isa K.VideoDirectory
+
+  # The sidebar lists the folder, with each folder's video, sound and picture files under it, and how often the video uses each
+  row(path) = e.nodes[(:media_row, path)]
+  @test haskey(e.nodes, (:media_row, walk)) && haskey(e.nodes, (:media_row, hum))
+  @test row(walk).inset && row(walk).rel == "clips/walk.mp4" && !row(hum).inset
+  @test row(walk).uses == 1 && row(hum).uses == 0
+  @test haskey(e.nodes, (:video_folder_row, joinpath(dir, "clips"))) && haskey(e.nodes, (:video_folder_row, joinpath(dir, "project.cut")))
+  # So the video editor has no Media panel
+  @test Videos.media_elsewhere(v) && v.side_tab != :media && !haskey(v.parts, (:side_tab, :media))
+
+  # While the mouse is over a file, the timeline outlines its clips. A click selects them.
+  at(row(walk))
+  @test Videos.hovered_file(v) == walk
+  click(row(walk))
+  @test v.selected == ["walk"]
+
+  # A drag of the sound onto the timeline puts it where it lands
+  tl = v.timeline_area
+  x0 = tl[1] + Videos.LANE_HEADER_W
+  lanes = Videos.ordered_tracks(v.doc.cut)
+  y = tl[2] + Videos.RULER_H + (findfirst(==("a1"), lanes) - 0.5) * Videos.LANE_H
+  n = length(v.doc.cut.clips)
+  press(row(hum)); at((x0 + 1.0 * v.px_per_sec, y)); release()
+  @test length(v.doc.cut.clips) == n + 1
+  sound = v.doc.cut.clips[end]
+  @test sound.kind == :audio && sound.src == "hum.wav" && sound.track == "a1" && isapprox(sound.at, 1.0, atol=0.1)
+  frames()
+  @test row(hum).uses == 1
+  @test Videos.undo!(v)
+  frames()
+  @test !K.page_edited(e)
+end
+
 @testset "New Video command and clean shutdown" begin
   new_parent = joinpath(root, "workspace")
   mkpath(new_parent)

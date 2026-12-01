@@ -7,9 +7,9 @@
 # `KIP_FROZEN=1 julia -O0 --project=. test/video_look_test.jl`
 
 @use Test: @test, @testset
-@use "github.com/jkroso/MiniFB.jl" Window Keys onscroll
+@use "github.com/jkroso/MiniFB.jl" Window Keys onscroll KeyPress onkey
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl" rect skia_font MouseScroll
+@use "github.com/jkroso/UI.jl" rect skia_font MouseScroll popups close_popup!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ElasticSlider" rail
 @use "github.com/jkroso/UI.jl" scene
 @use GeometryBasics: Vec2
@@ -602,5 +602,104 @@ end
   click(v.parts[(:media_add, "walk.mp4")])
   @test doc.cut.clips[end].track == "v1" && doc.cut.clips[end].at ≈ 2.0
   @test VideoViews._media_uses(v)[joinpath(proj, "walk.mp4")] == 2
+  VideoViews.close!(v)
+end
+
+@testset "a right-click on a video or a sound clip offers to transcribe it" begin
+  silent = joinpath(dir, "silent.mp4")
+  run(pipeline(`$ffmpeg -v error -y -f lavfi -i testsrc=d=1:s=160x90:r=24 -c:v libx264 -pix_fmt yuv420p $silent`, stdout=devnull, stderr=devnull))
+  v = VideoViews.VideoView(path=cut_path)
+  w = Window(v, size=(1000px, 640px))
+  (; frames, at) = drive(w)
+  frames()
+  doc = VideoViews.load!(v)
+  find(id) = doc.cut.clips[findfirst(c -> c.id == id, doc.cut.clips)]
+  VideoViews.probe_cached!(v, walk)
+  VideoViews.probe_cached!(v, silent)
+  @test first.(VideoViews._clip_menu(v, find("opening"))) == ["Transcribe"]
+  # A title has no menu, and a video with no sound has nothing to transcribe
+  @test isempty(VideoViews._clip_menu(v, find("title")))
+  mute = Cuts.Clip(id="mute", kind=:video, src="silent.mp4", track="v1", at=0.0, dur=1.0)
+  @test first.(VideoViews._clip_menu(v, mute)) == ["No Sound to Transcribe"]
+
+  # A right-click on a clip selects it and shows its menu
+  tl = v.timeline_area
+  x0 = tl[1] + VideoViews.LANE_HEADER_W
+  y = tl[2] + VideoViews.RULER_H + (findfirst(==("v1"), VideoViews.ordered_tracks(doc.cut)) - 0.5) * VideoViews.LANE_H
+  at((VideoViews.time_to_x(v, 1.0, x0), y))
+  w.keys |= Keys.mouse_right; onkey(w, KeyPress{Keys.mouse_right}(0, w)); w.keys ⊻= Keys.mouse_right
+  frames()
+  menu = only(p for p in popups(w) if p.key == :menu)
+  @test menu.content.items == ["Transcribe"] && v.selected == ["opening"]
+  close_popup!(w, :menu)
+
+  # Once its file has words, the item shows them in the Transcript panel, which lists them with Generate Captions
+  v.transcripts.cache[walk] = Media.Phrase[Media.Phrase(0.2, 1.0, "Hello there")]
+  items = VideoViews._clip_menu(v, find("opening"))
+  @test first.(items) == ["Show Transcript"]
+  items[1][2]()
+  frames()
+  @test v.side_tab == :transcript && haskey(v.parts, (:tr_phrase, 1)) && haskey(v.parts, :tr_gen_caps)
+  @test !haskey(v.parts, :tr_all)
+  VideoViews.close!(v)
+end
+
+@testset "a toast follows a transcription: how far it has got, then what came of it" begin
+  v = VideoViews.VideoView(path=cut_path)
+  w = Window(v, size=(1000px, 640px))
+  (; frames, click, shot) = drive(w)
+  v.side_tab = :none
+  frames()
+  doc = VideoViews.load!(v)
+  find(id) = doc.cut.clips[findfirst(c -> c.id == id, doc.cut.clips)]
+  # A job that runs, which is a program that sleeps and has written that it's 40% done: no real transcription starts
+  progress = joinpath(dir, "progress")
+  write(progress, "done 0.4\n")
+  job = Media.Transcribe.Transcription(walk, run(`sleep 60`, wait=false), joinpath(dir, "text"), progress, 0.0, false, nothing, "")
+  v.transcripts.active[walk] = job
+  VideoViews.toast_transcript!(v, walk)
+  frames()
+  card = v.parts[(:toast, walk)]
+  r, stage = rect(card), rect(v.viewer_node)
+  n(l) = Float64(l.value)
+  # The toast is at the bottom right of the stage, and the panel at the right doesn't open
+  @test r !== nothing && v.side_tab == :none && job.done ≈ 0.4
+  @test isapprox(n(r.left + r.width), n(stage.left + stage.width) - VideoViews.PANEL_GAP; atol=1) &&
+        isapprox(n(r.top + r.height), n(stage.top + stage.height) - VideoViews.PANEL_GAP; atol=1)
+  # While it runs, the clip's menu says so and has nothing to pick
+  @test VideoViews._clip_menu(v, find("opening")) == ["Transcribing…" => nothing]
+  shot("toast-running")
+
+  # It ends with words: the toast says how many, and its button opens the panel that lists them
+  job.text = "0.2\t1.0\tHello there"
+  kill(job.process)
+  frames()
+  @test !haskey(v.transcripts.active, walk) && length(v.transcripts.cache[walk]) == 1
+  @test haskey(v.parts, (:toast_show, walk)) && rect(v.parts[(:toast_show, walk)]) !== nothing
+  shot("toast-done")
+  click(v.parts[(:toast_show, walk)])
+  frames()
+  @test v.side_tab == :transcript && isempty(VideoViews.TOASTS[v])
+
+  # A toast of words that were written down goes by itself
+  VideoViews.transcribe_media!(v, "walk.mp4")   # they're known, so nothing runs
+  frames()
+  list = VideoViews.TOASTS[v]
+  @test length(list) == 1 && isfinite(list[1][2]) && v.side_tab == :transcript
+  list[1] = (walk, time() - 1)
+  frames()
+  @test isempty(VideoViews.TOASTS[v])
+
+  # A failure stays until its × closes it, which forgets it
+  v.side_tab = :none
+  v.transcripts.errors[walk] = "walk.mp4 has no sound that macOS can read"
+  delete!(v.transcripts.cache, walk)
+  VideoViews.toast_transcript!(v, walk)
+  frames()
+  @test haskey(v.parts, (:toast_close, walk)) && length(VideoViews.TOASTS[v]) == 1
+  shot("toast-failed")
+  click(v.parts[(:toast_close, walk)])
+  frames()
+  @test isempty(VideoViews.TOASTS[v]) && !haskey(v.transcripts.errors, walk)
   VideoViews.close!(v)
 end

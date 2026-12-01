@@ -12,7 +12,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider ColorPicker popup! popups
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider show_menu! ColorPicker popup! popups system_menu
 @use Colors: Colorant, RGBA, RGB, HSV, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -381,6 +381,12 @@ edge_rounds(v) = nothing
 
 "What goes at the right end of the toolbar, after Save, or `nothing`. In Ladder it's the snake or the ladder of the top bar, which goes to the file's other levels."
 levels_button(v) = nothing
+
+"True when the files of the video's folder show somewhere other than the Media panel, as Ladder's sidebar shows them. Then the panel has no tab."
+media_elsewhere(v) = false
+
+"The file whose clips the timeline outlines, as a full path, or `nothing`: the file that the mouse is over in the Media panel"
+hovered_file(v) = _hovered_media(v)
 
 "Hook to detect when a text input has keyboard focus so bare shortcuts pass through."
 editing_text(::VideoView, w) = w !== nothing && w.focus isa TextInput
@@ -1492,24 +1498,124 @@ end
 "The id of the clip that a drag from the Media panel shows on the timeline, or an empty string"
 _placing_id(v::VideoView) = (d = v.drag; d !== nothing && d.kind == :media_place ? d.ghost : "")
 
-"Start or load cached on-device transcription for `rel_path`."
+"""
+Start or load cached on-device transcription for `rel_path`. A toast at the bottom right
+of the stage follows it (see `toast_transcript!`).
+"""
 function transcribe_media!(v::VideoView, rel_path::AbstractString)::Symbol
   load!(v)
   full_path = abspath(Media.resolve_path(String(rel_path), base_dir(v)))
   res = Media.start_transcription!(v.transcripts, full_path)
-  name = basename(full_path)
-  if res == :started
-    set_status!(v, "Transcribing $(name)…")
-  elseif res == :cached
-    set_status!(v, "Loaded transcript for $(name)")
-  elseif res == :running
-    set_status!(v, "Already transcribing $(name)")
-  elseif res == :error
-    err = get(v.transcripts.errors, full_path, "Transcription failed")
-    set_status!(v, err; duration=4.0)
-  end
-  redraw_in!(v, 0)
+  toast_transcript!(v, full_path)
   res
+end
+
+# --- Toasts of transcriptions ----------------------------------------------------------
+#
+# A transcription starts from the menu of a clip (see `_clip_menu`), and a toast at the
+# bottom right of the stage follows it. While macOS writes down what is said, the toast
+# shows how far it has got. Then it says what came of it. A toast of words that macOS
+# wrote down goes by itself after `TOAST_SECS`, and its Show Transcript button opens the
+# panel that lists them. A toast of a failure stays until its × closes it.
+
+"The toasts of each video editor: the file that each is about, and when it goes (`Inf` until it's done)"
+const TOASTS = WeakKeyDict{VideoView,Vector{Tuple{String,Float64}}}()
+"How long the toast of a transcription that worked stays, in seconds"
+const TOAST_SECS = 8.0
+"How wide a toast is"
+const TOAST_W = 300.0
+# The colours of the toast of a failure, on a light stage and a dark one: those of Ladder's toasts of an error
+const TOAST_FAILED_LIGHT = (bg=colorant"#fee2e2", line=colorant"#dc2626", ink=colorant"#991b1b")
+const TOAST_FAILED_DARK = (bg=colorant"#341a1d", line=colorant"#f87171", ink=colorant"#fca5a5")
+
+"Show a toast that follows the transcription of the file at `path`, in place of an earlier one about it"
+function toast_transcript!(v::VideoView, path::AbstractString)
+  p = String(path)
+  list = get!(() -> Tuple{String,Float64}[], TOASTS, v)
+  filter!(it -> it[1] != p, list)
+  push!(list, (p, Inf))
+  redraw_in!(v, 0)
+  nothing
+end
+
+"Close the toast about the file at `path`. A failure that it told of is forgotten, so the file can be transcribed again."
+function close_toast!(v::VideoView, path::AbstractString)
+  list = get(TOASTS, v, nothing)
+  list === nothing || filter!(it -> it[1] != path, list)
+  delete!(v.transcripts.errors, path)
+  redraw_in!(v, 0)
+  nothing
+end
+
+"What has come of the transcription of the file at `p`: `:running`, `:failed`, `:done` or `:none`"
+_transcript_state(v::VideoView, p::AbstractString) =
+  haskey(v.transcripts.active, p) ? :running : haskey(v.transcripts.errors, p) ? :failed :
+  haskey(v.transcripts.cache, p) ? :done : :none
+
+"The toast about the transcription of the file at `p`"
+function _toast_card(v::VideoView, p::String)
+  t = theme(v)
+  name = basename(p)
+  state = _transcript_state(v, p)
+  failed = state == :failed
+  c = failed ? (dark(t) ? TOAST_FAILED_DARK : TOAST_FAILED_LIGHT) : (bg=faded(t.surface, 0.97), line=t.line, ink=t.text)
+  close_btn = _icon_btn(v, (:toast_close, p), "x-lg"; h=22px, pad_x=5px, icon_size=11px, tip="Close",
+                        act=_ -> close_toast!(v, p))
+  icon, title = state == :running ? ("card-text", "Transcribing $(name)") :
+                failed ? ("exclamation-circle-fill", "Couldn't transcribe $(name)") :
+                ("check-circle-fill", "Transcribed $(name)")
+  head = Row(width(grow=grow), child_gap=8px, Alignment.Center,
+    Icon(icon, size=14px, color=failed ? c.line : t.accent),
+    Box(width(grow=grow), Alignment.Start, clip_x=true, words(title, 12.5px; color=c.ink, weight="Semibold")),
+    (state == :running ? () : (close_btn,))...)
+  body = if state == :running
+    job = v.transcripts.active[p]
+    downloading = hasproperty(job, :downloading) && Bool(job.downloading)
+    done_f = hasproperty(job, :done) ? clamp(Float64(job.done), 0.0, 1.0) : 0.0
+    how_far = downloading ? "macOS is fetching what it needs for the language" :
+              done_f > 0.01 ? "$(round(Int, done_f * 100))% done" : "Starting"
+    (_progress_bar(v, downloading ? 0.15 : done_f, TOAST_W - 26.0; h=4px),
+     words(how_far, 11px; color=t.dim))
+  elseif failed
+    # The title names the file, so a message that starts with its name, as "walk.mp4 has no sound…" does, starts with "It"
+    err = v.transcripts.errors[p]
+    startswith(err, name * " ") && (err = "It " * chopprefix(err, name * " "))
+    (Text(err, size=11.5px, color=c.ink, wrap=WrapMode.words),)
+  else
+    n = length(v.transcripts.cache[p])
+    said = n == 0 ? "macOS heard no words in it." : n == 1 ? "macOS wrote down 1 phrase." : "macOS wrote down $(n) phrases."
+    (Text(said, size=11.5px, color=t.dim, wrap=WrapMode.words),
+     Row(width(grow=grow), justify=Alignment.End, Alignment.Center,
+       _pill_btn(v, (:toast_show, p), "Show Transcript"; h=24px, pad_x=10px, tip="Open the Transcript panel, which lists what was said",
+                 act=_ -> (close_toast!(v, p); v.side_tab = :transcript; _sync_text_inputs!(v); redraw_in!(v, 0)))))
+  end
+  card = part!(OverlayCard, v, (:toast, p))
+  card.look = () -> Column(width(px(TOAST_W)), padding(12px, 10px), child_gap=7px, Alignment.Start,
+    background(c.bg), radius(PANEL_ROUND), border(1px, :solid, c.line),
+    shadow(0, 3, 14, RGBA(0, 0, 0, dark(t) ? 0.35 : 0.12)),
+    head, body...)
+  card
+end
+
+"""
+The toasts of transcriptions, one over the other at the bottom right of the stage, left of
+the panel at the right when it shows. The newest is at the bottom.
+"""
+function describe_toasts(v::VideoView)
+  list = get(TOASTS, v, nothing)
+  list === nothing && return nothing
+  now = time()
+  # The toast of a transcription that worked starts to count down when the transcription ends
+  for (i, (p, until)) in enumerate(list)
+    _transcript_state(v, p) == :done && until == Inf && (list[i] = (p, now + TOAST_SECS))
+  end
+  filter!(((p, until),) -> until > now && _transcript_state(v, p) != :none, list)
+  isempty(list) && return nothing
+  soonest = minimum(last, list)
+  isfinite(soonest) && redraw_in!(v, soonest - now + 0.02)
+  Row(width(grow=grow), height(grow=grow), padding(px(PANEL_GAP), px(PANEL_GAP + side_room(v)), px(PANEL_GAP), px(PANEL_GAP)),
+      justify=Alignment.End, Alignment.End,
+    Column(width(px(TOAST_W)), child_gap=8px, Alignment.Start, (_toast_card(v, p) for (p, _) in list)...))
 end
 
 "Start transcription for every video/audio source used in `doc.cut` not yet transcribed."
@@ -2855,7 +2961,7 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
         # The clip that a drag from the Media panel would add looks selected
         sel_set = Set([v.selected; _placing_id(v)])
         # While the mouse is over a file in the Media panel, the clips that show it are outlined
-        shown_file = _hovered_media(v)
+        shown_file = hovered_file(v)
         levels = stack_levels(cut)
         open = open_clip(v)
         # The open clip goes last, so that it covers the clips it shares a lane with
@@ -3245,6 +3351,58 @@ onmouse(tl::TimelineCanvas, e::MouseMove) = begin
   _update_timeline_drag!(v, mx, my, e.window) ? handled : nothing
 end
 
+"""
+What the menu of the clip `c` offers, as pairs of an item's words and what picking it
+does. A video or a sound can be transcribed: macOS writes down what is said in its file,
+and a toast says what came of it. Once there are words, the item opens the Transcript
+panel, which lists them. An item that does nothing is grey. Other clips have no menu.
+"""
+function _clip_menu(v::VideoView, c::Cuts.Clip)::Vector{Pair{String,Any}}
+  (c.kind in (:video, :audio) && !isempty(strip(c.src))) || return Pair{String,Any}[]
+  p = _source_path(v, c.src)
+  # The file's facts are known once it has been probed. A file that hasn't been is probed now, so a file with no sound says so.
+  info = probe_cached!(v, p)
+  show_words!() = (v.side_tab = :transcript; _sync_text_inputs!(v))
+  if info !== nothing && !info.has_audio
+    Pair{String,Any}["No Sound to Transcribe" => nothing]
+  elseif haskey(v.transcripts.active, p)
+    Pair{String,Any}["Transcribing…" => nothing]
+  elseif haskey(v.transcripts.cache, p) || haskey(v.transcripts.cache, c.src)
+    Pair{String,Any}["Show Transcript" => show_words!]
+  else
+    Pair{String,Any}["Transcribe" => () -> transcribe_media!(v, c.src)]
+  end
+end
+
+"""
+A right-click on a clip selects it and shows its menu (see `_clip_menu`). It's a menu of
+macOS's own, like the other menus of Ladder. A window that isn't on a screen, like the one
+a test makes, gets a menu that UI.jl draws.
+"""
+onkey(tl::TimelineCanvas, e::KeyPress{Keys.mouse_right}) = begin
+  v = tl.of
+  v === nothing && return nothing
+  doc = load!(v)
+  mx, my = num(e.window.mouse[1]), num(e.window.mouse[2])
+  hit = hit_timeline(v, mx, my, v.timeline_area)
+  (hit isa Tuple && hit[1] in (:clip, :trim_in, :trim_out, :fade_in, :fade_out)) || return handled
+  hit[2] in v.selected || (v.selected = [hit[2]])
+  c = Commands.find_clip(doc, hit[2])
+  items = c === nothing ? Pair{String,Any}[] : _clip_menu(v, c)
+  isempty(items) && return handled
+  act(i...) = begin
+    f = get(items, first(i), "" => nothing)[2]
+    f === nothing || f()
+    redraw_in!(v, 0)
+    nothing
+  end
+  off = findall(x -> x[2] === nothing, items)
+  system_menu(e.window, first.(items), act; off) ||
+    show_menu!(e.window, first.(items), px(mx), px(my), 190px, theme=theme(v), item_height=28px, lift=3.0, onselect=act)
+  redraw_in!(v, 0)
+  handled
+end
+
 onkey(tl::TimelineCanvas, ::KeyRelease{Keys.mouse_left}) = begin
   v = tl.of
   v === nothing && return nothing
@@ -3555,7 +3713,7 @@ function describe_topbar(v::VideoView)
       background(bar_bg), border(1px, :solid, t.line)[:bottom],
     (corner > 0px ? (Box(width(corner), height(28px)),) : ())...,
     grip,
-    tab_btn(:media, "Media"),
+    (media_elsewhere(v) ? () : (tab_btn(:media, "Media"),))...,
     tab_btn(:transcript, "Transcript"),
     tab_btn(:inspector, "Inspector"),
     Box(width(1px), height(18px), background(t.line)),
@@ -4285,10 +4443,10 @@ _uses_words(n::Int) = n == 0 ? "Not used yet" : n == 1 ? "Used once" : n == 2 ? 
 A small picture of the file at `abs_path`: a frame of a video, the image itself, or the
 shape of a sound. It shows the symbol of its kind until the picture is made.
 """
-function _media_thumb(v::VideoView, kind::Symbol, abs_path::String)
+function _media_thumb(v::VideoView, kind::Symbol, abs_path::String; w::Real=THUMB_W, h::Real=THUMB_H)
   c = _clip_fill_u32(kind)
   ground = RGBA(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255, 1.0)
-  frame(inside) = Box(width(THUMB_W * px), height(THUMB_H * px), radius(4px), clip=true, background(ground),
+  frame(inside) = Box(width(w * px), height(h * px), radius(4px), clip=true, background(ground),
                       Alignment.Center, justify=Alignment.Center, inside)
   symbol = Icon(kind == :audio ? "music-note-beamed" : kind == :image ? "image" : "film",
                 size=14px, color=RGBA(1.0, 1.0, 1.0, 0.85))
@@ -4296,15 +4454,16 @@ function _media_thumb(v::VideoView, kind::Symbol, abs_path::String)
     _request_waveform!(v, abs_path)
     peaks = get(v.waveforms, abs_path, nothing)
     (peaks === nothing || isempty(peaks)) && return frame(symbol)
-    chunk = cld(length(peaks), 16)
+    # A bar for each 4px, as tall as the loudest part of its stretch of the sound
+    chunk = cld(length(peaks), max(1, floor(Int, w / 4)))
     tops = [maximum(@view peaks[i:min(i + chunk - 1, end)]) for i in 1:chunk:length(peaks)]
     top = max(maximum(tops), 1e-6)
     return frame(Row(child_gap=2px, Alignment.Center,
-      (Box(width(2px), height(max(2.0, 26.0 * x / top) * px), radius(1px), background(RGBA(1.0, 1.0, 1.0, 0.85)))
+      (Box(width(2px), height(max(2.0, 0.72h * x / top) * px), radius(1px), background(RGBA(1.0, 1.0, 1.0, 0.85)))
        for x in tops)...))
   end
   png = _thumbnail(v, abs_path)
-  png === nothing ? frame(symbol) : frame(Image(png, width(THUMB_W * px), height(THUMB_H * px)))
+  png === nothing ? frame(symbol) : frame(Image(png, width(w * px), height(h * px)))
 end
 
 """
@@ -4364,47 +4523,18 @@ function describe_transcript_panel(v::VideoView)
   bdir = base_dir(v)
   phrases = Media.project_transcript(doc.cut, v.transcripts; base_dir=bdir)
 
+  # A right-click on a clip transcribes it (see `_clip_menu`). Once there are words, they can become captions.
   action_row = Row(width(grow=grow), child_gap=5px, Alignment.Center,
-    _pill_btn(v, :tr_all, "Transcribe All"; grow_w=true,
-              tip="Transcribe all video/audio sources on timeline",
-              act=_ -> transcribe_all!(v)),
-    _pill_btn(v, :tr_gen_caps, "Generate Captions"; grow_w=true,
-              off=(v.readonly || isempty(phrases)),
-              tip="Create/replace captions clip from transcript",
+    _pill_btn(v, :tr_gen_caps, "Generate Captions"; grow_w=true, off=v.readonly,
+              tip="Make a captions clip of these words, in place of the captions clip that isn't locked",
               act=_ -> generate_captions_from_transcript!(v)))
 
-  progress_rows = Any[]
-  bar_w = max(80.0, _side_inner_w(v) - 16.0)   # inside a row's padding and border
-  for (abs_p, job) in sort!(collect(v.transcripts.active); by=first)
-    downloading = hasproperty(job, :downloading) && Bool(job.downloading)
-    done_f = hasproperty(job, :done) ? clamp(Float64(job.done), 0.0, 1.0) : 0.0
-    status_txt = downloading ? "Downloading…" : (done_f > 0.01 ? "$(round(Int, done_f * 100))%" : "Starting…")
-    push!(progress_rows,
-      Column(width(grow=grow), padding(7px), child_gap=4px, Alignment.Start, radius(6px),
-             background(faded(t.accent, 0.1)), border(1px, :solid, faded(t.accent, 0.35)),
-        Row(width(grow=grow), child_gap=6px, Alignment.Center,
-          Box(width(grow=grow), Alignment.Start, clip_x=true,
-            words(basename(abs_p), 11px; color=t.text, weight="Medium")),
-          words(status_txt, 10.5px; color=t.accent, weight="Semibold")),
-        _progress_bar(v, downloading ? 0.15 : done_f, bar_w; h=4px)))
-  end
-
-  for (abs_p, err_msg) in sort!(collect(v.transcripts.errors); by=first)
-    red_col = dark(t) ? colorant"rgb(248,113,113)" : colorant"rgb(220,38,38)"
-    push!(progress_rows,
-      Column(width(grow=grow), padding(7px), child_gap=2px, Alignment.Start, radius(6px),
-             background(faded(red_col, 0.1)), border(1px, :solid, faded(red_col, 0.35)),
-        words(basename(abs_p), 10.5px; color=red_col, weight="Semibold"),
-        Text(err_msg, size=10.5px, color=red_col, wrap=WrapMode.words)))
-  end
-
-  if isempty(phrases) && isempty(progress_rows)
+  # How far a transcription has got, and what came of it, is in its toast (see `toast_transcript!`)
+  if isempty(phrases)
     return Column(width(grow=grow), child_gap=8px, Alignment.Start,
-      action_row,
-      Box(width(grow=grow), padding(10px, 14px), radius(7px), background(_card_bg(t)),
-          border(1px, :solid, faded(t.line, 0.7)), Alignment.Start,
-        Text("No transcript yet. Click Transcribe All to write out what is said in the video. Then click × on a phrase to cut it out.",
-             size=11.5px, color=t.dim, wrap=WrapMode.words)))
+      Text("No transcript yet. To write out what is said in a video or a sound, right-click its clip in the timeline and choose Transcribe. " *
+           "Then a click on × beside a phrase cuts it out.",
+           size=11.5px, color=t.dim, wrap=WrapMode.words))
   end
 
   ph_head = v.clock.playhead
@@ -4441,7 +4571,6 @@ function describe_transcript_panel(v::VideoView)
 
   Column(width(grow=grow), child_gap=6px, Alignment.Start,
     action_row,
-    progress_rows...,
     Column(width(grow=grow), child_gap=5px, Alignment.Start, cards...))
 end
 
@@ -4888,6 +5017,8 @@ end
 
 describe(v::VideoView) = begin
   load!(v)
+  # Where the folder's files show elsewhere, the Media panel has no tab, so it can't stay open
+  v.side_tab == :media && media_elsewhere(v) && (v.side_tab = :none)
   needs_tick = tick!(v)
   if needs_tick
     redraw_in!(v, v.clock.playing ? 1.0 / 60.0 : 0.05)
@@ -4906,6 +5037,7 @@ describe(v::VideoView) = begin
   h_prop = v.fill ? height(grow=grow) : height(v.height)
   warn_bar = describe_warnings(v)
   side = describe_side_panel(v)
+  toasts = describe_toasts(v)
   sheet = describe_export_sheet(v)
 
   main_col = Column(width(grow=grow), h_prop, Alignment.Start, background(t.surface),
@@ -4914,7 +5046,8 @@ describe(v::VideoView) = begin
     # The panel at the right lies over the stage, and the video fits in the room left of it: see `viewer_comp_rect`
     Stack(width(grow=grow), height(grow=grow), Alignment.Start,
       _viewer_node!(v),
-      (side === nothing ? () : (side,))...),
+      (side === nothing ? () : (side,))...,
+      (toasts === nothing ? () : (toasts,))...),
     describe_transport(v),
     part!(() -> TimelineEdge(of=v), v, :timeline_edge),
     describe_timeline_toolbar(v),
