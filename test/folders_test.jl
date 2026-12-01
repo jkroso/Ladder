@@ -630,8 +630,15 @@ end
   @test e.buf.path == box && K.rows_dragged(e)
   inner = e.nodes[(:folder_table, box)]
   @test wait_until(() -> (frames(1); rect(inner) !== nothing))
-  at((K.num(rect(inner).left) - 12, K.num(rect(inner).top) + 40))
-  @test K.drag_over(e) == box
+  # The table where the drag started isn't drawn now, and the drag still follows the mouse: the card shows
+  # beside it, and what's under it is where the row goes. The sidebar's files take nothing.
+  card() = (ps = [p for p in popups(w) if p.key == :row_drag]; isempty(ps) ? nothing : only(ps))
+  @test rect(v) === nothing
+  at((100, 600))
+  @test K.drag_over(e) == "" && card() !== nothing && K.num(card().anchor[1]) == 114
+  beside = (K.num(rect(inner).left) - 12, K.num(rect(inner).top) + 40)
+  at(beside)
+  @test K.drag_over(e) == box && card() !== nothing && K.num(card().anchor[1]) == beside[1] + 14
   shot("folders-table-move-sprung")
   release()
   @test isfile(joinpath(box, "six.txt")) && !ispath(joinpath(home, "six.txt"))

@@ -674,12 +674,12 @@ end
 onmouse(t::FolderTable, ev::MouseMove) = begin
   p = t.press
   (p === nothing || !(Keys.mouse_left in ev.window.keys)) && return nothing
+  # Rows that are dragged go on moving after another folder opens, and this table isn't drawn any more
+  e = editor(t)
+  state_of(e, RowDrag).from === t && return row_drag_move!(e, ev.window, ev.position)
   at = table_at(t, ev.position)
   at === nothing && return handled
   t.moved = at .- p.at
-  e = editor(t)
-  moving = state_of(e, RowDrag).from === t
-  moving && return row_drag_move!(e, ev.window, ev.position)
   t.band || hypot(t.moved...) > 4 || return handled
   if !t.band
     focus(t)
