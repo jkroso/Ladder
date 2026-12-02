@@ -53,7 +53,10 @@ list_open() = any(p -> p.key == K.COMMIT_LIST, popups(w))
 "Click the chevron, and click the row of the way `way` in its list: :file, :part or :all"
 choose(way) = (click(rect(K.state_of(e, K.CommitState).more)); click(rect(e.nodes[(:commit_way, way)])); frames())
 commit_button() = K.state_of(e, K.CommitState).button
-said() = something(K.said_result(e), ("", 0.0))[1]
+"What the toast of news about `key` says, its title and its words after a colon, or no words when there's none"
+news_of(key) = (i = findfirst(t -> t.key == key && t.kind == :news, K.TOASTS); i === nothing ? "" :
+                (t = K.TOASTS[i]; isempty(t.words) ? t.title : t.title * ": " * t.words))
+said() = news_of(:commit)
 toast_for(key) = (i = findfirst(t -> t.key == key, K.TOASTS); i === nothing ? nothing : K.TOASTS[i])
 subjects() = split(chomp(git("log", "--format=%s")), '\n')
 "Close the palette, and draw until it has slid away"
@@ -132,10 +135,10 @@ end
   @test said() == "" && any(p -> p.key == :toasts, popups(w)) && !any(p -> p.key == :result, popups(w))
   close_palette()
   K.MESSAGE_COMMAND[] = WRITES
-  # A successful commit clears the error toast
+  # A successful commit's toast of news takes the error toast's place
   click(rect(commit_button()))
   committed()
-  @test toast_for(:commit) === nothing
+  @test toast_for(:commit).kind == :news
   @test subjects()[1] == "Say what the page is for"
   # Leave page with the same change as before for subsequent tests
   write(page, replace(COMMITTED, "What this is." => "What this is, and what it's for."))
@@ -187,7 +190,7 @@ end
   key(Keys.enter); key(Keys.enter)
   @test e.popup == :none && subjects()[1] == "Put the pages in order"
   @test isempty(status())
-  @test said() == "Committed all changed files"
+  @test said() == "Committed all changed files: Put the pages in order"
   e.own = false
 end
 
@@ -268,7 +271,7 @@ end
   @test e.popup == :none && subjects()[1] == "Say what it is today"
   @test git("show", "HEAD:Readme.md") == replace(before, "What this is now." => "What this is today.")
   @test read(page, String) == now
-  @test said() == "Committed the ticked changes of Readme.md"
+  @test said() == "Committed the ticked changes of Readme.md: Say what it is today"
   e.own = false
 end
 
@@ -303,7 +306,7 @@ end
   again()
   K.commit_now!(e, :all)
   committed()
-  @test toast_for(:commit) === nothing && occursin("Binary files /dev/null and b/pic.png differ", read(joinpath(dir, "words.txt"), String))
+  @test toast_for(:commit).kind == :news && occursin("Binary files /dev/null and b/pic.png differ", read(joinpath(dir, "words.txt"), String))
   # Antigravity runs print mode without --mode plan (which makes agy write a plan artifact instead of a commit message)
   a = K.agent_kind("Antigravity")
   @test !a.piped && !("plan" in a.message) && "--output-format" in a.message && "--disable-slash-commands" in a.message && last(a.message) == "-p"

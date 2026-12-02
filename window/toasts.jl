@@ -14,7 +14,8 @@
 @use "./last_place" exports...
 @use "./recent" keep_recent!
 
-export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, Toasts,
+export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, Toasts, NEWS_W, NEWS_LASTS,
+       toast_kind, news_card,
        open_editor, toast_colours, toast_lines, toasts_tick!
 
 # --- toasts ---------------------------------------------------------------------------
@@ -28,12 +29,25 @@ export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastC
 # A toast stays until you close it with its ×, or until the same page runs
 # again with nothing wrong. Every window shows the same toasts, so a toast
 # that's closed in one window is closed in all of them.
+#
+# A toast of news says what came of something that you did, like a push to
+# GitHub or a commit, or what Ladder does for you while it takes long. It has
+# the page's colours, and it goes by itself after a few seconds.
 
-"The toasts that each window shows, the oldest first: what each is about (`key`), what stopped (`title`) and why (`words`)"
-const TOASTS = NamedTuple{(:key, :title, :words),Tuple{Any,String,String}}[]
+"""
+The toasts that each window shows, the oldest first: what each is about
+(`key`), what stopped or what happened (`title`), why or what more there is
+to say (`words`), whether it's an `:error` or `:news`, and when it goes by
+itself, in seconds, or Inf for never
+"""
+const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until),Tuple{Any,String,String,Symbol,Float64}}[]
 
 "How wide a toast is: wider than Centient's, which are 360px, so that a line of code that Julia quotes fits"
 const TOAST_W = 480px
+"How wide a toast of news is: as wide as Centient's"
+const NEWS_W = 360px
+"How long a toast of news stays, in seconds, unless it says otherwise"
+const NEWS_LASTS = 5.0
 "How far a toast is from the window's right and bottom edges"
 const TOAST_EDGE = 16px
 "The most lines of what went wrong that a toast shows"
@@ -42,13 +56,21 @@ const TOAST_LINES = 8
 const TOAST_LIGHT = (bg=colorant"#fee2e2", line=colorant"#dc2626", ink=colorant"#991b1b", hover=RGBA(0.6, 0.106, 0.106, 0.1))
 const TOAST_DARK = (bg=colorant"#341a1d", line=colorant"#f87171", ink=colorant"#fca5a5", hover=RGBA(0.988, 0.647, 0.647, 0.12))
 
-"Show a toast in each window that says `title`, and why in `words`. It takes the place of the toast about the same `key`."
-toast!(key, title::AbstractString, words::AbstractString) = begin
+"""
+Show a toast in each window that says `title`, and why or what more in
+`words`. It takes the place of the toast about the same `key`. A toast of the
+`kind` :error stays until it's closed. One of the kind :news goes by itself
+after `lasts` seconds: Inf keeps it, for news of something that hasn't ended.
+"""
+toast!(key, title::AbstractString, words::AbstractString; kind::Symbol=:error, lasts::Real=kind == :news ? NEWS_LASTS : Inf) = begin
   filter!(it -> it.key != key, TOASTS)
-  push!(TOASTS, (key=key, title=String(title), words=String(words)))
+  push!(TOASTS, (key=key, title=String(title), words=String(words), kind=kind, until=time() + lasts))
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
 end
+
+"Show a toast of news in each window: see `toast!`"
+news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS) = toast!(key, title, words; kind=:news, lasts=lasts)
 
 "Close the toast about `key` in every window, if there's one"
 untoast!(key) = begin
@@ -68,8 +90,13 @@ end
   key::Any = nothing
 end
 
-"The colours of a toast on the page that shows"
-toast_colours() = dark_page() ? TOAST_DARK : TOAST_LIGHT
+"The colours of a toast of the `kind` :error or :news on the page that shows"
+toast_colours(kind=:error) = kind == :news ?
+  (bg=colours.float, line=colours.line, ink=colours.ink, dim=colours.dim, hover=colours.hover) :
+  dark_page() ? TOAST_DARK : TOAST_LIGHT
+
+"The kind of the toast about `key`: :error or :news"
+toast_kind(key) = (i = findfirst(it -> it.key == key, TOASTS); i === nothing ? :error : TOASTS[i].kind)
 
 """
 The lines that a toast shows of what went wrong, each with whether it wraps:
@@ -105,6 +132,7 @@ describe(t::Toasts) = begin
   filter!(((key, _),) -> any(it -> it.key == key, TOASTS), t.closes)
   cards = map(TOASTS) do it
     x = get!(() -> own!(t, ToastClose(key=it.key)), t.closes, it.key)
+    it.kind == :news && return news_card(it, x)
     face = Face(codefont(), codestyle(), 12px, c.ink, false)
     room = floor(Int, num(TOAST_W - 24px) / num(measure(face, "0")))   # how many characters of code fit across the toast
     lines = [Box(width(grow=grow), Alignment.Start, Text(line, size=12px, family=codefont(), subfamily=codestyle(), color=c.ink,
@@ -120,7 +148,17 @@ describe(t::Toasts) = begin
   Column(width(grow=grow), Alignment.End, child_gap=8px, name="Toasts", cards...)
 end
 
-describe(x::ToastClose) = (c = toast_colours();
+"The card of the toast of news `it`, with its × `x`: its title, and what more it says under it"
+news_card(it, x) = begin
+  c = toast_colours(:news)
+  Box(width(NEWS_W), padding(12px, 12px, 12px, 14px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
+    Column(width(grow=grow), Alignment.Start, child_gap=4px,
+      Row(width(grow=grow), Alignment.Center, child_gap=8px, Box(width(grow=grow), Alignment.Start, omni_label(it.title, 14, c.ink, weight="SemiBold")), x),
+      (isempty(it.words) ? () :
+       (Box(width(grow=grow), Alignment.Start, Text(it.words, size=13px, family=SANS, color=c.dim, wrap=WrapMode.words)),))...))
+end
+
+describe(x::ToastClose) = (c = toast_colours(toast_kind(x.key));
   Box(fixed(20px), radius(10px), Alignment.Center, background(ishovered(x) ? c.hover : clear), Icon("x-lg", size=12px, color=c.ink)))
 cursor(::ToastClose) = :hand
 onmouse(::ToastClose, ::MouseMove) = handled
@@ -133,7 +171,11 @@ are none. While the palette of commands shows, they're over its bar.
 toasts_tick!(e) = begin
   win = window_of(e)
   win === nothing && return
+  # A toast of news goes when its time is up. Till then the window draws again when the next one's is.
+  filter!(it -> it.until > time(), TOASTS)
   isempty(TOASTS) && return close_popup!(win, :toasts)
+  next = minimum(it -> it.until, TOASTS)
+  isfinite(next) && redraw_in!(e, max(0.0, next - time()))
   wide, high = window_size(e)
   bottom = high - TOAST_EDGE
   e.popup == :commands && (bottom = min(bottom, px(palette_plan(e, palette(e)).band.y) - TOAST_EDGE))

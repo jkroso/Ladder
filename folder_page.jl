@@ -287,11 +287,12 @@ view that it belongs to gives it what it shows and does, in each frame.
   icon::String = ""
   words::String = ""
   off::Bool = false    # it does nothing now, and shows that
+  bare::Bool = false   # it has no background until the mouse is over it, like git's Pull and Push
 end
 
 describe(b::PageButton) =
   Box(height(28px), padding(11px, 0px), radius(6px), name="Button",
-      background(b.off ? clear : ishovered(b) ? colours.active : colours.hover),
+      background(b.off ? clear : ishovered(b) ? (b.bare ? colours.hover : colours.active) : b.bare ? clear : colours.hover),
     Row(child_gap=6px,
       (isempty(b.icon) ? () : (Icon(b.icon, size=13px, color=b.off ? colours.faint : colours.dim),))...,
       Box(label(b.words, 12px, color=b.off ? colours.faint : colours.ink, weight="Medium"))))

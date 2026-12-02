@@ -44,7 +44,7 @@ again() = (G.forget!(); settle())
 button(what) = e.nodes[(:git_button, repo, what)]
 "The toast with `key`, or nothing"
 toast_for(key) = (i = findfirst(t -> t.key == key, K.TOASTS); i === nothing ? nothing : K.TOASTS[i])
-"Draw until git has finished. It gives what Ladder said under the top bar, or the error toast's words when git failed."
+"Draw until git has finished. It gives the words of the toast that says what came of it."
 finish() = begin
   t = time()
   while !isempty(K.GIT_RUNS) && time() - t < 30
@@ -53,7 +53,7 @@ finish() = begin
   end
   settle()
   toast = toast_for((:git_send, repo))
-  toast !== nothing ? toast.words : first(K.said_result(e))
+  toast === nothing ? "" : toast.words
 end
 "Click the Pull or the Push button, and draw until git has finished. It gives what Ladder said under the top bar."
 press(what) = (click(middle(button(what))); finish())
@@ -245,8 +245,8 @@ end
 
 "A window that isn't on the screen, on the file at `path`"
 window_on(path) = (o = K.build_editor(path); v = Window(o, size=(900px, 600px)); foreach(_ -> Base.invokelatest(frame, v), 1:2); o)
-"Run the palette's command called `name`. It gives the words under the top bar while git runs."
-run_command(name) = (K.open_palette!(e, K.COMMANDS[name]); first(K.said_result(e)))
+"Run the palette's command called `name`. It gives the title of the toast that says what git does while it runs."
+run_command(name) = (K.open_palette!(e, K.COMMANDS[name]); t = toast_for((:git_send, repo)); t === nothing ? "" : t.title)
 
 @testset "the command palette has Push and Pull in a repository, and not outside one" begin
   again()
@@ -288,7 +288,7 @@ end
     @test run_command(:merge) == "Merging origin/side into side…"
     @test finish() == "Merged origin/side into side."
   end
-  @test toast_for((:git_send, repo)) === nothing
+  @test toast_for((:git_send, repo)).kind == :news
   @test length(split(strip(read(`git -C $repo log -1 --format=%P`, String)))) == 2
   @test !("Merge" in listed(e))
 end

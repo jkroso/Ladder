@@ -10,7 +10,7 @@
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window MouseMove onmouse
 @use "github.com/jkroso/UI.jl"...
-@use "github.com/jkroso/UI.jl/Interface/draw" onscroll
+@use "github.com/jkroso/UI.jl/Interface/draw" onscroll scrollbar_geometry
 @use GeometryBasics: Vec2
 @use "./drive" drive
 
@@ -56,6 +56,15 @@ settle() = (frames(2); G.wait!(); frames(2); G.wait!(); frames(2))
 texts(g) = g isa K.Text ? [String(g.content)] : reduce(vcat, map(texts, try collect(g.children) catch; Any[] end), init=String[])
 "The line of git's panel for the commit `hash`"
 line(hash) = e.nodes[(:commit_line, repo, hash)]
+"The scroll of the last commits in the geometry `r`, as the last frame laid it out"
+log_of(r) = begin
+  r.from isa K.Scroll && r.from.name == "Log" && return r
+  for c in (try r.children catch; () end)
+    found = log_of(c)
+    found === nothing || return found
+  end
+  nothing
+end
 
 K.show_beside!(e, repo)
 settle()
@@ -119,15 +128,6 @@ end
   K.show_beside!(e, long)
   settle()
   p = e.nodes[(:git_panel, long)]
-  "The scroll of the last commits, as the last frame laid it out"
-  log_of(r) = begin
-    r.from isa K.Scroll && r.from.name == "Log" && return r
-    for c in (try r.children catch; () end)
-      found = log_of(c)
-      found === nothing || return found
-    end
-    nothing
-  end
   newest = e.nodes[(:commit_line, long, strip(read(`git -C $long rev-parse --short HEAD`, String)))]
   oldest = e.nodes[(:commit_line, long, last(G.commits(long, 30)).hash)]
   # The panel has nothing to scroll: the commits fill the rest of its height, and go on past the window's foot
@@ -176,6 +176,38 @@ const CARD_EDGE = 5 + 1
   inside = 1100 - CARD_EDGE - 10
   @test all(l -> K.num(rect(l).left) + K.num(rect(l).width) <= inside + 0.5, ls)
   shot("tree-long-name")
+end
+
+@testset "a word too long for its line ends with …, and the commits' scrollbar is right of them, in the card's margin" begin
+  far = repository(joinpath(dir, "far"), 30)
+  quiet(cmd) = run(pipeline(setenv(cmd, merge(ENV, Dict("GIT_CONFIG_GLOBAL" => "/dev/null"))), stdout=devnull, stderr=devnull))
+  # Two branches with long names at one commit, and a merge whose first line has a branch's long name in it
+  long_name = "a-branch-with-a-name-too-long-for-its-line"
+  quiet(`git -C $far branch $long_name`)
+  quiet(`git -C $far update-ref refs/remotes/fork/$long_name HEAD`)
+  merge_line = "Merge remote-tracking branch 'origin/main' into claude/a-branch-whose-name-is-far-too-long-for-a-line"
+  quiet(`git -C $far -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit --allow-empty -m $merge_line`)
+  K.show_beside!(e, far)
+  settle()
+  p = e.nodes[(:git_panel, far)]
+  cs = G.commits(far, p.wanted)
+  ls = [e.nodes[(:commit_line, far, c.hash)] for c in cs]
+  # No commit's line is wider than the list, so none of their words go past the panel's edge
+  inside = 1100 - CARD_EDGE - 10
+  @test all(l -> K.num(rect(l).left) + K.num(rect(l).width) <= inside + 0.5, ls)
+  # The merge's long word ends with … where its line does
+  @test any(t -> occursin("claude/a-branch", t) && endswith(t, "…"), texts(K.describe(ls[1])))
+  # The first branch's name is cut short, with room after it for the count of the other
+  words = texts(K.describe(ls[2]))
+  @test "+1" in words && any(t -> endswith(t, "…") && !occursin(" ", t), words)
+  # The scrollbar of the commits is at the card's right edge, clear of the commits, where the panel's own is
+  lr = log_of(rect(p))
+  g = scrollbar_geometry(lr, lr.from)
+  @test g !== nothing
+  @test K.num(lr.left) + K.num(lr.width) ≈ 1100 - CARD_EDGE atol=0.5
+  @test K.num(g.x) >= inside + 1 && K.num(g.x + g.width) <= 1100 - CARD_EDGE - 1
+  @test p.scroll.scrollbar_inset == p.log.scrollbar_inset
+  shot("tree-long-word")
 end
 
 @testset "in a wide window the panel is wider, and each commit is on one line" begin
@@ -242,4 +274,42 @@ end
   K.state_of(e, K.RightSlide).slid = (1.0, 0.0)
   frames(3)
   @test e.right && isempty(K.right_part(e))
+end
+
+"A commit for a tree of commits made up here: its whole hash is `id`"
+made(id, subject, parents...; refs=String[], head=false) =
+  G.Commit(hash=id, subject=subject, id=id, parents=collect(String, parents), refs=refs, head=head)
+
+@testset "a branch that GitHub squashed into main has its line drawn into the commit that brought it in" begin
+  log = [made("m4", "Restore the sessions (#414)", "m3"; refs=["refs/heads/main"], head=true),
+         made("m3", "Keep a Mac awake, if asked (#408)", "m2"),
+         made("b2", "Remove the lid helper", "b1"; refs=["refs/heads/lid"]),
+         made("b1", "Keep a Mac awake, if asked", "m1"),
+         made("m2", "Let a divider be dragged (#394) (#398)", "m1"),
+         made("o1", "Open work", "m1"; refs=["refs/heads/open"]),
+         made("x1", "Start", "m1"; refs=["refs/heads/again"]),
+         made("m1", "Start")]
+  joined = G.landed(log)
+  # The commit of main with the line of one of the branch's commits, less its pull request's number, gets the
+  # branch's last commit as one more parent. A branch whose work isn't on main stays as it is, and so does one
+  # whose line is only on a commit of main older than it.
+  @test joined[2].parents == ["m2", "b2"]
+  @test [c.parents for c in joined[[1; 3:8]]] == [c.parents for c in log[[1; 3:8]]]
+  @test log[2].parents == ["m2"]   # the list that git gave is as it was
+  @test G.plain_subject("Let a divider be dragged (#394) (#398)") == "Let a divider be dragged"
+  # The tree draws the branch's line from that commit down to the branch's last commit, and its dot is a ring
+  rows = G.tree(joined)
+  @test count(((a, _, _),) -> a == rows[2].lane, rows[2].below) == 2
+  @test rows[3].lane != rows[1].lane && any(((a, b, _),) -> a == b == rows[3].lane, rows[3].above)
+  # With no branch called main or master, the branch that's checked out is the main one
+  @test G.landed([made("h2", "Fix it (#2)", "h1"; head=true), made("f1", "Fix it", "h1"), made("h1", "Start")])[1].parents == ["h1", "f1"]
+end
+
+@testset "Pull and Push have no background until the mouse is over them" begin
+  K.show_beside!(e, repo)
+  settle()
+  for what in (:pull, :push)
+    b = e.nodes[(:git_button, repo, what)]
+    @test b.bare && K.describe(b).background.color.alpha == 0
+  end
 end

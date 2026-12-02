@@ -335,11 +335,12 @@ little lighter than the page. In a dark page it's the page's own colour.
 takeoff_back() = dark_page() ? colours.bg : colours.float
 
 """
-`s` cut short with … so that it's no wider than `wide` at `size`. It's all of
-`s` when it fits, and when there's no width to fit it to yet.
+`s` cut short with … so that it's no wider than `wide` at `size`, in the
+`weight` of the font, like "Semibold". It's all of `s` when it fits, and when
+there's no width to fit it to yet.
 """
-elide(s::AbstractString, size, wide) = begin
-  face = Face(SANS, "", size, colours.ink, false)
+elide(s::AbstractString, size, wide; weight="") = begin
+  face = Face(SANS, weight, size, colours.ink, false)
   (wide <= 0px || measure(face, s) <= wide) && return String(s)
   # The most letters that fit with the … after them
   cs = collect(s)

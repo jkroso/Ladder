@@ -52,7 +52,10 @@ button() = e.nodes[(:git_button, repo, :commit)]
 staged() = sort(split(said("diff", "--cached", "--name-only"), '\n', keepempty=false))
 "Click the tick box of the file `rel`, and draw until git has answered"
 tick!(rel) = (click(middle(tick(rel))); again())
-"Click the Commit button, and draw until the commit is made. It gives what Ladder said under the top bar."
+"What the toast of news about `key` says, its title and its words after a colon, or no words when there's none"
+news_of(key) = (i = findfirst(t -> t.key == key && t.kind == :news, K.TOASTS); i === nothing ? "" :
+                (t = K.TOASTS[i]; isempty(t.words) ? t.title : t.title * ": " * t.words))
+"Click the Commit button, and draw until the commit is made. It gives what the toast of news said."
 commit!() = begin
   withenv(me...) do
     click(middle(button()))
@@ -63,7 +66,7 @@ commit!() = begin
     sleep(0.02)
   end
   again()
-  first(K.said_result(e))
+  news_of(:commit)
 end
 "The files that the last commit changed"
 last_files() = sort(split(said("show", "--name-only", "--format=", "HEAD"), '\n', keepempty=false))

@@ -25,7 +25,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon drag_window!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon drag_window! TextInput click_starts! click_ends!
 @use "../markdown" words
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts shown
@@ -50,12 +50,15 @@
 @use "./folder_table" exports...
 @use "./blog_page" exports...
 @use "../blocks/columns_view" laid_columns
+@use "../blocks/find_view" choice_matches
 @use "../agent/kinds" kind_command agent_kind
 
 export GitDirectory, RepoView, GitPanel, follow_words, GIT_RUNS, send_command, SENDING_WORDS,
        push_or_pull!, diverged, commits_words, git_reason, clashing_files, git_said, git_run_tick!,
        send_buttons, PULL_LIST, PULL_LIST_W, PULL_WAYS, PullMore, PullList, PullWay, PullEnvelope,
        pull_list_open, pull_target, open_pull_list!, apart_words, pull_way_words, sending_words,
+       SEND_GAP, BRANCH_LIST, BRANCH_LIST_W, BranchButton, BranchChooser, branch_list_open, open_branches!,
+       branch_rows, new_branch_name, switch_branch!, branch_list_tick!, lost_files, page_button_w, branch_room,
        keep_saying!, send_from_palette!, push_branch!, pull_branch!, merge_branch!, rebase_branch!,
        FileTick, committing, file_tick, tick_file!, commit_button, LOG_LEAST, LOG_FIRST, LOG_STEP, tree_of_commits, panel_commits,
        ONE_LINE_H, ONE_LINE_LEAST, commit_row, ref_row, commit_left,
@@ -169,13 +172,14 @@ cursor(::RepoView) = :arrow
 @def mutable struct GitPanel <: SemanticUI
   path::String = ""
   rows::Dict{Any,PageRow} = Dict{Any,PageRow}()
-  scroll::Scroll = Scroll(width(grow=grow), height(grow=grow))
+  # The scrollbars of the panel and of its last commits are in the card's margin, 2px from its edge, clear of the rows
+  scroll::Scroll = Scroll(width(grow=grow), height(grow=grow), scrollbar_inset=2px)
   wanted::Int = LOG_FIRST            # how many of the last commits it asks git for: more each time the list of them is scrolled near its end
-  log::Scroll = Scroll(width(grow=grow), height(preferred=LOG_LEAST, grow=grow), name="Log")   # the list of the last commits
+  log::Scroll = Scroll(width(grow=grow), height(preferred=LOG_LEAST, grow=grow), scrollbar_inset=2px, name="Log")   # the list of the last commits
   tree::Tuple{Any,Vector{Git.TreeRow}} = (nothing, Git.TreeRow[])   # the last list of commits and the rows of its tree, worked out once for it
 end
 
-"The branch's name in the top row of git's panel, and the room round it, which moves the window when it's dragged"
+"The room in the top row of git's panel between the branch's button and Pull, which moves the window when it's dragged"
 @def mutable struct PanelGrip <: SemanticUI
   inside::Any = nothing   # what it shows, made new each frame
 end
@@ -215,7 +219,8 @@ follow_words(s) = !s.known ? "Asking git…" : isempty(s.follows) ? "Follows no 
 # writing to those files.
 #
 # git runs while the window draws, and the button says "Pushing…" or
-# "Pulling…" until it ends. Then Ladder says what came of it under the top bar.
+# "Pulling…" until it ends. Then a toast says what came of it: news, which
+# goes after a few seconds, or what went wrong, which stays until it's closed.
 # git never asks for a password here (see `Git.start`): with none to hand, it fails.
 
 "The push, the pull, the merge or the rebase that runs in each repository, by the repository's top folder"
@@ -229,7 +234,7 @@ send_command(what, s) =
   isempty(s.follows) ? `push -u origin HEAD` : `push`
 
 "What the Pull or the Push button says while git does `what`"
-const SENDING_WORDS = Dict(:pull => "Pulling…", :merge => "Merging…", :rebase => "Rebasing…", :push => "Pushing…")
+const SENDING_WORDS = Dict(:pull => "Pulling…", :merge => "Merging…", :rebase => "Rebasing…", :push => "Pushing…", :switch => "Switching…")
 
 """
 Start git's push (`what` is :push), pull (:pull), merge (:merge) or rebase
@@ -264,6 +269,7 @@ clashing_files(said) = unique([String(m[1]) for m in eachmatch(r"CONFLICT \([^)]
 
 "What Ladder says when the run `r` ends: `done` is whether git did it, and `said` is what git printed"
 git_said(r, done, said) = begin
+  r.what == :switch && return switch_said(r, done, said)
   there = isempty(r.follows) ? "origin" : r.follows
   if r.what == :push
     done && occursin("Everything up-to-date", said) && return "$there already has every commit of $(r.branch)."
@@ -290,14 +296,18 @@ git_said(r, done, said) = begin
   "git couldn't $(r.what): " * git_reason(said)
 end
 
+"The title of the toast that says that git did the run `r`, from what git printed `said`"
+git_title(r, said) =
+  r.what == :push ? (occursin("Everything up-to-date", said) ? "Nothing to push" : "Pushed") :
+  r.what == :switch ? (r.how == :new ? "Made a branch" : "Switched branch") :
+  occursin(r"Already up.to.date", said) ? "Nothing to pull" :
+  r.what == :merge ? "Merged" : r.what == :rebase ? "Rebased" : "Pulled"
+
 "Say what came of each run of git that has ended. Each window does this in each frame, and draws again while git runs."
 git_run_tick!(e) = for (root, r) in collect(GIT_RUNS)
   p, out = r.run
   late = time() - r.since > PUSH_LIMIT
   if process_running(p) && !late
-    # A run from the palette says what it does under the top bar until it ends, since git's panel may not show
-    words = get(r, :words, "")
-    isempty(words) || keep_saying!(r.e, words)
     redraw_in!(e, 0.1)
     continue
   end
@@ -310,16 +320,9 @@ git_run_tick!(e) = for (root, r) in collect(GIT_RUNS)
   delete!(GIT_RUNS, root)
   Git.forget!()   # git's panel asks git again, for the commits to push and to pull
   words = late ? "git didn't finish in $(round(Int, PUSH_LIMIT)) seconds, so Ladder stopped it." : git_said(r, success(p), said)
-  if !late && success(p)
-    untoast!((:git_send, root))
-    say_result!(r.e, words)
-  else
-    progress = get(r, :words, "")
-    said_now = said_result(r.e)
-    !isempty(progress) && said_now !== nothing && said_now[1] == progress && unsay_result!(r.e)
-    toast!((:git_send, root), "Couldn't $(r.what)", words)
-    redraw_in!(r.e, 0)
-  end
+  # A toast says what came of it. It takes the place of the toast that said what git was doing, when there was one.
+  !late && success(p) ? news!((:git_send, root), git_title(r, said), words) : toast!((:git_send, root), "Couldn't $(r.what)", words)
+  redraw_in!(r.e, 0)
   r.e === e || redraw_in!(e, 0)
 end
 
@@ -338,7 +341,7 @@ send_buttons(e, root, s) = begin
   apart = diverged(s)
   button(what, icon, words; act=_ -> push_or_pull!(e, root, what), off=false) = begin
     b = node!(PageButton, e, (:git_button, root, what))
-    b.act, b.icon = act, icon
+    b.act, b.icon, b.bare = act, icon, true
     running = r !== nothing && (r.what == what || (what == :pull && r.what in (:merge, :rebase)))
     b.words = running ? SENDING_WORDS[r.what] : words
     b.off = off || r !== nothing || !s.known
@@ -353,8 +356,11 @@ send_buttons(e, root, s) = begin
     Row(Alignment.Center, child_gap=2px, radius(px(COMMIT_ROUND), px(COMMIT_ROUND), 0px, 0px),
         background(showing ? found_colours().frame : clear),
       pull, node!(() -> PullMore(root=root), e, (:pull_more, root)))
-  Row(child_gap=6px, tab, button(:push, "arrow-up", counted("Push", s.ahead)))
+  Row(child_gap=SEND_GAP, tab, button(:push, "arrow-up", counted("Push", s.ahead)))
 end
+
+"The room between the Pull and Push buttons, as between Pull and its arrow"
+const SEND_GAP = 2px
 
 const PULL_LIST = :pull_list   # the key of the popup with the ways to join the two branches
 const PULL_LIST_W = 360px       # how wide it is
@@ -383,7 +389,7 @@ end
 
 describe(m::PullMore) =
   Box(width(20px), height(28px), radius(6px), Alignment.Center, name="PullMore",
-      background(haskey(GIT_RUNS, m.root) ? clear : ishovered(m) ? colours.active : colours.hover),
+      background(!haskey(GIT_RUNS, m.root) && ishovered(m) ? colours.hover : clear),
     Icon("chevron-down", size=10px, color=colours.dim))
 
 cursor(m::PullMore) = haskey(GIT_RUNS, m.root) ? :arrow : :hand
@@ -455,6 +461,237 @@ onkey(r::PullWay, ev::KeyPress{Keys.mouse_left}) = begin
   handled
 end
 
+# --- switching branches --------------------------------------------------------------------
+#
+# The branch's name at the left of the panel's top row is a button. A click
+# shows a list of the repository's branches under it, with a field at its top
+# that finds them, as the lists at the top of a `find` block do. The
+# repository's own branches come first, then the branches of other copies,
+# like origin/main, that it has no branch of the same name for. In each group,
+# the branch whose last commit is the newest is first. A click on a branch, or
+# Return, switches to it. A branch of another copy gets a branch of the same
+# name here first, which follows it.
+#
+# When the words in the field aren't the name of a branch here, the list's
+# last row makes a branch of that name at the commit that's checked out, and
+# switches to it. A space in the words is a - in the name.
+#
+# Ladder saves the repository's files that have changes that aren't saved
+# first, so git sees them. git keeps the changes that aren't committed when it
+# switches. When the other branch changes those files too, git doesn't switch,
+# and Ladder says which files they are.
+
+const BRANCH_LIST = :branch_list   # the key of the popup with the list of branches
+const BRANCH_LIST_W = 280px        # how wide it is
+
+"The branch's name at the left of the top row of git's panel: a click shows the list of the repository's branches under it"
+@def mutable struct BranchButton <: SemanticUI
+  root::String = ""   # the repository's top folder
+  room::px = 0px      # the most room its name has, from what the rest of the row takes: see `branch_room`
+end
+
+"The list of the branches of a repository, while it shows: its rows, the one picked, and the words typed in its field"
+@def mutable struct BranchChooser <: SemanticUI
+  of::String = ""            # the repository's top folder
+  asking::Any = nothing      # :branch while the list shows
+  rows::Vector{Any} = Any[]
+  pick::Int = 1
+  typed::String = ""
+  parts::Dict{Any,Any} = Dict{Any,Any}()   # its field, its rows, and the branches that git gave when it opened
+end
+
+"How wide a `PageButton` is, from its icon and its words"
+page_button_w(b) = 22px + (isempty(b.icon) ? 0px : 19px) + measure(Face(SANS, "Medium", 12px, colours.ink, false), b.words)
+
+"""
+The most room that the branch's name has in the top row of git's panel, for the
+repository at `root`, where git says `s` of it: what the row leaves when its
+padding, Pull and Push, and the button that hides the panel have theirs. It's
+worked out after Pull and Push have their words for the frame.
+"""
+branch_room(e, root, s) = begin
+  taken(k) = (b = get(e.nodes, k, nothing); b isa PageButton ? page_button_w(b) : 0px)
+  pull, push = taken((:git_button, root, :pull)), taken((:git_button, root, :push))
+  more = diverged(s) ? 22px : 0px   # the arrow beside Pull, 2px from it
+  # 12px and 4px pad the row, with 8px between each two of its four parts, and `SEND_GAP` between Pull and Push. The button
+  # that hides the panel is 30px wide. The branch's button pads its name with 6px each side, and has 15px for its chevron.
+  max(40px, side_inner(e) - 12px - 4px - 3 * 8px - pull - SEND_GAP - push - more - 30px - 12px - 15px)
+end
+
+"True while the list of branches shows"
+branch_list_open(e) = (w = window_of(e); w !== nothing && any(p -> p.key == BRANCH_LIST, popups(w)))
+
+describe(b::BranchButton) = begin
+  e = editor(b)
+  s = Git.state(b.root)
+  r = get(GIT_RUNS, b.root, nothing)
+  words = r !== nothing && r.what == :switch ? SENDING_WORDS[:switch] : s.known ? s.branch : "…"
+  # A long name is cut short, so Pull and Push keep their room
+  Row(height(28px), padding(6px, 0px), radius(6px), Alignment.Center, child_gap=5px, name="Branch",
+      background(branch_list_open(e) ? colours.active : ishovered(b) && r === nothing ? colours.hover : clear),
+    label(elide(words, 15px, b.room, weight="Semibold"), 15px, weight="Semibold"),
+    Icon("chevron-down", size=10px, color=colours.dim))
+end
+
+cursor(b::BranchButton) = haskey(GIT_RUNS, b.root) ? :arrow : :hand
+# A press while the list shows takes it away. The list opens on the release, as a button's menu does.
+onkey(b::BranchButton, ev::KeyPress{Keys.mouse_left}) = begin
+  c = get(editor(b).nodes, :branch_chooser, nothing)
+  c !== nothing && c.asking !== nothing && return stop_choosing!(c)
+  haskey(GIT_RUNS, b.root) || click_starts!(b, ev)
+  handled
+end
+onkey(b::BranchButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> open_branches!(b, ev.window), b, ev)
+
+"The field at the top of the list of branches, that finds them"
+choice_input(c::BranchChooser) = block_part!(c, :filter) do
+  TextInput(placeholder="Find or make a branch", font_family=SANS, font_size=13px,
+            look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
+end
+
+"""
+The name of a new branch that the words `typed` make: a space is a -. It's ""
+when there are no words, or when they have a letter that git doesn't allow in
+a branch's name.
+"""
+new_branch_name(typed::AbstractString) = begin
+  name = replace(strip(typed), r"\s+" => "-")
+  isempty(name) || startswith(name, '-') || any(in("~^:?*[\\"), name) ? "" : String(name)
+end
+
+"""
+The rows of the list of branches that have the words `typed`, from the
+branches `all` that git gave. Each has the branch's `key`, the `name` that it
+shows, the `words` that find it, when its last commit was made, and `how` a
+click switches to it: `:here` for a branch of the repository, `:remote` for a
+branch of another copy, or `:new` for the row that makes a branch.
+"""
+branch_rows(all, typed::AbstractString, current::AbstractString) = begin
+  here = Set(b.name for b in all if !b.remote)
+  # A branch of another copy that has a branch of the same name here is left out: the list has that one
+  theirs = [b for b in all if b.remote && !(split(b.name, '/', limit=2)[end] in here)]
+  rows = Any[(key=b.name, name=b.name, words=[b.name], short=b.time > 0 ? Git.ago(b.time) : "", how=b.remote ? :remote : :here)
+             for b in [filter(b -> !b.remote, all); theirs]]
+  filter!(r -> choice_matches(r, typed), rows)
+  made = new_branch_name(typed)
+  isempty(made) || made in here ||
+    push!(rows, (key=made, name="New branch $made", words=String[], short=isempty(current) ? "" : "from $current", how=:new))
+  rows
+end
+
+"True when the row `r` of the list of branches is the branch that's checked out"
+chosen(c::BranchChooser, r) = r.how == :here && r.key == Git.state(c.of).branch
+
+"Show the list of the branches of the repository of the button `b` under it, with the keyboard in its field"
+open_branches!(b::BranchButton, window) = begin
+  e = editor(b)
+  haskey(GIT_RUNS, b.root) && return handled
+  c = node!(BranchChooser, e, :branch_chooser)
+  stop_choosing!(c)
+  c.of = b.root
+  c.parts[:all] = Git.branches(b.root)
+  input = choice_input(c)
+  input.color = colours.ink
+  input.text = ""
+  input.anchor = input.cursor = 0
+  c.asking, c.typed = :branch, ""
+  c.rows = branch_rows(c.parts[:all], "", Git.state(b.root).branch)
+  c.pick = something(findfirst(r -> chosen(c, r), c.rows), 1)
+  focus(input)
+  menu = ChoiceMenu(of=c, button=b)
+  c.parts[:menu] = menu
+  # Its left edge is in line with the button's, so it stays in the panel
+  at = rect(b)
+  anchor = at === nothing ? b : (at.left, at.top, BRANCH_LIST_W, at.height)
+  popup!(window, menu, anchor=anchor, placement=:bottom, gap=9px, width=BRANCH_LIST_W, key=BRANCH_LIST,
+         onclose=() -> stop_choosing!(c), theme=component_theme(e.zoom))
+  redraw_in!(e, 0)
+  handled
+end
+
+"Take the list of branches away. The keyboard goes back to the page."
+stop_choosing!(c::BranchChooser) = begin
+  c.asking === nothing && return handled
+  c.asking = nothing
+  c.rows = Any[]
+  w = window_of(c)
+  w === nothing && return handled
+  close_popup!(w, BRANCH_LIST)
+  w.focus === choice_input(c) && focus(editor(c))
+  redraw_in!(editor(c), 0)   # the button loses the list's colour
+  handled
+end
+
+"""
+What happens in each frame to the list of branches: it closes when a click
+somewhere else took the keyboard from its field, and it keeps the rows that
+have the words in the field. New words pick the branch whose name starts with
+them, or the first row.
+"""
+choosing_tick!(c::BranchChooser) = begin
+  c.asking === nothing && return
+  w = window_of(c)
+  (w === nothing || w.focus !== choice_input(c)) && return stop_choosing!(c)
+  typed = String(strip(choice_input(c).text))
+  typed == c.typed && return
+  c.typed = typed
+  c.rows = branch_rows(c.parts[:all], typed, Git.state(c.of).branch)
+  c.pick = something(findfirst(r -> startswith(lowercase(r.key), lowercase(typed)) && r.how != :new, c.rows), 1)
+end
+
+"The list of branches of the window `e`, in each frame"
+branch_list_tick!(e) = (c = get(e.nodes, :branch_chooser, nothing); c === nothing || choosing_tick!(c); nothing)
+each_frame!(branch_list_tick!)
+
+"Take row `k` of the list of branches: git switches to its branch, or makes it first"
+choose!(c::BranchChooser, k::Int) = begin
+  (c.asking !== nothing && k in eachindex(c.rows)) || return stop_choosing!(c)
+  r = c.rows[k]
+  e = editor(c)
+  stop_choosing!(c)
+  chosen(c, r) || switch_branch!(e, c.of, r.key, r.how)
+  handled
+end
+
+"""
+Switch the repository at `root` to the branch `name`, for the window `e`. `how`
+is `:here` for a branch of the repository, `:remote` for a branch of another
+copy, like origin/main, which gets a branch here that follows it, or `:new`
+for a new branch at the commit that's checked out. The repository's files are
+saved first. git runs while the window draws, as a push does.
+"""
+switch_branch!(e, root, name, how=:here) = begin
+  haskey(GIT_RUNS, root) && return e
+  save_for_commit!(e, root, "", :all)
+  s = Git.state(root)
+  cmd = how == :new ? `switch -c $name` : how == :remote ? `switch --track $name` : `switch $name`
+  job = try Git.start(root, cmd) catch; toast!((:git_send, root), "Couldn't switch", "git didn't start."); redraw_in!(e, 0); return e end
+  untoast!((:git_send, root))
+  to = how == :remote ? String(split(name, '/', limit=2)[end]) : String(name)
+  GIT_RUNS[root] = (what=:switch, run=job, e=e, since=time(), branch=s.branch, follows=s.follows, to=to, how=how, from=String(name))
+  redraw_in!(e, 0)
+  e
+end
+
+"The files that git said `said` it would change, where they have changes that aren't committed"
+lost_files(said) = [String(strip(l)) for l in split(said, '\n') if startswith(l, '\t')]
+
+"What Ladder says when git's switch `r` ends: `done` is whether git did it, and `said` is what git printed"
+switch_said(r, done, said) = begin
+  done && r.how == :new && return "Made the branch $(r.to) at $(r.branch)'s last commit, and switched to it."
+  done && r.how == :remote && return "Switched to $(r.to), a new branch that follows $(r.from)."
+  done && return "Switched to $(r.to)."
+  if occursin("would be overwritten", said)
+    files = lost_files(said)
+    which = isempty(files) ? "Files here have" : length(files) == 1 ? "$(only(files)) has" :
+            join(files[1:end-1], ", ") * " and " * files[end] * " have"
+    return "$which changes that aren't committed, and $(r.to) changes them too, so git didn't switch. Commit those changes first."
+  end
+  occursin("already exists", said) && return "A branch called $(r.to) is there already, so git didn't make one."
+  occursin("not a valid branch name", said) && return "git doesn't take $(r.to) as a branch's name."
+  "git couldn't switch to $(r.to): " * git_reason(said)
+end
+
 # --- push and pull in the command palette ----------------------------------------------------
 #
 # The command palette has Push and Pull while the file or the folder that the
@@ -463,11 +700,11 @@ end
 # While each branch has commits that the other hasn't, the palette has Merge
 # and Rebase too: the ways to join them that the list under Pull has.
 #
-# Git's panel may not be in sight, so while git runs, the words under the top
-# bar say what it does, like "Pushing main to origin/main…". When git ends,
-# they say what came of it, as they do for the buttons.
+# Git's panel may not be in sight, so while git runs, a toast says what it
+# does, like "Pushing main to origin/main…". When git ends, that toast says
+# what came of it instead, as it does for the buttons.
 
-"What the window says under the top bar while git does `what` in a repository where git says `s`"
+"What the toast says while git does `what` in a repository where git says `s`"
 sending_words(what, s) = begin
   s.known || return SENDING_WORDS[what]
   there = isempty(s.follows) ? "origin" : s.follows
@@ -503,7 +740,7 @@ end
 """
 Start git's push (`what` is :push), pull (:pull), merge (:merge) or rebase
 (:rebase) in the repository of what the window `e` shows, as the buttons of
-git's panel do. The words under the top bar say what git does until it ends.
+git's panel do. A toast says what git does until it ends.
 """
 send_from_palette!(e, what) = begin
   root = repo_of(e)
@@ -514,9 +751,8 @@ send_from_palette!(e, what) = begin
   what != :push && s.known && isempty(s.follows) && error("$(s.branch) follows no branch, so there's nothing to pull")
   push_or_pull!(e, root, what)
   haskey(GIT_RUNS, root) || return nothing   # git didn't start, and Ladder said so
-  words = sending_words(what, s)
-  GIT_RUNS[root] = merge(GIT_RUNS[root], (words=words,))
-  say_result!(e, words)
+  # git's panel may not be in sight, so a toast says what git does until it ends, and then what came of it
+  news!((:git_send, root), sending_words(what, s); lasts=Inf)
   nothing
 end
 
@@ -651,31 +887,42 @@ describe(p::GitPanel) = begin
   band = side_band(e)
   toggle = button(e, :right_panel, "git")
   toggle.icon = "git"
+  # The branch's name is a button that shows the list of branches. Its words are in line with the words under it.
+  name = node!(() -> BranchButton(root=p.path), e, (:git_branch, p.path))
   # The rest of the row moves the window when it's dragged, as the top bar does
   grip = node!(PanelGrip, e, (:git_grip, p.path))
-  grip.inside = Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, Box(label(s.known ? s.branch : "…", 15px, weight="Semibold")))
-  branch = Row(width(grow=grow), (band > 0px ? (height(band), padding(0px, 4px, 0px, 18px)) : (padding(4px, 4px, 0px, 18px),))...,
-               Alignment.Center, child_gap=8px, grip, send_buttons(e, p.path, s), toggle)
+  grip.inside = Box(width(grow=grow), height(grow=grow))
+  sends = send_buttons(e, p.path, s)
+  name.room = branch_room(e, p.path, s)
+  branch = Row(width(grow=grow), (band > 0px ? (height(band), padding(0px, 4px, 0px, 12px)) : (padding(4px, 4px, 0px, 12px),))...,
+               Alignment.Center, child_gap=8px, name, grip, sends, toggle)
   # Nothing in the panel makes it wider than its column: a name that's too long is cut off at its edge
   # The panel fills its height, and the last commits take what the parts over them leave, so most of the time
   # only they scroll. When the changes leave the commits less than `LOG_LEAST`, the whole panel scrolls too.
   Column(width(grow=grow), height(grow=grow), Alignment.Start, branch,
-  reuse!(p.scroll, Column(width(grow=grow), height(grow=grow), Alignment.Start, padding(0px, 10px, 6px, 10px), clip_x=true, name="Git",
-    Column(width(grow=grow), Alignment.Start, padding(0px, 4px, 12px, 8px),
-      Box(width(grow=grow), Alignment.Start, Text(follow_words(s), size=12px, family=SANS, color=colours.dim, wrap=WrapMode.words))),
-    (isempty(changes) ? page_heading("Changes") :
-     Row(width(grow=grow), Alignment.Center, child_gap=8px,
-       page_heading("Changes  ·  $(length(changes))"), commit_button(e, p.path, s))),
-    (!s.known ? (page_note("Asking git…"),) :
-     isempty(changes) ? (page_note("No file has changed since the last commit."),) :
-     [change(rel, kind) for (rel, kind) in changes])...,
-    Box(height(14px)),
-    page_heading("Last commits"),
-    isempty(log) ? page_note(s.known ? "This repository has no commit yet." : "Asking git…") :
-      reuse!(p.log, Column(width(grow=grow), Alignment.Start, panel_commits(p, s, log)...,
+  # The panel has `PANEL_EDGE` at each side. The last commits' own scroll goes to the card's right edge, with that room
+  # in it after the commits, so its scrollbar is where the panel's is, and not over the ends of the commits' words.
+  reuse!(p.scroll, Column(width(grow=grow), height(grow=grow), Alignment.Start, padding(0px, 0px, 6px, PANEL_EDGE), clip_x=true, name="Git",
+    Column(width(grow=grow), Alignment.Start, padding(0px, PANEL_EDGE, 0px, 0px),
+      Column(width(grow=grow), Alignment.Start, padding(0px, 4px, 12px, 8px),
+        Box(width(grow=grow), Alignment.Start, Text(follow_words(s), size=12px, family=SANS, color=colours.dim, wrap=WrapMode.words))),
+      (isempty(changes) ? page_heading("Changes") :
+       Row(width(grow=grow), Alignment.Center, child_gap=8px,
+         page_heading("Changes  ·  $(length(changes))"), commit_button(e, p.path, s))),
+      (!s.known ? (page_note("Asking git…"),) :
+       isempty(changes) ? (page_note("No file has changed since the last commit."),) :
+       [change(rel, kind) for (rel, kind) in changes])...,
+      Box(height(14px)),
+      page_heading("Last commits"),
+      (isempty(log) ? (page_note(s.known ? "This repository has no commit yet." : "Asking git…"),) : ())...),
+    (isempty(log) ? () :
+     (reuse!(p.log, Column(width(grow=grow), Alignment.Start, padding(0px, PANEL_EDGE, 0px, 0px), panel_commits(p, s, log)...,
         # The older commits that the panel asked for come in under the ones it has
-        (length(log) < p.wanted && Git.loading(p.path, p.wanted) ? (page_note("Asking git for older commits…"),) : ())...)))))
+        (length(log) < p.wanted && Git.loading(p.path, p.wanted) ? (page_note("Asking git for older commits…"),) : ())...)),))...)))
 end
+
+"How much room git's panel leaves at each side of what it shows, inside its card"
+const PANEL_EDGE = 10px
 
 "How tall the last commits of git's panel are at the least, in their own scroll. The panel scrolls when its other parts leave them less."
 const LOG_LEAST = 300px
@@ -687,7 +934,7 @@ says of the repository, for the branch that's checked out. With `room`, the
 width of the panel's list, a commit is on one line when its words have
 `ONE_LINE_LEAST` beside the tree.
 """
-tree_of_commits(e, root, s, log; rows=Git.tree(log), room=0px) = begin
+tree_of_commits(e, root, s, log; rows=Git.tree(Git.landed(log)), room=0px) = begin
   lanes = maximum(r -> r.lanes, rows)
   words = room - commit_left(lanes) - ONE_LINE_END
   [commit_line(e, root, c, r, lanes, s.branch, words >= ONE_LINE_LEAST ? num(words) : 0.0) for (c, r) in zip(log, rows)]
@@ -695,9 +942,10 @@ end
 
 "The lines of git's panel `p` for the commits `log`, as wide as its list. The tree of a list is worked out once."
 panel_commits(p::GitPanel, s, log) = begin
-  p.tree[1] === log || (p.tree = (log, Git.tree(log)))
-  # The list is the card's inside less the panel's padding at each side
-  tree_of_commits(editor(p), p.path, s, log, rows=p.tree[2], room=side_inner(editor(p)) - 20px)
+  # A branch that GitHub squashed or rebased into the main branch has its line drawn into the commit that brought it in
+  p.tree[1] === log || (p.tree = (log, Git.tree(Git.landed(log))))
+  # The list is the card's inside less the panel's room at each side
+  tree_of_commits(editor(p), p.path, s, log, rows=p.tree[2], room=side_inner(editor(p)) - 2PANEL_EDGE)
 end
 
 cursor(::GitPanel) = :arrow
@@ -812,11 +1060,11 @@ tree_colour(k) = (c = series_colours(); c[mod1(k, length(c))])
 ref_weight(l::CommitLine, r) = Git.ref_kind(r) == :branch && Git.ref_name(r) == l.branch ? "Bold" : "Semibold"
 
 "The branches and the tags `refs` at the commit of `l`, as little boxes in a row. A row that's too long is cut off at its end."
-ref_boxes(l::CommitLine, refs=l.commit.refs, size=width(grow=grow)) = begin
+ref_boxes(l::CommitLine, refs=l.commit.refs, size=width(grow=grow); names=Dict{String,String}()) = begin
   colour = tree_colour(l.row.hue)
   box(r) = begin
     kind = Git.ref_kind(r)
-    words = label(Git.ref_name(r), 11px, color=colour, weight=ref_weight(l, r))
+    words = label(get(names, r, Git.ref_name(r)), 11px, color=colour, weight=ref_weight(l, r))
     kind == :branch ? Box(height(REF_H * px), padding(6px, 0px), radius(4px), background(tint(colour, 0.16)), words) :
     kind == :tag ? Row(height(REF_H * px), padding(6px, 0px), radius(4px), child_gap=3px, border(1px, :solid, tint(colour, 0.45)),
                        Icon("tag", size=10px, color=colour), words) :
@@ -828,8 +1076,8 @@ end
 """
 The branches and tags at the commit of `l` that fit in `most`, as a row of
 boxes, and how wide it is. Those that don't fit are a count after the others,
-like +2. The first is always there, cut off at its end if it has to be. It's
-an empty tuple for a commit with none.
+like +2. The first is always there: its name is cut short with … when its
+box is too wide. It's an empty tuple for a commit with none.
 """
 ref_row(l::CommitLine, most) = begin
   refs = l.commit.refs
@@ -843,8 +1091,20 @@ ref_row(l::CommitLine, most) = begin
   end
   hidden = length(refs) - length(shown)
   more = hidden > 0 ? measure(Face(SANS, "", 11px, colours.faint, false), "+$hidden") + 4px : 0px
-  ((Row(Alignment.Center, child_gap=4px, ref_boxes(l, shown, fixed(min(used, most))),
-      (hidden > 0 ? (label("+$hidden", 11px, color=colours.faint),) : ())...),), min(used, most) + more)
+  names = Dict{String,String}()
+  if used + more > most && length(shown) == 1
+    # Only the first is there, and it's too wide with the count of the others after it: its box keeps its end,
+    # with what fits of its name
+    r = only(shown)
+    name, weight = Git.ref_name(r), ref_weight(l, r)
+    face = Face(SANS, weight, 11px, colours.ink, false)
+    edges = ref_wide(l, r) - px(ceil(num(measure(face, name))))
+    names[r] = elide(name, 11px, most - more - edges, weight=weight)
+    used = edges + px(ceil(num(measure(face, names[r]))))
+  end
+  boxes = min(used, most - more)
+  ((Row(Alignment.Center, child_gap=4px, ref_boxes(l, shown, fixed(boxes), names=names),
+      (hidden > 0 ? (label("+$hidden", 11px, color=colours.faint),) : ())...),), boxes + more)
 end
 
 "How wide the box of the branch or tag `r` at the commit of `l` is, as `ref_boxes` makes it"
@@ -857,14 +1117,22 @@ end
 
 "How tall a commit on one line is in git's panel"
 const ONE_LINE_H = 32px
-"How much room a commit on one line has at its right end, clear of the scrollbar"
-const ONE_LINE_END = 12px
+"How much room a commit on one line has at its right end, as a commit over lines has"
+const ONE_LINE_END = 8px
 "The least width of the words of a commit on one line in git's panel, beside the tree: with less the words go over lines"
 const ONE_LINE_LEAST = 360px
 "How wide the room for when a commit on one line was made is, so the hashes after it line up"
 const AGO_W = 62px
 "How wide the round mark of a commit's author is"
 const AUTHOR_W = 18px
+
+"""
+`s` with each word that's wider than `wide` at `size` cut short with …, so words
+that go over lines never make their box wider than `wide`
+"""
+fit_words(s::AbstractString, size, wide) =
+  # No letter is wider than 1.1 times the size, so a shorter word fits without being measured
+  replace(s, r"\S+" => w -> length(w) * 1.1size <= wide ? w : elide(w, size, wide))
 
 describe(l::CommitLine) = begin
   l.room > 0 && return commit_row(l)
@@ -873,10 +1141,14 @@ describe(l::CommitLine) = begin
   # The words start right of the tree's last lane. The first line can be long, so it wraps in the panel's width.
   # A Text's box ends at the foot of its last line's capitals, so the line under the
   # words is 8px lower than that, or the tails of g and y would touch it
+  wide = side_inner(editor(l)) - 2PANEL_EDGE - commit_left(l.lanes) - 8px
   Column(width(grow=grow), padding(COMMIT_PAD * px, 8px, COMMIT_PAD * px, commit_left(l.lanes)), radius(6px), child_gap=5px, Alignment.Start, name="Commit",
          background(on ? colours.active : ishovered(l) ? colours.hover : clear),
-    ref_row(l, side_inner(editor(l)) - 20px - commit_left(l.lanes) - 8px)[1]...,
-    Box(width(grow=grow), Alignment.Start, Text(c.subject, size=13px, family=SANS, color=colours.ink, wrap=WrapMode.words)),
+    ref_row(l, wide)[1]...,
+    # A word too long for a line, like a branch's name in a merge commit, ends with … where the line does. Else the
+    # list of commits would be as wide as that word, and every commit's words would go past the panel's edge.
+    Box(width(grow=grow), Alignment.Start, clip_x=true,
+      Text(fit_words(c.subject, 13px, wide), size=13px, family=SANS, color=colours.ink, wrap=WrapMode.words)),
     # The line under it is cut off at the panel's edge, so a long name doesn't make the list wider than the panel
     Box(width(grow=grow), padding(3px, 0px, 0px, 0px), Alignment.Start, clip_x=true,
       label(c.hash * "  ·  " * c.author * "  ·  " * Git.ago(c.time), 11px, color=colours.faint)))
@@ -956,7 +1228,9 @@ draw(ctx, size, ui::ConcreteRect, l::CommitLine) = begin
       bent_line(ctx, a == b ? [(x(a), y), (x(a), bottom)] : [(x(a), y), (x(b), y), (x(b), bottom)], tree_colour(k), 1.5)
     end
     colour = tree_colour(r.hue)
-    if length(l.commit.parents) > 1
+    # A merge has more than one line going down from its dot. So has a commit that brought in a branch's work, as GitHub
+    # squashes it: see `Git.landed`.
+    if count(((a, _, _),) -> a == r.lane, r.below) > 1
       # A merge's dot is a ring, filled with the panel's colour so the lines through it stop at its edge
       paint = ink(colours.float)
       Skia.sk_canvas_draw_circle(ctx, Float32(x(r.lane)), Float32(y), Float32(4.0), paint)
@@ -1242,8 +1516,8 @@ end
 # gives the file's diff since the last commit to the agent that Settings
 # chose, Claude Code unless you changed it, which writes the message as the
 # repository's last messages are written. Then Ladder commits the file, and
-# says so under the top bar. The button spins while the agent writes. When it
-# can't write it, the words under the top bar say why, and the palette opens
+# a toast says so. The button spins while the agent writes. When it can't
+# write it, a toast says why, and the palette opens
 # with Commit, for a message that you write. The words of the button and of
 # the list name the agent.
 #
@@ -1517,8 +1791,7 @@ commit_all_files!(e, message::String) = begin
   isempty(root) && error("git doesn't keep $(basename(e.buf.path))")
   save_for_commit!(e, root, e.buf.path, :all)
   commit_all!(e, root, String(words))
-  untoast!(:commit)
-  say_result!(e, "Committed all changed files")
+  news!(:commit, "Committed all changed files", first_line(words))
   nothing
 end
 add_command!(commit_all_files!, name=:commit_all, title="Commit every changed file of the repository, with words that say what changed")
@@ -1530,8 +1803,7 @@ commit_staged_files!(e, message::String) = begin
   root = repo_of(e)
   isempty(root) && error("git doesn't keep $(basename(e.buf.path))")
   commit_staged!(e, root, String(words))
-  untoast!(:commit)
-  say_result!(e, "Committed the ticked files")
+  news!(:commit, "Committed the ticked files", first_line(words))
   nothing
 end
 add_command!(commit_staged_files!, name=:commit_staged, title="Commit the files that are ticked in git's panel, with words that say what changed")
@@ -1547,8 +1819,7 @@ commit_ticked!(e, message::String) = begin
   rel = relpath(realpath(path), realpath(root))
   part, _ = ticked_text(e, rel)
   commit_text!(e, root, rel, part, String(words))
-  untoast!(:commit)
-  say_result!(e, "Committed the ticked changes of $(basename(path))")
+  news!(:commit, "Committed the ticked changes of $(basename(path))", first_line(words))
   nothing
 end
 add_command!(commit_ticked!, name=:commit_ticked, title="Commit the ticked changes of the file, with words that say what they change")
@@ -1560,6 +1831,9 @@ works_here(e, ::Val{:commit_staged}) = (root = repo_of(e); !isempty(root) && !is
 wide_words(::Val{:commit_all}) = true
 wide_words(::Val{:commit_ticked}) = true
 wide_words(::Val{:commit_staged}) = true
+"The first line of a commit's message `m`"
+first_line(m) = String(strip(first(split(m, '\n'))))
+
 "Say `words` under the top bar for a while"
 say_result!(e, words) = (state_of(e, BarWords).said = (String(words), time()); redraw_in!(e, 0); e)
 
@@ -1584,8 +1858,7 @@ commit_tick!(e) = begin
     w.what == :all ? commit_all!(e, w.root, message) :
     w.what == :staged ? commit_staged!(e, w.root, message) : commit_text!(e, w.root, w.rel, w.part, message)
     what = w.what == :all ? "all changed files" : w.what == :staged ? "the ticked files" : basename(w.path)
-    untoast!(:commit)
-    say_result!(e, "Committed $what: $(first(split(message, '\n')))")
+    news!(:commit, "Committed $what", first_line(message))
   catch err
     toast!(:commit, "Couldn't commit", trouble(err))
     redraw_in!(e, 0)

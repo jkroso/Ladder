@@ -172,6 +172,27 @@ ref_kind(r::AbstractString) =
 "The name of the ref `r` as people say it: main, origin/main or v1.0"
 ref_name(r::AbstractString) = (k = ref_kind(r); k === nothing ? String(r) : String(r[length(k == :branch ? "refs/heads/" : k == :remote ? "refs/remotes/" : "refs/tags/")+1:end]))
 
+"A branch of a repository: its name as people say it, whether it's a branch of another copy (like origin/main), and when its last commit was made, in seconds"
+const Branch = NamedTuple{(:name, :remote, :time),Tuple{String,Bool,Float64}}
+
+"""
+The branches of the repository whose top folder is `root`, the one whose last
+commit is the newest first: its own branches, and those of the other copies
+that it knows of, like origin/main. It asks git and waits.
+"""
+branches(root::AbstractString) = begin
+  said = ask(root, `for-each-ref --sort=-committerdate '--format=%(refname)%09%(committerdate:unix)' refs/heads refs/remotes`)
+  out = Branch[]
+  said === nothing && return out
+  for line in split(said, '\n', keepempty=false)
+    ref, at = (split(line, '\t', limit=2)..., "")[1:2]
+    # origin/HEAD only says which branch of origin is its main one
+    (ref_kind(ref) === nothing || endswith(ref, "/HEAD")) && continue
+    push!(out, (name=ref_name(ref), remote=ref_kind(ref) == :remote, time=something(tryparse(Float64, at), 0.0)))
+  end
+  out
+end
+
 "Read what `git log` printed with `LOG_FORMAT`"
 read_log(text::AbstractString) = begin
   found = Commit[]
@@ -215,6 +236,53 @@ from 1, a new one for each branch.
   above::Vector{Line} = Line[]
   below::Vector{Line} = Line[]
   lanes::Int = 1   # how many lanes the row uses
+end
+
+"The first line `s` of a commit's message without the numbers of the pull requests that GitHub adds at its end, like (#401)"
+plain_subject(s::AbstractString) = String(strip(replace(s, r"(\s*\(#\d+\))+\s*$" => "")))
+
+"""
+The commits `cs`, newest first, with the work of each branch joined to the
+commit of the main branch that brought it in, where git has no such join.
+GitHub's "squash and merge" and "rebase and merge" make new commits on the
+main branch, and the branch's own commits aren't among their parents.
+
+The main branch is main or master, or the branch that's checked out, down
+the first commit that each commit was made on. A branch's last commit that's
+not on it, and that no commit of `cs` was made on, is joined to the commit of
+the main branch nearest above it whose first line is the first line of one of
+the branch's commits, less the number of its pull request. That commit gets
+the branch's last commit as one more parent, so the tree draws the branch's
+line into it as it draws a merge's. The commits of `cs` stay as they are.
+"""
+landed(cs::AbstractVector{Commit}) = begin
+  isempty(cs) && return cs
+  at = Dict(c.id => i for (i, c) in enumerate(cs))
+  down(k) = isempty(cs[k].parents) ? nothing : get(at, cs[k].parents[1], nothing)
+  k = something(findfirst(c -> any(r -> r in ("refs/heads/main", "refs/heads/master"), c.refs), cs), findfirst(c -> c.head, cs), 1)
+  main = Set{String}()
+  while k !== nothing
+    push!(main, cs[k].id)
+    k = down(k)
+  end
+  made_on = Set(p for c in cs for p in c.parents)
+  more = Dict{Int,Vector{String}}()
+  for (i, c) in enumerate(cs)
+    (c.id in main || c.id in made_on) && continue
+    # The first lines of the branch's own commits, from its last one down to where it left the main branch
+    lines = Set{String}()
+    j = i
+    while j !== nothing && !(cs[j].id in main)
+      push!(lines, plain_subject(cs[j].subject))
+      j = down(j)
+    end
+    m = findlast(n -> cs[n].id in main && plain_subject(cs[n].subject) in lines, 1:i-1)
+    m === nothing || push!(get!(() -> String[], more, m), c.id)
+  end
+  isempty(more) && return cs
+  [haskey(more, i) ? Commit(hash=c.hash, subject=c.subject, author=c.author, time=c.time, id=c.id,
+                            parents=[c.parents; more[i]], refs=c.refs, head=c.head) : c
+   for (i, c) in enumerate(cs)]
 end
 
 """
