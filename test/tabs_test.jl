@@ -193,6 +193,27 @@ dots(e, name) = drawn_at(rect(tab(e, name)), "Dot")
   close(w)
 end
 
+@testset "a tab's icon and words are in the middle of its row" begin
+  e, w, f = window("a.md", "b.md")
+  show!(e, w, f, "b.md")
+  # Words that aren't saved give the tab of a.md a dot
+  K.open!(e, joinpath(f, "a.md")); frames(w); K.type!(e, "x"); show!(e, w, f, "b.md")
+  row = rect(tab(e, "a.md"))
+  inner = only(drawn_at(row, "Tab"))
+  icon, words = inner.children[1], inner.children[2]
+  room_above(r) = K.num(r.top - row.top)
+  room_under(r) = K.num(row.top + row.height - r.top - r.height)
+  # The name and the line under it have as much room above them as under them
+  first, last = words.children[1], words.children[end]
+  @test K.num(first.top - row.top) ≈ K.num(row.top + row.height - last.top - last.height) atol=1
+  @test room_above(icon) ≈ room_under(icon) atol=1
+  # The icon is as far in from the row's left edge as the dot is from its right edge
+  dot = only(dots(e, "a.md"))
+  glyph = only(icon.children)
+  @test K.num(glyph.left - row.left) ≈ K.num(row.left + row.width - dot.left - dot.width) atol=1
+  close(w)
+end
+
 @testset "a click with the middle button closes a tab" begin
   e, w, f = window("a.md", "b.md")
   show!(e, w, f, "b.md")

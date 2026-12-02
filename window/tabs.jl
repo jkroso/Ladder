@@ -222,8 +222,9 @@ describe(l::TabLabel) = begin
   folder = tab_folder(e, l.path)
   # A folder with a tab is a folder of news
   icon = isempty(l.path) ? "plus-lg" : !isempty(web_address(l.path)) ? "globe" : isdir(l.path) ? "newspaper" : file_icon(l.path)
-  # The × has its middle where the last dot has its middle, so it shows in the dot's place: the row's end has less room while it shows
-  Row(width(grow=grow), height(grow=grow), padding(10px, closer ? 10px + 3px - 9px : 10px, 0px, 0px), child_gap=6px, clip=true, name="Tab",
+  # The × has its middle where the last dot has its middle, so it shows in the dot's place: the row's end has less room while it shows.
+  # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right.
+  Row(width(grow=grow), height(grow=grow), padding(0px, closer ? 10px + 3px - 9px : 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
     Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),
     # The name and the line under it lose their ends, and not the × after them, when they're too long for the sidebar
     Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true,
