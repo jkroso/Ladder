@@ -305,6 +305,28 @@ made(id, subject, parents...; refs=String[], head=false) =
   @test G.landed([made("h2", "Fix it (#2)", "h1"; head=true), made("f1", "Fix it", "h1"), made("h1", "Start")])[1].parents == ["h1", "f1"]
 end
 
+@testset "each commit's words start right of the lanes of its own part of the tree, so they follow its shape" begin
+  log = [made("t3", "Newest", "t2"; refs=["refs/heads/main"], head=true),
+         made("t2", "Merge the side branch", "t1", "s1"),
+         made("s1", "Side work", "t0"; refs=["refs/heads/side"]),
+         made("t1", "Main work", "t0"),
+         made("t0", "Start")]
+  rows = G.tree(log)
+  @test K.row_lanes.(rows) == [1, 2, 2, 2, 2]
+  # Over lines, in a narrow panel: the newest commit, which only main's line is beside, starts a lane further left
+  ls = K.tree_of_commits(e, "shape", (branch="main",), log, rows=rows, room=300px)
+  @test [l.lanes for l in ls] == [1, 2, 2, 2, 2] && all(l -> l.room == 0, ls)
+  @test K.commit_left(1) == K.commit_left(2) - K.LANE_W * px
+  @test K.describe(ls[1]).padding.left == K.commit_left(1) && K.describe(ls[2]).padding.left == K.commit_left(2)
+  # On one line each, in a wide panel: the newest commit's words have one lane's more room
+  ls = K.tree_of_commits(e, "shape", (branch="main",), log, rows=rows, room=500px)
+  @test ls[1].room - ls[2].room ≈ K.LANE_W && ls[2].room == ls[5].room > 0
+  # The commits are on one line only if the commit beside the most lanes has room for it
+  wide = K.ONE_LINE_LEAST + K.commit_left(2) + 8px   # and 8px at its right end
+  @test all(l -> l.room > 0, K.tree_of_commits(e, "shape", (branch="main",), log, rows=rows, room=wide))
+  @test all(l -> l.room == 0, K.tree_of_commits(e, "shape", (branch="main",), log, rows=rows, room=wide - 1px))
+end
+
 @testset "Pull and Push have no background until the mouse is over them" begin
   K.show_beside!(e, repo)
   settle()

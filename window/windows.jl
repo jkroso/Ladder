@@ -755,17 +755,20 @@ window_view(e, ::Nothing) = window_view(e, nothing, nothing)
 window_view(e, d, o) = Stack(width(grow=grow), height(grow=grow), Alignment.Start, name="Editor", window_body(e), window_over(e)...)
 
 """
-The sidebar, the page and the panel at the right, side by side. The sidebar
-runs from the top of the window to the bottom, and the top bar lies over the
-top of the sidebar and the page.
+The sidebar and the page, side by side, with the panel at the right over the
+right end of the page. The sidebar runs from the top of the window to the
+bottom, and the top bar lies over the top of the sidebar and the page.
 """
 window_body(e) = agent_shows(e) ? agent_body(e) : Row(width(grow=grow), height(grow=grow), Alignment.Start, background(colours.bg),
   # The lines of a block that fill the window take the sidebar's room too
   (side_w(e) > 0px && lowered(e) === nothing && !as_app(e) ? (side_part(e),) : ())...,
-  Column(width(grow=grow), height(grow=grow), Alignment.Start,
-    Box(width(grow=grow), height(under_bar(e))),   # under the top bar
-    node!(Page, e, :page)),
-  right_panel(e)...)
+  # The panel at the right lies over the page, so the page keeps its width while the panel slides in and out.
+  # Where the panel isn't, the mouse and the wheel go through to the page.
+  Stack(width(grow=grow), height(grow=grow), Alignment.Start,
+    Column(width(grow=grow), height(grow=grow), Alignment.Start,
+      Box(width(grow=grow), height(under_bar(e))),   # under the top bar
+      node!(Page, e, :page)),
+    (panel = right_panel(e); isempty(panel) ? () : (Row(width(grow=grow), height(grow=grow), justify=Alignment.End, panel...),))...))
 
 """
 What lies over the sidebar and the page, from the lowest to the highest: the

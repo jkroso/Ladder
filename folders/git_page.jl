@@ -61,7 +61,7 @@ export GitDirectory, RepoView, GitPanel, follow_words, GIT_RUNS, send_command, S
        branch_rows, new_branch_name, switch_branch!, branch_list_tick!, lost_files, page_button_w, branch_room,
        send_from_palette!, push_branch!, pull_branch!, merge_branch!, rebase_branch!,
        FileTick, committing, file_tick, tick_file!, commit_button, LOG_LEAST, LOG_FIRST, LOG_STEP, tree_of_commits, panel_commits,
-       ONE_LINE_H, ONE_LINE_LEAST, commit_row, ref_row, commit_left,
+       ONE_LINE_H, ONE_LINE_LEAST, commit_row, ref_row, commit_left, row_lanes,
        OPEN_MOST, OPEN_ALL, CommitView, shown_commit, show_commit!, close_commit!, CommitLine,
        LANE_W, TREE_X, COMMIT_PAD, REF_H, dot_y, tree_colour, ref_boxes, bent_line, commit_line,
        file_tally, open_first!, file_changes, message_by, message_lines, commit_when, touched_words,
@@ -908,13 +908,17 @@ const LOG_LEAST = 300px
 The lines of git's panel for the commits `log` of the repository at `root`,
 with the tree that they make at their left: see `CommitLine`. `s` is what git
 says of the repository, for the branch that's checked out. With `room`, the
-width of the panel's list, a commit is on one line when its words have
-`ONE_LINE_LEAST` beside the tree.
+width of the panel's list, the commits are on one line each when the words of
+every one have `ONE_LINE_LEAST` beside the tree.
+
+Each commit's words start right of the lanes that its own lines are in, so
+they follow the shape of the tree, and a commit beside few branches has more
+room than one beside many.
 """
 tree_of_commits(e, root, s, log; rows=Git.tree(Git.landed(log)), room=0px) = begin
-  lanes = maximum(r -> r.lanes, rows)
-  words = room - commit_left(lanes) - ONE_LINE_END
-  [commit_line(e, root, c, r, lanes, s.branch, words >= ONE_LINE_LEAST ? num(words) : 0.0) for (c, r) in zip(log, rows)]
+  words(r) = room - commit_left(row_lanes(r)) - ONE_LINE_END
+  one = all(r -> words(r) >= ONE_LINE_LEAST, rows)
+  [commit_line(e, root, c, r, row_lanes(r), s.branch, one ? num(words(r)) : 0.0) for (c, r) in zip(log, rows)]
 end
 
 "The lines of git's panel `p` for the commits `log`, as wide as its list. The tree of a list is worked out once."
@@ -1006,7 +1010,7 @@ a branch of another copy, like origin/main, has a line round it.
   root::String = ""
   commit::Git.Commit = Git.Commit()
   row::Git.TreeRow = Git.TreeRow()   # its row of the tree
-  lanes::Int = 1                     # how many lanes the tree of the panel's commits has, so each commit's words start at one place
+  lanes::Int = 1                     # how many lanes its own part of the tree is in, so its words start right of them: see `row_lanes`
   branch::String = ""                # the branch that's checked out
   room::Float64 = 0.0                # how wide its words can be on one line, in px, or 0 for a commit over lines: see `commit_row`
 end
@@ -1027,8 +1031,15 @@ boxes of its branches, or with the middle of its first line of words
 dot_y(l::CommitLine) = l.room > 0 ? num(ONE_LINE_H) / 2 :
   COMMIT_PAD + (isempty(l.commit.refs) ? num(skia_cap_height(label("A", 13px))) / 2 : REF_H / 2)
 
-"How far the words of a commit in a tree of `lanes` lanes start from the left edge of its line: right of the tree's last lane"
+"How far the words of a commit whose part of the tree is in `lanes` lanes start from the left edge of its line: right of the last lane"
 commit_left(lanes) = px(TREE_X + LANE_W * (lanes - 0.5) + 8)
+
+"""
+How many lanes the row `r` of the tree of commits is in: the last lane that its
+dot or one of its lines is in. A lane that's free in the row, with a branch's
+line in a lane at its right, counts too.
+"""
+row_lanes(r) = max(r.lane, maximum(((a, b, _),) -> max(a, b), r.above, init=1), maximum(((a, b, _),) -> max(a, b), r.below, init=1))
 
 "The colour of the branch `k` in the tree of commits: the colours of a chart's columns, in turn"
 tree_colour(k) = (c = series_colours(); c[mod1(k, length(c))])
@@ -1115,7 +1126,7 @@ describe(l::CommitLine) = begin
   l.room > 0 && return commit_row(l)
   c = l.commit
   on = shown_commit(editor(l), l.root) == c.hash
-  # The words start right of the tree's last lane. The first line can be long, so it wraps in the panel's width.
+  # The words start right of the last lane of its part of the tree. The first line can be long, so it wraps in the panel's width.
   # A Text's box ends at the foot of its last line's capitals, so the line under the
   # words is 8px lower than that, or the tails of g and y would touch it
   wide = side_inner(editor(l)) - 2PANEL_EDGE - commit_left(l.lanes) - 8px
@@ -1361,8 +1372,9 @@ describe(v::CommitView) = begin
   e = editor(v)
   s = Git.shown(v.root, v.hash)
   room, _ = page_room(e)
-  # As wide as the room beside the sidebar and git's panel, since lines of code are long
-  v.wide = max(num(room) - num(right_w(e)) * right_opened(e) - 2num(PAGE_X), 240.0)
+  # As wide as the room beside the sidebar and git's panel, since lines of code are long. It keeps that width
+  # while the panel is hidden, so it doesn't move when the panel slides in or out, and its buttons are never under it.
+  v.wide = max(num(room) - num(right_w(e)) - 2num(PAGE_X), 240.0)
   # It goes back to the folder where the commit was clicked
   back = block_button!(v, :close, (:close,), icon="arrow-left", words=basename(v.at),
                        tip=v.at == v.root ? "Show the repository's files again" : "Show the folder's files again")
@@ -1396,7 +1408,8 @@ describe(v::CommitView) = begin
                     tip=narrow ? "The window is too narrow to show the old lines beside the new lines" : "Show the old lines beside the new lines"))
     (message, bar, [commit_file(v, e, s, k) for k in eachindex(s.files)]...)
   end
-  reuse!(v.scroll, Row(width(grow=grow), Alignment.Start, justify=Alignment.Center, padding(PAGE_TOP, PAGE_X, PAGE_BOTTOM, PAGE_X),
+  # The panel lies over the page's right end, so the commit is in the room at its left
+  reuse!(v.scroll, Row(width(grow=grow), Alignment.Start, padding(PAGE_TOP, PAGE_X + right_w(e), PAGE_BOTTOM, PAGE_X),
     Column(width(px(v.wide)), Alignment.Start, child_gap=10px, name="Commit", top, body...)))
 end
 

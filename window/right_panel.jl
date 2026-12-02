@@ -75,8 +75,12 @@ side_band(e) = agent_shows(e) || above_page(e) == 0px ? 0px : 2 * (TOPBAR_H / 2 
 "How round the corners of the card of the panel at the right are: so their middle is the window's corners' middle, or 9px in full screen"
 side_round(e) = e.full_screen ? 9px : WINDOW_ROUND - SIDE_CARD_GAP
 
-"How the card of the panel at the right looks: as a panel over a SolidCraft design, with its colour, line, corners and shadow"
-side_look(e) = (background(RGBA(RGBA(colours.float).r, RGBA(colours.float).g, RGBA(colours.float).b, 0.97)), radius(side_round(e)),
+"""
+How the card of the panel at the right looks: as a panel over a SolidCraft
+design, with its colour, line, corners and shadow. The colour is solid, as the
+page's words lie under the card.
+"""
+side_look(e) = (background(colours.float), radius(side_round(e)),
                 border(1px, :solid, colours.line), shadow(0, 3, 14, RGBA(0, 0, 0, dark_page() ? 0.35 : 0.12)))
 
 """
@@ -94,9 +98,10 @@ right_view(e) = begin
 end
 
 """
-The panel at the right of the window, while the page has one. It keeps its
-width as it slides in and out from the right edge, so only its left part
-shows while it's partly out.
+The panel at the right of the window, while the page has one. It lies over
+the page, which keeps its width. The panel keeps its width as it slides in
+and out from the right edge, so only its left part shows while it's partly
+out.
 
 It's a card, as the panels over a SolidCraft design are: `SIDE_CARD_GAP` from
 the window's top, right and bottom edges, with its corners round about the

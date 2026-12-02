@@ -107,12 +107,12 @@ end
   words(r) = reduce(vcat, map(texts, collect(r.parts)), init=String[])
   @test "M" in words(line("notes.md"))
   @test "U" in words(line("new.md"))
-  # git's panel is at the right of the window, beside the list, and has what git says
+  # git's panel is at the right of the window, over the right end of the page, and has what git says
   p = e.nodes[(:git_panel, repo)]
   @test p isa K.GitPanel
   r, q = rect(v), rect(p)
   @test q !== nothing
-  @test K.num(q.left) >= K.num(r.left) + K.num(r.width) - 1
+  @test K.num(q.left) < K.num(r.left) + K.num(r.width) - 100
   # The panel is a card, 5px from the window's edge, with a line round it
   @test K.num(q.left) + K.num(q.width) ≈ 1100 - 5 - 1 atol=1
   @test sort!([k[2] for k in keys(p.rows) if k[1] == :change]) == ["Readme.md", "new.md", "notes.md", "src/deep/b.jl"]
@@ -121,9 +121,9 @@ end
   @test K.follow_words(G.state(repo)) == "Follows no other branch"
   # Each change has a tick box, which puts it in the next commit
   @test all(rel -> rect(e.nodes[(:file_tick, repo, rel)]) !== nothing, ["Readme.md", "new.md", "notes.md", "src/deep/b.jl"])
-  # The file's name in the top bar is over the middle of the list, not of the space beside the sidebar
+  # The file's name in the top bar is in the middle of the space between the sidebar and the panel
   t = rect(e.nodes[:title])
-  @test K.num(t.left) + K.num(t.width) / 2 ≈ K.num(r.left) + K.num(r.width) / 2 atol=40
+  @test K.num(t.left) + K.num(t.width) / 2 ≈ (K.num(K.side_w(e)) + K.num(q.left)) / 2 atol=40
   shot("git-page")
 end
 
@@ -180,7 +180,7 @@ end
   end
   page, q = rect(e.nodes[(:folder_page, src)]), rect(p)
   @test page !== nothing && q !== nothing
-  @test K.num(q.left) >= K.num(page.left) + K.num(page.width) - 1
+  @test K.num(q.left) < K.num(page.left) + K.num(page.width) - 100   # it lies over the page's right end
   # The panel is a card, 5px from the window's edge, with a line round it
   @test K.num(q.left) + K.num(q.width) ≈ 1100 - 5 - 1 atol=1
   @test sort!([k[2] for k in keys(p.rows) if k[1] == :change]) == ["Readme.md", "new.md", "notes.md", "src/deep/b.jl"]
@@ -278,14 +278,19 @@ end
   @test K.num(rect(b).left) > 1000   # at the right end
   @test K.tip(b) == "Hide git's panel"
   wide = K.num(rect(e.nodes[(:repo, repo)]).width)
+  at = rect(e.nodes[(:folder_table, repo)])
   click(middle(b))
+  # The page keeps its width while the panel slides away, so the list stays where it is
+  frames(1)
+  @test K.num(rect(e.nodes[(:repo, repo)]).width) == wide && rect(e.nodes[(:folder_table, repo)]).left == at.left
   @test !e.right
   sleep(K.SLIDE_TIME)
   frames()
   @test K.right_panel(e) == ()
   @test rect(e.nodes[(:git_panel, repo)]) === nothing
-  # The list has the room that the panel had
-  @test K.num(rect(e.nodes[(:repo, repo)]).width) > wide + 200
+  # The panel lay over the page, so the page and the list are as they were
+  @test K.num(rect(e.nodes[(:repo, repo)]).width) == wide
+  @test rect(e.nodes[(:folder_table, repo)]).left == at.left && rect(e.nodes[(:folder_table, repo)]).width == at.width
   @test K.tip(b) == "Show git's panel"
   # The bar has the button now, with git's icon
   @test only(K.right_part(e)) === b && b.icon == "git"
