@@ -25,7 +25,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon drag_window!
 @use "../markdown" words
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts shown
@@ -57,7 +57,8 @@ export GitDirectory, RepoView, GitPanel, follow_words, GIT_RUNS, send_command, S
        send_buttons, PULL_LIST, PULL_LIST_W, PULL_WAYS, PullMore, PullList, PullWay, PullEnvelope,
        pull_list_open, pull_target, open_pull_list!, apart_words, pull_way_words, sending_words,
        keep_saying!, send_from_palette!, push_branch!, pull_branch!, merge_branch!, rebase_branch!,
-       FileTick, committing, file_tick, tick_file!, commit_button, LOG_LEAST, tree_of_commits,
+       FileTick, committing, file_tick, tick_file!, commit_button, LOG_LEAST, LOG_FIRST, LOG_STEP, tree_of_commits, panel_commits,
+       ONE_LINE_H, ONE_LINE_LEAST, commit_row, ref_row, commit_left,
        OPEN_MOST, OPEN_ALL, CommitView, shown_commit, show_commit!, close_commit!, CommitLine,
        LANE_W, TREE_X, COMMIT_PAD, REF_H, dot_y, tree_colour, ref_boxes, bent_line, commit_line,
        file_tally, open_first!, file_changes, message_by, message_lines, commit_when, touched_words,
@@ -120,6 +121,7 @@ page_covers(e, d::GitDirectory) = own_git_page(e, d)
 # A folder in the repository has the panel of its repository, as its top folder has
 page_side(e, d::GitDirectory) = (root = repo_top(d); isempty(root) ? nothing : node!(() -> GitPanel(path=root), e, (:git_panel, root)))
 side_name(e, ::GitDirectory) = "git's panel"
+side_icon(e, ::GitDirectory) = "git"
 # A window that's opened on a repository shows its first page of text, which is often its Readme
 page_first(e, ::GitDirectory) = false
 
@@ -168,7 +170,24 @@ cursor(::RepoView) = :arrow
   path::String = ""
   rows::Dict{Any,PageRow} = Dict{Any,PageRow}()
   scroll::Scroll = Scroll(width(grow=grow), height(grow=grow))
+  wanted::Int = LOG_FIRST            # how many of the last commits it asks git for: more each time the list of them is scrolled near its end
+  log::Scroll = Scroll(width(grow=grow), height(preferred=LOG_LEAST, grow=grow), name="Log")   # the list of the last commits
+  tree::Tuple{Any,Vector{Git.TreeRow}} = (nothing, Git.TreeRow[])   # the last list of commits and the rows of its tree, worked out once for it
 end
+
+"The branch's name in the top row of git's panel, and the room round it, which moves the window when it's dragged"
+@def mutable struct PanelGrip <: SemanticUI
+  inside::Any = nothing   # what it shows, made new each frame
+end
+describe(g::PanelGrip) = g.inside
+onkey(g::PanelGrip, ::KeyPress{Keys.mouse_left}) = (w = window_of(g); w === nothing || drag_window!(w); handled)
+
+"How many of the last commits git's panel lists at first"
+const LOG_FIRST = 30
+"How many more commits git's panel asks for each time the list of them is scrolled near its end"
+const LOG_STEP = 50
+"How near the end of the list of commits in git's panel the scroll gets before the panel asks git for more"
+const LOG_AHEAD = 400px
 
 "What git's panel says under the branch's name, in words: the branch that it follows. The Pull and Push buttons say how many commits there are to pull and to push."
 follow_words(s) = !s.known ? "Asking git…" : isempty(s.follows) ? "Follows no other branch" : "Follows $(s.follows)"
@@ -602,8 +621,17 @@ end
 
 describe(p::GitPanel) = begin
   e = editor(p)
+  log = Git.commits(p.path, p.wanted)
+  # When the last frame showed the list of commits scrolled near its end, ask git for more, unless it gave fewer than
+  # it was asked for, which is all of them. Until it answers, the list stays as it is.
+  # The last frame's height of the list counts only when it laid out this same list of commits.
+  l = p.log
+  if p.tree[1] === log && length(log) >= p.wanted && l.content_height > 0px && l.offset + l.viewport >= l.content_height - LOG_AHEAD
+    p.wanted += LOG_STEP
+    log = Git.commits(p.path, p.wanted)
+  end
+  # After the commits are asked for, so the window draws again soon while git gets them
   s = watch_git!(e, p.path)
-  log = Git.commits(p.path, 30)
   changes = Git.changed(s)
   change(rel, kind) = begin
     path = joinpath(p.path, rel)
@@ -617,14 +645,23 @@ describe(p::GitPanel) = begin
         Box(label(basename(rel), 13px)), (isempty(dir) ? () : (Box(label(dir, 12px, color=colours.faint)),))...),
       Box(label(GIT_WORDS[kind], 12px, color=colours.faint)))
   end
+  # The branch's row is in the band at the top of the panel's card, level with the top bar's buttons, as
+  # a SolidCraft design's tabs are. It stays there while the rest scrolls. At its right end is the button
+  # that hides the panel, where the bar has it while the panel is hidden, so a second click shows it again.
+  band = side_band(e)
+  toggle = button(e, :right_panel, "git")
+  toggle.icon = "git"
+  # The rest of the row moves the window when it's dragged, as the top bar does
+  grip = node!(PanelGrip, e, (:git_grip, p.path))
+  grip.inside = Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, Box(label(s.known ? s.branch : "…", 15px, weight="Semibold")))
+  branch = Row(width(grow=grow), (band > 0px ? (height(band), padding(0px, 4px, 0px, 18px)) : (padding(4px, 4px, 0px, 18px),))...,
+               Alignment.Center, child_gap=8px, grip, send_buttons(e, p.path, s), toggle)
   # Nothing in the panel makes it wider than its column: a name that's too long is cut off at its edge
   # The panel fills its height, and the last commits take what the parts over them leave, so most of the time
   # only they scroll. When the changes leave the commits less than `LOG_LEAST`, the whole panel scrolls too.
-  reuse!(p.scroll, Column(width(grow=grow), height(grow=grow), Alignment.Start, padding(2px, 10px, 6px, 10px), clip_x=true, name="Git",
-    Column(width(grow=grow), Alignment.Start, padding(8px, 4px, 12px, 8px), child_gap=4px,
-      Row(width(grow=grow), child_gap=8px, Icon("git", size=15px, color=colours.dim),
-        Row(width(grow=grow), clip=true, Box(label(s.known ? s.branch : "…", 15px, weight="Semibold"))),
-        send_buttons(e, p.path, s)),
+  Column(width(grow=grow), height(grow=grow), Alignment.Start, branch,
+  reuse!(p.scroll, Column(width(grow=grow), height(grow=grow), Alignment.Start, padding(0px, 10px, 6px, 10px), clip_x=true, name="Git",
+    Column(width(grow=grow), Alignment.Start, padding(0px, 4px, 12px, 8px),
       Box(width(grow=grow), Alignment.Start, Text(follow_words(s), size=12px, family=SANS, color=colours.dim, wrap=WrapMode.words))),
     (isempty(changes) ? page_heading("Changes") :
      Row(width(grow=grow), Alignment.Center, child_gap=8px,
@@ -635,8 +672,9 @@ describe(p::GitPanel) = begin
     Box(height(14px)),
     page_heading("Last commits"),
     isempty(log) ? page_note(s.known ? "This repository has no commit yet." : "Asking git…") :
-      Scroll(width(grow=grow), height(preferred=LOG_LEAST, grow=grow), key=:git_log, name="Log",
-        Column(width(grow=grow), Alignment.Start, tree_of_commits(e, p.path, s, log)...))))
+      reuse!(p.log, Column(width(grow=grow), Alignment.Start, panel_commits(p, s, log)...,
+        # The older commits that the panel asked for come in under the ones it has
+        (length(log) < p.wanted && Git.loading(p.path, p.wanted) ? (page_note("Asking git for older commits…"),) : ())...)))))
 end
 
 "How tall the last commits of git's panel are at the least, in their own scroll. The panel scrolls when its other parts leave them less."
@@ -645,12 +683,21 @@ const LOG_LEAST = 300px
 """
 The lines of git's panel for the commits `log` of the repository at `root`,
 with the tree that they make at their left: see `CommitLine`. `s` is what git
-says of the repository, for the branch that's checked out.
+says of the repository, for the branch that's checked out. With `room`, the
+width of the panel's list, a commit is on one line when its words have
+`ONE_LINE_LEAST` beside the tree.
 """
-tree_of_commits(e, root, s, log) = begin
-  rows = Git.tree(log)
+tree_of_commits(e, root, s, log; rows=Git.tree(log), room=0px) = begin
   lanes = maximum(r -> r.lanes, rows)
-  [commit_line(e, root, c, r, lanes, s.branch) for (c, r) in zip(log, rows)]
+  words = room - commit_left(lanes) - ONE_LINE_END
+  [commit_line(e, root, c, r, lanes, s.branch, words >= ONE_LINE_LEAST ? num(words) : 0.0) for (c, r) in zip(log, rows)]
+end
+
+"The lines of git's panel `p` for the commits `log`, as wide as its list. The tree of a list is worked out once."
+panel_commits(p::GitPanel, s, log) = begin
+  p.tree[1] === log || (p.tree = (log, Git.tree(log)))
+  # The list is the card's inside less the panel's padding at each side
+  tree_of_commits(editor(p), p.path, s, log, rows=p.tree[2], room=side_inner(editor(p)) - 20px)
 end
 
 cursor(::GitPanel) = :arrow
@@ -724,8 +771,8 @@ on the commit that shows shows the repository's files again.
 
 At its left is its part of the tree that the commits make, as `git log
 --graph` draws it: a dot for the commit, in the lane of its branch, and the
-lines that go down from it to the commits that it was made on. A merge has a
-smaller dot, and the commit that's checked out has a ring round its dot. Each
+lines that go down from it to the commits that it was made on. A merge's dot
+is a ring, and the commit that's checked out has a ring round its dot. Each
 branch has a colour of its own. The branches and the tags that are at the
 commit are over its first line, in its colour: a branch here is filled in, and
 a branch of another copy, like origin/main, has a line round it.
@@ -736,6 +783,7 @@ a branch of another copy, like origin/main, has a line round it.
   row::Git.TreeRow = Git.TreeRow()   # its row of the tree
   lanes::Int = 1                     # how many lanes the tree of the panel's commits has, so each commit's words start at one place
   branch::String = ""                # the branch that's checked out
+  room::Float64 = 0.0                # how wide its words can be on one line, in px, or 0 for a commit over lines: see `commit_row`
 end
 
 "How far apart the lanes of the tree of commits are, in px"
@@ -751,38 +799,120 @@ const REF_H = 18.0
 How far down the line of `l` its dot is, in px: level with the middle of the
 boxes of its branches, or with the middle of its first line of words
 """
-dot_y(l::CommitLine) = COMMIT_PAD + (isempty(l.commit.refs) ? num(skia_cap_height(label("A", 13px))) / 2 : REF_H / 2)
+dot_y(l::CommitLine) = l.room > 0 ? num(ONE_LINE_H) / 2 :
+  COMMIT_PAD + (isempty(l.commit.refs) ? num(skia_cap_height(label("A", 13px))) / 2 : REF_H / 2)
+
+"How far the words of a commit in a tree of `lanes` lanes start from the left edge of its line: right of the tree's last lane"
+commit_left(lanes) = px(TREE_X + LANE_W * (lanes - 0.5) + 8)
 
 "The colour of the branch `k` in the tree of commits: the colours of a chart's columns, in turn"
 tree_colour(k) = (c = series_colours(); c[mod1(k, length(c))])
 
-"The branches and the tags at the commit of `l`, as little boxes in a row"
-ref_boxes(l::CommitLine) = begin
+"The weight of the name of the branch or tag `r` over a commit of `l`: the branch that's checked out is bold"
+ref_weight(l::CommitLine, r) = Git.ref_kind(r) == :branch && Git.ref_name(r) == l.branch ? "Bold" : "Semibold"
+
+"The branches and the tags `refs` at the commit of `l`, as little boxes in a row. A row that's too long is cut off at its end."
+ref_boxes(l::CommitLine, refs=l.commit.refs, size=width(grow=grow)) = begin
   colour = tree_colour(l.row.hue)
   box(r) = begin
     kind = Git.ref_kind(r)
-    name = Git.ref_name(r)
-    words = label(name, 11px, color=colour, weight=kind == :branch && name == l.branch ? "Bold" : "Semibold")
+    words = label(Git.ref_name(r), 11px, color=colour, weight=ref_weight(l, r))
     kind == :branch ? Box(height(REF_H * px), padding(6px, 0px), radius(4px), background(tint(colour, 0.16)), words) :
     kind == :tag ? Row(height(REF_H * px), padding(6px, 0px), radius(4px), child_gap=3px, border(1px, :solid, tint(colour, 0.45)),
                        Icon("tag", size=10px, color=colour), words) :
     Box(height(REF_H * px), padding(6px, 0px), radius(4px), border(1px, :solid, tint(colour, 0.45)), words)
   end
-  Row(width(grow=grow), clip=true, child_gap=4px, Alignment.Center, map(box, l.commit.refs)...)
+  Row(size, clip=true, child_gap=4px, Alignment.Center, map(box, refs)...)
 end
 
+"""
+The branches and tags at the commit of `l` that fit in `most`, as a row of
+boxes, and how wide it is. Those that don't fit are a count after the others,
+like +2. The first is always there, cut off at its end if it has to be. It's
+an empty tuple for a commit with none.
+"""
+ref_row(l::CommitLine, most) = begin
+  refs = l.commit.refs
+  isempty(refs) && return ((), 0px)
+  shown, used = String[], 0px
+  for (k, r) in enumerate(refs)
+    wide = ref_wide(l, r) + (k > 1 ? 4px : 0px)
+    k > 1 && used + wide + (k < length(refs) ? 24px : 0px) > most && break
+    push!(shown, r)
+    used += wide
+  end
+  hidden = length(refs) - length(shown)
+  more = hidden > 0 ? measure(Face(SANS, "", 11px, colours.faint, false), "+$hidden") + 4px : 0px
+  ((Row(Alignment.Center, child_gap=4px, ref_boxes(l, shown, fixed(min(used, most))),
+      (hidden > 0 ? (label("+$hidden", 11px, color=colours.faint),) : ())...),), min(used, most) + more)
+end
+
+"How wide the box of the branch or tag `r` at the commit of `l` is, as `ref_boxes` makes it"
+ref_wide(l::CommitLine, r) = begin
+  kind = Git.ref_kind(r)
+  # The padding at each side, and the line round a box that isn't filled in, and a tag's icon
+  px(ceil(num(measure(Face(SANS, ref_weight(l, r), 11px, colours.ink, false), Git.ref_name(r))))) + 12px +
+    (kind == :branch ? 0px : 2px) + (kind == :tag ? 13px : 0px)
+end
+
+"How tall a commit on one line is in git's panel"
+const ONE_LINE_H = 32px
+"How much room a commit on one line has at its right end, clear of the scrollbar"
+const ONE_LINE_END = 12px
+"The least width of the words of a commit on one line in git's panel, beside the tree: with less the words go over lines"
+const ONE_LINE_LEAST = 360px
+"How wide the room for when a commit on one line was made is, so the hashes after it line up"
+const AGO_W = 62px
+"How wide the round mark of a commit's author is"
+const AUTHOR_W = 18px
+
 describe(l::CommitLine) = begin
+  l.room > 0 && return commit_row(l)
   c = l.commit
   on = shown_commit(editor(l), l.root) == c.hash
   # The words start right of the tree's last lane. The first line can be long, so it wraps in the panel's width.
-  left = px(TREE_X + LANE_W * (l.lanes - 0.5) + 8)
   # A Text's box ends at the foot of its last line's capitals, so the line under the
   # words is 8px lower than that, or the tails of g and y would touch it
-  Column(width(grow=grow), padding(COMMIT_PAD * px, 8px, COMMIT_PAD * px, left), radius(6px), child_gap=5px, Alignment.Start, name="Commit",
+  Column(width(grow=grow), padding(COMMIT_PAD * px, 8px, COMMIT_PAD * px, commit_left(l.lanes)), radius(6px), child_gap=5px, Alignment.Start, name="Commit",
          background(on ? colours.active : ishovered(l) ? colours.hover : clear),
-    (isempty(c.refs) ? () : (ref_boxes(l),))...,
+    ref_row(l, side_inner(editor(l)) - 20px - commit_left(l.lanes) - 8px)[1]...,
     Box(width(grow=grow), Alignment.Start, Text(c.subject, size=13px, family=SANS, color=colours.ink, wrap=WrapMode.words)),
-    Box(padding(3px, 0px, 0px, 0px), label(c.hash * "  ·  " * c.author * "  ·  " * Git.ago(c.time), 11px, color=colours.faint)))
+    # The line under it is cut off at the panel's edge, so a long name doesn't make the list wider than the panel
+    Box(width(grow=grow), padding(3px, 0px, 0px, 0px), Alignment.Start, clip_x=true,
+      label(c.hash * "  ·  " * c.author * "  ·  " * Git.ago(c.time), 11px, color=colours.faint)))
+end
+
+"""
+A commit on one line, as a row of a table, when git's panel is wide enough: its
+branches and tags, its first line cut short with … to fit, the round mark of
+its author, when it was made, and its hash.
+"""
+commit_row(l::CommitLine) = begin
+  c = l.commit
+  on = shown_commit(editor(l), l.root) == c.hash
+  hash_face = Face(CODE_FONT, CODE_STYLE, 11px, colours.faint, false)
+  ends = AUTHOR_W + AGO_W + measure(hash_face, c.hash) + 3 * 8px
+  room = px(l.room) - ends
+  # The branches and tags take half the room at most, and the first line the rest
+  refs, used = ref_row(l, room / 2)
+  # The first line has the room that the others leave, so the parts after it line up in every row
+  words = room - (isempty(refs) ? 0px : used + 8px)
+  Row(width(grow=grow), height(ONE_LINE_H), padding(0px, ONE_LINE_END, 0px, commit_left(l.lanes)), radius(6px), child_gap=8px,
+      Alignment.Center, name="Commit", background(on ? colours.active : ishovered(l) ? colours.hover : clear),
+    refs...,
+    Box(width(preferred=words, grow=grow), Alignment.Start, clip_x=true, label(elide(c.subject, 13px, words), 13px)),
+    author_mark(c.author),
+    Row(width(AGO_W), justify=Alignment.End, label(Git.ago(c.time), 11px, color=colours.faint)),
+    Text(c.hash, size=11px, family=CODE_FONT, subfamily=CODE_STYLE, color=colours.faint, wrap=WrapMode.none))
+end
+
+"The round mark of the author `who` of a commit on one line: the first letter of the name, in a colour of the name's own"
+author_mark(who) = begin
+  colour = tree_colour(Int(hash(who) % 64) + 1)
+  # The letter's Text is as wide as the circle, so it's centred in its own box
+  Row(fixed(AUTHOR_W), height(AUTHOR_W), radius(AUTHOR_W / 2), background(tint(colour, 0.22)), Alignment.Center,
+    Text(isempty(who) ? "?" : uppercase(string(first(who))), size=10px, family=SANS, subfamily="Semibold", color=colour,
+         align=TextAlign.Center, wrap=WrapMode.none))
 end
 
 """
@@ -826,8 +956,17 @@ draw(ctx, size, ui::ConcreteRect, l::CommitLine) = begin
       bent_line(ctx, a == b ? [(x(a), y), (x(a), bottom)] : [(x(a), y), (x(b), y), (x(b), bottom)], tree_colour(k), 1.5)
     end
     colour = tree_colour(r.hue)
-    paint = ink(colour)
-    Skia.sk_canvas_draw_circle(ctx, Float32(x(r.lane)), Float32(y), Float32(length(l.commit.parents) > 1 ? 2.5 : 4.0), paint)
+    if length(l.commit.parents) > 1
+      # A merge's dot is a ring, filled with the panel's colour so the lines through it stop at its edge
+      paint = ink(colours.float)
+      Skia.sk_canvas_draw_circle(ctx, Float32(x(r.lane)), Float32(y), Float32(4.0), paint)
+      Skia.sk_paint_delete(paint)
+      paint = ink(colour, 1.5)
+      Skia.sk_canvas_draw_circle(ctx, Float32(x(r.lane)), Float32(y), Float32(3.25), paint)
+    else
+      paint = ink(colour)
+      Skia.sk_canvas_draw_circle(ctx, Float32(x(r.lane)), Float32(y), Float32(4.0), paint)
+    end
     Skia.sk_paint_delete(paint)
     if l.commit.head
       paint = ink(colour, 1.5)
@@ -846,9 +985,9 @@ The line of git's panel for the commit `c` of the repository at `root`, with
 its row `row` of the tree of `lanes` lanes. `branch` is the branch that's
 checked out.
 """
-commit_line(e, root, c, row=Git.TreeRow(), lanes=1, branch="") = begin
+commit_line(e, root, c, row=Git.TreeRow(), lanes=1, branch="", room=0.0) = begin
   l = node!(() -> CommitLine(root=root), e, (:commit_line, root, c.hash))
-  l.commit, l.row, l.lanes, l.branch = c, row, lanes, branch
+  l.commit, l.row, l.lanes, l.branch, l.room = c, row, lanes, branch, room
   l
 end
 

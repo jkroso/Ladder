@@ -9,7 +9,8 @@
 @use "../page/editing" exports...
 
 @use "./fill_view" filled
-export MAC_BUTTONS_W, RIGHT_W, cleared, clearing, mac_buttons_room, right_part, right_slid,
+@use Colors: RGBA
+export MAC_BUTTONS_W, RIGHT_W, RIGHT_WIDEST, SIDE_CARD_GAP, side_round, side_look, cleared, clearing, mac_buttons_room, right_part, right_slid,
        right_sliding, screen_tick!, RightSlide, toggle_right!
 
 # --- the panel at the right ---------------------------------------------------------------
@@ -20,7 +21,9 @@ export MAC_BUTTONS_W, RIGHT_W, cleared, clearing, mac_buttons_room, right_part, 
 # and shows it again. It slides as the sidebar does. Whether it shows is a
 # setting: each window shows it or none does, and so does the next window.
 
-const RIGHT_W = 340px   # how wide the panel at the right is, in a window that has room for it
+const RIGHT_W = 340px        # how wide the panel at the right is, in a window of usual width
+const RIGHT_WIDEST = 480px   # how wide it gets in a wide window, where it takes a smaller share of the room
+const SIDE_CARD_GAP = 5px    # between the panel's card and the window's top, right and bottom edges, as round a SolidCraft design's panels
 
 "What a window keeps of the panel at its right, between frames"
 @def mutable struct RightSlide
@@ -43,14 +46,38 @@ add_command!(toggle_right!, name=:right_panel, title="Show or hide the panel at 
 BUTTONS[:right_panel] = (run=toggle_right!, tip=e -> (e.right ? "Hide " : "Show ") * (agent_shows(e) ? "the outline" : side_name(e, page_object(e))),
                          off=e -> false, strong=false, on=e -> e.right)
 
-"How wide the panel at the right is when it's open. A narrow window makes it narrower, so the page keeps room beside it."
+"""
+How wide the panel at the right is when it's open. It takes 40% of the room
+beside the sidebar, up to `RIGHT_W`, so a narrow window keeps room for the page.
+A wide window gives it 30% of the room, up to `RIGHT_WIDEST`, where git's panel
+has room for a commit on one line: see `ONE_LINE_LEAST`.
+"""
 right_w(e) = begin
   w, _ = window_size(e)
   # The outline of agent mode is narrower than a panel, and a narrow window makes it narrower still
   agent_shows(e) && return px(round(num(min(OUTLINE_W, w * 0.22))))
   left = lowered(e) === nothing ? side_w(e) : 0px
-  px(round(num(clamp((w - left) * 0.4, 200px, RIGHT_W))))
+  room = w - left
+  px(round(num(clamp(max(min(room * 0.4, RIGHT_W), min(room * 0.3, RIGHT_WIDEST)), 200px, RIGHT_WIDEST))))
 end
+
+"How wide the inside of the card of the panel at the right is, when it's open: see `right_panel`"
+side_inner(e) = right_w(e) - SIDE_CARD_GAP - 2px
+
+"""
+How tall the band at the top of the card of the panel at the right is, whose
+middle is level with the top bar's buttons. The panel puts its first row there,
+as a SolidCraft design puts its tabs, and leaves the bar's button at the right
+end room. It's none while the bar hides, and in agent mode.
+"""
+side_band(e) = agent_shows(e) || above_page(e) == 0px ? 0px : 2 * (TOPBAR_H / 2 - SIDE_CARD_GAP - 1px)
+
+"How round the corners of the card of the panel at the right are: so their middle is the window's corners' middle, or 9px in full screen"
+side_round(e) = e.full_screen ? 9px : WINDOW_ROUND - SIDE_CARD_GAP
+
+"How the card of the panel at the right looks: as a panel over a SolidCraft design, with its colour, line, corners and shadow"
+side_look(e) = (background(RGBA(RGBA(colours.float).r, RGBA(colours.float).g, RGBA(colours.float).b, 0.97)), radius(side_round(e)),
+                border(1px, :solid, colours.line), shadow(0, 3, 14, RGBA(0, 0, 0, dark_page() ? 0.35 : 0.12)))
 
 """
 What the panel at the right shows for the page, or nothing when the page has
@@ -70,6 +97,12 @@ end
 The panel at the right of the window, while the page has one. It keeps its
 width as it slides in and out from the right edge, so only its left part
 shows while it's partly out.
+
+It's a card, as the panels over a SolidCraft design are: `SIDE_CARD_GAP` from
+the window's top, right and bottom edges, with its corners round about the
+same middle as the window's. Its first row is in the band at its top, level
+with the top bar's buttons: see `side_band`. In agent mode it's the outline,
+on the window's glass from under the top bar down, as the agent's pane is.
 """
 right_panel(e) = begin
   shows = right_opened(e)
@@ -79,19 +112,41 @@ right_panel(e) = begin
   right_sliding(e) && redraw_in!(e, 0)
   wide = right_w(e)
   # In agent mode the window's glass shows behind the outline, as it does behind the agent's pane
-  glassy = agent_shows(e)
-  (Row(fixed(wide * shows), height(grow=grow), Alignment.Start, clip=true,
-     Column(fixed(wide), height(grow=grow), Alignment.Start, background(glassy ? clear : colours.panel), name="Side",
-            border(glassy ? 0px : 1px, :solid, colours.line)[:left],
-       Box(width(grow=grow), height(max(above_page(e), SIDE_GAP))),   # under the top bar
-       own)),)
+  agent_shows(e) && return (Row(fixed(wide * shows), height(grow=grow), Alignment.Start, clip=true,
+                              Column(fixed(wide), height(grow=grow), Alignment.Start, name="Side",
+                                Box(width(grow=grow), height(max(above_page(e), SIDE_GAP))),   # under the top bar
+                                own)),)
+  gap = SIDE_CARD_GAP
+  # While the bar hides, the panel's first row has no band to go in, so it starts as near the top as the sidebar's list
+  over = side_band(e) > 0px ? () : (Box(width(grow=grow), height(SIDE_GAP - gap)),)
+  # Only a panel that's sliding is cut off, so the card's shadow shows at its left the rest of the time
+  (Row(fixed(wide * shows), height(grow=grow), Alignment.Start, clip=shows < 1,
+     Column(fixed(wide), height(grow=grow), Alignment.Start, padding(gap, gap, gap, 0px),
+       Column(width(grow=grow), height(grow=grow), Alignment.Start, clip=true, side_look(e)..., name="Side",
+         over..., own))),)
 end
 
 "What the button that hides the panel at the right calls the panel of `o`"
 side_name(e, o) = "the panel"
 
-"The button at the right end of the top bar that hides the panel at the right and shows it, while the page has a panel"
-right_part(e) = right_view(e) === nothing ? () : (button(e, :right_panel, "layout-sidebar-reverse"),)
+"The icon of the button that shows and hides the panel at the right of the page of `o`, like git's for a repository's panel"
+side_icon(e, o) = "layout-sidebar-reverse"
+
+"""
+The button at the right end of the top bar that shows the panel at the right,
+while the page has a panel that's hidden. While the panel shows, the button is
+at the right end of the panel's first row, in the same place: see
+`side_band`. In agent mode it's always in the bar, and shows and hides the
+outline.
+"""
+right_part(e) = begin
+  right_view(e) === nothing && return ()
+  agent = agent_shows(e)
+  !agent && e.right && return ()
+  b = button(e, :right_panel, "layout-sidebar-reverse")
+  b.icon = agent ? "layout-sidebar-reverse" : side_icon(e, page_object(e))
+  (b,)
+end
 
 """
 Notice when the window starts or stops filling a screen of its own, as the

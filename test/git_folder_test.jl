@@ -113,7 +113,8 @@ end
   r, q = rect(v), rect(p)
   @test q !== nothing
   @test K.num(q.left) >= K.num(r.left) + K.num(r.width) - 1
-  @test K.num(q.left) + K.num(q.width) ≈ 1100 atol=1
+  # The panel is a card, 5px from the window's edge, with a line round it
+  @test K.num(q.left) + K.num(q.width) ≈ 1100 - 5 - 1 atol=1
   @test sort!([k[2] for k in keys(p.rows) if k[1] == :change]) == ["Readme.md", "new.md", "notes.md", "src/deep/b.jl"]
   # The long first line of the commit wraps, so it doesn't push the lines of the panel past its edge
   @test all(x -> K.num(rect(x).left) + K.num(rect(x).width) <= K.num(q.left) + K.num(q.width) + 0.5, values(p.rows))
@@ -143,7 +144,8 @@ end
   K.go_back!(e)
   frames()
   @test e.buf.path == repo
-  @test K.right_part(e) != ()
+  # The panel shows again, and it has the button that hides it, so the bar has none
+  @test K.right_view(e) !== nothing && K.right_part(e) == ()
   # A folder opens in the page, as its own table, and the sidebar lists it
   click(middle(tb.rows[(:item, joinpath(repo, "src"))]))
   src = joinpath(repo, "src")
@@ -162,8 +164,8 @@ end
   # The panel is the repository's own, with every change in the repository
   p = e.nodes[(:git_panel, repo)]
   @test K.right_view(e) === p
-  @test K.right_part(e) != ()
-  # The button that hides it is at the right end of the top bar, as it is over the repository's page
+  # The button that hides it is at the right end of the panel's top row, as it is beside the repository's page
+  @test K.right_part(e) == ()
   b = e.nodes[:right_panel]
   @test rect(b) !== nothing && K.num(rect(b).left) > 1000
   @test K.tip(b) == "Hide git's panel"
@@ -179,7 +181,8 @@ end
   page, q = rect(e.nodes[(:folder_page, src)]), rect(p)
   @test page !== nothing && q !== nothing
   @test K.num(q.left) >= K.num(page.left) + K.num(page.width) - 1
-  @test K.num(q.left) + K.num(q.width) ≈ 1100 atol=1
+  # The panel is a card, 5px from the window's edge, with a line round it
+  @test K.num(q.left) + K.num(q.width) ≈ 1100 - 5 - 1 atol=1
   @test sort!([k[2] for k in keys(p.rows) if k[1] == :change]) == ["Readme.md", "new.md", "notes.md", "src/deep/b.jl"]
   shot("git-folder-panel")
   # A folder further down has it too
@@ -266,7 +269,7 @@ end
   @test marks(joinpath(repo, "src", "deep", "b.jl")) == ["M"]
 end
 
-@testset "the button at the right end of the top bar hides git's panel, and shows it again" begin
+@testset "the button at the right end of git's panel hides it, and the one at the right end of the top bar shows it again" begin
   K.go_folder!(e, repo)
   K.show_beside!(e, repo)
   settle()
@@ -284,6 +287,8 @@ end
   # The list has the room that the panel had
   @test K.num(rect(e.nodes[(:repo, repo)]).width) > wide + 200
   @test K.tip(b) == "Show git's panel"
+  # The bar has the button now, with git's icon
+  @test only(K.right_part(e)) === b && b.icon == "git"
   shot("git-panel-hidden")
   # The palette has the command too
   @test K.works_here(e, Val(:right_panel))

@@ -388,8 +388,17 @@ first, as git last gave them. They're the commits of every branch, the ones
 that git has from other copies too, like `origin/main`. A commit always comes
 before the commits that it was made on.
 """
-commits(root::AbstractString, n::Integer=30) =
-  kept(read_log, LOGS, (String(root), Int(n)), root, `log -n $n --date-order --decorate=full --branches --remotes HEAD --pretty=format:$LOG_FORMAT`, Commit[])
+commits(root::AbstractString, n::Integer=30) = begin
+  key = (String(root), Int(n))
+  got = kept(read_log, LOGS, key, root, `log -n $n --date-order --decorate=full --branches --remotes HEAD --pretty=format:$LOG_FORMAT`, Commit[])
+  LOGS[key].at > 0 && return got
+  # Until git answers, the list that a question for fewer commits got, so a list that grows keeps what it showed
+  fewer = [k[2] for (k, a) in LOGS if k[1] == key[1] && k[2] < key[2] && a.at > 0]
+  isempty(fewer) ? got : LOGS[(key[1], maximum(fewer))].value
+end
+
+"True until git has answered the question for the last `n` commits of the repository whose top folder is `root`"
+loading(root::AbstractString, n::Integer) = (a = get(LOGS, (String(root), Int(n)), nothing); a === nothing || a.at == 0)
 
 "How many gits that were started here still run"
 running() = count(a -> a.running, values(STATES)) + count(a -> a.running, values(LOGS)) + count(a -> a.running, values(SHOWS))

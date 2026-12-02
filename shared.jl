@@ -13,7 +13,7 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        chip_words, choice_input, choose!, choosing_tick!, chosen, draw_drag, hush!, key_given!, locate, marks,
        more_words, name_row!, own_button, stop_choosing!, theme!, turn!, works_here, step!, locked, asks,
        add_to_favourites!, page_covers, remove_from_favourites!, choices_for, typed_as, put_back!, runs_at_once,
-       sidenote, worded, matter_view, on_own_page, table_view, web_kind, table_item, page_side, page_outline, side_name,
+       sidenote, worded, matter_view, on_own_page, table_view, web_kind, table_item, page_side, page_outline, side_name, side_icon,
        page_back!, wide_words, chip_click, chip_kind, chip_start, look!, look_of, put_look!, shown_at, drag!,
        hint, head_in_charge, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
        page_bottom, holds_words, move!, open_palette!, show_code!,
@@ -265,6 +265,9 @@ function page_outline end
 
 "What the button that hides the panel at the right calls the panel of `o`"
 function side_name end
+
+"The icon of the button that shows and hides the panel at the right of the page of `o`"
+function side_icon end
 
 "Take a step back in what `page_view` gives for `o`, before the window shows the file that showed before"
 function page_back! end

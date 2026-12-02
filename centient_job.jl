@@ -364,13 +364,16 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   end
   part == :right && return Box()   # the bar is in one piece, so its right end is in the TopBar
   inpage && return Row(fixed(left + room), height(bh), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., start, mark(nothing)...)
-  Row(width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e),
+  # A panel at the right has the button that hides it in its own top row, out of agent mode: see `right_part`. So
+  # the bar ends where the panel starts, and the panel's top row takes the clicks under the rest.
+  short = !dark && beside > 0px
+  Row(short ? fixed(wide) : width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e),
     mark(inks[1])...,
     start,
     mark(inks[2])...,
     with_colours(() -> Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true, (on_pane ? () : (crumb,))...), inks[2]),
     mark(inks[3])...,
-    Row(fixed(side + beside), height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), bar_ends(side)...),
+    Row(fixed(side + (short ? 0px : beside)), height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), bar_ends(side)...),
     mark(nothing)...)
 end
 

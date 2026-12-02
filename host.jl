@@ -27,7 +27,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        run_place, value_text, usual_module, own_units, remote_src, finding, todo_at, link_on,
        close_find!, took, keep_got!, get_page!, site_shows!, browser_path, page_online,
        changed_here, fetched, email_head!, email_shows, ismouse, file_menu!, page_html, new_page!,
-       build_editor, news_look, web_page_kind, rename!, renaming, copy_text!, renamer, right_w,
+       build_editor, news_look, web_page_kind, rename!, renaming, copy_text!, renamer, right_w, side_inner, side_band,
        lens_shapes, theirs, right_opened, in_focus, right_view, commit_talk, ask_talk!, page_module,
        detail_view, type_brief, line_rect, declared, detail_wide, sandbox, coloured, show_method!,
        code_blocks, select_all!, add_block!, sources_tick!, from_pick_tick!, page_span, isword,
@@ -528,6 +528,12 @@ function renamer end
 
 "How wide the panel at the right is when it's open"
 function right_w end
+
+"How wide the inside of the card of the panel at the right is, when it's open"
+function side_inner end
+
+"How tall the band at the top of the card of the panel at the right is, level with the top bar's buttons, where the panel puts its first row"
+function side_band end
 
 "The outline of a list and what it hangs over, as the places along it, and the outline of what's filled with the list's colour"
 function lens_shapes end
