@@ -125,8 +125,8 @@ end
   # It's at the bottom right of the window, as wide as a toast is
   r = rect(K.node!(K.Toasts, e, :toasts))
   @test r.width == K.TOAST_W && r.left + r.width == 900px - K.TOAST_EDGE && r.top + r.height == 700px - K.TOAST_EDGE
-  # It stays after the time that the words of a command show for, since it can fail before the window opens
-  K.STARTUP[] = (words, since - K.STARTUP_SHOWS - 1)
+  # It stays after the time that a toast of news shows for, since it can fail before the window opens
+  K.STARTUP[] = (words, since - K.NEWS_LASTS - 1)
   frame(w); frame(w)
   @test shown()
   # A click on its × closes it, and it doesn't come back

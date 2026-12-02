@@ -549,7 +549,7 @@ shown_at(e, h::HeadingLine) = line_rect(e, h.line)
 
 """
 Say how many words the page has, how many characters, and how long it takes
-to read, under the top bar for a while. Front matter says things about a
+to read, in a toast for a while. Front matter says things about a
 document, so the count leaves it out.
 """
 word_count(e) = begin

@@ -12,12 +12,11 @@
 @use "./toasts" exports...
 @use "./commands" exports...
 @use "./update" => Update
-@use "../folders/git_page" said_result
 
-export STARTUP, STARTUP_FOLDER, STARTUP_SHOWS, STARTUP_TASK, page_commands, result_tick!, startup_text,
-       startup_tick!, stopped_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
+export STARTUP, STARTUP_FOLDER, STARTUP_TASK, page_commands, startup_text,
+       startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
        startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
-       install_extension!, install_tick!, INSTALL_TASK, INSTALL_NOTICE, INSTALL_CLONE
+       install_extension!, install_tick!, INSTALL_TASK, INSTALL_CLONE
 
 # --- the startup page ------------------------------------------------------------------
 #
@@ -88,7 +87,6 @@ end
 
 "What failed in the code of the startup page when Ladder started, or \"\", and when Ladder started"
 const STARTUP = Ref(("", 0.0))
-const STARTUP_SHOWS = 12.0   # seconds that the window says what a command of the page gave back
 const STARTUP_TASK = Ref{Any}(nothing)
 const STARTUP_READY_TO_FLUSH = Threads.Atomic{Bool}(false)
 const STARTUP_PARTIAL_FLUSH = Threads.Atomic{Bool}(false)
@@ -550,7 +548,6 @@ add_startup_extension!(page::AbstractString, spec::AbstractString) = begin
 end
 
 const INSTALL_TASK = Ref{Any}(nothing)
-const INSTALL_NOTICE = Ref(("", 0.0))
 const INSTALL_CLONE = Ref{Any}(nothing)
 
 "Finish installing `choice` on thread 1 after its repository is on disk: load, start, and add its toggle to `startup.md`."
@@ -578,10 +575,8 @@ finish_install_extension!(choice::ExtensionChoice) = begin
     refresh_after_startup!()
     x = Update.extensions_updater[]
     x === nothing || Update.look!(x)
-    untoast!(:install_extension)
-    INSTALL_NOTICE[] = (started ? "Installed $repo." : "Installed $repo in settings/extensions.", time())
+    news!(:install_extension, "", started ? "Installed $repo." : "Installed $repo in settings/extensions.")
   catch err
-    INSTALL_NOTICE[] = ("", 0.0)
     toast!(:install_extension, "Couldn't install $repo", trouble(err))
   end
   foreach(ed -> redraw_in!(ed, 0), editors)
@@ -597,15 +592,15 @@ install_extension!(e, extension::ExtensionChoice) = begin
   pair === nothing && error("Not a GitHub repository: $(extension.spec)")
   user, repo = pair
   if INSTALL_TASK[] !== nothing
-    INSTALL_NOTICE[] = ("Already installing an extension…", time())
+    news!(:install_busy, "", "Already installing an extension…")
     return nothing
   end
   if isdir(joinpath(Kip.repos, user, repo))
     finish_install_extension!(extension)
     return nothing
   end
-  untoast!(:install_extension)
-  INSTALL_NOTICE[] = ("Installing $repo…", time())
+  # The toast stays until the extension is installed, or a toast says why it couldn't be
+  news!(:install_extension, "", "Installing $repo…", lasts=Inf)
   cloner = something(INSTALL_CLONE[], Kip.getrepo)
   INSTALL_TASK[] = Threads.@spawn begin
     err = try
@@ -635,7 +630,6 @@ install_tick!(e) = begin
         (ExtensionChoice("", "", ""), ex)
       end
       if err !== nothing
-        INSTALL_NOTICE[] = ("", 0.0)
         name = isempty(choice.name) ? "extension" : basename(choice.spec)
         toast!(:install_extension, "Couldn't install $name", trouble(err))
       else
@@ -645,7 +639,6 @@ install_tick!(e) = begin
       redraw_in!(e, 0.1)
     end
   end
-  stopped_tick!(e, :install_extension, INSTALL_NOTICE[]...)
 end
 
 # --- a page's own commands ---
@@ -655,7 +648,7 @@ end
 # chips, as they are for a command of Ladder's own, so it needs a type for
 # each that the palette can ask for, like `invoice(client::String,
 # hours::Number)`. Its documentation says what it does. What it gives back
-# shows under the top bar for a while.
+# shows in a toast for a while.
 
 """
 The functions that the Julia code of the page that `e` shows made, as
@@ -683,9 +676,6 @@ page_commands(e) = begin
   out
 end
 
-"Say what a command of the page gave back, under the top bar, for a while"
-result_tick!(e) = (r = said_result(e); r === nothing || stopped_tick!(e, :result, r...))
-
 "Finish background startup on thread 1, then show toasts for startup/folder page errors and command results"
 startup_tick!(e) = begin
   if STARTUP_LOADING[]
@@ -706,24 +696,4 @@ startup_tick!(e) = begin
   end
   install_tick!(e)
   toasts_tick!(e)
-  result_tick!(e)
-end
-
-"Say `words` under the top bar for a while after the time `since`. `key` names what failed, and \"\" says nothing."
-stopped_tick!(e, key::Symbol, words, since) = begin
-  win = window_of(e)
-  (isempty(words) || win === nothing || get(e.nodes, (key, :told), 0.0) == since) && return
-  left = STARTUP_SHOWS - (time() - since)
-  if left <= 0
-    close_popup!(win, key)
-    e.nodes[(key, :told)] = since
-  else
-    # The words look as a tooltip does, under the middle of the top bar
-    wide, _ = window_size(e)
-    spot = (wide / 2, 0px, 1px, max(bar_bottom(e) - 8px, 0px))
-    popup!(win, Bubble(content=Box(padding(8px, 5px), label(words, 12px, color=TIP_INK)), target=spot),
-           anchor=spot, placement=:bottom, gap=6px, key=key, input=false)
-    redraw_in!(e, left)
-  end
-  nothing
 end

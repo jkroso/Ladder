@@ -26,7 +26,6 @@
 @use "../blocks/view_block" exports...
 @use "../blocks/result_block" exports...
 @use "../folders/folder_kinds" exports...
-@use "../folders/git_page" keep_saying! said_result unsay_result!
 
 export COPY_ADDRESSES, COPY_MARK, GOT_MARK, PAGE_WAIT, PageAsked, PageAsking, RELOAD_ASKER, SHOWN_BLOCKS,
        ask_reload!, fingerprint, forget_view_copies!, got_mark, land_page!, mark_copy!, mark_file!,
@@ -68,8 +67,8 @@ export COPY_ADDRESSES, COPY_MARK, GOT_MARK, PAGE_WAIT, PageAsked, PageAsking, RE
 # server sends, like a PDF file or a picture, opens in your browser.
 #
 # The window goes on showing the page that it has while the new one comes,
-# and words under the top bar say that Ladder is getting it. If the server
-# doesn't answer, or has no such page, the words say that.
+# and a toast says that Ladder is getting it. If the server doesn't answer,
+# or has no such page, a toast says that.
 #
 # The page is read, and not changed. It has no caret, as an email has none.
 # Its Save button, or ⌘S, saves a copy of it that you can change: see "a copy
@@ -341,6 +340,7 @@ end
 "What a window keeps of the page that it has asked a web server for"
 @def mutable struct PageAsking
   asked::Union{Nothing,PageAsked} = nothing   # the page that's on its way, or nothing
+  told::Any = nothing                          # the page that a toast says Ladder is getting, or nothing
 end
 
 """
@@ -368,7 +368,7 @@ get_page!(e, address; record=true, else_browser=false, again=false, reload=false
   e
 end
 
-"How long a page can take to come before words under the top bar say that Ladder is getting it, in seconds"
+"How long a page can take to come before a toast says that Ladder is getting it, in seconds"
 const PAGE_WAIT = 0.4
 
 "Look whether the page that the window of `e` asked a web server for has come, and show it when it has. Each frame calls this."
@@ -384,10 +384,13 @@ remote_tick!(e) = begin
   end
   got = Remote.landed(a.coming)
   if got === nothing
-    # A page that comes at once shows with no words before it. The words stay for as long as the page takes.
+    # A page that comes at once shows with no toast before it. The toast stays for as long as the page takes.
     # A page that shows already, from the browser folder, needs none, unless you asked for it again.
-    words = "Getting $(Remote.label(a.address))…"
-    (!a.again || a.reload) && time() - a.since > PAGE_WAIT && keep_saying!(e, words)
+    s = state_of(e, PageAsking)
+    if s.told !== a && (!a.again || a.reload) && time() - a.since > PAGE_WAIT
+      s.told = a
+      news!(:getting_page, "", "Getting $(Remote.label(a.address))…", lasts=Inf, in_window=e)
+    end
     redraw_in!(e, 0.05)
     return nothing
   end
@@ -398,14 +401,12 @@ remote_tick!(e) = begin
   nothing
 end
 
-"Take away the words under the top bar that say that Ladder is getting a page"
+"Take away the toast that says that Ladder is getting a page"
 unsay_getting!(e) = begin
-  said = said_result(e)
-  (said !== nothing && startswith(said[1], "Getting ")) || return nothing
-  unsay_result!(e)
-  w = window_of(e)
-  w === nothing || close_popup!(w, :result)
-  nothing
+  s = state_of(e, PageAsking)
+  s.told === nothing && return nothing
+  s.told = nothing
+  untoast!(:getting_page, in_window=e)
 end
 
 """

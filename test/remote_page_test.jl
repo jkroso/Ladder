@@ -830,6 +830,28 @@ end
   @test e.popup == :none && e.buf.path == other
 end
 
+@testset "a toast in the window says that Ladder is getting a page that takes long, until it comes" begin
+  page!("https://example.com/slow.md", "# Slow\n")
+  quick, come = K.PAGE_GETTER[], Ref(false)
+  K.PAGE_GETTER[] = (address, file, about) -> (done = quick(address, file, about); () -> come[] && done())
+  getting() = (i = findfirst(t -> t.key == :getting_page, K.TOASTS); i === nothing ? nothing : K.TOASTS[i])
+  try
+    K.navigate!(e, "example.com/slow.md")
+    frames()
+    # A page that comes soon has no toast
+    @test getting() === nothing
+    K.state_of(e, K.PageAsking).asked.since -= K.PAGE_WAIT + 1
+    frames()
+    t = getting()
+    @test t !== nothing && t.words == "Getting example.com/slow.md…" && t.in_window === e && !isfinite(t.until)
+    come[] = true
+    frames()
+    @test getting() === nothing && e.buf.lines[1] == "# Slow"
+  finally
+    K.PAGE_GETTER[] = quick
+  end
+end
+
 K.PAGE_GETTER[], K.BROWSER[] = was_getter, was_browser
 K.BROWSER_FOLDER[] = ""
 foreach(url -> delete!(K.fetches, url), filter(startswith("https://example.com/"), collect(keys(K.fetches))))

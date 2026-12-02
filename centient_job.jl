@@ -29,7 +29,7 @@
 @use "./window/tabs" files_listed menu_w side_button side_least
 @use "./window/title_path" bar_name title_edited
 
-export JOB_SHOWS, JobAsk, BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, job,
+export JobAsk, BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, job,
        job_args, job_part, job_tick!, job_words, making, matter_value, progress_address, said_face,
        said_part, JobState
 
@@ -39,11 +39,9 @@ export JOB_SHOWS, JobAsk, BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, 
 # address. The walkthrough service keeps the page's tasks at that address. For
 # a project page, the top bar has a button that makes the page's job in
 # Centient: Centient reads the tasks from the address and gives each trade a
-# task. Centient needn't be open, and nothing waits for it. Words under the
-# button say that Centient works, and then what it made or why it couldn't.
-# They stay for a few seconds, and they're the button's tooltip after that.
-
-const JOB_SHOWS = 8   # seconds that Centient's answer stays under the button
+# task. Centient needn't be open, and nothing waits for it. A toast says that
+# Centient works, and then what it made, for a few seconds, or why it couldn't,
+# until you close it. The button's tooltip says it too after that.
 
 "What Ladder asked Centient to make from a page, and what the button says of it"
 mutable struct JobAsk
@@ -52,7 +50,6 @@ mutable struct JobAsk
   said::String      # what the button says
   wrong::Bool       # true when `said` is why Centient couldn't
   at::Float64       # when Centient was asked, and then when it answered
-  shows::Bool       # true while the words are under the button
 end
 
 "What the front matter of `lines` sets `key` to, without quotes around it, or nothing if it has no such key"
@@ -123,7 +120,8 @@ end
 "Ask Centient to make the page's job. Centient answers later, and `job_tick!` takes the answer."
 make_job!(e) = begin
   (progress_address(e) === nothing || !Centient.available() || making(e)) && return
-  state_of(e, JobState).ask = JobAsk(e.buf.path, Centient.ask("make_job_from_page", job_args(e)), "Making the job in Centient…", false, time(), false)
+  state_of(e, JobState).ask = JobAsk(e.buf.path, Centient.ask("make_job_from_page", job_args(e)), "Making the job in Centient…", false, time())
+  news!(:job, "", "Making the job in Centient…", lasts=Inf, in_window=e)
   nothing
 end
 
@@ -141,8 +139,7 @@ end
 
 """
 What happens to the page's job in each frame: Centient's answer is taken, and
-the words about it show under the button while Centient works and for a few
-seconds after it answers.
+a toast says what Centient made, or why it couldn't
 """
 job_tick!(e) = begin
   j = state_of(e, JobState).ask
@@ -154,22 +151,11 @@ job_tick!(e) = begin
       j.request, j.at = nothing, time()
       j.wrong = Centient.failed(r) || !(r.value isa AbstractDict)
       j.said = Centient.failed(r) ? r.problem : j.wrong ? "Centient gave an answer that Ladder can't read" : job_words(r.value)
+      # The toast takes the place of the one that said Centient works
+      j.wrong ? toast!(:job, "Couldn't make the job in Centient", j.said, in_window=e) : news!(:job, "", j.said, in_window=e)
     else
       redraw_in!(e, 0.1)   # while Centient works, the window looks again soon
     end
-  end
-  win, b = window_of(e), get(e.nodes, :job, nothing)
-  (win === nothing || b === nothing) && return
-  left = j.request === nothing ? JOB_SHOWS - (time() - j.at) : Inf
-  if left > 0 && j.path == e.buf.path && progress_address(e) !== nothing
-    # The words look as a tooltip does. They stay while the mouse moves, which a tooltip doesn't.
-    popup!(win, Bubble(content=Box(padding(8px, 5px), label(j.said, 12px, color=TIP_INK)), target=b.rect),
-           anchor=b.rect, placement=:bottom, gap=6px, key=:job, input=false)
-    j.shows = true
-    isfinite(left) && redraw_in!(e, left)   # to take them away
-  elseif j.shows
-    close_popup!(win, :job)
-    j.shows = false
   end
   nothing
 end

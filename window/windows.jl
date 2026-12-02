@@ -659,7 +659,7 @@ describe_window(e::Editor) = begin
   job_tick!(e)      # its words hang from a button of the top bar: before bar_tick!, which keeps the bar out while something hangs from it
   update_tick!(e)   # the blocks of the settings page that show an update run again: before layout!
   folder_pages_tick!(e)   # it can show a folder in the page: before all from zoom_tick! down that asks which file shows
-  startup_tick!(e)  # the words under the top bar: after remote_tick!, whose words it shows in this frame, and before bar_tick!, since it reads where the bar was
+  startup_tick!(e)  # the toasts: after remote_tick!, whose toast it shows in this frame
   frame_ticks!(e)   # the work with no order, which each file added with `each_frame!`: before bar_tick!, as words of it can hang from the bar
   # On a live window's very first frame (or while startup.md is still loading on
   # a worker thread), paint the page before running startup extensions' EACH_FRAME hooks.

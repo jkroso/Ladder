@@ -1464,10 +1464,10 @@ palette_run!(e, w, p::CommandPalette) = begin
     finally
       unpreviewed!(e, nothing)
     end
-    # What a command of the page's own gave back shows under the top bar
+    # What a command of the page's own gave back shows in a toast, under the command's name
     if p.command.kind == :page && value !== nothing
       said = first(split(value isa AbstractString ? value : value_text(value, parentmodule(p.command.call)), '\n'))
-      say_result!(e, "$(palette_name(p.command.name)): " * (length(said) > 120 ? first(said, 119) * "…" : said))
+      say_result!(e, length(said) > 120 ? first(said, 119) * "…" : said, title=palette_name(p.command.name))
     end
   catch err
     err isa InterruptException && rethrow()

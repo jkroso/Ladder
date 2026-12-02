@@ -226,8 +226,8 @@ end
 # starts the agent that Settings chose there. The agent reads the package's
 # files and changes none: Claude Code gets only its tools that read. It says
 # SAFE or UNSAFE, and why. Then Ladder asks you again, with what the agent
-# said, the next time a window shows a page of the site. While the agent
-# reads, the words under the top bar say so.
+# said, the next time a window shows a page of the site. When the agent
+# starts to read, a toast says so.
 #
 # Text in the package can speak to the agent, like a comment that says the
 # code is safe. The agent is told that such text is part of what it checks,

@@ -742,8 +742,8 @@ end
 """
 Move the folders and files at `paths` into the folder at `into`, as a drag of
 their rows onto its row does. The links to them in the project's pages follow
-them. One whose name the folder has already stays where it is, and a note
-under the top bar says so.
+them. One whose name the folder has already stays where it is, and a toast
+says so.
 """
 move_into!(t::FolderTable, paths, into) = begin
   e = editor(t)

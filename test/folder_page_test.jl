@@ -106,7 +106,7 @@ end
   K.list_files!(e); frames()
   @test kind(notes) == :Directory && occursin("gave 2, which isn't a kind of folder", said())
   # The toast stays after a while, since it can say so before the window opens or while you look elsewhere
-  K.FOLDER_PAGE_STOPPED[] = (K.FOLDER_PAGE_STOPPED[][1], time() - K.STARTUP_SHOWS - 1)
+  K.FOLDER_PAGE_STOPPED[] = (K.FOLDER_PAGE_STOPPED[][1], time() - K.NEWS_LASTS - 1)
   frames()
   @test occursin("gave 2", said())
 end

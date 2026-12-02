@@ -40,7 +40,7 @@ end
   @test K.word_count(e) == "1 word  ·  2 characters  ·  1 min read"
 end
 
-@testset "Word Count runs from the palette, and its answer shows under the top bar" begin
+@testset "Word Count runs from the palette, and its answer shows in a toast in its window" begin
   e, w = window("# Plans\n\nSome words here.\n")
   key(w, Keys.p, Keys.cmd, Keys.shft)
   typed(w, "word count")
@@ -48,7 +48,12 @@ end
   key(w, Keys.enter)
   @test first(K.said_result(e)) == "4 words  ·  23 characters  ·  1 min read"
   frames(w)
-  @test any(pop -> pop.key == :result, popups(w))
+  @test any(pop -> pop.key == :toasts, popups(w))
+  # Another window shows no toast of it
+  o, v = window("# Other\n", name="other.md")
+  frames(v)
+  @test K.said_result(o) === nothing && !any(pop -> pop.key == :toasts, popups(v))
+  K.unsay_result!(e)
 end
 
 @testset "Word Count works in a file of code, and not in a file that's only shown" begin

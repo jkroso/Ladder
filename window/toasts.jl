@@ -15,7 +15,7 @@
 @use "./recent" keep_recent!
 
 export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, Toasts, NEWS_W, NEWS_LASTS,
-       toast_kind, news_card,
+       toast_kind, news_card, toasts_in, said_result, unsay_result!,
        open_editor, toast_colours, toast_lines, toasts_tick!
 
 # --- toasts ---------------------------------------------------------------------------
@@ -33,14 +33,18 @@ export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastC
 # A toast of news says what came of something that you did, like a push to
 # GitHub or a commit, or what Ladder does for you while it takes long. It has
 # the page's colours, and it goes by itself after a few seconds.
+#
+# A toast about one window's page, like the count of its words, shows only in
+# that window.
 
 """
-The toasts that each window shows, the oldest first: what each is about
+The toasts that the windows show, the oldest first: what each is about
 (`key`), what stopped or what happened (`title`), why or what more there is
-to say (`words`), whether it's an `:error` or `:news`, and when it goes by
-itself, in seconds, or Inf for never
+to say (`words`), whether it's an `:error` or `:news`, when it goes by itself,
+in seconds, or Inf for never, and the editor of the only window that shows it,
+or nothing when every window does (`in_window`)
 """
-const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until),Tuple{Any,String,String,Symbol,Float64}}[]
+const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until, :in_window),Tuple{Any,String,String,Symbol,Float64,Any}}[]
 
 "How wide a toast is: wider than Centient's, which are 360px, so that a line of code that Julia quotes fits"
 const TOAST_W = 480px
@@ -58,27 +62,51 @@ const TOAST_DARK = (bg=colorant"#341a1d", line=colorant"#f87171", ink=colorant"#
 
 """
 Show a toast in each window that says `title`, and why or what more in
-`words`. It takes the place of the toast about the same `key`. A toast of the
-`kind` :error stays until it's closed. One of the kind :news goes by itself
-after `lasts` seconds: Inf keeps it, for news of something that hasn't ended.
+`words`, or only in the window of the editor `in_window`. It takes the place
+of the toast about the same `key` in the same windows. A toast of the `kind`
+:error stays until it's closed. One of the kind :news goes by itself after
+`lasts` seconds: Inf keeps it, for news of something that hasn't ended.
 """
-toast!(key, title::AbstractString, words::AbstractString; kind::Symbol=:error, lasts::Real=kind == :news ? NEWS_LASTS : Inf) = begin
-  filter!(it -> it.key != key, TOASTS)
-  push!(TOASTS, (key=key, title=String(title), words=String(words), kind=kind, until=time() + lasts))
+toast!(key, title::AbstractString, words::AbstractString; kind::Symbol=:error, lasts::Real=kind == :news ? NEWS_LASTS : Inf,
+       in_window=nothing) = begin
+  filter!(it -> !(it.key == key && it.in_window === in_window), TOASTS)
+  push!(TOASTS, (key=key, title=String(title), words=String(words), kind=kind, until=time() + lasts, in_window=in_window))
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
 end
 
-"Show a toast of news in each window: see `toast!`"
-news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS) = toast!(key, title, words; kind=:news, lasts=lasts)
+"Show a toast of news in each window, or only in the window of `in_window`: see `toast!`"
+news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS, in_window=nothing) =
+  toast!(key, title, words; kind=:news, lasts=lasts, in_window=in_window)
 
-"Close the toast about `key` in every window, if there's one"
-untoast!(key) = begin
-  any(it -> it.key == key, TOASTS) || return nothing
-  filter!(it -> it.key != key, TOASTS)
+"Close the toast about `key` in every window, if there's one, or only the one in the window of `in_window`"
+untoast!(key; in_window=nothing) = begin
+  gone(it) = it.key == key && (in_window === nothing || it.in_window === in_window)
+  any(gone, TOASTS) || return nothing
+  filter!(!gone, TOASTS)
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
 end
+
+"The toasts that the window of `e` shows, the oldest first"
+toasts_in(e) = filter(it -> it.in_window === nothing || it.in_window === e, TOASTS)
+
+"""
+Say `words` in a toast of news in the window of `e`, which goes by itself
+after `lasts` seconds, under `title` when it has one. It takes the place of
+what the window said before this way.
+"""
+say_result!(e, words; title="", lasts::Real=NEWS_LASTS) =
+  (news!(:said, isempty(title) ? "" : String(title), String(words); lasts=lasts, in_window=e); e)
+
+"What the window of `e` last said with `say_result!`, with when its toast goes, or nothing when the toast has gone"
+said_result(e) = begin
+  i = findlast(it -> it.key == :said && it.in_window === e && it.until > time(), TOASTS)
+  i === nothing ? nothing : (TOASTS[i].words, TOASTS[i].until)
+end
+
+"Take away the toast of what the window of `e` said with `say_result!`"
+unsay_result!(e) = untoast!(:said, in_window=e)
 
 "The toasts of a window, a card for each, one over the other at the bottom right"
 @def mutable struct Toasts <: SemanticUI
@@ -129,8 +157,9 @@ end
 
 describe(t::Toasts) = begin
   c = toast_colours()
-  filter!(((key, _),) -> any(it -> it.key == key, TOASTS), t.closes)
-  cards = map(TOASTS) do it
+  shown = toasts_in(editor(t))
+  filter!(((key, _),) -> any(it -> it.key == key, shown), t.closes)
+  cards = map(shown) do it
     x = get!(() -> own!(t, ToastClose(key=it.key)), t.closes, it.key)
     it.kind == :news && return news_card(it, x)
     face = Face(codefont(), codestyle(), 12px, c.ink, false)
@@ -148,14 +177,19 @@ describe(t::Toasts) = begin
   Column(width(grow=grow), Alignment.End, child_gap=8px, name="Toasts", cards...)
 end
 
-"The card of the toast of news `it`, with its × `x`: its title, and what more it says under it"
+"""
+The card of the toast of news `it`, with its × `x`: its title, and what more it
+says under it. News with no title has its words in the title's place, in the
+title's colour, so a sentence goes over as many lines as it needs.
+"""
 news_card(it, x) = begin
   c = toast_colours(:news)
+  says(words, colour) = Box(width(grow=grow), Alignment.Start, Text(words, size=13px, family=SANS, color=colour, wrap=WrapMode.words))
+  top = isempty(it.title) ? says(it.words, c.ink) : Box(width(grow=grow), Alignment.Start, omni_label(it.title, 14, c.ink, weight="SemiBold"))
   Box(width(NEWS_W), padding(12px, 12px, 12px, 14px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
     Column(width(grow=grow), Alignment.Start, child_gap=4px,
-      Row(width(grow=grow), Alignment.Center, child_gap=8px, Box(width(grow=grow), Alignment.Start, omni_label(it.title, 14, c.ink, weight="SemiBold")), x),
-      (isempty(it.words) ? () :
-       (Box(width(grow=grow), Alignment.Start, Text(it.words, size=13px, family=SANS, color=c.dim, wrap=WrapMode.words)),))...))
+      Row(width(grow=grow), Alignment.Center, child_gap=8px, top, x),
+      (isempty(it.title) || isempty(it.words) ? () : (says(it.words, c.dim),))...))
 end
 
 describe(x::ToastClose) = (c = toast_colours(toast_kind(x.key));
@@ -173,8 +207,9 @@ toasts_tick!(e) = begin
   win === nothing && return
   # A toast of news goes when its time is up. Till then the window draws again when the next one's is.
   filter!(it -> it.until > time(), TOASTS)
-  isempty(TOASTS) && return close_popup!(win, :toasts)
-  next = minimum(it -> it.until, TOASTS)
+  shown = toasts_in(e)
+  isempty(shown) && return close_popup!(win, :toasts)
+  next = minimum(it -> it.until, shown)
   isfinite(next) && redraw_in!(e, max(0.0, next - time()))
   wide, high = window_size(e)
   bottom = high - TOAST_EDGE

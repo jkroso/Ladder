@@ -59,7 +59,7 @@ export GitDirectory, RepoView, GitPanel, follow_words, GIT_RUNS, send_command, S
        pull_list_open, pull_target, open_pull_list!, apart_words, pull_way_words, sending_words,
        SEND_GAP, BRANCH_LIST, BRANCH_LIST_W, BranchButton, BranchChooser, branch_list_open, open_branches!,
        branch_rows, new_branch_name, switch_branch!, branch_list_tick!, lost_files, page_button_w, branch_room,
-       keep_saying!, send_from_palette!, push_branch!, pull_branch!, merge_branch!, rebase_branch!,
+       send_from_palette!, push_branch!, pull_branch!, merge_branch!, rebase_branch!,
        FileTick, committing, file_tick, tick_file!, commit_button, LOG_LEAST, LOG_FIRST, LOG_STEP, tree_of_commits, panel_commits,
        ONE_LINE_H, ONE_LINE_LEAST, commit_row, ref_row, commit_left,
        OPEN_MOST, OPEN_ALL, CommitView, shown_commit, show_commit!, close_commit!, CommitLine,
@@ -76,8 +76,8 @@ export GitDirectory, RepoView, GitPanel, follow_words, GIT_RUNS, send_command, S
        switch_look, diffing, toggle_diff!, show_changes!, change_span, go_change!, change_after,
        step_change!, next_change!, previous_change!, step_tip, COMMITTED, committed_lines, diff_now,
        gone_h, inline_diff!, gone_now, gone_rows, gone_under, gone_over, is_new, tint_new,
-       draw_diff_bars, put_change_back!, PutBack, put_back_over, diff_part, BarWords, said_result,
-       unsay_result!, AgentMarks, CommitState, DiffState, change_diff
+       draw_diff_bars, put_change_back!, PutBack, put_back_over, diff_part,
+       AgentMarks, CommitState, DiffState, change_diff
 
 "A folder that git keeps: the top folder of a repository, or a folder in one"
 @def struct GitDirectory <: AbstractDirectory end
@@ -712,29 +712,6 @@ sending_words(what, s) = begin
   what == :merge ? "Merging $there into $(s.branch)…" :
   what == :rebase ? "Rebasing $(s.branch) onto $there…" :
   "Pulling the new commits of $there into $(s.branch)…"
-end
-
-"What a window says under its top bar for a while: see `say_result!`"
-@def mutable struct BarWords
-  said::Union{Nothing,Tuple{String,Float64}} = nothing   # the words, and when the window said them
-end
-
-"What the window of `e` last said under its top bar, with when it said it, or nothing"
-said_result(e) = state_of(e, BarWords).said
-
-"Take away what the window of `e` says under its top bar"
-unsay_result!(e) = begin
-  state_of(e, BarWords).said = nothing
-  w = window_of(e)
-  w === nothing || close_popup!(w, :result)
-  nothing
-end
-
-"Say `words` under the top bar of `e` again when they're still there, so that they stay while something takes long"
-keep_saying!(e, words) = begin
-  said = said_result(e)
-  (said === nothing || said[1] != words || time() - said[2] > 2) && (state_of(e, BarWords).said = (String(words), time()))
-  nothing
 end
 
 """
@@ -1833,9 +1810,6 @@ wide_words(::Val{:commit_ticked}) = true
 wide_words(::Val{:commit_staged}) = true
 "The first line of a commit's message `m`"
 first_line(m) = String(strip(first(split(m, '\n'))))
-
-"Say `words` under the top bar for a while"
-say_result!(e, words) = (state_of(e, BarWords).said = (String(words), time()); redraw_in!(e, 0); e)
 
 "Commit what `commit_now!` started, once the agent has written its message. Each window does this in each frame."
 commit_tick!(e) = begin

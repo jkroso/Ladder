@@ -234,14 +234,15 @@ end
     frame(w)
     @test haskey(K.EACH_FRAME, :alpha_ext_test)
     @test occursin("- [x] [Alpha](extensions/test/Alpha.lad)", read(K.startup_page(), String))
-    @test startswith(K.INSTALL_NOTICE[][1], "Installed Alpha.lad")
+    @test any(t -> t.key == :install_extension && t.kind == :news && startswith(t.words, "Installed Alpha.lad"), K.TOASTS)
 
     # 2. Extension without start(Ladder) installs cleanly and adds its toggle
     make_git_ext(joinpath(ext_dir, "test", "Passive.lad"), "const VALUE = 42\n")
     K.install_extension!(e, K.ExtensionChoice("Passive.lad", "github.com/test/Passive.lad", ""))
     frame(w)
     @test occursin("- [x] [Passive](extensions/test/Passive.lad)", read(K.startup_page(), String))
-    @test isempty(K.TOASTS)
+    # The only toast is the news that it's installed
+    @test [(t.kind, t.words) for t in K.TOASTS] == [(:news, "Installed Passive.lad in settings/extensions.")]
 
     # 3. Async clone path using a local bare/source git repo standing in for GitHub
     remote_beta = make_git_ext(joinpath(dir, "remote", "Beta.lad"), """
@@ -302,7 +303,6 @@ end
   finally
     K.INSTALL_CLONE[] = was_clone
     K.INSTALL_TASK[] = nothing
-    K.INSTALL_NOTICE[] = ("", 0.0)
     K.untoast!(:install_extension)
     K.STARTUP_FOLDER[] = was_startup
     K.SETTINGS_FILE[] = was_settings

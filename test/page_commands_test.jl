@@ -42,7 +42,10 @@ names() = [String(c.name) for c in K.palette_commands(e)]
   @test "invoice" in names() && "week" in names() && !("helper" in names()) && "theme" in names()
 end
 
-@testset "its arguments are chips, and what it gives back shows under the top bar" begin
+"The title and the words of the toast of what the window of `e` said, or nothing"
+said_toast() = (i = findlast(t -> t.key == :said && t.in_window === e, K.TOASTS); i === nothing ? nothing : (K.TOASTS[i].title, K.TOASTS[i].words))
+
+@testset "its arguments are chips, and what it gives back shows in a toast" begin
   key(Keys.p, Keys.cmd, Keys.shft)
   typed("invoice")
   key(Keys.enter)
@@ -53,13 +56,14 @@ end
   # It isn't one of the commands that run at once, so Run runs it
   @test p.at == 3 && e.popup == :commands
   key(Keys.enter)
-  @test e.popup == :none && first(K.said_result(e)) == "Invoice: Ada owes 270"
-  @test any(x -> x.key == :result, popups(w))
+  # The toast's title is the command's name
+  @test e.popup == :none && said_toast() == ("Invoice", "Ada owes 270")
+  @test any(x -> x.key == :toasts, popups(w))
   # A value that isn't words shows as Julia shows it
   key(Keys.p, Keys.cmd, Keys.shft)
   typed("week"); key(Keys.enter)
   typed("5"); key(Keys.enter); key(Keys.enter)
-  @test first(K.said_result(e)) == "Week: 40"
+  @test said_toast() == ("Week", "40")
 end
 
 close(w)

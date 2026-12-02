@@ -139,7 +139,7 @@ function click_page! end
 "The object of the page of text that the editor `e` shows, or nothing"
 function text_object end
 
-"Say `words` under the top bar of the editor `e` for a while"
+"Say `words` in a toast in the window of the editor `e`, which goes by itself after a few seconds"
 function say_result! end
 
 "The first and the last line of the block whose lines fill the window of the editor `e` as text, or nothing"

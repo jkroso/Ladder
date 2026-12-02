@@ -196,7 +196,9 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
   maker() = e.nodes[:job]
   "Click the button that makes the page's job"
   make() = (r = rect(maker()); click((K.num(r.left + r.width / 2), K.num(r.top + r.height / 2))))
-  bubble() = any(p -> p.key == :job, popups(w))
+  "The toast about the page's job in its window: its kind and what it says, or nothing"
+  toast() = (i = findfirst(t -> t.key == :job && t.in_window === e, K.TOASTS);
+             i === nothing ? nothing : (K.TOASTS[i].kind, K.TOASTS[i].title, K.TOASTS[i].words))
 
   @testset "the top bar has the button for a page that has a progress address" begin
     @test K.progress_address(e) == "$site/tasks?key=ab12"
@@ -214,18 +216,18 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     asked = K.state_of(e, K.JobState).ask
     r = asked.request
     @test r.tool == "make_job_from_page" && !K.Centient.finished(r)
-    # While Centient works, the words are under the button, and the button does nothing
-    @test asked.said == "Making the job in Centient…" && bubble() && K.off(maker())
+    # While Centient works, a toast says so, and the button does nothing
+    @test asked.said == "Making the job in Centient…" && toast() == (:news, "", "Making the job in Centient…") && K.off(maker())
     @test K.tip(maker()) == "Making the job in Centient…"
     @test settle(() -> asked.request === nothing)
     @test r.value["asked"] == Dict("progress" => "$site/tasks?key=ab12", "title" => "12/40 Wattle Street", "page" => page,
                                    "property" => "12/40 Wattle Street, Dickson ACT 2602", "purpose" => "Ready for a new tenant")
     @test !asked.wrong && asked.said == "Centient has the job 12/40 Wattle Street in sample-co, with 10 tasks for 5 trades."
-    # The words stay under the button for a few seconds, and they're its tooltip after that
-    @test bubble() && !K.off(maker())
-    asked.at -= K.JOB_SHOWS
+    # A toast of news says it for a few seconds, and the button's tooltip says it after that
+    @test toast() == (:news, "", asked.said) && isfinite(K.TOASTS[findfirst(t -> t.key == :job, K.TOASTS)].until) && !K.off(maker())
+    K.untoast!(:job)
     frames()
-    @test !bubble() && K.tip(maker()) == asked.said
+    @test toast() === nothing && K.tip(maker()) == asked.said
     # Centient has the job the next time. It says what it added, and then that there was nothing to add.
     make()
     @test settle(() -> !K.making(e))
@@ -233,19 +235,20 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     make()
     @test settle(() -> !K.making(e))
     @test K.state_of(e, K.JobState).ask.said == "Centient has this job already: 12/40 Wattle Street." && !K.state_of(e, K.JobState).ask.wrong
-    # The words are about the page that Centient was asked for, and no other
+    # The tooltip is about the page that Centient was asked for, and no other
     K.open!(e, partly); frames()
-    @test !bubble() && K.tip(maker()) == "Make job in Centient"
+    @test K.tip(maker()) == "Make job in Centient"
   end
 
-  @testset "what Centient says went wrong shows under the button" begin
+  @testset "what Centient says went wrong shows in a toast that stays" begin
     K.open!(e, far); frames()
     @test K.job_args(e) == Dict("progress" => "http://unreachable:9330/walkthrough/projects/7/tasks?key=cd34", "title" => "3 Far Road", "page" => far)
     make()
     @test settle(() -> !K.making(e))
     asked = K.state_of(e, K.JobState).ask
     @test asked.wrong && asked.said == "Couldn't reach the walkthrough service. Check the internet connection."
-    @test bubble() && K.tip(maker()) == asked.said
+    @test toast() == (:error, "Couldn't make the job in Centient", asked.said) && K.tip(maker()) == asked.said
+    K.untoast!(:job)
   end
 
   @testset "on a Mac that has no Centient the button does nothing, and says why" begin
