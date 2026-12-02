@@ -66,8 +66,12 @@ log_of(r) = begin
   nothing
 end
 
+"Open git's panel, as a click on the git button in the top bar does: it's shut when the window goes into a repository"
+open_panel!() = (frames(1); K.right_on(e) || K.toggle_right!(e); K.state_of(e, K.RightSlide).slid = (1.0, 0.0); settle())
+
 K.show_beside!(e, repo)
 settle()
+open_panel!()
 
 @testset "git lists the commits of every branch, each before the commits it was made on" begin
   @test [c.hash for c in G.commits(repo, 30)] == [merged, work, side, start]
@@ -108,6 +112,7 @@ end
   end
   K.show_beside!(e, plain)
   settle()
+  open_panel!()
   ls = [n for n in values(e.nodes) if n isa K.CommitLine && n.root == plain]
   @test length(ls) == 2
   @test all(l -> l.lanes == 1 && l.row.lane == 1, ls)
@@ -127,6 +132,7 @@ end
   end
   K.show_beside!(e, long)
   settle()
+  open_panel!()
   p = e.nodes[(:git_panel, long)]
   newest = e.nodes[(:commit_line, long, strip(read(`git -C $long rev-parse --short HEAD`, String)))]
   oldest = e.nodes[(:commit_line, long, last(G.commits(long, 30)).hash)]
@@ -171,6 +177,7 @@ const CARD_EDGE = 5 + 1
   named = repository(joinpath(dir, "named"), 3, who="Somebody With A Name Far Too Long To Fit Under The Commit In The Panel")
   K.show_beside!(e, named)
   settle()
+  open_panel!()
   ls = [e.nodes[(:commit_line, named, c.hash)] for c in G.commits(named, 30)]
   @test all(l -> l.room == 0, ls)   # the window is too narrow for a commit on one line
   inside = 1100 - CARD_EDGE - 10
@@ -189,6 +196,7 @@ end
   quiet(`git -C $far -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit --allow-empty -m $merge_line`)
   K.show_beside!(e, far)
   settle()
+  open_panel!()
   p = e.nodes[(:git_panel, far)]
   cs = G.commits(far, p.wanted)
   ls = [e.nodes[(:commit_line, far, c.hash)] for c in cs]
@@ -218,6 +226,7 @@ end
   e.panel = false
   K.show_beside!(e, wide)
   settle()
+  open_panel!()
   @test K.right_w(e) == K.RIGHT_WIDEST
   p = e.nodes[(:git_panel, wide)]
   ls = [e.nodes[(:commit_line, wide, c.hash)] for c in G.commits(wide, p.wanted)[1:6]]
@@ -267,13 +276,13 @@ end
   K.toggle_right!(e)
   K.state_of(e, K.RightSlide).slid = (0.0, 0.0)
   frames(3)
-  @test !e.right && only(K.right_part(e)) === b && b.icon == "git"
+  @test !K.right_on(e) && only(K.right_part(e)) === b && b.icon == "git"
   @test (K.num(rect(b).left), K.num(rect(b).top)) == at
   shot("tree-hidden")
   K.toggle_right!(e)
   K.state_of(e, K.RightSlide).slid = (1.0, 0.0)
   frames(3)
-  @test e.right && isempty(K.right_part(e))
+  @test K.right_on(e) && isempty(K.right_part(e))
 end
 
 "A commit for a tree of commits made up here: its whole hash is `id`"

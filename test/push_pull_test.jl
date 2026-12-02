@@ -95,8 +95,12 @@ listed(o) = begin
   found
 end
 
+"Open git's panel, as a click on the git button in the top bar does: it's shut when the window goes into a repository"
+open_panel!() = (frames(1); K.right_on(e) || K.toggle_right!(e); K.state_of(e, K.RightSlide).slid = (1.0, 0.0); settle())
+
 K.show_beside!(e, repo)
 settle()
+open_panel!()
 
 @testset "git's panel has a Pull and a Push button at the right of the branch's name" begin
   @test rect(button(:pull)) !== nothing && rect(button(:push)) !== nothing

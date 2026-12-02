@@ -674,6 +674,7 @@ describe_window(e::Editor) = begin
   zoom_tick!(e)     # after all that scrolls or shows another file: the page under what fills the window stays where it was
   slide_tick!(e)    # after all that moves the caret or changes the text: the caret's slide shows, and the slides have no caret and no sidebar
   screen_tick!(e)   # before bar_tick!: a bar that hides in full screen goes in the frame that the window fills its screen
+  right_tick!(e)    # after all that shows another file or folder: git's panel is hidden in a repository that the window just went into
   bar_tick!(e)      # after all whose words hang from the bar, and after screen_tick!
   run_tick!(e)      # it takes what the page's code came to: before file_checks_tick!, which runs the checks again after code ran
   term_tick!(e)     # the terminals that the window doesn't show: after all that can show another file

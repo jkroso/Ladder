@@ -71,8 +71,12 @@ end
 "The files that the last commit changed"
 last_files() = sort(split(said("show", "--name-only", "--format=", "HEAD"), '\n', keepempty=false))
 
+"Open git's panel, as a click on the git button in the top bar does: it's shut when the window goes into a repository"
+open_panel!() = (frames(1); K.right_on(e) || K.toggle_right!(e); K.state_of(e, K.RightSlide).slid = (1.0, 0.0); settle())
+
 K.show_beside!(e, repo)
 settle()
+open_panel!()
 
 @testset "each changed file has a tick box, and the Commit button commits all of them while none is ticked" begin
   @test all(rel -> rect(tick(rel)) !== nothing, ["a.md", "b.md", "c.md"])

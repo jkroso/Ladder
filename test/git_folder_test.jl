@@ -79,7 +79,7 @@ end
   @test length(G.state(repo).changes) == 4
 end
 
-@testset "a click on the repository's name in the sidebar shows its page, with git's panel at the right" begin
+@testset "a click on the repository's name in the sidebar shows its page, and the git button shows git's panel at the right" begin
   # The name is the last of the trail at the top of the sidebar, and a click on it shows the folder's page
   t = trail_name(repo)
   @test K.goes(t)
@@ -89,6 +89,15 @@ end
   v = e.nodes[(:repo, repo)]
   @test v isa K.RepoView
   @test rect(v) !== nothing
+  # Git's panel doesn't open by itself. The git button at the right end of the top bar opens it.
+  frames()
+  @test !K.right_on(e) && K.right_opened(e) == 0 && K.right_panel(e) == ()
+  b = only(K.right_part(e))
+  @test b.icon == "git" && K.tip(b) == "Show git's panel" && rect(b) !== nothing
+  click(middle(b))
+  sleep(K.SLIDE_TIME)
+  frames()
+  @test K.right_on(e) && K.right_opened(e) == 1 && isempty(K.right_part(e))
   @test v.scroll.scrollbar_inset == e.scroll.scrollbar_inset == 0px   # its scrollbar is at the page's right edge, as the editor's is
   # The page has the folder's table, with a row for each folder and file of the top folder that the sidebar lists
   tb = e.nodes[(:folder_table, repo)]
@@ -283,7 +292,7 @@ end
   # The page keeps its width while the panel slides away, so the list stays where it is
   frames(1)
   @test K.num(rect(e.nodes[(:repo, repo)]).width) == wide && rect(e.nodes[(:folder_table, repo)]).left == at.left
-  @test !e.right
+  @test !K.right_on(e)
   sleep(K.SLIDE_TIME)
   frames()
   @test K.right_panel(e) == ()
@@ -298,13 +307,35 @@ end
   # The palette has the command too
   @test K.works_here(e, Val(:right_panel))
   click(middle(b))
-  @test e.right
+  @test K.right_on(e)
   sleep(K.SLIDE_TIME)
   frames()
   @test rect(e.nodes[(:git_panel, repo)]) !== nothing
 end
 
-@testset "the settings keep whether git's panel shows" begin
+@testset "git's panel stays open in the repository's folders and files, and is shut when the window goes into it again" begin
+  @test K.right_opened(e) == 1
+  K.open_folder!(e, joinpath(repo, "src"))
+  settle()
+  @test K.right_on(e) && rect(e.nodes[(:git_panel, repo)]) !== nothing
+  # Out of the repository there's no panel. Back in, the panel is shut, with no slide, and the top bar has its button.
+  K.open_folder!(e, hold)
+  settle()
+  @test K.right_view(e) === nothing
+  K.open_folder!(e, repo)
+  settle()
+  @test e.buf.path == repo && K.right_view(e) !== nothing
+  @test !K.right_on(e) && K.right_opened(e) == 0 && K.right_panel(e) == ()
+  @test only(K.right_part(e)).icon == "git"
+  # It's the same for each window: another window in the repository has its panel shut too
+  K.toggle_right!(e)
+  @test K.right_on(e)
+  o = K.build_editor(repo)
+  K.right_tick!(o)
+  @test !K.right_on(o) && K.right_on(e)
+end
+
+@testset "the settings keep whether agent mode's outline shows" begin
   f = K.Editor()
   write(K.settings_file(), "right=false\n")
   K.load_settings!(f)

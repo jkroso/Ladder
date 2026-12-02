@@ -82,8 +82,12 @@ take(name) = begin
 end
 branch() = G.state(repo).branch
 
+"Open git's panel, as a click on the git button in the top bar does: it's shut when the window goes into a repository"
+open_panel!() = (frames(1); K.right_on(e) || K.toggle_right!(e); K.state_of(e, K.RightSlide).slid = (1.0, 0.0); settle())
+
 K.show_beside!(e, repo)
 settle()
+open_panel!()
 
 @testset "the branch's name is a button, and a click shows the repository's branches under it" begin
   @test rect(name_button()) !== nothing

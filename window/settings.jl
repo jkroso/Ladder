@@ -253,7 +253,7 @@ const SETTINGS = Setting[
   Setting(:side, "sidebar", text -> (w = number_within(text, num(PANEL_MIN), num(PANEL_MAX)); w === nothing ? nothing : px(round(w))), write=width_text),
   # The sidebar lists the hidden files too. It listed its folder before the settings were read, so it lists it again.
   Setting(:hidden, "hidden", off_unless_true, loaded=list_files!),
-  # A page that has a panel at the right shows it
+  # In agent mode, a page that has an outline shows it at the right. Git's panel isn't a setting: see `right_tick!`.
   Setting(:right, "right", on_unless_false),
   # You write the message of each commit, and the agent doesn't
   Setting(:own, "ownmessage", off_unless_true),

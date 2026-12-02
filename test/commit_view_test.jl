@@ -60,8 +60,12 @@ line(hash) = e.nodes[(:commit_line, repo, hash)]
 "What the page shows of the repository: its files, or a commit"
 page() = K.page_view(e, K.page_object(e))
 
+"Open git's panel, as a click on the git button in the top bar does: it's shut when the window goes into a repository"
+open_panel!() = (frames(1); K.right_on(e) || K.toggle_right!(e); K.state_of(e, K.RightSlide).slid = (1.0, 0.0); settle())
+
 K.show_beside!(e, repo)
 settle()
+open_panel!()
 
 "What git says the commit `hash` holds, once it has answered"
 asked(hash) = (G.shown(repo, hash); G.wait!(); G.shown(repo, hash))

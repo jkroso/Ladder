@@ -11,15 +11,17 @@
 @use "./fill_view" filled
 @use Colors: RGBA
 export MAC_BUTTONS_W, RIGHT_W, RIGHT_WIDEST, SIDE_CARD_GAP, side_round, side_look, cleared, clearing, mac_buttons_room, right_part, right_slid,
-       right_sliding, screen_tick!, RightSlide, toggle_right!
+       right_sliding, screen_tick!, RightSlide, toggle_right!, right_on, right_home, right_tick!
 
 # --- the panel at the right ---------------------------------------------------------------
 #
 # A page of a kind that has one shows a panel at the right of the window, as
 # the page of a repository shows what git says beside the repository's files:
-# see `page_side`. The button at the right end of the top bar hides the panel,
-# and shows it again. It slides as the sidebar does. Whether it shows is a
-# setting: each window shows it or none does, and so does the next window.
+# see `page_side`. The button at the right end of the top bar shows the panel,
+# and hides it again. It slides as the sidebar does. The panel is hidden when
+# a window goes into a repository, and shows only once the button is clicked
+# there: see `right_tick!`. In agent mode the panel is the page's outline, and
+# whether it shows is a setting: each window shows it or none does.
 
 const RIGHT_W = 340px        # how wide the panel at the right is, in a window of usual width
 const RIGHT_WIDEST = 480px   # how wide it gets in a wide window, where it takes a smaller share of the room
@@ -27,24 +29,68 @@ const SIDE_CARD_GAP = 5px    # between the panel's card and the window's top, ri
 
 "What a window keeps of the panel at its right, between frames"
 @def mutable struct RightSlide
-  slid::Tuple{Float64,Float64} = (1.0, 0.0)   # how far open the panel was when it last started to slide, from 0 to 1, and when that was
+  slid::Tuple{Float64,Float64} = (0.0, 0.0)   # how far open the panel was when it last started to slide, from 0 to 1, and when that was
+  open::Bool = false                          # out of agent mode: whether the panel shows, since its button was clicked
+  home::Any = nothing                         # what the panel belonged to in the last frame, like git's panel of a repository: see `right_home`
 end
 
 "When the panel at the right last started to slide in or out, and how far open it was then, from 0 to 1"
 right_slid(e) = state_of(e, RightSlide).slid
 
+"Whether the panel at the right is open, or opening: in agent mode the outline, as the setting says, and else as its button left it"
+right_on(e) = agent_shows(e) ? e.right : state_of(e, RightSlide).open
+
 "How far the panel at the right is open, from 0 to 1"
-right_opened(e) = ((from, at) = right_slid(e); eased(from, e.right ? 1.0 : 0.0, at))
+right_opened(e) = ((from, at) = right_slid(e); eased(from, right_on(e) ? 1.0 : 0.0, at))
 
 right_sliding(e) = time() - right_slid(e)[2] < SLIDE_TIME
 
-"Show or hide the panel at the right of the page, like git's panel beside a repository's files. Each window does the same."
-toggle_right!(e) = (state_of(e, RightSlide).slid = (right_opened(e), time()); e.right = !e.right; save_settings!(e); e)
+"""
+Show or hide the panel at the right of the page, like git's panel beside a
+repository's files. Git's panel shows only in this window, until the window
+goes out of the repository. In agent mode it's the outline, and each window
+does the same.
+"""
+toggle_right!(e) = begin
+  s = state_of(e, RightSlide)
+  s.slid = (right_opened(e), time())
+  agent_shows(e) ? (e.right = !e.right; save_settings!(e)) : (s.open = !s.open)
+  e
+end
 add_command!(toggle_right!, name=:right_panel, title="Show or hide the panel at the right of the page, like git's panel beside a repository's files")
 
 # The button at the right end of the top bar that shows the panel and hides it
-BUTTONS[:right_panel] = (run=toggle_right!, tip=e -> (e.right ? "Hide " : "Show ") * (agent_shows(e) ? "the outline" : side_name(e, page_object(e))),
-                         off=e -> false, strong=false, on=e -> e.right)
+BUTTONS[:right_panel] = (run=toggle_right!, tip=e -> (right_on(e) ? "Hide " : "Show ") * (agent_shows(e) ? "the outline" : side_name(e, page_object(e))),
+                         off=e -> false, strong=false, on=right_on)
+
+"""
+What the panel at the right of the window belongs to, like git's panel of the
+repository that the window is in, or nothing: the panel of the page, or else of
+the sidebar's folder, as while a file of the repository shows.
+"""
+right_home(e) = begin
+  o = page_object(e)
+  p = o === nothing ? nothing : page_side(e, o)
+  p === nothing || return p
+  d = directory(e)
+  d === nothing ? nothing : page_side(e, d)
+end
+
+"""
+Hide the panel at the right, with no slide, when the window goes somewhere that
+it belongs to something else, as when the window goes into a repository. So
+git's panel shows only once its button is clicked there. While the window shows
+the files and folders of the same repository, the panel stays as it was. Agent
+mode's outline is a setting, which this leaves alone.
+"""
+right_tick!(e) = begin
+  agent_shows(e) && return
+  s = state_of(e, RightSlide)
+  home = right_home(e)
+  home === s.home && return
+  s.home, s.open, s.slid = home, false, (0.0, 0.0)
+  nothing
+end
 
 """
 How wide the panel at the right is when it's open. It takes 40% of the room
@@ -147,7 +193,7 @@ outline.
 right_part(e) = begin
   right_view(e) === nothing && return ()
   agent = agent_shows(e)
-  !agent && e.right && return ()
+  !agent && right_on(e) && return ()
   b = button(e, :right_panel, "layout-sidebar-reverse")
   b.icon = agent ? "layout-sidebar-reverse" : side_icon(e, page_object(e))
   (b,)

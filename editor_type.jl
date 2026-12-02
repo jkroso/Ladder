@@ -100,7 +100,7 @@ end
   screened_from::Float64 = 0.0          # how far the top bar's buttons had slid into the room of the close, minimise and zoom buttons then, from 0 to 1
   side::px = PANEL_W                    # how wide the sidebar is. Drag its right edge to change it.
   hidden::Bool = false                  # the sidebar lists the hidden files and folders too: the ones whose names start with a dot, and the ones that you ignore
-  right::Bool = true                    # a page that has a panel at the right shows it, as a repository's page has git's panel. See `page_side`.
+  right::Bool = true                    # in agent mode, a page that has an outline shows it at the right. Git's panel isn't a setting: see `right_tick!`.
   own::Bool = false                     # you write the message of each commit, and the agent doesn't. See "an agent writes the commit's message".
   pinned::Bool = false                  # a click on the file's name pinned the path in the top bar open. See "the path in the top bar".
   hide_bar::Symbol = :never             # when the top bar hides until the mouse is at the top of the window: :always, :full_screen or :never. See "a top bar that hides".
