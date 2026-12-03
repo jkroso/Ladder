@@ -57,7 +57,7 @@ last_args() = readlines(log)
   wait(job)
   @test success(job) && read(out, String) == "0123456789abcdef"
   args = last_args()
-  @test args == ["--silent", "--fail", "--location", "--max-redirs", "8",
+  @test args == ["--silent", "--globoff", "--fail", "--location", "--max-redirs", "8",
                  "--proto", "=http,https", "--proto-redir", "=http,https", "--compressed",
                  "--connect-timeout", "10", "--max-time", "30", "--user-agent", Webfetch.AGENT,
                  "--output", out, "--", "https://example.com/a.png"]
@@ -71,7 +71,7 @@ last_args() = readlines(log)
     @test !success(job) && job.exitcode == 33
     args = last_args()
     @test !("--max-time" in args)
-    @test args == ["--silent", "--fail", "--location", "--max-redirs", "8",
+    @test args == ["--silent", "--globoff", "--fail", "--location", "--max-redirs", "8",
                    "--proto", "=http,https", "--proto-redir", "=http,https",
                    "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60",
                    "--user-agent", Webfetch.AGENT, "--continue-at", "-",
@@ -87,8 +87,18 @@ end
   done = Webfiles.curl("https://example.com/app.js", out, about)
   @test until(done) && read(out, String) == "0123456789abcdef"
   args = last_args()
-  @test "--fail" in args && "--max-filesize" in args && string(Webfiles.BIGGEST) in args
+  @test "--fail" in args && "--globoff" in args && "--max-filesize" in args && string(Webfiles.BIGGEST) in args
   @test startswith(read(about, String), "%{url_effective}\n%{content_type}\n%header{access-control-allow-origin}\n")
+
+  # POST with body_file passes --request POST and --data-binary @<file>
+  bodyf = joinpath(dir, "req.body")
+  write(bodyf, "{\"x\":1}")
+  done = Webfiles.curl("https://example.com/rpc", out, about; headers=["Origin: https://site.test"], method="POST", body_file=bodyf)
+  @test until(done)
+  args = last_args()
+  @test args[findfirst(==("--request"), args)+1] == "POST"
+  @test args[findfirst(==("--data-binary"), args)+1] == "@" * bodyf
+  @test "Origin: https://site.test" in args
 
   # Remote.curl omits --fail, sends Accept, and writes three --write-out lines to about
   out, about = joinpath(dir, "rm"), joinpath(dir, "rm.about")
