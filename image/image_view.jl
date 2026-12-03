@@ -218,6 +218,7 @@ end
 art_preview(l::Breadcrumb, path) = begin
   v = l.viewer
   (v isa Images.ImageView && v.path == path) && return v
+  v isa Images.ImageView && Images.close!(v)
   hush!(l)
   l.viewer = own!(l, Images.ImageView(path=String(path), preview_only=true, height=260px))
 end

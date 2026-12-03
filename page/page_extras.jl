@@ -6,7 +6,7 @@
 # number to go to its footnote, and click the footnote's number to go back.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "github.com/jkroso/MiniFB.jl/skia" rectangle rounded_rectangle
+@use "github.com/jkroso/MiniFB.jl/skia" rectangle rounded_rectangle sk_color
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid click_starts! click_ends!
@@ -408,15 +408,28 @@ annotate(ctx, e, ui) = begin
         rounded_rectangle(ctx, ui.left + x1, top + y + (high - tall) / 2, x2 - x1, tall, 3px, background=FOUND)
       end
     end
+    dots = C_NULL
     for (from, to) in misspellings(e, i)
       # A word that's still being typed isn't wrong yet
       !b.reading && b.caret[1] == i && from <= b.caret[2] <= to && continue
       for (x1, x2, y, high) in stretches(f, from, to)
-        under = top + y + high / 2 + f.size * 0.46
+        under = Float32(num(top + y + high / 2 + f.size * 0.46))
+        left0 = Float32(num(ui.left))
+        dots == C_NULL && (dots = Skia.sk_path_new())
         for x in num(x1):3.0:num(x2)-1.5
-          rectangle(ctx, ui.left + px(x), under, 1.5px, 1.5px, background=SPELL_RED, border=0px)
+          lx = left0 + Float32(x)
+          r = Ref(Skia.sk_rect_t(lx, under, lx + 1.5f0, under + 1.5f0))
+          Skia.sk_path_add_rect(dots, r, Skia.SK_PATH_DIRECTION_CW)
         end
       end
+    end
+    if dots != C_NULL
+      paint = Skia.sk_paint_new()
+      Skia.sk_paint_set_color(paint, sk_color(SPELL_RED))
+      Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
+      Skia.sk_canvas_draw_path(ctx, dots, paint)
+      Skia.sk_paint_delete(paint)
+      Skia.sk_path_delete(dots)
     end
   end
 end
@@ -496,8 +509,12 @@ end
 "The comments of the page that rich text shows, from the top, with where each goes in the margin"
 page_comments(e) = begin
   b = e.buf
+  has_comments(e) || return PageComment[]
+  key = (b.path, b.version, b.plain, b.reading, b.caret, b.anchor, e.width, length(e.layout),
+         isempty(e.layout) ? 0px : last(e.layout).top)
+  cached = get(e.nodes, :page_comments_cache, nothing)
+  cached !== nothing && cached[1] == key && return cached[2]::Vector{PageComment}
   out = PageComment[]
-  has_comments(e) || return out
   ks = kinds(b)
   for it in e.layout
     f = it.content
@@ -520,6 +537,7 @@ page_comments(e) = begin
       push!(out, PageComment(it.first, s.col, strip(s.text), lo, hi, it.top + line_top(f, row)))
     end
   end
+  e.nodes[:page_comments_cache] = (key, out)
   out
 end
 

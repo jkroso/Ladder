@@ -489,7 +489,8 @@ trim_artifacts(contents) = begin
   end
   for dir in readdir(artifacts, join=true)
     isdir(dir) || continue
-    for part in ("include", "lib/pkgconfig", "lib/cmake", "share/man", "share/doc", "share/info", "logs")
+    for part in ("include", "lib/pkgconfig", "lib/cmake", "share/man", "share/doc", "share/info", "logs",
+                 "share/locale", "share/aclocal", "share/bash-completion", "share/gdb", "share/gettext", "share/gtk-doc")
       rm(joinpath(dir, part), recursive=true, force=true)
     end
     foreach(rm, filter(endswith(".a"), files_in(dir)))

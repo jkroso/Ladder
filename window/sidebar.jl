@@ -7,6 +7,8 @@
 @use "../markdown" Kind Line classify
 @use "../blocks/sheet" parts shown
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
+@use "../files/remote" => Remote
+@use "../blocks/view_block" trail_steps
 @use "../base" exports...
 @use "../files/file_view" exports...
 @use "../blocks/live_view" exports...
@@ -236,8 +238,13 @@ choose!(e, item) = begin
 end
 
 "The item of the file that shows, or nothing when the sidebar doesn't list it"
-here(e, tree) = (i = findfirst(item -> item.firstchild.path == e.buf.path, collect(tree.children));
-                 i === nothing ? nothing : collect(tree.children)[i])
+here(e, tree) = begin
+  path = e.buf.path
+  for item in tree.children
+    item.firstchild.path == path && return item
+  end
+  nothing
+end
 
 "What a window keeps of the tree in its sidebar, between frames"
 @def mutable struct SidebarTree
@@ -248,10 +255,21 @@ end
 fill_tree!(e, tree) = begin
   tree.guides = SIDEBAR_GUIDES
   # A file that had its headings under it, in a window from before they went to the outline, is listed again
-  if [item.firstchild.path for item in tree.children] != e.listed || any(item -> item isa Tree.ItemGroup, tree.children)
+  same = true
+  idx = 0
+  listed = e.listed
+  n_listed = length(listed)
+  for item in tree.children
+    idx += 1
+    if item isa Tree.ItemGroup || idx > n_listed || item.firstchild.path != listed[idx]
+      same = false
+      break
+    end
+  end
+  if !same || idx != n_listed
     kept = Dict(item.firstchild.path => item for item in tree.children if !(item isa Tree.ItemGroup))
     foreach(detach!, collect(tree.children))
-    foreach(p -> add_child!(tree, get(() -> Tree.Item(FileLabel(path=p)), kept, p)), e.listed)
+    foreach(p -> add_child!(tree, get(() -> Tree.Item(FileLabel(path=p)), kept, p)), listed)
   end
   ended_rename!(e)
   w = window_of(e)
@@ -336,7 +354,9 @@ letter, from the left, like `~ › D › Canon › City`. If that still doesn't 
 name loses its middle. The … has no path.
 """
 trail_names(folder, room) = begin
-  short = steps(folder)
+  isempty(folder) && return Tuple{String,String}[]
+  short = copy(trail_steps(folder))
+  isempty(short) && return short
   face(i) = Face(SANS, i == length(short) ? "Semibold" : "", TRAIL_SIZE, colours.ink, false)
   wide() = sum(i -> measure(face(i), short[i][1]) + 2TRAIL_PAD, eachindex(short)) + (length(short) - 1) * (TRAIL_ARROW + 2TRAIL_GAP)
   # A hidden folder keeps its dot, so .config shrinks to .c
@@ -372,7 +392,8 @@ end
 
 "The folder at the top of the sidebar, as a trail of names"
 folder_trail(e, room) = begin
-  names = trail_names(e.folder, room)
+  place = isremote(e.buf.path) ? (fs = Remote.folders(e.buf.path); isempty(fs) ? e.buf.path : fs[end]) : e.folder
+  names = trail_names(place, room)
   arrow() = Box(padding(TRAIL_GAP, 0px), Icon("chevron-right", size=TRAIL_ARROW, color=colours.faint))
   parts = Any[]
   for (i, (n, at)) in enumerate(names)
@@ -392,7 +413,12 @@ for the sidebar's own folder, to that folder while the window shows another page
 goes(t::TrailName) = !isempty(t.path) && (!t.last || page_elsewhere(editor(t)))
 
 "True when the window shows another page than the sidebar's own folder"
-page_elsewhere(e) = (d = directory(e); d isa AbstractDirectory && e.buf.path != string(d.path))
+page_elsewhere(e) = begin
+  d = directory(e)
+  d isa AbstractDirectory || return false
+  at = web_address(string(d.path))
+  isempty(at) ? e.buf.path != string(d.path) : web_address(e.buf.path) != at
+end
 
 describe(t::TrailName) =
   Box(padding(TRAIL_PAD, 1px), radius(4px), background(goes(t) && ishovered(t) ? colours.hover : clear),
@@ -401,7 +427,7 @@ describe(t::TrailName) =
 cursor(t::TrailName) = goes(t) ? :hand : :arrow
 
 # The folder's page shows in the tab that holds the path: see `in_tab!`
-onkey(t::TrailName, ::KeyPress{Keys.mouse_left}) = goes(t) ? (e = editor(t); in_tab!(() -> open_folder!(e, t.path), e); handled) : nothing
+onkey(t::TrailName, ::KeyPress{Keys.mouse_left}) = goes(t) ? (e = editor(t); in_tab!(() -> isremote(t.path) ? get_page!(e, t.path) : open_folder!(e, t.path), e); handled) : nothing
 
 """
 Open the folder at `path` in the page: its own page, like the home folder's,

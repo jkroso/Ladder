@@ -69,9 +69,10 @@ end
   show!(e, w, f, "c.md", "b.md", "a.md")
   # A file that's open already keeps its place
   @test names(e) == ["a.md", "c.md", "b.md"]
-  # A folder that shows in the page has no tab
+  # A folder that shows in the page has a tab of its own, so the active tab matches the page
   K.open_folder!(e, f); frames(w)
-  @test e.buf.path == f && names(e) == ["a.md", "c.md", "b.md"]
+  @test e.buf.path == f && names(e) == ["a.md", "c.md", "b.md", basename(f)]
+  @test K.tab_tree(e).focused === tab(e, basename(f))
   show!(e, w, f, "b.md")
   shot(w, "tabs.png")
   # The tabs are at the top of the sidebar, one under another. The tab of the file that shows holds the folder's files,
@@ -81,10 +82,13 @@ end
   @test all(r -> r !== nothing, rows)
   @test rows[1].top < rows[2].top < rows[3].top
   @test rows[3].top < rect(K.file_tree(e)).top
-  K.state_of(e, K.TabsState).files = false
+  K.state_of(e, K.TabsState).files = false; frames(w)
   @test rows[1].left < K.panel_w(e)
   # The tab of the file that shows is the one that's shaded
   @test K.tab_tree(e).focused === tab(e, "b.md")
+  # A click on a folder's tab shows that folder again
+  click(w, middle(rect(tab(e, basename(f)))))
+  @test e.buf.path == f && K.tab_tree(e).focused === tab(e, basename(f))
   close(w)
 end
 
@@ -112,23 +116,25 @@ end
   # The last tab shows the one above it
   key(w, Keys.w, cmd)
   @test names(e) == ["a.md"] && basename(e.buf.path) == "a.md"
-  # The last tab of all shows its folder, as ⌘W did before there were tabs
+  # The last tab of all shows its folder, with the folder as the active tab
   key(w, Keys.w, cmd)
-  @test isempty(K.tabs(e)) && e.buf.path == f && !K.nofile(e)
+  @test names(e) == [basename(f)] && e.buf.path == f && !K.nofile(e)
+  @test K.tab_tree(e).focused === tab(e, basename(f))
   # Then the folder closes, and then the window
   key(w, Keys.w, cmd)
-  @test K.nofile(e) && e in K.editors
+  @test isempty(K.tabs(e)) && K.nofile(e) && e in K.editors
   key(w, Keys.w, cmd)
   @test !(e in K.editors)
 end
 
-@testset "⌘W on a folder's page shows the tab that showed last" begin
+@testset "⌘W on a folder's tab closes it and shows the tab above it" begin
   e, w, f = window("a.md", "b.md")
   show!(e, w, f, "b.md", "a.md")
   K.open_folder!(e, f); frames(w)
-  @test e.buf.path == f
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)]
+  @test K.tab_tree(e).focused === tab(e, basename(f))
   key(w, Keys.w, cmd)
-  @test basename(e.buf.path) == "a.md" && names(e) == ["a.md", "b.md"]
+  @test basename(e.buf.path) == "b.md" && names(e) == ["a.md", "b.md"]
   close(w)
 end
 
@@ -281,10 +287,9 @@ end
   scroll = e.nodes[:tabs_scroll]
   @test scroll.offset > 0px
   @test last_row.top + last_row.height <= 700px + 1px
-  # While a folder's page shows, no tab holds the files, so the tabs take a part of the window and the files are under them
+  # Opening a folder gives it a tab at the bottom too, scrolled into sight
   K.open_folder!(e, f); frames(w, 3)
-  third = K.TOPBAR_H + (700px - K.TOPBAR_H) * K.TABS_MOST
-  @test rect(K.file_tree(e)).top < third + 60px
+  @test K.tab_holds_files(e) && K.tab_tree(e).focused === tab(e, basename(f))
   K.open!(e, joinpath(f, "page 30.md")); frames(w, 3)
   # The first one shows, and the list scrolls back to it
   K.open!(e, joinpath(f, "page 1.md")); frames(w, 3)
@@ -348,8 +353,10 @@ end
 
 @testset "⌘T in a window with no tabs, and ⌘W twice closes it" begin
   e, w, f = window("a.md")
-  key(w, Keys.w, cmd)   # the last tab closes, and the folder shows
-  @test isempty(K.tabs(e)) && e.buf.path == f
+  key(w, Keys.w, cmd)   # the last file tab closes, and the folder shows in a tab
+  @test names(e) == [basename(f)] && e.buf.path == f
+  key(w, Keys.w, cmd)   # the folder tab closes, leaving no tabs
+  @test isempty(K.tabs(e)) && K.nofile(e)
   key(w, Keys.t, cmd)
   @test K.new_tab(e) && K.tab_rows(e) == [""]
   e.popup = :none

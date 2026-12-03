@@ -295,8 +295,16 @@ last item.
 """
 item_under(e, dx::px, dy::px) = begin
   items = e.layout
-  k = something(findlast(it -> it.top <= dy, items), 1)
   s = laid_columns(e)
+  if s === nothing && !isempty(items)
+    lo, hi = 1, length(items)
+    while lo < hi
+      mid = (lo + hi + 1) >>> 1
+      items[mid].top <= dy ? (lo = mid) : (hi = mid - 1)
+    end
+    return lo
+  end
+  k = something(findlast(it -> it.top <= dy, items), 1)
   s === nothing && return k
   g = findfirst(g -> g.top <= dy < g.top + g.tall, s.groups)
   g === nothing && return k

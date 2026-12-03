@@ -106,6 +106,7 @@ end
   opens::Bool = false
   folded::Bool = false
   now::Bool = false
+  read::Bool = false
 end
 
 "The card that the page is on in agent mode: its round corners cut off what the page shows"

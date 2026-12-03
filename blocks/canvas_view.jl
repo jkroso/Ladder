@@ -243,22 +243,50 @@ card_wrap(text::AbstractString, room, size, style="") = begin
   get!(card_wraps, (String(text), Float64(room), Float64(size), style)) do
     cs = collect(text)
     face = canvas_face(size, colours.ink, style)
-    wide(r) = num(measure(face, String(cs[r])))
+    wide(r) = num(measure(face, String(view(cs, r))))
     lines = UnitRange{Int}[]
     a = 1
-    for b in [findall(==('\n'), cs); length(cs) + 1]   # each line of the text ends before a new line, or at the end
+    n_cs = length(cs)
+    for b in [findall(==('\n'), cs); n_cs + 1]   # each line of the text ends before a new line, or at the end
       start = a
-      if room > 0
-        k, space = start, 0   # the character that's looked at, and the last space of the line so far
-        while k <= b - 1
-          cs[k] == ' ' && (space = k)
-          if cs[k] != ' ' && k > start && wide(start:k) > room
-            stop = space >= start ? space : k - 1
-            push!(lines, start:stop)
-            start, k, space = stop + 1, stop + 1, 0
-            continue
+      if room > 0 && start <= b - 1
+        # Advance word-by-word (measuring once per word boundary) instead of O(N^2) char-by-char prefix measurement
+        while start <= b - 1
+          wide(start:b-1) <= room && break
+          k = start
+          last_space = 0
+          broke = false
+          while k <= b - 1
+            # Skip any spaces (trailing spaces stay on the current line)
+            while k <= b - 1 && cs[k] == ' '
+              last_space = k
+              k += 1
+            end
+            k > b - 1 && break
+            w_end = k
+            while w_end < b - 1 && cs[w_end + 1] != ' '
+              w_end += 1
+            end
+            if wide(start:w_end) > room
+              if last_space >= start
+                push!(lines, start:last_space)
+                start = last_space + 1
+              else
+                # Single word wider than room: binary search for exact break index
+                lo, hi = start, w_end
+                while lo < hi
+                  mid = (lo + hi + 1) >>> 1
+                  wide(start:mid) <= room ? (lo = mid) : (hi = mid - 1)
+                end
+                push!(lines, start:lo)
+                start = lo + 1
+              end
+              broke = true
+              break
+            end
+            k = w_end + 1
           end
-          k += 1
+          broke || break
         end
       end
       push!(lines, start:b-1)

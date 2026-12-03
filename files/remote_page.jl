@@ -26,6 +26,7 @@
 @use "../blocks/view_block" exports...
 @use "../blocks/result_block" exports...
 @use "../folders/folder_kinds" exports...
+@use "../window/showed_before" InTab in_tab!
 
 export COPY_ADDRESSES, COPY_MARK, GOT_MARK, PAGE_WAIT, PageAsked, PageAsking, RELOAD_ASKER, SHOWN_BLOCKS,
        ask_reload!, fingerprint, forget_view_copies!, got_mark, land_page!, mark_copy!, mark_file!,
@@ -335,7 +336,9 @@ mutable struct PageAsked
   again::Bool          # the window shows the page already, and this asks for it again
   reload::Bool         # Reload Page asked for it: Ladder asks you first if you changed the file
   since::Float64       # when it was asked for
+  in_tab::String       # the tab that this page takes the place of when it arrives, or ""
 end
+PageAsked(address, coming, record, else_browser, again, reload, since) = PageAsked(address, coming, record, else_browser, again, reload, since, "")
 
 "What a window keeps of the page that it has asked a web server for"
 @def mutable struct PageAsking
@@ -363,7 +366,7 @@ get_page!(e, address; record=true, else_browser=false, again=false, reload=false
     isempty(heading) || go_heading!(e, saved, heading)
     record, again = false, true
   end
-  state_of(e, PageAsking).asked = PageAsked(address, nothing, record, else_browser, again, reload, time())
+  state_of(e, PageAsking).asked = PageAsked(address, nothing, record, else_browser, again, reload, time(), state_of(e, InTab).into)
   redraw_in!(e, 0)
   e
 end
@@ -473,7 +476,8 @@ the window asked for again shows from where it was scrolled to.
 """
 show_page!(e, a::PageAsked, path) = begin
   if !a.again
-    open!(e, path; record=a.record)
+    go() = open!(e, path; record=a.record)
+    !isempty(a.in_tab) && e.buf.path == a.in_tab ? in_tab!(go, e) : go()
     heading = Remote.place(a.address)
     isempty(heading) || e.buf.path != path || go_heading!(e, path, heading)
   end

@@ -64,6 +64,8 @@
 @use "./recent" keep_recent!
 @use "./sidebar" exports...
 @use "./bar_hides" bar_back bar_shown bar_tick! hides_bar
+@use "./last_place" LAST_FRONT
+@use "./toasts" TOASTS
 @use "../page/marked_things" point_tick!
 @use "./app_updates" update_tick!
 
@@ -153,7 +155,7 @@ show_opened!(e) = begin
   d = directory(e)
   (d isa AbstractDirectory && !(d isa FS.Directory) && page_first(e, d) && page_view(e, d) !== nothing) || return
   opened.place = nothing
-  open!(e, d)
+  in_tab!(() -> open!(e, d), e)
   nothing
 end
 
@@ -503,10 +505,9 @@ open!(e, path; record=true) = begin
   add_tab!(e)   # the file stays open as a tab in the sidebar until ⌘W closes it
   no_new_tab!(e)   # a file that shows in a new tab takes the tab's place
   keep_recent!(e, path)
-  # The sidebar lists a folder that shows, so its path ends where the top bar's does, and the folder that a file is in. It goes on
-  # listing the folder that it lists while a page from a web server shows, or a view's copy of a file from one.
+  # The sidebar lists a folder that shows, so its path ends where the top bar's does, and the folder that a file or web page is in.
   at = isdir(path) ? path : dirname(path)
-  if e.folder != at && isempty(web_address(path))
+  if e.folder != at && !isremote(path)
     e.folder = at
     list_files!(e)
   end
@@ -532,6 +533,7 @@ leave_page!(e, path; record=true) = begin
   from == path || forget_ticked!(e)   # an item that was ticked in a list of what's found leaves that list
   from == path || delete!(e.nodes, (:html, from))   # the page of an HTML file ends, with its scripts
   from == path || leave_design!(e, from)            # and a design with no changes gives up SolidCraft's program
+  from == path || empty!(fills(e))                  # drop Fillables from the page that left so fill_over doesn't scan dead pages
   # A new file ends the list of files to go forward to, as a new address does in a web browser
   record && !isempty(from) && from != path && (push!(e.back, from); empty!(e.ahead))
   e
@@ -811,7 +813,29 @@ the screen. A test's window isn't, so the windows that it opens aren't either.
 """
 show_window!(w, by) = (by !== nothing && isopen(by) && open(w); w)
 
-onclose(e::Editor, ::Window) = (close_looks!(e); Base.filter!(o -> o !== e, editors); close_designs!(e); close_pdfs!(e); close_videos!(e); close_images!(e); close_terminals!(e); close_agent!(e); close_chats!(e); close_asks!(e); nothing)
+onclose(e::Editor, ::Window) = begin
+  close_looks!(e)
+  Base.filter!(o -> o !== e, editors)
+  filter!(kv -> kv.second !== e, PAGE_WINDOWS)
+  FRONT_WINDOW[] === e && (FRONT_WINDOW[] = nothing)
+  RUNNING_WINDOW[] === e && (RUNNING_WINDOW[] = nothing)
+  LAST_FRONT[] === e && (LAST_FRONT[] = nothing)
+  filter!(it -> it.in_window !== e, TOASTS)
+  close_designs!(e)
+  close_pdfs!(e)
+  close_videos!(e)
+  close_images!(e)
+  close_terminals!(e)
+  close_agent!(e)
+  close_chats!(e)
+  close_asks!(e)
+  close_fills!(e)
+  empty!(e.buffers)
+  empty!(e.nodes)
+  empty!(e.flows)
+  empty!(e.layout)
+  nothing
+end
 
 """
 A window that shows the Markdown file or the folder at `path`, with the

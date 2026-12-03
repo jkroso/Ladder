@@ -288,7 +288,7 @@ const LADDER_FACES = Dict{String,String}()
 font_faces(family::AbstractString) = get!(LADDER_FACES, family) do
   dir = normpath(joinpath(@__DIR__, "..", "fonts"))
   rules = String[]
-  for name in (isdir(dir) ? readdir(dir) : String[])
+  for name in (try isdir(dir) ? readdir(dir) : String[] catch; String[] end)
     m = match(r"^(.+)-([A-Za-z]+)\.(?:ttf|otf)$", name)
     (m === nothing || m[1] != family) && continue
     style = String(m[2])

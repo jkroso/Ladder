@@ -28,7 +28,8 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
        block_names, block_names_version, block_names_whole, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_part!, part!, BlockButton, PlanButton, block_button!, block_look, block_bar, block_note,
-       BLOCK_ROUND, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named
+       BLOCK_ROUND, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named,
+       LAYOUT_AT
 
 # Each kind of block decides these for its own parts, so this file only names them.
 
@@ -135,9 +136,22 @@ block_lines(b::Buffer, lang::String, n::Int) = begin
   nothing
 end
 
+# Current layout cursor `(top, vis_from, vis_to)` set by `page_layout.jl` so offscreen blocks can reuse cached heights.
+const LAYOUT_AT = Ref{Tuple{px,px,px}}((0px, px(-1e9), px(1e9)))
+
+block_registry(e) = get!(() -> Tuple{String,String,Any}[], e.nodes, :block_registry)::Vector{Tuple{String,String,Any}}
+fillable_registry(e) = get!(() -> Tuple{String,Any}[], e.nodes, :fillable_registry)::Vector{Tuple{String,Any}}
+
 "The view of the `n`th block of the page that shows in the language `lang`"
 block_view(e, lang, n) = begin
-  v = get!(() -> block_make(BLOCKS[lang], n), e.nodes, (:block, lang, e.buf.path, n))
+  key = (:block, lang, e.buf.path, n)
+  v = get(e.nodes, key, nothing)
+  if v === nothing
+    v = block_make(BLOCKS[lang], n)
+    e.nodes[key] = v
+    push!(block_registry(e), (String(lang), e.buf.path, v))
+    can_fill(v) && push!(fillable_registry(e), (e.buf.path, v))
+  end
   own!(node!(Document, e, :document), v)
   v
 end
@@ -145,18 +159,45 @@ end
 "Prepare a block view `v` after `reread!` and before measuring its height in `block_item`"
 prepare_block!(e, v) = v
 
+"True when `v.lines` already matches `lines[from:to]` by string pointer identity"
+same_block_lines(v, lines::Vector{String}, from::Int, to::Int) = begin
+  hasfield(typeof(v), :lines) || return false
+  vl = getfield(v, :lines)
+  vl isa Vector{String} || return false
+  len = to - from + 1
+  length(vl) == len || return false
+  @inbounds for k in 1:len
+    pointer(vl[k]) == pointer(lines[from + k - 1]) || return false
+  end
+  true
+end
+
 "Measure the height of a block view `v` for page layout"
 measure_block!(e, v) = begin
+  top_y, vis_from, vis_to = LAYOUT_AT[]
+  if hosted(e) === nothing
+    cached = get(e.flows, (:block_h, v), nothing)
+    if cached !== nothing && cached[2] == e.width && cached[3] == e.zoom && cached[4] == e.theme &&
+       cached[5] == e.look && cached[6] == table_reads[] &&
+       (top_y + cached[1] < vis_from || top_y > vis_to)
+      return cached[1]::px
+    end
+  end
   concrete = describe(Column(fixed(e.width), Alignment.Start, geometry(v)), (e.width, 9999px))
-  can_fill(v) && (v.tall = concrete.height)
-  concrete.height
+  h = concrete.height
+  can_fill(v) && (v.tall = h)
+  e.flows[(:block_h, v)] = (h, e.width, e.zoom, e.theme, e.look, table_reads[])
+  h
 end
 
 "What the block in the language `lang` from line `i` to line `t` shows. `n` is its place among the page's blocks in that language."
 block_item(e, lang, i, t, n) = begin
   v = block_view(e, lang, n)
   v.first, v.last = i, t
-  reread!(v, e.buf.lines[i+1:t-1])
+  if !same_block_lines(v, e.buf.lines, i + 1, t - 1)
+    delete!(e.flows, (:block_h, v))
+    reread!(v, e.buf.lines[i+1:t-1])
+  end
   prepare_block!(e, v)
   # A block that fills the window is drawn over the page, and its room in the page stays empty
   filling(v) && return Live(Box(width(grow=grow), height(v.tall)), v.tall + 2LIVE_GAP)
@@ -232,12 +273,23 @@ block_tick!(v) = v
 before_save!(v) = v
 
 "Do what each block of the page that shows needs in this frame"
-blocks_tick!(e) = for (key, node) in collect(e.nodes)
-  (key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path) || continue
-  block_tick!(node)
-  filling(node) || continue
-  # A block whose lines have gone goes back to the page. Under one that fills the window, the page stays where it was.
-  block_lines(e.buf, key[2], node.n) === nothing ? (node.full = false) : (e.scroll.offset = node.pinned)
+blocks_tick!(e) = begin
+  reg = get(e.nodes, :block_registry, nothing)
+  reg === nothing && return nothing
+  path = e.buf.path
+  # Iterate over a snapshot only if non-empty, scanning just registered blocks instead of all of `e.nodes`
+  n = length(reg)
+  i = 1
+  while i <= n && i <= length(reg)
+    lang, bpath, node = reg[i]
+    i += 1
+    bpath == path || continue
+    block_tick!(node)
+    filling(node) || continue
+    # A block whose lines have gone goes back to the page. Under one that fills the window, the page stays where it was.
+    block_lines(e.buf, lang, node.n) === nothing ? (node.full = false) : (e.scroll.offset = node.pinned)
+  end
+  nothing
 end
 
 "A part of the block view `v` that's kept between frames"
@@ -329,14 +381,23 @@ can_fill(v) = hasfield(typeof(v), :full) && hasfield(typeof(v), :pinned)
 filling(v) = can_fill(v) && v.full
 
 "Put the block of the current page that fills the window back in the page"
-unfill!(e) = for (key, node) in e.nodes
-  filling(node) && key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path && (node.full = false)
+unfill!(e) = begin
+  reg = get(e.nodes, :fillable_registry, nothing)
+  reg === nothing && return nothing
+  path = e.buf.path
+  for (bpath, node) in reg
+    bpath == path && node.full && (node.full = false)
+  end
+  nothing
 end
 
 "The block of the page that fills the window, or nothing"
 full_block(e) = begin
-  for (key, node) in e.nodes
-    filling(node) && key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path && return node
+  reg = get(e.nodes, :fillable_registry, nothing)
+  reg === nothing && return nothing
+  path = e.buf.path
+  for (bpath, node) in reg
+    bpath == path && node.full && return node
   end
   nothing
 end

@@ -207,6 +207,10 @@ layout!(e, width, room=width) = begin
   # page's text, which come back once it's made. See `widen_part`. If making it goes wrong, the next layout puts the
   # width back, as it does when the window changes size.
   wide = nothing
+  runs = kept === nothing ? nothing : html_runs(b)
+  _, win_h = window_size(e)
+  vis_from = e.scroll.offset - PAGE_TOP - 200px
+  vis_to = e.scroll.offset + win_h + 200px
   while i <= n
     wide === nothing || (wide = unwiden!(e, items, wide))
     # In a column, the page's text is as wide as the column, and each column starts level with the first
@@ -214,7 +218,7 @@ layout!(e, width, room=width) = begin
     if kept !== nothing && !(room_at_end && i == length(b.lines))
       was = kept[i]
       if was !== nothing && pointer(was.text) == pointer(b.lines[i]) && was.line === ks[i] && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
-         html_runs(b)[i][1] == 0
+         runs[i][1] == 0
         push!(items, Item(i, i, top, was.tall, was.flow))
         top += was.tall
         i += 1
@@ -270,7 +274,12 @@ layout!(e, width, room=width) = begin
     if ks[i].kind == Kind.fence && ks[i].level == 0 && haskey(BLOCKS, ks[i].lang)
       lang = ks[i].lang
       seen[lang] = get(seen, lang, 0) + 1   # each one keeps its view by its place among the page's blocks in its language
-      laid = block_layout(BLOCKS[lang], e, lang, i, seen[lang])
+      LAYOUT_AT[] = (top, vis_from, vis_to)
+      laid = try
+        block_layout(BLOCKS[lang], e, lang, i, seen[lang])
+      finally
+        LAYOUT_AT[] = (0px, px(-1e9), px(1e9))
+      end
       if laid !== nothing
         t, content = laid
         push!(items, Item(i, t, top, tall(content), content))

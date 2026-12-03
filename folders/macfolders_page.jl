@@ -204,7 +204,12 @@ filelist_icon(e, path, budget) = begin
   haskey(LIST_ICONS, path) && return LIST_ICONS[path]
   budget[] > 0 || (redraw_in!(e, 0); return nothing)
   budget[] -= 1
-  length(LIST_ICONS) > 20_000 && empty!(LIST_ICONS)
+  if length(LIST_ICONS) > 20_000
+    for old_k in values(LIST_ICONS)
+      old_k === nothing || forget_picture(old_k)
+    end
+    empty!(LIST_ICONS)
+  end
   LIST_ICONS[path] = something(finder_icon(path, 40), Some(nothing))
 end
 

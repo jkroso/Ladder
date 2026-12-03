@@ -223,6 +223,15 @@ const _SEL_RELEASE = Ref{Object}(C_NULL)
 const _SEL_REMOVE_OUTPUT = Ref{Object}(C_NULL)
 const _LIB_HANDLES = Dict{String,Ptr{Cvoid}}()
 
+__init__() = begin
+  _AV_LOADED[] = false
+  _SEL_PAUSE[] = C_NULL
+  _SEL_RELEASE[] = C_NULL
+  _SEL_REMOVE_OUTPUT[] = C_NULL
+  empty!(_LIB_HANDLES)
+  nothing
+end
+
 function _lib_handle(lib::AbstractString)::Ptr{Cvoid}
   key = String(lib)
   h = get(_LIB_HANDLES, key, C_NULL)

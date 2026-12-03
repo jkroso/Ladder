@@ -122,6 +122,13 @@ mutable struct Sharp
   of::Any                         # what it's a picture of
   image::Ptr{Skia.sk_image_t}
   cost::Float64                   # seconds that the last one took to draw
+  function Sharp(of, image, cost)
+    s = new(of, Ptr{Skia.sk_image_t}(image), Float64(cost))
+    finalizer(s) do p
+      p.image == C_NULL || (Skia.sk_image_unref(p.image); p.image = C_NULL)
+    end
+    s
+  end
 end
 
 "What a `takeoff` block shows: the plan, the tools and the list of measures"

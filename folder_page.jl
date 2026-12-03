@@ -411,6 +411,6 @@ const PASSING = ("/private/var/folders/", "/var/folders/", "/private/tmp/", "/tm
 show_beside!(e, path) = begin
   folder = e.folder
   open!(e, path)
-  e.folder == folder || go_folder!(e, folder)
+  !isempty(folder) && e.folder != folder && go_folder!(e, folder)
   e
 end

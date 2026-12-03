@@ -168,6 +168,9 @@ function _finalize_tile_cache!(cache::TileCache)
   empty!(cache.loaded_images)
   empty!(cache.loaded_image_mtimes)
   empty!(cache.loaded_image_ticks)
+  for (_, pic_key) in values(cache.thumbs)
+    Pictures.forget_picture(pic_key)
+  end
   empty!(cache.thumbs)
   nothing
 end

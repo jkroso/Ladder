@@ -43,8 +43,8 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
 # that aren't saved has a dot where the × shows. A tab shows what the tree
 # shows of its file too: git's letter, like M for a file with changes, and a
 # dot when an agent waits for the page. A terminal's tab has a ring that
-# turns while its shell runs a command. A right-click shows the file's menu. A folder that shows in the page has no tab, and nor have the
-# pages of the settings. When two tabs have the same name, each shows the name
+# turns while its shell runs a command. A right-click shows the file's menu. Every file, folder or web page that shows in the page has a tab, except in the
+# settings window. When two tabs have the same name, each shows the name
 # of its folder after it. When the tabs need more room than `TABS_MOST` of the
 # window, they scroll, and the tab of the file that shows stays in sight.
 #
@@ -55,8 +55,8 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
 # opens. They stay open or closed as other tabs show. A click on a file or a
 # folder in the list, or on a folder in the path, shows it in the same tab, in
 # the place of the file that showed, and so do the arrows that go back and
-# forward: see `in_tab!`. While no tab is the page that shows, as while a
-# folder's page that ⌘O opened shows, the folder's files are under the tabs,
+# forward: see `in_tab!`. While no tab is the page that shows, as in the
+# settings window or when no file is open, the folder's files are under the tabs,
 # with no path over them.
 #
 # ⌘W closes the tab of the file that shows: see "closing a file". ⌘T opens a
@@ -91,32 +91,31 @@ end
 tabs(e) = state_of(e, TabsState).open
 
 """
-True when the page at `path` gets a tab of its own: a file, a new page that has
-no file yet, or a page from a web server. A folder's page gets none, but it can
-take the place of a page in its tab: see `in_tab!`.
+True when the page at `path` gets a tab: any file, folder, new page, or page
+from a web server.
 """
-tabbable(path) = !isempty(path) && (isremote(path) || !isdir(path) || news_tab(path))
+tabbable(path) = !isempty(path)
 
-"True when the folder at `path` is a folder of news, whose front page you read as a page, so it has a tab: see `news_companion!`"
+"True when the folder at `path` is a folder of news, whose front page you read as a page: see `news_companion!`"
 news_tab(path) = isdir(path) && (try FS.get(FSPath(path)) isa NewsDirectory catch; false end)
 
-"Show the page of the tab of `path`: its file, or the front page of a folder of news"
-show_tab_page!(e, path) = isdir(path) ? open_folder!(e, path) : open!(e, path)
+"Show the page of the tab of `path`: its file, or the folder's own page"
+show_tab_page!(e, path) = isdir(path) ? open_folder!(e, path, own=false) : open!(e, path)
 
 """
-Give the file that the window of `e` shows a tab at the bottom of the tabs,
-unless it has one. A page of the settings gets none. While `in_tab!` runs, the
-page takes the place of the page that showed, in that page's tab, and a folder's
-page can too.
+Give the page that the window of `e` shows a tab at the bottom of the tabs,
+unless it has one. The settings window gets none while it has no tabs. While
+`in_tab!` runs, the page takes the place of the page that showed, in that page's
+tab.
 """
 add_tab!(e) = begin
   path = e.buf.path
-  (issettings(e) || path in tabs(e)) && return e
+  ((issettings(e) && isempty(tabs(e))) || path in tabs(e)) && return e
   s = state_of(e, InTab)
   i = isempty(s.into) || path == s.into ? nothing : findfirst(==(s.into), tabs(e))
   # A step back or forward only undoes or does again a change of page in the tab
   i !== nothing && s.step && get(s.came, s.into, "") != path && get(s.came, path, "") != s.into && (i = nothing)
-  if i !== nothing && (tabbable(path) || isdir(path))
+  if i !== nothing && tabbable(path)
     tabs(e)[i] = path
     s.step || (s.came[path] = s.into)
     s.into = path   # a page that it opens in turn, as a blog's folder opens its Readme, takes the same tab
@@ -265,7 +264,7 @@ Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
             Box(width(grow=grow), height(grow=grow), describe!(item.firstchild)))
   row.from = item
   e = editor(item.firstchild)
-  item === tree.focused && state_of(e, TabsState).files || return row
+  item === tree.focused && !isempty(item.firstchild.path) && state_of(e, TabsState).files || return row
   Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD), name="Tab files",
     row, tab_files(e)...)
 end
@@ -287,8 +286,8 @@ tab_files(e) = begin
    list)
 end
 
-"The name of the tab of `path`: the file's name, or the last name of the address of a page from a web server. A new tab has no file."
-tab_name(path) = isempty(path) ? "New Tab" : (at = web_address(path); isempty(at) ? basename(path) : Remote.trail(at)[end][1])
+"The name of the tab of `path`: the file's or folder's name, or the last name of the address of a page from a web server. A new tab has no file."
+tab_name(path) = isempty(path) ? "New Tab" : (at = web_address(path); isempty(at) ? (path == "/" ? "/" : basename(path)) : Remote.trail(at)[end][1])
 
 """
 The name of the folder that the file of a tab is in, when another tab has the
@@ -308,9 +307,8 @@ describe(l::TabLabel) = begin
   shows && l.files === nothing && (l.files = own!(l, TabFiles()))
   closer = over && isempty(shortcut)
   folder = tab_folder(e, l.path)
-  # A folder with a tab is a folder of news, or a folder whose page took the place of a page in its tab
   icon = isempty(l.path) ? "plus-lg" : !isempty(web_address(l.path)) ? "globe" :
-         isdir(l.path) ? (object(e, l.path) isa NewsDirectory ? "newspaper" : "folder") : file_icon(l.path)
+         isdir(l.path) ? (o = object(e, l.path); o === nothing ? "folder" : entry_icon(o)) : file_icon(l.path)
   # The × has its middle where the last dot has its middle, so it shows in the dot's place: the row's end has less room while it shows.
   # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right.
   Row(width(grow=grow), height(grow=grow), padding(0px, closer ? 10px + 3px - 9px : 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
@@ -450,16 +448,38 @@ fill_tabs!(e, tree) = begin
   ts = tabs(e)
   rows = tab_rows(e)
   # A row made before tabs were two lines tall is made again
-  if [item.firstchild.path for item in tree.children] != rows || !all(item -> item isa TabItem, tree.children)
+  same = true
+  idx = 0
+  n_rows = length(rows)
+  for item in tree.children
+    idx += 1
+    if !(item isa TabItem) || idx > n_rows || item.firstchild.path != rows[idx]
+      same = false
+      break
+    end
+  end
+  if !same || idx != n_rows
     kept = Dict(item.firstchild.path => item for item in tree.children if item isa TabItem)
     foreach(detach!, collect(tree.children))
     foreach(p -> add_child!(tree, get(() -> TabItem(TabLabel(path=p)), kept, p)), rows)
   end
-  listed = collect(tree.children)
-  i = findfirst(item -> item.firstchild.path == e.buf.path, listed)
-  tree.focused = i === nothing ? nothing : listed[i]
-  seen = Set{String}()
-  s.twins = Set{String}(n for n in map(tab_name, ts) if n in seen || (push!(seen, n); false))
+  cur_path = e.buf.path
+  focused = nothing
+  for item in tree.children
+    if item.firstchild.path == cur_path
+      focused = item
+      break
+    end
+  end
+  tree.focused = focused
+  empty!(s.twins)
+  if length(ts) > 1
+    seen = Set{String}()
+    for p in ts
+      n = tab_name(p)
+      n in seen ? push!(s.twins, n) : push!(seen, n)
+    end
+  end
   tree
 end
 

@@ -148,11 +148,12 @@ desktop_look(v::DesktopView) = desktop_look(v.path)
 
 "The key of the picture of the Mac's wallpaper, or nothing when macOS names none. macOS is asked again after 3 seconds, so a new wallpaper shows here too."
 wallpaper_key() = begin
-  at, file, key = WALLPAPER[]
-  time() - at > 3 || return key
+  at, file, old_key = WALLPAPER[]
+  time() - at > 3 || return old_key
   file = Desks.papers[]()
   # The picture is no bigger than a screen needs. A wallpaper can have many times the pixels.
   key = isfile(file) ? something(thumbnail(file, 2560), picture(file), Some(nothing)) : nothing
+  old_key !== nothing && old_key != key && forget_picture(old_key)
   WALLPAPER[] = (time(), file, key)
   key
 end
@@ -192,7 +193,12 @@ desktop_picture(e, path, look, budget) = begin
   ext = lowercase(splitext(path)[2])
   preview = look.previews && isfile(path) && (ext in PICTURES || ext in MAC_PICTURES || ext == ".pdf")
   key = something(preview ? thumbnail(path, side) : nothing, finder_icon(path, side), Some(nothing))
-  length(DESKTOP_PICTURES) > 5000 && empty!(DESKTOP_PICTURES)
+  if length(DESKTOP_PICTURES) > 5000
+    for (_, old_k) in values(DESKTOP_PICTURES)
+      old_k === nothing || forget_picture(old_k)
+    end
+    empty!(DESKTOP_PICTURES)
+  end
   DESKTOP_PICTURES[path] = (at, key)
   key
 end

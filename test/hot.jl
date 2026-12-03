@@ -48,6 +48,11 @@
 #     the code you changed: see cover.jl and pick.jl.
 #   - A worker that runs no test for HOT_IDLE seconds (30 minutes if you don't
 #     say, 0 for never) stops, so that it gives its memory back.
+#   - A worker grows with each test and never gives the memory back: on
+#     2026-12-03 four workers held 10 to 11 GB each, and the Mac ran out. So
+#     a worker that holds more than HOT_MEM GB (5 if you don't say, 0 for no
+#     limit) after a test starts a new worker in the background and stops. The
+#     figure is the one in the MEM column of `top`, compressed memory included.
 
 using Kip, Logging
 include("put_back.jl")
@@ -168,6 +173,18 @@ atexit() do
 end
 const IDLE = parse(Float64, get(ENV, "HOT_IDLE", "1800"))
 last_test = time()
+const MEM_LIMIT = parse(Float64, get(ENV, "HOT_MEM", "5"))
+
+"The memory that this process holds, in GB, as `top` shows it in its MEM column"
+function footprint_gb()
+  info = zeros(UInt64, 64)   # rusage_info_v2: a 16-byte uuid, then 64-bit fields
+  ccall(:proc_pid_rusage, Cint, (Cint, Cint, Ptr{UInt64}), WORKER_PID, 2, info) == 0 || return 0.0
+  info[10] / 2^30            # ri_phys_footprint
+end
+
+"Start a new worker in the background, in the same pool, to take this one's place"
+start_replacement() =
+  run(pipeline(detach(`$(joinpath(@__DIR__, "hot")) _worker`), stdin=devnull, stdout=devnull, stderr=devnull), wait=false)
 
 "Atomically claim one `.req` file from `REQUESTS` for this worker, or return `nothing`."
 function claim_request()
@@ -235,5 +252,15 @@ while true
   finally
     rm(claimed_path, force=true)
     global last_test = time()
+  end
+  gb = footprint_gb()
+  if MEM_LIMIT > 0 && gb > MEM_LIMIT
+    say("[$(WORKER_PID)] This worker holds $(round(gb, digits=1)) GB, more than HOT_MEM ($(MEM_LIMIT) GB). Starting a new worker in its place, and stopping.")
+    try
+      start_replacement()
+    catch err
+      say("[$(WORKER_PID)] The new worker didn't start: ", sprint(showerror, err))
+    end
+    exit(0)
   end
 end

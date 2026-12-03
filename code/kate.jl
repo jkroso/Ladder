@@ -95,11 +95,11 @@ const OVERRIDES = Dict(
 const DELIMITERS = "\t !%&()*+,-./:;<=>?[\\]^{|}~"
 
 const CONTEXTS = Context[]
-"The first context of each definition, by its name"
+"The first context of each loaded definition, by its name"
 const FIRSTS = Dict{String,Int}()
-"The first context of each definition that a code block or a file can name: by its name and its files' ends, in small letters"
+"Resolved context ID for each code block / file name that has been loaded"
 const NAMES = Dict{String,Int}()
-"The priority of the definition that each name in NAMES is for. Of two that claim a name, the one with the higher priority gets it."
+"The priority of the definition that each name in NAME_TO_LANG is for. Of two that claim a name, the one with the higher priority gets it."
 const PRIORITIES = Dict{String,Int}()
 
 "Which definition gets a name that two claim with the same priority, like s, which GNU Assembler and R both claim"
@@ -119,27 +119,150 @@ const ALIASES = Dict("php" => "phpsource##PHP/PHP", "make" => "makefile", "objc"
                      "restructuredtext" => "rst", "graphviz" => "dot", "devicetree" => "dts", "pwsh" => "ps1", "docker" => "dockerfile",
                      "rscript" => "r", "tex" => "latex", "man" => "roff", "troff" => "roff", "groff" => "roff")
 
-"Read the definitions in the folder `dir`"
-load!(dir) = begin
+const EMPTY_KATE_STRINGS = Set{String}()
+const EMPTY_KATE_RULES = Rule[]
+const EMPTY_KATE_CHARS = Char[]
+
+const LIBZ = Sys.isapple() ? "/usr/lib/libz.1.dylib" : "libz"
+
+"Compress `bytes` with zlib so all 181 Kate XML files occupy < 1 MB in the image"
+zlib_compress(bytes::Vector{UInt8}) = begin
+  bound = ccall((:compressBound, LIBZ), Culong, (Culong,), length(bytes))
+  dst = Vector{UInt8}(undef, bound)
+  dlen = Ref{Culong}(bound)
+  rc = ccall((:compress2, LIBZ), Cint, (Ptr{UInt8}, Ref{Culong}, Ptr{UInt8}, Culong, Cint), dst, dlen, bytes, length(bytes), Cint(6))
+  rc == 0 || error("zlib compress2 failed: $rc")
+  dst[1:dlen[]]
+end
+
+"Decompress zlib `zbytes` back into a `String` of `raw_len` bytes"
+zlib_decompress(raw_len::Int, zbytes::Vector{UInt8}) = begin
+  out = Vector{UInt8}(undef, raw_len)
+  olen = Ref{Culong}(raw_len)
+  rc = ccall((:uncompress, LIBZ), Cint, (Ptr{UInt8}, Ref{Culong}, Ptr{UInt8}, Culong), out, olen, zbytes, length(zbytes))
+  rc == 0 || error("zlib uncompress failed: $rc")
+  resize!(out, olen[])
+  String(out)
+end
+
+"Compressed XML bytes for each Kate language definition, parsed lazily on first use"
+const XML_DATA = Dict{String,Tuple{Int,Vector{UInt8}}}()
+"Map from lowercase language/extension name to canonical Kate language name"
+const NAME_TO_LANG = Dict{String,String}()
+"Aliases pointing to a specific `(language, context_name)` pair"
+const ALIAS_TARGETS = Dict{String,Tuple{String,String}}()
+"Languages whose XML has already been parsed into `CONTEXTS`/`RULES`"
+const LOADED_LANGS = Set{String}()
+const CTX_IDS = Dict{Tuple{String,String},Int}()
+const RAW_RULES = Dict{Int,Vector{Rule}}()
+const FLAT_DONE = Dict{Int,Vector{Rule}}()
+const LOAD_LOCK = ReentrantLock()
+
+"Index the `<language>` headers and store compressed XML bytes for all definitions in `dir`"
+index!(dir) = begin
   isdir(dir) || return
-  roots = Element[]
   for f in sort(readdir(dir))
     endswith(f, ".xml") || continue
-    root = element(parse_xml(read(joinpath(dir, f), String)), "language")
-    root === nothing || push!(roots, root)
+    bytes = read(joinpath(dir, f))
+    s = String(copy(bytes))
+    m = match(r"<language\b[^>]*>", s)
+    m === nothing && continue
+    hdr = element(parse_xml(m.match * "</language>"), "language")
+    (hdr === nothing || !haskey(hdr.attrs, "name")) && continue
+    language = hdr.attrs["name"]
+    XML_DATA[language] = (length(bytes), zlib_compress(bytes))
+    # The names that a code block or a file can give it, unless it's only for other definitions
+    if !(lowercase(get(hdr.attrs, "hidden", "")) in ("1", "true"))
+      priority = something(tryparse(Int, get(hdr.attrs, "priority", "0")), 0)
+      claim(n) = (n = lowercase(n); (!haskey(NAME_TO_LANG, n) || priority > PRIORITIES[n]) && (NAME_TO_LANG[n] = language; PRIORITIES[n] = priority))
+      claim(language)
+      for p in split(get(hdr.attrs, "extensions", ""), ';')
+        p = strip(p)
+        startswith(p, "*.") && !occursin('*', p[3:end]) ? claim(p[3:end]) : !isempty(p) && !occursin('*', p) && claim(p)
+      end
+    end
   end
+  for (name, language) in PREFER
+    haskey(NAME_TO_LANG, name) && haskey(XML_DATA, language) && (NAME_TO_LANG[name] = language)
+  end
+  for (alias, name) in ALIASES
+    haskey(NAME_TO_LANG, alias) && continue
+    parts = split(name, "##")
+    if length(parts) == 2
+      lang_name = String(parts[2])
+      haskey(XML_DATA, lang_name) && (ALIAS_TARGETS[alias] = (lang_name, String(parts[1])))
+    elseif haskey(NAME_TO_LANG, name)
+      NAME_TO_LANG[alias] = NAME_TO_LANG[name]
+    elseif haskey(XML_DATA, name)
+      NAME_TO_LANG[alias] = name
+    end
+  end
+  nothing
+end
+
+"Collect every external `##Language` referenced by contexts/rules under `root`"
+collect_deps!(deps::Vector{String}, root::Element) = begin
+  note_ctx(val::AbstractString) = begin
+    occursin("##", val) || return
+    parts = split(val, "##")
+    length(parts) >= 2 && !isempty(parts[2]) && push!(deps, String(strip(parts[2])))
+  end
+  scan_rule(e::Element) = begin
+    ctx = get(e.attrs, "context", "")
+    isempty(ctx) || note_ctx(ctx)
+    for c in e.children
+      c isa Element && scan_rule(c)
+    end
+  end
+  highlighting = element(root, "highlighting")
+  highlighting === nothing && return
+  ctxs = element(highlighting, "contexts")
+  ctxs === nothing && return
+  for c in elements(ctxs, "context")
+    for k in ("lineEndContext", "lineEmptyContext", "fallthroughContext")
+      v = get(c.attrs, k, "")
+      isempty(v) || note_ctx(v)
+    end
+    for r in c.children
+      r isa Element && scan_rule(r)
+    end
+  end
+end
+
+"Parse `lang` and any transitive `##OtherLanguage` definitions it references into `CONTEXTS`/`RULES`"
+load_language!(lang::String) = begin
+  lang in LOADED_LANGS && return
+  queue = String[lang]
+  batch = Element[]
+  batch_langs = Set{String}()
+  while !isempty(queue)
+    cur = popfirst!(queue)
+    (cur in LOADED_LANGS || cur in batch_langs || !haskey(XML_DATA, cur)) && continue
+    raw_len, zbytes = XML_DATA[cur]
+    root = element(parse_xml(zlib_decompress(raw_len, zbytes)), "language")
+    root === nothing && continue
+    push!(batch, root)
+    push!(batch_langs, cur)
+    deps = String[]
+    collect_deps!(deps, root)
+    for d in deps
+      (d in LOADED_LANGS || d in batch_langs || !haskey(XML_DATA, d)) || push!(queue, d)
+    end
+  end
+  isempty(batch) && return
   # Each context gets its number first, so that a rule can move to a context of a definition read after its own
-  ids = Dict{Tuple{String,String},Int}()
-  for root in roots
+  batch_ids = Int[]
+  for root in batch
     language = root.attrs["name"]
     for c in elements(element(element(root, "highlighting"), "contexts"), "context")
       push!(CONTEXTS, Context(c.attrs["name"], language, :plain, Switch(0, 0), Switch(0, 0), nothing, false, Rule[]))
-      ids[(language, c.attrs["name"])] = length(CONTEXTS)
-      haskey(FIRSTS, language) || (FIRSTS[language] = length(CONTEXTS))
+      id = length(CONTEXTS)
+      CTX_IDS[(language, c.attrs["name"])] = id
+      haskey(FIRSTS, language) || (FIRSTS[language] = id)
+      push!(batch_ids, id)
     end
   end
-  raw = Dict{Int,Vector{Rule}}()
-  for root in roots
+  for root in batch
     language = root.attrs["name"]
     highlighting = element(root, "highlighting")
     kinds = Dict(d.attrs["name"] => get(OVERRIDES, (language, d.attrs["name"]), get(KINDS, get(d.attrs, "defStyleNum", "dsNormal"), :plain))
@@ -176,20 +299,21 @@ load!(dir) = begin
     # A context by its name: Name, ##Language for a definition's first, or Name##Language
     target(s) = begin
       parts = split(String(s), "##")
-      length(parts) == 1 && return get(ids, (language, String(s)), 0)
-      isempty(parts[1]) ? get(FIRSTS, String(parts[2]), 0) : get(ids, (String(parts[2]), String(parts[1])), 0)
+      length(parts) == 1 && return get(CTX_IDS, (language, String(s)), 0)
+      isempty(parts[1]) ? get(FIRSTS, String(parts[2]), 0) : get(CTX_IDS, (String(parts[2]), String(parts[1])), 0)
     end
     yes(a, key) = lowercase(get(a, key, "")) in ("1", "true")
     rule(e::Element) = begin
       a = e.attrs
-      children = Rule[rule(c) for c in e.children if c isa Element]   # numbered before their rule
+      children = any(c -> c isa Element, e.children) ? Rule[rule(c) for c in e.children if c isa Element] : EMPTY_KATE_RULES
       t = get(a, "String", get(a, "char", ""))
       kind = Symbol(e.name)
       insensitive = yes(a, "insensitive") || (kind == :keyword && !sensitive)
-      list = kind == :keyword ? words(t) : Set{String}()
-      insensitive && (list = Set(lowercase.(list)))
+      list = kind == :keyword ? words(t) : EMPTY_KATE_STRINGS
+      insensitive && !isempty(list) && (list = Set(lowercase.(list)))
       c1 = get(a, "char1", "")
-      r = Rule(length(RULES) + 1, kind, t, collect(t), isempty(c1) ? '\0' : first(c1),
+      chars = isempty(t) ? EMPTY_KATE_CHARS : collect(t)
+      r = Rule(length(RULES) + 1, kind, t, chars, isempty(c1) ? '\0' : first(c1),
                haskey(a, "attribute") ? get(kinds, a["attribute"], :plain) : :context, switch(get(a, "context", "#stay")),
                yes(a, "lookAhead"), yes(a, "firstNonSpace"), parse(Int, get(a, "column", "-1")), insensitive,
                yes(a, "dynamic"), yes(a, "minimal"), list, word_ends, children,
@@ -198,7 +322,7 @@ load!(dir) = begin
       r
     end
     for c in elements(element(highlighting, "contexts"), "context")
-      id = ids[(language, c.attrs["name"])]
+      id = CTX_IDS[(language, c.attrs["name"])]
       ctx = CONTEXTS[id]
       ctx.colour = get(kinds, get(c.attrs, "attribute", ""), :plain)
       ctx.line_end = switch(get(c.attrs, "lineEndContext", "#stay"))
@@ -206,52 +330,69 @@ load!(dir) = begin
       through = get(c.attrs, "fallthroughContext", "")
       ctx.fallthrough = isempty(through) ? nothing : switch(through)
       ctx.dynamic = yes(c.attrs, "dynamic")
-      raw[id] = [rule(r) for r in c.children if r isa Element]
+      RAW_RULES[id] = [rule(r) for r in c.children if r isa Element]
     end
-    # The names that a code block or a file can give it, unless it's only for other definitions
-    if !(lowercase(get(root.attrs, "hidden", "")) in ("1", "true"))
-      first_id = FIRSTS[language]
-      priority = something(tryparse(Int, get(root.attrs, "priority", "0")), 0)
-      claim(n) = (n = lowercase(n); (!haskey(NAMES, n) || priority > PRIORITIES[n]) && (NAMES[n] = first_id; PRIORITIES[n] = priority))
-      claim(language)
-      for p in split(get(root.attrs, "extensions", ""), ';')
-        p = strip(p)
-        startswith(p, "*.") && !occursin('*', p[3:end]) ? claim(p[3:end]) : !isempty(p) && !occursin('*', p) && claim(p)
-      end
-    end
-  end
-  for (name, language) in PREFER
-    haskey(NAMES, name) && haskey(FIRSTS, language) && (NAMES[name] = FIRSTS[language])
-  end
-  for (alias, name) in ALIASES
-    parts = split(name, "##")
-    to = length(parts) == 2 ? get(ids, (String(parts[2]), String(parts[1])), 0) :
-         haskey(NAMES, name) ? NAMES[name] : get(FIRSTS, name, 0)
-    to != 0 && !haskey(NAMES, alias) && (NAMES[alias] = to)
   end
   # Put each IncludeRules' rules in its place
-  done = Dict{Int,Vector{Rule}}()
   flat(id, seen) = begin
-    haskey(done, id) && return done[id]
+    haskey(FLAT_DONE, id) && return FLAT_DONE[id]
     id in seen && return Rule[]
     push!(seen, id)
     out = Rule[]
-    for r in get(raw, id, Rule[])
+    for r in get(RAW_RULES, id, Rule[])
       r.kind == :IncludeRules ? (r.include == 0 || append!(out, flat(r.include, seen))) : push!(out, r)
     end
-    done[id] = out
+    FLAT_DONE[id] = out
   end
-  for id in keys(raw)
+  for id in batch_ids
     CONTEXTS[id].rules = flat(id, Set{Int}())
     # A context keeps the groups of the match that opened it when a rule of it uses them, marked or not
     CONTEXTS[id].dynamic |= any(r -> r.dynamic, CONTEXTS[id].rules)
   end
+  union!(LOADED_LANGS, batch_langs)
+  nothing
+end
+
+"Resolve `key` (lowercase language or extension name) to its starting context ID, lazily parsing its XML on first use"
+resolve_name!(key::String) = lock(LOAD_LOCK) do
+  hit = get(NAMES, key, 0)
+  hit != 0 && return hit
+  if haskey(ALIAS_TARGETS, key)
+    lang, ctx_name = ALIAS_TARGETS[key]
+    load_language!(lang)
+    id = get(CTX_IDS, (lang, ctx_name), 0)
+    id != 0 && (NAMES[key] = id)
+    return id
+  elseif haskey(NAME_TO_LANG, key)
+    lang = NAME_TO_LANG[key]
+    load_language!(lang)
+    id = get(FIRSTS, lang, 0)
+    id != 0 && (NAMES[key] = id)
+    return id
+  end
+  0
+end
+
+"Drop parsed Kate syntax definitions (keeping the compact compressed XML index), e.g. before serialising a sysimage"
+reset!() = lock(LOAD_LOCK) do
+  empty!(LOADED_LANGS)
+  empty!(CONTEXTS)
+  empty!(RULES)
+  empty!(FIRSTS)
+  empty!(NAMES)
+  empty!(CTX_IDS)
+  empty!(RAW_RULES)
+  empty!(FLAT_DONE)
+  empty!(REGEXES)
+  empty!(STACKS)
+  empty!(STACK_NUMBERS)
+  nothing
 end
 
 "Every rule, by its number"
 const RULES = Rule[]
 
-load!(normpath(joinpath(@__DIR__, "..", "syntax")))
+index!(normpath(joinpath(@__DIR__, "..", "syntax")))
 
 # --- what's open at the end of a line -----------------------------------------------------------
 
@@ -286,7 +427,7 @@ __init__() = (empty!(REGEXES); empty!(STACKS); empty!(STACK_NUMBERS))
 # --- colouring a line --------------------------------------------------------------------------
 
 "True when a definition has the name `name`, like ruby or rb"
-iskate(name::AbstractString) = haskey(NAMES, lowercase(name))
+iskate(name::AbstractString) = (k = lowercase(name); haskey(NAME_TO_LANG, k) || haskey(ALIAS_TARGETS, k))
 
 """
 The marks of the line `text` in the language `name`, as highlight.jl makes
@@ -294,7 +435,9 @@ them, and what the line leaves open. Gives nothing when no definition has
 that name. `open` is what the line above left open, or '\\0'.
 """
 kate_line(text::AbstractString, name::AbstractString, open::Char) = begin
-  first_id = get(NAMES, lowercase(name), 0)
+  key = lowercase(name)
+  first_id = get(NAMES, key, 0)
+  first_id == 0 && (first_id = resolve_name!(key))
   first_id == 0 && return nothing
   start = Stack([(first_id, String[])])
   found = open == '\0' ? nothing : stack_of(open)
@@ -544,6 +687,7 @@ kept in `seen`, so that the places before it aren't searched again.
 """
 matched(r::Rule, s, offs, i, groups, seen) = begin
   pattern = r.dynamic ? substitute(r.text, groups, true) : r.text
+  length(REGEXES) > 4000 && empty!(REGEXES)
   re = get!(REGEXES, (r.id, pattern)) do
     options = Base.DEFAULT_COMPILER_OPTS | (r.insensitive ? Base.PCRE.CASELESS : UInt32(0)) |
               (r.minimal ? Base.PCRE.UNGREEDY : UInt32(0))

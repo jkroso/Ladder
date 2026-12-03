@@ -16,9 +16,51 @@ include("extensions.jl")
 @use "./facts" => Facts
 @use ".." => LadderMod
 @use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
+@use "github.com/jkroso/MiniFB.jl" => MiniFB
+@use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon rect
+@use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon rect register_image
+@use "github.com/jkroso/UI.jl/Interface/fonts" => UIFonts
+@use "github.com/jkroso/UI.jl/Interface/draw" => UIDraw
+@use "github.com/jkroso/UI.jl/Interface/Specific" => UISpecific
+@use "../editor_type" => EditorTypeMod
+@use "../code/run_code" => RunCodeMod
+@use "../window/last_place" => LastPlaceMod
+@use "../window/toasts" => ToastsMod
+@use "../web/script" => WebScriptMod
+@use "../web/live" => WebLiveMod
+@use "../web/style" => WebStyle
+@use "../web/paint" => WebPaint
+@use "../web/main" => WebMain
+@use "../web/text" => WebText
+@use "../web/svg" => WebSvg
+@use "../files/pictures" => PicturesMod
+@use "../files/media_view" => MediaViewMod
+@use "../buffer" => BufferMod
+@use "../blocks/sheet" => SheetMod
+@use "../blocks/find_view" => FindViewMod
+@use "../blocks/view_block" => ViewBlockMod
+@use "../blocks/math" => MathsMod
+@use "../video/view" => VideoViewMod
+@use "../video/playback" => VideoPlaybackMod
+@use "../image/render" => ImageRenderMod
+@use "../blocks/takeoff_view" => TakeoffViewMod
+@use "../blocks/result_block" => ResultBlockMod
+@use "../blocks/canvas_view" => CanvasViewMod
+@use "../blocks/filter_view" => FilterViewMod
+@use "../blocks/linkcard" => LinkCardMod
+@use "../blocks/file_blocks" => FileBlocksMod
+@use "../files/remote_page" => RemotePageMod
+@use "../files/long_file" => LongFileMod
+@use "../folder_page" => FolderPageMod
+@use "../folders/git_marks" => GitMarksMod
+@use "../cad/gl" => CadGlMod
+@use "../cad/view" => CadViewMod
+@use "../spelling" => SpellingMod
+@use "../code/kate" => KateMod
+@use "../faces" => FacesMod
+@use "../look" => LookMod
 @use GeometryBasics: Vec2
 # What the live blocks of the example pages load. A file that's loaded now is
 # in the app. The app can't load a file that it hasn't seen.
@@ -218,12 +260,16 @@ check_pages(dir) = begin
     empty!(problems)
     e = build_editor(joinpath(dir, name))
     w = Window(e, title="check", size=(1100px, 800px))
-    frame(w)
-    for top in 0:600:ceil(Int, e.scroll.content_height.value)
-      e.scroll.offset = px(top)
-      frame(w); frame(w)
+    try
+      frame(w)
+      for top in 0:600:ceil(Int, e.scroll.content_height.value)
+        e.scroll.offset = px(top)
+        frame(w); frame(w)
+      end
+      isempty(problems) || error("A live block in $name failed: ", join(unique(problems), "\n"))
+    finally
+      close(w)
     end
-    isempty(problems) || error("A live block in $name failed: ", join(unique(problems), "\n"))
   end
   # A `result` block, like the welcome page's wall, runs its code in a task, and the last task
   # stays in LAST_RUN. Julia can't write a task into the app, so the build failed with "Task cannot be serialized".
@@ -531,18 +577,87 @@ check_terminal(; shell=false) = begin
   isempty(editors) || error("A window that closed is still in the list of the windows that are open")
 end
 
+"""
+Drop build-time runtime caches (decoded images, web style/paint/font caches,
+PDF/video/file caches, leftover MiniFB window state) before JuliaC serialises
+the sysimage, so dead framebuffers and build-machine paths aren't baked into
+`ladder.dylib`'s `__DATA` segment. Bundled icons (`UI.icon_cache`) are kept.
+"""
+scrub_for_image!() = begin
+  scrub!(x) = (empty!(x); x isa Dict && sizehint!(x, 0); nothing)
+  scrub_names!(m, names) = for name in names; isdefined(m, name) && scrub!(getfield(m, name)); end
+  img_mod = parentmodule(register_image)
+  scrub_names!(img_mod, (:_images,))
+  scrub_names!(UIFonts, (:_typefaces, :_skia_fonts, :_faces))
+  scrub_names!(UISpecific, (:cap_heights,))
+  scrub_names!(UIDraw, (:_popups, :_scenes, :_rects, :_layout_cache, :_tools, :_soon, :_hurried, :_stats,
+                        :_hovered, :_cursor_shape, :_captured, :_clicks, :_scroll_drag, :_hovered_scroll, :_wheel))
+  scrub_names!(EditorTypeMod, (:PAGE_WINDOWS,))
+  isdefined(RunCodeMod, :FRONT_WINDOW) && (RunCodeMod.FRONT_WINDOW[] = nothing)
+  isdefined(RunCodeMod, :RUNNING_WINDOW) && (RunCodeMod.RUNNING_WINDOW[] = nothing)
+  isdefined(LastPlaceMod, :LAST_FRONT) && (LastPlaceMod.LAST_FRONT[] = nothing)
+  scrub_names!(ToastsMod, (:TOASTS,))
+  scrub_names!(WebScriptMod, (:ON_POST_FRAME,))
+  scrub_names!(WebLiveMod, (:NO_IFRAMES, :LIVE_FRAMES, :FRAME_TO_PARENT, :FRAME_TO_CHILD, :STALE_EL, :STYLE_SNAP))
+  scrub_names!(MiniFB, (:windows, :waiting, :drawn, :took))
+  scrub_names!(MiniFBSkia, (:buffers, :room, :gpus, :no_gpu))
+  isdefined(MiniFBSkia, :clear_gpu_cache_fns!) && MiniFBSkia.clear_gpu_cache_fns!()
+  scrub_names!(WebStyle, (:EXPAND_CACHE, :PROP_VALUE_CACHES, :USED_VARS_CACHE, :INLINE_USED_VARS, :INHERIT_NON_INH,
+                          :LAST_CLEAN_ROOTS, :UNPAINTED_RUNS, :SHEET_CACHE, :SINGLE_SHEET_CACHE, :STARTING_INDEX_CACHE,
+                          :ACTIVE_ANIMS, :PENDING_ANIMS, :TRACKED_DIRTY, :TRACKED_SELF, :TRACKED_ATTRS, :TRACKED_CHILDREN,
+                          :ANC_ATTRS_CACHE, :ANC_WATCH_CACHE, :STYLE_MEMO, :PENDING_MEMO, :MEMO_CONTAINERS,
+                          :PENDING_CONTAINERS, :ACTIVE_SHOWN, :POS_WATCH_CACHE))
+  scrub!(WebMain.PAGE_CACHE)
+  WebPaint.clear_gradient_cache!()
+  scrub_names!(WebPaint, (:STICKY_PLACES, :STICKY_LINKS, :SVG_LOOK, :FRAME_LISTS))
+  WebText.__init__()
+  WebSvg.__init__()
+  scrub_names!(PicturesMod, (:none, :sizes, :open_pdfs, :open_pdf_order))
+  scrub_names!(MediaViewMod, (:table_files, :downloads, :video_words, :recorders, :transcriptions, :transcribed, :HTML_RUNS))
+  scrub_names!(BufferMod, (:READ, :TEXT_READ, :FOLDER_PAGES, :PAGE_MODULES, :fetches, :MATTER_TITLES, :MATTER_CARDS, :OPENS))
+  scrub!(SheetMod.KEPT)
+  scrub!(FindViewMod.PAGE_TEXTS)
+  scrub!(ViewBlockMod.VIEW_COPIES)
+  MathsMod.__init__()
+  scrub_names!(MathsMod, (:set_formulas,))
+  scrub_names!(VideoViewMod, (:FILMSTRIPS, :THUMBNAILS))
+  VideoPlaybackMod.__init__()
+  ImageRenderMod.__init__()
+  scrub_names!(TakeoffViewMod, (:plan_lines,))
+  scrub_names!(ResultBlockMod, (:PAGE_RUNS, :RESULT_MODULES))
+  scrub_names!(CanvasViewMod, (:card_wraps, :page_glances))
+  scrub_names!(FilterViewMod, (:filter_files, :filter_found))
+  scrub_names!(LinkCardMod, (:jobs, :tries, :cards))
+  scrub_names!(FileBlocksMod, (:DEFINES, :PAGES_RUN))
+  scrub_names!(RemotePageMod, (:COPY_ADDRESSES,))
+  scrub_names!(LongFileMod, (:pitches,))
+  scrub_names!(FolderPageMod, (:OPENERS, :not_pictures, :TRUE_PATHS))
+  scrub_names!(GitMarksMod, (:GIT_TOPS,))
+  scrub_names!(CadGlMod, (:GONE, :GONE_STAGES, :GONE_FBOS, :PLACES))
+  scrub_names!(CadViewMod, (:SHOWN_NAMES,))
+  scrub!(SpellingMod.checked)
+  KateMod.reset!()
+  scrub!(FacesMod.capitals)
+  scrub!(FacesMod.font_weights)
+  scrub_names!(LookMod, (:measured, :drawable, :stand_ins, :one_wide))
+  LookMod.__init__()
+  empty!(problems)
+  empty!(SANDBOX_ASKS)
+  GC.gc(true)
+  GC.gc(true)
+  nothing
+end
+
 warm_up()
 check_pages(PAGES)
 check_terminal()
 
 if building
   relocate!()
-  # Skia's calls were compiled with the old path, so compile them again
-  warm_up()
-  check_pages(PAGES)
   # GLFW.Init during the build sets INITIALIZED, and the image keeps that.
   # The next process would skip glfwInit, then the first window call fails.
   GLFW.Terminate()
+  scrub_for_image!()
 end
 
 """

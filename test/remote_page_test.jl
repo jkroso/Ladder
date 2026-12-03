@@ -181,8 +181,8 @@ end
   @test K.copied_from(b.path) == "https://example.com/notes.md" && !K.changed_here(b.path)
   # It has no caret until a click puts one in it. ⌘S writes it to its file, and never to the server.
   @test !b.fixed && K.caretless(b) && K.writes(b) && !K.dirty(b)
-  # The top bar calls it by its address, and the sidebar's folder is as it was
-  @test K.name(b) == "example.com/notes.md" && e.folder == ""
+  # The top bar calls it by its address, and the sidebar's folder is the page's folder in the browser folder
+  @test K.name(b) == "example.com/notes.md" && e.folder == joinpath(dir, "Browser", "example.com")
   # The front matter shows as a card, and the table as a table
   @test any(it -> it.content isa K.Grid, e.layout)
   @test said() == ""
@@ -561,9 +561,9 @@ end
   @test K.reads_here(e, "https://example.com/notes.md") && !K.reads_here(e, "https://julialang.org/") && !K.reads_here(e, "notes.md")
   K.follow!(e, "https://example.com/notes.md"); frames()
   @test address() == "https://example.com/notes.md" && e.back[end] == mine
-  # The sidebar goes on listing your folder, and going back shows your page
-  @test e.folder == dir
-  @test K.go_back!(e) && e.buf.path == mine
+  # The sidebar's folder follows the web page, and going back shows your page and its folder again
+  @test e.folder == joinpath(dir, "Browser", "example.com")
+  @test K.go_back!(e) && e.buf.path == mine && e.folder == dir
 end
 
 # Somebody else wrote an email too, so the same rule holds for it: see `foreign` in buffer.jl

@@ -136,6 +136,47 @@ end
 
 const NUMBER = r"^(0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*(\.\d+)?([eE][+-]?\d+)?)"
 
+"End index of a number literal starting at `chars[i]` (matches `NUMBER` without slicing `chars[i:end]`)"
+scan_number(chars::Vector{Char}, i::Int, n::Int) = begin
+  @inbounds if chars[i] == '0' && i + 1 < n
+    c1 = chars[i + 1]
+    if (c1 == 'x' || c1 == 'X') && (isxdigit(chars[i + 2]) || chars[i + 2] == '_')
+      j = i + 2
+      while j < n && (isxdigit(chars[j + 1]) || chars[j + 1] == '_')
+        j += 1
+      end
+      return j
+    elseif (c1 == 'b' || c1 == 'B') && (chars[i + 2] == '0' || chars[i + 2] == '1' || chars[i + 2] == '_')
+      j = i + 2
+      while j < n && (chars[j + 1] == '0' || chars[j + 1] == '1' || chars[j + 1] == '_')
+        j += 1
+      end
+      return j
+    end
+  end
+  j = i
+  @inbounds while j < n && (isdigit(chars[j + 1]) || chars[j + 1] == '_')
+    j += 1
+  end
+  @inbounds if j + 1 < n && chars[j + 1] == '.' && isdigit(chars[j + 2])
+    j += 2
+    while j < n && isdigit(chars[j + 1])
+      j += 1
+    end
+  end
+  @inbounds if j < n && (chars[j + 1] == 'e' || chars[j + 1] == 'E')
+    k = j + 1
+    k < n && (chars[k + 1] == '+' || chars[k + 1] == '-') && (k += 1)
+    if k < n && isdigit(chars[k + 1])
+      j = k + 1
+      while j < n && isdigit(chars[j + 1])
+        j += 1
+      end
+    end
+  end
+  j
+end
+
 "True when three of the quote `q` open a string in `lang` that can run over several lines, like a docstring"
 triples(lang, q) = (lang.code == :julia && q == '"') || (lang.code == :python && q in "\"'")
 
@@ -176,7 +217,7 @@ code!(marks, chars, lang, i, close=nothing, left=Ref('\0')) = begin
       j == 0 || push!(marks, (i, j, :string))
       i = max(i, j) + 1
     elseif isdigit(c) && (i == 1 || !isname(chars[i-1]))
-      j = i + length(match(NUMBER, String(chars[i:end])).match) - 1
+      j = scan_number(chars, i, n)
       push!(marks, (i, j, :number))
       i = j + 1
     elseif isletter(c) || c == '_' || (c == '@' && i < n && isletter(chars[i+1]))
@@ -1006,7 +1047,12 @@ cut_values!(marks, chars, i, n) = begin
       i += 2
     elseif (isdigit(c) || ((c == '+' || c == '-') && i < n && isdigit(chars[i+1]))) &&
            (i == 1 || isspace(chars[i-1]) || chars[i-1] in ",.:")
-      m = match(CUT_NUM, String(chars[i:n]))
+      stop = i
+      @inbounds while stop < n && !(isspace(chars[stop + 1]) || chars[stop + 1] in ",)#" ||
+                                    (chars[stop + 1] == '.' && (stop + 2 > n || chars[stop + 2] == '.' || !isdigit(chars[stop + 2]))))
+        stop += 1
+      end
+      m = match(CUT_NUM, String(chars[i:stop]))
       if m !== nothing
         k = i + length(m.match) - 1
         push!(marks, (i, k, :number))

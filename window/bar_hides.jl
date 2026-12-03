@@ -57,6 +57,15 @@ above_page(e) = hides_bar(e) ? (agent_shows(e) ? PAGE_CARD_GAP : 0px) : bar_heig
   out::Bool = true                            # the bar is out, or sliding out
   leaving::Union{Nothing,Float64} = nothing   # when the mouse left a bar that's out, or nothing while it's on the bar
   rest::Union{Nothing,Float64} = nothing      # when the mouse came to rest at the top edge of the window, or nothing
+  faded::Float64 = -1.0                       # last alpha sent to macOS traffic-light buttons, to skip no-op ObjC calls
+end
+
+fade_buttons!(bar::HidingBar, w, a::Real) = begin
+  af = Float64(a)
+  bar.faded == af && return nothing
+  bar.faded = af
+  fade_window_buttons!(w, af)
+  nothing
 end
 
 "When the top bar that hides last started to slide in or out, and how much of it showed then, from 0 to 1"
@@ -93,8 +102,8 @@ pinned in it.
 bar_tick!(e) = begin
   w = window_of(e)
   w === nothing && return
-  hides_bar(e) || return (fade_window_buttons!(w, 1); nothing)
   bar = state_of(e, HidingBar)
+  hides_bar(e) || return fade_buttons!(bar, w, 1.0)
   if bar_wanted(e, w)
     bar.leaving = nothing
     slide_bar!(e, true)
@@ -108,7 +117,7 @@ bar_tick!(e) = begin
     end
   end
   shown = bar_shown(e)
-  fade_window_buttons!(w, shown)
+  fade_buttons!(bar, w, shown)
   # A path pinned in the bar shows only with the bar. It opens again once the bar shows: see `title_trail!`.
   shown == 0 && close_popup!(w, :title_trail)
   nothing

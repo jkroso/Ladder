@@ -151,9 +151,35 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   # boxed, and Julia looks at its type again each time it's used: that was a
   # sixth of the time a page took to describe. A `Ref` keeps its type.
   x, start, top = Ref(left), Ref(left), Ref(0px)
+  # Accumulate contiguous same-face, same-link non-atomic words before joining and measuring once per run
+  # instead of O(W^2) string concatenation and prefix measurement on every word.
+  x_est = Ref(left)
+  run_parts = String[]
+  run_col, run_n = Ref(0), Ref(0)
+  run_x, run_pad = Ref(left), Ref(0px)
+  run_face = Ref{Union{Nothing,Face}}(nothing)
+  run_link = Ref("")
+  sync_x!() = begin
+    isempty(run_parts) && return x[]
+    joined = length(run_parts) == 1 ? run_parts[1] : join(run_parts)
+    x[] = x_est[] = run_x[] + measure(run_face[]::Face, joined) + run_pad[]
+  end
+  close_run!() = begin
+    isempty(run_parts) && return
+    joined = length(run_parts) == 1 ? run_parts[1] : join(run_parts)
+    rf = run_face[]::Face
+    w = measure(rf, joined) + run_pad[]
+    push!(segs, Seg(joined, run_col[], run_n[], rf, false, run_link[], run_x[], w, nothing))
+    x[] = x_est[] = run_x[] + w
+    empty!(run_parts)
+    run_face[] = nothing
+  end
+  has_content() = !isempty(segs) || !isempty(run_parts)
+  fits(w) = x_est[] + w <= edge - 2px || sync_x!() + w <= edge
   # The words on the line that's being built, by their number in `words`
   here = Int[]
   flush!() = begin
+    close_run!()
     empty!(here)
     from = isempty(segs) ? (isempty(lines) ? 0 : last(lines).to) : first(segs).col
     to = isempty(segs) ? from : last(segs).col + last(segs).n
@@ -162,20 +188,33 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
     push!(lines, VLine(copy(segs), start[], from, to, top[], high))
     top[] += high
     empty!(segs)
-    x[] = start[] = hang
+    x[] = x_est[] = start[] = hang
   end
   # Add `text`, which is `n` characters from `col`, to the line being built
   add!(p::Piece, text, col, n) = begin
     pad = p.face.chip ? 2(CHIP_X + 1px) : 0px
-    if !isempty(segs) && !p.atomic && !last(segs).atomic && last(segs).col + last(segs).n == col && last(segs).face === p.face && last(segs).link == p.link
-      s = pop!(segs)
-      joined = s.text * text
-      push!(segs, Seg(joined, s.col, s.n + n, s.face, false, s.link, s.x, measure(s.face, joined) + pad, nothing))
-      x[] = s.x + last(segs).w
+    if !p.atomic && p.node === nothing
+      if !isempty(run_parts) && run_col[] + run_n[] == col && run_face[] === p.face && run_link[] == p.link
+        push!(run_parts, text)
+        run_n[] += n
+        x_est[] += measure(p.face, text)
+      else
+        close_run!()
+        push!(run_parts, text)
+        run_col[] = col
+        run_n[] = n
+        run_x[] = x[]
+        run_pad[] = pad
+        run_face[] = p.face
+        run_link[] = p.link
+        x_est[] = x[] + measure(p.face, text) + pad
+      end
     else
+      close_run!()
       w = p.node === nothing ? measure(p.face, text) + pad : p.node.w
       push!(segs, Seg(text, col, n, p.face, p.atomic, p.link, x[], w, p.node))
       x[] += w
+      x_est[] = x[]
     end
   end
   # Cut the pieces into words, each with the spaces after it. A node that inline code made is one word. The text that
@@ -221,12 +260,12 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
     group = i
     w = sum(k -> reach(words[k], k == stop), i:stop)
     if w <= edge - hang
-      x[] + w > edge && x[] > start[] && flush!()
+      !fits(w) && has_content() && flush!()
       foreach(place!, i:stop)
     else
       # Words that are too wide for a whole line together break where they must
       for k in i:stop
-        x[] + reach(words[k], k == stop) > edge && x[] > start[] && flush!()
+        !fits(reach(words[k], k == stop)) && has_content() && flush!()
         place!(k)
       end
     end
@@ -234,11 +273,13 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   end
   # The last words go onto a line of their own when they'd reach the room that `tail` keeps free, and fit before it there.
   # The words before them stay on their line, which is no longer the last.
-  if tail > 0px && x[] + tail > limit && !isempty(here) && first(here) < group &&
+  if tail > 0px && sync_x!() + tail > limit && !isempty(here) && first(here) < group &&
      sum(k -> reach(words[k], k == length(words)), group:length(words)) <= edge - hang - tail
     before = filter(<(group), here)
     empty!(segs)
-    x[] = start[]
+    empty!(run_parts)
+    run_face[] = nothing
+    x[] = x_est[] = start[]
     foreach(place!, before)
     flush!()
     foreach(place!, group:length(words))

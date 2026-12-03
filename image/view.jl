@@ -792,9 +792,19 @@ end
 
 # --- render & histogram caching ------------------------------------------------------
 
+const _FINALIZED_IMAGE_VIEWS = WeakKeyDict{ImageView,Bool}()
+
+function _ensure_finalizer!(v::ImageView)
+  haskey(_FINALIZED_IMAGE_VIEWS, v) && return nothing
+  _FINALIZED_IMAGE_VIEWS[v] = true
+  finalizer(_free_cached_images!, v)
+  nothing
+end
+
 function _ensure_preview!(v::ImageView; before::Bool=false)::Ptr{Skia.sk_image_t}
   doc = ensure_loaded!(v)
   doc === nothing && return Ptr{Skia.sk_image_t}(C_NULL)
+  _ensure_finalizer!(v)
   apply_crop = v.tool !== :crop
   key = (doc.version, apply_crop, v.path)
   if before

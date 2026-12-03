@@ -55,7 +55,7 @@ export ZOOM_EDGE, BAR_ROOM, MODEL_FOOT, MOST_ZOOM, PAGE_COMMANDS, ZoomView, Zoom
        changing, refit!, write_diagram!, zoom_over, BAR_NEAR, bar_near, diagram_buttons, use_tool!,
        lay_diagram!, subject_size, zoom_edge, bar_room, view_middle, reframe!, fit_now!, zoom_by!,
        zoom_ink, pdf_ink, picture_spot, let_go!, zoom_key!, FillState, zoom_view, pinch_open,
-       video_wide, fill_what, fill_wide, zoomed_node, held_room, square_button, filled, wide_button
+       video_wide, fill_what, fill_wide, zoomed_node, held_room, square_button, filled, wide_button, close_fills!
 
 const ZOOM_EDGE = 24.0   # px of room round a picture that fits the window
 const BAR_ROOM = 64px    # the bottom of the window, where the bar of buttons is
@@ -124,6 +124,20 @@ end
 
 "The ZoomView of the window of `e`, which shows what fills the window. It's made the first time that it's asked for."
 zoom_view(e) = (s = state_of(e, FillState); s.zoom === nothing && (s.zoom = own!(e, ZoomView())); s.zoom)
+
+"Release cached zoomed PDF rasters and tracked Fillables when a window closes"
+close_fills!(e) = begin
+  s = get(e.nodes, FillState, nothing)
+  s === nothing && return nothing
+  if s.zoom !== nothing && s.zoom.sharp.image != C_NULL
+    Skia.sk_image_unref(s.zoom.sharp.image)
+    s.zoom.sharp.image = C_NULL
+    s.zoom.sharp.of = nothing
+  end
+  empty!(s.fills)
+  s.at = nothing
+  nothing
+end
 
 "The button beside the top right corner of a Fillable that makes it fill the window"
 @def mutable struct FillButton <: SemanticUI
@@ -492,6 +506,7 @@ zoom_out!(v::ZoomView, refocus=true) = begin
   what[1] == :node && what[2] isa VideoPlayer && v.from isa GalleryView && pause!(what[2])
   v.from isa Pages && (v.from.page = v.page)   # the page in the document goes on from the page you looked at
   v.from = nothing
+  v.sharp.image == C_NULL || (Skia.sk_image_unref(v.sharp.image); v.sharp.image = C_NULL; v.sharp.of = nothing)
   e = editor(v)
   e.scroll.offset = v.pinned
   refocus && focus(e)

@@ -39,15 +39,18 @@ setcurrent(c) = ccall((:CGLSetCurrentContext, GL), Int32, (Ptr{Cvoid},), c)
 # thread, so the finalizer only lists what's gone. `destroy_gone!` frees it
 # later, as web/gl.jl does.
 const GONE = Ptr{Cvoid}[]
+const GONE_STAGES = Tuple{Ptr{Cvoid},UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,Vector{UInt32},Vector{UInt32}}[]
 const GONE_FBOS = Tuple{Ptr{Cvoid},UInt32}[]
 const GOING = Threads.SpinLock()
 
-"Destroy the framebuffers and contexts that Julia has freed, each in its own context and never a context that's current"
+"Destroy the framebuffers, stage GL objects, and contexts that Julia has freed, each in its own context and never a context that's current"
 destroy_gone!() = begin
-  isempty(GONE_FBOS) && isempty(GONE) && return
+  isempty(GONE_FBOS) && isempty(GONE_STAGES) && isempty(GONE) && return
   lock(GOING)
   fbos = copy(GONE_FBOS)
   empty!(GONE_FBOS)
+  stages = copy(GONE_STAGES)
+  empty!(GONE_STAGES)
   gone = copy(GONE)
   empty!(GONE)
   unlock(GOING)
@@ -71,12 +74,38 @@ destroy_gone!() = begin
       ccall((:CGLReleaseContext, GL), Cvoid, (Ptr{Cvoid},), c)
     end
   end
+  for st in stages
+    c, fbo, colour, msfbo, mscolour, msdepth, solid, lines, vaos, vbos = st
+    if c == now
+      lock(GOING)
+      push!(GONE_STAGES, st)
+      unlock(GOING)
+      continue
+    end
+    if setcurrent(c) == 0
+      try
+        fbo == 0 || glDeleteFramebuffers(1, Ref(fbo))
+        msfbo == 0 || glDeleteFramebuffers(1, Ref(msfbo))
+        colour == 0 || glDeleteRenderbuffers(1, Ref(colour))
+        mscolour == 0 || glDeleteRenderbuffers(1, Ref(mscolour))
+        msdepth == 0 || glDeleteRenderbuffers(1, Ref(msdepth))
+        solid == 0 || glDeleteProgram(solid)
+        lines == 0 || glDeleteProgram(lines)
+        isempty(vaos) || glDeleteVertexArrays(length(vaos), vaos)
+        isempty(vbos) || glDeleteBuffers(length(vbos), vbos)
+      finally
+        setcurrent(now)
+      end
+    end
+    push!(gone, c)
+  end
   for c in gone
     if c == now
       lock(GOING)
       push!(GONE, c)
       unlock(GOING)
     else
+      filter!(kv -> kv.first[1] != c, PLACES)
       ccall((:CGLDestroyContext, GL), Int32, (Ptr{Cvoid},), c)
     end
   end
@@ -324,10 +353,14 @@ Stage(share::Ptr{Cvoid}=C_NULL) = begin
   end
   finalizer(s) do s
     s.cgl == C_NULL && return
+    vaos = UInt32[k.vao for k in values(s.kept)]
+    vbos = UInt32[k.buffer for k in values(s.kept)]
     lock(GOING)
-    push!(GONE, s.cgl)
+    push!(GONE_STAGES, (s.cgl, s.fbo, s.colour, s.msfbo, s.mscolour, s.msdepth, s.solid, s.lines, vaos, vbos))
     unlock(GOING)
     s.cgl = C_NULL
+    s.fbo = s.colour = s.msfbo = s.mscolour = s.msdepth = s.solid = s.lines = 0
+    empty!(s.kept)
   end
 end
 

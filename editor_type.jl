@@ -433,7 +433,19 @@ one_more_frame!(e) = (next_frame(e).soon = true; e)
 docdir(e) = isempty(e.buf.path) ? e.folder : dirname(e.buf.path)
 
 "The item that shows line `i`"
-item(e, i::Int) = e.layout[something(findfirst(it -> it.first <= i <= it.last, e.layout), length(e.layout))]
+item(e, i::Int) = begin
+  items = e.layout
+  lo, hi = 1, length(items)
+  while lo < hi
+    mid = (lo + hi) >>> 1
+    if items[mid].last < i
+      lo = mid + 1
+    else
+      hi = mid
+    end
+  end
+  items[lo]
+end
 
 "The editor of the page that shows the part of a page that `e` edits, or nothing when `e` is the window's own"
 hosted(e) = ties(e).host

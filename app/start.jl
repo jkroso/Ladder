@@ -102,7 +102,15 @@ start_packages() = begin
   isempty(waiting) || error("These packages couldn't start: ",
                             join(("$m ($(sprint(showerror, problems[m])))" for m in waiting), ", "))
 end
-building && (Kip.__init__(); start_packages())
+"""
+Point Skia at the bundled library name before any code compiles calls into it,
+so build-time warm-ups don't compile every Skia wrapper twice and leave stale
+CodeInstances in the image.
+"""
+relocate_skia!() =
+  Skia.libskia == "@rpath/libskia.dylib" || Core.eval(Skia, :(const libskia = "@rpath/libskia.dylib"))
+
+building && (Kip.__init__(); start_packages(); relocate_skia!())
 
 """
 While the app was built, each package that wraps a library found that library
@@ -121,7 +129,7 @@ relocate!() = begin
       try setglobal!(m, g, nothing) catch end
     end
   end
-  Core.eval(Skia, :(const libskia = "@rpath/libskia.dylib"))
+  relocate_skia!()
 end
 
 """

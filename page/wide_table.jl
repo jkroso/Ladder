@@ -73,7 +73,8 @@ wide_table(e) = begin
   (win === nothing || isempty(e.layout)) && return nothing
   x, y = convert(px, win.mouse[1]), convert(px, win.mouse[2])
   y < above_page(e) && return nothing
-  for it in e.layout
+  shown = isempty(e.shown) ? e.layout : view(e.layout, e.shown)
+  for it in shown
     it.content isa Grid || continue
     r = table_rect(e, it)
     spot = fill_spot(e, r)

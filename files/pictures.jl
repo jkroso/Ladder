@@ -12,6 +12,7 @@
 
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use Skia
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const QuickLook = "/System/Library/Frameworks/QuickLook.framework/QuickLook"
@@ -38,8 +39,46 @@ png(image::Object) = begin
   copy(unsafe_wrap(Array, Ptr{UInt8}(msg(data, "bytes")), n))
 end
 
+"Render `image` (a macOS CGImage) directly into premultiplied BGRA pixels without a PNG encode/decode round-trip"
+cgimage_to_bgra(image::Object) = begin
+  w = Int(ccall((:CGImageGetWidth, CoreGraphics), Csize_t, (Object,), image))
+  h = Int(ccall((:CGImageGetHeight, CoreGraphics), Csize_t, (Object,), image))
+  (w > 0 && h > 0) || return nothing
+  pixels = zeros(UInt8, 4 * w * h)
+  colours = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), Object, ())
+  ctx = GC.@preserve pixels ccall((:CGBitmapContextCreate, CoreGraphics), Object,
+                                  (Ptr{Cvoid}, Csize_t, Csize_t, Csize_t, Csize_t, Object, UInt32),
+                                  pointer(pixels), w, h, 8, 4 * w, colours, UInt32(2 | 8192))
+  release(colours)
+  ctx == C_NULL && return nothing
+  GC.@preserve pixels ccall((:CGContextDrawImage, CoreGraphics), Cvoid, (Object, Rect, Object),
+                            ctx, (0.0, 0.0, Float64(w), Float64(h)), image)
+  release(ctx)
+  (pixels, w, h)
+end
+
+"Register premultiplied BGRA8888 `pixels` (`w` by `h`) directly into UI.jl's image cache under `key`"
+register_bgra!(key::String, pixels::Vector{UInt8}, w::Int, h::Int) = begin
+  (w > 0 && h > 0 && length(pixels) >= 4 * w * h) || return nothing
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(w), Int32(h)))
+  sk_img = GC.@preserve info pixels begin
+    data = Skia.sk_data_new_with_copy(pointer(pixels), Csize_t(4 * w * h))
+    img = Skia.sk_image_new_raster_data(pointer_from_objref(info), data, Csize_t(4 * w))
+    Skia.sk_data_unref(data)
+    img
+  end
+  sk_img == C_NULL && return nothing
+  imgs = parentmodule(register_image)._images
+  old = get(imgs, key, nothing)
+  old === nothing || old.raw == C_NULL || Skia.sk_image_unref(old.raw)
+  imgs[key] = ImageSource(sk_img, w, h)
+  key
+end
+
 # The keys of the files that macOS had no picture for, so that it's asked once
 const none = Set{String}()
+const APPKIT_LOADED = Ref(false)
+ensure_appkit!() = (APPKIT_LOADED[] || (Base.Libc.Libdl.dlopen(AppKit); APPKIT_LOADED[] = true); nothing)
 
 """
 The key of the picture that `make()` gives: one of macOS's CGImages, which is
@@ -48,24 +87,30 @@ released here, or C_NULL. The picture is kept under `key`.
 keep(make, key::String) = begin
   has_image(key) && return key
   (key in none || !Sys.isapple()) && return nothing
-  bytes = try
+  raster = try
     with_pool() do
       image = make()
-      image == C_NULL && return UInt8[]
-      out = png(image)
+      image == C_NULL && return nothing
+      out = cgimage_to_bgra(image)
       release(image)
       out
     end
   catch
-    UInt8[]
-  end
-  isempty(bytes) && (push!(none, key); return nothing)
-  try
-    register_image(key, bytes)
-  catch
-    push!(none, key)
     nothing
   end
+  if raster === nothing
+    length(none) >= 10_000 && empty!(none)
+    push!(none, key)
+    return nothing
+  end
+  pixels, w, h = raster
+  made = try
+    register_bgra!(key, pixels, w, h)
+  catch
+    nothing
+  end
+  made === nothing && (length(none) >= 10_000 && empty!(none); push!(none, key))
+  made
 end
 
 "A key for the file at `path` that changes when the file does"
@@ -87,7 +132,7 @@ const sizes = Dict{String,NTuple{2,Float64}}()
 natural(key::AbstractString) = get(sizes, key, nothing)
 
 read_picture(path, side, key) = begin
-  Base.Libc.Libdl.dlopen(AppKit)
+  ensure_appkit!()
   # macOS finds the kind of picture from the bytes, so the end of the file's name doesn't matter
   data = msg(cls("NSData"), "dataWithContentsOfFile:", nsstring(abspath(path)))
   data == C_NULL && return C_NULL
@@ -95,6 +140,7 @@ read_picture(path, side, key) = begin
   image == C_NULL && return C_NULL
   w, h = ccall((:objc_msgSend, libobjc), NTuple{2,Float64}, (Object, Object), image, sel("size"))
   (w > 0 && h > 0) || return C_NULL
+  length(sizes) >= 10_000 && empty!(sizes)
   sizes[key] = (w, h)
   # A picture made of pixels comes at its own size. One made of shapes comes at the size that's asked for.
   k = side / max(w, h)
@@ -118,7 +164,7 @@ pixels wide and tall: a folder's own icon, or the icon of the app that opens
 the file. It's kept by the path, since an icon seldom changes.
 """
 finder_icon(path::AbstractString, side::Integer=128) = keep(join(("icon", abspath(path), side), ':')) do
-  Base.Libc.Libdl.dlopen(AppKit)
+  ensure_appkit!()
   image = msg(msg(cls("NSWorkspace"), "sharedWorkspace"), "iconForFile:", nsstring(abspath(path)))
   image == C_NULL && return C_NULL
   room = Ref{Rect}((0.0, 0.0, Float64(side), Float64(side)))
@@ -130,54 +176,71 @@ finder_icon(path::AbstractString, side::Integer=128) = keep(join(("icon", abspat
 end
 
 "How many pages the PDF file at `path` has, or 0 if it isn't a PDF file that macOS can read"
-pdf_pages(path::AbstractString) = Sys.isapple() ? with_pool() do
-  pdf = ccall((:CGPDFDocumentCreateWithURL, CoreGraphics), Object, (Object,), fileurl(path))
-  pdf == C_NULL && return 0
-  n = Int(ccall((:CGPDFDocumentGetNumberOfPages, CoreGraphics), Csize_t, (Object,), pdf))
-  release(pdf)
-  n
-end : 0
+pdf_pages(path::AbstractString) = begin
+  Sys.isapple() || return 0
+  doc = pdf(path)
+  doc == C_NULL ? 0 : Int(ccall((:CGPDFDocumentGetNumberOfPages, CoreGraphics), Csize_t, (Object,), doc))
+end
 
 "Page `n` of the PDF file at `path`, drawn `wide` pixels wide on white paper"
-pdf_page(path::AbstractString, n::Integer, wide::Integer) = keep(stamp("pdf", path, n, wide)) do
-  pdf = ccall((:CGPDFDocumentCreateWithURL, CoreGraphics), Object, (Object,), fileurl(path))
-  pdf == C_NULL && return C_NULL
-  page = ccall((:CGPDFDocumentGetPage, CoreGraphics), Object, (Object, Csize_t), pdf, n)
-  page == C_NULL && (release(pdf); return C_NULL)
-  # 1 is the part of the page that shows: its crop box
-  _, _, w, h = ccall((:CGPDFPageGetBoxRect, CoreGraphics), Rect, (Object, Int32), page, 1)
-  # A page can say that it's turned on its side
-  ccall((:CGPDFPageGetRotationAngle, CoreGraphics), Int32, (Object,), page) % 180 == 0 || ((w, h) = (h, w))
-  (w > 0 && h > 0) || (release(pdf); return C_NULL)
-  tall = max(1, round(Int, wide * h / w))
-  colours = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), Object, ())
-  # 8 bits for each of red, green, blue and alpha. The 1 says that alpha comes last.
-  paper = ccall((:CGBitmapContextCreate, CoreGraphics), Object, (Object, Csize_t, Csize_t, Csize_t, Csize_t, Object, UInt32),
-                C_NULL, wide, tall, 8, 0, colours, 1)
-  release(colours)
-  paper == C_NULL && (release(pdf); return C_NULL)
-  ccall((:CGContextSetRGBFillColor, CoreGraphics), Cvoid, (Object, Float64, Float64, Float64, Float64), paper, 1.0, 1.0, 1.0, 1.0)
-  ccall((:CGContextFillRect, CoreGraphics), Cvoid, (Object, Rect), paper, (0.0, 0.0, Float64(wide), Float64(tall)))
-  ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (Object, Float64, Float64), paper, wide / w, wide / w)
-  # This puts the page in a box of its own size, the right way up
-  place = ccall((:CGPDFPageGetDrawingTransform, CoreGraphics), NTuple{6,Float64}, (Object, Int32, Rect, Int32, Bool),
-                page, 1, (0.0, 0.0, w, h), 0, true)
-  ccall((:CGContextConcatCTM, CoreGraphics), Cvoid, (Object, NTuple{6,Float64}), paper, place)
-  ccall((:CGContextDrawPDFPage, CoreGraphics), Cvoid, (Object, Object), paper, page)
-  image = ccall((:CGBitmapContextCreateImage, CoreGraphics), Object, (Object,), paper)
-  release(paper)
-  release(pdf)
-  image
+pdf_page(path::AbstractString, n::Integer, wide::Integer) = begin
+  key = stamp("pdf", path, n, wide)
+  has_image(key) && return key
+  (key in none || !Sys.isapple() || wide <= 0) && return nothing
+  raster = try
+    with_pool() do
+      doc = pdf(path)
+      found = pdf_box(doc, n)
+      found === nothing && return nothing
+      page, w, h = found
+      tall = max(1, round(Int, wide * h / w))
+      pixels = Vector{UInt8}(undef, 4 * Int(wide) * tall)
+      colours = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), Object, ())
+      paper = GC.@preserve pixels ccall((:CGBitmapContextCreate, CoreGraphics), Object,
+                                        (Ptr{Cvoid}, Csize_t, Csize_t, Csize_t, Csize_t, Object, UInt32),
+                                        pointer(pixels), wide, tall, 8, 4 * Int(wide), colours, UInt32(2 | 8192))
+      release(colours)
+      paper == C_NULL && return nothing
+      GC.@preserve pixels begin
+        ccall((:CGContextSetRGBFillColor, CoreGraphics), Cvoid, (Object, Float64, Float64, Float64, Float64), paper, 1.0, 1.0, 1.0, 1.0)
+        ccall((:CGContextFillRect, CoreGraphics), Cvoid, (Object, Rect), paper, (0.0, 0.0, Float64(wide), Float64(tall)))
+        ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (Object, Float64, Float64), paper, wide / w, wide / w)
+        # This puts the page in a box of its own size, the right way up
+        place = ccall((:CGPDFPageGetDrawingTransform, CoreGraphics), NTuple{6,Float64}, (Object, Int32, Rect, Int32, Bool),
+                      page, 1, (0.0, 0.0, w, h), 0, true)
+        ccall((:CGContextConcatCTM, CoreGraphics), Cvoid, (Object, NTuple{6,Float64}), paper, place)
+        ccall((:CGContextDrawPDFPage, CoreGraphics), Cvoid, (Object, Object), paper, page)
+      end
+      release(paper)
+      (pixels, Int(wide), tall)
+    end
+  catch
+    nothing
+  end
+  if raster === nothing
+    length(none) >= 10_000 && empty!(none)
+    push!(none, key)
+    return nothing
+  end
+  made = try
+    register_bgra!(key, raster[1], raster[2], raster[3])
+  catch
+    nothing
+  end
+  made === nothing && (length(none) >= 10_000 && empty!(none); push!(none, key))
+  made
 end
 
 # The PDF files that a takeoff shows, kept open while they don't change, so that a part of a page is quick to draw.
-# Each has when its file last changed and macOS's document.
+# Each has when its file last changed and macOS's document. Bounded so native CGPDFDocument memory cannot grow unboundedly.
 const open_pdfs = Dict{String,Tuple{Float64,Object}}()
+const open_pdf_order = String[]
+const MAX_OPEN_PDFS = 16
 
 # The build draws the welcome page, which has a takeoff of plan.pdf, so the app's image holds a document of the
 # process that built it. In the app that pointer points at nothing, and the first takeoff of that file crashed.
 # They aren't released: they were never this process's.
-__init__() = (empty!(open_pdfs); nothing)
+__init__() = (empty!(open_pdfs); empty!(open_pdf_order); APPKIT_LOADED[] = false; nothing)
 
 "macOS's document for the PDF file at `path`, or C_NULL if it isn't a PDF file that macOS can read. It's kept, so don't release it."
 pdf(path::AbstractString) = begin
@@ -186,8 +249,16 @@ pdf(path::AbstractString) = begin
   kept = get(open_pdfs, path, nothing)
   kept !== nothing && kept[1] == at && return kept[2]
   kept === nothing || release(kept[2])
+  if kept === nothing && length(open_pdfs) >= MAX_OPEN_PDFS
+    while !isempty(open_pdf_order) && length(open_pdfs) >= MAX_OPEN_PDFS
+      victim = popfirst!(open_pdf_order)
+      old = pop!(open_pdfs, victim, nothing)
+      old === nothing || release(old[2])
+    end
+  end
   doc = Sys.isapple() && isfile(path) ? with_pool(() -> ccall((:CGPDFDocumentCreateWithURL, CoreGraphics), Object, (Object,), fileurl(path))) : C_NULL
   open_pdfs[path] = (at, doc)
+  kept === nothing && push!(open_pdf_order, path)
   doc
 end
 
@@ -435,7 +506,7 @@ Forget the picture that's kept under `key`, so that its memory is free. A
 view that makes a picture for each of thousands of files, like a grid of
 photos, forgets the ones that it hasn't shown for a while.
 """
-forget_picture(key::AbstractString) = (delete!(parentmodule(register_image)._images, String(key)); nothing)
+forget_picture(key::AbstractString) = forget_image!(key)
 
 """
 Where the photo in the file at `path` was taken, as a latitude and a

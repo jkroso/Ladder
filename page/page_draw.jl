@@ -197,8 +197,24 @@ describe(d::Document) = begin
   _, h = window_size(e)
   # Only the lines on screen, and a few either side, are built
   from, to = e.scroll.offset - PAGE_TOP - 200px, e.scroll.offset + h + 200px
-  lo = something(findfirst(it -> it.top + it.tall >= from, items), length(items))
-  hi = something(findlast(it -> it.top <= to, items), lo)
+  if !isempty(items) && laid_columns(e) === nothing
+    n = length(items)
+    a, b_hi = 1, n
+    while a < b_hi
+      mid = (a + b_hi) >>> 1
+      items[mid].top + items[mid].tall < from ? (a = mid + 1) : (b_hi = mid)
+    end
+    lo = a
+    a, b_hi = lo, n
+    while a < b_hi
+      mid = (a + b_hi + 1) >>> 1
+      items[mid].top <= to ? (a = mid) : (b_hi = mid - 1)
+    end
+    hi = items[a].top <= to ? a : lo
+  else
+    lo = something(findfirst(it -> it.top + it.tall >= from, items), length(items))
+    hi = something(findlast(it -> it.top <= to, items), lo)
+  end
   # A part of this page that another page shows is built whole. That page's own scroll says what's on screen.
   hosted(e) === nothing || ((lo, hi) = (1, length(items)))
   lo, hi = whole_groups(e, items, lo, hi)   # a group of columns is built whole

@@ -87,7 +87,7 @@ tint_colours!(c) = begin
   own = colours_over[] === nothing ? colours : PAGE_KEPT
   dark = how_light(c) < 0.5
   base = (how_light(own.bg) < 0.5) == dark ? own : dark ? NIGHT : PAPER
-  base === TINT_COLOURS || foreach(n -> setfield!(TINT_COLOURS, n, getfield(base, n)), fieldnames(Palette))
+  base === TINT_COLOURS || copy_palette!(TINT_COLOURS, base)
   TINT_COLOURS.bg = c
   TINT_COLOURS.panel = blended(c, base.ink, 0.04)
   TINT_COLOURS.hover = blended(c, base.ink, 0.08)

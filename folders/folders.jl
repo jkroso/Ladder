@@ -403,13 +403,104 @@ mutable struct Times
   sized::Set{String}              # the folders that were asked for whose reading ended, so their size is known
   dirty::Set{String}              # the paths that macOS told of a change at, since the last look
   looking::Bool                   # a look at those changes is to come
+  watched_by::String              # ancestor root whose recursive FSEvents monitor dispatches to `t`, or "" if `t` owns `monitor`
+  used::Float64                   # last time `newest` or `sizes` accessed `t` (for LRU eviction)
+  closed::Bool                    # true once evicted or forgotten so background tasks exit cleanly
 end
 Times(root) = Times(root, Dict{String,Float64}(), Set{String}(), Set{String}(), String[], Dict{String,Float64}(), false, nothing, ReentrantLock(),
-                    Dict{String,Int}(), Dict{String,Int}(), Set{String}(), Set{String}(), false)
+                    Dict{String,Int}(), Dict{String,Int}(), Set{String}(), Set{String}(), false, "", time(), false)
 
 "What's known of the folders of each folder that `newest` was asked about, by that folder's path"
 const TIMES = Dict{String,Times}()
 const TIMES_LOCK = ReentrantLock()
+"Maximum number of directory roots tracked simultaneously in `TIMES`"
+const MAX_TIMES = 8
+
+"True when `child` is strictly inside the directory `parent`"
+is_under(child::AbstractString, parent::AbstractString) =
+  parent == "/" ? (child != "/" && startswith(child, "/")) : startswith(child, parent * "/")
+
+"Stop a `Times` entry's FSEvents monitor and drop its cached maps"
+stop_times!(t::Times) = begin
+  t.closed = true
+  m = lock(t.lock) do
+    mon = t.monitor
+    t.monitor = nothing
+    t.watched_by = ""
+    empty!(t.queue)
+    empty!(t.dirty)
+    empty!(t.bytes)
+    empty!(t.times)
+    empty!(t.sizes)
+    empty!(t.known)
+    empty!(t.sized)
+    empty!(t.asked)
+    mon
+  end
+  m === nothing || try close(m) catch end
+  nothing
+end
+
+"Find an active ancestor root in `TIMES` that already owns a recursive FSEvents monitor covering `root`, or \"\"."
+find_ancestor_watcher(root::AbstractString) = begin
+  for (r, p) in TIMES
+    !p.closed && p.monitor !== nothing && is_under(root, r) && return r
+  end
+  ""
+end
+
+"Ensure `t` is covered by a recursive FSEvents monitor, reusing an ancestor's monitor if one exists or subsuming any descendant monitors. Caller holds `TIMES_LOCK`."
+attach_monitor!(t::Times) = begin
+  (t.monitor !== nothing || !isempty(t.watched_by)) && return nothing
+  anc = find_ancestor_watcher(t.root)
+  if !isempty(anc)
+    t.watched_by = anc
+    return nothing
+  end
+  m = listen!(t)
+  t.monitor = m
+  if m !== nothing
+    # Subsume any descendant monitors so nested folders never hold duplicate recursive FSEvents streams
+    for (r, child) in TIMES
+      if child !== t && !child.closed && is_under(r, t.root)
+        old_m = lock(child.lock) do
+          om = child.monitor
+          child.monitor = nothing
+          child.watched_by = t.root
+          om
+        end
+        old_m === nothing || try close(old_m) catch end
+      end
+    end
+  end
+  nothing
+end
+
+"Evict least-recently-used `Times` entries until `length(TIMES) < MAX_TIMES`. Caller holds `TIMES_LOCK`."
+evict_times!(keep_root::AbstractString) = begin
+  while length(TIMES) >= MAX_TIMES
+    victim_key = ""
+    oldest = Inf
+    for (k, v) in TIMES
+      k == keep_root && continue
+      if v.used < oldest
+        oldest = v.used
+        victim_key = k
+      end
+    end
+    isempty(victim_key) && break
+    victim = pop!(TIMES, victim_key)
+    stop_times!(victim)
+    # Re-attach any remaining descendant whose watcher was just evicted
+    for child in values(TIMES)
+      if !child.closed && child.watched_by == victim_key
+        child.watched_by = ""
+        attach_monitor!(child)
+      end
+    end
+  end
+  nothing
+end
 
 "The time that the folder or the file at `path` last changed, or 0 when it's gone or macOS doesn't say. A link has its own time."
 own_time(path::AbstractString) = try lstat(path).mtime catch; 0.0 end
@@ -421,7 +512,17 @@ read isn't in it. The first time that a folder is asked for, a second
 thread starts to read it.
 """
 newest(root::AbstractString, folders) = begin
-  t = lock(() -> get!(() -> Times(String(root)), TIMES, root), TIMES_LOCK)
+  root_s = String(root)
+  t = lock(TIMES_LOCK) do
+    existing = get(TIMES, root_s, nothing)
+    if existing === nothing
+      evict_times!(root_s)
+      existing = TIMES[root_s] = Times(root_s)
+    end
+    existing.used = time()
+    attach_monitor!(existing)
+    existing
+  end
   lock(t.lock) do
     for f in folders
       f in t.asked && continue
@@ -433,8 +534,6 @@ newest(root::AbstractString, folders) = begin
         push!(t.queue, f)
       end
     end
-    # macOS tells of the changes from before the first folder's reading starts
-    t.monitor === nothing && (t.monitor = listen!(t))
     if !t.reading && !isempty(t.queue)
       t.reading = true
       errormonitor(Threads.@spawn read_all!(t))
@@ -452,21 +551,28 @@ the window's.
 read_all!(t::Times) = begin
   open = Dict{String,Reading}()
   while true
-    lock(t.lock) do
+    done = lock(t.lock) do
+      if t.closed
+        t.reading = false
+        return true
+      end
       while !isempty(t.queue)
         f = popfirst!(t.queue)
         t.started[f] = time()
         # A link to a folder counts with the time of the folder that it leads to. Inside, links aren't followed.
         open[f] = Reading([(f, false)], try stat(f).mtime catch; 0.0 end)
       end
-      isempty(open) && (t.reading = false)
+      isempty(open) && (t.reading = false; return true)
+      false
     end
-    isempty(open) && return
+    done && return
     for (f, r) in collect(open)
+      t.closed && (lock(() -> (t.reading = false), t.lock); return)
       # A change that macOS told of can make its time known first. The reading goes on to the end for its size.
       isempty(r.stack) || read_one!(t, r)
       if isempty(r.stack)
         lock(t.lock) do
+          t.closed && return
           t.times[f] = max(get(t.times, f, 0.0), r.best)
           push!(t.known, f)
           push!(t.sized, f)
@@ -530,7 +636,27 @@ listen!(t::Times) = begin
   end
   errormonitor(Threads.@spawn while true
     name = try first(wait(m)) catch; break end
-    try changed!(t, name) catch err; @warn "Ladder couldn't take in a change" exception=err end
+    t.closed && break
+    try
+      changed!(t, name)
+      # Forward event to any nested `Times` entries piggybacking on this ancestor monitor
+      abs_path = joinpath(t.root, name)
+      targets = lock(TIMES_LOCK) do
+        out = Tuple{Times,String}[]
+        for (r, child) in TIMES
+          if child !== t && !child.closed && child.watched_by == t.root && is_under(abs_path, r)
+            rel = r == "/" ? abs_path[2:end] : abs_path[ncodeunits(r)+2:end]
+            push!(out, (child, rel))
+          end
+        end
+        out
+      end
+      for (child, rel) in targets
+        child.closed || changed!(child, rel)
+      end
+    catch err
+      @warn "Ladder couldn't take in a change" exception=err
+    end
   end)
   m
 end
@@ -589,7 +715,11 @@ holds, at any depth, hidden files too, by its path. A folder that's still
 being read, or that isn't read, like ~/Library, isn't in it.
 """
 sizes(root::AbstractString) = begin
-  t = lock(() -> get(TIMES, root, nothing), TIMES_LOCK)
+  t = lock(TIMES_LOCK) do
+    v = get(TIMES, root, nothing)
+    v === nothing || (v.used = time())
+    v
+  end
   t === nothing && return Dict{String,Int}()
   lock(() -> Dict{String,Int}(f => get(t.sizes, f, 0) for f in t.sized), t.lock)
 end
@@ -615,18 +745,19 @@ end
 
 "Take away from `t` each folder in `gone`, and each folder in those, at any depth. The caller holds `t`'s lock."
 forget_under!(t::Times, gone) = begin
-  for dir in collect(keys(t.bytes))
-    d = dir
-    while length(d) >= length(t.root)
-      if d in gone
-        set_bytes!(t, dir, 0)
-        delete!(t.bytes, dir)
+  prefixes = Tuple{String,String}[(g, g == "/" ? "/" : g * "/") for g in gone]
+  dead = String[]
+  for dir in keys(t.bytes)
+    for (g, pre) in prefixes
+      if dir == g || startswith(dir, pre)
+        push!(dead, dir)
         break
       end
-      up = dirname(d)
-      up == d && break
-      d = up
     end
+  end
+  for dir in dead
+    set_bytes!(t, dir, 0)
+    delete!(t.bytes, dir)
   end
 end
 
@@ -646,6 +777,7 @@ end. Only folders that a reading had are read again. The others are still to
 be read.
 """
 look!(t::Times) = begin
+  t.closed && return
   paths = lock(t.lock) do
     t.looking = false
     p = collect(t.dirty)
@@ -688,9 +820,10 @@ end
 
 "Read the folder at `path` to the end for its size, when it came after the folder that holds it was read. A folder that a reading will still get to is left to it."
 walk!(t::Times, path::AbstractString) = begin
-  lock(() -> haskey(t.bytes, dirname(path)) && !haskey(t.bytes, path), t.lock) || return
+  t.closed && return
+  lock(() -> !t.closed && haskey(t.bytes, dirname(path)) && !haskey(t.bytes, path), t.lock) || return
   stack = [path]
-  while !isempty(stack)
+  while !isempty(stack) && !t.closed
     dir = pop!(stack)
     claim!(t, dir) || continue
     bytes, kids, _ = files_in(dir)
@@ -703,7 +836,7 @@ end
 "Forget what's known of when folders changed, and stop hearing of changes, for a test"
 forget_times!() = lock(TIMES_LOCK) do
   for t in values(TIMES)
-    t.monitor === nothing || close(t.monitor)
+    stop_times!(t)
   end
   empty!(TIMES)
   nothing

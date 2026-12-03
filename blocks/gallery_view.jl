@@ -130,6 +130,14 @@ small!(v::GalleryView, p) = begin
   key === nothing && p.kind == :picture && (key = picture_key(p.path))
   fills = key !== nothing && fills_square(p)
   key === nothing && (key = finder_icon(p.path, mark[3]))
+  if length(v.small) > 600
+    keep = Set(small_mark(v, q) for q in v.wanted)
+    for (mk, val) in collect(v.small)
+      mk in keep && continue
+      val === nothing || forget_picture(val.key)
+      delete!(v.small, mk)
+    end
+  end
   v.small[mark] = key === nothing ? nothing : (key=key, fills=fills)
 end
 

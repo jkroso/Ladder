@@ -2163,6 +2163,7 @@ row that the outline last showed you: see `outline_follows!`.
   words::Vector{Int} = Int[]          # how many words there are up to the end of each line, or of each run of an HTML page's words
   tops::Vector{Float64} = Float64[]   # how far down an HTML page each run of its words is, in px
   shown::Int = 0                      # the row that the outline last scrolled to, to show it
+  wide::px = 0px                      # cached width of the outline pane for OutlineRow layout
 end
 
 "The line of the outline of the window of `e`"
@@ -2378,8 +2379,12 @@ outline_view(o, e) = begin
   place = reading_place(e, shown)
   was = (l.now, l.part)
   l.rows = rows
+  l.wide = wide
   l.now, l.part = place === nothing ? (isempty(rows) ? 0 : 1, 0.0) : reading_now(place...)
-  foreach(((k, r),) -> r.now = k == l.now, enumerate(rows))
+  for (k, r) in enumerate(rows)
+    r.now = k == l.now
+    r.read = k < l.now
+  end
   outline_follows!(o, l, (l.now, l.part) != was)
   clock = time_left(e, place)
   face = Face(SANS, "Semibold", 14px, colours.ink, false)
@@ -2514,8 +2519,7 @@ end
 describe(r::OutlineRow) = begin
   e = editor(r)
   l = outline_line(e)
-  k = findfirst(x -> x === r, l.rows)
-  read = k !== nothing && k < l.now
+  read = r.read
   heading = r.level <= 6
   # The one you're reading has the ink of words, the ones that you've read a little less, and the ones ahead are dim
   colour = r.now || ishovered(r) ? colours.ink : read ? tint(colours.ink, 0.78) : colours.dim
@@ -2523,7 +2527,8 @@ describe(r::OutlineRow) = begin
   # A component of the page is a level in from its heading, though the line doesn't bend to it
   left = OUTLINE_LINE_X + OUTLINE_STEP * line_depth(r) + OUTLINE_GAP + (heading ? 0px : OUTLINE_STEP)
   arrow = r.opens && (r.folded || ishovered(r))
-  room = right_w(e) - 16px - left - (heading ? 0px : 17px) - 26px
+  pane_w = l.wide > 0px ? l.wide : right_w(e)
+  room = pane_w - 16px - left - (heading ? 0px : 17px) - 26px
   Row(width(grow=grow), height(OUTLINE_ROW), Alignment.Center, padding(0px, 6px, 0px, left), child_gap=5px, name="Outline row",
     (heading ? () : (Icon(r.icon, size=12px, color=colours.faint),))...,
     Box(label(shortened(face, r.title, max(room, 20px)), 13px, color=colour)),

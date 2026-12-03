@@ -140,14 +140,54 @@ trail(path) = only(n for n in values(e.nodes) if n isa K.TrailName && n.path == 
   # A click on the folder over it, in the path, shows that folder's page in the same tab
   click(trail(dir))
   @test e.buf.path == dir && tabbed() == ["b.md", basename(dir)] && K.tab_holds_files(e) && named("Tab files") !== nothing
-  # A folder's page that shows in another way has no tab, so its files are under the tabs, with no path over them
+  # A folder's page that shows in another way also gets a tab, so the active tab and its breadcrumb match the page
   K.show_folder!(e, inner); frames()
-  path_drawn = any(r -> hasproperty(r.from, :name) && r.from.name == "Folder" && K.num(r.left) < K.num(K.panel_w(e)), drawn())
-  @test !K.tab_holds_files(e) && listing() && named("Tab files") === nothing && !path_drawn
-  list, tabs = rect(K.file_tree(e)), named("Tabs")
-  @test K.num(list.top) >= K.num(tabs.top + tabs.height)
+  @test e.buf.path == inner && tabbed() == ["b.md", basename(dir), "inner"]
+  @test K.tab_holds_files(e) && K.tab_tree(e).focused.firstchild.path == inner && named("Tab files") !== nothing
+  @test trail(inner).name == "inner"
   K.go_folder!(e, dir); frames()
   @test ["a.md", "b.md", "c.md", "inner", "tool.jl"] ⊆ listed()
+end
+
+@testset "a web page tab stays in sync with local folders and shows its own breadcrumb" begin
+  was_browser, was_getter = K.BROWSER_FOLDER[], K.PAGE_GETTER[]
+  browser = mktempdir(dir)
+  K.BROWSER_FOLDER[] = browser
+  site = mkpath(joinpath(browser, "uiarc.dev", "docs"))
+  root_page = joinpath(browser, "uiarc.dev", "index.html")
+  docs_page = joinpath(site, "guide.md")
+  write(root_page, "<html><body><h1>UI Arc</h1></body></html>\n")
+  write(docs_page, "# Guide\n\nSome words.\n")
+  K.mark_copy!(root_page, "https://uiarc.dev/")
+  K.mark_copy!(docs_page, "https://uiarc.dev/docs/guide.md")
+  K.PAGE_GETTER[] = (url; kw...) -> (200, "text/html", "<html><body><h1>UI Arc</h1></body></html>", url)
+  try
+    local_dir = mkpath(joinpath(dir, "settings"))
+    write(joinpath(local_dir, "settings.md"), "# Settings\n")
+    # Open the website tab, then open a local folder: the active tab must match the local folder
+    K.open!(e, docs_page); frames()
+    @test e.buf.path == docs_page && K.tab_tree(e).focused.firstchild.path == docs_page
+    @test e.folder == site
+    # The breadcrumb inside the web page tab reflects the website location, not the old local folder
+    crumbs = sort([n for n in values(e.nodes) if n isa K.TrailName && rect(n) !== nothing], by=n -> K.num(rect(n).left))
+    @test [(c.name, c.path) for c in crumbs] == [("uiarc.dev", "https://uiarc.dev/"), ("docs", "https://uiarc.dev/docs/")]
+    # Clicking the site crumb navigates in the same tab to the site root
+    click(first(crumbs))
+    @test e.buf.path == root_page && K.tab_tree(e).focused.firstchild.path == root_page && e.folder == joinpath(browser, "uiarc.dev")
+    crumbs = sort([n for n in values(e.nodes) if n isa K.TrailName && rect(n) !== nothing], by=n -> K.num(rect(n).left))
+    @test [(c.name, c.path) for c in crumbs] == [("uiarc.dev", "https://uiarc.dev/")]
+    # Opening a local folder makes that folder the active tab, with its own breadcrumb inside the tab
+    K.open_folder!(e, local_dir); frames()
+    @test e.buf.path == local_dir && K.tab_tree(e).focused.firstchild.path == local_dir && K.tab_holds_files(e)
+    @test trail(local_dir).name == "settings"
+    # Switching back to the web tab restores its breadcrumb
+    K.choose_tab!(e, root_page); frames()
+    @test e.buf.path == root_page && e.folder == joinpath(browser, "uiarc.dev")
+    crumbs = sort([n for n in values(e.nodes) if n isa K.TrailName && rect(n) !== nothing], by=n -> K.num(rect(n).left))
+    @test [(c.name, c.path) for c in crumbs] == [("uiarc.dev", "https://uiarc.dev/")]
+  finally
+    K.BROWSER_FOLDER[], K.PAGE_GETTER[] = was_browser, was_getter
+  end
 end
 
 @testset "the dot beside the sidebar's button has room of its own, so the button keeps its size" begin

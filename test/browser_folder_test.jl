@@ -133,8 +133,8 @@ end
   @test K.copied_from(b.path) == "https://example.com/docs/" && K.web_address(b.path) == "https://example.com/docs/"
   @test K.got_mark(b.path) == K.fingerprint(read(b.path)) && !K.changed_here(b.path)
   # It acts as a page of the web: a click on a link opens it, its path in the top bar starts with the site's name,
-  # and the window's folder stays as it was
-  @test K.follows_links(b) && K.trail_steps(b.path)[1] == ("example.com", "https://example.com/") && e.folder == ""
+  # and the window's folder follows the page's folder in the browser folder
+  @test K.follows_links(b) && K.trail_steps(b.path)[1] == ("example.com", "https://example.com/") && e.folder == at("example.com/docs")
   @test K.name(b) == "example.com/docs/" && K.bar_name(e) == "docs"
   # The Save A Copy button is gone: the page is a file already, and ⌘S writes your changes to it
   @test K.writes(b) && !isdefined(K, :save_copy!)

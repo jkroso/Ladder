@@ -68,34 +68,43 @@ function _compute_fit_rect(src_w::Real, src_h::Real, dst_x::Real, dst_y::Real,
   (Float64(dst_x) + (dw - w) * 0.5, Float64(dst_y) + (dh - h) * 0.5, w, h)
 end
 
+const _CHECKER_NEAREST = Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0), Skia.SK_FILTER_MODE_NEAREST, Skia.sk_mipmap_mode_t(0))
+const _CHECKER_TILES = Dict{Tuple{UInt32,UInt32},Ptr{Skia.sk_image_t}}()
+
+__init__() = (empty!(_CHECKER_TILES); nothing)
+
+function _checker_tile(light::UInt32, dark::UInt32)
+  get!(_CHECKER_TILES, (light, dark)) do
+    pixels = UInt32[light, dark, dark, light]
+    info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(2), Int32(2)))
+    GC.@preserve info pixels begin
+      data = Skia.sk_data_new_with_copy(pointer(pixels), Csize_t(sizeof(pixels)))
+      img = Skia.sk_image_new_raster_data(pointer_from_objref(info), data, Csize_t(8))
+      Skia.sk_data_unref(data)
+      img
+    end
+  end
+end
+
 "Draw a subtle alpha transparency checkerboard inside `rect = (x, y, w, h)`."
 function draw_checkerboard!(canvas::Ptr{Skia.sk_canvas_t}, rect::NTuple{4,Float64};
                             cell::Float64=10.0, light::UInt32=0xfff0f0f0, dark::UInt32=0xffd8d8d8)
   x, y, w, h = rect
   (w <= 0 || h <= 0) && return nothing
-  Skia.sk_canvas_save(canvas)
+  cs = Float32(max(4.0, cell))
+  tile = _checker_tile(light, dark)
   r = Ref(_skrect(x, y, w, h))
-  GC.@preserve r Skia.sk_canvas_clip_rect_with_operation(canvas, pointer_from_objref(r), Skia.SK_CLIP_OP_INTERSECT, false)
-  p1 = Skia.sk_paint_new()
-  p2 = Skia.sk_paint_new()
+  p = Skia.sk_paint_new()
+  m = Ref(Skia.sk_matrix_t(cs, 0f0, Float32(x), 0f0, cs, Float32(y), 0f0, 0f0, 1f0))
+  samp = Ref(_CHECKER_NEAREST)
+  shader = GC.@preserve m samp Skia.sk_image_make_shader(tile, Skia.sk_tile_mode_t(1), Skia.sk_tile_mode_t(1),
+                                                         pointer_from_objref(samp), pointer_from_objref(m))
   try
-    Skia.sk_paint_set_color(p1, light)
-    Skia.sk_paint_set_color(p2, dark)
-    GC.@preserve r Skia.sk_canvas_draw_rect(canvas, pointer_from_objref(r), p1)
-    cs = max(4.0, cell)
-    nx = ceil(Int, w / cs)
-    ny = ceil(Int, h / cs)
-    for j in 0:ny-1
-      for i in 0:nx-1
-        isodd(i + j) || continue
-        cr = Ref(_skrect(x + i * cs, y + j * cs, cs, cs))
-        GC.@preserve cr Skia.sk_canvas_draw_rect(canvas, pointer_from_objref(cr), p2)
-      end
-    end
+    Skia.sk_paint_set_shader(p, shader)
+    GC.@preserve r Skia.sk_canvas_draw_rect(canvas, pointer_from_objref(r), p)
   finally
-    Skia.sk_paint_delete(p1)
-    Skia.sk_paint_delete(p2)
-    Skia.sk_canvas_restore(canvas)
+    shader == C_NULL || Skia.sk_shader_unref(shader)
+    Skia.sk_paint_delete(p)
   end
   nothing
 end

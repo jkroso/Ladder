@@ -16,6 +16,8 @@
 # to use a separate worker pool, but share the one pool when you can: each worker
 # holds 1.5 to 3.5 GB, and HOT_MAX (6 if you don't say) caps the workers of all
 # pools together. A worker stops after HOT_IDLE seconds with no test (30 minutes).
+# A worker that holds more than HOT_MEM GB after a test (5) starts a new worker
+# in its place and stops: without this limit, workers grew to 11 GB each.
 # A single test goes before the tests of `changed` and `all` that wait in the queue.
 cd "$(dirname "$0")/.." || exit 2
 SCRIPT=$PWD/test/hot

@@ -17,7 +17,7 @@
 
 export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_type, codefont, codestyle,
        codeslant, SYMBOL_FONT, Palette, SEPIA, PAPER, NIGHT, THEMES, colours, SITE, SITE_MEASURE, SITE_RULE,
-       SITE_STARS, SITE_INK2, LABEL, use!, TOPBAR_H, PANEL_W, PANEL_MIN, PANEL_MAX, PROSE_W, PAGE_X, PAGE_TOP,
+       SITE_STARS, SITE_INK2, LABEL, copy_palette!, use!, TOPBAR_H, PANEL_W, PANEL_MIN, PANEL_MAX, PROSE_W, PAGE_X, PAGE_TOP,
        PAGE_BOTTOM, CODE_END, CHIP_X, BLOCK_X, QUOTE_X, CELL_X, CELL_Y, grow, clear, lifted, fixed, spacer,
        num, label, Face, measured, measure, width_in, drawable, has, stand_ins, font_with, one_wide,
        one_width, stand_in_from, runs, hasall, spared_width, spared, LIVE_GAP, BLOCK_ICONS, removed_colour,
@@ -147,8 +147,14 @@ const SITE_INK2 = colorant"rgb(87,78,65)"   # the site's text that's a little li
 # A component's label is 13/12 of its theme's size. This makes a label as tall as the page's text.
 const LABEL = 12 / 13
 
+# Copy every colour from `src` into `dst` without runtime reflection
+@eval copy_palette!(dst::Palette, src::Palette) = begin
+  $((:(dst.$n = src.$n) for n in fieldnames(Palette))...)
+  dst
+end
+
 "Draw with the colours in `p` from now on"
-use!(p::Palette) = foreach(n -> setfield!(colours, n, getfield(p, n)), fieldnames(Palette))
+use!(p::Palette) = (copy_palette!(colours, p); nothing)
 
 const TOPBAR_H = 44px
 const PANEL_W = 230px     # how wide the sidebar is until you drag its edge
@@ -234,6 +240,11 @@ has(face::Face, c::Char) =
   end
 
 const stand_ins = Dict{Tuple{String,Char},String}()
+const LOOK_FONTMGR = Ref{Ptr{Skia.sk_font_mgr_t}}(C_NULL)
+
+__init__() = (LOOK_FONTMGR[] = C_NULL; nothing)
+
+look_fontmgr() = (LOOK_FONTMGR[] == C_NULL && (LOOK_FONTMGR[] = Skia.sk_fontmgr_ref_default()); LOOK_FONTMGR[])
 
 """
 The name of a font on this Mac that has the character `c`, or "" when none
@@ -243,14 +254,15 @@ script or of emoji. Code asks with Menlo, which has most signs.
 """
 font_with(c::Char, family::AbstractString=MONO) = get!(stand_ins, (String(family), c)) do
   style = Skia.sk_fontstyle_new(Int32(400), Int32(Skia.SK_FONT_STYLE_WIDTH_NORMAL), Skia.SK_FONT_STYLE_SLANT_UPRIGHT)
-  found = Skia.sk_fontmgr_match_family_style_character(Skia.sk_fontmgr_ref_default(), family, style, C_NULL, Int32(0), Int32(c))
+  found = Skia.sk_fontmgr_match_family_style_character(look_fontmgr(), family, style, C_NULL, Int32(0), Int32(c))
   Skia.sk_fontstyle_delete(style)
   found == C_NULL && return ""
   name = Skia.sk_typeface_get_family_name(found)
-  family = unsafe_string(Skia.sk_string_get_c_str(name))
+  matched = unsafe_string(Skia.sk_string_get_c_str(name))
   Skia.sk_string_delete(name)
+  Skia.sk_typeface_unref(found)
   # The font is asked for by its name from here on, so it has to answer to that name
-  has(Face(family, "", 12px, colours.ink, false), c) ? family : ""
+  has(Face(matched, "", 12px, colours.ink, false), c) ? matched : ""
 end
 
 const one_wide = Dict{Tuple{String,String},Bool}()
@@ -277,15 +289,30 @@ is Lucida Grande's.
 """
 runs(text::AbstractString, face::Face) = begin
   out = Tuple{String,Face}[]
-  for c in text
+  isempty(text) && return out
+  run_start = firstindex(text)
+  run_face = face
+  started = false
+  prev_i = run_start
+  i = run_start
+  last_i = lastindex(text)
+  while i <= last_i
+    c = text[i]
     family = isascii(c) || has(face, c) ? face.family : font_with(c, stand_in_from(face))
     f = family == face.family || isempty(family) ? face : Face(face, family=family, style="")
-    if !isempty(out) && last(out)[2] === f
-      out[end] = (last(out)[1] * c, f)
-    else
-      push!(out, (string(c), f))
+    if !started
+      run_start = i
+      run_face = f
+      started = true
+    elseif f !== run_face
+      push!(out, (String(SubString(text, run_start, prev_i)), run_face))
+      run_start = i
+      run_face = f
     end
+    prev_i = i
+    i = nextind(text, i)
   end
+  started && push!(out, (String(SubString(text, run_start, prev_i)), run_face))
   out
 end
 
