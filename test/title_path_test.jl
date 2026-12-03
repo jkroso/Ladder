@@ -369,4 +369,22 @@ end
   K.open!(e, a); frames()
 end
 
+@testset "a folder with an entry that stat can't read doesn't crash the breadcrumb dropdown" begin
+  locked = mkpath(joinpath(plain, "locked"))
+  made(joinpath(locked, "secret.md"))
+  chmod(locked, 0o444)
+  try
+    K.open_folder!(e, locked); frames()
+    hover!()
+    click(middle(arrow(locked)))
+    @test length(lists()) == 1 && list().dir == locked && isempty(list().names)
+    key(Keys.escape)
+    @test K.listing(locked) == String[]
+  finally
+    chmod(locked, 0o755)
+    rm(locked, recursive=true)
+    K.open!(e, a); frames()
+  end
+end
+
 K.HOME[] = ""

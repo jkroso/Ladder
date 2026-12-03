@@ -340,8 +340,17 @@ end
 "The files and folders in `dir` that aren't hidden or ignored, folders first"
 listing(dir) = begin
   ignored = Folders.ignored()
-  names = try filter(n -> !left_out(joinpath(dir, n), ignored), readdir(dir)) catch; String[] end
-  sort!(names, by=n -> (!isdir(joinpath(dir, n)), lowercase(n)))
+  names = try readdir(dir) catch; return String[] end
+  kept = Tuple{String,Bool}[]
+  for n in names
+    p = joinpath(dir, n)
+    left_out(p, ignored) && continue
+    # macOS refuses `stat` on protected entries like datavaults in ~/Library/Application Support
+    st = try stat(p) catch; continue end
+    push!(kept, (n, isdir(st)))
+  end
+  sort!(kept, by=((n, d),) -> (!d, lowercase(n)))
+  String[n for (n, _) in kept]
 end
 
 describe(l::Breadcrumb) = begin

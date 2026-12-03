@@ -657,11 +657,17 @@ title_listing(e, dir) = begin
   names = try readdir(dir) catch; return nothing end
   trash = Sys.isapple() && dir == homedir() ? basename(Trash.trash()) : ""
   ignored = Folders.ignored()
-  filter!(n -> n != ".DS_Store" && (e.hidden || !left_out(joinpath(dir, n), ignored) || n == trash), names)
-  folder(n) = (p = joinpath(dir, n); isdir(p) && !ispackage(p))
-  kinds = Dict(n => folder(n) for n in names)
-  sort!(names, by=n -> (!kinds[n], lowercase(n)))
-  (names, kinds)
+  kept, kinds = String[], Dict{String,Bool}()
+  for n in names
+    n != ".DS_Store" && (e.hidden || !left_out(joinpath(dir, n), ignored) || n == trash) || continue
+    p = joinpath(dir, n)
+    # macOS refuses `stat` on protected entries like datavaults in ~/Library/Application Support
+    st = try stat(p) catch; continue end
+    kinds[n] = isdir(st) && !ispackage(p)
+    push!(kept, n)
+  end
+  sort!(kept, by=n -> (!kinds[n], lowercase(n)))
+  (kept, kinds)
 end
 
 # --- the list of a folder, under a › of the path ---
