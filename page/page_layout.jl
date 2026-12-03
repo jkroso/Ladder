@@ -27,9 +27,10 @@
 @use "../window/top_bar" exports...
 @use "./editing" exports...
 @use "../window/tabs" side_least
+@use "../window/fill_view" fill_wide
 
 export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room,
-       own_page, unlist!, text_room, table_room
+       own_page, unlist!, text_room, table_room, widest, at_width
 
 # --- the page's lines, laid out ----------------------------------------------------
 #
@@ -202,7 +203,12 @@ layout!(e, width, room=width) = begin
   kept === nothing || length(kept) == length(b.lines) || (had = length(kept); resize!(kept, length(b.lines)); fill!(view(kept, had+1:length(kept)), nothing))
   # The last line, while it leaves room at its end for a button, is laid out afresh and not kept: see `end_room`
   room_at_end = end_room(e) > 0px
+  # While a part that may be wider than the text is made: its first line, and the width and the layouts of the
+  # page's text, which come back once it's made. See `widen_part`. If making it goes wrong, the next layout puts the
+  # width back, as it does when the window changes size.
+  wide = nothing
   while i <= n
+    wide === nothing || (wide = unwiden!(e, items, wide))
     # In a column, the page's text is as wide as the column, and each column starts level with the first
     columns === nothing || (top = column_turn!(columns, e, items, i, top))
     if kept !== nothing && !(room_at_end && i == length(b.lines))
@@ -220,6 +226,12 @@ layout!(e, width, room=width) = begin
       while j < n && ks[j+1].kind == Kind.table
         j += 1
       end
+    end
+    # A part like a picture, a diagram or a model, with a line `%%wide%%` just above it, is made with the room at the
+    # sides of the text, as a table is. A part in a column keeps to the column.
+    if room > e.width && (ks[i].kind == Kind.fence || ks[i].kind == Kind.paragraph) && (columns === nothing || columns.now === nothing) && widened(b, i)
+      wide = (i, e.width, e.flows)
+      e.width, e.flows = room, get!(() -> Dict{Any,Any}(), e.flows, (:wide, room))
     end
     # Front matter shows as a card, unless the caret is in it
     if i == 1 && ks[1].kind == Kind.fence && ks[1].lang in (MATTER, TOML_MATTER) && !incode(b, 1)
@@ -360,6 +372,8 @@ layout!(e, width, room=width) = begin
         continue
       end
     end
+    # The line is no such part, so it's as wide as the text
+    wide === nothing || (wide = unwiden!(e, items, wide))
     # A table needs its line of dashes. It shows as plain lines while the caret is on that line.
     if j > i && isdivider(b.lines[i+1]) && !israw(b, i + 1)
       # A table is as wide as the page's text, unless a line `%%wide%%` above it lets it be wider. A table in a column keeps to the column.
@@ -376,8 +390,64 @@ layout!(e, width, room=width) = begin
       i += 1
     end
   end
+  wide === nothing || (wide = unwiden!(e, items, wide))
   columns === nothing || column_turn!(columns, e, items, n + 1, top)   # the page ends in a column
   e.layout = slide_items(e, items)   # while the page shows as slides, only the items of one slide
+end
+
+# --- parts that are wider than the text ------------------------------------------------
+#
+# A table can be wider than the page's text, and so can a picture, a diagram, a
+# model, a video and the other parts that can fill the window. A line
+# `%%wide%%` just above one lets it take the room at each side of the text, as
+# far as the window has room. A picture is then as wide as its own size, and a
+# diagram as wide as it's drawn, and the rest take all of that room. Each is in
+# the middle of the text, so it sticks out as far at each side. The part is
+# made while the page's text is as wide as that room, as a part in a column is
+# made while the text is as wide as the column: see `in_column`. The button
+# beside it that puts the line in, or takes it out, is in page/wide_table.jl.
+
+"""
+How wide the part that `node` shows can be when it has `room` across: a
+picture no wider than its own size, a diagram no wider than it's drawn. The
+rest take all the room.
+"""
+widest(node, room) = room
+widest(p::Picture, room) = isempty(p.key) ? room : min(room, own_width(p.key))
+widest(s::Shown, room) = (w = fill_wide(s.value); w isa px ? min(w, room) : room)
+
+"""
+`l`, a part that was made with `room` across, where the page's text is
+`width` wide: as wide as it can be, but no narrower than the text, and in the
+middle of the text
+"""
+widen_part(l::Live, width, room) = Live(l.node, l.tall, min(0px, (width - clamp(widest(l.node, room), width, room)) / 2))
+
+"Do `f` while the page's text is `width` wide, as a part that's wider than the text is made and described"
+at_width(f, e, width) = begin
+  was, flows = e.width, e.flows
+  e.width, e.flows = width, get!(() -> Dict{Any,Any}(), e.flows, (:wide, width))
+  try
+    f()
+  finally
+    e.width, e.flows = was, flows
+  end
+end
+
+"""
+Give the page back the width and the layouts that its text had before the part
+that starts on line `wide[1]` was made, and make that part, when it's the last
+of `items`, as wide as it can be. Gives nothing, for `wide`.
+"""
+unwiden!(e, items, wide) = begin
+  first, width, flows = wide
+  room = e.width
+  e.width, e.flows = width, flows
+  if !isempty(items) && items[end].first == first && items[end].content isa Live
+    it = items[end]
+    items[end] = Item(it.first, it.last, it.top, it.tall, widen_part(it.content, width, room))
+  end
+  nothing
 end
 
 "Scroll so the caret is on screen"

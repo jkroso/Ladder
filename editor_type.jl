@@ -49,7 +49,11 @@ end
 struct Live
   node::Any      # a SemanticUI or a GeometricUI
   tall::px
+  # How far its left edge is from the left edge of the page's text. It's less than 0 for a part that's wider
+  # than the text, which a line `%%wide%%` above it lets it be, as a table's does: see `widen_part`.
+  left::px
 end
+Live(node, tall) = Live(node, tall, 0px)
 tall(l::Live) = l.tall
 
 "A table laid out"
@@ -141,6 +145,7 @@ end
   width::px = PROSE_W                   # how wide the text is
   widest::px = PROSE_W                  # the widest the text gets, before zooming. The settings page sets it.
   reach::px = 0px                       # how far the longest line goes, in a file of code whose long lines don't wrap
+  spill::px = 0px                       # how far the page's box goes past its text at each side, for the parts on screen that are wider than the text
   origin::Tuple{px,px} = (0px, 0px)     # where the page's text was last drawn in the window
   goal::Union{Nothing,px} = nothing     # where ↑ and ↓ try to keep the caret
   reveal::Bool = false                  # scroll to the caret before the next frame

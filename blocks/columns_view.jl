@@ -187,8 +187,14 @@ column_at(e, i::Int) = begin
   nothing
 end
 
-"How far the left edge of `it` is from the left edge of the page's text, and how wide it is: its column's, or the page's"
-item_room(e, it::Item) = (c = column_at(e, it.first); c === nothing ? (0px, e.width) : (c.left, c.wide))
+"How far the left edge of `it` is from the left edge of the page's text, and how wide it is: its column's, its own when it's wider than the text, or the page's"
+item_room(e, it::Item) = begin
+  c = column_at(e, it.first)
+  c === nothing || return (c.left, c.wide)
+  # A part that's wider than the text sticks out as far at each side of it: see `widen_part`
+  l = it.content
+  l isa Live && l.left < 0px ? (l.left, e.width - 2l.left) : (0px, e.width)
+end
 
 "The layouts of the lines of a column that's as wide as `c`, kept apart from those of the page's own width"
 column_cache(s::PageColumns, c::PageColumn) = get!(() -> Dict{Any,Any}(), s.flows, (:column, c.wide))

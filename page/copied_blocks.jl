@@ -180,6 +180,9 @@ end
 onkey(d::Document, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(d)
   done = press!(e, ev.window.mouse)
+  # Beside the text, where the page's box takes in a part that's wider than the text, a drag selects blocks as it does
+  # in the rest of the margin: see `spill`. On the text, this only ends a drag that went before.
+  start_band!(e, ev.window.mouse)
   # In what an agent said, once it's all said, the click puts the caret there. The pane under it would give the keyboard to the words that you type.
   owner_of(e) isa PaneReply && !e.buf.fixed ? handled : done
 end
@@ -213,6 +216,7 @@ onmouse(d::Document, ev::MouseMove) = begin
   Base.invokelatest(hover_check!, e, ev.position)
   # The window draws again as the mouse goes on to a footnote's number or off it, for its card: see `note_peek!`
   (note_peeked(e) || Base.invokelatest(note_at, e, ev.position) !== nothing) && redraw_in!(e, 0)
+  band_move!(e, ev.position) && return handled
   drag!(e, ev.position)
 end
 onmouse(p::Page, ev::MouseMove) = begin

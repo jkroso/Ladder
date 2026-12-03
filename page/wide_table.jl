@@ -6,22 +6,30 @@
 # takes no room in the page, and a page of HTML leaves it out. While the mouse
 # is over a table, a button beside the table's top right corner puts the line
 # in, or takes it out again. The page doesn't scroll when it does.
+#
+# A part of the page that can fill the window, like a picture, a diagram, a
+# model, a video, a sketch or a board, can be wider than the text in the same
+# way: see `widen_part`. Its button is under the one that makes it fill the window.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/MiniFB.jl/skia" path=>skia_path move_to line_to
-@use "github.com/jkroso/UI.jl" padding background border radius px Box Row width height GrowType Alignment SemanticUI ConcreteRect describe draw window_of focus ishovered cursor click_starts! click_ends! handled show_tooltip! hide_tooltip! redraw_in!
+@use "github.com/jkroso/UI.jl" padding background border radius px Box Row width height GrowType Alignment SemanticUI ConcreteRect describe draw window_of focus ishovered cursor click_starts! click_ends! handled show_tooltip! hide_tooltip! redraw_in! STLViewer WorldView VideoPlayer
 @use "../blocks/spreadsheet" moved
 @use "../base" exports...
-@use "../window/fill_view" fill_spot FillState zooming
+@use "../window/fill_view" fill_spot FillState zooming Fillable wide_button
+@use "../files/media_view" Picture
+@use "../blocks/map_view" MapView
+@use "../blocks/sketch_view" SketchView
+@use "../blocks/canvas_view" CanvasView
 @use "./slides_view" slideshow
-@use "./page_layout" table_room sheet_page
+@use "./page_layout" table_room sheet_page widest
 
-export WideButton, wide_over, wide_table, toggle_wide!
+export WideButton, wide_over, wide_table, toggle_wide!, wide_tip
 
-"The button beside a table that lets it be wider than the page's text, or makes it as wide as the text again"
+"The button beside a table, or another part of the page, that lets it be wider than the page's text, or makes it as wide as the text again"
 @def mutable struct WideButton <: SemanticUI
-  first::Int = 0                              # the first line of the table that it's beside
+  first::Int = 0                              # the first line of the part that it's beside
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was last drawn, to put its tooltip beside it
 end
 
@@ -37,15 +45,21 @@ table_rect(e, it::Item) = begin
 end
 
 """
-True when the table of the item `it` has a button that lets it be wider than
-the page's text: when it would be wider with the room beside the text, or when
-it already may be. A spreadsheet and a table in a column have none.
+True when the table or the other part of the item `it` has a button that lets
+it be wider than the page's text: when it would be wider with the room beside
+the text, or when it already may be. A spreadsheet and a part in a column have
+none.
 """
 widens(e, it::Item) = begin
   g = it.content
-  (g isa Grid && !isspread(g) && column_at(e, it.first) === nothing) || return false
+  column_at(e, it.first) === nothing || return false
+  g isa Live && return widened(e.buf, it.first) || widest(g.node, table_room(e)) > e.width + 0.5px
+  (g isa Grid && !isspread(g)) || return false
   widened(e.buf, it.first) || grid(e, it.first, it.last, table_room(e)).left < 0px
 end
+
+"True when a part of the page of `e` can have a button that lets it be wider than the text: not on a page that you can't change, nor in a part of another page or a slide"
+wide_page(e) = (b = e.buf; b.view == :markdown && !readonly(b) && !caretless(b) && !sheet_page(b) && hosted(e) === nothing && slideshow(e) === nothing)
 
 """
 The item of the table that has the button beside it in this frame, and where
@@ -54,9 +68,7 @@ two. Nothing when the mouse is on no table that can be wider, or on a page that
 you can't change.
 """
 wide_table(e) = begin
-  b = e.buf
-  (b.view == :markdown && !readonly(b) && !caretless(b) && !sheet_page(b) && hosted(e) === nothing && slideshow(e) === nothing &&
-   zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return nothing
+  (wide_page(e) && zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return nothing
   win = window_of(e)
   (win === nothing || isempty(e.layout)) && return nothing
   x, y = convert(px, win.mouse[1]), convert(px, win.mouse[2])
@@ -80,6 +92,30 @@ wide_over(e) = begin
   button = node!(() -> WideButton(), e, :wide_table)
   button.first = it.first
   (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(spot[2], 0px, 0px, spot[1]), button),)
+end
+
+"""
+The item of the page that shows `f`, a part that can fill the window, when
+the part has a button that lets it be wider than the text, or nothing
+"""
+wide_item(e, f::Fillable) = begin
+  wide_page(e) || return nothing
+  n = f.parent
+  while n isa SemanticUI && !(n isa Document) && !(n isa Editor)
+    for it in e.layout
+      it.content isa Live && it.content.node === n && return widens(e, it) ? it : nothing
+    end
+    n = getfield(n, :parent)
+  end
+  nothing
+end
+
+wide_button(f::Fillable) = begin
+  it = wide_item(editor(f), f)
+  it === nothing && return nothing
+  f.wide === nothing && (f.wide = own!(f, WideButton()))
+  f.wide.first = it.first
+  f.wide
 end
 
 # It looks like the button that makes a picture fill the window. Its picture is drawn by `draw`.
@@ -112,16 +148,37 @@ draw(ctx, size, ui::ConcreteRect, b::WideButton) = begin
     stroke(p -> (move_to(p, (near, y)); line_to(p, (far, y))))
     stroke(p -> (move_to(p, (back, y - 2.75px)); line_to(p, (tip, y)); line_to(p, (back, y + 2.75px))))
   end
+  # Beside a part that can fill the window, it's in the column of that part's buttons, which goes where the part is
+  b.parent isa Fillable && return
   k = findfirst(it -> it.first == b.first && it.content isa Grid, e.layout)
   spot = k === nothing ? nothing : fill_spot(e, table_rect(e, e.layout[k]))
   (spot === nothing || abs(num(ui.left - spot[1])) + abs(num(ui.top - spot[2])) > 0.5) && redraw_in!(b, 0)
   nothing
 end
 
-"What a click on `b` does, for its tooltip"
-wide_tip(b::WideButton) = widened(editor(b).buf, b.first) ? "Force the table to fit the page" : "Let the table expand"
+"""
+What the button beside `f`, a part that can fill the window, makes wider, in a
+word or two, for its tooltip. A `view` block and a `result` block that name a
+file say what they show.
+"""
+part_name(f::Fillable) = begin
+  o = f.parent
+  what = f.what[1] == :go && f.also !== nothing ? f.also : f.what
+  kind, x = what[1], what[2]
+  o isa Picture ? "picture" : o isa MapView ? "map" : o isa SketchView ? "sketch" : o isa CanvasView ? "canvas" :
+  kind == :diagram ? "diagram" : kind == :pdf ? "page" : kind == :picture ? "picture" :
+  x isa STLViewer ? "model" : x isa WorldView ? "3D world" : x isa VideoPlayer ? "video" : "view"
+end
 
-onmouse(b::WideButton, ev::MouseMove) = (show_tooltip!(ev.window, tip_label(wide_tip(b)), b.rect..., placement=:bottom, gap=6px); handled)
+"What a click on `b` does, for its tooltip"
+wide_tip(b::WideButton) = begin
+  name = b.parent isa Fillable ? part_name(b.parent) : "table"
+  widened(editor(b).buf, b.first) ? "Force the $name to fit the page" : "Let the $name expand"
+end
+
+# Beside a part that can fill the window, the tooltip is at the right, so that it covers none of the other buttons
+onmouse(b::WideButton, ev::MouseMove) =
+  (show_tooltip!(ev.window, tip_label(wide_tip(b)), b.rect..., placement=b.parent isa Fillable ? :right : :bottom, gap=6px); handled)
 onkey(b::WideButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
 onkey(b::WideButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   hide_tooltip!(ev.window)

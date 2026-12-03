@@ -33,6 +33,7 @@
 @use "./peek_cards" scrubbing
 @use "../window/fill_view" zoomed_node
 @use "../window/windows" page_cover
+@use "./block_band" on_text
 
 export SELECTION_RADIUS, blocktype, corners, guide_under, nofile_view, rounded
 
@@ -110,6 +111,14 @@ describe(e::Editor, it::Item, g::Grid) = begin
 end
 
 describe(e::Editor, it::Item, l::Live) = begin
+  # A part that's wider than the text is described while the text is as wide as the part, as it was made: so a
+  # model whose line `aspect:` sets its height from the text's width gets the height that the layout gave it
+  l.left < 0px && return at_width(() -> live_part(e, it, l), e, e.width - 2l.left)
+  live_part(e, it, l)
+end
+
+"The part of the page that `l` shows, in the room of the item `it`"
+live_part(e, it::Item, l::Live) = begin
   # In a part of this page that another page shows, a live block is only shown: a cover over it takes its clicks.
   # What an agent says is shown by the window's page too, but its blocks take the mouse as a page's do: a chart shows its
   # buttons while the mouse is on it.
@@ -156,13 +165,30 @@ blocks(d::Document, items) = begin
 end
 
 """
-How far a table that's wider than the page's text sticks out at the text's left:
-see `grid`. The table's block moves left that far, so its box is where the table
-is drawn. Nothing else sticks out.
+How far a table or another part that's wider than the page's text sticks out
+at the text's left: see `grid` and `widen_part`. Its block moves left that far, so
+its box is where it's drawn. Nothing else sticks out.
 """
-overhang(b::Block) = b isa Table && length(b.items) == 1 && b.items[1].content isa Grid ? min(b.items[1].content.left, 0px) : 0px
+overhang(b::Block) = length(b.items) == 1 ? overhang(b.items[1].content) : 0px
+overhang(g::Grid) = min(g.left, 0px)
+overhang(l::Live) = min(l.left, 0px)
+overhang(x) = 0px
 
-describe(b::Block) = Column(width(grow=grow), Alignment.Start, offset_x=overhang(b), [describe(editor(b), it) for it in b.items]...)
+# A part that's wider than the text has a block as wide as itself, so its box takes in all of it, and so does the
+# box of the page's text: see `describe(::Document)`. A table's block stays as wide as the text.
+describe(b::Block) = begin
+  out = overhang(b)
+  e = editor(b)
+  Column(b isa LiveBlock && out < 0px ? fixed(e.width - 2out) : width(grow=grow), Alignment.Start, offset_x=out, [describe(e, it) for it in b.items]...)
+end
+
+"""
+How far the box of the page's text goes past the text at each side, so that
+it takes in the parts among `items` that stick out, like a model that's wider
+than the text. A part takes the mouse only where every box round it holds the
+mouse. A table that sticks out doesn't count: the page puts the caret in it.
+"""
+spill(items) = -minimum(it -> it.content isa Live ? overhang(it.content) : 0px, items, init=0px)
 
 describe(d::Document) = begin
   e = editor(d)
@@ -177,8 +203,10 @@ describe(d::Document) = begin
   hosted(e) === nothing || ((lo, hi) = (1, length(items)))
   lo, hi = whole_groups(e, items, lo, hi)   # a group of columns is built whole
   e.shown = lo:hi
+  # Parts that are wider than the text make the box wider at each side, with the text where it was
+  e.spill = wraps(e) ? spill(view(items, lo:hi)) : 0px
   # Each row of text cuts off what's past its end, so long lines that don't wrap need a page as wide as the longest
-  Column(fixed(wraps(e) ? e.width : max(e.width, e.reach + SIDE_ROOM)), Alignment.Start, name="Document",
+  Column(fixed(wraps(e) ? e.width + 2e.spill : max(e.width, e.reach + SIDE_ROOM)), padding(e.spill, 0px), Alignment.Start, name="Document",
     gone_over(e, items, lo)...,
     page_parts(d, e, items[lo:hi])...,
     spacer(total - lowest(e, view(items, lo:hi))))
@@ -192,6 +220,8 @@ cursor(d::Document) = begin
   slideshow(e) === nothing || return slide_cursor(e)   # nor has a slide
   w = window_of(e)
   w === nothing && return :ibeam
+  # Beside the text, where the page's box takes in a part that's wider than the text, the page has the mouse: see `spill`
+  e.spill > 0px && !on_text(e, w.mouse) && return nothing
   # A click on a to-do item's box ticks it
   todo_at(e, w.mouse) === nothing || return :hand
   # A drag on what a number comes to changes the number

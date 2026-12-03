@@ -10,7 +10,7 @@
 @use "./slides_view" slideshow
 
 export PageBand, page_band, takes_band, start_band!, band_move!, end_band!, stop_band!, band_box, band_lines,
-       block_places, fill_blocks, draw_band, moves_blocks, BLOCK_OUT
+       block_places, fill_blocks, draw_band, moves_blocks, BLOCK_OUT, on_text
 
 # --- blocks that a drag in the margin selects ---------------------------------------------------
 #
@@ -69,17 +69,19 @@ page_band(e) = state_of(e, PageBand)
 "True when a drag in the margin of the page of `e` selects blocks: in a page of Markdown that shows as rich text, and not as slides or as one of its parts"
 takes_band(e) = (b = e.buf; b.view == :markdown && rich(b) && !b.fixed && !isempty(e.layout) && slideshow(e) === nothing && lowered(e) === nothing)
 
-"True when `pos`, a place in the window, is on the text of the page of `e`, or on a table that's wider than the text"
+"True when `pos`, a place in the window, is on the text of the page of `e`, or on a table or another part that's wider than the text"
 on_text(e, pos) = begin
   r = rect(node!(Document, e, :document))
   r === nothing && return true
   x, y = pos
-  r.left <= x <= r.left + r.width && r.top <= y <= r.top + r.height && return true
-  # A table that's wider than the page's text sticks out at each side of it: see `cursor(::Page)`
+  # The box of the text takes in the room at its sides for the parts that are wider than the text: see `spill`
+  r.left + e.spill <= x <= r.left + r.width - e.spill && r.top <= y <= r.top + r.height && return true
+  # A table that's wider than the page's text sticks out at each side of it: see `cursor(::Page)`. So does a part like a model.
   dx, dy = x - e.origin[1], y - e.origin[2]
   it = e.layout[item_under(e, dx, dy)]
-  g = it.content
-  g isa Grid && g.left < 0px && it.top <= dy < it.top + it.tall && g.left <= dx < e.width - g.left
+  it.top <= dy < it.top + it.tall || return false
+  left = it.content isa Union{Grid,Live} ? min(it.content.left, 0px) : 0px
+  left < 0px && left <= dx < e.width - left
 end
 
 """

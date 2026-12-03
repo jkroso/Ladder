@@ -34,7 +34,7 @@
 @use "./email_view" exports...
 @use "../blocks/csv_view" celltext
 
-export Picture, pictures_dir, picture_item, HTML_BLOCK_TAGS, HTML_RAW_TAGS, HTML_OPENS,
+export Picture, own_width, pictures_dir, picture_item, HTML_BLOCK_TAGS, HTML_RAW_TAGS, HTML_OPENS,
        HTML_ATTRIBUTE, HTML_LONE, HTML_CLOSES, HTML_RUNS, html_end, html_runs, html_typed,
        HTMLBlock, html_base, html_file, html_bytes, html_arrivals!, LADDER_FONT_FILES, LADDER_FACES,
        font_faces, html_css, html_item, html_link, html_follow!, RETRY, downloads, MediaNote,
@@ -93,6 +93,12 @@ fetched(e, url) = begin
   nothing
 end
 
+"""
+How wide the picture `key` is at its own size. A picture of pixels is a pixel
+to the px. One that macOS read, like an SVG, is the size that macOS says it is.
+"""
+own_width(key) = (size = natural(key); px(size === nothing ? image_source(key).width : size[1]))
+
 "What line `i` shows when it holds only a picture that can be shown, or nothing"
 picture_item(e, i) = begin
   m = match(PICTURE_LINE, e.buf.lines[i])
@@ -117,10 +123,8 @@ picture_item(e, i) = begin
   key = path === nothing ? nothing : picture_key(path)
   key === nothing && return nothing
   source = image_source(key)
-  # A picture shows at its own size, and no wider than the text. A picture of pixels is a pixel to the
-  # px. One that macOS read, like an SVG, is the size that macOS says it is.
-  size = natural(key)
-  w = min(e.width, px(size === nothing ? source.width : size[1]))
+  # A picture shows at its own size, and no wider than the text
+  w = min(e.width, own_width(key))
   h = w * source.height / source.width
   node = node!(Picture, e, (:picture, i))
   node.line, node.key, node.w, node.h = i, key, w, h

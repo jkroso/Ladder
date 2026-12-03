@@ -3,7 +3,9 @@
 # While the mouse is over a picture, a diagram, a page of a PDF file, a model or
 # a video, a button shows beside its top right corner, so it covers none of it.
 # The button makes it fill the window, over the page and under the top bar.
-# Esc, or the button with a cross, puts the page back where it was.
+# Esc, or the button with a cross, puts the page back where it was. In a page
+# that you can change, a button under it lets the picture be wider than the
+# page's text, as a table can be: see page/wide_table.jl.
 #
 #   - A picture, a diagram and a page of a PDF file fit the window at first.
 #     Pinch, or scroll with ⌘ held, to make one bigger or smaller round the
@@ -53,7 +55,7 @@ export ZOOM_EDGE, BAR_ROOM, MODEL_FOOT, MOST_ZOOM, PAGE_COMMANDS, ZoomView, Zoom
        changing, refit!, write_diagram!, zoom_over, BAR_NEAR, bar_near, diagram_buttons, use_tool!,
        lay_diagram!, subject_size, zoom_edge, bar_room, view_middle, reframe!, fit_now!, zoom_by!,
        zoom_ink, pdf_ink, picture_spot, let_go!, zoom_key!, FillState, zoom_view, pinch_open,
-       video_wide, fill_what, fill_wide, zoomed_node, held_room, square_button, filled
+       video_wide, fill_what, fill_wide, zoomed_node, held_room, square_button, filled, wide_button
 
 const ZOOM_EDGE = 24.0   # px of room round a picture that fits the window
 const BAR_ROOM = 64px    # the bottom of the window, where the bar of buttons is
@@ -109,6 +111,7 @@ its button beside it.
   play::Any = nothing         # the PlayButton of a 3D world with parts that move, once it has shown
   also::Any = nothing         # what fills the window too, for a `view` block: its first button fills the window with this, and its second goes to its file
   expand::Any = nothing       # the FillButton for `also`, once it has shown
+  wide::Any = nothing         # the button that lets the part of the page that shows it be wider than the text, once it has shown
 end
 
 "What a window keeps of what fills it, and of the pictures of its page that can"
@@ -217,11 +220,22 @@ video_of(f::Fillable) = f.what !== nothing && f.what[1] == :node && f.what[2] is
 moving_world(f::Fillable) = f.what !== nothing && f.what[1] == :node && f.what[2] isa WorldView && has_life(f.what[2]) ? f.what[2] : nothing
 
 """
-How tall the buttons beside `f` are: a video has the button that shows what
-was said in it under the first, and a 3D world with parts that move has the
-button that pauses them
+The button under the one that makes `f` fill the window, which lets the part
+of the page that shows `f` be wider than the page's text, or makes it as wide
+as the text again. Nothing when that part can't be wider: see page/wide_table.jl.
 """
-buttons_tall(f::Fillable) = (n = 1 + (f.also !== nothing) + (video_of(f) !== nothing) + (moving_world(f) !== nothing); n * FILL_SIDE + (n - 1) * FILL_GAP)
+wide_button(f::Fillable) = nothing
+
+"""
+How tall the buttons beside `f` are: a part of the page that can be wider than
+the text has the button that makes it so under the first, a video has the
+button that shows what was said in it, and a 3D world with parts that move has
+the button that pauses them
+"""
+buttons_tall(f::Fillable) = begin
+  n = 1 + (f.also !== nothing) + (wide_button(f) !== nothing) + (video_of(f) !== nothing) + (moving_world(f) !== nothing)
+  n * FILL_SIDE + (n - 1) * FILL_GAP
+end
 
 # The buttons beside a picture are put in place before the frame's layout, so
 # `rect` gives where the last frame put the picture. A scroll of the page since
@@ -267,9 +281,11 @@ end
 
 """
 The button that makes the picture under the mouse fill the window, beside it.
-A video has a button under that one, which shows what was said in the video.
-They show while the mouse is over the picture or the buttons, or between them,
-and while the drop-down of what was said is open.
+A part of the page that can be wider than the text has a button under that
+one, which makes it so: see `wide_button`. A video has a button under them,
+which shows what was said in the video. They show while the mouse is over the
+picture or the buttons, or between them, and while the drop-down of what was
+said is open.
 """
 fill_over(e) = begin
   state_of(e, FillState).at = nothing
@@ -301,6 +317,8 @@ fill_over(e) = begin
     best.expand === nothing && (best.expand = own!(best, FillButton(also=true)))
     pushfirst!(buttons, best.expand)
   end
+  wide = wide_button(best)
+  wide === nothing || push!(buttons, wide)
   if video_of(best) !== nothing
     best.transcript === nothing && (best.transcript = own!(best, TranscriptButton()))
     push!(buttons, best.transcript)

@@ -95,6 +95,8 @@ end
 draw(ctx, size, ui::ConcreteRect, d::Document) = begin
   e = editor(d)
   b = e.buf
+  # The box takes in the parts that are wider than the text: see `spill`. What's drawn here goes by the text's own box.
+  e.spill > 0px && (ui = ConcreteRect(left=ui.left + e.spill, top=ui.top, width=ui.width - 2e.spill, height=ui.height, children=ui.children, from=ui.from))
   e.origin = (ui.left, ui.top)
   tint_new(ctx, e, ui)
   # Blocks that are selected as whole blocks each have a box of their own, and the text in them has none
