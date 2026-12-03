@@ -136,7 +136,7 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 
 Click a cell and type. Tab goes to the next cell and Return goes down a row. Both add a row when they reach the end of the table.
 
-A table with too many words for the width of the page gets wider than the page, into the room at each side of it, when the window has that room. Make the window wider, and the table gets as much of the new room as its columns need.
+A table is as wide as the page. When a table has too many words for that width, hold the mouse over it, and a button shows beside its top right corner. Click the button, and the table gets wider than the page, into the room at each side of it, as far as the window has room. Make the window wider, and the table gets as much of the new room as its columns need. Ladder writes a line `%%wide%%` just above the table, which doesn't show in the page. Click the button again to make the table as wide as the page.
 
 ## Tables from a file
 

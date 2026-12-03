@@ -1,12 +1,14 @@
-# Tests for a table that's wider than the page's text: when its columns don't
-# fit across the text and the window has room beside the text, the table takes
-# that room. See `grid` and `table_room`. Run them with
+# Tests for a table that's wider than the page's text. A table is as wide as
+# the text, unless a line `%%wide%%` is just above it. Then, when its columns
+# don't fit across the text and the window has room beside the text, the table
+# takes that room. A button beside a table puts that line in or takes it out.
+# See `grid`, `table_room`, `widened` and page/wide_table.jl. Run them with
 # `julia -O0 --project=. test/wide_table_test.jl`. They use a window that isn't
 # on the screen. Set `LADDER_SHOTS` to a folder, and they save pictures of it there.
 
 @use Test: @test, @testset
 @use "../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window
+@use "github.com/jkroso/MiniFB.jl" Window Keys
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
 
@@ -23,7 +25,7 @@ window(text; size=(1800px, 900px), name="page.md") = begin
   K.focus(e)
   e, w
 end
-const (; frames, at, click, shot) = drive()
+const (; frames, at, click, key, shot) = drive()
 
 "How far the text of a flow reaches across its cell"
 reach(flow) = maximum(vl -> isempty(vl.segs) ? 0px : vl.segs[end].x + vl.segs[end].w, flow.lines)
@@ -46,8 +48,21 @@ Text above the table.
 Text below the table.
 """
 
-@testset "a cramped table takes the room beside the page's text" begin
-  e, w = window(CRAMPED)
+"The same page, with a line just above the table that lets it be wider than the page's text"
+const WIDE = replace(CRAMPED, "| # |" => "%%wide%%\n| # |"; count=1)
+
+@testset "a cramped table is as wide as the page's text, though the window has room" begin
+  e, w = window(CRAMPED; name="plain.md")
+  @test e.width < K.text_room(e)
+  i = findfirst(startswith("| # |"), e.buf.lines)
+  g = K.item(e, i).content
+  @test g.left == 0px && isapprox(K.num(across(g)), K.num(e.width), atol=0.01)
+  # Its words wrap in their columns instead
+  @test length(g.flows[2][4].lines) > 3
+end
+
+@testset "a cramped table with %%wide%% above it takes the room beside the page's text" begin
+  e, w = window(WIDE)
   shot(w, "wide table")
   i = findfirst(startswith("| # |"), e.buf.lines)
   g = K.item(e, i).content
@@ -77,7 +92,7 @@ Text below the table.
 end
 
 @testset "a click on the part of a table that sticks out puts the caret in that cell" begin
-  e, w = window(CRAMPED)
+  e, w = window(WIDE)
   i = findfirst(startswith("| A1 |"), e.buf.lines)
   it = K.item(e, i)
   g = it.content
@@ -107,8 +122,8 @@ end
     """; name="small.md")
   g = K.item(e, 1).content
   @test g.left == 0px && isapprox(K.num(across(g)), K.num(e.width), atol=0.01)
-  # In a window with no room beside the page's text, the cramped table is as wide as the text
-  e, w = window(CRAMPED; size=(800px, 700px), name="narrow.md")
+  # In a window with no room beside the page's text, the cramped table is as wide as the text, though it may be wider
+  e, w = window(WIDE; size=(800px, 700px), name="narrow.md")
   @test e.width == K.text_room(e)
   g = K.item(e, findfirst(startswith("| # |"), e.buf.lines)).content
   @test g.left == 0px && isapprox(K.num(across(g)), K.num(e.width), atol=0.01)
@@ -145,4 +160,109 @@ end
   # Laid out for its column, and placed at the column's left edge
   @test g.left >= 0px
   @test isapprox(K.num(across(g)), K.num(s.columns[1].wide), atol=0.01)
+end
+
+@testset "the line %%wide%% takes no room in the page" begin
+  plain, _ = window(CRAMPED; name="plain.md")
+  wide, _ = window(WIDE; name="wide.md")
+  top(e) = K.item(e, findfirst(startswith("| # |"), e.buf.lines)).top
+  @test top(wide) == top(plain)
+  @test K.widened(wide.buf, findfirst(startswith("| # |"), wide.buf.lines))
+  @test !K.widened(plain.buf, findfirst(startswith("| # |"), plain.buf.lines))
+end
+
+"The button beside a table, which shows while the mouse is over the table"
+wide_button(e) = K.node!(() -> K.WideButton(), e, :wide_table)
+
+"A place over the text of row `r`, column `c` of the table that starts on line `i`"
+over_cell(e, i, r, c) = begin
+  it = K.item(e, i)
+  x, y = K.cell_origin(it.content, r, c)
+  (K.num(e.origin[1] + x) + 6, K.num(e.origin[2] + it.top + y) + 8)
+end
+
+@testset "a button beside a cramped table lets it be wider, and makes it as wide as the page again" begin
+  e, w = window(CRAMPED; name="button.md")
+  i = findfirst(startswith("| # |"), e.buf.lines)
+  # No button while the mouse is over the text above the table
+  at(w, (K.num(e.origin[1]) + 20, K.num(e.origin[2] + K.item(e, 3).top) + 8))
+  @test K.wide_table(e) === nothing
+  # Over the table, the button shows beside its top right corner
+  at(w, over_cell(e, i, 2, 4))
+  it = K.item(e, i)
+  g = it.content
+  found = K.wide_table(e)
+  @test found !== nothing && found[1].first == i
+  r = rect(wide_button(e))
+  @test isapprox(K.num(r.left), K.num(e.origin[1] + g.left + across(g) + K.FILL_GAP), atol=0.5)
+  @test isapprox(K.num(r.top), K.num(e.origin[2] + it.top + K.TABLE_GAP), atol=0.5)
+  shot(w, "wide button")
+  # The caret is in the text below the table
+  below = findfirst(==("Text below the table."), e.buf.lines)
+  e.buf.caret = e.buf.anchor = (below, 4)
+  # A click puts the line %%wide%% above the table, and the table takes the room beside the text
+  click(w, wide_button(e))
+  @test e.buf.lines[i] == "%%wide%%" && startswith(e.buf.lines[i+1], "| # |")
+  wide = K.item(e, i + 1).content
+  @test wide.left < 0px && across(wide) > e.width + 100px
+  # The caret stays where it was in the text
+  @test e.buf.caret == e.buf.anchor == (below + 1, 4)
+  # With no move of the mouse, the button goes beside the wider table's corner
+  r = rect(wide_button(e))
+  @test isapprox(K.num(r.left), K.num(e.origin[1] + wide.left + across(wide) + K.FILL_GAP), atol=0.5)
+  # The button is still there, beside the table's new corner, for the table that now starts a line lower
+  at(w, over_cell(e, i + 1, 2, 4))
+  found = K.wide_table(e)
+  @test found !== nothing && found[1].first == i + 1
+  r = rect(wide_button(e))
+  @test isapprox(K.num(r.left), K.num(e.origin[1] + wide.left + across(wide) + K.FILL_GAP), atol=0.5)
+  shot(w, "wide button on")
+  # ⌘Z takes the line out again, and ⇧⌘Z puts it back
+  key(w, Keys.z, Keys.cmd)
+  @test startswith(e.buf.lines[i], "| # |") && K.item(e, i).content.left == 0px
+  key(w, Keys.z, Keys.cmd, Keys.shft)
+  @test e.buf.lines[i] == "%%wide%%"
+  # A second click takes the line out, and the table is as wide as the page's text again
+  at(w, over_cell(e, i + 1, 2, 4))
+  e.buf.caret = e.buf.anchor = (below + 1, 4)
+  click(w, wide_button(e))
+  @test startswith(e.buf.lines[i], "| # |") && !any(==("%%wide%%"), e.buf.lines)
+  g = K.item(e, i).content
+  @test g.left == 0px && isapprox(K.num(across(g)), K.num(e.width), atol=0.01)
+  @test e.buf.caret == e.buf.anchor == (below, 4)
+end
+
+@testset "a table that fits across the page has no button" begin
+  e, w = window("""
+    # Prices
+
+    | Name | Price |
+    | --- | --- |
+    | Pipe | 420 |
+    """; name="fits.md")
+  at(w, over_cell(e, 3, 2, 1))
+  @test K.wide_table(e) === nothing
+  @test rect(wide_button(e)) === nothing
+end
+
+@testset "a click on the button doesn't scroll the page to the caret" begin
+  filler = join(("Paragraph $k above the table, with enough words in it to take a line or two of the page." for k in 1:40), "\n\n")
+  # There's text below the table too, so the page stays long enough for the scroll when the table gets shorter
+  e, w = window(filler * "\n\n" * CRAMPED * "\n" * filler; name="long.md")
+  caret = e.buf.caret
+  i = findfirst(startswith("| # |"), e.buf.lines)
+  # The caret is at the top of the page, and the page is scrolled down to the table, far from the caret
+  e.scroll.offset = K.item(e, i).top - 200px
+  frames(w)
+  before = e.scroll.offset
+  @test before > 1000px
+  at(w, over_cell(e, i, 2, 4))
+  click(w, wide_button(e))
+  @test e.buf.lines[i] == "%%wide%%"
+  @test e.scroll.offset == before && e.buf.caret == caret
+  shot(w, "wide button long page")
+  # The button is beside the wide table's corner, and a click on it there doesn't scroll the page either
+  click(w, wide_button(e))
+  @test !any(==("%%wide%%"), e.buf.lines)
+  @test e.scroll.offset == before && e.buf.caret == caret
 end

@@ -91,8 +91,9 @@ end
 """
 How wide a table on the page can be. A table whose columns don't fit across the
 page's text can be wider than the text, out into the room at each side of it,
-when the window has that room: see `grid`. A page with comments in its margin
-and a page that shows as slides keep their tables as wide as their text.
+when the window has that room and a line `%%wide%%` is just above the table:
+see `grid` and `widened`. A page with comments in its margin and a page that
+shows as slides keep their tables as wide as their text.
 """
 table_room(e) = begin
   w = text_width(e)
@@ -353,8 +354,8 @@ layout!(e, width, room=width) = begin
     end
     # A table needs its line of dashes. It shows as plain lines while the caret is on that line.
     if j > i && isdivider(b.lines[i+1]) && !israw(b, i + 1)
-      # A table in a column keeps to the column
-      content = grid(e, i, j, columns === nothing || columns.now === nothing ? room : e.width)
+      # A table is as wide as the page's text, unless a line `%%wide%%` above it lets it be wider. A table in a column keeps to the column.
+      content = grid(e, i, j, (columns === nothing || columns.now === nothing) && widened(b, i) ? room : e.width)
       push!(items, Item(i, j, top, tall(content), content))
       top += tall(content)
       i = j + 1

@@ -26,7 +26,7 @@ export spread, sheet, spare_flows!, maths_line, has_maths, column_fold, column_a
        comment_only, comment_fold, picked, step_over, settle_rich, stand!, markpairs, cutmask, richcut,
        halves!, flow, laid, restyle!, table, tablerows, rowcells, within, cellat, nearest, settle,
        settle_cells, row_edge, cellpieces, celltexts, tableline, aligns, align, share_widths, grid, TABLE_GAP,
-       cell_origin, cellcol, gridcell, unbroken, spare, PICTURE_LINE, incode, end_room
+       cell_origin, cellcol, gridcell, unbroken, spare, PICTURE_LINE, incode, end_room, WIDE_MARK, widened
 
 # The kinds of block decide these, so this file only names them.
 
@@ -634,6 +634,12 @@ end
 "The lines of a table that are rows of cells"
 tablerows((s, t)) = [s; s+2:t]
 
+"The line just above a table that lets it be wider than the page's text. It's a comment, so it takes no room in the page."
+const WIDE_MARK = "%%wide%%"
+
+"True when the line just above the table that starts on line `first` lets it be wider than the page's text: see `grid`"
+widened(b::Buffer, first::Int) = 2 <= first <= length(b.lines) && strip(b.lines[first-1]) == WIDE_MARK
+
 "The cells of the row that `p` is in, when that row is drawn in a grid or a sheet"
 rowcells(b::Buffer, p::Pos) = begin
   insheet(b, p[1]) && return sheetcells(b.lines[p[1]])
@@ -778,7 +784,9 @@ share_widths(natural, least, space) =
 """
 Lay out the table in lines `from` to `to` of the document. A table whose
 columns don't fit across the page's text is wider than the text, up to `room`
-across, and sticks out as far at each side of the text.
+across, and sticks out as far at each side of the text. The page gives a table
+more room than its text only when a line `%%wide%%` is just above it: see
+`widened`.
 """
 grid(e, from::Int, to::Int, room=e.width) = begin
   b = e.buf
