@@ -115,9 +115,11 @@ end
   # Under a column that's shorter than the group, a click goes to the column's last line
   click(w, spot(e, list, K.num(s.columns[2].left) + 60, K.num(s.groups[1].tall) - 3))
   @test e.buf.caret == (list + 3, 0)
-  # In the gap after a column, it goes to the end of the line beside it
-  click(w, spot(e, para, K.num(s.columns[1].wide) + 6, 12))
-  @test e.buf.caret[1] == para && e.buf.caret[2] == first(K.item(e, para).content.lines).to - 1
+  # In the gap after a column, it goes to the end of the line beside it. The click is level with the paragraph's
+  # second line: beside its first line, the gap has the handle of the list in the next column.
+  f = K.item(e, para).content
+  click(w, spot(e, para, K.num(s.columns[1].wide) + 6, K.num(K.line_top(f, 2) + f.lines[2].high / 2)))
+  @test e.buf.caret[1] == para && e.buf.caret[2] == f.lines[2].to - 1
   # A click on a box ticks its item, and a click on a link with ⌘ held opens it
   click(w, place(e, list + 2, 0) .+ (6, 0))
   @test e.buf.lines[list+2] == "- [x] and a task"

@@ -18,6 +18,7 @@
 @use "../files/remote_page" exports...
 @use "./page_mouse" exports...
 @use "./peek_cards" exports...
+@use "./block_band" exports...
 
 export COPIED_BLOCK, follow_folder!, ispackage, paste_copy!, paste_part!, pasted_part
 
@@ -196,8 +197,17 @@ end
 # Rows that are dragged go into the folder whose page shows, when they're dropped beside its table: see "moving rows"
 drop_folder(p::Page) = (e = editor(p); side_table(e) === nothing ? nothing : e.buf.path)
 
-onkey(p::Page, ev::KeyPress{Keys.mouse_left}) = (t = side_table(editor(p)); t === nothing ? press!(editor(p), ev.window.mouse) : onkey(t, ev))
-onkey(p::Page, ev::KeyRelease{Keys.mouse_left}) = (t = side_table(editor(p)); t === nothing ? nothing : onkey(t, ev))
+# A press beside the page's text puts the caret at the nearest place in the text. A drag from there draws a box that
+# selects the blocks that it touches: see "blocks that a drag in the margin selects".
+onkey(p::Page, ev::KeyPress{Keys.mouse_left}) = begin
+  e = editor(p)
+  t = side_table(e)
+  t === nothing || return onkey(t, ev)
+  done = press!(e, ev.window.mouse)
+  start_band!(e, ev.window.mouse)
+  done
+end
+onkey(p::Page, ev::KeyRelease{Keys.mouse_left}) = (t = side_table(editor(p)); t === nothing ? (end_band!(editor(p)) ? handled : nothing) : onkey(t, ev))
 onmouse(d::Document, ev::MouseMove) = begin
   e = editor(d)
   Base.invokelatest(hover_check!, e, ev.position)
@@ -205,4 +215,9 @@ onmouse(d::Document, ev::MouseMove) = begin
   (note_peeked(e) || Base.invokelatest(note_at, e, ev.position) !== nothing) && redraw_in!(e, 0)
   drag!(e, ev.position)
 end
-onmouse(p::Page, ev::MouseMove) = (t = side_table(editor(p)); t === nothing || t.press === nothing ? drag!(editor(p), ev.position) : onmouse(t, ev))
+onmouse(p::Page, ev::MouseMove) = begin
+  e = editor(p)
+  t = side_table(e)
+  t === nothing || t.press === nothing || return onmouse(t, ev)
+  band_move!(e, ev.position) ? handled : drag!(e, ev.position)
+end

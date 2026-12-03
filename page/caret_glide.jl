@@ -18,6 +18,7 @@
 @use "../blocks/day_view" exports...
 @use "../code/givers" exports...
 @use "./editing" exports...
+@use "./block_band" exports...
 
 export GLIDE_TIME, SHADE, carets, glide!, glide_to!, glided, gliding, margin, selection_boxes,
        shade_line, within_code
@@ -96,7 +97,8 @@ draw(ctx, size, ui::ConcreteRect, d::Document) = begin
   b = e.buf
   e.origin = (ui.left, ui.top)
   tint_new(ctx, e, ui)
-  fill_selection(ctx, selection_boxes(ctx, e, ui))
+  # Blocks that are selected as whole blocks each have a box of their own, and the text in them has none
+  fill_blocks(ctx, e, ui) || fill_selection(ctx, selection_boxes(ctx, e, ui))
   with_others(() -> fill_selection(ctx, selection_boxes(ctx, e, ui)), b)
   outline_same_word(ctx, e, ui)
   mark_pointed(ctx, e, ui)
@@ -122,6 +124,7 @@ draw(ctx, size, ui::ConcreteRect, d::Document) = begin
   e.by_step = false   # the step has been drawn. What moves the caret next may be a click.
   veil_later(ctx, e, ui)
   margin(ctx, e, ui)
+  draw_band(ctx, e)   # the box of a drag in the margin, over the text
 end
 
 """
@@ -220,6 +223,7 @@ end
 carets(ctx, e, ui) = begin
   b = e.buf
   picked(b) === nothing || return   # a line round the part shows where the caret is
+  block_selection(b) === nothing || return   # blocks that are selected as whole blocks have no caret in them
   for it in e.layout[e.shown]
     top = ui.top + it.top
     if it.content isa Grid

@@ -343,7 +343,7 @@ layout!(e, width, room=width) = begin
     end
     # A kind of folder can show a table its own way, unless the caret is in the table: see `table_view`. A page
     # that you can't change has a caret on its first line, which doesn't count.
-    if j > i && isdivider(b.lines[i+1]) && (caretless(b) || !(i <= b.caret[1] <= j))
+    if j > i && isdivider(b.lines[i+1]) && (caretless(b) || block_selection(b) !== nothing || !(i <= b.caret[1] <= j))
       content = table_item(e, i, j)
       if content !== nothing
         push!(items, Item(i, j, top, content.tall, content))

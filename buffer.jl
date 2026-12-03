@@ -29,7 +29,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, Buffer, readonly, protected, isremote,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        READ, refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
-       dirty, name, selecting, selection, head, rest, excerpt, others, keep_others!, clash, snapshot,
+       dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, save!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
        unchanged, line_end, FOLDER_PAGE, page_key, unescaped, bytes_page, STEP, FILE_VIEWS, JULIA, LIVE,
@@ -114,6 +114,8 @@ Base.@kwdef mutable struct Buffer
   picked_for::Tuple{Int,Pos,Pos,Bool,Bool} = (-1, (0, 0), (0, 0), false, false)
   # Where the caret was when the page last looked at where it is, or nothing before the first look. See `stand!`.
   stood::Union{Nothing,Pos} = nothing
+  # The version, the anchor and the caret for which the selection is of whole blocks of the page. See `block_selection`.
+  whole::Tuple{Int,Pos,Pos} = (-1, (0, 0), (0, 0))
   # How the file shows. A Markdown file is a document that you change, and :code is a file of
   # code that you change, which is one block of code. Any other file is only shown: :text shows
   # its text, :hex shows its bytes in hexadecimal, :bits shows them as bits, and :file shows a viewer of its kind.
@@ -393,6 +395,22 @@ string_open(b::Buffer, i::Int, text::AbstractString) =
 dirty(b::Buffer) = b.version != b.saved
 name(b::Buffer) = isempty(b.path) ? "Untitled" : (at = web_address(b.path); isempty(at) ? basename(b.path) : Remote.label(at))
 selecting(b::Buffer) = b.caret != b.anchor
+
+"""
+The first and last line of the blocks of the page that are selected as whole
+blocks, as a drag from the page's margin selects them, or nothing. See "blocks
+that a drag in the margin selects". The selection is theirs until the text,
+the caret or the other end of the selection changes. Until then, every block
+shows as it reads, with no caret in it.
+"""
+block_selection(b::Buffer) = selecting(b) && b.whole == (b.version, b.anchor, b.caret) ? (b.anchor[1], b.caret[1]) : nothing
+
+"Select lines `s` to `t` of `b` as whole blocks: see `block_selection`"
+select_blocks!(b::Buffer, s::Int, t::Int) = begin
+  b.anchor, b.caret = (s, 0), (t, length(b.lines[t]))
+  b.whole = (b.version, b.anchor, b.caret)
+  b
+end
 """
 The two ends of the selection, first end first. A selection that covers several
 lines takes the whole of each row of a table or a sheet that it touches.

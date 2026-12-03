@@ -128,7 +128,7 @@ shows as something other than its text, which is only so while it's typed: a
 ``` line, a line across the page, a picture, a table's line of dashes.
 """
 israw(b::Buffer, i::Int) =
-  alone(b, i) && (!rich(b) ? !by_runs(b, i) : (picked(b) === nothing && (kinds(b)[i].kind in (Kind.fence, Kind.rule, Kind.table) || pictured(b, i) || maths_line(b, i) || transcludes(b, i) || only_id(b.lines[i]) ||
+  alone(b, i) && (!rich(b) ? !by_runs(b, i) : (picked(b) === nothing && block_selection(b) === nothing && (kinds(b)[i].kind in (Kind.fence, Kind.rule, Kind.table) || pictured(b, i) || maths_line(b, i) || transcludes(b, i) || only_id(b.lines[i]) ||
                                                                           html_block(b, i) !== nothing)))
 
 """
@@ -885,5 +885,6 @@ incode(b::Buffer, i::Int) = begin
   caretless(b) && return false
   s, t = codeblock(b, i)
   # A block that the caret is on as a whole shows as what it makes
-  s <= b.caret[1] <= t && s <= b.anchor[1] <= t && picked(b) === nothing
+  # So does a block that's selected as a whole block
+  s <= b.caret[1] <= t && s <= b.anchor[1] <= t && picked(b) === nothing && block_selection(b) === nothing
 end

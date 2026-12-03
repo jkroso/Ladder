@@ -25,7 +25,7 @@
 
 @use "../blocks/canvas_view" keep_copy keep_pasted passing
 export CLOSING, ENDING, OPENERS, OPENING, PAIRS, PAIR_REACH, SLIDE_TIME, backstep, bracket_pair,
-       bracket_runs, caret_pair, carry, copy_selection!, erase!, glow_bracket_pair, in_empty_pair,
+       bracket_runs, caret_pair, carry, copy_selection!, delete_blocks!, erase!, glow_bracket_pair, in_empty_pair,
        in_long_string, indent!, indent_lines!, neighbour, newline!, next_cell!, opened, pair!,
        parts_of, pass, quotes, screen_edge, shift_lines!, sidebar_room!, sliding, surround!,
        text_size, typed_code, word_step, zoom!, BracketsState, after, opens, toggle_panel!,
@@ -193,9 +193,32 @@ move!(e, p::Pos, extend::Bool; keep_goal=false, by=0) = begin
   touch!(e; keep_goal)
 end
 
+"""
+Take away the blocks of the page that are selected as whole blocks. Where
+that would leave two empty lines together, or one at the start or the end of
+the page, one of them goes too.
+"""
+delete_blocks!(e) = begin
+  b = e.buf
+  s, t = block_selection(b)
+  bare(i) = 1 <= i <= length(b.lines) && isempty(strip(b.lines[i]))
+  bare(t + 1) && (s == 1 || bare(s - 1)) ? (t += 1) : t == length(b.lines) && bare(s - 1) && (s -= 1)
+  if t < length(b.lines)
+    edit!(b, (s, 0), (t + 1, 0), "")
+  elseif s > 1
+    edit!(b, line_end(b, s - 1), line_end(b, t), "")
+  else
+    edit!(b, (1, 0), line_end(b, t), "")
+  end
+  # The caret comes to the line afresh, so in rich text it isn't left on a line that doesn't show
+  b.caret = b.anchor = settle(b, (min(s, length(b.lines)), 0), 1, from=(0, 0))
+  touch!(e)
+end
+
 erase!(e, to::Pos) = begin
   b = e.buf
   picked(b) === nothing || return delete_lines!(e)   # the part that the caret is on as a whole goes
+  block_selection(b) === nothing || return delete_blocks!(e)   # so do blocks that are selected as whole blocks
   insheet(b, b.caret[1]) && !selecting(b) && erase_row!(e, to) && return
   cell = cellat(b, b.caret)
   # In a table, a cell's edges can't be deleted

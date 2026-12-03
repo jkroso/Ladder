@@ -32,7 +32,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of hittest rect invalidate_layout! set_tool! window_tool redraw_in! render_svg load_icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of hittest rect invalidate_layout! set_tool! window_tool redraw_in! render_svg load_icon popup_at focus
 @use "../markdown" Kind Span classify words front_matter wikitarget
 @use "../blocks/math" => Maths
 @use "../blocks/columns" => Columns
@@ -48,12 +48,13 @@
 @use "../agent/pointing" WebPart web_part part_name part_line WrittenAt
 @use "../blocks/json_view" file_level!
 @use "../window/showed_before" note_place!
+@use "../page/block_band" page_band moves_blocks takes_band BLOCK_OUT
 
 export SOURCE_FILES, drawn_by, BUILT_JULIA, JULIA_CODE, code_under, TextRun, pick_name, run_kind,
        span_kind, run_on, RUN_ROOM, text_run, code_label, code_picker, picks, code_tick!, asks_whom,
        same_thing, shown_now, PICK_LINE, LABEL_CLOSE, close_spot, pick_mark, PULSE_TIME, spin_ring,
        BlockDrag, block_drag, drop_tried, whole_block, HANDLE_WIDE, HANDLE_TALL, draw_handle,
-       grab_block!, Drop, SIDE_DEAD, alone_line, column_of, empty_line, take_out!, put_in!,
+       grab_block!, grab_selected!, draw_selected_handle, BlockHover, block_hover, hovered_block, draw_hover_handle, grab_hovered!, watch_hover!, handle_top, Drop, SIDE_DEAD, alone_line, column_of, empty_line, take_out!, put_in!,
        place_of, shares_text, rearranged, drop_target, drop_block!, rearrange!, window_beside,
        LADDER_FOLDER, ladder_folder, ladder_file, MadePicker, made_picker, DropsTried, code_place,
        settled_line
@@ -506,6 +507,13 @@ end
 # Where the block meets the lines of another block, an empty line keeps them
 # apart, so a paragraph doesn't join the paragraph above it. Where it leaves
 # two empty lines together, one goes.
+#
+# The blocks that a drag in the page's margin selected have a handle too, in
+# the margin beside the first of them, with no blue line round them: see
+# block_band.jl. A drag of it moves them all, in their order, and they stay
+# selected in their new place. Several blocks go to a gap between two blocks,
+# and never beside one. One block goes wherever a block with a line round it
+# does.
 
 """
 The handle on the line round a block that a click with ⌘ and ⌥ down chose,
@@ -514,12 +522,22 @@ frame, or nothing when the chosen thing has none. While the block is dragged,
 `lines` are its first and last lines, and `node` and `method` are the chosen
 thing, which keeps its line in the block's new place. `lines` is nothing when
 there's no drag.
+
+A drag of the blocks that are selected as whole blocks, by their own handle,
+is kept here too: see `grab_selected!`. Its `lines` are the first line of the
+first block and the last line of the last, and it has no `node`. `sides` is
+false when the lines are several blocks, which go to a gap and never beside
+another block. `pressed` is where in the window the mouse button went down on
+the handle. Until the mouse is `DRAG_START` px from there, the blocks have no
+place to go, so a click on a handle moves nothing.
 """
 @def mutable struct BlockDrag
   at::Any = nothing
   lines::Any = nothing
   node::Any = nothing
   method::Any = nothing
+  sides::Bool = true
+  pressed::Any = nothing
 end
 
 block_drag(e) = state_of(e, BlockDrag)
@@ -534,6 +552,12 @@ drop_tried(e) = state_of(e, DropsTried).made
 
 "True while a block of the page in the window of the picker `t` is dragged by its handle"
 dragging(t::CodePicker) = block_drag(t.editor).lines !== nothing
+
+"How far the mouse moves from where its button went down on a handle, in px, before the block has a place to go"
+const DRAG_START = 4.0
+
+"True when the mouse at `(x, y)` is far enough from where its button went down on the handle for the drag `d` to move its blocks"
+left_handle(d::BlockDrag, x, y) = d.pressed === nothing || hypot(x - d.pressed[1], y - d.pressed[2]) > DRAG_START
 
 """
 The block of the page in `e` that the thing `x` is, when a drag can move it:
@@ -562,13 +586,14 @@ const HANDLE_TALL = 18.0
 """
 Draw the handle of a block at the left of the top of `r`, the place of the
 line round it: six dots, darker under the mouse and while it's `held`. It
-gives where the handle is, for a press on it.
+gives where the handle is, for a press on it. The dots have the colour of
+the line, or `dots` for blocks that have no line.
 """
-draw_handle(ctx, w, r, held::Bool) = begin
+draw_handle(ctx, w, r, held::Bool; dots=PICK_LINE) = begin
   left, top = max(2.0, num(r.left) - HANDLE_WIDE - 4), num(r.top)
   x, y = num(w.mouse[1]), num(w.mouse[2])
   over = held || (left <= x <= left + HANDLE_WIDE && top <= y <= top + HANDLE_TALL)
-  colour = over ? PICK_LINE : RGBA(PICK_LINE.r, PICK_LINE.g, PICK_LINE.b, 0.55)
+  colour = tint(dots, over ? 1.0 : 0.55)
   for across in (-1, 1), down in (-1, 0, 1)
     disc(ctx, left + HANDLE_WIDE / 2 + across * 2.75, top + HANDLE_TALL / 2 + down * 5, 1.6, colour)
   end
@@ -584,9 +609,183 @@ grab_block!(t::CodePicker, x, y) = begin
   node, m = t.chosen
   block = whole_block(t.editor, shown_now(node))
   block === nothing && return false
-  d.lines, d.node, d.method = (block.first, block.last), node, m
+  d.lines, d.node, d.method, d.sides, d.pressed = (block.first, block.last), node, m, true, (x, y)
   empty!(drop_tried(t.editor))
   redraw_in!(t.editor, 0)
+  true
+end
+
+"""
+Draw the handle of the blocks of the page that are selected as whole blocks:
+see "blocks that a drag in the margin selects". It's in the margin, beside
+the first of the blocks. There's none while the drag that selects them still
+draws its box, nor in a page that you can't change.
+"""
+draw_selected_handle(ctx, w, t::CodePicker) = begin
+  e = t.editor
+  band = page_band(e)
+  band.handle = nothing
+  (moves_blocks(e) && !band.drawn) || return nothing
+  s, z = block_selection(e.buf)
+  ks = kinds(e.buf)
+  # A group of columns that's selected whole starts with its `columns` block, which doesn't show
+  for p in shown_parts(e)
+    (p isa Block && s <= p.first <= z && !Columns.opens(ks[p.first])) || continue
+    r = try rect(p) catch; nothing end
+    r === nothing && continue
+    held = dragging(t) && block_drag(e).node === nothing
+    # The dots have the colour of the page's dim words, as the blocks have the colour of selected text and no blue line
+    band.handle = draw_handle(ctx, w, (left=r.left - px(BLOCK_OUT), top=handle_top(e, p, r)), held; dots=colours.dim)
+    break
+  end
+  nothing
+end
+
+# --- the handle of the block under the mouse -----------------------------------------------------
+#
+# The block of the page that the mouse is over has a handle of six dots in
+# the margin beside its first line, as the blocks that a drag in the margin
+# selected have. A press on the handle selects the block as a whole block,
+# and a drag of the handle moves it, as a drag of that other handle does. The
+# handle shows while the mouse is over the block, or in the margin just left
+# of it, where the handle is. It goes when you type, until the mouse moves
+# again. A block that's selected already has the selection's handle and no
+# other. Nor has the block with the blue line round it, which has its own.
+
+"""
+The handle of the block under the mouse in a window's page. `at` is where
+the handle was drawn in the last frame, with the first and last line of its
+block and the version of the text, or nothing when no block shows one. `seen`
+is the first line of the block that the last move of the mouse was over, and
+whether the mouse was on the handle. `moved` is when the mouse last moved.
+"""
+@def mutable struct BlockHover
+  at::Any = nothing
+  seen::Any = nothing
+  moved::Float64 = 0.0
+end
+
+block_hover(e) = state_of(e, BlockHover)
+
+"""
+Where the top of the handle of the block `p` of the page of `e` is, down the
+window: level with the middle of the block's first line of text. `r` is the
+block's place. A block that shows no text, like a table or a board, has it
+level with the top of what it shows.
+"""
+handle_top(e, p, r) = begin
+  it = isempty(p.items) ? nothing : first(p.items)
+  c = it === nothing ? nothing : it.content
+  c isa Flow && !isempty(c.lines) && return e.origin[2] + it.top + c.above + first(c.lines).top + (first(c.lines).high - px(HANDLE_TALL)) / 2
+  c isa Live ? r.top + LIVE_GAP : c isa Grid ? r.top + TABLE_GAP : r.top
+end
+
+"How far left of a block, in px, the mouse can be for the block to show its handle: the handle's own width, and a little room each side of it"
+const HOVER_REACH = BLOCK_OUT + HANDLE_WIDE + 12
+
+"""
+The block of the page in the window of the picker `t` that shows a handle
+because the mouse is over it, or nothing. The mouse has to be on the page,
+with its button up and no popup under it. No block shows one while a drag is
+on, after you typed and before the mouse moved, or in a page that
+`takes_band` is false for. See "the handle of the block under the mouse".
+"""
+hovered_block(t::CodePicker, w) = begin
+  e = t.editor
+  b, band = e.buf, page_band(e)
+  (takes_band(e) && !readonly(b) && e.popup == :none && !band.drawn && band.from === nothing && !dragging(t)) || return nothing
+  (Keys.mouse_left in w.keys || b.typed > block_hover(e).moved || popup_at(w, w.mouse) !== nothing) && return nothing
+  # The mouse is on the page's text or beside it, and not on a part of the window that covers the page, like the top bar
+  under, doc, page = hittest(w), get(e.nodes, :document, nothing), get(e.nodes, :page, nothing)
+  while under !== nothing && under !== doc && under !== page
+    under = getfield(under, :parent)
+  end
+  under === nothing && return nothing
+  x, y = num(w.mouse[1]), num(w.mouse[2])
+  sel = block_selection(b)
+  chosen = t.chosen === nothing ? nothing : first(t.chosen)
+  for p in shown_parts(e)
+    p isa Block || continue
+    r = try rect(p) catch; nothing end
+    r === nothing && continue
+    (num(r.left) - HOVER_REACH <= x <= num(r.left + r.width) && num(r.top) <= y <= num(r.top + r.height)) || continue
+    (sel !== nothing && sel[1] <= p.first <= sel[2]) && return nothing
+    (chosen isa Block && chosen.first == p.first) && return nothing
+    return whole_block(e, p)
+  end
+  nothing
+end
+
+"Draw the handle of the block under the mouse, and note where it is, for a press on it"
+draw_hover_handle(ctx, w, t::CodePicker) = begin
+  e = t.editor
+  hover = block_hover(e)
+  hover.at = nothing
+  p = hovered_block(t, w)
+  p === nothing && return nothing
+  r = rect(p)
+  at = draw_handle(ctx, w, (left=r.left - px(BLOCK_OUT), top=handle_top(e, p, r)), false; dots=colours.dim)
+  hover.at = (at, p.first, p.last, e.buf.version)
+  nothing
+end
+
+"""
+The mouse moved in the window of the picker `t`. The window draws again when
+the mouse comes over another block, or leaves the last one, so the handle is
+beside the block under the mouse. It draws again too when the mouse goes onto
+the handle or off it, as the dots are darker under the mouse.
+"""
+watch_hover!(t::CodePicker, w) = begin
+  e = t.editor
+  hover = block_hover(e)
+  hover.moved = time()
+  p = hovered_block(t, w)
+  x, y = num(w.mouse[1]), num(w.mouse[2])
+  at = hover.at === nothing ? nothing : hover.at[1]
+  over = at !== nothing && at[1] <= x <= at[1] + at[3] && at[2] <= y <= at[2] + at[4]
+  seen = p === nothing ? nothing : (p.first, over)
+  seen == hover.seen || (hover.seen = seen; redraw_in!(e, 0))
+  nothing
+end
+
+"""
+Select the block under the mouse as a whole block and start a drag of it,
+when `(x, y)` is on its handle. It's true when it did. With no move of the
+mouse before the button comes up, the block stays where it is, selected.
+"""
+grab_hovered!(t::CodePicker, x, y) = begin
+  e = t.editor
+  b, hover = e.buf, block_hover(e)
+  hover.at === nothing && return false
+  at, s, z, version = hover.at
+  (version == b.version && at[1] <= x <= at[1] + at[3] && at[2] <= y <= at[2] + at[4]) || return false
+  select_blocks!(b, s, z)
+  b.reading = false
+  e.popup = :none
+  focus(e)   # ⌫ and ⌘C are for the block now
+  d = block_drag(e)
+  d.lines, d.node, d.method, d.sides, d.pressed = (s, z), nothing, nothing, true, (x, y)
+  empty!(drop_tried(e))
+  redraw_in!(e, 0)
+  true
+end
+
+"""
+Start a drag of the blocks that are selected as whole blocks, when `(x, y)`
+is on their handle. It's true when it did. The blocks go to the place that
+the blue line shows when the button comes up, and stay selected there.
+"""
+grab_selected!(t::CodePicker, x, y) = begin
+  e = t.editor
+  at, lines = page_band(e).handle, block_selection(e.buf)
+  (at !== nothing && lines !== nothing) || return false
+  (at[1] <= x <= at[1] + at[3] && at[2] <= y <= at[2] + at[4]) || return false
+  d = block_drag(e)
+  d.lines, d.node, d.method, d.pressed = lines, nothing, nothing, (x, y)
+  # One block can go beside another, to make columns. Several go to a gap.
+  d.sides = any(p -> p isa Block && (p.first, p.last) == lines, shown_parts(e))
+  empty!(drop_tried(e))
+  redraw_in!(e, 0)
   true
 end
 
@@ -668,12 +867,14 @@ page with no columns, where nothing can turn into a column.
 
 A block that starts a column moves with its column. A block that goes beside
 another takes the blocks under it, when it's a heading, and so does the block
-that it goes beside.
+that it goes beside. Lines that go on past the end of the column that they
+start are several blocks: they move as they are. A group of columns that's
+all in them, with its `columns` block, keeps its columns.
 """
 rearranged(lines, ks, gs, s::Int, t::Int, drop::Drop; check=true) = begin
   alone(i) = alone_line(lines, ks, i)
   own = column_of(gs, s)
-  own !== nothing && first(gs[own[1]].spans[own[2]]) != s && (own = nothing)
+  own !== nothing && (first(gs[own[1]].spans[own[2]]) != s || t > last(gs[own[1]].spans[own[2]])) && (own = nothing)
   unit = own !== nothing ? gs[own[1]].spans[own[2]] : drop.side == :gap ? (s:t) : (s:Columns.column_end(ks, s; alone))
   drop.line in unit && return nothing
   share(gi, k) = k <= length(gs[gi].shares) ? gs[gi].shares[k] : 1.0
@@ -729,7 +930,8 @@ rearranged(lines, ks, gs, s::Int, t::Int, drop::Drop; check=true) = begin
   held(span) = Set(i for i in span if !isempty(strip(lines[i])))
   want = Vector{Set{Int}}[held.(g.spans) for g in gs]
   moved = held(unit)
-  own === nothing ? foreach(g -> foreach(c -> setdiff!(c, moved), g), want) : deleteat!(want[own[1]], own[2])
+  whole(g) = g.first in unit && !isempty(g.spans) && last(last(g.spans)) in unit
+  own === nothing ? foreach(((g, cols),) -> whole(g) || foreach(c -> setdiff!(c, moved), cols), zip(gs, want)) : deleteat!(want[own[1]], own[2])
   if drop.side == :gap
     c = drop.inner ? column_of(gs, drop.line) : nothing
     c === nothing || union!(want[c[1]][c[2]], moved)
@@ -754,9 +956,10 @@ point `(x, y)` of the window: a `Drop`, with the lines of the page after the
 move, or nothing when no place there takes them. Over the left or the right
 quarter of a block, or of a column, it's beside that block or column. Any
 other place is the nearest gap between two blocks: of the page, or between
-the blocks under a heading that's a column, when the mouse is in it.
+the blocks under a heading that's a column, when the mouse is in it. With
+`sides` false, it's a gap only, as for several blocks.
 """
-drop_target(e, (s, t), x, y) = begin
+drop_target(e, (s, t), x, y; sides=true) = begin
   b = e.buf
   ks, gs = kinds(b), column_groups(e)
   shown = Tuple{Any,NTuple{4,Float64}}[]
@@ -780,6 +983,7 @@ drop_target(e, (s, t), x, y) = begin
   end
   # Over the left or the right quarter of a block, or of the column that it's in, it goes beside that
   for (p, r) in shown
+    sides || break
     (r[1] <= x <= r[1] + r[3] && r[2] <= y <= r[2] + r[4]) || continue
     c = column_of(gs, p.first)
     line = c === nothing ? p.first : first(gs[c[1]].spans[c[2]])
@@ -838,10 +1042,17 @@ drop_block!(t::CodePicker, w) = begin
   d.lines === nothing && return false
   (s, l), node, m = d.lines, d.node, d.method
   e = t.editor
-  found = drop_target(e, (s, l), num(w.mouse[1]), num(w.mouse[2]))
-  d.lines = d.node = d.method = nothing
+  x, y = num(w.mouse[1]), num(w.mouse[2])
+  found = left_handle(d, x, y) ? drop_target(e, (s, l), x, y; sides=d.sides) : nothing
+  d.lines = d.node = d.method = d.pressed = nothing
   empty!(drop_tried(e))
   start = found === nothing ? nothing : rearrange!(e, found[2], s)
+  if node === nothing
+    # Blocks that were selected as whole blocks stay selected in their new place
+    start === nothing || select_blocks!(e.buf, start, start + l - s)
+    redraw_in!(e, 0)
+    return true
+  end
   # A block of the page is the block that starts on the same line in each frame, so its line goes with it
   if start !== nothing && node isa Block
     node.first, node.last = start, start + l - s
@@ -888,7 +1099,9 @@ end
 "While a block is dragged by its handle, draw the blue line that shows where it would go: across the page for a gap, down the side of a block for a column"
 draw_drag(ctx, w, t::CodePicker) = begin
   dragging(t) || return nothing
-  found = drop_target(t.editor, block_drag(t.editor).lines, num(w.mouse[1]), num(w.mouse[2]))
+  d = block_drag(t.editor)
+  x, y = num(w.mouse[1]), num(w.mouse[2])
+  found = left_handle(d, x, y) ? drop_target(t.editor, d.lines, x, y; sides=d.sides) : nothing
   found === nothing && return nothing
   drop = found[1]
   drop.side == :gap ? round_box(ctx, drop.x, drop.y - 1.5, drop.long, 3, 1.5; fill=PICK_LINE) :

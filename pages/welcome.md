@@ -248,6 +248,10 @@ To move a block of the page, hold ⌘ and ⌥ and click it. A handle of six dots
 
 To put two blocks side by side, drag the handle over the left or the right quarter of the other block. A blue line down its side shows where the block will go. Let go, and the two blocks are [columns](#columns): Ladder writes a `columns` block over them. Drag a block to the side of a column to add a column there. Drag a column out of its group to take it away, and the group's number goes down. A heading takes the blocks under it into its column. Where a column can't go, no blue line shows. An example is the right of a heading's column, because that column would take the block in.
 
+To select several blocks at once, press the mouse button in the margin beside the page's text, and drag. The drag draws a box. Each block that the box touches is selected whole, with the colour of selected text behind it. ⌘C copies the blocks, and ⌫ takes them away. A handle of six dots is in the margin beside the first of them. Drag it, and all of the blocks move together to the gap that the blue line shows. Esc or a click anywhere ends the selection.
+
+The block under the mouse has the same handle, in the margin beside its first line. Click the handle to select that block. Drag the handle to move the block.
+
 Try it on the bar of the block above. The window shows `progress.jl`, with the caret on the function `describe`. Change a colour or a size there, and press ⌘Return in the function. The bar is drawn the new way at once. ⌘S writes the change to the file.
 
 It works on Ladder's own parts too, like the file's name in the middle of the top bar. Most of those are in one very long file. The window shows the whole of it, with the function at the top, and ⌘Return and ⌘S work there as they do in any file. The app that you installed writes its own files again each time it starts, so a change to one of its own parts lasts until you quit. To keep the change, put the caret in the function and run the command Keep This Change. It adds the function to your startup page, whose code runs each time Ladder starts.

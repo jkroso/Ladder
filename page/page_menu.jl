@@ -93,6 +93,8 @@ cut!(e) = begin
   copied = copy_selection!(e)
   COPIED_BLOCK[] = nothing   # a block that's cut leaves its page, so it pastes as its lines
   copied === false && return false
+  # Blocks that are selected as whole blocks go with an empty line beside them, as ⌫ takes them
+  block_selection(e.buf) === nothing || return delete_blocks!(e)
   # The part that the caret was on as a whole goes, as ⌫ takes it
   run === nothing ? each_selection!(() -> type!(e, ""), e) : delete_lines!(e)
 end
