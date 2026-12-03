@@ -9,9 +9,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/MiniFB.jl/skia" rectangle rounded_rectangle
+@use "github.com/jkroso/MiniFB.jl/skia" path=>skia_path move_to line_to
 @use "github.com/jkroso/UI.jl" padding background border radius px Box Row width height GrowType Alignment SemanticUI ConcreteRect describe draw window_of focus ishovered cursor click_starts! click_ends! handled show_tooltip! hide_tooltip! redraw_in!
-@use Colors: RGBA
 @use "../blocks/spreadsheet" moved
 @use "../base" exports...
 @use "../window/fill_view" fill_spot FillState zooming
@@ -94,19 +93,25 @@ cursor(::WideButton) = :hand
 # its table is somewhere else now, as when a click made the table wider, the window draws again at once, and
 # the button goes beside the table's new corner.
 #
-# Its picture shows how wide a click makes the table: two lines for the edges
-# of the page's text, and a bar for the table. The bar goes past the lines on a
-# table that a click makes wider, and is between them on a table that a click
-# makes as wide as the text again. The tooltip says the same in words.
+# Its picture shows how wide a click makes the table: a short upright line,
+# with an arrow at each side of it. On a table that a click makes wider, the
+# arrows point away from the line. On a table that a click makes as wide as the
+# text again, they point at it. The tooltip says the same in words.
 draw(ctx, size, ui::ConcreteRect, b::WideButton) = begin
   b.rect = (ui.left, ui.top, ui.width, ui.height)
   e = editor(b)
   x, y = ui.left + ui.width / 2, ui.top + ui.height / 2
-  edge = RGBA(colours.dim, 0.5)
-  rectangle(ctx, x - 6.75px, y - 6px, 1.5px, 12px, background=edge, border=0px)
-  rectangle(ctx, x + 5.25px, y - 6px, 1.5px, 12px, background=edge, border=0px)
-  half = widened(e.buf, b.first) ? 3.5px : 9px
-  rounded_rectangle(ctx, x - half, y - 2.5px, 2half, 5px, 1.5px, background=colours.dim)
+  stroke(f) = skia_path(f, ctx, color=colours.dim, width=1.25px)
+  stroke(p -> (move_to(p, (x, y - 6.5px)); line_to(p, (x, y + 6.5px))))
+  # Each arrow runs between 2.75 px and 8 px from the line, with its head at the end that it points to
+  apart = !widened(e.buf, b.first)
+  for side in (-1, 1)
+    near, far = x + side * 2.75px, x + side * 8px
+    tip = apart ? far : near
+    back = tip - side * (apart ? 2.75px : -2.75px)
+    stroke(p -> (move_to(p, (near, y)); line_to(p, (far, y))))
+    stroke(p -> (move_to(p, (back, y - 2.75px)); line_to(p, (tip, y)); line_to(p, (back, y + 2.75px))))
+  end
   k = findfirst(it -> it.first == b.first && it.content isa Grid, e.layout)
   spot = k === nothing ? nothing : fill_spot(e, table_rect(e, e.layout[k]))
   (spot === nothing || abs(num(ui.left - spot[1])) + abs(num(ui.top - spot[2])) > 0.5) && redraw_in!(b, 0)
@@ -114,7 +119,7 @@ draw(ctx, size, ui::ConcreteRect, b::WideButton) = begin
 end
 
 "What a click on `b` does, for its tooltip"
-wide_tip(b::WideButton) = widened(editor(b).buf, b.first) ? "Make the table as wide as the page" : "Make the table wider than the page"
+wide_tip(b::WideButton) = widened(editor(b).buf, b.first) ? "Force the table to fit the page" : "Let the table expand"
 
 onmouse(b::WideButton, ev::MouseMove) = (show_tooltip!(ev.window, tip_label(wide_tip(b)), b.rect..., placement=:bottom, gap=6px); handled)
 onkey(b::WideButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
