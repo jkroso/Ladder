@@ -49,6 +49,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        cut_page, video_shown, videos, unsaved_videos, close_videos!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, image_tick!, art_preview,
        folder_pages!, find_object_again!, folder_preview_path,
+       file_object, has_file_view, file_view_label, file_preview, leave_file_view!, reload_file_view!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
 
 "The editor of the window that `node`, a part of a page, is part of"
@@ -1003,6 +1004,24 @@ function find_object_again! end
 
 "The file inside a special folder that a `view` block previews instead of listing the folder, or nothing."
 folder_preview_path(::Any) = nothing
+
+"The `FS.File` object for `path`, or nothing when `path` isn't a regular file."
+function file_object end
+
+"True when an extension provides a `:file` page view for `o` on top of its text/bytes levels."
+has_file_view(::Any) = false
+
+"Tooltip label for the `:file` level on the Ladder of Abstraction slider for `o`, or empty for the default."
+file_view_label(::Any) = ""
+
+"Breadcrumb preview node for `o`, or nothing to fall back to Ladder's built-in previews."
+file_preview(l, o, note) = nothing
+
+"Called before stepping down from `:file` to `:text`/`:hex`/`:bits` so an extension can save edits."
+leave_file_view!(e, o) = nothing
+
+"Called after returning to `:file` from `:text`/`:hex`/`:bits` so an extension can reload edits."
+reload_file_view!(e, o) = nothing
 
 "Record `v` as the last interacted drawing block (`SketchView` or `CanvasView`) on editor `e`."
 drawing_active!(e, v) = nothing

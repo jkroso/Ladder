@@ -1,6 +1,7 @@
 # What shows for each kind of file, in the page: a zip, a CSV file, a Markdown file, the pages of a PDF, and a file that isn't Markdown
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
+@use "github.com/jkroso/URI.jl/FS" => FS
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe reuse! focus handled rect cursor image_aspect Icon AudioPlayer VideoPlayer
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ThreeMF" => ThreeMF
 @use "./pictures" picture thumbnail pdf_pages pdf_page
@@ -16,9 +17,9 @@
 @use "./webpage_view" html_page
 
 export MOST_ZIP, zipped, MOST_COLUMNS, FileTable, tabled, tableview, tablerow, PAGE_ZOOM,
-       PAGE_HEIGHT, FilePage, room, filepage, pageview, pager, FILE_ICONS, framed, peek, MOST_LINE,
-       MOST_HEX, MOST_BITS, viewed, shown_line, text_look, file_views, hexlines, hex_about,
-       bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes
+       PAGE_HEIGHT, FilePage, room, filepage, pageview, pager, FILE_ICONS, framed, file_has_view,
+       file_custom_label, peek, MOST_LINE, MOST_HEX, MOST_BITS, viewed, shown_line, text_look,
+       file_views, hexlines, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes
 
 const MOST_ZIP = 300_000_000   # bytes. A bigger zip isn't read.
 
@@ -188,12 +189,60 @@ framed(key, most=260px; page=false) = begin
          Image(key, fixed(w), height(w / shape), radius(4px))
 end
 
+"The `FS.File` object for `path`, or nothing when `path` isn't a regular file."
+file_object(path) = isfile(path) ? (try FS.File(path) catch; nothing end) : nothing
+
+const FILE_HOOK_WORLD = Ref(zero(Base.get_world_counter()))
+const FILE_VIEW_CACHE = Dict{String,Bool}()
+const FILE_LABEL_CACHE = Dict{String,String}()
+
+file_hooks_fresh!() = begin
+  w = Base.get_world_counter()
+  w == FILE_HOOK_WORLD[] && return
+  empty!(FILE_VIEW_CACHE)
+  empty!(FILE_LABEL_CACHE)
+  FILE_HOOK_WORLD[] = w
+end
+
+"Cached `has_file_view` check for `path`, invalidated automatically when Julia's world age changes."
+file_has_view(path::AbstractString) = begin
+  isempty(path) && return false
+  file_hooks_fresh!()
+  key = String(path)
+  kept = get(FILE_VIEW_CACHE, key, nothing)
+  kept === nothing || return kept
+  o = file_object(key)
+  o === nothing && return false
+  res = Bool(Base.invokelatest(has_file_view, o))
+  length(FILE_VIEW_CACHE) >= 512 && empty!(FILE_VIEW_CACHE)
+  FILE_VIEW_CACHE[key] = res
+end
+
+"Cached `file_view_label` lookup for `path`, invalidated automatically when Julia's world age changes."
+file_custom_label(path::AbstractString) = begin
+  isempty(path) && return ""
+  file_hooks_fresh!()
+  key = String(path)
+  kept = get(FILE_LABEL_CACHE, key, nothing)
+  kept === nothing || return kept
+  o = file_object(key)
+  o === nothing && return ""
+  res = String(Base.invokelatest(file_view_label, o))
+  length(FILE_LABEL_CACHE) >= 512 && empty!(FILE_LABEL_CACHE)
+  FILE_LABEL_CACHE[key] = res
+end
+
 """
 What shows for the file at `path`, or nothing if the file has no preview. `ext`
 is the end of the file's name. `note(words)` adds words to the line under the
 preview.
 """
 peek(l::Breadcrumb, path, ext, note) = begin
+  o = file_object(path)
+  if o !== nothing
+    custom = Base.invokelatest(file_preview, l, o, note)
+    custom === nothing || return custom
+  end
   mac = Sys.isapple()
   # A picture, a model and a video have a button that makes them fill the window
   pic(key, more...; kw...) = fillable(l, (:picture, key), framed(key, more...; kw...))
@@ -353,6 +402,8 @@ look(path; tree=true) = begin
     return Buffer(path=path, view=:file)   # the video editor for the .cut project file
   elseif tree && ext in ARTS
     return Buffer(path=path, view=:file)   # the image editor for the .art project file
+  elseif tree && file_has_view(path)
+    return Buffer(path=path, view=:file)
   elseif !viewed(ext)
     # A file of text shows its text. So does an empty file, like a .css file that was just made.
     shown = text_look(path)
@@ -401,6 +452,10 @@ table of the other. So has an HTML file: the page that its HTML makes.
 file_views(b::Buffer) = begin
   (b.view in FILE_VIEWS && !isdir(b.path)) || return ()   # a folder that shows in the page has one way to show
   (json_page(b) || html_page(b) || term_page(b) || chat_page(b) || cut_page(b) || art_page(b) || pdf_page(b)) && return FILE_VIEWS
+  if file_has_view(b.path)
+    s = stat(b.path)
+    isfile(s) && (filesize(s) == 0 || text_file(b.path)) && return FILE_VIEWS
+  end
   ext = lowercase(splitext(b.path)[2])
   text_file(b.path) || return ()
   # A file with a viewer of its own that's text, like an SVG picture, has its text under what the viewer shows

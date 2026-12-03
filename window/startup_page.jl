@@ -439,6 +439,7 @@ const KNOWN_EXTENSIONS = (
   ExtensionChoice("Media.lad", "github.com/jkroso/Media.lad", "films and shows library"),
   ExtensionChoice("X.lad", "github.com/jkroso/X.lad", "viewer for x.com"),
   ExtensionChoice("Centient.lad", "github.com/jkroso/Centient.lad", "accounting books"),
+  ExtensionChoice("ArchLang.lad", "github.com/jkroso/ArchLang.lad", "floor plans as code"),
 )
 
 "True when the extension repository `spec` (`github.com/user/repo`) is already in `Kip.repos`."

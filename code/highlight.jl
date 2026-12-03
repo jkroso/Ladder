@@ -91,6 +91,18 @@ for (names, language) in ("julia jl ui" => JULIA, "python py" => PYTHON,
   end
 end
 
+"Register syntax highlighting for one or more language/extension names."
+register_language!(name::Union{AbstractString,Symbol}, language::Language) = register_language!((name,), language)
+register_language!(names, language::Language) = begin
+  for raw in names
+    name = lowercase(lstrip(string(raw), '.'))
+    isempty(name) && continue
+    LANGUAGES[name] = language
+    filter!(p -> lowercase(p.first) != name, STATEFUL)
+  end
+  language
+end
+
 "One part of a line of code. `kind` is :plain, :comment, :string, :number, :keyword, :call, :type, or in a diff :added or :removed."
 struct Token
   col::Int       # the column of its first character
@@ -1354,4 +1366,4 @@ marked(chars, marks) = begin
   out
 end
 
-export Token, tokens, left_open
+export Token, Language, tokens, left_open, register_language!

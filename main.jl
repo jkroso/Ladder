@@ -350,7 +350,7 @@
 @use "./html" html footnotes NOTE escape
 @use "./markdown" Kind Line Span Cell classify spans tablecells isdivider words isdone front_matter after_matter MATTER TOML_MATTER MATH CALLOUTS callout opens_callout wikitarget block_id only_id
 @use "./markdown" COMMENT
-@use "./code/highlight" tokens left_open
+@use "./code/highlight" tokens left_open Language register_language!
 @use "./blocks/sheet" SHEET Result Given sheetcells parts uses tally known units shown number_at nudged name_values ident cases folded RUN_ROW
 @use "github.com/jkroso/Units.jl" => Units
 @use "github.com/jkroso/Units.jl/Money" => Cash

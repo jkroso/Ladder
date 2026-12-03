@@ -346,6 +346,12 @@ file_level!(e, view::Symbol) = begin
     v = get(e.nodes, (:image, b.path), nothing)
     v isa Images.ImageView && Images.edited(v) && Images.save!(v)
   end
+  # Let an extension flush edits from its `:file` view before stepping down to text/bytes
+  was = b.view
+  if was == :file && view != :file
+    o = file_object(b.path)
+    o === nothing || Base.invokelatest(leave_file_view!, e, o)
+  end
   shown = look(b.path, view)
   b.lines, b.about, b.view = shown.lines, shown.about, shown.view
   text_source(b) && (b.fixed = shown.fixed)
@@ -370,6 +376,11 @@ file_level!(e, view::Symbol) = begin
   if view == :file && cut_page(b)
     v = get(e.nodes, (:video, b.path), nothing)
     v isa Videos.VideoView && Videos.reload!(v)
+  end
+  # Let an extension reload its `:file` view after returning from text/bytes
+  if was != :file && b.view == :file
+    o = file_object(b.path)
+    o === nothing || Base.invokelatest(reload_file_view!, e, o)
   end
   e.scroll.offset = 0px
   # The window stays at the same place in the file, between its bits, its bytes and its text
