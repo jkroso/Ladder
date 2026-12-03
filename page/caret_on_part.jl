@@ -30,6 +30,8 @@ export nodes_in
 #   - ⌫ and ⌦ take the part away, and the commands that move, copy and delete
 #     a line do that to all of its lines.
 #   - ⌘E shows its code, with the caret in it.
+#   - A drag of the handle of six dots in the margin beside it moves it: see
+#     `handle_lines` in code_thing.jl.
 
 "Draw a line round the part of the page that the caret is on as a whole. The page's text is at `ui`."
 ring_part(ctx, e, ui) = begin

@@ -25,8 +25,6 @@ tool_input(t::CodePicker, w, ::KeyPress{Keys.mouse_left}) = begin
   palette_click!(t.editor, w) && (t.swallow = true; return true)
   # A press on the handle of the blocks that are selected as whole blocks starts a drag of them: see "blocks that a drag in the margin selects"
   grab_selected!(t, num(w.mouse[1]), num(w.mouse[2])) && (t.swallow = true; return true)
-  # So does a press on the handle of the block under the mouse, which selects that block: see "the handle of the block under the mouse"
-  grab_hovered!(t, num(w.mouse[1]), num(w.mouse[2])) && (t.swallow = true; return true)
   # A click on a button of the thing that a click with ⌘ and ⌥ down chose does what the button says.
   # A click on its label does nothing. A click anywhere else takes its line away, and goes on to the window.
   if t.chosen !== nothing
@@ -137,8 +135,7 @@ end
 
 # While a block is dragged by its handle, the mouse selects no text, and the line where the block would go follows it.
 # Over the × of a label, a tooltip says what a click on it does.
-# The handle of the block under the mouse follows the mouse from block to block.
-tool_input(t::CodePicker, w, ::MouseMove) = dragging(t) ? (redraw_in!(t.editor, 0); true) : (watch_hover!(t, w); close_tip!(t, w))
+tool_input(t::CodePicker, w, ::MouseMove) = dragging(t) ? (redraw_in!(t.editor, 0); true) : close_tip!(t, w)
 
 # Esc stops the drag of a block, and takes the line of a thing that a click with ⌘ and ⌥ down chose away, while no
 # popup and no search shows. It does nothing to an agent or to its answer, as it's easy to press by mistake: the ×
@@ -201,7 +198,6 @@ draw_tool(ctx, w, t::CodePicker, scene) = begin
   draw_answer(ctx, w, t)
   draw_chosen(ctx, w, t)
   draw_selected_handle(ctx, w, t)
-  draw_hover_handle(ctx, w, t)
   draw_drag(ctx, w, t)
   picks(t, w) || return nothing
   redraw_in!(t.editor, 1/30)   # the line follows the mouse
@@ -273,8 +269,7 @@ tool_cursor(t::CodePicker, w, pos) = begin
   over = any(((action, place),) -> action != :label && on(place...), t.buttons)
   d = block_drag(t.editor)
   own = page_band(t.editor).handle                                # the handle of the blocks that are selected as whole blocks
-  hover = (h = block_hover(t.editor).at; h === nothing ? nothing : h[1])   # the handle of the block under the mouse
-  handle = d.lines !== nothing || (d.at !== nothing && on(d.at...)) || (own !== nothing && on(own...)) || (hover !== nothing && on(hover...))
+  handle = d.lines !== nothing || (d.at !== nothing && on(d.at...)) || (own !== nothing && on(own...))
   label = popup_at(w, pos) === nothing && any(r -> r !== nothing && on(r...), mark_labels(t))
   over || handle || label ? :hand : nothing
 end

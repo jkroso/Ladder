@@ -34,9 +34,8 @@ export PageBand, page_band, takes_band, start_band!, band_move!, end_band!, stop
 # shows: see "move a block by its handle" in code_thing.jl. A drag of one
 # block can make columns too. A drag of several can't.
 #
-# The block under the mouse has the same handle, before anything is selected.
-# A press on it selects the block, and a drag of it moves the block. So a
-# press on that handle draws no box: the box starts anywhere else in the margin.
+# A block that the caret is on as a whole, like a picture that you clicked,
+# has the same handle. The block under the mouse has none.
 #
 # A click in the margin with no drag does what it did before: the caret goes
 # to the nearest place in the text. The front matter and a `columns` block

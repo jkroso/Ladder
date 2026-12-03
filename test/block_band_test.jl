@@ -226,61 +226,49 @@ end
   reset!()
 end
 
-hover() = K.block_hover(e).at
-"The middle of the handle of the block under the mouse"
-hover_grip() = (h = hover()[1]; (h[1] + h[3] / 2, h[2] + h[4] / 2))
-
-@testset "the block under the mouse has a handle, which selects it and moves it" begin
+@testset "only a selected block has a handle, and a click on it moves nothing" begin
   press(inside(), mid(25)); release()
-  # Over the second paragraph, the handle is in the margin, level with its line
+  # The block under the mouse has no handle, nor has the margin beside it
   move(inside(), mid(9)); frames(2)
-  @test hover() !== nothing && hover()[2:3] == (9, 9)
-  @test abs(hover_grip()[2] - mid(9)) < 3 && hover_grip()[1] < K.num(e.origin[1])
-  shot("hover_handle.png")
-  # It stays while the mouse goes left onto it, and over the list it's the list's
-  move(hover_grip()...); frames(2)
-  @test hover() !== nothing && hover()[2:3] == (9, 9)
-  move(inside(), mid(12)); frames(2)
-  @test hover()[2:3] == (11, 12)
-  # The front matter has none, nor has the room between two blocks
-  move(inside(), mid(2)); frames(2)
-  @test hover() === nothing
-  move(inside(), (bottom_of(7) + top_of(9)) / 2); frames(2)
-  @test hover() === nothing
-  # It goes when you type, until the mouse moves
-  move(inside(), mid(9)); frames(2)
-  b.caret = b.anchor = (25, 11); K.type!(e, "!"; typing=true); frames(2)
-  @test hover() === nothing
-  move(inside() + 1, mid(9)); frames(2)
-  @test hover() !== nothing
-  K.undo!(b); frames(2)
-  move(inside(), mid(9)); frames(2)
-  # A press on it selects the block. Let go with no move, and the block stays where it is.
-  press(hover_grip()...)
-  @test K.block_selection(b) == (9, 9) && K.dragging(t)
-  release()
+  @test handle() === nothing
+  move(margin() + 20, mid(9)); frames(2)
+  @test handle() === nothing
+  shot("no_hover_handle.png")
+  # Selected, it has one, level with its line
+  band(9, 9)
+  @test K.block_selection(b) == (9, 9) && handle() !== nothing
+  @test abs(grip()[2] - mid(9)) < 3 && grip()[1] < K.num(e.origin[1])
+  # A press on the handle with no move leaves the block where it is, selected
+  frames(2); g = grip()
+  press(g...); release()
   @test K.block_selection(b) == (9, 9) && join(lines(), "\n") == start
   # Nor does it move with a move of the mouse that's too small to be a drag
   frames(2); g = grip()
   press(g...); move(g[1] + 2, g[2] + 2); frames(2); release()
   @test K.block_selection(b) == (9, 9) && join(lines(), "\n") == start
-  # The block that's selected has the selection's handle, and no other
-  move(inside(), mid(9)); frames(2)
-  @test hover() === nothing && handle() !== nothing
-  # ⌫ takes the selected block away
-  key(Keys.backspace)
-  @test lines()[7:9] == ["First paragraph, with a [link](https://example.com).", "", "- one"]
+  reset!()
+end
+
+@testset "a part with a line round it has the handle too, and keeps the line where it goes" begin
+  # The caret on the board as a whole puts a line round it
+  b.caret = b.anchor = (22, 0); frames(3)
+  @test K.picked(b) == (22, 23) && K.block_selection(b) === nothing
+  @test handle() !== nothing && grip()[1] < K.num(e.origin[1])
+  @test top_of(22) <= grip()[2] <= bottom_of(23)
+  shot("picked_handle.png")
+  # A click on it moves nothing, and the line stays
+  g = grip()
+  press(g...); release()
+  @test K.picked(b) == (22, 23) && join(lines(), "\n") == start
+  # A drag of it moves the board in front of the first paragraph, and the caret goes with it
+  frames(2); drag_to(top_of(7) - 3)
+  @test lines()[5:10] == ["# Bands", "", "```board", "```", "", "First paragraph, with a [link](https://example.com)."]
+  @test K.picked(b) == (7, 8) && K.block_selection(b) === nothing
   K.undo!(b); frames(2)
   reset!()
-  # A drag of the handle moves the block: the list goes in front of the first paragraph
-  move(inside(), mid(11)); frames(2)
-  g = hover_grip()   # the handle of the block under the mouse doesn't show during a drag
-  press(g...)
-  move(g[1], top_of(7) - 3); frames(2)
-  release()
-  @test lines()[5:12] == ["# Bands", "", "- one", "- two", "", "First paragraph, with a [link](https://example.com).", "", "Second paragraph."]
-  @test K.block_selection(b) == (7, 8)
-  K.undo!(b); frames(2)
+  # The caret in text puts no line round a block, so there's no handle
+  b.caret = b.anchor = (9, 3); frames(2)
+  @test K.picked(b) === nothing && handle() === nothing
   reset!()
 end
 

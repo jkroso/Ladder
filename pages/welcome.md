@@ -250,7 +250,7 @@ To put two blocks side by side, drag the handle over the left or the right quart
 
 To select several blocks at once, press the mouse button in the margin beside the page's text, and drag. The drag draws a box. Each block that the box touches is selected whole, with the colour of selected text behind it. ⌘C copies the blocks, and ⌫ takes them away. A handle of six dots is in the margin beside the first of them. Drag it, and all of the blocks move together to the gap that the blue line shows. Esc or a click anywhere ends the selection.
 
-The block under the mouse has the same handle, in the margin beside its first line. Click the handle to select that block. Drag the handle to move the block.
+A click on a picture, a board or another part that shows as one thing puts a line round it. That part has the same handle in the margin. Drag the handle to move the part.
 
 Try it on the bar of the block above. The window shows `progress.jl`, with the caret on the function `describe`. Change a colour or a size there, and press ⌘Return in the function. The bar is drawn the new way at once. ⌘S writes the change to the file.
 
