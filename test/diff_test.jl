@@ -36,6 +36,7 @@ git("add", "-A")
 git("commit", "-q", "-m", "The first commit")
 
 const e = K.build_editor(page)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 760px))
 const (; frames, click, typed, shot) = drive(w, frames=3, pressed=1, latest=true)
 "Draw until git has answered, and then what it said is on the screen"

@@ -48,6 +48,7 @@ The end.
 """)
 
 const e = K.build_editor(page)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 1300px))
 const (; frames, at, press, release, click, typed, key, shot) = drive(w)
 frames()
@@ -223,6 +224,7 @@ close(w)
 
 @testset "a narrow window has each day on a line of its own" begin
   n = K.build_editor(page)
+  n.right = false
   small = Window(n, size=(420px, 1300px))
   foreach(_ -> frame(small), 1:3)
   v = n.nodes[(:block, K.TIMELOG, page, 1)]

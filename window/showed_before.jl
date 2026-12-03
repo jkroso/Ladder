@@ -10,7 +10,7 @@
 @use "../blocks/takeoff_view" exports...
 @use "../agent/window" agent_shows
 
-export __init__, full_takeoff, go_back!, go_forward!, go_place!, hidden!, ignore!, ignored_changed!,
+export __init__, full_takeoff, go_back!, go_forward!, in_tab!, InTab, go_place!, hidden!, ignore!, ignored_changed!,
        ignored_tick!, jump_list, last_shown, place_back, place_now, showable, step_back!,
        step_words, takeoff_over, Unpreviewed, unpreviewed!, Jumps, IgnoredSeen, note_place!,
        ignored_shown, input
@@ -141,10 +141,47 @@ Show the file that showed before the one that shows now. It's false when no
 file showed before. A folder's own page can take a step back of its own first,
 as the page of a repository goes from a commit back to its files: see `page_back!`.
 """
-go_back!(e) = (o = page_object(e); o !== nothing && Bool(Base.invokelatest(page_back!, e, o))) || step_back!(e, e.back, e.ahead)
+go_back!(e) = in_tab!(e, step=true) do
+  (o = page_object(e); o !== nothing && Bool(Base.invokelatest(page_back!, e, o))) || step_back!(e, e.back, e.ahead)
+end
 
 "Show the file that `go_back!` left. It's false when there is none, or when another file was opened since."
-go_forward!(e) = step_back!(e, e.ahead, e.back)
+go_forward!(e) = in_tab!(() -> step_back!(e, e.ahead, e.back), e, step=true)
+
+"""
+The tab that the page that shows next takes the place of, while `in_tab!`
+runs: the path of the page that showed, or "" at other times. See `add_tab!`.
+"""
+@def mutable struct InTab
+  into::String = ""
+  step::Bool = false                         # it's a step back or forward: see `in_tab!`
+  came::Dict{String,String} = Dict{String,String}()   # for a page that took the place of another in its tab, that page
+end
+
+"""
+Do `f`, and give the page that it shows the tab of the page that shows now, in
+the place of that page, as a link does in a tab of a web browser. A click in
+the sidebar's list of files or on the folder's path over it, and the arrows
+that go back and forward, show a page this way. A page that has a tab already
+shows in its own tab. It gives what `f` gives.
+
+With `step` true, as the arrows have it, the page takes the tab only when it
+undoes or does again a change of page in that tab: when the page that shows
+took the place of that page there, or that page took the place of the page
+that shows. The window has one list of the pages that showed, for all its
+tabs, so a step back after ⌘W closed a tab opens its file in a new tab, and
+the tab that shows keeps its page.
+"""
+in_tab!(f, e; step=false) = begin
+  s = state_of(e, InTab)
+  was = (s.into, s.step)
+  s.into, s.step = e.buf.path, step
+  try
+    f()
+  finally
+    s.into, s.step = was
+  end
+end
 
 """
 True when a list shows the file or the folder at `path` only because it shows

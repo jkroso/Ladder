@@ -134,6 +134,7 @@ const long = joinpath(dir, "long.md")
 write(long, "# Many\n\n```gallery\nin: many\nsize: small\n```\n\nThe end.\n")
 
 const e = K.build_editor(page)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 900px))
 const (; frames, at, press, release, click, key, shot) = drive(w)
 "Draw frames until the galleries of the page have the small pictures that they show"
@@ -453,6 +454,7 @@ end
   e.theme = was; K.restyle!(e); settle()
   # A narrow window has fewer squares in a row, and they still take all the room
   narrow = K.build_editor(page)
+  narrow.right = false
   small = Window(narrow, size=(420px, 800px))
   for _ in 1:40
     frame(small)
@@ -470,6 +472,7 @@ end
   close(small)
   # In a window that's narrower still, the name goes first
   tight = K.build_editor(page)
+  tight.right = false
   tiny = Window(tight, size=(340px, 700px))
   frame(tiny); frame(tiny)
   K.open_item!(tight.nodes[(:block, K.GALLERY, page, 1)], 2); frame(tiny); frame(tiny)

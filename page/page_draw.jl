@@ -259,17 +259,17 @@ describe(p::Page) = begin
     video.screen, video.height = true, page_room(e)[2]
     return with_theme(() -> Box(width(grow=grow), height(grow=grow), Alignment.Start, background(RGBA(0, 0, 0, 1)), video), component_theme(e.zoom))
   end
-  # Long lines that don't wrap go on to the right edge of the window. The text moves left as the page
-  # scrolls sideways. None of it shows past the edges of the page, and the numbers of the lines go over it.
+  # Long lines that don't wrap go on to the right edge of the window, or to the outline at the right. The text moves
+  # left as the page scrolls sideways. None of it shows past the edges of the page, and the numbers of the lines go over it.
   # A kind of folder can show something under the text of each page that it holds
   foot = page_foot(e)
   page = wraps(e) ?
     Row(width(grow=grow), Alignment.Start, justify=numbered(e.buf) ? Alignment.Start : Alignment.Center,
-        padding(page_top(e), page_x(e), page_bottom(e), page_x(e) + gutter(e)),
+        padding(page_top(e), page_x(e) + right_room(e), page_bottom(e), page_x(e) + gutter(e)),
       with_comments(e, foot === nothing ? node!(Document, e, :document) : Column(Alignment.Start, node!(Document, e, :document), foot))) :
-    Row(width(grow=grow), Alignment.Start, padding(page_top(e), 0px, page_bottom(e), PAGE_X + gutter(e)), clip_x=true,
+    Row(width(grow=grow), Alignment.Start, padding(page_top(e), right_room(e), page_bottom(e), PAGE_X + gutter(e)), clip_x=true,
       Box(Alignment.Start, offset_x=-sideways(e), node!(Document, e, :document)))
-  # The outline of agent mode shows where you are in the page, in place of the scroll bar
+  # The outline shows where you are in the page, in place of the scroll bar
   e.scroll.scrollbar = outline_shows(e) ? ScrollbarMode.never : ScrollbarMode.hover
   reuse!(e.scroll, guide_under(e, page))
 end

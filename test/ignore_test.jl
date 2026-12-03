@@ -32,6 +32,7 @@ const junk = made("junk.txt")
 made(".cache/x")
 
 const e = K.build_editor(page)
+K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open: see test/sidebar_test.jl
 const w = Window(e, size=(1000px, 800px))
 const (; frames, at, key) = drive(w, moved=2)
 e.panel || K.toggle_panel!(e)

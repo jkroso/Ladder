@@ -251,8 +251,8 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
             (more..., job_part(e)..., agent_part(e)..., checks..., diff_part(e)..., commit_part(e)..., mode...,
              # A page that's never changed has a lock at the end
              (b.fixed ? (lock_part(e),) : ())...,
-             # In agent mode, the button that hides the outline is at the end
-             (agent_shows(e) ? right_part(e) : ())...)
+             # The button that shows and hides the outline is at the end
+             right_part(e)...)
   # The two ends of the bar are as wide as each other, so the file's name is in the middle of the space beside
   # the sidebar. A window can be too narrow for that, with a wide sidebar or more buttons at its right end. Then the
   # left end gives up its room, so the right end stays in the window and the name keeps some room. With the
@@ -260,9 +260,12 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   # buttons need past the sidebar: while the sidebar slides open, it's narrower than its buttons.
   wide, _ = window_size(e)
   # Beside a panel at the right, the name is in the middle of the space between the sidebar and the panel. The
-  # right end's buttons lie over the panel, so the right end needs room past the panel only for what the panel
-  # can't hold, and then as much as the left end has.
+  # right end's buttons lie over the outline, as the left end's lie over the sidebar, so the right end needs room
+  # past the outline only for what the outline can't hold, and then as much as the left end has. Out of agent mode,
+  # a panel like git's has the button that hides it in its own top row: see `right_part`. So the bar ends where
+  # that panel starts, and the panel's top row takes the clicks under the rest.
   beside = right_view(e) === nothing ? 0px : right_w(e) * right_opened(e)
+  short = !agent_shows(e) && beside > 0px && !outline_side(e)
   wide -= beside
   side = max(side - beside, 0px)
   # While something fills the window, the sidebar isn't there. The bar has none of the sidebar's buttons
@@ -350,9 +353,6 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   end
   part == :right && return Box()   # the bar is in one piece, so its right end is in the TopBar
   inpage && return Row(fixed(left + room), height(bh), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., start, mark(nothing)...)
-  # A panel at the right has the button that hides it in its own top row, out of agent mode: see `right_part`. So
-  # the bar ends where the panel starts, and the panel's top row takes the clicks under the rest.
-  short = !dark && beside > 0px
   Row(short ? fixed(wide) : width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e),
     mark(inks[1])...,
     start,

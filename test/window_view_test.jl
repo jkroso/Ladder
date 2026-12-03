@@ -72,6 +72,8 @@ K.window_view(e, d::KioskDirectory) = K.Stack(K.width(grow=K.grow), K.height(gro
   word("Only the kiosk"), K.window_over(e)...)
 
 const e = K.build_editor(joinpath(dir, "page.md"))
+K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open: see test/sidebar_test.jl
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 700px))
 const (; frames) = drive(w, frames=3)
 e.panel || K.toggle_panel!(e)

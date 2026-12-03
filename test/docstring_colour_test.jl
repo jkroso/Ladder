@@ -30,6 +30,7 @@ done = share("70%")
 """)
 
 const e = K.build_editor(file)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(900px, 600px))
 const (; frames) = drive(w, latest=true)
 frames()

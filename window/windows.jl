@@ -459,25 +459,25 @@ bar_corner(e) = hides_bar(e) ? 0px : bar_space(e).past_side
 "True when the page that shows has changes that aren't in its file: see `page_edited(e, o)`"
 page_edited(e) = (o = page_object(e); o !== nothing && page_edited(e, o))
 
-"How wide and how tall the page's space in the window is: beside the sidebar, and under the top bar"
+"How wide and how tall the page's space in the window is: beside the sidebar and the outline, and under the top bar"
 page_room(e) = begin
   w, h = window_size(e)
   # In agent mode, the page is on a card between the two panes
   agent_shows(e) && return (page_span(e)[2], max(h - under_bar(e) - PAGE_CARD_GAP, 1px))
-  side = lowered(e) === nothing ? side_w(e) : 0px
-  (max(w - side, 1px), max(h - under_bar(e), 1px))
+  (max(page_span(e)[2], 1px), max(h - under_bar(e), 1px))
 end
 
 """
 Where the page's space is across the window: its left edge, and how wide it
-is. It's beside the sidebar. In agent mode it's the page's card, between the
-agent's pane and the outline.
+is. It's beside the sidebar, and beside the outline at the right while that
+shows. In agent mode it's the page's card, between the agent's pane and the
+outline.
 """
 page_span(e) = begin
   agent_shows(e) && return page_card_span(e)
   w, _ = window_size(e)
   side = lowered(e) === nothing ? side_w(e) : 0px
-  (side, w - side)
+  (side, w - side - right_room(e))
 end
 
 """

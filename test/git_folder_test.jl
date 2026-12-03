@@ -35,6 +35,7 @@ write(joinpath(repo, "src", "deep", "b.jl"), "b = 3\n")
 write(joinpath(repo, "new.md"), "# New\n")
 
 const e = K.build_editor(joinpath(repo, "Readme.md"))
+K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open: see test/sidebar_test.jl
 e.panel = true   # the sidebar is open, with no slide
 const w = Window(e, size=(1100px, 760px))
 const (; frames, at, click, shot) = drive(w, frames=3, pressed=1, latest=true)
@@ -147,9 +148,8 @@ end
   frames()
   click(middle(tb.rows[(:item, joinpath(repo, "notes.md"))]))
   @test e.buf.path == joinpath(repo, "notes.md")
-  # git's panel and its button are only beside the page of the repository
-  @test K.right_view(e) === nothing
-  @test K.right_part(e) == ()
+  # git's panel and its button are only beside the page of the repository. A page of Markdown has its outline there.
+  @test K.right_view(e) isa K.OutlinePane
   K.go_back!(e)
   frames()
   @test e.buf.path == repo
@@ -331,11 +331,12 @@ end
   K.toggle_right!(e)
   @test K.right_on(e)
   o = K.build_editor(repo)
+  K.show_folder!(o, repo)
   K.right_tick!(o)
-  @test !K.right_on(o) && K.right_on(e)
+  @test K.right_view(o) isa K.GitPanel && !K.right_on(o) && K.right_on(e)
 end
 
-@testset "the settings keep whether agent mode's outline shows" begin
+@testset "the settings keep whether the outline shows" begin
   f = K.Editor()
   write(K.settings_file(), "right=false\n")
   K.load_settings!(f)

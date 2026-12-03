@@ -43,6 +43,7 @@ const plain_email = email("Plain words", "Hi Jake,\r\n\r\nNo HTML here.", type="
 const tall_email = email("A long one", """<body style="margin:0"><div style="height:1500px;background:#cc0000"></div><div style="height:300px;background:#0000cc"></div></body>""")
 
 const e = K.build_editor(quote_email)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 900px))
 const (; frames, at, press, release, click, key, shot) = drive(w)
 e.plain && K.level!(e)   # the page starts at the high level, whatever the test before this one left
@@ -300,6 +301,7 @@ end
   shot("sent-5-pictures.png")
   # The email shows its pictures from then on, in a new window too
   other = K.build_editor(logo_email)
+  other.right = false
   second = Window(other, size=(1000px, 900px))
   foreach(_ -> frame(second), 1:3)
   v = other.nodes[:sent_email]

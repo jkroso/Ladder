@@ -31,6 +31,7 @@ The end.
 write(joinpath(dir, "other.md"), "# Another page\n")
 
 const e = K.build_editor(page)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 900px))
 const (; frames, key, shot) = drive(w)
 e.panel = true   # the sidebar shows
@@ -39,10 +40,10 @@ K.open!(e, joinpath(dir, "other.md")); K.open!(e, page)
 frames(3)
 const v = K.block_view(e, K.SCHEDULE, 1)
 
-"The buttons of the top bar, as what each one does"
+"The buttons of the top bar, as what each one does, but the one at its right end that shows the outline"
 buttons(node=K.describe(e.nodes[:topbar]), out=Symbol[]) = begin
   (node isa K.GeometricUI && !(node isa K.Text)) || return out
-  hasproperty(node, :from) && node.from isa K.ToolButton && push!(out, node.from.action)
+  hasproperty(node, :from) && node.from isa K.ToolButton && node.from.action != :right_panel && push!(out, node.from.action)
   foreach(n -> buttons(n, out), node.children)
   out
 end

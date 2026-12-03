@@ -84,7 +84,7 @@ take_place!() = begin
   (ispath(path) && !(isdir(path) && ispackage(path))) || return nothing
   pair(s) = (m = match(r"^(\d+),(\d+)$", s); m === nothing ? (1, 0) : (parse(Int, m[1]), parse(Int, m[2])))
   (path=path, folder=get(kept, "folder", ""), caret=pair(get(kept, "caret", "")), anchor=pair(get(kept, "anchor", "")),
-   offset=px(something(tryparse(Float64, get(kept, "offset", "")), 0.0)), tabs=filter(p -> isfile(p) || news_tab(p), tabbed))
+   offset=px(something(tryparse(Float64, get(kept, "offset", "")), 0.0)), tabs=filter(p -> isfile(p) || isdir(p), tabbed))
 end
 
 "An editor at the place `p` that `take_place!` gave: its file, or its folder in the page, its tabs, and the folder that its sidebar listed"

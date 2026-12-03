@@ -443,12 +443,14 @@ try
     long = joinpath(dir, "long.md")
     write(long, join(("## Part $k\n\n" * join(fill("Words to read in part $k, as many as a page of a long article has. ", 12)) * "\n\n" for k in 1:60)))
     el = K.build_editor(long)
+    el.right = false   # the outline is hidden till agent mode, so it's first laid out with the page far down
     wl = Window(el, size=(900px, 700px))
     frames(wl, 3)
     # Agent mode starts with the page far down: the outline shows the row you're reading, though it wasn't laid out yet
     el.scroll.offset = px(round(K.num(el.scroll.content_height - el.scroll.viewport) * 0.8))
     frames(wl, 2)
     @test el.scroll.scrollbar == ScrollbarMode.hover
+    el.right = true
     K.agent_mode!(el)
     frames(wl, 4)
     o, l = el.nodes[:outline_pane], K.outline_line(el)
@@ -950,8 +952,10 @@ try
     more = named("Outline").width - outline_was
     @test 0px <= grew <= files.width && card.left + card.width == card_end + grew - more && card.width >= K.PAGE_CARD_NARROWEST
     @test grew < files.width || ((agent.width, card.left) == (was[1] - more, was[2] + grew - more) && w.position[1] <= window_was[2])
-    # It lists the folder's files, on the window's glass
-    @test any(r -> hasproperty(r.from, :name) && r.from.name == "Folder", flat(files)) && files.from.background.color.alpha == 0
+    # It lists the folder's files, on the window's glass, once the chevron of the tab of the file that shows opens them
+    K.state_of(e, K.TabsState).files = true; frames(w, 2)
+    @test any(r -> hasproperty(r.from, :name) && r.from.name == "Folder", flat(named("Files"))) && files.from.background.color.alpha == 0
+    K.state_of(e, K.TabsState).files = false; frames(w, 2)
     # The agent's heading is over the agent's pane, and the two arrows are at the pane's right end
     @test named("Agent head").left >= files.width
     arrows = [r for r in flat(K.rect(e)) if hasproperty(r.from, :from) && r.from.from isa K.ToolButton && r.from.from.action in (:back, :forward)]
@@ -1140,7 +1144,9 @@ try
     K.agent_mode!(e)
     frames(w, 3)
     @test !K.agent_mode(e) && w.size[1] == 900px
-    @test named("Agent") === nothing && named("Page card") === nothing && named("Outline") === nothing
+    @test named("Agent") === nothing && named("Page card") === nothing
+    # The outline stays at the right, as the sidebar is at the left
+    @test named("Outline") !== nothing && only(K.right_part(e)).icon == "layout-sidebar-reverse"
     @test !e.panel
     @test pane.session === s && K.running(s)
     K.agent_mode!(e)

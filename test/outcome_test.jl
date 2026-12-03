@@ -40,6 +40,7 @@ print(1)
 write(page, TEXT)
 
 const e = K.build_editor(page)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 800px))
 const b = e.buf
 const (; frames, at, click, typed, key, shot) = drive(w)
@@ -378,6 +379,7 @@ end
   pressure = joinpath(dir, "pressure.md")
   write(pressure, "# Pressure\n")
   ep = K.build_editor(pressure)
+  ep.right = false
   value, _, failed = K.run_code(ep, "bar(x::String) = length(x)")
   @test !failed && value isa Function && nameof(value) == :bar
   @test K.run_code(ep, "bar(\"four\")")[1] == 4
@@ -423,6 +425,7 @@ end
   @test nameof(m) == Symbol("⭒", Base.Filesystem.contractuser(realpath(page)))
   # A second window with the page has the same module, so what the first one ran is there
   e2 = K.build_editor(page)
+  e2.right = false
   w2 = Window(e2, size=(800px, 600px))
   frame(w2); frame(w2)
   @test K.workspace(e2) === m
@@ -469,6 +472,7 @@ end
     """)
   before = length(K.problems)
   e3 = K.build_editor(live)
+  e3.right = false
   w3 = Window(e3, size=(800px, 600px))
   frame(w3); frame(w3)
   m = K.workspace(e3)
@@ -481,6 +485,7 @@ end
   # A name that acts on a window acts on the front window when it shows the page, as for a click on a button
   # that the page's code made, and on the window that runs code in the module while it runs
   e4 = K.build_editor(live)
+  e4.right = false
   w4 = Window(e4, size=(800px, 600px))
   frame(w4); frame(w4)
   @test K.workspace(e4) === m

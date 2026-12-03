@@ -28,7 +28,7 @@
 @use "./editing" exports...
 @use "../window/tabs" side_least
 
-export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset,
+export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room,
        own_page, unlist!, text_room, table_room
 
 # --- the page's lines, laid out ----------------------------------------------------
@@ -61,6 +61,14 @@ page_margin(e, o) = nothing
 "How much room the page has at each side: the least beside a page's text, or what the kind of the file or folder that shows says"
 page_x(e) = (o = page_object(e); o === nothing ? PAGE_X : convert(px, something(Base.invokelatest(page_margin, e, o), PAGE_X)))
 
+"""
+How much of the window's width the outline at the right takes from the page's
+text, so the outline never lies over the words you read. Git's panel lies over
+the page and takes none. A page that covers the page's space lays itself out
+beside the panel, and in agent mode the page's card has its own room.
+"""
+right_room(e) = agent_shows(e) || page_covered(e) || !(right_view(e) isa OutlinePane) ? 0px : right_w(e) * right_opened(e)
+
 "How wide the page's text could be: the room that the window has for it, less the room at each side of the text"
 text_room(e) = begin
   w, _ = window_size(e)
@@ -72,8 +80,8 @@ text_room(e) = begin
   # A side menu's compact form keeps its width beside the text while the sidebar is closed
   beside = alone ? 0px : e.panel || sliding(e) ? panel_w(e) : side_least(e)
   # In agent mode, the text is on the page's card, which keeps its width while a pane slides.
-  # A panel at the right, like git's, lies over the page and takes none of its room.
-  (agent_shows(e) ? page_card_wide(e) : w - beside) - 2page_x(e) - gutter(e)
+  # The outline at the right takes its room. Another panel, like git's, lies over the page and takes none.
+  (agent_shows(e) ? page_card_wide(e) : w - beside - right_room(e)) - 2page_x(e) - gutter(e)
 end
 
 "How wide the page's text is in the window"
@@ -109,7 +117,7 @@ scrolled to the right.
 text_left(e) = begin
   side, space = page_span(e)
   # The lines of a file's bytes start at the left too, and scroll to the right as numbered lines do
-  # ... and a page of text is in the middle of the page's room, under a panel at the right too
+  # ... and a page of text is in the middle of the page's room, beside the outline at the right and under another panel there
   numbered(e.buf) || bytes_page(e.buf) ? side + PAGE_X + gutter(e) - sideways(e) : side + text_inset(e, space)
 end
 

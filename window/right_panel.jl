@@ -9,19 +9,22 @@
 @use "../page/editing" exports...
 
 @use "./fill_view" filled
+@use "../page/slides_view" slideshow
 @use Colors: RGBA
 export MAC_BUTTONS_W, RIGHT_W, RIGHT_WIDEST, SIDE_CARD_GAP, side_round, side_look, cleared, clearing, mac_buttons_room, right_part, right_slid,
-       right_sliding, screen_tick!, RightSlide, toggle_right!, right_on, right_home, right_tick!
+       right_sliding, screen_tick!, RightSlide, toggle_right!, right_on, right_home, right_tick!, outline_side
 
 # --- the panel at the right ---------------------------------------------------------------
 #
 # A page of a kind that has one shows a panel at the right of the window, as
 # the page of a repository shows what git says beside the repository's files:
-# see `page_side`. The button at the right end of the top bar shows the panel,
-# and hides it again. It slides as the sidebar does. The panel is hidden when
-# a window goes into a repository, and shows only once the button is clicked
-# there: see `right_tick!`. In agent mode the panel is the page's outline, and
-# whether it shows is a setting: each window shows it or none does.
+# see `page_side`. A page that has an outline, like a page of Markdown, has
+# the outline there: see `page_outline`. The button at the right end of the
+# top bar shows the panel, and hides it again. It slides as the sidebar does.
+#
+# Git's panel is hidden when a window goes into a repository, and shows only
+# once the button is clicked there: see `right_tick!`. Whether the outline
+# shows is a setting: each window shows it or none does, in agent mode too.
 
 const RIGHT_W = 340px        # how wide the panel at the right is, in a window of usual width
 const RIGHT_WIDEST = 480px   # how wide it gets in a wide window, where it takes a smaller share of the room
@@ -30,15 +33,18 @@ const SIDE_CARD_GAP = 5px    # between the panel's card and the window's top, ri
 "What a window keeps of the panel at its right, between frames"
 @def mutable struct RightSlide
   slid::Tuple{Float64,Float64} = (0.0, 0.0)   # how far open the panel was when it last started to slide, from 0 to 1, and when that was
-  open::Bool = false                          # out of agent mode: whether the panel shows, since its button was clicked
+  open::Bool = false                          # whether a panel other than the outline shows, like git's, since its button was clicked
   home::Any = nothing                         # what the panel belonged to in the last frame, like git's panel of a repository: see `right_home`
 end
 
 "When the panel at the right last started to slide in or out, and how far open it was then, from 0 to 1"
 right_slid(e) = state_of(e, RightSlide).slid
 
-"Whether the panel at the right is open, or opening: in agent mode the outline, as the setting says, and else as its button left it"
-right_on(e) = agent_shows(e) ? e.right : state_of(e, RightSlide).open
+"True when the panel at the right is the page's outline"
+outline_side(e) = right_view(e) isa OutlinePane
+
+"Whether the panel at the right is open, or opening: the outline as the setting says, and another panel, like git's, as its button left it"
+right_on(e) = agent_shows(e) || outline_side(e) ? e.right : state_of(e, RightSlide).open
 
 "How far the panel at the right is open, from 0 to 1"
 right_opened(e) = ((from, at) = right_slid(e); eased(from, right_on(e) ? 1.0 : 0.0, at))
@@ -46,21 +52,21 @@ right_opened(e) = ((from, at) = right_slid(e); eased(from, right_on(e) ? 1.0 : 0
 right_sliding(e) = time() - right_slid(e)[2] < SLIDE_TIME
 
 """
-Show or hide the panel at the right of the page, like git's panel beside a
-repository's files. Git's panel shows only in this window, until the window
-goes out of the repository. In agent mode it's the outline, and each window
-does the same.
+Show or hide the panel at the right of the page: the page's outline, or
+git's panel beside a repository's files. Git's panel shows only in this
+window, until the window goes out of the repository. The outline is a
+setting, so each window does the same.
 """
 toggle_right!(e) = begin
   s = state_of(e, RightSlide)
   s.slid = (right_opened(e), time())
-  agent_shows(e) ? (e.right = !e.right; save_settings!(e)) : (s.open = !s.open)
+  agent_shows(e) || outline_side(e) ? (e.right = !e.right; save_settings!(e)) : (s.open = !s.open)
   e
 end
-add_command!(toggle_right!, name=:right_panel, title="Show or hide the panel at the right of the page, like git's panel beside a repository's files")
+add_command!(toggle_right!, name=:right_panel, title="Show or hide the panel at the right of the page: its outline, or git's panel beside a repository's files")
 
 # The button at the right end of the top bar that shows the panel and hides it
-BUTTONS[:right_panel] = (run=toggle_right!, tip=e -> (right_on(e) ? "Hide " : "Show ") * (agent_shows(e) ? "the outline" : side_name(e, page_object(e))),
+BUTTONS[:right_panel] = (run=toggle_right!, tip=e -> (right_on(e) ? "Hide " : "Show ") * (agent_shows(e) || outline_side(e) ? "the outline" : side_name(e, page_object(e))),
                          off=e -> false, strong=false, on=right_on)
 
 """
@@ -80,8 +86,8 @@ end
 Hide the panel at the right, with no slide, when the window goes somewhere that
 it belongs to something else, as when the window goes into a repository. So
 git's panel shows only once its button is clicked there. While the window shows
-the files and folders of the same repository, the panel stays as it was. Agent
-mode's outline is a setting, which this leaves alone.
+the files and folders of the same repository, the panel stays as it was. The
+outline is a setting, which this leaves alone.
 """
 right_tick!(e) = begin
   agent_shows(e) && return
@@ -100,8 +106,9 @@ has room for a commit on one line: see `ONE_LINE_LEAST`.
 """
 right_w(e) = begin
   w, _ = window_size(e)
-  # The outline of agent mode is narrower than a panel, and a narrow window makes it narrower still
-  agent_shows(e) && return px(round(num(min(OUTLINE_W, w * 0.22))))
+  # The outline is narrower than a panel, and a narrow window makes it narrower still
+  outline = px(round(num(min(OUTLINE_W, w * 0.22))))
+  (agent_shows(e) || outline_side(e)) && return outline
   left = lowered(e) === nothing ? side_w(e) : 0px
   room = w - left
   px(round(num(clamp(max(min(room * 0.4, RIGHT_W), min(room * 0.3, RIGHT_WIDEST)), 200px, RIGHT_WIDEST))))
@@ -131,16 +138,19 @@ side_look(e) = (background(colours.float), radius(side_round(e)),
 
 """
 What the panel at the right shows for the page, or nothing when the page has
-no panel: see `page_side`. In agent mode it's the page's outline, for a page
-that shows a thing that has an outline, even an empty one: see
-`page_outline`. A page of another kind, like a design, has none, so the card
-has the room.
+no panel: the panel of its kind, like git's beside a repository's files (see
+`page_side`), or else the page's outline, for a page that shows a thing that
+has an outline, even an empty one (see `page_outline`). In agent mode it's
+only the outline. A page of another kind, like a design, has none, so the
+page has the room. Slides have none, and nor has a part of another page or an
+agent's reply, which is in a window's page.
 """
 right_view(e) = begin
-  (filled(e) || as_app(e) || nofile(e)) && return nothing
-  agent_shows(e) && return page_outline(e) === nothing ? nothing : node!(OutlinePane, e, :outline_pane)
+  (filled(e) || as_app(e) || nofile(e) || slideshow(e) !== nothing || hosted(e) !== nothing) && return nothing
   o = page_object(e)
-  o === nothing ? nothing : page_side(e, o)
+  own = agent_shows(e) || o === nothing ? nothing : page_side(e, o)
+  own === nothing || return own
+  page_outline(e) === nothing ? nothing : node!(OutlinePane, e, :outline_pane)
 end
 
 """
@@ -149,11 +159,15 @@ the page, which keeps its width. The panel keeps its width as it slides in
 and out from the right edge, so only its left part shows while it's partly
 out.
 
-It's a card, as the panels over a SolidCraft design are: `SIDE_CARD_GAP` from
-the window's top, right and bottom edges, with its corners round about the
-same middle as the window's. Its first row is in the band at its top, level
-with the top bar's buttons: see `side_band`. In agent mode it's the outline,
-on the window's glass from under the top bar down, as the agent's pane is.
+A panel like git's is a card, as the panels over a SolidCraft design are:
+`SIDE_CARD_GAP` from the window's top, right and bottom edges, with its corners
+round about the same middle as the window's. Its first row is in the band at
+its top, level with the top bar's buttons: see `side_band`.
+
+The outline is a panel as the sidebar is: from the window's top to its
+bottom, at its right edge, in the sidebar's colour with a line at its edge.
+The top bar lies over its top, with the button that hides it. In agent mode
+it's on the window's glass, as the agent's pane is.
 """
 right_panel(e) = begin
   shows = right_opened(e)
@@ -162,11 +176,13 @@ right_panel(e) = begin
   own === nothing && return ()
   right_sliding(e) && redraw_in!(e, 0)
   wide = right_w(e)
-  # In agent mode the window's glass shows behind the outline, as it does behind the agent's pane
-  agent_shows(e) && return (Row(fixed(wide * shows), height(grow=grow), Alignment.Start, clip=true,
-                              Column(fixed(wide), height(grow=grow), Alignment.Start, name="Side",
-                                Box(width(grow=grow), height(max(above_page(e), SIDE_GAP))),   # under the top bar
-                                own)),)
+  # In agent mode the window's glass shows behind the outline, as it does behind the agent's pane. Else it's the sidebar's colour.
+  agent = agent_shows(e)
+  (agent || own isa OutlinePane) && return (Row(fixed(wide * shows), height(grow=grow), Alignment.Start, clip=true,
+                                              Column(fixed(wide), height(grow=grow), Alignment.Start, name="Side",
+                                                (agent ? () : (background(colours.panel), border(1px, :solid, colours.line)[:left]))...,
+                                                Box(width(grow=grow), height(max(above_page(e), SIDE_GAP))),   # under the top bar
+                                                own)),)
   gap = SIDE_CARD_GAP
   # While the bar hides, the panel's first row has no band to go in, so it starts as near the top as the sidebar's list
   over = side_band(e) > 0px ? () : (Box(width(grow=grow), height(SIDE_GAP - gap)),)
@@ -185,17 +201,18 @@ side_icon(e, o) = "layout-sidebar-reverse"
 
 """
 The button at the right end of the top bar that shows the panel at the right,
-while the page has a panel that's hidden. While the panel shows, the button is
-at the right end of the panel's first row, in the same place: see
-`side_band`. In agent mode it's always in the bar, and shows and hides the
-outline.
+while the page has a panel that's hidden. While a panel like git's shows, the
+button is at the right end of the panel's first row, in the same place: see
+`side_band`. The button that shows and hides the outline is always in the
+bar, which lies over the outline's top as it does over the sidebar's.
 """
 right_part(e) = begin
-  right_view(e) === nothing && return ()
-  agent = agent_shows(e)
-  !agent && right_on(e) && return ()
+  own = right_view(e)
+  own === nothing && return ()
+  outline = own isa OutlinePane
+  !outline && right_on(e) && return ()
   b = button(e, :right_panel, "layout-sidebar-reverse")
-  b.icon = agent ? "layout-sidebar-reverse" : side_icon(e, page_object(e))
+  b.icon = outline ? "layout-sidebar-reverse" : side_icon(e, page_object(e))
   (b,)
 end
 

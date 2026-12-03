@@ -1,0 +1,170 @@
+# Tests for the outline at the right of the page, out of agent mode, and for
+# the sidebar, which lists only files and folders. See "the panel at the
+# right" in window/right_panel.jl and "the outline" in agent/pane.jl. Run them
+# with `KIP_FROZEN=1 julia -O0 --project=. test/outline_test.jl`. They draw a
+# window that isn't on the screen.
+
+@use Test: @test, @testset
+@use "../main" => K
+@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
+@use "github.com/jkroso/UI.jl"...
+@use "./drive" drive middle
+
+const dir = realpath(mktempdir())
+K.SETTINGS_FILE[] = joinpath(dir, "settings")
+const page = joinpath(dir, "plan.md")
+write(page, """
+# The plan
+
+Words before the first section.
+
+## Paint
+
+Buy paint.
+
+### Colours
+
+Red and blue.
+
+## Brushes
+
+$(join(("Line $i of the brushes, with enough words in it to fill the width of the page's text and wrap." for i in 1:40), "\n\n"))
+
+## Done
+
+The end.
+""")
+const empty = mkpath(joinpath(dir, "empty"))
+
+const e = K.build_editor(page)
+K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open: see test/sidebar_test.jl
+e.panel = true   # the sidebar is open, with no slide
+const W = 1200
+const w = Window(e, size=(W * px, 800px))
+const (; frames, click, shot) = drive(w, frames=3)
+frames()
+
+flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+"The rows of the outline that the window drew, from the top"
+rows() = [r.from.from for r in flat(K.rect(e)) if hasproperty(r.from, :from) && r.from.from isa K.OutlineRow]
+"The words that the outline shows"
+words() = [r.from.content for r in flat(K.rect(e.nodes[:outline_pane])) if hasproperty(r.from, :content)]
+"Draw the window until `f()` is true, for up to 5 seconds"
+until(f) = begin
+  from = time()
+  while time() - from < 5
+    frames(1)
+    f() && return true
+    sleep(0.02)
+  end
+  false
+end
+"Where the page's text is drawn, across the window: its left edge and its right, in px"
+drawn() = (r = K.rect(e.nodes[:document]); (K.num(r.left), K.num(r.left + r.width)))
+"End the slide of the panel at the right, so it's all the way in or out"
+slid!() = (s = K.state_of(e, K.RightSlide); s.slid = (s.slid[1], 0.0); frames())
+
+@testset "The sidebar lists the folder's files and folders, with no headings under a file" begin
+  items = collect(K.file_tree(e).children)
+  @test page in [item.firstchild.path for item in items] && empty in [item.firstchild.path for item in items]
+  @test all(item -> item.firstchild isa K.FileLabel && !(item isa K.Tree.ItemGroup), items)
+  @test K.items(K.file_tree(e)) == items
+  # The tree marks the file that shows
+  @test K.file_tree(e).focused.firstchild.path == page
+end
+
+"The panel at the right of the window"
+side() = only(r for r in flat(K.rect(e)) if hasproperty(r.from, :name) && r.from.name == "Side")
+
+@testset "A page of Markdown has its outline at the right, as the sidebar is at the left, and the page's text is beside it" begin
+  o = K.right_view(e)
+  @test o isa K.OutlinePane && K.right_on(e) && K.right_opened(e) == 1
+  # The page's one biggest heading is the outline's title, and its sections are the headings a level down
+  @test [r.title for r in rows()] == ["Paint", "Colours", "Brushes", "Done"]
+  @test "The plan" in words() && "3 sections" in words()
+  # The panel runs from the window's top to its bottom, at its right edge, and the text ends before it
+  panel = side()
+  @test K.num(panel.left + panel.width) == W && K.num(panel.top) == 0 && K.num(panel.height) == 800
+  @test K.num(panel.width) == K.num(K.right_w(e)) == min(K.num(K.OUTLINE_W), W * 0.22)
+  @test K.num(K.text_left(e) + K.text_width(e)) <= K.num(panel.left)
+  @test drawn()[1] ≈ K.num(K.text_left(e)) atol=1
+  @test drawn()[2] <= K.num(panel.left)
+  # The outline's head is under the top bar, and the button that hides it is at the bar's right end, over the panel
+  @test K.num(K.rect(o).top) >= K.num(K.above_page(e))
+  b = only(K.right_part(e))
+  @test b === e.nodes[:right_panel] && b.icon == "layout-sidebar-reverse"
+  r = K.rect(b)
+  @test K.num(r.left + r.width) ≈ W - 10 atol=1
+  @test K.num(r.top) < K.num(K.TOPBAR_H) && K.tip(b) == "Hide the outline" * K.hint(e, :right_panel)
+  # The bar's other buttons are before it, over the panel too
+  ladder = K.rect(e.nodes[:mode])
+  @test K.num(ladder.left + ladder.width) <= K.num(r.left) && K.num(ladder.left) >= K.num(panel.left)
+  # The outline shows where you are in the page, so the page has no scroll bar
+  @test K.outline_shows(e) && e.scroll.scrollbar == ScrollbarMode.never
+  shot("outline")
+end
+
+@testset "A click on a heading in the outline puts the caret there and glides the page to it" begin
+  brushes = only(r for r in rows() if r.title == "Brushes")
+  at = K.rect(brushes)
+  click((at.left + 60px, at.top + at.height / 2))
+  @test e.buf.caret[1] == findfirst(==("## Brushes"), e.buf.lines)
+  @test until(() -> K.state_of(e, K.PageGlide).line == 0)
+  frames(2)
+  @test brushes.now && e.scroll.offset > 0px
+  @test K.top_of_line(e, brushes.line) - K.num(e.scroll.offset) ≈ K.num(K.READ_AT)
+end
+
+@testset "The button hides the outline, and the page's text takes its room" begin
+  card = side()
+  click(e.nodes[:right_panel]); slid!()
+  @test !e.right && K.right_opened(e) == 0 && K.right_panel(e) == ()
+  b = only(K.right_part(e))
+  @test b === e.nodes[:right_panel] && b.icon == "layout-sidebar-reverse" && K.tip(b) == "Show the outline" * K.hint(e, :right_panel)
+  r = K.rect(b)
+  @test K.num(r.left + r.width) ≈ W - 10 atol=1
+  # The text is in the middle of the room beside the sidebar, and runs past where the card was
+  left = K.num(K.side_w(e))
+  @test K.num(K.text_left(e) + K.text_width(e) / 2) ≈ left + (W - left) / 2 atol=2
+  @test K.num(K.text_left(e) + K.text_width(e)) > K.num(card.left)
+  @test drawn()[1] ≈ K.num(K.text_left(e)) atol=1
+  @test drawn()[2] > K.num(card.left)
+  @test !K.outline_shows(e) && e.scroll.scrollbar == ScrollbarMode.hover
+  # The setting is for every window and every page: another page has no outline either, till the button shows it again
+  click(b); slid!()
+  @test e.right && K.right_opened(e) == 1 && only(K.right_part(e)) === b
+end
+
+@testset "A page with no outline, like an empty folder's, has no panel and no button" begin
+  K.show_folder!(e, empty); frames()
+  @test K.right_view(e) === nothing && K.right_part(e) == () && K.right_panel(e) == ()
+  K.open!(e, page); frames()
+  @test K.right_view(e) isa K.OutlinePane && K.right_opened(e) == 1
+end
+
+@testset "An HTML file has the headings of its page in the outline, and the page ends where the outline starts" begin
+  html = joinpath(dir, "site.html")
+  write(html, """<!DOCTYPE html><title>A site</title><body style="margin:0;font:16px/20px Helvetica">
+    <h1>A site</h1><p>Words.</p><h2>First</h2><p>More words.</p><h2>Second</h2><p>The end.</p></body>""")
+  K.open!(e, html); frames()
+  b = e.nodes[(:html, html)].browser
+  t0 = time()
+  while (K.Browsers.loading(b) || b.view.page === nothing || time() < b.rest) && time() - t0 < 10
+    sleep(0.02); frames(1)
+  end
+  frames()
+  @test K.html_shown(e) && K.right_view(e) isa K.OutlinePane
+  @test [r.title for r in rows()] == ["First", "Second"]
+  card, r = K.rect(e.nodes[:outline_pane]), K.rect(b)
+  @test K.num(r.left + r.width) <= K.num(card.left) && r.width == K.page_room(e)[1]
+  K.open!(e, page); frames()
+end
+
+@testset "Slides have no outline" begin
+  K.slides!(e); frames()
+  @test K.slideshow(e) !== nothing && K.right_view(e) === nothing
+  K.slides!(e); frames()
+  @test K.slideshow(e) === nothing && K.right_view(e) isa K.OutlinePane
+end
+
+close(w)

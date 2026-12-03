@@ -18,6 +18,7 @@ write(joinpath(dir, "other.md"), "# Other\n")
 write(joinpath(dir, "taken.md"), "# Taken\n")
 
 const e = K.build_editor(page)
+K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open: see test/sidebar_test.jl
 const w = Window(e, size=(1000px, 800px))
 const (; frames, at, typed, key, shot) = drive(w, moved=2)
 frames()

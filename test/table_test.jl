@@ -15,6 +15,7 @@ window(text; name="page.md") = begin
   path = joinpath(dir, name)
   write(path, text)
   e = K.build_editor(path)
+  e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
   # A window with no room beside the page's text, so a table is no wider than the text: see wide_table_test.jl
   w = Window(e, size=(800px, 700px))
   frame(w); frame(w)

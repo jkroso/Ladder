@@ -89,7 +89,9 @@ end
   @test tint !== nothing && rgb(tint) == (20, 40, 70)
   # The window's ink doesn't show on a dark colour, so the bar has the dark theme's
   inks = K.bar_inks(e)
-  @test all(p -> p === K.TINT_COLOURS, inks)
+  @test all(p -> p === K.TINT_COLOURS, inks[1:2])
+  # The right end lies over the outline, which has the window's colours, as the sidebar has
+  @test K.outline_shows(e) && inks[3] === nothing
   @test K.TINT_COLOURS.ink == K.NIGHT.ink && K.TINT_COLOURS.bg == tint
   @test near(colour_at(BAR_SPOT), (20, 40, 70))
   # The bar's part and the page meet with no line between them
@@ -116,7 +118,7 @@ end
   e.panel = true
   frames()
   inks = K.bar_inks(e)
-  @test inks[1] === nothing && inks[2] === K.TINT_COLOURS && inks[3] === K.TINT_COLOURS
+  @test inks[1] === nothing && inks[2] === K.TINT_COLOURS && inks[3] === nothing   # the right end is over the outline
   side = K.num(K.side_w(e))
   @test near(colour_at((side / 2, 3)), rgb(K.colours.panel))
   @test near(colour_at((side + 300, 3)), (20, 40, 70))

@@ -42,6 +42,7 @@ const clicks = String[]
 K.open!(e, d::NotesDirectory; record=true) = (push!(clicks, d.path.name); K.go_folder!(e, string(d.path)))
 
 const e = K.build_editor(joinpath(dir, "page.md"))
+K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open: see test/sidebar_test.jl
 const w = Window(e, size=(1000px, 700px))
 const (; frames) = drive(w, frames=3)
 e.panel || K.toggle_panel!(e)

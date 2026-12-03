@@ -20,6 +20,7 @@ window(text; size=(1800px, 900px), name="page.md") = begin
   path = joinpath(dir, name)
   write(path, text)
   e = K.build_editor(path)
+  e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
   w = Window(e, size=size)
   frame(w); frame(w)
   K.focus(e)

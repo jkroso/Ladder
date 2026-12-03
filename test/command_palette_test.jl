@@ -25,6 +25,7 @@ window(text=PAGE; name="page.md", size=(900px, 700px)) = begin
   path = joinpath(dir, name)
   write(path, text)
   e = K.build_editor(path)
+  e.right = false   # the outline at the right isn't part of these tests: the palette's room ends where it starts, as for the sidebar
   w = Window(e, size=size)
   frame(w); frame(w)
   K.focus(e)

@@ -799,8 +799,8 @@ end
 """
 The outline of what the page of `e` shows, or nothing when what it shows has
 none: see `page_outline(e, o)`. The page asks the object of its file or
-folder while it shows one, and else its text. Agent mode shows the outline at
-the right only for a page that has one.
+folder while it shows one, and else its text. The window shows the outline at
+its right only for a page that has one.
 """
 page_outline(e) = (o = page_object(e); page_outline(e, o === nothing ? e.buf : o))
 
@@ -2336,8 +2336,14 @@ time_left(e, place) = begin
   n == 0 || at >= ends - 0.5 ? ("Finished", true) : ("$(max(1, round(Int, n / WORDS_A_MINUTE))) min left", false)
 end
 
-describe(o::OutlinePane) = with_pane_colours() do
-  e = editor(o)
+"""
+The outline of the page, at the right of the window, with its head under the
+top bar. In agent mode it's on the window's glass, in the dark colours of the
+agent's pane. Elsewhere it's in the page's colours, as the sidebar is.
+"""
+describe(o::OutlinePane) = (e = editor(o); with_pane_colours(() -> outline_view(o, e), agent_shows(e)))
+
+outline_view(o, e) = begin
   b = e.buf
   entries = something(page_outline(e), Entry[])
   heads = filter(x -> x.level <= 6, entries)
@@ -2377,18 +2383,21 @@ describe(o::OutlinePane) = with_pane_colours() do
   outline_follows!(o, l, (l.now, l.part) != was)
   clock = time_left(e, place)
   face = Face(SANS, "Semibold", 14px, colours.ink, false)
+  counts = Row(width(grow=grow), height(16px), Alignment.Center, child_gap=8px,
+    label(isempty(rows) ? (html_shown(e) ? "No headings" : "No headings yet") : sections == 1 ? "1 section" : "$sections sections", 12px, color=colours.dim),
+    Box(width(grow=grow)),
+    (clock === nothing ? () : (Row(Alignment.Center, child_gap=4px, name="Time left",
+       (clock[2] ? (Icon("check", size=12px, color=colours.string),) : ())...,
+       label(clock[1], 12px, color=clock[2] ? colours.ink : colours.dim)),))...)
+  # On the window's glass, it has the panes' colours
+  agent = agent_shows(e)
   Column(width(grow=grow), height(grow=grow), Alignment.Start, name="Outline",
-    PaneColours(on=true, across=true),
+    (agent ? (PaneColours(on=true, across=true),) : ())...,
     Column(width(grow=grow), height(44px), Alignment.Start, padding(PANE_X, 0px), child_gap=2px, justify=Alignment.Center,   # across, down
       Row(height(18px), Alignment.Center, label(shortened(face, named, wide - 2PANE_X), 14px, weight="Semibold")),
-      Row(width(grow=grow), height(16px), Alignment.Center, child_gap=8px,
-        label(isempty(rows) ? (html_shown(e) ? "No headings" : "No headings yet") : sections == 1 ? "1 section" : "$sections sections", 12px, color=colours.dim),
-        Box(width(grow=grow)),
-        (clock === nothing ? () : (Row(Alignment.Center, child_gap=4px, name="Time left",
-           (clock[2] ? (Icon("check", size=12px, color=colours.string),) : ())...,
-           label(clock[1], 12px, color=clock[2] ? colours.ink : colours.dim)),))...)),
+      counts),
     reuse!(o.scroll, Column(width(grow=grow), Alignment.Start, l)),
-    PaneColours(on=false, across=true))
+    (agent ? (PaneColours(on=false, across=true),) : ())...)
 end
 
 """
@@ -2412,8 +2421,8 @@ outline_follows!(o, l, moved) = begin
   l.shown = l.now
 end
 
-"True while agent mode shows the outline at the right. It shows where you are in the page, so the page has no scroll bar then."
-outline_shows(e) = agent_shows(e) && e.right && right_view(e) isa OutlinePane
+"True while the window shows the outline at the right. It shows where you are in the page, so the page has no scroll bar then."
+outline_shows(e) = e.right && right_view(e) isa OutlinePane
 
 # The rows, one under the other, with the line drawn over their left
 describe(l::OutlineLine) = Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px), l.rows...)

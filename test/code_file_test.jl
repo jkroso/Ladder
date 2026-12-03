@@ -59,7 +59,7 @@ end
   @test K.numbered(e.buf)   # a file that's only shown has them too
   K.open!(e, notes); frames()
   @test !K.numbered(e.buf) && K.gutter(e) == 0px
-  @test K.num(e.origin[1]) ≈ (1000 - K.num(e.width)) / 2 atol=1   # a page's text is in the middle
+  @test K.num(e.origin[1]) ≈ (1000 - K.num(K.right_room(e)) - K.num(e.width)) / 2 atol=1   # a page's text is in the middle, beside the outline
   @test K.num(K.text_left(e)) ≈ K.num(e.origin[1]) atol=1
   K.open!(e, file); frames()
   K.focus(e)

@@ -325,7 +325,7 @@ warm_up() = begin
   # Bigger and smaller text, the sidebar and the file finder
   press(Keys.equal, Keys.cmd); press(Keys.minus, Keys.cmd); press(Keys.var"0", Keys.cmd)
   press(Keys.backslash, Keys.cmd); press(Keys.backslash, Keys.cmd)
-  # The sidebar with the keyboard: the headings of each file, then Return on a heading and on a file
+  # The sidebar with the keyboard: ⌘⇧\ opens the folder's files in the tab of the file that shows. Then Return on a file.
   press(Keys.backslash, Keys.cmd, Keys.shft)
   for _ in 1:2
     press(Keys.right); press(Keys.down); press(Keys.right); press(Keys.down); press(Keys.left); press(Keys.left); press(Keys.down)
@@ -342,11 +342,11 @@ warm_up() = begin
     k === nothing && error("The menu has no item called $name. Its items are ", join(menu.content.items, ", "))
     click(x, round(Int, menu.scene.top.value) + 1 + 28(k - 1) + 14)
   end
-  # A click on a name in the sidebar, and on the arrow beside it. The walk down the page has scrolled the
-  # files out of sight, to the headings of the page, so the files go back to the top first. The files are
-  # under the tabs, and a file that a click opens gets a tab, so the row is found again before each click.
+  # A click on a name in the sidebar, and on its icon. The files go back to the top of their scroll first. The
+  # files are in the tab of the file that shows (⌘⇧\ opened them), and a file that a click opens gets a tab,
+  # so the row is found again before each click.
   first_file() = begin
-    e.files_scroll.offset = 0px
+    LadderMod.files_scroll(e).offset = 0px
     frame(w)
     row = rect(LadderMod.file_tree(e).children[1].firstchild)
     round(Int, (row.top + row.height / 2).value)

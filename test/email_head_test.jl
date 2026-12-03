@@ -40,6 +40,7 @@ const sent = joinpath(dir, "Sent.md")
 write(sent, "---\nfrom: Jake Rosoman <jake@example.com>\nto: Sam Lee <sam@example.com>\ndate: 18 Nov 2026, 5:30 pm\nsubject: The quote\n---\n\nHi Sam,\n")
 
 const e = K.build_editor(email)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 900px))
 const (; frames, at, press, release, click, key, shot) = drive(w)
 e.plain && K.level!(e)   # the page starts at the high level, whatever a test before this one left

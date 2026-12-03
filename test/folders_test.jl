@@ -112,6 +112,7 @@ end
 
 K.HOME[] = home
 const e = K.build_editor(page)
+K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open: see test/sidebar_test.jl
 e.panel = true   # the sidebar is open
 const w = Window(e, size=(1100px, 760px))
 const (; frames, at, press, release, click, typed, key, shot) = drive(w, frames=3, pressed=1, latest=true)

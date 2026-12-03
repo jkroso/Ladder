@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../files/remote" => Remote
 @use "../term/view" => Terms
@@ -25,7 +25,7 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
-       news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place
+       news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -48,6 +48,17 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
 # of its folder after it. When the tabs need more room than `TABS_MOST` of the
 # window, they scroll, and the tab of the file that shows stays in sight.
 #
+# Each tab names the folder of its file under the file's name. The tab of the
+# file that shows holds the folder's files: a click on the folder's name there
+# opens them inside the tab, under the tab's row: the folder's path, then its
+# files. Another click closes them, and they're closed when a window
+# opens. They stay open or closed as other tabs show. A click on a file or a
+# folder in the list, or on a folder in the path, shows it in the same tab, in
+# the place of the file that showed, and so do the arrows that go back and
+# forward: see `in_tab!`. While no tab is the page that shows, as while a
+# folder's page that ⌘O opened shows, the folder's files are under the tabs,
+# with no path over them.
+#
 # ⌘W closes the tab of the file that shows: see "closing a file". ⌘T opens a
 # new tab: the window shows no file, a tab called New Tab is at the bottom of
 # the tabs, and the file finder opens. The file that you choose shows in that
@@ -67,6 +78,7 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
   keys_shown::Bool = false                          # the first nine tabs show their keys, like ⌘1
   checked::Float64 = 0.0                            # when the tabs whose files have gone were last closed
   shown::String = ""                                # the file whose tab was last scrolled into sight
+  files::Bool = false                               # the tab of the file that shows holds the folder's files, open: see `TabFiles`
 end
 
 "What a window keeps of a side menu that a kind of folder made, between frames: see `side_tick!`"
@@ -78,7 +90,11 @@ end
 "The files that are open in the window of `e`, as tabs at the top of the sidebar, in the order that they opened"
 tabs(e) = state_of(e, TabsState).open
 
-"True when the page at `path` can have a tab: a file, a new page that has no file yet, or a page from a web server. A folder can't."
+"""
+True when the page at `path` gets a tab of its own: a file, a new page that has
+no file yet, or a page from a web server. A folder's page gets none, but it can
+take the place of a page in its tab: see `in_tab!`.
+"""
 tabbable(path) = !isempty(path) && (isremote(path) || !isdir(path) || news_tab(path))
 
 "True when the folder at `path` is a folder of news, whose front page you read as a page, so it has a tab: see `news_companion!`"
@@ -87,15 +103,31 @@ news_tab(path) = isdir(path) && (try FS.get(FSPath(path)) isa NewsDirectory catc
 "Show the page of the tab of `path`: its file, or the front page of a folder of news"
 show_tab_page!(e, path) = isdir(path) ? open_folder!(e, path) : open!(e, path)
 
-"Give the file that the window of `e` shows a tab at the bottom of the tabs, unless it has one. A page of the settings gets none."
+"""
+Give the file that the window of `e` shows a tab at the bottom of the tabs,
+unless it has one. A page of the settings gets none. While `in_tab!` runs, the
+page takes the place of the page that showed, in that page's tab, and a folder's
+page can too.
+"""
 add_tab!(e) = begin
   path = e.buf.path
-  tabbable(path) && !issettings(e) && !(path in tabs(e)) && push!(tabs(e), path)
+  (issettings(e) || path in tabs(e)) && return e
+  s = state_of(e, InTab)
+  i = isempty(s.into) || path == s.into ? nothing : findfirst(==(s.into), tabs(e))
+  # A step back or forward only undoes or does again a change of page in the tab
+  i !== nothing && s.step && get(s.came, s.into, "") != path && get(s.came, path, "") != s.into && (i = nothing)
+  if i !== nothing && (tabbable(path) || isdir(path))
+    tabs(e)[i] = path
+    s.step || (s.came[path] = s.into)
+    s.into = path   # a page that it opens in turn, as a blog's folder opens its Readme, takes the same tab
+    return e
+  end
+  tabbable(path) && push!(tabs(e), path)
   e
 end
 
 "Close the tabs of files that have gone from the Mac and that the window has no page of, as when another app deleted one"
-drop_gone_tabs!(e) = filter!(p -> p == e.buf.path || isremote(p) || showable(e, p) || news_tab(p), tabs(e))
+drop_gone_tabs!(e) = filter!(p -> p == e.buf.path || isremote(p) || showable(e, p) || isdir(p), tabs(e))
 
 """
 Take the tab of the file that shows out of the tabs, and give the tab that
@@ -174,12 +206,45 @@ end
 @def mutable struct TabLabel <: SemanticUI
   path::String = ""
   close::Any = nothing   # its ×, made the first time the mouse is over the tab
+  files::Any = nothing   # the name of its folder that opens the folder's files, made the first time it's the tab of the file that shows: see `TabFiles`
 end
 
 "The × at the right end of a tab, while the mouse is over the tab. A click on it closes the tab."
 @def mutable struct TabClose <: SemanticUI
   path::String = ""
 end
+
+"""
+The name of the folder under the file's name in the tab of the file that
+shows. A click on it opens the folder's files inside the tab, and another
+click closes them. It's darker while they're open.
+"""
+@def mutable struct TabFiles <: SemanticUI
+  words::String = ""   # the folder's name, as `tab_place` gives it
+end
+
+"True when the window shows the file of a tab, so that tab holds the folder's files"
+tab_holds_files(e) = e.buf.path in tab_rows(e)
+
+"Open the folder's files inside the tab of the file that shows, or close them. Closed, they give the page the keyboard back."
+toggle_tab_files!(e) = begin
+  s = state_of(e, TabsState)
+  s.files = !s.files
+  w = window_of(e)
+  !s.files && w !== nothing && w.focus === file_tree(e) && focus(e)
+  e
+end
+
+describe(c::TabFiles) = begin
+  open = state_of(editor(c), TabsState).files
+  # Room over and under its words, so it's easy to click: a Text is only as tall as its capitals
+  Box(padding(0px, TAB_LINE_PAD), name="Folder files", label(c.words, 12px, color=ishovered(c) ? colours.ink : open ? colours.dim : colours.faint))
+end
+
+cursor(::TabFiles) = :hand
+tip(c::TabFiles) = state_of(editor(c), TabsState).files ? "Hide the folder's files" : "Show the folder's files"
+onkey(c::TabFiles, ev::KeyPress{Keys.mouse_left}) = (click_starts!(c, ev); handled)
+onkey(c::TabFiles, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> toggle_tab_files!(editor(c)), c, ev)
 
 "The tabs' list. It's a tree with no groups, so the keys and the clicks that work in the sidebar's tree of files work in it too."
 tab_tree(e) = node!(() -> Tree.ListTree(guides=true, frame=false, arrows=false, onchoose=item -> choose_tab!(e, item.firstchild.path)), e, :tab_tree)
@@ -192,13 +257,34 @@ const TAB_H = 46px
 
 TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
 
-# The list makes each tab's row `TAB_H` tall, and shades the tab of the file that shows, and the tab that the mouse is over
+# The list makes each tab's row `TAB_H` tall, and shades the tab of the file that shows, and the tab that the mouse is over.
+# The tab of the file that shows is a card with the folder's files under its row, while they're open.
 Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
   row = Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
             background(item === tree.focused ? colours.active : Tree.hovered(item) ? colours.hover : clear),
             Box(width(grow=grow), height(grow=grow), describe!(item.firstchild)))
   row.from = item
-  row
+  e = editor(item.firstchild)
+  item === tree.focused && state_of(e, TabsState).files || return row
+  Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD), name="Tab files",
+    row, tab_files(e)...)
+end
+
+const TAB_CARD_PAD = 3px   # between the edge of the card of a tab that holds the folder's files and its row
+
+"""
+What the tab of the file that shows holds under its row, while the folder's
+files are open: the folder's path, the line that a kind of folder puts over
+its list, and the list of the folder's files.
+"""
+tab_files(e) = begin
+  room = panel_w(e) - 2TAB_LIST_X - 2TAB_CARD_PAD
+  own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d))
+  list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, padding(0px, 0px, 4px, 0px),
+                                       describe!(fill_tree!(e, file_tree(e)))) : own.list
+  (Row(width(grow=grow), height(26px), padding(8px, 0px), Alignment.Center, clip=true, name="Folder", folder_trail(e, room - 16px)...),
+   (own.bar === nothing ? () : (own.bar,))...,
+   list)
 end
 
 "The name of the tab of `path`: the file's name, or the last name of the address of a page from a web server. A new tab has no file."
@@ -218,10 +304,13 @@ describe(l::TabLabel) = begin
   over = Tree.hovered(l.parent)
   over && l.close === nothing && (l.close = own!(l, TabClose()))
   over && (l.close.path = l.path)
+  # The tab's own name of the folder, so the mouse over it is over this tab
+  shows && l.files === nothing && (l.files = own!(l, TabFiles()))
   closer = over && isempty(shortcut)
   folder = tab_folder(e, l.path)
-  # A folder with a tab is a folder of news
-  icon = isempty(l.path) ? "plus-lg" : !isempty(web_address(l.path)) ? "globe" : isdir(l.path) ? "newspaper" : file_icon(l.path)
+  # A folder with a tab is a folder of news, or a folder whose page took the place of a page in its tab
+  icon = isempty(l.path) ? "plus-lg" : !isempty(web_address(l.path)) ? "globe" :
+         isdir(l.path) ? (object(e, l.path) isa NewsDirectory ? "newspaper" : "folder") : file_icon(l.path)
   # The × has its middle where the last dot has its middle, so it shows in the dot's place: the row's end has less room while it shows.
   # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right.
   Row(width(grow=grow), height(grow=grow), padding(0px, closer ? 10px + 3px - 9px : 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
@@ -231,7 +320,7 @@ describe(l::TabLabel) = begin
       Row(Alignment.Center, child_gap=6px,
         Box(label(tab_name(l.path), 14px, color=colours.ink, weight=shows ? "Semibold" : "")),
         (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...),
-      tab_line(e, l.path)...),
+      tab_line(e, l.path, shows ? l.files : nothing)...),
     tab_marks(e, l.path)...,
     # While ⌘ is held, the keys that show the tab take the place of the × and the dots
     (!isempty(shortcut) ? (Box(label(shortcut, 12px, color=colours.dim)),) :
@@ -240,24 +329,28 @@ describe(l::TabLabel) = begin
 end
 
 """
-What the line under the name of the tab of `path` says. For a file in a git
-repository with changes since the last commit: how many lines are new, in
+What the line under the name of the tab of `path` says: the folder that its
+file is in, or the site of a page from a web server. For a file in a git
+repository with changes since the last commit, how many lines are new, in
 green, how many went, in red, and the names of the parts of the file that
-changed. For any other file: the folder that it's in. For a page from a web
-server: its site. A new tab has no line, so its name is in the middle.
+changed come after that. In the tab of the file that
+shows, `folder` is the name of the folder that opens the folder's files: see
+`TabFiles`. A new tab has no line, so its name is in the middle.
 """
-tab_line(e, path) = begin
+const TAB_LINE_PAD = 4px   # over and under the folder's name under a tab's name
+
+tab_line(e, path, folder=nothing) = begin
   isempty(path) && return ()
-  under(words, color=colours.faint) = (Box(label(words, 12px; color)),)
   at = web_address(path)
-  isempty(at) || return under(Remote.trail(at)[1][1])
-  c = file_changes(e, path)
-  (c === nothing || c.added + c.removed == 0) && return under(tab_place(path))
+  words = isempty(at) ? tab_place(path) : Remote.trail(at)[1][1]
+  # The words have the same room in every tab, so the name over them is in the same place
+  place = folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder)
+  c = isempty(at) ? file_changes(e, path) : nothing
+  (c === nothing || c.added + c.removed == 0) && return (place,)
   tally(n, sign, kind) = n == 0 ? () : (Box(label("$sign$n", 12px, color=git_colour(kind), weight="Medium")),)
-  words = c.new ? "new file" : join(c.parts, ", ")
-  (Row(Alignment.Center, child_gap=5px, name="Changes",
-     tally(c.added, "+", :added)..., tally(c.removed, "−", :deleted)...,
-     (isempty(words) ? () : (Box(label(words, 12px, color=colours.dim)),))...),)
+  said = c.new ? "new file" : join(c.parts, ", ")
+  (Row(Alignment.Center, child_gap=5px, name="Changes", place, tally(c.added, "+", :added)..., tally(c.removed, "−", :deleted)...,
+       (isempty(said) ? () : (Box(label(said, 12px, color=colours.dim)),))...),)
 end
 
 """
@@ -381,11 +474,14 @@ own_scroll!(s) = (getfield(s, :state) === nothing && (s.offset = 0px); s)
 "The most of the sidebar's height that the tabs take, as a part of the window's height. More tabs scroll."
 const TABS_MOST = 0.45
 
+const TAB_LIST_X = 8px   # between the sidebar's edges and its tabs
+
 """
 The tabs at the top of the sidebar, with a line under them, or nothing when no
 tab is open. When they need more room than `TABS_MOST` of the window, they
 scroll, and the tab of the file that shows comes into sight when another file
-shows.
+shows. While the tab of the file that shows holds the folder's files, the tabs
+have the whole sidebar, and scroll when they need more room than that.
 """
 tab_list(e) = begin
   rows = tab_rows(e)
@@ -394,9 +490,21 @@ tab_list(e) = begin
   tree = fill_tabs!(e, tab_tree(e))
   high = TAB_H
   pad = 8px
+  scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_scroll)
+  if tab_holds_files(e)
+    # The list of files scrolls with the tabs: see `files_scroll`
+    e.nodes[:files_in] = (scroll=scroll, first=tree, gap=pad)
+    at = findfirst(==(e.buf.path), rows)
+    if state_of(e, TabsState).shown != e.buf.path
+      scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad); state_of(e, TabsState).shown = e.buf.path) :
+                              redraw_in!(e, 0)
+    end
+    list = Column(width(grow=grow), Alignment.Start, padding(pad, TAB_LIST_X, pad, TAB_LIST_X), with_theme(() -> describe!(tree), panel_theme()))
+    return (Box(width(grow=grow), height(grow=grow), Alignment.Start, name="Tabs", reuse!(scroll, list)),)
+  end
+  delete!(e.nodes, :files_in)
   needs = high * length(rows) + 2pad + 1px   # with the line under the tabs, which takes room in their box
   room = max(high + 2pad, (window_size(e)[2] - above_page(e)) * TABS_MOST)
-  scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_scroll)
   at = findfirst(==(e.buf.path), rows)
   if needs > room && at !== nothing && state_of(e, TabsState).shown != e.buf.path
     # The scroll knows how tall it is once it has been laid out, so a scroll that's new waits a frame
@@ -407,25 +515,26 @@ tab_list(e) = begin
       redraw_in!(e, 0)
     end
   end
-  list = Column(width(grow=grow), Alignment.Start, padding(pad, 8px, pad, 8px),
+  list = Column(width(grow=grow), Alignment.Start, padding(pad, TAB_LIST_X, pad, TAB_LIST_X),
                 with_theme(() -> describe!(tree), panel_theme()))
   (Box(width(grow=grow), height(min(needs, room)), Alignment.Start, name="Tabs", border(1px, :solid, colours.line)[:bottom],
        needs > room ? reuse!(scroll, list) : list),)
 end
 
-"Show the sidebar, if it's hidden, and give it the keyboard"
+"Show the sidebar, if it's hidden, and give its list of files the keyboard. The tab of the file that shows opens to show the list."
 focus_panel!(e) = begin
   e.panel || toggle_panel!(e)
+  tab_holds_files(e) && (state_of(e, TabsState).files = true)
   focus(file_tree(e))
 end
 
 """
 The sidebar keeps its width as it slides in and out from the left edge of the
-window, so only its right part shows while it's partly out. At its top are the
-tabs of the files that are open. Under them, it lists the folder's files, and
-under each file that's open in the list, that file's headings and components.
-In agent mode it's dark, on the window's glass, as the agent's pane beside
-it is, with a line between the two.
+window, so only its right part shows while it's partly out. It holds the tabs
+of the files that are open. The tab of the file that shows holds the folder's
+files and its path: see `TabFiles`. While no tab is the file that shows, the
+folder's files are under the tabs, with no path over them. In agent mode it's dark, on the window's glass, as the
+agent's pane beside it is, with a line between the two.
 """
 describe(s::Sidebar) = (dark = agent_shows(editor(s)); with_pane_colours(() -> sidebar_view(s, dark), dark))
 
@@ -433,21 +542,24 @@ sidebar_view(s::Sidebar, dark::Bool) = begin
   e = editor(s)
   wide = panel_w(e)
   shows = wide * opened(e)
-  # A folder shows as a tree of its files, unless code from the startup page lists it another way, as a folder of emails is listed
-  own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d))
-  list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, padding(0px, 8px, 12px, 8px),
-                                       with_theme(() -> describe!(fill_tree!(e, file_tree(e))), panel_theme())) : own.list
   own_scroll!(e.files_scroll)   # the tabs' scroll comes and goes over it
+  tabs = tab_list(e)   # the files that are open
+  # The tab of the file that shows holds the folder's files. Else they're under the tabs.
+  folder = tab_holds_files(e) ? () : begin
+    # A folder shows as a tree of its files, unless code from the startup page lists it another way, as a folder of emails is listed
+    own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d))
+    list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, padding(0px, 8px, 12px, 8px),
+                                         with_theme(() -> describe!(fill_tree!(e, file_tree(e))), panel_theme())) : own.list
+    ((own.bar === nothing ? () : (own.bar,))...,
+     reuse!(e.files_scroll, list))
+  end
   Row(fixed(shows), height(grow=grow), Alignment.Start, clip=true,
     Column(fixed(wide), height(grow=grow), Alignment.Start, background(dark ? clear : colours.panel), name="Files",
            border(1px, :solid, dark ? on_glass(0.1) : colours.line)[:right], offset_x=shows - wide,
       (dark ? (PaneColours(on=true, across=true),) : ())...,   # it's drawn with the panes' colours too: see `PaneColours`
       Box(width(grow=grow), height(max(above_page(e), SIDE_GAP) - (dark ? 1px : 0px))),   # under the top bar
-      tab_list(e)...,                            # the files that are open, over the folder
-      Row(width(grow=grow), height(30px), padding(16px, 0px), Alignment.Center, clip=true, name="Folder",
-        folder_trail(e, wide - 32px)...),
-      (own.bar === nothing ? () : (own.bar,))...,
-      reuse!(e.files_scroll, list),
+      tabs...,
+      folder...,
       (dark ? (PaneColours(on=false, across=true),) : ())...))
 end
 

@@ -1,12 +1,11 @@
-# The sidebar: the rows of the file finder's list, the parts of a page that have changes that aren't saved, the sidebar's edge and the folder at its top
+# The sidebar: the rows of the file finder's list, the files and folders of its list, the headings and components of a page, the sidebar's edge and the folder at its top
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe add_child! detach! window_of focus handled ishovered cursor Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe add_child! detach! window_of focus handled ishovered cursor Icon rect
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../markdown" Kind Line classify
 @use "../blocks/sheet" parts shown
-@use "../merge" changes
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use "../base" exports...
 @use "../files/file_view" exports...
@@ -24,11 +23,11 @@
 @use "./finder" exports...
 @use "./recent" recent_name
 @use "./commands" TreeTook
-@use "./showed_before" ignored_shown input
+@use "./showed_before" ignored_shown input in_tab!
 
 export COMPONENTS, LAYOUTS, PanelEdge, SIDEBAR_GUIDES, SIDEBAR_ICONS, TRAIL_ARROW, TRAIL_GAP,
-       TRAIL_PAD, TRAIL_SIZE, TrailName, chose!, edited, edited_entries, go_entry!, goes, outline!,
-       page_elsewhere, panel_edge, show_folder!, show_open_file!, trail_names, SidebarTree, items
+       TRAIL_PAD, TRAIL_SIZE, TrailName, chose!, go_entry!, goes, page_elsewhere, panel_edge, show_folder!, trail_names,
+       SidebarTree, items, files_scroll
 
 # --- the sidebar --------------------------------------------------------------------------
 
@@ -58,28 +57,16 @@ onmouse(r::FileRow, ::MouseMove) = (editor(r).picked = r.finder; handled)
 
 onkey(r::FileRow, ::KeyPress{Keys.mouse_left}) = picker_open!(editor(r), r.path)
 
-# The sidebar is a tree, UI.jl's ListTree. Each file of the folder is a group.
-# The items in it are the file's headings and its components: the sheets and
-# what its `ui` blocks show. A heading is a group too when it has smaller
-# headings or components under it. The tree keeps which groups are open and
-# which item the keyboard is on.
+# The sidebar is a tree, UI.jl's ListTree, of the folder's files and folders.
+# It lists no headings: the outline at the right of the page has them. The
+# tree keeps which item the keyboard is on.
 #
 # Each item starts with an icon that says what it is. The tree draws no arrows.
-# While the mouse is over a group, the group's icon is an arrow that shows
-# whether it's open, and a click on the icon opens or closes the group.
 
-"The icon that a file, a heading or a component starts with in the sidebar, in the place a tree has its arrow"
-mark(l, icon; size=13px) = begin
-  item = l.parent
-  # A file that's open and has nothing under it has no arrow, since there's nothing to open or close.
-  # A closed file might have headings, so it has one.
-  over = item isa Tree.ItemGroup && Tree.hovered(item) && (item.collapsed || any(c -> c isa Tree.TreeItem, item.children))
-  # The box never shrinks. A name too long for the sidebar would shrink it to its icon, and the
-  # arrow is narrower than the icon, so the name would move left when the mouse came over it.
-  Box(fixed(18px), height(grow=grow), Alignment.Center,
-    (isempty(icon) ? () : (Icon(over ? (item.collapsed ? "chevron-right" : "chevron-down") : icon,
-                                size=over ? 10px : size, color=colours.dim),))...)
-end
+"The icon that a file or a folder starts with in the sidebar"
+mark(l, icon; size=13px) =
+  # The box never shrinks, so a name too long for the sidebar doesn't shrink it to nothing
+  Box(fixed(18px), height(grow=grow), Alignment.Center, (isempty(icon) ? () : (Icon(icon, size=size, color=colours.dim),))...)
 
 describe(l::FileLabel) = begin
   e = editor(l)
@@ -108,66 +95,13 @@ describe(l::FileLabel) = begin
     (changed ? (Box(width(6px), height(6px), radius(3px), background(colours.dim)),) : ())...)
 end
 
-describe(l::EntryLabel) =
-  Row(width(grow=grow), height(grow=grow), padding(0px, 8px, 0px, 0px), child_gap=4px, clip=true, name="Entry",
-    mark(l, l.icon),
-    Box(width(grow=grow), Alignment.Start, label(l.title, 12px, color=l.line == 0 ? colours.faint : colours.dim)),
-    # A heading or a component whose lines have changes that aren't saved has a dot, as its file has
-    (edited(l) ? (Box(width(5px), height(5px), radius(2.5px), background(colours.dim)),) : ())...)
-
-# --- the parts of a page that have changes that aren't saved ----------------------------
+# --- the headings and the components of a page ---------------------------------------
 #
-# A file with changes that aren't saved has a dot beside its name in the
-# sidebar. Each heading and each component of that file whose own lines
-# changed has a dot too, so the sidebar shows where the changes are. A change
-# belongs to the nearest thing above it in the sidebar: a line in a component's
-# block belongs to the component, and any other line belongs to the heading
-# that it's under. A heading whose group is closed has a dot when anything in
-# the group changed. Lines that were taken away count for the line that's now
-# where they were. The dots go when the page is saved.
+# The outline at the right of the page lists the page's headings and its
+# components: the sheets and what its `ui` blocks show. The path in the top
+# bar and the context that an agent gets use them too.
 
-"""
-The first lines of the headings and the components of `b` that have changes
-which aren't saved. It's worked out once for each version of the text.
-"""
-edited_entries(e, b::Buffer) = begin
-  key = (:edited, b.path)
-  kept = get(e.nodes, key, nothing)
-  kept !== nothing && kept[1] == (b.version, b.saved) && return kept[2]::Set{Int}
-  found = Set{Int}()
-  if dirty(b)
-    entries, ks, n = outline(b), kinds(b), length(b.lines)
-    starts = [x.line for x in entries]
-    # A component's lines end where its block closes. A heading's go on to the next thing in the sidebar.
-    ends = [x.level == 7 ? something(findnext(k -> k.kind == Kind.fence, ks, x.line + 1), n) : n for x in entries]
-    for (_, new) in changes(b.disk, b.lines)
-      for i in (isempty(new) ? (clamp(first(new), 1, n):clamp(first(new), 1, n)) : new)
-        at = searchsortedlast(starts, i)
-        # Past the end of a component, the line belongs to the heading above the component
-        while at > 0 && i > ends[at]
-          at = something(findprev(k -> entries[k].level < 7, 1:at-1, at - 1), 0)
-        end
-        at > 0 && push!(found, starts[at])
-      end
-    end
-  end
-  e.nodes[key] = ((b.version, b.saved), found)
-  found
-end
-
-"True when the lines of this heading or component have changes that aren't saved. A closed group answers for all that's in it."
-edited(l::EntryLabel) = begin
-  e = editor(l)
-  b = get(e.buffers, l.path, nothing)
-  (b === nothing || l.line == 0 || !dirty(b)) && return false
-  found = edited_entries(e, b)
-  isempty(found) && return false
-  l.line in found && return true
-  item = l.parent
-  item isa Tree.ItemGroup && item.collapsed && any(inner -> inner.firstchild.line in found, items(item, hidden=true))
-end
-
-# The name that the sidebar gives each component of UI.jl, and its icon
+# The name that the outline gives each component of UI.jl, and its icon
 const COMPONENTS = Dict(
   "Checkbox" => ("Checkbox", "check2-square"), "Toggle" => ("Switch", "toggle-on"),
   "RadioGroup" => ("Radio buttons", "ui-radios"), "Dropdown" => ("Menu", "menu-button-wide"), "Select" => ("Menu", "menu-button-wide"),
@@ -179,7 +113,7 @@ const COMPONENTS = Dict(
   "AudioPlayer" => ("Sound", "music-note-beamed"), "VideoPlayer" => ("Video", "film"), "AudioRecorder" => ("Recorder", "mic"),
   "Mermaid" => ("Diagram", "diagram-3"))
 const LAYOUTS = ("Box", "Row", "Column", "Stack", "Scroll", "Text", "Image")
-"Every icon that the sidebar can show. The built app reads them all when it's made."
+"Every icon that the sidebar and the page's outline can show. The built app reads them all when it's made."
 const SIDEBAR_ICONS = unique(["eye", "eye-slash", "file-earmark-text", "chevron-right", "chevron-down", "puzzle",
                               ("type-h$n" for n in 1:6)..., (icon for (_, icon) in values(COMPONENTS))...,
                               (block_icon(T) for T in values(BLOCKS) if !isempty(block_icon(T)))...])
@@ -223,6 +157,24 @@ end
 outline(b::Buffer) = outline(b.lines, kinds(b), isempty(b.path) ? "" : dirname(b.path))
 
 """
+Put the caret on line `caret` of the page that shows, for the heading or the
+component that starts on `line`, with that line near the top of the window.
+The path in the top bar goes to a heading with this.
+"""
+go_entry!(e, line, caret) = begin
+  b = e.buf
+  b.reading = false
+  at = clamp(caret, 1, length(b.lines))
+  b.caret = b.anchor = settle(b, (at, length(b.lines[at])))
+  # The caret stays in a `columns` block that takes no room, so that the block shows its lines
+  column_fold(b, at) === nothing || (b.caret = b.anchor = b.stood = line_end(b, at))
+  # Put its first line near the top of the window rather than just on screen.
+  # The next frame does it, once it has laid out the file that's showing.
+  hold!(e, clamp(line, 1, length(b.lines)), 24px - PAGE_TOP)
+  e.blink = time()
+end
+
+"""
 The headings and the components of the file at `path`. A file that has been
 opened gives those of its text as it is now, with the changes that aren't
 saved. Any other file is read from the disk, and read again when it changes there.
@@ -255,7 +207,7 @@ items(parent; hidden=false, out=Tree.TreeItem[]) = begin
 end
 
 """
-Mark that the sidebar's tree took a key, like Return on a heading, which comes
+Mark that the sidebar's tree took a key, like Return on a file, which comes
 to the editor next, so that the editor doesn't take it too. The tree keeps a
 click that chose an item, so a click is never marked: the mark would stay,
 and the editor would leave out the next click or key, like a right-click.
@@ -268,147 +220,73 @@ end
 
 """
 A click on the name of a file shows the file in the page. A file that isn't
-Markdown is only shown: the page doesn't change it. A folder shows its own folders and files. A click on a heading or a
-component goes to it, and opens its file first if another file is showing.
-Return does the same for the item the keyboard is on. Each gives the keyboard
-to the text.
+Markdown is only shown: the page doesn't change it. A folder shows its own
+folders and files. Return does the same for the item the keyboard is on. A
+file gives the keyboard to the text. What shows takes the place of the file
+that showed, in its tab: see `in_tab!`.
 """
 choose!(e, item) = begin
   l = item.firstchild
-  o = l isa FileLabel ? object(e, l.path) : nothing
-  o isa AbstractDirectory && return (open!(e, o); chose!(e); nothing)
-  # A group's name shows what's in the group. Only its icon hides that.
-  item isa Tree.ItemGroup && (item.collapsed = false)
-  l.path == e.buf.path || (o === nothing ? open!(e, l.path) : open!(e, o))
+  o = object(e, l.path)
+  o isa AbstractDirectory && return (in_tab!(() -> open!(e, o), e); chose!(e); nothing)
+  l.path == e.buf.path || in_tab!(() -> o === nothing ? open!(e, l.path) : open!(e, o), e)
   focus(e)
   chose!(e)
-  (l isa EntryLabel && l.line > 0) || return
-  go_entry!(e, l.line, l.caret)
+  nothing
 end
 
-"""
-Put the caret on line `caret` of the page that shows, for the heading or the
-component that starts on `line`, with that line near the top of the window.
-"""
-go_entry!(e, line, caret) = begin
-  b = e.buf
-  b.reading = false
-  at = clamp(caret, 1, length(b.lines))
-  b.caret = b.anchor = settle(b, (at, length(b.lines[at])))
-  # The caret stays in a `columns` block that takes no room, so that the block shows its lines
-  column_fold(b, at) === nothing || (b.caret = b.anchor = b.stood = line_end(b, at))
-  # Put its first line near the top of the window rather than just on screen.
-  # The next frame does it, once it has laid out the file that's showing.
-  hold!(e, clamp(line, 1, length(b.lines)), 24px - PAGE_TOP)
-  e.blink = time()
-end
-
-"Put the headings and the components of a file in its group, when they aren't the ones that it has"
-outline!(e, group) = begin
-  path = group.firstchild.path
-  found = outline(e, path)
-  found == get(e.nodes, (:outline, path), nothing) && return
-  e.nodes[(:outline, path)] = found
-  old = items(group, hidden=true)
-  labels = [item.firstchild for item in old]
-  if !isempty(found) && length(labels) == length(found) &&
-     all(l.level == x.level && l.title == x.title && l.icon == x.icon for (l, x) in zip(labels, found))
-    # The same ones on other lines, as when a line is typed above them
-    foreach((l, x) -> (l.line = x.line; l.caret = x.caret), labels, found)
-    return
-  end
-  closed = Set((item.firstchild.level, item.firstchild.title) for item in old if item isa Tree.ItemGroup && item.collapsed)
-  foreach(detach!, [item for item in group.children if item isa Tree.TreeItem])
-  # A file with no headings or components has nothing under it
-  isempty(found) && return
-  # Each one goes in the nearest heading above it that is bigger
-  above = Any[(0, group)]
-  for (k, x) in enumerate(found)
-    while above[end][1] >= x.level
-      pop!(above)
-    end
-    label = EntryLabel(path=path, line=x.line, level=x.level, title=x.title, icon=x.icon, caret=x.caret)
-    if k < length(found) && found[k+1].level > x.level
-      item = Tree.ItemGroup(label)
-      item.collapsed = (x.level, x.title) in closed
-      add_child!(above[end][2], item)
-      push!(above, (x.level, item))
-    else
-      add_child!(above[end][2], Tree.Item(label))
-    end
-  end
-end
-
-"The item for where the caret is: the last heading or component above it that shows, or its file"
-here(e, tree) = begin
-  i = findfirst(group -> group.firstchild.path == e.buf.path, collect(tree.children))
-  i === nothing && return nothing
-  group = collect(tree.children)[i]
-  (!(group isa Tree.ItemGroup) || group.collapsed) && return group
-  at = findlast(item -> 0 < item.firstchild.line <= e.buf.caret[1], items(group))
-  at === nothing ? group : items(group)[at]
-end
+"The item of the file that shows, or nothing when the sidebar doesn't list it"
+here(e, tree) = (i = findfirst(item -> item.firstchild.path == e.buf.path, collect(tree.children));
+                 i === nothing ? nothing : collect(tree.children)[i])
 
 "What a window keeps of the tree in its sidebar, between frames"
 @def mutable struct SidebarTree
-  open::Union{Nothing,Tree.TreeItem} = nothing   # the item of the file that shows, whose group the sidebar last opened, or nothing
-  at::Union{Nothing,Tree.TreeItem} = nothing     # the item that the tree marked in the last frame, or nothing
+  at::Union{Nothing,Tree.TreeItem} = nothing   # the item that the tree marked in the last frame, or nothing
 end
 
-"""
-Open the group of the file that shows, so the sidebar lists its headings, and
-close the group of the file that showed before. It's done once each time
-another file shows, and the first time the sidebar lists the file. Between
-those times, a click on a file's icon opens or closes its group, and the group
-stays as the click left it.
-"""
-show_open_file!(e, tree) = begin
-  listed = collect(tree.children)
-  i = findfirst(item -> item.firstchild.path == e.buf.path, listed)
-  shown = i === nothing ? nothing : listed[i]
-  kept = state_of(e, SidebarTree)
-  before = kept.open
-  shown === before && return
-  before isa Tree.ItemGroup && (before.collapsed = true)
-  shown isa Tree.ItemGroup && (shown.collapsed = false)
-  kept.open = shown
-end
-
-"Make the sidebar's tree show the folder's files and the headings of each file that's open in it"
+"Make the sidebar's tree list the folder's files and folders"
 fill_tree!(e, tree) = begin
   tree.guides = SIDEBAR_GUIDES
-  if [group.firstchild.path for group in tree.children] != e.listed
-    kept = Dict(group.firstchild.path => group for group in tree.children)
+  # A file that had its headings under it, in a window from before they went to the outline, is listed again
+  if [item.firstchild.path for item in tree.children] != e.listed || any(item -> item isa Tree.ItemGroup, tree.children)
+    kept = Dict(item.firstchild.path => item for item in tree.children if !(item isa Tree.ItemGroup))
     foreach(detach!, collect(tree.children))
-    for p in e.listed
-      add_child!(tree, get(kept, p) do
-        delete!(e.nodes, (:outline, p))   # a new group has no headings in it yet
-        # A file that isn't Markdown has no headings to list
-        isfile(p) && ismarkdown(p) ? Tree.ItemGroup(FileLabel(path=p)) : Tree.Item(FileLabel(path=p))
-      end)
-    end
-  end
-  show_open_file!(e, tree)
-  for group in tree.children
-    group isa Tree.ItemGroup && !group.collapsed && outline!(e, group)
+    foreach(p -> add_child!(tree, get(() -> Tree.Item(FileLabel(path=p)), kept, p)), e.listed)
   end
   ended_rename!(e)
   w = window_of(e)
   shown = items(tree)
   if w === nothing || w.focus !== tree
-    # While the text has the keyboard, the tree marks where the caret is
+    # While the text has the keyboard, the tree marks the file that shows
     tree.focused = here(e, tree)
   elseif !any(item -> item === tree.focused, shown)
     tree.focused = something(here(e, tree), get(shown, 1, nothing), Some(nothing))
   elseif tree.focused !== state_of(e, SidebarTree).at
-    # An arrow key moved to another item. Keep it in sight.
-    high = Tree.ROW_HEIGHT   # the height of a row while the theme's text has its usual size, as the sidebar's has
-    row = findfirst(item -> item === tree.focused, shown)
-    scroll_into_view!(e.files_scroll, high * (row - 1), high * row)
+    # An arrow key moved to another item. Keep it in sight, in the scroll that holds the list.
+    held = get(e.nodes, :files_in, nothing)
+    s, first, gap = held === nothing ? (e.files_scroll, tree, 0px) : (held.scroll, held.first, held.gap)
+    r, at = rect(tree.focused), rect(first)
+    if r === nothing || at === nothing
+      high = Tree.ROW_HEIGHT   # the height of a row while the theme's text has its usual size, as the sidebar's has
+      row = findfirst(item -> item === tree.focused, shown)
+      scroll_into_view!(s, high * (row - 1), high * row)
+    else
+      # How far down the scroll's content the row is: the first node in the content is `gap` from its top
+      top = r.top - at.top + gap
+      scroll_into_view!(s, top, top + r.height)
+    end
   end
   state_of(e, SidebarTree).at = tree.focused
   tree
 end
+
+"""
+The scroll that holds the sidebar's list of files: the tabs' scroll, while the
+tab of the file that shows holds the list, or else the list's own. While the
+tabs' scroll holds it, `e.nodes[:files_in]` has that scroll, the first node in
+it and how far that is from the top of what it scrolls.
+"""
+files_scroll(e) = (held = get(e.nodes, :files_in, nothing); held === nothing ? e.files_scroll : held.scroll)
 
 "The colours of the sidebar's tree"
 panel_theme() = Theme(size=Tree.LABEL_SIZE, surface=colours.panel, text=colours.ink, dim=colours.dim, line=colours.line,
@@ -522,7 +400,8 @@ describe(t::TrailName) =
 
 cursor(t::TrailName) = goes(t) ? :hand : :arrow
 
-onkey(t::TrailName, ::KeyPress{Keys.mouse_left}) = goes(t) ? (open_folder!(editor(t), t.path); handled) : nothing
+# The folder's page shows in the tab that holds the path: see `in_tab!`
+onkey(t::TrailName, ::KeyPress{Keys.mouse_left}) = goes(t) ? (e = editor(t); in_tab!(() -> open_folder!(e, t.path), e); handled) : nothing
 
 """
 Open the folder at `path` in the page: its own page, like the home folder's,

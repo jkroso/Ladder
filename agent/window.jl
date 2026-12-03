@@ -87,7 +87,7 @@ is_reply(path::AbstractString) = endswith(path, REPLY_NAME) && basename(path) ==
 
 # --- the window in agent mode ---
 
-"The outline of the page, at the right of the window in agent mode. `folded` holds each heading whose own headings are hidden."
+"The outline of the page, at the right of the window. `folded` holds each heading whose own headings are hidden."
 @def mutable struct OutlinePane <: SemanticUI
   folded::Set{Tuple{Int,String}} = Set{Tuple{Int,String}}()
   rows::Dict{Int,Any} = Dict{Int,Any}()

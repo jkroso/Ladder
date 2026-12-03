@@ -26,6 +26,7 @@ const notes = joinpath(dir, "notes.md")
 write(notes, "# Notes\n\n```julia\n$LONG\n```\n")
 
 const e = K.build_editor(file)
+e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 700px))
 const Vec2 = typeof(w.mouse)   # a place in the window, or a move of two fingers
 const (; frames, typed, key, shot) = drive(w)
@@ -60,8 +61,8 @@ middle(i) = round(Int, K.num(e.origin[2] + K.item(e, i).top + K.item(e, i).tall 
 
 @testset "a long line of code wraps at the edge of the window, one indent further in than it starts" begin
   @test e.wrap && K.wraps(e)
-  # A file of code takes all the room the window has, not the width of a page
-  @test K.num(e.width) ≈ 1000 - 2K.num(K.PAGE_X) - K.num(K.gutter(e)) atol=1
+  # A file of code takes all the room the window has beside its outline, not the width of a page
+  @test K.num(e.width) ≈ 1000 - K.num(K.right_room(e)) - 2K.num(K.PAGE_X) - K.num(K.gutter(e)) atol=1
   f = long()
   @test length(f.lines) >= 2
   space = K.measure(K.face(e, K.kinds(e.buf)[2]), " ")
@@ -175,7 +176,7 @@ end
   @test !K.numbers(e) && K.gutter(e) == 0px
   # The code still starts at the left of the page, with only the page's margin beside it
   @test K.num(e.origin[1]) ≈ K.num(K.PAGE_X) atol=1
-  @test K.num(e.width) ≈ 1000 - 2K.num(K.PAGE_X) atol=1
+  @test K.num(e.width) ≈ 1000 - K.num(K.right_room(e)) - 2K.num(K.PAGE_X) atol=1
   shot("no numbers")
   K.numbers!(e, true); frames()
   @test K.num(e.origin[1]) ≈ K.num(K.PAGE_X) + K.num(K.gutter(e)) atol=1

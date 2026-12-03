@@ -161,6 +161,11 @@ names_match() = sort(K.page_bounds(e), by=x -> (x.at, x.name)) == sort(K.read_na
   @test count(x -> x.at[1] > at + 41, K.page_bounds(e)) == after
   K.undo!(b)
   @test names_match()
+  # Three quotes that open a string make the code after them words of it, and the names come back when they go
+  K.edit!(b, (at + 40, 0), (at + 40, 0), "\"\"\"\n")
+  @test names_match() && count(x -> x.at[1] > at + 41, K.page_bounds(e)) == 0
+  K.undo!(b)
+  @test names_match() && count(x -> x.at[1] > at + 40, K.page_bounds(e)) == after
   foreach(_ -> K.undo!(b), 1:5)
   @test b.lines == K.text(long) && names_match()
 end

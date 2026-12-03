@@ -517,6 +517,22 @@ read_parts(lines::Vector{String}, start::Int) = begin
   push!(parts, NamesPart(from, from, r.found[taken+1:end]))
 end
 
+"""
+True when the Julia code of `lines` ends inside a string or a comment of
+several lines that it opens and doesn't close. The code after the lines is
+then words of it. A block that's half typed, like `function f(a,`, doesn't
+count: the code after it is still read as code.
+"""
+ends_open(lines::Vector{String}) = begin
+  s = Syntax.ParseStream(join(lines, '\n'))
+  try
+    Syntax.parse!(s, rule=:all)
+  catch
+    return true
+  end
+  any(d -> startswith(d.message, "unterminated"), s.diagnostics)
+end
+
 "The names of the parts, each with the lines that it has now"
 part_names(parts::Vector{NamesPart}) = begin
   found = Bound[]
@@ -545,6 +561,9 @@ file_bounds(e, b::Buffer) = begin
     z = searchsortedlast(starts, min(m - tail + 1, m))
     from = ps[a].first
     to = z == length(ps) ? n : ps[z+1].first - 1 + n - m
+    # A string that the change leaves open, like the three quotes of a docstring, takes in the lines after it. Those
+    # lines are then read again too, as the names of the parts after the change were read with the string closed.
+    to < n && ends_open(lines[from:to]) && ((to, z) = (n, length(ps)))
     [ps[1:a-1]; read_parts(lines[from:to], from); [NamesPart(p.first + n - m, p.read, p.names) for p in ps[z+1:end]]]
   else
     read_parts(lines, 1)

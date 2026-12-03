@@ -1,6 +1,8 @@
-# Tests for which files the sidebar opens to show their headings. See
-# show_open_file! in main.jl. Run them with `julia -O0 --project=. test/sidebar_test.jl`.
-# They open files and click in a window that isn't on the screen.
+# Tests for the sidebar's list of files, which the tab of the file that shows
+# holds, and the dot beside its button. The list has no headings: the outline
+# at the right of the page has them, and test/outline_test.jl tests it. Run them with
+# `KIP_FROZEN=1 julia -O0 --project=. test/sidebar_test.jl`. They open files and
+# click in a window that isn't on the screen.
 
 @use Test: @test, @testset
 @use "../main" => K
@@ -20,7 +22,7 @@ write(joinpath(dir, "tool.jl"), "f(x) = x + 1\n")
 
 const e = K.build_editor(joinpath(dir, "a.md"))
 const w = Window(e, size=(900px, 700px))
-const (; frames, click) = drive(w, moved=2)
+const (; frames, click, key, at) = drive(w, moved=2)
 frames()
 
 "Show the sidebar, or hide it, and draw the window until the sidebar has finished its slide"
@@ -34,131 +36,118 @@ sidebar!() = begin
 end
 "The item of the file `name` in the sidebar"
 file(name) = only(item for item in K.file_tree(e).children if basename(item.firstchild.path) == name)
-"Is the group of the file `name` open, so the sidebar lists its headings?"
-isopen(name) = !file(name).collapsed
-"The headings that the sidebar lists, from the top"
-headings() = [item.firstchild.title for item in K.items(K.file_tree(e)) if item.firstchild isa K.EntryLabel]
-"Click the icon at the start of the row of the file `name`. It opens or closes the file's group."
-click_icon(name) = (r = rect(file(name).firstchild); click((r.left + 8px, r.top + r.height / 2)))
+"The names that the sidebar lists, from the top"
+listed() = [basename(item.firstchild.path) for item in K.items(K.file_tree(e))]
+flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+"The parts of the window that were drawn, last frame"
+drawn() = flat(rect(e))
+"The part of the window called `name` that was drawn, or nothing"
+named(name) = (found = [r for r in drawn() if hasproperty(r.from, :name) && r.from.name == name]; isempty(found) ? nothing : only(found))
+"True when the rows of the list of files were drawn, last frame"
+listing() = any(r -> hasproperty(r.from, :from) && r.from.from isa K.Tree.TreeItem && r.from.from.parent === K.file_tree(e), drawn())
+"The name of the folder in the tab of the file that shows, which opens the folder's files"
+folder_name() = only(item.firstchild.files for item in K.tab_tree(e).children if item.firstchild.path == e.buf.path)
+"A place near the start of the folder's name: the folder of the test has a long name, and the tab shows only its start"
+name_at() = (r = rect(folder_name()); (r.left + 10px, r.top + r.height / 2))
+"The row of the tab of `name`"
+tab(name) = rect(only(item for item in K.tab_tree(e).children if basename(item.firstchild.path) == name))
 
-@testset "the sidebar opens the file that shows the first time it opens" begin
+@testset "the tab of the file that shows holds the folder's files, closed at first" begin
   sidebar!()
-  @test isopen("a.md") && !isopen("b.md") && !isopen("c.md")
-  @test headings() == ["a.md", "Part of a.md"]
+  @test K.tab_holds_files(e) && !K.state_of(e, K.TabsState).files
+  @test !listing() && named("Folder") === nothing && named("Tab files") === nothing
+  # The tab names the file's folder under the file's name
+  mark = folder_name()
+  c, row = rect(mark), tab("a.md")
+  @test mark.words == K.tab_place(joinpath(dir, "a.md"))
+  @test K.num(c.top) >= K.num(row.top + row.height / 2) - 2 && K.num(c.top + c.height) <= K.num(row.top + row.height)
+  @test K.num(row.left) < K.num(c.left) < K.num(row.left) + 60
+  @test K.tip(mark) == "Show the folder's files"
+  # A click on it opens them in the tab, under the tab's row: the folder's path, then its files
+  click(name_at())
+  card = named("Tab files")
+  @test K.state_of(e, K.TabsState).files && listing() && card !== nothing
+  path, list, row = named("Folder"), rect(K.file_tree(e)), tab("a.md")
+  @test K.num(row.top) >= K.num(card.top) && K.num(row.top + row.height) <= K.num(path.top) < K.num(list.top)
+  @test K.num(list.top + list.height) <= K.num(card.top + card.height) && K.num(list.left) >= K.num(card.left)
+  @test K.tip(mark) == "Hide the folder's files"
 end
 
-@testset "another file that shows opens, and the old one closes" begin
-  K.open!(e, joinpath(dir, "b.md")); frames()
-  @test !isopen("a.md") && isopen("b.md")
-  @test headings() == ["b.md", "Part of b.md"]
-  # A link opens a file too
+@testset "the sidebar lists the folder's files, with no headings under them" begin
+  @test ["a.md", "b.md", "c.md", "tool.jl"] ⊆ listed()
+  @test all(item -> item.firstchild isa K.FileLabel && !(item isa K.Tree.ItemGroup), K.file_tree(e).children)
+  # The tree marks the file that shows
+  @test K.file_tree(e).focused === file("a.md")
+end
+
+"The names of the files of the tabs, from the top"
+tabbed() = basename.(K.tabs(e))
+
+@testset "a click on a file's name in the sidebar shows it in the same tab" begin
+  @test tabbed() == ["a.md"]
+  click(file("b.md").firstchild)
+  @test basename(e.buf.path) == "b.md" && K.file_tree(e).focused === file("b.md")
+  # b.md took the place of a.md in its tab, and the tab still holds the files, open
+  @test tabbed() == ["b.md"] && listing() && K.num(tab("b.md").top) >= K.num(named("Tab files").top)
+  # A link opens its file in a new tab
   K.follow!(e, "c.md"); frames()
-  @test !isopen("b.md") && isopen("c.md")
-end
-
-@testset "a click on a file's name in the sidebar opens it, and closes the old one" begin
+  @test basename(e.buf.path) == "c.md" && K.file_tree(e).focused === file("c.md") && tabbed() == ["b.md", "c.md"]
+  # A file that has a tab already shows in its own tab
+  click(file("b.md").firstchild)
+  @test basename(e.buf.path) == "b.md" && tabbed() == ["b.md", "c.md"]
+  K.choose_tab!(e, joinpath(dir, "c.md")); frames()
+  # In another tab, a click shows its file in that tab
   click(file("a.md").firstchild)
-  @test basename(e.buf.path) == "a.md"
-  @test isopen("a.md") && !isopen("c.md")
+  @test tabbed() == ["b.md", "a.md"]
+  # The arrow that goes back shows c.md in the same tab again, and the one that goes forward shows a.md
+  @test K.go_back!(e) && basename(e.buf.path) == "c.md" && tabbed() == ["b.md", "c.md"]
+  frames()
+  @test K.go_forward!(e) && basename(e.buf.path) == "a.md" && tabbed() == ["b.md", "a.md"]
+  frames()
+  K.go_back!(e); frames()
+  @test basename(e.buf.path) == "c.md"
 end
 
-@testset "a group that's closed by hand stays closed until another file shows" begin
-  click_icon("a.md")
-  @test !isopen("a.md")
-  frames(5)
-  @test !isopen("a.md")
-  # Another file that's opened by its icon stays open while the file that shows doesn't change
-  click_icon("c.md")
-  @test isopen("c.md")
-  frames(5)
-  @test isopen("c.md") && basename(e.buf.path) == "a.md"
+@testset "the folder's name closes the files again, and ⌘⇧\\ opens them with the keyboard in the list" begin
+  # The mouse over the folder's name is over its own tab, though the name was in another tab before
+  at(name_at()); frames()
+  item(name) = only(i for i in K.tab_tree(e).children if basename(i.firstchild.path) == name)
+  @test K.Tree.hovered(item("c.md")) && !K.Tree.hovered(item("b.md"))
+  click(name_at())
+  @test !K.state_of(e, K.TabsState).files && !listing()
+  key(Keys.backslash, Keys.cmd, Keys.shft)
+  @test K.state_of(e, K.TabsState).files && listing() && w.focus === K.file_tree(e)
+  # ↓ moves down the list, and keeps the row in sight
+  key(Keys.down)
+  @test K.file_tree(e).focused !== file("c.md")
+  # Closed, the files give the page the keyboard back
+  click(name_at())
+  @test !listing() && w.focus !== K.file_tree(e)
+  click(name_at())
+  @test listing()
 end
 
-@testset "a file that isn't Markdown has no headings, but the old file still closes" begin
-  K.open!(e, joinpath(dir, "b.md")); frames()
-  @test isopen("b.md")
-  K.open!(e, joinpath(dir, "tool.jl")); frames()
-  @test !isopen("b.md")
-  @test !(file("tool.jl") isa K.Tree.ItemGroup)
-end
+"The name of the folder at `path` in the path over the list, while it was drawn"
+trail(path) = only(n for n in values(e.nodes) if n isa K.TrailName && n.path == path && rect(n) !== nothing)
 
-@testset "a file that shows while the sidebar is hidden is open when the sidebar shows" begin
-  K.open!(e, joinpath(dir, "a.md")); frames()
-  sidebar!()
-  @test !e.panel
-  K.open!(e, joinpath(dir, "b.md")); frames()
-  sidebar!()
-  @test isopen("b.md") && !isopen("a.md")
-end
-
-@testset "a folder that the sidebar shows again opens the file that shows" begin
+@testset "a folder that the sidebar shows again lists its files" begin
   inner = mkpath(joinpath(dir, "inner"))
   write(joinpath(inner, "d.md"), "# d\n")
-  K.go_folder!(e, inner); frames()
-  @test basename(e.buf.path) == "b.md"
+  K.list_files!(e); frames()
+  # A click on a folder in the list lists its files, in the tab, and the page stays as it was
+  click(file("inner").firstchild)
+  @test listed() == ["d.md"] && basename(e.buf.path) == "c.md" && tabbed() == ["b.md", "c.md"] && listing()
+  # A click on the folder over it, in the path, shows that folder's page in the same tab
+  click(trail(dir))
+  @test e.buf.path == dir && tabbed() == ["b.md", basename(dir)] && K.tab_holds_files(e) && named("Tab files") !== nothing
+  # A folder's page that shows in another way has no tab, so its files are under the tabs, with no path over them
+  K.show_folder!(e, inner); frames()
+  path_drawn = any(r -> hasproperty(r.from, :name) && r.from.name == "Folder" && K.num(r.left) < K.num(K.panel_w(e)), drawn())
+  @test !K.tab_holds_files(e) && listing() && named("Tab files") === nothing && !path_drawn
+  list, tabs = rect(K.file_tree(e)), named("Tabs")
+  @test K.num(list.top) >= K.num(tabs.top + tabs.height)
   K.go_folder!(e, dir); frames()
-  @test isopen("b.md")
-end
-
-@testset "a heading or a component with changes that aren't saved has a dot" begin
-  write(joinpath(dir, "parts.md"), """
-  # Parts
-
-  Words under the first heading.
-
-  ## One
-
-  Words under One.
-
-  ```sheet
-  Width = 3
-  ```
-
-  Words after the sheet.
-
-  ### Inner
-
-  Words under Inner.
-
-  ## Two
-
-  Words under Two.
-  """)
-  K.go_folder!(e, dir); K.open!(e, joinpath(dir, "parts.md")); frames()
-  b = e.buf
-  line(text) = findfirst(startswith(text), b.lines)
-  type!(text, new) = (i = line(text); K.edit!(b, (i, 0), (i, length(b.lines[i])), new); K.touch!(e); frames())
-  "The titles of the headings and the components that have a dot"
-  dots() = [item.firstchild.title for item in K.items(file("parts.md"), hidden=true) if K.edited(item.firstchild)]
-  @test isempty(dots())
-  # A line under a heading marks that heading, and no other
-  type!("Words under Two", "New words under Two.")
-  @test dots() == ["Two"] && K.dirty(b)
-  # A line in a component's block marks the component. A line after the block marks the heading over it.
-  type!("Width = 3", "Width = 4")
-  @test dots() == ["Sheet", "Two"]
-  type!("Words after the sheet", "New words after the sheet.")
-  @test dots() == ["One", "Sheet", "Two"]
-  # A change in a group that's closed marks the heading of the group
-  type!("Words under Inner", "New words under Inner.")
-  @test dots() == ["One", "Sheet", "Inner", "Two"]
-  K.undo!(b); K.undo!(b); K.undo!(b); frames()
-  type!("Words under Inner", "New words under Inner.")
-  @test dots() == ["Inner", "Two"]
-  one = only(item for item in K.items(file("parts.md"), hidden=true) if item.firstchild.title == "One")
-  one.collapsed = true; frames()
-  @test K.edited(one.firstchild)
-  one.collapsed = false; frames()
-  @test !K.edited(one.firstchild)
-  # A line that's taken away marks the heading that it was under
-  K.undo!(b); K.undo!(b); frames()
-  @test isempty(dots())
-  i = line("Words under the first heading")
-  K.edit!(b, (i - 1, 0), (i, length(b.lines[i])), ""); K.touch!(e); frames()
-  @test dots() == ["Parts"]
-  # The dots go when the page is saved
-  K.save!(b); frames()
-  @test isempty(dots()) && !K.dirty(b)
+  @test ["a.md", "b.md", "c.md", "inner", "tool.jl"] ⊆ listed()
 end
 
 @testset "the dot beside the sidebar's button has room of its own, so the button keeps its size" begin
@@ -200,27 +189,4 @@ end
   K.forget_waiters!(e); frames()
   @test K.num(rect(button).width) == 30
   K.Agent.place[] = ""
-end
-
-@testset "a name too long for the sidebar stays where it is while its icon is an arrow" begin
-  e.panel || sidebar!()
-  long = "a-name-with-no-spaces-that-is-far-too-long-for-the-sidebar.md"
-  write(joinpath(dir, long), "# Top\n\nWords.\n\n## Part\n\nMore words.\n")
-  K.go_folder!(e, dir); frames()
-  "Where the icon of the row of the file `name` starts, how wide it is, and where the name starts"
-  parts(name) = begin
-    r = rect(file(name).firstchild)
-    while length(r.children) == 1; r = r.children[1]; end
-    (r.children[1].left, r.children[1].width, r.children[2].left)
-  end
-  move(x, y) = (w.mouse = typeof(w.mouse)(x, y); onmouse(w, MouseMove(Vec2{px}(x, y), w)); frames())
-  move(890px, 690px)
-  away = parts(long)
-  r = rect(file(long).firstchild)
-  move(r.left + 40px, r.top + r.height / 2)
-  @test K.Tree.hovered(file(long))
-  # The icon's box keeps its width, so the arrow doesn't pull the name to the left
-  @test parts(long) == away
-  # And the name starts where a short name starts
-  @test away == parts("b.md")
 end

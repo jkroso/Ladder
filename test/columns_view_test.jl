@@ -437,15 +437,17 @@ end
   close(w)
 end
 
-@testset "the sidebar's entry goes into the block" begin
+@testset "the outline's entry goes into the block" begin
   e, w = window("side.md", THREE)
   s, t = K.block_lines(e.buf, K.COLUMN_BLOCK, 1)
   entry = only(filter(en -> en.title == "Columns", K.outline(e.buf)))
   @test entry.line == s && entry.caret == s + 1
-  # A click on the entry does this: the caret is after the number, and the block shows its lines
-  label = K.EntryLabel(path=e.buf.path, line=entry.line, level=entry.level, title=entry.title, icon=entry.icon, caret=entry.caret)
-  K.choose!(e, (firstchild=label,))
-  K.tree_took!(e)   # the click itself comes to the page next, and takes this note away
+  # A click on its row in the outline at the right of the page puts the caret after the number, and the block shows its lines
+  frames(w)
+  flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+  row = only(r.from.from for r in flat(K.rect(e)) if hasproperty(r.from, :from) && r.from.from isa K.OutlineRow && r.from.from.title == "Columns")
+  at = K.rect(row)
+  click(w, (at.left + 60px, at.top + at.height / 2))
   frames(w)
   @test e.buf.caret == (s + 1, 1) && K.item(e, s + 1).content isa K.Flow && K.item(e, s + 1).content.kind == K.Kind.code
   @test length(columns(e).columns) == 3

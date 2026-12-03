@@ -203,6 +203,7 @@ const review = joinpath(humans, "Gene.review")
   write(review, "+++\ntitle = \"The Selfish Gene\"\nlink = \"https://en.wikipedia.org/wiki/The_Selfish_Gene\"\nrating = 4\npubDate = 1976-01-01\ndescription = \"Extends *Darwin's* theory\"\n+++\n\nGenes.\n")
   empty!(K.SITE_LISTS)
   e.panel = true
+  K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open
   frames()
   item(name) = only(i for i in K.file_tree(e).children if basename(i.firstchild.path) == name)
   # The sidebar lists the blog's folder. A click on Humans shows its Readme, with the list of the folder under it.
@@ -283,7 +284,7 @@ end
 @testset "a page of a blog looks as its site does" begin
   quotes = joinpath(canon, "Quotes.md")
   write(quotes, "Words.\n\n# Quotes\n\nMore words.\n")
-  e.panel = false   # so the window has more room than the site's text needs
+  e.panel = e.right = false   # so the window has more room than the site's text needs, with no sidebar and no outline
   Base.invokelatest(K.show_path!, e, quotes); frames()
   @test e.look == :site && K.body(e).family == K.SITE_FONT[] && K.colours.bg == K.SITE.bg
   all(isfile, K.SITE_FONT_FILES) && @test K.SITE_FONT[] == "Literata"
@@ -292,6 +293,7 @@ end
   it = only(it for it in e.layout if it.first == 3)
   @test it.content.lines[1].x > 100px
   shot("canon-quotes.png")
+  e.right = true
   # A terminal's file in the blog isn't a page of it: it has the theme's colours
   vt = joinpath(canon, "Terminal.vt")
   write(vt, "\e[1;31mred\e[0m and plain\r\n")

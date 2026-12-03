@@ -74,11 +74,14 @@ end
   @test e.buf.path == f && names(e) == ["a.md", "c.md", "b.md"]
   show!(e, w, f, "b.md")
   shot(w, "tabs.png")
-  # The tabs are at the top of the sidebar, over the folder's files, one under another
+  # The tabs are at the top of the sidebar, one under another. The tab of the file that shows holds the folder's files,
+  # under its row, once the name of its folder opens them.
+  K.state_of(e, K.TabsState).files = true; frames(w)
   rows = [rect(tab(e, n)) for n in ("a.md", "c.md", "b.md")]
   @test all(r -> r !== nothing, rows)
   @test rows[1].top < rows[2].top < rows[3].top
   @test rows[3].top < rect(K.file_tree(e)).top
+  K.state_of(e, K.TabsState).files = false
   @test rows[1].left < K.panel_w(e)
   # The tab of the file that shows is the one that's shaded
   @test K.tab_tree(e).focused === tab(e, "b.md")
@@ -271,15 +274,18 @@ end
   frames(w, 3)
   shot(w, "tabs-many.png")
   @test length(K.tabs(e)) == 30
-  # The tabs take a part of the window under the top bar, and the folder's files are under them
-  third = K.TOPBAR_H + (700px - K.TOPBAR_H) * K.TABS_MOST
+  # The tab of the file that shows holds the folder's files, so the tabs take the whole sidebar under the top bar
   last_row = rect(tab(e, "page 30.md"))
   @test last_row !== nothing
-  @test rect(K.file_tree(e)).top < third + 60px
   # The last tab, which shows, is in the part of the list that's in sight
   scroll = e.nodes[:tabs_scroll]
   @test scroll.offset > 0px
-  @test last_row.top + last_row.height <= third + 1px
+  @test last_row.top + last_row.height <= 700px + 1px
+  # While a folder's page shows, no tab holds the files, so the tabs take a part of the window and the files are under them
+  K.open_folder!(e, f); frames(w, 3)
+  third = K.TOPBAR_H + (700px - K.TOPBAR_H) * K.TABS_MOST
+  @test rect(K.file_tree(e)).top < third + 60px
+  K.open!(e, joinpath(f, "page 30.md")); frames(w, 3)
   # The first one shows, and the list scrolls back to it
   K.open!(e, joinpath(f, "page 1.md")); frames(w, 3)
   @test scroll.offset == 0px

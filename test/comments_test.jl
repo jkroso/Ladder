@@ -44,9 +44,10 @@ write(plain_page, "# Plain\n\nA page with no comment in it.\n")
 line_of(e, words) = findfirst(l -> occursin(words, l), e.buf.lines)
 cards(e) = [e.nodes[(:comment_card, k)] for k in eachindex(K.page_comments(e))]
 
-"An editor of `path` in a window `wide` px across, drawn"
-opened(path, wide) = begin
+"An editor of `path` in a window `wide` px across, drawn. The outline at the right is hidden, but with `outline`."
+opened(path, wide; outline=false) = begin
   e = K.build_editor(path)
+  e.right = outline
   w = Window(e, size=(wide * px, 800px))
   foreach(_ -> frame(w), 1:3)
   e, w
@@ -101,6 +102,14 @@ const (; frames, at, click) = drive(frames=3, moved=3, pressed=1)
   @test !e.plain && length(K.page_comments(e)) == 3
 end
 
+@testset "the cards keep clear of the outline at the right" begin
+  e, w = opened(page, 1200; outline=true)
+  @test K.outline_shows(e)
+  edge = 1200 - K.num(K.right_w(e))
+  boxes = [rect(c) for c in cards(e)]
+  @test length(boxes) == 3 && all(r -> K.num(r.left) > K.num(e.origin[1] + e.width) && K.num(r.left + r.width) <= edge, boxes)
+end
+
 @testset "a narrow window" begin
   e, w = opened(page, 860)
   # The text gets narrower and goes to the left, so the cards fit at its right
@@ -147,7 +156,7 @@ end
   w = Window(e, size=(1500px, 800px))
   foreach(_ -> frame(w), 1:3)
   @test K.comment_room(e) == 0px && isempty(K.page_comments(e))
-  @test K.num(K.text_left(e)) ≈ (1500 - K.num(e.width)) / 2
+  @test K.num(K.text_left(e)) ≈ (1500 - K.num(K.right_room(e)) - K.num(e.width)) / 2   # in the middle, beside the outline
   @test !haskey(e.nodes, :comments)
   # The markup of a comment in code is no comment, so it leaves no room for one
   code = joinpath(dir, "code.md")

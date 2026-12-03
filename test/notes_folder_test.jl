@@ -27,6 +27,7 @@ write(joinpath(dir, "plain", "page.md"), "# A page\n\n[[Other]]\n")
 write(joinpath(dir, "plain", "Other.md"), "# Other\n")
 
 const e = K.build_editor(home)
+K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's files, open: see test/sidebar_test.jl
 e.panel = true   # the sidebar is open, with no slide
 const w = Window(e, size=(1100px, 760px))
 const (; frames, at, click, shot) = drive(w, frames=3, pressed=1, latest=true)
