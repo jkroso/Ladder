@@ -230,17 +230,21 @@ end
   click(rect(button()))
 end
 
-@testset "a file that git doesn't keep yet shows each of its lines as new" begin
+@testset "a file that the last commit hasn't got has no diff button, as all of it is new" begin
   fresh = joinpath(repo, "fresh.md")
   write(fresh, "# Fresh\n\nA new page.\n")
   K.open!(e, fresh)
   again()
-  @test button() !== nothing
-  click(rect(button()))
-  frames()
-  gone = K.gone_now(e)
-  @test gone !== nothing && isempty(gone.after) && isempty(gone.above)
-  @test all(it -> K.is_new(gone, it), e.layout)
+  no_diff() = button() === nothing && !any(c -> K.works_here(e, Val(c)), (:show_changes_in_place, :next_change, :previous_change))
+  # git doesn't keep it yet, but the Commit button is there
+  @test K.commit_change(e, fresh) === :new
+  @test no_diff() && !isempty(K.commit_part(e))
+  # git adds it with the next commit
+  git("add", "fresh.md")
+  again()
+  @test K.commit_change(e, fresh) === :added
+  @test no_diff()
+  git("rm", "--cached", "-q", "fresh.md")
 end
 
 @testset "a file of code shows what changed beside its numbered lines" begin

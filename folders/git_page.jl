@@ -2482,13 +2482,20 @@ put_back_over(e) = begin
 end
 
 """
-The button of the top bar that shows what changed in the file since the last
-commit, while it has a change to commit. While what changed shows, the
-chevrons beside it go to the change before the caret and the next one, and
-if an agent changed the page, a button with an eye before it shows the
-agent's changes.
+True when the file that shows has a change since the last commit, and the last
+commit has the file. A file that git doesn't keep yet, or that it adds with
+the next commit, is all new: what changed in it would be the whole file.
 """
-diff_part(e) = commit_change(e, e.buf.path) === nothing ? () : begin
+has_diff(e) = commit_change(e, e.buf.path) === :changed
+
+"""
+The button of the top bar that shows what changed in the file since the last
+commit, while it has a change and the last commit has the file (see
+`has_diff`). While what changed shows, the chevrons beside it go to the change
+before the caret and the next one, and if an agent changed the page, a button
+with an eye before it shows the agent's changes.
+"""
+diff_part(e) = !has_diff(e) ? () : begin
   on = diffing(e)
   marks = on && !isempty(theirs(e)) ? (button(e, :marks, "eye"), Box(width(4px))) : ()
   (Row(Alignment.Center, name="Diff", marks..., button(e, :diff, "file-diff"),
@@ -2503,9 +2510,9 @@ for (action, by, half) in ((:previous_change, -1, :top), (:next_change, 1, :bott
 end
 push!(BLOCK_ICONS, "arrow-counterclockwise")
 
-works_here(e, ::Val{:show_changes_in_place}) = diffing(e) || commit_change(e, e.buf.path) !== nothing
-works_here(e, ::Val{:next_change}) = commit_change(e, e.buf.path) !== nothing
-works_here(e, ::Val{:previous_change}) = commit_change(e, e.buf.path) !== nothing
+works_here(e, ::Val{:show_changes_in_place}) = diffing(e) || has_diff(e)
+works_here(e, ::Val{:next_change}) = has_diff(e)
+works_here(e, ::Val{:previous_change}) = has_diff(e)
 
 "The diff of the text `was` of the file `file` to the text `now`, as `git diff` writes it, with the file's whole path"
 change_diff(file, was, now) = begin
