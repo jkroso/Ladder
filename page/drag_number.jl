@@ -11,14 +11,14 @@ export SCRUB_SPEEDUP, SCRUB_STEP, scrub_at, scrub_steps, underline_scrubs
 
 # --- a number that a drag changes ---------------------------------------------------------------
 #
-# A sum in a line of text that is one number, like !`l = 16m`, shows what it
-# comes to: 16m. So does a row of a sheet that is one number. A drag on that
-# value, to the right or to the left, makes the number bigger or smaller. Each
-# step of the drag writes the new number into the page's text, so every other
-# part that reads it follows while the mouse moves: the rows of the sheet
-# under that row, a chart of the sheet, and the sums in a line that use the
-# sum's name. ⇧ makes each step ten times as big. A click that doesn't move
-# puts the caret where a click puts it anywhere else.
+# A sum in a line of text or in a cell of a table that is one number, like
+# !`l = 16m`, shows what it comes to: 16m. So does a row of a sheet that is one
+# number. A drag on that value, to the right or to the left, makes the number
+# bigger or smaller. Each step of the drag writes the new number into the
+# page's text, so every other part that reads it follows while the mouse
+# moves: the rows of the sheet under that row, a chart of the sheet, and the
+# sums in a line that use the sum's name. ⇧ makes each step ten times as big.
+# A click that doesn't move puts the caret where a click puts it anywhere else.
 #
 # A sum in a line of text keeps what it made, so that it runs once. When a
 # sum of the page changes, `inline_tick!` forgets what the sums after it made,
@@ -38,8 +38,9 @@ scrub_steps(dx) = (k = SCRUB_SPEEDUP / SCRUB_STEP; round(Int, sign(dx) * k * exp
 """
 The number at the place `pos` of the window that a drag can change: its line,
 and the columns that it runs from and to. It's the number of a sum in a line
-of text, under what the sum shows, or the number of a row of a sheet, under
-what the row comes to. Nothing when the place has no such number.
+of text or in a cell of a table, under what the sum shows, or the number of a
+row of a sheet, under what the row comes to. Nothing when the place has no
+such number.
 """
 scrub_at(e, pos) = begin
   b = e.buf
@@ -53,13 +54,16 @@ scrub_at(e, pos) = begin
   c = it.content
   if c isa Flow
     (!c.raw && 0px <= y < tall(c)) || return nothing
-    chars = collect(b.lines[it.first])
-    for seg in c.lines[line_at(c, y)].segs
-      (seg.atomic && seg.node === nothing && seg.x <= dx < seg.x + seg.w) || continue
-      # The piece stands for the code of !`code`
-      (seg.col >= 2 && seg.col + seg.n <= length(chars) && chars[seg.col-1] == '!' && chars[seg.col] == '`') || continue
-      at = number_at(String(chars[seg.col+1:seg.col+seg.n]))
-      return at === nothing ? nothing : (it.first, seg.col + at[1], seg.col + at[2])
+    at = number_in(c, collect(b.lines[it.first]), dx, y)
+    return at === nothing ? nothing : (it.first, at...)
+  elseif c isa Grid && !isspread(c)
+    # Each cell of a table has its own lines of text, from the top left of the cell. Their columns are the columns of the row's line.
+    for r in eachindex(c.rows), col in eachindex(c.flows[r])
+      cx, cy = cell_origin(c, r, col)
+      f = c.flows[r][col]
+      (!f.raw && 0px <= y - cy < tall(f)) || continue
+      at = number_in(f, collect(b.lines[c.rows[r]]), dx - cx, y - cy)
+      at === nothing || return (c.rows[r], at...)
     end
   elseif c isa Sheet
     across, wide = item_room(e, it)
@@ -77,21 +81,58 @@ scrub_at(e, pos) = begin
 end
 
 """
-Draw a line of dashes under each sum in a line of text that a drag can change,
-so that it reads as a number to take hold of. The page's text is at `ui`.
+Draw a line of dashes under each sum in a line of text or in a cell of a table
+that a drag can change, so that it reads as a number to take hold of. The
+page's text is at `ui`.
 """
 underline_scrubs(ctx, e, ui) = begin
   b = e.buf
   (readonly(b) || b.fixed || b.view != :markdown) && return
   for it in e.layout[e.shown]
-    f = it.content
-    (f isa Flow && !f.raw && occursin(INLINE, b.lines[it.first])) || continue
-    chars = collect(b.lines[it.first])
-    for vl in f.lines, seg in vl.segs
-      (seg.atomic && seg.node === nothing && seg.col >= 2 && seg.col + seg.n <= length(chars) && chars[seg.col-1] == '!' && chars[seg.col] == '`') || continue
-      number_at(String(chars[seg.col+1:seg.col+seg.n])) === nothing && continue
-      y = num(ui.top + it.top + f.above + vl.top + vl.high / 2) + num(f.size) * 0.62
-      trace(ctx, [(num(ui.left + seg.x), y), (num(ui.left + seg.x + seg.w), y)], tint(colours.accent, 0.75), 1.0, dashed=true)
+    c = it.content
+    if c isa Flow
+      (!c.raw && occursin(INLINE, b.lines[it.first])) || continue
+      underline_numbers(ctx, c, collect(b.lines[it.first]), ui.left, ui.top + it.top)
+    elseif c isa Grid && !isspread(c)
+      for r in eachindex(c.rows)
+        occursin(INLINE, b.lines[c.rows[r]]) || continue
+        chars = collect(b.lines[c.rows[r]])
+        for col in eachindex(c.flows[r])
+          cx, cy = cell_origin(c, r, col)
+          f = c.flows[r][col]
+          f.raw || underline_numbers(ctx, f, chars, ui.left + cx, ui.top + it.top + cy)
+        end
+      end
     end
   end
+end
+
+"Draw a line of dashes under each sum in `f` that a drag can change. `chars` is the line that `f` shows, and `left` and `top` are where `f` is in the window."
+underline_numbers(ctx, f::Flow, chars, left, top) =
+  for vl in f.lines, seg in vl.segs
+    sum_number(seg, chars) === nothing && continue
+    y = num(top + f.above + vl.top + vl.high / 2) + num(f.size) * 0.62
+    trace(ctx, [(num(left + seg.x), y), (num(left + seg.x + seg.w), y)], tint(colours.accent, 0.75), 1.0, dashed=true)
+  end
+
+"""
+The columns of line `chars` that the number of the sum in `seg` runs from and
+to, or nothing when `seg` shows no sum, or shows one that isn't one number.
+"""
+sum_number(seg::Seg, chars) = begin
+  (seg.atomic && seg.node === nothing) || return nothing
+  # The piece stands for the code of !`code`
+  (seg.col >= 2 && seg.col + seg.n <= length(chars) && chars[seg.col-1] == '!' && chars[seg.col] == '`') || return nothing
+  at = number_at(String(chars[seg.col+1:seg.col+seg.n]))
+  at === nothing ? nothing : (seg.col + at[1], seg.col + at[2])
+end
+
+"The columns of the number that a drag can change at `dx` across and `dy` down from the top left of `f`, which shows line `chars`, or nothing"
+number_in(f::Flow, chars, dx::px, dy::px) = begin
+  for seg in f.lines[line_at(f, dy)].segs
+    seg.x <= dx < seg.x + seg.w || continue
+    at = sum_number(seg, chars)
+    at === nothing || return at
+  end
+  nothing
 end

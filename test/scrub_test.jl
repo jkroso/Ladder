@@ -40,6 +40,10 @@ Wall height = 2.4m
 Area = wall length * wall height
 ```
 
+| Part | Size |
+|---|---|
+| Door | !`door = 2m` wide, !`2door` for two |
+
 The end.
 """)
 
@@ -65,6 +69,18 @@ chip_at(r) = begin
   (K.num(e.origin[1] + e.width - K.SHEET_X - wide / 2), K.num(e.origin[2] + it.top + K.row_top(s, r) + s.heights[r] / 2))
 end
 row(r) = e.buf.lines[findfirst(==("```sheet"), e.buf.lines) + r]
+const door = findfirst(l -> startswith(l, "| Door"), e.buf.lines)
+"The middle of the `k`th sum in the row of the table"
+cell_sum_at(k) = begin
+  it = K.item(e, door)
+  g = it.content
+  r = findfirst(==(door), g.rows)
+  found = [(c, vl, seg) for c in eachindex(g.flows[r]) for vl in g.flows[r][c].lines for seg in vl.segs if seg.atomic && seg.node === nothing]
+  c, vl, seg = found[k]
+  x, y = K.cell_origin(g, r, c)
+  f = g.flows[r][c]
+  (K.num(e.origin[1] + x + seg.x + seg.w / 2), K.num(e.origin[2] + it.top + y + f.above + vl.top + vl.high / 2))
+end
 results() = [r.text for r in K.item(e, findfirst(==("```sheet"), e.buf.lines) + 1).content.results]
 
 @testset "a sum in a line of text" begin
@@ -124,6 +140,19 @@ end
   K.undo!(e.buf); K.undo!(e.buf); frames()
   @test row(1) == "Wall length = 12m" && row(2) == "Wall height = 2.4m"
   @test e.buf.lines[end-1] == "The end."
+end
+
+@testset "a sum in a cell of a table" begin
+  @test said("door = 2m") == "2m" && said("2door") == "4m"
+  @test K.scrub_at(e, px.(cell_sum_at(1))) == (door, 18, 19) && K.scrub_at(e, px.(cell_sum_at(2))) === nothing
+  at(cell_sum_at(1))
+  @test cursor(K.node!(K.Document, e, :document)) == :resize_x
+  first_sum = cell_sum_at(1)
+  press(first_sum); at(first_sum .+ (10, 0)); frames()
+  @test occursin("!`door = 4m`", e.buf.lines[door]) && said("2door") == "8m"
+  release()
+  K.undo!(e.buf); frames()
+  @test occursin("!`door = 2m`", e.buf.lines[door]) && said("2door") == "4m"
 end
 
 @testset "a long drag speeds up" begin
