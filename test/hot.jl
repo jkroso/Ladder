@@ -42,9 +42,16 @@
 #     `KIP_FROZEN=1 julia -O0 --project=. test/board_view_test.jl`.
 #   - A test that saves pictures reads `LADDER_SHOTS` from this process, so
 #     set it when you start the process.
+#   - Julia counts the lines that run in Ladder's files (test/hot starts it with
+#     `--code-coverage`). After each test the worker writes what the test ran to
+#     `test/.hot/cover`, so that `test/hot changed` can pick the tests that run
+#     the code you changed: see cover.jl and pick.jl.
+#   - A worker that runs no test for HOT_IDLE seconds (30 minutes if you don't
+#     say, 0 for never) stops, so that it gives its memory back.
 
 using Kip, Logging
 include("put_back.jl")
+include("cover.jl")
 
 ENV["KIP_FROZEN"] = "1"   # Kip loads each file from its source, so each has a module to load changes into
 const HOT_DIR = abspath(get(ENV, "HOT_DIR", joinpath(@__DIR__, ".hot")))
@@ -104,6 +111,7 @@ run_test(path, log) = open(log, "w") do io
       Core.eval(m, :(using Kip))
       Core.eval(m, :(include(path) = Base.include($m, path)))
       Core.eval(m, :(exit(code=0) = throw($Ended(code))))
+      Cover.cover_start!()
       Base.include(m, path)
       true
     catch e
@@ -113,6 +121,10 @@ run_test(path, log) = open(log, "w") do io
         e = e.error
       end
       e isa Ended ? e.code == 0 : (showerror(stderr, e, catch_backtrace()); println(stderr); false)
+    end
+    # What the test ran of Ladder's code, for `test/hot changed`. Not when the reload failed and the test never ran.
+    if before !== nothing
+      try Cover.cover_save!(path, ok) catch e; println(stderr, "Couldn't save what the test ran: ", sprint(showerror, e)) end
     end
     # The Refs that the test set go back to what they were, so the next test doesn't get them
     if before !== nothing
@@ -151,7 +163,11 @@ mkpath(WORKERS)
 write(WORKER_FILE, string(WORKER_PID, "\n"))
 atexit() do
   rm(WORKER_FILE, force=true)
+  # Julia writes its line counts when it ends, to the file that test/hot names: keep it small
+  Cover.counting() && ccall(:jl_clear_coverage_data, Cvoid, ())
 end
+const IDLE = parse(Float64, get(ENV, "HOT_IDLE", "1800"))
+last_test = time()
 
 "Atomically claim one `.req` file from `REQUESTS` for this worker, or return `nothing`."
 function claim_request()
@@ -186,9 +202,14 @@ say("Worker $(WORKER_PID) ready. Run a test from another terminal: test/hot test
 while true
   claimed = claim_request()
   if claimed === nothing
+    if IDLE > 0 && time() - last_test > IDLE
+      say("[$(WORKER_PID)] No test for $(round(Int, IDLE / 60)) minutes. Stopping, to give back the memory.")
+      exit(0)
+    end
     sleep(0.2)
     continue
   end
+  global last_test = time()
   name, claimed_path = claimed
   try
     lines = readlines(claimed_path)
@@ -213,5 +234,6 @@ while true
     say("[$(WORKER_PID)] ", ok ? "  passed" : "  FAILED")
   finally
     rm(claimed_path, force=true)
+    global last_test = time()
   end
 end

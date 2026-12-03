@@ -6,21 +6,28 @@
 #   test/hot add                      start one extra worker in the foreground
 #   test/hot status                   list running workers and queued tests
 #   test/hot test/board_view_test.jl  run one test in an idle worker, and print the end of its output
+#   test/hot changed [file...]        run the tests that run the code you changed in these files
+#   test/hot pick [file...]           list those tests, and why, without running them
 #   test/hot all                      run every test across all running workers, and list what failed
 #   test/hot stop [pid]               end all running workers (or one worker by pid)
 #
 # The whole output of a test is in test/.hot/logs. HOT_LINES is how many of its
 # last lines are printed: 40 if you don't say. Set HOT_NAME=<name> (or HOT_DIR=<dir>)
-# to use a separate worker pool.
+# to use a separate worker pool, but share the one pool when you can: each worker
+# holds 1.5 to 3.5 GB, and HOT_MAX (6 if you don't say) caps the workers of all
+# pools together. A worker stops after HOT_IDLE seconds with no test (30 minutes).
+# A single test goes before the tests of `changed` and `all` that wait in the queue.
 cd "$(dirname "$0")/.." || exit 2
 SCRIPT=$PWD/test/hot
+ROOT_H=$PWD/test/.hot
+HOT_MAX=${HOT_MAX:-6}
 
 if [ -n "$HOT_DIR" ]; then
   case "$HOT_DIR" in /*) abs_H=$HOT_DIR ;; *) abs_H=$PWD/$HOT_DIR ;; esac
 elif [ -n "$HOT_NAME" ]; then
-  abs_H=$PWD/test/.hot/pools/$HOT_NAME
+  abs_H=$ROOT_H/pools/$HOT_NAME
 else
-  abs_H=$PWD/test/.hot
+  abs_H=$ROOT_H
 fi
 H=$abs_H
 
@@ -64,6 +71,40 @@ running() {
   [ "$(worker_count)" -gt 0 ]
 }
 
+# Every pool's folder: the shared one and each one under pools/
+pools() {
+  echo "$ROOT_H"
+  for d in "$ROOT_H"/pools/*; do
+    [ -d "$d" ] && echo "$d"
+  done
+}
+
+# The workers of all pools together, which HOT_MAX caps
+total_workers() {
+  n=0
+  for d in $(pools); do
+    c=$(H=$d; alive_workers | wc -l)
+    n=$((n + c))
+  done
+  echo "$n"
+}
+
+# Each pool that has workers, with how many
+pool_list() {
+  for d in $(pools); do
+    c=$(H=$d; alive_workers | wc -l | tr -d ' ')
+    [ "$c" -gt 0 ] || continue
+    case "$d" in "$ROOT_H") name="the shared pool (no HOT_NAME)" ;; *) name="HOT_NAME=$(basename "$d")" ;; esac
+    echo "  $name: $c worker(s)"
+  done
+}
+
+too_many() {
+  echo "$(total_workers) test workers already run, and HOT_MAX is $HOT_MAX. Each holds 1.5 to 3.5 GB." >&2
+  pool_list >&2
+  echo "Send your tests to a pool that has workers, or set HOT_MAX higher if the Mac has the memory." >&2
+}
+
 init_dirs() {
   mkdir -p "$H/req" "$H/claimed" "$H/logs" "$H/workers"
 }
@@ -78,6 +119,78 @@ register_pid() {
   pid_alive "$old" || echo "$1" > "$H/pid"
 }
 
+# Become a worker. Julia counts the lines that run in Ladder's files, for `changed` (test/cover.jl).
+# The second --code-coverage is where Julia writes the counts when it ends: without it, a .cov
+# file beside each source file.
+worker() {
+  exec env HOT_DIR="$H" julia -O0 --code-coverage=@"$PWD" --code-coverage="$H/logs/exit-%p.info" --project=. test/hot.jl
+}
+
+# Run the tests "$@" across the running workers, and list what failed
+run_many() {
+  wcount=$(worker_count)
+  [ "$wcount" -gt 0 ] || { echo "The test process isn't running. Start it with: test/hot start 2" >&2; exit 3; }
+  failed=""
+  if [ "$wcount" -le 1 ]; then
+    for t in "$@"; do
+      HOT_BATCH=1 HOT_LINES=1 HOT_DIR="$H" "$SCRIPT" "$t"; rc=$?
+      [ $rc = 3 ] && exit 3
+      [ $rc = 0 ] || failed="$failed $t"
+    done
+  else
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/hot-all.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT INT TERM
+    active=""
+    idx=0
+    aborted=0
+    reap_finished() {
+      still=""
+      for entry in $active; do
+        jpid=${entry%%:*}
+        jidx=${entry#*:}
+        if kill -0 "$jpid" 2>/dev/null; then
+          still="$still $entry"
+        else
+          wait "$jpid"; jrc=$?
+          cat "$tmp/$jidx.out" 2>/dev/null
+          if [ $jrc -eq 3 ]; then
+            aborted=1
+          elif [ $jrc -ne 0 ]; then
+            jt=$(cat "$tmp/$jidx.name")
+            failed="$failed $jt"
+          fi
+        fi
+      done
+      active=$still
+    }
+    count_active() {
+      c=0
+      for _ in $active; do c=$((c + 1)); done
+      echo "$c"
+    }
+    for t in "$@"; do
+      while [ "$(count_active)" -ge "$wcount" ]; do
+        reap_finished
+        [ "$aborted" -eq 1 ] && exit 3
+        [ "$(count_active)" -ge "$wcount" ] && sleep 0.2
+      done
+      idx=$((idx + 1))
+      printf "%s" "$t" > "$tmp/$idx.name"
+      HOT_BATCH=1 HOT_LINES=1 HOT_DIR="$H" "$SCRIPT" "$t" >"$tmp/$idx.out" 2>&1 &
+      active="$active $!:$idx"
+    done
+    while [ -n "$active" ]; do
+      reap_finished
+      [ "$aborted" -eq 1 ] && exit 3
+      [ -n "$active" ] && sleep 0.2
+    done
+  fi
+  [ -z "$failed" ] && { echo "Every test passed."; exit 0; }
+  echo "These failed. Tests share a worker process here, so run each by itself before you believe it:"
+  for t in $failed; do echo "  KIP_FROZEN=1 julia -O0 --project=. $t"; done
+  exit 1
+}
+
 case "$1" in
 "")
   if [ -n "$HOT_WORKERS" ] && [ "$HOT_WORKERS" -gt 1 ] 2>/dev/null; then
@@ -88,21 +201,23 @@ case "$1" in
     echo "The test process is already running ($n worker(s)). Run a test with: test/hot test/board_view_test.jl, or add a worker with: test/hot add" >&2
     exit 1
   fi
+  [ "$(total_workers)" -lt "$HOT_MAX" ] || { too_many; exit 4; }
   init_dirs
   cleanup_stale
   register_pid $$
-  exec env HOT_DIR="$H" julia -O0 --project=. test/hot.jl
+  worker
   ;;
 add)
+  [ "$(total_workers)" -lt "$HOT_MAX" ] || { too_many; exit 4; }
   init_dirs
   running || cleanup_stale
   register_pid $$
-  exec env HOT_DIR="$H" julia -O0 --project=. test/hot.jl
+  worker
   ;;
 _worker)
   init_dirs
   register_pid $$
-  exec env HOT_DIR="$H" julia -O0 --project=. test/hot.jl > "$H/logs/worker-$$.log" 2>&1
+  worker > "$H/logs/worker-$$.log" 2>&1
   ;;
 start)
   target=${2:-2}
@@ -113,24 +228,32 @@ start)
   init_dirs
   cur=$(worker_count)
   [ "$cur" -eq 0 ] && cleanup_stale
+  room=$((HOT_MAX - $(total_workers)))
   started=""
-  while [ "$cur" -lt "$target" ]; do
+  while [ "$cur" -lt "$target" ] && [ "$room" -gt 0 ]; do
     HOT_DIR="$H" "$SCRIPT" _worker </dev/null >/dev/null 2>&1 &
     started="$started $!"
     cur=$((cur + 1))
+    room=$((room - 1))
   done
   if [ -n "$started" ]; then
     # Give spawned shells a moment to register their pids
     sleep 0.2
     echo "Started worker(s):$started (pool: $H, total: $(worker_count))"
-  else
+  elif [ "$cur" -ge "$target" ]; then
     echo "Already running $(worker_count) worker(s) (pool: $H)."
+  fi
+  if [ "$cur" -lt "$target" ]; then
+    too_many
+    [ "$cur" -gt 0 ] || exit 4
   fi
   ;;
 status)
   workers=$(alive_workers)
   if [ -z "$workers" ]; then
     echo "No test workers running (pool: $H)."
+    others=$(pool_list)
+    [ -z "$others" ] || { echo "Pools with workers:"; echo "$others"; }
     exit 0
   fi
   n=$(printf "%s\n" "$workers" | wc -l | tr -d ' ')
@@ -177,75 +300,30 @@ stop)
   done
   echo "Sent stop to $(printf "%s\n" "$workers" | wc -l | tr -d ' ') worker(s)."
   ;;
+pick)
+  shift
+  exec julia --startup-file=no test/pick.jl "$@"
+  ;;
+changed)
+  shift
+  list=$(julia --startup-file=no test/pick.jl "$@") || exit 2
+  [ -n "$list" ] || { echo "No test runs the code that changed."; exit 0; }
+  # shellcheck disable=SC2086
+  set -- $list
+  run_many "$@"
+  ;;
 all)
-  wcount=$(worker_count)
-  [ "$wcount" -gt 0 ] || { echo "The test process isn't running. Start it in another terminal with: test/hot (or test/hot start 2)" >&2; exit 3; }
-  failed=""
-  if [ "$wcount" -le 1 ]; then
-    for t in test/*_test.jl; do
-      HOT_LINES=1 HOT_DIR="$H" "$SCRIPT" "$t"; rc=$?
-      [ $rc = 3 ] && exit 3
-      [ $rc = 0 ] || failed="$failed $t"
-    done
-  else
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/hot-all.XXXXXX")
-    trap 'rm -rf "$tmp"' EXIT INT TERM
-    active=""
-    idx=0
-    aborted=0
-    reap_finished() {
-      still=""
-      for entry in $active; do
-        jpid=${entry%%:*}
-        jidx=${entry#*:}
-        if kill -0 "$jpid" 2>/dev/null; then
-          still="$still $entry"
-        else
-          wait "$jpid"; jrc=$?
-          cat "$tmp/$jidx.out" 2>/dev/null
-          if [ $jrc -eq 3 ]; then
-            aborted=1
-          elif [ $jrc -ne 0 ]; then
-            jt=$(cat "$tmp/$jidx.name")
-            failed="$failed $jt"
-          fi
-        fi
-      done
-      active=$still
-    }
-    count_active() {
-      c=0
-      for _ in $active; do c=$((c + 1)); done
-      echo "$c"
-    }
-    for t in test/*_test.jl; do
-      while [ "$(count_active)" -ge "$wcount" ]; do
-        reap_finished
-        [ "$aborted" -eq 1 ] && exit 3
-        [ "$(count_active)" -ge "$wcount" ] && sleep 0.2
-      done
-      idx=$((idx + 1))
-      printf "%s" "$t" > "$tmp/$idx.name"
-      HOT_LINES=1 HOT_DIR="$H" "$SCRIPT" "$t" >"$tmp/$idx.out" 2>&1 &
-      active="$active $!:$idx"
-    done
-    while [ -n "$active" ]; do
-      reap_finished
-      [ "$aborted" -eq 1 ] && exit 3
-      [ -n "$active" ] && sleep 0.2
-    done
-  fi
-  [ -z "$failed" ] && { echo "Every test passed."; exit 0; }
-  echo "These failed. Tests share a worker process here, so run each by itself before you believe it:"
-  for t in $failed; do echo "  KIP_FROZEN=1 julia -O0 --project=. $t"; done
-  exit 1
+  set -- test/*_test.jl
+  run_many "$@"
   ;;
 *)
   running || { echo "The test process isn't running. Start it in another terminal with: test/hot (or test/hot start 2)" >&2; exit 3; }
   [ -e "$1" ] || { echo "There's no file $1" >&2; exit 2; }
   case "$1" in /*) test=$1 ;; *) test=$PWD/$1 ;; esac
   init_dirs
-  id=$(date +%s)-$$
+  # Requests go in the order of their names: a single test (a) before the tests of changed and all (b)
+  if [ -n "$HOT_BATCH" ]; then prio=b; else prio=a; fi
+  id=$prio$(date +%s)-$$
   base=$(basename "$1" .jl)
   log=$H/logs/${base}-${id}.log
   latest_log=$H/logs/${base}.log
