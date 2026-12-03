@@ -7,11 +7,12 @@
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
+@use "github.com/jkroso/Units.jl" => Units
 @use "./markdown" Kind words
 @use "./look" exports...
 
 export Inline, Piece, Seg, VLine, Flow, tall, line_top, line_at, INLINE_GAP, wrap, inset,
-       later_word, words_end, xcol, spot, colat, rows
+       later_word, words_end, xcol, spot, colat, rows, unbreakable
 
 # --- a line laid out ---------------------------------------------------------------
 #
@@ -81,12 +82,69 @@ line_at(f::Flow, dy::px) = something(findlast(vl -> f.above + vl.top <= dy, f.li
 
 const INLINE_GAP = 4px   # the least room above and below a node in a line of text, in all
 
+# --- where a line can break --------------------------------------------------------
+#
+# A line breaks at a space, but not at a no-break space, and not at the space
+# between a number and its unit: "58,880 m²" stays on one line.
+
+"A word, with the spaces after it that a line can break at, or those spaces alone. A no-break, figure or narrow no-break space is part of its word."
+const WORD = r"[\S\u00a0\u2007\u202f]+[^\S\u00a0\u2007\u202f]*|[^\S\u00a0\u2007\u202f]+"
+"A space that a line can break at"
+const BREAK = r"[^\S\u00a0\u2007\u202f]"
+
+"True when Units.jl's name `n` is a unit's short name, like m² or kWh, and not a type's name, like Meter or Area"
+unit_name(n::Symbol) = begin
+  isdefined(Units, n) || return false
+  v = getfield(Units, n)
+  s = string(n)
+  v isa Type && v <: Units.Unit && !isabstracttype(v) && nameof(Base.unwrap_unionall(v)) != n &&
+    !(length(s) > 3 && isuppercase(s[1]) && islowercase(s[nextind(s, 1)]))
+end
+
+"The units that stay on a line with the number before them: those a sum can use, like m², km, kWh and °C"
+const UNIT_NAMES = Set{String}(string(n) for n in names(Units, all=true) if unit_name(n))
+
+"True when `text` is a number and the spaces after it, like `58,880 `"
+number_gap(text::AbstractString) = begin
+  s = rstrip(text)
+  ncodeunits(s) < ncodeunits(text) && !isempty(s) && isdigit(last(s))
+end
+
+"True when `text` is a unit, with any spaces and punctuation after it: `m²`, `m²,`, `km)` or `kWh/yr`"
+unit_word(text::AbstractString) = begin
+  s = rstrip(c -> isspace(c) || c in ",.;:!?)]}…'’\"”", text)
+  cut = findfirst(in("/·"), s)
+  cut === nothing ? s in UNIT_NAMES : SubString(s, 1, prevind(s, cut)) in UNIT_NAMES
+end
+
+"True when a line can't break between the words `a` and `b`, because `a` is a number and `b` its unit"
+number_unit(a::AbstractString, b::AbstractString) = number_gap(a) && unit_word(b)
+
+"""
+The parts of `text` that a line can't break inside, each with the spaces after
+it: its words, and a number with its unit as one part.
+
+    unbreakable("about 58,880 m² of floor")   # ["about ", "58,880 m² ", "of ", "floor"]
+"""
+unbreakable(text::AbstractString) = begin
+  parts = String[]
+  for m in eachmatch(WORD, text)
+    !isempty(parts) && number_unit(parts[end], m.match) ? (parts[end] *= m.match) : push!(parts, m.match)
+  end
+  parts
+end
+
 """
 Wrap `pieces` to `limit`. Lines start at `left`, and all but the first at
-`hang`. The last line leaves `tail` free at its right end, for a button that
+`hang`. `limit` is where the lines end, measured from the same place as
+`left`, so text with 14px at each side of a cell w wide is
+`wrap(pieces, w - 14px; left=14px)`. The last line leaves `tail` free at its right end, for a button that
 lies there: its last words go onto a line of their own when they'd reach it.
 """
 wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kind=Kind.paragraph, raw=false, tail=0px) = begin
+  # Words fit when they reach no more than half a pixel past `limit`. The widths of words measured one at a time can
+  # add up to a hair more than the width of the same text measured whole, which is how a table's column gets its width.
+  edge = limit + 0.5px
   lines = VLine[]
   segs = Seg[]
   # `flush!` and `add!` change these. A variable that a closure assigns to is
@@ -125,7 +183,7 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   words = Tuple{Piece,String,Int,Int}[]
   for p in pieces
     if p.words
-      for (k, m) in enumerate(eachmatch(r"\S+\s*|\s+", p.text))
+      for (k, m) in enumerate(eachmatch(WORD, p.text))
         push!(words, (p, String(m.match), k == 1 ? p.col : p.col + p.n, k == 1 ? p.n : 0))
       end
       continue
@@ -134,7 +192,7 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
       continue
     end
     col = p.col
-    for m in eachmatch(r"\S+\s*|\s+", p.text)
+    for m in eachmatch(WORD, p.text)
       n = length(m.match)
       push!(words, (p, String(m.match), col, n))
       col += n
@@ -152,21 +210,23 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   i = 1
   group = 1   # where the last words that go onto a line together start
   while i <= length(words)
-    # Words with no space between them go onto a line together, like a `code` chip and the comma after it
+    # Words with no space between them go onto a line together, like a `code` chip and the comma after it.
+    # So do a number and its unit, like 58,880 m².
     j = i
-    while j < length(words) && !endswith(words[j][2], r"\s") && !startswith(words[j+1][2], r"\s")
+    while j < length(words) && (!endswith(words[j][2], BREAK) && !startswith(words[j+1][2], BREAK) ||
+                                number_unit(words[j][2], words[j+1][2]))
       j += 1
     end
     stop = j   # the closure below sees this, which is never assigned again, so it isn't boxed as `j` would be
     group = i
     w = sum(k -> reach(words[k], k == stop), i:stop)
-    if w <= limit - hang
-      x[] + w > limit && x[] > start[] && flush!()
+    if w <= edge - hang
+      x[] + w > edge && x[] > start[] && flush!()
       foreach(place!, i:stop)
     else
       # Words that are too wide for a whole line together break where they must
       for k in i:stop
-        x[] + reach(words[k], k == stop) > limit && x[] > start[] && flush!()
+        x[] + reach(words[k], k == stop) > edge && x[] > start[] && flush!()
         place!(k)
       end
     end
@@ -175,7 +235,7 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   # The last words go onto a line of their own when they'd reach the room that `tail` keeps free, and fit before it there.
   # The words before them stay on their line, which is no longer the last.
   if tail > 0px && x[] + tail > limit && !isempty(here) && first(here) < group &&
-     sum(k -> reach(words[k], k == length(words)), group:length(words)) <= limit - hang - tail
+     sum(k -> reach(words[k], k == length(words)), group:length(words)) <= edge - hang - tail
     before = filter(<(group), here)
     empty!(segs)
     x[] = start[]

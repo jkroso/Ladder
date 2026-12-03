@@ -93,7 +93,7 @@ spreadgrid(e, from::Int, to::Int) = begin
     space = e.width - gutter - 1px * (ncols + 2)
     least = [min(natural[c], max(maximum(row -> maximum(unbroken, row[c], init=0px), resting, init=0px) + 2CELL_X, 36px)) for c in 1:ncols]
     widths = share_widths(natural, least, space)
-    flows = [[align(wrap(row[c], widths[c] - 2CELL_X; lh, size=base.size, left=CELL_X), widths[c] - 2CELL_X,
+    flows = [[align(wrap(row[c], widths[c] - CELL_X; lh, size=base.size, left=CELL_X), widths[c] - 2CELL_X,
                     # A number stays on the right while you type it. A formula is on the left while its cell shows it.
                     c <= length(cells[r]) && values[r][c].number && !(typing(r, c) && isformula(texts[r][c])) ? :right : :left)
               for c in 1:ncols] for (r, row) in enumerate(parts)]

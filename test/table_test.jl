@@ -24,8 +24,8 @@ end
 "The text of each line on screen of a flow"
 words(flow) = [join(seg.text for seg in vl.segs) for vl in flow.lines]
 
-"How far the text of a flow reaches across its cell"
-reach(flow) = maximum(vl -> isempty(vl.segs) ? 0px : vl.segs[end].x + vl.segs[end].w, flow.lines)
+"How far the text of a flow reaches across its cell. The space at the end of a line may hang past the edge, so it doesn't count."
+reach(flow) = maximum(vl -> isempty(vl.segs) ? 0px : vl.segs[end].x + K.measure(vl.segs[end].face, rstrip(vl.segs[end].text)), flow.lines)
 
 @testset "a table too wide for the page wraps its long text, and cuts no word short" begin
   # The list of a folder on a blog: a long description, and two columns of days
@@ -49,4 +49,35 @@ reach(flow) = maximum(vl -> isempty(vl.segs) ? 0px : vl.segs[end].x + vl.segs[en
   @test words(g.flows[1][4]) == ["Modified"]
   # The description takes the room that's left, and wraps
   @test length(g.flows[2][2].lines) > 1 && g.widths[2] == maximum(g.widths)
+end
+
+@testset "a line never breaks between a number and its unit, or at a no-break space" begin
+  @test K.unbreakable("about 58,880 m² of floor") == ["about ", "58,880 m² ", "of ", "floor"]
+  @test K.unbreakable("20 °C, or 2 kWh/yr.") == ["20 °C, ", "or ", "2 kWh/yr."]
+  # A word after a number that isn't a unit can still go onto the next line
+  @test K.unbreakable("5 people") == ["5 ", "people"]
+  @test K.unbreakable("Freight\u00a0&\u00a0storage bays") == ["Freight\u00a0&\u00a0storage ", "bays"]
+  # Part of the table of buildings in a page about a town. Its Floor column was as wide as "64,650 m²" needs,
+  # but each m² went onto a line of its own: a cell's text had one padding less room than its column gives it.
+  e, w = window("""
+    | Building | Modules | Floor | Retail hall | Residents |
+    |---|---:|---:|---|---:|
+    | Electronics tinkerers II | 5 | 30,000 m² | supermarket of 1,190 m² | 357 |
+    | Readers & writers II | 2 | 13,220 m² |  | 162 |
+    | Electronics tinkerers II | 11 | 64,650 m² | furniture\u00a0showroom of 2,520 m² | 774 |
+    """)
+  g = K.item(e, 1).content
+  @test g isa K.Grid && length(g.widths) == 5
+  # The table is cramped, so the longest text wraps
+  @test length(g.flows[2][1].lines) > 1 && length(g.flows[4][4].lines) > 1
+  @test words(g.flows[2][3]) == ["30,000 m²"] && words(g.flows[3][3]) == ["13,220 m²"] && words(g.flows[4][3]) == ["64,650 m²"]
+  # In the Retail hall column, no line starts with a unit, and the no-break space keeps "furniture showroom" on one line
+  for r in 2:4
+    @test !any(l -> startswith(l, "m²"), words(g.flows[r][4]))
+  end
+  @test startswith(words(g.flows[4][4])[1], "furniture\u00a0showroom")
+  # Each cell's text ends one padding from the right side of its column
+  for r in 1:4, c in 1:5
+    @test reach(g.flows[r][c]) <= g.widths[c] - K.CELL_X + 0.5px
+  end
 end

@@ -810,7 +810,7 @@ grid(e, from::Int, to::Int, room=e.width) = begin
     across = clamp(sum(natural) + lines, e.width, max(room, e.width))
     widths = share_widths(natural, least, across - lines)
     sides = aligns(b.lines[from+1])
-    flows = [[align(wrap(row[c], widths[c] - 2CELL_X; lh, size=base.size, left=CELL_X), widths[c] - 2CELL_X, get(sides, c, :left))
+    flows = [[align(wrap(row[c], widths[c] - CELL_X; lh, size=base.size, left=CELL_X), widths[c] - 2CELL_X, get(sides, c, :left))
               for c in 1:ncols] for row in parts]
     heights = [maximum(f -> tall(f), row) + 2CELL_Y for row in flows]
     g = Grid(rows, widths, heights, cells, flows)
@@ -841,10 +841,10 @@ gridcell(g::Grid, p::Pos) = begin
   (r, nearest(g.cells[r], p[2]))
 end
 
-"How wide the longest part of `p` is that can't go onto two lines: a word, a number or what a formula comes to"
+"How wide the longest part of `p` is that can't go onto two lines: a word, a number with its unit or what a formula comes to"
 unbroken(p::Piece) =
   p.node !== nothing ? p.node.w : p.atomic && !p.words ? measure(p.face, p.text) :
-  maximum(word -> measure(p.face, word), split(p.text), init=0px) + (p.face.chip ? 2(CHIP_X + 1px) : 0px)
+  maximum(part -> measure(p.face, rstrip(part)), unbreakable(p.text), init=0px) + (p.face.chip ? 2(CHIP_X + 1px) : 0px)
 
 """
 The pieces `ps` of a line, with each character that the code font lacks in a
