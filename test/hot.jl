@@ -96,6 +96,7 @@ run_test(path, log) = open(log, "w") do io
     m = Module(:HotTest)
     before = left = nothing
     env = env_now()
+    before_mods = Set(keys(Kip.modules))
     ok = try
       reload_all!()
       before = refs_now()
@@ -106,6 +107,7 @@ run_test(path, log) = open(log, "w") do io
       Base.include(m, path)
       true
     catch e
+      drop_half_loaded!(before_mods)
       # A file that ends with `exit()` is done. The error can come inside the one that says where it was thrown.
       while e isa LoadError
         e = e.error
