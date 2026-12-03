@@ -23,7 +23,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        item_room, gallery_buttons, gallery_edges, view_name, side_w, look_key, player, show_crumb!,
        textview, model, terminal, design, make_default!, zoom_for, bar_bottom, chart_sources,
        isfilterable, filter_file, filter_write!, key_panel, server_said, keep_key, toggle_source!,
-       tick_item!, block_end, type!, web_browser, sum_name, given_and_sums, follow_remote!,
+       tick_item!, block_end, type!, web_browser, sum_name, follows, given_and_sums, follow_remote!,
        run_place, value_text, usual_module, own_units, remote_src, finding, todo_at, link_on,
        close_find!, took, keep_got!, get_page!, site_shows!, browser_path, page_online,
        changed_here, fetched, email_head!, email_shows, ismouse, file_menu!, page_html, new_page!,
@@ -427,6 +427,9 @@ function web_browser end
 
 "The name that the code of a sum gives, like `:farm` for `farm = 2GW`, or nothing"
 function sum_name end
+
+"True when the code of a sum uses one of `names` for its value"
+function follows end
 
 "`page_given`, and where each name that a sum gives is"
 function given_and_sums end

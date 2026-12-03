@@ -31,7 +31,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer VideoPlayer pause! controls_show Mermaid click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer WorldView play! has_life VideoPlayer pause! controls_show Mermaid click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" => Diagrams
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" natural pdf_pages pdf_page pdf_size
@@ -106,6 +106,7 @@ its button beside it.
   sizing::Any = ()         # how wide it is
   button::Any = nothing       # its FillButton, once it has shown
   transcript::Any = nothing   # a video's TranscriptButton, once it has shown
+  play::Any = nothing         # the PlayButton of a 3D world with parts that move, once it has shown
   also::Any = nothing         # what fills the window too, for a `view` block: its first button fills the window with this, and its second goes to its file
   expand::Any = nothing       # the FillButton for `also`, once it has shown
 end
@@ -126,6 +127,11 @@ zoom_view(e) = (s = state_of(e, FillState); s.zoom === nothing && (s.zoom = own!
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was last drawn, to put its tooltip under it
   quiet::Bool = false                         # clicked, so no tooltip until the mouse leaves it
   also::Bool = false                          # it's for its Fillable's `also`, not for its `what`
+end
+
+"The button under the one that makes a 3D world fill the window, when the world has parts that move: it stops them, or starts them again"
+@def mutable struct PlayButton <: SemanticUI
+  rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was last drawn, to put its tooltip beside it
 end
 
 "What the button `b` does: what it makes fill the window, or `(:go, path)` for the file that it goes to"
@@ -156,7 +162,7 @@ zoomed_node(e, node) = (v = zooming(e); v !== nothing && v.what[1] == :node && v
 held_room(e) = Box(width(grow=grow), height(zooming(e).held))
 
 "What fills the window when you click the button over `x`, a node that a live block made, or nothing if it has no button"
-fill_what(x) = x isa Mermaid ? (isdiagram(x.code) ? (:diagram, x.code) : nothing) : x isa Union{STLViewer,VideoPlayer} ? (:node, x) : nothing
+fill_what(x) = x isa Mermaid ? (isdiagram(x.code) ? (:diagram, x.code) : nothing) : x isa Union{STLViewer,WorldView,VideoPlayer} ? (:node, x) : nothing
 
 "How wide `x` is at most in the page, for the button over its top right corner: a width, or :grow when it's as wide as the page"
 fill_wide(x) = x isa VideoPlayer ? video_wide(x) : x isa Mermaid && x.made !== nothing && hasproperty(x.made[2], :w) ? px(x.made[2].w) : :grow
@@ -207,8 +213,15 @@ end
 "The video player that `f` shows, or nothing when it shows something else"
 video_of(f::Fillable) = f.what !== nothing && f.what[1] == :node && f.what[2] isa VideoPlayer ? f.what[2] : nothing
 
-"How tall the buttons beside `f` are: a video has the button that shows what was said in it under the first"
-buttons_tall(f::Fillable) = video_of(f) === nothing && f.also === nothing ? FILL_SIDE : 2FILL_SIDE + FILL_GAP
+"The 3D world that `f` shows, when it has parts that move, or nothing"
+moving_world(f::Fillable) = f.what !== nothing && f.what[1] == :node && f.what[2] isa WorldView && has_life(f.what[2]) ? f.what[2] : nothing
+
+"""
+How tall the buttons beside `f` are: a video has the button that shows what
+was said in it under the first, and a 3D world with parts that move has the
+button that pauses them
+"""
+buttons_tall(f::Fillable) = (n = 1 + (f.also !== nothing) + (video_of(f) !== nothing) + (moving_world(f) !== nothing); n * FILL_SIDE + (n - 1) * FILL_GAP)
 
 # The buttons beside a picture are put in place before the frame's layout, so
 # `rect` gives where the last frame put the picture. A scroll of the page since
@@ -292,6 +305,10 @@ fill_over(e) = begin
     best.transcript === nothing && (best.transcript = own!(best, TranscriptButton()))
     push!(buttons, best.transcript)
   end
+  if moving_world(best) !== nothing
+    best.play === nothing && (best.play = own!(best, PlayButton()))
+    push!(buttons, best.play)
+  end
   (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(spot[2], 0px, 0px, spot[1]),
      Column(Alignment.Start, child_gap=FILL_GAP, buttons...)),)
 end
@@ -328,7 +345,7 @@ onmouse(b::FillButton, ev::MouseMove) = begin
   tip = what[1] == :go ? "Go to " * view_name(what[2]) : what[1] == :node ? "Fill the window" : "Fill the window  pinch"
   # The tooltip of one of two buttons goes beside it, so that it doesn't cover the other button
   show_tooltip!(ev.window, tip_label(tip), b.rect...,
-                placement=video_of(b.parent) === nothing && b.parent.also === nothing ? :bottom : :right, gap=6px)
+                placement=buttons_tall(b.parent) == FILL_SIDE ? :bottom : :right, gap=6px)
   handled
 end
 
@@ -338,6 +355,25 @@ onkey(b::FillButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   hide_tooltip!(ev.window)
   f = b.parent
   fill_window!(editor(b), button_what(b), f.parent)
+end
+
+describe(b::PlayButton) = (v = moving_world(b.parent); square_button(v !== nothing && v.playing ? "pause-fill" : "play-fill", ishovered(b)))
+
+cursor(::PlayButton) = :hand
+draw(ctx, size, ui::ConcreteRect, b::PlayButton) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
+
+"What a click on the PlayButton `b` does, for its tooltip"
+play_tip(b::PlayButton) = (v = moving_world(b.parent); v !== nothing && v.playing ? "Pause" : "Play")
+
+onmouse(b::PlayButton, ev::MouseMove) = (show_tooltip!(ev.window, tip_label(play_tip(b)), b.rect..., placement=:right, gap=6px); handled)
+
+onkey(b::PlayButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::PlayButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
+  v = moving_world(b.parent)
+  v === nothing || play!(v, !v.playing)
+  # The tooltip says what the next click does
+  show_tooltip!(ev.window, tip_label(play_tip(b)), b.rect..., placement=:right, gap=6px)
+  handled
 end
 
 """
@@ -383,7 +419,7 @@ zoom_in!(e, what, from=nothing) = begin
   elseif what[1] == :node
     r = rect(what[2])
     # A model fills the window with no frame, so it has that to get back too. A page of the web is sized by its block.
-    v.home = what[2] isa Union{STLViewer,Designs.DesignView,Videos.VideoView,Images.ImageView} ? (what[2].height, what[2].fill) : what[2] isa Browsers.Browser ? nothing : what[2].height
+    v.home = what[2] isa Union{STLViewer,WorldView,Designs.DesignView,Videos.VideoView,Images.ImageView} ? (what[2].height, what[2].fill) : what[2] isa Browsers.Browser ? nothing : what[2].height
     v.held = r !== nothing ? r.height : what[2] isa Browsers.Browser ? what[2].high : what[2].height
   end
   # A page of the web has the keyboard, for its fields and its keys. Esc comes back from it when the page doesn't take it.
@@ -566,16 +602,16 @@ describe(v::ZoomView) = begin
     node.fill = true
     shows = with_theme(() -> geometry(node), component_theme(e.zoom))
     return Stack(width(grow=grow), height(grow=grow), Alignment.Start, Box(width(grow=grow), height(grow=grow), shows))
-  elseif what[1] == :node && what[2] isa STLViewer
-    # A model has all of the window under the top bar too, with no frame, and nothing lies over it: Esc puts the document
+  elseif what[1] == :node && what[2] isa Union{STLViewer,WorldView}
+    # A model or a 3D world has all of the window under the top bar too, with no frame, and nothing lies over it: Esc puts the document
     # back. Only a model of a gallery has a bar, to go to the file before it and the next one. It's above the line that
-    # says what the model is, if the model has that line.
+    # says what the model is, if the model has that line. A 3D world that fills the window has no pause button.
     node = what[2]
     node.fill = true
     shows = with_theme(() -> geometry(node), component_theme(e.zoom))
     steps = gallery_buttons(v, rest=100)
     return Stack(width(grow=grow), height(grow=grow), Alignment.Start, Box(width(grow=grow), height(grow=grow), shows),
-      gallery_edges(v)..., (isempty(steps) ? () : (bar(steps..., close, up=node.foot ? MODEL_FOOT : 0px),))...)
+      gallery_edges(v)..., (isempty(steps) ? () : (bar(steps..., close, up=node isa STLViewer && node.foot ? MODEL_FOOT : 0px),))...)
   elseif what[1] == :node
     # A model or a video is as tall as the window has room for. Its own bar is under its picture.
     node = what[2]

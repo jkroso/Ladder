@@ -19,12 +19,19 @@
 # the code's last line comes to:
 #
 #   - The bytes of a .glb file show as a model, in the model viewer.
+#   - A World, which UI.jl's World.jl makes, shows in a 3D view that the
+#     graphics card draws. You can fly round it, and you stay where you were
+#     when the code makes it again.
 #   - A node draws itself, as it does in a `ui` block.
 #   - Any other value shows as text.
 #
 # The code runs again when a sum of the page that it can use changes, as
 # while you drag a number, when the page's code runs with ⌘Return, and when you
-# change the code or save the file. Only its first run, a run after a change, and a run after
+# change the code or save the file. Code in the block can give the page names:
+# with `t = town()` in it, a sum like !`t.floor` shows the town's floor. Each
+# sum that uses such a name, or a name that such a sum gives, runs again when
+# the code comes back (see `followers`). A change to those sums doesn't run the
+# code again. Only its first run, a run after a change, and a run after
 # one that went wrong run all of it. Each other run leaves out the lines that
 # make something that stays: a function, a type, a constant, or what `@use`
 # loads (see `lasting`). So a drag doesn't make Julia compile the functions
@@ -40,7 +47,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! with_theme handled cursor redraw_in! STLViewer show!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! with_theme handled cursor redraw_in! STLViewer WorldView World show!
 @use "../markdown" words
 @use "./sheet" parts shown
 @use "../base" exports...
@@ -50,7 +57,7 @@
 @use "./view_block" exports...
 
 export RESULT, ResultBlock, RESULT_WAIT, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
-       made_name, used_names, ends_lasting, result_module, result_run, glb_bytes, finish!, result!,
+       made_name, used_names, ends_lasting, result_module, result_run, followers, forget_followers!, glb_bytes, finish!, result!,
        result_fills, result_content, result_html
 
 const RESULT = "result"
@@ -72,6 +79,7 @@ push!(BLOCK_ICONS, "code-square")
   seen::Int = -1                           # `sums_run` when the page's sums were last read
   sums::Any = nothing                      # the page's sums as they were then: see `page_sums`
   wanted::Set{Symbol} = Set{Symbol}()      # the names of sums that its file's code uses: see `used_names`
+  follow::Set{Symbol} = Set{Symbol}()      # the names that the sums which follow what its code gives give: see `followers`
   given::Any = nothing                     # the sums, and how many times the page's code had run, when the code last ran
   task::Any = nothing                      # the run that hasn't come back yet
   whole::Bool = true                       # that run, or the last one, ran all of the code
@@ -232,6 +240,49 @@ catch err
   (false, err isa LoadError ? "Line $(err.line) of $(basename(err.file)): $said" : said)
 end
 
+"""
+The sums of the page of `e` that follow what `code`, the code of a `result`
+block, gives at its top: each sum that uses a name that the code makes, like
+!`t.floor` when the code says `t = town()`, and each sum that uses a name that
+one of those gives. It gives the code of each, and which one of the page's
+sums with that code it is, as `made` keeps them, and the names that they give.
+"""
+followers(e, code) = begin
+  all = try Meta.parseall(code) catch; nothing end
+  names = Set{Symbol}(all isa Expr ? filter(!isnothing, made_name.(all.args)) : ())
+  b = e.buf
+  codes = String[m[1] for i in inline_lines(e, b) for m in eachmatch(r"!`([^`]+)`", b.lines[i])]
+  follow, gave = falses(length(codes)), Set{Symbol}()
+  more = !isempty(names)
+  while more
+    more = false
+    for (i, c) in enumerate(codes)
+      (follow[i] || !follows(c, names)) && continue
+      follow[i] = more = true
+      name = sum_name(c)
+      name === nothing || (push!(names, name); push!(gave, name))
+    end
+  end
+  counts = Dict{String,Int}()
+  out = Tuple{String,Int}[]
+  for (i, c) in enumerate(codes)
+    n = counts[c] = get(counts, c, 0) + 1
+    follow[i] && push!(out, (c, n))
+  end
+  (out, gave)
+end
+
+"Forget what the sums that follow what the code of `v` gives came to, so they run again with what it gave this time, when their lines are next laid out"
+forget_followers!(v::ResultBlock) = begin
+  e = editor(v)
+  sums, v.follow = followers(e, v.code)
+  for (code, n) in sums
+    key = (:inline, e.buf.path, code, n)
+    get(e.nodes, key, nothing) isa Union{Tuple,Shown} && delete!(e.nodes, key)
+  end
+  v
+end
+
 "True when `x` is the bytes of a .glb file, which show as a model"
 glb_bytes(x) = x isa Vector{UInt8} && length(x) >= 12 && x[1:4] == b"glTF"
 
@@ -243,11 +294,17 @@ finish!(v::ResultBlock) = begin
   ok, value = try fetch(t) catch err; (false, trouble(err)) end
   v.ready = true
   v.fault = ok ? "" : String(value)
+  ok && isempty(v.file) && forget_followers!(v)
   # Code that ends with a function comes to what it came to when it last ran whole
   (ok && (v.whole || !ends_lasting(v.code))) || return v
   v.value = value
   if glb_bytes(value)
     v.node isa STLViewer || (v.node = own!(v, STLViewer(path=isempty(v.file) ? editor(v).buf.path : v.file, height=MODEL_HEIGHT, foot=false)))
+    show!(v.node, value)
+    return v
+  end
+  if value isa World
+    v.node isa WorldView || (v.node = own!(v, WorldView(height=MODEL_HEIGHT)))
     show!(v.node, value)
     return v
   end
@@ -284,7 +341,8 @@ result!(v::ResultBlock, e) = begin
   code = ours ? join(v.source, "\n") : saved == v.saved ? v.code : read(v.file, String)
   # A file gets the sums whose names its code uses, and runs again only when one of those changes
   ours || code == v.code && v.given !== nothing || (v.wanted = used_names(code))
-  sums = ours ? v.sums : filter(((k, _),) -> k in v.wanted, v.sums)
+  # The sums that follow what the code gives change after each run, and don't make it run again
+  sums = ours ? filter(((k, _),) -> !(k in v.follow), v.sums) : filter(((k, _),) -> k in v.wanted, v.sums)
   given = (sums, isempty(e.buf.path) ? 0 : get(PAGE_RUNS, page_key(e.buf.path), 0))
   new = v.given === nothing || code != v.code || saved != v.saved
   (new || given != v.given) || return v
@@ -319,11 +377,11 @@ end
 
 "What fills the window when you click the button beside the `result` block `v`: its model, or the diagram or the video that its code made, or nothing"
 result_fills(v::ResultBlock) = !(v.ready && isempty(v.fault)) ? nothing :
-                               v.node isa STLViewer ? (:node, v.node) : v.node isa Shown ? fill_what(v.node.value) : nothing
+                               v.node isa Union{STLViewer,WorldView} ? (:node, v.node) : v.node isa Shown ? fill_what(v.node.value) : nothing
 
 "What the `result` block `v` shows: a model by itself, or what the code came to or what went wrong, in the block's frame"
 result_content(v::ResultBlock, e) = begin
-  if v.ready && isempty(v.fault) && v.node isa STLViewer
+  if v.ready && isempty(v.fault) && v.node isa Union{STLViewer,WorldView}
     zoomed_node(e, v.node) || (v.node.height = view_high(v, e))
     return bare_view(in_page(e, v.node))
   end

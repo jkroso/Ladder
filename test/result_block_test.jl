@@ -268,6 +268,100 @@ end
   @test K.fills(e4)[objectid(v)].what == (:node, v.node) && K.fills(e4)[objectid(v)].also === nothing
 end
 
+@testset "a code block shows a World in a 3D view, and you stay where you were when the world changes" begin
+  page = joinpath(dir, "world.md")
+  write(page, "The tower is !`tall = 30m` tall.\n\n```result\n@use \"github.com/jkroso/UI.jl/Interface/Semantic/World\" World Shape Part Vec\nWorld([Part(Shape(Vec[(0, 0, 0), (10, 0, 0), (0, 0, Float32(convert(Float64, tall)))]))])\n```\n")
+  e = K.build_editor(page)
+  w = Window(e, size=(900px, 700px))
+  foreach(_ -> frame(w), 1:3)
+  v = e.nodes[(:block, K.RESULT, page, 1)]
+  @test isempty(v.fault) && v.node isa WorldView && v.node.box[2][3] == 30
+  view = v.node
+  view.eye = (5f0, -60f0, 20f0)
+  i = findfirst(l -> occursin("tall = 30m", l), e.buf.lines)
+  c = length(e.buf.lines[i], 1, findfirst("30m", e.buf.lines[i])[1]) - 1
+  K.edit!(e.buf, (i, c), (i, c + 3), "45m", typing=true)
+  foreach(_ -> frame(w), 1:3)
+  @test v.node === view && view.box[2][3] == 45 && view.eye == (5f0, -60f0, 20f0)
+  # Its button makes the world fill the window
+  @test K.fills(e)[objectid(v)].what == (:node, view)
+end
+
+@testset "a 3D world with parts that move has a button under its fill button, which pauses them and plays them again" begin
+  page = joinpath(dir, "life.md")
+  write(page, "```result\n@use \"github.com/jkroso/UI.jl/Interface/Semantic/World\" World Shape Part Vec place\nbox = Shape(Vec[(0, 0, 0), (10, 0, 0), (0, 0, 10)])\nWorld([Part(box)], life=t -> [Part(box, at=[place((t, 0, 0))])])\n```\n")
+  e = K.build_editor(page)
+  w = Window(e, size=(900px, 700px))
+  (; frames, at, click) = drive(w)
+  frames(3)
+  v = e.nodes[(:block, K.RESULT, page, 1)]
+  view = v.node
+  @test isempty(v.fault) && view isa WorldView && has_life(view) && view.playing
+  f = K.fills(e)[objectid(v)]
+  at(middle(rect(f)))
+  fill, play = rect(f.button), rect(f.play)
+  @test fill !== nothing && play !== nothing
+  @test play.left == fill.left && play.top == fill.top + fill.height + K.FILL_GAP
+  click(f.play)
+  @test !view.playing
+  clock = view.clock
+  frames(3)
+  @test view.clock == clock
+  click(f.play)
+  @test view.playing
+  # A world that fills the window plays on, with no pause button
+  click(f.button)
+  z = K.zooming(e)
+  @test z !== nothing && z.what == (:node, view)
+  clock = view.clock
+  frames(3)
+  @test view.playing && view.clock > clock && !haskey(z.parts, (:button, :play))
+  # A world with no parts that move has only the fill button
+  write(page, "```result\n@use \"github.com/jkroso/UI.jl/Interface/Semantic/World\" World Shape Part Vec\nWorld([Part(Shape(Vec[(0, 0, 0), (10, 0, 0), (0, 0, 10)]))])\n```\n")
+  e2 = K.build_editor(page)
+  w2 = Window(e2, size=(900px, 700px))
+  d2 = drive(w2)
+  d2.frames(3)
+  v2 = e2.nodes[(:block, K.RESULT, page, 1)]
+  f2 = K.fills(e2)[objectid(v2)]
+  d2.at(middle(rect(f2)))
+  @test rect(f2.button) !== nothing && (f2.play === nothing || rect(f2.play) === nothing)
+end
+
+@testset "sums that use what the code in a block gives follow it, and don't run it again" begin
+  page = joinpath(dir, "follow.md")
+  write(page, """
+  The wing spans !`span = 2m`.
+
+  ```result
+  const runs = Ref(0)
+  runs[] += 1
+  wing = (area = span * 3m, runs = runs[])
+  "ran"
+  ```
+
+  Its area is !`size = wing.area`, and twice that is !`size * 2`. It spans !`span`.
+  """)
+  e = K.build_editor(page)
+  w = Window(e, size=(900px, 700px))
+  foreach(_ -> frame(w), 1:3)
+  v = e.nodes[(:block, K.RESULT, page, 1)]
+  runs() = Base.invokelatest(getglobal, K.workspace(e), :runs)[]
+  @test isempty(v.fault) && runs() == 1
+  @test K.made(e, "size = wing.area", 1)[1] == "6m²" && K.made(e, "size * 2", 1)[1] == "12m²"
+  # `size` follows the block's `wing`, and `size * 2` follows `size`. A sum of `span` follows nothing that the code gives.
+  @test v.follow == Set([:size])
+  @test K.followers(e, v.code)[1] == [("size = wing.area", 1), ("size * 2", 1)]
+  i = findfirst(l -> occursin("span = 2m", l), e.buf.lines)
+  c = length(e.buf.lines[i], 1, findfirst("2m", e.buf.lines[i])[1]) - 1
+  K.edit!(e.buf, (i, c), (i, c + 2), "4m", typing=true)
+  foreach(_ -> frame(w), 1:3)
+  # The code ran once more, and the sums under it show what it gave
+  @test runs() == 2 && K.made(e, "size = wing.area", 1)[1] == "12m²" && K.made(e, "size * 2", 1)[1] == "24m²"
+  foreach(_ -> frame(w), 1:5)
+  @test runs() == 2
+end
+
 @testset "a file's constant and a sum with the same name don't clash" begin
   write(joinpath(dir, "clash.jl"), "const tubes = 3\nconst runs = Ref(0)\nruns[] += 1\ntubes * convert(Float64, span)\n")
   clash = joinpath(dir, "clash.md")
