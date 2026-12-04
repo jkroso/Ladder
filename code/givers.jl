@@ -4,7 +4,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ui hide_tooltip! redraw_in!
 @use "../markdown" Kind
-@use "../blocks/sheet" Given name_values ident
+@use "../blocks/sheet" SHEET Given name_values ident sheetcells parts
 @use "../base" exports...
 @use "../blocks/sheet_view" exports...
 @use "../page/slides_view" exports...
@@ -18,7 +18,8 @@
 
 export NO_GIVERS, block_givers!, block_names_ver, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
        inline_given!, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
-       value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any, want!, wanted!
+       value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any, want!, wanted!,
+       find_page_given, set_page_given!
 
 # --- where the value of a name comes from ---------------------------------------------------------------
 #
@@ -383,6 +384,96 @@ With `sums`, the sums in the lines of text give their names too, so a sheet
 can use !`farm = 2GW` as `farm`. They're found again when the page has changed.
 """
 page_given(e, upto::Int=typemax(Int); sums::Bool=false) = given_and_sums(e, upto, sums)[1]
+
+"True when `a` and `b` refer to the same sheet/parameter name (matching `ident`, or camelCase/snake_case normalized)."
+same_given_name(a::AbstractString, b::AbstractString) = begin
+  ia, ib = ident(String(a)), ident(String(b))
+  !isempty(ia) && ia == ib && return true
+  na = lowercase(replace(String(a), r"[^A-Za-z0-9]" => ""))
+  nb = lowercase(replace(String(b), r"[^A-Za-z0-9]" => ""))
+  !isempty(na) && na == nb
+end
+
+"""
+Find the last sheet row or inline named sum above `upto` that defines `name`.
+Returns `(kind, line, lo, hi, name, expr)` with 0-based character columns `(lo, hi)`
+spanning the value expression on `line`, or `nothing` when not found.
+"""
+find_page_given(e, name::AbstractString; upto::Int=typemax(Int)) = begin
+  b = e.buf
+  ks = kinds(b)
+  found = nothing
+  i = 1
+  while i <= length(ks)
+    k = ks[i]
+    if k.kind == Kind.fence && k.level == 0
+      t = codeblock(b, i)[2]
+      if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
+        if k.lang == SHEET && t < upto
+          for r in (i + 1):(t - 1)
+            line = b.lines[r]
+            cells = sheetcells(line)
+            length(cells) == 2 || continue
+            raw_name, expr = parts(line)
+            if !isempty(raw_name) && same_given_name(raw_name, name)
+              found = (kind=:sheet, line=r, lo=cells[2].lo, hi=cells[2].hi, name=raw_name, expr=expr)
+            end
+          end
+        end
+        i = t
+      end
+    elseif i < upto && !(k.kind in (Kind.fence, Kind.code))
+      line = b.lines[i]
+      if occursin(INLINE, line)
+        for m in eachmatch(r"!`([^`]+)`", line)
+          code = String(m[1])
+          sn = sum_name(code)
+          sn === nothing && continue
+          sname = replace(String(sn), '_' => ' ')
+          same_given_name(sname, name) || continue
+          eq = findfirst('=', code)
+          eq === nothing && continue
+          rhs_raw = code[nextind(code, eq):end]
+          lead = length(rhs_raw) - length(lstrip(rhs_raw))
+          expr = String(strip(rhs_raw))
+          code_start_char = length(line, 1, m.offset) + 1   # 0-based char offset of first char inside `...`
+          eq_chars = length(code, 1, eq)
+          lo = code_start_char + eq_chars + lead
+          hi = lo + length(expr)
+          found = (kind=:sum, line=i, lo=lo, hi=hi, name=sname, expr=expr)
+        end
+      end
+    end
+    i += 1
+  end
+  found
+end
+
+"Preserve a trailing unit from `old_expr` (like `22mm`, `5V`, `10mA`) when `new_expr` is a bare number."
+keep_given_unit(old_expr::AbstractString, new_expr::AbstractString) = begin
+  s = strip(String(new_expr))
+  occursin(r"^[+-]?(?:\d+\.?\d*|\.\d+)$", s) || return String(s)
+  m = match(r"^[+-]?(?:\d+\.?\d*|\.\d+)\s*([A-Za-zΩµμ°%]+(?:/[A-Za-z0-9^]+)?)$", strip(String(old_expr)))
+  m === nothing ? String(s) : String(s) * String(m.captures[1])
+end
+
+"""
+Propagate a new value or expression back up to the sheet row or inline named sum
+above `upto` that defines `name`. Preserves existing sheet alignment and trailing
+units when `expr` is a bare number, and records a normal undoable buffer edit.
+Returns `true` when an edit was applied.
+"""
+set_page_given!(e, name::AbstractString, expr::AbstractString; upto::Int=typemax(Int)) = begin
+  spot = find_page_given(e, name; upto=upto)
+  spot === nothing && return false
+  new_expr = keep_given_unit(spot.expr, expr)
+  isempty(new_expr) && return false
+  new_expr == strip(spot.expr) && return false
+  edit!(e.buf, (spot.line, spot.lo), (spot.line, spot.hi), new_expr)
+  touch!(e)
+  window_of(e) !== nothing && redraw_in!(e, 0)
+  true
+end
 
 """
 `page_given`, and where each name that a sum gives is: its place in that

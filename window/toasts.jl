@@ -14,8 +14,8 @@
 @use "./last_place" exports...
 @use "./recent" keep_recent!
 
-export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, Toasts, NEWS_W, NEWS_LASTS,
-       toast_kind, news_card, error_card, toasts_in, said_result, unsay_result!,
+export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, ToastAction, Toasts, NEWS_W, NEWS_LASTS,
+       toast_kind, news_card, error_card, toasts_in, clear_toasts!, said_result, unsay_result!,
        open_editor, toast_colours, toast_lines, toasts_tick!
 
 # --- toasts ---------------------------------------------------------------------------
@@ -91,6 +91,15 @@ end
 "The toasts that the window of `e` shows, the oldest first"
 toasts_in(e) = filter(it -> it.in_window === nothing || it.in_window === e, TOASTS)
 
+"Close every toast shown in the window of `e` (or every toast when `e === nothing`)."
+clear_toasts!(e=nothing) = begin
+  gone(it) = e === nothing || it.in_window === nothing || it.in_window === e
+  any(gone, TOASTS) || return nothing
+  filter!(!gone, TOASTS)
+  foreach(ed -> redraw_in!(ed, 0), editors)
+  nothing
+end
+
 """
 Say `words` in a toast of news in the window of `e`, which goes by itself
 after `lasts` seconds, under `title` when it has one. It takes the place of
@@ -108,14 +117,44 @@ end
 "Take away the toast of what the window of `e` said with `say_result!`"
 unsay_result!(e) = untoast!(:said, in_window=e)
 
-"The toasts of a window, a card for each, one over the other at the bottom right"
+"How many back cards peek behind a collapsed toast stack, and how far each step peeks"
+const TOAST_PEEK = 2
+const TOAST_STEP = 8px
+const TOAST_INSET = 12px
+
+"The toasts of a window: a single card, a collapsed deck when several are active, or an expanded scrollable list"
 @def mutable struct Toasts <: SemanticUI
   closes::Dict{Any,Any} = Dict{Any,Any}()   # the × of each toast, by its key
+  actions::Dict{Any,Any} = Dict{Any,Any}()  # expand / collapse / clear buttons
+  expanded::Bool = false
 end
 
 "The × of the toast about `key`, which closes it"
 @def mutable struct ToastClose <: SemanticUI
   key::Any = nothing
+end
+
+"A clickable control or deck wrapper on `Toasts` (expand, collapse, or clear all)"
+@def mutable struct ToastAction <: SemanticUI
+  of::Any = nothing
+  kind::Symbol = :expand    # :expand, :collapse, :clear
+  look::Any = nothing
+end
+
+describe(a::ToastAction) = a.look(ishovered(a))
+cursor(::ToastAction) = :hand
+onmouse(::ToastAction, ::MouseMove) = handled
+onkey(a::ToastAction, ::KeyPress{Keys.mouse_left}) = begin
+  t = a.of
+  if a.kind === :expand
+    t.expanded = true
+  elseif a.kind === :collapse
+    t.expanded = false
+  elseif a.kind === :clear
+    t.expanded = false
+    clear_toasts!(editor(t))
+  end
+  handled
 end
 
 "The colours of a toast of the `kind` :error or :news on the page that shows"
@@ -155,15 +194,83 @@ toast_lines(words, room=typemax(Int)) = begin
   length(out) > TOAST_LINES ? [first(out, TOAST_LINES); ("…", true)] : out
 end
 
+toast_action!(t::Toasts, key::Symbol, look) = begin
+  a = get!(() -> own!(t, ToastAction(of=t, kind=key)), t.actions, key)
+  a.of = t
+  a.kind = key
+  a.look = look
+  a
+end
+
+"A small pill button in the expanded toast header (`Collapse` or `Clear all`)."
+stack_pill(icon::AbstractString, text::AbstractString, hovered::Bool) = begin
+  c = toast_colours(:news)
+  Row(height(26px), padding(10px, 0px), child_gap=5px, radius(13px), Alignment.Center,
+      border(1px, :solid, c.line), background(hovered ? c.hover : c.bg), lifted,
+    Icon(icon, size=11px, color=c.dim),
+    Text(text, size=12px, family=SANS, subfamily="Medium", color=c.ink, wrap=WrapMode.none))
+end
+
+"The `+N` count badge shown in the front card header when multiple toasts are stacked."
+stack_badge(extra::Int, kind::Symbol) = begin
+  c = toast_colours(kind)
+  Box(height(20px), padding(7px, 0px), radius(10px), Alignment.Center, background(c.hover),
+    Text("+$(extra)", size=11px, family=SANS, subfamily="Semibold", color=c.ink, wrap=WrapMode.none))
+end
+
+"A peeking card tucked behind the front toast in a collapsed stack."
+peek_card(it, front_w, step_idx::Int, depth::Int) = begin
+  c = toast_colours(it.kind)
+  inset = TOAST_INSET * step_idx
+  top_pad = TOAST_STEP * (depth - step_idx)
+  Box(width(front_w), padding(top_pad, inset, 0px, inset),
+    Box(width(grow=grow), height(32px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted))
+end
+
 describe(t::Toasts) = begin
-  c = toast_colours()
-  shown = toasts_in(editor(t))
+  e = editor(t)
+  shown = toasts_in(e)
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.closes)
-  cards = map(shown) do it
+  n = length(shown)
+  n <= 1 && (t.expanded = false)
+
+  make_card(it; extra::Int=0) = begin
     x = get!(() -> own!(t, ToastClose(key=it.key)), t.closes, it.key)
-    it.kind == :news ? news_card(it, x) : error_card(it, x)
+    it.kind == :news ? news_card(it, x; extra=extra) : error_card(it, x; extra=extra)
   end
-  Column(width(grow=grow), Alignment.End, child_gap=8px, name="Toasts", cards...)
+
+  if n <= 1
+    cards = [make_card(it) for it in shown]
+    return Column(width(grow=grow), Alignment.End, child_gap=8px, name="Toasts", cards...)
+  end
+
+  if !t.expanded
+    front = shown[end]
+    front_w = front.kind == :news ? NEWS_W : TOAST_W
+    depth = min(n - 1, TOAST_PEEK)
+    layers = Any[]
+    # Draw furthest back card first so closer cards layer cleanly on top
+    for step_idx in depth:-1:1
+      back_it = shown[end - step_idx]
+      push!(layers, peek_card(back_it, front_w, step_idx, depth))
+    end
+    front_card = Box(width(front_w), padding(TOAST_STEP * depth, 0px, 0px, 0px), make_card(front; extra=n - 1))
+    push!(layers, front_card)
+    deck = toast_action!(t, :expand, _ -> Stack(width(front_w), Alignment.Start, layers...))
+    return Column(width(grow=grow), Alignment.End, name="Toasts", deck)
+  end
+
+  # Expanded view: compact header controls + bounded scrollable list (newest on top)
+  cards = [make_card(it) for it in reverse(shown)]
+  collapse_btn = toast_action!(t, :collapse, hov -> stack_pill("chevron-down", "Stack", hov))
+  clear_btn = toast_action!(t, :clear, hov -> stack_pill("x-lg", "Clear all ($(n))", hov))
+  header = Row(width(grow=grow), justify=Alignment.End, child_gap=6px, Alignment.Center, collapse_btn, clear_btn)
+  _, high = window_size(e)
+  max_h = max(px(200), high - 120px)
+  Column(width(grow=grow), Alignment.End, child_gap=8px, name="Toasts",
+    header,
+    Scroll(width(grow=grow), height(max=max_h), key=:toasts_scroll,
+      Column(width(grow=grow), Alignment.End, child_gap=8px, cards...)))
 end
 
 """
@@ -171,18 +278,19 @@ The card of the toast `it` of something that went wrong, with its × `x`. Its
 title wraps, so a long one makes the card taller and not wider. What went
 wrong is under it, in the font of code.
 """
-error_card(it, x) = begin
+error_card(it, x; extra::Int=0) = begin
   c = toast_colours()
   face = Face(codefont(), codestyle(), 12px, c.ink, false)
   room = floor(Int, num(TOAST_W - 24px) / num(measure(face, "0")))   # how many characters of code fit across the toast
   lines = [Box(width(grow=grow), Alignment.Start, Text(line, size=12px, family=codefont(), subfamily=codestyle(), color=c.ink,
                                                        wrap=wraps ? WrapMode.words : WrapMode.none))
            for (line, wraps) in toast_lines(it.words, room)]
+  badge = extra > 0 ? (stack_badge(extra, :error),) : ()
   Box(width(TOAST_W), padding(14px, 12px, 12px, 12px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
     Column(width(grow=grow), Alignment.Start, child_gap=6px,
       # A Box of its own keeps the title from taking half of the row
       Row(width(grow=grow), Alignment.Start, child_gap=8px,
-        Box(width(grow=grow), Alignment.Start, omni_label(it.title, 15, c.ink, weight="SemiBold", wrap=WrapMode.words)), x),
+        Box(width(grow=grow), Alignment.Start, omni_label(it.title, 15, c.ink, weight="SemiBold", wrap=WrapMode.words)), badge..., x),
       # A line of code that's too long for the toast goes past its right edge, out of sight
       (isempty(strip(it.words)) ? () : (Box(width(grow=grow), Alignment.Start, clip_x=true, Column(width(grow=grow), Alignment.Start, child_gap=6px, lines...)),))...))
 end
@@ -192,13 +300,14 @@ The card of the toast of news `it`, with its × `x`: its title, and what more it
 says under it. News with no title has its words in the title's place, in the
 title's colour, so a sentence goes over as many lines as it needs.
 """
-news_card(it, x) = begin
+news_card(it, x; extra::Int=0) = begin
   c = toast_colours(:news)
   says(words, colour) = Box(width(grow=grow), Alignment.Start, Text(words, size=13px, family=SANS, color=colour, wrap=WrapMode.words))
   top = isempty(it.title) ? says(it.words, c.ink) : Box(width(grow=grow), Alignment.Start, omni_label(it.title, 14, c.ink, weight="SemiBold", wrap=WrapMode.words))
+  badge = extra > 0 ? (stack_badge(extra, :news),) : ()
   Box(width(NEWS_W), padding(12px, 12px, 12px, 14px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
     Column(width(grow=grow), Alignment.Start, child_gap=4px,
-      Row(width(grow=grow), Alignment.Start, child_gap=8px, top, x),
+      Row(width(grow=grow), Alignment.Start, child_gap=8px, top, badge..., x),
       (isempty(it.title) || isempty(it.words) ? () : (says(it.words, c.dim),))...))
 end
 
