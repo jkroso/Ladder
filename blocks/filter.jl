@@ -359,6 +359,59 @@ looked_for(f::Filter, names, c::Int, test::Symbol) = begin
   k == 0 ? String[] : condition(f.conditions[k], names).values
 end
 
+# --- the field of a column's menu ------------------------------------------------------------
+#
+# The menu of a column has a field for a condition on that column. Words by
+# themselves keep the rows whose cell has them, and a test before them keeps
+# the rows that pass it: `> 100`, `is not red`, `starts with A`, `is empty`.
+# The field shows and changes one condition: the first that tests the column.
+# When the menu also ticks values, the field leaves the `is` condition of the
+# ticks alone.
+
+"The place among the conditions of `f` of the one that the field of column `c` of `names` shows, or 0. `ticks` is true when the column's menu ticks values."
+field_condition(f::Filter, names, c::Int, ticks::Bool) =
+  something(findfirst(t -> (x = condition(t, names); x.column == c && !(ticks && x.test == :is)), f.conditions), 0)
+
+"The words that the field shows for the condition `text`: its test and what the test looks for, or the words alone for `has`"
+field_words(text::AbstractString, names) = begin
+  x = condition(text, names)
+  x.test == :has && return join(x.values, ", ")
+  x.test in (:empty, :full) && return TEST_WORDS[x.test]
+  TEST_WORDS[x.test] * " " * (x.test in (:is, :isnt) ? listed(x.values) : join(x.values, ", "))
+end
+
+"The condition that the words `words` in the field of the column called `name` make, or \"\" when they don't make one yet"
+field_line(name::AbstractString, words::AbstractString) = begin
+  words = String(strip(words))
+  isempty(words) && return ""
+  found = test_at(words)
+  found === nothing && return "$name has $words"
+  test, rest = found
+  test in (:empty, :full) ? (isempty(rest) ? "$name $(TEST_WORDS[test])" : "$name has $words") :
+    isempty(rest) ? "" : "$name $(TEST_WORDS[test]) $rest"
+end
+
+"""
+Make the condition of `f` that the field of column `c` of `names` shows be the
+one that `words` make. An empty field takes it away. `f` stays as it is when
+the condition says the same already, though it's written another way. When
+the menu ticks values, the ticks make the `is` condition, and the field doesn't.
+"""
+ask_for!(f::Filter, names, c::Int, words::AbstractString, ticks::Bool) = begin
+  k = field_condition(f, names, c, ticks)
+  line = field_line(names[c], words)
+  ticks && !isempty(line) && condition(line, names).test == :is && (line = "")
+  if isempty(line)
+    k > 0 && deleteat!(f.conditions, k)
+  elseif k == 0
+    push!(f.conditions, line)
+  else
+    was, now = condition(f.conditions[k], names), condition(line, names)
+    (was.column, was.test, was.values) == (now.column, now.test, now.values) || (f.conditions[k] = line)
+  end
+  f
+end
+
 """
 Put the rows of `f` in the order of column `c` of `names`, or the other way
 round with `down`. `numbers` says whether the column holds numbers, which
@@ -372,6 +425,19 @@ end
 
 "Show every column of `names` that shows now but column `c`"
 hide!(f::Filter, names, c::Int, shown) = (f.show = [names[k] for k in shown if k != c]; f)
+
+"""
+Show column `c` of `names` again. `shown` are the columns that show now, in
+their order. It goes before the first of them that comes after it in the
+table. When every column then shows in the table's order, `f` needs no `show` line.
+"""
+unhide!(f::Filter, names, c::Int, shown) = begin
+  cols = collect(Int, shown)
+  c in cols && return f
+  insert!(cols, something(findfirst(>(c), cols), length(cols) + 1), c)
+  f.show = cols == collect(eachindex(names)) ? String[] : [names[k] for k in cols]
+  f
+end
 
 """
 What the filter shows, in words, for `n` rows of `total`: `12 of 340 rows`, or

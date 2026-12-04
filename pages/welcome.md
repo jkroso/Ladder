@@ -1277,9 +1277,8 @@ Capitals don't count. A `show` line names the columns to show, and a `sort` line
 
 The top of the block changes what it shows, so you needn't see its lines:
 
-- Type a condition in the field, and press Return.
-- Click the × of a condition to take it away.
-- Click a heading of the table to open its menu. The menu sorts the rows by that column, ticks the values to show, or keeps the rows that have some words in that column. It can also hide the column.
+- Click a heading of the table to open its menu. The menu sorts the rows by that column, and ticks the values to show. Its field takes a condition on that column: words that the cells must have, or a test like `> 100` or `starts with A`. The menu can also hide the column.
+- Each condition shows as a chip over the table. Click the × of a chip to take its condition away.
 - Click Save to write the rows that show into a new file.
 
 Each change goes into the block's lines, so ⌘Z takes it back. To see the lines, hold ⌥ and click the block. A chart under a filter draws the rows that the filter shows. This filter shows the items of [costs.csv](costs.csv) that come from The yard:

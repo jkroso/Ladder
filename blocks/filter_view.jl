@@ -6,16 +6,18 @@
 # names where the rows come from and says how many show. Its Save button
 # writes the rows that show into a new file.
 #
-# Under the top, each condition is a chip with an × that takes it away. The
-# field after them adds one: type `Total > 100` and press Return. A chip whose
-# condition the filter can't use is in the accent colour, and the line under
-# the chips says why. When the block hides some columns, a chip says how many,
-# and its × shows them again.
+# Under the top, each condition is a chip with an × that takes it away. A
+# chip whose condition the filter can't use is in the accent colour, and the
+# line under the chips says why. With no conditions, nothing shows between the
+# top and the table. When the block hides some columns, a chip in the top, after
+# the count of rows, says how many, and its × shows them again. A click on the
+# chip lists the hidden columns, and a click on one of them shows it again.
 #
 # The rows show as a table. A click on a heading opens a menu, as it does in a
-# CSV file's table. It puts the rows in the order of that column, ticks the
-# values to show, or keeps only the rows that have some words in that column.
-# It can also hide the column. Each choice goes into the block's lines, so the
+# CSV file's table. It puts the rows in the order of that column, and ticks the
+# values to show. Its field takes a condition on the column: words that the
+# cells must have, or a test like `> 100` or `starts with A`. A column of
+# numbers has the field too, under its ticks. The menu can also hide the column. Each choice goes into the block's lines, so the
 # file holds the whole filter, and ⌘Z takes it back. Esc in the menu puts back
 # the lines that the block had when the menu opened.
 #
@@ -34,7 +36,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe detach! window_of focus with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll TextInput Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe detach! window_of focus with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll TextInput Icon click_starts! click_ends! popups
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../files/pictures" natural
 @use "../html" escape
@@ -52,20 +54,20 @@
 @use "./rows_from" exports...
 @use "../page/page_extras" save_panel
 
-export ADD_W, CHIP_H, ChipCross, FILTER_COLUMNS, FILTER_KEY, FILTER_ROWS, FilterChip, FilterFound,
+export CHIP_H, HIDDEN_KEY, HiddenMenu, HiddenPick, ChipCross, FILTER_COLUMNS, FILTER_KEY, FILTER_ROWS, FilterChip, FilterFound,
        FilterGrid, FilterHead, FilterMenu, FilterMore, FilterPick, chip_problem, chip_width,
-       close_filter_menu!, filter_adder, filter_cell, filter_chips, filter_field, filter_files,
+       close_filter_menu!, filter_cell, filter_chips, hidden_columns, filter_field, filter_files,
        filter_found, filter_grid, filter_html, filter_page_table, filter_shown!, filter_subset,
-       filter_table, filter_values, filter_widths!, json_cell, json_cells!, json_filter_rows,
+       filter_table, filter_values, filter_widths!, has_field, json_cell, json_cells!, json_filter_rows,
        json_first_list, json_line, json_table, json_things, no_rows, page_filter_rows, rows_to_show,
        save_name, save_rows
 
 const FILTER_ROWS = 30              # the rows that a filter shows until you ask for the rest
 const FILTER_COLUMNS = 60           # the most columns that the things of a JSON file make
 const FILTER_KEY = :filter_column   # the key of the menu of a filter's column
+const HIDDEN_KEY = :filter_hidden   # the key of the list of a filter's hidden columns
 const CHIP_H = 24px                 # how tall a condition is, at the top of a filter
-const ADD_W = 230px                 # how wide the field is that adds a condition
-push!(BLOCK_ICONS, "funnel", "x", "download", "eye-slash", "plus")
+push!(BLOCK_ICONS, "funnel", "x", "download", "eye-slash", "eye", "plus")
 
 "No rows, and why"
 no_rows(problem; name="", path="") = FilterRows(Vector{String}[], Bool[], Any[], name, path, false, problem)
@@ -306,6 +308,15 @@ end
   value::String = ""
   count::Int = 0
 end
+"The list that a click on the chip of a filter's hidden columns opens"
+@def mutable struct HiddenMenu <: SemanticUI
+  of::Any = nothing
+end
+"A line of that list: a hidden column. A click on it shows the column again."
+@def mutable struct HiddenPick <: SemanticUI
+  of::Any = nothing
+  column::Int = 0   # the column of the rows that the filter reads
+end
 "The line under a filter's table that says how many rows don't show. A click shows them, or hides them again."
 @def mutable struct FilterMore <: SemanticUI
   of::Any = nothing
@@ -338,16 +349,16 @@ end
 "Write `f` as the lines of the filter `v`. ⌘Z takes it back."
 filter_write!(v::FilterView, f::Filters.Filter; typing=false) = write_block!(v, v.lang, Filters.written(f); typing)
 
-"The text field that adds a condition"
-filter_adder(v::FilterView) = block_part!(v, :add) do
-  TextInput(placeholder="Add a condition", font_family=SANS, font_size=12px,
-            look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
-end
-
-"The text field of a column's menu, for the words that the column's cells must have"
+"The text field of a column's menu, for a condition on the column: words that its cells must have, or a test like `> 100`"
 filter_field(v::FilterView) = block_part!(v, :field) do
   TextInput(placeholder="Contains…", font_family=SANS, font_size=13px,
             look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
+end
+
+"True when the menu of column `c` of `v` has a field: the column has too many values to tick, or holds numbers, which a test like `> 100` compares"
+has_field(v::FilterView, c::Int) = begin
+  d = filter_shown!(v).data
+  isempty(d.problem) && 1 <= c <= length(d.rows[1]) && (filter_values(v, c) === nothing || get(d.numbers, c, false))
 end
 
 """
@@ -371,7 +382,9 @@ end
 """
 What happens to a filter in each frame, before the page is laid out. It looks
 at its file, so it shows the new rows when the file changes. While a column's
-menu is open, the words in its field go into the block's lines as they're typed.
+menu is open, the condition in its field goes into the block's lines as it's
+typed. Only a change to the field writes, so a condition that the field can't
+make, like `is` in a column that ticks values, doesn't go in again each frame.
 A load block looks for the rows that it asked its server for.
 """
 block_tick!(v::FilterView) = begin
@@ -380,19 +393,24 @@ block_tick!(v::FilterView) = begin
   sources_tick!(v)
   from = String(strip(v.spec.from))
   isfilterable(from) && filter_file(abspath(docdir(editor(v)), expanduser(from)), v.spec.at)
-  v.asking > 0 || return v
-  d = filter_shown!(v).data
-  (isempty(d.problem) && v.asking <= length(d.rows[1]) && filter_values(v, v.asking) === nothing) || return v
+  (v.asking > 0 && has_field(v, v.asking)) || return v
   words = String(strip(filter_field(v).text))
-  names = d.rows[1]
-  had = Filters.looked_for(v.spec, names, v.asking, :has)
-  words == (isempty(had) ? "" : had[1]) && return v
+  # The words that the field had when they last went into the lines: words, and not a node, under that key
+  words == get(v.parts, :field_words, "") && return v
+  v.parts[:field_words] = words
+  names = filter_shown!(v).data.rows[1]
   f = Filters.query(v.lines)
-  filter_write!(v, Filters.look_for!(f, names, v.asking, :has, [words]), typing=true)
+  had = copy(f.conditions)
+  Filters.ask_for!(f, names, v.asking, words, filter_values(v, v.asking) !== nothing)
+  f.conditions == had || filter_write!(v, f, typing=true)
   v
 end
 
-"The width of each column of the table that `v` shows: as wide as its first rows need, and wider when they share room that's left"
+"""
+The width of each column of the table that `v` shows: as wide as its first rows
+need. The last column takes the room that's left. It also works out which
+columns have their text at the right: see `filter_right`.
+"""
 filter_widths!(v::FilterView, d, s, wide) = begin
   key = (objectid(v.shown[2]), wide, s.columns)
   v.widths !== nothing && v.widths[1] == key && return v.widths[2]
@@ -400,12 +418,16 @@ filter_widths!(v::FilterView, d, s, wide) = begin
   sample = first(s.rows, 200)
   need(c) = max(measure(head, celltext(d.rows[1][c])) + 14px,
                 maximum(r -> measure(plain, first(celltext(Filters.cell_of(d.rows[r], c)), 300)), sample, init=0px))
-  natural = [clamp(need(c), 24px, WIDEST_CELL) + 2CELL_PAD for c in s.columns]
-  total = sum(natural, init=0px)
-  widths = total < wide ? natural .* (num(wide) / num(total)) : natural
-  v.widths = (key, widths)
+  widths = [clamp(need(c), 24px, WIDEST_CELL) + 2CELL_PAD for c in s.columns]
+  total = sum(widths, init=0px)
+  total < wide && !isempty(widths) && (widths[end] += wide - total)
+  right = (v.widths !== nothing && v.widths[1][1] == key[1]) ? v.widths[3] : rightward(d.rows)
+  v.widths = (key, widths, right)
   widths
 end
+
+"True when column `c` of what `v` reads has its text at the right of its cells: every cell of it that holds something is a number"
+filter_right(v::FilterView, c) = v.widths !== nothing && get(v.widths[3], c, false)
 
 "The text of `text` as a cell `room` wide shows it: on one line, and cut short with an … when it's too long"
 filter_cell(v::FilterView, text, room, face) = get!(v.cut, (text, room, face.style)) do
@@ -427,12 +449,15 @@ describe(v::FilterView) = begin
   v.job === nothing || redraw_in!(v, 0.2)   # so that a frame comes soon to see if the rows have come
   with_theme(component_theme(e.zoom)) do
     count = s === nothing ? "" : Filters.summary(length(s.rows), length(d.rows) - 1, more=d.more)
+    hidden = s !== nothing && !isempty(v.spec.show) && length(s.columns) < length(d.rows[1]) ?
+      (Box(width(6px)), block_part!(() -> FilterChip(of=v, k=0), v, (:chip, 0))) : ()
     icon = !load ? "funnel" : isempty(url) ? "file-earmark-arrow-down" : "cloud-arrow-down"
     refresh = isempty(url) ? () : (block_button!(v, :refresh, :refresh, icon="arrow-clockwise", words=v.job === nothing ? "Refresh" : "Loading…",
                                                  tip="Ask $(Saves.host(url)) for the rows again", off=v.job !== nothing || !isempty(load_problem(v))),)
     bar = block_bar(Box(width(6px)), Icon(icon, size=14px, color=colours.dim), Box(width(4px)),
       source_button(v),
       (isempty(count) ? () : (rule(), Box(label(count, 12px, color=colours.dim))))...,
+      hidden...,
       Box(width(grow=grow)),
       (isempty(v.saved) ? () : (Box(label(v.saved, 12px, color=colours.dim)), Box(width(6px))))...,
       refresh...,
@@ -441,8 +466,7 @@ describe(v::FilterView) = begin
     # With no `from`, the picker says what to do, so there's nothing else to say
     load && isempty(strip(v.spec.from)) && return Column(block_look()..., clip=true, name="Filter", bar, picker...)
     said = load ? load_line(v) : ()
-    # A load block shows no field for conditions until it has one
-    chips = load && isempty(v.spec.conditions) && isempty(v.spec.show) ? () : filter_chips(v, d, s)
+    chips = filter_chips(v, d, s)
     # While the first rows from a server are on their way, or when it can't be asked, the line under the top says why
     s === nothing && return Column(block_look()..., clip=true, name="Filter", bar, picker..., said..., chips...,
                                    (v.job !== nothing && isempty(load_copy(url)) || !isempty(url) && !isempty(load_problem(v)) ? () :
@@ -454,31 +478,18 @@ describe(v::FilterView) = begin
 end
 
 """
-The rows of chips at the top of a filter, with the field that adds one at the
-end. The chips go onto as many rows as they need.
+The rows of chips under the top of a filter, one for each condition. The chips
+go onto as many rows as they need. With no conditions, there are no rows. The
+chip that says how many columns are hidden is in the top, and not here.
 """
 filter_chips(v::FilterView, d, s) = begin
   e = editor(v)
   chips = Any[block_part!(() -> FilterChip(of=v, k=k), v, (:chip, k)) for k in eachindex(v.spec.conditions)]
-  s !== nothing && !isempty(v.spec.show) && length(s.columns) < length(d.rows[1]) && push!(chips, block_part!(() -> FilterChip(of=v, k=0), v, (:chip, 0)))
-  adder = filter_adder(v)
-  adder.color = colours.ink
-  # The field suggests a condition on the last column of numbers. The first is often an id.
-  names = isempty(d.rows) ? String[] : d.rows[1]
-  c = findlast(identity, d.numbers)
-  adder.placeholder = c === nothing ? (isempty(names) ? "Add a condition" : "Add a condition, like $(names[1]) is …") :
-                                      "Add a condition, like $(names[c]) > 100"
-  w = window_of(v)
-  typing = w !== nothing && w.focus === adder
-  field = Row(fixed(ADD_W), height(CHIP_H), padding(8px, 0px), child_gap=6px, radius(6px), Alignment.Center,
-              background(colours.bg), border(1px, :solid, typing ? colours.accent : colours.line),
-              Icon("plus", size=12px, color=colours.dim), Box(width(grow=grow), height(grow=grow), adder))
+  isempty(chips) && return Any[]
   # Each row of chips takes chips while they fit
   room = e.width - 24px
   lines, used = Vector{Any}[Any[]], 0px
-  # Without rows, there's nothing to add a condition to, so only the chips show
-  s === nothing && isempty(chips) && return Any[]
-  for (chip, wide) in [[(chip, chip_width(chip)) for chip in chips]; s === nothing ? Tuple{Any,px}[] : [(field, ADD_W)]]
+  for (chip, wide) in [(chip, chip_width(chip)) for chip in chips]
     !isempty(lines[end]) && used + wide > room && (push!(lines, Any[]); used = 0px)
     push!(lines[end], chip)
     used += wide + 6px
@@ -502,17 +513,19 @@ chip_problem(c::FilterChip) = begin
   s === nothing || c.k == 0 || c.k > length(s.conditions) ? "" : s.conditions[c.k].problem
 end
 
-chip_width(c::FilterChip) = measure(cell_face(), chip_words(c)) + 10px + 8px + 16px
+chip_width(c::FilterChip) = measure(Face(SANS, "", 12px, colours.ink, false), chip_words(c)) + 10px + 8px + 16px
 
 describe(c::FilterChip) = begin
   bad = !isempty(chip_problem(c))
   cross = block_part!(() -> ChipCross(of=c), c.of, (:cross, c.k))
+  # The chip of the hidden columns opens their list. It's lit while the mouse is over it, or while the list is open.
+  lit = c.k == 0 && (ishovered(c) || (w = window_of(c); w !== nothing && any(p -> p.key == HIDDEN_KEY, popups(w))))
   Row(height(CHIP_H), padding(0px, 4px, 0px, 10px), child_gap=4px, radius(CHIP_H / 2), Alignment.Center, name="Condition",
-      background(c.k == 0 ? colours.bg : colours.chip), border(1px, :solid, bad ? colours.accent : colours.chip_line),
-    Box(label(chip_words(c), 12px, color=bad ? colours.accent : c.k == 0 ? colours.dim : colours.ink)), cross)
+      background(c.k != 0 ? colours.chip : lit ? colours.hover : colours.bg), border(1px, :solid, bad ? colours.accent : colours.chip_line),
+    Box(label(chip_words(c), 12px, color=bad ? colours.accent : c.k == 0 && !lit ? colours.dim : colours.ink)), cross)
 end
 
-cursor(::FilterChip) = :arrow
+cursor(c::FilterChip) = c.k == 0 ? :hand : :arrow
 draw(ctx, size, ui::ConcreteRect, c::FilterChip) = (c.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
 # The mouse over a chip whose condition can't be used says why
 onmouse(c::FilterChip, ev::MouseMove) = begin
@@ -527,6 +540,65 @@ describe(x::ChipCross) = Box(fixed(16px), radius(8px), Alignment.Center, backgro
 cursor(::ChipCross) = :hand
 onmouse(::ChipCross, ::MouseMove) = handled
 
+# A click on the chip of the hidden columns lists them, under it. It opens when the button comes up over the chip.
+onkey(c::FilterChip, ev::KeyPress{Keys.mouse_left}) = c.k == 0 ? (click_starts!(c, ev); handled) : nothing
+onkey(c::FilterChip, ev::KeyRelease{Keys.mouse_left}) = c.k == 0 ? click_ends!(() -> open_hidden!(c, ev.window), c, ev) : nothing
+
+"Open the list of the hidden columns of the filter of the chip `c`, under it"
+open_hidden!(c::FilterChip, w) = begin
+  v = c.of
+  e = editor(v)
+  menu = block_part!(() -> HiddenMenu(of=v), v, :hidden)
+  popup!(w, menu, anchor=c, placement=:below, gap=4px, width=SHEET_MENU_W, key=HIDDEN_KEY,
+         onclose=() -> focus(e), theme=component_theme(e.zoom))
+  focus(menu)   # so that esc closes it
+  nothing
+end
+
+"The columns that the filter `v` reads and hides, in the table's order"
+hidden_columns(v::FilterView) = begin
+  d, s = filter_shown!(v)
+  s === nothing ? Int[] : [k for k in eachindex(d.rows[1]) if !(k in s.columns)]
+end
+
+describe(m::HiddenMenu) = begin
+  v, c = m.of, found_colours()
+  picks = [block_part!(() -> HiddenPick(of=v, column=k), v, (:unhide, k)) for k in hidden_columns(v)]
+  Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
+      shadow(0, 6, 16, c.shade), name="Hidden columns",
+    Column(width(grow=grow), Alignment.Start,
+      Row(width(grow=grow), height(22px), padding(8px, 0px), Alignment.Center, label("HIDDEN COLUMNS", 10px, color=c.dim, weight="Semibold")),
+      picks...))
+end
+
+onkey(m::HiddenMenu, ev::KeyPress{Keys.escape}) = unmodified(ev) ? (close_popup!(ev.window, HIDDEN_KEY); focus(editor(m.of)); handled) : nothing
+onkey(m::HiddenMenu, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (close_popup!(ev.window, HIDDEN_KEY); focus(editor(m.of)); handled) : nothing
+
+describe(p::HiddenPick) = begin
+  v, c = p.of, found_colours()
+  names = filter_shown!(v).data.rows[1]
+  lit = ishovered(p)
+  Row(width(grow=grow), height(28px), padding(8px, 0px), radius(6px), child_gap=8px, Alignment.Center,
+      background(lit ? c.pick : c.frame), name="Hidden column",
+    Icon(lit ? "eye" : "eye-slash", size=11px, color=lit ? c.ink : c.dim),
+    Box(width(grow=grow), Alignment.Start, clip_x=true, label(get(names, p.column, ""), 13px, color=c.ink)),
+    (lit ? (Box(label("Show", 11px, color=c.dim)),) : ())...)
+end
+
+cursor(::HiddenPick) = :hand
+onmouse(::HiddenPick, ::MouseMove) = handled
+
+# A click on a hidden column shows it again. The list closes when no column is hidden.
+onkey(p::HiddenPick, ev::KeyPress{Keys.mouse_left}) = begin
+  v = p.of
+  d, s = filter_shown!(v)
+  s === nothing && return handled
+  f = Filters.unhide!(Filters.query(v.lines), d.rows[1], p.column, s.columns)
+  filter_write!(v, f)
+  isempty(hidden_columns(v)) && (close_popup!(ev.window, HIDDEN_KEY); focus(editor(v)))
+  handled
+end
+
 # A click on the × takes the condition away, or shows every column again
 onkey(x::ChipCross, ev::KeyPress{Keys.mouse_left}) = begin
   c = x.of
@@ -535,27 +607,6 @@ onkey(x::ChipCross, ev::KeyPress{Keys.mouse_left}) = begin
   f = Filters.query(v.lines)
   c.k == 0 ? empty!(f.show) : c.k <= length(f.conditions) && deleteat!(f.conditions, c.k)
   filter_write!(v, f)
-  handled
-end
-
-# Return in the field adds what it holds as a condition. Esc empties it, and gives the keyboard back to the page.
-onkey(v::FilterView, ev::KeyPress{Keys.enter}) = begin
-  unmodified(ev) || return nothing
-  adder = filter_adder(v)
-  ev.window.focus === adder || return (focus(editor(v)); handled)
-  words = String(strip(adder.text))
-  isempty(words) && return handled
-  f = Filters.query(v.lines)
-  push!(f.conditions, words)
-  adder.text, adder.cursor, adder.anchor = "", 0, 0
-  filter_write!(v, f)
-  handled
-end
-onkey(v::FilterView, ev::KeyPress{Keys.escape}) = begin
-  unmodified(ev) || return nothing
-  adder = filter_adder(v)
-  adder.text, adder.cursor, adder.anchor = "", 0, 0
-  focus(editor(v))
   handled
 end
 
@@ -575,16 +626,20 @@ filter_grid(v::FilterView, d, s) = begin
   lo = clamp(floor(Int, -num(v.top + HEAD_H) / num(ROW_H)) - 8, 0, n)
   hi = clamp(lo + ceil(Int, num(h) / num(ROW_H)) + 16, lo, n)
   plain = cell_face()
+  line = border(TABLE_LINE, :solid, colours.line)
+  ncols = length(s.columns)
+  # A line is at the right of each cell but the last, and a number is at the right of its cell
   row(k) = (r = s.rows[k];
-    Row(fixed(room), height(ROW_H), Alignment.Start, background(iseven(k) ? colours.stripe : clear),
-      [Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true,
-           label(filter_cell(v, Filters.cell_of(d.rows[r], c), w - 2CELL_PAD, plain), 12px))
-       for (c, w) in zip(s.columns, widths)]...))
+    Row(fixed(room), height(ROW_H), Alignment.Start,
+      [Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true, (j < ncols ? (line[:right],) : ())...,
+           (filter_right(v, c) ? (Box(width(grow=grow)),) : ())...,
+           Box(cell_label(filter_cell(v, Filters.cell_of(d.rows[r], c), w - 2CELL_PAD, plain), plain)))
+       for (j, (c, w)) in enumerate(zip(s.columns, widths))]...))
   heads = [block_part!(() -> FilterHead(of=v, column=c), v, (:head, c)) for c in s.columns]
   foreach(((h, w),) -> h.wide = w, zip(heads, widths))
   none = isempty(s.rows) ? (Box(fixed(min(room, wide)), height(2ROW_H), label("No row meets the conditions.", 12px, color=colours.dim)),) : ()
-  table = Column(fixed(room), Alignment.Start,
-    Row(fixed(room), height(HEAD_H), Alignment.Start, background(colours.head), heads...),
+  table = Column(fixed(room), Alignment.Start, background(colours.float),
+    Row(fixed(room), height(HEAD_H), Alignment.Start, line[:bottom], heads...),
     spacer(ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (n - hi)), none...)
   grid = block_part!(() -> FilterGrid(of=v), v, :grid)
   grid.inside = Box(Alignment.Start, offset_x=-v.across, table)
@@ -612,14 +667,17 @@ describe(h::FilterHead) = begin
   lit = ishovered(h) || v.asking == c
   names = d.rows[1]
   fewer = s !== nothing && any(x -> x.column == c && isempty(x.problem), s.conditions)
-  colour = fewer ? colours.accent : colours.ink
   marks = ((fewer ? (Icon("funnel-fill", size=9px, color=colours.accent),) : ())...,
            (way !== nothing ? (Icon(way == :asc ? "chevron-up" : "chevron-down", size=9px, color=colours.ink),) :
             lit && !fewer ? (Icon("chevron-down", size=9px, color=colours.faint),) : ())...)
   room = h.wide - 2CELL_PAD - 13px * length(marks)
+  face = cell_face(true)
+  line = s !== nothing && c != last(s.columns) ? (border(TABLE_LINE, :solid, colours.line)[:right],) : ()
+  # The heading of a column of numbers is at the right, over its numbers
   Row(fixed(h.wide), height(HEAD_H), padding(CELL_PAD, 0px), child_gap=4px, Alignment.Center, clip=true,
-      background(lit ? colours.hover : clear),
-    Box(label(filter_cell(v, names[c], max(room, 12px), cell_face(true)), 12px, color=colour, weight="Semibold")), marks...)
+      background(lit ? colours.hover : clear), line...,
+    (filter_right(v, c) ? (Box(width(grow=grow)),) : ())...,
+    Box(cell_label(filter_cell(v, names[c], max(room, 12px), face), Face(face, color=fewer ? colours.accent : colours.dim))), marks...)
 end
 
 cursor(::FilterHead) = :hand
@@ -630,20 +688,23 @@ onkey(h::FilterHead, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(v)
   v.asking = c
   v.was = copy(v.lines)
-  names = filter_shown!(v).data.rows[1]
-  listed = filter_values(v, c) !== nothing
-  # The menu's field starts with the words that the column's cells must have now
-  if !listed
+  d = filter_shown!(v).data
+  names = d.rows[1]
+  asks = has_field(v, c)
+  # The menu's field starts with the condition that the column has now
+  if asks
     field = filter_field(v)
-    had = Filters.looked_for(v.spec, names, c, :has)
-    field.text = isempty(had) ? "" : had[1]
+    k = Filters.field_condition(v.spec, names, c, filter_values(v, c) !== nothing)
+    field.text = k == 0 ? "" : Filters.field_words(v.spec.conditions[k], names)
     field.cursor = field.anchor = length(field.text)
+    field.placeholder = get(d.numbers, c, false) ? "Like > 100" : "Contains…"
+    v.parts[:field_words] = field.text
   end
   menu = block_part!(() -> FilterMenu(of=v), v, :menu)
   # A click outside the menu closes it and keeps what's chosen
   popup!(ev.window, menu, anchor=h, placement=:below, gap=4px, width=SHEET_MENU_W, key=FILTER_KEY,
          onclose=() -> (v.asking = 0; focus(e)), theme=component_theme(e.zoom))
-  listed || focus(filter_field(v))
+  asks && focus(filter_field(v))
   handled
 end
 
@@ -663,15 +724,15 @@ describe(m::FilterMenu) = begin
   pick(what; value="", count=0) = (p = block_part!(() -> FilterPick(of=v, what=what, value=value), v, (:pick, what, value)); p.count = count; p)
   between() = Box(width(grow=grow), height(13px), Alignment.Center, Box(width(grow=grow), height(1px), background(c.rule)))
   values = v.asking > 0 ? filter_values(v, v.asking) : nothing
-  fewer = values === nothing ?
+  field = v.asking > 0 && has_field(v, v.asking) ?
     (section("FILTER FOR"),
      Box(width(grow=grow), padding(4px, 2px),
-       Box(width(grow=grow), height(28px), padding(8px, 0px), radius(6px), border(1px, :solid, c.line), background(c.frame), filter_field(v)))) :
-    (section("SHOW"), [pick(:value, value=text, count=n) for (text, n) in values]...)
+       Box(width(grow=grow), height(28px), padding(8px, 0px), radius(6px), border(1px, :solid, c.line), background(c.frame), filter_field(v)))) : ()
+  ticks = values === nothing ? () : (section("SHOW"), [pick(:value, value=text, count=n) for (text, n) in values]...)
   hide = s !== nothing && length(s.columns) > 1 ? (between(), pick(:hide)) : ()
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
       shadow(0, 6, 16, c.shade), name="Column menu",
-    Column(width(grow=grow), Alignment.Start, section("SORT"), pick(:asc), pick(:desc), between(), fewer..., hide...))
+    Column(width(grow=grow), Alignment.Start, section("SORT"), pick(:asc), pick(:desc), between(), field..., ticks..., hide...))
 end
 
 # The menu sees a key before its text field does. Return keeps what's chosen, and esc puts back the lines that the block had.

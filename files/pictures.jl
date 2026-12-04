@@ -73,7 +73,7 @@ register_bgra!(key::String, pixels::Vector{UInt8}, w::Int, h::Int) = begin
 end
 
 "Register an existing Skia `sk_image_t` (`w` by `h`) directly into UI.jl's image cache under `key`"
-register_sk_image!(key::String, sk_img::Ptr{Cvoid}, w::Int, h::Int) = begin
+register_sk_image!(key::String, sk_img::Ptr, w::Int, h::Int) = begin
   (sk_img != C_NULL && w > 0 && h > 0) || return nothing
   imgs = parentmodule(register_image)._images
   old = get(imgs, key, nothing)

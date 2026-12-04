@@ -47,7 +47,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll system_menu Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll system_menu Icon WrapMode
 @use "../files/pictures" natural
 @use "../markdown" Kind words
 @use "./sheet" parts known shown
@@ -70,7 +70,7 @@ export FILE_ROWS, FILE_BYTES, HEAD_H, CELL_PAD, SHEET_LINE, SHEET_ROUND, SHEET_A
        each_row!, add_column!, delete_column!, show_cell!, cell_at, ROW_MENU, next_cell, edit_on!,
        CellField, MenuField, SheetField, CELL_TEXT, MENU_TEXT, field_editor!, cell_field!,
        cell_text, fill_cell!, fill_field!, field_type, follow_cell!, CELL_COMMANDS, cell_key!,
-       COLUMN_ACTIONS, ACTION_WORDS, live, CellStyle, celltext
+       COLUMN_ACTIONS, ACTION_WORDS, live, CellStyle, celltext, cell_label, cell_weight, TABLE_LINE, rightward
 
 const FILE_ROWS = 100_000       # the most rows of a CSV file that the page reads
 const FILE_BYTES = 40_000_000   # and the most of the file that it reads
@@ -112,10 +112,45 @@ mutable struct FileSheet
   mark::Char                       # the mark between two cells
   editing::Any                     # the row and the column of the cell that's being changed, or nothing. See "changing a CSV file".
   input::Any                       # the field that changes it
+  right::Vector{Bool}              # for each column, whether its text is at the right of its cells: see `rightward`
 end
 
-"The font of a cell, or of a heading with `bold`"
-cell_face(bold=false) = Face(SANS, bold ? "Semibold" : "", 12px, colours.ink, false)
+# The look of a table of rows: a CSV file's table, and the table of a filter or
+# a load block. It's a ledger, as the page's sheets are: the sheets' font, the
+# colour behind a sheet, a line between each two columns and under the
+# headings, and no shade on every second row. A column of numbers has its
+# numbers at the right. The headings are in a lighter colour.
+
+"The font of a cell, or of a heading with `head`: the font of the page's sheets"
+cell_face(head=false) = Face(SHEET_FONT, SHEET_WEIGHT, CELL_TEXT, head ? colours.dim : colours.ink, false)
+
+"""
+Which columns of `rows` have their text at the right of their cells: those in
+which every cell that holds something is a number, of the first KIND_ROWS rows.
+A column with a word in it, like `green` among `130Ω` and `100nF`, keeps its
+text at the left. The first row has the names.
+"""
+rightward(rows) = begin
+  wide = isempty(rows) ? 0 : maximum(length, rows)
+  sample = @view rows[2:min(length(rows), KIND_ROWS)]
+  full(r, c) = c <= length(r) && !isempty(strip(r[c]))
+  [any(r -> full(r, c), sample) && all(r -> !full(r, c) || Csvs.isnumber(r[c]), sample) for c in 1:wide]
+end
+
+"How heavy the text of a cell is, as a number, for an editor that changes it"
+cell_weight() = SHEET_WEIGHT == "ExtraLight" ? 200 : 400
+
+"The line between two columns of a table of rows, and under its headings"
+const TABLE_LINE = 1px
+
+"""
+The words `text` in a cell of a table of rows, in `face`. A character that the
+font lacks is in a font that has it, as `label` does it.
+"""
+cell_label(text, face=cell_face()) = begin
+  t = Text(text, size=face.size, family=face.family, subfamily=face.style, color=face.color, wrap=WrapMode.none)
+  isascii(t.content) || hasall(face, t.content) ? t : Row(Alignment.Start, spared(t.content, face)...)
+end
 
 """
 The table in the CSV file at `path`, read for the page: from the lines `lines`
@@ -139,7 +174,8 @@ file_sheet(path, old, at, lines=nothing) = begin
   mark = isempty(places) ? (lowercase(splitext(path)[2]) == ".tsv" ? '\t' : ',') : Csvs.mark(lines[first(places[1])])
   s = FileSheet(t, at, natural, copy(natural), 0px, nothing, Dict{Int,String}(), Dict{Int,Set{String}}(), nothing, Int[],
                 Dict{Int,Any}(), 0, nothing, nothing, Dict{Any,Any}(), 0px, Dict{Tuple{Int,Int},Tuple{px,String}}(),
-                Csvs.kinds(sample), Csvs.dayfirsts(sample), Dict{Int,Tuple{String,String}}(), nothing, places, mark, nothing, nothing)
+                Csvs.kinds(sample), Csvs.dayfirsts(sample), Dict{Int,Tuple{String,String}}(), nothing, places, mark, nothing, nothing,
+                rightward(rows))
   if old isa FileSheet
     # The fields of the menus and of a cell are kept, and so is the cell that's being changed
     s.field, s.upto, s.input, s.editing = old.field, old.upto, old.input, old.editing
@@ -157,11 +193,12 @@ end
 
 const KIND_ROWS = 2000   # how many rows of a table say what kind of thing each column holds
 
-"Share the page's width `wide` among the columns of `s`. A table that's narrower than the page grows, each column by its share."
+"Share the page's width `wide` among the columns of `s`. A table that's narrower than the page grows: its last column takes the room that's left."
 spread!(s::FileSheet, wide) = begin
   s.wide == wide && return s
   total = sum(s.natural, init=0px)
-  s.widths = total < wide ? s.natural .* (num(wide) / num(total)) : copy(s.natural)
+  s.widths = copy(s.natural)
+  total < wide && !isempty(s.widths) && (s.widths[end] += wide - total)
   s.wide = wide
   empty!(s.cut)
   s
@@ -363,14 +400,18 @@ sheet_view(v, e, note) = begin
   lo = clamp(floor(Int, (into - HEAD_H) / ROW_H) - 4, 0, shown)
   hi = min(shown, lo + ceil(Int, h / ROW_H) + 8)
   plain = cell_face()
-  cell(r, c, w) = Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true,
-                      label(r <= length(s.table.rows) ? shown_cell(s, r, c, w - 2CELL_PAD, plain) : "", 12px))
+  line = border(TABLE_LINE, :solid, colours.line)
+  ncols = length(s.widths)
+  # A line is at the right of each cell but the last, and a number is at the right of its cell
+  cell(r, c, w) = Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true, (c < ncols ? (line[:right],) : ())...,
+                      (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())...,
+                      Box(cell_label(r <= length(s.table.rows) ? shown_cell(s, r, c, w - 2CELL_PAD, plain) : "", plain)))
   row(k) = (r = k <= n ? found[k] : length(s.table.rows) + 1;
-    Row(fixed(room), height(ROW_H), Alignment.Start, background(iseven(k) ? colours.stripe : clear),
-      [cell(r, c, w) for (c, w) in enumerate(s.widths)]...))
+    Row(fixed(room), height(ROW_H), Alignment.Start, [cell(r, c, w) for (c, w) in enumerate(s.widths)]...))
   none = shown == 0 && total > 0 ? (Box(fixed(min(room, wide)), height(2ROW_H), label("No row has what the headings keep.", 12px, color=colours.dim)),) : ()
-  rows = Column(fixed(room), Alignment.Start, spacer(HEAD_H + ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (shown - hi)), none...)
-  heads = Row(fixed(room), height(HEAD_H), Alignment.Start, background(colours.head),
+  rows = Column(fixed(room), Alignment.Start, background(colours.float),
+                spacer(HEAD_H + ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (shown - hi)), none...)
+  heads = Row(fixed(room), height(HEAD_H), Alignment.Start, background(colours.float), line[:bottom],
     [sheet_part!(() -> SheetHead(of=v, column=c), v, (:head, c)) for c in eachindex(s.widths)]...)
   # The headings are over the rows, and move down with the window until the rows end
   stick = clamp(into, 0px, ROW_H * max(shown - 1, 0))
@@ -472,7 +513,6 @@ describe(h::SheetHead) = begin
   way = s.sort !== nothing && s.sort[1] == c ? s.sort[2] : nothing
   lit = ishovered(h) || s.asking == c
   fewer = narrowed(s, c)
-  colour = fewer ? colours.accent : colours.ink
   kind = get(KIND_ICONS, s.kinds[c], nothing)
   icon = kind === nothing ? () : (Icon(kind, size=10px, color=colours.faint),)
   # The funnel of a column that shows fewer rows, and the arrow of its order. With neither, the mouse over the heading shows that it opens.
@@ -480,9 +520,12 @@ describe(h::SheetHead) = begin
            (way !== nothing ? (Icon(way == :asc ? "chevron-up" : "chevron-down", size=9px, color=colours.ink),) :
             lit && !fewer ? (Icon("chevron-down", size=9px, color=colours.faint),) : ())...)
   room = w - 2CELL_PAD - 13px * (length(marks) + length(icon))
+  face = cell_face(true)
+  line = c < length(s.widths) ? (border(TABLE_LINE, :solid, colours.line)[:right],) : ()
+  # The name of a column of numbers is at the right, over its numbers. The picture of its kind stays at the left.
   Row(fixed(w), height(HEAD_H), padding(CELL_PAD, 0px), child_gap=4px, Alignment.Center, clip=true,
-      background(lit ? colours.hover : clear),
-    icon..., Box(label(shown_cell(s, 1, c, max(room, 12px)), 12px, color=colour, weight="Semibold")), marks...)
+      background(lit ? colours.hover : clear), line..., icon...,
+    (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())..., Box(cell_label(shown_cell(s, 1, c, max(room, 12px), face), Face(face, color=fewer ? colours.accent : colours.dim))), marks...)
 end
 
 cursor(::SheetHead) = :hand
@@ -958,7 +1001,7 @@ end
 "A field of a CSV file's table: the field of a cell, or a field in the menu of a column"
 const SheetField = Union{CellField,MenuField}
 
-const CELL_TEXT = 12px     # how big the text of a table's cells is: see `cell_face`
+const CELL_TEXT = 13px     # how big the text of a table's cells is: see `cell_face`
 const MENU_TEXT = 13px     # and the text of the menu of a column
 
 "Give the field `f` an editor of its own for its text, whose keys go to `cell_key!` before it does what it does with them"
@@ -988,7 +1031,7 @@ end
 fill_field!(f::MenuField, text, words) = (fill_cell!(f, text); b = f.sub.buf; b.anchor = b.caret; f.placeholder = words; f)
 
 "How big the text of the field `f` is, and how heavy"
-field_type(f::CellField) = (CELL_TEXT, f.heading ? 600 : 400)
+field_type(f::CellField) = (CELL_TEXT, cell_weight())
 field_type(::MenuField) = (MENU_TEXT, 400)
 
 "The size and the font that the text of a cell's field was last laid out at"
@@ -1004,7 +1047,7 @@ follow_cell!(f::SheetField) = begin
   sub.guide = 0
   sub.wrap = true
   size, weight = field_type(f)
-  sub.font, sub.look, sub.weight = SANS, :own, weight
+  sub.font, sub.look, sub.weight = f isa CellField ? cell_face().family : SANS, :own, weight
   sub.zoom = num(size) / num(TEXT_SIZE)
   # Text that was laid out at another size or weight is laid out again
   key = (sub.zoom, sub.font, sub.weight)
@@ -1018,8 +1061,9 @@ Lay out the text of the field `f` for `room`, and give what shows it, with how
 tall its text is and how tall its first line is. Its editor's text is made in
 the theme at its usual size, so it's as big as it was laid out. While a field
 of the menu is empty, the words that say what it's for show where its text goes.
+With `right`, the text ends `gap` before the right of `room`, as a number does in its cell.
 """
-field_text(f::SheetField, room) = begin
+field_text(f::SheetField, room; right=false, gap=0px) = begin
   sub = f.sub
   follow_cell!(f)
   w = window_of(f)
@@ -1030,7 +1074,10 @@ field_text(f::SheetField, room) = begin
   tall = isempty(sub.layout) ? first(field_type(f)) * 1.5 : lowest(sub, sub.layout)
   one = !isempty(sub.layout) && sub.layout[1].content isa Flow && !isempty(sub.layout[1].content.lines) ? sub.layout[1].content.lines[1].high : tall
   shown = with_theme(unscaled(component_theme(editor(f.of).zoom))) do
-    doc = Row(fixed(room), height(tall), Alignment.Start, node!(Document, sub, :document))
+    # The editor lays its text out from the left, so text at the right is the editor moved by the room that its text leaves
+    shift = right ? max(0px, room - gap - text_wide(sub)) : 0px
+    page = node!(Document, sub, :document)
+    doc = Row(fixed(room), height(tall), Alignment.Start, shift > 0px ? Box(Alignment.Start, offset_x=shift, page) : page)
     words = f isa MenuField && b.lines == [""] ? f.placeholder : ""
     isempty(words) ? doc : Stack(fixed(room), height(tall), Alignment.Start,
                                  Row(fixed(room), height(tall), Alignment.Center, clip_x=true, label(words, MENU_TEXT, color=colours.dim)), doc)
@@ -1038,17 +1085,26 @@ field_text(f::SheetField, room) = begin
   shown, tall, one
 end
 
+"How wide the widest line of the text that the editor `sub` laid out is"
+text_wide(sub) = maximum(sub.layout, init=0px) do part
+  part.content isa Flow || return 0px
+  maximum(vl -> maximum(g -> g.x + g.w, vl.segs, init=0px), part.content.lines, init=0px)
+end
+
 # The text in the field is where it was in the cell: its first line is in the middle of the cell's height, as the cell's
-# text is, and a heading's name is after the picture of its column's kind. Text of more lines makes the field taller.
+# text is, a number is at the right, and the picture of a heading's column's kind is at the left. Text of more lines makes the field taller.
 # A Row puts the editor's text at its top, so the room over the text is said, inside the line round the field.
 describe(f::CellField) = begin
   room = max(f.wide - 2CELL_PAD - (isempty(f.icon) ? 0px : 14px), 12px)
-  text, tall, one = field_text(f, room)
+  s = f.of.table
+  c = s isa FileSheet && s.editing !== nothing ? s.editing[2] : 0
+  # A cell but the last of its row has the line at its right inside it, so its text ends that much further in
+  text, tall, one = field_text(f, room; right=c > 0 && get(s.right, c, false), gap=c > 0 && c < length(s.widths) ? TABLE_LINE : 0px)
   short = f.heading ? HEAD_H : ROW_H
   over = (short - one) / 2 - 2px
   icon = isempty(f.icon) ? () : (Box(fixed(10px), height(one), Alignment.Center, Icon(f.icon, size=10px, color=colours.faint)),)
   Row(fixed(f.wide), height(max(short, tall + short - one)), padding(over, CELL_PAD - 2px, 0px, CELL_PAD - 2px), child_gap=4px,
-      Alignment.Start, background(colours.bg), border(2px, :solid, colours.accent), name="Cell field", icon..., text)
+      Alignment.Start, background(colours.float), border(2px, :solid, colours.accent), name="Cell field", icon..., text)
 end
 
 describe(f::MenuField) = begin

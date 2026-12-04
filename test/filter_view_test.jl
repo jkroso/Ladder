@@ -179,11 +179,37 @@ end
   click(middle(rect(pick(1, :hide))))
   @test menu() === nothing && block(1) == ["from: orders.json", "show: id, status, customer.name, customer.city, tags, note"]
   @test length(shown(1)[1]) == 6
-  # A chip says how many columns are hidden, and its × shows them again
-  @test K.chip_words(v.parts[(:chip, 0)]) == "1 column hidden"
+  # A chip in the top of the block, beside Save, says how many columns are hidden. Its × shows them again.
   frames()
+  chip = v.parts[(:chip, 0)]
+  @test K.chip_words(chip) == "1 column hidden" && isempty(K.filter_chips(v, K.filter_shown!(v)...))
+  @test abs(middle(rect(chip))[2] - middle(rect(v.parts[(:button, :save)]))[2]) < 1
+  # A click on the chip lists the hidden columns, and a click on one shows it again
+  hidden() = (i = findfirst(p -> p.key == K.HIDDEN_KEY, popups(w)); i === nothing ? nothing : popups(w)[i])
+  click(middle(rect(chip)))
+  @test hidden() !== nothing && K.hidden_columns(v) == [3]
+  shot("filter-hidden.png")
+  click(middle(rect(v.parts[(:unhide, 3)])))
+  @test hidden() === nothing && block(1) == ["from: orders.json"]
+  # With more hidden, the list stays open, and a column goes back in its place
+  K.write_block!(v, K.FILTER, ["from: orders.json", "show: id, total"]); frames()
+  click(middle(rect(v.parts[(:chip, 0)])))
+  @test K.hidden_columns(v) == [2, 4, 5, 6, 7]
+  click(middle(rect(v.parts[(:unhide, 4)])))
+  @test hidden() !== nothing && block(1) == ["from: orders.json", "show: id, total, customer.name"]
+  key(Keys.escape)
+  @test hidden() === nothing && w.focus === e
+  # The × shows every column again
   click(middle(rect(v.parts[(:cross, 0)])))
   @test block(1) == ["from: orders.json"]
+end
+
+@testset "a hidden column shows again in its place" begin
+  F = K.Filters
+  names = ["a", "b", "c", "d"]
+  @test F.unhide!(F.query(["show: d, a"]), names, 3, [4, 1]).show == ["c", "d", "a"]
+  @test F.unhide!(F.query(["show: a, b, d"]), names, 3, [1, 2, 4]).show == String[]
+  @test F.unhide!(F.query(["show: b"]), names, 1, [2]).show == ["a", "b"]
 end
 
 @testset "a column with many values has a field" begin
@@ -203,24 +229,74 @@ end
   frames()
   click(middle(rect(v.parts[(:cross, 1)])))
   @test block(3) == ["from: people.csv"]
-  # The field at the top adds a condition
-  adder = K.filter_adder(v)
-  click(middle(rect(adder)))
-  @test w.focus === adder
-  typed("Age >= 60")
+  # There's no field at the top for a condition: the column's menu has it. With no conditions, no chips show.
+  @test isempty(K.filter_chips(v, K.filter_shown!(v)...)) && !haskey(v.parts, :add)
+  # The field of a column of numbers takes a test
+  click(middle(rect(head(3, "Age"))))
+  field = K.filter_field(v)
+  @test menu() !== nothing && w.focus === field && field.text == "" && field.placeholder == "Like > 100"
+  typed(">= 60")
+  @test block(3) == ["from: people.csv", "where: Age >= 60"] && length(shown(3)) == 7
   key(Keys.enter)
-  @test block(3) == ["from: people.csv", "where: Age >= 60"] && length(shown(3)) == 7 && adder.text == ""
-  typed("Colour is red")
+  @test menu() === nothing && block(3) == ["from: people.csv", "where: Age >= 60"]
+  # The menu opens with the column's condition in its field, and a new test takes the old one's place
+  frames()
+  click(middle(rect(head(3, "Age"))))
+  @test field.text == ">= 60"
+  key(Keys.a, Keys.cmd)
+  typed("< 25")
+  @test block(3) == ["from: people.csv", "where: Age < 25"] && length(shown(3)) == 5
+  # Words by themselves look for those words, and an empty field takes the condition away
+  key(Keys.a, Keys.cmd)
+  typed("6")
+  @test block(3) == ["from: people.csv", "where: Age has 6"]
+  key(Keys.a, Keys.cmd)
+  key(Keys.backspace)
+  @test block(3) == ["from: people.csv"]
   key(Keys.enter)
-  @test block(3)[end] == "where: Colour is red"
+  # A condition that names no column says why it can't be used
+  K.write_block!(v, K.FILTER, ["from: people.csv", "where: Age >= 60", "where: Colour is red"]); frames()
   @test K.chip_problem(v.parts[(:chip, 2)]) == "No column is called “Colour”." && length(shown(3)) == 7
-  key(Keys.escape)
-  @test w.focus === e
   shot("filter-problem.png")
   # A click on the line under the table shows every row
   K.write_block!(v, K.FILTER, ["from: people.csv"]); frames()
   click(middle(rect(v.parts[:more])))
   @test v.whole && K.rows_to_show(v, 45) == 45 && K.more_words(v) == "Show the first 30 rows only"
+end
+
+@testset "a column of numbers with few values has a field under its ticks" begin
+  v = show_filter(4)
+  @test K.filter_values(v, 2) !== nothing && K.has_field(v, 2) && !K.has_field(v, 1)
+  click(middle(rect(head(4, "Area"))))
+  field = K.filter_field(v)
+  # The field shows the column's condition. The ticks make the `is` condition, so the field doesn't.
+  @test w.focus === field && field.text == ">= 10"
+  key(Keys.a, Keys.cmd)
+  typed("is 4")
+  @test block(4) == []
+  click(middle(rect(pick(4, :value, "22"))))
+  @test block(4) == ["where: Area is 22"] && shown(4) == [["Room", "Area"], ["Lounge", "22"]]
+  click(middle(rect(field)))
+  key(Keys.a, Keys.cmd)
+  typed("> 10")
+  @test block(4) == ["where: Area is 22", "where: Area > 10"]
+  key(Keys.escape)
+  @test menu() === nothing && block(4) == ["where: Area >= 10"]
+end
+
+@testset "the field's words as a condition" begin
+  F = K.Filters
+  names = ["Name", "Unit price"]
+  @test F.field_line("Unit price", "> 5") == "Unit price > 5"
+  @test F.field_line("Name", "island") == "Name has island"
+  @test F.field_line("Name", "is empty") == "Name is empty"
+  @test F.field_line("Name", ">") == "" && F.field_line("Name", "  ") == ""
+  @test F.field_words("Unit price >= 5", names) == ">= 5" && F.field_words("Name has an", names) == "an"
+  @test F.field_words("Name is not Ann, Bob", names) == "is not Ann, Bob" && F.field_words("Name is empty", names) == "is empty"
+  # A condition that says the same in other words stays as it's written
+  f = F.query(["where: Unit price>5"])
+  @test F.ask_for!(f, names, 2, "> 5", false).conditions == ["Unit price>5"]
+  @test F.ask_for!(f, names, 2, "> 6", false).conditions == ["Unit price > 6"]
 end
 
 @testset "the rows that show can be saved, and a changed file shows its new rows" begin

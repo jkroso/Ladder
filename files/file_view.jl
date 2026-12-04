@@ -43,6 +43,7 @@ mutable struct FileTable
   widths::Vector{px}
   more::Bool
   scroll::Scroll
+  right::Vector{Bool}   # for each column, whether its text is at the right of its cells, as a column of numbers has it
 end
 
 "The cells of one line of a CSV file, as csv.jl reads them. `mark` is the character between two cells."
@@ -58,28 +59,37 @@ tabled(path) = begin
   mark = argmax(c -> count(==(c), lines[1]), (',', '\t', ';'))
   rows = [first(csv_cells(line, mark), MOST_COLUMNS) for line in lines]
   columns = maximum(length, rows)
-  face(r) = Face(SANS, r == 1 ? "Semibold" : "", 12px, colours.ink, false)
+  face(r) = preview_face(r == 1)
   # A column is as wide as the widest of its first hundred cells, and no wider than 240px
   widths = [clamp(maximum(r -> c <= length(rows[r]) ? measure(face(r), rows[r][c]) : 0px, 1:min(100, length(rows))), 24px, 240px) + 20px
             for c in 1:columns]
-  FileTable(rows, widths, more, Scroll(width(grow=grow), height(ROW_H * min(length(rows), PREVIEW_LINES) + 2TEXT_PAD)))
+  FileTable(rows, widths, more, Scroll(width(grow=grow), height(ROW_H * min(length(rows), PREVIEW_LINES) + 2TEXT_PAD)), rightward(rows))
 end
+
+"The font of a cell of a CSV file's table under a path, or of a heading with `head`: the font of the page's sheets, as a table of rows has it"
+preview_face(head=false) = Face(SHEET_FONT, SHEET_WEIGHT, 12px, head ? colours.dim : colours.ink, false)
 
 "The rows of a CSV file as a table. Its first row is its headings."
 tableview(t::FileTable) = scrolled(r -> tablerow(t, r), t.scroll, length(t.rows), ROW_H)
 
 """
-Row `r` of a CSV file's table. It's as wide as the box that the table is in,
-so its stripe reaches both sides. Each column takes a share of that width as
-big as its share of the widths that its text needs, and never less than those,
-as the table of a CSV file that fills the window does. The text of a cell is
-in the middle of the row's height.
+Row `r` of a CSV file's table. It's as wide as the box that the table is in.
+Each column takes a share of that width as big as its share of the widths that
+its text needs, and never less than those. It looks as a table of rows in the
+page does: the font of the page's sheets, a line between each two columns and
+under the headings, and the headings in a lighter colour. A column of
+numbers has its text at the right. The text of a cell is in the middle of the
+row's height.
 """
 tablerow(t::FileTable, r) = begin
   total = num(sum(t.widths))
-  Row(width(grow=grow), height(ROW_H), radius(3px), background(r == 1 ? colours.head : iseven(r) ? clear : colours.stripe),
-    [Row(width(percent=num(w) / total, min=w), height(ROW_H), padding(10px, 0px), Alignment.Center, clip=true,
-         label(c <= length(t.rows[r]) ? t.rows[r][c] : "", 12px, weight=r == 1 ? "Semibold" : ""))
+  line = border(1px, :solid, colours.line)
+  n = length(t.widths)
+  face = preview_face(r == 1)
+  Row(width(grow=grow), height(ROW_H), (r == 1 ? (line[:bottom],) : ())...,
+    [Row(width(percent=num(w) / total, min=w), height(ROW_H), padding(10px, 0px), Alignment.Center, clip=true, (c < n ? (line[:right],) : ())...,
+         (get(t.right, c, false) ? (Box(width(grow=grow)),) : ())...,
+         Box(cell_label(c <= length(t.rows[r]) ? t.rows[r][c] : "", face)))
      for (c, w) in enumerate(t.widths)]...)
 end
 
@@ -141,7 +151,7 @@ end
 describe(p::Pages) = begin
   # Twice as many pixels as px, so that the page is sharp on a screen with 2 pixels to the px
   key = pdf_page(p.path, p.page, round(Int, 2num(p.wide)))
-  key === nothing && return label("This page can't be shown", 12px, color=colours.dim)
+  key === nothing && return Box(label("This page can't be shown", 12px, color=colours.dim))
   shape = image_aspect(key)
   arrow(name, on) = Icon(name, size=11px, color=on ? colours.dim : colours.faint)
   Column(Alignment.Start, child_gap=6px,
