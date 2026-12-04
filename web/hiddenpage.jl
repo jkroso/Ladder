@@ -86,15 +86,30 @@ mutable struct Site
   asking::Bool
   problem::String
   count::Int              # how many times `run!` has asked
+  last_used::Float64      # timestamp of last activity for idle subprocess cleanup
 end
 
-Site(name::AbstractString) = Site(String(name), nothing, nothing, Dict{String,Any}[], nothing, false, "", 0)
+Site(name::AbstractString) = Site(String(name), nothing, nothing, Dict{String,Any}[], nothing, false, "", 0, time())
 
 "Each site that Ladder has made, by the name of its store"
 const SITES = Dict{String,Site}()
 
+"Stop idle headless WebKit site subprocesses that haven't been used for `idle_after` seconds."
+prune_idle!(; idle_after::Float64=300.0) = begin
+  now = time()
+  for s in values(SITES)
+    !s.asking && running(s) && now - s.last_used > idle_after && stop!(s)
+  end
+  nothing
+end
+
 "The site whose store is called `name`, like \"x.com\". One name is one site, in every window."
-site(name::AbstractString) = get!(() -> Site(name), SITES, String(name))
+site(name::AbstractString) = begin
+  prune_idle!()
+  s = get!(() -> Site(name), SITES, String(name))
+  s.last_used = time()
+  s
+end
 
 "True while the program of `s` runs"
 running(s::Site) = s.process !== nothing && process_running(s.process)
@@ -167,6 +182,7 @@ end
 
 "Tell the program of `s` to do `command`, which starts it if it doesn't run. False when it can't be told."
 tell!(s::Site, command::AbstractDict) = begin
+  s.last_used = time()
   start!(s)
   s.to === nothing && return false
   try
@@ -237,6 +253,7 @@ ask_signed!(s::Site, cookie::AbstractString) = tell!(s, Dict("do" => "signed", "
 
 "What the program of `s` has said since this was last asked: each event as a Dict. It's empty when there's nothing new."
 events!(s::Site) = begin
+  s.last_used = time()
   isempty(s.events) && return Dict{String,Any}[]
   got = copy(s.events)
   empty!(s.events)

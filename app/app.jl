@@ -616,6 +616,7 @@ scrub_for_image!() = begin
   WebPaint.clear_gradient_cache!()
   scrub_names!(WebPaint, (:STICKY_PLACES, :STICKY_LINKS, :SVG_LOOK, :FRAME_LISTS))
   WebText.__init__()
+  WebSvg.clear_cache!()
   WebSvg.__init__()
   scrub_names!(PicturesMod, (:none, :sizes, :open_pdfs, :open_pdf_order, :PICTURE_LRU, :PICTURE_SLOTS))
   PicturesMod.PICTURE_BYTES[] = 0
