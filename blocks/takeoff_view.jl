@@ -174,6 +174,7 @@ end
   order::Vector{Int} = Int[]              # the measures that the table shows, in the order that it shows them
   reads::UInt = UInt(0)                   # what its parts read, as one number. See `shown_state`.
   measured::Int = -1                      # the `version` of its geometry when `tall` was measured
+  plan_meta::Any = nothing                # cached (dir, plan, page, checked_at, path, size, pages)
 end
 
 "The part of a takeoff that shows the plan"
@@ -2250,6 +2251,50 @@ cursor(::TakeoffView) = :arrow
 # column's menu, have no `inputs`, so they're described on each frame while
 # they're open. So is the takeoff while its text field shows, which has none.
 
+"Cached `(path, size, pages)` of `v`'s plan file, refreshed when the plan/page changes or after 1 second"
+plan_meta(v::TakeoffView) = begin
+  dir = docdir(editor(v))
+  key = (dir, v.data.plan, v.data.page)
+  kept = v.plan_meta
+  now = time()
+  kept !== nothing && kept[1] == key && now - kept[2] < 1.0 && return kept[3]
+  path = plan_path(v)
+  size = if isempty(path)
+    nothing
+  elseif ispdf(path)
+    pdf_size(path, v.data.page)
+  else
+    k = picture_key(path)
+    k === nothing ? nothing : (s = image_source(k); (Float64(s.width), Float64(s.height)))
+  end
+  pages = isempty(path) ? 0 : ispdf(path) ? pdf_pages(path) : 1
+  meta = (path, size, pages)
+  v.plan_meta = (key, now, meta)
+  meta
+end
+
+"Zero-allocation structural hash of `t` for `shown_state` change detection"
+takeoff_hash(t::Plans.Takeoff) = begin
+  h = hash(t.plan, hash(t.page, hash(t.customer, hash(t.made, hash(length(t.scales), hash(length(t.other)))))))
+  for (k, v) in t.scales
+    h ⊻= hash(k, hash(v))
+  end
+  for (k, v) in t.other
+    h = hash(k, hash(v, h))
+  end
+  h = hash(length(t.measures), h)
+  for m in t.measures
+    h = hash(m.kind, hash(m.name, hash(m.item, hash(m.extra, hash(m.unit, hash(length(m.shapes), h))))))
+    for s in m.shapes
+      h = hash(s.page, hash(s.cut, hash(length(s.points), h)))
+      for (x, y) in s.points
+        h = hash(x, hash(y, h))
+      end
+    end
+  end
+  h
+end
+
 """
 Everything that the parts of takeoff `v` read as they're described, as values.
 A part that shows something that isn't here has to add it, or it won't change
@@ -2257,8 +2302,9 @@ when that does.
 """
 shown_state(v::TakeoffView) = begin
   e = editor(v)
-  (Plans.written(v.data), v.asking, v.current, v.filters, v.full, v.known, v.quoting === nothing, v.said, v.sort,
-   v.tool, v.snap, v.wrong, e.width, e.zoom, window_size(e), plan_path(v), plan_size(v), plan_pages(v), Centient.available(),
+  path, size, pages = plan_meta(v)
+  (takeoff_hash(v.data), v.asking, v.current, v.filters, v.full, v.known, v.quoting === nothing, v.said, v.sort,
+   v.tool, v.snap, v.wrong, e.width, e.zoom, window_size(e), path, size, pages, Centient.available(),
    ntuple(k -> getfield(colours, k), nfields(colours)))
 end
 

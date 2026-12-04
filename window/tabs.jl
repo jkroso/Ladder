@@ -32,7 +32,7 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
-       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -144,8 +144,53 @@ add_tab!(e) = begin
   e
 end
 
+"Forget the cached tab preview image of `path` for `e`, dropping it from UI.jl if no other window keeps it"
+forget_preview!(e, path) = begin
+  isempty(path) && return nothing
+  kept = state_of(e, TabPreviews).kept
+  delete!(kept, path)
+  any(ed -> ed !== e && path in state_of(ed, TabPreviews).kept, editors) || forget_image!(preview_key(path))
+  nothing
+end
+
+"Forget every tab preview image kept by `e` when its window closes"
+close_previews!(e) = begin
+  kept = state_of(e, TabPreviews).kept
+  for p in collect(kept)
+    delete!(kept, p)
+    any(ed -> ed !== e && p in state_of(ed, TabPreviews).kept, editors) || forget_image!(preview_key(p))
+  end
+  nothing
+end
+
+"Drop unmodified buffers, cached layouts, and per-file viewer nodes for a closed tab `path`"
+evict_closed!(e, path) = begin
+  (isempty(path) || path == e.buf.path || path in tabs(e)) && return nothing
+  b = get(e.buffers, path, nothing)
+  b !== nothing && !dirty(b) && delete!(e.buffers, path)
+  for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:html, path))
+    delete!(e.nodes, k)
+  end
+  for k in collect(keys(e.flows))
+    if k isa Tuple && ((length(k) >= 2 && k[2] == path) || (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] == path))
+      delete!(e.flows, k)
+    end
+  end
+  nothing
+end
+
 "Close the tabs of files that have gone from the Mac and that the window has no page of, as when another app deleted one"
-drop_gone_tabs!(e) = filter!(p -> p == e.buf.path || isremote(p) || showable(e, p) || isdir(p), tabs(e))
+drop_gone_tabs!(e) = begin
+  ts = tabs(e)
+  gone = String[p for p in ts if !(p == e.buf.path || isremote(p) || showable(e, p) || isdir(p))]
+  isempty(gone) && return ts
+  filter!(p -> !(p in gone), ts)
+  for p in gone
+    forget_preview!(e, p)
+    evict_closed!(e, p)
+  end
+  ts
+end
 
 """
 Take the tab of the file that shows out of the tabs, and give the tab that
@@ -162,7 +207,9 @@ tab_after_close!(e) = begin
     j = findlast(in(ts), e.back)
     return j === nothing ? ts[end] : e.back[j]
   end
+  closed = ts[i]
   deleteat!(ts, i)
+  forget_preview!(e, closed)
   isempty(ts) ? nothing : ts[min(i, end)]
 end
 
@@ -173,6 +220,8 @@ file closes as ⌘W closes it, and the tab under it shows.
 close_tab!(e, path) = begin
   path == e.buf.path && return (close_file!(e); nothing)
   filter!(!=(path), tabs(e))
+  forget_preview!(e, path)
+  evict_closed!(e, path)
   nothing
 end
 

@@ -196,6 +196,23 @@ close_images!(e) = begin
   nothing
 end
 
+"Release an unmodified image editor when leaving its file, or clear its regenerable Skia/RGBA caches if kept."
+leave_image!(e, path) = begin
+  isempty(path) && return nothing
+  for key in ((:image, path), (:image, isdir(path) ? joinpath(path, ART_PROJECT_FILE) : path))
+    v = get(e.nodes, key, nothing)
+    v isa Images.ImageView || continue
+    if !Images.edited(v)
+      Images.close!(v)
+      delete!(e.nodes, key)
+    else
+      Images._free_cached_images!(v)
+      Images.ImageIO.clear!(v.img_cache)
+    end
+  end
+  nothing
+end
+
 "Maintain hidden image views: return focus if one holds it and drop views whose file was deleted."
 image_tick!(e) = begin
   vs = images(e)

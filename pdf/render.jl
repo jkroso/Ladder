@@ -144,15 +144,17 @@ end
 # Bounded LRU Tile & Thumbnail Cache
 # ---------------------------------------------------------------------------
 
-"Bounded LRU cache of Retina Skia page tiles, sidebar thumbnail keys, and decoded annotation images."
+"Bounded LRU cache of Retina Skia page tiles, sidebar thumbnail keys, fast page previews, and decoded annotation images."
 mutable struct TileCache
   tiles::Dict{Any,Tuple{Int,Ptr{Cvoid}}}
   thumbs::Dict{Any,Tuple{Int,String}}
+  previews::Dict{Any,Tuple{Int,String}}
   loaded_images::Dict{String,Ptr{Cvoid}}
   loaded_image_mtimes::Dict{String,Float64}
   loaded_image_ticks::Dict{String,Int}
   max_tiles::Int
   max_thumbs::Int
+  max_previews::Int
   max_images::Int
   tick::Int
 end
@@ -172,18 +174,24 @@ function _finalize_tile_cache!(cache::TileCache)
     Pictures.forget_picture(pic_key)
   end
   empty!(cache.thumbs)
+  for (_, pic_key) in values(cache.previews)
+    Pictures.forget_picture(pic_key)
+  end
+  empty!(cache.previews)
   nothing
 end
 
-function TileCache(; max_tiles::Int=32, max_thumbs::Int=64, max_images::Int=32)
+function TileCache(; max_tiles::Int=32, max_thumbs::Int=64, max_previews::Int=8, max_images::Int=32)
   c = TileCache(
     Dict{Any,Tuple{Int,Ptr{Cvoid}}}(),
+    Dict{Any,Tuple{Int,String}}(),
     Dict{Any,Tuple{Int,String}}(),
     Dict{String,Ptr{Cvoid}}(),
     Dict{String,Float64}(),
     Dict{String,Int}(),
     max(1, max_tiles),
     max(1, max_thumbs),
+    max(1, max_previews),
     max(1, max_images),
     0
   )
@@ -194,7 +202,7 @@ end
 TileCache(max_tiles::Int, max_thumbs::Int=64, max_images::Int=32) =
   TileCache(; max_tiles=max_tiles, max_thumbs=max_thumbs, max_images=max_images)
 
-"Release all cached Skia tile images, loaded annotation images, and sidebar thumbnails."
+"Release all cached Skia tile images, loaded annotation images, fast previews, and sidebar thumbnails."
 function clear_cache!(cache::TileCache)
   for (_, ptr) in values(cache.tiles)
     ptr == C_NULL || Skia.sk_image_unref(ptr)
@@ -204,6 +212,10 @@ function clear_cache!(cache::TileCache)
     Pictures.forget_picture(pic_key)
   end
   empty!(cache.thumbs)
+  for (_, pic_key) in values(cache.previews)
+    Pictures.forget_picture(pic_key)
+  end
+  empty!(cache.previews)
   for ptr in values(cache.loaded_images)
     ptr == C_NULL || Skia.sk_image_unref(ptr)
   end
@@ -228,15 +240,17 @@ function invalidate_page!(cache::TileCache, path::AbstractString, source_index::
     delete!(cache.tiles, k)
   end
 
-  drop_thumbs = Any[]
-  for (k, (_, pic_key)) in cache.thumbs
-    if k isa Tuple && length(k) >= 2 && k[1] == ap && k[2] == idx
-      Pictures.forget_picture(pic_key)
-      push!(drop_thumbs, k)
+  for bucket in (cache.thumbs, cache.previews)
+    drop = Any[]
+    for (k, (_, pic_key)) in bucket
+      if k isa Tuple && length(k) >= 2 && k[1] == ap && k[2] == idx
+        Pictures.forget_picture(pic_key)
+        push!(drop, k)
+      end
     end
-  end
-  for k in drop_thumbs
-    delete!(cache.thumbs, k)
+    for k in drop
+      delete!(bucket, k)
+    end
   end
   nothing
 end
@@ -255,15 +269,17 @@ function invalidate_path!(cache::TileCache, path::AbstractString)
     delete!(cache.tiles, k)
   end
 
-  drop_thumbs = Any[]
-  for (k, (_, pic_key)) in cache.thumbs
-    if k isa Tuple && !isempty(k) && k[1] == ap
-      Pictures.forget_picture(pic_key)
-      push!(drop_thumbs, k)
+  for bucket in (cache.thumbs, cache.previews)
+    drop = Any[]
+    for (k, (_, pic_key)) in bucket
+      if k isa Tuple && !isempty(k) && k[1] == ap
+        Pictures.forget_picture(pic_key)
+        push!(drop, k)
+      end
     end
-  end
-  for k in drop_thumbs
-    delete!(cache.thumbs, k)
+    for k in drop
+      delete!(bucket, k)
+    end
   end
   nothing
 end
@@ -289,11 +305,11 @@ function _evict_tiles!(cache::TileCache, protect_key=nothing)
   end
 end
 
-function _evict_thumbs!(cache::TileCache, protect_key=nothing)
-  while length(cache.thumbs) > cache.max_thumbs
+function _evict_pic_bucket!(bucket::Dict{Any,Tuple{Int,String}}, limit::Int, protect_key=nothing)
+  while length(bucket) > limit
     oldest_key = nothing
     oldest_tick = typemax(Int)
-    for (k, (t, _)) in cache.thumbs
+    for (k, (t, _)) in bucket
       k == protect_key && continue
       if t < oldest_tick
         oldest_tick = t
@@ -301,10 +317,16 @@ function _evict_thumbs!(cache::TileCache, protect_key=nothing)
       end
     end
     oldest_key === nothing && break
-    _, pic_key = pop!(cache.thumbs, oldest_key)
+    _, pic_key = pop!(bucket, oldest_key)
     Pictures.forget_picture(pic_key)
   end
 end
+
+_evict_thumbs!(cache::TileCache, protect_key=nothing) =
+  _evict_pic_bucket!(cache.thumbs, cache.max_thumbs, protect_key)
+
+_evict_previews!(cache::TileCache, protect_key=nothing) =
+  _evict_pic_bucket!(cache.previews, cache.max_previews, protect_key)
 
 function _evict_images!(cache::TileCache, protect_key=nothing)
   while length(cache.loaded_images) > cache.max_images
@@ -434,33 +456,34 @@ recently used thumbnails via `Pictures.forget_picture` when exceeding
 `cache.max_thumbs`.
 """
 function thumbnail_key(cache::TileCache, doc::PDFDoc.Document, page_idx::Integer;
-                       wide::Int=220)::Union{Nothing,String}
+                       wide::Int=220, preview::Bool=wide > 512)::Union{Nothing,String}
   (1 <= page_idx <= length(doc.pages) && wide > 0) || return nothing
   page_info = doc.pages[page_idx]
   (page_info.blank || page_info.source_index <= 0) && return nothing
   src_path = isempty(page_info.source_path) ? doc.path : page_info.source_path
   (isempty(src_path) || !isfile(src_path)) && return nothing
 
+  bucket = preview ? cache.previews : cache.thumbs
   ap = abspath(src_path)
   mt = mtime(ap)
   key = (ap, Int(page_info.source_index), Int(wide), mt)
-  hit = get(cache.thumbs, key, nothing)
+  hit = get(bucket, key, nothing)
   if hit !== nothing
     _, pic_key = hit
     if has_image(pic_key)
       cache.tick += 1
-      cache.thumbs[key] = (cache.tick, pic_key)
+      bucket[key] = (cache.tick, pic_key)
       return pic_key
     else
-      delete!(cache.thumbs, key)
+      delete!(bucket, key)
     end
   end
 
   pic_key = Pictures.pdf_page(ap, Int(page_info.source_index), Int(wide))
   pic_key === nothing && return nothing
   cache.tick += 1
-  cache.thumbs[key] = (cache.tick, pic_key)
-  _evict_thumbs!(cache, key)
+  bucket[key] = (cache.tick, pic_key)
+  preview ? _evict_previews!(cache, key) : _evict_thumbs!(cache, key)
   pic_key
 end
 

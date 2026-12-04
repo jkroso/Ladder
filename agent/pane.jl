@@ -100,6 +100,7 @@ page_symbols(e) = e.plain && e.buf.view == :markdown && full_block(e) === nothin
   inks::Union{Nothing,NTuple{3,Any}} = nothing   # the colours of text that its lines were laid out in: see `pane_style!`
   reply::Union{Nothing,AgentReply} = nothing     # the reply that it shows, in the editor of a reply
   shown::Int = -1                                # how much of that reply it shows: the reply's `n` then
+  buf_version::Int = -1                          # `sub.buf.version` when `reply_tick!` last synced it back to `reply.text`
 end
 
 "Give the editor `sub` of a part of the agent's pane the colours and keys of the window of `e`, with the pane's own font and size, at the level of the window's page"
@@ -143,6 +144,7 @@ show_reply!(sub, it::AgentReply) = begin
   b.caret = b.anchor = (1, 0)
   span!(sub, (1, length(b.lines)))
   kept.shown = it.n
+  kept.buf_version = b.version
   sub
 end
 
@@ -1587,7 +1589,8 @@ reply_tick!(p::AgentPane, sub) = begin
   inline_tick!(sub)
   kept = state_of(sub, PaneText)
   it, s = kept.reply, p.session
-  if it isa AgentReply && it.whole && s !== nothing && kept.shown == it.n
+  if it isa AgentReply && it.whole && s !== nothing && kept.shown == it.n && sub.buf.version != kept.buf_version
+    kept.buf_version = sub.buf.version
     text = join(sub.buf.lines, "\n")
     if text != rstrip(it.text)
       it.saw === nothing && (it.saw = String(rstrip(it.text)))
@@ -2988,7 +2991,14 @@ chat_tick!(e) = begin
         continue
       end
       # A reading companion's session has no tab of its own: it ends with its folder's tab
-      s !== nothing && !s.busy && running(s) && !(p.file in tabs(e)) && !is_companion(p) && close!(s)
+      if s !== nothing && !s.busy && !(p.file in tabs(e)) && !is_companion(p)
+        running(s) && close!(s)
+        s.version != p.kept && keep_talk!(p)
+        # Drop cached per-reply sub-editors while hidden and untabbed; they rebuild on reopen
+        any(k -> k isa Tuple && first(k) == :reply, keys(p.parts)) &&
+          filter!(kv -> !(kv.first isa Tuple && first(kv.first) == :reply), p.parts)
+        continue
+      end
     end
     pane_tick!(p, e)
     s !== nothing && s.version != p.kept && (!s.busy || time() - p.wrote > 2) && keep_talk!(p)

@@ -405,6 +405,7 @@ answer!(s::AgentSession, it::AgentWants, allow::Bool) = begin
     said = allow ? Dict("behavior" => "allow", "updatedInput" => it.input) : Dict("behavior" => "deny", "message" => "The user refused this in Ladder.")
     tell!(s, Dict("type" => "control_response", "response" => Dict("subtype" => "success", "request_id" => it.id, "response" => said)))
   end
+  it.input = nothing
   s.version += 1
   s
 end

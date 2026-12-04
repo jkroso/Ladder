@@ -561,6 +561,10 @@ Add `text` to `out`, with its keyboard symbols in a font that has them. That's
 Lucida Grande, and for a symbol that it hasn't got, like ⏎, a font that macOS picks.
 """
 symbols!(out, text, col, face, link="") = begin
+  if isascii(text)
+    isempty(text) || push!(out, piece(String(text), col, face; link))
+    return out
+  end
   at = 1
   add(part, f) = isempty(part) || (push!(out, piece(String(part), col, f; link)); col += length(part))
   for m in eachmatch(SYMBOLS, text)

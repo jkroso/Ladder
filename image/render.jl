@@ -867,6 +867,42 @@ function render_art_to_skimage(art::Docs.Art;
   end
 end
 
+"Downscale an already-rendered `Skia.sk_image_t` to at most `max_side` and return unpremultiplied `(rgba, w, h)`."
+function downscale_rgba(img::Ptr{Skia.sk_image_t}, max_side::Int=256)::Tuple{Vector{UInt8},Int,Int}
+  img == C_NULL && return (UInt8[], 0, 0)
+  iw = Int(Skia.sk_image_get_width(img))
+  ih = Int(Skia.sk_image_get_height(img))
+  (iw > 0 && ih > 0) || return (UInt8[], 0, 0)
+  if max_side <= 0 || max(iw, ih) <= max_side
+    return ImageIO.read_rgba_bytes(img)
+  end
+  scale = max_side / max(iw, ih)
+  fw = max(1, round(Int, iw * scale))
+  fh = max(1, round(Int, ih * scale))
+  surf = _make_raster_surface(fw, fh)
+  try
+    c = Skia.sk_surface_get_canvas(surf)
+    Skia.sk_canvas_clear(c, UInt32(0))
+    paint = Skia.sk_paint_new()
+    try
+      Skia.sk_paint_set_antialias(paint, true)
+      _draw_img_rect!(c, img, _skrect(0.0, 0.0, Float64(fw), Float64(fh)), paint;
+                      src_rect=_skrect(0.0, 0.0, Float64(iw), Float64(ih)))
+    finally
+      Skia.sk_paint_delete(paint)
+    end
+    small = Skia.sk_surface_make_image_snapshot(surf)
+    small == C_NULL && return (UInt8[], 0, 0)
+    try
+      return ImageIO.read_rgba_bytes(small)
+    finally
+      Skia.sk_image_unref(small)
+    end
+  finally
+    Skia.sk_surface_unref(surf)
+  end
+end
+
 "Render `art` into raw unpremultiplied RGBA8888 bytes `(rgba, w, h)`."
 function render_art_rgba(art::Docs.Art;
                          base_dir::AbstractString="",

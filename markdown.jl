@@ -54,23 +54,38 @@ const DIVIDER = r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"
 
 "What `text` is. `lang` is the language of the code block it's inside, or nothing outside one."
 Line(text::AbstractString, lang::Union{Nothing,AbstractString}=nothing) = begin
-  m = match(FENCE, text)
-  m === nothing || return Line(Kind.fence, 0, 0, m[2])
+  # Fast leading-character dispatch avoids running 7 PCRE regexes on ordinary prose lines
+  i = findfirst(!isspace, text)
+  if i === nothing
+    return lang === nothing ? Line(Kind.blank, 0, 0) : Line(Kind.code, 0, 0, lang)
+  end
+  c = text[i]
+  if c == '`' || c == '~'
+    m = match(FENCE, text)
+    m === nothing || return Line(Kind.fence, 0, 0, m[2])
+  end
   lang === nothing || return Line(Kind.code, 0, 0, lang)
-  isempty(strip(text)) && return Line(Kind.blank, 0, 0)
-  m = match(HEADING, text)
-  m === nothing || return Line(Kind.heading, length(m[1]), length(m.match))
-  occursin(RULE, text) && return Line(Kind.rule, 0, 0)
-  m = match(TODO, text)
-  m === nothing || return Line(Kind.todo, length(m[1]), length(m.match))
-  m = match(BULLET, text)
-  m === nothing || return Line(Kind.bullet, length(m[1]), length(m.match))
-  m = match(ORDERED, text)
-  m === nothing || return Line(Kind.ordered, length(m[1]), length(m.match))
-  m = match(QUOTE, text)
-  m === nothing || return Line(Kind.blockquote, 0, length(m.match))
-  startswith(lstrip(text), '|') && return Line(Kind.table, 0, 0)
-  indent = length(text) - length(lstrip(text))
+  if c == '#' && i == 1
+    m = match(HEADING, text)
+    m === nothing || return Line(Kind.heading, length(m[1]), length(m.match))
+  elseif c == '-' || c == '*' || c == '_' || c == '+'
+    (c != '+' && occursin(RULE, text)) && return Line(Kind.rule, 0, 0)
+    if c != '_'
+      m = match(TODO, text)
+      m === nothing || return Line(Kind.todo, length(m[1]), length(m.match))
+      m = match(BULLET, text)
+      m === nothing || return Line(Kind.bullet, length(m[1]), length(m.match))
+    end
+  elseif '0' <= c <= '9'
+    m = match(ORDERED, text)
+    m === nothing || return Line(Kind.ordered, length(m[1]), length(m.match))
+  elseif c == '>'
+    m = match(QUOTE, text)
+    m === nothing || return Line(Kind.blockquote, 0, length(m.match))
+  elseif c == '|'
+    return Line(Kind.table, 0, 0)
+  end
+  indent = i == 1 ? 0 : length(text, 1, prevind(text, i))
   Line(Kind.paragraph, indent, indent)
 end
 
@@ -172,39 +187,56 @@ matter_lang(lines) = rstrip(lines[1]) == "+++" ? TOML_MATTER : MATTER
 
 "What each line of a document is"
 classify(lines) = begin
-  lang = nothing
+  n = length(lines)
+  out = Vector{Line}(undef, n)
+  lang::Union{Nothing,String} = nothing
   opened = ""   # the backticks or tildes of the fence that opened the code block being read
   dollars = 0   # the line of $$ that closes the formula whose lines are being read, or 0 outside one
   hush = 0      # the line of %% that closes the comment whose lines are being read, or 0 outside one
   noted, quoted = "", -1   # the kind of callout that the quote being read is, and the last line of a quote that was read
   matter = front_matter(lines)
-  map(enumerate(lines)) do (i, text)
+  mlang = matter > 0 ? matter_lang(lines) : ""
+  @inbounds for i in 1:n
+    text = lines[i]
     # Front matter is a block of its own, like a code block: its first and last lines open and close it
-    i <= matter && return Line(i == 1 || i == matter ? Kind.fence : Kind.code, i == matter ? 1 : 0, 0, matter_lang(lines))
+    if i <= matter
+      out[i] = Line(i == 1 || i == matter ? Kind.fence : Kind.code, i == matter ? 1 : 0, 0, mlang)
+      continue
+    end
     # A comment on lines of its own is read as a code block in the language %%, so its lines are no part of the text
     if hush != 0
-      i < hush && return Line(Kind.code, 0, 0, COMMENT)
-      hush = 0
-      return Line(Kind.fence, 1, 0, COMMENT)
+      if i < hush
+        out[i] = Line(Kind.code, 0, 0, COMMENT)
+      else
+        hush = 0
+        out[i] = Line(Kind.fence, 1, 0, COMMENT)
+      end
+      continue
     elseif lang === nothing && dollars == 0 && opens_comment(text)
       # A line that starts with %% opens a comment when a line under it ends with %%. Without that one, it's a line of text.
       close = findnext(closes_comment, lines, i + 1)
       if close !== nothing
         hush = close
-        return Line(Kind.fence, 0, 0, COMMENT)
+        out[i] = Line(Kind.fence, 0, 0, COMMENT)
+        continue
       end
     end
     if dollars != 0
       # Only a line of $$ closes a formula, so a line of ``` in it is one of its lines
-      i < dollars && return Line(Kind.code, 0, 0, MATH)
-      dollars = 0
-      return Line(Kind.fence, 1, 0, MATH)
-    elseif lang === nothing && occursin(DOLLARS, text)
+      if i < dollars
+        out[i] = Line(Kind.code, 0, 0, MATH)
+      else
+        dollars = 0
+        out[i] = Line(Kind.fence, 1, 0, MATH)
+      end
+      continue
+    elseif lang === nothing && occursin('$', text) && occursin(DOLLARS, text)
       # A line of $$ opens a formula when another one closes it. Without that one, it's a line of text.
-      close = findnext(t -> occursin(DOLLARS, t), lines, i + 1)
+      close = findnext(t -> occursin('$', t) && occursin(DOLLARS, t), lines, i + 1)
       if close !== nothing
         dollars = close
-        return Line(Kind.fence, 0, 0, MATH)
+        out[i] = Line(Kind.fence, 0, 0, MATH)
+        continue
       end
     end
     line = Line(text, lang)
@@ -214,22 +246,34 @@ classify(lines) = begin
       quoted = i
       m = opens ? match(CALLOUT, text) : nothing
       opens && (noted = m === nothing ? "" : lowercase(m[1]))
-      isempty(noted) && return line
-      return m === nothing ? Line(Kind.blockquote, 0, line.prefix, noted) : Line(Kind.blockquote, 1, length(m.match), noted)
+      if isempty(noted)
+        out[i] = line
+      else
+        out[i] = m === nothing ? Line(Kind.blockquote, 0, line.prefix, noted) : Line(Kind.blockquote, 1, length(m.match), noted)
+      end
+      continue
     end
     # The line that opens a code block names its language
-    line.kind == Kind.fence || return line
+    if line.kind != Kind.fence
+      out[i] = line
+      continue
+    end
     run, after = fence_parts(text)
     if lang !== nothing
       # Only a fence like the one that opened the block closes it, as on GitHub: the same character, at least
       # as many of them, and no language. So a block that opens with ```` can show a block that opens with ```.
-      (run[1] == opened[1] && length(run) >= length(opened) && isempty(strip(after))) || return Line(Kind.code, 0, 0, lang)
-      lang = nothing
-      return Line(Kind.fence, 1, 0, line.lang)
+      if !(run[1] == opened[1] && length(run) >= length(opened) && isempty(strip(after)))
+        out[i] = Line(Kind.code, 0, 0, lang)
+      else
+        lang = nothing
+        out[i] = Line(Kind.fence, 1, 0, line.lang)
+      end
+    else
+      opened, lang = run, line.lang
+      out[i] = Line(Kind.fence, 0, 0, line.lang)
     end
-    opened, lang = run, line.lang
-    Line(Kind.fence, 0, 0, line.lang)
   end
+  out
 end
 
 "The backticks or tildes that start a line of a fence, and the text after them"
@@ -482,7 +526,7 @@ end
 spans(text::AbstractString, offset::Int=0) = begin
   chars = collect(text)
   # A block's name at the end of the line is markup, with the spaces before it: it says which block this is
-  named = block_id(text) === nothing ? 0 : findlast(==('^'), chars)
+  named = occursin('^', text) && block_id(text) !== nothing ? findlast(==('^'), chars) : 0
   named == 0 && return scan!(Span[], chars, 1, length(chars), Style(), offset)
   ends = named - 1
   while ends >= 1 && isspace(chars[ends]); ends -= 1 end

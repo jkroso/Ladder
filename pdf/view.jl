@@ -1703,10 +1703,41 @@ function _describe_sidebar_pages(v::PDFEditorView, pal, doc)
   n = page_count(v)
   items = Any[]
   pd = v.page_drag
+  sb_scroll = _part!(() -> Scroll(width(grow=grow), height(grow=grow)), v, :sb_pages_scroll)
+  thumb_w = 148.0
+  # Virtualize page cards by scroll offset so large PDFs (>64 pages) don't thrash the thumbnail LRU every frame
+  offset = num(sb_scroll.offset)
+  vp = num(sb_scroll.viewport)
+  vp > 0 || (vp = 800.0)
+  vis_lo = offset - 320.0
+  vis_hi = offset + vp + 320.0
+  card_extra = 38.0   # vertical padding (16) + child_gap (4) + page pill row (~18)
+  gap = 6.0
+  y = 6.0             # top padding of outer Column
+  lo = n + 1
+  hi = 0
+  above_h = 0.0
+  below_h = 0.0
   for pg in 1:n
     pinfo = doc.pages[pg]
     dw, dh = PDFDoc.display_size(pinfo)
-    thumb_w = 148.0
+    ch = clamp(thumb_w * (dh / max(1.0, dw)), 56.0, 208.0) + card_extra
+    if y + ch >= vis_lo && y <= vis_hi
+      lo > pg && (lo = pg; above_h = max(0.0, y - 6.0))
+      hi = pg
+    elseif hi > 0
+      below_h += ch + gap
+    end
+    y += ch + gap
+  end
+  if n > 0 && lo > hi
+    lo = hi = clamp(v.current_page, 1, n)
+    above_h = below_h = 0.0
+  end
+  above_h > 0 && push!(items, Box(width(grow=grow), height(px(max(0.0, above_h - gap)))))
+  for pg in lo:hi
+    pinfo = doc.pages[pg]
+    dw, dh = PDFDoc.display_size(pinfo)
     thumb_h = clamp(thumb_w * (dh / max(1.0, dw)), 56.0, 208.0)
 
     is_sel = (pg in v.selected_pages) || (isempty(v.selected_pages) && pg == v.current_page)
@@ -1760,6 +1791,7 @@ function _describe_sidebar_pages(v::PDFEditorView, pal, doc)
         move_btns...))
     push!(items, card)
   end
+  below_h > 0 && push!(items, Box(width(grow=grow), height(px(max(0.0, below_h - gap)))))
 
   sel_pages = _target_pages(v)
   can_del = n > 1 && length(sel_pages) < n
@@ -1779,7 +1811,7 @@ function _describe_sidebar_pages(v::PDFEditorView, pal, doc)
                act=_ -> delete_selected_pages!(v), disabled=!can_del, box_w=24px, box_h=24px, size=11px))
 
   Column(width(grow=grow), height(grow=grow), Alignment.Start,
-    Scroll(width(grow=grow), height(grow=grow),
+    reuse!(sb_scroll,
            Column(width(grow=grow), padding(6px), child_gap=6px, Alignment.Center, items...)),
     footer)
 end

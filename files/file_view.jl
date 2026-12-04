@@ -3,7 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe reuse! focus handled rect cursor image_aspect Icon AudioPlayer VideoPlayer
-@use "github.com/jkroso/UI.jl/Interface/Semantic/ThreeMF" => ThreeMF
+@use "../folders/zip" => Zips
 @use "./pictures" picture thumbnail pdf_pages pdf_page
 @use "../markdown" classify words
 @use "../blocks/sheet" shown
@@ -26,11 +26,11 @@ const MOST_ZIP = 300_000_000   # bytes. A bigger zip isn't read.
 "The files in the zip at `path`, as lines of text: the name of each and how big it is once it's unpacked"
 zipped(path) = begin
   filesize(path) > MOST_ZIP && return nothing
-  found = try ThreeMF.entries(read(path)) catch; return nothing end
-  names = sort!([name for name in keys(found) if !endswith(name, '/')])
-  isempty(names) && return nothing
-  wide = min(64, maximum(length, names))
-  FileText([rpad(length(name) > 64 ? "…" * last(name, 63) : name, wide) * "   " * bytes(found[name].full) for name in names], false)
+  z = try Zips.contents(path) catch; return nothing end
+  files = sort!([en for en in z.entries if !Zips.isfolder(en)], by=en -> en.name)
+  isempty(files) && return nothing
+  wide = min(64, maximum(en -> length(en.name), files))
+  FileText([rpad(length(en.name) > 64 ? "…" * last(en.name, 63) : en.name, wide) * "   " * bytes(en.size) for en in files], false)
 end
 
 # --- a CSV file as a table --------------------------------------------------------------------

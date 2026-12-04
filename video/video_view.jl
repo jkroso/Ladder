@@ -162,6 +162,25 @@ close_videos!(e) = begin
   nothing
 end
 
+"Release an unmodified, idle video editor when leaving its file, or drop native players/image cache if kept."
+leave_video!(e, path) = begin
+  isempty(path) && return nothing
+  for key in ((:video, path), (:video, isdir(path) ? joinpath(path, PROJECT_FILE) : path))
+    v = get(e.nodes, key, nothing)
+    v isa Videos.VideoView || continue
+    busy = !isempty(v.transcripts.active) || (v.export_job !== nothing && !v.export_job.done)
+    if !Videos.edited(v) && !busy
+      Videos.close!(v)
+      delete!(e.nodes, key)
+    else
+      Videos.pause!(v)
+      Videos.Playback.close!(v.pool)
+      Videos.Compose.clear!(v.image_cache)
+    end
+  end
+  nothing
+end
+
 """
 Maintain open video views that are not currently visible: return focus if one still
 holds it, pause playback, poll running exports/transcriptions, and drop views whose

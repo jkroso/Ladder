@@ -158,12 +158,15 @@ end
 
 # --- image cache & Skia image helpers ------------------------------------------------
 
-"Cache of decoded `Skia.sk_image_t` handles keyed by absolute path and file mtime."
+"Bounded LRU cache of decoded `Skia.sk_image_t` handles keyed by absolute path and file mtime."
 mutable struct ImageCache
-  entries::Dict{String,Tuple{Float64,Ptr{Skia.sk_image_t}}}
+  entries::Dict{String,Tuple{Float64,Float64,Int,Int,Ptr{Skia.sk_image_t}}}   # (mtime, checked_at, tick, bytes, img)
+  bytes::Int
+  max_bytes::Int
+  tick::Int
 
-  function ImageCache()
-    cache = new(Dict{String,Tuple{Float64,Ptr{Skia.sk_image_t}}}())
+  function ImageCache(max_bytes::Int=128 * 1024 * 1024)
+    cache = new(Dict{String,Tuple{Float64,Float64,Int,Int,Ptr{Skia.sk_image_t}}}(), 0, max(1, max_bytes), 0)
     finalizer(clear!, cache)
     cache
   end
@@ -171,11 +174,30 @@ end
 
 "Unref all cached Skia images and empty `cache`."
 function clear!(cache::ImageCache)
-  for (_, (_, img)) in cache.entries
+  for (_, (_, _, _, _, img)) in cache.entries
     img != C_NULL && Skia.sk_image_unref(img)
   end
   empty!(cache.entries)
+  cache.bytes = 0
   cache
+end
+
+function _evict_images!(cache::ImageCache, protect::String="")
+  while cache.bytes > cache.max_bytes && length(cache.entries) > 1
+    oldest_key = ""
+    oldest_tick = typemax(Int)
+    for (k, (_, _, t, _, _)) in cache.entries
+      k == protect && continue
+      if t < oldest_tick
+        oldest_tick = t
+        oldest_key = k
+      end
+    end
+    isempty(oldest_key) && break
+    _, _, _, sz, img = pop!(cache.entries, oldest_key)
+    cache.bytes = max(0, cache.bytes - sz)
+    img != C_NULL && Skia.sk_image_unref(img)
+  end
 end
 
 "Decode raw encoded image bytes (PNG/JPEG/WebP) into a `Skia.sk_image_t` (caller unrefs)."
@@ -192,26 +214,42 @@ end
 
 """
 Load and cache a still image (PNG/JPEG/WebP) via Skia, reloading automatically if
-the file's `mtime` changed. The returned `sk_image_t` is owned by `cache`.
+the file's `mtime` changed (checked at most every 0.5s). The returned `sk_image_t` is owned by `cache`.
 """
 function load_image!(cache::ImageCache, path::AbstractString)::Ptr{Skia.sk_image_t}
   p = abspath(String(path))
-  isfile(p) || return Ptr{Skia.sk_image_t}(C_NULL)
-  mt = Float64(mtime(p))
-
-  if haskey(cache.entries, p)
-    cached_mt, cached_img = cache.entries[p]
-    if cached_mt == mt && cached_img != C_NULL
+  now = time()
+  hit = get(cache.entries, p, nothing)
+  if hit !== nothing
+    cached_mt, checked_at, _, sz, cached_img = hit
+    if cached_img != C_NULL && now - checked_at < 0.5
+      cache.tick += 1
+      cache.entries[p] = (cached_mt, checked_at, cache.tick, sz, cached_img)
       return cached_img
     end
+    if isfile(p)
+      mt = Float64(mtime(p))
+      if cached_mt == mt && cached_img != C_NULL
+        cache.tick += 1
+        cache.entries[p] = (cached_mt, now, cache.tick, sz, cached_img)
+        return cached_img
+      end
+    end
     cached_img != C_NULL && Skia.sk_image_unref(cached_img)
+    cache.bytes = max(0, cache.bytes - sz)
     delete!(cache.entries, p)
   end
 
+  isfile(p) || return Ptr{Skia.sk_image_t}(C_NULL)
+  mt = Float64(mtime(p))
   bytes = try read(p) catch; return Ptr{Skia.sk_image_t}(C_NULL) end
   img = _decode_image_bytes(bytes)
   img == C_NULL && return Ptr{Skia.sk_image_t}(C_NULL)
-  cache.entries[p] = (mt, img)
+  sz = max(1, Int(Skia.sk_image_get_width(img)) * Int(Skia.sk_image_get_height(img)) * 4)
+  cache.tick += 1
+  cache.entries[p] = (mt, now, cache.tick, sz, img)
+  cache.bytes += sz
+  _evict_images!(cache, p)
   img
 end
 
@@ -584,20 +622,24 @@ function _media_pos_offset(pos, sw::Float64, sh::Float64, cw::Float64, ch::Float
   (0.0, 0.0)
 end
 
+"Clockwise display rotation in degrees (0, 90, 180, 270) for a frame provider's image of `clip`."
+frame_turn(provider, clip::Cuts.Clip) = 0
+
 "Draw a Skia `img` onto `canvas` in composition coordinates with `clip`'s crop, fit, scale, and pos."
 function _draw_media_image!(canvas::Ptr{Skia.sk_canvas_t}, img::Ptr{Skia.sk_image_t},
-                            clip::Cuts.Clip, cut::Cuts.Cut)
+                            clip::Cuts.Clip, cut::Cuts.Cut; turn::Int=0)
   img == C_NULL && return nothing
   iw = Int(Skia.sk_image_get_width(img))
   ih = Int(Skia.sk_image_get_height(img))
   (iw <= 0 || ih <= 0) && return nothing
 
+  uw, uh = (turn == 90 || turn == 270) ? (ih, iw) : (iw, ih)
   cw = Float64(cut.width)
   ch = Float64(cut.height)
 
   Skia.sk_canvas_save(canvas)
   try
-    fx, fy, fw, fh = compute_fit_rect(iw, ih, cw, ch, clip.fit)
+    fx, fy, fw, fh = compute_fit_rect(uw, uh, cw, ch, clip.fit)
     sc = (isfinite(clip.scale) && clip.scale > 0.0) ? Float64(clip.scale) : 1.0
     ox, oy = _media_pos_offset(clip.pos, fw * sc, fh * sc, cw, ch)
 
@@ -630,8 +672,16 @@ function _draw_media_image!(canvas::Ptr{Skia.sk_canvas_t}, img::Ptr{Skia.sk_imag
     try
       Skia.sk_paint_set_antialias(paint, true)
       src_rect = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(iw), Float32(ih)))
-      dst_rect = Ref(Skia.sk_rect_t(Float32(fx), Float32(fy), Float32(fx + fw), Float32(fy + fh)))
-      Skia.sk_canvas_draw_image_rect(canvas, img, src_rect, dst_rect, Ref(SAMPLING), paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+      if turn == 0
+        dst_rect = Ref(Skia.sk_rect_t(Float32(fx), Float32(fy), Float32(fx + fw), Float32(fy + fh)))
+        Skia.sk_canvas_draw_image_rect(canvas, img, src_rect, dst_rect, Ref(SAMPLING), paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+      else
+        dw, dh = (turn == 90 || turn == 270) ? (fh, fw) : (fw, fh)
+        Skia.sk_canvas_translate(canvas, Float32(fx + fw * 0.5), Float32(fy + fh * 0.5))
+        Skia.sk_canvas_rotate_radians(canvas, Float32(turn * (pi / 180.0)))
+        dst_rect = Ref(Skia.sk_rect_t(Float32(-dw * 0.5), Float32(-dh * 0.5), Float32(dw * 0.5), Float32(dh * 0.5)))
+        Skia.sk_canvas_draw_image_rect(canvas, img, src_rect, dst_rect, Ref(SAMPLING), paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+      end
     finally
       Skia.sk_paint_delete(paint)
     end
@@ -650,7 +700,7 @@ function _draw_clip_content!(canvas::Ptr{Skia.sk_canvas_t}, clip::Cuts.Clip, cut
       src_t = clip.in_pt + (t - clip.at) * clip.speed
       img = frame_provider(clip, src_t)
       if img !== nothing && img != C_NULL
-        _draw_media_image!(canvas, img, clip, cut)
+        _draw_media_image!(canvas, img, clip, cut; turn=frame_turn(frame_provider, clip))
       end
     end
   elseif clip.kind == :image

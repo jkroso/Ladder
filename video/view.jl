@@ -2535,11 +2535,13 @@ function _shows_name(v::VideoView, clip::Cuts.Clip)::Bool
   h isa Tuple && length(h) == 2 && h[1] in (:clip, :trim_in, :trim_out, :fade_in, :fade_out) && h[2] == clip.id
 end
 
-"Draw waveform peak bars inside clip rectangle `(x0, y0, w, h)` using cached peaks."
+"Draw waveform peak bars inside clip rectangle `(x0, y0, w, h)` using cached peaks, culled to `[left, right]`."
 function _draw_clip_waveform!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
                               v::VideoView, clip::Cuts.Clip,
-                              x0::Float64, y0::Float64, w::Float64, h::Float64)
+                              x0::Float64, y0::Float64, w::Float64, h::Float64,
+                              left::Float64=x0, right::Float64=x0 + w)
   (w < 4.0 || h < 8.0 || isempty(clip.src)) && return nothing
+  (x0 + w < left || x0 > right) && return nothing
   abs_path = abspath(Media.resolve_path(clip.src, base_dir(v)))
   peaks = get(v.waveforms, abs_path, nothing)
   if peaks === nothing
@@ -2559,6 +2561,9 @@ function _draw_clip_waveform!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_
 
   step_px = 3.0
   n_bars = max(1, floor(Int, w / step_px))
+  i0 = max(0, floor(Int, (left - x0) / step_px))
+  i1 = min(n_bars - 1, ceil(Int, (right - x0) / step_px))
+  i0 <= i1 || return nothing
   # The waves sit in the middle of the clip, as its name does
   mid_y = y0 + h * 0.5
   max_amp = h * 0.4
@@ -2567,7 +2572,8 @@ function _draw_clip_waveform!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_
   Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
   Skia.sk_paint_set_color(paint, wf_col)
 
-  for i in 0:(n_bars - 1)
+  r = Ref(Skia.sk_rect_t(0f0, 0f0, 0f0, 0f0))
+  for i in i0:i1
     frac = n_bars == 1 ? 0.5 : i / (n_bars - 1)
     u = u0 + frac * (u1 - u0)
     b = clamp(round(Int, u * (nbins - 1)) + 1, 1, nbins)
@@ -2577,7 +2583,7 @@ function _draw_clip_waveform!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_
     bar_h = max(1.0, amp * max_amp * 2.0)
     bx = x0 + i * step_px
     by = mid_y - bar_h * 0.5
-    r = Ref(Skia.sk_rect_t(Float32(bx), Float32(by), Float32(bx + 1.8), Float32(by + bar_h)))
+    r[] = Skia.sk_rect_t(Float32(bx), Float32(by), Float32(bx + 1.8), Float32(by + bar_h))
     Skia.sk_canvas_draw_rect(canvas, r, paint)
   end
   nothing
@@ -3010,9 +3016,9 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
               waved = false
               if framed && !clip.muted && _audible(v, clip)
                 _sk_fill_rect(canvas, paint, cx0, cy0 + ch * 0.5, cw, ch * 0.5, 0x66000000)
-                _draw_clip_waveform!(canvas, paint, v, clip, cx0, cy0 + ch * 0.5, cw, ch * 0.5)
+                _draw_clip_waveform!(canvas, paint, v, clip, cx0, cy0 + ch * 0.5, cw, ch * 0.5, track_x0, rx + rw)
               elseif (clip.kind == :audio || (clip.kind == :video && !clip.muted)) && !isempty(clip.src)
-                _draw_clip_waveform!(canvas, paint, v, clip, cx0, cy0, cw, ch)
+                _draw_clip_waveform!(canvas, paint, v, clip, cx0, cy0, cw, ch, track_x0, rx + rw)
                 waved = true
               end
               lined = clip.kind == :captions && _draw_caption_lines!(canvas, paint, v, clip, cx0, cy0, cw, ch, track_x0, rx + rw)

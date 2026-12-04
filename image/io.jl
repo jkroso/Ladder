@@ -281,21 +281,43 @@ end
 # --- mtime-keyed SkImage cache -------------------------------------------------------
 
 mutable struct ImageCache
-  entries::Dict{String,Tuple{Float64,Ptr{Skia.sk_image_t}}}
+  entries::Dict{String,Tuple{Float64,Int,Int,Ptr{Skia.sk_image_t}}}   # (mtime, tick, bytes, img)
+  bytes::Int
+  max_bytes::Int
+  tick::Int
 
-  function ImageCache()
-    c = new(Dict{String,Tuple{Float64,Ptr{Skia.sk_image_t}}}())
+  function ImageCache(max_bytes::Int=256 * 1024 * 1024)
+    c = new(Dict{String,Tuple{Float64,Int,Int,Ptr{Skia.sk_image_t}}}(), 0, max(1, max_bytes), 0)
     finalizer(clear!, c)
     c
   end
 end
 
 function clear!(cache::ImageCache)
-  for (_, (_, img)) in cache.entries
+  for (_, (_, _, _, img)) in cache.entries
     img != C_NULL && Skia.sk_image_unref(img)
   end
   empty!(cache.entries)
+  cache.bytes = 0
   cache
+end
+
+function _evict!(cache::ImageCache, protect::String="")
+  while cache.bytes > cache.max_bytes && length(cache.entries) > 1
+    oldest_key = ""
+    oldest_tick = typemax(Int)
+    for (k, (_, t, _, _)) in cache.entries
+      k == protect && continue
+      if t < oldest_tick
+        oldest_tick = t
+        oldest_key = k
+      end
+    end
+    isempty(oldest_key) && break
+    _, _, sz, img = pop!(cache.entries, oldest_key)
+    cache.bytes = max(0, cache.bytes - sz)
+    img != C_NULL && Skia.sk_image_unref(img)
+  end
 end
 
 "Load and cache a decoded `Skia.sk_image_t` from `path`, invalidating on `mtime` changes."
@@ -304,16 +326,23 @@ function load_image!(cache::ImageCache, path::AbstractString)::Ptr{Skia.sk_image
   isfile(p) || return Ptr{Skia.sk_image_t}(C_NULL)
   mt = Float64(mtime(p))
   if haskey(cache.entries, p)
-    old_mt, old_img = cache.entries[p]
+    old_mt, _, sz, old_img = cache.entries[p]
     if old_mt == mt && old_img != C_NULL
+      cache.tick += 1
+      cache.entries[p] = (old_mt, cache.tick, sz, old_img)
       return old_img
     end
     old_img != C_NULL && Skia.sk_image_unref(old_img)
+    cache.bytes = max(0, cache.bytes - sz)
     delete!(cache.entries, p)
   end
   img = decode_image_file(p)
   img == C_NULL && return Ptr{Skia.sk_image_t}(C_NULL)
-  cache.entries[p] = (mt, img)
+  sz = max(1, Int(Skia.sk_image_get_width(img)) * Int(Skia.sk_image_get_height(img)) * 4)
+  cache.tick += 1
+  cache.entries[p] = (mt, cache.tick, sz, img)
+  cache.bytes += sz
+  _evict!(cache, p)
   img
 end
 
@@ -397,6 +426,28 @@ function read_rgba_bytes(img::Ptr{Skia.sk_image_t})::Tuple{Vector{UInt8},Int,Int
   )
   ok || error("Failed to read RGBA pixels from SkImage.")
   (buf, w, h)
+end
+
+"Read a single unpremultiplied RGBA8888 pixel `(r, g, b, a)` at 0-based `(x, y)` without copying the whole image."
+function read_rgba_pixel(img::Ptr{Skia.sk_image_t}, x::Integer, y::Integer)::Union{Nothing,NTuple{4,UInt8}}
+  img == C_NULL && return nothing
+  w = Int(Skia.sk_image_get_width(img))
+  h = Int(Skia.sk_image_get_height(img))
+  (w > 0 && h > 0) || return nothing
+  px_x = clamp(Int(x), 0, w - 1)
+  px_y = clamp(Int(y), 0, h - 1)
+  pix = Ref(UInt32(0))
+  info = Ref(Skia.sk_image_info_t(
+    C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_UNPREMUL,
+    Int32(1), Int32(1),
+  ))
+  ok = GC.@preserve info pix Skia.sk_image_read_pixels(
+    img, pointer_from_objref(info), pointer_from_objref(pix), UInt64(4),
+    Int32(px_x), Int32(px_y), Skia.SK_IMAGE_CACHING_HINT_ALLOW,
+  )
+  ok || return nothing
+  v = pix[]
+  (UInt8(v & 0xff), UInt8((v >> 8) & 0xff), UInt8((v >> 16) & 0xff), UInt8((v >> 24) & 0xff))
 end
 
 "Construct a `Skia.sk_image_t` from raw RGBA8888 unpremultiplied bytes (caller unrefs)."

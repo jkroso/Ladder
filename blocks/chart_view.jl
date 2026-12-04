@@ -7,6 +7,7 @@
 # over a bar, a dot, a slice or a square says its number.
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor placed! with_clip Icon click_starts! click_ends!
 @use "../files/pictures" picture
@@ -422,13 +423,13 @@ draw_ridge(ctx, m, x0, y0, colour; pale=false, lifted=false) = begin
   length(m.points) < 2 && return
   strong = m.size * (pale ? 0.35 : 1.0)
   line = y0 + m.at[2]
-  outline = [(x0 + a, y0 + b) for (a, b) in m.points]
+  outline = x0 == 0 && y0 == 0 ? m.points : [(x0 + a, y0 + b) for (a, b) in m.points]
   clear = see_through(colour, 0.0)
   trace(ctx, [outline; (outline[end][1], line); (outline[1][1], line)], clear, 0.0; fill=see_through(colour, (lifted ? 0.45 : 0.28) * strong), closed=true)
   if lifted
     a, b = m.at[3], m.at[4]
     half = [(a, m.at[2]); (a, Charts.ridge_y(m, a)); [p for p in m.points if a < p[1] < b]; (b, Charts.ridge_y(m, b)); (b, m.at[2])]
-    trace(ctx, [(x0 + p, y0 + q) for (p, q) in half], clear, 0.0; fill=see_through(colour, 0.3), closed=true)
+    trace(ctx, x0 == 0 && y0 == 0 ? half : [(x0 + p, y0 + q) for (p, q) in half], clear, 0.0; fill=see_through(colour, 0.3), closed=true)
   end
   trace(ctx, outline, see_through(colour, strong), lifted ? 2.0 : 1.5)
   x = x0 + m.at[1]
@@ -445,7 +446,7 @@ lifted violin is the one under the mouse: its fill is stronger.
 draw_violin(ctx, m, x0, y0, colour, surface; pale=false, lifted=false) = begin
   length(m.points) < 3 && return
   strong = m.size * (pale ? 0.35 : 1.0)
-  outline = [(x0 + a, y0 + b) for (a, b) in m.points]
+  outline = x0 == 0 && y0 == 0 ? m.points : [(x0 + a, y0 + b) for (a, b) in m.points]
   trace(ctx, outline, see_through(colour, strong), lifted ? 2.0 : 1.5; fill=see_through(colour, (lifted ? 0.45 : 0.28) * strong), closed=true)
   x, w = x0 + m.at[1], Charts.VIOLIN_BOX
   round_box(ctx, x - w / 2, y0 + m.at[4], w, m.at[3] - m.at[4], w / 2; fill=see_through(colour, 0.85strong))
@@ -476,6 +477,16 @@ end
 
 "Draw the marks of a chart, with the top left corner of the chart at `(x0, y0)`. The mark `hot` is the one under the mouse."
 draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
+  Skia.sk_canvas_save(ctx)
+  Skia.sk_canvas_translate(ctx, Float32(x0), Float32(y0))
+  try
+    draw_marks_local(ctx, marks, hot; lit)
+  finally
+    Skia.sk_canvas_restore(ctx)
+  end
+end
+
+draw_marks_local(ctx, marks, hot=nothing; lit=0) = begin
   surface = takeoff_back()
   # The ridge, the violin or the box under the mouse is drawn last, over the others
   order = hot !== nothing && hot.kind in (:ridge, :violin, :box) ? [filter(m -> m !== hot, marks); hot] : marks
@@ -495,9 +506,9 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
     m.style == :after && (colour = see_through(colour, 0.3))
     # A square of a heatmap is as strong as its number. One with no number is only a shade of the ink.
     m.kind == :cell && (colour = m.size > 0 ? RGBA(colour, m.size) : RGBA(colours.ink, 0.07))
-    x, y = x0 + m.at[1], y0 + m.at[2]
+    x, y = m.at[1], m.at[2]
     if m.kind == :rule
-      trace(ctx, [(x, y), (x0 + m.at[3], y0 + m.at[4])], RGBA(colours.ink, m.style == :strong ? 0.3 : 0.08), 1.0)
+      trace(ctx, [(x, y), (m.at[3], m.at[4])], RGBA(colours.ink, m.style == :strong ? 0.3 : 0.08), 1.0)
     elseif m.kind == :bar
       w, h = m.at[3], m.at[4]
       # Only the end that's away from the line of 0 has round corners, so the box is drawn longer and cut off at that line
@@ -505,9 +516,9 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
         round_box(ctx, x, m.style == :down ? y - 4 : y, w, h + 4, min(4.0, w / 2); fill=colour)
       end
     elseif m.kind == :line
-      trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], colour, 2.0)
+      trace(ctx, m.points, colour, 2.0)
     elseif m.kind == :area
-      trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], see_through(colour, 0.0), 0.0; fill=see_through(colour, 0.12), closed=true)
+      trace(ctx, m.points, see_through(colour, 0.0), 0.0; fill=see_through(colour, 0.12), closed=true)
     elseif m.kind == :dot
       on = hot === m || (hot === nothing && lit > 0 && m.label == lit)
       r = on ? 5.5 : m.at[3]
@@ -515,7 +526,7 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
       disc(ctx, x, y, r + 2, surface)   # a ring in the colour of the page keeps it apart from the line that it's on
       disc(ctx, x, y, r, colour)
     elseif m.kind == :slice
-      trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], surface, 2.0; fill=colour, closed=true)
+      trace(ctx, m.points, surface, 2.0; fill=colour, closed=true)
     elseif m.kind == :swatch
       if m.style == :round
         disc(ctx, x + m.at[3] / 2, y + m.at[4] / 2, m.at[3] / 2, colour)
@@ -526,22 +537,22 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
     elseif m.kind == :unit
       draw_unit(ctx, m, x, y, colour, surface)
     elseif m.kind == :ridge
-      draw_ridge(ctx, m, x0, y0, chart_colour(m.colour); pale, lifted=m === hot)
+      draw_ridge(ctx, m, 0.0, 0.0, chart_colour(m.colour); pale, lifted=m === hot)
     elseif m.kind == :violin
-      draw_violin(ctx, m, x0, y0, chart_colour(m.colour), surface; pale, lifted=m === hot)
+      draw_violin(ctx, m, 0.0, 0.0, chart_colour(m.colour), surface; pale, lifted=m === hot)
     elseif m.kind == :box
-      draw_box(ctx, m, x0, y0, chart_colour(m.colour); pale, lifted=m === hot)
+      draw_box(ctx, m, 0.0, 0.0, chart_colour(m.colour); pale, lifted=m === hot)
     elseif m.kind == :cell
       round_box(ctx, x, y, m.at[3], m.at[4], min(2.0, m.at[3] / 4); fill=colour)
     elseif m.kind == :chevron
-      trace(ctx, [(x0 + a, y0 + b) for (a, b) in Charts.chevron(m)], colours.dim, 1.3)
+      trace(ctx, Charts.chevron(m), colours.dim, 1.3)
     elseif m.kind == :tile
       # A box of a treemap is its colour, only as strong as `size` says, so that the page shows through it
       round_box(ctx, x, y, m.at[3], m.at[4], Charts.tile_corner(m); fill=see_through(colour, m.size))
     elseif m.kind == :arc
       # While the mouse is over an arc of a sunburst, or on a row of its table, the other arcs are pale
       faint = hot !== nothing ? hot.kind == :arc && hot !== m : lit > 0 && m.label != lit
-      trace(ctx, [(x0 + a, y0 + b) for (a, b) in m.points], surface, Charts.arc_gap(m); fill=see_through(colour, m.size * (faint ? 0.35 : 1.0)), closed=true)
+      trace(ctx, m.points, surface, Charts.arc_gap(m); fill=see_through(colour, m.size * (faint ? 0.35 : 1.0)), closed=true)
     elseif m.kind == :words
       tint = m.tone in (:ink, :strong) ? colours.ink : m.tone == :surface ? surface : m.tone == :colour ? colour : colours.dim
       face = Face(SANS, m.tone == :strong ? "Medium" : "", px(m.size), pale ? see_through(tint, 0.35) : tint, false)
@@ -553,12 +564,12 @@ draw_marks(ctx, marks, x0, y0, hot=nothing; lit=0) = begin
   # It's drawn last, so the squares round it don't cover it.
   for m in marks
     m.kind == :cell && m.label > 0 && (hot === m || (hot === nothing && lit > 0 && m.label == lit)) || continue
-    round_box(ctx, x0 + m.at[1] - 1.5, y0 + m.at[2] - 1.5, m.at[3] + 3, m.at[4] + 3, min(3.0, m.at[3] / 3); line=RGBA(colours.ink, 0.75), wide=1.5)
+    round_box(ctx, m.at[1] - 1.5, m.at[2] - 1.5, m.at[3] + 3, m.at[4] + 3, min(3.0, m.at[3] / 3); line=RGBA(colours.ink, 0.75), wide=1.5)
   end
   # So has the box of a treemap under the mouse, or of the row that the mouse is on in the table, inside its edge
   for m in marks
     m.kind == :tile && m.style == :tile && (hot === m || (hot === nothing && lit > 0 && m.label == lit)) || continue
-    round_box(ctx, x0 + m.at[1] + 0.75, y0 + m.at[2] + 0.75, m.at[3] - 1.5, m.at[4] - 1.5, Charts.tile_corner(m); line=RGBA(colours.ink, 0.55), wide=1.5)
+    round_box(ctx, m.at[1] + 0.75, m.at[2] + 0.75, m.at[3] - 1.5, m.at[4] - 1.5, Charts.tile_corner(m); line=RGBA(colours.ink, 0.55), wide=1.5)
   end
 end
 
@@ -566,17 +577,23 @@ draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
   v = a.of
   v.box = (num(ui.left), num(ui.top), num(ui.width), num(ui.height))
   v.box[3] > 0 || return
-  v.marks = Charts.plot(shown!(v), v.spec.kind, v.box[3], v.box[4], chart_measure; tab=chart_tab(v), focus=v.focus, at=spark_row(v, a))
+  d = shown!(v)
+  kind = v.spec.kind
+  tab = chart_tab(v)
+  at = spark_row(v, a)
+  pkey = (objectid(d), kind, v.box[3], v.box[4], tab, v.focus, at, editor(v).zoom)
+  if v.plot_key != pkey
+    v.marks = Charts.plot(d, kind, v.box[3], v.box[4], chart_measure; tab, focus=v.focus, at)
+    v.plot_key = (objectid(d), kind, v.box[3], v.box[4], tab, copy(v.focus), at, editor(v).zoom)
+  end
   # A waffle's cells fly to their new places, and a slope chart's lines slide, as do the ridges of a ridgeline.
   # The mouse points at where they go.
-  kind = v.spec.kind
-  drawn = kind == :waffle ? flown(v, a, shown!(v), v.marks) : kind in (:slope, Charts.SPREAD_KINDS...) ? slid(v, a, shown!(v), v.marks) :
+  drawn = kind == :waffle ? flown(v, a, d, v.marks) : kind in (:slope, Charts.SPREAD_KINDS...) ? slid(v, a, d, v.marks) :
           kind in Charts.TREE_KINDS ? grown(v, a, v.marks) : v.marks
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
     hot = ishovered(a) ? chart_hit(v) : nothing
     # The row of the table that the mouse is on, in another part of the page, has its bars marked. A calendar's squares
     # are days, which the rows of its table name in their own words, so they aren't marked.
-    d = shown!(v)
     lit = hot === nothing && d.days_from === nothing ? something(findfirst(name -> marked(v, name), d.labels), 0) : 0
     draw_marks(ctx, drawn, v.box[1], v.box[2], hot; lit)
   end

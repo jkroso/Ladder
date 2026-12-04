@@ -215,12 +215,17 @@ const stamp = Ref(0)
 load(path) = begin
   READ[path] = mtime(path)
   Eml.isemail(path) && return load_email(path)
-  code = !ismarkdown(path) && iscode(path)
-  ismarkdown(path) || code || return look(path)
+  md = ismarkdown(path)
+  if !md
+    lines = read_code(path)
+    lines === nothing && return look(path)
+    b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), view=:code, fixed=protected(path))
+    b.sent = b.told
+    return b
+  end
   lines = text(path)
-  b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), view=code ? :code : :markdown, fixed=protected(path))
+  b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), view=:markdown, fixed=protected(path))
   b.sent = b.told   # nothing has changed from outside yet
-  code && return b
   # The caret starts at the text, after any front matter, so the front matter shows as a card
   t = front_matter(b.lines)
   if t > 0
@@ -543,9 +548,24 @@ isn't text, is only shown.
 """
 iscode(path) = begin
   (lowercase(splitext(path)[2]) in CODE_FILES && isfile(path)) || return false
-  filesize(path) == 0 && return true
-  found = try reading(path, tidy=false, most=MOST_PAGE) catch; nothing end
-  found !== nothing && !found[2]
+  sz = filesize(path)
+  sz == 0 && return true
+  sz > MOST_PAGE && return false
+  bytes = try read(path) catch; return false end
+  !(0x00 in view(bytes, 1:min(length(bytes), 4000))) && isvalid(String, bytes)
+end
+
+"Read a code file's lines in a single pass, or return `nothing` if it isn't editable UTF-8 code <= `MOST_PAGE` bytes."
+read_code(path) = begin
+  (lowercase(splitext(path)[2]) in CODE_FILES && isfile(path)) || return nothing
+  sz = filesize(path)
+  sz == 0 && return [""]
+  sz > MOST_PAGE && return nothing
+  bytes = try read(path) catch; return nothing end
+  (0x00 in view(bytes, 1:min(length(bytes), 4000))) && return nothing
+  s = String(bytes)
+  isvalid(s) || return nothing
+  String.(split(replace(s, "\r\n" => "\n"), '\n'))
 end
 
 const MOST_TEXT = 400_000    # bytes. The preview of a longer file stops there.

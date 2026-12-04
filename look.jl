@@ -47,7 +47,7 @@ part of the window that shows code uses the font that the settings page chose.
 const code_type = Ref((CODE_FONT, CODE_STYLE))
 codefont() = code_type[][1]
 codestyle() = code_type[][2]
-codeslant() = String(strip(codestyle() * " Italic"))   # the style of a comment
+codeslant() = (s = codestyle(); isempty(s) ? "Italic" : s == CODE_STYLE ? CODE_SLANT : String(strip(s * " Italic")))   # the style of a comment
 const SYMBOL_FONT = "Lucida Grande"
 
 Base.@kwdef mutable struct Palette

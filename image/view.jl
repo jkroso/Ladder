@@ -598,6 +598,8 @@ function _free_cached_images!(v::ImageView)
   v.preview_key = nothing
   v.before_key = nothing
   v.rgba_key = nothing
+  empty!(v.rgba_buf)
+  v.rgba_size = (0, 0)
   v.hist_key = nothing
   nothing
 end
@@ -634,12 +636,14 @@ function ensure_loaded!(v::ImageView)::Union{Nothing,Cmds.Document}
       toast!(v, "$(length(v.doc.warnings)) syntax warning(s) in .art")
     end
   else
-    probed = ImageIO.probe_image(p)
-    if probed === nothing
+    # Decode directly into `v.img_cache` so `_ensure_preview!` reuses it instead of decoding twice
+    img = ImageIO.load_image!(v.img_cache, p)
+    if img == C_NULL
       v.problem = "Cannot read image file: $(basename(p))"
       return nothing
     end
-    w, h, _ = probed
+    w = Int(Skia.sk_image_get_width(img))
+    h = Int(Skia.sk_image_get_height(img))
     v.doc = Cmds.open_raster_document(p, w, h)
     v.inspector_open = false
     haskey(v.parts, :layers_open) || (v.parts[:layers_open] = false)
@@ -861,7 +865,13 @@ function _ensure_histogram!(v::ImageView)
   if v.hist_key == key && v.hist_cache !== nothing
     return v.hist_cache
   end
-  rgba, _, _ = Render.render_art_rgba(doc.art; base_dir=base_dir(v), image_cache=v.img_cache, max_side=256)
+  # Downscale the already-rendered preview when available (cropped view) instead of re-compositing all layers at full res
+  rgba = if v.tool !== :crop
+    img = _ensure_preview!(v; before=false)
+    img == C_NULL ? UInt8[] : Render.downscale_rgba(img, 256)[1]
+  else
+    Render.render_art_rgba(doc.art; base_dir=base_dir(v), image_cache=v.img_cache, max_side=256)[1]
+  end
   v.hist_cache = Filters.compute_histogram(rgba)
   v.hist_key = key
   v.hist_cache
@@ -1934,13 +1944,21 @@ function onkey(s::CanvasStage, e::KeyPress{Keys.mouse_left})
     v.editing_text_id = id
     return handled
   elseif v.tool === :eyedropper
-    buf, rw, rh = _ensure_rgba_cache!(v)
-    if !isempty(buf) && rw > 0 && rh > 0
-      sx_px = clamp(round(Int, cx - (doc.art.crop === nothing ? 0.0 : doc.art.crop[1])), 0, rw - 1)
-      sy_px = clamp(round(Int, cy - (doc.art.crop === nothing ? 0.0 : doc.art.crop[2])), 0, rh - 1)
-      sp = Filters.sample_pixel(buf, rw, rh, sx_px, sy_px)
-      v.active_color = sp.hex
-      toast!(v, "Picked $(sp.hex)  (R:$(sp.r) G:$(sp.g) B:$(sp.b))")
+    img = _ensure_preview!(v; before=false)
+    if img != C_NULL
+      rw = Int(Skia.sk_image_get_width(img))
+      rh = Int(Skia.sk_image_get_height(img))
+      if rw > 0 && rh > 0
+        sx_px = clamp(round(Int, cx - (doc.art.crop === nothing ? 0.0 : doc.art.crop[1])), 0, rw - 1)
+        sy_px = clamp(round(Int, cy - (doc.art.crop === nothing ? 0.0 : doc.art.crop[2])), 0, rh - 1)
+        px4 = ImageIO.read_rgba_pixel(img, sx_px, sy_px)
+        if px4 !== nothing
+          r, g, b, _ = px4
+          hex = Filters.rgba_to_hex(px4)
+          v.active_color = hex
+          toast!(v, "Picked $(hex)  (R:$(Int(r)) G:$(Int(g)) B:$(Int(b)))")
+        end
+      end
     end
     return handled
   end
@@ -1959,10 +1977,12 @@ function onmouse(s::CanvasStage, e::MouseMove)
   if mx >= ix && mx <= ix + dw && my >= iy && my <= iy + dh
     v.hover_xy = (clamp(round(Int, cx), 0, doc.art.width - 1), clamp(round(Int, cy), 0, doc.art.height - 1))
     if v.tool === :eyedropper
-      buf, rw, rh = _ensure_rgba_cache!(v)
-      if !isempty(buf) && rw > 0 && rh > 0
-        sp = Filters.sample_pixel(buf, rw, rh, clamp(v.hover_xy[1], 0, rw - 1), clamp(v.hover_xy[2], 0, rh - 1))
-        v.hover_hex = sp.hex
+      img = _ensure_preview!(v; before=false)
+      if img != C_NULL
+        px4 = ImageIO.read_rgba_pixel(img, v.hover_xy[1], v.hover_xy[2])
+        if px4 !== nothing
+          v.hover_hex = Filters.rgba_to_hex(px4)
+        end
       end
     end
   else

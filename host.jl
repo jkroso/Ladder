@@ -45,9 +45,9 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
        toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object,
-       pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
-       cut_page, video_shown, videos, unsaved_videos, close_videos!, video_tick!, video,
-       art_page, art_shown, image_shown, images, unsaved_images, close_images!, image_tick!, art_preview,
+       pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, leave_pdf!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
+       cut_page, video_shown, videos, unsaved_videos, close_videos!, leave_video!, video_tick!, video,
+       art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        folder_pages!, find_object_again!, folder_preview_path,
        file_object, has_file_view, file_view_label, file_preview, leave_file_view!, reload_file_view!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
@@ -939,6 +939,9 @@ function save_unsaved_pdf! end
 "Close every PDF editor of the window of `e`: the window has closed"
 function close_pdfs! end
 
+"Release a PDF editor when the window leaves its file, or clear its tile caches if dirty/busy"
+function leave_pdf! end
+
 "Poll background tasks and maintain open PDF editors in each frame"
 function pdf_tick! end
 
@@ -966,6 +969,9 @@ function unsaved_videos end
 "Close every video editor of the window of `e`: the window has closed"
 function close_videos! end
 
+"Release a video editor when the window leaves its file, or clear its players/image cache if dirty/busy"
+function leave_video! end
+
 "See to the video editors that the window doesn't show now, and poll background jobs"
 function video_tick! end
 
@@ -989,6 +995,9 @@ function unsaved_images end
 
 "Close every image editor of the window of `e`: the window has closed"
 function close_images! end
+
+"Release an image editor when the window leaves its file, or clear its cached Skia images if dirty"
+function leave_image! end
 
 "See to the image editors that the window doesn't show now"
 function image_tick! end

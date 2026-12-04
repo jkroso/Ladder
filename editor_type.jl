@@ -541,6 +541,7 @@ end
   tab::Int = 1                             # the column or the table that a waffle or a slope chart shows, by its tab
   flight::Any = nothing                    # how its cells or its lines move to where they go: see `flown` and `slid`
   focus::Vector{String} = String[]         # the group that a treemap or a sunburst is open at, after the groups that it's in
+  plot_key::Any = nothing                  # inputs that `marks` was last computed for
 end
 
 "The rows that a filter reads, and where they came from"

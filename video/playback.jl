@@ -596,7 +596,6 @@ function grab_frame!(cp::ClipPlayer; target_t::Float64=NaN)::Ptr{Skia.sk_image_t
   end
 
   if image != C_NULL
-    cp.turn != 0 && (image = _rotate_image_upright(image, cp.turn))
     old = cp.still
     cp.still = image
     # kCMTimeFlags_Valid == 0x1; prefer actual displayed frame PTS over requested target_t
@@ -781,21 +780,31 @@ function sync!(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock;
   pool
 end
 
+struct PoolFrameProvider
+  pool::ClipPool
+end
+
+function (fp::PoolFrameProvider)(clip::Cuts.Clip, src_t::Real)::Ptr{Skia.sk_image_t}
+  clip.kind == :video || return Ptr{Skia.sk_image_t}(C_NULL)
+  cp = get(fp.pool.players, _clip_key(clip), nothing)
+  cp === nothing && return Ptr{Skia.sk_image_t}(C_NULL)
+  tf = isfinite(Float64(src_t)) ? Float64(src_t) : NaN
+  grab_frame!(cp; target_t=tf)
+end
+
+function Compose.frame_turn(fp::PoolFrameProvider, clip::Cuts.Clip)
+  clip.kind == :video || return 0
+  cp = get(fp.pool.players, _clip_key(clip), nothing)
+  cp === nothing ? 0 : cp.turn
+end
+
 """
-Build a `frame_provider(clip, src_t) -> Ptr{Skia.sk_image_t}` closure for
+Build a `frame_provider(clip, src_t) -> Ptr{Skia.sk_image_t}` callable for
 `Compose.draw_composition!`. Returned pointers are borrowed from `pool` and MUST NOT
 be unref'd by callers.
 """
-function frame_provider(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock; base_dir::AbstractString="")
-  function(clip::Cuts.Clip, src_t::Real)
-    clip.kind == :video || return Ptr{Skia.sk_image_t}(C_NULL)
-    key = _clip_key(clip)
-    cp = get(pool.players, key, nothing)
-    cp === nothing && return Ptr{Skia.sk_image_t}(C_NULL)
-    tf = isfinite(Float64(src_t)) ? Float64(src_t) : NaN
-    grab_frame!(cp; target_t=tf)
-  end
-end
+frame_provider(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock; base_dir::AbstractString="") =
+  PoolFrameProvider(pool)
 
 "Pause every `ClipPlayer` currently in `pool`."
 function pause_all!(pool::ClipPool)

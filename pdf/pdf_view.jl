@@ -731,6 +731,22 @@ close_pdfs!(e) = begin
   nothing
 end
 
+"Release an unmodified PDF editor (with no running background job) when leaving its file, or clear tile caches if kept."
+leave_pdf!(e, path) = begin
+  isempty(path) && return nothing
+  v = _find_pdf_view(e, path)
+  v === nothing && return nothing
+  if !PDFViews.edited(v) && v.bg_job === nothing
+    PDFViews.close!(v)
+    for (k, val) in collect(e.nodes)
+      val === v && delete!(e.nodes, k)
+    end
+  else
+    PDFViews.PDFRender.clear_cache!(v.cache)
+  end
+  nothing
+end
+
 """
 Maintain open PDF views in each frame: poll running background tasks (such as OCR)
 and request redraws while active, return focus if a hidden PDF view still holds it,

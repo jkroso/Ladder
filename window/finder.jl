@@ -223,6 +223,10 @@ finder(e) = begin
   # While the projects are searched for, the window looks again soon for what the search found
   e.popup == :projects && Folders.searching() !== nothing && redraw_in!(e, 0.1)
   found = finder_shown(e)
+  keep_picks = Set((:pick, n, p) for (n, p) in enumerate(found))
+  for k in collect(keys(e.nodes))
+    k isa Tuple && length(k) == 3 && k[1] === :pick && !(k in keep_picks) && delete!(e.nodes, k)
+  end
   rows = isempty(found) ?
     Row(width(grow=grow), height(px(OMNI_ROW_ONE)), padding(14px, 0px), Box(omni_label(picker_none(e), 14, c.ink, weight=OMNI_NAME))) :
     Column(width(grow=grow), Alignment.Start, [node!(() -> FileRow(path=p, finder=n), e, (:pick, n, p)) for (n, p) in enumerate(found)]...)

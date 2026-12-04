@@ -198,14 +198,18 @@ in_colour(e, it::Item, f::Flow) = begin
 end
 
 """
-Forget the lines that are laid out, when many are kept: more than a page of
-4,000 lines has, or more than three for each line of a longer page, so that a
-long page's lines stay laid out from one frame to the next. The layout of a
-whole file's lines stays: it's made again only after a change.
+Forget laid-out lines when too many accumulate in `e.flows`. Keeps `Laid`,
+`Opens`, and `PlainLine` caches only for the active file and open tabs, so
+closed files don't stay resident forever.
 """
 spare_flows!(e) = begin
-  length(e.flows) > max(4000, 3length(e.buf.lines)) || return e
-  kept = [p for p in e.flows if p.second isa Laid || p.second isa Opens || p.second isa Vector{Union{Nothing,PlainLine}}]
+  length(e.flows) > 4000 || return e
+  live = Set{String}(tabs(e))
+  isempty(e.buf.path) || push!(live, e.buf.path)
+  keep_key(k) = k isa Tuple && (
+    (length(k) >= 2 && k[2] isa String && k[2] in live) ||
+    (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] isa String && k[2][2] in live))
+  kept = [p for p in e.flows if (p.second isa Laid || p.second isa Opens || p.second isa Vector{Union{Nothing,PlainLine}}) && keep_key(p.first)]
   empty!(e.flows)
   foreach(p -> e.flows[p.first] = p.second, kept)
   e

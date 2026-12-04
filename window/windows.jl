@@ -534,6 +534,9 @@ leave_page!(e, path; record=true) = begin
   from == path || forget_ticked!(e)   # an item that was ticked in a list of what's found leaves that list
   from == path || delete!(e.nodes, (:html, from))   # the page of an HTML file ends, with its scripts
   from == path || leave_design!(e, from)            # and a design with no changes gives up SolidCraft's program
+  from == path || leave_pdf!(e, from)
+  from == path || leave_video!(e, from)
+  from == path || leave_image!(e, from)
   from == path || empty!(fills(e))                  # drop Fillables from the page that left so fill_over doesn't scan dead pages
   # A new file ends the list of files to go forward to, as a new address does in a web browser
   record && !isempty(from) && from != path && (push!(e.back, from); empty!(e.ahead))
@@ -576,13 +579,18 @@ such folder closes to no file. The page keeps its changes, and goes on the
 list that `go_back!` reads.
 """
 close_file!(e) = begin
+  closed = e.buf.path
   no_new_tab!(e)   # a new tab closes too
   next = tab_after_close!(e)
-  next === nothing || return show_tab_page!(e, next)
-  folder = closes_to(e)
-  # The folder shows its list, not a file of its own like a blog's Readme, or ⌘W on that Readme would show it again
-  folder === nothing || return open_folder!(e, folder, own=false)
-  show_no_file!(e)
+  if next !== nothing
+    show_tab_page!(e, next)
+  else
+    folder = closes_to(e)
+    # The folder shows its list, not a file of its own like a blog's Readme, or ⌘W on that Readme would show it again
+    folder === nothing ? show_no_file!(e) : open_folder!(e, folder, own=false)
+  end
+  evict_closed!(e, closed)
+  e
 end
 
 "Show no file in the window: an empty page that nothing can be typed in"
@@ -839,6 +847,7 @@ onclose(e::Editor, ::Window) = begin
   close_chats!(e)
   close_asks!(e)
   close_fills!(e)
+  close_previews!(e)
   empty!(e.buffers)
   empty!(e.nodes)
   empty!(e.flows)

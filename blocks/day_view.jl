@@ -401,6 +401,7 @@ ticked_then(e, i::Int) = begin
   i > 0 || return nothing
   then = page_then(e)
   then === nothing || return get(then.ticks, i, nothing)
+  another_day(e) || return nothing
   get(planned_ticks(e), i, nothing)
 end
 
