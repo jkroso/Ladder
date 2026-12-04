@@ -175,8 +175,10 @@ function _push_undo!(s::EditState, label::AbstractString, before::PDFDoc.Documen
   s.next_version += 1
   s.version = va
   if s.max_undo > 0
+    # Reuse the previous step's immutable `after` snapshot when versions align to halve snapshot memory
+    shared_before = !isempty(s.undo) && s.undo[end].version_after == vb ? s.undo[end].after : before
     after = PDFDoc.deepcopy_doc(s.doc)
-    push!(s.undo, UndoStep(String(label), before, after, vb, va))
+    push!(s.undo, UndoStep(String(label), shared_before, after, vb, va))
     if length(s.undo) > s.max_undo
       deleteat!(s.undo, 1:(length(s.undo) - s.max_undo))
     end

@@ -46,8 +46,9 @@ end
 
 """
 The lines of `a` and `b` that are the same line, as pairs of line numbers that
-rise together: the longest such list there is. This is Myers' way of finding
-it, which is quick when the texts differ in few lines.
+rise together: the longest such list there is. Uses compact forward Myers for
+small diffs (`d <= 256`, preserving canonical tie-breaking in < 270 KB) and
+Myers' linear-space divide-and-conquer algorithm for larger diffs.
 """
 matches(a, b) = begin
   n, m = length(a), length(b)
@@ -55,45 +56,143 @@ matches(a, b) = begin
   (n == 0 || m == 0) && return out
   most = min(n + m, MOST)
   off = most + 2
-  v = zeros(Int, 2most + 3)   # v[k + off] is how far along `a` the best path on diagonal k has got
-  trace = Vector{Int}[]       # v as it was before each step, the part of it that the step can read
-  found = -1
-  for d in 0:most
-    push!(trace, v[off-d-1:off+d+1])
+  vf = zeros(Int, 2most + 3)
+  # Pre-hash long inputs so snake comparisons reject mismatches in O(1)
+  hashed = n + m > 200
+  ha = hashed ? UInt64[hash(s) for s in a] : UInt64[]
+  hb = hashed ? UInt64[hash(s) for s in b] : UInt64[]
+  eq(i::Int, j::Int) = @inbounds hashed ? (ha[i] == hb[j] && a[i] == b[j]) : (a[i] == b[j])
+
+  # Fast path: compact forward Myers for d <= 256 (exact forward tie-breaking, ~O(d^2/2) flat trace)
+  small_limit = min(most, 256)
+  trace = Int[]
+  @inbounds for d in 0:small_limit
     for k in -d:2:d
-      x = (k == -d || (k != d && v[k-1+off] < v[k+1+off])) ? v[k+1+off] : v[k-1+off] + 1
+      x = (k == -d || (k != d && vf[k - 1 + off] < vf[k + 1 + off])) ? vf[k + 1 + off] : vf[k - 1 + off] + 1
       y = x - k
-      while x < n && y < m && a[x+1] == b[y+1]
+      while x < n && y < m && eq(x + 1, y + 1)
         x += 1; y += 1
       end
-      v[k+off] = x
+      vf[k + off] = x
       if x >= n && y >= m
-        found = d
-        break
+        x, y = n, m
+        for s in d:-1:1
+          k = x - y
+          base = (s - 1) * s ÷ 2
+          at(kp) = trace[base + ((kp + s - 1) >> 1) + 1]
+          prev_k = (k == -s || (k != s && at(k - 1) < at(k + 1))) ? k + 1 : k - 1
+          prev_x = at(prev_k)
+          prev_y = prev_x - prev_k
+          while x > prev_x && y > prev_y
+            push!(out, (x, y))
+            x -= 1; y -= 1
+          end
+          x, y = prev_x, prev_y
+        end
+        while x > 0 && y > 0
+          push!(out, (x, y))
+          x -= 1; y -= 1
+        end
+        return reverse!(out)
       end
     end
-    found >= 0 && break
-  end
-  found < 0 && return out   # too different to compare
-  # Walk back from the end of both texts to the start, a step at a time
-  x, y = n, m
-  for d in found:-1:1
-    was = trace[d+1]            # diagonal k is at was[k + d + 2]
-    k = x - y
-    from = (k == -d || (k != d && was[k-1+d+2] < was[k+1+d+2])) ? k + 1 : k - 1
-    x0 = was[from+d+2]
-    y0 = x0 - from
-    while x > x0 && y > y0
-      push!(out, (x, y))
-      x -= 1; y -= 1
+    if d < small_limit
+      for k in -d:2:d
+        push!(trace, vf[k + off])
+      end
     end
-    x, y = x0, y0
   end
-  while x > 0 && y > 0
-    push!(out, (x, y))
-    x -= 1; y -= 1
+  small_limit == most && return out
+
+  # Large diffs (d > 256): Myers' linear-space divide-and-conquer (O(N+M) memory)
+  vb = Vector{Int}(undef, 2most + 3)
+
+  # Find the middle snake for a[a0+1:a0+len_a] vs b[b0+1:b0+len_b] within edit budget `limit`.
+  # Returns `(d_ses, x0, y0, x1, y1)` or `nothing` if edit distance exceeds `limit`.
+  middle_snake(a0::Int, len_a::Int, b0::Int, len_b::Int, limit::Int) = begin
+    delta = len_a - len_b
+    odd = isodd(delta)
+    dmax = min(cld(len_a + len_b, 2), cld(limit, 2))
+    @inbounds vf[1 + off] = 0
+    @inbounds vb[1 + off] = 0
+    @inbounds for d in 0:dmax
+      # Forward step
+      for kf in -d:2:d
+        x = (kf == -d || (kf != d && vf[kf - 1 + off] < vf[kf + 1 + off])) ? vf[kf + 1 + off] : vf[kf - 1 + off] + 1
+        y = x - kf
+        x0, y0 = x, y
+        while x < len_a && y < len_b && eq(a0 + x + 1, b0 + y + 1)
+          x += 1; y += 1
+        end
+        vf[kf + off] = x
+        if odd && delta - (d - 1) <= kf <= delta + (d - 1)
+          kb = delta - kf
+          if x >= len_a - vb[kb + off]
+            ses = 2d - 1
+            return ses > limit ? nothing : (ses, x0, y0, x, y)
+          end
+        end
+      end
+      2d > limit && return nothing
+      # Backward step
+      for kb in -d:2:d
+        u = (kb == -d || (kb != d && vb[kb - 1 + off] < vb[kb + 1 + off])) ? vb[kb + 1 + off] : vb[kb - 1 + off] + 1
+        v = u - kb
+        u0, v0 = u, v
+        while u < len_a && v < len_b && eq(a0 + len_a - u, b0 + len_b - v)
+          u += 1; v += 1
+        end
+        vb[kb + off] = u
+        if !odd && -d <= delta - kb <= d
+          kf = delta - kb
+          if vf[kf + off] >= len_a - u
+            return (2d, len_a - u, len_b - v, len_a - u0, len_b - v0)
+          end
+        end
+      end
+    end
+    nothing
   end
-  reverse!(out)
+
+  lcs!(a0::Int, len_a::Int, b0::Int, len_b::Int, limit::Int) = begin
+    while len_a > 0 && len_b > 0 && eq(a0 + 1, b0 + 1)
+      push!(out, (a0 + 1, b0 + 1))
+      a0 += 1; b0 += 1; len_a -= 1; len_b -= 1
+    end
+    tail = 0
+    while len_a > 0 && len_b > 0 && eq(a0 + len_a, b0 + len_b)
+      len_a -= 1; len_b -= 1; tail += 1
+    end
+    ok = true
+    if len_a > 0 && len_b > 0
+      mid = middle_snake(a0, len_a, b0, len_b, limit)
+      if mid === nothing
+        ok = false
+      else
+        d_ses, x0, y0, x1, y1 = mid
+        if d_ses > 1
+          lcs!(a0, x0, b0, y0, cld(d_ses, 2))
+          for k in 1:(x1 - x0)
+            push!(out, (a0 + x0 + k, b0 + y0 + k))
+          end
+          lcs!(a0 + x1, len_a - x1, b0 + y1, len_b - y1, fld(d_ses, 2))
+        else
+          for k in 1:(x1 - x0)
+            push!(out, (a0 + x0 + k, b0 + y0 + k))
+          end
+        end
+      end
+    end
+    if ok
+      for k in 1:tail
+        push!(out, (a0 + len_a + k, b0 + len_b + k))
+      end
+    end
+    ok
+  end
+
+  lcs!(0, n, 0, m, most) || empty!(out)
+  out
 end
 
 """

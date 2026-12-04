@@ -543,7 +543,15 @@ terminal(l::Breadcrumb, path) = begin
   term_look!(v, e)
   # As tall as its lines, and no taller than a model
   t = Terms.terminal(v)
-  lines = something(findlast(!Terms.Screens.isblank, Terms.Screens.everything(t)), 1)
+  npast = length(t.past)
+  lines = 1
+  found_last = findlast(!Terms.Screens.isblank, t.lines)
+  if found_last !== nothing
+    lines = npast + found_last
+  else
+    found_past = findlast(!Terms.Screens.isblank, t.past)
+    found_past === nothing || (lines = found_past)
+  end
   v.wide = max(e.width - 12px, 120px)
   v.high = min(MODEL_HEIGHT, px(lines * Terms.cell(v)[2] + 2Terms.PAD))
   v

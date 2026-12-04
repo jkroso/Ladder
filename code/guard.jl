@@ -63,7 +63,10 @@ struct Context
   site::Site
   m::Module
   also::Vector{Module}
+  made::Base.IdSet{Any}
+  made_lock::ReentrantLock
 end
+Context(site::Site, m::Module, also::Vector{Module}) = Context(site, m, also, Base.IdSet{Any}(), ReentrantLock())
 Context(site::Site, m::Module) = Context(site, m, Module[])
 
 "The error of code that the sandbox stopped. `asked` is true when Ladder will ask you about it."
@@ -155,11 +158,16 @@ struct Kept{K,V}
 end
 Kept{K,V}() where {K,V} = Kept{K,V}(Ref(IdDict{K,V}()), ReentrantLock())
 Base.get(k::Kept, key, default) = get(k.table[], key, default)
-put(k::Kept, key, value) = lock(k.lock) do
-  t = copy(k.table[])
+put(k::Kept{K,V}, key, value) where {K,V} = lock(k.lock) do
+  cur = k.table[]
+  t = length(cur) >= 4096 ? IdDict{K,V}() : copy(cur)
   t[key] = value
   k.table[] = t
   value
+end
+clear!(k::Kept{K,V}) where {K,V} = lock(k.lock) do
+  k.table[] = IdDict{K,V}()
+  nothing
 end
 
 const MODULE_OPEN = Kept{Module,Bool}()
@@ -478,7 +486,7 @@ call(c::Context, f::F, args::Vararg{Any,N}) where {F,N} = begin
   k = checked(c, f, args)
   r = f(args...)
   k === :get && got!(c, r, f, args, true)
-  k === :globals && any(x -> x === f, TYPE_MAKERS) && made!(r)
+  k === :globals && any(x -> x === f, TYPE_MAKERS) && made!(c, r)
   r
 end
 
@@ -488,12 +496,14 @@ const TYPE_MAKERS = (Core._structtype, Core._abstracttype, Core._primitivetype)
 """
 The types that the code of pages made, in their own modules. Julia builds a
 type in steps, and a type that isn't finished can't be looked into, so the
-steps after the first know it by this.
+steps after the first know it by this. Kept per `Context` so types are freed
+with their module.
 """
-const MADE = Base.IdSet{Any}()
-const MADE_LOCK = ReentrantLock()
-made!(@nospecialize(t)) = (lock(() -> push!(MADE, t), MADE_LOCK); nothing)
-made(@nospecialize(t)) = lock(() -> t in MADE, MADE_LOCK)
+made!(c::Context, @nospecialize(t)) = (lock(() -> push!(c.made, t), c.made_lock); nothing)
+made(c::Context, @nospecialize(t)) = lock(() -> t in c.made, c.made_lock)
+
+"Clear global module/function guard caches (e.g. before sysimage serialization)."
+reset_caches!() = (clear!(MODULE_OPEN); clear!(CALLING); nothing)
 
 # The checks below are compiled once, for any function and arguments, and the
 # fast ones above call them only when they must. Code with many calls would
@@ -578,7 +588,7 @@ end
         T = typeof(x)
         # Threads.@spawn says which threads may run the task that it makes
         sticky = x isa Task && length(args) >= 2 && args[2] === :sticky
-        sticky || owned(c, T) || made(T) || !in_julia(maker(x)) && open_module(maker(x)) ||
+        sticky || owned(c, T) || made(c, T) || !in_julia(maker(x)) && open_module(maker(x)) ||
           permit(c, Action("change $(full_name(T))", "change a $(nameof(T)), a part of $(whose(maker(x)))"))
       end
     end
@@ -593,7 +603,7 @@ end
       value!(c, nothing, :_, args[3], true)
   elseif k === :types
     i = TYPE_CHANGERS[f]
-    length(args) >= i && args[i] isa Type && !made(args[i]) &&
+    length(args) >= i && args[i] isa Type && !made(c, args[i]) &&
       permit(c, Action("change $(full_name(args[i]))", "change how $(full_name(args[i])) is made"))
   elseif k === :place
     a = place_action(c, f, args)
@@ -675,7 +685,7 @@ holds(c::Context, @nospecialize(mod), name::Symbol, @nospecialize(v), strict::Bo
   elseif mod isa Module
     # A thing of Ladder's own, which a name of the page can hold as Ladder gave it the name
     m = maker(v)
-    return owned(c, m) || made(typeof(v)) || in_julia(m) || open_module(m)
+    return owned(c, m) || made(c, typeof(v)) || in_julia(m) || open_module(m)
   end
   true
 end

@@ -18,7 +18,12 @@ end
 elements(e::Element, name) = Element[c for c in e.children if c isa Element && c.name == name]
 
 "The first element in `e` named `name`, or nothing"
-element(e::Element, name) = (es = elements(e, name); isempty(es) ? nothing : es[1])
+element(e::Element, name) = begin
+  for c in e.children
+    c isa Element && c.name == name && return c
+  end
+  nothing
+end
 
 "The text in `e`"
 text(e::Element) = join(c for c in e.children if c isa String)
@@ -65,11 +70,33 @@ attributes, text, comments, CDATA, and the entities that a DOCTYPE declares.
 It doesn't check that the XML is right.
 """
 parse_xml(s::AbstractString) = begin
-  b = Vector{UInt8}(codeunits(String(s)))
+  raw = s isa String ? s : String(s)
+  b = codeunits(raw)
   n = length(b)
-  str(a, z) = String(b[a:z])
-  starts(i, t) = i + ncodeunits(t) - 1 <= n && view(b, i:i+ncodeunits(t)-1) == codeunits(t)
-  find(i, t) = (k = i; while k + ncodeunits(t) - 1 <= n; starts(k, t) && return k; k += 1 end; n + 1)
+  str(a, z) = z < a ? "" : GC.@preserve raw unsafe_string(pointer(raw, a), z - a + 1)
+  starts(i, t) = begin
+    tc = codeunits(t)
+    m = length(tc)
+    i + m - 1 <= n || return false
+    @inbounds for j in 1:m
+      b[i + j - 1] == tc[j] || return false
+    end
+    true
+  end
+  find_byte(i, ch::UInt8) = (k = findnext(==(ch), b, i); k === nothing ? n + 1 : k)
+  find(i, t) = begin
+    m = ncodeunits(t)
+    m == 1 && return find_byte(i, codeunit(t, 1))
+    first_b = codeunit(t, 1)
+    k = i
+    while k + m - 1 <= n
+      k = find_byte(k, first_b)
+      k + m - 1 > n && return n + 1
+      starts(k, t) && return k
+      k += 1
+    end
+    n + 1
+  end
   space(c) = c in (0x20, 0x09, 0x0a, 0x0d)
   entities = Dict{String,String}()
   root = Element("", Dict{String,String}(), [])

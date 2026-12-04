@@ -316,8 +316,8 @@ change, a page that was scrolled down the table goes back to the top of the
 table.
 """
 sheet_rows!(e, s::FileSheet) = begin
+  s.sought !== nothing && s.sought[1] == s.sort && s.sought[2] == s.filters && s.sought[3] == s.picks && s.sought[4] == s.bounds && return s.found
   key = (s.sort, copy(s.filters), Dict(c => copy(p) for (c, p) in s.picks), copy(s.bounds))
-  key == s.sought && return s.found
   rows = s.table.rows
   words = [(c, lowercase(w)) for (c, w) in s.filters]
   ranges = [(c, typed_worth(s, c, a), typed_worth(s, c, z, last=true)) for (c, (a, z)) in s.bounds]

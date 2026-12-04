@@ -72,6 +72,37 @@ register_bgra!(key::String, pixels::Vector{UInt8}, w::Int, h::Int) = begin
   register_sk_image!(key, sk_img, w, h)
 end
 
+const PICTURE_MAX_BYTES = 256 * 1024 * 1024
+const PICTURE_LRU = Dict{String,Tuple{Int,Int}}()   # key => (tick, bytes)
+const PICTURE_SLOTS = Dict{String,String}()         # (kind:abspath:more) => latest stamped key
+const PICTURE_BYTES = Ref(0)
+const PICTURE_TICK = Ref(0)
+
+"Mark `key` as recently used in `PICTURE_LRU`."
+touch_picture!(key::String) = begin
+  hit = get(PICTURE_LRU, key, nothing)
+  hit === nothing && return
+  PICTURE_TICK[] += 1
+  PICTURE_LRU[key] = (PICTURE_TICK[], hit[2])
+end
+
+"Evict least-recently-used registered Skia pictures while over `PICTURE_MAX_BYTES`."
+evict_pictures!(protect::String="") = begin
+  while PICTURE_BYTES[] > PICTURE_MAX_BYTES && length(PICTURE_LRU) > 1
+    oldest_key = ""
+    oldest_tick = typemax(Int)
+    for (k, (t, _)) in PICTURE_LRU
+      k == protect && continue
+      if t < oldest_tick
+        oldest_tick = t
+        oldest_key = k
+      end
+    end
+    isempty(oldest_key) && break
+    forget_picture(oldest_key)
+  end
+end
+
 "Register an existing Skia `sk_image_t` (`w` by `h`) directly into UI.jl's image cache under `key`"
 register_sk_image!(key::String, sk_img::Ptr, w::Int, h::Int) = begin
   (sk_img != C_NULL && w > 0 && h > 0) || return nothing
@@ -79,6 +110,13 @@ register_sk_image!(key::String, sk_img::Ptr, w::Int, h::Int) = begin
   old = get(imgs, key, nothing)
   old === nothing || old.raw == C_NULL || Skia.sk_image_unref(old.raw)
   imgs[key] = ImageSource(sk_img, w, h)
+  sz = w * h * 4
+  prev = get(PICTURE_LRU, key, nothing)
+  prev === nothing || (PICTURE_BYTES[] = max(0, PICTURE_BYTES[] - prev[2]))
+  PICTURE_TICK[] += 1
+  PICTURE_LRU[key] = (PICTURE_TICK[], sz)
+  PICTURE_BYTES[] += sz
+  evict_pictures!(key)
   key
 end
 
@@ -92,7 +130,7 @@ The key of the picture that `make()` gives: one of macOS's CGImages, which is
 released here, or C_NULL. The picture is kept under `key`.
 """
 keep(make, key::String) = begin
-  has_image(key) && return key
+  has_image(key) && (touch_picture!(key); return key)
   (key in none || !Sys.isapple()) && return nothing
   raster = try
     with_pool() do
@@ -120,8 +158,19 @@ keep(make, key::String) = begin
   made
 end
 
-"A key for the file at `path` that changes when the file does"
-stamp(kind, path, more...) = join((kind, abspath(path), mtime(path), more...), ':')
+"A key for the file at `path` that changes when the file does; forgets any previous mtime image for the same slot."
+stamp(kind, path, more...) = begin
+  ap = abspath(path)
+  key = join((kind, ap, mtime(path), more...), ':')
+  slot = isempty(more) ? string(kind, ':', ap) : join((kind, ap, more...), ':')
+  prev = get(PICTURE_SLOTS, slot, "")
+  if !isempty(prev) && prev != key
+    forget_picture(prev)
+  end
+  length(PICTURE_SLOTS) > 20_000 && empty!(PICTURE_SLOTS)
+  PICTURE_SLOTS[slot] = key
+  key
+end
 
 """
 The picture in the file at `path`. SVGs are rasterized with Ladder's own Skia
@@ -136,7 +185,7 @@ end
 
 "Rasterize an SVG file with Ladder's own Skia renderer and keep it under `key`"
 keep_svg(path::AbstractString, side::Integer, key::String) = begin
-  has_image(key) && return key
+  has_image(key) && (touch_picture!(key); return key)
   key in none && return nothing
   made = try
     isfile(path) || return nothing
@@ -540,7 +589,12 @@ Forget the picture that's kept under `key`, so that its memory is free. A
 view that makes a picture for each of thousands of files, like a grid of
 photos, forgets the ones that it hasn't shown for a while.
 """
-forget_picture(key::AbstractString) = forget_image!(key)
+forget_picture(key::AbstractString) = begin
+  k = String(key)
+  hit = pop!(PICTURE_LRU, k, nothing)
+  hit === nothing || (PICTURE_BYTES[] = max(0, PICTURE_BYTES[] - hit[2]))
+  forget_image!(k)
+end
 
 """
 Where the photo in the file at `path` was taken, as a latitude and a

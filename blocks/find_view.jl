@@ -107,11 +107,18 @@ end
 "The folders that the list can look in: the folders beside the page, and the one that the block names now"
 search_folders(v::SearchView) = begin
   dir = docdir(editor(v))
-  ignored = Folders.ignored()
-  found = isdir(dir) ? sort!([f for f in readdir(dir) if !left_out(joinpath(dir, f), ignored) && f != "node_modules" && isdir(joinpath(dir, f))], by=lowercase) : String[]
+  now = time()
+  cached = get(v.parts, :search_folders, nothing)
+  base = if cached !== nothing && cached[1] == dir && now - cached[2] < 2.0
+    cached[3]
+  else
+    ignored = Folders.ignored()
+    f = isdir(dir) ? sort!([x for x in readdir(dir) if !left_out(joinpath(dir, x), ignored) && x != "node_modules" && isdir(joinpath(dir, x))], by=lowercase) : String[]
+    v.parts[:search_folders] = (dir, now, f)
+    f
+  end
   folder = v.data.folder
-  isempty(folder) || folder in found || pushfirst!(found, folder)
-  found
+  (isempty(folder) || folder in base) ? base : [folder; base]
 end
 
 "Look in the folder `name` beside the page, or in the page's own folder when `name` is empty"

@@ -12,10 +12,28 @@
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const Object = Ptr{Cvoid}
 
+const SPELL_PID = Ref{Int32}(0)
+const SPELL_CHECKER = Ref{Object}(C_NULL)
+const SEL_LENGTH = Ref{Object}(C_NULL)
+const SEL_CHECK = Ref{Object}(C_NULL)
+const SEL_GUESSES = Ref{Object}(C_NULL)
+const SEL_COUNT = Ref{Object}(C_NULL)
+const SEL_AT = Ref{Object}(C_NULL)
+
 "macOS's spelling checker"
 checker() = begin
-  Base.Libc.Libdl.dlopen(AppKit)
-  msg(cls("NSSpellChecker"), "sharedSpellChecker")
+  pid = getpid()
+  if SPELL_PID[] != pid || SPELL_CHECKER[] == C_NULL
+    Base.Libc.Libdl.dlopen(AppKit)
+    SPELL_CHECKER[] = msg(cls("NSSpellChecker"), "sharedSpellChecker")
+    SEL_LENGTH[] = sel("length")
+    SEL_CHECK[] = sel("checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:")
+    SEL_GUESSES[] = sel("guessesForWordRange:inString:language:inSpellDocumentWithTag:")
+    SEL_COUNT[] = sel("count")
+    SEL_AT[] = sel("objectAtIndex:")
+    SPELL_PID[] = pid
+  end
+  SPELL_CHECKER[]
 end
 
 # What `misspelt` found in each piece of text, so that a line is only checked when it changes
@@ -41,11 +59,11 @@ end
 ranges(text::Object) = begin
   out = Tuple{Int,Int}[]
   spell = checker()
-  n = Int(ccall((:objc_msgSend, libobjc), UInt, (Object, Object), text, sel("length")))
+  n = Int(ccall((:objc_msgSend, libobjc), UInt, (Object, Object), text, SEL_LENGTH[]))
   at = 0
   while at < n
     start, len = ccall((:objc_msgSend, libobjc), NTuple{2,UInt}, (Object, Object, Object, Int, Object, Bool, Int, Ptr{Int}),
-                       spell, sel("checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:"),
+                       spell, SEL_CHECK[],
                        text, at, C_NULL, false, 0, C_NULL)
     # With no more wrong words, macOS gives a length of 0
     (len == 0 || start >= n) && break
@@ -57,8 +75,8 @@ end
 
 "`found`, which counts in 16-bit units, as columns of `text`. A character like an emoji is two units and one column."
 columns(text::AbstractString, found) = begin
-  isempty(found) && return found
-  units = cumsum([c > '￿' ? 2 : 1 for c in text])   # how many units there are up to the end of each character
+  (isempty(found) || isascii(text) || all(c -> c <= '\uffff', text)) && return found
+  units = cumsum([c > '\uffff' ? 2 : 1 for c in text])   # how many units there are up to the end of each character
   column(unit) = searchsortedlast(units, unit)
   [(column(lo), column(hi)) for (lo, hi) in found]
 end
@@ -68,13 +86,14 @@ guesses(word::AbstractString) = begin
   Sys.isapple() || return String[]
   try
     with_pool() do
+      spell = checker()
       text = nsstring(word)
-      n = ccall((:objc_msgSend, libobjc), UInt, (Object, Object), text, sel("length"))
-      list = ccall((:objc_msgSend, libobjc), Object, (Object, Object, NTuple{2,UInt}, Object, Object, Int), checker(),
-                   sel("guessesForWordRange:inString:language:inSpellDocumentWithTag:"), (UInt(0), n), text, C_NULL, 0)
+      n = ccall((:objc_msgSend, libobjc), UInt, (Object, Object), text, SEL_LENGTH[])
+      list = ccall((:objc_msgSend, libobjc), Object, (Object, Object, NTuple{2,UInt}, Object, Object, Int), spell,
+                   SEL_GUESSES[], (UInt(0), n), text, C_NULL, 0)
       list == C_NULL && return String[]
-      count = Int(ccall((:objc_msgSend, libobjc), UInt, (Object, Object), list, sel("count")))
-      [jstring(ccall((:objc_msgSend, libobjc), Object, (Object, Object, UInt), list, sel("objectAtIndex:"), i)) for i in 0:count-1]
+      count = Int(ccall((:objc_msgSend, libobjc), UInt, (Object, Object), list, SEL_COUNT[]))
+      [jstring(ccall((:objc_msgSend, libobjc), Object, (Object, Object, UInt), list, SEL_AT[], i)) for i in 0:count-1]
     end
   catch
     String[]

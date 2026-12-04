@@ -239,8 +239,24 @@ function display_size(p::PageInfo)::NTuple{2,Float64}
   rot == 90 || rot == 270 ? (box.h, box.w) : (box.w, box.h)
 end
 
-"Return an independent deep copy of `doc` suitable for undo/redo snapshots."
-deepcopy_doc(doc::Document)::Document = deepcopy(doc)
+"Return an independent copy of `doc` for undo/redo snapshots, sharing immutable `page_texts` strings."
+function deepcopy_doc(doc::Document)::Document
+  Document(
+    path=doc.path,
+    title=doc.title,
+    author=doc.author,
+    encrypted=doc.encrypted,
+    locked=doc.locked,
+    pages=deepcopy(doc.pages),
+    fields=deepcopy(doc.fields),
+    annotations=deepcopy(doc.annotations),
+    outline=deepcopy(doc.outline),
+    page_texts=copy(doc.page_texts),
+    text_edits=deepcopy(doc.text_edits),
+    redactions=deepcopy(doc.redactions),
+    next_id=doc.next_id,
+  )
+end
 
 # ---------------------------------------------------------------------------
 # Coordinate Transforms (PDF bottom-left unrotated <-> View top-left displayed)

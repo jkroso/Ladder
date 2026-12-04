@@ -529,6 +529,7 @@ file_table(path) = begin
   kept = get(table_files, path, nothing)
   kept !== nothing && kept[1] == at && kept[2] == size && return kept[3]
   table_reads[] += 1
+  length(table_files) >= 16 && empty!(table_files)
   (table_files[path] = (at, size, Csvs.load(path)))[3]
 end
 

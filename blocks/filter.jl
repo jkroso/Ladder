@@ -298,6 +298,80 @@ meets(c::Condition, cell::AbstractString) = begin
   t in (:gt, :after) ? o > 0 : t in (:lt, :before) ? o < 0 : t == :ge ? o >= 0 : o <= 0
 end
 
+"Pre-parsed condition for fast evaluation across many rows without re-lowercasing or re-parsing bounds."
+struct CompiledCondition
+  column::Int
+  test::Symbol
+  low::String
+  num::Union{Nothing,Float64}
+  lo_low::String
+  lo_num::Union{Nothing,Float64}
+  hi_low::String
+  hi_num::Union{Nothing,Float64}
+  words::Set{String}
+  nums::Set{Float64}
+end
+
+compile_condition(c::Condition) = begin
+  t = c.test
+  if t == :is || t == :isnt
+    words = Set{String}(lowercase(strip(v)) for v in c.values)
+    nums = Set{Float64}()
+    for v in c.values
+      n = number(v)
+      n === nothing || push!(nums, n[1])
+    end
+    return CompiledCondition(c.column, t, "", nothing, "", nothing, "", nothing, words, nums)
+  elseif isrange(t)
+    lo, hi = compare(c.values[1], c.values[2]) <= 0 ? (c.values[1], c.values[2]) : (c.values[2], c.values[1])
+    ln, hn = number(lo), number(hi)
+    return CompiledCondition(c.column, t, "", nothing, lowercase(strip(lo)), ln === nothing ? nothing : ln[1],
+                             lowercase(strip(hi)), hn === nothing ? nothing : hn[1], Set{String}(), Set{Float64}())
+  elseif t in (:has, :lacks, :starts, :ends)
+    return CompiledCondition(c.column, t, lowercase(c.values[1]), nothing, "", nothing, "", nothing, Set{String}(), Set{Float64}())
+  elseif t in (:gt, :lt, :ge, :le, :after, :before)
+    n = number(c.values[1])
+    return CompiledCondition(c.column, t, lowercase(strip(c.values[1])), n === nothing ? nothing : n[1],
+                             "", nothing, "", nothing, Set{String}(), Set{Float64}())
+  end
+  CompiledCondition(c.column, t, "", nothing, "", nothing, "", nothing, Set{String}(), Set{Float64}())
+end
+
+compare_to(cell::AbstractString, cnum::Union{Nothing,Float64}, target_num::Union{Nothing,Float64}, target_low::String) = begin
+  cnum !== nothing && target_num !== nothing && return cmp(cnum, target_num)
+  cmp(lowercase(strip(cell)), target_low)
+end
+
+meets(c::CompiledCondition, cell::AbstractString) = begin
+  t = c.test
+  t == :empty && return isempty(strip(cell))
+  t == :full && return !isempty(strip(cell))
+  if t == :is || t == :isnt
+    matched = lowercase(strip(cell)) in c.words
+    if !matched && !isempty(c.nums)
+      n = number(cell)
+      matched = n !== nothing && n[1] in c.nums
+    end
+    return t == :is ? matched : !matched
+  end
+  if t == :has || t == :lacks || t == :starts || t == :ends
+    low = lowercase(cell)
+    t == :has && return occursin(c.low, low)
+    t == :lacks && return !occursin(c.low, low)
+    t == :starts && return startswith(lstrip(low), c.low)
+    return endswith(rstrip(low), c.low)
+  end
+  isempty(strip(cell)) && return false
+  cn = number(cell)
+  cnum = cn === nothing ? nothing : cn[1]
+  if isrange(t)
+    inside = compare_to(cell, cnum, c.lo_num, c.lo_low) >= 0 && compare_to(cell, cnum, c.hi_num, c.hi_low) <= 0
+    return t == :between ? inside : !inside
+  end
+  o = compare_to(cell, cnum, c.num, c.low)
+  t in (:gt, :after) ? o > 0 : t in (:lt, :before) ? o < 0 : t == :ge ? o >= 0 : o <= 0
+end
+
 """
 `items` in the order of their cells, which `cell(item)` gives. With `numbers`,
 the cells that are numbers go in the order of their numbers, and come before
@@ -313,7 +387,9 @@ ordered(items, cell, numbers::Bool, down::Bool) = begin
     words = sort!([(x, lowercase(cell(x))) for (x, n) in found if n === nothing], by=last, rev=down)
     return [first.(counted); first.(words); blank]
   end
-  [sort(full, by=x -> lowercase(cell(x)), rev=down); blank]
+  keys = [lowercase(cell(x)) for x in full]
+  perm = sortperm(keys, rev=down)
+  [full[perm]; blank]
 end
 
 "Cell `c` of `row`. A row that's too short for it has an empty one there."
@@ -334,8 +410,8 @@ A condition with a problem leaves the rows as they are.
 subset(f::Filter, rows, numbers) = begin
   names = isempty(rows) ? String[] : rows[1]
   conditions = [condition(c, names) for c in f.conditions]
-  good = [c for c in conditions if isempty(c.problem)]
-  keep = [r for r in 2:length(rows) if all(c -> meets(c, cell_of(rows[r], c.column)), good)]
+  good = CompiledCondition[compile_condition(c) for c in conditions if isempty(c.problem)]
+  keep = isempty(good) ? collect(2:length(rows)) : [r for r in 2:length(rows) if all(c -> meets(c, cell_of(rows[r], c.column)), good)]
   problems = String[c.problem for c in conditions if !isempty(c.problem)]
   sorted = isempty(f.sort) ? 0 : column_of(f.sort, names)
   isempty(f.sort) || sorted > 0 || push!(problems, "No column is called “$(f.sort)”, so the rows aren't sorted.")

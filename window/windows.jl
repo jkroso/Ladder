@@ -612,6 +612,7 @@ close_file_or_window!(e, w) = (issettings(e) || (nofile(e) && isempty(tabs(e)) &
 # --- the whole window ---------------------------------------------------------------------
 
 describe(e::Editor) = begin
+  get(e.nodes, :closed, false) && return Box()
   look_starting!(e)
   scene = describe_window(e)
   # A folder's page that waits runs when the frame is made, so that no part of a frame meets code that's
@@ -850,6 +851,7 @@ onclose(e::Editor, ::Window) = begin
   close_previews!(e)
   empty!(e.buffers)
   empty!(e.nodes)
+  e.nodes[:closed] = true
   empty!(e.flows)
   empty!(e.layout)
   nothing

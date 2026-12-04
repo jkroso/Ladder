@@ -399,11 +399,11 @@ in a string or a comment: by itself, or after the name of a module and a dot,
 like `K.share`. After a name that starts with a small letter, like `t.share`,
 it's a part of a value, and doesn't count.
 """
-name_columns(line::AbstractString, name::AbstractString) = begin
+name_columns(line::AbstractString, name::AbstractString, re::Regex=Regex("(?<![\\w!@])\\Q$name\\E(?![\\w!])")) = begin
   cols = Int[]
   chars = collect(line)
   skip = [(t.col, t.col + length(t.text)) for t in tokens(line, "julia") if t.kind in (:string, :comment)]
-  for m in eachmatch(Regex("(?<![\\w!@])\\Q$name\\E(?![\\w!])"), line)
+  for m in eachmatch(re, line)
     col = length(line, 1, prevind(line, m.offset))
     any(((a, z),) -> a <= col < z, skip) && continue
     if col > 0 && chars[col] == '.'
@@ -431,13 +431,14 @@ uses_elsewhere(name::AbstractString, file::AbstractString; most=500) = begin
     return Use[]
   end
   found = Use[]
+  re = Regex("(?<![\\w!@])\\Q$name\\E(?![\\w!])")
   for l in eachline(IOBuffer(take!(out)))
     m = match(r"^(.*?):(\d+):(.*)$", l)
     m === nothing && continue
     path = joinpath(top, m[1])
     page_key(path) == file && continue
     i = parse(Int, m[2])
-    for col in name_columns(m[3], name)
+    for col in name_columns(m[3], name, re)
       push!(found, Use(name, path, i, col, row_words(m[3]), "$(m[1]):$i"))
     end
     length(found) >= most && break

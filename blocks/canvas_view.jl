@@ -353,9 +353,14 @@ or nothing, and whether it's `there`. It's kept until the file changes.
 """
 page_glance(e, name) = begin
   path = wiki_path(e, name)
-  t = isfile(path) ? mtime(path) : -1.0
+  now = time()
   kept = get(page_glances, path, nothing)
-  kept !== nothing && kept[1] == t && return kept[2]
+  kept !== nothing && now - kept[3] < 1.0 && return kept[2]
+  t = isfile(path) ? mtime(path) : -1.0
+  if kept !== nothing && kept[1] == t
+    page_glances[path] = (t, kept[2], now)
+    return kept[2]
+  end
   text = t < 0 || filesize(path) > MOST_GLANCE ? "" : try read(path, String) catch; "" end
   title, titled, lines, board = splitext(basename(name))[1], false, String[], nothing
   fence, block, top = "", String[], false   # the code block that a line is in, its lines, and whether it's in the front matter
@@ -380,7 +385,8 @@ page_glance(e, name) = begin
     length(lines) < 3 && push!(lines, plain_words(s))
   end
   g = (path=path, title=title, lines=lines, board=board, there=t >= 0)
-  page_glances[path] = (t, g)
+  length(page_glances) >= 256 && empty!(page_glances)
+  page_glances[path] = (t, g, now)
   g
 end
 

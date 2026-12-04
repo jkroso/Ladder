@@ -100,8 +100,8 @@ end
 sandbox_site(site::AbstractString) =
   Guard.Site(site, joinpath(browser_folder(), lowercase(Remote.host(site))), key -> sandbox_answer(site, key))
 
-"The sandbox of each module of a page's code, by the module"
-const SANDBOXES = IdDict{Module,Guard.Context}()
+"The sandbox of each module of a page's code, by the module (weak keys so reset modules are GC'd)"
+const SANDBOXES = WeakKeyDict{Module,Guard.Context}()
 const SANDBOXES_LOCK = ReentrantLock()
 
 """

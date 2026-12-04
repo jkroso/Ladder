@@ -293,16 +293,38 @@ function _register_ext_pkg!(pkg::Module)
   nothing
 end
 
+const EXT_RESOLVED = Dict{Tuple{String,String},Tuple{Any,Base.PkgId,Vector{Tuple{String,Float64,Int}}}}()
+
+"Resolve `(g, pkg_id)` for `dir` once per `(dir, stamp)` as long as its `.jl` files' mtimes and sizes haven't changed."
+function resolve_ext_cache(dir::AbstractString, stamp::AbstractString)
+  ad = abspath(dir)
+  key = (ad, String(stamp))
+  hit = get(EXT_RESOLVED, key, nothing)
+  if hit !== nothing
+    g, pkg_id, sigs = hit
+    if all(((p, mt, sz),) -> isfile(p) && mtime(p) == mt && filesize(p) == sz, sigs)
+      return (g, pkg_id)
+    end
+    delete!(EXT_RESOLVED, key)
+  end
+  ext_cache_ready(ad) || return nothing
+  g = try ext_graph(ad) catch; return nothing end
+  g === nothing && return nothing
+  pkg_id = ext_cache_id(g.dir, g.order, stamp)
+  sigs = Tuple{String,Float64,Int}[(p, Float64(mtime(p)), Int(filesize(p))) for p in g.order if isfile(p)]
+  EXT_RESOLVED[key] = (g, pkg_id, sigs)
+  (g, pkg_id)
+end
+
 """
 If a precompiled `.ji` cache already exists for the `.lad` extension in `dir`,
 load it via `Base.require` and populate `Kip.modules` so `@use` hits it immediately.
 Returns `true` on cache hit, `false` otherwise. Never compiles on a miss.
 """
 function preload_ext_cache!(cache_root::String, dir::AbstractString, stamp::AbstractString)
-  ext_cache_ready(dir) || return false
-  g = try ext_graph(dir) catch; return false end
-  g === nothing && return false
-  pkg_id = ext_cache_id(g.dir, g.order, stamp)
+  resolved = resolve_ext_cache(dir, stamp)
+  resolved === nothing && return false
+  _, pkg_id = resolved
   # Already loaded in this process
   if haskey(Base.loaded_modules, pkg_id)
     _register_ext_pkg!(Base.loaded_modules[pkg_id])
@@ -336,11 +358,11 @@ Compile a `.ji` + `.dylib` package cache for the `.lad` extension in `dir`
 if it is cache-ready and doesn't already have one in `cache_root`.
 Returns `true` if a cache now exists, `false` if skipped or compilation failed.
 """
-function build_ext_cache!(cache_root::String, dir::AbstractString, stamp::AbstractString, ladder_mod::Module)
-  ext_cache_ready(dir) || return false
-  g = try ext_graph(dir) catch; return false end
-  g === nothing && return false
-  pkg_id = ext_cache_id(g.dir, g.order, stamp)
+function build_ext_cache!(cache_root::String, dir::AbstractString, stamp::AbstractString, ladder_mod::Module;
+                          resolved=nothing)
+  res = resolved === nothing ? resolve_ext_cache(dir, stamp) : resolved
+  res === nothing && return false
+  g, pkg_id = res
   depot = joinpath(cache_root, "depot")
   pkg_dir = joinpath(cache_root, "pkgs", pkg_id.name)
   (isdir(pkg_dir) && _has_ext_cache(depot, pkg_id)) && return true

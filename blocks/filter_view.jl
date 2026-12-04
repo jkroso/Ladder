@@ -76,6 +76,9 @@ no_rows(problem; name="", path="") = FilterRows(Vector{String}[], Bool[], Any[],
 
 # What's known of each file that a filter reads: when it last changed, how big it was then, and its rows, for each `at`
 const filter_files = Dict{Tuple{String,String},Tuple{Float64,Int,FilterRows}}()
+const filter_file_ticks = Dict{Tuple{String,String},Int}()
+const filter_file_tick = Ref(0)
+const MOST_FILTER_FILES = 8
 
 "True when the file at `path` is one that a filter reads: a CSV file, a TSV file or a JSON file"
 isfilterable(path) = (x = lowercase(splitext(path)[2]); x in TABLES || x in JSONS)
@@ -92,13 +95,24 @@ filter_file(path, at; name=basename(path)) = begin
   json = lowercase(splitext(path)[2]) in JSONS
   key = (path, json ? String(strip(at)) : "")
   kept = get(filter_files, key, nothing)
-  kept !== nothing && kept[1] == when && kept[2] == size && return kept[3]
+  if kept !== nothing && kept[1] == when && kept[2] == size
+    filter_file_ticks[key] = (filter_file_tick[] += 1)
+    return kept[3]
+  end
   table_reads[] += 1   # what's worked out from the file is worked out again
+  # Drop cached filter results pointing at superseded rows for this path
+  filter!(kv -> kv.first[1] != path, filter_found)
   rows = json ? json_filter_rows(path, at; name) : begin
     t = Csvs.load(path, most=FILE_ROWS, upto=FILE_BYTES)
     isempty(t.problem) ? FilterRows(t.rows, t.numbers, Any[], name, path, t.more, "") : no_rows(t.problem, name=name, path=path)
   end
   filter_files[key] = (when, size, rows)
+  filter_file_ticks[key] = (filter_file_tick[] += 1)
+  while length(filter_files) > MOST_FILTER_FILES
+    oldest = argmin(k -> get(filter_file_ticks, k, 0), [k for k in keys(filter_files) if k != key])
+    delete!(filter_files, oldest)
+    delete!(filter_file_ticks, oldest)
+  end
   rows
 end
 
@@ -266,7 +280,7 @@ filter_subset(e, lines, tables, line; load=false) = begin
   data = filter_file(path, spec.at; name)
   kept = get(filter_found, key, nothing)
   kept !== nothing && kept[1] === data && return kept[2]
-  length(filter_found) > 200 && empty!(filter_found)
+  length(filter_found) > 32 && empty!(filter_found)
   (filter_found[key] = (data, found(data)))[2]
 end
 

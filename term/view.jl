@@ -308,8 +308,18 @@ tick!(v::TerminalView) = begin
       feed!(t, @view v.unread[v.read+1:to])
       v.read = to
     end
-    # What's left is read in the next frame, which comes at once while the view shows
-    v.read == length(v.unread) ? (empty!(v.unread); v.read = 0) : redraw_in!(v, time() - v.seen < 0.25 ? 0 : 0.2)
+    # What's left is read in the next frame, which comes at once while the view shows.
+    # Compact consumed prefix under sustained output so `v.unread` never grows unboundedly.
+    if v.read == length(v.unread)
+      empty!(v.unread)
+      v.read = 0
+    else
+      if v.read >= 65_536
+        deleteat!(v.unread, 1:v.read)
+        v.read = 0
+      end
+      redraw_in!(v, time() - v.seen < 0.25 ? 0 : 0.2)
+    end
     # A view that's back in the past stays on the lines that it shows
     v.back > 0 && (v.back = min(v.back + length(t.past) + t.gone - before, length(t.past)))
     said = answers!(t)
@@ -400,8 +410,8 @@ end
 save!(v::TerminalView) = begin
   (v.dirty && v.term !== nothing && !isempty(v.path)) || return v
   v.dirty = false
-  # A file that can't be written, like one in a folder that's only read, stays as it is
-  try write(v.path, saved(v.term)) catch end
+  # Stream directly to file without materializing the whole scrollback string via `sprint`
+  try open(io -> saved(io, v.term), v.path, "w") catch end
   v
 end
 

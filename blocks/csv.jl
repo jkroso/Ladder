@@ -47,22 +47,29 @@ cells. A cell that has the mark in it is in quotes, and a quote in such a cell
 is written twice.
 """
 cells(line, mark::Char) = begin
+  # Fast path for the common unquoted row: zero `collect(line)` and zero `IOBuffer`
+  occursin('"', line) || return String.(split(line, mark))
   out, cell, quoted = String[], IOBuffer(), false
-  chars = collect(line)
-  i = 1
-  while i <= length(chars)
-    c = chars[i]
-    if quoted && c == '"' && i < length(chars) && chars[i+1] == '"'
-      write(cell, '"')
-      i += 1
+  i = firstindex(line)
+  stop = lastindex(line)
+  while i <= stop
+    c = line[i]
+    if quoted && c == '"'
+      ni = nextind(line, i)
+      if ni <= stop && line[ni] == '"'
+        write(cell, '"')
+        i = nextind(line, ni)
+        continue
+      end
+      quoted = false
     elseif c == '"'
-      quoted = !quoted
+      quoted = true
     elseif c == mark && !quoted
       push!(out, String(take!(cell)))
     else
       write(cell, c)
     end
-    i += 1
+    i = nextind(line, i)
   end
   push!(out, String(take!(cell)))
   out
@@ -107,9 +114,17 @@ chart counts them: `\$1,200`, `45%` and `2.4 m` are numbers.
 """
 numbers(rows) = begin
   wide = isempty(rows) ? 0 : maximum(length, rows)
+  stop = min(length(rows), 2001)   # sample up to 2,000 data rows instead of scanning all 100,000
   map(1:wide) do c
-    full = [row[c] for row in @view(rows[2:end]) if c <= length(row) && !isempty(strip(row[c]))]
-    !isempty(full) && 2count(isnumber, full) > length(full)
+    nfull = 0
+    nnum = 0
+    for r in 2:stop
+      row = rows[r]
+      (c <= length(row) && !isempty(strip(row[c]))) || continue
+      nfull += 1
+      isnumber(row[c]) && (nnum += 1)
+    end
+    nfull > 0 && 2nnum > nfull
   end
 end
 

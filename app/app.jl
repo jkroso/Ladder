@@ -26,6 +26,10 @@ include("extensions.jl")
 @use "github.com/jkroso/UI.jl/Interface/Specific" => UISpecific
 @use "../editor_type" => EditorTypeMod
 @use "../code/run_code" => RunCodeMod
+@use "../code/guard" => GuardMod
+@use "../code/sandbox" => SandboxMod
+@use "../code/sum_functions" => SumFunctionsMod
+@use "../code/code_names" => CodeNamesMod
 @use "../window/last_place" => LastPlaceMod
 @use "../window/toasts" => ToastsMod
 @use "../web/script" => WebScriptMod
@@ -613,9 +617,14 @@ scrub_for_image!() = begin
   scrub_names!(WebPaint, (:STICKY_PLACES, :STICKY_LINKS, :SVG_LOOK, :FRAME_LISTS))
   WebText.__init__()
   WebSvg.__init__()
-  scrub_names!(PicturesMod, (:none, :sizes, :open_pdfs, :open_pdf_order))
+  scrub_names!(PicturesMod, (:none, :sizes, :open_pdfs, :open_pdf_order, :PICTURE_LRU, :PICTURE_SLOTS))
+  PicturesMod.PICTURE_BYTES[] = 0
   scrub_names!(MediaViewMod, (:table_files, :downloads, :video_words, :recorders, :transcriptions, :transcribed, :HTML_RUNS))
   scrub_names!(BufferMod, (:READ, :TEXT_READ, :FOLDER_PAGES, :PAGE_MODULES, :fetches, :MATTER_TITLES, :MATTER_CARDS, :OPENS))
+  GuardMod.reset_caches!()
+  lock(() -> empty!(SandboxMod.SANDBOXES), SandboxMod.SANDBOXES_LOCK)
+  scrub!(SumFunctionsMod.SUM_FUNCTIONS)
+  scrub_names!(CodeNamesMod, (:call_lines,))
   scrub!(SheetMod.KEPT)
   scrub!(FindViewMod.PAGE_TEXTS)
   scrub!(ViewBlockMod.VIEW_COPIES)
@@ -627,7 +636,7 @@ scrub_for_image!() = begin
   scrub_names!(TakeoffViewMod, (:plan_lines,))
   scrub_names!(ResultBlockMod, (:PAGE_RUNS, :RESULT_MODULES))
   scrub_names!(CanvasViewMod, (:card_wraps, :page_glances))
-  scrub_names!(FilterViewMod, (:filter_files, :filter_found))
+  scrub_names!(FilterViewMod, (:filter_files, :filter_file_ticks, :filter_found))
   scrub_names!(LinkCardMod, (:jobs, :tries, :cards))
   scrub_names!(FileBlocksMod, (:DEFINES, :PAGES_RUN))
   scrub_names!(RemotePageMod, (:COPY_ADDRESSES,))
@@ -708,11 +717,10 @@ build_startup_exts!(code::AbstractString) = begin
   cache_root = ext_cache_dir()
   active = Set{String}()
   for dir in ext_dirs_in_code(code)
-    ext_cache_ready(dir) || continue
-    g = try ext_graph(dir) catch; continue end
-    g === nothing && continue
-    push!(active, ext_cache_id(g.dir, g.order, UNPACK_STAMP).name)
-    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod)
+    resolved = resolve_ext_cache(dir, UNPACK_STAMP)
+    resolved === nothing && continue
+    push!(active, resolved[2].name)
+    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod; resolved)
   end
   isempty(active) || prune_stale_ext_caches!(cache_root, active)
   nothing

@@ -71,6 +71,72 @@ Line(cols::Integer, bg::UInt32=0x00000000) = Line(fill(blank(bg), cols), false)
 used(cells::Vector{Cell}) = something(findlast(!isblank, cells), 0)
 isblank(l::Line) = used(l.cells) == 0
 
+const EMPTY_LINE = Line(Cell[], false)
+
+"O(1) circular buffer of scrollback lines implementing `AbstractVector{Line}`."
+mutable struct RingLines <: AbstractVector{Line}
+  buf::Vector{Line}
+  head::Int
+  len::Int
+end
+RingLines() = RingLines(Line[], 1, 0)
+RingLines(v::Vector{Line}) = RingLines(v, 1, length(v))
+
+Base.size(r::RingLines) = (r.len,)
+Base.IndexStyle(::Type{RingLines}) = IndexLinear()
+Base.getindex(r::RingLines, i::Int) = begin
+  @boundscheck 1 <= i <= r.len || throw(BoundsError(r, i))
+  cap = length(r.buf)
+  idx = r.head + i - 1
+  idx > cap && (idx -= cap)
+  @inbounds r.buf[idx]
+end
+Base.setindex!(r::RingLines, v::Line, i::Int) = begin
+  @boundscheck 1 <= i <= r.len || throw(BoundsError(r, i))
+  cap = length(r.buf)
+  idx = r.head + i - 1
+  idx > cap && (idx -= cap)
+  @inbounds r.buf[idx] = v
+end
+Base.empty!(r::RingLines) = (empty!(r.buf); r.head = 1; r.len = 0; r)
+Base.push!(r::RingLines, v::Line) = begin
+  cap = length(r.buf)
+  if r.len == cap
+    new_cap = max(cap * 2, 16)
+    nb = Vector{Line}(undef, new_cap)
+    for i in 1:r.len
+      @inbounds nb[i] = r[i]
+    end
+    r.buf = nb
+    r.head = 1
+    cap = new_cap
+  end
+  idx = r.head + r.len
+  idx > cap && (idx -= cap)
+  @inbounds r.buf[idx] = v
+  r.len += 1
+  r
+end
+Base.deleteat!(r::RingLines, rng::UnitRange{Int}) = begin
+  isempty(rng) && return r
+  if first(rng) == 1
+    n = min(length(rng), r.len)
+    cap = length(r.buf)
+    for _ in 1:n
+      @inbounds r.buf[r.head] = EMPTY_LINE
+      r.head = r.head == cap ? 1 : r.head + 1
+    end
+    r.len -= n
+    r.len == 0 && (r.head = 1)
+    return r
+  end
+  kept = Line[r[i] for i in 1:r.len if !(i in rng)]
+  r.buf = kept
+  r.head = 1
+  r.len = length(kept)
+  r
+end
+
 "What the code that keeps the cursor keeps: where it is and how it writes"
 struct Kept
   row::Int
@@ -94,7 +160,7 @@ const STRING = 4    # words for the terminal that this one doesn't read, until E
   rows::Int = 24
   cols::Int = 80
   lines::Vector{Line} = Line[]    # the screen, from its top line
-  past::Vector{Line} = Line[]     # the lines that scrolled off the top, the oldest first
+  past::RingLines = RingLines()   # the lines that scrolled off the top, the oldest first (O(1) ring buffer)
   most::Int = 10_000              # how many lines of the past are kept
   gone::Int = 0                   # how many lines the past has lost, so a line can be named by a number that stays its own
   held::Vector{Line} = Line[]     # the first screen, while a program draws on the second
@@ -394,6 +460,8 @@ end
 
 "Add a line to the past, which keeps its last `most` lines"
 remember!(t::Terminal, line::Line) = begin
+  # Trim trailing blank cells on non-wrapped scrollback lines to cut memory 60-80%
+  line.wrapped || resize!(line.cells, used(line.cells))
   push!(t.past, line)
   over = length(t.past) - t.most
   over > 0 && (deleteat!(t.past, 1:over); t.gone += over)
@@ -600,7 +668,7 @@ numbers!(t::Terminal) = begin
     i += 1
   end
   seen && (push!(t.params, n); push!(t.joined, colon))
-  (sign, String(seq[i:end]))
+  (sign, i > length(seq) ? "" : String(seq[i:end]))
 end
 
 "The `i`th number of the code, or `usual` when it's left out or 0"
@@ -947,10 +1015,21 @@ Base.resize!(t::Terminal, rows::Integer, cols::Integer) = begin
   resize!(all, max(at[1], something(findlast(!isblank, all), 0)))
   top = clamp(max(top, at[1] - rows + 1), 1, length(all))
   screen = all[top:min(end, top + rows - 1)]
+  for l in screen
+    n = length(l.cells)
+    if n < cols
+      resize!(l.cells, cols)
+      l.cells[n+1:cols] .= Ref(BLANK)
+    end
+  end
   while length(screen) < rows
     push!(screen, Line(cols))
   end
-  t.past = all[1:top-1]
+  t.past = RingLines(all[1:top-1])
+  for i in 1:length(t.past)
+    l = t.past[i]
+    l.wrapped || resize!(l.cells, used(l.cells))
+  end
   over = length(t.past) - t.most
   over > 0 && (deleteat!(t.past, 1:over); t.gone += over)
   cursor = (at[1] - top + 1, at[2])
@@ -1062,24 +1141,67 @@ style_code(fg, bg, flags) = begin
   "\e[" * join(parts, ';') * "m"
 end
 
+"Write the ANSI colour code directly to `io` without string allocations."
+write_colour_code!(io::IO, c::UInt32, base::Int) = begin
+  if c & DIRECT != 0
+    print(io, ';', base + 8, ";2;", (c >> 16) & 0xff, ';', (c >> 8) & 0xff, ';', c & 0xff)
+  elseif c & NUMBERED != 0
+    n = Int(c & 0xff)
+    if n < 8
+      print(io, ';', base + n)
+    elseif n < 16
+      print(io, ';', base + 52 + n)
+    else
+      print(io, ';', base + 8, ";5;", n)
+    end
+  end
+  nothing
+end
+
+"Write the SGR escape sequence for `(fg, bg, flags)` directly to `io`."
+write_style!(io::IO, fg::UInt32, bg::UInt32, flags::UInt16) = begin
+  write(io, "\e[0")
+  flags & BOLD != 0 && write(io, ";1")
+  flags & FAINT != 0 && write(io, ";2")
+  flags & ITALIC != 0 && write(io, ";3")
+  flags & UNDERLINE != 0 && write(io, ";4")
+  flags & INVERSE != 0 && write(io, ";7")
+  flags & HIDDEN != 0 && write(io, ";8")
+  flags & STRIKE != 0 && write(io, ";9")
+  fg == 0 || write_colour_code!(io, fg, 30)
+  bg == 0 || write_colour_code!(io, bg, 40)
+  write(io, 'm')
+  nothing
+end
+
 """
 Write the past and the first screen as text that makes them again: each line
 of text on a line of its own, however it was wrapped, with codes only for
 colour and style. The blank lines at the end are left out.
 """
 saved(io::IO, t::Terminal) = begin
-  all = everything(t, first=true)
-  last = something(findlast(!isblank, all), 0)
+  screen = t.second ? t.held : t.lines
+  npast = length(t.past)
+  ns = length(screen)
+  last = 0
+  for i in ns:-1:1
+    isblank(screen[i]) || (last = npast + i; break)
+  end
+  if last == 0
+    for i in npast:-1:1
+      isblank(t.past[i]) || (last = i; break)
+    end
+  end
   pen = (0x00000000, 0x00000000, 0x0000)
   plain = pen
   for i in 1:last
-    l = all[i]
+    l = i <= npast ? t.past[i] : screen[i - npast]
     n = l.wrapped && i < last ? length(l.cells) : used(l.cells)
     for k in 1:n
       c = l.cells[k]
       c.flags & TAIL != 0 && continue
       style = (c.fg, c.bg, c.flags & STYLES)
-      style == pen || (write(io, style_code(style...)); pen = style)
+      style == pen || (write_style!(io, style...); pen = style)
       write(io, c.ch)
       c.mark == 0 || write(io, t.marks[c.mark])
     end

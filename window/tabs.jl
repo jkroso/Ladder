@@ -168,6 +168,8 @@ evict_closed!(e, path) = begin
   (isempty(path) || path == e.buf.path || path in tabs(e)) && return nothing
   b = get(e.buffers, path, nothing)
   b !== nothing && !dirty(b) && delete!(e.buffers, path)
+  objs = get(e.nodes, :tab_objects, nothing)
+  objs isa Dict && delete!(objs, path)
   for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:html, path))
     delete!(e.nodes, k)
   end
@@ -833,6 +835,19 @@ tab_key(e, path) = begin
   (n === nothing || n > 9) ? "" : String(strip(hint(e, Symbol(:tab_, n))))
 end
 
+"Cached `object(e, path)` for open tabs so sidebar redraws don't walk from `/` with `FS.get` every frame"
+tab_object(e, path::AbstractString) = begin
+  haskey(e.entries, path) && return e.entries[path]
+  cache = get!(() -> Dict{String,Tuple{Float64,Any}}(), e.nodes, :tab_objects)::Dict{String,Tuple{Float64,Any}}
+  now = time()
+  hit = get(cache, path, nothing)
+  hit !== nothing && now - hit[1] < 2.0 && return hit[2]
+  o = try object(e, path) catch; nothing end
+  length(cache) > 128 && empty!(cache)
+  cache[String(path)] = (now, o)
+  o
+end
+
 """
 What the tab of the file at `path` shows of the file's state, after its name,
 as the sidebar's tree shows it: git's letter for a file with changes, like M
@@ -841,7 +856,7 @@ and none while the shell waits for one. The dots come after these: see `tab_dots
 """
 tab_marks(e, path) = begin
   (isempty(path) || isremote(path)) && return ()
-  o = object(e, path)
+  o = tab_object(e, path)
   v = get(e.nodes, (:term, path), nothing)
   talk = get(e.nodes, (:chat, path), nothing)   # a session's tab has the ring while its agent works
   working = (v !== nothing && Terms.busy(v)) || (talk isa AgentPane && talk.session !== nothing && talk.session.busy)
@@ -1180,7 +1195,7 @@ end
 
 "The icon of the tab of `path`: its file's, a folder's, a web page's globe, or a + for a new tab"
 tab_icon(e, path) = isempty(path) ? "plus-lg" : !isempty(web_address(path)) ? "globe" :
-                    isdir(path) ? (o = object(e, path); o === nothing ? "folder" : entry_icon(o)) : file_icon(path)
+                    (o = tab_object(e, path); o isa FS.AbstractDirectory ? entry_icon(o) : file_icon(path))
 
 describe(t::TabPreview) = begin
   e = editor(t)

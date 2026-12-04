@@ -170,9 +170,11 @@ file runs its live blocks and its inline code again, in the new module. What
 """
 reset_module!(e) = begin
   path = e.buf.path
+  old_mod = isempty(path) ? window_modules(e).workspace : get(PAGE_MODULES, page_key(path), nothing)
   isempty(path) && (window_modules(e).workspace = nothing)
   key = isempty(path) ? "" : page_key(path)
   isempty(key) || (delete!(PAGE_MODULES, key); delete!(PAGES_RUN, key))
+  old_mod === nothing || filter!(kv -> kv.first[1] !== old_mod, SUM_FUNCTIONS)
   for w in unique!(Any[e; editors])
     w === e || (!isempty(w.buf.path) && page_key(w.buf.path) == key) || continue
     delete!(w.nodes, (:page_names, key))

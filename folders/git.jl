@@ -446,9 +446,30 @@ kept(read, table, key, root, args, empty; fresh=FRESH) = begin
   a.value
 end
 
+"Evict oldest idle entries from `table` until its length is at most `limit`."
+trim!(table, limit::Int, protect=nothing) = begin
+  while length(table) > limit
+    oldest_key = nothing
+    oldest_at = Inf
+    for (k, a) in table
+      (k == protect || a.running) && continue
+      if a.at < oldest_at
+        oldest_at = a.at
+        oldest_key = k
+      end
+    end
+    oldest_key === nothing && break
+    delete!(table, oldest_key)
+  end
+end
+
 "What git says about the repository whose top folder is `root`, as it last said it. `known` is false until git has answered."
-state(root::AbstractString; fresh=FRESH) =
-  kept(read_status, STATES, String(root), root, `status --porcelain=v2 --branch -z`, State(); fresh)
+state(root::AbstractString; fresh=FRESH) = begin
+  k = String(root)
+  out = kept(read_status, STATES, k, root, `status --porcelain=v2 --branch -z`, State(); fresh)
+  length(STATES) > 64 && trim!(STATES, 64, k)
+  out
+end
 
 """
 The last `n` commits of the repository whose top folder is `root`, the newest
@@ -459,7 +480,14 @@ before the commits that it was made on.
 commits(root::AbstractString, n::Integer=30) = begin
   key = (String(root), Int(n))
   got = kept(read_log, LOGS, key, root, `log -n $n --date-order --decorate=full --branches --remotes HEAD --pretty=format:$LOG_FORMAT`, Commit[])
-  LOGS[key].at > 0 && return got
+  if LOGS[key].at > 0
+    # Once a deeper log has loaded, drop superseded shallower slices for the same repo
+    for k in collect(keys(LOGS))
+      k[1] == key[1] && k[2] < key[2] && !LOGS[k].running && delete!(LOGS, k)
+    end
+    length(LOGS) > 32 && trim!(LOGS, 32, key)
+    return got
+  end
   # Until git answers, the list that a question for fewer commits got, so a list that grows keeps what it showed
   fewer = [k[2] for (k, a) in LOGS if k[1] == key[1] && k[2] < key[2] && a.at > 0]
   isempty(fewer) ? got : LOGS[(key[1], maximum(fewer))].value
@@ -682,5 +710,6 @@ shown(root::AbstractString, hash::AbstractString) = begin
            `-c core.quotePath=false show --no-color --no-ext-diff -M --diff-merges=first-parent --format=$SHOW_FORMAT $hash --`,
            Shown(); fresh=1e9)
   a = SHOWS[key]
+  length(SHOWS) > 24 && trim!(SHOWS, 24, key)
   !s.known && a.at > 0 && !a.running ? nothing : s
 end
