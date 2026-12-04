@@ -367,6 +367,60 @@ end
   @test !(e in K.editors)
 end
 
+@testset "⌥Tab drops a list of all the tabs down, to go to one" begin
+  e, w, f = window("a.md", "b.md", "c.md")
+  show!(e, w, f, "b.md", "c.md", "a.md")
+  # It drops down with the sidebar hidden too
+  K.toggle_panel!(e)
+  while K.opened(e) != 0; frame(w); end
+  key(w, Keys.tab, opt)
+  @test K.tabs_dropped(w)
+  tree = K.drop_tree(e)
+  rows() = [basename(item.firstchild.path) for item in tree.children]
+  picked() = basename(tree.focused.firstchild.path)
+  @test rows() == ["a.md", "b.md", "c.md"] && picked() == "a.md"
+  # It's at the top left, under the top bar's button that shows the sidebar, and each of its rows is as tall as a tab
+  list, button = rect(e.nodes[:tabs_drop]), rect(e.nodes[:panel])
+  @test K.num(list.left) < 20 && K.num(list.top) >= K.num(button.top + button.height)
+  @test all(item -> rect(item).height == K.TAB_H, tree.children)
+  # Each row shows the keys that show its tab, at its right end, with ⌘ held or not
+  keys_of(item) = only(texts(item.firstchild)[end:end])
+  @test [keys_of(item) for item in tree.children] == ["⌘1", "⌘2", "⌘3"]
+  @test all(item -> K.num(only(drawn_at(rect(item), "Keys")).left) > K.num(rect(item).left + rect(item).width) - 40, tree.children)
+  shot(w, "tabs-drop.png")
+  # Tab goes down, with ⌥ held or not, round to the top. ⇧Tab and ↑ go up.
+  key(w, Keys.tab, opt); @test picked() == "b.md"
+  key(w, Keys.tab); @test picked() == "c.md"
+  key(w, Keys.tab); @test picked() == "a.md"
+  key(w, Keys.tab, Keys.shft); @test picked() == "c.md"
+  key(w, Keys.up); @test picked() == "b.md"
+  # Return shows the tab, and closes the list. The page had none of those keys.
+  key(w, Keys.enter)
+  @test basename(e.buf.path) == "b.md" && !K.tabs_dropped(w) && !K.dirty(e.buf) && !K.dirty(e.buffers[joinpath(f, "a.md")])
+  # Esc closes it, and the page stays
+  key(w, Keys.tab, opt); @test K.tabs_dropped(w) && picked() == "b.md"
+  key(w, Keys.escape)
+  @test !K.tabs_dropped(w) && basename(e.buf.path) == "b.md"
+  # A click on a row shows its tab
+  key(w, Keys.tab, opt)
+  click(w, middle(rect(tree.children[3])))
+  @test basename(e.buf.path) == "c.md" && !K.tabs_dropped(w)
+  # Another key closes it, and goes on to the page
+  key(w, Keys.tab, opt)
+  key(w, Keys.right)
+  @test !K.tabs_dropped(w)
+  # In the list, the tab of the file that shows holds no files, while the sidebar's tab does
+  K.toggle_panel!(e)
+  while K.opened(e) != 1; frame(w); end
+  K.state_of(e, K.TabsState).files = true
+  key(w, Keys.tab, opt); frames(w)
+  mine = only(item for item in tree.children if item.firstchild.path == e.buf.path)
+  @test mine.firstchild.files === nothing && rect(mine).height == K.TAB_H
+  @test tab(e, "c.md").firstchild.files !== nothing
+  key(w, Keys.escape)
+  close(w)
+end
+
 @testset "⌘1 to ⌘9 show the tabs" begin
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "b.md", "c.md")

@@ -1315,10 +1315,11 @@ add_commands!("The text", [Command(:paste_copy, "Paste a block from another page
 # ⌘⌥M puts a comment on the words that are selected: see "comments in the margin"
 add_commands!("The text", [Command(:add_comment, "Put a comment on the words that are selected", :edit, "cmd+opt+m", (e, w, _) -> add_comment!(e))])
 
-# ⌘T opens a new tab, and ⌘1 to ⌘9 show the tabs: see "the files that are open, as tabs"
+# ⌘T opens a new tab, ⌘1 to ⌘9 show the tabs, and ⌥Tab drops a list of them down: see "the files that are open, as tabs"
 const TAB_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
 add_commands!("Files and windows", [
   Command(:new_tab, "Open a new tab, and find a file to show in it", :window, "cmd+t", (e, w, _) -> new_tab!(e)),
+  Command(:tabs_list, "Drop a list of all the tabs down, to go to one", :window, "opt+tab", (e, w, _) -> drop_tabs!(e)),
   (Command(Symbol(:tab_, n), "Show the $(TAB_ORDINALS[n]) tab", :window, "cmd+$n", (e, w, _) -> show_tab!(e, n)) for n in 1:9)...])
 
 "The commands that show a tab, from ⌘1 to ⌘9"
@@ -1326,6 +1327,7 @@ const TabCommand = Union{(Val{Symbol(:tab_, n)} for n in 1:9)...}
 "The palette lists the command that shows a tab only while the window has that tab"
 works_here(e, ::V) where V<:TabCommand = length(tabs(top_editor(e))) >= parse(Int, String(V.parameters[1])[5:end])
 works_here(e, ::Val{:new_tab}) = !issettings(top_editor(e))
+works_here(e, ::Val{:tabs_list}) = (t = top_editor(e); !issettings(t) && !isempty(tabs(t)))
 
 # --- commands that are functions ----------------------------------------------------------
 #

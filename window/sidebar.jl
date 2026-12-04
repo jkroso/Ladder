@@ -26,9 +26,10 @@
 @use "./recent" recent_name
 @use "./commands" TreeTook
 @use "./showed_before" ignored_shown input in_tab!
+@use "./tabs" TabsState toggle_tab_files!
 
 export COMPONENTS, LAYOUTS, PanelEdge, SIDEBAR_GUIDES, SIDEBAR_ICONS, TRAIL_ARROW, TRAIL_GAP,
-       TRAIL_PAD, TRAIL_SIZE, TrailName, chose!, go_entry!, goes, page_elsewhere, panel_edge, show_folder!, trail_names,
+       TRAIL_PAD, TRAIL_SIZE, TrailName, chose!, go_entry!, goes, panel_edge, show_folder!, trail_names,
        SidebarTree, items, files_scroll
 
 # --- the sidebar --------------------------------------------------------------------------
@@ -407,18 +408,11 @@ folder_trail(e, room) = begin
 end
 
 """
-True when a click on the name `t` goes somewhere: to a folder further up, or,
-for the sidebar's own folder, to that folder while the window shows another page.
+True when a click on the name `t` does something: a folder further up shows
+its page, and the sidebar's own folder, the last name, closes the list of
+files that the path is over. The … does nothing.
 """
-goes(t::TrailName) = !isempty(t.path) && (!t.last || page_elsewhere(editor(t)))
-
-"True when the window shows another page than the sidebar's own folder"
-page_elsewhere(e) = begin
-  d = directory(e)
-  d isa AbstractDirectory || return false
-  at = web_address(string(d.path))
-  isempty(at) ? e.buf.path != string(d.path) : web_address(e.buf.path) != at
-end
+goes(t::TrailName) = !isempty(t.path)
 
 describe(t::TrailName) =
   Box(padding(TRAIL_PAD, 1px), radius(4px), background(goes(t) && ishovered(t) ? colours.hover : clear),
@@ -426,8 +420,18 @@ describe(t::TrailName) =
 
 cursor(t::TrailName) = goes(t) ? :hand : :arrow
 
-# The folder's page shows in the tab that holds the path: see `in_tab!`
-onkey(t::TrailName, ::KeyPress{Keys.mouse_left}) = goes(t) ? (e = editor(t); in_tab!(() -> isremote(t.path) ? get_page!(e, t.path) : open_folder!(e, t.path), e); handled) : nothing
+# A folder further up shows its page in the tab that holds the path: see `in_tab!`.
+# The sidebar's own folder closes the tab's list of files, which the path shows only while it's open.
+onkey(t::TrailName, ::KeyPress{Keys.mouse_left}) = begin
+  goes(t) || return nothing
+  e = editor(t)
+  if t.last
+    state_of(e, TabsState).files && toggle_tab_files!(e)
+  else
+    in_tab!(() -> isremote(t.path) ? get_page!(e, t.path) : open_folder!(e, t.path), e)
+  end
+  handled
+end
 
 """
 Open the folder at `path` in the page: its own page, like the home folder's,

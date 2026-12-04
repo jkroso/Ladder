@@ -80,11 +80,15 @@ end
   @test length(G.state(repo).changes) == 4
 end
 
-@testset "a click on the repository's name in the sidebar shows its page, and the git button shows git's panel at the right" begin
-  # The name is the last of the trail at the top of the sidebar, and a click on it shows the folder's page
+@testset "the repository's page, and the git button shows git's panel at the right" begin
+  # The repository's name is the last of the trail at the top of the sidebar, and a click on it closes the list of files
+  was = e.buf.path
   t = trail_name(repo)
-  @test K.goes(t)
+  @test t.last && K.goes(t)
   click(middle(t))
+  @test !K.state_of(e, K.TabsState).files && e.buf.path == was
+  K.state_of(e, K.TabsState).files = true
+  K.open_folder!(e, repo); settle()
   @test e.buf.path == repo
   @test e.folder == repo
   v = e.nodes[(:repo, repo)]

@@ -78,6 +78,13 @@ tab(name) = rect(only(item for item in K.tab_tree(e).children if basename(item.f
   @test K.num(row.top) >= K.num(card.top) && K.num(row.top + row.height) <= K.num(path.top) < K.num(list.top)
   @test K.num(list.top + list.height) <= K.num(card.top + card.height) && K.num(list.left) >= K.num(card.left)
   @test K.tip(mark) == "Hide the folder's files"
+  # A click on the folder at the end of the path closes them too, and the page stays
+  last = only(n for n in values(e.nodes) if n isa K.TrailName && n.last && rect(n) !== nothing)
+  @test last.path == dir
+  click(last)
+  @test !K.state_of(e, K.TabsState).files && !listing() && basename(e.buf.path) == "a.md" && named("Tab files") === nothing
+  click(name_at())
+  @test K.state_of(e, K.TabsState).files && listing()
 end
 
 @testset "the sidebar lists the folder's files, with no headings under them" begin

@@ -131,17 +131,22 @@ field(t, k) = K.field_text(t, k)
 "The name in the trail at the top of the sidebar of the folder at `path`"
 trail_name(path) = only(n for n in values(e.nodes) if n isa K.TrailName && n.path == path && rect(n) !== nothing)
 
-@testset "the home folder is a folder like any other, and its name in the trail opens it" begin
+@testset "the home folder is a folder like any other, and its name at the end of the trail closes the list of files" begin
   @test e.folder == home
   d = K.object(e, home)
   # It has the icon of a folder, and no page of its own
   @test K.entry_icon(d) == "folder" && K.page_view(e, d) === nothing
   @test K.folder_view(e, d).bar === nothing
   frames()
-  # The sidebar's own folder is the last name of the trail. A click on it opens the folder's table.
+  # The sidebar's own folder is the last name of the trail. A click on it closes the list of files, and the page stays.
+  was = e.buf.path
   t = trail_name(home)
   @test t.last && K.goes(t)
   click(middle(t))
+  @test !K.state_of(e, K.TabsState).files && e.buf.path == was
+  K.state_of(e, K.TabsState).files = true
+  # Its page is the folder's table
+  K.open_folder!(e, home); frames()
   @test e.buf.path == home && e.folder == home
   @test e.nodes[(:folder_page, home)] isa K.FolderPage && rect(e.nodes[(:folder_table, home)]) !== nothing
   shot("folders-home")

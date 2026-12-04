@@ -2,7 +2,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect
+@use Colors: RGBA
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../files/remote" => Remote
 @use "../term/view" => Terms
@@ -25,7 +26,8 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
-       news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files
+       news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -63,7 +65,8 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
 # new tab: the window shows no file, a tab called New Tab is at the bottom of
 # the tabs, and the file finder opens. The file that you choose shows in that
 # tab. ⌘W on it closes it, and the tab that showed last shows again. ⌘1 shows
-# the first tab, ⌘2 the second, and so on to ⌘9. While ⌘ is held by itself,
+# the first tab, ⌘2 the second, and so on to ⌘9, and ⌥Tab drops a list of all
+# the tabs down from the top left: see "the tabs in a list that drops down". While ⌘ is held by itself,
 # each of the first nine tabs shows its keys at its right end, like ⌘1. They
 # show after `TAB_KEYS_WAIT`, so a quick ⌘S doesn't flash them. A file that
 # gets a new name keeps its tab, and the tab of a file that goes to the Trash
@@ -266,7 +269,7 @@ Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
             Box(width(grow=grow), height(grow=grow), describe!(item.firstchild)))
   row.from = item
   e = editor(item.firstchild)
-  item === tree.focused && !isempty(item.firstchild.path) && state_of(e, TabsState).files ||
+  item === tree.focused && tree === tab_tree(e) && !isempty(item.firstchild.path) && state_of(e, TabsState).files ||
     return Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
   Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD),
          offset_y=-TAB_CARD_EDGE, name="Tab files",
@@ -303,13 +306,15 @@ tab_folder(e, path) = !isempty(path) && !isremote(path) && tab_name(path) in sta
 
 describe(l::TabLabel) = begin
   e = editor(l)
-  shortcut = tab_keys(e, l.path)
   shows = l.path == e.buf.path
   over = Tree.hovered(l.parent)
   over && l.close === nothing && (l.close = own!(l, TabClose()))
   over && (l.close.path = l.path)
-  # The tab's own name of the folder, so the mouse over it is over this tab
-  shows && l.files === nothing && (l.files = own!(l, TabFiles()))
+  # The tab's own name of the folder, so the mouse over it is over this tab. A tab in the list that ⌥Tab drops down holds no files.
+  side = l.parent isa TabItem && l.parent.parent === tab_tree(e)
+  shows && side && l.files === nothing && (l.files = own!(l, TabFiles()))
+  # The list that ⌥Tab drops down always shows each tab's keys, like ⌘1. The sidebar shows them while ⌘ is held.
+  shortcut = side ? tab_keys(e, l.path) : tab_key(e, l.path)
   closer = over && isempty(shortcut)
   folder = tab_folder(e, l.path)
   icon = isempty(l.path) ? "plus-lg" : !isempty(web_address(l.path)) ? "globe" :
@@ -324,10 +329,10 @@ describe(l::TabLabel) = begin
         Box(label(tab_name(l.path), 14px, color=colours.ink, weight=shows ? "Semibold" : "")),
         (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...,
         tab_tally(e, l.path)...),
-      tab_line(e, l.path, shows ? l.files : nothing)...),
+      tab_line(e, l.path, shows && side ? l.files : nothing)...),
     tab_marks(e, l.path)...,
-    # While ⌘ is held, the keys that show the tab take the place of the × and the dots
-    (!isempty(shortcut) ? (Box(label(shortcut, 12px, color=colours.dim)),) :
+    # While ⌘ is held, the keys that show the tab take the place of the × and the dots. In the list that ⌥Tab drops down, they come after the dots.
+    (!isempty(shortcut) ? ((side ? () : tab_dots(e, l.path))..., Box(name="Keys", label(shortcut, 12px, color=colours.dim))) :
      # The × takes the place of the dots as the mouse comes over the tab, and nothing moves to make room for it
      closer ? (l.close,) : tab_dots(e, l.path))...)
 end
@@ -405,8 +410,10 @@ tab_keys_shown!(e) = begin
 end
 
 "The keys that show the tab of the file at `path`, like ⌘1, while the tabs show their keys, or \"\""
-tab_keys(e, path) = begin
-  state_of(e, TabsState).keys_shown || return ""
+tab_keys(e, path) = state_of(e, TabsState).keys_shown ? tab_key(e, path) : ""
+
+"The keys that show the tab of the file at `path`, like ⌘1, or \"\" for a tab after the ninth"
+tab_key(e, path) = begin
   n = findfirst(==(path), tabs(e))
   (n === nothing || n > 9) ? "" : String(strip(hint(e, Symbol(:tab_, n))))
 end
@@ -483,15 +490,20 @@ fill_tabs!(e, tree) = begin
     end
   end
   tree.focused = focused
-  empty!(s.twins)
-  if length(ts) > 1
-    seen = Set{String}()
-    for p in ts
-      n = tab_name(p)
-      n in seen ? push!(s.twins, n) : push!(seen, n)
-    end
-  end
+  find_twins!(e)
   tree
+end
+
+"Keep the names that two tabs have, so `tab_folder` can tell them apart"
+find_twins!(e) = begin
+  s = state_of(e, TabsState)
+  empty!(s.twins)
+  seen = Set{String}()
+  for p in tabs(e)
+    n = tab_name(p)
+    n in seen ? push!(s.twins, n) : push!(seen, n)
+  end
+  s.twins
 end
 
 """
@@ -553,6 +565,133 @@ tab_list(e) = begin
   list = tabs_column(tree, pad)
   (Box(width(grow=grow), height(min(needs, room)), Alignment.Start, name="Tabs", border(1px, :solid, colours.line)[:bottom],
        needs > room ? reuse!(scroll, list) : list),)
+end
+
+# --- the tabs in a list that drops down ------------------------------------------------------
+#
+# ⌥Tab drops a list of all the tabs down from the top left of the window,
+# under the button that shows the sidebar, whether the sidebar shows or not.
+# It's a quick way to go to another tab. Its rows are the sidebar's tabs, and
+# a tab in it never holds the folder's files. The name of the file that shows
+# is bold, as in the sidebar. The shaded row is the one that Return shows: it
+# starts at the tab of the file that shows. Tab, or ↓, shades the next row,
+# and ⇧Tab, or ↑, the one before, round from one end to the other, with ⌥ held
+# or not. A click on a row shows its tab. Esc, a click outside the list, or any
+# other key closes it, and that key goes on to the page.
+
+"The list of all the tabs that ⌥Tab drops down"
+@def mutable struct TabsDrop <: SemanticUI
+  top::px = 0px      # where the list's top is in the window
+  shown::String = "" # the tab of the shaded row, when it was last scrolled into sight
+end
+
+"The rows of the list that ⌥Tab drops down: a tree of the tabs of its own, apart from the sidebar's"
+drop_tree(e) = node!(() -> Tree.ListTree(guides=true, frame=false, arrows=false, onchoose=item -> drop_chosen!(e, item.firstchild.path)), e, :tabs_drop_tree)
+
+"True while the window `w` shows the list of tabs that ⌥Tab drops down"
+tabs_dropped(w) = any(p -> p.key == :tabs_drop, popups(w))
+
+const DROP_X = 6px      # between the window's left edge and the list
+const DROP_GAP = 4px    # between the bottom of the sidebar's button and the list
+const DROP_PAD = 6px    # over the list's first row and under its last
+const DROP_UNDER = 24px # the least room that the window keeps under the list
+
+"""
+Drop the list of all the tabs down from the top left of the window of `e`, or
+close it. The row of the file that shows is shaded. The settings window has no
+tabs, and a window with no tabs has no list.
+"""
+drop_tabs!(e) = begin
+  e = top_editor(e)
+  w = window_of(e)
+  (w === nothing || issettings(e) || isempty(tabs(e))) && return nothing
+  tabs_dropped(w) && return close_popup!(w, :tabs_drop)
+  tree = fill_drop!(e, drop_tree(e))
+  rows = collect(tree.children)
+  tree.focused = rows[something(findfirst(item -> item.firstchild.path == e.buf.path, rows), 1)]
+  b = get(e.nodes, :panel, nothing)   # the top bar's button that shows the sidebar
+  r = b === nothing ? nothing : rect(b)
+  top = r === nothing ? above_page(e) + DROP_GAP : r.top + r.height + DROP_GAP
+  d = node!(TabsDrop, e, :tabs_drop)
+  d.top, d.shown = top, ""
+  popup!(w, d, anchor=(DROP_X, top, 0px, 0px), placement=:below, width=panel_w(e) - 2DROP_X, key=:tabs_drop)
+  nothing
+end
+
+"Make the rows of the list that ⌥Tab drops down match the tabs. The shaded row stays on its tab while that tab is there."
+fill_drop!(e, tree) = begin
+  ts = tabs(e)
+  find_twins!(e)
+  length(tree.children) == length(ts) && all(((item, p),) -> item.firstchild.path == p, zip(tree.children, ts)) && return tree
+  was = tree.focused === nothing ? e.buf.path : tree.focused.firstchild.path
+  kept = Dict(item.firstchild.path => item for item in tree.children if item isa TabItem)
+  foreach(detach!, collect(tree.children))
+  foreach(p -> add_child!(tree, get(() -> TabItem(TabLabel(path=p)), kept, p)), ts)
+  rows = collect(tree.children)
+  at = something(findfirst(item -> item.firstchild.path == was, rows), findfirst(item -> item.firstchild.path == e.buf.path, rows), 1)
+  tree.focused = isempty(rows) ? nothing : rows[at]
+  tree
+end
+
+"Close the list that ⌥Tab dropped down, and show the tab of `path`"
+drop_chosen!(e, path) = begin
+  w = window_of(e)
+  w === nothing || close_popup!(w, :tabs_drop)
+  choose_tab!(e, path)
+end
+
+"Shade the row `by` rows on from the shaded one, round from one end of the list to the other"
+drop_step!(e, by) = begin
+  tree = drop_tree(e)
+  rows = collect(tree.children)
+  isempty(rows) && return
+  at = something(findfirst(item -> item === tree.focused, rows), 1)
+  tree.focused = rows[mod1(at + by, length(rows))]
+  nothing
+end
+
+describe(d::TabsDrop) = begin
+  e = editor(d)
+  tree = fill_drop!(e, drop_tree(e))
+  list = Column(width(grow=grow), Alignment.Start, padding(DROP_PAD - TAB_CARD_EDGE, DROP_PAD),
+                with_theme(() -> describe!(tree), panel_theme()))
+  needs = TAB_H * length(tree.children) + 2DROP_PAD
+  room = max(TAB_H + 2DROP_PAD, window_size(e)[2] - d.top - DROP_UNDER)
+  if needs > room
+    # Too many tabs for the window scroll, and the shaded row comes into sight as the keys move it
+    scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_drop_scroll)
+    at = something(findfirst(item -> item === tree.focused, collect(tree.children)), 1)
+    picked = tree.focused === nothing ? "" : tree.focused.firstchild.path
+    if d.shown != picked
+      scroll.viewport > 0px ? (scroll_into_view!(scroll, TAB_H * (at - 1), TAB_H * at + 2DROP_PAD); d.shown = picked) : redraw_in!(e, 0)
+    end
+    list = Box(width(grow=grow), height(room), reuse!(scroll, list))
+  end
+  Column(width(grow=grow), Alignment.Start, radius(10px), background(colours.panel), border(1px, :solid, colours.line), clip=true,
+         shadow(0, 4, 18, RGBA(0, 0, 0, e.theme == :night ? 0.5 : 0.14)), name="Tabs list", list)
+end
+
+# The list takes the keys that go from row to row before the page does. Esc closes it, as it closes any popup.
+onkey(d::TabsDrop, ev::KeyPress{K}) where K = begin
+  e = editor(d)
+  w = ev.window
+  K in (Keys.shft, Keys.opt, Keys.cmd, Keys.ctrl, Keys.mouse_left, Keys.mouse_right, Keys.mouse_middle, Keys.escape) && return nothing
+  held = held_keys(w)
+  free = held in (Keys(0), Keys.opt)   # ⌥ may still be down from the ⌥Tab that dropped the list
+  if K == Keys.tab && held in (Keys(0), Keys.opt, Keys.shft, Keys.opt | Keys.shft)
+    drop_step!(e, Keys.shft in held ? -1 : 1)
+  elseif (K == Keys.down || K == Keys.up) && free
+    drop_step!(e, K == Keys.down ? 1 : -1)
+  elseif K == Keys.enter && free
+    tree = drop_tree(e)
+    tree.focused === nothing || drop_chosen!(e, tree.focused.firstchild.path)
+  else
+    # Any other key closes the list, and goes on to the page
+    close_popup!(w, :tabs_drop)
+    return nothing
+  end
+  redraw_in!(e, 0)
+  handled
 end
 
 "Show the sidebar, if it's hidden, and give its list of files the keyboard. The tab of the file that shows opens to show the list."
