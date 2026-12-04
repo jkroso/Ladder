@@ -69,12 +69,12 @@ tab(name) = rect(only(item for item in K.tab_tree(e).children if basename(item.f
   card = named("Tab files")
   @test K.state_of(e, K.TabsState).files && listing() && card !== nothing
   path, list, row = named("Folder"), rect(K.file_tree(e)), tab("a.md")
-  # The tab's row stays where it was: the card's edge is outside it
+  # The tab's row stays where it was, and the card is a part of the page with its edge at the row's edge, so the tab
+  # has no more room round it than it had
   @test (row.left, row.top, row.width, row.height) == (before.left, before.top, before.width, before.height)
-  edge = K.num(row.left - card.left)
-  @test edge > 0 && K.num(row.top - card.top) ≈ edge && K.num(card.left + card.width - row.left - row.width) ≈ edge
-  # The card has as much room under its last file as over its row
-  @test K.num(card.top + card.height - list.top - list.height) ≈ edge
+  @test (card.left, card.top, card.width) == (row.left, row.top, row.width)
+  # The folder's files have a little room under them
+  @test K.num(card.top + card.height - list.top - list.height) ≈ 4
   @test K.num(row.top) >= K.num(card.top) && K.num(row.top + row.height) <= K.num(path.top) < K.num(list.top)
   @test K.num(list.top + list.height) <= K.num(card.top + card.height) && K.num(list.left) >= K.num(card.left)
   @test K.tip(mark) == "Hide the folder's files"

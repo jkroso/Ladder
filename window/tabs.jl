@@ -2,10 +2,12 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip
 @use Colors: RGBA
 @use Skia
 @use "../agent/session" PAINTING_PICTURE
+@use "github.com/jkroso/MiniFB.jl/skia" sk_color
+@use "./top_bar" bar_tint
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../files/remote" => Remote
 @use "../term/view" => Terms
@@ -29,7 +31,7 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
-       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, page_drawn!, preview_key, TabPreview, PreviewItem
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -261,21 +263,150 @@ const TAB_H = 46px
 
 TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
 
-# The list makes each tab's row `TAB_H` tall, and shades the tab of the file that shows, and the tab that the mouse is over.
-# The tab of the file that shows is a card with the folder's files under its row, while they're open.
-# The card's edge is outside the row, so the row stays where it was as the card opens: each row has
-# room at its sides for the edge, and the card goes up over the bottom of the row above it.
+# The list makes each tab's row `TAB_H` tall, and shades the tab that the mouse is over. The tab of the file that
+# shows is a part of the page: see "the tab that's a part of the page". It's a card with the folder's files under
+# its row, while they're open. The card's edge is outside the row, so the row stays where it was as the card opens:
+# each row has room at its sides for the edge, and the card goes up over the bottom of the row above it.
 Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
-  row = Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
-            background(item === tree.focused ? colours.active : Tree.hovered(item) ? colours.hover : clear),
-            Box(width(grow=grow), height(grow=grow), describe!(item.firstchild)))
-  row.from = item
   e = editor(item.firstchild)
-  item === tree.focused && !isempty(item.firstchild.path) && state_of(e, TabsState).files ||
-    return Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
-  Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD),
-         offset_y=-TAB_CARD_EDGE, name="Tab files",
-    row, tab_files(e)...)
+  active = item === tree.focused
+  card = active && !isempty(item.firstchild.path) && state_of(e, TabsState).files
+  joined = active && joins_page(e)
+  inner = Box(width(grow=grow), height(grow=grow), describe!(item.firstchild))
+  # In a card that's a part of the page, the row has the card's colour
+  row = card && joined ? Row(width(grow=grow), height(TAB_H), Alignment.Center, inner) :
+                         tab_row(active, joined, Tree.hovered(item), inner)
+  row.from = item
+  card || return Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
+  joined || return Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD),
+                          offset_y=-TAB_CARD_EDGE, name="Tab files", row, tab_files(e)...)
+  # The card is a part of the page, as the tab is: the page's colour goes out to the sidebar's edge, and the line at the
+  # edge goes round the card. Its edge is where the tab's was, so the tab has no more room round it as the card opens.
+  # The folder's files have a little room at their sides and under them.
+  body = Column(width(grow=grow), Alignment.Start, radius(6px, 0px, 0px, 6px), background(colours.bg), name="Tab files",
+                row, Column(width(grow=grow), Alignment.Start, padding(0px, TAB_CARD_EDGE, TAB_CARD_EDGE, TAB_CARD_EDGE), tab_files(e)...))
+  body.from = node!(TabCard, e, :tab_card)
+  Stack(width(grow=grow), padding(TAB_CARD_EDGE, 0px),
+        Box(width(grow=grow), height(grow=grow), background(colours.bg), offset_x=TAB_LIST_X + 4px),
+        body)
+end
+
+"The card of the tab of the file that shows, while it holds the folder's files and is a part of the page, so `rect` finds where it is"
+@def mutable struct TabCard <: SemanticUI end
+
+# --- the tab that's a part of the page ----------------------------------------------------
+#
+# The tab of the file that shows has the page's colour, out to the sidebar's
+# right edge, so the tab and the page look like one shape. The line at the
+# sidebar's edge breaks beside the tab and goes round it, with a curve where it
+# turns: see `draw(ctx, size, ui, ::Sidebar)`. Where the list of tabs scrolls,
+# the line goes round only the part of the tab that shows.
+#
+# While it holds the folder's files, the whole card is a part of the page, and
+# the line goes round the card.
+#
+# It's shaded with the sidebar's colour of the open file, as before, in two
+# cases. The first is agent mode, where the agent's pane is beside the
+# sidebar, not the page. The second is a web page that has a colour of its own.
+
+"True when the tab of the file that shows can be a part of the page: see \"the tab that's a part of the page\""
+joins_page(e) = !agent_shows(e) && bar_tint(e) === nothing
+
+const TAB_TURN = 6px   # how round the curve is where the line at the sidebar's edge turns to go round the tab of the page
+
+"""
+The row of a tab, which holds `inner`: a part of the page when `joined`, else
+shaded as the tab of the file that shows when `active`, and as a tab that the
+mouse is over when `over`.
+"""
+tab_row(active, joined, over, inner) =
+  # A second box of the page's colour, moved right after the layout, takes the tab out to the sidebar's edge,
+  # and the list stays as wide as it was. Both are under the tab's words, so they still get the clicks.
+  joined ? Stack(width(grow=grow), height(TAB_H),
+                 Box(width(grow=grow), height(grow=grow), background(colours.bg), offset_x=TAB_LIST_X + 4px),
+                 Box(width(grow=grow), height(grow=grow), radius(6px, 0px, 0px, 6px), background(colours.bg), name="Joined"),
+                 inner) :
+  Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
+      background(active ? colours.active : over ? colours.hover : clear), inner)
+
+"Where the tab that's a part of the page is in this frame, with the folder's files when they're open, or nothing"
+joined_rect(e) = begin
+  joins_page(e) || return nothing
+  item = tab_tree(e).focused
+  item === nothing && return nothing
+  !isempty(item.firstchild.path) && state_of(e, TabsState).files ? rect(node!(TabCard, e, :tab_card)) : rect(item)
+end
+
+"The part of the window that the sidebar's list of tabs shows, in the sidebar's column `col`, or nothing"
+tabs_seen(col) = begin
+  for c in col.children
+    c isa ConcreteRect && hasproperty(c.from, :name) && c.from.name == "Tabs" && return c
+  end
+  nothing
+end
+
+"Draw the path that `f` makes in the colour `c`, as a line 1px wide, or filled when `fill`"
+paint_path(f, ctx, c; fill=false) = begin
+  p = Skia.sk_path_new()
+  f(p)
+  paint = Skia.sk_paint_new()
+  Skia.sk_paint_set_antialias(paint, true)
+  Skia.sk_paint_set_color(paint, sk_color(c))
+  Skia.sk_paint_set_style(paint, Skia.sk_paint_style_t(fill ? 0 : 1))
+  fill || Skia.sk_paint_set_stroke_width(paint, 1f0)
+  Skia.sk_canvas_draw_path(ctx, p, paint)
+  Skia.sk_paint_delete(paint)
+  Skia.sk_path_delete(p)
+end
+
+"""
+The line at the sidebar's right edge, out of agent mode. Beside the tab that's
+a part of the page, it goes round the tab. The ends of the line that go round
+are cut off where the list of tabs ends, so it goes round only the part of the
+tab that shows. Agent mode has a line of its own: see `sidebar_view`.
+"""
+draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
+  e = editor(s)
+  agent_shows(e) && return nothing
+  col = isempty(ui.children) ? nothing : ui.children[1]
+  col isa ConcreteRect || return nothing
+  f(x) = Float32(num(x))
+  right = f(col.left + col.width)
+  x = right - 0.5f0
+  top, bottom = f(col.top), f(col.top + col.height)
+  t, seen = joined_rect(e), tabs_seen(col)
+  if t === nothing || seen === nothing
+    paint_path(p -> (Skia.sk_path_move_to(p, x, top); Skia.sk_path_line_to(p, x, bottom)), ctx, colours.line)
+    return nothing
+  end
+  above, under = f(seen.top), f(seen.top + seen.height)
+  paint_path(ctx, colours.line) do p
+    Skia.sk_path_move_to(p, x, top); Skia.sk_path_line_to(p, x, above)
+    Skia.sk_path_move_to(p, x, under); Skia.sk_path_line_to(p, x, bottom)
+  end
+  r, k = f(TAB_TURN), 6f0
+  high, low, left = f(t.top), f(t.top + t.height), f(t.left)
+  T, B, L = high + 0.5f0, low - 0.5f0, left + 0.5f0
+  with_clip(ctx, col.left, seen.top, col.width + 1px, seen.height) do
+    # The page's colour in the curves, where the line turns away from the sidebar's edge
+    paint_path(ctx, colours.bg, fill=true) do p
+      Skia.sk_path_move_to(p, right, T - r); Skia.sk_path_line_to(p, x, T - r)
+      Skia.sk_path_arc_to_with_points(p, x, T, x - r, T, r)
+      Skia.sk_path_line_to(p, x - r, high + 1f0); Skia.sk_path_line_to(p, right, high + 1f0); Skia.sk_path_close(p)
+      Skia.sk_path_move_to(p, right, B + r); Skia.sk_path_line_to(p, x, B + r)
+      Skia.sk_path_arc_to_with_points(p, x, B, x - r, B, r)
+      Skia.sk_path_line_to(p, x - r, low - 1f0); Skia.sk_path_line_to(p, right, low - 1f0); Skia.sk_path_close(p)
+    end
+    paint_path(ctx, colours.line) do p
+      Skia.sk_path_move_to(p, x, above - 1f0)
+      Skia.sk_path_arc_to_with_points(p, x, T, L, T, r)
+      Skia.sk_path_arc_to_with_points(p, L, T, L, B, k)
+      Skia.sk_path_arc_to_with_points(p, L, B, x, B, k)
+      Skia.sk_path_arc_to_with_points(p, x, B, x, under + 1f0, r)
+      Skia.sk_path_line_to(p, x, under + 1f0)
+    end
+  end
+  nothing
 end
 
 const TAB_CARD_PAD = 3px   # between the edge of the card of a tab that holds the folder's files and its row
@@ -855,8 +986,9 @@ sidebar_view(s::Sidebar, dark::Bool) = begin
      reuse!(e.files_scroll, list))
   end
   Row(fixed(shows), height(grow=grow), Alignment.Start, clip=true,
+    # Out of agent mode, the sidebar draws the line at its right edge, so the line can go round the tab of the page
     Column(fixed(wide), height(grow=grow), Alignment.Start, background(dark ? clear : colours.panel), name="Files",
-           border(1px, :solid, dark ? on_glass(0.1) : colours.line)[:right], offset_x=shows - wide,
+           (dark ? (border(1px, :solid, on_glass(0.1))[:right],) : ())..., offset_x=shows - wide,
       (dark ? (PaneColours(on=true, across=true),) : ())...,   # it's drawn with the panes' colours too: see `PaneColours`
       Box(width(grow=grow), height(max(above_page(e), SIDE_GAP) - (dark ? 1px : 0px))),   # under the top bar
       tabs...,

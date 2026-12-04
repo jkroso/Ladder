@@ -438,6 +438,26 @@ end
   close(w)
 end
 
+@testset "the tab of the file that shows is a part of the page" begin
+  e, w, f = window("a.md", "b.md", "c.md")
+  show!(e, w, f, "c.md", "b.md")
+  # It has the page's colour, out to the sidebar's edge, and the other tabs don't
+  joined(name) = length(drawn_at(rect(tab(e, name)), "Joined")) == 1
+  @test joined("b.md") && !joined("a.md") && !joined("c.md")
+  @test K.joined_rect(e) == rect(tab(e, "b.md"))
+  # The line at the sidebar's edge goes round it, and so it moves to the tab that shows
+  key(w, digit(2), cmd)
+  @test joined("c.md") && !joined("b.md") && K.joined_rect(e) == rect(tab(e, "c.md"))
+  # While it holds the folder's files, the line goes round the whole card, with the tab's row at its top, where it was
+  was = rect(tab(e, "c.md"))
+  K.state_of(e, K.TabsState).files = true; frames(w)
+  card, row = K.joined_rect(e), rect(tab(e, "c.md"))
+  @test card !== nothing && (row.left, row.top) == (was.left, was.top) && (card.left, card.top) == (row.left, row.top)
+  @test K.num(card.height) > K.num(row.height) + 40
+  @test !joined("c.md")
+  close(w)
+end
+
 @testset "⌘1 to ⌘9 show the tabs" begin
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "b.md", "c.md")
