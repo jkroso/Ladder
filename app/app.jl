@@ -93,20 +93,17 @@ foreach(load_icon, ["arrow-return-left", "check", "chevron-down", "chevron-right
                     "ladder", "layout-sidebar", "pause-fill", "play-fill", "record-fill", "search", "stop-fill", "text-center", "text-left",
                     "text-paragraph", "text-right", "x-lg", SIDEBAR_ICONS..., FILE_ICONS..., PLAN_ICONS..., SCHEDULE_ICONS..., BLOCK_ICONS...])
 
-# The welcome page's text, to type into while the app warms up
-const page = read(WELCOME, String)
-
 # --- what the app needs on a Mac without the source ----------------------------
 #
 # A live block names the code it uses by path, like "github.com/jkroso/UI.jl/Interface/Semantic"
 # or "./widgets.jl". Kip turns the path into a file and gives back the module it
-# loaded from that file. The app has the modules, but the files are on the Mac
-# that built it. So the app keeps the text of each file, writes the files out
-# when it opens, and tells Kip which module goes with each one.
+# loaded from that file. The app has the modules, and keeps the welcome assets
+# and compressed sources in Contents/Resources/bundle/ (outside ladder.dylib so
+# they don't bloat the sysimage or stay resident in RAM on every launch). When
+# the app opens for a new version it unpacks them and tells Kip which module
+# goes with each file.
 
 const PAGES = dirname(WELCOME)
-"The text of each of the app's own pages, by the file's place in the folder of pages. The model, the video, the recording, the plan, the table and the pictures that the pages show are here too, as the bytes of their files."
-const pages = Dict(name => read(joinpath(PAGES, name), String) for name in Facts.WELCOME_FILES)
 
 "The `user/repo/file` that a file Kip got from GitHub has there, or nothing for any other file. A file of Ladder's own has a place too, so that the app can show the code that draws a thing."
 place(path) = begin
@@ -127,9 +124,9 @@ place(path) = begin
   nothing
 end
 
-"Each file Kip loaded from a GitHub repo: where it is on this Mac, its place in the repo and its text"
-const sources = [(path, place(path), read(path, String)) for path in keys(Kip.modules)
-                 if isabspath(path) && isfile(path) && place(path) !== nothing]
+"Each file Kip loaded from a GitHub repo: where it was on the build Mac and its place in the repo (contents live in Contents/Resources/bundle/sources.tar.gz)"
+const source_map = Tuple{String,String}[(path, place(path)) for path in keys(Kip.modules)
+                                        if isabspath(path) && isfile(path) && place(path) !== nothing]
 "The registered packages that were loaded by a GitHub path, as `user/repo`"
 const packages = [joinpath(m[1], m[2]) for m in (match(r"^github\.com/([^/]+)/([^/@]+)", k) for k in keys(Kip.modules)) if m !== nothing]
 "The Julia files that the pages load, and where each one was when the app was built"
@@ -144,26 +141,72 @@ const ladder_command = read(Facts.CLI_FILE, String)
 "SHA-256 stamp of all bundled sources, welcome pages, and CLI script; if dir/.unpacked matches, unpack skips all disk reads"
 const UNPACK_STAMP = begin
   ctx = SHA.SHA256_CTX()
-  for (_, at, text) in sort(sources, by=x -> x[2])
+  for (old, at) in sort(source_map, by=last)
     SHA.update!(ctx, codeunits(at)); SHA.update!(ctx, UInt8[0])
-    SHA.update!(ctx, codeunits(text)); SHA.update!(ctx, UInt8[0])
+    SHA.update!(ctx, read(old)); SHA.update!(ctx, UInt8[0])
   end
   for p in sort(packages)
     SHA.update!(ctx, codeunits(p)); SHA.update!(ctx, UInt8[0])
   end
-  for (name, text) in sort!(collect(pages), by=first)
+  for name in sort!(collect(Facts.WELCOME_FILES))
     SHA.update!(ctx, codeunits(name)); SHA.update!(ctx, UInt8[0])
-    SHA.update!(ctx, codeunits(text)); SHA.update!(ctx, UInt8[0])
+    SHA.update!(ctx, read(joinpath(PAGES, name))); SHA.update!(ctx, UInt8[0])
   end
   SHA.update!(ctx, codeunits(ladder_command))
   bytes2hex(SHA.digest!(ctx))
 end
+
+"Where the app bundle's staged welcome files and sources live (Contents/Resources/bundle), or nothing outside a bundle"
+bundle_dir() = begin
+  app_res = normpath(joinpath(Sys.BINDIR, "..", "Resources", "bundle"))
+  isdir(app_res) && return app_res
+  env_res = get(ENV, "APP_BUNDLE_DIR", "")
+  !isempty(env_res) && isdir(env_res) && return env_res
+  nothing
+end
+
+"Read the raw bytes of a bundled welcome page or asset from Contents/Resources/bundle/welcome (or the source tree when unbundled)"
+read_welcome_file(name) = begin
+  res = bundle_dir()
+  if res !== nothing
+    f = joinpath(res, "welcome", name)
+    isfile(f) && return read(f)
+  end
+  read(joinpath(PAGES, name))
+end
+
+"Copy welcome assets and pack bundled Kip sources as sources.tar.gz into `dest` for Contents/Resources/bundle"
+stage_bundle!(dest) = begin
+  welcome_dst = joinpath(dest, "welcome")
+  for name in Facts.WELCOME_FILES
+    out = joinpath(welcome_dst, name)
+    mkpath(dirname(out))
+    cp(joinpath(PAGES, name), out; force=true)
+  end
+  src_stage = mktempdir()
+  try
+    for (old, at) in source_map
+      out = joinpath(src_stage, at)
+      mkpath(dirname(out))
+      cp(old, out; force=true)
+    end
+    run(`/usr/bin/tar -czf $(joinpath(dest, "sources.tar.gz")) -C $src_stage .`)
+  finally
+    rm(src_stage, recursive=true, force=true)
+  end
+  nothing
+end
+
+building && haskey(ENV, "APP_BUNDLE_DIR") && stage_bundle!(ENV["APP_BUNDLE_DIR"])
 
 "Ladder's folder for its own files"
 support() = Facts.support_dir()
 
 "Write `text` to `file` unless it holds that already"
 put(file, text) = (isfile(file) && read(file, String) == text) || (mkpath(dirname(file)); write(file, text))
+
+"Write raw `bytes` to `file` unless it holds them already"
+put_bytes(file, bytes::Vector{UInt8}) = (isfile(file) && read(file) == bytes) || (mkpath(dirname(file)); write(file, bytes))
 
 """
 Write the pages and the source files into `dir`, and tell Kip to look there.
@@ -187,8 +230,15 @@ unpack(dir) = begin
           isfile(joinpath(env, "Project.toml")) &&
           isfile(joinpath(welcome, "welcome.md"))
   if !fresh
-    for (_, at, text) in sources
-      put(joinpath(repos, at), text)
+    res = bundle_dir()
+    tarball = res === nothing ? "" : joinpath(res, "sources.tar.gz")
+    if isfile(tarball)
+      mkpath(repos)
+      run(`/usr/bin/tar -xzf $tarball -C $repos`)
+    else
+      for (old, at) in source_map
+        put_bytes(joinpath(repos, at), read(old))
+      end
     end
     # Kip loads a registered package by name if its folder has a Project.toml with a name
     foreach(p -> put(joinpath(repos, p, "Project.toml"), "name = \"$(splitext(basename(p))[1])\"\n"), packages)
@@ -201,20 +251,25 @@ unpack(dir) = begin
     proj = joinpath(env, "Project.toml")
     existing = isfile(proj) ? read(proj, String) : nothing
     put(proj, app_env_project(; existing, registered=BUILTIN_REGISTERED))
-    for (name, text) in pages
+    welcome_names = Set(Facts.WELCOME_FILES)
+    for name in Facts.WELCOME_FILES
+      data = read_welcome_file(name)
       file, was = joinpath(welcome, name), joinpath(dir, "written", name)
       # Leave a page alone if you changed it and this version's page is the one it wrote before
-      (isfile(file) && isfile(was) && read(was, String) == text) && continue
-      put(file, text)
-      put(was, text)
+      (isfile(file) && isfile(was) && read(was) == data) && continue
+      put_bytes(file, data)
+      put_bytes(was, data)
     end
     # A page that moved, like a page of the settings, leaves the place that an older version wrote it to
-    for (folder, _, names) in walkdir(joinpath(dir, "written")), n in names
-      was = joinpath(folder, n)
-      name = relpath(was, joinpath(dir, "written"))
-      haskey(pages, name) && continue
-      file = joinpath(welcome, name)
-      (!isfile(file) || read(file) == read(was)) && (rm(file, force=true); rm(was))
+    written_dir = joinpath(dir, "written")
+    if isdir(written_dir)
+      for (folder, _, names) in walkdir(written_dir), n in names
+        was = joinpath(folder, n)
+        name = relpath(was, written_dir)
+        name in welcome_names && continue
+        file = joinpath(welcome, name)
+        (!isfile(file) || read(file) == read(was)) && (rm(file, force=true); rm(was))
+      end
     end
     # The command for the terminal is in a folder that the user's PATH can name, as the welcome page says
     command = joinpath(dir, "bin", Facts.PROGRAM)
@@ -225,7 +280,7 @@ unpack(dir) = begin
   mkpath(extensions)
   migrate_extensions!(repos, extensions)
   repos_real = realpath(repos)
-  for (old, at, _) in sources
+  for (old, at) in source_map
     file = joinpath(repos_real, at)
     Kip.modules[file] = Kip.modules[old]
     # A method names its file as it was on the Mac that built the app. This says where the file is here.
@@ -320,7 +375,7 @@ is all still there.
 """
 warm_up() = begin
   dir = mktempdir()
-  write(joinpath(dir, "welcome.md"), page)
+  write(joinpath(dir, "welcome.md"), read_welcome_file("welcome.md"))
   write(joinpath(dir, "notes.md"), "# Notes\n\nSome text.\n")
   e = build_editor(joinpath(dir, "welcome.md"))
   # A word that's spelt wrong adds items to the page's menu, and the clicks below count on where its items are

@@ -652,6 +652,20 @@ close!(v::DesignView) = begin
   v.model = nothing
   over = pop!(v.parts, :over, nothing)
   over === nothing || GLs.drop!(over)
+  v.stage isa GLs.Stage && GLs.drop!(v.stage)
+  v.stage = nothing
+  delete!(v.parts, :stage_for)
+  delete!(v.parts, :direct)
+  delete!(v.parts, :direct_gpu)
+  if v.image !== nothing
+    v.image.image == C_NULL || (Skia.sk_image_unref(v.image.image); v.image.image = C_NULL)
+    v.image.of = nothing
+    v.image = nothing
+  end
+  empty!(v.data)
+  empty!(v.regions)
+  empty!(v.faces)
+  empty!(v.spots)
   nothing
 end
 
@@ -3702,26 +3716,34 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
     # Where a section cuts a body, the face of the cut shows, hatched as SolidCraft hatches it
     capped = section === nothing ? nothing : (section.origin, section.normal)
     hatch = section === nothing || !section.hatch ? 0.0 : 7.0 * dense
-    if shot.of != of
-      list = things(v, area, dense, t)
-      if direct
-        GLs.picture!(v.stage, w, h, v.eye, list, c.back; reach=far(v), cut=cuts(v), capped, hatch, read=false)
-        shot.image == C_NULL || (Skia.sk_image_unref(shot.image); shot.image = C_NULL)
-      else
-        pixels = GLs.picture!(v.stage, w, h, v.eye, list, c.back; reach=far(v), cut=cuts(v), capped, hatch)
-        shot.image == C_NULL || Skia.sk_image_unref(shot.image)
-        info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, w, h))
-        GC.@preserve info pixels begin
-          data = Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4w * h))
-          shot.image = Skia.sk_image_new_raster_data(info, data, Csize_t(4w))
-          Skia.sk_data_unref(data)
+    if shot.of != of || (direct && (shot.image == C_NULL || get(v.parts, :direct_gpu, nothing) !== gpu))
+      if shot.of != of
+        list = things(v, area, dense, t)
+        if direct
+          GLs.picture!(v.stage, w, h, v.eye, list, c.back; reach=far(v), cut=cuts(v), capped, hatch, read=false)
+          shot.image == C_NULL || (Skia.sk_image_unref(shot.image); shot.image = C_NULL)
+          shot.image = lent_image(v, gpu, w, h)
+          v.parts[:direct_gpu] = gpu
+        else
+          pixels = GLs.picture!(v.stage, w, h, v.eye, list, c.back; reach=far(v), cut=cuts(v), capped, hatch)
+          shot.image == C_NULL || Skia.sk_image_unref(shot.image)
+          info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, w, h))
+          GC.@preserve info pixels begin
+            data = Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4w * h))
+            shot.image = Skia.sk_image_new_raster_data(info, data, Csize_t(4w))
+            Skia.sk_data_unref(data)
+          end
+          delete!(v.parts, :direct_gpu)
         end
+        shot.of = of
+      else
+        shot.image == C_NULL || (Skia.sk_image_unref(shot.image); shot.image = C_NULL)
+        shot.image = lent_image(v, gpu, w, h)
+        v.parts[:direct_gpu] = gpu
       end
-      shot.of = of
     end
   end
-  # The picture of a stage that shares the window's context is lent to Skia for this frame only
-  image = direct && shot.of !== nothing ? lent_image(v, gpu, w, h) : direct ? C_NULL : shot.image
+  image = shot.image
   # A design that's only shown in a page stops inside its line and its round corners
   framed = v.readonly && !v.fill
   clip = C_NULL
@@ -3739,8 +3761,6 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
     to = Ref(Skia.sk_rect_t(Float32(v.area[1]), Float32(v.area[2]), Float32(v.area[1] + v.area[3]), Float32(v.area[2] + v.area[4])))
     sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0), Skia.SK_FILTER_MODE_LINEAR, Skia.SK_MIPMAP_MODE_NONE))
     Ink.painted(p -> Skia.sk_canvas_draw_image_rect(ctx, image, from, to, sampling, p, Skia.SRC_RECT_CONSTRAINT_FAST), colorant"white")
-    # Skia holds on to what it draws until the frame is done, so the lent image can go now
-    direct && Skia.sk_image_unref(image)
   end
   if v.readonly
     # Only the origin's point is drawn over the picture of a design that's only shown, and the point that a turn goes round
@@ -3784,12 +3804,18 @@ stage!(v::DesignView, share) = begin
   # A picture for a file, like the one that an agent looks at, has no context to share. It keeps the stage that the window's frames
   # use, and reads its pixels back.
   if v.stage === nothing || (v.stage !== false && had != share && share != C_NULL)
+    v.stage isa GLs.Stage && GLs.drop!(v.stage)
     stage = share == C_NULL ? nothing : GLs.Stage(share)
     v.parts[:direct] = stage !== nothing
     v.stage = stage !== nothing ? stage : something(GLs.Stage(), false)
     v.parts[:stage_for] = share
     over = pop!(v.parts, :over, nothing)
     over === nothing || GLs.drop!(over)
+    delete!(v.parts, :direct_gpu)
+    if v.image !== nothing
+      v.image.image == C_NULL || (Skia.sk_image_unref(v.image.image); v.image.image = C_NULL)
+      v.image.of = nothing
+    end
   end
   v.stage !== false && share != C_NULL && get(v.parts, :direct, false) === true
 end

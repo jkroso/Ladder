@@ -1009,7 +1009,7 @@ else
       end
       try
         frame(w)
-        gpus[objectid(w)] = GPU(gr, target, surface, (W, H))
+        gpus[objectid(w)] = GPU(gr, target, surface, (W, H), 0.0)
         direct = drawn()
         @test v.parts[:direct] === true          # the stage shares the window's context
         # Without the window's own context the stage reads its picture back, and Skia draws the bytes. The stage stays the one
@@ -1020,7 +1020,7 @@ else
         @test v.stage === shared
         @test count(i -> abs(Int(direct[i]) - Int(read_back[i])) > 3, eachindex(direct)) == 0
         # The picture follows the eye
-        gpus[objectid(w)] = GPU(gr, target, surface, (W, H))
+        gpus[objectid(w)] = GPU(gr, target, surface, (W, H), 0.0)
         eye = v.eye
         v.eye = Scenes.Eye(eye.target, eye.turn + 30, eye.tilt, eye.distance, eye.wide)
         turned = drawn()

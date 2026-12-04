@@ -195,21 +195,27 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   ENV["KIP_FROZEN"] = "1"
   ENV["KIP_DIR"] = package_links(packages)
   ENV["APP_REGISTERED"] = registered_manifest_uuids(project)
+  bundle_stage = mktempdir()
+  ENV["APP_BUNDLE_DIR"] = bundle_stage
   changed = uncommitted(packages)
   isempty(changed) || println("Building with the changes that aren't committed in ", join(changed, ", ", " and "))
 
   options = threads === nothing ? Dict{String,String}() : Dict("threads" => threads)
-  build_time = @elapsed begin
-    image = ImageRecipe(output_type=imaged ? "--output-sysimage" : "--output-exe", file=entry, project=project, cpu_target=cpu,
-                        trim_mode="no", julia_args=["--strip-$s" for s in strips], jl_options=imaged ? Dict{String,String}() : options)
-    # The image goes in lib, beside Julia's own libraries, and Julia's other libraries are in lib/julia
-    link = LinkRecipe(image_recipe=image, outname=joinpath(bundle, imaged ? program * ".dylib" : program), rpath=imaged ? "." : "@bundle")
-    compile_products(image)
-    # JuliaC links in a few lines of C that set Julia's options again as the image loads. That drops the
-    # program that the starter gave with -e, and the starter gives the options itself.
-    imaged && filter!(o -> !occursin("jl-options", o), image.extra_objects)
-    link_products(link)
-    bundle_products(BundleRecipe(link_recipe=link, output_dir=bundle))
+  build_time = try
+    @elapsed begin
+      image = ImageRecipe(output_type=imaged ? "--output-sysimage" : "--output-exe", file=entry, project=project, cpu_target=cpu,
+                          trim_mode="no", julia_args=["--strip-$s" for s in strips], jl_options=imaged ? Dict{String,String}() : options)
+      # The image goes in lib, beside Julia's own libraries, and Julia's other libraries are in lib/julia
+      link = LinkRecipe(image_recipe=image, outname=joinpath(bundle, imaged ? program * ".dylib" : program), rpath=imaged ? "." : "@bundle")
+      compile_products(image)
+      # JuliaC links in a few lines of C that set Julia's options again as the image loads. That drops the
+      # program that the starter gave with -e, and the starter gives the options itself.
+      imaged && filter!(o -> !occursin("jl-options", o), image.extra_objects)
+      link_products(link)
+      bundle_products(BundleRecipe(link_recipe=link, output_dir=bundle))
+    end
+  finally
+    delete!(ENV, "APP_BUNDLE_DIR")
   end
 
   # A Mac app is a folder with the program in Contents/MacOS. The program looks
@@ -221,8 +227,13 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   rm(bundle)
   imaged && starter!(contents, program, threads)
   foreach(h -> cp(h, joinpath(contents, "MacOS", basename(h))), helpers)
+  mkpath(joinpath(contents, "Resources"))
+  if isdir(bundle_stage) && !isempty(readdir(bundle_stage))
+    mv(bundle_stage, joinpath(contents, "Resources", "bundle"))
+  else
+    rm(bundle_stage, recursive=true, force=true)
+  end
   if icon !== nothing
-    mkpath(joinpath(contents, "Resources"))
     make_icns(icon, joinpath(contents, "Resources", "AppIcon.icns"))
     plist = "  <key>CFBundleIconFile</key><string>AppIcon</string>\n" * plist
   end
@@ -261,7 +272,7 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   println("\nBuilt in ", round(build_time / 60, digits=1), " minutes with cpu=$cpu strip=$(join(strips, ','))",
           prune ? " pruned" : "")
   println(app, ": ", mb(disk_size(app)))
-  for part in ("MacOS/$program", "lib", "share", (imaged ? ("lib/$program.dylib", "libexec") : ())...)
+  for part in ("MacOS/$program", "lib", "Resources", "share", (imaged ? ("lib/$program.dylib", "libexec") : ())...)
     println("  ", rpad(part, 18), lpad(mb(disk_size(joinpath(contents, part))), 10))
   end
   app

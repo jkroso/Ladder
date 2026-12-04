@@ -150,6 +150,7 @@ mutable struct Kept
   buffer::UInt32
   count::Int32
   used::Int
+  faces::Dict{Int,NTuple{2,Int32}}
 end
 
 mutable struct Stage
@@ -163,6 +164,9 @@ mutable struct Stage
   msdepth::UInt32
   solid::UInt32          # the two programs
   lines::UInt32
+  cap_vao::UInt32        # reusable 2-triangle quad for section caps
+  cap_vbo::UInt32
+  cap_buf::Vector{Float32}
   kept::Dict{Any,Kept}
   frame::Int
   pixels::Vector{UInt8}
@@ -342,7 +346,7 @@ Stage(share::Ptr{Cvoid}=C_NULL) = begin
   (failed == 0 && ctx[] != C_NULL) || return nothing
   # A context that was destroyed can leave its address to this one, with places of uniforms that aren't this one's
   filter!(p -> p.first[1] != ctx[], PLACES)
-  s = Stage(ctx[], 0, 0, 0, 0, 0, 0, 0, 0, 0, Dict{Any,Kept}(), 0, UInt8[])
+  s = Stage(ctx[], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[])
   was = current()
   setcurrent(s.cgl)
   try
@@ -351,18 +355,32 @@ Stage(share::Ptr{Cvoid}=C_NULL) = begin
   finally
     setcurrent(was)
   end
-  finalizer(s) do s
-    s.cgl == C_NULL && return
-    vaos = UInt32[k.vao for k in values(s.kept)]
-    vbos = UInt32[k.buffer for k in values(s.kept)]
-    lock(GOING)
-    push!(GONE_STAGES, (s.cgl, s.fbo, s.colour, s.msfbo, s.mscolour, s.msdepth, s.solid, s.lines, vaos, vbos))
-    unlock(GOING)
-    s.cgl = C_NULL
-    s.fbo = s.colour = s.msfbo = s.mscolour = s.msdepth = s.solid = s.lines = 0
-    empty!(s.kept)
-  end
+  finalizer(retire!, s)
 end
+
+"List `s`'s GL objects and context to be deleted by `destroy_gone!`. Safe in a finalizer."
+retire!(s::Stage) = begin
+  s.cgl == C_NULL && return nothing
+  vaos = UInt32[k.vao for k in values(s.kept)]
+  vbos = UInt32[k.buffer for k in values(s.kept)]
+  s.cap_vao == 0 || push!(vaos, s.cap_vao)
+  s.cap_vbo == 0 || push!(vbos, s.cap_vbo)
+  lock(GOING)
+  c = s.cgl
+  if c != C_NULL
+    push!(GONE_STAGES, (c, s.fbo, s.colour, s.msfbo, s.mscolour, s.msdepth, s.solid, s.lines, vaos, vbos))
+    s.cgl = C_NULL
+    s.fbo = s.colour = s.msfbo = s.mscolour = s.msdepth = s.solid = s.lines = s.cap_vao = s.cap_vbo = 0
+    s.wide = s.high = 0
+    empty!(s.kept)
+    empty!(s.pixels)
+  end
+  unlock(GOING)
+  nothing
+end
+
+"Let go of `s`'s GL objects and context and delete them now"
+drop!(s::Stage) = (retire!(s); destroy_gone!(); nothing)
 
 "Give the stage a picture of `w` by `h` pixels"
 size!(s::Stage, w, h) = begin
@@ -382,7 +400,6 @@ size!(s::Stage, w, h) = begin
   glBindFramebuffer(GL_FRAMEBUFFER, s.msfbo)
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, s.mscolour)
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, s.msdepth)
-  resize!(s.pixels, 4w * h)
   nothing
 end
 
@@ -437,7 +454,14 @@ kept!(s::Stage, t) = begin
         glEnableVertexAttribArray(i - 1)
         glVertexAttribPointer(i - 1, n, GL_FLOAT, GL_FALSE, 28, Ptr{Cvoid}(from))
       end
-      k = Kept(vao, buffer, length(t.data) ÷ 7, s.frame)
+      nverts = length(t.data) ÷ 7
+      faces = Dict{Int,NTuple{2,Int32}}()
+      for v in 0:3:nverts-3
+        f = round(Int, t.data[7v + 7])
+        prev = get(faces, f, nothing)
+        faces[f] = prev === nothing ? (Int32(v), Int32(3)) : (prev[1], Int32(v + 3) - prev[1])
+      end
+      k = Kept(vao, buffer, nverts, s.frame, faces)
     elseif t isa Sheet
       # As a solid's corners are, each with a way of facing and a face that the shader makes no use of
       n = length(t.data) ÷ 3
@@ -451,7 +475,7 @@ kept!(s::Stage, t) = begin
         glEnableVertexAttribArray(i - 1)
         glVertexAttribPointer(i - 1, m, GL_FLOAT, GL_FALSE, 28, Ptr{Cvoid}(from))
       end
-      k = Kept(vao, buffer, n, s.frame)
+      k = Kept(vao, buffer, n, s.frame, Dict{Int,NTuple{2,Int32}}())
     else
       # Each line is two triangles, whose six corners each know both ends of the line
       n = length(t.data) ÷ 6
@@ -466,7 +490,7 @@ kept!(s::Stage, t) = begin
         glEnableVertexAttribArray(i - 1)
         glVertexAttribPointer(i - 1, m, GL_FLOAT, GL_FALSE, 32, Ptr{Cvoid}(from))
       end
-      k = Kept(vao, buffer, 6n, s.frame)
+      k = Kept(vao, buffer, 6n, s.frame, Dict{Int,NTuple{2,Int32}}())
     end
     s.kept[t.key] = k
   end
@@ -533,19 +557,23 @@ draw!(s::Stage, t::Solid, mvp, look, lift, cut=UNCUT) = begin
     # A face with a colour of its own is drawn again in that colour, just in front of the body's
     depth!(p, lift, 0.5f0, 0.5f0)
     for (face, colour) in t.painted
+      span = get(k.faces, face, nothing)
+      span === nothing && continue
       glUniform4f(uniform(p, "tint"), colour...)
       glUniform1f(uniform(p, "only"), Float32(face))
-      glDrawArrays(GL_TRIANGLES, 0, k.count)
+      glDrawArrays(GL_TRIANGLES, span[1], span[2])
     end
   end
   # A face with a colour over its own is drawn once more, in front of both
   glDepthMask(GL_FALSE)
   depth!(p, lift)
   for (face, colour) in t.lit
+    span = get(k.faces, face, nothing)
+    span === nothing && continue
     glUniform4f(uniform(p, "tint"), colour...)
     glUniform1f(uniform(p, "only"), Float32(face))
     glUniform1f(uniform(p, "plain"), 0.55f0)
-    glDrawArrays(GL_TRIANGLES, 0, k.count)
+    glDrawArrays(GL_TRIANGLES, span[1], span[2])
   end
   glDepthMask(GL_TRUE)
 end
@@ -641,19 +669,31 @@ cap!(s::Stage, t::Solid, mvp, look, lift, cut::Cutting, target, reach) = begin
   glUniform4fv(uniform(p, "cuts"), 2, plane_numbers([c for c in cut.list if c !== cut.capped]))
   glUniform2f(uniform(p, "cap"), 1f0, cut.hatch)
   glUniform4f(uniform(p, "tint"), (t.colour[1:3] .* 0.8f0)..., 1f0)
-  square = square_on(origin, n, target, reach)
-  q = kept!(s, Solid((:cap, square), square, (0f0, 0f0, 0f0, 1f0)))
-  glBindVertexArray(q.vao)
-  glDrawArrays(GL_TRIANGLES, 0, q.count)
+  square_on!(s.cap_buf, origin, n, target, reach)
+  if s.cap_vao == 0
+    s.cap_vao = made(glGenVertexArrays)
+    s.cap_vbo = made(glGenBuffers)
+    glBindVertexArray(s.cap_vao)
+    glBindBuffer(GL_ARRAY_BUFFER, s.cap_vbo)
+    for (i, (m, from)) in enumerate(((3, 0), (3, 12), (1, 24)))
+      glEnableVertexAttribArray(i - 1)
+      glVertexAttribPointer(i - 1, m, GL_FLOAT, GL_FALSE, 28, Ptr{Cvoid}(from))
+    end
+  else
+    glBindVertexArray(s.cap_vao)
+    glBindBuffer(GL_ARRAY_BUFFER, s.cap_vbo)
+  end
+  glBufferData(GL_ARRAY_BUFFER, sizeof(s.cap_buf), s.cap_buf, GL_DYNAMIC_DRAW)
+  glDrawArrays(GL_TRIANGLES, 0, 6)
   glDisable(GL_STENCIL_TEST)
 end
 
 """
-Two triangles that make a square on the plane through `origin` that faces
-`n`, `reach` from its middle to each side, round the point of the plane
-nearest `target`: corners as a `Solid` has them
+Fill `data` (42 Float32s) with two triangles that make a square on the plane
+through `origin` that faces `n`, `reach` from its middle to each side, round
+the point of the plane nearest `target`: corners as a `Solid` has them
 """
-square_on(origin, n, target, reach) = begin
+square_on!(data::Vector{Float32}, origin, n, target, reach) = begin
   middle = target .- n .* dot(target .- origin, n)
   # Two ways along the plane, at right angles
   other = abs(n[1]) < 0.9 ? (1.0, 0.0, 0.0) : (0.0, 1.0, 0.0)
@@ -662,12 +702,18 @@ square_on(origin, n, target, reach) = begin
   w = (n[2] * u[3] - n[3] * u[2], n[3] * u[1] - n[1] * u[3], n[1] * u[2] - n[2] * u[1])
   r = 1.05 * reach
   corner(a, b) = middle .+ u .* (a * r) .+ w .* (b * r)
-  data = Float32[]
+  nf = Float32.(n)
+  at = 0
   for c in (corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, -1), corner(1, 1), corner(-1, 1))
-    append!(data, Float32.(c)); append!(data, Float32.(n)); push!(data, 0f0)
+    data[at+1], data[at+2], data[at+3] = Float32(c[1]), Float32(c[2]), Float32(c[3])
+    data[at+4], data[at+5], data[at+6] = nf[1], nf[2], nf[3]
+    data[at+7] = 0f0
+    at += 7
   end
   data
 end
+
+square_on(origin, n, target, reach) = square_on!(Vector{Float32}(undef, 42), origin, n, target, reach)
 
 """
 Draw `things` as the eye `e` sees them, in a picture of `w` by `h` pixels on
@@ -735,6 +781,7 @@ picture!(s::Stage, w::Int, h::Int, e::Eye, things, background; reach=1000.0, cut
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s.fbo)
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST)
     if read
+      length(s.pixels) == 4w * h || resize!(s.pixels, 4w * h)
       glBindFramebuffer(GL_READ_FRAMEBUFFER, s.fbo)
       glPixelStorei(GL_PACK_ALIGNMENT, 4)
       glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, s.pixels)

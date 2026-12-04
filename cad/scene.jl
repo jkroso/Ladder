@@ -39,6 +39,28 @@ struct Edge
   points::Vector{Vec3}
   faces::NTuple{2,Int}
   closed::Bool
+  low::Vec3
+  high::Vec3
+end
+
+Edge(points::Vector{Vec3}, faces::NTuple{2,Int}, closed::Bool) = begin
+  low = isempty(points) ? (0.0, 0.0, 0.0) : reduce((a, b) -> min.(a, b), points)
+  high = isempty(points) ? (0.0, 0.0, 0.0) : reduce((a, b) -> max.(a, b), points)
+  Edge(points, faces, closed, low, high)
+end
+
+"One node of a flat binary bounding-volume hierarchy over a shape's triangles"
+struct BVHNode
+  low::Vec3
+  high::Vec3
+  left::Int32   # child index when count == 0, else 1-based start in `order`
+  count::Int32  # 0 for interior node (right child is left + 1), > 0 for leaf
+end
+
+"Bounding-volume hierarchy built lazily for raycasts on complex shapes"
+struct BVH
+  nodes::Vector{BVHNode}
+  order::Vector{Int32}
 end
 
 "A body as triangles, with its faces and its edges"
@@ -52,7 +74,12 @@ struct Shape
   edges::Vector{Edge}
   low::Vec3                          # the corners of the box round it
   high::Vec3
+  bvh::Base.RefValue{Union{Nothing,BVH}}
 end
+
+Shape(name::String, points::Vector{Vec3}, normals::Vector{Vec3}, triangles::Vector{NTuple{3,Int}},
+      face::Vector{Int}, flat::Vector{Bool}, edges::Vector{Edge}, low::Vec3, high::Vec3) =
+  Shape(name, points, normals, triangles, face, flat, edges, low, high, Ref{Union{Nothing,BVH}}(nothing))
 
 "The middle of an edge, along its length: SolidCraft picks an edge by a point on it"
 middle(e::Edge) = begin
@@ -405,28 +432,159 @@ meets(o::Vec3, d::Vec3, a::Vec3, b::Vec3, c::Vec3) = begin
   t > 1e-9 ? t : Inf
 end
 
-"Does the line from `o` the way `d` go through the box from `low` to `high`?"
-through(o::Vec3, d::Vec3, low::Vec3, high::Vec3) = begin
+"Distance along `(o, d)` where it enters the box `(low, high)` if within `limit`, or Inf"
+through_t(o::Vec3, d::Vec3, low::Vec3, high::Vec3, limit::Float64) = begin
   near, far = -Inf, Inf
   for k in 1:3
-    if abs(d[k]) < 1e-12
-      (o[k] < low[k] - 1e-9 || o[k] > high[k] + 1e-9) && return false
+    dk = d[k]
+    if abs(dk) < 1e-12
+      (o[k] < low[k] - 1e-9 || o[k] > high[k] + 1e-9) && return Inf
     else
-      a, b = (low[k] - o[k]) / d[k], (high[k] - o[k]) / d[k]
+      invd = 1.0 / dk
+      a, b = (low[k] - o[k]) * invd, (high[k] - o[k]) * invd
       near, far = max(near, min(a, b)), min(far, max(a, b))
     end
   end
-  far >= max(near, 0.0) - 1e-9
+  (far >= max(near, 0.0) - 1e-9 && near <= limit + 1e-9) ? max(near, 0.0) : Inf
+end
+
+"Does the line from `o` the way `d` go through the box from `low` to `high`?"
+through(o::Vec3, d::Vec3, low::Vec3, high::Vec3) = isfinite(through_t(o, d, low, high, Inf))
+
+const BVH_MIN_TRIS = 32
+const BVH_LEAF_SIZE = 8
+
+"Build or fetch the lazy triangle BVH of `s` (nothing for small shapes)"
+bvh_of(s::Shape) = begin
+  length(s.triangles) <= BVH_MIN_TRIS && return nothing
+  cached = s.bvh[]
+  cached === nothing || return cached
+  n = length(s.triangles)
+  tlow = Vector{Vec3}(undef, n)
+  thigh = Vector{Vec3}(undef, n)
+  tmid = Vector{Vec3}(undef, n)
+  pts = s.points
+  @inbounds for i in 1:n
+    t = s.triangles[i]
+    a, b, c = pts[t[1]], pts[t[2]], pts[t[3]]
+    lo = min.(min.(a, b), c)
+    hi = max.(max.(a, b), c)
+    tlow[i] = lo
+    thigh[i] = hi
+    tmid[i] = (lo .+ hi) .* 0.5
+  end
+  order = Int32[Int32(i) for i in 1:n]
+  nodes = BVHNode[BVHNode(s.low, s.high, Int32(1), Int32(n))]
+  sizehint!(nodes, max(1, (2n) ÷ BVH_LEAF_SIZE))
+  build_bvh!(nodes, order, tlow, thigh, tmid, 1, 1, n)
+  tree = BVH(nodes, order)
+  s.bvh[] = tree
+  tree
+end
+
+build_bvh!(nodes::Vector{BVHNode}, order::Vector{Int32}, tlow::Vector{Vec3}, thigh::Vector{Vec3}, tmid::Vector{Vec3},
+           idx::Int, first::Int, last::Int) = begin
+  count = last - first + 1
+  lo, hi = (Inf, Inf, Inf), (-Inf, -Inf, -Inf)
+  clo, chi = (Inf, Inf, Inf), (-Inf, -Inf, -Inf)
+  @inbounds for i in first:last
+    ti = order[i]
+    lo = min.(lo, tlow[ti])
+    hi = max.(hi, thigh[ti])
+    m = tmid[ti]
+    clo = min.(clo, m)
+    chi = max.(chi, m)
+  end
+  if count <= BVH_LEAF_SIZE
+    @inbounds nodes[idx] = BVHNode(lo, hi, Int32(first), Int32(count))
+    return
+  end
+  ex = (chi[1] - clo[1], chi[2] - clo[2], chi[3] - clo[3])
+  ax = ex[1] >= ex[2] ? (ex[1] >= ex[3] ? 1 : 3) : (ex[2] >= ex[3] ? 2 : 3)
+  if ex[ax] < 1e-12
+    @inbounds nodes[idx] = BVHNode(lo, hi, Int32(first), Int32(count))
+    return
+  end
+  mid = 0.5 * (clo[ax] + chi[ax])
+  i, j = first, last
+  @inbounds while i <= j
+    if tmid[order[i]][ax] < mid
+      i += 1
+    else
+      order[i], order[j] = order[j], order[i]
+      j -= 1
+    end
+  end
+  split = (i <= first || i > last) ? (first + (count >> 1)) : i
+  left_idx = length(nodes) + 1
+  push!(nodes, BVHNode(lo, hi, Int32(0), Int32(0)))
+  push!(nodes, BVHNode(lo, hi, Int32(0), Int32(0)))
+  @inbounds nodes[idx] = BVHNode(lo, hi, Int32(left_idx), Int32(0))
+  build_bvh!(nodes, order, tlow, thigh, tmid, left_idx, first, split - 1)
+  build_bvh!(nodes, order, tlow, thigh, tmid, left_idx + 1, split, last)
+  nothing
+end
+
+"Squared distance from point `p` to the box `(low, high)` (0 if inside)"
+box_dist_sq(p::Vec3, low::Vec3, high::Vec3) = begin
+  dx = p[1] < low[1] ? low[1] - p[1] : p[1] > high[1] ? p[1] - high[1] : 0.0
+  dy = p[2] < low[2] ? low[2] - p[2] : p[2] > high[2] ? p[2] - high[2] : 0.0
+  dz = p[3] < low[3] ? low[3] - p[3] : p[3] > high[3] ? p[3] - high[3] : 0.0
+  dx * dx + dy * dy + dz * dz
 end
 
 "The nearest thing of `shapes` that the line of sight `(o, d)` meets, or nothing. `shown` says which of them show."
 hit(shapes, (o, d); shown=s -> true) = begin
   best = nothing
+  best_far = Inf
+  stack = Int32[]
+  sizehint!(stack, 64)
   for (n, s) in enumerate(shapes)
-    (shown(s) && through(o, d, s.low, s.high)) || continue
-    for (i, t) in enumerate(s.triangles)
-      far = meets(o, d, s.points[t[1]], s.points[t[2]], s.points[t[3]])
-      far < (best === nothing ? Inf : best.far) && (best = Hit(n, i, s.face[i], o .+ d .* far, far))
+    (shown(s) && isfinite(through_t(o, d, s.low, s.high, best_far))) || continue
+    tree = bvh_of(s)
+    if tree === nothing
+      for (i, t) in enumerate(s.triangles)
+        far = meets(o, d, s.points[t[1]], s.points[t[2]], s.points[t[3]])
+        if far < best_far
+          best_far = far
+          best = Hit(n, i, s.face[i], o .+ d .* far, far)
+        end
+      end
+    else
+      nodes, order, tris, pts = tree.nodes, tree.order, s.triangles, s.points
+      empty!(stack)
+      push!(stack, Int32(1))
+      @inbounds while !isempty(stack)
+        node = nodes[pop!(stack)]
+        if node.count > 0
+          first = Int(node.left)
+          for k in first:(first + Int(node.count) - 1)
+            i = Int(order[k])
+            t = tris[i]
+            far = meets(o, d, pts[t[1]], pts[t[2]], pts[t[3]])
+            if far < best_far
+              best_far = far
+              best = Hit(n, i, s.face[i], o .+ d .* far, far)
+            end
+          end
+        else
+          li = node.left
+          ri = li + Int32(1)
+          tl = through_t(o, d, nodes[li].low, nodes[li].high, best_far)
+          tr = through_t(o, d, nodes[ri].low, nodes[ri].high, best_far)
+          if isfinite(tl) && isfinite(tr)
+            if tl <= tr
+              push!(stack, ri); push!(stack, li)
+            else
+              push!(stack, li); push!(stack, ri)
+            end
+          elseif isfinite(tl)
+            push!(stack, li)
+          elseif isfinite(tr)
+            push!(stack, ri)
+          end
+        end
+      end
     end
   end
   best
@@ -440,21 +598,55 @@ the triangle whose middle is nearest.
 face_at(s::Shape, p::Vec3) = begin
   best, found = Inf, 0
   near, nearest = Inf, 0
-  for (i, t) in enumerate(s.triangles)
-    a, b, c = s.points[t[1]], s.points[t[2]], s.points[t[3]]
+  tol = 1e-3 * max(len(s.high .- s.low), 1e-9)
+  check_tri(i) = begin
+    @inbounds t = s.triangles[i]
+    @inbounds a, b, c = s.points[t[1]], s.points[t[2]], s.points[t[3]]
     d = len((a .+ b .+ c) ./ 3 .- p)
     d < near && ((near, nearest) = (d, i))
     n = cross(b .- a, c .- a)
     area = dot(n, n)
-    area < 1e-18 && continue
+    area < 1e-18 && return
     # Where the point is in the triangle, as three shares that add up to 1
     u = dot(cross(b .- p, c .- p), n) / area
     v = dot(cross(c .- p, a .- p), n) / area
-    (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) && continue
+    (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) && return
     off = abs(dot(p .- a, n)) / sqrt(area)
     off < best && ((best, found) = (off, i))
   end
-  i = found == 0 || best > 1e-3 * max(len(s.high .- s.low), 1e-9) ? nearest : found
+  tree = bvh_of(s)
+  if tree === nothing
+    for i in eachindex(s.triangles)
+      check_tri(i)
+    end
+  else
+    nodes, order = tree.nodes, tree.order
+    eps_pad = 1e-5 * max(len(s.high .- s.low), 1.0)
+    stack = Int32[Int32(1)]
+    sizehint!(stack, 64)
+    @inbounds while !isempty(stack)
+      node = nodes[pop!(stack)]
+      limit = (found != 0 && best <= tol ? best : max(near, tol)) + eps_pad
+      box_dist_sq(p, node.low, node.high) > limit * limit && continue
+      if node.count > 0
+        first = Int(node.left)
+        for k in first:(first + Int(node.count) - 1)
+          check_tri(Int(order[k]))
+        end
+      else
+        li = node.left
+        ri = li + Int32(1)
+        dl = box_dist_sq(p, nodes[li].low, nodes[li].high)
+        dr = box_dist_sq(p, nodes[ri].low, nodes[ri].high)
+        if dl <= dr
+          push!(stack, ri); push!(stack, li)
+        else
+          push!(stack, li); push!(stack, ri)
+        end
+      end
+    end
+  end
+  i = found == 0 || best > tol ? nearest : found
   i == 0 ? 0 : s.face[i]
 end
 
@@ -488,17 +680,21 @@ edge_at(shapes, e::Eye, size, px, front; reach=6.0, shown=s -> true) = begin
   for (n, s) in enumerate(shapes)
     (!isempty(s.edges) && shown(s) && near(see, s.low, s.high, px, best)) || continue
     for (k, edge) in enumerate(s.edges)
+      (length(edge.points) >= 2 && near(see, edge.low, edge.high, px, best)) || continue
       a = see(edge.points[1])
       for i in 1:length(edge.points)-1
         b = see(edge.points[i+1])
         if a[3] > 0 && b[3] > 0
-          d, _ = off(px, a, b)
-          if d < best
-            # Far things look smaller, so halfway along the line as it shows isn't halfway along the edge.
-            # The point of the edge is the one nearest the line of sight.
-            p = closest(edge.points[i], edge.points[i+1], sight)
-            # An edge at the back of a body is hidden by the face in front of it
-            see(p)[3] <= limit && ((best, found) = (d, (n, k, p)))
+          if min(a[1], b[1]) - best <= px[1] <= max(a[1], b[1]) + best &&
+             min(a[2], b[2]) - best <= px[2] <= max(a[2], b[2]) + best
+            d, _ = off(px, a, b)
+            if d < best
+              # Far things look smaller, so halfway along the line as it shows isn't halfway along the edge.
+              # The point of the edge is the one nearest the line of sight.
+              p = closest(edge.points[i], edge.points[i+1], sight)
+              # An edge at the back of a body is hidden by the face in front of it
+              see(p)[3] <= limit && ((best, found) = (d, (n, k, p)))
+            end
           end
         end
         a = b
