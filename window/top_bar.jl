@@ -7,7 +7,7 @@
 @use "../blocks/sheet" parts
 @use "../web/browser" => Browsers
 @use "github.com/jkroso/URI.jl/FS" AbstractDirectory
-@use Colors: @colorant_str, RGBA
+@use Colors: @colorant_str, RGB, RGBA
 @use "../base" exports...
 @use "./fill_view" filled
 @use "../blocks/sketch_view" exports...
@@ -60,7 +60,7 @@ bar_tint(e) = begin
   was = bar.tint
   was !== nothing && was[1] === p && was[2] == s && return was[3]
   c = Browsers.tint(b)
-  tint = c === nothing ? nothing : RGBA(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255, 1.0)
+  tint = c === nothing ? nothing : RGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255)
   bar.tint = (p, s, tint)
   tint
 end
@@ -71,7 +71,7 @@ how_light(c) = (k = convert(RGBA{Float64}, c); 0.2126k.r + 0.7152k.g + 0.0722k.b
 "The colour `share` of the way from `a` to `b`"
 blended(a, b, share) = begin
   x, y = convert(RGBA{Float64}, a), convert(RGBA{Float64}, b)
-  RGBA(x.r + (y.r - x.r) * share, x.g + (y.g - x.g) * share, x.b + (y.b - x.b) * share, 1.0)
+  RGB(x.r + (y.r - x.r) * share, x.g + (y.g - x.g) * share, x.b + (y.b - x.b) * share)
 end
 
 "The colours of the top bar over a web page: see `tint_colours!`"

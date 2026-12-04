@@ -136,6 +136,8 @@ end
 "True when `b` shows the structured `:text` representation of a PDF file (form fields and page text)."
 pdf_text(b::Buffer) = b.view == :text && lowercase(splitext(b.path)[2]) == ".pdf" && isfile(b.path)
 
+const EDITABLE_TEXT_CACHE = Dict{String,Tuple{Float64,Int64,Bool}}()
+
 """
 True when the page changes the text of the file at `path`, as code, while it
 shows the file's text: any file of text of up to `MOST_PAGE` bytes, like
@@ -152,7 +154,15 @@ editable_text(path) = begin
   s = stat(path)   # the page asks each frame, so the disk is asked once
   isfile(s) || return false
   n = filesize(s)
-  n == 0 || (n <= MOST_PAGE && text_file(path))
+  n == 0 && return true
+  n > MOST_PAGE && return false
+  mt = s.mtime
+  hit = get(EDITABLE_TEXT_CACHE, path, nothing)
+  hit !== nothing && hit[1] == mt && hit[2] == n && return hit[3]
+  ok = text_file(path)
+  length(EDITABLE_TEXT_CACHE) > 256 && empty!(EDITABLE_TEXT_CACHE)
+  EDITABLE_TEXT_CACHE[String(path)] = (mt, n, ok)
+  ok
 end
 
 """

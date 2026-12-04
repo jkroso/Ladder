@@ -620,7 +620,7 @@ scrub_for_image!() = begin
   scrub_names!(PicturesMod, (:none, :sizes, :open_pdfs, :open_pdf_order, :PICTURE_LRU, :PICTURE_SLOTS))
   PicturesMod.PICTURE_BYTES[] = 0
   scrub_names!(MediaViewMod, (:table_files, :downloads, :video_words, :recorders, :transcriptions, :transcribed, :HTML_RUNS))
-  scrub_names!(BufferMod, (:READ, :TEXT_READ, :FOLDER_PAGES, :PAGE_MODULES, :fetches, :MATTER_TITLES, :MATTER_CARDS, :OPENS))
+  scrub_names!(BufferMod, (:READ, :TEXT_READ, :FOLDER_PAGES, :PAGE_MODULES, :fetches, :MATTER_TITLES, :MATTER_CARDS, :OPENS, :EDITABLE_TEXT_CACHE))
   GuardMod.reset_caches!()
   lock(() -> empty!(SandboxMod.SANDBOXES), SandboxMod.SANDBOXES_LOCK)
   scrub!(SumFunctionsMod.SUM_FUNCTIONS)
@@ -650,6 +650,7 @@ scrub_for_image!() = begin
   scrub!(FacesMod.capitals)
   scrub!(FacesMod.font_weights)
   scrub_names!(LookMod, (:measured, :drawable, :stand_ins, :one_wide))
+  LookMod.measured_count[] = 0
   LookMod.__init__()
   empty!(problems)
   empty!(SANDBOX_ASKS)

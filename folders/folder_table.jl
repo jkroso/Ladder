@@ -93,6 +93,10 @@ end
   parts::Dict{Any,Any} = Dict{Any,Any}()         # the menu, and its orders and kinds
   kindof::Dict{String,String} = Dict{String,String}()   # what macOS called the kind of each thing, by its path
   bytes::Int = -1                                # what the folder holds, at any depth, hidden files too, or -1 while that isn't known
+  items_ver::Int = 0
+  all_known::Bool = false
+  view_key::Any = nothing
+  view_items::Vector{FolderItem} = FolderItem[]
 end
 
 "The heading of a column of a folder's table. A click on it opens the column's menu."
@@ -156,7 +160,8 @@ folder_items!(e, t::FolderTable) = begin
   paths = String[joinpath(t.path, o.path.name) for o in found]
   # What the table leaves out, like hidden files, still counts in the folder's size. With a folder in it that
   # isn't read, like ~/Library, that size is never known, so its hidden folders, like ~/.julia, aren't read for it.
-  out = try setdiff(readdir(t.path, join=true), paths) catch; String[] end
+  path_set = Set(paths)
+  out = try String[p for p in readdir(t.path, join=true) if !(p in path_set)] catch; String[] end
   whole = !any(Folders.unread, [paths; out])
   stats = whole ? [(p, try lstat(p) catch; nothing end) for p in out] : []
   out_folders = [p for (p, st) in stats if st !== nothing && isdir(st)]
@@ -179,6 +184,8 @@ folder_items!(e, t::FolderTable) = begin
   known = whole && all(it -> it.sized, t.items) && all(p -> haskey(bytes, p), out_folders)
   t.bytes = !known ? -1 : sum(it -> it.size, t.items, init=0) + sum(p -> bytes[p], out_folders, init=0) +
                           sum(((p, st),) -> st === nothing || isdir(st) ? 0 : Int(st.size), stats, init=0)
+  t.all_known = all(it -> it.sized && it.known, t.items)
+  t.items_ver += 1
   t.items
 end
 
@@ -532,12 +539,27 @@ cursor(::TableRow) = :hand
 "What the table says of the size of `it`: nothing for a folder that Ladder doesn't read, like ~/Library"
 size_cell(it::FolderItem) = it.sized ? Zips.size_words(it.size) : Folders.unread(it.path) ? "" : "Reading…"
 
+"Cached sorted and filtered items for `t` so mouse moves and redraws don't re-sort or re-parse filters every frame."
+folder_view_items(t::FolderTable) = begin
+  wl, wh = field_text(t, :when_lo), field_text(t, :when_hi)
+  bucket = (isempty(wl) && isempty(wh)) ? 0 : floor(Int, time() / 30)
+  key = (t.items_ver, t.sort, t.desc, isempty(t.kinds) ? UInt(0) : hash(t.kinds),
+         field_text(t, :name), field_text(t, :size_lo), field_text(t, :size_hi), wl, wh, bucket)
+  if t.view_key == key
+    return t.view_items
+  end
+  items = folder_filtered(t, folder_sorted(t))
+  t.view_key = key
+  t.view_items = items
+  items
+end
+
 describe(t::FolderTable) = begin
   e = editor(t)
   folder_items!(e, t)
-  redraw_in!(e, 1)   # the folder is read again each second, so a new file gets its row
+  redraw_in!(e, t.all_known ? 4.0 : 1.0)   # 1s while folder sizes load, 4s once settled
   isempty(t.items) && (empty!(t.shown); return Column(width(grow=grow), Alignment.Start, name="Table", page_note("This folder is empty.")))
-  items = folder_filtered(t, folder_sorted(t))
+  items = folder_view_items(t)
   shown = t.every ? items : items[1:min(FOLDER_ROWS_FIRST, end)]
   t.shown = [it.path for it in shown]
   more = length(items) - length(shown)

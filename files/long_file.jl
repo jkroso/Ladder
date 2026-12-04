@@ -135,8 +135,7 @@ file_lines(e, b::Buffer) = begin
   was, before = kept isa Laid ? (kept.items, kept.lines) : (Item[], String[])
   ks, lines = kinds(b), b.lines
   n = length(lines)
-  items = Vector{Item}(undef, n)
-  n == 0 && return items
+  n == 0 && return Item[]
   # Every line of a file is a line of code in the file's language, so one face and one height do for all
   f = face(e, ks[1])
   lh = code_size(e) * 1.5 / CODE_SCALE
@@ -149,6 +148,30 @@ file_lines(e, b::Buffer) = begin
   laid = get(e.flows, (:opens, key), nothing)
   laid_at::Vector{Char} = kept isa Laid && laid isa Opens ? laid.at : Char[]
   recoloured(it, i) = all(vl -> length(vl.segs) == 1, it.content.lines) ? it : Item(i, i, it.top, it.tall, quick_line(e, lines[i], ks[i], i, f, lh, wide))
+  # O(1) in-place fast path when line count, changed-span total height, and surrounding string-open state are unchanged
+  if kept isa Laid && n == m && length(was) == n && head + tail < n &&
+     length(laid_at) == n && same_chars(at, 1, laid_at, 1, head) && same_chars(at, n - tail + 1, laid_at, n - tail + 1, tail)
+    top = head > 0 ? was[head].top + was[head].tall : 0px
+    old_span_end = was[n - tail].top + was[n - tail].tall
+    new_items = Item[]
+    sizehint!(new_items, n - tail - head)
+    for i in head+1:n-tail
+      fl = quick_line(e, lines[i], ks[i], i, f, lh, wide)
+      high = tall(fl)
+      push!(new_items, Item(i, i, top, high, fl))
+      top += high
+    end
+    if top == old_span_end
+      for (idx, i) in enumerate(head+1:n-tail)
+        @inbounds was[i] = new_items[idx]
+        @inbounds before[i] = lines[i]
+      end
+      e.flows[key] = Laid(b.version, before, was)
+      e.flows[(:opens, key)] = Opens(b.path, b.view, b.version, String[], Line[], at)
+      return was
+    end
+  end
+  items = Vector{Item}(undef, n)
   top = 0px
   copyto!(items, 1, was, 1, head)
   h = min(head, length(laid_at))

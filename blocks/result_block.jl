@@ -74,10 +74,13 @@ push!(BLOCK_ICONS, "code-square")
   aspect::Float64 = 0.0                    # its width over its height, from its line `aspect:`, or 0 when it has none
   named::String = ""                       # the name of the file that it runs, as it's written, or "" when the block holds the code
   file::String = ""                        # that file's whole path, as `view_target` gives it
+  source_code::String = ""                 # cached join(source, "\n") for inline blocks
   code::String = ""                        # the code that ran last
   saved::Float64 = 0.0                     # when the file had been saved, as the last run found it
   seen::Int = -1                           # `sums_run` when the page's sums were last read
   sums::Any = nothing                      # the page's sums as they were then: see `page_sums`
+  filtered_sums::Any = nothing             # cached filtered sums for the last seen sums_run
+  filtered_seen::Int = -2                  # sums_run when filtered_sums was computed
   wanted::Set{Symbol} = Set{Symbol}()      # the names of sums that its file's code uses: see `used_names`
   follow::Set{Symbol} = Set{Symbol}()      # the names that the sums which follow what its code gives give: see `followers`
   given::Any = nothing                     # the sums, and how many times the page's code had run, when the code last ran
@@ -119,8 +122,10 @@ reread!(v::ResultBlock, lines) = begin
   said = filter(!isnothing, view_setting.(v.settings))
   v.aspect = isempty(said) ? 0.0 : aspect_of(last(said)[2])
   v.source = [i in set ? "" : String(l) for (i, l) in enumerate(lines)]
+  v.source_code = join(v.source, "\n")
   v.named = result_named(v.source)
   v.file = isempty(v.named) ? "" : view_target(editor(v), [v.named])
+  v.filtered_seen = -2
   v
 end
 
@@ -276,6 +281,7 @@ end
 forget_followers!(v::ResultBlock) = begin
   e = editor(v)
   sums, v.follow = followers(e, v.code)
+  v.filtered_seen = -2
   for (code, n) in sums
     key = (:inline, e.buf.path, code, n)
     get(e.nodes, key, nothing) isa Union{Tuple,Shown} && delete!(e.nodes, key)
@@ -334,17 +340,33 @@ number that you drag.
 result!(v::ResultBlock, e) = begin
   finish!(v)
   # The sums run as their lines are laid out, so `sums_run` says when they may have changed
-  v.seen == sums_run[] || (v.seen = sums_run[]; v.sums = page_sums(e))
+  sums_changed = v.seen != sums_run[]
+  sums_changed && (v.seen = sums_run[]; v.sums = page_sums(e); v.filtered_seen = -2)
   v.task === nothing || (redraw_in!(v, 0.05); return v)
   ours = isempty(v.file)
   saved = ours ? 0.0 : mtime(v.file)
-  code = ours ? join(v.source, "\n") : saved == v.saved ? v.code : read(v.file, String)
+  code = ours ? v.source_code : saved == v.saved ? v.code : read(v.file, String)
   # A file gets the sums whose names its code uses, and runs again only when one of those changes
-  ours || code == v.code && v.given !== nothing || (v.wanted = used_names(code))
-  # The sums that follow what the code gives change after each run, and don't make it run again
-  sums = ours ? filter(((k, _),) -> !(k in v.follow), v.sums) : filter(((k, _),) -> k in v.wanted, v.sums)
-  given = (sums, isempty(e.buf.path) ? 0 : get(PAGE_RUNS, page_key(e.buf.path), 0))
+  if !ours && (code != v.code || v.given === nothing)
+    v.wanted = used_names(code)
+    v.filtered_seen = -2
+  end
+  # Fast path: skip filtering sums when nothing changed since last run
+  runs = isempty(e.buf.path) ? 0 : get(PAGE_RUNS, page_key(e.buf.path), 0)
   new = v.given === nothing || code != v.code || saved != v.saved
+  if !new && v.filtered_seen == v.seen && v.given[2] == runs
+    return v
+  end
+  # The sums that follow what the code gives change after each run, and don't make it run again
+  sums = if v.filtered_seen == v.seen && v.filtered_sums !== nothing
+    v.filtered_sums
+  else
+    fs = ours ? filter(((k, _),) -> !(k in v.follow), v.sums) : filter(((k, _),) -> k in v.wanted, v.sums)
+    v.filtered_sums = fs
+    v.filtered_seen = v.seen
+    fs
+  end
+  given = (sums, runs)
   (new || given != v.given) || return v
   # The page's code made the names that the code uses. A page from somebody else runs none.
   m = try
@@ -389,7 +411,8 @@ result_content(v::ResultBlock, e) = begin
             !v.ready ? Box(padding(4px, 6px), label("Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
             v.node !== nothing ? v.node : note(v.text, colours.ink)
   isempty(v.named) && return Column(block_look()..., padding(6px), name="Result", content)
-  about = v.named * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", mtime(v.file))
+  ts = v.saved > 0 ? v.saved : mtime(v.file)
+  about = v.named * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", ts)
   Column(block_look()..., padding(6px), child_gap=8px, name="Result", content, Box(padding(4px, 0px), label(about, 12px, color=colours.dim)))
 end
 

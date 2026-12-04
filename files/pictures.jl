@@ -362,6 +362,39 @@ pdf_size(path::AbstractString, n::Integer) = begin
 end
 
 """
+Render a part of page `n` of the PDF file at `path` directly into `out::Vector{UInt32}`
+(length >= `w * h`, BGRA premultiplied) without allocating an extra CoreGraphics buffer
+or copying rows. Returns `true` on success.
+"""
+pdf_part_into!(out::Vector{UInt32}, path::AbstractString, n::Integer, k::Real, x::Real, y::Real, w::Integer, h::Integer)::Bool = begin
+  (w > 0 && h > 0 && k > 0 && length(out) >= Int(w) * Int(h)) || return false
+  found = pdf_box(pdf(path), n)
+  found === nothing && return false
+  page, pw, ph = found
+  with_pool() do
+    colours = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), Object, ())
+    # 8 bits for each of blue, green, red and alpha, in that order. 2 says that alpha is in the highest byte, and 8192 that the low byte comes first.
+    paper = GC.@preserve out ccall((:CGBitmapContextCreate, CoreGraphics), Object, (Object, Csize_t, Csize_t, Csize_t, Csize_t, Object, UInt32),
+                  pointer(out), w, h, 8, 4 * Int(w), colours, 2 | 8192)
+    release(colours)
+    paper == C_NULL && return false
+    GC.@preserve out begin
+      ccall((:CGContextSetRGBFillColor, CoreGraphics), Cvoid, (Object, Float64, Float64, Float64, Float64), paper, 1.0, 1.0, 1.0, 1.0)
+      ccall((:CGContextFillRect, CoreGraphics), Cvoid, (Object, Rect), paper, (0.0, 0.0, Float64(w), Float64(h)))
+      # macOS measures up from the bottom, so the part's bottom edge is what's put at the bottom of the pixels
+      ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (Object, Float64, Float64), paper, -Float64(x), h + Float64(y) - ph * k)
+      ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (Object, Float64, Float64), paper, Float64(k), Float64(k))
+      place = ccall((:CGPDFPageGetDrawingTransform, CoreGraphics), NTuple{6,Float64}, (Object, Int32, Rect, Int32, Bool),
+                    page, 1, (0.0, 0.0, pw, ph), 0, true)
+      ccall((:CGContextConcatCTM, CoreGraphics), Cvoid, (Object, NTuple{6,Float64}), paper, place)
+      ccall((:CGContextDrawPDFPage, CoreGraphics), Cvoid, (Object, Object), paper, page)
+      release(paper)
+    end
+    true
+  end
+end
+
+"""
 A part of page `n` of the PDF file at `path`, as pixels. The page is drawn `k`
 pixels to the point, on white paper. The part starts `x` pixels from the left
 of that drawing and `y` from its top, and is `w` pixels wide and `h` tall. Each
@@ -370,35 +403,8 @@ nothing when the page can't be drawn.
 """
 pdf_part(path::AbstractString, n::Integer, k::Real, x::Real, y::Real, w::Integer, h::Integer) = begin
   (w > 0 && h > 0 && k > 0) || return nothing
-  found = pdf_box(pdf(path), n)
-  found === nothing && return nothing
-  page, pw, ph = found
-  with_pool() do
-    colours = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), Object, ())
-    # 8 bits for each of blue, green, red and alpha, in that order. 2 says that alpha is in the highest byte, and 8192 that the low byte comes first.
-    paper = ccall((:CGBitmapContextCreate, CoreGraphics), Object, (Object, Csize_t, Csize_t, Csize_t, Csize_t, Object, UInt32),
-                  C_NULL, w, h, 8, 0, colours, 2 | 8192)
-    release(colours)
-    paper == C_NULL && return nothing
-    ccall((:CGContextSetRGBFillColor, CoreGraphics), Cvoid, (Object, Float64, Float64, Float64, Float64), paper, 1.0, 1.0, 1.0, 1.0)
-    ccall((:CGContextFillRect, CoreGraphics), Cvoid, (Object, Rect), paper, (0.0, 0.0, Float64(w), Float64(h)))
-    # macOS measures up from the bottom, so the part's bottom edge is what's put at the bottom of the pixels
-    ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (Object, Float64, Float64), paper, -Float64(x), h + Float64(y) - ph * k)
-    ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (Object, Float64, Float64), paper, Float64(k), Float64(k))
-    place = ccall((:CGPDFPageGetDrawingTransform, CoreGraphics), NTuple{6,Float64}, (Object, Int32, Rect, Int32, Bool),
-                  page, 1, (0.0, 0.0, pw, ph), 0, true)
-    ccall((:CGContextConcatCTM, CoreGraphics), Cvoid, (Object, NTuple{6,Float64}), paper, place)
-    ccall((:CGContextDrawPDFPage, CoreGraphics), Cvoid, (Object, Object), paper, page)
-    from = Ptr{UInt32}(ccall((:CGBitmapContextGetData, CoreGraphics), Ptr{Cvoid}, (Object,), paper))
-    row = Int(ccall((:CGBitmapContextGetBytesPerRow, CoreGraphics), Csize_t, (Object,), paper)) ÷ 4
-    out = Vector{UInt32}(undef, w * h)
-    # A row of macOS's pixels can be longer than the part is wide
-    for r in 0:h-1
-      unsafe_copyto!(pointer(out, r * w + 1), from + 4r * row, w)
-    end
-    release(paper)
-    out
-  end
+  out = Vector{UInt32}(undef, Int(w) * Int(h))
+  pdf_part_into!(out, path, n, k, x, y, w, h) ? out : nothing
 end
 
 # --- the lines of a page of a PDF file ------------------------------------------------

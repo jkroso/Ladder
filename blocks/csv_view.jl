@@ -1204,6 +1204,19 @@ end
 live(e, code::String) = begin
   key = (:live, e.buf.path, code)
   node = get!(e.nodes, key) do
+    n_live = 0
+    for k in keys(e.nodes)
+      k isa Tuple && length(k) == 3 && k[1] === :live && k[2] == e.buf.path && (n_live += 1)
+    end
+    if n_live > 32
+      kept = IdSet{Any}()
+      for item in e.layout
+        item.flow isa Live && push!(kept, item.flow.node)
+      end
+      for (k, v) in collect(e.nodes)
+        k isa Tuple && length(k) == 3 && k[1] === :live && k[2] == e.buf.path && k != key && !(v in kept) && delete!(e.nodes, k)
+      end
+    end
     shown = Shown(value=evaluate(e, code))
     shown.value isa SemanticUI && own!(shown, shown.value)
     old = pop!(e.nodes, (:replaced, key), nothing)

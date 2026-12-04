@@ -234,7 +234,7 @@ code!(marks, chars, lang, i, close=nothing, left=Ref('\0')) = begin
       i = j + 1
     elseif isletter(c) || c == '_' || (c == '@' && i < n && isletter(chars[i+1]))
       j = namend(chars, lang, i)
-      word = String(chars[i:j])
+      word = slice_str(chars, i, j)
       kind = word in lang.keywords ? :keyword :
              word in lang.literals ? :number :
              c == '@' || (j < n && chars[j+1] == '(') ? :call :
@@ -323,33 +323,33 @@ So it is for a session of Julia's REPL and for a shell: see "what Julia's REPL
 shows" and "shells".
 """
 left_open(text::AbstractString, name::AbstractString, open::Char='\0') =
-  stateful(name) || occursin("\"\"\"", text) || occursin("'''", text) ? last(read_line(text, name, open)) : open
+  stateful(name) || occursin("\"\"\"", text) || occursin("'''", text) ? last(read_line(text, name, open, false)) : open
 
 "The parts of the line `text`, and what `left_open` says of it"
-read_line(text, name, open) = begin
+read_line(text, name, open, want_tokens::Bool=true) = begin
   if ishtml(name)
     chars = collect(text)
     marks = Tuple{Int,Int,Symbol}[]
     left = html!(marks, chars, open)
-    return (marked(chars, marks), left)
+    return (want_tokens ? marked(chars, marks) : Token[], left)
   end
   isrepl(name) && return repl_line(text, name, open)
-  isdiff(name) && return (diff_line(text), '\0')
-  iscut(name) && return (cut_line(text), '\0')
+  isdiff(name) && return (want_tokens ? diff_line(text) : Token[], '\0')
+  iscut(name) && return (want_tokens ? cut_line(text) : Token[], '\0')
   isshell(name) && return shell_line(text, name, open)
   if iscss(name)
     chars = collect(text)
     marks = Tuple{Int,Int,Symbol}[]
     # Nothing open, '\0', is the same as being among the rules
     left = css!(marks, chars, 1, length(chars), open in CSS_OPENS ? open : IN_STYLE, Symbol(lowercase(name)))
-    return (marked(chars, marks), left == IN_STYLE ? '\0' : left)
+    return (want_tokens ? marked(chars, marks) : Token[], left == IN_STYLE ? '\0' : left)
   end
   if bykate(name)
     marks, left = kate_line(text, name, open)
-    return (marked(collect(text), marks), left)
+    return (want_tokens ? marked(collect(text), marks) : Token[], left)
   end
   lang = get(LANGUAGES, lowercase(name), nothing)
-  lang === nothing && return ([Token(0, String(text), :plain)], '\0')
+  lang === nothing && return (want_tokens ? [Token(0, String(text), :plain)] : Token[], '\0')
   chars = collect(text)
   marks = Tuple{Int,Int,Symbol}[]
   left = Ref('\0')
@@ -360,7 +360,7 @@ read_line(text, name, open) = begin
     i > length(chars) + 1 && (left[] = open)
   end
   i <= length(chars) && code!(marks, chars, lang, i, nothing, left)
-  (marked(chars, marks), left[])
+  (want_tokens ? marked(chars, marks) : Token[], left[])
 end
 
 # --- HTML ---------------------------------------------------------------------------------
@@ -1353,16 +1353,45 @@ shell!(marks, chars, i, close=nothing, command=true) = begin
   n + 1
 end
 
+"Build a `String` from `chars[a:b]` without allocating an intermediate `Vector{Char}` slice."
+slice_str(chars::Vector{Char}, a::Int, b::Int) = begin
+  a > b && return ""
+  # Compute UTF-8 byte count in one pass and write directly into a fresh String
+  nb = 0
+  @inbounds for k in a:b
+    nb += ncodeunits(chars[k])
+  end
+  buf = Base.StringVector(nb)
+  pos = 1
+  @inbounds for k in a:b
+    c = chars[k]
+    u = reinterpret(UInt32, c)
+    if u < 0x80000000
+      buf[pos] = (u >> 24) % UInt8
+      pos += 1
+    else
+      nc = ncodeunits(c)
+      buf[pos] = (u >> 24) % UInt8
+      nc >= 2 && (buf[pos + 1] = (u >> 16) % UInt8)
+      nc >= 3 && (buf[pos + 2] = (u >> 8) % UInt8)
+      nc == 4 && (buf[pos + 3] = u % UInt8)
+      pos += nc
+    end
+  end
+  String(buf)
+end
+
 "The tokens of the characters `chars`, which have the marks `marks`"
 marked(chars, marks) = begin
   out = Token[]
+  sizehint!(out, 2 * length(marks) + 1)
   plain = 1                         # the first character that isn't in a token yet
   for (i, j, kind) in marks
-    plain < i && push!(out, Token(plain - 1, String(chars[plain:i-1]), :plain))
-    push!(out, Token(i - 1, String(chars[i:j]), kind))
+    plain < i && push!(out, Token(plain - 1, slice_str(chars, plain, i - 1), :plain))
+    push!(out, Token(i - 1, slice_str(chars, i, j), kind))
     plain = j + 1
   end
-  plain <= length(chars) && push!(out, Token(plain - 1, String(chars[plain:end]), :plain))
+  plain <= length(chars) && push!(out, Token(plain - 1, slice_str(chars, plain, length(chars)), :plain))
   out
 end
 

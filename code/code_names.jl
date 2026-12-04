@@ -115,6 +115,22 @@ scope_names(e) = begin
   lists
 end
 
+"True when any `_`-delimited word of `low` starts with `pre`, without allocating `split` vectors."
+has_word_prefix(low::String, pre::String) = begin
+  idx = findfirst('_', low)
+  idx === nothing && return false
+  n = ncodeunits(low)
+  while idx !== nothing
+    j = nextind(low, idx)
+    while j <= n && low[j] == '_'
+      j = nextind(low, j)
+    end
+    j <= n && startswith(SubString(low, j, n), pre) && return true
+    idx = j <= n ? findnext('_', low, j) : nothing
+  end
+  false
+end
+
 """
 The names that the text before the caret could be the start of, in a code
 block: the line, the column where the name starts, and the names, the best
@@ -159,7 +175,7 @@ code_offered(e) = begin
     low = lowercase(name)
     low == typed && return false
     name in seen && return true
-    fit = startswith(low, typed) ? 0 : any(w -> startswith(w, typed), split(low, '_', keepempty=false)) ? 1 : 2
+    fit = startswith(low, typed) ? 0 : has_word_prefix(low, typed) ? 1 : 2
     fit < 2 && (push!(seen, name); push!(found, (fit, from, far, name)))
     true
   end
@@ -523,7 +539,7 @@ several lines that it opens and doesn't close. The code after the lines is
 then words of it. A block that's half typed, like `function f(a,`, doesn't
 count: the code after it is still read as code.
 """
-ends_open(lines::Vector{String}) = begin
+ends_open(lines::AbstractVector{<:AbstractString}) = begin
   s = Syntax.ParseStream(join(lines, '\n'))
   try
     Syntax.parse!(s, rule=:all)
@@ -563,7 +579,7 @@ file_bounds(e, b::Buffer) = begin
     to = z == length(ps) ? n : ps[z+1].first - 1 + n - m
     # A string that the change leaves open, like the three quotes of a docstring, takes in the lines after it. Those
     # lines are then read again too, as the names of the parts after the change were read with the string closed.
-    to < n && ends_open(lines[from:to]) && ((to, z) = (n, length(ps)))
+    to < n && ends_open(@view lines[from:to]) && ((to, z) = (n, length(ps)))
     [ps[1:a-1]; read_parts(lines[from:to], from); [NamesPart(p.first + n - m, p.read, p.names) for p in ps[z+1:end]]]
   else
     read_parts(lines, 1)

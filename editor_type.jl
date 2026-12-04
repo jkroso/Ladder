@@ -478,6 +478,8 @@ end
 "One line of the list under a Breadcrumb: a file or a folder"
 @def mutable struct FileEntry <: SemanticUI
   path::String = ""
+  folder::Int8 = Int8(-1)   # cached isdir (-1 = unknown, 0 = file, 1 = dir)
+  size::Int = -1            # cached filesize (-1 = unknown)
 end
 
 "One name in a Breadcrumb"

@@ -58,7 +58,9 @@ function _record_entry!(doc::Document, label::AbstractString, before::Cuts.Cut, 
       doc.saved_cursor = -1
     end
   end
-  push!(doc.history, HistoryEntry(String(label), before, after))
+  # Share previous immutable `after` snapshot as this entry's `before` to halve history RAM
+  shared_before = (doc.cursor > 0 && doc.cursor == length(doc.history)) ? doc.history[doc.cursor].after : before
+  push!(doc.history, HistoryEntry(String(label), shared_before, after))
   doc.cursor = length(doc.history)
   if length(doc.history) > MAX_HISTORY
     excess = length(doc.history) - MAX_HISTORY

@@ -296,14 +296,17 @@ code_view(e, o) = begin
   depth = code_depth(e, o.first)
   depth > 0 || return nothing
   m = workspace(e)
+  wkey = (o.source, depth, o.form, objectid(m), Base.get_world_counter())
+  cached = get(o.views, :_lowered_cache, nothing)
+  cached isa Tuple && cached[1] == wkey && return cached[2]
   found = forms(o.source, m)
-  isempty(found) && return nothing
+  isempty(found) && (o.views[:_lowered_cache] = (wkey, nothing); return nothing)
   o.form = clamp(o.form, 1, length(found))
   tt = found[o.form]
   key = (depth, tt)
-  title, rows = get!(o.views, key) do
+  title, rows, wide = get!(o.views, key) do
     name = call_words(o.source, m, tt)
-    try
+    t, rs = try
       if depth == 1
         rows, gives = inferred(m, tt)
         (name * "::" * type_name(m, gives), rows)
@@ -317,10 +320,14 @@ code_view(e, o) = begin
       what = ("infer", "make LLVM code of", "compile")[depth]
       (isempty(name) ? "No code" : name, CodeRow[[("Julia couldn't $what this: " * Base.invokelatest(sprint, showerror, err), :dim)]])
     end
+    more = length(rs) - MOST_LOWERED
+    more > 0 && (rs = [rs[1:MOST_LOWERED]; [[("… and $(commas(more)) more lines", :dim)]]])
+    w = maximum(row -> sum(piece -> length(piece[1]), row, init=0), rs, init=0)
+    (t, rs, w)
   end
-  more = length(rows) - MOST_LOWERED
-  more > 0 && (rows = [rows[1:MOST_LOWERED]; [[("… and $(commas(more)) more lines", :dim)]]])
-  Lowered(key, title, rows, maximum(row -> sum(piece -> length(piece[1]), row, init=0), rows, init=0), length(found))
+  res = Lowered(key, title, rows, wide, length(found))
+  o.views[:_lowered_cache] = ((o.source, depth, o.form, objectid(m), Base.get_world_counter()), res)
+  res
 end
 
 "The line at the top of the open box of a function that has more than one method or set of types. A click on it shows the next."

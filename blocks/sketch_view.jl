@@ -758,8 +758,14 @@ draw(ctx, size, ui::ConcreteRect, a::SketchArea) = begin
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
     isempty(v.data.shapes) && v.draft === nothing && v.asking === nothing && v.animating === nothing &&
       write_ink(ctx, readonly(editor(v).buf) ? "Nothing is drawn here" : "Drag here to draw", v.box[1] + 16, v.box[2] + 28, Face(SANS, "", 13px, colours.faint, false))
+    vx0, vy0 = v.box[1] - 24.0, v.box[2] - 24.0
+    vx1, vy1 = v.box[1] + v.box[3] + 24.0, v.box[2] + v.box[4] + 24.0
     for (k, shape) in enumerate(v.data.shapes)
       k == v.editing && continue   # words that are being changed show as they're typed
+      if shape.kind != :text
+        l, t, r, b = Sketches.bounds(shape)
+        (v.box[1] + r * s < vx0 || v.box[1] + l * s > vx1 || v.box[2] + b * s < vy0 || v.box[2] + t * s > vy1) && continue
+      end
       # Selected shapes glow
       is_selected(v, k) && draw_shape(ctx, shape, v.box[1], v.box[2], s, glow=true)
       draw_shape(ctx, shape, v.box[1], v.box[2], s)

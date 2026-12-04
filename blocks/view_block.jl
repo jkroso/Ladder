@@ -290,9 +290,9 @@ view_content(v::ViewBlock, e) = begin
     preview = folder_preview_path(object(e, path))
     if preview === nothing
       l.at = path
-      names = listing(path)
-      folders = count(n -> isdir(joinpath(path, n)), names)
-      held = filter(!isempty, [how_many(length(names) - folders, "file"), how_many(folders, "folder")])
+      rows = listing_entries(path)
+      folders = count(x -> x[2], rows)
+      held = filter(!isempty, [how_many(length(rows) - folders, "file"), how_many(folders, "folder")])
       about = isempty(held) ? basename(path) : basename(path) * "  ·  " * join(held, " and ")
       return Column(block_look()..., padding(6px), child_gap=1px, name="View", contents(l)...,
                     Box(padding(10px, 6px, 0px, 10px), label(about, 12px, color=colours.dim)))

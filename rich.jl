@@ -827,7 +827,13 @@ grid(e, from::Int, to::Int, room=e.width) = begin
   end
   # What inline code made can change its size, so a table with some in it is laid out again each time
   any(text -> occursin(INLINE, text), @view b.lines[from:to]) && return build()
-  get!(build, e.flows, (:grid, from, b.lines[from:to], caret, b.plain, open, room))
+  slot = (:grid, from)
+  key = (objectid(b), b.version, to, caret, b.plain, open, room)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == key && return hit[2]::Grid
+  g = build()
+  e.flows[slot] = (key, g)
+  g
 end
 
 const TABLE_GAP = 8px   # above and below a table

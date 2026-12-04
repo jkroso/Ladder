@@ -42,11 +42,24 @@ waiters(e) = begin
   found
 end
 
+const AGENT_TRUEPATHS = Dict{String,Tuple{Float64,String}}()
+
+"Cached `truepath` with a 2s TTL so checking tabs and sidebar rows doesn't call `realpath` per item per frame."
+agent_truepath(path::AbstractString) = begin
+  now = time()
+  hit = get(AGENT_TRUEPATHS, path, nothing)
+  hit !== nothing && now - hit[1] < 2.0 && return hit[2]
+  length(AGENT_TRUEPATHS) > 512 && empty!(AGENT_TRUEPATHS)
+  res = truepath(path)
+  AGENT_TRUEPATHS[String(path)] = (now, res)
+  res
+end
+
 "The agents that wait for the file at `path`"
 agents(e, path) = begin
   ws = waiters(e)
   (isempty(ws) || isempty(path)) && return ws[1:0]
-  at = truepath(path)
+  at = agent_truepath(path)
   filter(w -> w.page == at, ws)
 end
 
@@ -57,7 +70,7 @@ agents(e) = readonly(e.buf) ? Agent.Waiter[] : agents(e, e.buf.path)
 elsewhere(e) = begin
   ws = waiters(e)
   isempty(ws) && return ws
-  at = isempty(e.buf.path) ? "" : truepath(e.buf.path)
+  at = isempty(e.buf.path) ? "" : agent_truepath(e.buf.path)
   filter(w -> w.page != at, ws)
 end
 

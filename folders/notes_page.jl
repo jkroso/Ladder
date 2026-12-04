@@ -49,13 +49,39 @@ notes_top(d::NotesDirectory) = d.parent isa NotesDirectory ? notes_top(d.parent)
 
 "The pages and the links of each folder of notes, by its top folder, and when they were read"
 const NOTE_WEBS = Dict{String,Tuple{Float64,Notes.Web}}()
+const NOTE_WEBS_LOADING = Set{String}()
+const NOTE_WEBS_LOCK = ReentrantLock()
 
-"The pages of the notes whose top folder is `root`, and the links between them. They're read again after 2 seconds."
+"The pages of the notes whose top folder is `root`, and the links between them. Refreshes asynchronously after 5 seconds."
 notes_web(root) = begin
-  kept = get(NOTE_WEBS, root, nothing)
-  kept !== nothing && time() - kept[1] < 2 && return kept[2]
-  w = Notes.web(root)
-  NOTE_WEBS[root] = (time(), w)
+  r = String(root)
+  now = time()
+  kept = lock(NOTE_WEBS_LOCK) do
+    get(NOTE_WEBS, r, nothing)
+  end
+  if kept !== nothing
+    if now - kept[1] >= 5.0
+      should_spawn = lock(NOTE_WEBS_LOCK) do
+        r in NOTE_WEBS_LOADING ? false : (push!(NOTE_WEBS_LOADING, r); true)
+      end
+      if should_spawn
+        Threads.@spawn begin
+          w = try Notes.web(r) catch; kept[2] end
+          lock(NOTE_WEBS_LOCK) do
+            length(NOTE_WEBS) > 16 && empty!(NOTE_WEBS)
+            NOTE_WEBS[r] = (time(), w)
+            delete!(NOTE_WEBS_LOADING, r)
+          end
+        end
+      end
+    end
+    return kept[2]
+  end
+  w = Notes.web(r)
+  lock(NOTE_WEBS_LOCK) do
+    length(NOTE_WEBS) > 16 && empty!(NOTE_WEBS)
+    NOTE_WEBS[r] = (now, w)
+  end
   w
 end
 
@@ -137,7 +163,7 @@ end
 describe(v::NotesView) = begin
   e = editor(v)
   w = notes_web(v.path)
-  redraw_in!(e, 2.1)   # a page that was saved shows here soon after
+  redraw_in!(e, 5.1)   # a page that was saved shows here soon after
   loose, wanted = Notes.loose(w), w.wanted
   about = join([pages_words(length(w.notes));
                 (isempty(wanted) ? String[] : [length(wanted) == 1 ? "1 name with no page" : "$(length(wanted)) names with no page"]);

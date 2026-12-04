@@ -83,7 +83,28 @@ The HTML of the email in the file at `path`, as its sender wrote it, for a
 browser to draw. It's "" for an email with no HTML, and for a file that
 can't be read. See `webpage` in mime.jl.
 """
-webpage(path::AbstractString) = try webpage(message(read(path))) catch; "" end
+webpage(path::AbstractString) = try webpage(message(read(path); decode_files=false)) catch; "" end
+
+"Read only the header block of the email at `path` (up to the first blank line) without loading attachments."
+read_headers_prefix(path) = open(path, "r") do io
+  buf = UInt8[]
+  chunk = Vector{UInt8}(undef, 16_384)
+  while !eof(io)
+    n = readbytes!(io, chunk, length(chunk))
+    n == 0 && break
+    old_len = length(buf)
+    append!(buf, @view chunk[1:n])
+    # Search from a few bytes before the seam for \r\n\r\n or \n\n
+    from = max(1, old_len - 3)
+    len = length(buf)
+    for k in from:len-1
+      if buf[k] == 0x0a && (buf[k+1] == 0x0a || (k + 2 <= len && buf[k+1] == 0x0d && buf[k+2] == 0x0a))
+        return buf
+      end
+    end
+  end
+  buf
+end
 
 """
 Every field of the header of the email in the file at `path`, in the order
@@ -92,7 +113,7 @@ field's name, and its value as text on one line. A field can come more than
 once. It's empty for a file that can't be read.
 """
 header_fields(path) = try
-  raw = read(path)
+  raw = read_headers_prefix(path)
   [String(name) => oneline(unworded(value)) for (name, value) in first(headers(raw, 1, length(raw)))]
 catch
   Pair{String,String}[]

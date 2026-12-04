@@ -157,6 +157,7 @@ mutable struct TileCache
   max_previews::Int
   max_images::Int
   tick::Int
+  scratch::Vector{UInt32}
 end
 
 function _finalize_tile_cache!(cache::TileCache)
@@ -178,6 +179,7 @@ function _finalize_tile_cache!(cache::TileCache)
     Pictures.forget_picture(pic_key)
   end
   empty!(cache.previews)
+  empty!(cache.scratch)
   nothing
 end
 
@@ -193,7 +195,8 @@ function TileCache(; max_tiles::Int=32, max_thumbs::Int=64, max_previews::Int=8,
     max(1, max_thumbs),
     max(1, max_previews),
     max(1, max_images),
-    0
+    0,
+    UInt32[]
   )
   finalizer(_finalize_tile_cache!, c)
   c
@@ -423,16 +426,17 @@ function render_page_bitmap!(cache::TileCache, path::AbstractString, source_inde
     return ptr
   end
 
-  pixels = Pictures.pdf_part(ap, Int(source_index), qk, Int(tx), Int(ty), Int(tw), Int(th))
-  pixels === nothing && return C_NULL
-  length(pixels) == Int(tw) * Int(th) || return C_NULL
+  need = Int(tw) * Int(th)
+  length(cache.scratch) < need && resize!(cache.scratch, need)
+  pixels = cache.scratch
+  Pictures.pdf_part_into!(pixels, ap, Int(source_index), qk, Int(tx), Int(ty), Int(tw), Int(th)) || return C_NULL
 
   info = Ref(Skia.sk_image_info_t(
     C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL,
     Int32(tw), Int32(th)
   ))
   img = GC.@preserve info pixels begin
-    data = Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4 * Int(tw) * Int(th)))
+    data = Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4 * need))
     if data == C_NULL
       C_NULL
     else

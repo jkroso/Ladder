@@ -62,7 +62,9 @@ function _record_entry!(doc::Document, label::AbstractString, before::Docs.Art, 
       doc.saved_cursor = -1
     end
   end
-  push!(doc.history, HistoryEntry(String(label), before, after))
+  # Share previous immutable `after` snapshot as this entry's `before` to halve history RAM
+  shared_before = (doc.cursor > 0 && doc.cursor == length(doc.history)) ? doc.history[doc.cursor].after : before
+  push!(doc.history, HistoryEntry(String(label), shared_before, after))
   doc.cursor = length(doc.history)
   if length(doc.history) > MAX_HISTORY
     drop = length(doc.history) - MAX_HISTORY
@@ -76,14 +78,14 @@ end
 
 "Execute `f(art)` on a cloned copy of `doc.art`; commit on success, roll back on error."
 function commit!(f::Function, doc::Document, label::AbstractString="Edit")
-  before = Docs.clone_art(doc.art)
   working = Docs.clone_art(doc.art)
   res = f(working)
+  prev = doc.art
   doc.art = working
   if doc.batch_depth > 0
     doc.version += 1
   else
-    _record_entry!(doc, label, before, Docs.clone_art(working))
+    _record_entry!(doc, label, prev, Docs.clone_art(working))
   end
   res
 end

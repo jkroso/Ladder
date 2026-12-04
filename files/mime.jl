@@ -336,7 +336,7 @@ end
 const DEEPEST = 40   # parts in parts. An email with more is read as text from there down.
 
 "The part in bytes `lo` to `hi` of `raw`. `usual` is its type when it names none."
-part(raw, lo, hi, usual, depth) = begin
+part(raw, lo, hi, usual, depth; decode_files::Bool=true) = begin
   hs, at = headers(raw, lo, hi)
   kind, ps = params(field(hs, "content-type"))
   occursin('/', kind) || ((kind, ps) = (usual, isempty(kind) ? ps : Dict{String,String}()))
@@ -345,9 +345,13 @@ part(raw, lo, hi, usual, depth) = begin
   id = String(strip(field(hs, "content-id"), ['<', '>', ' ', '\t']))
   if startswith(kind, "multipart/")
     kids = haskey(ps, "boundary") && depth < DEEPEST ?
-      pieces(raw, at, hi, ps["boundary"], kind == "multipart/digest" ? "message/rfc822" : "text/plain", depth) : nothing
+      pieces(raw, at, hi, ps["boundary"], kind == "multipart/digest" ? "message/rfc822" : "text/plain", depth; decode_files) : nothing
     kids === nothing || return Part(kind, ps, hs, name, id, way == "inline", UInt8[], kids)
     kind = "text/plain"   # nothing divides it into parts, so it reads as text
+  end
+  # When only rendering the HTML webpage, skip base64-decoding non-inline attachments that won't be displayed
+  if !decode_files && isempty(id) && !startswith(kind, "text/") && kind != "message/rfc822"
+    return Part(kind, ps, hs, name, id, way == "inline", UInt8[], Part[])
   end
   coding = lowercase(strip(field(hs, "content-transfer-encoding")))
   data = @view raw[at:hi]
@@ -360,7 +364,7 @@ The parts between the lines `--boundary`, from byte `at` on. It's nothing when
 no such line is there. Without the line that closes the last part, that part
 goes on to the end.
 """
-pieces(raw, at, hi, boundary, usual, depth) = begin
+pieces(raw, at, hi, boundary, usual, depth; decode_files::Bool=true) = begin
   mark = codeunits("--" * boundary)
   out = Part[]
   start, i = 0, at
@@ -374,7 +378,7 @@ pieces(raw, at, hi, boundary, usual, depth) = begin
         last = i - 1
         last >= max(start, at) && raw[last] == LF && (last -= 1)
         last >= max(start, at) && raw[last] == CR && (last -= 1)
-        start > 0 && push!(out, part(raw, start, last, usual, depth + 1))
+        start > 0 && push!(out, part(raw, start, last, usual, depth + 1; decode_files))
         start = next
         startswith(rest, "--") && return out
       end
@@ -382,16 +386,16 @@ pieces(raw, at, hi, boundary, usual, depth) = begin
     i = next
   end
   start == 0 && return nothing
-  start <= hi && push!(out, part(raw, start, hi, usual, depth + 1))
+  start <= hi && push!(out, part(raw, start, hi, usual, depth + 1; decode_files))
   out
 end
 
 "Read a whole email. A broken email is read as well as it can be."
-message(raw::AbstractVector{UInt8}) = begin
+message(raw::AbstractVector{UInt8}; decode_files::Bool=true) = begin
   bytes = raw isa Vector{UInt8} ? raw : Vector{UInt8}(raw)
-  part(bytes, 1, length(bytes), "text/plain", 0)
+  part(bytes, 1, length(bytes), "text/plain", 0; decode_files)
 end
-message(raw::AbstractString) = message(Vector{UInt8}(codeunits(raw)))
+message(raw::AbstractString; decode_files::Bool=true) = message(Vector{UInt8}(codeunits(raw)); decode_files)
 
 "The body of a part of text, as text, by the character set that the part names"
 text(p::Part) = begin
@@ -725,10 +729,17 @@ target(href) = begin
   escaped(replace(href, r"\s" => " ", '<' => "%3C", '>' => "%3E"))
 end
 
+const PIXELS_WIDTH_RE = r"(?:^|;)\s*width\s*:\s*(\d+)px"
+const PIXELS_HEIGHT_RE = r"(?:^|;)\s*height\s*:\s*(\d+)px"
+
 "The size that a tag gives its picture in `name`, as a number of pixels, or nothing"
 pixels(t::Token, name) = begin
   m = match(r"^\s*(\d+)", get(t.attrs, name, ""))
-  m === nothing && (m = match(Regex("(?:^|;)\\s*$name\\s*:\\s*(\\d+)px"), lowercase(get(t.attrs, "style", ""))))
+  if m === nothing
+    style = lowercase(get(t.attrs, "style", ""))
+    re = name == "width" ? PIXELS_WIDTH_RE : name == "height" ? PIXELS_HEIGHT_RE : Regex("(?:^|;)\\s*$name\\s*:\\s*(\\d+)px")
+    m = match(re, style)
+  end
   m === nothing ? nothing : parse(Int, m[1])
 end
 
@@ -805,11 +816,21 @@ cells, and the tag that closes the table. It's nothing for a table that only
 puts things beside each other: one with no headings, or with a table in it.
 """
 datatable(w::Writer, toks, i) = begin
-  stop = matching(toks, i)
-  stop == 0 && return nothing
+  # Single pass: find closing </table> while aborting immediately on any nested <table> (avoids O(T^2) on layout newsletters)
+  stop = 0
+  has_th = false
+  for j in i+1:length(toks)
+    tj = toks[j]
+    if tj.kind == :open
+      tj.name == "table" && !tj.closed && return nothing
+      tj.name == "th" && (has_th = true)
+    elseif tj.kind == :close && tj.name == "table"
+      stop = j
+      break
+    end
+  end
+  (stop == 0 || !has_th) && return nothing
   inner = i+1:stop-1
-  any(k -> toks[k].kind == :open && toks[k].name == "th", inner) || return nothing
-  any(k -> toks[k].kind == :open && toks[k].name == "table", inner) && return nothing
   rows = Vector{Vector{Token}}[]
   cell = nothing
   for k in inner

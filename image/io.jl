@@ -239,6 +239,93 @@ function decode_macos_to_png_bytes(path::AbstractString; svg_side::Int=2048)::Ve
   end
 end
 
+"""
+Decode a macOS-supported image (HEIC, TIFF, EXIF-rotated JPEG, etc.) upright directly into
+an owned `Ptr{Skia.sk_image_t}` via CoreGraphics without an intermediate PNG encode/decode.
+"""
+function decode_macos_to_skimage(path::AbstractString)::Ptr{Skia.sk_image_t}
+  (Sys.isapple() && isfile(path)) || return Ptr{Skia.sk_image_t}(C_NULL)
+  p = abspath(String(path))
+  ext = lowercase(splitext(p)[2])
+  ext in (".svg", ".icns", ".ico") && return decode_skia_bytes(decode_macos_to_png_bytes(p))
+  try
+    with_pool() do
+      url = msg(cls("NSURL"), "fileURLWithPath:", nsstring(p))
+      src = ccall((:CGImageSourceCreateWithURL, ImageIO), ObjPtr, (ObjPtr, ObjPtr), url, C_NULL)
+      src == C_NULL && return Ptr{Skia.sk_image_t}(C_NULL)
+      try
+        cg = ccall((:CGImageSourceCreateImageAtIndex, ImageIO), ObjPtr, (ObjPtr, Csize_t, ObjPtr), src, 0, C_NULL)
+        cg == C_NULL && return Ptr{Skia.sk_image_t}(C_NULL)
+        try
+          orient = read_exif_orientation(p)
+          ow = Int(ccall((:CGImageGetWidth, CoreGraphics), Csize_t, (ObjPtr,), cg))
+          oh = Int(ccall((:CGImageGetHeight, CoreGraphics), Csize_t, (ObjPtr,), cg))
+          (ow > 0 && oh > 0) || return Ptr{Skia.sk_image_t}(C_NULL)
+          swapped = orient in (5, 6, 7, 8)
+          dw, dh = swapped ? (oh, ow) : (ow, oh)
+          pixels = zeros(UInt32, dw * dh)
+          cs = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), ObjPtr, ())
+          # BGRA premultiplied little-endian (matches SK_COLOR_TYPE_BGRA_8888)
+          ctx = GC.@preserve pixels ccall((:CGBitmapContextCreate, CoreGraphics), ObjPtr,
+                      (ObjPtr, Csize_t, Csize_t, Csize_t, Csize_t, ObjPtr, UInt32),
+                      pointer(pixels), dw, dh, 8, 4 * dw, cs, UInt32(2 | 8192))
+          _cf_release(cs)
+          ctx == C_NULL && return Ptr{Skia.sk_image_t}(C_NULL)
+          try
+            GC.@preserve pixels begin
+              if orient == 2
+                ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, Float64(dw), 0.0)
+                ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, -1.0, 1.0)
+              elseif orient == 3
+                ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, Float64(dw), Float64(dh))
+                ccall((:CGContextRotateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64), ctx, Float64(pi))
+              elseif orient == 4
+                ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, 0.0, Float64(dh))
+                ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, 1.0, -1.0)
+              elseif orient == 5
+                ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, Float64(dw), Float64(dh))
+                ccall((:CGContextRotateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64), ctx, Float64(pi / 2))
+                ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, -1.0, 1.0)
+              elseif orient == 6
+                ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, 0.0, Float64(dh))
+                ccall((:CGContextRotateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64), ctx, Float64(-pi / 2))
+              elseif orient == 7
+                ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, 0.0, 0.0)
+                ccall((:CGContextRotateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64), ctx, Float64(-pi / 2))
+                ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, -1.0, 1.0)
+              elseif orient == 8
+                ccall((:CGContextTranslateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64, Float64), ctx, Float64(dw), 0.0)
+                ccall((:CGContextRotateCTM, CoreGraphics), Cvoid, (ObjPtr, Float64), ctx, Float64(pi / 2))
+              end
+              ccall((:CGContextDrawImage, CoreGraphics), Cvoid, (ObjPtr, NTuple{4,Float64}, ObjPtr),
+                    ctx, (0.0, 0.0, Float64(ow), Float64(oh)), cg)
+            end
+          finally
+            _cf_release(ctx)
+          end
+          info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(dw), Int32(dh)))
+          return GC.@preserve info pixels begin
+            data = Skia.sk_data_new_with_copy(pointer(pixels), Csize_t(4 * dw * dh))
+            if data == C_NULL
+              Ptr{Skia.sk_image_t}(C_NULL)
+            else
+              im = Skia.sk_image_new_raster_data(info, data, Csize_t(4 * dw))
+              Skia.sk_data_unref(data)
+              im
+            end
+          end
+        finally
+          _cf_release(cg)
+        end
+      finally
+        _cf_release(src)
+      end
+    end
+  catch
+    Ptr{Skia.sk_image_t}(C_NULL)
+  end
+end
+
 "Decode an image file on disk into an owned `Ptr{Skia.sk_image_t}` (caller unrefs)."
 function decode_image_file(path::AbstractString)::Ptr{Skia.sk_image_t}
   p = abspath(String(path))
@@ -250,8 +337,7 @@ function decode_image_file(path::AbstractString)::Ptr{Skia.sk_image_t}
                 (ext in (".jpg", ".jpeg") && read_exif_orientation(p) != 1)
 
   if needs_macos
-    png_bytes = decode_macos_to_png_bytes(p)
-    img = decode_skia_bytes(png_bytes)
+    img = decode_macos_to_skimage(p)
     img != C_NULL && return img
   end
 
@@ -260,19 +346,53 @@ function decode_image_file(path::AbstractString)::Ptr{Skia.sk_image_t}
   img != C_NULL && return img
 
   # Last-chance macOS fallback for misnamed files
-  png_bytes = decode_macos_to_png_bytes(p)
-  decode_skia_bytes(png_bytes)
+  decode_macos_to_skimage(p)
 end
 
 "Return `(width, height, format)` for an image file on disk, or `nothing` if unreadable."
 function probe_image(path::AbstractString)::Union{Nothing,Tuple{Int,Int,String}}
-  img = decode_image_file(path)
+  p = abspath(String(path))
+  isfile(p) || return nothing
+  ext = lstrip(lowercase(splitext(p)[2]), '.')
+  fmt = isempty(ext) ? "png" : ext
+  # Fast header-only probe via macOS ImageIO (avoids full pixel decode on open)
+  if Sys.isapple() && ext != "svg"
+    dims = try
+      with_pool() do
+        url = msg(cls("NSURL"), "fileURLWithPath:", nsstring(p))
+        src = ccall((:CGImageSourceCreateWithURL, ImageIO), ObjPtr, (ObjPtr, ObjPtr), url, C_NULL)
+        src == C_NULL && return nothing
+        try
+          props = ccall((:CGImageSourceCopyPropertiesAtIndex, ImageIO), ObjPtr, (ObjPtr, Csize_t, ObjPtr), src, 0, C_NULL)
+          props == C_NULL && return nothing
+          try
+            wv = msg(props, "objectForKey:", nsstring("PixelWidth"))
+            hv = msg(props, "objectForKey:", nsstring("PixelHeight"))
+            (wv == C_NULL || hv == C_NULL) && return nothing
+            w = Int(ccall((:objc_msgSend, libobjc), Int64, (ObjPtr, ObjPtr), wv, sel("integerValue")))
+            h = Int(ccall((:objc_msgSend, libobjc), Int64, (ObjPtr, ObjPtr), hv, sel("integerValue")))
+            (w > 0 && h > 0) || return nothing
+            ov = msg(props, "objectForKey:", nsstring("Orientation"))
+            orient = ov == C_NULL ? 1 : Int(ccall((:objc_msgSend, libobjc), Int64, (ObjPtr, ObjPtr), ov, sel("integerValue")))
+            orient in (5, 6, 7, 8) ? (h, w) : (w, h)
+          finally
+            _cf_release(props)
+          end
+        finally
+          _cf_release(src)
+        end
+      end
+    catch
+      nothing
+    end
+    dims !== nothing && return (dims[1], dims[2], fmt)
+  end
+  img = decode_image_file(p)
   img == C_NULL && return nothing
   try
     w = Int(Skia.sk_image_get_width(img))
     h = Int(Skia.sk_image_get_height(img))
-    ext = lstrip(lowercase(splitext(String(path))[2]), '.')
-    return (w, h, isempty(ext) ? "png" : ext)
+    return (w, h, fmt)
   finally
     Skia.sk_image_unref(img)
   end

@@ -59,6 +59,9 @@ end
 @def mutable struct BoardCard <: SemanticUI
   of::Any = nothing
   key::String = ""
+  todo::Any = nothing
+  done::Bool = false
+  place::Any = nothing
 end
 "The card that the mouse drags, drawn over the board"
 @def mutable struct DragLayer <: SemanticUI
@@ -101,7 +104,11 @@ the folder is read again. A folder that isn't there has none.
 folder_todos(e, folder::AbstractString) = begin
   isdir(folder) || return get!(() -> (key=nothing, items=Schedules.Todo[], found=Dict{String,Searches.Match}()), e.flows, (:no_folder_todos, folder))
   listed = folder_pages(folder)
-  key = (hash([b.version for b in values(e.buffers)]), listed.read)
+  bh = UInt(0)
+  for b in values(e.buffers)
+    bh = hash(b.version, bh)
+  end
+  key = (bh, listed.read)
   kept = get(e.flows, (:folder_todos, folder), nothing)
   kept !== nothing && kept.key == key && return kept
   pages = get!(() -> Dict{String,Any}(), e.flows, :folder_todo_pages)   # the items of each page, for every board and calendar of the window
@@ -183,11 +190,11 @@ end
 
 describe(card::BoardCard) = begin
   v = card.of
-  t = card_todo(v, card.key)
+  t = card.todo === nothing ? card_todo(v, card.key) : card.todo
   t === nothing && return Box(height(0px))
   taken = dragging(v) && v.grab[1] == card.key
-  done = card_done(v, t)
-  place = card_place(v, card.key)
+  done = card.todo === nothing ? card_done(v, t) : card.done
+  place = card.todo === nothing ? card_place(v, card.key) : card.place
   # A card is marked while the mouse is on its item in another part of the page
   lit = !taken && !ishovered(card) && marked(v, card.key)
   Row(width(grow=grow), padding(10px, 8px), radius(6px), child_gap=7px, Alignment.Start, name="Card",
@@ -224,14 +231,28 @@ end
 
 describe(col::BoardColumn) = begin
   v = col.of
-  cards = col.c <= length(columns!(v)) ? columns!(v)[col.c] : Schedules.Todo[]
+  cols = columns!(v)
+  cards = col.c <= length(cols) ? cols[col.c] : Schedules.Todo[]
   over = dragging(v) && drop_column(v) == col.c
+  use_col_done = planned(v) || past(v)
+  last_col = col.c == length(cols)
+  folder = board_folder(v)
+  found_map = folder === nothing ? nothing : folder_todos(editor(v), folder).found
+  card_nodes = BoardCard[]
+  sizehint!(card_nodes, length(cards))
+  for t in cards
+    c = block_part!(() -> BoardCard(of=v, key=t.key), v, (:card, t.key))
+    c.todo = t
+    c.done = use_col_done ? last_col : t.done
+    c.place = found_map === nothing ? nothing : get(found_map, t.key, nothing)
+    push!(card_nodes, c)
+  end
   Column(width(grow=grow), Alignment.Start, radius(8px), padding(8px), child_gap=6px, name="Column",
          background(over ? RGBA(colours.accent, 0.14) : colours.block),
     Row(width(grow=grow), height(22px), padding(3px, 0px), child_gap=7px, Alignment.Center,
         Box(label(get(v.data.columns, col.c, ""), 12px, color=colours.dim, weight="Semibold")),
         Box(label(string(length(cards)), 11px, color=colours.faint)), Box(width(grow=grow))),
-    [block_part!(() -> BoardCard(of=v, key=t.key), v, (:card, t.key)) for t in cards]...,
+    card_nodes...,
     (isempty(cards) ? (Box(width(grow=grow), height(34px)),) : ())...)
 end
 

@@ -173,6 +173,9 @@ evict_closed!(e, path) = begin
   for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:html, path))
     delete!(e.nodes, k)
   end
+  for k in collect(keys(e.nodes))
+    k isa Tuple && length(k) == 3 && k[1] === :live && k[2] == path && delete!(e.nodes, k)
+  end
   for k in collect(keys(e.flows))
     if k isa Tuple && ((length(k) >= 2 && k[2] == path) || (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] == path))
       delete!(e.flows, k)

@@ -13,7 +13,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/MiniFB.jl/skia" measure_text line sk_color
 @use Skia
-@use Colors: @colorant_str, RGBA, Colorant
+@use Colors: @colorant_str, RGB, RGBA, Colorant
 
 export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_type, codefont, codestyle,
        codeslant, SYMBOL_FONT, Palette, SEPIA, PAPER, NIGHT, THEMES, colours, SITE, SITE_MEASURE, SITE_RULE,
@@ -51,34 +51,34 @@ codeslant() = (s = codestyle(); isempty(s) ? "Italic" : s == CODE_STYLE ? CODE_S
 const SYMBOL_FONT = "Lucida Grande"
 
 Base.@kwdef mutable struct Palette
-  bg::Colorant        # the page
-  ink::Colorant       # text
-  dim::Colorant       # quotes, the title
-  faint::Colorant     # markup characters like ** and #
-  marker::Colorant    # bullets and list numbers
-  line::Colorant      # table lines and rules
-  chip::Colorant      # behind `code`
-  chip_line::Colorant
-  block::Colorant     # behind a code block
-  head::Colorant      # a table's heading row
-  stripe::Colorant    # every second row of a table
-  accent::Colorant    # links
-  select::Colorant
-  panel::Colorant     # the sidebar
-  hover::Colorant
-  active::Colorant    # the open file in the sidebar
-  float::Colorant     # the file finder, and the other things that float over the page
-  shade::Colorant     # dims the window behind the file finder
+  bg::RGB{Float64}        # the page
+  ink::RGB{Float64}       # text
+  dim::RGB{Float64}       # quotes, the title
+  faint::RGB{Float64}     # markup characters like ** and #
+  marker::RGB{Float64}    # bullets and list numbers
+  line::RGB{Float64}      # table lines and rules
+  chip::RGB{Float64}      # behind `code`
+  chip_line::RGB{Float64}
+  block::RGB{Float64}     # behind a code block
+  head::RGB{Float64}      # a table's heading row
+  stripe::RGB{Float64}    # every second row of a table
+  accent::RGB{Float64}    # links
+  select::RGBA{Float64}
+  panel::RGB{Float64}     # the sidebar
+  hover::RGB{Float64}
+  active::RGB{Float64}    # the open file in the sidebar
+  float::RGB{Float64}     # the file finder, and the other things that float over the page
+  shade::RGBA{Float64}    # dims the window behind the file finder
   # In a code block
-  comment::Colorant
-  string::Colorant
-  number::Colorant
-  keyword::Colorant
-  call::Colorant      # the name of a function being called
-  type::Colorant
+  comment::RGB{Float64}
+  string::RGB{Float64}
+  number::RGB{Float64}
+  keyword::RGB{Float64}
+  call::RGB{Float64}      # the name of a function being called
+  type::RGB{Float64}
   # In a diff, and in a change that the page shows
-  added::Colorant = colorant"rgb(40,128,56)"     # a line that's added
-  removed::Colorant = colorant"rgb(186,52,40)"   # a line that's taken away
+  added::RGB{Float64} = RGB{Float64}(colorant"rgb(40,128,56)")     # a line that's added
+  removed::RGB{Float64} = RGB{Float64}(colorant"rgb(186,52,40)")   # a line that's taken away
 end
 
 const SEPIA = Palette(bg=colorant"rgb(243,236,218)", ink=colorant"rgb(60,52,42)", dim=colorant"rgb(128,116,98)",
@@ -256,7 +256,7 @@ struct Face
   family::String
   style::String
   size::px
-  color::Colorant
+  color::RGBA{Float64}
   chip::Bool
   lang::String    # the language of code whose parts each get a colour, or "" for text in one colour
   highlit::Bool   # true for ==words==, which have a highlighter's colour behind them
@@ -266,7 +266,8 @@ Face(family, style, size, color, chip, lang="") = Face(family, style, size, colo
 Face(f::Face; style=f.style, size=f.size, color=f.color, family=f.family, chip=f.chip, lang=f.lang, highlit=f.highlit) =
   Face(family, style, size, color, chip, lang, highlit)
 
-const measured = Dict{Tuple{String,String,Float32,String},px}()
+const measured = Dict{Tuple{String,String,Float32},Dict{String,px}}()
+const measured_count = Ref(0)
 
 """
 How wide `s` is in `face`. It's kept, because the same words are measured every
@@ -275,10 +276,30 @@ draws it (see `runs`), not as wide as the empty box that would stand for it.
 """
 measure(face::Face, s::AbstractString) = begin
   isempty(s) && return 0px
-  length(measured) > 200_000 && empty!(measured)
-  get!(measured, (face.family, face.style, Float32(num(face.size)), String(s))) do
-    hasall(face, s) ? width_in(face, s) : sum(((t, f),) -> width_in(f, t), runs(s, face))
+  isempty(measured) && (measured_count[] = 0)
+  fkey = (face.family, face.style, Float32(num(face.size)))
+  bucket = get(measured, fkey, nothing)
+  if bucket !== nothing
+    hit = get(bucket, s, px(-1))
+    hit >= 0px && return hit
   end
+  if measured_count[] > 150_000
+    # Drop half the buckets instead of wiping the entire cache at once
+    ks = collect(keys(measured))
+    for i in 1:2:length(ks)
+      ks[i] == fkey && continue
+      b = pop!(measured, ks[i], nothing)
+      b === nothing || (measured_count[] -= length(b))
+    end
+    measured_count[] > 150_000 && (empty!(measured); measured_count[] = 0; bucket = nothing)
+  end
+  if bucket === nothing
+    bucket = measured[fkey] = Dict{String,px}()
+  end
+  w = hasall(face, s) ? width_in(face, s) : sum(((t, f),) -> width_in(f, t), runs(s, face))
+  bucket[String(s)] = w
+  measured_count[] += 1
+  w
 end
 
 "How wide `s` is in the font of `face`, with no other font for the characters that it lacks"

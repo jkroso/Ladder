@@ -345,7 +345,11 @@ found!(v::SearchView) = begin
   folder = search_folder(e, q)
   listed = isdir(folder) ? folder_pages(folder) : nothing
   # ⌘Z gives a page the version that it had before, so the version of each open page is looked at, not only the newest one
-  key = (v.lines, hash([b.version for b in values(e.buffers)]), listed === nothing ? 0.0 : listed.read, folder, length(v.kept))
+  bh = UInt(0)
+  for b in values(e.buffers)
+    bh = hash(b.version, bh)
+  end
+  key = (v.lines, bh, listed === nothing ? 0.0 : listed.read, folder, length(v.kept))
   v.shown !== nothing && v.shown[1] == key && return v.shown[2]
   listed === nothing && return (v.shown = (key, (matches=Searches.Match[], whole=true, problem="There's no folder called “$(q.folder)” beside this page.")))[2]
   every, kept = Searches.Match[], Searches.Match[]
@@ -378,7 +382,8 @@ describe(p::SearchPage) =
 
 describe(t::SearchTick) = begin
   row = t.of
-  ms = found!(row.of).matches
+  v = row.of
+  ms = v.shown === nothing ? found!(v).matches : v.shown[2].matches
   done = row.i <= length(ms) && ms[row.i].kind == :done
   side = 15px
   Box(fixed(side), height(side), radius(4px), Alignment.Center, justify=Alignment.Center,
@@ -387,7 +392,8 @@ describe(t::SearchTick) = begin
 end
 
 describe(r::SearchRow) = begin
-  ms = found!(r.of).matches
+  v = r.of
+  ms = v.shown === nothing ? found!(v).matches : v.shown[2].matches
   r.i <= length(ms) || return Box(height(0px))
   m = ms[r.i]
   r.box === nothing && (r.box = SearchTick(of=r); setfield!(r.box, :parent, r))

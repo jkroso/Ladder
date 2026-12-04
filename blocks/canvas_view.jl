@@ -821,17 +821,38 @@ cards, then the lines drawn by hand over them. The board's place 0,0 is at
 `(x0, y0)` in the window, and `z` px are one of its measure. What's `picked`
 is in the colour of a selection.
 """
-draw_board_ink(ctx, e, data, dir, x0, y0, z; depth=0, picked=nothing, selected=()) = begin
+draw_board_ink(ctx, e, data, dir, x0, y0, z; depth=0, picked=nothing, selected=(), clip=nothing) = begin
   size(c) = card_size(e, c, dir)
   at(p) = (x0 + p[1] * z, y0 + p[2] * z)
   wide = clamp(1.4z, 0.6, 2.2)
   sel(x) = x === picked || any(y -> y === x, selected)
+  cull = clip !== nothing
+  cx0, cy0, cx1, cy1 = cull ? (clip[1] - 24.0, clip[2] - 24.0, clip[1] + clip[3] + 24.0, clip[2] + clip[4] + 24.0) : (0.0, 0.0, 0.0, 0.0)
   for j in data.joins
     curve = Canvases.join_curve(Canvases.edges(j[1], size(j[1])), Canvases.edges(j[2], size(j[2])))
-    draw_join(ctx, at.(curve), sel(j) ? colours.accent : colours.dim, sel(j) ? wide + 1 : wide)
+    pts = at.(curve)
+    if cull
+      xlo = min(pts[1][1], pts[2][1], pts[3][1], pts[4][1])
+      xhi = max(pts[1][1], pts[2][1], pts[3][1], pts[4][1])
+      ylo = min(pts[1][2], pts[2][2], pts[3][2], pts[4][2])
+      yhi = max(pts[1][2], pts[2][2], pts[3][2], pts[4][2])
+      (xhi < cx0 || xlo > cx1 || yhi < cy0 || ylo > cy1) && continue
+    end
+    draw_join(ctx, pts, sel(j) ? colours.accent : colours.dim, sel(j) ? wide + 1 : wide)
   end
-  foreach(card -> draw_card(ctx, e, card, x0, y0, z, dir; depth), data.cards)
+  for card in data.cards
+    if cull
+      w, h = size(card)
+      x, y = x0 + card.at[1] * z, y0 + card.at[2] * z
+      (x + w * z < cx0 || x > cx1 || y + h * z < cy0 || y > cy1) && continue
+    end
+    draw_card(ctx, e, card, x0, y0, z, dir; depth)
+  end
   for s in data.strokes
+    if cull && s.kind != :text
+      l, t, r, b = Sketches.bounds(s)
+      (x0 + r * z < cx0 || x0 + l * z > cx1 || y0 + b * z < cy0 || y0 + t * z > cy1) && continue
+    end
     sel(s) && draw_shape(ctx, s, x0, y0, z, glow=true)
     draw_shape(ctx, s, x0, y0, z)
   end
@@ -924,7 +945,7 @@ draw(ctx, size, ui::ConcreteRect, a::CanvasArea) = begin
       write_ink(ctx, readonly(e.buf) ? "Nothing is on this board" : "Click twice to write a note, or paste a picture, a link or a page",
                 v.box[1] + 16, v.box[2] + 28, Face(SANS, "", 13px, colours.faint, false))
     x0, y0 = v.box[1] - v.at[1] * v.zoom, v.box[2] - v.at[2] * v.zoom
-    draw_board_ink(ctx, e, v.data, docdir(e), x0, y0, v.zoom; picked=v.picked, selected=v.selected)
+    draw_board_ink(ctx, e, v.data, docdir(e), x0, y0, v.zoom; picked=v.picked, selected=v.selected, clip=v.box)
     v.animating isa StrokeAnimation && draw_stroke_animation(ctx, v.animating, x0, y0, v.zoom)
     v.draft === nothing || draw_shape(ctx, v.draft, x0, y0, v.zoom)
     draw_canvas_marks(ctx, v)

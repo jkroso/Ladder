@@ -139,15 +139,42 @@ const SCRIPT_LIMIT = 600.0
 "The folders of commands that an app that the Finder opened has no PATH to, which a blog's own script can need: Julia's, Homebrew's and the like"
 const COMMAND_FOLDERS = ("~/.juliaup/bin", "~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
 
-"The posts of the blog in `folder`, as blog.jl reads them. They're read again after 2 seconds."
+const BLOG_POSTS = Dict{String,Tuple{Float64,Vector{Blogs.Post}}}()
+const BLOG_POSTS_LOADING = Set{String}()
+const BLOG_POSTS_LOCK = ReentrantLock()
+
+"The posts of the blog in `folder`, as blog.jl reads them. Refreshes asynchronously after 5 seconds."
 blog_posts(folder) = begin
-  kept = get(BLOG_POSTS, folder, nothing)
-  kept !== nothing && time() - kept[1] < 2 && return kept[2]
-  list = try Blogs.posts(folder, itself=Blogs.itself(folder)) catch; Blogs.Post[] end
-  BLOG_POSTS[folder] = (time(), list)
+  f = String(folder)
+  now = time()
+  kept = lock(BLOG_POSTS_LOCK) do
+    get(BLOG_POSTS, f, nothing)
+  end
+  if kept !== nothing
+    if now - kept[1] >= 5.0
+      should_spawn = lock(BLOG_POSTS_LOCK) do
+        f in BLOG_POSTS_LOADING ? false : (push!(BLOG_POSTS_LOADING, f); true)
+      end
+      if should_spawn
+        Threads.@spawn begin
+          list = try Blogs.posts(f, itself=Blogs.itself(f)) catch; Blogs.Post[] end
+          lock(BLOG_POSTS_LOCK) do
+            length(BLOG_POSTS) > 32 && empty!(BLOG_POSTS)
+            BLOG_POSTS[f] = (time(), list)
+            delete!(BLOG_POSTS_LOADING, f)
+          end
+        end
+      end
+    end
+    return kept[2]
+  end
+  list = try Blogs.posts(f, itself=Blogs.itself(f)) catch; Blogs.Post[] end
+  lock(BLOG_POSTS_LOCK) do
+    length(BLOG_POSTS) > 32 && empty!(BLOG_POSTS)
+    BLOG_POSTS[f] = (now, list)
+  end
   list
 end
-const BLOG_POSTS = Dict{String,Tuple{Float64,Vector{Blogs.Post}}}()
 
 "What the blog in `folder` is called: the title of its front page, `index.md` or `Readme.md`, or else its folder's name. A Readme with no title of its own doesn't name the blog."
 blog_name(folder) = begin
@@ -160,20 +187,35 @@ end
 "The file in Ladder's own folder that says when each blog's own script last sent its site"
 sent_file() = joinpath(dirname(settings_file()), "blogs sent")
 
+const BLOG_SENT_CACHE = Ref{Tuple{String,Float64,Dict{String,Float64}}}(("", -1.0, Dict{String,Float64}()))
+
 "When the script of the blog in `folder` last sent its site, in seconds, or nothing when Ladder hasn't published it"
 blog_sent(folder) = begin
-  for line in (isfile(sent_file()) ? readlines(sent_file()) : String[])
-    at, path = split(line, '\t', limit=2) .|> String
-    path == folder && return tryparse(Float64, at)
+  sf = sent_file()
+  mt = try isfile(sf) ? mtime(sf) : 0.0 catch; 0.0 end
+  cached_sf, cached_mt, map = BLOG_SENT_CACHE[]
+  if cached_sf != sf || cached_mt != mt
+    map = Dict{String,Float64}()
+    if mt > 0.0
+      for line in (try readlines(sf) catch; String[] end)
+        parts = split(line, '\t', limit=2)
+        length(parts) == 2 || continue
+        v = tryparse(Float64, parts[1])
+        v === nothing || (map[String(parts[2])] = v)
+      end
+    end
+    BLOG_SENT_CACHE[] = (sf, mt, map)
   end
-  nothing
+  get(map, String(folder), nothing)
 end
 
 "Note that the script of the blog in `folder` sent its site at the time `at`"
 blog_sent!(folder, at::Float64) = begin
-  kept = filter(l -> !endswith(l, "\t" * folder), isfile(sent_file()) ? readlines(sent_file()) : String[])
-  mkpath(dirname(sent_file()))
-  write(sent_file(), join([kept; "$at\t$folder"], "\n") * "\n")
+  sf = sent_file()
+  kept = filter(l -> !endswith(l, "\t" * folder), isfile(sf) ? readlines(sf) : String[])
+  mkpath(dirname(sf))
+  write(sf, join([kept; "$at\t$folder"], "\n") * "\n")
+  BLOG_SENT_CACHE[] = ("", -1.0, Dict{String,Float64}())
   nothing
 end
 
@@ -496,15 +538,41 @@ site_listing(e, d::BlogFolder) = begin
   v
 end
 
-"What each folder of a blog holds, as its list has it, by the folder. Each is read again after 2 seconds."
+"What each folder of a blog holds, as its list has it, by the folder. Refreshes asynchronously after 5 seconds."
 const SITE_LISTS = Dict{String,Tuple{Float64,Vector{Blogs.Entry}}}()
+const SITE_LISTS_LOADING = Set{String}()
+const SITE_LISTS_LOCK = ReentrantLock()
 
 "The entries of the list of `folder`, of the blog in `blog`. With `reviews`, each page in the folder is a book review."
 site_entries(folder, blog; reviews=false) = begin
-  kept = get(SITE_LISTS, folder, nothing)
-  kept !== nothing && time() - kept[1] < 2 && return kept[2]
-  list = try Blogs.listing(folder, blog, itself=Blogs.itself(blog), reviews=reviews) catch; Blogs.Entry[] end
-  SITE_LISTS[folder] = (time(), list)
+  f, b = String(folder), String(blog)
+  now = time()
+  kept = lock(SITE_LISTS_LOCK) do
+    get(SITE_LISTS, f, nothing)
+  end
+  if kept !== nothing
+    if now - kept[1] >= 5.0
+      should_spawn = lock(SITE_LISTS_LOCK) do
+        f in SITE_LISTS_LOADING ? false : (push!(SITE_LISTS_LOADING, f); true)
+      end
+      if should_spawn
+        Threads.@spawn begin
+          list = try Blogs.listing(f, b, itself=Blogs.itself(b), reviews=reviews) catch; Blogs.Entry[] end
+          lock(SITE_LISTS_LOCK) do
+            length(SITE_LISTS) > 32 && empty!(SITE_LISTS)
+            SITE_LISTS[f] = (time(), list)
+            delete!(SITE_LISTS_LOADING, f)
+          end
+        end
+      end
+    end
+    return kept[2]
+  end
+  list = try Blogs.listing(f, b, itself=Blogs.itself(b), reviews=reviews) catch; Blogs.Entry[] end
+  lock(SITE_LISTS_LOCK) do
+    length(SITE_LISTS) > 32 && empty!(SITE_LISTS)
+    SITE_LISTS[f] = (now, list)
+  end
   list
 end
 
@@ -517,7 +585,7 @@ listing_icon(x::Blogs.Entry) =
 
 describe(v::SiteListing) = begin
   e = editor(v)
-  redraw_in!(e, 2.1)   # a file that's saved or added shows here soon after
+  redraw_in!(e, 5.1)   # a file that's saved or added shows here soon after
   list = site_entries(v.path, v.blog, reviews=v.reviews)
   stale = Set(p.path for p in blog_posts(v.blog) if blog_standing(v.blog, p) in (:new, :changed))
   # A section's list starts with a line that goes up to the folder above it

@@ -522,13 +522,15 @@ like #pragma, so the stack would grow with each. Then the oldest go, but the fir
 """
 const DEEPEST = 64
 
+const NO_GROUPS = String[]
+
 "Move `stack` as `sw` says. `groups` go with a context that's opened. Gives false when it would close the first context."
 switch!(stack::Stack, sw::Switch, groups) = begin
   ok = true
   for _ in 1:sw.pops
     length(stack) > 1 ? pop!(stack) : (ok = false)
   end
-  sw.push != 0 && push!(stack, (sw.push, CONTEXTS[sw.push].dynamic ? groups : String[]))
+  sw.push != 0 && push!(stack, (sw.push, CONTEXTS[sw.push].dynamic ? groups : NO_GROUPS))
   length(stack) > DEEPEST && deleteat!(stack, 2)
   ok
 end
@@ -713,5 +715,8 @@ matched(r::Rule, s, offs, i, groups, seen) = begin
   end
   m === nothing && return nothing
   e = searchsortedfirst(offs, m.offset + ncodeunits(m.match))
+  if r.switch.push == 0 || !CONTEXTS[r.switch.push].dynamic
+    return (e, NO_GROUPS)
+  end
   (e, String[String(m.match); [g === nothing ? "" : String(g) for g in m.captures]])
 end

@@ -26,11 +26,30 @@ const DIAGRAM = "mermaid"
 "True when `code` is the code of a diagram that can be drawn"
 isdiagram(code::AbstractString) = problem(code) === nothing
 
+"Prune stale `tag`-keyed entries in `e.nodes` not referenced by `e.layout` when their count exceeds `limit`."
+prune_node_tag!(e, tag::Symbol, keep_key, limit::Int=32) = begin
+  count = 0
+  for k in keys(e.nodes)
+    k isa Tuple && !isempty(k) && k[1] === tag && (count += 1)
+  end
+  count <= limit && return nothing
+  live_nodes = IdSet{Any}()
+  for item in e.layout
+    item.flow isa Live && push!(live_nodes, item.flow.node)
+  end
+  for (k, v) in collect(e.nodes)
+    k isa Tuple && !isempty(k) && k[1] === tag && k != keep_key && !(v in live_nodes) && delete!(e.nodes, k)
+  end
+  nothing
+end
+
 "What the `mermaid` block with this code shows: its diagram, or nothing if the code can't be drawn as one"
 diagram(e, code::String) = begin
   isdiagram(code) || return nothing
   # A Shown gives the diagram the page's colours and font, as it does for what a live block makes
-  node = get!(e.nodes, (:diagram, code)) do
+  key = (:diagram, code)
+  node = get!(e.nodes, key) do
+    prune_node_tag!(e, :diagram, key)
     shown = Shown(value=Mermaid(code))
     own!(shown, shown.value)
     shown
@@ -138,7 +157,11 @@ const MATHS_SMALLEST = 0.5   # how small a formula that's wider than the page ge
 "What a formula on lines of its own shows, or nothing if `tex` can't be set"
 equation_item(e, tex) = begin
   (tex === nothing || !has_maths(tex)) && return nothing
-  m = get!(() -> Equation(tex=String(tex), display=true), e.nodes, (:equation, String(tex)))
+  key = (:equation, String(tex))
+  m = get!(e.nodes, key) do
+    prune_node_tag!(e, :equation, key)
+    Equation(tex=String(tex), display=true)
+  end
   own!(node!(Document, e, :document), m)
   m.size = body(e).size
   # A formula that's wider than the page is smaller, so that all of it shows

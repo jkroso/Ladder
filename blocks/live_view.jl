@@ -31,7 +31,7 @@
 
 export USUAL, share!, reads!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
        problems, present, present_inline, note, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
-       entry, steps, listing, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
+       entry, steps, listing, listing_entries, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
        MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock
 
 "The modules whose names a live block can use with no line that loads them"
@@ -337,21 +337,36 @@ steps(path, home=homedir()) = begin
   out
 end
 
-"The files and folders in `dir` that aren't hidden or ignored, folders first"
-listing(dir) = begin
+const LISTING_CACHE = Dict{String,Tuple{Float64,Float64,Float64,Vector{Tuple{String,Bool,Int}}}}()
+
+"Cached directory entries `(name, is_dir, size)` for `dir`, validated by dir mtime and ignored-files timestamp."
+listing_entries(dir) = begin
+  d = String(dir)
+  now = time()
+  ign = Folders.changed()
+  mt = try stat(d).mtime catch; -1.0 end
+  kept = get(LISTING_CACHE, d, nothing)
+  if kept !== nothing && kept[2] == ign && ((mt > 0 && kept[1] == mt && now - kept[3] < 5.0) || now - kept[3] < 0.5)
+    return kept[4]
+  end
   ignored = Folders.ignored()
-  names = try readdir(dir) catch; return String[] end
-  kept = Tuple{String,Bool}[]
+  names = try readdir(d) catch; return Tuple{String,Bool,Int}[] end
+  out = Tuple{String,Bool,Int}[]
   for n in names
-    p = joinpath(dir, n)
+    p = joinpath(d, n)
     left_out(p, ignored) && continue
     # macOS refuses `stat` on protected entries like datavaults in ~/Library/Application Support
     st = try stat(p) catch; continue end
-    push!(kept, (n, isdir(st)))
+    push!(out, (n, isdir(st), Int(st.size)))
   end
-  sort!(kept, by=((n, d),) -> (!d, lowercase(n)))
-  String[n for (n, _) in kept]
+  sort!(out, by=((n, isd, _),) -> (!isd, lowercase(n)))
+  length(LISTING_CACHE) > 64 && empty!(LISTING_CACHE)
+  LISTING_CACHE[d] = (mt, ign, now, out)
+  out
 end
+
+"The files and folders in `dir` that aren't hidden or ignored, folders first"
+listing(dir) = String[n for (n, _, _) in listing_entries(dir)]
 
 describe(l::Breadcrumb) = begin
   l.open || hush!(l)
@@ -384,15 +399,21 @@ contents(l::Breadcrumb) = begin
   isdir(l.at) || return (preview(l, l.at),)
   hush!(l)
   l.viewer = l.text = nothing
-  names = listing(l.at)
-  l.folders && filter!(n -> isdir(joinpath(l.at, n)), names)
-  l.files === nothing || filter!(n -> isdir(joinpath(l.at, n)) || l.files(n), names)
-  shown = first(names, MOST_FILES)
-  isempty(names) && return (Row(width(grow=grow), height(26px), padding(10px, 0px),
-                                label(l.files === nothing ? "This folder is empty" : "This folder has no file of the kind to choose", 12px, color=colours.dim)),)
-  ((entry(l, joinpath(l.at, n)) for n in shown)...,
-   (length(names) > length(shown) ? (Row(width(grow=grow), height(26px), padding(10px, 0px),
-      label("and $(length(names) - length(shown)) more", 12px, color=colours.dim)),) : ())...)
+  rows = listing_entries(l.at)
+  if l.folders || l.files !== nothing
+    rows = filter(((n, isd, _),) -> (l.folders ? isd : (isd || l.files(n))), rows)
+  end
+  shown = first(rows, MOST_FILES)
+  isempty(rows) && return (Row(width(grow=grow), height(26px), padding(10px, 0px),
+                               label(l.files === nothing ? "This folder is empty" : "This folder has no file of the kind to choose", 12px, color=colours.dim)),)
+  ((begin
+      r = entry(l, joinpath(l.at, n))
+      r.folder = Int8(isd ? 1 : 0)
+      r.size = sz
+      r
+    end for (n, isd, sz) in shown)...,
+   (length(rows) > length(shown) ? (Row(width(grow=grow), height(26px), padding(10px, 0px),
+      label("and $(length(rows) - length(shown)) more", 12px, color=colours.dim)),) : ())...)
 end
 
 const CRUMB_GAP = 2px
@@ -482,12 +503,13 @@ show_crumb!(l::Breadcrumb, path, window) = begin
 end
 
 describe(r::FileEntry) = begin
-  folder = isdir(r.path)
+  folder = r.folder >= 0 ? (r.folder == 1) : isdir(r.path)
+  sz = r.size >= 0 ? r.size : (folder ? 0 : filesize(r.path))
   Row(width(grow=grow), height(26px), padding(10px, 0px), radius(5px), child_gap=8px, clip=true,
       background(ishovered(r) ? colours.hover : clear),
     Icon(folder ? "folder" : file_icon(r.path), size=13px, color=colours.dim),
     Box(width(grow=grow), Alignment.Start, label(basename(r.path))),
-    (folder ? () : (Box(label(bytes(filesize(r.path)), 12px, color=colours.dim)),))...)
+    (folder ? () : (Box(label(bytes(sz), 12px, color=colours.dim)),))...)
 end
 
 

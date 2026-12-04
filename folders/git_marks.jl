@@ -34,8 +34,8 @@ and after `fresh` seconds otherwise.
 """
 watch_git!(e, root; fresh=Git.FRESH) = begin
   s = Git.state(root; fresh)
-  # git's answer is read by a task, which gets its turn here
-  Git.busy() ? (yield(); redraw_in!(e, 0.05)) : redraw_in!(e, fresh + 0.1)
+  # git's answer is read by a task, which gets its turn here; when idle, poll infrequently to save battery/CPU
+  Git.busy() ? (yield(); redraw_in!(e, 0.05)) : redraw_in!(e, max(fresh + 0.1, 8.0))
   s
 end
 
