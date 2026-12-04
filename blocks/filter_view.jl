@@ -439,6 +439,13 @@ filter_cell(v::FilterView, text, room, face) = get!(v.cut, (text, room, face.sty
   shown
 end
 
+"""
+The row of buttons at the top of a filter or a load block. It has the colour of
+the block, as the table under it has, and no line under it: the top and the
+table look like one thing.
+"""
+filter_bar(parts...) = Row(width(grow=grow), height(38px), padding(6px, 0px), child_gap=2px, Alignment.Center, parts...)
+
 "How many rows the table of `v` shows, of the `n` that meet its conditions"
 rows_to_show(v::FilterView, n) = v.whole ? n : min(n, FILTER_ROWS)
 
@@ -454,7 +461,7 @@ describe(v::FilterView) = begin
     icon = !load ? "funnel" : isempty(url) ? "file-earmark-arrow-down" : "cloud-arrow-down"
     refresh = isempty(url) ? () : (block_button!(v, :refresh, :refresh, icon="arrow-clockwise", words=v.job === nothing ? "Refresh" : "Loading…",
                                                  tip="Ask $(Saves.host(url)) for the rows again", off=v.job !== nothing || !isempty(load_problem(v))),)
-    bar = block_bar(Box(width(6px)), Icon(icon, size=14px, color=colours.dim), Box(width(4px)),
+    bar = filter_bar(Box(width(6px)), Icon(icon, size=14px, color=colours.dim), Box(width(4px)),
       source_button(v),
       (isempty(count) ? () : (rule(), Box(label(count, 12px, color=colours.dim))))...,
       hidden...,
@@ -521,7 +528,7 @@ describe(c::FilterChip) = begin
   # The chip of the hidden columns opens their list. It's lit while the mouse is over it, or while the list is open.
   lit = c.k == 0 && (ishovered(c) || (w = window_of(c); w !== nothing && any(p -> p.key == HIDDEN_KEY, popups(w))))
   Row(height(CHIP_H), padding(0px, 4px, 0px, 10px), child_gap=4px, radius(CHIP_H / 2), Alignment.Center, name="Condition",
-      background(c.k != 0 ? colours.chip : lit ? colours.hover : colours.bg), border(1px, :solid, bad ? colours.accent : colours.chip_line),
+      background(c.k != 0 ? colours.chip : lit ? colours.hover : clear), border(1px, :solid, bad ? colours.accent : colours.chip_line),
     Box(label(chip_words(c), 12px, color=bad ? colours.accent : c.k == 0 && !lit ? colours.dim : colours.ink)), cross)
 end
 
@@ -627,24 +634,23 @@ filter_grid(v::FilterView, d, s) = begin
   hi = clamp(lo + ceil(Int, num(h) / num(ROW_H)) + 16, lo, n)
   plain = cell_face()
   line = border(TABLE_LINE, :solid, colours.line)
-  ncols = length(s.columns)
-  # A line is at the right of each cell but the last, and a number is at the right of its cell
+  # A number is at the right of its cell
   row(k) = (r = s.rows[k];
     Row(fixed(room), height(ROW_H), Alignment.Start,
-      [Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true, (j < ncols ? (line[:right],) : ())...,
+      [Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true,
            (filter_right(v, c) ? (Box(width(grow=grow)),) : ())...,
            Box(cell_label(filter_cell(v, Filters.cell_of(d.rows[r], c), w - 2CELL_PAD, plain), plain)))
-       for (j, (c, w)) in enumerate(zip(s.columns, widths))]...))
+       for (c, w) in zip(s.columns, widths)]...))
   heads = [block_part!(() -> FilterHead(of=v, column=c), v, (:head, c)) for c in s.columns]
   foreach(((h, w),) -> h.wide = w, zip(heads, widths))
   none = isempty(s.rows) ? (Box(fixed(min(room, wide)), height(2ROW_H), label("No row meets the conditions.", 12px, color=colours.dim)),) : ()
-  table = Column(fixed(room), Alignment.Start, background(colours.float),
+  table = Column(fixed(room), Alignment.Start,
     Row(fixed(room), height(HEAD_H), Alignment.Start, line[:bottom], heads...),
     spacer(ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (n - hi)), none...)
   grid = block_part!(() -> FilterGrid(of=v), v, :grid)
   grid.inside = Box(Alignment.Start, offset_x=-v.across, table)
   more = length(s.rows) > FILTER_ROWS ? (block_part!(() -> FilterMore(of=v), v, :more),) : ()
-  (Box(width(grow=grow), height(1px), background(colours.line)), grid, more...)
+  (grid, more...)
 end
 
 describe(g::FilterGrid) = Row(width(grow=grow), Alignment.Start, clip_x=true, name="Rows", detach!(g.inside))
@@ -672,10 +678,9 @@ describe(h::FilterHead) = begin
             lit && !fewer ? (Icon("chevron-down", size=9px, color=colours.faint),) : ())...)
   room = h.wide - 2CELL_PAD - 13px * length(marks)
   face = cell_face(true)
-  line = s !== nothing && c != last(s.columns) ? (border(TABLE_LINE, :solid, colours.line)[:right],) : ()
   # The heading of a column of numbers is at the right, over its numbers
   Row(fixed(h.wide), height(HEAD_H), padding(CELL_PAD, 0px), child_gap=4px, Alignment.Center, clip=true,
-      background(lit ? colours.hover : clear), line...,
+      background(lit ? colours.hover : clear),
     (filter_right(v, c) ? (Box(width(grow=grow)),) : ())...,
     Box(cell_label(filter_cell(v, names[c], max(room, 12px), face), Face(face, color=fewer ? colours.accent : colours.dim))), marks...)
 end

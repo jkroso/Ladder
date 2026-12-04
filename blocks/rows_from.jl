@@ -121,8 +121,11 @@ describe(b::SourceButton) = begin
   c = get(v.parts, :sources, nothing)
   open = c !== nothing && c.asking !== nothing
   icon = Saves.isurl(from) ? "cloud" : !isempty(from) && source_files(v)(from) ? "file-earmark" : "table"
-  Row(height(26px), padding(9px, 0px), child_gap=6px, radius(6px), Alignment.Center, name="Source",
-      border(1px, :solid, open ? colours.accent : colours.line), background(ishovered(b) ? colours.hover : colours.bg),
+  # In the top of a filter or a load block, the button has no box until the mouse is over it or its list is open
+  plain = v isa FilterView
+  Row(height(26px), padding(plain ? 6px : 9px, 0px), child_gap=6px, radius(6px), Alignment.Center, name="Source",
+      (plain && !open ? () : (border(1px, :solid, open ? colours.accent : colours.line),))...,
+      background(ishovered(b) ? colours.hover : plain ? clear : colours.bg),
     Icon(icon, size=13px, color=colours.dim), Box(label(source_words(v), 12px, weight="Semibold")), Icon("chevron-down", size=9px, color=colours.dim))
 end
 

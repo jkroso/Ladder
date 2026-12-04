@@ -75,7 +75,7 @@ export FILE_ROWS, FILE_BYTES, HEAD_H, CELL_PAD, SHEET_LINE, SHEET_ROUND, SHEET_A
 const FILE_ROWS = 100_000       # the most rows of a CSV file that the page reads
 const FILE_BYTES = 40_000_000   # and the most of the file that it reads
 const HEAD_H = 30px             # how tall the row of headings is
-const CELL_PAD = 10px           # on each side of a cell's text
+const CELL_PAD = 14px           # on each side of a cell's text: with no line between two columns, their gap is twice this
 const SHEET_LINE = 1px          # the line round the table
 const SHEET_ROUND = 6px         # how round the corners of that line are
 const SHEET_ABOVE = 4px         # the room over the table. With LIVE_GAP, the table is 12px under the top bar.
@@ -140,7 +140,7 @@ end
 "How heavy the text of a cell is, as a number, for an editor that changes it"
 cell_weight() = SHEET_WEIGHT == "ExtraLight" ? 200 : 400
 
-"The line between two columns of a table of rows, and under its headings"
+"The line under the headings of a table of rows"
 const TABLE_LINE = 1px
 
 """
@@ -401,9 +401,8 @@ sheet_view(v, e, note) = begin
   hi = min(shown, lo + ceil(Int, h / ROW_H) + 8)
   plain = cell_face()
   line = border(TABLE_LINE, :solid, colours.line)
-  ncols = length(s.widths)
-  # A line is at the right of each cell but the last, and a number is at the right of its cell
-  cell(r, c, w) = Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true, (c < ncols ? (line[:right],) : ())...,
+  # A number is at the right of its cell
+  cell(r, c, w) = Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true,
                       (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())...,
                       Box(cell_label(r <= length(s.table.rows) ? shown_cell(s, r, c, w - 2CELL_PAD, plain) : "", plain)))
   row(k) = (r = k <= n ? found[k] : length(s.table.rows) + 1;
@@ -521,11 +520,10 @@ describe(h::SheetHead) = begin
             lit && !fewer ? (Icon("chevron-down", size=9px, color=colours.faint),) : ())...)
   room = w - 2CELL_PAD - 13px * (length(marks) + length(icon))
   face = cell_face(true)
-  line = c < length(s.widths) ? (border(TABLE_LINE, :solid, colours.line)[:right],) : ()
-  # The name of a column of numbers is at the right, over its numbers. The picture of its kind stays at the left.
+  # The name of a column of numbers is at the right, over its numbers, with the picture of its kind just before it
   Row(fixed(w), height(HEAD_H), padding(CELL_PAD, 0px), child_gap=4px, Alignment.Center, clip=true,
-      background(lit ? colours.hover : clear), line..., icon...,
-    (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())..., Box(cell_label(shown_cell(s, 1, c, max(room, 12px), face), Face(face, color=fewer ? colours.accent : colours.dim))), marks...)
+      background(lit ? colours.hover : clear),
+    (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())..., icon..., Box(cell_label(shown_cell(s, 1, c, max(room, 12px), face), Face(face, color=fewer ? colours.accent : colours.dim))), marks...)
 end
 
 cursor(::SheetHead) = :hand
@@ -1058,12 +1056,13 @@ end
 
 """
 Lay out the text of the field `f` for `room`, and give what shows it, with how
-tall its text is and how tall its first line is. Its editor's text is made in
+tall its text is, how tall its first line is, and how far right its text is
+moved. Its editor's text is made in
 the theme at its usual size, so it's as big as it was laid out. While a field
 of the menu is empty, the words that say what it's for show where its text goes.
-With `right`, the text ends `gap` before the right of `room`, as a number does in its cell.
+With `right`, the text ends at the right of `room`, as a number does in its cell.
 """
-field_text(f::SheetField, room; right=false, gap=0px) = begin
+field_text(f::SheetField, room; right=false) = begin
   sub = f.sub
   follow_cell!(f)
   w = window_of(f)
@@ -1073,16 +1072,16 @@ field_text(f::SheetField, room; right=false, gap=0px) = begin
   layout!(sub, room)
   tall = isempty(sub.layout) ? first(field_type(f)) * 1.5 : lowest(sub, sub.layout)
   one = !isempty(sub.layout) && sub.layout[1].content isa Flow && !isempty(sub.layout[1].content.lines) ? sub.layout[1].content.lines[1].high : tall
+  # The editor lays its text out from the left, so text at the right is the editor moved by the room that its text leaves
+  shift = right ? max(0px, room - text_wide(sub)) : 0px
   shown = with_theme(unscaled(component_theme(editor(f.of).zoom))) do
-    # The editor lays its text out from the left, so text at the right is the editor moved by the room that its text leaves
-    shift = right ? max(0px, room - gap - text_wide(sub)) : 0px
     page = node!(Document, sub, :document)
     doc = Row(fixed(room), height(tall), Alignment.Start, shift > 0px ? Box(Alignment.Start, offset_x=shift, page) : page)
     words = f isa MenuField && b.lines == [""] ? f.placeholder : ""
     isempty(words) ? doc : Stack(fixed(room), height(tall), Alignment.Start,
                                  Row(fixed(room), height(tall), Alignment.Center, clip_x=true, label(words, MENU_TEXT, color=colours.dim)), doc)
   end
-  shown, tall, one
+  shown, tall, one, shift
 end
 
 "How wide the widest line of the text that the editor `sub` laid out is"
@@ -1092,17 +1091,16 @@ text_wide(sub) = maximum(sub.layout, init=0px) do part
 end
 
 # The text in the field is where it was in the cell: its first line is in the middle of the cell's height, as the cell's
-# text is, a number is at the right, and the picture of a heading's column's kind is at the left. Text of more lines makes the field taller.
+# text is, a number is at the right, and the picture of a heading's column's kind is just before its name. Text of more lines makes the field taller.
 # A Row puts the editor's text at its top, so the room over the text is said, inside the line round the field.
 describe(f::CellField) = begin
   room = max(f.wide - 2CELL_PAD - (isempty(f.icon) ? 0px : 14px), 12px)
   s = f.of.table
   c = s isa FileSheet && s.editing !== nothing ? s.editing[2] : 0
-  # A cell but the last of its row has the line at its right inside it, so its text ends that much further in
-  text, tall, one = field_text(f, room; right=c > 0 && get(s.right, c, false), gap=c > 0 && c < length(s.widths) ? TABLE_LINE : 0px)
+  text, tall, one, shift = field_text(f, room; right=c > 0 && get(s.right, c, false))
   short = f.heading ? HEAD_H : ROW_H
   over = (short - one) / 2 - 2px
-  icon = isempty(f.icon) ? () : (Box(fixed(10px), height(one), Alignment.Center, Icon(f.icon, size=10px, color=colours.faint)),)
+  icon = isempty(f.icon) ? () : (Box(fixed(10px), height(one), Alignment.Center, offset_x=shift, Icon(f.icon, size=10px, color=colours.faint)),)
   Row(fixed(f.wide), height(max(short, tall + short - one)), padding(over, CELL_PAD - 2px, 0px, CELL_PAD - 2px), child_gap=4px,
       Alignment.Start, background(colours.float), border(2px, :solid, colours.accent), name="Cell field", icon..., text)
 end
