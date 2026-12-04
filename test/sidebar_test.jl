@@ -23,6 +23,8 @@ write(joinpath(dir, "tool.jl"), "f(x) = x + 1\n")
 const e = K.build_editor(joinpath(dir, "a.md"))
 const w = Window(e, size=(900px, 700px))
 const (; frames, click, key, at) = drive(w, moved=2)
+"Wait while the tab's list of files slides open or shut"
+slid() = (sleep(K.SLIDE_TIME); frames())
 frames()
 
 "Show the sidebar, or hide it, and draw the window until the sidebar has finished its slide"
@@ -65,7 +67,7 @@ tab(name) = rect(only(item for item in K.tab_tree(e).children if basename(item.f
   @test K.tip(mark) == "Show the folder's files"
   # A click on it opens them in the tab, under the tab's row: the folder's path, then its files
   before = tab("a.md")
-  click(name_at())
+  click(name_at()); slid()
   card = named("Tab files")
   @test K.state_of(e, K.TabsState).files && listing() && card !== nothing
   path, list, row = named("Folder"), rect(K.file_tree(e)), tab("a.md")
@@ -81,9 +83,9 @@ tab(name) = rect(only(item for item in K.tab_tree(e).children if basename(item.f
   # A click on the folder at the end of the path closes them too, and the page stays
   last = only(n for n in values(e.nodes) if n isa K.TrailName && n.last && rect(n) !== nothing)
   @test last.path == dir
-  click(last)
+  click(last); slid()
   @test !K.state_of(e, K.TabsState).files && !listing() && basename(e.buf.path) == "a.md" && named("Tab files") === nothing
-  click(name_at())
+  click(name_at()); slid()
   @test K.state_of(e, K.TabsState).files && listing()
 end
 
@@ -127,17 +129,17 @@ end
   at(name_at()); frames()
   item(name) = only(i for i in K.tab_tree(e).children if basename(i.firstchild.path) == name)
   @test K.Tree.hovered(item("c.md")) && !K.Tree.hovered(item("b.md"))
-  click(name_at())
+  click(name_at()); slid()
   @test !K.state_of(e, K.TabsState).files && !listing()
-  key(Keys.backslash, Keys.cmd, Keys.shft)
+  key(Keys.backslash, Keys.cmd, Keys.shft); slid()
   @test K.state_of(e, K.TabsState).files && listing() && w.focus === K.file_tree(e)
   # ↓ moves down the list, and keeps the row in sight
   key(Keys.down)
   @test K.file_tree(e).focused !== file("c.md")
   # Closed, the files give the page the keyboard back
-  click(name_at())
+  click(name_at()); slid()
   @test !listing() && w.focus !== K.file_tree(e)
-  click(name_at())
+  click(name_at()); slid()
   @test listing()
 end
 

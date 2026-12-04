@@ -530,12 +530,15 @@ end
 "What the path lies on: the page's colour, as the bar has, or in a page that shows the path itself, the colour of its place there (see `page_crumb`)"
 trail_ground(e) = crumb_in_page(e) ? something(bar_space(e).ground, colours.bg) : colours.bg
 
-# A name is shaded only while the mouse is over it, so a pinned path doesn't look as if its file were chosen
+# The name that the mouse is over goes dark, and has a line under it, as a link does: see `draw_underline`.
+# The folder that dragged rows would go into is shaded.
 describe(c::TitleCrumb) =
   Box(height(grow=grow), padding(TT_PAD, 0px), radius(5px), Alignment.Center, justify=Alignment.Center, name="Step",
-      # The folder that dragged rows would go into is darker still
-      background(drag_over(editor(c)) == c.path ? colours.active : ishovered(c) ? colours.hover : clear),
-    label(c.name, 13px, color=c.last ? colours.ink : colours.dim, weight=c.last ? "Medium" : ""))
+      background(drag_target(c) ? colours.active : clear),
+    label(c.name, 13px, color=c.last || ishovered(c) ? colours.ink : colours.dim, weight=c.last ? "Medium" : ""))
+
+drag_target(c::TitleCrumb) = drag_over(editor(c)) == c.path
+draw(ctx, size, ui::ConcreteRect, c::TitleCrumb) = ishovered(c) && !drag_target(c) ? draw_underline(ctx, ui.children[1], colours.ink) : nothing
 
 describe(g::TitleGap) =
   Box(height(grow=grow), padding(TT_PAD, 0px), Alignment.Center, justify=Alignment.Center, name="Gap",
@@ -572,12 +575,16 @@ describe(p::TitlePart) = begin
   p.k in eachindex(v.parts) || return Box(width(0px))
   x = v.parts[p.k]
   last = p.k == length(v.parts)
-  # A heading shows only its mark, like H2, and a component its icon and its kind
+  # A heading shows only its mark, like H2, and a component its icon and its kind. Under the mouse it goes dark, as a name does.
+  ink = last || part_goes(p) && ishovered(p) ? colours.ink : colours.dim
   Row(height(grow=grow), padding(TT_PAD, 0px), radius(5px), child_gap=4px, Alignment.Center, name="Part",
-      background(part_goes(p) && ishovered(p) ? colours.hover : clear),
-    (x.level < 7 ? (heading_mark(x, last ? colours.ink : colours.dim),) :
-     (Icon(x.icon, size=11px, color=colours.faint), label(elide(x.title, 13px, TT_PART), 13px, color=last ? colours.ink : colours.dim)))...)
+    (x.level < 7 ? (heading_mark(x, ink),) :
+     (Icon(x.icon, size=11px, color=colours.faint), label(elide(x.title, 13px, TT_PART), 13px, color=ink)))...)
 end
+
+# The line is under the heading's mark, or under the component's kind and not its icon
+draw(ctx, size, ui::ConcreteRect, p::TitlePart) =
+  part_goes(p) && ishovered(p) && !isempty(ui.children) ? draw_underline(ctx, ui.children[end], colours.ink) : nothing
 
 describe(a::PartArrow) = begin
   # It's shaded while its search shows under it

@@ -253,14 +253,16 @@ end
 path_box() = rect(only(p for p in popups(w) if p.key == :title_trail).content)
 "How far the middle of the path is from the middle of the file's name in the bar"
 off_middle() = (r = path_box(); t = rect(e.nodes[:title]); abs(K.num(r.left + r.width / 2) - K.num(t.left + t.width / 2)))
-"The colour of the window just inside the left side of the name `c`, as the window draws it now"
-shade(c) = begin
-  file = joinpath(dir, "shade.png")
+"The colours of the window where the line under the name `c` goes, at the middle of its words, as the window draws it now"
+under(c) = begin
+  file = joinpath(dir, "under.png")
   save_png(file, w)
   p = pixels(file)
   s = size(p, 2) / 1100   # the picture can have more than one pixel for each point
-  r = rect(c)
-  p[round(Int, K.num(r.top + r.height / 2) * s), round(Int, (K.num(r.left) + 2) * s)]
+  words = rect(c).children[1]
+  y = K.num(words.top + words.height + 2px)
+  x = round(Int, K.num(words.left + words.width / 2) * s)
+  [p[row, x] for row in round(Int, (y - 0.5) * s):round(Int, (y + 0.5) * s)]
 end
 
 @testset "a click on the file's name pins the path open, in the middle of the bar, and a second click lets it go" begin
@@ -269,11 +271,11 @@ end
   @test off_middle() > 20   # while it only shows under the mouse, the name stays where the bar has it, and the folders go to its left
   click(middle(crumb(a)))
   @test K.trail_pinned(e)
-  @test shade(crumb(a)) != shade(crumb(plain))   # the name under the mouse is shaded
+  @test under(crumb(a)) != under(crumb(plain))   # the name under the mouse has a line under it
   at((550, 400))
   @test showing()   # it stays when the mouse leaves it
   @test off_middle() <= 2
-  @test shade(crumb(a)) == shade(crumb(plain))   # and isn't when the mouse leaves it, so it doesn't look chosen
+  @test under(crumb(a)) == under(crumb(plain))   # and hasn't when the mouse leaves it, so it doesn't look chosen
   shot("title-pinned")
   # It stays while you go from folder to folder with it
   click(middle(crumb(plain)))

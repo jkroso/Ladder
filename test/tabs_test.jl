@@ -445,6 +445,10 @@ end
   joined(name) = length(drawn_at(rect(tab(e, name)), "Joined")) == 1
   @test joined("b.md") && !joined("a.md") && !joined("c.md")
   @test K.joined_rect(e) == rect(tab(e, "b.md"))
+  # It has more room over its words and under them than the other tabs, and more over them than under them
+  @test K.num(rect(tab(e, "b.md")).height) == K.num(K.TAB_H) + 16 && rect(tab(e, "a.md")).height == K.TAB_H
+  words = drawn_at(rect(tab(e, "b.md")), "Tab")[1]
+  @test K.num(words.top - rect(tab(e, "b.md")).top) == 10
   # The line at the sidebar's edge goes round it, and so it moves to the tab that shows
   key(w, digit(2), cmd)
   @test joined("c.md") && !joined("b.md") && K.joined_rect(e) == rect(tab(e, "c.md"))
@@ -455,6 +459,28 @@ end
   @test card !== nothing && (row.left, row.top) == (was.left, was.top) && (card.left, card.top) == (row.left, row.top)
   @test K.num(card.height) > K.num(row.height) + 40
   @test !joined("c.md")
+  close(w)
+end
+
+@testset "the folder's files slide open under the tab that shows, and slide shut" begin
+  e, w, f = window("a.md", "b.md", "c.md")
+  show!(e, w, f, "c.md", "b.md")
+  s = K.state_of(e, K.TabsState)
+  row = rect(tab(e, "b.md"))
+  open_at(t) = (s.files_at = time() - t * K.SLIDE_TIME; frame(w); K.joined_rect(e))
+  K.toggle_tab_files!(e); frame(w)   # the first frame of the slide finds how tall the files are
+  @test s.files && 0 <= K.files_open(e) < 0.1
+  part = open_at(0.5)
+  full = open_at(1.0); frame(w)
+  @test part.height > row.height && part.height < full.height - 20px
+  # While it slides, the tab's row stays where it was, and the line goes round the card as far as it's open
+  @test (part.left, part.top) == (row.left, row.top) && K.files_open(e) == 1
+  K.toggle_tab_files!(e); frame(w)
+  @test !s.files && K.files_open(e) > 0.9
+  part = open_at(0.5)
+  @test part.height < full.height - 20px && part.height > row.height
+  # Shut, the tab is a row again
+  @test open_at(1.0) == rect(tab(e, "b.md")) && rect(tab(e, "b.md")).height == row.height
   close(w)
 end
 

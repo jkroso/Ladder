@@ -11,7 +11,7 @@
 #     use!(NIGHT)                 # draw with the night theme's colours from now on
 
 @use "github.com/jkroso/UI.jl"...
-@use "github.com/jkroso/MiniFB.jl/skia" measure_text
+@use "github.com/jkroso/MiniFB.jl/skia" measure_text line
 @use Skia
 @use Colors: @colorant_str, RGBA, Colorant
 
@@ -19,7 +19,7 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        codeslant, SYMBOL_FONT, Palette, SEPIA, PAPER, NIGHT, THEMES, colours, SITE, SITE_MEASURE, SITE_RULE,
        SITE_STARS, SITE_INK2, LABEL, copy_palette!, use!, TOPBAR_H, PANEL_W, PANEL_MIN, PANEL_MAX, PROSE_W, PAGE_X, PAGE_TOP,
        PAGE_BOTTOM, CODE_END, CHIP_X, BLOCK_X, QUOTE_X, CELL_X, CELL_Y, grow, clear, lifted, fixed, spacer,
-       num, label, Face, measured, measure, width_in, drawable, has, stand_ins, font_with, one_wide,
+       num, label, draw_underline, Face, measured, measure, width_in, drawable, has, stand_ins, font_with, one_wide,
        one_width, stand_in_from, runs, hasall, spared_width, spared, LIVE_GAP, BLOCK_ICONS, removed_colour,
        added_colour, TIP_INK, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours,
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
@@ -192,6 +192,17 @@ label(s, size=13px; color=colours.ink, weight="") = begin
   isascii(t.content) && return t
   face = Face(SANS, weight, t.size, color, false)
   hasall(face, t.content) ? t : Row(Alignment.Start, spared(t.content, face)...)
+end
+
+"""
+Draw a line under `words`, the laid-out words of a name in a path that the
+mouse is over, as under a link. A `Text` is as tall as its capitals, so the
+line is a little under their feet.
+"""
+draw_underline(ctx, words, colour) = begin
+  y = words.top + words.height + 2px
+  line(ctx, (words.left, y), (words.left + words.width, y), 1px, colour)
+  nothing
 end
 
 # --- fonts and measuring -------------------------------------------------------

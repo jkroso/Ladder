@@ -31,7 +31,7 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
-       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -86,6 +86,8 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
   checked::Float64 = 0.0                            # when the tabs whose files have gone were last closed
   shown::String = ""                                # the file whose tab was last scrolled into sight
   files::Bool = false                               # the tab of the file that shows holds the folder's files, open: see `TabFiles`
+  files_from::Float64 = 0.0                         # how far open the files were when they last began to open or close: see `files_open`
+  files_at::Float64 = 0.0                           # when that was
 end
 
 "What a window keeps of a side menu that a kind of folder made, between frames: see `side_tick!`"
@@ -235,6 +237,7 @@ tab_holds_files(e) = e.buf.path in tab_rows(e)
 "Open the folder's files inside the tab of the file that shows, or close them. Closed, they give the page the keyboard back."
 toggle_tab_files!(e) = begin
   s = state_of(e, TabsState)
+  s.files_from, s.files_at = files_open(e), time()
   s.files = !s.files
   w = window_of(e)
   !s.files && w !== nothing && w.focus === file_tree(e) && focus(e)
@@ -270,26 +273,56 @@ TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
 Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
   e = editor(item.firstchild)
   active = item === tree.focused
-  card = active && !isempty(item.firstchild.path) && state_of(e, TabsState).files
+  card = active && !isempty(item.firstchild.path) && files_open(e) > 0
   joined = active && joins_page(e)
-  inner = Box(width(grow=grow), height(grow=grow), describe!(item.firstchild))
+  inner = Box(width(grow=grow), height(grow=grow), (joined ? (padding(TAB_JOIN_OVER, 0px, TAB_JOIN_UNDER, 0px),) : ())...,
+              describe!(item.firstchild))
   # In a card that's a part of the page, the row has the card's colour
-  row = card && joined ? Row(width(grow=grow), height(TAB_H), Alignment.Center, inner) :
+  row = card && joined ? Row(width(grow=grow), height(TAB_H + TAB_JOIN_OVER + TAB_JOIN_UNDER), Alignment.Center, inner) :
                          tab_row(active, joined, Tree.hovered(item), inner)
   row.from = item
   card || return Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
   joined || return Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD),
-                          offset_y=-TAB_CARD_EDGE, name="Tab files", row, tab_files(e)...)
+                          offset_y=-TAB_CARD_EDGE, name="Tab files", row, slid_files(e, Column(width(grow=grow), Alignment.Start, tab_files(e)...)))
   # The card is a part of the page, as the tab is: the page's colour goes out to the sidebar's edge, and the line at the
   # edge goes round the card. Its edge is where the tab's was, so the tab has no more room round it as the card opens.
   # The folder's files have a little room at their sides and under them.
   body = Column(width(grow=grow), Alignment.Start, radius(6px, 0px, 0px, 6px), background(colours.bg), name="Tab files",
-                row, Column(width(grow=grow), Alignment.Start, padding(0px, TAB_CARD_EDGE, TAB_CARD_EDGE, TAB_CARD_EDGE), tab_files(e)...))
+                row, slid_files(e, Column(width(grow=grow), Alignment.Start, padding(0px, TAB_CARD_EDGE, TAB_CARD_EDGE, TAB_CARD_EDGE), tab_files(e)...)))
   body.from = node!(TabCard, e, :tab_card)
   Stack(width(grow=grow), padding(TAB_CARD_EDGE, 0px),
         Box(width(grow=grow), height(grow=grow), background(colours.bg), offset_x=TAB_LIST_X + 4px),
         body)
 end
+
+"How far the tab's list of the folder's files is open, from 0 to 1. It slides open and shut in as long as the sidebar takes to slide."
+files_open(e) = (s = state_of(e, TabsState); eased(s.files_from, s.files ? 1.0 : 0.0, s.files_at))
+files_sliding(e) = time() - state_of(e, TabsState).files_at < SLIDE_TIME
+
+"""
+The folder's files under the tab's row, in `files`, as far open as `files_open`
+says. While they slide, they're in a scroll that's that part of their height:
+a scroll lays them out as tall as they are and cuts off the rest. They fade in
+and out as they slide. Their height is the height that they had in the frame
+before, so the first frame of a slide open, which shows none of them yet, finds it.
+"""
+slid_files(e, files) = begin
+  files.from = node!(SlidFiles, e, :slid_files)
+  files_sliding(e) || return files
+  redraw_in!(e, 0)   # and one frame more after the slide ends, to lay them out as they are
+  shown = files_open(e)
+  r = rect(files.from)
+  tall = r === nothing ? 0px : r.height
+  files.opacity = shown
+  scroll = node!(() -> Scroll(width(grow=grow), scrollbar=ScrollbarMode.never), e, :files_slide)
+  scroll.height = height(preferred=tall * shown, grow=GrowType.None)
+  own_scroll!(scroll)
+  scroll.offset = 0px
+  reuse!(scroll, files)
+end
+
+"The folder's files under the tab's row, so `rect` finds how tall they are: see `slid_files`"
+@def mutable struct SlidFiles <: SemanticUI end
 
 "The card of the tab of the file that shows, while it holds the folder's files and is a part of the page, so `rect` finds where it is"
 @def mutable struct TabCard <: SemanticUI end
@@ -313,6 +346,12 @@ end
 joins_page(e) = !agent_shows(e) && bar_tint(e) === nothing
 
 const TAB_TURN = 6px   # how round the curve is where the line at the sidebar's edge turns to go round the tab of the page
+# The room that the tab that's a part of the page has over its words and under them, more than another tab
+const TAB_JOIN_OVER = 10px
+const TAB_JOIN_UNDER = 6px
+
+"How much taller the list of tabs is for the room in the tab that's a part of the page"
+join_room(e, tree) = tree.focused !== nothing && joins_page(e) ? TAB_JOIN_OVER + TAB_JOIN_UNDER : 0px
 
 """
 The row of a tab, which holds `inner`: a part of the page when `joined`, else
@@ -322,7 +361,7 @@ mouse is over when `over`.
 tab_row(active, joined, over, inner) =
   # A second box of the page's colour, moved right after the layout, takes the tab out to the sidebar's edge,
   # and the list stays as wide as it was. Both are under the tab's words, so they still get the clicks.
-  joined ? Stack(width(grow=grow), height(TAB_H),
+  joined ? Stack(width(grow=grow), height(TAB_H + TAB_JOIN_OVER + TAB_JOIN_UNDER),
                  Box(width(grow=grow), height(grow=grow), background(colours.bg), offset_x=TAB_LIST_X + 4px),
                  Box(width(grow=grow), height(grow=grow), radius(6px, 0px, 0px, 6px), background(colours.bg), name="Joined"),
                  inner) :
@@ -334,7 +373,7 @@ joined_rect(e) = begin
   joins_page(e) || return nothing
   item = tab_tree(e).focused
   item === nothing && return nothing
-  !isempty(item.firstchild.path) && state_of(e, TabsState).files ? rect(node!(TabCard, e, :tab_card)) : rect(item)
+  !isempty(item.firstchild.path) && files_open(e) > 0 ? rect(node!(TabCard, e, :tab_card)) : rect(item)
 end
 
 "The part of the window that the sidebar's list of tabs shows, in the sidebar's column `col`, or nothing"
@@ -421,10 +460,51 @@ tab_files(e) = begin
   room = panel_w(e) - 2TAB_LIST_X
   own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d))
   # The card has as much room under the last file as at its sides and over its row
-  list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, describe!(fill_tree!(e, file_tree(e)))) : own.list
+  list = own.list === nothing ? guided_files(e) : own.list
   (Row(width(grow=grow), height(26px), padding(8px, 0px), Alignment.Center, clip=true, name="Folder", folder_trail(e, room - 16px)...),
    (own.bar === nothing ? () : (own.bar,))...,
    list)
+end
+
+"""
+The line down the left of the folder's files in a tab, under the folder's
+path, that joins each of the folder's own files and folders to it, as the
+tree's lines join the files in a folder that's open to that folder. A kind of
+folder that lists its things in a way of its own has no line.
+"""
+@def mutable struct FileGuides <: SemanticUI end
+
+"The tree of the folder's files in a tab, with room at its left for the line that joins them to the folder: see `FileGuides`"
+guided_files(e) = begin
+  row = Row(width(grow=grow), Alignment.Start, name="File guides",
+            Box(fixed(Tree.INDENT_WIDTH + Tree.CONNECTOR_GAP)),
+            Column(width(grow=grow), Alignment.Start, describe!(fill_tree!(e, file_tree(e)))))
+  row.from = node!(FileGuides, e, :file_guides)
+  row
+end
+
+# The line goes down the middle of the room at the left, and turns to each file and folder of the folder at the
+# middle of its row, with the curve that the tree's own lines have. It ends at the last one.
+draw(ctx, size, ui::ConcreteRect, g::FileGuides) = begin
+  items = [c for c in file_tree(editor(g)).children if c isa Tree.TreeItem]
+  places = filter(!isnothing, map(rect, items))
+  isempty(places) && return nothing
+  f(x) = Float32(num(x))
+  x = f(ui.left + Tree.INDENT_WIDTH / 2) + 0.5f0
+  right = f(ui.left + Tree.INDENT_WIDTH)
+  middle(r) = f(r.top + r.height / 2) + 0.5f0
+  r = 4f0
+  paint_path(ctx, colours.line) do p
+    Skia.sk_path_move_to(p, x, f(ui.top))
+    Skia.sk_path_line_to(p, x, middle(places[end]) - r)
+    for place in places
+      y = middle(place)
+      Skia.sk_path_move_to(p, x, y - r)
+      Skia.sk_path_quad_to(p, x, y, x + r, y)
+      Skia.sk_path_line_to(p, right, y)
+    end
+  end
+  nothing
 end
 
 "The name of the tab of `path`: the file's or folder's name, or the last name of the address of a page from a web server. A new tab has no file."
@@ -673,20 +753,20 @@ tab_list(e) = begin
     e.nodes[:files_in] = (scroll=scroll, first=tree, gap=pad)
     at = findfirst(==(e.buf.path), rows)
     if state_of(e, TabsState).shown != e.buf.path
-      scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad); state_of(e, TabsState).shown = e.buf.path) :
+      scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad + join_room(e, tree)); state_of(e, TabsState).shown = e.buf.path) :
                               redraw_in!(e, 0)
     end
     list = tabs_column(tree, pad)
     return (Box(width(grow=grow), height(grow=grow), Alignment.Start, name="Tabs", reuse!(scroll, list)),)
   end
   delete!(e.nodes, :files_in)
-  needs = high * length(rows) + 2pad + 1px   # with the line under the tabs, which takes room in their box
+  needs = high * length(rows) + join_room(e, tree) + 2pad + 1px   # with the line under the tabs, which takes room in their box
   room = max(high + 2pad, (window_size(e)[2] - above_page(e)) * TABS_MOST)
   at = findfirst(==(e.buf.path), rows)
   if needs > room && at !== nothing && state_of(e, TabsState).shown != e.buf.path
     # The scroll knows how tall it is once it has been laid out, so a scroll that's new waits a frame
     if scroll.viewport > 0px
-      scroll_into_view!(scroll, high * (at - 1), high * at + 2pad)   # with the room above the tab and under it
+      scroll_into_view!(scroll, high * (at - 1), high * at + 2pad + join_room(e, tree))   # with the room above the tab and under it
       state_of(e, TabsState).shown = e.buf.path
     else
       redraw_in!(e, 0)
@@ -956,7 +1036,7 @@ end
 "Show the sidebar, if it's hidden, and give its list of files the keyboard. The tab of the file that shows opens to show the list."
 focus_panel!(e) = begin
   e.panel || toggle_panel!(e)
-  tab_holds_files(e) && (state_of(e, TabsState).files = true)
+  tab_holds_files(e) && !state_of(e, TabsState).files && toggle_tab_files!(e)
   focus(file_tree(e))
 end
 
