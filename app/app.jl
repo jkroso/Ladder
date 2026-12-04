@@ -57,6 +57,7 @@ include("extensions.jl")
 @use "../folders/git_marks" => GitMarksMod
 @use "../cad/gl" => CadGlMod
 @use "../cad/view" => CadViewMod
+@use "../cad/engine" => Engines
 @use "../spelling" => SpellingMod
 @use "../code/kate" => KateMod
 @use "../faces" => FacesMod
@@ -651,6 +652,8 @@ end
 warm_up()
 check_pages(PAGES)
 check_terminal()
+# The welcome page shows a design, so SolidCraft's program runs, and the build waits for it forever
+Engines.stop_all!()
 
 if building
   relocate!()
@@ -783,6 +786,7 @@ self_test() = begin
   check_cache(dir) && Core.println(Core.stdout, "The app compiled a cache of a package and loaded it.")
   warm_up()
   check_terminal(shell=true)
+  Engines.stop_all!()
   rm(dir, recursive=true)
 end
 

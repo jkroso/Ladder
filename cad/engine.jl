@@ -50,6 +50,9 @@ end
 "How many requests have no answer yet"
 busy(e::Engine) = length(e.waiting) + length(e.ready)
 
+"The programs that run now. A design that's open keeps one, until it closes."
+const RUNNING = Set{Engine}()
+
 """
 Start the program on the design at `path`. It reads and writes files only in
 the design's folder and in `rooms`, the other folders that are named.
@@ -62,6 +65,7 @@ start(path::AbstractString; rooms=String[]) = begin
   design = isfile(path) ? ["--in", abspath(path)] : String[]
   process = open(pipeline(`$cli mcp --headless $design $allowed`, stderr=devnull), "r+")
   e = Engine(abspath(path), process, 0, Dict{Int,Any}(), Any[], "", 0)
+  push!(RUNNING, e)
   @async listen(e)
   send(e, "initialize", JSON.Object("protocolVersion" => "2024-11-05", "capabilities" => JSON.Object(),
                                     "clientInfo" => JSON.Object("name" => "Ladder", "version" => "1"))) do _, _
@@ -84,6 +88,7 @@ listen(e::Engine) = begin
   catch
   end
   isempty(e.stopped) && (e.stopped = "SolidCraft's program stopped.")
+  delete!(RUNNING, e)
   # What was asked gets no answer now
   for (_, f) in e.waiting
     push!(e.ready, (f, JSON.Object("error" => JSON.Object("message" => e.stopped))))
@@ -203,7 +208,15 @@ end
 "End the program. What it didn't save is lost."
 stop!(e::Engine) = begin
   isempty(e.stopped) && (e.stopped = "The design was closed.")
+  delete!(RUNNING, e)
   try close(e.process.in) catch end
   try kill(e.process) catch end
   nothing
 end
+
+"""
+End every program that runs. A build of the app calls it after its warm-up,
+which shows a design: Julia doesn't finish writing the app's image while a
+program that it started still runs.
+"""
+stop_all!() = foreach(stop!, collect(RUNNING))
