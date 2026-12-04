@@ -2156,6 +2156,10 @@ push!(BLOCK_ICONS, "chevron-down", "square", "check2-square")
 # It keeps what it did in the window's `DiffState`. The Document draws the old lines
 # only for the layout that it made, so printing and slides, which lay the page
 # out again, never have them.
+#
+# On a page in columns, a change in a column is marked in its column. The old
+# lines in a column move down only the lines of that column under them, and
+# the page under the columns goes on under the lowest of them.
 
 """
 The page whose changes by the agent keep their bars beside them, which the
@@ -2171,8 +2175,8 @@ end
   path::String = ""                                # the file whose changes show, or "" when none show
   now::Union{Nothing,Tuple{Tuple,NamedTuple}} = nothing   # the file, its version and git's HEAD that the changes were last found for, and the changes: see `diff_now`
   # What `inline_diff!` did: `from`, the layout that it was given, `layout`, the one that it made, `diff`, the changes,
-  # `after` and `above`, the old lines under each item and over the first, `lh`, how tall an old line is, and `tops`,
-  # where each change starts on the page. Nothing while no change shows.
+  # `after`, `over` and `above`, the old lines under an item, over one and over the first, `lh`, how tall an old line is, `tops`,
+  # where each change starts on the page, and `rights`, how far across the text its column ends. Nothing while no change shows.
   gone::Union{Nothing,NamedTuple} = nothing
 end
 
@@ -2281,15 +2285,15 @@ end
 What changed in the file that shows since the last commit, while the window
 shows it in the file: the changes, each a run of the old lines and the run of
 the new lines that took its place, and the old lines. It's nothing while the
-window doesn't show them, and on a page that's in columns, in slides or under
-a block that fills the window. It's worked out again when the text changes,
-and after a commit.
+window doesn't show them, and on a page that's in slides or under a block
+that fills the window. It's worked out again when the text changes, and after
+a commit.
 """
 diff_now(e) = begin
   diffing(e) || return nothing
   b = e.buf
   b.view in (:code, :markdown, :text) || return nothing
-  (lowered(e) === nothing && slideshow(e) === nothing && laid_columns(e) === nothing) || return nothing
+  (lowered(e) === nothing && slideshow(e) === nothing) || return nothing
   root = git_top(dirname(b.path))
   isempty(root) && return nothing
   s = watch_git!(e, root)
@@ -2308,9 +2312,26 @@ end
 gone_h(e) = code_size(e) * 1.5 / CODE_SCALE
 
 """
+The group of columns `g` moves down by `base`, and its lowest column now ends
+`low` down the page, with the old lines in it. This gives how far the page
+under the group moves down.
+"""
+push_group!(g, base, low) = begin
+  moves = low - (g.top + g.tall)
+  g.top += base
+  g.tall = low - g.top
+  moves
+end
+
+"""
 Make room in the layout for the lines that went from the file, while the
 window shows what changed: each item moves down by the height of the old
 lines over it. The old lines go under the item that has the line before them.
+In a group of columns, an item moves down by the old lines over it in its own
+column. The group moves with it, so a click finds the column, and the page
+under the group goes on under its lowest column. The old lines of a change at
+the top of a column, or just under a group of columns, go over its own line,
+as the line before it is in another column.
 """
 inline_diff!(e) = begin
   d = diff_now(e)
@@ -2322,31 +2343,67 @@ inline_diff!(e) = begin
   lh = gone_h(e)
   firsts = Int[it.first for it in items]
   shows(i) = clamp(searchsortedlast(firsts, i), 1, length(items))   # the item that shows line `i`
+  lines = length(e.buf.lines)
+  # Where each change shows: the item that it's by, and whether it's in the item (:in, a change with no old line),
+  # or its old lines are over the first line of the page (:above), over the item (:over) or under it (:under)
+  place((o, n)) = (i = first(n);
+    isempty(o) ? (:in, shows(i)) :
+    i <= 1 ? (:above, 1) :
+    i <= lines && column_at(e, i) !== column_at(e, i - 1) ? (:over, shows(i)) : (:under, shows(i - 1)))
+  places = map(place, d.changes)
   after = Dict{Int,Vector{String}}()   # the old lines under each item, by the item's last line
+  over = Dict{Int,Vector{String}}()    # and over an item at the top of a column or under a group of columns, by its first line
   above = String[]                     # the old lines over the first line
-  for (o, n) in d.changes
-    isempty(o) && continue
-    first(n) <= 1 ? append!(above, d.old[o]) : append!(get!(Vector{String}, after, items[shows(first(n) - 1)].last), d.old[o])
+  for ((o, _), (at, k)) in zip(d.changes, places)
+    at === :above ? append!(above, d.old[o]) :
+    at === :over ? append!(get!(Vector{String}, over, items[k].first), d.old[o]) :
+    at === :under && append!(get!(Vector{String}, after, items[k].last), d.old[o])
   end
   # Only new lines are marked where they are, and nothing moves
-  out = isempty(above) && isempty(after) ? items : Vector{Item}(undef, length(items))
+  out = isempty(above) && isempty(after) && isempty(over) ? items : Vector{Item}(undef, length(items))
   if out !== items
+    s = laid_columns(e)
     shift = lh * length(above)
+    # The group of columns that the item is in, and its column, the shift over the group, and how far down its lowest column ends
+    group, col, base, low = nothing, nothing, 0px, 0px
     for (k, it) in enumerate(items)
+      c = column_at(e, it.first)
+      g = c === nothing ? nothing : s.groups[c.group]
+      if g !== group
+        group === nothing || (shift = push_group!(group, base, low))
+        group, base = g, shift
+        g === nothing || (low = g.top + g.tall + shift)
+      end
+      # Each column starts level with the first
+      c === col || g === nothing || (shift = base)
+      col = c
+      rows = get(over, it.first, nothing)
+      rows === nothing || (shift += lh * length(rows))
       out[k] = shift == 0px ? it : Item(it.first, it.last, it.top + shift, it.tall, it.content)
       rows = get(after, it.last, nothing)
       rows === nothing || (shift += lh * length(rows))
+      g === nothing || (low = max(low, it.top + it.tall + shift))
     end
+    group === nothing || push_group!(group, base, low)
   end
   # Where each change starts on the page: at its first line that went, or else at its first new line
-  tops = map(d.changes) do (o, n)
-    isempty(o) ? out[shows(first(n))].top :
-    first(n) <= 1 ? out[1].top - lh * length(above) : (it = out[shows(first(n) - 1)]; it.top + it.tall)
+  tops = map(places) do (at, k)
+    it = out[k]
+    at === :in ? it.top : at === :under ? it.top + it.tall :
+    it.top - lh * length(at === :above ? above : over[it.first])
+  end
+  # How far across the text the column of each change ends
+  rights = map(places) do (_, k)
+    c = column_at(e, items[k].first)
+    c === nothing ? e.width : c.left + c.wide
   end
   e.layout = out
-  state_of(e, DiffState).gone = (from=items, layout=out, diff=d, after=after, above=above, lh=lh, tops=tops)
+  state_of(e, DiffState).gone = (from=items, layout=out, diff=d, after=after, over=over, above=above, lh=lh, tops=tops, rights=rights)
   nothing
 end
+
+"How far from the left edge of the page's text the item `it` starts, and how wide it is: its column's, or the text's"
+diff_room(e, it, wide) = (c = column_at(e, it.first); c === nothing ? (0px, wide) : (c.left, c.wide))
 
 "What `inline_diff!` did to the layout that the window shows now, or nothing"
 gone_now(e) = (g = state_of(e, DiffState).gone; g !== nothing && g.layout === e.layout ? g : nothing)
@@ -2365,18 +2422,27 @@ gone_rows(e, lines, lh) = begin
   Column(width(grow=grow), Alignment.Start, name="Gone", rows...)
 end
 
-"The geometry `g` of the item `it`, with the lines that went from under it, while the window shows what changed"
+"The geometry `g` of the item `it`, with the lines that went from over it and from under it, while the window shows what changed"
 gone_under(e, it, g) = begin
   gone = gone_now(e)
-  rows = gone === nothing ? nothing : get(gone.after, it.last, nothing)
-  rows === nothing ? g : Column(width(grow=grow), Alignment.Start, g, gone_rows(e, rows, gone.lh))
+  gone === nothing && return g
+  up, down = get(gone.over, it.first, nothing), get(gone.after, it.last, nothing)
+  up === nothing && down === nothing && return g
+  Column(width(grow=grow), Alignment.Start, (up === nothing ? () : (gone_rows(e, up, gone.lh),))..., g,
+         (down === nothing ? () : (gone_rows(e, down, gone.lh),))...)
 end
 
-"The room over the first item that the Document builds, with the lines that went from over the first line when that item is the first"
+"""
+The room over the first item that the Document builds, with the lines that
+went from over the first line when that item is the first. The lines that went
+from over the item itself are part of it: see `gone_under`.
+"""
 gone_over(e, items, lo) = begin
   gone = gone_now(e)
-  (lo == 1 && gone !== nothing && !isempty(gone.above)) || return (spacer(items[lo].top),)
-  (spacer(items[1].top - gone.lh * length(gone.above)), gone_rows(e, gone.above, gone.lh))
+  gone === nothing && return (spacer(items[lo].top),)
+  up = (rows = get(gone.over, items[lo].first, nothing); rows === nothing ? 0px : gone.lh * length(rows))
+  (lo == 1 && !isempty(gone.above)) || return (spacer(items[lo].top - up),)
+  (spacer(items[1].top - up - gone.lh * length(gone.above)), gone_rows(e, gone.above, gone.lh))
 end
 
 "True when the item `it` shows a line that's new or changed since the last commit"
@@ -2388,7 +2454,10 @@ tint_new(ctx, e, ui) = begin
   gone === nothing && return
   tint = RGBA(git_colour(:new), 0.12)
   for it in e.layout[e.shown]
-    is_new(gone, it) && rectangle(ctx, ui.left, ui.top + it.top, ui.width, it.tall, background=tint, border=0px)
+    is_new(gone, it) || continue
+    # A line in a column is marked across its column
+    left, wide = diff_room(e, it, ui.width)
+    rectangle(ctx, ui.left + left, ui.top + it.top, wide, it.tall, background=tint, border=0px)
   end
 end
 
@@ -2406,9 +2475,13 @@ draw_diff_bars(ctx, e, left, top) = begin
     rectangle(ctx, left - 16px, top + e.layout[1].top - h, 3px, h, background=red, border=0px)
   end
   for it in shown
-    is_new(gone, it) && rectangle(ctx, left - 16px, top + it.top, 3px, it.tall, background=green, border=0px)
+    # Beside a column that isn't the first, the bar is in the gap before the column
+    x = left - 16px + diff_room(e, it, 0px)[1]
+    is_new(gone, it) && rectangle(ctx, x, top + it.top, 3px, it.tall, background=green, border=0px)
+    rows = get(gone.over, it.first, nothing)
+    rows === nothing || rectangle(ctx, x, top + it.top - gone.lh * length(rows), 3px, gone.lh * length(rows), background=red, border=0px)
     rows = get(gone.after, it.last, nothing)
-    rows === nothing || rectangle(ctx, left - 16px, top + it.top + it.tall, 3px, gone.lh * length(rows), background=red, border=0px)
+    rows === nothing || rectangle(ctx, x, top + it.top + it.tall, 3px, gone.lh * length(rows), background=red, border=0px)
   end
 end
 
@@ -2466,11 +2539,12 @@ put_back_over(e) = begin
   gone = gone_now(e)
   (gone === nothing || !writes(e.buf)) && return ()
   w, h = window_size(e)
-  right = text_left(e) + e.width
   out = Any[]
   for (k, y) in enumerate(gone.tops)
     y = above_page(e) + page_top(e) + y - e.scroll.offset + 1px
     above_page(e) <= y <= h - 20px || continue
+    # A change in a column has its button at the right end of the column
+    right = text_left(e) + gone.rights[k]
     # While the window chooses the changes to commit, each has a tick box too
     tick = choosing(e) ? (node!(() -> TickChange(k=k), e, (:tick_change, k)),) : ()
     push!(out, Row(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.End, padding(y, max(w - right, 0px), 0px, 0px),

@@ -329,4 +329,57 @@ end
   click(rect(button()))
 end
 
+@testset "on a page in columns, a change in a column is marked in its column" begin
+  cols = joinpath(repo, "columns.md")
+  COLS = "# Columns\n\nBefore.\n\n```columns\n2\n```\n\n- one\n- two\n- three\n\nRight.\n\nAfter.\n"
+  write(cols, COLS)
+  git("add", "columns.md")
+  git("commit", "-q", "-m", "Add a page in columns")
+  # A line of the left column goes, and the line of the right column changes
+  write(cols, replace(COLS, "- two\n" => "", "Right." => "Right, and changed."))
+  K.open!(e, cols)
+  again()
+  line(text) = findfirst(==(text), e.buf.lines)
+  one, three, right, after = line("- one"), line("- three"), line("Right, and changed."), line("After.")
+  s = K.laid_columns(e)
+  @test s !== nothing && length(s.columns) == 2
+  @test K.column_at(e, one).left == 0px && K.column_at(e, right).left > 0px
+  plain = plain_tops()
+  g = s.groups[1]
+  was = (top=K.num(g.top), tall=K.num(g.tall))
+  click(rect(button()))
+  frames()
+  gone = K.gone_now(e)
+  @test gone !== nothing && length(gone.diff.changes) == 2
+  lh = K.num(gone.lh)
+  @test gone.after[one] == ["- two"]
+  # The old line of the right column's first line goes over it, in its column, and not under the left column
+  @test gone.over[right] == ["Right."] && !haskey(gone.after, right - 1)
+  @test gone_lines(rect(e.nodes[:document])) == ["- two", "Right."]
+  @test K.is_new(gone, K.item(e, right)) && !K.is_new(gone, K.item(e, three))
+  # Each old line moves down only the lines of its own column
+  s = K.laid_columns(e)
+  @test top(three) ≈ plain[three] + lh
+  @test top(right) ≈ plain[right] + lh
+  @test top(one) ≈ plain[one] ≈ K.num(s.groups[1].top)
+  # The group takes in the old lines, and the page under it goes on under its lowest column
+  @test K.num(s.groups[1].top) ≈ was.top
+  @test K.num(s.groups[1].tall) ≈ was.tall + lh
+  @test top(after) ≈ plain[after] + lh
+  # A click on the right column's line finds that line
+  @test e.layout[K.item_under(e, s.columns[2].left + 10px, K.item(e, right).top + 5px)].first == right
+  # Each change's button is at the right end of its column
+  left, rightc = s.columns
+  p1, p2 = rect(e.nodes[(:put_back, 1)]), rect(e.nodes[(:put_back, 2)])
+  @test K.num(p1.left + p1.width) <= K.num(e.origin[1] + rightc.left)
+  @test K.num(p2.left) >= K.num(e.origin[1] + rightc.left)
+  shot("diff-columns")
+  # Put back puts the line back in its column
+  click(p1)
+  @test e.buf.lines[one + 1] == "- two"
+  frames()
+  @test length(K.gone_now(e).diff.changes) == 1
+  click(rect(button()))
+end
+
 close(w)
