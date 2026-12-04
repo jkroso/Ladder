@@ -182,7 +182,7 @@ end
   # A chip in the top of the block, beside Save, says how many columns are hidden. Its × shows them again.
   frames()
   chip = v.parts[(:chip, 0)]
-  @test K.chip_words(chip) == "1 column hidden" && isempty(K.filter_chips(v, K.filter_shown!(v)...))
+  @test K.chip_words(chip) == "1 column hidden" && isempty(v.spec.conditions)
   @test abs(middle(rect(chip))[2] - middle(rect(v.parts[(:button, :save)]))[2]) < 1
   # A click on the chip lists the hidden columns, and a click on one shows it again
   hidden() = (i = findfirst(p -> p.key == K.HIDDEN_KEY, popups(w)); i === nothing ? nothing : popups(w)[i])
@@ -225,31 +225,48 @@ end
   key(Keys.enter)
   @test menu() === nothing && w.focus === e && block(3) == ["from: people.csv", "where: Name has an"]
   shot("filter-field.png")
-  # The chip's × takes the condition away
+  # The condition is a chip in the top of the block, beside Save
   frames()
+  save = rect(v.parts[(:button, :save)])
+  @test abs(middle(rect(v.parts[(:chip, 1)]))[2] - middle(save)[2]) < 1
+  # The chip's × takes the condition away
   click(middle(rect(v.parts[(:cross, 1)])))
   @test block(3) == ["from: people.csv"]
-  # There's no field at the top for a condition: the column's menu has it. With no conditions, no chips show.
-  @test isempty(K.filter_chips(v, K.filter_shown!(v)...)) && !haskey(v.parts, :add)
+  # There's no field at the top for a condition: the column's menu has it. With no conditions, the top has only its buttons.
+  frames()
+  @test isempty(v.spec.conditions) && !haskey(v.parts, :add) && rect(v.parts[(:button, :save)]).height == save.height
+  # Conditions that don't fit in the top go on rows under it, and the chips in the top stay left of Save
+  many = ["from: people.csv", ("where: Name has no $(NAMES[k])$(NAMES[k+1])" for k in 1:12)...]
+  K.write_block!(v, K.FILTER, many); frames(2)
+  save = rect(v.parts[(:button, :save)])
+  inbar = [k for k in 1:12 if abs(middle(rect(v.parts[(:chip, k)]))[2] - middle(save)[2]) < 1]
+  @test !isempty(inbar) && inbar == 1:last(inbar) && last(inbar) < 12
+  ends = rect(v.parts[(:chip, last(inbar))])
+  @test ends.left + ends.width < save.left
+  @test all(rect(v.parts[(:chip, k)]).top > save.top + save.height for k in last(inbar)+1:12)
+  shot("filter-many-conditions.png")
+  K.write_block!(v, K.FILTER, ["from: people.csv"]); frames()
   # The field of a column of numbers takes a test
   click(middle(rect(head(3, "Age"))))
   field = K.filter_field(v)
-  @test menu() !== nothing && w.focus === field && field.text == "" && field.placeholder == "Like > 100"
+  @test menu() !== nothing && w.focus === field && field.text == "" && field.placeholder == "100" && K.filter_kind(v).test == :is
+  # Marks typed at the start of the field choose the kind of condition, and the field keeps what's after them
   typed(">= 60")
+  @test K.filter_kind(v).test == :ge && field.text == "60"
   @test block(3) == ["from: people.csv", "where: Age >= 60"] && length(shown(3)) == 7
   key(Keys.enter)
   @test menu() === nothing && block(3) == ["from: people.csv", "where: Age >= 60"]
-  # The menu opens with the column's condition in its field, and a new test takes the old one's place
+  # The menu opens with the column's condition in its drop-down and field, and a new test takes the old one's place
   frames()
   click(middle(rect(head(3, "Age"))))
-  @test field.text == ">= 60"
+  @test field.text == "60" && K.filter_kind(v).test == :ge
   key(Keys.a, Keys.cmd)
   typed("< 25")
   @test block(3) == ["from: people.csv", "where: Age < 25"] && length(shown(3)) == 5
-  # Words by themselves look for those words, and an empty field takes the condition away
+  # Words by themselves go with the drop-down's kind, and an empty field takes the condition away
   key(Keys.a, Keys.cmd)
   typed("6")
-  @test block(3) == ["from: people.csv", "where: Age has 6"]
+  @test block(3) == ["from: people.csv", "where: Age < 6"]
   key(Keys.a, Keys.cmd)
   key(Keys.backspace)
   @test block(3) == ["from: people.csv"]
@@ -266,13 +283,18 @@ end
 
 @testset "a column of numbers with few values has a field under its ticks" begin
   v = show_filter(4)
-  @test K.filter_values(v, 2) !== nothing && K.has_field(v, 2) && !K.has_field(v, 1)
+  @test K.filter_values(v, 2) !== nothing && K.has_field(v, 2) && K.has_field(v, 1)
   click(middle(rect(head(4, "Area"))))
-  field = K.filter_field(v)
-  # The field shows the column's condition. The ticks make the `is` condition, so the field doesn't.
-  @test w.focus === field && field.text == ">= 10"
+  field, kind = K.filter_field(v), K.filter_kind(v)
+  # The drop-down and the field show the column's condition
+  @test w.focus === field && kind.test == :ge && field.text == "10"
+  # = at the start of the field chooses "equals", and ticks only that value. An empty field takes it away again.
   key(Keys.a, Keys.cmd)
-  typed("is 4")
+  typed("=4")
+  @test kind.test == :is && field.text == "4" && block(4) == ["where: Area is 4"] && shown(4) == [["Room", "Area"], ["Hall", "4"]]
+  @test K.picked(pick(4, :value, "4")) && !K.picked(pick(4, :value, "22"))
+  key(Keys.a, Keys.cmd)
+  key(Keys.backspace)
   @test block(4) == []
   click(middle(rect(pick(4, :value, "22"))))
   @test block(4) == ["where: Area is 22"] && shown(4) == [["Room", "Area"], ["Lounge", "22"]]
@@ -282,6 +304,30 @@ end
   @test block(4) == ["where: Area is 22", "where: Area > 10"]
   key(Keys.escape)
   @test menu() === nothing && block(4) == ["where: Area >= 10"]
+  # The drop-down lists the kinds of condition. A range has a second field, and Tab goes to it.
+  kinds() = (i = findfirst(p -> p.key == K.KIND_KEY, popups(w)); i === nothing ? nothing : popups(w)[i])
+  click(middle(rect(head(4, "Area"))))
+  click(middle(rect(kind)))
+  @test kinds() !== nothing && menu() !== nothing
+  @test [x[2] for x in K.column_kinds(v, 2)] == ["equals", "is not", "more than", "less than", "at least", "at most", "between", "not between", "is empty", "is not empty"]
+  shot("filter-kinds.png")
+  click(middle(rect(v.parts[(:kindpick, :between)])))
+  @test kinds() === nothing && menu() !== nothing && kind.test == :between && w.focus === field
+  key(Keys.a, Keys.cmd)
+  typed("10")
+  key(Keys.tab)
+  typed("20")
+  @test w.focus === K.filter_field_to(v) && block(4) == ["where: Area between 10 and 20"] && shown(4) == [["Room", "Area"], ["Kitchen", "14"]]
+  shot("filter-between.png")
+  # "is empty" needs no field
+  click(middle(rect(kind)))
+  click(middle(rect(v.parts[(:kindpick, :empty)])))
+  @test block(4) == ["where: Area is empty"] && length(shown(4)) == 1
+  shot("filter-no-rows.png")
+  key(Keys.escape)
+  @test menu() === nothing && block(4) == ["where: Area >= 10"]
+  # A column of words lists the tests of words
+  @test K.column_kinds(v, 1)[1] == (:has, "contains") && K.column_kinds(view(1), 1)[1] == (:has, "contains")
 end
 
 @testset "the field's words as a condition" begin
@@ -293,6 +339,7 @@ end
   @test F.field_line("Name", ">") == "" && F.field_line("Name", "  ") == ""
   @test F.field_words("Unit price >= 5", names) == ">= 5" && F.field_words("Name has an", names) == "an"
   @test F.field_words("Name is not Ann, Bob", names) == "is not Ann, Bob" && F.field_words("Name is empty", names) == "is empty"
+  @test F.field_line("Unit price", "between 5 and 9") == "Unit price between 5 and 9" && F.field_words("Unit price between 5 to 9", names) == "between 5 and 9"
   # A condition that says the same in other words stays as it's written
   f = F.query(["where: Unit price>5"])
   @test F.ask_for!(f, names, 2, "> 5", false).conditions == ["Unit price>5"]

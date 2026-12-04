@@ -65,6 +65,16 @@ end
   @test shows("Note has pays") == ["Ann", "Ed"] && shows("Note has no pays") == ["Bob", "Cy", "Di"]
   @test shows("Note starts with PAYS", "Note ends with late") == ["Ann"]
   @test shows("Note is empty") == ["Bob"] && shows("Note is not empty") == ["Ann", "Cy", "Di", "Ed"]
+  # A range keeps both its ends, in either order. An empty cell is in no range, and outside none.
+  @test shows("Total between 450 and 1200") == ["Ann", "Cy"] && shows("Total between \$1,200 and 450") == ["Ann", "Cy"]
+  @test shows("Total is between 80 to 450") == ["Bob", "Cy"] && shows("Total not between 450 and 1200") == ["Bob", "Ed"]
+  @test shows("Joined between 2026-01-01..2026-06-30") == ["Ann", "Ed"]
+  # before and after are < and > in words, for dates
+  @test shows("Joined before 2026-01-01") == ["Bob", "Di"] && shows("Joined is after 2026-03-01") == ["Cy"]
+  @test F.written(F.query(["where: Joined after 2026-03-01"])) == ["where: Joined after 2026-03-01"]
+  # A range with one end can't be used
+  s = F.subset(F.query(["Total between 450"]), ROWS, NUMBERS)
+  @test length(s.rows) == 5 && s.problems == ["“Total between 450” needs two values, like between 10 and 20."]
   # Every condition must hold
   @test shows("City is Sydney", "Total > 1000") == ["Ann"]
   # A condition with a problem leaves the rows as they are, and says so

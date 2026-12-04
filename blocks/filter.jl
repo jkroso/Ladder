@@ -29,6 +29,9 @@
 # - `starts with` and `ends with`
 # - `>`, `<`, `>=` and `<=`: numbers, like $1,200 or 45%. Other cells go in the
 #   order of the alphabet, so dates written as 2026-11-21 work too.
+# - `before` and `after`: the same as `<` and `>`, in words for dates
+# - `between 10 and 20`: from the first value to the second, both kept.
+#   `not between` is the opposite. `to` works in place of `and`.
 # - `is empty` and `is not empty`
 #
 # Capitals don't count. A value with a comma or a quote in it goes in quotes.
@@ -156,6 +159,9 @@ longer one comes before a shorter one that it starts with, like `is not`
 before `is`.
 """
 const TESTS = (("is not empty", :full), ("isn't empty", :full), ("is empty", :empty),
+               ("is not between", :outside), ("isn't between", :outside), ("not between", :outside),
+               ("is between", :between), ("between", :between),
+               ("is before", :before), ("before", :before), ("is after", :after), ("after", :after),
                ("is not", :isnt), ("isn't", :isnt), ("is", :is),
                ("has no", :lacks), ("doesn't have", :lacks), ("does not have", :lacks), ("lacks", :lacks),
                ("has", :has), ("contains", :has), ("starts with", :starts), ("ends with", :ends),
@@ -165,7 +171,17 @@ const TESTS = (("is not empty", :full), ("isn't empty", :full), ("is empty", :em
 "How each test reads, as a filter writes it"
 const TEST_WORDS = Dict(:full => "is not empty", :empty => "is empty", :is => "is", :isnt => "is not", :has => "has",
                         :lacks => "has no", :starts => "starts with", :ends => "ends with",
-                        :gt => ">", :lt => "<", :ge => ">=", :le => "<=")
+                        :gt => ">", :lt => "<", :ge => ">=", :le => "<=", :between => "between", :outside => "not between",
+                        :before => "before", :after => "after")
+
+"True when `test` looks for two values: the ends of a range"
+isrange(test::Symbol) = test in (:between, :outside)
+
+"The two ends of the range `text`: `10 and 20`, `10 to 20` or `10..20`. One or none when it doesn't have two."
+ends_of(text::AbstractString) = String[String(strip(x, '"')) for x in strip.(split(text, r"\s+and\s+|\s+to\s+|\.\."i, limit=2)) if !isempty(x)]
+
+"What a condition with `test` says after its test, to look for `values`"
+said(test::Symbol, values) = test in (:is, :isnt) ? listed(values) : isrange(test) ? join(values, " and ") : isempty(values) ? "" : values[1]
 
 "A condition of a filter, read against the names of the columns"
 struct Condition
@@ -201,8 +217,10 @@ make(text, name, column, test, rest) = begin
     isempty(rest) || return Condition(text, 0, test, String[], "“$(text)” has more after “$(TEST_WORDS[test])” than it needs.")
     return Condition(text, column, test, String[], "")
   end
-  values = test in (:is, :isnt) ? values_in(rest) : (v = values_in(rest); length(v) == 1 ? v : [String(strip(rest, '"'))])
+  values = test in (:is, :isnt) ? values_in(rest) : isrange(test) ? ends_of(rest) :
+    (v = values_in(rest); length(v) == 1 ? v : [String(strip(rest, '"'))])
   isempty(values) && return Condition(text, 0, test, String[], "“$(text)” doesn't say what to look for.")
+  isrange(test) && length(values) < 2 && return Condition(text, 0, test, String[], "“$(text)” needs two values, like between 10 and 20.")
   Condition(text, column, test, values, "")
 end
 
@@ -271,8 +289,13 @@ meets(c::Condition, cell::AbstractString) = begin
   t == :starts && return startswith(lstrip(low), v)
   t == :ends && return endswith(rstrip(low), v)
   isempty(strip(cell)) && return false   # an empty cell is no number, and no date
+  if isrange(t)
+    lo, hi = compare(c.values[1], c.values[2]) <= 0 ? (c.values[1], c.values[2]) : (c.values[2], c.values[1])
+    inside = compare(cell, lo) >= 0 && compare(cell, hi) <= 0
+    return t == :between ? inside : !inside
+  end
   o = compare(cell, c.values[1])
-  t == :gt ? o > 0 : t == :lt ? o < 0 : t == :ge ? o >= 0 : o <= 0
+  t in (:gt, :after) ? o > 0 : t in (:lt, :before) ? o < 0 : t == :ge ? o >= 0 : o <= 0
 end
 
 """
@@ -342,7 +365,7 @@ changes the first such condition, and leaves the others as they are.
 look_for!(f::Filter, names, c::Int, test::Symbol, values) = begin
   k = condition_for(f, names, c, test)
   values = filter(!isempty, [String(strip(v)) for v in values])
-  line = names[c] * " " * TEST_WORDS[test] * " " * (test in (:is, :isnt) ? listed(values) : (isempty(values) ? "" : values[1]))
+  line = names[c] * " " * TEST_WORDS[test] * " " * said(test, values)
   if isempty(values)
     k > 0 && deleteat!(f.conditions, k)
   elseif k > 0
@@ -361,12 +384,14 @@ end
 
 # --- the field of a column's menu ------------------------------------------------------------
 #
-# The menu of a column has a field for a condition on that column. Words by
-# themselves keep the rows whose cell has them, and a test before them keeps
-# the rows that pass it: `> 100`, `is not red`, `starts with A`, `is empty`.
-# The field shows and changes one condition: the first that tests the column.
-# When the menu also ticks values, the field leaves the `is` condition of the
-# ticks alone.
+# The menu of a column has a field for a condition on that column, and a
+# drop-down beside it that chooses the test. The view puts the two together as
+# words, like `> 100`, `is not red`, `starts with A` or `is empty`, and the
+# functions here read them. Words by themselves keep the rows whose cell has
+# them. The field shows and changes one condition: the first that tests the
+# column. When the menu also ticks values, the field leaves the `is` condition
+# of the ticks alone, until the field itself asks for `is`: then its values
+# are the ones ticked.
 
 "The place among the conditions of `f` of the one that the field of column `c` of `names` shows, or 0. `ticks` is true when the column's menu ticks values."
 field_condition(f::Filter, names, c::Int, ticks::Bool) =
@@ -377,7 +402,7 @@ field_words(text::AbstractString, names) = begin
   x = condition(text, names)
   x.test == :has && return join(x.values, ", ")
   x.test in (:empty, :full) && return TEST_WORDS[x.test]
-  TEST_WORDS[x.test] * " " * (x.test in (:is, :isnt) ? listed(x.values) : join(x.values, ", "))
+  TEST_WORDS[x.test] * " " * said(x.test, x.values)
 end
 
 "The condition that the words `words` in the field of the column called `name` make, or \"\" when they don't make one yet"
@@ -395,12 +420,18 @@ end
 Make the condition of `f` that the field of column `c` of `names` shows be the
 one that `words` make. An empty field takes it away. `f` stays as it is when
 the condition says the same already, though it's written another way. When
-the menu ticks values, the ticks make the `is` condition, and the field doesn't.
+the menu ticks values, the ticks make the `is` condition: words like `= 1041`
+tick those values only. `was` are the words that the field had before, so
+that the field takes back the `is` condition that it made.
 """
-ask_for!(f::Filter, names, c::Int, words::AbstractString, ticks::Bool) = begin
-  k = field_condition(f, names, c, ticks)
+ask_for!(f::Filter, names, c::Int, words::AbstractString, ticks::Bool; was::AbstractString="") = begin
+  isis(words) = (l = field_line(names[c], words); !isempty(l) && condition(l, names).test == :is)
+  k = ticks && isis(was) ? condition_for(f, names, c, :is) : field_condition(f, names, c, ticks)
   line = field_line(names[c], words)
-  ticks && !isempty(line) && condition(line, names).test == :is && (line = "")
+  if ticks && isis(words)
+    k > 0 && condition(f.conditions[k], names).test != :is && deleteat!(f.conditions, k)
+    return look_for!(f, names, c, :is, condition(line, names).values)
+  end
   if isempty(line)
     k > 0 && deleteat!(f.conditions, k)
   elseif k == 0

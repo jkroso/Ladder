@@ -6,12 +6,13 @@
 # names where the rows come from and says how many show. Its Save button
 # writes the rows that show into a new file.
 #
-# Under the top, each condition is a chip with an × that takes it away. A
-# chip whose condition the filter can't use is in the accent colour, and the
-# line under the chips says why. With no conditions, nothing shows between the
-# top and the table. When the block hides some columns, a chip in the top, after
-# the count of rows, says how many, and its × shows them again. A click on the
-# chip lists the hidden columns, and a click on one of them shows it again.
+# Each condition is a chip with an × that takes it away. The chips are in the
+# top, after the count of rows, while they fit, and the rest go on rows under
+# it. A chip whose condition the filter can't use is in the accent colour, and
+# the line under the chips says why. When the block hides some columns, a chip
+# in the top, just after the count of rows, says how many, and its × shows them
+# again. A click on the chip lists the hidden columns, and a click on one of
+# them shows it again.
 #
 # The rows show as a table. A click on a heading opens a menu, as it does in a
 # CSV file's table. It puts the rows in the order of that column, and ticks the
@@ -54,9 +55,9 @@
 @use "./rows_from" exports...
 @use "../page/page_extras" save_panel
 
-export CHIP_H, HIDDEN_KEY, HiddenMenu, HiddenPick, ChipCross, FILTER_COLUMNS, FILTER_KEY, FILTER_ROWS, FilterChip, FilterFound,
+export CHIP_H, HIDDEN_KEY, KIND_KEY, FilterKind, KindMenu, KindPick, column_kinds, filter_kind, filter_field_to, menu_words!, HiddenMenu, HiddenPick, ChipCross, FILTER_COLUMNS, FILTER_KEY, FILTER_ROWS, FilterChip, FilterFound,
        FilterGrid, FilterHead, FilterMenu, FilterMore, FilterPick, chip_problem, chip_width,
-       close_filter_menu!, filter_cell, filter_chips, hidden_columns, filter_field, filter_files,
+       close_filter_menu!, filter_cell, chip_rows, hidden_columns, filter_field, filter_files,
        filter_found, filter_grid, filter_html, filter_page_table, filter_shown!, filter_subset,
        filter_table, filter_values, filter_widths!, has_field, json_cell, json_cells!, json_filter_rows,
        json_first_list, json_line, json_table, json_things, no_rows, page_filter_rows, rows_to_show,
@@ -66,8 +67,9 @@ const FILTER_ROWS = 30              # the rows that a filter shows until you ask
 const FILTER_COLUMNS = 60           # the most columns that the things of a JSON file make
 const FILTER_KEY = :filter_column   # the key of the menu of a filter's column
 const HIDDEN_KEY = :filter_hidden   # the key of the list of a filter's hidden columns
+const KIND_KEY = :filter_kind       # the key of the list of the kinds of condition, under the drop-down of a column's menu
 const CHIP_H = 24px                 # how tall a condition is, at the top of a filter
-push!(BLOCK_ICONS, "funnel", "x", "download", "eye-slash", "eye", "plus")
+push!(BLOCK_ICONS, "funnel", "x", "download", "eye-slash", "eye", "plus", "chevron-down", "check")
 
 "No rows, and why"
 no_rows(problem; name="", path="") = FilterRows(Vector{String}[], Bool[], Any[], name, path, false, problem)
@@ -355,10 +357,165 @@ filter_field(v::FilterView) = block_part!(v, :field) do
             look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
 end
 
-"True when the menu of column `c` of `v` has a field: the column has too many values to tick, or holds numbers, which a test like `> 100` compares"
+"True when the menu of column `c` of `v` has a field, and the drop-down of the kinds of condition: every column of rows that `v` can read"
 has_field(v::FilterView, c::Int) = begin
   d = filter_shown!(v).data
-  isempty(d.problem) && 1 <= c <= length(d.rows[1]) && (filter_values(v, c) === nothing || get(d.numbers, c, false))
+  isempty(d.problem) && 1 <= c <= length(d.rows[1])
+end
+
+"The second field of a column's menu: the end of a range, after `between 10 and`"
+filter_field_to(v::FilterView) = block_part!(v, :field_to) do
+  TextInput(placeholder="", font_family=SANS, font_size=13px, look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
+end
+
+"The drop-down before the field of a column's menu. It says what kind of condition the field makes, and a click lists the others."
+@def mutable struct FilterKind <: SemanticUI
+  of::Any = nothing
+  test::Symbol = :has   # the test, as Filters reads it: :is, :gt, :between …
+end
+"The list of the kinds of condition, under the drop-down"
+@def mutable struct KindMenu <: SemanticUI
+  of::Any = nothing
+end
+"A kind of condition in that list"
+@def mutable struct KindPick <: SemanticUI
+  of::Any = nothing
+  test::Symbol = :has
+  words::String = ""
+end
+
+filter_kind(v::FilterView) = block_part!(() -> FilterKind(of=v), v, :kind)
+
+"The kinds of condition for a column of numbers, of dates, or of words: each its test and what the drop-down calls it"
+const NUMBER_KINDS = [(:is, "equals"), (:isnt, "is not"), (:gt, "more than"), (:lt, "less than"), (:ge, "at least"), (:le, "at most"),
+                      (:between, "between"), (:outside, "not between"), (:empty, "is empty"), (:full, "is not empty")]
+const DATE_KINDS = [(:is, "is"), (:isnt, "is not"), (:before, "before"), (:after, "after"), (:le, "on or before"), (:ge, "on or after"),
+                    (:between, "between"), (:outside, "not between"), (:empty, "is empty"), (:full, "is not empty")]
+const WORD_KINDS = [(:has, "contains"), (:lacks, "doesn't contain"), (:is, "is"), (:isnt, "is not"), (:starts, "starts with"),
+                    (:ends, "ends with"), (:empty, "is empty"), (:full, "is not empty")]
+
+"True when the cells of column `c` of `v` are dates, like 2026-11-21: the first 50 that aren't empty are"
+date_column(v::FilterView, c::Int) = begin
+  d = filter_shown!(v).data
+  cells = Iterators.take((x for x in (strip(Filters.cell_of(d.rows[r], c)) for r in 2:length(d.rows)) if !isempty(x)), 50)
+  n = 0
+  for x in cells
+    occursin(r"^\d{4}-\d{2}-\d{2}", x) || return false
+    n += 1
+  end
+  n > 0
+end
+
+"The kinds of condition that the drop-down of column `c` of `v` lists"
+column_kinds(v::FilterView, c::Int) = begin
+  d = filter_shown!(v).data
+  get(d.numbers, c, false) ? NUMBER_KINDS : date_column(v, c) ? DATE_KINDS : WORD_KINDS
+end
+
+"What the drop-down of column `c` of `v` calls `test`. A test that the column doesn't list keeps its words from another kind of column."
+kind_words(v::FilterView, c::Int, test::Symbol) = begin
+  for kinds in (column_kinds(v, c), NUMBER_KINDS, WORD_KINDS, DATE_KINDS)
+    k = findfirst(x -> x[1] == test, kinds)
+    k === nothing || return kinds[k][2]
+  end
+  Filters.TEST_WORDS[test]
+end
+
+"True when the test of the drop-down looks for something, which the field says: all but `is empty` and `is not empty`"
+valued(k::FilterKind) = !(k.test in (:empty, :full))
+
+"The marks at the start of a field that choose the kind, as typing `=1041` or `> 100` does"
+const KIND_MARKS = r"^\s*(!=|==|>=|<=|[=≠≥≤<>])\s*([^=!<>≠≥≤\s].*)$"
+
+"""
+The words of the condition that the menu of `v` makes now: the test of its
+drop-down, then what's in its field, or in both its fields for a range. Marks
+typed at the start of the field, like `=1041` or `> 100`, choose the kind,
+and the field keeps what's after them.
+"""
+menu_words!(v::FilterView) = begin
+  kind, field, to = filter_kind(v), filter_field(v), filter_field_to(v)
+  m = match(KIND_MARKS, field.text)
+  if m !== nothing
+    test = Filters.test_at(m[1])[1]
+    date_column(v, v.asking) && (test = get(Dict(:gt => :after, :lt => :before), test, test))
+    kind.test = test
+    field.text = String(m[2])
+    field.cursor = field.anchor = length(field.text)
+  end
+  valued(kind) || return Filters.TEST_WORDS[kind.test]
+  words = String(strip(field.text))
+  # Marks with nothing after them yet ask for nothing
+  !isempty(words) && Filters.ismark(words[1]) && return words
+  isempty(words) && return ""
+  if Filters.isrange(kind.test)
+    to = String(strip(to.text))
+    return isempty(to) ? "" : Filters.TEST_WORDS[kind.test] * " " * words * " and " * to
+  end
+  Filters.TEST_WORDS[kind.test] * " " * words
+end
+
+"How wide the drop-down of `v` is, so that the word `and` under it ends where it ends"
+kind_width(v::FilterView) = measure(Face(SANS, "", 13px, colours.ink, false), kind_words(v, v.asking, filter_kind(v).test)) + 16px + 6px + 9px + 2px   # and its line
+
+describe(k::FilterKind) = begin
+  v, c = k.of, found_colours()
+  w = window_of(k)
+  open = w !== nothing && any(p -> p.key == KIND_KEY, popups(w))
+  Row(height(28px), (valued(k) ? () : (width(grow=grow),))..., padding(8px, 0px), child_gap=6px, radius(6px), Alignment.Center, name="Kind",
+      border(1px, :solid, open ? colours.accent : c.line), background(ishovered(k) || open ? c.pick : c.frame),
+    Box(label(kind_words(v, v.asking, k.test), 13px, color=c.ink)), (valued(k) ? () : (Box(width(grow=grow)),))...,
+    Icon("chevron-down", size=9px, color=c.dim))
+end
+
+cursor(::FilterKind) = :hand
+onmouse(::FilterKind, ::MouseMove) = handled
+onkey(k::FilterKind, ev::KeyPress{Keys.mouse_left}) = (click_starts!(k, ev); handled)
+onkey(k::FilterKind, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> open_kinds!(k, ev.window), k, ev)
+
+"List the kinds of condition under the drop-down `k`, or close the list when it's open"
+open_kinds!(k::FilterKind, w) = begin
+  v = k.of
+  any(p -> p.key == KIND_KEY, popups(w)) && return (close_popup!(w, KIND_KEY); handled)
+  menu = block_part!(() -> KindMenu(of=v), v, :kinds)
+  # Under the drop-down's rectangle, and not the node: UI.jl closes a popup whose node is in another popup, as out of sight
+  r = rect(k)
+  r === nothing && return handled
+  popup!(w, menu, anchor=r, placement=:below, gap=4px, width=150px, key=KIND_KEY, theme=component_theme(editor(v).zoom))
+  handled
+end
+
+describe(m::KindMenu) = begin
+  v, c = m.of, found_colours()
+  picks = map(column_kinds(v, v.asking)) do (test, words)
+    p = block_part!(() -> KindPick(of=v), v, (:kindpick, test))
+    p.test, p.words = test, words
+    p
+  end
+  Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line), shadow(0, 6, 16, c.shade),
+      name="Kinds of condition",
+    Column(width(grow=grow), Alignment.Start, picks...))
+end
+
+describe(p::KindPick) = begin
+  v, c = p.of, found_colours()
+  on = filter_kind(v).test == p.test
+  Row(width(grow=grow), height(26px), padding(8px, 0px), radius(6px), child_gap=8px, Alignment.Center,
+      background(ishovered(p) ? c.pick : c.frame),
+    Box(fixed(10px), (on ? (Icon("check", size=10px, color=c.ink),) : ())...),
+    label(p.words, 13px, color=c.ink, weight=on ? "Semibold" : ""))
+end
+
+cursor(::KindPick) = :hand
+onmouse(::KindPick, ::MouseMove) = handled
+
+"A click on a kind makes it the drop-down's, and closes the list. The keyboard goes to the field, for what the condition looks for."
+onkey(p::KindPick, ev::KeyPress{Keys.mouse_left}) = begin
+  v = p.of
+  filter_kind(v).test = p.test
+  close_popup!(ev.window, KIND_KEY)
+  valued(filter_kind(v)) && focus(filter_field(v))
+  handled
 end
 
 """
@@ -394,14 +551,15 @@ block_tick!(v::FilterView) = begin
   from = String(strip(v.spec.from))
   isfilterable(from) && filter_file(abspath(docdir(editor(v)), expanduser(from)), v.spec.at)
   (v.asking > 0 && has_field(v, v.asking)) || return v
-  words = String(strip(filter_field(v).text))
+  words = menu_words!(v)
   # The words that the field had when they last went into the lines: words, and not a node, under that key
-  words == get(v.parts, :field_words, "") && return v
+  was = get(v.parts, :field_words, "")
+  words == was && return v
   v.parts[:field_words] = words
   names = filter_shown!(v).data.rows[1]
   f = Filters.query(v.lines)
   had = copy(f.conditions)
-  Filters.ask_for!(f, names, v.asking, words, filter_values(v, v.asking) !== nothing)
+  Filters.ask_for!(f, names, v.asking, words, filter_values(v, v.asking) !== nothing; was)
   f.conditions == had || filter_write!(v, f, typing=true)
   v
 end
@@ -461,19 +619,29 @@ describe(v::FilterView) = begin
     icon = !load ? "funnel" : isempty(url) ? "file-earmark-arrow-down" : "cloud-arrow-down"
     refresh = isempty(url) ? () : (block_button!(v, :refresh, :refresh, icon="arrow-clockwise", words=v.job === nothing ? "Refresh" : "Loading…",
                                                  tip="Ask $(Saves.host(url)) for the rows again", off=v.job !== nothing || !isempty(load_problem(v))),)
-    bar = filter_bar(Box(width(6px)), Icon(icon, size=14px, color=colours.dim), Box(width(4px)),
+    save = block_button!(v, :save, :save, icon="download", words="Save", tip="Save the rows that show as a new file", off=s === nothing || isempty(s.rows))
+    left = (Box(width(6px)), Icon(icon, size=14px, color=colours.dim), Box(width(4px)),
       source_button(v),
       (isempty(count) ? () : (rule(), Box(label(count, 12px, color=colours.dim))))...,
-      hidden...,
-      Box(width(grow=grow)),
-      (isempty(v.saved) ? () : (Box(label(v.saved, 12px, color=colours.dim)), Box(width(6px))))...,
-      refresh...,
-      block_button!(v, :save, :save, icon="download", words="Save", tip="Save the rows that show as a new file", off=s === nothing || isempty(s.rows)))
+      hidden...)
+    right = ((isempty(v.saved) ? () : (Box(label(v.saved, 12px, color=colours.dim)), Box(width(6px))))...,
+      refresh..., save)
+    # The conditions go in the top, after the chip of the hidden columns, while they fit. The rest go on rows under it.
+    conds = Any[block_part!(() -> FilterChip(of=v, k=k), v, (:chip, k)) for k in eachindex(v.spec.conditions)]
+    room = isempty(conds) ? 0px : e.width - 2px - 12px - 2px * (length(left) + length(right)) - top_width(v, count, hidden) -
+      (isempty(v.saved) ? 0px : 6px + words_width(v.saved)) - sum(button_width, (refresh..., save))
+    used, fit = 0px, 0
+    for c in conds
+      used + 10px + chip_width(c) > room && break   # 6px before it, and 2px each side of that
+      used += 10px + chip_width(c)
+      fit += 1
+    end
+    bar = filter_bar(left..., Iterators.flatten((Box(width(6px)), c) for c in conds[1:fit])..., Box(width(grow=grow)), right...)
     picker = picks_file(v) ? picker_section(v) : ()
     # With no `from`, the picker says what to do, so there's nothing else to say
     load && isempty(strip(v.spec.from)) && return Column(block_look()..., clip=true, name="Filter", bar, picker...)
     said = load ? load_line(v) : ()
-    chips = filter_chips(v, d, s)
+    chips = chip_rows(e, conds[fit+1:end])
     # While the first rows from a server are on their way, or when it can't be asked, the line under the top says why
     s === nothing && return Column(block_look()..., clip=true, name="Filter", bar, picker..., said..., chips...,
                                    (v.job !== nothing && isempty(load_copy(url)) || !isempty(url) && !isempty(load_problem(v)) ? () :
@@ -484,14 +652,31 @@ describe(v::FilterView) = begin
   end
 end
 
+"How wide `words` are in the 12px text of the top of a filter"
+words_width(words) = measure(Face(SANS, "", 12px, colours.ink, false), words)
+
+"How wide a button of a block is, as describe(::BlockButton) makes it"
+button_width(b::BlockButton) = begin
+  filled = b.bold && !b.off
+  2 * (filled ? 10px : 7px) + (isempty(b.icon) ? 0px : 14px) + (isempty(b.icon) || isempty(b.words) ? 0px : 5px) +
+    (isempty(b.words) ? 0px : measure(Face(SANS, filled ? "Semibold" : "", 12px, colours.ink, false), b.words))
+end
+
 """
-The rows of chips under the top of a filter, one for each condition. The chips
-go onto as many rows as they need. With no conditions, there are no rows. The
-chip that says how many columns are hidden is in the top, and not here.
+How wide the parts at the left of the top of the filter `v` are, without the
+gaps between them: the funnel, the source button, the count of rows and the
+chip of the hidden columns
 """
-filter_chips(v::FilterView, d, s) = begin
-  e = editor(v)
-  chips = Any[block_part!(() -> FilterChip(of=v, k=k), v, (:chip, k)) for k in eachindex(v.spec.conditions)]
+top_width(v::FilterView, count, hidden) =
+  24px + 46px + measure(Face(SANS, "Semibold", 12px, colours.ink, false), source_words(v)) +
+    (isempty(count) ? 0px : 9px + words_width(count)) + (isempty(hidden) ? 0px : 6px + chip_width(hidden[2]))
+
+"""
+The conditions of a filter that don't fit in its top, on rows under it. The
+chips go onto as many rows as they need. With all of them in the top, there
+are no rows.
+"""
+chip_rows(e, chips) = begin
   isempty(chips) && return Any[]
   # Each row of chips takes chips while they fit
   room = e.width - 24px
@@ -501,7 +686,7 @@ filter_chips(v::FilterView, d, s) = begin
     push!(lines[end], chip)
     used += wide + 6px
   end
-  [Row(width(grow=grow), padding(k == 1 ? 10px : 0px, 12px, k == length(lines) ? 10px : 6px, 12px), child_gap=6px, Alignment.Center, line...)
+  [Row(width(grow=grow), padding(0px, 12px, k == length(lines) ? 10px : 6px, 12px), child_gap=6px, Alignment.Center, line...)
    for (k, line) in enumerate(lines)]
 end
 
@@ -643,7 +828,8 @@ filter_grid(v::FilterView, d, s) = begin
        for (c, w) in zip(s.columns, widths)]...))
   heads = [block_part!(() -> FilterHead(of=v, column=c), v, (:head, c)) for c in s.columns]
   foreach(((h, w),) -> h.wide = w, zip(heads, widths))
-  none = isempty(s.rows) ? (Box(fixed(min(room, wide)), height(2ROW_H), label("No row meets the conditions.", 12px, color=colours.dim)),) : ()
+  # With no rows, a line under the headings says so. Its words start where the first column's words start.
+  none = isempty(s.rows) ? (Box(fixed(min(room, wide)), height(2ROW_H), padding(CELL_PAD, 0px), label("No row meets the conditions.", 12px, color=colours.dim)),) : ()
   table = Column(fixed(room), Alignment.Start,
     Row(fixed(room), height(HEAD_H), Alignment.Start, line[:bottom], heads...),
     spacer(ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (n - hi)), none...)
@@ -696,14 +882,20 @@ onkey(h::FilterHead, ev::KeyPress{Keys.mouse_left}) = begin
   d = filter_shown!(v).data
   names = d.rows[1]
   asks = has_field(v, c)
-  # The menu's field starts with the condition that the column has now
+  # The menu's drop-down and field start with the condition that the column has now, or the first kind of the column
   if asks
-    field = filter_field(v)
+    field, to, kind = filter_field(v), filter_field_to(v), filter_kind(v)
     k = Filters.field_condition(v.spec, names, c, filter_values(v, c) !== nothing)
-    field.text = k == 0 ? "" : Filters.field_words(v.spec.conditions[k], names)
+    x = k == 0 ? nothing : Filters.condition(v.spec.conditions[k], names)
+    kind.test = x === nothing ? column_kinds(v, c)[1][1] : x.test
+    field.text = x === nothing || isempty(x.values) ? "" : Filters.isrange(x.test) ? x.values[1] : Filters.said(x.test, x.values)
+    to.text = x !== nothing && Filters.isrange(x.test) ? x.values[2] : ""
     field.cursor = field.anchor = length(field.text)
-    field.placeholder = get(d.numbers, c, false) ? "Like > 100" : "Contains…"
-    v.parts[:field_words] = field.text
+    to.cursor = to.anchor = length(to.text)
+    numbers, dates = get(d.numbers, c, false), date_column(v, c)
+    field.placeholder = numbers ? "100" : dates ? "2026-11-01" : "Words"
+    to.placeholder = numbers ? "200" : dates ? "2026-11-30" : "Words"
+    v.parts[:field_words] = menu_words!(v)
   end
   menu = block_part!(() -> FilterMenu(of=v), v, :menu)
   # A click outside the menu closes it and keeps what's chosen
@@ -713,11 +905,11 @@ onkey(h::FilterHead, ev::KeyPress{Keys.mouse_left}) = begin
   handled
 end
 
-"Close the menu of the filter `v`, and give the keyboard back to the page"
+"Close the menu of the filter `v`, and the list of its drop-down, and give the keyboard back to the page"
 close_filter_menu!(v::FilterView) = begin
   v.asking = 0
   w = window_of(v)
-  w === nothing || close_popup!(w, FILTER_KEY)
+  w === nothing || (close_popup!(w, KIND_KEY); close_popup!(w, FILTER_KEY))
   focus(editor(v))
   handled
 end
@@ -729,10 +921,16 @@ describe(m::FilterMenu) = begin
   pick(what; value="", count=0) = (p = block_part!(() -> FilterPick(of=v, what=what, value=value), v, (:pick, what, value)); p.count = count; p)
   between() = Box(width(grow=grow), height(13px), Alignment.Center, Box(width(grow=grow), height(1px), background(c.rule)))
   values = v.asking > 0 ? filter_values(v, v.asking) : nothing
+  # The drop-down of the kind of condition, and the field beside it. A range has a second field under the first.
+  field_box(f) = Box(width(grow=grow), height(28px), padding(8px, 0px), radius(6px), border(1px, :solid, c.line), background(c.frame), f)
+  kind = filter_kind(v)
   field = v.asking > 0 && has_field(v, v.asking) ?
     (section("FILTER FOR"),
-     Box(width(grow=grow), padding(4px, 2px),
-       Box(width(grow=grow), height(28px), padding(8px, 0px), radius(6px), border(1px, :solid, c.line), background(c.frame), filter_field(v)))) : ()
+     Row(width(grow=grow), padding(4px, 2px), child_gap=6px, Alignment.Center, kind, (valued(kind) ? (field_box(filter_field(v)),) : ())...),
+     (Filters.isrange(kind.test) ?
+      (Row(width(grow=grow), padding(0px, 4px, 2px, 4px), child_gap=6px, Alignment.Center,
+         Row(width(kind_width(v)), height(28px), Alignment.Center, Box(width(grow=grow)), label("and", 13px, color=c.dim), Box(width(8px))),
+         field_box(filter_field_to(v))),) : ())...) : ()
   ticks = values === nothing ? () : (section("SHOW"), [pick(:value, value=text, count=n) for (text, n) in values]...)
   hide = s !== nothing && length(s.columns) > 1 ? (between(), pick(:hide)) : ()
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
@@ -742,6 +940,15 @@ end
 
 # The menu sees a key before its text field does. Return keeps what's chosen, and esc puts back the lines that the block had.
 onkey(m::FilterMenu, ev::KeyPress{Keys.enter}) = unmodified(ev) ? close_filter_menu!(m.of) : nothing
+# Tab goes from one field of a range to the other
+onkey(m::FilterMenu, ev::KeyPress{Keys.tab}) = begin
+  v = m.of
+  (unmodified(ev) || only_held(ev, Keys.shift)) && v.asking > 0 && Filters.isrange(filter_kind(v).test) || return nothing
+  w = window_of(m)
+  w === nothing && return nothing
+  focus(w.focus === filter_field_to(v) ? filter_field(v) : filter_field_to(v))
+  handled
+end
 onkey(m::FilterMenu, ev::KeyPress{Keys.escape}) = begin
   unmodified(ev) || return nothing
   v = m.of

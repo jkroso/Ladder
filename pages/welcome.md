@@ -1270,6 +1270,8 @@ Each `where` line is a condition. A row shows only when it meets every condition
 - `status is shipped, packed`: the cell is one of the values. `is not` is the opposite.
 - `customer.name has an`: the cell has those letters in it. `has no` is the opposite.
 - `total > 100`: `>`, `<`, `>=` and `<=` compare numbers, like $1,200 or 45%, and dates written as 2026-11-21.
+- `total between 100 and 500`: from the first value to the second, both kept. `not between` is the opposite.
+- `date before 2026-11-10`, and `after`: the same as `<` and `>`, in words for dates.
 - `items is empty` and `items is not empty`
 - `customer.city starts with Ham`, and `ends with`
 
@@ -1277,8 +1279,8 @@ Capitals don't count. A `show` line names the columns to show, and a `sort` line
 
 The top of the block changes what it shows, so you needn't see its lines:
 
-- Click a heading of the table to open its menu. The menu sorts the rows by that column, and ticks the values to show. Its field takes a condition on that column: words that the cells must have, or a test like `> 100` or `starts with A`. The menu can also hide the column.
-- Each condition shows as a chip over the table. Click the × of a chip to take its condition away.
+- Click a heading of the table to open its menu. The menu sorts the rows by that column, and ticks the values to show. Its drop-down chooses the kind of condition, like equals, more than, between or is empty, and its field takes what to look for. Type `=`, `>` or `<` at the start of the field, and the drop-down changes to match. The menu can also hide the column.
+- Each condition shows as a chip in the top of the block, after the count of rows. Click the × of a chip to take its condition away.
 - Click Save to write the rows that show into a new file.
 
 Each change goes into the block's lines, so ⌘Z takes it back. To see the lines, hold ⌥ and click the block. A chart under a filter draws the rows that the filter shows. This filter shows the items of [costs.csv](costs.csv) that come from The yard:
