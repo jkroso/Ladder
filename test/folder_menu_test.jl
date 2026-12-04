@@ -106,6 +106,7 @@ end
   @test K.dirty(e.buf)
   # The sidebar shows the folder above, and the page of the folder stays
   K.go_folder!(e, dir); frames()
+  sleep(K.SLIDE_TIME); frames()   # the folder's files slide to the tab of the folder
   folder_menu("Work", "Rename")
   typed("Jobs")
   key(Keys.enter)
@@ -144,6 +145,7 @@ end
   K.open!(e, draft); frames()
   typed("Unsaved ")
   K.go_folder!(e, dir); frames()
+  sleep(K.SLIDE_TIME); frames()   # the folder's files slide to the tab of the folder
   folder_menu("Drafts", "Move to Trash")
   @test length(saved) == 1 && occursin("Unsaved ", only(saved))
 end
@@ -198,6 +200,7 @@ end
 
 @testset "a new page has a name that no file has" begin
   K.go_folder!(e, dir); frames()
+  sleep(K.SLIDE_TIME); frames()   # the folder's files slide to the tab of the folder
   folder_menu("v2", "New Page")
   # The sidebar shows the folder that the page is in
   @test e.folder == v2
@@ -224,6 +227,7 @@ end
 
 @testset "Duplicate copies a page beside it, with its changes that aren't saved" begin
   K.open!(e, joinpath(v2, "Ideas.md")); frames()
+  sleep(K.SLIDE_TIME); frames()   # the folder's files slide to the page's tab
   @test K.dirty(e.buf)
   right_click(middle(rect(row("Ideas.md"))))
   choose("Duplicate")
@@ -238,6 +242,7 @@ end
 
 @testset "Duplicate copies a folder with what's in it" begin
   K.go_folder!(e, dir); frames()
+  sleep(K.SLIDE_TIME); frames()   # the folder's files slide to the tab of the folder
   folder_menu("v2", "Duplicate")
   copied = joinpath(dir, "v2 copy")
   @test isdir(joinpath(copied, "Sub")) && read(joinpath(copied, "Ideas copy.md"), String) == "Hello"

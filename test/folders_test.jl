@@ -359,11 +359,12 @@ end
 
 @testset "a click on a folder in the trail opens it in the page at once" begin
   K.open!(e, notes)
-  frames()
+  frames(); sleep(K.SLIDE_TIME); frames()   # the folder's files slide to the new tab
   @test e.folder == app && e.buf.path == notes
   code = joinpath(home, "Code")
   click(middle(trail_name(code)))
   @test e.folder == code && e.buf.path == code && e.nodes[(:folder_page, code)] isa K.FolderPage
+  sleep(K.SLIDE_TIME); frames()   # Code had a tab of its own, so the folder's files slide to it
   click(middle(trail_name(home)))
   @test e.folder == home && e.buf.path == home && e.nodes[(:folder_page, home)] isa K.FolderPage
   # ⌘⌥← goes back to the page that showed before

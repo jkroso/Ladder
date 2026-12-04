@@ -9,6 +9,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use "./top_bar" bar_tint
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
+@use "github.com/jkroso/UI.jl/Interface/abstract" UI
 @use "../files/remote" => Remote
 @use "../term/view" => Terms
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
@@ -30,8 +31,8 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
-       news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
-       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open
+       news_tab, side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -88,6 +89,15 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
   files::Bool = false                               # the tab of the file that shows holds the folder's files, open: see `TabFiles`
   files_from::Float64 = 0.0                         # how far open the files were when they last began to open or close: see `files_open`
   files_at::Float64 = 0.0                           # when that was
+  # The cutout, the shape where the tab of the page joins the page, as it slides from tab to tab: see "the cutout slides"
+  cut_on::String = ""                               # the file whose tab the cutout is on, or slides to
+  cut_row::Int = 0                                  # where that tab is in the list, or 0 when the file has no tab
+  cut_from::Union{Nothing,Tuple{Float64,Float64}} = nothing   # the cutout's top, from the top of the list, and its height, where it began to slide, or nothing while it doesn't slide
+  cut_at::Float64 = 0.0                             # when it began to slide
+  cut_gone::Float64 = 1.0                           # how far it has slid in this frame, from 0 to 1
+  cut_was::Union{Nothing,Tuple{Float64,Float64}} = nothing    # its top and its height, as `cut_from`, where it was drawn last, or nothing when it wasn't
+  left_files::String = ""                           # the file of the tab that the folder's files slide shut under, as they slide open under the tab that shows
+  left_tall::Float64 = 0.0                          # how tall they were there
 end
 
 "What a window keeps of a side menu that a kind of folder made, between frames: see `side_tick!`"
@@ -258,8 +268,15 @@ onkey(c::TabFiles, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> toggle_t
 "The tabs' list. It's a tree with no groups, so the keys and the clicks that work in the sidebar's tree of files work in it too."
 tab_tree(e) = node!(() -> Tree.ListTree(guides=true, frame=false, arrows=false, onchoose=item -> choose_tab!(e, item.firstchild.path)), e, :tab_tree)
 
-"How tall a tab is: room for its name, and for a line under it that says what changed in its file or where the file is"
-const TAB_H = 46px
+"""
+How tall a tab is: room for its name, for a line under it that says where the
+file is, and for `TAB_OVER` and `TAB_UNDER`. Every tab is as tall, so no tab
+moves when another tab shows.
+"""
+const TAB_H = 62px
+# The room in a tab over its words and under them. There's more over them than under them.
+const TAB_OVER = 10px
+const TAB_UNDER = 6px
 
 "A tab's row in the tabs' list. It's taller than a row of the tree of files, since a tab matters more and says more."
 @def mutable struct TabItem <: Tree.TreeItem end
@@ -275,24 +292,23 @@ Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
   active = item === tree.focused
   card = active && !isempty(item.firstchild.path) && files_open(e) > 0
   joined = active && joins_page(e)
-  inner = Box(width(grow=grow), height(grow=grow), (joined ? (padding(TAB_JOIN_OVER, 0px, TAB_JOIN_UNDER, 0px),) : ())...,
-              describe!(item.firstchild))
-  # In a card that's a part of the page, the row has the card's colour
-  row = card && joined ? Row(width(grow=grow), height(TAB_H + TAB_JOIN_OVER + TAB_JOIN_UNDER), Alignment.Center, inner) :
-                         tab_row(active, joined, Tree.hovered(item), inner)
+  inner = Box(width(grow=grow), height(grow=grow), padding(TAB_OVER, 0px, TAB_UNDER, 0px), describe!(item.firstchild))
+  row = tab_row(active, joined, Tree.hovered(item), inner)
   row.from = item
-  card || return Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
+  if !card
+    gap = files_left(e, item.firstchild.path)
+    tab = Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
+    return gap > 0px ? Column(width(grow=grow), Alignment.Start, tab, Box(width(grow=grow), height(gap))) : tab
+  end
   joined || return Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD),
                           offset_y=-TAB_CARD_EDGE, name="Tab files", row, slid_files(e, Column(width(grow=grow), Alignment.Start, tab_files(e)...)))
-  # The card is a part of the page, as the tab is: the page's colour goes out to the sidebar's edge, and the line at the
-  # edge goes round the card. Its edge is where the tab's was, so the tab has no more room round it as the card opens.
-  # The folder's files have a little room at their sides and under them.
-  body = Column(width(grow=grow), Alignment.Start, radius(6px, 0px, 0px, 6px), background(colours.bg), name="Tab files",
+  # The card is a part of the page, as the tab is: the cutout under it gives it the page's colour, and the line at the
+  # sidebar's edge goes round it. Its edge is where the tab's was, so the tab has no more room round it as the card
+  # opens. The folder's files have a little room at their sides and under them.
+  body = Column(width(grow=grow), Alignment.Start, name="Tab files",
                 row, slid_files(e, Column(width(grow=grow), Alignment.Start, padding(0px, TAB_CARD_EDGE, TAB_CARD_EDGE, TAB_CARD_EDGE), tab_files(e)...)))
   body.from = node!(TabCard, e, :tab_card)
-  Stack(width(grow=grow), padding(TAB_CARD_EDGE, 0px),
-        Box(width(grow=grow), height(grow=grow), background(colours.bg), offset_x=TAB_LIST_X + 4px),
-        body)
+  Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), body)
 end
 
 "How far the tab's list of the folder's files is open, from 0 to 1. It slides open and shut in as long as the sidebar takes to slide."
@@ -341,32 +357,39 @@ end
 # It's shaded with the sidebar's colour of the open file, as before, in two
 # cases. The first is agent mode, where the agent's pane is beside the
 # sidebar, not the page. The second is a web page that has a colour of its own.
+#
+# --- the cutout slides ---
+#
+# The page's colour in the tab, and the line round it, are one shape: the
+# cutout. The tabs don't draw it. `TabCutout`, under the list of tabs, draws
+# its colour, and the sidebar draws the line round it. When another tab
+# shows, every tab stays where it is, and the cutout slides from the tab that
+# showed to the one that shows, in `SLIDE_TIME`. It doesn't slide when the
+# tab shows another file in its place, as a click in the tab's list of files
+# does, or when it had no place to slide from, as when the sidebar was shut.
 
 "True when the tab of the file that shows can be a part of the page: see \"the tab that's a part of the page\""
 joins_page(e) = !agent_shows(e) && bar_tint(e) === nothing
 
 const TAB_TURN = 6px   # how round the curve is where the line at the sidebar's edge turns to go round the tab of the page
-# The room that the tab that's a part of the page has over its words and under them, more than another tab
-const TAB_JOIN_OVER = 10px
-const TAB_JOIN_UNDER = 6px
-
-"How much taller the list of tabs is for the room in the tab that's a part of the page"
-join_room(e, tree) = tree.focused !== nothing && joins_page(e) ? TAB_JOIN_OVER + TAB_JOIN_UNDER : 0px
 
 """
-The row of a tab, which holds `inner`: a part of the page when `joined`, else
-shaded as the tab of the file that shows when `active`, and as a tab that the
-mouse is over when `over`.
+The row of a tab, which holds `inner`: shaded as the tab of the file that
+shows when `active`, and as a tab that the mouse is over when `over`. The tab
+that's a part of the page, `joined`, has no shade, since the cutout is under it.
+The shade of a tab that the mouse is over goes out to the sidebar's right edge,
+as the cutout does.
 """
 tab_row(active, joined, over, inner) =
-  # A second box of the page's colour, moved right after the layout, takes the tab out to the sidebar's edge,
-  # and the list stays as wide as it was. Both are under the tab's words, so they still get the clicks.
-  joined ? Stack(width(grow=grow), height(TAB_H + TAB_JOIN_OVER + TAB_JOIN_UNDER),
-                 Box(width(grow=grow), height(grow=grow), background(colours.bg), offset_x=TAB_LIST_X + 4px),
-                 Box(width(grow=grow), height(grow=grow), radius(6px, 0px, 0px, 6px), background(colours.bg), name="Joined"),
-                 inner) :
-  Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
-      background(active ? colours.active : over ? colours.hover : clear), inner)
+  # A second box of the shade's colour, moved right after the layout, takes the shade out to the sidebar's edge,
+  # and the row stays as wide as the others, so its × and its letters stay where they are
+  over && !active && !joined ?
+    Stack(width(grow=grow), height(TAB_H),
+          Box(width(grow=grow), height(grow=grow), background(colours.hover), offset_x=TAB_LIST_X + 4px),
+          Box(width(grow=grow), height(grow=grow), radius(6px, 0px, 0px, 6px), background(colours.hover), name="Hover shade"),
+          inner) :
+    Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
+        background(joined ? clear : active ? colours.active : clear), inner)
 
 "Where the tab that's a part of the page is in this frame, with the folder's files when they're open, or nothing"
 joined_rect(e) = begin
@@ -374,6 +397,95 @@ joined_rect(e) = begin
   item = tab_tree(e).focused
   item === nothing && return nothing
   !isempty(item.firstchild.path) && files_open(e) > 0 ? rect(node!(TabCard, e, :tab_card)) : rect(item)
+end
+
+"""
+What draws the cutout's colour under the list of tabs of the window of `e`:
+see "the cutout slides". It isn't a node (a `SemanticUI`), so the mouse goes
+through it to the list, as it does between the tabs.
+"""
+struct TabCutout <: UI
+  e
+end
+
+"""
+Start the cutout's slide when another tab shows, and find how far it has slid
+in this frame: see "the cutout slides". `rows` are the files of the tabs.
+"""
+slide_cutout!(e, rows) = begin
+  s = state_of(e, TabsState)
+  opened(e) > 0 || (s.cut_was = nothing)   # a shut sidebar drew no cutout to slide from
+  at = something(findfirst(==(e.buf.path), rows), 0)
+  if e.buf.path != s.cut_on
+    s.cut_from = at != s.cut_row ? s.cut_was : nothing
+    s.cut_from === nothing || files_change_tab!(e, s.cut_on, rows)
+    s.cut_at, s.cut_on = time(), e.buf.path
+  end
+  s.cut_row = at
+  s.cut_gone = eased(0.0, 1.0, s.cut_at)
+  s.cut_from === nothing && return
+  # The cutout is drawn where it is in each frame, till it gets to the tab
+  s.cut_gone < 1 ? redraw_in!(e, 0) : (s.cut_from = nothing)
+  nothing
+end
+
+"""
+While the folder's files are open, they go with the cutout from the tab of
+`from` to the tab that shows: they slide shut under the one as they slide open
+under the other, so the tabs between move with them and don't jump.
+"""
+files_change_tab!(e, from, rows) = begin
+  s = state_of(e, TabsState)
+  r = rect(node!(SlidFiles, e, :slid_files))
+  (s.files && from in rows && r !== nothing) || return
+  s.left_files, s.left_tall = from, num(r.height) * files_open(e)
+  s.files_from, s.files_at = 0.0, time()
+end
+
+"""
+The room under the tab of `path` that the folder's files leave as they slide
+shut under it: see `files_change_tab!`
+"""
+files_left(e, path) = begin
+  s = state_of(e, TabsState)
+  path == s.left_files && s.files && files_sliding(e) || return 0px
+  s.left_tall * (1 - files_open(e)) * px
+end
+
+"""
+Where the cutout is in this frame, or nothing: the tab that's a part of the
+page, or the place on the way to it that the cutout has slid to. Its top and
+its height are on their way from where it began to slide to where the tab is,
+so it grows or shrinks as it slides between a tab and a card.
+"""
+cutout(e) = begin
+  s = state_of(e, TabsState)
+  to, list = joined_rect(e), rect(tab_tree(e))
+  (to === nothing || list === nothing) && return (s.cut_was = nothing)
+  top, tall = num(to.top - list.top), num(to.height)
+  if s.cut_from !== nothing
+    k = s.cut_gone
+    top, tall = s.cut_from[1] + (top - s.cut_from[1]) * k, s.cut_from[2] + (tall - s.cut_from[2]) * k
+  end
+  s.cut_was = (top, tall)
+  (left=to.left, top=list.top + top * px, width=to.width, height=tall * px)
+end
+
+"The page's colour where the cutout is, out to the sidebar's edge and past it, under the tabs' words"
+draw(ctx, size, ui::ConcreteRect, c::TabCutout) = begin
+  t = cutout(c.e)
+  t === nothing && return nothing
+  f(x) = Float32(num(x))
+  r = f(6px)
+  L, T, B, R = f(t.left), f(t.top), f(t.top + t.height), f(ui.left + ui.width + 4px)
+  paint_path(ctx, colours.bg, fill=true) do p
+    Skia.sk_path_move_to(p, R, T)
+    Skia.sk_path_arc_to_with_points(p, L, T, L, B, r)
+    Skia.sk_path_arc_to_with_points(p, L, B, R, B, r)
+    Skia.sk_path_line_to(p, R, B)
+    Skia.sk_path_close(p)
+  end
+  nothing
 end
 
 "The part of the window that the sidebar's list of tabs shows, in the sidebar's column `col`, or nothing"
@@ -413,7 +525,7 @@ draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   right = f(col.left + col.width)
   x = right - 0.5f0
   top, bottom = f(col.top), f(col.top + col.height)
-  t, seen = joined_rect(e), tabs_seen(col)
+  t, seen = cutout(e), tabs_seen(col)
   if t === nothing || seen === nothing
     paint_path(p -> (Skia.sk_path_move_to(p, x, top); Skia.sk_path_line_to(p, x, bottom)), ctx, colours.line)
     return nothing
@@ -729,9 +841,17 @@ const TABS_MOST = 0.45
 
 const TAB_LIST_X = 8px   # between the sidebar's edges and its tabs' rows
 
-"The list of the tabs, with room at its sides for the edge of a tab's card: see `TAB_CARD_EDGE`"
-tabs_column(tree, pad) = Column(width(grow=grow), Alignment.Start, padding(pad, TAB_LIST_X - TAB_CARD_EDGE, pad, TAB_LIST_X - TAB_CARD_EDGE),
-                                with_theme(() -> describe!(tree), panel_theme()))
+"""
+The list of the tabs, with room at its sides for the edge of a tab's card (see
+`TAB_CARD_EDGE`), over the cutout's colour (see "the cutout slides")
+"""
+tabs_column(e, tree, pad) = begin
+  under = Box(width(grow=grow), height(grow=grow))
+  under.from = TabCutout(e)
+  Stack(width(grow=grow), Alignment.Start, under,
+        Column(width(grow=grow), Alignment.Start, padding(pad, TAB_LIST_X - TAB_CARD_EDGE, pad, TAB_LIST_X - TAB_CARD_EDGE),
+               with_theme(() -> describe!(tree), panel_theme())))
+end
 
 """
 The tabs at the top of the sidebar, with a line under them, or nothing when no
@@ -745,6 +865,7 @@ tab_list(e) = begin
   isempty(rows) && return ()
   state_of(e, TabsState).keys_shown = tab_keys_shown!(e)
   tree = fill_tabs!(e, tab_tree(e))
+  slide_cutout!(e, rows)
   high = TAB_H
   pad = 8px
   scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_scroll)
@@ -753,26 +874,26 @@ tab_list(e) = begin
     e.nodes[:files_in] = (scroll=scroll, first=tree, gap=pad)
     at = findfirst(==(e.buf.path), rows)
     if state_of(e, TabsState).shown != e.buf.path
-      scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad + join_room(e, tree)); state_of(e, TabsState).shown = e.buf.path) :
+      scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad); state_of(e, TabsState).shown = e.buf.path) :
                               redraw_in!(e, 0)
     end
-    list = tabs_column(tree, pad)
+    list = tabs_column(e, tree, pad)
     return (Box(width(grow=grow), height(grow=grow), Alignment.Start, name="Tabs", reuse!(scroll, list)),)
   end
   delete!(e.nodes, :files_in)
-  needs = high * length(rows) + join_room(e, tree) + 2pad + 1px   # with the line under the tabs, which takes room in their box
+  needs = high * length(rows) + 2pad + 1px   # with the line under the tabs, which takes room in their box
   room = max(high + 2pad, (window_size(e)[2] - above_page(e)) * TABS_MOST)
   at = findfirst(==(e.buf.path), rows)
   if needs > room && at !== nothing && state_of(e, TabsState).shown != e.buf.path
     # The scroll knows how tall it is once it has been laid out, so a scroll that's new waits a frame
     if scroll.viewport > 0px
-      scroll_into_view!(scroll, high * (at - 1), high * at + 2pad + join_room(e, tree))   # with the room above the tab and under it
+      scroll_into_view!(scroll, high * (at - 1), high * at + 2pad)   # with the room above the tab and under it
       state_of(e, TabsState).shown = e.buf.path
     else
       redraw_in!(e, 0)
     end
   end
-  list = tabs_column(tree, pad)
+  list = tabs_column(e, tree, pad)
   (Box(width(grow=grow), height(min(needs, room)), Alignment.Start, name="Tabs", border(1px, :solid, colours.line)[:bottom],
        needs > room ? reuse!(scroll, list) : list),)
 end

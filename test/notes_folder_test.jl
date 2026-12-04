@@ -84,6 +84,7 @@ end
 end
 
 @testset "the line over the list says how many pages there are, and a click shows the folder's page" begin
+  sleep(K.SLIDE_TIME); frames()   # the folder's files slide to the tab that shows
   bar = e.nodes[:notes_bar]
   @test bar.root == root && rect(bar) !== nothing
   @test K.NotesPages.pages_words(length(K.NotesPages.notes_web(root).notes)) == "4 pages"

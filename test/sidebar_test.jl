@@ -105,13 +105,13 @@ tabbed() = basename.(K.tabs(e))
   @test basename(e.buf.path) == "b.md" && K.file_tree(e).focused === file("b.md")
   # b.md took the place of a.md in its tab, and the tab still holds the files, open
   @test tabbed() == ["b.md"] && listing() && K.num(tab("b.md").top) >= K.num(named("Tab files").top)
-  # A link opens its file in a new tab
-  K.follow!(e, "c.md"); frames()
+  # A link opens its file in a new tab, and the folder's files slide to it
+  K.follow!(e, "c.md"); frames(); slid()
   @test basename(e.buf.path) == "c.md" && K.file_tree(e).focused === file("c.md") && tabbed() == ["b.md", "c.md"]
   # A file that has a tab already shows in its own tab
   click(file("b.md").firstchild)
   @test basename(e.buf.path) == "b.md" && tabbed() == ["b.md", "c.md"]
-  K.choose_tab!(e, joinpath(dir, "c.md")); frames()
+  K.choose_tab!(e, joinpath(dir, "c.md")); frames(); slid()
   # In another tab, a click shows its file in that tab
   click(file("a.md").firstchild)
   @test tabbed() == ["b.md", "a.md"]
@@ -181,7 +181,7 @@ end
     local_dir = mkpath(joinpath(dir, "settings"))
     write(joinpath(local_dir, "settings.md"), "# Settings\n")
     # Open the website tab, then open a local folder: the active tab must match the local folder
-    K.open!(e, docs_page); frames()
+    K.open!(e, docs_page); frames(); slid()   # the folder's files slide to the new tab
     @test e.buf.path == docs_page && K.tab_tree(e).focused.firstchild.path == docs_page
     @test e.folder == site
     # The breadcrumb inside the web page tab reflects the website location, not the old local folder
@@ -193,11 +193,11 @@ end
     crumbs = sort([n for n in values(e.nodes) if n isa K.TrailName && rect(n) !== nothing], by=n -> K.num(rect(n).left))
     @test [(c.name, c.path) for c in crumbs] == [("uiarc.dev", "https://uiarc.dev/")]
     # Opening a local folder makes that folder the active tab, with its own breadcrumb inside the tab
-    K.open_folder!(e, local_dir); frames()
+    K.open_folder!(e, local_dir); frames(); slid()
     @test e.buf.path == local_dir && K.tab_tree(e).focused.firstchild.path == local_dir && K.tab_holds_files(e)
     @test trail(local_dir).name == "settings"
     # Switching back to the web tab restores its breadcrumb
-    K.choose_tab!(e, root_page); frames()
+    K.choose_tab!(e, root_page); frames(); slid()
     @test e.buf.path == root_page && e.folder == joinpath(browser, "uiarc.dev")
     crumbs = sort([n for n in values(e.nodes) if n isa K.TrailName && rect(n) !== nothing], by=n -> K.num(rect(n).left))
     @test [(c.name, c.path) for c in crumbs] == [("uiarc.dev", "https://uiarc.dev/")]

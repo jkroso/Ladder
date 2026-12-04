@@ -202,6 +202,18 @@ dots(e, name) = drawn_at(rect(tab(e, name)), "Dot")
   close(w)
 end
 
+@testset "the shade of a tab under the mouse goes out to the sidebar's edge" begin
+  e, w, f = window("a.md", "b.md")
+  show!(e, w, f, "b.md")
+  at(w, middle(rect(tab(e, "a.md")))); frames(w)
+  row, other = rect(tab(e, "a.md")), rect(tab(e, "b.md"))
+  @test length(drawn_at(row, "Hover shade")) == 1 && isempty(drawn_at(other, "Hover shade"))
+  # The shade is as far out as the sidebar's edge, and the row is as wide as the others, so its × stays where it was
+  out = row.children[1]
+  @test K.num(out.left + out.width) >= K.num(row.left + row.width + K.TAB_LIST_X) && row.width == other.width
+  close(w)
+end
+
 @testset "a tab's icon and words are in the middle of its row" begin
   e, w, f = window("a.md", "b.md")
   show!(e, w, f, "b.md")
@@ -212,10 +224,11 @@ end
   icon, words = inner.children[1], inner.children[2]
   room_above(r) = K.num(r.top - row.top)
   room_under(r) = K.num(row.top + row.height - r.top - r.height)
-  # The name and the line under it have as much room above them as under them
+  # The name and the line under it have as much room above them as under them, and `TAB_OVER - TAB_UNDER` more above
   first, last = words.children[1], words.children[end]
-  @test K.num(first.top - row.top) ≈ K.num(row.top + row.height - last.top - last.height) atol=1
-  @test room_above(icon) ≈ room_under(icon) atol=1
+  more = K.num(K.TAB_OVER - K.TAB_UNDER)
+  @test K.num(first.top - row.top) - more ≈ K.num(row.top + row.height - last.top - last.height) atol=1
+  @test room_above(icon) - more ≈ room_under(icon) atol=1
   # The icon is as far in from the row's left edge as the dot is from its right edge
   dot = only(dots(e, "a.md"))
   glyph = only(icon.children)
@@ -441,24 +454,55 @@ end
 @testset "the tab of the file that shows is a part of the page" begin
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "c.md", "b.md")
-  # It has the page's colour, out to the sidebar's edge, and the other tabs don't
-  joined(name) = length(drawn_at(rect(tab(e, name)), "Joined")) == 1
-  @test joined("b.md") && !joined("a.md") && !joined("c.md")
-  @test K.joined_rect(e) == rect(tab(e, "b.md"))
-  # It has more room over its words and under them than the other tabs, and more over them than under them
-  @test K.num(rect(tab(e, "b.md")).height) == K.num(K.TAB_H) + 16 && rect(tab(e, "a.md")).height == K.TAB_H
-  words = drawn_at(rect(tab(e, "b.md")), "Tab")[1]
-  @test K.num(words.top - rect(tab(e, "b.md")).top) == 10
-  # The line at the sidebar's edge goes round it, and so it moves to the tab that shows
+  s = K.state_of(e, K.TabsState)
+  "Where the cutout is, from the top of the tab of `name`, and as tall as that tab"
+  cut_on(name) = (t = K.cutout(e); r = rect(tab(e, name)); t !== nothing && (t.left, t.top, t.height) == (r.left, r.top, r.height))
+  "Draw the window till the cutout has slid"
+  slid() = (sleep(K.SLIDE_TIME); frames(w))
+  "Where the tab of `name` is"
+  place(name) = (r = rect(tab(e, name)); (r.left, r.top, r.width, r.height))
+  # The cutout gives it the page's colour, out to the sidebar's edge. The tabs are a.md, c.md, b.md.
+  slid()
+  @test names(e) == ["a.md", "c.md", "b.md"]
+  @test K.joined_rect(e) == rect(tab(e, "b.md")) && cut_on("b.md")
+  # Every tab is as tall, with more room over its words than under them
+  @test all(rect(tab(e, n)).height == K.TAB_H for n in ("a.md", "b.md", "c.md"))
+  for n in ("a.md", "b.md")
+    words = drawn_at(rect(tab(e, n)), "Tab")[1]
+    @test K.num(words.top - rect(tab(e, n)).top) == 10
+  end
+  # When another tab shows, no tab moves, and the cutout slides up to it: the line at the sidebar's edge goes round it
+  was = Dict(n => place(n) for n in ("a.md", "b.md", "c.md"))
   key(w, digit(2), cmd)
-  @test joined("c.md") && !joined("b.md") && K.joined_rect(e) == rect(tab(e, "c.md"))
+  @test all(place(n) == was[n] for n in ("a.md", "b.md", "c.md"))
+  @test K.joined_rect(e) == rect(tab(e, "c.md")) && s.cut_from !== nothing && !cut_on("c.md") && !cut_on("b.md")
+  s.cut_at = time() - K.SLIDE_TIME / 2; frames(w)
+  t, b, c = K.cutout(e), was["b.md"], was["c.md"]
+  @test K.num(c[2]) < K.num(t.top) < K.num(b[2]) && t.height == c[4]
+  slid()
+  @test cut_on("c.md") && s.cut_from === nothing
+  # It goes up as far, and a tab that shows another file in its place keeps it where it is
+  key(w, digit(1), cmd); slid()
+  @test cut_on("a.md")
+  d = joinpath(f, "d.md"); write(d, "# d\n")
+  K.in_tab!(() -> K.open!(e, d), e); frames(w)
+  @test names(e) == ["d.md", "c.md", "b.md"] && s.cut_from === nothing && cut_on("d.md")
   # While it holds the folder's files, the line goes round the whole card, with the tab's row at its top, where it was
-  was = rect(tab(e, "c.md"))
-  K.state_of(e, K.TabsState).files = true; frames(w)
-  card, row = K.joined_rect(e), rect(tab(e, "c.md"))
+  was = rect(tab(e, "d.md"))
+  s.files = true; frames(w)
+  card, row = K.joined_rect(e), rect(tab(e, "d.md"))
   @test card !== nothing && (row.left, row.top) == (was.left, was.top) && (card.left, card.top) == (row.left, row.top)
-  @test K.num(card.height) > K.num(row.height) + 40
-  @test !joined("c.md")
+  @test K.num(card.height) > K.num(row.height) + 40 && K.cutout(e) == (left=card.left, top=card.top, width=card.width, height=card.height)
+  # The files go with it to another tab: they slide shut under the one as they slide open under the other, so the
+  # tabs under them move with them and don't jump
+  full = K.num(card.height - row.height)
+  gap() = K.num(rect(tab(e, "c.md")).top - rect(tab(e, "d.md")).top - K.TAB_H)
+  key(w, digit(2), cmd)
+  @test s.left_files == d && K.files_open(e) < 0.2 && gap() > 0.8full
+  s.files_at = s.cut_at = time() - K.SLIDE_TIME / 2; frames(w)
+  @test 0.3full < gap() < 0.7full
+  slid()
+  @test gap() == 0 && K.files_open(e) == 1 && cut_on("c.md") == false && K.cutout(e).top == K.joined_rect(e).top
   close(w)
 end
 

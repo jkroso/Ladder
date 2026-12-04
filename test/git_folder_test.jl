@@ -277,6 +277,7 @@ end
   @test K.directory(e) isa K.GitDirectory
   @test K.folder_view(e, K.directory(e)).bar === nothing   # nor over the list of a folder in the repository
   # The repository's name in the trail shows its page from there too, and the sidebar lists the repository
+  sleep(K.SLIDE_TIME); frames()   # the folder's files slide to the new tab
   click(middle(trail_name(repo)))
   @test e.buf.path == repo && e.folder == repo
   @test marks(joinpath(repo, "src", "deep", "b.jl")) == ["M"]
