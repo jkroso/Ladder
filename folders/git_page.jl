@@ -1372,9 +1372,8 @@ describe(v::CommitView) = begin
   e = editor(v)
   s = Git.shown(v.root, v.hash)
   room, _ = page_room(e)
-  # As wide as the room beside the sidebar and git's panel, since lines of code are long. It keeps that width
-  # while the panel is hidden, so it doesn't move when the panel slides in or out, and its buttons are never under it.
-  v.wide = max(num(room) - num(right_w(e)) - 2num(PAGE_X), 240.0)
+  # As wide as the room beside the sidebar and git's panel, since lines of code are long
+  v.wide = max(num(room) - 2num(PAGE_X), 240.0)
   # It goes back to the folder where the commit was clicked
   back = block_button!(v, :close, (:close,), icon="arrow-left", words=basename(v.at),
                        tip=v.at == v.root ? "Show the repository's files again" : "Show the folder's files again")
@@ -1408,8 +1407,7 @@ describe(v::CommitView) = begin
                     tip=narrow ? "The window is too narrow to show the old lines beside the new lines" : "Show the old lines beside the new lines"))
     (message, bar, [commit_file(v, e, s, k) for k in eachindex(s.files)]...)
   end
-  # The panel lies over the page's right end, so the commit is in the room at its left
-  reuse!(v.scroll, Row(width(grow=grow), Alignment.Start, padding(PAGE_TOP, PAGE_X + right_w(e), PAGE_BOTTOM, PAGE_X),
+  reuse!(v.scroll, Row(width(grow=grow), Alignment.Start, justify=Alignment.Center, padding(PAGE_TOP, PAGE_X, PAGE_BOTTOM, PAGE_X),
     Column(width(px(v.wide)), Alignment.Start, child_gap=10px, name="Commit", top, body...)))
 end
 

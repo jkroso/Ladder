@@ -461,7 +461,7 @@ bar_corner(e) = hides_bar(e) ? 0px : bar_space(e).past_side
 "True when the page that shows has changes that aren't in its file: see `page_edited(e, o)`"
 page_edited(e) = (o = page_object(e); o !== nothing && page_edited(e, o))
 
-"How wide and how tall the page's space in the window is: beside the sidebar and the outline, and under the top bar"
+"How wide and how tall the page's space in the window is: beside the sidebar and the outline or git's panel, and under the top bar"
 page_room(e) = begin
   w, h = window_size(e)
   # In agent mode, the page is on a card between the two panes
@@ -471,15 +471,15 @@ end
 
 """
 Where the page's space is across the window: its left edge, and how wide it
-is. It's beside the sidebar, and beside the outline at the right while that
-shows. In agent mode it's the page's card, between the agent's pane and the
-outline.
+is. It's beside the sidebar, and beside the outline or git's panel at the
+right while one shows. In agent mode it's the page's card, between the agent's
+pane and the outline.
 """
 page_span(e) = begin
   agent_shows(e) && return page_card_span(e)
   w, _ = window_size(e)
   side = lowered(e) === nothing ? side_w(e) : 0px
-  (side, w - side - right_room(e))
+  (side, w - side - right_room(e) - right_beside(e))
 end
 
 """
@@ -760,20 +760,28 @@ window_view(e, ::Nothing) = window_view(e, nothing, nothing)
 window_view(e, d, o) = Stack(width(grow=grow), height(grow=grow), Alignment.Start, name="Editor", window_body(e), window_over(e)...)
 
 """
-The sidebar and the page, side by side, with the panel at the right over the
-right end of the page. The sidebar runs from the top of the window to the
-bottom, and the top bar lies over the top of the sidebar and the page.
+The sidebar, the page and a panel at the right like git's, side by side, so
+the page is as wide as the room that the panels leave it. The outline at the
+right lies over the right end of the page instead, which leaves the outline
+room at its right: see `right_room`. The sidebar runs from the top of the
+window to the bottom, and the top bar lies over the top of the sidebar and the
+page.
 """
-window_body(e) = agent_shows(e) ? agent_body(e) : Row(width(grow=grow), height(grow=grow), Alignment.Start, background(colours.bg),
-  # The lines of a block that fill the window take the sidebar's room too
-  (side_w(e) > 0px && lowered(e) === nothing && !as_app(e) ? (side_part(e),) : ())...,
-  # The panel at the right lies over the page, so the page keeps its width while the panel slides in and out.
-  # Where the panel isn't, the mouse and the wheel go through to the page.
-  Stack(width(grow=grow), height(grow=grow), Alignment.Start,
-    Column(width(grow=grow), height(grow=grow), Alignment.Start,
-      Box(width(grow=grow), height(under_bar(e))),   # under the top bar
-      node!(Page, e, :page)),
-    (panel = right_panel(e); isempty(panel) ? () : (Row(width(grow=grow), height(grow=grow), justify=Alignment.End, panel...),))...))
+window_body(e) = agent_shows(e) ? agent_body(e) : begin
+  panel = right_panel(e)
+  over = outline_side(e)
+  Row(width(grow=grow), height(grow=grow), Alignment.Start, background(colours.bg),
+    # The lines of a block that fill the window take the sidebar's room too
+    (side_w(e) > 0px && lowered(e) === nothing && !as_app(e) ? (side_part(e),) : ())...,
+    # Where the outline isn't, the mouse and the wheel go through to the page
+    Stack(width(grow=grow), height(grow=grow), Alignment.Start,
+      Column(width(grow=grow), height(grow=grow), Alignment.Start,
+        Box(width(grow=grow), height(under_bar(e))),   # under the top bar
+        node!(Page, e, :page)),
+      (over && !isempty(panel) ? (Row(width(grow=grow), height(grow=grow), justify=Alignment.End, panel...),) : ())...),
+    # A panel like git's takes its room from the page, which gets narrower as it slides in
+    (over ? () : panel)...)
+end
 
 """
 What lies over the sidebar and the page, from the lowest to the highest: the

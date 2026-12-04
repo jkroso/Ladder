@@ -121,12 +121,14 @@ end
   words(r) = reduce(vcat, map(texts, collect(r.parts)), init=String[])
   @test "M" in words(line("notes.md"))
   @test "U" in words(line("new.md"))
-  # git's panel is at the right of the window, over the right end of the page, and has what git says
+  # git's panel is at the right of the window, beside the page and not over it, and has what git says
   p = e.nodes[(:git_panel, repo)]
   @test p isa K.GitPanel
   r, q = rect(v), rect(p)
   @test q !== nothing
-  @test K.num(q.left) < K.num(r.left) + K.num(r.width) - 100
+  @test K.num(q.left) >= K.num(r.left) + K.num(r.width) - 1
+  # The page is as wide as the room that the sidebar and the panel leave it
+  @test K.page_span(e)[2] == 1100px - K.side_w(e) - K.right_w(e)
   # The panel is a card, 5px from the window's edge, with a line round it
   @test K.num(q.left) + K.num(q.width) ≈ 1100 - 5 - 1 atol=1
   @test sort!([k[2] for k in keys(p.rows) if k[1] == :change]) == ["Readme.md", "new.md", "notes.md", "src/deep/b.jl"]
@@ -193,7 +195,7 @@ end
   end
   page, q = rect(e.nodes[(:folder_page, src)]), rect(p)
   @test page !== nothing && q !== nothing
-  @test K.num(q.left) < K.num(page.left) + K.num(page.width) - 100   # it lies over the page's right end
+  @test K.num(q.left) >= K.num(page.left) + K.num(page.width) - 1   # beside the page, not over it
   # The panel is a card, 5px from the window's edge, with a line round it
   @test K.num(q.left) + K.num(q.width) ≈ 1100 - 5 - 1 atol=1
   @test sort!([k[2] for k in keys(p.rows) if k[1] == :change]) == ["Readme.md", "new.md", "notes.md", "src/deep/b.jl"]
@@ -292,19 +294,16 @@ end
   @test K.num(rect(b).left) > 1000   # at the right end
   @test K.tip(b) == "Hide git's panel"
   wide = K.num(rect(e.nodes[(:repo, repo)]).width)
-  at = rect(e.nodes[(:folder_table, repo)])
+  table = K.num(rect(e.nodes[(:folder_table, repo)]).width)
   click(middle(b))
-  # The page keeps its width while the panel slides away, so the list stays where it is
-  frames(1)
-  @test K.num(rect(e.nodes[(:repo, repo)]).width) == wide && rect(e.nodes[(:folder_table, repo)]).left == at.left
   @test !K.right_on(e)
   sleep(K.SLIDE_TIME)
   frames()
   @test K.right_panel(e) == ()
   @test rect(e.nodes[(:git_panel, repo)]) === nothing
-  # The panel lay over the page, so the page and the list are as they were
-  @test K.num(rect(e.nodes[(:repo, repo)]).width) == wide
-  @test rect(e.nodes[(:folder_table, repo)]).left == at.left && rect(e.nodes[(:folder_table, repo)]).width == at.width
+  # The panel took its room from the page, so the page and the list have that room now
+  @test K.num(rect(e.nodes[(:repo, repo)]).width) ≈ wide + K.num(K.right_w(e)) atol=1
+  @test K.num(rect(e.nodes[(:folder_table, repo)]).width) > table + 200
   @test K.tip(b) == "Show git's panel"
   # The bar has the button now, with git's icon
   @test only(K.right_part(e)) === b && b.icon == "git"

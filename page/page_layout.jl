@@ -29,7 +29,7 @@
 @use "../window/tabs" side_least
 @use "../window/fill_view" fill_wide
 
-export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room,
+export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width
 
 # --- the page's lines, laid out ----------------------------------------------------
@@ -64,11 +64,21 @@ page_x(e) = (o = page_object(e); o === nothing ? PAGE_X : convert(px, something(
 
 """
 How much of the window's width the outline at the right takes from the page's
-text, so the outline never lies over the words you read. Git's panel lies over
-the page and takes none. A page that covers the page's space lays itself out
-beside the panel, and in agent mode the page's card has its own room.
+text, so the outline never lies over the words you read. A page that covers the
+page's space lays itself out beside the outline, and in agent mode the page's
+card has its own room. Another panel, like git's, is beside the page and not
+over it: see `right_beside`.
 """
 right_room(e) = agent_shows(e) || page_covered(e) || !(right_view(e) isa OutlinePane) ? 0px : right_w(e) * right_opened(e)
+
+"""
+How much of the window's width a panel at the right like git's takes from the
+page, as far as it's open. It's beside the page in the window's row, so every
+page is narrower while it shows, a page that covers the page's space too. The
+outline lies over the page instead (see `right_room`), and in agent mode the
+page's card has its own room.
+"""
+right_beside(e) = agent_shows(e) ? 0px : (v = right_view(e); v === nothing || v isa OutlinePane ? 0px : right_w(e) * right_opened(e))
 
 "How wide the page's text could be: the room that the window has for it, less the room at each side of the text"
 text_room(e) = begin
@@ -81,8 +91,8 @@ text_room(e) = begin
   # A side menu's compact form keeps its width beside the text while the sidebar is closed
   beside = alone ? 0px : e.panel || sliding(e) ? panel_w(e) : side_least(e)
   # In agent mode, the text is on the page's card, which keeps its width while a pane slides.
-  # The outline at the right takes its room. Another panel, like git's, lies over the page and takes none.
-  (agent_shows(e) ? page_card_wide(e) : w - beside - right_room(e)) - 2page_x(e) - gutter(e)
+  # The outline at the right takes its room, and so does another panel, like git's, which is beside the page.
+  (agent_shows(e) ? page_card_wide(e) : w - beside - right_room(e) - right_beside(e)) - 2page_x(e) - gutter(e)
 end
 
 "How wide the page's text is in the window"
@@ -118,7 +128,7 @@ scrolled to the right.
 text_left(e) = begin
   side, space = page_span(e)
   # The lines of a file's bytes start at the left too, and scroll to the right as numbered lines do
-  # ... and a page of text is in the middle of the page's room, beside the outline at the right and under another panel there
+  # ... and a page of text is in the middle of the page's room, beside the outline or git's panel at the right
   numbered(e.buf) || bytes_page(e.buf) ? side + PAGE_X + gutter(e) - sideways(e) : side + text_inset(e, space)
 end
 
