@@ -112,6 +112,17 @@ const CODE_BOX_COLS = 32   # the most characters that the box of what a field's 
 code_box_room(o) = o === nothing ? 0px : OUTCOME_GAP + outcome_wide(o, measure(outcome_face(o.size), "0"))
 
 """
+Cut what the box `o` shows until the box and its gap are no wider than `most`,
+with … at the end of what's left. It keeps one character, at least.
+"""
+fit_code_box!(o, most) = begin
+  while length(o.shown) > 2 && code_box_room(o) > most
+    o.shown = first(o.shown, length(o.shown) - 2) * "…"
+  end
+  o
+end
+
+"""
 The box of what the code of the field `f` came to when ⌘Return last ran it,
 or nothing when its code hasn't run or has changed since. It's as a field of
 a SolidCraft design shows it: see `field_outcome!`. It has no more to open.
@@ -141,8 +152,15 @@ describe(f::CodeField) = begin
   (w !== nothing && w.focus === sub) || (b.anchor = b.caret)
   o = code_outcome!(f)
   r = rect(f)
+  full = r === nothing ? f.wide : r.width
+  if o !== nothing
+    # The box has the room that the text leaves on its line, or half the field when the text needs more
+    layout!(sub, full)
+    alone = length(sub.layout) == 1 && sub.layout[1].content isa Flow && length(sub.layout[1].content.lines) == 1
+    fit_code_box!(o, alone ? max(full - extent(sub.layout[1].content) - 2px, full / 2) : full / 2)
+  end
   # The text wraps at the field's edge, before the box of what its code came to
-  room = max((r === nothing ? f.wide : r.width) - code_box_room(o), 24px)
+  room = max(full - code_box_room(o), 24px)
   layout!(sub, room)
   tall = isempty(sub.layout) ? f.size * 1.5 : lowest(sub, sub.layout)
   one = length(sub.layout) == 1 && sub.layout[1].content isa Flow && length(sub.layout[1].content.lines) == 1
