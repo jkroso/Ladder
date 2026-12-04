@@ -11,7 +11,7 @@
 #     use!(NIGHT)                 # draw with the night theme's colours from now on
 
 @use "github.com/jkroso/UI.jl"...
-@use "github.com/jkroso/MiniFB.jl/skia" measure_text line
+@use "github.com/jkroso/MiniFB.jl/skia" measure_text line sk_color
 @use Skia
 @use Colors: @colorant_str, RGBA, Colorant
 
@@ -24,7 +24,8 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        added_colour, TIP_INK, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours,
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
        FILL_SIDE, CHECK_BAD, MOST_CHOICES, MARK_FILL, THEME_ORDER, NOTE_GAP, SPELL_RED, OUTCOME_ROUND,
-       MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT
+       MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT,
+       PAGE_SHADOW_BLUR, PAGE_SHADOW_Y, paint_shadow, shadow_beside
 
 # --- look --------------------------------------------------------------------
 
@@ -204,6 +205,49 @@ draw_underline(ctx, words, colour) = begin
   line(ctx, (words.left, y), (words.left + words.width, y), 1px, colour)
   nothing
 end
+
+# --- the page's shadow -------------------------------------------------------
+#
+# The page casts a little shadow on the panels beside it, the sidebar and the
+# outline, all down the line at their edge, so the page looks lifted off them.
+
+const PAGE_SHADOW_BLUR = 8f0   # how far it fades out, in pixels
+const PAGE_SHADOW_Y = 1f0      # how far down it falls
+
+"Draw the shadow of the path that `f` makes in the colour `c`: it fades out over `blur` pixels and falls `y` pixels down"
+paint_shadow(f, ctx, c; blur=PAGE_SHADOW_BLUR, y=PAGE_SHADOW_Y) = begin
+  p = Skia.sk_path_new()
+  f(p)
+  paint = Skia.sk_paint_new()
+  Skia.sk_paint_set_antialias(paint, true)
+  Skia.sk_paint_set_color(paint, sk_color(c))
+  soft = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, Float32(blur) / 2, true)
+  Skia.sk_paint_set_maskfilter(paint, soft)
+  Skia.sk_canvas_save(ctx)
+  Skia.sk_canvas_translate(ctx, 0f0, Float32(y))
+  Skia.sk_canvas_draw_path(ctx, p, paint)
+  Skia.sk_canvas_restore(ctx)
+  Skia.sk_maskfilter_unref(soft)
+  Skia.sk_paint_delete(paint)
+  Skia.sk_path_delete(p)
+end
+
+"""
+Draw the page's shadow on a panel beside it, in the part of the window from
+`left` and `top`, `wide` and `tall`. `edge` adds the page's shape to a path.
+The shadow is one shape, so it's as dark all along the page's edge. None of it
+falls on the page's shape.
+"""
+shadow_beside(ctx, left, top, wide, tall, edge) =
+  with_clip(ctx, left, top, wide, tall) do
+    shape = Skia.sk_path_new()
+    edge(shape)
+    Skia.sk_canvas_save(ctx)
+    Skia.sk_canvas_clip_path_with_operation(ctx, shape, Skia.SK_CLIP_OP_DIFFERENCE, true)
+    paint_shadow(edge, ctx, RGBA(0, 0, 0, dark_page() ? 0.3 : 0.08))
+    Skia.sk_canvas_restore(ctx)
+    Skia.sk_path_delete(shape)
+  end
 
 # --- fonts and measuring -------------------------------------------------------
 

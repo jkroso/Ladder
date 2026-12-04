@@ -481,9 +481,13 @@ end
   @test K.num(c[2]) < K.num(t.top) < K.num(b[2]) && t.height == c[4]
   slid()
   @test cut_on("c.md") && s.cut_from === nothing
-  # It goes up as far, and a tab that shows another file in its place keeps it where it is
-  key(w, digit(1), cmd); slid()
+  # A click on a tab slides it too, from where it was, though the list marks the pressed tab before its file shows
+  was = s.cut_was
+  click(w, middle(rect(tab(e, "a.md"))))
+  @test basename(e.buf.path) == "a.md" && s.cut_from == was && !cut_on("a.md")
+  slid()
   @test cut_on("a.md")
+  # A tab that shows another file in its place keeps it where it is
   d = joinpath(f, "d.md"); write(d, "# d\n")
   K.in_tab!(() -> K.open!(e, d), e); frames(w)
   @test names(e) == ["d.md", "c.md", "b.md"] && s.cut_from === nothing && cut_on("d.md")

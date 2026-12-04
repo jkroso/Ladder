@@ -2,7 +2,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in! fills_screen
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in! fills_screen draw
+@use "github.com/jkroso/UI.jl/Interface/abstract" UI
 @use "../base" exports...
 @use "../additions" exports...
 @use "../agent/window" exports...
@@ -11,6 +12,7 @@
 @use "./fill_view" filled
 @use "../page/slides_view" slideshow
 @use Colors: RGBA
+@use Skia
 export MAC_BUTTONS_W, RIGHT_W, RIGHT_WIDEST, SIDE_CARD_GAP, side_round, side_look, cleared, clearing, mac_buttons_room, right_part, right_slid,
        right_sliding, screen_tick!, RightSlide, toggle_right!, right_on, right_home, right_tick!, outline_side
 
@@ -177,11 +179,14 @@ right_panel(e) = begin
   wide = right_w(e)
   # In agent mode the window's glass shows behind the outline, as it does behind the agent's pane. Else it's the sidebar's colour.
   agent = agent_shows(e)
-  (agent || own isa OutlinePane) && return (Row(fixed(wide * shows), height(grow=grow), Alignment.Start, clip=true,
-                                              Column(fixed(wide), height(grow=grow), Alignment.Start, name="Side",
-                                                (agent ? () : (background(colours.panel), border(1px, :solid, colours.line)[:left]))...,
-                                                Box(width(grow=grow), height(max(above_page(e), SIDE_GAP))),   # under the top bar
-                                                own)),)
+  if agent || own isa OutlinePane
+    side = Column(fixed(wide), height(grow=grow), Alignment.Start, name="Side",
+                  (agent ? () : (background(colours.panel), border(1px, :solid, colours.line)[:left]))...,
+                  Box(width(grow=grow), height(max(above_page(e), SIDE_GAP))),   # under the top bar
+                  own)
+    agent || (side.from = OutlineShadow())   # the page's shadow on it, as on the sidebar
+    return (Row(fixed(wide * shows), height(grow=grow), Alignment.Start, clip=true, side),)
+  end
   gap = SIDE_CARD_GAP
   # While the bar hides, the panel's first row has no band to go in, so it starts as near the top as the sidebar's list
   over = side_band(e) > 0px ? () : (Box(width(grow=grow), height(SIDE_GAP - gap)),)
@@ -190,6 +195,23 @@ right_panel(e) = begin
      Column(fixed(wide), height(grow=grow), Alignment.Start, padding(gap, gap, gap, 0px),
        Column(width(grow=grow), height(grow=grow), Alignment.Start, clip=true, side_look(e)..., name="Side",
          over..., own))),)
+end
+
+"""
+Draws the page's shadow on the outline, all down the line at its left edge,
+as the sidebar has it at its right edge: see `shadow_beside`. It isn't a node,
+so the mouse goes through it to the outline.
+"""
+struct OutlineShadow <: UI end
+
+draw(ctx, size, ui::ConcreteRect, ::OutlineShadow) = begin
+  f(x) = Float32(num(x))
+  left, top, bottom = f(ui.left), f(ui.top), f(ui.top + ui.height)
+  far = left - 2PAGE_SHADOW_BLUR
+  edge(p) = (Skia.sk_path_move_to(p, far, top); Skia.sk_path_line_to(p, left, top); Skia.sk_path_line_to(p, left, bottom);
+             Skia.sk_path_line_to(p, far, bottom); Skia.sk_path_close(p))
+  shadow_beside(ctx, ui.left, ui.top, ui.width, ui.height, edge)
+  nothing
 end
 
 "What the button that hides the panel at the right calls the panel of `o`"

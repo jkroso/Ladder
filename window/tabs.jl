@@ -391,12 +391,22 @@ tab_row(active, joined, over, inner) =
     Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
         background(joined ? clear : active ? colours.active : clear), inner)
 
-"Where the tab that's a part of the page is in this frame, with the folder's files when they're open, or nothing"
+"""
+Where the tab that's a part of the page is in this frame, with the folder's
+files when they're open, or nothing. It's the tab of the file that showed when
+the frame was laid out. The list marks a tab that's pressed as the one that
+shows before its file shows, so a picture drawn between the press and the next
+frame, as of the page that leaves, would otherwise find the cutout there already.
+"""
 joined_rect(e) = begin
   joins_page(e) || return nothing
-  item = tab_tree(e).focused
+  on = state_of(e, TabsState).cut_on
+  item = nothing
+  for i in tab_tree(e).children
+    i.firstchild.path == on && (item = i; break)
+  end
   item === nothing && return nothing
-  !isempty(item.firstchild.path) && files_open(e) > 0 ? rect(node!(TabCard, e, :tab_card)) : rect(item)
+  !isempty(on) && files_open(e) > 0 ? rect(node!(TabCard, e, :tab_card)) : rect(item)
 end
 
 """
@@ -471,20 +481,24 @@ cutout(e) = begin
   (left=to.left, top=list.top + top * px, width=to.width, height=tall * px)
 end
 
-"The page's colour where the cutout is, out to the sidebar's edge and past it, under the tabs' words"
+"""
+The page's colour where the cutout is, out to the sidebar's edge and past it,
+under the tabs' words. Its shadow is the page's: see `draw(ctx, size, ui, ::Sidebar)`.
+"""
 draw(ctx, size, ui::ConcreteRect, c::TabCutout) = begin
   t = cutout(c.e)
   t === nothing && return nothing
   f(x) = Float32(num(x))
   r = f(6px)
   L, T, B, R = f(t.left), f(t.top), f(t.top + t.height), f(ui.left + ui.width + 4px)
-  paint_path(ctx, colours.bg, fill=true) do p
+  shape(p) = begin
     Skia.sk_path_move_to(p, R, T)
     Skia.sk_path_arc_to_with_points(p, L, T, L, B, r)
     Skia.sk_path_arc_to_with_points(p, L, B, R, B, r)
     Skia.sk_path_line_to(p, R, B)
     Skia.sk_path_close(p)
   end
+  paint_path(shape, ctx, colours.bg, fill=true)
   nothing
 end
 
@@ -511,10 +525,11 @@ paint_path(f, ctx, c; fill=false) = begin
 end
 
 """
-The line at the sidebar's right edge, out of agent mode. Beside the tab that's
-a part of the page, it goes round the tab. The ends of the line that go round
-are cut off where the list of tabs ends, so it goes round only the part of the
-tab that shows. Agent mode has a line of its own: see `sidebar_view`.
+The line at the sidebar's right edge, out of agent mode, with the page's
+shadow on the sidebar beside it. Beside the tab that's a part of the page, it
+goes round the tab. The ends of the line that go round are cut off where the
+list of tabs ends, so it goes round only the part of the tab that shows.
+Agent mode has a line of its own: see `sidebar_view`.
 """
 draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   e = editor(s)
@@ -526,6 +541,7 @@ draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   x = right - 0.5f0
   top, bottom = f(col.top), f(col.top + col.height)
   t, seen = cutout(e), tabs_seen(col)
+  page_shadow(ctx, ui, right, top, bottom, t, seen)
   if t === nothing || seen === nothing
     paint_path(p -> (Skia.sk_path_move_to(p, x, top); Skia.sk_path_line_to(p, x, bottom)), ctx, colours.line)
     return nothing
@@ -557,6 +573,34 @@ draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
       Skia.sk_path_line_to(p, x, under + 1f0)
     end
   end
+  nothing
+end
+
+"""
+Draw the page's shadow on the sidebar, whose right edge is at `right`, from
+`top` to `bottom`. The page's edge goes round the cutout `t`, or the part of it
+that the list of tabs `seen` shows. It's one shape, so the shadow is as dark
+where the line turns to go round the tab as along the rest of it. It's cut off
+at the sidebar's edge, and none of it falls on the cutout.
+"""
+page_shadow(ctx, ui, right, top, bottom, t, seen) = begin
+  f(x) = Float32(num(x))
+  far = right + 2PAGE_SHADOW_BLUR
+  high, low = t === nothing || seen === nothing ? (0f0, 0f0) : (max(f(t.top), f(seen.top)), min(f(t.top + t.height), f(seen.top + seen.height)))
+  r, k = f(TAB_TURN), 6f0
+  edge(p) = begin
+    Skia.sk_path_move_to(p, far, top); Skia.sk_path_line_to(p, right, top)
+    if low - high > 2k
+      L = f(t.left)
+      Skia.sk_path_line_to(p, right, high - r)
+      Skia.sk_path_arc_to_with_points(p, right, high, L, high, r)
+      Skia.sk_path_arc_to_with_points(p, L, high, L, low, k)
+      Skia.sk_path_arc_to_with_points(p, L, low, right, low, k)
+      Skia.sk_path_arc_to_with_points(p, right, low, right, low + r, r)
+    end
+    Skia.sk_path_line_to(p, right, bottom); Skia.sk_path_line_to(p, far, bottom); Skia.sk_path_close(p)
+  end
+  shadow_beside(ctx, ui.left, ui.top, (right - f(ui.left)) * px, ui.height, edge)
   nothing
 end
 
