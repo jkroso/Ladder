@@ -13,7 +13,7 @@
 @use "../page/slides_view" slideshow
 @use Colors: RGBA
 @use Skia
-export MAC_BUTTONS_W, RIGHT_W, RIGHT_WIDEST, SIDE_CARD_GAP, side_round, side_look, cleared, clearing, mac_buttons_room, right_part, right_slid,
+export text_side, shown_text_file, side_of, MAC_BUTTONS_W, RIGHT_W, RIGHT_WIDEST, SIDE_CARD_GAP, side_round, side_look, cleared, clearing, mac_buttons_room, right_part, right_slid,
        right_sliding, screen_tick!, RightSlide, toggle_right!, right_on, right_home, right_tick!, outline_side
 
 # --- the panel at the right ---------------------------------------------------------------
@@ -68,7 +68,7 @@ end
 add_command!(toggle_right!, name=:right_panel, title="Show or hide the panel at the right of the page: its outline, or git's panel beside a repository's files")
 
 # The button at the right end of the top bar that shows the panel and hides it
-BUTTONS[:right_panel] = (run=toggle_right!, tip=e -> (right_on(e) ? "Hide " : "Show ") * (agent_shows(e) || outline_side(e) ? "the outline" : side_name(e, page_object(e))),
+BUTTONS[:right_panel] = (run=toggle_right!, tip=e -> (right_on(e) ? "Hide " : "Show ") * (agent_shows(e) || outline_side(e) ? "the outline" : side_name(e, side_of(e))),
                          off=e -> false, strong=false, on=right_on)
 
 """
@@ -80,9 +80,52 @@ right_home(e) = begin
   o = page_object(e)
   p = o === nothing ? nothing : page_side(e, o)
   p === nothing || return p
+  t = text_side(e)
+  t === nothing || return t
   d = directory(e)
   d === nothing ? nothing : page_side(e, d)
 end
+
+"""
+What the panel at the right shows beside the page of text `o`, which the
+directory `d` holds, in place of the page's outline: a node, or nothing for the
+outline. A kind of folder has a method of this to say what it knows of a page
+that it holds, as a repository from GitHub shows what GitHub says of it beside
+its Readme. Such a panel shows as soon as the page does, and its button hides it.
+"""
+text_side(e, d, o) = nothing
+
+"What shows in the panel at the right beside the page of text that shows, or nothing: see `text_side(e, d, o)`. None shows in agent mode."
+text_side(e) = begin
+  o = shown_text_file(e)
+  o === nothing || o.parent === nothing ? nothing : Base.invokelatest(text_side, e, o.parent, o)
+end
+
+"""
+The file of the page of text that shows, as the folders on the Mac make it, or
+nothing. It's a file even in the browser folder, where `text_object` gives the
+page of the web that the file is a copy of.
+"""
+shown_text_file(e::Editor) = begin
+  path = e.buf.path
+  (agent_shows(e) || e.buf.view == :file || isempty(path)) && return nothing
+  haskey(e.entries, path) && return e.entries[path]
+  # One that the sidebar doesn't list is found again after a second, and not in each frame, as `page_object` does
+  s = state_of(e, TextFileKept)
+  kept = s.found
+  kept !== nothing && kept[1] == path && time() - kept[2] < 1 && return kept[3]
+  o = isfile(path) ? (try object(e, path) catch; nothing end) : nothing
+  s.found = (path, time(), o)
+  o
+end
+
+"The file of the page of text, as it was last found: see `shown_text_file`"
+@def mutable struct TextFileKept
+  found::Union{Nothing,Tuple{String,Float64,Any}} = nothing   # the page's path, when its file was looked for, and the file or nothing
+end
+
+"The object whose panel shows at the right: the file or the folder that the page shows its own way, or else the folder of the page of text"
+side_of(e) = (o = page_object(e); o !== nothing ? o : (t = shown_text_file(e); t === nothing ? nothing : t.parent))
 
 """
 Hide the panel at the right, with no slide, when the window goes somewhere that
@@ -96,7 +139,8 @@ right_tick!(e) = begin
   s = state_of(e, RightSlide)
   home = right_home(e)
   home === s.home && return
-  s.home, s.open, s.slid = home, false, (0.0, 0.0)
+  # A panel beside a page of text shows at once. Git's panel waits for its button.
+  s.home, s.open, s.slid = home, home !== nothing && home === text_side(e), (0.0, 0.0)
   nothing
 end
 
@@ -140,7 +184,8 @@ side_look(e) = (background(colours.float), radius(side_round(e)),
 """
 What the panel at the right shows for the page, or nothing when the page has
 no panel: the panel of its kind, like git's beside a repository's files (see
-`page_side`), or else the page's outline, for a page that shows a thing that
+`page_side`), the panel that the folder of a page of text shows beside it (see
+`text_side`), or else the page's outline, for a page that shows a thing that
 has an outline, even an empty one (see `page_outline`). In agent mode it's
 only the outline. A page of another kind, like a design, has none, so the
 page has the room. Slides have none, and nor has a part of another page or an
@@ -151,6 +196,8 @@ right_view(e) = begin
   o = page_object(e)
   own = agent_shows(e) || o === nothing ? nothing : page_side(e, o)
   own === nothing || return own
+  side = text_side(e)
+  side === nothing || return side
   page_outline(e) === nothing ? nothing : node!(OutlinePane, e, :outline_pane)
 end
 
@@ -233,7 +280,7 @@ right_part(e) = begin
   outline = own isa OutlinePane
   !outline && right_on(e) && return ()
   b = button(e, :right_panel, "layout-sidebar-reverse")
-  b.icon = outline ? "layout-sidebar-reverse" : side_icon(e, page_object(e))
+  b.icon = outline ? "layout-sidebar-reverse" : side_icon(e, side_of(e))
   (b,)
 end
 
