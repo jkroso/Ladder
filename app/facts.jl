@@ -32,7 +32,7 @@ const WELCOME_PAGES = (
 const WELCOME_CODE = ("widgets.jl", "progress.jl", "wall.jl")
 const WELCOME_ASSETS = (
   "knot.stl", "satellite.glb", "bracket.sc", "session.vt",
-  "knot.mp4", "hello.m4a", "plan.pdf", "costs.csv", "orders.json",
+  "knot.mp4", "hello.m4a", "plan.pdf", "costs.csv", "orders.json", "shop.db", "bracket.step",
   "photos/1 footings.png", "photos/2 frame.png", "photos/3 roof.png",
   "photos/4 bricks.png", "photos/5 window.png", "photos/6 finished.png",
   "marketing-demo/.ladder", "marketing-demo/project.cut",

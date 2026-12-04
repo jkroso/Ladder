@@ -41,6 +41,19 @@
 # shows. `sort` names the column that the rows are in the order of. After a
 # comma, `largest first` or `Z to A` puts them the other way round.
 #
+# A `query` block reads a SQLite database with SQL. Its `from` names the
+# database, and each line that has no word and colon in front of it is SQL:
+#
+#     ```query
+#     from: shop.db
+#     select city, count(*) as customers
+#     from customers group by city
+#     sort: customers, largest first
+#     ```
+#
+# The `where`, `show` and `sort` lines then work on the rows that the SQL gives,
+# as they do in a filter.
+#
 # This file reads and writes those lines, and finds the rows that meet the
 # conditions. It draws nothing, and reads no file.
 
@@ -58,9 +71,10 @@ mutable struct Filter
   sort::String                 # the column that the rows are in the order of, or ""
   way::String                  # the words after its comma, like "largest first", or ""
   other::Vector{String}        # the lines that this file doesn't know, kept as they are
+  sql::Vector{String}          # the lines of SQL of a query block, or none
 end
 
-Filter() = Filter("", "", String[], String[], "", "", String[])
+Filter() = Filter("", "", String[], String[], "", "", String[], String[])
 
 "The words after a `sort` line's comma that put the rows the other way round"
 const BACKWARDS = ("largest first", "biggest first", "most first", "highest first", "newest first", "latest first",
@@ -112,13 +126,18 @@ sort_of(text::AbstractString) = begin
   (String(strip(text)), "")
 end
 
-"Read what a filter asks for from the lines of its block"
-query(lines) = begin
+"""
+Read what a filter asks for from the lines of its block. With `sql`, it's a
+query block: a line with no word and colon in front of it is SQL, and not a
+condition.
+"""
+query(lines; sql=false) = begin
   f = Filter()
   for line in lines
     text = String(strip(line))
     isempty(text) && continue
     m = match(r"^(\w+)\s*:\s*(.*)$", text)
+    sql && m === nothing && (push!(f.sql, String(rstrip(line))); continue)
     key, value = m === nothing ? ("", "") : (lowercase(m[1]), String(strip(m[2])))
     if key == "from"
       f.from = value
@@ -144,6 +163,7 @@ written(f::Filter) = begin
   out = String[]
   isempty(f.from) || push!(out, "from: " * f.from)
   isempty(f.at) || push!(out, "at: " * f.at)
+  append!(out, f.sql)
   append!(out, ["where: " * c for c in f.conditions])
   isempty(f.show) || push!(out, "show: " * listed(f.show))
   isempty(f.sort) || push!(out, "sort: " * f.sort * (isempty(f.way) ? "" : ", " * f.way))

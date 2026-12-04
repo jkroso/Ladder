@@ -30,6 +30,7 @@
 @use "./filter" => Filters
 @use "./save" => Saves
 @use "../files/eml" => Eml
+@use "../files/database" => Databases
 @use "../base" exports...
 @use "./json_view" exports...
 @use "./schedule_view" exports...
@@ -38,7 +39,7 @@ export LOAD_CACHE, LOAD_WAIT, load_dir, load_stem, load_copy, isload_copy, load_
        load_problem, LOAD_SCRIPT, get_rows, LOAD_GETTER, load_online, load_rows!, when_words,
        kept_words, load_ext, sentence, loaded!, load_tick!, load_note, load_line, ask_load_key!,
        picks_file, load_start, load_picker, picker_words, picker_section, toggle_picker!,
-       pick_tick!, LoadBlock, error_words, file_start
+       pick_tick!, LoadBlock, QueryBlock, error_words, file_start, first_table, lists_file
 
 push!(BLOCK_ICONS, "cloud-arrow-down", "file-earmark-arrow-down", "arrow-clockwise")
 
@@ -250,8 +251,11 @@ end
 # file the block's `from`. The Choose button at the top of a load block opens
 # the picker again, in the folder of the block's file.
 
-"True when the filter or the load block `v` shows its file picker: Choose a file… was clicked, or it's a load block with no `from` yet"
-picks_file(v::FilterView) = v.choosing || v.lang == LOAD && isempty(strip(v.spec.from))
+"True when the filter, the load block or the query block `v` shows its file picker: Choose a file… was clicked, or it's a load block or a query block with no `from` yet"
+picks_file(v::FilterView) = v.choosing || v.lang in (LOAD, QUERY) && isempty(strip(v.spec.from))
+
+"True when the picker of the block `v` lists the file at `path`: only databases for a query block"
+lists_file(v::FilterView, path) = v.lang == QUERY ? lowercase(splitext(path)[2]) in DATABASES : isfilterable(path)
 
 "The folder that the picker of the load block `v` starts in: the folder of its file, or the page's folder"
 load_start(v::FilterView) = begin
@@ -262,13 +266,14 @@ load_start(v::FilterView) = begin
 end
 
 "The breadcrumb that picks the file of the load block `v`"
-load_picker(v::FilterView) = block_part!(() -> Breadcrumb(at=load_start(v), open=true, files=isfilterable), v, :picker)
+load_picker(v::FilterView) = block_part!(() -> Breadcrumb(at=load_start(v), open=true, files=path -> lists_file(v, path)), v, :picker)
 
 "What the line over the picker of the load block `v` says"
 picker_words(v::FilterView) = begin
   from = String(strip(v.spec.from))
-  isempty(from) ? "Choose a CSV, TSV or JSON file, or write a web address in a line like “from: https://example.com/orders”." :
-                  "Choose a CSV, TSV or JSON file to $(v.lang == LOAD ? "load" : "filter") in place of $(Saves.isurl(from) ? Saves.host(from) : basename(from))."
+  v.lang == QUERY && return isempty(from) ? "Choose a SQLite database to ask." : "Choose a SQLite database to ask in place of $(basename(from))."
+  isempty(from) ? "Choose a CSV, TSV or JSON file or a database, or write a web address in a line like “from: https://example.com/orders”." :
+                  "Choose a CSV, TSV or JSON file or a database to $(v.lang == LOAD ? "load" : "filter") in place of $(Saves.isurl(from) ? Saves.host(from) : basename(from))."
 end
 
 "What a load block shows while it picks a file: a line that says what to do, and the breadcrumb"
@@ -301,16 +306,31 @@ file is in it.
 pick_tick!(v::FilterView) = begin
   picks_file(v) || return v
   p = load_picker(v)
-  isfile(p.at) && isfilterable(p.at) || return v
+  isfile(p.at) && lists_file(v, p.at) || return v
   path = p.at
   # The next time the picker opens, it starts in a folder, not on this file
   p.at = dirname(path)
   v.choosing = false
-  f = Filters.query(v.lines)
+  f = Filters.query(v.lines; sql=v.lang == QUERY)
   f.from = tilde(named(editor(v), path))
-  lowercase(splitext(path)[2]) in JSONS || (f.at = "")
+  ext = lowercase(splitext(path)[2])
+  if v.lang == QUERY
+    # A query with no SQL yet starts with every row of the first table
+    table = first_table(path)
+    isempty(f.sql) && !isempty(table) && push!(f.sql, "select * from " * Databases.plain(table))
+  else
+    # A database's first table goes in, so the block says which table it shows
+    f.at = ext in JSONS ? f.at : ext in DATABASES ? first_table(path) : ""
+  end
   filter_write!(v, f)
   v
+end
+
+"The name of the first table of the database at `path`, or \"\" when it has none or isn't one"
+first_table(path) = begin
+  Databases.isdatabase(path) || return ""
+  things = try Databases.tables(path) catch; Databases.Thing[] end
+  isempty(things) ? "" : things[1].name
 end
 
 struct LoadBlock end
@@ -322,6 +342,16 @@ block_insert(::Type{LoadBlock}) = ("Load", ["```$LOAD", "```", "", ""], (4, 0))
 block_table_kind(::Type{LoadBlock}) = "load block"
 block_tables!(::Type{LoadBlock}, e, i::Int, t::Int, under::AbstractString, out) =
   block_tables!(FilterView, e, i, t, under, out; load=true)
+
+struct QueryBlock end
+BLOCKS[QUERY] = QueryBlock
+block_name(::Type{QueryBlock}) = "Query"
+block_icon(::Type{QueryBlock}) = "database"
+block_make(::Type{QueryBlock}, n::Int) = FilterView(n=n, lang=QUERY)
+block_insert(::Type{QueryBlock}) = ("Query", ["```$QUERY", "```", "", ""], (4, 0))
+block_table_kind(::Type{QueryBlock}) = "query"
+block_tables!(::Type{QueryBlock}, e, i::Int, t::Int, under::AbstractString, out) =
+  block_tables!(FilterView, e, i, t, under, out; sql=true)
 
 "What went wrong, in words, for an error that Julia gives"
 error_words(err) = err isa SystemError ? Libc.strerror(err.errnum) : String(strip(first(split(sprint(showerror, err), '\n'))))

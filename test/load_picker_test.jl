@@ -66,7 +66,7 @@ end
 @testset "a load block with no file shows a picker of the page's folder" begin
   v = show_block(1)
   @test K.picks_file(v) && picker(v).at == K.docdir(e)
-  @test startswith(K.picker_words(v), "Choose a CSV, TSV or JSON file, or write a web address")
+  @test startswith(K.picker_words(v), "Choose a CSV, TSV or JSON file or a database, or write a web address")
   # Folders first, then the files that it can load. The page and the text file aren't there.
   @test names(v) == ["data", "rows.csv"]
   # A picker has no button that opens a file in the window
@@ -86,7 +86,7 @@ end
   @test !K.picks_file(v) && !haskey(v.parts, (:button, :choose))
   choose_file(v)
   @test K.picks_file(v) && v.choosing && picker(v).at == K.docdir(e)
-  @test K.picker_words(v) == "Choose a CSV, TSV or JSON file to load in place of rows.csv."
+  @test K.picker_words(v) == "Choose a CSV, TSV or JSON file or a database to load in place of rows.csv."
   pick(v, "data"); pick(v, "more"); pick(v, "people.tsv")
   @test block(2) == ["from: data/more/people.tsv"] && !v.choosing
   @test shown(v) == [["Name", "Age"], ["Ann", "30"]]

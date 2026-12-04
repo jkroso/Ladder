@@ -2,12 +2,14 @@
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/URI.jl/FS" => FS
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe reuse! focus handled rect cursor image_aspect Icon AudioPlayer VideoPlayer
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe reuse! focus handled rect cursor image_aspect Icon AudioPlayer VideoPlayer WrapMode redraw_in!
 @use "../folders/zip" => Zips
 @use "./pictures" picture thumbnail pdf_pages pdf_page
 @use "../markdown" classify words
 @use "../blocks/sheet" shown
 @use "../blocks/csv" => Csvs
+@use "./database" => Databases
+@use "./solids" SolidModel solid_state
 @use "../base" exports...
 @use "../blocks/sketch_view" exports...
 @use "../blocks/csv_view" exports...
@@ -19,7 +21,7 @@
 export MOST_ZIP, zipped, MOST_COLUMNS, FileTable, tabled, tableview, tablerow, PAGE_ZOOM,
        PAGE_HEIGHT, FilePage, room, filepage, pageview, pager, FILE_ICONS, framed, file_has_view,
        file_custom_label, peek, MOST_LINE, MOST_HEX, MOST_BITS, viewed, shown_line, text_look,
-       file_views, hexlines, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes
+       file_views, hexlines, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
 
 const MOST_ZIP = 300_000_000   # bytes. A bigger zip isn't read.
 
@@ -57,7 +59,28 @@ tabled(path) = begin
   lines = filter(!isempty, lines)
   isempty(lines) && return nothing
   mark = argmax(c -> count(==(c), lines[1]), (',', '\t', ';'))
-  rows = [first(csv_cells(line, mark), MOST_COLUMNS) for line in lines]
+  table_of([first(csv_cells(line, mark), MOST_COLUMNS) for line in lines], more)
+end
+
+"""
+The first rows of the first table of the database at `path`, as a CSV file's
+rows show under a path, or nothing when it has no tables. The note says how
+many tables it has, and which one shows.
+"""
+db_tabled(path) = begin
+  things = try Databases.tables(path) catch; return nothing end
+  isempty(things) && return nothing
+  got = Databases.rows(path, things[1].name; most=PREVIEW_ROWS)
+  isempty(got.problem) || return nothing
+  t = table_of([first(r, MOST_COLUMNS) for r in got.rows], got.more)
+  (t, length(things) == 1 ? "1 table" : "$(length(things)) tables, the first is $(things[1].name)")
+end
+
+"How many rows of a database's first table show under its path"
+const PREVIEW_ROWS = 200
+
+"`rows` as a table under a path. `more` is true when the file has more rows than these."
+table_of(rows, more) = begin
   columns = maximum(length, rows)
   face(r) = preview_face(r == 1)
   # A column is as wide as the widest of its first hundred cells, and no wider than 240px
@@ -191,7 +214,7 @@ end
 "Every icon that `file_icon` can give, and those of a file that's only shown: of a binary file, and of the button that opens the file in its own app. The built app reads them all when it's made."
 const FILE_ICONS = ("file-earmark", "file-earmark-text", "file-earmark-image", "file-earmark-music", "file-earmark-play", "box", "terminal", "chat-text", "film", "image",
                     "file-earmark-pdf", "file-earmark-zip", "file-earmark-spreadsheet", "file-earmark-font", "file-earmark-richtext",
-                    "file-earmark-code", "file-earmark-binary", "box-arrow-up-right", "chevron-left", "chevron-right")
+                    "file-earmark-code", "file-earmark-binary", "box-arrow-up-right", "chevron-left", "chevron-right", "database")
 
 "The picture kept under `key`, no taller than `most` and no wider than 420px. A picture of a page has a line round it."
 framed(key, most=260px; page=false) = begin
@@ -244,6 +267,23 @@ file_custom_label(path::AbstractString) = begin
   FILE_LABEL_CACHE[key] = res
 end
 
+push!(BLOCK_ICONS, "hourglass-split")
+
+"""
+What shows in place of the model of a STEP or IGES file, `name`, while
+SolidCraft makes it, or when it can't: what it's doing and how long it has
+taken, or why there's no model
+"""
+solid_wait(s::SolidModel, name) = begin
+  words, more = !isempty(s.problem) ? ("Ladder can't show $name", s.problem) :
+                s.waiting ? ("Waiting for SolidCraft", "It's reading other files first.") :
+                ("SolidCraft is reading $name", "$(round(Int, s.seconds)) s. A big file can take two minutes. Ladder keeps the model, so the next time is quick.")
+  Column(width(grow=grow), padding(40px, 20px), child_gap=8px, Alignment.Center, name="Solid",
+    Icon(isempty(s.problem) ? "hourglass-split" : "box", size=28px, color=colours.faint),
+    Box(label(words, 14px)),
+    Box(Text(more, size=12px, family=SANS, color=colours.dim, wrap=WrapMode.words, align=TextAlign.Center)))
+end
+
 """
 What shows for the file at `path`, or nothing if the file has no preview. `ext`
 is the end of the file's name. `note(words)` adds words to the line under the
@@ -263,9 +303,15 @@ peek(l::Breadcrumb, path, ext, note) = begin
   elseif ext in MAC_PICTURES
     key = picture(path)
     key === nothing || return pic(key)
-  elseif ext in MODELS
+  elseif ext in MODELS || ext in SOLIDS
     viewer = model(l, path)
     viewer === nothing || return fillable(l, (:node, viewer), viewer, wide=:grow)
+    if ext in SOLIDS
+      # SolidCraft makes the model of a STEP or IGES file, so the preview says how long that has taken until it comes
+      s = solid_state(path)
+      isempty(s.problem) && redraw_in!(l, 1)
+      return solid_wait(s, basename(path))
+    end
   elseif ext in DESIGNS
     viewer = design(l, path)
     return fillable(l, (:node, viewer), viewer, wide=:grow)
@@ -290,6 +336,12 @@ peek(l::Breadcrumb, path, ext, note) = begin
     list === nothing && return nothing
     note("$(length(list.lines)) file$(length(list.lines) == 1 ? "" : "s")")
     return textview(list, "")
+  elseif ext in DATABASES && Databases.isdatabase(path)
+    found = kept!(db_tabled, l, path, :table)
+    found === nothing && return nothing
+    table, said = found
+    note(said)
+    return tableview(table)
   elseif ext in TABLES
     table = kept!(tabled, l, path, :table)
     table === nothing && return nothing
@@ -386,8 +438,8 @@ const MOST_HEX = 160_000   # bytes. The lines of a longer file stop there.
 const MOST_BITS = 80_000   # bytes. The lines of bits of a longer file stop there.
 
 "True when a file whose name ends with `ext` has a viewer of its own, so it doesn't show as text"
-viewed(ext) = ext in PICTURES || ext in MAC_PICTURES || ext in MODELS || ext in SOUNDS || ext in VIDEOS || ext == ".pdf" ||
-              ext in TABLES || ext in DOCUMENTS || ext in FONTS
+viewed(ext) = ext in PICTURES || ext in MAC_PICTURES || ext in MODELS || ext in SOLIDS || ext in SOUNDS || ext in VIDEOS || ext == ".pdf" ||
+              ext in TABLES || ext in DATABASES || ext in DOCUMENTS || ext in FONTS
 
 "A line of a file's text as the page shows it: a tab is two spaces, and a very long line stops with an …"
 shown_line(line) = begin

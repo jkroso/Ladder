@@ -34,6 +34,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_round_clip image_source Icon STLViewer Mesh load! VideoPlayer
 @use "../files/pictures" picture thumbnail finder_icon pdf_pages
+@use "../files/solids" solid! solid_made
 @use "../html" escape
 @use "../markdown" words
 @use "./gallery" => Galleries
@@ -245,7 +246,8 @@ it's quick enough for each frame.
 fills_window(v::GalleryView, p) = begin
   ext = lowercase(splitext(p.path)[2])
   p.kind == :picture ? (s = small(v, p); ismissing(s) || s isa NamedTuple && s.fills) :
-  p.kind == :file && (ext in MODELS || Sys.isapple() && (ext == ".pdf" || ext in VIDEOS))
+  # A STEP or IGES file fills it once its page has had SolidCraft make its model
+  p.kind == :file && (ext in MODELS || ext in SOLIDS && solid_made(p.path) || Sys.isapple() && (ext == ".pdf" || ext in VIDEOS))
 end
 
 """
@@ -271,6 +273,7 @@ item_fill(v::GalleryView, p) = begin
   old = get(v.parts, :model, nothing)
   (old isa STLViewer && old.path == p.path) || delete!(v.parts, :model)
   m = block_part!(() -> STLViewer(path=p.path, height=MODEL_HEIGHT), v, :model)
+  ext in SOLIDS && return solid!(m, p.path) === nothing ? nothing : (:node, m)
   load!(m) isa Mesh ? (:node, m) : nothing
 end
 

@@ -136,6 +136,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | A field for each column of a table, to add a row | A `form` code block under the table. See below. |
 | Only the rows of a table, a CSV file or a JSON file that meet some conditions | A `filter` code block. See below. |
 | The rows of a file or of a server, as a table | A `load` code block. See below. |
+| What SQL gives from a SQLite database (`.db`, `.sqlite`, `.sqlite3`, `.db3`) | A `query` code block. See below. |
 | A button that writes a table into a file, or sends it to a server | A `save` code block under the table. See below. |
 | The to-do items, headings or other lines of every page in the folder | A `find` code block. With nothing in it, it lists each to-do item that isn't ticked. `what: headings` lists another kind of line, `with: plumber` keeps the lines that have those words, and `in: jobs` looks in the folder `jobs` beside the page. |
 | A slider that shows the page on another day | A `day` code block with nothing in it. The calendars, time logs, schedules and boards of the page show the day that the user chooses. In a git repository, the text shows its past too. |
@@ -591,7 +592,18 @@ to: big orders.csv
 ````
 
 - `load` shows the rows of a file, or of a server when `from` is a web address. `at: data.orders` names the list in a JSON file. `key: orders-api` names a password in the user's Keychain, which Ladder sends to the server. The page holds only the name.
-- `filter` shows only the rows that meet every `where` line. A `from` line can name its rows: a CSV, TSV or JSON file beside the page, or the heading that a table of the page is under, like `from: Costs`. A condition is `is` or `is not` with values, `has` or `has no` with letters, `>`, `<`, `>=` or `<=` with a number or a day like 2026-11-21, `is empty`, `is not empty`, `starts with` or `ends with`. Capitals don't count. In a JSON file, a key inside an object is a column with a dot, like `customer.city`.
+- `filter` shows only the rows that meet every `where` line. A `from` line can name its rows: a CSV, TSV or JSON file or a SQLite database beside the page, or the heading that a table of the page is under, like `from: Costs`. For a database, `at: orders` names the table, and with no `at` it reads the first table. A condition is `is` or `is not` with values, `has` or `has no` with letters, `>`, `<`, `>=` or `<=` with a number or a day like 2026-11-21, `is empty`, `is not empty`, `starts with` or `ends with`. Capitals don't count. In a JSON file, a key inside an object is a column with a dot, like `customer.city`.
+- `query` runs SQL on a SQLite database and shows the rows that it gives. `from: shop.db` names the database. Each line that has no word and colon in front of it is SQL, so the SQL can take several lines. `where`, `sort` and `show` lines work on the rows that the SQL gives, as in a filter. Ladder opens the database for reading only, so SQL that would change it fails and the block says so. Ladder asks again when the database changes. A chart, a filter or a save block under it uses its rows.
+
+  ````
+  ```query
+  from: shop.db
+  select city, count(*) as orders, sum(total) as spent
+  from orders join customers on customers.id = orders.customer
+  group by city
+  sort: spent, largest first
+  ```
+  ````
 - `save` writes the rows of the table above it into a file, when the user clicks its button. The end of the file's name says how: `.csv`, `.tsv` or `.json`. When `to` is a web address, it sends the rows to that server as JSON. `method: PUT` and `key: …` say how.
 - `form` shows a field for each column of the table above it, and adds a row to the table. `title: New job` is the words at its top, and `to: Jobs` adds the rows to the first table under the heading Jobs. A column of days like 2026-11-25 gets a field with a month to click in, a column of Yes and No gets a box to tick, a column of a few words that come again and again gets a chooser with those words, and a column of numbers or times takes only those. A table with no rows yet can't say what its columns hold, so add a line for each column that isn't words: `Due: day`, `Start: time`, `Price: number`, `Paid: yes/no`, or `Status: Quote, Booked, Done` for the words of a chooser.
 
@@ -649,7 +661,7 @@ length(rooms) == 4
 
 ### Code that runs
 
-A code block in the language `ui` is Julia code that Ladder runs when the page opens. It shows what the code makes, like a slider or a 3D model. `STLViewer("part.glb")` shows the model in a file beside the page: an STL file, a 3MF file or a glTF file (`.glb`, `.gltf`). A glTF file shows in its own colours and materials. Code between backticks straight after a `!` runs too. Use it for sums, as in "Sums in a line of text". Use other code that runs only if the user asks for it.
+A code block in the language `ui` is Julia code that Ladder runs when the page opens. It shows what the code makes, like a slider or a 3D model. `STLViewer("part.glb")` shows the model in a file beside the page: an STL file, a 3MF file or a glTF file (`.glb`, `.gltf`). A STEP or IGES file (`.step`, `.stp`, `.igs`, `.iges`) shows as a model when the user opens it or a `view` block names it, once SolidCraft has converted it: the first time takes from seconds to two minutes, and needs SolidCraft.app. A glTF file shows in its own colours and materials. Code between backticks straight after a `!` runs too. Use it for sums, as in "Sums in a line of text". Use other code that runs only if the user asks for it.
 
 ## Show what a command prints
 

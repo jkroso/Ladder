@@ -713,6 +713,12 @@ In the editor, the design fills the window. A toolbar is at the top, a browser i
 - **Colours.** A body shows the colour that it has in SolidCraft: its own, or the colour of its material.
 - **Saving.** ⌘Z takes back the last change, and ⇧⌘Z does it again. ⌘S writes the file. Until then, a change isn't in the file. So a window asks before it closes with changes that aren't saved.
 
+### STEP and IGES files
+
+CAD programs send each other solid shapes in STEP and IGES files. Their names end in `.step`, `.stp`, `.igs` or `.iges`. Ladder shows one as a 3D model that you can turn, as it does an STL file. Open [bracket.step](bracket.step) to see one. SolidCraft reads the file, so this needs SolidCraft on your Mac too.
+
+The first time, the page says how long SolidCraft has taken. A small part takes a few seconds, and a big assembly can take two minutes. Ladder keeps the model, so the file shows at once after that, until it changes. The sizes under the model are in metres. Press ⌘E to see the file's text.
+
 ## Video projects
 
 A video project is a folder whose `.ladder` file gives it the kind `Video`, with a plain-text `project.cut` file inside it alongside its clips and music. Like a SolidCraft design, Ladder shows it in two ways: a `view` block embeds a live preview in your page, and opening the folder opens the full timeline editor.
@@ -1354,6 +1360,34 @@ Ladder keeps a copy of the last rows that each server sent. The block shows that
 Click a heading of the table to sort the rows, hide a column, or show only some values, as in a filter.
 
 To choose a file, use Insert > Load. The block that it adds lists the folders and the CSV, TSV and JSON files beside the page. Click a folder to go into it, or a name at the top to go back up. Click a file, and the block loads it. Later, the Choose button at the top of the block opens the list again.
+
+## Databases
+
+A SQLite database is a file that holds tables. Many apps keep their data in one. Its name ends in `.db`, `.sqlite`, `.sqlite3` or `.db3`. Open [shop.db](shop.db) to see one. The names of its tables are at the top of its page. Click a name to see the rows of that table. A view is a query that the database keeps with a name, and it has an eye beside its name. Click a heading to sort the rows or to show only some of them, as in a CSV file.
+
+Ladder only reads a database. It never changes one. When an app changes it, the table shows the new rows.
+
+A filter or a load block reads a table of a database. Its `at` line names the table. With no `at` line, it reads the first table.
+
+```filter
+from: shop.db
+at: orders
+where: total > 500
+```
+
+A `query` block asks a database with SQL. Its `from` line names the database. Each line that has no name and colon in front of it is SQL. The `where`, `show` and `sort` lines then work on the rows that the SQL gives, as in a filter. This block adds up what the customers in each city spent:
+
+```query
+from: shop.db
+select city, count(*) as orders, sum(total) as spent
+from orders join customers on customers.id = orders.customer
+group by city
+sort: spent, largest first
+```
+
+A chart, a filter or a save block under a query uses its rows. Ladder asks the database again when it changes. SQL that would change the database, like `delete from orders`, doesn't run, and the block says so.
+
+To add a query, use Insert > Query. The block lists the databases beside the page. Click one, and the block starts with every row of its first table. To change the SQL, click the block and press ⌘E to see its lines.
 
 ## Time logs
 

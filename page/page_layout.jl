@@ -38,8 +38,8 @@ export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_
 # its left edge is. `layout!` makes an item for each line and block of the
 # page, and `reveal!` scrolls the page so that the caret shows.
 
-"True when the page shows a CSV file as a table"
-sheet_page(b::Buffer) = b.view == :file && lowercase(splitext(b.path)[2]) in TABLES
+"True when the page shows a CSV file as a table, or a database's tables"
+sheet_page(b::Buffer) = b.view == :file && lowercase(splitext(b.path)[2]) in (TABLES..., DATABASES...)
 
 "How far under the top bar the page starts. A CSV file's table and a JSON file's tree start nearer than the text of a page does, and a kind of folder can say how near its own page starts."
 page_top(e) = begin

@@ -20,8 +20,9 @@
 @use "./files/pictures" picture
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject
 @use "./files/remote" => Remote
+@use "./files/database" DATABASES
 
-export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
+export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
        series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu, several_menu, FOR_ONE,
        ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, app_name, PAGE_TITLES,
@@ -44,6 +45,9 @@ window_size(e) = something(viewport(e), e.size)
 const PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 
 const MODELS = (".stl", ".3mf", ".glb", ".gltf")   # the files of 3D models that the viewer reads
+
+# The files of solid shapes that CAD programs send each other, STEP and IGES. SolidCraft reads one into a model for the viewer: see files/solids.jl.
+const SOLIDS = (".step", ".stp", ".igs", ".iges")
 
 const TERMINALS = (".vt",)   # the files that keep what a terminal shows: see "a terminal's file"
 
@@ -80,7 +84,8 @@ file_icon(path) = begin
   ext in PICTURES || ext in MAC_PICTURES ? "file-earmark-image" :
   ext in SOUNDS ? "file-earmark-music" :
   ext in VIDEOS ? "file-earmark-play" :
-  ext in MODELS || ext in DESIGNS ? "box" :
+  ext in MODELS || ext in SOLIDS || ext in DESIGNS ? "box" :
+  ext in DATABASES ? "database" :
   ext in TERMINALS ? "terminal" :
   ext in CHATS ? "chat-text" :
   ext in CUTS ? "film" :

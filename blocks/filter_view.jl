@@ -44,6 +44,7 @@
 @use "../markdown" words
 @use "./sheet" shown
 @use "./csv" => Csvs
+@use "../files/database" => Databases
 @use "./filter" => Filters
 @use "./save" => Saves
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
@@ -80,8 +81,8 @@ const filter_file_ticks = Dict{Tuple{String,String},Int}()
 const filter_file_tick = Ref(0)
 const MOST_FILTER_FILES = 8
 
-"True when the file at `path` is one that a filter reads: a CSV file, a TSV file or a JSON file"
-isfilterable(path) = (x = lowercase(splitext(path)[2]); x in TABLES || x in JSONS)
+"True when the file at `path` is one that a filter reads: a CSV file, a TSV file, a JSON file or a SQLite database"
+isfilterable(path) = (x = lowercase(splitext(path)[2]); x in TABLES || x in JSONS || x in DATABASES)
 
 """
 The rows of the file at `path`, for a filter. `at` says where the list is in
@@ -91,9 +92,11 @@ once, and again when it changes on the disk.
 filter_file(path, at; name=basename(path)) = begin
   isfile(path) || return no_rows("Ladder can't find the file $name.", name=name, path=path)
   s = stat(path)
-  when, size = Float64(s.mtime), Int(s.size)
-  json = lowercase(splitext(path)[2]) in JSONS
-  key = (path, json ? String(strip(at)) : "")
+  ext = lowercase(splitext(path)[2])
+  json, db = ext in JSONS, ext in DATABASES
+  # A database changes in its log first, so its time of change is the log's when that's later
+  when, size = db ? Databases.changed(path) : Float64(s.mtime), Int(s.size)
+  key = (path, json || db ? String(strip(at)) : "")
   kept = get(filter_files, key, nothing)
   if kept !== nothing && kept[1] == when && kept[2] == size
     filter_file_ticks[key] = (filter_file_tick[] += 1)
@@ -102,7 +105,7 @@ filter_file(path, at; name=basename(path)) = begin
   table_reads[] += 1   # what's worked out from the file is worked out again
   # Drop cached filter results pointing at superseded rows for this path
   filter!(kv -> kv.first[1] != path, filter_found)
-  rows = json ? json_filter_rows(path, at; name) : begin
+  rows = json ? json_filter_rows(path, at; name) : db ? db_filter_rows(path, at; name) : begin
     t = Csvs.load(path, most=FILE_ROWS, upto=FILE_BYTES)
     isempty(t.problem) ? FilterRows(t.rows, t.numbers, Any[], name, path, t.more, "") : no_rows(t.problem, name=name, path=path)
   end
@@ -115,6 +118,53 @@ filter_file(path, at; name=basename(path)) = begin
   end
   rows
 end
+
+"""
+The rows of the table `at` of the SQLite database at `path`, or of its first
+table when `at` is empty. A view's rows come the same way.
+"""
+db_filter_rows(path, at; name=basename(path)) = begin
+  Databases.isdatabase(path) || return no_rows("Ladder can't read $name as a SQLite database.", name=name, path=path)
+  things = try Databases.tables(path) catch err; return no_rows("Ladder can't read $name: $(Databases.problem(err))", name=name, path=path) end
+  isempty(things) && return no_rows("$name has no tables.", name=name, path=path)
+  table = String(strip(at))
+  if isempty(table)
+    table = things[1].name
+  elseif !any(t -> t.name == table, things)
+    return no_rows("$name has no table called $table. Its tables are $(join((t.name for t in things), ", ")).", name=name, path=path)
+  end
+  got = Databases.rows(path, table; most=FILE_ROWS)
+  isempty(got.problem) || return no_rows("Ladder can't read $table from $name: $(got.problem)", name=name, path=path)
+  FilterRows(got.rows, Csvs.numbers(got.rows), Any[], name, path, got.more, "")
+end
+
+# What each query block last got from its database: the time the database had changed, and the rows, for each database and SQL
+const query_files = Dict{Tuple{String,String},Tuple{Float64,FilterRows}}()
+
+"""
+The rows that the SQL `sql` gives from the SQLite database at `path`. Ladder
+asks the database once, and again when it changes. It only reads the
+database, so SQL that would change it gets a problem that says so.
+"""
+query_file(path, sql; name=basename(path)) = begin
+  isfile(path) || return no_rows("Ladder can't find the database $name.", name=name, path=path)
+  Databases.isdatabase(path) || return no_rows("Ladder can't read $name as a SQLite database.", name=name, path=path)
+  when = Databases.changed(path)
+  key = (path, sql)
+  kept = get(query_files, key, nothing)
+  kept !== nothing && kept[1] == when && return kept[2]
+  got = Databases.asked(path, sql; most=FILE_ROWS)
+  rows = isempty(got.problem) ? FilterRows(got.rows, Csvs.numbers(got.rows), Any[], name, path, got.more, "") :
+                                no_rows(query_problem(got.problem, name), name=name, path=path)
+  length(query_files) >= MOST_FILTER_FILES && empty!(query_files)
+  query_files[key] = (when, rows)
+  rows
+end
+
+"What a query block says when SQLite refused its SQL, in `problem`"
+query_problem(problem, name) =
+  occursin("readonly", problem) || occursin("read-only", problem) ? "Ladder only reads $name, so a query can't change it." :
+  "SQLite can't run this query on $name: $problem."
 
 "The rows of the JSON file at `path`: a row for each thing in the list that `at` names"
 json_filter_rows(path, at; name=basename(path)) = begin
@@ -261,11 +311,23 @@ change, so typing in another part of the page costs it nothing. A file of
 whose `from` can be a web address. Its rows are then the copy of what that
 address last gave.
 """
-filter_subset(e, lines, tables, line; load=false) = begin
-  spec = Filters.query(lines)
+filter_subset(e, lines, tables, line; load=false, sql=false) = begin
+  spec = Filters.query(lines; sql)
   from = String(strip(spec.from))
   found(data) = FilterFound(data, isempty(data.problem) ? Filters.subset(spec, data.rows, data.numbers) : nothing, nothing)
-  if Saves.isurl(from)
+  if sql
+    isempty(from) && return found(no_rows("Name a database with a line like “from: shop.db”."))
+    path = abspath(docdir(e), expanduser(from))
+    name = basename(path)
+    lowercase(splitext(path)[2]) in DATABASES || return found(no_rows("A query reads a SQLite database, and $name isn't one.", name=name, path=path))
+    isempty(spec.sql) && return found(no_rows("Write the SQL under the from line, like “select * from orders”.", name=name, path=path))
+    data = query_file(path, join(spec.sql, "\n"); name)
+    key = (path, String.(lines))
+    kept = get(filter_found, key, nothing)
+    kept !== nothing && kept[1] === data && return kept[2]
+    length(filter_found) > 32 && empty!(filter_found)
+    return (filter_found[key] = (data, found(data)))[2]
+  elseif Saves.isurl(from)
     load || return found(no_rows("A filter reads a file or a table of the page. To get rows from a server, write load in place of filter at the top of the block."))
     path, name = load_copy(from), Saves.host(from)
     isempty(path) && return found(no_rows("Ladder hasn't loaded the rows from $name yet.", name=name))
@@ -285,8 +347,8 @@ filter_subset(e, lines, tables, line; load=false) = begin
 end
 
 "The rows that the filter in `lines`, on line `line`, shows as a table of the page, or nothing when it has none"
-filter_page_table(e, lines, tables, line; load=false) = begin
-  x = filter_subset(e, lines, tables, line; load)
+filter_page_table(e, lines, tables, line; load=false, sql=false) = begin
+  x = filter_subset(e, lines, tables, line; load, sql)
   x.subset === nothing && return nothing
   x.table === nothing && (x.table = filter_table(x.data, x.subset))
   x.table
@@ -341,7 +403,7 @@ end
 reread!(v::FilterView, lines) = begin
   lines == v.lines && return v
   v.lines = lines
-  v.spec = Filters.query(lines)
+  v.spec = spec_of(v)
   v.changed = time()
   v
 end
@@ -355,12 +417,15 @@ filter_shown!(v::FilterView) = begin
   e = editor(v)
   key = (v.lines, e.buf.version, v.first, table_reads[], sums_run[], page_day(e))
   v.shown !== nothing && v.shown[1] == key && return v.shown[2]
-  found = filter_subset(e, v.lines, page_tables(e), v.first; load=v.lang == LOAD)
+  found = filter_subset(e, v.lines, page_tables(e), v.first; load=v.lang == LOAD, sql=v.lang == QUERY)
   # What's kept of the rows is kept while they're the same
   v.shown !== nothing && v.shown[2] === found || (empty!(v.values); empty!(v.cut))
   v.shown = (key, found)
   found
 end
+
+"What the block `v` asks for, from its lines. A query block's lines of SQL go in its `sql`."
+spec_of(v::FilterView) = Filters.query(v.lines; sql=v.lang == QUERY)
 
 "Write `f` as the lines of the filter `v`. ⌘Z takes it back."
 filter_write!(v::FilterView, f::Filters.Filter; typing=false) = write_block!(v, v.lang, Filters.written(f); typing)
@@ -563,7 +628,7 @@ block_tick!(v::FilterView) = begin
   pick_tick!(v)
   sources_tick!(v)
   from = String(strip(v.spec.from))
-  isfilterable(from) && filter_file(abspath(docdir(editor(v)), expanduser(from)), v.spec.at)
+  v.lang != QUERY && isfilterable(from) && filter_file(abspath(docdir(editor(v)), expanduser(from)), v.spec.at)
   (v.asking > 0 && has_field(v, v.asking)) || return v
   words = menu_words!(v)
   # The words that the field had when they last went into the lines: words, and not a node, under that key
@@ -571,7 +636,7 @@ block_tick!(v::FilterView) = begin
   words == was && return v
   v.parts[:field_words] = words
   names = filter_shown!(v).data.rows[1]
-  f = Filters.query(v.lines)
+  f = spec_of(v)
   had = copy(f.conditions)
   Filters.ask_for!(f, names, v.asking, words, filter_values(v, v.asking) !== nothing; was)
   f.conditions == had || filter_write!(v, f, typing=true)
@@ -624,13 +689,13 @@ rows_to_show(v::FilterView, n) = v.whole ? n : min(n, FILTER_ROWS)
 describe(v::FilterView) = begin
   e = editor(v)
   d, s = filter_shown!(v)
-  load, url = v.lang == LOAD, load_url(v)
+  load, url, query = v.lang == LOAD, load_url(v), v.lang == QUERY
   v.job === nothing || redraw_in!(v, 0.2)   # so that a frame comes soon to see if the rows have come
   with_theme(component_theme(e.zoom)) do
     count = s === nothing ? "" : Filters.summary(length(s.rows), length(d.rows) - 1, more=d.more)
     hidden = s !== nothing && !isempty(v.spec.show) && length(s.columns) < length(d.rows[1]) ?
       (Box(width(6px)), block_part!(() -> FilterChip(of=v, k=0), v, (:chip, 0))) : ()
-    icon = !load ? "funnel" : isempty(url) ? "file-earmark-arrow-down" : "cloud-arrow-down"
+    icon = query ? "database" : !load ? "funnel" : isempty(url) ? "file-earmark-arrow-down" : "cloud-arrow-down"
     refresh = isempty(url) ? () : (block_button!(v, :refresh, :refresh, icon="arrow-clockwise", words=v.job === nothing ? "Refresh" : "Loading…",
                                                  tip="Ask $(Saves.host(url)) for the rows again", off=v.job !== nothing || !isempty(load_problem(v))),)
     save = block_button!(v, :save, :save, icon="download", words="Save", tip="Save the rows that show as a new file", off=s === nothing || isempty(s.rows))
@@ -653,8 +718,8 @@ describe(v::FilterView) = begin
     bar = filter_bar(left..., Iterators.flatten((Box(width(6px)), c) for c in conds[1:fit])..., Box(width(grow=grow)), right...)
     picker = picks_file(v) ? picker_section(v) : ()
     # With no `from`, the picker says what to do, so there's nothing else to say
-    load && isempty(strip(v.spec.from)) && return Column(block_look()..., clip=true, name="Filter", bar, picker...)
-    said = load ? load_line(v) : ()
+    (load || query) && isempty(strip(v.spec.from)) && return Column(block_look()..., clip=true, name="Filter", bar, picker...)
+    said = load ? load_line(v) : query ? sql_lines(v) : ()
     chips = chip_rows(e, conds[fit+1:end])
     # While the first rows from a server are on their way, or when it can't be asked, the line under the top says why
     s === nothing && return Column(block_look()..., clip=true, name="Filter", bar, picker..., said..., chips...,
@@ -664,6 +729,17 @@ describe(v::FilterView) = begin
       Box(width(grow=grow), Text(join(s.problems, " "), size=12px, family=SANS, color=colours.accent, wrap=WrapMode.words))),)
     Column(block_look()..., clip=true, name="Filter", bar, picker..., said..., chips..., problems..., filter_grid(v, d, s)...)
   end
+end
+
+"""
+The SQL of the query block `v`, under its top, in the font of code. It's
+there to read: to change it, go down a level and type in the block's lines.
+"""
+sql_lines(v::FilterView) = begin
+  isempty(v.spec.sql) && return ()
+  lines = [Box(width(grow=grow), Text(isempty(strip(l)) ? " " : l, size=12px, family=CODE_FONT, subfamily=CODE_STYLE, color=colours.dim, wrap=WrapMode.words))
+           for l in v.spec.sql]
+  (Column(width(grow=grow), padding(2px, 14px, 10px, 14px), Alignment.Start, child_gap=4px, lines...),)
 end
 
 "How wide `words` are in the 12px text of the top of a filter"
@@ -799,7 +875,7 @@ onkey(p::HiddenPick, ev::KeyPress{Keys.mouse_left}) = begin
   v = p.of
   d, s = filter_shown!(v)
   s === nothing && return handled
-  f = Filters.unhide!(Filters.query(v.lines), d.rows[1], p.column, s.columns)
+  f = Filters.unhide!(spec_of(v), d.rows[1], p.column, s.columns)
   filter_write!(v, f)
   isempty(hidden_columns(v)) && (close_popup!(ev.window, HIDDEN_KEY); focus(editor(v)))
   handled
@@ -810,7 +886,7 @@ onkey(x::ChipCross, ev::KeyPress{Keys.mouse_left}) = begin
   c = x.of
   v = c.of
   hide_tooltip!(ev.window)
-  f = Filters.query(v.lines)
+  f = spec_of(v)
   c.k == 0 ? empty!(f.show) : c.k <= length(f.conditions) && deleteat!(f.conditions, c.k)
   filter_write!(v, f)
   handled
@@ -1017,7 +1093,7 @@ onkey(p::FilterPick, ::KeyPress{Keys.mouse_left}) = begin
   d, s = filter_shown!(v)
   (c > 0 && s !== nothing) || return handled
   names = d.rows[1]
-  f = Filters.query(v.lines)
+  f = spec_of(v)
   if p.what == :hide
     close_filter_menu!(v)
     return (filter_write!(v, Filters.hide!(f, names, c, s.columns)); handled)
@@ -1083,7 +1159,8 @@ save_name(v::FilterView) = begin
   # A copy of what a server sent has a name that means nothing, so the server's name takes its place
   isload_copy(d.path) && return d.name * splitext(d.path)[2]
   stem, ext = splitext(basename(d.path))
-  "$stem (filtered)$ext"
+  # Rows from a database are saved as a CSV file
+  lowercase(ext) in DATABASES ? "$stem ($(v.lang == QUERY ? "query" : "filtered")).csv" : "$stem (filtered)$ext"
 end
 
 act!(v::FilterView, action, w) = begin
@@ -1128,7 +1205,7 @@ block_icon(::Type{FilterView}) = "funnel"
 block_insert(::Type{FilterView}) = ("Filter", ["```$FILTER", "from: ", "```", "", ""], (2, 6))
 block_table_kind(::Type{FilterView}) = "filter"
 block_html(e, v::FilterView) = filter_html(e, v)
-block_tables!(::Type{FilterView}, e, i::Int, t::Int, under::AbstractString, out; load=false) = begin
-  rows = filter_page_table(e, e.buf.lines[i+1:t-1], out, i; load)
+block_tables!(::Type{FilterView}, e, i::Int, t::Int, under::AbstractString, out; load=false, sql=false) = begin
+  rows = filter_page_table(e, e.buf.lines[i+1:t-1], out, i; load, sql)
   rows === nothing || push!(out, (first=i, last=t, under=under, rows=rows, headed=true, ranged=false))
 end

@@ -33,7 +33,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        restore!, edit!, replace_text!, undo!, redo!, writes, save!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
        unchanged, line_end, FOLDER_PAGE, page_key, unescaped, bytes_page, STEP, FILE_VIEWS, JULIA, LIVE,
-       TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
+       TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, QUERY, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
        TERM_PASTS, VIEW_BLOCK, PAGE_MODULES, table_reads, CHART, SAVE, RUN_WAIT, LAST_RUN, fetches,
        MATTER_TITLES, MATTER_CARDS, PAGE_MEDIA, page_media
 
@@ -687,6 +687,9 @@ const FILTER = Filters.FILTER
 const CODE_RUNS = Ref(0)
 
 const LOAD = "load"
+
+"The language of a block that reads a SQLite database with SQL, and shows the rows as a filter does. See blocks/filter.jl."
+const QUERY = "query"
 
 # What each folder that a list looks in held when it was last read: its pages, with when each file last changed
 const FOLDER_PAGES = Dict{String,Any}()

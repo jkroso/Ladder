@@ -54,6 +54,7 @@
 @use "../merge" changes
 @use "./chart" => Charts
 @use "./csv" => Csvs
+@use "../files/database" => Databases DATABASES
 @use "./forms" => Forms
 @use Colors: RGBA
 @use Dates: Dates, Day
@@ -63,7 +64,7 @@
 export FILE_ROWS, FILE_BYTES, HEAD_H, CELL_PAD, SHEET_LINE, SHEET_ROUND, SHEET_ABOVE, WIDEST_CELL,
        FEW_VALUES, SHEET_MENU_W, SHEET_KEY, DASH_W, FileSheet, cell_face, file_sheet, KIND_ROWS,
        spread!, ranged, worth, typed_worth, values_of, in_order, sheet_rows!, sheet_top, shown_cell,
-       sheet_part!, current_sheet!, new_row, blank_row, sheet_view, cell_layer, SheetFrame,
+       sheet_part!, current_sheet!, sheet_of, database_sheet!, database_things, DB_CHOSEN, chosen_table, new_row, blank_row, sheet_view, cell_layer, SheetFrame,
        SheetHead, SheetMenu, SheetOrder, SheetValue, SheetAction, KIND_ICONS, ORDER_WORDS,
        close_sheet_menu!, table_edits, table_look, table_level!, sheet_edits, sheet_whole,
        empty_row, edit_cell!, end_edit!, stop_edit!, put_cell!, table_edit!, add_line!, delete_row!,
@@ -113,6 +114,7 @@ mutable struct FileSheet
   editing::Any                     # the row and the column of the cell that's being changed, or nothing. See "changing a CSV file".
   input::Any                       # the field that changes it
   right::Vector{Bool}              # for each column, whether its text is at the right of its cells: see `rightward`
+  above::px                        # the room over the table for what the page shows there, like the names of a database's tables
 end
 
 # The look of a table of rows: a CSV file's table, and the table of a filter or
@@ -164,6 +166,16 @@ file_sheet(path, old, at, lines=nothing) = begin
   t, places = lines === nothing ? (Csvs.load(path, most=FILE_ROWS, upto=FILE_BYTES), UnitRange{Int}[]) : Csvs.table(lines, most=FILE_ROWS)
   # A CSV file with nothing in it yet has one heading with no name, for you to name
   lines !== nothing && isempty(t.rows) && (t = Csvs.Table([[""]], [false], false, ""))
+  mark = isempty(places) ? (lowercase(splitext(path)[2]) == ".tsv" ? '\t' : ',') : Csvs.mark(lines[first(places[1])])
+  sheet_of(t, at, old; places, mark)
+end
+
+"""
+The FileSheet of the table `t`, read from `at`: see `file_sheet`. `places`
+are the lines of the page that each row is on, when the page changes the
+file, and `mark` is the mark between two cells of its lines.
+"""
+sheet_of(t::Csvs.Table, at, old; places=UnitRange{Int}[], mark=',') = begin
   rows = t.rows
   head, plain = cell_face(true), cell_face()
   # A heading has room for the picture of its column's kind and the arrow of its order beside it
@@ -171,11 +183,10 @@ file_sheet(path, old, at, lines=nothing) = begin
   natural = [clamp(maximum(r -> need(r, c), 1:min(length(rows), 200)), 24px, WIDEST_CELL) + 2CELL_PAD for c in eachindex(t.numbers)]
   # A few thousand rows are enough to say what kind of thing each column holds
   sample = @view rows[1:min(length(rows), KIND_ROWS)]
-  mark = isempty(places) ? (lowercase(splitext(path)[2]) == ".tsv" ? '\t' : ',') : Csvs.mark(lines[first(places[1])])
   s = FileSheet(t, at, natural, copy(natural), 0px, nothing, Dict{Int,String}(), Dict{Int,Set{String}}(), nothing, Int[],
                 Dict{Int,Any}(), 0, nothing, nothing, Dict{Any,Any}(), 0px, Dict{Tuple{Int,Int},Tuple{px,String}}(),
                 Csvs.kinds(sample), Csvs.dayfirsts(sample), Dict{Int,Tuple{String,String}}(), nothing, places, mark, nothing, nothing,
-                rightward(rows))
+                rightward(rows), old isa FileSheet ? old.above : 0px)
   if old isa FileSheet
     # The fields of the menus and of a cell are kept, and so is the cell that's being changed
     s.field, s.upto, s.input, s.editing = old.field, old.upto, old.input, old.editing
@@ -326,13 +337,14 @@ sheet_rows!(e, s::FileSheet) = begin
   keep = [r for r in 2:length(rows) if all(((c, w),) -> occursin(w, lowercase(rows[r][c])), words) &&
                                        all(((c, p),) -> rows[r][c] in p, s.picks) && all(t -> between(r, t), ranges)]
   s.sort === nothing || (keep = in_order(s, keep, s.sort[1], s.sort[2], r -> rows[r][s.sort[1]]))
-  s.sought === nothing || (e.scroll.offset = min(e.scroll.offset, sheet_top()))
+  s.sought === nothing || (e.scroll.offset = min(e.scroll.offset, sheet_top(s)))
   s.sought, s.found = key, keep
   keep
 end
 
-"How far the top of the table of a CSV file is under the top of the page"
+"How far the top of the table of a CSV file is under the top of the page, or of the table `s`, which can have room over it"
 sheet_top() = SHEET_ABOVE + LIVE_GAP + SHEET_LINE
+sheet_top(s::FileSheet) = sheet_top() + s.above
 
 "The text of row `r`, column `c` of `s`, as it shows in a column that's `room` wide: on one line, and cut short with an … when it's too long"
 shown_cell(s::FileSheet, r, c, room, face=cell_face(r == 1)) = begin
@@ -356,11 +368,70 @@ page changes is read from the page's lines, each time they change, and any
 other from the file, each time it changes.
 """
 current_sheet!(v, e) = begin
+  lowercase(splitext(v.path)[2]) in DATABASES && return database_sheet!(v)
   b = e.buf
   lines = b.path == v.path && table_text(b)
   at = lines ? (:lines, b.version) : (:file, mtime(v.path))
   (v.table isa FileSheet && v.table.at == at) || (v.table = file_sheet(v.path, v.table, at, lines ? b.lines : nothing))
   v.table::FileSheet
+end
+
+# --- a table of a database ------------------------------------------------------------------
+#
+# A SQLite database holds tables, and its page shows one of them as a CSV
+# file's table shows: database_view.jl draws the names of the tables over it.
+# The table's rows are read from the database, and again when the database
+# changes. Ladder only reads a database, so its table has no fields to type in.
+
+"The table or the view that the page of each database shows, by the database's path, when one was chosen"
+const DB_CHOSEN = Dict{String,String}()
+
+# What's known of each database that a page shows: when it changed, its tables and views, and why it has none, or ""
+const DB_THINGS = Dict{String,Tuple{Float64,Vector{Databases.Thing},String}}()
+
+"""
+The tables and the views of the database at `path`, and why it has none, or
+"". They're read again when the database changes.
+"""
+database_things(path) = begin
+  at = Databases.changed(path)
+  kept = get(DB_THINGS, path, nothing)
+  kept !== nothing && kept[1] == at && return kept[2], kept[3]
+  things, problem = try
+    (Databases.tables(path), "")
+  catch err
+    (Databases.Thing[], "Ladder can't read $(basename(path)): $(Databases.problem(err)).")
+  end
+  isempty(problem) && isempty(things) && (problem = "$(basename(path)) has no tables.")
+  length(DB_THINGS) > 50 && empty!(DB_THINGS)
+  DB_THINGS[path] = (at, things, problem)
+  things, problem
+end
+
+"The name of the table or the view of the database at `path` that its page shows: the one that was chosen, or else the first. \"\" when it has none."
+chosen_table(path, things=first(database_things(path))) = begin
+  name = get(DB_CHOSEN, path, "")
+  any(t -> t.name == name, things) ? name : isempty(things) ? "" : things[1].name
+end
+
+"""
+The table of the database that `v` shows: the rows of the table or the view
+that's chosen, as `FILE_ROWS` of them at most. It's read again when the
+database changes. Another table starts in the table's own order, with all of
+its rows showing.
+"""
+database_sheet!(v) = begin
+  things, problem = database_things(v.path)
+  name = chosen_table(v.path, things)
+  at = (:database, Databases.changed(v.path), name)
+  v.table isa FileSheet && v.table.at == at && return v.table::FileSheet
+  # The same table, read again after a change, keeps its order and what it shows
+  old = v.table isa FileSheet && v.table.at isa Tuple && length(v.table.at) == 3 && v.table.at[3] == name ? v.table : nothing
+  got = isempty(name) ? (rows=Vector{String}[], more=false, problem=problem) : Databases.rows(v.path, name; most=FILE_ROWS)
+  t = isempty(got.problem) ? Csvs.Table(got.rows, Csvs.numbers(got.rows), got.more, "") : Csvs.nothing_to_show(got.problem)
+  s = sheet_of(t, at, old)
+  v.table isa FileSheet && (s.above = v.table.above)
+  v.table = s
 end
 
 "True when a new row is being written after the last row of `s`"
@@ -396,7 +467,7 @@ sheet_view(v, e, note) = begin
   _, h = window_size(e)
   # A new row that's being written shows after the others, and so does an empty row under headings with no rows
   shown = n + (blank_row(v, s) ? 1 : 0)
-  into = e.scroll.offset - sheet_top()   # how far the top of the window is past the top of the table
+  into = e.scroll.offset - sheet_top(s)   # how far the top of the window is past the top of the table
   lo = clamp(floor(Int, (into - HEAD_H) / ROW_H) - 4, 0, shown)
   hi = min(shown, lo + ceil(Int, h / ROW_H) + 8)
   plain = cell_face()
@@ -868,7 +939,7 @@ show_cell!(v, r, c) = begin
   s.across = max(0px, min(left, max(s.across, left + s.widths[c] - s.wide)))
   r == 1 && return v
   k = something(findfirst(==(r), s.found), length(s.found) + 1)
-  top = sheet_top() + HEAD_H + ROW_H * (k - 1)   # from the top of the page
+  top = sheet_top(s) + HEAD_H + ROW_H * (k - 1)   # from the top of the page
   _, h = window_size(e)
   # The row shows under the headings, which stay at the top of the window, and over the window's foot
   e.scroll.offset = max(0px, min(max(e.scroll.offset, TOPBAR_H + top + ROW_H - h), top - HEAD_H))

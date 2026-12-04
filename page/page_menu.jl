@@ -69,7 +69,7 @@ const INSERTS = [
   ("Formula",       ["\$\$", "", "\$\$"],           (2, 0)),
   # An agent writes a question and a set of changes, so the menu has neither
   (block_insert(lang) for lang in (TAKEOFF, SCHEDULE, CHART, BOARD, CALENDAR, DAY_BLOCK, COLUMN_BLOCK, FIND,
-                                   CHECK, FILTER, SAVE, LOAD, FORM, SKETCH, CANVAS, VIEW_BLOCK, RESULT,
+                                   CHECK, FILTER, SAVE, LOAD, QUERY, FORM, SKETCH, CANVAS, VIEW_BLOCK, RESULT,
                                    SIGNATURE, CONTACT, GALLERY, MAP, TIMELOG))...,
   # A card is the address of a page, written as a picture's is. The caret goes after the https://.
   ("Link Card",     ["![](https://)"],              (1, 12)),

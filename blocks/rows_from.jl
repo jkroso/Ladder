@@ -88,7 +88,11 @@ The tables that the block `v` can read, by their places among the page's
 tables. A filter, a load block and a save block read the tables above them,
 so a table never reads itself. A chart can read any.
 """
-source_tables(v::Union{FilterView,SaveView}) = (ts = page_tables(editor(v)); [k for k in eachindex(ts) if ts[k].last < v.first])
+source_tables(v::Union{FilterView,SaveView}) = begin
+  v isa FilterView && v.lang == QUERY && return Int[]   # a query reads only a database
+  ts = page_tables(editor(v))
+  [k for k in eachindex(ts) if ts[k].last < v.first]
+end
 source_tables(v::ChartView) = (ts = page_tables(editor(v)); [k for k in eachindex(ts) if !(v.first <= ts[k].first <= v.last)])
 
 "True for the name of a file that the block `v` can read. A chart draws a CSV or TSV file. The others read JSON too."
@@ -106,7 +110,7 @@ several_sources(v) = v isa ChartView ? several_sources(editor(v), v.spec) : Stri
 source_words(v) = begin
   own_rows(v) && return "Its own rows"
   from = source_from(v)
-  isempty(from) && return v isa FilterView && v.lang == LOAD ? "Choose rows" : "The table above"
+  isempty(from) && return v isa FilterView && v.lang == QUERY ? "Choose a database" : v isa FilterView && v.lang == LOAD ? "Choose rows" : "The table above"
   n = length(several_sources(v))
   n > 1 && return "$n tables"
   Saves.isurl(from) ? Saves.host(from) : source_files(v)(from) ? basename(from) : from
@@ -120,7 +124,9 @@ describe(b::SourceButton) = begin
   from = source_from(v)
   c = get(v.parts, :sources, nothing)
   open = c !== nothing && c.asking !== nothing
-  icon = Saves.isurl(from) ? "cloud" : !isempty(from) && source_files(v)(from) ? "file-earmark" : "table"
+  # A query's top has a database already, so its database is a file here
+  icon = Saves.isurl(from) ? "cloud" : !isempty(from) && lowercase(splitext(from)[2]) in DATABASES ? (v isa FilterView && v.lang == QUERY ? "file-earmark" : "database") :
+         !isempty(from) && source_files(v)(from) ? "file-earmark" : "table"
   # In the top of a filter or a load block, the button has no box until the mouse is over it or its list is open
   plain = v isa FilterView
   Row(height(26px), padding(plain ? 6px : 9px, 0px), child_gap=6px, radius(6px), Alignment.Center, name="Source",
@@ -145,7 +151,7 @@ source_rows(v) = begin
   from = source_from(v)
   rows = Any[]
   own_rows(v) && push!(rows, (key=:own, name="Its own rows", short="", words=["its own rows", "own"]))
-  v isa FilterView && v.lang == LOAD || push!(rows, (key="", name="The table above", short="", words=["the table above", "nearest"]))
+  v isa FilterView && v.lang in (LOAD, QUERY) || push!(rows, (key="", name="The table above", short="", words=["the table above", "nearest"]))
   for k in source_tables(v)
     name, kind = table_name(e, ts, k), table_kind(e, ts[k])
     push!(rows, (key=name, name=name, short=kind, words=[name, kind]))
@@ -157,7 +163,8 @@ source_rows(v) = begin
   end
   own_rows(v) || isempty(from) || !isempty(several) || any(r -> r.key == from, rows) || named_table(e, ts, from) !== nothing ||
     push!(rows, (key=from, name=source_words(v), short=Saves.isurl(from) ? "server" : "file", words=[from]))
-  push!(rows, (key=:file, name="Choose a file…", short="", words=["choose a file", "file"]))
+  query = v isa FilterView && v.lang == QUERY
+  push!(rows, (key=:file, name=query ? "Choose a database…" : "Choose a file…", short="", words=query ? ["choose a database", "database", "file"] : ["choose a file", "file"]))
   rows
 end
 

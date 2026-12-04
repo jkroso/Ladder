@@ -16,7 +16,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer click_starts! click_ends! redraw_in!
 @use "./pictures" natural thumbnail pdf_pages
 @use "../markdown" Kind Line words
 @use "../blocks/sheet" parts
@@ -27,6 +27,8 @@
 @use "../blocks/json_view" exports...
 @use "../window/fill_view" exports...
 @use "./file_view" exports...
+@use "./database_view" exports...
+@use "./solids" solid_state solid!
 @use "../blocks/live_view" exports...
 @use "./webpage_view" html_shown
 @use "../term/terminal_view" term_shown
@@ -264,12 +266,21 @@ end
 # page's whole space in the window, under the top bar, as the page of an HTML file does. One in another
 # page, like a model in a gallery, has the room that the page gives it, and so does a part of another page.
 
-"The viewer that covers the page's space with the model in the file that shows, or nothing if the page shows no file that can be read as a model"
+"""
+The viewer that covers the page's space with the model in the file that
+shows, or nothing if the page shows no file that can be read as a model. A
+STEP or IGES file covers it once SolidCraft has made its model.
+"""
 model_part(e) = begin
   b = e.buf
-  (b.view == :file && hosted(e) === nothing && lowercase(splitext(b.path)[2]) in MODELS && isfile(b.path)) || return nothing
+  ext = lowercase(splitext(b.path)[2])
+  (b.view == :file && hosted(e) === nothing && (ext in MODELS || ext in SOLIDS) && isfile(b.path)) || return nothing
   m = node!(() -> STLViewer(path=b.path, fill=true), e, (:model_page, b.path))
-  load!(m) isa Mesh || return nothing
+  if ext in SOLIDS
+    solid!(m, b.path) === nothing && return nothing
+  else
+    load!(m) isa Mesh || return nothing
+  end
   # The top bar says how big the file is and when it changed, as it does for a table
   b.about = file_about(b.path)
   m
@@ -383,6 +394,14 @@ viewer(v::FileView, e, note) = begin
     m = made(() -> STLViewer(path=path), STLViewer)
     zoomed_node(e, m) || (m.height = room)   # one that fills the window is as tall as the window
     return load!(m) isa Mesh ? fillable(v, (:node, m), m, wide=:grow) : nothing
+  elseif ext in SOLIDS
+    m = made(() -> STLViewer(path=path), STLViewer)
+    zoomed_node(e, m) || (m.height = room)
+    solid!(m, path) === nothing || return fillable(v, (:node, m), m, wide=:grow)
+    # Until SolidCraft has made the model, the page says how long that has taken
+    s = solid_state(path)
+    isempty(s.problem) && redraw_in!(v, 1)
+    return solid_wait(s, basename(path))
   elseif mac && ext in SOUNDS
     return made(() -> AudioPlayer(path=path), AudioPlayer)
   elseif mac && ext in VIDEOS
@@ -403,6 +422,8 @@ viewer(v::FileView, e, note) = begin
     return t
   elseif ext in TABLES
     return sheet_view(v, e, note)
+  elseif ext in DATABASES
+    return database_view(v, e, note)
   end
   # The picture that the Finder shows: the first page of a Word file, the letters of a font,
   # and what it has for many kinds of file that have no viewer here
@@ -442,7 +463,7 @@ describe(v::FileView) = begin
     end
     # A table and the tree of a JSON file can be long, so what's said about them is in the top bar, where it
     # stays in sight while they scroll. Anything else has the line about it under it.
-    if lowercase(splitext(v.path)[2]) in (TABLES..., JSONS...)
+    if lowercase(splitext(v.path)[2]) in (TABLES..., JSONS..., DATABASES...)
       e.buf.path == v.path && (e.buf.about = about)
       return Box(width(grow=grow), Alignment.Start, content)
     end

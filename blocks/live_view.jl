@@ -16,6 +16,7 @@
 @use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme!
 @use "../code/highlight" tokens left_open
 @use "./sheet" parts shown
+@use "../files/solids" solid!
 @use "../term/view" => Terms
 @use "../cad/view" => Designs
 @use "../video/view" => Videos
@@ -515,10 +516,15 @@ end
 
 
 const MODEL_HEIGHT = 260px
-"The viewer of the model in the STL, 3MF or glTF file at `path`, or nothing if the file can't be read as a model"
+"""
+The viewer of the model in the STL, 3MF or glTF file at `path`, or nothing if
+the file can't be read as a model. A STEP or IGES file's model is SolidCraft's,
+so it's nothing until SolidCraft has made it.
+"""
 model(l::Breadcrumb, path) = begin
   v = l.viewer
   (v isa STLViewer && v.path == path) || (hush!(l); v = l.viewer = own!(l, STLViewer(path=path, height=MODEL_HEIGHT)))
+  lowercase(splitext(path)[2]) in SOLIDS && return solid!(v, path)
   load!(v) isa Mesh ? v : nothing
 end
 

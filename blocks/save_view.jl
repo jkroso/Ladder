@@ -65,8 +65,8 @@ save_data(v::SaveView) = begin
   t = tables[k]
   name = isempty(t.under) ? "the table above" : t.under
   top = kinds(e.buf)[t.first]
-  if top.kind == Kind.fence && top.lang in (FILTER, LOAD)
-    x = filter_subset(e, e.buf.lines[t.first+1:t.last-1], tables, t.first; load=top.lang == LOAD)
+  if top.kind == Kind.fence && top.lang in (FILTER, LOAD, QUERY)
+    x = filter_subset(e, e.buf.lines[t.first+1:t.last-1], tables, t.first; load=top.lang == LOAD, sql=top.lang == QUERY)
     d, s = x.data, x.subset
     s === nothing && return no_rows(d.problem)
     whole = !isempty(d.things) && s.columns == collect(1:length(d.rows[1]))
