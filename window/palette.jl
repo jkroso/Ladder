@@ -1739,8 +1739,9 @@ strip_text(i::TextInput) = String(strip(i.text))
 "Put `child` at `(x, y)` of the window, in a layer of its own"
 omni_at(x, y, child) = Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(px(y), 0px, 0px, px(x)), child)
 
-omni_label(text, size, colour; weight="", family=omni_font()) =
-  Text(text, size=px(size), family=family, subfamily=family == omni_font() ? omni_weight(weight) : weight, color=colour, wrap=WrapMode.none)
+"Words in the palette's font, on one line, or with `wrap=WrapMode.words` on as many as they need"
+omni_label(text, size, colour; weight="", family=omni_font(), wrap=WrapMode.none) =
+  Text(text, size=px(size), family=family, subfamily=family == omni_font() ? omni_weight(weight) : weight, color=colour, wrap=wrap)
 
 describe(p::CommandPalette) = begin
   e = editor(p)

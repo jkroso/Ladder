@@ -15,7 +15,7 @@
 @use "./recent" keep_recent!
 
 export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, Toasts, NEWS_W, NEWS_LASTS,
-       toast_kind, news_card, toasts_in, said_result, unsay_result!,
+       toast_kind, news_card, error_card, toasts_in, said_result, unsay_result!,
        open_editor, toast_colours, toast_lines, toasts_tick!
 
 # --- toasts ---------------------------------------------------------------------------
@@ -161,20 +161,30 @@ describe(t::Toasts) = begin
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.closes)
   cards = map(shown) do it
     x = get!(() -> own!(t, ToastClose(key=it.key)), t.closes, it.key)
-    it.kind == :news && return news_card(it, x)
-    face = Face(codefont(), codestyle(), 12px, c.ink, false)
-    room = floor(Int, num(TOAST_W - 24px) / num(measure(face, "0")))   # how many characters of code fit across the toast
-    lines = [Box(width(grow=grow), Alignment.Start, Text(line, size=12px, family=codefont(), subfamily=codestyle(), color=c.ink,
-                                                         wrap=wraps ? WrapMode.words : WrapMode.none))
-             for (line, wraps) in toast_lines(it.words, room)]
-    Box(width(TOAST_W), padding(14px, 12px, 12px, 12px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
-      Column(width(grow=grow), Alignment.Start, child_gap=6px,
-        # A Box of its own keeps the title from taking half of the row
-        Row(width(grow=grow), Alignment.Center, child_gap=8px, Box(width(grow=grow), Alignment.Start, omni_label(it.title, 15, c.ink, weight="SemiBold")), x),
-        # A line that's too long for the toast goes past its right edge, out of sight
-        Box(width(grow=grow), Alignment.Start, clip_x=true, Column(width(grow=grow), Alignment.Start, child_gap=6px, lines...))))
+    it.kind == :news ? news_card(it, x) : error_card(it, x)
   end
   Column(width(grow=grow), Alignment.End, child_gap=8px, name="Toasts", cards...)
+end
+
+"""
+The card of the toast `it` of something that went wrong, with its × `x`. Its
+title wraps, so a long one makes the card taller and not wider. What went
+wrong is under it, in the font of code.
+"""
+error_card(it, x) = begin
+  c = toast_colours()
+  face = Face(codefont(), codestyle(), 12px, c.ink, false)
+  room = floor(Int, num(TOAST_W - 24px) / num(measure(face, "0")))   # how many characters of code fit across the toast
+  lines = [Box(width(grow=grow), Alignment.Start, Text(line, size=12px, family=codefont(), subfamily=codestyle(), color=c.ink,
+                                                       wrap=wraps ? WrapMode.words : WrapMode.none))
+           for (line, wraps) in toast_lines(it.words, room)]
+  Box(width(TOAST_W), padding(14px, 12px, 12px, 12px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
+    Column(width(grow=grow), Alignment.Start, child_gap=6px,
+      # A Box of its own keeps the title from taking half of the row
+      Row(width(grow=grow), Alignment.Start, child_gap=8px,
+        Box(width(grow=grow), Alignment.Start, omni_label(it.title, 15, c.ink, weight="SemiBold", wrap=WrapMode.words)), x),
+      # A line of code that's too long for the toast goes past its right edge, out of sight
+      (isempty(strip(it.words)) ? () : (Box(width(grow=grow), Alignment.Start, clip_x=true, Column(width(grow=grow), Alignment.Start, child_gap=6px, lines...)),))...))
 end
 
 """
@@ -185,10 +195,10 @@ title's colour, so a sentence goes over as many lines as it needs.
 news_card(it, x) = begin
   c = toast_colours(:news)
   says(words, colour) = Box(width(grow=grow), Alignment.Start, Text(words, size=13px, family=SANS, color=colour, wrap=WrapMode.words))
-  top = isempty(it.title) ? says(it.words, c.ink) : Box(width(grow=grow), Alignment.Start, omni_label(it.title, 14, c.ink, weight="SemiBold"))
+  top = isempty(it.title) ? says(it.words, c.ink) : Box(width(grow=grow), Alignment.Start, omni_label(it.title, 14, c.ink, weight="SemiBold", wrap=WrapMode.words))
   Box(width(NEWS_W), padding(12px, 12px, 12px, 14px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
     Column(width(grow=grow), Alignment.Start, child_gap=4px,
-      Row(width(grow=grow), Alignment.Center, child_gap=8px, top, x),
+      Row(width(grow=grow), Alignment.Start, child_gap=8px, top, x),
       (isempty(it.title) || isempty(it.words) ? () : (says(it.words, c.dim),))...))
 end
 
