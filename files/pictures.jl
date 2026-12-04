@@ -13,6 +13,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use Skia
+@use "../web/svg" => WebSvg
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const QuickLook = "/System/Library/Frameworks/QuickLook.framework/QuickLook"
@@ -68,6 +69,12 @@ register_bgra!(key::String, pixels::Vector{UInt8}, w::Int, h::Int) = begin
     img
   end
   sk_img == C_NULL && return nothing
+  register_sk_image!(key, sk_img, w, h)
+end
+
+"Register an existing Skia `sk_image_t` (`w` by `h`) directly into UI.jl's image cache under `key`"
+register_sk_image!(key::String, sk_img::Ptr{Cvoid}, w::Int, h::Int) = begin
+  (sk_img != C_NULL && w > 0 && h > 0) || return nothing
   imgs = parentmodule(register_image)._images
   old = get(imgs, key, nothing)
   old === nothing || old.raw == C_NULL || Skia.sk_image_unref(old.raw)
@@ -117,12 +124,39 @@ end
 stamp(kind, path, more...) = join((kind, abspath(path), mtime(path), more...), ':')
 
 """
-The picture in the file at `path`, of any kind that macOS reads. A picture
-that's made of shapes, like an SVG, is drawn `side` pixels along its longer side.
+The picture in the file at `path`. SVGs are rasterized with Ladder's own Skia
+SVG renderer (`web/svg.jl`) at `side` pixels along their longer side; other
+formats that Skia can't read (like HEIC and TIFF) go through macOS.
 """
 picture(path::AbstractString, side::Integer=1600) = begin
   key = stamp("picture", path, side)
+  lowercase(splitext(path)[2]) == ".svg" && return keep_svg(path, side, key)
   keep(() -> read_picture(path, side, key), key)
+end
+
+"Rasterize an SVG file with Ladder's own Skia renderer and keep it under `key`"
+keep_svg(path::AbstractString, side::Integer, key::String) = begin
+  has_image(key) && return key
+  key in none && return nothing
+  made = try
+    isfile(path) || return nothing
+    res = WebSvg.image(read(path); scale=Float64(side), most=Int(side))
+    res === nothing && return nothing
+    w, h, sk_img, _ = res
+    pw, ph = Int(Skia.sk_image_get_width(sk_img)), Int(Skia.sk_image_get_height(sk_img))
+    out = register_sk_image!(key, sk_img, pw, ph)
+    if out === nothing
+      Skia.sk_image_unref(sk_img)
+      return nothing
+    end
+    length(sizes) >= 10_000 && empty!(sizes)
+    sizes[key] = (w, h)
+    out
+  catch
+    nothing
+  end
+  made === nothing && (length(none) >= 10_000 && empty!(none); push!(none, key))
+  made
 end
 
 # How big macOS says each picture of `picture` is, in px. A picture that's made of shapes has more pixels than that.

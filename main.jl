@@ -345,6 +345,7 @@
 @use "github.com/jkroso/UI.jl/Interface/media" silence! recording picture_size
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ThreeMF" => ThreeMF
 @use "./files/pictures" picture natural thumbnail finder_icon pdf_pages pdf_page pdf_size pdf_part pdf_lines forget_picture photo_place
+@use "./web/svg" parse_svg draw_svg
 @use "./spelling" misspelt guesses learn!
 @use "./files/transcribe" Transcription check! finished phrases words_between
 @use "./html" html footnotes NOTE escape
