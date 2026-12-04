@@ -379,10 +379,15 @@ end
   rows() = [basename(item.firstchild.path) for item in tree.children]
   picked() = basename(tree.focused.firstchild.path)
   @test rows() == ["a.md", "b.md", "c.md"] && picked() == "a.md"
-  # It's at the top left, under the top bar's button that shows the sidebar, and each of its rows is as tall as a tab
+  # It's at the top left, under the top bar's button that shows the sidebar
   list, button = rect(e.nodes[:tabs_drop]), rect(e.nodes[:panel])
   @test K.num(list.left) < 20 && K.num(list.top) >= K.num(button.top + button.height)
-  @test all(item -> rect(item).height == K.TAB_H, tree.children)
+  # Each row has a picture of its page, as it looked when it last showed, under its name. It keeps its shape, and a
+  # page that's taller than 10/16 of its width shows its top.
+  @test all(item -> item.firstchild isa K.TabPreview && length(drawn_at(rect(item), "Preview")) == 1, tree.children)
+  @test all(item -> K.has_image(K.preview_key(item.firstchild.path)), tree.children)
+  shape(item) = K.image_aspect(K.preview_key(item.firstchild.path))
+  @test all(item -> (p = only(drawn_at(rect(item), "Preview")); abs(p.width / p.height - shape(item)) < 0.02 && shape(item) > 1.59), tree.children)
   # Each row shows the keys that show its tab, at its right end, with ⌘ held or not
   keys_of(item) = only(texts(item.firstchild)[end:end])
   @test [keys_of(item) for item in tree.children] == ["⌘1", "⌘2", "⌘3"]
@@ -409,14 +414,26 @@ end
   key(w, Keys.tab, opt)
   key(w, Keys.right)
   @test !K.tabs_dropped(w)
-  # In the list, the tab of the file that shows holds no files, while the sidebar's tab does
+  # The sidebar's tabs are as they were, and the tab of the file that shows can still hold its folder's files
   K.toggle_panel!(e)
   while K.opened(e) != 1; frame(w); end
   K.state_of(e, K.TabsState).files = true
+  frames(w)
+  @test tab(e, "c.md").firstchild.files !== nothing && rect(tab(e, "a.md")).height == K.TAB_H
+  # A tab that hasn't shown since Ladder opened, like one that it opened again, has its icon in the picture's place
+  d = joinpath(f, "d.md"); write(d, "# d\n")
+  push!(K.tabs(e), d)
   key(w, Keys.tab, opt); frames(w)
-  mine = only(item for item in tree.children if item.firstchild.path == e.buf.path)
-  @test mine.firstchild.files === nothing && rect(mine).height == K.TAB_H
-  @test tab(e, "c.md").firstchild.files !== nothing
+  row = only(item for item in tree.children if item.firstchild.path == d)
+  @test isempty(drawn_at(rect(row), "Preview")) && length(drawn_at(rect(row), "No preview")) == 1
+  @test rect(row).height < rect(tree.children[1]).height
+  shot(w, "tabs-drop-none.png")
+  key(w, Keys.escape)
+  # The picture of a tab that closes goes
+  K.choose_tab!(e, joinpath(f, "b.md")); frames(w)
+  K.close_file!(e); frames(w)
+  key(w, Keys.tab, opt); frames(w)
+  @test !K.has_image(K.preview_key(joinpath(f, "b.md"))) && K.has_image(K.preview_key(joinpath(f, "a.md")))
   key(w, Keys.escape)
   close(w)
 end

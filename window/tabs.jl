@@ -2,8 +2,10 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect
 @use Colors: RGBA
+@use Skia
+@use "../agent/session" PAINTING_PICTURE
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../files/remote" => Remote
 @use "../term/view" => Terms
@@ -27,7 +29,7 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
-       TabsDrop, drop_tabs!, drop_tree, tabs_dropped
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, page_drawn!, preview_key, TabPreview, PreviewItem
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -269,7 +271,7 @@ Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
             Box(width(grow=grow), height(grow=grow), describe!(item.firstchild)))
   row.from = item
   e = editor(item.firstchild)
-  item === tree.focused && tree === tab_tree(e) && !isempty(item.firstchild.path) && state_of(e, TabsState).files ||
+  item === tree.focused && !isempty(item.firstchild.path) && state_of(e, TabsState).files ||
     return Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
   Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD),
          offset_y=-TAB_CARD_EDGE, name="Tab files",
@@ -310,15 +312,12 @@ describe(l::TabLabel) = begin
   over = Tree.hovered(l.parent)
   over && l.close === nothing && (l.close = own!(l, TabClose()))
   over && (l.close.path = l.path)
-  # The tab's own name of the folder, so the mouse over it is over this tab. A tab in the list that ⌥Tab drops down holds no files.
-  side = l.parent isa TabItem && l.parent.parent === tab_tree(e)
-  shows && side && l.files === nothing && (l.files = own!(l, TabFiles()))
-  # The list that ⌥Tab drops down always shows each tab's keys, like ⌘1. The sidebar shows them while ⌘ is held.
-  shortcut = side ? tab_keys(e, l.path) : tab_key(e, l.path)
+  # The tab's own name of the folder, so the mouse over it is over this tab
+  shows && l.files === nothing && (l.files = own!(l, TabFiles()))
+  shortcut = tab_keys(e, l.path)
   closer = over && isempty(shortcut)
   folder = tab_folder(e, l.path)
-  icon = isempty(l.path) ? "plus-lg" : !isempty(web_address(l.path)) ? "globe" :
-         isdir(l.path) ? (o = object(e, l.path); o === nothing ? "folder" : entry_icon(o)) : file_icon(l.path)
+  icon = tab_icon(e, l.path)
   # The × has its middle where the last dot has its middle, so it shows in the dot's place: the row's end has less room while it shows.
   # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right.
   Row(width(grow=grow), height(grow=grow), padding(0px, closer ? 10px + 3px - 9px : 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
@@ -329,10 +328,10 @@ describe(l::TabLabel) = begin
         Box(label(tab_name(l.path), 14px, color=colours.ink, weight=shows ? "Semibold" : "")),
         (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...,
         tab_tally(e, l.path)...),
-      tab_line(e, l.path, shows && side ? l.files : nothing)...),
+      tab_line(e, l.path, shows ? l.files : nothing)...),
     tab_marks(e, l.path)...,
-    # While ⌘ is held, the keys that show the tab take the place of the × and the dots. In the list that ⌥Tab drops down, they come after the dots.
-    (!isempty(shortcut) ? ((side ? () : tab_dots(e, l.path))..., Box(name="Keys", label(shortcut, 12px, color=colours.dim))) :
+    # While ⌘ is held, the keys that show the tab take the place of the × and the dots
+    (!isempty(shortcut) ? (Box(name="Keys", label(shortcut, 12px, color=colours.dim)),) :
      # The × takes the place of the dots as the mouse comes over the tab, and nothing moves to make room for it
      closer ? (l.close,) : tab_dots(e, l.path))...)
 end
@@ -571,13 +570,15 @@ end
 #
 # ⌥Tab drops a list of all the tabs down from the top left of the window,
 # under the button that shows the sidebar, whether the sidebar shows or not.
-# It's a quick way to go to another tab. Its rows are the sidebar's tabs, and
-# a tab in it never holds the folder's files. The name of the file that shows
-# is bold, as in the sidebar. The shaded row is the one that Return shows: it
-# starts at the tab of the file that shows. Tab, or ↓, shades the next row,
-# and ⇧Tab, or ↑, the one before, round from one end to the other, with ⌥ held
-# or not. A click on a row shows its tab. Esc, a click outside the list, or any
-# other key closes it, and that key goes on to the page.
+# It's a quick way to go to another tab. Each row has a tab's name and its
+# keys, like ⌘1, over a picture of the page that the tab shows, as it looked
+# when it last showed: `keep_preview!` takes it as the page leaves. A tab that
+# hasn't shown since Ladder opened has its icon in the picture's place. The
+# name of the file that shows is bold. The shaded row is the one that Return
+# shows: it starts at the tab of the file that shows. Tab, or ↓, shades the
+# next row, and ⇧Tab, or ↑, the one before, round from one end to the other,
+# with ⌥ held or not. A click on a row shows its tab. Esc, a click outside the
+# list, or any other key closes it, and that key goes on to the page.
 
 "The list of all the tabs that ⌥Tab drops down"
 @def mutable struct TabsDrop <: SemanticUI
@@ -585,27 +586,114 @@ end
   shown::String = "" # the tab of the shaded row, when it was last scrolled into sight
 end
 
-"The rows of the list that ⌥Tab drops down: a tree of the tabs of its own, apart from the sidebar's"
-drop_tree(e) = node!(() -> Tree.ListTree(guides=true, frame=false, arrows=false, onchoose=item -> drop_chosen!(e, item.firstchild.path)), e, :tabs_drop_tree)
+"A tab's row in the list that ⌥Tab drops down"
+@def mutable struct PreviewItem <: Tree.TreeItem end
+
+"What a tab's row in the list that ⌥Tab drops down shows: its name and its keys, over a picture of its page"
+@def mutable struct TabPreview <: SemanticUI
+  path::String = ""
+end
+
+PreviewItem(t::TabPreview) = (item = PreviewItem(); add_child!(item, t); item)
+
+"The pages that have a picture for the list that ⌥Tab drops down, by their paths"
+@def mutable struct TabPreviews
+  kept::Set{String} = Set{String}()
+  laid::String = ""   # the page that the window's last frame drew
+end
+
+"Note the page that the window of `e` draws in this frame, so its picture goes to its own tab: see `keep_preview!`"
+page_drawn!(e) = (PAINTING_PICTURE[] || (state_of(e, TabPreviews).laid = e.buf.path); nothing)
+
+"The rows of the list that ⌥Tab drops down: a tree of its own"
+drop_tree(e) = node!(() -> Tree.ListTree(guides=false, frame=false, arrows=false, onchoose=item -> drop_chosen!(e, item.firstchild.path)), e, :tabs_drop_tree)
 
 "True while the window `w` shows the list of tabs that ⌥Tab drops down"
 tabs_dropped(w) = any(p -> p.key == :tabs_drop, popups(w))
 
-const DROP_X = 6px      # between the window's left edge and the list
-const DROP_GAP = 4px    # between the bottom of the sidebar's button and the list
-const DROP_PAD = 6px    # over the list's first row and under its last
-const DROP_UNDER = 24px # the least room that the window keeps under the list
+const DROP_X = 6px          # between the window's left edge and the list
+const DROP_GAP = 4px        # between the bottom of the sidebar's button and the list
+const DROP_PAD = 6px        # round the rows, inside the list's edge
+const DROP_UNDER = 24px     # the least room that the window keeps under the list
+const PREVIEW_PAD = 8px     # round a row's name and picture, inside its shading
+const PREVIEW_NAME = 18px   # how tall the line of a row's name is
+const PREVIEW_GAP = 6px     # between that line and the picture
+const PREVIEW_NONE = 0.6    # how tall the place of a picture that isn't there is, for its width
+const PREVIEW_PX = 480      # how many pixels wide a picture is: about twice as wide as it shows, for a Retina screen
+const PREVIEW_SHAPE = 1.6   # the least width of a picture for its height: a taller page shows its top
+
+"How wide the list that ⌥Tab drops down is: as wide as the sidebar, but for a gap at each side"
+drop_w(e) = panel_w(e) - 2DROP_X
+
+"How wide a picture in the list is"
+preview_w(e) = drop_w(e) - 2px - 2DROP_PAD - 2PREVIEW_PAD
+
+"The name of the picture of the page at `path`, as UI.jl keeps it"
+preview_key(path) = "tab preview " * path
+
+"How tall the picture of the page at `path` is in the list, or the place of one that isn't there"
+preview_h(e, path) = (k = preview_key(path); preview_w(e) * (has_image(k) ? 1 / image_aspect(k) : PREVIEW_NONE))
+
+"How tall the row of the tab of `path` is in the list"
+preview_row_h(e, path) = 2PREVIEW_PAD + PREVIEW_NAME + PREVIEW_GAP + preview_h(e, path)
+
+"""
+Keep a picture of the page of `e` as the window showed it in the last frame,
+under the top bar and beside the sidebar, for its tab's row in the list that
+⌥Tab drops down. A page whose part of the window is taller than 10/16 of its
+width keeps the top of it. Only a page with a tab gets one.
+"""
+keep_preview!(e) = begin
+  path = e.buf.path
+  w = window_of(e)
+  (w === nothing || isempty(path) || !(path in tabs(e)) || state_of(e, TabPreviews).laid != path) && return nothing
+  laid = scene(w)
+  laid === nothing && return nothing
+  left, room = page_span(e)
+  top = above_page(e)
+  high = min(window_size(e)[2] - top, room / PREVIEW_SHAPE)
+  (room <= 0px || high <= 0px) && return nothing
+  k = PREVIEW_PX / num(room)
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, PREVIEW_PX, max(1, round(Int, num(high) * k))))
+  GC.@preserve info begin
+    surface = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+    surface == C_NULL && return nothing
+    canvas = Skia.sk_surface_get_canvas(surface)
+    Skia.sk_canvas_scale(canvas, Float32(k), Float32(k))
+    Skia.sk_canvas_translate(canvas, Float32(-num(left)), Float32(-num(top)))
+    # The window as it was laid out, without its popups. What waits for the window's next frame doesn't take this one: see `look_drawn!`.
+    PAINTING_PICTURE[] = true
+    try
+      draw(canvas, w.size, laid)
+    finally
+      PAINTING_PICTURE[] = false
+    end
+    image = Skia.sk_surface_make_image_snapshot(surface)
+    data = Skia.sk_encode_png(C_NULL, image, Int32(1))
+    bytes = copy(unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(data)), Int(Skia.sk_data_get_size(data))))
+    Skia.sk_data_unref(data)
+    Skia.sk_image_unref(image)
+    Skia.sk_surface_unref(surface)
+  end
+  key = preview_key(path)
+  forget_image!(key)
+  register_image(key, bytes)
+  push!(state_of(e, TabPreviews).kept, path)
+  nothing
+end
 
 """
 Drop the list of all the tabs down from the top left of the window of `e`, or
-close it. The row of the file that shows is shaded. The settings window has no
-tabs, and a window with no tabs has no list.
+close it. The page that shows gets a new picture first. The row of the file
+that shows is shaded. The settings window has no tabs, and a window with no
+tabs has no list.
 """
 drop_tabs!(e) = begin
   e = top_editor(e)
   w = window_of(e)
   (w === nothing || issettings(e) || isempty(tabs(e))) && return nothing
   tabs_dropped(w) && return close_popup!(w, :tabs_drop)
+  keep_preview!(e)
   tree = fill_drop!(e, drop_tree(e))
   rows = collect(tree.children)
   tree.focused = rows[something(findfirst(item -> item.firstchild.path == e.buf.path, rows), 1)]
@@ -614,19 +702,25 @@ drop_tabs!(e) = begin
   top = r === nothing ? above_page(e) + DROP_GAP : r.top + r.height + DROP_GAP
   d = node!(TabsDrop, e, :tabs_drop)
   d.top, d.shown = top, ""
-  popup!(w, d, anchor=(DROP_X, top, 0px, 0px), placement=:below, width=panel_w(e) - 2DROP_X, key=:tabs_drop)
+  popup!(w, d, anchor=(DROP_X, top, 0px, 0px), placement=:below, width=drop_w(e), key=:tabs_drop)
   nothing
 end
 
-"Make the rows of the list that ⌥Tab drops down match the tabs. The shaded row stays on its tab while that tab is there."
+"""
+Make the rows of the list that ⌥Tab drops down match the tabs. The shaded row
+stays on its tab while that tab is there. The pictures of tabs that closed go.
+"""
 fill_drop!(e, tree) = begin
   ts = tabs(e)
-  find_twins!(e)
+  kept = state_of(e, TabPreviews).kept
+  for p in collect(kept)
+    p in ts || (forget_image!(preview_key(p)); delete!(kept, p))
+  end
   length(tree.children) == length(ts) && all(((item, p),) -> item.firstchild.path == p, zip(tree.children, ts)) && return tree
   was = tree.focused === nothing ? e.buf.path : tree.focused.firstchild.path
-  kept = Dict(item.firstchild.path => item for item in tree.children if item isa TabItem)
+  made = Dict(item.firstchild.path => item for item in tree.children if item isa PreviewItem)
   foreach(detach!, collect(tree.children))
-  foreach(p -> add_child!(tree, get(() -> TabItem(TabLabel(path=p)), kept, p)), ts)
+  foreach(p -> add_child!(tree, get(() -> PreviewItem(TabPreview(path=p)), made, p)), ts)
   rows = collect(tree.children)
   at = something(findfirst(item -> item.firstchild.path == was, rows), findfirst(item -> item.firstchild.path == e.buf.path, rows), 1)
   tree.focused = isempty(rows) ? nothing : rows[at]
@@ -650,20 +744,54 @@ drop_step!(e, by) = begin
   nothing
 end
 
+# The list shades the row that Return shows, and the row that the mouse is over
+Tree.describe_item(item::PreviewItem, tree::Tree.ListTree) = begin
+  row = Column(width(grow=grow), Alignment.Start, padding(PREVIEW_PAD), radius(8px),
+               background(item === tree.focused ? colours.active : Tree.hovered(item) ? colours.hover : clear),
+               describe!(item.firstchild))
+  row.from = item
+  row
+end
+
+"The icon of the tab of `path`: its file's, a folder's, a web page's globe, or a + for a new tab"
+tab_icon(e, path) = isempty(path) ? "plus-lg" : !isempty(web_address(path)) ? "globe" :
+                    isdir(path) ? (o = object(e, path); o === nothing ? "folder" : entry_icon(o)) : file_icon(path)
+
+describe(t::TabPreview) = begin
+  e = editor(t)
+  shows = t.path == e.buf.path
+  keys = tab_key(e, t.path)
+  key = preview_key(t.path)
+  wide, high = preview_w(e), preview_h(e, t.path)
+  picture = has_image(key) ?
+    Image(key, fixed(wide), height(high), radius(4px), border(1px, :solid, colours.line), name="Preview") :
+    Box(fixed(wide), height(high), radius(4px), border(1px, :solid, colours.line), background(colours.bg), Alignment.Center,
+        justify=Alignment.Center, name="No preview", Icon(tab_icon(e, t.path), size=28px, color=colours.faint))
+  Column(width(grow=grow), Alignment.Start, child_gap=PREVIEW_GAP,
+    Row(width(grow=grow), height(PREVIEW_NAME), Alignment.Center, child_gap=6px, clip=true,
+      Icon(tab_icon(e, t.path), size=14px, color=shows ? colours.ink : colours.dim),
+      Box(width(grow=grow), clip_x=true, label(tab_name(t.path), 13px, color=colours.ink, weight=shows ? "Semibold" : "")),
+      tab_dots(e, t.path)...,
+      (isempty(keys) ? () : (Box(name="Keys", label(keys, 12px, color=colours.dim)),))...),
+    picture)
+end
+
 describe(d::TabsDrop) = begin
   e = editor(d)
   tree = fill_drop!(e, drop_tree(e))
-  list = Column(width(grow=grow), Alignment.Start, padding(DROP_PAD - TAB_CARD_EDGE, DROP_PAD),
-                with_theme(() -> describe!(tree), panel_theme()))
-  needs = TAB_H * length(tree.children) + 2DROP_PAD
-  room = max(TAB_H + 2DROP_PAD, window_size(e)[2] - d.top - DROP_UNDER)
+  rows = collect(tree.children)
+  list = Column(width(grow=grow), Alignment.Start, padding(DROP_PAD), with_theme(() -> describe!(tree), panel_theme()))
+  highs = [preview_row_h(e, item.firstchild.path) for item in rows]
+  needs = sum(highs; init=0px) + 2DROP_PAD
+  room = max((isempty(highs) ? 0px : highs[1]) + 2DROP_PAD, window_size(e)[2] - d.top - DROP_UNDER)
   if needs > room
     # Too many tabs for the window scroll, and the shaded row comes into sight as the keys move it
     scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_drop_scroll)
-    at = something(findfirst(item -> item === tree.focused, collect(tree.children)), 1)
+    at = something(findfirst(item -> item === tree.focused, rows), 1)
     picked = tree.focused === nothing ? "" : tree.focused.firstchild.path
     if d.shown != picked
-      scroll.viewport > 0px ? (scroll_into_view!(scroll, TAB_H * (at - 1), TAB_H * at + 2DROP_PAD); d.shown = picked) : redraw_in!(e, 0)
+      above = sum(highs[1:at-1]; init=0px)
+      scroll.viewport > 0px ? (scroll_into_view!(scroll, above, above + highs[at] + 2DROP_PAD); d.shown = picked) : redraw_in!(e, 0)
     end
     list = Box(width(grow=grow), height(room), reuse!(scroll, list))
   end

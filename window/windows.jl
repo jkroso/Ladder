@@ -530,6 +530,7 @@ leave_page!(e, path; record=true) = begin
   write_blocks!(e)   # the page that leaves keeps what its blocks hold
   e.buf.offset = e.scroll.offset
   from = e.buf.path
+  from == path || keep_preview!(e)   # its tab in the list that ⌥Tab drops down shows it as it looked
   from == path || forget_ticked!(e)   # an item that was ticked in a list of what's found leaves that list
   from == path || delete!(e.nodes, (:html, from))   # the page of an HTML file ends, with its scripts
   from == path || leave_design!(e, from)            # and a design with no changes gives up SolidCraft's program
@@ -615,7 +616,7 @@ describe(e::Editor) = begin
   scene
 end
 
-draw(ctx, size, ui::ConcreteRect, e::Editor) = look_drawn!(e)
+draw(ctx, size, ui::ConcreteRect, e::Editor) = (page_drawn!(e); look_drawn!(e))
 
 """
 Keep line `line` of the page of `e` at `top` under the top of the page's space
