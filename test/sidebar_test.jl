@@ -64,10 +64,17 @@ tab(name) = rect(only(item for item in K.tab_tree(e).children if basename(item.f
   @test K.num(row.left) < K.num(c.left) < K.num(row.left) + 60
   @test K.tip(mark) == "Show the folder's files"
   # A click on it opens them in the tab, under the tab's row: the folder's path, then its files
+  before = tab("a.md")
   click(name_at())
   card = named("Tab files")
   @test K.state_of(e, K.TabsState).files && listing() && card !== nothing
   path, list, row = named("Folder"), rect(K.file_tree(e)), tab("a.md")
+  # The tab's row stays where it was: the card's edge is outside it
+  @test (row.left, row.top, row.width, row.height) == (before.left, before.top, before.width, before.height)
+  edge = K.num(row.left - card.left)
+  @test edge > 0 && K.num(row.top - card.top) ≈ edge && K.num(card.left + card.width - row.left - row.width) ≈ edge
+  # The card has as much room under its last file as over its row
+  @test K.num(card.top + card.height - list.top - list.height) ≈ edge
   @test K.num(row.top) >= K.num(card.top) && K.num(row.top + row.height) <= K.num(path.top) < K.num(list.top)
   @test K.num(list.top + list.height) <= K.num(card.top + card.height) && K.num(list.left) >= K.num(card.left)
   @test K.tip(mark) == "Hide the folder's files"

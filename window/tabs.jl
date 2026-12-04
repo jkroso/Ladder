@@ -258,18 +258,23 @@ TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
 
 # The list makes each tab's row `TAB_H` tall, and shades the tab of the file that shows, and the tab that the mouse is over.
 # The tab of the file that shows is a card with the folder's files under its row, while they're open.
+# The card's edge is outside the row, so the row stays where it was as the card opens: each row has
+# room at its sides for the edge, and the card goes up over the bottom of the row above it.
 Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
   row = Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
             background(item === tree.focused ? colours.active : Tree.hovered(item) ? colours.hover : clear),
             Box(width(grow=grow), height(grow=grow), describe!(item.firstchild)))
   row.from = item
   e = editor(item.firstchild)
-  item === tree.focused && !isempty(item.firstchild.path) && state_of(e, TabsState).files || return row
-  Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD), name="Tab files",
+  item === tree.focused && !isempty(item.firstchild.path) && state_of(e, TabsState).files ||
+    return Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
+  Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD),
+         offset_y=-TAB_CARD_EDGE, name="Tab files",
     row, tab_files(e)...)
 end
 
 const TAB_CARD_PAD = 3px   # between the edge of the card of a tab that holds the folder's files and its row
+const TAB_CARD_EDGE = TAB_CARD_PAD + 1px   # from the card's outside to its row, with the card's line
 
 """
 What the tab of the file that shows holds under its row, while the folder's
@@ -277,10 +282,10 @@ files are open: the folder's path, the line that a kind of folder puts over
 its list, and the list of the folder's files.
 """
 tab_files(e) = begin
-  room = panel_w(e) - 2TAB_LIST_X - 2TAB_CARD_PAD
+  room = panel_w(e) - 2TAB_LIST_X
   own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d))
-  list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, padding(0px, 0px, 4px, 0px),
-                                       describe!(fill_tree!(e, file_tree(e)))) : own.list
+  # The card has as much room under the last file as at its sides and over its row
+  list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, describe!(fill_tree!(e, file_tree(e)))) : own.list
   (Row(width(grow=grow), height(26px), padding(8px, 0px), Alignment.Center, clip=true, name="Folder", folder_trail(e, room - 16px)...),
    (own.bar === nothing ? () : (own.bar,))...,
    list)
@@ -317,7 +322,8 @@ describe(l::TabLabel) = begin
     Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true,
       Row(Alignment.Center, child_gap=6px,
         Box(label(tab_name(l.path), 14px, color=colours.ink, weight=shows ? "Semibold" : "")),
-        (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...),
+        (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...,
+        tab_tally(e, l.path)...),
       tab_line(e, l.path, shows ? l.files : nothing)...),
     tab_marks(e, l.path)...,
     # While ⌘ is held, the keys that show the tab take the place of the × and the dots
@@ -328,10 +334,8 @@ end
 
 """
 What the line under the name of the tab of `path` says: the folder that its
-file is in, or the site of a page from a web server. For a file in a git
-repository with changes since the last commit, how many lines are new, in
-green, how many went, in red, and the names of the parts of the file that
-changed come after that. In the tab of the file that
+file is in, or the site of a page from a web server. The counts of a file's
+changed lines are on the name's line: see `tab_tally`. In the tab of the file that
 shows, `folder` is the name of the folder that opens the folder's files: see
 `TabFiles`. A new tab has no line, so its name is in the middle.
 """
@@ -342,13 +346,20 @@ tab_line(e, path, folder=nothing) = begin
   at = web_address(path)
   words = isempty(at) ? tab_place(path) : Remote.trail(at)[1][1]
   # The words have the same room in every tab, so the name over them is in the same place
-  place = folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder)
-  c = isempty(at) ? file_changes(e, path) : nothing
-  (c === nothing || c.added + c.removed == 0) && return (place,)
+  (folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder),)
+end
+
+"""
+The counts after the name of the tab of a file in a git repository with
+changes since the last commit: how many lines are new, in green, and how many
+went, in red. Other tabs have none.
+"""
+tab_tally(e, path) = begin
+  (isempty(path) || !isempty(web_address(path))) && return ()
+  c = file_changes(e, path)
+  c === nothing && return ()
   tally(n, sign, kind) = n == 0 ? () : (Box(label("$sign$n", 12px, color=git_colour(kind), weight="Medium")),)
-  said = c.new ? "new file" : join(c.parts, ", ")
-  (Row(Alignment.Center, child_gap=5px, name="Changes", place, tally(c.added, "+", :added)..., tally(c.removed, "−", :deleted)...,
-       (isempty(said) ? () : (Box(label(said, 12px, color=colours.dim)),))...),)
+  (tally(c.added, "+", :added)..., tally(c.removed, "−", :deleted)...)
 end
 
 """
@@ -494,7 +505,11 @@ own_scroll!(s) = (getfield(s, :state) === nothing && (s.offset = 0px); s)
 "The most of the sidebar's height that the tabs take, as a part of the window's height. More tabs scroll."
 const TABS_MOST = 0.45
 
-const TAB_LIST_X = 8px   # between the sidebar's edges and its tabs
+const TAB_LIST_X = 8px   # between the sidebar's edges and its tabs' rows
+
+"The list of the tabs, with room at its sides for the edge of a tab's card: see `TAB_CARD_EDGE`"
+tabs_column(tree, pad) = Column(width(grow=grow), Alignment.Start, padding(pad, TAB_LIST_X - TAB_CARD_EDGE, pad, TAB_LIST_X - TAB_CARD_EDGE),
+                                with_theme(() -> describe!(tree), panel_theme()))
 
 """
 The tabs at the top of the sidebar, with a line under them, or nothing when no
@@ -519,7 +534,7 @@ tab_list(e) = begin
       scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad); state_of(e, TabsState).shown = e.buf.path) :
                               redraw_in!(e, 0)
     end
-    list = Column(width(grow=grow), Alignment.Start, padding(pad, TAB_LIST_X, pad, TAB_LIST_X), with_theme(() -> describe!(tree), panel_theme()))
+    list = tabs_column(tree, pad)
     return (Box(width(grow=grow), height(grow=grow), Alignment.Start, name="Tabs", reuse!(scroll, list)),)
   end
   delete!(e.nodes, :files_in)
@@ -535,8 +550,7 @@ tab_list(e) = begin
       redraw_in!(e, 0)
     end
   end
-  list = Column(width(grow=grow), Alignment.Start, padding(pad, TAB_LIST_X, pad, TAB_LIST_X),
-                with_theme(() -> describe!(tree), panel_theme()))
+  list = tabs_column(tree, pad)
   (Box(width(grow=grow), height(min(needs, room)), Alignment.Start, name="Tabs", border(1px, :solid, colours.line)[:bottom],
        needs > room ? reuse!(scroll, list) : list),)
 end

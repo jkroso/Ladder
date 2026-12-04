@@ -475,9 +475,15 @@ end
   until(done; seconds=10) = (t = time(); while !done() && time() - t < seconds; sleep(0.05); frame(w); end; frame(w); done())
   @test until(() -> "+1" in said("page.md") && "+4" in said("code.jl") && "+3" in said("new.md"))
   shot(w, "tab-changes.png")
-  @test "+1" in said("page.md") && "−1" in said("page.md") && "Beta" in said("page.md")
-  @test "+4" in said("code.jl") && "−1" in said("code.jl") && "second, third" in said("code.jl")
-  @test "+3" in said("new.md") && "new file" in said("new.md")
+  @test "+1" in said("page.md") && "−1" in said("page.md")
+  @test "+4" in said("code.jl") && "−1" in said("code.jl")
+  @test "+3" in said("new.md")
+  # The counts are on the line of the file's name, and the line under it has only the folder
+  lines(name) = (col = K.describe(tab(e, name).firstchild).children[2]; (texts(col.children[1]), texts(col.children[end])))
+  top, under = lines("page.md")
+  @test "page.md" in top && "+1" in top && "−1" in top
+  @test under == [basename(repo)]
+  @test lines("code.jl")[2] == [basename(repo)] && lines("new.md")[2] == [basename(repo)]
   # A file with no changes says where it is, and so does one that isn't text
   @test basename(repo) in said("kept.md")
   @test basename(repo) in said("data.bin") && !any(startswith("+"), said("data.bin"))
@@ -489,7 +495,6 @@ end
   K.edit!(e.buf, (5, length(e.buf.lines[5])), (5, length(e.buf.lines[5])), "\nThree.")
   frames(w)
   @test until(() -> "+2" in said("page.md"))
-  @test "Alpha, Beta" in said("page.md")
   close(w)
 end
 

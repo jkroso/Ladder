@@ -1,7 +1,7 @@
 # What changed in a file since the last commit, in a few words: how many of
 # its lines are new and how many went, and the names of the parts of the file
 # that changed, like the headings of a page or the functions of a file of code.
-# A tab in the sidebar says it under its file's name.
+# A tab in the sidebar shows the counts after its file's name.
 #
 # It counts the file's text as the window has it, with the changes that aren't
 # saved, as the diff button shows them. A file that git says is the same as
