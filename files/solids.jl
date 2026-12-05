@@ -114,8 +114,14 @@ part_path(j::Job) = j.out[1:end-4] * ".part.glb"
 "The file that has what SolidCraft says when it fails"
 said_path(j::Job) = j.out[1:end-4] * ".txt"
 
+"True once Julia has been told to stop the conversions when Ladder quits"
+const hooked = Ref(false)
+
 "Start SolidCraft's program on the file of `j`"
 begin!(j::Job) = begin
+  # A conversion that runs when Ladder quits would run on by itself. Julia is told when the first one
+  # starts, and not when this file loads: an app that's being built loads this file, and Julia takes no such hook then.
+  hooked[] || (hooked[] = true; atexit(() -> foreach(stop!, collect(values(JOBS)))))
   mkpath(solid_folder())
   cmd = Cmd([program(), "run", "--in", j.path, "--out", part_path(j), "--validation", "off", "--quiet"])
   j.started = time()
@@ -177,9 +183,6 @@ trim!() = begin
     rm(f, force=true)
   end
 end
-
-# A conversion that runs when Ladder quits would run on by itself
-atexit(() -> foreach(stop!, collect(values(JOBS))))
 
 """
 The viewer `m` with the model of the STEP or IGES file at `path`, or nothing
