@@ -173,6 +173,18 @@ end
   @test K.html_page(e.buf) && K.outside_button(e) == ()
 end
 
+@testset "a file that the Mac opens in Ladder has no button that opens it in Ladder" begin
+  K.open!(e, notes)
+  frames()
+  # What macOS would say for the file is kept for 5 seconds, so the test says it. K.OPENERS is another thing.
+  openers = parentmodule(K.opener).OPENERS
+  openers[notes] = ("/Applications/Ladder.app", time())
+  @test K.outside_button(e) == () && !any(startswith("Open in "), filter(!=("Open in New Window"), K.file_menu(notes)))
+  openers[notes] = ("/System/Applications/TextEdit.app", time())
+  @test length(K.outside_button(e)) == 1 && K.tip(K.outside_button(e)[1]) == "Open in TextEdit" && "Open in TextEdit" in K.file_menu(notes)
+  delete!(openers, notes)
+end
+
 @testset "the path over the file's name has the bar's colours" begin
   K.open!(e, site)
   frames()

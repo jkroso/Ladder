@@ -254,7 +254,7 @@ tip(b::ToolButton) = begin
   b.action in BLOG_ACTIONS && return blog_tip(e, b.action)
   haskey(BUTTONS, b.action) && return BUTTONS[b.action].tip(e)
   b.action == :outside || return ""
-  "Open in $(app_name(opener(e.buf.path)))"
+  "Open in $(app_name(outside_app(e.buf.path)))"
 end
 tip(s::SendButton) = begin
   e = editor(s)

@@ -57,9 +57,10 @@ open_outside!(e) = (open_outside(e.buf.path); e)
 The top bar's button that opens the file of a page that's only shown in the
 app that the Mac uses for it, since that app can change it. A folder, or a
 file that no app opens, has no button: it would only show it in the Finder.
-Nor has an HTML file: its app is a web browser, and Ladder is one for it.
+Nor has a file that the Mac opens in Ladder, which shows it already. Nor has an
+HTML file: its app is a web browser, and Ladder is one for it.
 """
-outside_button(e) = isempty(opener(e.buf.path)) || html_page(e.buf) ? () : (button(e, :outside, "box-arrow-up-right"),)
+outside_button(e) = isempty(outside_app(e.buf.path)) || html_page(e.buf) ? () : (button(e, :outside, "box-arrow-up-right"),)
 
 """
 Ask macOS to make Ladder the app that opens Markdown files. macOS shows a

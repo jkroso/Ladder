@@ -25,7 +25,7 @@
 export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
        series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu, several_menu, FOR_ONE,
-       ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, app_name, PAGE_TITLES,
+       ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
        page_note, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
        on_screen, whole_picture, MEDIA_CACHE, media_dir, tilde, title, held, not_pictures,
@@ -142,8 +142,8 @@ in the app that the Mac uses for it, unless that's Ladder.
 file_menu(path) = begin
   isdir(path) && return ["New Page", "New Folder", "New Terminal", "New Agent Session", "-", "Open in New Window", favourite_item(path), "-", "Rename", "Duplicate", "-",
                          "Copy Path", "Show in Finder", "-", ignore_item(path), "Move to Trash"]
-  app = opener(path)
-  outside = isempty(app) || app_name(app) == "Ladder" ? String[] : ["Open in $(app_name(app))"]
+  app = outside_app(path)
+  outside = isempty(app) ? String[] : ["Open in $(app_name(app))"]
   ["Open in New Window", outside..., "-", "Rename", "Duplicate", "-", "Copy Path", "Copy Link", "Show in Finder", "-", ignore_item(path), "Move to Trash"]
 end
 
@@ -212,6 +212,13 @@ opener(path) = begin
   OPENERS[path] = (app, time())
   app
 end
+
+"""
+The app that opens the file at `path` for a button or a menu item that opens
+it outside Ladder: where that app is, or an empty string when macOS has no app
+for the file, or when the app is Ladder, which shows the file already.
+"""
+outside_app(path) = (app = opener(path); app_name(app) == "Ladder" ? "" : app)
 
 "The app that `opener` last found for each file, and when it asked macOS"
 const OPENERS = Dict{String,Tuple{String,Float64}}()
