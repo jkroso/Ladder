@@ -210,9 +210,9 @@ end
   click(middle(rect(stop(2))))
   @test b.view == :hex && K.level(e) == 2 && !K.dirty(b) && rung() == 4
   @test read(page, String) == "# Files\n\nVery Some **bold** words.\n"
-  @test startswith(b.lines[1], "00000000  23 20 46 69 6c 65 73 0a")
+  @test startswith(b.lines[1], "23 20 46 69 6c 65 73 0a")
   click(middle(rect(stop(1))))
-  @test b.view == :bits && K.level(e) == 1 && rung() == K.RUNGS && startswith(b.lines[1], "00000000  00100011 00100000")
+  @test b.view == :bits && K.level(e) == 1 && rung() == K.RUNGS && startswith(b.lines[1], "00100011 00100000")
   shot("levels-md-bits.png")
   # From the bytes, the page reads the file again, at the level that was clicked
   click(middle(rect(stop(4))))
@@ -305,7 +305,7 @@ end
   # A click on a row goes to its level
   click(middle(rect(stop(2))))
   @test e.buf.view == :hex && K.level(e) == 2 && K.json_page(e.buf)
-  @test startswith(e.buf.lines[1], "00000000  7b 22 6a 6f 62 22 3a 20")
+  @test startswith(e.buf.lines[1], "7b 22 6a 6f 62 22 3a 20")
   @test K.stop_tip(e, 2) == "The window shows the file's bytes in hexadecimal"
   @test K.stop_tip(e, 4) == "Go up 2 levels, to the tree of the file's values  ⌘E"
   shot("levels-json-hex.png")
@@ -316,8 +316,8 @@ end
   click(middle(rect(stop(1))))
   @test e.buf.view == :bits && K.level(e) == 1 && rung() == K.RUNGS
   # Each line has 6 bytes as bits, then the same bytes as characters
-  @test e.buf.lines[1] == "00000000  01111011 00100010 01101010 01101111 01100010 00100010  {\"job\""
-  @test e.buf.lines[2] == "00000006  00111010 00100000 00100010 01001011 01101001 01110100  : \"Kit"
+  @test e.buf.lines[1] == "01111011 00100010 01101010 01101111 01100010 00100010  {\"job\""
+  @test e.buf.lines[2] == "00111010 00100000 00100010 01001011 01101001 01110100  : \"Kit"
   @test length(e.buf.lines) == cld(filesize(job), K.BITS_ROW)
   shot("levels-json-bits.png")
   # A click on the bottom row at the lowest level does nothing
@@ -381,7 +381,7 @@ end
   write(job, """{"job": "Bathroom"}\n""")
   K.READ[job] = 0.0   # as if the file's time had changed
   K.refresh!(e.buf); frames()
-  @test e.buf.view == :hex && startswith(e.buf.lines[1], "00000000  7b 22 6a 6f 62 22 3a 20  22 42 61 74")
+  @test e.buf.view == :hex && startswith(e.buf.lines[1], "7b 22 6a 6f 62 22 3a 20  22 42 61 74")
   K.level!(e, 1); frames()
   write(job, """{"job": "Laundry"}\n""")
   K.READ[job] = 0.0
@@ -401,10 +401,10 @@ end
   e.scroll.offset = K.item(e, 101).top; frames()
   @test top() == 101
   K.level!(e, 2); frames()
-  @test e.buf.view == :hex && top() == 100 && startswith(e.buf.lines[100], "00000630") && endswith(e.buf.lines[100], ",.\"000000000101\"")
+  @test e.buf.view == :hex && top() == 100 && endswith(e.buf.lines[100], ",.\"000000000101\"")
   K.level!(e, 1); frames()
   # Byte 1,584 is the first of a line of 6 bytes too
-  @test e.buf.view == :bits && top() == 265 && startswith(e.buf.lines[265], "00000630")
+  @test e.buf.view == :bits && top() == 265
   # That line starts two bytes before line 101 of the text, in line 100
   K.level!(e, 3); frames()
   @test e.buf.view == :text && top() == 100
@@ -428,7 +428,7 @@ end
   @test K.stop_tip(e, 3) == "The window shows the file's text. A click goes down a level  ⌘E"
   shot("levels-text.png")
   click(middle(rect(stop(1))))
-  @test e.buf.view == :bits && startswith(e.buf.lines[1], "00000000  01010011 01101111")
+  @test e.buf.view == :bits && startswith(e.buf.lines[1], "01010011 01101111")
   click(middle(rect(stop(2))))
   @test e.buf.view == :hex && K.level(e) == 2 && length(l.stops) == 3
   # ⌘E goes back up to the text, and down again to the bytes
@@ -458,7 +458,7 @@ end
   @test K.stop_tip(e, 4) == "Go up a level, to the file's table  ⌘E"
   shot("levels-csv-text.png")
   click(middle(rect(stop(2))))
-  @test e.buf.view == :hex && startswith(e.buf.lines[1], "00000000  49 74 65 6d 2c 50 72 69")
+  @test e.buf.view == :hex && startswith(e.buf.lines[1], "49 74 65 6d 2c 50 72 69")
   click(middle(rect(stop(1))))
   @test e.buf.view == :bits
   # Back at the table, the rows are in the order that they were put in

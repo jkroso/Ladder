@@ -19,6 +19,7 @@
 @use "./page_mouse" exports...
 @use "./peek_cards" exports...
 @use "./block_band" exports...
+@use "../files/bytes_view" byte_hover!
 
 export COPIED_BLOCK, follow_folder!, ispackage, paste_copy!, paste_part!, pasted_part
 
@@ -214,6 +215,7 @@ onkey(p::Page, ev::KeyRelease{Keys.mouse_left}) = (t = side_table(editor(p)); t 
 onmouse(d::Document, ev::MouseMove) = begin
   e = editor(d)
   Base.invokelatest(hover_check!, e, ev.position)
+  byte_hover!(e, ev.position)   # a page of bytes marks the byte under the mouse
   # The window draws again as the mouse goes on to a footnote's number or off it, for its card: see `note_peek!`
   (note_peeked(e) || Base.invokelatest(note_at, e, ev.position) !== nothing) && redraw_in!(e, 0)
   band_move!(e, ev.position) && return handled
@@ -223,5 +225,6 @@ onmouse(p::Page, ev::MouseMove) = begin
   e = editor(p)
   t = side_table(e)
   t === nothing || t.press === nothing || return onmouse(t, ev)
+  byte_hover!(e, ev.position)
   band_move!(e, ev.position) ? handled : drag!(e, ev.position)
 end

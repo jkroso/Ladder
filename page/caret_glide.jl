@@ -19,6 +19,7 @@
 @use "../code/givers" exports...
 @use "./editing" exports...
 @use "./block_band" exports...
+@use "../files/bytes_view" draw_bytes
 
 export GLIDE_TIME, SHADE, carets, glide!, glide_to!, glided, gliding, margin, selection_boxes,
        shade_line, within_code
@@ -99,6 +100,7 @@ draw(ctx, size, ui::ConcreteRect, d::Document) = begin
   e.spill > 0px && (ui = ConcreteRect(left=ui.left + e.spill, top=ui.top, width=ui.width - 2e.spill, height=ui.height, children=ui.children, from=ui.from))
   e.origin = (ui.left, ui.top)
   tint_new(ctx, e, ui)
+  draw_bytes(ctx, e, ui)   # what a page of bytes marks: the byte under the mouse, the bytes that changed, and so on
   # Blocks that are selected as whole blocks each have a box of their own, and the text in them has none
   fill_blocks(ctx, e, ui) || fill_selection(ctx, selection_boxes(ctx, e, ui))
   with_others(() -> fill_selection(ctx, selection_boxes(ctx, e, ui)), b)

@@ -242,7 +242,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
     page_covered(e) || nofile(e) ? right_part(e) :
     readonly(b) && (page_object(e) isa BlogFolder || page_object(e) isa NewsFolder) ? (more..., mode..., outside...) :
     shown ? (own_ends..., (isempty(b.about) ? () : (said_part(b.about, side - LOCK_W - (isempty(outside) ? 0px : 40px) - (isempty(mode) ? 0px : MODE_W)),))...,
-             (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || !(o = page_object(e); o === nothing ? (!isdir(b.path) || !iswritable(b.path)) : Bool(Base.invokelatest(shows_lock, e, o))) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session and a CSV file
+             (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || byte_edits(b) || !(o = page_object(e); o === nothing ? (!isdir(b.path) || !iswritable(b.path)) : Bool(Base.invokelatest(shows_lock, e, o))) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session, a CSV file and a file's bytes
              mode...,
              outside...,
              right_part(e)...) :   # as a folder in a repository has git's panel

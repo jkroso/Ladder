@@ -311,11 +311,11 @@ pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing) = begin
     isempty(text) || push!(out, piece(text, 0, base))
     return out
   elseif k == Kind.code && line.lang in (HEX, BITS)
-    # In a line of a file's bytes, the place in the file is faint and the bytes as characters are dim
+    # In a line of a file's bytes, the bytes as characters are dim
     n = ncodeunits(text)
     chars = line.lang == HEX ? HEX_CHARS : BITS_CHARS
     for (lo, hi, colour) in ((0, HEX_BYTES, colours.faint), (HEX_BYTES, chars, base.color), (chars, n, colours.dim))
-      lo < n && push!(out, piece(text[lo+1:min(hi, n)], lo, Face(base, color=colour)))
+      lo < min(hi, n) && push!(out, piece(text[lo+1:min(hi, n)], lo, Face(base, color=colour)))
     end
     return out
   elseif k == Kind.code

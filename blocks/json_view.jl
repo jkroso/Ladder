@@ -325,7 +325,8 @@ file_level!(e, view::Symbol) = begin
   # the file's, so a change that isn't saved is written first. See "changing a CSV file".
   table_text(b) && view in (:file, :text) && return table_level!(e, view)
   # The other levels read the file, like the page that an HTML file makes, so a change to the text is written first
-  (table_text(b) || text_source(b)) && b.saved != b.version && save!(b)
+  # So are bytes that you changed in the file's bytes or its bits
+  (table_text(b) || text_source(b) || bytes_page(b)) && b.saved != b.version && save!(b)
   pdf_page(b) && return pdf_level!(e, view)
   edits = table_text(b) || text_source(b)
   at = place_in_file(e)
@@ -360,11 +361,12 @@ file_level!(e, view::Symbol) = begin
   caret_byte = was in (:bits, :hex) && view == :file ? byte_at(b, b.caret) : nothing
   shown = look(b.path, view)
   b.lines, b.about, b.view = shown.lines, shown.about, shown.view
+  bytes_page(b) && (b.disk = shown.disk)
   text_source(b) && (b.fixed = shown.fixed)
   b.caret = b.anchor = (1, 0)
   b.saved = b.version = (stamp[] += 1)
   # A step back from the bytes to the text, or on, would put lines of one level in place of the other's
-  (edits || table_text(b) || text_source(b)) && (empty!(b.undo); empty!(b.redo))
+  (edits || table_text(b) || text_source(b) || bytes_page(b) || was in (:bits, :hex)) && (empty!(b.undo); empty!(b.redo))
   if table_text(b) || text_source(b)
     b.disk = copy(b.lines)
     if text_source(b)

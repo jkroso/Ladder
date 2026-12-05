@@ -34,6 +34,7 @@
 @use "../window/fill_view" zoomed_node
 @use "../window/windows" page_cover
 @use "./block_band" on_text
+@use "../files/bytes_view" byte_map_shows byte_map_room byte_map_over
 
 export SELECTION_RADIUS, blocktype, corners, guide_under, nofile_view, rounded
 
@@ -313,11 +314,11 @@ describe(p::Page) = begin
     Row(width(grow=grow), Alignment.Start, justify=numbered(e.buf) ? Alignment.Start : Alignment.Center,
         padding(page_top(e), page_x(e) + right_room(e), page_bottom(e), page_x(e) + gutter(e)),
       with_comments(e, foot === nothing ? node!(Document, e, :document) : Column(Alignment.Start, node!(Document, e, :document), foot))) :
-    Row(width(grow=grow), Alignment.Start, padding(page_top(e), right_room(e), page_bottom(e), PAGE_X + gutter(e)), clip_x=true,
+    Row(width(grow=grow), Alignment.Start, padding(page_top(e), right_room(e) + byte_map_room(e), page_bottom(e), PAGE_X + gutter(e)), clip_x=true,
       Box(Alignment.Start, offset_x=-sideways(e), node!(Document, e, :document)))
-  # The outline shows where you are in the page, in place of the scroll bar
-  e.scroll.scrollbar = outline_shows(e) ? ScrollbarMode.never : ScrollbarMode.hover
-  reuse!(e.scroll, guide_under(e, page))
+  # The outline shows where you are in the page, in place of the scroll bar. So does the strip at the right of a file's bytes.
+  e.scroll.scrollbar = outline_shows(e) || byte_map_shows(e) ? ScrollbarMode.never : ScrollbarMode.hover
+  byte_map_over(e, reuse!(e.scroll, guide_under(e, page)))
 end
 
 "What the page shows in a window with no file: the keys that open a file and that close the window, or the tab while a tab is open"

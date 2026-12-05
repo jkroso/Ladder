@@ -575,6 +575,7 @@ function pdf_level!(e, view::Symbol)
     # :hex or :bits
     shown = look(p, view)
     b.lines, b.about, b.view = shown.lines, shown.about, shown.view
+    b.disk = shown.disk   # so that ⌘S writes only the bytes that you change there: see `save_bytes!`
     b.caret = b.anchor = (1, 0)
     empty!(b.undo); empty!(b.redo)
     b.saved = b.version = (stamp[] += 1)

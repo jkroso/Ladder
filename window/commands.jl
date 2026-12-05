@@ -51,6 +51,7 @@ end
 @use "../page/page_menu" exports...
 @use "../page/printing" exports...
 @use "./tabs" exports...
+@use "../files/bytes_view" byte_key! byte_typed!
 
 export ADDED_ORDER, AT_EACH, AgentChoice, BUILDING_APP, BUNDLES, Bundle, COMMANDS, COMMAND_GROUPS,
        COMMENT_MARKS, Colours, FIELD_KEYS, HOLDS, InsertKind, KEY_NAMES, KEY_OF, KEY_ROW_H,
@@ -1188,6 +1189,8 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
   # While the page is read, there's no caret to move, so the keys that would move it scroll the
   # page. A key that would change the text at the caret does nothing. Any other command still
   # works, and one that moves the caret, like undo, puts it back.
+  # In a file's bytes, an arrow key moves the mark of the byte that the next key changes, and ⌘Z takes a change back
+  bytes_page(b) && byte_key!(e, command, select) && return nothing
   if caretless(b) || readonly(b)
     step = read_step(e, K, command, held_keys(w))
     step === nothing || return (scroll_page!(e, step); nothing)
@@ -1241,6 +1244,8 @@ ontype(e::Editor, ev::Typed) = begin
   # macOS has characters of its own for keys like the arrows, which aren't text
   (iscntrl(c) || '\uf700' <= c <= '\uf8ff') && return nothing
   # While the page is read, a key that would change the text does nothing. A file that's only shown is never changed.
+  # But in a file's bytes, a digit or a character goes in place of the one that the page's mark is on
+  bytes_page(e.buf) && return byte_typed!(e, c)
   (caretless(e.buf) || readonly(e.buf)) && return nothing
   # Nor does a character change a part that the caret is on as a whole, like a diagram
   picked(e.buf) === nothing || return nothing

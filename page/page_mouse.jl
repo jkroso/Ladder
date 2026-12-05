@@ -23,6 +23,7 @@
 @use "../files/webpage_view" html_shown
 @use "../window/showed_before" note_place! input
 @use "../blocks/columns_view" item_under
+@use "../files/bytes_view" byte_caret
 
 export follow_heading!, go_lines!, heading_slug, holds, inline_at, link_at, linked_file, page_uri,
        pick_clicked!, read_step, word_at
@@ -274,6 +275,8 @@ press!(e, pos) = begin
     return touch!(e)
   end
   at = settle(b, locate(e, pos))
+  # In a page of bytes, a click is on the digit or the character under the mouse, which the next key changes
+  bytes_page(b) && unmodified(e) && (at = something(byte_caret(e, pos), at))
   t, before, count = e.clicked
   count = time() - t < 0.4 && before == at ? count % 3 + 1 : 1
   e.clicked = (time(), at, count)

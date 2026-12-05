@@ -35,7 +35,8 @@ page of the window that has changes is written to its file.
 left!(e) = begin
   e.autosave || return e
   write_blocks!(e)   # a block's own changes count as changes to the page
-  dirty(e.buf) && writes(e.buf) && save_page!(e)   # a page from a web server keeps its changes in the window
+  # A page from a web server keeps its changes in the window. Bytes that you changed in a file's bytes are written too.
+  dirty(e.buf) && (writes(e.buf) || bytes_page(e.buf)) && save_page!(e)
   foreach(b -> b === e.buf || !dirty(b) || save!(b), values(e.buffers))
   redraw_in!(e, 0)   # the top bar no longer says that the page has changes
   e

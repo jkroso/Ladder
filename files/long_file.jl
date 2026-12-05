@@ -27,6 +27,7 @@
 @use "../blocks/json_view" exports...
 @use "../window/fill_view" exports...
 @use "./file_view" exports...
+@use "./bytes_look" byte_flow
 @use "./database_view" exports...
 @use "./solids" solid_state solid!
 @use "../blocks/live_view" exports...
@@ -216,6 +217,8 @@ in_colour(e, it::Item, f::Flow) = begin
   all(vl -> length(vl.segs) == 1, f.lines) || return f
   text = b.lines[it.first]
   (last(f.lines).to == length(text) && startswith(text, f.lines[1].segs[1].text)) || return f
+  # A line of a file's bytes has the colours of its bytes: see bytes_look.jl
+  bytes_page(b) && return byte_flow(e, it, f)
   line = kinds(b)[it.first]
   spare_flows!(e)
   full = get!(() -> file_line(e, text, line, it.first), e.flows, (:file, text, line, string_opens(b)[it.first]))::Flow

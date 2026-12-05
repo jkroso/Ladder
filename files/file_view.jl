@@ -21,7 +21,7 @@
 export MOST_ZIP, zipped, MOST_COLUMNS, FileTable, tabled, tableview, tablerow, PAGE_ZOOM,
        PAGE_HEIGHT, FilePage, room, filepage, pageview, pager, FILE_ICONS, framed, file_has_view,
        file_custom_label, peek, MOST_LINE, MOST_HEX, MOST_BITS, viewed, shown_line, text_look, too_long,
-       file_views, BYTE_VIEWS, hexlines, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
+       file_views, BYTE_VIEWS, hexlines, byte_lines, byte_line, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
 
 const MOST_ZIP = 300_000_000   # bytes. A bigger zip isn't read.
 
@@ -532,37 +532,42 @@ end
 const BYTE_VIEWS = (:bits, :hex, :file)
 
 """
-The bytes of the file at `path` as lines of text. Each line has the place of
-its first byte in the file, then 16 bytes in hexadecimal, then the same bytes
-as characters. A byte that isn't a character of plain text shows as a dot.
+The bytes of the file at `path` as lines of text. Each line has 16 bytes in
+hexadecimal, then the same bytes as characters. A byte that isn't a character of plain text shows as a dot.
 """
-hexlines(path) = begin
-  data = open(io -> read(io, MOST_HEX), path)
-  hex(row) = join((string(x, base=16, pad=2) for x in row), ' ')
-  map(0:16:max(0, length(data) - 1)) do at
-    row = data[at+1:min(at + 16, end)]
-    rpad(string(at, base=16, pad=8), HEX_BYTES) * rpad(hex(row[1:min(8, end)]) * "  " * hex(row[9:end]), HEX_CHARS - HEX_BYTES) *
-      String([0x20 <= x < 0x7f ? Char(x) : '.' for x in row])
+hexlines(path) = byte_lines(open(io -> read(io, MOST_HEX), path), :hex)
+
+"The bytes `data` as the lines of the level `view`, :hex or :bits"
+byte_lines(data::Vector{UInt8}, view::Symbol) = begin
+  row = byte_grid(view).row
+  [byte_line(view, @view data[at+1:min(at + row, end)]) for at in 0:row:max(0, length(data) - 1)]
+end
+
+"""
+One line of a file's bytes at the level `view`: the bytes `row` as digits, then
+the same bytes as characters. It doesn't say where in the file they are: the
+top bar says where the page's mark is.
+"""
+byte_line(view::Symbol, row::AbstractVector{UInt8}) = begin
+  g = byte_grid(view)
+  io = IOBuffer(sizehint=g.chars + g.row)
+  for (k, x) in enumerate(row)
+    print(io, ' '^(byte_col(view, k - 1) - position(io)), string(x, base=g.base, pad=g.digits))
   end
+  print(io, ' '^(g.chars - position(io)))
+  foreach(x -> write(io, 0x20 <= x < 0x7f ? x : UInt8('.')), row)
+  String(take!(io))
 end
 
 "What the top bar says of the bytes of the file at `path`: how many of them show, when not all do"
 hex_about(path) = filesize(path) > MOST_HEX ? "First $(bytes(MOST_HEX)) of $(bytes(filesize(path)))" : ""
 
 """
-The bytes of the file at `path` as lines of bits. Each line has the place of
-its first byte in the file, then `BITS_ROW` bytes as the 8 bits of each, then
-the same bytes as characters. A byte that isn't a character of plain text
+The bytes of the file at `path` as lines of bits. Each line has `BITS_ROW`
+bytes as the 8 bits of each, then the same bytes as characters. A byte that isn't a character of plain text
 shows as a dot.
 """
-bitlines(path) = begin
-  data = open(io -> read(io, MOST_BITS), path)
-  map(0:BITS_ROW:max(0, length(data) - 1)) do at
-    row = data[at+1:min(at + BITS_ROW, end)]
-    rpad(string(at, base=16, pad=8), HEX_BYTES) * rpad(join((string(x, base=2, pad=8) for x in row), ' '), BITS_CHARS - HEX_BYTES) *
-      String([0x20 <= x < 0x7f ? Char(x) : '.' for x in row])
-  end
-end
+bitlines(path) = byte_lines(open(io -> read(io, MOST_BITS), path), :bits)
 
 "What the top bar says of the bits of the file at `path`: how many of its bytes show, when not all do"
 bits_about(path) = filesize(path) > MOST_BITS ? "First $(bytes(MOST_BITS)) of $(bytes(filesize(path)))" : ""
@@ -577,8 +582,9 @@ look(path, view::Symbol) = begin
   view in (:file, :text) && table_edits(path) && return table_look(path, view)
   view == :text && lowercase(splitext(path)[2]) == ".pdf" && isfile(path) && return pdf_text_look(path)
   view == :text && editable_text(path) && return text_look(path)   # the text that the page changes, an empty file's too
-  view == :bits && return Buffer(path=path, view=:bits, lines=bitlines(path), about=bits_about(path))
-  view == :hex && return Buffer(path=path, view=:hex, lines=hexlines(path), about=hex_about(path))
+  # The page keeps the lines as it read them, so that ⌘S writes only the bytes that you changed: see `save_bytes!`
+  view == :bits && return (lines = bitlines(path); Buffer(path=path, view=:bits, lines=lines, disk=copy(lines), about=bits_about(path)))
+  view == :hex && return (lines = hexlines(path); Buffer(path=path, view=:hex, lines=lines, disk=copy(lines), about=hex_about(path)))
   # A terminal's file is read each time, since its shell writes it while it shows
   (view == :text && (text_file(path) || lowercase(splitext(path)[2]) in (TERMINALS..., CHATS..., CUTS..., ARTS...))) || return look(path)
   something(text_look(path), look(path))
@@ -589,6 +595,7 @@ hex!(e) = begin
   b = e.buf
   (readonly(b) && isfile(b.path)) || return e
   b.lines, b.about, b.view = hexlines(b.path), hex_about(b.path), :hex
+  b.disk = copy(b.lines)
   b.caret = b.anchor = (1, 0)
   b.saved = b.version += 1
   e.scroll.offset = 0px

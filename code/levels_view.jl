@@ -294,6 +294,8 @@ md_level!(e, view::Symbol) = begin
   b = e.buf
   b.view == view && return e
   state_of(e, LoweredState).kept === nothing || widen!(e)
+  # Bytes that you changed are written first, as the page reads the file again
+  bytes_page(b) && dirty(b) && (save!(b); empty!(b.undo); empty!(b.redo))
   at = place_in_file(e)
   # A page with a line too long to colour as code shows its text cut short, and only shown, as a file of text with one does: see `text_look`
   same = view == :markdown ? text_source(b) : view == :text && b.view == :markdown && editable_text(b.path) && !any(too_long, b.lines)

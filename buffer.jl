@@ -32,7 +32,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, save!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
-       unchanged, line_end, FOLDER_PAGE, page_key, unescaped, bytes_page, STEP, FILE_VIEWS, JULIA, LIVE,
+       unchanged, line_end, FOLDER_PAGE, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
        TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, QUERY, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
        TERM_PASTS, VIEW_BLOCK, PAGE_MODULES, table_reads, CHART, SAVE, RUN_WAIT, LAST_RUN, fetches,
        MATTER_TITLES, MATTER_CARDS, PAGE_MEDIA, page_media
@@ -178,7 +178,10 @@ cut_source(b::Buffer) = text_source(b) && lowercase(splitext(b.path)[2]) in CUTS
 "True when `b` shows the text of a `.art` image project file that its page changes"
 art_source(b::Buffer) = text_source(b) && lowercase(splitext(b.path)[2]) in ARTS
 
-"True when the file is only shown. Ladder changes Markdown files, the files of code in `CODE_FILES`, CSV files, the text of any other file of text, and PDF `:text` form fields."
+"""
+True when the file is only shown. Ladder changes Markdown files, the files of code in `CODE_FILES`, CSV files, the text of any other file of text, and PDF `:text` form fields.
+A file's bytes are only shown too, as their lines aren't the file's text. The keys that change a byte have their own code: see `byte_edits` and files/bytes_view.jl.
+"""
 readonly(b::Buffer) = !(b.view in (:markdown, :code) || table_text(b) || text_source(b) || pdf_text(b))
 
 """
@@ -282,11 +285,14 @@ refresh!(b::Buffer) = begin
   READ[b.path] = at
   unsaved = false
   if readonly(b)
+    # Bytes that you changed and haven't saved stay as you changed them. ⌘S writes only those bytes: see `save_bytes!`.
+    bytes_page(b) && dirty(b) && return
     # A file that's only shown is read again as it was shown: as bytes, or as its kind of file. A JSON file that
     # shows its text goes on showing its text.
     new = look(b.path, b.view)
     b.view, b.about = new.view, new.about
     lines = new.lines
+    bytes_page(b) && (b.disk = new.disk)
     # A file can become one whose text the page changes, like one whose very long lines went
     text_source(new) && ((b.disk, b.told, b.sent, b.fixed) = (new.disk, new.told, new.sent, new.fixed))
   elseif pdf_text(b)
@@ -527,6 +533,7 @@ is in no file of its own: a session's file keeps it.
 writes(b::Buffer) = !(isempty(b.path) || readonly(b) || b.fixed || pdf_text(b) || Eml.isemail(b.path) || isremote(b.path) || is_reply(b.path))
 
 save!(b::Buffer) = begin
+  bytes_page(b) && return save_bytes!(b)
   writes(b) || return
   refresh!(b)   # a change that something else made to the file a moment ago is kept
   # A file whose lines end as Windows ends them keeps them that way, so a change to one line changes no others
@@ -609,9 +616,9 @@ end
 
 const HEX = "hex"          # the language of the lines that show a file's bytes
 
-const HEX_BYTES = 10       # the column of such a line where the bytes start, after their place in the file
+const HEX_BYTES = 0        # the column of such a line where the bytes start: a line has nothing before them
 
-const HEX_CHARS = 60       # the column where the same bytes start as characters
+const HEX_CHARS = HEX_BYTES + 3 * 16 + 2   # the column where the same bytes start as characters
 
 const BITS = "bits"        # the language of the lines that show a file's bytes as bits
 
@@ -651,6 +658,67 @@ unescaped(path) = replace(path, "%20" => ' ', "%28" => '(', "%29" => ')')
 
 "True when the page shows a file's bytes, in hexadecimal or as bits. Each line keeps its columns, so the lines never wrap."
 bytes_page(b::Buffer) = b.view in (:hex, :bits)
+
+"""
+How a line of a file's bytes is set out at the level `view`, :hex or :bits:
+how many bytes a line has, how many columns each takes with the space after
+it, how many digits it has and in what base, and the column where the same
+bytes start as characters.
+"""
+byte_grid(view::Symbol) = view == :bits ? (row=BITS_ROW, wide=9, digits=8, base=2, chars=BITS_CHARS) :
+                                          (row=16, wide=3, digits=2, base=16, chars=HEX_CHARS)
+
+"True when you can change the bytes that the page of `b` shows: it shows a file's bytes, and the file can be written to"
+byte_edits(b::Buffer) = bytes_page(b) && !b.reading && !b.fixed && !protected(b.path)
+
+"The column where the digits of byte `k` of a line of bytes start, counted from 0. A line of hexadecimal has a second space after its 8th byte."
+byte_col(view::Symbol, k::Int) = HEX_BYTES + byte_grid(view).wide * k + (view == :hex && k >= 8 ? 1 : 0)
+
+"""
+The bytes that `line` shows, which is a line of a file's bytes at the level
+`view`. The line has a character for each byte at its end, so that says how
+many they are. Digits that aren't digits read as 0.
+"""
+row_bytes(line::AbstractString, view::Symbol) = begin
+  g = byte_grid(view)
+  units = codeunits(line)
+  n = clamp(length(units) - g.chars, 0, g.row)
+  out = Vector{UInt8}(undef, n)
+  for k in 0:n-1
+    x = 0
+    for c in @view units[byte_col(view, k)+1:byte_col(view, k)+g.digits]
+      d = c <= UInt8('9') ? c - UInt8('0') : (c | 0x20) - UInt8('a') + 10
+      x = x * g.base + (d < g.base ? d : 0)
+    end
+    out[k+1] = x % UInt8
+  end
+  out
+end
+
+"""
+Write the bytes that you changed in the page `b`, which shows a file's bytes,
+to its file. Only the bytes that differ from the ones that the page read are
+written, each at its own place, so the rest of the file stays as it is on the
+disk, and the file keeps its length.
+"""
+save_bytes!(b::Buffer) = begin
+  (dirty(b) && isfile(b.path) && iswritable(b.path) && length(b.disk) == length(b.lines)) || return
+  row = byte_grid(b.view).row
+  size = filesize(b.path)
+  open(b.path, "r+") do io
+    for (i, (new, old)) in enumerate(zip(b.lines, b.disk))
+      same_text(new, old) && continue
+      now, was = row_bytes(new, b.view), row_bytes(old, b.view)
+      for k in eachindex(now)
+        at = row * (i - 1) + k - 1
+        (k > length(was) || now[k] != was[k]) && at < size && (seek(io, at); write(io, now[k]))
+      end
+    end
+  end
+  READ[b.path] = mtime(b.path)
+  b.disk = copy(b.lines)
+  b.saved = b.version
+end
 
 const STEP = "  "   # one step of indentation
 
