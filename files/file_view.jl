@@ -21,7 +21,7 @@
 export MOST_ZIP, zipped, MOST_COLUMNS, FileTable, tabled, tableview, tablerow, PAGE_ZOOM,
        PAGE_HEIGHT, FilePage, room, filepage, pageview, pager, FILE_ICONS, framed, file_has_view,
        file_custom_label, peek, MOST_LINE, MOST_HEX, MOST_BITS, viewed, shown_line, text_look,
-       file_views, hexlines, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
+       file_views, BYTE_VIEWS, hexlines, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
 
 const MOST_ZIP = 300_000_000   # bytes. A bigger zip isn't read.
 
@@ -519,12 +519,17 @@ file_views(b::Buffer) = begin
   if file_has_view(b.path)
     s = stat(b.path)
     isfile(s) && (filesize(s) == 0 || text_file(b.path)) && return FILE_VIEWS
+    # A file of bytes that an extension shows, like a capture of packets, has its bits and its bytes under that, and no text
+    isfile(s) && return BYTE_VIEWS
   end
   ext = lowercase(splitext(b.path)[2])
   text_file(b.path) || return ()
   # A file with a viewer of its own that's text, like an SVG picture, has its text under what the viewer shows
   ext in TABLES || viewed(ext) ? FILE_VIEWS : FILE_VIEWS[1:3]
 end
+
+"The ways that a file of bytes with a view of its own shows, from the lowest level. See `file_views`."
+const BYTE_VIEWS = (:bits, :hex, :file)
 
 """
 The bytes of the file at `path` as lines of text. Each line has the place of

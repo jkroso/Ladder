@@ -49,7 +49,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        cut_page, video_shown, videos, unsaved_videos, close_videos!, leave_video!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        folder_pages!, find_object_again!, folder_preview_path,
-       file_object, has_file_view, file_view_label, file_preview, leave_file_view!, reload_file_view!,
+       file_object, has_file_view, file_view_label, file_preview, leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
 
 "The editor of the window that `node`, a part of a page, is part of"
@@ -1052,6 +1052,20 @@ leave_file_view!(e, o) = nothing
 
 "Called after returning to `:file` from `:text`/`:hex`/`:bits` so an extension can reload edits."
 reload_file_view!(e, o) = nothing
+
+"""
+The bytes of the file of `o` that its `:file` view has selected, counted from
+0, or nothing. A step down to the file's bytes or bits selects them there, as
+a field of a packet that's selected shows as its bytes.
+"""
+file_view_bytes(e, o) = nothing
+
+"""
+Called after a step up from the bytes or the bits of the file of `o` to its
+`:file` view, with the byte that the caret was on, counted from 0. The view
+can select what that byte is part of.
+"""
+file_view_at!(e, o, at::Int) = nothing
 
 "Record `v` as the last interacted drawing block (`SketchView` or `CanvasView`) on editor `e`."
 drawing_active!(e, v) = nothing

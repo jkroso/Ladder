@@ -23,8 +23,8 @@ export DIAGRAM, isdiagram, diagram, DiagramBlock, Equation, typeset, half_height
 
 const DIAGRAM = "mermaid"
 
-"True when `code` is the code of a diagram that can be drawn"
-isdiagram(code::AbstractString) = problem(code) === nothing
+"True when `code` is the code of a diagram that can be drawn. `language` names the kind of code whose first line doesn't say it, like \"d2\"."
+isdiagram(code::AbstractString; language="") = problem(code; language) === nothing
 
 "Prune stale `tag`-keyed entries in `e.nodes` not referenced by `e.layout` when their count exceeds `limit`."
 prune_node_tag!(e, tag::Symbol, keep_key, limit::Int=32) = begin

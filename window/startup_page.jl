@@ -442,6 +442,7 @@ const KNOWN_EXTENSIONS = (
   ExtensionChoice("ArchLang.lad", "github.com/jkroso/ArchLang.lad", "floor plans as code"),
   ExtensionChoice("TSCircuit.lad", "github.com/jkroso/TSCircuit.lad", "circuit boards as code"),
   ExtensionChoice("Geo.lad", "github.com/jkroso/Geo.lad", "GIS maps, contours & surveys"),
+  ExtensionChoice("Binary.lad", "github.com/jkroso/Binary.lad", "packet captures, ELF files, WebAssembly and Kaitai specs"),
 )
 
 "True when the extension repository `spec` (`github.com/user/repo`) is already in `Kip.repos`."

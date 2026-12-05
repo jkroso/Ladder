@@ -191,7 +191,7 @@ levels(d::Document) = begin
   b = e.buf
   views = file_views(b)
   isempty(views) && return full_block(e) === nothing ? PAGE_LEVELS : BLOCK_LEVELS
-  length(views) == 3 && return FILE_LEVELS
+  views == FILE_VIEWS[1:3] && return FILE_LEVELS
   custom = file_custom_label(b.path)
   top = !isempty(custom) ? custom :
         json_page(b) ? "the tree of the file's values" : html_page(b) ? "the page that the HTML makes" :
@@ -199,7 +199,8 @@ levels(d::Document) = begin
         cut_page(b) ? "the video editor for the file" :
         art_page(b) ? "the image editor for the file" :
         pdf_page(b) ? "the PDF editor for the file" : "the file's table"
-  (FILE_LEVELS..., top)
+  # A file of bytes with a view of its own has no text level
+  Tuple(v == :file ? top : FILE_LEVELS[findfirst(==(v), FILE_VIEWS)] for v in views)
 end
 
 level(d::Document) = begin

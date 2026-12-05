@@ -61,10 +61,10 @@ end
     @test K.file_views(b) == K.FILE_VIEWS
     @test K.look(path; tree=false).view == :text
 
-    # Binary file with has_file_view does not advertise :text levels
+    # A binary file with has_file_view has its bits and its bytes under the view, and no text
     binpath = joinpath(dir, "binary.demoext")
     write(binpath, UInt8[0x00, 0x01, 0x02, 0xff, 0xfe, 0x00])
-    @test K.file_views(K.Buffer(path=binpath, view=:file)) == ()
+    @test K.file_views(K.Buffer(path=binpath, view=:file)) == (:bits, :hex, :file)
 
     # levels(doc)[4] uses file_view_label
     e = K.build_editor(path)
@@ -101,6 +101,52 @@ end
     @test e.buf.view == :file
     @test occursin("wall south", read(path, String))
     @test occursin("wall south", disk_on_reload[])
+  finally
+    rm(dir, recursive=true, force=true)
+  end
+end
+
+@testset "a file of bytes with a view: its bits and bytes, and the bytes that the view has selected" begin
+  BinFile = FS.File{:demobin}
+  picked = Ref{Any}(nothing)
+  told = Int[]
+  K.has_file_view(::BinFile) = true
+  K.file_view_label(::BinFile) = "the packets"
+  K.page_view(e, ::BinFile) = K.Box(K.Text("packets", size=14px))
+  K.file_view_bytes(e, ::BinFile) = picked[]
+  K.file_view_at!(e, ::BinFile, at::Int) = push!(told, at)
+  dir = mktempdir()
+  try
+    path = joinpath(dir, "capture.demobin")
+    write(path, UInt8.(0:99))
+    e = K.build_editor(path)
+    @test e.buf.view == :file && K.file_views(e.buf) == (:bits, :hex, :file)
+    doc = K.node!(K.Document, e, :document)
+    @test K.levels(doc) == ("the file's bits", "the file's bytes in hexadecimal", "the packets")
+    @test K.level(doc) == 3 && K.other_level(doc) == 2
+
+    # Bytes 20 to 25 selected in the view are selected in the hexadecimal: line 2, bytes 4 to 9 of it
+    picked[] = 20:25
+    K.file_level!(e, :hex)
+    b = e.buf
+    @test b.view == :hex
+    @test b.lines[2][b.anchor[2]+1:b.anchor[2]+2] == "14" && b.anchor[1] == 2
+    @test b.lines[2][b.caret[2]-1:b.caret[2]] == "19" && b.caret[1] == 2
+    @test K.byte_at(b, b.anchor) == 20 && K.byte_at(b, (2, b.caret[2] - 1)) == 25
+    # Byte 9 is after the second space in the middle of its line
+    @test K.byte_at(b, K.byte_place(b, 9)) == 9 && b.lines[1][K.byte_place(b, 9)[2]+1:K.byte_place(b, 9)[2]+2] == "09"
+
+    # Back up, the view hears which byte the caret was on
+    b.caret = b.anchor = K.byte_place(b, 42)
+    K.file_level!(e, :file)
+    @test told == [42]
+
+    # And in the bits
+    picked[] = 13:13
+    K.file_level!(e, :bits)
+    b = e.buf
+    @test b.view == :bits && b.lines[b.anchor[1]][b.anchor[2]+1:b.anchor[2]+8] == string(13, base=2, pad=8)
+    @test K.byte_at(b, b.anchor) == 13
   finally
     rm(dir, recursive=true, force=true)
   end

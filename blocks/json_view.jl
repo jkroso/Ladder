@@ -48,7 +48,7 @@ export JSONS, MOST_JSON, JSON_STEP, JSON_ARROW, JSON_PAD, MOST_STRING, JSON_READ
        json_items, json_length, json_holder, json_count, json_copy, JSONRow, JSONTree, plant!, json_rows,
        json_rows!, json_opened, json_toggle!, json_each, json_row_h, json_face, json_words, json_quoted,
        json_brief, json_peek, json_shown, json_under, json_row, json_choose!, file_level!, place_in_file,
-       line_of_byte
+       line_of_byte, byte_place, byte_at
 
 const JSONS = (".json", ".geojson")
 const MOST_JSON = 32_000_000   # bytes. A bigger JSON file only shows as text.
@@ -346,12 +346,18 @@ file_level!(e, view::Symbol) = begin
     v = get(e.nodes, (:image, b.path), nothing)
     v isa Images.ImageView && Images.edited(v) && Images.save!(v)
   end
-  # Let an extension flush edits from its `:file` view before stepping down to text/bytes
+  # Let an extension flush edits from its `:file` view before stepping down to text/bytes. The bytes that the view
+  # has selected are selected in the file's bytes or bits, and the byte with the caret there is what the view selects.
   was = b.view
+  picked = nothing
   if was == :file && view != :file
     o = file_object(b.path)
-    o === nothing || Base.invokelatest(leave_file_view!, e, o)
+    if o !== nothing
+      view in (:bits, :hex) && (picked = Base.invokelatest(file_view_bytes, e, o))
+      Base.invokelatest(leave_file_view!, e, o)
+    end
   end
+  caret_byte = was in (:bits, :hex) && view == :file ? byte_at(b, b.caret) : nothing
   shown = look(b.path, view)
   b.lines, b.about, b.view = shown.lines, shown.about, shown.view
   text_source(b) && (b.fixed = shown.fixed)
@@ -380,14 +386,44 @@ file_level!(e, view::Symbol) = begin
   # Let an extension reload its `:file` view after returning from text/bytes
   if was != :file && b.view == :file
     o = file_object(b.path)
-    o === nothing || Base.invokelatest(reload_file_view!, e, o)
+    if o !== nothing
+      Base.invokelatest(reload_file_view!, e, o)
+      caret_byte === nothing || Base.invokelatest(file_view_at!, e, o, caret_byte)
+    end
   end
   e.scroll.offset = 0px
+  if picked isa AbstractRange && !isempty(picked) && b.view in (:bits, :hex)
+    # The bytes that the view had selected are selected here, and the window shows them
+    b.anchor, b.caret = byte_place(b, first(picked)), byte_place(b, last(picked), after=true)
+    at = first(picked)
+  end
   # The window stays at the same place in the file, between its bits, its bytes and its text
   line = line_of_byte(b, at)
-  line > 1 && hold!(e, line, 0px)
+  line > 1 && hold!(e, max(1, line - (picked === nothing ? 0 : 3)), 0px)
   focus(e)
   e
+end
+
+"""
+Where byte `at` of the file, counted from 0, is in the lines of `b`, which show
+the file's bytes in hexadecimal or its bits: the line, and the column where its
+digits start. With `after`, the column after its digits.
+"""
+byte_place(b::Buffer, at::Int; after=false) = begin
+  row, width = b.view == :bits ? (BITS_ROW, 9) : (16, 3)
+  line = clamp(at ÷ row + 1, 1, max(1, length(b.lines)))
+  k = at % row
+  # A line of hexadecimal has a second space after its 8th byte
+  col = HEX_BYTES + width * k + (b.view == :hex && k >= 8 ? 1 : 0)
+  (line, after ? col + width - 1 : col)
+end
+
+"The byte of the file, counted from 0, at the place `p` in the lines of `b`, which show its bytes in hexadecimal or its bits"
+byte_at(b::Buffer, p) = begin
+  row, width = b.view == :bits ? (BITS_ROW, 9) : (16, 3)
+  k = p[2] - HEX_BYTES
+  b.view == :hex && k >= 8width && (k -= 1)
+  (p[1] - 1) * row + clamp(k ÷ width, 0, row - 1)
 end
 
 """

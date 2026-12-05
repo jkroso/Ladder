@@ -39,7 +39,7 @@ export notes, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card
        COMMENT_LEADING, PageComment, has_comments, comments_in, comment_w, comment_room,
        comment_balance, with_comments, page_comments, comment_face, Comments, CommentCard,
        mark_commented, add_comment!, selected_word, same_word, outline_same_word, spell_act!,
-       SVG_TEXT_AS_SHAPES, diagram_svg, export_html!, stay!, FRESH, FRESH_FADE, fresh!, fresh,
+       SVG_TEXT_AS_SHAPES, diagram_svg, diagram_png, export_html!, stay!, FRESH, FRESH_FADE, fresh!, fresh,
        draw_fresh, NotePeek, note_peeked, FindState, CommentsSeen, FreshLines, save_panel
 
 "The number of each footnote of the document, by name"
@@ -733,14 +733,69 @@ The diagram that `code` describes, as a picture in SVG, or nothing if the code
 can't be drawn as a diagram. It has the Sepia colours, which the page of HTML
 has too, and it's as big as it is in the editor at its usual size. Its text is
 drawn as shapes, so it looks the same on a computer that hasn't got the font.
+`language` names the kind of code whose first line doesn't say it, like "d2".
 """
-diagram_svg(code::AbstractString) = begin
-  isdiagram(code) || return nothing
-  was = deepcopy(colours)
-  use!(SEPIA)
+diagram_svg(code::AbstractString; language="") = begin
   stream = Skia.sk_dynamic_memory_wstream_new()
   try
-    m = Mermaid(code)
+    drawn_diagram(code; language) do scene, size, w, h
+      bounds = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
+      canvas = GC.@preserve bounds Skia.sk_surface_make_canvas_svg(Base.unsafe_convert(Ptr{Skia.sk_rect_t}, bounds),
+                                                                   Skia.sk_dynamic_memory_wstream_as_wstream(stream), SVG_TEXT_AS_SHAPES)
+      draw(canvas, size, scene)
+      # Skia writes the end of the SVG when the canvas is deleted. Its C functions can't delete
+      # a canvas, so the canvas's C++ destructor does it.
+      ccall((:_ZN8SkCanvasD0Ev, Skia.libskia), Cvoid, (Ptr{Cvoid},), canvas)
+      bytes = Vector{UInt8}(undef, Skia.sk_dynamic_memory_wstream_bytes_written(stream))
+      Skia.sk_dynamic_memory_wstream_read(stream, bytes, Csize_t(0), Csize_t(length(bytes)))
+      # In a page of HTML the SVG needs no line that says it's XML. A viewBox lets a narrow window show it smaller.
+      svg = replace(String(bytes), r"^<\?xml[^>]*>\s*" => "")
+      replace(svg, "<svg " => "<svg viewBox=\"0 0 $w $h\" role=\"img\" ", count=1)
+    end
+  finally
+    Skia.sk_dynamic_memory_wstream_delete(stream)
+  end
+end
+
+"""
+The diagram that `code` describes, as the bytes of a PNG picture, or nothing
+if the code can't be drawn as a diagram. It has the colours of paper, white
+behind black, and `scale` pixels to each px, so it's sharp on a page or a slide.
+"""
+diagram_png(code::AbstractString; language="", scale=2) = drawn_diagram(code; language, palette=PAPER) do scene, size, w, h
+  W, H = ceil(Int, w * scale), ceil(Int, h * scale)
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(W), Int32(H)))
+  GC.@preserve info begin
+    surface = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+    surface == C_NULL && return nothing
+    try
+      canvas = Skia.sk_surface_get_canvas(surface)
+      Skia.sk_canvas_clear(canvas, sk_color(colours.bg))
+      Skia.sk_canvas_scale(canvas, Float32(scale), Float32(scale))
+      draw(canvas, size, scene)
+      image = Skia.sk_surface_make_image_snapshot(surface)
+      encoded = Skia.sk_encode_png(C_NULL, image, Int32(6))
+      bytes = copy(unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(encoded)), Skia.sk_data_get_size(encoded)))
+      Skia.sk_data_unref(encoded)
+      Skia.sk_image_unref(image)
+      bytes
+    finally
+      Skia.sk_surface_unref(surface)
+    end
+  end
+end
+
+"""
+Lay out the diagram that `code` describes in the colours `palette`, and give
+`f` what's laid out, its size, and its width and its height in px. Gives
+nothing when the code can't be drawn as a diagram.
+"""
+drawn_diagram(f, code::AbstractString; language="", palette=SEPIA) = begin
+  isdiagram(code; language) || return nothing
+  was = deepcopy(colours)
+  use!(palette)
+  try
+    m = Mermaid(code; language)
     geo = with_theme(component_theme()) do
       convert(GeometricUI, m)
     end
@@ -749,21 +804,8 @@ diagram_svg(code::AbstractString) = begin
     w, h = ceil(Int, made.w), ceil(Int, made.h)
     (w > 0 && h > 0) || return nothing
     size = (px(w), px(h))
-    scene = describe(Column(fixed(px(w)), Alignment.Start, geo), size)
-    bounds = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
-    canvas = GC.@preserve bounds Skia.sk_surface_make_canvas_svg(Base.unsafe_convert(Ptr{Skia.sk_rect_t}, bounds),
-                                                                 Skia.sk_dynamic_memory_wstream_as_wstream(stream), SVG_TEXT_AS_SHAPES)
-    draw(canvas, size, scene)
-    # Skia writes the end of the SVG when the canvas is deleted. Its C functions can't delete
-    # a canvas, so the canvas's C++ destructor does it.
-    ccall((:_ZN8SkCanvasD0Ev, Skia.libskia), Cvoid, (Ptr{Cvoid},), canvas)
-    bytes = Vector{UInt8}(undef, Skia.sk_dynamic_memory_wstream_bytes_written(stream))
-    Skia.sk_dynamic_memory_wstream_read(stream, bytes, Csize_t(0), Csize_t(length(bytes)))
-    # In a page of HTML the SVG needs no line that says it's XML. A viewBox lets a narrow window show it smaller.
-    svg = replace(String(bytes), r"^<\?xml[^>]*>\s*" => "")
-    replace(svg, "<svg " => "<svg viewBox=\"0 0 $w $h\" role=\"img\" ", count=1)
+    f(describe(Column(fixed(px(w)), Alignment.Start, geo), size), size, w, h)
   finally
-    Skia.sk_dynamic_memory_wstream_delete(stream)
     use!(was)
   end
 end
