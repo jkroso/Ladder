@@ -128,8 +128,8 @@ end
   K.open!(e, notes)
   frames()
   @test e.buf.view == :markdown && !haskey(e.nodes, (:html, site))
-  # A file of Markdown has no page of HTML
-  @test K.levels(e) == K.PAGE_LEVELS
+  # A file of Markdown has no page of HTML: it has the levels of a Markdown file
+  @test K.levels(e) == K.MD_LEVELS
   K.open!(e, site)
   frames()
   @test K.html_shown(e) && browser().shown == "file://" * site

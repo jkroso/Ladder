@@ -526,8 +526,8 @@ end
   click(w, e.nodes[:mode])
   @test e.plain
   frame(w)
-  # While it's down, the bottom rung of the ladder is coloured
-  @test "Ladder" in picture() && "Rung" in picture() && K.level_rung(e) == K.RUNGS
+  # While it's down, the second rung of the ladder is coloured: the page is one level down of the Markdown file's five
+  @test "Ladder" in picture() && "Rung" in picture() && K.level_rung(e) == 2
   @test K.tip(e.nodes[:mode]) == "Go up a level, to the graphics that the symbols make  ⌘E"
   # The mouse is still over the picture, so the menu of the levels has dropped down from it. Its top row is where the picture was.
   click(w, e.nodes[K.LEVELS_KEY].stops[end])

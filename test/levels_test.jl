@@ -107,58 +107,62 @@ frames()
 "Where the button before the picture is"
 before() = rect(e.nodes[:levels_test])
 
-@testset "a page has two levels, and the menu has a row for each" begin
+@testset "a Markdown file has five levels, and the menu has a row for each" begin
   @test slider() === nothing && !dropped() && icon() == "ladder"
-  @test K.levels(e) == K.PAGE_LEVELS && K.level(e) == 2
+  @test K.levels(e) == K.MD_LEVELS && K.level(e) == 5
   # At the highest level, no rung of the ladder is coloured
   @test rung() === nothing
   m, b = place(rect(mode())), place(before())
   @test b[1] + b[3] <= m[1]
   l = hover()
-  @test l isa K.Levels && length(l.stops) == 2 && dropped()
+  @test l isa K.Levels && length(l.stops) == 5 && dropped()
   # The menu drops down from the picture over the page. Its right end is the picture's, and its top row is on the
   # picture. Nothing in the bar moves: the button before the picture stays.
   s = rect(l)
-  @test s.left + s.width == m[1] + m[3] && s.top == m[2] && s.width == K.menu_w(e) && s.height == menu_h(2)
-  @test rect(stop(2)).top == m[2] && rect(stop(2)).height == m[4] && under(rect(stop(2)))
-  @test rect(stop(1)).top == m[2] + m[4] && under(rect(stop(1)))
+  @test s.left + s.width == m[1] + m[3] && s.top == m[2] && s.width == K.menu_w(e) && s.height == menu_h(5)
+  @test rect(stop(5)).top == m[2] && rect(stop(5)).height == m[4] && under(rect(stop(5)))
+  @test rect(stop(4)).top == m[2] + m[4] && all(i -> under(rect(stop(i))), 1:4)
+  @test issorted([rect(stop(i)).top for i in 1:5], rev=true)
   @test place(before()) == b
   # Each row has a tag with the name of its level. The tag of the window's level is filled.
-  @test name(2) == "Graphics" && name(1) == "Symbols"
-  @test filled(2) && !filled(1) && isempty(icons(K.describe(stop(2))))
+  @test [name(i) for i in 5:-1:1] == ["Graphics", "Symbols", "Text", "Hex", "Bits"]
+  @test filled(5) && !any(filled, 1:4) && isempty(icons(K.describe(stop(5))))
   # Each tag is against its rung, and the widest tag is at the menu's left end
   tag(i) = begin
     laid = K.describe(K.describe(stop(i)), (s.width, 28px))
     t = laid_named(laid, "Tag")
     (t.left - laid.left, t.left + t.width - laid.left)
   end
-  @test tag(1)[2] == tag(2)[2] == s.width - K.MODE_W - K.TAG_LINK && tag(2)[1] == 0px
+  @test all(i -> tag(i)[2] == s.width - K.MODE_W - K.TAG_LINK, 1:5) && tag(5)[1] == 0px
   # The rungs are 4px apart. The tags hang from the rungs in the middles of the rows, and the six rungs between
   # those have no tag. The top row has the rungs that the picture has, where it has them, so nothing moves as the
   # menu opens. The ladder ends two rungs past the bottom rung with a tag too.
-  @test rungs(2) == [6px, 10px, 14px, 18px, 22px, 26px] && rungs(2)[1:K.RUNGS] == first.(picture())
+  @test rungs(5) == [6px, 10px, 14px, 18px, 22px, 26px] && rungs(5)[1:K.RUNGS] == first.(picture())
+  @test rungs(4) == rungs(3) == rungs(2) == [2px, 6px, 10px, 14px, 18px, 22px, 26px]
   @test rungs(1) == [2px, 6px, 10px, 14px, 18px, 22px]
   shot("levels-page.png")
   # The mouse is over the ladder. The window is at its level, so its tip says what the window shows, and what a click on it does.
-  @test K.stop_tip(e, 2) == "The window shows the graphics that the symbols make. A click goes down a level  ⌘E"
-  # The bottom row's tip is of its own level
-  @test K.stop_tip(e, 1) == "Go down a level, to the symbols of the part with the caret  ⌘E" == K.tip(mode())
+  @test K.stop_tip(e, 5) == "The window shows the graphics that the symbols make. A click goes down a level  ⌘E"
+  # The row under it is of the page's symbols, and the rows under that are of the file
+  @test K.stop_tip(e, 4) == "Go down a level, to the symbols of the part with the caret  ⌘E" == K.tip(mode())
+  @test K.stop_tip(e, 3) == "Go down 2 levels, to the file's text"
+  @test K.stop_tip(e, 1) == "Go down 4 levels, to the file's bits"
   # A click where the picture was goes down a level, as a click on the picture did
   click(middle(m))
-  @test e.plain && K.level(e) == 1 && K.low(e) && w.focus === e
+  @test e.plain && e.buf.view == :markdown && K.level(e) == 4 && K.low(e) && w.focus === e
   @test slider() === l   # the mouse is still over it
-  # One level down is the lowest level of a page, so the ladder's bottom rung is coloured
-  @test icon() == "ladder" && rung() == K.RUNGS
-  @test K.stop_tip(e, 2) == "Go up a level, to the graphics that the symbols make  ⌘E" == K.tip(mode())
-  @test K.stop_tip(e, 1) == "The window shows the symbols of the part with the caret"
+  # One level down of five, so the second rung of the ladder is coloured
+  @test icon() == "ladder" && rung() == 2
+  @test K.stop_tip(e, 5) == "Go up a level, to the graphics that the symbols make  ⌘E" == K.tip(mode())
+  @test K.stop_tip(e, 4) == "The window shows the symbols of the part with the caret"
   click(middle(m))
-  @test !e.plain && K.level(e) == 2
-  # A click on the bottom row goes down. Another does nothing, since the window is at its level.
-  click(middle(rect(stop(1))))
+  @test !e.plain && K.level(e) == 5
+  # A click on the row of the symbols goes down. Another does nothing, since the window is at its level.
+  click(middle(rect(stop(4))))
   @test e.plain
-  click(middle(rect(stop(1))))
-  @test e.plain
-  click(middle(rect(stop(2))))
+  click(middle(rect(stop(4))))
+  @test e.plain && K.level(e) == 4
+  click(middle(rect(stop(5))))
   @test !e.plain
   # The menu closes when the mouse leaves it, and goes once it has closed
   away()
@@ -167,18 +171,85 @@ before() = rect(e.nodes[:levels_test])
   @test !dropped() && icon() == "ladder" && rung() === nothing && place(rect(mode())) == m && place(before()) == b
 end
 
+@testset "a Markdown file's text is the page's lines, and its bytes are the file's" begin
+  l = hover()
+  b = e.buf
+  b.caret = b.anchor = (3, 2)
+  click(middle(rect(stop(3))))
+  # The page's text is the file's lines as code, with their numbers. It's the same lines, with the caret where it was.
+  @test e.buf === b && b.view == :text && K.level(e) == 3 && K.numbered(b) && K.levels(e) == K.MD_LEVELS
+  @test b.lines == ["# Files", "", "Some **bold** words.", ""] && b.caret == (3, 2) && K.writes(b) && !K.dirty(b)
+  @test icon() == "ladder" && rung() == 3 && filled(3) && !any(filled, (1, 2, 4, 5))
+  @test K.stop_tip(e, 3) == "The window shows the file's text"
+  @test K.stop_tip(e, 4) == "Go up a level, to the symbols of the part with the caret"
+  # ⌘E goes up to the graphics from any level under them
+  @test K.stop_tip(e, 5) == "Go up 2 levels, to the graphics that the symbols make  ⌘E" == K.tip(mode())
+  shot("levels-md-text.png")
+  # A change to the text is a change to the page. It isn't written to the file until the page writes it.
+  K.edit!(b, (3, 0), (3, 0), "Very "); frames()
+  @test K.dirty(b) && b.lines[3] == "Very Some **bold** words."
+  click(middle(rect(stop(4))))
+  @test b.view == :markdown && e.plain && K.level(e) == 4 && K.dirty(b) && b.lines[3] == "Very Some **bold** words."
+  # ⌘Z undoes it there, and ⌘⇧Z does it again
+  K.undo!(b)
+  @test b.lines[3] == "Some **bold** words."
+  K.redo!(b); frames()
+  @test b.lines[3] == "Very Some **bold** words."
+  # The bytes are the file's, so the page writes its change first
+  click(middle(rect(stop(2))))
+  @test b.view == :hex && K.level(e) == 2 && !K.dirty(b) && rung() == 4
+  @test read(page, String) == "# Files\n\nVery Some **bold** words.\n"
+  @test startswith(b.lines[1], "00000000  23 20 46 69 6c 65 73 0a")
+  click(middle(rect(stop(1))))
+  @test b.view == :bits && K.level(e) == 1 && rung() == K.RUNGS && startswith(b.lines[1], "00000000  00100011 00100000")
+  shot("levels-md-bits.png")
+  # From the bytes, the page reads the file again, at the level that was clicked
+  click(middle(rect(stop(4))))
+  @test b.view == :markdown && e.plain && K.level(e) == 4 && b.lines == ["# Files", "", "Very Some **bold** words.", ""] && !K.dirty(b)
+  K.level!(e, 2); frames()
+  other()
+  @test b.view == :markdown && !e.plain && K.level(e) == 5
+  # A click on the top row from there goes down to the symbols, not to the text
+  click(middle(rect(stop(5))))
+  @test b.view == :markdown && e.plain
+  click(middle(rect(stop(5))))
+  @test !e.plain
+  leave()
+end
+
+@testset "a Markdown file stays at its place in the file from one level to the next" begin
+  long = file("long.md", join(("Line " * lpad(k, 4, '0') for k in 1:200), "\n\n") * "\n")
+  K.open!(e, long)
+  frames(3)
+  top() = e.layout[findfirst(it -> it.top + it.tall > e.scroll.offset, e.layout)].first
+  e.scroll.offset = K.item(e, 101).top; frames()
+  @test e.buf.view == :markdown && top() == 101 && e.buf.lines[101] == "Line 0051"
+  K.level!(e, 3); frames()
+  @test e.buf.view == :text && top() == 101
+  K.level!(e, 2); frames()
+  # Line 101 starts 550 bytes into the file, in line 35 of the bytes
+  @test e.buf.view == :hex && top() == 35
+  K.level!(e, 5); frames()
+  @test e.buf.view == :markdown && top() in 99:101
+  K.level!(e, 3); frames()
+  K.level!(e, 4); frames()
+  @test e.buf.view == :markdown && e.plain && top() in 99:101
+  K.level!(e, 5); frames()
+  K.open!(e, page); frames(3)
+end
+
 @testset "the menu closes into the picture, and opens again from where it is" begin
   b = place(before())
   l = hover()
   away()
   # Half way through the closing, the menu is still there, shorter, and nothing in the bar has moved
   sleep(K.OPENS_IN / 2); frames()
-  full = menu_h(2)
+  full = menu_h(5)
   @test 0 < K.openness(l) < 1 && 28px < rect(l).height < full && dropped()
   @test place(before()) == b
   # The mouse comes back over it, and it opens again from there
   part = K.openness(l)
-  at(middle(rect(l.stops[2]))); frames()
+  at(middle(rect(l.stops[end]))); frames()
   @test l.open && K.openness(l) >= part
   sleep(2K.OPENS_IN); frames()
   @test K.openness(l) == 1 && rect(l).height == full

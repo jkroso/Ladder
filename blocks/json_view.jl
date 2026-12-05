@@ -428,24 +428,24 @@ end
 
 """
 How far into its file the line at the top of the window starts, in bytes, while
-the page shows a file's bits, its bytes in hexadecimal or its text. It's 0 for
-anything else. A line of text counts as its characters and its line break, so
-in a file with tabs or with very long lines it's only near the place.
+the page shows a file's bits, its bytes in hexadecimal or its text, or a page of
+Markdown. It's 0 for anything else. A line of text counts as its characters and
+its line break, so in a file with tabs or with very long lines it's only near the place.
 """
 place_in_file(e) = begin
   b = e.buf
-  (b.view in (:bits, :hex, :text) && !isempty(e.layout) && e.scroll.offset > 0px) || return 0
+  (b.view in (:bits, :hex, :text, :markdown) && !isempty(e.layout) && e.scroll.offset > 0px) || return 0
   k = something(findfirst(it -> it.top + it.tall > e.scroll.offset, e.layout), 1)
   line = e.layout[k].first
   b.view == :bits ? BITS_ROW * (line - 1) : b.view == :hex ? 16(line - 1) : sum(l -> ncodeunits(l) + 1, @view(b.lines[1:line-1]), init=0)
 end
 
-"The line of the page that has byte `at` of its file, counted from 0, for a page that shows a file's bits, its bytes in hexadecimal or its text. It's 1 for any other page."
+"The line of the page that has byte `at` of its file, counted from 0, for a page that shows a file's bits, its bytes in hexadecimal or its text, or a page of Markdown. It's 1 for any other page."
 line_of_byte(b::Buffer, at::Int) = begin
   n = length(b.lines)
   b.view == :bits && return clamp(at ÷ BITS_ROW + 1, 1, n)
   b.view == :hex && return clamp(at ÷ 16 + 1, 1, n)
-  b.view == :text || return 1
+  b.view in (:text, :markdown) || return 1
   upto = 0
   for (i, l) in enumerate(b.lines)
     upto += ncodeunits(l) + 1

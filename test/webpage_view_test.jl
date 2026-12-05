@@ -378,7 +378,7 @@ end
   note = joinpath(dir, "note.md")
   write(note, "# A note\n\nSome words.\n")
   show(note)
-  @test item() === nothing && K.level_names(e) == K.PAGE_LEVELS
+  @test item() === nothing && K.level_names(e) == K.MD_LEVELS
 end
 
 @testset "a tall email goes on down the page" begin

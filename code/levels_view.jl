@@ -1,20 +1,24 @@
 # The ladder in the top bar, and the menu of the levels
 #
-# A page shows at one of two levels of abstraction. The low level is its
-# symbols: the markup that the file holds. The high level is its graphics: what
-# the symbols make, like bold words, a table or a chart. The top bar of a
-# document has a ladder, which goes up and down those levels. At the highest
-# level it's a plain ladder. Under it, a rung of the ladder is coloured, to say
-# how far down the window is: the lower the level, the lower the rung, and at
-# the lowest level it's the bottom rung. A click on the ladder
-# goes to the other level, and ⌘E does too. See "rich text and plain text"
-# above for what each level does. While a takeoff, a schedule or a sketch
-# fills the window, the click goes down to the lines that make it, and those
-# lines fill the window as text. See `page_level!`. A file of text that's only
-# shown has three levels, and a JSON file and a CSV file have four. Julia code
-# has four of its own, and while the caret is in a `julia` code block the
-# ladder is about that block. While the mouse is over the ladder, a menu with
-# a row for each level drops down from it. See "the menu of the levels".
+# A page shows at two levels of abstraction. The lower is its symbols: the
+# part with the caret shows the markup that the file holds. The higher is its
+# graphics: what the symbols make, like bold words, a table or a chart. See
+# "rich text and plain text" above for what each does. A Markdown file has
+# three levels under its page, as any file of text has: its text, which is
+# the page's lines as code, its bytes in hexadecimal, and its bits. So it has
+# five: Bits, Hex, Text, Symbols and Graphics. The top bar of a document has a
+# ladder, which goes up and down those levels. At the highest level it's a
+# plain ladder. Under it, a rung of the ladder is coloured, to say how far
+# down the window is: the lower the level, the lower the rung, and at the
+# lowest level it's the bottom rung. A click on the ladder goes down a level
+# from the highest, and up to the highest from any other, and ⌘E does too.
+# While a takeoff, a schedule or a sketch fills the window, the click goes
+# down to the lines that make it, and those lines fill the window as text. See
+# `page_level!`. A file of text that's only shown has three levels, and a JSON
+# file and a CSV file have four. Julia code has four of its own, and while the
+# caret is in a `julia` code block the ladder is about that block. While the
+# mouse is over the ladder, a menu with a row for each level drops down from
+# it. See "the menu of the levels".
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use Colors: RGBA
@@ -33,7 +37,7 @@
 @use "../files/webpage_view" html_page
 @use "../files/pictures" pdf_page
 
-export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
+export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
        slide!, openness, drop!, short_name, menu_w, TAG_LINK, level_rung, rung_line, RUNGS, ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
@@ -137,9 +141,10 @@ end
 # What the window shows can have more than two levels. A file of text that's
 # only shown has three: its bits, its bytes in hexadecimal, and its text. A
 # JSON file has the tree of its values over those, and a CSV file has its
-# table. Julia code has four, in a file or in a `julia` code block of a page,
-# and they're levels of what the code comes to when it runs: its assembly,
-# its LLVM code, its inferred code, and its value.
+# table. A Markdown file has the two levels of its page over them. Julia code
+# has four, in a file or in a `julia` code block of a page, and they're levels
+# of what the code comes to when it runs: its assembly, its LLVM code, its
+# inferred code, and its value.
 # So while the mouse is over the ladder in the top bar, the ladder runs on
 # down from there, over the page, in a narrow strip: that's the menu of the
 # levels. It has a row for each level, with the highest at its top. A row has
@@ -167,13 +172,24 @@ end
 # see "what Julia code ran, down a level". The document answers for every
 # other part of a page, for a block that fills the window, and for a file. So
 # with the caret in a `julia` code block, the menu has the four levels of
-# that block, and with the caret in the page's text it has the two of the
-# page. A part gets levels of its own with a method of each of the three
-# functions.
+# that block, and with the caret in the page's text it has the five of the
+# Markdown file. A part gets levels of its own with a method of each of the
+# three functions.
 
 const FILE_LEVELS = ("the file's bits", "the file's bytes in hexadecimal", "the file's text")   # and the tree or the table over them
 const PAGE_LEVELS = ("the symbols of the part with the caret", "the graphics that the symbols make")
 const BLOCK_LEVELS = ("the symbols that make this", "the graphics that the symbols make")
+const MD_LEVELS = (FILE_LEVELS..., PAGE_LEVELS...)   # a Markdown file: its bits, its bytes, its text, then the two levels of its page
+const MD_VIEWS = (:bits, :hex, :text, :markdown)     # how a Markdown file shows at each of its levels, from the lowest. The page is two levels.
+
+"""
+True when `b` is a Markdown file on the Mac, at any of its levels: its page,
+its text, its bytes in hexadecimal or its bits. A page that isn't a file of
+its own, like one from a web server, an email or what an agent said, has only
+the two levels of a page. So has a page of the browser folder, which is a copy
+of a web page.
+"""
+md_file(b::Buffer) = b.view in MD_VIEWS && ismarkdown(b.path) && isfile(b.path) && !in_browser(b.path) && !is_reply(b.path)
 const LEVELS_KEY = :levels
 const OPENS_IN = 0.14    # seconds for the menu to drop down from the picture
 
@@ -214,8 +230,10 @@ level!(e::Editor, i::Int) = (level!(level_part(e), i); e)
 levels(d::Document) = begin
   e = editor(d)
   b = e.buf
+  full_block(e) === nothing || return BLOCK_LEVELS
+  md_file(b) && return MD_LEVELS
   views = file_views(b)
-  isempty(views) && return full_block(e) === nothing ? PAGE_LEVELS : BLOCK_LEVELS
+  isempty(views) && return PAGE_LEVELS
   views == FILE_VIEWS[1:3] && return FILE_LEVELS
   custom = file_custom_label(b.path)
   top = !isempty(custom) ? custom :
@@ -230,18 +248,74 @@ end
 
 level(d::Document) = begin
   e = editor(d)
-  views = file_views(e.buf)
-  isempty(views) && return e.plain && full_block(e) === nothing ? 1 : 2
-  something(findfirst(==(e.buf.view), views), length(views))
+  b = e.buf
+  full_block(e) === nothing || return 2
+  # A Markdown file's page is its two highest levels
+  md_file(b) && return b.view == :markdown ? (e.plain ? 4 : 5) : findfirst(==(b.view), MD_VIEWS)
+  views = file_views(b)
+  isempty(views) && return e.plain ? 1 : 2
+  something(findfirst(==(b.view), views), length(views))
 end
 
 level!(d::Document, i::Int) = begin
   e = editor(d)
   i == level(d) && return d
-  views = file_views(e.buf)
+  b = e.buf
+  if full_block(e) === nothing && md_file(b)
+    i <= 3 && (md_level!(e, MD_VIEWS[i]); return d)
+    # The page has two levels, so it goes to the other one
+    b.view == :markdown && (page_level!(e); return d)
+    # Up to the page, which shows at the level that was clicked, at the same place in the file
+    plain!(e, i == 4, hold=false)
+    md_level!(e, :markdown)
+    return d
+  end
+  views = file_views(b)
   # A page has two levels, so it goes to the other one
   isempty(views) ? page_level!(e) : file_level!(e, views[i])
   d
+end
+
+"""
+Show the Markdown file of the page at the level `view`: :bits, :hex, :text,
+or :markdown for its page. The page and the file's text are the same lines, so
+a step between them keeps the caret, the selection and what ⌘Z undoes, and a
+change that isn't saved stays that way. The bits and the bytes are read from
+the file, so the page writes a change first, as a file's text does. From the
+bits or the bytes, the page reads the file again. The window stays at the
+same place in the file. Lines of a block that fill the window go back among
+the page's lines first: see `lower!`.
+"""
+md_level!(e, view::Symbol) = begin
+  b = e.buf
+  b.view == view && return e
+  state_of(e, LoweredState).kept === nothing || widen!(e)
+  at = place_in_file(e)
+  # A page with a line too long to colour as code shows its text cut short, and only shown, as a file of text with one does: see `text_look`
+  same = view == :markdown ? text_source(b) : view == :text && b.view == :markdown && editable_text(b.path) && !any(too_long, b.lines)
+  if same
+    clean = b.saved == b.version
+    b.view = view
+    # Each line is read again as what it is at its new level
+    b.version = (stamp[] += 1)
+    clean && (b.saved = b.version)
+  elseif view == :markdown
+    page = load(b.path)
+    b.lines, b.disk, b.told, b.sent, b.fixed, b.about = page.lines, page.disk, page.told, page.sent, page.fixed, ""
+    b.view, b.caret, b.anchor = :markdown, page.caret, page.anchor
+    b.saved = b.version = (stamp[] += 1)
+    empty!(b.undo); empty!(b.redo)
+  else
+    # What ⌘Z undoes is a change to the page's lines, and the lines at the new level are others
+    b.view == :markdown && (save!(b); empty!(b.undo); empty!(b.redo))
+    return file_level!(e, view)
+  end
+  empty!(b.others)
+  e.scroll.offset = 0px
+  line = line_of_byte(b, at)
+  line > 1 && hold!(e, line, 0px)
+  focus(e)
+  e
 end
 
 "The level that ⌘E goes to: one down from the highest level, and the highest level from any other"
@@ -487,12 +561,14 @@ end
 Write the page as plain text, or with `on` false as rich text. Only the part
 with the caret changes how it shows. Every window does the same, and the
 setting is kept. The caret's line stays where it is in the window. When the
-caret isn't in sight, the line at the top of the window stays there.
+caret isn't in sight, the line at the top of the window stays there. With
+`hold` false, what's at the top of the window is left to the caller, as for a
+file whose page doesn't show yet.
 """
-plain!(e, on::Bool) = begin
+plain!(e, on::Bool; hold=true) = begin
   e.plain == on && return e
   e.plain = on
-  if !isempty(e.layout)
+  if hold && !isempty(e.layout)
     y = e.scroll.offset
     line = e.buf.caret[1]
     it = item(e, line)
@@ -530,7 +606,7 @@ block_span(b::Buffer, v) = (lang = block_lang(v); lang === nothing ? nothing : b
 "Go to the level that ⌘E goes to, of the part that the top bar asks: down from the highest level, or up to it again"
 level!(e::Editor) = level!(e, other_level(e))
 
-"Take a page to the other of its two levels: down from graphics to the symbols that make them, or up again"
+"Take a page to the other of its two levels: down from graphics to the symbols that make them, or up again. A Markdown file's levels under its page are `md_level!`'s."
 page_level!(e) = begin
   v = full_block(e)
   v === nothing || return lower!(e, v)

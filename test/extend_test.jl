@@ -111,7 +111,7 @@ end
   # The node has no levels of its own. While it has the keyboard, the top bar's ladder is still the page's: the page answers for it.
   K.focus(e.nodes[:note_top]); frames()
   @test w.focus === e.nodes[:note_top] && K.head_in_charge(e) === nothing
-  @test K.levels(e) == K.PAGE_LEVELS && K.level(e) == K.level(K.node!(K.Document, e, :document))
+  @test K.levels(e) == K.MD_LEVELS && K.level(e) == K.level(K.node!(K.Document, e, :document))
   K.focus(e); frames()
   # A page that the function has no node for has the card
   write(joinpath(dir, "plain.md"), "---\nkind: page\n---\n\nText.\n")
