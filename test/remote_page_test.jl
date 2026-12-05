@@ -499,7 +499,7 @@ end
   @test v.steps == [("example.com", "https://example.com/"), ("docs", "https://example.com/docs/"),
                     ("my guide", "https://example.com/docs/my%20guide/"), ("start.md", e.buf.path)]
   # A server doesn't say what's in a folder, so a › there lists nothing
-  @test isempty(v.arrows)
+  @test !any(a -> a isa K.TitleArrow, values(v.arrows))
   shot("remote_path.png")
   # A right-click on a folder shows no file menu
   c = v.crumbs["https://example.com/docs/"]

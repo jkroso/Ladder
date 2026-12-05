@@ -46,7 +46,7 @@ export FolderList, FolderRow, PartArrow, RUN_ICONS, SearchButton, SearchChip, Se
        searchable, show_title_trail!, take_option!, title_edited, title_go!, title_listing,
        title_parts, title_place, title_steps, title_trail!, title_wide, title_widths,
        trail_can_show, trail_ground, trail_parts_wide, trail_pinned, trail_view, under_lines,
-       unfill_page!, SearchAsked, search_asked, TitlePathState
+       unfill_page!, SearchAsked, search_asked, TitlePathState, lists_files, listed_folder
 
 # --- the file's name in the top bar ----------------------------------------------------------
 
@@ -176,7 +176,7 @@ end
   size::Any = nothing                                            # how big the window was when the path was put in place
   crumbs::Dict{String,Any} = Dict{String,Any}()                  # the TitleCrumb of each step, by its path
   gap::Any = nothing                                             # the TitleGap, when an … stands for folders that there's no room for
-  arrows::Dict{String,Any} = Dict{String,Any}()                  # the TitleArrow after each folder, by the folder's path
+  arrows::Dict{String,Any} = Dict{String,Any}()                  # the TitleArrow after each folder, by the folder's path, or by a web address with :plain for one that lists nothing
   parts::Vector{Entry} = Entry[]                                 # the headings over the caret and the component that it's on, after the file's name
   marks::Dict{Int,Any} = Dict{Int,Any}()                         # the TitlePart of each of those
   drops::Dict{Int,Any} = Dict{Int,Any}()                         # the PartArrow after the file's name (0) and after each heading, by its place in `parts`
@@ -484,9 +484,11 @@ trail_view(v::TitleTrail) = begin
   for (i, (name, path)) in enumerate(v.steps)
     if i > 1
       # The › after a folder lists what's in it. The one after an … stands for folders that aren't shown, and one
-      # after a folder of a web server only stands between two names, since a server doesn't say what's in a folder.
+      # after a folder of a web server only stands between two names, since a server doesn't say what's in a folder,
+      # unless the browser folder has a true copy of that folder: see `lists_files`.
       before = v.steps[i-1][2]
-      push!(parts, isempty(before) || isremote(before) ? arrow() : get!(() -> own!(v, TitleArrow(path=before)), v.arrows, before))
+      push!(parts, isempty(before) ? arrow() : isremote(before) ? remote_arrow(v, e, before, arrow) :
+                   get!(() -> own!(v, TitleArrow(path=before)), v.arrows, before))
     end
     if isempty(path)
       # The … knows the names of the folders that it stands for: those between the steps either side of it
@@ -525,6 +527,48 @@ trail_view(v::TitleTrail) = begin
   pinned = trail_pinned(e)
   Row(width(grow=grow), height(TT_H), padding(TT_EDGE, 1px), radius(7px), Alignment.Center, name="Path",
       background(trail_ground(e)), border(1px, :solid, pinned ? clear : colours.line), (pinned ? () : (lifted,))..., parts...)
+end
+
+"""
+Whether the › after the name of the folder `d` of the browser folder lists
+what's in it, and the › after each folder in it too. A server doesn't say what's
+in a folder, so for most sites it doesn't. A kind of folder that holds a true
+copy of its site's folder, like a repository that git got from GitHub, has a
+method of this that says true.
+"""
+lists_files(d) = false
+
+"""
+The folder of the browser folder at the web address `address`, when the › after
+its name in the path lists what's in it, or nothing: see `lists_files`.
+"""
+listed_folder(e, address) = begin
+  at = browser_path(address)
+  at === nothing && return nothing
+  dir = endswith(address, '/') ? dirname(at) : at   # the address of a folder ends in /, and its page is `index` in it
+  isdir(dir) || return nothing
+  top = browser_folder() * "/"
+  d = dir
+  while startswith(d, top)
+    o = try object(e, d) catch; nothing end
+    o !== nothing && Base.invokelatest(lists_files, o) && return dir
+    d = dirname(d)
+  end
+  nothing
+end
+
+"""
+The › after the name of the web address `before` in the path `v`: one that
+lists its folder of the browser folder when that's a true copy (see
+`listed_folder`), or else the mark that `plain` makes. It's found once for each
+address while the path stays the same.
+"""
+remote_arrow(v, e, before, plain) = begin
+  a = get!(v.arrows, before) do
+    dir = listed_folder(e, before)
+    dir === nothing ? :plain : own!(v, TitleArrow(path=dir))
+  end
+  a === :plain ? plain() : a
 end
 
 "What the path lies on: the page's colour, as the bar has, or in a page that shows the path itself, the colour of its place there (see `page_crumb`)"
