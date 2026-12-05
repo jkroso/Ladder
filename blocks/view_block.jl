@@ -23,6 +23,11 @@
 #   - A Julia file shows its code. A `result` block shows what the code comes
 #     to: see "what code comes to".
 #   - A folder shows the files and the folders in it. A click on one goes to it.
+#   - A file of a kind that an extension knows can show itself in its own way,
+#     with `file_embed`, like a beam of Beam.lad. It can give the sums of the
+#     document its values, by the name of its file, and the document its
+#     tables: see `embed_names` and `embed_tables`. Lines like `spec: bmp.ksy`
+#     under the file's name are the extension's: see `view_option`.
 #
 # While the mouse is over the block, two buttons show beside its top right
 # corner. The first makes what the block shows fill the window, over the
@@ -59,7 +64,7 @@
 
 export view_setting, view_parts, aspect_of, view_high, has_scheme, view_target, view_named, VIEW_COPIES,
        trail_steps, view_copy, view_coming, view_web, page_takes, view_crumb, view_fills, in_page,
-       view_content, bare_view, how_many, design_sums, view_html, WebBlock
+       view_content, bare_view, how_many, design_sums, view_html, WebBlock, embedded, view_embed, view_option, view_block_at
 
 push!(BLOCK_ICONS, "eye", "arrow-up-right")
 
@@ -299,6 +304,9 @@ view_content(v::ViewBlock, e) = begin
     end
     path = preview
   end
+  # A file that shows itself in its own way is all that the block shows
+  node = embedded(v, path)
+  node === nothing || return bare_view(node)
   # A player that was made for another file stops when the block names another
   l.viewer !== nothing && l.viewer.path != path && (hush!(l); l.viewer = nothing)
   l.at = path
@@ -332,6 +340,48 @@ has a frame of its own, so the block adds none round it. It names no file
 either: the model is all that shows.
 """
 bare_view(content) = Column(width(grow=grow), Alignment.Start, name="View", content)
+
+"""
+The node that the `view` block `v` shows for the file at `path`, when the
+file's kind makes one with `file_embed`, or nothing. The block keeps it while
+it names that file and its other lines stay as they are. A kind that makes
+none is asked again in the next frame, as an extension can start after the
+page shows.
+"""
+embedded(v::ViewBlock, path=v.target) = begin
+  had = get(v.parts, :embed, nothing)
+  had !== nothing && had[1] == path && had[3] == v.source && return had[2]
+  o = isfile(path) ? file_object(path) : nothing
+  node = o === nothing ? nothing : Base.invokelatest(file_embed, v, o)
+  node === nothing && (delete!(v.parts, :embed); return nothing)
+  v.parts[:embed] = (path, own!(v, node), copy(v.source))
+  node
+end
+
+"""
+What the line `key: …` under the name of the file of the `view` block `v`
+says, like bmp.ksy for `spec: bmp.ksy`, or nothing. An extension reads these
+lines in `file_embed`: Ladder reads only `aspect:`.
+"""
+view_option(v::ViewBlock, key::AbstractString) = begin
+  for l in v.source[2:end]
+    m = match(r"^\s*([\w-]+)\s*:\s*(.*?)\s*$", l)
+    m !== nothing && lowercase(m[1]) == lowercase(key) && !isempty(m[2]) && return String(m[2])
+  end
+  nothing
+end
+
+"The `view` block of the page of `e` whose fence opens on line `i`, if it has been made"
+view_block_at(e, i::Int) = begin
+  n = 0
+  while true
+    at = block_lines(e.buf, VIEW_BLOCK, n += 1)
+    (at === nothing || at[1] > i) && return nothing
+    at[1] == i || continue
+    v = get(e.nodes, (:block, VIEW_BLOCK, e.buf.path, n), nothing)
+    return v isa ViewBlock ? v : nothing
+  end
+end
 
 "`n` things of a kind, like 3 files or 1 folder, or nothing when there are none"
 how_many(n, thing) = n == 0 ? "" : "$n $thing$(n == 1 ? "" : "s")"
@@ -412,6 +462,9 @@ keyboard_part(v::ViewBlock) = view_web(v) ? web_browser(v) : v.crumb !== nothing
 
 "The `view` block as HTML: the page that it holds, in a frame, the picture that it shows, or a link to its file or its page"
 view_html(e, v::ViewBlock) = begin
+  node = v.held || isempty(v.target) ? nothing : embedded(v)
+  shown = node === nothing ? nothing : Base.invokelatest(embed_html, node)
+  shown === nothing || return shown
   if v.held
     held = replace(join(v.source, "\n"), '&' => "&amp;", '"' => "&quot;")
     shape = v.aspect > 0 ? "aspect-ratio:$(v.aspect)" : "height:$(round(Int, num(WEB_HIGH)))px"
@@ -443,14 +496,44 @@ view_design_props(e, n::Int) = begin
   isempty(stem) ? nothing : (stem, p)
 end
 
+"""
+The node of `file_embed` that the `n`th `view` block of the page `e` shows,
+after the name of its file as Julia knows it, or nothing
+"""
+view_embed(e, n::Int) = begin
+  v = get(e.nodes, (:block, VIEW_BLOCK, e.buf.path, n), nothing)
+  v isa ViewBlock || return nothing
+  node = embedded(v)
+  node === nothing && return nothing
+  stem = ident(splitext(basename(v.target))[1])
+  isempty(stem) ? nothing : (stem, node)
+end
+
+block_table_kind(::Type{ViewBlock}) = "view"
+
+block_tables!(::Type{ViewBlock}, e, i::Int, t::Int, under::AbstractString, out) = begin
+  v = view_block_at(e, i)
+  node = v === nothing ? nothing : embedded(v)
+  node === nothing && return nothing
+  for (name, rows) in Base.invokelatest(embed_tables, node)
+    called = isempty(name) ? String(under) : isempty(under) ? String(name) : "$under $name"
+    push!(out, (first=i, last=t, under=called, rows=rows, headed=true, ranged=false))
+  end
+  nothing
+end
+
 block_names_whole(::Type{ViewBlock}) = true
 
 block_names_version(::Type{ViewBlock}, e, n::Int) = begin
+  shown = view_embed(e, n)
+  shown === nothing || return hash((shown[1], Base.invokelatest(embed_names_version, shown[2])))
   got = view_design_props(e, n)
   got === nothing ? UInt(0) : hash(got)
 end
 
 block_names(::Type{ViewBlock}, e, lines, n::Int) = begin
+  shown = view_embed(e, n)
+  shown === nothing || return Base.invokelatest(embed_names, shown[2], shown[1])
   got = view_design_props(e, n)
   got === nothing && return Tuple{String,String}[]
   stem, p = got
@@ -471,7 +554,8 @@ block_names(::Type{ViewBlock}, e, lines, n::Int) = begin
     push!(parts, "area = $area")
     push!(out, ("$stem area", area))
   end
-  isempty(parts) || pushfirst!(out, (stem, "(" * join(parts, ", ") * ")"))
+  # (mass = 2kg) would be a sum that gives mass a value: a named tuple of one needs its comma
+  isempty(parts) || pushfirst!(out, (stem, "(" * join(parts, ", ") * (length(parts) == 1 ? ",)" : ")")))
   out
 end
 

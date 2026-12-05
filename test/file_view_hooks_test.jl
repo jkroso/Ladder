@@ -5,7 +5,10 @@
 @use "../main" => K
 @use "../code/highlight" => Highlight
 @use "github.com/jkroso/URI.jl/FS" => FS
-@use "github.com/jkroso/UI.jl" px
+@use "github.com/jkroso/UI.jl" px SemanticUI describe
+@use "github.com/jkroso/Prospects.jl" @def
+@use "github.com/jkroso/MiniFB.jl" Window
+@use "./drive" drive
 
 const DefaultDemoFile = FS.File{:demoext_default}
 const DemoFile = FS.File{:demoext}
@@ -101,6 +104,56 @@ end
     @test e.buf.view == :file
     @test occursin("wall south", read(path, String))
     @test occursin("wall south", disk_on_reload[])
+  finally
+    rm(dir, recursive=true, force=true)
+  end
+end
+
+@def mutable struct DemoEmbed <: SemanticUI
+  path::String = ""
+  scale::String = ""
+end
+describe(d::DemoEmbed) = K.Box(K.label("the plan of $(basename(d.path))", 12px))
+
+@testset "a file shows itself in a view block, and gives the page its names" begin
+  K.file_embed(v, o::DemoFile) = DemoEmbed(path=string(o.path), scale=something(K.view_option(v, "scale"), ""))
+  K.embed_names(d::DemoEmbed, stem) = [(stem, "(rooms = 2, walls = 8)"), ("$stem rooms", "2")]
+  K.embed_names_version(d::DemoEmbed) = UInt(7)
+  K.embed_tables(d::DemoEmbed) = [("rooms", [["Room", "Area"], ["living", "20"], ["kitchen", "12"]])]
+  K.embed_html(d::DemoEmbed) = "<figure>a plan at $(d.scale)</figure>"
+  dir = mktempdir()
+  try
+    write(joinpath(dir, "house-plan.demoext"), "room living\nroom kitchen\n")
+    page = joinpath(dir, "page.md")
+    write(page, "# Plans\n\n```view\nhouse-plan.demoext\nscale: 1:100\n```\n\nThe end.\n")
+    e = K.build_editor(page)
+    w = Window(e, size=(800px, 600px))
+    (; frames) = drive(w, frames=3, latest=true)
+    frames()
+    v = e.nodes[(:block, "view", page, 1)]
+    d = K.embedded(v)
+    @test d isa DemoEmbed && d.path == joinpath(dir, "house-plan.demoext") && d.parent === v
+    # The block keeps it while it names the file
+    frames()
+    @test K.embedded(v) === d
+    # Its names are the page's, after the name of its file
+    vals, _ = K.page_values(e)
+    @test vals["house_plan_rooms"] == 2 && vals["house_plan"].rooms == 2
+    # The lines under the file's name are the extension's
+    @test K.view_option(v, "scale") == "1:100" && K.view_option(v, "spec") === nothing && d.scale == "1:100"
+    # Its tables are the page's, after the heading over the block
+    out = []
+    K.block_tables!(K.ViewBlock, e, 3, 6, "Plans", out)
+    @test length(out) == 1 && out[1].under == "Plans rooms" && out[1].rows[2] == ["living", "20"]
+    @test K.view_block_at(e, 3) === v && K.view_block_at(e, 1) === nothing
+    # In the page's HTML it's what the extension writes
+    @test K.block_html(e, v) == "<figure>a plan at 1:100</figure>"
+    # A change to its lines makes it again
+    K.edit!(e.buf, (5, 7), (5, 12), "1:50")
+    e.buf.caret = e.buf.anchor = (8, 0)
+    frames(); frames()
+    @test K.embedded(v) !== d && K.embedded(v).scale == "1:50"
+    close(w)
   finally
     rm(dir, recursive=true, force=true)
   end

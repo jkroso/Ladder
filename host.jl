@@ -49,7 +49,8 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        cut_page, video_shown, videos, unsaved_videos, close_videos!, leave_video!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        folder_pages!, find_object_again!, folder_preview_path,
-       file_object, has_file_view, file_view_label, file_preview, leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!,
+       file_object, has_file_view, file_view_label, file_preview, file_embed, embed_names, embed_names_version, embed_tables, embed_html,
+       leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
 
 "The editor of the window that `node`, a part of a page, is part of"
@@ -1046,6 +1047,35 @@ file_view_label(::Any) = ""
 
 "Breadcrumb preview node for `o`, or nothing to fall back to Ladder's built-in previews."
 file_preview(l, o, note) = nothing
+
+"""
+What the `view` block `v` shows of the file `o`, when the file's kind shows
+itself in a page in its own way: a node, which the block keeps while it names
+the file. The block adds no frame round it, and keeps its button that goes to
+the file. Nothing, as for most files, shows what the file shows under a path.
+"""
+file_embed(v, o) = nothing
+
+"""
+The names that `node`, made by `file_embed`, gives the sums of the page, as
+(name, code) pairs like those of `block_names`. `stem` is the name of its
+file as Julia knows it, like roof_truss for roof-truss.beam.
+"""
+embed_names(node, stem) = Tuple{String,String}[]
+
+"A number that changes when the names that `node`, made by `file_embed`, gives the page change"
+embed_names_version(node) = UInt(0)
+
+"""
+The tables that `node`, made by `file_embed`, gives the page, as (name, rows)
+pairs, with the headings of the columns as the first row. A `filter` or `chart`
+block reads one as the heading over the `view` block and then its name, like
+`Packets conversations`. A table with no name goes by the heading alone.
+"""
+embed_tables(node) = Tuple{String,Vector{Vector{String}}}[]
+
+"`node`, made by `file_embed`, in the HTML of the page, or nothing for a link to its file"
+embed_html(node) = nothing
 
 "Called before stepping down from `:file` to `:text`/`:hex`/`:bits` so an extension can save edits."
 leave_file_view!(e, o) = nothing
