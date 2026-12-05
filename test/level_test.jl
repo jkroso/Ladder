@@ -69,7 +69,7 @@ area() = K.keyboard_part(v)
   K.full!(v, true); frames()
   offset = e.scroll.offset
   @test v.full && K.full_block(e) === v && w.focus === area()
-  @test K.tip(e.nodes[:mode]) == "Go down a level, to the symbols that make this  ⌘E"
+  @test K.tip(e.nodes[:mode]) == "Go down a level, to the text that makes this  ⌘E"
   shot("level-full.png")
   # The lines of the schedule fill the window as text, with the caret in them. Nothing else of the page shows, and no sidebar.
   mode()
@@ -124,7 +124,8 @@ end
   s, t = span()
   K.move!(e, (1, 0), false)
   K.plain!(e, true); frames()
-  @test marked() && !astext()
+  # Only the part under the caret is down, so the rung of its level is hollow, and none is coloured
+  @test "Caret rung" in box_names(K.level_picture(e.nodes[:mode])) && !marked() && !astext()
   # The window shows graphics, so the bar shows the ladder, and going down shows the schedule's lines
   K.full!(v, true); frames()
   @test e.plain && !marked()

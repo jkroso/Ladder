@@ -59,8 +59,8 @@ part(i) = K.julia_part(e, i)
 
 @testset "with the caret in the page's text, the page answers" begin
   caret(WORDS)
-  @test K.level_part(e) isa K.Document && K.levels(e) == K.MD_LEVELS && K.level(e) == 4 && !K.low(e)
-  @test length(hover().stops) == 4
+  @test K.level_part(e) isa K.Document && K.levels(e) == K.MD_LEVELS && K.level(e) == 3 && !K.low(e)
+  @test length(hover().stops) == 3
   leave()
 end
 
@@ -79,7 +79,7 @@ end
   inside = K.Stop(); setfield!(inside, :parent, part(FIRST))
   beside = K.Stop(); setfield!(beside, :parent, e.nodes[:document])
   @test K.levels(inside) == K.CODE_LEVELS && K.level(inside) == 4
-  @test K.levels(beside) == K.MD_LEVELS && K.level(beside) == 4
+  @test K.levels(beside) == K.MD_LEVELS && K.level(beside) == 3
 end
 
 const defined = run(FIRST:FIRST)
@@ -124,12 +124,12 @@ end
 
 @testset "with the caret in the text again, ⌘E is the page's" begin
   caret(WORDS)
-  @test K.levels(e) == K.MD_LEVELS && K.level(e) == 4
+  @test K.levels(e) == K.MD_LEVELS && K.level(e) == 3
   other()
   @test e.plain && K.level(e) == 3
   # Each block keeps its level
   @test part(FIRST).depth == 1 && part(SECOND).depth == 3
-  # The page shows its symbols, and a block of code still answers for itself
+  # The part of the page with the caret shows its text, and a block of code still answers for itself
   caret(CALL)
   @test K.levels(e) == K.CODE_LEVELS && K.level(e) == 3
   K.level!(e, 4); frames()

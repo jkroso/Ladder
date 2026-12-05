@@ -113,6 +113,17 @@ end
 filled(i, k) = named(K.describe(tag(i, k)), "Tag").background.color == K.colours.accent
 "True when a tag in the row of level `i` is filled with the accent colour, as the tag of the window's level is"
 filled(i) = isempty(stop(i).ways) ? named(K.describe(stop(i)), "Tag").background.color == K.colours.accent : any(k -> filled(i, k), eachindex(stop(i).ways))
+"True when the tag of way `k` in the row of level `i` has the ring round it, as the tag of the level of the part under the caret has"
+ringed(i, k) = named(K.describe(tag(i, k)), "Tag").shadow.spread > 0px
+"True when a tag in the row of level `i` has the ring round it"
+ringed(i) = isempty(stop(i).ways) ? named(K.describe(stop(i)), "Tag").shadow.spread > 0px : any(k -> ringed(i, k), eachindex(stop(i).ways))
+"The rung of the ladder in the top bar that's hollow, counted from the top, or nothing when none is: the rung of the level of the part under the caret, while that part is under the view"
+hollow() = begin
+  laid = K.describe(K.describe(mode()), (K.MODE_W, 28px))
+  findfirst(last, sort([(r.top + r.height / 2 - laid.top, r.height == 4px) for r in laid_all(laid) if r isa K.ConcreteRect && r.width == 8px]))
+end
+"Press the right button of the mouse at `place`, and let it go"
+right(place) = (at(place); w.keys |= Keys.mouse_right; onkey(w, KeyPress{Keys.mouse_right}(0, w)); w.keys ⊻= Keys.mouse_right; onkey(w, KeyRelease{Keys.mouse_right}(0, w)); frames())
 "The rung of the ladder in the top bar that's coloured, counted from the top, or nothing when none is"
 rung() = (r = findfirst(last.(picture())); r === nothing || @assert r == K.level_rung(e); r)
 "True while the menu is in the window, as it is while it closes"
@@ -130,11 +141,12 @@ frames()
 "Where the button before the picture is"
 before() = rect(e.nodes[:levels_test])
 
-@testset "a Markdown file has four levels, and the menu has a row for each" begin
+@testset "a Markdown file has three levels, and the menu has a row for each" begin
   @test slider() === nothing && !dropped() && icon() == "ladder"
-  @test K.levels(e) == K.MD_LEVELS && K.level(e) == 4
+  # The view and the part under the caret are both at the highest level
+  @test K.levels(e) == K.MD_LEVELS && K.level(e) == 3 && K.caret_level(e) == 3 && !K.low(e)
   # At the highest level, no rung of the ladder is coloured
-  @test rung() === nothing
+  @test rung() === nothing && hollow() === nothing
   # The file's bytes show in two ways, but the bottom rung of the ladder is as wide as the others
   @test even_rungs()
   m, b = place(rect(mode())), place(before())
@@ -143,26 +155,28 @@ before() = rect(e.nodes[:levels_test])
   edge = 1000px - K.right_w(e)
   @test K.outline_side(e) && K.right_opened(e) == 1 && m[1] + m[3] == edge - 8px && b[1] >= edge
   l = hover()
-  @test l isa K.Levels && length(l.stops) == 4 && dropped()
+  @test l isa K.Levels && length(l.stops) == 3 && dropped()
   # The menu drops down from the picture over the page. Its right end is the picture's, and its top row is on the
   # picture. Nothing in the bar moves: the button before the picture stays.
   s = rect(l)
-  @test s.left + s.width == m[1] + m[3] && s.top == m[2] && s.width == menu_w(e) && s.height == menu_h(4)
-  @test rect(stop(4)).top == m[2] && rect(stop(4)).height == m[4] && under(rect(stop(4)))
-  @test rect(stop(3)).top == m[2] + m[4] && all(i -> under(rect(stop(i))), 1:3)
-  @test issorted([rect(stop(i)).top for i in 1:4], rev=true)
+  @test s.left + s.width == m[1] + m[3] && s.top == m[2] && s.width == menu_w(e) && s.height == menu_h(3)
+  @test rect(stop(3)).top == m[2] && rect(stop(3)).height == m[4] && under(rect(stop(3)))
+  @test rect(stop(2)).top == m[2] + m[4] && all(i -> under(rect(stop(i))), 1:2)
+  @test issorted([rect(stop(i)).top for i in 1:3], rev=true)
   @test place(before()) == b
   # Each row has a tag with the name of its level. The file's bytes are one level that shows in two ways, so its
-  # row has a tag for each, side by side. The tag of the window's level is filled.
-  @test [names(i) for i in 4:-1:1] == [["Graphics"], ["Symbols"], ["Text"], ["Hex", "Bits"]]
-  @test filled(4) && !any(filled, 1:3) && isempty(icons(K.describe(stop(4))))
+  # row has a tag for each, side by side. The tag of the view's level is filled. The tag of the level of the part
+  # under the caret has a ring round it, and that's the same tag.
+  @test [names(i) for i in 3:-1:1] == [["Graphics"], ["Text"], ["Hex", "Bits"]]
+  @test filled(3) && !any(filled, 1:2) && isempty(icons(K.describe(stop(3))))
+  @test ringed(3) && !any(ringed, 1:2)
   # Each tag is against its rung, and the widest row of tags is at the menu's left end
   ends(i) = begin
     laid = K.describe(K.describe(stop(i)), (s.width, 28px))
     t = laid_named(laid, "Tag")
     (t.left - laid.left, t.left + t.width - laid.left)
   end
-  @test all(i -> ends(i)[2] == s.width - K.MODE_W - K.TAG_LINK, 2:4) && ends(1)[1] == 0px
+  @test all(i -> ends(i)[2] == s.width - K.MODE_W - K.TAG_LINK, 2:3) && ends(1)[1] == 0px
   # The first way is nearest the rung, and the line from the rung runs on to the tag of the next way
   hex, bits, row = rect(tag(1, 1)), rect(tag(1, 2)), rect(stop(1))
   @test hex.left + hex.width == row.left + row.width - K.MODE_W - K.TAG_LINK
@@ -170,35 +184,48 @@ before() = rect(e.nodes[:levels_test])
   # The rungs are 4px apart. The tags hang from the rungs in the middles of the rows, and the six rungs between
   # those have no tag. The top row has the rungs that the picture has, where it has them, so nothing moves as the
   # menu opens. The ladder ends two rungs past the bottom rung with a tag too.
-  @test rungs(4) == [6px, 10px, 14px, 18px, 22px, 26px] && rungs(4)[1:K.RUNGS] == first.(picture())
-  @test rungs(3) == rungs(2) == [2px, 6px, 10px, 14px, 18px, 22px, 26px]
+  @test rungs(3) == [6px, 10px, 14px, 18px, 22px, 26px] && rungs(3)[1:K.RUNGS] == first.(picture())
+  @test rungs(2) == [2px, 6px, 10px, 14px, 18px, 22px, 26px]
   @test rungs(1) == [2px, 6px, 10px, 14px, 18px, 22px]
   shot("levels-page.png")
-  # The mouse is over the ladder. The window is at its level, so its tip says what the window shows, and what a click on it does.
-  @test K.stop_tip(e, 4) == "The window shows the graphics that the symbols make. A click goes down a level  ⌘E"
-  # The row under it is of the page's symbols, and the rows under that are of the file
-  @test K.stop_tip(e, 3) == "Go down a level, to the symbols of the part with the caret  ⌘E" == K.tip(mode())
-  @test K.stop_tip(e, 2) == "Go down 2 levels, to the file's text"
+  # The mouse is over the ladder. The view is at its level, so its tip says what the window shows, and what a click on it does:
+  # it takes only the part under the caret down, as ⌘E does.
+  @test K.stop_tip(e, 3) == "The window shows the graphics that the text makes. A click shows the text of the part with the caret  ⌘E"
+  @test K.tip(mode()) == "Show the text of the part with the caret  ⌘E"
+  # The row under it is of the file's text. A click takes the view there, and a right click only the part under the caret.
+  @test K.stop_tip(e, 2) == "Go down a level, to the file's text. A right click shows only the text of the part with the caret"
   # The row of the bytes says the way that they would show in, and the tag of each way says its own
-  @test K.stop_tip(e, 1) == "Go down 3 levels, to the file's bytes in hexadecimal" == K.way_tip(e, 1, 1)
-  @test K.way_tip(e, 1, 2) == "Go down 3 levels, to the file's bits"
-  # A click where the picture was goes down a level, as a click on the picture did
+  @test K.stop_tip(e, 1) == "Go down 2 levels, to the file's bytes in hexadecimal" == K.way_tip(e, 1, 1)
+  @test K.way_tip(e, 1, 2) == "Go down 2 levels, to the file's bits"
+  # A click where the picture was takes the part under the caret down a level, as a click on the picture did. The view stays.
   click(middle(m))
-  @test e.plain && e.buf.view == :markdown && K.level(e) == 3 && K.low(e) && w.focus === e
+  @test e.plain && e.buf.view == :markdown && K.level(e) == 3 && K.caret_level(e) == 2 && K.low(e) && w.focus === e
   @test slider() === l   # the mouse is still over it
-  # One level down of four, so the second rung of the ladder is coloured
-  @test icon() == "ladder" && rung() == 2
-  @test K.stop_tip(e, 4) == "Go up a level, to the graphics that the symbols make  ⌘E" == K.tip(mode())
-  @test K.stop_tip(e, 3) == "The window shows the symbols of the part with the caret"
+  # The view's tag is still the filled one, and no rung is coloured. The ring is round the tag of the text, and the
+  # rung of the text is hollow: the middle rung of the ladder, as the text is the middle level of three.
+  @test icon() == "ladder" && rung() === nothing && hollow() == 3 == K.level_rung(e, 2)
+  @test filled(3) && !filled(2) && ringed(2) && !ringed(3) && !ringed(1)
+  shot("levels-page-caret.png")
+  @test K.stop_tip(e, 3) == "The part with the caret shows its text. A click shows it as graphics again  ⌘E"
+  @test K.tip(mode()) == "Show the part with the caret as graphics again  ⌘E"
+  @test K.stop_tip(e, 2) == "The part with the caret shows its text. A click goes down a level, to the file's text"
   click(middle(m))
-  @test !e.plain && K.level(e) == 4
-  # A click on the row of the symbols goes down. Another does nothing, since the window is at its level.
+  @test !e.plain && K.level(e) == 3 && K.caret_level(e) == 3 && hollow() === nothing && ringed(3)
+  # A right click on the row of the text takes only the part under the caret there. Another does nothing, since it's there.
+  right(middle(rect(stop(2))))
+  @test e.plain && e.buf.view == :markdown && K.level(e) == 3 && K.caret_level(e) == 2 && w.focus === e
+  right(middle(rect(stop(2))))
+  @test e.plain && e.buf.view == :markdown && K.caret_level(e) == 2
+  # A right click on the top row brings it up again
+  right(middle(rect(stop(3))))
+  @test !e.plain && K.caret_level(e) == 3
+  # A part of a page has no bytes of its own to show, so a right click on the row of the bytes does nothing
+  right(middle(rect(tag(1, 1))))
+  @test !e.plain && e.buf.view == :markdown && K.caret_level(e) == 3
+  # A click on the top row brings up a part that a right click took down
+  right(middle(rect(stop(2))))
   click(middle(rect(stop(3))))
-  @test e.plain
-  click(middle(rect(stop(3))))
-  @test e.plain && K.level(e) == 3
-  click(middle(rect(stop(4))))
-  @test !e.plain
+  @test !e.plain && K.caret_level(e) == 3
   # The menu closes when the mouse leaves it, and goes once it has closed
   away()
   @test slider() === nothing
@@ -220,20 +247,24 @@ end
   # The text has no outline. While the menu is open, the ladder stays where it was, so the menu stays under the mouse.
   @test !K.outline_side(e) && slider() === l && place(rect(mode())) == was
   # The page's text is the file's lines as code, with their numbers. It's the same lines, with the caret where it was.
-  @test e.buf === b && b.view == :text && K.level(e) == 2 && K.numbered(b) && K.levels(e) == K.MD_LEVELS
+  # The part under the caret went down with the view.
+  @test e.buf === b && b.view == :text && K.level(e) == 2 && K.caret_level(e) == 2 && K.numbered(b) && K.levels(e) == K.MD_LEVELS
   @test b.lines == ["# Files", "", "Some **bold** words.", ""] && b.caret == (3, 2) && K.writes(b) && !K.dirty(b)
-  # Two levels down of four, so the fourth rung of the ladder is coloured
-  @test icon() == "ladder" && rung() == 4 && filled(2) && !any(filled, (1, 3, 4))
+  # One level down of three, so the middle rung of the ladder is coloured, and none is hollow. The tag of the text is filled, with the ring round it.
+  @test icon() == "ladder" && rung() == 3 && hollow() === nothing && filled(2) && !any(filled, (1, 3)) && ringed(2) && !ringed(3)
   @test K.stop_tip(e, 2) == "The window shows the file's text"
-  @test K.stop_tip(e, 3) == "Go up a level, to the symbols of the part with the caret"
   # ⌘E goes up to the graphics from any level under them
-  @test K.stop_tip(e, 4) == "Go up 2 levels, to the graphics that the symbols make  ⌘E" == K.tip(mode())
+  @test K.stop_tip(e, 3) == "Go up a level, to the graphics that the text makes  ⌘E" == K.tip(mode())
+  # The part under the caret is never over the view, so a right click on the top row does nothing
+  right(middle(rect(stop(3))))
+  @test b.view == :text && K.level(e) == 2 && K.caret_level(e) == 2
   shot("levels-md-text.png")
   # A change to the text is a change to the page. It isn't written to the file until the page writes it.
   K.edit!(b, (3, 0), (3, 0), "Very "); frames()
   @test K.dirty(b) && b.lines[3] == "Very Some **bold** words."
+  # A click on the top row takes the view up, and the part under the caret with it
   click(middle(rect(stop(3))))
-  @test b.view == :markdown && e.plain && K.level(e) == 3 && K.dirty(b) && b.lines[3] == "Very Some **bold** words."
+  @test b.view == :markdown && !e.plain && K.level(e) == 3 && K.caret_level(e) == 3 && K.dirty(b) && b.lines[3] == "Very Some **bold** words."
   # ⌘Z undoes it there, and ⌘⇧Z does it again
   K.undo!(b)
   @test b.lines[3] == "Some **bold** words."
@@ -242,31 +273,41 @@ end
   # The bytes are the file's, so the page writes its change first
   click(middle(rect(tag(1, 1))))
   @test b.view == :hex && K.level(e) == 1 && !K.dirty(b) && rung() == K.RUNGS && filled(1, 1) && !filled(1, 2)
+  @test ringed(1, 1) && !ringed(1, 2) && K.caret_level(e) == 1
   @test read(page, String) == "# Files\n\nVery Some **bold** words.\n"
   @test startswith(b.lines[1], "23 20 46 69 6c 65 73 0a")
   # The bits are the same level, so the same rung is coloured
   click(middle(rect(tag(1, 2))))
   @test b.view == :bits && K.level(e) == 1 && rung() == K.RUNGS && startswith(b.lines[1], "00100011 00100000")
-  @test filled(1, 2) && !filled(1, 1)
+  @test filled(1, 2) && !filled(1, 1) && ringed(1, 2) && !ringed(1, 1)
   shot("levels-md-bits.png")
-  # From the bytes, the page reads the file again, at the level that was clicked
+  # From the bytes, the page reads the file again, and all of it shows as graphics
   click(middle(rect(stop(3))))
-  @test b.view == :markdown && e.plain && K.level(e) == 3 && b.lines == ["# Files", "", "Very Some **bold** words.", ""] && !K.dirty(b)
+  @test b.view == :markdown && !e.plain && K.level(e) == 3 && b.lines == ["# Files", "", "Very Some **bold** words.", ""] && !K.dirty(b)
   # A step down to the bytes shows them as they last showed
   K.level!(e, 1); frames()
   @test b.view == :bits
   other()
-  @test b.view == :markdown && !e.plain && K.level(e) == 4
-  # A click on the top row from there goes down to the symbols, not to the text
-  click(middle(rect(stop(4))))
-  @test b.view == :markdown && e.plain
-  click(middle(rect(stop(4))))
-  @test !e.plain
+  @test b.view == :markdown && !e.plain && K.level(e) == 3
+  # A click on the top row from there takes the part under the caret down, not the view
+  click(middle(rect(stop(3))))
+  @test b.view == :markdown && e.plain && K.level(e) == 3 && K.caret_level(e) == 2
+  # With that part down, a click on the row of the text takes the view down to it
+  click(middle(rect(stop(2))))
+  @test b.view == :text && K.level(e) == 2 && K.caret_level(e) == 2
+  # And a click on the top row brings both up, though the part under the caret was down before
+  click(middle(rect(stop(3))))
+  @test b.view == :markdown && !e.plain && K.caret_level(e) == 3
+  # ⌘E takes the part under the caret down and up again, and the view stays
+  other()
+  @test e.plain && b.view == :markdown && K.level(e) == 3
+  other()
+  @test !e.plain && b.view == :markdown
   leave()
   # Once the menu has closed, the ladder of the text goes to the right end of the bar, as there's no outline
   K.level!(e, 2); frames(2)
   @test rect(mode()).left > 1000px - K.right_w(e)
-  K.level!(e, 4); frames(2)
+  K.level!(e, 3); frames(2)
   @test place(rect(mode())) == was
 end
 
@@ -282,12 +323,13 @@ end
   K.way!(e, 1, 1); frames()
   # Line 101 starts 550 bytes into the file, in line 35 of the bytes
   @test e.buf.view == :hex && top() == 35
-  K.level!(e, 4); frames()
-  @test e.buf.view == :markdown && top() in 99:101
-  K.level!(e, 2); frames()
   K.level!(e, 3); frames()
+  @test e.buf.view == :markdown && top() in 99:101
+  # The part under the caret goes down and up, and the page stays at its place
+  K.caret_level!(e, 2); frames()
   @test e.buf.view == :markdown && e.plain && top() in 99:101
-  K.level!(e, 4); frames()
+  K.level!(e, 3); frames()
+  @test !e.plain && top() in 99:101
   K.open!(e, page); frames(3)
 end
 
@@ -297,7 +339,7 @@ end
   away()
   # Half way through the closing, the menu is still there, shorter, and nothing in the bar has moved
   sleep(K.OPENS_IN / 2); frames()
-  full = menu_h(4)
+  full = menu_h(3)
   @test 0 < K.openness(l) < 1 && 28px < rect(l).height < full && dropped()
   @test place(before()) == b
   # The mouse comes back over it, and it opens again from there

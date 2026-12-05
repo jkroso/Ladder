@@ -697,7 +697,7 @@ try
     # The agent's pane and a card in the shape of a sheet of paper fit in 1200px, so the window stays as wide as it was
     @test K.AGENT_W + K.page_shape_wide(700px) + 2K.PAGE_CARD_GAP <= 1200px && wc.size[1] == 1200px
     # The table's text, a level down, has no outline either
-    K.level!(ec, 3)
+    K.level!(ec, 2)
     frames(wc, 3)
     @test ec.buf.view == :text && K.page_outline(ec) === nothing && K.right_view(ec) === nothing
     K.close_agent!(ec)

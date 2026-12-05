@@ -73,10 +73,12 @@ function file_line end
 #
 # A page is written in one of two ways. A click on the ladder in the
 # top bar changes from one to the other, and so does ⌘E. You can change the text in both.
-# The two are levels of abstraction. Plain text is the low level: the page's
-# symbols. Rich text is the high level: the graphics that the symbols make.
-# They're the two highest levels of a Markdown file. Under them are the file's
-# text, its bytes and its bits: see the top of code/levels_view.jl.
+# Both are the page at its highest level of abstraction, its graphics. They
+# differ in the level of the part under the caret. As rich text, that part is
+# graphics too. As plain text, it's a level down, at the text that makes it,
+# and the rest of the page is still graphics: see "the level of the part under
+# the caret" in code/levels_view.jl. Under the page are the file's text, as
+# lines of code, and its bytes: see the top of that file.
 #
 # As rich text, a line shows the way it reads: bold words are bold, and the
 # characters that make them bold don't show. A diagram shows as a diagram. A

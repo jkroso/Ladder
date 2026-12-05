@@ -67,7 +67,7 @@ marked() = "Rung" in box_names(K.level_picture(e.nodes[:mode]))
   K.full!(v, true); frames()
   offset = e.scroll.offset
   @test v.full && K.full_block(e) === v && w.focus === v.parts[:area]
-  @test K.tip(e.nodes[:mode]) == "Go down a level, to the symbols that make this  ⌘E"
+  @test K.tip(e.nodes[:mode]) == "Go down a level, to the text that makes this  ⌘E"
   shot("sketch-full.png")
   # The lines of the sketch fill the window as text, with the caret in them. Nothing else of the page shows, and no sidebar.
   mode()

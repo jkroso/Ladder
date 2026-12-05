@@ -522,13 +522,13 @@ end
   end
   picture() = box_names(K.level_picture(e.nodes[:mode]))
   @test "Ladder" in picture() && !("Rung" in picture())
-  @test K.tip(e.nodes[:mode]) == "Go down a level, to the symbols of the part with the caret  ⌘E"
+  @test K.tip(e.nodes[:mode]) == "Show the text of the part with the caret  ⌘E"
   click(w, e.nodes[:mode])
   @test e.plain
   frame(w)
-  # While it's down, the second rung of the ladder is coloured: the page is one level down of the Markdown file's five
-  @test "Ladder" in picture() && "Rung" in picture() && K.level_rung(e) == 2
-  @test K.tip(e.nodes[:mode]) == "Go up a level, to the graphics that the symbols make  ⌘E"
+  # While the part under the caret is down, the rung of its level is hollow, and none is coloured: the view is still at the highest level
+  @test "Ladder" in picture() && "Caret rung" in picture() && !("Rung" in picture()) && K.level_rung(e, K.caret_level(e)) == 3
+  @test K.tip(e.nodes[:mode]) == "Show the part with the caret as graphics again  ⌘E"
   # The mouse is still over the picture, so the menu of the levels has dropped down from it. Its top row is where the picture was.
   click(w, e.nodes[K.LEVELS_KEY].stops[end])
   @test !e.plain

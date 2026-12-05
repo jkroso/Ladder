@@ -1,18 +1,23 @@
 # The ladder in the top bar, and the menu of the levels
 #
-# A page shows at two levels of abstraction. The lower is its symbols: the
-# part with the caret shows the markup that the file holds. The higher is its
-# graphics: what the symbols make, like bold words, a table or a chart. See
-# "rich text and plain text" above for what each does. A Markdown file has
-# two levels under its page, as any file of text has: its text, which is
-# the page's lines as code, and its bytes. So it has four: Bytes, Text,
-# Symbols and Graphics. A level can show in more than one way: a file's bytes
-# show in hexadecimal or as bits. See "the ways of a level". The top bar of a document has a
+# A page's highest level of abstraction is its graphics: what its text makes,
+# like bold words, a table or a chart. A Markdown file has two levels under
+# that, as any file of text has: its text, which is the page's lines as code,
+# and its bytes. So it has three: Bytes, Text and Graphics. A level can show
+# in more than one way: a file's bytes show in hexadecimal or as bits. See
+# "the ways of a level". A page has two selections on those levels. One is the
+# level of the view as a whole. The other is the level of the part under the
+# caret, which can be a level under the view's: the page shows as graphics, and
+# the part with the caret shows the text that the file holds for it. See "the
+# level of the part under the caret", and "rich text and plain text" in rich.jl
+# for what shows then. The top bar of a document has a
 # ladder, which goes up and down those levels. At the highest level it's a
 # plain ladder. Under it, a rung of the ladder is coloured, to say how far
 # down the window is: the lower the level, the lower the rung, and at the
-# lowest level it's the bottom rung. A click on the ladder goes down a level
-# from the highest, and up to the highest from any other, and ⌘E does too.
+# lowest level it's the bottom rung. The rung of the part under the caret is a
+# hollow one while that part is under the view. A click on the ladder goes down a level
+# from the highest, and up to the highest from any other, and ⌘E does too. On a
+# page, the level that it goes down to is that of the part under the caret alone.
 # While a takeoff, a schedule or a sketch fills the window, the click goes
 # down to the lines that make it, and those lines fill the window as text. See
 # `page_level!`. A file of text that's only shown has two levels, and a JSON
@@ -38,8 +43,8 @@
 @use "../files/webpage_view" html_page
 @use "../files/pictures" pdf_page
 
-export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
-       LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
+export page_shows, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
+       LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, level_names, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
        shown_name, way_tip, tag_names, row_w, level_tag,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, LEVEL_ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
@@ -63,17 +68,21 @@ row on the picture, and its ladder has the picture's rungs where the picture
 has them, so nothing moves as it opens. The rails run on `RAIL_END` past the
 top rung and the bottom rung. Under the highest level, the rung of the level
 that the window is at is coloured, as the menu colours the rung of that
-level: see `level_rung`. At the highest level none is. The rungs are all the
+level: see `level_rung`. At the highest level none is. While the part
+under the caret is at a level under the window's, the rung of its level is
+hollow: see `caret_level`. The rungs are all the
 same width, as a level that shows in more than one way has its tags in the
 menu only.
 """
 level_picture(m::Mode) = begin
   e = editor(m)
   tall = mode_tall(m)
-  now = low(e) ? level_rung(e) : 0
+  at, c = level(e), caret_level(e)
+  now = at < length(levels(e)) ? level_rung(e) : 0
+  part = c !== nothing && c < at ? level_rung(e, c) : 0
   ladder = Stack(width(MODE_W), height(tall), Alignment.Center, name="Ladder",
     Box(width(MODE_W), height((RUNGS - 1) * RUNG_GAP + 2RAIL_END), rails(colours.dim)),
-    (rung_line(r == now, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP) for r in 1:RUNGS)...)
+    (rung_line(r == now, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP, hollow=r == part) for r in 1:RUNGS)...)
   Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
       name=low(e) ? "Plain text" : "Rich text", ladder)
 end
@@ -88,9 +97,12 @@ A rung of the ladder, `y` under the middle of the room that it's in. It's as
 wide as the rails are apart, from the outside of one to the outside of the
 other. It's 1 high, in the colour of the rails, or darker while `over`, the
 mouse is over its row. The rung of the window's level, `lit`, is 2 high, in
-the accent colour.
+the accent colour. The rung of the level of the part under the caret is
+`hollow` while that part is under the window's level: 4 high, with a line of
+the accent colour round it and nothing in it.
 """
-rung_line(lit, y=0px; over=false) =
+rung_line(lit, y=0px; over=false, hollow=false) =
+  hollow ? Box(width(8px), height(4px), offset_y=y, name="Caret rung", radius(1px), border(1px, :solid, colours.accent)) :
   Box(width(8px), height(lit ? 2px : 1px), offset_y=y, name=lit ? "Rung" : "",
       background(lit ? colours.accent : over ? colours.ink : colours.dim))
 
@@ -120,8 +132,10 @@ end
 # A block that the click makes fill the window again keeps the keyboard that it took
 # What shows the front matter, like the top of an email, keeps the keyboard, so the ladder stays its own
 onkey(m::Mode, ::KeyPress{Keys.mouse_left}) = (e = editor(m); level!(e); hush!(m); full_block(e) === nothing && head_in_charge(e) === nothing && focus(e); handled)
+# A right click on the picture does nothing, and the window under it shows no menu for it
+onkey(::Mode, ::KeyPress{Keys.mouse_right}) = handled
 # The tip says what a click does, as the count's tip does
-tip(m::Mode) = (e = editor(m); stop_tip(e, other_level(e)))
+tip(m::Mode) = step_tip(editor(m))
 
 "The ladder for the top bar. A document has one, and so have a file of text that's only shown and a file of Julia code. It's about the part of the page that the caret is in: see `level_part`."
 mode_part(e) = e.buf.view == :markdown || !isempty(file_views(e.buf)) || julia_file(e.buf) ? (node!(Mode, e, :mode),) : ()
@@ -181,7 +195,7 @@ end
 # see "what Julia code ran, down a level". The document answers for every
 # other part of a page, for a block that fills the window, and for a file. So
 # with the caret in a `julia` code block, the menu has the four levels of
-# that block, and with the caret in the page's text it has the four of the
+# that block, and with the caret in the page's text it has the three of the
 # Markdown file. A part gets levels of its own with a method of each of the
 # three functions.
 
@@ -191,17 +205,19 @@ const BYTES_AS = (:hex, :bits)   # how the page shows in each of `BYTE_WAYS`
 # The ways that the highest level of a JSON file and of a CSV file show, in the order of `TOP_WAYS`: as a tree, as a table and as a chart
 const JSON_WAYS = ("the tree of the file's values", "the file's values as a table", "the file's values as a chart")
 const TABLE_WAYS = ("the file's rows as a tree", "the file's table", "the file's table as a chart")
-const PAGE_LEVELS = ("the symbols of the part with the caret", "the graphics that the symbols make")
-const BLOCK_LEVELS = ("the symbols that make this", "the graphics that the symbols make")
-const MD_LEVELS = (FILE_LEVELS..., PAGE_LEVELS...)   # a Markdown file: its bytes, its text, then the two levels of its page
-const MD_VIEWS = (:bits, :hex, :text, :markdown)     # the ways that a Markdown file shows, from the lowest. Its bits and its bytes in hexadecimal are one level, and the page is two.
+const GRAPHICS = "the graphics that the text makes"
+# A page that's no file of its own shows as graphics, and only the part under its caret goes down to its text: see `caret_level`
+const PAGE_LEVELS = ("the text of the part with the caret", GRAPHICS)
+const BLOCK_LEVELS = ("the text that makes this", GRAPHICS)
+const MD_LEVELS = (FILE_LEVELS..., GRAPHICS)   # a Markdown file: its bytes, its text, then its page
+const MD_VIEWS = (:bits, :hex, :text, :markdown)     # the ways that a Markdown file shows, from the lowest. Its bits and its bytes in hexadecimal are one level.
 
 """
 True when `b` is a Markdown file on the Mac, at any of its levels: its page,
 its text, its bytes in hexadecimal or its bits. A page that isn't a file of
 its own, like one from a web server, an email or what an agent said, has only
-the two levels of a page. So has a page of the browser folder, which is a copy
-of a web page.
+the two levels of a page: see `PAGE_LEVELS`. So has a page of the browser
+folder, which is a copy of a web page.
 """
 md_file(b::Buffer) = b.view in MD_VIEWS && ismarkdown(b.path) && isfile(b.path) && !in_browser(b.path) && !is_reply(b.path)
 const LEVELS_KEY = :levels
@@ -244,7 +260,7 @@ level!(e::Editor, i::Int) = (level!(level_part(e), i); e)
 levels(d::Document) = begin
   e = editor(d)
   b = e.buf
-  full_block(e) === nothing || return BLOCK_LEVELS
+  page_shows(e) || return BLOCK_LEVELS
   md_file(b) && return MD_LEVELS
   views = file_views(b)
   isempty(views) && return PAGE_LEVELS
@@ -258,6 +274,17 @@ levels(d::Document) = begin
         pdf_page(b) ? "the PDF editor for the file" : "the file's table"
   # A file of bytes with a view of its own has no text level
   Tuple(v == :file ? top : v == :text ? FILE_LEVELS[2] : FILE_LEVELS[1] for v in level_views(views))
+end
+
+"""
+True when the window shows the page or the file itself, and no block of it
+fills the window: neither as graphics, nor as the lines that make it, which
+are the two levels of such a block. See `lower!`.
+"""
+page_shows(e) = begin
+  full_block(e) === nothing || return false
+  kept = state_of(e, LoweredState).kept
+  !(kept !== nothing && e.plain && kept.path == e.buf.path && !e.buf.fixed)
 end
 
 "The way that each level of a file shows first, from the lowest, for a file that shows in the ways `views`. Its bits are at the level of its bytes: see `ways`."
@@ -274,34 +301,86 @@ bytes_as(e) = (s = state_of(e, BytesWay); bytes_page(e.buf) && (s.view = e.buf.v
 level(d::Document) = begin
   e = editor(d)
   b = e.buf
-  full_block(e) === nothing || return 2
-  # A Markdown file's page is its two highest levels
-  md_file(b) && return b.view == :markdown ? (e.plain ? 3 : 4) : b.view == :text ? 2 : 1
+  # A block that fills the window is graphics, and its lines that fill the window are its text
+  page_shows(e) || return full_block(e) === nothing ? 1 : 2
+  # A Markdown file's page is its highest level, whatever the part under the caret shows: see `caret_level`
+  md_file(b) && return b.view == :markdown ? 3 : b.view == :text ? 2 : 1
   views = level_views(file_views(b))
-  isempty(views) && return e.plain ? 1 : 2
+  # A page that's no file always shows as graphics. An email with HTML shows as it was sent or as plain text.
+  isempty(views) && return sent_html(e) !== nothing && e.plain ? 1 : 2
   something(findfirst(==(b.view == :bits ? :hex : b.view), views), length(views))
 end
 
+# The part under the caret goes with the view. So the level that the view is at already still takes that part up to it.
 level!(d::Document, i::Int) = begin
   e = editor(d)
-  i == level(d) && return d
+  i == level(d) && something(caret_level(d), i) == i && return d
   b = e.buf
   # The bytes show as they last did: see `ways`
   bytes = bytes_as(e)
-  if full_block(e) === nothing && md_file(b)
+  if page_shows(e) && md_file(b)
     i <= 2 && (md_level!(e, i == 1 ? bytes : :text); return d)
-    # The page has two levels, so it goes to the other one
+    # The page shows already, so only the part under the caret is under it, and comes up
     b.view == :markdown && (page_level!(e); return d)
-    # Up to the page, which shows at the level that was clicked, at the same place in the file
-    plain!(e, i == 3, hold=false)
+    # Up to the page, all of it as graphics, at the same place in the file
+    plain!(e, false, hold=false)
     md_level!(e, :markdown)
     return d
   end
   views = level_views(file_views(b))
-  # A page has two levels, so it goes to the other one
-  isempty(views) ? page_level!(e) : file_level!(e, views[i] == :hex ? bytes : views[i])
+  isempty(views) || (file_level!(e, views[i] == :hex ? bytes : views[i]); return d)
+  # A block that fills the window goes to the lines that make it, and those go back into the block. A page that's no file
+  # has no text for the view to go down to, so only the part under its caret goes to level 1, and comes up again at level 2.
+  (!page_shows(e) || (i == 1) != e.plain) && page_level!(e)
   d
 end
+
+# --- the level of the part under the caret ------------------------------------------------------------
+#
+# A page has two selections on its levels. One is the level of the view as a
+# whole, which `level` gives. The other is the level of the part under the
+# caret, which can be a level under that: the page shows as graphics, and the
+# run of text or the block that the caret is in shows the text that makes it.
+# See "rich text and plain text" in rich.jl for what shows then.
+# `caret_level(node)` gives that level, or nothing for a part of the window
+# with one selection, like a file's table, a block of Julia code or a block that fills the window.
+# `caret_level!(node, i)` takes only the part under the caret to level `i`.
+# The selection stays on its level when the caret moves: each part that the
+# caret goes into shows at that level. It's never over the level of the view,
+# and it goes down with the view. A part of a page has no bytes of its own to
+# show, so by itself it goes no lower than the text: see `caret_levels`.
+# In the menu, the tag of the view's level is filled, and the tag of the level
+# of the part under the caret has a line round it. A click on a row takes both
+# to its level, and a right click takes only the part under the caret there.
+# ⌘E and a click on the ladder in the top bar take the part under the caret
+# down a level and up again: see `level!(e)`.
+
+caret_level(node::SemanticUI) = nothing
+caret_level!(node::SemanticUI, i::Int) = node
+"The levels that the part under the caret of `node` can go to by itself, from the lowest, or `()` when it can't leave the level of the view"
+caret_levels(node::SemanticUI) = ()
+
+# The window answers with the part that the top bar asks, as it does with its levels
+caret_level(e::Editor) = caret_level(level_part(e))
+caret_level!(e::Editor, i::Int) = (caret_level!(level_part(e), i); e)
+caret_levels(e::Editor) = caret_levels(level_part(e))
+
+# A page has the second selection. A block that fills the window has none, a file that isn't a page has none, and an
+# email with HTML has none: its lower level is the whole email as plain text.
+caret_level(d::Document) = begin
+  e = editor(d)
+  b = e.buf
+  page_shows(e) || return nothing
+  md_file(b) && return b.view == :markdown && e.plain ? 2 : level(d)
+  isempty(file_views(b)) && sent_html(e) === nothing ? (e.plain ? 1 : 2) : nothing
+end
+
+# While the view is at its highest level, the part under the caret is there or a level under it
+caret_levels(d::Document) = (n = length(levels(d)); caret_level(d) !== nothing && level(d) == n ? (n - 1, n) : ())
+
+# The part under the caret is at one of two levels, so it goes to the other. Lines of a block that fill the window go back
+# into the block that way too: see `page_level!`.
+caret_level!(d::Document, i::Int) = (i in caret_levels(d) && i != caret_level(d) && page_level!(editor(d)); d)
 
 # --- the ways of a level ---------------------------------------------------------------------------
 #
@@ -334,7 +413,7 @@ way!(e::Editor) = (i = level(e); n = length(ways(e, i)); n > 1 && way!(e, i, mod
 ways(d::Document, i::Int) = begin
   e = editor(d)
   b = e.buf
-  full_block(e) === nothing || return ()
+  page_shows(e) || return ()
   i == 1 && (md_file(b) || :bits in file_views(b)) && return BYTE_WAYS
   i > 1 && top_ways(b) && i == length(levels(d)) && return json_page(b) ? JSON_WAYS : TABLE_WAYS
   ()
@@ -418,8 +497,16 @@ md_level!(e, view::Symbol) = begin
   e
 end
 
-"The level that ⌘E goes to: one down from the highest level, and the highest level from any other"
+"The level that ⌘E goes to: one down from the highest level, and the highest level from any other. On a page, it's only the part under the caret that goes down: see `level!(e)`."
 other_level(node) = (n = length(levels(node)); level(node) == n ? n - 1 : n)
+
+"""
+What a click on the row of level `i` of the menu does: the view goes to that
+level, and the part under the caret with it. The top row lies where the
+picture in the top bar is. So while all the window is at the highest level, a
+click on it does what a click on the picture does, and ⌘E: see `level!(e)`.
+"""
+click!(e, i::Int) = (n = length(levels(e)); i == n == level(e) && something(caret_level(e), n) == n ? level!(e) : level!(e, i))
 
 """
 The level that a click on the row of level `i` goes to: its own level. The
@@ -443,6 +530,7 @@ stop_tip(e, i::Int) = begin
   ls === SENT_LEVELS && i == now == 2 && (why = sent_problem(e)) !== nothing && return why
   # The stop of the other level of an email with HTML says plainly what a click on it shows
   ls === SENT_LEVELS && i != now && return (i == 2 ? "Show HTML email" : "Show plain text email") * hint(e, :plain)
+  (words = caret_tip(e, i)) === nothing || return words
   to = click_level(e, i)
   shows = "The window shows $(shown_name(e, now))"
   to == now && return shows
@@ -450,6 +538,37 @@ stop_tip(e, i::Int) = begin
   go = "$(to > now ? "up" : "down") $(steps == 1 ? "a level" : "$steps levels")"
   words = i == now ? "$shows. A click goes $go" : "Go $go, to $(shown_name(e, to))"
   to == other_level(e) ? words * hint(e, :plain) : words
+end
+
+"""
+What the tip of the row of level `i` says on a page whose view is at its
+highest level, or nothing when the row's tip is as that of any other part:
+see `stop_tip`. A page has a second selection, the level of the part under
+the caret, and the two highest rows say what a click does to it. The row
+under the highest also says what a right click does. A page that's no file
+has no text for its view to go down to, so a click on that row takes only the
+part under the caret there.
+"""
+caret_tip(e, i::Int) = begin
+  c, n = caret_level(e), length(levels(e))
+  (c === nothing || level(e) < n || i < n - 1) && return nothing
+  apart = "The part with the caret shows its text"
+  i == n && return c == n ? "The window shows $(shown_name(e, n)). A click shows the text of the part with the caret" * hint(e, :plain) :
+                            "$apart. A click shows it as graphics again" * hint(e, :plain)
+  md_file(e.buf) || return c == n ? step_tip(e) : apart
+  c == n ? "Go down a level, to $(shown_name(e, i)). A right click shows only the text of the part with the caret" :
+           "$apart. A click goes down a level, to $(shown_name(e, i))"
+end
+
+"""
+What the tip of the ladder in the top bar says: what a click on it does, and
+⌘E. On a page whose view is at its highest level, that's to the part under
+the caret alone.
+"""
+step_tip(e) = begin
+  c, n = caret_level(e), length(levels(e))
+  (c === nothing || level(e) < n) && return stop_tip(e, other_level(e))
+  (c == n ? "Show the text of the part with the caret" : "Show the part with the caret as graphics again") * hint(e, :plain)
 end
 
 "What level `i` of the part that the top bar asks shows, or would show, as the tips say it. A level with more than one way shows in the way that it last did."
@@ -550,8 +669,8 @@ end
 
 "A short name for each level, for its row of the menu"
 const SHORT_NAMES = Dict(
-  "the symbols of the part with the caret" => "Symbols", "the graphics that the symbols make" => "Graphics",
-  "the symbols that make this" => "Symbols", "the file's bits" => "Bits", "the file's bytes in hexadecimal" => "Hex",
+  "the text of the part with the caret" => "Text", GRAPHICS => "Graphics",
+  "the text that makes this" => "Text", "the file's bits" => "Bits", "the file's bytes in hexadecimal" => "Hex",
   "the file's text" => "Text", "the tree of the file's values" => "Tree", "the file's table" => "Table",
   "the file's values as a table" => "Table", "the file's values as a chart" => "Chart", "the file's rows as a tree" => "Tree",
   "the file's table as a chart" => "Chart",
@@ -579,6 +698,8 @@ const TAG_TEXT = 12px   # the size of the names on the tags
 const TAG_H = 20px      # how high a tag is
 const TAG_PAD = 8px     # the room between a tag's edge and its name, at each end
 const TAG_LINK = 6px    # how long the line from a tag to its rung is
+const RING_W = 2px      # how wide the line round the tag of the level of the part under the caret is
+const RING_GAP = 2px    # how wide the gap between that line and what fills the tag is
 
 """
 The shadow under the strip of the ladder in the menu, which lifts the menu
@@ -640,6 +761,7 @@ rails(colour) =
 
 # A click on the menu outside its rows does nothing, and the picture under the menu doesn't get it
 onkey(l::Levels, ::KeyPress{Keys.mouse_left}) = (l.pressed = 0; handled)
+onkey(::Levels, ::KeyPress{Keys.mouse_right}) = handled
 onmouse(l::Levels, ev::MouseMove) = (drag!(l, ev); handled)
 
 """
@@ -678,12 +800,15 @@ on `RAIL_END` past those, as the picture's do: the top row of the menu is
 the picture with more under it. The ladder has the fine lines of the
 picture's, and its rails are where the picture's are. The tag of the window's level is filled with the accent
 colour, with its name in the medium weight, and its rung is coloured. The
+tag of the level of the part under the caret has a line round it, and its
+rung is hollow while that part is under the window's level: see `caret_level`. The
 mouse over a row makes its name and its rung darker, and its tag too.
 """
 describe(s::Stop) = begin
   e = editor(s)
   n = length(levels(e))
   here = s.level == level(e)
+  part = s.level == caret_level(e)
   over = ishovered(s)
   over || (s.quiet = false)
   tall = LEVEL_ROW_H
@@ -700,9 +825,9 @@ describe(s::Stop) = begin
   between = Any[k * RUNG_GAP for k in (s.level == n ? -past : -most):(s.level == 1 ? past : most) if k != 0]
   rung = Stack(width(MODE_W), height(tall), Alignment.Center,
     Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
-    (rung_line(false, y) for y in between)..., rung_line(here, over=over))
+    (rung_line(false, y) for y in between)..., rung_line(here, over=over, hollow=part && !here))
   link() = Box(width(TAG_LINK), height(1px), background(colours.line))
-  tags = many ? Iterators.flatten((w, link()) for w in reverse(s.ways)) : (level_tag(only(names), here, over), link())
+  tags = many ? Iterators.flatten((w, link()) for w in reverse(s.ways)) : (level_tag(only(names), here, over, ring=part), link())
   # The top row lies on the top bar. The words of the bar would show in the gaps between its tags, so the tags of a
   # level that shows in more than one way lie on the page's colour there.
   many && s.level == n && (tags = (Row(height(tall), Alignment.Center, background(colours.bg), name="Tags", tags...),))
@@ -714,12 +839,17 @@ end
 A tag of the menu with the name `words`. The tag of what the window shows,
 `here`, is filled with the accent colour, with its name in the medium weight.
 The mouse `over` it makes it and its name darker. It's as wide as its name
-needs, or `wide`.
+needs, or `wide`. The tag of the level of the part under the caret has a
+`ring`: a line of the accent colour round it, a little way off its edge.
 """
-level_tag(words, here, over; wide=tag_w(words, here ? "Medium" : "")) = begin
+level_tag(words, here, over; ring=false, wide=tag_w(words, here ? "Medium" : "")) = begin
   weight = here ? "Medium" : ""
-  Box(width(wide), height(TAG_H), radius(TAG_H / 2), Alignment.Center, tag_shadow(), name="Tag",
-      background(here ? colours.accent : over ? colours.hover : colours.float), border(1px, :solid, here ? colours.accent : colours.line),
+  fill = here ? colours.accent : over ? colours.hover : colours.float
+  # The ring is a shadow with no blur, RING_W wider than the tag all round. The tag's edge is the gap between the two:
+  # the page's colour round a filled tag, so the ring shows apart from the fill.
+  edge = ring ? border(RING_GAP, :solid, here ? colours.bg : fill) : border(1px, :solid, here ? colours.accent : colours.line)
+  Box(width(wide), height(TAG_H), radius(TAG_H / 2), Alignment.Center, ring ? shadow(0, 0, 0, colours.accent, spread=RING_W) : tag_shadow(),
+      name="Tag", background(fill), edge,
     Box(width(measure(menu_face(weight), words) + 1px), label(words, TAG_TEXT, color=here ? colours.float : over ? colours.ink : colours.dim, weight=weight)))
 end
 
@@ -734,7 +864,7 @@ describe(w::Way) = begin
   w.way <= length(names) || return Box(width(0px), height(0px))
   mine = w.way == way(e, w.level)
   over = ishovered(w) || (mine && ishovered(s) && !any(ishovered, s.ways))
-  level_tag(names[w.way], mine && w.level == level(e), over, wide=tag_w(names[w.way], "Medium"))
+  level_tag(names[w.way], mine && w.level == level(e), over, ring=mine && w.level == caret_level(e), wide=tag_w(names[w.way], "Medium"))
 end
 
 cursor(::Way) = :hand
@@ -742,7 +872,7 @@ cursor(::Way) = :hand
 "Show the level of `w` in its way, and give the page the keyboard, as `go!` of its row does. A click on the tag of what the window shows does what a click on its row does."
 go!(w::Way) = begin
   e = editor(w)
-  (w.level, w.way) == (level(e), way(e, w.level)) ? level!(e, click_level(e, w.level)) : way!(e, w.level, w.way)
+  (w.level, w.way) == (level(e), way(e, w.level)) ? click!(e, w.level) : way!(e, w.level, w.way)
   w.quiet = true
   hide_tooltip!(window_of(w))
   full_block(e) === nothing && head_in_charge(e) === nothing && focus(e)
@@ -771,7 +901,7 @@ cursor(::Stop) = :hand
 "Go to the level that a click on `s` goes to, and give the page the keyboard. A block that fills the window again keeps the keyboard that it took, and so does what shows the front matter, like the top of an email."
 go!(s::Stop) = begin
   e = editor(s)
-  level!(e, click_level(e, s.level))
+  click!(e, s.level)
   s.quiet = true
   hide_tooltip!(window_of(s))
   full_block(e) === nothing && head_in_charge(e) === nothing && focus(e)
@@ -783,6 +913,23 @@ onkey(s::Stop, ::KeyPress{Keys.mouse_left}) = begin
   l.pressed, l.way = s.level, 0
   go!(s)
 end
+
+"""
+Take only the part under the caret to level `i`, as a right click on `row`
+does, a row of the menu or a tag of one. The view stays at its level. A row
+that the part under the caret can't go to by itself does nothing.
+"""
+part_to!(row, i::Int) = begin
+  e = editor(row)
+  caret_level!(e, i)
+  row.quiet = true
+  hide_tooltip!(window_of(row))
+  full_block(e) === nothing && head_in_charge(e) === nothing && focus(e)
+  handled
+end
+
+onkey(s::Stop, ::KeyPress{Keys.mouse_right}) = part_to!(s, s.level)
+onkey(w::Way, ::KeyPress{Keys.mouse_right}) = part_to!(w, w.level)
 
 onmouse(s::Stop, ev::MouseMove) = begin
   drag!(s.parent::Levels, ev) && return handled
@@ -822,15 +969,15 @@ end
 
 # A takeoff, a schedule or a sketch that fills the window is graphics, so the
 # window is at the high level then, whatever level the page under it is at,
-# and the top bar shows the ladder. Going down from there shows the symbols
-# that make the block: the lines of the block fill the window as text, with
+# and the top bar shows the ladder. Going down from there shows the text
+# that makes the block: the lines of the block fill the window as text, with
 # nothing else of the page and no sidebar, and the caret stays in them. Going
 # up again makes the block fill the window again. Esc puts the lines back
 # among the lines of the page, as it puts a block that fills the window back
 # in the page.
 
-"True when `node` shows under its highest level. For the window, that's the part that the top bar asks: a page shows its symbols and no block fills the window, a file shows its bytes, or its text when it has a tree or a table, or the Julia code with the caret shows under the value of what ran."
-low(node) = level(node) < length(levels(node))
+"True when `node`, or the part under its caret, shows under its highest level. For the window, that's the part that the top bar asks: the part of a page with the caret shows its text and no block fills the window, a file shows its bytes, or its text when it has a tree or a table, or the Julia code with the caret shows under the value of what ran."
+low(node) = min(level(node), something(caret_level(node), level(node))) < length(levels(node))
 
 "The language of the block that `v` is the view of, or nothing"
 block_lang(v) = findfirst(T -> (T isa Type && v isa T) || (T isa BlockKind && T.view isa Type && v isa T.view), BLOCKS)
@@ -840,10 +987,19 @@ block_lang(v::ViewBlock) = v.lang
 "The first and the last line of the block that `v` is the view of, or nothing"
 block_span(b::Buffer, v) = (lang = block_lang(v); lang === nothing ? nothing : block_lines(b, lang, v.n))
 
-"Go to the level that ⌘E goes to, of the part that the top bar asks: down from the highest level, or up to it again"
-level!(e::Editor) = level!(e, other_level(e))
+"""
+Go to the level that ⌘E goes to, of the part that the top bar asks: down from
+the highest level, or up to it again. On a page whose view is at its highest
+level, only the part under the caret goes down, and the view stays: see
+`caret_level`. From any lower level, the view goes up, and that part with it.
+"""
+level!(e::Editor) = begin
+  n, c = length(levels(e)), caret_level(e)
+  c === nothing && return level!(e, other_level(e))
+  level(e) == n == c ? caret_level!(e, n - 1) : level!(e, n)
+end
 
-"Take a page to the other of its two levels: down from graphics to the symbols that make them, or up again. A Markdown file's levels under its page are `md_level!`'s."
+"Take the part under the caret of a page to the other of its two levels: down from graphics to the text that makes them, or up again. A block that fills the window goes down to its lines. A Markdown file's levels under its page are `md_level!`'s."
 page_level!(e) = begin
   v = full_block(e)
   v === nothing || return lower!(e, v)
