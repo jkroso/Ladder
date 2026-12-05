@@ -44,8 +44,10 @@ locate(e, (x, y)) = begin
     g = it.content
     # A table that's wider than the page's text sticks out left of the text, so a point there is in the table
     g.left < 0px && (dx = x - e.origin[1])
-    # The row and the column under the point
-    r = something(findfirst(r -> dy < it.top + cell_origin(g, r, 1)[2] + g.heights[r], eachindex(g.rows)), length(g.rows))
+    # The row and the column under the point. A cell's text is in the middle of its row, so a row's bottom is
+    # not its first cell's top and its height: under a tall row whose first cell is short, that's in the next row.
+    bottom(r) = TABLE_GAP + g.head + 1px * r + sum(g.heights[1:r], init=0px)
+    r = something(findfirst(r -> dy < it.top + bottom(r), eachindex(g.rows)), length(g.rows))
     c = something(findlast(c -> dx >= cell_origin(g, r, c)[1], eachindex(g.widths)), 1)
     cells = g.cells[r]
     isempty(cells) && return line_end(e.buf, g.rows[r])

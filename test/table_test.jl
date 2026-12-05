@@ -82,3 +82,28 @@ end
     @test reach(g.flows[r][c]) <= g.widths[c] - K.CELL_X + 0.5px
   end
 end
+
+@testset "a click goes to the row under it, even under a tall row whose first cell is short" begin
+  # The table of tools in a page about heat loss. Its second row is four lines tall, but its first cell is one line,
+  # in the middle of the row. A click on the last row put the caret in the second row.
+  e, w = window("""
+    | Tool | What it is | Why not first |
+    | --- | --- | --- |
+    | EnergyPlus | The standard program for building energy. It models the sun on every surface, the ground and real weather files. | It is a large install, and each run needs a long input file. |
+    | ISO 52016-1 | The standard hourly method, which is simpler than EnergyPlus. | It needs the layers of each wall, roof and floor, which a plan does not have yet. A wall model could replace the "one lump" here later. |
+    | ModelingToolkit | The open Julia library under Dyad. | It is heavy for a linear model, as above. |
+    """)
+  it = K.item(e, 1)
+  g = it.content
+  @test g isa K.Grid && length(g.rows) == 4
+  # The first cell of the second row of tools is shorter than its row
+  @test K.tall(g.flows[3][1]) < g.heights[3] / 2
+  # A point near the top or the bottom of each cell is on that cell's row
+  for r in eachindex(g.rows), c in eachindex(g.widths)
+    x = e.origin[1] + K.cell_origin(g, r, c)[1] + 4px
+    top = e.origin[2] + it.top + K.TABLE_GAP + g.head + 1px * r + sum(g.heights[1:r-1], init=0px)
+    for y in (top + 3px, top + g.heights[r] - 3px)
+      @test K.locate(e, (x, y))[1] == g.rows[r]
+    end
+  end
+end
