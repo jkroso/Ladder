@@ -1195,6 +1195,8 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
   end
   # A file that's only shown takes the commands that don't change it. Its text can be selected, copied and searched.
   if readonly(b) && K != Keys.escape
+    # A page that changes its file itself, like a database's, takes back its own changes
+    command in (:undo, :redo) && (o = page_object(e); o !== nothing && page_undo!(e, o, command == :redo)) && return (touch!(e); nothing)
     kind == :window || (kind == :look && b.view != :file) || return nothing
   end
   if K == Keys.escape && finding(e) && unmodified(w)

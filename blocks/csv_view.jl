@@ -63,7 +63,8 @@
 
 export FILE_ROWS, FILE_BYTES, HEAD_H, CELL_PAD, SHEET_LINE, SHEET_ROUND, SHEET_ABOVE, WIDEST_CELL,
        FEW_VALUES, SHEET_MENU_W, SHEET_KEY, DASH_W, FileSheet, cell_face, file_sheet, KIND_ROWS,
-       spread!, ranged, worth, typed_worth, values_of, in_order, sheet_rows!, sheet_top, shown_cell,
+       spread!, ranged, worth, typed_worth, values_of, in_order, sheet_rows!, sought, sought_key, sheet_top, shown_cell,
+       row_total, rows_note, show_rows!, cell_end, row_lit, peek_link!, leave_row!, fixed_cell, row_menu, hover_cell!,
        sheet_part!, current_sheet!, sheet_of, database_sheet!, database_things, DB_CHOSEN, chosen_table, new_row, blank_row, sheet_view, cell_layer, SheetFrame,
        SheetHead, SheetMenu, SheetOrder, SheetValue, SheetAction, KIND_ICONS, ORDER_WORDS,
        close_sheet_menu!, table_edits, table_look, table_level!, sheet_edits, sheet_whole,
@@ -97,7 +98,7 @@ mutable struct FileSheet
   filters::Dict{Int,String}        # the words that a column's cells must have, for each column that has some
   picks::Dict{Int,Set{String}}     # the values that show, for each column whose menu lists its values and has some ticked
   sought::Any                      # what the rows were last found for: the order, and what each column keeps
-  found::Vector{Int}               # the rows that show, in the order that they show in. Row 1 is the headings.
+  found::AbstractVector{Int}       # the rows that show, in the order that they show in. Row 1 is the headings.
   values::Dict{Int,Any}            # each column's values with how many rows have each, or nothing when it has more than FEW_VALUES
   asking::Int                      # the column whose menu is open, or 0
   was::Any                         # what that column kept when its menu opened, which esc puts back
@@ -115,6 +116,10 @@ mutable struct FileSheet
   input::Any                       # the field that changes it
   right::Vector{Bool}              # for each column, whether its text is at the right of its cells: see `rightward`
   above::px                        # the room over the table for what the page shows there, like the names of a database's tables
+  draft::Dict{Int,String}          # what's typed in each column of a new row of a database's table, before the row goes in the database
+  seeking::Any                     # what a database is finding the rows for in the background, and the task that finds them, or nothing
+  hover::Any                       # the cell of a column of links that the mouse is on, since when, and whether its card shows, or nothing
+  marked::Any                      # the rowid of the row that a link went to, and when, or nothing
 end
 
 # The look of a table of rows: a CSV file's table, and the table of a filter or
@@ -186,10 +191,10 @@ sheet_of(t::Csvs.Table, at, old; places=UnitRange{Int}[], mark=',') = begin
   s = FileSheet(t, at, natural, copy(natural), 0px, nothing, Dict{Int,String}(), Dict{Int,Set{String}}(), nothing, Int[],
                 Dict{Int,Any}(), 0, nothing, nothing, Dict{Any,Any}(), 0px, Dict{Tuple{Int,Int},Tuple{px,String}}(),
                 Csvs.kinds(sample), Csvs.dayfirsts(sample), Dict{Int,Tuple{String,String}}(), nothing, places, mark, nothing, nothing,
-                rightward(rows), old isa FileSheet ? old.above : 0px)
+                rightward(rows), old isa FileSheet ? old.above : 0px, Dict{Int,String}(), nothing, nothing, nothing)
   if old isa FileSheet
-    # The fields of the menus and of a cell are kept, and so is the cell that's being changed
-    s.field, s.upto, s.input, s.editing = old.field, old.upto, old.input, old.editing
+    # The fields of the menus and of a cell are kept, and so is the cell that's being changed, with what's typed in a new row
+    s.field, s.upto, s.input, s.editing, s.draft, s.marked = old.field, old.upto, old.input, old.editing, old.draft, old.marked
     if !isempty(rows) && !isempty(old.table.rows) && length(old.table.rows[1]) == length(rows[1])
       s.sort, s.filters, s.picks, s.bounds, s.across = old.sort, old.filters, old.picks, old.bounds, old.across
       s.asking, s.was, s.parts = old.asking, old.was, old.parts
@@ -271,10 +276,13 @@ The values of column `c` of `s`, each with how many rows have it, in the order
 that the column puts them in. It's nothing when the column has more than
 `FEW_VALUES` different values.
 """
-values_of(s::FileSheet, c::Int) = get!(s.values, c) do
+values_of(s::FileSheet, c::Int) = get!(() -> values_of(s, s.table.rows, c), s.values, c)
+
+"The values of column `c` of the rows `rows` of `s`, with how many rows have each: see `values_of`"
+values_of(s::FileSheet, rows::AbstractVector, c::Int) = begin
   counts = Dict{String,Int}()
-  for r in 2:length(s.table.rows)
-    value = s.table.rows[r][c]
+  for r in 2:length(rows)
+    value = rows[r][c]
     counts[value] = get(counts, value, 0) + 1
     length(counts) > FEW_VALUES && return nothing
   end
@@ -286,10 +294,11 @@ The text of the least and of the greatest value in column `c` of `s`, as the
 file writes them, or "" when it has none. The fields of the column's menu show
 them before you type.
 """
-extent(s::FileSheet, c::Int) = begin
+extent(s::FileSheet, c::Int) = extent(s, s.table.rows, c)
+extent(s::FileSheet, rows::AbstractVector, c::Int) = begin
   lo = hi = nothing
-  for r in 2:length(s.table.rows)
-    text = s.table.rows[r][c]
+  for r in 2:length(rows)
+    text = rows[r][c]
     v = worth(s, c, text)
     v === nothing && continue
     (lo === nothing || v < lo[1]) && (lo = (v, text))
@@ -326,10 +335,17 @@ between its two values, in the order of the column that's chosen. When they
 change, a page that was scrolled down the table goes back to the top of the
 table.
 """
-sheet_rows!(e, s::FileSheet) = begin
-  s.sought !== nothing && s.sought[1] == s.sort && s.sought[2] == s.filters && s.sought[3] == s.picks && s.sought[4] == s.bounds && return s.found
-  key = (s.sort, copy(s.filters), Dict(c => copy(p) for (c, p) in s.picks), copy(s.bounds))
-  rows = s.table.rows
+sheet_rows!(e, s::FileSheet) = sheet_rows!(e, s, s.table.rows)
+
+"True when the rows of `s` that show were found for the order and what each column keeps now"
+sought(s::FileSheet) = s.sought !== nothing && s.sought[1] == s.sort && s.sought[2] == s.filters && s.sought[3] == s.picks && s.sought[4] == s.bounds
+"What the rows of `s` are found for: the order, and what each column keeps"
+sought_key(s::FileSheet) = (s.sort, copy(s.filters), Dict(c => copy(p) for (c, p) in s.picks), copy(s.bounds))
+
+"The rows of `s` that show, from its rows `rows`, which a CSV file's table has in memory: see `sheet_rows!`"
+sheet_rows!(e, s::FileSheet, rows::AbstractVector) = begin
+  sought(s) && return s.found
+  key = sought_key(s)
   words = [(c, lowercase(w)) for (c, w) in s.filters]
   ranges = [(c, typed_worth(s, c, a), typed_worth(s, c, z, last=true)) for (c, (a, z)) in s.bounds]
   between(r, (c, lo, hi)) = (lo === nothing && hi === nothing) ||
@@ -381,7 +397,12 @@ end
 # A SQLite database holds tables, and its page shows one of them as a CSV
 # file's table shows: database_view.jl draws the names of the tables over it.
 # The table's rows are read from the database, and again when the database
-# changes. Ladder only reads a database, so its table has no fields to type in.
+# changes. A table with rowids, which most are, can have millions of rows, so
+# its page reads only the rows that show, and SQLite sorts and finds the rows of
+# the whole table (see "the rows of a big table" in database.jl). Its cells
+# change as a CSV file's do: database_view.jl says how. A view, and a table
+# without rowids, show their first `FILE_ROWS` rows, which their page sorts
+# and finds as a CSV file's, and are only shown.
 
 "The table or the view that the page of each database shows, by the database's path, when one was chosen"
 const DB_CHOSEN = Dict{String,String}()
@@ -416,9 +437,8 @@ end
 
 """
 The table of the database that `v` shows: the rows of the table or the view
-that's chosen, as `FILE_ROWS` of them at most. It's read again when the
-database changes. Another table starts in the table's own order, with all of
-its rows showing.
+that's chosen. It's read again when the database changes. Another table starts
+in the table's own order, with all of its rows showing.
 """
 database_sheet!(v) = begin
   things, problem = database_things(v.path)
@@ -427,9 +447,30 @@ database_sheet!(v) = begin
   v.table isa FileSheet && v.table.at == at && return v.table::FileSheet
   # The same table, read again after a change, keeps its order and what it shows
   old = v.table isa FileSheet && v.table.at isa Tuple && length(v.table.at) == 3 && v.table.at[3] == name ? v.table : nothing
-  got = isempty(name) ? (rows=Vector{String}[], more=false, problem=problem) : Databases.rows(v.path, name; most=FILE_ROWS)
-  t = isempty(got.problem) ? Csvs.Table(got.rows, Csvs.numbers(got.rows), got.more, "") : Csvs.nothing_to_show(got.problem)
+  shape = isempty(name) ? nothing : try Databases.shape(v.path, name) catch; nothing end
+  rows = nothing
+  if shape !== nothing && !isempty(shape.rowid)
+    # Until the database finds them again, the rows that showed show in their places
+    was = old isa FileSheet && old.table.rows isa Databases.Fetched ? old.table.rows : nothing
+    rows = try Databases.Fetched(v.path, shape; ids=was === nothing ? nothing : copy(was.ids)) catch; nothing end
+  end
+  t = if rows !== nothing
+    Csvs.Table(rows, Csvs.numbers(rows), false, "")
+  else
+    got = isempty(name) ? (rows=Vector{String}[], more=false, problem=problem) : Databases.rows(v.path, name; most=FILE_ROWS)
+    isempty(got.problem) ? Csvs.Table(got.rows, Csvs.numbers(got.rows), got.more, "") : Csvs.nothing_to_show(got.problem)
+  end
   s = sheet_of(t, at, old)
+  if rows !== nothing
+    s.sought, s.found = nothing, 2:length(rows)
+    # The rowid by another name has more digits further down than in the first rows
+    c = findfirst(c -> Databases.rowid_alias(shape, c), shape.columns)
+    if c !== nothing
+      most = try Databases.last_rowid(v.path, shape) catch; 0 end
+      s.natural[c] = max(s.natural[c], min(measure(cell_face(), string(most)) + 2CELL_PAD, WIDEST_CELL))
+      s.wide = 0px
+    end
+  end
   v.table isa FileSheet && (s.above = v.table.above)
   v.table = s
 end
@@ -437,8 +478,12 @@ end
 "True when a new row is being written after the last row of `s`"
 new_row(s::FileSheet) = s.editing !== nothing && s.editing[1] > length(s.table.rows)
 
-"True when the table of `v` shows an empty row after its last, to write a new row in: it has only its headings, and it changes its file"
-blank_row(v, s::FileSheet) = new_row(s) || (length(s.table.rows) == 1 && sheet_edits(v) && sheet_whole(v))
+"""
+True when the table of `v` shows an empty row after its last, to write a new
+row in: it has only its headings, and it changes its file. A new row of a
+database's table that the database refused shows until it's taken back.
+"""
+blank_row(v, s::FileSheet) = new_row(s) || !isempty(s.draft) || (length(s.table.rows) == 1 && sheet_edits(v) && sheet_whole(v))
 
 """
 The table of the CSV file that `v` shows, or nothing when the file has no
@@ -457,9 +502,9 @@ sheet_view(v, e, note) = begin
       values_of(s, c) === nothing && keep!(s, c, cell_text(s.field))
   end
   found = sheet_rows!(e, s)
-  n, total = length(found), length(s.table.rows) - 1
-  held = s.table.more ? "the first $(commas(total)) rows" : "$(commas(total)) row$(total == 1 ? "" : "s")"
-  note(n < total || narrowed(s) ? "$(commas(n)) of $held" : held)
+  held = s.table.rows
+  n, total = length(found), row_total(held)
+  note(rows_note(s, held, n))
   wide = e.width - 2SHEET_LINE   # the room inside the line round the table
   spread!(s, wide)
   room = sum(s.widths, init=0px)
@@ -470,14 +515,19 @@ sheet_view(v, e, note) = begin
   into = e.scroll.offset - sheet_top(s)   # how far the top of the window is past the top of the table
   lo = clamp(floor(Int, (into - HEAD_H) / ROW_H) - 4, 0, shown)
   hi = min(shown, lo + ceil(Int, h / ROW_H) + 8)
+  show_rows!(held, @view found[lo+1:min(hi, n)])
   plain = cell_face()
   line = border(TABLE_LINE, :solid, colours.line)
   # A number is at the right of its cell
-  cell(r, c, w) = Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true,
-                      (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())...,
-                      Box(cell_label(r <= length(s.table.rows) ? shown_cell(s, r, c, w - 2CELL_PAD, plain) : "", plain)))
-  row(k) = (r = k <= n ? found[k] : length(s.table.rows) + 1;
-    Row(fixed(room), height(ROW_H), Alignment.Start, [cell(r, c, w) for (c, w) in enumerate(s.widths)]...))
+  # A new row of a database's table shows what's typed in it. What shows at the end of a cell takes room from its text.
+  cell(r, c, w) = (after = cell_end(v, held, r, c);
+    Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true,
+        (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())...,
+        Box(cell_label(r <= length(held) ? shown_cell(s, r, c, w - 2CELL_PAD - (isempty(after) ? 0px : 20px), plain) : get(s.draft, c, ""), plain)),
+        after...))
+  row(k) = (r = k <= n ? found[k] : length(held) + 1;
+    Row(fixed(room), height(ROW_H), Alignment.Start, (row_lit(s, held, r) ? (background(colours.select),) : ())...,
+        [cell(r, c, w) for (c, w) in enumerate(s.widths)]...))
   none = shown == 0 && total > 0 ? (Box(fixed(min(room, wide)), height(2ROW_H), label("No row has what the headings keep.", 12px, color=colours.dim)),) : ()
   rows = Column(fixed(room), Alignment.Start, background(colours.float),
                 spacer(HEAD_H + ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (shown - hi)), none...)
@@ -492,8 +542,30 @@ sheet_view(v, e, note) = begin
   table = Stack(fixed(room), Alignment.Start, rows, over_rows..., Box(Alignment.Start, offset_y=stick, heads), over_heads...)
   frame = sheet_part!(() -> SheetFrame(of=v), v, :frame)
   frame.wide, frame.inside = e.width, Box(Alignment.Start, offset_x=-s.across, table)
+  peek_link!(v, held)
   frame
 end
+
+"How many rows the table of the rows `rows` has, under its headings"
+row_total(rows::AbstractVector) = length(rows) - 1
+
+"What the top bar says of the rows `rows` of `s`, when `n` of them show: how many show, of how many"
+rows_note(s::FileSheet, rows::AbstractVector, n) = begin
+  total = row_total(rows)
+  held = s.table.more ? "the first $(commas(total)) rows" : "$(commas(total)) row$(total == 1 ? "" : "s")"
+  n < total || narrowed(s) ? "$(commas(n)) of $held" : held
+end
+
+# What a table of rows that its page has in memory, like a CSV file's, does in each frame. A database's big table
+# reads the rows that show, lights the row that a link went to, and shows the card of the row that a link points at.
+"Have the rows of `rows` that `shown` names ready to show"
+show_rows!(rows::AbstractVector, shown) = nothing
+"What shows at the end of the cell in row `r`, column `c` of the table of `v`, after its text"
+cell_end(v, rows::AbstractVector, r, c) = ()
+"True when row `r` of the table of `s` is lit, as a row that a link went to is"
+row_lit(s::FileSheet, rows::AbstractVector, r) = false
+"Show the card of what the cell under the mouse points at, in the table of `v`, or take it away"
+peek_link!(v, rows::AbstractVector) = nothing
 
 "The field of the cell of `s` that's being changed, where the cell is in the table, or nothing when the cell doesn't show"
 cell_layer(v, s::FileSheet, found, stick) = begin
@@ -516,6 +588,10 @@ end
 
 describe(f::SheetFrame) = Row(fixed(f.wide), Alignment.Start, padding(SHEET_LINE), clip_x=true, name="Table frame", detach!(f.inside))
 cursor(::SheetFrame) = :arrow
+# A database's table does something with the cell that the mouse is on: see `hover_cell!`
+onmouse(f::SheetFrame, ev::MouseMove) = (f.of.table isa FileSheet && hover_cell!(f.of, f.of.table.table.rows, ev.window); nothing)
+"Note the cell of the table of `v`, with the rows `rows`, that the mouse is on in the window `w`, for a table that does something with it"
+hover_cell!(v, rows::AbstractVector, w) = nothing
 
 # The rows of the table have square ends, so the page's colour goes over what of them is outside the
 # round corners. The line goes round on top of that.
@@ -791,8 +867,13 @@ table_level!(e, view::Symbol) = begin
   e
 end
 
-"True when the table of `v` changes its file: the page shows the table of a CSV file that the page changes"
-sheet_edits(v) = (b = editor(v).buf; b.path == v.path && b.view == :file && table_text(b) && !b.fixed && v.table isa FileSheet)
+"""
+True when the table of `v` changes its file: the page shows the table of a CSV
+file that the page changes, or a table of a database that Ladder can change
+"""
+sheet_edits(v) = (b = editor(v).buf; b.path == v.path && b.view == :file && v.table isa FileSheet && sheet_edits(v, v.table.table.rows))
+"True when the table of `v`, with the rows `rows` that a CSV file's table has in memory, changes its file"
+sheet_edits(v, rows::AbstractVector) = (b = editor(v).buf; table_text(b) && !b.fixed)
 
 "True when the table of `v` has every row of its file, so a row can go after the last and a column can be added or taken away"
 sheet_whole(v) = v.table isa FileSheet && !v.table.table.more
@@ -809,8 +890,15 @@ edit_cell!(v, r, c) = begin
   end_edit!(v)
   sheet_edits(v) || return handled
   s = v.table::FileSheet
+  rows = s.table.rows
+  # A new row of a database's table goes in the database when the field leaves it
+  r > length(rows) || leave_row!(v, rows)
+  s = v.table::FileSheet
+  rows = s.table.rows
+  r > length(rows) + 1 && (r = length(rows) + 1)
+  fixed_cell(v, rows, r, c) && return handled
   f = cell_field!(v)
-  fill_cell!(f, r <= length(s.table.rows) ? s.table.rows[r][c] : "")
+  fill_cell!(f, r <= length(rows) ? rows[r][c] : get(s.draft, c, ""))
   s.editing = (r, c)
   show_cell!(v, r, c)
   focus(f)
@@ -832,21 +920,34 @@ stop_edit!(v; keep=true) = begin
   s = v.table
   (s isa FileSheet && s.editing !== nothing) || return v
   end_edit!(v; keep)
+  # Esc in a new row of a database's table takes the whole row back
+  keep || empty!(s.draft)
+  leave_row!(v, s.table.rows)
   focus(editor(v))
   v
 end
+
+"""
+Put the new row that's typed in the table of `v`, with its rows `rows`, in its
+file, now that the field has left the row. A CSV file's new row is in the
+file's lines as soon as you type in it, so this does nothing for one. It gives
+false when the row couldn't go in, so the field stays in the row.
+"""
+leave_row!(v, rows::AbstractVector) = true
+
+"True when the cell in row `r`, column `c` of the table of `v` can't be changed, like a cell of bytes, which says why"
+fixed_cell(v, rows::AbstractVector, r, c) = false
 
 """
 Write `text` in the cell in row `r`, column `c` of the table of `v`, in the
 page's lines. A row after the last is a new row, which goes in the file when
 `text` has something in it.
 """
-put_cell!(v, r, c, text) = begin
-  sheet_edits(v) || return v
+put_cell!(v, r, c, text) = (sheet_edits(v) && put_cell!(v, (v.table::FileSheet).table.rows, r, c, String(strip(text))); v)
+put_cell!(v, ::AbstractVector, r, c, text) = begin
   e = editor(v)
   b = e.buf
   s = current_sheet!(v, e)
-  text = String(strip(text))
   if r <= length(s.lines)
     s.table.rows[r][c] == text && return v
     at = s.lines[r]
@@ -872,8 +973,8 @@ add_line!(b::Buffer, i, text) = i < length(b.lines) ? table_edit!(b, (i + 1, 0),
                                                       table_edit!(b, (i, length(b.lines[i])), (i, length(b.lines[i])), "\n" * text)
 
 "Take away row `r` of the table of `v`, and the lines that it's on"
-delete_row!(v, r) = begin
-  sheet_edits(v) || return v
+delete_row!(v, r) = (sheet_edits(v) && delete_row!(v, (v.table::FileSheet).table.rows, r); v)
+delete_row!(v, ::AbstractVector, r) = begin
   e = editor(v)
   b = e.buf
   s = current_sheet!(v, e)
@@ -888,8 +989,8 @@ delete_row!(v, r) = begin
 end
 
 "Add a row with nothing in it over row `r` of the table of `v`, or under it with `below`, and open the field of its first cell"
-add_row!(v, r, below) = begin
-  sheet_edits(v) || return v
+add_row!(v, r, below) = sheet_edits(v) ? add_row!(v, (v.table::FileSheet).table.rows, r, below) : v
+add_row!(v, ::AbstractVector, r, below) = begin
   e = editor(v)
   b = e.buf
   s = current_sheet!(v, e)
@@ -918,7 +1019,8 @@ each_row!(v, f) = begin
 end
 
 "Add a column with no name after column `c` of the table of `v`, and open the field of its heading"
-add_column!(v, c) = begin
+add_column!(v, c) = add_column!(v, (v.table::FileSheet).table.rows, c)
+add_column!(v, ::AbstractVector, c) = begin
   mark = (v.table::FileSheet).mark
   each_row!(v, row -> Csvs.with_new_cell(row, mark, c, ""))
   sheet_rows!(editor(v), v.table::FileSheet)
@@ -926,7 +1028,8 @@ add_column!(v, c) = begin
 end
 
 "Take away column `c` of the table of `v`"
-delete_column!(v, c) = (mark = (v.table::FileSheet).mark; each_row!(v, row -> Csvs.without_cell(row, mark, c)))
+delete_column!(v, c) = delete_column!(v, (v.table::FileSheet).table.rows, c)
+delete_column!(v, ::AbstractVector, c) = (mark = (v.table::FileSheet).mark; each_row!(v, row -> Csvs.without_cell(row, mark, c)))
 
 """
 Scroll the page, and the table sideways, so that the cell in row `r`, column
@@ -979,16 +1082,21 @@ end
 "The menu of a row of a CSV file's table"
 const ROW_MENU = ["Add Row Above", "Add Row Below", "-", "Delete Row"]
 
+"The menu of a row of a table with the rows `rows`. A database's rows have no place of their own, so a new row goes after the last."
+row_menu(rows::AbstractVector) = ROW_MENU
+
 onkey(f::SheetFrame, ev::KeyPress{Keys.mouse_right}) = begin
   v = f.of
   sheet_edits(v) || return nothing
   at = cell_at(v, ev.window.mouse[1], ev.window.mouse[2])
   stop_edit!(v)
-  (at === nothing || !(2 <= at[1] <= length((v.table::FileSheet).table.rows))) && return handled
+  rows = (v.table::FileSheet).table.rows
+  (at === nothing || !(2 <= at[1] <= length(rows))) && return handled
   r = at[1]
-  act(i...) = (item = get(ROW_MENU, last(i), "");
-               item == "Delete Row" ? delete_row!(v, r) : item in ("Add Row Above", "Add Row Below") ? add_row!(v, r, item == "Add Row Below") : nothing)
-  system_menu(ev.window, ROW_MENU, act) || drawn_menu!(ev.window, ROW_MENU, act)
+  menu = row_menu(rows)
+  act(i...) = (item = get(menu, last(i), "");
+               item == "Delete Row" ? delete_row!(v, r) : item in ("Add Row Above", "Add Row Below", "Add Row") ? add_row!(v, r, item != "Add Row Above") : nothing)
+  system_menu(ev.window, menu, act) || drawn_menu!(ev.window, menu, act)
   handled
 end
 
@@ -1006,12 +1114,13 @@ next_cell(v, r, c, way) = begin
   wide = length(s.widths)
   way == :right && c < wide && return (r, c + 1)
   way == :left && c > 1 && return (r, c - 1)
-  order = [1; found]
-  k = findfirst(==(r), order)
+  # The headings are before the first row that shows
+  k = r == 1 ? 0 : findfirst(==(r), found)
   k === nothing && return nothing
   step = way in (:down, :right) ? 1 : -1
   col = way == :right ? 1 : way == :left ? wide : c
-  1 <= k + step <= length(order) && return (order[k+step], col)
+  k + step == 0 && return (1, col)
+  1 <= k + step <= length(found) && return (found[k+step], col)
   step == 1 && sheet_whole(v) && s.sort === nothing && !narrowed(s) && return (length(s.table.rows) + 1, col)
   nothing
 end
@@ -1022,6 +1131,13 @@ edit_on!(v, way) = begin
   (s isa FileSheet && s.editing !== nothing) || return nothing
   r, c = s.editing
   end_edit!(v)
+  # A new row of a database's table goes in the database when the field leaves it, and is then the last row
+  rows = s.table.rows
+  if r > length(rows) && !isempty(s.draft) && (way in (:up, :down) || (way == :right && c == length(s.widths)) || (way == :left && c == 1))
+    leave_row!(v, rows) || return edit_cell!(v, r, c)
+    s = v.table::FileSheet
+    r = length(s.table.rows)
+  end
   next = next_cell(v, r, c, way)
   next === nothing ? focus(editor(v)) : edit_cell!(v, next...)
   handled
@@ -1196,6 +1312,7 @@ onblur(f::CellField, from) = begin
   s = f.of.table
   (from === f.sub && s isa FileSheet && s.editing !== nothing) || return nothing
   end_edit!(f.of)
+  leave_row!(f.of, s.table.rows)
   handled
 end
 

@@ -340,6 +340,7 @@ that covers the page's space (see `page_covers`) leaves it room, and any other
 page gets narrower beside it, as a folder in a repository does.
 """
 page_side(e, o) = nothing
+page_undo!(e, o, again::Bool) = false
 
 """
 Take a step back in what `page_view` gives for `o`, before the window shows the

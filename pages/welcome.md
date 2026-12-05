@@ -1365,7 +1365,13 @@ To choose a file, use Insert > Load. The block that it adds lists the folders an
 
 A SQLite database is a file that holds tables. Many apps keep their data in one. Its name ends in `.db`, `.sqlite`, `.sqlite3` or `.db3`. Open [shop.db](shop.db) to see one. The names of its tables are at the top of its page. Click a name to see the rows of that table. A view is a query that the database keeps with a name, and it has an eye beside its name. Click a heading to sort the rows or to show only some of them, as in a CSV file.
 
-Ladder only reads a database. It never changes one. When an app changes it, the table shows the new rows.
+You change a database's table as you change a CSV file. Click a cell and type. The change goes in the database when the cell's field closes. Return in the last row opens a new row, which goes in when you leave it. Right-click a row to add a row or to delete it. A heading's menu renames, adds and deletes a column. ⌘Z takes back a change, and ⌘⇧Z makes it again.
+
+When SQLite refuses a change, a message says why, and nothing changes. An example is a row with no name, where the table needs one. Ladder doesn't change a view, a cell of bytes, or a database that your Mac won't let it change. A database like that has a lock in the top bar. When an app changes a database, the table shows the new rows.
+
+The customer of an order in [shop.db](shop.db) points at a row of customers. Put the mouse on it to see that row. Click the arrow beside it to go to the row. Diagram, after the names of the tables, shows how the tables link. The button at the right of the top bar shows what a table is made of: its columns and their types, its keys, its links, its indexes and its triggers.
+
+A table can have millions of rows. Ladder reads only the rows that show, and SQLite sorts and finds the rows of the whole table.
 
 A filter or a load block reads a table of a database. Its `at` line names the table. With no `at` line, it reads the first table.
 

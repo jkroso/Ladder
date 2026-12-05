@@ -14,6 +14,7 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        more_words, name_row!, own_button, stop_choosing!, theme!, turn!, works_here, step!, locked, asks,
        add_to_favourites!, page_covers, remove_from_favourites!, choices_for, typed_as, put_back!, runs_at_once,
        sidenote, worded, matter_view, on_own_page, table_view, web_kind, table_item, page_side, page_outline, side_name, side_icon,
+       shows_lock, page_undo!,
        page_back!, wide_words, chip_click, chip_kind, chip_start, look!, look_of, put_look!, shown_at, drag!,
        hint, head_in_charge, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
        page_bottom, holds_words, move!, open_palette!, show_code!,
@@ -268,6 +269,17 @@ function side_name end
 
 "The icon of the button that shows and hides the panel at the right of the page of `o`"
 function side_icon end
+
+"True when the top bar shows a lock for the page of `o`, a file or a folder that's only shown: one that you can't change"
+function shows_lock end
+
+"""
+Take back the last change that the page of `o` made to its file, or with
+`again`, make again the last change that was taken back, for ⌘Z and ⌘⇧Z.
+True when the page did, and false when it has no change of its own to take
+back, so the page's text takes it back, as it does a change to its lines.
+"""
+function page_undo! end
 
 "Take a step back in what `page_view` gives for `o`, before the window shows the file that showed before"
 function page_back! end

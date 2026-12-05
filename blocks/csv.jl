@@ -31,8 +31,8 @@ const MOST_ROWS = 5_000         # under the row of names
 const MOST_BYTES = 4_000_000    # a longer file is read this far
 
 "The table that a file holds"
-struct Table
-  rows::Vector{Vector{String}}   # the text of each cell. The first row has the names of the columns.
+struct Table{R<:AbstractVector{Vector{String}}}
+  rows::R                        # the text of each cell. The first row has the names of the columns. A database's big table reads its rows as they show.
   numbers::Vector{Bool}          # true for each column that holds numbers
   more::Bool                     # the file has rows after these
   problem::String                # why there's no table to show, or ""
