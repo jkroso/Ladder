@@ -12,13 +12,14 @@
 # and those lines fill the window as text. See `page_level!`. A file of text
 # that's only shown has three levels, and a JSON file and a CSV file have
 # four. Julia code has four of its own, and while the caret is in a `julia`
-# code block the picture is about that block. While the mouse is over the
-# picture, it opens into a slider with a stop for each level. See "the slider
-# of the levels".
+# code block the picture is about that block. A tag on the picture says which
+# level the window is at: 0 at the highest, -1 one level down, and so on. While
+# the mouse is over the picture, a slider with a stop for each level drops
+# down from it. See "the slider of the levels".
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! sync_mouse! SVGPath Icon icon_cache
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! sync_mouse! SVGPath Icon icon_cache popup! close_popup! popups
 @use "../markdown" words
 @use "../blocks/sheet" parts
 @use "../base" exports...
@@ -34,7 +35,7 @@
 
 export MODE_W, TITLE_ROOM, SNAKE, snake, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
        LEVELS_KEY, STOP_W, TRACK_W, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
-       slide!, openness, slider_w, slider_grown, track, go!, plain!, low, block_lang, block_span, page_level!,
+       slide!, openness, slider_h, drop!, level_tag, tagged, TAG_H, track, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
@@ -62,28 +63,44 @@ snake() = begin
 end
 
 describe(m::Mode) = begin
-  e = editor(m)
   ishovered(m) || (m.quiet = false)
-  l = slide!(m)
-  # While the slider is open, and while it opens out or closes, it's what shows here. It's a part of the row of
-  # the top bar, so the parts before it move aside as it opens, and come back as it closes.
-  (l.open || openness(l) > 0) && return Box(height(mode_tall(m)), name="Levels", l)
+  drop!(m, slide!(m))
   level_picture(m)
 end
 
 "How tall `m` and its slider are: 28px in the top bar, or as tall as the buttons of the page's own toolbar while it's there"
 mode_tall(m::Mode) = crumb_in_page(editor(m)) ? m.tall : 28px
 
-"The picture that `m` shows while its slider is closed: the ladder at the highest level, and the snake under it"
+"The picture that `m` shows in the top bar: the ladder at the highest level, and the snake under it, with the tag of the level"
 level_picture(m::Mode) = begin
   e = editor(m)
-  Box(width(MODE_W), height(mode_tall(m)), radius(6px), Alignment.Center, name=low(e) ? "Plain text" : "Rich text",
-      background(ishovered(m) ? colours.hover : clear),
-    # Both are drawn for a square 16 wide, so at this size their lines are on whole pixels
-    Icon(low(e) ? snake() : "ladder", size=16px, color=colours.dim))
+  tall = mode_tall(m)
+  tagged(Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
+           # Both are drawn for a square 16 wide, so at this size their lines are on whole pixels
+           Icon(low(e) ? snake() : "ladder", size=16px, color=colours.dim)),
+         level_tag(e), MODE_W, tall, name=low(e) ? "Plain text" : "Rich text")
 end
 
+"""
+The words of the tag of the level that the window is at: 0 at the highest
+level, and one less for each level down from there, like −1 and −2. The minus
+is a real minus sign, as wide as a plus.
+"""
+level_tag(e) = (k = level(e) - length(levels(e)); k == 0 ? "0" : "\u2212$(-k)")
+
+"`picture`, which is `wide` and `tall`, with the tag `words` on its lower right corner. `name` names the whole."
+tagged(picture, words, wide, tall; name="") =
+  Stack(width(wide), height(tall), Alignment.Start, name=name, picture,
+    Box(width(wide), height(tall), Alignment.End, padding(0px, 1px, 2px, 0px), name="Tag", tag_pill(words, colours.dim)))
+
+"The tag `words` on its own, filled with `fill`"
+tag_pill(words, fill) =
+  Box(height(TAG_H), padding(3px, 0px), radius(TAG_H / 2), Alignment.Center, background(fill),
+    label(words, 8px, color=colours.bg, weight="Bold"))
+
 cursor(::Mode) = :hand
+# The picture's tip is at its left, as the tips of the stops are, so it never covers the slider that drops down from it
+onmouse(m::Mode, ev::MouseMove) = (m.quiet || show_tooltip!(ev.window, tip_label(tip(m)), m.rect..., placement=:left, gap=6px); nothing)
 # A block that the click makes fill the window again keeps the keyboard that it took
 # What shows the front matter, like the top of an email, keeps the keyboard, so the ladder stays its own
 onkey(m::Mode, ::KeyPress{Keys.mouse_left}) = (e = editor(m); level!(e); hush!(m); full_block(e) === nothing && head_in_charge(e) === nothing && focus(e); handled)
@@ -116,18 +133,18 @@ end
 # table. Julia code has four, in a file or in a `julia` code block of a page,
 # and they're levels of what the code comes to when it runs: its assembly,
 # its LLVM code, its inferred code, and its value.
-# So while the mouse is over the picture in the top bar, the picture opens out
-# into a slider. The snake is at the slider's low end and the ladder is at its
-# high end, and each is the stop of its level. Each level between those two
-# has a dot between them. The stop of the level that the window shows is lit.
-# The slider takes the picture's place in the top bar, so the buttons and
-# words before it move to the left as it opens, and come back as it closes.
-# It covers none of them.
+# So while the mouse is over the picture in the top bar, a slider drops down
+# from it, over the page. Up is the higher level: the ladder is at the
+# slider's top and the snake is at its bottom, and each is the stop of its
+# level. Each level between those two has a dot between them. The stop of the
+# level that the window shows is lit, and has the tag that the picture has.
+# The slider floats over the bar and the page, so nothing in the bar moves.
 #
 # A click on a stop goes to its level, and so does a drag along the slider.
-# The slider opens out to the left, so the ladder stays under the mouse. A
-# click on the ladder while the window is at the highest level goes one level
-# down, and a click on the snake while it's at the lowest goes one level up.
+# The ladder lies where the picture is, so it's under the mouse as the slider
+# drops down from there. A click on the ladder while the window is at the
+# highest level goes one level down, and a click on the snake while it's at
+# the lowest goes one level up.
 # So with two levels, a click on the picture still goes to the other level.
 # ⌘E goes one level down from the highest level, and to the highest level
 # from any other. The tip of a stop says what a click on it does.
@@ -148,9 +165,10 @@ const FILE_LEVELS = ("the file's bits", "the file's bytes in hexadecimal", "the 
 const PAGE_LEVELS = ("the symbols of the part with the caret", "the graphics that the symbols make")
 const BLOCK_LEVELS = ("the symbols that make this", "the graphics that the symbols make")
 const LEVELS_KEY = :levels
-const STOP_W = 24px      # the room of the dot of a level between the two ends, with the line that goes through it
-const TRACK_W = 14px     # the line between the two ends, when there's no level between them
-const OPENS_IN = 0.14    # seconds for the slider to open out from the picture
+const STOP_W = 24px      # how tall the dot of a level between the two ends is, with the line that goes through it
+const TRACK_W = 14px     # how long the line between the two ends is, when there's no level between them
+const OPENS_IN = 0.14    # seconds for the slider to drop down from the picture
+const TAG_H = 11px       # how tall the tag of the level is
 
 """
 The part of the window that the top bar asks for its levels: what shows the
@@ -255,10 +273,9 @@ end
 
 """
 Open the slider of the levels while the mouse is over `m`, the picture in the
-top bar, and close it when the mouse leaves. The slider takes the picture's
-place in the row of the top bar, with its high end where the picture was. It's
-a part of `m`, so the mouse is over `m` while it's over the slider. Returns the
-slider.
+top bar, and close it when the mouse leaves. The slider drops down from the
+picture, with its high end on the picture. It's a part of `m`, so the mouse
+is over `m` while it's over the slider. Returns the slider.
 """
 slide!(m::Mode) = begin
   e = editor(m)
@@ -276,37 +293,56 @@ slide!(m::Mode) = begin
   l
 end
 
-"How far the slider of the levels is open, from 0 for the picture to 1. It opens out quick at first, then slower, and closes the same way."
+"How far the slider of the levels is open, from 0 for the picture to 1. It drops down quick at first, then slower, and closes the same way."
 openness(l::Levels) = begin
   t = clamp((time() - l.since) / OPENS_IN, 0.0, 1.0)
   k = 1 - (1 - t)^2
   l.open ? l.from + (1 - l.from) * k : l.from * (1 - k)
 end
 
-"How wide the slider of `n` levels is when it's all the way open"
-slider_w(n) = 2MODE_W + (n == 2 ? TRACK_W : STOP_W * (n - 2))
+"How tall the stops of the slider of `n` levels are, all together, when the ends are each `tall`"
+slider_h(n, tall=28px) = 2tall + (n == 2 ? TRACK_W : STOP_W * (n - 2))
 
-"How much wider than the picture the slider of the levels is now: none while it's closed"
-slider_grown(e) = (l = get(e.nodes, LEVELS_KEY, nothing); l === nothing ? 0px : (slider_w(length(levels(e))) - MODE_W) * openness(l))
+"""
+Show the slider `l` under `m`, the picture in the top bar, while it's open and
+while it closes, and take it away once it has closed. It floats over the bar
+and the page, with its ladder where the picture is. Its edge is 1px round the
+stops, so it starts 1px above and to the left of the picture. It goes with the
+picture: when the picture goes out of sight, so does the slider.
+"""
+drop!(m::Mode, l::Levels) = begin
+  w = window_of(m)
+  w === nothing && return
+  shown = any(p -> p.key == LEVELS_KEY, popups(w))
+  if l.open || openness(l) > 0
+    # Centred under the picture, and moved up over it by as much as the picture is tall, with the 1px of the edge
+    shown || rect(m) === nothing ||
+      popup!(w, l, anchor=m, placement=:bottom, gap=-(mode_tall(m) + 1px), key=LEVELS_KEY, modal=false)
+  else
+    shown && close_popup!(w, LEVELS_KEY)
+  end
+  nothing
+end
 
 describe(l::Levels) = begin
   e = editor(l)
   n = length(levels(e))
   # A stop for each level. A page that fills the window with a block, or a file of another kind, can have a different number.
   length(l.stops) == n || (l.stops = Any[own!(l, Stop(level=i)) for i in 1:n])
-  # A line goes from the snake to the ladder. The stop of each level between them has its part of the line.
-  parts = n == 2 ? Any[l.stops[1], track(TRACK_W), l.stops[2]] : l.stops
-  full = slider_w(n)
-  time() - l.since < OPENS_IN && redraw_in!(l, 1/60)
-  # It opens out to the left from the picture, so the ladder stays where the picture was
-  wide = MODE_W + (full - MODE_W) * openness(l)
+  # A line goes down from the ladder to the snake. The stop of each level between them has its part of the line.
+  parts = n == 2 ? Any[l.stops[2], track(TRACK_W), l.stops[1]] : reverse(l.stops)
   tall = mode_tall(l.parent::Mode)
-  Row(fixed(wide), height(tall), radius(6px), Alignment.Start, background(colours.float), clip=true, name="Levels",
-    Box(Alignment.Start, offset_x=wide - full, Row(fixed(full), height(tall), Alignment.Center, parts...)))
+  full = slider_h(n, tall)
+  time() - l.since < OPENS_IN && redraw_in!(l, 1/60)
+  # It drops down from the picture, so the ladder stays where the picture is
+  now = tall + (full - tall) * openness(l)
+  Column(width(MODE_W + 2px), height(now + 2px), radius(7px), Alignment.Start, background(colours.float),
+         border(1px, :solid, colours.line), lifted, clip=true, name="Levels",
+    Column(fixed(MODE_W), height(preferred=full, grow=GrowType.None), Alignment.Center, parts...))
 end
 
-"A part of the line that the stops of the slider are on. With no width, it takes the room that it's given."
-track(wide=nothing) = Box(wide === nothing ? width(grow=grow) : width(wide), height(2px), background(colours.line))
+"A part of the line that the stops of the slider are on. With no length, it takes the room that it's given."
+track(long=nothing) = Box(width(2px), long === nothing ? height(grow=grow) : height(long), background(colours.line))
 
 # A click between two stops does nothing, and the picture under the slider doesn't get it
 onkey(l::Levels, ::KeyPress{Keys.mouse_left}) = (l.pressed = 0; handled)
@@ -338,13 +374,17 @@ describe(s::Stop) = begin
   tint = here ? colours.active : over ? colours.hover : clear
   tall = mode_tall(s.parent.parent::Mode)
   # The two ends are the snake and the ladder. Both are drawn for a square 16 wide, so at this size their lines are on whole pixels.
-  s.level in (1, length(levels(e))) &&
-    return Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(tint), name="Stop",
-             Icon(s.level == 1 ? snake() : "ladder", size=16px, color=here ? colours.ink : colours.dim))
-  # A level between the ends is a dot on the line: bigger and darker for the level that the window is at
-  d = here ? 10px : over ? 8px : 6px
-  Row(fixed(STOP_W), height(tall), Alignment.Center, name="Stop",
-    track(), Box(width(d), height(d), radius(d / 2), background(here ? colours.ink : over ? colours.dim : colours.marker)), track())
+  # The end that the window is at has the tag of its level on its corner, as the picture has.
+  if s.level in (1, length(levels(e)))
+    stop = Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(tint), name="Stop",
+               Icon(s.level == 1 ? snake() : "ladder", size=16px, color=here ? colours.ink : colours.dim))
+    return here ? tagged(stop, level_tag(e), MODE_W, tall) : stop
+  end
+  # A level between the ends is a dot on the line, bigger for the mouse. The level that the window is at has the tag of its level in place of its dot.
+  d = over ? 8px : 6px
+  mark = here ? Box(name="Tag", tag_pill(level_tag(e), colours.ink)) :
+                Box(width(d), height(d), radius(d / 2), background(over ? colours.dim : colours.marker))
+  Column(fixed(MODE_W), height(STOP_W), Alignment.Center, name="Stop", track(), mark, track())
 end
 
 cursor(::Stop) = :hand
@@ -365,7 +405,8 @@ onmouse(s::Stop, ev::MouseMove) = begin
   drag!(s.parent::Levels, ev) && return handled
   r = rect(s)
   (s.quiet || r === nothing) && return handled
-  show_tooltip!(ev.window, tip_label(stop_tip(editor(s), s.level)), r.left, r.top, r.width, r.height, placement=:bottom, gap=6px)
+  # The tip is at the left, so it covers none of the stops under this one
+  show_tooltip!(ev.window, tip_label(stop_tip(editor(s), s.level)), r.left, r.top, r.width, r.height, placement=:left, gap=6px)
   handled
 end
 

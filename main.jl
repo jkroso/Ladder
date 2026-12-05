@@ -99,9 +99,11 @@
 #   - Type in a line and it keeps its look: that's rich text. Press ⌘E, or
 #     click the ladder in the top bar, to go down a level: the part that the
 #     caret is in shows its markup, and a snake takes the ladder's place. ⌘E
-#     again, or a click on the snake, goes back up. While the mouse is over
-#     the ladder, it opens into a slider with the snake at one end and the
-#     ladder at the other, and a stop for each level that the window can show at.
+#     again, or a click on the snake, goes back up. A tag on the picture
+#     says which level the window is at: 0 at the top, then -1, -2 and so on.
+#     While the mouse is over the ladder, a slider drops down from it, with the
+#     ladder at the top, the snake at the bottom, and a stop for each level
+#     that the window can show at.
 #     The levels are those of the part that the caret is in. In a `julia` code
 #     block, they're the value of what you run, its inferred code, its LLVM
 #     code and its assembly.

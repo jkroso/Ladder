@@ -178,13 +178,13 @@ end
   action::Symbol = :none
   label::String = ""
 end
-"The picture in the top bar of the level that the window shows at: a ladder at the highest level and a snake under it. While the mouse is over it, it opens into the slider of the levels."
+"The picture in the top bar of the level that the window shows at: a ladder at the highest level and a snake under it, with a tag that says the level. While the mouse is over it, the slider of the levels drops down from it."
 @def mutable struct Mode <: SemanticUI
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
   quiet::Bool = false
   tall::px = 28px   # how tall it is in a page's own toolbar, as tall as that toolbar's buttons: see `page_levels`
 end
-"The slider that the picture of the level opens into while the mouse is over it: a stop for each level, with the snake at its low end and the ladder at its high end"
+"The slider that drops down from the picture of the level while the mouse is over it: a stop for each level, with the ladder at its top and the snake at its bottom"
 @def mutable struct Levels <: SemanticUI
   stops::Vector{Any} = Any[]   # the Stop of each level, from the lowest
   open::Bool = false           # true from when the mouse comes over the picture until it leaves the slider

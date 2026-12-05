@@ -1,5 +1,5 @@
-# Tests for the slider of the levels: the picture in the top bar opens out into
-# it while the mouse is over the picture. See "the slider of the levels" in
+# Tests for the slider of the levels: it drops down from the picture in the
+# top bar while the mouse is over the picture. See "the slider of the levels" in
 # main.jl. Run them with `julia -O0 --project=. test/levels_test.jl`. They
 # write a page, a JSON file, a file of text and a CSV file into a temporary folder, and click in a window
 # that isn't on the screen. Set `LADDER_SHOTS` to a folder, and they save
@@ -54,6 +54,19 @@ icons(node, out=String[]) = begin
 end
 "The picture that the top bar shows while the slider is closed"
 icon() = only(icons(K.describe(mode())))
+"The Box of `node`'s layout that's called `name`, or nothing"
+named(node, name) = begin
+  node isa K.GeometricUI || return nothing
+  hasproperty(node, :name) && node.name == name && return node
+  for n in node.children
+    (found = named(n, name)) === nothing || return found
+  end
+  nothing
+end
+"The words of the tag on the picture, or nothing when it has none"
+tag() = (t = named(K.describe(mode()), "Tag"); t === nothing ? nothing : K.level_tag(e))
+"True while the slider is in the window, as it is while it closes"
+dropped() = any(p -> p.key == K.LEVELS_KEY, popups(w))
 "What the tooltip says, or nothing when there's none"
 tip() = (found = [p for p in popups(w) if p.key == :tooltip]; isempty(found) ? nothing : only(found).content.content.children[1].content)
 
@@ -64,19 +77,23 @@ frames()
 before() = rect(e.nodes[:levels_test])
 
 @testset "a page has two levels, and the slider has the snake and the ladder" begin
-  @test slider() === nothing && icon() == "ladder"
+  @test slider() === nothing && !dropped() && icon() == "ladder"
   @test K.levels(e) == K.PAGE_LEVELS && K.level(e) == 2
+  # The picture has a tag that says the level: 0 at the highest
+  @test tag() == "0"
   m, b = place(rect(mode())), place(before())
   @test b[1] + b[3] <= m[1]
   l = hover()
-  @test l isa K.Levels && length(l.stops) == 2
-  # The slider takes the picture's place in the top bar, with the ladder where the picture was. It covers
-  # nothing: the button before it moves to the left, by as much as the slider is wider than the picture.
+  @test l isa K.Levels && length(l.stops) == 2 && dropped()
+  # The slider drops down from the picture over the page, with the ladder where the picture is and the snake
+  # under it. Its edge is 1px round the stops. Nothing in the bar moves: the button before the picture stays.
   s = rect(l)
-  @test s.left + s.width == m[1] + m[3] && s.top == m[2] && s.width == 2K.MODE_W + K.TRACK_W
-  @test place(rect(stop(2))) == m && rect(stop(1)).left == s.left
-  @test before().left == b[1] - (s.width - K.MODE_W) && before().left + before().width <= s.left
+  @test s.left == m[1] - 1px && s.top == m[2] - 1px && s.width == K.MODE_W + 2px && s.height == K.slider_h(2) + 2px
+  @test place(rect(stop(2))) == m && rect(stop(1)).left == m[1] && rect(stop(1)).top >= m[2] + m[4] + K.TRACK_W
+  @test place(before()) == b
   @test icons(K.describe(stop(1))) == ["snake"] && icons(K.describe(stop(2))) == ["ladder"]
+  # The stop of the level that the window is at has the tag, and the other stop has none
+  @test named(K.describe(stop(2)), "Tag") !== nothing && named(K.describe(stop(1)), "Tag") === nothing
   shot("levels-page.png")
   # The mouse is over the ladder. The window is at its level, so its tip says what the window shows, and what a click on it does.
   @test K.stop_tip(e, 2) == "The window shows the graphics that the symbols make. A click goes down a level  ⌘E"
@@ -86,6 +103,8 @@ before() = rect(e.nodes[:levels_test])
   click(middle(m))
   @test e.plain && K.level(e) == 1 && K.low(e) && w.focus === e
   @test slider() === l   # the mouse is still over it
+  # One level down, the tag says -1, with a real minus sign. The snake has it now.
+  @test tag() == "\u22121" && named(K.describe(stop(1)), "Tag") !== nothing && named(K.describe(stop(2)), "Tag") === nothing
   @test K.stop_tip(e, 2) == "Go up a level, to the graphics that the symbols make  ⌘E" == K.tip(mode())
   @test K.stop_tip(e, 1) == "The window shows the symbols of the part with the caret"
   click(middle(m))
@@ -97,29 +116,30 @@ before() = rect(e.nodes[:levels_test])
   @test e.plain
   click(middle(rect(stop(2))))
   @test !e.plain
-  # The slider closes when the mouse leaves it, and the button comes back to its place
+  # The slider closes when the mouse leaves it, and goes once it has closed
   away()
   @test slider() === nothing
   sleep(2K.OPENS_IN); frames()
-  @test icon() == "ladder" && place(rect(mode())) == m && place(before()) == b
+  @test !dropped() && icon() == "ladder" && tag() == "0" && place(rect(mode())) == m && place(before()) == b
 end
 
 @testset "the slider closes into the picture, and opens again from where it is" begin
   b = place(before())
   l = hover()
   away()
-  # Half way through the closing, the slider is still there, narrower, and the button is on its way back
+  # Half way through the closing, the slider is still there, shorter, and nothing in the bar has moved
   sleep(K.OPENS_IN / 2); frames()
-  @test 0 < K.openness(l) < 1 && K.MODE_W < rect(l).width < 2K.MODE_W + K.TRACK_W
-  @test b[1] - (K.MODE_W + K.TRACK_W) < before().left < b[1]
+  full = K.slider_h(2) + 2px
+  @test 0 < K.openness(l) < 1 && 28px + 2px < rect(l).height < full && dropped()
+  @test place(before()) == b
   # The mouse comes back over it, and it opens again from there
   part = K.openness(l)
   at(middle(rect(l.stops[2]))); frames()
   @test l.open && K.openness(l) >= part
   sleep(2K.OPENS_IN); frames()
-  @test K.openness(l) == 1 && rect(l).width == 2K.MODE_W + K.TRACK_W
+  @test K.openness(l) == 1 && rect(l).height == full
   leave(); sleep(2K.OPENS_IN); frames()
-  @test K.openness(l) == 0 && place(before()) == b
+  @test K.openness(l) == 0 && place(before()) == b && !dropped()
   delete!(K.BAR_PARTS, :levels_test); frames()
 end
 
@@ -129,9 +149,9 @@ end
   @test e.buf.view == :file && K.levels(e) == (K.FILE_LEVELS..., "the tree of the file's values") && K.level(e) == 4 && icon() == "ladder"
   l = hover()
   @test length(l.stops) == 4
-  @test rect(l).width == 2K.MODE_W + 2K.STOP_W
-  # The stops are in the order of their levels, from the snake at the left
-  @test issorted([rect(stop(i)).left for i in 1:4])
+  @test rect(l).width == K.MODE_W + 2px && rect(l).height == K.slider_h(4) + 2px
+  # The stops are in the order of their levels, from the ladder at the top down to the snake
+  @test issorted([rect(stop(i)).top for i in 1:4], rev=true) && all(i -> rect(stop(i)).left == rect(mode()).left, 1:4)
   @test icons(K.describe(stop(1))) == ["snake"] && isempty(icons(K.describe(stop(2)))) && icons(K.describe(stop(4))) == ["ladder"]
   shot("levels-json-tree.png")
   @test K.stop_tip(e, 1) == "Go down 3 levels, to the file's bits"
@@ -143,6 +163,9 @@ end
   @test tip() == K.stop_tip(e, 1)
   at(middle(rect(stop(2))))
   @test tip() == K.stop_tip(e, 2)
+  # The tip is at the left of the stop, so it covers none of the stops under it
+  t = only(p for p in popups(w) if p.key == :tooltip).scene
+  @test t.left + t.width <= rect(stop(2)).left
   shot("levels-json-tip.png")
   # A click on a stop goes to its level
   click(middle(rect(stop(2))))
@@ -152,9 +175,10 @@ end
   @test K.stop_tip(e, 4) == "Go up 2 levels, to the tree of the file's values  ⌘E"
   shot("levels-json-hex.png")
   # The words beside the picture are longer at one level than at another. The slider stays where it is, under the mouse.
-  @test slider() === l && rect(mode()).left + rect(mode()).width == rect(l).left + rect(l).width
+  @test slider() === l && place(rect(stop(4))) == place(rect(mode()))
+  @test tag() == "\u22122"
   click(middle(rect(stop(1))))
-  @test e.buf.view == :bits && K.level(e) == 1
+  @test e.buf.view == :bits && K.level(e) == 1 && tag() == "\u22123"
   # Each line has 6 bytes as bits, then the same bytes as characters
   @test e.buf.lines[1] == "00000000  01111011 00100010 01101010 01101111 01100010 00100010  {\"job\""
   @test e.buf.lines[2] == "00000006  00111010 00100000 00100010 01001011 01101001 01110100  : \"Kit"
@@ -256,7 +280,7 @@ end
   @test e.buf.view == :text && K.file_views(e.buf) == (:bits, :hex, :text)
   @test K.levels(e) == K.FILE_LEVELS && K.level(e) == 3 && !K.low(e) && icon() == "ladder"
   l = hover()
-  @test length(l.stops) == 3 && rect(l).width == 2K.MODE_W + K.STOP_W
+  @test length(l.stops) == 3 && rect(l).height == K.slider_h(3) + 2px
   @test K.stop_tip(e, 2) == "Go down a level, to the file's bytes in hexadecimal  ⌘E"
   @test K.stop_tip(e, 3) == "The window shows the file's text. A click goes down a level  ⌘E"
   shot("levels-text.png")
@@ -323,22 +347,26 @@ end
 
 close(w)
 
-@testset "in a narrow window the ladder stays under the mouse, and the words before the slider lose their start" begin
-  K.open!(e, file("prices-with-a-long-name.csv", "Item,Price\n" * join(("Thing $i,$i.50" for i in 1:400), "\n") * "\n"))
-  n = Window(e, size=(640px, 600px))
+@testset "in a narrow window the ladder stays under the mouse" begin
+  # A closed window's editor draws nothing, so the narrow window has an editor of its own
+  o = K.build_editor(file("prices-with-a-long-name.csv", "Item,Price\n" * join(("Thing $i,$i.50" for i in 1:400), "\n") * "\n"))
+  n = Window(o, size=(640px, 600px))
   draw(k=2) = foreach(_ -> frame(n), 1:k)
   draw(3)
-  r = rect(mode())
-  was = (r.left, r.width)
+  r = rect(o.nodes[:mode])
+  was = (r.left, r.top, r.width)
   spot = Vec2{px}(r.left + r.width / 2, r.top + r.height / 2)
   n.mouse = typeof(n.mouse)(spot...); onmouse(n, MouseMove(spot, n)); draw(1)
   sleep(2K.OPENS_IN); draw()
-  l = e.nodes[K.LEVELS_KEY]
+  l = o.nodes[K.LEVELS_KEY]
   @test l.open && K.openness(l) == 1 && length(l.stops) == 4
   ladder = rect(l.stops[end])
-  @test (ladder.left, ladder.width) == was
+  @test (ladder.left, ladder.top, ladder.width) == was
+  # The slider is all in the window, under the bar
+  s = rect(l)
+  @test s.left + s.width <= 640px && s.top + s.height <= 600px
   # The right end of the bar is still in the window, with the button that opens the file in another app
-  out = rect(e.nodes[:outside])
+  out = rect(o.nodes[:outside])
   @test out.left + out.width <= 640px
   close(n)
 end

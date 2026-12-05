@@ -218,10 +218,8 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   # A CSV file's table, the text of a file of text, and a PDF's structured `:text` view have the bar of a file that's only shown, with no lock
   shown = readonly(b) || table_text(b) || text_source(b) || pdf_text(b)
   outside = shown ? outside_button(e) : ()
-  # What a file that's only shown says of itself, like how many rows a CSV file has, can need more room than that.
-  # The words move aside as the slider of the levels opens, so then they need its room too.
-  grown = isempty(mode) ? 0px : slider_grown(e)
-  said = shown && !isempty(b.about) ? spared_width(b.about, said_face()) + LOCK_W + 70px + grown : 0px
+  # What a file that's only shown says of itself, like how many rows a CSV file has, can need more room than that
+  said = shown && !isempty(b.about) ? spared_width(b.about, said_face()) + LOCK_W + 70px : 0px
   side = max(isempty(more) && isempty(checks) ? 250px : 330px, said) + (isempty(mode) ? 0px : MODE_W)
   # What the page itself puts at the right end, like its buttons, has the room that it needs there, with the bar's
   # own parts. So a page's buttons never lie over the middle of the bar, which would take their clicks.
@@ -233,7 +231,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   # A file that's only shown has no words to count. The bar has a lock, after what the file says of itself. A file with levels
   # has the snake or the ladder too. It's after the words, which are longer at one level than at another,
   # so that it stays where it is, under the mouse, when a click on its slider changes the level. The
-  # slider opens out to the left, and the parts before it move aside to make room.
+  # slider drops down from it over the page, so nothing in the bar moves.
   # The words have the room that the picture or the slider, the button after it and the edge leave them.
   # What covers the page's whole space, like a desktop, is no file that's only shown, so the bar says nothing of it.
   # Nor does it say anything when the window shows no file.
@@ -243,7 +241,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   bar_ends(side) =
     page_covered(e) || nofile(e) ? right_part(e) :
     readonly(b) && (page_object(e) isa BlogFolder || page_object(e) isa NewsFolder) ? (more..., mode..., outside...) :
-    shown ? (own_ends..., (isempty(b.about) ? () : (said_part(b.about, side - LOCK_W - (isempty(outside) ? 0px : 40px) - (isempty(mode) ? 0px : MODE_W + grown)),))...,
+    shown ? (own_ends..., (isempty(b.about) ? () : (said_part(b.about, side - LOCK_W - (isempty(outside) ? 0px : 40px) - (isempty(mode) ? 0px : MODE_W)),))...,
              (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || !(o = page_object(e); o === nothing ? (!isdir(b.path) || !iswritable(b.path)) : Bool(Base.invokelatest(shows_lock, e, o))) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session and a CSV file
              mode...,
              outside...,
@@ -307,9 +305,6 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
     left = side = max(need - room, least, said > 0px ? min(side, (wide - room - TITLE_ROOM) / 2) : 0px)
   end
   bar_space(e).past_side = left   # the page that shows the path leaves this room at its top left: see `bar_corner`
-  # The slider never pushes the right end out of a narrow window, so the ladder stays under the mouse. The words
-  # before the slider lose their start then: see `said_part`. On the card, the right end has the slider's room already.
-  on_card || (side = min(side, max(side - grown, wide - room - left)))
   beside > 0px && (side = max(side, min(left, wide - room - left)))
   inpage || (bar_space(e).title = wide - room - left - side)   # the name is cut short to fit in it. In the page, the page says how much room it has.
   # While a web page's card runs up to the window's top, the bar has no middle over it, so the file's name is over the
@@ -387,8 +382,7 @@ said_face() = Face(SANS, "", 12px, colours.dim, false)
 """
 What a file that's only shown says of itself, for the top bar, in `room` at
 most. With less room than the words need, their start is cut off. That
-happens in a narrow window, when the slider of the levels takes their room as
-it opens.
+happens in a narrow window.
 """
 said_part(words, room) = begin
   # A character that the font lacks is in a font that has it, like the ✳ that starts Claude Code's title
