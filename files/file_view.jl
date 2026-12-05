@@ -422,7 +422,7 @@ end
 #   - A CSV file shows as a table as wide as the window, which you can sort and
 #     filter by its headings. "a CSV file in the page" says more.
 #   - A JSON file shows as a tree of its values. "a JSON file as a tree"
-#     says more.
+#     says more. So does a TOML file, with its tables as the tree's objects.
 #   - A file of text, a CSV file and a JSON file have levels under what they
 #     show: the file's text, its bytes in hexadecimal, and its bits. The
 #     slider in the top bar goes to each. "the slider of the levels" says more.
@@ -447,14 +447,14 @@ shown_line(line) = begin
   length(s) > MOST_LINE ? first(s, MOST_LINE) * "…" : String(s)
 end
 
-"The buffer that shows the file at `path`, which isn't Markdown. A JSON file shows as a tree and an HTML file as its page, or with `tree` false as their text."
+"The buffer that shows the file at `path`, which isn't Markdown. A JSON file and a TOML file show as a tree and an HTML file as its page, or with `tree` false as their text."
 look(path; tree=true) = begin
   ext = lowercase(splitext(path)[2])
   if table_edits(path)
     return table_look(path)   # a CSV file that its table changes: see "changing a CSV file"
   elseif ext in ZIPS
     return Buffer(path=path, view=:file)   # the list of what it holds: see "a zip file"
-  elseif tree && ext in JSONS && json_of(path) !== nothing
+  elseif tree && ext in TREES && json_of(path) !== nothing
     return Buffer(path=path, view=:file)
   elseif tree && ext in HTMLS && text_file(path)
     return Buffer(path=path, view=:file)   # the page that its HTML makes: see "an HTML file as its page"
@@ -536,7 +536,8 @@ const BYTE_VIEWS = (:bits, :hex, :file)
 # A JSON file's values and a CSV file's rows are the same kind of thing: a
 # list of things, each with a value for each name. So the highest level of
 # each shows in three ways: as a tree, as a table or as a chart. A JSON file
-# starts as its tree, and a CSV file as its table. `top_ways` says whether a
+# starts as its tree, and a CSV file as its table. A TOML file's values are
+# JSON's, so it has the same three ways, and starts as its tree. `top_ways` says whether a
 # file has the three, and `top_way` which one a window shows it in.
 # code/levels_view.jl gives them to the ladder, and files/file_ways.jl draws
 # the ways that a kind of file doesn't start in.
@@ -550,17 +551,17 @@ mutable struct TopWays
 end
 TopWays() = TopWays(Dict{String,Symbol}())
 
-"True when the highest level of the file of `b` shows as a tree, as a table or as a chart: a JSON file that can show as a tree, or a CSV or TSV file"
+"True when the highest level of the file of `b` shows as a tree, as a table or as a chart: a JSON or TOML file that can show as a tree, or a CSV or TSV file"
 top_ways(b::Buffer) = b.view in FILE_VIEWS && isfile(b.path) && (json_page(b) || (lowercase(splitext(b.path)[2]) in TABLES && file_views(b) == FILE_VIEWS))
 
-"The way that the window of `e` shows the highest level of the file at `path` in: :tree, :table or :chart. A JSON file starts as its tree, and a CSV file as its table."
-top_way(e, path=e.buf.path) = get(state_of(e, TopWays).of, path, lowercase(splitext(path)[2]) in JSONS ? :tree : :table)
+"The way that the window of `e` shows the highest level of the file at `path` in: :tree, :table or :chart. A JSON file and a TOML file start as their tree, and a CSV file as its table."
+top_way(e, path=e.buf.path) = get(state_of(e, TopWays).of, path, lowercase(splitext(path)[2]) in TREES ? :tree : :table)
 
 "Show the highest level of the file at `path` in the way `way`, in the window of `e`"
 top_way!(e, way::Symbol, path=e.buf.path) = (state_of(e, TopWays).of[path] = way; e)
 
 "The way that the page of `e` shows the file at `path` in. Only the file that the window is on shows in the way that was chosen. A file in another page, like a table in a gallery, shows in the way that its kind starts in."
-shown_way(e, path) = e.buf.path == path && top_ways(e.buf) ? top_way(e) : lowercase(splitext(path)[2]) in JSONS ? :tree : :table
+shown_way(e, path) = e.buf.path == path && top_ways(e.buf) ? top_way(e) : lowercase(splitext(path)[2]) in TREES ? :tree : :table
 
 """
 The bytes of the file at `path` as lines of text. Each line has 16 bytes in

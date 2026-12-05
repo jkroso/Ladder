@@ -28,6 +28,11 @@
 #
 # Only the rows that are in the window are made, so a long tree costs no more
 # to draw than a short one.
+#
+# A TOML file shows as the same tree, with its tables as objects. Its keys
+# are in the order that the file has them, and a date or a time shows as the
+# file writes it, in the colour of a number. ⌘C copies a row's value as TOML.
+# See files/toml.jl.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -43,14 +48,17 @@
 @use "./csv_view" exports...
 @use "../term/terminal_view" term_page
 @use "../files/pictures" pdf_page
+@use "../files/toml" exports...
 
-export JSONS, MOST_JSON, JSON_STEP, JSON_ARROW, JSON_PAD, MOST_STRING, JSON_READ, json_of, json_page,
+export JSONS, TOMLS, TREES, toml_value, toml_copy, MOST_JSON, JSON_STEP, JSON_ARROW, JSON_PAD, MOST_STRING, JSON_READ, json_of, json_page,
        json_items, json_length, json_holder, json_count, json_copy, JSONRow, JSONTree, plant!, json_rows,
        json_rows!, json_opened, json_toggle!, json_each, json_row_h, json_face, json_words, json_quoted,
        json_brief, json_peek, json_shown, json_under, json_row, json_choose!, file_level!, place_in_file,
        line_of_byte, byte_place, byte_at
 
 const JSONS = (".json", ".geojson")
+"The kinds of file whose values show as a tree: JSON files and TOML files"
+const TREES = (JSONS..., TOMLS...)
 const MOST_JSON = 32_000_000   # bytes. A bigger JSON file only shows as text.
 const JSON_STEP = 18px         # how far in each level of the tree is
 const JSON_ARROW = 16px        # the room for the arrow of an object or a list
@@ -61,21 +69,23 @@ const MOST_STRING = 2000       # characters. A longer string stops there on its 
 const JSON_READ = Dict{String,Tuple{Float64,Any}}()
 
 """
-What the JSON file at `path` holds, or nothing if it isn't JSON or is bigger
-than MOST_JSON. A file is read once, and again when it changes.
+What the JSON file or the TOML file at `path` holds, as JSON values, or nothing
+if it isn't JSON or TOML or is bigger than MOST_JSON. A file is read once, and
+again when it changes.
 """
 json_of(path) = begin
   at = mtime(path)
   kept = get(JSON_READ, path, nothing)
   kept !== nothing && kept[1] == at && return kept[2]
-  value = 0 < filesize(path) <= MOST_JSON ? (try json_value(read(path)) catch; nothing end) : nothing
+  toml = lowercase(splitext(path)[2]) in TOMLS
+  value = 0 < filesize(path) <= MOST_JSON ? (try toml ? toml_value(read(path, String)) : json_value(read(path)) catch; nothing end) : nothing
   length(JSON_READ) >= 4 && empty!(JSON_READ)
   JSON_READ[path] = (at, value)
   value
 end
 
-"True when the page shows a JSON file that can show as a tree: as the tree, or at a level under it, as the file's text, its bytes in hexadecimal or its bits"
-json_page(b::Buffer) = b.view in FILE_VIEWS && lowercase(splitext(b.path)[2]) in JSONS && isfile(b.path) && json_of(b.path) !== nothing
+"True when the page shows a JSON file or a TOML file that can show as a tree: as the tree, or at a level under it, as the file's text, its bytes in hexadecimal or its bits"
+json_page(b::Buffer) = b.view in FILE_VIEWS && lowercase(splitext(b.path)[2]) in TREES && isfile(b.path) && json_of(b.path) !== nothing
 
 json_items(o::JSONObject) = zip(o.keys, o.values)
 json_items(l::Vector{Any}) = zip(0:length(l)-1, l)
@@ -314,7 +324,8 @@ end
 onkey(t::JSONTree, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (t.chosen > 0 && json_toggle!(t, t.chosen); handled) : nothing
 onkey(t::JSONTree, ev::KeyPress{Keys.c}) = begin
   only_held(ev, Keys.cmd) || return nothing
-  t.chosen > 0 && clipboard(json_copy(t.rows[t.chosen].value))
+  # A row of a TOML file's tree copies as TOML
+  t.chosen > 0 && (v = t.rows[t.chosen].value; clipboard(lowercase(splitext(t.path)[2]) in TOMLS ? toml_copy(v) : json_copy(v)))
   handled
 end
 

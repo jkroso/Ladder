@@ -62,9 +62,9 @@ rows_value(rows) = begin
   Any[JSONObject(names[1:length(row)], Any[cell_value(c) for c in row]) for row in @view rows[2:end]]
 end
 
-"The rows that the file of `v` holds, with the names of their columns first: a CSV file's table as the page has it now, or the table of a JSON file's values"
+"The rows that the file of `v` holds, with the names of their columns first: a CSV file's table as the page has it now, or the table of a JSON or TOML file's values"
 file_rows(v, e) = begin
-  lowercase(splitext(v.path)[2]) in JSONS || return current_sheet!(v, e).table.rows
+  lowercase(splitext(v.path)[2]) in TREES || return current_sheet!(v, e).table.rows
   root = json_of(v.path)
   made = state_of(e, WaysMade)
   (made.rows !== nothing && made.rows[1] === root) || (made.rows = (root, value_rows(root)))

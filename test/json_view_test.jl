@@ -145,6 +145,79 @@ end
   @test e.buf.lines[1] == "{\"job\": \"Kitchen\", "
 end
 
+const cargo = file("Cargo.toml", """
+# A comment = not a key
+[package]
+name = "ladder"
+version = "0.7.0"
+authors = ["Sam Lee <sam@example.com>"]
+released = 2026-12-06
+notes = '''
+zeta = 1
+[not.a.table]
+'''
+
+[dependencies]
+zlib = "1.3"
+anyhow = { version = "1", features = ["std"] }
+"quoted key" = "x"
+
+[[bin]]
+name = "ladder"
+path = "src/main.rs"
+
+[[bin]]
+name = "kip"
+""")
+
+@testset "TOML is read with the keys of each table in the order that the file has them" begin
+  v = K.toml_value(read(cargo, String))
+  @test v.keys == ["package", "dependencies", "bin"]
+  package, deps, bins = v.values
+  # Julia's TOML reader gives a Dict, which has no order: the keys are as the file has them, not sorted
+  @test package.keys == ["name", "version", "authors", "released", "notes"]
+  @test deps.keys == ["zlib", "anyhow", "quoted key"] && deps.values[2].keys == ["version", "features"]
+  # A key in a string isn't a key, and a date is as TOML writes it
+  @test package.values[5] == "zeta = 1\n[not.a.table]\n" && package.values[4] == K.JSONNumber("2026-12-06")
+  @test length(bins) == 2 && bins[1].keys == ["name", "path"] && bins[2].keys == ["name"]
+  @test K.toml_value("x = 1\ny = inf\nz = 2.5").values == Any[K.JSONNumber("1"), K.JSONNumber("inf"), K.JSONNumber("2.5")]
+  # Text that isn't TOML is nothing
+  @test K.toml_value("name = ") === nothing && K.toml_value("[a]\nb = 1\n[a]\n") === nothing
+  # ⌘C copies a table as TOML, which reads back as the same values
+  @test K.toml_copy(deps) == "zlib = \"1.3\"\nanyhow = {version = \"1\", features = [\"std\"]}\n\"quoted key\" = \"x\""
+  @test K.json_copy(K.toml_value(K.toml_copy(v))) == K.json_copy(v)
+  @test K.toml_copy("ladder") == "ladder" && K.toml_copy(K.JSONNumber("2026-12-06")) == "2026-12-06"
+end
+
+@testset "a TOML file shows as a tree, and its text a level down" begin
+  K.open!(e, cargo)
+  frames(3)
+  @test e.buf.view == :file && K.json_page(e.buf) && K.top_ways(e.buf) && K.top_way(e) == :tree
+  t = tree()
+  @test shown(t, 1) == (nothing, "{3 keys}")
+  @test [r.key for r in t.rows if r.depth == 1] == ["package", "dependencies", "bin"]
+  @test shown(t, 3) == ("name", "\"ladder\"")
+  r = findfirst(r -> r.key == "released", t.rows)
+  @test K.json_shown(t, r, 200) == ("2026-12-06", K.colours.number)
+  @test endswith(e.buf.about, "  ·  3 keys")
+  shot("toml-tree.png")
+  K.level!(e); frames()
+  @test e.buf.view == :text && startswith(e.buf.lines[2], "[package]")
+  K.level!(e); frames()
+  @test e.buf.view == :file && tree() === t
+  # Its values are JSON's, so it shows as a table and as a chart too: a row for each of its [[bin]] tables
+  @test K.ways(e, 3) == K.JSON_WAYS && K.way(e, 3) == 1
+  K.way!(e, 3, 2); frames(2)
+  @test K.top_way(e) == :table && K.file_rows(only(n for n in values(e.nodes) if n isa K.FileView && n.path == cargo), e)[1] == ["name", "path"]
+  K.way!(e, 3, 3); frames(2)
+  @test K.top_way(e) == :chart
+  K.way!(e, 3, 1); frames(2)
+  @test K.top_way(e) == :tree
+  # A file that isn't TOML shows its text
+  K.open!(e, file("broken.toml", "name = \n")); frames(3)
+  @test e.buf.view == :text && !K.json_page(e.buf)
+end
+
 @testset "a big file makes only the rows in the window" begin
   took = @elapsed K.open!(e, big)
   frames(3)

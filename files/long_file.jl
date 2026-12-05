@@ -416,7 +416,7 @@ viewer(v::FileView, e, note) = begin
     p.count == 0 && return nothing
     p.wide = e.width
     return p
-  elseif ext in JSONS
+  elseif ext in TREES   # a JSON file or a TOML file
     root = json_of(path)
     root === nothing && return nothing
     # The file that the window is on shows as its tree, or as a table or a chart of its values: see `top_way`
@@ -472,7 +472,7 @@ describe(v::FileView) = begin
     end
     # A table and the tree of a JSON file can be long, so what's said about them is in the top bar, where it
     # stays in sight while they scroll. Anything else has the line about it under it.
-    if lowercase(splitext(v.path)[2]) in (TABLES..., JSONS..., DATABASES...)
+    if lowercase(splitext(v.path)[2]) in (TABLES..., TREES..., DATABASES...)
       e.buf.path == v.path && (e.buf.about = about)
       return Box(width(grow=grow), Alignment.Start, content)
     end
