@@ -4,6 +4,10 @@
 # of bold, italic, code and link text, and the markup characters around them.
 # Columns count characters from 0, so column 0 is before the first character.
 #
+# An address between < and >, like <https://julialang.org> or <me@example.com>,
+# is a link whose text is the address, as CommonMark writes one. The < and >
+# are markup. An email address links to `mailto:` it.
+#
 # Maths is written as TeX between dollar signs: $x^2$ in a line of text, and
 # on lines of its own between a line of $$ and another. Those lines are read
 # as a code block in the language `math`, and so is a ```math code block.
@@ -390,6 +394,12 @@ math_end(chars, i, n, to) = begin
   0
 end
 
+"What CommonMark takes as the address in an autolink: a scheme, a colon and no space, or an email address"
+const AUTOLINK = r"^(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)$"
+
+"Where the autolink that opens with < at `i` ends: its >, or 0 when there's none"
+autolink_end(chars, i, to) = (j = find(chars, ">", i + 1, to); j > i + 1 && occursin(AUTOLINK, String(chars[i+1:j-1])) ? j : 0)
+
 "Split `chars[from:to]` into spans, added to `out`. `offset` is the column of `chars[1]`."
 function scan!(out, chars, from, to, style::Style, offset)
   plain = from
@@ -482,6 +492,18 @@ function scan!(out, chars, from, to, style::Style, offset)
         name = String(chars[i+2:j-1])
         emit(plain, i - 1); emit(i, i + 1, markup=true)
         emit(i + 2, j - 1, s=Style(style.bold, style.italic, style.strike, "^" * name, style.highlit))
+        emit(j, j, markup=true)
+        plain = i = j + 1
+        continue
+      end
+    elseif c == '<'
+      # <https://julialang.org> is a link that shows its address, as CommonMark writes one. So is <me@example.com>.
+      j = autolink_end(chars, i, to)
+      if j != 0
+        address = String(chars[i+1:j-1])
+        url = occursin(':', address) ? address : "mailto:" * address
+        emit(plain, i - 1); emit(i, i, markup=true)
+        emit(i + 1, j - 1, s=Style(style.bold, style.italic, style.strike, url, style.highlit))
         emit(j, j, markup=true)
         plain = i = j + 1
         continue
