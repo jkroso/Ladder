@@ -140,13 +140,15 @@ keeps. The name starts with what the picture holds: a map with no pin. A
 picture that an older map.swift made with a pin in it has another name, and
 isn't taken for this one.
 """
-name(centre, zoom, wide, tall, dark; style::Symbol=:standard) = begin
+name(centre, zoom, wide, tall, dark; style::Symbol=:standard, pois::Bool=true) = begin
   kind = style === :standard ? "plain" : String(style)
-  "map-" * string(hash(join((kind, text(centre), zoom, wide, tall, dark ? "dark" : "light"), '|')), base=16)
+  poi_tag = pois ? "" : "|nopoi"
+  "map-" * string(hash(join((kind, text(centre), zoom, wide, tall, dark ? "dark" : "light"), '|') * poi_tag), base=16)
 end
 
 "The PNG file in `folder` that keeps the picture whose middle is `centre`"
-file(folder, centre, zoom, wide, tall, dark; style::Symbol=:standard) = joinpath(folder, name(centre, zoom, wide, tall, dark; style) * ".png")
+file(folder, centre, zoom, wide, tall, dark; style::Symbol=:standard, pois::Bool=true) =
+  joinpath(folder, name(centre, zoom, wide, tall, dark; style, pois) * ".png")
 
 """
 The text file in `folder` that keeps what Apple has for `place`. Two blocks
@@ -268,11 +270,12 @@ Start the program that makes the picture of the map whose middle is `centre`.
 It writes the picture to the file `png`, and why it failed to the file `err`.
 This gives the program as it runs.
 """
-run_program(centre, zoom, wide, tall, dark, png, err; style::Symbol=:standard) = begin
+run_program(centre, zoom, wide, tall, dark, png, err; style::Symbol=:standard, pois::Bool=true) = begin
   flags = String[]
   dark && push!(flags, "--dark")
   style === :satellite && push!(flags, "--satellite")
   style === :hybrid && push!(flags, "--hybrid")
+  pois || push!(flags, "--no-poi")
   run(pipeline(command([flags..., string(zoom), string(wide), string(tall), png, query(text(centre))]),
                stdout=devnull, stderr=err), wait=false)
 end
@@ -321,12 +324,12 @@ The picture of the map whose middle is the latitude and the longitude
 `centre`, `wide` px by `tall` px, kept in `folder`. It has no pin. `kept!`
 says what its `state` is.
 """
-picture!(folder, centre, zoom, wide, tall, dark; start=true, style::Symbol=:standard) =
-  kept!(file(folder, centre, zoom, wide, tall, dark; style); start, failed=FAILED, lost=LOST, no_swift=NO_SWIFT) do part, err
-    if style === :standard
+picture!(folder, centre, zoom, wide, tall, dark; start=true, style::Symbol=:standard, pois::Bool=true) =
+  kept!(file(folder, centre, zoom, wide, tall, dark; style, pois); start, failed=FAILED, lost=LOST, no_swift=NO_SWIFT) do part, err
+    if style === :standard && pois
       HELPER[](rounded(centre), zoom, wide, tall, dark, part, err)
     else
-      HELPER[](rounded(centre), zoom, wide, tall, dark, part, err; style)
+      HELPER[](rounded(centre), zoom, wide, tall, dark, part, err; style, pois)
     end
   end
 

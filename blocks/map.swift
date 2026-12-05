@@ -115,10 +115,12 @@ struct MapPicture {
     }
     var dark = false
     var style = "standard"
+    var pois = true
     while let flag = args.first, flag.hasPrefix("--") {
       if flag == "--dark" { dark = true; args.removeFirst() }
       else if flag == "--satellite" { style = "satellite"; args.removeFirst() }
       else if flag == "--hybrid" { style = "hybrid"; args.removeFirst() }
+      else if flag == "--no-poi" { pois = false; args.removeFirst() }
       else { break }
     }
     guard args.count == 5, let zoom = Double(args[0]), let wide = Double(args[1]), let tall = Double(args[2]),
@@ -143,9 +145,13 @@ struct MapPicture {
     if style == "satellite" {
       options.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .flat)
     } else if style == "hybrid" {
-      options.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .flat)
+      let cfg = MKHybridMapConfiguration(elevationStyle: .flat)
+      if !pois { cfg.pointOfInterestFilter = .excludingAll }
+      options.preferredConfiguration = cfg
     } else {
-      options.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat)
+      let cfg = MKStandardMapConfiguration(elevationStyle: .flat)
+      if !pois { cfg.pointOfInterestFilter = .excludingAll }
+      options.preferredConfiguration = cfg
     }
     let shot: MKMapSnapshotter.Snapshot
     do { shot = try await MKMapSnapshotter(options: options).start() } catch { fail(error.localizedDescription) }
