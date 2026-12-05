@@ -13,6 +13,7 @@
 @use Colors: @colorant_str, RGBA
 @use "./files/eml" => Eml
 @use "./folders/folders" => Folders
+@use "./folders/git" => Git
 @use "./markdown" front_matter
 @use "./look" exports...
 @use "./shared" open! SyncDict STARTUP_LOADING
@@ -144,7 +145,21 @@ file_menu(path) = begin
                          "Copy Path", "Show in Finder", "-", ignore_item(path), "Move to Trash"]
   app = outside_app(path)
   outside = isempty(app) ? String[] : ["Open in $(app_name(app))"]
-  ["Open in New Window", outside..., "-", "Rename", "Duplicate", "-", "Copy Path", "Copy Link", "Show in Finder", "-", ignore_item(path), "Move to Trash"]
+  undo = changed_in_git(path) ? ["Undo Changes"] : String[]
+  ["Open in New Window", outside..., "-", "Rename", "Duplicate", "-", "Copy Path", "Copy Link", "Show in Finder", "-", undo..., ignore_item(path), "Move to Trash"]
+end
+
+"""
+True when git keeps the file at `path` and it changed since the last commit,
+as git last said. Its menu then has Undo Changes, which puts it back as the
+last commit has it.
+"""
+changed_in_git(path) = begin
+  isfile(path) || return false
+  root = Git.top(path)
+  isempty(root) && return false
+  s = Git.state(root)
+  s.known && Git.mark(s, relpath(path, root)) == :changed
 end
 
 "The items of the menu of a file or a folder that are for it alone, which the menu of several leaves out"

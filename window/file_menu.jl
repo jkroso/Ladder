@@ -6,6 +6,7 @@
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../files/eml" => Eml
 @use "../folders/folders" => Folders
+@use "../folders/git" => Git
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use InteractiveUtils: clipboard
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring with_pool
@@ -71,7 +72,43 @@ file_act!(e, path, name; at=:sidebar) =
   name == "Remove from Favourites" ? Folders.unfavourite!(path) :
   name == "Ignore" ? ignore!(e, path) :
   name == "Stop Ignoring" ? ignore!(e, path, false) :
+  name == "Undo Changes" ? undo_changes!(e, [path]) :
   name == "Move to Trash" ? trash!(e, path) : nothing
+
+"""
+Put each file at `paths` back as the last commit has it, as git's `checkout
+HEAD` does: the next commit then has no change to it. The changed file goes to
+the Trash first, so the Finder's Put Back can bring its changes back. Changes
+that aren't saved are written to it before it goes. A page that shows the file
+shows the last commit's text. A toast says how it went.
+"""
+undo_changes!(e, paths::AbstractVector) = begin
+  undone = filter(p -> undo_changes!(e, p), paths)
+  Git.forget!()   # git is asked again, so the file's letter goes
+  failed = setdiff(paths, undone)
+  say_result!(e, !isempty(failed) ? "Ladder couldn't undo the changes to " * join(basename.(failed), ", ", " and ") * "." :
+                 length(undone) == 1 ? "$(basename(only(undone))) is back as the last commit has it. Your changed copy is in the Trash." :
+                 "$(length(undone)) files are back as the last commit has them. Your changed copies are in the Trash.")
+  nothing
+end
+
+"Put the file at `path` back as the last commit has it, and move the changed file to the Trash. It's true when the file is back."
+undo_changes!(e, path::AbstractString) = begin
+  root = Git.top(path)
+  isempty(root) && return false
+  rel = relpath(path, root)
+  # Without the last commit's copy, the changed file stays where it is
+  was = Git.committed(root, rel)
+  was === nothing && return false
+  b = get(e.buffers, path, nothing)
+  b !== nothing && dirty(b) && save!(b)
+  ispath(path) && !trasher[](path) && return false
+  done, _ = Git.act(root, `checkout HEAD -- $rel`)
+  # When git couldn't, the file still gets the last commit's text
+  done || write(path, was)
+  b === nothing || refresh!(b)
+  true
+end
 
 "Open a Finder window on the folder of the file at `path`, with the file selected"
 show_in_finder(path) = (Sys.isapple() && ispath(path) && run(pipeline(`open -R $path`, stdout=devnull, stderr=devnull), wait=false); nothing)
@@ -91,13 +128,14 @@ end
 """
 Do what the item `name` of the menu of several files says to each of the
 files and folders at `paths`, as `several_menu` lists them. Copy Path and
-Copy Link copy all of them, a line for each, and Show in Finder shows them all
-in one Finder window.
+Copy Link copy all of them, a line for each, Show in Finder shows them all
+in one Finder window, and Undo Changes says how it went in one toast.
 """
 several_act!(e, paths, name) =
   name == "Copy Path" ? clipboard(join(paths, "\n")) :
   name == "Copy Link" ? clipboard(join(wiki_link.(paths), "\n")) :
   name == "Show in Finder" ? show_in_finder(paths) :
+  name == "Undo Changes" ? undo_changes!(e, paths) :
   (foreach(p -> file_act!(e, p, name), paths); nothing)
 
 """
