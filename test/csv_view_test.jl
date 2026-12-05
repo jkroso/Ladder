@@ -283,13 +283,16 @@ end
   goto("notes.csv"); shot("csv-night-notes.png")
   e.theme = :sepia; K.restyle!(e); frames()
   close(w)
-  narrow = Window(e, size=(460px, 800px))
+  # A closed window's editor draws nothing again, so the narrow window shows the page with an editor of its own
+  n = K.build_editor(page)
+  narrow = Window(n, size=(460px, 800px))
   foreach(_ -> frame(narrow), 1:3)
   haskey(ENV, "LADDER_SHOTS") && save_png(joinpath(ENV["LADDER_SHOTS"], "csv-narrow.png"), narrow)
-  e.scroll.offset = max(0px, K.item(e, line("wide.csv")).top - 60px)
+  wide = K.item(n, findfirst(l -> occursin("wide.csv", l), n.buf.lines))
+  n.scroll.offset = max(0px, wide.top - 60px)
   foreach(_ -> frame(narrow), 1:3)
   haskey(ENV, "LADDER_SHOTS") && save_png(joinpath(ENV["LADDER_SHOTS"], "csv-narrow-wide.png"), narrow)
-  @test isapprox(K.num(sum(shown("wide.csv").laid.widths)), K.num(e.width) - 10, atol=0.01)
+  @test isapprox(K.num(sum(wide.content.node.laid.widths)), K.num(n.width) - 10, atol=0.01)
 end
 
 exit()
