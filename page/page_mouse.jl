@@ -1,7 +1,7 @@
 # The mouse on the page: the place under a point, a click on a link, and a word or a line that a click picks
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus handled hittest
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus handled hittest ontaken redraw_in!
 @use "../markdown" Kind words isdone
 @use "../blocks/sheet" number_at
 @use "../blocks/repeats" => Repeats
@@ -26,7 +26,7 @@
 @use "../files/bytes_view" byte_caret
 
 export follow_heading!, go_lines!, heading_slug, holds, inline_at, link_at, linked_file, page_uri,
-       pick_clicked!, read_step, word_at
+       pick_clicked!, read_step, word_at, undo_page!
 
 # --- the mouse on the page --------------------------------------------------------------
 
@@ -312,6 +312,50 @@ pick_clicked!(e, it::Item) = begin
   b.caret = b.anchor = (it.first, 0)
   touch!(e)
   e.reveal = false
+end
+
+"True when `target` is a part of something live that the page of `e` shows, or the live thing itself: a block, or what code in a line of text made"
+in_live(e, target, pos) = begin
+  for it in e.layout
+    it.content isa Live && holds(it.content.node, target) && return true
+  end
+  made = inline_at(e, pos)
+  made !== nothing && holds(made.node, target)
+end
+
+"""
+A part of the page of `e` took a press of the mouse for itself, like a button of
+a map or a shape that's dragged. Such a part has no use for the page's caret,
+so the caret goes from the page, with any selection, as it does after Escape.
+A click on the text puts it back. Then ⌘Z of what the part changed leaves the
+page where it is: with the caret still far down the page, ⌘Z scrolled the page
+there. A part that put the caret somewhere itself keeps it there.
+"""
+ontaken(e::Editor, target, ev::KeyPress{Keys.mouse_left}) = begin
+  b = e.buf
+  # While a block's lines fill the window as text, the caret stays in them: see `confine!`
+  (caretless(b) || b.caret != b.stood || lowered(e) !== nothing) && return nothing
+  # A part of another page that this one shows has an editor and a caret of its own
+  (editor(target) === e && in_live(e, target, ev.window.mouse)) || return nothing
+  b.anchor = b.caret
+  empty!(b.others)
+  b.reading = true
+  redraw_in!(e, 0)
+  nothing
+end
+
+"""
+Take back the last change to the page of `e`, or with `again` do again the
+change that was last taken back. The page goes to its caret, which is where it
+was before the change. A change that a part of a block made while the page had
+no caret leaves it with none, and then the page stays where it is: see `ontaken`.
+"""
+undo_page!(e, again::Bool=false) = begin
+  b = e.buf
+  again ? redo!(b) : undo!(b)
+  b.reading || return touch!(e)
+  redraw_in!(e, 0)
+  e
 end
 
 """

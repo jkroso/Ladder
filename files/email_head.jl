@@ -182,7 +182,7 @@ end
 cursor(::EmailHead) = :arrow
 onkey(h::EmailHead, ::KeyPress{Keys.mouse_left}) = (focus(h); handled)
 # On a page that can change, Return shows the front matter as it's written, as it does for any front matter
-onkey(h::EmailHead, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (caretless(editor(h).buf) ? nothing : edit_matter!(h, isempty(h.rows) ? 1 : first(h.rows)[1])) : nothing
+onkey(h::EmailHead, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (editor(h).buf.fixed ? nothing : edit_matter!(h, isempty(h.rows) ? 1 : first(h.rows)[1])) : nothing
 # A key that isn't held with ⌘ or ⌃, like Space or ↓, gives the keyboard back to the page, and the page takes the key.
 # So the keys that scroll an email still scroll it. A shortcut like ⌘E goes on to the window with the top keeping the keyboard.
 onkey(h::EmailHead, ev::KeyPress{K}) where K = begin

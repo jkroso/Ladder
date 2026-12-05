@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe window_of focus popup! show_tooltip! hide_tooltip! ishovered popups Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe window_of focus popup! show_tooltip! hide_tooltip! ishovered popups Icon redraw_in!
 @use "../markdown" Kind classify words front_matter wikitarget
 @use "../code/highlight" left_open
 @use "../blocks/sheet" shown nudged ident
@@ -373,7 +373,9 @@ inline_tick!(e) = begin
   e.nodes[key] = (b.version, codes, also, gave, ver)
   seen === nothing && return e
   (also == seen[3] && isempty(gone) && ver == seen[5]) || (CODE_RUNS[] += 1)   # a name has a new value, or none, so the page's `check` blocks run again
-  ver == seen[5] || (sums_run[] += 1; touch!(e))                                # dynamic block measurements (like a 3D design's mass) changed: sheets re-evaluate
+  # What a block gives the page changed, like a design's mass or a survey's areas, so the sheets work their rows out again.
+  # The window draws again, and the page stays where it is: the change wasn't at the caret.
+  ver == seen[5] || (sums_run[] += 1; redraw_in!(e, 0))
   (codes == seen[2] && also == seen[3] && isempty(gone) && ver == seen[5]) && return e
   from = (also == seen[3] && ver == seen[5]) ? something(findfirst(i -> i > length(seen[2]) || seen[2][i] != codes[i], eachindex(codes)), length(codes) + 1) : 1
   counts = Dict{String,Int}()

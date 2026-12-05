@@ -706,8 +706,8 @@ const COMMAND_GROUPS = with_added([
     # The app that's built has no layout inspector
     (BUILDING_APP ? () : (Command(:inspector, "Show or hide the layout inspector", :window, "cmd+opt+i", (e, w, _) -> toggle_inspector!(w)),))...],
   "The text" => [
-    Command(:undo, "Undo", :edit, "cmd+z", (e, w, _) -> (undo!(e.buf); touch!(e))),
-    Command(:redo, "Redo", :edit, "cmd+shift+z", (e, w, _) -> (redo!(e.buf); touch!(e))),
+    Command(:undo, "Undo", :edit, "cmd+z", (e, w, _) -> undo_page!(e)),
+    Command(:redo, "Redo", :edit, "cmd+shift+z", (e, w, _) -> undo_page!(e, true)),
     Command(:cut, "Cut", :edit, "cmd+x", (e, w, _) -> cut!(e)),
     Command(:copy, "Copy", :look, "cmd+c", (e, w, _) -> copy_selection!(e)),
     Command(:paste, "Paste", :edit, "cmd+v", (e, w, _) -> paste!(e)),

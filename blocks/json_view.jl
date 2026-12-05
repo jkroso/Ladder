@@ -321,6 +321,8 @@ end
 "Show the file of the page at the level `view`: :bits, :hex, :text, or :file for the tree of a JSON file and the table of a CSV file"
 file_level!(e, view::Symbol) = begin
   b = e.buf
+  # A level of text or of bytes shows its caret, though a click on a part of the level above took the caret away
+  view == :file || (b.reading = false)
   # A CSV file's table and its text are the same lines, so a change at one level shows at the other. Its bytes are
   # the file's, so a change that isn't saved is written first. See "changing a CSV file".
   table_text(b) && view in (:file, :text) && return table_level!(e, view)

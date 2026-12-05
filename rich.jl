@@ -23,7 +23,7 @@
 export spread, sheet, spare_flows!, maths_line, has_maths, column_fold, column_at, column_flow, block_source,
        transcludes, html_block, block_is_whole, file_line, TEXT_KINDS, rich, alone, pictured, israw, by_runs,
        raw_part, marked_runs, closes_run, runs_at, richspans, unseen, wholes, first_stop, solid, free, part,
-       comment_only, comment_fold, picked, step_over, settle_rich, stand!, markpairs, cutmask, richcut,
+       comment_only, comment_fold, picked, step_over, settle_rich, stand!, caret_back!, markpairs, cutmask, richcut,
        halves!, flow, laid, restyle!, table, tablerows, rowcells, within, cellat, nearest, settle,
        settle_cells, row_edge, cellpieces, celltexts, tableline, aligns, align, share_widths, grid, TABLE_GAP,
        cell_origin, cellcol, gridcell, unbroken, spare, PICTURE_LINE, incode, end_room, WIDE_MARK, widened
@@ -418,6 +418,19 @@ settle_rich(b::Buffer, p::Pos, by::Int, from::Pos) = begin
 end
 
 """
+Show the caret of `b` again when something put it somewhere since the page last
+looked, while the page had none after Escape or a click on a button of a block.
+A click on the text and a command that moves the caret show it themselves.
+This is for all else that puts it on a line, like Return on a block's heading.
+A change to the text that takes the caret along with its line leaves the page
+with no caret, and so does ⌘Z: the text has another version then.
+"""
+caret_back!(b::Buffer) = begin
+  (b.reading && b.stood !== nothing && b.caret != b.stood && b.version == b.looked) && (b.reading = false)
+  b
+end
+
+"""
 Look at where the caret is, before the page is laid out. As rich text, a caret
 that something put among characters that don't show goes to the nearest place
 where it can stop. In a file that was just opened, and after a change from
@@ -428,6 +441,7 @@ something meant to. A click with ⌥ held does, and so does the menu that
 inserts a block.
 """
 stand!(b::Buffer) = begin
+  b.looked = b.version
   b.caret == b.stood && return b
   # The caret is on no line while the page is drawn for paper, so it has nowhere to stand
   b.caret[1] < 1 && return b

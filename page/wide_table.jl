@@ -59,7 +59,8 @@ widens(e, it::Item) = begin
 end
 
 "True when a part of the page of `e` can have a button that lets it be wider than the text: not on a page that you can't change, nor in a part of another page or a slide"
-wide_page(e) = (b = e.buf; b.view == :markdown && !readonly(b) && !caretless(b) && !sheet_page(b) && hosted(e) === nothing && slideshow(e) === nothing)
+# A page with no caret still has the button: Escape takes the caret away, and so does a click on a button of a block
+wide_page(e) = (b = e.buf; b.view == :markdown && !readonly(b) && !b.fixed && !sheet_page(b) && hosted(e) === nothing && slideshow(e) === nothing)
 
 """
 The item of the table that has the button beside it in this frame, and where

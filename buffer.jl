@@ -114,6 +114,8 @@ Base.@kwdef mutable struct Buffer
   picked_for::Tuple{Int,Pos,Pos,Bool,Bool} = (-1, (0, 0), (0, 0), false, false)
   # Where the caret was when the page last looked at where it is, or nothing before the first look. See `stand!`.
   stood::Union{Nothing,Pos} = nothing
+  # The version of the text when the page last looked at where the caret is. See `caret_back!`.
+  looked::Int = -1
   # The version, the anchor and the caret for which the selection is of whole blocks of the page. See `block_selection`.
   whole::Tuple{Int,Pos,Pos} = (-1, (0, 0), (0, 0))
   # How the file shows. A Markdown file is a document that you change, and :code is a file of
@@ -479,10 +481,13 @@ end
 moved(p::Pos, lo::Pos, hi::Pos, stop::Pos) =
   p <= lo ? p : p < hi ? stop : p[1] == hi[1] ? (stop[1], stop[2] + p[2] - hi[2]) : (p[1] + stop[1] - hi[1], p[2])
 
-snapshot(b::Buffer) = (copy(b.lines), b.caret, b.anchor, b.version, copy(others(b)))
+# What ⌘Z puts back: the lines, the caret and the selections, and whether the page had a caret at all. A change
+# that a button of a block made while the page had none leaves it with none when it's taken back: see `ontaken`.
+snapshot(b::Buffer) = (copy(b.lines), b.caret, b.anchor, b.version, copy(others(b)), b.reading)
 
-restore!(b::Buffer, (lines, caret, anchor, version, rest)) = begin
+restore!(b::Buffer, (lines, caret, anchor, version, rest, reading)) = begin
   b.lines, b.caret, b.anchor, b.version, b.others = lines, caret, anchor, version, copy(rest)
+  b.reading = reading
   keep_others!(b)
   b.typed = 0.0
 end

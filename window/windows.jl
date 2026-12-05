@@ -663,6 +663,7 @@ describe_window(e::Editor) = begin
   moved === nothing || (stay!(e, moved); fresh!(e, moved))
   # The bars beside the lines that just changed fade, so the window is drawn again while they show
   isempty(fresh(e)) || redraw_in!(e, 1/30)
+  caret_back!(e.buf)   # a caret that something placed since the last frame shows: before slide_tick! and app_tick!, which keep their pages with none
   find_tick!(e)     # it moves the caret and scrolls to what's found: before blocks_tick! and zoom_tick!, which keep the page where it was, and before confine!
   sound_tick!(e)    # it puts the words of a recording in the text: before inline_tick! and each other tick that looks for a change to the text
   blocks_tick!(e)   # each block writes its lines, and one that fills the window keeps the page where it was: after find_tick!, before inline_tick!
