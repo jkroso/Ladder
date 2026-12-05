@@ -245,6 +245,9 @@ try
 
   @testset "⌘T New Tab promotes its Tab and session when a file is chosen, and closes if dismissed" begin
     K.agent_mode!(e); frames(w, 3)
+    # ⌘T on a file opens its folder in a new tab (see tabs_test). A window with no file, or a web page, gets an
+    # empty New Tab, with no folder in it.
+    K.show_no_file!(e)
     K.new_tab!(e); frames(w, 2)
     @test K.new_tab(e)
     nt = K.active_tab(e)
@@ -263,6 +266,7 @@ try
     @test K.agent_pane(e) === nt_pane && nt_pane.session === sNT && K.running(sNT)
 
     # Dismissing an unused New Tab closes its session immediately
+    K.show_no_file!(e)
     K.new_tab!(e); frames(w, 2)
     nt2_pane = K.agent_pane(e)
     nt2_pane.field.buf.lines = ["Hello unused new tab"]

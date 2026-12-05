@@ -334,45 +334,51 @@ end
   close(w)
 end
 
-@testset "⌘T opens a new tab with the file finder" begin
+@testset "⌘T opens a new tab on the folder of the file that shows" begin
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "b.md")
-  key(w, Keys.t, cmd)
-  # The window shows no file, the finder is open, and New Tab is at the bottom of the tabs, shaded
-  @test K.nofile(e) && K.new_tab(e) && e.popup == :finder
-  @test K.tab_rows(e) == [joinpath(f, "a.md"), joinpath(f, "b.md"), ""]
-  @test K.tab_tree(e).focused === tab(e, "")
-  @test "New Tab" in texts(K.tab_tree(e))
+  key(w, Keys.t, cmd); frames(w)
+  # The folder's page shows, in a new tab at the bottom of the tabs, and no finder opens over it
+  @test e.buf.path == f && e.nodes[(:folder_page, f)] isa K.FolderPage && e.popup == :none
+  @test K.tab_rows(e) == [joinpath(f, "a.md"), joinpath(f, "b.md"), f] && !K.new_tab(e)
+  @test K.tab_tree(e).focused === tab(e, basename(f))
   shot(w, "new-tab.png")
-  # The file that the finder opens shows in the new tab's place
-  K.open!(e, joinpath(f, "c.md")); frames(w)
-  @test !K.new_tab(e) && names(e) == ["a.md", "b.md", "c.md"]
-  @test !("New Tab" in texts(K.tab_tree(e)))
+  # A folder has one tab, so ⌘T on its page shows that tab
+  key(w, Keys.t, cmd); frames(w)
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)]
+  # ⌘T on a file whose folder has a tab shows the folder's tab
+  K.choose_tab!(e, joinpath(f, "a.md")); frames(w)
+  key(w, Keys.t, cmd); frames(w)
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)]
   close(w)
 end
 
-@testset "⌘W on a new tab shows the tab that showed last" begin
+@testset "⌘W on a new tab shows the tab that ⌘T was pressed on" begin
   e, w, f = window("a.md", "b.md")
   show!(e, w, f, "b.md", "a.md")
-  key(w, Keys.t, cmd)
-  e.popup = :none; frames(w)
-  # The empty page says that ⌘W closes the tab, not the window
-  @test texts(e.nodes[:page])[end] == "⌘W closes the tab"
+  key(w, Keys.t, cmd); frames(w)
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)]
+  # The tab above the new one is b.md's, but a.md's tab is the one that it came from
   key(w, Keys.w, cmd)
   @test basename(e.buf.path) == "a.md" && names(e) == ["a.md", "b.md"] && !K.new_tab(e)
   @test e in K.editors
   close(w)
 end
 
-@testset "⌘T in a window with no tabs, and ⌘W twice closes it" begin
+@testset "⌘T in a window with no file opens an empty new tab with the finder, and ⌘W twice closes the window" begin
   e, w, f = window("a.md")
   key(w, Keys.w, cmd)   # the last file tab closes, and the folder shows in a tab
   @test names(e) == [basename(f)] && e.buf.path == f
   key(w, Keys.w, cmd)   # the folder tab closes, leaving no tabs
   @test isempty(K.tabs(e)) && K.nofile(e)
+  # With no page, there's no folder to open: the window shows no file, the finder is open, and New Tab is
+  # at the bottom of the tabs, shaded
   key(w, Keys.t, cmd)
-  @test K.new_tab(e) && K.tab_rows(e) == [""]
-  e.popup = :none
+  @test K.nofile(e) && K.new_tab(e) && K.tab_rows(e) == [""] && e.popup == :finder
+  @test K.tab_tree(e).focused === tab(e, "") && "New Tab" in texts(K.tab_tree(e))
+  e.popup = :none; frames(w)
+  # The empty page says that ⌘W closes the tab, not the window
+  @test texts(e.nodes[:page])[end] == "⌘W closes the tab"
   key(w, Keys.w, cmd)   # the new tab closes, and the window shows no file
   @test K.nofile(e) && !K.new_tab(e) && e in K.editors
   @test texts(e.nodes[:page])[end] == "⌘W closes the window"
@@ -547,13 +553,13 @@ end
   # A plain number is typed, and shows no tab
   key(w, digit(1))
   @test basename(e.buf.path) == "b.md"
-  # They show from a new tab too
+  # They show from a new tab too, which ⌘T opened on the folder, as a fourth tab
   key(w, Keys.t, cmd)
-  e.popup = :none
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", "c.md", basename(f)]
   key(w, digit(1), cmd)
   @test basename(e.buf.path) == "a.md" && !K.new_tab(e)
   # The palette lists a tab's command only while the window has that tab
-  @test K.works_here(e, Val(:tab_3)) && !K.works_here(e, Val(:tab_4))
+  @test K.works_here(e, Val(:tab_4)) && !K.works_here(e, Val(:tab_5))
   close(w)
 end
 

@@ -256,8 +256,9 @@ end
 """
 Take the tab of the file that shows out of the tabs, and give the tab that
 shows in its place: the one that was under it, or the one above when it was
-the last. On a page that has no tab, like a folder's, it's the tab that showed
-last. It's nothing when no other tab is open.
+the last. For the tab that ⌘T made, it's the tab that ⌘T was pressed on, as
+in a web browser: see `TabOpener`. On a page that has no tab, like a folder's,
+it's the tab that showed last. It's nothing when no other tab is open.
 """
 tab_after_close!(e) = begin
   drop_gone_tabs!(e)
@@ -273,7 +274,14 @@ tab_after_close!(e) = begin
   deleteat!(ts, i)
   close_tab_agent!(closed)
   forget_preview!(e, tab_path(closed))
-  isempty(ts) ? nothing : tab_path(ts[min(i, end)])
+  isempty(ts) && return nothing
+  o = state_of(e, TabOpener)
+  if o.tab === closed
+    from = o.from
+    o.tab, o.from = nothing, nothing
+    from !== nothing && has_tab(e, from) && return tab_path(from)
+  end
+  tab_path(ts[min(i, end)])
 end
 
 """
@@ -301,6 +309,12 @@ end
   tab::Union{Nothing,Tab} = nothing
 end
 
+"The tab that ⌘T made last, with the address of the page that showed when ⌘T was pressed, which ⌘W on that tab shows again: see `tab_after_close!`"
+@def mutable struct TabOpener
+  tab::Union{Nothing,Tab} = nothing
+  from::Union{Nothing,FSPath,URI} = nothing
+end
+
 "True while the window shows the new tab that ⌘T opened, with no file in it yet"
 new_tab(e) = state_of(e, NewTab).open && nofile(e)
 
@@ -316,19 +330,40 @@ no_new_tab!(e) = begin
 end
 
 """
-Open a new tab, at the bottom of the tabs, and the file finder, to find the
+Open a new tab, at the bottom of the tabs, on the folder of the page that
+shows: the folder that a file is in, or the folder whose page it is. A folder
+that has a tab already shows in its own tab. A page with no folder on the
+disk, like a web page, gets an empty new tab and the file finder, to find the
 file to show in it. A new tab that shows already stays. The settings window
 has no tabs.
 """
 new_tab!(e) = begin
   e = top_editor(e)
   issettings(e) && return e
-  nofile(e) || show_no_file!(e)
+  folder = new_tab_folder(e)
+  folder !== nothing && has_tab(e, folder) && return (choose_tab!(e, folder); e)
   nt = state_of(e, NewTab)
   nt.tab === nothing && (nt.tab = Tab())
   nt.open = true
-  open_finder!(e)
+  if folder === nothing
+    nofile(e) || show_no_file!(e)
+    open_finder!(e)
+  else
+    # The folder takes the new tab's place, as a file from the finder does: see `add_tab!`
+    from = tab_target(e.buf.path)
+    open_folder!(e, folder, own=false)
+    o = state_of(e, TabOpener)
+    o.tab, o.from = tab_at(e, folder), from
+  end
   e
+end
+
+"The folder on the disk that a new tab opens on, from the page that shows: see `new_tab!`. It's nothing for a page with none."
+new_tab_folder(e) = begin
+  path = e.buf.path
+  (isempty(path) || isremote(path)) && return nothing
+  folder = isdir(path) ? path : dirname(path)
+  isdir(folder) ? folder : nothing
 end
 
 "Show the `n`th tab, from the top. Nothing happens when there are fewer tabs."
