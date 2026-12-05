@@ -64,15 +64,13 @@ laid_all(n, out=[]) = (push!(out, n); n isa K.ConcreteRect && foreach(c -> laid_
 "The rungs of the ladder in the top bar, from the top: how far the middle of each is from the top of the picture, and whether it's coloured"
 picture() = begin
   laid = K.describe(K.describe(mode()), (K.MODE_W, 28px))
-  sort([(r.top + r.height / 2 - laid.top, r.height == 2px) for r in laid_all(laid) if r isa K.ConcreteRect && r.width in (8px, 8px + K.LONG_RUNG)])
+  sort([(r.top + r.height / 2 - laid.top, r.height == 2px) for r in laid_all(laid) if r isa K.ConcreteRect && r.width == 8px])
 end
-"The rungs of the ladder in the top bar that run on past the left rail, counted from the top: the rungs of the levels that show in more than one way"
-long_rungs() = begin
+"True when each rung of the ladder in the top bar is as wide as the rails are apart, so none runs on past a rail, even the rung of a level that shows in more than one way"
+even_rungs() = begin
   laid = K.describe(K.describe(mode()), (K.MODE_W, 28px))
-  all = sort([(r.top, r.width, r.left) for r in laid_all(laid) if r isa K.ConcreteRect && r.width in (8px, 8px + K.LONG_RUNG)])
-  # A long rung ends where the others end, at the right rail
-  @assert length(unique(t[3] + t[2] for t in all)) == 1
-  findall(t -> t[2] > 8px, all)
+  rungs = [(r.left, r.width) for r in laid_all(laid) if r isa K.ConcreteRect && r.height <= 2px]
+  length(rungs) == K.RUNGS && all(==(first(rungs)), rungs)
 end
 "What the top bar shows while the menu is closed: \"ladder\" for a ladder with its rungs as far apart as the menu's are"
 icon() = first.(picture()) == [6px, 10px, 14px, 18px, 22px] ? "ladder" : nothing
@@ -137,8 +135,8 @@ before() = rect(e.nodes[:levels_test])
   @test K.levels(e) == K.MD_LEVELS && K.level(e) == 4
   # At the highest level, no rung of the ladder is coloured
   @test rung() === nothing
-  # The file's bytes show in two ways, so the bottom rung of the ladder runs on past the left rail
-  @test long_rungs() == [K.RUNGS]
+  # The file's bytes show in two ways, but the bottom rung of the ladder is as wide as the others
+  @test even_rungs()
   m, b = place(rect(mode())), place(before())
   # The outline is open, so the ladder is at the page's right edge, 8px from the outline, and its menu drops down over
   # the page. The button lies over the outline.
@@ -319,8 +317,8 @@ end
   hex_next()
   @test e.buf.view == :file && K.levels(e) == (K.FILE_LEVELS..., "the tree of the file's values") && K.level(e) == 3 && icon() == "ladder"
   @test rung() === nothing   # the highest level has no mark
-  # Its values show in three ways and its bytes in two, so the top rung and the bottom rung are the long ones
-  @test long_rungs() == [1, K.RUNGS]
+  # Its values show in three ways and its bytes in two, but no rung is longer than the others
+  @test even_rungs()
   l = hover()
   @test length(l.stops) == 3
   @test rect(l).width == menu_w(e) && rect(l).height == menu_h(3)
@@ -483,7 +481,7 @@ end
   hex_next()
   @test e.buf.view == :text && K.file_views(e.buf) == (:bits, :hex, :text)
   @test K.levels(e) == K.FILE_LEVELS && K.level(e) == 2 && !K.low(e) && icon() == "ladder"
-  @test long_rungs() == [K.RUNGS]
+  @test even_rungs()
   l = hover()
   @test length(l.stops) == 2 && rect(l).height == menu_h(2)
   @test [names(i) for i in 2:-1:1] == [["Text"], ["Hex", "Bits"]]

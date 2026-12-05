@@ -40,7 +40,7 @@
 
 export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
-       shown_name, way_tip, tag_names, row_w, level_tag, LONG_RUNG,
+       shown_name, way_tip, tag_names, row_w, level_tag,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, LEVEL_ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
@@ -63,18 +63,17 @@ row on the picture, and its ladder has the picture's rungs where the picture
 has them, so nothing moves as it opens. The rails run on `RAIL_END` past the
 top rung and the bottom rung. Under the highest level, the rung of the level
 that the window is at is coloured, as the menu colours the rung of that
-level: see `level_rung`. At the highest level none is. The rung of a level
-that can show in more than one way runs on past the left rail, where the
-menu has that level's tags: see `ways`.
+level: see `level_rung`. At the highest level none is. The rungs are all the
+same width, as a level that shows in more than one way has its tags in the
+menu only.
 """
 level_picture(m::Mode) = begin
   e = editor(m)
   tall = mode_tall(m)
   now = low(e) ? level_rung(e) : 0
-  long = Int[level_rung(e, i) for i in eachindex(levels(e)) if length(ways(e, i)) > 1]
   ladder = Stack(width(MODE_W), height(tall), Alignment.Center, name="Ladder",
     Box(width(MODE_W), height((RUNGS - 1) * RUNG_GAP + 2RAIL_END), rails(colours.dim)),
-    (rung_line(r == now, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP, long=r in long) for r in 1:RUNGS)...)
+    (rung_line(r == now, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP) for r in 1:RUNGS)...)
   Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
       name=low(e) ? "Plain text" : "Rich text", ladder)
 end
@@ -83,17 +82,16 @@ const RUNGS = 5        # how many rungs the ladder in the top bar has
 const LEVEL_ROW_H = 28px     # how high a row of the menu is
 const RUNG_GAP = 4px   # how far apart the rungs of the ladder are, in the top bar and in the menu: a seventh of a row
 const RAIL_END = 2px   # how far the rails run on past the rungs at the ends of the ladder
-const LONG_RUNG = 4px  # how far the rung of a level that can show in more than one way runs on past the left rail, in the top bar
 
 """
 A rung of the ladder, `y` under the middle of the room that it's in. It's as
 wide as the rails are apart, from the outside of one to the outside of the
 other. It's 1 high, in the colour of the rails, or darker while `over`, the
 mouse is over its row. The rung of the window's level, `lit`, is 2 high, in
-the accent colour. A `long` rung runs on `LONG_RUNG` past the left rail.
+the accent colour.
 """
-rung_line(lit, y=0px; over=false, long=false) =
-  Box(width(long ? 8px + LONG_RUNG : 8px), height(lit ? 2px : 1px), offset_x=long ? -LONG_RUNG / 2 : 0px, offset_y=y, name=lit ? "Rung" : "",
+rung_line(lit, y=0px; over=false) =
+  Box(width(8px), height(lit ? 2px : 1px), offset_y=y, name=lit ? "Rung" : "",
       background(lit ? colours.accent : over ? colours.ink : colours.dim))
 
 """
