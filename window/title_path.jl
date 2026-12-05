@@ -28,6 +28,7 @@
 @use "./right_panel" exports...
 @use "./commands" exports...
 @use "./sidebar" exports...
+@use "./showed_before" in_tab!
 @use "../blocks/find_view" choice_matches
 @use "../folders/folder_table" drop_folder spring_target spring_open! row_drag_move! rows_dragged drag_over
 
@@ -698,10 +699,16 @@ end
 
 """
 Do what a choice of the folder or the file at `path` in the top bar does: a
-file shows, and a folder opens in the page. A folder of a web server is asked
-for, as a link to it is: its page shows when it has one in Markdown.
+file shows, and a folder opens in the page, in the tab of the page that shows
+(see `in_tab!`). A folder of a web server is asked for, as a link to it is:
+its page shows when it has one in Markdown.
 """
-title_go!(e, w, path) = (close_folder_lists!(e, w); close_popup!(w, :title_trail); isremote(path) ? get_page!(e, path) : open_folder!(e, path); nothing)
+title_go!(e, w, path) = begin
+  close_folder_lists!(e, w)
+  close_popup!(w, :title_trail)
+  in_tab!(() -> isremote(path) ? get_page!(e, path) : open_folder!(e, path), e)
+  nothing
+end
 
 "What's in the folder `dir`, by name, its folders first, or nothing when it can't be read. Hidden ones, and the ones that you ignore, show while the sidebar shows them."
 title_listing(e, dir) = begin

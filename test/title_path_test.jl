@@ -80,9 +80,13 @@ end
 end
 
 @testset "a click on a folder that has a page shows the page" begin
+  @test e.buf.path == a && a in K.tab_paths(e)
+  was = K.tab_paths(e)
   click(middle(crumb(top)))
   @test e.buf.path == top && e.folder == top
   @test e.nodes[(:filelist, top)] isa K.MacPages.FileList
+  # The folder takes the place of the file in its tab, as a click in the sidebar's list of files does
+  @test K.tab_paths(e) == replace(was, a => top)
   K.open!(e, a); frames()
 end
 
@@ -118,9 +122,11 @@ end
   # The path stays while the list shows, with the mouse somewhere else
   at((550, 400))
   @test showing() && list() === l
-  # A click on a file shows it, and the list, the path and the keyboard go back
+  # A click on a file shows it, in the tab of the file that showed, and the list, the path and the keyboard go back
+  was = K.tab_paths(e)
   click(middle(row(l, "b.md")))
   @test e.buf.path == b && isempty(lists()) && w.focus !== l.parts[:field]
+  @test K.tab_paths(e) == replace(was, a => b)
 end
 
 @testset "rest the mouse on a folder of the list, and a list of what's in it opens beside it" begin
