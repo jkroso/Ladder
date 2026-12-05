@@ -286,6 +286,8 @@ end
   @test l.open && length(l.stops) == 4
   top = rect(l.stops[4])
   @test abs(K.num(top.left + top.width) - K.num(r.left + r.width)) <= 1
+  # A row of the menu is higher than the picture here, so the menu starts over the picture, with its top row's middle at the picture's
+  @test top.height == K.ROW_H && top.top + top.height / 2 == r.top + r.height / 2
   shot("video-levels")
   # A click on the ladder goes down to the `.cut` file's text. The top bar has the ladder there too, with a rung coloured.
   click(l.stops[4])

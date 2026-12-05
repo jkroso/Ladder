@@ -60,7 +60,7 @@ picture() = begin
   sort([(r.top + r.height / 2 - laid.top, r.height == 2px) for r in laid_all(laid) if r isa K.ConcreteRect && r.width == 8px])
 end
 "What the top bar shows while the menu is closed: \"ladder\" for a ladder with its rungs as far apart as the menu's are"
-icon() = first.(picture()) == [7px, 14px, 21px] ? "ladder" : nothing
+icon() = first.(picture()) == [6px, 10px, 14px, 18px, 22px] ? "ladder" : nothing
 "The words in `node`'s layout"
 words(node, out=String[]) = (node isa K.Text ? push!(out, node.content) : node isa K.GeometricUI && foreach(n -> words(n, out), node.children); out)
 "The name in the row of level `i`"
@@ -133,9 +133,11 @@ before() = rect(e.nodes[:levels_test])
     (t.left - laid.left, t.left + t.width - laid.left)
   end
   @test tag(1)[2] == tag(2)[2] == s.width - K.MODE_W - K.TAG_LINK && tag(2)[1] == 0px
-  # The rungs are a quarter of a row apart. The tags hang from the rungs in the middles of the rows, and the three
-  # rungs between those have no tag. The ladder ends at the rungs with tags.
-  @test rungs(2) == [14px, 21px] && rungs(1) == [0px, 7px, 14px]
+  # The rungs are 4px apart. The tags hang from the rungs in the middles of the rows, and the six rungs between
+  # those have no tag. The top row has the rungs that the picture has, where it has them, so nothing moves as the
+  # menu opens. The ladder ends two rungs past the bottom rung with a tag too.
+  @test rungs(2) == [6px, 10px, 14px, 18px, 22px, 26px] && rungs(2)[1:K.RUNGS] == first.(picture())
+  @test rungs(1) == [2px, 6px, 10px, 14px, 18px, 22px]
   shot("levels-page.png")
   # The mouse is over the ladder. The window is at its level, so its tip says what the window shows, and what a click on it does.
   @test K.stop_tip(e, 2) == "The window shows the graphics that the symbols make. A click goes down a level  ⌘E"
@@ -197,7 +199,8 @@ end
   @test issorted([rect(stop(i)).top for i in 1:4], rev=true) && all(i -> under(rect(stop(i))), 1:4)
   @test [name(i) for i in 4:-1:1] == ["Tree", "Text", "Hex", "Bits"]
   @test filled(4) && !any(filled, 1:3)
-  @test rungs(4) == [14px, 21px] && rungs(3) == rungs(2) == [0px, 7px, 14px, 21px] && rungs(1) == [0px, 7px, 14px]
+  @test rungs(4) == [6px, 10px, 14px, 18px, 22px, 26px] && rungs(3) == rungs(2) == [2px, 6px, 10px, 14px, 18px, 22px, 26px]
+  @test rungs(1) == [2px, 6px, 10px, 14px, 18px, 22px]
   shot("levels-json-tree.png")
   @test K.stop_tip(e, 1) == "Go down 3 levels, to the file's bits"
   @test K.stop_tip(e, 2) == "Go down 2 levels, to the file's bytes in hexadecimal"
@@ -221,8 +224,8 @@ end
   shot("levels-json-hex.png")
   # The words beside the picture are longer at one level than at another. The menu stays where it is, under the mouse.
   @test slider() === l && rect(stop(4)).top == rect(mode()).top && under(rect(stop(4)))
-  # The level is between the highest and the lowest, so the middle rung is coloured
-  @test rung() == 2
+  # The level is two rows down a menu of four, so the coloured rung is two thirds of the way down the ladder
+  @test rung() == 4
   click(middle(rect(stop(1))))
   @test e.buf.view == :bits && K.level(e) == 1 && rung() == K.RUNGS
   # Each line has 6 bytes as bits, then the same bytes as characters
@@ -248,7 +251,7 @@ end
   shot("levels-json-rung.png")
   # The coloured rung is 2 high, in the accent colour, as the menu's is
   lit = named(K.describe(mode()), "Rung")
-  @test lit !== nothing && lit.background.color == K.colours.accent && picture()[2] == (14px, true)
+  @test lit !== nothing && lit.background.color == K.colours.accent && picture()[2] == (10px, true)
   # At the lowest level, the bottom rung is coloured
   K.file_level!(e, :bits); frames()
   @test K.level(e) == 1 && icon() == "ladder" && rung() == K.RUNGS

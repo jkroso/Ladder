@@ -35,7 +35,7 @@
 
 export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
-       slide!, openness, drop!, short_name, menu_w, TAG_LINK, level_rung, rung_gap, rung_line, RUNGS, go!, plain!, low, block_lang, block_span, page_level!,
+       slide!, openness, drop!, short_name, menu_w, TAG_LINK, level_rung, rung_line, RUNGS, ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
@@ -47,31 +47,33 @@ describe(m::Mode) = begin
   level_picture(m)
 end
 
-"How tall `m` and each row of its menu are: 28px in the top bar, or as tall as the buttons of the page's own toolbar while it's there"
+"How tall `m` is: 28px in the top bar, or as tall as the buttons of the page's own toolbar while it's there"
 mode_tall(m::Mode) = crumb_in_page(editor(m)) ? m.tall : 28px
 
 """
-The picture that `m` shows in the top bar: a ladder of `RUNGS` rungs, drawn
-as the menu's ladder is, with the same fine lines as far apart. Its rails run
-on 3px past the top rung and the bottom rung. Under the highest level, the
-rung of the level that the window is at is coloured, as the menu colours the
-rung of that level: see `level_rung`. At the highest level none is.
+The picture that `m` shows in the top bar: a ladder of `RUNGS` rungs, in its
+middle. It's the top of the menu's ladder: the menu drops down with its top
+row on the picture, and its ladder has the picture's rungs where the picture
+has them, so nothing moves as it opens. The rails run on `RAIL_END` past the
+top rung and the bottom rung. Under the highest level, the rung of the level
+that the window is at is coloured, as the menu colours the rung of that
+level: see `level_rung`. At the highest level none is.
 """
 level_picture(m::Mode) = begin
   e = editor(m)
   tall = mode_tall(m)
   now = low(e) ? level_rung(e) : 0
   ladder = Stack(width(MODE_W), height(tall), Alignment.Center, name="Ladder",
-    Box(width(MODE_W), height((RUNGS - 1) * rung_gap(tall) + 6px), rails(colours.dim)),
-    (rung_line(r == now, (r - (RUNGS + 1) / 2) * rung_gap(tall)) for r in 1:RUNGS)...)
+    Box(width(MODE_W), height((RUNGS - 1) * RUNG_GAP + 2RAIL_END), rails(colours.dim)),
+    (rung_line(r == now, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP) for r in 1:RUNGS)...)
   Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
       name=low(e) ? "Plain text" : "Rich text", ladder)
 end
 
-const RUNGS = 3   # how many rungs the ladder in the top bar has
-
-"How far apart the rungs of the ladder are, in the top bar and in the menu, where a row is `tall` high: a quarter of a row"
-rung_gap(tall) = tall / 4
+const RUNGS = 5        # how many rungs the ladder in the top bar has
+const ROW_H = 28px     # how high a row of the menu is
+const RUNG_GAP = 4px   # how far apart the rungs of the ladder are, in the top bar and in the menu: a seventh of a row
+const RAIL_END = 2px   # how far the rails run on past the rungs at the ends of the ladder
 
 """
 A rung of the ladder, `y` under the middle of the room that it's in. It's as
@@ -142,7 +144,8 @@ end
 # down from there, over the page, in a narrow strip: that's the menu of the
 # levels. It has a row for each level, with the highest at its top. A row has
 # a rung of the ladder, and a tag with the short name of its level hangs from
-# the rung, at its left. Three more rungs are between the rungs of two levels. The ladder has the fine lines of the one in the top
+# the rung, at its left. Six more rungs are between the rungs of two levels,
+# and the ladder's ends are the ends of the ladder in the top bar. The ladder has the fine lines of the one in the top
 # bar, and its rails are where that one's are. The tag of the level that the
 # window shows is filled with the accent colour, and its rung is coloured.
 # The menu's right end is the picture's, and its top row is on the picture.
@@ -307,8 +310,10 @@ end
 """
 Show the menu `l` under `m`, the picture in the top bar, while it's open and
 while it closes, and take it away once it has closed. It floats over the bar
-and the page. Its right end is the picture's, and its top is the picture's
-top, so its top row is on the picture. It goes with the picture: when
+and the page. Its right end is the picture's, and its top row is on the
+picture, with its middle at the picture's. A row is `ROW_H` high, and the
+picture can be lower, in a page's own toolbar: then the menu's top is over
+the picture's by half the difference. It goes with the picture: when
 the picture goes out of sight, so does the menu.
 """
 drop!(m::Mode, l::Levels) = begin
@@ -316,8 +321,9 @@ drop!(m::Mode, l::Levels) = begin
   w === nothing && return
   shown = any(p -> p.key == LEVELS_KEY, popups(w))
   if l.open || openness(l) > 0
-    # Moved up over the picture by as much as the picture is tall
-    shown || popup!(w, l, anchor=m, placement=:below_end, gap=-mode_tall(m), key=LEVELS_KEY, modal=false)
+    # Moved up over the picture by as much as the picture is tall, and by half of what a row has more
+    tall = mode_tall(m)
+    shown || popup!(w, l, anchor=m, placement=:below_end, gap=-(tall + (ROW_H - tall) / 2), key=LEVELS_KEY, modal=false)
   else
     shown && close_popup!(w, LEVELS_KEY)
   end
@@ -366,7 +372,7 @@ describe(l::Levels) = begin
   n = length(levels(e))
   # A row for each level. A page that fills the window with a block, or a file of another kind, can have a different number.
   length(l.stops) == n || (l.stops = Any[own!(l, Stop(level=i)) for i in 1:n])
-  tall = mode_tall(l.parent::Mode)
+  tall = ROW_H
   time() - l.since < OPENS_IN && redraw_in!(l, 1/60)
   full = n * tall
   # It drops down from the picture, so the top row stays where the picture is
@@ -417,10 +423,12 @@ A row of the menu: a rung of the ladder, and a tag with the short name of
 its level, which hangs from the rung by a short line. The rows make one
 ladder from the top of the menu to its bottom: the rails of each row meet
 those of the next, and they run on a little past the top rung and the bottom
-rung. Between the rungs of two levels are three more rungs with no tag, so
-the rungs are a quarter of a row apart, as close as a ladder's. The ladder
-has the fine lines of the picture's, and its rails are where the picture's
-are. The tag of the window's level is filled with the accent
+rung. Between the rungs of two levels are six more rungs with no tag, so
+the rungs are `RUNG_GAP` apart, as close as a ladder's. The ladder runs on
+two rungs past the top rung with a tag and the bottom one, and its rails run
+on `RAIL_END` past those, as the picture's do: the top row of the menu is
+the picture with more under it. The ladder has the fine lines of the
+picture's, and its rails are where the picture's are. The tag of the window's level is filled with the accent
 colour, with its name in the medium weight, and its rung is coloured. The
 mouse over a row makes its name and its rung darker, and its tag too.
 """
@@ -430,14 +438,16 @@ describe(s::Stop) = begin
   here = s.level == level(e)
   over = ishovered(s)
   over || (s.quiet = false)
-  tall = mode_tall(s.parent.parent::Mode)
+  tall = ROW_H
   words = short_name(level_names(e)[s.level])
-  # The rails start 7px over the top rung and end 7px under the bottom rung
-  above, below = s.level == n ? tall / 2 - 7px : 0px, s.level == 1 ? tall / 2 - 7px : 0px
-  # The rungs with no tag, from the middle of the row. A row under the top one has the rung on its top edge and
-  # the one between that and its own rung, and a row over the bottom one has the one under its own rung.
-  between = Any[k * rung_gap(tall) for k in (s.level < n ? (-2, -1) : ())]
-  s.level > 1 && push!(between, rung_gap(tall))
+  # The rungs past the ends are the picture's over and under its middle rung, and the rails run on past those
+  past = (RUNGS - 1) ÷ 2
+  ends = tall / 2 - past * RUNG_GAP - RAIL_END
+  above, below = s.level == n ? ends : 0px, s.level == 1 ? ends : 0px
+  # The rungs with no tag, as many from the middle of the row as each is from its rung: three over it and three
+  # under it, as a row has seven rungs, or the rungs past the end of the ladder
+  most = round(Int, tall / RUNG_GAP) ÷ 2
+  between = Any[k * RUNG_GAP for k in (s.level == n ? -past : -most):(s.level == 1 ? past : most) if k != 0]
   rung = Stack(width(MODE_W), height(tall), Alignment.Center,
     Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
     (rung_line(false, y) for y in between)..., rung_line(here, over=over))
