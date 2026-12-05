@@ -106,6 +106,8 @@ frames()
 K.focus(e)
 line(text) = findfirst(startswith(text), e.buf.lines)
 segs(i) = [seg for vl in K.item(e, i).content.lines for seg in vl.segs]
+"The colour of `s`, a part of a line, as a theme's colour: a line's colour has an alpha, and a theme's has none, so they never match as they are"
+seg_colour(s) = convert(typeof(K.colours.ink), s.face.color)
 caret!(p) = (e.buf.caret = e.buf.anchor = p; K.touch!(e); frames())
 const bright, before, opens, closes, after, lone, last_line =
   line("Some"), line("Before"), line("%%"), line("Hidden line two") + 1, line("Zorblatixen"), line("%% A line"), line("Last")
@@ -169,21 +171,21 @@ end
   @test !any(s -> s.text == "a note", segs(before))
   caret!((before, 10))
   note = only(s for s in segs(before) if s.text == "a note")
-  @test note.face.color == K.colours.dim
-  @test count(s -> s.text == "%%" && s.face.color == K.colours.faint, segs(before)) == 2
+  @test seg_colour(note) == K.colours.dim
+  @test count(s -> s.text == "%%" && seg_colour(s) == K.colours.faint, segs(before)) == 2
   # The caret goes into a comment on lines of its own, and then the comment shows
   caret!((opens - 1, 0)); key(Keys.down)
   @test e.buf.caret[1] == opens
   @test K.item(e, opens + 1).tall > 0px
   hidden = only(segs(opens + 1))
-  @test hidden.text == "Hidden line one." && hidden.face.color == K.colours.dim && hidden.face.family == K.body(e).family
-  @test only(segs(opens)).text == "%%" && only(segs(opens)).face.color == K.colours.faint
+  @test hidden.text == "Hidden line one." && seg_colour(hidden) == K.colours.dim && hidden.face.family == K.body(e).family
+  @test only(segs(opens)).text == "%%" && seg_colour(only(segs(opens))) == K.colours.faint
   # Its lines have no background of a code block
   @test K.describe(e, K.item(e, opens + 1)).background === nothing || K.describe(e, K.item(e, opens + 1)).background.color != K.colours.block
   shot("marks-plain.png")
   # A line that holds only a comment shows while the caret is on it
   caret!((lone, 0))
-  @test K.item(e, lone).tall > 0px && any(s -> s.text == " A line that holds only a comment " && s.face.color == K.colours.dim, segs(lone))
+  @test K.item(e, lone).tall > 0px && any(s -> s.text == " A line that holds only a comment " && seg_colour(s) == K.colours.dim, segs(lone))
   # On the empty line after it, the comment takes no room, and the empty line shows
   caret!((closes + 1, 0))
   @test K.item(e, opens).last == closes && K.item(e, opens).tall == 0px && K.item(e, closes + 1).tall > 0px

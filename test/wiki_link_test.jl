@@ -68,6 +68,8 @@ write(joinpath(top, ".trash", "Hidden.md"), "# Hidden\n")
 write(joinpath(top, "data", "prices.csv"), "a,b\n1,2\n")
 
 const e = K.build_editor(joinpath(top, "home.md"))
+"The colour of `s`, a part of a line, as a theme's colour: a line's colour has an alpha, and a theme's has none, so they never match as they are"
+seg_colour(s) = convert(typeof(K.colours.ink), s.face.color)
 const w = Window(e, size=(900px, 700px))
 const (; frames) = drive(w, frames=3)
 frames()
@@ -78,7 +80,7 @@ home!() = (K.open!(e, joinpath(top, "home.md")); frames())
   segs = [s for vl in K.item(e, 3).content.lines for s in vl.segs]
   @test join(s.text for s in segs) == "See Ideas and my plans."
   ideas = filter(s -> s.link == "[[Ideas]]", segs)
-  @test join(s.text for s in ideas) == "Ideas" && all(s -> s.face.color == K.colours.accent, ideas)
+  @test join(s.text for s in ideas) == "Ideas" && all(s -> seg_colour(s) == K.colours.accent, ideas)
 end
 
 @testset "⌘-click on a wiki link shows its page" begin

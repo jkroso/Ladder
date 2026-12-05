@@ -44,6 +44,8 @@ frames()
 K.focus(e)
 line(text) = findfirst(startswith(text), e.buf.lines)
 segs(i) = [seg for vl in K.item(e, i).content.lines for seg in vl.segs]
+"The colour of `s`, a part of a line, as a theme's colour: a line's colour has an alpha, and a theme's has none, so they never match as they are"
+seg_colour(s) = convert(typeof(K.colours.ink), s.face.color)
 "The mark that shows in place of what starts line `i`, or nothing"
 mark(i) = (found = [s.node.node for s in segs(i) if s.node !== nothing && s.node.node isa K.CalloutMark]; isempty(found) ? nothing : only(found))
 type(s) = (foreach(c -> ontype(e, Typed(c, w)), s); frames())
@@ -54,19 +56,19 @@ caret!(p) = (e.buf.caret = e.buf.anchor = p; K.touch!(e); frames())
   note, warning = line("> [!NOTE]"), line("> [!WARNING]")
   # The line that names the kind shows the kind's icon and name, and none of its own characters
   m = mark(note)
-  @test m.kind == "note" && m.name == "Note" && m.face.color == K.callout_colour("note")
+  @test m.kind == "note" && m.name == "Note" && seg_colour(m) == K.callout_colour("note")
   @test all(s -> s.node !== nothing, segs(note))
   # A title of its own shows in place of the name, in the kind's colour
   m = mark(warning)
   @test m.kind == "warning" && m.name == ""
   title = only(s for s in segs(warning) if s.node === nothing)
-  @test title.text == "Wet paint" && title.face.color == K.callout_colour("warning")
+  @test title.text == "Wet paint" && seg_colour(title) == K.callout_colour("warning")
   # Each kind has its own colour and icon
   @test length(unique(K.callout_colour.(K.CALLOUTS))) == 5 && length(unique(values(K.CALLOUT_ICONS))) == 5
   # The text of a callout is the page's own, and a plain quote is still dim
   text = only(segs(warning + 1))
-  @test text.face.color == K.colours.ink && !occursin("Italic", text.face.style)
-  @test only(segs(line("> A plain quote"))).face.color == K.colours.dim
+  @test seg_colour(text) == K.colours.ink && !occursin("Italic", text.face.style)
+  @test seg_colour(only(segs(line("> A plain quote")))) == K.colours.dim
   @test mark(line("> A plain quote")) === nothing
   # The lines of a callout have the kind's colour down their left and behind them
   col = K.describe(e, K.item(e, note + 1))
@@ -113,7 +115,7 @@ end
   K.theme!(e, :night); frames()
   shot("callouts-night.png")
   # The colours are the dark page's own
-  @test mark(line("> [!TIP]")).face.color == K.callout_colour("tip") == K.NIGHT.string
+  @test seg_colour(mark(line("> [!TIP]"))) == K.callout_colour("tip") == K.NIGHT.string
   K.theme!(e, :sepia); frames()
 end
 

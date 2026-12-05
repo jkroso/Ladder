@@ -310,7 +310,7 @@ acp_lines() = isfile(acp_heard) ? readlines(acp_heard) : String[]
 
 const e = K.build_editor(page)
 const w = Window(e, size=(900px, 700px))
-const (; frames, click, typed, key) = drive(w, latest=true)
+const (; frames, click, press, release, typed, key) = drive(w, latest=true)
 frames(w, 4)
 K.focus(e)
 
@@ -390,12 +390,15 @@ try
     @test rows[1].now && line.now == 1 && line.part == 0.0
     # The outline has no foot that names the section: the dot shows it
     @test !any(r -> hasproperty(r.from, :content) && r.from.content == "Reading", flat(named("Outline")))
-    # A click on a heading glides the page to it: it starts at once and takes a moment
+    # A click on a heading glides the page to it: it starts at once and takes a moment. The glide
+    # starts as the button goes down, and the page hasn't moved yet. It's looked at before any frame,
+    # since a slow frame of the first scroll can take longer than the whole glide.
     brushes = rows[3]
     at = K.rect(brushes)
-    click((at.left + 60px, at.top + at.height / 2))
+    press((at.left + 60px, at.top + at.height / 2))
     @test e.buf.caret[1] == findfirst(==("## Brushes"), e.buf.lines)
-    @test K.state_of(e, K.PageGlide).line == brushes.line
+    @test K.state_of(e, K.PageGlide).line == brushes.line && e.scroll.offset == 0px
+    release()
     @test until(() -> K.state_of(e, K.PageGlide).line == 0)
     frames(w, 2)
     # The heading is where you read, so the dot is on its row, and the rows over it are read
@@ -779,7 +782,8 @@ try
 
   @testset "The panes are dark whatever colours the page has, and the page keeps its own" begin
     sub = pane.parts[(:reply, objectid(items()[2]))]
-    inks(ed) = unique(seg.face.color for it in ed.layout if it.content isa K.Flow for vl in it.content.lines for seg in vl.segs)
+    # A line's colours have an alpha, and the theme's have none, so they're compared as the theme's
+    inks(ed) = unique(convert(typeof(K.NIGHT.ink), seg.face.color) for it in ed.layout if it.content isa K.Flow for vl in it.content.lines for seg in vl.segs)
     @test e.theme == :sepia
     @test K.NIGHT.ink in inks(sub) && !(K.SEPIA.ink in inks(sub))
     @test K.SEPIA.ink in inks(e) && !(K.NIGHT.ink in inks(e))

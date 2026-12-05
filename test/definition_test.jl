@@ -193,16 +193,18 @@ end
   card(p) = (c = K.peek_card(e, K.cmd_words(e, point(p))); c === nothing ? nothing : [join(x.content for x in r) for r in rows(c)])
   @test card(at("Walls.paint(wall)", "paint")) == ["walls.jl:7", "\"How much paint a wall takes\"", "paint(w::Wall) = w.long * 2.4 / 10"]
   # The code has the colours that it has in the page, made for the dark grey of a tooltip
-  colour(c, words) = only(x.color for r in rows(c) for x in r if x.content == words)
+  # A word's colour has an alpha, and the theme's has none, so a word's is compared as the theme's
+  theme_colour(c) = convert(typeof(K.TIP_CODE.string), c)
+  colour(c, words) = only(theme_colour(x.color) for r in rows(c) for x in r if x.content == words)
   c = K.peek_card(e, K.cmd_words(e, point(at("Walls.paint(wall)", "paint"))))
   @test colour(c, "\"How much paint a wall takes\"") == K.TIP_CODE.string && colour(c, "Wall") == K.TIP_CODE.type
   @test colour(c, "2.4") == K.TIP_CODE.number && colour(c, "walls.jl:7") != K.TIP_CODE.string
   # The lines inside three quotes are all the colour of a string, though they have words like for and end
   tip = K.tip_code(["\"\"\"", "Shows it for a time, to the end", "\"\"\"", "f(x) = begin"])
-  @test [[x.color for x in texts(r)] for r in tip[2:3]] == [[K.TIP_CODE.string], [K.TIP_CODE.string]]
-  @test K.TIP_CODE.keyword in [x.color for x in texts(tip[4])]
+  @test [[theme_colour(x.color) for x in texts(r)] for r in tip[2:3]] == [[K.TIP_CODE.string], [K.TIP_CODE.string]]
+  @test K.TIP_CODE.keyword in [theme_colour(x.color) for x in texts(tip[4])]
   # The tooltip of a check's dot has its code in colour too
-  @test K.TIP_CODE.number in [x.color for x in texts(K.check_tip(K.Checked("total == 12", :pass, "")))]
+  @test K.TIP_CODE.number in [theme_colour(x.color) for x in texts(K.check_tip(K.Checked("total == 12", :pass, "")))]
   # A name of a function of this file: its lines. A name made in a function: the one line.
   @test card(at("total + area(r)", "area"))[1:2] == ["line 11", "area(r::Room) = sum(w -> w.long, r.walls) * HEIGHT"]
   @test card(at("total + area(r)", "total")) == ["line $(line("total = round"))", "  total = round(total, digits=1)   # a string with area( in it: \"area(r)\""]

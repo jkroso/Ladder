@@ -90,7 +90,8 @@ end
   @test e.buf.caret[1] == 1
   # The line as it was has the colours of code, as the file is Julia
   card = only(p for p in popups(w) if p.key == :line_asked).content.content
-  @test any(x -> x.content == "2.4" && x.color == K.TIP_CODE.number, texts(card))
+  # A word's colour has an alpha, and the theme's has none, so the word's is compared as the theme's
+  @test any(x -> x.content == "2.4" && convert(typeof(K.TIP_CODE.number), x.color) == K.TIP_CODE.number, texts(card))
   # The words stay while the mouse moves, and go at the next key
   onmouse(w, MouseMove(Vec2{px}(300px, 300px), w))
   frames()

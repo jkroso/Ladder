@@ -289,14 +289,16 @@ end
     out
   end
   words(node) = [t.content for t in texts(node)]
-  colour(node, word) = only(t.color for t in texts(node) if t.content == word)
+  # A word's colour has an alpha, and the theme's has none, so a word's is compared as the theme's
+  theme_colour(c) = convert(typeof(K.colours.ink), c)
+  colour(node, word) = theme_colour(only(t.color for t in texts(node) if t.content == word))
   fresh!(12)
   run!()
   o = outcome(12)
   box = K.describe(o)
   @test join(words(box)) == "2×2 Matrix{Int64}:"
   @test colour(box, "Matrix") == K.colours.type
-  @test all(t.color == K.colours.number for t in texts(box) if t.content == "2")
+  @test all(theme_colour(t.color) == K.colours.number for t in texts(box) if t.content == "2")
   click(middle(rect(o)))
   body = K.describe(o.body)
   @test colour(body, "3") == K.colours.number

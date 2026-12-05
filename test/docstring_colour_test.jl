@@ -36,8 +36,8 @@ const (; frames) = drive(w, latest=true)
 frames()
 const b = e.buf
 
-"The colours of the parts of line `i`, as the page draws it"
-drawn(i) = (it = K.item(e, i); Set(s.face.color for vl in K.in_colour(e, it, it.content).lines for s in vl.segs if !all(isspace, s.text)))
+"The colours of the parts of line `i`, as the page draws it, as a theme's colours: a line's colour has an alpha, and a theme's has none"
+drawn(i) = (it = K.item(e, i); Set(convert(typeof(K.colours.ink), s.face.color) for vl in K.in_colour(e, it, it.content).lines for s in vl.segs if !all(isspace, s.text)))
 
 "Each Text in the layout `x`"
 texts(x) = begin
@@ -81,8 +81,9 @@ end
   c = K.peek_card(e, (14, 7, 12))
   rows = (out = Any[]; r = c.firstchild.firstchild; while r !== nothing; push!(out, texts(r)); r = r.nextsibling end; out)
   line = findfirst(r -> any(x -> startswith(x.content, "It's nothing"), r), rows)
-  @test line !== nothing && all(x -> x.color == K.TIP_CODE.string, rows[line])
-  @test K.TIP_CODE.call in [x.color for r in rows for x in r]
+  # A word's colour has an alpha, and the theme's has none, so the theme's is compared as a word's
+  @test line !== nothing && all(x -> x.color == convert(typeof(x.color), K.TIP_CODE.string), rows[line])
+  @test any(x -> x.color == convert(typeof(x.color), K.TIP_CODE.call), (x for r in rows for x in r))
 end
 
 @testset "a docstring in a code block of a page" begin
@@ -91,7 +92,7 @@ end
   e2 = K.build_editor(page)
   w2 = Window(e2, size=(900px, 600px))
   foreach(_ -> Base.invokelatest(frame, w2), 1:2)
-  colours(i) = Set(s.face.color for vl in K.flow(e2, i).lines for s in vl.segs if !all(isspace, s.text))
+  colours(i) = Set(convert(typeof(K.colours.ink), s.face.color) for vl in K.flow(e2, i).lines for s in vl.segs if !all(isspace, s.text))
   @test colours(5) == Set([K.colours.string]) && K.colours.call in colours(7)
   # The words after the block are words of the page, and nothing is open there
   @test !(K.colours.string in colours(10)) && K.string_opens(e2.buf)[10] == '\0'
@@ -100,7 +101,7 @@ end
 
 @testset "the preview of a file colours its docstrings" begin
   t = K.FileText(["\"\"\"", "Words for the end", "\"\"\"", "f(x) = 1"], false, K.Scroll())
-  shown = Set(x.color for x in texts(K.textview(t, "jl")))
+  shown = Set(convert(typeof(K.colours.ink), x.color) for x in texts(K.textview(t, "jl")))   # as the theme's colours, which have no alpha
   @test K.colours.string in shown && K.colours.call in shown && !(K.colours.keyword in shown)
 end
 

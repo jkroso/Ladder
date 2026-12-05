@@ -270,7 +270,8 @@ This paragraph is under the columns.
   shot(w, "columns-headings.png")
   K.use!(K.NIGHT); e.theme = :night; K.restyle!(e); frames(w)
   caret!(e, w, (b + 2, 14))
-  @test first(first(K.item(e, a).content.lines).segs).face.color == K.NIGHT.ink
+  # A line's colour has an alpha, and a theme's has none, so it's compared as the theme's
+  @test convert(typeof(K.NIGHT.ink), first(first(K.item(e, a).content.lines).segs).face.color) == K.NIGHT.ink
   shot(w, "columns-night.png")
   K.use!(K.SEPIA)
   close(w)

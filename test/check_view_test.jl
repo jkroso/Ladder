@@ -40,6 +40,8 @@ The end.
 const e = K.build_editor(page)
 const w = Window(e, size=(900px, 700px))
 const (; frames, click, typed, key) = drive(w, frames=3, latest=true)
+"The colour of `s`, a part of a line, as a theme's colour: a line's colour has an alpha, and a theme's has none, so they never match as they are"
+seg_colour(s) = convert(typeof(K.colours.ink), s.face.color)
 frames()
 view() = e.nodes[(:block, K.CHECK, page, 1)]
 went() = [r.went for r in view().results]
@@ -251,7 +253,7 @@ end
   @test K.shared_lang(K.CHECK) == "julia" && !(K.CHECK in K.NO_NAMES)
   s, _ = K.block_lines(e.buf, K.CHECK, 1)
   ps = K.pieces(e, "area() ≈ 28", K.kinds(e.buf)[s+2], false)
-  @test any(p -> p.face.color == K.colours.number, ps) && any(p -> p.face.color == K.colours.call, ps)
+  @test any(p -> seg_colour(p) == K.colours.number, ps) && any(p -> seg_colour(p) == K.colours.call, ps)
   # A name that the page's code made is offered as it's typed in a new line of the block
   _, t = K.block_lines(e.buf, K.CHECK, 1)
   e.buf.caret = e.buf.anchor = (t - 1, length(e.buf.lines[t-1]))
