@@ -504,6 +504,25 @@ timeline
               : A page of HTML to share
 ```
 
+A code block in the language `d2` shows a diagram written in [D2](https://d2lang.com), a language for how the parts of a system connect. Each line names a shape, or joins two shapes with `->`. Words after a colon are a label. A shape with others in braces holds them, and `shape:` says how a shape looks. The server here takes !`api_reads = 40` reads a second, and `${api_reads}` in the code shows that number.
+
+```d2
+direction: right
+customer: Customer {shape: person}
+cloud: Our servers {
+  api: API {shape: hexagon}
+  db: Database {shape: cylinder}
+  api -> db: ${api_reads} reads/s
+}
+customer -> cloud.api: HTTPS
+```
+
+You change a D2 diagram as you change a flowchart. Click a shape to select it, and click it again to type its words. Ladder writes each change into the code, and it changes only the code that says what you changed, so your comments stay. The button at the top right of the block exports the diagram as an SVG or a PNG picture.
+
+A `d2` block also gives the page two tables, its shapes and its connections. A `filter` or a `chart` block reads them with `from:` and the block's heading. A sheet under the block can use `diagram.shapes`, `diagram.connections` and `diagram.containers`.
+
+A `.d2` file, like [checkout.d2](checkout.d2), opens as its diagram. ⌘E shows its code, and ⌘E again shows the diagram. Ladder draws D2 itself, with the layout of its other diagrams, so a diagram can look different from what the `d2` program draws.
+
 ## Maths
 
 A formula is written in TeX between dollar signs. In a line of text, $e^{i\pi} + 1 = 0$ is a formula, and so is the area of a circle, $A = \pi r^2$. A dollar sign with a number after it, like $5, is a dollar sign.

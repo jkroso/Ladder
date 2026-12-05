@@ -1,0 +1,28 @@
+# A small web system
+direction: right
+title: Checkout system {shape: text; near: top-center; style.font-size: 22; style.bold: true}
+customer: Customer {shape: person}
+web: Web app {shape: rectangle}
+cloud: AWS {
+  api: API {shape: hexagon}
+  queue: Orders {shape: queue}
+  worker: Worker {style.multiple: true}
+  db: Postgres {shape: cylinder}
+  api -> queue: publish
+  queue -> worker
+  worker -> db: write
+  api -> db: read {style.stroke-dash: 3}
+}
+users: {
+  shape: sql_table
+  id: int {constraint: primary_key}
+  email: varchar {constraint: unique}
+  plan_id: int {constraint: foreign_key}
+}
+docs: Runbook {shape: page}
+customer -> web: browses
+web -> cloud.api: HTTPS
+cloud.db -> users
+cloud.worker -> docs: logs {style.stroke: "#c33"}
+store: S3 {shape: cloud}
+cloud.worker -> store

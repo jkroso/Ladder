@@ -115,6 +115,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | A table | A Markdown table. The user can type in its cells and add rows. |
 | The rows of a CSV file | `![what it holds](prices.csv)` on a line of its own. The path starts at the page's folder. The user can't type in this table. See below. |
 | A flow, a sequence, states, classes, shares, a mind map, the tables of a database, tasks with dates, a timeline | A `mermaid` code block. See below. |
+| How the parts of a system connect: services, queues, databases, people | A `d2` code block. See below. |
 | Code | A code block with its language. Ladder colours it. |
 | Sums that the user can change | A `sheet` or a `spreadsheet` code block. See below. |
 | Numbers in a sentence that the user drags, and sums that follow them | A sum in a line of text. See below. |
@@ -229,6 +230,23 @@ timeline
   section Next year
     January : Every shop
             : Alerts by email
+```
+````
+
+A `d2` code block is a diagram in the language of D2 (d2lang.com). Use it for how the parts of a system connect. Each line names a shape (`api: API`), or joins shapes with `->`, `<-`, `<->` or `--`, with a label after a colon. Shapes in braces are in a container, and `a.b` names the shape `b` in the container `a`. `direction` is `right`, `left`, `up` or `down`. A shape can be `{shape: person}`, `cylinder`, `queue`, `hexagon`, `cloud`, `page`, `document`, `diamond`, `oval`, `circle`, `package`, `step`, `callout`, `stored_data`, `parallelogram`, `sql_table` or `class`, and `style.fill`, `style.stroke` or `style.stroke-dash` change its look. `${name}` shows the value that a sum in a line of text or a row of a sheet on the page gives the name `name`. Ladder doesn't draw `layers`, `scenarios`, `steps`, globs or icons, so do not use them.
+
+````
+```d2
+direction: right
+customer: Customer {shape: person}
+cloud: AWS {
+  api: API {shape: hexagon}
+  queue: Orders {shape: queue}
+  db: Postgres {shape: cylinder}
+  api -> queue: ${rps} req/s
+  queue -> db: write
+}
+customer -> cloud.api: HTTPS
 ```
 ````
 
