@@ -74,10 +74,18 @@ end
 "The box of the layout `n` that came from the Box called `name`, or nothing"
 laid_named(n, name) = begin
   hasproperty(n, :from) && n.from isa K.GeometricUI && n.from.name == name && return n
+  n isa K.ConcreteRect || return nothing
   for c in n.children
     (found = laid_named(c, name)) === nothing || return found
   end
   nothing
+end
+"Each box of the layout `n`, and of what's in it"
+laid_all(n, out=[]) = (push!(out, n); n isa K.ConcreteRect && foreach(c -> laid_all(c, out), n.children); out)
+"How far the middle of each rung of the ladder in the row of level `i` is from the top of the row, from the top"
+rungs(i) = begin
+  laid = K.describe(K.describe(stop(i)), (rect(stop(i)).width, 28px))
+  sort([r.top + r.height / 2 - laid.top for r in laid_all(laid) if r isa K.ConcreteRect && r.width == 8px])
 end
 "True when the tag in the row of level `i` is filled with the accent colour, as the tag of the window's level is"
 filled(i) = named(K.describe(stop(i)), "Tag").background.color == K.colours.accent
@@ -120,6 +128,9 @@ before() = rect(e.nodes[:levels_test])
     (t.left - laid.left, t.left + t.width - laid.left)
   end
   @test tag(1)[2] == tag(2)[2] == s.width - K.MODE_W - K.TAG_LINK && tag(2)[1] == 0px
+  # The rungs are a quarter of a row apart. The tags hang from the rungs in the middles of the rows, and the three
+  # rungs between those have no tag. The ladder ends at the rungs with tags.
+  @test rungs(2) == [14px, 21px] && rungs(1) == [0px, 7px, 14px]
   shot("levels-page.png")
   # The mouse is over the ladder. The window is at its level, so its tip says what the window shows, and what a click on it does.
   @test K.stop_tip(e, 2) == "The window shows the graphics that the symbols make. A click goes down a level  ⌘E"
@@ -181,6 +192,7 @@ end
   @test issorted([rect(stop(i)).top for i in 1:4], rev=true) && all(i -> under(rect(stop(i))), 1:4)
   @test [name(i) for i in 4:-1:1] == ["Tree", "Text", "Hex", "Bits"]
   @test filled(4) && !any(filled, 1:3)
+  @test rungs(4) == [14px, 21px] && rungs(3) == rungs(2) == [0px, 7px, 14px, 21px] && rungs(1) == [0px, 7px, 14px]
   shot("levels-json-tree.png")
   @test K.stop_tip(e, 1) == "Go down 3 levels, to the file's bits"
   @test K.stop_tip(e, 2) == "Go down 2 levels, to the file's bytes in hexadecimal"

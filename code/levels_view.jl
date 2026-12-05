@@ -162,7 +162,7 @@ end
 # down from there, over the page, in a narrow strip: that's the menu of the
 # levels. It has a row for each level, with the highest at its top. A row has
 # a rung of the ladder, and a tag with the short name of its level hangs from
-# the rung, at its left. The ladder has the fine lines of the one in the top
+# the rung, at its left. Three more rungs are between the rungs of two levels. The ladder has the fine lines of the one in the top
 # bar, and its rails are where that one's are. The tag of the level that the
 # window shows is filled with the accent colour, and its rung is coloured.
 # The menu's right end is the picture's, and its top row is on the picture.
@@ -437,8 +437,10 @@ A row of the menu: a rung of the ladder, and a tag with the short name of
 its level, which hangs from the rung by a short line. The rows make one
 ladder from the top of the menu to its bottom: the rails of each row meet
 those of the next, and they run on a little past the top rung and the bottom
-rung. The ladder has the fine lines of the picture's, and its rails are where
-the picture's are. The tag of the window's level is filled with the accent
+rung. Between the rungs of two levels are three more rungs with no tag, so
+the rungs are a quarter of a row apart, as close as a ladder's. The ladder
+has the fine lines of the picture's, and its rails are where the picture's
+are. The tag of the window's level is filled with the accent
 colour, with its name in the medium weight, and its rung is coloured. The
 mouse over a row makes its name and its rung darker, and its tag too.
 """
@@ -452,9 +454,14 @@ describe(s::Stop) = begin
   words = short_name(level_names(e)[s.level])
   # The rails start 7px over the top rung and end 7px under the bottom rung
   above, below = s.level == n ? tall / 2 - 7px : 0px, s.level == 1 ? tall / 2 - 7px : 0px
-  # The rung is as wide as the rails are apart, from the outside of one to the outside of the other, as in the picture
+  # The rungs with no tag, from the middle of the row. A row under the top one has the rung on its top edge and
+  # the one between that and its own rung, and a row over the bottom one has the one under its own rung.
+  between = Any[k * tall / 4 for k in (s.level < n ? (-2, -1) : ())]
+  s.level > 1 && push!(between, tall / 4)
+  # A rung is as wide as the rails are apart, from the outside of one to the outside of the other, as in the picture
   rung = Stack(width(MODE_W), height(tall), Alignment.Center,
     Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
+    (Box(width(8px), height(1px), offset_y=y, background(colours.dim)) for y in between)...,
     Box(width(8px), height(here ? 2px : 1px), background(here ? colours.accent : over ? colours.ink : colours.dim)))
   weight = here ? "Medium" : ""
   tag = Box(width(tag_w(words, weight)), height(TAG_H), radius(TAG_H / 2), Alignment.Center, TAG_SHADOW, name="Tag",
