@@ -47,7 +47,7 @@ spot(x, y) = (r = rect(browser()); (K.num(r.left) + x, K.num(r.top) + y - K.Brow
   # Its sheet beside it came, and its scripts ran
   @test live("getComputedStyle(document.querySelector('h1')).color") == "rgb(0, 90, 160)"
   # It has four levels, and shows at the highest: the ladder
-  @test K.levels(e) == (K.FILE_LEVELS..., "the page that the HTML makes") && K.level(e) == 4
+  @test K.levels(e) == (K.FILE_LEVELS..., "the page that the HTML makes") && K.level(e) == 3
   @test haskey(e.nodes, :mode) && K.level_picture(e.nodes[:mode]).name == "Rich text"
   # It covers the page's whole space, as a browser's window would, and the mouse and the keys reach it
   r, (wide, high) = rect(b), K.page_room(e)
@@ -89,16 +89,16 @@ end
   # It works while the page has the keyboard
   @test w.focus === browser()
   other_level()
-  @test e.buf.view == :text && K.level(e) == 3 && !K.html_shown(e)
+  @test e.buf.view == :text && K.level(e) == 2 && !K.html_shown(e)
   @test e.buf.lines[1] == "<!DOCTYPE html><title>A site</title><link rel=stylesheet href=\"look.css\">"
   shot("html-file-text.png")
   other_level()
-  @test e.buf.view == :file && K.level(e) == 4 && browser().title == "A site"
+  @test e.buf.view == :file && K.level(e) == 3 && browser().title == "A site"
   # The slider's lower levels are there too
-  K.level!(e, 2)
+  K.level!(e, 1)
   frames()
   @test e.buf.view == :hex
-  K.level!(e, 4)
+  K.level!(e, 3)
   frames()
   @test e.buf.view == :file
 end

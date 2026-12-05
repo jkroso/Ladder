@@ -176,9 +176,9 @@ end
       @test mr.left + mr.width <= w.size[1]
       # A click on the ladder goes down to the PDF's text, and ⌘E comes back up
       click(mode)
-      @test e.buf.view == :text && K.level(e) == 3
+      @test e.buf.view == :text && K.level(e) == 2
       key(Keys.e, Keys.cmd)
-      @test e.buf.view == :file && K.level(e) == 4
+      @test e.buf.view == :file && K.level(e) == 3
     end
 
     # -------------------------------------------------------------------------
@@ -540,7 +540,7 @@ end
       frames()
       v = _pdf_view_for(e, lvl_path)
       @test e.buf.view == :file
-      @test K.level(e) == 4
+      @test K.level(e) == 3
 
       # ⌘E steps down from :file -> :text with structured AcroForm fields & page text
       key(Keys.e, Keys.cmd)

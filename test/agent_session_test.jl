@@ -152,7 +152,7 @@ try
     kept = K.read_talk(read(chat, String))
     @test (kept.agent, kept.folder, kept.id, kept.items) == ("Claude", dir, "", [])
     @test K.file_icon(chat) == "chat-text"
-    @test K.levels(e) == (K.FILE_LEVELS..., "the session that the file keeps") && K.level(e) == 4
+    @test K.levels(e) == (K.FILE_LEVELS..., "the session that the file keeps") && K.level(e) == 3
     p = pane()
     s = p.session
     @test K.on_page(p) && s.agent == "Claude" && s.dir == dir && s.file == chat && !K.running(s)
@@ -232,7 +232,7 @@ try
     frames(w, 3)
     @test !K.chat_shown(e) && e.buf.view == :text && named("Talk") === nothing
     @test startswith(e.buf.lines[1], "<!-- ladder:session ") && "Make a table" in e.buf.lines
-    K.level!(e, 4)
+    K.level!(e, 3)
     frames(w, 3)
     @test K.chat_shown(e) && pane() === p && p.session === s && K.running(s) && length(s.items) == 3 && named("Reply") !== nothing
     @test w.focus === p.field

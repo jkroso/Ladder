@@ -188,7 +188,7 @@ end
 @testset "the path over the file's name has the bar's colours" begin
   K.open!(e, site)
   frames()
-  K.level!(e, 4)   # its page: an earlier test left it at its text
+  K.level!(e, 3)   # its page: an earlier test left it at its text
   frames()
   settle()
   r = rect(e.nodes[:title])
@@ -214,7 +214,7 @@ end
 @testset "in agent mode a web page's card runs up to the window's top with its name over the agent's pane, or with no outline starts under the bar with its name over the card" begin
   K.open!(e, site)
   frames()
-  K.level!(e, 4)
+  K.level!(e, 3)
   frames()
   settle()
   K.agent_mode!(e)

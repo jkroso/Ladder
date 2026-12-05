@@ -41,7 +41,7 @@ end
 bytes() = K.byte_facts(e).data
 
 @testset "each byte has the colour of its kind, and a character of several bytes shows once" begin
-  K.level!(e, 2); frames()
+  K.level!(e, 1); frames()
   b = e.buf
   @test b.view == :hex && startswith(b.lines[1], "23 20 43 61 66 c3 a9 0a  0a 49 74 20 77 61 73 20")
   facts = K.byte_facts(e)
@@ -109,10 +109,10 @@ end
   typed("C")
   @test bytes()[3] == 0x43 && K.caret_cell(b) == (4, :chars, 0) && startswith(b.lines[1], "23 20 43 61")
   # A step up to the text writes the change first, and the text has it
-  K.level!(e, 3); frames()
+  K.level!(e, 2); frames()
   @test b.view == :text && b.lines[1] == "# Café" && read(page, String)[1:5] == "# Caf"
   # A bit is changed the same way, where the file shows as its bits: 01000011 becomes 01000010, a B
-  K.level!(e, 1); frames()
+  K.way!(e, 1, 2); frames()
   click(cell(1, K.byte_col(:bits, 2) + 7))
   @test b.view == :bits && K.caret_cell(b) == (3, :digits, 7)
   typed("0")
@@ -120,7 +120,7 @@ end
   shot("bytes-bits.png")
   key(Keys.z, Keys.cmd)
   @test bytes()[3] == 0x43 && !K.dirty(b)
-  K.level!(e, 2); frames()
+  K.way!(e, 1, 1); frames()
 end
 
 @testset "bytes that are selected as digits are marked as characters too" begin
@@ -166,7 +166,7 @@ end
 @testset "the strip at the right shows all the bytes, and a click on it goes to that part of the file" begin
   long = file("long.txt", join(("Line " * lpad(k, 4, '0') for k in 1:3000), "\n") * "\n")
   K.open!(e, long); frames(3)
-  K.level!(e, 2); frames(3)
+  K.level!(e, 1); frames(3)
   b = e.buf
   @test b.view == :hex && K.byte_map_shows(e)
   m = e.nodes[:byte_map]
@@ -200,7 +200,7 @@ end
   @test K.shown_bytes(e)[2] >= filesize(long) - 16
   shot("bytes-strip-end.png")
   # A page of text has no strip
-  K.level!(e, 3); frames()
+  K.level!(e, 2); frames()
   @test !K.byte_map_shows(e) && e.scroll.scrollbar == ScrollbarMode.hover
 end
 
@@ -226,7 +226,7 @@ end
     e2 = K.build_editor(path)
     d = drive(Window(e2, size=(1000px, 800px)), pressed=1)
     d.frames(3)
-    K.level!(e2, 2); d.frames(3)
+    K.level!(e2, 1); d.frames(3)
     e2, d
   end
   free, _ = shown(file("free.txt", "abc\n"))
@@ -248,7 +248,7 @@ end
 @testset "the characters of a long file get their colours over the frames that follow" begin
   long = file("long.md", join(("## Heading $k\n\nSome words.\n" for k in 1:4000), "\n"))
   K.open!(e, long); frames(3)
-  K.level!(e, 2); frames()
+  K.level!(e, 1); frames()
   facts = K.byte_facts(e)
   @test !K.all_toned(facts) && facts.done > 0 && facts.tones[1] == :call
   for _ in 1:2000

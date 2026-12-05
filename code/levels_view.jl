@@ -4,9 +4,10 @@
 # part with the caret shows the markup that the file holds. The higher is its
 # graphics: what the symbols make, like bold words, a table or a chart. See
 # "rich text and plain text" above for what each does. A Markdown file has
-# three levels under its page, as any file of text has: its text, which is
-# the page's lines as code, its bytes in hexadecimal, and its bits. So it has
-# five: Bits, Hex, Text, Symbols and Graphics. The top bar of a document has a
+# two levels under its page, as any file of text has: its text, which is
+# the page's lines as code, and its bytes. So it has four: Bytes, Text,
+# Symbols and Graphics. A level can show in more than one way: a file's bytes
+# show in hexadecimal or as bits. See "the ways of a level". The top bar of a document has a
 # ladder, which goes up and down those levels. At the highest level it's a
 # plain ladder. Under it, a rung of the ladder is coloured, to say how far
 # down the window is: the lower the level, the lower the rung, and at the
@@ -14,8 +15,8 @@
 # from the highest, and up to the highest from any other, and ⌘E does too.
 # While a takeoff, a schedule or a sketch fills the window, the click goes
 # down to the lines that make it, and those lines fill the window as text. See
-# `page_level!`. A file of text that's only shown has three levels, and a JSON
-# file and a CSV file have four. Julia code has four of its own, and while the
+# `page_level!`. A file of text that's only shown has two levels, and a JSON
+# file and a CSV file have three. Julia code has four of its own, and while the
 # caret is in a `julia` code block the ladder is about that block. While the
 # mouse is over the ladder, a menu with a row for each level drops down from
 # it. See "the menu of the levels".
@@ -38,7 +39,8 @@
 @use "../files/pictures" pdf_page
 
 export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
-       LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
+       LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
+       shown_name, way_tip, tag_names, row_w, level_tag, LONG_RUNG,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, LEVEL_ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
@@ -61,15 +63,18 @@ row on the picture, and its ladder has the picture's rungs where the picture
 has them, so nothing moves as it opens. The rails run on `RAIL_END` past the
 top rung and the bottom rung. Under the highest level, the rung of the level
 that the window is at is coloured, as the menu colours the rung of that
-level: see `level_rung`. At the highest level none is.
+level: see `level_rung`. At the highest level none is. The rung of a level
+that can show in more than one way runs on past the left rail, where the
+menu has that level's tags: see `ways`.
 """
 level_picture(m::Mode) = begin
   e = editor(m)
   tall = mode_tall(m)
   now = low(e) ? level_rung(e) : 0
+  long = Int[level_rung(e, i) for i in eachindex(levels(e)) if length(ways(e, i)) > 1]
   ladder = Stack(width(MODE_W), height(tall), Alignment.Center, name="Ladder",
     Box(width(MODE_W), height((RUNGS - 1) * RUNG_GAP + 2RAIL_END), rails(colours.dim)),
-    (rung_line(r == now, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP) for r in 1:RUNGS)...)
+    (rung_line(r == now, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP, long=r in long) for r in 1:RUNGS)...)
   Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
       name=low(e) ? "Plain text" : "Rich text", ladder)
 end
@@ -78,27 +83,29 @@ const RUNGS = 5        # how many rungs the ladder in the top bar has
 const LEVEL_ROW_H = 28px     # how high a row of the menu is
 const RUNG_GAP = 4px   # how far apart the rungs of the ladder are, in the top bar and in the menu: a seventh of a row
 const RAIL_END = 2px   # how far the rails run on past the rungs at the ends of the ladder
+const LONG_RUNG = 4px  # how far the rung of a level that can show in more than one way runs on past the left rail, in the top bar
 
 """
 A rung of the ladder, `y` under the middle of the room that it's in. It's as
 wide as the rails are apart, from the outside of one to the outside of the
 other. It's 1 high, in the colour of the rails, or darker while `over`, the
 mouse is over its row. The rung of the window's level, `lit`, is 2 high, in
-the accent colour.
+the accent colour. A `long` rung runs on `LONG_RUNG` past the left rail.
 """
-rung_line(lit, y=0px; over=false) =
-  Box(width(8px), height(lit ? 2px : 1px), offset_y=y, name=lit ? "Rung" : "",
+rung_line(lit, y=0px; over=false, long=false) =
+  Box(width(long ? 8px + LONG_RUNG : 8px), height(lit ? 2px : 1px), offset_x=long ? -LONG_RUNG / 2 : 0px, offset_y=y, name=lit ? "Rung" : "",
       background(lit ? colours.accent : over ? colours.ink : colours.dim))
 
 """
-The rung of the ladder in the top bar that the window's level is at, counted
-from the top: 1 at the highest level, and `RUNGS`, the bottom rung, at the
-lowest. The levels between them are spread over the rungs between, so the
-coloured rung is as far down the ladder as the level's row is down the menu.
-The highest level has no coloured rung, so the top rung is never coloured.
+The rung of the ladder in the top bar that level `now` is at, which is the
+window's level unless you give another, counted from the top: 1 at the highest
+level, and `RUNGS`, the bottom rung, at the lowest. The levels between them
+are spread over the rungs between, so the coloured rung is as far down the
+ladder as the level's row is down the menu. The highest level has no coloured
+rung, so the top rung is never coloured.
 """
-level_rung(e) = begin
-  n, now = length(levels(e)), level(e)
+level_rung(e, now=level(e)) = begin
+  n = length(levels(e))
   now >= n && return 1
   clamp(1 + round(Int, (n - now) * (RUNGS - 1) / (n - 1)), 2, RUNGS)
 end
@@ -139,9 +146,9 @@ end
 # --- the menu of the levels ----------------------------------------------------------------------
 #
 # What the window shows can have more than two levels. A file of text that's
-# only shown has three: its bits, its bytes in hexadecimal, and its text. A
-# JSON file has the tree of its values over those, and a CSV file has its
-# table. A Markdown file has the two levels of its page over them. Julia code
+# only shown has two: its bytes, which show in hexadecimal or as bits, and its
+# text. A JSON file has the tree of its values over those, and a CSV file has
+# its table. A Markdown file has the two levels of its page over them. Julia code
 # has four, in a file or in a `julia` code block of a page, and they're levels
 # of what the code comes to when it runs: its assembly, its LLVM code, its
 # inferred code, and its value.
@@ -176,15 +183,20 @@ end
 # see "what Julia code ran, down a level". The document answers for every
 # other part of a page, for a block that fills the window, and for a file. So
 # with the caret in a `julia` code block, the menu has the four levels of
-# that block, and with the caret in the page's text it has the five of the
+# that block, and with the caret in the page's text it has the four of the
 # Markdown file. A part gets levels of its own with a method of each of the
 # three functions.
 
-const FILE_LEVELS = ("the file's bits", "the file's bytes in hexadecimal", "the file's text")   # and the tree or the table over them
+const FILE_LEVELS = ("the file's bytes", "the file's text")   # and the tree or the table over them
+const BYTE_WAYS = ("the file's bytes in hexadecimal", "the file's bits")   # the ways that a file's bytes show, which are one level
+const BYTES_AS = (:hex, :bits)   # how the page shows in each of `BYTE_WAYS`
+# The ways that the highest level of a JSON file and of a CSV file show, in the order of `TOP_WAYS`: as a tree, as a table and as a chart
+const JSON_WAYS = ("the tree of the file's values", "the file's values as a table", "the file's values as a chart")
+const TABLE_WAYS = ("the file's rows as a tree", "the file's table", "the file's table as a chart")
 const PAGE_LEVELS = ("the symbols of the part with the caret", "the graphics that the symbols make")
 const BLOCK_LEVELS = ("the symbols that make this", "the graphics that the symbols make")
-const MD_LEVELS = (FILE_LEVELS..., PAGE_LEVELS...)   # a Markdown file: its bits, its bytes, its text, then the two levels of its page
-const MD_VIEWS = (:bits, :hex, :text, :markdown)     # how a Markdown file shows at each of its levels, from the lowest. The page is two levels.
+const MD_LEVELS = (FILE_LEVELS..., PAGE_LEVELS...)   # a Markdown file: its bytes, its text, then the two levels of its page
+const MD_VIEWS = (:bits, :hex, :text, :markdown)     # the ways that a Markdown file shows, from the lowest. Its bits and its bytes in hexadecimal are one level, and the page is two.
 
 """
 True when `b` is a Markdown file on the Mac, at any of its levels: its page,
@@ -247,36 +259,120 @@ levels(d::Document) = begin
         art_page(b) ? "the image editor for the file" :
         pdf_page(b) ? "the PDF editor for the file" : "the file's table"
   # A file of bytes with a view of its own has no text level
-  Tuple(v == :file ? top : FILE_LEVELS[findfirst(==(v), FILE_VIEWS)] for v in views)
+  Tuple(v == :file ? top : v == :text ? FILE_LEVELS[2] : FILE_LEVELS[1] for v in level_views(views))
 end
+
+"The way that each level of a file shows first, from the lowest, for a file that shows in the ways `views`. Its bits are at the level of its bytes: see `ways`."
+level_views(views) = Tuple(v for v in views if v != :bits)
+
+"What a window keeps of how it last showed a file's bytes, so that a step down to the bytes shows them that way again"
+@def mutable struct BytesWay
+  view::Symbol = :hex
+end
+
+"How the window of `e` shows a file's bytes, :hex or :bits: as it shows them now, or as it last did"
+bytes_as(e) = (s = state_of(e, BytesWay); bytes_page(e.buf) && (s.view = e.buf.view); s.view)
 
 level(d::Document) = begin
   e = editor(d)
   b = e.buf
   full_block(e) === nothing || return 2
   # A Markdown file's page is its two highest levels
-  md_file(b) && return b.view == :markdown ? (e.plain ? 4 : 5) : findfirst(==(b.view), MD_VIEWS)
-  views = file_views(b)
+  md_file(b) && return b.view == :markdown ? (e.plain ? 3 : 4) : b.view == :text ? 2 : 1
+  views = level_views(file_views(b))
   isempty(views) && return e.plain ? 1 : 2
-  something(findfirst(==(b.view), views), length(views))
+  something(findfirst(==(b.view == :bits ? :hex : b.view), views), length(views))
 end
 
 level!(d::Document, i::Int) = begin
   e = editor(d)
   i == level(d) && return d
   b = e.buf
+  # The bytes show as they last did: see `ways`
+  bytes = bytes_as(e)
   if full_block(e) === nothing && md_file(b)
-    i <= 3 && (md_level!(e, MD_VIEWS[i]); return d)
+    i <= 2 && (md_level!(e, i == 1 ? bytes : :text); return d)
     # The page has two levels, so it goes to the other one
     b.view == :markdown && (page_level!(e); return d)
     # Up to the page, which shows at the level that was clicked, at the same place in the file
-    plain!(e, i == 4, hold=false)
+    plain!(e, i == 3, hold=false)
     md_level!(e, :markdown)
     return d
   end
-  views = file_views(b)
+  views = level_views(file_views(b))
   # A page has two levels, so it goes to the other one
-  isempty(views) ? page_level!(e) : file_level!(e, views[i])
+  isempty(views) ? page_level!(e) : file_level!(e, views[i] == :hex ? bytes : views[i])
+  d
+end
+
+# --- the ways of a level ---------------------------------------------------------------------------
+#
+# The levels go up and down. A level can also show in more than one way, and
+# those are side by side: a file's bytes show in hexadecimal or as bits, and
+# neither is over the other. `ways(node, i)` gives what each way of level `i`
+# shows, as the tips say it, or `()` for a level with one way. `way(node, i)`
+# is the way that the level shows in, or would show in: each level goes back
+# to the way that it last showed in. `way!(node, i, k)` shows the level in way
+# `k`. In the menu, the row of such a level has a tag for each way, side by
+# side on its rung, and ⌘⌥E goes to the level's next way. A part gets ways for
+# a level with a method of each of the three functions. A part with none has
+# one way at each level. The highest level of a JSON file and of a CSV file
+# shows as a tree, as a table or as a chart: see files/file_ways.jl.
+
+ways(node::SemanticUI, i::Int) = ()
+way(node::SemanticUI, i::Int) = 1
+way!(node::SemanticUI, i::Int, k::Int) = level!(node, i)
+
+# The window answers with the ways of the part that the top bar asks, as it does with its levels
+ways(e::Editor, i::Int) = ways(level_part(e), i)
+way(e::Editor, i::Int) = way(level_part(e), i)
+way!(e::Editor, i::Int, k::Int) = (way!(level_part(e), i, k); e)
+
+"Show the level of the part that the top bar asks in its next way, and in its first after its last, as ⌘⌥E does. A level with one way stays as it is."
+way!(e::Editor) = (i = level(e); n = length(ways(e, i)); n > 1 && way!(e, i, mod1(way(e, i) + 1, n)); e)
+
+# A file's bytes are its lowest level, and they show in hexadecimal or as bits. The values of a JSON file and
+# the rows of a CSV file are its highest, and they show as a tree, as a table or as a chart.
+ways(d::Document, i::Int) = begin
+  e = editor(d)
+  b = e.buf
+  full_block(e) === nothing || return ()
+  i == 1 && (md_file(b) || :bits in file_views(b)) && return BYTE_WAYS
+  i > 1 && top_ways(b) && i == length(levels(d)) && return json_page(b) ? JSON_WAYS : TABLE_WAYS
+  ()
+end
+
+way(d::Document, i::Int) = begin
+  ws = ways(d, i)
+  isempty(ws) && return 1
+  e = editor(d)
+  ws === BYTE_WAYS ? findfirst(==(bytes_as(e)), BYTES_AS) : findfirst(==(top_way(e)), TOP_WAYS)
+end
+
+way!(d::Document, i::Int, k::Int) = begin
+  ws = ways(d, i)
+  isempty(ws) && return level!(d, i)
+  e = editor(d)
+  b = e.buf
+  if ws !== BYTE_WAYS
+    # The tree, the table and the chart are each as tall as they are, so each shows from its top
+    top_way(e) == TOP_WAYS[k] || (top_way!(e, TOP_WAYS[k]); b.view == :file && (e.scroll.offset = 0px))
+    return level!(d, i)
+  end
+  view = BYTES_AS[k]
+  was = bytes_as(e)
+  state_of(e, BytesWay).view = view
+  # From a level over the bytes, it's a step down, to the bytes in that way
+  bytes_page(b) || return level!(d, i)
+  was == view && return d
+  # The mark stays on its byte, and the bytes that are selected stay selected
+  g = byte_grid(b.view)
+  byte(p) = p[2] >= g.chars ? (p[1] - 1) * g.row + min(p[2] - g.chars, g.row - 1) : byte_at(b, p)
+  picked = selecting(b)
+  from, to = minmax(byte(b.anchor), byte(b.caret))
+  md_file(b) ? md_level!(e, view) : file_level!(e, view)
+  place = byte_place(b, from)
+  b.anchor, b.caret = place, picked ? byte_place(b, to, after=true) : place
   d
 end
 
@@ -350,12 +446,28 @@ stop_tip(e, i::Int) = begin
   # The stop of the other level of an email with HTML says plainly what a click on it shows
   ls === SENT_LEVELS && i != now && return (i == 2 ? "Show HTML email" : "Show plain text email") * hint(e, :plain)
   to = click_level(e, i)
-  shows = "The window shows $(ls[now])"
+  shows = "The window shows $(shown_name(e, now))"
   to == now && return shows
   steps = abs(to - now)
   go = "$(to > now ? "up" : "down") $(steps == 1 ? "a level" : "$steps levels")"
-  words = i == now ? "$shows. A click goes $go" : "Go $go, to $(ls[to])"
+  words = i == now ? "$shows. A click goes $go" : "Go $go, to $(shown_name(e, to))"
   to == other_level(e) ? words * hint(e, :plain) : words
+end
+
+"What level `i` of the part that the top bar asks shows, or would show, as the tips say it. A level with more than one way shows in the way that it last did."
+shown_name(e, i::Int) = (ws = ways(e, i); isempty(ws) ? level_names(e)[i] : ws[way(e, i)])
+
+"""
+What the tip of the tag of way `k` in the row of level `i` says. The tag of
+the way that the level shows in says what its row would with one tag: see
+`stop_tip`. Each other tag says what a click on it shows.
+"""
+way_tip(e, i::Int, k::Int) = begin
+  now, ws = level(e), ways(e, i)
+  k == way(e, i) && return stop_tip(e, i)
+  i == now && return "Show $(ws[k])" * (k == mod1(way(e, i) + 1, length(ws)) ? hint(e, :way) : "")
+  steps = abs(i - now)
+  "Go $(i > now ? "up" : "down") $(steps == 1 ? "a level" : "$steps levels"), to $(ws[k])"
 end
 
 "What the window keeps of where the ladder was when its menu opened: see `ladder_place`"
@@ -443,6 +555,8 @@ const SHORT_NAMES = Dict(
   "the symbols of the part with the caret" => "Symbols", "the graphics that the symbols make" => "Graphics",
   "the symbols that make this" => "Symbols", "the file's bits" => "Bits", "the file's bytes in hexadecimal" => "Hex",
   "the file's text" => "Text", "the tree of the file's values" => "Tree", "the file's table" => "Table",
+  "the file's values as a table" => "Table", "the file's values as a chart" => "Chart", "the file's rows as a tree" => "Tree",
+  "the file's table as a chart" => "Chart",
   "the page that the HTML makes" => "Page", "the terminal that the file keeps" => "Terminal",
   "the session that the file keeps" => "Session", "the video editor for the file" => "Video",
   "the image editor for the file" => "Image", "the PDF editor for the file" => "PDF",
@@ -480,11 +594,17 @@ tag_shadow() = shadow(0, 1, 4, RGBA(0, 0, 0, dark_page() ? 0.4 : 0.16))
 "How wide the tag with the name `words` in the weight `weight` is: the name, the room at each end, and its edge, which is 1 wide"
 tag_w(words, weight="") = measure(menu_face(weight), words) + 1px + 2TAG_PAD + 2px
 
-"How far the left end of the tag in the row of level `i` is from the right end of the menu. The tip of the row points at that end of the tag, so a short name's tip is as near its tag as a long one's."
-tag_reach(e, i) = tag_w(short_name(level_names(e)[i]), i == level(e) ? "Medium" : "") + TAG_LINK + MODE_W
+"The names on the tags in the row of level `i`: the short name of the level, or of each way that it can show in"
+tag_names(e, i::Int) = (ws = ways(e, i); isempty(ws) ? (short_name(level_names(e)[i]),) : map(short_name, ws))
 
-"How wide the menu of the levels of `e` is: its widest tag, the line from the tag to its rung, and the strip of the ladder"
-menu_w(e) = maximum(tag_w(short_name(n), "Medium") for n in level_names(e)) + TAG_LINK + MODE_W
+"How wide a row with tags of the names `names` is: each tag with its name in the medium weight, the line from each tag to the next or to the rung, and the strip of the ladder"
+row_w(names) = sum(n -> tag_w(n, "Medium") + TAG_LINK, names) + MODE_W
+
+"How far the left end of the tags in the row of level `i` is from the right end of the menu. The tip of the row points at that end, so a short name's tip is as near its tag as a long one's."
+tag_reach(e, i) = (names = tag_names(e, i); length(names) > 1 ? row_w(names) : tag_w(only(names), i == level(e) ? "Medium" : "") + TAG_LINK + MODE_W)
+
+"How wide the menu of the levels of `e` is: its widest row of tags, with the line from each tag to its rung, and the strip of the ladder"
+menu_w(e) = maximum(row_w(tag_names(e, i)) for i in eachindex(level_names(e)))
 
 describe(l::Levels) = begin
   e = editor(l)
@@ -533,12 +653,16 @@ under the mouse isn't always the one that hears the move.
 drag!(l::Levels, ev::MouseMove) = begin
   Keys.mouse_left in ev.window.keys || (l.pressed = -1; return false)
   x, y = ev.position
-  i = findfirst(l.stops) do s
-    r = rect(s)
-    r !== nothing && r.left <= x < r.left + r.width && r.top <= y < r.top + r.height
-  end
-  # The row that the button went down on does nothing more until the mouse has left it
-  i === nothing || l.pressed < 0 || l.pressed == i || (l.pressed = 0; i == level(editor(l)) || go!(l.stops[i]))
+  on(node) = (r = rect(node); r !== nothing && r.left <= x < r.left + r.width && r.top <= y < r.top + r.height)
+  i = findfirst(on, l.stops)
+  (i === nothing || l.pressed < 0) && return true
+  # A drag along a row with a tag for each way of its level goes to the way of each tag that the mouse comes to
+  k = something(findfirst(on, l.stops[i].ways), 0)
+  # The row or the tag that the button went down on does nothing more until the mouse has left it
+  (l.pressed, l.way) == (i, k) && return true
+  l.pressed = 0
+  e = editor(l)
+  k > 0 ? ((i, k) == (level(e), way(e, i)) || way!(e, i, k)) : (i == level(e) || go!(l.stops[i]))
   true
 end
 
@@ -547,7 +671,9 @@ A row of the menu: a rung of the ladder, and a tag with the short name of
 its level, which hangs from the rung by a short line. The rows make one
 ladder from the top of the menu to its bottom: the rails of each row meet
 those of the next, and they run on a little past the top rung and the bottom
-rung. Between the rungs of two levels are six more rungs with no tag, so
+rung. A level that can show in more than one way has a tag for each way,
+side by side, with the first nearest the rung: see `Way`. The line from the
+rung runs on from each tag to the next. Between the rungs of two levels are six more rungs with no tag, so
 the rungs are `RUNG_GAP` apart, as close as a ladder's. The ladder runs on
 two rungs past the top rung with a tag and the bottom one, and its rails run
 on `RAIL_END` past those, as the picture's do: the top row of the menu is
@@ -563,7 +689,9 @@ describe(s::Stop) = begin
   over = ishovered(s)
   over || (s.quiet = false)
   tall = LEVEL_ROW_H
-  words = short_name(level_names(e)[s.level])
+  names = tag_names(e, s.level)
+  many = length(names) > 1
+  length(s.ways) == (many ? length(names) : 0) || (s.ways = Any[own!(s, Way(level=s.level, way=k)) for k in 1:(many ? length(names) : 0)])
   # The rungs past the ends are the picture's over and under its middle rung, and the rails run on past those
   past = (RUNGS - 1) ÷ 2
   ends = tall / 2 - past * RUNG_GAP - RAIL_END
@@ -575,13 +703,69 @@ describe(s::Stop) = begin
   rung = Stack(width(MODE_W), height(tall), Alignment.Center,
     Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
     (rung_line(false, y) for y in between)..., rung_line(here, over=over))
+  link() = Box(width(TAG_LINK), height(1px), background(colours.line))
+  tags = many ? Iterators.flatten((w, link()) for w in reverse(s.ways)) : (level_tag(only(names), here, over), link())
+  # The top row lies on the top bar. The words of the bar would show in the gaps between its tags, so the tags of a
+  # level that shows in more than one way lie on the page's colour there.
+  many && s.level == n && (tags = (Row(height(tall), Alignment.Center, background(colours.bg), name="Tags", tags...),))
+  # The room before the tags puts them against their rung, as a Row doesn't move what's in it by 1.5px or less
+  Row(width(grow=grow), height(tall), Alignment.Center, name="Stop", Box(width(grow=grow), height(1px)), tags..., rung)
+end
+
+"""
+A tag of the menu with the name `words`. The tag of what the window shows,
+`here`, is filled with the accent colour, with its name in the medium weight.
+The mouse `over` it makes it and its name darker. It's as wide as its name
+needs, or `wide`.
+"""
+level_tag(words, here, over; wide=tag_w(words, here ? "Medium" : "")) = begin
   weight = here ? "Medium" : ""
-  tag = Box(width(tag_w(words, weight)), height(TAG_H), radius(TAG_H / 2), Alignment.Center, tag_shadow(), name="Tag",
-            background(here ? colours.accent : over ? colours.hover : colours.float), border(1px, :solid, here ? colours.accent : colours.line),
+  Box(width(wide), height(TAG_H), radius(TAG_H / 2), Alignment.Center, tag_shadow(), name="Tag",
+      background(here ? colours.accent : over ? colours.hover : colours.float), border(1px, :solid, here ? colours.accent : colours.line),
     Box(width(measure(menu_face(weight), words) + 1px), label(words, TAG_TEXT, color=here ? colours.float : over ? colours.ink : colours.dim, weight=weight)))
-  # The room before the tag puts it against its rung, as a Row doesn't move what's in it by 1.5px or less
-  Row(width(grow=grow), height(tall), Alignment.Center, name="Stop",
-    Box(width(grow=grow), height(1px)), tag, Box(width(TAG_LINK), height(1px), background(colours.line)), rung)
+end
+
+# The tag of a way is as wide as its name in the medium weight needs, whichever way the level shows in, so
+# the tags beside it stay where they are. While the mouse is on the row beside its tags, the tag of the
+# way that a click there goes to is the darker one.
+describe(w::Way) = begin
+  e = editor(w)
+  s = w.parent::Stop
+  ishovered(w) || (w.quiet = false)
+  names = tag_names(e, w.level)
+  w.way <= length(names) || return Box(width(0px), height(0px))
+  mine = w.way == way(e, w.level)
+  over = ishovered(w) || (mine && ishovered(s) && !any(ishovered, s.ways))
+  level_tag(names[w.way], mine && w.level == level(e), over, wide=tag_w(names[w.way], "Medium"))
+end
+
+cursor(::Way) = :hand
+
+"Show the level of `w` in its way, and give the page the keyboard, as `go!` of its row does. A click on the tag of what the window shows does what a click on its row does."
+go!(w::Way) = begin
+  e = editor(w)
+  (w.level, w.way) == (level(e), way(e, w.level)) ? level!(e, click_level(e, w.level)) : way!(e, w.level, w.way)
+  w.quiet = true
+  hide_tooltip!(window_of(w))
+  full_block(e) === nothing && head_in_charge(e) === nothing && focus(e)
+  handled
+end
+
+onkey(w::Way, ::KeyPress{Keys.mouse_left}) = begin
+  l = (w.parent::Stop).parent::Levels
+  l.pressed, l.way = w.level, w.way
+  go!(w)
+end
+
+onmouse(w::Way, ev::MouseMove) = begin
+  s = w.parent::Stop
+  drag!(s.parent::Levels, ev) && return handled
+  r = rect(s)
+  (w.quiet || r === nothing) && return handled
+  # The tip is at the left of the row's tags, as the tip of a row with one tag is
+  reach = tag_reach(editor(w), w.level)
+  show_tooltip!(ev.window, tip_label(way_tip(editor(w), w.level, w.way)), r.left + r.width - reach, r.top, reach, r.height, placement=:left, gap=6px)
+  handled
 end
 
 cursor(::Stop) = :hand
@@ -596,7 +780,11 @@ go!(s::Stop) = begin
   handled
 end
 
-onkey(s::Stop, ::KeyPress{Keys.mouse_left}) = ((s.parent::Levels).pressed = s.level; go!(s))
+onkey(s::Stop, ::KeyPress{Keys.mouse_left}) = begin
+  l = s.parent::Levels
+  l.pressed, l.way = s.level, 0
+  go!(s)
+end
 
 onmouse(s::Stop, ev::MouseMove) = begin
   drag!(s.parent::Levels, ev) && return handled

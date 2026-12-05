@@ -21,7 +21,7 @@
 export MOST_ZIP, zipped, MOST_COLUMNS, FileTable, tabled, tableview, tablerow, PAGE_ZOOM,
        PAGE_HEIGHT, FilePage, room, filepage, pageview, pager, FILE_ICONS, framed, file_has_view,
        file_custom_label, peek, MOST_LINE, MOST_HEX, MOST_BITS, viewed, shown_line, text_look, too_long,
-       file_views, BYTE_VIEWS, hexlines, byte_lines, byte_line, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
+       file_views, BYTE_VIEWS, TOP_WAYS, TopWays, top_ways, top_way, top_way!, shown_way, hexlines, byte_lines, byte_line, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
 
 const MOST_ZIP = 300_000_000   # bytes. A bigger zip isn't read.
 
@@ -530,6 +530,37 @@ end
 
 "The ways that a file of bytes with a view of its own shows, from the lowest level. See `file_views`."
 const BYTE_VIEWS = (:bits, :hex, :file)
+
+# --- the ways of a file's highest level -----------------------------------------------------
+#
+# A JSON file's values and a CSV file's rows are the same kind of thing: a
+# list of things, each with a value for each name. So the highest level of
+# each shows in three ways: as a tree, as a table or as a chart. A JSON file
+# starts as its tree, and a CSV file as its table. `top_ways` says whether a
+# file has the three, and `top_way` which one a window shows it in.
+# code/levels_view.jl gives them to the ladder, and files/file_ways.jl draws
+# the ways that a kind of file doesn't start in.
+
+"The ways that the highest level of a JSON file or a CSV file shows in, in the order of their tags from the ladder"
+const TOP_WAYS = (:tree, :table, :chart)
+
+"What a window keeps of the way that each file's highest level last showed in: see `top_way`"
+mutable struct TopWays
+  of::Dict{String,Symbol}
+end
+TopWays() = TopWays(Dict{String,Symbol}())
+
+"True when the highest level of the file of `b` shows as a tree, as a table or as a chart: a JSON file that can show as a tree, or a CSV or TSV file"
+top_ways(b::Buffer) = b.view in FILE_VIEWS && isfile(b.path) && (json_page(b) || (lowercase(splitext(b.path)[2]) in TABLES && file_views(b) == FILE_VIEWS))
+
+"The way that the window of `e` shows the highest level of the file at `path` in: :tree, :table or :chart. A JSON file starts as its tree, and a CSV file as its table."
+top_way(e, path=e.buf.path) = get(state_of(e, TopWays).of, path, lowercase(splitext(path)[2]) in JSONS ? :tree : :table)
+
+"Show the highest level of the file at `path` in the way `way`, in the window of `e`"
+top_way!(e, way::Symbol, path=e.buf.path) = (state_of(e, TopWays).of[path] = way; e)
+
+"The way that the page of `e` shows the file at `path` in. Only the file that the window is on shows in the way that was chosen. A file in another page, like a table in a gallery, shows in the way that its kind starts in."
+shown_way(e, path) = e.buf.path == path && top_ways(e.buf) ? top_way(e) : lowercase(splitext(path)[2]) in JSONS ? :tree : :table
 
 """
 The bytes of the file at `path` as lines of text. Each line has 16 bytes in

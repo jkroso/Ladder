@@ -384,7 +384,10 @@ page changes is read from the page's lines, each time they change, and any
 other from the file, each time it changes.
 """
 current_sheet!(v, e) = begin
-  lowercase(splitext(v.path)[2]) in DATABASES && return database_sheet!(v)
+  ext = lowercase(splitext(v.path)[2])
+  ext in DATABASES && return database_sheet!(v)
+  # The table of another kind of file, like the values of a JSON file, is kept as the file is now by what shows it: see files/file_ways.jl
+  ext in TABLES || return v.table::FileSheet
   b = e.buf
   lines = b.path == v.path && table_text(b)
   at = lines ? (:lines, b.version) : (:file, mtime(v.path))

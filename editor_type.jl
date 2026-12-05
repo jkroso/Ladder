@@ -25,7 +25,7 @@
 @use "./blocks/find" => Searches
 
 export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
-       ToolButton, TableButton, Mode, Levels, Stop, JuliaCode, Title, CheckCount, ReadOnly, SendButton, WaitDot,
+       ToolButton, TableButton, Mode, Levels, Stop, Way, JuliaCode, Title, CheckCount, ReadOnly, SendButton, WaitDot,
        Paragraph, Heading, List, Quote, CodeBlock, Table, Rule, LiveBlock, SheetBlock, Trouble, Block,
        FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, button, FileView,
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
@@ -191,10 +191,18 @@ end
   since::Float64 = 0.0         # when it started to open or to close
   from::Float64 = 0.0          # how far open it was then, from 0 to 1
   pressed::Int = -1            # the level of the row that the mouse went down on, 0 once a drag has left it, or -1 for none
+  way::Int = 0                 # the way of that row whose tag the mouse went down on, or 0 when it went down beside the tags
 end
 "A row of the menu of the levels. A click on it goes to its level."
 @def mutable struct Stop <: SemanticUI
   level::Int = 1
+  quiet::Bool = false          # clicked, so no tooltip until the mouse leaves it
+  ways::Vector{Any} = Any[]    # the Way of each way that its level can show in, when it has more than one
+end
+"A tag of a row of the menu of the levels, for a level that can show in more than one way. Such a row has a tag for each way, side by side. A click on it shows the level in its way."
+@def mutable struct Way <: SemanticUI
+  level::Int = 1
+  way::Int = 1
   quiet::Bool = false          # clicked, so no tooltip until the mouse leaves it
 end
 """
@@ -546,6 +554,7 @@ end
   flight::Any = nothing                    # how its cells or its lines move to where they go: see `flown` and `slid`
   focus::Vector{String} = String[]         # the group that a treemap or a sunburst is open at, after the groups that it's in
   plot_key::Any = nothing                  # inputs that `marks` was last computed for
+  table::Any = nothing                     # the rows that it draws, with the names of their columns first, when it's the chart of a file and no block of a page: see files/file_ways.jl
 end
 
 "The rows that a filter reads, and where they came from"

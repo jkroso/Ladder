@@ -9,7 +9,7 @@
 export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, full_room, row_at, vertical,
        beside, diff_wide, beside!, found!, on_paper, show_place!, ask!, button!, field, fit!, fit_zoom,
        moved!, order_words, page!, say!, table_head, toolbar, callee, extent, julia_file, level, level!,
-       levels, type_name, add_row!, field_text, hold!, keep!, narrowed, tip, caret, pointed, press!,
+       levels, ways, way, way!, way_view, type_name, add_row!, field_text, hold!, keep!, narrowed, tip, caret, pointed, press!,
        chip_words, choice_input, choose!, choosing_tick!, chosen, draw_drag, hush!, key_given!, locate, marks,
        more_words, name_row!, own_button, stop_choosing!, theme!, turn!, works_here, step!, locked, asks,
        add_to_favourites!, page_covers, remove_from_favourites!, choices_for, typed_as, put_back!, runs_at_once,
@@ -120,6 +120,18 @@ function level! end
 
 "The levels of abstraction that `node` can show at, from the lowest to the highest"
 function levels end
+
+"The ways that `node` can show at level `i` of `levels(node)`, or `()` for a level with one way to show"
+function ways end
+
+"The way of `ways(node, i)` that `node` shows in at level `i`, or would show in there"
+function way end
+
+"Show `node` at level `i` of `levels(node)`, in way `k` of `ways(node, i)`. With `node` alone, show its level in its next way."
+function way! end
+
+"What shows the file of the part `v` of the page of `e` in the way `way` of its highest level, when that isn't the way that its kind of file starts in: see files/file_ways.jl"
+function way_view end
 
 "A type as Julia writes it, with no module's name in front of a type of the module `m`"
 function type_name end

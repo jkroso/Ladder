@@ -69,12 +69,12 @@ end
     write(binpath, UInt8[0x00, 0x01, 0x02, 0xff, 0xfe, 0x00])
     @test K.file_views(K.Buffer(path=binpath, view=:file)) == (:bits, :hex, :file)
 
-    # levels(doc)[4] uses file_view_label
+    # The highest of the levels uses file_view_label
     e = K.build_editor(path)
     @test e.buf.view == :file
     doc = K.node!(K.Document, e, :document)
     @test K.levels(doc) == (K.FILE_LEVELS..., "the demo view")
-    @test K.levels(doc)[4] == "the demo view"
+    @test K.levels(doc)[end] == "the demo view"
 
     # peek returns custom preview node and invokes note callback
     notes = String[]
@@ -175,8 +175,9 @@ end
     e = K.build_editor(path)
     @test e.buf.view == :file && K.file_views(e.buf) == (:bits, :hex, :file)
     doc = K.node!(K.Document, e, :document)
-    @test K.levels(doc) == ("the file's bits", "the file's bytes in hexadecimal", "the packets")
-    @test K.level(doc) == 3 && K.other_level(doc) == 2
+    # Its bytes are one level, which shows in hexadecimal or as bits
+    @test K.levels(doc) == ("the file's bytes", "the packets") && K.ways(doc, 1) == K.BYTE_WAYS && K.ways(doc, 2) == ()
+    @test K.level(doc) == 2 && K.other_level(doc) == 1
 
     # Bytes 20 to 25 selected in the view are selected in the hexadecimal: line 2, bytes 4 to 9 of it
     picked[] = 20:25

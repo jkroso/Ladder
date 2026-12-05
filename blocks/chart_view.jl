@@ -134,6 +134,10 @@ reread!(v::ChartView, lines) = begin
   v
 end
 
+# The chart of a file is no block of a page, so it has no lines to write. It keeps a change to its settings itself.
+write_block!(v::ChartView, lang, new::Vector{String}; typing=false, reread::Bool=true) =
+  v.table === nothing ? invoke(write_block!, Tuple{Any,Any,Vector{String}}, v, lang, new; typing, reread) : reread!(v, new)
+
 "The text of a cell without the marks that make it bold or code"
 plain_cell(text) = String(strip(replace(text, r"\*\*|__|`" => "")))
 
@@ -186,6 +190,8 @@ that's nearest above the chart, or the first one under it. `c` is what the
 block says, or other settings to try, and `most` is as Charts.data has it.
 """
 chart_data(e, v::ChartView, c::Charts.Chart=v.spec; most=Charts.MOST) = begin
+  # The chart of a file draws the file's rows
+  v.table === nothing || return Charts.data(c, v.table, headed=true; most)
   isempty(c.rows) || return Charts.data(c, c.rows; most)
   drawn = chart_file(e, c; most)   # `from` can name a CSV file
   drawn === nothing || return drawn
@@ -243,7 +249,7 @@ end
 "What the chart shows. It's worked out again when the page has changed."
 shown!(v::ChartView) = begin
   e = editor(v)
-  key = (e.buf.version, v.first, v.lines, table_reads[], sums_run[], page_day(e))
+  key = (e.buf.version, v.first, v.lines, table_reads[], sums_run[], page_day(e), objectid(v.table))
   (v.shown !== nothing && v.shown[1] == key) || (v.shown = (key, chart_data(e, v)))
   v.shown[2]
 end
@@ -657,7 +663,7 @@ describe(v::ChartView) = begin
     switch = chart_tabs(v, d)
     gap = isempty(title) && !isempty(switch) ? (Box(width(grow=grow)),) : ()
     bar = buttons ?
-      block_bar(chart_menu_button(v, :kind), Box(width(4px)), source_button(v), Box(width(4px)), chart_menu_button(v, :columns),
+      block_bar(chart_menu_button(v, :kind), Box(width(4px)), (v.table === nothing ? (source_button(v), Box(width(4px))) : ())..., chart_menu_button(v, :columns),
                 (isempty(title) ? () : (rule(), title...))..., gap..., switch...) :
       block_bar(title..., gap..., switch...)
     plot = isempty(d.problem) ? block_part!(() -> PlotArea(of=v), v, :area) : block_note(d.problem)

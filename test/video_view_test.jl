@@ -166,7 +166,7 @@ end
   @test K.page_object(e) isa K.CutFile
   @test K.file_icon(edit_proj) == "film" && "film" in K.FILE_ICONS
   @test K.levels(e) == (K.FILE_LEVELS..., "the video editor for the file")
-  @test K.level(e) == 4
+  @test K.level(e) == 3
 
   v = e.nodes[(:video, edit_proj)]
   @test v isa Videos.VideoView
@@ -204,7 +204,7 @@ end
   @test e.buf.view == :text
   @test K.cut_source(e.buf)
   @test !K.readonly(e.buf)
-  @test K.level(e) == 3
+  @test K.level(e) == 2
   @test w.focus === e
   @test K.agent_shown(e) === nothing
   @test any(l -> strip(l) == "fps: 30", e.buf.lines)
@@ -221,19 +221,19 @@ end
   @test !K.dirty(e.buf)
   @test occursin("fps: 60", read(edit_proj, String))
 
-  # Step down to :hex (level 2) and :bits (level 1), then back to :file (level 4)
-  K.level!(e, 2)
-  frames(2)
-  @test e.buf.view == :hex && K.level(e) == 2 && K.readonly(e.buf)
+  # Step down to the bytes (level 1), as :hex and then as :bits, then back to :file (level 3)
   K.level!(e, 1)
+  frames(2)
+  @test e.buf.view == :hex && K.level(e) == 1 && K.readonly(e.buf)
+  K.way!(e, 1, 2)
   frames(2)
   @test e.buf.view == :bits && K.level(e) == 1 && K.readonly(e.buf)
 
-  # Press ⌘E from :bits returns to :file (level 4) and reloads VideoView with fps == 60.0
+  # Press ⌘E from :bits returns to :file (level 3) and reloads VideoView with fps == 60.0
   key(Keys.e, Keys.cmd)
   frames(3)
   @test e.buf.view == :file
-  @test K.level(e) == 4
+  @test K.level(e) == 3
   @test w.focus === v
   @test v.doc.cut.fps == 60.0
   @test K.agent_shown(e) === v
@@ -274,29 +274,29 @@ end
 @testset "the video's top bar has the ladder" begin
   (; frames, at, click, shot) = drive(w, frames=3, latest=true)
   v = K.agent_shown(e)
-  @test v isa Videos.VideoView && K.crumb_in_page(e) && K.level(e) == 4
+  @test v isa Videos.VideoView && K.crumb_in_page(e) && K.level(e) == 3
   # It's the ladder, at the right end of the video's top bar, after Save, in line with its buttons
   m, save = e.nodes[:mode], v.parts[:save_btn]
   r, s = rect(m), rect(save)
   @test K.level_picture(m).children[1].name == "Ladder"
   @test r.height == s.height == 26px && K.num(r.left) > K.num(s.left + s.width) && r.top == s.top
-  # The mouse over it opens the menu of the file's four levels, to the left, so its top row is under the mouse
+  # The mouse over it opens the menu of the file's three levels, to the left, so its top row is under the mouse
   at(m); sleep(2K.OPENS_IN); frames(3)
   l = e.nodes[K.LEVELS_KEY]
-  @test l.open && length(l.stops) == 4
-  top = rect(l.stops[4])
+  @test l.open && length(l.stops) == 3
+  top = rect(l.stops[3])
   @test abs(K.num(top.left + top.width) - K.num(r.left + r.width)) <= 1
   # A row of the menu is higher than the picture here, so the menu starts over the picture, with its top row's middle at the picture's
   @test top.height == K.LEVEL_ROW_H && top.top + top.height / 2 == r.top + r.height / 2
   shot("video-levels")
   # A click on the ladder goes down to the `.cut` file's text. The top bar has the ladder there too, with a rung coloured.
-  click(l.stops[4])
-  @test e.buf.view == :text && K.level(e) == 3 && K.cut_source(e.buf)
+  click(l.stops[3])
+  @test e.buf.view == :text && K.level(e) == 2 && K.cut_source(e.buf)
   at((10, 300)); sleep(2K.OPENS_IN); frames(3)
   @test K.level_picture(e.nodes[:mode]).children[1].name == "Ladder"
   # A click on the ladder goes back up to the video editor
   click(e.nodes[:mode])
-  @test e.buf.view == :file && K.level(e) == 4 && K.agent_shown(e) isa Videos.VideoView
+  @test e.buf.view == :file && K.level(e) == 3 && K.agent_shown(e) isa Videos.VideoView
   at((10, 300)); sleep(2K.OPENS_IN); frames(3)
 end
 

@@ -65,7 +65,7 @@ end
   ok = run("pwd", dir)
   @test ok
   # It has four levels, and shows at the highest. The bar has no lock: the terminal is yours to type in.
-  @test K.levels(e) == (K.FILE_LEVELS..., "the terminal that the file keeps") && K.level(e) == 4
+  @test K.levels(e) == (K.FILE_LEVELS..., "the terminal that the file keeps") && K.level(e) == 3
   @test K.file_icon(fresh) == "terminal" && "terminal" in K.FILE_ICONS
   shot("terminal.png")
 end

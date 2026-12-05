@@ -119,7 +119,7 @@ end
   @test browser().title == "Old"
   key(Keys.e, Keys.cmd)
   b = e.buf
-  @test b.view == :text && K.level(e) == 3 && !K.readonly(b) && K.writes(b)
+  @test b.view == :text && K.level(e) == 2 && !K.readonly(b) && K.writes(b)
   K.focus(e)
   caret!(2, length(b.lines[2]))
   key(Keys.enter)
@@ -162,7 +162,7 @@ end
 @testset "an SVG picture has its text under it, which the page changes" begin
   open!(svg)
   @test e.buf.view == :file && K.file_views(e.buf) == K.FILE_VIEWS
-  K.level!(e, 3); frames(); K.focus(e)
+  K.level!(e, 2); frames(); K.focus(e)
   b = e.buf
   @test b.view == :text && K.text_source(b) && b.lines[2] == "<circle cx=\"10\" cy=\"10\" r=\"8\"/>"
   caret!(2, length("<circle cx=\"10\" cy=\"10\" r=\"8"))
@@ -170,7 +170,7 @@ end
   typed("5")
   save()
   @test occursin("r=\"5\"", read(svg, String))
-  K.level!(e, 4); frames()
+  K.level!(e, 3); frames()
   @test e.buf.view == :file
 end
 

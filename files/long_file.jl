@@ -419,11 +419,17 @@ viewer(v::FileView, e, note) = begin
   elseif ext in JSONS
     root = json_of(path)
     root === nothing && return nothing
+    # The file that the window is on shows as its tree, or as a table or a chart of its values: see `top_way`
+    way = shown_way(e, path)
+    way == :tree || return way_view(v, e, note, way)
     t = made(() -> JSONTree(path=path), JSONTree)
     t.root === root || plant!(t, root)   # a file that changed shows afresh
     json_holder(root) && note(json_count(root))
     return t
   elseif ext in TABLES
+    # The file that the window is on shows as its table, or as a tree or a chart of its rows
+    way = shown_way(e, path)
+    way == :table || return way_view(v, e, note, way)
     return sheet_view(v, e, note)
   elseif ext in DATABASES
     return database_view(v, e, note)
