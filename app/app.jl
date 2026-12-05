@@ -39,6 +39,7 @@ include("extensions.jl")
 @use "../web/main" => WebMain
 @use "../web/text" => WebText
 @use "../web/svg" => WebSvg
+@use "../ext_kit" => ExtKitMod
 @use "../files/pictures" => PicturesMod
 @use "../files/media_view" => MediaViewMod
 @use "../buffer" => BufferMod

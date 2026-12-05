@@ -50,7 +50,7 @@
 @use "./sketch_view" exports...
 @use "../window/fill_view" pinch_open
 
-export MAP, MAP_PAUSE, MAP_ROUND, MAP_SLACK, MapView, MapArea, map_place, map_wide, map_zoom, map_facts,
+export Maps, MAP, MAP_PAUSE, MAP_ROUND, MAP_SLACK, MapView, MapArea, map_place, map_wide, map_zoom, map_facts,
        map_pin, map_middle, map_spot, map_shows, map_changes, map_moves, map_find!, map_picture!, map_words,
        map_address, map_pin_in, map_full!, pin_bend, pin_ink, pinned_png, map_drop!, map_html, OTHER_PIN,
        PIN_REACH, page_places, map_others, map_around, other_point, other_at

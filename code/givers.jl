@@ -573,6 +573,10 @@ keep_value!(e, code::String, n::Int, (text, failed)::Tuple) = begin
   end
 end
 
+"Names injected into each page workspace module by `inline_given!`, keyed by module so reopens and multiple windows share ownership."
+const GIVEN_NAMES = WeakKeyDict{Module,Set{Symbol}}()
+given_names(m::Module) = get!(() -> Set{Symbol}(), GIVEN_NAMES, m)
+
 """
 Give the page's code the names of the page's sheets, takeoffs and time logs,
 with their values, and say what they came to. A sum in a line of text, and
@@ -585,15 +589,23 @@ inline_given!(e) = begin
   isempty(given) && return nothing
   values = get!(() -> name_values(given), e.flows, (:name_values, given))
   m = workspace(e)
-  ours = get!(() -> Set{Symbol}(), e.nodes, (:given_names, e.buf.path))
+  ours = given_names(m)
+  have = Set{Symbol}()
   for (id, value) in values
     name = Symbol(id)
+    push!(have, name)
     (name in ours || !Base.invokelatest(isdefined, m, name)) || continue
     try
       Core.eval(m, Expr(:(=), name, QuoteNode(value)))
       push!(ours, name)
     catch
     end
+  end
+  # Forget names previously injected by `inline_given!` whose expression now fails (e.g. half-edited sheet row)
+  for name in collect(ours)
+    name in have && continue
+    forget!(m, name)
+    delete!(ours, name)
   end
   hash(given)
 end
@@ -632,9 +644,11 @@ forget_gone!(e, before) = begin
   gone = setdiff(before, gave)
   # A page whose code hasn't run yet has no module, and nothing to take out of it. The module isn't made for this.
   m = made_workspace(e)
-  m === nothing || foreach(n -> forget!(m, n), gone)
-  ours = get(e.nodes, (:given_names, e.buf.path), nothing)
-  ours === nothing || setdiff!(ours, gone)
+  if m !== nothing
+    foreach(n -> forget!(m, n), gone)
+    ours = get(GIVEN_NAMES, m, nothing)
+    ours === nothing || setdiff!(ours, gone)
+  end
   (gave, gone)
 end
 

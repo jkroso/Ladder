@@ -104,7 +104,18 @@ several_sources(e, c::Charts.Chart) = begin
   names = chart_sources(c)
   length(names) > 1 && chart_path(e, c) === nothing && named_table(e, page_tables(e), c.from) === nothing ? names : String[]
 end
-several_sources(v) = v isa ChartView ? several_sources(editor(v), v.spec) : String[]
+several_sources(v) = begin
+  v isa ChartView && return several_sources(editor(v), v.spec)
+  if v isa FilterView && v.lang != LOAD
+    e = editor(v)
+    from = String(strip(v.spec.from))
+    if occursin(',', from) && !isfile(abspath(docdir(e), expanduser(from))) && named_table(e, page_tables(e), from) === nothing
+      parts = filter(!isempty, String.(strip.(split(from, ','))))
+      length(parts) > 1 && return parts
+    end
+  end
+  String[]
+end
 
 "What the button of `v` says: where its rows come from"
 source_words(v) = begin

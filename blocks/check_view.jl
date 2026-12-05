@@ -34,7 +34,7 @@
 @use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" => TextInputs
 @use "../html" escape
 @use "../markdown" Kind words
-@use "./sheet" parts shown
+@use "./sheet" parts shown units
 @use "./spreadsheet" moved
 @use Colors: @colorant_str
 @use "../base" exports...
@@ -45,7 +45,7 @@
 @use "./gallery_view" exports...
 @use "../window/showed_before" note_place!
 
-export CHECK, CHECK_GOOD, Checked, COMPARES, value_brief, check_line, CheckView, ischeck, checks,
+export CHECK, CHECK_GOOD, CHECK_PAGE_VALUES, Checked, COMPARES, value_brief, check_line, CheckView, ischeck, checks,
        check_places, checked!, check_words, check_colour, CheckDot, CHECK_DOT, check_tip, CheckTop,
        open_checks!, check_fixed, CHECK_INSET, check_face, CheckLine, check_line!, check_input,
        julia_look, open_check!, settle_check!, describe_dots, CHECK_LEVELS, in_lines,
@@ -55,6 +55,8 @@ export CHECK, CHECK_GOOD, Checked, COMPARES, value_brief, check_line, CheckView,
        check_buttons, ChecksState, def_call, definition_of, needs_run
 
 const CHECK = "check"
+"Hook populated by `code/sheet_field.jl` returning `(values_dict, tied)` for the page's reactive sheets, inline sums, and block names."
+const CHECK_PAGE_VALUES = Ref{Any}(nothing)
 push!(BLOCK_ICONS, "check2-square", "check-circle-fill", "x-circle-fill", "exclamation-triangle-fill", "arrow-clockwise")
 const CHECK_GOOD = colorant"rgb(52,150,86)"
 "One line of a `check` block as it came out: its code, how it went, which is :pass, :fail or :stop, and what there is to say of one that didn't pass"
@@ -70,8 +72,49 @@ const COMPARES = (:(==), :(!=), :≠, :≈, :≉, :(<), :(<=), :≤, :(>), :(>=)
 "`value` in a few characters, as Julia writes it"
 value_brief(value) = (s = try Base.invokelatest(repr, value) catch; "a value" end; length(s) > 40 ? first(s, 39) * "…" : s)
 
-"Run `code`, one line of a `check` block, in the module of the page's code, and give how it went"
-check_line(e, code::AbstractString) = begin
+"The reactive sheet, inline-sum, and block-name values of `e`, plus top-level symbols defined by explicit `julia` code blocks."
+check_page_values(e) = begin
+  fn = CHECK_PAGE_VALUES[]
+  fn === nothing && return (Dict{String,Any}(), Set{Symbol}())
+  try
+    res = Base.invokelatest(fn, e)
+    res isa Tuple && length(res) == 2 && res[2] isa AbstractSet{Symbol} ? res :
+      (res isa Tuple ? res[1] : res, Set{Symbol}())
+  catch
+    (Dict{String,Any}(), Set{Symbol}())
+  end
+end
+
+"Collect free identifier symbols referenced in parsed expression `ex` (skipping field names and quoted symbols)."
+expr_symbols(ex, out::Set{Symbol}=Set{Symbol}()) = begin
+  ex isa Symbol && return push!(out, ex)
+  ex isa Expr || return out
+  if ex.head == :. && length(ex.args) == 2
+    expr_symbols(ex.args[1], out)
+    ex.args[2] isa QuoteNode || expr_symbols(ex.args[2], out)
+  elseif ex.head != :quote
+    for a in ex.args
+      a isa QuoteNode || expr_symbols(a, out)
+    end
+  end
+  out
+end
+
+"True when two check-cache keys are equal, fast-pathing identical `page_vals` dicts and catching DimensionError when a sheet value changes unit dimensions."
+same_check_key(a, b) = begin
+  (a isa Tuple && b isa Tuple && length(a) == 4 && length(b) == 4) || return false
+  a[1] == b[1] && a[2] == b[2] && a[3] == b[3] || return false
+  a[4] === b[4] && return true
+  try isequal(a[4], b[4]) catch; false end
+end
+
+"Run `code`, one line of a `check` block, in the module of the page's code (with reactive page values and units), and give how it went"
+check_line(e, code::AbstractString; page_vals=nothing, code_syms=nothing) = begin
+  if page_vals === nothing || code_syms === nothing
+    pv, cs = check_page_values(e)
+    page_vals === nothing && (page_vals = pv)
+    code_syms === nothing && (code_syms = cs)
+  end
   path = isempty(e.buf.path) ? joinpath(e.folder, "untitled.md") : e.buf.path
   # The first line of what went wrong, without the long name that Julia has for the page's module
   why(err) = replace(String(first(split(trouble(err), '\n'))), r" in `Main\.[^`]*`" => "")
@@ -80,8 +123,36 @@ check_line(e, code::AbstractString) = begin
   two = Meta.isexpr(ex, :call, 3) && ex.args[1] in COMPARES
   # A line that compares two values gives both, with what the comparison came to
   ran = two ? "let var\"#left\" = ($(ex.args[2])), var\"#right\" = ($(ex.args[3])); (var\"#left\", var\"#right\", $(ex.args[1])(var\"#left\", var\"#right\")) end" : String(code)
+  syms = expr_symbols(ex)
+  umod = units()
   value = try
-    cd(() -> running_code(m -> run_in(m, ran, path), e), isdir(docdir(e)) ? docdir(e) : pwd())
+    cd(isdir(docdir(e)) ? docdir(e) : pwd()) do
+      running_code(e) do m
+        # Untrusted web pages stay strictly on `run_in` (sandboxed)
+        if !in_browser(path)
+          bindings = Expr[]
+          for sym in syms
+            s = string(sym)
+            defined = Base.invokelatest(isdefined, m, sym)
+            if haskey(page_vals, s)
+              imported = defined && Base.is_some_imported(Base.invokelatest(Base.binding_kind, m, sym))
+              if !imported && !(sym in code_syms)
+                push!(bindings, :($sym = $(QuoteNode(page_vals[s]))))
+                continue
+              end
+            end
+            if !defined && isdefined(umod, sym)
+              push!(bindings, :($sym = $(QuoteNode(getfield(umod, sym)))))
+            end
+          end
+          if !isempty(bindings)
+            body = two ? :(let var"#left" = $(ex.args[2]), var"#right" = $(ex.args[3]); (var"#left", var"#right", $(ex.args[1])(var"#left", var"#right")) end) : ex
+            return Core.eval(m, Expr(:let, Expr(:block, bindings...), body))
+          end
+        end
+        run_in(m, ran, path)
+      end
+    end
   catch err
     return Checked(code, :stop, why(err))
   end
@@ -115,12 +186,13 @@ checks(lines) = [String(strip(l)) for l in lines if ischeck(l)]
 "Where each check is in the lines of a `check` block"
 check_places(lines) = findall(ischeck, lines)
 
-"Run the checks of `v`, unless they ran since they last changed and since the page's code last ran"
+"Run the checks of `v`, unless they ran since they last changed, since the page's code last ran, or since reactive page values changed"
 checked!(v::CheckView) = begin
   e = editor(v)
-  key = (checks(v.lines), CODE_RUNS[], e.buf.path)
-  v.ran == key && return v
-  v.results = Checked[check_line(e, code) for code in key[1]]
+  pvals, csyms = check_page_values(e)
+  key = (checks(v.lines), CODE_RUNS[], e.buf.path, pvals)
+  same_check_key(v.ran, key) && return v
+  v.results = Checked[check_line(e, code; page_vals=pvals, code_syms=csyms) for code in key[1]]
   v.ran = key
   v
 end

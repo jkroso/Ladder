@@ -73,14 +73,75 @@
         <section class="sec" id="available" aria-labelledby="h-available">
           <div class="sec-top">
             <h2 id="h-available">Available</h2>
-            <p class="lead">Two extensions are on GitHub now.</p>
+            <p class="lead">Seven extensions are on GitHub now. Install any of them from ⌘⇧P with Install Extension.</p>
             <div class="demo folders">
               <ul class="tree" role="tablist" aria-label="Extensions" data-tree="ext-view">
-                <li><button type="button" role="tab" data-fv="fv-media" aria-selected="true"><span class="twig">├</span><span>media</span><span class="kind">Media.lad</span></button></li>
-                <li><button type="button" role="tab" data-fv="fv-mail" aria-selected="false"><span class="twig">└</span><span>mail</span><span class="kind">Mail.lad</span></button></li>
+                <li><button type="button" role="tab" data-fv="fv-archlang" aria-selected="true"><span class="twig">├</span><span>plans</span><span class="kind">ArchLang.lad</span></button></li>
+                <li><button type="button" role="tab" data-fv="fv-tscircuit" aria-selected="false"><span class="twig">├</span><span>boards</span><span class="kind">TSCircuit.lad</span></button></li>
+                <li><button type="button" role="tab" data-fv="fv-geo" aria-selected="false"><span class="twig">├</span><span>surveys</span><span class="kind">Geo.lad</span></button></li>
+                <li><button type="button" role="tab" data-fv="fv-media" aria-selected="false"><span class="twig">├</span><span>media</span><span class="kind">Media.lad</span></button></li>
+                <li><button type="button" role="tab" data-fv="fv-mail" aria-selected="false"><span class="twig">├</span><span>mail</span><span class="kind">Mail.lad</span></button></li>
+                <li><button type="button" role="tab" data-fv="fv-centient" aria-selected="false"><span class="twig">├</span><span>books</span><span class="kind">Centient.lad</span></button></li>
+                <li><button type="button" role="tab" data-fv="fv-x" aria-selected="false"><span class="twig">└</span><span>x.com</span><span class="kind">X.lad</span></button></li>
               </ul>
               <div class="folder-view" id="ext-view">
-                <article class="card fv on" id="fv-media" role="tabpanel" aria-label="Media.lad">
+                <article class="card fv on" id="fv-archlang" role="tabpanel" aria-label="ArchLang.lad">
+                  <p class="ttl">Studio Floor Plan</p>
+                  <span class="path">studio.arch · ArchLang.lad · 54.2 m² · 3 rooms</span>
+                  <svg viewBox="0 0 360 155" width="100%" style="display:block;margin-top:8px;border:1px solid var(--card-line);border-radius:6px;background:var(--paper)" aria-hidden="true">
+                    <rect x="20" y="18" width="180" height="118" fill="none" stroke="currentColor" stroke-width="3"/>
+                    <rect x="200" y="18" width="140" height="62" fill="none" stroke="currentColor" stroke-width="3"/>
+                    <rect x="200" y="80" width="140" height="56" fill="none" stroke="currentColor" stroke-width="3"/>
+                    <line x1="92" y1="136" x2="128" y2="136" stroke="var(--paper)" stroke-width="5"/>
+                    <path d="M 92 136 A 36 36 0 0 1 128 100" fill="none" stroke="#9C5626" stroke-width="1.5" stroke-dasharray="3 2"/>
+                    <line x1="200" y1="42" x2="200" y2="64" stroke="var(--paper)" stroke-width="5"/>
+                    <text x="110" y="76" text-anchor="middle" font-family="var(--serif)" font-size="13" font-weight="600" fill="currentColor">Living</text>
+                    <text x="110" y="92" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="currentColor" opacity=".65">4.5 × 3.8 m</text>
+                    <text x="270" y="47" text-anchor="middle" font-family="var(--serif)" font-size="12" font-weight="600" fill="currentColor">Kitchen</text>
+                    <text x="270" y="61" text-anchor="middle" font-family="var(--mono)" font-size="9.5" fill="currentColor" opacity=".65">3.2 × 2.2 m</text>
+                    <text x="270" y="106" text-anchor="middle" font-family="var(--serif)" font-size="12" font-weight="600" fill="currentColor">Bath</text>
+                    <text x="270" y="120" text-anchor="middle" font-family="var(--mono)" font-size="9.5" fill="currentColor" opacity=".65">3.2 × 1.8 m</text>
+                  </svg>
+                  <p style="margin-top:18px;font-size:15px">Floor plans as code, in standalone <code>.arch</code> files or fenced Markdown blocks. Drag room edges to resize the source, switch to 3D, export DXF/PDF/GLB, and bind room areas directly to your page's sheets.</p>
+                  <a class="plain" style="font:400 13px var(--mono)" href="https://github.com/jkroso/ArchLang.lad">github.com/jkroso/ArchLang.lad</a>
+                </article>
+                <article class="card fv" id="fv-tscircuit" role="tabpanel" aria-label="TSCircuit.lad">
+                  <p class="ttl">Blinky Board</p>
+                  <span class="path">blinky.circuit.tsx · TSCircuit.lad · 32 × 20 mm · 4 parts</span>
+                  <svg viewBox="0 0 360 155" width="100%" style="display:block;margin-top:8px;border:1px solid var(--card-line);border-radius:6px;background:#1A3327" aria-hidden="true">
+                    <rect x="26" y="20" width="308" height="115" rx="8" fill="#1E4632" stroke="#D8C38A" stroke-width="1.8"/>
+                    <polyline points="118,54 162,54 176,72 232,72" fill="none" stroke="#C85D3E" stroke-width="2.6"/>
+                    <polyline points="118,102 184,102 198,84 232,84" fill="none" stroke="#4D8FB8" stroke-width="2.2"/>
+                    <rect x="86" y="42" width="32" height="24" rx="2" fill="#2A2E33" stroke="#E2C779" stroke-width="1.2"/>
+                    <rect x="86" y="90" width="32" height="24" rx="2" fill="#2A2E33" stroke="#E2C779" stroke-width="1.2"/>
+                    <rect x="232" y="58" width="46" height="40" rx="3" fill="#262A2F" stroke="#E2C779" stroke-width="1.2"/>
+                    <circle cx="42" cy="36" r="4.5" fill="#1A3327" stroke="#E2C779" stroke-width="1.5"/>
+                    <circle cx="318" cy="36" r="4.5" fill="#1A3327" stroke="#E2C779" stroke-width="1.5"/>
+                    <circle cx="42" cy="119" r="4.5" fill="#1A3327" stroke="#E2C779" stroke-width="1.5"/>
+                    <circle cx="318" cy="119" r="4.5" fill="#1A3327" stroke="#E2C779" stroke-width="1.5"/>
+                    <text x="102" y="58" text-anchor="middle" font-family="var(--mono)" font-size="9" fill="#F3ECDA">R1</text>
+                    <text x="102" y="106" text-anchor="middle" font-family="var(--mono)" font-size="9" fill="#F3ECDA">D1</text>
+                    <text x="255" y="82" text-anchor="middle" font-family="var(--mono)" font-size="9" fill="#F3ECDA">U1</text>
+                  </svg>
+                  <p style="margin-top:18px;font-size:15px">Circuit boards as TypeScript/JSX: switch between PCB layout, schematic, assembly, and 3D board views. Drag parts on the board, drive dimensions from your page's sheets, and export Gerbers, KiCad files, and BOM tables.</p>
+                  <a class="plain" style="font:400 13px var(--mono)" href="https://github.com/jkroso/TSCircuit.lad">github.com/jkroso/TSCircuit.lad</a>
+                </article>
+                <article class="card fv" id="fv-geo" role="tabpanel" aria-label="Geo.lad">
+                  <p class="ttl">Hillside Site Survey</p>
+                  <span class="path">survey.geojson · Geo.lad · 2,462 m² · max 8.2%</span>
+                  <svg viewBox="0 0 360 155" width="100%" style="display:block;margin-top:8px;border:1px solid var(--card-line);border-radius:6px;background:var(--paper)" aria-hidden="true">
+                    <path d="M 16 112 Q 160 98 344 126" fill="none" stroke="#9C6B3B" stroke-width="1.3" stroke-dasharray="5 3"/>
+                    <path d="M 16 64 Q 175 56 344 78" fill="none" stroke="#9C6B3B" stroke-width="1.3" stroke-dasharray="5 3"/>
+                    <polygon points="56,30 296,30 296,126 56,126" fill="#2E6F40" fill-opacity="0.16" stroke="#2E6F40" stroke-width="2.2"/>
+                    <polyline points="56,118 164,90 250,54" fill="none" stroke="#C05621" stroke-width="2.4" stroke-linecap="round"/>
+                    <circle cx="272" cy="42" r="4.5" fill="#1F5EA8" stroke="var(--paper)" stroke-width="1.8"/>
+                    <text x="176" y="76" text-anchor="middle" font-family="var(--serif)" font-size="13" font-weight="600" fill="currentColor">Lot 12 · 2,462 m²</text>
+                    <text x="336" y="22" text-anchor="end" font-family="var(--mono)" font-size="10" fill="currentColor" opacity=".6">N ↑</text>
+                  </svg>
+                  <p style="margin-top:18px;font-size:15px">Open <code>.geojson</code>, <code>.gpx</code>, <code>.kml</code>, and <code>.shp</code> surveys over Apple Maps or an offline survey grid. Inspect elevation &amp; slope profiles, measure bearings and areas, feed parcels straight into sheets and checks, or project boundaries to ArchLang.</p>
+                  <a class="plain" style="font:400 13px var(--mono)" href="https://github.com/jkroso/Geo.lad">github.com/jkroso/Geo.lad</a>
+                </article>
+                <article class="card fv" id="fv-media" role="tabpanel" aria-label="Media.lad">
                   <p class="ttl">Films</p>
                   <span class="path">~/media · Media.lad</span>
                   <div class="posters">
@@ -102,6 +163,27 @@
                   <p style="margin-top:18px;font-size:15px">~/mail becomes an email client that you drive with the keyboard. Each message stays a file, so you can link to it from a page, search for it, or hand it to your AI.</p>
                   <a class="plain" style="font:400 13px var(--mono)" href="https://github.com/jkroso/Mail.lad">github.com/jkroso/Mail.lad</a>
                 </article>
+                <article class="card fv" id="fv-centient" role="tabpanel" aria-label="Centient.lad">
+                  <p class="ttl">Acme Electrical — Sales</p>
+                  <span class="path">~/Centient/Acme Electrical · Centient.lad</span>
+                  <ul class="inbox">
+                    <li><span class="dot" style="background:#349656"></span><span class="who">INV-1042</span><span class="sub"><b>Switchboard upgrade</b>Paid · 18 Nov</span><span class="when">$3,850</span></li>
+                    <li><span class="dot" style="background:#9C5626"></span><span class="who">INV-1043</span><span class="sub"><b>Shed wiring rough-in</b>Sent · due Fri</span><span class="when">$2,140</span></li>
+                    <li><span class="dot read"></span><span class="who">INV-1044</span><span class="sub"><b>Solar inverter check</b>Draft</span><span class="when">$640</span></li>
+                  </ul>
+                  <p style="margin-top:18px;font-size:15px">Turns each company folder in <code>~/Centient</code> into accounting books inside Ladder: browse sales, open any invoice as a formatted document, and write new invoices on a reactive sheet.</p>
+                  <a class="plain" style="font:400 13px var(--mono)" href="https://github.com/jkroso/Centient.lad">github.com/jkroso/Centient.lad</a>
+                </article>
+                <article class="card fv" id="fv-x" role="tabpanel" aria-label="X.lad">
+                  <p class="ttl">Home</p>
+                  <span class="path">~/web/x.com · X.lad</span>
+                  <ul class="inbox">
+                    <li><span class="dot"></span><span class="who">@ada</span><span class="sub"><b>Parametric brackets</b>drag a number in Markdown, watch the STEP rebuild</span><span class="when">12m</span></li>
+                    <li><span class="dot read"></span><span class="who">@sam</span><span class="sub"><b>Re: plain files</b>git diff on a PCB layout and a floor plan in one PR</span><span class="when">1h</span></li>
+                  </ul>
+                  <p style="margin-top:18px;font-size:15px">Shows x.com in Ladder's own calm typography instead of a crowded web feed: read your timeline, follow threads, and like, repost or reply from the keyboard.</p>
+                  <a class="plain" style="font:400 13px var(--mono)" href="https://github.com/jkroso/X.lad">github.com/jkroso/X.lad</a>
+                </article>
               </div>
             </div>
 
@@ -109,9 +191,9 @@
               <h3>Ideas for the store</h3>
               <p class="body">Soon, the Ladder Extension Store will let you find and buy extensions in one click. These are ideas for it. They aren't products yet.</p>
               <ul class="rows">
-                <li><span class="name">Finances <span class="tag">idea</span></span><div class="what"><p>A ~/finances folder that matches bank CSV files, keeps track of GST and tax, and turns takeoffs into invoices.</p></div></li>
-                <li><span class="name">Clients <span class="tag">idea</span></span><div class="what"><p>A ~/clients folder that links contact cards, call recordings, transcripts, quotes and the tasks that follow each one.</p></div></li>
-                <li><span class="name">Music and podcasts <span class="tag">idea</span></span><div class="what"><p>A folder of sound that plays like a fast library, with transcripts, chapters and notes.</p></div></li>
+                <li><span class="name">Databases &amp; APIs <span class="tag">idea</span></span><div class="what"><p>Open <code>.sqlite</code>, <code>.parquet</code> and <code>.http</code> files directly as filterable tables, schema diagrams and runnable request sheets.</p></div></li>
+                <li><span class="name">Harnesses &amp; simulation <span class="tag">idea</span></span><div class="what"><p>YAML wiring diagrams, SPICE circuit sweeps and pure-Julia beam solvers wired straight into your page's sheets and verification checks.</p></div></li>
+                <li><span class="name">Clients &amp; audio <span class="tag">idea</span></span><div class="what"><p>A ~/clients folder linking contacts, recordings and quotes, or a music and podcast library with chapters and transcripts.</p></div></li>
               </ul>
             </div>
           </div>

@@ -61,7 +61,7 @@ export CHIP_H, HIDDEN_KEY, KIND_KEY, FilterKind, KindMenu, KindPick, column_kind
        close_filter_menu!, filter_cell, chip_rows, hidden_columns, filter_field, filter_files,
        filter_found, filter_grid, filter_html, filter_page_table, filter_shown!, filter_subset,
        filter_table, filter_values, filter_widths!, has_field, json_cell, json_cells!, json_filter_rows,
-       json_first_list, json_line, json_table, json_things, no_rows, page_filter_rows, rows_to_show,
+       json_first_list, json_line, json_table, json_things, no_rows, page_filter_rows, union_filter_rows, rows_to_show,
        save_name, save_rows
 
 const FILTER_ROWS = 30              # the rows that a filter shows until you ask for the rest
@@ -269,14 +269,72 @@ json_cell(x) = x isa Vector{Any} && !any(json_holder, x) ? join((json_cell(y) fo
 "`x` as JSON on one line"
 json_line(x) = replace(sprint(write_json, x, 0), r",\n\s*" => ", ", r"\n\s*" => "")
 
+"Union rows from multiple `(source_name, rows)` tables, aligning matching columns case-insensitively and adding a `Source` column when not already present."
+union_filter_rows(sources::Vector{Tuple{String,Vector{Vector{String}}}}) = begin
+  has_source = any(s -> !isempty(s[2]) && any(h -> lowercase(strip(h)) == "source", s[2][1]), sources)
+  headers = has_source ? String[] : String["Source"]
+  col_idx = Dict{String,Int}(lowercase(h) => i for (i, h) in enumerate(headers))
+  for (_, rows) in sources
+    isempty(rows) && continue
+    for h in rows[1]
+      k = lowercase(strip(h))
+      isempty(k) && continue
+      if !haskey(col_idx, k)
+        push!(headers, String(strip(h)))
+        col_idx[k] = length(headers)
+      end
+    end
+  end
+  out = Vector{String}[headers]
+  ncols = length(headers)
+  for (sname, rows) in sources
+    length(rows) <= 1 && continue
+    src_map = [get(col_idx, lowercase(strip(h)), 0) for h in rows[1]]
+    for r in 2:length(rows)
+      merged = fill("", ncols)
+      has_source || (merged[1] = sname)
+      row = rows[r]
+      for (c, dest) in enumerate(src_map)
+        (dest > 0 && c <= length(row)) && (merged[dest] = row[c])
+      end
+      push!(out, merged)
+    end
+  end
+  FilterRows(out, Csvs.numbers(out), Any[], "$(length(sources)) tables", "", false, "")
+end
+
 """
 The rows of the table of the page that a filter reads: the one under the
-heading that `from` names, or the nearest one above line `line`. `tables` are
-the page's tables that are above the filter.
+heading that `from` names, a comma-separated union of tables/files (like
+`from: PCB BOM, Enclosure Parts`), or the nearest one above line `line`.
+`tables` are the page's tables that are above the filter.
 """
 page_filter_rows(e, spec::Filters.Filter, tables, line) = begin
   from = String(strip(spec.from))
   k = isempty(from) ? something(findlast(t -> t.last < line, tables), 0) : something(named_table(e, tables, from), 0)
+  if k == 0 && !isempty(from) && occursin(',', from)
+    parts = Filters.values_in(from)
+    if length(parts) > 1
+      sources = Tuple{String,Vector{Vector{String}}}[]
+      for part in parts
+        if isfilterable(part)
+          path = abspath(docdir(e), expanduser(part))
+          d = filter_file(path, spec.at; name=basename(path))
+          isempty(d.problem) || return d
+          push!(sources, (basename(path), d.rows))
+        else
+          j = named_table(e, tables, part)
+          j === nothing && return no_rows("There's no file called $part beside this page, and no table called “$(part)” above this block.")
+          t = tables[j]
+          rows = t.headed ? t.rows : [[["Name", "Value"]]; t.rows]
+          wide = maximum(length, rows)
+          rows = [[r; fill("", wide - length(r))] for r in rows]
+          push!(sources, (part, rows))
+        end
+      end
+      return union_filter_rows(sources)
+    end
+  end
   k == 0 && return no_rows(isempty(from) ?
     "Name a CSV or JSON file with a line like “from: orders.csv”, or put a table over this block." :
     "There's no file called $from beside this page, and no table called “$(from)” above this block.")
@@ -334,7 +392,8 @@ filter_subset(e, lines, tables, line; load=false, sql=false) = begin
   elseif load && isempty(from)
     return found(no_rows("Name a file or a web address with a line like “from: orders.json” or “from: https://example.com/orders”."))
   else
-    isfilterable(from) || return found(page_filter_rows(e, spec, [t for t in tables if t.last < line], line))
+    single_file = isfilterable(from) && (!occursin(',', from) || isfile(abspath(docdir(e), expanduser(from))))
+    single_file || return found(page_filter_rows(e, spec, [t for t in tables if t.last < line], line))
     path = abspath(docdir(e), expanduser(from))
     name = basename(path)
   end

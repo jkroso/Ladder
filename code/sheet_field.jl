@@ -32,7 +32,9 @@
 @use "../base" exports...
 @use "../files/file_view" exports...
 @use "./givers" block_names_ver
+@use "./code_names" page_bounds
 @use "../blocks/sheet_view" SHEET_X chip_w
+@use "../blocks/check_view" CHECK_PAGE_VALUES
 
 export PanelSheet, sheet_field, field_rows, set_field_rows!, field_row, field_wide, page_values
 
@@ -248,3 +250,17 @@ page_values(e; besides=()) = begin
     values, setdiff(tied, apart)
   end
 end
+
+"Reactive page values together with top-level symbols defined by explicit `julia` code blocks on `e`."
+check_page_context(e) = begin
+  vals = page_values(e)[1]
+  b = e.buf
+  code_syms = get!(e.flows, (:check_code_syms, b.path, b.version)) do
+    Set{Symbol}(Symbol(m.name) for m in page_bounds(e)
+                if m.span === nothing && 1 <= m.at[1] <= length(b.lines) && !occursin(r"^\s*(@use|using|import)\b", b.lines[m.at[1]]))
+  end
+  (vals, code_syms)
+end
+
+__init__() = (CHECK_PAGE_VALUES[] = check_page_context; nothing)
+CHECK_PAGE_VALUES[] = check_page_context

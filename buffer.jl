@@ -668,7 +668,7 @@ True when the file at `path` is text, so it can show as its text. A file is
 read once to find out, and again after the page reads it again. A zip isn't
 text: what shows for it is the list of its files.
 """
-text_file(path) = begin
+text_file(path::AbstractString) = begin
   lowercase(splitext(path)[2]) in ZIPS && return false
   at = get(READ, path, 0.0)
   kept = get(TEXT_READ, path, nothing)

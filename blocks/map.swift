@@ -113,8 +113,14 @@ struct MapPicture {
       guard args.count == 2 else { fail("Say which place to find, like this: map --find \"8 Wattle Street, Brunswick\"") }
       await find(args[1].trimmingCharacters(in: .whitespacesAndNewlines))
     }
-    let dark = args.first == "--dark"
-    if dark { args.removeFirst() }
+    var dark = false
+    var style = "standard"
+    while let flag = args.first, flag.hasPrefix("--") {
+      if flag == "--dark" { dark = true; args.removeFirst() }
+      else if flag == "--satellite" { style = "satellite"; args.removeFirst() }
+      else if flag == "--hybrid" { style = "hybrid"; args.removeFirst() }
+      else { break }
+    }
     guard args.count == 5, let zoom = Double(args[0]), let wide = Double(args[1]), let tall = Double(args[2]),
           wide >= 1, tall >= 1, let middle = coordinate(args[4]) else {
       fail("Say the zoom, the size, the file and the middle of the map, like this: map 15 720 280 site.png -37.7681,144.9426")
@@ -134,7 +140,13 @@ struct MapPicture {
     options.mapRect = MKMapRect(x: at.x - wide * per / 2, y: top, width: wide * per, height: tall * per)
     options.size = NSSize(width: wide, height: tall)
     options.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-    options.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat)
+    if style == "satellite" {
+      options.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .flat)
+    } else if style == "hybrid" {
+      options.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .flat)
+    } else {
+      options.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat)
+    }
     let shot: MKMapSnapshotter.Snapshot
     do { shot = try await MKMapSnapshotter(options: options).start() } catch { fail(error.localizedDescription) }
 
