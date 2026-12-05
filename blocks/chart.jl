@@ -24,6 +24,15 @@
 # name. `x: Batch size` and `y: Tokens a second` name the axes, and
 # `x: none` takes a name away.
 #
+# Each column of numbers has a colour of its own, and so has each slice of a
+# pie and each row of a waffle. A `colours` line changes them, by the name of
+# the column or the row: `colours: Heating = red, Cooling = #2a78d6`. A colour
+# is one of the chart's own, by its name in `PALETTE`, or one as CSS writes it.
+# A colour with no name before it goes to the first column that no name takes,
+# so `colours: red, blue` makes the first column red and the second blue. A
+# click on a colour in the names over a chart chooses its colour, and writes
+# this line.
+#
 # The numbers come from a table of the page: a table, a spreadsheet or a
 # sheet. `from` names the heading that the table is under. Without it, the
 # chart draws the table that's nearest above it. A line that shows a CSV file
@@ -139,9 +148,11 @@ mutable struct Chart
   other::Vector{String}          # the settings that this file doesn't know, kept as they are
   x::String                      # the name under the chart, or "" for the heading of the `by` column, or "none"
   y::String                      # the name of the numbers on the left, or "" for the name of the column, or "none"
+  colours::Vector{Pair{String,String}}   # the colour of each column or row that the `colours` line names, by its name, in the order of the line
 end
 
 Chart(kind, title, by, show, from, rows, other) = Chart(kind, title, by, show, from, rows, other, "", "")
+Chart(kind, title, by, show, from, rows, other, x, y) = Chart(kind, title, by, show, from, rows, other, x, y, Pair{String,String}[])
 Chart() = Chart(:bars, "", "", String[], "", Vector{String}[], String[])
 
 "The cells of a row that has a | between them"
@@ -149,6 +160,19 @@ cells(line::AbstractString) = String[strip(c) for c in split(strip(strip(line), 
 
 "The names in a list that has commas between them"
 listed(text::AbstractString) = String[strip(n) for n in split(text, ',') if !isempty(strip(n))]
+
+"""
+The names of the chart's own colours, in the order that it gives them to its
+columns. The window and a page of HTML each have the colours themselves, as
+SERIES_LIGHT and SERIES_DARK in folder_page.jl have them.
+"""
+const PALETTE = ("blue", "orange", "teal", "yellow", "pink", "green", "purple", "red")
+
+"The colours of a `colours` line, each after the name of its column or row and an =. A colour with no name has \"\" for its name."
+painted(text::AbstractString) = map(listed(text)) do entry
+  i = findlast('=', entry)
+  i === nothing ? ("" => String(entry)) : (String(strip(entry[1:prevind(entry, i)])) => String(strip(entry[nextind(entry, i):end])))
+end
 
 "The kind of chart that `word` names, or nothing"
 kind(word::AbstractString) = begin
@@ -185,6 +209,8 @@ chart(lines) = begin
       c.x = value
     elseif key == "y"
       c.y = value
+    elseif key in ("colours", "colors", "colour", "color")
+      c.colours = painted(value)
     elseif isempty(c.rows) && kind(text) !== nothing
       c.kind = kind(text)   # the kind by itself, like `pie`
     elseif isempty(c.rows)
@@ -205,6 +231,7 @@ written(c::Chart) = begin
   isempty(c.from) || push!(out, "from: " * c.from)
   isempty(c.x) || push!(out, "x: " * c.x)
   isempty(c.y) || push!(out, "y: " * c.y)
+  isempty(c.colours) || push!(out, "colours: " * join((isempty(n) ? w : "$n = $w" for (n, w) in c.colours), ", "))
   append!(out, c.other)
   isempty(c.rows) || push!(out, "", (join(row, " | ") for row in c.rows)...)
   out
@@ -628,6 +655,75 @@ end
 "The place of the colour of row `i` of `d`: its place in the table"
 hue(d::Data, i::Integer) = isempty(d.colours) ? i : d.colours[i]
 
+"The kinds of chart that give each row a colour of its own. The others that have colours give each column one."
+const ROW_COLOURED = (:pie, :waffle)
+
+"""
+The place of each colour of a chart of `d` that's a `kind`, with the name of
+what has it: a column of bars, of lines or of sparklines, or a row of a pie or
+of a waffle. A `colours` line names them. A pie's Other has no colour of its
+own, and a kind whose colours say how big its numbers are has none.
+"""
+colour_names(d::Data, kind::Symbol) =
+  kind in ROW_COLOURED ? [hue(d, i) => d.labels[i] for i in eachindex(d.labels) if hue(d, i) > 0] :
+  kind in (:bars, :lines, :sparkline) ? [j => s.name for (j, s) in enumerate(d.series)] : Pair{Int,String}[]
+
+"""
+Which colour of the `colours` line of `c` each place of a chart of `d` that's
+a `kind` has: its place in the line. A place that the line gives nothing to
+keeps the chart's own colour, so it isn't in here. The colours with no name go
+to the places that no name takes, in order.
+"""
+givers(c::Chart, d::Data, kind::Symbol) = begin
+  out = Dict{Int,Int}()
+  isempty(c.colours) && return out
+  names = colour_names(d, kind)
+  for (e, (name, _)) in enumerate(c.colours), (k, n) in names
+    !isempty(name) && same(n, name) && (out[k] = e)
+  end
+  free = sort!(unique(k for (k, _) in names if !haskey(out, k)))
+  for (k, e) in zip(free, (e for (e, (n, _)) in enumerate(c.colours) if isempty(n)))
+    out[k] = e
+  end
+  out
+end
+
+"The colour that the `colours` line of `c` gives each place of a chart of `d` that's a `kind`, as the line writes it. See `givers`."
+paint(c::Chart, d::Data, kind::Symbol) = Dict{Int,String}(k => c.colours[e].second for (k, e) in givers(c, d, kind))
+
+"""
+`c` with `word` as the colour of the place `k` of a chart of `d` that's a
+`kind`, where `name` has that colour. The colour that the place had from the
+`colours` line becomes `word`, with `name` before it, so it stays where it was
+in the line. With `word` nothing, the place has the chart's own colour again:
+the line no longer names it, and the line goes when it names nothing. A colour
+with no name, which a colour after it needs to keep its place, becomes the
+chart's own colour by its name instead.
+"""
+recoloured(c::Chart, d::Data, kind::Symbol, k::Integer, name::AbstractString, word) = begin
+  out = deepcopy(c)
+  e = get(givers(c, d, kind), k, nothing)
+  if word !== nothing
+    e === nothing ? push!(out.colours, String(name) => String(word)) : (out.colours[e] = String(name) => String(word))
+  elseif e !== nothing
+    own = k <= length(PALETTE) ? PALETTE[k] : nothing
+    if own === nothing || !any(p -> isempty(p.first), c.colours)
+      deleteat!(out.colours, e)
+    else
+      out.colours[e] = c.colours[e].first => own
+    end
+  end
+  out
+end
+
+"The colour that `word` of a `colours` line names, as CSS writes it: one of `colours`, the chart's own, by its name in `PALETTE`, or `word` itself. A word that CSS can't read is nothing."
+css_paint(word::AbstractString, colours::AbstractVector) = begin
+  w = lowercase(strip(word))
+  k = findfirst(==(w), PALETTE)
+  k === nothing || return coloured(colours, k)
+  occursin(r"^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$", w) || occursin(r"^[a-z]+$", w) ? w : nothing
+end
+
 "A number of the chart `d` in words, with what its table writes before and after each number"
 amount(d::Data, x::Real) = (x < 0 ? "−" : "") * d.before * spoken(abs(x)) * d.after
 
@@ -678,6 +774,7 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:key`: a row of the list beside a waffle, which the mouse can point at: its left, top, width and height. It draws nothing.
 - `:area`: the quiet fill under a sparkline: `points` is its outline. `at` is the box that it's in.
 - `:spot`: the band of a sparkline that stands for a row, which the mouse can point at: its left, top, width and height. It draws nothing.
+- `:pick`: a name over a chart, or beside a pie or a waffle, with the swatch of its colour: its left, top, width and height. A click on it chooses the colour at the place `colour`. It draws nothing.
 
 Words with the `tone` `:colour` are in the mark's colour. A `:line` or a `:dot`
 with the style `:after` is pale: the part of a sparkline after the row that
@@ -758,7 +855,8 @@ legend(d::Data, wide::Real, measure) = begin
     words = fit(name, wide - 44, measure, 12.0)
     w = (j > 0 ? 16.0 : 0.0) + measure(words, 12.0) + 18
     x > 12 && x + w > wide && ((x, y) = (12.0, y + LEGEND_H))
-    j > 0 && push!(marks, Mark(:swatch, (x, y + 4, 10, 10), colour=j))
+    j > 0 && push!(marks, Mark(:swatch, (x, y + 4, 10, 10), colour=j),
+                       Mark(:pick, (x - 4, y, 16 + measure(words, 12.0) + 8, 18), colour=j))
     push!(marks, Mark(:words, (x + (j > 0 ? 16 : 0), y + 13, 0, 0), text=words, style=:start, tone=j > 0 ? :ink : :dim, size=12.0))
     x += w
   end
@@ -900,6 +998,7 @@ pie(d::Data, wide::Real, tall::Real, measure) = begin
   y = cy - row * length(labels) / 2
   for i in eachindex(values)
     push!(marks, Mark(:swatch, (x, y + 7, 10, 10), colour=hue(i)))
+    hue(i) > 0 && push!(marks, Mark(:pick, (x - 4, y + 3, 16 + measure(named[i], 12.0) + 8, 18), colour=hue(i)))
     push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text=named[i], style=:start, tone=:ink, size=12.0))
     sharing && push!(marks, Mark(:words, (right, y + 16, 0, 0), text=shares[i], style=:end, size=12.0))
     y += row
@@ -1613,8 +1712,10 @@ waffle(d::Data, j::Int, wide::Real, tall::Real, measure) = begin
     k = hue(d, i)
     middle = y + KEY_ROW / 2
     push!(marks, Mark(:key, (x - 6, y, right - x + 12, KEY_ROW), label=i, series=j))
-    push!(marks, Mark(:swatch, (x, middle - 5, 10, 10), colour=k, style=unit_shape(k), label=i, series=j))
-    push!(marks, Mark(:words, (x + 18, middle + 4, 0, 0), text=fit(d.labels[i], room, measure, 12.0), style=:start, tone=:ink, size=12.0, label=i, series=j))
+    named = fit(d.labels[i], room, measure, 12.0)
+    push!(marks, Mark(:swatch, (x, middle - 5, 10, 10), colour=k, style=unit_shape(k), label=i, series=j),
+                 Mark(:pick, (x - 4, middle - 9, 18 + measure(named, 12.0) + 8, 18), colour=k))
+    push!(marks, Mark(:words, (x + 18, middle + 4, 0, 0), text=named, style=:start, tone=:ink, size=12.0, label=i, series=j))
     push!(marks, Mark(:words, (right, middle + 4.5, 0, 0), text=shares[i], style=:end, tone=:strong, size=13.0, label=i, series=j))
     y += KEY_ROW
   end
@@ -1991,6 +2092,14 @@ hit(marks::Vector{Mark}, x::Real, y::Real) = begin
     end
   end
   best
+end
+
+"The name over a chart, or beside a pie or a waffle, that's at `(x, y)`: its `:pick` mark, whose colour a click there chooses. Or nothing."
+pick_at(marks::Vector{Mark}, x::Real, y::Real) = begin
+  for m in marks
+    m.kind == :pick && m.at[1] <= x <= m.at[1] + m.at[3] && m.at[2] <= y <= m.at[2] + m.at[4] && return m
+  end
+  nothing
 end
 
 "What the number that `m` stands for is, in words: the name of its bar, the name of its column and the number. A square of a heatmap can have no number."
@@ -2605,15 +2714,16 @@ end
 The marks of a chart as an SVG picture. `colours` holds the chart's colours,
 which `coloured` takes darker and lighter past the last of them, and `ink`, `dim`, `line` and `surface` are the colours of
 the page's text, its quiet text, its lines and the page itself, each as CSS
-writes a colour.
+writes a colour. `paint` holds the colours of a `colours` line, by their places: see `paint`.
 """
-svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surface, family="sans-serif") = begin
+svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surface, family="sans-serif", paint=Dict{Int,String}()) = begin
   out = IOBuffer()
   c = coord
   through(points) = join(("$(c(x)),$(c(y))" for (x, y) in points), " ")
   println(out, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $(c(wide)) $(c(tall))\" width=\"$(c(wide))\" font-family=\"$(xml(family))\" role=\"img\">")
+  own = Dict(k => w for (k, w) in ((k, css_paint(w, colours)) for (k, w) in paint) if w !== nothing)
   for m in marks
-    colour = m.colour == 0 ? dim : coloured(colours, m.colour)
+    colour = m.colour == 0 ? dim : get(() -> coloured(colours, m.colour), own, m.colour)
     if m.kind == :rule
       println(out, "<line x1=\"$(c(m.at[1]))\" y1=\"$(c(m.at[2]))\" x2=\"$(c(m.at[3]))\" y2=\"$(c(m.at[4]))\" stroke=\"$(m.style == :strong ? dim : line)\" stroke-width=\"1\"/>")
     elseif m.kind == :bar

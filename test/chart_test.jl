@@ -44,10 +44,12 @@ end
 end
 
 @testset "reading and writing" begin
-  c = C.chart(["kind: lines", "title: Sales and costs", "by: Month", "show: Sales, Costs", "from: Budget", "colour: red"])
+  c = C.chart(["kind: lines", "title: Sales and costs", "by: Month", "show: Sales, Costs", "from: Budget", "stacked: yes"])
   @test c.kind == :lines && c.title == "Sales and costs" && c.by == "Month" && c.show == ["Sales", "Costs"] && c.from == "Budget"
-  @test c.other == ["colour: red"] && isempty(c.rows)
-  @test C.written(c) == ["kind: lines", "title: Sales and costs", "by: Month", "show: Sales, Costs", "from: Budget", "colour: red"]
+  @test c.other == ["stacked: yes"] && isempty(c.rows)
+  @test C.written(c) == ["kind: lines", "title: Sales and costs", "by: Month", "show: Sales, Costs", "from: Budget", "stacked: yes"]
+  # `colour` is the colours line too, so the one column of a chart can have a colour
+  @test C.chart(["colour: red"]).colours == ["" => "red"] && isempty(C.chart(["colour: red"]).other)
   # A block with nothing in it has bars, and the kind can stand by itself
   @test C.chart(String[]).kind == :bars && C.chart(["pie"]).kind == :pie && C.chart(["kind: line"]).kind == :lines
   @test C.written(C.chart(String[])) == ["kind: bars"]
@@ -218,6 +220,68 @@ end
   @test occursin("fill=\"#1b4e8b\"", picture) && occursin("fill=\"#777\"", picture)
   # Bars and lines still have a colour for each column
   @test C.data(C.Chart(), TABLE, headed=true).colours == Int[]
+end
+
+@testset "a colours line chooses the colour of a column or a row" begin
+  c = C.chart(["kind: bars", "colours: Sales = red, Costs = #00aa88", "title: Money"])
+  @test c.colours == ["Sales" => "red", "Costs" => "#00aa88"] && c.title == "Money" && isempty(c.other)
+  @test C.written(c) == ["kind: bars", "title: Money", "colours: Sales = red, Costs = #00aa88"]
+  @test C.chart(["colors: red, Costs=blue"]).colours == ["" => "red", "Costs" => "blue"]
+  @test C.written(C.chart(["colors: red, Costs=blue"]))[2] == "colours: red, Costs = blue"
+  d = C.data(C.Chart(), TABLE, headed=true)
+  @test C.colour_names(d, :bars) == [1 => "Sales", 2 => "Costs"] && C.colour_names(d, :lines) == C.colour_names(d, :bars)
+  @test isempty(C.colour_names(d, :heatmap))
+  @test C.paint(c, d, :bars) == Dict(1 => "red", 2 => "#00aa88") && isempty(C.paint(C.Chart(), d, :bars))
+  # A name is the same in capitals, and a name of no column gives nothing
+  @test C.paint(C.chart(["colours: sales = red, Profit = blue"]), d, :bars) == Dict(1 => "red")
+  # A colour with no name goes to the first column that no name takes
+  @test C.paint(C.chart(["colours: blue, Sales = red"]), d, :bars) == Dict(1 => "red", 2 => "blue")
+  @test C.paint(C.chart(["colours: red, blue"]), d, :bars) == Dict(1 => "red", 2 => "blue")
+  # A pie's colours are its rows'
+  rooms = C.data(C.chart(["kind: pie"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"]], headed=true)
+  @test C.colour_names(rooms, :pie) == [2 => "Lounge", 1 => "Kitchen"]
+  @test C.paint(C.chart(["kind: pie", "colours: Kitchen = green"]), rooms, :pie) == Dict(1 => "green")
+
+  # A new colour takes the place of the one that the column had in the line
+  @test C.recoloured(c, d, :bars, 2, "Costs", "green").colours == ["Sales" => "red", "Costs" => "green"]
+  @test c.colours[2] == ("Costs" => "#00aa88")
+  @test C.recoloured(C.Chart(), d, :bars, 2, "Costs", "green").colours == ["Costs" => "green"]
+  # The chart's own colour takes the column out of the line, and the line goes when it names nothing
+  @test C.recoloured(c, d, :bars, 1, "Sales", nothing).colours == ["Costs" => "#00aa88"]
+  alone = C.recoloured(C.chart(["colours: Sales = red"]), d, :bars, 1, "Sales", nothing)
+  @test isempty(alone.colours) && C.written(alone) == ["kind: bars"]
+  # A colour with no name keeps its place, so the colours after it keep theirs
+  plain = C.chart(["colours: red, blue"])
+  @test C.recoloured(plain, d, :bars, 1, "Sales", "green").colours == ["Sales" => "green", "" => "blue"]
+  @test C.paint(C.recoloured(plain, d, :bars, 1, "Sales", "green"), d, :bars) == Dict(1 => "green", 2 => "blue")
+  @test C.paint(C.recoloured(plain, d, :bars, 1, "Sales", nothing), d, :bars) == Dict(1 => "blue", 2 => "blue")
+  @test C.paint(C.recoloured(C.chart(["colours: Sales = green, red"]), d, :bars, 1, "Sales", nothing), d, :bars) == Dict(1 => "blue", 2 => "red")
+
+  # A name over the chart, with its swatch, is where a click chooses its colour
+  marks = C.plot(d, :bars, 600, 260, measure)
+  picks = filter(m -> m.kind == :pick, marks)
+  @test [m.colour for m in picks] == [1, 2]
+  swatch = first(m for m in marks if m.kind == :swatch && m.colour == 2)
+  @test C.pick_at(marks, swatch.at[1] + 5, swatch.at[2] + 5) === picks[2] && C.pick_at(marks, picks[2].at[1] + 30, picks[2].at[2] + 9) === picks[2]
+  @test C.pick_at(marks, 300, 200) === nothing && C.hit(marks, swatch.at[1] + 5, swatch.at[2] + 5) === nothing
+  # So is a row beside a pie, and beside a waffle. Other has no colour of its own to choose.
+  @test [m.colour for m in C.plot(rooms, :pie, 600, 240, measure) if m.kind == :pick] == [2, 1]
+  many = C.data(C.chart(["kind: pie"]), [[string("Part ", k), string(k)] for k in 1:11])
+  @test count(m -> m.kind == :pick, C.plot(many, :pie, 600, 240, measure)) == C.SLICES - 1
+  @test [m.colour for m in C.plot(C.data(C.chart(["kind: waffle"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"]], headed=true), :waffle, 600, 300, measure) if m.kind == :pick] == [1, 2]
+  # One column has no names over it, so nothing to click there
+  @test !any(m -> m.kind == :pick, C.plot(C.data(C.chart(["show: Sales"]), TABLE, headed=true), :bars, 600, 260, measure))
+
+  # A picture of the chart has the colours of its line. A name of the chart's own colours is its colour.
+  eight = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
+  look = (colours=eight, ink="#222", dim="#777", line="#ddd", surface="#fff")
+  picture = C.svg(marks, 600, 260; look..., paint=C.paint(c, d, :bars))
+  @test occursin("fill=\"#e34948\"", picture) && occursin("fill=\"#00aa88\"", picture) && !occursin("#2a78d6", picture) && !occursin("#eb6834", picture)
+  @test C.css_paint("Teal", eight) == "#1baf7a" && C.css_paint("#ABC", eight) == "#abc" && C.css_paint("navy", eight) == "navy"
+  @test C.css_paint("url(x)", eight) === nothing
+  # A colour that CSS can't read leaves the chart's own
+  @test occursin("fill=\"#2a78d6\"", C.svg(marks, 600, 260; look..., paint=Dict(1 => "\"><script>")))
+  @test length(C.PALETTE) == length(eight)
 end
 
 @testset "a chart of several tables" begin

@@ -8,6 +8,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
+@use Colors: HSV
 @use "./drive" drive middle
 const C = K.Charts
 
@@ -176,6 +177,74 @@ end
   @test !b.open
   K.undo!(e.buf); frames()
   @test "show: Sales" in block(1)
+  K.undo!(e.buf); frames()
+  @test block(1) == ["title: Sales and costs"]
+end
+
+@testset "a click on a name over the chart chooses its colour" begin
+  v = chart(1)
+  @test block(1) == ["title: Sales and costs"]
+  p = first(m for m in v.marks if m.kind == :pick && m.colour == 2)
+  spot = (v.box[1] + p.at[1] + 8, v.box[2] + p.at[2] + 9)
+  at(spot)
+  @test K.cursor(v.parts[:area]) == :hand && any(q -> q.key == :tooltip, K.popups(w))
+  click(spot)
+  card = v.parts[:colours].content
+  @test card isa K.ChartColours && card.name == "Costs" && card.place == 2 && length(card.swatches) == 8
+  # The card is under the name, and the chart's colours are on it
+  @test rect(card) !== nothing && rect(card).top > px(v.box[2] + p.at[2] + p.at[4]) && rect(card.picker) !== nothing
+  @test K.chart_hex(card.picker.color) == K.chart_hex(K.series_colours()[2])
+  shot("colours.png")
+  # A swatch gives its colour to the column. The line names it, and the bars and the swatch over the chart have it.
+  click(middle(rect(card.swatches[8])))
+  @test "colours: Costs = red" in block(1)
+  @test K.chart_hue(chart(1), 2) == K.series_colours()[8] && K.chart_hue(chart(1), 1) == K.series_colours()[1]
+  @test K.chart_hex(card.picker.color) == K.chart_hex(K.series_colours()[8])
+  @test any(q -> q.content === card, K.popups(w))
+  # The picker gives it any colour
+  cp = card.picker
+  cp.color = HSV(120, 1, 0.5); cp.onchange(cp); frames()
+  @test "colours: Costs = #008000" in block(1) && K.chart_hex(K.chart_hue(chart(1), 2)) == "#008000"
+  # The keyboard is the page's again, so ⌘Z gets to it
+  @test w.focus === e
+  # The chart's own colour takes the column out of the line
+  click(middle(rect(card.swatches[2])))
+  @test block(1) == ["kind: bars", "title: Sales and costs"]
+  onkey(w, KeyPress{Keys.escape}(0, w)); frames()
+  @test !any(q -> q.content isa K.ChartColours, K.popups(w))
+  # ⌘Z takes each colour back
+  K.undo!(e.buf); frames()
+  @test "colours: Costs = #008000" in block(1)
+  K.undo!(e.buf); frames()
+  @test "colours: Costs = red" in block(1)
+  K.undo!(e.buf); frames()
+  @test block(1) == ["title: Sales and costs"]
+  # A colour that the page has written by hand shows too. One that names no colour leaves the chart's own.
+  @test K.chart_paint("Teal") == K.series_colours()[3] && K.chart_hex(K.chart_paint("#00aa88")) == "#00aa88"
+  @test K.chart_paint("navy") !== nothing && K.chart_paint("no such colour") === nothing
+end
+
+@testset "the list of columns has the colour of each column" begin
+  v = chart(1)
+  hover(v)
+  b = v.parts[:columns]
+  click(middle(rect(b)))
+  m = v.parts[(:menu, :columns)]
+  square = m.rows[1].square
+  @test square isa K.ColumnColour && square.place == 1 && rect(square) !== nothing
+  # A click on the square opens the card beside the list, and leaves the list open with Sales ticked
+  click(middle(rect(square)))
+  card = v.parts[:colours].content
+  @test card.name == "Sales" && card.from === square && b.open && K.column_shown(v, "Sales")
+  @test rect(card).left >= rect(square).left + rect(square).width
+  shot("column colours.png")
+  click(middle(rect(card.swatches[6])))
+  @test "colours: Sales = green" in block(1) && b.open
+  # Esc closes the card, then the list
+  onkey(w, KeyPress{Keys.escape}(0, w)); frames()
+  @test b.open && !any(q -> q.content isa K.ChartColours, K.popups(w))
+  onkey(w, KeyPress{Keys.escape}(0, w)); frames()
+  @test !b.open
   K.undo!(e.buf); frames()
   @test block(1) == ["title: Sales and costs"]
 end

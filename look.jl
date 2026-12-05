@@ -460,15 +460,16 @@ const FLOAT_ROW = 28px   # how tall a row of such a list is
 """
 A row of such a list. `picked` is the row that Return takes, and `on` is the
 one that's chosen now, which is in bold. `short` is a word at its right.
-`icon` goes at its left, in the colour `tint` when it has one.
+`icon` goes at its left, in the colour `tint` when it has one. `after` holds
+the nodes that go at its right end, like the square of a chart column's colour.
 """
-float_row(name, short=""; picked=false, on=false, icon="", tint=nothing) = begin
+float_row(name, short=""; picked=false, on=false, icon="", tint=nothing, after=()) = begin
   c = found_colours()
   Row(width(grow=grow), height(FLOAT_ROW), padding(8px, 0px), radius(6px), child_gap=8px, Alignment.Center,
       background(picked ? c.pick : c.frame),
     (isempty(icon) ? () : (Icon(icon, size=14px, color=something(tint, on ? c.ink : c.dim)),))...,
     Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, label(name, 13px, color=c.ink, weight=on ? "Semibold" : "")),
-    (isempty(short) ? () : (Box(label(short, 12px, color=c.dim)),))...)
+    (isempty(short) ? () : (Box(label(short, 12px, color=c.dim)),))..., after...)
 end
 
 "The colours of the list: Centient's cream in a warm light page, grey in a paper one, and the page's own in a dark one"
