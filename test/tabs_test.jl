@@ -176,6 +176,11 @@ end
 "The dots that the last frame drew in the tab of the file `name`"
 dots(e, name) = drawn_at(rect(tab(e, name)), "Dot")
 
+"The patch that the × of the tab of the file `name` is on, in the last frame, or nothing"
+close_patch(e, name) = (ps = drawn_at(rect(tab(e, name)), "Close patch"); isempty(ps) ? nothing : only(ps))
+inside(a, b) = K.num(a.left) >= K.num(b.left) && K.num(a.top) >= K.num(b.top) &&
+               K.num(a.left + a.width) <= K.num(b.left + b.width) && K.num(a.top + a.height) <= K.num(b.top + b.height)
+
 @testset "the × of a tab shows in the place of its dot" begin
   e, w, f = window("a.md", "b.md")
   show!(e, w, f, "b.md")
@@ -183,11 +188,18 @@ dots(e, name) = drawn_at(rect(tab(e, name)), "Dot")
   K.page_agents(e).waiters = (time() + 1e6, [K.Agent.Waiter("", K.truepath(joinpath(f, n)), "Claude") for n in ("a.md", "b.md")])
   frames(w)
   dot = only(dots(e, "a.md"))
+  words_wide() = only(drawn_at(rect(tab(e, "a.md")), "Tab")).children[2].width
+  wide = words_wide()
   at(w, middle(rect(tab(e, "a.md"))))
   x = rect(tab(e, "a.md").firstchild.close)
+  # The name and the line under it keep their room, so the counts of changed lines after the name aren't cut off
+  @test words_wide() == wide
   shot(w, "tab-close-dot.png")
-  # The dot hides, and the × has its middle where the dot had its middle
-  @test isempty(dots(e, "a.md"))
+  # The × covers the dot on a patch of the tab's colour, and has its middle where the dot has its middle.
+  # The dot stays where it was, so nothing in the tab moved to make room for the ×.
+  @test close_patch(e, "b.md") === nothing
+  @test inside(only(dots(e, "a.md")), close_patch(e, "a.md"))
+  @test (only(dots(e, "a.md")).left, only(dots(e, "a.md")).top) == (dot.left, dot.top)
   @test middle(x)[1] ≈ middle(dot)[1] atol=0.5
   @test middle(x)[2] ≈ middle(dot)[2] atol=0.5
   # The × is all inside the tab's row

@@ -850,11 +850,10 @@ describe(l::TabLabel) = begin
   closer = over && isempty(shortcut)
   folder = tab_folder(e, l.path)
   icon = tab_icon(e, l.path)
-  # The × has its middle where the last dot has its middle, so it shows in the dot's place: the row's end has less room while it shows.
-  # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right.
-  Row(width(grow=grow), height(grow=grow), padding(0px, closer ? 10px + 3px - 9px : 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
+  # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right
+  row = Row(width(grow=grow), height(grow=grow), padding(0px, 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
     Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),
-    # The name and the line under it lose their ends, and not the × after them, when they're too long for the sidebar
+    # The name and the line under it lose their ends, and not git's letter or the dots after them, when they're too long for the sidebar
     Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true,
       Row(Alignment.Center, child_gap=6px,
         Box(label(tab_name(l.path), 14px, color=colours.ink, weight=shows ? "Semibold" : "")),
@@ -862,10 +861,15 @@ describe(l::TabLabel) = begin
         tab_tally(e, l.path)...),
       tab_line(e, l.path, shows ? l.files : nothing)...),
     tab_marks(e, l.path)...,
-    # While ⌘ is held, the keys that show the tab take the place of the × and the dots
-    (!isempty(shortcut) ? (Box(name="Keys", label(shortcut, 12px, color=colours.dim)),) :
-     # The × takes the place of the dots as the mouse comes over the tab, and nothing moves to make room for it
-     closer ? (l.close,) : tab_dots(e, l.path))...)
+    # While ⌘ is held, the keys that show the tab take the place of the dots
+    (!isempty(shortcut) ? (Box(name="Keys", label(shortcut, 12px, color=colours.dim)),) : tab_dots(e, l.path))...)
+  closer || return row
+  # The × covers the right end as the mouse comes over the tab, on a patch of the tab's own colour, so nothing moves to make
+  # room for it and nothing under it shows through. Its middle is where the last dot has its middle.
+  tint = !shows ? colours.hover : joins_page(e) ? colours.bg : colours.active
+  Stack(width(grow=grow), height(grow=grow), row,
+    Row(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.End, padding(0px, 10px + 3px - 9px, 0px, 0px),
+      Box(height(grow=grow), padding(0px, 0px, 0px, 8px), Alignment.Center, background(tint), name="Close patch", l.close)))
 end
 
 """
