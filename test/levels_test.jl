@@ -58,10 +58,10 @@ icon() = first(icons(K.describe(mode())))   # the ladder, before the mark beside
 words(node, out=String[]) = (node isa K.Text ? push!(out, node.content) : node isa K.GeometricUI && foreach(n -> words(n, out), node.children); out)
 "The name in the row of level `i`"
 name(i) = join(words(K.describe(stop(i))))
-"The menu's height with `n` rows, with its edge"
-menu_h(n) = n * 28px + 2px
-"True when the right end of the rectangle `r` is 1px in from the right end of the picture, at the inside of the menu's edge"
-under(r) = (m = rect(mode()); r.left + r.width == m.left + m.width - 1px)
+"The menu's height with `n` rows"
+menu_h(n) = n * 28px
+"True when the right end of the rectangle `r` is the right end of the picture"
+under(r) = (m = rect(mode()); r.left + r.width == m.left + m.width)
 "The Box of `node`'s layout that's called `name`, or nothing"
 named(node, name) = begin
   node isa K.GeometricUI || return nothing
@@ -71,6 +71,16 @@ named(node, name) = begin
   end
   nothing
 end
+"The box of the layout `n` that came from the Box called `name`, or nothing"
+laid_named(n, name) = begin
+  hasproperty(n, :from) && n.from isa K.GeometricUI && n.from.name == name && return n
+  for c in n.children
+    (found = laid_named(c, name)) === nothing || return found
+  end
+  nothing
+end
+"True when the tag in the row of level `i` is filled with the accent colour, as the tag of the window's level is"
+filled(i) = named(K.describe(stop(i)), "Tag").background.color == K.colours.accent
 "The rung of the ladder that the picture has a mark beside, counted from the top, or nothing when it has no mark"
 rung() = (r = named(K.describe(mode()), "Rung"); r === nothing ? nothing : K.level_rung(e))
 "True while the menu is in the window, as it is while it closes"
@@ -94,15 +104,22 @@ before() = rect(e.nodes[:levels_test])
   l = hover()
   @test l isa K.Levels && length(l.stops) == 2 && dropped()
   # The menu drops down from the picture over the page. Its right end is the picture's, and its top row is on the
-  # picture, inside an edge 1px wide. Nothing in the bar moves: the button before the picture stays.
+  # picture. Nothing in the bar moves: the button before the picture stays.
   s = rect(l)
-  @test s.left + s.width == m[1] + m[3] && s.top == m[2] - 1px && s.width == K.menu_w(e) && s.height == menu_h(2)
+  @test s.left + s.width == m[1] + m[3] && s.top == m[2] && s.width == K.menu_w(e) && s.height == menu_h(2)
   @test rect(stop(2)).top == m[2] && rect(stop(2)).height == m[4] && under(rect(stop(2)))
   @test rect(stop(1)).top == m[2] + m[4] && under(rect(stop(1)))
   @test place(before()) == b
-  # Each row has the name of its level. The row of the window's level has the mark beside its rung.
+  # Each row has a tag with the name of its level. The tag of the window's level is filled.
   @test name(2) == "Graphics" && name(1) == "Symbols"
-  @test icons(K.describe(stop(2))) == ["rung-mark"] && isempty(icons(K.describe(stop(1))))
+  @test filled(2) && !filled(1) && isempty(icons(K.describe(stop(2))))
+  # Each tag is against its rung, and the widest tag is at the menu's left end
+  tag(i) = begin
+    laid = K.describe(K.describe(stop(i)), (s.width, 28px))
+    t = laid_named(laid, "Tag")
+    (t.left - laid.left, t.left + t.width - laid.left)
+  end
+  @test tag(1)[2] == tag(2)[2] == s.width - K.MODE_W - K.TAG_LINK && tag(2)[1] == 0px
   shot("levels-page.png")
   # The mouse is over the ladder. The window is at its level, so its tip says what the window shows, and what a click on it does.
   @test K.stop_tip(e, 2) == "The window shows the graphics that the symbols make. A click goes down a level  ⌘E"
@@ -139,7 +156,7 @@ end
   # Half way through the closing, the menu is still there, shorter, and nothing in the bar has moved
   sleep(K.OPENS_IN / 2); frames()
   full = menu_h(2)
-  @test 0 < K.openness(l) < 1 && 28px + 2px < rect(l).height < full && dropped()
+  @test 0 < K.openness(l) < 1 && 28px < rect(l).height < full && dropped()
   @test place(before()) == b
   # The mouse comes back over it, and it opens again from there
   part = K.openness(l)
@@ -163,7 +180,7 @@ end
   # The rows are in the order of their levels, from the highest at the top down to the lowest
   @test issorted([rect(stop(i)).top for i in 1:4], rev=true) && all(i -> under(rect(stop(i))), 1:4)
   @test [name(i) for i in 4:-1:1] == ["Tree", "Text", "Hex", "Bits"]
-  @test icons(K.describe(stop(4))) == ["rung-mark"] && all(i -> isempty(icons(K.describe(stop(i)))), 1:3)
+  @test filled(4) && !any(filled, 1:3)
   shot("levels-json-tree.png")
   @test K.stop_tip(e, 1) == "Go down 3 levels, to the file's bits"
   @test K.stop_tip(e, 2) == "Go down 2 levels, to the file's bytes in hexadecimal"
@@ -384,7 +401,7 @@ close(w)
   l = o.nodes[K.LEVELS_KEY]
   @test l.open && K.openness(l) == 1 && length(l.stops) == 4
   row = rect(l.stops[end])
-  @test (row.left + row.width, row.top) == (was[1] + was[3] - 1px, was[2])
+  @test (row.left + row.width, row.top) == (was[1] + was[3], was[2])
   # The menu is all in the window, under the bar
   s = rect(l)
   @test s.left + s.width <= 640px && s.top + s.height <= 600px

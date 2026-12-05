@@ -17,6 +17,7 @@
 # a row for each level drops down from it. See "the menu of the levels".
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use Colors: RGBA
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! sync_mouse! SVGPath Icon icon_cache popup! close_popup! popups
 @use "../markdown" words
@@ -34,7 +35,7 @@
 
 export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
-       slide!, openness, drop!, short_name, menu_w, level_rung, rung_part, rung_mark, RUNGS, go!, plain!, low, block_lang, block_span, page_level!,
+       slide!, openness, drop!, short_name, menu_w, TAG_LINK, level_rung, rung_part, rung_mark, RUNGS, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
@@ -157,13 +158,13 @@ end
 # table. Julia code has four, in a file or in a `julia` code block of a page,
 # and they're levels of what the code comes to when it runs: its assembly,
 # its LLVM code, its inferred code, and its value.
-# So while the mouse is over the ladder in the top bar, a menu drops down
-# from it, over the page. It has a row for each level, with the highest at
-# its top. A row has the short name of its level, against a rung of a ladder:
-# the rungs of the rows make one ladder, from the top of the menu to its
-# bottom. The ladder has the fine lines of the one in the top bar, and its
-# rails are where that one's are. The name of the level that the window shows
-# is darker, and its rung has the mark that the ladder in the top bar has.
+# So while the mouse is over the ladder in the top bar, the ladder runs on
+# down from there, over the page, in a narrow strip: that's the menu of the
+# levels. It has a row for each level, with the highest at its top. A row has
+# a rung of the ladder, and a tag with the short name of its level hangs from
+# the rung, at its left. The ladder has the fine lines of the one in the top
+# bar, and its rails are where that one's are. The tag of the level that the
+# window shows is filled with the accent colour, and its rung is coloured.
 # The menu's right end is the picture's, and its top row is on the picture.
 # The menu floats over the bar and the page, so nothing in the bar moves.
 #
@@ -326,8 +327,8 @@ end
 """
 Show the menu `l` under `m`, the picture in the top bar, while it's open and
 while it closes, and take it away once it has closed. It floats over the bar
-and the page. Its right end is the picture's, and its edge starts 1px above
-the picture, so its top row is on the picture. It goes with the picture: when
+and the page. Its right end is the picture's, and its top is the picture's
+top, so its top row is on the picture. It goes with the picture: when
 the picture goes out of sight, so does the menu.
 """
 drop!(m::Mode, l::Levels) = begin
@@ -335,8 +336,8 @@ drop!(m::Mode, l::Levels) = begin
   w === nothing && return
   shown = any(p -> p.key == LEVELS_KEY, popups(w))
   if l.open || openness(l) > 0
-    # Moved up over the picture by as much as the picture is tall, and the menu's edge
-    shown || popup!(w, l, anchor=m, placement=:below_end, gap=-(mode_tall(m) + 1px), key=LEVELS_KEY, modal=false)
+    # Moved up over the picture by as much as the picture is tall
+    shown || popup!(w, l, anchor=m, placement=:below_end, gap=-mode_tall(m), key=LEVELS_KEY, modal=false)
   else
     shown && close_popup!(w, LEVELS_KEY)
   end
@@ -361,14 +362,24 @@ const SHORT_NAMES = Dict(
 short_name(s) = get(SHORT_NAMES, s, uppercasefirst(String(last(split(s)))))
 
 """
-The font of the names in the menu, in the weight `weight`. The name of the
-window's level is in the medium weight, and the others are in the regular
-weight, which is thinner. So the menu is as wide as the medium weight needs.
+The font of the names on the tags of the menu, in the weight `weight`. The
+name of the window's level is in the medium weight, and the others are in the
+regular weight, which is thinner. So the menu is as wide as the medium weight
+needs.
 """
-menu_face(weight="Medium") = Face(SANS, weight, 13px, colours.ink, false)
+menu_face(weight="Medium") = Face(SANS, weight, TAG_TEXT, colours.ink, false)
 
-"How wide the menu of the levels of `e` is: its longest name, the room round it, the column of the ladder, and the menu's edge"
-menu_w(e) = maximum(measure(menu_face(), short_name(n)) for n in level_names(e)) + 14px + 6px + MODE_W + 2px
+const TAG_TEXT = 12px   # the size of the names on the tags
+const TAG_H = 20px      # how high a tag is
+const TAG_PAD = 8px     # the room between a tag's edge and its name, at each end
+const TAG_LINK = 6px    # how long the line from a tag to its rung is
+const TAG_SHADOW = shadow(0, 1, 3, RGBA(0, 0, 0, 0.12))
+
+"How wide the tag with the name `words` in the weight `weight` is: the name, the room at each end, and its edge, which is 1 wide"
+tag_w(words, weight="") = measure(menu_face(weight), words) + 1px + 2TAG_PAD + 2px
+
+"How wide the menu of the levels of `e` is: its widest tag, the line from the tag to its rung, and the strip of the ladder"
+menu_w(e) = maximum(tag_w(short_name(n), "Medium") for n in level_names(e)) + TAG_LINK + MODE_W
 
 describe(l::Levels) = begin
   e = editor(l)
@@ -380,10 +391,14 @@ describe(l::Levels) = begin
   full = n * tall
   # It drops down from the picture, so the top row stays where the picture is
   now = tall + (full - tall) * openness(l)
-  wide = menu_w(e) - 2px
-  Column(width(wide + 2px), height(now + 2px), radius(7px), Alignment.Start, background(colours.float),
-         border(1px, :solid, colours.line), lifted, clip=true, name="Levels",
-    Column(fixed(wide), height(preferred=full, grow=GrowType.None), Alignment.Center, reverse(l.stops)...))
+  wide = menu_w(e)
+  # The strip of the ladder is as wide as the picture, with its right end at the picture's, so its rails go on from the picture's
+  strip = Row(fixed(wide), height(full), Alignment.Start,
+    Box(width(grow=grow), height(1px)),
+    Box(fixed(MODE_W), height(full), radius(7px), background(colours.float), border(1px, :solid, colours.line)))
+  Column(width(wide), height(now), Alignment.Start, clip=true, name="Levels",
+    Stack(fixed(wide), height(preferred=full, grow=GrowType.None), Alignment.Start, strip,
+      Column(fixed(wide), height(full), Alignment.Start, reverse(l.stops)...)))
 end
 
 """
@@ -395,7 +410,7 @@ rails(colour) =
   Row(fixed(MODE_W), height(grow=grow), child_gap=6px, Alignment.Start, justify=Alignment.Center,
     Box(width(1px), height(grow=grow), background(colour)), Box(width(1px), height(grow=grow), background(colour)))
 
-# A click on the menu's edge does nothing, and the picture under the menu doesn't get it
+# A click on the menu outside its rows does nothing, and the picture under the menu doesn't get it
 onkey(l::Levels, ::KeyPress{Keys.mouse_left}) = (l.pressed = 0; handled)
 onmouse(l::Levels, ev::MouseMove) = (drag!(l, ev); handled)
 
@@ -418,14 +433,14 @@ drag!(l::Levels, ev::MouseMove) = begin
 end
 
 """
-A row of the menu: the short name of its level, against a rung of the
-ladder. The rows make one ladder from the top of the menu to its bottom: the
-rails of each row meet those of the next, and they run on a little past the
-top rung and the bottom rung. The ladder has the fine lines of the picture's,
-and its rails are where the picture's are. No row has a colour of its own.
-The name of the window's level is darker, in the medium weight, and its rung
-is coloured, with the mark beside it, as the picture has. The mouse over a row
-makes its name and its rung darker.
+A row of the menu: a rung of the ladder, and a tag with the short name of
+its level, which hangs from the rung by a short line. The rows make one
+ladder from the top of the menu to its bottom: the rails of each row meet
+those of the next, and they run on a little past the top rung and the bottom
+rung. The ladder has the fine lines of the picture's, and its rails are where
+the picture's are. The tag of the window's level is filled with the accent
+colour, with its name in the medium weight, and its rung is coloured. The
+mouse over a row makes its name and its rung darker, and its tag too.
 """
 describe(s::Stop) = begin
   e = editor(s)
@@ -440,16 +455,14 @@ describe(s::Stop) = begin
   # The rung is as wide as the rails are apart, from the outside of one to the outside of the other, as in the picture
   rung = Stack(width(MODE_W), height(tall), Alignment.Center,
     Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
-    Box(width(8px), height(here ? 2px : 1px), background(here ? colours.accent : over ? colours.ink : colours.dim)),
-    (here ? (Row(width(MODE_W), height(tall), Alignment.Center, justify=Alignment.Start, padding(0px, 0px, 0px, 4px),
-                 Box(width(6px), height(6px), Icon(rung_mark(), size=6px, color=colours.accent))),) : ())...)
-  # The name's box is as wide as its words, so the words end against the rung
+    Box(width(8px), height(here ? 2px : 1px), background(here ? colours.accent : over ? colours.ink : colours.dim)))
   weight = here ? "Medium" : ""
-  name = Box(width(measure(menu_face(weight), words) + 1px), Alignment.Start,
-             label(words, 13px, color=here || over ? colours.ink : colours.dim, weight=weight))
+  tag = Box(width(tag_w(words, weight)), height(TAG_H), radius(TAG_H / 2), Alignment.Center, TAG_SHADOW, name="Tag",
+            background(here ? colours.accent : over ? colours.hover : colours.float), border(1px, :solid, here ? colours.accent : colours.line),
+    Box(width(measure(menu_face(weight), words) + 1px), label(words, TAG_TEXT, color=here ? colours.float : over ? colours.ink : colours.dim, weight=weight)))
+  # The room before the tag puts it against its rung, as a Row doesn't move what's in it by 1.5px or less
   Row(width(grow=grow), height(tall), Alignment.Center, name="Stop",
-    Row(width(grow=grow), height(tall), Alignment.Center, justify=Alignment.End, padding(0px, 6px, 0px, 14px), name),
-    rung)
+    Box(width(grow=grow), height(1px)), tag, Box(width(TAG_LINK), height(1px), background(colours.line)), rung)
 end
 
 cursor(::Stop) = :hand

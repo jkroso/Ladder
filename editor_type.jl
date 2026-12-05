@@ -184,7 +184,7 @@ end
   quiet::Bool = false
   tall::px = 28px   # how tall it is in a page's own toolbar, as tall as that toolbar's buttons: see `page_levels`
 end
-"The menu that drops down from the ladder in the top bar while the mouse is over it: a row for each level, with the highest at its top, and a rung of one ladder in each row"
+"The menu that drops down from the ladder in the top bar while the mouse is over it: the ladder runs on down, with a rung for each level and the highest at the top, and a tag with the name of each level hangs from its rung"
 @def mutable struct Levels <: SemanticUI
   stops::Vector{Any} = Any[]   # the Stop of each level, its row of the menu, from the lowest
   open::Bool = false           # true from when the mouse comes over the picture until it leaves the menu
