@@ -23,6 +23,7 @@
 @use "./trash" => Trash
 @use "../base" exports...
 @use "../shared" open! trash!
+@use "../window/showed_before" in_tab!
 
 # --- the Mac's own folders: Downloads and the Trash ------------------------------------------
 #
@@ -267,8 +268,11 @@ end
 
 cursor(::FileList) = :arrow
 
-"Show the things of the list `v` that are called `names`, as a link to each would"
-filelist_open!(v::FileList, names) = (e = editor(v); foreach(n -> open_folder!(e, joinpath(v.path, n)), names); nothing)
+"Show the things of the list `v` that are called `names`, as a link to each would. One shows in the list's tab, and several in tabs of their own."
+filelist_open!(v::FileList, names) = (e = editor(v); one_in_tab!(e, names, n -> open_folder!(e, joinpath(v.path, n))); nothing)
+
+"Do `f` to each of `names`. When it's one, the page that it shows takes the place of the page that shows, in its tab: see `in_tab!`."
+one_in_tab!(e, names, f) = length(names) == 1 ? in_tab!(() -> f(only(names)), e) : foreach(f, names)
 
 "Move the things of the list `v` that are called `names` to the Trash, and keep the keyboard on the list"
 filelist_trash!(v::FileList, names) = begin
@@ -797,8 +801,8 @@ tile_under(v::TilesView) = begin
   (k <= length(v.lines[i]) && x - (k - 1) * (v.side + TILE_GAP) <= v.side) ? v.lines[i][k] : nothing
 end
 
-"Show the squares of the grid `v` that are called `names`: a picture in the page, and a folder as a grid of its own"
-tiles_open!(v::TilesView, names) = (e = editor(v); foreach(n -> show_path!(e, joinpath(v.path, n)), names); nothing)
+"Show the squares of the grid `v` that are called `names`: a picture in the page, and a folder as a grid of its own. One shows in the grid's tab."
+tiles_open!(v::TilesView, names) = (e = editor(v); one_in_tab!(e, names, n -> show_path!(e, joinpath(v.path, n))); nothing)
 
 "Move the squares of the grid `v` that are called `names` to the Trash, and keep the keyboard on the grid"
 tiles_trash!(v::TilesView, names) = begin

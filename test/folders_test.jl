@@ -245,10 +245,14 @@ end
   right_click(middle(row("Code")))
   @test menu() !== nothing && "Show in Finder" in menu().items && "Rename" in menu().items
   key(Keys.escape)
-  # A click on a folder opens it in the page, as a table of its own, the newest first
+  # A click on a folder opens it in the page, as a table of its own, the newest first. It takes the place of the
+  # home folder in its tab, as a click in the sidebar's list of files does.
+  @test e.buf.path == home && home in K.tab_paths(e)
+  was = K.tab_paths(e)
   click(middle(row("Code")))
   code = joinpath(home, "Code")
   @test e.buf.path == code && e.nodes[(:folder_page, code)] isa K.FolderPage
+  @test K.tab_paths(e) == replace(was, home => code)
   t = e.nodes[(:folder_table, code)]
   @test [basename(it.path) for it in t.items] == ["app"]
   # Under its name is what it holds, and how big that is once its folders are read, with the hidden file that

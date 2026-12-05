@@ -35,7 +35,7 @@
 @use Dates: Dates, Date, Day
 @use "../base" exports...
 @use "../additions" exports...
-@use "../window/showed_before" ignored_shown
+@use "../window/showed_before" ignored_shown in_tab!
 
 @use "../flow" rows
 export FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind, FOLDER_COLUMNS, FOLDER_HEADS,
@@ -729,7 +729,8 @@ end
 """
 The mouse button came up on the table `t`. Rows that a drag moved go into the
 folder that they're over. A click with no key held and no drag opens the row
-that it went down on, if the mouse is still over it.
+that it went down on, if the mouse is still over it, in the tab of the page
+that shows: see `in_tab!`.
 """
 onkey(t::FolderTable, ev::KeyRelease{Keys.mouse_left}) = begin
   p = t.press
@@ -747,7 +748,7 @@ onkey(t::FolderTable, ev::KeyRelease{Keys.mouse_left}) = begin
     empty!(t.chosen)
     t.last = p.path
     w.focus === t && focus(e)
-    open_folder!(e, p.path)
+    in_tab!(() -> open_folder!(e, p.path), e)
   end
   handled
 end

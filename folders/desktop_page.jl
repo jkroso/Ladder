@@ -42,6 +42,7 @@
 @use "./desktop" => Desks
 @use "./folders" => Folders
 @use "./sites" => Sites
+@use "../window/showed_before" in_tab!
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use Colors: RGBA
@@ -377,9 +378,9 @@ onkey(v::AbstractDesktop, ev::KeyPress{Keys.mouse_left}) = begin
     return handled
   end
   if time() - t < 0.4 && last == name && !more
-    # Two clicks open the icon
+    # Two clicks open the icon, in the desktop's tab
     v.clicked, v.press = (0.0, ""), nothing
-    desktop_open!(v, name)
+    in_tab!(() -> desktop_open!(v, name), editor(v))
     return handled
   end
   if more
@@ -660,7 +661,7 @@ onkey(v::AbstractDesktop, ev::KeyPress{K}) where K = begin
   cmd, none = only_held(w, Keys.cmd), unmodified(w)
   names = sort!(collect(v.chosen))
   if K == Keys.down && cmd
-    foreach(n -> desktop_open!(v, n), names)
+    length(names) == 1 ? in_tab!(() -> desktop_open!(v, only(names)), e) : foreach(n -> desktop_open!(v, n), names)
   elseif K in (Keys.backspace, Keys.delete) && cmd
     desktop_remove!(v, names)
   elseif K == Keys.a && cmd
