@@ -681,7 +681,7 @@ scrub_for_image!() = begin
   GuardMod.reset_caches!()
   lock(() -> empty!(SandboxMod.SANDBOXES), SandboxMod.SANDBOXES_LOCK)
   scrub!(SumFunctionsMod.SUM_FUNCTIONS)
-  scrub_names!(CodeNamesMod, (:call_lines,))
+  isdefined(CodeNamesMod, :call_lines) && (CodeNamesMod.call_lines[] = (nothing, 0, nothing))
   scrub!(SheetMod.KEPT)
   scrub!(FindViewMod.PAGE_TEXTS)
   scrub!(ViewBlockMod.VIEW_COPIES)
