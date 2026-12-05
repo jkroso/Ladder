@@ -159,11 +159,12 @@ end
 # its LLVM code, its inferred code, and its value.
 # So while the mouse is over the ladder in the top bar, a menu drops down
 # from it, over the page. It has a row for each level, with the highest at
-# its top. A row has the short name of its level, then a rung of a ladder:
+# its top. A row has the short name of its level, against a rung of a ladder:
 # the rungs of the rows make one ladder, from the top of the menu to its
-# bottom. The row of the level that the window shows is lit, and its rung has
-# the mark that the ladder in the top bar has. The menu's right end is the
-# picture's, and its top row is on the picture.
+# bottom. The ladder has the fine lines of the one in the top bar, and its
+# rails are where that one's are. The name of the level that the window shows
+# is darker, and its rung has the mark that the ladder in the top bar has.
+# The menu's right end is the picture's, and its top row is on the picture.
 # The menu floats over the bar and the page, so nothing in the bar moves.
 #
 # A click on a row goes to its level, and so does a drag along the menu. The
@@ -359,8 +360,12 @@ const SHORT_NAMES = Dict(
 "The short name of the level that the words `s` say, for its row of the menu. A level with no short name of its own has the last word of `s`."
 short_name(s) = get(SHORT_NAMES, s, uppercasefirst(String(last(split(s)))))
 
-"The font of the name of the window's level in the menu. The other names are thinner, so the menu is as wide as this font needs."
-menu_face() = Face(SANS, "Medium", 13px, colours.ink, false)
+"""
+The font of the names in the menu, in the weight `weight`. The name of the
+window's level is in the medium weight, and the others are in the regular
+weight, which is thinner. So the menu is as wide as the medium weight needs.
+"""
+menu_face(weight="Medium") = Face(SANS, weight, 13px, colours.ink, false)
 
 "How wide the menu of the levels of `e` is: its longest name, the room round it, the column of the ladder, and the menu's edge"
 menu_w(e) = maximum(measure(menu_face(), short_name(n)) for n in level_names(e)) + 14px + 6px + MODE_W + 2px
@@ -381,10 +386,14 @@ describe(l::Levels) = begin
     Column(fixed(wide), height(preferred=full, grow=GrowType.None), Alignment.Center, reverse(l.stops)...))
 end
 
-"The two rails of the ladder in a row of the menu, in `colour`, as high as the room that they're given"
+"""
+The two rails of the ladder in a row of the menu, in `colour`, as high as the
+room that they're given. They're 1 wide and 6 apart, in the middle of a
+column as wide as the picture, so they're where the rails of the picture are.
+"""
 rails(colour) =
-  Row(fixed(MODE_W), height(grow=grow), child_gap=8px, Alignment.Start, justify=Alignment.Center,
-    Box(width(2px), height(grow=grow), background(colour)), Box(width(2px), height(grow=grow), background(colour)))
+  Row(fixed(MODE_W), height(grow=grow), child_gap=6px, Alignment.Start, justify=Alignment.Center,
+    Box(width(1px), height(grow=grow), background(colour)), Box(width(1px), height(grow=grow), background(colour)))
 
 # A click on the menu's edge does nothing, and the picture under the menu doesn't get it
 onkey(l::Levels, ::KeyPress{Keys.mouse_left}) = (l.pressed = 0; handled)
@@ -409,11 +418,14 @@ drag!(l::Levels, ev::MouseMove) = begin
 end
 
 """
-A row of the menu: the short name of its level, then a rung of the ladder.
-The rows make one ladder from the top of the menu to its bottom: the rails of
-each row meet those of the next, and they run on a little past the top rung
-and the bottom rung, as the rails of the picture do. The row of the window's
-level is lit, and its rung has the mark beside it, as the picture has.
+A row of the menu: the short name of its level, against a rung of the
+ladder. The rows make one ladder from the top of the menu to its bottom: the
+rails of each row meet those of the next, and they run on a little past the
+top rung and the bottom rung. The ladder has the fine lines of the picture's,
+and its rails are where the picture's are. No row has a colour of its own.
+The name of the window's level is darker, in the medium weight, and its rung
+is coloured, with the mark beside it, as the picture has. The mouse over a row
+makes its name and its rung darker.
 """
 describe(s::Stop) = begin
   e = editor(s)
@@ -422,17 +434,21 @@ describe(s::Stop) = begin
   over = ishovered(s)
   over || (s.quiet = false)
   tall = mode_tall(s.parent.parent::Mode)
-  # The rails start 8px over the top rung and end 8px under the bottom rung
-  above, below = s.level == n ? tall / 2 - 8px : 0px, s.level == 1 ? tall / 2 - 8px : 0px
-  # The rails and the rungs are faint, not the colour of a line, so they show on the colour of the lit row too
+  words = short_name(level_names(e)[s.level])
+  # The rails start 7px over the top rung and end 7px under the bottom rung
+  above, below = s.level == n ? tall / 2 - 7px : 0px, s.level == 1 ? tall / 2 - 7px : 0px
+  # The rung is as wide as the rails are apart, from the outside of one to the outside of the other, as in the picture
   rung = Stack(width(MODE_W), height(tall), Alignment.Center,
-    Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.faint)),
-    Box(width(12px), height(here ? 3px : 2px), radius(1px), background(here ? colours.accent : over ? colours.dim : colours.faint)),
-    (here ? (Row(width(MODE_W), height(tall), Alignment.Center, justify=Alignment.Start, padding(0px, 0px, 0px, 2px),
+    Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
+    Box(width(8px), height(here ? 2px : 1px), background(here ? colours.accent : over ? colours.ink : colours.dim)),
+    (here ? (Row(width(MODE_W), height(tall), Alignment.Center, justify=Alignment.Start, padding(0px, 0px, 0px, 4px),
                  Box(width(6px), height(6px), Icon(rung_mark(), size=6px, color=colours.accent))),) : ())...)
-  Row(width(grow=grow), height(tall), radius(6px), Alignment.Center, background(here ? colours.active : over ? colours.hover : clear), name="Stop",
-    Box(width(grow=grow), padding(0px, 6px, 0px, 14px), Alignment.Start,
-      label(short_name(level_names(e)[s.level]), 13px, color=here ? colours.ink : colours.dim, weight=here ? "Medium" : "")),
+  # The name's box is as wide as its words, so the words end against the rung
+  weight = here ? "Medium" : ""
+  name = Box(width(measure(menu_face(weight), words) + 1px), Alignment.Start,
+             label(words, 13px, color=here || over ? colours.ink : colours.dim, weight=weight))
+  Row(width(grow=grow), height(tall), Alignment.Center, name="Stop",
+    Row(width(grow=grow), height(tall), Alignment.Center, justify=Alignment.End, padding(0px, 6px, 0px, 14px), name),
     rung)
 end
 
