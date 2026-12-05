@@ -740,4 +740,28 @@ name_values(rows) = work(rows)[2]
 "The names that the expression of row `r` can use: those of the rows above it, and those that the sheet has from outside it"
 known(rows, r::Int, given=()) = unique(String[strip(name) for (name, _) in Iterators.flatten((given, rows[1:r-1])) if !isempty(ident(name))])
 
-export SHEET, Result, Given, sheetcells, parts, ident, uses, tally, known, name_values, ident, number_at, nudged, cases
+"""
+The names of the parts of a value that the expression of row `r` can read
+after a dot, like `area` and `rooms` for `house.`. `path` is what's before the
+dot: a name that the row can use, then the parts in it, like ["house", "rooms"]
+for `house.rooms.`. Nothing when the value isn't known, as when a row above
+went wrong. The rows above `r` are worked out to find the value, and what they
+come to is kept in `cache`, as `tally` keeps it.
+"""
+properties_at(rows, r::Int, path; given=(), cache=KEPT) = begin
+  above = Tuple{String,Any}[rows[1:r-1]...]
+  all = Tuple{String,Any}[needed(collect(given), [above; ("", path[1])])..., above...]
+  kept(cache, (:properties, all, path)) do
+    values = Dict(work(all)[2])
+    id = ident(path[1])
+    haskey(values, id) || return nothing
+    mod = Module(:Sheet)
+    assign!(mod, [Symbol(id) => values[id]])
+    # The parts are read in the sheet's own way, so a page from the web reads them in its sandbox
+    ex = foldl((x, part) -> Expr(:., x, QuoteNode(Symbol(part))), path[2:end]; init=Symbol(id))
+    found = try run_row(mod, :(propertynames($ex))) catch; return nothing end
+    String[string(n) for n in found if n isa Symbol && occursin(r"^[\p{L}_][\p{L}\p{N}_!]*$", string(n))]
+  end
+end
+
+export SHEET, Result, Given, sheetcells, parts, ident, uses, tally, known, name_values, ident, number_at, nudged, cases, properties_at

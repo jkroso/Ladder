@@ -20,7 +20,7 @@
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "../code/highlight" tokens
-@use "./sheet" SHEET Result sheetcells parts uses tally known ident cases
+@use "./sheet" SHEET Result sheetcells parts uses tally known ident cases properties_at
 @use "./spreadsheet" SPREADSHEET spreadcells spreadtexts isformula letters answers moved
 @use "../base" exports...
 @use "../code/julia_levels" exports...
@@ -655,7 +655,9 @@ end
 #
 # While you type a name in an expression of a sheet, a list under the caret
 # shows the names of the rows above that start the same way. ↑ and ↓ choose
-# one, Return or Tab types the rest of it, and esc hides the list.
+# one, Return or Tab types the rest of it, and esc hides the list. After a
+# dot, as in house.rooms, the list shows the parts of the value before the dot
+# in place of the names of rows.
 
 isnamechar(c::Char) = isletter(c) || isdigit(c) || c == '_'
 
@@ -683,6 +685,10 @@ offered(e) = begin
   chars = collect(b.lines[i])
   # In the middle of a word, nothing is offered
   col < length(chars) && isnamechar(chars[col+1]) && return nothing
+  # After a dot, the name is of a part of the value before the dot, as in house.rooms
+  dot = col
+  while dot > c.lo && isnamechar(chars[dot]); dot -= 1 end
+  dot > c.lo && chars[dot] == '.' && return parts_offered(e, s, rows, names, i, c.lo, dot)
   before = map(lowercase, chars[c.lo+1:col])
   # The longest run of words before the caret that starts a name wins, so "wall l" finds "Wall length"
   for from in max(1, length(before) - 40):length(before)
@@ -696,6 +702,35 @@ offered(e) = begin
     any(n -> lowercase(n) == typed, names) && return nothing
   end
   nothing
+end
+
+"""
+What `offered` gives for a name after the dot at column `dot` of line `i`: the
+parts of the value before the dot that start with what's typed after it, or
+that have a word that does, like `heated_area` for `area`. Right after the dot,
+it's all of them. It's nothing when the sheet doesn't know the value, or when
+a whole part is typed. The sheet opens on line `s`, `rows` are its rows over
+line `i`, `names` are the names those rows can use, and the expression starts
+at column `lo`.
+"""
+parts_offered(e, s, rows, names, i, lo, dot) = begin
+  b = e.buf
+  chars = collect(b.lines[i])
+  # What's before the dot: one of the names, then the parts in it, as in house.rooms.living
+  text = String(chars[lo+1:dot-1])
+  path = nothing
+  for (_, hi, name) in uses(text, names)
+    tail = String(collect(text)[hi+1:end])
+    occursin(r"^(\.[\p{L}_][\p{L}\p{N}_!]*)*$", tail) && (path = [name; split(tail, '.', keepempty=false)])
+  end
+  path === nothing && return nothing
+  found = sheet_work(() -> properties_at(rows, length(rows) + 1, path; given=sheet_given(e, s), cache=e.flows), e)
+  found === nothing && return nothing
+  typed = lowercase(String(chars[dot+1:b.caret[2]]))
+  any(p -> lowercase(p) == typed, found) && return nothing
+  lead = filter(p -> startswith(lowercase(p), typed), found)
+  word = filter(p -> !(p in lead) && any(w -> startswith(w, typed), split(lowercase(p), '_', keepempty=false)), found)
+  isempty(lead) && isempty(word) ? nothing : (i, dot, [lead; word])
 end
 
 "Which name of the list of names is chosen, and the list that esc hid. Each is kept with the place its list is for."
