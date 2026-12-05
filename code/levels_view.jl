@@ -467,13 +467,13 @@ const TAG_PAD = 8px     # the room between a tag's edge and its name, at each en
 const TAG_LINK = 6px    # how long the line from a tag to its rung is
 
 """
-The shadow under the strip of the ladder in the menu, which lifts the menu a
-little off the page. The tags have a smaller one. A dark page needs a darker
+The shadow under the strip of the ladder in the menu, which lifts the menu
+just off the page. The tags have a smaller one. A dark page needs a darker
 shadow, or it doesn't show.
 """
-strip_shadow() = shadow(0, 4, 12, RGBA(0, 0, 0, dark_page() ? 0.45 : 0.18))
+strip_shadow() = shadow(0, 2, 6, RGBA(0, 0, 0, dark_page() ? 0.3 : 0.12))
 "The shadow under a tag of the menu: see `strip_shadow`"
-tag_shadow() = shadow(0, 2, 6, RGBA(0, 0, 0, dark_page() ? 0.45 : 0.18))
+tag_shadow() = shadow(0, 1, 4, RGBA(0, 0, 0, dark_page() ? 0.4 : 0.16))
 
 "How wide the tag with the name `words` in the weight `weight` is: the name, the room at each end, and its edge, which is 1 wide"
 tag_w(words, weight="") = measure(menu_face(weight), words) + 1px + 2TAG_PAD + 2px
