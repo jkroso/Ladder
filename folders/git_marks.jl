@@ -3,16 +3,16 @@
 # folder, like M for a change, and the bar at the top of a repository's page,
 # which says how many of its files have changes. git.jl asks git. main.jl's
 # git panel, its page of a repository and the page of a folder of notes use
-# them.
+# them. Each mark says in a tooltip what it means: see `GitMark`.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"...
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe handled ishovered cursor redraw_in! Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe handled ishovered cursor redraw_in! Icon rect show_tooltip!
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use "./git" => Git
 @use "../base" exports...
 
-export GIT_TOPS, git_top, watch_git!, GIT_LETTERS, GIT_WORDS, GIT_LIST_FRESH, git_marks, GitBar, changes_words
+export GIT_TOPS, git_top, watch_git!, GIT_LETTERS, GIT_WORDS, GIT_TIPS, GIT_LIST_FRESH, git_marks, GitBar, changes_words, GitMark
 
 "The top folder of the repository of each folder that was asked about, and when it was looked for"
 const GIT_TOPS = Dict{String,Tuple{Float64,String}}()
@@ -45,13 +45,40 @@ const GIT_LETTERS = Dict(:changed => "M", :added => "A", :new => "U", :deleted =
 "What the repository's page calls each change of a file"
 const GIT_WORDS = Dict(:changed => "Changed", :added => "Added", :new => "New", :deleted => "Deleted", :renamed => "Renamed", :clash => "In two forms")
 
+"What each of git's letters means, in the tooltip of the letter: see `GitMark`"
+const GIT_TIPS = Dict(:changed => "Changed since the last commit", :added => "Added: the next commit adds it",
+                      :new => "New: git doesn't keep it yet", :deleted => "Deleted since the last commit",
+                      :renamed => "Renamed since the last commit", :clash => "In two forms: git couldn't join two changes to it")
+
+"""
+A mark that git's state of a file or a folder gives it in a list, like git's
+letter M, with a tooltip that says what it means in words. git's letters, like
+U for a new file, mean little to someone who doesn't know git's own words.
+"""
+@def mutable struct GitMark <: SemanticUI
+  look::Any = nothing   # what it draws
+  tip::String = ""      # the words of its tooltip
+end
+
+describe(m::GitMark) = m.look
+
+# The next mouse move takes the tooltip away, and it shows again while the mouse stays over the mark.
+# The move goes on to the row too, so a drag that passes over a mark goes on.
+onmouse(m::GitMark, ev::MouseMove) = begin
+  w = ev.window
+  r = rect(m)
+  r === nothing || Keys.mouse_left in w.keys || show_tooltip!(w, tip_label(m.tip), r.left, r.top, r.width, r.height, placement=:bottom, gap=6px)
+  nothing
+end
+
 "How many seconds the branch of a repository in a list of folders stays good. A folder can hold many repositories, and each look starts a git."
 const GIT_LIST_FRESH = 30.0
 
 """
 What follows the name of `o` in the sidebar when git keeps it. The top folder
 of a repository has its branch and how many files have changes. A file with
-changes has its letter, and a folder with such a file in it has a dot.
+changes has its letter, and a folder with such a file in it has a dot. Each
+says what it means in a tooltip.
 """
 git_marks(e, o::FSObject) = begin
   path = string(o.path)
@@ -63,12 +90,14 @@ git_marks(e, o::FSObject) = begin
     s.known || return ()
     n = length(s.changes)
     return (Box(label(s.branch, 11px, color=colours.faint)),
-            (n == 0 ? () : (Box(label(string(n), 11px, color=git_colour(:changed), weight="Semibold")),))...)
+            (n == 0 ? () : (GitMark(look=Box(label(string(n), 11px, color=git_colour(:changed), weight="Semibold")),
+                                    tip=(n == 1 ? "1 file has" : "$n files have") * " changes since the last commit"),))...)
   end
   kind = Git.mark(watch_git!(e, root), relpath(path, root))
   kind === nothing && return ()
-  kind == :inside && return (Box(width(12px), Box(width(6px), height(6px), radius(3px), background(git_colour(:changed)))),)
-  (Box(width(12px), label(GIT_LETTERS[kind], 11px, color=git_colour(kind), weight="Semibold")),)
+  kind == :inside && return (GitMark(look=Box(width(12px), Box(width(6px), height(6px), radius(3px), background(git_colour(:changed)))),
+                                     tip="Files in it have changes since the last commit"),)
+  (GitMark(look=Box(width(12px), label(GIT_LETTERS[kind], 11px, color=git_colour(kind), weight="Semibold")), tip=GIT_TIPS[kind]),)
 end
 
 """

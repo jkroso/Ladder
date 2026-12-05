@@ -49,8 +49,16 @@ settle()
 trail_name(path) = only(n for n in values(e.nodes) if n isa K.TrailName && n.path == path && rect(n) !== nothing)
 "The words of every Text in the geometry `g`"
 texts(g) = g isa K.Text ? [String(g.content)] : reduce(vcat, map(texts, try collect(g.children) catch; Any[] end), init=String[])
+"What a mark draws: a mark of git's says what it means in a tooltip, around what it draws"
+look(m) = hasproperty(m, :look) ? m.look : m
 "The words of what follows the name of the folder or the file at `path` in the sidebar"
-marks(path) = [m.children[1] isa K.Text ? m.children[1].content : "dot" for m in K.entry_marks(e, K.object(e, path))]
+marks(path) = [look(m).children[1] isa K.Text ? look(m).children[1].content : "dot" for m in K.entry_marks(e, K.object(e, path))]
+"The words of the tooltip that shows, or nothing"
+tip() = (ts = [p for p in popups(w) if p.key == :tooltip]; isempty(ts) ? nothing : first(only(ts).content.content.children).content)
+flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+"Where the mark of git's that says `words` in its tooltip was drawn, last frame"
+mark_at(words) = only(r for r in flat(rect(e)) if hasproperty(r, :from) && hasproperty(r.from, :from) && hasproperty(r.from.from, :tip) &&
+                                                   hasproperty(r.from.from, :look) && r.from.from.tip == words)
 
 @testset "a folder with a .git in it is a folder that git keeps, and so is each folder in it" begin
   @test K.directory(e) isa K.GitDirectory
@@ -66,6 +74,15 @@ end
   @test marks(joinpath(repo, "Readme.md")) == []
   @test marks(joinpath(repo, "src")) == ["dot"]
   shot("git-sidebar")
+  # The mouse over a letter shows what it means in a tooltip, and so does the mouse over a dot
+  @test tip() === nothing
+  at(middle(mark_at("New: git doesn't keep it yet")))
+  @test tip() == "New: git doesn't keep it yet"
+  shot("git-sidebar-tip")
+  at(middle(mark_at("Files in it have changes since the last commit")))
+  @test tip() == "Files in it have changes since the last commit"
+  at((550, 700))
+  @test tip() === nothing
 end
 
 @testset "the sidebar has no line of git's over its list, and a saved file gets its letter" begin
