@@ -41,9 +41,11 @@ const LAST_FRONT = Ref{Any}(nothing)
 Where the window of `e` is, for the next time Ladder opens: the file or the
 folder that its page shows, the folder that its sidebar lists, its caret, its
 anchor, how far it's scrolled and the files of its tabs. A window that shows no file is at the folder
-that its sidebar lists. It's nothing when that's nowhere on the Mac.
+that its sidebar lists. It's nothing when that's nowhere on the Mac. A window that has closed has
+let go of its tabs and its scroll, so it gives the place that `onclose` took as it closed.
 """
 quit_place(e) = begin
+  haskey(e.nodes, :closed) && return get(e.nodes, :place, nothing)
   p = place_now(e)
   path = isempty(p.path) ? e.folder : p.path
   ispath(path) || return nothing

@@ -55,6 +55,24 @@ end
   close(K.window_of(again))
 end
 
+@testset "the tabs and the scroll come back after the window has closed" begin
+  # Ladder writes the place once its window has closed, and a window lets go of what it kept as it closes
+  plan = joinpath(sub, "plan.md")
+  e = K.build_editor(plan)
+  K.open!(e, long)
+  w = window(e)
+  e.scroll.offset = 900px
+  frames(w)
+  @test K.tab_paths(e) == [plan, long]
+  close(w)
+  K.keep_place!(e)
+  @test kept()["path"] == long && parse(Float64, kept()["offset"]) == 900
+  @test [l for l in eachline(K.PLACE_FILE[]) if startswith(l, "tab=")] == ["tab=$plan", "tab=$long"]
+  again = reopen()
+  @test K.tab_paths(again) == [plan, long] && again.buf.path == long && again.scroll.offset == 900px
+  close(K.window_of(again))
+end
+
 @testset "a folder that showed in the page shows there again" begin
   e = K.blank_editor()
   K.open_folder!(e, sub)

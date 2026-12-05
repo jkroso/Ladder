@@ -64,7 +64,7 @@
 @use "./recent" keep_recent!
 @use "./sidebar" exports...
 @use "./bar_hides" bar_back bar_shown bar_tick! hides_bar
-@use "./last_place" LAST_FRONT
+@use "./last_place" LAST_FRONT quit_place
 @use "./toasts" TOASTS
 @use "../page/marked_things" point_tick!
 @use "./app_updates" update_tick!
@@ -833,6 +833,8 @@ the screen. A test's window isn't, so the windows that it opens aren't either.
 show_window!(w, by) = (by !== nothing && isopen(by) && open(w); w)
 
 onclose(e::Editor, ::Window) = begin
+  # Where it is, for the next time Ladder opens, before it lets go of its tabs and its scroll: see "where Ladder opens"
+  place = quit_place(e)
   close_looks!(e)
   Base.filter!(o -> o !== e, editors)
   filter!(kv -> kv.second !== e, PAGE_WINDOWS)
@@ -853,6 +855,7 @@ onclose(e::Editor, ::Window) = begin
   empty!(e.buffers)
   empty!(e.nodes)
   e.nodes[:closed] = true
+  e.nodes[:place] = place
   empty!(e.flows)
   empty!(e.layout)
   nothing
