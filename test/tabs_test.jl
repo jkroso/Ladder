@@ -643,8 +643,11 @@ end
   write(joinpath(repo, "kept.md"), "# kept.md\n")
   write(joinpath(repo, "page.md"), "# Page\n\n## Alpha\n\nOne.\n\n## Beta\n\nTwo.\n")
   write(joinpath(repo, "code.jl"), "first(x) = x\n\nsecond(x) = begin\n  x * 2\nend\n")
+  long = "site_survey_of_the_hillside_parcel.md"
+  write(joinpath(repo, long), "# Survey\n\nOne.\n")
   git("add", "-A")
   git("commit", "-m", "First")
+  write(joinpath(repo, long), "# Survey\n\nTwo.\n\nThree.\n")
   write(joinpath(repo, "page.md"), "# Page\n\n## Alpha\n\nOne.\n\n## Beta\n\nTwo, and more.\n")
   write(joinpath(repo, "code.jl"), "first(x) = x\n\nsecond(x) = begin\n  y = x * 2\n  y\nend\n\nthird(x) = x\n")
   write(joinpath(repo, "new.md"), "# new.md\n\nNew.\n")
@@ -652,7 +655,7 @@ end
   e = K.build_editor(joinpath(repo, "kept.md"))
   w = K.window!(e, size=(900px, 700px))
   sidebar!(e, w)
-  show!(e, w, repo, "page.md", "code.jl", "new.md", "data.bin")
+  show!(e, w, repo, "page.md", "code.jl", "new.md", "data.bin", long)
   said(name) = texts(tab(e, name).firstchild)
   # git's answer and the count come on other tasks
   until(done; seconds=10) = (t = time(); while !done() && time() - t < seconds; sleep(0.05); frame(w); end; frame(w); done())
@@ -661,6 +664,16 @@ end
   @test "+1" in said("page.md") && "−1" in said("page.md")
   @test "+4" in said("code.jl") && "−1" in said("code.jl")
   @test "+3" in said("new.md")
+  # A name too long for its tab loses letters from its middle, and the counts after it show whole
+  @test until(() -> any(startswith("−"), said(long)))
+  frames(w)
+  r = rect(tab(e, long))
+  line, name = only(drawn_at(r, "Tab words")), only(drawn_at(r, "Tab name"))
+  @test any(t -> startswith(t, "site_") && occursin("…", t) && endswith(t, "l.md"), said(long))
+  counts = line.children[1].children[end-1:end]
+  @test all(c -> K.num(c.left + c.width) <= K.num(line.left + line.width) + 0.5, counts)
+  @test K.num(name.left + name.width) <= K.num(counts[1].left)
+  shot(w, "tab-long-name.png")
   # The counts are on the line of the file's name, and the line under it has only the folder
   lines(name) = (col = K.describe(tab(e, name).firstchild).children[2]; (texts(col.children[1]), texts(col.children[end])))
   top, under = lines("page.md")

@@ -390,6 +390,7 @@ end
   path::String = ""
   close::Any = nothing   # its ×, made the first time the mouse is over the tab
   files::Any = nothing   # the name of its folder that opens the folder's files, made the first time it's the tab of the file that shows: see `TabFiles`
+  room::Any = nothing    # how wide its name's line was, the last time its name was fitted to it: see `name_room`
 end
 
 "The × at the right end of a tab, while the mouse is over the tab. A click on it closes the tab."
@@ -850,15 +851,24 @@ describe(l::TabLabel) = begin
   closer = over && isempty(shortcut)
   folder = tab_folder(e, l.path)
   icon = tab_icon(e, l.path)
+  weight = shows ? "Semibold" : ""
+  tally = tab_tally_words(e, l.path)
+  # The words after the name, and the gap before each of them
+  after = (folder === nothing ? 0px : measure(Face(SANS, "", 11px, colours.faint, false), folder) + 6px) +
+          sum(((w, _),) -> measure(Face(SANS, "Medium", 12px, colours.ink, false), w) + 6px, tally, init=0px)
+  room = name_room(e, l)
+  name = room === nothing ? tab_name(l.path) : squeezed(tab_name(l.path), Face(SANS, weight, 14px, colours.ink, false), room - after)
   # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right
   row = Row(width(grow=grow), height(grow=grow), padding(0px, 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
     Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),
-    # The name and the line under it lose their ends, and not git's letter or the dots after them, when they're too long for the sidebar
-    Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true,
-      Row(Alignment.Center, child_gap=6px,
-        Box(label(tab_name(l.path), 14px, color=colours.ink, weight=shows ? "Semibold" : "")),
+    # The line under the name loses its end, and not git's letter or the dots after it, when it's too long for the sidebar
+    Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true, name="Tab words",
+      # The name gives up its room before the counts of changed lines do, so they show whole. It has a … in
+      # its middle when it's too long, and its box cuts it off for the frame before it's fitted to its room.
+      Row(width(grow=grow), Alignment.Center, child_gap=6px,
+        Box(clip_x=true, name="Tab name", label(name, 14px, color=colours.ink, weight=weight)),
         (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...,
-        tab_tally(e, l.path)...),
+        tab_tally(tally)...),
       tab_line(e, l.path, shows ? l.files : nothing)...),
     tab_marks(e, l.path)...,
     # While ⌘ is held, the keys that show the tab take the place of the dots
@@ -894,12 +904,61 @@ The counts after the name of the tab of a file in a git repository with
 changes since the last commit: how many lines are new, in green, and how many
 went, in red. Other tabs have none.
 """
-tab_tally(e, path) = begin
-  (isempty(path) || !isempty(web_address(path))) && return ()
+tab_tally(e, path) = tab_tally(tab_tally_words(e, path))
+tab_tally(words) = Tuple(Box(label(w, 12px, color=git_colour(kind), weight="Medium")) for (w, kind) in words)
+
+"The words of the counts of changed lines after the name of the tab of `path`, each with its kind of change, like (\"+12\", :added)"
+tab_tally_words(e, path) = begin
+  (isempty(path) || !isempty(web_address(path))) && return Tuple{String,Symbol}[]
   c = file_changes(e, path)
-  c === nothing && return ()
-  tally(n, sign, kind) = n == 0 ? () : (Box(label("$sign$n", 12px, color=git_colour(kind), weight="Medium")),)
-  (tally(c.added, "+", :added)..., tally(c.removed, "−", :deleted)...)
+  c === nothing && return Tuple{String,Symbol}[]
+  [(w, kind) for (n, w, kind) in ((c.added, "+$(c.added)", :added), (c.removed, "−$(c.removed)", :deleted)) if n > 0]
+end
+
+"""
+How wide the line of the name of the tab `l` was in the last frame, or nothing
+before its first frame. The words at the right end of the tab, like git's
+letter, say how much room the line has, and they're laid out after the name is
+made. So when the room changes, the window draws again, to fit the name to it.
+"""
+name_room(e, l) = begin
+  r = rect(l)
+  r === nothing && return nothing
+  line = find_drawn(r, "Tab words")
+  line === nothing && return nothing
+  line.width == l.room || redraw_in!(e, 0)
+  l.room = line.width
+end
+
+"The rectangle of the box called `called` in the rectangle `r`, as the last frame laid them out, or nothing"
+find_drawn(r, called) = begin
+  hasproperty(r, :from) && hasproperty(r.from, :name) && r.from.name == called && return r
+  hasproperty(r, :children) || return nothing
+  for c in r.children
+    found = find_drawn(c, called)
+    found === nothing || return found
+  end
+  nothing
+end
+
+"""
+`name` with a … in the place of letters from its middle, so that it's no wider
+than `wide` in `face`, as the Finder shortens a long name. Its first and last
+letters stay, so the end of a file's name, like .md, still shows. It's all of
+`name` when it fits.
+"""
+squeezed(name, face, wide) = begin
+  measure(face, name) <= wide && return name
+  cs = collect(name)
+  length(cs) <= 3 && return name
+  cut(n) = String(cs[1:cld(n, 2)]) * "…" * String(cs[end-fld(n, 2)+1:end])
+  # The most letters that fit with the … between them
+  lo, hi = 2, length(cs) - 1
+  while lo < hi
+    mid = (lo + hi + 1) ÷ 2
+    measure(face, cut(mid)) <= wide ? (lo = mid) : (hi = mid - 1)
+  end
+  cut(lo)
 end
 
 """
