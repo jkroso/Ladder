@@ -96,9 +96,9 @@ side() = only(r for r in flat(K.rect(e)) if hasproperty(r.from, :name) && r.from
   r = K.rect(b)
   @test K.num(r.left + r.width) ≈ W - 10 atol=1
   @test K.num(r.top) < K.num(K.TOPBAR_H) && K.tip(b) == "Hide the outline" * K.hint(e, :right_panel)
-  # The bar's other buttons are before it, over the panel too
+  # The ladder is over the page, at its right edge, so the menu of the levels drops down over the page that it's about
   ladder = K.rect(e.nodes[:mode])
-  @test K.num(ladder.left + ladder.width) <= K.num(r.left) && K.num(ladder.left) >= K.num(panel.left)
+  @test K.num(ladder.left + ladder.width) == K.num(panel.left) - 8
   # The outline shows where you are in the page, so the page has no scroll bar
   @test K.outline_shows(e) && e.scroll.scrollbar == ScrollbarMode.never
   shot("outline")

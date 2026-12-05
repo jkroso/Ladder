@@ -348,13 +348,27 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   end
   part == :right && return Box()   # the bar is in one piece, so its right end is in the TopBar
   inpage && return Row(fixed(left + room), height(bh), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., start, mark(nothing)...)
+  right_end = bar_ends(side)
+  # Beside the outline, the ladder is at the page's right edge, and the bar's other buttons still lie over the
+  # outline. While its menu is open, it stays where it was. See `ladder_place`.
+  dist = short || dark || !any(p -> p in mode, right_end) ? nothing : ladder_place(e, beside)
+  if dist !== nothing
+    k = findfirst(p -> p in mode, right_end)
+    before, after = right_end[1:k-1], right_end[k+1:end]
+    used(parts) = describe(Row(Alignment.Start, parts...), (9999px, 9999px)).width
+    # Over the outline go the parts that the ladder has before it too, while they fit. The rest keep their order, with
+    # room after the ladder that puts it where it goes.
+    over_page = beside > 0px ? dist - 10px - used((before..., after...)) : -1px
+    right_end = over_page >= 0px ? (mode..., Box(fixed(over_page), height(1px)), before..., after...) :
+                                   (before..., mode..., Box(fixed(max(0px, dist - 10px - used(after))), height(1px)), after...)
+  end
   Row(short ? fixed(wide) : width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e),
     mark(inks[1])...,
     start,
     mark(inks[2])...,
     with_colours(() -> Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true, (on_pane ? () : (crumb,))...), inks[2]),
     mark(inks[3])...,
-    Row(fixed(side + (short ? 0px : beside)), height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), bar_ends(side)...),
+    Row(fixed(side + (short ? 0px : beside)), height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), right_end...),
     mark(nothing)...)
 end
 

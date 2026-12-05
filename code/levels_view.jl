@@ -39,7 +39,7 @@
 
 export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
-       slide!, openness, drop!, short_name, menu_w, TAG_LINK, level_rung, rung_line, RUNGS, ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
+       slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
@@ -104,12 +104,12 @@ level_rung(e) = begin
 end
 
 cursor(::Mode) = :hand
-# The picture's tip is at the left of the top row of the menu that drops down from it, as the tips of the rows are, so it never covers the menu
+# The picture's tip is at the left of the tag of the top row of the menu that drops down from it, as the tips of the rows are, so it never covers the menu
 onmouse(m::Mode, ev::MouseMove) = begin
   m.quiet && return nothing
   left, top, w, h = m.rect
-  wide = menu_w(editor(m))
-  show_tooltip!(ev.window, tip_label(tip(m)), left + w - wide, top, wide, h, placement=:left, gap=6px)
+  reach = tag_reach(editor(m), length(levels(editor(m))))
+  show_tooltip!(ev.window, tip_label(tip(m)), left + w - reach, top, reach, h, placement=:left, gap=6px)
   nothing
 end
 # A block that the click makes fill the window again keeps the keyboard that it took
@@ -154,7 +154,11 @@ end
 # bar, and its rails are where that one's are. The tag of the level that the
 # window shows is filled with the accent colour, and its rung is coloured.
 # The menu's right end is the picture's, and its top row is on the picture.
-# The menu floats over the bar and the page, so nothing in the bar moves.
+# The menu floats over the bar and the page, so nothing in the bar moves. A
+# shadow lifts it a little off the page. Beside the outline, the ladder is at
+# the page's right edge, so the menu drops down over the page that it's
+# about, and it stays there while the menu is open: see `ladder_place`. The
+# tip of a row is at the left of its tag.
 #
 # A click on a row goes to its level, and so does a drag along the menu. The
 # top row lies where the picture is, so it's under the mouse as the menu
@@ -352,6 +356,34 @@ stop_tip(e, i::Int) = begin
   to == other_level(e) ? words * hint(e, :plain) : words
 end
 
+"What the window keeps of where the ladder was when its menu opened: see `ladder_place`"
+@def mutable struct LadderHold
+  dist::Union{Nothing,px} = nothing   # how far the ladder's right end was from the window's right edge, or nothing while the menu is closed
+end
+
+"""
+How far the right end of the ladder is from the window's right edge, or
+nothing for its own place among the buttons at the right end of the top bar.
+`outline` is how much of the window the outline takes. Beside the outline,
+the ladder is at the page's right edge, 8px from the outline, so the menu
+that drops down from it lies over the page that it's about. While the menu is
+open, the ladder stays where it was when the menu opened. A level with no
+outline, like a Markdown file's text, would move it from under the mouse.
+"""
+ladder_place(e, outline) = begin
+  hold = state_of(e, LadderHold)
+  l = get(e.nodes, LEVELS_KEY, nothing)
+  if l === nothing || !(l.open || openness(l) > 0)
+    hold.dist = nothing
+    return outline > 0px ? outline + 8px : nothing
+  end
+  if hold.dist === nothing
+    r = rect(e.nodes[:mode])   # where the ladder was in the last frame
+    hold.dist = r === nothing ? (outline > 0px ? outline + 8px : nothing) : window_size(e)[1] - r.left - r.width
+  end
+  hold.dist
+end
+
 """
 Open the menu of the levels while the mouse is over `m`, the picture in the
 top bar, and close it when the mouse leaves. The menu drops down from the
@@ -433,10 +465,21 @@ const TAG_TEXT = 12px   # the size of the names on the tags
 const TAG_H = 20px      # how high a tag is
 const TAG_PAD = 8px     # the room between a tag's edge and its name, at each end
 const TAG_LINK = 6px    # how long the line from a tag to its rung is
-const TAG_SHADOW = shadow(0, 1, 3, RGBA(0, 0, 0, 0.12))
+
+"""
+The shadow under the strip of the ladder in the menu, which lifts the menu a
+little off the page. The tags have a smaller one. A dark page needs a darker
+shadow, or it doesn't show.
+"""
+strip_shadow() = shadow(0, 4, 12, RGBA(0, 0, 0, dark_page() ? 0.45 : 0.18))
+"The shadow under a tag of the menu: see `strip_shadow`"
+tag_shadow() = shadow(0, 2, 6, RGBA(0, 0, 0, dark_page() ? 0.45 : 0.18))
 
 "How wide the tag with the name `words` in the weight `weight` is: the name, the room at each end, and its edge, which is 1 wide"
 tag_w(words, weight="") = measure(menu_face(weight), words) + 1px + 2TAG_PAD + 2px
+
+"How far the left end of the tag in the row of level `i` is from the right end of the menu. The tip of the row points at that end of the tag, so a short name's tip is as near its tag as a long one's."
+tag_reach(e, i) = tag_w(short_name(level_names(e)[i]), i == level(e) ? "Medium" : "") + TAG_LINK + MODE_W
 
 "How wide the menu of the levels of `e` is: its widest tag, the line from the tag to its rung, and the strip of the ladder"
 menu_w(e) = maximum(tag_w(short_name(n), "Medium") for n in level_names(e)) + TAG_LINK + MODE_W
@@ -456,9 +499,14 @@ describe(l::Levels) = begin
   strip = Row(fixed(wide), height(full), Alignment.Start,
     Box(width(grow=grow), height(1px)),
     Box(fixed(MODE_W), height(full), radius(7px), background(colours.float), border(1px, :solid, colours.line)))
-  Column(width(wide), height(now), Alignment.Start, clip=true, name="Levels",
+  # It's cut off at its foot while it drops down. Open, it's whole, so the shadows of its tags are too.
+  menu = Column(width(wide), height(now), Alignment.Start, clip=openness(l) < 1,
     Stack(fixed(wide), height(preferred=full, grow=GrowType.None), Alignment.Start, strip,
       Column(fixed(wide), height(full), Alignment.Start, reverse(l.stops)...)))
+  # The strip's shadow is under the menu, as tall as the part that has dropped down, so the cut doesn't cut it off
+  under = Row(fixed(wide), height(now), Alignment.Start, Box(width(grow=grow), height(1px)),
+    Box(fixed(MODE_W), height(now), radius(7px), background(colours.float), strip_shadow()))
+  Stack(width(wide), height(now), Alignment.Start, name="Levels", under, menu)
 end
 
 """
@@ -526,7 +574,7 @@ describe(s::Stop) = begin
     Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
     (rung_line(false, y) for y in between)..., rung_line(here, over=over))
   weight = here ? "Medium" : ""
-  tag = Box(width(tag_w(words, weight)), height(TAG_H), radius(TAG_H / 2), Alignment.Center, TAG_SHADOW, name="Tag",
+  tag = Box(width(tag_w(words, weight)), height(TAG_H), radius(TAG_H / 2), Alignment.Center, tag_shadow(), name="Tag",
             background(here ? colours.accent : over ? colours.hover : colours.float), border(1px, :solid, here ? colours.accent : colours.line),
     Box(width(measure(menu_face(weight), words) + 1px), label(words, TAG_TEXT, color=here ? colours.float : over ? colours.ink : colours.dim, weight=weight)))
   # The room before the tag puts it against its rung, as a Row doesn't move what's in it by 1.5px or less
@@ -552,8 +600,9 @@ onmouse(s::Stop, ev::MouseMove) = begin
   drag!(s.parent::Levels, ev) && return handled
   r = rect(s)
   (s.quiet || r === nothing) && return handled
-  # The tip is at the left, so it covers none of the rows under this one
-  show_tooltip!(ev.window, tip_label(stop_tip(editor(s), s.level)), r.left, r.top, r.width, r.height, placement=:left, gap=6px)
+  # The tip is at the left of the row's tag, so it covers none of the rows under this one, and it points at the tag
+  reach = tag_reach(editor(s), s.level)
+  show_tooltip!(ev.window, tip_label(stop_tip(editor(s), s.level)), r.left + r.width - reach, r.top, reach, r.height, placement=:left, gap=6px)
   handled
 end
 

@@ -113,7 +113,10 @@ before() = rect(e.nodes[:levels_test])
   # At the highest level, no rung of the ladder is coloured
   @test rung() === nothing
   m, b = place(rect(mode())), place(before())
-  @test b[1] + b[3] <= m[1]
+  # The outline is open, so the ladder is at the page's right edge, 8px from the outline, and its menu drops down over
+  # the page. The button lies over the outline.
+  edge = 1000px - K.right_w(e)
+  @test K.outline_side(e) && K.right_opened(e) == 1 && m[1] + m[3] == edge - 8px && b[1] >= edge
   l = hover()
   @test l isa K.Levels && length(l.stops) == 5 && dropped()
   # The menu drops down from the picture over the page. Its right end is the picture's, and its top row is on the
@@ -169,13 +172,21 @@ before() = rect(e.nodes[:levels_test])
   @test slider() === nothing
   sleep(2K.OPENS_IN); frames()
   @test !dropped() && icon() == "ladder" && rung() === nothing && place(rect(mode())) == m && place(before()) == b
+  # With the outline hidden, the ladder is at the right end of the bar, after the button
+  K.toggle_right!(e); sleep(0.6); frames()
+  @test K.right_opened(e) == 0 && before().left + before().width <= rect(mode()).left && rect(mode()).left > edge
+  K.toggle_right!(e); sleep(0.6); frames()
+  @test K.right_opened(e) == 1 && place(rect(mode())) == m
 end
 
 @testset "a Markdown file's text is the page's lines, and its bytes are the file's" begin
   l = hover()
   b = e.buf
   b.caret = b.anchor = (3, 2)
+  was = place(rect(mode()))
   click(middle(rect(stop(3))))
+  # The text has no outline. While the menu is open, the ladder stays where it was, so the menu stays under the mouse.
+  @test !K.outline_side(e) && slider() === l && place(rect(mode())) == was
   # The page's text is the file's lines as code, with their numbers. It's the same lines, with the caret where it was.
   @test e.buf === b && b.view == :text && K.level(e) == 3 && K.numbered(b) && K.levels(e) == K.MD_LEVELS
   @test b.lines == ["# Files", "", "Some **bold** words.", ""] && b.caret == (3, 2) && K.writes(b) && !K.dirty(b)
@@ -215,6 +226,11 @@ end
   click(middle(rect(stop(5))))
   @test !e.plain
   leave()
+  # Once the menu has closed, the ladder of the text goes to the right end of the bar, as there's no outline
+  K.level!(e, 3); frames(2)
+  @test rect(mode()).left > 1000px - K.right_w(e)
+  K.level!(e, 5); frames(2)
+  @test place(rect(mode())) == was
 end
 
 @testset "a Markdown file stays at its place in the file from one level to the next" begin
