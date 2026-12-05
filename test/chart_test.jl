@@ -230,7 +230,7 @@ end
   @test C.written(C.chart(["colors: red, Costs=blue"]))[2] == "colours: red, Costs = blue"
   d = C.data(C.Chart(), TABLE, headed=true)
   @test C.colour_names(d, :bars) == [1 => "Sales", 2 => "Costs"] && C.colour_names(d, :lines) == C.colour_names(d, :bars)
-  @test isempty(C.colour_names(d, :heatmap))
+  @test C.colour_names(d, :heatmap) == [1 => ""] && isempty(C.colour_names(d, :kanban))
   @test C.paint(c, d, :bars) == Dict(1 => "red", 2 => "#00aa88") && isempty(C.paint(C.Chart(), d, :bars))
   # A name is the same in capitals, and a name of no column gives nothing
   @test C.paint(C.chart(["colours: sales = red, Profit = blue"]), d, :bars) == Dict(1 => "red")
@@ -282,6 +282,91 @@ end
   # A colour that CSS can't read leaves the chart's own
   @test occursin("fill=\"#2a78d6\"", C.svg(marks, 600, 260; look..., paint=Dict(1 => "\"><script>")))
   @test length(C.PALETTE) == length(eight)
+end
+
+@testset "the other kinds of chart have colours to choose too" begin
+  eight = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
+  look = (colours=eight, ink="#222", dim="#777", line="#ddd", surface="#fff")
+  only(kind, marks) = (ps = [m for m in marks if m.kind == :pick]; @test length(ps) == 1 && ps[1].colour == 1; ps[1])
+  middle(m) = (m.at[1] + m.at[3] / 2, m.at[2] + m.at[4] / 2)
+
+  # A heatmap has one colour, with no name, and a click on its key chooses it
+  d = C.data(C.chart(["kind: heatmap"]), [["Day", "Commits"], ["2025-03-17", "2"], ["2025-03-18", "3"], ["2025-03-20", "6"]])
+  @test C.colour_names(d, :heatmap) == [1 => ""] && C.paint(C.chart(["colours: green"]), d, :heatmap) == Dict(1 => "green")
+  marks = C.plot(d, :heatmap, 600, C.heat_tall(d, 600, measure), measure)
+  pick = only(:heatmap, marks)
+  key = [m for m in marks if m.kind == :cell && m.label == 0]
+  @test !isempty(key) && all(m -> C.pick_at(marks, middle(m)...) === pick, key)
+  @test occursin("#123456", C.svg(marks, 600, 200; look..., paint=Dict(1 => "#123456")))
+  # Its own colour takes it out of the line
+  @test isempty(C.recoloured(C.chart(["colours: green"]), d, :heatmap, 1, "", nothing).colours)
+  @test C.recoloured(C.Chart(), d, :heatmap, 1, "", "green").colours == ["" => "green"]
+
+  # So have a ridgeline, a violin chart and a box plot, and a click on the key of how strong their colour is chooses it
+  days = [[["Day", "Month", "High"]]; [["2025-01-0$k", "Jan", "$v"] for (k, v) in enumerate([2, 4, 3, 5])];
+          [["2025-07-0$k", "Jul", "$v"] for (k, v) in enumerate([24, 26, 25, 28])]]
+  for kind in (:ridgeline, :violin, :boxplot)
+    d = C.data(C.chart(["kind: $kind"]), days, headed=true)
+    @test C.colour_names(d, kind) == [1 => ""]
+    marks = C.plot(d, kind, 600, 300, measure)
+    pick = only(kind, marks)
+    ramp = [m for m in marks if m.kind == :swatch && m.style == :ramp]
+    @test length(ramp) == 5 && all(m -> C.pick_at(marks, middle(m)...) === pick, ramp)
+  end
+
+  # A slope chart's rows are in ink, and the row that went up the most is in the first colour. A colour with no name is
+  # that row's. A row that the line names has a colour of its own, at the place after its own.
+  teams = [["Team", "2024", "2025"], ["Red", "3", "5"], ["Blue", "4", "2"], ["Green", "1", "6"]]
+  d = C.data(C.chart(["kind: slope"]), teams, headed=true)
+  @test C.colour_names(d, :slope) == [1 => "", 2 => "Red", 3 => "Blue", 4 => "Green"]
+  line(marks, name) = first(m for m in marks if m.kind == :line && d.labels[m.label] == name)
+  marks = C.plot(d, :slope, 600, 300, measure)
+  @test line(marks, "Green").colour == 1 && line(marks, "Blue").colour == 0 && line(marks, "Red").colour == 0
+  @test sort([m.colour for m in marks if m.kind == :pick]) == [2, 3, 4]
+  # A click on a row's name chooses its colour
+  blue = first(m for m in marks if m.kind == :words && m.text == "Blue")
+  @test C.pick_at(marks, blue.at[1] - 10, blue.at[2] - 4).colour == 3
+  c = C.chart(["kind: slope", "colours: Blue = red, green"])
+  @test C.paint(c, d, :slope) == Dict(3 => "red", 1 => "green")
+  painted = C.plot(d, :slope, 600, 300, measure; painted=keys(C.paint(c, d, :slope)))
+  @test line(painted, "Blue").colour == 3 && line(painted, "Green").colour == 1 && line(painted, "Red").colour == 0
+  @test occursin("#e34948", C.svg(painted, 600, 300; look..., paint=C.paint(c, d, :slope)))
+  # A row has no colour of its own among the chart's, so taking its colour away takes it out of the line
+  @test C.own_colour(:slope, 3) == 0 && C.own_colour(:slope, 1) == 1 && C.own_colour(:bars, 2) == 2 && C.own_colour(:bars, 9) == 0
+  @test C.recoloured(c, d, :slope, 3, "Blue", nothing).colours == ["" => "green"]
+
+  # A treemap colours the parts of the whole by name, and a click on the name of a group, or on a box that opens
+  # nothing, chooses its colour
+  regions = [["Region", "Country", "ARR"], ["North America", "United States", "18"], ["", "Canada", "2"],
+             ["Europe", "Germany", "4"], ["", "France", "2"], ["Asia", "Japan", "3"]]
+  d = C.data(C.chart(["kind: treemap"]), regions, headed=true)
+  @test C.colour_names(d, :treemap) == [1 => "North America", 2 => "Europe", 3 => "Asia"]
+  @test C.colour_names(d, :treemap; focus=["Europe"]) == C.colour_names(d, :treemap)
+  @test C.paint(C.chart(["colours: europe = red"]), d, :treemap) == Dict(2 => "red")
+  marks = C.plot(d, :treemap, 600, 360, measure)
+  heads = [m for m in marks if m.kind == :pick && m.style != :tile]
+  @test sort([m.colour for m in heads]) == [1, 2, 3]
+  europe = first(m for m in marks if m.kind == :words && m.text == "Europe")
+  @test C.pick_at(marks, europe.at[1] + 4, europe.at[2] - 4).colour == 2
+  # Opened at Europe, its countries have its colour
+  inside = C.plot(d, :treemap, 600, 360, measure; focus=["Europe"])
+  tiles = [m for m in inside if m.kind == :pick && m.style == :tile]
+  @test length(tiles) == 2 && all(m -> m.colour == 2, tiles)
+  # A treemap of rows in no groups colours each row as a pie does
+  flat = C.data(C.chart(["kind: treemap"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"]], headed=true)
+  @test sort(C.colour_names(flat, :treemap)) == sort(C.colour_names(flat, :pie))
+
+  # A sunburst and a doughnut colour the parts of the group that they're open at, and a click on a name beside them
+  # chooses its colour
+  for kind in (:sunburst, :doughnut)
+    d = C.data(C.chart(["kind: $kind"]), regions, headed=true)
+    @test C.colour_names(d, kind) == [1 => "North America", 2 => "Europe", 3 => "Asia"]
+    @test C.colour_names(d, kind; focus=["Europe"]) == [1 => "Germany", 2 => "France"]
+    @test C.paint(C.chart(["colours: France = red"]), d, kind; focus=["Europe"]) == Dict(2 => "red")
+    @test isempty(C.paint(C.chart(["colours: France = red"]), d, kind))
+    @test sort([m.colour for m in C.plot(d, kind, 600, 300, measure) if m.kind == :pick]) == [1, 2, 3]
+    @test sort([m.colour for m in C.plot(d, kind, 600, 300, measure; focus=["Europe"]) if m.kind == :pick]) == [1, 2]
+  end
 end
 
 @testset "a chart of several tables" begin

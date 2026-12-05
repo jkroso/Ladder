@@ -34,7 +34,7 @@ export CHART_KINDS, CHART_MENU, ChartMenu, ChartMenuButton, ChartMenuRow, PIE_H,
 
 export ChartTab, Flight, Slide, chart_tab, chart_tabs, flown, slid, spark_row
 
-export CHART_COLOURS, ChartColours, ColourSwatch, ColumnColour, chart_hex, chart_hue, chart_paint, chart_paints, colour_name,
+export CHART_COLOURS, ChartColours, ColourReset, ColourSwatch, ColumnColour, chart_hex, chart_hue, chart_paint, chart_paints, colour_name, colour_title,
        open_colours!, set_colour!
 
 const PLOT_H = 260px   # how tall bars and lines are
@@ -72,27 +72,58 @@ const NO_PAINT = Dict{Int,Any}()
 chart_paints(v::ChartView, d=shown!(v)) = begin
   isempty(v.spec.colours) && return NO_PAINT
   out = Dict{Int,Any}()
-  for (k, word) in Charts.paint(v.spec, d, v.spec.kind)
+  for (k, word) in Charts.paint(v.spec, d, v.spec.kind; focus=v.focus)
     c = chart_paint(word)
     c === nothing || (out[k] = c)
   end
   out
 end
 
+"""
+The place of the colour that the place `k` of the chart `v` is drawn in. It's
+`k`, but a row of a slope chart that the `colours` line gives no colour is in
+ink (0), or in the first colour when it went up the most.
+"""
+drawn_place(v::ChartView, k::Integer) = begin
+  (v.spec.kind == :slope && k > 1 && !haskey(chart_paints(v), k)) || return Int(k)
+  i = findfirst(m -> m.kind == :line && m.label == k - 1, v.marks)
+  i === nothing ? 0 : v.marks[i].colour
+end
+
 "The colour at place `k` of the chart `v`: the one that its `colours` line gives it, or its own"
-chart_hue(v::ChartView, k::Integer) = get(() -> chart_colour(k), chart_paints(v), k)
+chart_hue(v::ChartView, k::Integer) = begin
+  at = drawn_place(v, k)
+  at == 0 ? colours.ink : get(() -> chart_colour(at), chart_paints(v), at)
+end
+
+"The places of the colours of the chart `v`, each with the name of what has it: see `Charts.colour_names`"
+colour_names(v::ChartView) = Charts.colour_names(shown!(v), v.spec.kind; focus=v.focus)
 
 "The name of the column or the row that has the colour at place `k` of the chart `v`, or \"\" for none"
 colour_name(v::ChartView, k::Integer) = begin
-  names = Charts.colour_names(shown!(v), v.spec.kind)
+  names = colour_names(v)
   i = findfirst(p -> p.first == k, names)
   i === nothing ? "" : names[i].second
 end
 
-"The name over the chart `v` that the mouse is on, whose colour a click there chooses, or nothing. A column with no name has no colour to choose."
+"What the card of colours of the place `k` of the chart `v` calls what it colours: the name of its column or its row, or what a chart of one colour draws in it"
+colour_title(v::ChartView, k::Integer) = begin
+  name = colour_name(v, k)
+  isempty(name) || return name
+  get(Dict(:heatmap => "The squares", :ridgeline => "The ridges", :violin => "The violins", :boxplot => "The boxes"), v.spec.kind, "")
+end
+
+"""
+True when a click can choose the colour at place `k` of the chart `v`. A column
+with no name can't, because a colour with no name in the `colours` line goes to
+the first place that no name takes. A chart of one colour can.
+"""
+choosable(v::ChartView, k::Integer) = !isempty(colour_name(v, k)) || v.spec.kind in Charts.ONE_COLOURED && k == 1
+
+"The place of a colour of the chart `v` that the mouse is on, whose colour a click there chooses: its `:pick` mark, or nothing"
 pick_under_mouse(v::ChartView, w) = begin
   m = Charts.pick_at(v.marks, num(w.mouse[1]) - v.box[1], num(w.mouse[2]) - v.box[2])
-  m === nothing || isempty(colour_name(v, m.colour)) ? nothing : m
+  m === nothing || !choosable(v, m.colour) ? nothing : m
 end
 
 reread!(v::ChartView, lines) = begin
@@ -405,11 +436,18 @@ shows it at once. ⌘Z takes it back. Esc, or a click somewhere else, closes it.
   of::Any = nothing        # the chart
   place::Int = 0           # the place of the colour that it chooses
   name::String = ""        # the column or the row that has that colour
-  from::Any = nothing      # the square in the list of columns that it was opened from, or nothing for a name over the chart
+  from::Any = nothing      # the square in the list of columns that it was opened from, or nothing for a place in the chart
+  at::Any = nothing        # where that place in the chart is, from its top left: its left, top, width and height
   side::Symbol = :bottom   # the side of what it was opened from that it's on
+  reset::Any = nothing     # the button that gives it its own colour again
   swatches::Vector{Any} = Any[]
   picker::Any = nothing    # the colour picker under the swatches
   shows::String = ""       # the colour that the picker was last set to, as a hex code
+end
+
+"The button at the top of the card of colours that gives its column or its row the colour that it has by itself again"
+@def mutable struct ColourReset <: SemanticUI
+  card::Any = nothing
 end
 
 "A swatch of one of the chart's own colours, in the card of colours. A click on it gives its colour to the card's column."
@@ -431,15 +469,15 @@ end
 chart_hex(c) = (rgb = convert(RGB, c); "#" * join(string(round(Int, 255 * clamp(x, 0, 1)), base=16, pad=2) for x in (rgb.r, rgb.g, rgb.b)))
 
 """
-Open the card of colours for the place `k` of the chart `v`. It goes under the
-name over the chart that has that colour, or beside `from`, the square of a
-column in the list of columns.
+Open the card of colours for the place `k` of the chart `v`. It goes under
+`at`, the place in the chart that was clicked, from the chart's top left, or
+under the first place in the chart with that colour. Or it goes beside `from`,
+the square of a column in the list of columns.
 """
-open_colours!(v::ChartView, k::Integer, w; from=nothing) = begin
-  name = colour_name(v, k)
-  isempty(name) && return handled
+open_colours!(v::ChartView, k::Integer, w; from=nothing, at=nothing) = begin
+  choosable(v, k) || return handled
   hide_tooltip!(w)
-  card = ChartColours(of=v, place=k, name=name, from=from)
+  card = ChartColours(of=v, place=k, name=colour_name(v, k), from=from, at=at)
   aim = colours_aim(card)
   aim === nothing && return handled
   v.parts[:colours] = popup!(w, card, anchor=(aim.left, aim.top, aim.width, aim.height), placement=from === nothing ? :bottom : :right,
@@ -451,10 +489,12 @@ end
 colours_aim(m::ChartColours) = begin
   m.from === nothing || return rect(m.from)
   v = m.of
-  i = findfirst(p -> p.kind == :pick && p.colour == m.place, v.marks)
-  i === nothing && return nothing
-  p = v.marks[i]
-  (left=px(v.box[1] + p.at[1]), top=px(v.box[2] + p.at[2]), width=px(p.at[3]), height=px(p.at[4]))
+  if m.at === nothing
+    i = findfirst(p -> p.kind == :pick && p.colour == m.place, v.marks)
+    i === nothing && return nothing
+    m.at = v.marks[i].at
+  end
+  (left=px(v.box[1] + m.at[1]), top=px(v.box[2] + m.at[2]), width=px(m.at[3]), height=px(m.at[4]))
 end
 
 "Keep the card of colours of the chart `v` under the name that it was opened from, as the page scrolls"
@@ -472,23 +512,26 @@ end
 
 """
 Give the column or the row of the card `m` the colour `word`, in its chart's
-`colours` line. The chart's own colour for it takes it out of the line. With
-`typing`, colours that come one soon after another, as a drag in the picker
-gives them, are one step for ⌘Z.
+`colours` line. The colour that it has by itself, or `word` nothing, takes it
+out of the line. With `typing`, colours that come one soon after another, as a
+drag in the picker gives them, are one step for ⌘Z.
 """
-set_colour!(m::ChartColours, word::AbstractString; typing=false) = begin
+set_colour!(m::ChartColours, word; typing=false) = begin
   v = m.of
-  own = m.place <= length(Charts.PALETTE) && lowercase(word) == Charts.PALETTE[m.place]
-  c = Charts.recoloured(v.spec, shown!(v), v.spec.kind, m.place, m.name, own ? nothing : word)
+  own = Charts.own_colour(v.spec.kind, m.place)
+  word !== nothing && own > 0 && lowercase(word) == Charts.PALETTE[own] && (word = nothing)
+  c = Charts.recoloured(v.spec, shown!(v), v.spec.kind, m.place, m.name, word; focus=v.focus)
   write_block!(v, CHART, Charts.written(c); typing)
   handled
 end
 
+"The colour that the `colours` line of the chart of the card `m` gives its column or its row, as the line writes it, or nothing"
+given(m::ChartColours) = (v = m.of; get(Charts.paint(v.spec, shown!(v), v.spec.kind; focus=v.focus), m.place, nothing))
+
 "The place in Charts.PALETTE of the colour that the column or the row of the card `m` has now, or 0 when it has another colour"
 chosen(m::ChartColours) = begin
-  v = m.of
-  word = get(Charts.paint(v.spec, shown!(v), v.spec.kind), m.place, nothing)
-  word === nothing && return m.place <= length(Charts.PALETTE) ? m.place : 0
+  word = given(m)
+  word === nothing && return Charts.own_colour(m.of.spec.kind, drawn_place(m.of, m.place))
   something(findfirst(==(lowercase(strip(word))), Charts.PALETTE), 0)
 end
 
@@ -511,9 +554,12 @@ describe(m::ChartColours) = begin
   end
   c = found_colours()
   gap = (COLOURS_W - 2 * 7px - 2 * COLOURS_PAD - length(m.swatches) * SWATCH_W) / (length(m.swatches) - 1)
+  m.reset === nothing && (m.reset = ColourReset(card=m))
+  # The button that takes the colour back shows while the line gives it one
   float_list(nothing, Column(width(grow=grow), Alignment.Start,
-      Row(width(grow=grow), height(26px), padding(COLOURS_PAD, 0px), Alignment.Center, clip=true,
-        label(m.name, 12px, color=c.dim, weight="Medium")),
+      Row(width(grow=grow), height(26px), padding(0px, COLOURS_PAD - 6px, 0px, COLOURS_PAD), Alignment.Center,
+        Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, label(colour_title(v, m.place), 12px, color=c.dim, weight="Medium")),
+        (given(m) === nothing ? () : (m.reset,))...),
       Row(padding(COLOURS_PAD, 4px), child_gap=gap, Alignment.Center, m.swatches...),
       m.picker), name="Colours")
 end
@@ -546,6 +592,23 @@ onkey(s::ColourSwatch, ev::KeyPress{Keys.mouse_left}) = (click_starts!(s, ev); h
 onkey(s::ColourSwatch, ev::KeyRelease{Keys.mouse_left}) = click_ends!(s, ev) do
   set_colour!(s.card, Charts.PALETTE[s.k])
   focus(editor(s.card.of))
+end
+
+describe(r::ColourReset) = Box(height(22px), padding(6px, 0px), radius(5px), Alignment.Center, name="Reset",
+                                background(ishovered(r) ? found_colours().pick : clear), label("Reset", 12px, color=found_colours().dim))
+
+cursor(::ColourReset) = :hand
+onmouse(r::ColourReset, ev::MouseMove) = begin
+  q = rect(r)
+  q === nothing || show_tooltip!(ev.window, tip_label("Click to give it the colour that it has by itself"), q.left, q.top, q.width, q.height,
+                                 placement=:top, gap=6px)
+  handled
+end
+onkey(r::ColourReset, ev::KeyPress{Keys.mouse_left}) = (click_starts!(r, ev); handled)
+onkey(r::ColourReset, ev::KeyRelease{Keys.mouse_left}) = click_ends!(r, ev) do
+  hide_tooltip!(ev.window)
+  set_colour!(r.card, nothing)
+  focus(editor(r.card.of))
 end
 
 describe(q::ColumnColour) = begin
@@ -818,10 +881,12 @@ draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
   kind = v.spec.kind
   tab = chart_tab(v)
   at = spark_row(v, a)
-  pkey = (objectid(d), kind, v.box[3], v.box[4], tab, v.focus, at, editor(v).zoom)
+  # A slope chart draws the rows that the `colours` line names in colour, so its marks change with the line
+  paint = chart_paints(v, d)
+  pkey = (objectid(d), kind, v.box[3], v.box[4], tab, v.focus, at, editor(v).zoom, v.spec.colours)
   if v.plot_key != pkey
-    v.marks = Charts.plot(d, kind, v.box[3], v.box[4], chart_measure; tab, focus=v.focus, at)
-    v.plot_key = (objectid(d), kind, v.box[3], v.box[4], tab, copy(v.focus), at, editor(v).zoom)
+    v.marks = Charts.plot(d, kind, v.box[3], v.box[4], chart_measure; tab, focus=v.focus, at, painted=keys(paint))
+    v.plot_key = (objectid(d), kind, v.box[3], v.box[4], tab, copy(v.focus), at, editor(v).zoom, copy(v.spec.colours))
   end
   # A waffle's cells fly to their new places, and a slope chart's lines slide, as do the ridges of a ridgeline.
   # The mouse points at where they go.
@@ -832,7 +897,7 @@ draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin
     # The row of the table that the mouse is on, in another part of the page, has its bars marked. A calendar's squares
     # are days, which the rows of its table name in their own words, so they aren't marked.
     lit = hot === nothing && d.days_from === nothing ? something(findfirst(name -> marked(v, name), d.labels), 0) : 0
-    draw_marks(ctx, drawn, v.box[1], v.box[2], hot; lit, paint=chart_paints(v, d))
+    draw_marks(ctx, drawn, v.box[1], v.box[2], hot; lit, paint)
   end
   follow_colours!(v)
 end
@@ -853,14 +918,15 @@ end
 onmouse(a::PlotArea, ev::MouseMove) = begin
   v = a.of
   m = Charts.hit(v.marks, num(ev.position[1]) - v.box[1], num(ev.position[2]) - v.box[2])
-  if m === nothing
-    # A name over the chart says what a click on it does
-    p = pick_under_mouse(v, ev.window)
-    p === nothing && return nothing
-    show_tooltip!(ev.window, tip_label("Click to choose the colour of $(colour_name(v, p.colour))"),
+  # A name over the chart, or a key, says what a click on it does. A box of a treemap says its number.
+  p = pick_under_mouse(v, ev.window)
+  if p !== nothing && (m === nothing || p.style != :tile)
+    title = colour_name(v, p.colour)
+    show_tooltip!(ev.window, tip_label(isempty(title) ? "Click to choose the colour" : "Click to choose the colour of $title"),
                   px(v.box[1] + p.at[1]), px(v.box[2] + p.at[2]), px(p.at[3]), px(p.at[4]), placement=:top, gap=4px)
     return handled
   end
+  m === nothing && return nothing
   m.kind == :spot && return handled
   x, y = v.box[1] + m.at[1], v.box[2] + m.at[2]
   spot = m.kind in (:bar, :cell, :unit, :key, :tile, :box) ? (x, y, m.at[3], m.at[4]) :
@@ -883,15 +949,15 @@ group_under_mouse(v::ChartView, w) = Charts.opens(v.marks, num(w.mouse[1]) - v.b
 # The window sends the release to the node that has the keyboard, so the chart takes the keyboard while the button is down.
 onkey(a::PlotArea, ev::KeyPress{Keys.mouse_left}) = begin
   v = a.of
-  if !(v.spec.kind in Charts.TREE_KINDS)
-    # A click on a name over the chart opens the card of its colours, when the mouse button comes up over it
-    p = unmodified(ev) ? pick_under_mouse(v, ev.window) : nothing
-    p === nothing && return nothing
+  # A click on a name over the chart, or on a key or a box that opens nothing, opens the card of its colours, when the
+  # mouse button comes up over it. The name of a group of a treemap chooses its colour, and the rest of its box opens it.
+  p = unmodified(ev) ? pick_under_mouse(v, ev.window) : nothing
+  if p !== nothing
     a.picks = p.colour
     click_starts!(a, ev)
     return handled
   end
-  path = group_under_mouse(v, ev.window)
+  path = v.spec.kind in Charts.TREE_KINDS ? group_under_mouse(v, ev.window) : nothing
   path === nothing && return nothing
   a.down, a.was, a.opens = true, ev.window.focus, path
   focus(a)
@@ -902,7 +968,7 @@ onkey(a::PlotArea, ev::KeyRelease{Keys.mouse_left}) = begin
     k, a.picks = a.picks, 0
     return click_ends!(a, ev) do
       p = pick_under_mouse(a.of, ev.window)
-      p !== nothing && p.colour == k && open_colours!(a.of, k, ev.window)
+      p !== nothing && p.colour == k && open_colours!(a.of, k, ev.window; at=p.at)
     end
   end
   a.down || return nothing
@@ -1151,9 +1217,10 @@ chart_html(e, v::ChartView) = begin
   isempty(d.problem) || return nothing
   wide = 720.0
   tall = v.spec.kind == :heatmap ? Charts.heat_tall(d, wide, chart_measure) : v.spec.kind == :sparkline ? Charts.spark_tall(d, wide) : num(plot_height(v))
-  picture = Charts.svg(Charts.plot(d, v.spec.kind, wide, tall, chart_measure), wide, tall, colours=css_colour.(SERIES_LIGHT),
+  paint = Charts.paint(v.spec, d, v.spec.kind)
+  picture = Charts.svg(Charts.plot(d, v.spec.kind, wide, tall, chart_measure; painted=keys(paint)), wide, tall, colours=css_colour.(SERIES_LIGHT),
                        ink="#2b2622", dim="#6b6259", line="#e6e0d0", surface="#fdfcf9", family="-apple-system, Helvetica, sans-serif",
-                       paint=Charts.paint(v.spec, d, v.spec.kind))
+                       paint=paint)
   title = isempty(v.spec.title) ? "" : "<p><strong>$(escape(v.spec.title))</strong></p>\n"
   "<div class=\"diagram\">\n$title$picture\n</div>"
 end

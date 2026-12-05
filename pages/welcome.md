@@ -840,7 +840,14 @@ A line in the block can say more. `show: Sales` draws only that column. `by: Mon
 
 Bars and lines have a name under them: the heading of the column whose words go under the bars, like Month above. A chart that draws one column has that column's name at the top of its numbers. `x: The month` and `y: Dollars` name the axes in other words, and `x: none` takes a name away. When every column of a table is numbers, the first column goes under the chart, like the years or the sizes along a line.
 
-Each column has a colour of its own, and so has each slice of a pie. To choose another, click a name over the chart, like Costs above. A card shows the chart's eight colours, and a picker for any other colour. The list of columns has the colour of each column too, and a click on it opens the same card. Ladder writes the colours in a line of the block, like `colours: Sales = green, Costs = #d9534f`. The chart's own colours have names: blue, orange, teal, yellow, pink, green, purple and red.
+Each column has a colour of its own, and so has each slice of a pie. To choose another, click a name over the chart, like Costs above. A card shows the chart's eight colours, and a picker for any other colour. The list of columns has the colour of each column too, and a click on it opens the same card. Ladder writes the colours in a line of the block, like `colours: Sales = green, Costs = #d9534f`. The chart's own colours have names: blue, orange, teal, yellow, pink, green, purple and red. Reset, at the top of the card, gives the column its first colour again.
+
+The other kinds of chart have colours to choose too:
+
+- A heatmap, a ridgeline, a violin chart and a box plot have one colour. Click the key of its shades to choose it.
+- A slope chart draws its rows in grey, and the row that went up the most in colour. Click the name of a row to give it a colour.
+- A treemap colours each region and all that's in it. Click the name of a region, or a box that opens nothing.
+- A sunburst and a doughnut colour the parts that they show. Click a name beside the rings.
 
 A heatmap shades a square for each number, darker for a bigger one. When the rows of the table are named by days, like 2026-10-05 or 5 Oct 2026, the heatmap is a calendar. It has a square for each day and a column for each week, from Monday at the top to Sunday at the bottom. The rows of one day add up, and the line over the calendar says what all the numbers come to. Days more than a year apart get a calendar for each year. Move the mouse over a square to see its day and its number. This one holds its own rows:
 

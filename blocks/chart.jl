@@ -33,6 +33,15 @@
 # click on a colour in the names over a chart chooses its colour, and writes
 # this line.
 #
+# A heatmap, a ridgeline, a violin chart and a box plot have one colour, with no
+# name: `colours: green`. A click on their key chooses it. A slope chart draws
+# its rows in ink, and the row that went up the most in colour: a colour with no
+# name is that row's, and a row's name gives it a colour of its own. A click on
+# the name of a row chooses it. A treemap, a sunburst and a doughnut colour
+# their parts by name, like `colours: Europe = blue`. A click on a name beside a
+# sunburst or a doughnut chooses its colour. So does a click on the name of a
+# group of a treemap, or on a box that opens nothing.
+#
 # The numbers come from a table of the page: a table, a spreadsheet or a
 # sheet. `from` names the heading that the table is under. Without it, the
 # chart draws the table that's nearest above it. A line that shows a CSV file
@@ -655,18 +664,45 @@ end
 "The place of the colour of row `i` of `d`: its place in the table"
 hue(d::Data, i::Integer) = isempty(d.colours) ? i : d.colours[i]
 
-"The kinds of chart that give each row a colour of its own. The others that have colours give each column one."
+"The kinds of chart that give each row a colour of its own"
 const ROW_COLOURED = (:pie, :waffle)
+
+"The kinds of chart that have one colour, as strong as their numbers are big"
+const ONE_COLOURED = (:heatmap, :ridgeline, :violin, :boxplot)
 
 """
 The place of each colour of a chart of `d` that's a `kind`, with the name of
-what has it: a column of bars, of lines or of sparklines, or a row of a pie or
-of a waffle. A `colours` line names them. A pie's Other has no colour of its
-own, and a kind whose colours say how big its numbers are has none.
+what has it: a column of bars, of lines or of sparklines, a row of a pie or of
+a waffle, or a part of a treemap, a sunburst or a doughnut. A `colours` line
+names them. A pie's Other has no colour of its own. A chart of one colour has
+one place, with no name, and so has the row of a slope chart that went up the
+most. Each row of a slope chart has a place of its own too, after it: see
+`slope`. A sunburst or a doughnut colours the parts of the group that it's open
+at, which `focus` leads to.
 """
-colour_names(d::Data, kind::Symbol) =
+colour_names(d::Data, kind::Symbol; focus=String[]) =
   kind in ROW_COLOURED ? [hue(d, i) => d.labels[i] for i in eachindex(d.labels) if hue(d, i) > 0] :
-  kind in (:bars, :lines, :sparkline) ? [j => s.name for (j, s) in enumerate(d.series)] : Pair{Int,String}[]
+  kind in (:bars, :lines, :sparkline) ? [j => s.name for (j, s) in enumerate(d.series)] :
+  kind in ONE_COLOURED ? [1 => ""] :
+  kind == :slope ? [1 => ""; [i + 1 => l for (i, l) in enumerate(d.labels)]] :
+  kind in TREE_KINDS ? tree_colours(d, kind, focus) : Pair{Int,String}[]
+
+"The place of the colour of each part of a treemap of `d`, or of a sunburst or a doughnut open at the group that `focus` leads to, with its name. See `painted!`."
+tree_colours(d::Data, kind::Symbol, focus) = begin
+  isempty(d.series) && return Pair{Int,String}[]
+  root = tree(d)
+  at, went = kind == :treemap ? (root, String[]) : opened(root, focus)
+  painted!(at, isempty(went))
+  [p.colour => p.name for p in at.parts if p.colour > 0]
+end
+
+"""
+The place among the chart's own colours of the colour that the place `k` of a
+chart of `kind` has when the `colours` line gives it none. It's 0 when that's
+none of them: a row of a slope chart is ink, and a place past the last of them
+is a shade of one.
+"""
+own_colour(kind::Symbol, k::Integer) = kind == :slope && k > 1 ? 0 : k <= length(PALETTE) ? Int(k) : 0
 
 """
 Which colour of the `colours` line of `c` each place of a chart of `d` that's
@@ -674,10 +710,10 @@ a `kind` has: its place in the line. A place that the line gives nothing to
 keeps the chart's own colour, so it isn't in here. The colours with no name go
 to the places that no name takes, in order.
 """
-givers(c::Chart, d::Data, kind::Symbol) = begin
+givers(c::Chart, d::Data, kind::Symbol; focus=String[]) = begin
   out = Dict{Int,Int}()
   isempty(c.colours) && return out
-  names = colour_names(d, kind)
+  names = colour_names(d, kind; focus)
   for (e, (name, _)) in enumerate(c.colours), (k, n) in names
     !isempty(name) && same(n, name) && (out[k] = e)
   end
@@ -689,25 +725,30 @@ givers(c::Chart, d::Data, kind::Symbol) = begin
 end
 
 "The colour that the `colours` line of `c` gives each place of a chart of `d` that's a `kind`, as the line writes it. See `givers`."
-paint(c::Chart, d::Data, kind::Symbol) = Dict{Int,String}(k => c.colours[e].second for (k, e) in givers(c, d, kind))
+paint(c::Chart, d::Data, kind::Symbol; focus=String[]) = Dict{Int,String}(k => c.colours[e].second for (k, e) in givers(c, d, kind; focus))
 
 """
 `c` with `word` as the colour of the place `k` of a chart of `d` that's a
-`kind`, where `name` has that colour. The colour that the place had from the
-`colours` line becomes `word`, with `name` before it, so it stays where it was
-in the line. With `word` nothing, the place has the chart's own colour again:
-the line no longer names it, and the line goes when it names nothing. A colour
-with no name, which a colour after it needs to keep its place, becomes the
-chart's own colour by its name instead.
+`kind`, where `name` has that colour. `focus` is as `colour_names` has it.
+The colour that the place had from the `colours` line becomes `word`, with
+`name` before it, so it stays where it was in the line. With `word` nothing,
+the place has the chart's own colour again: the line no longer names it, and
+the line goes when it names nothing. When that would move a colour with no
+name to another place, the place gets the chart's own colour by its name
+instead.
 """
-recoloured(c::Chart, d::Data, kind::Symbol, k::Integer, name::AbstractString, word) = begin
+recoloured(c::Chart, d::Data, kind::Symbol, k::Integer, name::AbstractString, word; focus=String[]) = begin
   out = deepcopy(c)
-  e = get(givers(c, d, kind), k, nothing)
+  e = get(givers(c, d, kind; focus), k, nothing)
   if word !== nothing
     e === nothing ? push!(out.colours, String(name) => String(word)) : (out.colours[e] = String(name) => String(word))
   elseif e !== nothing
-    own = k <= length(PALETTE) ? PALETTE[k] : nothing
-    if own === nothing || !any(p -> isempty(p.first), c.colours)
+    own = own_colour(kind, k) > 0 ? PALETTE[own_colour(kind, k)] : nothing
+    # A colour with no name goes to the first place that no name takes, so it moves when a place before it is let go.
+    # Taking out a colour with no name moves only those after it.
+    others = [i for (i, (n, _)) in enumerate(c.colours) if isempty(n) && i != e]
+    moves = isempty(c.colours[e].first) ? any(>(e), others) : !isempty(others)
+    if own === nothing || !moves
       deleteat!(out.colours, e)
     else
       out.colours[e] = c.colours[e].first => own
@@ -774,7 +815,7 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:key`: a row of the list beside a waffle, which the mouse can point at: its left, top, width and height. It draws nothing.
 - `:area`: the quiet fill under a sparkline: `points` is its outline. `at` is the box that it's in.
 - `:spot`: the band of a sparkline that stands for a row, which the mouse can point at: its left, top, width and height. It draws nothing.
-- `:pick`: a name over a chart, or beside a pie or a waffle, with the swatch of its colour: its left, top, width and height. A click on it chooses the colour at the place `colour`. It draws nothing.
+- `:pick`: a place that a click on chooses the colour at the place `colour`: a name over a chart, or beside a pie, a waffle or a sunburst, with the swatch of its colour, the key of a heatmap, a ridgeline, a violin chart or a box plot, the name of a row of a slope chart, or the name of a group of a treemap or a box that opens nothing (`style` `:tile`, whose mouse over it says its number). Its left, top, width and height. It draws nothing.
 
 Words with the `tone` `:colour` are in the mark's colour. A `:line` or a `:dot`
 with the style `:after` is pale: the part of a sparkline after the row that
@@ -868,16 +909,18 @@ The marks of a chart of `d` that's `wide` wide and `tall` tall. `kind` is
 `:bars`, `:lines`, `:pie`, `:heatmap`, `:ridgeline`, `:waffle` or `:slope`.
 `measure(text, size)` says how wide text is. `tab` is the view that a waffle
 or a slope chart shows: see `tabs`. `focus` names the group that a treemap, a
-sunburst or a doughnut is open at, and the groups that it's in.
+sunburst or a doughnut is open at, and the groups that it's in. `painted`
+holds the places that a `colours` line gives a colour, so that a slope chart
+draws those rows in colour: see `slope`.
 """
-plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=String[], at::Int=0) = begin
+plot(d::Data, kind::Symbol, wide::Real, tall::Real, measure; tab::Int=1, focus=String[], at::Int=0, painted=()) = begin
   (isempty(d.series) || isempty(d.labels)) && return Mark[]
   kind == :sparkline && return sparklines(d, wide, tall, measure; at)
   kind == :treemap && return treemap(d, wide, tall, measure; focus)
   kind in (:sunburst, :doughnut) && return sunburst(d, wide, tall, measure; focus, one=kind == :doughnut)
   if kind in (:waffle, :slope)
     tab = clamp(tab, 1, length(tabs(d, kind)))
-    return kind == :waffle ? waffle(d, tabs(d, kind)[tab][2][1], wide, tall, measure) : slope(d, tab, wide, tall, measure)
+    return kind == :waffle ? waffle(d, tabs(d, kind)[tab][2][1], wide, tall, measure) : slope(d, tab, wide, tall, measure; painted)
   end
   kind == :pie && return pie(d, wide, tall, measure)
   kind == :ridgeline && return ridgeline(d, wide, tall, measure; columns=tabs(d, kind)[clamp(tab, 1, length(tabs(d, kind)))][2])
@@ -1067,13 +1110,16 @@ grid_row(n::Int) = clamp(round(420 / n), 6.0, GRID_ROW)
 """
 The key of the shades of a heatmap whose numbers go from `lo` to `hi`: a square
 of each shade, with the least before them and the most after them. Its right
-end is at `right`, and its top at `top`.
+end is at `right`, and its top at `top`. A click on it chooses the colour.
 """
 heat_key(d::Data, lo::Real, hi::Real, right::Real, top::Real, measure) = begin
   most, least = amount(d, hi), amount(d, lo)
   x = right - measure(most, SMALL) - 6 - (LEVELS + 1) * 13
   marks = [Mark(:cell, (x + k * 13, top, 10, 10), colour=1, size=k / LEVELS) for k in 0:LEVELS]
   push!(marks, Mark(:words, (x - 6, top + 9, 0, 0), text=least, style=:end), Mark(:words, (right, top + 9, 0, 0), text=most, style=:end))
+  # A click on the key chooses the heatmap's colour
+  from = x - 6 - measure(least, SMALL) - 4
+  push!(marks, Mark(:pick, (from, top - 4, right + 4 - from, 18), colour=1))
   marks
 end
 
@@ -1310,7 +1356,8 @@ spread_words(d::Data, name::AbstractString, vs) =
 """
 The row over a ridgeline or a violin chart of `d` that's `wide` wide, with its
 words on the line `head`: `name` on the left, and on the right a key of what the
-strength of a colour says, where there's room for it.
+strength of a colour says, where there's room for it. A click on the key chooses
+the colour.
 """
 spread_head(d::Data, s, name::AbstractString, wide::Real, head::Real, measure) = begin
   marks = Mark[]
@@ -1320,6 +1367,8 @@ spread_head(d::Data, s, name::AbstractString, wide::Real, head::Real, measure) =
   from, to = amount(d, s.least), amount(d, s.greatest)
   k = wide - 14 - (measure("Median", SMALL) + 8 + measure(from, SMALL) + 6 + 5 * 13 - 3 + 6 + measure(to, SMALL))
   k > 12 + (isempty(up) ? 0.0 : measure(up, SMALL) + 16) || return marks
+  # A click on the key chooses the chart's colour
+  push!(marks, Mark(:pick, (k - 4, head - 13, wide - 14 - k + 8, 18), colour=1))
   push!(marks, Mark(:words, (k, head, 0, 0), text="Median", style=:start))
   k += measure("Median", SMALL) + 8
   push!(marks, Mark(:words, (k, head, 0, 0), text=from, style=:start))
@@ -1798,7 +1847,7 @@ places it moved are on the right. Names that would touch move apart, with a
 short line to their dot. The row that went up the most places has the
 chart's first colour, and the others are quiet.
 """
-slope(d::Data, tab::Int, wide::Real, tall::Real, measure) = begin
+slope(d::Data, tab::Int, wide::Real, tall::Real, measure; painted=()) = begin
   marks = Mark[]
   a, b = slope_ends(d, tab)
   a == b && return [Mark(:words, (wide / 2, tall / 2, 0, 0), text="A slope chart needs two columns of numbers.", style=:middle, size=12.0)]
@@ -1828,16 +1877,20 @@ slope(d::Data, tab::Int, wide::Real, tall::Real, measure) = begin
   star = best > 0 ? rows[findfirst(i -> moves[i] == best, rows)] : 0
   for (k, i) in enumerate(rows)
     y0, y1 = y(s0[i]), y(s1[i])
-    c = i == star ? 1 : 0
+    # A row that the `colours` line names is in its colour, at the place after its own. The row that went up the most is in the first colour.
+    c = i + 1 in painted ? i + 1 : i == star ? 1 : 0
     push!(marks, Mark(:rule, (x0 - 7, l0[k], x0 - 2, y0), style=:strong), Mark(:rule, (x1 + 2, y1, x1 + 7, l1[k]), style=:strong),
                  Mark(:line, (x0, y0, x1, y1), points=[(x0, y0), (x1, y1)], colour=c, style=:slope, label=i, series=a),
                  Mark(:dot, (x0, y0, 3.5, 0), colour=c, style=:slope, label=i, series=a),
                  Mark(:dot, (x1, y1, 3.5, 0), colour=c, style=:slope, label=i, series=a))
     wide0 = measure(first_words[i], 12.0)
-    push!(marks, Mark(:words, (x0 - 10, l0[k] + 4, 0, 0), text=first_words[i], style=:end, tone=c == 1 ? :strong : :ink, size=12.0, label=i, series=a),
-                 Mark(:words, (x0 - 18 - wide0, l0[k] + 4, 0, 0), text=fit(d.labels[i], x0 - 30 - wide0, measure, 12.0), style=:end,
-                      tone=c == 1 ? :ink : :dim, size=12.0, label=i, series=a),
-                 Mark(:words, (x1 + 10, l1[k] + 4, 0, 0), text=last_words[i], style=:start, tone=c == 1 ? :strong : :ink, size=12.0, label=i, series=a),
+    named = fit(d.labels[i], x0 - 30 - wide0, measure, 12.0)
+    # A click on a row's name chooses its colour
+    isempty(named) || push!(marks, Mark(:pick, (x0 - 18 - wide0 - measure(named, 12.0) - 4, l0[k] - 9, measure(named, 12.0) + 8, 18), colour=i + 1))
+    push!(marks, Mark(:words, (x0 - 10, l0[k] + 4, 0, 0), text=first_words[i], style=:end, tone=c > 0 ? :strong : :ink, size=12.0, label=i, series=a),
+                 Mark(:words, (x0 - 18 - wide0, l0[k] + 4, 0, 0), text=named, style=:end,
+                      tone=c > 0 ? :ink : :dim, size=12.0, label=i, series=a),
+                 Mark(:words, (x1 + 10, l1[k] + 4, 0, 0), text=last_words[i], style=:start, tone=c > 0 ? :strong : :ink, size=12.0, label=i, series=a),
                  Mark(:words, (x1 + 16 + measure(last_words[i], 12.0), l1[k] + 4, 0, 0), text=move_words(moves[i]), style=:start, label=i, series=a))
   end
   marks
@@ -2353,6 +2406,8 @@ tile!(marks, d::Data, p::Part, (x, y, w, h), name, whole, opens, strength, measu
   said = "$name:  $(amount(d, p.value, 1))  ·  $(percent(p.value, whole))"
   p.row > 0 && p.shade !== nothing && (said *= "  ·  $(d.series[2].name) $(amount(d, p.shade, 2))")
   push!(marks, Mark(:tile, (x, y, w, h), colour=p.colour, size=strength, style=:tile, label=p.row > 0 ? p.row : -1, series=1, text=said, path=opens))
+  # A click on a box that opens nothing chooses its colour. The mouse over it says its number, not what a click does.
+  opens === nothing && p.colour > 0 && push!(marks, Mark(:pick, (x, y, w, h), colour=p.colour, style=:tile))
   if h >= 22 && w >= 26
     title = fit(p.name, w - 14, measure, 12.0)
     isempty(title) || push!(marks, Mark(:words, (x + 7, y + 17, 0, 0), text=title, style=:start, tone=:ink, size=12.0))
@@ -2363,7 +2418,7 @@ tile!(marks, d::Data, p::Part, (x, y, w, h), name, whole, opens, strength, measu
   marks
 end
 
-"The name of the group `p` along the top of its box, and what its parts add up to at the right, where it fits"
+"The name of the group `p` along the top of its box, and what its parts add up to at the right, where it fits. A click on the name chooses its colour."
 heading(d::Data, p::Part, x, y, w, measure) = begin
   total = brief(d, p.value)
   room = w - 16 - measure(total, 12.0) - 10
@@ -2371,6 +2426,8 @@ heading(d::Data, p::Part, x, y, w, measure) = begin
   name = fit(p.name, both ? room : w - 16, measure, 12.0)
   marks = Mark[]
   isempty(name) || push!(marks, Mark(:words, (x + 8, y + 16, 0, 0), text=name, style=:start, tone=:strong, size=12.0))
+  # A click on the name chooses the group's colour. A click on the rest of its box opens it.
+  !isempty(name) && p.colour > 0 && push!(marks, Mark(:pick, (x + 4, y + 3, measure(name, 12.0) + 8, 18), colour=p.colour))
   both && push!(marks, Mark(:words, (x + w - 8, y + 16, 0, 0), text=total, style=:end, size=12.0))
   marks
 end
@@ -2533,6 +2590,7 @@ sunburst(d::Data, wide::Real, tall::Real, measure; focus=String[], one::Bool=fal
   y = cy - RING_KEY_ROW * (length(key.listed) + !isempty(key.more)) / 2
   for (q, name, share) in zip(key.listed, key.names, key.shares)
     push!(marks, Mark(:swatch, (x, y + 7, 10, 10), colour=q.colour))
+    q.colour > 0 && push!(marks, Mark(:pick, (x - 4, y + 3, 16 + measure(name, 12.0) + 8, 18), colour=q.colour))
     push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text=name, style=:start, tone=:ink, size=12.0))
     key.sharing && push!(marks, Mark(:words, (x + key.right, y + 16, 0, 0), text=share, style=:end, size=12.0))
     y += RING_KEY_ROW
