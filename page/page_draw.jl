@@ -40,11 +40,15 @@ export SELECTION_RADIUS, blocktype, corners, guide_under, nofile_view, rounded
 
 # --- drawing the text -----------------------------------------------------------------
 
-"The box of a to-do item: empty, or filled and ticked when the item is done"
+"""
+The box of a to-do item: empty, or filled and ticked when the item is done.
+The padding makes the tick fill the box's inside. Centred, it would stay at the
+top left, because UI.jl doesn't move a child 1px or less to centre it.
+"""
 todo_box(seg::Seg) = begin
   side = px(round(num(seg.face.size) * 0.82))
   box = seg.text == TODO_DONE ?
-    Box(fixed(side), height(side), radius(side * 0.22), Alignment.Center, justify=Alignment.Center, background(colours.accent),
+    Box(fixed(side), height(side), radius(side * 0.22), padding(side * 0.05), background(colours.accent),
         Icon("check", size=side * 0.9, color=colours.bg)) :
     Box(fixed(side), height(side), radius(side * 0.22), border(1.5px, :solid, colours.marker))
   Box(fixed(seg.w), Alignment.Start, box)
