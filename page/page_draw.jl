@@ -3,7 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath
 @use "../markdown" Kind Line callout
 @use "../markdown" COMMENT
 @use "../code/highlight" tokens
@@ -40,16 +40,28 @@ export SELECTION_RADIUS, blocktype, corners, guide_under, nofile_view, rounded
 
 # --- drawing the text -----------------------------------------------------------------
 
+# The tick of a done to-do item, in a square 16 wide: a line 1.67 thick with
+# round ends, 60% of the square across, with its middle at the square's middle
+const TODO_TICK = "M4.619 7.751L6.714 9.779L11.331 4.457A0.837 0.837 0 0 1 12.512 4.374A0.837 0.837 0 0 1 12.595 5.554L7.399 11.543A0.837 0.837 0 0 1 6.185 11.596L3.455 8.954A0.837 0.837 0 0 1 3.435 7.77A0.837 0.837 0 0 1 4.619 7.751Z"
+
+"The name of the tick's icon. It goes among UI.jl's icons the first time that it's asked for."
+todo_tick() = begin
+  kept = get(icon_cache, "todo-tick", nothing)
+  (kept === nothing || first(kept.paths).d != TODO_TICK) && (icon_cache["todo-tick"] = (paths=[SVGPath(d=TODO_TICK)], viewbox=(0f0, 0f0, 16f0, 16f0)))
+  "todo-tick"
+end
+
 """
 The box of a to-do item: empty, or filled and ticked when the item is done.
-The padding makes the tick fill the box's inside. Centred, it would stay at the
-top left, because UI.jl doesn't move a child 1px or less to centre it.
+The tick's icon is as big as the box and draws the tick in its middle. A smaller
+icon would stay at the top left, because UI.jl doesn't move a child 1px or less
+to centre it.
 """
 todo_box(seg::Seg) = begin
   side = px(round(num(seg.face.size) * 0.82))
   box = seg.text == TODO_DONE ?
-    Box(fixed(side), height(side), radius(side * 0.22), padding(side * 0.05), background(colours.accent),
-        Icon("check", size=side * 0.9, color=colours.bg)) :
+    Box(fixed(side), height(side), radius(side * 0.22), background(colours.accent),
+        Icon(todo_tick(), size=side, color=colours.bg)) :
     Box(fixed(side), height(side), radius(side * 0.22), border(1.5px, :solid, colours.marker))
   Box(fixed(seg.w), Alignment.Start, box)
 end
