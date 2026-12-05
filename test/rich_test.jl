@@ -513,23 +513,21 @@ end
   key(w, Keys.e, cmd)
   @test !e.plain
   frame(w)
-  # The bar shows a ladder. While the page is up, the ladder has no mark. Its tip says what a click does.
-  # An icon is in the button as the box that it draws in, and the box knows the icon that it came from
-  icons(node, out=String[]) = begin
-    (node isa K.GeometricUI && !(node isa K.Text)) || return out
-    hasproperty(node, :from) && node.from isa K.Icon && push!(out, node.from.name)
-    foreach(n -> icons(n, out), node.children)
+  # The bar shows a ladder. While the page is up, no rung of the ladder is coloured. Its tip says what a click does.
+  box_names(node, out=String[]) = begin
+    (node isa K.GeometricUI && hasproperty(node, :name)) || return out
+    push!(out, node.name)
+    foreach(n -> box_names(n, out), node.children)
     out
   end
-  picture() = icons(K.level_picture(e.nodes[:mode]))
-  @test picture() == ["ladder"]
+  picture() = box_names(K.level_picture(e.nodes[:mode]))
+  @test "Ladder" in picture() && !("Rung" in picture())
   @test K.tip(e.nodes[:mode]) == "Go down a level, to the symbols of the part with the caret  ⌘E"
   click(w, e.nodes[:mode])
   @test e.plain
   frame(w)
-  # While it's down, a mark points at the bottom rung of the ladder
-  @test picture() == ["ladder", "rung-mark"] && K.level_rung(e) == K.RUNGS
-  @test !isempty(K.icon_cache["rung-mark"].paths)   # UI.jl has no such mark among its icons, so Ladder gives it the shape
+  # While it's down, the bottom rung of the ladder is coloured
+  @test "Ladder" in picture() && "Rung" in picture() && K.level_rung(e) == K.RUNGS
   @test K.tip(e.nodes[:mode]) == "Go up a level, to the graphics that the symbols make  ⌘E"
   # The mouse is still over the picture, so the menu of the levels has dropped down from it. Its top row is where the picture was.
   click(w, e.nodes[K.LEVELS_KEY].stops[end])

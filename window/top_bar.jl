@@ -272,7 +272,7 @@ const LOCK_W = 26px   # how wide the lock is in the top bar
 const LOCK_SHAPES = ("M4.5 7H11.5A2 2 0 0 1 13.5 9V12.5A2 2 0 0 1 11.5 14.5H4.5A2 2 0 0 1 2.5 12.5V9A2 2 0 0 1 4.5 7ZM4.5 8A1 1 0 0 0 3.5 9V12.5A1 1 0 0 0 4.5 13.5H11.5A1 1 0 0 0 12.5 12.5V9A1 1 0 0 0 11.5 8Z",
                      "M4.5 7V5A3.5 3.5 0 0 1 11.5 5V7H10.5V5A2.5 2.5 0 0 0 5.5 5V7Z")
 
-"The name of the lock's icon. Its shapes go among UI.jl's icons the first time that it's asked for, as the mark beside a rung of the ladder does."
+"The name of the lock's icon. Its shapes go among UI.jl's icons the first time that it's asked for."
 lock_icon() = begin
   kept = get(icon_cache, "ladder-lock", nothing)
   (kept === nothing || [p.d for p in kept.paths] != collect(LOCK_SHAPES)) &&

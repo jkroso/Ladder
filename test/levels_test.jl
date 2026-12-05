@@ -52,8 +52,15 @@ icons(node, out=String[]) = begin
   foreach(n -> icons(n, out), node.children)
   out
 end
-"The picture that the top bar shows while the menu is closed"
-icon() = first(icons(K.describe(mode())))   # the ladder, before the mark beside a rung
+"Each box of the layout `n`, and of what's in it"
+laid_all(n, out=[]) = (push!(out, n); n isa K.ConcreteRect && foreach(c -> laid_all(c, out), n.children); out)
+"The rungs of the ladder in the top bar, from the top: how far the middle of each is from the top of the picture, and whether it's coloured"
+picture() = begin
+  laid = K.describe(K.describe(mode()), (K.MODE_W, 28px))
+  sort([(r.top + r.height / 2 - laid.top, r.height == 2px) for r in laid_all(laid) if r isa K.ConcreteRect && r.width == 8px])
+end
+"What the top bar shows while the menu is closed: \"ladder\" for a ladder with its rungs as far apart as the menu's are"
+icon() = first.(picture()) == [7px, 14px, 21px] ? "ladder" : nothing
 "The words in `node`'s layout"
 words(node, out=String[]) = (node isa K.Text ? push!(out, node.content) : node isa K.GeometricUI && foreach(n -> words(n, out), node.children); out)
 "The name in the row of level `i`"
@@ -80,8 +87,6 @@ laid_named(n, name) = begin
   end
   nothing
 end
-"Each box of the layout `n`, and of what's in it"
-laid_all(n, out=[]) = (push!(out, n); n isa K.ConcreteRect && foreach(c -> laid_all(c, out), n.children); out)
 "How far the middle of each rung of the ladder in the row of level `i` is from the top of the row, from the top"
 rungs(i) = begin
   laid = K.describe(K.describe(stop(i)), (rect(stop(i)).width, 28px))
@@ -89,8 +94,8 @@ rungs(i) = begin
 end
 "True when the tag in the row of level `i` is filled with the accent colour, as the tag of the window's level is"
 filled(i) = named(K.describe(stop(i)), "Tag").background.color == K.colours.accent
-"The rung of the ladder that the picture has a mark beside, counted from the top, or nothing when it has no mark"
-rung() = (r = named(K.describe(mode()), "Rung"); r === nothing ? nothing : K.level_rung(e))
+"The rung of the ladder in the top bar that's coloured, counted from the top, or nothing when none is"
+rung() = (r = findfirst(last.(picture())); r === nothing || @assert r == K.level_rung(e); r)
 "True while the menu is in the window, as it is while it closes"
 dropped() = any(p -> p.key == K.LEVELS_KEY, popups(w))
 "What the tooltip says, or nothing when there's none"
@@ -105,7 +110,7 @@ before() = rect(e.nodes[:levels_test])
 @testset "a page has two levels, and the menu has a row for each" begin
   @test slider() === nothing && !dropped() && icon() == "ladder"
   @test K.levels(e) == K.PAGE_LEVELS && K.level(e) == 2
-  # At the highest level, the ladder has no mark beside a rung
+  # At the highest level, no rung of the ladder is coloured
   @test rung() === nothing
   m, b = place(rect(mode())), place(before())
   @test b[1] + b[3] <= m[1]
@@ -140,7 +145,7 @@ before() = rect(e.nodes[:levels_test])
   click(middle(m))
   @test e.plain && K.level(e) == 1 && K.low(e) && w.focus === e
   @test slider() === l   # the mouse is still over it
-  # One level down is the lowest level of a page, so the mark is beside the ladder's bottom rung
+  # One level down is the lowest level of a page, so the ladder's bottom rung is coloured
   @test icon() == "ladder" && rung() == K.RUNGS
   @test K.stop_tip(e, 2) == "Go up a level, to the graphics that the symbols make  ⌘E" == K.tip(mode())
   @test K.stop_tip(e, 1) == "The window shows the symbols of the part with the caret"
@@ -216,8 +221,8 @@ end
   shot("levels-json-hex.png")
   # The words beside the picture are longer at one level than at another. The menu stays where it is, under the mouse.
   @test slider() === l && rect(stop(4)).top == rect(mode()).top && under(rect(stop(4)))
-  # The level is two rows down a menu of four, so the mark is two thirds of the way down the ladder
-  @test rung() == 4
+  # The level is between the highest and the lowest, so the middle rung is coloured
+  @test rung() == 2
   click(middle(rect(stop(1))))
   @test e.buf.view == :bits && K.level(e) == 1 && rung() == K.RUNGS
   # Each line has 6 bytes as bits, then the same bytes as characters
@@ -238,17 +243,13 @@ end
   click(middle(rect(stop(4))))
   @test e.buf.view == :text
   leave()
-  # Between the highest level and the lowest, the top bar shows the ladder, with the mark beside the rung of the level
+  # Between the highest level and the lowest, the top bar shows the ladder, with the rung of the level coloured
   @test slider() === nothing && icon() == "ladder" && rung() == 2
   shot("levels-json-rung.png")
-  # The mark is at the left of the ladder, level with the middle of the second rung from the top. In the picture
-  # laid out on its own, the mark is the first box that's 6 wide and 6 high: the icon in it is the same size.
-  sixes(n, out=[]) = (n isa K.ConcreteRect && n.width == 6px && n.height == 6px && push!(out, n);
-                      hasproperty(n, :children) && foreach(c -> sixes(c, out), n.children); out)
-  laid = K.describe(K.describe(mode()), (K.MODE_W, 28px))
-  mark = first(sixes(laid))
-  @test mark.left + mark.width <= laid.left + (K.MODE_W - 16px) / 2 + 4px && mark.top + mark.height / 2 == laid.top + (28px - 16px) / 2 + 5.5px
-  # At the lowest level, the mark is beside the bottom rung
+  # The coloured rung is 2 high, in the accent colour, as the menu's is
+  lit = named(K.describe(mode()), "Rung")
+  @test lit !== nothing && lit.background.color == K.colours.accent && picture()[2] == (14px, true)
+  # At the lowest level, the bottom rung is coloured
   K.file_level!(e, :bits); frames()
   @test K.level(e) == 1 && icon() == "ladder" && rung() == K.RUNGS
 end

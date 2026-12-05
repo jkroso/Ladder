@@ -51,15 +51,15 @@ astext() = (it = K.item(e, span()[1]); !(it.content isa K.Live))
 alone(s, t) = K.lowered(e) == (s, t) && first(e.layout).first == s && last(e.layout).last == t
 "True when the sidebar shows"
 sidebar() = any(n -> n.from isa K.Sidebar, K.describe(e).children[1].children)
-# An icon is in the button as the box that it draws in, and the box knows the icon that it came from
-icons(node, out=String[]) = begin
-  (node isa K.GeometricUI && !(node isa K.Text)) || return out
-  hasproperty(node, :from) && node.from isa K.Icon && push!(out, node.from.name)
-  foreach(n -> icons(n, out), node.children)
+"The names of the boxes in `node`'s layout"
+box_names(node, out=String[]) = begin
+  (node isa K.GeometricUI && hasproperty(node, :name)) || return out
+  push!(out, node.name)
+  foreach(n -> box_names(n, out), node.children)
   out
 end
-"True when the ladder in the top bar has a mark beside a rung, as it has under the highest level"
-marked() = "rung-mark" in icons(K.level_picture(e.nodes[:mode]))
+"True when a rung of the ladder in the top bar is coloured, as one is under the highest level"
+marked() = "Rung" in box_names(K.level_picture(e.nodes[:mode]))
 
 @testset "a click on the ladder while a sketch fills the window" begin
   s, t = span()

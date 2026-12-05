@@ -178,7 +178,7 @@ end
   action::Symbol = :none
   label::String = ""
 end
-"The ladder in the top bar, which goes up and down the levels that the window can show at. Under the highest level, it has a mark beside the rung of the window's level. While the mouse is over it, the menu of the levels drops down from it."
+"The ladder in the top bar, which goes up and down the levels that the window can show at. Under the highest level, the rung of the window's level is coloured. While the mouse is over it, the menu of the levels drops down from it."
 @def mutable struct Mode <: SemanticUI
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
   quiet::Bool = false

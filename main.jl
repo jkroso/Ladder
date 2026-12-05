@@ -99,8 +99,8 @@
 #   - Type in a line and it keeps its look: that's rich text. Press ⌘E, or
 #     click the ladder in the top bar, to go down a level: the part that the
 #     caret is in shows its markup. ⌘E again, or another click on the
-#     ladder, goes back up. Under the top level, a mark beside a rung of the
-#     ladder says how far down the window is: at the lowest level it's beside
+#     ladder, goes back up. Under the top level, a rung of the ladder is
+#     coloured, to say how far down the window is: at the lowest level it's
 #     the bottom rung. While the mouse is over the ladder, a menu drops down
 #     from it, with a row for each level that the window can show at, the
 #     highest at the top.

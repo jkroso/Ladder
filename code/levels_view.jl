@@ -4,9 +4,9 @@
 # symbols: the markup that the file holds. The high level is its graphics: what
 # the symbols make, like bold words, a table or a chart. The top bar of a
 # document has a ladder, which goes up and down those levels. At the highest
-# level it's a plain ladder. Under it, a mark beside a rung of the ladder says
+# level it's a plain ladder. Under it, a rung of the ladder is coloured, to say
 # how far down the window is: the lower the level, the lower the rung, and at
-# the lowest level the mark is beside the bottom rung. A click on the ladder
+# the lowest level it's the bottom rung. A click on the ladder
 # goes to the other level, and ⌘E does too. See "rich text and plain text"
 # above for what each level does. While a takeoff, a schedule or a sketch
 # fills the window, the click goes down to the lines that make it, and those
@@ -19,7 +19,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Colors: RGBA
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! sync_mouse! SVGPath Icon icon_cache popup! close_popup! popups
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! sync_mouse! popup! close_popup! popups
 @use "../markdown" words
 @use "../blocks/sheet" parts
 @use "../base" exports...
@@ -35,35 +35,11 @@
 
 export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
-       slide!, openness, drop!, short_name, menu_w, TAG_LINK, level_rung, rung_part, rung_mark, RUNGS, go!, plain!, low, block_lang, block_span, page_level!,
+       slide!, openness, drop!, short_name, menu_w, TAG_LINK, level_rung, rung_gap, rung_line, RUNGS, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
 const TITLE_ROOM = 160px   # the least room that the file's name keeps in the top bar of a narrow window
-
-"""
-The shape of the mark beside a rung of the ladder: a little triangle that
-points right, at the rung, in a square 6 wide. Its point is in the square's
-middle, from top to bottom.
-"""
-const RUNG_MARK = ("M1 0.5L5.5 3L1 5.5Z",)
-
-"""
-The name of the icon of the mark beside a rung of the ladder. UI.jl has no
-such icon, so the mark's shape goes among UI.jl's icons the first time that
-it's asked for. It goes there again when the shape there isn't this one: an
-app that loads this file again keeps UI.jl's icons, and with them the shape
-that the file had before.
-"""
-rung_mark() = own_icon!("rung-mark", RUNG_MARK, 6f0)
-
-"Put the icon `name` with the shapes `paths`, drawn in a square `side` wide, among UI.jl's icons, unless it's there with these shapes already. Returns `name`."
-own_icon!(name, paths, side=16f0) = begin
-  kept = get(icon_cache, name, nothing)
-  (kept === nothing || [p.d for p in kept.paths] != collect(paths)) &&
-    (icon_cache[name] = (paths=[SVGPath(d=d) for d in paths], viewbox=(0f0, 0f0, side, side)))
-  name
-end
 
 describe(m::Mode) = begin
   ishovered(m) || (m.quiet = false)
@@ -75,46 +51,50 @@ end
 mode_tall(m::Mode) = crumb_in_page(editor(m)) ? m.tall : 28px
 
 """
-The picture that `m` shows in the top bar: the ladder. Under the highest
-level, it has a mark beside the rung of the level that the window is at: see
-`level_rung`. At the highest level it has none.
+The picture that `m` shows in the top bar: a ladder of `RUNGS` rungs, drawn
+as the menu's ladder is, with the same fine lines as far apart. Its rails run
+on 3px past the top rung and the bottom rung. Under the highest level, the
+rung of the level that the window is at is coloured, as the menu colours the
+rung of that level: see `level_rung`. At the highest level none is.
 """
 level_picture(m::Mode) = begin
   e = editor(m)
   tall = mode_tall(m)
-  # The ladder is drawn for a square 16 wide, so at this size its lines are on whole pixels
-  picture = Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
-                Icon("ladder", size=16px, color=colours.dim))
-  Stack(width(MODE_W), height(tall), Alignment.Start, name=low(e) ? "Plain text" : "Rich text", picture,
-    (low(e) ? (rung_part(level_rung(e), tall),) : ())...)
+  now = low(e) ? level_rung(e) : 0
+  ladder = Stack(width(MODE_W), height(tall), Alignment.Center, name="Ladder",
+    Box(width(MODE_W), height((RUNGS - 1) * rung_gap(tall) + 6px), rails(colours.dim)),
+    (rung_line(r == now, (r - (RUNGS + 1) / 2) * rung_gap(tall)) for r in 1:RUNGS)...)
+  Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
+      name=low(e) ? "Plain text" : "Rich text", ladder)
 end
 
-const RUNGS = 5   # how many rungs UI.jl's ladder has
+const RUNGS = 3   # how many rungs the ladder in the top bar has
+
+"How far apart the rungs of the ladder are, in the top bar and in the menu, where a row is `tall` high: a quarter of a row"
+rung_gap(tall) = tall / 4
 
 """
-The rung of the ladder that the window's level is at, counted from the top:
-1 at the highest level, and `RUNGS`, the bottom rung, at the lowest. The
-levels between them are spread over the rungs between, so the mark is as far
-down the ladder as the level's row is down the menu. The highest level has no
-mark, so the mark is never beside the top rung.
+A rung of the ladder, `y` under the middle of the room that it's in. It's as
+wide as the rails are apart, from the outside of one to the outside of the
+other. It's 1 high, in the colour of the rails, or darker while `over`, the
+mouse is over its row. The rung of the window's level, `lit`, is 2 high, in
+the accent colour.
+"""
+rung_line(lit, y=0px; over=false) =
+  Box(width(8px), height(lit ? 2px : 1px), offset_y=y, name=lit ? "Rung" : "",
+      background(lit ? colours.accent : over ? colours.ink : colours.dim))
+
+"""
+The rung of the ladder in the top bar that the window's level is at, counted
+from the top: 1 at the highest level, and `RUNGS`, the bottom rung, at the
+lowest. The levels between them are spread over the rungs between, so the
+coloured rung is as far down the ladder as the level's row is down the menu.
+The highest level has no coloured rung, so the top rung is never coloured.
 """
 level_rung(e) = begin
   n, now = length(levels(e)), level(e)
   now >= n && return 1
   clamp(1 + round(Int, (n - now) * (RUNGS - 1) / (n - 1)), 2, RUNGS)
-end
-
-"""
-The mark beside rung `r` of the ladder in a picture that's `tall` high. The
-ladder is in the picture's middle, 16 wide and high. Its rails are 4 and 12
-from its left, and rung `r` is a line 1 high whose middle is `3r - 0.5` from
-its top. So the mark's point is 1.5 to the left of the left rail, level with
-the middle of the rung.
-"""
-rung_part(r, tall) = begin
-  top = (tall - 16px) / 2 + 3px * r - 0.5px - 3px   # the mark is 6 high, with its point in its middle
-  left = (MODE_W - 16px) / 2 + 4px - 1.5px - 5.5px   # its point is 5.5 from its left
-  Box(width(6px), height(6px), offset_x=left, offset_y=top, name="Rung", Icon(rung_mark(), size=6px, color=colours.accent))
 end
 
 cursor(::Mode) = :hand
@@ -456,13 +436,11 @@ describe(s::Stop) = begin
   above, below = s.level == n ? tall / 2 - 7px : 0px, s.level == 1 ? tall / 2 - 7px : 0px
   # The rungs with no tag, from the middle of the row. A row under the top one has the rung on its top edge and
   # the one between that and its own rung, and a row over the bottom one has the one under its own rung.
-  between = Any[k * tall / 4 for k in (s.level < n ? (-2, -1) : ())]
-  s.level > 1 && push!(between, tall / 4)
-  # A rung is as wide as the rails are apart, from the outside of one to the outside of the other, as in the picture
+  between = Any[k * rung_gap(tall) for k in (s.level < n ? (-2, -1) : ())]
+  s.level > 1 && push!(between, rung_gap(tall))
   rung = Stack(width(MODE_W), height(tall), Alignment.Center,
     Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
-    (Box(width(8px), height(1px), offset_y=y, background(colours.dim)) for y in between)...,
-    Box(width(8px), height(here ? 2px : 1px), background(here ? colours.accent : over ? colours.ink : colours.dim)))
+    (rung_line(false, y) for y in between)..., rung_line(here, over=over))
   weight = here ? "Medium" : ""
   tag = Box(width(tag_w(words, weight)), height(TAG_H), radius(TAG_H / 2), Alignment.Center, TAG_SHADOW, name="Tag",
             background(here ? colours.accent : over ? colours.hover : colours.float), border(1px, :solid, here ? colours.accent : colours.line),
