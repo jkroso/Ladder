@@ -2,6 +2,7 @@
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe hide_titlebar! place_window_buttons!
+@use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "../base" exports...
 @use "../cad/design_view" exports...
 @use "./showed_before" exports...
@@ -46,7 +47,7 @@ quit_place(e) = begin
   p = place_now(e)
   path = isempty(p.path) ? e.folder : p.path
   ispath(path) || return nothing
-  (; p..., path, folder=e.folder, tabs=filter(ispath, tabs(e)))
+  (; p..., path, folder=e.folder, tabs=String[tab_path(t) for t in tabs(e) if t.path isa FSPath && ispath(t.path)])
 end
 
 "Write where the window of `e` is into the place file, for the next time Ladder opens. A place that's nowhere leaves the file as it was."
@@ -90,7 +91,7 @@ end
 "An editor at the place `p` that `take_place!` gave: its file, or its folder in the page, its tabs, and the folder that its sidebar listed"
 place_editor(p) = begin
   e = blank_editor()
-  append!(tabs(e), p.tabs)   # the file of the place has a tab among them, or gets one at the bottom
+  append!(tabs(e), Tab(t) for t in p.tabs)   # the file of the place has a tab among them, or gets one at the bottom
   isdir(p.path) ? open_folder!(e, p.path) : open!(e, p.path)
   isdir(p.folder) && e.folder != p.folder && go_folder!(e, p.folder)
   e

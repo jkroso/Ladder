@@ -71,7 +71,7 @@ toggle_settings!(e) = begin
   s === nothing || return (front!(window_of(s)); e)
   s = build_editor(settings_page())
   s.settings = true
-  empty!(tabs(s))   # the settings window has no tabs, and its first page got one before it was the settings window
+  clear_tabs!(s)   # the settings window has no tabs, and its first page got one before it was the settings window
   same_settings!(s, e)
   s.remember = e.remember
   s.panel = false

@@ -8,6 +8,8 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme light describe rect TextInput
 @use "./markdown" Cell Line words
 @use "./blocks/spreadsheet" Value
+@use "github.com/jkroso/URI.jl" URI
+@use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use "./look" exports...
 @use "./shared" SyncDict
@@ -30,7 +32,7 @@ export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Documen
        GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, Rect, TranscriptButton,
        FileCheck, DesignSheet, FolderPage, SourceChooser, SearchView, SearchChoice, ChoiceMenu, ChoiceRow,
        editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, BUTTONS, AgentKind, WebFolder, WebPage,
-       PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, FileBlock, Things, each_thing, CodePicker,
+       PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
        Ties, ties, host!, shown_span, span!, WindowParts, window_parts, WindowModules, window_modules, BarSpace, bar_space,
        NextFrame, next_frame, one_more_frame!
 
@@ -858,9 +860,8 @@ end
 
 """
 The agent's pane of a window: the session, the words that you type, and what
-it keeps between frames. `follow` is true while the newest words stay in sight. `was` is how
-the window was before agent mode, to put it back. `open` holds each run of
-steps that a click opened, by the place of its first step.
+it keeps between frames. `follow` is true while the newest words stay in sight.
+`open` holds each run of steps that a click opened, by the place of its first step.
 """
 @def mutable struct AgentPane <: SemanticUI
   session::Any = nothing
@@ -870,7 +871,6 @@ steps that a click opened, by the place of its first step.
   follow::Bool = true
   put::px = 0px                # how far the pane was scrolled when it was last drawn
   seen::Int = -1               # the version of the session that the window last drew
-  was::Any = nothing
   open::Set{Int} = Set{Int}()
   error::String = ""           # why the session couldn't start, or ""
   file::String = ""            # the file that keeps the session, when the pane is a session's file in the page: see "a session's file"
@@ -878,6 +878,30 @@ steps that a click opened, by the place of its first step.
   wrote::Float64 = 0.0         # when the file was last written
   stamp::Float64 = 0.0         # when the file last changed, as Ladder read it or wrote it
 end
+
+"An open tab in a window: its address (`FSPath` for a local file or folder, `URI` for a web page, or `nothing` for a new tab), and its agent mode pane once created"
+@def mutable struct Tab
+  path::Union{Nothing,FSPath,URI} = nothing
+  agent::Union{Nothing,AgentPane} = nothing
+end
+
+"The typed address for a tab: `nothing` for \"\", `URI` for an http(s) URL, or `FSPath` for a local path"
+tab_target(s::AbstractString) = isempty(s) ? nothing : occursin(r"^https?://[^/\s]"i, s) ? URI(s) : FSPath(s)
+tab_target(p::Union{Nothing,FSPath,URI}) = p
+
+"The string path of a tab or its typed address, preserving a root `/` on an http(s) URI"
+tab_path(::Nothing) = ""
+tab_path(p::FSPath) = string(p)
+tab_path(u::URI) = begin
+  s = string(u)
+  string(u.path) == "/" || return s
+  k = findfirst(c -> c == '?' || c == '#', s)
+  k === nothing ? s * "/" : s[1:prevind(s, k)] * "/" * s[k:end]
+end
+tab_path(t::Tab) = tab_path(t.path)
+
+Tab(p::AbstractString; agent=nothing) = Tab(path=tab_target(p), agent=agent)
+Tab(p::Union{FSPath,URI}; agent=nothing) = Tab(path=p, agent=agent)
 
 "A block that a file defines: what the file's function made of the lines of the block"
 @def mutable struct FileBlock <: SemanticUI

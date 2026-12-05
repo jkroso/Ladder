@@ -229,7 +229,7 @@ closed files don't stay resident forever.
 """
 spare_flows!(e) = begin
   length(e.flows) > 4000 || return e
-  live = Set{String}(tabs(e))
+  live = Set{String}(tab_paths(e))
   isempty(e.buf.path) || push!(live, e.buf.path)
   keep_key(k) = k isa Tuple && (
     (length(k) >= 2 && k[2] isa String && k[2] in live) ||

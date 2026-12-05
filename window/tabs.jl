@@ -5,13 +5,14 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip
 @use Colors: RGBA
 @use Skia
-@use "../agent/session" PAINTING_PICTURE
+@use "../agent/session" PAINTING_PICTURE close!
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use "./top_bar" bar_tint
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "github.com/jkroso/UI.jl/Interface/abstract" UI
 @use "../files/remote" => Remote
 @use "../term/view" => Terms
+@use "github.com/jkroso/URI.jl" URI
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject
 @use "../base" exports...
@@ -26,7 +27,7 @@
 @use "../folders/git_marks" git_top
 @use "../folders/file_changes" exports...
 
-export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!,
+export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
        drop_gone_tabs!, fill_tabs!, focus_panel!, new_tab, new_tab!, own_scroll!, own_side_menu,
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
        tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
@@ -80,7 +81,7 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
 
 "What a window keeps of its tabs between frames"
 @def mutable struct TabsState
-  open::Vector{String} = String[]                   # the files that have a tab, in the order that they opened
+  open::Vector{Tab} = Tab[]                         # the tabs that are open, in the order that they opened
   twins::Set{String} = Set{String}()                # the names that two tabs have: see `tab_folder`
   keys_since::Union{Nothing,Float64} = nothing      # when ⌘ started to be held by itself, or nothing while it isn't
   keys_shown::Bool = false                          # the first nine tabs show their keys, like ⌘1
@@ -106,8 +107,50 @@ end
   least::px = 0px       # how wide it stays while the sidebar is closed
 end
 
-"The files that are open in the window of `e`, as tabs at the top of the sidebar, in the order that they opened"
+"The tabs that are open in the window of `e`, at the top of the sidebar, in the order that they opened"
 tabs(e) = state_of(e, TabsState).open
+
+"The open tab whose address matches `path`, or nothing"
+tab_at(e, path) = (target = tab_target(path); target === nothing ? nothing : (i = findfirst(t -> t.path == target, tabs(e)); i === nothing ? nothing : tabs(e)[i]))
+
+"True when the window of `e` has an open tab for `path`"
+has_tab(e, path) = tab_at(e, path) !== nothing
+
+"The string paths of the open tabs of the window of `e`, in order"
+tab_paths(e) = String[tab_path(t) for t in tabs(e)]
+
+"The open tab that currently shows in the window of `e`, including a ⌘T New Tab, or nothing"
+active_tab(e) = (e = top_editor(e); new_tab(e) ? state_of(e, NewTab).tab : tab_at(e, e.buf.path))
+
+"Every `Tab` of the window of `e`, including a ⌘T New Tab when open"
+all_tabs(e) = (nt = state_of(e, NewTab).tab; nt === nothing ? tabs(e) : Tab[tabs(e)...; nt])
+
+"End the agent mode session of tab `t`, if it has one"
+close_tab_agent!(t::Tab) = begin
+  p = t.agent
+  p isa AgentPane && p.session !== nothing && close!(p.session)
+  t.agent = nothing
+  nothing
+end
+
+"Close every tab's agent mode session and remove all tabs of the window of `e`"
+clear_tabs!(e) = begin
+  for t in tabs(e)
+    close_tab_agent!(t)
+  end
+  empty!(tabs(e))
+  e
+end
+
+"Close and remove every tab of the window of `e` whose local path is inside `path`"
+close_tabs_inside!(e, path) = begin
+  ts = tabs(e)
+  for t in ts
+    inside_path(tab_path(t), path) && close_tab_agent!(t)
+  end
+  filter!(t -> !inside_path(tab_path(t), path), ts)
+  ts
+end
 
 """
 True when the page at `path` gets a tab: any file, folder, new page, or page
@@ -129,18 +172,29 @@ tab.
 """
 add_tab!(e) = begin
   path = e.buf.path
-  ((issettings(e) && isempty(tabs(e))) || path in tabs(e)) && return e
+  ((issettings(e) && isempty(tabs(e))) || has_tab(e, path)) && return e
   s = state_of(e, InTab)
-  i = isempty(s.into) || path == s.into ? nothing : findfirst(==(s.into), tabs(e))
+  i = isempty(s.into) || path == s.into ? nothing : findfirst(t -> tab_path(t) == s.into, tabs(e))
   # A step back or forward only undoes or does again a change of page in the tab
   i !== nothing && s.step && get(s.came, s.into, "") != path && get(s.came, path, "") != s.into && (i = nothing)
   if i !== nothing && tabbable(path)
-    tabs(e)[i] = path
+    tabs(e)[i].path = tab_target(path)
     s.step || (s.came[path] = s.into)
     s.into = path   # a page that it opens in turn, as a blog's folder opens its Readme, takes the same tab
     return e
   end
-  tabbable(path) && push!(tabs(e), path)
+  if tabbable(path)
+    nt = state_of(e, NewTab)
+    if nt.open && nt.tab !== nothing
+      t = nt.tab
+      t.path = tab_target(path)
+      nt.tab = nothing
+      nt.open = false
+      push!(tabs(e), t)
+    else
+      push!(tabs(e), Tab(path))
+    end
+  end
   e
 end
 
@@ -165,7 +219,7 @@ end
 
 "Drop unmodified buffers, cached layouts, and per-file viewer nodes for a closed tab `path`"
 evict_closed!(e, path) = begin
-  (isempty(path) || path == e.buf.path || path in tabs(e)) && return nothing
+  (isempty(path) || path == e.buf.path || has_tab(e, path)) && return nothing
   b = get(e.buffers, path, nothing)
   b !== nothing && !dirty(b) && delete!(e.buffers, path)
   objs = get(e.nodes, :tab_objects, nothing)
@@ -187,10 +241,12 @@ end
 "Close the tabs of files that have gone from the Mac and that the window has no page of, as when another app deleted one"
 drop_gone_tabs!(e) = begin
   ts = tabs(e)
-  gone = String[p for p in ts if !(p == e.buf.path || isremote(p) || showable(e, p) || isdir(p))]
+  gone = Tab[t for t in ts if (p = tab_path(t); !(p == e.buf.path || t.path isa URI || showable(e, p) || isdir(p)))]
   isempty(gone) && return ts
-  filter!(p -> !(p in gone), ts)
-  for p in gone
+  filter!(t -> !(t in gone), ts)
+  for t in gone
+    p = tab_path(t)
+    close_tab_agent!(t)
     forget_preview!(e, p)
     evict_closed!(e, p)
   end
@@ -206,16 +262,18 @@ last. It's nothing when no other tab is open.
 tab_after_close!(e) = begin
   drop_gone_tabs!(e)
   ts = tabs(e)
-  i = findfirst(==(e.buf.path), ts)
+  target = tab_target(e.buf.path)
+  i = target === nothing ? nothing : findfirst(t -> t.path == target, ts)
   if i === nothing
     isempty(ts) && return nothing
-    j = findlast(in(ts), e.back)
-    return j === nothing ? ts[end] : e.back[j]
+    j = findlast(p -> has_tab(e, p), e.back)
+    return j === nothing ? tab_path(ts[end]) : e.back[j]
   end
   closed = ts[i]
   deleteat!(ts, i)
-  forget_preview!(e, closed)
-  isempty(ts) ? nothing : ts[min(i, end)]
+  close_tab_agent!(closed)
+  forget_preview!(e, tab_path(closed))
+  isempty(ts) ? nothing : tab_path(ts[min(i, end)])
 end
 
 """
@@ -224,7 +282,14 @@ file closes as ⌘W closes it, and the tab under it shows.
 """
 close_tab!(e, path) = begin
   path == e.buf.path && return (close_file!(e); nothing)
-  filter!(!=(path), tabs(e))
+  ts = tabs(e)
+  target = tab_target(path)
+  i = target === nothing ? nothing : findfirst(t -> t.path == target, ts)
+  if i !== nothing
+    closed = ts[i]
+    deleteat!(ts, i)
+    close_tab_agent!(closed)
+  end
   forget_preview!(e, path)
   evict_closed!(e, path)
   nothing
@@ -233,13 +298,22 @@ end
 "Whether ⌘T opened a new tab in the window that no file has taken yet: see `new_tab`"
 @def mutable struct NewTab
   open::Bool = false
+  tab::Union{Nothing,Tab} = nothing
 end
 
 "True while the window shows the new tab that ⌘T opened, with no file in it yet"
 new_tab(e) = state_of(e, NewTab).open && nofile(e)
 
 "The window of `e` has no new tab any more: a file took its place, or it closed"
-no_new_tab!(e) = (state_of(e, NewTab).open = false; e)
+no_new_tab!(e) = begin
+  nt = state_of(e, NewTab)
+  if nt.tab !== nothing
+    close_tab_agent!(nt.tab)
+    nt.tab = nothing
+  end
+  nt.open = false
+  e
+end
 
 """
 Open a new tab, at the bottom of the tabs, and the file finder, to find the
@@ -250,7 +324,9 @@ new_tab!(e) = begin
   e = top_editor(e)
   issettings(e) && return e
   nofile(e) || show_no_file!(e)
-  state_of(e, NewTab).open = true
+  nt = state_of(e, NewTab)
+  nt.tab === nothing && (nt.tab = Tab())
+  nt.open = true
   open_finder!(e)
   e
 end
@@ -259,17 +335,17 @@ end
 show_tab!(e, n) = begin
   e = top_editor(e)
   drop_gone_tabs!(e)
-  n <= length(tabs(e)) && choose_tab!(e, tabs(e)[n])
+  n <= length(tabs(e)) && choose_tab!(e, tab_path(tabs(e)[n]))
   nothing
 end
 
 "The tabs' rows, by the path of each one's file: the tabs, and \"\" for a new tab that shows"
-tab_rows(e) = new_tab(e) ? [tabs(e); ""] : tabs(e)
+tab_rows(e) = new_tab(e) ? [tab_paths(e); ""] : tab_paths(e)
 
 "Show the file of the tab at `path`, and give the text the keyboard. A tab whose file has gone closes."
 choose_tab!(e, path) = begin
   drop_gone_tabs!(e)
-  path in tabs(e) && path != e.buf.path && show_tab_page!(e, path)
+  has_tab(e, path) && path != e.buf.path && show_tab_page!(e, path)
   focus(e)
   nothing
 end
@@ -834,7 +910,8 @@ tab_keys(e, path) = state_of(e, TabsState).keys_shown ? tab_key(e, path) : ""
 
 "The keys that show the tab of the file at `path`, like ⌘1, or \"\" for a tab after the ninth"
 tab_key(e, path) = begin
-  n = findfirst(==(path), tabs(e))
+  target = tab_target(path)
+  n = target === nothing ? nothing : findfirst(t -> t.path == target, tabs(e))
   (n === nothing || n > 9) ? "" : String(strip(hint(e, Symbol(:tab_, n))))
 end
 
@@ -858,11 +935,19 @@ or U. A terminal's tab has a ring that turns while its shell runs a command,
 and none while the shell waits for one. The dots come after these: see `tab_dots`.
 """
 tab_marks(e, path) = begin
-  (isempty(path) || isremote(path)) && return ()
+  isempty(path) && return ()
+  t = tab_at(e, path)
+  pane = t === nothing ? nothing : t.agent
+  agent_working = pane isa AgentPane && pane.session !== nothing && pane.session.busy
+  if isremote(path)
+    agent_working || return ()
+    redraw_in!(e, SPIN_FRAME)
+    return (Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, Spinner(size=11px)),)
+  end
   o = tab_object(e, path)
   v = get(e.nodes, (:term, path), nothing)
   talk = get(e.nodes, (:chat, path), nothing)   # a session's tab has the ring while its agent works
-  working = (v !== nothing && Terms.busy(v)) || (talk isa AgentPane && talk.session !== nothing && talk.session.busy)
+  working = (v !== nothing && Terms.busy(v)) || (talk isa AgentPane && talk.session !== nothing && talk.session.busy) || agent_working
   working && redraw_in!(e, SPIN_FRAME)   # the ring turns
   ((o isa FSObject ? entry_marks(e, o) : ())...,
    (working ? (Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, Spinner(size=11px)),) : ())...)
@@ -896,7 +981,6 @@ that shows. Tabs whose files have gone close, once a second.
 fill_tabs!(e, tree) = begin
   s = state_of(e, TabsState)
   time() - s.checked > 1 && (drop_gone_tabs!(e); s.checked = time())
-  ts = tabs(e)
   rows = tab_rows(e)
   # A row made before tabs were two lines tall is made again
   same = true
@@ -932,8 +1016,8 @@ find_twins!(e) = begin
   s = state_of(e, TabsState)
   empty!(s.twins)
   seen = Set{String}()
-  for p in tabs(e)
-    n = tab_name(p)
+  for t in tabs(e)
+    n = tab_name(tab_path(t))
     n in seen ? push!(s.twins, n) : push!(seen, n)
   end
   s.twins
@@ -1089,7 +1173,7 @@ width keeps the top of it. Only a page with a tab gets one.
 keep_preview!(e) = begin
   path = e.buf.path
   w = window_of(e)
-  (w === nothing || isempty(path) || !(path in tabs(e)) || state_of(e, TabPreviews).laid != path) && return nothing
+  (w === nothing || isempty(path) || !has_tab(e, path) || state_of(e, TabPreviews).laid != path) && return nothing
   laid = scene(w)
   laid === nothing && return nothing
   left, room = page_span(e)
@@ -1154,7 +1238,7 @@ Make the rows of the list that ⌥Tab drops down match the tabs. The shaded row
 stays on its tab while that tab is there. The pictures of tabs that closed go.
 """
 fill_drop!(e, tree) = begin
-  ts = tabs(e)
+  ts = tab_paths(e)
   kept = state_of(e, TabPreviews).kept
   for p in collect(kept)
     p in ts || (forget_image!(preview_key(p)); delete!(kept, p))

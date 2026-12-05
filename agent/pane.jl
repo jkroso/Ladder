@@ -117,8 +117,11 @@ pane_style!(sub, e; own=false) = begin
 end
 
 "True when some line that `sub` laid out has the page's colour of text, and not the pane's: it was laid out while the page's colours were in use"
-page_inked(sub) = PAGE_KEPT.ink != colours.ink &&
-  any(it -> it.content isa Flow && any(vl -> any(seg -> seg.face.color == PAGE_KEPT.ink, vl.segs), it.content.lines), sub.layout)
+page_inked(sub) = begin
+  PAGE_KEPT.ink != colours.ink || return false
+  ink = RGBA{Float64}(PAGE_KEPT.ink)   # a line's colour has an alpha, and the theme's has none, so they're compared as a line's
+  any(it -> it.content isa Flow && any(vl -> any(seg -> seg.face.color == ink, vl.segs), it.content.lines), sub.layout)
+end
 
 """
 Lay out the text of the editor `sub` of a part of the agent's pane, as wide
@@ -901,7 +904,7 @@ end
 
 drawing_agent_ready(e::Editor) = begin
   agent_shows(e) || return :off
-  p = state_of(e, AgentMode).pane
+  p = current_agent_pane(e)
   p isa AgentPane || return :off
   s = p.session
   s === nothing && return :idle
@@ -1149,7 +1152,10 @@ slash_tick!(p::AgentPane, e) = begin
   k = menu.open ? findfirst(q -> q.key == SLASH_MENU && q.content === menu, popups(w)) : nothing
   r = rect(pane_slot(p))
   if isempty(rows) || r === nothing
-    menu.open && (close_popup!(w, SLASH_MENU); menu.open = false)
+    if menu.open
+      k === nothing || close_popup!(w, SLASH_MENU)
+      menu.open = false
+    end
   elseif k === nothing
     # It's beside the slot's place, not the slot: the words in the slot are a part of the pane, so a list beside the slot itself would count as hidden.
     # It stands on the slot's top line, so the two are one shape.
@@ -1540,21 +1546,43 @@ new_session!(p::AgentPane) = begin
   nothing
 end
 
-"End the session of the window of `e`: the window has closed"
+"End every agent mode session of the window of `e`: the window has closed"
 close_agent!(e) = begin
-  p = state_of(e, AgentMode).pane
-  p isa AgentPane && p.session !== nothing && close!(p.session)
+  for p in agent_panes(e)
+    p.session !== nothing && close!(p.session)
+  end
+  for t in all_tabs(e)
+    t.agent = nothing
+  end
+  state_of(e, AgentMode).pane = nothing
   nothing
 end
 
 """
-Give the task that reads what the agent prints its turn, and draw the window
-again when the session of the window of `e` has something new. While the
-agent works, that's twenty times a second.
+Give the tasks that read what each tab's agent prints their turn, and draw the
+window again when any session of the window of `e` has something new. While an
+agent works, that's twenty times a second. Also releases focus and menus from
+hidden tabs' panes.
 """
 session_tick!(e) = begin
-  p = state_of(e, AgentMode).pane
-  p isa AgentPane && pane_tick!(p, e)
+  shown = agent_shows(e) ? current_agent_pane(e) : nothing
+  chat_p = chat_shown(e) ? get(e.nodes, (:chat, e.buf.path), nothing) : nothing
+  w = window_of(e)
+  if w !== nothing
+    for key in (AGENT_MENU, MODEL_MENU, MODE_MENU)
+      k = findfirst(q -> q.key == key, popups(w))
+      if k !== nothing
+        owner = popups(w)[k].content.of
+        owner === shown || owner === chat_p || close_popup!(w, key)
+      end
+    end
+  end
+  for p in agent_panes(e)
+    if p !== shown && w !== nothing && p.field !== nothing && w.focus === p.field
+      focus(e)
+    end
+    pane_tick!(p, e)
+  end
   nothing
 end
 
@@ -2620,7 +2648,7 @@ pane, the page's card and the outline need, or as wide as its screen. The
 page stays where it is on the screen, as far as the screen allows. A window
 that fills a screen of its own stays as it is.
 """
-widen_for_agent!(e, w, p::AgentPane, side_was) = begin
+widen_for_agent!(e, w, side_was) = begin
   (w === nothing || e.full_screen) && return nothing
   wide, tall = w.size
   x, y = w.position
@@ -2633,19 +2661,21 @@ widen_for_agent!(e, w, p::AgentPane, side_was) = begin
   middle = x + side_was + (wide - side_was) / 2
   left = middle - (new - outline - PAGE_CARD_GAP - card / 2)   # the card is beside the outline
   left = px(round(num(clamp(left, screen.position[1], max(screen.position[1], screen.position[1] + screen.size[1] - new)))))
-  p.was = (p.was..., grew=new - wide, moved=left - x)
+  mode = state_of(e, AgentMode)
+  mode.was = (mode.was..., grew=new - wide, moved=left - x)
   w.position = typeof(w.position)(left, y)
   w.size = typeof(w.size)(new, tall)
   nothing
 end
 
 "Make the window `w` of `e` as wide as it was before agent mode, where it was, less what you changed since"
-narrow_from_agent!(e, w, p::AgentPane) = begin
-  (w === nothing || e.full_screen || p.was === nothing || !haskey(p.was, :grew)) && return nothing
+narrow_from_agent!(e, w) = begin
+  was = state_of(e, AgentMode).was
+  (w === nothing || e.full_screen || was === nothing || !haskey(was, :grew)) && return nothing
   wide, tall = w.size
   x, y = w.position
-  w.size = typeof(w.size)(max(wide - p.was.grew, 400px), tall)
-  w.position = typeof(w.position)(x - p.was.moved, y)
+  w.size = typeof(w.size)(max(wide - was.grew, 400px), tall)
+  w.position = typeof(w.position)(x - was.moved, y)
   nothing
 end
 
@@ -2653,26 +2683,27 @@ end
 Show an agent's session at the left of the page and the page's outline at
 its right, in a wider window, with the page between them on a card. A page
 of a kind that has no outline, like a design, has nothing at its right. Run it
-again to put the window back as it was. The session stays, for the next time.
+again to put the window back as it was. The sessions stay, for the next time.
 """
 agent_mode!(e) = begin
   e = top_editor(e)
   p = agent_pane(e)
   w = window_of(e)
+  mode = state_of(e, AgentMode)
   if agent_mode(e)
-    state_of(e, AgentMode).on = false
+    mode.on = false
     see_through!(e, w, false)
-    narrow_from_agent!(e, w, p)
-    state_of(e, AgentMode).grew = nothing   # the room that the window grew by for the sidebar stays with the sidebar: see `sidebar_room!`
+    narrow_from_agent!(e, w)
+    mode.grew = nothing   # the room that the window grew by for the sidebar stays with the sidebar: see `sidebar_room!`
     e.slid = 0.0   # the sidebar is where it was at once
     focus(e)
   else
     e.slid = 0.0
     side_was = side_w(e)   # the sidebar stays as it is, open or closed: only you show it and hide it
-    p.was = (;)
-    state_of(e, AgentMode).on = true
+    mode.was = (;)
+    mode.on = true
     state_of(e, CardDragged).dragged = false   # the agent's pane opens at its own width: see `page_card_wide`
-    widen_for_agent!(e, w, p, side_was)
+    widen_for_agent!(e, w, side_was)
     see_through!(e, w, GLASS_ALPHA < 1)
     p.field === nothing && pane_field!(p)
     focus(p.field)
@@ -2686,7 +2717,7 @@ works_here(e, ::Val{:agent_mode}) = agent_mode(e) || !nofile(e)
 "End the session of agent mode. Your next words there start a new one."
 end_agent_session!(e) = (new_session!(agent_pane(top_editor(e))); nothing)
 add_command!(end_agent_session!, title="End the session of agent mode. Your next words there start a new one.")
-works_here(e, ::Val{:end_agent_session}) = agent_mode(e) && agent_pane(e).session !== nothing
+works_here(e, ::Val{:end_agent_session}) = (p = current_agent_pane(e); agent_mode(e) && p !== nothing && p.session !== nothing)
 
 # --- a session's file ----------------------------------------------------------------------
 #
@@ -2991,7 +3022,7 @@ chat_tick!(e) = begin
         continue
       end
       # A reading companion's session has no tab of its own: it ends with its folder's tab
-      if s !== nothing && !s.busy && !(p.file in tabs(e)) && !is_companion(p)
+      if s !== nothing && !s.busy && !has_tab(e, p.file) && !is_companion(p)
         running(s) && close!(s)
         s.version != p.kept && keep_talk!(p)
         # Drop cached per-reply sub-editors while hidden and untabbed; they rebuild on reopen
@@ -3050,7 +3081,7 @@ add_command!(new_agent_session!; group="The file or the folder in focus", title=
 "The pane of the conversation beside the page of `e`, while agent mode shows and you have said something in it, or nothing"
 commit_talk(e) = begin
   agent_shows(e) || return nothing
-  p = state_of(e, AgentMode).pane
+  p = current_agent_pane(e)
   p isa AgentPane && p.session !== nothing && any(it -> it isa YouSaid, p.session.items) ? p : nothing
 end
 

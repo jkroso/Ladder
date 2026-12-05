@@ -49,7 +49,7 @@ end
 "Show the files `names` of the folder `f`, one after another"
 show!(e, w, f, names...) = foreach(n -> (K.open!(e, joinpath(f, n)); frames(w)), names)
 "The names of the files of the tabs"
-names(e) = basename.(K.tabs(e))
+names(e) = basename.(K.tab_paths(e))
 "Click the window at `place` with the mouse's middle button"
 middle_click(w, place) = (at(w, place); w.keys |= Keys.mouse_middle; onkey(w, KeyPress{Keys.mouse_middle}(0, w)); w.keys ⊻= Keys.mouse_middle; frames(w))
 "The key of the number `n` at the top of the keyboard"
@@ -435,7 +435,7 @@ end
   @test tab(e, "c.md").firstchild.files !== nothing && rect(tab(e, "a.md")).height == K.TAB_H
   # A tab that hasn't shown since Ladder opened, like one that it opened again, has its icon in the picture's place
   d = joinpath(f, "d.md"); write(d, "# d\n")
-  push!(K.tabs(e), d)
+  push!(K.tabs(e), K.Tab(d))
   key(w, Keys.tab, opt); frames(w)
   row = only(item for item in tree.children if item.firstchild.path == d)
   @test isempty(drawn_at(rect(row), "Preview")) && length(drawn_at(rect(row), "No preview")) == 1

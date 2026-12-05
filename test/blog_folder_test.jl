@@ -406,11 +406,11 @@ end
   Base.invokelatest(K.title_go!, e, w, city); frames()
   @test e.buf.path == city && e.buf.view == :file
   # ⌘W on the Readme, when it's the last tab, shows the blog's list in a tab, and not the Readme again
-  empty!(K.tabs(e))
+  K.clear_tabs!(e)
   Base.invokelatest(K.title_go!, e, w, canon); frames()
-  @test K.tabs(e) == [joinpath(canon, "Readme.md")]
+  @test K.tab_paths(e) == [joinpath(canon, "Readme.md")]
   Base.invokelatest(K.close_file!, e); frames()
-  @test e.buf.path == canon && e.buf.view == :file && K.tabs(e) == [canon]
+  @test e.buf.path == canon && e.buf.view == :file && K.tab_paths(e) == [canon]
 end
 
 close(w)

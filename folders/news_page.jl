@@ -529,7 +529,7 @@ companions_tick!(e) = begin
   isempty(NEWS_COMPANIONS) && return nothing
   for (folder, (_, p)) in collect(NEWS_COMPANIONS)
     any(x -> x === p, chats(e)) || continue
-    (any(t -> truepath(t) == folder, tabs(e)) || (!isempty(e.buf.path) && truepath(e.buf.path) == folder)) && continue
+    (any(t -> t.path isa FSPath && truepath(tab_path(t)) == folder, tabs(e)) || (!isempty(e.buf.path) && truepath(e.buf.path) == folder)) && continue
     stop_companion!(e, folder)
   end
   nothing

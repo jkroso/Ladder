@@ -324,7 +324,9 @@ move!(e, old, new; links=true) = begin
   # Going back to the file still finds it, and its tab stays open
   map!(to, e.back, e.back)
   map!(to, e.ahead, e.ahead)
-  map!(to, tabs(e), tabs(e))
+  for t in tabs(e)
+    t.path = tab_target(to(tab_path(t)))
+  end
   foreach(p -> READ[to(p)] = pop!(READ, p), paths_inside(READ, old))
   foreach(k -> e.nodes[(k[1], to(k[2]))] = pop!(e.nodes, k), nodes_inside(e, old, kinds=(:read, :outline)))
   for item in items(file_tree(e), hidden=true)

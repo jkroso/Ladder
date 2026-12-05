@@ -97,7 +97,7 @@ end
 end
 
 "The names of the files of the tabs, from the top"
-tabbed() = basename.(K.tabs(e))
+tabbed() = basename.(K.tab_paths(e))
 
 @testset "a click on a file's name in the sidebar shows it in the same tab" begin
   @test tabbed() == ["a.md"]

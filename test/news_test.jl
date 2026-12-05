@@ -530,7 +530,7 @@ done
   # The file keeps the talk, and the session stays though its file has no tab
   frames(4)
   ok = until(() -> occursin("I am ready.", read(p.file, String)))
-  @test ok && K.running(s) && !(p.file in K.tabs(e))
+  @test ok && K.running(s) && !K.has_tab(e, p.file)
   # It doesn't start again while it runs
   opens()
   K.NEWS_COMPANIONS[folder] = (0.0, p)
@@ -583,14 +583,14 @@ done
   pop!(p.session.items)
   @test K.companion_status(news) == ""
   # The front page has a tab, and the companion ends when the tab closes, but not while an article of the folder shows
-  @test news in K.tabs(e)
+  @test K.has_tab(e, news)
   K.news_open!(e, art.path)
   frames()
   @test haskey(K.NEWS_COMPANIONS, folder) && K.running(p.session)
   K.close_tab!(e, news)
   frames()
   ok = until(() -> !K.running(p.session))
-  @test ok && !haskey(K.NEWS_COMPANIONS, folder) && !(news in K.tabs(e))
+  @test ok && !haskey(K.NEWS_COMPANIONS, folder) && !K.has_tab(e, news)
   K.COMPANION_IN_TEST[] = false
   K.ACP_COMMAND[] = nothing
 end

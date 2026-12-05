@@ -148,7 +148,7 @@ try
     @test c.keys == "cmd+opt+a" && "New Agent Session" in K.file_menu(dir) && "New Agent Session" in K.FOLDER_MENU
     K.new_agent_session!(e, dir)
     frames(w, 4)
-    @test e.buf.path == chat && isfile(chat) && K.chat_shown(e) && chat in K.tabs(e)
+    @test e.buf.path == chat && isfile(chat) && K.chat_shown(e) && K.has_tab(e, chat)
     kept = K.read_talk(read(chat, String))
     @test (kept.agent, kept.folder, kept.id, kept.items) == ("Claude", dir, "", [])
     @test K.file_icon(chat) == "chat-text"

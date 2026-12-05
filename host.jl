@@ -32,7 +32,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        detail_view, type_brief, line_rect, declared, detail_wide, sandbox, coloured, show_method!,
        code_blocks, select_all!, add_block!, sources_tick!, from_pick_tick!, page_span, isword,
        places, run!, as_app, bar_tint, right_panel, side_part, each_selection!, nofile, scrub_tick!,
-       end_companions!, eased, omni_arc, tabs, preferred_agent!, inline_tick!, unused, is_companion, outline,
+       end_companions!, eased, omni_arc, tabs, tab_at, active_tab, all_tabs, has_tab, tab_paths, clear_tabs!, close_tabs_inside!, preferred_agent!, inline_tick!, unused, is_companion, outline,
        companion_pane, screen_room, palette_click!, show_window!, shown_parts, window!,
        paper_window, todo_box, go_chip!, palette_chips, palette, under_palette, startup_page,
        command_focus, copied!, mark_chips, mark_preview, text_width, code_module!, page_value,
@@ -647,8 +647,29 @@ function eased end
 "The places along a quarter of a circle round `(cx, cy)`, from the angle `from` to the angle `to`"
 function omni_arc end
 
-"The files that are open in the window of `e`, as tabs at the top of the sidebar, in the order that they opened"
+"The tabs that are open in the window of `e`, in the order that they opened"
 function tabs end
+
+"The open tab whose address matches `path`, or nothing"
+function tab_at end
+
+"The open tab that currently shows in the window of `e`, including a ⌘T New Tab, or nothing"
+function active_tab end
+
+"Every `Tab` of the window of `e`, including a ⌘T New Tab when open"
+function all_tabs end
+
+"True when the window of `e` has an open tab for `path`"
+function has_tab end
+
+"The string paths of the open tabs of the window of `e`, in order"
+function tab_paths end
+
+"Close every tab's agent mode session and remove all tabs of the window of `e`"
+function clear_tabs! end
+
+"Close and remove every tab of the window of `e` whose local path is inside `path`"
+function close_tabs_inside! end
 
 "Make the agent called `name` the one that Ladder starts for a change or a question"
 function preferred_agent! end

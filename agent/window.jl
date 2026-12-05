@@ -52,7 +52,8 @@
 
 export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_height, PAGE_CARD_ROUND, WINDOW_ROUND, PAGE_CARD_LEAST,
        PAGE_CARD_NARROWEST, PAGE_CARD_CHOSEN, PANE_X, PANE_LEFT, SEND_GROWS, SEND_ROOM, REPLY_SIZE,
-       REPLY_NAME, reply_page, OutlinePane, OutlineRow, PageCard, CardEdge, PaneButton, PaneSlot, agent_pane,
+       REPLY_NAME, reply_page, OutlinePane, OutlineRow, PageCard, CardEdge, PaneButton, PaneSlot,
+       current_agent_pane, agent_pane, agent_panes,
        agent_mode, agent_shows, outline_room, menu_room, agent_wide, page_card_wide, page_card_setting, page_shape_wide,
        page_card!, page_card_span, page_card_round, glass_colour, glass, on_glass, PANE_COLOURS, PAGE_KEPT, colours_over,
        pane_dark, over_colours!, with_colours, with_pane_colours, PaneColours, ColourMark, pane_mark,
@@ -137,21 +138,47 @@ shows, which `pane_foot` makes on each frame.
 end
 describe(s::PaneSlot) = s.inside
 
-"What a window keeps of agent mode: whether it's in it, the agent's pane, the room that the mode gives and takes, and the glass behind its panes"
+"What a window keeps of agent mode: whether it's in it, a fallback pane when no tab shows, window geometry before agent mode, the room that the mode gives and takes, and the glass behind its panes"
 @def mutable struct AgentMode
   on::Bool = false                                           # the window is in agent mode
-  pane::Union{Nothing,AgentPane} = nothing                   # the agent's pane, once it has been asked for: see `agent_pane`
+  pane::Union{Nothing,AgentPane} = nothing                   # fallback pane while no tab shows (e.g. untabbed / no-file)
+  was::Any = nothing                                         # how the window was before agent mode, to put it back
   menu_room::px = 0px                                        # how much of the agent's pane the side menu covers: see `menu_room`
   grew::Union{Nothing,NamedTuple{(:grew, :moved)}} = nothing   # how much wider the window grew for the sidebar, and how far it moved: see `sidebar_room!`
   see_through::Bool = false                                  # the window is see-through behind its panes
   glass_set::Union{Nothing,RGBA{Float64}} = nothing          # the colour that the window was last given for its own colour, while it's see-through
 end
 
-"The agent's pane of the window of `e`. It's kept while the window is open, with its session, so leaving agent mode loses nothing."
+"The agent's pane of the active tab of `e` (or the untabbed fallback), or nothing if none has been created yet"
+current_agent_pane(e) = begin
+  e = top_editor(e)
+  t = active_tab(e)
+  t !== nothing ? t.agent : state_of(e, AgentMode).pane
+end
+
+"The agent's pane of the active tab of `e`, created lazily and kept on its `Tab` while the tab stays open"
 agent_pane(e) = begin
+  e = top_editor(e)
+  t = active_tab(e)
+  if t !== nothing
+    t.agent === nothing && (t.agent = own!(e, AgentPane()))
+    return t.agent::AgentPane
+  end
   s = state_of(e, AgentMode)
   s.pane === nothing && (s.pane = own!(e, AgentPane()))
   s.pane::AgentPane
+end
+
+"Every agent mode pane currently held by the window of `e`, across all open tabs and the untabbed fallback"
+agent_panes(e) = begin
+  e = top_editor(e)
+  out = AgentPane[]
+  for t in all_tabs(e)
+    t.agent isa AgentPane && push!(out, t.agent)
+  end
+  fallback = state_of(e, AgentMode).pane
+  fallback isa AgentPane && push!(out, fallback)
+  out
 end
 
 "True while the window of `e` is in agent mode"

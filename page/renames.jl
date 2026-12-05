@@ -341,8 +341,8 @@ trash!(e, path) = begin
   at = something(findfirst(==(path), e.files), 1)
   ts = tabs(e)
   # The tabs over the one of the file that shows, that stay open
-  over = count(p -> !inside_path(p, path), ts[1:something(findfirst(==(e.buf.path), ts), length(ts) + 1)-1])
-  filter!(p -> !inside_path(p, path), ts)
+  over = count(t -> !inside_path(tab_path(t), path), ts[1:something(findfirst(t -> tab_path(t) == e.buf.path, ts), length(ts) + 1)-1])
+  close_tabs_inside!(e, path)
   foreach(p -> delete!(e.buffers, p), gone)
   foreach(p -> delete!(READ, p), paths_inside(READ, path))
   foreach(k -> delete!(e.nodes, k), nodes_inside(e, path))
@@ -350,7 +350,7 @@ trash!(e, path) = begin
   inside_path(e.folder, path) && (e.folder = dirname(path))
   list_files!(e)
   if inside_path(e.buf.path, path)
-    open!(e, !isempty(ts) ? ts[min(over + 1, end)] : isempty(e.files) ? joinpath(e.folder, "Untitled.md") : e.files[min(at, end)])
+    open!(e, !isempty(ts) ? tab_path(ts[min(over + 1, end)]) : isempty(e.files) ? joinpath(e.folder, "Untitled.md") : e.files[min(at, end)])
   else
     focus(e)
   end
