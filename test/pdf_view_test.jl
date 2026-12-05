@@ -404,6 +404,13 @@ end
       frames()
       @test v.selected_annot_id == ft_a.id
       @test v.inspector_open == true
+      # The panel slides open for a quarter of a second, and the page moves over beside it. The handle is where the
+      # test looks for it once the page is still. A drag that started sooner missed it, on a quick Mac.
+      for _ in 1:300
+        PDFViews._viewport_insets_animating(v) || break
+        sleep(0.01); frames(1)
+      end
+      frames()
 
       # The handles sit a few pixels outside the object. A drag on the :se handle moves the
       # right edge as far as the pointer moves, with no jump out to where the press was.

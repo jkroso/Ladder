@@ -361,6 +361,10 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
     over_page = beside > 0px ? dist - 10px - used((before..., after...)) : -1px
     right_end = over_page >= 0px ? (mode..., Box(fixed(over_page), height(1px)), before..., after...) :
                                    (before..., mode..., Box(fixed(max(0px, dist - 10px - used(after))), height(1px)), after...)
+    # The bar's right end is wide enough to have the ladder there. With few buttons it wasn't, and the ladder lay over
+    # the outline's edge. The file's name gives up that room.
+    reach = dist - beside + used(mode)
+    reach > side && (side = reach; bar_space(e).title = wide - room - left - side)
   end
   Row(short ? fixed(wide) : width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e),
     mark(inks[1])...,

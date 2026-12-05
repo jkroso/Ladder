@@ -39,7 +39,7 @@
 
 export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
-       slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
+       slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, LEVEL_ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
@@ -75,7 +75,7 @@ level_picture(m::Mode) = begin
 end
 
 const RUNGS = 5        # how many rungs the ladder in the top bar has
-const ROW_H = 28px     # how high a row of the menu is
+const LEVEL_ROW_H = 28px     # how high a row of the menu is
 const RUNG_GAP = 4px   # how far apart the rungs of the ladder are, in the top bar and in the menu: a seventh of a row
 const RAIL_END = 2px   # how far the rails run on past the rungs at the ends of the ladder
 
@@ -419,7 +419,7 @@ end
 Show the menu `l` under `m`, the picture in the top bar, while it's open and
 while it closes, and take it away once it has closed. It floats over the bar
 and the page. Its right end is the picture's, and its top row is on the
-picture, with its middle at the picture's. A row is `ROW_H` high, and the
+picture, with its middle at the picture's. A row is `LEVEL_ROW_H` high, and the
 picture can be lower, in a page's own toolbar: then the menu's top is over
 the picture's by half the difference. It goes with the picture: when
 the picture goes out of sight, so does the menu.
@@ -431,7 +431,7 @@ drop!(m::Mode, l::Levels) = begin
   if l.open || openness(l) > 0
     # Moved up over the picture by as much as the picture is tall, and by half of what a row has more
     tall = mode_tall(m)
-    shown || popup!(w, l, anchor=m, placement=:below_end, gap=-(tall + (ROW_H - tall) / 2), key=LEVELS_KEY, modal=false)
+    shown || popup!(w, l, anchor=m, placement=:below_end, gap=-(tall + (LEVEL_ROW_H - tall) / 2), key=LEVELS_KEY, modal=false)
   else
     shown && close_popup!(w, LEVELS_KEY)
   end
@@ -491,7 +491,7 @@ describe(l::Levels) = begin
   n = length(levels(e))
   # A row for each level. A page that fills the window with a block, or a file of another kind, can have a different number.
   length(l.stops) == n || (l.stops = Any[own!(l, Stop(level=i)) for i in 1:n])
-  tall = ROW_H
+  tall = LEVEL_ROW_H
   time() - l.since < OPENS_IN && redraw_in!(l, 1/60)
   full = n * tall
   # It drops down from the picture, so the top row stays where the picture is
@@ -562,7 +562,7 @@ describe(s::Stop) = begin
   here = s.level == level(e)
   over = ishovered(s)
   over || (s.quiet = false)
-  tall = ROW_H
+  tall = LEVEL_ROW_H
   words = short_name(level_names(e)[s.level])
   # The rungs past the ends are the picture's over and under its middle rung, and the rails run on past those
   past = (RUNGS - 1) ÷ 2

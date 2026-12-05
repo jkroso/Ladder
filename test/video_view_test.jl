@@ -287,7 +287,7 @@ end
   top = rect(l.stops[4])
   @test abs(K.num(top.left + top.width) - K.num(r.left + r.width)) <= 1
   # A row of the menu is higher than the picture here, so the menu starts over the picture, with its top row's middle at the picture's
-  @test top.height == K.ROW_H && top.top + top.height / 2 == r.top + r.height / 2
+  @test top.height == K.LEVEL_ROW_H && top.top + top.height / 2 == r.top + r.height / 2
   shot("video-levels")
   # A click on the ladder goes down to the `.cut` file's text. The top bar has the ladder there too, with a rung coloured.
   click(l.stops[4])
@@ -324,6 +324,7 @@ end
   @test d isa K.VideoDirectory
   Base.invokelatest(K.open!, e, d)
   e.panel || Base.invokelatest(K.toggle_panel!, e)
+  K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds the folder's list, open: see test/sidebar_test.jl
   # The sidebar slides in
   (; at, press, release, click) = drive(w, frames=3, latest=true)
   stop = time() + 1.0
