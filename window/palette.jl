@@ -30,7 +30,7 @@
 @use "./commands" exports...
 @use "./startup_page" exports...
 
-export Argument, CommandPalette, OMNI_BAR_X, OMNI_BAR_Y, OMNI_BLUR, OMNI_BOTTOM, OMNI_CHIP_H,
+export Argument, CHOICE_ENDS, CommandPalette, OMNI_BAR_X, OMNI_BAR_Y, OMNI_BLUR, OMNI_BOTTOM, OMNI_CHIP_H,
        OMNI_CHOICES_MOST, OMNI_DARK, OMNI_FADE, OMNI_FIELD_H, OMNI_FONT_FILES, OMNI_GAP, OMNI_GO,
        OMNI_GO_INK, OMNI_GO_LINE, OMNI_KNOB, OMNI_LEFT, OMNI_LIGHT, OMNI_LIST_MOST, OMNI_MATCH,
        OMNI_NAME, OMNI_PAPER, OMNI_POP_GAP, OMNI_RIGHT, OMNI_RISE, OMNI_ROW, OMNI_ROW_ONE, OMNI_SWITCH_OFF,
@@ -38,7 +38,7 @@ export Argument, CommandPalette, OMNI_BAR_X, OMNI_BAR_Y, OMNI_BLUR, OMNI_BOTTOM,
        OMNI_WRONG, PaletteBar, PaletteCatch, PaletteChip, PaletteFrost, PaletteLens, PaletteMore,
        PaletteRow, PaletteRun, SITE_FONT_FILES, UNSAID, Unsaid, Wanted, adds_things, askable,
        askable_types, best_fits, blur_under, chip_choices, chip_letters, chip_name, chip_points,
-       chip_tip, chip_typed, chip_value, chip_wide, chooses, chosen_path, click_chip, clicked_thing,
+       chip_tip, chip_typed, chip_value, chip_wide, choice_wide, chooses, chosen_path, click_chip, clicked_thing,
        close_palette!, command_fit, counts_from, listed_from, drawn_for, focus_taken, font_from, hit_past,
        in_palette, key_signs, load_omni_font, load_site_font, match_parts, method_keywords,
        next_mark, omni, omni_at, omni_family, omni_field, omni_font, omni_key, omni_weight,
@@ -177,6 +177,10 @@ omni_weight(weight::AbstractString) = omni_font() == SANS ? weight : weight_name
 const OMNI_LIST_MOST = 464.0   # the most of the commands' rows that show before the list scrolls
 const OMNI_CHOICES_MOST = 200.0   # and of the rows of a chip's list that's searched
 const OMNI_POP_GAP = 10.0      # between a list and what it hangs over
+# What a chip's list takes at its two sides round a row's words: 7px to the card of rows, the card's line, and the row's 14px ends
+const CHOICE_ENDS = 2 * (7 + 1 + 14.0)
+"How wide a row of a chip's list needs its words to be: its name, and its note 10px after it"
+choice_wide(row) = ceil(omni_wide(row.name, 14, OMNI_NAME)) + (isempty(row.note) ? 0.0 : 10 + ceil(omni_wide(row.note, 12)))
 const OMNI_RISE = 0.18         # seconds for the bar to slide up or down
 const OMNI_BLUR = 10.0         # how far the page under the strip is blurred, in pixels
 const OMNI_FADE = 48.0         # how far above the bar's top line the blur fades out
@@ -1715,8 +1719,9 @@ palette_plan(e, p::CommandPalette) = begin
     many = isempty(words) ? length(rows) : 1
     if kind in (:pick, :search) && at !== nothing && many > 0
       chip = places[at]
-      longest = maximum(r -> length(r.name), rows, init=length(words))
-      wide = 2ceil(max(max(200.0, ceil(longest * 8.5) + 40), chip.w + 36) / 2)
+      # It's as wide as its widest row's name and note, but no wider than the bar
+      needs = maximum(choice_wide, rows, init=ceil(omni_wide(words, 14, OMNI_NAME)))
+      wide = 2ceil(min(max(200.0, needs + CHOICE_ENDS, chip.w + 36), max(200.0, bar.w)) / 2)
       # It's over the middle of its chip, and stays over the bar
       x = chip.x + chip.w / 2 - wide / 2
       x + wide > bar.x + bar.w && (x = chip.x + chip.w - wide)
@@ -1946,9 +1951,15 @@ describe(r::PaletteRow) = begin
   ruled = r.k > 1 && !on && p.pick != r.k - 1
   look = (width(grow=grow), padding(14px, 0px), background(on ? c.selected : c.drop), border(1px, :solid, ruled ? c.rule : clear)[:top])
   if p.command !== nothing
-    return Row(look..., height(px(OMNI_ROW_ONE)), child_gap=10px, name="Choice",
-      Box(width(grow=grow), Alignment.Start, clip_x=true, omni_label(row.name, 14, c.ink, weight=OMNI_NAME)),
-      (isempty(row.note) ? () : (Box(omni_label(row.note, 12, on ? c.ink2 : c.muted)),))...)
+    title = Box(width(grow=grow), Alignment.Start, clip_x=true, omni_label(row.name, 14, c.ink, weight=OMNI_NAME))
+    isempty(row.note) && return Row(look..., height(px(OMNI_ROW_ONE)), name="Choice", title)
+    note = omni_label(row.note, 12, on ? c.ink2 : c.muted)
+    # When the list is too narrow for the note, the note loses its right end and the name stays whole
+    list = p.plan === nothing ? nothing : p.plan.list
+    room = list === nothing ? Inf : list.frame.w - CHOICE_ENDS - ceil(omni_wide(row.name, 14, OMNI_NAME)) - 10
+    room >= ceil(omni_wide(row.note, 12)) && return Row(look..., height(px(OMNI_ROW_ONE)), child_gap=10px, name="Choice", title, Box(note))
+    room < 24 && return Row(look..., height(px(OMNI_ROW_ONE)), name="Choice", title)
+    return Row(look..., height(px(OMNI_ROW_ONE)), child_gap=10px, name="Choice", title, Box(fixed(px(floor(room))), Alignment.Start, clip_x=true, note))
   end
   # The letters that were typed are in bold where the name has them
   before, found, after = match_parts(row.name, lowercase(strip_text(input(e))))

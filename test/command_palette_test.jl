@@ -292,6 +292,45 @@ end
   close(w)
 end
 
+@testset "a chip's list is wide enough for each row's name and note" begin
+  flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+  "The left and right edges of the row, and of each of its words, in the order they show"
+  edges(k) = begin
+    r = K.rect(e.nodes[(:palette_row, k)])
+    side(x) = (K.num(x.left), K.num(x.left + x.width))
+    (side(r), [side(x) for x in flat(r) if x isa K.ConcreteText])
+  end
+  e, w = window(size=(1200px, 700px))
+  take(w, "install extension")
+  p = K.palette(e)
+  @test p.command.name == :install_extension && length(p.rows) == length(K.KNOWN_EXTENSIONS)
+  list = p.plan.list
+  @test all(r -> list.frame.w >= K.choice_wide(r) + K.CHOICE_ENDS, p.rows)
+  @test list.frame.x >= p.plan.bar.x && list.frame.x + list.frame.w <= p.plan.bar.x + p.plan.bar.w
+  # Each row shows its name whole, then its note, both inside the row's 14px ends
+  for k in eachindex(p.rows)
+    (left, right), words = edges(k)
+    @test length(words) == 2
+    (nl, nr), (tl, tr) = words
+    @test nl >= left + 14 - 0.5 && nr - nl >= K.omni_wide(p.rows[k].name, 14, K.OMNI_NAME) - 0.5 && nr <= tl && tr <= right - 14 + 0.5
+  end
+  shot(w, "omni-extensions.png")
+  close(w)
+  # In a window too narrow for the longest note, the name stays whole, and the note is cut at the bar's edge
+  e, w = window(size=(420px, 700px))
+  take(w, "install extension")
+  p = K.palette(e)
+  list = p.plan.list
+  @test list.frame.w <= p.plan.bar.w + 1
+  long = findfirst(r -> startswith(r.name, "Beam"), p.rows)
+  (left, right), words = edges(long)
+  (nl, nr), (tl, _) = words
+  @test nr - nl >= K.omni_wide(p.rows[long].name, 14, K.OMNI_NAME) - 0.5 && nr <= tl
+  cut = only(x for x in flat(K.rect(e.nodes[(:palette_row, long)])) if hasproperty(x, :children) && any(c -> c isa K.ConcreteText && c.from.content == p.rows[long].note, x.children))
+  @test K.num(cut.left + cut.width) <= right - 14 + 0.5
+  close(w)
+end
+
 @testset "a list of a few fixed things hangs over its chip" begin
   e, w = window()
   @test e.theme == :sepia
