@@ -178,21 +178,21 @@ end
   action::Symbol = :none
   label::String = ""
 end
-"The picture in the top bar of the level that the window shows at: a snake at the lowest level and a ladder at every other level, with a tag that says the level. While the mouse is over it, the slider of the levels drops down from it."
+"The ladder in the top bar, which goes up and down the levels that the window can show at. Under the highest level, it has a mark beside the rung of the window's level. While the mouse is over it, the menu of the levels drops down from it."
 @def mutable struct Mode <: SemanticUI
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
   quiet::Bool = false
   tall::px = 28px   # how tall it is in a page's own toolbar, as tall as that toolbar's buttons: see `page_levels`
 end
-"The slider that drops down from the picture of the level while the mouse is over it: a stop for each level, with the ladder at its top and the snake at its bottom"
+"The menu that drops down from the ladder in the top bar while the mouse is over it: a row for each level, with the highest at its top, and a rung of one ladder in each row"
 @def mutable struct Levels <: SemanticUI
-  stops::Vector{Any} = Any[]   # the Stop of each level, from the lowest
-  open::Bool = false           # true from when the mouse comes over the picture until it leaves the slider
+  stops::Vector{Any} = Any[]   # the Stop of each level, its row of the menu, from the lowest
+  open::Bool = false           # true from when the mouse comes over the picture until it leaves the menu
   since::Float64 = 0.0         # when it started to open or to close
   from::Float64 = 0.0          # how far open it was then, from 0 to 1
-  pressed::Int = -1            # the level of the stop that the mouse went down on, 0 once a drag has left it, or -1 for none
+  pressed::Int = -1            # the level of the row that the mouse went down on, 0 once a drag has left it, or -1 for none
 end
-"A stop of the slider of the levels. A click on it goes to its level."
+"A row of the menu of the levels. A click on it goes to its level."
 @def mutable struct Stop <: SemanticUI
   level::Int = 1
   quiet::Bool = false          # clicked, so no tooltip until the mouse leaves it

@@ -503,7 +503,7 @@ end
   @test !raw(e, 3)
 end
 
-@testset "the snake and the ladder in the top bar, and ⌘E" begin
+@testset "the ladder in the top bar, and ⌘E" begin
   e, w = window(PAGE)
   caret!(e, w, 3, 8)
   key(w, Keys.e, cmd)
@@ -513,7 +513,7 @@ end
   key(w, Keys.e, cmd)
   @test !e.plain
   frame(w)
-  # The bar shows one picture, of the level that the page is at now: a ladder while it's up. Its tip says what a click does.
+  # The bar shows a ladder. While the page is up, the ladder has no mark. Its tip says what a click does.
   # An icon is in the button as the box that it draws in, and the box knows the icon that it came from
   icons(node, out=String[]) = begin
     (node isa K.GeometricUI && !(node isa K.Text)) || return out
@@ -521,17 +521,17 @@ end
     foreach(n -> icons(n, out), node.children)
     out
   end
-  icon() = only(icons(K.level_picture(e.nodes[:mode])))   # the picture that shows while the slider is closed
-  @test icon() == "ladder"
+  picture() = icons(K.level_picture(e.nodes[:mode]))
+  @test picture() == ["ladder"]
   @test K.tip(e.nodes[:mode]) == "Go down a level, to the symbols of the part with the caret  ⌘E"
   click(w, e.nodes[:mode])
   @test e.plain
   frame(w)
-  # A snake while it's down
-  @test icon() == "snake"
-  @test !isempty(K.icon_cache["snake"].paths)   # UI.jl has no snake among its icons, so Ladder gives it the shape
+  # While it's down, a mark points at the bottom rung of the ladder
+  @test picture() == ["ladder", "rung-mark"] && K.level_rung(e) == K.RUNGS
+  @test !isempty(K.icon_cache["rung-mark"].paths)   # UI.jl has no such mark among its icons, so Ladder gives it the shape
   @test K.tip(e.nodes[:mode]) == "Go up a level, to the graphics that the symbols make  ⌘E"
-  # The mouse is still over the picture, so the slider has opened out from it. Its ladder is where the picture was.
+  # The mouse is still over the picture, so the menu of the levels has dropped down from it. Its top row is where the picture was.
   click(w, e.nodes[K.LEVELS_KEY].stops[end])
   @test !e.plain
 end

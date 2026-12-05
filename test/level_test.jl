@@ -39,8 +39,8 @@ const v = K.block_view(e, K.SCHEDULE, 1)
 
 "Press ⌘E"
 level() = (w.keys |= Keys.cmd; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= Keys.cmd; frames())
-"Click the snake or the ladder in the top bar"
-# After a click, the mouse is still over the picture, so the slider has opened out from it with the ladder where the picture was
+"Click the ladder in the top bar"
+# After a click, the mouse is still over the picture, so the menu of the levels has dropped down from it, with its top row where the picture was
 mode() = (r = rect(e.nodes[:mode]); click((K.num(r.left + r.width - K.MODE_W / 2), K.num(r.top + r.height / 2))))
 span() = K.block_lines(e.buf, K.SCHEDULE, 1)
 "True when the lines of the schedule show as text"
@@ -56,7 +56,8 @@ icons(node, out=String[]) = begin
   foreach(n -> icons(n, out), node.children)
   out
 end
-icon() = only(icons(K.level_picture(e.nodes[:mode])))   # the picture that shows while the slider is closed
+"True when the ladder in the top bar has a mark beside a rung, as it has under the highest level"
+marked() = "rung-mark" in icons(K.level_picture(e.nodes[:mode]))
 
 "The part of the schedule that takes the keys"
 area() = K.keyboard_part(v)
@@ -64,7 +65,7 @@ area() = K.keyboard_part(v)
 @testset "a click on the ladder while a schedule fills the window" begin
   s, t = span()
   n = length(e.layout)
-  @test !astext() && icon() == "ladder" && sidebar()
+  @test !astext() && !marked() && sidebar()
   K.full!(v, true); frames()
   offset = e.scroll.offset
   @test v.full && K.full_block(e) === v && w.focus === area()
@@ -73,7 +74,7 @@ area() = K.keyboard_part(v)
   # The lines of the schedule fill the window as text, with the caret in them. Nothing else of the page shows, and no sidebar.
   mode()
   @test e.plain && !v.full && K.full_block(e) === nothing && w.focus === e
-  @test e.buf.caret == e.buf.anchor == (s + 1, 0) && astext() && icon() == "snake"
+  @test e.buf.caret == e.buf.anchor == (s + 1, 0) && astext() && marked()
   @test alone(s, t) && !sidebar() && e.scroll.offset == 0px
   # The text is as wide as the window, less the page's edges
   @test e.width == 1000px - 2K.PAGE_X && K.text_left(e) == K.PAGE_X
@@ -91,7 +92,7 @@ area() = K.keyboard_part(v)
   @test alone(s, t + 1)
   # A click on the snake goes back up, and the schedule fills the window again, over the page where it was
   mode()
-  @test !e.plain && v.full && K.full_block(e) === v && w.focus === area() && icon() == "ladder"
+  @test !e.plain && v.full && K.full_block(e) === v && w.focus === area() && !marked()
   @test e.buf.caret == (s, 0) && K.picked(e.buf) == (s, t + 1) && K.lowered(e) === nothing
   @test v.lines[end] == "Paint the walls | 2 days" && e.scroll.offset == offset
   # Back in the page, it shows as a schedule among the rest of the page
@@ -123,12 +124,12 @@ end
   s, t = span()
   K.move!(e, (1, 0), false)
   K.plain!(e, true); frames()
-  @test icon() == "snake" && !astext()
+  @test marked() && !astext()
   # The window shows graphics, so the bar shows the ladder, and going down shows the schedule's lines
   K.full!(v, true); frames()
-  @test e.plain && icon() == "ladder"
+  @test e.plain && !marked()
   level()
-  @test e.plain && !v.full && alone(s, t) && icon() == "snake" && e.buf.caret == (s + 1, 0)
+  @test e.plain && !v.full && alone(s, t) && marked() && e.buf.caret == (s + 1, 0)
   level()
   @test !e.plain && v.full
   K.full!(v, false); frames()

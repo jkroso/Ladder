@@ -848,7 +848,7 @@ try
     @test ok && last(items()) isa K.AgentReply && last(items()).text == "Plain **words**."
   end
 
-  @testset "At the snake, the run with the caret in a reply shows its markup, as it does in the page" begin
+  @testset "Down a level, the run with the caret in a reply shows its markup, as it does in the page" begin
     sub = pane.parts[(:reply, objectid(last(items())))]
     drawn() = join(seg.text for it in sub.layout if it.content isa K.Flow for vl in it.content.lines for seg in vl.segs)
     K.focus(sub)

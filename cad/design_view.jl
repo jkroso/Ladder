@@ -522,7 +522,7 @@ Designs.corner_room(v::Designs.DesignView) = (e = editor(v); crumb_in_page(e) ? 
 # Where the design starts at the window's top, the toolbar's tabs are in line with the close, minimise and zoom buttons and the
 # top bar's buttons, in the middle of the bar's height. In agent mode the design is on the page's card, under them.
 Designs.button_line(v::Designs.DesignView) = (e = editor(v); crumb_in_page(e) && under_bar(e) == 0px ? TOPBAR_H / 2 : nothing)
-# The toolbar's top row has the top bar's snake or ladder, as tall as its buttons, so the design's other levels are a click away
+# The toolbar's top row has the top bar's ladder, as tall as its buttons, so the design's other levels are a click away
 Designs.levels_button(v::Designs.DesignView) = page_levels(editor(v), Designs.RIBBON_ROW)
 # The panels go into the corners of the window, or in agent mode of the page's card, so their corners there have the same
 # middle as those. A window that fills a screen of its own has square corners.

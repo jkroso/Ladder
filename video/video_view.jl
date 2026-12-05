@@ -135,7 +135,7 @@ Videos.corner_room(v::Videos.VideoView) = (e = _video_editor(v); e !== nothing &
 
 Videos.button_line(v::Videos.VideoView) = (e = _video_editor(v); e !== nothing && crumb_in_page(e) && under_bar(e) == 0px ? TOPBAR_H / 2 : nothing)
 
-# The toolbar has the top bar's snake or ladder, as tall as its buttons. A click on the ladder goes down to the `.cut` file's text.
+# The toolbar has the top bar's ladder, as tall as its buttons. A click on the ladder goes down to the `.cut` file's text.
 Videos.levels_button(v::Videos.VideoView) = (e = _video_editor(v); e === nothing ? nothing : page_levels(e, 26px))
 
 Videos.edge_rounds(v::Videos.VideoView) = begin

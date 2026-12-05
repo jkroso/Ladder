@@ -1,21 +1,20 @@
-# The snake and the ladder in the top bar, and the slider of the levels
+# The ladder in the top bar, and the menu of the levels
 #
 # A page shows at one of two levels of abstraction. The low level is its
 # symbols: the markup that the file holds. The high level is its graphics: what
 # the symbols make, like bold words, a table or a chart. The top bar of a
-# document has one picture that says which level the page is at now, from the
-# game of snakes and ladders. A snake takes you down, so at the lowest level
-# it's a snake. A ladder takes you up, so at every other level it's a ladder.
-# A click on it goes to the other level, and ⌘E does too. See "rich text and plain
-# text" above for what each level does. While a takeoff, a schedule or a
-# sketch fills the window, the click goes down to the lines that make it,
-# and those lines fill the window as text. See `page_level!`. A file of text
-# that's only shown has three levels, and a JSON file and a CSV file have
-# four. Julia code has four of its own, and while the caret is in a `julia`
-# code block the picture is about that block. A tag on the picture says which
-# level the window is at: 0 at the highest, -1 one level down, and so on. While
-# the mouse is over the picture, a slider with a stop for each level drops
-# down from it. See "the slider of the levels".
+# document has a ladder, which goes up and down those levels. At the highest
+# level it's a plain ladder. Under it, a mark beside a rung of the ladder says
+# how far down the window is: the lower the level, the lower the rung, and at
+# the lowest level the mark is beside the bottom rung. A click on the ladder
+# goes to the other level, and ⌘E does too. See "rich text and plain text"
+# above for what each level does. While a takeoff, a schedule or a sketch
+# fills the window, the click goes down to the lines that make it, and those
+# lines fill the window as text. See `page_level!`. A file of text that's only
+# shown has three levels, and a JSON file and a CSV file have four. Julia code
+# has four of its own, and while the caret is in a `julia` code block the
+# ladder is about that block. While the mouse is over the ladder, a menu with
+# a row for each level drops down from it. See "the menu of the levels".
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -33,33 +32,36 @@
 @use "../files/webpage_view" html_page
 @use "../files/pictures" pdf_page
 
-export MODE_W, TITLE_ROOM, SNAKE, snake, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
-       LEVELS_KEY, STOP_W, TRACK_W, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
-       slide!, openness, slider_h, drop!, level_tag, tagged, TAG_H, track, go!, plain!, low, block_lang, block_span, page_level!,
+export MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS,
+       LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, level_names, stop_tip,
+       slide!, openness, drop!, short_name, menu_w, level_rung, rung_part, rung_mark, RUNGS, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
 const TITLE_ROOM = 160px   # the least room that the file's name keeps in the top bar of a narrow window
 
-# UI.jl has a ladder among its icons and no snake. These are the snake's
-# shapes, in a square 16 wide: its body and its tongue. The body is a line round
-# a snake that lies folded three times, with its tail at the top and its head
-# hung down, as a snake takes you down. Each edge of a line is on a whole or a
-# half, so on a screen with two pixels to a point each line is sharp.
-const SNAKE = ("M0.92 1.01L6.92 0.01Q6.96 0 7 0L12 0Q13.45 0 14.47 1.03Q15.5 2.05 15.5 3.5Q15.5 4.95 14.47 5.97Q13.45 7 12 7L4 7Q3.5 7 3.5 7.5Q3.5 8 4 8L7 8Q8.04 8 8.77 8.73Q9.5 9.46 9.5 10.5Q9.5 10.37 9.43 10.3Q9.43 10.3 9.51 10.36Q10.25 10.9 10.25 11.8Q10.25 12.68 9.45 13.65Q8.65 14.6 8 14.6Q7.35 14.6 6.55 13.65Q5.75 12.68 5.75 11.8Q5.75 10.9 6.49 10.36Q6.57 10.3 6.57 10.3Q6.5 10.37 6.5 10.5L7 10.5L7 11L4 11Q2.55 11 1.53 9.97Q0.5 8.95 0.5 7.5Q0.5 6.05 1.53 5.03Q2.55 4 4 4L12 4Q12.5 4 12.5 3.5Q12.5 3 12 3L7 3Q6.96 3 6.92 2.99L0.92 1.99Q0.87 1.99 0.82 1.97Q0.78 1.95 0.74 1.92Q0.69 1.9 0.66 1.86Q0.62 1.83 0.59 1.79Q0.56 1.75 0.54 1.71Q0.52 1.66 0.51 1.61Q0.5 1.56 0.5 1.52Q0.5 1.47 0.51 1.42Q0.52 1.34 0.56 1.27Q0.59 1.2 0.65 1.15Q0.7 1.09 0.77 1.06Q0.84 1.02 0.92 1.01ZM1.08 1.99L1 1.5L1.08 1.01L7.08 2.01L7 2.5L7 2L12 2Q12.62 2 13.06 2.44Q13.5 2.88 13.5 3.5Q13.5 4.12 13.06 4.56Q12.62 5 12 5L4 5Q2.96 5 2.23 5.73Q1.5 6.46 1.5 7.5Q1.5 8.54 2.23 9.27Q2.96 10 4 10L7 10Q7.05 10 7.1 10.01Q7.15 10.02 7.19 10.04Q7.24 10.06 7.28 10.08Q7.32 10.11 7.35 10.15Q7.39 10.18 7.42 10.22Q7.44 10.26 7.46 10.31Q7.48 10.35 7.49 10.4Q7.5 10.45 7.5 10.5Q7.5 10.86 7.08 11.17Q6.75 11.41 6.75 11.8Q6.75 12.32 7.32 13Q7.82 13.6 8 13.6Q8.18 13.6 8.68 13Q9.25 12.32 9.25 11.8Q9.25 11.41 8.92 11.17Q8.5 10.86 8.5 10.5Q8.5 9.88 8.06 9.44Q7.62 9 7 9L4 9Q3.38 9 2.94 8.56Q2.5 8.12 2.5 7.5Q2.5 6.88 2.94 6.44Q3.38 6 4 6L12 6Q13.04 6 13.77 5.27Q14.5 4.54 14.5 3.5Q14.5 2.46 13.77 1.73Q13.04 1 12 1L7 1L7 0.5L7.08 0.99L1.08 1.99Z",
-               "M8.4 14.1L8.4 14.55A0.4 0.4 0 0 1 7.6 14.55L7.6 14.1A0.4 0.4 0 0 1 8.4 14.1ZM8.26 14.86L7.36 15.61A0.4 0.4 0 0 1 6.84 14.99L7.74 14.24A0.4 0.4 0 0 1 8.26 14.86ZM8.26 14.24L9.16 14.99A0.4 0.4 0 0 1 8.64 15.61L7.74 14.86A0.4 0.4 0 0 1 8.26 14.24Z")
+"""
+The shape of the mark beside a rung of the ladder: a little triangle that
+points right, at the rung, in a square 6 wide. Its point is in the square's
+middle, from top to bottom.
+"""
+const RUNG_MARK = ("M1 0.5L5.5 3L1 5.5Z",)
 
 """
-The name of the snake's icon. Its shapes go among UI.jl's icons the first time
-that it's asked for. They go there again when the shapes there aren't these:
-an app that loads this file again keeps UI.jl's icons, and with them the shapes
+The name of the icon of the mark beside a rung of the ladder. UI.jl has no
+such icon, so the mark's shape goes among UI.jl's icons the first time that
+it's asked for. It goes there again when the shape there isn't this one: an
+app that loads this file again keeps UI.jl's icons, and with them the shape
 that the file had before.
 """
-snake() = begin
-  kept = get(icon_cache, "snake", nothing)
-  (kept === nothing || [p.d for p in kept.paths] != collect(SNAKE)) &&
-    (icon_cache["snake"] = (paths=[SVGPath(d=d) for d in SNAKE], viewbox=(0f0, 0f0, 16f0, 16f0)))
-  "snake"
+rung_mark() = own_icon!("rung-mark", RUNG_MARK, 6f0)
+
+"Put the icon `name` with the shapes `paths`, drawn in a square `side` wide, among UI.jl's icons, unless it's there with these shapes already. Returns `name`."
+own_icon!(name, paths, side=16f0) = begin
+  kept = get(icon_cache, name, nothing)
+  (kept === nothing || [p.d for p in kept.paths] != collect(paths)) &&
+    (icon_cache[name] = (paths=[SVGPath(d=d) for d in paths], viewbox=(0f0, 0f0, side, side)))
+  name
 end
 
 describe(m::Mode) = begin
@@ -68,55 +70,72 @@ describe(m::Mode) = begin
   level_picture(m)
 end
 
-"How tall `m` and its slider are: 28px in the top bar, or as tall as the buttons of the page's own toolbar while it's there"
+"How tall `m` and each row of its menu are: 28px in the top bar, or as tall as the buttons of the page's own toolbar while it's there"
 mode_tall(m::Mode) = crumb_in_page(editor(m)) ? m.tall : 28px
 
 """
-The picture that `m` shows in the top bar, with the tag of the level: the
-snake at the lowest level, where there's no way further down, and the ladder
-at every other level. With more than two levels, the tag says how far down
-the ladder the window is.
+The picture that `m` shows in the top bar: the ladder. Under the highest
+level, it has a mark beside the rung of the level that the window is at: see
+`level_rung`. At the highest level it has none.
 """
 level_picture(m::Mode) = begin
   e = editor(m)
   tall = mode_tall(m)
-  tagged(Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
-           # Both are drawn for a square 16 wide, so at this size their lines are on whole pixels
-           Icon(level(e) == 1 ? snake() : "ladder", size=16px, color=colours.dim)),
-         level_tag(e), MODE_W, tall, name=low(e) ? "Plain text" : "Rich text")
+  # The ladder is drawn for a square 16 wide, so at this size its lines are on whole pixels
+  picture = Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
+                Icon("ladder", size=16px, color=colours.dim))
+  Stack(width(MODE_W), height(tall), Alignment.Start, name=low(e) ? "Plain text" : "Rich text", picture,
+    (low(e) ? (rung_part(level_rung(e), tall),) : ())...)
+end
+
+const RUNGS = 5   # how many rungs UI.jl's ladder has
+
+"""
+The rung of the ladder that the window's level is at, counted from the top:
+1 at the highest level, and `RUNGS`, the bottom rung, at the lowest. The
+levels between them are spread over the rungs between, so the mark is as far
+down the ladder as the level's row is down the menu. The highest level has no
+mark, so the mark is never beside the top rung.
+"""
+level_rung(e) = begin
+  n, now = length(levels(e)), level(e)
+  now >= n && return 1
+  clamp(1 + round(Int, (n - now) * (RUNGS - 1) / (n - 1)), 2, RUNGS)
 end
 
 """
-The words of the tag of the level that the window is at: 0 at the highest
-level, and one less for each level down from there, like −1 and −2. The minus
-is a real minus sign, as wide as a plus.
+The mark beside rung `r` of the ladder in a picture that's `tall` high. The
+ladder is in the picture's middle, 16 wide and high. Its rails are 4 and 12
+from its left, and rung `r` is a line 1 high whose middle is `3r - 0.5` from
+its top. So the mark's point is 1.5 to the left of the left rail, level with
+the middle of the rung.
 """
-level_tag(e) = (k = level(e) - length(levels(e)); k == 0 ? "0" : "\u2212$(-k)")
-
-"`picture`, which is `wide` and `tall`, with the tag `words` on its lower right corner. `name` names the whole."
-tagged(picture, words, wide, tall; name="") =
-  Stack(width(wide), height(tall), Alignment.Start, name=name, picture,
-    Box(width(wide), height(tall), Alignment.End, padding(0px, 1px, 2px, 0px), name="Tag", tag_pill(words, colours.dim)))
-
-"The tag `words` on its own, filled with `fill`"
-tag_pill(words, fill) =
-  Box(height(TAG_H), padding(3px, 0px), radius(TAG_H / 2), Alignment.Center, background(fill),
-    label(words, 8px, color=colours.bg, weight="Bold"))
+rung_part(r, tall) = begin
+  top = (tall - 16px) / 2 + 3px * r - 0.5px - 3px   # the mark is 6 high, with its point in its middle
+  left = (MODE_W - 16px) / 2 + 4px - 1.5px - 5.5px   # its point is 5.5 from its left
+  Box(width(6px), height(6px), offset_x=left, offset_y=top, name="Rung", Icon(rung_mark(), size=6px, color=colours.accent))
+end
 
 cursor(::Mode) = :hand
-# The picture's tip is at its left, as the tips of the stops are, so it never covers the slider that drops down from it
-onmouse(m::Mode, ev::MouseMove) = (m.quiet || show_tooltip!(ev.window, tip_label(tip(m)), m.rect..., placement=:left, gap=6px); nothing)
+# The picture's tip is at the left of the top row of the menu that drops down from it, as the tips of the rows are, so it never covers the menu
+onmouse(m::Mode, ev::MouseMove) = begin
+  m.quiet && return nothing
+  left, top, w, h = m.rect
+  wide = menu_w(editor(m))
+  show_tooltip!(ev.window, tip_label(tip(m)), left + w - wide, top, wide, h, placement=:left, gap=6px)
+  nothing
+end
 # A block that the click makes fill the window again keeps the keyboard that it took
 # What shows the front matter, like the top of an email, keeps the keyboard, so the ladder stays its own
 onkey(m::Mode, ::KeyPress{Keys.mouse_left}) = (e = editor(m); level!(e); hush!(m); full_block(e) === nothing && head_in_charge(e) === nothing && focus(e); handled)
 # The tip says what a click does, as the count's tip does
 tip(m::Mode) = (e = editor(m); stop_tip(e, other_level(e)))
 
-"The snake or the ladder for the top bar. A document has one, and so have a file of text that's only shown and a file of Julia code. It's about the part of the page that the caret is in: see `level_part`."
+"The ladder for the top bar. A document has one, and so have a file of text that's only shown and a file of Julia code. It's about the part of the page that the caret is in: see `level_part`."
 mode_part(e) = e.buf.view == :markdown || !isempty(file_views(e.buf)) || julia_file(e.buf) ? (node!(Mode, e, :mode),) : ()
 
 """
-The snake or the ladder for the toolbar of a page that has the file's path in
+The ladder for the toolbar of a page that has the file's path in
 it, like a video's or a PDF's, or nothing. Such a page runs up to the window's
 top, and the top bar has only its left end, so the picture isn't there: see
 `crumb_in_page`. It's `tall` high, as the toolbar's buttons are. It's nothing
@@ -130,7 +149,7 @@ page_levels(e, tall=28px) = begin
   only(m)
 end
 
-# --- the slider of the levels --------------------------------------------------------------------
+# --- the menu of the levels ----------------------------------------------------------------------
 #
 # What the window shows can have more than two levels. A file of text that's
 # only shown has three: its bits, its bytes in hexadecimal, and its text. A
@@ -138,21 +157,22 @@ end
 # table. Julia code has four, in a file or in a `julia` code block of a page,
 # and they're levels of what the code comes to when it runs: its assembly,
 # its LLVM code, its inferred code, and its value.
-# So while the mouse is over the picture in the top bar, a slider drops down
-# from it, over the page. Up is the higher level: the ladder is at the
-# slider's top and the snake is at its bottom, and each is the stop of its
-# level. Each level between those two has a dot between them. The stop of the
-# level that the window shows is lit, and has the tag that the picture has.
-# The slider floats over the bar and the page, so nothing in the bar moves.
+# So while the mouse is over the ladder in the top bar, a menu drops down
+# from it, over the page. It has a row for each level, with the highest at
+# its top. A row has the short name of its level, then a rung of a ladder:
+# the rungs of the rows make one ladder, from the top of the menu to its
+# bottom. The row of the level that the window shows is lit, and its rung has
+# the mark that the ladder in the top bar has. The menu's right end is the
+# picture's, and its top row is on the picture.
+# The menu floats over the bar and the page, so nothing in the bar moves.
 #
-# A click on a stop goes to its level, and so does a drag along the slider.
-# The ladder lies where the picture is, so it's under the mouse as the slider
-# drops down from there. A click on the ladder while the window is at the
-# highest level goes one level down, and a click on the snake while it's at
-# the lowest goes one level up.
-# So with two levels, a click on the picture still goes to the other level.
+# A click on a row goes to its level, and so does a drag along the menu. The
+# top row lies where the picture is, so it's under the mouse as the menu
+# drops down from there. A click on it while the window is at the highest
+# level goes one level down, as a click on the picture would. So with two
+# levels, a click on the picture still goes to the other level.
 # ⌘E goes one level down from the highest level, and to the highest level
-# from any other. The tip of a stop says what a click on it does.
+# from any other. The tip of a row says what a click on it does.
 #
 # The levels belong to a part of the window, not to the window. The top bar
 # asks one part for them: the part that the caret is in. See `level_part`.
@@ -161,7 +181,7 @@ end
 # nearest part up the tree answers. A block of Julia code answers for itself:
 # see "what Julia code ran, down a level". The document answers for every
 # other part of a page, for a block that fills the window, and for a file. So
-# with the caret in a `julia` code block, the slider has the four levels of
+# with the caret in a `julia` code block, the menu has the four levels of
 # that block, and with the caret in the page's text it has the two of the
 # page. A part gets levels of its own with a method of each of the three
 # functions.
@@ -170,10 +190,7 @@ const FILE_LEVELS = ("the file's bits", "the file's bytes in hexadecimal", "the 
 const PAGE_LEVELS = ("the symbols of the part with the caret", "the graphics that the symbols make")
 const BLOCK_LEVELS = ("the symbols that make this", "the graphics that the symbols make")
 const LEVELS_KEY = :levels
-const STOP_W = 24px      # how tall the dot of a level between the two ends is, with the line that goes through it
-const TRACK_W = 14px     # how long the line between the two ends is, when there's no level between them
-const OPENS_IN = 0.14    # seconds for the slider to drop down from the picture
-const TAG_H = 11px       # how tall the tag of the level is
+const OPENS_IN = 0.14    # seconds for the menu to drop down from the picture
 
 """
 The part of the window that the top bar asks for its levels: what shows the
@@ -246,20 +263,20 @@ end
 other_level(node) = (n = length(levels(node)); level(node) == n ? n - 1 : n)
 
 """
-The level that a click on the stop of level `i` goes to: its own level. The
-ladder lies where the picture in the top bar is, so while the window is at the
-highest level, a click on the ladder goes down a level, as a click on the
-picture does.
+The level that a click on the row of level `i` goes to: its own level. The
+top row lies where the picture in the top bar is, so while the window is at
+the highest level, a click on it goes down a level, as a click on the picture
+does.
 """
 click_level(node, i::Int) = (n = length(levels(node)); i == n == level(node) ? n - 1 : i)
 
-"What each level of the part that the top bar asks shows, as the tips of the stops say it. An email with HTML has its own words for its two levels."
+"What each level of the part that the top bar asks shows, as the tips of the rows of the menu say it. An email with HTML has its own words for its two levels."
 level_names(e) = level_part(e) isa Document && full_block(e) === nothing && sent_html(e) !== nothing ? SENT_LEVELS : levels(e)
 
 """
-What the tip of the stop of level `i` says. The stop of the level that the
-window is at says what the window shows, and what a click on it does when a
-click does something. Each other stop says what a click on it does.
+What the tip of the row of level `i` in the menu says. The row of the level
+that the window is at says what the window shows, and what a click on it does
+when a click does something. Each other row says what a click on it does.
 """
 stop_tip(e, i::Int) = begin
   ls, now = level_names(e), level(e)
@@ -277,10 +294,10 @@ stop_tip(e, i::Int) = begin
 end
 
 """
-Open the slider of the levels while the mouse is over `m`, the picture in the
-top bar, and close it when the mouse leaves. The slider drops down from the
-picture, with its high end on the picture. It's a part of `m`, so the mouse
-is over `m` while it's over the slider. Returns the slider.
+Open the menu of the levels while the mouse is over `m`, the picture in the
+top bar, and close it when the mouse leaves. The menu drops down from the
+picture, with its top row on the picture. It's a part of `m`, so the mouse
+is over `m` while it's over the menu. Returns the menu.
 """
 slide!(m::Mode) = begin
   e = editor(m)
@@ -291,72 +308,92 @@ slide!(m::Mode) = begin
     l.from, l.since, l.open = openness(l), time(), over
     l.pressed = -1
   end
-  # A window hears nothing of a mouse that has left it, and the top bar is at its edge. So while the slider
+  # A window hears nothing of a mouse that has left it, and the top bar is at its edge. So while the menu
   # is open, the window looks where the mouse is, and soon looks again.
   w = window_of(m)
   l.open && w !== nothing && !isempty(w.glfw) && (sync_mouse!(w); redraw_in!(m, 0.2))
   l
 end
 
-"How far the slider of the levels is open, from 0 for the picture to 1. It drops down quick at first, then slower, and closes the same way."
+"How far the menu of the levels is open, from 0 for the picture to 1. It drops down quick at first, then slower, and closes the same way."
 openness(l::Levels) = begin
   t = clamp((time() - l.since) / OPENS_IN, 0.0, 1.0)
   k = 1 - (1 - t)^2
   l.open ? l.from + (1 - l.from) * k : l.from * (1 - k)
 end
 
-"How tall the stops of the slider of `n` levels are, all together, when the ends are each `tall`"
-slider_h(n, tall=28px) = 2tall + (n == 2 ? TRACK_W : STOP_W * (n - 2))
-
 """
-Show the slider `l` under `m`, the picture in the top bar, while it's open and
+Show the menu `l` under `m`, the picture in the top bar, while it's open and
 while it closes, and take it away once it has closed. It floats over the bar
-and the page, with its ladder where the picture is. Its edge is 1px round the
-stops, so it starts 1px above and to the left of the picture. It goes with the
-picture: when the picture goes out of sight, so does the slider.
+and the page. Its right end is the picture's, and its edge starts 1px above
+the picture, so its top row is on the picture. It goes with the picture: when
+the picture goes out of sight, so does the menu.
 """
 drop!(m::Mode, l::Levels) = begin
   w = window_of(m)
   w === nothing && return
   shown = any(p -> p.key == LEVELS_KEY, popups(w))
   if l.open || openness(l) > 0
-    # Centred under the picture, and moved up over it by as much as the picture is tall, with the 1px of the edge
-    shown || rect(m) === nothing ||
-      popup!(w, l, anchor=m, placement=:bottom, gap=-(mode_tall(m) + 1px), key=LEVELS_KEY, modal=false)
+    # Moved up over the picture by as much as the picture is tall, and the menu's edge
+    shown || popup!(w, l, anchor=m, placement=:below_end, gap=-(mode_tall(m) + 1px), key=LEVELS_KEY, modal=false)
   else
     shown && close_popup!(w, LEVELS_KEY)
   end
   nothing
 end
 
+"A short name for each level, for its row of the menu"
+const SHORT_NAMES = Dict(
+  "the symbols of the part with the caret" => "Symbols", "the graphics that the symbols make" => "Graphics",
+  "the symbols that make this" => "Symbols", "the file's bits" => "Bits", "the file's bytes in hexadecimal" => "Hex",
+  "the file's text" => "Text", "the tree of the file's values" => "Tree", "the file's table" => "Table",
+  "the page that the HTML makes" => "Page", "the terminal that the file keeps" => "Terminal",
+  "the session that the file keeps" => "Session", "the video editor for the file" => "Video",
+  "the image editor for the file" => "Image", "the PDF editor for the file" => "PDF",
+  "the assembly of what you run" => "Assembly", "the LLVM code of what you run" => "LLVM",
+  "the inferred code of what you run" => "Inferred", "the value of what you run" => "Value",
+  "the checks as lines of Julia" => "Code", "each check, with what it found" => "Results", "a dot for each check" => "Dots",
+  "the plain text email" => "Plain text", "the HTML email" => "HTML",
+  "every field of the email's header" => "All fields", "the email's subject, sender and date" => "Summary")
+
+"The short name of the level that the words `s` say, for its row of the menu. A level with no short name of its own has the last word of `s`."
+short_name(s) = get(SHORT_NAMES, s, uppercasefirst(String(last(split(s)))))
+
+"The font of the name of the window's level in the menu. The other names are thinner, so the menu is as wide as this font needs."
+menu_face() = Face(SANS, "Medium", 13px, colours.ink, false)
+
+"How wide the menu of the levels of `e` is: its longest name, the room round it, the column of the ladder, and the menu's edge"
+menu_w(e) = maximum(measure(menu_face(), short_name(n)) for n in level_names(e)) + 14px + 6px + MODE_W + 2px
+
 describe(l::Levels) = begin
   e = editor(l)
   n = length(levels(e))
-  # A stop for each level. A page that fills the window with a block, or a file of another kind, can have a different number.
+  # A row for each level. A page that fills the window with a block, or a file of another kind, can have a different number.
   length(l.stops) == n || (l.stops = Any[own!(l, Stop(level=i)) for i in 1:n])
-  # A line goes down from the ladder to the snake. The stop of each level between them has its part of the line.
-  parts = n == 2 ? Any[l.stops[2], track(TRACK_W), l.stops[1]] : reverse(l.stops)
   tall = mode_tall(l.parent::Mode)
-  full = slider_h(n, tall)
   time() - l.since < OPENS_IN && redraw_in!(l, 1/60)
-  # It drops down from the picture, so the ladder stays where the picture is
+  full = n * tall
+  # It drops down from the picture, so the top row stays where the picture is
   now = tall + (full - tall) * openness(l)
-  Column(width(MODE_W + 2px), height(now + 2px), radius(7px), Alignment.Start, background(colours.float),
+  wide = menu_w(e) - 2px
+  Column(width(wide + 2px), height(now + 2px), radius(7px), Alignment.Start, background(colours.float),
          border(1px, :solid, colours.line), lifted, clip=true, name="Levels",
-    Column(fixed(MODE_W), height(preferred=full, grow=GrowType.None), Alignment.Center, parts...))
+    Column(fixed(wide), height(preferred=full, grow=GrowType.None), Alignment.Center, reverse(l.stops)...))
 end
 
-"A part of the line that the stops of the slider are on. With no length, it takes the room that it's given."
-track(long=nothing) = Box(width(2px), long === nothing ? height(grow=grow) : height(long), background(colours.line))
+"The two rails of the ladder in a row of the menu, in `colour`, as high as the room that they're given"
+rails(colour) =
+  Row(fixed(MODE_W), height(grow=grow), child_gap=8px, Alignment.Start, justify=Alignment.Center,
+    Box(width(2px), height(grow=grow), background(colour)), Box(width(2px), height(grow=grow), background(colour)))
 
-# A click between two stops does nothing, and the picture under the slider doesn't get it
+# A click on the menu's edge does nothing, and the picture under the menu doesn't get it
 onkey(l::Levels, ::KeyPress{Keys.mouse_left}) = (l.pressed = 0; handled)
 onmouse(l::Levels, ev::MouseMove) = (drag!(l, ev); handled)
 
 """
-While the mouse button is down, go to the level of each stop of `l` that the
+While the mouse button is down, go to the level of each row of `l` that the
 mouse comes to, and return true. The part of the window that the button went
-down on hears each move of the mouse until the button comes up, so the stop
+down on hears each move of the mouse until the button comes up, so the row
 under the mouse isn't always the one that hears the move.
 """
 drag!(l::Levels, ev::MouseMove) = begin
@@ -366,30 +403,37 @@ drag!(l::Levels, ev::MouseMove) = begin
     r = rect(s)
     r !== nothing && r.left <= x < r.left + r.width && r.top <= y < r.top + r.height
   end
-  # The stop that the button went down on does nothing more until the mouse has left it
+  # The row that the button went down on does nothing more until the mouse has left it
   i === nothing || l.pressed < 0 || l.pressed == i || (l.pressed = 0; i == level(editor(l)) || go!(l.stops[i]))
   true
 end
 
+"""
+A row of the menu: the short name of its level, then a rung of the ladder.
+The rows make one ladder from the top of the menu to its bottom: the rails of
+each row meet those of the next, and they run on a little past the top rung
+and the bottom rung, as the rails of the picture do. The row of the window's
+level is lit, and its rung has the mark beside it, as the picture has.
+"""
 describe(s::Stop) = begin
   e = editor(s)
+  n = length(levels(e))
   here = s.level == level(e)
   over = ishovered(s)
   over || (s.quiet = false)
-  tint = here ? colours.active : over ? colours.hover : clear
   tall = mode_tall(s.parent.parent::Mode)
-  # The two ends are the snake and the ladder. Both are drawn for a square 16 wide, so at this size their lines are on whole pixels.
-  # The end that the window is at has the tag of its level on its corner, as the picture has.
-  if s.level in (1, length(levels(e)))
-    stop = Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(tint), name="Stop",
-               Icon(s.level == 1 ? snake() : "ladder", size=16px, color=here ? colours.ink : colours.dim))
-    return here ? tagged(stop, level_tag(e), MODE_W, tall) : stop
-  end
-  # A level between the ends is a dot on the line, bigger for the mouse. The level that the window is at has the tag of its level in place of its dot.
-  d = over ? 8px : 6px
-  mark = here ? Box(name="Tag", tag_pill(level_tag(e), colours.ink)) :
-                Box(width(d), height(d), radius(d / 2), background(over ? colours.dim : colours.marker))
-  Column(fixed(MODE_W), height(STOP_W), Alignment.Center, name="Stop", track(), mark, track())
+  # The rails start 8px over the top rung and end 8px under the bottom rung
+  above, below = s.level == n ? tall / 2 - 8px : 0px, s.level == 1 ? tall / 2 - 8px : 0px
+  # The rails and the rungs are faint, not the colour of a line, so they show on the colour of the lit row too
+  rung = Stack(width(MODE_W), height(tall), Alignment.Center,
+    Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.faint)),
+    Box(width(12px), height(here ? 3px : 2px), radius(1px), background(here ? colours.accent : over ? colours.dim : colours.faint)),
+    (here ? (Row(width(MODE_W), height(tall), Alignment.Center, justify=Alignment.Start, padding(0px, 0px, 0px, 2px),
+                 Box(width(6px), height(6px), Icon(rung_mark(), size=6px, color=colours.accent))),) : ())...)
+  Row(width(grow=grow), height(tall), radius(6px), Alignment.Center, background(here ? colours.active : over ? colours.hover : clear), name="Stop",
+    Box(width(grow=grow), padding(0px, 6px, 0px, 14px), Alignment.Start,
+      label(short_name(level_names(e)[s.level]), 13px, color=here ? colours.ink : colours.dim, weight=here ? "Medium" : "")),
+    rung)
 end
 
 cursor(::Stop) = :hand
@@ -410,7 +454,7 @@ onmouse(s::Stop, ev::MouseMove) = begin
   drag!(s.parent::Levels, ev) && return handled
   r = rect(s)
   (s.quiet || r === nothing) && return handled
-  # The tip is at the left, so it covers none of the stops under this one
+  # The tip is at the left, so it covers none of the rows under this one
   show_tooltip!(ev.window, tip_label(stop_tip(editor(s), s.level)), r.left, r.top, r.width, r.height, placement=:left, gap=6px)
   handled
 end

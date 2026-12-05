@@ -437,7 +437,7 @@ const AGENT_LOGOS = Dict("claude" => (CLAUDE_LOGO, colorant"#D97757"),
 The name of the icon of the logo of the agent called `name`, like \"Claude\",
 and the logo's colour: nothing for an agent that Ladder has no logo of. The
 logo goes among UI.jl's icons the first time that it's asked for, as the
-snake does: see `snake`.
+mark beside a rung of the ladder does: see `rung_mark`.
 """
 agent_logo(name::AbstractString) = begin
   word = match(r"[A-Za-z]+", name)

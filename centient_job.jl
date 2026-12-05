@@ -229,9 +229,9 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   ended_rename!(e)
   # The parts of the bar's right end, when it has the room `side`.
   # A file that's only shown has no words to count. The bar has a lock, after what the file says of itself. A file with levels
-  # has the snake or the ladder too. It's after the words, which are longer at one level than at another,
-  # so that it stays where it is, under the mouse, when a click on its slider changes the level. The
-  # slider drops down from it over the page, so nothing in the bar moves.
+  # has the ladder too. It's after the words, which are longer at one level than at another,
+  # so that it stays where it is, under the mouse, when a click on its menu changes the level. The
+  # menu drops down from it over the page, so nothing in the bar moves.
   # The words have the room that the picture or the slider, the button after it and the edge leave them.
   # What covers the page's whole space, like a desktop, is no file that's only shown, so the bar says nothing of it.
   # Nor does it say anything when the window shows no file.

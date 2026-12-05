@@ -71,7 +71,7 @@ function file_line end
 
 # --- rich text and plain text ----------------------------------------------------------------
 #
-# A page is written in one of two ways. A click on the snake or the ladder in the
+# A page is written in one of two ways. A click on the ladder in the
 # top bar changes from one to the other, and so does ⌘E. You can change the text in both.
 # The two are levels of abstraction. Plain text is the low level: the page's
 # symbols. Rich text is the high level: the graphics that the symbols make.

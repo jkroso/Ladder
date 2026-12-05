@@ -1140,7 +1140,7 @@ button_line(v) = nothing
 "Corner radii `(tl, tr, br, bl)` of the enclosing window or Agent Mode card, or `nothing`."
 edge_rounds(v) = nothing
 
-"What goes at the right end of the top bar, after Save, or `nothing`. In Ladder it's the snake or the ladder of its top bar, which goes to the file's other levels."
+"What goes at the right end of the top bar, after Save, or `nothing`. In Ladder it's the ladder of its top bar, which goes to the file's other levels."
 levels_button(v) = nothing
 
 """

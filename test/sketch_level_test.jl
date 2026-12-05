@@ -41,8 +41,8 @@ const v = e.nodes[(:block, K.SKETCH, page, 1)]
 
 "Press ⌘E"
 level() = (w.keys |= Keys.cmd; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= Keys.cmd; frames())
-"Click the snake or the ladder in the top bar"
-# After a click, the mouse is still over the picture, so the slider has opened out from it with the ladder where the picture was
+"Click the ladder in the top bar"
+# After a click, the mouse is still over the picture, so the menu of the levels has dropped down from it, with its top row where the picture was
 mode() = (r = rect(e.nodes[:mode]); click((K.num(r.left + r.width - K.MODE_W / 2), K.num(r.top + r.height / 2))))
 span() = K.block_lines(e.buf, K.SKETCH, 1)
 "True when the lines of the sketch show as text"
@@ -58,11 +58,12 @@ icons(node, out=String[]) = begin
   foreach(n -> icons(n, out), node.children)
   out
 end
-icon() = only(icons(K.level_picture(e.nodes[:mode])))   # the picture that shows while the slider is closed
+"True when the ladder in the top bar has a mark beside a rung, as it has under the highest level"
+marked() = "rung-mark" in icons(K.level_picture(e.nodes[:mode]))
 
 @testset "a click on the ladder while a sketch fills the window" begin
   s, t = span()
-  @test !astext() && icon() == "ladder" && sidebar()
+  @test !astext() && !marked() && sidebar()
   K.full!(v, true); frames()
   offset = e.scroll.offset
   @test v.full && K.full_block(e) === v && w.focus === v.parts[:area]
@@ -71,7 +72,7 @@ icon() = only(icons(K.level_picture(e.nodes[:mode])))   # the picture that shows
   # The lines of the sketch fill the window as text, with the caret in them. Nothing else of the page shows, and no sidebar.
   mode()
   @test e.plain && !v.full && K.full_block(e) === nothing && w.focus === e
-  @test e.buf.caret == e.buf.anchor == (s + 1, 0) && astext() && icon() == "snake"
+  @test e.buf.caret == e.buf.anchor == (s + 1, 0) && astext() && marked()
   @test alone(s, t) && !sidebar() && e.scroll.offset == 0px
   shot("sketch-text.png")
   # What's typed there changes the sketch
@@ -79,7 +80,7 @@ icon() = only(icons(K.level_picture(e.nodes[:mode])))   # the picture that shows
   @test alone(s, t + 1) && length(v.data.shapes) == 2
   # A click on the snake goes back up, and the sketch fills the window again, over the page where it was
   mode()
-  @test !e.plain && v.full && K.full_block(e) === v && w.focus === v.parts[:area] && icon() == "ladder"
+  @test !e.plain && v.full && K.full_block(e) === v && w.focus === v.parts[:area] && !marked()
   @test e.buf.caret == (s, 0) && K.picked(e.buf) == (s, t + 1) && K.lowered(e) === nothing
   @test length(v.data.shapes) == 3 && v.data.shapes[1].kind == :line && e.scroll.offset == offset
   # Esc puts it back in the page, where it shows as a drawing

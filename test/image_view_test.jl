@@ -113,7 +113,7 @@ end
 
   v = get(e.nodes, (:image, art_path), nothing)
   @test v isa Images.ImageView
-  # The toolbar has the snake or the ladder of Ladder's top bar, after Save, as tall as its buttons
+  # The toolbar has the ladder of Ladder's top bar, after Save, as tall as its buttons
   mode, save = e.nodes[:mode], v.parts[:tb_save]
   mr, sr = rect(mode), rect(save)
   @test mr.height == sr.height == 26px && mr.left > sr.left + sr.width && mr.top == sr.top

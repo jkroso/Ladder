@@ -420,7 +420,7 @@ PDFViews.corner_room(v::PDFViews.PDFEditorView) = (e = _pdf_editor(v); e !== not
 
 PDFViews.button_line(v::PDFViews.PDFEditorView) = (e = _pdf_editor(v); e !== nothing && crumb_in_page(e) && under_bar(e) == 0px ? TOPBAR_H / 2 : nothing)
 
-# The top bar has the snake or ladder of Ladder's top bar, as tall as its buttons. A click on the ladder goes down to the PDF's text.
+# The top bar has the ladder of Ladder's top bar, as tall as its buttons. A click on the ladder goes down to the PDF's text.
 PDFViews.levels_button(v::PDFViews.PDFEditorView) = (e = _pdf_editor(v); e === nothing ? nothing : page_levels(e, 26px))
 
 PDFViews.edge_rounds(v::PDFViews.PDFEditorView) = begin

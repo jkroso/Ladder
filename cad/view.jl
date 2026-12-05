@@ -1086,7 +1086,7 @@ edge_rounds(v) = nothing
 
 """
 What goes at the right end of the toolbar's top row, after Save, or nothing.
-Here it's nothing. Ladder adds a method that gives the snake or the ladder of
+Here it's nothing. Ladder adds a method that gives the ladder of
 its top bar, which goes to the file's other levels.
 """
 levels_button(v) = nothing

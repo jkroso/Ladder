@@ -271,7 +271,7 @@ end
   @test trail() === nothing
 end
 
-@testset "the video's top bar has the snake or the ladder" begin
+@testset "the video's top bar has the ladder" begin
   (; frames, at, click, shot) = drive(w, frames=3, latest=true)
   # The names of the icons in what `node` describes as
   icons(node, out=String[]) = begin
@@ -285,20 +285,20 @@ end
   # It's the ladder, at the right end of the video's top bar, after Save, in line with its buttons
   m, save = e.nodes[:mode], v.parts[:save_btn]
   r, s = rect(m), rect(save)
-  @test only(icons(K.level_picture(m))) == "ladder"
+  @test first(icons(K.level_picture(m))) == "ladder"
   @test r.height == s.height == 26px && K.num(r.left) > K.num(s.left + s.width) && r.top == s.top
-  # The mouse over it opens the slider of the file's four levels, to the left, so the ladder stays under the mouse
+  # The mouse over it opens the menu of the file's four levels, to the left, so its top row is under the mouse
   at(m); sleep(2K.OPENS_IN); frames(3)
   l = e.nodes[K.LEVELS_KEY]
   @test l.open && length(l.stops) == 4
   top = rect(l.stops[4])
   @test abs(K.num(top.left + top.width) - K.num(r.left + r.width)) <= 1
   shot("video-levels")
-  # A click on the ladder goes down to the `.cut` file's text. That's not the lowest level, so the top bar still has the ladder there.
+  # A click on the ladder goes down to the `.cut` file's text. The top bar has the ladder there too, with a mark beside a rung.
   click(l.stops[4])
   @test e.buf.view == :text && K.level(e) == 3 && K.cut_source(e.buf)
   at((10, 300)); sleep(2K.OPENS_IN); frames(3)
-  @test only(icons(K.level_picture(e.nodes[:mode]))) == "ladder"
+  @test first(icons(K.level_picture(e.nodes[:mode]))) == "ladder"
   # A click on the ladder goes back up to the video editor
   click(e.nodes[:mode])
   @test e.buf.view == :file && K.level(e) == 4 && K.agent_shown(e) isa Videos.VideoView

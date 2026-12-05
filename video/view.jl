@@ -381,7 +381,7 @@ corner_room(v) = 0px
 button_line(v) = nothing
 edge_rounds(v) = nothing
 
-"What goes at the right end of the toolbar, after Save, or `nothing`. In Ladder it's the snake or the ladder of the top bar, which goes to the file's other levels."
+"What goes at the right end of the toolbar, after Save, or `nothing`. In Ladder it's the ladder of the top bar, which goes to the file's other levels."
 levels_button(v) = nothing
 
 "True when the files of the video's folder show somewhere other than the Media panel, as Ladder's sidebar shows them. Then the panel has no tab."

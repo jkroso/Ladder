@@ -8,7 +8,7 @@
 # under it. A click on a link of the email opens it, and the mouse over a link
 # says where it goes.
 #
-# Down a level, where the top bar shows the snake, the email shows its words
+# Down a level, where the ladder in the top bar has its mark, the email shows its words
 # as a page, as an email with no HTML always does. So does an email that
 # can't be laid out, and any email while the find bar is open.
 #
@@ -220,7 +220,7 @@ sent_arrivals!(e, v::SentEmail) = begin
   nothing
 end
 
-"What the two levels of an email with HTML show, from the lower, as the tips of the snake and the ladder say it"
+"What the two levels of an email with HTML show, from the lower, as the tips of the rows of the menu of the levels say it"
 const SENT_LEVELS = ("the plain text email", "the HTML email")
 
 """
