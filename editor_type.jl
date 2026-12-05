@@ -178,7 +178,7 @@ end
   action::Symbol = :none
   label::String = ""
 end
-"The picture in the top bar of the level that the window shows at: a ladder at the highest level and a snake under it, with a tag that says the level. While the mouse is over it, the slider of the levels drops down from it."
+"The picture in the top bar of the level that the window shows at: a snake at the lowest level and a ladder at every other level, with a tag that says the level. While the mouse is over it, the slider of the levels drops down from it."
 @def mutable struct Mode <: SemanticUI
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
   quiet::Bool = false

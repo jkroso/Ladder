@@ -4,9 +4,9 @@
 # symbols: the markup that the file holds. The high level is its graphics: what
 # the symbols make, like bold words, a table or a chart. The top bar of a
 # document has one picture that says which level the page is at now, from the
-# game of snakes and ladders. A ladder takes you up, so at the high level it's
-# a ladder. A snake takes you down, so at the low level it's a snake. A click
-# on it goes to the other level, and ⌘E does too. See "rich text and plain
+# game of snakes and ladders. A snake takes you down, so at the lowest level
+# it's a snake. A ladder takes you up, so at every other level it's a ladder.
+# A click on it goes to the other level, and ⌘E does too. See "rich text and plain
 # text" above for what each level does. While a takeoff, a schedule or a
 # sketch fills the window, the click goes down to the lines that make it,
 # and those lines fill the window as text. See `page_level!`. A file of text
@@ -71,13 +71,18 @@ end
 "How tall `m` and its slider are: 28px in the top bar, or as tall as the buttons of the page's own toolbar while it's there"
 mode_tall(m::Mode) = crumb_in_page(editor(m)) ? m.tall : 28px
 
-"The picture that `m` shows in the top bar: the ladder at the highest level, and the snake under it, with the tag of the level"
+"""
+The picture that `m` shows in the top bar, with the tag of the level: the
+snake at the lowest level, where there's no way further down, and the ladder
+at every other level. With more than two levels, the tag says how far down
+the ladder the window is.
+"""
 level_picture(m::Mode) = begin
   e = editor(m)
   tall = mode_tall(m)
   tagged(Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
            # Both are drawn for a square 16 wide, so at this size their lines are on whole pixels
-           Icon(low(e) ? snake() : "ladder", size=16px, color=colours.dim)),
+           Icon(level(e) == 1 ? snake() : "ladder", size=16px, color=colours.dim)),
          level_tag(e), MODE_W, tall, name=low(e) ? "Plain text" : "Rich text")
 end
 

@@ -294,12 +294,12 @@ end
   top = rect(l.stops[4])
   @test abs(K.num(top.left + top.width) - K.num(r.left + r.width)) <= 1
   shot("video-levels")
-  # A click on the ladder goes down to the `.cut` file's text, and its top bar has the snake there
+  # A click on the ladder goes down to the `.cut` file's text. That's not the lowest level, so the top bar still has the ladder there.
   click(l.stops[4])
   @test e.buf.view == :text && K.level(e) == 3 && K.cut_source(e.buf)
   at((10, 300)); sleep(2K.OPENS_IN); frames(3)
-  @test only(icons(K.level_picture(e.nodes[:mode]))) == "snake"
-  # A click on the snake goes back up to the video editor
+  @test only(icons(K.level_picture(e.nodes[:mode]))) == "ladder"
+  # A click on the ladder goes back up to the video editor
   click(e.nodes[:mode])
   @test e.buf.view == :file && K.level(e) == 4 && K.agent_shown(e) isa Videos.VideoView
   at((10, 300)); sleep(2K.OPENS_IN); frames(3)

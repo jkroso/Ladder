@@ -197,8 +197,11 @@ end
   click(middle(rect(stop(4))))
   @test e.buf.view == :text
   leave()
-  # Under the highest level, the top bar shows the snake
-  @test slider() === nothing && icon() == "snake"
+  # Between the highest level and the lowest, the top bar shows the ladder, and its tag says how far down it is
+  @test slider() === nothing && icon() == "ladder" && tag() == "\u22121"
+  # At the lowest level, it shows the snake
+  K.file_level!(e, :bits); frames()
+  @test K.level(e) == 1 && icon() == "snake" && tag() == "\u22123"
 end
 
 @testset "⌘E goes down from the tree, and up to it from any other level" begin
