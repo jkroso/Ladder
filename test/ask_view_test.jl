@@ -93,7 +93,10 @@ end
   @test w.focus === input
   typed("Save")
   @test block(2) == ["What should the button say?", "> Save"]
-  typed(" it")
+  # One press of space puts a space in the field, though the block's line drops a space at its end
+  typed(" ")
+  @test input.text == "Save " && input.cursor == 5
+  typed("it")
   @test block(2)[2] == "> Save it" && K.Asks.answered(ask(2).data)
   # The letters were typed one soon after another, so one ⌘Z takes them all back
   K.undo!(e.buf); frames()

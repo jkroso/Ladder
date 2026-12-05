@@ -70,9 +70,10 @@ reread!(v::AskView, lines) = begin
   lines == v.lines && return v
   v.lines = lines
   v.data = Asks.question(lines)
-  # The field shows what the block says was typed, as it does after ⌘Z takes some of it back
+  # The field shows what the block says was typed, as it does after ⌘Z takes some of it back.
+  # The block's line drops spaces at its ends, so a space just typed at the end stays in the field.
   i = ask_input(v)
-  i.text == v.data.note || (i.text = v.data.note; i.anchor = i.cursor = length(i.text))
+  strip(i.text) == v.data.note ? (v.data.note = i.text) : (i.text = v.data.note; i.anchor = i.cursor = length(i.text))
   # So does each slider and colour picker
   for (k, f) in enumerate(v.data.fields)
     part = ask_field(v, k)
