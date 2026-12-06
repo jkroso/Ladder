@@ -38,13 +38,16 @@ export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Documen
 
 # --- what a window holds ---------------------------------------------------------
 
-"One block of the page: a line of the document, or a table drawn as a table"
-struct Item
-  first::Int     # the lines of the document it shows
-  last::Int
-  top::px        # from the top of the page's text
-  tall::px
-  content::Any   # a Flow, a Grid or a Live
+"A sheet laid out"
+struct Sheet
+  rows::Vector{Int}             # the line of the document each row comes from
+  cells::Vector{Vector{Cell}}   # each row's name and expression, or only its expression
+  names::Vector{Flow}
+  exprs::Vector{Flow}
+  results::Vector{Result}       # what each row comes to
+  heights::Vector{px}
+  name_w::px                    # how wide the column of names is
+  size::px                      # of the text
 end
 
 "What a `ui` code block made when its code ran, and how tall that is on the page"
@@ -69,9 +72,33 @@ struct Grid
   head::px                     # how tall the row of letters is, with the line under it. A table has none.
   left::px                     # how wide the column of numbers is, with the line beside it
   values::Vector{Vector{Value}}   # what each cell of a spreadsheet comes to
+  col_x::Vector{px}            # precomputed left x of each column from the table's item origin
+  row_y::Vector{px}            # precomputed top y of each row below TABLE_GAP
 end
 
+grid_offsets(start::px, sizes::Vector{px}) = begin
+  out = Vector{px}(undef, length(sizes))
+  at = start
+  @inbounds for i in eachindex(sizes)
+    at += 1px
+    out[i] = at
+    at += sizes[i]
+  end
+  out
+end
+
+Grid(rows, widths, heights, cells, flows, head, left, values) =
+  Grid(rows, widths, heights, cells, flows, head, left, values, grid_offsets(left, widths), grid_offsets(head, heights))
 Grid(rows, widths, heights, cells, flows) = Grid(rows, widths, heights, cells, flows, 0px, 0px, Vector{Value}[])
+
+"One block of the page: a line of the document, or a table drawn as a table"
+struct Item
+  first::Int     # the lines of the document it shows
+  last::Int
+  top::px        # from the top of the page's text
+  tall::px
+  content::Union{Flow,Grid,Sheet,Live}
+end
 
 "True when `g` is a spreadsheet, not a table"
 isspread(g::Grid) = g.head > 0px
@@ -484,18 +511,6 @@ button(e, action, icon) = node!(() -> ToolButton(icon=icon, action=action), e, a
   viewer::Any = nothing   # the STLViewer, the player or the Pages of the file, kept from one frame to the next
   table::Any = nothing    # the FileSheet of a CSV file: its table, and what's chosen for it
   button::Any = nothing   # the HexButton of a binary file
-end
-
-"A sheet laid out"
-struct Sheet
-  rows::Vector{Int}             # the line of the document each row comes from
-  cells::Vector{Vector{Cell}}   # each row's name and expression, or only its expression
-  names::Vector{Flow}
-  exprs::Vector{Flow}
-  results::Vector{Result}       # what each row comes to
-  heights::Vector{px}
-  name_w::px                    # how wide the column of names is
-  size::px                      # of the text
 end
 
 "One line of the list under a Breadcrumb: a file or a folder"

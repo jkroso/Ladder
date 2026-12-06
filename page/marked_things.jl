@@ -183,7 +183,7 @@ mark_pointed(ctx, e, ui) = begin
   from, name = p
   fill = tint(colours.accent, MARK_FILL)
   todos = nothing
-  for it in e.layout[e.shown]
+  for it in @view e.layout[e.shown]
     across, wide = item_room(e, it)
     left, top = num(ui.left + across), num(ui.top + it.top)
     f = it.content

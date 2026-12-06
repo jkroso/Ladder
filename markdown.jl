@@ -197,6 +197,8 @@ classify(lines) = begin
   opened = ""   # the backticks or tildes of the fence that opened the code block being read
   dollars = 0   # the line of $$ that closes the formula whose lines are being read, or 0 outside one
   hush = 0      # the line of %% that closes the comment whose lines are being read, or 0 outside one
+  no_comment_close = false
+  no_dollar_close = false
   noted, quoted = "", -1   # the kind of callout that the quote being read is, and the last line of a quote that was read
   matter = front_matter(lines)
   mlang = matter > 0 ? matter_lang(lines) : ""
@@ -216,13 +218,15 @@ classify(lines) = begin
         out[i] = Line(Kind.fence, 1, 0, COMMENT)
       end
       continue
-    elseif lang === nothing && dollars == 0 && opens_comment(text)
+    elseif lang === nothing && dollars == 0 && !no_comment_close && opens_comment(text)
       # A line that starts with %% opens a comment when a line under it ends with %%. Without that one, it's a line of text.
       close = findnext(closes_comment, lines, i + 1)
       if close !== nothing
         hush = close
         out[i] = Line(Kind.fence, 0, 0, COMMENT)
         continue
+      else
+        no_comment_close = true
       end
     end
     if dollars != 0
@@ -234,13 +238,15 @@ classify(lines) = begin
         out[i] = Line(Kind.fence, 1, 0, MATH)
       end
       continue
-    elseif lang === nothing && occursin('$', text) && occursin(DOLLARS, text)
+    elseif lang === nothing && !no_dollar_close && occursin('$', text) && occursin(DOLLARS, text)
       # A line of $$ opens a formula when another one closes it. Without that one, it's a line of text.
       close = findnext(t -> occursin('$', t) && occursin(DOLLARS, t), lines, i + 1)
       if close !== nothing
         dollars = close
         out[i] = Line(Kind.fence, 0, 0, MATH)
         continue
+      else
+        no_dollar_close = true
       end
     end
     line = Line(text, lang)
@@ -398,13 +404,13 @@ end
 const AUTOLINK = r"^(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)$"
 
 "Where the autolink that opens with < at `i` ends: its >, or 0 when there's none"
-autolink_end(chars, i, to) = (j = find(chars, ">", i + 1, to); j > i + 1 && occursin(AUTOLINK, String(chars[i+1:j-1])) ? j : 0)
+autolink_end(chars, i, to) = (j = find(chars, ">", i + 1, to); j > i + 1 && occursin(AUTOLINK, String(@view chars[i+1:j-1])) ? j : 0)
 
 "Split `chars[from:to]` into spans, added to `out`. `offset` is the column of `chars[1]`."
 function scan!(out, chars, from, to, style::Style, offset)
   plain = from
   emit(i, j; markup=false, code=false, live=false, math=false, comment=false, s=style) = i <= j &&
-    push!(out, Span(offset + i - 1, String(chars[i:j]), s.bold, s.italic, code, s.strike, s.link, markup, live, math, s.highlit, comment))
+    push!(out, Span(offset + i - 1, String(@view chars[i:j]), s.bold, s.italic, code, s.strike, s.link, markup, live, math, s.highlit, comment))
   i = from
   while i <= to
     c = chars[i]
@@ -488,8 +494,8 @@ function scan!(out, chars, from, to, style::Style, offset)
     elseif c == '[' && next == '^'
       # [^name] points to a footnote. The name is the text of a link to "^name", which the page shows as a number.
       j = find(chars, "]", i + 2, to)
-      if j > i + 2 && !any(isspace, chars[i+2:j-1])
-        name = String(chars[i+2:j-1])
+      if j > i + 2 && !any(isspace, @view chars[i+2:j-1])
+        name = String(@view chars[i+2:j-1])
         emit(plain, i - 1); emit(i, i + 1, markup=true)
         emit(i + 2, j - 1, s=Style(style.bold, style.italic, style.strike, "^" * name, style.highlit))
         emit(j, j, markup=true)
@@ -500,7 +506,7 @@ function scan!(out, chars, from, to, style::Style, offset)
       # <https://julialang.org> is a link that shows its address, as CommonMark writes one. So is <me@example.com>.
       j = autolink_end(chars, i, to)
       if j != 0
-        address = String(chars[i+1:j-1])
+        address = String(@view chars[i+1:j-1])
         url = occursin(':', address) ? address : "mailto:" * address
         emit(plain, i - 1); emit(i, i, markup=true)
         emit(i + 1, j - 1, s=Style(style.bold, style.italic, style.strike, url, style.highlit))
@@ -512,7 +518,7 @@ function scan!(out, chars, from, to, style::Style, offset)
       j = find(chars, "](", i + 1, to)
       k = j == 0 ? 0 : find(chars, ")", j + 2, to)
       if j > i + 1 && k != 0
-        url = String(chars[j+2:k-1])
+        url = String(@view chars[j+2:k-1])
         emit(plain, i - 1); emit(i, i, markup=true)
         scan!(out, chars, i + 1, j - 1, Style(style.bold, style.italic, style.strike, url, style.highlit), offset)
         emit(j, k, markup=true)
@@ -520,9 +526,9 @@ function scan!(out, chars, from, to, style::Style, offset)
         continue
       end
     elseif (c == '*' || c == '_') && next == c
-      delim, inner = string(c, c), Style(true, style.italic, style.strike, style.link, style.highlit)
+      delim, inner = (c == '*' ? "**" : "__"), Style(true, style.italic, style.strike, style.link, style.highlit)
     elseif c == '*' || c == '_'
-      delim, inner = string(c), Style(style.bold, true, style.strike, style.link, style.highlit)
+      delim, inner = (c == '*' ? "*" : "_"), Style(style.bold, true, style.strike, style.link, style.highlit)
     elseif c == '~' && next == '~'
       delim, inner = "~~", Style(style.bold, style.italic, true, style.link, style.highlit)
     elseif c == '=' && next == '=' && (i + 2 > to || chars[i+2] != '=') && (i == from || chars[i-1] != '=')
@@ -544,8 +550,19 @@ function scan!(out, chars, from, to, style::Style, offset)
   out
 end
 
+"True when `text` contains any ASCII character that could open inline Markdown markup or a block id"
+has_markup_char(text::AbstractString) = begin
+  for b in codeunits(text)
+    (b == 0x5c || b == 0x60 || b == 0x24 || b == 0x7b || b == 0x25 || b == 0x5b ||
+     b == 0x3c || b == 0x2a || b == 0x5f || b == 0x7e || b == 0x3d || b == 0x5e) && return true
+  end
+  false
+end
+
 "The spans of `text`, whose first character is at column `offset` of its line"
 spans(text::AbstractString, offset::Int=0) = begin
+  isempty(text) && return Span[]
+  has_markup_char(text) || return [Span(offset, String(text), false, false, false, false, "", false, false)]
   chars = collect(text)
   # A block's name at the end of the line is markup, with the spaces before it: it says which block this is
   named = occursin('^', text) && block_id(text) !== nothing ? findlast(==('^'), chars) : 0
@@ -553,7 +570,7 @@ spans(text::AbstractString, offset::Int=0) = begin
   ends = named - 1
   while ends >= 1 && isspace(chars[ends]); ends -= 1 end
   out = scan!(Span[], chars, 1, ends, Style(), offset)
-  push!(out, Span(offset + ends, String(chars[ends+1:end]), false, false, false, false, "", true, false))
+  push!(out, Span(offset + ends, String(@view chars[ends+1:end]), false, false, false, false, "", true, false))
 end
 
 # A block can have a name, as Obsidian gives one: ^prices at the end of its

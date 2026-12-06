@@ -214,21 +214,50 @@ end
 const PAGE_SHADOW_BLUR = 8f0   # how far it fades out, in pixels
 const PAGE_SHADOW_Y = 1f0      # how far down it falls
 
-"Draw the shadow of the path that `f` makes in the colour `c`: it fades out over `blur` pixels and falls `y` pixels down"
-paint_shadow(f, ctx, c; blur=PAGE_SHADOW_BLUR, y=PAGE_SHADOW_Y) = begin
-  p = Skia.sk_path_new()
-  f(p)
-  paint = Skia.sk_paint_new()
-  Skia.sk_paint_set_antialias(paint, true)
+const SHADOW_BLURS = Dict{Float32,Ptr{Skia.sk_mask_filter_t}}()
+const SHADOW_PAINT = Ref{Ptr{Skia.sk_paint_t}}(C_NULL)
+
+shadow_blur(sigma::Float32) = begin
+  length(SHADOW_BLURS) > 32 && (foreach(Skia.sk_maskfilter_unref, values(SHADOW_BLURS)); empty!(SHADOW_BLURS))
+  get!(SHADOW_BLURS, sigma) do
+    Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, sigma, true)
+  end
+end
+
+paint_shadow_path(p, ctx, c; blur=PAGE_SHADOW_BLUR, y=PAGE_SHADOW_Y) = begin
+  main = Threads.threadid() == 1
+  paint = if main
+    sp = SHADOW_PAINT[]
+    if sp == C_NULL
+      sp = Skia.sk_paint_new()
+      Skia.sk_paint_set_antialias(sp, true)
+      SHADOW_PAINT[] = sp
+    end
+    sp
+  else
+    sp = Skia.sk_paint_new()
+    Skia.sk_paint_set_antialias(sp, true)
+    sp
+  end
   Skia.sk_paint_set_color(paint, sk_color(c))
-  soft = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, Float32(blur) / 2, true)
+  sigma = Float32(blur) / 2
+  soft = main ? shadow_blur(sigma) : Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, sigma, true)
   Skia.sk_paint_set_maskfilter(paint, soft)
   Skia.sk_canvas_save(ctx)
   Skia.sk_canvas_translate(ctx, 0f0, Float32(y))
   Skia.sk_canvas_draw_path(ctx, p, paint)
   Skia.sk_canvas_restore(ctx)
-  Skia.sk_maskfilter_unref(soft)
-  Skia.sk_paint_delete(paint)
+  if !main
+    Skia.sk_maskfilter_unref(soft)
+    Skia.sk_paint_delete(paint)
+  end
+end
+
+"Draw the shadow of the path that `f` makes in the colour `c`: it fades out over `blur` pixels and falls `y` pixels down"
+paint_shadow(f, ctx, c; blur=PAGE_SHADOW_BLUR, y=PAGE_SHADOW_Y) = begin
+  p = Skia.sk_path_new()
+  f(p)
+  paint_shadow_path(p, ctx, c; blur, y)
   Skia.sk_path_delete(p)
 end
 
@@ -244,7 +273,7 @@ shadow_beside(ctx, left, top, wide, tall, edge) =
     edge(shape)
     Skia.sk_canvas_save(ctx)
     Skia.sk_canvas_clip_path_with_operation(ctx, shape, Skia.SK_CLIP_OP_DIFFERENCE, true)
-    paint_shadow(edge, ctx, RGBA(0, 0, 0, dark_page() ? 0.3 : 0.08))
+    paint_shadow_path(shape, ctx, RGBA(0, 0, 0, dark_page() ? 0.3 : 0.08))
     Skia.sk_canvas_restore(ctx)
     Skia.sk_path_delete(shape)
   end
@@ -310,15 +339,17 @@ width_in(face::Face, s::AbstractString) = px(measure_text(skia_font(face.family,
 const drawable = Dict{Tuple{String,String,Char},Bool}()
 
 "True when the font of `face` has a letter shape for `c`"
-has(face::Face, c::Char) =
+has(face::Face, c::Char) = begin
+  length(drawable) > 32_768 && empty!(drawable)
   get!(drawable, (face.family, face.style, c)) do
     Skia.sk_font_unichar_to_glyph(skia_font(face.family, face.size, face.style).raw, Int32(c)) != 0
   end
+end
 
 const stand_ins = Dict{Tuple{String,Char},String}()
 const LOOK_FONTMGR = Ref{Ptr{Skia.sk_font_mgr_t}}(C_NULL)
 
-__init__() = (LOOK_FONTMGR[] = C_NULL; nothing)
+__init__() = (LOOK_FONTMGR[] = C_NULL; SHADOW_PAINT[] = C_NULL; empty!(SHADOW_BLURS); nothing)
 
 look_fontmgr() = (LOOK_FONTMGR[] == C_NULL && (LOOK_FONTMGR[] = Skia.sk_fontmgr_ref_default()); LOOK_FONTMGR[])
 
@@ -328,17 +359,20 @@ has. macOS picks it, as it does for the text of an app in the font `family`:
 `family` when it has the character, and if not a font of symbols, of another
 script or of emoji. Code asks with Menlo, which has most signs.
 """
-font_with(c::Char, family::AbstractString=MONO) = get!(stand_ins, (String(family), c)) do
-  style = Skia.sk_fontstyle_new(Int32(400), Int32(Skia.SK_FONT_STYLE_WIDTH_NORMAL), Skia.SK_FONT_STYLE_SLANT_UPRIGHT)
-  found = Skia.sk_fontmgr_match_family_style_character(look_fontmgr(), family, style, C_NULL, Int32(0), Int32(c))
-  Skia.sk_fontstyle_delete(style)
-  found == C_NULL && return ""
-  name = Skia.sk_typeface_get_family_name(found)
-  matched = unsafe_string(Skia.sk_string_get_c_str(name))
-  Skia.sk_string_delete(name)
-  Skia.sk_typeface_unref(found)
-  # The font is asked for by its name from here on, so it has to answer to that name
-  has(Face(matched, "", 12px, colours.ink, false), c) ? matched : ""
+font_with(c::Char, family::AbstractString=MONO) = begin
+  length(stand_ins) > 8_192 && empty!(stand_ins)
+  get!(stand_ins, (String(family), c)) do
+    style = Skia.sk_fontstyle_new(Int32(400), Int32(Skia.SK_FONT_STYLE_WIDTH_NORMAL), Skia.SK_FONT_STYLE_SLANT_UPRIGHT)
+    found = Skia.sk_fontmgr_match_family_style_character(look_fontmgr(), family, style, C_NULL, Int32(0), Int32(c))
+    Skia.sk_fontstyle_delete(style)
+    found == C_NULL && return ""
+    name = Skia.sk_typeface_get_family_name(found)
+    matched = unsafe_string(Skia.sk_string_get_c_str(name))
+    Skia.sk_string_delete(name)
+    Skia.sk_typeface_unref(found)
+    # The font is asked for by its name from here on, so it has to answer to that name
+    has(Face(matched, "", 12px, colours.ink, false), c) ? matched : ""
+  end
 end
 
 const one_wide = Dict{Tuple{String,String},Bool}()

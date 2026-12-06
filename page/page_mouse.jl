@@ -44,11 +44,11 @@ locate(e, (x, y)) = begin
     g = it.content
     # A table that's wider than the page's text sticks out left of the text, so a point there is in the table
     g.left < 0px && (dx = x - e.origin[1])
-    # The row and the column under the point. A cell's text is in the middle of its row, so a row's bottom is
-    # not its first cell's top and its height: under a tall row whose first cell is short, that's in the next row.
-    bottom(r) = TABLE_GAP + g.head + 1px * r + sum(g.heights[1:r], init=0px)
-    r = something(findfirst(r -> dy < it.top + bottom(r), eachindex(g.rows)), length(g.rows))
-    c = something(findlast(c -> dx >= cell_origin(g, r, c)[1], eachindex(g.widths)), 1)
+    # The row and the column under the point via precomputed prefix offsets (O(log R + log C))
+    y = dy - it.top - TABLE_GAP
+    r = clamp(searchsortedlast(g.row_y, y), 1, length(g.rows))
+    r < length(g.rows) && y >= g.row_y[r] + g.heights[r] && (r += 1)
+    c = clamp(searchsortedlast(g.col_x, dx), 1, length(g.widths))
     cells = g.cells[r]
     isempty(cells) && return line_end(e.buf, g.rows[r])
     # A row can have fewer cells than the table has columns
@@ -101,15 +101,16 @@ link_on(e, (x, y)) = begin
     return link_on(c, dx, dy - it.top; open=raw_part(e.buf, it.first))
   end
   c isa Grid || return nothing
-  # Each cell of a table has its own lines of text, from the top left of the cell
-  for r in eachindex(c.rows), col in eachindex(c.flows[r])
-    f = c.flows[r][col]
-    f.raw && continue
-    cx, cy = cell_origin(c, r, col)
-    found = link_on(f, dx - cx, dy - it.top - cy; open=raw_part(e.buf, c.rows[r]))
-    found === nothing || return found
-  end
-  nothing
+  # Locate the single cell under (dx, dy) in O(log R + log C)
+  y = dy - it.top - TABLE_GAP
+  r = searchsortedlast(c.row_y, y)
+  (1 <= r <= length(c.rows) && y < c.row_y[r] + c.heights[r]) || return nothing
+  col = searchsortedlast(c.col_x, dx)
+  (1 <= col <= length(c.flows[r]) && dx < c.col_x[col] + c.widths[col]) || return nothing
+  f = c.flows[r][col]
+  f.raw && return nothing
+  cx, cy = cell_origin(c, r, col)
+  link_on(f, dx - cx, dy - it.top - cy; open=raw_part(e.buf, c.rows[r]))
 end
 
 "The link that's drawn at `dx` across and `dy` down from the top left of `f`, or nothing"
@@ -166,12 +167,13 @@ inline_at(e, (x, y)) = begin
   it = e.layout[item_under(e, dx, dy)]
   c = it.content
   if c isa Grid
-    for r in eachindex(c.rows), col in eachindex(c.flows[r])
-      cx, cy = cell_origin(c, r, col)
-      found = inline_at(c.flows[r][col], dx - cx, dy - it.top - cy)
-      found === nothing || return found
-    end
-    return nothing
+    y = dy - it.top - TABLE_GAP
+    r = searchsortedlast(c.row_y, y)
+    (1 <= r <= length(c.rows) && y < c.row_y[r] + c.heights[r]) || return nothing
+    col = searchsortedlast(c.col_x, dx)
+    (1 <= col <= length(c.flows[r]) && dx < c.col_x[col] + c.widths[col]) || return nothing
+    cx, cy = cell_origin(c, r, col)
+    return inline_at(c.flows[r][col], dx - cx, dy - it.top - cy)
   end
   c isa Flow ? inline_at(c, dx, dy - it.top) : nothing
 end

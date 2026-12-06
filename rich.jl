@@ -585,12 +585,28 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i)) = begin
   build() = laid(e, text, line, raw, i; open)
   # The last line of a field that has a button at its end leaves room for the button. It's laid out afresh each time.
   i == length(e.buf.lines) && (room = end_room(e)) > 0px && return laid(e, text, line, raw, i; open, tail=room)
-  # What inline code made can change its size, so its line is laid out again each time
-  !raw && occursin(INLINE, text) && !(line.kind in (Kind.code, Kind.fence, Kind.rule)) && return build()
+  # What inline code made can change its size, so lines with embedded inline nodes are laid out again each time.
+  # Pure-text inline sums only change when the buffer version or `sums_run[]` changes.
+  if !raw && occursin(INLINE, text) && !(line.kind in (Kind.code, Kind.fence, Kind.rule))
+    spare_flows!(e)
+    slot = (:inline_flow, text, line, open, e.buf.path)
+    hit = get(e.flows, slot, nothing)
+    hit isa Tuple && hit[1] == (e.buf.version, sums_run[]) && return hit[2]::Flow
+    f = build()
+    any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines) || (e.flows[slot] = ((e.buf.version, sums_run[]), f))
+    return f
+  end
   spare_flows!(e)
   # A footnote's number comes from the rest of the document, which `notes` reads once for each
-  # version of it. So the line is kept for that version, and laid out again after a change.
-  !raw && occursin("[^", text) && return get!(build, e.flows, (text, line, raw, open, :notes, e.buf.path, e.buf.version))
+  # version of it. Store version in the value so typing doesn't leak per-version keys into `e.flows`.
+  if !raw && occursin("[^", text)
+    slot = (text, line, raw, open, :notes, e.buf.path)
+    hit = get(e.flows, slot, nothing)
+    hit isa Tuple && hit[1] == e.buf.version && return hit[2]::Flow
+    f = build()
+    e.flows[slot] = (e.buf.version, f)
+    return f
+  end
   # On another day than today, the box of a to-do item shows the tick of that day, so the line is kept with it
   then = line.kind == Kind.todo && !raw ? ticked_then(e, i) : nothing
   then === nothing || return get!(build, e.flows, (text, line, raw, open, :then, then))
@@ -843,14 +859,15 @@ grid(e, from::Int, to::Int, room=e.width) = begin
     # Its left edge is as far left of the text's as its right edge is right of the text's
     across > e.width ? Grid(g.rows, g.widths, g.heights, g.cells, g.flows, g.head, (e.width - across) / 2, g.values) : g
   end
-  # What inline code made can change its size, so a table with some in it is laid out again each time
-  any(text -> occursin(INLINE, text), @view b.lines[from:to]) && return build()
-  slot = (:grid, from)
-  key = (objectid(b), b.version, to, caret, b.plain, open, room)
+  has_inline = any(text -> occursin(INLINE, text), @view b.lines[from:to])
+  slot = (:grid, from, room)
+  key = (objectid(b), b.version, to, caret, b.plain, open, has_inline ? sums_run[] : 0)
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == key && return hit[2]::Grid
   g = build()
-  e.flows[slot] = (key, g)
+  if !has_inline || !any(row -> any(f -> any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines), row), g.flows)
+    e.flows[slot] = ((objectid(b), b.version, to, caret, b.plain, open, has_inline ? sums_run[] : 0), g)
+  end
   g
 end
 
@@ -859,8 +876,7 @@ tall(g::Grid) = g.head + sum(g.heights) + 1px * (length(g.heights) + 1) + 2TABLE
 
 "Where the text of row `r`, column `c` starts, from the top left of the table's item"
 cell_origin(g::Grid, r::Int, c::Int) =
-  (g.left + 1px * c + sum(g.widths[1:c-1], init=0px),
-   TABLE_GAP + g.head + 1px * r + sum(g.heights[1:r-1], init=0px) + (g.heights[r] - tall(g.flows[r][c]))/2)
+  (g.col_x[c], TABLE_GAP + g.row_y[r] + (g.heights[r] - tall(g.flows[r][c]))/2)
 
 "The column in `cell` nearest to `x` on line `k` of its flow"
 cellcol(f::Flow, k::Int, x::px, cell::Cell) =

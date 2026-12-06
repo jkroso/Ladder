@@ -397,27 +397,35 @@ A thread-safe Dict for Ladder's extension tables (`EACH_FRAME`, `BAR_PARTS`,
 `PAGE_TITLES`, `BUTTONS`, `BLOCKS`, `SITE_KINDS`, etc.) so `startup.md` can
 register extensions on a worker thread while the window paints on thread 1.
 """
-struct SyncDict{K,V} <: AbstractDict{K,V}
+mutable struct SyncDict{K,V} <: AbstractDict{K,V}
   dict::Dict{K,V}
   lock::ReentrantLock
+  ks::Union{Nothing,Vector{K}}
+  vs::Union{Nothing,Vector{V}}
+  ps::Union{Nothing,Vector{Pair{K,V}}}
 end
-SyncDict{K,V}() where {K,V} = SyncDict{K,V}(Dict{K,V}(), ReentrantLock())
+SyncDict{K,V}() where {K,V} = SyncDict{K,V}(Dict{K,V}(), ReentrantLock(), nothing, nothing, nothing)
+sync_dirty!(d::SyncDict) = (d.ks = nothing; d.vs = nothing; d.ps = nothing)
 Base.length(d::SyncDict) = @lock d.lock length(d.dict)
 Base.isempty(d::SyncDict) = @lock d.lock isempty(d.dict)
 Base.haskey(d::SyncDict, k) = @lock d.lock haskey(d.dict, k)
 Base.getindex(d::SyncDict, k) = @lock d.lock d.dict[k]
-Base.setindex!(d::SyncDict, v, k) = (@lock d.lock (d.dict[k] = v); d)
-Base.delete!(d::SyncDict, k) = (@lock d.lock delete!(d.dict, k); d)
-Base.empty!(d::SyncDict) = (@lock d.lock empty!(d.dict); d)
+Base.setindex!(d::SyncDict, v, k) = (@lock d.lock (d.dict[k] = v; sync_dirty!(d)); d)
+Base.delete!(d::SyncDict, k) = (@lock d.lock (delete!(d.dict, k); sync_dirty!(d)); d)
+Base.empty!(d::SyncDict) = (@lock d.lock (empty!(d.dict); sync_dirty!(d)); d)
 Base.get(d::SyncDict, k, default) = @lock d.lock get(d.dict, k, default)
 Base.get(f::Union{Function,Type}, d::SyncDict, k) = @lock d.lock get(f, d.dict, k)
-Base.get!(d::SyncDict, k, default) = @lock d.lock get!(d.dict, k, default)
-Base.get!(f::Union{Function,Type}, d::SyncDict, k) = @lock d.lock get!(f, d.dict, k)
-Base.keys(d::SyncDict) = @lock d.lock collect(keys(d.dict))
-Base.values(d::SyncDict) = @lock d.lock collect(values(d.dict))
-Base.pairs(d::SyncDict) = @lock d.lock collect(pairs(d.dict))
+Base.get!(d::SyncDict, k, default) = @lock d.lock begin
+  haskey(d.dict, k) ? d.dict[k] : (sync_dirty!(d); d.dict[k] = default)
+end
+Base.get!(f::Union{Function,Type}, d::SyncDict, k) = @lock d.lock begin
+  haskey(d.dict, k) ? d.dict[k] : (v = f(); sync_dirty!(d); d.dict[k] = v)
+end
+Base.keys(d::SyncDict) = @lock d.lock (d.ks === nothing && (d.ks = collect(keys(d.dict))); d.ks)
+Base.values(d::SyncDict) = @lock d.lock (d.vs === nothing && (d.vs = collect(values(d.dict))); d.vs)
+Base.pairs(d::SyncDict) = @lock d.lock (d.ps === nothing && (d.ps = collect(pairs(d.dict))); d.ps)
 Base.copy(d::SyncDict) = @lock d.lock copy(d.dict)
-Base.iterate(d::SyncDict) = (snap = @lock d.lock collect(pairs(d.dict)); isempty(snap) ? nothing : (snap[1], (snap, 2)))
+Base.iterate(d::SyncDict) = (snap = pairs(d); isempty(snap) ? nothing : (snap[1], (snap, 2)))
 Base.iterate(::SyncDict, (snap, i)) = i > length(snap) ? nothing : (snap[i], (snap, i + 1))
 
 """

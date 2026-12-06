@@ -134,6 +134,9 @@ unbreakable(text::AbstractString) = begin
   parts
 end
 
+"True when `c` is a space that lines can break at (matching `BREAK` without PCRE)"
+is_break_space(c::Char) = isspace(c) && c != '\u00a0' && c != '\u2007' && c != '\u202f'
+
 """
 Wrap `pieces` to `limit`. Lines start at `left`, and all but the first at
 `hang`. `limit` is where the lines end, measured from the same place as
@@ -145,6 +148,21 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   # Words fit when they reach no more than half a pixel past `limit`. The widths of words measured one at a time can
   # add up to a hair more than the width of the same text measured whole, which is how a table's column gets its width.
   edge = limit + 0.5px
+  # Fast path: single non-atomic, non-words, non-node piece that fits on one line with no tail reservation
+  if length(pieces) == 1 && tail == 0px
+    p = pieces[1]
+    if !p.words && !p.atomic && p.node === nothing
+      if isempty(p.text)
+        return Flow([VLine(Seg[], left, 0, 0, 0px, lh)], lh, size, above, below, kind, raw)
+      end
+      pad = p.face.chip ? 2(CHIP_X + 1px) : 0px
+      w = measure(p.face, p.text) + pad
+      if left + w <= edge
+        seg = Seg(p.text, p.col, p.n, p.face, false, p.link, left, w, nothing)
+        return Flow([VLine([seg], left, p.col, p.col + p.n, 0px, lh)], lh, size, above, below, kind, raw)
+      end
+    end
+  end
   lines = VLine[]
   segs = Seg[]
   # `flush!` and `add!` change these. A variable that a closure assigns to is
@@ -154,19 +172,19 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   # Accumulate contiguous same-face, same-link non-atomic words before joining and measuring once per run
   # instead of O(W^2) string concatenation and prefix measurement on every word.
   x_est = Ref(left)
-  run_parts = String[]
+  run_parts = SubString{String}[]
   run_col, run_n = Ref(0), Ref(0)
   run_x, run_pad = Ref(left), Ref(0px)
   run_face = Ref{Union{Nothing,Face}}(nothing)
   run_link = Ref("")
   sync_x!() = begin
     isempty(run_parts) && return x[]
-    joined = length(run_parts) == 1 ? run_parts[1] : join(run_parts)
+    joined = length(run_parts) == 1 ? String(run_parts[1]) : join(run_parts)
     x[] = x_est[] = run_x[] + measure(run_face[]::Face, joined) + run_pad[]
   end
   close_run!() = begin
     isempty(run_parts) && return
-    joined = length(run_parts) == 1 ? run_parts[1] : join(run_parts)
+    joined = length(run_parts) == 1 ? String(run_parts[1]) : join(run_parts)
     rf = run_face[]::Face
     w = measure(rf, joined) + run_pad[]
     push!(segs, Seg(joined, run_col[], run_n[], rf, false, run_link[], run_x[], w, nothing))
@@ -212,28 +230,28 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
     else
       close_run!()
       w = p.node === nothing ? measure(p.face, text) + pad : p.node.w
-      push!(segs, Seg(text, col, n, p.face, p.atomic, p.link, x[], w, p.node))
+      push!(segs, Seg(String(text), col, n, p.face, p.atomic, p.link, x[], w, p.node))
       x[] += w
       x_est[] = x[]
     end
   end
   # Cut the pieces into words, each with the spaces after it. A node that inline code made is one word. The text that
   # it made is cut into words too, and its first word stands for all of the code, so that a click on it finds the code.
-  words = Tuple{Piece,String,Int,Int}[]
+  words = Tuple{Piece,SubString{String},Int,Int}[]
   for p in pieces
     if p.words
       for (k, m) in enumerate(eachmatch(WORD, p.text))
-        push!(words, (p, String(m.match), k == 1 ? p.col : p.col + p.n, k == 1 ? p.n : 0))
+        push!(words, (p, m.match, k == 1 ? p.col : p.col + p.n, k == 1 ? p.n : 0))
       end
       continue
     elseif p.atomic
-      push!(words, (p, p.text, p.col, p.n))
+      push!(words, (p, SubString(p.text), p.col, p.n))
       continue
     end
     col = p.col
     for m in eachmatch(WORD, p.text)
       n = length(m.match)
-      push!(words, (p, String(m.match), col, n))
+      push!(words, (p, m.match, col, n))
       col += n
     end
   end
@@ -252,8 +270,10 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
     # Words with no space between them go onto a line together, like a `code` chip and the comma after it.
     # So do a number and its unit, like 58,880 m².
     j = i
-    while j < length(words) && (!endswith(words[j][2], BREAK) && !startswith(words[j+1][2], BREAK) ||
-                                number_unit(words[j][2], words[j+1][2]))
+    while j < length(words)
+      a, b = words[j][2], words[j+1][2]
+      ((!isempty(a) && is_break_space(last(a))) || (!isempty(b) && is_break_space(first(b)))) &&
+        !number_unit(a, b) && break
       j += 1
     end
     stop = j   # the closure below sees this, which is never assigned again, so it isn't boxed as `j` would be
@@ -342,6 +362,17 @@ spot(f::Flow, col::Int) = begin
   (length(f.lines), xcol(last(f.lines), col))
 end
 
+"Measure `seg` up to character `k` without polluting the global `measured` word cache"
+inset_uncached(seg::Seg, k::Int) = begin
+  seg.atomic && return k <= 0 ? 0px : seg.w
+  pad = seg.face.chip ? CHIP_X + 1px : 0px
+  k <= 0 && return pad
+  k >= seg.n && return seg.w - pad
+  s = SubString(seg.text, 1, nextind(seg.text, 0, k))
+  w = hasall(seg.face, s) ? width_in(seg.face, s) : sum(((t, f),) -> width_in(f, t), runs(s, seg.face))
+  pad + w
+end
+
 "The column nearest to `x` on screen line `k`"
 colat(f::Flow, k::Int, x::px) = begin
   vl = f.lines[k]
@@ -352,12 +383,19 @@ colat(f::Flow, k::Int, x::px) = begin
     if seg.atomic
       col = x < seg.x + seg.w/2 ? seg.col : seg.col + seg.n
     else
-      col = seg.col + seg.n
-      for c in 1:seg.n
-        if x < seg.x + (inset(seg, c - 1) + inset(seg, c))/2
-          col = seg.col + c - 1
-          break
-        end
+      target = x - seg.x
+      # Binary search the largest character count `lo` in 0:seg.n with inset(seg, lo) <= target
+      lo, hi = 0, seg.n
+      while lo < hi
+        mid = (lo + hi + 1) >>> 1
+        inset_uncached(seg, mid) <= target ? (lo = mid) : (hi = mid - 1)
+      end
+      if lo >= seg.n
+        col = seg.col + seg.n
+      else
+        w0 = inset_uncached(seg, lo)
+        w1 = inset_uncached(seg, lo + 1)
+        col = target < (w0 + w1) / 2 ? seg.col + lo : seg.col + lo + 1
       end
     end
     break

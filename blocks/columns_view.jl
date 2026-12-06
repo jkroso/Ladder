@@ -89,10 +89,13 @@ column_gap(e) = body(e).size * COLUMN_GAP
 "Each `columns` block of the page, with the blocks that it puts in columns. They're found again when the page has changed."
 column_groups(e) = begin
   b = e.buf
-  get!(e.flows, (:column_groups, b.path, b.version)) do
-    # A line that holds only a picture or a formula is a block by itself
-    Columns.groups(b.lines, kinds(b), alone=i -> pictured(b, i) || maths_line(b, i))
-  end
+  slot = (:column_groups, b.path)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == b.version && return hit[2]
+  # A line that holds only a picture or a formula is a block by itself
+  val = Columns.groups(b.lines, kinds(b), alone=i -> pictured(b, i) || maths_line(b, i))
+  e.flows[slot] = (b.version, val)
+  val
 end
 
 """
@@ -173,7 +176,8 @@ folded(s::PageColumns, e, it::Item) = begin
 end
 
 "An item that takes no room, in the place of `it`"
-flat(e, it::Item) = Item(it.first, it.last, it.top, 0px, Flow([VLine(Seg[], 0px, 0, 0, 0px, 0px)], 0px, body(e).size, 0px, 0px, Kind.blank, false))
+flat(e, first::Int, last::Int, top::px) = Item(first, last, top, 0px, Flow([VLine(Seg[], 0px, 0, 0, 0px, 0px)], 0px, body(e).size, 0px, 0px, Kind.blank, false))
+flat(e, it::Item) = flat(e, it.first, it.last, it.top)
 
 "The column that line `i` of the page shows in, or nothing"
 column_at(e, i::Int) = begin

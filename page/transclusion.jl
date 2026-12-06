@@ -155,11 +155,12 @@ transclusion_blocks(b::Buffer) = begin
   out
 end
 
-"""
-The first and last line of the part of the page in `b` that `part` names, as
+const PART_ALIASES = Dict("paragraphs" => "paragraph", "headings" => "heading", "lists" => "list", "quotes" => "quote",
+                          "tables" => "table", "pictures" => "picture", "image" => "picture")
+
+"The first and last line of the part of the page in `b` that `part` names, as
 what comes after the # of a link like ![[Ideas#Plans]] names one, or nothing
-when the page has no such part. "" names the whole page.
-"""
+when the page has no such part. \"\" names the whole page."
 transclusion_lines(b::Buffer, part::AbstractString) = begin
   lines, ks = b.lines, kinds(b)
   n = length(lines)
@@ -197,8 +198,7 @@ transclusion_lines(b::Buffer, part::AbstractString) = begin
   m = match(r"^(\p{L}[\p{L}\p{N}_+-]*)\s*(\d*)$", part)
   m === nothing && return nothing
   want, nth = lowercase(m[1]), isempty(m[2]) ? 1 : parse(Int, m[2])
-  want = get(Dict("paragraphs" => "paragraph", "headings" => "heading", "lists" => "list", "quotes" => "quote",
-                  "tables" => "table", "pictures" => "picture", "image" => "picture"), want, want)
+  want = get(PART_ALIASES, want, want)
   fits = [(s, t) for (kind, lang, s, t) in found if kind == want || (kind in ("code", "block") && lowercase(lang) == want)]
   1 <= nth <= length(fits) ? fits[nth] : nothing
 end
@@ -240,7 +240,20 @@ show_part!(v::Transclusion, e, target::String) = begin
   v.target = target
   name, part = occursin('#', target) ? String.(split(target, '#', limit=2)) : (target, "")
   name = String(strip(name))
-  path = isempty(name) ? e.buf.path : wiki_path(e, name)
+  path = if isempty(name)
+    e.buf.path
+  else
+    pslot = (:part_path, e.buf.path, name)
+    phit = get(e.flows, pslot, nothing)
+    now = time()
+    if phit isa Tuple && (phit[2] == e.buf.version && (now - phit[3] < 2.0 || (!isempty(phit[1]) && isfile(phit[1]))))
+      phit[1]::String
+    else
+      p = wiki_path(e, name)
+      e.flows[pslot] = (p, e.buf.version, now)
+      p
+    end
+  end
   shown = isempty(name) ? title(path) : name
   note(words) = (v.note = words; v.tall = PART_NOTE_H; v)
   isfile(path) || return note("There's no page called $shown")
@@ -263,7 +276,15 @@ show_part!(v::Transclusion, e, target::String) = begin
     (s, t), had = kept
     s <= length(b.lines) ? (s, clamp(t + length(b.lines) - had, s, length(b.lines))) : nothing
   else
-    transclusion_lines(b, part)
+    sslot = (:part_span, part)
+    shit = get(sub.flows, sslot, nothing)
+    if shit isa Tuple && shit[1] == b.version
+      shit[2]
+    else
+      sp = transclusion_lines(b, part)
+      sub.flows[sslot] = (b.version, sp)
+      sp
+    end
   end
   span === nothing && return note("$shown has no $(isempty(part) ? "lines" : part)")
   v.note = ""

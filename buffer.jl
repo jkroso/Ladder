@@ -228,18 +228,21 @@ follows_links(b::Buffer) = b.fixed || in_browser(b.path) || is_reply(b.path)
 const stamp = Ref(0)
 
 load(path) = begin
+  length(READ) > 1_024 && empty!(READ)
   READ[path] = mtime(path)
   Eml.isemail(path) && return load_email(path)
   md = ismarkdown(path)
   if !md
     lines = read_code(path)
     lines === nothing && return look(path)
-    b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), view=:code, fixed=protected(path))
+    saved = copy(lines)
+    b = Buffer(path=path, lines=lines, disk=saved, told=saved, view=:code, fixed=protected(path))
     b.sent = b.told
     return b
   end
   lines = text(path)
-  b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), view=:markdown, fixed=protected(path))
+  saved = copy(lines)
+  b = Buffer(path=path, lines=lines, disk=saved, told=saved, view=:markdown, fixed=protected(path))
   b.sent = b.told   # nothing has changed from outside yet
   # The caret starts at the text, after any front matter, so the front matter shows as a card
   t = front_matter(b.lines)
@@ -258,7 +261,8 @@ all shows as any other file does.
 """
 load_email(path) = begin
   lines = try Eml.render(path) catch; return look(path) end
-  b = Buffer(path=path, lines=lines, disk=copy(lines), told=copy(lines), fixed=true)
+  saved = copy(lines)
+  b = Buffer(path=path, lines=lines, disk=saved, told=saved, fixed=true)
   b.sent = b.told
   t = front_matter(b.lines)
   i = something(findnext(l -> !isempty(strip(l)), b.lines, t + 1), min(t + 1, length(b.lines)))
@@ -276,13 +280,16 @@ the document keeps its own. Returns the lines of the document that changed, as
 `changes` gives them, or nothing.
 """
 refresh!(b::Buffer) = begin
-  (isempty(b.path) || !isfile(b.path)) && return
+  isempty(b.path) && return
+  s = stat(b.path)
+  isfile(s) || return
   # The Mac's mark can go on a file, or come off it, while the file is open
-  if b.fixed != protected(b.path)
-    b.fixed = !b.fixed
+  prot = Eml.isemail(b.path) || julia_own(b.path) || !iswritable(b.path)
+  if b.fixed != prot
+    b.fixed = prot
     b.picked_for = (-1, (0, 0), (0, 0), false, false)
   end
-  at = mtime(b.path)
+  at = s.mtime
   at == get(READ, b.path, 0.0) && return
   READ[b.path] = at
   unsaved = false

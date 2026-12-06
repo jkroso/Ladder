@@ -253,7 +253,7 @@ layout!(e, width, room=width) = begin
       if t > 1
         content = matter_card(e, t)
         if content === nothing
-          push!(items, flat(e, Item(1, t, top, 0px, nothing)))
+          push!(items, flat(e, 1, t, top))
         else
           push!(items, Item(1, t, top, content.tall, content))
           top += content.tall
@@ -268,7 +268,7 @@ layout!(e, width, room=width) = begin
       t = codeblock(b, i)[2]
       fold = comment_fold(b, i)[2]
       (caretless(b) || !(t < b.caret[1] <= fold || t < b.anchor[1] <= fold)) && (t = fold)
-      push!(items, flat(e, Item(i, t, top, 0px, nothing)))
+      push!(items, flat(e, i, t, top))
       i = t + 1
       continue
     end
@@ -356,7 +356,7 @@ layout!(e, width, room=width) = begin
     if ks[i].kind == Kind.paragraph && !alone(b, i) && comment_only(b.lines[i])
       t = something(comment_fold(b, i), (i, i))[2]
       (caretless(b) || !(i < b.caret[1] <= t || i < b.anchor[1] <= t)) || (t = i)
-      push!(items, flat(e, Item(i, t, top, 0px, nothing)))
+      push!(items, flat(e, i, t, top))
       i = t + 1
       continue
     end

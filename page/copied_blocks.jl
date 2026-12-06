@@ -52,7 +52,7 @@ copied!(e, span, text) = begin
   # It starts no later than the first line's words start, and goes to the end of its last line
   (lo[2] <= kinds(b)[s].prefix && (hi[1] > t || hi[2] >= length(b.lines[t]))) || return nothing
   whole_node(b, s, t) === nothing && return nothing
-  COPIED_BLOCK[] = (text=String(text), buf=b, lines=b.lines[s:t], first=s, last=t)
+  COPIED_BLOCK[] = (text=String(text), buf=WeakRef(b), lines=b.lines[s:t], first=s, last=t)
 end
 
 """
@@ -64,7 +64,9 @@ no other changes, so that a window that reads the page from its file finds the n
 pasted_part(e, text) = begin
   c = COPIED_BLOCK[]
   (c !== nothing && c.text == text) || return nothing
-  b, src = e.buf, c.buf
+  src = c.buf.value
+  src isa Buffer || return nothing
+  b = e.buf
   (b.view == :markdown && !readonly(b) && !b.fixed && b.path != src.path && isfile(src.path)) || return nothing
   # The block is on the lines that it was copied from, or it's found again in its page
   s, t = c.first, c.last
@@ -223,7 +225,7 @@ onmouse(d::Document, ev::MouseMove) = begin
   Base.invokelatest(hover_check!, e, ev.position)
   byte_hover!(e, ev.position)   # a page of bytes marks the byte under the mouse
   # The window draws again as the mouse goes on to a footnote's number or off it, for its card: see `note_peek!`
-  (note_peeked(e) || Base.invokelatest(note_at, e, ev.position) !== nothing) && redraw_in!(e, 0)
+  (note_peeked(e) || note_at(e, ev.position) !== nothing) && redraw_in!(e, 0)
   band_move!(e, ev.position) && return handled
   drag!(e, ev.position)
 end

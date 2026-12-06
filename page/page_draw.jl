@@ -241,7 +241,7 @@ describe(d::Document) = begin
   # Each row of text cuts off what's past its end, so long lines that don't wrap need a page as wide as the longest
   Column(fixed(wraps(e) ? e.width + 2e.spill : max(e.width, e.reach + SIDE_ROOM)), padding(e.spill, 0px), Alignment.Start, name="Document",
     gone_over(e, items, lo)...,
-    page_parts(d, e, items[lo:hi])...,
+    page_parts(d, e, view(items, lo:hi))...,
     spacer(total - lowest(e, view(items, lo:hi))))
 end
 
@@ -264,8 +264,12 @@ cursor(d::Document) = begin
   # With ⌘ held, a click on a name of Julia code goes to where the name is defined. Julia compiles definition only when ⌘ is first held.
   # ⌘ with another key held, like ⇧ or ⌃, does neither, so the mouse isn't a hand.
   cmd = only_held(w, Keys.cmd)
-  cmd && link_at(e, w.mouse) === nothing && Base.invokelatest(definition, e, locate(e, w.mouse)) !== nothing && return :hand
-  (cmd && link_at(e, w.mouse) !== nothing) || (unmodified(w) && link_on(e, w.mouse) !== nothing) ? :hand : :ibeam
+  if cmd
+    link_at(e, w.mouse) !== nothing && return :hand
+    Base.invokelatest(definition, e, locate(e, w.mouse)) !== nothing && return :hand
+    return :ibeam
+  end
+  unmodified(w) && link_on(e, w.mouse) !== nothing ? :hand : :ibeam
 end
 
 """

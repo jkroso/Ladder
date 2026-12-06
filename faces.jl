@@ -52,12 +52,22 @@ function keep_value! end
 
 # --- faces -----------------------------------------------------------------------------
 
+const BODY_WEIGHT_CACHE = Ref{Tuple{String,Int,String}}(("", -1, ""))
+
+body_style(font::String, weight::Int) = begin
+  c = BODY_WEIGHT_CACHE[]
+  c[1] == font && c[2] == weight && return c[3]
+  s = nearest_weight(font, weight).style
+  BODY_WEIGHT_CACHE[] = (font, weight, s)
+  s
+end
+
 const TEXT_SIZE = 17px   # of the page's text, before it's zoomed
 # A page of a blog has the typeface of the blog's site, in its usual weight. See "the look of a blog's site".
 body(e) = e.look == :site ? Face(SITE_FONT[], "", TEXT_SIZE * e.zoom, colours.ink, false) :
           # An article in a folder of news has a newspaper's typeface. See "a folder of news".
           e.look == :news ? Face(NEWS_TYPE, "", TEXT_SIZE * e.zoom, colours.ink, false) :
-                            Face(e.font, nearest_weight(e.font, e.weight).style, TEXT_SIZE * e.zoom, colours.ink, false)
+                            Face(e.font, body_style(e.font, e.weight), TEXT_SIZE * e.zoom, colours.ink, false)
 const HEADINGS = (2.1, 1.75, 1.4, 1.2, 1.05, 1.0)
 "How much bigger than the text each level of heading is on a page of a blog, as its site has them"
 const SITE_HEADINGS = (2.3, 1.4, 1.12, 1.0, 1.0, 1.0)
@@ -454,8 +464,13 @@ end
 const INLINE = "!`"   # what inline code starts with
 
 "The lines of `b` that have inline code"
-inline_lines(e, b::Buffer) = get!(e.flows, (:inline, b.path, b.version)) do
-  [i for (i, text) in enumerate(b.lines) if occursin(INLINE, text)]
+inline_lines(e, b::Buffer) = begin
+  slot = (:inline, b.path)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == b.version && return hit[2]::Vector{Int}
+  val = [i for (i, text) in enumerate(b.lines) if occursin(INLINE, text)]
+  e.flows[slot] = (b.version, val)
+  val
 end
 
 """
@@ -634,8 +649,11 @@ const SHEET_WEIGHT = isempty(SHEET_FILE) ? "" : "ExtraLight"
 const capitals = Dict{Tuple{String,String,Float32},px}()
 
 "How tall a capital letter of `face` is"
-capital(face::Face) = get!(capitals, (face.family, face.style, Float32(num(face.size)))) do
-  metrics = Ref{Skia.sk_font_metrics_t}()
-  Skia.sk_font_get_metrics(skia_font(face.family, face.size, face.style).raw, metrics)
-  px(metrics[].capHeight)
+capital(face::Face) = begin
+  length(capitals) > 2_048 && empty!(capitals)
+  get!(capitals, (face.family, face.style, Float32(num(face.size)))) do
+    metrics = Ref{Skia.sk_font_metrics_t}()
+    Skia.sk_font_get_metrics(skia_font(face.family, face.size, face.style).raw, metrics)
+    px(metrics[].capHeight)
+  end
 end

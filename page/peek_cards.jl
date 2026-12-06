@@ -340,8 +340,13 @@ scrub_tick!(e) = begin
 end
 
 "The code of each sum in a line of text of the page, in the order of the page"
-inline_codes(e, b::Buffer) = get!(e.flows, (:inline_codes, b.path, b.version)) do
-  String[m[1] for i in inline_lines(e, b) for m in eachmatch(r"!`([^`]+)`", b.lines[i])]
+inline_codes(e, b::Buffer) = begin
+  slot = (:inline_codes, b.path)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == b.version && return hit[2]::Vector{String}
+  val = String[m[1] for i in inline_lines(e, b) for m in eachmatch(r"!`([^`]+)`", b.lines[i])]
+  e.flows[slot] = (b.version, val)
+  val
 end
 
 """

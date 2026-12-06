@@ -125,17 +125,34 @@ onkey(c::CoverPicture, ev::KeyPress{Keys.mouse_left}) = click_page!(c, ev)
 
 "The front matter that ends at line `t`, as a card, as the top of an email, or as what code from the startup page shows there, or nothing when its page's kind of folder hides it. A `cover` key puts a picture over it."
 matter_card(e, t) = begin
-  rows = matter_rows(e.buf.lines, t)
-  cover = cover_key(e, rows)
+  b = e.buf
+  doc = node!(Document, e, :document)
+  key = (objectid(b), b.version, t, picked(b) == (1, t), e.width, e.zoom, e.look, e.font, e.weight, dark_page(), Base.get_world_counter())
+  slot = (:matter_card, b.path)
+  if isempty(MATTER_CARDS)
+    hit = get(e.flows, slot, nothing)
+    if hit isa Tuple && hit[1] == key
+      res = hit[2]
+      res isa Live && own!(doc, res.node)
+      return res
+    end
+  end
+  rows = matter_rows(b.lines, t)
+  has_cover_row = any(r -> lowercase(r[2]) == "cover", rows)
+  cover = has_cover_row ? cover_key(e, rows) : nothing
   cover === nothing || (rows = filter(r -> lowercase(r[2]) != "cover", rows))
   card = first_answer(MATTER_CARDS, e, rows)
   # A kind of folder can show the front matter of a page that it holds its own way, as a blog shows a book review's
   o = card === nothing ? text_object(e) : nothing
   o === nothing || (card = matter_view(e, o.parent, o, rows))
+  custom = card !== nothing
   if card === false
     # ... or nothing in its place. With the caret on it as a whole, it shows as a card, so you see what ⌫ would take
     # away, and Return shows its lines.
-    picked(e.buf) == (1, t) || return nothing
+    if picked(b) != (1, t)
+      isempty(MATTER_CARDS) && (e.flows[slot] = (key, nothing))
+      return nothing
+    end
     card = nothing
   end
   if card === nothing
@@ -148,13 +165,18 @@ matter_card(e, t) = begin
     c = node!(CoverPicture, e, :cover_picture)
     c.key, c.wide, c.tall = cover, e.width, min(e.width / 3, COVER_MOST)
     # Front matter with only a cover shows only the picture
-    c.card = card isa MatterCard && isempty(rows) ? nothing : own!(node!(Document, e, :document), card)
+    c.card = card isa MatterCard && isempty(rows) ? nothing : own!(doc, card)
     card = c
   end
-  own!(node!(Document, e, :document), card)
+  own!(doc, card)
   # Lay it out once to learn how tall it is
   concrete = describe(Column(fixed(e.width), Alignment.Start, geometry(card)), (e.width, 9999px))
-  Live(card, concrete.height + 2LIVE_GAP)
+  live = Live(card, concrete.height + 2LIVE_GAP)
+  if isempty(MATTER_CARDS) && !custom && (card isa MatterCard || (card isa CoverPicture && (card.card === nothing || card.card isa MatterCard))) &&
+     (!has_cover_row || cover !== nothing)
+    e.flows[slot] = (key, live)
+  end
+  live
 end
 
 "The table in lines `from` to `to` as what its page's kind of folder shows in its place, or nothing when the kind shows the table: see `table_view`"

@@ -53,18 +53,22 @@ scrub_at(e, pos) = begin
   y = dy - it.top
   c = it.content
   if c isa Flow
-    (!c.raw && 0px <= y < tall(c)) || return nothing
+    (!c.raw && 0px <= y < tall(c) && occursin(INLINE, b.lines[it.first])) || return nothing
     at = number_in(c, collect(b.lines[it.first]), dx, y)
     return at === nothing ? nothing : (it.first, at...)
   elseif c isa Grid && !isspread(c)
-    # Each cell of a table has its own lines of text, from the top left of the cell. Their columns are the columns of the row's line.
-    for r in eachindex(c.rows), col in eachindex(c.flows[r])
-      cx, cy = cell_origin(c, r, col)
-      f = c.flows[r][col]
-      (!f.raw && 0px <= y - cy < tall(f)) || continue
-      at = number_in(f, collect(b.lines[c.rows[r]]), dx - cx, y - cy)
-      at === nothing || return (c.rows[r], at...)
-    end
+    # Locate the single cell under (dx, y) in O(log R + log C)
+    gy = y - TABLE_GAP
+    r = searchsortedlast(c.row_y, gy)
+    (1 <= r <= length(c.rows) && gy < c.row_y[r] + c.heights[r]) || return nothing
+    occursin(INLINE, b.lines[c.rows[r]]) || return nothing
+    col = searchsortedlast(c.col_x, dx)
+    (1 <= col <= length(c.flows[r]) && dx < c.col_x[col] + c.widths[col]) || return nothing
+    cx, cy = cell_origin(c, r, col)
+    f = c.flows[r][col]
+    (!f.raw && 0px <= y - cy < tall(f)) || return nothing
+    at = number_in(f, collect(b.lines[c.rows[r]]), dx - cx, y - cy)
+    at === nothing || return (c.rows[r], at...)
   elseif c isa Sheet
     across, wide = item_room(e, it)
     r = rowunder(c, y)
@@ -88,7 +92,7 @@ page's text is at `ui`.
 underline_scrubs(ctx, e, ui) = begin
   b = e.buf
   (readonly(b) || b.fixed || b.view != :markdown) && return
-  for it in e.layout[e.shown]
+  for it in @view e.layout[e.shown]
     c = it.content
     if c isa Flow
       (!c.raw && occursin(INLINE, b.lines[it.first])) || continue

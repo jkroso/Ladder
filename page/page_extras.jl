@@ -43,7 +43,15 @@ export notes, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card
        draw_fresh, NotePeek, note_peeked, FindState, CommentsSeen, FreshLines, save_panel
 
 "The number of each footnote of the document, by name"
-notes(e) = (b = e.buf; get!(() -> footnotes(b.lines), e.flows, (:notes, b.path, b.version)))
+notes(e) = begin
+  b = e.buf
+  slot = (:notes, b.path)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == b.version && return hit[2]::Dict{String,Int}
+  val = footnotes(b.lines)
+  e.flows[slot] = (b.version, val)
+  val
+end
 
 "The number that shows for the footnote `name`, as text"
 note_mark(e, name) = (n = get(notes(e), String(name), 0); n == 0 ? String(name) : string(n))
@@ -82,11 +90,12 @@ nothing. The number at the start of the footnote's own line isn't one.
 """
 note_at(e, pos) = begin
   (isempty(e.layout) || e.buf.view != :markdown) && return nothing
-  line, _ = locate(e, pos)
-  it = item(e, line)
+  dx, dy = pos[1] - e.origin[1], pos[2] - e.origin[2]
+  dy < 0px && return nothing
+  it = e.layout[item_under(e, dx, dy)]
   f = it.content
   (f isa Flow && it.first == it.last) || return nothing
-  x, y = pos[1] - e.origin[1], pos[2] - e.origin[2] - it.top
+  x, y = dx, dy - it.top
   for (k, vl) in enumerate(f.lines)
     top = line_top(f, k)
     top <= y < top + vl.high || continue
@@ -393,7 +402,10 @@ annotate(ctx, e, ui) = begin
   places = found(e)
   (isempty(places) && !e.spelling) && return
   lo, hi = selection(b)
-  for it in e.layout[e.shown]
+  dots = C_NULL
+  rect_ref = Ref{Skia.sk_rect_t}()
+  left0 = Float32(num(ui.left))
+  for it in @view e.layout[e.shown]
     f = it.content
     f isa Flow || continue
     i, top = it.first, ui.top + it.top
@@ -408,29 +420,27 @@ annotate(ctx, e, ui) = begin
         rounded_rectangle(ctx, ui.left + x1, top + y + (high - tall) / 2, x2 - x1, tall, 3px, background=FOUND)
       end
     end
-    dots = C_NULL
     for (from, to) in misspellings(e, i)
       # A word that's still being typed isn't wrong yet
       !b.reading && b.caret[1] == i && from <= b.caret[2] <= to && continue
       for (x1, x2, y, high) in stretches(f, from, to)
         under = Float32(num(top + y + high / 2 + f.size * 0.46))
-        left0 = Float32(num(ui.left))
         dots == C_NULL && (dots = Skia.sk_path_new())
         for x in num(x1):3.0:num(x2)-1.5
           lx = left0 + Float32(x)
-          r = Ref(Skia.sk_rect_t(lx, under, lx + 1.5f0, under + 1.5f0))
-          Skia.sk_path_add_rect(dots, r, Skia.SK_PATH_DIRECTION_CW)
+          rect_ref[] = Skia.sk_rect_t(lx, under, lx + 1.5f0, under + 1.5f0)
+          Skia.sk_path_add_rect(dots, rect_ref, Skia.SK_PATH_DIRECTION_CW)
         end
       end
     end
-    if dots != C_NULL
-      paint = Skia.sk_paint_new()
-      Skia.sk_paint_set_color(paint, sk_color(SPELL_RED))
-      Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
-      Skia.sk_canvas_draw_path(ctx, dots, paint)
-      Skia.sk_paint_delete(paint)
-      Skia.sk_path_delete(dots)
-    end
+  end
+  if dots != C_NULL
+    paint = Skia.sk_paint_new()
+    Skia.sk_paint_set_color(paint, sk_color(SPELL_RED))
+    Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
+    Skia.sk_canvas_draw_path(ctx, dots, paint)
+    Skia.sk_paint_delete(paint)
+    Skia.sk_path_delete(dots)
   end
 end
 
@@ -510,8 +520,8 @@ end
 page_comments(e) = begin
   b = e.buf
   has_comments(e) || return PageComment[]
-  key = (b.path, b.version, b.plain, b.reading, b.caret, b.anchor, e.width, length(e.layout),
-         isempty(e.layout) ? 0px : last(e.layout).top)
+  key = (b.path, b.version, b.plain, b.reading, b.plain ? b.caret : (0, 0), b.plain ? b.anchor : (0, 0),
+         e.width, length(e.layout), isempty(e.layout) ? 0px : last(e.layout).top)
   cached = get(e.nodes, :page_comments_cache, nothing)
   cached !== nothing && cached[1] == key && return cached[2]::Vector{PageComment}
   out = PageComment[]
@@ -660,7 +670,7 @@ same_word(e) = begin
   word === nothing && return out
   taken = [(b.anchor, b.caret); others(b)]
   free(i, from, to) = !any(t -> clash(((i, from), (i, to)), t), taken)
-  for it in e.layout[e.shown]
+  for it in @view e.layout[e.shown]
     g = it.content
     if g isa Flow
       i = it.first
@@ -912,7 +922,7 @@ draw_fresh(ctx, e, left, top) = begin
   isempty(runs) && return
   strength = isempty(kept) ? clamp((FRESH - (time() - state_of(e, FreshLines).at)) / FRESH_FADE, 0, 1) : 1.0
   ink = RGBA(colours.accent, strength * 0.7)
-  for it in e.layout[e.shown]
+  for it in @view e.layout[e.shown]
     any(r -> first(r) <= it.last && last(r) >= it.first, runs) || continue
     rectangle(ctx, left - 16px, top + it.top, 3px, it.tall, background=ink, border=0px)
   end

@@ -504,9 +504,31 @@ const OPENING, ENDING = "([{", ")]}"
 parts_of(b::Buffer, i::Int) = begin
   out = Symbol[]
   for t in tokens(b.lines[i], shared_lang(kinds(b)[i].lang))
-    append!(out, fill(t.kind in (:string, :comment) ? t.kind : :code, length(t.text)))
+    k = t.kind in (:string, :comment) ? t.kind : :code
+    for _ in 1:length(t.text)
+      push!(out, k)
+    end
   end
   out
+end
+
+"The part (:code, :string, or :comment) at the caret on line `i` column `col`, and bracket `(char_idx, char)` tuples for that part on line `i`"
+line_brackets(text::AbstractString, lang::String, part::Symbol) = begin
+  any(c -> c in "()[]{}", text) || return nothing
+  out = Tuple{Int,Char}[]
+  pos = 0
+  for t in tokens(text, lang)
+    k = t.kind in (:string, :comment) ? t.kind : :code
+    if k == part
+      for c in t.text
+        pos += 1
+        (c in OPENING || c in ENDING) && push!(out, (pos, c))
+      end
+    else
+      pos += length(t.text)
+    end
+  end
+  isempty(out) ? nothing : out
 end
 
 """
@@ -516,20 +538,31 @@ opens and the one that closes. Nothing when the caret isn't between two.
 bracket_pair(b::Buffer) = begin
   i, col = b.caret
   (!selecting(b) && picked(b) === nothing && typed_code(b, i)) || return nothing
-  here = parts_of(b, i)
-  col = min(col, length(here))   # a caret that a change left past the end of its line is at the end
-  before = col > 0 ? here[col] : :code
-  after = col < length(here) ? here[col+1] : before == :comment ? :comment : :code
+  ks = kinds(b)
+  lang = shared_lang(ks[i].lang)
+  # Find the part (:code, :string, :comment) before and after `col` without allocating a per-char Vector{Symbol}
+  before = :code
+  after = :code
+  pos = 0
+  for t in tokens(b.lines[i], lang)
+    k = t.kind in (:string, :comment) ? t.kind : :code
+    n = length(t.text)
+    if col > pos && col <= pos + n
+      before = k
+    end
+    if col + 1 > pos && col + 1 <= pos + n
+      after = k
+    end
+    pos += n
+  end
+  col = min(col, pos)   # a caret that a change left past the end of its line is at the end
+  col >= pos && (after = before == :comment ? :comment : :code)
   # At the edge of a string, the caret is in the code
   part = before == after ? before : :code
   top, bottom = code_span(b, i)
   top, bottom = part == :code ? (max(top, i - PAIR_REACH), min(bottom, i + PAIR_REACH)) : (i, i)
   # The characters of line `l` that are brackets of the caret's part, or nothing when it has none
-  brackets(l) = begin
-    any(in("()[]{}"), b.lines[l]) || return nothing
-    parts = l == i ? here : parts_of(b, l)
-    [(k, c) for (k, c) in enumerate(b.lines[l]) if (c in OPENING || c in ENDING) && parts[k] == part]
-  end
+  brackets(l) = line_brackets(b.lines[l], shared_lang(ks[l].lang), part)
   open = nothing
   closed = Char[]   # the brackets between the caret and here that close one before here
   for l in i:-1:top
@@ -607,13 +640,21 @@ glow_bracket_pair(ctx, e, ui) = begin
   light, lit = ink(tint(colours.accent, 0.65)), ink(colours.accent)
   blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, 3f0, true)
   Skia.sk_paint_set_maskfilter(light, blur)
-  for it in e.layout[e.shown], (i, from, to) in bracket_runs(found)
+  shown = e.shown
+  isempty(shown) && return
+  first_line = e.layout[first(shown)].first
+  last_line = e.layout[last(shown)].last
+  for (i, from, to) in bracket_runs(found)
+    (first_line <= i <= last_line) || continue
+    it = item(e, i)
     f = it.content
     (f isa Flow && it.first == i) || continue
     for (k, vl) in enumerate(f.lines), seg in vl.segs
       lo, hi = max(from, seg.col), min(to, seg.col + seg.n)
       (hi > lo && seg.node === nothing && !seg.atomic) || continue
-      words = String(collect(seg.text)[lo-seg.col+1:hi-seg.col])
+      s_idx = nextind(seg.text, 0, lo - seg.col + 1)
+      e_idx = nextind(seg.text, 0, hi - seg.col)
+      words = SubString(seg.text, s_idx, e_idx)
       x = num(ui.left + seg.x + inset(seg, lo - seg.col))
       # The brackets stand on the line that the text stands on
       y = num(ui.top + it.top + line_top(f, k) + (vl.high + capital(seg.face)) / 2)
@@ -656,18 +697,42 @@ kind `takes` move, and a line with nothing in it stays as it is.
 """
 shift_lines!(e, out::Bool, step::AbstractString, takes) = begin
   b = e.buf
-  ends = Dict(:caret => b.caret, :anchor => b.anchor)
-  lo, hi = minmax(b.caret, b.anchor)
+  caret = b.caret
+  anchor = b.anchor
+  lo, hi = minmax(caret, anchor)
+  ks = kinds(b)
+  tab_ch = step == "\t" ? '\t' : ' '
+  step_n = length(step)
+  changed = false
+  replaced = Vector{String}(undef, hi[1] - lo[1] + 1)
   for i in lo[1]:hi[1]
-    takes(kinds(b)[i].kind) || continue
-    n = out ? min(length(step), length(match(step == "\t" ? r"^\t*" : r"^ *", b.lines[i]).match)) : length(step)
-    (isempty(b.lines[i]) || n == 0) && continue
-    edit!(b, (i, 0), (i, out ? n : 0), out ? "" : step)
-    for (name, (l, col)) in ends
-      l == i && (ends[name] = (i, max(0, col + (out ? -n : n))))
+    line = b.lines[i]
+    if !isempty(line) && takes(ks[i].kind)
+      if out
+        n = 0
+        for c in line
+          (c == tab_ch && n < step_n) || break
+          n += 1
+        end
+        if n > 0
+          changed = true
+          replaced[i - lo[1] + 1] = rest(line, n)
+          caret[1] == i && (caret = (i, max(0, caret[2] - n)))
+          anchor[1] == i && (anchor = (i, max(0, anchor[2] - n)))
+          continue
+        end
+      elseif step_n > 0
+        changed = true
+        replaced[i - lo[1] + 1] = step * line
+        caret[1] == i && (caret = (i, caret[2] + step_n))
+        anchor[1] == i && (anchor = (i, anchor[2] + step_n))
+        continue
+      end
     end
+    replaced[i - lo[1] + 1] = line
   end
-  b.caret, b.anchor = ends[:caret], ends[:anchor]
+  changed && edit!(b, (lo[1], 0), line_end(b, hi[1]), join(replaced, '\n'))
+  b.caret, b.anchor = caret, anchor
   touch!(e)
 end
 

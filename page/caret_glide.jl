@@ -147,11 +147,12 @@ part of it that's in the cells of a table is filled here, a cell at a time.
 """
 selection_boxes(ctx, e, ui) = begin
   b = e.buf
+  selecting(b) || return Rect[]
   # A line takes in the space left of its text only when the selection came into it from the line above
   margins = !within_code(b)
   # The selection goes under the caret, as one shape for each run of lines that touch
   rects = Rect[]
-  for it in e.layout[e.shown]
+  for it in @view e.layout[e.shown]
     top = ui.top + it.top
     across, wide = item_room(e, it)   # an item in a column of the page starts at the column's left edge, and is as wide as the column
     left = ui.left + across
@@ -228,16 +229,16 @@ carets(ctx, e, ui) = begin
   b = e.buf
   picked(b) === nothing || return   # a line round the part shows where the caret is
   block_selection(b) === nothing || return   # blocks that are selected as whole blocks have no caret in them
-  for it in e.layout[e.shown]
+  for it in @view e.layout[e.shown]
     top = ui.top + it.top
     if it.content isa Grid
       g = it.content
       at = gridcell(g, b.caret)
-      isspread(g) && at !== nothing && b.caret[1] == b.anchor[1] && ring(ctx, g, at, ui.left, top)
-      for (r, i) in enumerate(g.rows), (c, cell) in enumerate(g.cells[r])
-        x, y = cell_origin(g, r, c)
-        at == (r, c) && caret(ctx, e, g.flows[r][c], ui.left + x, top + y, b.caret[2])
-      end
+      at === nothing && continue
+      isspread(g) && b.caret[1] == b.anchor[1] && ring(ctx, g, at, ui.left, top)
+      r, c = at
+      x, y = cell_origin(g, r, c)
+      caret(ctx, e, g.flows[r][c], ui.left + x, top + y, b.caret[2])
       continue
     end
     it.content isa Sheet && caret(ctx, e, it.content, ui.left + item_room(e, it)[1], top)
