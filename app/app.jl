@@ -137,6 +137,8 @@ const code_files = Dict(name => realpath(joinpath(PAGES, name)) for name in Fact
 
 "The UUIDs of built-in loaded packages listed in a registry, captured at build time so startup doesn't scan registries"
 const BUILTIN_REGISTERED = app_registered()
+"The versions of built-in non-stdlib packages baked into the image, captured at build time for sysimage drift checks"
+const BUILTIN_VERSIONS = loaded_package_versions()
 
 "The text of the `ladder` command for the terminal, which shows a file or what a pipe sends: see plugin/bin/ladder"
 const ladder_command = read(Facts.CLI_FILE, String)
@@ -276,6 +278,7 @@ unpack(dir) = begin
     chmod(command, 0o755)
     put(stamp, UNPACK_STAMP)
   end
+  BUILTIN_PACKAGE_VERSIONS[] = BUILTIN_VERSIONS
   mkpath(extensions)
   migrate_extensions!(repos, extensions)
   migrate_user_env!(env, builtin_package_uuids())
@@ -844,13 +847,15 @@ start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
   write(joinpath(comm_lad, "Project.toml"),
         "[deps]\nSelfTestComm = \"5a1f0c1e-2222-4333-8444-0123456789ab\"\n\n[sources]\nSelfTestComm = {path = \"../SelfTestComm\"}\n")
   write(joinpath(comm_lad, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(comm_lad, "helper.jl"), "@use SelfTestComm: greeting\ncomm_greeting() = greeting()\n")
   write(joinpath(comm_lad, "view.jl"), """
 @use "./host" ladder
+@use "./helper" comm_greeting
 using SelfTestComm
 const Ladder = ladder[]
 const REGISTERED = Ref(false)
-const SAID = Ref("")
-demo_comm_register!() = (REGISTERED[] = true; SAID[] = SelfTestComm.greeting(); nothing)
+const SAID = Ref(("", ""))
+demo_comm_register!() = (REGISTERED[] = true; SAID[] = (SelfTestComm.greeting(), comm_greeting()); nothing)
 __init__() = demo_comm_register!()
 Base.generating_output() || demo_comm_register!()
 """)
@@ -872,7 +877,7 @@ start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
     vc = Base.invokelatest(Kip.require(joinpath(comm_lad, "main.jl"), comm_lad).start, LadderMod)
     Base.invokelatest(getglobal, vc, :REGISTERED)[] ||
       error("A cached community-package `.lad` extension didn't run `__init__()`")
-    Base.invokelatest(getglobal, vc, :SAID)[] == "community-ok" ||
+    Base.invokelatest(getglobal, vc, :SAID)[] == ("community-ok", "community-ok") ||
       error("A cached community-package `.lad` extension returned the wrong value")
   finally
     filter!(!=(comm_depot), DEPOT_PATH)
@@ -893,7 +898,7 @@ self_test() = begin
   occursin("Kip =", read(builtin_proj, String)) || error("builtin-env/Project.toml does not list Kip")
   user_proj = joinpath(dir, "env", "Project.toml")
   isfile(user_proj) || error("env/Project.toml was not created")
-  !occursin("Kip", read(user_proj, String)) || error("env/Project.toml should not list Kip")
+  isempty(strip(read(user_proj, String))) || error("fresh env/Project.toml should be empty")
   # Run unpack a second time to exercise the stamped fast path too
   unpack(dir) == welcome || error("Stamped unpack returned a different welcome path")
   check_pages(dirname(welcome))

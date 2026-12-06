@@ -354,9 +354,12 @@ ext_package_spec(name::AbstractString, uuid_str::AbstractString, sources::Abstra
   Pkg.PackageSpec(; name=pkg_name, uuid)
 end
 
+"Build-time versions of packages baked into Ladder's sysimage, populated in `unpack` so `check_sysimage_drift` works when build-machine paths aren't readable."
+const BUILTIN_PACKAGE_VERSIONS = Ref{Dict{Base.UUID,VersionNumber}}(Dict{Base.UUID,VersionNumber}())
+
 "Return `Dict{Base.UUID,VersionNumber}` for non-stdlib loaded modules with a known package version."
 loaded_package_versions() = begin
-  versions = Dict{Base.UUID,VersionNumber}()
+  out = copy(BUILTIN_PACKAGE_VERSIONS[])
   for (id, m) in Base.loaded_modules
     id.uuid === nothing && continue
     Base.is_stdlib(id) && continue
@@ -366,9 +369,9 @@ loaded_package_versions() = begin
       err isa Base.IOError || err isa SystemError || rethrow()
       nothing
     end
-    v isa VersionNumber && (versions[id.uuid] = v)
+    v isa VersionNumber && (out[id.uuid] = v)
   end
-  versions
+  out
 end
 
 """
@@ -457,6 +460,9 @@ read_project_compat(proj_path::AbstractString) = begin
   raw isa AbstractDict ? Dict{String,Any}(String(k) => v for (k, v) in raw) : Dict{String,Any}()
 end
 
+"Active project directory, or \"\" when no project is active."
+default_user_env() = (p = Base.active_project(); p === nothing ? "" : dirname(p))
+
 """
 Batch-install any missing dependencies declared in an extension's `Project.toml`
 into `user_env` (which is expected to be on `LOAD_PATH`), with transactional
@@ -464,9 +470,10 @@ rollback on failure and a sysimage major-version drift check. Returns `true` if
 packages were installed, `false` when no installation was needed.
 """
 ensure_ext_deps!(ext_dir::AbstractString;
-                 user_env::AbstractString=dirname(Base.active_project()),
+                 user_env::AbstractString=default_user_env(),
                  pkg_lock::ReentrantLock=EXT_PKG_LOCK,
                  on_status=nothing) = begin
+  isempty(user_env) && return false
   info = read_ext_project(ext_dir)
   info === nothing && return false
   user_dir = abspath(String(user_env))
@@ -483,6 +490,7 @@ ensure_ext_deps!(ext_dir::AbstractString;
     had_manifest = isfile(manifest_path)
     manifest_bytes = had_manifest ? read(manifest_path) : nothing
     saved_active = Base.ACTIVE_PROJECT[]
+    buf = IOBuffer()
     try
       mkpath(user_dir)
       isfile(proj_path) || write(proj_path, "")
@@ -499,14 +507,16 @@ ensure_ext_deps!(ext_dir::AbstractString;
       end
       dev_specs = [s for s in specs if s.path !== nothing]
       add_specs = [s for s in specs if s.path === nothing]
-      buf = IOBuffer()
       isempty(dev_specs) || Pkg.develop(dev_specs; io=buf)
       isempty(add_specs) || Pkg.add(add_specs; io=buf)
       merge_ext_compat!(proj_path, needed, info.compat)
     catch err
       restore_file!(proj_path, had_proj, proj_bytes)
       restore_file!(manifest_path, had_manifest, manifest_bytes)
-      throw(ErrorException("Failed to install dependencies for extension $ext_dir: $(sprint(showerror, err))"))
+      detail = sprint(showerror, err)
+      log_lines = filter(!isempty, strip.(split(String(take!(buf)), '\n')))
+      isempty(log_lines) || (detail *= " (" * last(log_lines) * ")")
+      throw(ErrorException("Failed to install dependencies for extension $ext_dir: $detail"))
     finally
       Base.ACTIVE_PROJECT[] = saved_active
     end

@@ -205,8 +205,17 @@ is_stdlib_pkg(name::AbstractString) = begin
   ident !== nothing && Base.is_stdlib(ident)
 end
 
+"Extract the package name from an external `@use` spec such as `\"github.com/user/Repo.jl\"` or `\"github.com/user/Repo.jl/sub.jl\"`."
+external_pkg_name(spec::AbstractString) = begin
+  m = match(r"^github\.com/[^/]+/([^/@]+)", spec)
+  raw = m !== nothing ? String(m[1]) : split(basename(spec), '@'; limit=2)[1]
+  first(splitext(raw))
+end
+
 "True when any non-builtin, non-stdlib package used by the extension is supplied by `user_env`."
-uses_community_pkgs(pkgs, user_env::AbstractString; dir::Union{Nothing,AbstractString}=nothing) = begin
+uses_community_pkgs(pkgs, user_env::AbstractString;
+                    dir::Union{Nothing,AbstractString}=nothing,
+                    externals=nothing) = begin
   isempty(user_env) && return false
   user_proj_deps = project_deps_dict(joinpath(user_env, "Project.toml"))
   user_manifest_deps = manifest_deps_dict(joinpath(user_env, "Manifest.toml"))
@@ -219,6 +228,12 @@ uses_community_pkgs(pkgs, user_env::AbstractString; dir::Union{Nothing,AbstractS
   end
   for p in pkgs
     in_user_env(String(p)) && return true
+  end
+  if externals !== nothing && !isempty(externals)
+    specs = externals isa AbstractDict ? keys(externals) : externals
+    for spec in specs
+      in_user_env(external_pkg_name(String(spec))) && return true
+    end
   end
   if dir !== nothing
     ext_proj = ext_project_file(dir)
@@ -236,7 +251,8 @@ end
 
 "Deterministic cache identity (name, UUID, hash) for a `.lad` extension directory."
 function ext_cache_id(dir::AbstractString, order::Vector{String}, stamp::AbstractString;
-                      pkgs::Vector{String}=String[], user_env::AbstractString=Kip.initial_pwd)
+                      pkgs::Vector{String}=String[], user_env::AbstractString=Kip.initial_pwd,
+                      externals=nothing)
   ctx = SHA.SHA256_CTX()
   SHA.update!(ctx, codeunits("ladext:v1:"))
   SHA.update!(ctx, codeunits(stamp)); SHA.update!(ctx, UInt8[0])
@@ -250,7 +266,7 @@ function ext_cache_id(dir::AbstractString, order::Vector{String}, stamp::Abstrac
     SHA.update!(ctx, codeunits("project:" * basename(ext_proj))); SHA.update!(ctx, UInt8[0])
     SHA.update!(ctx, read(ext_proj)); SHA.update!(ctx, UInt8[0])
   end
-  if !isempty(user_env) && uses_community_pkgs(pkgs, user_env; dir)
+  if !isempty(user_env) && uses_community_pkgs(pkgs, user_env; dir, externals)
     manifest = joinpath(user_env, "Manifest.toml")
     if isfile(manifest)
       SHA.update!(ctx, codeunits("manifest:")); SHA.update!(ctx, UInt8[0])
@@ -347,7 +363,7 @@ $deps_toml
 
   dest = joinpath(pkg_dir, "Manifest.toml")
   (isfile(dest) || islink(dest)) && rm(dest; force=true)
-  if !isempty(user_env) && uses_community_pkgs(g.pkgs, user_env; dir=g.dir)
+  if !isempty(user_env) && uses_community_pkgs(g.pkgs, user_env; dir=g.dir, externals=g.externals)
     manifest = joinpath(user_env, "Manifest.toml")
     isfile(manifest) && symlink(abspath(manifest), dest)
   end
@@ -462,18 +478,18 @@ function resolve_ext_cache(dir::AbstractString, stamp::AbstractString;
   ext_cache_ready(ad) || return nothing
   g = try ext_graph(ad) catch; return nothing end
   g === nothing && return nothing
-  pkg_id = ext_cache_id(g.dir, g.order, stamp; pkgs=g.pkgs, user_env=uenv)
+  pkg_id = ext_cache_id(g.dir, g.order, stamp; pkgs=g.pkgs, user_env=uenv, externals=g.externals)
   watched = String[p for p in g.order if isfile(p)]
   for candidate in ("JuliaProject.toml", "Project.toml")
     push!(watched, joinpath(g.dir, candidate))
   end
-  if !isempty(uenv)
-    if uses_community_pkgs(g.pkgs, uenv; dir=g.dir)
-      push!(watched, joinpath(uenv, "Manifest.toml"))
-      push!(watched, joinpath(uenv, "Project.toml"))
-    elseif ext_project_file(g.dir) !== nothing
-      push!(watched, joinpath(uenv, "Project.toml"))
-    end
+  if !isempty(uenv) && (
+      ext_project_file(g.dir) !== nothing ||
+      any(p -> !(p in BUILTIN_MOD_NAMES) && !is_stdlib_pkg(p), g.pkgs) ||
+      !isempty(g.externals)
+    )
+    push!(watched, joinpath(uenv, "Project.toml"))
+    push!(watched, joinpath(uenv, "Manifest.toml"))
   end
   sigs = Tuple{String,Float64,Int}[(p, file_sig(p)...) for p in watched]
   @lock EXT_RESOLVED_LOCK EXT_RESOLVED[key] = (g, pkg_id, sigs)
@@ -526,12 +542,12 @@ Returns `true` if a cache now exists, `false` if skipped or compilation failed.
 function build_ext_cache!(cache_root::String, dir::AbstractString, stamp::AbstractString, ladder_mod::Module;
                           resolved=nothing, user_env::AbstractString=Kip.initial_pwd)
   ext_cache_ready(dir) || return false
+  pkg_lock = isdefined(Kip, :PKG_LOCK) ? Kip.PKG_LOCK :
+             isdefined(@__MODULE__, :EXT_PKG_LOCK) ? EXT_PKG_LOCK : EXT_CACHE_LOCK
   synced = false
   if !isempty(user_env) && isdefined(@__MODULE__, :ensure_ext_deps!)
-    lock_ref = isdefined(Kip, :PKG_LOCK) ? Kip.PKG_LOCK :
-               isdefined(@__MODULE__, :EXT_PKG_LOCK) ? EXT_PKG_LOCK : EXT_CACHE_LOCK
     synced = try
-      ensure_ext_deps!(dir; user_env, pkg_lock=lock_ref)
+      ensure_ext_deps!(dir; user_env, pkg_lock)
     catch err
       @debug "build_ext_cache!: ensure_ext_deps! failed" dir exception=(err, catch_backtrace())
       return false
@@ -571,29 +587,31 @@ function build_ext_cache!(cache_root::String, dir::AbstractString, stamp::Abstra
       @debug "build_ext_cache!: write_ext_wrapper failed" dir exception=(err, catch_backtrace())
       return false
     end
-    pushfirst!(DEPOT_PATH, depot)
-    pushfirst!(LOAD_PATH, pkg_dir)
-    old_auto = get(ENV, "JULIA_PKG_PRECOMPILE_AUTO", nothing)
-    ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"
-    try
-      buf = IOBuffer()
-      out = Base.compilecache(pkg_id, src_path, buf)
-      if out isa Exception
-        @debug "build_ext_cache!: Base.compilecache failed" dir pkg_id exception=out output=String(take!(buf))
-        return false
+    @lock pkg_lock begin
+      pushfirst!(DEPOT_PATH, depot)
+      pushfirst!(LOAD_PATH, pkg_dir)
+      old_auto = get(ENV, "JULIA_PKG_PRECOMPILE_AUTO", nothing)
+      ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"
+      try
+        buf = IOBuffer()
+        out = Base.compilecache(pkg_id, src_path, buf)
+        if out isa Exception
+          @debug "build_ext_cache!: Base.compilecache failed" dir pkg_id exception=out output=String(take!(buf))
+          return false
+        end
+        true
+      catch err
+        @debug "build_ext_cache!: Base.compilecache threw" dir pkg_id exception=(err, catch_backtrace())
+        false
+      finally
+        if old_auto === nothing
+          delete!(ENV, "JULIA_PKG_PRECOMPILE_AUTO")
+        else
+          ENV["JULIA_PKG_PRECOMPILE_AUTO"] = old_auto
+        end
+        filter!(!=(depot), DEPOT_PATH)
+        filter!(!=(pkg_dir), LOAD_PATH)
       end
-      true
-    catch err
-      @debug "build_ext_cache!: Base.compilecache threw" dir pkg_id exception=(err, catch_backtrace())
-      false
-    finally
-      if old_auto === nothing
-        delete!(ENV, "JULIA_PKG_PRECOMPILE_AUTO")
-      else
-        ENV["JULIA_PKG_PRECOMPILE_AUTO"] = old_auto
-      end
-      filter!(!=(depot), DEPOT_PATH)
-      filter!(!=(pkg_dir), LOAD_PATH)
     end
   end
 end

@@ -546,6 +546,29 @@ end
     "AlphaPkg: resolved v2.0.0 in user env, but Ladder's image has v1.4.2 loaded",
     "GammaPkg: resolved v1.0.0 in user env, but Ladder's image has v0.5.0 loaded",
   ]
+
+  # BUILTIN_PACKAGE_VERSIONS merges into loaded_package_versions() and triggers check_sysimage_drift
+  saved_builtin_vers = copy(BUILTIN_PACKAGE_VERSIONS[])
+  try
+    synth_uuid = Base.UUID("99998888-7777-4666-8555-444433332222")
+    BUILTIN_PACKAGE_VERSIONS[] = Dict(synth_uuid => v"1.3.0")
+    merged = loaded_package_versions()
+    @test merged[synth_uuid] == v"1.3.0"
+    synth_manifest = joinpath(dir, "SynthDrift.toml")
+    write(synth_manifest, """
+    manifest_format = "2.0"
+
+    [[deps.BakedInPkg]]
+    uuid = "$synth_uuid"
+    version = "2.0.0"
+    """)
+    synth_warnings = check_sysimage_drift(synth_manifest, merged)
+    @test synth_warnings == [
+      "BakedInPkg: resolved v2.0.0 in user env, but Ladder's image has v1.3.0 loaded",
+    ]
+  finally
+    BUILTIN_PACKAGE_VERSIONS[] = saved_builtin_vers
+  end
 end
 
 # ---------------------------------------------------------------------------
@@ -761,6 +784,68 @@ end
   @test id_comm_jp != id_comm_3
   res_comm_jp = resolve_ext_cache(comm_ext, stamp; user_env)
   @test res_comm_jp[2] == id_comm_jp
+
+  # Zero-boilerplate `@use MockPkg` extension (no extension Project.toml):
+  # resolve_ext_cache before MockPkg is installed, then after MockPkg is added to user_env ->
+  # EXT_RESOLVED invalidates and returns a new pkg_id that hashes Manifest.toml.
+  zb_env = joinpath(dir, "zb_user_env")
+  mkpath(zb_env)
+  write(joinpath(zb_env, "Project.toml"), "")
+  zb_ext = joinpath(dir, "ZeroBoilerplate.lad")
+  mkpath(zb_ext)
+  write(joinpath(zb_ext, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(zb_ext, "view.jl"), "@use \"./host\" ladder\n@use ZeroBpMockPkg: greet\n__init__() = nothing\n")
+  write(joinpath(zb_ext, "main.jl"), "@use \"./host\" ladder\nstart(L::Module) = (ladder[] = L; Kip.require(\"./view\", @__DIR__))\n")
+
+  zb_res_before = resolve_ext_cache(zb_ext, stamp; user_env=zb_env)
+  @test zb_res_before !== nothing
+  zb_id_before = zb_res_before[2]
+  @test !uses_community_pkgs(zb_res_before[1].pkgs, zb_env; dir=zb_res_before[1].dir, externals=zb_res_before[1].externals)
+
+  zb_uuid = "55554444-3333-4222-8111-000011112222"
+  write(joinpath(zb_env, "Project.toml"), "[deps]\nZeroBpMockPkg = \"$zb_uuid\"\n")
+  write(joinpath(zb_env, "Manifest.toml"), """
+  manifest_format = "2.0"
+
+  [[deps.ZeroBpMockPkg]]
+  uuid = "$zb_uuid"
+  version = "0.2.0"
+  """)
+
+  zb_res_after = resolve_ext_cache(zb_ext, stamp; user_env=zb_env)
+  @test zb_res_after !== nothing
+  @test uses_community_pkgs(zb_res_after[1].pkgs, zb_env; dir=zb_res_after[1].dir, externals=zb_res_after[1].externals)
+  @test zb_res_after[2] != zb_id_before
+  @test zb_res_after[2] == ext_cache_id(zb_res_after[1].dir, zb_res_after[1].order, stamp;
+                                        pkgs=zb_res_after[1].pkgs, user_env=zb_env, externals=zb_res_after[1].externals)
+
+  # g.externals GitHub community deps are detected by uses_community_pkgs and watched by resolve_ext_cache
+  ext_dep_uuid = "66665555-4444-4333-8222-111122223333"
+  ext_spec_env = joinpath(dir, "ext_spec_env")
+  mkpath(ext_spec_env)
+  write(joinpath(ext_spec_env, "Project.toml"), "")
+  gh_ext = joinpath(dir, "GitHubDep.lad")
+  mkpath(gh_ext)
+  write(joinpath(gh_ext, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(gh_ext, "view.jl"), "@use \"./host\" ladder\n@use \"github.com/example/SomeGhPkg.jl\" foo\n__init__() = nothing\n")
+  write(joinpath(gh_ext, "main.jl"), "@use \"./host\" ladder\nstart(L::Module) = (ladder[] = L; Kip.require(\"./view\", @__DIR__))\n")
+
+  gh_res_before = resolve_ext_cache(gh_ext, stamp; user_env=ext_spec_env)
+  @test gh_res_before !== nothing
+  @test !uses_community_pkgs(gh_res_before[1].pkgs, ext_spec_env; dir=gh_res_before[1].dir, externals=gh_res_before[1].externals)
+
+  write(joinpath(ext_spec_env, "Project.toml"), "[deps]\nSomeGhPkg = \"$ext_dep_uuid\"\n")
+  write(joinpath(ext_spec_env, "Manifest.toml"), """
+  manifest_format = "2.0"
+
+  [[deps.SomeGhPkg]]
+  uuid = "$ext_dep_uuid"
+  version = "1.0.0"
+  """)
+  gh_res_after = resolve_ext_cache(gh_ext, stamp; user_env=ext_spec_env)
+  @test gh_res_after !== nothing
+  @test uses_community_pkgs(gh_res_after[1].pkgs, ext_spec_env; dir=gh_res_after[1].dir, externals=gh_res_after[1].externals)
+  @test gh_res_after[2] != gh_res_before[2]
 end
 
 @testset "write_ext_wrapper writes community UUID and symlinks user_env/Manifest.toml" begin
@@ -879,12 +964,14 @@ end
     MockCachePkg = {path = "../MockCachePkg"}
     """)
     write(joinpath(ext_dir, "host.jl"), "const ladder = Ref{Module}()\n")
+    write(joinpath(ext_dir, "helper.jl"), "@use MockCachePkg: hello\ncomm_hello() = hello()\n")
     write(joinpath(ext_dir, "view.jl"), """
     @use "./host" ladder
+    @use "./helper" comm_hello
     using MockCachePkg
     const REGISTERED = Ref(false)
     register!() = (REGISTERED[] = true; nothing)
-    greet() = MockCachePkg.hello()
+    greet() = (MockCachePkg.hello(), comm_hello())
     __init__() = register!()
     Base.generating_output() || register!()
     """)
@@ -936,7 +1023,7 @@ end
 
     view_mod = Kip.modules[view_path]
     @test Base.invokelatest(getglobal, view_mod, :REGISTERED)[]
-    @test Base.invokelatest(getglobal(view_mod, :greet)) == :hello_from_mock_cache
+    @test Base.invokelatest(getglobal(view_mod, :greet)) == (:hello_from_mock_cache, :hello_from_mock_cache)
 
     # Mutating user_env/Manifest.toml invalidates the cache so preload_ext_cache! returns false
     manifest_path = joinpath(user_env, "Manifest.toml")
