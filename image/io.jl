@@ -443,8 +443,9 @@ end
 "Load and cache a decoded `Skia.sk_image_t` from `path`, invalidating on `mtime` changes."
 function load_image!(cache::ImageCache, path::AbstractString)::Ptr{Skia.sk_image_t}
   p = abspath(String(path))
-  isfile(p) || return Ptr{Skia.sk_image_t}(C_NULL)
-  mt = Float64(mtime(p))
+  st = stat(p)
+  isfile(st) || return Ptr{Skia.sk_image_t}(C_NULL)
+  mt = Float64(st.mtime)
   if haskey(cache.entries, p)
     old_mt, _, sz, old_img = cache.entries[p]
     if old_mt == mt && old_img != C_NULL

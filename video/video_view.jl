@@ -170,8 +170,16 @@ leave_video!(e, path) = begin
     v isa Videos.VideoView || continue
     busy = !isempty(v.transcripts.active) || (v.export_job !== nothing && !v.export_job.done)
     if !Videos.edited(v) && !busy
+      vpath = v.path
       Videos.close!(v)
       delete!(e.nodes, key)
+      delete!(e.nodes, (:media_rows, vpath))
+      dir = isempty(vpath) ? "" : dirname(vpath)
+      if !isempty(dir)
+        for k in collect(keys(e.nodes))
+          k isa Tuple && length(k) == 2 && (k[1] === :media_row || k[1] === :video_folder_row) && startswith(String(k[2]), dir) && delete!(e.nodes, k)
+        end
+      end
     else
       Videos.pause!(v)
       Videos.Playback.close!(v.pool)

@@ -449,11 +449,20 @@ shown(t::Terminal, c::Cell) = c.mark == 0 ? string(c.ch) : c.ch * t.marks[c.mark
 
 "Move the part of the screen that scrolls up `n` lines. On the first screen, a line that leaves the top of the screen goes to the past."
 scroll_up!(t::Terminal, n=1) = begin
+  bcell = blank(t.bg)
   for _ in 1:min(n, t.bottom - t.top + 1)
     line = t.lines[t.top]
     deleteat!(t.lines, t.top)
-    insert!(t.lines, t.bottom, Line(t.cols, t.bg))
-    t.second || t.top != 1 || remember!(t, line)
+    if !t.second && t.top == 1
+      insert!(t.lines, t.bottom, Line(t.cols, t.bg))
+      remember!(t, line)
+    else
+      # Recycle the popped Line in place instead of allocating a fresh Line per linefeed
+      length(line.cells) == t.cols || resize!(line.cells, t.cols)
+      fill!(line.cells, bcell)
+      line.wrapped = false
+      insert!(t.lines, t.bottom, line)
+    end
   end
   t
 end
@@ -469,9 +478,14 @@ remember!(t::Terminal, line::Line) = begin
 end
 
 scroll_down!(t::Terminal, n=1) = begin
+  bcell = blank(t.bg)
   for _ in 1:min(n, t.bottom - t.top + 1)
+    line = t.lines[t.bottom]
     deleteat!(t.lines, t.bottom)
-    insert!(t.lines, t.top, Line(t.cols, t.bg))
+    length(line.cells) == t.cols || resize!(line.cells, t.cols)
+    fill!(line.cells, bcell)
+    line.wrapped = false
+    insert!(t.lines, t.top, line)
   end
   t
 end
@@ -950,7 +964,11 @@ the second thing returned is where each of them is in the new lines.
 """
 reflow(all::Vector{Line}, spots, cols::Int) = begin
   out = Line[]
+  sizehint!(out, length(all))
   moved = collect(Tuple{Int,Int}, spots)
+  cells = Cell[]
+  offsets = Int[]
+  starts = Int[]
   i = 1
   while i <= length(all)
     last = i
@@ -958,8 +976,8 @@ reflow(all::Vector{Line}, spots, cols::Int) = begin
       last += 1
     end
     # The cells of one line of text, and where each old line starts in them
-    cells = Cell[]
-    offsets = Int[]
+    empty!(cells)
+    empty!(offsets)
     for m in i:last
       push!(offsets, length(cells))
       row = all[m].cells
@@ -970,18 +988,25 @@ reflow(all::Vector{Line}, spots, cols::Int) = begin
       end
       append!(cells, @view row[1:n])
     end
-    starts = Int[]
+    empty!(starts)
     at = 1
+    nc = length(cells)
     while true
       push!(starts, at)
-      stop = min(at + cols - 1, length(cells))
+      stop = min(at + cols - 1, nc)
       # A wide character isn't cut in two
-      stop < length(cells) && stop > at && cells[stop].flags & WIDE != 0 && (stop -= 1)
+      stop < nc && stop > at && cells[stop].flags & WIDE != 0 && (stop -= 1)
+      wrapped = stop < nc
       piece = cells[at:stop]
-      append!(piece, fill(BLANK, cols - length(piece)))
-      push!(out, Line(piece, stop < length(cells)))
+      # Only pad wrapped lines to `cols`; `resize!` pads the visible `rows` screen lines and trims scrollback
+      if wrapped && length(piece) < cols
+        old_n = length(piece)
+        resize!(piece, cols)
+        piece[old_n+1:cols] .= Ref(BLANK)
+      end
+      push!(out, Line(piece, wrapped))
       at = stop + 1
-      at > length(cells) && break
+      at > nc && break
     end
     made = length(out) - length(starts)   # the lines before this line of text
     for (k, (line, col)) in enumerate(spots)
@@ -1228,7 +1253,11 @@ restore!(t::Terminal, bytes::AbstractVector{UInt8}) = begin
   # start at the left all the same.
   if !(0x0d in bytes)
     whole = UInt8[]
-    foreach(b -> (b == 0x0a && push!(whole, 0x0d); push!(whole, b)), bytes)
+    sizehint!(whole, length(bytes) + count(==(0x0a), bytes))
+    @inbounds for b in bytes
+      b == 0x0a && push!(whole, 0x0d)
+      push!(whole, b)
+    end
     bytes = whole
   end
   feed!(t, bytes)

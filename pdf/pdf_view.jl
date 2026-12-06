@@ -744,6 +744,7 @@ leave_pdf!(e, path) = begin
     end
   else
     PDFViews.PDFRender.clear_cache!(v.cache)
+    empty!(v.page_spans_cache)
   end
   nothing
 end

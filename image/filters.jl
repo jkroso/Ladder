@@ -283,41 +283,71 @@ end
 needs_tone_pass(adj::Docs.Adjustments)::Bool =
   abs(adj.highlights) > 1e-6 || abs(adj.shadows) > 1e-6 || abs(adj.vibrance) > 1e-6
 
+function _apply_tone_lut!(buf::Vector{UInt8}, lut::Vector{UInt8}, n::Int)
+  @inbounds for p in 0:n-1
+    idx = 4 * p + 1
+    buf[idx]     = lut[Int(buf[idx]) + 1]
+    buf[idx + 1] = lut[Int(buf[idx + 1]) + 1]
+    buf[idx + 2] = lut[Int(buf[idx + 2]) + 1]
+  end
+  buf
+end
+
+function _apply_tone_vib!(buf::Vector{UInt8}, vib::Float32, n::Int)
+  inv255 = 1.0f0 / 255.0f0
+  third = 1.0f0 / 3.0f0
+  k_vib = vib * 0.9f0
+  @inbounds for p in 0:n-1
+    idx = 4 * p + 1
+    rf = Float32(buf[idx]) * inv255
+    gf = Float32(buf[idx + 1]) * inv255
+    bf = Float32(buf[idx + 2]) * inv255
+    mx = max(rf, max(gf, bf))
+    mn = min(rf, min(gf, bf))
+    sat = mx > 1.0f-5 ? (mx - mn) / mx : 0.0f0
+    avg = (rf + gf + bf) * third
+    amt = k_vib * (1.0f0 - sat)
+    buf[idx]     = unsafe_trunc(UInt8, muladd(clamp(muladd(rf - avg, amt, rf), 0.0f0, 1.0f0), 255.0f0, 0.5f0))
+    buf[idx + 1] = unsafe_trunc(UInt8, muladd(clamp(muladd(gf - avg, amt, gf), 0.0f0, 1.0f0), 255.0f0, 0.5f0))
+    buf[idx + 2] = unsafe_trunc(UInt8, muladd(clamp(muladd(bf - avg, amt, bf), 0.0f0, 1.0f0), 255.0f0, 0.5f0))
+  end
+  buf
+end
+
+function _apply_tone_both!(buf::Vector{UInt8}, lut::Vector{UInt8}, vib::Float32, n::Int)
+  inv255 = 1.0f0 / 255.0f0
+  third = 1.0f0 / 3.0f0
+  k_vib = vib * 0.9f0
+  @inbounds for p in 0:n-1
+    idx = 4 * p + 1
+    rf = Float32(lut[Int(buf[idx]) + 1]) * inv255
+    gf = Float32(lut[Int(buf[idx + 1]) + 1]) * inv255
+    bf = Float32(lut[Int(buf[idx + 2]) + 1]) * inv255
+    mx = max(rf, max(gf, bf))
+    mn = min(rf, min(gf, bf))
+    sat = mx > 1.0f-5 ? (mx - mn) / mx : 0.0f0
+    avg = (rf + gf + bf) * third
+    amt = k_vib * (1.0f0 - sat)
+    buf[idx]     = unsafe_trunc(UInt8, muladd(clamp(muladd(rf - avg, amt, rf), 0.0f0, 1.0f0), 255.0f0, 0.5f0))
+    buf[idx + 1] = unsafe_trunc(UInt8, muladd(clamp(muladd(gf - avg, amt, gf), 0.0f0, 1.0f0), 255.0f0, 0.5f0))
+    buf[idx + 2] = unsafe_trunc(UInt8, muladd(clamp(muladd(bf - avg, amt, bf), 0.0f0, 1.0f0), 255.0f0, 0.5f0))
+  end
+  buf
+end
+
 "Apply highlights, shadows, and vibrance in-place to an unpremultiplied RGBA8888 buffer."
 function apply_tone_pass!(buf::Vector{UInt8}, adj::Docs.Adjustments)
   needs_tone_pass(adj) || return buf
   has_lut = abs(adj.highlights) > 1e-6 || abs(adj.shadows) > 1e-6
-  lut = has_lut ? build_tone_lut(adj.highlights, adj.shadows) : nothing
   vib = Float32(clamp(adj.vibrance, -1.0, 1.0))
   has_vib = abs(vib) > 1e-6
-
   n = length(buf) ÷ 4
-  @inbounds for p in 0:n-1
-    idx = 4 * p + 1
-    r = buf[idx]
-    g = buf[idx + 1]
-    b = buf[idx + 2]
-    if lut !== nothing
-      r = lut[Int(r) + 1]
-      g = lut[Int(g) + 1]
-      b = lut[Int(b) + 1]
-    end
-    if has_vib
-      rf = Float32(r) / 255.0f0
-      gf = Float32(g) / 255.0f0
-      bf = Float32(b) / 255.0f0
-      mx = max(rf, max(gf, bf))
-      mn = min(rf, min(gf, bf))
-      sat = mx > 1.0f-5 ? (mx - mn) / mx : 0.0f0
-      avg = (rf + gf + bf) / 3.0f0
-      amt = vib * (1.0f0 - sat) * 0.9f0
-      r = round(UInt8, clamp(rf + (rf - avg) * amt, 0.0f0, 1.0f0) * 255.0f0)
-      g = round(UInt8, clamp(gf + (gf - avg) * amt, 0.0f0, 1.0f0) * 255.0f0)
-      b = round(UInt8, clamp(bf + (bf - avg) * amt, 0.0f0, 1.0f0) * 255.0f0)
-    end
-    buf[idx] = r
-    buf[idx + 1] = g
-    buf[idx + 2] = b
+  if has_lut && has_vib
+    _apply_tone_both!(buf, build_tone_lut(adj.highlights, adj.shadows), vib, n)
+  elseif has_lut
+    _apply_tone_lut!(buf, build_tone_lut(adj.highlights, adj.shadows), n)
+  elseif has_vib
+    _apply_tone_vib!(buf, vib, n)
   end
   buf
 end
@@ -365,7 +395,7 @@ function compute_histogram(buf::Vector{UInt8})
   y_bins = zeros(Int, 256)
   n = length(buf) ÷ 4
   opaque = 0
-  sum_y = 0.0
+  sum_y = 0
   @inbounds for p in 0:n-1
     idx = 4 * p + 1
     a = buf[idx + 3]
@@ -373,7 +403,7 @@ function compute_histogram(buf::Vector{UInt8})
     r = Int(buf[idx])
     g = Int(buf[idx + 1])
     b = Int(buf[idx + 2])
-    y = clamp(round(Int, 0.2126 * r + 0.7152 * g + 0.0722 * b), 0, 255)
+    y = (54 * r + 183 * g + 19 * b + 128) >> 8
     r_bins[r + 1] += 1
     g_bins[g + 1] += 1
     b_bins[b + 1] += 1
@@ -381,7 +411,7 @@ function compute_histogram(buf::Vector{UInt8})
     sum_y += y
     opaque += 1
   end
-  mean_luma = opaque > 0 ? (sum_y / opaque) / 255.0 : 0.0
+  mean_luma = opaque > 0 ? (Float64(sum_y) / opaque) / 255.0 : 0.0
   clipped_lo = opaque > 0 ? (y_bins[1] + y_bins[2]) / opaque : 0.0
   clipped_hi = opaque > 0 ? (y_bins[255] + y_bins[256]) / opaque : 0.0
   (r=r_bins, g=g_bins, b=b_bins, luma=y_bins,

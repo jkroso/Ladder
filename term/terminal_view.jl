@@ -73,14 +73,21 @@ each. The six hues are the theme's colours for code, so a program's red is
 the red of a line that a diff takes away. Black is the darkest and white the
 lightest that reads on the page, since programs write the one on the other.
 """
+const TERM_PALETTE_CACHE = Ref{Any}(nothing)
+
 term_palette() = begin
   c = colours
   ink, bg = term_colour(c.ink), term_colour(c.bg)
-  dark = sum(k -> (0.299, 0.587, 0.114)[k] * ((bg >> (24 - 8k)) & 0xff), 1:3) < 128   # how bright the page is
   hues = map(term_colour, (c.removed, c.added, c.number, c.call, c.keyword, c.type))
+  key = (ink, bg, hues, term_colour(c.line), term_colour(c.dim), term_colour(c.comment))
+  hit = TERM_PALETTE_CACHE[]
+  hit isa Tuple && hit[1] == key && return hit[2]::Vector{UInt32}
+  dark = sum(k -> (0.299, 0.587, 0.114)[k] * ((bg >> (24 - 8k)) & 0xff), 1:3) < 128   # how bright the page is
   strong = map(h -> term_mix(h, dark ? 0x00ffffff : ink, 0.25), hues)
-  UInt32[dark ? term_colour(c.line) : ink, hues..., dark ? term_mix(ink, bg, 0.2) : term_colour(c.dim),
-         term_colour(c.comment), strong..., dark ? ink : term_colour(c.line)]
+  pal = UInt32[dark ? key[4] : ink, hues..., dark ? term_mix(ink, bg, 0.2) : key[5],
+               key[6], strong..., dark ? ink : key[4]]
+  TERM_PALETTE_CACHE[] = (key, pal)
+  pal
 end
 
 const TERM_BELLS = (:flash, :sound, :none)

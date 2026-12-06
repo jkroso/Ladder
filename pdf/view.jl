@@ -5184,6 +5184,9 @@ end
 "Return cached line-level `PDFDoc.TextSpan`s for 1-based `page` of `v`."
 function page_spans!(v::PDFEditorView, page::Integer)::Vector{PDFDoc.TextSpan}
   pg = Int(page)
+  if !haskey(v.page_spans_cache, pg) && length(v.page_spans_cache) >= 32
+    empty!(v.page_spans_cache)
+  end
   get!(v.page_spans_cache, pg) do
     doc = doc_of(v)
     (doc === nothing || !(1 <= pg <= length(doc.pages)) || doc.locked) && return PDFDoc.TextSpan[]

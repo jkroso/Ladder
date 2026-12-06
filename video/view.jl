@@ -661,6 +661,9 @@ function close!(v::VideoView)
   if v.export_job !== nothing && !v.export_job.done
     Export.cancel!(v.export_job)
   end
+  empty!(v.waveforms)
+  empty!(v.media_cache)
+  empty!(v.parts)
   v
 end
 
@@ -2461,10 +2464,13 @@ end
 function _fit_text(font::Ptr{Skia.sk_font_t}, text::AbstractString, room::Real)::String
   s = String(text)
   Compose._measure_text(font, s) <= room && return s
-  while !isempty(s) && Compose._measure_text(font, s * "…") > room
-    s = String(chop(s))
+  chars = collect(s)
+  lo, hi = 0, length(chars)
+  while lo < hi
+    mid = (lo + hi + 1) >>> 1
+    Compose._measure_text(font, String(@view chars[1:mid]) * "…") <= room ? (lo = mid) : (hi = mid - 1)
   end
-  isempty(s) ? "" : rstrip(s) * "…"
+  lo == 0 ? "" : rstrip(String(@view chars[1:lo])) * "…"
 end
 
 "How far the baseline of `font`'s capitals lies below the middle of a line of it, so the words sit in the middle."
@@ -2596,6 +2602,7 @@ const FILMSTRIPS = Dict{String,Any}()
 "Pictures of video and image files by path, for the Media panel (see `Media.thumbnail`), kept as `FILMSTRIPS` are"
 const THUMBNAILS = Dict{String,Any}()
 const FILMSTRIP_LOCK = ReentrantLock()
+const MEDIA_SEM = Base.Semaphore(4)
 
 """
 What `make()` gives for the file at `abs_path`, kept in `table`, or `nothing` while it is
@@ -2606,9 +2613,14 @@ function _made!(make, v::VideoView, table::Dict{String,Any}, abs_path::String)
   got = lock(() -> get(table, abs_path, missing), FILMSTRIP_LOCK)
   if got === missing
     isfile(abs_path) || return nothing
-    lock(() -> (table[abs_path] = :making), FILMSTRIP_LOCK)
+    lock(FILMSTRIP_LOCK) do
+      length(table) > 512 && filter!(p -> p.second === :making, table)
+      table[abs_path] = :making
+    end
     Threads.@spawn begin
-      made = try make() catch; nothing end
+      made = Base.acquire(MEDIA_SEM) do
+        try make() catch; nothing end
+      end
       lock(() -> (table[abs_path] = made), FILMSTRIP_LOCK)
     end
     redraw_in!(v, 0.1)

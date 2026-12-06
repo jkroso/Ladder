@@ -138,22 +138,33 @@ end
 
 "A font at a size, with the glyph that it has for each of the first 128 characters"
 struct Fount
-  raw::Any
+  raw::Ptr{Skia.sk_font_t}
   glyphs::Vector{UInt16}
 end
 
 const founts = Dict{Tuple{String,String,Float32},Fount}()
 const cell_sizes = Dict{Tuple{String,String,Float32},NTuple{3,Float64}}()
-const stand_ins = Dict{Char,Any}()                    # the face that has a character that the view's font lacks
-const stand_in_fonts = Dict{Tuple{Any,Float32},Any}()
+const stand_ins = Dict{Char,Ptr{Skia.sk_typeface_t}}()     # the face that has a character that the view's font lacks
+const stand_in_fonts = Dict{Tuple{Ptr{Skia.sk_typeface_t},Float32},Ptr{Skia.sk_font_t}}()
 
 # A built app starts with what these held while it was built, and the fonts that they point at aren't there any more
 __init__() = (empty!(founts); empty!(cell_sizes); empty!(stand_ins); empty!(stand_in_fonts); nothing)
 
-fount(family, style, size) = get!(founts, (String(family), String(style), Float32(size))) do
-  raw = skia_font(family, px(size), style).raw
-  Fount(raw, UInt16[Skia.sk_font_unichar_to_glyph(raw, Int32(c)) for c in 0:127])
+fount(family, style, size) = begin
+  length(founts) > 256 && empty!(founts)
+  get!(founts, (String(family), String(style), Float32(size))) do
+    raw = skia_font(family, px(size), style).raw
+    Fount(raw, UInt16[Skia.sk_font_unichar_to_glyph(raw, Int32(c)) for c in 0:127])
+  end
 end
+
+"The four style variant Founts for `v` (regular, bold, italic, bold-italic) resolved once per frame"
+fount_quad(v::TerminalView) = (
+  fount(v.family, v.style, v.size),
+  fount(v.family, "Bold", v.size),
+  fount(v.family, String(strip(v.style * " Italic")), v.size),
+  fount(v.family, "Bold Italic", v.size),
+)
 
 "The font of a cell with the style `flags`"
 fount(v::TerminalView, flags::UInt16=0x0000) = begin
@@ -162,17 +173,21 @@ fount(v::TerminalView, flags::UInt16=0x0000) = begin
 end
 
 "How wide and how tall a cell is, and how far under its top the letters stand, in px. Each is a whole number of the pixels of a Retina screen, so the cells have sharp edges."
-cell(v::TerminalView) = get!(cell_sizes, (v.family, v.style, Float32(v.size))) do
-  raw = fount(v).raw
-  m = Ref{Skia.sk_font_metrics_t}()
-  Skia.sk_font_get_metrics(raw, m)
-  wide = Skia.sk_font_measure_text(raw, pointer("M"), UInt64(1), Skia.SK_TEXT_ENCODING_UTF8, C_NULL, C_NULL)
-  (max(1.0, round(2wide) / 2), max(1.0, ceil(2 * (m[].descent - m[].ascent + m[].leading)) / 2), round(2 * (m[].leading / 2 - m[].ascent)) / 2)
+cell(v::TerminalView) = begin
+  length(cell_sizes) > 256 && empty!(cell_sizes)
+  get!(cell_sizes, (v.family, v.style, Float32(v.size))) do
+    raw = fount(v).raw
+    m = Ref{Skia.sk_font_metrics_t}()
+    Skia.sk_font_get_metrics(raw, m)
+    wide = Skia.sk_font_measure_text(raw, pointer("M"), UInt64(1), Skia.SK_TEXT_ENCODING_UTF8, C_NULL, C_NULL)
+    (max(1.0, round(2wide) / 2), max(1.0, ceil(2 * (m[].descent - m[].ascent + m[].leading)) / 2), round(2 * (m[].leading / 2 - m[].ascent)) / 2)
+  end
 end
 
 "The font that draws `c`: `f` when it has the character, or else a font of this Mac that has it"
 font_for(v::TerminalView, f::Fount, c::Char) = begin
   Skia.sk_font_unichar_to_glyph(f.raw, Int32(c)) != 0 && return f.raw
+  length(stand_ins) > 4096 && empty!(stand_ins)
   face = get!(stand_ins, c) do
     st = Skia.sk_fontstyle_new(Int32(400), Int32(Skia.SK_FONT_STYLE_WIDTH_NORMAL), Skia.SK_FONT_STYLE_SLANT_UPRIGHT)
     found = Skia.sk_fontmgr_match_family_style_character(fontmgr[], v.family, st, C_NULL, Int32(0), Int32(c))
@@ -180,6 +195,7 @@ font_for(v::TerminalView, f::Fount, c::Char) = begin
     found
   end
   face == C_NULL && return f.raw
+  length(stand_in_fonts) > 256 && empty!(stand_in_fonts)
   get!(() -> Skia.sk_font_new_with_values(face, Float32(v.size), 1f0, 0f0), stand_in_fonts, (face, Float32(v.size)))
 end
 
@@ -707,7 +723,7 @@ const LINED = Screens.UNDERLINE | Screens.STRIKE
 const LOOKS = Screens.BOLD | Screens.ITALIC | LINED
 
 "Draw one line of cells with its top left corner at `(x0, y)`"
-line!(ctx, paint, v::TerminalView, t, l::Line, x0, y, id, ids, xs) = begin
+line!(ctx, paint, v::TerminalView, t, l::Line, x0, y, id, ids, xs, quad::NTuple{4,Fount}=fount_quad(v)) = begin
   cw, ch, base = cell(v)
   row = l.cells
   n = min(length(row), t.cols)
@@ -740,7 +756,8 @@ line!(ctx, paint, v::TerminalView, t, l::Line, x0, y, id, ids, xs) = begin
     look = c.flags & LOOKS
     j = i
     if isascii(c.ch) && c.mark == 0
-      f = fount(v, c.flags)
+      fidx = 1 + (c.flags & Screens.BOLD != 0 ? 1 : 0) + (c.flags & Screens.ITALIC != 0 ? 2 : 0)
+      f = quad[fidx]
       empty!(ids)
       empty!(xs)
       while j <= n
@@ -775,12 +792,13 @@ draw(ctx, size, ui::ConcreteRect, v::TerminalView) = begin
   paint = Skia.sk_paint_new()
   Skia.sk_paint_set_antialias(paint, true)
   ids, xs = UInt16[], Float32[]
+  quad = fount_quad(v)
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
     past = length(t.past)
     for r in 1:t.rows
       k = past - v.back + r
       l = Screens.line(t, k)
-      l === nothing || line!(ctx, paint, v, t, l, x0, y0 + (r - 1) * ch, t.gone + k, ids, xs)
+      l === nothing || line!(ctx, paint, v, t, l, x0, y0 + (r - 1) * ch, t.gone + k, ids, xs, quad)
     end
     # The cursor shows on the newest lines, while a program runs that hasn't hidden it
     row = t.row + v.back

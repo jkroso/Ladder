@@ -338,46 +338,88 @@ function waveform(path::AbstractString; bins::Int=200, cache_dir=nothing)::Vecto
   end
 
   ffmpeg = find_bin("ffmpeg")
-  out = IOBuffer()
   err = IOBuffer()
-  proc = run(pipeline(ignorestatus(`$ffmpeg -v error -i $p -vn -ac 1 -ar 8000 -f f32le pipe:1`),
-                      stdout=out, stderr=err))
-
-  raw = take!(out)
-  err_msg = strip(String(take!(err)))
+  cmd = pipeline(ignorestatus(`$ffmpeg -v error -i $p -vn -ac 1 -ar 8000 -f f32le pipe:1`), stderr=err)
   peaks = zeros(Float32, bins)
 
+  # Stream PCM in fixed 64 KB chunks into a bounded hierarchical peak array (< 100 KB RAM even for hours-long audio)
+  max_blocks = max(8192, 4 * bins)
+  block_peaks = Float32[]
+  sizehint!(block_peaks, max_blocks)
+  block_size = 1
+  cur_max = 0.0f0
+  cur_count = 0
+  total_samples = 0
+  chunk = Vector{UInt8}(undef, 65536)
+  carry = 0
+
+  proc = open(cmd, "r")
+  try
+    while !eof(proc)
+      nread = readbytes!(proc, @view(chunk[carry+1:end]))
+      total_b = carry + nread
+      total_b == 0 && break
+      usable = (total_b ÷ 4) * 4
+      if usable >= 4
+        samples = reinterpret(Float32, @view chunk[1:usable])
+        ns = length(samples)
+        total_samples += ns
+        @inbounds for i in 1:ns
+          v = abs(samples[i])
+          (isfinite(v) && v > cur_max) && (cur_max = v)
+          cur_count += 1
+          if cur_count == block_size
+            push!(block_peaks, cur_max)
+            cur_max = 0.0f0
+            cur_count = 0
+            if length(block_peaks) == max_blocks
+              half = max_blocks ÷ 2
+              for k in 1:half
+                block_peaks[k] = max(block_peaks[2k - 1], block_peaks[2k])
+              end
+              resize!(block_peaks, half)
+              block_size *= 2
+            end
+          end
+        end
+      end
+      rem = total_b - usable
+      @inbounds for j in 1:rem
+        chunk[j] = chunk[usable + j]
+      end
+      carry = rem
+    end
+  finally
+    close(proc)
+  end
+  cur_count > 0 && push!(block_peaks, cur_max)
+
+  err_msg = strip(String(take!(err)))
   if !success(proc)
     if !_has_no_audio_stream(p, err_msg; cache_dir=cache_dir)
       error("ffmpeg failed to decode waveform for '$p'" * (isempty(err_msg) ? "" : ": $err_msg"))
     end
-  elseif length(raw) >= 4
-    nbytes = (length(raw) ÷ 4) * 4
-    samples = reinterpret(Float32, @view raw[1:nbytes])
-    nsamp = length(samples)
-    if nsamp > 0
-      gmax = 0.0f0
+  elseif !isempty(block_peaks)
+    nb = length(block_peaks)
+    gmax = 0.0f0
+    @inbounds for b in 1:bins
+      i1 = clamp(floor(Int, (b - 1) * nb / bins) + 1, 1, nb)
+      i2 = clamp(max(floor(Int, b * nb / bins), i1), 1, nb)
+      mx = 0.0f0
+      for i in i1:i2
+        v = block_peaks[i]
+        v > mx && (mx = v)
+      end
+      peaks[b] = mx
+      mx > gmax && (gmax = mx)
+    end
+    if gmax > 1.0f-6
+      inv_gmax = 1.0f0 / gmax
       @inbounds for b in 1:bins
-        i1 = clamp(floor(Int, (b - 1) * nsamp / bins) + 1, 1, nsamp)
-        i2 = clamp(max(floor(Int, b * nsamp / bins), i1), 1, nsamp)
-        mx = 0.0f0
-        for i in i1:i2
-          v = abs(samples[i])
-          if isfinite(v) && v > mx
-            mx = v
-          end
-        end
-        peaks[b] = mx
-        mx > gmax && (gmax = mx)
+        peaks[b] = clamp(peaks[b] * inv_gmax, 0.0f0, 1.0f0)
       end
-      if gmax > 1.0f-6
-        inv_gmax = 1.0f0 / gmax
-        @inbounds for b in 1:bins
-          peaks[b] = clamp(peaks[b] * inv_gmax, 0.0f0, 1.0f0)
-        end
-      else
-        fill!(peaks, 0.0f0)
-      end
+    else
+      fill!(peaks, 0.0f0)
     end
   end
 
@@ -535,8 +577,11 @@ function filmstrip(path::AbstractString; height::Int=72, most::Int=300, cols::In
   part = target * ".part.png"
   vf = "fps=1/$(every),scale=-2:$(height),tile=$(cols)x$(rows)"
   err = IOBuffer()
-  proc = run(pipeline(ignorestatus(`$ffmpeg -v error -y -i $p -vf $vf -frames:v 1 -update 1 $part`),
-                      stdout=devnull, stderr=err))
+  # For long videos where frames are >= 2s apart, skip non-keyframes to avoid decoding every frame
+  cmd = every >= 2.0 && dur >= 30.0 ?
+    `$ffmpeg -v error -y -skip_frame nokey -i $p -vf $vf -frames:v 1 -update 1 $part` :
+    `$ffmpeg -v error -y -i $p -vf $vf -frames:v 1 -update 1 $part`
+  proc = run(pipeline(ignorestatus(cmd), stdout=devnull, stderr=err))
   if !success(proc) || !isfile(part) || filesize(part) == 0
     isfile(part) && rm(part; force=true)
     msg = strip(String(take!(err)))

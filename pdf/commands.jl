@@ -194,11 +194,13 @@ function _record!(f::Function, s::EditState, label::AbstractString)
     _, res = f()
     return res
   end
-  before = PDFDoc.deepcopy_doc(s.doc)
+  # When the previous undo step already holds an immutable snapshot of the current version, avoid a redundant pre-edit deepcopy
+  has_prev = s.max_undo > 0 && !isempty(s.undo) && s.undo[end].version_after == s.version
+  before = has_prev ? s.undo[end].after : PDFDoc.deepcopy_doc(s.doc)
   changed, res = try
     f()
   catch
-    s.doc = before
+    s.doc = has_prev ? PDFDoc.deepcopy_doc(before) : before
     rethrow()
   end
   changed && _push_undo!(s, label, before)

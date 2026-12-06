@@ -684,7 +684,15 @@ end
 "Parse the latest encoded timestamp (in seconds) from an FFmpeg `-progress` file."
 function _parse_progress_sec(progress_file::AbstractString)::Union{Nothing,Float64}
   isfile(progress_file) || return nothing
-  content = try read(progress_file, String) catch; return nothing end
+  content = try
+    open(progress_file, "r") do io
+      sz = filesize(io)
+      sz > 4096 && seek(io, sz - 4096)
+      read(io, String)
+    end
+  catch
+    return nothing
+  end
   isempty(content) && return nothing
 
   latest_sec::Union{Nothing,Float64} = nothing

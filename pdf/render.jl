@@ -225,6 +225,8 @@ function clear_cache!(cache::TileCache)
   empty!(cache.loaded_images)
   empty!(cache.loaded_image_mtimes)
   empty!(cache.loaded_image_ticks)
+  empty!(cache.scratch)
+  sizehint!(cache.scratch, 0)
   nothing
 end
 
