@@ -22,7 +22,7 @@
 #     branch after its name, and how many of its files have changes.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "github.com/jkroso/MiniFB.jl/skia" rectangle
+@use "github.com/jkroso/MiniFB.jl/skia" rectangle rounded_rectangle
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon drag_window! TextInput click_starts! click_ends!
@@ -49,7 +49,7 @@
 @use "../page/slides_view" exports...
 @use "./folder_table" exports...
 @use "./blog_page" exports...
-@use "../blocks/columns_view" laid_columns
+@use "../blocks/columns_view" laid_columns item_room
 @use "../blocks/find_view" choice_matches
 @use "../agent/kinds" kind_command agent_kind
 
@@ -76,7 +76,7 @@ export GitDirectory, RepoView, GitPanel, follow_words, GIT_RUNS, send_command, S
        switch_look, diffing, toggle_diff!, show_changes!, change_span, go_change!, change_after,
        step_change!, next_change!, previous_change!, step_tip, COMMITTED, committed_lines, diff_now,
        gone_h, inline_diff!, gone_now, gone_rows, gone_under, gone_over, is_new, tint_new,
-       draw_diff_bars, put_change_back!, PutBack, put_back_over, diff_part,
+       draw_diff_bars, put_change_back!, PutBack, put_back_over, diff_part, view_change, view_changed, shows_diff,
        AgentMarks, CommitState, DiffState, change_diff
 
 "A folder that git keeps: the top folder of a repository, or a folder in one"
@@ -2141,6 +2141,11 @@ push!(BLOCK_ICONS, "chevron-down", "square", "check2-square")
 #     click on them puts the caret at the end of the line above.
 #   - A button at the right end of the first line of each change puts the last
 #     commit's lines back in its place, as one edit that ⌘Z takes back.
+#   - A `view` block of a file that has a change of its own since the last
+#     commit has that change's colour over its box, a line of it round the
+#     box, and a bar in the margin: orange for a changed file. The block's
+#     lines are the same, so nothing else would mark it. The button shows for
+#     a page with no change too, while such a view is on it.
 #
 # The changes follow what you type. The button is shaded while they show, and
 # a click on it hides them. They show for that file until then.
@@ -2448,16 +2453,46 @@ end
 "True when the item `it` shows a line that's new or changed since the last commit"
 is_new(gone, it) = any(((_, n),) -> !isempty(n) && first(n) <= it.last && last(n) >= it.first, gone.diff.changes)
 
-"Draw a green background behind each line on screen that's new or changed since the last commit. The Document is at `ui`."
+"""
+The change since the last commit of the file that the item `it` shows, when
+it's a `view` block of a file: `:changed`, `:added` or `:new`, as
+`commit_change` gives it. It's nothing for any other item, and for a view of a
+folder, of a page of the web, or of a file with no change. The lines of the
+block are the same as before, so the page's own changes don't have it.
+"""
+view_change(e, it) = begin
+  l = it.content
+  (l isa Live && l.node isa ViewBlock) || return nothing
+  commit_change(e, l.node.target)
+end
+
+"True when a file that a `view` block of the page shows has a change since the last commit"
+view_changed(e) = e.buf.view === :markdown && any(it -> view_change(e, it) !== nothing, e.layout)
+
+"""
+Draw a green background behind each line on screen that's new or changed since
+the last commit. A view of a file that has a change gets the colour of that
+change over the whole of its box, and a line of it round the box, as what it
+shows isn't lines. The Document is at `ui`.
+"""
 tint_new(ctx, e, ui) = begin
   gone = gone_now(e)
   gone === nothing && return
   tint = RGBA(git_colour(:new), 0.12)
   for it in e.layout[e.shown]
-    is_new(gone, it) || continue
-    # A line in a column is marked across its column
-    left, wide = diff_room(e, it, ui.width)
-    rectangle(ctx, ui.left + left, ui.top + it.top, wide, it.tall, background=tint, border=0px)
+    if is_new(gone, it)
+      # A line in a column is marked across its column
+      left, wide = diff_room(e, it, ui.width)
+      rectangle(ctx, ui.left + left, ui.top + it.top, wide, it.tall, background=tint, border=0px)
+    else
+      kind = view_change(e, it)
+      kind === nothing && continue
+      # The view's box is in from the top and the bottom of its item, and can be wider than the text
+      left, wide = item_room(e, it)
+      colour = git_colour(kind)
+      rounded_rectangle(ctx, ui.left + left, ui.top + it.top + LIVE_GAP, wide, it.tall - 2LIVE_GAP, BLOCK_ROUND,
+                        background=RGBA(colour, 0.14), color=RGBA(colour, 0.8), stroke_width=1.5px)
+    end
   end
 end
 
@@ -2478,6 +2513,10 @@ draw_diff_bars(ctx, e, left, top) = begin
     # Beside a column that isn't the first, the bar is in the gap before the column
     x = left - 16px + diff_room(e, it, 0px)[1]
     is_new(gone, it) && rectangle(ctx, x, top + it.top, 3px, it.tall, background=green, border=0px)
+    # A view of a file that has a change has a bar in the colour of that change, as tall as its box
+    kind = is_new(gone, it) ? nothing : view_change(e, it)
+    kind === nothing || rectangle(ctx, left - 16px + item_room(e, it)[1], top + it.top + LIVE_GAP, 3px, it.tall - 2LIVE_GAP,
+                                  background=RGBA(git_colour(kind), 0.8), border=0px)
     rows = get(gone.over, it.first, nothing)
     rows === nothing || rectangle(ctx, x, top + it.top - gone.lh * length(rows), 3px, gone.lh * length(rows), background=red, border=0px)
     rows = get(gone.after, it.last, nothing)
@@ -2561,13 +2600,20 @@ the next commit, is all new: what changed in it would be the whole file.
 has_diff(e) = commit_change(e, e.buf.path) === :changed
 
 """
+True when the window has something to show of what changed since the last
+commit: the file has a change (see `has_diff`), or the file is as the last
+commit has it and a file that one of its views shows has a change.
+"""
+shows_diff(e) = has_diff(e) || (commit_change(e, e.buf.path) === nothing && !isempty(git_top(dirname(e.buf.path))) && view_changed(e))
+
+"""
 The button of the top bar that shows what changed in the file since the last
-commit, while it has a change and the last commit has the file (see
-`has_diff`). While what changed shows, the chevrons beside it go to the change
+commit, while it has a change and the last commit has the file, or a file
+that one of its views shows has a change (see `shows_diff`). While what changed shows, the chevrons beside it go to the change
 before the caret and the next one, and if an agent changed the page, a button
 with an eye before it shows the agent's changes.
 """
-diff_part(e) = !has_diff(e) ? () : begin
+diff_part(e) = !shows_diff(e) ? () : begin
   on = diffing(e)
   marks = on && !isempty(theirs(e)) ? (button(e, :marks, "eye"), Box(width(4px))) : ()
   (Row(Alignment.Center, name="Diff", marks..., button(e, :diff, "file-diff"),
@@ -2582,7 +2628,7 @@ for (action, by, half) in ((:previous_change, -1, :top), (:next_change, 1, :bott
 end
 push!(BLOCK_ICONS, "arrow-counterclockwise")
 
-works_here(e, ::Val{:show_changes_in_place}) = diffing(e) || has_diff(e)
+works_here(e, ::Val{:show_changes_in_place}) = diffing(e) || shows_diff(e)
 works_here(e, ::Val{:next_change}) = has_diff(e)
 works_here(e, ::Val{:previous_change}) = has_diff(e)
 

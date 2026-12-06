@@ -382,4 +382,47 @@ end
   click(rect(button()))
 end
 
+@testset "a view of a file that has a change is marked, on a page with no change too" begin
+  viewer, notes, other = joinpath(repo, "viewer.md"), joinpath(repo, "notes.txt"), joinpath(repo, "other.txt")
+  write(viewer, "# Views\n\nBefore.\n\n```view\nnotes.txt\n```\n\nBetween.\n\n```view\nother.txt\n```\n\nAfter.\n")
+  write(notes, "One line.\n")
+  write(other, "Another line.\n")
+  git("add", "-A")
+  git("commit", "-q", "-m", "Add a page with two views")
+  K.open!(e, viewer)
+  again()
+  line(text) = findfirst(==(text), e.buf.lines)
+  first_view, second_view = K.item(e, line("notes.txt") - 1), K.item(e, line("other.txt") - 1)
+  @test first_view.content isa K.Live && first_view.content.node isa K.ViewBlock
+  # Nothing has a change, so there's no button
+  @test K.view_change(e, first_view) === nothing && !K.view_changed(e) && button() === nothing
+  # The file of the first view changes on the disk. The page is as the last commit has it, and the button shows.
+  write(notes, "One line, and changed.\n")
+  again()
+  @test K.commit_change(e, viewer) === nothing
+  @test K.view_change(e, K.item(e, line("notes.txt") - 1)) === :changed
+  @test K.view_change(e, K.item(e, line("other.txt") - 1)) === nothing
+  @test K.view_change(e, K.item(e, line("Between."))) === nothing
+  @test K.view_changed(e) && K.shows_diff(e) && button() !== nothing
+  @test K.works_here(e, Val(:show_changes_in_place))
+  click(rect(button()))
+  frames()
+  # The page has no change of its own, and the window shows what changed: the view is marked when the page is drawn
+  gone = K.gone_now(e)
+  @test gone !== nothing && isempty(gone.diff.changes)
+  shot("diff-view")
+  # With a change of its own too, the page keeps the view's mark
+  K.edit!(e.buf, (line("Before."), 7), (line("Before."), 7), " More.")
+  e.buf.caret = e.buf.anchor = (1, 0)
+  frames()
+  @test length(K.gone_now(e).diff.changes) == 1
+  @test K.view_change(e, K.item(e, line("notes.txt") - 1)) === :changed
+  K.undo!(e.buf); frames()
+  # After a commit of the file, the view has no mark, and the button goes
+  git("commit", "-q", "-am", "Change the notes")
+  again()
+  @test K.view_change(e, K.item(e, line("notes.txt") - 1)) === nothing && !K.shows_diff(e)
+  K.toggle_diff!(e)
+end
+
 close(w)
