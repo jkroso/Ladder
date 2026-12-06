@@ -490,16 +490,28 @@ scad_names(lines; stats::Union{Nothing,ScadStats}=nothing) = begin
   [("model", "(" * join(parts, ", ") * ")")]
 end
 
+"Find the `n`th live `ScadBlock` on `e` matching `lines`, falling back to `scad_block_n`."
+scad_block_match(e, lines, n::Int) = begin
+  code = lines isa AbstractString ? String(lines) : join(lines, "\n")
+  for lang in (SCAD, OPENSCAD)
+    node = get(e.nodes, (:block, lang, e.buf.path, n), nothing)
+    node isa ScadBlock && node.raw_code == code && return node
+  end
+  scad_block_n(e, n)
+end
+
 scad_block_names(e, lines, n::Int) = begin
-  blk = scad_block_n(e, n)
+  blk = scad_block_match(e, lines, n)
   v = blk === nothing ? nothing : blk.view
   scad_names(lines; stats = v === nothing ? nothing : v.stats)
 end
 
 scad_block_names_version(e, n::Int) = begin
-  blk = scad_block_n(e, n)
-  v = blk === nothing ? nothing : blk.view
-  v === nothing ? UInt(0) : UInt(v.mesh_version)
+  b1 = get(e.nodes, (:block, SCAD, e.buf.path, n), nothing)
+  b2 = get(e.nodes, (:block, OPENSCAD, e.buf.path, n), nothing)
+  v1 = (b1 isa ScadBlock && b1.view !== nothing) ? UInt(b1.view.mesh_version) : UInt(0)
+  v2 = (b2 isa ScadBlock && b2.view !== nothing) ? UInt(b2.view.mesh_version) : UInt(0)
+  (v1 == 0 && v2 == 0) ? UInt(0) : hash((v1, v2))
 end
 
 "Sidebar outline entry for an OpenSCAD fenced block."

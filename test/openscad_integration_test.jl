@@ -471,6 +471,96 @@ try
     @test any(t -> t.kind == :number, toks_scad)
     @test toks_scad == toks_open
   end
+
+  @testset "Window close prompt (closes! & CloseAsk) for unsaved OpenSCAD edits" begin
+    close_path = joinpath(WORK_DIR, "unsaved_close.scad")
+    write(close_path, """
+    /* [Box] */
+    width = 40; // [10:1:120]
+    cube(width);
+    """)
+    e = K.build_editor(close_path)
+    w = Window(e, size=(900px, 680px))
+    (; frames) = drive(w, frames=2, latest=true)
+    frames()
+
+    v = K.active_scad(e)
+    @test v isa Scads.ScadView
+    @test K.closes!(e, w) == true
+
+    # Unsaved Customizer override blocks window close and opens CloseAsk
+    Scads.set_override!(v, "width", 95; debounce=0.0)
+    @test !isempty(K.unsaved_scads(e))
+    @test K.closes!(e, w) == false
+    ask = K.CloseAsk(of=e, window=w)
+    @test K.describe(ask) !== nothing
+
+    # Saving clears unsaved state so closes! returns true
+    Scads.save!(v)
+    @test isempty(K.unsaved_scads(e))
+    @test occursin("width = 95;", read(close_path, String))
+    @test K.closes!(e, w) == true
+
+    # save_and_close! saves unsaved ScadView edits to disk and closes cleanly
+    Scads.set_override!(v, "width", 110; debounce=0.0)
+    @test K.closes!(e, w) == false
+    ask2 = K.CloseAsk(of=e, window=w)
+    K.save_and_close!(ask2)
+    @test isempty(ask2.problem)
+    @test isempty(K.unsaved_scads(e))
+    @test occursin("width = 110;", read(close_path, String))
+    close(w)
+  end
+
+  @testset "scad and openscad blocks at the same n=1 do not collide in block_names / version" begin
+    dual_md = joinpath(WORK_DIR, "dual_blocks.md")
+    scad_lines = ["/* [First] */", "a = 10; // [1:1:50]", "cube(a);"]
+    openscad_lines = ["/* [Second] */", "b = 20; // [1:1:50]", "c = 30; // [1:1:50]", "cube([b, c, 5]);"]
+    write(dual_md, join(["# Dual", "", "```scad", scad_lines..., "```", "", "```openscad", openscad_lines..., "```", ""], "\n"))
+
+    e = K.build_editor(dual_md)
+    w = Window(e, size=(900px, 680px))
+    (; frames) = drive(w, frames=2, latest=true)
+    frames()
+
+    b_scad = get(e.nodes, (:block, "scad", dual_md, 1), nothing)
+    b_open = get(e.nodes, (:block, "openscad", dual_md, 1), nothing)
+    @test b_scad isa K.ScadBlock && b_open isa K.ScadBlock
+    @test b_scad !== b_open
+    @test b_scad.view isa Scads.ScadView && b_open.view isa Scads.ScadView
+
+    # Simulate only the `scad` block having compiled while `openscad` is not yet compiled
+    b_scad.view.stats = ScadStats(low=(0.0, 0.0, 0.0), high=(10.0, 20.0, 30.0), size=(10.0, 20.0, 30.0),
+                                  triangles=12, volume_cm3=6.0, manifold=true)
+    b_scad.view.mesh_version = 1
+    b_open.view.stats = ScadStats()
+    b_open.view.mesh_version = 0
+
+    names_scad = K.block_names(K.ScadBlock, e, scad_lines, 1)
+    names_open_before = K.block_names(K.ScadBlock, e, openscad_lines, 1)
+    @test occursin("width_mm = 10.0", names_scad[1][2])
+    @test !occursin("width_mm", names_open_before[1][2])
+    @test names_open_before[1][2] == "(parameters = 2, sections = 1)"
+
+    ver_before = K.block_names_version(K.ScadBlock, e, 1)
+    @test ver_before != UInt(0)
+
+    # Compiling the `openscad` block at n=1 must change block_names_version and return its own stats
+    b_open.view.stats = ScadStats(low=(0.0, 0.0, 0.0), high=(77.0, 88.0, 99.0), size=(77.0, 88.0, 99.0),
+                                  triangles=24, volume_cm3=670.824, manifold=true)
+    b_open.view.mesh_version = 1
+
+    ver_after = K.block_names_version(K.ScadBlock, e, 1)
+    @test ver_after != ver_before
+
+    names_scad_after = K.block_names(K.ScadBlock, e, scad_lines, 1)
+    names_open_after = K.block_names(K.ScadBlock, e, openscad_lines, 1)
+    @test occursin("width_mm = 10.0", names_scad_after[1][2])
+    @test occursin("width_mm = 77.0", names_open_after[1][2])
+    @test occursin("triangles = 24", names_open_after[1][2])
+
+    close(w)
+  end
 finally
   Engines.stop_all!()
   Engines.PLACE[] = OLD_PLACE

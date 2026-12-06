@@ -48,6 +48,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, leave_pdf!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
        cut_page, video_shown, videos, unsaved_videos, close_videos!, leave_video!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
+       unsaved_scads,
        folder_pages!, find_object_again!, folder_preview_path,
        file_object, has_file_view, file_view_label, file_preview, file_embed, embed_names, embed_names_version, embed_tables, embed_html,
        leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
@@ -1041,6 +1042,9 @@ function image_tick! end
 
 "What shows the `.art` image project at `path` under a path and in a `view` block"
 function art_preview end
+
+"The OpenSCAD views of the window of `e` that have unsaved Customizer edits"
+function unsaved_scads end
 
 "Run the `.ladder` page of the folder at `path`, and of each folder that it's in, when it waits"
 function folder_pages! end
