@@ -15,6 +15,7 @@ These pages have more examples. Hold ⌘ and click a link to go there. To come b
 - [julia.md](julia.md) runs Julia code where it is.
 - [schedule.md](schedule.md) plans a job, with the days of each task.
 - [counter.md](counter.md) defines a new kind of block, and says in words what each part of its code does.
+- [ladder-of-abstraction.md](ladder-of-abstraction.md) goes through an essay about levels of abstraction, with a car that finds its way along a road. Its figures have levels of their own above Graphics, and the ladder in the top bar goes up and down them.
 - [space-data-centres.md](space-data-centres.md) works out whether a data centre in orbit costs less than one on the ground. Its numbers are sums in a line of text, so a drag on one changes every sum after it.
 - [settings.md](settings/settings.md) has the colours, the font and the size of the text. ⌘, opens it too.
 
@@ -80,7 +81,7 @@ What comes after the # says which part shows:
 
 A board, a chart or another live block in a part shows what it shows in its own page. You can't change it in the part. To change it, click the button with the page's name.
 
-Copy a whole block of a page and paste it into another page, and Ladder pastes a part of the first page, not a copy of its lines. A block is whole when the caret is on it as a whole, when a click with ⌘ and ⌥ down chose it, or when the selection runs from its start to its end. A heading with the lines under it is one block, and so is an item of a list with the lines under it. If the block has no name, Ladder gives it one, like `^sand-the-walls`. To paste a copy of the lines, press ⌘⇧V. A paste in the page that the block came from is a copy, and so is a paste of a block that you cut.
+Copy a whole block of a page and paste it into another page, and Ladder pastes a part of the first page, not a copy of its lines. A block is whole when the caret is on it as a whole, or when the selection runs from its start to its end. A heading with the lines under it is one block, and so is an item of a list with the lines under it. If the block has no name, Ladder gives it one, like `^sand-the-walls`. To paste a copy of the lines, press ⌘⇧V. A paste in the page that the block came from is a copy, and so is a paste of a block that you cut.
 
 ## Lists
 
@@ -244,25 +245,23 @@ The line that opens a block can name the file after the language, so one file ca
 
 Open [progress.jl](progress.jl) to see how a kind of block is written in a Julia file. When you save a change to that file, Ladder loads it again, and the block above changes with it.
 
+A kind of block can have levels of abstraction of its own, above its lines and its graphics. Its file says what they are with three functions: `levels`, `level` and `level!`. While the mouse is over such a block, a ladder shows at its right. Move the mouse onto that ladder, and click the tag of a level. While the block is selected, the ladder in the top bar goes up and down its levels too. The page [ladder-of-abstraction.md](ladder-of-abstraction.md) has a block with five, and [car.jl](car.jl) is its file.
+
 ## The code of a thing
 
-A function draws each thing in this window: a block, a button, a row of the list of files. To find that function, hold ⌘ and ⌥ and move the mouse. A blue line goes round the thing under the mouse. A label on the line has the name of the thing's kind, and the file and the line of its function. Click, and the blue line stays round the thing, with buttons on its top edge. Click Show Code, and a window opens beside this one with the function in it. Click the agent's logo after it to ask the agent for a change to the thing, or a question about it. The next section says how. To take the line away, press Esc or click anywhere else.
+A function draws each thing in this window: a block, a button, a row of the list of files. To find that function, press ⌘⇧P and run Show Code. A blue A goes round what the caret is on, and Return opens a window beside this one with its function in it. To see the code of something else, click it.
 
-To move a block of the page, hold ⌘ and ⌥ and click it. A handle of six dots is at the top left of its blue line. Drag the handle up or down the page. A blue line across the page shows the gap where the block will go. Let go, and the block moves there. ⌘Z puts it back, and Esc stops the drag. A paragraph, a heading, a whole list, a table, a block of code and a block like a board each have the handle. A link or bold words in a paragraph don't.
-
-To put two blocks side by side, drag the handle over the left or the right quarter of the other block. A blue line down its side shows where the block will go. Let go, and the two blocks are [columns](#columns): Ladder writes a `columns` block over them. Drag a block to the side of a column to add a column there. Drag a column out of its group to take it away, and the group's number goes down. A heading takes the blocks under it into its column. Where a column can't go, no blue line shows. An example is the right of a heading's column, because that column would take the block in.
-
-To select several blocks at once, press the mouse button in the margin beside the page's text, and drag. The drag draws a box. Each block that the box touches is selected whole, with the colour of selected text behind it. ⌘C copies the blocks, and ⌫ takes them away. A handle of six dots is in the margin beside the first of them. Drag it, and all of the blocks move together to the gap that the blue line shows. Esc or a click anywhere ends the selection.
+To select one or more blocks of the page, press the mouse button in the margin beside the page's text, and drag. The drag draws a box. Each block that the box touches is selected whole, with the colour of selected text behind it. ⌘C copies the blocks, and ⌫ takes them away. A handle of six dots is in the margin beside the first of them. Drag it, and the blocks move together to the gap that the blue line shows. ⌘Z puts them back, and Esc or a click anywhere ends the selection.
 
 A click on a picture, a board or another part that shows as one thing puts a line round it. That part has the same handle in the margin. Drag the handle to move the part.
 
-Try it on the bar of the block above. The window shows `progress.jl`, with the caret on the function `describe`. Change a colour or a size there, and press ⌘Return in the function. The bar is drawn the new way at once. ⌘S writes the change to the file.
+To put two blocks side by side, drag one block's handle over the left or the right quarter of the other block. A blue line down its side shows where the block will go. Let go, and the two blocks are [columns](#columns): Ladder writes a `columns` block over them. Drag a block to the side of a column to add a column there. Drag a column out of its group to take it away, and the group's number goes down. A heading takes the blocks under it into its column. Where a column can't go, no blue line shows. An example is the right of a heading's column, because that column would take the block in.
+
+Try Show Code on the bar of the block above. The window shows `progress.jl`, with the caret on the function `describe`. Change a colour or a size there, and press ⌘Return in the function. The bar is drawn the new way at once. ⌘S writes the change to the file.
 
 It works on Ladder's own parts too, like the file's name in the middle of the top bar. Most of those are in one very long file. The window shows the whole of it, with the function at the top, and ⌘Return and ⌘S work there as they do in any file. The app that you installed writes its own files again each time it starts, so a change to one of its own parts lasts until you quit. To keep the change, put the caret in the function and run the command Keep This Change. It adds the function to your startup page, whose code runs each time Ladder starts.
 
-In a line of text, the blue line goes round a link, **bold words** or `inline code` on its own. Its function is the one that gives it its look, like the colour of a link. Over plain words, the line goes round the whole paragraph.
-
-The command Show Code does the same. Press ⌘⇧P and run it: a blue A goes round what the caret is on, and Return shows its code. To see the code of something else, click it.
+In a line of text, clicking a link, **bold words** or `inline code` chooses that run on its own. Its function is the one that gives it its look, like the colour of a link. Over plain words, it chooses the whole paragraph.
 
 ## Ask an agent about one thing
 
@@ -277,8 +276,6 @@ To ask for a change, or ask a question:
 5. Type what you want, like `make this bar thinner` or `why is this bar red?`, and press Return.
 
 For a change, Claude Code changes the function, and the thing is drawn the new way. While it works, a label on the thing says what it's doing, like `Reading progress.jl`. The label then says what changed. For a question, Claude Code changes nothing, and its answer shows in a card beside the thing.
-
-To start from the thing itself, hold ⌘ and ⌥, click it, and click the agent's logo on its blue line. That runs Ask Agent too. The A is already round the thing, so type what you want and press Return.
 
 To ask about some words, select them, right-click them and choose Ask Claude…. The menu names the agent that Settings chose, or the one that shares the page. A box goes round the words, with a field under them. Type a change or a question, and press Return. The box stays round the words while the agent works, and its label says how the request goes. With nothing selected, the box goes round the line that the caret is on. Click the label to open the field again, with your questions, the answers and what the agent is doing. The Close button under the field closes only the field. The × at the end of the label takes the box away, with its answers. If Ladder started an agent for the request, the × stops it. Esc, a click on the page and another field leave the field as it is, with what you typed.
 

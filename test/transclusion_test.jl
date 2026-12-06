@@ -350,21 +350,12 @@ end
   @test e.buf.lines[j] == "![[jobs#^board]]"
   @test e.buffers[jobs].lines[i+2] == "^board"
   K.undo!(e.buf); frames()
-  # A block that a click with ⌘ and ⌥ down chose, like a table
+  # A table selected as a whole block copies whole and pastes as a transclusion
   K.open!(e, jobs); frames()
   i = at("| Room")
-  it = K.item(e, i)
-  x, y = e.origin[1] + 40px, e.origin[2] + it.top + it.tall / 2
-  w.mouse = typeof(w.mouse)(x, y)
-  w.keys |= Keys.cmd; w.keys |= Keys.opt; frames(1)
-  w.keys |= Keys.mouse_left; onkey(w, KeyPress{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.mouse_left; onkey(w, KeyRelease{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.opt; frames()
-  @test K.code_picker(e).chosen !== nothing
-  onkey(w, KeyPress{Keys.c}(0, w)); w.keys ⊻= Keys.cmd; frames()
-  put_text(clipboard(w))
+  K.select_blocks!(e.buf, i, i + 2); K.touch!(e); frames()
+  copy!()
   @test clipboard(w) == "| Room | Hours |\n| --- | --- |\n| Hall | 3 |"
-  K.unchoose!(K.code_picker(e))
   j = paste_in_plan!()
   @test e.buf.lines[j] == "![[jobs#^table]]"
   K.undo!(e.buf); frames()

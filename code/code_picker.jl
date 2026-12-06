@@ -1,12 +1,11 @@
-# The picker of a window: what a click does while ⌘ and ⌥ are down, the
-# buttons of the thing that it chose, and the labels of requests over the
-# window. The picker is the window's tool (see `code_tick!`), so it has the
-# mouse before the page does. Its type, `CodePicker`, is in editor_type.jl,
-# and what it shows the code of is in code_thing.jl.
+# The tool of a window: omnibar clicks, block drag handles, HTML element
+# pointing in agent mode, and the labels of requests over the window. It is the
+# window's tool (see `code_tick!`), so it has the mouse before the page does.
+# Its type, `CodePicker`, is in editor_type.jl, and what it shows the code of
+# is in code_thing.jl.
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe rect draw_tool draw_tool_under tool_input tool_cursor redraw_in! popup_at render_svg load_icon
-@use Colors: @colorant_str, RGBA
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe rect draw_tool draw_tool_under tool_input tool_cursor redraw_in! popup_at
 @use "../base" exports...
 @use "./run_code" exports...
 @use "../agent/kinds" exports...
@@ -18,31 +17,11 @@
 @use "../agent/pointing" WebPart point_at! draw_points draw_inspected
 @use "../page/block_band" page_band stop_band!
 
-export CODE_BUTTONS, unchoose!, code_act!, CODE_BUTTON_FILL, draw_chosen
-
 tool_input(t::CodePicker, w, ::KeyPress{Keys.mouse_left}) = begin
   # The palette's chip that a click chooses for takes the click first
   palette_click!(t.editor, w) && (t.swallow = true; return true)
   # A press on the handle of the blocks that are selected as whole blocks starts a drag of them: see "blocks that a drag in the margin selects"
   grab_selected!(t, num(w.mouse[1]), num(w.mouse[2])) && (t.swallow = true; return true)
-  # A click on a button of the thing that a click with ⌘ and ⌥ down chose does what the button says.
-  # A click on its label does nothing. A click anywhere else takes its line away, and goes on to the window.
-  if t.chosen !== nothing
-    x, y = num(w.mouse[1]), num(w.mouse[2])
-    # A press on the handle of a block starts a drag of the block: see "move a block by its handle"
-    grab_block!(t, x, y) && (t.swallow = true; return true)
-    k = findfirst(((_, (left, top, wide, tall)),) -> left <= x <= left + wide && top <= y <= top + tall, t.buttons)
-    if k !== nothing
-      t.swallow = true
-      action = t.buttons[k][1]
-      action == :label && return true
-      node, m = t.chosen
-      unchoose!(t)
-      code_act!(t.editor, action, node, m)
-      return true
-    end
-    unchoose!(t)
-  end
   # A click on the card of an agent's answer takes it away, and does nothing else. A click anywhere else leaves
   # it, so that an answer stays until you've read it.
   q = t.about
@@ -63,7 +42,7 @@ tool_input(t::CodePicker, w, ::KeyPress{Keys.mouse_left}) = begin
   end
   # The labels of requests and the buttons of checks are under the window's popups, as the field of a request in
   # place is. A click on a popup goes to the popup, and never to a label that it covers.
-  picks(t, w) || popup_at(w, w.mouse) === nothing || return false
+  popup_at(w, w.mouse) === nothing || return false
   # The × at the end of the label of a request takes it away, with the field of its words. A click on the rest of the
   # label of one that an agent works on opens the field, with the questions and answers about its words. One on the
   # label of a request that waits opens a field to change it, and one on the label of a change that ended shows it.
@@ -85,59 +64,22 @@ tool_input(t::CodePicker, w, ::KeyPress{Keys.mouse_left}) = begin
   end
   # A button of a check of a file of Julia code, like Fix It: see "a check that fails"
   check_button!(t.editor, w) && (t.swallow = true; return true)
-  picks(t, w) || return false
+  # In agent mode, ⌘⌥ and a click on a part of a web page points at it for your next message: see "parts of a web page that you point at"
+  picks(t, w) && agent_shows(t.editor) || return false
   found = code_under(w)
+  found !== nothing && found[1] isa WebPart || return false
   t.swallow = true   # the window's parts see neither the press nor the release
-  # In agent mode, a click on a part of a web page points at it for your next message: see "parts of a web page that you point at"
-  found !== nothing && found[1] isa WebPart && agent_shows(t.editor) && (point_at!(t.editor, found[1].element); return true)
-  # The thing keeps its line after the keys go up, with a button on its top edge for each thing to do with it
-  found === nothing || (t.chosen = found; redraw_in!(t.editor, 0))
+  point_at!(t.editor, found[1].element)
   true
 end
-
-"""
-The buttons on the top edge of the line round a thing that a click with ⌘ and
-⌥ down chose: what each does, and its words. Ask Agent's button has no words.
-It's the logo of the agent that it asks: see `asks_whom`.
-"""
-const CODE_BUTTONS = ((:show_code, "Show Code"), (:ask_agent, ""))
-
-"Take the line and the buttons of the thing that a click with ⌘ and ⌥ down chose away"
-unchoose!(t::CodePicker) = (t.chosen = nothing; empty!(t.buttons); redraw_in!(t.editor, 0); nothing)
-
-"""
-Do what the button `action` on the line round the part `node` of the window
-of `e` says. The method `m` draws the part. Show Code shows the method in a
-window beside this one. Ask Agent opens the palette with that command, with
-the part as its A and the keyboard in the words.
-"""
-code_act!(e, action::Symbol, node, m) = action == :show_code ? show_code!(e, m) : ask_with!(e, action, node)
 
 tool_input(t::CodePicker, w, ::KeyRelease{Keys.mouse_left}) = (dropped = drop_block!(t, w); was = t.swallow; t.swallow = false; was || dropped)
-
-# ⌘C copies the block that a click with ⌘ and ⌥ down chose, as a whole block
-tool_input(t::CodePicker, w, ::KeyPress{Keys.c}) = begin
-  (t.chosen !== nothing && only_held(w, Keys.cmd)) || return false
-  e = t.editor
-  b = e.buf
-  b.view == :markdown || return false
-  # A block of the page's lines, or a view that's all that a block shows, like a board
-  x = first(t.chosen)
-  at = x isa Block ? nothing : findfirst(it -> it.content isa Live && it.content.node === x, e.layout)
-  lines = x isa Block ? (x.first, x.last) : at === nothing ? nothing : (e.layout[at].first, e.layout[at].last)
-  lines === nothing && return false
-  span = ((lines[1], 0), line_end(b, lines[2]))
-  text = excerpt(b, span...)
-  copied!(e, span, text)
-  copy_text!(e, text)
-  true
-end
 
 # While a block is dragged by its handle, the mouse selects no text, and the line where the block would go follows it.
 # Over the × of a label, a tooltip says what a click on it does.
 tool_input(t::CodePicker, w, ::MouseMove) = dragging(t) ? (redraw_in!(t.editor, 0); true) : close_tip!(t, w)
 
-# Esc stops the drag of a block, and takes the line of a thing that a click with ⌘ and ⌥ down chose away, while no
+# Esc stops the drag of a block, ends a block selection, and hides Show Steps while no
 # popup and no search shows. It does nothing to an agent or to its answer, as it's easy to press by mistake: the ×
 # on the label stops an agent, and a click on the card takes an answer away. The field of a request in place takes
 # its own Esc: see "a request in place".
@@ -147,7 +89,6 @@ tool_input(t::CodePicker, w, ::KeyPress{Keys.escape}) = begin
   # Esc ends a selection of whole blocks, and the drag in the margin that makes one. The caret stays at its end.
   b = t.editor.buf
   block_selection(b) === nothing || (b.anchor = b.caret; stop_band!(t.editor); touch!(t.editor); redraw_in!(t.editor, 0); return true)
-  t.chosen === nothing || (unchoose!(t); return true)
   # The values of Show Steps go: see "the steps of a check"
   shown_steps(t.editor) === nothing || (hide_steps!(t.editor); redraw_in!(t.editor, 0); return true)
   false
@@ -192,84 +133,31 @@ draw_tool_under(ctx, w, t::CodePicker, scene) = begin
   nothing
 end
 
-# The card of an agent's answer, and a line round the thing that a click would show the code of, with a label over
-# its top left corner. These are over the window's popups.
+# The card of an agent's answer, block handles and drags, and in agent mode the
+# browser inspector overlay over an HTML page element while ⌘ and ⌥ are down.
+# These are over the window's popups.
 draw_tool(ctx, w, t::CodePicker, scene) = begin
   draw_answer(ctx, w, t)
-  draw_chosen(ctx, w, t)
   draw_selected_handle(ctx, w, t)
   draw_drag(ctx, w, t)
-  picks(t, w) || return nothing
+  picks(t, w) && agent_shows(t.editor) || return nothing
   redraw_in!(t.editor, 1/30)   # the line follows the mouse
   found = code_under(w)
-  found === nothing && return nothing
-  node, m = found
-  # The thing that a click chose has its line already, with its buttons
-  t.chosen !== nothing && same_thing(t.chosen[1], node) && return nothing
-  # An element of a web page is lit as a browser's inspector lights it: see "the part under the mouse, as an inspector lights it"
-  node isa WebPart && return draw_inspected(ctx, w, node, code_label(m))
-  r = try rect(node) catch; nothing end
-  r === nothing && return nothing
-  pick_mark(ctx, w, r, "$(pick_name(node))  ·  $(code_label(m))")
-end
-
-const CODE_BUTTON_FILL = colorant"white"
-
-"""
-Draw the line round the thing that a click with ⌘ and ⌥ down chose, with its
-label, and a button after the label on the line's top edge for each of
-`CODE_BUTTONS`. The button under the mouse is tinted. A thing that no longer
-shows loses its line.
-"""
-draw_chosen(ctx, w, t::CodePicker) = begin
-  empty!(t.buttons)
-  block_drag(t.editor).at = nothing
-  t.chosen === nothing && return nothing
-  node, m = t.chosen
-  # A paragraph or a heading that the click chose was made by the frame before this one
-  node = shown_now(node)
-  r = node === nothing ? nothing : try rect(node) catch; nothing end
-  r === nothing && (t.chosen = nothing; return nothing)
-  t.chosen = (node, m)
-  face = Face(SANS, "Medium", 11px, PICK_LINE, false)
-  # A button with no words is as wide as it's tall, with the agent's logo in it
-  wides = [isempty(words) ? 18.0 : num(measure(face, words)) + 12 for (_, words) in CODE_BUTTONS]
-  logo = something(agent_logo(asks_whom(t.editor)), ("bell-fill", PICK_LINE))
-  left, top, across, tall = pick_mark(ctx, w, r, "$(pick_name(node))  ·  $(code_label(m))"; room=sum(wides) + 4 * length(wides))
-  push!(t.buttons, (:label, (left, top, across, tall)))
-  x, y = num(w.mouse[1]), num(w.mouse[2])
-  left += across + 4
-  for ((action, words), wide) in zip(CODE_BUTTONS, wides)
-    over = left <= x <= left + wide && top <= y <= top + tall
-    round_box(ctx, left + 0.5, top + 0.5, wide - 1, tall - 1, 3; fill=over ? RGBA(0.86, 0.92, 1.0, 1.0) : CODE_BUTTON_FILL, line=PICK_LINE, wide=1.0)
-    if isempty(words)
-      shape = load_icon(logo[1])
-      render_svg(ctx, px(left + 3), px(top + 3), px(12), px(12), shape.paths, shape.viewbox, logo[2])
-    else
-      write_ink(ctx, words, left + 6, top + 13, face)
-    end
-    push!(t.buttons, (action, (left, top, wide, tall)))
-    left += wide + 4
-  end
-  # A whole block of the page has a handle at the top left of its line, to drag it by: see "move a block by its handle"
-  whole_block(t.editor, node) === nothing || (block_drag(t.editor).at = draw_handle(ctx, w, r, dragging(t)))
-  nothing
+  found !== nothing && found[1] isa WebPart || return nothing
+  draw_inspected(ctx, w, found[1], code_label(found[2]))
 end
 
 """
-A hand over a button on the line round the thing that a click with ⌘ and ⌥
-down chose, over the handle of a block, and while a block is dragged by its
-handle. The label of that thing does nothing, so it has the arrow. The label
-of a request, and of the box round the words of a field, has the hand where
-no popup covers it: a click on it does something.
+A hand over the handle of selected blocks, while a block is dragged by its
+handle, and over the label of a request or of the box round the words of a
+field where no popup covers it: a click on it does something.
 """
 tool_cursor(t::CodePicker, w, pos) = begin
   x, y = num(pos[1]), num(pos[2])
   on(left, top, wide, tall) = left <= x <= left + wide && top <= y <= top + tall
-  over = any(((action, place),) -> action != :label && on(place...), t.buttons)
   d = block_drag(t.editor)
   own = page_band(t.editor).handle                                # the handle of the blocks that are selected as whole blocks
-  handle = d.lines !== nothing || (d.at !== nothing && on(d.at...)) || (own !== nothing && on(own...))
+  handle = d.lines !== nothing || (own !== nothing && on(own...))
   label = popup_at(w, pos) === nothing && any(r -> r !== nothing && on(r...), mark_labels(t))
-  over || handle || label ? :hand : nothing
+  handle || label ? :hand : nothing
 end

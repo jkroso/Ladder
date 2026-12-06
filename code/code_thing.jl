@@ -1,20 +1,11 @@
 # The code of a thing, and moving a block by its handle
 #
 # A function draws each thing that a window shows: the method of `describe`
-# for the thing's type. Hold ⌘ and ⌥ and click a thing, and its line stays,
-# with buttons on its top edge after its label. Show Code shows that method in
-# a window beside this one. The agent's logo opens the command palette with
-# Ask Agent, with the thing as its A, ready for the words of the change or
-# the question. A click anywhere else, or Esc, takes the line
-# and its buttons away. While ⌘ and ⌥ are down, a line
-# goes round the thing under the mouse, with a label: the name of its type,
-# and the file and the line of its method.
-#
-# Show Code, in the command palette, takes the thing as its node, as Ask For
-# Change does: it starts as what the caret is on, shown as a blue A, and a
-# click chooses another and shows its code at once. Return shows the code of
-# A. With the caret in a paragraph, it starts with nothing, so a click
-# chooses. A block of Julia code shows where it is in its file.
+# for the thing's type. Show Code, in the command palette, takes the thing as
+# its node, as Ask Agent does: it starts as what the caret is on, shown as a
+# blue A, and a click chooses another and shows its code at once. Return shows
+# the code of A. With the caret in a paragraph, it starts with nothing, so a
+# click chooses. A block of Julia code shows where it is in its file.
 #
 # The window with the code shows a file that Ladder loaded. Code that you run
 # there runs in the module that the file made, and not in a module of its own:
@@ -54,7 +45,7 @@ export SOURCE_FILES, drawn_by, BUILT_JULIA, JULIA_CODE, code_under, TextRun, pic
        span_kind, run_on, RUN_ROOM, text_run, code_label, code_picker, picks, code_tick!, asks_whom,
        same_thing, shown_now, PICK_LINE, LABEL_CLOSE, close_spot, pick_mark, PULSE_TIME, spin_ring,
        BlockDrag, block_drag, drop_tried, whole_block, HANDLE_WIDE, HANDLE_TALL, draw_handle,
-       grab_block!, grab_selected!, draw_selected_handle, handle_top, Drop, SIDE_DEAD, alone_line, column_of, empty_line, take_out!, put_in!,
+       grab_selected!, draw_selected_handle, handle_top, Drop, SIDE_DEAD, alone_line, column_of, empty_line, take_out!, put_in!,
        place_of, shares_text, rearranged, drop_target, drop_block!, rearrange!, window_beside,
        LADDER_FOLDER, ladder_folder, ladder_file, MadePicker, made_picker, DropsTried, code_place,
        settled_line
@@ -360,9 +351,9 @@ code_picker(e) = (s = state_of(e, MadePicker); s.picker === nothing && (s.picker
 made_picker(e) = state_of(e, MadePicker).picker
 
 """
-True while a click in the window `w` shows the code of the thing that it's on:
-while ⌘ and ⌥ are down with no other key that's held. With ⇧ or ⌃ down as
-well, as with a key that holds all four, it isn't.
+True while ⌘ and ⌥ are down with no other modifier key held. Used in agent mode
+for pointing at parts of an HTML page. With ⇧ or ⌃ down as well, as with a key
+that holds all four, it isn't.
 """
 picks(t::CodePicker, w) = only_held(w, Keys.cmd | Keys.opt)
 
@@ -473,21 +464,24 @@ end
 
 # --- move a block by its handle ------------------------------------------------------------------
 #
-# The line round a block of the page that a click with ⌘ and ⌥ down chose has
-# a handle at its top left, in the margin beside the block's first line, as
-# Notion has: six dots. Drag the handle, and a blue line shows where the block
-# goes. The block goes there when the button comes up, and keeps its line. One
-# ⌘Z puts it back. Esc stops the drag, and the block stays where it was.
+# The blocks that a drag in the page's margin selected have a handle in the
+# margin beside the first of them, as Notion has: six dots (see block_band.jl).
+# A block that the caret is on as a whole, with a line round it, has the same
+# handle. Drag the handle, and a blue line shows where the blocks go. They go
+# there when the button comes up, and stay selected (or keep the caret) in
+# their new place. One ⌘Z puts them back. Esc stops the drag, and the blocks
+# stay where they were.
 #
-# A blue line across the page is a gap between two blocks: the block goes
-# there. A blue line down the side of a block makes columns, as in Notion.
-# Over the left or the right quarter of a block, the dragged block goes beside
-# it: the two become columns, with a `columns` block over them that says 2.
-# Beside a column of a group, the block is a new column there, and the group's
-# number grows by one. A column that's dragged out of its group leaves it, and
-# the number goes down by one. A group with one column left loses its
-# `columns` block. A gap between the blocks under a heading that's a column
-# puts the block in that column.
+# A blue line across the page is a gap between two blocks: the blocks go there.
+# A blue line down the side of a block makes columns, as in Notion. Over the
+# left or the right quarter of a block, one dragged block goes beside it: the
+# two become columns, with a `columns` block over them that says 2. Beside a
+# column of a group, the block is a new column there, and the group's number
+# grows by one. A column that's dragged out of its group leaves it, and the
+# number goes down by one. A group with one column left loses its `columns`
+# block. A gap between the blocks under a heading that's a column puts the
+# block in that column. Several blocks go to a gap between two blocks, and
+# never beside one.
 #
 # Columns are what columns.jl reads: a column holds one block, or a heading and
 # the blocks under it. So a heading takes the blocks under it into a column
@@ -496,48 +490,22 @@ end
 # like the right of a heading for a paragraph, which the heading's column
 # would take in.
 #
-# A block is what the line goes round: a paragraph, a heading, a whole list, a
-# quote, a table, a block of code, or a block that shows what it makes, like a
-# board or a chart. A run of text, like a link, has no handle. Nor has a part
-# of a block, like a card of a board, nor the front matter, nor a `columns`
-# block, nor a page that you can't change. The block goes to a place among the
-# blocks that show, so the wheel scrolls the page while the button is down, to
-# a place further away.
-#
 # Where the block meets the lines of another block, an empty line keeps them
 # apart, so a paragraph doesn't join the paragraph above it. Where it leaves
 # two empty lines together, one goes.
-#
-# The blocks that a drag in the page's margin selected have a handle too, in
-# the margin beside the first of them, with no blue line round them: see
-# block_band.jl. A drag of it moves them all, in their order, and they stay
-# selected in their new place. A block that the caret is on as a whole, with
-# a line round it, has the same handle, and the caret stays on it in its new
-# place. Several blocks go to a gap between two blocks,
-# and never beside one. One block goes wherever a block with a line round it
-# does.
 
 """
-The handle on the line round a block that a click with ⌘ and ⌥ down chose,
-and a drag of the block by it. `at` is where the handle was drawn in the last
-frame, or nothing when the chosen thing has none. While the block is dragged,
-`lines` are its first and last lines, and `node` and `method` are the chosen
-thing, which keeps its line in the block's new place. `lines` is nothing when
-there's no drag.
-
-A drag of the blocks that are selected as whole blocks, by their own handle,
-is kept here too: see `grab_selected!`. Its `lines` are the first line of the
-first block and the last line of the last, and it has no `node`. `sides` is
-false when the lines are several blocks, which go to a gap and never beside
-another block. `pressed` is where in the window the mouse button went down on
-the handle. Until the mouse is `DRAG_START` px from there, the blocks have no
-place to go, so a click on a handle moves nothing.
+A drag of the blocks that are selected as whole blocks, or of the block that
+the caret is on as a whole, by their handle in the margin: see `grab_selected!`.
+`lines` are the first line of the first block and the last line of the last, or
+nothing when there's no drag. `sides` is false when the lines are several
+blocks, which go to a gap and never beside another block. `pressed` is where in
+the window the mouse button went down on the handle. Until the mouse is
+`DRAG_START` px from there, the blocks have no place to go, so a click on a
+handle moves nothing.
 """
 @def mutable struct BlockDrag
-  at::Any = nothing
   lines::Any = nothing
-  node::Any = nothing
-  method::Any = nothing
   sides::Bool = true
   pressed::Any = nothing
 end
@@ -602,21 +570,6 @@ draw_handle(ctx, w, r, held::Bool; dots=PICK_LINE) = begin
   (left, top, HANDLE_WIDE, HANDLE_TALL)
 end
 
-"Start a drag of the block that a click with ⌘ and ⌥ down chose, when `(x, y)` is on its handle. It's true when it did."
-grab_block!(t::CodePicker, x, y) = begin
-  d = block_drag(t.editor)
-  (d.at !== nothing && t.chosen !== nothing) || return false
-  left, top, wide, tall = d.at
-  (left <= x <= left + wide && top <= y <= top + tall) || return false
-  node, m = t.chosen
-  block = whole_block(t.editor, shown_now(node))
-  block === nothing && return false
-  d.lines, d.node, d.method, d.sides, d.pressed = (block.first, block.last), node, m, true, (x, y)
-  empty!(drop_tried(t.editor))
-  redraw_in!(t.editor, 0)
-  true
-end
-
 """
 The first and last line of the blocks of the page in the window of the picker
 `t` that have a handle in the margin. Those are the blocks that are selected
@@ -624,7 +577,7 @@ as whole blocks, or the block that the caret is on as a whole, with a line
 round it (see `picked`). It's nothing when there are none. It's nothing too
 while the drag that selects blocks draws its box, and in a page that you
 can't change. A part that has the keyboard has no line round it, so it has no
-handle. Nor has a block that a click with ⌘ and ⌥ down chose: it has its own.
+handle.
 """
 handle_lines(t::CodePicker) = begin
   e = t.editor
@@ -638,8 +591,6 @@ handle_lines(t::CodePicker) = begin
     (p isa Block && p.first == run[1]) || continue
     block = whole_block(e, p)
     block === nothing && return nothing
-    chosen = t.chosen === nothing ? nothing : whole_block(e, shown_now(first(t.chosen)))
-    (chosen !== nothing && chosen.first == block.first) && return nothing
     return (block.first, block.last)
   end
   nothing
@@ -663,7 +614,7 @@ draw_selected_handle(ctx, w, t::CodePicker) = begin
     (p isa Block && s <= p.first <= z && !Columns.opens(ks[p.first])) || continue
     r = try rect(p) catch; nothing end
     r === nothing && continue
-    held = dragging(t) && block_drag(e).node === nothing
+    held = dragging(t)
     # The dots have the colour of the page's dim words, as these blocks have no blue line round them
     band.handle = draw_handle(ctx, w, (left=r.left - px(BLOCK_OUT), top=handle_top(e, p, r)), held; dots=colours.dim)
     break
@@ -696,7 +647,7 @@ grab_selected!(t::CodePicker, x, y) = begin
   (at !== nothing && lines !== nothing) || return false
   (at[1] <= x <= at[1] + at[3] && at[2] <= y <= at[2] + at[4]) || return false
   d = block_drag(e)
-  d.lines, d.node, d.method, d.pressed = lines, nothing, nothing, (x, y)
+  d.lines, d.pressed = lines, (x, y)
   # One block can go beside another, to make columns. Several go to a gap.
   d.sides = any(p -> p isa Block && (p.first, p.last) == lines, shown_parts(e))
   empty!(drop_tried(e))
@@ -949,32 +900,24 @@ drop_target(e, (s, t), x, y; sides=true) = begin
 end
 
 """
-End the drag of a block: the block goes to the place that the blue line
-shows, and keeps its line round it there. It's true when a block was dragged.
+End the drag of a block: the blocks go to the place that the blue line shows.
+Selected blocks stay selected there, and the caret stays on a block that it was
+on as a whole. It's true when blocks were dragged.
 """
 drop_block!(t::CodePicker, w) = begin
   d = block_drag(t.editor)
   d.lines === nothing && return false
-  (s, l), node, m = d.lines, d.node, d.method
+  s, l = d.lines
   e = t.editor
   x, y = num(w.mouse[1]), num(w.mouse[2])
   found = left_handle(d, x, y) ? drop_target(e, (s, l), x, y; sides=d.sides) : nothing
-  d.lines = d.node = d.method = d.pressed = nothing
+  d.lines = d.pressed = nothing
   empty!(drop_tried(e))
   whole = block_selection(e.buf) !== nothing
   start = found === nothing ? nothing : rearrange!(e, found[2], s)
-  if node === nothing
-    # Blocks that were selected as whole blocks stay selected in their new place.
-    # The caret on a block as a whole goes with the block, as `rearrange!` keeps the caret with its line.
-    (whole && start !== nothing) && select_blocks!(e.buf, start, start + l - s)
-    redraw_in!(e, 0)
-    return true
-  end
-  # A block of the page is the block that starts on the same line in each frame, so its line goes with it
-  if start !== nothing && node isa Block
-    node.first, node.last = start, start + l - s
-  end
-  t.chosen = (node, m)
+  # Blocks that were selected as whole blocks stay selected in their new place.
+  # The caret on a block as a whole goes with the block, as `rearrange!` keeps the caret with its line.
+  (whole && start !== nothing) && select_blocks!(e.buf, start, start + l - s)
   redraw_in!(e, 0)
   true
 end

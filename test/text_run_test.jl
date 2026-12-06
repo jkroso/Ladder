@@ -1,15 +1,13 @@
-# Tests for the runs of a line's text that ⌘⌥ picks, in main.jl's "the code of
-# a thing": a link, bold words, inline code and the like in a paragraph. Each is
+# Tests for the runs of a line's text that Show Code and Ask Agent pick:
+# a link, bold words, inline code and the like in a paragraph. Each is
 # a run of text and not a part of the window, so the part under the mouse is
-# the whole paragraph. ⌘⌥ picks the run under the mouse all the same, with the
-# function that gives it its look. Run them with
-# `julia -O0 --project=. test/text_run_test.jl`. They click in a window that
-# isn't on the screen. Set `LADDER_SHOTS` to a folder, and they save a picture
-# of the line round a link there.
+# the whole paragraph. `text_run` picks the run under the mouse all the same,
+# with the function that gives it its look. Run them with
+# `julia -O0 --project=. test/text_run_test.jl`.
 
 @use Test: @test, @testset
 @use "../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease Keys onkey
+@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease Keys onkey Typed ontype
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
 
@@ -55,7 +53,7 @@ move(x, y) = (w.mouse = typeof(w.mouse)(x, y); nothing)
 picked(i, text) = (move(spot(i, text)...); K.code_under(w))
 const looks = which(K.face, Tuple{K.Face,K.Span})
 
-@testset "⌘⌥ picks a run of a paragraph's text" begin
+@testset "text_run picks a run of a paragraph's text" begin
   for (text, kind, m) in (("link", "Link", looks), ("bold", "Bold", looks), ("slanted", "Italic", looks),
                           ("struck", "Struck", looks), ("wiki", "Wiki link", looks),
                           ("code", "Code", which(K.describe, Tuple{K.Seg})))
@@ -109,31 +107,7 @@ end
   @test wider isa K.ToChange && wider.node isa K.Paragraph
 end
 
-"Click with ⌘ and ⌥ down at the point `(x, y)` of the window, then draw some frames"
-cmd_opt_click(x, y) = begin
-  move(x, y)
-  w.keys |= Keys.cmd; w.keys |= Keys.opt; frames(1)
-  w.keys |= Keys.mouse_left
-  onkey(w, KeyPress{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.mouse_left
-  onkey(w, KeyRelease{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.cmd; w.keys ⊻= Keys.opt
-  frames(3)
-end
-
-@testset "a paragraph or a heading that a click with ⌘ and ⌥ down chose keeps its line" begin
-  # Each frame makes its blocks again, so the block that the click chose isn't the one that the next frame shows
-  t = K.code_picker(e)
-  for (i, text, T) in ((3, "Words", K.Paragraph), (1, "Runs", K.Heading), (7, "The end", K.Paragraph))
-    cmd_opt_click(spot(i, text)...)
-    @test t.chosen !== nothing && t.chosen[1] isa T && t.chosen[1].first == i
-    @test [a for (a, _) in t.buttons] == [:label, :show_code, :ask_agent]
-    # What it holds is the block that this frame drew, so the buttons act on the page as it is
-    @test t.chosen !== nothing && rect(t.chosen[1]) !== nothing
-    onkey(w, KeyPress{Keys.escape}(0, w)); frames(1)
-    @test t.chosen === nothing
-  end
-  # A block is the same thing as the block from the same line that another frame made, and no other
+@testset "same_thing matches a block across frames" begin
   move(spot(3, "Words")...)
   a = K.code_under(w)[1]
   frames(1)
@@ -143,21 +117,20 @@ end
   @test !K.same_thing(a, K.code_under(w)[1])
 end
 
-@testset "a click with ⌘ and ⌥ down, then Show Code on its line, shows the run's code" begin
-  cmd_opt_click(spot(3, "struck")...)
-  # The run keeps its line, with its buttons. A run is made again each time, and it's still the same run.
-  t = K.code_picker(e)
-  @test t.chosen[1] isa K.TextRun && t.chosen[1].kind == "Struck" && [a for (a, _) in t.buttons] == [:label, :show_code, :ask_agent]
-  @test K.same_thing(K.code_under(w)[1], t.chosen[1]) && !K.same_thing(picked(3, "bold")[1], t.chosen[1])
-  shot("text-run-buttons.png")
-  left, top, wide, tall = last(only(b for b in t.buttons if b[1] == :show_code))
-  move(px(left + wide / 2), px(top + tall / 2))
+@testset "Show Code in the omnibar shows a run's code on click" begin
+  (; key) = drive(w, latest=true, slide=false)
+  K.focus(e)
+  e.buf.caret = e.buf.anchor = (7, 0)
+  frames()
+  key(Keys.p, Keys.cmd, Keys.shft)
+  foreach(c -> ontype(w, Typed(c, w)), "show code"); frames()
+  key(Keys.enter)
+  move(spot(3, "struck")...)
   w.keys |= Keys.mouse_left
   onkey(w, KeyPress{Keys.mouse_left}(0, w))
   w.keys ⊻= Keys.mouse_left
   onkey(w, KeyRelease{Keys.mouse_left}(0, w))
   frames()
-  @test t.chosen === nothing
   file, line = K.code_place(looks)
   shown = filter(o -> o !== e && o.buf.path == file, K.editors)
   @test length(shown) == 1 && shown[1].buf.caret[1] == line

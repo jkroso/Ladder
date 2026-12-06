@@ -1,10 +1,7 @@
-# Tests for the code of a thing, in main.jl: a click with ⌘ and ⌥ down keeps
-# a line round the thing, with buttons on its top edge. Show Code there, or
-# Show Code in the palette with the thing as its node, shows the method of
-# `describe` that draws the thing, in a window beside this one. Change and
-# Explain there open the palette with the thing. Code that
-# runs in that window runs in the module that the file made, so a new method
-# draws the thing at once. Run them with
+# Tests for Show Code in the command palette: Show Code with a thing as its
+# node shows the method of `describe` that draws the thing, in a window beside
+# this one. Code that runs in that window runs in the module that the file
+# made, so a new method draws the thing at once. Run them with
 # `julia -O0 --project=. test/show_code_test.jl`.
 # They click in windows that aren't on the screen. Set `LADDER_SHOTS` to a
 # folder, and they save a picture of the page there.
@@ -54,22 +51,6 @@ const (; frames, at, click, shot) = drive(w, latest=true)
 frames(w, 4)
 
 node() = e.nodes[(:block, "gauge", page, 1)].value
-over() = at(node())
-"The window's tool, which draws the line round a thing and the buttons on it"
-picker() = K.code_picker(e)
-"What the buttons on the line round the thing that a click with ⌘ and ⌥ down chose do, as the last frame drew them"
-buttons() = [a for (a, _) in picker().buttons if a != :label]
-"Where the last frame drew the button `action`, or the label for `:label`"
-button(action) = last(only(b for b in picker().buttons if b[1] == action))
-"Click the button `action` on the line round the thing that a click with ⌘ and ⌥ down chose"
-press_button(action) = click(button(action))
-"The cursor that the window shows with the mouse at the middle of the place `(left, top, wide, tall)`"
-cursor_at((left, top, wide, tall)) = begin
-  x, y = px(left + wide / 2), px(top + tall / 2)
-  w.mouse = typeof(w.mouse)(x, y)
-  onmouse(w, MouseMove(Vec2{px}(x, y), w))
-  get(_cursor_shape, objectid(w), :arrow)
-end
 "The editors of the windows that show the file of code"
 code_windows() = filter(o -> o !== e && o.buf.path == realpath(source), K.editors)
 const first_line = findfirst(startswith("describe(g::Gauge)"), readlines(source))
@@ -100,88 +81,17 @@ const first_line = findfirst(startswith("describe(g::Gauge)"), readlines(source)
   @test K.code_label(only(methods(Base.include(Module(), joinpath(dir, "Pump", "main.jl"))))) == "Pump/main.jl:2"
 end
 
-@testset "a click with ⌘ and ⌥ down shows the code" begin
-  # A click with no key down is the block's own
+@testset "a click with ⌘ and ⌥ down does not intercept clicks or show code" begin
   click(node())
   @test node().clicks == 1 && isempty(code_windows())
-  # With only one of the two keys down, too
   click(node(), Keys.cmd)
-  @test isempty(code_windows())
-  # And with ⇧ or ⌃ down as well, as with a key that holds all four
-  t = K.code_picker(e)
-  for others in ((Keys.shft,), (Keys.ctrl,), (Keys.shft, Keys.ctrl))
-    foreach(h -> w.keys |= h, (Keys.cmd, Keys.opt, others...))
-    @test !K.picks(t, w)
-    foreach(h -> w.keys ⊻= h, (Keys.cmd, Keys.opt, others...))
-  end
-  n = node().clicks
-  click(node(), Keys.cmd, Keys.opt, Keys.shft, Keys.ctrl)
-  @test node().clicks == n + 1 && isempty(code_windows())
-  n = node().clicks
-  over()
-  w.keys |= Keys.cmd; w.keys |= Keys.opt
-  frames()
-  shot("show-code-line.png")
-  w.keys ⊻= Keys.cmd; w.keys ⊻= Keys.opt
+  @test node().clicks == 2 && isempty(code_windows())
   click(node(), Keys.cmd, Keys.opt)
-  # The block didn't get the click. Its line stays after the keys went up, with a button for each thing to do with it.
-  @test node().clicks == n && isempty(code_windows())
-  @test picker().chosen[1] === node() && buttons() == [:show_code, :ask_agent]
-  # The label and the buttons are in a row on the line's top edge, the label first
-  r = rect(node())
-  label = button(:label)
-  @test label[2] == K.num(r.top) - 18 && all(b -> last(b)[2] == label[2], picker().buttons)
-  @test label[1] + label[3] < button(:show_code)[1] < button(:ask_agent)[1]
-  # Ask Agent's button is as wide as it's tall, for the agent's logo
-  @test button(:ask_agent)[3] == button(:ask_agent)[4] == 18
-  # The cursor is a hand over each button, and not over the label, which does nothing
-  @test all(a -> cursor_at(button(a)) == :hand, buttons())
-  @test cursor_at(label) != :hand
-  gone = button(:ask_agent)
-  # A click on the label does nothing
-  press_button(:label)
-  @test picker().chosen !== nothing && isempty(code_windows()) && node().clicks == n
-  # Esc takes the line and its buttons away
-  onkey(w, KeyPress{Keys.escape}(0, w)); frames()
-  @test picker().chosen === nothing && isempty(picker().buttons) && isempty(code_windows()) && e.popup == :none
-  @test cursor_at(gone) != :hand
-  # So does a click anywhere else, and the click goes on to what it's on
-  click(node(), Keys.cmd, Keys.opt)
-  @test picker().chosen !== nothing
-  click(node())
-  @test picker().chosen === nothing && node().clicks == n + 1
-  n = node().clicks
-  # Show Code shows a window with the file, with the caret on the method, and the line goes
-  click(node(), Keys.cmd, Keys.opt)
-  press_button(:show_code)
-  @test picker().chosen === nothing && node().clicks == n
-  shown = code_windows()
-  @test length(shown) == 1
-  @test shown[1].buf.caret[1] == first_line
-  @test !shown[1].panel
-end
-
-@testset "the agent's logo on the line opens the palette with the thing as A" for command in (:ask_agent,)
-  n = node().clicks
-  click(node(), Keys.cmd, Keys.opt)
-  press_button(command)
-  p = K.palette(e)
-  @test e.popup == :commands && p.command.name == command && node().clicks == n && picker().chosen === nothing
-  c = K.chip_value(p, K.palette_chips(p), 1)
-  @test c isa K.ToChange && c.node === node() && c.file == realpath(source) && c.first <= first_line <= c.last
-  # The keyboard is in the words of the change, which have nothing yet
-  @test p.at == 2 && K.chip_value(p, K.palette_chips(p), 2) === K.UNSAID
-  # Esc empties the bar, and a second Esc closes the palette
-  foreach(_ -> (onkey(w, KeyPress{Keys.escape}(0, w)); frames(w, 1)), 1:2)
-  p.moved = 0.0
-  frames()
-  @test e.popup == :none
+  @test node().clicks == 3 && isempty(code_windows()) && e.popup == :none
 end
 
 @testset "Show Code takes what the caret is on, or what a click chooses" begin
-  shown = only(code_windows())
-  shown.buf.caret = shown.buf.anchor = (1, 0)
-  # The caret on the block: Show Code has the block's thing as A, and Return shows its code
+  # The caret on the block: Show Code has the block's thing as A, and Return opens its code beside this window
   K.focus(e)
   e.buf.caret = e.buf.anchor = (3, 0)
   frames()
@@ -192,7 +102,10 @@ end
   p = K.palette(e)
   @test p.command.name == :show_code && K.chip_value(p, K.palette_chips(p), 1).node === node() && e.popup == :commands
   key(Keys.enter)
-  @test e.popup == :none && shown.buf.caret[1] == first_line
+  @test e.popup == :none
+  shown = only(code_windows())
+  @test shown.buf.caret[1] == first_line
+  @test !shown.panel
   # A click chooses the thing and shows its code at once. The thing doesn't get the click.
   shown.buf.caret = shown.buf.anchor = (1, 0)
   e.buf.caret = e.buf.anchor = (7, 0)
@@ -266,21 +179,18 @@ write(dials, "# Dials\n\n```dial\n2\n```\n")
 K.open!(e, dials)
 frames(w, 4)
 dial_node() = e.nodes[(:block, "dial", dials, 1)].value
-"Hold ⌘ and ⌥ and click the dial"
-click_dial() = begin
-  r = rect(dial_node())
-  x, y = r.left + r.width / 2, r.top + r.height / 2
-  w.mouse = typeof(w.mouse)(x, y)
-  onmouse(w, MouseMove(Vec2{px}(x, y), w))
-  w.keys |= Keys.cmd; w.keys |= Keys.opt
-  frames(w, 1)
-  w.keys |= Keys.mouse_left
-  onkey(w, KeyPress{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.mouse_left
-  onkey(w, KeyRelease{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.cmd; w.keys ⊻= Keys.opt
+"Open Show Code from the omnibar and click the dial"
+show_dial() = begin
+  K.focus(e)
+  e.buf.caret = e.buf.anchor = (1, 0)
   frames()
-  press_button(:show_code)
+  (; key) = drive(w, latest=true, slide=false)
+  key(Keys.p, Keys.cmd, Keys.shft)
+  foreach(c -> ontype(w, Typed(c, w)), "show code"); frames()
+  key(Keys.enter)
+  click(dial_node())
+  K.state_of(e, K.PaletteState).palette.moved = 0.0
+  frames()
 end
 "The windows that show the long file"
 shows() = filter(o -> o.buf.path == realpath(long), K.editors)
@@ -298,7 +208,7 @@ end
   m = K.drawn_by(dial_node())
   at = findfirst(startswith("describe(d::Dial)"), readlines(long))
   @test K.code_place(m) == (realpath(long), at)
-  click_dial()
+  show_dial()
   shown = only(shows())
   # The window has every line of the file, as code to change, with the caret on the method
   @test shown.buf.view == :code && shown.buf.lines == K.text(long) && length(shown.buf.lines) > 6000 && shown.buf.lines[at-4:at+2] == split(rstrip(dial_code), '\n')
@@ -307,14 +217,14 @@ end
   win = K.window_of(shown)
   frames(win, 3)
   @test at in first(shown.layout[first(shown.shown)].first:shown.layout[last(shown.shown)].last, 12)
-  # A second click shows the same window, with what was changed in it
+  # A second Show Code shows the same window, with what was changed in it
   K.edit!(shown.buf, (at + 2, 0), (at + 2, 0), " ")
-  click_dial()
+  show_dial()
   @test only(shows()) === shown && shown.buf.lines[at+2] == "       background(\"steelblue\"))"
   K.undo!(shown.buf)
-  # Lines that are typed over the method move it, and the next click finds its line as it is in the window
+  # Lines that are typed over the method move it, and the next Show Code finds its line as it is in the window
   K.edit!(shown.buf, (1, 0), (1, 0), "# One more line\n")
-  click_dial()
+  show_dial()
   @test shown.buf.caret[1] == at + 1
   K.undo!(shown.buf)
 end

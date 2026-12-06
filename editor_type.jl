@@ -966,19 +966,16 @@ end
 each_thing(x) = x isa Things ? x.all : Any[x]
 
 """
-The tool of a window of the editor `editor` that shows the code of a thing.
+The tool of a window of the editor `editor`: handles omnibar clicks, block
+drag handles, HTML element pointing in agent mode, and agent request labels.
 `swallow` is true from a click that it took until the button comes up. `asked` is the change
 that an agent is making, or made a moment ago: see "ask for a change to a
 thing". `about` is a question that an agent is answering, or answered: see
-"ask about a thing". `chosen` is the thing that a click with ⌘ and ⌥ down
-chose, with the method that draws it, while the buttons on its line show.
-`buttons` is where each of those buttons was drawn in the last frame.
+"ask about a thing".
 """
 @def mutable struct CodePicker
   editor::Any = nothing
   swallow::Bool = false
   asked::Any = nothing
   about::Any = nothing
-  chosen::Any = nothing
-  buttons::Vector{Any} = Any[]
 end

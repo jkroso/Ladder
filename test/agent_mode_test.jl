@@ -630,7 +630,7 @@ try
     # In agent mode, a click points at it, and it goes with the next message, with its tag as the file writes it
     @test isempty(K.pointed_at(eh)) && K.page_context(eh)[1] == "Ladder"
     click(middle(a), Keys.cmd, Keys.opt)
-    @test K.pointed_at(eh) == [a] && K.code_picker(eh).chosen === nothing
+    @test K.pointed_at(eh) == [a]
     about, told = K.page_context(eh)
     @test about == "Ladder · 1 point"
     @test endswith(told, "Nothing is selected.\nThe user pointed at a part of the page, which shows the number 1 by it:\n" *
@@ -671,14 +671,17 @@ try
     rm(heard)   # the tests after this one read what the agent heard from their own first message
     # What the agent is told at the start says how to read them
     @test occursin("point at parts of such a page", K.session_brief())
-    # Out of agent mode, a click chooses the part, and Show Code shows the line of the file where its tag starts
+    # Out of agent mode, ⌘⌥ click does not point at the part, and Show Code via the omnibar shows the line of the file where its tag starts
     K.agent_mode!(eh)
     frames(3)
     click(middle(a), Keys.cmd, Keys.opt)
-    t = K.code_picker(eh)
-    @test t.chosen !== nothing && t.chosen[1] isa K.WebPart && isempty(K.pointed_at(eh))
-    show = t.buttons[findfirst(x -> x[1] == :show_code, t.buttons)][2]
-    click((show[1] + show[3] / 2, show[2] + show[4] / 2))
+    @test isempty(K.pointed_at(eh)) && eh.buf.view != :text
+    (; key) = drive(wh, latest=true, slide=false)
+    K.focus(eh)
+    key(Keys.p, Keys.cmd, Keys.shft)
+    foreach(c -> ontype(wh, Typed(c, wh)), "show code"); frames()
+    key(Keys.enter)
+    click(middle(a))
     @test eh.buf.view == :text && eh.buf.caret[1] == L
     K.close_agent!(eh)
   end

@@ -51,7 +51,7 @@
 @use "./page" exports...
 @use "./pane" exports...
 @use "../code/code_thing" exports...
-@use "./pointing" WebPart part_name part_line part_told
+@use "./pointing" WebPart web_part part_name part_line part_told
 @use "../window/showed_before" note_place!
 
 @use "../folders/git_page" change_diff
@@ -66,7 +66,7 @@ export start_agent, asking_words, request_words, agent_step, agent_text, ToChang
        edit_request!, still_waits!, waits_note, reworded, take_back!, AskTakeBack, send_ask!, ask_box_tick!,
        box_label, labelled_requests, mark_labels, box_shows, close_tip!, close_words, labelled_box,
        typing_ask, close_ask!, hides_on_close, hide_ask!, reopen_ask!, open_about!, drop_request!, ask_agent!,
-       ask_with!, agent_free, ask_queue, asks_ended, queued_label, label_words, queue_ask!, queue_tick!,
+       agent_free, ask_queue, asks_ended, queued_label, label_words, queue_ask!, queue_tick!,
        ASK_ALLOWS, BRIEF_ASKS, asks_session, ask_session!, close_asks!, ask_in!, session_ask_tick!,
        quoted_lines, on_page_lines, thing_told, ask_sharer!, hand_change!, sharer_tick!, asked_label,
        working_agents, stop_agent!, stop_agents!, AskedAbout, same_things, follow_up!, talk_words, card!,
@@ -323,7 +323,7 @@ bar of a `progress` block.
 """
 chip_click(::Type{ToChange}, e, w) = begin
   chain = Any[]
-  node = text_run(under_palette(w, palette(e)), w)
+  node = web_part(text_run(under_palette(w, palette(e)), w), w)
   while node !== nothing
     push!(chain, node)
     node = node.parent
@@ -667,10 +667,8 @@ end
 # ask for a change or ask a question: "make this bar thinner", or "why is
 # this bar red?". The agent does what the words ask. A change shows with a
 # label on the thing, and an answer shows in a card beside the thing: see "the
-# card of an answer".
-# The line round a thing that a click with ⌘ and ⌥ down chose has a button
-# for it, which is the agent's logo: see `CODE_BUTTONS`. The agent is the one
-# that shares the page, if one does, or else the one that Settings chose.
+# card of an answer". The agent is the one that shares the page, if one does,
+# or else the one that Settings chose.
 
 "What an agent is told when the user's words `words` about the things `cs` can ask for a change, or ask a question"
 either_prompt(cs::AbstractVector, words) = begin
@@ -1406,24 +1404,6 @@ ask_agent!(e, node::Union{ToChange,Things}, request::String) = begin
                                                said -> ask_sharer!(e, name, places, said, asks=true, talk=talk))
 end
 add_command!(ask_agent!, title="Ask an agent for a change to a block of code or a part of the window, or a question about it, in your own words")
-
-"""
-Open the palette with the command `command`, like Ask Agent, with the part
-`x` of the window as its thing, and the keyboard in the words. The agent's
-logo on the line round a thing that a click with ⌘ and ⌥ down chose does
-this.
-"""
-ask_with!(e, command::Symbol, x) = begin
-  c = part_choice(x)
-  c === nothing && return nothing
-  open_palette!(e, command)
-  p = palette(e)
-  chips = palette_chips(p)
-  isempty(chips) && return nothing
-  say!(p, chips, 1, c)
-  go_chip!(e, p, 2)
-  nothing
-end
 
 """
 It's an error, with `command` true, when this Mac has no agent that Ladder

@@ -1,7 +1,7 @@
-# Tests for main.jl's "move a block by its handle": the line round a block that
-# a click with ⌘ and ⌥ down chose has a handle at its top left, and a drag of
-# the handle moves the block to the gap between two other blocks. Run them with
-# `julia -O0 --project=. test/block_handle_test.jl`. They click in a window
+# Tests for main.jl's "move a block by its handle": a selected block has a
+# handle in the margin, and a drag of the handle moves the block to the gap
+# between two other blocks or beside another block to make columns. Run them
+# with `julia -O0 --project=. test/block_handle_test.jl`. They click in a window
 # that isn't on the screen. Set `LADDER_SHOTS` to a folder, and they save a
 # picture of the handle and of the line that shows where a block would go.
 
@@ -69,24 +69,15 @@ move(x, y) = begin
   nothing
 end
 
-"Click with ⌘ and ⌥ down at the point `(x, y)` of the window, then draw some frames"
-cmd_opt_click(x, y) = begin
-  move(x, y)
-  w.keys |= Keys.cmd; w.keys |= Keys.opt; frames(1)
-  w.keys |= Keys.mouse_left
-  onkey(w, KeyPress{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.mouse_left
-  onkey(w, KeyRelease{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.cmd; w.keys ⊻= Keys.opt
-  frames(3)
-end
+"Select the block spanning lines `s` to `l` as a whole block, then draw some frames"
+select_block(s, l=s) = (K.select_blocks!(e.buf, s, l); K.touch!(e); frames(3))
 
 const t = K.code_picker(e)
-handle() = K.block_drag(e).at
+handle() = K.page_band(e).handle
 "The middle of the handle"
 grip() = (h = handle(); (h[1] + h[3] / 2, h[2] + h[4] / 2))
 
-"Drag the handle of the chosen block to the height `y` of the window, and let go there, unless `esc`"
+"Drag the handle of the selected block to the height `y` of the window, and let go there, unless `esc`"
 drag_to(y; esc=false) = begin
   move(grip()...)
   w.keys |= Keys.mouse_left
@@ -102,24 +93,21 @@ end
 
 lines() = copy(e.buf.lines)
 
-@testset "a whole block that ⌘⌥ chose has a handle, and a part of one has none" begin
-  cmd_opt_click(spot(7, "First")...)
-  @test t.chosen[1] isa K.Paragraph && t.chosen[1].first == 7
+@testset "a selected whole block has a handle, and front matter has none" begin
+  select_block(7)
+  @test K.block_selection(e.buf) == (7, 7)
   @test handle() !== nothing
-  # It's at the left of the line round the block, level with its top
-  r = rect(K.shown_now(t.chosen[1]))
-  @test handle()[1] + handle()[3] <= K.num(r.left) && handle()[2] == K.num(r.top)
+  # It's at the left of the block, in the margin
+  r = rect(only(p for p in K.shown_parts(e) if p isa K.Block && p.first == 7))
+  @test handle()[1] + handle()[3] <= K.num(r.left)
   # The mouse shows a hand over it
   @test K.tool_cursor(t, w, convert.(px, grip())) == :hand
   shot("block-handle.png")
-  # A link is a run of a paragraph's text, not a block
-  cmd_opt_click(spot(7, "link")...)
-  @test t.chosen[1] isa K.TextRun && handle() === nothing
-  # A heading is a block
-  cmd_opt_click(spot(5, "Handles")...)
-  @test t.chosen[1] isa K.Heading && handle() !== nothing
+  # A heading has a handle
+  select_block(5)
+  @test K.block_selection(e.buf) == (5, 5) && handle() !== nothing
   onkey(w, KeyPress{Keys.escape}(0, w)); frames(1)
-  @test t.chosen === nothing && handle() === nothing
+  @test K.block_selection(e.buf) === nothing && handle() === nothing
   # A board is all that its block shows, so it's that block. The front matter has no handle.
   parts = K.shown_parts(e)
   board = only(p for p in parts if p isa K.LiveBlock && e.buf.lines[p.first] == "```board")
@@ -131,26 +119,25 @@ lines() = copy(e.buf.lines)
 end
 
 @testset "a drag of the handle moves the block to the gap where it's let go" begin
-  cmd_opt_click(spot(7, "First")...)
+  select_block(7)
   # Down, into the gap between the second paragraph and the list
   drag_to(top_of(11) - 3px)
   @test e.buf.lines[5:13] == ["# Handles", "", "Second paragraph.", "", "First paragraph, with a [link](https://example.com).", "", "- one", "- two", ""]
-  # It keeps its line in its new place, with its handle
-  @test t.chosen[1] isa K.Paragraph && t.chosen[1].first == 9 && handle() !== nothing
+  # It stays selected in its new place, with its handle
+  @test K.block_selection(e.buf) == (9, 9) && handle() !== nothing
   @test K.dragging(t) == false
   # One ⌘Z puts it back
   K.undo!(e.buf); frames(2)
   @test join(lines(), "\n") == start
   # Up, to the gap under the heading: the list goes in front of the first paragraph
-  cmd_opt_click(spot(11, "one")...)
-  @test t.chosen[1] isa K.List && t.chosen[1].first == 11
+  select_block(11, 12)
   drag_to(top_of(7) - 3px)
   @test e.buf.lines[5:12] == ["# Handles", "", "- one", "- two", "", "First paragraph, with a [link](https://example.com).", "", "Second paragraph."]
-  @test t.chosen[1] isa K.List && t.chosen[1].first == 7
+  @test K.block_selection(e.buf) == (7, 8)
   K.undo!(e.buf); frames(2)
   @test join(lines(), "\n") == start
   # To the end of the page, under the last block
-  cmd_opt_click(spot(7, "First")...)
+  select_block(7)
   drag_to(top_of(17) + K.item(e, 17).tall + 8px)
   @test e.buf.lines[end-2:end] == ["Last words.", "", "First paragraph, with a [link](https://example.com)."]
   K.undo!(e.buf); frames(2)
@@ -158,7 +145,7 @@ end
 end
 
 @testset "a drag shows a line at the gap, and Esc stops it" begin
-  cmd_opt_click(spot(7, "First")...)
+  select_block(7)
   move(grip()...)
   w.keys |= Keys.mouse_left
   onkey(w, KeyPress{Keys.mouse_left}(0, w))
@@ -168,8 +155,6 @@ end
   move(x, top_of(11) - 3px); frames(1)
   found = K.drop_target(e, K.block_drag(e).lines, x, K.num(top_of(11) - 3px))
   @test found !== nothing && found[1].side == :gap && found[1].line == 11
-  # The page selects no text while the mouse moves
-  @test e.buf.caret == e.buf.anchor
   shot("block-handle-drag.png")
   # Over the block's own place, it would stay where it is, so there's no line
   @test K.drop_target(e, K.block_drag(e).lines, x, K.num(top_of(7) + 2px)) === nothing
@@ -179,8 +164,8 @@ end
   onkey(w, KeyRelease{Keys.mouse_left}(0, w))
   frames(2)
   @test join(lines(), "\n") == start
-  # The block keeps its line after the drag stopped
-  @test t.chosen !== nothing && t.chosen[1] isa K.Paragraph
+  # The block stays selected after the drag stopped
+  @test K.block_selection(e.buf) == (7, 7)
   # Nothing goes in front of the front matter
   @test K.drop_target(e, (9, 9), x, 0.0)[1].line == 5
   onkey(w, KeyPress{Keys.escape}(0, w)); frames(1)
@@ -258,7 +243,7 @@ end
 
 @testset "a drag over the side of a block makes columns in the window" begin
   # Over the right quarter of the second paragraph, a blue line down its side
-  cmd_opt_click(spot(7, "First")...)
+  select_block(7)
   left, top, wide, tall = room(9)
   found = K.drop_target(e, (7, 7), left + wide * 0.9, top + tall / 2)
   @test found !== nothing && found[1].side == :right && found[1].line == 9
@@ -279,22 +264,22 @@ end
   onkey(w, KeyRelease{Keys.mouse_left}(0, w))
   frames(3)
   @test e.buf.lines[5:16] == ["# Handles", "", "```columns", "2", "```", "", "Second paragraph.", "", "First paragraph, with a [link](https://example.com).", "", "- one", "- two"]
-  # The two show side by side, and the moved block keeps its line
+  # The two show side by side, and the moved block stays selected
   @test K.column_at(e, 11) !== nothing && K.column_at(e, 13) !== nothing
   @test room(11)[1] < room(13)[1] && room(11)[2] == room(13)[2]
-  @test t.chosen[1] isa K.Paragraph && t.chosen[1].first == 13 && handle() !== nothing
+  @test K.block_selection(e.buf) == (13, 13) && handle() !== nothing
   shot("block-handle-columns.png")
   # The list goes at the left of the first column: three columns
-  cmd_opt_click(spot(15, "one")...)
+  select_block(15, 16)
   l1, t1, w1, h1 = room(11)
   drag_at(l1 + K.SIDE_DEAD + 6, t1 + h1 / 2)
   @test e.buf.lines[7:18] == ["```columns", "3", "```", "", "- one", "- two", "", "Second paragraph.", "", "First paragraph, with a [link](https://example.com).", "", "```board"]
   # Out of the group again, to the gap over the board: two columns are left
-  cmd_opt_click(spot(11, "one")...)
+  select_block(11, 12)
   drag_at(grip()[1], top_of(18) - 3px)
   @test e.buf.lines[7:18] == ["```columns", "2", "```", "", "Second paragraph.", "", "First paragraph, with a [link](https://example.com).", "", "- one", "- two", "", "```board"]
   # The first paragraph out as well: one column is no columns
-  cmd_opt_click(spot(13, "First")...)
+  select_block(13)
   drag_at(grip()[1], top_of(15) - 3px)
   @test e.buf.lines[5:11] == ["# Handles", "", "Second paragraph.", "", "First paragraph, with a [link](https://example.com).", "", "- one"]
   @test K.column_at(e, 7) === nothing
