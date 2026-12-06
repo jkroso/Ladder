@@ -132,25 +132,25 @@ parse_cut_axis(ax) = begin
   sym
 end
 
-apply_cut!(v::ScadView, cut) = begin
+parse_cut(cut) = begin
   cut === missing && return nothing
   if cut === nothing || cut === false
-    Scads.set_cut!(v, :none)
-    return nothing
+    return (:none, nothing)
   elseif cut isa AbstractString || cut isa Symbol
-    ax = parse_cut_axis(cut)
-    Scads.set_cut!(v, ax)
-    return nothing
+    return (parse_cut_axis(cut), nothing)
   elseif (cut isa Tuple || cut isa AbstractVector) && length(cut) == 2
     ax = parse_cut_axis(cut[1])
     pos = cut[2]
     (pos isa Real && !(pos isa Bool) && isfinite(pos)) ||
       throw(ArgumentError("Section cut position must be a finite number in [0, 1], got $pos."))
-    Scads.set_cut!(v, ax, Float64(pos))
-    return nothing
+    return (ax, Float64(pos))
   end
   throw(ArgumentError("Invalid cut specification: $cut. Use nothing, \"none\", or (axis, pos)."))
 end
+
+apply_cut!(v::ScadView, ::Nothing) = nothing
+apply_cut!(v::ScadView, spec::Tuple{Symbol,Nothing}) = (Scads.set_cut!(v, spec[1]); nothing)
+apply_cut!(v::ScadView, spec::Tuple{Symbol,Float64}) = (Scads.set_cut!(v, spec[1], spec[2]); nothing)
 
 view_state(v::ScadView, side::AbstractString) = JSON.Object(
   "side" => String(side),
@@ -165,13 +165,18 @@ view_state(v::ScadView, side::AbstractString) = JSON.Object(
 )
 
 parse_export_format(::Nothing) = nothing
-parse_export_format(fmt::Symbol) = fmt == Symbol("3mf") ? :threemf : fmt
+parse_export_format(fmt::Symbol) = parse_export_format(String(fmt))
 parse_export_format(fmt::AbstractString) = begin
   s = lowercase(strip(String(fmt)))
   startswith(s, ".") && (s = s[2:end])
   isempty(s) && return nothing
-  s == "3mf" ? :threemf : Symbol(s)
+  sym = s == "3mf" ? :threemf : Symbol(s)
+  haskey(Engines.FORMAT_FLAGS, sym) ||
+    throw(ArgumentError("Unsupported OpenSCAD export format \"$fmt\"."))
+  sym
 end
+parse_export_format(fmt) =
+  throw(ArgumentError("Export format must be a String, Symbol, or nothing, got $(typeof(fmt))."))
 
 # --- Agent tools -------------------------------------------------------------
 
@@ -202,24 +207,12 @@ set!(v::ScadView, dict::AbstractDict) = begin
   on_main(() -> change_summary(v))
 end
 
-"Reset all Customizer overrides on `v`, recompile, and return the updated status."
-reset!(v::ScadView) = begin
+"Reset all Customizer overrides on `v` (or a single parameter when `name` is given), recompile, and return the updated status."
+reset!(v::ScadView, name::Union{Nothing,AbstractString}=nothing) = begin
   on_main() do
     ensure_loaded!(v)
     v.readonly && error("This OpenSCAD view is read-only.")
-    Scads.reset_all!(v)
-    schedule_redraw!(v)
-  end
-  settle(v)
-  Offer.status(v)
-end
-
-"Reset a single Customizer parameter override on `v`, recompile, and return the updated status."
-reset!(v::ScadView, name::AbstractString) = begin
-  on_main() do
-    ensure_loaded!(v)
-    v.readonly && error("This OpenSCAD view is read-only.")
-    Scads.reset_param!(v, String(name))
+    name === nothing ? Scads.reset_all!(v) : Scads.reset_param!(v, String(name))
     schedule_redraw!(v)
   end
   settle(v)
@@ -289,6 +282,7 @@ see!(v::ScadView, side::AbstractString="iso";
   wireframe === nothing || expect_bool(wireframe, "wireframe")
   edges === nothing || expect_bool(edges, "edges")
   grid === nothing || expect_bool(grid, "grid")
+  cut_spec = parse_cut(cut)
   settle(v)
   on_main() do
     Scads.set_camera!(v, side_sym; ortho=ortho)
@@ -296,7 +290,7 @@ see!(v::ScadView, side::AbstractString="iso";
     wireframe === nothing || (v.wireframe = wireframe)
     edges === nothing || (v.show_edges = edges)
     grid === nothing || (v.show_grid = grid)
-    apply_cut!(v, cut)
+    apply_cut!(v, cut_spec)
     schedule_redraw!(v)
     view_state(v, s)
   end

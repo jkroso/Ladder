@@ -316,6 +316,13 @@ try
     @test st_all isa String
     @test only(filter(p -> p["name"] == "lid", ScadTools.parameters(v)))["value"] == false
     @test !occursin("modified", st_all)
+
+    ScadTools.set!(v, Dict("width" => 80, "lid" => true))
+    st_nil = ScadTools.reset!(v, nothing)
+    @test st_nil isa String
+    @test isempty(v.overrides)
+    @test ScadTools.bounds(v)["size_mm"] == [40.0, 20.0, 30.0]
+    @test !occursin("modified", st_nil)
   end
 
   @testset "presets, save_preset!, use_preset!" begin
@@ -399,8 +406,18 @@ try
     @test v.cut_axis == :none
 
     @test_throws ArgumentError ScadTools.see!(v, "diagonal")
-    @test_throws ArgumentError ScadTools.see!(v, "front"; cut=("w", 0.5))
-    @test_throws ArgumentError ScadTools.see!(v, "front"; cut=("z", NaN))
+
+    eye_before = v.eye
+    ortho_before = v.ortho
+    xray_before = v.xray
+    @test_throws ArgumentError ScadTools.see!(v, "front"; ortho=!ortho_before, xray=!xray_before, cut=("w", 0.5))
+    @test v.eye == eye_before
+    @test v.ortho == ortho_before
+    @test v.xray == xray_before
+    @test_throws ArgumentError ScadTools.see!(v, "top"; ortho=!ortho_before, xray=!xray_before, cut=("z", NaN))
+    @test v.eye == eye_before
+    @test v.ortho == ortho_before
+    @test v.xray == xray_before
   end
 
   @testset "export! exports STL with active overrides" begin
@@ -423,6 +440,18 @@ try
     ex_fmt = ScadTools.export!(v, out_fmt; format="stl")
     @test ex_fmt["ok"] == true
     @test isfile(out_fmt)
+
+    out_sym_stl = joinpath(WORK_DIR, "enclosure_sym_stl.out")
+    @test ScadTools.export!(v, out_sym_stl; format=:STL)["ok"] == true
+    @test isfile(out_sym_stl)
+
+    out_sym_3mf = joinpath(WORK_DIR, "enclosure_sym_3mf.out")
+    @test ScadTools.export!(v, out_sym_3mf; format=Symbol("3MF"))["ok"] == true
+    @test isfile(out_sym_3mf)
+
+    @test_throws ArgumentError ScadTools.export!(v, joinpath(WORK_DIR, "bad_fmt.stl"); format="xyz")
+    @test_throws ArgumentError ScadTools.export!(v, joinpath(WORK_DIR, "bad_fmt.stl"); format=:xyz)
+    @test_throws ArgumentError ScadTools.export!(v, joinpath(WORK_DIR, "bad_fmt.stl"); format=123)
   end
 
   @testset "compile errors, readonly guards, and default see!" begin
