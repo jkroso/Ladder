@@ -150,10 +150,13 @@ find_packages() = begin
   places
 end
 
+"True when the repository at `place` has changes that aren't committed, or has no commits yet"
+dirty(place) = try Kip.LibGit2.isdirty(Kip.LibGit2.GitRepo(place)) catch; true end
+
 "The packages that the app would be built from a folder with changes that aren't committed"
 uncommitted(packages=find_packages()) =
   sort!(["$user/$repo" for ((user, repo), place) in packages
-         if isdir(joinpath(place, ".git")) && Kip.LibGit2.isdirty(Kip.LibGit2.GitRepo(place))])
+         if isdir(joinpath(place, ".git")) && dirty(place)])
 
 "A folder to be Kip's own while the app is built. It holds a link to where each package is."
 package_links(packages) = begin
