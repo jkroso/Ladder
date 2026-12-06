@@ -268,6 +268,17 @@ end
   @test K.bracket_runs(((10, 1), (10, 2))) == [(10, 1, 3)]
   @test K.bracket_runs(((10, 1), (10, 3))) == [(10, 1, 2), (10, 3, 4)]
   @test K.bracket_runs(((10, 1), (11, 2))) == [(10, 1, 2), (11, 2, 3)]
+  # The light of a bracket is the bracket's own shape, not the shape of the rest of its line
+  wide(words) = begin
+    blob = K.text_blob(words, skia_font(K.SANS, 14px, "").raw)
+    r = Ref(K.Skia.sk_rect_t(0, 0, 0, 0))
+    K.Skia.sk_textblob_get_bounds(blob, r)
+    K.Skia.sk_textblob_unref(blob)
+    r[].right - r[].left
+  end
+  code = "KeyPress{key}(keycode, is_repeat, w))"
+  @test wide(SubString(code, 14, 14)) == wide("(")
+  @test wide(SubString(code, 14, 14)) < wide(code[14:end])
   shot("brackets-typed")
   line!("")
   @test b.lines == kept

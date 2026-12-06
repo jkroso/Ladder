@@ -10,7 +10,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "./look" exports...
 
-export plan_sampling, paint_picture, ink, path_through, trace, write_ink, round_box, glow_box, disc
+export plan_sampling, paint_picture, ink, path_through, trace, text_blob, write_ink, round_box, glow_box, disc
 
 "How a picture is drawn bigger or smaller than it is: by straight lines between its pixels"
 const plan_sampling = Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
@@ -175,11 +175,20 @@ trace(ctx, ps, colour, wide; fill=nothing, closed=false, holes=(), dashed=false)
   end
 end
 
+"""
+A Skia text blob of `words` in `font`, a raw Skia font. Skia is told how many
+bytes the words have. A SubString has no zero byte at its end, so Skia would
+read on to the end of the whole string if it looked for one.
+"""
+text_blob(words::Union{String,SubString{String}}, font) =
+  GC.@preserve words Skia.sk_textblob_make_from_text(pointer(words), Csize_t(ncodeunits(words)), font, Skia.SK_TEXT_ENCODING_UTF8)
+text_blob(words::AbstractString, font) = text_blob(String(words), font)
+
 "Write `words` on the canvas, with their left end at `x` and the line that they stand on at `y`"
 write_ink(ctx, words, x, y, face::Face) = begin
   main = Threads.threadid() == 1
   paint = main ? scratch_fill(face.color) : ink(face.color)
-  blob = Skia.sk_textblob_make_from_string(words, skia_font(face.family, face.size, face.style).raw, Skia.SK_TEXT_ENCODING_UTF8)
+  blob = text_blob(words, skia_font(face.family, face.size, face.style).raw)
   Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x), Float32(y), paint)
   Skia.sk_textblob_unref(blob)
   main || Skia.sk_paint_delete(paint)
