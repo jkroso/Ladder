@@ -331,10 +331,10 @@ end
 html_item(e, s::Int, t::Int) = begin
   b = e.buf
   source = join(view(b.lines, s:t), '\n')
-  v = node!(HTMLBlock, e, (:html_lines, source))
+  v = node!(HTMLBlock, e, (:html_lines, b.path, s))
   own!(node!(Document, e, :document), v)
   html_arrivals!(e, v)
-  want = (round(Int, num(e.width)), html_css(e), b.path, v.arrived)
+  want = (round(Int, num(e.width)), html_css(e), b.path, v.arrived, source)
   if v.want != want
     if v.store === nothing
       v.store = Web.Pictures(src -> html_bytes(e, v, src))
@@ -603,14 +603,15 @@ file_grid(e, path, t::Csvs.Table, whole::Bool) = get!(e.flows, (:file_grid, path
   ncols = length(t.numbers)
   face(r) = r == 1 ? head : base
   wide(r, c) = measure(face(r), celltext(t.rows[r][c]))
-  natural = [clamp(maximum(r -> wide(r, c), 1:n) + 2CELL_X, 60px, e.width * 0.75) for c in 1:ncols]
+  sample_n = min(n, 500)
+  natural = [clamp(maximum(r -> wide(r, c), 1:sample_n) + 2CELL_X, 60px, e.width * 0.75) for c in 1:ncols]
   space = e.width - 1px * (ncols + 1)
   widths = if sum(natural) <= space
     share_widths(natural, natural, space)
   else
     # Each column keeps the room that its longest word or number needs, and the columns share what's left
     word(r, c) = maximum(w -> measure(face(r), w), split(t.rows[r][c]), init=0px)
-    share_widths(natural, [min(natural[c], max(maximum(r -> word(r, c), 1:n) + 2CELL_X, 36px)) for c in 1:ncols], space)
+    share_widths(natural, [min(natural[c], max(maximum(r -> word(r, c), 1:sample_n) + 2CELL_X, 36px)) for c in 1:ncols], space)
   end
   g = FileGrid(t, n, widths, px[], px[], Dict{Int,Vector{Flow}}(), base, head, lh)
   top = 1px
@@ -626,10 +627,13 @@ file_grid(e, path, t::Csvs.Table, whole::Bool) = get!(e.flows, (:file_grid, path
 end
 
 "The text of row `r` of `g` laid out: a Flow for each column. A column of numbers has its text on the right."
-row_flows(g::FileGrid, r::Int) = get!(g.flows, r) do
+row_flows(g::FileGrid, r::Int) = begin
+  hit = get(g.flows, r, nothing)
+  hit !== nothing && return hit
+  length(g.flows) > 512 && empty!(g.flows)
   face = r == 1 ? g.head : g.base
-  [align(wrap(symbols!(Piece[], celltext(g.table.rows[r][c]), 0, face), w - CELL_X; lh=g.lh, size=g.base.size, left=CELL_X),
-         w - 2CELL_X, g.table.numbers[c] ? :right : :left) for (c, w) in enumerate(g.widths)]
+  g.flows[r] = [align(wrap(symbols!(Piece[], celltext(g.table.rows[r][c]), 0, face), w - CELL_X; lh=g.lh, size=g.base.size, left=CELL_X),
+                      w - 2CELL_X, g.table.numbers[c] ? :right : :left) for (c, w) in enumerate(g.widths)]
 end
 
 "How tall the line over a file's table is, and the line under it"
@@ -1072,6 +1076,7 @@ and the text under it never moves. The button shows while the mouse is over
 the player or the button, or between them, and while macOS works.
 """
 sound_over(e) = begin
+  (isempty(recorders) && isempty(transcriptions)) && return ()
   (zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return ()
   win = window_of(e)
   win === nothing && return ()

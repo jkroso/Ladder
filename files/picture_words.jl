@@ -83,21 +83,24 @@ load_words!() = begin
   nothing
 end
 
-"Write the words of each picture that's still there to the file"
-save_words!() = begin
-  unsaved[] = 0
+"Write a snapshot of the words of each picture that's still there to the file (called outside `words_lock`)"
+save_words!(snap::Vector{Pair{String,Tuple{Float64,String}}}) = begin
   try
-    mkpath(dirname(words_file[]))
-    open(words_file[] * ".part", "w") do io
-      for (path, (at, text)) in WORDS
+    file = words_file[]
+    mkpath(dirname(file))
+    open(file * ".part", "w") do io
+      for (path, (at, text)) in snap
         isfile(path) && println(io, at, '\t', path, '\t', text)
       end
     end
-    mv(words_file[] * ".part", words_file[], force=true)
+    mv(file * ".part", file, force=true)
   catch
   end
   nothing
 end
+save_words!() = (snap = lock(() -> (unsaved[] = 0; collect(pairs(WORDS))), words_lock); save_words!(snap))
+
+const waiting_set = Set{String}()
 
 "Read the pictures that wait, one after another, until none waits"
 work!() = begin
@@ -108,13 +111,20 @@ work!() = begin
     path === nothing && break
     at = mtime(path)
     text = try lowercase(replace(reader[](path), r"\s+" => " ")) catch; "" end
-    lock(words_lock) do
+    snap = lock(words_lock) do
       WORDS[path] = (at, text)
+      delete!(waiting_set, path)
       filter!(!=(path), waiting)
       version[] += 1
       unsaved[] += 1
-      (isempty(waiting) || unsaved[] >= 25) && save_words!()
+      if isempty(waiting) || unsaved[] >= 25
+        unsaved[] = 0
+        collect(pairs(WORDS))
+      else
+        nothing
+      end
     end
+    snap === nothing || save_words!(snap)
   end
   lock(() -> (working[] = false), words_lock)
   nothing
@@ -130,7 +140,11 @@ words(path::AbstractString, at::Real=mtime(path)) = lock(words_lock) do
   load_words!()
   kept = get(WORDS, path, nothing)
   kept !== nothing && kept[1] == at && return kept[2]
-  path in waiting || push!(waiting, path)
+  if !(path in waiting_set)
+    p = String(path)
+    push!(waiting_set, p)
+    push!(waiting, p)
+  end
   if !working[]
     working[] = true
     Threads.@spawn work!()
@@ -143,6 +157,10 @@ reading() = lock(() -> length(waiting), words_lock)
 
 "Leave the pictures that wait unread, when nobody asks for their words any more. The one that's being read is finished."
 stop_reading!() = lock(words_lock) do
-  length(waiting) > 1 && resize!(waiting, 1)
+  if length(waiting) > 1
+    resize!(waiting, 1)
+    empty!(waiting_set)
+    push!(waiting_set, waiting[1])
+  end
   nothing
 end

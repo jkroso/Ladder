@@ -364,7 +364,8 @@ with_key(text::AbstractString, key::AbstractString, value::Union{AbstractString,
   lines = split(text, '\n')
   stop = front_matter(lines)
   (stop > 0 && rstrip(lines[1]) == "---") || return String(text)
-  keys = [l for l in lines[2:stop-1] if !occursin(Regex("^" * key * "\\s*:", "i"), l)]
+  re = Regex("^" * key * "\\s*:", "i")
+  keys = [l for l in lines[2:stop-1] if !occursin(re, l)]
   value === nothing || push!(keys, "$key: $value")
   join([lines[1]; keys; lines[stop:end]], '\n')
 end

@@ -404,7 +404,7 @@ picture_key(path) = begin
   get(not_pictures, path, -1.0) == mtime(path) && return nothing
   key = lowercase(splitext(path)[2]) in PICTURES ? path : picture(path)
   ok = key !== nothing && try image_aspect(key) > 0 catch; false end
-  ok ? key : (not_pictures[path] = mtime(path); nothing)
+  ok ? key : (length(not_pictures) > 1024 && empty!(not_pictures); not_pictures[path] = mtime(path); nothing)
 end
 
 "The file of Ladder's settings that a test gives, so that it doesn't change yours, or \"\" for the usual one"
@@ -438,7 +438,7 @@ const PAGE_GETTER = Ref{Function}(Remote.curl)
 # An agent names its page by the path that has no links in it. Each file's path of that kind is found once.
 const TRUE_PATHS = Dict{String,String}()
 
-truepath(path) = get!(() -> ispath(path) ? realpath(path) : abspath(path), TRUE_PATHS, path)
+truepath(path) = (length(TRUE_PATHS) > 2048 && empty!(TRUE_PATHS); get!(() -> ispath(path) ? realpath(path) : abspath(path), TRUE_PATHS, path))
 
 # The folders that macOS keeps temporary files in, and empties by itself
 const PASSING = ("/private/var/folders/", "/var/folders/", "/private/tmp/", "/tmp/")

@@ -588,22 +588,49 @@ where a method of it takes what's in focus. A keyword argument that the
 palette can't ask for is left out by itself, and keeps the value that the
 method gives it.
 """
-callable_methods(f, focus=Any[]) = begin
-  out = Vector{Argument}[]
+const METHOD_SIGS_CACHE = Dict{Tuple{UInt,UInt64},Vector{Tuple{Vector{Tuple{Symbol,Any}},Vector{Argument}}}}()
+
+method_sigs(f) = begin
+  w = Base.get_world_counter()
+  key = (objectid(f), w)
+  hit = get(METHOD_SIGS_CACHE, key, nothing)
+  hit !== nothing && return hit
+  length(METHOD_SIGS_CACHE) > 512 && empty!(METHOD_SIGS_CACHE)
+  out = Tuple{Vector{Tuple{Symbol,Any}},Vector{Argument}}[]
   for m in sort!(collect(methods(f)), by=m -> (string(m.file), m.line))
     types = Base.unwrap_unionall(m.sig).parameters[2:end]
     any(Base.isvarargtype, types) && continue
     names = Base.method_argnames(m)[2:end]
-    sig = Argument[]
+    pos = Tuple{Symbol,Any}[]
     for (k, T) in enumerate(types)
       T = T isa TypeVar ? T.ub : Base.rewrap_unionall(T, m.sig)
       name = k <= length(names) ? names[k] : Symbol("")
       # An argument with no name, like the one of `f(::Type{Page})`, is called by what it chooses
       (name === Symbol("") || startswith(String(name), '#')) && (name = :kind)
-      push!(sig, Argument(name, T, false, given(name, T, focus)))
+      push!(pos, (name, T))
     end
-    all(a -> a.from !== nothing || askable(a.type), sig) || continue
-    append!(sig, filter(a -> askable(a.type), method_keywords(m)))
+    kws = filter(a -> askable(a.type), method_keywords(m))
+    push!(out, (pos, kws))
+  end
+  METHOD_SIGS_CACHE[key] = out
+  out
+end
+
+callable_methods(f, focus=Any[]) = begin
+  out = Vector{Argument}[]
+  for (pos, kws) in method_sigs(f)
+    sig = Argument[]
+    ok = true
+    for (name, T) in pos
+      g = given(name, T, focus)
+      if g === nothing && !askable(T)
+        ok = false
+        break
+      end
+      push!(sig, Argument(name, T, false, g))
+    end
+    ok || continue
+    append!(sig, kws)
     sig in out || push!(out, sig)
   end
   out
@@ -842,7 +869,8 @@ end
 palette_ghost(e, p::CommandPalette) = begin
   text = input(e).text
   isempty(text) && return ""
-  rows = palette_rows(e, p)
+  # Reuse `p.rows` already computed by `describe(p::CommandPalette)` on this frame when the query matches
+  rows = (e.popup == :commands && !isempty(p.rows) && p.query == text) ? p.rows : palette_rows(e, p)
   isempty(rows) && return ""
   if p.command !== nothing
     # In a chip, it's the rest of the row that's chosen, and not after an arrow put that row's words in the field

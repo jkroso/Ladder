@@ -254,6 +254,7 @@ file_parts(file::AbstractString) = begin
   kept = get(FILE_PARTS, file, nothing)
   kept !== nothing && kept[1] == at && return kept
   lines = text(file)
+  length(FILE_PARTS) > 128 && empty!(FILE_PARTS)
   FILE_PARTS[file] = (at, lines, [p.first for p in read_parts(lines, 1)])
 end
 

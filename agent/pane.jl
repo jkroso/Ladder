@@ -1581,13 +1581,13 @@ session_tick!(e) = begin
     if p !== shown && w !== nothing && p.field !== nothing && w.focus === p.field
       focus(e)
     end
-    pane_tick!(p, e)
+    pane_tick!(p, e; visible=(p === shown || p === chat_p))
   end
   nothing
 end
 
 "Give the task that reads what the agent of the pane `p` prints its turn, and draw the window of `e` again when its session has something new"
-pane_tick!(p::AgentPane, e) = begin
+pane_tick!(p::AgentPane, e; visible::Bool=true) = begin
   # The task that asks an agent for its models gets its turns too, till it's done
   isempty(MODELS_ASKING) || (yield(); redraw_in!(e, 0.1))
   slash_tick!(p, e)
@@ -1597,8 +1597,10 @@ pane_tick!(p::AgentPane, e) = begin
     yield()
     redraw_in!(e, 0.05)
   end
-  for (key, sub) in p.parts
-    key isa Tuple && first(key) == :reply && reply_tick!(p, sub)
+  if visible
+    for (key, sub) in p.parts
+      key isa Tuple && first(key) == :reply && reply_tick!(p, sub)
+    end
   end
   s.version == p.seen || (p.seen = s.version; redraw_in!(e, SOON))
   nothing

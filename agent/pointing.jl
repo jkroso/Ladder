@@ -111,6 +111,7 @@ file_tags(path) = begin
   kept !== nothing && kept[1] == at && return (kept[2], kept[3])
   html = isfile(path) ? read(path, String) : ""
   tags = Sources.start_tags(html)
+  length(FILE_TAGS) > 64 && empty!(FILE_TAGS)
   FILE_TAGS[path] = (at, html, tags)
   (html, tags)
 end

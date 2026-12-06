@@ -154,12 +154,21 @@ the folders after the files, since a folder has no size here. Two that are the
 same in that way are in the order of their names.
 """
 sorted(dir, names, order::Symbol) = begin
-  f(n) = facts(joinpath(dir, n))
-  by = order == :kind ? (n -> (lowercase(f(n).kind), name_key(n))) :
-       order == :changed ? (n -> (-f(n).changed, name_key(n))) :
-       order == :made ? (n -> (-f(n).made, name_key(n))) :
-       order == :size ? (n -> (f(n).folder, -f(n).size, name_key(n))) : name_key
-  sort(collect(String, names), by=by)
+  list = collect(String, names)
+  isempty(list) && return list
+  # Schwartzian transform: compute stat facts and regex name_key once per entry instead of O(N log N) times
+  keys = if order == :kind
+    [(lowercase(facts(joinpath(dir, n)).kind), name_key(n)) for n in list]
+  elseif order == :changed
+    [(-facts(joinpath(dir, n)).changed, name_key(n)) for n in list]
+  elseif order == :made
+    [(-facts(joinpath(dir, n)).made, name_key(n)) for n in list]
+  elseif order == :size
+    [(f = facts(joinpath(dir, n)); (f.folder, -f.size, name_key(n))) for n in list]
+  else
+    [name_key(n) for n in list]
+  end
+  list[sortperm(keys)]
 end
 
 # --- the grid ------------------------------------------------------------------------------

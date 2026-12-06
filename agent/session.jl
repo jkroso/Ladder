@@ -2042,9 +2042,14 @@ claude_folders(dir) = begin
   unique([joinpath(top, replace(d, r"[^A-Za-z0-9]" => "-")) for d in (dir, truepath(dir))])
 end
 
+const QUICK_FIELD_RES = Dict{String,Regex}()
+
 "The text of the JSON string that follows `key` in `line`, or nothing: a quick look, for a line that's too long to read whole"
 quick_field(line, key) = begin
-  m = match(Regex("\"" * key * "\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\")"), line)
+  re = get!(QUICK_FIELD_RES, String(key)) do
+    Regex("\"" * key * "\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\")")
+  end
+  m = match(re, line)
   m === nothing && return nothing
   v = try json_value(Vector{UInt8}(m[1])) catch; nothing end
   v isa AbstractString ? String(v) : nothing
@@ -2095,12 +2100,15 @@ claude_sessions(s::AgentSession) = begin
   for folder in claude_folders(s.dir)
     isdir(folder) && append!(files, (joinpath(folder, f) for f in readdir(folder) if endswith(f, ".jsonl")))
   end
+  # Stat each file once before sorting instead of O(N log N) stat syscalls
+  dated = [(mtime(f), f) for f in files]
+  sort!(dated, by=first, rev=true)
   found = EarlierSession[]
-  for file in first(sort!(files, by=mtime, rev=true), 3SESSIONS_MOST)
+  for (mt, file) in first(dated, 3SESSIONS_MOST)
     id = String(chop(basename(file), tail=6))
     id == s.id && continue
     title = try claude_title(file) catch; "" end
-    isempty(title) || push!(found, EarlierSession(id, title, mtime(file), file))
+    isempty(title) || push!(found, EarlierSession(id, title, mt, file))
     length(found) >= SESSIONS_MOST && break
   end
   found

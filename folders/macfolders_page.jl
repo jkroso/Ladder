@@ -769,7 +769,7 @@ describe(v::TilesView) = begin
   below = hi == n ? 0.0 : v.tall - v.tops[hi+1]
   budget = Ref(3)
   pictures, folders = count(t -> t.kind == :picture, v.tiles), count(t -> t.kind == :folder, v.tiles)
-  shown = length(tiles_shown(v))
+  shown = sum(l -> l isa Vector ? length(l) : 0, v.lines; init=0)
   about = join([(pictures == 1 ? "1 picture" : "$(commas(pictures)) pictures");
                 (folders == 0 ? String[] : [folders == 1 ? "1 folder" : "$folders folders"]);
                 (isempty(tiles_query(v)) ? String[] : ["$shown with “$(strip(v.field.text))”"]);
