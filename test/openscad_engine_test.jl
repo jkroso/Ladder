@@ -87,9 +87,8 @@ function write_mock_openscad(bin_dir::AbstractString, log_file::AbstractString;
   inc_deps=""
   inc_list="\$(sed -n 's|^include <\\(.*\\)>|\\1|p' "\$src")"
   if [ -n "\$inc_list" ]; then
-    OLDIFS="\$IFS"
-    IFS='\n'
-    for inc in \$inc_list; do
+    while IFS= read -r inc; do
+      [ -z "\$inc" ] && continue
       if [ -f "\$inc" ]; then
         inc_path="\$inc"
       elif [ -f "\$(dirname "\$src")/\$inc" ]; then
@@ -100,15 +99,17 @@ function write_mock_openscad(bin_dir::AbstractString, log_file::AbstractString;
       fi
       inc_payload="\$inc_payload|\$(cat "\$inc_path")"
       esc_inc="\$(printf '%s' "\$inc_path" | sed 's/ /\\\\ /g')"
-      inc_deps="\$inc_deps \\\\\n  \$esc_inc"
-    done
-    IFS="\$OLDIFS"
+      inc_deps="\${inc_deps} \\\\
+  \${esc_inc}"
+    done <<EOF_INC
+  \$inc_list
+  EOF_INC
   fi
 
   if [ -n "\$deps" ]; then
     esc_out="\$(printf '%s' "\$out" | sed 's/ /\\\\ /g')"
     esc_src="\$(printf '%s' "\$src" | sed 's/ /\\\\ /g')"
-    printf '%s: \\\\\n  %s%b\\n' "\$esc_out" "\$esc_src" "\$inc_deps" > "\$deps"
+    printf '%s: \\\\\n  %s%s\\n' "\$esc_out" "\$esc_src" "\$inc_deps" > "\$deps"
   fi
 
   if [ "\$fmt" = "svg" ]; then
@@ -595,6 +596,99 @@ try
     res_no = export_model(joinpath(exp_dir, "nocli.stl"); path=src)
     @test !res_no.ok && occursin("openscad", lowercase(res_no.problem))
     PLACE[] = bin_dir
+
+    # export_model omits -d flag
+    log_lines = readlines(log_file)
+    @test !isempty(log_lines)
+    @test all(line -> !occursin(" -d ", line), log_lines)
+  end
+
+  @testset "review regression cases: trim!, debounce flush, missing-file cancel, cold-restart dep invalidation, resolve_deps" begin
+    clear_cache!()
+    rm(log_file; force=true)
+
+    # 1. Cold-restart dep invalidation (also exercises include filename containing 'n' for POSIX IFS)
+    cold_dir = mkpath(joinpath(work_dir, "cold_deps"))
+    common_lib = joinpath(cold_dir, "common plugin.scad")
+    cold_main = joinpath(cold_dir, "entry.scad")
+    write(common_lib, "module pin() { cube(11); }\n")
+    write(cold_main, "include <common plugin.scad>\npin();\n")
+
+    rc1 = wait_compile("slot_cold"; path=cold_main)
+    @test !rc1.compiling && isempty(rc1.problem)
+    @test common_lib in rc1.deps
+    @test occursin("cube(11)", read(rc1.output, String))
+    @test log_count(log_file) == 1
+
+    # Simulate restart by clearing KNOWN_DEPS, then edit the dependency
+    empty!(E.KNOWN_DEPS)
+    write(common_lib, "module pin() { cube(22); }\n")
+    rc2 = wait_compile("slot_cold"; path=cold_main)
+    @test !rc2.compiling && isempty(rc2.problem)
+    @test rc2.output != rc1.output
+    @test occursin("cube(22)", read(rc2.output, String))
+    @test log_count(log_file) == 2
+
+    # 2. Debounce flush: queued with long debounce, flushed immediately with debounce=0.0
+    flush_file = joinpath(work_dir, "flush_deb.scad")
+    write(flush_file, "cube(33);\n")
+    rf_wait = compile_state("slot_flush"; path=flush_file, debounce=5.0)
+    @test rf_wait.compiling && rf_wait.waiting
+    @test log_count(log_file) == 2
+    t0 = time()
+    rf_done = wait_compile("slot_flush"; path=flush_file, debounce=0.0)
+    @test !rf_done.compiling && isempty(rf_done.problem) && isfile(rf_done.output)
+    @test time() - t0 < 2.0
+    @test log_count(log_file) == 3
+
+    # 3. Missing-file & empty-path early returns cancel obsolete slot job
+    slow_file = joinpath(work_dir, "slow_cancel.scad")
+    write(slow_file, "// SLEEP 5\ncube(44);\n")
+    rs1 = compile_state("slot_miss"; path=slow_file)
+    @test rs1.compiling && haskey(E.JOBS, "slot_miss")
+    rmiss = compile_state("slot_miss"; path=joinpath(work_dir, "does_not_exist.scad"))
+    @test !rmiss.compiling && !isempty(rmiss.problem)
+    @test !haskey(E.JOBS, "slot_miss")
+
+    rs2 = compile_state("slot_empty"; path=slow_file)
+    @test rs2.compiling && haskey(E.JOBS, "slot_empty")
+    rempty = compile_state("slot_empty"; path="")
+    @test !rempty.compiling && !isempty(rempty.problem)
+    @test !haskey(E.JOBS, "slot_empty")
+
+    # 4. resolve_deps matches build_cmd on nonexistent cwd
+    missing_cwd = joinpath(work_dir, "no_such_dir")
+    @test E.resolve_deps(["rel.scad"], missing_cwd) == [abspath("rel.scad")]
+    @test E.resolve_deps(["rel.scad"], cold_dir) == [normpath(joinpath(cold_dir, "rel.scad"))]
+
+    # 5. trim! prunes orphaned .meta.json and src_*.scad while protecting active jobs
+    clear_cache!()
+    for i in 1:5
+      write(joinpath(cache_dir, "orphan_$(i).meta.json"), "{\"deps\":[]}")
+      write(joinpath(cache_dir, "src_old_$(i).scad"), "cube($(i));\n")
+      sleep(0.02)
+    end
+    # Start an active inline job whose src_*.scad must NOT be pruned even at limit=1
+    r_active = compile_state("slot_trim_active"; code="// SLEEP 2\ncube(77);\n", cwd=work_dir)
+    @test r_active.compiling && haskey(E.JOBS, "slot_trim_active")
+    active_job = E.JOBS["slot_trim_active"]
+    @test isfile(active_job.src)
+    # Also create a meta file matching the active job's base_key to verify protection
+    active_base_meta = E.meta_path(active_job.base_key)
+    write(active_base_meta, "{\"deps\":[]}")
+
+    E.trim!(2)
+    remaining_orphans = filter(f -> startswith(basename(f), "orphan_") && endswith(f, ".meta.json"),
+                               readdir(cache_dir; join=true))
+    remaining_old_srcs = filter(f -> startswith(basename(f), "src_old_") && endswith(f, ".scad"),
+                                readdir(cache_dir; join=true))
+    @test length(remaining_orphans) == 2
+    @test length(remaining_old_srcs) == 2
+    @test isfile(active_job.src)
+    @test isfile(active_base_meta)
+
+    stop_all!()
+    @test isempty(E.JOBS)
   end
 finally
   stop_all!()

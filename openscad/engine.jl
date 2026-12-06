@@ -424,7 +424,7 @@ function resolve_deps(deps::Vector{String}, cwd::AbstractString)::Vector{String}
   for d in deps
     resolved = if isabspath(d)
       normpath(d)
-    elseif !isempty(cwd)
+    elseif !isempty(cwd) && isdir(cwd)
       normpath(joinpath(cwd, d))
     else
       abspath(d)
@@ -594,15 +594,47 @@ end
 function trim!(limit::Int = MOST_CACHED)
   dir = cache_folder()
   isdir(dir) || return
-  models = filter(readdir(dir; join=true)) do f
+  cap = max(limit, 0)
+  entries = readdir(dir; join=true)
+
+  models = filter(entries) do f
     (endswith(f, ".3mf") || endswith(f, ".stl") || endswith(f, ".svg")) &&
       !occursin(".part.", basename(f))
   end
-  length(models) > limit || return
-  for f in sort!(models; by = mtime)[1:end - limit]
-    stem = splitext(f)[1]
-    rm(f; force=true)
-    rm("$(stem).meta.json"; force=true)
+  if length(models) > cap
+    sort!(models; by = mtime)
+    for f in models[1:end - cap]
+      stem = splitext(f)[1]
+      rm(f; force=true)
+      rm("$(stem).meta.json"; force=true)
+    end
+    models = models[end - cap + 1:end]
+  end
+
+  protected_meta = Set{String}("$(splitext(f)[1]).meta.json" for f in models)
+  active_srcs = Set{String}()
+  for j in values(JOBS)
+    push!(protected_meta, meta_path(j.base_key), meta_path(j.key))
+    push!(active_srcs, j.src)
+  end
+
+  orphan_meta = filter(entries) do f
+    endswith(f, ".meta.json") && !(f in protected_meta) && isfile(f)
+  end
+  if length(orphan_meta) > cap
+    for f in sort!(orphan_meta; by = mtime)[1:end - cap]
+      rm(f; force=true)
+    end
+  end
+
+  orphan_srcs = filter(entries) do f
+    b = basename(f)
+    startswith(b, "src_") && endswith(b, ".scad") && !(f in active_srcs) && isfile(f)
+  end
+  if length(orphan_srcs) > cap
+    for f in sort!(orphan_srcs; by = mtime)[1:end - cap]
+      rm(f; force=true)
+    end
   end
 end
 
@@ -689,8 +721,10 @@ function compile_state(slot::AbstractString;
     src_label = isempty(path) ? "inline.scad" : basename(String(path))
   else
     if isempty(path)
+      cancel!(slot_key)
       return CompileResult(problem="No OpenSCAD source was provided.", backend=backend)
     elseif !isfile(path)
+      cancel!(slot_key)
       return CompileResult(problem="There's no file at $(path).", backend=backend)
     end
     src_path = abspath(String(path))
@@ -721,6 +755,8 @@ function compile_state(slot::AbstractString;
   if j !== nothing && j.key != full_key
     stop!(j)
     j = nothing
+  elseif j !== nothing && j.process === nothing && j.ready_at > 0.0 && debounce <= 0.0
+    j.ready_at = 0.0
   end
 
   if j === nothing
@@ -800,22 +836,9 @@ function export_model(out_path::AbstractString;
     return (ok=false, path=out_abs, messages=ScadMessage[], problem=MISSING_PROGRAM_MSG)
   end
 
-  tmp_src = ""
-  local src_path::String, work_dir::String, src_label::String
-  if code !== nothing
-    tmp_src = joinpath(tempdir(), "ladder_export_$(getpid())_$(next_job_id!()).scad")
-    write(tmp_src, code)
-    src_path = tmp_src
-    work_dir = isempty(cwd) ? (isempty(path) ? "" : dirname(abspath(String(path)))) : abspath(String(cwd))
-    src_label = isempty(path) ? "inline.scad" : basename(String(path))
-  else
-    if isempty(path) || !isfile(path)
-      prob = isempty(path) ? "No OpenSCAD source was provided." : "There's no file at $(path)."
-      return (ok=false, path=out_abs, messages=ScadMessage[], problem=prob)
-    end
-    src_path = abspath(String(path))
-    work_dir = isempty(cwd) ? dirname(src_path) : abspath(String(cwd))
-    src_label = basename(src_path)
+  if code === nothing && (isempty(path) || !isfile(path))
+    prob = isempty(path) ? "No OpenSCAD source was provided." : "There's no file at $(path)."
+    return (ok=false, path=out_abs, messages=ScadMessage[], problem=prob)
   end
 
   mkpath(dirname(out_abs))
@@ -823,10 +846,23 @@ function export_model(out_path::AbstractString;
   part_ext = isempty(ext) ? "." * format_ext(fmt) : ext
   part_out = joinpath(dirname(out_abs), ".ladder_export_$(getpid())_$(id)$(part_ext)")
   said_tmp = joinpath(tempdir(), "ladder_export_$(getpid())_$(id).stderr.txt")
-  deps_tmp = joinpath(tempdir(), "ladder_export_$(getpid())_$(id).deps.d")
+  tmp_src = ""
 
   try
-    args = compile_args(src_path, part_out, deps_tmp;
+    local src_path::String, work_dir::String, src_label::String
+    if code !== nothing
+      tmp_src = joinpath(tempdir(), "ladder_export_$(getpid())_$(id).scad")
+      write(tmp_src, code)
+      src_path = tmp_src
+      work_dir = isempty(cwd) ? (isempty(path) ? "" : dirname(abspath(String(path)))) : abspath(String(cwd))
+      src_label = isempty(path) ? "inline.scad" : basename(String(path))
+    else
+      src_path = abspath(String(path))
+      work_dir = isempty(cwd) ? dirname(src_path) : abspath(String(cwd))
+      src_label = basename(src_path)
+    end
+
+    args = compile_args(src_path, part_out, "";
                         format=fmt, overrides=overrides, manifold=supports_manifold(cli))
     cmd = build_cmd(cli, args, work_dir)
     proc = try
@@ -850,9 +886,14 @@ function export_model(out_path::AbstractString;
       end
       sleep(0.02)
     end
-    wait_end = time()
-    while timed_out && !process_exited(proc) && time() - wait_end < 1.0
-      sleep(0.01)
+    if timed_out
+      wait_end = time()
+      while !process_exited(proc) && time() - wait_end < 1.0
+        sleep(0.01)
+      end
+      if !process_exited(proc)
+        try kill(proc, Base.SIGKILL) catch end
+      end
     end
 
     said = isfile(said_tmp) ? read(said_tmp, String) : ""
@@ -882,6 +923,5 @@ function export_model(out_path::AbstractString;
     isempty(tmp_src) || rm(tmp_src; force=true)
     rm(part_out; force=true)
     rm(said_tmp; force=true)
-    rm(deps_tmp; force=true)
   end
 end
