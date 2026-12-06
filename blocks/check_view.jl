@@ -436,7 +436,8 @@ describe_dots(v::CheckView) = begin
   across = max(1, floor(Int, num(editor(v).width - 280px) / num(CHECK_DOT + 6px)))
   rows = [Row(Alignment.Center, dots[i:min(i + across - 1, end)]...) for i in 1:across:length(dots)]
   words = check_words(rs) * (!isempty(rs) && ishovered(v) ? ". Click to see each one." : "")
-  Row(width(grow=grow), Alignment.Center, padding(0px, 4px), child_gap=4px, name="Check",
+  # Each dot has 3px of room of its own, so the first one is 12px in, as the icon of the open block's top is
+  Row(width(grow=grow), Alignment.Center, padding(9px, 6px), child_gap=4px, name="Check",
       (isempty(rows) ? () : (Column(Alignment.Start, rows...),))...,
       Box(width(grow=grow), Alignment.Start, padding(0px, 0px, 0px, 6px), label(words, 13px, color=colours.dim)))
 end

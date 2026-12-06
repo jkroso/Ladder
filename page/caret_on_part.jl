@@ -3,6 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus tabstop tabbed! scene
 @use "../markdown" MATTER TOML_MATTER MATH
+@use Colors: RGBA
 @use "../blocks/columns" => Columns
 @use "../base" exports...
 @use "../blocks/sketch_view" exports...
@@ -33,7 +34,7 @@ export nodes_in
 #   - A drag of the handle of six dots in the margin beside it moves it: see
 #     `handle_lines` in code_thing.jl.
 
-"Make the part of the page that the caret is on as a whole glow a little round its edge. The page's text is at `ui`."
+"Give the part of the page that the caret is on as a whole a little shadow round its edge. The page's text is at `ui`."
 ring_part(ctx, e, ui) = begin
   b = e.buf
   w = window_of(e)
@@ -51,12 +52,15 @@ ring_part(ctx, e, ui) = begin
   top, high = num(ui.top + it.top) + 1, max(4.0, num(it.tall) - 2)
   # What a live block shows starts LIVE_GAP under the top of its room and ends LIVE_GAP over its bottom
   it.content isa Live && ((top, high) = (num(ui.top + it.top + LIVE_GAP), num(it.tall - 2LIVE_GAP)))
-  glow_box(ctx, num(ui.left + across), top, num(wide), high, PICK_ROUND, tint(colours.accent, PICK_GLOW); blur=PICK_BLUR)
+  shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
+  shadow_box(ctx, num(ui.left + across), top, num(wide), high, PICK_ROUND, shade; blur=PICK_BLUR, fall=PICK_FALL)
 end
 
-const PICK_ROUND = 8.0   # px, the radius of the corners of the light round a part that the caret is on
-const PICK_BLUR = 12.0   # px, how far that light fades out
-const PICK_GLOW = 0.5    # how much of the accent colour it has at the part's edge
+const PICK_ROUND = 8.0        # px, the radius of the corners of the shadow round a part that the caret is on
+const PICK_BLUR = 8.0         # px, how far that shadow fades out
+const PICK_FALL = 2.0         # px, how far down it falls
+const PICK_SHADE = 0.14       # how dark it is at the part's edge on a light page
+const PICK_DARK_SHADE = 0.4   # and on a dark page
 
 "The part of a component that takes the keys when the component has the keyboard, or nothing for a node that has none"
 keyboard_part(node) = nothing
