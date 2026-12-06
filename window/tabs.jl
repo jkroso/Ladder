@@ -365,9 +365,10 @@ end
 """
 Open a new tab, at the bottom of the tabs, on the folder of the page that
 shows: the folder that a file is in, or the folder whose page it is. A folder
-that has a tab already shows in its own tab. A page with no folder on the
-disk, like a web page, gets an empty new tab and the file finder, to find the
-file to show in it. A new tab that shows already stays.
+that has a tab already shows in its own tab. A page with no folder of your own,
+like a web page or a page of a site's viewer such as x.com's, gets an empty new
+tab and the file finder, to find the file to show in it. A new tab that shows
+already stays.
 """
 new_tab!(e) = begin
   e = top_editor(e)
@@ -389,10 +390,14 @@ new_tab!(e) = begin
   e
 end
 
-"The folder on the disk that a new tab opens on, from the page that shows: see `new_tab!`. It's nothing for a page with none."
+"""
+The folder on the disk that a new tab opens on, from the page that shows: see
+`new_tab!`. It's nothing for a page with none, and for a web page: its file and
+folder in the browser folder are the site's, not yours.
+"""
 new_tab_folder(e) = begin
   path = e.buf.path
-  (isempty(path) || isremote(path)) && return nothing
+  (isempty(path) || isremote(path) || in_browser(path)) && return nothing
   folder = isdir(path) ? path : dirname(path)
   isdir(folder) ? folder : nothing
 end

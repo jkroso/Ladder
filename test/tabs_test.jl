@@ -402,6 +402,34 @@ end
   @test !(e in K.editors)
 end
 
+@testset "⌘T on a web page, or on the page of a site's folder like x.com's, opens an empty new tab with the finder" begin
+  was = K.BROWSER_FOLDER[]
+  browser = K.BROWSER_FOLDER[] = mktempdir(dir)
+  site = mkpath(joinpath(browser, "example.com"))
+  page = joinpath(site, "guide.md")
+  write(page, "# Guide\n\nSome words.\n")
+  e, w, f = window("a.md")
+  try
+    # The folder of a web page is the site's folder in ~/web, not a folder of your own, so no folder opens
+    K.open!(e, page); frames(w)
+    key(w, Keys.t, cmd); frames(w)
+    @test K.new_tab(e) && K.nofile(e) && e.popup == :finder && K.tab_rows(e)[end] == ""
+    e.popup = :none
+    key(w, Keys.w, cmd); frames(w)
+    @test !K.new_tab(e)
+    # A site with a viewer of its own, like x.com, shows its pages as folders of the site's folder. Such a
+    # folder has a tab already, so ⌘T used to show that same tab, and nothing seemed to happen.
+    K.open!(e, site); frames(w)
+    @test e.buf.path == site && K.has_tab(e, site)
+    key(w, Keys.t, cmd); frames(w)
+    @test K.new_tab(e) && K.nofile(e) && e.popup == :finder && K.tab_rows(e)[end] == ""
+    e.popup = :none
+  finally
+    K.BROWSER_FOLDER[] = was
+    close(w)
+  end
+end
+
 @testset "⌥Tab drops a list of all the tabs down, to go to one" begin
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "b.md", "c.md", "a.md")
