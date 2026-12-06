@@ -1,0 +1,196 @@
+# Tests for the menu of a folder's page, for a right-click where no row is:
+# under the rows, on the folder's name, or beside the page. See "the menu of
+# the folder" in folders/folder_table.jl. Run them with
+# `test/hot test/folder_blank_menu_test.jl`. They right-click, type and press
+# keys in a window that isn't on the screen, so the menu is the one that
+# Ladder draws, not the Mac's own.
+
+@use Test: @test, @testset
+@use "../main" => K
+@use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey
+@use "github.com/jkroso/UI.jl"...
+@use "./drive" drive middle
+
+const dir = mktempdir()
+K.SETTINGS_FILE[] = joinpath(dir, "settings")
+K.Folders.FILE[] = joinpath(dir, "home-list")
+K.Folders.PAGE[] = () -> joinpath(dir, "ignored-files.md")
+const trashed = String[]
+K.trasher[] = path -> (push!(trashed, path); rm(path; recursive=true); true)
+
+const folder = mkpath(joinpath(dir, "examples"))
+file(name) = joinpath(folder, name)
+write(file("deck.md"), "# Deck\n")
+write(file("garage.beam"), "beam\n")
+write(file("portal.beam"), "beam\n")
+write(file(".secret"), "hidden\n")
+# The oldest first, so the table, which puts the newest at the top, has portal.beam at the top
+for (i, name) in enumerate(["deck.md", "garage.beam", "portal.beam", ".secret"])
+  t = time() - 3600 * (10 - i)
+  run(`touch -m -t $(Libc.strftime("%Y%m%d%H%M.%S", t)) $(file(name))`)
+end
+
+const e = K.build_editor(folder)
+K.open!(e, folder)   # a folder opens on its newest page, and these tests want the folder's own page with its table
+e.panel && K.toggle_panel!(e)
+const w = Window(e, size=(1100px, 760px))
+const (; frames, at, click, typed, key) = drive(w, frames=3, pressed=1, latest=true)
+frames()
+
+const t = e.nodes[(:folder_table, folder)]
+"The menu that Ladder drew, or nothing"
+menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
+"Choose the item called `name` in the menu that Ladder drew, with ↓ and Return"
+choose(name) = (m = menu(); foreach(_ -> key(Keys.down), 1:findfirst(==(name), m.items)); key(Keys.enter))
+right_click(place) = (at(place); onkey(w, KeyPress{Keys.mouse_right}(0, w)); frames())
+"The row of the table for the file `name`"
+row(name) = t.rows[(:item, file(name))]
+"A place under the rows of the table, where nothing is"
+under_rows() = (r = rect(t); (K.num(r.left) + 200, K.num(r.top) + K.num(r.height) + 120))
+"The names of the rows that the table shows, from the top"
+shown() = basename.(t.shown)
+renaming() = K.renaming(e, :table)
+
+const ITEMS = ["New Page", "New Folder", "New File", "New Terminal", "New Agent Session",
+               "Sort By  ›", "Show Hidden Files", "Copy Path", "Show in Finder", "Add to Favourites"]
+
+@testset "a right-click under the rows shows the menu of the folder" begin
+  @test e.buf.path == folder && shown() == ["portal.beam", "garage.beam", "deck.md"]
+  right_click(under_rows())
+  @test menu() !== nothing
+  @test menu().items == ITEMS
+  key(Keys.escape)
+  @test menu() === nothing
+end
+
+@testset "so does a right-click on the folder's name, or beside the page" begin
+  page = e.nodes[(:folder_page, folder)]
+  right_click((K.num(rect(page).left) + 60, K.num(rect(page).top) + 20))
+  @test menu() !== nothing && menu().items == ITEMS
+  key(Keys.escape)
+  right_click((40, 400))
+  @test menu() !== nothing && menu().items == ITEMS
+  key(Keys.escape)
+end
+
+@testset "a right-click on a row still shows the menu of its file" begin
+  right_click(middle(row("deck.md")))
+  @test menu() !== nothing && menu().items[1] == "Open in New Window"
+  key(Keys.escape)
+end
+
+@testset "a right-click under the rows lets go of the rows that are chosen" begin
+  click(middle(row("deck.md")), Keys.cmd)
+  @test t.chosen == Set([file("deck.md")])
+  right_click(under_rows())
+  @test isempty(t.chosen)
+  key(Keys.escape)
+end
+
+@testset "New Folder makes a folder, with a text field on its name in its row" begin
+  right_click(under_rows())
+  choose("New Folder")
+  @test isdir(file("Untitled"))
+  @test renaming() == file("Untitled") && w.focus === K.renamer(e)
+  # The new folder is the newest, so its row is at the top
+  @test first(shown()) == "Untitled"
+  typed("Plans")
+  key(Keys.enter)
+  @test renaming() == ""
+  @test isdir(file("Plans")) && !ispath(file("Untitled"))
+  # The folder's page still shows, with the keyboard
+  @test e.buf.path == folder && w.focus === e
+  frames()
+  @test "Plans" in shown()
+end
+
+@testset "New Page makes a page, with a text field on its name, and the folder's page stays" begin
+  right_click(under_rows())
+  choose("New Page")
+  @test isfile(file("Untitled.md"))
+  @test renaming() == file("Untitled.md")
+  # Only the name is selected, not its ending
+  @test (K.renamer(e).anchor, K.renamer(e).cursor) == (0, length("Untitled"))
+  typed("Ideas")
+  key(Keys.enter)
+  @test isfile(file("Ideas.md")) && !ispath(file("Untitled.md"))
+  @test e.buf.path == folder
+end
+
+@testset "New File makes a file with no ending, so the name that's typed is the whole name" begin
+  right_click(under_rows())
+  choose("New File")
+  @test isfile(file("Untitled"))
+  @test renaming() == file("Untitled")
+  typed("data.csv")
+  key(Keys.enter)
+  @test isfile(file("data.csv")) && !ispath(file("Untitled")) && !ispath(file("data.csv.md"))
+  @test e.buf.path == folder
+end
+
+@testset "esc leaves a new folder with the name Untitled, and the next new one is Untitled 2" begin
+  right_click(under_rows())
+  choose("New Folder")
+  key(Keys.escape)
+  @test renaming() == "" && isdir(file("Untitled"))
+  right_click(under_rows())
+  choose("New Folder")
+  @test renaming() == file("Untitled 2")
+  key(Keys.escape)
+end
+
+@testset "Sort By sorts the rows, and has a tick by the way they're sorted now" begin
+  right_click(under_rows())
+  choose("Sort By  ›")
+  # The table puts the newest first when it opens
+  @test menu().items == ["Name", "Kind", "Size", "✓ Date Modified"]
+  choose("Name")
+  frames()
+  @test (t.sort, t.desc) == (:name, false)
+  @test shown() == ["data.csv", "deck.md", "garage.beam", "Ideas.md", "Plans", "portal.beam", "Untitled", "Untitled 2"]
+  right_click(under_rows())
+  choose("Sort By  ›")
+  @test menu().items == ["✓ Name", "Kind", "Size", "Date Modified"]
+  # The largest first, as the Finder sorts by size
+  choose("Size")
+  @test (t.sort, t.desc) == (:size, true)
+  right_click(under_rows())
+  choose("Sort By  ›")
+  choose("Date Modified")
+  @test (t.sort, t.desc) == (:when, true)
+end
+
+@testset "Show Hidden Files shows the hidden files, with a tick, and hides them again" begin
+  @test !e.hidden && !(".secret" in shown())
+  right_click(under_rows())
+  choose("Show Hidden Files")
+  frames()
+  @test e.hidden && ".secret" in shown()
+  right_click(under_rows())
+  @test "✓ Show Hidden Files" in menu().items
+  choose("✓ Show Hidden Files")
+  frames()
+  @test !e.hidden && !(".secret" in shown())
+end
+
+@testset "Add to Favourites makes the folder a favourite, and the menu then takes it off" begin
+  right_click(under_rows())
+  choose("Add to Favourites")
+  @test K.Folders.isfavourite(folder)
+  right_click(under_rows())
+  @test "Remove from Favourites" in menu().items
+  choose("Remove from Favourites")
+  @test !K.Folders.isfavourite(folder)
+end
+
+@testset "a new folder shows when the table shows fewer rows" begin
+  # Only the rows whose names have "deck" show
+  K.folder_field!(t, :name).text = "deck"
+  frames()
+  @test shown() == ["deck.md"]
+  right_click(under_rows())
+  choose("New Folder")
+  @test renaming() == file("Untitled 3")
+  @test "Untitled 3" in shown()
+  key(Keys.escape)
+end

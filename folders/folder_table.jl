@@ -16,9 +16,10 @@
 # keeps what's typed, and esc puts back what the column had.
 #
 # A click on a folder opens it in the page, and a click on a file shows it. A
-# right-click shows the menu of the folder or the file. Its Rename puts a text
-# field with the name in the row, as the sidebar does. The folder is read
-# again each second, so a new file gets its row.
+# right-click on a row shows the menu of the folder or the file. Its Rename puts a text
+# field with the name in the row, as the sidebar does. A right-click where no
+# row is shows the menu of the table's own folder: see "the menu of the folder".
+# The folder is read again each second, so a new file gets its row.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -35,7 +36,7 @@
 @use Dates: Dates, Date, Day
 @use "../base" exports...
 @use "../additions" exports...
-@use "../window/showed_before" ignored_shown in_tab!
+@use "../window/showed_before" ignored_shown in_tab! hidden!
 
 @use "../flow" rows
 export FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind, FOLDER_COLUMNS, FOLDER_HEADS,
@@ -857,19 +858,112 @@ end
 A right-click on a row shows the menu of its folder or file, where Rename puts
 a text field with its name in the row. On one of several rows that are
 chosen, it shows the menu for them all. On a row that isn't chosen, it
-chooses none.
+chooses none. Where no row is, it chooses none and shows the menu of the
+folder itself: see "the menu of the folder".
 """
 onkey(t::FolderTable, ev::KeyPress{Keys.mouse_right}) = begin
   e, w = editor(t), ev.window
   path = row_at(t, w.mouse)
-  isempty(path) && return nothing
   was = renaming(e, :table)
   end_table_rename!(e)
   # The one that was renamed may have another path now, so a right-click on its field only gives it the name
-  was == path && return handled
-  path in t.chosen || empty!(t.chosen)
-  length(t.chosen) > 1 ? chosen_menu!(t, w) : file_menu!(e, w, path; at=:table)
+  !isempty(path) && was == path && return handled
+  if isempty(path)
+    # The chosen rows go, as a click there makes them go, and the page has the keyboard again
+    empty!(t.chosen)
+    w.focus === t && focus(e)
+    table_menu!(t, w)
+  else
+    path in t.chosen || empty!(t.chosen)
+    length(t.chosen) > 1 ? chosen_menu!(t, w) : file_menu!(e, w, path; at=:table)
+  end
   handled
+end
+
+# --- the menu of the folder ---
+#
+# A right-click where no row is, under the rows, on the folder's name or
+# beside the page, shows the menu of the folder itself. New Page, New Folder
+# and New File make one in the folder, and its row shows its name as a text
+# field, to type the name it should have, as the Finder's New Folder does. The
+# folder's page stays. New Terminal and New Agent Session show the new one at
+# once, as they do from the sidebar. The menu also sorts the rows, shows the
+# hidden files, copies the folder's path, shows it in the Finder and makes it
+# a favourite.
+
+"The ways to sort a folder's table, as its menu names them: the column, and true when the largest or the newest comes first, as in the Finder"
+const TABLE_SORTS = ["Name" => (:name, false), "Kind" => (:kind, false), "Size" => (:size, true), "Date Modified" => (:when, true)]
+
+"The items of the menu of the folder of the table `t`, as `system_menu` takes them. \"-\" is a line between two groups."
+table_menu(t::FolderTable) = Any["New Page", "New Folder", "New File", "New Terminal", "New Agent Session", "-",
+                                 "Sort By" => first.(TABLE_SORTS), "Show Hidden Files", "-",
+                                 "Copy Path", "Show in Finder", "-", favourite_item(t.path)]
+
+"""
+Show the menu of the folder of the table `t`. The way that the rows are
+sorted has a tick, and so has Show Hidden Files while they show.
+"""
+table_menu!(t::FolderTable, w) = begin
+  e = editor(t)
+  items = table_menu(t)
+  sorts = findfirst(x -> x isa Pair, items)
+  hidden = findfirst(==("Show Hidden Files"), items)
+  act(i, j=0) = begin
+    name = items[i] isa Pair ? first(items[i]) : items[i]
+    name == "New Page" ? table_new!(t, :page) :
+    name == "New Folder" ? table_new!(t, :folder) :
+    name == "New File" ? table_new!(t, :file) :
+    name == "Sort By" ? table_sort!(t, j) :
+    name == "Show Hidden Files" ? hidden!(e, !e.hidden) :
+    file_act!(e, t.path, name)
+    nothing
+  end
+  on = findfirst(s -> last(s)[1] == t.sort, TABLE_SORTS)
+  ticked = Any[]
+  on === nothing || push!(ticked, (sorts, on))
+  e.hidden && push!(ticked, (hidden,))
+  system_menu(w, items, act; ticked) || drawn_menu!(w, items, act; ticked)
+  nothing
+end
+
+"Sort the rows of the table `t` in the way that is `j`th in `TABLE_SORTS`"
+table_sort!(t::FolderTable, j) = begin
+  j in eachindex(TABLE_SORTS) || return
+  t.sort, t.desc = last(TABLE_SORTS[j])
+  redraw_in!(t, 0)
+  nothing
+end
+
+"""
+Make a new page, folder or file in the folder of the table `t`, as `kind`
+says: `:page`, `:folder` or `:file`. A page is Untitled.md. A file is Untitled,
+with no ending, so the name that's typed is all of its name, like data.csv.
+Its row shows its name as a text field, to type the name it should have.
+"""
+table_new!(t::FolderTable, kind::Symbol) = begin
+  e = editor(t)
+  path = free_path(e, t.path, "Untitled", kind == :page ? ".md" : "")
+  try kind == :folder ? mkdir(path) : touch(path) catch; return end   # the disk said no
+  # The table reads the folder at once, so the new row is there for its text field, and the sidebar lists it too
+  t.read = 0.0
+  folder_items!(e, t)
+  list_files!(e)
+  show_row!(t, path)
+  rename!(e, path, at=:table, new=kind)
+  nothing
+end
+
+"""
+Make the row of the table `t` for `path` show: take away what's typed in the
+menus of the columns when they leave it out, and show every row when it's
+past the first ones.
+"""
+show_row!(t::FolderTable, path) = begin
+  at() = findfirst(it -> it.path == path, folder_view_items(t))
+  at() === nothing && clear_filters!(t)
+  i = at()
+  i !== nothing && i > FOLDER_ROWS_FIRST && (t.every = true)
+  nothing
 end
 
 # --- moving rows ---
@@ -1061,6 +1155,8 @@ end
 onkey(v::FolderPage, ev::KeyPress{Keys.mouse_left}) = onkey(folder_table!(editor(v), v, v.path), ev)
 onmouse(v::FolderPage, ev::MouseMove) = onmouse(folder_table!(editor(v), v, v.path), ev)
 onkey(v::FolderPage, ev::KeyRelease{Keys.mouse_left}) = onkey(folder_table!(editor(v), v, v.path), ev)
+# A right-click on the folder's name, or under the rows, shows the menu of the folder: see "the menu of the folder"
+onkey(v::FolderPage, ev::KeyPress{Keys.mouse_right}) = onkey(folder_table!(editor(v), v, v.path), ev)
 
 cursor(::FolderPage) = :arrow
 

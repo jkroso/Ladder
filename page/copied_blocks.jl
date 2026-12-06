@@ -216,6 +216,8 @@ onkey(p::Page, ev::KeyPress{Keys.mouse_left}) = begin
   done
 end
 onkey(p::Page, ev::KeyRelease{Keys.mouse_left}) = (t = side_table(editor(p)); t === nothing ? (end_band!(editor(p)) ? handled : nothing) : onkey(t, ev))
+# A right-click beside a folder's table, on the folder's name or under the rows shows the menu of the folder. On any other page it's the page's menu.
+onkey(p::Page, ev::KeyPress{Keys.mouse_right}) = (t = side_table(editor(p)); t === nothing ? nothing : onkey(t, ev))
 onmouse(d::Document, ev::MouseMove) = begin
   e = editor(d)
   Base.invokelatest(hover_check!, e, ev.position)
