@@ -602,6 +602,7 @@ end
   lang::String = FILTER                    # filter, or load for a block that loads its rows from a server or a file
   job::Any = nothing                       # a load from a server that hasn't ended: a function that gives nothing until it has, then how it went
   asked::Any = nothing                     # the address and the key that the block last asked its server with
+  since::Float64 = 0.0                     # when it last asked its server, or 0 when it hasn't since the page opened
   changed::Float64 = 0.0                   # when the block's lines last changed
   said::String = ""                        # what came of the last load, in words
   failed::Bool = false                     # true when that went wrong

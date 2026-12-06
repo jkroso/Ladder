@@ -12,16 +12,21 @@
 #
 # `from` is a CSV, TSV or JSON file, as a filter's is, or a web address. A
 # file loads again by itself when it changes. A server is asked for its rows
-# when the page opens, and again when you click Refresh. When the address
-# changes, it's asked once the address has stayed the same for a second.
+# the first time the block shows them, and again when you click Refresh. When
+# the address changes, it's asked once the address has stayed the same for a
+# second.
+#
+# Ladder keeps the rows that each address last gave. A page that opens shows
+# them, and doesn't ask the server again. A `refresh` line, like `refresh:
+# every hour` or `refresh: daily`, asks again when the rows are older than
+# that, both when the page opens and while it stays open.
 #
 # `key` names a password in the Keychain, as a save block's does. `as` says
 # what kind of file the server sends: csv, tsv or json. Without it, the server
 # says, or else its first character does: { or [ is JSON.
 #
-# Ladder keeps a copy of the last rows that each address gave, in the Mac's
-# caches. The block shows the copy while it waits, and when the server can't
-# be reached. The line under the top of the block says when the rows came,
+# Ladder keeps that copy in the Mac's caches. The block shows it while it
+# waits, and when the server can't be reached. The line under the top of the block says when the rows came,
 # or why they didn't.
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -39,7 +44,8 @@ export LOAD_CACHE, LOAD_WAIT, load_dir, load_stem, load_copy, isload_copy, load_
        load_problem, LOAD_SCRIPT, get_rows, LOAD_GETTER, load_online, load_rows!, when_words,
        kept_words, load_ext, sentence, loaded!, load_tick!, load_note, load_line, ask_load_key!,
        picks_file, load_start, load_picker, picker_words, picker_section, toggle_picker!,
-       pick_tick!, LoadBlock, QueryBlock, error_words, file_start, first_table, lists_file
+       pick_tick!, LoadBlock, QueryBlock, error_words, file_start, first_table, lists_file,
+       line_value, refresh_seconds, load_every, load_due
 
 push!(BLOCK_ICONS, "cloud-arrow-down", "file-earmark-arrow-down", "arrow-clockwise")
 
@@ -68,6 +74,48 @@ load_url(v::FilterView) = v.lang == LOAD && Saves.isurl(v.spec.from) ? String(st
 "The name of the Keychain's key that the load block `v` sends, or \"\""
 load_key(v::FilterView) = String(strip(Saves.query(v.lines).key))
 
+"The value of the first of `lines` that starts with `name` and a colon, or \"\""
+line_value(lines, name) = begin
+  for line in lines
+    x = Saves.named(line)
+    x !== nothing && x[1] == name && return x[2]
+  end
+  ""
+end
+
+"The seconds in each unit of time that a `refresh` line can name"
+const SPANS = Dict("minute" => 60, "min" => 60, "hour" => 3600, "hr" => 3600, "day" => 86400, "week" => 604800)
+"And the words that name one of them by itself"
+const EVERY = Dict("hourly" => 3600, "daily" => 86400, "weekly" => 604800)
+
+"""
+How many seconds the words of a `refresh` line give, like `every hour`, `every
+30 minutes`, `2 days` or `daily`. It's Inf for `never` and for no words, and
+nothing for words that give no time.
+"""
+refresh_seconds(words) = begin
+  w = lowercase(strip(words))
+  w in ("", "never", "no", "off") && return Inf
+  haskey(EVERY, w) && return Float64(EVERY[w])
+  m = match(r"^(?:every\s+)?(\d+(?:\.\d+)?)?\s*(minute|min|hour|hr|day|week)s?$", w)
+  m === nothing && return nothing
+  (m[1] === nothing ? 1.0 : parse(Float64, m[1])) * SPANS[m[2]]
+end
+
+"How old, in seconds, the rows of the load block `v` can get before it asks its server again by itself: Inf when it has no `refresh` line"
+load_every(v::FilterView) = something(refresh_seconds(line_value(v.lines, "refresh")), Inf)
+
+"""
+True when the load block `v` should ask its server again by itself: its
+`refresh` line gives a time, and the rows in `copy` are older than that. It
+asks once in that time, so a server that can't be reached isn't asked again
+and again. With no `copy`, the time counts from when it last asked.
+"""
+load_due(v::FilterView, copy) = begin
+  every = load_every(v)
+  isfinite(every) && time() - v.since >= every && (isempty(copy) || time() - mtime(copy) >= every)
+end
+
 "Why the load block `v` can't ask its server, or \"\""
 load_problem(v::FilterView) = begin
   url, key = load_url(v), load_key(v)
@@ -75,6 +123,9 @@ load_problem(v::FilterView) = begin
     return "Ladder sends a key only to an address that starts with https://, so that no one on the way can read it."
   as = lowercase(strip(Saves.query(v.lines).as))
   isempty(as) || as in ("csv", "tsv", "json") || return "Ladder reads rows as csv, tsv or json, so “as: $(as)” has to be one of those."
+  every = line_value(v.lines, "refresh")
+  refresh_seconds(every) === nothing &&
+    return "Ladder can't tell how often “refresh: $(every)” is. Write a time, like “refresh: every hour” or “refresh: daily”."
   ""
 end
 
@@ -120,7 +171,7 @@ load_rows!(v::FilterView) = begin
   url = load_url(v)
   (v.job === nothing && !isempty(url) && isempty(load_problem(v))) || return v
   key = load_key(v)
-  v.asked = (url, key)
+  v.asked, v.since = (url, key), time()
   v.said, v.failed, v.nokey = "Loading the rows from $(Saves.host(url))…", false, false
   v.job = LOAD_GETTER[](url, key, tempname())
   v
@@ -181,9 +232,11 @@ end
 
 """
 What a load block does in each frame. It looks at the copy of its rows, so a
-new copy shows. When rows that it asked for have come, it keeps them. When it
-hasn't asked its server since the page opened, it asks. When its address or
-its key has changed, it asks once they have stayed the same for LOAD_WAIT.
+new copy shows. When rows that it asked for have come, it keeps them. When the
+page has just opened, it shows the copy, and asks its server only when it has
+no copy, or when the copy is older than its `refresh` line lets it get. When
+its address or its key has changed, it asks once they have stayed the same for
+LOAD_WAIT.
 """
 load_tick!(v::FilterView) = begin
   url = load_url(v)
@@ -195,8 +248,15 @@ load_tick!(v::FilterView) = begin
     heard === nothing || (v.job = nothing; loaded!(v, heard))
     return v
   end
-  v.asked == (url, load_key(v)) && return v
-  v.asked !== nothing && time() - v.changed < LOAD_WAIT && return v
+  now = (url, load_key(v))
+  if v.asked === nothing
+    # The page has just opened. The rows that the address gave before are enough, unless they're too old.
+    !isempty(copy) && !load_due(v, copy) && (v.asked = now; return v)
+  elseif v.asked == now
+    load_due(v, copy) || return v
+  elseif time() - v.changed < LOAD_WAIT
+    return v
+  end
   load_online(v) && load_rows!(v)
   v
 end

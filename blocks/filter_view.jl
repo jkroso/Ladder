@@ -34,6 +34,10 @@
 # CSV file, or a JSON file that has each thing as the file had it, when the
 # rows came from a JSON file. Ladder reads a file once, and again when it
 # changes on the disk.
+#
+# The chevron at the left of the top hides the rows, and the block shows only
+# its top. Its lines then have `collapsed: yes`, so the page keeps it that way.
+# A load block that went wrong still says why under its top.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -62,7 +66,7 @@ export CHIP_H, HIDDEN_KEY, KIND_KEY, FilterKind, KindMenu, KindPick, column_kind
        filter_found, filter_grid, filter_html, filter_page_table, filter_shown!, filter_subset,
        filter_table, filter_values, filter_widths!, has_field, json_cell, json_cells!, json_filter_rows,
        json_first_list, json_line, json_table, json_things, no_rows, page_filter_rows, union_filter_rows, rows_to_show,
-       save_name, save_rows
+       save_name, save_rows, iscollapsed, toggle_collapsed!
 
 const FILTER_ROWS = 30              # the rows that a filter shows until you ask for the rest
 const FILTER_COLUMNS = 60           # the most columns that the things of a JSON file make
@@ -70,7 +74,7 @@ const FILTER_KEY = :filter_column   # the key of the menu of a filter's column
 const HIDDEN_KEY = :filter_hidden   # the key of the list of a filter's hidden columns
 const KIND_KEY = :filter_kind       # the key of the list of the kinds of condition, under the drop-down of a column's menu
 const CHIP_H = 24px                 # how tall a condition is, at the top of a filter
-push!(BLOCK_ICONS, "funnel", "x", "download", "eye-slash", "eye", "plus", "chevron-down", "check")
+push!(BLOCK_ICONS, "funnel", "x", "download", "eye-slash", "eye", "plus", "chevron-down", "chevron-right", "check")
 
 "No rows, and why"
 no_rows(problem; name="", path="") = FilterRows(Vector{String}[], Bool[], Any[], name, path, false, problem)
@@ -742,6 +746,19 @@ table look like one thing.
 """
 filter_bar(parts...) = Row(width(grow=grow), height(38px), padding(6px, 0px), child_gap=2px, Alignment.Center, parts...)
 
+"True when the block `v` shows only its top: its lines have `collapsed: yes`"
+iscollapsed(v::FilterView) = lowercase(line_value(v.lines, "collapsed")) in ("yes", "true", "on")
+
+"Show only the top of the block `v`, or its rows again. The `collapsed` line goes into its lines, or out of them."
+toggle_collapsed!(v::FilterView) = begin
+  f = spec_of(v)
+  shut = iscollapsed(v)
+  filter!(l -> (x = Saves.named(l); x === nothing || x[1] != "collapsed"), f.other)
+  shut || push!(f.other, "collapsed: yes")
+  filter_write!(v, f)
+  v
+end
+
 "How many rows the table of `v` shows, of the `n` that meet its conditions"
 rows_to_show(v::FilterView, n) = v.whole ? n : min(n, FILTER_ROWS)
 
@@ -755,10 +772,14 @@ describe(v::FilterView) = begin
     hidden = s !== nothing && !isempty(v.spec.show) && length(s.columns) < length(d.rows[1]) ?
       (Box(width(6px)), block_part!(() -> FilterChip(of=v, k=0), v, (:chip, 0))) : ()
     icon = query ? "database" : !load ? "funnel" : isempty(url) ? "file-earmark-arrow-down" : "cloud-arrow-down"
+    shut = iscollapsed(v)
+    fold = block_button!(v, :collapse, :collapse, icon=shut ? "chevron-right" : "chevron-down", tip=shut ? "Show the rows" : "Hide the rows")
+    kept = isempty(url) ? "" : load_copy(url)
+    came = isempty(kept) ? "" : "The rows came at $(when_words(mtime(kept))). "
     refresh = isempty(url) ? () : (block_button!(v, :refresh, :refresh, icon="arrow-clockwise", words=v.job === nothing ? "Refresh" : "Loading…",
-                                                 tip="Ask $(Saves.host(url)) for the rows again", off=v.job !== nothing || !isempty(load_problem(v))),)
+                                                 tip="$(came)Ask $(Saves.host(url)) for the rows again", off=v.job !== nothing || !isempty(load_problem(v))),)
     save = block_button!(v, :save, :save, icon="download", words="Save", tip="Save the rows that show as a new file", off=s === nothing || isempty(s.rows))
-    left = (Box(width(6px)), Icon(icon, size=14px, color=colours.dim), Box(width(4px)),
+    left = (Box(width(2px)), fold, Icon(icon, size=14px, color=colours.dim), Box(width(4px)),
       source_button(v),
       (isempty(count) ? () : (rule(), Box(label(count, 12px, color=colours.dim))))...,
       hidden...)
@@ -767,7 +788,7 @@ describe(v::FilterView) = begin
     # The conditions go in the top, after the chip of the hidden columns, while they fit. The rest go on rows under it.
     conds = Any[block_part!(() -> FilterChip(of=v, k=k), v, (:chip, k)) for k in eachindex(v.spec.conditions)]
     room = isempty(conds) ? 0px : e.width - 2px - 12px - 2px * (length(left) + length(right)) - top_width(v, count, hidden) -
-      (isempty(v.saved) ? 0px : 6px + words_width(v.saved)) - sum(button_width, (refresh..., save))
+      (isempty(v.saved) ? 0px : 6px + words_width(v.saved)) - sum(button_width, (fold, refresh..., save))
     used, fit = 0px, 0
     for c in conds
       used + 10px + chip_width(c) > room && break   # 6px before it, and 2px each side of that
@@ -779,11 +800,14 @@ describe(v::FilterView) = begin
     # With no `from`, the picker says what to do, so there's nothing else to say
     (load || query) && isempty(strip(v.spec.from)) && return Column(block_look()..., clip=true, name="Filter", bar, picker...)
     said = load ? load_line(v) : query ? sql_lines(v) : ()
-    chips = chip_rows(e, conds[fit+1:end])
+    # A collapsed block keeps the line under its top only when that says what went wrong
+    shut && (said = load && (v.failed || !isempty(load_problem(v))) ? said : ())
+    chips = shut ? Any[] : chip_rows(e, conds[fit+1:end])
     # While the first rows from a server are on their way, or when it can't be asked, the line under the top says why
     s === nothing && return Column(block_look()..., clip=true, name="Filter", bar, picker..., said..., chips...,
                                    (v.job !== nothing && isempty(load_copy(url)) || !isempty(url) && !isempty(load_problem(v)) ? () :
                                     (block_note(d.problem),))...)
+    shut && return Column(block_look()..., clip=true, name="Filter", bar, picker..., said...)
     problems = isempty(s.problems) ? () : (Row(width(grow=grow), padding(0px, 12px, 8px, 12px), Alignment.Start,
       Box(width(grow=grow), Text(join(s.problems, " "), size=12px, family=SANS, color=colours.accent, wrap=WrapMode.words))),)
     Column(block_look()..., clip=true, name="Filter", bar, picker..., said..., chips..., problems..., filter_grid(v, d, s)...)
@@ -813,11 +837,11 @@ end
 
 """
 How wide the parts at the left of the top of the filter `v` are, without the
-gaps between them: the funnel, the source button, the count of rows and the
-chip of the hidden columns
+gaps between them and the chevron: the funnel, the source button, the count of
+rows and the chip of the hidden columns
 """
 top_width(v::FilterView, count, hidden) =
-  24px + 46px + measure(Face(SANS, "Semibold", 12px, colours.ink, false), source_words(v)) +
+  20px + 46px + measure(Face(SANS, "Semibold", 12px, colours.ink, false), source_words(v)) +
     (isempty(count) ? 0px : 9px + words_width(count)) + (isempty(hidden) ? 0px : 6px + chip_width(hidden[2]))
 
 """
@@ -1224,6 +1248,7 @@ end
 
 act!(v::FilterView, action, w) = begin
   action == :refresh && return (load_rows!(v); handled)
+  action == :collapse && return (toggle_collapsed!(v); handled)
   action == :choose && return (toggle_picker!(v); handled)
   action == :close_picker && return (v.choosing = false; handled)
   action == :key && return (ask_load_key!(v, w); handled)

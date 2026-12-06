@@ -92,6 +92,8 @@ show_block(lang, n) = begin
   view(lang, n)
 end
 button(v, key) = v.parts[(:button, key)]
+"The lines inside the `n`th block in `lang`"
+lines_of(lang, n) = (s = K.block_lines(e.buf, lang, n); e.buf.lines[s[1]+1:s[2]-1])
 "The rows that a filter or a load block shows, with the names of its columns first"
 shown(v) = (x = K.filter_shown!(v); x.subset === nothing ? [] : K.filter_table(x.data, x.subset))
 
@@ -183,6 +185,61 @@ end
   v.changed = time() - 2K.LOAD_WAIT
   frames(3)
   @test length(asks) == n + 1 && asks[end].url == "https://api.example.com/v2" && shown(v) == [["id"], ["V2"]]
+end
+
+@testset "a page that opens again shows the rows it had, and asks nothing" begin
+  n = length(asks)
+  kept = K.load_copy("https://api.example.com/orders")
+  @test !isempty(kept)
+  again = joinpath(dir, "again.md")
+  write(again, "# Again\n\n```load\nfrom: https://api.example.com/orders\n```\n\n```load\nfrom: https://api.example.com/orders\nrefresh: every hour\n```\n")
+  e2 = K.build_editor(again)
+  w2 = Window(e2, size=(1000px, 900px))
+  frames(w2, 4)
+  v = e2.nodes[(:block, K.LOAD, again, 1)]
+  @test length(asks) == n && shown(v) == [["id", "total"], ["K1", "1"]]
+  @test startswith(K.load_note(v), "Loaded from api.example.com at ") && !v.failed
+  @test startswith(v.parts[(:button, :refresh)].tip, "The rows came at ")
+  # Refresh still asks
+  answer(200, "application/json", """[{"id": "R1", "total": 2}]""")
+  drive(w2).click(middle(v.parts[(:button, :refresh)].rect)); frames(w2, 3)
+  @test length(asks) == n + 1 && shown(v) == [["id", "total"], ["R1", "2"]]
+  # With a `refresh` line, rows older than it says are asked for again: when the page opens, and while it stays open
+  r = e2.nodes[(:block, K.LOAD, again, 2)]
+  @test K.load_every(r) == 3600 && !K.load_due(r, kept)
+  kept = K.load_copy("https://api.example.com/orders")
+  run(`touch -t $(Libc.strftime("%Y%m%d%H%M.%S", time() - 3700)) $kept`)
+  @test K.load_due(r, kept)
+  r.since = 0.0
+  answer(200, "application/json", """[{"id": "R2", "total": 3}]""")
+  frames(w2, 3)
+  @test length(asks) == n + 2 && shown(r) == [["id", "total"], ["R2", "3"]]
+  # It asked once in the hour, so it doesn't ask again
+  frames(w2, 3)
+  @test length(asks) == n + 2 && !K.load_due(r, K.load_copy("https://api.example.com/orders"))
+  # How often, in words
+  @test K.refresh_seconds("every 30 minutes") == 1800 && K.refresh_seconds("daily") == 86400 &&
+        K.refresh_seconds("2 days") == 172800 && K.refresh_seconds("never") == Inf && K.refresh_seconds("soon") === nothing
+  K.write_block!(r, K.LOAD, ["from: https://api.example.com/orders", "refresh: soon"]); frames(w2, 2)
+  @test startswith(K.load_note(r), "Ladder can't tell how often “refresh: soon” is.") && r.parts[(:button, :refresh)].off
+end
+
+@testset "a collapsed block shows only its top" begin
+  v = show_block(K.LOAD, 1)
+  tall = rect(v).height
+  @test button(v, :collapse).icon == "chevron-down" && button(v, :collapse).tip == "Hide the rows"
+  click(middle(button(v, :collapse).rect)); frames(3)
+  v = view(K.LOAD, 1)
+  @test K.iscollapsed(v) && "collapsed: yes" in lines_of(K.LOAD, 1)
+  @test rect(v).height < 50px && rect(v).height < tall
+  @test button(v, :collapse).icon == "chevron-right" && button(v, :collapse).tip == "Show the rows"
+  # Its rows are still there for the filter under it
+  @test length(shown(v)) == 5 && [r[1] for r in shown(view(K.FILTER, 1))[2:end]] == ["A1", "A3", "A4"]
+  shot("load-collapsed.png")
+  click(middle(button(v, :collapse).rect)); frames(3)
+  v = view(K.LOAD, 1)
+  @test !K.iscollapsed(v) && !any(l -> startswith(l, "collapsed"), lines_of(K.LOAD, 1))
+  @test rect(v).height == tall
 end
 
 @testset "what a load block won't do" begin
