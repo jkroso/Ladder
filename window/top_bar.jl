@@ -156,15 +156,13 @@ describe(b::ToolButton) = begin
   # The dot is a node of its own, with its own tooltip and click, so the button doesn't light up under it.
   dot = b.action == :panel && waiting_dot(e) ? node!(() -> WaitDot(), e, :wait_dot) : nothing
   lit = ishovered(b) && (dot === nothing || !ishovered(dot))
-  # A button that shows and hides a panel, the sidebar or the one at the right, has no box while its panel is open.
-  # Its icon is brighter then. In agent mode the ladder's menu drops down beside the right one, and its strip is a
-  # box too, so the two boxes looked like one thing. The diff button is the same while the file shows what changed,
-  # and so is the eye before it while the agent's changes show.
-  bright = on && b.action in (:panel, :right_panel, :diff, :marks)
+  # A button that's on, like the sidebar's while the sidebar is open, has no box: its icon is brighter. In agent mode
+  # the ladder's menu drops down beside the button of the panel at the right, and its strip is a box too, so a box
+  # there looked like a part of the menu.
   box = Box(width(half ? 18px : 30px), height(half ? 14px : 28px), radius(half ? 4px : 6px), Alignment.Center, name="Button",
-            background(on && !bright ? colours.active : lit && !off(b) ? colours.hover : clear),
+            background(lit && !off(b) ? colours.hover : clear),
           busy ? Spinner(size=15px) :
-          Icon(b.icon, size=half ? 9px : 15px, color=off(b) ? colours.faint : bright ? colours.ink :
+          Icon(b.icon, size=half ? 9px : 15px, color=off(b) ? colours.faint : on ? colours.ink :
                                                      haskey(BUTTONS, b.action) && BUTTONS[b.action].strong ? colours.accent : colours.dim))
   dot === nothing && return box
   Row(Alignment.Center, box, dot)

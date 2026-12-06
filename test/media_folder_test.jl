@@ -74,6 +74,15 @@ end
   @test names() == ["notes.md", "other.md"]
 end
 
+"Every rectangle in `r`, as it was last drawn"
+flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+"The Icon that `r` was drawn from, or nothing"
+icon_of(r) = r.from isa Icon ? r.from : hasproperty(r.from, :from) && r.from.from isa Icon ? r.from.from : nothing
+"The fill of the button `b` in the top bar, and the colour of its icon, as they were last drawn"
+button_look(b) = (rs = flat(rect(b));
+                  (only(r.from.background.color for r in rs if r.from isa Container && r.from.name == "Button"),
+                   only(i.color for i in map(icon_of, rs) if i !== nothing)))
+
 @testset "the button beside the sidebar's own button shows them, and so does ⌘⇧." begin
   b = e.nodes[:hidden]
   @test rect(b) !== nothing
@@ -84,9 +93,13 @@ end
   @test r.left + r.width <= K.panel_w(e)
   @test b.icon == "eye-slash"
   shot("left-out")
+  @test button_look(b)[2] == K.colours.dim
   click(b)
   @test e.hidden && ".media" in names()
   @test b.icon == "eye"
+  # While it's on, it has no box of its own, and its icon is brighter, as the sidebar's own button's is
+  look = button_look(b)
+  @test look[1] != K.colours.active && look[2] == K.colours.ink
   @test K.tip(b) == "Leave out hidden and ignored files  ⌘⇧."
   shot("shown")
   click(b)
