@@ -329,6 +329,61 @@ onkey(t::JSONTree, ev::KeyPress{Keys.c}) = begin
   handled
 end
 
+"Where the lines `a` first differ from the lines `b`, as a place in `a`"
+change_place(a::Vector{String}, b::Vector{String}) = begin
+  isempty(a) && return (1, 0)
+  i = something(findfirst(i -> a[i] != b[i], 1:min(length(a), length(b))), min(length(a), length(b) + 1))
+  i > length(b) && return (i, 0)
+  n = 0
+  for (x, y) in zip(a[i], b[i])
+    x == y || break
+    n += 1
+  end
+  (i, n)
+end
+
+"""
+Give the steps that ⌘Z takes in the text of `b` to the view of its file, when
+that view keeps steps: see `file_view_history`. The page is about to show
+another level of the file.
+"""
+give_history!(e, b) = begin
+  o = file_object(b.path)
+  (o === nothing || Base.invokelatest(file_view_history, e, o) === nothing) && return nothing
+  whole(lines) = join(lines, "\n")
+  Base.invokelatest(file_view_history!, e, o, whole(b.lines), String[whole(s[1]) for s in b.undo], String[whole(s[1]) for s in b.redo])
+  nothing
+end
+
+"""
+Make the steps that the view of the file of `b` keeps the steps that ⌘Z takes
+in its text, which the page has just come to. The caret of a step is where
+its text differs from the text after it.
+"""
+take_history!(e, b) = begin
+  o = file_object(b.path)
+  o === nothing && return nothing
+  h = Base.invokelatest(file_view_history, e, o)
+  h === nothing && return nothing
+  text, undo, redo = h
+  now = join(b.lines, "\n")
+  # A change that the view didn't make, to the file's bytes or from outside Ladder, is one more step
+  text == now || (undo = [undo; text]; redo = String[])
+  lines(s) = String.(split(replace(s, "\r\n" => "\n"), '\n'))
+  steps(texts) = begin
+    out = Any[]
+    after = b.lines
+    for l in Iterators.reverse(map(lines, texts))
+      at = change_place(l, after)
+      pushfirst!(out, (l, at, at, stamp[] += 1, Tuple{Pos,Pos}[], false))
+      after = l
+    end
+    out
+  end
+  b.undo, b.redo = steps(undo), steps(redo)
+  nothing
+end
+
 "Show the file of the page at the level `view`: :bits, :hex, :text, or :file for the tree of a JSON file and the table of a CSV file"
 file_level!(e, view::Symbol) = begin
   b = e.buf
@@ -372,6 +427,8 @@ file_level!(e, view::Symbol) = begin
     end
   end
   caret_byte = was in (:bits, :hex) && view == :file ? byte_at(b, b.caret) : nothing
+  # The steps that ⌘Z takes stay with the file, between its text and its view
+  text_source(b) && view != :text && give_history!(e, b)
   shown = look(b.path, view)
   b.lines, b.about, b.view = shown.lines, shown.about, shown.view
   bytes_page(b) && (b.disk = shown.disk)
@@ -380,6 +437,7 @@ file_level!(e, view::Symbol) = begin
   b.saved = b.version = (stamp[] += 1)
   # A step back from the bytes to the text, or on, would put lines of one level in place of the other's
   (edits || table_text(b) || text_source(b) || bytes_page(b) || was in (:bits, :hex)) && (empty!(b.undo); empty!(b.redo))
+  text_source(b) && was != :text && take_history!(e, b)
   if table_text(b) || text_source(b)
     b.disk = copy(b.lines)
     if text_source(b)

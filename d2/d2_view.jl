@@ -386,6 +386,17 @@ shows_lock(e, o::D2File) = !writable(string(o.path))
 # Read the file again when the page comes back to the diagram from the file's text
 reload_file_view!(e, o::D2File) = (v = get(e.nodes, (:d2_file, string(o.path)), nothing); v isa D2View && read_d2!(v); nothing)
 
+# The steps that ⌘Z takes go with the file between its diagram and its text: see `file_view_history`
+file_view_history(e, o::D2File) = (v = page_view(e, o); (replace(v.code, "\r\n" => "\n"), v.undo, v.redo))
+file_view_history!(e, o::D2File, text, undo, redo) = begin
+  v = page_view(e, o)
+  v.code, v.undo, v.redo = text, undo, redo
+  nothing
+end
+
+# ⌘Z and ⇧⌘Z while the page has the keyboard and not the diagram
+page_undo!(e, o::D2File, again::Bool) = (v = get(e.nodes, (:d2_file, string(o.path)), nothing); v isa D2View && undo_d2!(v, back=!again); true)
+
 file_preview(l, o::D2File, note) = begin
   path = string(o.path)
   isfile(path) || return nothing

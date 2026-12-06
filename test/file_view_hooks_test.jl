@@ -109,6 +109,53 @@ end
   end
 end
 
+@testset "the steps that ⌘Z takes go between a file's view and its text" begin
+  StepFile = FS.File{:demosteps}
+  kept = Ref{Any}(nothing)
+  K.has_file_view(::StepFile) = true
+  K.file_view_history(e, ::StepFile) = kept[]
+  K.file_view_history!(e, ::StepFile, text, undo, redo) = (kept[] = (text, undo, redo); nothing)
+  dir = mktempdir()
+  try
+    path = joinpath(dir, "plan.demosteps")
+    write(path, "room living\nwall east\n")
+    e = K.build_editor(path)
+    @test e.buf.view == :file
+    # A view that keeps no steps gives the text none
+    K.file_level!(e, :text)
+    @test isempty(e.buf.undo) && isempty(e.buf.redo)
+    K.file_level!(e, :file)
+    @test kept[] === nothing
+
+    # The view's steps are the text's: ⌘Z puts the caret where a step's text differs from the text after it
+    kept[] = ("room living\nwall east\n", ["room\n", "room living\nwall north\n"], ["room dining\nwall east\n"])
+    K.file_level!(e, :text)
+    b = e.buf
+    @test length(b.undo) == 2 && length(b.redo) == 1
+    K.undo!(b)
+    @test b.lines == ["room living", "wall north", ""] && b.caret == (2, 5) && b.saved != b.version
+    K.undo!(b)
+    @test b.lines == ["room", ""] && b.caret == (1, 4)
+    K.redo!(b); K.redo!(b); K.redo!(b)
+    @test b.lines == ["room dining", "wall east", ""] && b.caret == (1, 5) && isempty(b.redo)
+
+    # The text's steps are the view's, with the text that the page has
+    K.edit!(b, (1, 5), (1, 11), "kitchen")
+    K.undo!(b)
+    K.file_level!(e, :file)
+    @test kept[] == ("room dining\nwall east\n", ["room\n", "room living\nwall north\n", "room living\nwall east\n"], ["room kitchen\nwall east\n"])
+    @test read(path, String) == "room dining\nwall east\n"
+
+    # A change that the view didn't make is one more step, and there's none to make again
+    write(path, "room hall\n")
+    K.file_level!(e, :text)
+    b = e.buf
+    @test length(b.undo) == 4 && isempty(b.redo) && b.undo[end][1] == ["room dining", "wall east", ""]
+  finally
+    rm(dir, recursive=true, force=true)
+  end
+end
+
 @def mutable struct DemoEmbed <: SemanticUI
   path::String = ""
   scale::String = ""

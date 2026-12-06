@@ -111,6 +111,25 @@ end
   K.file_level!(e, :file)
   @test e.buf.view == :file
 
+  # A change where it's drawn is a step that ⌘Z takes back in the file's text, and a change to the text is one in the diagram
+  empty!(v.undo); empty!(v.redo)
+  MM.change!(m, MM.editor(m).reword(m.code, :box, "web", "Storefront"))
+  frames()
+  K.file_level!(e, :text)
+  @test length(e.buf.undo) == 1 && any(l -> occursin("web: Storefront", l), e.buf.lines)
+  K.undo!(e.buf)
+  @test join(e.buf.lines, "\n") == was && occursin("web", e.buf.lines[e.buf.caret[1]])
+  K.redo!(e.buf)
+  i = findfirst(l -> occursin("web: Storefront", l), e.buf.lines)
+  K.edit!(e.buf, (i, 0), (i, 0), " ")
+  K.file_level!(e, :file); frames()
+  @test length(v.undo) == 2 && w.focus === e
+  key(Keys.z, Keys.cmd); key(Keys.z, Keys.cmd); frames()
+  @test read(path, String) == was && length(v.redo) == 2
+  key(Keys.z, Keys.cmd, Keys.shft); frames()
+  @test occursin("web: Storefront", read(path, String))
+  K.undo_d2!(v); frames()
+
   # Exports. A window that isn't on the screen has no panel to ask where, so it writes nothing.
   @test K.export_diagram!(v, :svg, w) === nothing
   svg = K.export_diagram!(v, :svg, w; dest=joinpath(tmp, "out.svg"))

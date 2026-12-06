@@ -50,7 +50,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        folder_pages!, find_object_again!, folder_preview_path,
        file_object, has_file_view, file_view_label, file_preview, file_embed, embed_names, embed_names_version, embed_tables, embed_html,
-       leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!,
+       leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
 
 "The editor of the window that `node`, a part of a page, is part of"
@@ -1082,6 +1082,23 @@ leave_file_view!(e, o) = nothing
 
 "Called after returning to `:file` from `:text`/`:hex`/`:bits` so an extension can reload edits."
 reload_file_view!(e, o) = nothing
+
+"""
+The steps that ⌘Z and ⇧⌘Z take in the `:file` view of `o`, as `(text, undo,
+redo)`, or nothing for a view that keeps none. `text` is the file's text as
+the view has it. `undo` and `redo` hold the file's text at each step, the
+nearest step last. A step down to the file's text gives them to the text, so
+⌘Z there takes back a change that the view made.
+"""
+file_view_history(e, o) = nothing
+
+"""
+Give the `:file` view of `o` the steps that ⌘Z and ⇧⌘Z take in the file's
+text, as `file_view_history` gives them, so that ⌘Z in the view takes back a
+change to the text. Called on a step from the file's text to another level,
+for a view that keeps steps.
+"""
+file_view_history!(e, o, text, undo, redo) = nothing
 
 """
 The bytes of the file of `o` that its `:file` view has selected, counted from
