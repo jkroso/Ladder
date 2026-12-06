@@ -240,6 +240,7 @@ press!(e, pos) = begin
     e.popup = :none
     e.clicked = (time(), (it.first, 0), 0)
     took(e) || focus(e)
+    clear_caret!(e)
     return
   end
   if it.content isa Live && !only_held(e, Keys.opt)
@@ -343,8 +344,13 @@ pick_clicked!(e, it::Item) = begin
   e.reveal = false
 end
 
-"True when `target` is a part of something live that the page of `e` shows, or the live thing itself: a block, or what code in a line of text made"
+"True when `target` is a part of something live that the page of `e` shows, or the live thing itself: a block, what code in a line of text made, or a node an outcome shows"
 in_live(e, target, pos) = begin
+  p = target
+  while p !== nothing && p !== e
+    p isa Shown && return true
+    p = p.parent
+  end
   for it in e.layout
     it.content isa Live && holds(it.content.node, target) && return true
   end
@@ -352,25 +358,30 @@ in_live(e, target, pos) = begin
   made !== nothing && holds(made.node, target)
 end
 
-"""
-A part of the page of `e` took a press of the mouse for itself, like a button of
-a map or a shape that's dragged. Such a part has no use for the page's caret,
-so the caret goes from the page, with any selection, as it does after Escape.
-A click on the text puts it back. Then ⌘Z of what the part changed leaves the
-page where it is: with the caret still far down the page, ⌘Z scrolled the page
-there. A part that put the caret somewhere itself keeps it there.
-"""
-ontaken(e::Editor, target, ev::KeyPress{Keys.mouse_left}) = begin
+"Take the caret and any selection off the page of `e`, as Escape does"
+clear_caret!(e) = begin
   b = e.buf
   # While a block's lines fill the window as text, the caret stays in them: see `confine!`
   (caretless(b) || b.caret != b.stood || lowered(e) !== nothing) && return nothing
-  # A part of another page that this one shows has an editor and a caret of its own
-  (editor(target) === e && in_live(e, target, ev.window.mouse)) || return nothing
   b.anchor = b.caret
   empty!(b.others)
   b.reading = true
   redraw_in!(e, 0)
   nothing
+end
+
+"""
+A part of the page of `e` took a press of the mouse for itself, like a button of
+a map, a dropdown or a shape that's dragged. Such a part has no use for the page's caret,
+so the caret goes from the page, with any selection, as it does after Escape.
+A click on the text puts it back. Then ⌘Z of what the part changed leaves the
+page where it is: with the caret still far down the page, ⌘Z scrolled the page
+there. A part that put the caret somewhere itself keeps it there.
+"""
+ontaken(e::Editor, target, ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},KeyPress{Keys.mouse_middle}}) = begin
+  # A part of another page that this one shows has an editor and a caret of its own
+  (editor(target) === e && in_live(e, target, ev.window.mouse)) || return nothing
+  clear_caret!(e)
 end
 
 """

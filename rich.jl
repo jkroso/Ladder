@@ -631,7 +631,7 @@ laid(e, text, line::Line, raw::Bool, i::Int, wide=e.width; open=nothing, tail=0p
 end
 
 "Forget every layout, after something that changes how all the text is drawn"
-restyle!(e) = (empty!(e.flows); e.reveal = true; e)
+restyle!(e) = (empty!(e.flows); e.reveal = !caretless(e.buf) || e.buf.caret != e.buf.stood; e)
 
 # --- tables ----------------------------------------------------------------------------
 #

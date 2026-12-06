@@ -13,7 +13,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause! click_starts! click_ends!
-@use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme!
+@use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme! DESCRIBING
 @use "../code/highlight" tokens left_open
 @use "./sheet" parts shown
 @use "../files/solids" solid!
@@ -157,14 +157,19 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
   one_more_frame!(e)
   state_of(e, RunningBlock).key = key
   try
-    # Kip finds a path like "./widgets.jl" from the folder of the document, and so does a relative FSPath
-    cd(isdir(docdir(e)) ? docdir(e) : pwd()) do
-      # The code runs in the page's module, with the page's other code
-      value = running_code(m -> (inline ? run_sum : run_in)(m, code, isempty(path) ? joinpath(e.folder, "untitled.md") : path), e)
-      node = inline ? present_inline(value) : present(value)
-      # Keep the amount, with its unit, so a chart can read that and not the words around it
-      inline && node === nothing && length(key) == 4 && (e.nodes[(:amount, key[2], key[3], key[4])] = value)
-      node !== nothing ? node : inline ? (said(value), false) : note(repr("text/plain", value), colours.ink)
+    # `layout!` runs inside `describe(e::Editor)`, so `DESCRIBING` holds the editor.
+    # Clearing it keeps components built inside a layout like `Box(Dropdown(...))`
+    # from being adopted by the editor instead of the `Shown` node that displays them.
+    Base.ScopedValues.with(DESCRIBING => nothing) do
+      # Kip finds a path like "./widgets.jl" from the folder of the document, and so does a relative FSPath
+      cd(isdir(docdir(e)) ? docdir(e) : pwd()) do
+        # The code runs in the page's module, with the page's other code
+        value = running_code(m -> (inline ? run_sum : run_in)(m, code, isempty(path) ? joinpath(e.folder, "untitled.md") : path), e)
+        node = inline ? present_inline(value) : present(value)
+        # Keep the amount, with its unit, so a chart can read that and not the words around it
+        inline && node === nothing && length(key) == 4 && (e.nodes[(:amount, key[2], key[3], key[4])] = value)
+        node !== nothing ? node : inline ? (said(value), false) : note(repr("text/plain", value), colours.ink)
+      end
     end
   catch err
     err = err isa LoadError ? err.error : err
@@ -219,7 +224,8 @@ describe(s::Shown) = begin
     # A diagram, a model and a video have a button that makes them fill the window. One that fills it leaves its room here empty.
     what = s.inline ? nothing : fill_what(s.value)
     what !== nothing && what[1] == :node && zoomed_node(e, s.value) && return Column(width(grow=grow), Alignment.Start, held_room(e))
-    inner = s.value isa SemanticUI ? Base.invokelatest(convert, GeometricUI, s.value) : redescribe!(detach!(s.value), t, was)
+    inner = s.value isa SemanticUI ? (adopt_part!(s, s.value); Base.invokelatest(convert, GeometricUI, s.value)) :
+      redescribe!(detach!(s.value), t, was, s)
     what === nothing || (inner = fillable(s, what, inner, wide=fill_wide(s.value)))
     # A diagram that's narrower than the page is in the middle of it
     s.inline ? Row(width(grow=grow), Alignment.Center, inner) :
@@ -236,19 +242,34 @@ onkey(s::Shown, ev::KeyPress{Keys.mouse_left}) = begin
   r !== nothing && r.left <= x < r.left + r.width && r.top <= y < r.top + r.height ? nothing : handled
 end
 
+"Make `s` the parent of a semantic node it shows, when it has no parent yet or belonged to the editor or an older Shown"
+adopt_part!(s::Shown, node::SemanticUI) = begin
+  p = getfield(node, :parent)
+  if p === nothing || (p !== s && (p isa Editor || p isa Shown))
+    setfield!(node, :parent, s)
+    setfield!(node, :slot, 0)
+  end
+  node
+end
+
 """
 Describe again each semantic node in `geo`, and put the new geometry where the
 old geometry was. Text that has the colours of the theme `was` gets the colours of `t`.
 """
-redescribe!(geo, t, was) = begin
+redescribe!(geo, t, was, owner::Union{Nothing,Shown}=nothing) = begin
+  if geo.from isa SemanticUI
+    owner === nothing || adopt_part!(owner, geo.from)
+    return Base.invokelatest(convert, GeometricUI, geo.from)
+  end
   child = geo.firstchild
   while child !== nothing
     next = child.nextsibling
     if child isa GeometricUI && child.from isa SemanticUI
+      owner === nothing || adopt_part!(owner, child.from)
       new = Base.invokelatest(convert, GeometricUI, child.from)
       new === child || swap!(child, new)
     elseif child isa GeometricUI
-      redescribe!(child, t, was)
+      redescribe!(child, t, was, owner)
     elseif child isa Text
       adopt_theme!(child, t, was)
     end
