@@ -14,6 +14,7 @@ include("env.jl")
 include("extensions.jl")
 
 @use "./facts" => Facts
+@use "./crash" crash_log_path crash_context log_crash!
 @use ".." => LadderMod
 @use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
@@ -105,6 +106,7 @@ foreach(load_icon, ["arrow-return-left", "check", "chevron-down", "chevron-right
 # goes with each file.
 
 const PAGES = dirname(WELCOME)
+const APP_VERSION = Facts.app_version()
 
 "The `user/repo/file` that a file Kip got from GitHub has there, or nothing for any other file. A file of Ladder's own has a place too, so that the app can show the code that draws a thing."
 place(path) = begin
@@ -596,6 +598,11 @@ warm_up() = begin
     frame(w2)
     close(w2)
   end
+  # Warm up the crash logger so formatting and writing crash.log is compiled into the app
+  crash_file = joinpath(dir, "crash.log")
+  log_crash!(ErrorException("warm"), backtrace(); path=crash_file, version=APP_VERSION,
+             args=["warm"], context=crash_context(editors), io=nothing)
+  isfile(crash_file) || error("The crash logger didn't write a crash log")
   # The app is built with the list of windows as the warm-up leaves it, so it must leave none
   close(w)
   isempty(editors) || error("A window that closed is still in the list of the windows that are open")
@@ -873,5 +880,8 @@ open_ladder(args) = begin
 end
 
 function (@main)(args::Vector{String})
-  run_app(open_ladder, args, self_test)
+  run_app(open_ladder, args, self_test;
+          on_crash=(e, bt, a) -> log_crash!(e, bt; path=crash_log_path(support()),
+                                            version=APP_VERSION, args=a,
+                                            context=crash_context(editors)))
 end

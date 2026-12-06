@@ -156,10 +156,11 @@ Start the app and call `open_app(args)`, which shows its window. With
 compiled while the app was built is all still there. `--libraries` then lists
 the native libraries the app loaded, so the build can leave out the rest.
 """
-run_app(open_app, args, warm_up) = begin
-  n = start_ui()
+run_app(open_app, args, warm_up; on_crash=nothing) = begin
   if "--self-test" in args
+    n = 0
     t = try
+      n = start_ui()
       @elapsed warm_up()
     catch e
       report(e)
@@ -171,6 +172,18 @@ run_app(open_app, args, warm_up) = begin
     "--libraries" in args && foreach(l -> Core.println(Core.stdout, l), Libdl.dllist())
     return 0
   end
-  open_app(args)
-  0
+  try
+    start_ui()
+    open_app(args)
+    0
+  catch e
+    e isa InterruptException && return 130
+    bt = catch_backtrace()
+    if on_crash === nothing
+      println(stderr, sprint(showerror, e, bt))
+    else
+      on_crash(e, bt, args)
+    end
+    1
+  end
 end

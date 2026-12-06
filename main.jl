@@ -603,6 +603,8 @@ const icon_cache = (p = IconCacheProxy(ui_icon_cache); ICON_CACHE_PROXY[] = p; p
 @use "./page/caret_on_part" exports...
 @use "./window/title_path" exports...
 @use "./window/bar_hides" exports...
+@use "./app/facts" => Facts
+@use "./app/crash" => CrashLog
 
 # --- the page's layout ---------------------------------------------------------------
 #
@@ -616,5 +618,9 @@ const icon_cache = (p = IconCacheProxy(ui_icon_cache); ICON_CACHE_PROXY[] = p; p
 # settings: see `load_settings!` there.
 
 if abspath(PROGRAM_FILE) == @__FILE__
-  open_editor(ARGS)
+  code = CrashLog.run_logged(() -> open_editor(ARGS);
+                             version=Facts.app_version(),
+                             args=ARGS,
+                             context=() -> CrashLog.crash_context(editors))
+  code == 0 || exit(code)
 end
