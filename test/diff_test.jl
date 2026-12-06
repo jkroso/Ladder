@@ -43,6 +43,14 @@ const (; frames, click, typed, shot) = drive(w, frames=3, pressed=1, latest=true
 again() = (G.forget!(); frames(2); G.wait!(); frames(2))
 "The diff button of the top bar, or nothing"
 button() = (b = get(e.nodes, :diff, nothing); b !== nothing && !isempty(K.diff_part(e)) ? b : nothing)
+"Every rectangle in `r`, as it was last drawn"
+flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+"The Icon that `r` was drawn from, or nothing"
+icon_of(r) = r.from isa Icon ? r.from : hasproperty(r.from, :from) && r.from.from isa Icon ? r.from.from : nothing
+"The fill of the button `b` in the top bar, and the colour of its icon, as they were last drawn"
+button_look(b) = (rs = flat(rect(b));
+                  (only(r.from.background.color for r in rs if r.from isa Container && r.from.name == "Button"),
+                   only(i.color for i in map(icon_of, rs) if i !== nothing)))
 "The words of every Text that the last frame drew in the rectangle `r`, one after another"
 drawn(r) = (out = String[]; walk(x) = (x.from isa K.Text ? push!(out, String(x.from.content)) : foreach(walk, x.children)); walk(r); join(out))
 "Each line that went from the file, as the last frame drew it in the rectangle `r`"
@@ -74,6 +82,7 @@ const CHANGED = replace(COMMITTED, "What this is." => "What this is, and what it
   @test K.num(rect(b).left) < K.num(rect(c).left) <= K.num(rect(b).left + rect(b).width) + 4   # just before it
   @test K.tip(b) == "Show what changed in Readme.md since the last commit"
   @test !K.BUTTONS[:diff].on(e)
+  @test button_look(b) == (K.clear, K.colours.dim)
   @test K.works_here(e, Val(:show_changes_in_place))
 end
 
@@ -83,6 +92,9 @@ end
   frames()
   @test K.diffing(e) && K.BUTTONS[:diff].on(e)
   @test K.tip(button()) == "Hide what changed in Readme.md since the last commit"
+  # While it's on, the button has no box of its own, and its icon is brighter
+  look = button_look(button())
+  @test look[1] != K.colours.active && look[2] == K.colours.ink
   @test e.buf.path == page && !K.dirty(e.buf)   # the file shows, as it was
   gone = K.gone_now(e)
   @test gone !== nothing
@@ -206,8 +218,12 @@ eye() = (b = get(e.nodes, :marks, nothing); b === nothing || rect(b) === nothing
   @test b !== nothing
   # It's just before the diff button
   @test K.num(rect(b).left + rect(b).width) <= K.num(rect(button()).left) <= K.num(rect(b).left + rect(b).width) + 6
+  @test button_look(b)[2] == K.colours.dim
   click(rect(b))
   @test K.marking(e)
+  # While it's on, it has no box of its own, and its icon is brighter, as the diff button's is
+  look = button_look(b)
+  @test look[1] != K.colours.active && look[2] == K.colours.ink
   # Hiding what changed hides the button, and the bars beside the agent's changes
   click(rect(button()))
   frames()
