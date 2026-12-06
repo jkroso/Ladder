@@ -310,7 +310,7 @@ acp_lines() = isfile(acp_heard) ? readlines(acp_heard) : String[]
 
 const e = K.build_editor(page)
 const w = Window(e, size=(900px, 700px))
-const (; frames, click, press, release, typed, key) = drive(w, latest=true)
+const (; frames, click, press, release, typed, key, shot) = drive(w, latest=true)
 frames(w, 4)
 K.focus(e)
 
@@ -800,6 +800,37 @@ try
     @test colour("Claude") == K.NIGHT.ink
     @test colour("3 sections") == K.NIGHT.dim
     @test colour("plan.md") in (K.SEPIA.ink, K.SEPIA.dim)
+  end
+
+  @testset "Over the outline, the ladder and the menu that drops down from it are dark, as the outline is" begin
+    @test K.right_view(e) isa K.OutlinePane && K.right_opened(e) == 1
+    m = K.rect(e.nodes[:mode])
+    mouse_to(m.left + m.width / 2, m.top + m.height / 2)
+    sleep(2K.OPENS_IN)
+    frames(w, 2)
+    l = e.nodes[K.LEVELS_KEY]
+    @test l.open && K.openness(l) == 1 && any(p -> p.key == K.LEVELS_KEY, K.popups(w))
+    drawn = flat(K.rect(l))
+    fill_of(r) = r.from isa Container ? r.from.background.color : nothing
+    named_in(name) = [r for r in drawn if hasproperty(r.from, :name) && r.from.name == name]
+    # The tag of the page's graphics is filled with the panes' accent colour, and the others with what floats on them
+    tags = sort!(map(fill_of, named_in("Tag")), by=c -> c == K.NIGHT.accent ? 0 : 1)
+    @test tags == [K.NIGHT.accent, K.NIGHT.float, K.NIGHT.float, K.NIGHT.float]
+    # The names on the tags have the panes' colours too
+    ink(words) = (k = findfirst(r -> hasproperty(r.from, :content) && r.from.content == words, drawn); drawn[k].from.color)
+    @test ink("Graphics") == K.NIGHT.float && ink("Text") == ink("Hex") == K.NIGHT.dim
+    # Nothing in the menu has the page's colours
+    page = (K.SEPIA.bg, K.SEPIA.float, K.SEPIA.line, K.SEPIA.accent, K.SEPIA.dim, K.SEPIA.ink)
+    @test !any(r -> fill_of(r) in page, drawn)
+    # The ladder in the bar is dark as well, and the page's colours are in use again after the frame
+    @test !any(r -> fill_of(r) in page, flat(K.rect(e.nodes[:mode]))) && !K.pane_dark[]
+    shot("agent-ladder-menu")
+    # The mouse leaves the ladder, and the menu closes
+    c = named("Page card")
+    mouse_to(c.left + c.width / 2, c.top + c.height / 2)
+    sleep(2K.OPENS_IN)
+    frames(w, 2)
+    @test !any(p -> p.key == K.LEVELS_KEY, K.popups(w))
   end
 
   @testset "The agent gets the caret's column, and the selection with where it starts and ends" begin

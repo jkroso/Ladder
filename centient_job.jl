@@ -187,6 +187,10 @@ history_buttons(e) = e.panel || agent_shows(e) ? (button(e, :back, "arrow-left")
 # Over a web page the bar has the page's colours. See `bar_inks`.
 describe(t::TopBar) = (inks = bar_inks(editor(t)); with_colours(() -> bar_row(t, inks), inks[3]))
 
+# The ladder is in the bar's right end, so it and its menu have the right end's colours: dark over the outline in agent
+# mode. In the page's own toolbar it has the page's.
+ladder_colours(f, e) = with_colours(f, crumb_in_page(e) ? nothing : bar_inks(e)[3])
+
 """
 The right end of the top bar, on its own, while the page's card runs up to the
 window's top: see `card_high`. The TopBar is then only the bar's left end, over

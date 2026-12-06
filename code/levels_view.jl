@@ -43,7 +43,7 @@
 @use "../files/webpage_view" html_page
 @use "../files/pictures" pdf_page
 
-export page_shows, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
+export page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, level_names, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
        shown_name, way_tip, tag_names, row_w, level_tag,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, LEVEL_ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
@@ -52,11 +52,21 @@ export page_shows, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mo
 const MODE_W = 30px   # the room that the picture takes in the top bar
 const TITLE_ROOM = 160px   # the least room that the file's name keeps in the top bar of a narrow window
 
-describe(m::Mode) = begin
+describe(m::Mode) = ladder_colours(editor(m)) do
   ishovered(m) || (m.quiet = false)
   drop!(m, slide!(m))
   level_picture(m)
 end
+
+"""
+Run `f` with the colours of the ladder of `e`, and give what it gives. The
+ladder has the colours of the part of the top bar that it's in, or the page's
+in the page's own toolbar. In agent mode the bar's right end lies over the
+dark outline, so the ladder is dark there. The menu that drops down from it
+has its colours too. Each part of the menu is described with them, as it can
+be described again on its own. Its method is with the top bar's: see `bar_row`.
+"""
+function ladder_colours end
 
 "How tall `m` is: 28px in the top bar, or as tall as the buttons of the page's own toolbar while it's there"
 mode_tall(m::Mode) = crumb_in_page(editor(m)) ? m.tall : 28px
@@ -725,7 +735,7 @@ tag_reach(e, i) = (names = tag_names(e, i); length(names) > 1 ? row_w(names) : t
 "How wide the menu of the levels of `e` is: its widest row of tags, with the line from each tag to its rung, and the strip of the ladder"
 menu_w(e) = maximum(row_w(tag_names(e, i)) for i in eachindex(level_names(e)))
 
-describe(l::Levels) = begin
+describe(l::Levels) = ladder_colours(editor(l)) do
   e = editor(l)
   n = length(levels(e))
   # A row for each level. A page that fills the window with a block, or a file of another kind, can have a different number.
@@ -804,7 +814,7 @@ tag of the level of the part under the caret has a line round it, and its
 rung is hollow while that part is under the window's level: see `caret_level`. The
 mouse over a row makes its name and its rung darker, and its tag too.
 """
-describe(s::Stop) = begin
+describe(s::Stop) = ladder_colours(editor(s)) do
   e = editor(s)
   n = length(levels(e))
   here = s.level == level(e)
@@ -856,7 +866,7 @@ end
 # The tag of a way is as wide as its name in the medium weight needs, whichever way the level shows in, so
 # the tags beside it stay where they are. While the mouse is on the row beside its tags, the tag of the
 # way that a click there goes to is the darker one.
-describe(w::Way) = begin
+describe(w::Way) = ladder_colours(editor(w)) do
   e = editor(w)
   s = w.parent::Stop
   ishovered(w) || (w.quiet = false)
