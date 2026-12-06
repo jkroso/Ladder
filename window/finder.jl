@@ -15,7 +15,7 @@
 @use "./showed_before" input
 @use "./recent" exports...
 
-export FINDER_HEAD, FINDER_MOST, FINDER_PAD, FINDER_ROW, FINDER_TOP, FINDER_WIDE, FinderRecent, finder, finder_address,
+export FINDER_HEAD, FINDER_MOST, FINDER_PAD, FINDER_ROW, FINDER_TOP, FINDER_WIDE, FinderRecent, finder, finder_address, last_folder,
        finder_heads, finder_list, finder_path, finder_place, finder_recent, finder_shown, letter_runs, matches, open_picker!,
        picker_none, picker_open!, place_fit, project_list, project_place, recent_where
 
@@ -44,10 +44,12 @@ export FINDER_HEAD, FINDER_MOST, FINDER_PAD, FINDER_ROW, FINDER_TOP, FINDER_WIDE
 # Both have the command palette's colours and its font. The list is in the
 # same box as the field, under a thin line, so the two are as wide as each
 # other. A row is shorter than a row of the palette, so that more of them
-# show. It starts with the icon of its file or folder, and its folder comes
-# straight after its name. The file finder's list has a heading over the
-# places that you opened, and another over the folder's other pages. The
-# page is grey behind the box while it shows.
+# show. It starts with the icon of its file or folder, and says the name of
+# its folder at its right. Only the chosen row says the whole path of its
+# folder, so the list has little to read. The file finder's list has a heading
+# over the places that you opened, and another over the folder's other pages.
+# The page is grey behind the box while it shows, and the box has a dark line
+# round it.
 
 "The places that the file finder lists first, as they were when it opened"
 @def mutable struct FinderRecent
@@ -167,10 +169,13 @@ end
 
 const FINDER_TOP = 90.0     # how far the finder's bar is from the top of the window
 const FINDER_WIDE = 600.0   # how wide its bar is, when the window has room for it
-const FINDER_MOST = 12      # the most rows that its list shows
+const FINDER_MOST = 10      # the most rows that its list shows
 const FINDER_ROW = 32.0     # how tall a row of its list is
 const FINDER_HEAD = 26.0    # how tall a heading over some of its rows is
 const FINDER_PAD = 6.0      # the room between the box and its rows
+
+"The name of the last folder of `place`, the folder that a row says. The home folder is Home."
+last_folder(place::AbstractString) = place == "~" ? "Home" : (name = basename(rstrip(place, '/')); isempty(name) ? String(place) : String(name))
 
 "The rows that the list shows: as many as fit in the window, up to `FINDER_MOST`"
 finder_shown(e) = begin
@@ -283,8 +288,8 @@ finder(e) = begin
     Row(width(grow=grow), height(px(FINDER_ROW)), padding(10px, 0px), clip=true, Box(omni_label(picker_none(e), 13.5, c.ink, weight="Medium")), Box(width(grow=grow))) :
     Column(width(grow=grow), Alignment.Start, list...)
   at = finder_place(e)
-  # A dark page's bar has no line of its own, so its box takes the line of a list
-  line = theme_shown(e) == :night ? c.drop_line : c.bar_line
+  # The line round the box is the dark line of the palette's lists, so the box stands out from the grey page
+  line = c.drop_line
   # The field is at the top of the box. A thin line is under it, and then the rows, with room round them.
   # A heading has room over its words, so the list that starts with one needs less room at its top.
   omni_at(at.x, at.y, Column(fixed(px(at.w)), Alignment.Start, radius(10px), background(c.drop), border(1px, :solid, line),

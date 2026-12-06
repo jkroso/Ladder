@@ -36,7 +36,7 @@ export COMPONENTS, LAYOUTS, PanelEdge, SIDEBAR_GUIDES, SIDEBAR_ICONS, TRAIL_ARRO
 # --- the sidebar --------------------------------------------------------------------------
 
 # A row of the file finder's list, or of the project picker's, has the command palette's colours and font: its
-# icon, its name, and its folder straight after the name
+# icon, its name, and the name of its folder at its right
 describe(r::FileRow) = begin
   e = editor(r)
   c = omni(e)
@@ -47,20 +47,21 @@ describe(r::FileRow) = begin
   parts = [Box(omni_label(text, 13.5, c.ink, weight=typed ? OMNI_MATCH : "Medium")) for (text, typed) in letter_runs(name, input(e).text)]
   # A project, and a place that you opened before, say where they are
   where = e.popup == :projects ? project_place(r.path) : recent_where(e, r.path)
-  # The name always shows in full. Its folder has the room that's left: the row is inside the box's line and the
-  # room round the rows, and has its own 10px at each side, its icon, and 9px between its parts.
   note = changed ? "Not saved" : ""
+  # Only the chosen row says the whole path of its folder, and each other row says the folder's name. The name of the
+  # file always shows in full, so a path has the room that's left, and loses folders from its start to fit. The row is
+  # inside the box's line and the room round the rows, and has its own 10px at each side, its icon, and 9px between its parts.
   room = finder_place(e).w - 2 - 2FINDER_PAD - 20 - 14 - 9 - omni_wide(name, 13.5, OMNI_MATCH) - 9 - (changed ? omni_wide(note, 12) + 9 : 0)
-  where = place_fit(where, room)
+  where = isempty(where) ? "" : on ? place_fit(where, room) : last_folder(where)
   Row(width(grow=grow), height(px(FINDER_ROW)), padding(10px, 0px), radius(6px), child_gap=9px, clip=true, name="File",
       background(on ? c.selected : clear),
     # A web page has a globe, a folder its kind's icon, and a file its own kind's
     Box(Icon(isremote(r.path) ? "globe" : tab_icon(e, r.path), size=14px, color=on ? c.ink2 : c.muted)),
     Box(Row(parts...)),
-    (isempty(where) ? () : (Box(omni_label(where, 12, c.muted)),))...,
     Box(width(grow=grow)),
-    # A page with changes that aren't saved says so at the right, faint
-    (changed ? (Box(omni_label(note, 12, on ? c.ink2 : c.muted)),) : ())...)
+    # A page with changes that aren't saved says so, faint, before its folder
+    (changed ? (Box(omni_label(note, 12, on ? c.ink2 : c.muted)),) : ())...,
+    (isempty(where) ? () : (Box(omni_label(where, 12, on ? c.ink2 : c.muted)),))...)
 end
 
 cursor(::FileRow) = :hand

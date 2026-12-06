@@ -53,8 +53,8 @@ end
   @test colour_at(w, 900, 600, 1000) & 0xff < page & 0xff
   # The field has the palette's font
   @test K.input(e).font_family == K.omni_font() && K.input(e).font_size == 15px
-  # Each row is shorter than a row of the palette's lists, so that 12 show
-  @test all(r -> K.num(rect(r).height) == K.FINDER_ROW, rows(e)) && K.FINDER_ROW < K.OMNI_ROW_ONE && K.FINDER_MOST == 12
+  # Each row is shorter than a row of the palette's lists, so that 10 show
+  @test all(r -> K.num(rect(r).height) == K.FINDER_ROW, rows(e)) && K.FINDER_ROW < K.OMNI_ROW_ONE && K.FINDER_MOST == 10
   # The list is under the field, in the same box, and its rows go as far left and right as each other
   # inside the field's sides: only the room round the rows is between them
   field = rect(e.nodes[:finder_input])
@@ -70,6 +70,12 @@ end
   @test e.popup == :none
   # The grey goes with the finder
   @test colour_at(w, 900, 600, 1000) == page
+end
+
+@testset "a row says the name of its folder, and the chosen row says the whole path" begin
+  @test K.last_folder("~/Blog/City") == "City" && K.last_folder("/Users") == "Users"
+  # The home folder has a name of its own, and the top of the disk has only its sign
+  @test K.last_folder("~") == "Home" && K.last_folder("/") == "/"
 end
 
 @testset "a folder that's too long for its row loses folders from its start" begin
