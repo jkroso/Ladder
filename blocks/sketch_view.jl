@@ -611,17 +611,21 @@ describe(a::SketchArea) = begin
   Box(width(grow=grow), height(px(v.full ? max(tall, full_room(v)) : tall)))
 end
 
-"Draw a line through `points` whose corners are round, as a line drawn by hand has them"
-draw_curve(ctx, points, paint) = begin
-  length(points) < 2 && return
+"Draw a line through `points` (transformed by `x0 + p[1]*s, y0 + p[2]*s`) whose corners are round, as a line drawn by hand has them"
+draw_curve(ctx, points, paint, x0=0.0, y0=0.0, s=1.0) = begin
+  n = length(points)
+  n < 2 && return
   shape = Skia.sk_path_new()
-  Skia.sk_path_move_to(shape, Float32(points[1][1]), Float32(points[1][2]))
+  p1x, p1y = x0 + points[1][1] * s, y0 + points[1][2] * s
+  Skia.sk_path_move_to(shape, Float32(p1x), Float32(p1y))
   # The line goes from the middle of each part to the middle of the next, and bends at the place between
-  for i in 2:length(points)-1
-    mid = (points[i] .+ points[i+1]) ./ 2
-    Skia.sk_path_quad_to(shape, Float32(points[i][1]), Float32(points[i][2]), Float32(mid[1]), Float32(mid[2]))
+  @inbounds for i in 2:n-1
+    ax, ay = x0 + points[i][1] * s, y0 + points[i][2] * s
+    bx, by = x0 + points[i+1][1] * s, y0 + points[i+1][2] * s
+    Skia.sk_path_quad_to(shape, Float32(ax), Float32(ay), Float32((ax + bx) * 0.5), Float32((ay + by) * 0.5))
   end
-  Skia.sk_path_line_to(shape, Float32(points[end][1]), Float32(points[end][2]))
+  pnx, pny = x0 + points[n][1] * s, y0 + points[n][2] * s
+  Skia.sk_path_line_to(shape, Float32(pnx), Float32(pny))
   Skia.sk_canvas_draw_path(ctx, shape, paint)
   Skia.sk_path_delete(shape)
 end
@@ -660,18 +664,21 @@ draw_shape(ctx, shape, x0, y0, s; glow=false) = begin
     else
       # The corners of a small box are no rounder than half its shorter side
       bend = Float32(min(shape.radius * s, (x2 - x1) / 2, (y2 - y1) / 2))
-      outline = Skia.sk_path_new()
-      Skia.sk_path_add_rounded_rect(outline, edges, bend, bend, Skia.SK_PATH_DIRECTION_CW)
-      Skia.sk_canvas_draw_path(ctx, outline, paint)
-      Skia.sk_path_delete(outline)
+      Skia.sk_canvas_draw_round_rect(ctx, edges, bend, bend, paint)
     end
   elseif shape.kind == :pen
-    draw_curve(ctx, at.(shape.points), paint)
+    draw_curve(ctx, shape.points, paint, x0, y0, s)
   else
-    stroke(at.(shape.points))
+    line = Skia.sk_path_new()
+    for (i, p) in enumerate(shape.points)
+      px, py = Float32(x0 + p[1] * s), Float32(y0 + p[2] * s)
+      i == 1 ? Skia.sk_path_move_to(line, px, py) : Skia.sk_path_line_to(line, px, py)
+    end
+    Skia.sk_canvas_draw_path(ctx, line, paint)
+    Skia.sk_path_delete(line)
     if shape.kind == :arrow
       a, b = Sketches.barbs(shape)
-      stroke([at(a), at(shape.points[2]), at(b)])
+      stroke((at(a), at(shape.points[2]), at(b)))
     end
   end
   glow && Skia.sk_maskfilter_unref(blur)

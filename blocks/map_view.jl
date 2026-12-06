@@ -267,6 +267,34 @@ moment after the picture or the pin last changed, and not in the frame of
 the click that moved the pin. Until the first one is made, the map fills the
 window without its pin.
 """
+block_close!(v::MapView) = begin
+  key = "the map with its pin $(objectid(v))"
+  uim = parentmodule(register_image)
+  old = pop!(uim._images, key, nothing)
+  old === nothing || Skia.sk_image_unref(old.raw)
+  v.pinned = nothing
+  v.due = nothing
+  nothing
+end
+
+"Render `file` with a pin at `at` directly into a Skia `sk_image_t` without PNG round-tripping"
+pinned_image(file, at) = begin
+  image = image_source(file)
+  w, h = image.width, image.height
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, w, h))
+  GC.@preserve info begin
+    surface = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+    surface == C_NULL && return (C_NULL, 0, 0)
+    canvas = Skia.sk_surface_get_canvas(surface)
+    paint_picture(canvas, image.raw, (0, 0, w, h), (0, 0, w, h))
+    Skia.sk_canvas_scale(canvas, Float32(Maps.SCALE), Float32(Maps.SCALE))
+    pin_ink(canvas, at[1], at[2])
+    drawn = Skia.sk_surface_make_image_snapshot(surface)
+    Skia.sk_surface_unref(surface)
+    (drawn, w, h)
+  end
+end
+
 map_full!(v::MapView) = begin
   shown, at = v.shown, map_pin_in(v)
   at === nothing && return shown.file
@@ -275,10 +303,14 @@ map_full!(v::MapView) = begin
   if v.pinned != want
     (v.due === nothing || v.due[1] != want) && (v.due = (want, time()))
     if v.grab === nothing && time() - v.due[2] >= MAP_PAUSE
-      was = has_image(key) ? image_source(key) : nothing
-      register_image(key, pinned_png(shown.file, at))
-      was === nothing || Skia.sk_image_unref(was.raw)   # the picture that the key had isn't needed
-      v.pinned, v.due = want, nothing
+      sk_img, w, h = pinned_image(shown.file, at)
+      if sk_img != C_NULL
+        uim = parentmodule(register_image)
+        old = pop!(uim._images, key, nothing)
+        old === nothing || Skia.sk_image_unref(old.raw)
+        uim._images[key] = uim.ImageSource(sk_img, w, h)
+        v.pinned, v.due = want, nothing
+      end
     else
       redraw_in!(v, MAP_PAUSE)
     end

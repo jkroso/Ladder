@@ -163,6 +163,7 @@ view_coming(e, url::AbstractString, file::AbstractString) = begin
   state = get(VIEW_COPIES, url, nothing)
   if state === nothing
     page_online(e) || return isfile(file) ? nothing : "Ladder gets $(basename(file)) when the window shows."
+    length(VIEW_COPIES) > 256 && empty!(VIEW_COPIES)
     state = VIEW_COPIES[url] = Remote.ask(url, getter=(a...) -> PAGE_GETTER[](a...))
   end
   if state isa Remote.Coming
@@ -172,11 +173,12 @@ view_coming(e, url::AbstractString, file::AbstractString) = begin
       changed_here(file) || keep_got!(file, url, a.bytes) === nothing || redraw_in!(e, 0)
       state = VIEW_COPIES[url] = file
     else
-      state = VIEW_COPIES[url] = a
+      # Retain only the HTTP status code instead of the full Remote.Answer response bytes
+      state = VIEW_COPIES[url] = a.status
     end
   end
   (state == file || isfile(file)) && return nothing
-  state isa Remote.Answer && state.status == 404 && return "$(Remote.host(url)) has no $(basename(file))."
+  state == 404 && return "$(Remote.host(url)) has no $(basename(file))."
   "$(Remote.host(url)) didn't send $(basename(file))."
 end
 
@@ -316,7 +318,15 @@ view_content(v::ViewBlock, e) = begin
     inner = owner === nothing ? nothing : get(fills(e), objectid(owner), nothing)
     inner === nothing || (inner.what = nothing)
   end
-  about = basename(path) * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", mtime(path))
+  now = time()
+  about_hit = get(v.parts, :about_mtime, nothing)
+  about = if about_hit isa Tuple && about_hit[1] == path && now - about_hit[2] < 1.0
+    about_hit[3]::String
+  else
+    s = basename(path) * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", mtime(path))
+    v.parts[:about_mtime] = (path, now, s)
+    s
+  end
   # A SolidCraft design takes the page's numbers whose names its parameters have. It has them before it opens.
   lowercase(splitext(path)[2]) in DESIGNS && Designs.give!(design(l, path), design_sums(e))
   content = try
@@ -349,13 +359,28 @@ it names that file and its other lines stay as they are. A kind that makes
 none is asked again in the next frame, as an extension can start after the
 page shows.
 """
+block_close!(v::ViewBlock) = begin
+  v.crumb === nothing || hush!(v.crumb)
+  b = get(v.parts, :web, nothing)
+  b !== nothing && hasproperty(b, :view) && b.view.live !== nothing && try close(b.view.live) catch end
+  empty!(v.parts)
+  nothing
+end
+
 embedded(v::ViewBlock, path=v.target) = begin
   had = get(v.parts, :embed, nothing)
-  had !== nothing && had[1] == path && had[3] == v.source && return had[2]
+  if had !== nothing && had[1] == path && had[3] == v.source
+    had[2] !== nothing && return had[2]
+    had[4] == Base.get_world_counter() && return nothing
+  end
   o = isfile(path) ? file_object(path) : nothing
   node = o === nothing ? nothing : Base.invokelatest(file_embed, v, o)
-  node === nothing && (delete!(v.parts, :embed); return nothing)
-  v.parts[:embed] = (path, own!(v, node), copy(v.source))
+  world = Base.get_world_counter()
+  if node === nothing
+    v.parts[:embed] = (path, nothing, copy(v.source), world)
+    return nothing
+  end
+  v.parts[:embed] = (path, own!(v, node), copy(v.source), world)
   node
 end
 

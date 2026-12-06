@@ -544,7 +544,7 @@ leave_page!(e, path; record=true) = begin
   from = e.buf.path
   from == path || keep_preview!(e)   # its tab in the list that ⌥Tab drops down shows it as it looked
   from == path || forget_ticked!(e)   # an item that was ticked in a list of what's found leaves that list
-  from == path || delete!(e.nodes, (:html, from))   # the page of an HTML file ends, with its scripts
+  from == path || close_html_node!(pop!(e.nodes, (:html, from), nothing))   # the page of an HTML file ends, with its scripts
   from == path || leave_design!(e, from)            # and a design with no changes gives up SolidCraft's program
   from == path || leave_scad!(e, from)
   from == path || leave_pdf!(e, from)
@@ -869,6 +869,10 @@ onclose(e::Editor, ::Window) = begin
   close_asks!(e)
   close_fills!(e)
   close_previews!(e)
+  close_blocks!(e)
+  for (k, v) in e.nodes
+    k isa Tuple && length(k) == 2 && k[1] === :html && close_html_node!(v)
+  end
   empty!(e.buffers)
   empty!(e.nodes)
   e.nodes[:closed] = true

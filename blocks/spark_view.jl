@@ -29,6 +29,8 @@ export SparkWord, spark_numbers
   of::Any = nothing                                # the Charts.Sparkline
   box::NTuple{4,Float64} = (0.0, 0.0, 0.0, 0.0)    # where it was last drawn in the window
   at::Int = 0                                      # the row that the mouse is on, or 0
+  cached_key::Any = nothing                        # cache key for spark_numbers
+  cached_nums::Any = nothing                       # cached (values, labels, before, after)
 end
 
 present_inline(s::Charts.Sparkline) = SparkWord(of=s)
@@ -49,8 +51,14 @@ page hasn't got, or that has no numbers, is no numbers.
 """
 spark_numbers(w::SparkWord) = begin
   s = w.of
-  isempty(s.column) || return column_numbers(editor_of(w), s)
-  (s.values, string.(eachindex(s.values)), s.before, s.after)
+  isempty(s.column) && return (s.values, string.(eachindex(s.values)), s.before, s.after)
+  e = editor_of(w)
+  e === nothing && return (Union{Nothing,Float64}[], String[], "", "")
+  key = (objectid(s), objectid(e.buf), e.buf.version, table_reads[], sums_run[])
+  w.cached_key == key && w.cached_nums !== nothing && return w.cached_nums
+  res = column_numbers(e, s)
+  w.cached_key, w.cached_nums = key, res
+  res
 end
 
 "The numbers of the column that the sparkline `s` draws, of a table of the page of `e`, as `spark_numbers` gives them"

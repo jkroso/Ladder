@@ -144,8 +144,17 @@ bounds(shape::Shape, measure=guess) = begin
     x, y = shape.points[1]
     return (x, y - shape.size, x + measure(shape.text, shape.size), y + 0.3shape.size)
   end
-  xs, ys = first.(shape.points), last.(shape.points)
-  (minimum(xs), minimum(ys), maximum(xs), maximum(ys))
+  ps = shape.points
+  minx = maxx = ps[1][1]
+  miny = maxy = ps[1][2]
+  @inbounds for i in 2:length(ps)
+    px, py = ps[i]
+    px < minx && (minx = px)
+    px > maxx && (maxx = px)
+    py < miny && (miny = py)
+    py > maxy && (maxy = py)
+  end
+  (minx, miny, maxx, maxy)
 end
 
 "How tall a sketch is: enough for its lowest shape, with room under it to draw more"

@@ -218,6 +218,7 @@ it's kept for the page and the file, so what the file made stays between runs.
 """
 result_module(e, file::AbstractString) = begin
   key = isempty(e.buf.path) ? "" : page_key(e.buf.path)
+  length(RESULT_MODULES) > 128 && empty!(RESULT_MODULES)
   get!(RESULT_MODULES, (key, file)) do
     usual_module(e, Symbol("⭒", Base.Filesystem.contractuser(file)), isempty(key) ? nothing : key)
   end
@@ -381,10 +382,16 @@ result!(v::ResultBlock, e) = begin
   # The code in the block runs as the page, with the number that each of its lines has in the page
   path, dir = ours ? run_place(e) : (v.file, dirname(v.file))
   text, whole, sums = ours ? "\n"^v.first * code : code, v.whole, ours ? nothing : sums
-  before = LAST_RUN[]
+  before_ref = Ref{Any}(LAST_RUN[])
   v.task = LAST_RUN[] = Threads.@spawn begin
-    before === nothing || try wait(before) catch end
-    Base.invokelatest(result_run, m, text, path, dir, whole, sums)
+    prev = before_ref[]
+    before_ref[] = nothing
+    prev === nothing || try wait(prev) catch end
+    try
+      Base.invokelatest(result_run, m, text, path, dir, whole, sums)
+    finally
+      LAST_RUN[] === current_task() && (LAST_RUN[] = nothing)
+    end
   end
   # A test waits for every run, as it does for the code of a page
   until = time() + (isfinite(RUN_WAIT[]) ? RESULT_WAIT : Inf)

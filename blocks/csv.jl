@@ -203,10 +203,16 @@ const NO = ("no", "n", "false", "✗", "✘")
 "True when `text` says yes, false when it says no, and nothing when it says neither"
 yesno(text::AbstractString) = (s = lowercase(strip(text)); s in YES ? true : s in NO ? false : nothing)
 
+const KIND_SAMPLE = 2_000
+
 "Whether the days in each column of `rows` that are written with numbers have the day first, as `dayfirst` says. The first row has the names."
 dayfirsts(rows) = begin
-  wide = isempty(rows) ? 0 : maximum(length, rows)
-  [dayfirst(row[c] for row in @view(rows[2:end]) if c <= length(row)) for c in 1:wide]
+  n = length(rows)
+  n == 0 && return Bool[]
+  wide = maximum(length, @view(rows[1:min(n, KIND_SAMPLE + 1)]))
+  n == 1 && return fill(false, wide)
+  step = n - 1 > KIND_SAMPLE ? fld(n - 1, KIND_SAMPLE) : 1
+  [dayfirst(rows[i][c] for i in 2:step:n if c <= length(rows[i])) for c in 1:wide]
 end
 
 """
@@ -214,9 +220,13 @@ What kind of thing each column of `rows` holds: :number, :day, :yesno or
 :text. The first row has the names. A column with nothing in it holds text.
 """
 kinds(rows) = begin
-  wide = isempty(rows) ? 0 : maximum(length, rows)
+  n = length(rows)
+  n == 0 && return Symbol[]
+  wide = maximum(length, @view(rows[1:min(n, KIND_SAMPLE + 1)]))
+  n == 1 && return fill(:text, wide)
+  step = n - 1 > KIND_SAMPLE ? fld(n - 1, KIND_SAMPLE) : 1
   map(1:wide) do c
-    full = [row[c] for row in @view(rows[2:end]) if c <= length(row) && !isempty(strip(row[c]))]
+    full = [rows[i][c] for i in 2:step:n if c <= length(rows[i]) && !isempty(strip(rows[i][c]))]
     isempty(full) && return :text
     all(x -> yesno(x) !== nothing, full) && return :yesno
     2count(isnumber, full) > length(full) && return :number

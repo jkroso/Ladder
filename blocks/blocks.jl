@@ -27,6 +27,7 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
        block_is_code, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
        block_names, block_names_version, block_names_whole, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
+       block_close!, evict_blocks!, close_blocks!,
        block_part!, part!, BlockButton, PlanButton, block_button!, block_look, block_bar, block_note,
        BLOCK_ROUND, block_file, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named,
        LAYOUT_AT
@@ -280,6 +281,39 @@ write_block!(v, lang, new::Vector{String}; typing=false, reread::Bool=true) = be
   b.caret, b.anchor = moved(caret), moved(anchor)
   v.last += by
   reread ? reread!(v, new) : (v.lines = new; v)
+end
+
+"Release native resources held by a block view when its tab or window closes"
+block_close!(v) = nothing
+
+"Release and remove all cached block views belonging to closed page `path`"
+evict_blocks!(e, path::AbstractString) = begin
+  reg = get(e.nodes, :block_registry, nothing)
+  if reg !== nothing
+    for (lang, bpath, node) in reg
+      bpath == path || continue
+      try block_close!(node) catch end
+      delete!(e.nodes, (:block, lang, path, node.n))
+      delete!(e.flows, (:block_h, node))
+    end
+    filter!(x -> x[2] != path, reg)
+  end
+  freg = get(e.nodes, :fillable_registry, nothing)
+  freg === nothing || filter!(x -> x[1] != path, freg)
+  nothing
+end
+
+"Release native resources held by all block views in window `e` on window close"
+close_blocks!(e) = begin
+  reg = get(e.nodes, :block_registry, nothing)
+  reg === nothing && return nothing
+  for (_, _, node) in reg
+    try block_close!(node) catch end
+  end
+  empty!(reg)
+  freg = get(e.nodes, :fillable_registry, nothing)
+  freg === nothing || empty!(freg)
+  nothing
 end
 
 "What happens to a block's view in each frame, before the page is laid out. Most kinds of block need nothing."

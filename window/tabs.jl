@@ -33,7 +33,7 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
        tab_folder, tab_keys, tab_keys_shown, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
-       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, close_html_node!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -220,6 +220,15 @@ close_previews!(e) = begin
   nothing
 end
 
+"Close any live web browser context held by an HTMLPage node before discarding it"
+close_html_node!(p) = begin
+  (p === nothing || !hasproperty(p, :browser)) && return nothing
+  b = p.browser
+  b === nothing && return nothing
+  hasproperty(b, :view) && b.view.live !== nothing && try close(b.view.live) catch end
+  nothing
+end
+
 "Drop unmodified buffers, cached layouts, and per-file viewer nodes for a closed tab `path`"
 evict_closed!(e, path) = begin
   (isempty(path) || path == e.buf.path || has_tab(e, path)) && return nothing
@@ -227,11 +236,16 @@ evict_closed!(e, path) = begin
   b !== nothing && !dirty(b) && delete!(e.buffers, path)
   objs = get(e.nodes, :tab_objects, nothing)
   objs isa Dict && delete!(objs, path)
-  for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:html, path))
+  close_html_node!(pop!(e.nodes, (:html, path), nothing))
+  evict_blocks!(e, path)
+  for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:outcomes, path),
+            (:inline_seen, path), (:sum_values, path), (:folder_page, path), (:folder_table, path),
+            (:video_page, path), (:sound, path), (:read, path), (:carried_sums, path))
     delete!(e.nodes, k)
   end
   for k in collect(keys(e.nodes))
-    k isa Tuple && length(k) == 3 && k[1] === :live && k[2] == path && delete!(e.nodes, k)
+    k isa Tuple && length(k) >= 2 && k[2] == path &&
+      k[1] in (:live, :part, :inline, :amount, :video, :html_lines, :julia) && delete!(e.nodes, k)
   end
   for k in collect(keys(e.flows))
     if k isa Tuple && ((length(k) >= 2 && k[2] == path) || (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] == path))
@@ -1296,7 +1310,9 @@ keep_preview!(e) = begin
   high = min(window_size(e)[2] - top, room / PREVIEW_SHAPE)
   (room <= 0px || high <= 0px) && return nothing
   k = PREVIEW_PX / num(room)
-  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, PREVIEW_PX, max(1, round(Int, num(high) * k))))
+  pw, ph = PREVIEW_PX, max(1, round(Int, num(high) * k))
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, pw, ph))
+  image = C_NULL
   GC.@preserve info begin
     surface = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
     surface == C_NULL && return nothing
@@ -1311,15 +1327,13 @@ keep_preview!(e) = begin
       PAINTING_PICTURE[] = false
     end
     image = Skia.sk_surface_make_image_snapshot(surface)
-    data = Skia.sk_encode_png(C_NULL, image, Int32(1))
-    bytes = copy(unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(data)), Int(Skia.sk_data_get_size(data))))
-    Skia.sk_data_unref(data)
-    Skia.sk_image_unref(image)
     Skia.sk_surface_unref(surface)
   end
+  image == C_NULL && return nothing
   key = preview_key(path)
   forget_image!(key)
-  register_image(key, bytes)
+  uim = parentmodule(register_image)
+  uim._images[key] = uim.ImageSource(image, pw, ph)
   push!(state_of(e, TabPreviews).kept, path)
   nothing
 end

@@ -479,7 +479,10 @@ diff_side(ctx, l::DiffLayout, h, band::DiffBand, side, x, y, wide, pale, above) 
   colour === nothing || round_box(ctx, x, y, wide, band.tall, 0; fill=RGBA(colour, pale ? 0.05 : 0.13))
   small = Face(diff_face(colour === nothing || pale ? colours.faint : colour), size=10.5px)
   for (i, number) in enumerate(l.beside ? (side == 1 ? r.old : r.new,) : (r.old, r.new))
-    number > 0 && write_ink(ctx, string(number), x + 6 + i * l.digits - num(measure(small, string(number))), y + 13.5, small)
+    if number > 0
+      ns = string(number)
+      write_ink(ctx, ns, x + 6 + i * l.digits - num(measure(small, ns)), y + 13.5, small)
+    end
   end
   code = diff_face(pale ? colours.faint : colours.ink)
   colour === nothing || write_ink(ctx, r.sign == '-' ? "−" : "+", x + l.gutter, y + 13.5, Face(code, color=pale ? colours.faint : colour))
@@ -498,7 +501,7 @@ diff_side(ctx, l::DiffLayout, h, band::DiffBand, side, x, y, wide, pale, above) 
       lo, hi = max(first(chars), first(span)), min(last(chars), last(span))
       lo <= hi || continue
       face = pale || kind == :plain ? code : Face(code, color=getfield(colours, kind), style=kind == :comment ? codeslant() : code.style)
-      write_ink(ctx, String(t.chars[lo:hi]), from + t.xs[lo], top + 13.5, face)
+      write_ink(ctx, String(@view t.chars[lo:hi]), from + t.xs[lo], top + 13.5, face)
     end
   end
 end
@@ -514,8 +517,26 @@ draw(ctx, size, ui::ConcreteRect, a::HunkArea) = begin
   pale = h.state == :rejected
   over = ishovered(a) ? a.over : 0
   with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
-    for band in l.bands
+    clip_ref = Ref{Skia.sk_rect_t}()
+    has_clip = Skia.sk_canvas_get_local_clip_bounds(ctx, clip_ref)
+    vis_top = has_clip ? Float64(clip_ref[].top) : -Inf
+    vis_bot = has_clip ? Float64(clip_ref[].bottom) : Inf
+    bands = l.bands
+    start_idx = 1
+    if has_clip && !isempty(bands)
+      # Binary search first band that may intersect [vis_top, vis_bot]
+      lo_b, hi_b = 1, length(bands)
+      while lo_b < hi_b
+        mid = (lo_b + hi_b) >>> 1
+        top + bands[mid].top + bands[mid].tall < vis_top ? (lo_b = mid + 1) : (hi_b = mid)
+      end
+      start_idx = lo_b
+    end
+    for bi in start_idx:length(bands)
+      band = bands[bi]
       y = top + band.top
+      y > vis_bot && break
+      y + band.tall < vis_top && continue
       if band.note != 0
         # What you said about the row over this, in a box. While its field is open, the field is here.
         isempty(band.said) && continue

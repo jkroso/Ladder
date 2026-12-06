@@ -306,7 +306,7 @@ word_lead(card) = word_size(card) * (card.kind == :note ? NOTE_LEADING : TEXT_LE
 word_inset(card) = card.kind == :note ? (NOTE_PAD, NOTE_PAD) : (0.0, 0.0)
 
 "The lines of the words of a note or a text, as the board shows them"
-card_lines(card, text=card.content) = (cs = collect(text); [String(rstrip(String(cs[r]))) for r in card_wrap(text, word_room(card), word_size(card))])
+card_lines(card, text=card.content) = (cs = collect(text); [String(rstrip(String(@view cs[r]))) for r in card_wrap(text, word_room(card), word_size(card))])
 
 "The file of a picture card: its path from `dir`, the folder of its page, or a whole path"
 card_file(card, dir) = (p = expanduser(card.content); isabspath(p) ? p : normpath(joinpath(dir, p)))
@@ -319,7 +319,7 @@ starts.
 card_size(e, card::Canvases.Card, dir=docdir(e)) = begin
   k = card.kind
   if k == :note
-    (card.width, 2NOTE_PAD + length(card_lines(card)) * word_lead(card))
+    (card.width, 2NOTE_PAD + length(card_wrap(card.content, word_room(card), word_size(card))) * word_lead(card))
   elseif k == :text
     lines = card_lines(card)
     face = canvas_face(card.size)
@@ -647,17 +647,26 @@ end
 
 # --- drawing ----------------------------------------------------------------------------------
 
+const CARD_SHADOW_BLURS = Dict{Float32,Ptr{Skia.sk_mask_filter_t}}()
+__init__() = (empty!(CARD_SHADOW_BLURS); nothing)
+
+card_shadow_blur(sigma::Float32) = begin
+  length(CARD_SHADOW_BLURS) > 32 && (foreach(Skia.sk_maskfilter_unref, values(CARD_SHADOW_BLURS)); empty!(CARD_SHADOW_BLURS))
+  get!(CARD_SHADOW_BLURS, sigma) do
+    Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, sigma, true)
+  end
+end
+
 "Draw the soft shadow under a card at `(x, y)` in the window that's `w` by `h`, with corners `r` round. `z` is how big the board shows."
 card_shadow(ctx, x, y, w, h, r, z) = begin
   paint = ink(RGBA(0, 0, 0, dark_page() ? 0.4 : 0.11))
-  blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, Float32(1 + 3min(z, 1.0)), true)
+  sigma = round(Float32(1 + 3min(z, 1.0)), digits=1)
+  blur = card_shadow_blur(sigma)
   Skia.sk_paint_set_maskfilter(paint, blur)
-  shape = Skia.sk_path_new()
-  rect = Ref(Skia.sk_rect_t(Float32(x), Float32(y + 1.5min(z, 1.0)), Float32(x + w), Float32(y + h + 1.5min(z, 1.0))))
-  Skia.sk_path_add_rounded_rect(shape, rect, Float32(r), Float32(r), Skia.SK_PATH_DIRECTION_CW)
-  Skia.sk_canvas_draw_path(ctx, shape, paint)
-  Skia.sk_path_delete(shape)
-  Skia.sk_maskfilter_unref(blur)
+  dy = Float32(1.5min(z, 1.0))
+  rect = Ref(Skia.sk_rect_t(Float32(x), Float32(y) + dy, Float32(x + w), Float32(y + h) + dy))
+  rf = Float32(r)
+  Skia.sk_canvas_draw_round_rect(ctx, rect, rf, rf, paint)
   Skia.sk_paint_delete(paint)
 end
 
@@ -802,7 +811,7 @@ draw_link_card(ctx, e, card, w, x, y, z, H) = begin
 end
 
 "The lines that `text` takes `room` across, with words `size` big in the style `style`"
-card_lines_of(text, room, size, style="") = (cs = collect(text); [String(rstrip(String(cs[r]))) for r in card_wrap(text, room, size, style)])
+card_lines_of(text, room, size, style="") = (cs = collect(text); [String(rstrip(String(@view cs[r]))) for r in card_wrap(text, room, size, style)])
 
 "Draw the board of another page small, to fit `(x, y, w, h)` in the window"
 draw_inner_board(ctx, e, board, dir, (x, y, w, h)) = begin
@@ -822,7 +831,8 @@ cards, then the lines drawn by hand over them. The board's place 0,0 is at
 is in the colour of a selection.
 """
 draw_board_ink(ctx, e, data, dir, x0, y0, z; depth=0, picked=nothing, selected=(), clip=nothing) = begin
-  size(c) = card_size(e, c, dir)
+  sizes = IdDict{Canvases.Card,NTuple{2,Float64}}()
+  size(c) = get!(() -> card_size(e, c, dir), sizes, c)
   at(p) = (x0 + p[1] * z, y0 + p[2] * z)
   wide = clamp(1.4z, 0.6, 2.2)
   sel(x) = x === picked || any(y -> y === x, selected)

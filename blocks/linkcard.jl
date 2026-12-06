@@ -252,7 +252,7 @@ const jobs = Dict{String,Any}()
 const tries = Dict{String,Int}()
 
 "Note that `file` couldn't be had just now"
-failed!(file) = (tries[file] = get(tries, file, 0) + 1; jobs[file] = time(); :failed)
+failed!(file) = (length(tries) > 1_024 && empty!(tries); length(jobs) > 1_024 && empty!(jobs); tries[file] = get(tries, file, 0) + 1; jobs[file] = time(); :failed)
 
 "How many seconds Ladder waits before it asks again for a file that couldn't be had"
 patience(file) = get(tries, file, 1) <= 1 ? SOON : RETRY
@@ -291,7 +291,7 @@ end
 # The cards that this run of the app has read, by the folder that keeps them and the address of the page
 const cards = Dict{Tuple{String,String},Card}()
 
-keep!(dir, c::Card) = cards[(String(dir), c.url)] = c
+keep!(dir, c::Card) = (length(cards) > 1_024 && empty!(cards); cards[(String(dir), c.url)] = c)
 
 """
 The card of the page at the address `url`, and true while Ladder is still

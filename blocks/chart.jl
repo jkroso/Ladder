@@ -389,10 +389,24 @@ data(c::Chart, rows::Vector{Vector{String}}; headed::Bool=false, by_first::Bool=
     got === nothing ? number(cell(body[i], k)) : got
   end
   column(k) = [cell(row, k) for row in body]
-  # A column of numbers has a number in most of its cells that hold something
+  # A column of numbers has a number in most of its cells that hold something (sampled up to 2,000 rows and memoized per column)
+  n_body = length(body)
+  sample_step = n_body > 2_000 ? fld(n_body, 2_000) : 1
+  num_cache = fill(Int8(-1), wide)
   numeric(k) = begin
-    idx = [i for i in eachindex(body) if !isempty(cell(body[i], k)) || reading(amount_at(origin + i - 1, k)) !== nothing]
-    !isempty(idx) && 2count(i -> readat(i, k) !== nothing, idx) > length(idx)
+    cached = num_cache[k]
+    cached != Int8(-1) && return cached == Int8(1)
+    nonempty = 0
+    nums = 0
+    for i in 1:sample_step:n_body
+      if !isempty(cell(body[i], k)) || reading(amount_at(origin + i - 1, k)) !== nothing
+        nonempty += 1
+        readat(i, k) !== nothing && (nums += 1)
+      end
+    end
+    ok = nonempty > 0 && 2nums > nonempty
+    num_cache[k] = ok ? Int8(1) : Int8(0)
+    ok
   end
   ridged = c.kind in SPREAD_KINDS
   # A ridgeline's, a violin chart's or a box plot's groups are the first column of words that repeat, like the month of each day
@@ -864,10 +878,12 @@ axis_room(d::Data, kind::Symbol) = kind in (:pie, :heatmap, :waffle, :slope, :sp
 fit(text::AbstractString, room::Real, measure, size=SMALL) = begin
   measure(text, size) <= room && return String(text)
   chars = collect(text)
-  while !isempty(chars) && measure(String(chars) * "…", size) > room
-    pop!(chars)
+  lo, hi = 0, length(chars)
+  while lo < hi
+    mid = (lo + hi + 1) >>> 1
+    measure(String(@view chars[1:mid]) * "…", size) <= room ? (lo = mid) : (hi = mid - 1)
   end
-  isempty(chars) ? "" : rstrip(String(chars)) * "…"
+  lo == 0 ? "" : rstrip(String(@view chars[1:lo])) * "…"
 end
 
 """
@@ -1247,7 +1263,13 @@ repeated(names) = length(names) > 1 && 2length(unique(names)) <= length(names)
 grouped(d::Data) = repeated(d.labels)
 
 "The lines of a ridgeline of `d`: the name of each group of rows, or of each column"
-ridge_lines(d::Data) = grouped(d) ? unique(d.labels) : [s.name for s in d.series]
+ridge_lines(d::Data) = begin
+  if length(d.labels) > 1
+    u = unique(d.labels)
+    2length(u) <= length(d.labels) && return u
+  end
+  [s.name for s in d.series]
+end
 
 """
 The groups of numbers that a ridgeline of `d` draws, line by line. Each has
@@ -1259,8 +1281,20 @@ each column is a group.
 ridge_groups(d::Data) = begin
   out = @NamedTuple{line::Int, series::Int, row::Int, values::Vector{Float64}}[]
   if grouped(d)
-    for (r, name) in enumerate(ridge_lines(d)), (j, s) in enumerate(d.series)
-      rows = [i for i in eachindex(d.labels) if d.labels[i] == name]
+    # Single O(N) pass to bucket row indices by label instead of O(G*S*N) rescans
+    order = String[]
+    buckets = Dict{String,Vector{Int}}()
+    for (i, lbl) in enumerate(d.labels)
+      rows = get(buckets, lbl, nothing)
+      if rows === nothing
+        push!(order, lbl)
+        buckets[lbl] = Int[i]
+      else
+        push!(rows, i)
+      end
+    end
+    for (r, name) in enumerate(order), (j, s) in enumerate(d.series)
+      rows = buckets[name]
       push!(out, (line=r, series=j, row=rows[1], values=sort!(Float64[s.values[i] for i in rows if s.values[i] !== nothing])))
     end
   else

@@ -241,18 +241,18 @@ LOAD_WAIT.
 load_tick!(v::FilterView) = begin
   url = load_url(v)
   isempty(url) && return v
-  copy = load_copy(url)
-  isempty(copy) || filter_file(copy, v.spec.at; name=Saves.host(url))
   if v.job !== nothing
     heard = v.job()
     heard === nothing || (v.job = nothing; loaded!(v, heard))
     return v
   end
-  now = (url, load_key(v))
+  copy = load_copy(url)
+  isempty(copy) || filter_file(copy, v.spec.at; name=Saves.host(url))
+  now_key = (url, load_key(v))
   if v.asked === nothing
     # The page has just opened. The rows that the address gave before are enough, unless they're too old.
-    !isempty(copy) && !load_due(v, copy) && (v.asked = now; return v)
-  elseif v.asked == now
+    !isempty(copy) && !load_due(v, copy) && (v.asked = now_key; return v)
+  elseif v.asked == now_key
     load_due(v, copy) || return v
   elseif time() - v.changed < LOAD_WAIT
     return v

@@ -597,13 +597,19 @@ run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=noth
     push!(made, o)
   end
   came = Channel{Any}(Inf)
-  before = LAST_RUN[]
+  before_ref = Ref{Any}(LAST_RUN[])
   task = Threads.@spawn begin
-    before === nothing || try wait(before) catch end
-    for (k, code) in enumerate(codes)
-      piece = Base.invokelatest(run_piece, k, code, m, path, dir, nodes)
-      put!(came, piece)
-      piece.failed && stop && break
+    prev = before_ref[]
+    before_ref[] = nothing
+    prev === nothing || try wait(prev) catch end
+    try
+      for (k, code) in enumerate(codes)
+        piece = Base.invokelatest(run_piece, k, code, m, path, dir, nodes)
+        put!(came, piece)
+        piece.failed && stop && break
+      end
+    finally
+      LAST_RUN[] === current_task() && (LAST_RUN[] = nothing)
     end
   end
   LAST_RUN[] = task

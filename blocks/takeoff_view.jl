@@ -834,6 +834,15 @@ draw_plan(ctx, v::TakeoffView, s) = begin
   with_round_clip(() -> plan_ink(ctx, v, s, path, paper), ctx, px(paper[1]), px(paper[2]), px(paper[3]), px(paper[4]), px(PAPER_ROUND))
 end
 
+block_close!(v::TakeoffView) = begin
+  if v.sharp.image != C_NULL
+    Skia.sk_image_unref(v.sharp.image)
+    v.sharp.image = C_NULL
+    v.sharp.of = nothing
+  end
+  nothing
+end
+
 "Draw what's on the paper: the picture, or the part of the PDF page that's in the view"
 plan_ink(ctx, v::TakeoffView, s, path, paper) = begin
   left, top, wide, tall = v.box
@@ -847,7 +856,16 @@ plan_ink(ctx, v::TakeoffView, s, path, paper) = begin
   w, h = round(Int, wide * d), round(Int, tall * d)
   (w < 1 || h < 1) && return
   k = v.zoom * d   # the screen's pixels to a point of the page
-  of = (path, mtime(path), v.data.page, k, v.at, w, h)
+  now = time()
+  mt_hit = get(v.parts, :plan_mtime, nothing)
+  mt = if mt_hit isa Tuple && mt_hit[1] == path && now - mt_hit[2] < 1.0
+    mt_hit[3]::Float64
+  else
+    m = mtime(path)
+    v.parts[:plan_mtime] = (path, now, m)
+    m
+  end
+  of = (path, mt, v.data.page, k, v.at, w, h)
   p = v.sharp
   # A plan that takes long to draw shows a rougher picture of the whole page while it moves
   if p.of != of && p.cost > QUICK && time() - v.moved < SETTLED

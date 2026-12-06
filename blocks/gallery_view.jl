@@ -142,6 +142,14 @@ small!(v::GalleryView, p) = begin
   v.small[mark] = key === nothing ? nothing : (key=key, fills=fills)
 end
 
+block_close!(v::GalleryView) = begin
+  for val in values(v.small)
+    val === nothing || forget_picture(val.key)
+  end
+  empty!(v.small)
+  nothing
+end
+
 """
 Make the small pictures that the last frame had none for: as many as `budget`
 seconds have room for, and one at the least. The next frame asks for the rest.

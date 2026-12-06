@@ -482,9 +482,11 @@ the names of the rows, as they're written.
 After each row, `each` is given the row's place and the names and values that
 the sheet knows then.
 """
-work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing) = begin
-  mod = Module(:Sheet)
-  Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits))))
+work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod::Union{Nothing,Module}=nothing) = begin
+  if mod === nothing
+    mod = Module(:Sheet)
+    Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits))))
+  end
   read(expr, names) = converting(Meta.parse(rewrite(expr, names)))
   ids(names) = Set(Symbol(ident(n)) for n in names)
   # Each row that the sheet works out, with the row that says what it must come to
@@ -531,16 +533,24 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing) = be
         # The value is so many times the value after the ?, which gives it its unit
         unit = first isa Number && iszero(first) ? typeof(first)(1) : first
         id = Symbol(ident(name))
+        # Pre-parse intermediate and goal expressions once before running the iterative solver
+        known = copy(names)
+        isempty(ident(name)) || push!(known, String(strip(name)))
+        mid_rows = Tuple{Symbol,Any}[]
+        for (row, x) in rows[i+1:wanted-1]
+          (isempty(strip(x)) || unknown(x) !== nothing) && continue
+          rid = isempty(ident(row)) ? Symbol("") : Symbol(ident(row))
+          push!(mid_rows, (rid, read(x, known)))
+          rid === Symbol("") || push!(known, String(strip(row)))
+        end
+        goal_left, goal_right = goal(read(rows[wanted][2], known), ids(known))
         trial(s) = begin
-          known = copy(names)
-          isempty(ident(name)) || (assign!(mod, [id => unit * s]); push!(known, String(strip(name))))
-          for (row, x) in rows[i+1:wanted-1]
-            (isempty(strip(x)) || unknown(x) !== nothing) && continue
-            v = run_row(mod, read(x, known))
-            isempty(ident(row)) || (assign!(mod, [Symbol(ident(row)) => v]); push!(known, String(strip(row))))
+          isempty(ident(name)) || assign!(mod, [id => unit * s])
+          for (rid, ex_row) in mid_rows
+            v = run_row(mod, ex_row)
+            rid === Symbol("") || assign!(mod, [rid => v])
           end
-          left, right = goal(read(rows[wanted][2], known), ids(known))
-          Base.invokelatest(apart, run_row(mod, left), run_row(mod, right))
+          Base.invokelatest(apart, run_row(mod, goal_left), run_row(mod, goal_right))
         end
         s = solve(trial)
         s === nothing && return Result("No value here gives the answer below", true)
@@ -719,11 +729,14 @@ cases(rows; given=(), cache=KEPT) = begin
   over == 0 && return nothing
   kept(cache, (:cases, all)) do
     prior = begun(all, over, cache)
-    first, _, far = work(all; over, prior)
+    # Reuse one Sheet module across all range steps to avoid n+1 Module allocations and world-age bumps
+    shared_mod = Module(:Sheet)
+    Core.eval(shared_mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits))))
+    first, _, far = work(all; over, prior, mod=shared_mod)
     (far === nothing || first[over].failed) && return nothing
     n = steps(far)
     places = [k / n for k in 0:n]
-    runs = [k == 0 ? first : work(all; at=places[k+1], over, prior)[1] for k in 0:n]
+    runs = [k == 0 ? first : work(all; at=places[k+1], over, prior, mod=shared_mod)[1] for k in 0:n]
     # A row is a column of the table when it has a name, works at every value, and changes
     shown = [i for i in over+1:length(all) if !isempty(ident(all[i][1])) && !any(r -> r[i].failed || isempty(r[i].text), runs) && any(r -> r[i].text != runs[1][i].text, runs)]
     isempty(shown) && return nothing
