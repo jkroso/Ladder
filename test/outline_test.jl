@@ -101,7 +101,7 @@ button_look(b) = (rs = flat(K.rect(b));
   @test b === e.nodes[:right_panel] && b.icon == "layout-sidebar-reverse"
   r = K.rect(b)
   @test K.num(r.left + r.width) ≈ W - 10 atol=1
-  @test K.num(r.top) < K.num(K.TOPBAR_H) && K.tip(b) == "Hide the outline" * K.hint(e, :right_panel)
+  @test K.num(r.top) < K.num(K.TOPBAR_H) && K.tip(b) == "Hide the outline  Right ⌘\\"
   # While its panel is open, the button has no box, and its icon is brighter than a closed panel's
   @test button_look(b) == (K.clear, K.colours.ink)
   # The ladder is over the page, at its right edge, so the menu of the levels drops down over the page that it's about
@@ -128,7 +128,7 @@ end
   click(e.nodes[:right_panel]); slid!()
   @test !e.right && K.right_opened(e) == 0 && K.right_panel(e) == ()
   b = only(K.right_part(e))
-  @test b === e.nodes[:right_panel] && b.icon == "layout-sidebar-reverse" && K.tip(b) == "Show the outline" * K.hint(e, :right_panel)
+  @test b === e.nodes[:right_panel] && b.icon == "layout-sidebar-reverse" && K.tip(b) == "Show the outline  Right ⌘\\"
   @test button_look(b)[2] == K.colours.dim   # the mouse is still on it, so it has the box of a button under the mouse
   r = K.rect(b)
   @test K.num(r.left + r.width) ≈ W - 10 atol=1
@@ -142,6 +142,44 @@ end
   # The setting is for every window and every page: another page has no outline either, till the button shows it again
   click(b); slid!()
   @test e.right && K.right_opened(e) == 1 && only(K.right_part(e)) === b
+end
+
+"Press ⌘\\ with the ⌘ key at the right of the space bar, or with the one at the left. The window isn't on the screen, so `RIGHT_CMD` says which."
+backslash(; right=false) = begin
+  K.RIGHT_CMD[] = right
+  w.keys |= Keys.cmd
+  try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= Keys.cmd; K.RIGHT_CMD[] = false) end
+  frames()
+end
+"End the slide of the sidebar, so it's all the way in or out"
+side_slid!() = (e.slid = 0.0; frames())
+
+@testset "⌘\\ with the right ⌘ shows and hides the panel at the right, and with the left ⌘ the sidebar" begin
+  @test e.right && e.panel && K.right_opened(e) == 1
+  # The button's tooltip says the key, as the sidebar's button does
+  @test K.tip(e.nodes[:right_panel]) == "Hide the outline  Right ⌘\\"
+  backslash(right=true); slid!()
+  @test !e.right && K.right_opened(e) == 0 && e.panel
+  @test K.tip(e.nodes[:right_panel]) == "Show the outline  Right ⌘\\"
+  backslash(right=true); slid!()
+  @test e.right && K.right_opened(e) == 1 && e.panel
+  # The left ⌘ hides the sidebar and shows it again, and the outline stays
+  backslash(); side_slid!()
+  @test !e.panel && e.right
+  backslash(); side_slid!()
+  @test e.panel && e.right
+  # While the sidebar has the keyboard, the right ⌘ hides the outline, and the sidebar keeps the keyboard
+  K.focus_panel!(e); frames()
+  @test w.focus === K.file_tree(e)
+  backslash(right=true); slid!()
+  @test !e.right && e.panel && w.focus === K.file_tree(e)
+  backslash(right=true); slid!()
+  @test e.right && K.right_opened(e) == 1
+  # The left ⌘ there still hides the sidebar, and gives the keyboard back to the text
+  backslash(); side_slid!()
+  @test !e.panel && w.focus === e && e.right
+  K.toggle_panel!(e); side_slid!()
+  @test e.panel
 end
 
 @testset "A page with no outline, like an empty folder's, has no panel and no button" begin

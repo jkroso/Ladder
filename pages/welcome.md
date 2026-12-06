@@ -130,6 +130,7 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 | ⌥Tab | Drops a list of all the tabs down from the top left, each with a picture of its page. Tab or ↓ goes down the list, ⇧Tab or ↑ goes up, and Return shows the tab. |
 | ⌘W | Closes the file's tab and shows the tab under it. On the last tab, it shows the file's folder. On a folder, it shows the tab that showed last, or with no tabs it closes the folder. In a window with no file, it closes the window. |
 | ⌘\ | Shows and hides the list of files |
+| ⌘\ with the right ⌘ | Shows and hides the panel at the right of the page: the page's outline, or git's panel in a repository |
 | ⌘⇧\ | Gives the list of files the keyboard. Press esc to go back to the text. |
 | ⌘⇧. | Shows the hidden and ignored files in the list of files, or leaves them out again |
 | ⌘Z and ⌘⇧Z | Undo and redo |

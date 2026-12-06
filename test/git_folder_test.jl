@@ -115,7 +115,7 @@ end
   frames()
   @test !K.right_on(e) && K.right_opened(e) == 0 && K.right_panel(e) == ()
   b = only(K.right_part(e))
-  @test b.icon == "git" && K.tip(b) == "Show git's panel" && rect(b) !== nothing
+  @test b.icon == "git" && K.tip(b) == "Show git's panel  Right ⌘\\" && rect(b) !== nothing
   click(middle(b))
   sleep(K.SLIDE_TIME)
   frames()
@@ -200,7 +200,7 @@ end
   @test K.right_part(e) == ()
   b = e.nodes[:right_panel]
   @test rect(b) !== nothing && K.num(rect(b).left) > 1000
-  @test K.tip(b) == "Hide git's panel"
+  @test K.tip(b) == "Hide git's panel  Right ⌘\\"
   # A writable folder in a repository has no "Read only" lock in the top bar; a read-only one does
   has_lock(node) = (hasproperty(node, :from) && node.from isa K.ReadOnly) || (node isa K.GeometricUI && any(has_lock, node.children))
   @test !has_lock(K.describe(e.nodes[:topbar]))
@@ -309,7 +309,7 @@ end
   b = e.nodes[:right_panel]
   @test rect(b) !== nothing
   @test K.num(rect(b).left) > 1000   # at the right end
-  @test K.tip(b) == "Hide git's panel"
+  @test K.tip(b) == "Hide git's panel  Right ⌘\\"
   wide = K.num(rect(e.nodes[(:repo, repo)]).width)
   table = K.num(rect(e.nodes[(:folder_table, repo)]).width)
   click(middle(b))
@@ -321,7 +321,7 @@ end
   # The panel took its room from the page, so the page and the list have that room now
   @test K.num(rect(e.nodes[(:repo, repo)]).width) ≈ wide + K.num(K.right_w(e)) atol=1
   @test K.num(rect(e.nodes[(:folder_table, repo)]).width) > table + 200
-  @test K.tip(b) == "Show git's panel"
+  @test K.tip(b) == "Show git's panel  Right ⌘\\"
   # The bar has the button now, with git's icon
   @test only(K.right_part(e)) === b && b.icon == "git"
   shot("git-panel-hidden")
@@ -332,6 +332,15 @@ end
   sleep(K.SLIDE_TIME)
   frames()
   @test rect(e.nodes[(:git_panel, repo)]) !== nothing
+  # ⌘\ with the ⌘ key at the right of the space bar hides it and shows it again. The sidebar stays as it was.
+  side = e.panel
+  backslash() = (K.RIGHT_CMD[] = true; w.keys |= Keys.cmd;
+                 try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= Keys.cmd; K.RIGHT_CMD[] = false) end;
+                 sleep(K.SLIDE_TIME); frames())
+  backslash()
+  @test !K.right_on(e) && K.right_panel(e) == () && e.panel == side
+  backslash()
+  @test K.right_on(e) && rect(e.nodes[(:git_panel, repo)]) !== nothing && e.panel == side
 end
 
 @testset "git's panel stays open in the repository's folders and files, and is shut when the window goes into it again" begin

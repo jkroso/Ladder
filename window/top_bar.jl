@@ -256,10 +256,18 @@ tip(b::ToolButton) = begin
   end
   b.action == :job && return job_tip(e)
   b.action in BLOG_ACTIONS && return blog_tip(e, b.action)
+  b.action == :right_panel && return BUTTONS[:right_panel].tip(e) * right_hint(e)
   haskey(BUTTONS, b.action) && return BUTTONS[b.action].tip(e)
   b.action == :outside || return ""
   "Open in $(app_name(outside_app(e.buf.path)))"
 end
+"""
+The sidebar's keys as the right hand presses them, like \"  Right ⌘\\\", to end
+the tooltip of the panel at the right with: with the ⌘ key at the right of the
+space bar, they show that panel (see `side_key!`). Nothing when they have no ⌘.
+"""
+right_hint(e) = (keys = hint(e, :sidebar); occursin('⌘', keys) ? "  Right " * lstrip(keys) : "")
+
 tip(s::SendButton) = begin
   e = editor(s)
   ws = agents(e)
