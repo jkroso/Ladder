@@ -259,3 +259,249 @@ activate_stacked_env!(user_env::AbstractString, builtin_env::AbstractString;
   kip_mod !== nothing && setglobal!(kip_mod, :initial_pwd, user_dir)
   proj
 end
+
+const EXT_PKG_LOCK = ReentrantLock()
+
+"""
+Read an extension's `JuliaProject.toml` or `Project.toml` inside `ext_dir`.
+Returns `nothing` when no project file exists, the TOML is invalid, or `[deps]`
+is missing or empty; otherwise returns `(; path, deps, compat, sources)`.
+"""
+read_ext_project(ext_dir::AbstractString) = begin
+  path = nothing
+  for candidate in ("JuliaProject.toml", "Project.toml")
+    p = joinpath(ext_dir, candidate)
+    if isfile(p)
+      path = p
+      break
+    end
+  end
+  path === nothing && return nothing
+  parsed = try
+    TOML.parsefile(path)
+  catch err
+    err isa TOML.ParserError || rethrow()
+    return nothing
+  end
+  raw_deps = get(parsed, "deps", nothing)
+  raw_deps isa AbstractDict || return nothing
+  deps = Dict{String,String}()
+  for (k, v) in raw_deps
+    v isa AbstractString && (deps[String(k)] = String(v))
+  end
+  isempty(deps) && return nothing
+  raw_compat = get(parsed, "compat", nothing)
+  compat = raw_compat isa AbstractDict ?
+    Dict{String,Any}(String(k) => v for (k, v) in raw_compat) :
+    Dict{String,Any}()
+  raw_sources = get(parsed, "sources", nothing)
+  sources = raw_sources isa AbstractDict ?
+    Dict{String,Any}(String(k) => v for (k, v) in raw_sources) :
+    Dict{String,Any}()
+  (; path, deps, compat, sources)
+end
+
+"""
+True when dependency `(name, uuid_str)` is already loaded, is a stdlib, or
+resolves to a locatable package with matching UUID in the active `LOAD_PATH`.
+Returns `false` for invalid UUID strings.
+"""
+dep_satisfied(name::AbstractString, uuid_str::AbstractString, user_env::AbstractString) = begin
+  uuid = try
+    Base.UUID(uuid_str)
+  catch err
+    err isa ArgumentError || rethrow()
+    return false
+  end
+  pkg_name = String(name)
+  id = Base.PkgId(uuid, pkg_name)
+  haskey(Base.loaded_modules, id) && return true
+  Base.is_stdlib(id) && return true
+  ident = Base.identify_package(pkg_name)
+  ident !== nothing && ident.uuid == uuid && Base.locate_package(ident) !== nothing
+end
+
+"Build a `Pkg.PackageSpec` for an extension dependency, honoring `[sources]` entries."
+ext_package_spec(name::AbstractString, uuid_str::AbstractString, sources::AbstractDict, ext_dir::AbstractString) = begin
+  pkg_name = String(name)
+  uuid = Base.UUID(uuid_str)
+  src = get(sources, pkg_name, nothing)
+  if src isa AbstractDict
+    raw_path = get(src, "path", nothing)
+    if raw_path isa AbstractString
+      resolved = isabspath(raw_path) ? String(raw_path) : abspath(joinpath(String(ext_dir), raw_path))
+      return Pkg.PackageSpec(; name=pkg_name, uuid, path=resolved)
+    end
+    raw_url = get(src, "url", nothing)
+    if raw_url isa AbstractString
+      rev = get(src, "rev", nothing)
+      subdir = get(src, "subdir", nothing)
+      return Pkg.PackageSpec(;
+        name=pkg_name,
+        uuid,
+        url=String(raw_url),
+        rev=rev isa AbstractString ? String(rev) : nothing,
+        subdir=subdir isa AbstractString ? String(subdir) : nothing,
+      )
+    end
+  end
+  Pkg.PackageSpec(; name=pkg_name, uuid)
+end
+
+"Return `Dict{Base.UUID,VersionNumber}` for non-stdlib loaded modules with a known package version."
+loaded_package_versions() = begin
+  versions = Dict{Base.UUID,VersionNumber}()
+  for (id, m) in Base.loaded_modules
+    id.uuid === nothing && continue
+    Base.is_stdlib(id) && continue
+    v = try
+      pkgversion(m)
+    catch err
+      err isa Base.IOError || err isa SystemError || rethrow()
+      nothing
+    end
+    v isa VersionNumber && (versions[id.uuid] = v)
+  end
+  versions
+end
+
+"""
+Compare resolved package versions in `manifest_path` against `loaded_versions`
+and return warning messages for any major-version mismatches.
+"""
+check_sysimage_drift(manifest_path::AbstractString, loaded_versions::AbstractDict{Base.UUID,VersionNumber}) = begin
+  warnings = String[]
+  (isempty(loaded_versions) || !isfile(manifest_path)) && return warnings
+  parsed = try
+    TOML.parsefile(manifest_path)
+  catch err
+    err isa TOML.ParserError || rethrow()
+    return warnings
+  end
+  deps = get(parsed, "deps", nothing)
+  deps isa AbstractDict || return warnings
+  for name in sort!(collect(String, keys(deps)))
+    entries = deps[name]
+    entries isa AbstractVector || continue
+    for entry in entries
+      entry isa AbstractDict || continue
+      uuid_str = get(entry, "uuid", nothing)
+      ver_str = get(entry, "version", nothing)
+      (uuid_str isa AbstractString && ver_str isa AbstractString) || continue
+      uuid = try
+        Base.UUID(uuid_str)
+      catch err
+        err isa ArgumentError || rethrow()
+        continue
+      end
+      loaded_v = get(loaded_versions, uuid, nothing)
+      loaded_v === nothing && continue
+      res_v = try
+        VersionNumber(ver_str)
+      catch err
+        err isa ArgumentError || rethrow()
+        continue
+      end
+      if res_v.major != loaded_v.major
+        push!(warnings, "$name: resolved v$res_v in user env, but Ladder's image has v$loaded_v loaded")
+      end
+    end
+  end
+  warnings
+end
+
+"Merge `[compat]` entries from `ext_compat` for `needed` packages into `proj_path` without overwriting existing entries."
+merge_ext_compat!(proj_path::AbstractString, needed, ext_compat::AbstractDict) = begin
+  isempty(ext_compat) && return false
+  parsed = TOML.parsefile(proj_path)
+  raw_compat = get(parsed, "compat", nothing)
+  compat = raw_compat isa AbstractDict ? Dict{String,Any}(String(k) => v for (k, v) in raw_compat) : Dict{String,Any}()
+  changed = false
+  for (name, _) in needed
+    haskey(ext_compat, name) || continue
+    haskey(compat, name) && continue
+    compat[name] = ext_compat[name]
+    changed = true
+  end
+  changed || return false
+  parsed["compat"] = compat
+  write(proj_path, sprint(io -> TOML.print(io, parsed; sorted=true)))
+  true
+end
+
+"Restore `path` to its exact pre-call bytes, or remove it if it did not exist."
+restore_file!(path::AbstractString, existed::Bool, bytes) =
+  existed ? write(path, bytes) : rm(path; force=true)
+
+"Read existing `[compat]` map from `proj_path`, or an empty dict if absent or unparseable."
+read_project_compat(proj_path::AbstractString) = begin
+  isfile(proj_path) || return Dict{String,Any}()
+  parsed = try
+    TOML.parsefile(proj_path)
+  catch err
+    err isa TOML.ParserError || rethrow()
+    return Dict{String,Any}()
+  end
+  raw = get(parsed, "compat", nothing)
+  raw isa AbstractDict ? Dict{String,Any}(String(k) => v for (k, v) in raw) : Dict{String,Any}()
+end
+
+"""
+Batch-install any missing dependencies declared in an extension's `Project.toml`
+into `user_env`, with transactional rollback on failure and a sysimage
+major-version drift check. Returns `true` if packages were installed, `false`
+when no installation was needed.
+"""
+ensure_ext_deps!(ext_dir::AbstractString;
+                 user_env::AbstractString=dirname(Base.active_project()),
+                 pkg_lock::ReentrantLock=EXT_PKG_LOCK,
+                 on_status=nothing) = begin
+  info = read_ext_project(ext_dir)
+  info === nothing && return false
+  missing_deps() = [(name, uuid) for (name, uuid) in sort!(collect(info.deps), by=first)
+                    if !dep_satisfied(name, uuid, user_env)]
+  isempty(missing_deps()) && return false
+  lock(pkg_lock) do
+    needed = missing_deps()
+    isempty(needed) && return false
+    on_status !== nothing && on_status(basename(rstrip(String(ext_dir), '/')))
+    proj_path = joinpath(user_env, "Project.toml")
+    manifest_path = joinpath(user_env, "Manifest.toml")
+    had_proj = isfile(proj_path)
+    proj_bytes = had_proj ? read(proj_path) : nothing
+    had_manifest = isfile(manifest_path)
+    manifest_bytes = had_manifest ? read(manifest_path) : nothing
+    saved_active = Base.ACTIVE_PROJECT[]
+    try
+      mkpath(user_env)
+      isfile(proj_path) || write(proj_path, "")
+      existing_compat = read_project_compat(proj_path)
+      Base.ACTIVE_PROJECT[] = proj_path
+      specs = Pkg.PackageSpec[]
+      for (name, uuid_str) in needed
+        spec = ext_package_spec(name, uuid_str, info.sources, ext_dir)
+        if spec.path === nothing && spec.url === nothing && !haskey(existing_compat, name)
+          c = get(info.compat, name, nothing)
+          c isa AbstractString && (spec.version = Pkg.Types.semver_spec(String(c)))
+        end
+        push!(specs, spec)
+      end
+      dev_specs = [s for s in specs if s.path !== nothing]
+      add_specs = [s for s in specs if s.path === nothing]
+      buf = IOBuffer()
+      isempty(dev_specs) || Pkg.develop(dev_specs; io=buf)
+      isempty(add_specs) || Pkg.add(add_specs; io=buf)
+      merge_ext_compat!(proj_path, needed, info.compat)
+    catch err
+      restore_file!(proj_path, had_proj, proj_bytes)
+      restore_file!(manifest_path, had_manifest, manifest_bytes)
+      throw(ErrorException("Failed to install dependencies for extension $ext_dir: $(sprint(showerror, err))"))
+    finally
+      Base.ACTIVE_PROJECT[] = saved_active
+    end
+    for msg in check_sysimage_drift(manifest_path, loaded_package_versions())
+      @warn msg
+    end
+    true
+  end
+end
