@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! Icon
 @use "../markdown" words
 @use "../agent/waiters" => Agent
 @use "./update" => Update
@@ -50,6 +50,14 @@ const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until, :in_window),Tupl
 const TOAST_W = 480px
 "How wide a toast of news is: as wide as Centient's"
 const NEWS_W = 360px
+"How wide and tall the × of a toast is: its circle when the mouse is over it"
+const CLOSE_W = 20px
+"""
+The room in a toast of news around what it says: top, right, bottom and left.
+The left is the right's room plus the room in the × at the side of its icon,
+so the words are as far from the left edge as the × is from the right one.
+"""
+const NEWS_PAD = (16px, 14px, 16px, 18px)
 "How long a toast of news stays, in seconds, unless it says otherwise"
 const NEWS_LASTS = 5.0
 "How far a toast is from the window's right and bottom edges"
@@ -290,7 +298,7 @@ error_card(it, x; extra::Int=0) = begin
     Column(width(grow=grow), Alignment.Start, child_gap=6px,
       # A Box of its own keeps the title from taking half of the row
       Row(width(grow=grow), Alignment.Start, child_gap=8px,
-        Box(width(grow=grow), Alignment.Start, omni_label(it.title, 15, c.ink, weight="SemiBold", wrap=WrapMode.words)), badge..., x),
+        by_close(omni_label(it.title, 15, c.ink, weight="SemiBold", wrap=WrapMode.words)), badge..., x),
       # A line of code that's too long for the toast goes past its right edge, out of sight
       (isempty(strip(it.words)) ? () : (Box(width(grow=grow), Alignment.Start, clip_x=true, Column(width(grow=grow), Alignment.Start, child_gap=6px, lines...)),))...))
 end
@@ -303,16 +311,26 @@ title's colour, so a sentence goes over as many lines as it needs.
 news_card(it, x; extra::Int=0) = begin
   c = toast_colours(:news)
   says(words, colour) = Box(width(grow=grow), Alignment.Start, Text(words, size=13px, family=SANS, color=colour, wrap=WrapMode.words))
-  top = isempty(it.title) ? says(it.words, c.ink) : Box(width(grow=grow), Alignment.Start, omni_label(it.title, 14, c.ink, weight="SemiBold", wrap=WrapMode.words))
+  top = by_close(isempty(it.title) ? Text(it.words, size=14px, family=SANS, color=c.ink, wrap=WrapMode.words) :
+                                     omni_label(it.title, 14, c.ink, weight="SemiBold", wrap=WrapMode.words))
   badge = extra > 0 ? (stack_badge(extra, :news),) : ()
-  Box(width(NEWS_W), padding(12px, 12px, 12px, 14px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
+  Box(width(NEWS_W), padding(NEWS_PAD...), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
     Column(width(grow=grow), Alignment.Start, child_gap=4px,
       Row(width(grow=grow), Alignment.Start, child_gap=8px, top, badge..., x),
       (isempty(it.title) || isempty(it.words) ? () : (says(it.words, c.dim),))...))
 end
 
+"""
+The title `t` of a toast, or the words of one of news that has none, moved
+down so that the middle of its capitals is level with the middle of the ×. A
+one-line Text is only as tall as its capitals, so in a Row it sits at the top
+of the ×. A title that wraps keeps its first line there.
+"""
+by_close(t::Text) = Box(width(grow=grow), Alignment.Start, padding(max(0px, (CLOSE_W - skia_cap_height(t)) / 2), 0px, 0px, 0px), t)
+
 describe(x::ToastClose) = (c = toast_colours(toast_kind(x.key));
-  Box(fixed(20px), radius(10px), Alignment.Center, background(ishovered(x) ? c.hover : clear), Icon("x-lg", size=12px, color=c.ink)))
+  Box(fixed(CLOSE_W), height(CLOSE_W), radius(CLOSE_W / 2), Alignment.Center, justify=Alignment.Center,
+      background(ishovered(x) ? c.hover : clear), Icon("x-lg", size=12px, color=c.ink)))
 cursor(::ToastClose) = :hand
 onmouse(::ToastClose, ::MouseMove) = handled
 onkey(x::ToastClose, ::KeyPress{Keys.mouse_left}) = (untoast!(x.key); handled)
