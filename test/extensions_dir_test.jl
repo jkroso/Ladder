@@ -124,7 +124,7 @@ end
 @testset "ExtensionChoice palette parsing and suggestions" begin
   @test haskey(K.COMMANDS, :install_extension)
   @test K.askable(K.ExtensionChoice)
-  @test [c.name for c in K.KNOWN_EXTENSIONS] == ["Mail.lad", "Media.lad", "X.lad", "Centient.lad", "ArchLang.lad", "TSCircuit.lad", "Geo.lad", "Binary.lad", "Beam.lad", "Dyad.lad", "WireViz.lad", "Wave.lad", "GCode.lad"]
+  @test [c.name for c in K.KNOWN_EXTENSIONS] == ["Mail.lad", "Media.lad", "X.lad", "Centient.lad", "ArchLang.lad", "TSCircuit.lad", "Geo.lad", "Binary.lad", "Beam.lad", "FEA.lad", "Dyad.lad", "WireViz.lad", "Wave.lad", "GCode.lad"]
 
   for text in ("jkroso/Mail.lad", "github.com/jkroso/Mail.lad", "https://github.com/jkroso/Mail.lad",
                "https://github.com/jkroso/Mail.lad.git", "github.com/jkroso/Mail.lad/")

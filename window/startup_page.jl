@@ -448,6 +448,7 @@ const KNOWN_EXTENSIONS = (
   ExtensionChoice("Geo.lad", "github.com/jkroso/Geo.lad", "GIS maps, contours & surveys"),
   ExtensionChoice("Binary.lad", "github.com/jkroso/Binary.lad", "packet captures, ELF files, WebAssembly and Kaitai specs"),
   ExtensionChoice("Beam.lad", "github.com/jkroso/Beam.lad", "beams, trusses and frames, with their forces and deflection"),
+  ExtensionChoice("FEA.lad", "github.com/jkroso/FEA.lad", "the stress in a solid part, from a design, a STEP file or an STL file"),
   ExtensionChoice("Dyad.lad", "github.com/jkroso/Dyad.lad", "physical system schematics & simulation"),
   ExtensionChoice("WireViz.lad", "github.com/jkroso/WireViz.lad", "wire harnesses, pinouts & cut-list BOMs"),
   ExtensionChoice("Wave.lad", "github.com/jkroso/Wave.lad", "digital timing diagrams, VCD/FST waveforms & bus decoding"),
