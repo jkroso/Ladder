@@ -262,10 +262,14 @@ end
 
 const EXT_PKG_LOCK = ReentrantLock()
 
+"Parse a `[compat]` value into a `Pkg.Types.VersionSpec`, or `nothing` when non-string or invalid semver."
+parse_compat_spec(val) = val isa AbstractString ? Pkg.Types.semver_spec(String(val); throw=false) : nothing
+
 """
 Read an extension's `JuliaProject.toml` or `Project.toml` inside `ext_dir`.
 Returns `nothing` when no project file exists, the TOML is invalid, or `[deps]`
 is missing or empty; otherwise returns `(; path, deps, compat, sources)`.
+Invalid or non-string `[compat]` entries are omitted.
 """
 read_ext_project(ext_dir::AbstractString) = begin
   path = nothing
@@ -290,10 +294,13 @@ read_ext_project(ext_dir::AbstractString) = begin
     v isa AbstractString && (deps[String(k)] = String(v))
   end
   isempty(deps) && return nothing
+  compat = Dict{String,Any}()
   raw_compat = get(parsed, "compat", nothing)
-  compat = raw_compat isa AbstractDict ?
-    Dict{String,Any}(String(k) => v for (k, v) in raw_compat) :
-    Dict{String,Any}()
+  if raw_compat isa AbstractDict
+    for (k, v) in raw_compat
+      parse_compat_spec(v) !== nothing && (compat[String(k)] = String(v))
+    end
+  end
   raw_sources = get(parsed, "sources", nothing)
   sources = raw_sources isa AbstractDict ?
     Dict{String,Any}(String(k) => v for (k, v) in raw_sources) :
@@ -302,11 +309,12 @@ read_ext_project(ext_dir::AbstractString) = begin
 end
 
 """
-True when dependency `(name, uuid_str)` is already loaded, is a stdlib, or
-resolves to a locatable package with matching UUID in the active `LOAD_PATH`.
-Returns `false` for invalid UUID strings.
+True when dependency `(name, uuid_str)` resolves directly on the active
+`LOAD_PATH` with matching UUID and is either already loaded, a stdlib, or
+locatable on disk. Returns `false` for invalid UUID strings or transitive
+loaded modules not directly listed in an active environment.
 """
-dep_satisfied(name::AbstractString, uuid_str::AbstractString, user_env::AbstractString) = begin
+dep_satisfied(name::AbstractString, uuid_str::AbstractString) = begin
   uuid = try
     Base.UUID(uuid_str)
   catch err
@@ -314,11 +322,10 @@ dep_satisfied(name::AbstractString, uuid_str::AbstractString, user_env::Abstract
     return false
   end
   pkg_name = String(name)
-  id = Base.PkgId(uuid, pkg_name)
-  haskey(Base.loaded_modules, id) && return true
-  Base.is_stdlib(id) && return true
   ident = Base.identify_package(pkg_name)
-  ident !== nothing && ident.uuid == uuid && Base.locate_package(ident) !== nothing
+  (ident !== nothing && ident.uuid == uuid) || return false
+  id = Base.PkgId(uuid, pkg_name)
+  haskey(Base.loaded_modules, id) || Base.is_stdlib(id) || Base.locate_package(ident) !== nothing
 end
 
 "Build a `Pkg.PackageSpec` for an extension dependency, honoring `[sources]` entries."
@@ -329,20 +336,18 @@ ext_package_spec(name::AbstractString, uuid_str::AbstractString, sources::Abstra
   if src isa AbstractDict
     raw_path = get(src, "path", nothing)
     if raw_path isa AbstractString
-      resolved = isabspath(raw_path) ? String(raw_path) : abspath(joinpath(String(ext_dir), raw_path))
+      base = isdir(ext_dir) ? realpath(ext_dir) : abspath(String(ext_dir))
+      resolved = isabspath(raw_path) ? String(raw_path) : abspath(joinpath(base, raw_path))
       return Pkg.PackageSpec(; name=pkg_name, uuid, path=resolved)
     end
     raw_url = get(src, "url", nothing)
-    if raw_url isa AbstractString
-      rev = get(src, "rev", nothing)
-      subdir = get(src, "subdir", nothing)
-      return Pkg.PackageSpec(;
-        name=pkg_name,
-        uuid,
-        url=String(raw_url),
-        rev=rev isa AbstractString ? String(rev) : nothing,
-        subdir=subdir isa AbstractString ? String(subdir) : nothing,
-      )
+    raw_rev = get(src, "rev", nothing)
+    raw_subdir = get(src, "subdir", nothing)
+    url = raw_url isa AbstractString ? String(raw_url) : nothing
+    rev = raw_rev isa AbstractString ? String(raw_rev) : nothing
+    subdir = raw_subdir isa AbstractString ? String(raw_subdir) : nothing
+    if url !== nothing || rev !== nothing || subdir !== nothing
+      return Pkg.PackageSpec(; name=pkg_name, uuid, url, rev, subdir)
     end
   end
   Pkg.PackageSpec(; name=pkg_name, uuid)
@@ -375,7 +380,7 @@ check_sysimage_drift(manifest_path::AbstractString, loaded_versions::AbstractDic
   parsed = try
     TOML.parsefile(manifest_path)
   catch err
-    err isa TOML.ParserError || rethrow()
+    err isa TOML.ParserError || err isa SystemError || err isa Base.IOError || rethrow()
     return warnings
   end
   deps = get(parsed, "deps", nothing)
@@ -410,7 +415,10 @@ check_sysimage_drift(manifest_path::AbstractString, loaded_versions::AbstractDic
   warnings
 end
 
-"Merge `[compat]` entries from `ext_compat` for `needed` packages into `proj_path` without overwriting existing entries."
+"""
+Merge valid semver `[compat]` entries from `ext_compat` for `needed` packages
+into `proj_path` without overwriting existing entries.
+"""
 merge_ext_compat!(proj_path::AbstractString, needed, ext_compat::AbstractDict) = begin
   isempty(ext_compat) && return false
   parsed = TOML.parsefile(proj_path)
@@ -420,7 +428,9 @@ merge_ext_compat!(proj_path::AbstractString, needed, ext_compat::AbstractDict) =
   for (name, _) in needed
     haskey(ext_compat, name) || continue
     haskey(compat, name) && continue
-    compat[name] = ext_compat[name]
+    val = ext_compat[name]
+    parse_compat_spec(val) === nothing && continue
+    compat[name] = String(val)
     changed = true
   end
   changed || return false
@@ -448,9 +458,9 @@ end
 
 """
 Batch-install any missing dependencies declared in an extension's `Project.toml`
-into `user_env`, with transactional rollback on failure and a sysimage
-major-version drift check. Returns `true` if packages were installed, `false`
-when no installation was needed.
+into `user_env` (which is expected to be on `LOAD_PATH`), with transactional
+rollback on failure and a sysimage major-version drift check. Returns `true` if
+packages were installed, `false` when no installation was needed.
 """
 ensure_ext_deps!(ext_dir::AbstractString;
                  user_env::AbstractString=dirname(Base.active_project()),
@@ -458,31 +468,31 @@ ensure_ext_deps!(ext_dir::AbstractString;
                  on_status=nothing) = begin
   info = read_ext_project(ext_dir)
   info === nothing && return false
-  missing_deps() = [(name, uuid) for (name, uuid) in sort!(collect(info.deps), by=first)
-                    if !dep_satisfied(name, uuid, user_env)]
-  isempty(missing_deps()) && return false
+  user_dir = abspath(String(user_env))
+  ext_name = basename(rstrip(abspath(String(ext_dir)), '/'))
   lock(pkg_lock) do
-    needed = missing_deps()
+    needed = [(name, uuid) for (name, uuid) in sort!(collect(info.deps), by=first)
+              if !dep_satisfied(name, uuid)]
     isempty(needed) && return false
-    on_status !== nothing && on_status(basename(rstrip(String(ext_dir), '/')))
-    proj_path = joinpath(user_env, "Project.toml")
-    manifest_path = joinpath(user_env, "Manifest.toml")
+    on_status !== nothing && on_status(ext_name)
+    proj_path = joinpath(user_dir, "Project.toml")
+    manifest_path = joinpath(user_dir, "Manifest.toml")
     had_proj = isfile(proj_path)
     proj_bytes = had_proj ? read(proj_path) : nothing
     had_manifest = isfile(manifest_path)
     manifest_bytes = had_manifest ? read(manifest_path) : nothing
     saved_active = Base.ACTIVE_PROJECT[]
     try
-      mkpath(user_env)
+      mkpath(user_dir)
       isfile(proj_path) || write(proj_path, "")
       existing_compat = read_project_compat(proj_path)
       Base.ACTIVE_PROJECT[] = proj_path
       specs = Pkg.PackageSpec[]
       for (name, uuid_str) in needed
         spec = ext_package_spec(name, uuid_str, info.sources, ext_dir)
-        if spec.path === nothing && spec.url === nothing && !haskey(existing_compat, name)
-          c = get(info.compat, name, nothing)
-          c isa AbstractString && (spec.version = Pkg.Types.semver_spec(String(c)))
+        if spec.path === nothing && spec.url === nothing && spec.rev === nothing && !haskey(existing_compat, name)
+          vspec = parse_compat_spec(get(info.compat, name, nothing))
+          vspec !== nothing && (spec.version = vspec)
         end
         push!(specs, spec)
       end

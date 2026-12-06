@@ -48,7 +48,7 @@ end
   write(joinpath(corrupt, "Project.toml"), "not valid = = [ toml")
   @test read_ext_project(corrupt) === nothing
 
-  # Valid Project.toml with deps, compat, sources
+  # Valid Project.toml with deps, compat (including invalid/non-string filtered out), sources
   valid = joinpath(dir, "valid")
   mkpath(valid)
   pkg_uuid = "11111111-2222-4333-8444-555555555555"
@@ -58,6 +58,8 @@ end
 
   [compat]
   MockPkg = "1"
+  BadSemver = "not-a-semver"
+  BadType = 42
 
   [sources]
   MockPkg = {path = "../MockPkg"}
@@ -68,6 +70,8 @@ end
   @test info.deps == Dict("MockPkg" => pkg_uuid)
   @test info.deps isa Dict{String,String}
   @test info.compat == Dict{String,Any}("MockPkg" => "1")
+  @test !haskey(info.compat, "BadSemver")
+  @test !haskey(info.compat, "BadType")
   @test info.sources == Dict{String,Any}("MockPkg" => Dict{String,Any}("path" => "../MockPkg"))
 
   # JuliaProject.toml takes precedence over Project.toml
@@ -82,16 +86,54 @@ end
   @test info_jp.deps == Dict("FromJuliaProject" => other_uuid)
 end
 
-@testset "dep_satisfied checks loaded modules, stdlibs, and locatable packages" begin
-  dir = mktempdir()
-  @test !dep_satisfied("BadUUID", "not-a-valid-uuid", dir)
-  @test dep_satisfied("Dates", dates_uuid, dir)
-  @test dep_satisfied("TOML", toml_uuid, dir)
-  @test !dep_satisfied("NonExistentExtPkg", "99999999-8888-4777-8666-555555555555", dir)
+@testset "dep_satisfied checks direct LOAD_PATH resolution, loaded modules, and stdlibs" begin
+  @test !dep_satisfied("BadUUID", "not-a-valid-uuid")
+  @test dep_satisfied("Dates", dates_uuid)
+  @test dep_satisfied("TOML", toml_uuid)
+  @test !dep_satisfied("NonExistentExtPkg", "99999999-8888-4777-8666-555555555555")
+  # Mismatched UUID for a real stdlib returns false
+  @test !dep_satisfied("Dates", "99999999-8888-4777-8666-555555555555")
+
+  # A loaded transitive module NOT directly listed on LOAD_PATH must NOT be treated as satisfied
+  saved_load_path = copy(LOAD_PATH)
+  saved_active = Base.ACTIVE_PROJECT[]
+  saved_depot = copy(DEPOT_PATH)
+  saved_offline = Pkg.OFFLINE_MODE[]
+  Pkg.offline(true)
+  try
+    dir = realpath(mktempdir())
+    pushfirst!(DEPOT_PATH, joinpath(dir, "depot"))
+    trans_uuid = "77777777-6666-4555-8444-333333333333"
+    trans_dir = make_mock_pkg(joinpath(dir, "TransitiveOnlyPkg"), "TransitiveOnlyPkg", trans_uuid; version="0.1.0")
+    loader_env = joinpath(dir, "loader_env")
+    builtin_env = joinpath(dir, "builtin_env")
+    mkpath(builtin_env)
+    write(joinpath(builtin_env, "Project.toml"), "")
+    activate_stacked_env!(loader_env, builtin_env)
+    Pkg.develop([Pkg.PackageSpec(; name="TransitiveOnlyPkg", uuid=Base.UUID(trans_uuid), path=trans_dir)]; io=IOBuffer())
+    ident = Base.identify_package("TransitiveOnlyPkg")
+    @test ident == Base.PkgId(Base.UUID(trans_uuid), "TransitiveOnlyPkg")
+    Base.require(ident)
+    @test haskey(Base.loaded_modules, ident)
+    @test dep_satisfied("TransitiveOnlyPkg", trans_uuid)
+
+    # Switch to a fresh stacked env that does NOT list TransitiveOnlyPkg in [deps]
+    empty_user = joinpath(dir, "empty_user")
+    activate_stacked_env!(empty_user, builtin_env)
+    @test haskey(Base.loaded_modules, ident)
+    @test !dep_satisfied("TransitiveOnlyPkg", trans_uuid)
+  finally
+    copy!(LOAD_PATH, saved_load_path)
+    Base.ACTIVE_PROJECT[] = saved_active
+    copy!(DEPOT_PATH, saved_depot)
+    Pkg.offline(saved_offline)
+  end
 end
 
 @testset "ext_package_spec builds PackageSpec honoring [sources]" begin
-  ext_dir = realpath(mktempdir())
+  root = realpath(mktempdir())
+  ext_dir = joinpath(root, "real", "MyExt.lad")
+  mkpath(ext_dir)
   uuid = "11111111-2222-4333-8444-555555555555"
 
   # Plain registry package
@@ -105,6 +147,14 @@ end
   s_rel = ext_package_spec("Foo", uuid, Dict("Foo" => Dict("path" => "../LocalFoo")), ext_dir)
   @test s_rel.path == normpath(joinpath(ext_dir, "../LocalFoo"))
   @test isabspath(s_rel.path)
+
+  # Symlinked ext_dir resolves relative path against realpath(ext_dir)
+  link_parent = joinpath(root, "links")
+  mkpath(link_parent)
+  symlink_ext = joinpath(link_parent, "Linked.lad")
+  symlink(ext_dir, symlink_ext)
+  s_sym = ext_package_spec("Foo", uuid, Dict("Foo" => Dict("path" => "../LocalFoo")), symlink_ext)
+  @test s_sym.path == normpath(joinpath(ext_dir, "../LocalFoo"))
 
   # Absolute path preserved
   abs_p = joinpath(ext_dir, "AbsFoo")
@@ -129,6 +179,57 @@ end
   @test s_url_min.url == "https://example.com/Foo.jl.git"
   @test s_url_min.rev === nothing
   @test s_url_min.subdir === nothing
+
+  # rev / subdir without url (e.g. registered package pinned to branch/subdir)
+  s_rev_only = ext_package_spec("Foo", uuid, Dict("Foo" => Dict("rev" => "main")), ext_dir)
+  @test s_rev_only.url === nothing
+  @test s_rev_only.rev == "main"
+  @test s_rev_only.subdir === nothing
+
+  s_rev_sub = ext_package_spec("Foo", uuid, Dict("Foo" => Dict("rev" => "dev", "subdir" => "sub")), ext_dir)
+  @test s_rev_sub.url === nothing
+  @test s_rev_sub.rev == "dev"
+  @test s_rev_sub.subdir == "sub"
+end
+
+@testset "merge_ext_compat! validates semver and preserves existing compat entries" begin
+  dir = mktempdir()
+  proj = joinpath(dir, "Project.toml")
+  write(proj, """
+  [compat]
+  Existing = "0.5"
+
+  [deps]
+  Existing = "11111111-1111-4111-8111-111111111111"
+  Good = "22222222-2222-4222-8222-222222222222"
+  BadStr = "33333333-3333-4333-8333-333333333333"
+  BadNum = "44444444-4444-4444-8444-444444444444"
+  """)
+  needed = [
+    ("Existing", "11111111-1111-4111-8111-111111111111"),
+    ("Good", "22222222-2222-4222-8222-222222222222"),
+    ("BadStr", "33333333-3333-4333-8333-333333333333"),
+    ("BadNum", "44444444-4444-4444-8444-444444444444"),
+  ]
+  ext_compat = Dict{String,Any}(
+    "Existing" => "9.0",
+    "Good" => "^1.2, 2",
+    "BadStr" => "not-a-valid-semver",
+    "BadNum" => 123,
+  )
+  @test merge_ext_compat!(proj, needed, ext_compat)
+  parsed = TOML.parsefile(proj)
+  @test parsed["compat"] == Dict("Existing" => "0.5", "Good" => "^1.2, 2")
+  # Project.toml remains valid for Pkg
+  cache = Pkg.Types.EnvCache(proj)
+  @test haskey(cache.project.compat, "Good")
+  @test !haskey(cache.project.compat, "BadStr")
+  @test !haskey(cache.project.compat, "BadNum")
+
+  # Only invalid entries -> returns false and does not rewrite
+  before = read(proj)
+  @test !merge_ext_compat!(proj, [("BadStr", "33333333-3333-4333-8333-333333333333")], Dict("BadStr" => "nope", "BadNum" => 1))
+  @test read(proj) == before
 end
 
 @testset "ensure_ext_deps! is a no-op without Project.toml or with only stdlib/builtin deps" begin
@@ -160,6 +261,7 @@ end
   saved_load_path = copy(LOAD_PATH)
   saved_active = Base.ACTIVE_PROJECT[]
   saved_depot = copy(DEPOT_PATH)
+  saved_offline = Pkg.OFFLINE_MODE[]
   Pkg.offline(true)
   try
     dir = realpath(mktempdir())
@@ -251,9 +353,9 @@ end
     @test Base.locate_package(Base.identify_package("MockExtPkgTwo")) !== nothing
   finally
     copy!(LOAD_PATH, saved_load_path)
-    Base.set_active_project(saved_active)
+    Base.ACTIVE_PROJECT[] = saved_active
     copy!(DEPOT_PATH, saved_depot)
-    Pkg.offline(false)
+    Pkg.offline(saved_offline)
   end
 end
 
@@ -261,6 +363,7 @@ end
   saved_load_path = copy(LOAD_PATH)
   saved_active = Base.ACTIVE_PROJECT[]
   saved_depot = copy(DEPOT_PATH)
+  saved_offline = Pkg.OFFLINE_MODE[]
   Pkg.offline(true)
   try
     dir = realpath(mktempdir())
@@ -361,9 +464,9 @@ end
     @test Base.ACTIVE_PROJECT[] == active_before
   finally
     copy!(LOAD_PATH, saved_load_path)
-    Base.set_active_project(saved_active)
+    Base.ACTIVE_PROJECT[] = saved_active
     copy!(DEPOT_PATH, saved_depot)
-    Pkg.offline(false)
+    Pkg.offline(saved_offline)
   end
 end
 
