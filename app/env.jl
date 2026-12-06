@@ -144,13 +144,17 @@ builtin_package_uuids() = Set{String}(string(id.uuid) for id in keys(Base.loaded
 "Remove `pkg_name` from `deps` in `manifest_path`. Returns true if the manifest was updated."
 strip_manifest_package!(manifest_path::AbstractString, pkg_name::AbstractString) = begin
   isfile(manifest_path) || return false
-  parsed = try TOML.parsefile(manifest_path) catch; return false end
+  parsed = try
+    TOML.parsefile(manifest_path)
+  catch err
+    err isa TOML.ParserError || err isa SystemError || err isa Base.IOError || rethrow()
+    return false
+  end
   deps = get(parsed, "deps", nothing)
   deps isa AbstractDict && haskey(deps, pkg_name) || return false
   delete!(deps, pkg_name)
-  open(manifest_path, "w") do io
-    TOML.print(io, parsed; sorted=true)
-  end
+  text = sprint(io -> TOML.print(io, parsed; sorted=true))
+  write(manifest_path, text)
   true
 end
 
@@ -163,15 +167,8 @@ format_project(deps, sources, compat, other) = begin
   scalars = Dict(k => v for (k, v) in other if !is_toml_table(v))
   tables = Dict(k => v for (k, v) in other if is_toml_table(v))
   isempty(scalars) || push!(parts, sprint(io -> TOML.print(io, scalars; sorted=true)))
-  if !isempty(deps)
-    lines = ["$k = \"$(toml_string(string(v)))\"" for (k, v) in sort!(collect(deps), by=first)]
-    push!(parts, "[deps]\n" * join(lines, "\n") * "\n")
-  end
-  if !isempty(sources)
-    lines = ["$k = $(v isa AbstractDict ? toml_inline(v) : "\"$(toml_string(string(v)))\"")"
-             for (k, v) in sort!(collect(sources), by=first)]
-    push!(parts, "[sources]\n" * join(lines, "\n") * "\n")
-  end
+  isempty(deps) || push!(parts, sprint(io -> TOML.print(io, Dict("deps" => deps); sorted=true)))
+  isempty(sources) || push!(parts, sprint(io -> TOML.print(io, Dict("sources" => sources); sorted=true)))
   isempty(compat) || push!(parts, sprint(io -> TOML.print(io, Dict("compat" => compat); sorted=true)))
   isempty(tables) || push!(parts, sprint(io -> TOML.print(io, tables; sorted=true)))
   join(parts, "\n")
@@ -179,21 +176,25 @@ end
 
 """
 Migrate a legacy single-tier `user_env` by stripping built-in packages and `Kip`
-from its `Project.toml` (and `Manifest.toml` when `Kip` was present), keeping
-user-added packages, their `[sources]`/`[compat]`, `"julia"` compat, and any
-other top-level sections. Returns true when the environment was modified.
+from its `Project.toml` (and cleaning `Manifest.toml`), keeping user-added
+packages, their `[sources]`/`[compat]`, `"julia"` compat, and any other
+top-level sections. Returns `true` when an existing `Project.toml` was migrated
+or reset.
 """
 migrate_user_env!(user_env::AbstractString, builtin_uuids::AbstractSet{String}) = begin
   mkpath(user_env)
   proj = joinpath(user_env, "Project.toml")
+  manifest = joinpath(user_env, "Manifest.toml")
   if !isfile(proj)
     write(proj, "")
     return false
   end
   parsed = try
     TOML.parsefile(proj)
-  catch
+  catch err
+    err isa TOML.ParserError || rethrow()
     write(proj, "")
+    rm(manifest; force=true)
     return true
   end
   raw_deps = get(parsed, "deps", nothing)
@@ -228,9 +229,12 @@ migrate_user_env!(user_env::AbstractString, builtin_uuids::AbstractSet{String}) 
   end
   other = Dict{String,Any}(String(k) => v for (k, v) in parsed if !(k in ("deps", "sources", "compat")))
   write(proj, format_project(deps, sources, compat, other))
-  manifest = joinpath(user_env, "Manifest.toml")
-  if isfile(manifest) && had_kip
-    isempty(deps) ? rm(manifest; force=true) : strip_manifest_package!(manifest, "Kip")
+  if isfile(manifest)
+    if isempty(deps)
+      rm(manifest; force=true)
+    elseif had_kip
+      strip_manifest_package!(manifest, "Kip")
+    end
   end
   true
 end
@@ -242,14 +246,16 @@ Activate a two-tier stacked environment: writable `user_env` on top of read-only
 """
 activate_stacked_env!(user_env::AbstractString, builtin_env::AbstractString;
                       include_global::Bool=false, kip_mod::Union{Nothing,Module}=nothing) = begin
-  mkpath(user_env)
-  proj = joinpath(user_env, "Project.toml")
+  user_dir = abspath(String(user_env))
+  builtin_dir = abspath(String(builtin_env))
+  mkpath(user_dir)
+  proj = joinpath(user_dir, "Project.toml")
   isfile(proj) || write(proj, "")
   paths = include_global ?
-    String[String(user_env), String(builtin_env), "@v#.#", "@stdlib"] :
-    String[String(user_env), String(builtin_env), "@stdlib"]
+    String[user_dir, builtin_dir, "@v#.#", "@stdlib"] :
+    String[user_dir, builtin_dir, "@stdlib"]
   copy!(LOAD_PATH, paths)
   Base.set_active_project(proj)
-  kip_mod !== nothing && setglobal!(kip_mod, :initial_pwd, String(user_env))
+  kip_mod !== nothing && setglobal!(kip_mod, :initial_pwd, user_dir)
   proj
 end

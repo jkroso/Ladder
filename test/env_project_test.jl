@@ -157,12 +157,14 @@ end
   # Already-empty Project.toml -> returns false
   @test !migrate_user_env!(missing_env, builtins)
 
-  # Corrupt Project.toml -> replaced with empty string, returns true
+  # Corrupt Project.toml -> replaced with empty string, stale Manifest removed, returns true
   corrupt_env = joinpath(dir, "corrupt_env")
   mkpath(corrupt_env)
   write(joinpath(corrupt_env, "Project.toml"), "not valid = = toml [")
+  write(joinpath(corrupt_env, "Manifest.toml"), "manifest_format = \"2.0\"\n")
   @test migrate_user_env!(corrupt_env, builtins)
   @test read(joinpath(corrupt_env, "Project.toml"), String) == ""
+  @test !isfile(joinpath(corrupt_env, "Manifest.toml"))
 
   # Legacy env with ONLY builtins + Kip (Kip UUID not even in builtins) + Manifest.toml
   only_builtins_env = joinpath(dir, "only_builtins")
@@ -283,10 +285,31 @@ end
   julia = "1.11"
   Dates = "1.11"
   """)
+  write(joinpath(julia_compat_env, "Manifest.toml"), "manifest_format = \"2.0\"\n")
   @test migrate_user_env!(julia_compat_env, builtins)
   jc_parsed = TOML.parsefile(joinpath(julia_compat_env, "Project.toml"))
   @test !haskey(jc_parsed, "deps")
   @test jc_parsed["compat"] == Dict("julia" => "1.11")
+  @test !isfile(joinpath(julia_compat_env, "Manifest.toml"))
+
+  # Top-level scalars are preserved above [deps] (not nested inside [deps])
+  scalar_env = joinpath(dir, "scalar")
+  mkpath(scalar_env)
+  write(joinpath(scalar_env, "Project.toml"), """
+  name = "MyUserEnv"
+  version = "0.1.0"
+
+  [deps]
+  CSV = "$csv"
+  Dates = "$dates"
+  """)
+  @test migrate_user_env!(scalar_env, builtins)
+  scalar_text = read(joinpath(scalar_env, "Project.toml"), String)
+  @test findfirst("name = \"MyUserEnv\"", scalar_text).start < findfirst("[deps]", scalar_text).start
+  scalar_parsed = TOML.parsefile(joinpath(scalar_env, "Project.toml"))
+  @test scalar_parsed["name"] == "MyUserEnv"
+  @test scalar_parsed["version"] == "0.1.0"
+  @test scalar_parsed["deps"] == Dict("CSV" => csv)
 end
 
 module FakeKipForEnvTest
@@ -297,27 +320,36 @@ end
   saved_load_path = copy(LOAD_PATH)
   saved_active = Base.ACTIVE_PROJECT[]
   try
-    dir = mktempdir()
+    dir = realpath(mktempdir())
     user_env = joinpath(dir, "user_env")
     builtin_env = joinpath(dir, "builtin_env")
     mkpath(builtin_env)
+    write(joinpath(builtin_env, "Project.toml"), "[deps]\nLocalPkg = \"$local_id\"\n")
 
     # Default: creates user_env and empty Project.toml, excludes @v#.#
     proj = activate_stacked_env!(user_env, builtin_env)
-    @test proj == joinpath(user_env, "Project.toml")
+    @test proj == joinpath(abspath(user_env), "Project.toml")
     @test isfile(proj)
     @test read(proj, String) == ""
-    @test LOAD_PATH == [user_env, builtin_env, "@stdlib"]
+    @test LOAD_PATH == [abspath(user_env), abspath(builtin_env), "@stdlib"]
     @test Base.ACTIVE_PROJECT[] == proj
 
+    # Real stacked resolution: builtin_env package resolves while user_env stays empty
+    @test Base.identify_package("LocalPkg") == Base.PkgId(Base.UUID(local_id), "LocalPkg")
+
     # Existing Project.toml is preserved, include_global adds @v#.#, kip_mod sets initial_pwd
-    write(proj, "[deps]\nCSV = \"336ed68f-0bac-5ca0-87d4-7b16caf5d00b\"\n")
-    proj2 = activate_stacked_env!(user_env, builtin_env; include_global=true, kip_mod=FakeKipForEnvTest)
+    csv_id = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
+    write(proj, "[deps]\nCSV = \"$csv_id\"\n")
+    proj2 = cd(dir) do
+      activate_stacked_env!("user_env", "builtin_env"; include_global=true, kip_mod=FakeKipForEnvTest)
+    end
     @test proj2 == proj
     @test occursin("CSV", read(proj, String))
-    @test LOAD_PATH == [user_env, builtin_env, "@v#.#", "@stdlib"]
+    @test LOAD_PATH == [abspath(user_env), abspath(builtin_env), "@v#.#", "@stdlib"]
     @test Base.ACTIVE_PROJECT[] == proj
-    @test FakeKipForEnvTest.initial_pwd == String(user_env)
+    @test FakeKipForEnvTest.initial_pwd == abspath(user_env)
+    @test Base.identify_package("LocalPkg") == Base.PkgId(Base.UUID(local_id), "LocalPkg")
+    @test Base.identify_package("CSV") == Base.PkgId(Base.UUID(csv_id), "CSV")
   finally
     copy!(LOAD_PATH, saved_load_path)
     Base.set_active_project(saved_active)
