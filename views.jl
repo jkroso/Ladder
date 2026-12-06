@@ -8,7 +8,7 @@
 #     entry_icon(o::TrashDirectory) = "trash"     # its icon in the sidebar
 
 export entries, entry_icon, entry_name, entry_marks, folder_view, page_view, page_fills, page_first, page_foot, crumb_in_page,
-       crumb_pins, page_edited
+       crumb_pins, page_edited, tab_summary
 
 "What the sidebar of the editor `e` lists of the directory `d`"
 function entries end
@@ -21,6 +21,9 @@ function entry_name end
 
 "What follows the name of the object `o` in its row of the sidebar of the editor `e`: nodes, or `()`"
 function entry_marks end
+
+"What the line under the name of the tab of the object `o` says in the editor `e`, in place of the folder that `o` is in: words, or nothing"
+function tab_summary end
 
 "How the sidebar of the editor `e` lists the directory `d`: `(list=..., bar=...)`"
 function folder_view end

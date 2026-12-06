@@ -185,6 +185,7 @@ end
 # kind, `page_fills` says whether that's as wide as the window,
 # `page_covers` says whether it covers the page's whole space, as a desktop does,
 # and `crumb_in_page` whether it goes up to the window's top with the file's path in it.
+# A tab asks `tab_summary` what the line under its name says, in place of its folder.
 # And the window asks: `window_view` makes all of it, `side_menu` a side menu
 # in the sidebar's place and `bread_crumb` the middle of the top bar. See "the whole window".
 #
@@ -258,6 +259,13 @@ where `d` is the directory that holds `o`.
 """
 entry_marks(e, o::FSObject) = Base.invokelatest(entry_marks, e, o.parent, o)
 entry_marks(e, d, o) = ()
+
+"""
+What the line under the name of the tab of `o` says in place of the folder
+that `o` is in, like how many emails an inbox holds: words, or nothing for the
+folder. A kind of folder has a method for its type to say it.
+"""
+tab_summary(e, o) = nothing
 
 """
 How the sidebar lists the directory `d`: `(list=..., bar=...)`. `list` is a

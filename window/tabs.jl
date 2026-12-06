@@ -403,7 +403,7 @@ shows. A click on it opens the folder's files inside the tab, and another
 click closes them. It's darker while they're open.
 """
 @def mutable struct TabFiles <: SemanticUI
-  words::String = ""   # the folder's name, as `tab_place` gives it
+  words::String = ""   # the folder's name, as `tab_place` gives it, or what the folder's kind says: see `tab_line`
 end
 
 "True when the window shows the file of a tab, so that tab holds the folder's files"
@@ -896,20 +896,25 @@ end
 
 """
 What the line under the name of the tab of `path` says: the folder that its
-file is in, or the site of a page from a web server. The counts of a file's
-changed lines are on the name's line: see `tab_tally`. In the tab of the file that
-shows, `folder` is the name of the folder that opens the folder's files: see
-`TabFiles`. A new tab has no line, so its name is in the middle.
+file is in, or the site of a page from a web server. A kind of folder can say
+something else there, like how many emails an inbox holds: see `tab_summary`.
+The counts of a file's changed lines are on the name's line: see `tab_tally`.
+In the tab of the file that shows, `folder` is the name of the folder that
+opens the folder's files: see `TabFiles`. A new tab has no line, so its name
+is in the middle.
 """
 const TAB_LINE_PAD = 4px   # over and under the folder's name under a tab's name
 
 tab_line(e, path, folder=nothing) = begin
   isempty(path) && return ()
   at = web_address(path)
-  words = isempty(at) ? tab_place(path) : Remote.trail(at)[1][1]
+  words = isempty(at) ? something(tab_said(e, path), tab_place(path)) : Remote.trail(at)[1][1]
   # The words have the same room in every tab, so the name over them is in the same place
   (folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder),)
 end
+
+"What the kind of the folder or the file at `path` says under the name of its tab, or nothing: see `tab_summary`"
+tab_said(e, path) = (o = tab_object(e, path); o isa FSObject ? Base.invokelatest(tab_summary, e, o) : nothing)
 
 """
 The counts after the name of the tab of a file in a git repository with
