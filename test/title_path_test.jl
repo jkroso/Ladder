@@ -395,4 +395,60 @@ end
   end
 end
 
+@testset "⌘-click on the breadcrumb opens a new tab at the location clicked" begin
+  # Start with only `a` open as a tab
+  for p in copy(K.tab_paths(e))
+    p == a || K.close_tab!(e, p)
+  end
+  K.open!(e, a); frames()
+  @test K.tab_paths(e) == [a]
+
+  # ⌘-click on a plain folder crumb opens it in a new tab, keeping `a` open
+  hover!()
+  click(middle(crumb(plain)), Keys.cmd)
+  @test e.buf.path == plain && e.folder == plain
+  @test K.tab_paths(e) == [a, plain]
+
+  # ⌘-click on a folder with its own page opens it in a new tab too, keeping previous tabs open
+  hover!()
+  click(middle(crumb(top)), Keys.cmd)
+  @test e.buf.path == top && e.folder == top
+  @test e.nodes[(:filelist, top)] isa K.MacPages.FileList
+  @test K.tab_paths(e) == [a, plain, top]
+
+  # ⌘-click on the current (last) crumb doesn't toggle pinning
+  was_pinned = K.trail_pinned(e)
+  hover!()
+  click(middle(crumb(top)), Keys.cmd)
+  @test K.trail_pinned(e) == was_pinned && K.tab_paths(e) == [a, plain, top]
+
+  # ⌘-click on an entry in the breadcrumb's folder dropdown opens it in a new tab
+  K.choose_tab!(e, a); frames()
+  hover!()
+  click(middle(arrow(plain)))
+  click(middle(row(list(), "b.md")), Keys.cmd)
+  @test e.buf.path == b && isempty(lists())
+  @test K.tab_paths(e) == [a, plain, top, b]
+
+  # ⌘Return in the breadcrumb's folder dropdown opens the picked entry in a new tab
+  hover!()
+  click(middle(arrow(plain)))
+  key(Keys.up)
+  key(Keys.up)
+  @test list().names[list().pick] == "Sub"
+  key(Keys.enter, Keys.cmd)
+  @test e.buf.path == sub && isempty(lists())
+  @test K.tab_paths(e) == [a, plain, top, b, sub]
+
+  # Works when the breadcrumb is pinned too, and keeps the breadcrumb pinned
+  K.pin_trail!(e); frames()
+  K.close_tab!(e, plain); K.choose_tab!(e, a); frames()
+  @test K.trail_pinned(e) && !(plain in K.tab_paths(e))
+  click(middle(crumb(plain)), Keys.cmd)
+  @test e.buf.path == plain && plain in K.tab_paths(e) && a in K.tab_paths(e)
+  @test K.trail_pinned(e)
+  K.pin_trail!(e); frames()
+  K.open!(e, a); frames()
+end
+
 K.HOME[] = ""

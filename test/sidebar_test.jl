@@ -161,6 +161,11 @@ trail(path) = only(n for n in values(e.nodes) if n isa K.TrailName && n.path == 
   @test e.buf.path == inner && tabbed() == ["b.md", basename(dir), "inner"]
   @test K.tab_holds_files(e) && K.tab_tree(e).focused.firstchild.path == inner && named("Tab files") !== nothing
   @test trail(inner).name == "inner"
+  # ⌘-click on a folder in the sidebar's breadcrumb opens it in a new tab without replacing the current tab
+  K.close_tab!(e, dir); frames()
+  @test tabbed() == ["b.md", "inner"]
+  click(trail(dir), Keys.cmd)
+  @test e.buf.path == dir && tabbed() == ["b.md", "inner", basename(dir)]
   K.go_folder!(e, dir); frames()
   @test ["a.md", "b.md", "c.md", "inner", "tool.jl"] ⊆ listed()
 end

@@ -21,7 +21,7 @@
 @use "../blocks/todo_clock" exports...
 @use "../code/givers" exports...
 @use "../files/webpage_view" html_shown
-@use "../window/showed_before" note_place! input
+@use "../window/showed_before" note_place! input in_tab!
 @use "../blocks/columns_view" item_under
 @use "../files/bytes_view" byte_caret
 
@@ -87,32 +87,38 @@ end
 The link that's drawn under a point in the window, or nothing. `link_at` gives
 the link nearest to a point, which is right for a click with ⌘ held. A point
 beside a line, or between two lines, is on no link here, so a click with no
-key held opens a link only when the click is on its words. A link in a cell
-of a table counts too.
+key held opens a link only when the click is on its words. A link whose markup
+is open for editing in plain text is left to the caret. A link in a cell of a
+table counts too.
 """
 link_on(e, (x, y)) = begin
   dx, dy = x - e.origin[1], y - e.origin[2]
   (dy >= 0px && !isempty(e.layout)) || return nothing
   it = e.layout[item_under(e, dx, dy)]
   c = it.content
-  c isa Flow && return link_on(c, dx, dy - it.top)
+  if c isa Flow
+    c.raw && return nothing
+    return link_on(c, dx, dy - it.top; open=raw_part(e.buf, it.first))
+  end
   c isa Grid || return nothing
   # Each cell of a table has its own lines of text, from the top left of the cell
   for r in eachindex(c.rows), col in eachindex(c.flows[r])
+    f = c.flows[r][col]
+    f.raw && continue
     cx, cy = cell_origin(c, r, col)
-    found = link_on(c.flows[r][col], dx - cx, dy - it.top - cy)
+    found = link_on(f, dx - cx, dy - it.top - cy; open=raw_part(e.buf, c.rows[r]))
     found === nothing || return found
   end
   nothing
 end
 
 "The link that's drawn at `dx` across and `dy` down from the top left of `f`, or nothing"
-link_on(f::Flow, dx::px, dy::px) = begin
+link_on(f::Flow, dx::px, dy::px; open=nothing) = begin
   for vl in f.lines
     top = f.above + vl.top
     top <= dy < top + vl.high || continue
     for seg in vl.segs
-      !isempty(seg.link) && seg.x <= dx < seg.x + seg.w && return seg.link
+      !isempty(seg.link) && seg.x <= dx < seg.x + seg.w && !markup_shows(open, seg.col, seg.col + seg.n) && return seg.link
     end
   end
   nothing
@@ -259,11 +265,11 @@ press!(e, pos) = begin
     url === nothing || return follow!(e, url)
     # In Julia code, a click on a name goes to where the name is defined
     it.content isa Flow && Base.invokelatest(definition!, e, locate(e, pos)) === true && return
-  elseif follows_links(b) && only_held(e, Keys(0))
-    # A page that's never changed has no caret for a click to place, so a click with no key held on a link opens it.
-    # So does one in a page from a web server, as in a browser. A click anywhere else puts the caret there.
+  elseif only_held(e, Keys(0))
+    # A click on a link navigates to it in the current tab, as a click on the breadcrumb does.
+    # A click anywhere else puts the caret there.
     url = link_on(e, pos)
-    url === nothing || return follow!(e, url)
+    url === nothing || return in_tab!(() -> follow!(e, url), top_editor(e))
   end
   if it.content isa Live
     # A click with ⌥ held shows the block's code. A part of one line, like a picture, shows its line, with the caret at the end.

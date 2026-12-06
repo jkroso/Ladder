@@ -139,10 +139,12 @@ end
 # sidebar. The path goes when the mouse leaves it.
 #
 #   - A click on a folder opens it in the page: its own page, like the home
-#     folder's or a desktop's, or a list of what's in it.
+#     folder's or a desktop's, or a list of what's in it. ⌘-click opens it in a
+#     new tab.
 #   - A click on a › shows a list of what's in the folder before it, under
 #     the ›. Rest the mouse on a folder in it, and a list of what's in that
-#     folder opens beside it. Click a file to show it, or a folder to open it.
+#     folder opens beside it. Click a file to show it, or a folder to open it,
+#     and ⌘-click or ⌘Return to open it in a new tab.
 #     See "the list of a folder, under a › of the path".
 #   - A right-click on a name shows the menu of that folder or file.
 #   - A click on the file's name pins the path: it stays open when the mouse
@@ -678,10 +680,11 @@ onkey(a::PartArrow, ev::KeyPress{Keys.mouse_left}) = open_title_search!(editor(a
 cursor(::TitleArrow) = :hand
 
 # A click on the file's name pins the path. In a page that shows the path itself the path is pinned only where it
-# has room (see `crumb_pins`), so elsewhere there it does nothing.
+# has room (see `crumb_pins`), so elsewhere there it does nothing. ⌘-click on a folder opens it in a new tab.
 onkey(c::TitleCrumb, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(c)
-  c.last ? ((crumb_in_page(e) && !crumb_pins(e)) || name_on_pane(e) || pin_trail!(e)) : title_go!(e, ev.window, c.path)
+  cmd = only_held(ev, Keys.cmd)
+  c.last ? (cmd || (crumb_in_page(e) && !crumb_pins(e)) || name_on_pane(e) || pin_trail!(e)) : title_go!(e, ev.window, c.path; new_tab=cmd)
   handled
 end
 
@@ -700,13 +703,15 @@ end
 """
 Do what a choice of the folder or the file at `path` in the top bar does: a
 file shows, and a folder opens in the page, in the tab of the page that shows
-(see `in_tab!`). A folder of a web server is asked for, as a link to it is:
-its page shows when it has one in Markdown.
+(see `in_tab!`), or in a new tab when `new_tab` is true (⌘-click). A folder of
+a web server is asked for, as a link to it is: its page shows when it has one
+in Markdown.
 """
-title_go!(e, w, path) = begin
+title_go!(e, w, path; new_tab=false) = begin
   close_folder_lists!(e, w)
   close_popup!(w, :title_trail)
-  in_tab!(() -> isremote(path) ? get_page!(e, path) : open_folder!(e, path), e)
+  go() = isremote(path) ? get_page!(e, path) : open_folder!(e, path)
+  new_tab ? go() : in_tab!(go, e)
   nothing
 end
 
@@ -984,7 +989,7 @@ drop_folder(::FolderList) = ""
 
 onkey(r::FolderRow, ev::KeyPress{Keys.mouse_left}) = begin
   l = r.of
-  r.k in eachindex(l.names) && title_go!(l.of, ev.window, joinpath(l.dir, l.names[r.k]))
+  r.k in eachindex(l.names) && title_go!(l.of, ev.window, joinpath(l.dir, l.names[r.k]); new_tab=only_held(ev, Keys.cmd))
   handled
 end
 
@@ -992,7 +997,8 @@ end
 onkey(l::FolderList, ev::KeyPress{Keys.down}) = unmodified(ev) ? (isempty(l.names) || (l.pick = min(l.pick + 1, length(l.names))); handled) : nothing
 onkey(l::FolderList, ev::KeyPress{Keys.up}) = unmodified(ev) ? (isempty(l.names) || (l.pick = max(l.pick - 1, 1)); handled) : nothing
 onkey(l::FolderList, ev::KeyPress{Keys.enter}) =
-  unmodified(ev) ? (l.pick in eachindex(l.names) && title_go!(l.of, ev.window, joinpath(l.dir, l.names[l.pick])); handled) : nothing
+  (unmodified(ev) || only_held(ev, Keys.cmd)) ?
+    (l.pick in eachindex(l.names) && title_go!(l.of, ev.window, joinpath(l.dir, l.names[l.pick]); new_tab=only_held(ev, Keys.cmd)); handled) : nothing
 onkey(l::FolderList, ev::KeyPress{Keys.right}) =
   unmodified(ev) && l.pick in eachindex(l.names) && l.names[l.pick] in l.folders ? (open_beside!(l, l.pick; keys=true); handled) : nothing
 onkey(l::FolderList, ev::KeyPress{Keys.left}) = unmodified(ev) && l.level > 1 ? (close_folder_lists!(l.of, ev.window, l.level - 1); handled) : nothing

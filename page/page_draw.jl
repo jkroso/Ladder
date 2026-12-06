@@ -265,7 +265,7 @@ cursor(d::Document) = begin
   # ⌘ with another key held, like ⇧ or ⌃, does neither, so the mouse isn't a hand.
   cmd = only_held(w, Keys.cmd)
   cmd && link_at(e, w.mouse) === nothing && Base.invokelatest(definition, e, locate(e, w.mouse)) !== nothing && return :hand
-  (cmd && link_at(e, w.mouse) !== nothing) || (follows_links(e.buf) && unmodified(w) && link_on(e, w.mouse) !== nothing) ? :hand : :ibeam
+  (cmd && link_at(e, w.mouse) !== nothing) || (unmodified(w) && link_on(e, w.mouse) !== nothing) ? :hand : :ibeam
 end
 
 """

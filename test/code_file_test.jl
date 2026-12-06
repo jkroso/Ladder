@@ -362,9 +362,42 @@ end
   typed("x")
   key(Keys.s, Keys.cmd)
   @test read(locked, String) == "# Locked\n\nxSome words.\n\nSee [the notes](notes.md) for more.\n"
-  # In a page that's written, a click on a link places the caret, and the link opens with ⌘ held
-  K.press!(e, (e.origin[1] + seg.x + seg.w / 2, y)); frames()
+  # In a page that's written, a click on a link navigates in the same tab, and ⌘-click opens it in a new tab.
+  # A click beside the link still places the caret.
+  for p in copy(K.tab_paths(e))
+    p == locked || K.close_tab!(e, p)
+  end
+  K.open!(e, locked); frames()
+  @test K.tab_paths(e) == [locked]
+  spot = (e.origin[1] + seg.x + seg.w / 2, y)
+  w.mouse = typeof(w.mouse)(spot...); frames()
+  @test K.cursor(e.nodes[:document]) == :hand
+  # Clicking beside the link places the caret
+  K.press!(e, (e.origin[1] + seg.x - 6px, y)); frames()
   @test e.buf.path == locked && e.buf.caret[1] == 5
+  # Plain click on the link navigates in the current tab
+  K.press!(e, spot); frames()
+  @test e.buf.path == notes && K.tab_paths(e) == [notes]
+  # ⌘-click on the link opens it in a new tab, keeping `locked` open
+  K.open!(e, locked); frames()
+  K.close_tab!(e, notes); frames()
+  @test K.tab_paths(e) == [locked]
+  w.keys |= Keys.cmd
+  K.press!(e, spot)
+  w.keys = Keys(0)
+  frames()
+  @test e.buf.path == notes && K.tab_paths(e) == [locked, notes]
+  # In plain-text mode with the link's markup open at the caret, plain click places the caret for editing
+  K.choose_tab!(e, locked); frames()
+  K.plain!(e, true); caret!(5, 6); frames()
+  it_raw = K.item(e, 5)
+  raw_seg = it_raw.content.lines[1].segs[findfirst(s -> !isempty(s.link), it_raw.content.lines[1].segs)]
+  raw_spot = (e.origin[1] + raw_seg.x + raw_seg.w / 2, y)
+  w.mouse = typeof(w.mouse)(raw_spot...); frames()
+  @test K.link_on(e, raw_spot) === nothing && K.cursor(e.nodes[:document]) == :ibeam
+  K.press!(e, raw_spot); frames()
+  @test e.buf.path == locked && e.buf.caret[1] == 5
+  K.plain!(e, false); caret!(3, 0); frames()
   # A mark that's put on the file while it's open stops the typing too
   chmod(locked, 0o444)
   frames()

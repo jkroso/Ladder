@@ -433,15 +433,19 @@ draw(ctx, size, ui::ConcreteRect, t::TrailName) = goes(t) && ishovered(t) ? draw
 
 cursor(t::TrailName) = goes(t) ? :hand : :arrow
 
-# A folder further up shows its page in the tab that holds the path: see `in_tab!`.
-# The sidebar's own folder closes the tab's list of files, which the path shows only while it's open.
-onkey(t::TrailName, ::KeyPress{Keys.mouse_left}) = begin
+# A folder further up shows its page in the tab that holds the path: see `in_tab!`,
+# or in a new tab with ⌘ held. The sidebar's own folder closes the tab's list of
+# files, which the path shows only while it's open.
+onkey(t::TrailName, ev::KeyPress{Keys.mouse_left}) = begin
   goes(t) || return nothing
   e = editor(t)
-  if t.last
+  go() = isremote(t.path) ? get_page!(e, t.path) : open_folder!(e, t.path)
+  if only_held(ev, Keys.cmd)
+    go()
+  elseif t.last
     state_of(e, TabsState).files && toggle_tab_files!(e)
   else
-    in_tab!(() -> isremote(t.path) ? get_page!(e, t.path) : open_folder!(e, t.path), e)
+    in_tab!(go, e)
   end
   handled
 end

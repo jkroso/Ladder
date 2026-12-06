@@ -83,7 +83,7 @@ home!() = (K.open!(e, joinpath(top, "home.md")); frames())
   @test join(s.text for s in ideas) == "Ideas" && all(s -> seg_colour(s) == K.colours.accent, ideas)
 end
 
-@testset "⌘-click on a wiki link shows its page" begin
+@testset "click navigates a wiki link in the current tab, and ⌘-click opens a new tab" begin
   it = K.item(e, 3)
   f = it.content::K.Flow
   vl = first(f.lines)
@@ -92,6 +92,7 @@ end
   w.mouse = typeof(w.mouse)(x, y)
   onmouse(w, MouseMove(Vec2{px}(x, y), w))
   here = e.buf.path
+  plans = joinpath(top, "notes", "Plans.md")
   # With ⇧ or ⌃ held as well as ⌘, or a key that holds all four, the click opens nothing
   for others in (Keys.shft, Keys.ctrl, Keys.shft | Keys.ctrl | Keys.opt)
     w.keys |= Keys.cmd | others | Keys.mouse_left
@@ -101,11 +102,24 @@ end
     frames()
     @test e.buf.path == here
   end
+  # Plain click navigates in the current tab
+  @test K.tab_paths(e) == [here]
+  w.keys |= Keys.mouse_left
+  onkey(w, KeyPress{Keys.mouse_left}(0, w))
+  w.keys = Keys(0)
+  onkey(w, KeyRelease{Keys.mouse_left}(0, w))
+  frames()
+  @test e.buf.path == plans && K.tab_paths(e) == [plans]
+  # ⌘-click opens in a new tab, keeping `here` open
+  K.open!(e, here); K.close_tab!(e, plans); frames()
+  @test K.tab_paths(e) == [here]
+  w.mouse = typeof(w.mouse)(x, y)
+  onmouse(w, MouseMove(Vec2{px}(x, y), w))
   w.keys |= Keys.cmd | Keys.mouse_left
   onkey(w, KeyPress{Keys.mouse_left}(0, w))
   w.keys = Keys(0)
   frames()
-  @test e.buf.path == joinpath(top, "notes", "Plans.md")
+  @test e.buf.path == plans && K.tab_paths(e) == [here, plans]
 end
 
 @testset "where a wiki link finds its page" begin
