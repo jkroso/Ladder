@@ -832,6 +832,52 @@ start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
   preload_ext_cache!(ext_root, lad, UNPACK_STAMP) || error("The app didn't preload the `.lad` extension cache")
   v = Base.invokelatest(Kip.require(joinpath(lad, "main.jl"), lad).start, LadderMod)
   Base.invokelatest(getglobal, v, :REGISTERED)[] || error("A cached `.lad` extension didn't run `__init__()`")
+  # Also verify offline installation, compilation, and preloading of a community-package `.lad` extension
+  comm_pkg = joinpath(dir, "SelfTestComm")
+  mkpath(joinpath(comm_pkg, "src"))
+  write(joinpath(comm_pkg, "Project.toml"),
+        "name = \"SelfTestComm\"\nuuid = \"5a1f0c1e-2222-4333-8444-0123456789ab\"\nversion = \"0.1.0\"\n")
+  write(joinpath(comm_pkg, "src", "SelfTestComm.jl"),
+        "module SelfTestComm\ngreeting() = \"community-ok\"\nend\n")
+  comm_lad = joinpath(dir, "DemoComm.lad")
+  mkpath(comm_lad)
+  write(joinpath(comm_lad, "Project.toml"),
+        "[deps]\nSelfTestComm = \"5a1f0c1e-2222-4333-8444-0123456789ab\"\n\n[sources]\nSelfTestComm = {path = \"../SelfTestComm\"}\n")
+  write(joinpath(comm_lad, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(comm_lad, "view.jl"), """
+@use "./host" ladder
+using SelfTestComm
+const Ladder = ladder[]
+const REGISTERED = Ref(false)
+const SAID = Ref("")
+demo_comm_register!() = (REGISTERED[] = true; SAID[] = SelfTestComm.greeting(); nothing)
+__init__() = demo_comm_register!()
+Base.generating_output() || demo_comm_register!()
+""")
+  write(joinpath(comm_lad, "main.jl"), """
+@use "./host" ladder
+start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+""")
+  old_offline = Pkg.OFFLINE_MODE[]
+  comm_depot = joinpath(dir, "comm-depot")
+  mkpath(comm_depot)
+  Pkg.offline(true)
+  pushfirst!(DEPOT_PATH, comm_depot)
+  try
+    user_env = joinpath(dir, "env")
+    build_ext_cache!(ext_root, comm_lad, UNPACK_STAMP, LadderMod; user_env) ||
+      error("The app didn't compile a community-package `.lad` extension cache")
+    preload_ext_cache!(ext_root, comm_lad, UNPACK_STAMP; user_env) ||
+      error("The app didn't preload the community-package `.lad` extension cache")
+    vc = Base.invokelatest(Kip.require(joinpath(comm_lad, "main.jl"), comm_lad).start, LadderMod)
+    Base.invokelatest(getglobal, vc, :REGISTERED)[] ||
+      error("A cached community-package `.lad` extension didn't run `__init__()`")
+    Base.invokelatest(getglobal, vc, :SAID)[] == "community-ok" ||
+      error("A cached community-package `.lad` extension returned the wrong value")
+  finally
+    filter!(!=(comm_depot), DEPOT_PATH)
+    Pkg.offline(old_offline)
+  end
   true
 end
 
@@ -842,6 +888,12 @@ self_test() = begin
   extensions = joinpath(dirname(welcome), "settings", "extensions")
   Kip.repos == extensions || error("Kip.repos was not set to settings/extensions")
   Kip.fallback_repos == [joinpath(dir, "source")] || error("Kip.fallback_repos was not set to source")
+  builtin_proj = joinpath(dir, "builtin-env", "Project.toml")
+  isfile(builtin_proj) || error("builtin-env/Project.toml was not created")
+  occursin("Kip =", read(builtin_proj, String)) || error("builtin-env/Project.toml does not list Kip")
+  user_proj = joinpath(dir, "env", "Project.toml")
+  isfile(user_proj) || error("env/Project.toml was not created")
+  !occursin("Kip", read(user_proj, String)) || error("env/Project.toml should not list Kip")
   # Run unpack a second time to exercise the stamped fast path too
   unpack(dir) == welcome || error("Stamped unpack returned a different welcome path")
   check_pages(dirname(welcome))
