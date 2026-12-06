@@ -24,7 +24,7 @@ window(text; name="notes.txt", size=(900px, 700px)) = begin
   e, w
 end
 
-const (; key) = drive()
+const (; key, click, press, at, release) = drive()
 const cmd, ctrl, opt, shift = Keys.cmd, Keys.ctrl, Keys.opt, Keys.shft
 caret!(e, w, line, col=0) = (e.buf.caret = e.buf.anchor = (line, col); K.touch!(e); frame(w))
 above(w) = key(w, Keys.up, ctrl, shift)
@@ -208,4 +208,44 @@ end
   @test carets(b) == [(1, 1), (2, 0)]
   below(w)
   @test carets(b) == [(1, 1), (2, 0)]
+end
+
+@testset "a click with ⌥ held adds a caret, and a click on a caret takes it away" begin
+  e, w = window("one two three\n\nfour five six\n\nseven eight nine", name="clicks.md")
+  b = e.buf
+  "The place in the window of the place `p` in the text"
+  point(p) = (it = K.item(e, p[1]); (e.origin[1] + K.spot(it.content, p[2])[2] + 1px, e.origin[2] + it.top + it.tall / 2))
+  caret!(e, w, 1, 2)
+  click(w, point((3, 5)), opt)
+  @test carets(b) == [(1, 2), (3, 5)] && b.caret == (3, 5)
+  click(w, point((5, 6)), opt)
+  @test carets(b) == [(1, 2), (3, 5), (5, 6)]
+  type(w, "!")
+  @test b.lines == ["on!e two three", "", "four !five six", "", "seven !eight nine"]
+  # A click with ⌥ on a caret that's there takes that caret away, and a move of the mouse then drags no other caret
+  press(w, point((3, 6)), opt); at(w, point((3, 9))); release(w, opt)
+  @test spans(b) == [((1, 3), (1, 3)), ((5, 7), (5, 7))]
+  # The last caret stays
+  click(w, point((1, 3)), opt)
+  @test spans(b) == [((5, 7), (5, 7))]
+  click(w, point((5, 7)), opt)
+  @test spans(b) == [((5, 7), (5, 7))]
+  # A drag with ⌥ held selects text at the new caret, and the caret that was there stays
+  press(w, point((3, 0)), opt); at(w, point((3, 4))); release(w, opt)
+  @test spans(b) == [((3, 0), (3, 4)), ((5, 7), (5, 7))]
+  # A second click with ⌥ selects the word there, as a second click does
+  click(w, point((1, 5)), opt)
+  e.clicked = (time(), e.clicked[2], e.clicked[3])   # the second click comes at once, however long the first took to draw
+  click(w, point((1, 5)), opt)
+  @test spans(b) == [((1, 5), (1, 8)), ((3, 0), (3, 4)), ((5, 7), (5, 7))]
+  # A click without ⌥ leaves one caret
+  click(w, point((1, 0)))
+  @test isempty(K.others(b)) && (b.anchor, b.caret) == ((1, 0), (1, 0))
+  # ⌥ with a click on a block that shows as one thing is the block's own, and adds no caret there
+  e, w = window("one\n\n```d2\na -> b\n```\n\ntwo", name="clicked-diagram.md")
+  b = e.buf
+  caret!(e, w, 1, 1)
+  it = K.item(e, 3)
+  click(w, (e.origin[1] + 40px, e.origin[2] + it.top + it.tall / 2), opt)
+  @test isempty(K.others(b))
 end

@@ -172,9 +172,13 @@ on_own_page(e, o) = false
 drag!(e, pos) = begin
   scrubbing(e) && held(e, Keys.mouse_left) && return scrub_to!(e, pos)
   held(e, Keys.mouse_left) && e.clicked[3] == 1 || return
-  at = settle(e.buf, locate(e, pos))
-  at == e.buf.caret && return
-  e.buf.caret = at
+  b = e.buf
+  at = settle(b, locate(e, pos))
+  at == b.caret && return
+  # A drag with ⌥ held selects text at the caret that the press added, and the other carets stay
+  many = only_held(e, Keys.opt) && !isempty(others(b))
+  b.caret = at
+  many && keep_apart!(b)
   touch!(e)
 end
 

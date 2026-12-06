@@ -25,7 +25,7 @@
 @use "../blocks/columns_view" item_under
 @use "../files/bytes_view" byte_caret
 
-export follow_heading!, go_lines!, heading_slug, holds, inline_at, link_at, linked_file, page_uri,
+export keep_apart!, follow_heading!, go_lines!, heading_slug, holds, inline_at, link_at, linked_file, page_uri,
        pick_clicked!, read_step, word_at, undo_page!
 
 # --- the mouse on the page --------------------------------------------------------------
@@ -282,6 +282,26 @@ press!(e, pos) = begin
   t, before, count = e.clicked
   count = time() - t < 0.4 && before == at ? count % 3 + 1 : 1
   e.clicked = (time(), at, count)
+  # A click with ⌥ held adds a caret where it is, and the carets that were there stay. What's typed then goes in at each.
+  adds = only_held(e, Keys.opt) && !caretless(b)
+  if adds
+    taken = [others(b); (b.anchor, b.caret)]
+    i = findfirst(s -> (r = minmax(s...); r[1] <= at <= r[2]), taken)
+    if count == 1 && i !== nothing && length(taken) > 1
+      # A click on a caret that's there, or in a selection, takes that one away
+      e.clicked = (time(), at, 0)   # so that a move of the mouse drags no other caret here
+      deleteat!(taken, i)
+      b.anchor, b.caret = pop!(taken)
+      b.others = taken
+      keep_others!(b)
+      touch!(e)
+      e.reveal = false   # the caret that's the main one now can be off the screen, and the page stays where it is
+      return
+    end
+    # The caret that the first click of two put here becomes the word, and isn't kept beside it
+    i === nothing || deleteat!(taken, i)
+    b.others = taken
+  end
   if count == 2
     lo, hi = word_at(b.lines[at[1]], at[2])
     b.anchor, b.caret = (at[1], lo), (at[1], hi)
@@ -294,7 +314,14 @@ press!(e, pos) = begin
     b.caret = at
     only_held(e, Keys.shft) || (b.anchor = at)
   end
+  adds && keep_apart!(b)
   touch!(e)
+end
+
+"Keep the other selections with the main one where it is now, but for the ones that it shares text with"
+keep_apart!(b::Buffer) = begin
+  filter!(s -> !clash(s, (b.anchor, b.caret)), b.others)
+  keep_others!(b)
 end
 
 """
