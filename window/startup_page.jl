@@ -449,6 +449,7 @@ const KNOWN_EXTENSIONS = (
   ExtensionChoice("Binary.lad", "github.com/jkroso/Binary.lad", "packet captures, ELF files, WebAssembly and Kaitai specs"),
   ExtensionChoice("Beam.lad", "github.com/jkroso/Beam.lad", "beams, trusses and frames, with their forces and deflection"),
   ExtensionChoice("Dyad.lad", "github.com/jkroso/Dyad.lad", "physical system schematics & simulation"),
+  ExtensionChoice("WireViz.lad", "github.com/jkroso/WireViz.lad", "wire harnesses, pinouts & cut-list BOMs"),
 )
 
 "True when the extension repository `spec` (`github.com/user/repo`) is already in `Kip.repos`."
