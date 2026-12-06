@@ -29,7 +29,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, Buffer, readonly, protected, isremote,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        READ, refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
-       dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, snapshot,
+       dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, save!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
        unchanged, line_end, FOLDER_PAGE, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
@@ -475,6 +475,36 @@ keep_others!(b::Buffer) = (b.others_for = (b.anchor, b.caret, b.version); b)
 clash(s, t) = begin
   (a, b), (c, d) = minmax(s...), minmax(t...)
   a == c || (a < d && c < b)
+end
+
+"True when two selections share some text or meet end to end, or a caret is in or at an end of the other"
+touching(s, t) = begin
+  (a, b), (c, d) = minmax(s...), minmax(t...)
+  a <= d && c <= b
+end
+
+"One selection from the start of the first of `s` and `t` to the end of the last. Its caret is at the end that `s` has its caret at, or `t` when `s` is only a caret."
+as_one(s, t) = begin
+  lo, hi = min(s..., t...), max(s..., t...)
+  forward = s[1] != s[2] ? s[2] > s[1] : t[2] >= t[1]
+  forward ? (lo, hi) : (hi, lo)
+end
+
+"""
+`list` with the selections that touch made one: see `touching` and `as_one`.
+Each stays at the place in the list of the first of the ones that made it.
+"""
+join_touching(list) = begin
+  list = copy(list)
+  i = 1
+  while i <= length(list)
+    # A selection that's earlier in the list touched none of these two, so it doesn't touch the one that they make
+    j = findfirst(k -> touching(list[i], list[k]), i+1:length(list))
+    j === nothing && (i += 1; continue)
+    list[i] = as_one(list[i], list[i+j])
+    deleteat!(list, i + j)
+  end
+  list
 end
 
 "Where `p` is after the text from `lo` to `hi` was replaced by text that ends at `stop`"

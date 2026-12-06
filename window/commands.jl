@@ -322,7 +322,8 @@ end
 """
 Do `f` at each selection: at the main one, then at each of the others with it
 in the main one's place. An edit that one of them makes moves the ones after
-it, and one ⌘Z takes back what they all did.
+it, and one ⌘Z takes back what they all did. Selections that touch after it
+become one selection.
 """
 each_selection!(f, e) = begin
   b = e.buf
@@ -341,12 +342,10 @@ each_selection!(f, e) = begin
     b.many = false
   end
   length(b.undo) > undos + 1 && resize!(b.undo, undos + 1)
-  # Two selections that came to the same place are one
-  kept = Tuple{Pos,Pos}[]
-  for s in b.others
-    clash(s, (b.anchor, b.caret)) || any(k -> clash(s, k), kept) || push!(kept, s)
-  end
-  b.others = kept
+  # Selections that came to touch are one: two carets at one place, or a selection that grew as far as the next one
+  list = join_touching([(b.anchor, b.caret); b.others])
+  b.anchor, b.caret = popfirst!(list)
+  b.others = list
   keep_others!(b)
   nothing
 end
@@ -491,7 +490,8 @@ end
 Move the caret one line up or down the screen. With several carets, each of
 them moves, and each keeps its own place across the page, so a caret that
 crosses a short line comes back to its column on the next long one. Two carets
-that come to the same place, like the first line's start, are one.
+that come to the same place, like the first line's start, are one. With ⇧, a
+selection that grows as far as the next one becomes one selection with it.
 """
 caret_line!(e, by::Int, select::Bool) = begin
   e.by_step = true

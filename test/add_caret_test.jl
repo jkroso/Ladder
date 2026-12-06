@@ -90,13 +90,29 @@ abcdefgh")
   key(w, Keys.down)
   type(w, "!")
   @test b.lines == ["abcdefgh", "abc!", "abcdef!gh", "abcdef!gh", "abcdefgh"]
-  # ⇧ with ↑ or ↓ grows the selection at each caret
+  # ⇧ with ← or → grows the selection at each caret
   key(w, Keys.z, cmd)
   key(w, Keys.escape)
-  caret!(e, w, 3, 2)
+  caret!(e, w, 2, 2)
   below(w)
+  key(w, Keys.right, shift)
+  @test spans(b) == [((2, 2), (2, 3)), ((3, 2), (3, 3))]
+  # ⇧↓ takes the upper selection as far as the lower one starts, so they become one selection, with the caret at its end
   key(w, Keys.down, shift)
-  @test spans(b) == [((3, 2), (4, 2)), ((4, 2), (5, 2))]
+  @test spans(b) == [((2, 2), (4, 3))] && (b.anchor, b.caret) == ((2, 2), (4, 3))
+  key(w, Keys.down, shift)
+  @test spans(b) == [((2, 2), (5, 3))] && isempty(K.others(b))
+  # ⇧↑ does the same the other way, and the caret is at the top
+  key(w, Keys.escape)
+  caret!(e, w, 3, 4)
+  below(w)
+  key(w, Keys.up, shift)
+  @test spans(b) == [((2, 3), (4, 4))] && (b.anchor, b.caret) == ((4, 4), (2, 3))
+  # Selections that only come nearer stay apart
+  caret!(e, w, 3, 1)
+  below(w)
+  key(w, Keys.right, shift); key(w, Keys.right, shift)
+  @test spans(b) == [((3, 1), (3, 3)), ((4, 1), (4, 3))]
   # Carets that come to the same place are one caret
   key(w, Keys.escape)
   caret!(e, w, 1, 0)
