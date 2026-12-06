@@ -423,8 +423,20 @@ path_of(o::FSObject) = (path = string(o.path); length(path) > 1 ? String(rstrip(
 
 "The home folder that ⌘⇧H opens: the Mac's, unless a test names one of its own"
 const HOME = Ref("")
+const HOMEDIR_CACHE = Ref("")
 
-home_folder() = isempty(HOME[]) ? homedir() : HOME[]
+home_folder() = begin
+  h = HOME[]
+  isempty(h) || return h
+  c = HOMEDIR_CACHE[]
+  if isempty(c)
+    c = homedir()
+    HOMEDIR_CACHE[] = c
+  end
+  c
+end
+
+__init__() = (HOMEDIR_CACHE[] = "")
 
 "Open the home folder in the page. The sidebar lists the home folder, and a sidebar that's hidden stays hidden."
 go_home!(e) = open_folder!(e, home_folder())

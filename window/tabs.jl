@@ -422,6 +422,8 @@ end
   close::Any = nothing   # its ×, made the first time the mouse is over the tab
   files::Any = nothing   # the name of its folder that opens the folder's files, made the first time it's the tab of the file that shows: see `TabFiles`
   room::Any = nothing    # how wide its name's line was, the last time its name was fitted to it: see `name_room`
+  fit_key::Tuple{String,String,px} = ("", "", -1px)
+  fit_name::String = ""
 end
 
 "The × at the right end of a tab, while the mouse is over the tab. A click on it closes the tab."
@@ -901,7 +903,18 @@ describe(l::TabLabel) = begin
   after = (folder === nothing ? 0px : measure(Face(SANS, "", 11px, colours.faint, false), folder) + 6px) +
           sum(((w, _),) -> measure(Face(SANS, "Medium", 12px, colours.ink, false), w) + 6px, tally, init=0px)
   room = name_room(e, l)
-  name = room === nothing ? tab_name(l.path) : squeezed(tab_name(l.path), Face(SANS, weight, 14px, colours.ink, false), room - after)
+  raw_name = tab_name(l.path)
+  name = if room === nothing
+    raw_name
+  else
+    avail = room - after
+    key = (raw_name, weight, avail)
+    if l.fit_key != key
+      l.fit_name = squeezed(raw_name, Face(SANS, weight, 14px, colours.ink, false), avail)
+      l.fit_key = key
+    end
+    l.fit_name
+  end
   # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right
   row = Row(width(grow=grow), height(grow=grow), padding(0px, 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
     Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),

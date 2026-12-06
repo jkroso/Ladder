@@ -139,7 +139,10 @@ write_block!(v::ChartView, lang, new::Vector{String}; typing=false, reread::Bool
   v.table === nothing ? invoke(write_block!, Tuple{Any,Any,Vector{String}}, v, lang, new; typing, reread) : reread!(v, new)
 
 "The text of a cell without the marks that make it bold or code"
-plain_cell(text) = String(strip(replace(text, r"\*\*|__|`" => "")))
+plain_cell(text) = begin
+  s = strip(text)
+  (occursin('*', s) || occursin('_', s) || occursin('`', s)) ? String(strip(replace(s, r"\*\*|__|`" => ""))) : String(s)
+end
 
 """
 Every table of the page that shows: each table, each spreadsheet and each
@@ -149,8 +152,10 @@ comes to, and a cell with a sum in it holds what the sum shows. `headed` is true
 """
 page_tables(e) = begin
   b = e.buf
-  key = (:tables, b.path, b.version, table_reads[], sums_run[], page_day(e))
-  haskey(e.flows, key) && return e.flows[key]
+  slot = (:tables, b.path)
+  ver = (b.version, table_reads[], sums_run[], page_day(e))
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == ver && return hit[2]
   ks = kinds(b)
   out = @NamedTuple{first::Int, last::Int, under::String, rows::Vector{Vector{String}}, headed::Bool, ranged::Bool}[]
   under = ""
@@ -179,7 +184,8 @@ page_tables(e) = begin
     end
     i = stop + 1
   end
-  e.flows[key] = out
+  e.flows[slot] = (ver, out)
+  out
 end
 
 """

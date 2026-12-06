@@ -698,14 +698,16 @@ end
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)     # where it was last drawn, to put its tooltip over it
 end
 
-"A line of plain text as a frame laid it out: its text, what kind of line it was, whether its markup showed, and its layout with its height"
+"A line of plain text as a frame laid it out: its text, what kind of line it was, whether its markup showed, its layout with its height, and optional buffer version (0 when version-independent)"
 struct PlainLine
   text::String
   line::Line
   raw::Bool
   flow::Flow
   tall::px
+  ver::Int
 end
+PlainLine(text::String, line::Line, raw::Bool, flow::Flow, tall::px) = PlainLine(text, line, raw, flow, tall, 0)
 
 const Rect = NTuple{4,Float64}   # left, top, right and bottom, in px
 

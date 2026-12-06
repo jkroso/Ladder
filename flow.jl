@@ -12,7 +12,7 @@
 @use "./look" exports...
 
 export Inline, Piece, Seg, VLine, Flow, tall, line_top, line_at, INLINE_GAP, wrap, inset,
-       later_word, words_end, xcol, spot, colat, rows, unbreakable
+       later_word, words_end, xcol, spot, colat, flow_row, rows, unbreakable
 
 # --- a line laid out ---------------------------------------------------------------
 #
@@ -404,6 +404,16 @@ colat(f::Flow, k::Int, x::px) = begin
   k < length(f.lines) && col >= vl.to ? max(vl.from, vl.to - 1) : col
 end
 
+"One visual line of a Flow, as a Row of described segments without intermediate vector allocation for common 0/1/2-seg lines."
+flow_row(vl::VLine, edge=0px) = begin
+  segs = vl.segs
+  n = length(segs)
+  pad = padding(0px, 0px, 0px, vl.x - edge)
+  n == 0 && return Row(width(grow=grow), height(vl.high), pad, clip=true)
+  n == 1 && return Row(width(grow=grow), height(vl.high), pad, clip=true, describe(segs[1]))
+  n == 2 && return Row(width(grow=grow), height(vl.high), pad, clip=true, describe(segs[1]), describe(segs[2]))
+  Row(width(grow=grow), height(vl.high), pad, clip=true, map(describe, segs)...)
+end
+
 "The lines of a Flow, as rows of text. `edge` is the width of a border on its left."
-rows(f::Flow, edge=0px) =
-  [Row(width(grow=grow), height(vl.high), padding(0px, 0px, 0px, vl.x - edge), clip=true, map(describe, vl.segs)...) for vl in f.lines]
+rows(f::Flow, edge=0px) = [flow_row(vl, edge) for vl in f.lines]

@@ -2569,15 +2569,19 @@ describe(r::OutlineRow) = begin
   heading = r.level <= 6
   # The one you're reading has the ink of words, the ones that you've read a little less, and the ones ahead are dim
   colour = r.now || ishovered(r) ? colours.ink : read ? tint(colours.ink, 0.78) : colours.dim
-  face = Face(SANS, "", 13px, colour, false)
   # A component of the page is a level in from its heading, though the line doesn't bend to it
   left = OUTLINE_LINE_X + OUTLINE_STEP * line_depth(r) + OUTLINE_GAP + (heading ? 0px : OUTLINE_STEP)
   arrow = r.opens && (r.folded || ishovered(r))
   pane_w = l.wide > 0px ? l.wide : right_w(e)
-  room = pane_w - 16px - left - (heading ? 0px : 17px) - 26px
+  room = max(pane_w - 16px - left - (heading ? 0px : 17px) - 26px, 20px)
+  if r.short_key != (r.title, room)
+    face = Face(SANS, "", 13px, colour, false)
+    r.short_text = shortened(face, r.title, room)
+    r.short_key = (r.title, room)
+  end
   Row(width(grow=grow), height(OUTLINE_ROW), Alignment.Center, padding(0px, 6px, 0px, left), child_gap=5px, name="Outline row",
     (heading ? () : (Icon(r.icon, size=12px, color=colours.faint),))...,
-    Box(label(shortened(face, r.title, max(room, 20px)), 13px, color=colour)),
+    Box(label(r.short_text, 13px, color=colour)),
     Box(width(grow=grow)),
     # The arrow of a heading that has lines under it shows while the mouse is on it, and always while they're hidden
     Box(fixed(14px), height(14px), Alignment.Center, justify=Alignment.Center,

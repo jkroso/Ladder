@@ -105,15 +105,30 @@ Return the active `CaptionCue` at clip-local time `local_t` where
 """
 function active_cue(clip::Cuts.Clip, local_t::Real)::Union{Nothing,Cuts.CaptionCue}
   lt = Float64(local_t)
-  (!isfinite(lt) || isempty(clip.cues)) && return nothing
-  for cue in clip.cues
+  cues = clip.cues
+  n = length(cues)
+  (!isfinite(lt) || n == 0) && return nothing
+  # Fast O(log N) binary search when cues are sorted by start time (typical SRT/VTT)
+  if n >= 8 && cues[1].start <= cues[n].start
+    lo, hi = 1, n
+    while lo < hi
+      mid = (lo + hi + 1) >>> 1
+      cues[mid].start <= lt ? (lo = mid) : (hi = mid - 1)
+    end
+    c = cues[lo]
+    if c.start <= lt && lt < c.stop
+      return c
+    end
+  end
+  max_stop = -Inf
+  for cue in cues
     if cue.start <= lt && lt < cue.stop
       return cue
     end
+    cue.stop > max_stop && (max_stop = cue.stop)
   end
-  max_stop = maximum(c.stop for c in clip.cues)
   if abs(lt - max_stop) <= 1e-9
-    for cue in Iterators.reverse(clip.cues)
+    for cue in Iterators.reverse(cues)
       if cue.start <= lt && lt <= cue.stop && abs(cue.stop - max_stop) <= 1e-9
         return cue
       end

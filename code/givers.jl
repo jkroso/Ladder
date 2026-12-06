@@ -53,13 +53,14 @@ value_name_at(e, pos) = begin
   c = it.content
   c isa Flow && return value_name(b, it.first, c, dx, dy)
   c isa Grid || return nothing
-  # Each cell of a table has its own lines of text. Their columns are the columns of the row's line.
-  for r in eachindex(c.rows), k in eachindex(c.flows[r])
-    cx, cy = cell_origin(c, r, k)
-    found = value_name(b, c.rows[r], c.flows[r][k], dx - cx, dy - cy)
-    found === nothing || return found
-  end
-  nothing
+  # Locate the single cell under (dx, dy) in O(log R + log C)
+  gy = dy - TABLE_GAP
+  r = searchsortedlast(c.row_y, gy)
+  (1 <= r <= length(c.rows) && gy < c.row_y[r] + c.heights[r]) || return nothing
+  col = searchsortedlast(c.col_x, dx)
+  (1 <= col <= length(c.flows[r]) && dx < c.col_x[col] + c.widths[col]) || return nothing
+  cx, cy = cell_origin(c, r, col)
+  value_name(b, c.rows[r], c.flows[r][col], dx - cx, dy - cy)
 end
 
 "`value_name_at` for the text `f` of line `i`, at `dx` across and `dy` down from its top left"
@@ -121,8 +122,11 @@ end
 "`givers` for each name of the page. They're found again when the page has changed."
 name_givers(e) = begin
   b = e.buf
-  ver = block_names_ver(e)
-  get!(e.flows, (:name_givers, b.path, b.version, ver)) do
+  ver = (b.version, block_names_ver(e))
+  slot = (:name_givers, b.path)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == ver && return hit[2]
+  out = begin
     out = Dict{String,Vector{Tuple{Pos,Pos}}}()
     give!(name, from, to) = push!(get!(() -> Tuple{Pos,Pos}[], out, name), (from, to))
     ks = kinds(b)
@@ -155,6 +159,8 @@ name_givers(e) = begin
     foreach(sort!, values(out))
     out
   end
+  e.flows[slot] = (ver, out)
+  out
 end
 
 """

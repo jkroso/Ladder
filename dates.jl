@@ -73,44 +73,86 @@ The day that `text` names, or nothing when it names none.
 - `iso` reads only `YYYY-M-D` dates.
 - `anywhere` finds the first valid `YYYY-M-D` date inside `text`.
 """
+@inline function _scan_date_bytes(s::AbstractString)
+  has_digit = false
+  has_dash = false
+  has_slash = false
+  has_dot = false
+  has_letter = false
+  for b in codeunits(s)
+    if UInt8('0') <= b <= UInt8('9')
+      has_digit = true
+    elseif b == UInt8('-')
+      has_dash = true
+    elseif b == UInt8('/')
+      has_slash = true
+    elseif b == UInt8('.')
+      has_dot = true
+    elseif (UInt8('a') <= b <= UInt8('z')) || (UInt8('A') <= b <= UInt8('Z'))
+      has_letter = true
+    end
+  end
+  (has_digit, has_dash, has_slash, has_dot, has_letter)
+end
+
 day(text::AbstractString; today::Date=Dates.today(), year::Symbol=:need, dayfirst::Bool=true,
     relative::Symbol=:none, iso::Bool=false, anywhere::Bool=false) = begin
   if anywhere
+    has_digit, has_dash, _, _, _ = _scan_date_bytes(text)
+    (has_digit && has_dash) || return nothing
     for m in eachmatch(ISO, text)
       d = day(m)
       d === nothing || return d
     end
     return nothing
   end
-  s = lowercase(strip(text))
-  isempty(s) && return nothing
+  st = strip(text)
+  isempty(st) && return nothing
+  has_digit, has_dash, has_slash, has_dot, has_letter = _scan_date_bytes(st)
   if iso
-    m = match(ISO_ONLY, s)
+    (has_digit && has_dash && 8 <= ncodeunits(st) <= 10) || return nothing
+    m = match(ISO_ONLY, st)
     return m === nothing ? nothing : day(m)
   end
-  m = match(ISO_DAY, s)
-  m === nothing || return day(parse(Int, m[1]), parse(Int, m[3]), parse(Int, m[4]))
-  m = match(SLASH_DAY, s)
-  if m !== nothing
-    a, b = parse(Int, m[1]), parse(Int, m[2])
-    return dayfirst ? year_of(m[3], b, a, today, year) : year_of(m[3], a, b, today, year)
-  end
-  m = match(DOT_DASH_DAY, s)
-  if m !== nothing
-    a, b = parse(Int, m[1]), parse(Int, m[3])
-    return dayfirst ? year_of(m[4], b, a, today, year) : year_of(m[4], a, b, today, year)
-  end
-  m = match(WORD_DAY, s)
-  if m !== nothing && (m[1] === nothing || weekday_of(m[1]) !== nothing)
-    mo = month_of(m[3])
-    mo === nothing || return year_of(m[4], mo, parse(Int, m[2]), today, year)
-  end
-  m = match(MONTH_DAY, s)
-  if m !== nothing && (m[1] === nothing || weekday_of(m[1]) !== nothing)
-    mo = month_of(m[2])
-    mo === nothing || return year_of(m[4], mo, parse(Int, m[3]), today, year)
+  if !has_digit
+    relative == :none && return nothing
+  elseif ncodeunits(st) <= 48
+    b0 = codeunit(st, 1)
+    starts_digit = UInt8('0') <= b0 <= UInt8('9')
+    if starts_digit && (has_dash || has_slash) && !has_letter
+      m = match(ISO_DAY, st)
+      m === nothing || return day(parse(Int, m[1]), parse(Int, m[3]), parse(Int, m[4]))
+    end
+    if starts_digit && has_slash && !has_letter
+      m = match(SLASH_DAY, st)
+      if m !== nothing
+        a, b = parse(Int, m[1]), parse(Int, m[2])
+        return dayfirst ? year_of(m[3], b, a, today, year) : year_of(m[3], a, b, today, year)
+      end
+    end
+    if starts_digit && (has_dot || has_dash) && !has_letter
+      m = match(DOT_DASH_DAY, st)
+      if m !== nothing
+        a, b = parse(Int, m[1]), parse(Int, m[3])
+        return dayfirst ? year_of(m[4], b, a, today, year) : year_of(m[4], a, b, today, year)
+      end
+    end
+    if has_letter
+      s = lowercase(st)
+      m = match(WORD_DAY, s)
+      if m !== nothing && (m[1] === nothing || weekday_of(m[1]) !== nothing)
+        mo = month_of(m[3])
+        mo === nothing || return year_of(m[4], mo, parse(Int, m[2]), today, year)
+      end
+      m = match(MONTH_DAY, s)
+      if m !== nothing && (m[1] === nothing || weekday_of(m[1]) !== nothing)
+        mo = month_of(m[2])
+        mo === nothing || return year_of(m[4], mo, parse(Int, m[3]), today, year)
+      end
+    end
   end
   relative == :none && return nothing
+  s = lowercase(st)
   s == "today" && return today
   relative == :all || return nothing
   s == "tomorrow" && return today + Day(1)
@@ -138,6 +180,7 @@ end
 
 "Split a trailing time of day off `text`, returning `(head, h, mi, s)`. When the trailing time isn't a real time of day, `head` is nothing."
 split_clock(text::AbstractString) = begin
+  occursin(':', text) || return (text, 0, 0, 0)
   m = match(CLOCK, text)
   m === nothing && return (text, 0, 0, 0)
   h, mi = parse(Int, m[1]), parse(Int, m[2])

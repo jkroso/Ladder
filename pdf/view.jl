@@ -845,6 +845,36 @@ end
 
 describe(g::PDFGlyph) = Box(fixed(g.size), height(g.size))
 
+const PDF_GLYPH_PATHS = Dict{String,Tuple{Ptr{Skia.sk_path_t},Ptr{Skia.sk_path_t}}}()
+const PDF_GLYPH_PAINT = Ref{Ptr{Skia.sk_paint_t}}(C_NULL)
+
+__init__() = begin
+  empty!(PDF_GLYPH_PATHS)
+  PDF_GLYPH_PAINT[] = C_NULL
+end
+
+function _pdf_glyph_paths(name::String, fill_d::String, stroke_d::String)
+  hit = get(PDF_GLYPH_PATHS, name, nothing)
+  hit !== nothing && return hit
+  fp = if !isempty(fill_d)
+    p = Skia.sk_path_new()
+    Skia.sk_path_parse_svg_string(p, fill_d)
+    p
+  else
+    Ptr{Skia.sk_path_t}(C_NULL)
+  end
+  sp = if !isempty(stroke_d)
+    p = Skia.sk_path_new()
+    Skia.sk_path_parse_svg_string(p, stroke_d)
+    p
+  else
+    Ptr{Skia.sk_path_t}(C_NULL)
+  end
+  pair = (fp, sp)
+  PDF_GLYPH_PATHS[name] = pair
+  pair
+end
+
 draw(ctx, size, ui::ConcreteRect, g::PDFGlyph) = begin
   spec = get(PDF_GLYPHS, g.name, nothing)
   spec === nothing && return nothing
@@ -854,45 +884,37 @@ draw(ctx, size, ui::ConcreteRect, g::PDFGlyph) = begin
   ox = left + (w - s) * 0.5
   oy = top + (h - s) * 0.5
   fill_d, stroke_d = spec
+  fill_path, stroke_path = _pdf_glyph_paths(g.name, fill_d, stroke_d)
+  on_main = Threads.threadid() == 1
+  p = if on_main
+    PDF_GLYPH_PAINT[] == C_NULL && (PDF_GLYPH_PAINT[] = Skia.sk_paint_new())
+    PDF_GLYPH_PAINT[]
+  else
+    Skia.sk_paint_new()
+  end
   Skia.sk_canvas_save(ctx)
   try
     Skia.sk_canvas_translate(ctx, Float32(ox), Float32(oy))
     Skia.sk_canvas_scale(ctx, Float32(s / 24.0), Float32(s / 24.0))
-    if !isempty(fill_d)
-      path = Skia.sk_path_new()
-      p = Skia.sk_paint_new()
-      try
-        Skia.sk_path_parse_svg_string(path, fill_d)
-        Skia.sk_paint_set_antialias(p, true)
-        Skia.sk_paint_set_style(p, Skia.sk_paint_style_t(0))
-        fill_col = RGBA(g.accent.r, g.accent.g, g.accent.b, g.accent.alpha * 0.28)
-        Skia.sk_paint_set_color(p, _color_to_argb(fill_col))
-        Skia.sk_canvas_draw_path(ctx, path, p)
-      finally
-        Skia.sk_paint_delete(p)
-        Skia.sk_path_delete(path)
-      end
+    Skia.sk_paint_set_antialias(p, true)
+    if fill_path != C_NULL
+      Skia.sk_paint_set_style(p, Skia.sk_paint_style_t(0))
+      fill_col = RGBA(g.accent.r, g.accent.g, g.accent.b, g.accent.alpha * 0.28)
+      Skia.sk_paint_set_color(p, _color_to_argb(fill_col))
+      Skia.sk_canvas_draw_path(ctx, fill_path, p)
     end
-    if !isempty(stroke_d)
-      path = Skia.sk_path_new()
-      p = Skia.sk_paint_new()
-      try
-        Skia.sk_path_parse_svg_string(path, stroke_d)
-        Skia.sk_paint_set_antialias(p, true)
-        Skia.sk_paint_set_style(p, Skia.sk_paint_style_t(1))
-        lw = Float32(1.55 * min(1.0, 24.0 / max(s, 14.0) + 0.22))
-        Skia.sk_paint_set_stroke_width(p, lw)
-        Skia.sk_paint_set_stroke_cap(p, Skia.SK_STROKE_CAP_ROUND)
-        Skia.sk_paint_set_stroke_join(p, Skia.sk_stroke_join_t(1))
-        Skia.sk_paint_set_color(p, _color_to_argb(g.color))
-        Skia.sk_canvas_draw_path(ctx, path, p)
-      finally
-        Skia.sk_paint_delete(p)
-        Skia.sk_path_delete(path)
-      end
+    if stroke_path != C_NULL
+      Skia.sk_paint_set_style(p, Skia.sk_paint_style_t(1))
+      lw = Float32(1.55 * min(1.0, 24.0 / max(s, 14.0) + 0.22))
+      Skia.sk_paint_set_stroke_width(p, lw)
+      Skia.sk_paint_set_stroke_cap(p, Skia.SK_STROKE_CAP_ROUND)
+      Skia.sk_paint_set_stroke_join(p, Skia.sk_stroke_join_t(1))
+      Skia.sk_paint_set_color(p, _color_to_argb(g.color))
+      Skia.sk_canvas_draw_path(ctx, stroke_path, p)
     end
   finally
     Skia.sk_canvas_restore(ctx)
+    on_main || Skia.sk_paint_delete(p)
   end
   nothing
 end
@@ -1014,6 +1036,7 @@ or call `load!(v)` explicitly. All mutations flow through `v.state::PDFCmd.EditS
   scroll_y::Float64 = 0.0
   current_page::Int = 1
   page_layouts::Vector{PageLayout} = PageLayout[]
+  layout_key::Any = nothing
   canvas_rect::NTuple{4,Float64} = (0.0, 0.0, 800.0, 600.0)
   content_size::NTuple{2,Float64} = (0.0, 0.0)
   effective_scale::Float64 = 1.0
@@ -4395,95 +4418,106 @@ function compute_page_layouts!(v::PDFEditorView, vw::Float64, vh::Float64)
   doc = doc_of(v)
   if doc === nothing || isempty(doc.pages) || doc.locked || vw <= 0.0 || vh <= 0.0
     empty!(v.page_layouts)
+    v.layout_key = nothing
     v.content_size = (0.0, 0.0)
     return v.page_layouts
   end
 
   n = length(doc.pages)
   v.current_page = clamp(v.current_page, 1, n)
-  rows = _visible_rows(v, n)
   top_in, bot_in, left_in, right_in = _viewport_insets(v)
-  avail_w = max(80.0, vw - left_in - right_in - 2.0 * CANVAS_PAD)
-  avail_h = max(80.0, vh - top_in - bot_in - 2.0 * CANVAS_PAD)
+  doc_ver = v.state === nothing ? 0 : v.state.version
+  key_page = (v.view_mode == :single || v.fit_mode == :page) ? v.current_page : 0
+  key_zoom = v.fit_mode == :custom ? v.zoom : 0.0
+  lkey = (objectid(doc), doc_ver, n, vw, vh, v.view_mode, v.fit_mode, key_zoom, top_in, bot_in, left_in, right_in, key_page)
 
-  # Compute effective scale (CSS px per PDF pt)
-  scale = if v.fit_mode == :width
-    s_min = Inf
-    for row in rows
-      pt_w = sum(PDFDoc.display_size(doc.pages[pg])[1] for pg in row)
-      gap = (length(row) - 1) * SPREAD_GAP_X
-      if pt_w > 0.0
-        s_min = min(s_min, max(1e-3, avail_w - gap) / pt_w)
+  if v.layout_key == lkey && !isempty(v.page_layouts)
+    content_w, content_h = v.content_size
+  else
+    rows = _visible_rows(v, n)
+    avail_w = max(80.0, vw - left_in - right_in - 2.0 * CANVAS_PAD)
+    avail_h = max(80.0, vh - top_in - bot_in - 2.0 * CANVAS_PAD)
+
+    # Compute effective scale (CSS px per PDF pt)
+    scale = if v.fit_mode == :width
+      s_min = Inf
+      for row in rows
+        pt_w = sum(PDFDoc.display_size(doc.pages[pg])[1] for pg in row)
+        gap = (length(row) - 1) * SPREAD_GAP_X
+        if pt_w > 0.0
+          s_min = min(s_min, max(1e-3, avail_w - gap) / pt_w)
+        end
       end
+      isfinite(s_min) ? clamp(s_min, MIN_ZOOM, MAX_ZOOM) : 1.0
+    elseif v.fit_mode == :page
+      cur_row_idx = findfirst(r -> v.current_page in r, rows)
+      row = cur_row_idx === nothing ? rows[1] : rows[cur_row_idx]
+      pt_w = sum(PDFDoc.display_size(doc.pages[pg])[1] for pg in row)
+      pt_h = maximum(PDFDoc.display_size(doc.pages[pg])[2] for pg in row)
+      gap = (length(row) - 1) * SPREAD_GAP_X
+      sw = pt_w > 0.0 ? max(1e-3, avail_w - gap) / pt_w : 1.0
+      sh = pt_h > 0.0 ? avail_h / pt_h : 1.0
+      clamp(min(sw, sh), MIN_ZOOM, MAX_ZOOM)
+    else
+      clamp(v.zoom, MIN_ZOOM, MAX_ZOOM)
     end
-    isfinite(s_min) ? clamp(s_min, MIN_ZOOM, MAX_ZOOM) : 1.0
-  elseif v.fit_mode == :page
-    cur_row_idx = findfirst(r -> v.current_page in r, rows)
-    row = cur_row_idx === nothing ? rows[1] : rows[cur_row_idx]
-    pt_w = sum(PDFDoc.display_size(doc.pages[pg])[1] for pg in row)
-    pt_h = maximum(PDFDoc.display_size(doc.pages[pg])[2] for pg in row)
-    gap = (length(row) - 1) * SPREAD_GAP_X
-    sw = pt_w > 0.0 ? max(1e-3, avail_w - gap) / pt_w : 1.0
-    sh = pt_h > 0.0 ? avail_h / pt_h : 1.0
-    clamp(min(sw, sh), MIN_ZOOM, MAX_ZOOM)
-  else
-    clamp(v.zoom, MIN_ZOOM, MAX_ZOOM)
-  end
 
-  v.effective_scale = scale
-  v.zoom = scale
+    v.effective_scale = scale
+    v.zoom = scale
 
-  # Compute row dimensions and total content bounds
-  row_widths = Float64[]
-  row_heights = Float64[]
-  sizehint!(row_widths, length(rows))
-  sizehint!(row_heights, length(rows))
-  max_row_w = 0.0
-  total_h = top_in + CANVAS_PAD
+    # Compute row dimensions and total content bounds
+    row_widths = Float64[]
+    row_heights = Float64[]
+    sizehint!(row_widths, length(rows))
+    sizehint!(row_heights, length(rows))
+    max_row_w = 0.0
+    total_h = top_in + CANVAS_PAD
 
-  for (ri, row) in enumerate(rows)
-    rw = 0.0
-    rh = 0.0
-    for (ci, pg) in enumerate(row)
-      dw, dh = PDFDoc.display_size(doc.pages[pg])
-      rw += dw * scale
-      ci > 1 && (rw += SPREAD_GAP_X)
-      rh = max(rh, dh * scale)
+    for (ri, row) in enumerate(rows)
+      rw = 0.0
+      rh = 0.0
+      for (ci, pg) in enumerate(row)
+        dw, dh = PDFDoc.display_size(doc.pages[pg])
+        rw += dw * scale
+        ci > 1 && (rw += SPREAD_GAP_X)
+        rh = max(rh, dh * scale)
+      end
+      push!(row_widths, rw)
+      push!(row_heights, rh)
+      max_row_w = max(max_row_w, rw)
+      total_h += rh
+      ri < length(rows) && (total_h += PAGE_GAP_Y)
     end
-    push!(row_widths, rw)
-    push!(row_heights, rh)
-    max_row_w = max(max_row_w, rw)
-    total_h += rh
-    ri < length(rows) && (total_h += PAGE_GAP_Y)
-  end
-  total_h += bot_in + CANVAS_PAD
+    total_h += bot_in + CANVAS_PAD
 
-  content_w = max(vw, left_in + right_in + max_row_w + 2.0 * CANVAS_PAD)
-  content_h = max(vh, total_h)
-  v.content_size = (content_w, content_h)
+    content_w = max(vw, left_in + right_in + max_row_w + 2.0 * CANVAS_PAD)
+    content_h = max(vh, total_h)
+    v.content_size = (content_w, content_h)
 
-  empty!(v.page_layouts)
-  y = if v.view_mode == :single && length(row_heights) == 1 && (row_heights[1] < avail_h)
-    top_in + CANVAS_PAD + (avail_h - row_heights[1]) * 0.5
-  else
-    top_in + CANVAS_PAD
-  end
-
-  # Center horizontally within the unobstructed area between floating sidebar and inspector
-  free_w = max(max_row_w + 2.0 * CANVAS_PAD, content_w - left_in - right_in)
-  for (ri, row) in enumerate(rows)
-    rw = row_widths[ri]
-    rh = row_heights[ri]
-    x = left_in + max(CANVAS_PAD, (free_w - rw) * 0.5)
-    for pg in row
-      dw, dh = PDFDoc.display_size(doc.pages[pg])
-      pw = dw * scale
-      ph = dh * scale
-      py = y + (rh - ph) * 0.5
-      push!(v.page_layouts, (page=pg, x=x, y=py, w=pw, h=ph))
-      x += pw + SPREAD_GAP_X
+    empty!(v.page_layouts)
+    y = if v.view_mode == :single && length(row_heights) == 1 && (row_heights[1] < avail_h)
+      top_in + CANVAS_PAD + (avail_h - row_heights[1]) * 0.5
+    else
+      top_in + CANVAS_PAD
     end
-    y += rh + PAGE_GAP_Y
+
+    # Center horizontally within the unobstructed area between floating sidebar and inspector
+    free_w = max(max_row_w + 2.0 * CANVAS_PAD, content_w - left_in - right_in)
+    for (ri, row) in enumerate(rows)
+      rw = row_widths[ri]
+      rh = row_heights[ri]
+      x = left_in + max(CANVAS_PAD, (free_w - rw) * 0.5)
+      for pg in row
+        dw, dh = PDFDoc.display_size(doc.pages[pg])
+        pw = dw * scale
+        ph = dh * scale
+        py = y + (rh - ph) * 0.5
+        push!(v.page_layouts, (page=pg, x=x, y=py, w=pw, h=ph))
+        x += pw + SPREAD_GAP_X
+      end
+      y += rh + PAGE_GAP_Y
+    end
+    v.layout_key = lkey
   end
 
   # Clamp scroll offsets
@@ -4492,14 +4526,21 @@ function compute_page_layouts!(v::PDFEditorView, vw::Float64, vh::Float64)
   v.scroll_x = clamp(v.scroll_x, 0.0, max_sx)
   v.scroll_y = clamp(v.scroll_y, 0.0, max_sy)
 
-  # Update current_page in continuous scroll / spread modes
+  # Update current_page in continuous scroll / spread modes (O(log N) over sorted vertical centers)
   if v.view_mode != :single && !isempty(v.page_layouts)
     mid_y = v.scroll_y + top_in + max(40.0, vh - top_in - bot_in) * 0.5
+    lays = v.page_layouts
+    m = length(lays)
+    lo, hi = 1, m
+    while lo < hi
+      mid = (lo + hi) >>> 1
+      (lays[mid].y + lays[mid].h * 0.5) < mid_y ? (lo = mid + 1) : (hi = mid)
+    end
     best_pg = v.current_page
     best_dist = Inf
-    for lay in v.page_layouts
-      cy = lay.y + lay.h * 0.5
-      d = abs(cy - mid_y)
+    for idx in max(1, lo - 2):min(m, lo + 2)
+      lay = lays[idx]
+      d = abs((lay.y + lay.h * 0.5) - mid_y)
       if d < best_dist
         best_dist = d
         best_pg = lay.page

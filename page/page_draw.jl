@@ -102,7 +102,11 @@ describe(e::Editor, it::Item, f::Flow) = begin
     return Box(width(grow=grow), height(tall(f)), Box(width(grow=grow), height(1px), background(colours.line)))
   end
   edge = k == Kind.blockquote ? 3px : 0px
-  col = Column(width(grow=grow), Alignment.Start, padding(f.above, 0px, f.below, 0px), rows(f, edge)...)
+  col = if length(f.lines) == 1
+    Column(width(grow=grow), Alignment.Start, padding(f.above, 0px, f.below, 0px), flow_row(f.lines[1], edge))
+  else
+    Column(width(grow=grow), Alignment.Start, padding(f.above, 0px, f.below, 0px), rows(f, edge)...)
+  end
   if (k == Kind.code || k == Kind.fence) && !(1 <= it.first <= length(e.buf.lines) && kinds(e.buf)[it.first].lang == COMMENT)
     col.background = background(colours.block)
   elseif k == Kind.blockquote
@@ -118,12 +122,22 @@ describe(e::Editor, it::Item, g::Grid) = begin
   isspread(g) && return spreadsheet(e, it, g)
   line = border(1px, :solid, colours.line; between=true)
   # Its corners are round, as a chart's are
-  table = Column(width(grow=grow), Alignment.Start, line, radius(BLOCK_ROUND), name="Table",
-    [Row(width(grow=grow), height(g.heights[r]), Alignment.Start, line[:between], inner_round(r, length(g.rows)),
-         background(r == 1 ? colours.head : iseven(r) ? colours.bg : colours.stripe),
-       [Column(fixed(g.widths[c]), height(grow=grow), Alignment.Start, justify=Alignment.Center, rows(g.flows[r][c])...)
-        for c in eachindex(g.widths)]...)
-     for r in eachindex(g.rows)]...)
+  n_rows = length(g.rows)
+  n_cols = length(g.widths)
+  table_rows = Vector{Row}(undef, n_rows)
+  for r in 1:n_rows
+    fr = g.flows[r]
+    cells = Vector{Column}(undef, n_cols)
+    for c in 1:n_cols
+      fc = fr[c]
+      cells[c] = length(fc.lines) == 1 ?
+        Column(fixed(g.widths[c]), height(grow=grow), Alignment.Start, justify=Alignment.Center, flow_row(fc.lines[1])) :
+        Column(fixed(g.widths[c]), height(grow=grow), Alignment.Start, justify=Alignment.Center, rows(fc)...)
+    end
+    table_rows[r] = Row(width(grow=grow), height(g.heights[r]), Alignment.Start, line[:between], inner_round(r, n_rows),
+                        background(r == 1 ? colours.head : iseven(r) ? colours.bg : colours.stripe), cells...)
+  end
+  table = Column(width(grow=grow), Alignment.Start, line, radius(BLOCK_ROUND), name="Table", table_rows...)
   Box(width(grow=grow), padding(0px, TABLE_GAP), table)
 end
 

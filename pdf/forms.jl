@@ -1329,60 +1329,103 @@ function detect_flat_fields_from_lines(
   # 2. Horizontal fill baselines
   merged_h = _merge_collinear_hsegs(raw_h; y_tol=1.5, gap_tol=3.0)
   vsegs_long = _dedup_vsegs([v for v in raw_v if (v.y2 - v.y1) >= 8.0])
+  sort!(merged_h; by=s -> s.y)
+  sort!(vsegs_long; by=v -> v.x)
+  # Pre-filter non-empty text spans and sort by bottom y for O(log S) vertical band queries
+  nonempty_spans = [sp for sp in view_spans if !isempty(strip(sp.text))]
+  sort!(nonempty_spans; by=sp -> sp.rect.y + sp.rect.h)
+  span_bots = Float64[sp.rect.y + sp.rect.h for sp in nonempty_spans]
+  h_ys = Float64[s.y for s in merged_h]
+  v_xs = Float64[v.x for v in vsegs_long]
 
-  for seg in merged_h
+  for (hi, seg) in enumerate(merged_h)
     len = seg.x2 - seg.x1
     len >= 40.0 || continue
     len <= 0.92 * view_w || continue
     (seg.y >= 12.0 && seg.y <= view_h - 2.0) || continue
 
     # Skip dense multi-column table dividers (>= 3 interior vertical grid lines touching/crossing)
-    interior_v = count(v -> (seg.x1 + 4.0 < v.x < seg.x2 - 4.0) &&
-                            (v.y1 <= seg.y + 2.5 && v.y2 >= seg.y - 2.5), vsegs_long)
+    vi_lo = searchsortedfirst(v_xs, seg.x1 + 4.0)
+    vi_hi = searchsortedlast(v_xs, seg.x2 - 4.0)
+    interior_v = 0
+    for vi in vi_lo:vi_hi
+      v = vsegs_long[vi]
+      if (seg.x1 + 4.0 < v.x < seg.x2 - 4.0) && (v.y1 <= seg.y + 2.5 && v.y2 >= seg.y - 2.5)
+        interior_v += 1
+        interior_v >= 3 && break
+      end
+    end
     interior_v >= 3 && continue
 
     # Skip the top border of a closed rectangular box (the bottom border represents the box interior)
-    is_box_top = any(merged_h) do bot
-      h = bot.y - seg.y
-      (10.0 <= h <= 40.0) || return false
-      (abs(bot.x1 - seg.x1) <= 2.0 && abs(bot.x2 - seg.x2) <= 2.0) || return false
-      has_l = any(v -> abs(v.x - seg.x1) <= 2.0 && v.y1 <= seg.y + 2.0 && v.y2 >= bot.y - 2.0, vsegs_long)
-      has_l || return false
-      any(v -> abs(v.x - seg.x2) <= 2.0 && v.y1 <= seg.y + 2.0 && v.y2 >= bot.y - 2.0, vsegs_long)
+    is_box_top = false
+    bi_lo = searchsortedfirst(h_ys, seg.y + 10.0)
+    bi_hi = searchsortedlast(h_ys, seg.y + 40.0)
+    if bi_lo <= bi_hi
+      vl_lo = searchsortedfirst(v_xs, seg.x1 - 2.0)
+      vl_hi = searchsortedlast(v_xs, seg.x1 + 2.0)
+      vr_lo = searchsortedfirst(v_xs, seg.x2 - 2.0)
+      vr_hi = searchsortedlast(v_xs, seg.x2 + 2.0)
+      for bi in bi_lo:bi_hi
+        bot = merged_h[bi]
+        (abs(bot.x1 - seg.x1) <= 2.0 && abs(bot.x2 - seg.x2) <= 2.0) || continue
+        has_l = false
+        for vi in vl_lo:vl_hi
+          v = vsegs_long[vi]
+          if v.y1 <= seg.y + 2.0 && v.y2 >= bot.y - 2.0
+            has_l = true
+            break
+          end
+        end
+        has_l || continue
+        for vi in vr_lo:vr_hi
+          v = vsegs_long[vi]
+          if v.y1 <= seg.y + 2.0 && v.y2 >= bot.y - 2.0
+            is_box_top = true
+            break
+          end
+        end
+        is_box_top && break
+      end
     end
     is_box_top && continue
 
     # Compute available vertical room above this baseline (clamped by any overlapping horizontal line above)
     avail_h = seg.y
-    for other in merged_h
+    for oi in (hi - 1):-1:1
+      other = merged_h[oi]
       other.y < seg.y - 1.5 || continue
+      dy_o = seg.y - other.y
+      dy_o >= avail_h && break
       if _horiz_overlap(seg.x1, seg.x2, other.x1, other.x2) > 0.5 * len
-        avail_h = min(avail_h, seg.y - other.y)
+        avail_h = dy_o
       end
     end
     avail_h >= 10.0 || continue
 
     # Reject baselines that underline existing text directly on the line
-    underlines_text = any(view_spans) do sp
-      isempty(strip(sp.text)) && return false
+    underlines_text = false
+    si_on = searchsortedfirst(span_bots, seg.y - 9.0)
+    ov_thresh = min(12.0, 0.25 * len)
+    for si in si_on:length(nonempty_spans)
+      sp = nonempty_spans[si]
       r = sp.rect
-      sp_bot = r.y + r.h
-      # Text sitting directly on top of the baseline (within ~9pt of baseline)
-      on_line = (sp_bot > seg.y - 9.0) && (r.y < seg.y + 2.0)
-      on_line || return false
-      ov = _horiz_overlap(r.x, r.x + r.w, seg.x1, seg.x2)
-      ov > min(12.0, 0.25 * len)
+      r.y >= seg.y + 2.0 && continue
+      if span_bots[si] > seg.y - 9.0 && _horiz_overlap(r.x, r.x + r.w, seg.x1, seg.x2) > ov_thresh
+        underlines_text = true
+        break
+      end
     end
     underlines_text && continue
 
     # Clamp height above baseline so we don't overlap a label sitting just above the line
     field_h = min(18.0, avail_h)
-    for sp in view_spans
-      isempty(strip(sp.text)) && continue
-      r = sp.rect
-      sp_bot = r.y + r.h
-      if (seg.y - 22.0 <= sp_bot <= seg.y - 9.0) && _horiz_overlap(r.x, r.x + r.w, seg.x1, seg.x2) > 4.0
-        field_h = min(field_h, seg.y - sp_bot)
+    si_lo = searchsortedfirst(span_bots, seg.y - 22.0)
+    si_hi = searchsortedlast(span_bots, seg.y - 9.0)
+    for si in si_lo:si_hi
+      r = nonempty_spans[si].rect
+      if _horiz_overlap(r.x, r.x + r.w, seg.x1, seg.x2) > 4.0
+        field_h = min(field_h, seg.y - span_bots[si])
       end
     end
     field_h >= 10.0 || continue

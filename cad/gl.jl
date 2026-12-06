@@ -153,6 +153,33 @@ mutable struct Kept
   faces::Dict{Int,NTuple{2,Int32}}
 end
 
+"Cached uniform locations for the solid shader program of a `Stage`."
+struct SolidUniforms
+  mvp::GLint
+  look::GLint
+  cuts::GLint
+  cap::GLint
+  depth::GLint
+  tint::GLint
+  only::GLint
+  plain::GLint
+end
+const EMPTY_SOLID_UNIFORMS = SolidUniforms(-1, -1, -1, -1, -1, -1, -1, -1)
+
+"Cached uniform locations for the lines shader program of a `Stage`."
+struct LinesUniforms
+  mvp::GLint
+  view::GLint
+  width::GLint
+  lift::GLint
+  cuts::GLint
+  depth::GLint
+  tint::GLint
+  fade_at::GLint
+  fade::GLint
+end
+const EMPTY_LINES_UNIFORMS = LinesUniforms(-1, -1, -1, -1, -1, -1, -1, -1, -1)
+
 mutable struct Stage
   cgl::Ptr{Cvoid}
   wide::Int
@@ -164,6 +191,8 @@ mutable struct Stage
   msdepth::UInt32
   solid::UInt32          # the two programs
   lines::UInt32
+  su::SolidUniforms      # cached uniform locations for `solid`
+  lu::LinesUniforms      # cached uniform locations for `lines`
   cap_vao::UInt32        # reusable 2-triangle quad for section caps
   cap_vbo::UInt32
   cap_buf::Vector{Float32}
@@ -346,12 +375,35 @@ Stage(share::Ptr{Cvoid}=C_NULL) = begin
   (failed == 0 && ctx[] != C_NULL) || return nothing
   # A context that was destroyed can leave its address to this one, with places of uniforms that aren't this one's
   filter!(p -> p.first[1] != ctx[], PLACES)
-  s = Stage(ctx[], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[])
+  s = Stage(ctx[], 0, 0, 0, 0, 0, 0, 0, 0, 0, EMPTY_SOLID_UNIFORMS, EMPTY_LINES_UNIFORMS, 0, 0, Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[])
   was = current()
   setcurrent(s.cgl)
   try
     s.solid = program(SOLID_V, SOLID_F)
     s.lines = program(LINES_V, LINES_F)
+    p = s.solid
+    s.su = SolidUniforms(
+      glGetUniformLocation(p, "mvp"),
+      glGetUniformLocation(p, "look"),
+      glGetUniformLocation(p, "cuts"),
+      glGetUniformLocation(p, "cap"),
+      glGetUniformLocation(p, "depth"),
+      glGetUniformLocation(p, "tint"),
+      glGetUniformLocation(p, "only"),
+      glGetUniformLocation(p, "plain"),
+    )
+    lp = s.lines
+    s.lu = LinesUniforms(
+      glGetUniformLocation(lp, "mvp"),
+      glGetUniformLocation(lp, "view"),
+      glGetUniformLocation(lp, "width"),
+      glGetUniformLocation(lp, "lift"),
+      glGetUniformLocation(lp, "cuts"),
+      glGetUniformLocation(lp, "depth"),
+      glGetUniformLocation(lp, "tint"),
+      glGetUniformLocation(lp, "fade_at"),
+      glGetUniformLocation(lp, "fade"),
+    )
   finally
     setcurrent(was)
   end
@@ -537,42 +589,42 @@ cuts!(p, c::Cutting) = glUniform4fv(uniform(p, "cuts"), 2, c.planes)
 draw!(s::Stage, t::Solid, mvp, look, lift, cut=UNCUT) = begin
   k = kept!(s, t)
   k.count == 0 && return
-  p = s.solid
-  glUseProgram(p)
-  cuts!(p, cut)
-  glUniform2f(uniform(p, "cap"), 0f0, 0f0)
-  glUniformMatrix4fv(uniform(p, "mvp"), 1, GL_FALSE, mvp)
-  glUniformMatrix3fv(uniform(p, "look"), 1, GL_FALSE, look)
+  u = s.su
+  glUseProgram(s.solid)
+  glUniform4fv(u.cuts, 2, cut.planes)
+  glUniform2f(u.cap, 0f0, 0f0)
+  glUniformMatrix4fv(u.mvp, 1, GL_FALSE, mvp)
+  glUniformMatrix3fv(u.look, 1, GL_FALSE, look)
   glBindVertexArray(k.vao)
   glEnable(GL_DEPTH_TEST)
   glDepthFunc(GL_LEQUAL)
   # A body that shows through goes a little further back, so that a solid on its surface, like a piece that a fillet takes away, shows in front of it
-  depth!(p, lift, t.through ? 3f0 : 1f0, t.through ? 4f0 : 1f0)
+  glUniform3f(u.depth, lift[4], t.through ? 3f0 : 1f0, t.through ? 4f0 : 1f0)
   glDepthMask(t.through ? GL_FALSE : GL_TRUE)
-  glUniform1f(uniform(p, "plain"), 0f0)
+  glUniform1f(u.plain, 0f0)
   if !t.bare
-    glUniform4f(uniform(p, "tint"), t.colour...)
-    glUniform1f(uniform(p, "only"), -1f0)
+    glUniform4f(u.tint, t.colour...)
+    glUniform1f(u.only, -1f0)
     glDrawArrays(GL_TRIANGLES, 0, k.count)
     # A face with a colour of its own is drawn again in that colour, just in front of the body's
-    depth!(p, lift, 0.5f0, 0.5f0)
+    glUniform3f(u.depth, lift[4], 0.5f0, 0.5f0)
     for (face, colour) in t.painted
       span = get(k.faces, face, nothing)
       span === nothing && continue
-      glUniform4f(uniform(p, "tint"), colour...)
-      glUniform1f(uniform(p, "only"), Float32(face))
+      glUniform4f(u.tint, colour...)
+      glUniform1f(u.only, Float32(face))
       glDrawArrays(GL_TRIANGLES, span[1], span[2])
     end
   end
   # A face with a colour over its own is drawn once more, in front of both
   glDepthMask(GL_FALSE)
-  depth!(p, lift)
+  glUniform3f(u.depth, lift[4], 0f0, 0f0)
   for (face, colour) in t.lit
     span = get(k.faces, face, nothing)
     span === nothing && continue
-    glUniform4f(uniform(p, "tint"), colour...)
-    glUniform1f(uniform(p, "only"), Float32(face))
-    glUniform1f(uniform(p, "plain"), 0.55f0)
+    glUniform4f(u.tint, colour...)
+    glUniform1f(u.only, Float32(face))
+    glUniform1f(u.plain, 0.55f0)
     glDrawArrays(GL_TRIANGLES, span[1], span[2])
   end
   glDepthMask(GL_TRUE)
@@ -581,20 +633,20 @@ end
 draw!(s::Stage, t::Sheet, mvp, look, lift, cut=UNCUT) = begin
   k = kept!(s, t)
   k.count == 0 && return
-  p = s.solid
-  glUseProgram(p)
-  cuts!(p, UNCUT)
-  glUniform2f(uniform(p, "cap"), 0f0, 0f0)
-  glUniformMatrix4fv(uniform(p, "mvp"), 1, GL_FALSE, mvp)
-  glUniformMatrix3fv(uniform(p, "look"), 1, GL_FALSE, look)
-  depth!(p, lift)
+  u = s.su
+  glUseProgram(s.solid)
+  glUniform4fv(u.cuts, 2, UNCUT.planes)
+  glUniform2f(u.cap, 0f0, 0f0)
+  glUniformMatrix4fv(u.mvp, 1, GL_FALSE, mvp)
+  glUniformMatrix3fv(u.look, 1, GL_FALSE, look)
+  glUniform3f(u.depth, lift[4], 0f0, 0f0)
   glBindVertexArray(k.vao)
   glEnable(GL_DEPTH_TEST)
   glDepthFunc(GL_LEQUAL)
   glDepthMask(GL_FALSE)
-  glUniform4f(uniform(p, "tint"), t.colour...)
-  glUniform1f(uniform(p, "only"), -1f0)
-  glUniform1f(uniform(p, "plain"), 1f0)
+  glUniform4f(u.tint, t.colour...)
+  glUniform1f(u.only, -1f0)
+  glUniform1f(u.plain, 1f0)
   glDrawArrays(GL_TRIANGLES, 0, k.count)
   glDepthMask(GL_TRUE)
 end
@@ -602,17 +654,17 @@ end
 draw!(s::Stage, t::Lines, mvp, look, lift, cut=UNCUT) = begin
   k = kept!(s, t)
   k.count == 0 && return
-  p = s.lines
-  glUseProgram(p)
-  cuts!(p, t.cut ? cut : UNCUT)
-  glUniformMatrix4fv(uniform(p, "mvp"), 1, GL_FALSE, mvp)
-  glUniform2f(uniform(p, "view"), Float32(s.wide), Float32(s.high))
-  glUniform1f(uniform(p, "width"), t.width)
-  glUniform3f(uniform(p, "lift"), lift[1], lift[2], lift[3])
-  depth!(p, lift)
-  glUniform4f(uniform(p, "tint"), t.colour...)
-  glUniform3f(uniform(p, "fade_at"), t.fade[1], t.fade[2], t.fade[3])
-  glUniform2f(uniform(p, "fade"), t.fade[4], t.fade[5])
+  u = s.lu
+  glUseProgram(s.lines)
+  glUniform4fv(u.cuts, 2, (t.cut ? cut : UNCUT).planes)
+  glUniformMatrix4fv(u.mvp, 1, GL_FALSE, mvp)
+  glUniform2f(u.view, Float32(s.wide), Float32(s.high))
+  glUniform1f(u.width, t.width)
+  glUniform3f(u.lift, lift[1], lift[2], lift[3])
+  glUniform3f(u.depth, lift[4], 0f0, 0f0)
+  glUniform4f(u.tint, t.colour...)
+  glUniform3f(u.fade_at, t.fade[1], t.fade[2], t.fade[3])
+  glUniform2f(u.fade, t.fade[4], t.fade[5])
   glBindVertexArray(k.vao)
   t.hidden ? glEnable(GL_DEPTH_TEST) : glDisable(GL_DEPTH_TEST)
   glDepthFunc(GL_LEQUAL)
@@ -640,12 +692,12 @@ cap!(s::Stage, t::Solid, mvp, look, lift, cut::Cutting, target, reach) = begin
   k = kept!(s, t)
   k.count == 0 && return
   origin, n = cut.capped
-  p = s.solid
-  glUseProgram(p)
-  glUniformMatrix4fv(uniform(p, "mvp"), 1, GL_FALSE, mvp)
-  glUniformMatrix3fv(uniform(p, "look"), 1, GL_FALSE, look)
-  depth!(p, lift)
-  glUniform1f(uniform(p, "only"), -1f0)
+  u = s.su
+  glUseProgram(s.solid)
+  glUniformMatrix4fv(u.mvp, 1, GL_FALSE, mvp)
+  glUniformMatrix3fv(u.look, 1, GL_FALSE, look)
+  glUniform3f(u.depth, lift[4], 0f0, 0f0)
+  glUniform1f(u.only, -1f0)
   # Count the faces: each one flips the stencil, so its lowest bit is 1 where there's an odd number
   glEnable(GL_STENCIL_TEST)
   glStencilMask(0xff)
@@ -655,8 +707,8 @@ cap!(s::Stage, t::Solid, mvp, look, lift, cut::Cutting, target, reach) = begin
   glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE)
   glDepthMask(GL_FALSE)
   glDisable(GL_DEPTH_TEST)
-  cuts!(p, cut)
-  glUniform2f(uniform(p, "cap"), 0f0, 0f0)
+  glUniform4fv(u.cuts, 2, cut.planes)
+  glUniform2f(u.cap, 0f0, 0f0)
   glBindVertexArray(k.vao)
   glDrawArrays(GL_TRIANGLES, 0, k.count)
   # The square, where the count is odd. The other plane still cuts it, but not its own.
@@ -666,9 +718,9 @@ cap!(s::Stage, t::Solid, mvp, look, lift, cut::Cutting, target, reach) = begin
   glDepthFunc(GL_LEQUAL)
   glStencilFunc(GL_EQUAL, 1, 1)
   glStencilOp(GL_KEEP, GL_ZERO, GL_ZERO)
-  glUniform4fv(uniform(p, "cuts"), 2, plane_numbers([c for c in cut.list if c !== cut.capped]))
-  glUniform2f(uniform(p, "cap"), 1f0, cut.hatch)
-  glUniform4f(uniform(p, "tint"), (t.colour[1:3] .* 0.8f0)..., 1f0)
+  glUniform4fv(u.cuts, 2, plane_numbers([c for c in cut.list if c !== cut.capped]))
+  glUniform2f(u.cap, 1f0, cut.hatch)
+  glUniform4f(u.tint, (t.colour[1:3] .* 0.8f0)..., 1f0)
   square_on!(s.cap_buf, origin, n, target, reach)
   if s.cap_vao == 0
     s.cap_vao = made(glGenVertexArrays)
@@ -805,9 +857,9 @@ end
 
 "Immediately delete GPU buffers in `s.kept` whose key satisfies `pred(key)`."
 drop_keys!(s::Stage, pred) = begin
-  (s.context == C_NULL || isempty(s.kept)) && return nothing
+  (s.cgl == C_NULL || isempty(s.kept)) && return nothing
   was = current()
-  setcurrent(s.context)
+  setcurrent(s.cgl)
   try
     for (key, k) in collect(s.kept)
       pred(key) || continue

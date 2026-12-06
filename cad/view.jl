@@ -3971,11 +3971,23 @@ draw_sketch(ctx, v::DesignView, s, active, t) = begin
   f = Sketching.Frame(s["plane"])
   id = Int(s["id"])
   to(p) = shown_at(v, Sketching.world(f, p))
-  ink = dark(t) ? colorant"rgb(244,244,246)" : colorant"rgb(24,26,32)"
+  is_dark = dark(t)
+  ink = is_dark ? colorant"rgb(244,244,246)" : colorant"rgb(24,26,32)"
+  pt_ring = is_dark ? colorant"rgb(20,22,28)" : colorant"white"
   lit(kind, of) = (h = v.hover; h !== nothing && h.kind == kind && h.of == of && h.n == id)
   chosen_(kind, of) = any(p -> p.kind == kind && p.of == of && p.n == id, v.picked)
+  low_x, low_y, high_x, high_y = Inf, Inf, -Inf, -Inf
   for c in get(s, "curves", Any[])
     line = Sketching.outline(c)
+    if active
+      for p in line
+        px_, py_ = p[1], p[2]
+        px_ < low_x && (low_x = px_)
+        py_ < low_y && (low_y = py_)
+        px_ > high_x && (high_x = px_)
+        py_ > high_y && (high_y = py_)
+      end
+    end
     places = [to(p) for p in line]
     (length(places) < 2 || any(isnothing, places)) && continue
     built = get(c, "construction", false) === true
@@ -3986,18 +3998,28 @@ draw_sketch(ctx, v::DesignView, s, active, t) = begin
   end
   active || return
   for q in get(s, "points", Any[])
-    at = to(Sketching.spot(q["at"]))
-    at === nothing && continue
+    sp = Sketching.spot(q["at"])
     name = String(q["id"])
+    if name != "origin"
+      sp[1] < low_x && (low_x = sp[1])
+      sp[2] < low_y && (low_y = sp[2])
+      sp[1] > high_x && (high_x = sp[1])
+      sp[2] > high_y && (high_y = sp[2])
+    end
+    at = to(sp)
+    at === nothing && continue
     on = chosen_(:point, name) || lit(:point, name)
     v.points || on || continue
     r = on ? 4.0 : 2.6
     Ink.box(ctx, at[1] - r, at[2] - r, 2r, 2r, on ? t.accent : ink)
-    Ink.box(ctx, at[1] - r, at[2] - r, 2r, 2r, dark(t) ? colorant"rgb(20,22,28)" : colorant"white"; width=1.0)
+    Ink.box(ctx, at[1] - r, at[2] - r, 2r, 2r, pt_ring; width=1.0)
   end
   kinds = Dict{String,Any}(String(k["id"]) => k for k in get(s, "constraints", Any[]))
-  around = Sketching.bounds(s)
-  middle = around === nothing ? (0.0, 0.0) : ((around[1][1] + around[2][1]) / 2, (around[1][2] + around[2][2]) / 2)
+  middle = isfinite(low_x) ? ((low_x + high_x) / 2, (low_y + high_y) / 2) : (0.0, 0.0)
+  dim_gap = 30 / Scenes.scale(v.eye, (v.area[3], v.area[4]))
+  pal_back = RGB(palette(t).back...)
+  dim_bg = Ink.faded(pal_back, 0.86)
+  mark_bg = Ink.faded(pal_back, 0.8)
   stacked = Dict{NTuple{2,Int},Int}()
   for g in v.model.glyphs
     g isa AbstractDict && haskey(kinds, get(g, "id", "")) && get(g, "at", nothing) isa Vector || continue
@@ -4007,7 +4029,7 @@ draw_sketch(ctx, v::DesignView, s, active, t) = begin
     at === nothing && continue
     if get(g, "dimension", false) === true
       v.sizes || continue
-      d = Sketching.dimension(s, kinds[name], spot; placed=haskey(kinds[name], "text"), gap=30 / Scenes.scale(v.eye, (v.area[3], v.area[4])), middle)
+      d = Sketching.dimension(s, kinds[name], spot; placed=haskey(kinds[name], "text"), gap=dim_gap, middle)
       d === nothing && continue
       spot = d.at
       at = to(spot)
@@ -4025,7 +4047,7 @@ draw_sketch(ctx, v::DesignView, s, active, t) = begin
         arrow(ctx, pb, pa, colour)
       end
       wide = Ink.wide(d.words, 11.5; family=t.mono)
-      Ink.box(ctx, at[1] - wide / 2 - 4, at[2] - 9, wide + 8, 18, Ink.faded(RGB(palette(t).back...), 0.86); radius=3.0)
+      Ink.box(ctx, at[1] - wide / 2 - 4, at[2] - 9, wide + 8, 18, dim_bg; radius=3.0)
       Ink.words(ctx, d.words, at[1], at[2], 11.5, colour; at=:middle, family=t.mono)
       push!(v.spots, (box=(at[1] - wide / 2 - 4 - v.area[1], at[2] - 9 - v.area[2], wide + 8, 18.0), what=(kind=:size, of=name, n=id, at=Sketching.world(f, spot))))
     else
@@ -4039,7 +4061,7 @@ draw_sketch(ctx, v::DesignView, s, active, t) = begin
       x, y = at[1] + 10 + 19k, at[2] - 20
       on = chosen_(:mark, name) || lit(:mark, name)
       colour = on ? t.accent : get(g, "failing", false) === true ? colorant"rgb(226,96,84)" : MARK_RED
-      Ink.box(ctx, x, y, 16, 16, Ink.faded(RGB(palette(t).back...), 0.8); radius=3.5)
+      Ink.box(ctx, x, y, 16, 16, mark_bg; radius=3.5)
       Ink.box(ctx, x, y, 16, 16, colour; radius=3.5, width=1.0)
       Ink.icon(ctx, get(MARK_ICONS, kind, "point"), x + 2, y + 2, 12, colour, colour)
       push!(v.spots, (box=(x - v.area[1], y - v.area[2], 16.0, 16.0), what=(kind=:mark, of=name, n=id, at=Sketching.world(f, spot))))

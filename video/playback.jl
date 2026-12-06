@@ -336,6 +336,7 @@ mutable struct ClipPlayer
   play_rate::Float64
   preview_w::Int
   preview_h::Int
+  grabbed_seq::Int
 end
 
 # Allocation-free native resource cleanup safe to invoke from both `close!` and GC finalizers.
@@ -391,7 +392,7 @@ function ClipPlayer(path::AbstractString; has_video::Bool=true, preview_w::Int=0
     p, has_video, C_NULL, C_NULL, C_NULL, 0,
     Ptr{Skia.sk_image_t}(C_NULL), NaN,
     0.0, time(), false, NaN, 0.0,
-    max(0, Int(preview_w)), max(0, Int(preview_h)),
+    max(0, Int(preview_w)), max(0, Int(preview_h)), -1,
   )
   finalizer(_finalize_player!, cp)
 
@@ -623,6 +624,7 @@ const POOL_SEEK_COOLDOWN = 0.30
   players::Dict{String,ClipPlayer} = Dict{String,ClipPlayer}()
   preview_w::Int = 1280
   preview_h::Int = 720
+  sync_seq::Int = 0
 end
 
 _clip_key(clip::Cuts.Clip)::String = isempty(clip.id) ? "__obj_$(objectid(clip))" : clip.id
@@ -640,6 +642,8 @@ function sync!(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock;
                now::Float64=time())
   pool.preview_w = max(0, preview_w)
   pool.preview_h = max(0, preview_h)
+  pool.sync_seq += 1
+  seq = pool.sync_seq
 
   now_f = _finite_wall(now)
   t = isfinite(clock.playhead) ? clock.playhead : 0.0
@@ -720,7 +724,10 @@ function sync!(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock;
           if !cp.playing || abs(cp.play_rate - desired_rate) > 1e-3
             rate!(cp, desired_rate)
           end
-          has_video && grab_frame!(cp; target_t=src_t)
+          if has_video
+            grab_frame!(cp; target_t=src_t)
+            cp.grabbed_seq = seq
+          end
         else
           # Reverse shuttle: mute/pause AVPlayer audio and step video frames periodically
           cp.playing && pause!(cp)
@@ -729,6 +736,7 @@ function sync!(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock;
               seek!(cp, src_t; exact=false, now=now_f)
             end
             grab_frame!(cp; target_t=src_t)
+            cp.grabbed_seq = seq
           end
         end
       else
@@ -743,6 +751,7 @@ function sync!(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock;
             seek!(cp, src_t; exact=!clock.scrubbing, now=now_f)
           end
           grab_frame!(cp; target_t=src_t)
+          cp.grabbed_seq = seq
         else
           pos_stale = ready(cp) && abs(position(cp) - src_t) > tol_t && (now_f - cp.last_seek) > 0.25
           if !throttled && (target_changed || pos_stale)
@@ -789,6 +798,11 @@ function (fp::PoolFrameProvider)(clip::Cuts.Clip, src_t::Real)::Ptr{Skia.sk_imag
   cp = get(fp.pool.players, _clip_key(clip), nothing)
   cp === nothing && return Ptr{Skia.sk_image_t}(C_NULL)
   tf = isfinite(Float64(src_t)) ? Float64(src_t) : NaN
+  # Avoid redundant ObjC/CoreVideo frame grab when `sync!` already grabbed for this frame
+  if cp.grabbed_seq == fp.pool.sync_seq && cp.still != C_NULL &&
+     (!isfinite(tf) || isnan(cp.still_t) || abs(cp.still_t - tf) <= 0.05)
+    return cp.still
+  end
   grab_frame!(cp; target_t=tf)
 end
 

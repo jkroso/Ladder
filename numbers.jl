@@ -10,18 +10,32 @@
 
 "Words that say how many thousands a number is, from the largest"
 const SCALES = (("trillion", 1e12), ("billion", 1e9), ("million", 1e6), ("thousand", 1e3))
+const NUMBER_RE = r"^([-−–+]?)\s*([$€£¥]?)\s*((?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)\s*(%|[^\d\s,.][^\d]{0,11})?$"
+
+@inline has_digit(s::AbstractString) = begin
+  for b in codeunits(s)
+    (UInt8('0') <= b <= UInt8('9')) && return true
+  end
+  false
+end
 
 "Whether a unit goes right after its number, as % and %/yr and /yr and ° do, with no space between them"
 tight(unit::AbstractString) = startswith(unit, '%') || startswith(unit, '/') || startswith(unit, '°')
 
 "`x` times the thousand, million, billion or trillion at the front of `after`. That word comes off `after`."
 scaled(x, after) = begin
-  rest, low = lstrip(after), lowercase(lstrip(after))
-  for (word, scale) in SCALES
-    n = ncodeunits(word)
-    (startswith(low, word) && (n == ncodeunits(low) || !isletter(low[n + 1]))) || continue
-    tail = strip(rest[nextind(rest, n):end])
-    return x * scale, isempty(tail) ? "" : startswith(tail, "%") ? tail : " " * tail
+  isempty(after) && return x, ""
+  rest = lstrip(after)
+  isempty(rest) && return x, String(after)
+  b0 = codeunit(rest, 1) | 0x20
+  if b0 == UInt8('t') || b0 == UInt8('b') || b0 == UInt8('m')
+    low = lowercase(rest)
+    for (word, scale) in SCALES
+      n = ncodeunits(word)
+      (startswith(low, word) && (n == ncodeunits(low) || !isletter(low[n + 1]))) || continue
+      tail = strip(rest[nextind(rest, n):end])
+      return x * scale, isempty(tail) ? "" : startswith(tail, "%") ? String(tail) : " " * tail
+    end
   end
   x, String(after)
 end
@@ -35,13 +49,26 @@ is 2.4 with ` m` after it.
 `2.6e-8%` is 2.6 × 10⁻⁸ with a % after it, as Julia writes a very small number.
 """
 number(text::AbstractString) = begin
-  s = replace(strip(text), r"^\*\*(.*)\*\*$" => s"\1", r"^`(.*)`$" => s"\1")
-  m = match(r"^([-−–+]?)\s*([$€£¥]?)\s*((?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)\s*(%|[^\d\s,.][^\d]{0,11})?$", s)
+  has_digit(text) || return nothing
+  s = strip(text)
+  n = ncodeunits(s)
+  if n >= 4 && codeunit(s, 1) == UInt8('*') && codeunit(s, 2) == UInt8('*') &&
+     codeunit(s, n - 1) == UInt8('*') && codeunit(s, n) == UInt8('*') && !occursin('\n', s)
+    s = SubString(s, 3, n - 2)
+    n = ncodeunits(s)
+  end
+  if n >= 2 && codeunit(s, 1) == UInt8('`') && codeunit(s, n) == UInt8('`') && !occursin('\n', s)
+    s = SubString(s, 2, n - 1)
+  end
+  m = match(NUMBER_RE, s)
   m === nothing && return nothing
-  x = parse(Float64, replace(m[3], "," => ""))
+  num_str = m[3]
+  x = parse(Float64, occursin(',', num_str) ? replace(num_str, "," => "") : num_str)
   after = m[4] === nothing ? "" : tight(m[4]) ? String(m[4]) : " " * m[4]
   x, after = scaled(x, after)
-  (m[1] in ("-", "−", "–") ? -x : x, String(m[2]), after)
+  sign_str = m[1]
+  neg = !isempty(sign_str) && (sign_str == "-" || sign_str == "−" || sign_str == "–")
+  (neg ? -x : x, String(m[2]), after)
 end
 
 "True when the cell `text` is a number, like 12, -4.5, \$4,200, 15% or 12 L"

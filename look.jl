@@ -427,7 +427,7 @@ runs(text::AbstractString, face::Face) = begin
 end
 
 "True when the font of `face` has every character of `text`"
-hasall(face::Face, text::AbstractString) = all(c -> isascii(c) || has(face, c), text)
+hasall(face::Face, text::AbstractString) = isascii(text) || all(c -> isascii(c) || has(face, c), text)
 
 "How wide `text` is in the face `f`, with each character that the font lacks in a font that has it"
 spared_width(text::AbstractString, f::Face) = isempty(text) ? 0px : sum(measure(pf, part) for (part, pf) in runs(text, f))

@@ -69,6 +69,7 @@ open_projects!(e) = (project_list(e); open_picker!(e, :projects, "Find a project
 open_picker!(e, kind, words) = begin
   e.popup = kind
   e.picked = 1
+  delete!(e.nodes, :project_list_cache)
   i = input(e)
   i.text = ""
   i.cursor = i.anchor = 0
@@ -79,8 +80,16 @@ end
 
 "The projects that the picker lists: the favourites that are there, then the git repositories of the home folder that aren't favourites"
 project_list(e) = begin
+  now = time()
+  home = home_folder()
+  hit = get(e.nodes, :project_list_cache, nothing)
+  if hit isa Tuple && hit[1] == home && now - hit[2] < 1.5 && Folders.searching() === nothing
+    return hit[3]::Vector{String}
+  end
   favourites = filter(isdir, Folders.favourites())
-  [favourites; filter(!in(favourites), Folders.projects(home_folder()))]
+  list = String[favourites; filter(!in(favourites), Folders.projects(home))]
+  e.nodes[:project_list_cache] = (home, now, list)
+  list
 end
 
 "Where the project at `path` is, as its row says: the folder that it's in, with ~ for the home folder"

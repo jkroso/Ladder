@@ -593,7 +593,50 @@ crlf(path) = begin
   i !== nothing && i > 1 && start[i-1] == 0x0d
 end
 
+@inline _eq_ascii_lower(cu, from::Int, len::Int, lit::String) = begin
+  lcu = codeunits(lit)
+  len == length(lcu) || return false
+  @inbounds for k in 1:len
+    b = cu[from + k - 1]
+    (b >= UInt8('A') && b <= UInt8('Z') ? b | 0x20 : b) == lcu[k] || return false
+  end
+  true
+end
+
 # A folder's own page, `.ladder`, is Markdown too: see "a folder's own page" below
+ismarkdown(path::AbstractString) = begin
+  cu = codeunits(path)
+  n = length(cu)
+  n == 0 && return false
+  slash = 0
+  dot = 0
+  @inbounds for i in n:-1:1
+    b = cu[i]
+    if b == UInt8('/')
+      slash = i
+      break
+    elseif b == UInt8('.') && dot == 0
+      dot = i
+    end
+  end
+  # Match `basename(path) == FOLDER_PAGE` (".ladder")
+  bn_len = n - slash
+  if bn_len == ncodeunits(FOLDER_PAGE)
+    same = true
+    fcu = codeunits(FOLDER_PAGE)
+    @inbounds for k in 1:bn_len
+      cu[slash + k] == fcu[k] || (same = false; break)
+    end
+    same && return true
+  end
+  # Match `lowercase(splitext(path)[2]) in MARKDOWN` (leading dot in basename is not an extension)
+  dot > slash + 1 || return false
+  ext_len = n - dot + 1
+  for ext in MARKDOWN
+    _eq_ascii_lower(cu, dot, ext_len, ext) && return true
+  end
+  false
+end
 ismarkdown(path) = lowercase(splitext(path)[2]) in MARKDOWN || basename(path) == FOLDER_PAGE
 
 # The files of code that the page changes, as it changes a Markdown file. The whole file is one block of code.

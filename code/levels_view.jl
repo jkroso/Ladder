@@ -277,8 +277,22 @@ level(node::SemanticUI) = level(node.parent)
 "Show `node` at level `i` of `levels(node)`"
 level!(node::SemanticUI, i::Int) = level!(node.parent, i)
 
+const OWN_LEVELS_WORLD = Ref(UInt(0))
+const OWN_LEVELS_CACHE = Dict{DataType,Bool}()
+
 # A kind of part has levels of its own when its type has a method of `levels`, and not only the one above that passes the question on
-own_levels(node) = node isa SemanticUI && which(levels, Tuple{typeof(node)}) !== which(levels, Tuple{SemanticUI})
+own_levels(node) = begin
+  node isa SemanticUI || return false
+  w = Base.get_world_counter()
+  if OWN_LEVELS_WORLD[] != w
+    empty!(OWN_LEVELS_CACHE)
+    OWN_LEVELS_WORLD[] = w
+  end
+  T = typeof(node)
+  get!(OWN_LEVELS_CACHE, T) do
+    which(levels, Tuple{T}) !== which(levels, Tuple{SemanticUI})
+  end
+end
 
 # The window is at the top of the tree. It has no levels of its own, and answers with those of the part that the top bar asks.
 levels(e::Editor) = levels(level_part(e))

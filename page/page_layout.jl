@@ -156,15 +156,19 @@ end
 "The kinds of line that are laid out from their own text alone. A to-do item is left out: on a day before today its box shows that day's tick."
 const PLAIN_KINDS = (Kind.blank, Kind.paragraph, Kind.heading, Kind.bullet, Kind.ordered, Kind.blockquote, Kind.code, Kind.rule)
 
-"Keep line `i` as it was laid out in this frame, for the next frame, when its layout came from its text alone"
+"Keep line `i` as it was laid out in this frame, for the next frame, when its layout came from its text alone (or buffer version for footnotes)"
 keep_plain!(kept::Vector{Union{Nothing,PlainLine}}, b::Buffer, i::Int, line::Line, flow::Flow, tall::px) = begin
   text = b.lines[i]
-  # A picture, what inline code made, and a footnote's number each come from more than the line's text
-  # ... and a line with a comment can take no room, which isn't a layout of its own
-  # ... and a line that shows the markup of one of its runs goes with where the caret is in it
-  plain = line.kind in PLAIN_KINDS && !occursin("![", text) && !occursin(INLINE, text) && !occursin("[^", text) && !occursin("%%", text) &&
+  # A picture, what inline code made, and comments come from more than the line's text;
+  # a footnote's number only changes when the buffer version changes
+  plain = line.kind in PLAIN_KINDS && !occursin("![", text) && !occursin(INLINE, text) && !occursin("%%", text) &&
           raw_part(b, i) === nothing
-  kept[i] = plain ? PlainLine(text, line, flow.raw, flow, tall) : nothing
+  if plain
+    ver = (!flow.raw && occursin("[^", text)) ? b.version : 0
+    kept[i] = PlainLine(text, line, flow.raw, flow, tall, ver)
+  else
+    kept[i] = nothing
+  end
 end
 
 """
@@ -205,9 +209,10 @@ layout!(e, width, room=width) = begin
   sent === nothing || (lines = sent_lines(e); sent = lines === nothing ? nothing : (sent, lines))
   parts = 0   # how many lines that show a part of another page
   seen = Dict{String,Int}()   # and how many blocks in each of the languages of `BLOCKS`
+  email_file = Eml.isemail(b.path)
   # The lines of plain text as the frame before laid them out: see `PlainLine`. A page in columns, an email as it
   # was sent, and a page of emails have lines that are laid out another way.
-  kept = columns === nothing && sent === nothing && !Eml.isemail(b.path) ?
+  kept = columns === nothing && sent === nothing && !email_file ?
     get!(() -> Union{Nothing,PlainLine}[], e.flows, (:plain, b.path))::Vector{Union{Nothing,PlainLine}} : nothing
   # A page that has more lines than it had has nothing kept for the new ones
   kept === nothing || length(kept) == length(b.lines) || (had = length(kept); resize!(kept, length(b.lines)); fill!(view(kept, had+1:length(kept)), nothing))
@@ -227,7 +232,8 @@ layout!(e, width, room=width) = begin
     columns === nothing || (top = column_turn!(columns, e, items, i, top))
     if kept !== nothing && !(room_at_end && i == length(b.lines))
       was = kept[i]
-      if was !== nothing && pointer(was.text) == pointer(b.lines[i]) && was.line === ks[i] && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
+      if was !== nothing && (was.ver == 0 || was.ver == b.version) &&
+         pointer(was.text) == pointer(b.lines[i]) && was.line === ks[i] && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
          runs[i][1] == 0
         push!(items, Item(i, i, top, was.tall, was.flow))
         top += was.tall
@@ -334,7 +340,7 @@ layout!(e, width, room=width) = begin
       end
     end
     # The links at the end of an email to the files that came with it show as file icons, at both of its levels
-    if ks[i].kind == Kind.paragraph && !israw(b, i) && Eml.isemail(b.path)
+    if email_file && ks[i].kind == Kind.paragraph && !israw(b, i)
       content = attached_item(e, i)
       if content !== nothing
         push!(items, Item(i, content.node.to, top, content.tall, content))

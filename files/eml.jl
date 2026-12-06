@@ -21,7 +21,13 @@
 @use "../markdown" front_matter
 
 "True for the name of a file that holds an email as a server sends one"
-isemail(name) = endswith(lowercase(name), ".eml")
+isemail(name::AbstractString) = begin
+  cu = codeunits(name)
+  n = length(cu)
+  n >= 4 && cu[n-3] == UInt8('.') && (cu[n-2] | 0x20) == UInt8('e') &&
+    (cu[n-1] | 0x20) == UInt8('m') && (cu[n] | 0x20) == UInt8('l')
+end
+isemail(name) = endswith(lowercase(string(name)), ".eml")
 
 "`s` on one line: each tab and each end of a line is a space"
 flat(s) = replace(s, r"[\t\r\n]+" => " ")

@@ -110,6 +110,8 @@ end
   folded::Bool = false
   now::Bool = false
   read::Bool = false
+  short_key::Tuple{String,px} = ("", 0px)
+  short_text::String = ""
 end
 
 "The card that the page is on in agent mode: its round corners cut off what the page shows"
