@@ -34,6 +34,7 @@ export SideLadder, SideRung, SideTag, LADDER_OUT, ladder_over, block_box, ladder
 
 const LADDER_OUT = 16px   # between a block's right edge and its ladder: the line round a selected block is in that room
 const LADDER_IN = 4px     # between the ladder and the edge of the page, and of the block where the ladder is in the block's corner
+const SIDE_W = FILL_SIDE   # how wide the ladder's strip is: as wide as the buttons over it that make a picture fill the window
 
 "The ladder beside the block that the mouse is over, for a block with levels of its own. A window has one, and it goes to the block that has the mouse."
 @def mutable struct SideLadder <: SemanticUI
@@ -111,8 +112,8 @@ ladder_spot(e, r, page, tall) = begin
   # A block whose picture has buttons beside it, like a `view` block, has the ladder under them, in line with them
   under = buttons_end(e, r)
   under === nothing || ((left, top) = (under[1], max(top, under[2] + FILL_GAP)))
-  left + MODE_W + LADDER_IN <= page.left + page.width && return (left, top, false)
-  (r.left + r.width - MODE_W - LADDER_IN, top + LADDER_IN, true)
+  left + SIDE_W + LADDER_IN <= page.left + page.width && return (left, top, false)
+  (r.left + r.width - SIDE_W - LADDER_IN, top + LADDER_IN, true)
 end
 
 """
@@ -147,10 +148,10 @@ ladder_box(e, l::SideLadder, r, page, open) = begin
   v = l.of
   tall = length(levels(v)) * LEVEL_ROW_H
   left, top, inside = ladder_spot(e, r, page, tall)
-  open || return (left=left, top=top, width=MODE_W, height=tall)
+  open || return (left=left, top=top, width=SIDE_W, height=tall)
   wide = tags_wide(v)
-  l.left = inside || left + MODE_W + wide + LADDER_IN > page.left + page.width
-  (left=l.left ? left - wide : left, top=top, width=MODE_W + wide, height=tall)
+  l.left = inside || left + SIDE_W + wide + LADDER_IN > page.left + page.width
+  (left=l.left ? left - wide : left, top=top, width=SIDE_W + wide, height=tall)
 end
 
 "True when the place (x, y) of the window, in px, is in the rectangle `r`, or within `out` of it"
@@ -206,8 +207,8 @@ describe(l::SideLadder) = begin
   n = length(levels(v))
   length(l.rungs) == n || (l.rungs = Any[own!(l, SideRung(level=i)) for i in 1:n])
   full = n * LEVEL_ROW_H
-  wide = l.open ? MODE_W + tags_wide(v) : MODE_W
-  strip = Box(fixed(MODE_W), height(full), radius(7px), background(colours.float), border(1px, :solid, colours.line), strip_shadow())
+  wide = l.open ? SIDE_W + tags_wide(v) : SIDE_W
+  strip = Box(fixed(SIDE_W), height(full), radius(6px), background(colours.float), border(1px, :solid, colours.line), strip_shadow())
   # The strip of the ladder is under its rungs, at the end of the rows that the rungs are at
   back = Row(fixed(wide), height(full), Alignment.Start, (l.open && l.left ? (Box(width(grow=grow), height(1px)),) : ())..., strip)
   Stack(width(wide), height(full), Alignment.Start, name="Side ladder", back,
@@ -233,8 +234,8 @@ describe(s::SideRung) = begin
   # A level that shows in one way has one tag, with no way of its own
   kinds = length(names) > 1 ? collect(1:length(names)) : [0]
   map(t -> t.way, s.tags) == kinds || (s.tags = Any[own!(s, SideTag(level=s.level, way=k)) for k in kinds])
-  rung = ladder_part(s.level, length(levels(v)), s.level == level(v), over=over)
-  l.open || return Row(width(MODE_W), height(LEVEL_ROW_H), Alignment.Center, name="Side rung", rung)
+  rung = ladder_part(s.level, length(levels(v)), s.level == level(v), over=over, wide=SIDE_W)
+  l.open || return Row(width(SIDE_W), height(LEVEL_ROW_H), Alignment.Center, name="Side rung", rung)
   link() = Box(width(TAG_LINK), height(1px), background(colours.line))
   # The first way's tag is the nearest to the rung, and a line runs from the rung through each tag to the next
   tags = collect(Any, Iterators.flatten((link(), t) for t in s.tags))

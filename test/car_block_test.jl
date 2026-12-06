@@ -189,7 +189,8 @@ end
   l = ladder()
   @test l.of === block() && !l.open
   @test length(l.rungs) == 5
-  @test K.num(rect(l).width) == K.num(K.MODE_W)
+  # It's as wide as the buttons that make a picture fill the window, which can be over it
+  @test K.num(rect(l).width) == K.num(K.FILL_SIDE)
   # The ladder is at the right of the block, level with its top. The outline has the rest of this window, and the ladder is over its edge.
   @test K.num(rect(l).left) >= K.num(box.left + box.width)
   @test abs(K.num(rect(l).top - box.top)) <= 1

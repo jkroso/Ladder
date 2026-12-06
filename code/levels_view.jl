@@ -805,8 +805,8 @@ The two rails of the ladder in a row of the menu, in `colour`, as high as the
 room that they're given. They're 1 wide and 6 apart, in the middle of a
 column as wide as the picture, so they're where the rails of the picture are.
 """
-rails(colour) =
-  Row(fixed(MODE_W), height(grow=grow), child_gap=6px, Alignment.Start, justify=Alignment.Center,
+rails(colour, wide=MODE_W) =
+  Row(fixed(wide), height(grow=grow), child_gap=6px, Alignment.Start, justify=Alignment.Center,
     Box(width(1px), height(grow=grow), background(colour)), Box(width(1px), height(grow=grow), background(colour)))
 
 # A click on the menu outside its rows does nothing, and the picture under the menu doesn't get it
@@ -883,7 +883,7 @@ while `lit`, and darker while the mouse is `over` the row. Its `name` is for
 tests. The menu of the levels is made of these, and so is the ladder beside a
 block: see block_ladder.jl.
 """
-ladder_part(level, n, lit; over=false, name=lit ? "Rung" : "") = begin
+ladder_part(level, n, lit; over=false, name=lit ? "Rung" : "", wide=MODE_W) = begin
   tall = LEVEL_ROW_H
   # The rungs past the ends are the picture's over and under its middle rung, and the rails run on past those
   past = (RUNGS - 1) ÷ 2
@@ -893,8 +893,8 @@ ladder_part(level, n, lit; over=false, name=lit ? "Rung" : "") = begin
   # under it, as a row has seven rungs, or the rungs past the end of the ladder
   most = round(Int, tall / RUNG_GAP) ÷ 2
   between = Any[k * RUNG_GAP for k in (level == n ? -past : -most):(level == 1 ? past : most) if k != 0]
-  Stack(width(MODE_W), height(tall), Alignment.Center,
-    Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
+  Stack(width(wide), height(tall), Alignment.Center,
+    Box(width(wide), height(tall), padding(above, 0px, below, 0px), rails(colours.dim, wide)),
     (rung_line(false, y) for y in between)..., rung_line(lit, over=over, name=name))
 end
 
