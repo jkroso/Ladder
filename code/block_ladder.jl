@@ -26,7 +26,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow px Box Stack Column Row width height GrowType Alignment radius ConcreteRect SemanticUI describe draw window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in!
 @use "../base" exports...
-@use "../window/fill_view" FillState zooming
+@use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP
 @use "./levels_view" exports...
 @use "./sum_functions" exports...
 
@@ -108,8 +108,33 @@ has room for it. On a page with no room at the right of the block, it's
 ladder_spot(e, r, page, tall) = begin
   top = max(r.top, min(above_page(e) + LADDER_IN, r.top + r.height - tall))
   left = r.left + r.width + LADDER_OUT
+  # A block whose picture has buttons beside it, like a `view` block, has the ladder under them, in line with them
+  under = buttons_end(e, r)
+  under === nothing || ((left, top) = (under[1], max(top, under[2] + FILL_GAP)))
   left + MODE_W + LADDER_IN <= page.left + page.width && return (left, top, false)
   (r.left + r.width - MODE_W - LADDER_IN, top + LADDER_IN, true)
+end
+
+"""
+Where the buttons beside a picture in the block at `r` are, as their left and
+their bottom, or nothing when it has no picture with buttons: the button that
+makes it fill the window, and those under it. They're beside the block's top
+right corner, where its ladder would be. They're found whether they show or
+not, so the ladder stays where it is as the mouse goes from the block to it.
+"""
+buttons_end(e, r) = begin
+  low = nothing
+  for f in values(fills(e))
+    p = fill_rect(e, f)
+    (p === nothing || button_above(f)) && continue
+    x, y = num(p.left + p.width / 2), num(p.top + p.height / 2)
+    (num(r.left) <= x <= num(r.left + r.width) && num(r.top) <= y <= num(r.top + r.height)) || continue
+    left, top = fill_spot(e, p)
+    # Buttons at the block's left, where the window has no room at its right, leave the ladder where it was
+    left > r.left + r.width / 2 || continue
+    (low === nothing || top + buttons_tall(f) > low[2]) && (low = (left, top + buttons_tall(f)))
+  end
+  low
 end
 
 """

@@ -62,6 +62,7 @@
 @use "../files/file_view" exports...
 @use "./live_view" exports...
 @use "../files/webpage_view" exports...
+@use "../code/levels_view" BLOCK_LEVELS short_name
 
 export view_setting, view_parts, aspect_of, view_high, has_scheme, view_target, view_named, VIEW_COPIES,
        trail_steps, view_copy, view_coming, view_web, page_takes, view_crumb, view_fills, in_page,
@@ -368,20 +369,22 @@ block_close!(v::ViewBlock) = begin
 end
 
 embedded(v::ViewBlock, path=v.target) = begin
+  # A line that says the block's level changes the level of the node, and not the node
+  named = filter(!level_line, v.source)
   had = get(v.parts, :embed, nothing)
-  if had !== nothing && had[1] == path && had[3] == v.source
-    had[2] !== nothing && return had[2]
+  if had !== nothing && had[1] == path && had[3] == named
+    had[2] !== nothing && return keep_level!(v, had[2])
     had[4] == Base.get_world_counter() && return nothing
   end
   o = isfile(path) ? file_object(path) : nothing
   node = o === nothing ? nothing : Base.invokelatest(file_embed, v, o)
   world = Base.get_world_counter()
   if node === nothing
-    v.parts[:embed] = (path, nothing, copy(v.source), world)
+    v.parts[:embed] = (path, nothing, named, world)
     return nothing
   end
-  v.parts[:embed] = (path, own!(v, node), copy(v.source), world)
-  node
+  v.parts[:embed] = (path, own!(v, node), named, world)
+  keep_level!(v, node)
 end
 
 """
@@ -395,6 +398,92 @@ view_option(v::ViewBlock, key::AbstractString) = begin
     m !== nothing && lowercase(m[1]) == lowercase(key) && !isempty(m[2]) && return String(m[2])
   end
   nothing
+end
+
+# --- the levels of a `view` block ------------------------------------------------------------
+#
+# A file that shows itself in its own way, with `file_embed`, can have levels
+# of abstraction: a toolpath of GCode.lad has its G-code a level down. The node
+# that `file_embed` makes has them when it has a method of `levels`. Then the
+# block has them too, with its own lines under them, as any block's lines are
+# its lowest level. So the block has a ladder beside it, and the ladder in the
+# top bar is its while it's selected: see "the levels of a block" in
+# sum_functions.jl.
+#
+# A line like `level: g-code` under the file's name says the level that the
+# block shows the file at, by the name on the level's tag. With no such line,
+# the file shows at its highest level. A click on a ladder writes the line, so
+# the page opens at that level again, ⌘Z takes it back, and two blocks can show
+# one file at two levels.
+
+"True of a line of a `view` block that says the level that the block shows its file at"
+level_line(line) = occursin(r"^\s*level\s*:"i, line)
+
+"The node that `file_embed` made for the `view` block `v`, when it has levels of its own, or nothing"
+leveled_embed(v::ViewBlock) = begin
+  (v.held || isempty(v.target)) && return nothing
+  node = embedded(v)
+  node !== nothing && own_levels(node) ? node : nothing
+end
+
+"The level of `node`, made by `file_embed` for the `view` block `v`, that the block's line `level: …` names, or its highest level"
+said_level(v::ViewBlock, node) = begin
+  ls = collect(levels(node))
+  said = view_option(v, "level")
+  said === nothing && return length(ls)
+  want = lowercase(strip(said))
+  something(findfirst(s -> lowercase(short_name(s)) == want || lowercase(s) == want, ls), length(ls))
+end
+
+"Show `node`, made by `file_embed` for the `view` block `v`, at the level that the block's lines say"
+keep_level!(v::ViewBlock, node) = begin
+  own_levels(node) || return node
+  k = said_level(v, node)
+  level(node) == k || level!(node, k)
+  node
+end
+
+own_levels(v::ViewBlock) = leveled_embed(v) !== nothing
+
+"True while the caret is in the lines of the `view` block `v`, so that the page shows them"
+view_in_lines(v::ViewBlock) = (b = editor(v).buf; span = block_lines(b, v.lang, v.n); span !== nothing && incode(b, span[1]))
+
+levels(v::ViewBlock) = (node = leveled_embed(v); node === nothing ? levels(v.parent) : (BLOCK_LEVELS[1], levels(node)...))
+
+level(v::ViewBlock) = (node = leveled_embed(v); node === nothing ? level(v.parent) : view_in_lines(v) ? 1 : 1 + said_level(v, node))
+
+"""
+Show the `view` block `v` at level `i` of `levels(v)`. Level 1 is its lines: the
+caret goes into them, as a click with ⌥ held puts it. Any other level is one
+of its file's: a caret in the lines goes onto the block as a whole, and the
+block's line `level: …` says the level. The highest level needs no line.
+"""
+level!(v::ViewBlock, i::Int) = begin
+  node = leveled_embed(v)
+  node === nothing && return level!(v.parent, i)
+  e = editor(v)
+  b = e.buf
+  span = block_lines(b, v.lang, v.n)
+  span === nothing && return v
+  s, t = span
+  if i <= 1
+    b.caret = b.anchor = (min(s + 1, t), 0)
+    touch!(e)
+    return v
+  end
+  view_in_lines(v) && (b.caret = b.anchor = (s, 0))
+  ls = levels(node)
+  k = clamp(i - 1, 1, length(ls))
+  old = b.lines[s+1:t-1]
+  at = findfirst(level_line, old)
+  said = "level: " * lowercase(short_name(ls[k]))
+  new = k == length(ls) ? filter(!level_line, old) :
+        at === nothing ? [old..., said] : [old[1:at-1]..., said, old[at+1:end]...]
+  new == old || write_block!(v, v.lang, new)
+  level!(node, k)
+  touch!(e)
+  redraw_in!(v, 0)
+  v
 end
 
 "The `view` block of the page of `e` whose fence opens on line `i`, if it has been made"
