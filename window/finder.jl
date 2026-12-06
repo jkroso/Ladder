@@ -15,9 +15,9 @@
 @use "./showed_before" input
 @use "./recent" exports...
 
-export FINDER_HEAD, FINDER_MOST, FINDER_PAD, FINDER_ROW, FINDER_TOP, FINDER_WIDE, FinderRecent, finder, finder_address, last_folder,
-       finder_heads, finder_list, finder_path, finder_place, finder_recent, finder_shown, letter_runs, matches, open_picker!,
-       picker_none, picker_open!, place_fit, project_list, project_place, recent_where
+export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SHARE, finder, finder_address, finder_list, finder_path, finder_place,
+       finder_shown, letter_runs, matches, open_picker!, picker_none, picker_open!, project_list, project_place,
+       recent_where, row_fit
 
 # --- the file finder and the project picker ------------------------------------------------
 #
@@ -41,15 +41,12 @@ export FINDER_HEAD, FINDER_MOST, FINDER_PAD, FINDER_ROW, FINDER_TOP, FINDER_WIDE
 # x.com is a file first: a page that the list has, then any file of that name
 # in the page's folder, and the site only when there's neither.
 #
-# Both have the command palette's colours and its font. The list is in the
-# same box as the field, under a thin line, so the two are as wide as each
-# other. A row is shorter than a row of the palette, so that more of them
-# show. It starts with the icon of its file or folder, and says the name of
-# its folder at its right. Only the chosen row says the whole path of its
-# folder, so the list has little to read. The file finder's list has a heading
-# over the places that you opened, and another over the folder's other pages.
-# The page is grey behind the box while it shows, and the box has a dark line
-# round it.
+# Both have the command palette's colours, its font and its rows. The list is
+# in the same box as the field, so the two are as wide as each other. A row
+# starts with the icon of its file, folder or web page. Its name is lighter
+# than a command's, so the letters typed stand out in it. The name shows whole
+# when it can: a folder at its right that's too long loses folders from its
+# start. The page is grey behind the box while it shows.
 
 "The places that the file finder lists first, as they were when it opened"
 @def mutable struct FinderRecent
@@ -86,9 +83,11 @@ project_list(e) = begin
   if hit isa Tuple && hit[1] == home && now - hit[2] < 1.5 && Folders.searching() === nothing
     return hit[3]::Vector{String}
   end
+  busy = Folders.searching() !== nothing
   favourites = filter(isdir, Folders.favourites())
   list = String[favourites; filter(!in(favourites), Folders.projects(home))]
-  e.nodes[:project_list_cache] = (home, now, list)
+  # A list made while a search runs lacks what the search will find, so it isn't kept. `projects` can start one.
+  !busy && Folders.searching() === nothing && (e.nodes[:project_list_cache] = (home, now, list))
   list
 end
 
@@ -99,29 +98,10 @@ project_place(path) = (d = dirname(path); inside_path(d, homedir()) ? "~" * d[nc
 The places that the file finder lists: the places that you opened last, but
 the one that shows, then the pages of the folder that aren't among them
 """
-finder_list(e) = (recent = finder_recent(e); [recent; filter(!in(recent), e.files)])
-
-"The places that you opened last, as the file finder lists them: all but the one that shows"
-finder_recent(e) = begin
+finder_list(e) = begin
   now = (e.buf.path, web_address(e.buf.path))
-  filter(p -> !(p in now), state_of(e, FinderRecent).places)
-end
-
-"""
-The rows of `found`, the file finder's list, that have a heading over them,
-each with its heading: "Recent" over the first place that you opened, and the
-folder's name over the first of its other pages. The project picker has none.
-"""
-finder_heads(e, found) = begin
-  heads = Dict{Int,String}()
-  e.popup == :finder || return heads
-  recent = finder_recent(e)
-  folder = basename(rstrip(e.folder, '/'))
-  for (n, place) in enumerate(found)
-    opened = place in recent
-    (n == 1 || opened != (found[n-1] in recent)) && (heads[n] = opened ? "Recent" : isempty(folder) ? "In this folder" : "In $folder")
-  end
-  heads
+  recent = filter(p -> !(p in now), state_of(e, FinderRecent).places)
+  [recent; filter(!in(recent), e.files)]
 end
 
 """
@@ -177,37 +157,53 @@ letter_runs(name::AbstractString, typed::AbstractString) = begin
 end
 
 const FINDER_TOP = 90.0     # how far the finder's bar is from the top of the window
-const FINDER_WIDE = 600.0   # how wide its bar is, when the window has room for it
-const FINDER_MOST = 10      # the most rows that its list shows
-const FINDER_ROW = 32.0     # how tall a row of its list is
-const FINDER_HEAD = 26.0    # how tall a heading over some of its rows is
-const FINDER_PAD = 6.0      # the room between the box and its rows
-
-"The name of the last folder of `place`, the folder that a row says. The home folder is Home."
-last_folder(place::AbstractString) = place == "~" ? "Home" : (name = basename(rstrip(place, '/')); isempty(name) ? String(place) : String(name))
+const FINDER_WIDE = 720.0   # how wide its bar is, when the window has room for it. Long names, like a news story's, need room.
+const FINDER_MOST = 9       # the most rows that its list shows
+const PLACE_SHARE = 0.4     # the most of a row that the folder at its right takes
+const FINDER_NAME = "Medium" # the weight of a row's name, lighter than the palette's, so that the letters typed stand out in it
 
 "The rows that the list shows: as many as fit in the window, up to `FINDER_MOST`"
 finder_shown(e) = begin
-  # Besides the rows, the box has the field, 3 lines, the room round the rows, and in the file finder
-  # two headings at most. The window keeps 24px under the box.
-  heads = e.popup == :finder ? 2FINDER_HEAD : 0.0
-  room = num(window_size(e)[2]) - FINDER_TOP - OMNI_FIELD_H - 3 - 2FINDER_PAD - heads - 24
-  first(matches(e), clamp(floor(Int, room / FINDER_ROW), 1, FINDER_MOST))
+  # Besides the rows, the box has the field, 4 lines and 6px under the card. The window keeps 24px under the box.
+  room = num(window_size(e)[2]) - FINDER_TOP - OMNI_FIELD_H - 4 - 6 - 24
+  first(matches(e), clamp(floor(Int, room / OMNI_ROW_ONE), 1, FINDER_MOST))
 end
 
 """
-`place`, the folder that a row says, when the row has `room` pixels for it. A
-folder that's too long loses folders from its start, and … is in their place.
-It's nothing when not even its last folder fits.
+The name and the folder that a row shows in `room` pixels, as `(name, where)`.
+The name shows whole when it can: a folder that's too long, or that would take
+more than `PLACE_SHARE` of the row, loses folders from its start, and … is in
+their place, down to its last folder. The end of a folder's path is what tells
+two rows of the same name apart. A name that's still too long loses letters
+from its end, and ends with …. The letters of the name that `typed` has are
+bold, so they're measured bold.
 """
-place_fit(place::AbstractString, room::Real) = begin
-  omni_wide(place, 12) <= room && return String(place)
-  parts = split(place, '/')
+row_fit(name::AbstractString, where::AbstractString, room::Real, typed::AbstractString="") = begin
+  wide(s) = sum((omni_wide(t, 14, hit ? OMNI_MATCH : FINDER_NAME) for (t, hit) in letter_runs(s, typed)), init=0.0)
+  named = wide(name)
+  # The name and the folder have 10px between them
+  fits(w) = isempty(w) ? named <= room : (ww = omni_wide(w, 12); named + 10 + ww <= room && ww <= PLACE_SHARE * room)
+  fits(where) && return String(name), String(where)
+  # "Not saved" and a folder with no / keep their words
+  parts = split(where, '/')
   for i in 2:length(parts)
     short = "…/" * join(parts[i:end], '/')
-    omni_wide(short, 12) <= room && return short
+    fits(short) && return String(name), short
   end
-  ""
+  short = length(parts) > 1 ? "…/" * parts[end] : String(where)
+  keep = room - (isempty(short) ? 0.0 : 10 + omni_wide(short, 12))
+  named <= keep && return String(name), short
+  # With less than half the row left for the name, the row says no folder
+  keep < room / 2 && ((short, keep) = ("", room))
+  # The most letters of the name that fit with … after them. No space is left before the ….
+  letters = collect(name)
+  cut(n) = rstrip(String(letters[1:n])) * "…"
+  lo, hi = 0, length(letters)
+  while lo < hi
+    mid = cld(lo + hi, 2)
+    wide(cut(mid)) <= keep ? (lo = mid) : (hi = mid - 1)
+  end
+  cut(lo), short
 end
 
 finder_key!(e, K) = begin
@@ -245,8 +241,8 @@ finder_place(e) = begin
   (x=left + round((room - wide) / 2), y=FINDER_TOP, w=wide)
 end
 
-# The text typed starts where the icons of the rows under it do: the room round the rows, and 10px in the row
-describe(f::FinderInput) = Row(width(grow=grow), height(grow=grow), padding(0px, px(OMNI_BAR_X), 0px, px(FINDER_PAD + 10)), name="File field", input(editor(f)))
+# The text typed starts where the icons of the rows under it do: 6px to the card, its line, and 14px in the row
+describe(f::FinderInput) = Row(width(grow=grow), height(grow=grow), padding(0px, px(OMNI_BAR_X), 0px, 21px), name="File field", input(editor(f)))
 onkey(f::FinderInput, ::KeyPress{Keys.mouse_left}) = focus(input(editor(f)))
 cursor(::FinderInput) = :ibeam
 
@@ -285,25 +281,14 @@ finder(e) = begin
   for k in collect(keys(e.nodes))
     k isa Tuple && length(k) == 3 && k[1] === :pick && !(k in keep_picks) && delete!(e.nodes, k)
   end
-  heads = finder_heads(e, found)
-  list = Any[]
-  for (n, p) in enumerate(found)
-    # A heading's words are at its bottom, near the rows that they name
-    haskey(heads, n) && push!(list, Row(width(grow=grow), height(px(FINDER_HEAD)), padding(10px, 0px), Alignment.End, name="Group",
-                                        Box(padding(0px, 0px, 5px, 0px), omni_label(heads[n], 11, c.muted, weight=OMNI_NAME)), Box(width(grow=grow))))
-    push!(list, node!(() -> FileRow(path=p, finder=n), e, (:pick, n, p)))
-  end
   rows = isempty(found) ?
-    Row(width(grow=grow), height(px(FINDER_ROW)), padding(10px, 0px), clip=true, Box(omni_label(picker_none(e), 13.5, c.ink, weight="Medium")), Box(width(grow=grow))) :
-    Column(width(grow=grow), Alignment.Start, list...)
+    Row(width(grow=grow), height(px(OMNI_ROW_ONE)), padding(14px, 0px), Box(omni_label(picker_none(e), 14, c.ink, weight=OMNI_NAME))) :
+    Column(width(grow=grow), Alignment.Start, [node!(() -> FileRow(path=p, finder=n), e, (:pick, n, p)) for (n, p) in enumerate(found)]...)
   at = finder_place(e)
-  # The line round the box is the dark line of the palette's lists, so the box stands out from the grey page
-  line = c.drop_line
-  # The field is at the top of the box. A thin line is under it, and then the rows, with room round them.
-  # A heading has room over its words, so the list that starts with one needs less room at its top.
-  omni_at(at.x, at.y, Column(fixed(px(at.w)), Alignment.Start, radius(10px), background(c.drop), border(1px, :solid, line),
-                             shadow(0, 8, 28, RGBA(0, 0, 0, theme_shown(e) == :night ? 0.5 : 0.16)), name=e.popup == :projects ? "Project picker" : "File finder",
+  # The field is at the top of the box, and the rows are under it on a card with a line round it, 6px inside the box
+  omni_at(at.x, at.y, Column(fixed(px(at.w)), Alignment.Start, radius(6px), background(c.drop), border(1px, :solid, c.drop_line),
+                             shadow(0, 4, 18, RGBA(0, 0, 0, theme_shown(e) == :night ? 0.5 : 0.14)), name=e.popup == :projects ? "Project picker" : "File finder",
     Box(width(grow=grow), height(px(OMNI_FIELD_H)), node!(FinderInput, e, :finder_input)),
-    Box(width(grow=grow), height(1px), background(c.rule)),
-    Box(width(grow=grow), padding(px(haskey(heads, 1) ? 2 : FINDER_PAD), px(FINDER_PAD), px(FINDER_PAD), px(FINDER_PAD)), rows)))
+    Box(width(grow=grow), padding(0px, 6px, 6px, 6px),
+      Column(width(grow=grow), Alignment.Start, radius(4px), clip=true, background(c.drop), border(1px, :solid, c.drop_line), rows))))
 end
