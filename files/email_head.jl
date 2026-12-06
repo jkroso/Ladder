@@ -15,7 +15,7 @@
 @use "../page/cover_view" exports...
 @use "../window/showed_before" input
 
-export HEAD_LEVELS, fold, header_fields!, own_levels, part_of, whole_header
+export HEAD_LEVELS, fold, header_fields!, part_of, whole_header
 
 # --- the top of an email -----------------------------------------------------------
 #
@@ -166,9 +166,6 @@ head_in_charge(e) = begin
   own_levels(h) || return nothing
   (part_of(w.focus, h) || ((w.focus === e || w.focus === input(e)) && picked(e.buf) == (it.first, it.last))) ? h : nothing
 end
-
-"True when `node` has levels of its own: its type has a method of `levels`, and not only the one that passes the question on to the part that it's in"
-own_levels(node) = which(levels, Tuple{typeof(node)}) !== which(levels, Tuple{SemanticUI})
 
 "True when `node` is `part`, or is in it"
 part_of(node, part) = begin

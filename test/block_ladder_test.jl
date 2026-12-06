@@ -1,0 +1,167 @@
+# Tests for the ladder beside a block, in code/block_ladder.jl, and for the one
+# question that says whether a block has levels of its own: `own_levels`, with
+# `leveled_block` in code/sum_functions.jl. Any kind of block can have levels:
+# a block of Julia code, a `check` block, a block that a file defines. A kind
+# with none, like a block of Python, has no ladder.
+# Run them with `KIP_FROZEN=1 julia -O0 --project=. test/block_ladder_test.jl`.
+# They move the mouse and click in a window that isn't on the screen. Set
+# `LADDER_SHOTS` to a folder, and they save pictures there.
+
+@use Test: @test, @testset
+@use "../main" => K
+@use "github.com/jkroso/MiniFB.jl" Window
+@use "github.com/jkroso/UI.jl"...
+@use "./drive" drive
+
+# The folder is the test's own each time, so that two test processes that run at once don't write the same files
+const dir = mktempdir()
+K.SETTINGS_FILE[] = joinpath(dir, "settings")
+const page = joinpath(dir, "kinds.md")
+const car_file = joinpath(K.pages_dir[], "car.jl")
+const bar_file = joinpath(K.pages_dir[], "progress.jl")
+
+write(page, """
+# Kinds of block
+
+Some words before the blocks.
+
+```julia
+double(x) = 2x
+double(21)
+```
+
+Words between.
+
+```check
+1 + 1 == 2
+sqrt(16) == 4
+```
+
+```python
+print("no levels here")
+```
+
+```car $car_file
+level: graphics
+time: 120
+turn: 2°
+bend: 40°
+```
+
+```progress $bar_file
+done: 0.7
+label: Framing
+```
+""")
+
+const e = K.build_editor(page)
+const w = Window(e, size=(1500px, 1300px))
+const (; frames, at, click, shot) = drive(w, pressed=1)
+w.focus = e   # the page has the keyboard, as it does in a window that's open
+frames(30)
+
+"The ladder beside a block, which the window keeps"
+ladder() = e.nodes[:side_ladder]
+"The first line of the first block of the page in the language `lang`"
+opens(lang) = K.block_lines(e.buf, lang, 1)[1]
+"Put the mouse over the block that line `i` is in, near its top left corner"
+over!(i) = (r = K.block_box(e, K.codeblock(e.buf, i)); at((K.num(r.left) + 150, K.num(r.top) + 12)); frames(2))
+"Put the mouse away from every block"
+away!() = (at((300, 60)); frames(2))
+
+@testset "one question for every kind of block" begin
+  julia, check, car = (K.leveled_block(e, opens(lang)) for lang in ("julia", "check", "car"))
+  @test julia[1] isa K.JuliaCode && julia[2:3] == K.block_lines(e.buf, "julia", 1)
+  @test check[1] isa K.CheckView && check[2:3] == K.block_lines(e.buf, "check", 1)
+  @test car[1] isa K.FileBlock && car[2:3] == K.block_lines(e.buf, "car", 1)
+  @test all(K.own_levels, (julia[1], check[1], car[1]))
+  # Any line of the block finds the same part
+  @test K.leveled_block(e, opens("julia") + 1)[1] === julia[1]
+  # A kind of code with no levels, a block whose file gives it none, and the words of the page
+  @test K.leveled_block(e, opens("python")) === nothing
+  @test K.leveled_block(e, opens("progress")) === nothing
+  @test !K.own_levels(e.nodes[(:block, "progress", page, 1)])
+  @test K.leveled_block(e, 1) === nothing
+  # The document answers for the page, and a part with no levels of its own passes the question on
+  @test K.own_levels(K.node!(K.Document, e, :document))
+  @test !K.own_levels(ladder())
+  # The top bar finds a block of Julia code by itself
+  @test K.leveled_block(e, opens("julia"), code=false) === nothing
+end
+
+@testset "a block of Julia code" begin
+  away!()
+  @test ladder().of === nothing
+  over!(opens("julia"))
+  l = ladder()
+  @test l.of isa K.JuliaCode && !l.open
+  @test l.lines == K.block_lines(e.buf, "julia", 1)
+  at(l); frames(3)
+  @test l.open
+  @test [K.side_names(l.of, i) for i in 1:4] == [("Assembly",), ("LLVM",), ("Inferred",), ("Value",)]
+  @test K.level(l.of) == 4
+  @test K.side_tip(l.of, 3) == "Go down a level, to the inferred code of what you run"
+  shot("ladder-julia")
+  was = e.buf.caret
+  click(l.rungs[3]); frames(4)
+  @test K.level(l.of) == 3
+  @test K.code_depth(e, opens("julia") + 1) == 1
+  # Only the block changed: the caret and the page's ladder are as they were
+  @test e.buf.caret == was
+  @test K.level_part(e) isa K.Document
+  click(l.rungs[4].tags[1]); frames(4)
+  @test K.code_depth(e, opens("julia") + 1) == 0
+end
+
+@testset "a check block" begin
+  over!(opens("check"))
+  l = ladder()
+  @test l.of isa K.CheckView
+  at(l); frames(3)
+  @test [K.side_names(l.of, i) for i in 1:3] == [("Code",), ("Results",), ("Dots",)]
+  now = K.level(l.of)
+  @test now in (2, 3)
+  click(l.rungs[5 - now]); frames(4)
+  @test K.level(l.of) == 5 - now
+  shot("ladder-check")
+  # The lowest level is the block's lines, with the caret in them, and the ladder stays beside them
+  click(l.rungs[1]); frames(4)
+  @test K.level(l.of) == 1
+  @test K.incode(e.buf, opens("check"))
+  at(l); frames(3)
+  @test l.of isa K.CheckView
+  click(l.rungs[3]); frames(4)
+  @test K.level(l.of) == 3
+end
+
+@testset "blocks with no levels" begin
+  for lang in ("python", "progress")
+    over!(opens(lang))
+    @test ladder().of === nothing
+  end
+end
+
+@testset "a block that a file defines" begin
+  over!(opens("car"))
+  l = ladder()
+  @test l.of isa K.FileBlock && length(l.rungs) == 5
+  at(l); frames(3)
+  click(l.rungs[3].tags[1]); frames(30)
+  @test K.level(l.of) == 3
+  @test e.buf.lines[opens("car") + 1] == "level: time"
+  # The ladder goes from one block to the next with the mouse
+  over!(opens("julia"))
+  @test ladder().of isa K.JuliaCode && length(ladder().rungs) == 4
+end
+
+@testset "the ladder reaches under a short block" begin
+  over!(opens("check"))
+  l = ladder()
+  box = K.block_box(e, l.lines)
+  @test K.num(rect(l).height) > K.num(box.height)
+  # The mouse on the lowest rung is under the block's own rows, and the block keeps its ladder
+  click(l.rungs[3]); frames(4)
+  at(l.rungs[1]); frames(3)
+  @test K.num(w.mouse[2]) > K.num(box.top + box.height)
+  @test l.of isa K.CheckView && l.open
+end

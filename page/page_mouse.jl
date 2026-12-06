@@ -376,11 +376,15 @@ a map, a dropdown or a shape that's dragged. Such a part has no use for the page
 so the caret goes from the page, with any selection, as it does after Escape.
 A click on the text puts it back. Then ⌘Z of what the part changed leaves the
 page where it is: with the caret still far down the page, ⌘Z scrolled the page
-there. A part that put the caret somewhere itself keeps it there.
+there. A part that put the caret somewhere itself keeps it there. The window
+keeps the block that took the press: while the page has no caret, the ladder
+in the top bar is about that block, when it has levels of its own.
 """
 ontaken(e::Editor, target, ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},KeyPress{Keys.mouse_middle}}) = begin
   # A part of another page that this one shows has an editor and a caret of its own
   (editor(target) === e && in_live(e, target, ev.window.mouse)) || return nothing
+  k = findfirst(it -> it.content isa Live && holds(it.content.node, target), e.layout)
+  state_of(e, TakenPart).node = k === nothing ? nothing : e.layout[k].content.node
   clear_caret!(e)
 end
 

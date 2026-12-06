@@ -26,7 +26,7 @@
 export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, block_make, block_insert,
        block_is_code, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
        block_names, block_names_version, block_names_whole, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
-       block_layout, block_place, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
+       block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_part!, part!, BlockButton, PlanButton, block_button!, block_look, block_bar, block_note,
        BLOCK_ROUND, block_file, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named,
        LAYOUT_AT
@@ -139,8 +139,16 @@ end
 # Current layout cursor `(top, vis_from, vis_to)` set by `page_layout.jl` so offscreen blocks can reuse cached heights.
 const LAYOUT_AT = Ref{Tuple{px,px,px}}((0px, px(-1e9), px(1e9)))
 
+"The views of the blocks that `blocks_tick!` goes through in each frame, each with its language and the path of its page"
 block_registry(e) = get!(() -> Tuple{String,String,Any}[], e.nodes, :block_registry)::Vector{Tuple{String,String,Any}}
 fillable_registry(e) = get!(() -> Tuple{String,Any}[], e.nodes, :fillable_registry)::Vector{Tuple{String,Any}}
+
+"The first and the last line of the block of the page of `e` that `v` is the view of, or nothing when the page has no such block now"
+view_lines(e, v) = begin
+  list = block_registry(e)
+  k = findfirst(x -> x[3] === v && x[2] == e.buf.path, list)
+  k === nothing ? nothing : block_lines(e.buf, list[k][1], v.n)
+end
 
 "The view of the `n`th block of the page that shows in the language `lang`"
 block_view(e, lang, n) = begin

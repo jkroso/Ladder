@@ -45,9 +45,9 @@
 @use "../files/webpage_view" html_page
 @use "../files/pictures" pdf_page
 
-export page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
+export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, level_names, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
-       shown_name, way_tip, tag_names, row_w, level_tag,
+       shown_name, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, LEVEL_ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
@@ -240,9 +240,10 @@ const OPENS_IN = 0.14    # seconds for the menu to drop down from the picture
 """
 The part of the window that the top bar asks for its levels: what shows the
 front matter, like the top of an email, while it or a part of it has the
-keyboard or the caret is on it, the `check` block that the caret is on or in,
-the block of Julia code that the caret is in, or the document when the caret
-is in no such block.
+keyboard or the caret is on it, a block with levels of its own, like a `check`
+block or a block that a file defines, while the caret is on it or in it or it
+took the last click, the block of Julia code that the caret is in, or the
+document when the caret is in no such block.
 While a block fills the window, the caret is out of sight, and the document
 answers for that block.
 """
@@ -250,8 +251,19 @@ level_part(e) = begin
   b = e.buf
   full_block(e) === nothing && (h = head_in_charge(e)) !== nothing && return h
   full_block(e) === nothing && (v = check_in_charge(e)) !== nothing && return v
+  full_block(e) === nothing && (v = block_in_charge(e)) !== nothing && return v
   c = full_block(e) !== nothing ? nothing : julia_file(b) || !caretless(b) ? julia_part(e, b.caret[1]) : nothing
   c === nothing ? node!(Document, e, :document) : c
+end
+
+"""
+What a window keeps of the block that last took a press of the mouse for
+itself, like a drag of its slider. Such a press takes the caret off the page,
+so the caret can't say which part the top bar asks for its levels. While the
+page has no caret, that block is the part: see `block_in_charge`.
+"""
+@def mutable struct TakenPart
+  node::Any = nothing
 end
 
 """
@@ -264,6 +276,9 @@ levels(node::SemanticUI) = levels(node.parent)
 level(node::SemanticUI) = level(node.parent)
 "Show `node` at level `i` of `levels(node)`"
 level!(node::SemanticUI, i::Int) = level!(node.parent, i)
+
+# A kind of part has levels of its own when its type has a method of `levels`, and not only the one above that passes the question on
+own_levels(node) = node isa SemanticUI && which(levels, Tuple{typeof(node)}) !== which(levels, Tuple{SemanticUI})
 
 # The window is at the top of the tree. It has no levels of its own, and answers with those of the part that the top bar asks.
 levels(e::Editor) = levels(level_part(e))
@@ -836,17 +851,7 @@ describe(s::Stop) = ladder_colours(editor(s)) do
   names = tag_names(e, s.level)
   many = length(names) > 1
   length(s.ways) == (many ? length(names) : 0) || (s.ways = Any[own!(s, Way(level=s.level, way=k)) for k in 1:(many ? length(names) : 0)])
-  # The rungs past the ends are the picture's over and under its middle rung, and the rails run on past those
-  past = (RUNGS - 1) ÷ 2
-  ends = tall / 2 - past * RUNG_GAP - RAIL_END
-  above, below = s.level == n ? ends : 0px, s.level == 1 ? ends : 0px
-  # The rungs with no tag, as many from the middle of the row as each is from its rung: three over it and three
-  # under it, as a row has seven rungs, or the rungs past the end of the ladder
-  most = round(Int, tall / RUNG_GAP) ÷ 2
-  between = Any[k * RUNG_GAP for k in (s.level == n ? -past : -most):(s.level == 1 ? past : most) if k != 0]
-  rung = Stack(width(MODE_W), height(tall), Alignment.Center,
-    Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
-    (rung_line(false, y) for y in between)..., rung_line(here || part, over=over, name=here ? "Rung" : part ? "Caret rung" : ""))
+  rung = ladder_part(s.level, n, here || part, over=over, name=here ? "Rung" : part ? "Caret rung" : "")
   link() = Box(width(TAG_LINK), height(1px), background(colours.line))
   tags = many ? Iterators.flatten((w, link()) for w in reverse(s.ways)) : (level_tag(only(names), here, over, ring=part), link())
   # The top row lies on the top bar. The words of the bar would show in the gaps between its tags, so the tags of a
@@ -854,6 +859,29 @@ describe(s::Stop) = ladder_colours(editor(s)) do
   many && s.level == n && (tags = (Row(height(tall), Alignment.Center, background(colours.bg), name="Tags", tags...),))
   # The room before the tags puts them against their rung, as a Row doesn't move what's in it by 1.5px or less
   Row(width(grow=grow), height(tall), Alignment.Center, name="Stop", Box(width(grow=grow), height(1px)), tags..., rung)
+end
+
+"""
+The part of a ladder that the row of `level` holds, in a ladder with a row for
+each of `n` levels: the two rails, the rung of the level in the row's middle,
+and the rungs with no tag over it and under it. The level's rung is coloured
+while `lit`, and darker while the mouse is `over` the row. Its `name` is for
+tests. The menu of the levels is made of these, and so is the ladder beside a
+block: see block_ladder.jl.
+"""
+ladder_part(level, n, lit; over=false, name=lit ? "Rung" : "") = begin
+  tall = LEVEL_ROW_H
+  # The rungs past the ends are the picture's over and under its middle rung, and the rails run on past those
+  past = (RUNGS - 1) ÷ 2
+  ends = tall / 2 - past * RUNG_GAP - RAIL_END
+  above, below = level == n ? ends : 0px, level == 1 ? ends : 0px
+  # The rungs with no tag, as many from the middle of the row as each is from its rung: three over it and three
+  # under it, as a row has seven rungs, or the rungs past the end of the ladder
+  most = round(Int, tall / RUNG_GAP) ÷ 2
+  between = Any[k * RUNG_GAP for k in (level == n ? -past : -most):(level == 1 ? past : most) if k != 0]
+  Stack(width(MODE_W), height(tall), Alignment.Center,
+    Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
+    (rung_line(false, y) for y in between)..., rung_line(lit, over=over, name=name))
 end
 
 """

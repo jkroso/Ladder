@@ -112,7 +112,7 @@ Room([Wall(4.2, "north"), Wall(3.0, "east")], Wall(0.9, "door"))
 
 ## Under the value
 
-Each block of code has levels under the value of what it runs. Put the caret in the block below and run its two lines. Then hold the mouse over the ladder at the top right. It opens into a slider with four stops. At the top stop, a box shows the value. One stop down, it shows the code as Julia infers it, with the type of each step. Under that it shows the LLVM code, and under that the assembly. ⌘E goes between the value and the inferred code.
+Each block of code has levels under the value of what it runs. Put the caret in the block below and run its two lines. Then move the mouse over the block, and onto the ladder that shows at its right. It has a tag for each of four levels. The ladder at the top right of the window has the same four while the caret is in the block. At the top level, a box shows the value. One level down, it shows the code as Julia infers it, with the type of each step. Under that it shows the LLVM code, and under that the assembly. ⌘E goes between the value and the inferred code.
 
 ```julia
 half(x) = x / 2

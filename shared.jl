@@ -16,7 +16,7 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        sidenote, worded, matter_view, on_own_page, table_view, web_kind, table_item, page_side, page_outline, side_name, side_icon,
        shows_lock, page_undo!,
        page_back!, wide_words, chip_click, chip_kind, chip_start, look!, look_of, put_look!, shown_at, drag!,
-       hint, head_in_charge, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
+       hint, head_in_charge, block_in_charge, own_levels, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
        page_bottom, holds_words, move!, open_palette!, show_code!,
        SyncDict, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
        STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS,
@@ -328,6 +328,18 @@ function hint end
 
 "What shows the page's front matter, like the top of an email, while the top bar asks it for its levels"
 function head_in_charge end
+
+"The block of the page of `e` with levels of its own, while the top bar asks it for its levels: see \"the levels of a block\" in sum_functions.jl"
+function block_in_charge end
+
+"""
+True when `node` has levels of its own: `levels(node)` is its own answer, and
+not the answer of the part that it's in. A kind of part has them when its type
+has a method of `levels`. A kind whose parts differ says so with a method of
+this, like a block that a file defines, which has levels when its file gives
+it some.
+"""
+function own_levels end
 
 "How wide the side menu `menu` stays while the sidebar is closed"
 function compact_width end

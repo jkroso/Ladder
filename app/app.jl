@@ -76,6 +76,7 @@ include("extensions.jl")
 @use "../pages/widgets" => widgets
 @use "../pages/progress" => progress_block
 @use "../pages/wall" => wall_view
+@use "../pages/car" => car_block
 # The rest of Units.jl, for a page that works out costs in AUD or lengths in feet. Ladder loads only its
 # main file. Money.jl needs FixedPointDecimals, so that package is in Ladder's Project.toml.
 @use "github.com/jkroso/Units.jl/Money.jl" => money_units

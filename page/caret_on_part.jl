@@ -40,6 +40,8 @@ ring_part(ctx, e, ui) = begin
   # The top of an email that has the keyboard has the line round it too
   held = w !== nothing && w.focus isa SemanticUI && head_in_charge(e) === w.focus
   run = held ? (1, 1) : picked(b)
+  # A block that took the last click for itself took the caret off the page. While the top bar asks it for its levels, it has the line round it.
+  run === nothing && caretless(b) && (v = block_in_charge(e)) !== nothing && (run = view_lines(e, v))
   (run === nothing || isempty(e.layout)) && return
   # While the part has the keyboard, the field in it that takes the keys shows that itself
   (w === nothing || w.focus === e || held) || return

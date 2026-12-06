@@ -181,6 +181,8 @@ grid = [row * column for row in 1:3, column in 1:4]
 
 A block in the language `check` holds a line of Julia for each thing that must be true. It shows a dot for each line: green for a line that passes, and red for one that fails. Put the mouse on a dot to see its line. Click the dots to see each line with a tick or a cross, and what a line that fails found. The last line under this fails on purpose.
 
+Dots, results and code are the three levels of the block. Move the mouse over the block, then onto the ladder at its right, and click a tag to go to a level.
+
 ```check
 2 + 2 == 4
 sqrt(16) ≈ 4
@@ -245,7 +247,7 @@ The line that opens a block can name the file after the language, so one file ca
 
 Open [progress.jl](progress.jl) to see how a kind of block is written in a Julia file. When you save a change to that file, Ladder loads it again, and the block above changes with it.
 
-A kind of block can have levels of abstraction of its own, above its lines and its graphics. Its file says what they are with three functions: `levels`, `level` and `level!`. While the mouse is over such a block, a ladder shows at its right. Move the mouse onto that ladder, and click the tag of a level. While the block is selected, the ladder in the top bar goes up and down its levels too. The page [ladder-of-abstraction.md](ladder-of-abstraction.md) has a block with five, and [car.jl](car.jl) is its file.
+A kind of block can have levels of abstraction of its own, above its lines and its graphics. Its file says what they are with three functions: `levels`, `level` and `level!`. Ladder shows such a block as it shows any block with levels, like a `check` block or a block of Julia code. While the mouse is over the block, a ladder shows at its right. Move the mouse onto that ladder, and click the tag of a level. While the block is selected, the ladder in the top bar goes up and down its levels too. The page [ladder-of-abstraction.md](ladder-of-abstraction.md) has a block with five, and [car.jl](car.jl) is its file.
 
 ## The code of a thing
 

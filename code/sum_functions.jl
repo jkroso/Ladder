@@ -3,12 +3,13 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe carry! handled cursor redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/draw" Changed onchanged
-@use "../markdown" words
+@use "../markdown" words Kind
 @use "../blocks/sheet" units shown
 @use "./guard" => Guard
 @use "../base" exports...
 @use "../blocks/takeoff_view" exports...
 @use "./julia_levels" exports...
+@use "./levels_view" BLOCK_LEVELS SHORT_NAMES TakenPart
 @use "../blocks/live_view" exports...
 @use "./run_code" exports...
 @use "../page/page_extras" exports...
@@ -17,7 +18,7 @@
 @use "../blocks/file_blocks" exports...
 
 export ALLOWED, BROKEN, LOADED, SUM_FUNCTIONS, allow!, allowed, allowed_file, defined_names!,
-       fault!, file_block, file_block_item, file_blocks, here, in_function, lines_now, make!,
+       fault!, file_block, file_block_item, file_blocks, file_gives, file_levels, here, in_function, leveled_block, lines_now, make!,
        makes_function, page_run, reload!, repository, repository_file, source_file, source_found,
        source_module, sum_function, unit_of, write!
 
@@ -232,7 +233,13 @@ cursor(::FileBlock) = :arrow
 
 "The view of the `n`th block of the page in the language `lang`, which the file or the repository `source` defines"
 file_block(e, lang, source, n) = begin
-  v = get!(() -> FileBlock(n=n, lang=lang), e.nodes, (:block, lang, e.buf.path, n))
+  key = (:block, lang, e.buf.path, n)
+  v = get(e.nodes, key, nothing)
+  if v === nothing
+    v = e.nodes[key] = FileBlock(n=n, lang=lang)
+    # A block that isn't in this list gets no tick, so it would write its lines only as the page is saved
+    push!(block_registry(e), (String(lang), e.buf.path, v))
+  end
   own!(node!(Document, e, :document), v)
   v.source == source || (v.source = source; v.from = nothing; v.file = ""; v.state = :new)
   v
@@ -467,4 +474,175 @@ describe(v::FileBlock) = begin
     return Column(block_look()..., block_note("Getting github.com/$repo…"))
   end
   note(v.fault, colours.accent)
+end
+
+# --- the levels of a block that a file defines -------------------------------------------------
+#
+# A block that a file defines can have levels of abstraction of its own, as a
+# `check` block has. The file says so with functions of these names, as it
+# gives the block's lines with `written`. Each takes what the block made:
+#
+#     levels(c::Car)        what each level shows, from the lowest
+#     level(c::Car)         the level that it shows at, counted from 1
+#     level!(c::Car, i)     show it at level `i`
+#
+# A level is the words for what shows there, like "the car's path through all
+# time". Its tag in the menu of the levels has the last of those words, or a
+# name of its own when the level is a pair: `"Time" => "the car's path through
+# all time"`. Ladder puts one more level under the file's: the block's lines
+# as text, with the caret in them. So level 1 of the file is level 2 of the
+# block. A level can show in more than one way, side by side. Then the file
+# also has
+#
+#     ways(c::Car, i)       what each way of level `i` shows, or ()
+#     way(c::Car, i)        the way that level `i` shows in
+#     way!(c::Car, i, k)    show level `i` in way `k`
+#
+# A file whose block keeps its level in a line calls `changed!` in `level!`
+# and `way!`. Then the page opens at that level again, and ⌘Z takes the step
+# back.
+#
+# The page treats such a block as it does any block with levels of its own:
+# see "the levels of a block" below. pages/car.jl has such a block, and the
+# page pages/ladder-of-abstraction.md goes through its levels.
+
+"What the function `name` of the file of the block of `v` gives for what the block made, and for `more`. It's nothing when the file has no such function."
+file_gives(v::FileBlock, name::Symbol, more...) = begin
+  v.state == :made || return nothing
+  f = named(v.from, name)
+  (f === nothing || !Base.invokelatest(applicable, f, v.value, more...)) && return nothing
+  Base.invokelatest(f, v.value, more...)
+end
+
+"What a level or a way shows, from how a file says it: the words, or the second of a pair whose first is the name on its tag. That name is kept for the tag."
+level_words(said) = begin
+  said isa Pair || return String(said)
+  SHORT_NAMES[String(last(said))] = String(first(said))
+  String(last(said))
+end
+
+"What each level that the file of the block of `v` gives it shows, from the lowest, or nothing for a block with no levels of its own"
+file_levels(v::FileBlock) = (ls = file_gives(v, :levels); ls === nothing || isempty(ls) ? nothing : map(level_words, Tuple(ls)))
+
+"True while the caret is in the lines of the block of `v`, so that the block shows as its lines"
+in_lines(v::FileBlock) = (b = editor(v).buf; span = block_lines(b, v.lang, v.n); span !== nothing && incode(b, span[1]))
+
+levels(v::FileBlock) = (ls = file_levels(v); ls === nothing ? levels(v.parent) : (BLOCK_LEVELS[1], ls...))
+
+level(v::FileBlock) = begin
+  ls = file_levels(v)
+  ls === nothing && return level(v.parent)
+  in_lines(v) ? 1 : 1 + clamp(Int(file_gives(v, :level)), 1, length(ls))
+end
+
+level!(v::FileBlock, i::Int) = file_levels(v) === nothing ? level!(v.parent, i) : to_level!(v, i, nothing)
+
+ways(v::FileBlock, i::Int) = begin
+  (i > 1 && file_levels(v) !== nothing) || return ()
+  ws = file_gives(v, :ways, i - 1)
+  ws === nothing ? () : map(level_words, Tuple(ws))
+end
+
+way(v::FileBlock, i::Int) = isempty(ways(v, i)) ? 1 : Int(something(file_gives(v, :way, i - 1), 1))
+
+way!(v::FileBlock, i::Int, k::Int) = isempty(ways(v, i)) ? level!(v, i) : to_level!(v, i, k)
+
+"""
+Show the block of `v` at level `i` of `levels(v)`, in way `k` of that level, or
+with `k` nothing in the way that the level last showed in. Level 1 is the
+block's lines: the caret goes into them, at the start of the first, as a click
+with ⌥ held puts it. For any other level, a caret that's in the lines goes onto
+the block as a whole, so that the block shows as what it makes, and the file
+shows it at its own level `i - 1`.
+"""
+to_level!(v::FileBlock, i::Int, k) = begin
+  e = editor(v)
+  b = e.buf
+  span = block_lines(b, v.lang, v.n)
+  span === nothing && return v
+  s, t = span
+  if i <= 1
+    b.caret = b.anchor = (min(s + 1, t), 0)
+    touch!(e)
+    return v
+  end
+  if in_lines(v)
+    b.caret = b.anchor = (s, 0)
+    touch!(e)
+    # Lines that were changed as text make the block again, and the new one goes to the level
+    reread!(v, b.lines[s+1:t-1])
+  end
+  k === nothing ? file_gives(v, :level!, i - 1) : file_gives(v, :way!, i - 1, k)
+  redraw_in!(v, 0)
+  v
+end
+
+# A block that a file defines has levels of its own when its file gives it some
+own_levels(v::FileBlock) = file_levels(v) !== nothing
+
+# --- the levels of a block ---------------------------------------------------------------------
+#
+# Any kind of block can have levels of its own. A block has them when
+# `own_levels` is true of the part of the page that stands for it:
+#
+# - A kind of block that's a part of Ladder has them when its view has a
+#   method of `levels`, with `level` and `level!`. The `check` block has one.
+# - A block that a file defines has them when its file gives it some: see
+#   "the levels of a block that a file defines" above.
+# - A block of Julia code has the levels of what its code comes to: see
+#   julia_levels.jl.
+#
+# `leveled_block` finds that part from a line of the block. The page asks
+# nothing else of a kind of block, so a new kind with a method of `levels`
+# gets all of this:
+#
+# - The ladder in the top bar is the block's while the caret is on the block or
+#   in its lines, and while the block took the last click: see
+#   `block_in_charge`. A line goes round the block then.
+# - While the mouse is over the block, it has a ladder of its own beside it,
+#   which takes only that block up and down: see block_ladder.jl.
+
+"""
+The part with levels of its own that stands for the block that line `i` of the
+page of `e` is in, with the block's first and last line, as `(part, first,
+last)`. It's nothing where the line is in no block, or in a block with no
+levels of its own. The part is the block's view, or for a block of Julia code
+what keeps its level. With `code` false, a block of Julia code gives nothing.
+"""
+leveled_block(e, i::Int; code=true) = begin
+  b = e.buf
+  1 <= i <= length(b.lines) || return nothing
+  ks = kinds(b)
+  ks[i].kind in (Kind.fence, Kind.code) || return nothing
+  s, t = codeblock(b, i)
+  (t > s && ks[s].kind == Kind.fence && ks[s].level == 0 && ks[t].kind == Kind.fence && ks[t].level == 1) || return nothing
+  lang = ks[s].lang
+  v = get(e.nodes, (:block, lang, b.path, block_place(b, lang, s)), nothing)
+  v !== nothing && own_levels(v) && return (v, s, t)
+  code && lowercase(lang) in JULIA ? (julia_part(e, s), s, t) : nothing
+end
+
+"""
+The block of the page of `e` with levels of its own, while the top bar asks it
+for them, or nothing. With a caret on the page, it's the block that the caret
+is on as a whole or in the lines of. A block that takes a click for itself
+takes the caret off the page: see `ontaken`. So while the page has no caret,
+it's the block that took the last click, for as long as the page shows it. A
+block of Julia code answers by itself: see `level_part`.
+"""
+block_in_charge(e) = begin
+  b = e.buf
+  (rich(b) && !julia_file(b)) || return nothing
+  taken = state_of(e, TakenPart)
+  if caretless(b)
+    v = taken.node
+    # What took the click can be another part with levels, like the top of an email, which answers for itself
+    return v !== nothing && own_levels(v) && view_lines(e, v) !== nothing && any(it -> it.content isa Live && it.content.node === v, e.layout) ? v : nothing
+  end
+  # A caret says by itself which part the top bar asks
+  taken.node = nothing
+  found = leveled_block(e, b.caret[1], code=false)
+  found === nothing && return nothing
+  v, s, t = found
+  s <= b.anchor[1] <= t ? v : nothing
 end

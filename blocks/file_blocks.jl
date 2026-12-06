@@ -67,6 +67,12 @@ export DEFINES, PAGES_RUN, SOURCE, defines, page_module_name, run_page!
 #
 # A file on this Mac is loaded again when it's saved, so a kind of block
 # changes as you write it. Each block that the file defines is then made again.
+#
+# The file can give its kind of block levels of abstraction of its own, for
+# the ladder in the top bar, with functions called `levels`, `level` and
+# `level!`: see "the levels of a block that a file defines" in sum_functions.jl.
+# Such a block has a ladder beside it while the mouse is over it, as any block
+# with levels of its own has: see "the levels of a block" in sum_functions.jl.
 
 "The file or the repository that follows the language on the line that opens a code block"
 const SOURCE = r"^\s*(?:`{3,}|~{3,})\s*[^\s`]+[ \t]+((?:\.{1,2}/|~?/|github\.com/)\S+)\s*$"
