@@ -16,3 +16,4 @@
 /.playwright-mcp
 .cut-cache/
 /pages/marketing-demo/exports/*.mp4
+/docs/plans
