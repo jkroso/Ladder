@@ -1964,8 +1964,10 @@ try
     click(link_place("file://$(replace(notes, ' ' => "%20"))#L41"))
     frames(w, 3)
     @test e.buf.path == notes && e.buf.caret[1] == 41 && e.buf.lines[41] == "Note 20." && e.scroll.offset > 0px
-    @test K.agent_mode(e)
+    # The file has a tab of its own, which isn't in agent mode, so it shows as usual. The tab of the page still is.
+    @test !K.agent_mode(e) && K.tab_at(e, page).agent_mode
     K.open!(e, page); frames(w, 3)
+    @test K.agent_shows(e)
   end
 
   @testset "Words that start with a slash list the commands, Ladder's own and then the agent's, and the arrows, Tab and Return choose from them" begin

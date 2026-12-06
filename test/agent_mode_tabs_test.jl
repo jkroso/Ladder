@@ -102,8 +102,12 @@ try
     @test K.running(sA) && K.commit_talk(e) === paneA && K.works_here(e, Val(:end_agent_session))
     paneA.field.buf.lines = ["draft for alpha"]
 
-    # Switching to Tab B gives a fresh pane and empty session
+    # Tab B isn't in agent mode, and the window keeps its size. In agent mode, Tab B has a fresh pane and empty session.
+    wide = w.size[1]
     K.choose_tab!(e, beta); frames(w, 3)
+    @test !K.agent_mode(e) && !K.agent_shows(e) && w.size[1] == wide
+    K.agent_mode!(e); frames(w, 3)
+    @test K.agent_shows(e) && w.size[1] == wide
     paneB = K.agent_pane(e)
     @test paneB !== paneA
     @test K.tab_at(e, beta).agent === paneB
@@ -119,7 +123,7 @@ try
 
     # Switching back to Tab A restores Tab A's pane, session, and draft text
     K.choose_tab!(e, alpha); frames(w, 3)
-    @test K.agent_pane(e) === paneA && paneA.session === sA && paneA.field.buf.lines == ["draft for alpha"]
+    @test K.agent_shows(e) && K.agent_pane(e) === paneA && paneA.session === sA && paneA.field.buf.lines == ["draft for alpha"]
     @test K.works_here(e, Val(:end_agent_session))
   end
 
@@ -132,7 +136,7 @@ try
     # Navigate in place from beta.md -> gamma.md
     K.in_tab!(() -> K.open!(e, gamma), e); frames(w, 2)
     @test !K.has_tab(e, beta) && K.has_tab(e, gamma)
-    @test K.tab_at(e, gamma) === tabB && tabB.path == FSPath(gamma)
+    @test K.tab_at(e, gamma) === tabB && tabB.path == FSPath(gamma) && K.agent_mode(e)
     @test K.agent_pane(e) === paneB && paneB.session === sB && K.running(sB)
 
     # Next message continues on the same session and tells it about gamma.md
@@ -144,7 +148,7 @@ try
     # Renaming gamma.md -> delta.md preserves the Tab and its session
     K.move!(e, gamma, delta); frames(w, 2)
     @test !K.has_tab(e, gamma) && K.has_tab(e, delta)
-    @test K.tab_at(e, delta) === tabB && tabB.path == FSPath(delta)
+    @test K.tab_at(e, delta) === tabB && tabB.path == FSPath(delta) && K.agent_shows(e)
     @test K.agent_pane(e) === paneB && paneB.session === sB && K.running(sB)
   end
 
@@ -194,8 +198,10 @@ try
     @test until(() -> !K.running(sB))
     @test K.running(sA)
 
-    # Close active tab epsilon via close_file! (⌘W)
+    # Close active tab epsilon via close_file! (⌘W). A new tab starts out of agent mode.
     K.open!(e, epsilon); frames(w, 2)
+    @test !K.agent_mode(e)
+    K.agent_mode!(e); frames(w, 2)
     paneC = K.agent_pane(e)
     paneC.field.buf.lines = ["Hello epsilon"]
     K.send_words!(paneC)
@@ -209,6 +215,7 @@ try
 
     # Trashing zeta ends only zeta's session
     K.open!(e, zeta); frames(w, 2)
+    K.agent_mode!(e); frames(w, 2)
     paneD = K.agent_pane(e)
     paneD.field.buf.lines = ["Hello zeta"]
     K.send_words!(paneD)
@@ -221,9 +228,16 @@ try
     @test K.running(sA)
   end
 
-  @testset "Leaving agent mode from a different tab restores window size, and hidden pane popups/focus close" begin
+  @testset "Each tab is in agent mode on its own: a change of tab keeps the window's size, and closes the hidden pane's popups and focus" begin
     K.choose_tab!(e, alpha); frames(w, 2)
+    @test K.agent_shows(e)
+    wide = w.size[1]
+    @test wide > 900px
     K.open!(e, eta); frames(w, 2)
+    @test !K.agent_mode(e) && !K.agent_shows(e) && w.size[1] == wide && !K.state_of(e, K.AgentMode).shown
+    # Eta goes into agent mode too. The window is wide for alpha already, so it stays as it is.
+    K.agent_mode!(e); frames(w, 2)
+    @test K.agent_shows(e) && w.size[1] == wide
     # Open agent menu popup on eta's pane, then switch to alpha
     paneE = K.agent_pane(e)
     K.focus(paneE.field)
@@ -233,25 +247,34 @@ try
     @test w.focus !== paneE.field
     @test !any(q -> q.key == K.AGENT_MENU, K.popups(w))
 
-    # Leave agent mode from alpha (back to 900px), re-enter on alpha, switch to eta, leave on eta
+    # Alpha leaves agent mode. Eta is still in it, so the window keeps its size, and eta shows its agent again.
+    K.agent_mode!(e); frames(w, 3)
+    @test !K.agent_mode(e) && !K.agent_shows(e) && w.size[1] == wide && K.tab_at(e, eta).agent_mode
+    K.choose_tab!(e, eta); frames(w, 2)
+    @test K.agent_shows(e) && K.agent_pane(e) === paneE
+    # The last tab in agent mode leaves it, and the window goes back to its size before agent mode
     K.agent_mode!(e); frames(w, 3)
     @test !K.agent_mode(e) && w.size[1] == 900px
+    @test !any(t -> t.agent_mode, K.all_tabs(e))
+    # The first tab to go into agent mode widens the window again, and the change of tab doesn't narrow it
     K.agent_mode!(e); frames(w, 3)
     @test K.agent_mode(e) && w.size[1] > 900px
+    K.choose_tab!(e, alpha); frames(w, 2)
+    @test !K.agent_shows(e) && w.size[1] > 900px
     K.choose_tab!(e, eta); frames(w, 2)
     K.agent_mode!(e); frames(w, 3)
     @test !K.agent_mode(e) && w.size[1] == 900px
   end
 
-  @testset "⌘T New Tab promotes its Tab and session when a file is chosen, and closes if dismissed" begin
-    K.agent_mode!(e); frames(w, 3)
+  @testset "⌘T New Tab promotes its Tab, agent mode and session when a file is chosen, and closes if dismissed" begin
     # ⌘T on a file opens its folder in a new tab (see tabs_test). A window with no file, or a web page, gets an
     # empty New Tab, with no folder in it.
     K.show_no_file!(e)
     K.new_tab!(e); frames(w, 2)
-    @test K.new_tab(e)
+    @test K.new_tab(e) && !K.agent_mode(e)
+    K.agent_mode!(e); frames(w, 3)
     nt = K.active_tab(e)
-    @test nt isa K.Tab && nt.path === nothing
+    @test nt isa K.Tab && nt.path === nothing && nt.agent_mode && K.agent_mode(e)
     nt_pane = K.agent_pane(e)
     @test nt.agent === nt_pane
     nt_pane.field.buf.lines = ["Hello from new tab"]
@@ -262,12 +285,13 @@ try
 
     # Opening theta.md promotes the New Tab into tabs(e)
     K.open!(e, theta); frames(w, 2)
-    @test !K.new_tab(e) && K.tab_at(e, theta) === nt && nt.path == FSPath(theta)
+    @test !K.new_tab(e) && K.tab_at(e, theta) === nt && nt.path == FSPath(theta) && K.agent_shows(e)
     @test K.agent_pane(e) === nt_pane && nt_pane.session === sNT && K.running(sNT)
 
     # Dismissing an unused New Tab closes its session immediately
     K.show_no_file!(e)
     K.new_tab!(e); frames(w, 2)
+    K.agent_mode!(e); frames(w, 2)
     nt2_pane = K.agent_pane(e)
     nt2_pane.field.buf.lines = ["Hello unused new tab"]
     K.send_words!(nt2_pane)

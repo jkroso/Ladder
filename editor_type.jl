@@ -902,10 +902,16 @@ it keeps between frames. `follow` is true while the newest words stay in sight.
   stamp::Float64 = 0.0         # when the file last changed, as Ladder read it or wrote it
 end
 
-"An open tab in a window: its address (`FSPath` for a local file or folder, `URI` for a web page, or `nothing` for a new tab), and its agent mode pane once created"
+"""
+An open tab in a window: its address (`FSPath` for a local file or folder,
+`URI` for a web page, or `nothing` for a new tab), its agent mode pane once
+created, and whether it's in agent mode. Each tab is in agent mode or not on
+its own: see `agent_mode`.
+"""
 @def mutable struct Tab
   path::Union{Nothing,FSPath,URI} = nothing
   agent::Union{Nothing,AgentPane} = nothing
+  agent_mode::Bool = false
 end
 
 "The typed address for a tab: `nothing` for \"\", `URI` for an http(s) URL, or `FSPath` for a local path"

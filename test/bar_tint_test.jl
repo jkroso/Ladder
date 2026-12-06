@@ -283,8 +283,12 @@ end
   K.state_of(e, K.RightSlide).slid = (0.0, 0.0)
   frames(3)
   @test K.card_high(e)
-  # A page of Markdown has its card near the window's top, with the file's name on the card
+  # A page of Markdown has its card near the window's top, with the file's name on the card. Its tab goes into agent mode
+  # on its own.
   K.open!(e, notes)
+  frames()
+  @test !K.agent_shows(e)
+  K.agent_mode!(e)
   frames()
   @test !K.name_on_pane(e) && rect(e.nodes[:page_card]).top == K.PAGE_CARD_GAP
   @test K.bar_inks(e)[2] === nothing

@@ -54,7 +54,7 @@ export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom,
        PageGlide, read_at, read_from, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
        line_depth, outline_points, point_along, scroll_place, glide_target, set_scroll!, glide_page!, page_glide_tick!,
        outline_follows!, outline_shows,
-       widen_for_agent!, narrow_from_agent!, agent_mode!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
+       widen_for_agent!, narrow_from_agent!, agent_mode!, mode_shown!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
        TALK_MARK, chats, pane_wide, pane_context, talk_mark, talk_body, talk_part, talk_parts,
        talk_text, read_talk, load_talk!, chat_part, TALK_SLIDE, TalkRoom, said_nothing, talk_page,
        talk_greeting, chat_tick!, close_chats!, new_agent_session!, agent_dir, Recall, said_file,
@@ -2694,39 +2694,63 @@ end
 
 """
 Show an agent's session at the left of the page and the page's outline at
-its right, in a wider window, with the page between them on a card. A page
-of a kind that has no outline, like a design, has nothing at its right. Run it
-again to put the window back as it was. The sessions stay, for the next time.
+its right, with the page between them on a card. A page of a kind that has
+no outline, like a design, has nothing at its right. Run it again to show
+the page as usual. The session stays, for the next time.
+
+Only the tab that shows goes into agent mode, or out of it: each tab has its
+own agent and its own mode, so one tab can show its agent while the next
+shows its page as usual. The window grows wider for the agent when the first
+of its tabs goes into agent mode, and goes back as it was when the last one
+leaves it. A change of tab never changes the window's size: see `mode_shown!`.
 """
 agent_mode!(e) = begin
   e = top_editor(e)
-  p = agent_pane(e)
   w = window_of(e)
   mode = state_of(e, AgentMode)
-  if agent_mode(e)
-    mode.on = false
-    see_through!(e, w, false)
-    narrow_from_agent!(e, w)
-    mode.grew = nothing   # the room that the window grew by for the sidebar stays with the sidebar: see `sidebar_room!`
-    e.slid = 0.0   # the sidebar is where it was at once
-    focus(e)
-  else
-    e.slid = 0.0
-    side_was = side_w(e)   # the sidebar stays as it is, open or closed: only you show it and hide it
-    mode.was = (;)
-    mode.on = true
+  t = active_tab(e)
+  on = !agent_mode(e)
+  alone = !others_in_agent_mode(e)   # no other tab of the window is in agent mode
+  e.slid = 0.0                       # the sidebar is where it was at once
+  side_was = side_w(e)               # the sidebar stays as it is, open or closed: only you show it and hide it
+  t === nothing ? (mode.on = on) : (t.agent_mode = on)
+  if on
     state_of(e, CardDragged).dragged = false   # the agent's pane opens at its own width: see `page_card_wide`
-    widen_for_agent!(e, w, side_was)
-    see_through!(e, w, GLASS_ALPHA < 1)
+    if alone
+      mode.was = (;)
+      widen_for_agent!(e, w, side_was)
+    end
+    p = agent_pane(e)
     p.field === nothing && pane_field!(p)
     focus(p.field)
+  else
+    alone && (narrow_from_agent!(e, w); mode.was = nothing)
+    focus(e)
   end
+  mode_shown!(e)
+  nothing
+end
+add_command!(agent_mode!, title="Show the agent of this tab at the left of its page and the page's outline at its right. Again shows the page as usual. Each tab has its own.", keys="cmd+shift+a")
+works_here(e, ::Val{:agent_mode}) = agent_mode(e) || !nofile(e)
+
+"""
+Put the window of `e` in step with the agent mode of the tab that shows, when
+that changed since the last frame: a change of tab, or the command Agent
+Mode. The window keeps its size, and the sidebar is where it was at once.
+"""
+mode_shown!(e) = begin
+  mode = state_of(e, AgentMode)
+  on = agent_mode(e)
+  on == mode.shown && return nothing
+  mode.shown = on
+  on || (mode.grew = nothing)   # the room that the window grew by for the sidebar stays with the sidebar: see `sidebar_room!`
+  e.slid = 0.0
+  see_through!(e, window_of(e), on && GLASS_ALPHA < 1)
   empty!(e.flows)   # the page's text is as wide as its new place allows
   redraw_in!(e, SOON)
   nothing
 end
-add_command!(agent_mode!, title="Show an agent's session at the left of the page and the page's outline at its right, in a wider window. Again puts the window back.", keys="cmd+shift+a")
-works_here(e, ::Val{:agent_mode}) = agent_mode(e) || !nofile(e)
+each_frame!(mode_shown!)
 "End the session of agent mode. Your next words there start a new one."
 end_agent_session!(e) = (new_session!(agent_pane(top_editor(e))); nothing)
 add_command!(end_agent_session!, title="End the session of agent mode. Your next words there start a new one.")

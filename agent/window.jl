@@ -4,6 +4,8 @@
 # the page's outline at its right. The window grows wider to make room for
 # the two, and the page shows between them on a card with round corners, in
 # the shape of a sheet of paper. The command again puts the window back.
+# Each tab is in agent mode or not on its own, with its own agent: see
+# `agent_mode`. The window keeps its size as you change tabs.
 #
 # The session is a talk with Claude Code. What you type at the foot of the
 # agent's pane goes to the agent, and what the agent says shows over it as a
@@ -54,7 +56,7 @@ export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_h
        PAGE_CARD_NARROWEST, PAGE_CARD_CHOSEN, PANE_X, PANE_LEFT, SEND_GROWS, SEND_ROOM, REPLY_SIZE,
        REPLY_NAME, reply_page, OutlinePane, OutlineRow, PageCard, CardEdge, PaneButton, PaneSlot,
        current_agent_pane, agent_pane, agent_panes,
-       agent_mode, agent_shows, outline_room, menu_room, agent_wide, page_card_wide, page_card_setting, page_shape_wide,
+       agent_mode, ShownTab, shown_tab, others_in_agent_mode, agent_shows, outline_room, menu_room, agent_wide, page_card_wide, page_card_setting, page_shape_wide,
        page_card!, page_card_span, page_card_round, glass_colour, glass, on_glass, PANE_COLOURS, PAGE_KEPT, colours_over,
        pane_dark, over_colours!, with_colours, with_pane_colours, PaneColours, ColourMark, pane_mark,
        agent_body, GLASS_ALPHA, GLASS_BLUR, see_through, SURFACE_OPACITY, see_through!, glass_window!,
@@ -138,11 +140,18 @@ shows, which `pane_foot` makes on each frame.
 end
 describe(s::PaneSlot) = s.inside
 
-"What a window keeps of agent mode: whether it's in it, a fallback pane when no tab shows, window geometry before agent mode, the room that the mode gives and takes, and the glass behind its panes"
+"""
+What a window keeps of agent mode: whether it's in it while no tab shows, a
+fallback pane for then, how the window was before agent mode, the room that
+the mode gives and takes, and the glass behind its panes. Each tab is in
+agent mode or not on its own (`Tab.agent_mode`), so `shown` says whether the
+window was last put in step with a tab in agent mode: see `mode_shown!`.
+"""
 @def mutable struct AgentMode
-  on::Bool = false                                           # the window is in agent mode
+  on::Bool = false                                           # the window is in agent mode while no tab shows (e.g. untabbed / no-file)
+  shown::Bool = false                                        # the window was last put in step with agent mode: see `mode_shown!`
   pane::Union{Nothing,AgentPane} = nothing                   # fallback pane while no tab shows (e.g. untabbed / no-file)
-  was::Any = nothing                                         # how the window was before agent mode, to put it back
+  was::Any = nothing                                         # how the window was before agent mode started in one of its tabs, to put it back when the last tab leaves it
   menu_room::px = 0px                                        # how much of the agent's pane the side menu covers: see `menu_room`
   grew::Union{Nothing,NamedTuple{(:grew, :moved)}} = nothing   # how much wider the window grew for the sidebar, and how far it moved: see `sidebar_room!`
   see_through::Bool = false                                  # the window is see-through behind its panes
@@ -181,8 +190,47 @@ agent_panes(e) = begin
   out
 end
 
-"True while the window of `e` is in agent mode"
-agent_mode(e) = state_of(e, AgentMode).on
+"""
+True while the tab that shows in the window of `e` is in agent mode. Each tab
+is in it or not on its own, so one tab can show its agent's pane while
+another shows its page as usual. While no tab shows, the window keeps it. An
+editor inside another, like a part of another page, is never in agent mode.
+"""
+agent_mode(e) = begin
+  hosted(e) === nothing || return false
+  t = shown_tab(e)
+  t === nothing ? state_of(e, AgentMode).on : t.agent_mode
+end
+
+"""
+The tab that showed in a window when `shown_tab` last looked, and what it
+looked at: the page's buffer and path, and how many tabs were open, a new
+tab too. Layout asks `agent_mode` many times in each frame, and `active_tab`
+compares addresses, which takes about 10µs for each tab.
+"""
+@def mutable struct ShownTab
+  buf::Any = nothing
+  path::Any = nothing
+  count::Int = -1
+  tab::Union{Nothing,Tab} = nothing
+end
+
+"""
+The tab that shows in the window of `e`, as `active_tab` gives it, kept from
+the last time while the same page shows with the same number of tabs and the
+tab is still open. Another page, a new name, and a tab that opens or closes
+make it look again.
+"""
+shown_tab(e) = begin
+  s = state_of(e, ShownTab)
+  ts = all_tabs(e)
+  s.buf === e.buf && s.path === e.buf.path && s.count == length(ts) && (s.tab === nothing || any(t -> t === s.tab, ts)) && return s.tab
+  s.buf, s.path, s.count, s.tab = e.buf, e.buf.path, length(ts), active_tab(e)
+  s.tab
+end
+
+"True while a tab of the window of `e` other than the one that shows is in agent mode"
+others_in_agent_mode(e) = (t = shown_tab(e); any(o -> o !== t && o.agent_mode, all_tabs(e)))
 
 "True while the window of `e` shows the agent's pane, the page's card and the outline. Something that fills the window, slides and a page shown as an app have it all."
 agent_shows(e) = agent_mode(e) && lowered(e) === nothing && !as_app(e) && slideshow(e) === nothing
