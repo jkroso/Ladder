@@ -14,8 +14,9 @@
 # ladder, which goes up and down those levels. At the highest level it's a
 # plain ladder. Under it, a rung of the ladder is coloured, to say how far
 # down the window is: the lower the level, the lower the rung, and at the
-# lowest level it's the bottom rung. The rung of the part under the caret is a
-# hollow one while that part is under the view. A click on the ladder goes down a level
+# lowest level it's the bottom rung. While the part under the caret is under
+# the view, two rungs are coloured: the view's, even at the highest level, and
+# that part's. A click on the ladder goes down a level
 # from the highest, and up to the highest from any other, and ⌘E does too. On a
 # page, the level that it goes down to is that of the part under the caret alone.
 # While a takeoff, a schedule or a sketch fills the window, the click goes
@@ -79,8 +80,9 @@ has them, so nothing moves as it opens. The rails run on `RAIL_END` past the
 top rung and the bottom rung. Under the highest level, the rung of the level
 that the window is at is coloured, as the menu colours the rung of that
 level: see `level_rung`. At the highest level none is. While the part
-under the caret is at a level under the window's, the rung of its level is
-hollow: see `caret_level`. The rungs are all the
+under the caret is at a level under the window's, two rungs are coloured: the
+window's, even at the highest level, and the rung of that part's level. See
+`caret_level`. The rungs are all the
 same width, as a level that shows in more than one way has its tags in the
 menu only.
 """
@@ -88,11 +90,12 @@ level_picture(m::Mode) = begin
   e = editor(m)
   tall = mode_tall(m)
   at, c = level(e), caret_level(e)
-  now = at < length(levels(e)) ? level_rung(e) : 0
-  part = c !== nothing && c < at ? level_rung(e, c) : 0
+  two = c !== nothing && c < at
+  now = at < length(levels(e)) || two ? level_rung(e) : 0
+  part = two ? level_rung(e, c) : 0
   ladder = Stack(width(MODE_W), height(tall), Alignment.Center, name="Ladder",
     Box(width(MODE_W), height((RUNGS - 1) * RUNG_GAP + 2RAIL_END), rails(colours.dim)),
-    (rung_line(r == now, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP, hollow=r == part) for r in 1:RUNGS)...)
+    (rung_line(r == now || r == part, (r - (RUNGS + 1) ÷ 2) * RUNG_GAP, name=r == part ? "Caret rung" : r == now ? "Rung" : "") for r in 1:RUNGS)...)
   Box(width(MODE_W), height(tall), radius(6px), Alignment.Center, background(ishovered(m) ? colours.hover : clear),
       name=low(e) ? "Plain text" : "Rich text", ladder)
 end
@@ -106,14 +109,12 @@ const RAIL_END = 2px   # how far the rails run on past the rungs at the ends of 
 A rung of the ladder, `y` under the middle of the room that it's in. It's as
 wide as the rails are apart, from the outside of one to the outside of the
 other. It's 1 high, in the colour of the rails, or darker while `over`, the
-mouse is over its row. The rung of the window's level, `lit`, is 2 high, in
-the accent colour. The rung of the level of the part under the caret is
-`hollow` while that part is under the window's level: 4 high, with a line of
-the accent colour round it and nothing in it.
+mouse is over its row. A coloured rung, `lit`, is 2 high, in the accent
+colour: the rung of the window's level, and the rung of the level of the part
+under the caret. Its `name` says which, for tests.
 """
-rung_line(lit, y=0px; over=false, hollow=false) =
-  hollow ? Box(width(8px), height(4px), offset_y=y, name="Caret rung", radius(1px), border(1px, :solid, colours.accent)) :
-  Box(width(8px), height(lit ? 2px : 1px), offset_y=y, name=lit ? "Rung" : "",
+rung_line(lit, y=0px; over=false, name=lit ? "Rung" : "") =
+  Box(width(8px), height(lit ? 2px : 1px), offset_y=y, name=name,
       background(lit ? colours.accent : over ? colours.ink : colours.dim))
 
 """
@@ -811,7 +812,7 @@ the picture with more under it. The ladder has the fine lines of the
 picture's, and its rails are where the picture's are. The tag of the window's level is filled with the accent
 colour, with its name in the medium weight, and its rung is coloured. The
 tag of the level of the part under the caret has a line round it, and its
-rung is hollow while that part is under the window's level: see `caret_level`. The
+rung is coloured too: see `caret_level`. The
 mouse over a row makes its name and its rung darker, and its tag too.
 """
 describe(s::Stop) = ladder_colours(editor(s)) do
@@ -835,7 +836,7 @@ describe(s::Stop) = ladder_colours(editor(s)) do
   between = Any[k * RUNG_GAP for k in (s.level == n ? -past : -most):(s.level == 1 ? past : most) if k != 0]
   rung = Stack(width(MODE_W), height(tall), Alignment.Center,
     Box(width(MODE_W), height(tall), padding(above, 0px, below, 0px), rails(colours.dim)),
-    (rung_line(false, y) for y in between)..., rung_line(here, over=over, hollow=part && !here))
+    (rung_line(false, y) for y in between)..., rung_line(here || part, over=over, name=here ? "Rung" : part ? "Caret rung" : ""))
   link() = Box(width(TAG_LINK), height(1px), background(colours.line))
   tags = many ? Iterators.flatten((w, link()) for w in reverse(s.ways)) : (level_tag(only(names), here, over, ring=part), link())
   # The top row lies on the top bar. The words of the bar would show in the gaps between its tags, so the tags of a

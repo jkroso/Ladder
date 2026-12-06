@@ -56,7 +56,7 @@ box_names(node, out=String[]) = begin
   foreach(n -> box_names(n, out), node.children)
   out
 end
-"True when a rung of the ladder in the top bar is coloured, as one is under the highest level"
+"True when the rung of the window's level is coloured in the ladder in the top bar, as it is under the highest level, and while the part under the caret is under the window's level"
 marked() = "Rung" in box_names(K.level_picture(e.nodes[:mode]))
 
 "The part of the schedule that takes the keys"
@@ -124,8 +124,8 @@ end
   s, t = span()
   K.move!(e, (1, 0), false)
   K.plain!(e, true); frames()
-  # Only the part under the caret is down, so the rung of its level is hollow, and none is coloured
-  @test "Caret rung" in box_names(K.level_picture(e.nodes[:mode])) && !marked() && !astext()
+  # Only the part under the caret is down, so two rungs are coloured: the window's, at the top, and the rung of that part's level
+  @test "Caret rung" in box_names(K.level_picture(e.nodes[:mode])) && marked() && !astext()
   # The window shows graphics, so the bar shows the ladder, and going down shows the schedule's lines
   K.full!(v, true); frames()
   @test e.plain && !marked()

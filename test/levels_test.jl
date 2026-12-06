@@ -117,11 +117,13 @@ filled(i) = isempty(stop(i).ways) ? named(K.describe(stop(i)), "Tag").background
 ringed(i, k) = named(K.describe(tag(i, k)), "Tag").shadow.spread > 0px
 "True when a tag in the row of level `i` has the ring round it"
 ringed(i) = isempty(stop(i).ways) ? named(K.describe(stop(i)), "Tag").shadow.spread > 0px : any(k -> ringed(i, k), eachindex(stop(i).ways))
-"The rung of the ladder in the top bar that's hollow, counted from the top, or nothing when none is: the rung of the level of the part under the caret, while that part is under the view"
-hollow() = begin
+"The coloured rung of the ladder in the top bar that's for the part under the caret, counted from the top, or nothing when none is: there's one while that part is under the view"
+caret_rung() = begin
   laid = K.describe(K.describe(mode()), (K.MODE_W, 28px))
-  findfirst(last, sort([(r.top + r.height / 2 - laid.top, r.height == 4px) for r in laid_all(laid) if r isa K.ConcreteRect && r.width == 8px]))
+  findfirst(last, sort([(r.top + r.height / 2 - laid.top, r.from.name == "Caret rung") for r in laid_all(laid) if r isa K.ConcreteRect && r.width == 8px]))
 end
+"The rungs of the ladder in the top bar that are coloured, counted from the top"
+lit() = findall(last.(picture()))
 "Press the right button of the mouse at `place`, and let it go"
 right(place) = (at(place); w.keys |= Keys.mouse_right; onkey(w, KeyPress{Keys.mouse_right}(0, w)); w.keys ⊻= Keys.mouse_right; onkey(w, KeyRelease{Keys.mouse_right}(0, w)); frames())
 "The rung of the ladder in the top bar that's coloured, counted from the top, or nothing when none is"
@@ -146,7 +148,7 @@ before() = rect(e.nodes[:levels_test])
   # The view and the part under the caret are both at the highest level
   @test K.levels(e) == K.MD_LEVELS && K.level(e) == 3 && K.caret_level(e) == 3 && !K.low(e)
   # At the highest level, no rung of the ladder is coloured
-  @test rung() === nothing && hollow() === nothing
+  @test rung() === nothing && caret_rung() === nothing && isempty(lit())
   # The file's bytes show in two ways, but the bottom rung of the ladder is as wide as the others
   @test even_rungs()
   m, b = place(rect(mode())), place(before())
@@ -201,16 +203,16 @@ before() = rect(e.nodes[:levels_test])
   click(middle(m))
   @test e.plain && e.buf.view == :markdown && K.level(e) == 3 && K.caret_level(e) == 2 && K.low(e) && w.focus === e
   @test slider() === l   # the mouse is still over it
-  # The view's tag is still the filled one, and no rung is coloured. The ring is round the tag of the text, and the
-  # rung of the text is hollow: the middle rung of the ladder, as the text is the middle level of three.
-  @test icon() == "ladder" && rung() === nothing && hollow() == 3 == K.level_rung(e, 2)
+  # The view's tag is still the filled one, and the ring is round the tag of the text. Two levels are chosen, so two
+  # rungs are coloured: the top one, for the view, and the middle one, for the text, as it's the middle level of three.
+  @test icon() == "ladder" && rung() == 1 && caret_rung() == 3 == K.level_rung(e, 2) && lit() == [1, 3]
   @test filled(3) && !filled(2) && ringed(2) && !ringed(3) && !ringed(1)
   shot("levels-page-caret.png")
   @test K.stop_tip(e, 3) == "The part with the caret shows its text. A click shows it as graphics again  ⌘E"
   @test K.tip(mode()) == "Show the part with the caret as graphics again  ⌘E"
   @test K.stop_tip(e, 2) == "The part with the caret shows its text. A click goes down a level, to the file's text"
   click(middle(m))
-  @test !e.plain && K.level(e) == 3 && K.caret_level(e) == 3 && hollow() === nothing && ringed(3)
+  @test !e.plain && K.level(e) == 3 && K.caret_level(e) == 3 && isempty(lit()) && ringed(3)
   # A right click on the row of the text takes only the part under the caret there. Another does nothing, since it's there.
   right(middle(rect(stop(2))))
   @test e.plain && e.buf.view == :markdown && K.level(e) == 3 && K.caret_level(e) == 2 && w.focus === e
@@ -250,8 +252,8 @@ end
   # The part under the caret went down with the view.
   @test e.buf === b && b.view == :text && K.level(e) == 2 && K.caret_level(e) == 2 && K.numbered(b) && K.levels(e) == K.MD_LEVELS
   @test b.lines == ["# Files", "", "Some **bold** words.", ""] && b.caret == (3, 2) && K.writes(b) && !K.dirty(b)
-  # One level down of three, so the middle rung of the ladder is coloured, and none is hollow. The tag of the text is filled, with the ring round it.
-  @test icon() == "ladder" && rung() == 3 && hollow() === nothing && filled(2) && !any(filled, (1, 3)) && ringed(2) && !ringed(3)
+  # One level down of three, so the middle rung of the ladder is coloured, and no other. The tag of the text is filled, with the ring round it.
+  @test icon() == "ladder" && rung() == 3 && caret_rung() === nothing && lit() == [3] && filled(2) && !any(filled, (1, 3)) && ringed(2) && !ringed(3)
   @test K.stop_tip(e, 2) == "The window shows the file's text"
   # ⌘E goes up to the graphics from any level under them
   @test K.stop_tip(e, 3) == "Go up a level, to the graphics that the text makes  ⌘E" == K.tip(mode())
