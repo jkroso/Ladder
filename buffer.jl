@@ -460,7 +460,7 @@ end
 The other selections, when there are several at once. ⌘D on a word that's
 selected adds the next place that has the word. What's typed then goes in at
 each of them. They last until the caret moves, or the text changes, in a way
-that isn't done at each of them: a click, ↑, undo, a change from outside.
+that isn't done at each of them: a click, ⌘↑, undo, a change from outside.
 """
 others(b::Buffer) = begin
   isempty(b.others) && return b.others

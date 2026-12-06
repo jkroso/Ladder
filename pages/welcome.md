@@ -134,6 +134,7 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 | ⌘⇧. | Shows the hidden and ignored files in the list of files, or leaves them out again |
 | ⌘Z and ⌘⇧Z | Undo and redo |
 | ⌥← and ⌥→ | Move the caret a word at a time |
+| ⌃⇧↑ and ⌃⇧↓ | Add a caret on the line above or below each caret. What you type then goes in at every caret, and ←, →, ↑, ↓, ⌘←, ⌘→ and ⌫ work at each of them. With some text of a line selected, the next line gets the same selection. Esc leaves the one caret that you started with. |
 | ⌘+ and ⌘- | Make the text bigger and smaller. ⌘0 puts it back to the size it started at. |
 
 Click a cell and type. Tab goes to the next cell and Return goes down a row. Both add a row when they reach the end of the table.

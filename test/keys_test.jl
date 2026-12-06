@@ -327,7 +327,7 @@ end
   caret!(e, w, 1, 0)
   key(w, Keys.d, cmd); key(w, Keys.d, cmd)
   @test length(K.others(b)) == 1
-  key(w, Keys.down)
+  key(w, Keys.down, cmd)
   @test isempty(K.others(b))
   # Return starts a new line at each of them, and the ones after it move down
   caret!(e, w, 1, 0)

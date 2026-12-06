@@ -57,6 +57,7 @@ export ADDED_ORDER, AT_EACH, AgentChoice, BUILDING_APP, BUNDLES, Bundle, COMMAND
        COMMENT_MARKS, Colours, FIELD_KEYS, HOLDS, InsertKind, KEY_NAMES, KEY_OF, KEY_ROW_H,
        KEY_SIGNS, KeyList, KeyReset, KeyRow, PAGE_NAMES, SETTINGS_FOLDERS, Shortcut, Stroke,
        TAB_ORDINALS, TYPING_KEYS, TabCommand, add_insert!, bundle!, bundle_keys, caps, caret_number,
+       add_carets!, caret_beside, caret_line!, CaretGoals,
        caret_page!, caret_step!, caret_value, caret_word, clashes, command!, command_here,
        duplicate_lines!, erase_back!, erase_line_end!, erase_next!, erase_start!, findfirst_here,
        follow_lines!, in_order!, insert_block!, key_asking, key_bindings!, key_does!, keycap, keys!,
@@ -415,6 +416,100 @@ select_word!(e) = begin
   touch!(e)
 end
 
+"Where each caret tries to stay across the page while `add_carets!` adds carets, as ↑ and ↓ keep the one caret's place"
+@def mutable struct CaretGoals
+  at::Dict{Pos,px} = Dict{Pos,px}()
+  kept::Tuple{Pos,Pos,Int} = ((1, 0), (1, 0), -1)   # the main selection and the version of the text that `at` goes with
+end
+
+"""
+The place one line up or down the screen from `p`, where ↑ or ↓ takes a caret
+from there, or nothing when that needs a line that the page hasn't got.
+`goals` has where the caret at each place tries to stay across the page, and
+gets the new place's. The caret is left at `p`.
+"""
+caret_beside(e, goals::Dict{Pos,px}, p::Pos, by::Int) = begin
+  b = e.buf
+  version, redo = b.version, copy(b.redo)
+  b.anchor = b.caret = p
+  e.goal = get(goals, p, nothing)
+  q = settle(b, vertical(e, by), by)
+  if b.version != version
+    # ↓ under a table that ends the page starts a new line there. A caret is added only on a line that the page has.
+    restore!(b, pop!(b.undo))
+    b.redo = redo
+    return nothing
+  end
+  e.goal === nothing || (goals[p] = goals[q] = e.goal)
+  q
+end
+
+"""
+Add a caret one line up or down the screen from each caret, where ↑ or ↓
+takes it. What's typed then goes in at each of them. A line of the screen that
+has a caret gets no other, so a column of carets gets one more at its end. A
+selection within a line gets a selection of the same columns on the next line,
+where that line is long enough. A block that shows as one thing gets no caret.
+
+The new selection that's furthest that way is the main one, so the page shows
+it. The selection that was there first stays first in `others`, so Escape can
+go back to it.
+"""
+add_carets!(e, by::Int) = begin
+  b = e.buf
+  taken = [others(b); (b.anchor, b.caret)]
+  goals = state_of(e, CaretGoals)
+  goals.kept == (b.anchor, b.caret, b.version) || empty!(goals.at)
+  new = Tuple{Pos,Pos}[]
+  many = b.many
+  b.many = true   # the other selections stay while the caret is put in the place of each
+  try
+    row(p) = (b.anchor = b.caret = p; screen_edge(e, -1))
+    rows = Set(row(c) for (_, c) in taken)
+    for (a, c) in taken
+      q = caret_beside(e, goals.at, c, by)
+      (q === nothing || row(q) in rows || item(e, q[1]).content isa Live) && continue
+      from = a != c && a[1] == c[1] ? caret_beside(e, goals.at, a, by) : nothing
+      s = from !== nothing && from[1] == q[1] ? (from, q) : (q, q)
+      any(t -> clash(s, t), taken) || any(t -> clash(s, t), new) || (push!(new, s); push!(rows, row(q)))
+    end
+  finally
+    b.many = many
+    b.anchor, b.caret = last(taken)
+  end
+  if !isempty(new)
+    main = by < 0 ? argmin(last, new) : argmax(last, new)
+    b.others = [taken; filter(!=(main), new)]
+    b.anchor, b.caret = main
+  end
+  keep_others!(b)
+  goals.kept = (b.anchor, b.caret, b.version)
+  touch!(e)
+end
+
+"""
+Move the caret one line up or down the screen. With several carets, each of
+them moves, and each keeps its own place across the page, so a caret that
+crosses a short line comes back to its column on the next long one. Two carets
+that come to the same place, like the first line's start, are one.
+"""
+caret_line!(e, by::Int, select::Bool) = begin
+  e.by_step = true
+  b = e.buf
+  isempty(others(b)) && return move!(e, vertical(e, by), select; keep_goal=true, by)
+  goals = state_of(e, CaretGoals)
+  goals.kept == (b.anchor, b.caret, b.version) || empty!(goals.at)
+  new = Dict{Pos,px}()
+  each_selection!(e) do
+    e.goal = get(goals.at, b.caret, nothing)
+    move!(e, vertical(e, by), select; keep_goal=true, by)
+    e.goal === nothing || (new[b.caret] = e.goal)
+  end
+  goals.at, goals.kept = new, (b.anchor, b.caret, b.version)
+  e.goal = get(new, b.caret, nothing)   # with one caret again, ↑ and ↓ go on from the main caret's place
+  nothing
+end
+
 "What starts a comment in each language of code, by the language's name or the end of its file's name"
 const COMMENT_MARKS = Dict{String,String}(
   (lang => "#" for lang in ("jl", "julia", "ui", "py", "python", "rb", "ruby", "sh", "bash", "zsh", "fish", "toml", "yaml", "yml", "r", "perl", "pl", "make", "dockerfile"))...,
@@ -741,8 +836,8 @@ const COMMAND_GROUPS = with_added([
   "The caret" => [
     Command(:left, "Left", :move, "left", (e, w, select) -> (e.by_step = true; caret_step!(e, -1, select))),
     Command(:right, "Right", :move, "right", (e, w, select) -> (e.by_step = true; caret_step!(e, 1, select))),
-    Command(:up, "Up", :move, "up", (e, w, select) -> (e.by_step = true; move!(e, vertical(e, -1), select; keep_goal=true, by=-1))),
-    Command(:down, "Down", :move, "down", (e, w, select) -> (e.by_step = true; move!(e, vertical(e, 1), select; keep_goal=true, by=1))),
+    Command(:up, "Up", :move, "up", (e, w, select) -> caret_line!(e, -1, select)),
+    Command(:down, "Down", :move, "down", (e, w, select) -> caret_line!(e, 1, select)),
     Command(:word_left, "To the word before", :move, "opt+left", (e, w, select) -> (e.by_step = true; move!(e, word_step(e.buf, e.buf.caret, -1), select; by=-1))),
     Command(:word_right, "To the next word", :move, "opt+right", (e, w, select) -> (e.by_step = true; move!(e, word_step(e.buf, e.buf.caret, 1), select; by=1))),
     Command(:line_start, "To the start of the line", :move, "cmd+left, home", (e, w, select) -> move!(e, screen_edge(e, -1), select; by=-1)),
@@ -750,7 +845,9 @@ const COMMAND_GROUPS = with_added([
     Command(:doc_start, "To the top of the page", :move, "cmd+up", (e, w, select) -> move!(e, (1, 0), select; by=-1)),
     Command(:doc_end, "To the bottom of the page", :move, "cmd+down", (e, w, select) -> move!(e, line_end(e.buf, length(e.buf.lines)), select; by=1)),
     Command(:page_up, "Up a screen", :move, "pageup", (e, w, select) -> caret_page!(e, -1, select)),
-    Command(:page_down, "Down a screen", :move, "pagedown", (e, w, select) -> caret_page!(e, 1, select))],
+    Command(:page_down, "Down a screen", :move, "pagedown", (e, w, select) -> caret_page!(e, 1, select)),
+    Command(:add_caret_above, "Add a caret on the line above each caret", :look, "ctrl+shift+up", (e, w, _) -> add_carets!(e, -1)),
+    Command(:add_caret_below, "Add a caret on the line below each caret", :look, "ctrl+shift+down", (e, w, _) -> add_carets!(e, 1))],
   "Deleting" => [
     Command(:erase_back, "Delete what's before the caret", :type, "backspace", (e, w, _) -> erase_back!(e)),
     Command(:erase, "Delete what's after the caret", :type, "delete", (e, w, _) -> erase_next!(e)),
@@ -793,7 +890,8 @@ const BUNDLES = [
   # ⌘P finds a project in every bundle, so printing has another key. The slides' key, ⌃⌘⇧P, is free in every bundle.
   "VS Code" => [
     :back => "ctrl+minus", :forward => "ctrl+shift+minus",
-    :line_up => "opt+up", :line_down => "opt+down", :duplicate_line => "opt+shift+down, opt+shift+up"],
+    :line_up => "opt+up", :line_down => "opt+down", :duplicate_line => "opt+shift+down, opt+shift+up",
+    :add_caret_above => "cmd+opt+up, ctrl+shift+up", :add_caret_below => "cmd+opt+down, ctrl+shift+down"],
   "Sublime Text" => [
     :back => "ctrl+minus", :forward => "ctrl+shift+minus",
     :sidebar => "cmd+k cmd+b, cmd+backslash", :redo => "cmd+shift+z, cmd+y",
@@ -891,7 +989,7 @@ command!(e, w, K) = begin
   (name, select)
 end
 
-"The commands that are done at each selection when there are several: the ones that go along a line, and the ones that delete"
+"The commands that are done at each selection when there are several: the ones that go along a line, and the ones that delete. ↑ and ↓ move each caret too: see `caret_line!`."
 const AT_EACH = Set([:left, :right, :word_left, :word_right, :line_start, :line_end, :bold, :italic, :value_up, :value_down,
                      :erase_back, :erase, :erase_word_back, :erase_word, :erase_line_start, :erase_line_end])
 
