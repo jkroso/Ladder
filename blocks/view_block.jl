@@ -539,6 +539,13 @@ end
 
 
 
+# What the block shows saves its own changes with the page, like the lines of a file that it lets you change
+before_save!(v::ViewBlock) = begin
+  had = get(v.parts, :embed, nothing)
+  had === nothing || had[2] === nothing || before_save!(had[2])
+  v
+end
+
 # When a link goes to another page, the block's line changes to say it. It changes once the view has read the line:
 # until then, the line is what the view goes by.
 block_tick!(v::ViewBlock) = begin
