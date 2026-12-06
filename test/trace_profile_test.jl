@@ -4,6 +4,8 @@
 
 @use Test: @test, @testset
 @use "../trace/profile" => P
+@use "../trace/julia_profile" => JP
+const StackFrame = Base.StackTraces.StackFrame
 
 const dir = mktempdir()
 
@@ -174,4 +176,63 @@ end
   @test !isempty(P.parse_cpuprofile("{not json").problem)
   @test !isempty(P.parse_chrome_trace("{\"hello\":1}").problem)
   @test !isempty(P.load_trace(joinpath(dir, "missing.cpuprofile")).problem)
+end
+
+@testset "Julia frame classification and C filtering" begin
+  sf_gc = StackFrame(:jl_gc_pool_alloc, Symbol("gc.c"), 120, nothing, true, false, UInt(0))
+  sf_disp = StackFrame(:jl_apply_generic, Symbol("gf.c"), 300, nothing, true, false, UInt(0))
+  sf_c = StackFrame(:sk_canvas_draw_rect, Symbol("sk_canvas.cpp"), 88, nothing, true, false, UInt(0))
+  sf_base = StackFrame(:sort!, Symbol("sort.jl"), 700, nothing, false, false, UInt(0))
+  sf_user = StackFrame(:my_layout, Symbol("/Users/jake/Desktop/JuliaLang/Ladder/page/layout.jl"), 42, nothing, false, false, UInt(0))
+
+  @test JP.classify_julia_frame(sf_gc) == P.FrameKind.gc
+  @test JP.classify_julia_frame(sf_disp) == P.FrameKind.dispatch
+  @test JP.classify_julia_frame(sf_c) == P.FrameKind.c
+  @test JP.classify_julia_frame(sf_base) == P.FrameKind.stdlib
+  @test JP.classify_julia_frame(sf_user) == P.FrameKind.user
+
+  # Synthetic Profile.fetch() buffer (leaf-to-root, 0-terminated, plus 0,0 metadata trailer)
+  lidict = Dict{UInt64,Vector{StackFrame}}(
+    UInt64(10) => [sf_user],
+    UInt64(20) => [sf_c],
+    UInt64(30) => [sf_gc],
+    UInt64(40) => [sf_disp],
+  )
+  raw = UInt[
+    30, 20, 10, 0,          # sample 1: user -> c -> gc
+    40, 10, 0,              # sample 2: user -> dispatch
+    20, 10, 0,              # sample 3: user -> c
+    20, 10, 0, 0, 1, 2, 0, 0, 0, 0,   # Julia 1.8+ metadata block after 0, 0
+  ]
+  td = JP.trace_from_profile(raw, lidict; source="synthetic")
+  @test isempty(td.problem)
+  @test td.total == 4.0
+  @test td.unit == :samples
+  s = P.trace_summary(td)
+  @test isapprox(s.gc_pct, 25.0; atol=0.1)
+  @test isapprox(s.dispatch_pct, 25.0; atol=0.1)
+
+  # Filtering C frames collapses sf_c while keeping gc, dispatch, and total mass
+  clean = P.filter_c_frames(td)
+  @test clean.total == 4.0
+  @test !any(f -> f.kind == P.FrameKind.c, clean.frames)
+  @test any(f -> f.kind == P.FrameKind.gc, clean.frames)
+  @test any(f -> f.kind == P.FrameKind.dispatch, clean.frames)
+end
+
+@testset "live profview and @profview capture" begin
+  work() = (acc = 0.0; for i in 1:400_000; acc += sin(Float64(i)) * cos(Float64(i)); end; acc)
+  res = JP.profview(work; delay=0.0005, label="trig loop")
+  @test res isa JP.ProfileResult
+  @test res.label == "trig loop"
+  @test res.duration_s > 0.0
+  @test res.data isa P.TraceData
+  @test res.samples >= 0
+  @test res.hotspots isa Vector{P.HotspotRow}
+
+  res2 = JP.@profview sum(sin, 1:200_000)
+  @test res2 isa JP.ProfileResult
+  @test !isempty(res2.label)
+  @test isfile(JP.resolve_source_path(joinpath(dir, "sample.folded")))
+  @test JP.resolve_source_path("sort.jl") !== nothing
 end
