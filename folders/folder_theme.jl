@@ -10,8 +10,8 @@
 # A window that shows a page or a folder in that folder, or in any folder in
 # it, has those colours, and so do its sidebar, its top bar and its panels.
 # The nearest folder with a theme of its own wins, so a folder in it can have
-# other colours. Everywhere else a window has the theme of the settings. The
-# settings window always has the theme of the settings, as its page is where
+# other colours. Everywhere else a window has the theme of the settings. A
+# page of the settings always has the theme of the settings, as it's where
 # you choose that theme.
 #
 # The menu of a folder has Theme, which writes that line or takes it away.
@@ -106,7 +106,7 @@ The folder whose theme the window of `e` has, with the theme, as
 `(folder, theme)`, or nothing when it has the theme of the settings.
 """
 window_theme(e) = begin
-  e.settings && return nothing
+  issettings(e) && return nothing
   s = state_of(e, ThemeLooked)
   key = (e.buf.path, e.buf.view, e.folder)
   if s.key != key || s.written != THEMES_WRITTEN[] || time() - s.at > 1

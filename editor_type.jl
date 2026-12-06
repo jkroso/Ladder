@@ -117,7 +117,6 @@ end
   weight::Int = 400                     # how heavy the page's text is: the Mac's number for a weight, like 300 for Light. 400 is Regular.
   zoom::Float64 = 1.0
   remember::Bool = false                # write the settings to a file when they change
-  settings::Bool = false                # this window opened to show the settings page
   plain::Bool = false                   # the part of the page with the caret shows its markup: plain text, and not rich text
   spelling::Bool = true                 # put a line of dots under each word that's spelt wrong
   updates::Bool = true                  # the app looks for a newer version of itself, and gets it, without being asked

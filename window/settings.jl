@@ -1,7 +1,7 @@
 # The settings: the table of them, the file that keeps them, and the window and the pages that show them
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus
 @use "../blocks/sheet" parts
 @use "../base" exports...
 @use "../term/terminal_view" exports...
@@ -19,7 +19,7 @@
 @use "./bar_hides" hide_bar! hiding_name
 @use "../folders/folder_theme" theme_here!
 
-export SETTINGS_DROP, SETTINGS_SIZE, adopt_settings!, pages_dir, settings_dir, settings_editor,
+export adopt_settings!, pages_dir, settings_dir, show_settings!,
        share_settings!, Setting, SETTINGS, SHARED, FOLLOWED, HIDINGS, on_unless_false, off_unless_true,
        one_of, number_within, weight_read, width_text, setting_named, read_setting!, read_kept!, kept_text,
        settings_text
@@ -28,14 +28,15 @@ export SETTINGS_DROP, SETTINGS_SIZE, adopt_settings!, pages_dir, settings_dir, s
 #
 # The settings are the page's colours, its font and the font's weight, the size
 # of its text, its width, how code
-# shows, the key bindings and how wide the sidebar is. ⌘, opens the settings in
-# a window of their own.
+# shows, the key bindings and how wide the sidebar is.
 # They're on the pages of one folder, each a Markdown file whose live blocks
-# change them. ⌘, shows the folder's main page, and that page has a link to
-# each of the others. These are pages like any other: the settings window
-# shows them as any window shows a page, and any window can show them. A
-# setting that changes in one window changes in every window. They are kept in
-# a file, so the next window opens with them.
+# change them. ⌘, shows the folder's main page in a tab of the window, and
+# that page has a link to each of the others. The pages of the settings share
+# that one tab: a link from one of them to another shows the other in the same
+# tab, and ⌘, shows the tab again with the page that it had. ⌘, on a page of
+# the settings closes their tab. These are pages like any other, and any window
+# can show them. A setting that changes in one window changes in every window.
+# They are kept in a file, so the next window opens with them.
 
 "The folder of Ladder's own pages. The built app changes it to the copies it writes out."
 const pages_dir = Ref(normpath(joinpath(@__DIR__, "..", "pages")))
@@ -46,42 +47,41 @@ settings_dir() = joinpath(pages_dir[], "settings")
 "Where the page of the settings is whose file is called `name`. Without a name, it's the main page, which ⌘, shows."
 settings_page(name="settings.md") = joinpath(settings_dir(), name)
 
-const SETTINGS_SIZE = (720px, 820px)   # of the settings window, when the window that asked for it is big enough
-const SETTINGS_DROP = 48px             # how far the settings window's top is below the top of the window that asked for it
+"""
+True when the page at `path` is a page of the settings: a page in the
+settings' folder, or in a folder that code added to `SETTINGS_FOLDERS`. With an
+editor, it's true when its window shows one.
+"""
+issettings(path::AbstractString) = (d = dirname(path); d == settings_dir() || d in values(SETTINGS_FOLDERS))
+issettings(e) = issettings(e.buf.path)
 
 """
-True when `e` is the editor of the settings window: the one that ⌘, opened,
-while it shows a page of the settings' folder. ⌘, closes that window, and a
-file that macOS asks for goes to another window. In every other way it's a
-window like any other.
-"""
-issettings(e) = e.settings && (dirname(e.buf.path) == settings_dir() || dirname(e.buf.path) in values(SETTINGS_FOLDERS))
-
-"The editor of the settings window, or nothing while that window isn't open"
-settings_editor() = (i = findfirst(issettings, editors); i === nothing ? nothing : editors[i])
-
-"""
-Show the settings page in a window of its own. With that window open already,
-bring it to the front. In the settings window itself, close it.
+Show the settings in the window of `e`, in their tab, or close their tab while
+a page of them shows: the tab under it shows, as ⌘W has it. See `show_settings!`.
 """
 toggle_settings!(e) = begin
-  by = window_of(e)
-  by === nothing && return e
-  issettings(e) && return (close(by); e)
-  s = settings_editor()
-  s === nothing || return (front!(window_of(s)); e)
-  s = build_editor(settings_page())
-  s.settings = true
-  clear_tabs!(s)   # the settings window has no tabs, and its first page got one before it was the settings window
-  same_settings!(s, e)
-  s.remember = e.remember
-  s.panel = false
-  # The window goes over the middle of the one that asked for it, a little below its top
-  wide, tall = SETTINGS_SIZE
-  tall = min(tall, max(400px, by.size[2] - 2SETTINGS_DROP))
-  at = (max(0px, by.position[1] + (by.size[1] - wide) / 2), by.position[2] + SETTINGS_DROP)
-  s.size = (wide, tall)
-  show_window!(window!(s, title="Settings", size=s.size, position=at), by)
+  e = top_editor(e)
+  issettings(e) ? close_file!(e) : show_settings!(e)
+  e
+end
+
+"""
+Show the page of the settings at `path` in the window of `e`, in the tab of
+the settings. With no tab of them open, they get one at the bottom of the
+tabs: see `add_tab!`. Without a path, the tab shows the page of the settings
+that it had, or the main page when there's no such tab. ⌘W or ⌘, on that tab
+then shows the page that showed before: see `opened_from!`.
+"""
+show_settings!(e, path=nothing) = begin
+  e = top_editor(e)
+  i = findfirst(t -> issettings(tab_path(t)), tabs(e))
+  path = something(path, i === nothing ? settings_page() : tab_path(tabs(e)[i]))
+  from = e.buf.path
+  if path != from
+    open!(e, path)
+    issettings(from) || opened_from!(e, path, from)
+  end
+  focus(e)
   e
 end
 

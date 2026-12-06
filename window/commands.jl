@@ -1382,7 +1382,7 @@ end
 const PAGE_NAMES = SyncDict{Symbol,Any}()
 "A key that code takes while a field of a live block has the keyboard: `f(e, w, K)` is true when it took the key `K`"
 const FIELD_KEYS = SyncDict{Symbol,Any}()
-"More folders whose pages show in the settings window as pages of the settings, each by a name"
+"More folders whose pages are pages of the settings, each by a name: they share the settings' tab. See `issettings`."
 const SETTINGS_FOLDERS = SyncDict{Symbol,String}()
 
 """
@@ -1433,8 +1433,7 @@ add_commands!("Files and windows", [
 const TabCommand = Union{(Val{Symbol(:tab_, n)} for n in 1:9)...}
 "The palette lists the command that shows a tab only while the window has that tab"
 works_here(e, ::V) where V<:TabCommand = length(tabs(top_editor(e))) >= parse(Int, String(V.parameters[1])[5:end])
-works_here(e, ::Val{:new_tab}) = !issettings(top_editor(e))
-works_here(e, ::Val{:tabs_list}) = (t = top_editor(e); !issettings(t) && !isempty(tabs(t)))
+works_here(e, ::Val{:tabs_list}) = !isempty(tabs(top_editor(e)))
 
 # --- commands that are functions ----------------------------------------------------------
 #
@@ -1465,7 +1464,7 @@ end
 "The folder that the window is in, and everywhere. The folder is the one whose theme the window has, or else the folder of its page."
 choices_for(::Type{ThemePlace}, e) = begin
   found = window_theme(e)
-  dir = found !== nothing ? found[1] : e.settings ? nothing : try theme_place(e) catch; nothing end
+  dir = found !== nothing ? found[1] : issettings(e) ? nothing : try theme_place(e) catch; nothing end
   dir === nothing ? [ThemePlace("")] : [ThemePlace(dir), ThemePlace("")]
 end
 chip_kind(::Type{ThemePlace}) = :choice

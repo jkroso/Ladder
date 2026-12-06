@@ -19,8 +19,8 @@ export LAST_FRONT, PLACE_FILE, keep_place!, place_editor, put_place!, quit_edito
 # The tabs of the files that were open in it are open again, but for those
 # whose files have gone. The sidebar lists the folder that it listed then, and
 # it stays closed until you open it. A window whose file and folder ⌘W closed was at the folder that
-# its sidebar listed. The settings window doesn't count: Ladder opens where
-# the last window in front of the others was.
+# its sidebar listed. Ladder opens where the last window in front of the
+# others was.
 #
 # Ladder reads the place when it opens, deletes it, and writes it again when it
 # quits. So a page that stops Ladder before it quits isn't where Ladder opens
@@ -34,7 +34,7 @@ export LAST_FRONT, PLACE_FILE, keep_place!, place_editor, put_place!, quit_edito
 "The file that keeps where Ladder was when it last quit. A test names a file of its own here."
 const PLACE_FILE = Ref(joinpath(homedir(), "Library", "Application Support", "Ladder", "place"))
 
-"The last window that was in front, of the windows that aren't the settings window, or nothing"
+"The last window that was in front, or nothing"
 const LAST_FRONT = Ref{Any}(nothing)
 
 """
@@ -102,7 +102,7 @@ end
 "Put the caret and the scroll of the window of `e` where they were at the place `p`, when it's a file that shows"
 put_place!(e, p) = (e.buf.path == p.path && !isdir(p.path) && go_place!(e, p); e)
 
-"The window whose place Ladder keeps when it quits: the last one that was in front, of those that aren't the settings window, or else `first`"
+"The window whose place Ladder keeps when it quits: the last one that was in front, or else `first`"
 quit_editor(first) = (f = LAST_FRONT[]; f isa Editor ? f : first)
 
 # The close, minimise and zoom buttons line up with the sidebar's button, in the middle of the top bar

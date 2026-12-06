@@ -121,7 +121,7 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 | ⌘⌥P | Prints the page, or saves it as a PDF |
 | ⌘⇧E | Saves the page as a page of HTML, for a website |
 | ⌘Return | Sends the page to an agent that waits for it |
-| ⌘, | Opens the settings in a window of their own. Press it again to close that window. |
+| ⌘, | Opens the settings in a tab. Press it again to close that tab and go back to your page. |
 | ⌘T | Opens a new tab on the folder of the page that shows. A page with no folder, like a web page, gets an empty tab and the file finder. |
 | ⌘⇧T | Makes a new terminal in the folder of the file that shows, and shows it |
 | ⌘⇧A | Shows an agent's session at the left of the page and the page's outline at its right. Press it again to put the window back. |
@@ -1758,7 +1758,7 @@ Right-click the page to cut, copy or paste. The menu's Insert item adds a new bl
 
 A file can start with front matter: lines like `title: Notes` between two lines of `---`. Ladder shows it as a block of its own, as at the top of this page. To see how many words a page has, press ⌘⇧P and run Word Count. It leaves out the front matter and the comments, and it also says how many characters the page has and how long it takes to read.
 
-Press ⌘, to open [the settings](settings/settings.md) in a window of their own: the colours, the font and its weight, the size of the text and the width of the page. A button there makes Ladder the app that opens your Markdown files. Links at the top of that page go to the other pages of the settings. [Code editor](settings/code-editor.md) has the settings for code: its font, its weight, its size, its indent, its line numbers and whether a long line wraps. [Terminal](settings/terminal.md) has the settings for a terminal, like the shape of its caret. [Key bindings](settings/key-bindings.md) has the keys of each command. There you can choose the keys of VS Code, Sublime Text or Emacs, or click a command and press the keys you want for it.
+Press ⌘, to open [the settings](settings/settings.md) in a tab: the colours, the font and its weight, the size of the text and the width of the page. A button there makes Ladder the app that opens your Markdown files. Links at the top of that page go to the other pages of the settings. [Code editor](settings/code-editor.md) has the settings for code: its font, its weight, its size, its indent, its line numbers and whether a long line wraps. [Terminal](settings/terminal.md) has the settings for a terminal, like the shape of its caret. [Key bindings](settings/key-bindings.md) has the keys of each command. There you can choose the keys of VS Code, Sublime Text or Emacs, or click a command and press the keys you want for it.
 
 The Ladder app updates itself. It gets a newer version while you work, and the new version takes the place of this one when you quit. A box at the end of the settings turns that off.
 

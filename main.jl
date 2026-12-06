@@ -225,13 +225,13 @@
 #   - ⌃⌘⇧P shows the page as slides, one at a time, for when you show a plan to
 #     someone. A slide starts at each heading of level 1 or 2, and at each line
 #     across the page. → and ← go on and back, and esc shows the page again.
-#   - ⌘, opens the settings in a window of their own, where you choose the
+#   - ⌘, opens the settings in a tab of the window, where you choose the
 #     colours, the font and its weight, the text size and the width of the
 #     page. A button there makes
 #     Ladder the app that opens Markdown files. Links at the top of that
-#     page go to the other pages of the settings: Code editor, for how code
-#     shows, and Key bindings, for the keys of each command. ⌘, again
-#     closes that window.
+#     page go to the other pages of the settings, in the same tab: Code
+#     editor, for how code shows, and Key bindings, for the keys of each
+#     command. ⌘, again closes that tab, and the page you were on shows.
 #   - As you type or press an arrow key, the caret doesn't jump to its new
 #     place. It moves there in a short time. A click still puts it there at
 #     once. A box in the settings turns the move off.

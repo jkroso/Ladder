@@ -109,25 +109,11 @@ const inbox = Ref(String[])
 
 """
 Show the last file or folder that macOS asked for. A window shows one file, so
-that's the one to show. The settings window keeps its page: another window
-shows the file, and with no other window open, a new one does.
+that's the one to show.
 """
 receive!(e) = begin
   files = inbox[]
   isempty(files) && return
-  if issettings(e)
-    i = findfirst(o -> !issettings(o), editors)
-    if i === nothing
-      path = pop!(files)
-      empty!(files)
-      ispath(path) && show_window!(page_window(path, e), window_of(e))
-    else
-      # That window may have nothing else to draw for, so ask it to draw
-      w = window_of(editors[i])
-      w === nothing || stale!(w)
-    end
-    return
-  end
   path = pop!(files)
   empty!(files)
   isdir(path) ? open_on_folder!(e, path) : isfile(path) && open!(e, path)

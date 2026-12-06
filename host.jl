@@ -44,7 +44,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
-       toggle_palette!, toggle_settings!, transclusion_item, watch_front!, whole_node, window_object,
+       toggle_palette!, toggle_settings!, show_settings!, opened_from!, transclusion_item, watch_front!, whole_node, window_object,
        pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, leave_pdf!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
        cut_page, video_shown, videos, unsaved_videos, close_videos!, leave_video!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
@@ -843,7 +843,7 @@ function folder_trail end
 "True when `p` is the path `at`, or the path of something in the folder at `at`"
 function inside_path end
 
-"True when `e` is the editor of the settings window: the one that ⌘, opened, while it shows a page of the settings' folder."
+"True when the page at `path` is a page of the settings, or when the window of the editor `e` shows one."
 function issettings end
 
 "What the tooltip of the button that makes the job says: what the button does, or what happened when it did it"
@@ -939,8 +939,14 @@ function startup_page! end
 "Show the command palette, or close it when it shows"
 function toggle_palette! end
 
-"Show the settings page in a window of its own."
+"Show the settings in their tab of the window, or close that tab while a page of the settings shows."
 function toggle_settings! end
+
+"Show a page of the settings in their tab of the window, opening the tab if it isn't open."
+function show_settings! end
+
+"⌘W on the tab of the page at `path` shows the page at `from` again, as it does on the tab that ⌘T opened."
+function opened_from! end
 
 "What line `i` shows when it holds a link to a part of another page."
 function transclusion_item end

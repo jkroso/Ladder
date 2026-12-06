@@ -101,16 +101,15 @@ end
   close(w)
 end
 
-@testset "the settings window closes at once" begin
+@testset "⌘W closes the settings' tab, and the file shows again" begin
   e, w, _ = window("a.md")
   key(w, Keys.comma, cmd)
-  s = K.settings_editor()
-  sw = K.window_of(s)
-  frames(sw)
-  key(sw, Keys.w, cmd)
-  @test K.settings_editor() === nothing && !(s in K.editors)
-  # The other window still shows its file
-  @test basename(e.buf.path) == "a.md"
+  @test K.issettings(e)
+  frames(w)
+  key(w, Keys.w, cmd)
+  @test !K.issettings(e) && basename(e.buf.path) == "a.md"
+  @test basename.(K.tab_paths(e)) == ["a.md"]
+  @test K.editors == [e]
   close(w)
   @test isempty(K.editors)
 end

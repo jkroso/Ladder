@@ -13,8 +13,8 @@ export RECENT_MOST, keep_recent!, recent_file, recent_places, recent_name
 # not as its file in the browser folder. The file finder lists them first.
 #
 # Only a window that writes its settings to the settings file keeps this list,
-# and reads it. So a test's window, the settings window and the app's warm-up
-# while it's built leave your list as it is. The dev app and the installed app
+# and reads it. So a test's window and the app's warm-up while it's built leave
+# your list as it is. The pages of the settings aren't in it, as ⌘, shows them. The dev app and the installed app
 # share the list, as they share the settings.
 
 "How many places the list keeps. An older one goes."
@@ -38,7 +38,7 @@ Put the file or the folder at `path`, which the window of `e` shows, at the top
 of the list of places that you opened last. It was in the list once at most.
 """
 keep_recent!(e, path) = begin
-  (e.remember && !e.settings) || return nothing
+  (e.remember && !issettings(path)) || return nothing
   place = recent_place(path)
   place === nothing && return nothing
   try

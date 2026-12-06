@@ -1,6 +1,6 @@
 # Settings
 
-Ladder keeps these choices, and uses them the next time it opens. Each one changes every window as you choose it. Press ⌘W to close this window.
+Ladder keeps these choices, and uses them the next time it opens. Each one changes every window as you choose it. Press ⌘, to close this tab and go back to your page.
 
 Five more pages have the rest of the settings. Hold ⌘ and click a link to go there. To come back, press ⌘⌥←.
 

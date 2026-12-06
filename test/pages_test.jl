@@ -110,7 +110,7 @@ end
     K.ismarkdown(name) && @test name in linked
   end
   @test all(name -> isfile(joinpath(pages, name)), linked)
-  # A link opens its page in the settings window, and ⌘⌥← comes back
+  # A link opens its page from the settings, and ⌘⌥← comes back
   e = K.build_editor(settings)
   K.follow!(e, "../welcome.md")
   @test e.buf.path == hub

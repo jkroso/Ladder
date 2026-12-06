@@ -588,8 +588,7 @@ end
   w = K.window!(e, size=(1100px, 800px))
   frame(w)
   key(w, Keys.comma, cmd)
-  s = K.settings_editor()
-  sw = K.window_of(s)
+  s, sw = e, w   # the settings show in a tab of the page's window
   frame(sw); frame(sw)
   @test s.buf.path == K.settings_page("settings.md")
   # The top bar has the file's name, as any window's does, and no tabs
@@ -616,7 +615,7 @@ end
   sw.keys ⊻= cmd
   @test s.buf.path == K.settings_page("code-editor.md")
   @test any(line -> occursin("code_wrap", line), s.buf.lines)
-  @test K.issettings(s) && K.settings_editor() === s
+  @test K.issettings(s) && K.tab_paths(s) == [joinpath(dir, "page.md"), K.settings_page("code-editor.md")]   # in the settings' tab
   # The link at the top of that page goes back to the main page, and so does ⌘⌥←
   K.follow!(s, "settings.md")
   @test s.buf.path == K.settings_page("settings.md")
@@ -624,13 +623,13 @@ end
   K.follow!(s, "settings.md"); K.follow!(s, "key-bindings.md")
   @test s.buf.path == K.settings_page("key-bindings.md")
   @test K.issettings(s)
-  # A choice on that page changes the keys of the other window
+  # A choice on that page changes the window's keys
   K.bundle!(s, "Emacs")
   @test e.bundle == "Emacs"
   K.bundle!(s, "Ladder")
-  # ⌘, closes the settings window from any of its pages
+  # ⌘, closes the settings' tab from any of its pages, and the page shows again
   key(sw, Keys.comma, cmd)
-  @test K.settings_editor() === nothing
+  @test e.buf.path == joinpath(dir, "page.md") && K.tab_paths(e) == [joinpath(dir, "page.md")]
   @test K.editors == [e]
   close(w)
   @test isempty(K.editors)

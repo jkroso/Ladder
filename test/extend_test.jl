@@ -184,7 +184,6 @@ end
   mkpath(mine)
   write(joinpath(mine, "notes-settings.md"), "# Notes\n")
   s = K.build_editor(joinpath(mine, "notes-settings.md"))
-  s.settings = true
   @test !K.issettings(s)
   K.SETTINGS_FOLDERS[:notes] = mine
   @test K.issettings(s)

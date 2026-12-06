@@ -177,14 +177,18 @@ end
   @test !isfile(page(plain))
 end
 
-@testset "the settings window has the settings' theme, wherever its page is" begin
+@testset "a page of the settings has the settings' theme, wherever its folder is" begin
   go!(joinpath(notes, "a.md"))
   @test K.theme_shown(e) == :night
-  e.settings = true
-  frames()
-  @test K.theme_shown(e) == :sepia && K.window_theme(e) === nothing
-  @test K.choices_for(K.ThemePlace, e) == [K.ThemePlace("")]
-  e.settings = false
+  # A folder with a theme of its own whose pages are pages of the settings, as an extension can add
+  K.SETTINGS_FOLDERS[:notes_test] = notes
+  try
+    frames()
+    @test K.theme_shown(e) == :sepia && K.window_theme(e) === nothing
+    @test K.choices_for(K.ThemePlace, e) == [K.ThemePlace("")]
+  finally
+    delete!(K.SETTINGS_FOLDERS, :notes_test)
+  end
   frames()
   @test K.theme_shown(e) == :night
 end

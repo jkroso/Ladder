@@ -16,7 +16,7 @@ include("extensions.jl")
 @use "./facts" => Facts
 @use "./crash" crash_log_path crash_context log_crash!
 @use ".." => LadderMod
-@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors settings_editor theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
+@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
@@ -502,17 +502,15 @@ warm_up() = begin
   # The project picker, then the page drawn for paper. A window that isn't on the screen shows no print panel.
   press(Keys.p, Keys.cmd); press(Keys.escape)
   press(Keys.p, Keys.cmd, Keys.opt)
-  # The settings window. A setting that changes there changes in this window too, and ⌘W closes the settings window.
+  # The settings, in a tab of the window. A setting changes there, and ⌘, again shows the page that showed.
+  showed = e.buf.path
   press(Keys.comma, Keys.cmd)
-  settings = settings_editor()
-  sw = window_of(settings)
-  frame(sw)
+  issettings(e) || error("⌘, didn't show the settings in the window")
   was = e.theme
-  theme!(settings, :night); frame(sw); frame(w)
-  e.theme == :night || error("A change to a setting in the settings window didn't reach the other window")
-  theme!(settings, was); frame(sw); frame(w)
-  sw.keys |= Keys.cmd; onkey(sw, KeyPress{Keys.w}(0, sw))
-  settings_editor() === nothing || error("⌘W didn't close the settings window")
+  theme!(e, :night); frame(w)
+  theme!(e, was); frame(w)
+  press(Keys.comma, Keys.cmd)
+  e.buf.path == showed || error("⌘, didn't close the tab of the settings")
   # The mouse over the top bar's buttons, and a click and a drag on the page
   foreach(x -> mouse(x, 22), (50, 550, 1000, 1075))
   press(Keys.up, Keys.cmd)

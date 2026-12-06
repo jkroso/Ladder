@@ -563,8 +563,7 @@ end
 # last, and with no tabs open it closes the folder, and the window stays open
 # with no file in it. ⌘W in a window that shows no file closes the window, and
 # Ladder quits when its last window closes. So three presses of ⌘W close the
-# window of a file that's the only tab: the file, its folder, then the window.
-# The settings window closes at once while it shows a page of the settings. A
+# window of a file that's the only tab: the file, its folder, then the window. A
 # file that closes keeps its changes, and ⌘⌥← shows it again, in a new tab.
 
 "True when the window shows no file, because ⌘W closed the page that it showed"
@@ -573,11 +572,13 @@ nofile(e) = isempty(e.buf.path) && e.buf.fixed
 """
 The folder that the window shows when ⌘W closes its file, or nothing. A
 folder's own page, a page that isn't a file on the Mac, and a file in a
-folder that the Finder shows as one file, like an app, have none.
+folder that the Finder shows as one file, like an app, have none. Nor has a
+page of the settings, so that ⌘, on their tab, the only one, leaves the
+window with no file, as it was before ⌘, and not on Ladder's own folder.
 """
 closes_to(e) = begin
   path = e.buf.path
-  (isabspath(path) && !isdir(path)) || return nothing
+  (isabspath(path) && !isdir(path) && !issettings(path)) || return nothing
   folder = dirname(path)
   isdir(folder) && !ispackage(folder) ? folder : nothing
 end
@@ -615,9 +616,9 @@ end
 
 """
 What ⌘W does: close the file that the window shows, or the window when it
-shows a page of the settings, or no file and no tab is open.
+shows no file and no tab is open.
 """
-close_file_or_window!(e, w) = (issettings(e) || (nofile(e) && isempty(tabs(e)) && !new_tab(e))) ? (closes!(e, w) && close(w)) : close_file!(e)
+close_file_or_window!(e, w) = (nofile(e) && isempty(tabs(e)) && !new_tab(e)) ? (closes!(e, w) && close(w)) : close_file!(e)
 
 # --- the whole window ---------------------------------------------------------------------
 
@@ -821,8 +822,8 @@ end
 # --- windows ------------------------------------------------------------------------------
 #
 # Ladder can have more than one window open, each with an editor of its own.
-# The settings page opens in a window of its own, so the page you were working
-# on stays as it was. ⌘W closes the file that a window shows, and then the
+# The settings page opens in a tab of the window, so the page you were working
+# on stays as it was in its own tab. ⌘W closes the file that a window shows, and then the
 # window. Ladder quits when its last window closes. See "closing a file".
 
 const WELCOME = normpath(joinpath(@__DIR__, "..", "pages", "welcome.md"))

@@ -338,12 +338,15 @@ end
   close(aw)
 end
 
-@testset "the pages of the settings have no tabs" begin
-  e, w, f = window("a.md")
-  key(w, Keys.comma, cmd)
-  s = K.settings_editor()
-  @test isempty(K.tabs(s))
-  close(K.window_of(s))
+@testset "the pages of the settings share one tab, at the bottom" begin
+  e, w, f = window("a.md", "b.md")
+  show!(e, w, f, "b.md")
+  key(w, Keys.comma, cmd); frames(w)
+  @test names(e) == ["a.md", "b.md", "settings.md"] && K.issettings(e)
+  K.follow!(e, "code-editor.md"); frames(w)
+  @test names(e) == ["a.md", "b.md", "code-editor.md"]
+  key(w, Keys.comma, cmd); frames(w)
+  @test names(e) == ["a.md", "b.md"] && basename(e.buf.path) == "b.md"
   close(w)
 end
 

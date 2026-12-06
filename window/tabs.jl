@@ -51,8 +51,8 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
 # that aren't saved has a dot where the × shows. A tab shows what the tree
 # shows of its file too: git's letter, like M for a file with changes, and a
 # dot when an agent waits for the page. A terminal's tab has a ring that
-# turns while its shell runs a command. A right-click shows the file's menu. Every file, folder or web page that shows in the page has a tab, except in the
-# settings window. When two tabs have the same name, each shows the name
+# turns while its shell runs a command. A right-click shows the file's menu. Every file, folder or web page that shows in the page has a tab.
+# The pages of the settings share one tab: see "settings". When two tabs have the same name, each shows the name
 # of its folder after it. When the tabs need more room than `TABS_MOST` of the
 # window, they scroll, and the tab of the file that shows stays in sight.
 #
@@ -63,8 +63,8 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
 # opens. They stay open or closed as other tabs show. A click on a file or a
 # folder in the list, or on a folder in the path, shows it in the same tab, in
 # the place of the file that showed, and so do the arrows that go back and
-# forward: see `in_tab!`. While no tab is the page that shows, as in the
-# settings window or when no file is open, the folder's files are under the tabs,
+# forward: see `in_tab!`. While no tab is the page that shows, as when no
+# file is open, the folder's files are under the tabs,
 # with no path over them.
 #
 # ⌘W closes the tab of the file that shows: see "closing a file". ⌘T opens a
@@ -165,13 +165,17 @@ show_tab_page!(e, path) = isdir(path) ? open_folder!(e, path, own=false) : open!
 
 """
 Give the page that the window of `e` shows a tab at the bottom of the tabs,
-unless it has one. The settings window gets none while it has no tabs. While
-`in_tab!` runs, the page takes the place of the page that showed, in that page's
-tab.
+unless it has one. While `in_tab!` runs, the page takes the place of the page
+that showed, in that page's tab. A page of the settings takes the place of the
+one that has the settings' tab, so they share one tab.
 """
 add_tab!(e) = begin
   path = e.buf.path
-  ((issettings(e) && isempty(tabs(e))) || has_tab(e, path)) && return e
+  has_tab(e, path) && return e
+  if issettings(path)
+    i = findfirst(t -> issettings(tab_path(t)), tabs(e))
+    i === nothing || return (tabs(e)[i].path = tab_target(path); e)
+  end
   s = state_of(e, InTab)
   i = isempty(s.into) || path == s.into ? nothing : findfirst(t -> tab_path(t) == s.into, tabs(e))
   # A step back or forward only undoes or does again a change of page in the tab
@@ -314,6 +318,19 @@ end
   from::Union{Nothing,FSPath,URI} = nothing
 end
 
+"""
+⌘W on the tab of the page at `path` shows the page at `from` again, as it does
+on the tab that ⌘T opened from that page: see `TabOpener`. ⌘, does this for the
+tab of the settings, so ⌘, again shows the page that you were on.
+"""
+opened_from!(e, path, from) = begin
+  t, f = tab_at(e, path), tab_target(from)
+  (t === nothing || f === nothing) && return e
+  o = state_of(e, TabOpener)
+  o.tab, o.from = t, f
+  e
+end
+
 "True while the window shows the new tab that ⌘T opened, with no file in it yet"
 new_tab(e) = state_of(e, NewTab).open && nofile(e)
 
@@ -333,12 +350,10 @@ Open a new tab, at the bottom of the tabs, on the folder of the page that
 shows: the folder that a file is in, or the folder whose page it is. A folder
 that has a tab already shows in its own tab. A page with no folder on the
 disk, like a web page, gets an empty new tab and the file finder, to find the
-file to show in it. A new tab that shows already stays. The settings window
-has no tabs.
+file to show in it. A new tab that shows already stays.
 """
 new_tab!(e) = begin
   e = top_editor(e)
-  issettings(e) && return e
   folder = new_tab_folder(e)
   folder !== nothing && has_tab(e, folder) && return (choose_tab!(e, folder); e)
   nt = state_of(e, NewTab)
@@ -1312,13 +1327,12 @@ end
 """
 Drop the list of all the tabs down from the top left of the window of `e`, or
 close it. The page that shows gets a new picture first. The row of the file
-that shows is shaded. The settings window has no tabs, and a window with no
-tabs has no list.
+that shows is shaded. A window with no tabs has no list.
 """
 drop_tabs!(e) = begin
   e = top_editor(e)
   w = window_of(e)
-  (w === nothing || issettings(e) || isempty(tabs(e))) && return nothing
+  (w === nothing || isempty(tabs(e))) && return nothing
   tabs_dropped(w) && return close_popup!(w, :tabs_drop)
   keep_preview!(e)
   tree = fill_drop!(e, drop_tree(e))

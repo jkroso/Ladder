@@ -195,7 +195,7 @@ end
 
 """
 The page's own zoom while the slides show. When something else gave the editor
-a zoom since the slides last did, like the settings window, that's the page's
+a zoom since the slides last did, like a page of the settings, that's the page's
 zoom from then on.
 """
 own_zoom!(e, s::SlideShow) = (e.zoom == s.set || (s.zoom = e.zoom; s.measured = nothing); s.zoom)

@@ -1,4 +1,4 @@
-# Tests for Ladder's windows: the settings window that ⌘, opens, ⌘W, and the
+# Tests for Ladder's windows: the settings' tab that ⌘, opens, ⌘W, and the
 # settings that every window shares. See "windows" in windows.jl and "settings"
 # in settings.jl.
 # Run them with `julia -O0 --project=. test/window_test.jl`. They press keys in windows
@@ -30,74 +30,112 @@ end
 "Close every window that a test left open"
 close_all() = foreach(e -> close(window_of(e)), copy(K.editors))
 
-@testset "⌘, opens the settings in a window of their own" begin
+"The paths of the tabs of `e`"
+tab_paths(e) = K.tab_paths(e)
+
+@testset "⌘, opens the settings in a tab of the window" begin
   e, w = window(page)
   key(w, Keys.comma, Keys.cmd)
-  @test e.buf.path == page                      # the page stays in its window
-  @test length(K.editors) == 2
-  s = K.settings_editor()
-  @test s !== nothing && s !== e
-  @test s.buf.path == settings_page
-  @test !s.panel
-  sw = window_of(s)
-  @test sw !== w
-  @test sw.title == "Settings"
-  frame(sw)
-  # A second ⌘, in the first window doesn't open another settings window
+  @test e.buf.path == settings_page              # the settings show in the page's window
+  @test K.editors == [e]                         # and no other window opened
+  @test K.issettings(e)
+  @test tab_paths(e) == [page, settings_page]    # the page keeps its tab, and the settings have one at the bottom
+  # In the settings' tab, ⌘, closes it, and the page shows again
   key(w, Keys.comma, Keys.cmd)
-  @test length(K.editors) == 2
-  # In the settings window, ⌘, closes it
-  key(sw, Keys.comma, Keys.cmd)
-  @test K.settings_editor() === nothing
-  @test K.editors == [e]
+  @test e.buf.path == page
+  @test tab_paths(e) == [page]
+  @test !K.issettings(e)
   close_all()
   @test isempty(K.editors)
 end
 
-@testset "the settings window has the settings of the window that opened it" begin
+@testset "⌘, on the settings' tab shows the page that you were on" begin
+  other = joinpath(dir, "other.md")
   e, w = window(page)
-  e.theme, e.font, e.zoom = :night, "Menlo", 1.5
+  K.open!(e, other); frame(w)
+  K.choose_tab!(e, page); frame(w)
+  @test tab_paths(e) == [page, other] && e.buf.path == page
   key(w, Keys.comma, Keys.cmd)
-  s = K.settings_editor()
-  @test (s.theme, s.font, s.zoom) == (:night, "Menlo", 1.5)
+  @test tab_paths(e) == [page, other, settings_page]
+  # The tab above the settings' is other.md's, but ⌘, goes back to the page that showed
+  key(w, Keys.comma, Keys.cmd)
+  @test e.buf.path == page
+  @test tab_paths(e) == [page, other]
+  # ⌘W on the settings' tab does the same
+  key(w, Keys.comma, Keys.cmd)
+  key(w, Keys.w, Keys.cmd)
+  @test e.buf.path == page && tab_paths(e) == [page, other]
+  close_all()
+end
+
+@testset "⌘, twice in a window with no file leaves it with no file" begin
+  e, w = window(page)
+  key(w, Keys.w, Keys.cmd); key(w, Keys.w, Keys.cmd)   # the file, then its folder
+  @test K.nofile(e) && isempty(tab_paths(e))
+  key(w, Keys.comma, Keys.cmd)
+  @test e.buf.path == settings_page && tab_paths(e) == [settings_page]
+  key(w, Keys.comma, Keys.cmd)
+  @test K.nofile(e) && isempty(tab_paths(e))   # not the folder of the settings
+  @test K.editors == [e]
+  close_all()
+end
+
+@testset "the pages of the settings share one tab" begin
+  e, w = window(page)
+  key(w, Keys.comma, Keys.cmd)
+  code = K.settings_page("code-editor.md")
+  K.follow!(e, "code-editor.md"); frame(w)
+  @test e.buf.path == code
+  @test tab_paths(e) == [page, code]             # the link's page took the place of the main page in the settings' tab
+  # Another tab shows, and ⌘, shows the settings' tab again, with the page that it had
+  K.choose_tab!(e, page); frame(w)
+  key(w, Keys.comma, Keys.cmd)
+  @test e.buf.path == code && tab_paths(e) == [page, code]
+  # A page of the settings that opens some other way goes to that tab too
+  K.choose_tab!(e, page); frame(w)
+  K.open!(e, K.settings_page("key-bindings.md")); frame(w)
+  @test tab_paths(e) == [page, K.settings_page("key-bindings.md")]
+  # A page that isn't one of the settings gets a tab of its own
+  K.open!(e, joinpath(dir, "other.md")); frame(w)
+  @test tab_paths(e) == [page, K.settings_page("key-bindings.md"), joinpath(dir, "other.md")]
+  @test !K.issettings(e)
   close_all()
 end
 
 @testset "a setting that changes in one window changes in the other" begin
   e, w = window(page)
+  o, ow = window(joinpath(dir, "other.md"))
   key(w, Keys.comma, Keys.cmd)
-  s = K.settings_editor()
-  sw = window_of(s)
-  frame(sw)
-  K.theme!(s, :night)
-  @test e.theme == :night
-  K.font!(s, "Georgia")
-  @test e.font == "Georgia"
-  K.text_size!(s, 24)
-  @test e.zoom == s.zoom
-  K.page_width!(s, 600)
-  @test e.widest == 600px
-  K.spelling!(s, false)
-  @test !e.spelling
-  frame(w); frame(sw)
-  # And the other way: ⌘+ in the page's window makes the text of the settings window bigger too
-  before = s.zoom
-  key(w, Keys.equal, Keys.cmd)
-  @test e.zoom > before
-  @test s.zoom == e.zoom
-  frame(sw)
+  @test K.issettings(e) && !K.issettings(o)
+  K.theme!(e, :night)
+  @test o.theme == :night
+  K.font!(e, "Georgia")
+  @test o.font == "Georgia"
+  K.text_size!(e, 24)
+  @test o.zoom == e.zoom
+  K.page_width!(e, 600)
+  @test o.widest == 600px
+  K.spelling!(e, false)
+  @test !o.spelling
+  frame(w); frame(ow)
+  # And the other way: ⌘+ in the other window makes the text of the settings bigger too
+  before = e.zoom
+  key(ow, Keys.equal, Keys.cmd)
+  @test o.zoom > before
+  @test e.zoom == o.zoom
+  frame(w)
   close_all()
 end
 
-@testset "the page keeps its place when a setting changes in the settings window" begin
+@testset "a page keeps its place when a setting changes in another window" begin
   e, w = window(page)
   e.scroll.offset = 2000px
   frame(w)
   y = e.scroll.offset
   top = findfirst(it -> it.top + it.tall > y, e.layout)
   line, gap = e.layout[top].first, e.layout[top].top - y
-  key(w, Keys.comma, Keys.cmd)
-  s = K.settings_editor()
+  s, sw = window(joinpath(dir, "other.md"))
+  key(sw, Keys.comma, Keys.cmd)
   K.text_size!(s, 30)
   frame(w)
   # The line that was at the top of the window is still there
@@ -106,21 +144,6 @@ end
 end
 
 @testset "⌘W closes a window" begin
-  e, w = window(page)
-  key(w, Keys.comma, Keys.cmd)
-  s = K.settings_editor()
-  sw = window_of(s)
-  frame(sw)
-  key(sw, Keys.w, Keys.cmd)
-  @test K.editors == [e]                        # the settings window closed, and the page's window didn't
-  # A setting no longer goes to the window that closed
-  K.theme!(e, :paper)
-  @test s.theme != :paper
-  # ⌘, opens the settings window again
-  key(w, Keys.comma, Keys.cmd)
-  @test K.settings_editor() !== nothing
-  @test K.settings_editor() !== s
-  close_all()
   # A plain W doesn't close the window. test/close_test.jl has what ⌘W does in a window with a file.
   e, w = window(page)
   key(w, Keys.w)
@@ -131,14 +154,11 @@ end
 @testset "⌘W and ⌘, work while something else has the keyboard" begin
   e, w = window(page)
   key(w, Keys.comma, Keys.cmd)
-  s = K.settings_editor()
-  sw = window_of(s)
-  frame(sw)
   # The file finder's text field, as a stand-in for a slider that took the keyboard
-  focus(K.input(s))
-  @test sw.focus !== s
-  key(sw, Keys.comma, Keys.cmd)
-  @test K.settings_editor() === nothing
+  focus(K.input(e))
+  @test w.focus !== e
+  key(w, Keys.comma, Keys.cmd)
+  @test e.buf.path == page
   # The bar that finds text has the keyboard in the page's window. ⌘F opens that bar for a file of code. On a
   # page of Markdown ⌘F opens the search in the top bar instead, so the test opens the bar itself.
   K.open_find!(e); frame(w)
@@ -151,54 +171,15 @@ end
   @test isempty(K.editors)
 end
 
-@testset "a settings window that goes to another page is a window like any other" begin
+@testset "a file from the Finder opens in the window, while the settings show there" begin
   e, w = window(page)
   key(w, Keys.comma, Keys.cmd)
-  s = K.settings_editor()
-  K.open!(s, joinpath(dir, "other.md"))
-  @test K.settings_editor() === nothing
-  # So ⌘, there opens the settings window, and doesn't close this one
-  key(window_of(s), Keys.comma, Keys.cmd)
-  @test length(K.editors) == 3
-  @test K.settings_editor() !== nothing
-  close_all()
-end
-
-@testset "a file from the Finder opens in the page's window, not the settings window" begin
-  e, w = window(page)
-  key(w, Keys.comma, Keys.cmd)
-  s = K.settings_editor()
-  sw = window_of(s)
   other = joinpath(dir, "other.md")
   K.inbox[] = [other]
-  frame(sw)
-  @test s.buf.path == settings_page             # the settings window kept its page
-  @test K.inbox[] == [other]                    # and left the file for the other window
   frame(w)
   @test e.buf.path == other
   @test isempty(K.inbox[])
-  close_all()
-end
-
-@testset "with only the settings window open, a file from the Finder opens in a new window" begin
-  e, w = window(page)
-  key(w, Keys.comma, Keys.cmd)
-  s = K.settings_editor()
-  sw = window_of(s)
-  K.theme!(s, :night)
-  close(w)
-  @test K.editors == [s]
-  other = joinpath(dir, "other.md")
-  K.inbox[] = [other]
-  frame(sw)
-  @test s.buf.path == settings_page             # the settings window kept its page
-  @test isempty(K.inbox[])
-  @test length(K.editors) == 2
-  new = K.editors[2]
-  @test new.buf.path == other
-  @test !K.issettings(new)
-  @test new.theme == :night                     # the new window has the settings that the settings window has
-  frame(window_of(new))
+  @test tab_paths(e) == [page, settings_page, other]
   close_all()
 end
 
