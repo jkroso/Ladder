@@ -13,6 +13,8 @@
 @use "../files/file_view" exports...
 @use "./last_place" exports...
 @use "./recent" keep_recent!
+@use "../app/env" => AppEnv
+@use "../app/facts" => Facts
 
 export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, ToastAction, Toasts, NEWS_W, NEWS_LASTS,
        toast_kind, news_card, error_card, toasts_in, clear_toasts!, said_result, unsay_result!,
@@ -357,6 +359,18 @@ toasts_tick!(e) = begin
   nothing
 end
 
+"Activate the two-tier stacked environment when running Ladder from source."
+setup_source_env!(; user_env::AbstractString=joinpath(Facts.support_dir(), "env")) = begin
+  active = Base.active_project()
+  active_dir = active === nothing ? nothing : abspath(dirname(active))
+  ladder_root = abspath(Facts.ROOT)
+  builtin_env = (active_dir !== nothing && isdir(active_dir) &&
+                 isfile(joinpath(active_dir, "Project.toml")) &&
+                 realpath(active_dir) == realpath(ladder_root)) ? active_dir : ladder_root
+  AppEnv.migrate_user_env!(user_env, AppEnv.builtin_package_uuids())
+  AppEnv.activate_stacked_env!(user_env, builtin_env; include_global=true, kip_mod=Kip)
+end
+
 """
 Open an editor window and run it until it closes. `args` can name a Markdown
 file or a folder, and `--paper` or `--night` to choose the colours for this
@@ -365,6 +379,7 @@ else the startup page: see "where Ladder opens".
 """
 open_editor(args) = begin
   move_old_folders!()
+  Base.in_sysimage(Base.PkgId(Kip)) || setup_source_env!()
   # macOS can pass its own -options to an app it opens, so skip anything with a dash
   paths = filter(a -> !startswith(a, "-"), args)
   Agent.announce()   # an agent's script knows from now on that this Ladder can send it a page

@@ -14,6 +14,7 @@ include("env.jl")
 include("extensions.jl")
 
 @use "./facts" => Facts
+@use "./env" => AppEnv
 @use "./crash" crash_log_path crash_context log_crash!
 @use ".." => LadderMod
 @use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
@@ -142,6 +143,8 @@ const code_files = Dict(name => realpath(joinpath(PAGES, name)) for name in Fact
 
 "The UUIDs of built-in loaded packages listed in a registry, captured at build time so startup doesn't scan registries"
 const BUILTIN_REGISTERED = app_registered()
+"The versions of built-in non-stdlib packages baked into the image, captured at build time for sysimage drift checks"
+const BUILTIN_VERSIONS = loaded_package_versions()
 
 "The text of the `ladder` command for the terminal, which shows a file or what a pipe sends: see plugin/bin/ladder"
 const ladder_command = read(Facts.CLI_FILE, String)
@@ -230,12 +233,13 @@ files on disk and only wires up Kip's in-memory paths.
 unpack(dir) = begin
   repos = joinpath(dir, "source")
   env = joinpath(dir, "env")
+  builtin_env = joinpath(dir, "builtin-env")
   welcome = joinpath(dir, "Welcome")
   extensions = joinpath(welcome, "settings", "extensions")
   stamp = joinpath(dir, ".unpacked")
   fresh = isfile(stamp) && read(stamp, String) == UNPACK_STAMP &&
           isdir(repos) && isdir(welcome) &&
-          isfile(joinpath(env, "Project.toml")) &&
+          isfile(joinpath(builtin_env, "Project.toml")) &&
           isfile(joinpath(welcome, "welcome.md"))
   if !fresh
     res = bundle_dir()
@@ -250,15 +254,10 @@ unpack(dir) = begin
     end
     # Kip loads a registered package by name if its folder has a Project.toml with a name
     foreach(p -> put(joinpath(repos, p, "Project.toml"), "name = \"$(splitext(basename(p))[1])\"\n"), packages)
-    # Kip gives the file's module `using Kip`, which looks for a package called Kip. This folder says
-    # that it's the Kip that's in the app already. It says the same of every other package that the
-    # app has, so code that the startup page loads can use each of them by its name.
-    # An extension is left out, and a package that no registry lists names its
-    # folder. Extra packages that extensions added previously are kept, so
-    # Pkg.add doesn't run again on the next start: see env.jl.
-    proj = joinpath(env, "Project.toml")
-    existing = isfile(proj) ? read(proj, String) : nothing
-    put(proj, app_env_project(; existing, registered=BUILTIN_REGISTERED))
+    # Kip gives the file's module `using Kip`, which looks for a package called Kip. `builtin-env`
+    # lists Kip and every package baked into the app, while writable `env` stays clean for user
+    # packages installed by extensions: see env.jl.
+    put(joinpath(builtin_env, "Project.toml"), app_env_project(; registered=BUILTIN_REGISTERED))
     welcome_names = Set(Facts.WELCOME_FILES)
     for name in Facts.WELCOME_FILES
       data = read_welcome_file(name)
@@ -285,8 +284,11 @@ unpack(dir) = begin
     chmod(command, 0o755)
     put(stamp, UNPACK_STAMP)
   end
+  BUILTIN_PACKAGE_VERSIONS[] = BUILTIN_VERSIONS
+  isdefined(@__MODULE__, :AppEnv) && (AppEnv.BUILTIN_PACKAGE_VERSIONS[] = BUILTIN_VERSIONS)
   mkpath(extensions)
   migrate_extensions!(repos, extensions)
+  migrate_user_env!(env, builtin_package_uuids())
   repos_real = realpath(repos)
   for (old, at) in source_map
     file = joinpath(repos_real, at)
@@ -300,13 +302,9 @@ unpack(dir) = begin
   # A file that the app wasn't built with, like one that defines a kind of block, is loaded from its
   # source. Kip compiles such a file with a Julia that the app doesn't have, so it's told not to try.
   ENV["KIP_FROZEN"] = "1"
-  env in LOAD_PATH || push!(LOAD_PATH, env)
-  # Julia looks for a package's name in the active project first. That was Ladder's own project on
-  # the Mac that built the app, and its file isn't on this Mac. So the app's own list is the active one.
-  Base.set_active_project(joinpath(env, "Project.toml"))
-  # For a line like `@use Dates`, Kip looks first in the folder that the app was started in, which can
-  # be any folder, and one that the app may not read. The app's own list is the place to look.
-  setglobal!(Kip, :initial_pwd, env)
+  # Stack writable user `env` on top of read-only `builtin-env` so extensions can install community
+  # packages without touching the built-in package list, and Kip resolves packages in `env`.
+  activate_stacked_env!(env, builtin_env; include_global=false, kip_mod=Kip)
   welcome_real = realpath(welcome)
   for (name, file) in code_files
     real = joinpath(welcome_real, name)
@@ -796,10 +794,10 @@ build_startup_exts!(code::AbstractString) = begin
   cache_root = ext_cache_dir()
   active = Set{String}()
   for dir in ext_dirs_in_code(code)
+    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod)
     resolved = resolve_ext_cache(dir, UNPACK_STAMP)
     resolved === nothing && continue
     push!(active, resolved[2].name)
-    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod; resolved)
   end
   isempty(active) || prune_stale_ext_caches!(cache_root, active)
   nothing
@@ -855,6 +853,54 @@ start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
   preload_ext_cache!(ext_root, lad, UNPACK_STAMP) || error("The app didn't preload the `.lad` extension cache")
   v = Base.invokelatest(Kip.require(joinpath(lad, "main.jl"), lad).start, LadderMod)
   Base.invokelatest(getglobal, v, :REGISTERED)[] || error("A cached `.lad` extension didn't run `__init__()`")
+  # Also verify offline installation, compilation, and preloading of a community-package `.lad` extension
+  comm_pkg = joinpath(dir, "SelfTestComm")
+  mkpath(joinpath(comm_pkg, "src"))
+  write(joinpath(comm_pkg, "Project.toml"),
+        "name = \"SelfTestComm\"\nuuid = \"5a1f0c1e-2222-4333-8444-0123456789ab\"\nversion = \"0.1.0\"\n")
+  write(joinpath(comm_pkg, "src", "SelfTestComm.jl"),
+        "module SelfTestComm\ngreeting() = \"community-ok\"\nend\n")
+  comm_lad = joinpath(dir, "DemoComm.lad")
+  mkpath(comm_lad)
+  write(joinpath(comm_lad, "Project.toml"),
+        "[deps]\nSelfTestComm = \"5a1f0c1e-2222-4333-8444-0123456789ab\"\n\n[sources]\nSelfTestComm = {path = \"../SelfTestComm\"}\n")
+  write(joinpath(comm_lad, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(comm_lad, "helper.jl"), "@use SelfTestComm: greeting\ncomm_greeting() = greeting()\n")
+  write(joinpath(comm_lad, "view.jl"), """
+@use "./host" ladder
+@use "./helper" comm_greeting
+using SelfTestComm
+const Ladder = ladder[]
+const REGISTERED = Ref(false)
+const SAID = Ref(("", ""))
+demo_comm_register!() = (REGISTERED[] = true; SAID[] = (SelfTestComm.greeting(), comm_greeting()); nothing)
+__init__() = demo_comm_register!()
+Base.generating_output() || demo_comm_register!()
+""")
+  write(joinpath(comm_lad, "main.jl"), """
+@use "./host" ladder
+start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+""")
+  old_offline = Pkg.OFFLINE_MODE[]
+  comm_depot = joinpath(dir, "comm-depot")
+  mkpath(comm_depot)
+  Pkg.offline(true)
+  pushfirst!(DEPOT_PATH, comm_depot)
+  try
+    user_env = joinpath(dir, "env")
+    build_ext_cache!(ext_root, comm_lad, UNPACK_STAMP, LadderMod; user_env) ||
+      error("The app didn't compile a community-package `.lad` extension cache")
+    preload_ext_cache!(ext_root, comm_lad, UNPACK_STAMP; user_env) ||
+      error("The app didn't preload the community-package `.lad` extension cache")
+    vc = Base.invokelatest(Kip.require(joinpath(comm_lad, "main.jl"), comm_lad).start, LadderMod)
+    Base.invokelatest(getglobal, vc, :REGISTERED)[] ||
+      error("A cached community-package `.lad` extension didn't run `__init__()`")
+    Base.invokelatest(getglobal, vc, :SAID)[] == ("community-ok", "community-ok") ||
+      error("A cached community-package `.lad` extension returned the wrong value")
+  finally
+    filter!(!=(comm_depot), DEPOT_PATH)
+    Pkg.offline(old_offline)
+  end
   true
 end
 
@@ -865,6 +911,12 @@ self_test() = begin
   extensions = joinpath(dirname(welcome), "settings", "extensions")
   Kip.repos == extensions || error("Kip.repos was not set to settings/extensions")
   Kip.fallback_repos == [joinpath(dir, "source")] || error("Kip.fallback_repos was not set to source")
+  builtin_proj = joinpath(dir, "builtin-env", "Project.toml")
+  isfile(builtin_proj) || error("builtin-env/Project.toml was not created")
+  occursin("Kip =", read(builtin_proj, String)) || error("builtin-env/Project.toml does not list Kip")
+  user_proj = joinpath(dir, "env", "Project.toml")
+  isfile(user_proj) || error("env/Project.toml was not created")
+  isempty(strip(read(user_proj, String))) || error("fresh env/Project.toml should be empty")
   # Run unpack a second time to exercise the stamped fast path too
   unpack(dir) == welcome || error("Stamped unpack returned a different welcome path")
   check_pages(dirname(welcome))
