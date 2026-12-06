@@ -55,6 +55,7 @@
 @use "../cad/view" => Designs
 @use "../image/view" => Images
 @use "../video/view" => Videos
+@use "../openscad/view" => Scads
 @use "../base" exports...
 @use "./linkcard_view" exports...
 @use "../window/fill_view" exports...
@@ -324,13 +325,13 @@ view_content(v::ViewBlock, e) = begin
     nothing
   end
   content === nothing && (content = label("This file has no preview", 12px, color=colours.dim))
-  # A model, video, design, video project or image project is as tall as the block's line `aspect:` says, except while it fills the window
-  (l.viewer isa STLViewer || l.viewer isa VideoPlayer || l.viewer isa Designs.DesignView || l.viewer isa Videos.VideoView || l.viewer isa Images.ImageView) &&
+  # A model, video, design, video project, image project or OpenSCAD model is as tall as the block's line `aspect:` says, except while it fills the window
+  (l.viewer isa STLViewer || l.viewer isa VideoPlayer || l.viewer isa Designs.DesignView || l.viewer isa Videos.VideoView || l.viewer isa Images.ImageView || l.viewer isa Scads.ScadView) &&
     !zoomed_node(e, l.viewer) && (l.viewer.height = view_high(v, e))
   # A model in a view has no line under it, as it has under a path: the model is all that shows
   l.viewer isa STLViewer && (l.viewer.foot = false; return bare_view(content))
-  # A SolidCraft design, video project or image project is the same: the viewer is all that shows
-  (l.viewer isa Designs.DesignView || l.viewer isa Videos.VideoView || l.viewer isa Images.ImageView) && return bare_view(content)
+  # A SolidCraft design, video project, image project or OpenSCAD model is the same: the viewer is all that shows
+  (l.viewer isa Designs.DesignView || l.viewer isa Videos.VideoView || l.viewer isa Images.ImageView || l.viewer isa Scads.ScadView) && return bare_view(content)
   Column(block_look()..., padding(6px), child_gap=8px, name="View", content, Box(padding(4px, 0px), label(about, 12px, color=colours.dim)))
 end
 

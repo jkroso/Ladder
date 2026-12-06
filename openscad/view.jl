@@ -143,17 +143,17 @@ end
 
 # --- Extension hooks (overridden by host integration) ------------------------
 
-file_part(v::ScadView, room, ground) = begin
+file_part(v, room, ground) = begin
   t = theme(v)
   name = isempty(v.path) ? "OpenSCAD" : basename(v.path)
   words(edited(v) ? name * " — edited" : name, 12.5px, color=t.dim, weight="Medium")
 end
-corner_room(v::ScadView) = 0px
-button_line(v::ScadView) = nothing
-levels_button(v::ScadView) = nothing
-edge_rounds(v::ScadView) = (0px, 0px, 0px, 0px)
-jump_to_line!(v::ScadView, file::AbstractString, line::Int) = nothing
-choose_export_path(v::ScadView, ext::AbstractString, name::AbstractString) = nothing
+corner_room(v) = 0px
+button_line(v) = nothing
+levels_button(v) = nothing
+edge_rounds(v) = (0px, 0px, 0px, 0px)
+jump_to_line!(v, file::AbstractString, line::Int) = nothing
+choose_export_path(v, ext::AbstractString, name::AbstractString) = nothing
 
 # --- Value & parameter helpers -----------------------------------------------
 

@@ -21,6 +21,7 @@
 @use "../cad/view" => Designs
 @use "../video/view" => Videos
 @use "../image/view" => Images
+@use "../openscad/view" => Scads
 @use "../folders/folders" => Folders
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "../base" exports...
@@ -558,8 +559,8 @@ player(l::Breadcrumb, path, Player) = begin
   l.viewer = own!(l, Player === VideoPlayer ? VideoPlayer(path=path, height=MODEL_HEIGHT) : AudioPlayer(path=path))
 end
 
-"Stop the sound or the video that the breadcrumb's player is playing, and end the program of a SolidCraft design, video view, or image view that it shows"
-hush!(l::Breadcrumb) = (l.viewer isa Union{AudioPlayer,VideoPlayer} && pause!(l.viewer); l.viewer isa Designs.DesignView && Designs.close!(l.viewer); l.viewer isa Videos.VideoView && Videos.close!(l.viewer); l.viewer isa Images.ImageView && Images.close!(l.viewer); l)
+"Stop the sound or the video that the breadcrumb's player is playing, and end the program of a SolidCraft design, video view, image view, or OpenSCAD view that it shows"
+hush!(l::Breadcrumb) = (l.viewer isa Union{AudioPlayer,VideoPlayer} && pause!(l.viewer); l.viewer isa Designs.DesignView && Designs.close!(l.viewer); l.viewer isa Videos.VideoView && Videos.close!(l.viewer); l.viewer isa Images.ImageView && Images.close!(l.viewer); l.viewer isa Scads.ScadView && Scads.close!(l.viewer); l)
 
 """
 What shows the SolidCraft design at `path` under a path and in a `view` block:

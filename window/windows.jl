@@ -28,6 +28,7 @@
 @use "../code/code_names" exports...
 @use "../code/code_nav" exports...
 @use "../cad/design_view" exports...
+@use "../openscad/scad_view" exports...
 @use "../pdf/pdf_view" exports...
 @use "../video/video_view" exports...
 @use "../image/image_view" exports...
@@ -545,6 +546,7 @@ leave_page!(e, path; record=true) = begin
   from == path || forget_ticked!(e)   # an item that was ticked in a list of what's found leaves that list
   from == path || delete!(e.nodes, (:html, from))   # the page of an HTML file ends, with its scripts
   from == path || leave_design!(e, from)            # and a design with no changes gives up SolidCraft's program
+  from == path || leave_scad!(e, from)
   from == path || leave_pdf!(e, from)
   from == path || leave_video!(e, from)
   from == path || leave_image!(e, from)
@@ -857,6 +859,7 @@ onclose(e::Editor, ::Window) = begin
   LAST_FRONT[] === e && (LAST_FRONT[] = nothing)
   filter!(it -> it.in_window !== e, TOASTS)
   close_designs!(e)
+  close_scads!(e)
   close_pdfs!(e)
   close_videos!(e)
   close_images!(e)

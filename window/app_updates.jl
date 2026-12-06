@@ -6,6 +6,7 @@
 @use "../base" exports...
 @use "../blocks/live_view" reads!
 @use "../cad/design_view" unsaved_designs
+@use "../openscad/scad_view" unsaved_scads
 
 export updates!, unsaved, extensions_tick!, extensions_news, extensions_act!, update_act!,
        UpdatesState, update_news, update_tick!, EXTENSION_CHECKS, check_name, check_days, extension_checks!, updater_days!
@@ -41,7 +42,7 @@ updates!(e, on::Bool) = begin
 end
 
 "True when a page that's open in a window has changes that aren't in its file"
-unsaved() = any(o -> dirty(o.buf) || any(dirty, values(o.buffers)) || !isempty(unsaved_designs(o)) || !isempty(unsaved_videos(o)), editors)
+unsaved() = any(o -> dirty(o.buf) || any(dirty, values(o.buffers)) || !isempty(unsaved_designs(o)) || !isempty(unsaved_videos(o)) || !isempty(unsaved_scads(o)), editors)
 
 """
 What happens to the app's update in each frame. Only a window of the app looks
