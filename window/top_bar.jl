@@ -156,10 +156,15 @@ describe(b::ToolButton) = begin
   # The dot is a node of its own, with its own tooltip and click, so the button doesn't light up under it.
   dot = b.action == :panel && waiting_dot(e) ? node!(() -> WaitDot(), e, :wait_dot) : nothing
   lit = ishovered(b) && (dot === nothing || !ishovered(dot))
+  # A button that shows and hides a panel, the sidebar or the one at the right, has no box while its panel is open.
+  # Its icon is brighter then. In agent mode the ladder's menu drops down beside the right one, and its strip is a
+  # box too, so the two boxes looked like one thing.
+  panel = on && b.action in (:panel, :right_panel)
   box = Box(width(half ? 18px : 30px), height(half ? 14px : 28px), radius(half ? 4px : 6px), Alignment.Center, name="Button",
-            background(on ? colours.active : lit && !off(b) ? colours.hover : clear),
+            background(on && !panel ? colours.active : lit && !off(b) ? colours.hover : clear),
           busy ? Spinner(size=15px) :
-          Icon(b.icon, size=half ? 9px : 15px, color=off(b) ? colours.faint : haskey(BUTTONS, b.action) && BUTTONS[b.action].strong ? colours.accent : colours.dim))
+          Icon(b.icon, size=half ? 9px : 15px, color=off(b) ? colours.faint : panel ? colours.ink :
+                                                     haskey(BUTTONS, b.action) && BUTTONS[b.action].strong ? colours.accent : colours.dim))
   dot === nothing && return box
   Row(Alignment.Center, box, dot)
 end

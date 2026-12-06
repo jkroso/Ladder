@@ -75,6 +75,12 @@ end
 
 "The panel at the right of the window"
 side() = only(r for r in flat(K.rect(e)) if hasproperty(r.from, :name) && r.from.name == "Side")
+"The Icon that `r` was drawn from, or nothing"
+icon_of(r) = r.from isa Icon ? r.from : hasproperty(r.from, :from) && r.from.from isa Icon ? r.from.from : nothing
+"The fill of the button `b` in the top bar, and the colour of its icon, as they were last drawn"
+button_look(b) = (rs = flat(K.rect(b));
+                  (only(r.from.background.color for r in rs if r.from isa Container && r.from.name == "Button"),
+                   only(i.color for i in map(icon_of, rs) if i !== nothing)))
 
 @testset "A page of Markdown has its outline at the right, as the sidebar is at the left, and the page's text is beside it" begin
   o = K.right_view(e)
@@ -96,6 +102,8 @@ side() = only(r for r in flat(K.rect(e)) if hasproperty(r.from, :name) && r.from
   r = K.rect(b)
   @test K.num(r.left + r.width) ≈ W - 10 atol=1
   @test K.num(r.top) < K.num(K.TOPBAR_H) && K.tip(b) == "Hide the outline" * K.hint(e, :right_panel)
+  # While its panel is open, the button has no box, and its icon is brighter than a closed panel's
+  @test button_look(b) == (K.clear, K.colours.ink)
   # The ladder is over the page, at its right edge, so the menu of the levels drops down over the page that it's about
   ladder = K.rect(e.nodes[:mode])
   @test K.num(ladder.left + ladder.width) == K.num(panel.left) - 8
@@ -121,6 +129,7 @@ end
   @test !e.right && K.right_opened(e) == 0 && K.right_panel(e) == ()
   b = only(K.right_part(e))
   @test b === e.nodes[:right_panel] && b.icon == "layout-sidebar-reverse" && K.tip(b) == "Show the outline" * K.hint(e, :right_panel)
+  @test button_look(b)[2] == K.colours.dim   # the mouse is still on it, so it has the box of a button under the mouse
   r = K.rect(b)
   @test K.num(r.left + r.width) ≈ W - 10 atol=1
   # The text is in the middle of the room beside the sidebar, and runs past where the card was
