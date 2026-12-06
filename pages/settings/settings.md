@@ -198,6 +198,16 @@ isempty(offer) ? say(update_news()) :
 
 With this on, Ladder looks for a newer version when it opens, and once a day after that. It gets the new version while you work. The new version takes the place of this one when you quit Ladder. To look for one, Ladder asks GitHub which version is the newest. It sends nothing about you or your files.
 
+## Extension updates
+
+```ui
+say(text) = Text(text, size=page_text_size() * 1px)
+names = extension_check_choices()
+Row(Alignment.Center, child_gap=12px, say("Look for new code"),
+    Box(width(220px), Dropdown(options=names, selected=something(findfirst(==(extension_checks()), names), 2),
+                               onchange=dropdown -> extension_checks!(names[dropdown.selected]))))
+```
+
 ```ui
 say(text) = Text(text, size=page_text_size() * 1px)
 offer = extension_offer()
@@ -205,7 +215,11 @@ isempty(offer) ? say(extension_news()) :
   Column(Alignment.Start, child_gap=12px, say(extension_news()), Button(label=offer, onclick=button -> update_extensions!()))
 ```
 
-The box gets the new code of your extensions too: each kind of folder or block that Ladder got from GitHub, like `github.com/jkroso/Media.lad`. Ladder keeps them in the `extensions` folder beside this page, so you can open them and see how they work. Ladder gets the new code while you work, and it loads the next time that Ladder opens. Ladder doesn't change an extension that's a link to a folder on this Mac, or one that has changes of your own.
+An extension is a kind of folder or block that Ladder got from GitHub, like `github.com/jkroso/Media.lad`. Ladder keeps them in the `extensions` folder beside this page, so you can open them and see how they work.
+
+Ladder looks for new code for them as it opens, before it loads them, once the time that you chose has gone by. A toast at the bottom of the window names each extension that it updates. If GitHub doesn't answer within 10 seconds, Ladder loads the extensions as they are, and the new code loads the next time that Ladder opens. Check now looks while you work, and that new code also loads the next time that Ladder opens.
+
+Ladder doesn't change an extension that's a link to a folder on this Mac, or one that has changes of your own.
 
 ---
 

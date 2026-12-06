@@ -431,17 +431,25 @@ end
 # github.com/jkroso/Media.lad, a kind of block, or code that the startup page
 # uses. Kip clones each one into its folder of repositories, at `user/repo`,
 # the first time that Ladder needs it. Kip never looks for new commits after
-# that. So the app looks for them, as it looks for a newer version of itself:
-# when it opens, and once a day after that, while the box on the settings page
-# is on.
+# that. So the app looks for them, as Ladder opens, when the time that the
+# settings page sets has gone by since the last look: a day, unless you chose
+# another. The file `extensions checked`, in Ladder's folder in ~/Library/
+# Application Support, keeps the time of the last look that reached GitHub.
 #
-# A task on a thread that isn't the window's fetches each clone's new commits
-# from GitHub. They wait in the clone's `.git` folder while Ladder runs, and
-# each clone moves up to them when you quit Ladder. Kip loads an extension from
-# a copy of the commit that its clone was at, so the code that's loaded now
-# stays as it is. The new code loads the next time that Ladder opens. Ladder
-# can't load it while it runs, since the new code's types aren't the old
-# code's types, and the old code's values use them.
+# The look comes before Ladder loads the extensions. A task on a thread that
+# isn't the window's fetches each clone's new commits from GitHub, and moves
+# each clone up to them. Kip then loads the new code. Ladder waits for the look
+# for `PATIENCE` seconds at most. After that it loads the extensions as they
+# are, and new commits that the look gets later wait in each clone's `.git`
+# folder. Each clone moves up to them when you quit Ladder, and Kip loads them
+# the next time that Ladder opens. While Ladder loads an extension that moved,
+# a toast says so.
+#
+# Check now, on the settings page, looks while Ladder runs. Its new commits
+# wait in the same way. Ladder can't load them while it runs, since the new
+# code's types aren't the old code's types, and the old code's values use them.
+# Kip loads an extension from a copy of the commit that its clone was at, so
+# the code that's loaded now stays as it is.
 #
 # Ladder leaves these clones as they are:
 #
@@ -452,28 +460,41 @@ end
 # - a clone with commits that GitHub doesn't have
 #
 #     x = extensions()      # the extensions' updater of the app that's running
+#     task = opening!(x)    # as Ladder opens: start a look, if it's time for one
+#     opened!(x, task)      # on the thread that loads the extensions, before it loads them
 #     tick!(x)              # call it in each frame, as for the app's updater
+#     opening_news!(x, loading)   # what the toast about the extensions that moved says now
 #     says(x), action(x)    # what the settings page shows, and what its button does
 #     act!(x)               # what happens when you click that button
 #     quit!(x)              # call it when the last window has closed
 #     reopen!(x)            # and this after it, to open Ladder again after Restart Ladder
 
+const PATIENCE = 10.0   # seconds that Ladder waits for GitHub as it opens, before it loads the extensions as they are
+
 mutable struct Extensions
   app::String                  # the app that's running, or "" when Ladder runs from its source
   repos::String                # Kip's folder of repositories, which has a clone of each extension at `user/repo`
-  auto::Bool                   # look for new code, and get it, without being asked
+  every::Float64               # seconds from one look for new code to the next, as Ladder opens. 0 is each time, and Inf is only when you ask.
+  stamp::String                # the file whose time is when the last look reached GitHub
   task::Union{Nothing,Task}    # the task that fetches the new commits, while it runs
   ready::Vector{String}        # the name of each extension whose new code waits, like "Mail.lad"
+  moved::Vector{String}        # the name of each extension that moved up to its new code as Ladder opened
+  said::Symbol                 # what the toast about those said last: :nothing, :updating or :updated
+  loading::Bool                # Ladder has started to load the extensions, so a look that ends now moves no clone. `lock` guards it.
+  lock::ReentrantLock
   looked::Bool                 # the clones have been read for new code that waited from the last run
   checked::Bool                # Ladder has looked on GitHub since it opened
   problem::String              # why the last look failed, or ""
-  next::Float64                # the time of the next look, for `auto`
   again::Bool                  # open the app again once Ladder has quit
   changed::Int                 # goes up whenever what `says` and `action` give may have changed
 end
 
+"The file whose time is when the extensions' last look reached GitHub"
+checked_file() = joinpath(Facts.support_dir(), "extensions checked")
+
 "The extensions' updater of the app at `app`, whose clones are in `repos`"
-Extensions(app, repos) = Extensions(app, repos, true, nothing, String[], false, false, "", 0.0, false, 0)
+Extensions(app, repos; stamp=checked_file()) =
+  Extensions(app, repos, EVERY, stamp, nothing, String[], String[], :nothing, false, ReentrantLock(), false, false, "", false, 0)
 
 "The extensions' updater of the app that's running"
 const extensions_updater = Ref{Union{Nothing,Extensions}}(nothing)
@@ -486,6 +507,9 @@ extensions() = begin
 end
 
 changed!(x::Extensions) = (x.changed += 1; x)
+
+"True when Ladder looks for the extensions' new code by itself, as it opens"
+auto(x::Extensions) = isfinite(x.every)
 
 "Why the app can't update its extensions, or an empty string when it can"
 blocked(x::Extensions) = isempty(x.app) ? "Ladder runs from its source here. Only the Ladder app gets new code for its extensions." : ""
@@ -512,6 +536,9 @@ end
 "The name that the settings page gives an extension: its repository's, like Mail.lad"
 named(clone) = basename(clone)
 
+"The names of extensions, as a sentence lists them: Mail.lad, X.lad and Geo.lad"
+listed(names) = join(names, ", ", " and ")
+
 """
 The commit that the clone at `dir` can move up to: the newest commit of its
 branch that Ladder has fetched from GitHub. It's nothing when the clone has
@@ -533,20 +560,34 @@ end
 "The name of each extension in `repos` whose new code waits"
 waiting(repos) = [named(c) for (c, linked) in clones(repos) if !linked && newer(joinpath(repos, c)) !== nothing]
 
+"Fetch the new commits of the clone at `dir`. It's false when Ladder couldn't."
+fetched(dir) = try
+  LibGit2.with(LibGit2.fetch, LibGit2.GitRepo(dir))
+  true
+catch
+  false
+end
+
 """
-Fetch the new commits of each clone in `repos` that isn't a link. It gives the
-name of each extension whose commits Ladder couldn't get. It runs in a task,
-so it changes nothing that the window reads.
+Fetch the new commits of each clone in `repos` that isn't a link, all at once.
+It gives the name of each extension whose commits Ladder couldn't get. It runs
+in a task, so it changes nothing that the window reads.
 """
 fetch_all(repos) = begin
-  failed = String[]
-  for (c, linked) in clones(repos)
-    linked && continue
-    try
-      LibGit2.with(LibGit2.fetch, LibGit2.GitRepo(joinpath(repos, c)))
-    catch
-      push!(failed, named(c))
-    end
+  tasks = [(named(c), Threads.@spawn fetched(joinpath(repos, c))) for (c, linked) in clones(repos) if !linked]
+  String[name for (name, t) in tasks if !fetch(t)]
+end
+
+"""
+Fetch the new commits of each clone in `repos`, as `fetch_all` does. When
+Ladder got them all, the time of `stamp` becomes now: the time of the last look.
+"""
+look_on_github(repos, stamp) = begin
+  failed = fetch_all(repos)
+  isempty(failed) && try
+    mkpath(dirname(stamp))
+    touch(stamp)
+  catch
   end
   failed
 end
@@ -575,49 +616,106 @@ end
 "Read the clones for new code that waits in them since the last run, like one that a crash didn't let Ladder move up"
 look!(x::Extensions) = (x.looked = true; x.ready = waiting(x.repos); changed!(x))
 
+"The time of the last look that reached GitHub, or 0 when there was none"
+last_look(x::Extensions) = mtime(x.stamp)
+
+"True when it's time for a look as Ladder opens: the time that the settings page sets has gone by since the last one"
+due(x::Extensions) = isempty(blocked(x)) && auto(x) && time() - last_look(x) >= x.every
+
 "Start to fetch the new commits of every extension. `tick!` takes the end of it."
 check!(x::Extensions) = begin
   (isempty(blocked(x)) && x.task === nothing) || return x
   x.looked || look!(x)
   x.problem = ""
-  repos = x.repos
-  x.task = Threads.@spawn fetch_all(repos)
+  repos, stamp = x.repos, x.stamp
+  x.task = Threads.@spawn (failed=look_on_github(repos, stamp), moved=String[])
   changed!(x)
 end
 
-"Take the end of a fetch: which extensions have new code now, and which Ladder couldn't reach"
+"""
+As Ladder opens, when it's time for a look: start a task that fetches the new
+commits of every extension, and moves each clone up to them while Ladder
+hasn't started to load the extensions. It gives the task, or nothing when it's
+not time, or no extension is a clone.
+"""
+opening!(x::Extensions) = begin
+  (due(x) && x.task === nothing && any(c -> !last(c), clones(x.repos))) || return nothing
+  x.problem = ""
+  x.task = Threads.@spawn begin
+    failed = look_on_github(x.repos, x.stamp)
+    moved = @lock x.lock (x.loading ? String[] : apply!(x.repos))
+    (failed=failed, moved=moved)
+  end
+  changed!(x)
+  x.task
+end
+
+"""
+Call this on the thread that loads the extensions, before it loads them: wait
+for the `task` that `opening!` started, for `patience` seconds at most. A look
+that ends after that moves no clone, so the code that Kip loads doesn't change
+under it.
+"""
+opened!(x::Extensions, task; patience=PATIENCE) = begin
+  task === nothing || timedwait(() -> istaskdone(task), patience)
+  @lock x.lock x.loading = true
+  x
+end
+
+"Take the end of a look: which extensions have new code now, which moved up to it, and which Ladder couldn't reach"
 fetched!(x::Extensions) = begin
-  failed = try
+  got = try
     fetch(x.task)
   catch
-    [named(c) for (c, linked) in clones(x.repos) if !linked]
+    (failed=[named(c) for (c, linked) in clones(x.repos) if !linked], moved=String[])
   end
   x.task = nothing
   x.checked = true
+  isempty(got.moved) || (x.moved = got.moved)
   look!(x)
-  x.problem = isempty(failed) ? "" : "Ladder couldn't get the new code of $(join(failed, ", ", " and ")) from GitHub."
-  x.next = time() + (isempty(failed) ? EVERY : RETRY)
+  x.problem = isempty(got.failed) ? "" : "Ladder couldn't get the new code of $(listed(got.failed)) from GitHub."
   changed!(x)
 end
 
 """
-Do what's due now: take the end of a fetch, and with `auto`, start one when
-it's time. Each window calls this in each frame. It gives the seconds until it
-wants the next call, which is `Inf` while no fetch runs.
+Take the end of a look, when it has ended. Each window calls this in each
+frame. It gives the seconds until it wants the next call, which is `Inf` while
+no look runs.
 """
 tick!(x::Extensions) = begin
   isempty(blocked(x)) || return Inf
-  x.looked || look!(x)
-  if x.task !== nothing
-    istaskdone(x.task) && fetched!(x)
-  elseif x.auto && time() >= x.next
-    check!(x)
-  end
+  # While a look runs, it reads the clones itself when it ends
+  x.looked || x.task !== nothing || look!(x)
+  x.task !== nothing && istaskdone(x.task) && fetched!(x)
   x.task === nothing ? Inf : POLL
 end
 
-"Wait until the fetch that's running has ended, and take its end. For a script or a test."
+"Wait until the look that's running has ended, and take its end. For a script or a test."
 finish!(x::Extensions) = (x.task === nothing || (wait(x.task); fetched!(x)); x)
+
+"""
+What the toast about the extensions that moved up as Ladder opened says now,
+when it changes: `title`, and `done`, which is true once Ladder has loaded
+them. `loading` is true while Ladder loads the extensions. It's nothing when
+the toast stays as it is.
+"""
+opening_news!(x::Extensions, loading::Bool) = begin
+  (isempty(x.moved) || x.said === :updated) && return nothing
+  if loading
+    x.said === :updating && return nothing
+    x.said = :updating
+    (title="Updating $(listed(x.moved))…", done=false)
+  else
+    x.said = :updated
+    (title="Updated $(listed(x.moved)).", done=true)
+  end
+end
+
+"When the last look reached GitHub, as the settings page says it: on 6 December at 9:14 am"
+looked_when(t) = begin
+  day, month, hour, minute, half = split(Libc.strftime("%d %B %I %M %p", t))
+  "on $(parse(Int, day)) $month at $(parse(Int, hour)):$minute $(lowercase(half))"
+end
 
 "One or two sentences on the extensions' new code, for the settings page"
 says(x::Extensions) = begin
@@ -627,18 +725,21 @@ says(x::Extensions) = begin
   cloned = [named(c) for (c, linked) in found if !linked]
   links = [named(c) for (c, linked) in found if linked]
   left = isempty(links) ? "" :
-    " Ladder leaves $(join(links, ", ", " and ")) as $(length(links) == 1 ? "it is, since it's a link" : "they are, since each is a link") to a folder on this Mac."
+    " Ladder leaves $(listed(links)) as $(length(links) == 1 ? "it is, since it's a link" : "they are, since each is a link") to a folder on this Mac."
   isempty(cloned) && return (isempty(links) ? "Ladder has no extensions from GitHub." : String(lstrip(left)))
   said = if x.task !== nothing
-    "Ladder is looking for new code for $(join(cloned, ", ", " and "))…"
+    "Ladder is looking for new code for $(listed(cloned))…"
   elseif !isempty(x.ready)
-    "New code for $(join(x.ready, ", ", " and ")) is ready." * (x.auto ? " It loads the next time that Ladder opens." : "")
+    "New code for $(listed(x.ready)) is ready." * (auto(x) ? " It loads the next time that Ladder opens." : "")
   elseif !isempty(x.problem)
-    x.problem * (x.auto ? " Ladder tries again in an hour." : "")
+    x.problem * (auto(x) ? " Ladder tries again the next time that it opens." : "")
   elseif x.checked
-    length(cloned) == 1 ? "$(cloned[1]) has the newest code from GitHub." : "$(join(cloned, ", ", " and ")) have the newest code from GitHub."
+    (isempty(x.moved) ? "" : "Ladder loaded new code for $(listed(x.moved)) as it opened. ") *
+      (length(cloned) == 1 ? "$(cloned[1]) has the newest code from GitHub." : "$(listed(cloned)) have the newest code from GitHub.")
   else
-    "Ladder hasn't looked for new code for $(join(cloned, ", ", " and ")) since it opened."
+    t = last_look(x)
+    t == 0 ? "Ladder hasn't looked for new code for $(listed(cloned)) yet." :
+      "Ladder last looked for new code for $(listed(cloned)) $(looked_when(t))."
   end
   said * left
 end
@@ -666,13 +767,15 @@ act!(x::Extensions) = begin
 end
 
 """
-Call this when the last window has closed. With `auto` on, or after you
-clicked Restart Ladder, each clone moves up to the new commits that wait in
-it. It gives the name of each extension that moved.
+Call this when the last window has closed. When Ladder looks by itself, or
+after you clicked Restart Ladder, each clone moves up to the new commits that
+wait in it. It gives the name of each extension that moved.
 """
 quit!(x::Extensions) = begin
+  # A look as Ladder opened that hasn't ended moves no clone after this
+  @lock x.lock x.loading = true
   x.task !== nothing && istaskdone(x.task) && fetched!(x)
-  (isempty(blocked(x)) && (x.auto || x.again)) || return String[]
+  (isempty(blocked(x)) && (auto(x) || x.again)) || return String[]
   apply!(x.repos)
 end
 

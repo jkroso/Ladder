@@ -15,7 +15,7 @@
 @use "../page/autosave" autosave!
 @use "../page/caret_glide" glide!
 @use "../page/peek_cards" peeks!
-@use "./app_updates" updates!
+@use "./app_updates" updates! extension_checks! updater_days! check_name check_days EXTENSION_CHECKS
 @use "./bar_hides" hide_bar! hiding_name
 
 export SETTINGS_DROP, SETTINGS_SIZE, adopt_settings!, pages_dir, settings_dir, settings_editor,
@@ -186,6 +186,12 @@ number_within(text, least, most) = (x = tryparse(Float64, text); x === nothing ?
 "The weight of text that `text` says, like 300, or nothing for a weight that the page's text and code can't have"
 weight_read(text) = (w = tryparse(Int, text); w !== nothing && 0 < w <= HEAVIEST ? w : nothing)
 
+"The days that `text` says, for the look for the extensions' new code: one of the settings page's choices, or never"
+days_read(text) = text == "never" ? Inf : (d = tryparse(Float64, text); d !== nothing && d in first.(EXTENSION_CHECKS) ? d : nothing)
+
+"Days as the settings file has them: a whole number, or never"
+days_text(d) = isfinite(d) ? string(round(Int, d)) : "never"
+
 "A width in pixels as the settings file has it"
 width_text(w) = string(w.value)
 
@@ -215,6 +221,10 @@ const SETTINGS = Setting[
   Setting(:spelling, "spelling", on_unless_false, followed=true, page=:page_spelling, set=spelling!, takes=Bool),
   # The app gets a newer version of itself without being asked
   Setting(:updates, "updates", on_unless_false, page=:app_updates, set=updates!, takes=Bool),
+  # How many days from one look for the extensions' new code to the next, as Ladder opens: 0 each time, and never for only Check now.
+  # The look as Ladder opens comes before a window's first frame, so the file gives the updater the days too. A page's code calls each choice by its name.
+  Setting(:extension_days, "extensions", days_read, write=days_text, loaded=updater_days!,
+          page=:extension_checks, shown=e -> check_name(e.extension_days), set=extension_checks!, takes=name -> check_days(String(name))),
   # A page is written to its file when its window stops being the front window
   Setting(:autosave, "autosave", off_unless_true, followed=true, page=:page_autosave, set=autosave!, takes=Bool),
   # The card of a link to a page shows the start of the page, while ⌘ is held

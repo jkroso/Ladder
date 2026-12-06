@@ -121,6 +121,7 @@ end
   plain::Bool = false                   # the part of the page with the caret shows its markup: plain text, and not rich text
   spelling::Bool = true                 # put a line of dots under each word that's spelt wrong
   updates::Bool = true                  # the app looks for a newer version of itself, and gets it, without being asked
+  extension_days::Float64 = 1.0         # days from one look for the extensions' new code to the next, as Ladder opens: 0 each time, Inf never
   autosave::Bool = false                # a page is written to its file when its window stops being the front window
   peeks::Bool = true                    # the card of a link to a page, while ⌘ is held, shows the start of the page. See "the start of a page in a link's card".
   ai::String = "Claude"                 # the agent that Ladder starts for a change or a question, by its name in AGENT_KINDS. See "the agents that Ladder can start".

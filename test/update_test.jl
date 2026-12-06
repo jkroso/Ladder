@@ -385,6 +385,8 @@ end
 
 @testset "the settings page shows the update and offers the button" begin
   was = Update.mine[]
+  # The page shows the extensions' new code too, which makes the extensions' updater of the app that this test makes
+  extensions_was = Update.extensions_updater[]
   try
     u = installed("1.0.0", release("1.1.0"))
     Update.mine[] = u
@@ -425,6 +427,7 @@ end
     @test isempty(K.editors)
   finally
     Update.mine[] = was
+    Update.extensions_updater[] = extensions_was
     foreach(o -> close(K.window_of(o)), copy(K.editors))
   end
 end
@@ -527,27 +530,136 @@ end
   @test Update.newer(ext) === nothing
 end
 
-"An updater of the extensions in `repos`, for an app that isn't there"
-updater(repos) = Update.Extensions(joinpath(root, "Applications", "Fixture.app"), repos)
+"An updater of the extensions in `repos`, for an app that isn't there. It keeps the time of its last look in a folder of its own."
+updater(repos; stamp=joinpath(mktempdir(root), "extensions checked")) =
+  Update.Extensions(joinpath(root, "Applications", "Fixture.app"), repos; stamp)
 
-@testset "the updater looks, says what it found, and moves the clones when Ladder quits" begin
+"Make the time of the file at `path` `ago` seconds before now"
+aged!(path, ago) = run(`/usr/bin/touch -t $(Libc.strftime("%Y%m%d%H%M.%S", time() - ago)) $path`)
+
+@testset "as Ladder opens, it gets new code before it loads the extensions" begin
   repos, hub = repositories()
   x = updater(repos)
-  # It looks when Ladder opens
-  @test Update.tick!(x) == Update.POLL
-  @test x.task !== nothing
+  ext = joinpath(repos, "sam", "Ext.lad")
+  new = commit!(hub["Ext.lad"], "two\n")
+  # It has never looked, so it looks now
+  @test Update.due(x)
+  task = Update.opening!(x)
+  @test task !== nothing
   @test startswith(Update.says(x), "Ladder is looking for new code for Ext.lad and Other.lad…")
   @test Update.action(x) === :none
-  Update.finish!(x)
-  @test Update.says(x) == "Ext.lad and Other.lad have the newest code from GitHub. Ladder leaves Mine.lad as it is, since it's a link to a folder on this Mac."
-  @test Update.label(x) == "Check now"
-  # And again a day later
+  # The thread that loads the extensions waits for the look, and the clone has moved before Kip loads it
+  Update.opened!(x, task)
+  @test istaskdone(task) && x.loading
+  @test at(ext) == new
+  @test code(ext) == "two\n"
   @test Update.tick!(x) == Inf
-  @test x.next > time() + Update.EVERY - 60
+  @test x.moved == ["Ext.lad"] && isempty(x.ready)
+  @test Update.says(x) == "Ladder loaded new code for Ext.lad as it opened. Ext.lad and Other.lad have the newest code from GitHub. Ladder leaves Mine.lad as it is, since it's a link to a folder on this Mac."
+  @test Update.label(x) == "Check now"
+  # A toast says so while Ladder loads it, and once it has
+  @test Update.opening_news!(x, true) == (title="Updating Ext.lad…", done=false)
+  @test Update.opening_news!(x, true) === nothing
+  @test Update.opening_news!(x, false) == (title="Updated Ext.lad.", done=true)
+  @test Update.opening_news!(x, false) === nothing
+  # The look reached GitHub, so the next time that Ladder opens, a day hasn't gone by
+  @test time() - Update.last_look(x) < 60
+  y = updater(repos; stamp=x.stamp)
+  @test !Update.due(y)
+  @test Update.opening!(y) === nothing
+  @test y.task === nothing
+  # Nothing moved, and nothing waits
+  @test Update.quit!(x) == []
+end
+
+@testset "the toast at the bottom of the window says which extensions Ladder updates" begin
+  was = Update.extensions_updater[]
+  try
+    repos, hub = repositories()
+    x = updater(repos)
+    Update.extensions_updater[] = x
+    commit!(hub["Other.lad"], "two\n")
+    Update.opened!(x, Update.opening!(x))
+    Update.tick!(x)
+    toast() = (i = findfirst(t -> t.key == :extension_update, K.TOASTS); i === nothing ? nothing : K.TOASTS[i])
+    # While Ladder loads the extensions, the toast stays
+    K.STARTUP_LOADING[] = true
+    K.extension_news!()
+    @test toast().title == "Updating Other.lad…" && toast().kind == :news && toast().until == Inf
+    # Once it has loaded them, the toast says so, and goes by itself
+    K.STARTUP_LOADING[] = false
+    K.extension_news!()
+    @test toast().title == "Updated Other.lad." && isfinite(toast().until)
+    K.untoast!(:extension_update)
+    K.extension_news!()
+    @test toast() === nothing
+  finally
+    K.STARTUP_LOADING[] = false
+    K.untoast!(:extension_update)
+    Update.extensions_updater[] = was
+  end
+end
+
+@testset "how often Ladder looks as it opens" begin
+  repos, _ = repositories()
+  x = updater(repos)
+  touch(x.stamp)
+  @test !Update.due(x)
+  aged!(x.stamp, 25 * 60 * 60)
+  @test Update.due(x)
+  # Once a week
+  x.every = 7 * Update.EVERY
+  @test !Update.due(x)
+  aged!(x.stamp, 8 * 24 * 60 * 60)
+  @test Update.due(x)
+  # Each time that Ladder opens
+  x.every = 0.0
+  touch(x.stamp)
+  @test Update.due(x)
+  # Never: only Check now looks
+  x.every = Inf
+  rm(x.stamp)
+  @test !Update.due(x)
+  @test Update.opening!(x) === nothing
+  @test startswith(Update.says(x), "Ladder hasn't looked for new code for Ext.lad and Other.lad yet.")
+end
+
+@testset "a look that ends after Ladder has started to load the extensions moves no clone" begin
+  repos, hub = repositories()
+  x = updater(repos)
+  ext = joinpath(repos, "sam", "Ext.lad")
+  new = commit!(hub["Ext.lad"], "two\n")
+  # The look can't move a clone until the test lets it, and Ladder stops waiting for it at once
+  lock(x.lock)
+  task = Update.opening!(x)
+  Update.opened!(x, task; patience=0.0)
+  unlock(x.lock)
+  wait(task)
+  @test at(ext) != new
+  Update.tick!(x)
+  @test isempty(x.moved) && x.ready == ["Ext.lad"]
+  @test startswith(Update.says(x), "New code for Ext.lad is ready. It loads the next time that Ladder opens.")
+  @test Update.opening_news!(x, false) === nothing
+  # The new code waits until Ladder quits
+  @test Update.quit!(x) == ["Ext.lad"]
+  @test at(ext) == new
+end
+
+@testset "Check now looks while Ladder runs, and the clones move when Ladder quits" begin
+  repos, hub = repositories()
+  x = updater(repos)
+  touch(x.stamp)
+  @test Update.opening!(x) === nothing
+  # While Ladder runs, it doesn't look by itself
+  @test Update.tick!(x) == Inf
+  @test x.task === nothing
+  @test startswith(Update.says(x), "Ladder last looked for new code for Ext.lad and Other.lad on ")
+  @test Update.label(x) == "Check now"
   new = commit!(hub["Ext.lad"], "two\n")
   Update.act!(x)                     # Check now
+  @test Update.tick!(x) == Update.POLL
   Update.finish!(x)
-  @test x.ready == ["Ext.lad"]
+  @test x.ready == ["Ext.lad"] && isempty(x.moved)
   @test startswith(Update.says(x), "New code for Ext.lad is ready. It loads the next time that Ladder opens.")
   @test Update.label(x) == "Restart Ladder"
   # Ladder quits, and the clone moves up
@@ -558,13 +670,12 @@ updater(repos) = Update.Extensions(joinpath(root, "Applications", "Fixture.app")
   @test !Update.reopen!(x)            # Ladder doesn't open again after a plain quit
 end
 
-@testset "with the box off, a clone moves only after Restart Ladder" begin
+@testset "set to Never, a clone moves only after Restart Ladder" begin
   repos, hub = repositories()
   x = updater(repos)
-  x.auto = false
+  x.every = Inf
   @test Update.tick!(x) == Inf
   @test x.task === nothing
-  @test startswith(Update.says(x), "Ladder hasn't looked for new code for Ext.lad and Other.lad since it opened.")
   commit!(hub["Other.lad"], "two\n")
   Update.act!(x)                     # Check now
   Update.finish!(x)
@@ -579,7 +690,7 @@ end
   commit!(hub["Ext.lad"], "two\n")
   Update.fetch_all(repos)
   x = updater(repos)
-  x.auto = false
+  x.every = Inf
   Update.tick!(x)
   @test x.ready == ["Ext.lad"]
 end
@@ -587,16 +698,22 @@ end
 @testset "a fetch that fails" begin
   repos, hub = repositories()
   rm(hub["Other.lad"], recursive=true)
+  new = commit!(hub["Ext.lad"], "two\n")
   x = updater(repos)
+  Update.opened!(x, Update.opening!(x))
   Update.tick!(x)
-  Update.finish!(x)
-  @test startswith(Update.says(x), "Ladder couldn't get the new code of Other.lad from GitHub. Ladder tries again in an hour.")
-  @test x.next < time() + Update.RETRY + 60
+  # The clone that Ladder could reach moved all the same
+  @test x.moved == ["Ext.lad"] && at(joinpath(repos, "sam", "Ext.lad")) == new
+  @test startswith(Update.says(x), "Ladder couldn't get the new code of Other.lad from GitHub. Ladder tries again the next time that it opens.")
+  # The look didn't reach GitHub for every extension, so it's no last look
+  @test Update.last_look(x) == 0
+  @test Update.due(x)
 end
 
 @testset "only the app updates its extensions" begin
   repos, _ = repositories()
-  x = Update.Extensions("", repos)
+  x = Update.Extensions("", repos; stamp=joinpath(mktempdir(root), "extensions checked"))
+  @test Update.opening!(x) === nothing
   @test Update.tick!(x) == Inf
   @test x.task === nothing
   @test Update.says(x) == "Ladder runs from its source here. Only the Ladder app gets new code for its extensions."
@@ -607,6 +724,7 @@ end
 
 @testset "with no extensions" begin
   x = updater(mktempdir(root))
+  @test Update.opening!(x) === nothing
   Update.tick!(x)
   @test Update.says(x) == "Ladder has no extensions from GitHub."
   @test Update.action(x) === :none
@@ -617,7 +735,7 @@ end
   try
     repos, hub = repositories()
     x = updater(repos)
-    x.auto = false
+    x.every = Inf
     Update.extensions_updater[] = x
     e = K.build_editor(K.settings_page())
     e.remember = false
@@ -631,11 +749,19 @@ end
     Update.finish!(x)
     @test startswith(ask(:extension_news), "New code for Ext.lad is ready.")
     @test ask(:extension_offer) == "Restart Ladder"
-    # The box turns the extensions' updates on and off too
-    ask(:app_updates!, true)
-    @test x.auto
+    # The menu sets how often Ladder looks as it opens, and the box of the app's own updates doesn't change it
+    @test ask(:extension_check_choices) == ["Each time Ladder opens", "Once a day", "Once a week", "Never"]
+    @test ask(:extension_checks) == "Once a day"
+    ask(:extension_checks!, "Once a week")
+    @test e.extension_days == 7 && x.every == 7 * Update.EVERY
+    ask(:extension_checks!, "Each time Ladder opens")
+    @test e.extension_days == 0 && x.every == 0
+    ask(:extension_checks!, "Sometimes")
+    @test x.every == 0
     ask(:app_updates!, false)
-    @test !x.auto
+    @test x.every == 0
+    ask(:extension_checks!, "Never")
+    @test ask(:extension_checks) == "Never" && x.every == Inf
     # A page with changes that aren't saved stops the restart
     page = joinpath(mktempdir(root), "notes.md")
     write(page, "# Notes\n")

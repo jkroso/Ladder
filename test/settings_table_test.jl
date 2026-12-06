@@ -24,7 +24,7 @@ write(joinpath(folder, "a.md"), "# A\n")
 write(joinpath(folder, ".dot.md"), "# Dot\n")
 
 # The fields of the editor that are settings, in the order that SHARED had them
-const FIELDS = (:theme, :font, :weight, :zoom, :widest, :plain, :spelling, :updates, :autosave, :peeks, :ai, :glide,
+const FIELDS = (:theme, :font, :weight, :zoom, :widest, :plain, :spelling, :updates, :extension_days, :autosave, :peeks, :ai, :glide,
   :wrap, :numbers, :shade, :beside, :indent, :code_scale, :code_font, :code_weight, :guide, :bundle, :rebound, :side,
   :hidden, :right, :own, :pinned, :hide_bar)
 # What `follow_host!` gave the editor of a part of another page: 15 settings, the look of a blog's page and the window's size
@@ -64,7 +64,7 @@ other() = begin
   K.PAGE_CARD_CHOSEN[] = 600px
   foreach((f, v) -> setfield!(K.TERM_SETTINGS, f, v), TERM_FIELDS, TERM_OTHER)
   e.theme = :night; e.font = "Helvetica"; e.weight = 300; e.zoom = 1.5; e.widest = 800px; e.plain = true
-  e.spelling = false; e.updates = false; e.autosave = true; e.peeks = false; e.ai = "Codex"; e.glide = false
+  e.spelling = false; e.updates = false; e.extension_days = Inf; e.autosave = true; e.peeks = false; e.ai = "Codex"; e.glide = false
   e.wrap = false; e.numbers = false; e.shade = true; e.beside = true; e.indent = 4; e.code_scale = 1.2
   e.code_font = "Menlo"; e.code_weight = 500; e.guide = 100; e.bundle = "VS Code"
   e.rebound = Dict(:save => "ctrl+s", :bold => "cmd+shift+b, ctrl+b")
@@ -114,7 +114,7 @@ end
 # --- what the code did before the table --------------------------------------------------
 
 const USUAL_STATE = [:theme => :sepia, :font => "Charter", :weight => 400, :zoom => 1.0, :widest => 780.0, :plain => false,
-  :spelling => true, :updates => true, :autosave => false, :peeks => true, :ai => "Claude", :glide => true,
+  :spelling => true, :updates => true, :extension_days => 1.0, :autosave => false, :peeks => true, :ai => "Claude", :glide => true,
   :wrap => true, :numbers => true, :shade => false, :beside => false, :indent => 2, :code_scale => 0.86,
   :code_font => ".SF NS Mono", :code_weight => 300, :guide => 0, :bundle => "Ladder", :rebound => [],
   :side => 230.0, :hidden => false, :right => true, :own => false, :pinned => false, :hide_bar => :never,
@@ -123,7 +123,7 @@ const USUAL_STATE = [:theme => :sepia, :font => "Charter", :weight => 400, :zoom
   Symbol("term.bell") => :flash, Symbol("term.most") => 10000, Symbol("term.again") => true]
 
 const OTHER_STATE = [:theme => :night, :font => "Helvetica", :weight => 300, :zoom => 1.5, :widest => 800.0, :plain => true,
-  :spelling => false, :updates => false, :autosave => true, :peeks => false, :ai => "Codex", :glide => false,
+  :spelling => false, :updates => false, :extension_days => Inf, :autosave => true, :peeks => false, :ai => "Codex", :glide => false,
   :wrap => false, :numbers => false, :shade => true, :beside => true, :indent => 4, :code_scale => 1.2,
   :code_font => "Menlo", :code_weight => 500, :guide => 100, :bundle => "VS Code",
   :rebound => ["bold" => "cmd+shift+b, ctrl+b", "save" => "ctrl+s"], :side => 300.0, :hidden => true,
@@ -136,7 +136,7 @@ const OTHER_STATE = [:theme => :night, :font => "Helvetica", :weight => 300, :zo
 
 # The settings file of an editor with every setting as it first is
 const USUAL_TEXT =
-  "theme=sepia\nfont=Charter\nweight=400\nzoom=1.0\nwidth=780.0\nplain=false\nspelling=true\nupdates=true\n" *
+  "theme=sepia\nfont=Charter\nweight=400\nzoom=1.0\nwidth=780.0\nplain=false\nspelling=true\nupdates=true\nextensions=1\n" *
   "autosave=false\npeeks=true\nagent=Claude\nglide=true\nwrap=true\nnumbers=true\nshade=false\nbeside=false\n" *
   "indent=2\ncode=0.86\ncodefont=.SF NS Mono\ncodeweight=300\nguide=0\nsidebar=230.0\nhidden=false\nright=true\n" *
   "ownmessage=false\npinned=false\nhidebar=never\npagecard=\nagentshidden=\nmodels=\nmodes=\nterm.caret=block\n" *
@@ -145,7 +145,7 @@ const USUAL_TEXT =
 
 # ... and of one with every setting changed
 const OTHER_TEXT =
-  "theme=night\nfont=Helvetica\nweight=300\nzoom=1.5\nwidth=800.0\nplain=true\nspelling=false\nupdates=false\n" *
+  "theme=night\nfont=Helvetica\nweight=300\nzoom=1.5\nwidth=800.0\nplain=true\nspelling=false\nupdates=false\nextensions=never\n" *
   "autosave=true\npeeks=false\nagent=Codex\nglide=false\nwrap=false\nnumbers=false\nshade=true\nbeside=true\n" *
   "indent=4\ncode=1.2\ncodefont=Menlo\ncodeweight=500\nguide=100\nsidebar=300.0\nhidden=true\nright=false\n" *
   "ownmessage=true\npinned=true\nhidebar=full_screen\npagecard=600.0\nagentshidden=Grok\n" *
@@ -154,7 +154,7 @@ const OTHER_TEXT =
 
 # What reading OTHER_TEXT changes in an editor with every setting as it first is. The model of Grok was "", which the file leaves out.
 const OTHER_INTO_USUAL = [:theme => :night, :font => "Helvetica", :weight => 300, :zoom => 1.5, :widest => 800.0, :plain => true,
-  :spelling => false, :updates => false, :autosave => true, :peeks => false, :ai => "Codex", :glide => false,
+  :spelling => false, :updates => false, :extension_days => Inf, :autosave => true, :peeks => false, :ai => "Codex", :glide => false,
   :wrap => false, :numbers => false, :shade => true, :beside => true, :indent => 4, :code_scale => 1.2,
   :code_font => "Menlo", :code_weight => 500, :guide => 100, :bundle => "VS Code",
   :rebound => ["bold" => "cmd+shift+b, ctrl+b", "save" => "ctrl+s"], :side => 300.0, :hidden => true,
@@ -167,7 +167,7 @@ const OTHER_INTO_USUAL = [:theme => :night, :font => "Helvetica", :weight => 300
 
 # What reading USUAL_TEXT changes in an editor with every setting changed. It has no line for a command's keys, so those stay.
 const USUAL_INTO_OTHER = [:theme => :sepia, :font => "Charter", :weight => 400, :zoom => 1.0, :widest => 780.0, :plain => false,
-  :spelling => true, :updates => true, :autosave => false, :peeks => true, :ai => "Claude", :glide => true,
+  :spelling => true, :updates => true, :extension_days => 1.0, :autosave => false, :peeks => true, :ai => "Claude", :glide => true,
   :wrap => true, :numbers => true, :shade => false, :beside => false, :indent => 2, :code_scale => 0.86,
   :code_font => ".SF NS Mono", :code_weight => 300, :guide => 0, :bundle => "Ladder", :side => 230.0,
   :hidden => false, :right => true, :own => false, :pinned => false, :hide_bar => :never, :listed => ["a.md"],
@@ -258,6 +258,14 @@ const LINES = [
   "updates=true" => ([], [:updates => true]),
   "updates=false" => ([:updates => false], []),
   "updates=0" => ([], [:updates => true]),
+  "extensions=1" => ([], [:extension_days => 1.0]),
+  "extensions=7" => ([:extension_days => 7.0], [:extension_days => 7.0]),
+  "extensions=0" => ([:extension_days => 0.0], [:extension_days => 0.0]),
+  "extensions=never" => ([:extension_days => Inf], []),
+  "extensions=3" => ([], []),
+  "extensions=-1" => ([], []),
+  "extensions=Never" => ([], []),
+  "extensions=" => ([], []),
   "autosave=true" => ([:autosave => true], []),
   "autosave=false" => ([], [:autosave => false]),
   "autosave=1" => ([], [:autosave => false]),
@@ -411,7 +419,7 @@ const LINES = [
 const NAMES = [:agent_listed, :agent_listed!, :agent_names, :app_installed, :app_updates, :app_updates!, :bar_hidings,
   :code_family, :code_font, :code_font!, :code_fonts, :code_guide, :code_guide!, :code_indent, :code_indent!,
   :code_numbers, :code_numbers!, :code_shade, :code_shade!, :code_text_size, :code_text_size!, :code_weight,
-  :code_weight!, :code_weights, :code_wrap, :code_wrap!, :default_app!, :every_agent, :extension_news,
+  :code_weight!, :code_weights, :code_wrap, :code_wrap!, :default_app!, :every_agent, :extension_check_choices, :extension_checks, :extension_checks!, :extension_news,
   :extension_offer, :key_bundle, :key_bundle!, :key_bundles, :key_list, :key_reset!, :keys_changed, :markdown_app,
   :news_agents, :news_agents!, :news_companion, :news_companion!, :news_days, :news_days!, :page_agent, :page_agent!,
   :page_autosave, :page_autosave!, :page_bar_hides, :page_bar_hides!, :page_font, :page_font!, :page_glide,
@@ -421,7 +429,7 @@ const NAMES = [:agent_listed, :agent_listed!, :agent_names, :app_installed, :app
   :term_copies!, :term_lines, :term_lines!, :term_meta, :term_meta!, :update!, :update_extensions!, :update_news,
   :update_offer]
 # The ones of them that hold no window. Each other one holds its window, so that a page's module calls it on the main thread: see `acts_on_window`.
-const HOLD_NO_WINDOW = [:bar_hidings, :code_family, :every_agent, :key_bundles, :news_agents!, :news_companion!, :news_days!]
+const HOLD_NO_WINDOW = [:bar_hidings, :code_family, :every_agent, :extension_check_choices, :key_bundles, :news_agents!, :news_companion!, :news_days!]
 
 # What a name gives the code of a page, and the settings that it notes the running live block read: in a window
 # with every setting as it first is ...
@@ -447,6 +455,8 @@ const GIVEN_USUAL = [
   :code_guide => 0 => [:guide],
   :key_bundle => "Ladder" => [:bundle],
   :app_updates => true => [:updates],
+  :extension_checks => "Once a day" => [:extension_days],
+  :extension_check_choices => ["Each time Ladder opens", "Once a day", "Once a week", "Never"] => [],
   :bar_hidings => ["Always", "In full screen only", "Never"] => [],
   :key_bundles => ["Ladder", "VS Code", "Sublime Text", "Emacs"] => [],
   :every_agent => ["Claude", "Antigravity", "Codex", "Grok"] => [],
@@ -475,6 +485,8 @@ const GIVEN_OTHER = [
   :code_guide => 100 => [:guide],
   :key_bundle => "VS Code" => [:bundle],
   :app_updates => false => [:updates],
+  :extension_checks => "Never" => [:extension_days],
+  :extension_check_choices => ["Each time Ladder opens", "Once a day", "Once a week", "Never"] => [],
   :bar_hidings => ["Always", "In full screen only", "Never"] => [],
   :key_bundles => ["Ladder", "VS Code", "Sublime Text", "Emacs"] => [],
   :every_agent => ["Claude", "Antigravity", "Codex", "Grok"] => [],
@@ -514,12 +526,16 @@ const SETS = [
   (:key_bundle!, "VS Code") => [:bundle => "VS Code"],
   (:app_updates!, false) => [:updates => false],
   (:app_updates!, true) => [],
+  (:extension_checks!, "Never") => [:extension_days => Inf],
+  (:extension_checks!, "Each time Ladder opens") => [:extension_days => 0.0],
+  (:extension_checks!, "Once a day") => [],
+  (:extension_checks!, "Sometimes") => [],
 ]
 
 # --- the tests ---------------------------------------------------------------------------
 
 const TERM_WAS = [getfield(K.TERM_SETTINGS, f) for f in TERM_FIELDS]
-const AUTO_WAS = (K.Update.own().auto, K.Update.extensions().auto)
+const AUTO_WAS = (K.Update.own().auto, K.Update.extensions().every)
 
 try
   @testset "The two editors of these tests are as they were" begin
@@ -532,9 +548,9 @@ try
     @test Tuple(s.field for s in K.SETTINGS) === FIELDS
     @test all(s -> s.field in fieldnames(K.Editor), K.SETTINGS)
     named = [s.name for s in K.SETTINGS if !isempty(s.name)]
-    @test allunique(named) && length(named) == 27
+    @test allunique(named) && length(named) == 28
     paged = [s.page for s in K.SETTINGS if s.page !== :none]
-    @test allunique(paged) && length(paged) == 21
+    @test allunique(paged) && length(paged) == 22
     @test all(s -> s.set !== nothing, filter(s -> s.page !== :none, K.SETTINGS))
     # The two that have no line of their own are the key bindings, which take a line for each command
     @test [s.field for s in K.SETTINGS if isempty(s.name)] == [:bundle, :rebound]
@@ -632,5 +648,5 @@ try
   end
 finally
   foreach((f, v) -> setfield!(K.TERM_SETTINGS, f, v), TERM_FIELDS, TERM_WAS)
-  K.Update.own().auto, K.Update.extensions().auto = AUTO_WAS
+  K.Update.own().auto, K.Update.extensions().every = AUTO_WAS
 end

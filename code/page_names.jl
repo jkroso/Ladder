@@ -11,7 +11,7 @@
 @use "../folders/news_page" NEWS_PRUNED
 @use "../window/markdown_app" app_path
 @use "../window/commands" BUNDLES KeyList PAGE_NAMES bundle!
-@use "../window/app_updates" update_act! extensions_news extensions_act! update_news
+@use "../window/app_updates" update_act! extensions_news extensions_act! update_news EXTENSION_CHECKS
 @use "../window/settings" Setting SETTINGS HIDINGS
 @use "../window/bar_hides" hiding_name
 @use "../blocks/chart" => Charts
@@ -112,9 +112,10 @@ sandbox(e) = begin
   Core.eval(m, :(const update_offer = $(() -> (reads!(e, :updates); reads!(e, :update); Update.label(Update.own())))))
   Core.eval(m, :(const update! = $(() -> update_act!(e))))
   # ... and the extensions' new code from GitHub, the same way: `extension_news()`, `extension_offer()`, like
-  # "Restart Ladder", and `update_extensions!()`.
+  # "Restart Ladder", and `update_extensions!()`. `extension_check_choices()` names how often Ladder can look for it.
   Core.eval(m, :(const extension_news = $(() -> extensions_news(e))))
-  Core.eval(m, :(const extension_offer = $(() -> (reads!(e, :updates); reads!(e, :extensions); Update.label(Update.extensions())))))
+  Core.eval(m, :(const extension_offer = $(() -> (reads!(e, :extension_days); reads!(e, :extensions); Update.label(Update.extensions())))))
+  Core.eval(m, :(const extension_check_choices = $(() -> last.(EXTENSION_CHECKS))))
   Core.eval(m, :(const update_extensions! = $(() -> extensions_act!(e))))
   # ... and the news: `news_days()` is how many days Ladder keeps an article, 0 for ever, and `news_agents()` is
   # when Ladder's own agents get the news: "daily", "asked" or "off". See "a folder of news".

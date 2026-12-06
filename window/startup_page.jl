@@ -16,7 +16,7 @@
 export STARTUP, STARTUP_FOLDER, STARTUP_TASK, page_commands, startup_text,
        startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
        startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
-       install_extension!, install_tick!, INSTALL_TASK, INSTALL_CLONE
+       install_extension!, install_tick!, INSTALL_TASK, INSTALL_CLONE, extension_news!
 
 # --- the startup page ------------------------------------------------------------------
 #
@@ -344,7 +344,11 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
   else
     nothing
   end
+  # When it's time, Ladder gets the extensions' new code from GitHub before it loads them: see "the extensions' updates"
+  updater = Update.extensions()
+  looking = Update.opening!(updater)
   STARTUP_TASK[] = Threads.@spawn begin
+    Update.opened!(updater, looking)
     preload = EXT_CACHE_PRELOAD[]
     all_code = try startup_cache_code(path) catch; "" end
     result = try
@@ -700,6 +704,20 @@ startup_tick!(e) = begin
     STARTUP_TASK[] = nothing
     refresh_after_startup!()
   end
+  extension_news!()
   install_tick!(e)
   toasts_tick!(e)
+end
+
+"""
+Show a toast while Ladder loads the extensions that moved up to their new code
+as it opened, and another once it has loaded them. See "the extensions' updates".
+"""
+extension_news!() = begin
+  x = Update.extensions_updater[]
+  x === nothing && return
+  said = Update.opening_news!(x, STARTUP_LOADING[])
+  said === nothing && return
+  said.done ? news!(:extension_update, said.title) : news!(:extension_update, said.title, lasts=Inf)
+  nothing
 end
