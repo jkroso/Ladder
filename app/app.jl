@@ -62,8 +62,12 @@ include("extensions.jl")
 @use "../folder_page" => FolderPageMod
 @use "../folders/git_marks" => GitMarksMod
 @use "../cad/gl" => CadGlMod
+@use "../cad/ink" => CadInkMod
 @use "../cad/view" => CadViewMod
 @use "../cad/engine" => Engines
+@use "../pdf/view" => PdfViewMod
+@use "../term/view" => TermViewMod
+@use "../strokes" => StrokesMod
 @use "../spelling" => SpellingMod
 @use "../code/kate" => KateMod
 @use "../faces" => FacesMod
@@ -323,7 +327,11 @@ check_pages(dir) = begin
   for name in Facts.WELCOME_PAGES
     empty!(problems)
     e = build_editor(joinpath(dir, name))
-    w = Window(e, title="check", size=(1100px, 800px))
+    w = if GLFW.GetPrimaryMonitor().handle == C_NULL
+      Window(e; title="check", size=(1100px, 800px), screen=MiniFB.Screen(GLFW.Monitor(C_NULL), Vec2{px}(1920px, 1080px), Vec2{px}(0px, 0px), Vec2{Float32}(2f0, 2f0), "virtual"))
+    else
+      Window(e, title="check", size=(1100px, 800px))
+    end
     try
       frame(w)
       for top in 0:600:ceil(Int, e.scroll.content_height.value)
@@ -676,6 +684,7 @@ scrub_for_image!() = begin
                           :PENDING_CONTAINERS, :ACTIVE_SHOWN, :POS_WATCH_CACHE))
   scrub!(WebMain.PAGE_CACHE)
   WebPaint.clear_gradient_cache!()
+  WebPaint.__init__()
   scrub_names!(WebPaint, (:STICKY_PLACES, :STICKY_LINKS, :SVG_LOOK, :FRAME_LISTS))
   WebText.__init__()
   WebSvg.clear_cache!()
@@ -699,15 +708,21 @@ scrub_for_image!() = begin
   scrub_names!(TakeoffViewMod, (:plan_lines,))
   scrub_names!(ResultBlockMod, (:PAGE_RUNS, :RESULT_MODULES))
   scrub_names!(CanvasViewMod, (:card_wraps, :page_glances))
+  CanvasViewMod.__init__()
   scrub_names!(FilterViewMod, (:filter_files, :filter_file_ticks, :filter_found))
   scrub_names!(LinkCardMod, (:jobs, :tries, :cards))
   scrub_names!(FileBlocksMod, (:DEFINES, :PAGES_RUN))
   scrub_names!(RemotePageMod, (:COPY_ADDRESSES,))
   scrub_names!(LongFileMod, (:pitches,))
   scrub_names!(FolderPageMod, (:OPENERS, :not_pictures, :TRUE_PATHS))
+  FolderPageMod.__init__()
   scrub_names!(GitMarksMod, (:GIT_TOPS,))
   scrub_names!(CadGlMod, (:GONE, :GONE_STAGES, :GONE_FBOS, :PLACES))
+  CadInkMod.__init__()
   scrub_names!(CadViewMod, (:SHOWN_NAMES,))
+  PdfViewMod.__init__()
+  TermViewMod.__init__()
+  StrokesMod.__init__()
   scrub!(SpellingMod.checked)
   KateMod.reset!()
   scrub!(FacesMod.capitals)
