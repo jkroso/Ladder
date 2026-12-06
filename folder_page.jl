@@ -22,8 +22,10 @@
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject
 @use "./files/remote" => Remote
 @use "./files/database" DATABASES
+@use "./trace/profile" TRACES
+@use "./trace/logs" LOGS
 
-export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
+export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TRACES, LOGS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
        series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu, several_menu, FOR_ONE, menu_ticks,
        ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
@@ -87,6 +89,8 @@ file_icon(path) = begin
   ext in VIDEOS ? "file-earmark-play" :
   ext in MODELS || ext in SOLIDS || ext in DESIGNS ? "box" :
   ext in DATABASES ? "database" :
+  ext in TRACES ? "activity" :
+  ext in LOGS ? "list-ul" :
   ext in TERMINALS ? "terminal" :
   ext in CHATS ? "chat-text" :
   ext in CUTS ? "film" :

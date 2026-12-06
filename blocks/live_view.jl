@@ -31,7 +31,7 @@
 @use "../window/fill_view" fill_what fill_wide zoomed_node held_room square_button
 
 export USUAL, share!, reads!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
-       problems, present, present_inline, note, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
+       problems, present, present_inline, present_outcome, note, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
        entry, steps, listing, listing_entries, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
        MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock
 
@@ -183,6 +183,7 @@ The node that shows `value` in a live block, or nothing to show it as text. Add
 a method to show a type of your own as a node.
 """
 present(value) = nothing
+present_outcome(value) = nothing
 present(node::Union{SemanticUI,GeometricUI}) = node
 # Text on its own goes in a box as wide as the page, so that it wraps and takes the page's colours
 present(text::Text) = Box(width(grow=grow), Alignment.Start, text)

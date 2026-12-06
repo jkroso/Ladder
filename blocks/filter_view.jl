@@ -49,6 +49,7 @@
 @use "./sheet" shown
 @use "./csv" => Csvs
 @use "../files/database" => Databases
+@use "../trace/logs" => Logs
 @use "./filter" => Filters
 @use "./save" => Saves
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
@@ -85,8 +86,8 @@ const filter_file_ticks = Dict{Tuple{String,String},Int}()
 const filter_file_tick = Ref(0)
 const MOST_FILTER_FILES = 8
 
-"True when the file at `path` is one that a filter reads: a CSV file, a TSV file, a JSON file or a SQLite database"
-isfilterable(path) = (x = lowercase(splitext(path)[2]); x in TABLES || x in JSONS || x in DATABASES)
+"True when the file at `path` is one that a filter reads: a CSV file, a TSV file, a JSON file, a JSONL/NDJSON log file or a SQLite database"
+isfilterable(path) = (x = lowercase(splitext(path)[2]); x in TABLES || x in JSONS || x in DATABASES || x in Logs.LOGS)
 
 """
 The rows of the file at `path`, for a filter. `at` says where the list is in
@@ -97,7 +98,7 @@ filter_file(path, at; name=basename(path)) = begin
   isfile(path) || return no_rows("Ladder can't find the file $name.", name=name, path=path)
   s = stat(path)
   ext = lowercase(splitext(path)[2])
-  json, db = ext in JSONS, ext in DATABASES
+  json, db, log = ext in JSONS, ext in DATABASES, ext in Logs.LOGS
   # A database changes in its log first, so its time of change is the log's when that's later
   when, size = db ? Databases.changed(path) : Float64(s.mtime), Int(s.size)
   key = (path, json || db ? String(strip(at)) : "")
@@ -109,7 +110,7 @@ filter_file(path, at; name=basename(path)) = begin
   table_reads[] += 1   # what's worked out from the file is worked out again
   # Drop cached filter results pointing at superseded rows for this path
   filter!(kv -> kv.first[1] != path, filter_found)
-  rows = json ? json_filter_rows(path, at; name) : db ? db_filter_rows(path, at; name) : begin
+  rows = json ? json_filter_rows(path, at; name) : db ? db_filter_rows(path, at; name) : log ? log_filter_rows(path; name) : begin
     t = Csvs.load(path, most=FILE_ROWS, upto=FILE_BYTES)
     isempty(t.problem) ? FilterRows(t.rows, t.numbers, Any[], name, path, t.more, "") : no_rows(t.problem, name=name, path=path)
   end
@@ -121,6 +122,14 @@ filter_file(path, at; name=basename(path)) = begin
     delete!(filter_file_ticks, oldest)
   end
   rows
+end
+
+"The rows of the `.jsonl`/`.ndjson` log file at `path`, flattened into columns for a filter."
+log_filter_rows(path; name=basename(path)) = begin
+  idx = Logs.load_logs(path)
+  isempty(idx.problem) || return no_rows(idx.problem, name=name, path=path)
+  rows = Logs.logs_table(idx; limit=FILE_ROWS)
+  FilterRows(rows, Csvs.numbers(rows), Any[], name, path, length(idx.entries) > FILE_ROWS, "")
 end
 
 """

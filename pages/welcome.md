@@ -1425,6 +1425,14 @@ A chart, a filter or a save block under a query uses its rows. Ladder asks the d
 
 To add a query, use Insert > Query. The block lists the databases beside the page. Click one, and the block starts with every row of its first table. To change the SQL, click the block and press ⌘E to see its lines.
 
+## Profiles and logs
+
+A CPU profile or trace file — `.cpuprofile`, Chrome Trace `.json`, folded stacks (`.folded`, `.stacks`) or `.jlprof` — opens as a flamegraph, a timeline and a table of hotspots. Click a frame to zoom into it, drag to pan, double-click or press `0` to reset, and ⌘-click a frame to jump to its source file and line. A Chrome Trace `.json` file keeps Tree, Table and Chart on the top rung of its ladder beside Trace.
+
+In a `julia` code block, `@profview expr` or `profview(() -> ...)` samples the code and shows an interactive flamegraph in the outcome box. From the command palette, **Profile Expression** profiles the Julia expression at the caret without editing it, and **Profile Ladder** samples Ladder itself for five seconds and opens the captured `.jlprof` in a tab.
+
+A structured log file (`.jsonl` or `.ndjson`) opens in the log explorer, with a stacked time-bucket histogram (drag to brush a time window), level and service filter chips, live search (`text`, `key=value` or `/regex/`), a **Follow** toggle for live tailing, and expandable JSON rows. Its top rung also offers Table, Chart and Tree, and `filter`, `chart` and `view` blocks can read `.jsonl` files directly.
+
 ## Time logs
 
 A code block in the language `timelog` keeps the hours that you work on each task. Type a task in the field at its top and click Start. The block adds a line for now, and the row counts up. Click Stop when you stop. With an empty field, Start goes on with the task of the last line.

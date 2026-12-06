@@ -33,6 +33,10 @@
 @use "../blocks/live_view" exports...
 @use "./webpage_view" html_shown
 @use "../term/terminal_view" term_shown
+@use "../trace/profile" is_trace_file is_trace_json trace_summary format_trace_value
+@use "../trace/logs" is_log_file logs_summary
+@use "../trace/flame_view" FlameView flame_view_for flame_data
+@use "../trace/logs_view" LogsView logs_view_for
 
 export Laid, pitches, pitch, typeable, quick_rows, quick_line, file_lines, in_colour, HexButton, file_item,
        model_part, model_shown, file_about, file_fill, file_zoom, video_part, file_covers, file_key!, fitted,
@@ -416,6 +420,31 @@ viewer(v::FileView, e, note) = begin
     p.count == 0 && return nothing
     p.wide = e.width
     return p
+  elseif is_log_file(path)
+    way = shown_way(e, path)
+    way == :logs || return way_view(v, e, note, way)
+    lv = made(() -> logs_view_for(path), LogsView)
+    s = logs_summary(lv.index)
+    note("$(commas(s.lines)) lines")
+    return lv
+  elseif is_trace_file(path)
+    if is_trace_json(path)
+      way = shown_way(e, path)
+      if way == :tree
+        root = json_of(path)
+        root === nothing && return nothing
+        t = made(() -> JSONTree(path=path), JSONTree)
+        t.root === root || plant!(t, root)
+        json_holder(root) && note(json_count(root))
+        return t
+      elseif way != :trace
+        return way_view(v, e, note, way)
+      end
+    end
+    fv = made(() -> flame_view_for(path), FlameView)
+    s = trace_summary(flame_data(fv))
+    s.total > 0 && note(format_trace_value(s.total, s.unit))
+    return fv
   elseif ext in TREES   # a JSON file or a TOML file
     root = json_of(path)
     root === nothing && return nothing
@@ -472,7 +501,7 @@ describe(v::FileView) = begin
     end
     # A table and the tree of a JSON file can be long, so what's said about them is in the top bar, where it
     # stays in sight while they scroll. Anything else has the line about it under it.
-    if lowercase(splitext(v.path)[2]) in (TABLES..., TREES..., DATABASES...)
+    if lowercase(splitext(v.path)[2]) in (TABLES..., TREES..., DATABASES...) || is_trace_file(v.path) || is_log_file(v.path)
       e.buf.path == v.path && (e.buf.about = about)
       return Box(width(grow=grow), Alignment.Start, content)
     end

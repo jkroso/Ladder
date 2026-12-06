@@ -135,6 +135,8 @@ end
 
 set_log_query!(v::LogsView, q::AbstractString) = begin
   s = String(q)
+  sb = get(v.parts, :search, nothing)
+  sb !== nothing && sb.text != s && (sb.text = s; sb.anchor = sb.cursor = length(s))
   s == v.query && return v
   v.query = s
   v.dirty = true

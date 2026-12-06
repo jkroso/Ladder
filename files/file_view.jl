@@ -10,6 +10,8 @@
 @use "../blocks/csv" => Csvs
 @use "./database" => Databases
 @use "./solids" SolidModel solid_state
+@use "../trace/profile" is_trace_json is_trace_file load_trace hotspots trace_summary format_trace_value
+@use "../trace/logs" is_log_file load_logs logs_summary
 @use "../base" exports...
 @use "../blocks/sketch_view" exports...
 @use "../blocks/csv_view" exports...
@@ -21,7 +23,9 @@
 export MOST_ZIP, zipped, MOST_COLUMNS, FileTable, tabled, tableview, tablerow, PAGE_ZOOM,
        PAGE_HEIGHT, FilePage, room, filepage, pageview, pager, FILE_ICONS, framed, file_has_view,
        file_custom_label, peek, MOST_LINE, MOST_HEX, MOST_BITS, viewed, shown_line, text_look, too_long,
-       file_views, BYTE_VIEWS, TOP_WAYS, TopWays, top_ways, top_way, top_way!, shown_way, hexlines, byte_lines, byte_line, hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
+       file_views, BYTE_VIEWS, TOP_WAYS, TRACE_JSON_TOP_WAYS, LOG_TOP_WAYS, TopWays, top_ways, top_ways_for,
+       default_top_way, top_way, top_way!, shown_way, trace_page, log_page, hexlines, byte_lines, byte_line,
+       hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
 
 const MOST_ZIP = 300_000_000   # bytes. A bigger zip isn't read.
 
@@ -214,7 +218,7 @@ end
 "Every icon that `file_icon` can give, and those of a file that's only shown: of a binary file, and of the button that opens the file in its own app. The built app reads them all when it's made."
 const FILE_ICONS = ("file-earmark", "file-earmark-text", "file-earmark-image", "file-earmark-music", "file-earmark-play", "box", "terminal", "chat-text", "film", "image",
                     "file-earmark-pdf", "file-earmark-zip", "file-earmark-spreadsheet", "file-earmark-font", "file-earmark-richtext",
-                    "file-earmark-code", "file-earmark-binary", "box-arrow-up-right", "chevron-left", "chevron-right", "database")
+                    "file-earmark-code", "file-earmark-binary", "box-arrow-up-right", "chevron-left", "chevron-right", "database", "activity", "list-ul")
 
 "The picture kept under `key`, no taller than `most` and no wider than 420px. A picture of a page has a line round it."
 framed(key, most=260px; page=false) = begin
@@ -342,6 +346,26 @@ peek(l::Breadcrumb, path, ext, note) = begin
     table, said = found
     note(said)
     return tableview(table)
+  elseif is_trace_file(path)
+    td = load_trace(path)
+    if isempty(td.problem)
+      s = trace_summary(td)
+      note(format_trace_value(s.total, s.unit))
+      hs = hotspots(td; by=:self, limit=6)
+      rows = [Row(width(grow=grow), padding(6px, 2px), child_gap=8px, Alignment.Center,
+                  Row(width(grow=grow), clip=true, label(r.name, 12px, color=colours.ink)),
+                  label("$(round(r.self_pct, digits=1))%", 11.5px, color=colours.dim)) for r in hs]
+      return Column(width(grow=grow), padding(6px), child_gap=2px, radius(5px), background(colours.bg), rows...)
+    end
+  elseif is_log_file(path)
+    idx = load_logs(path)
+    if isempty(idx.problem)
+      s = logs_summary(idx)
+      note("$(commas(s.lines)) lines" * (s.errors > 0 ? ", $(commas(s.errors)) errors" : ""))
+      n = min(length(idx.entries), 10)
+      lines = [idx.entries[i].preview for i in 1:n]
+      return textview(FileText(lines, length(idx.entries) > n), "")
+    end
   elseif ext in TABLES
     table = kept!(tabled, l, path, :table)
     table === nothing && return nothing
@@ -454,6 +478,8 @@ look(path; tree=true) = begin
     return table_look(path)   # a CSV file that its table changes: see "changing a CSV file"
   elseif ext in ZIPS
     return Buffer(path=path, view=:file)   # the list of what it holds: see "a zip file"
+  elseif tree && (is_trace_file(path) || is_log_file(path))
+    return Buffer(path=path, view=:file)
   elseif tree && ext in TREES && json_of(path) !== nothing
     return Buffer(path=path, view=:file)
   elseif tree && ext in HTMLS && text_file(path)
@@ -506,6 +532,11 @@ end
 "True when the line `s` is longer than `MOST_LINE` characters"
 too_long(s::AbstractString) = ncodeunits(s) > MOST_LINE && length(s) > MOST_LINE
 
+"True when `b` shows a profile/trace file at any of its levels"
+trace_page(b::Buffer) = b.view in FILE_VIEWS && isfile(b.path) && is_trace_file(b.path)
+"True when `b` shows a structured `.jsonl`/`.ndjson` log file at any of its levels"
+log_page(b::Buffer) = b.view in FILE_VIEWS && isfile(b.path) && is_log_file(b.path)
+
 """
 The ways that the file of `b` can show, from its lowest level to its highest,
 or () for a page and for a file with one way to show. A file of text shows as
@@ -515,7 +546,7 @@ table of the other. So has an HTML file: the page that its HTML makes.
 """
 file_views(b::Buffer) = begin
   (b.view in FILE_VIEWS && !isdir(b.path)) || return ()   # a folder that shows in the page has one way to show
-  (json_page(b) || html_page(b) || term_page(b) || chat_page(b) || cut_page(b) || art_page(b) || pdf_page(b)) && return FILE_VIEWS
+  (trace_page(b) || log_page(b) || json_page(b) || html_page(b) || term_page(b) || chat_page(b) || cut_page(b) || art_page(b) || pdf_page(b)) && return FILE_VIEWS
   if file_has_view(b.path)
     s = stat(b.path)
     isfile(s) && (filesize(s) == 0 || text_file(b.path)) && return FILE_VIEWS
@@ -544,6 +575,11 @@ const BYTE_VIEWS = (:bits, :hex, :file)
 
 "The ways that the highest level of a JSON file or a CSV file shows in, in the order of their tags from the ladder"
 const TOP_WAYS = (:tree, :table, :chart)
+const TRACE_JSON_TOP_WAYS = (:trace, :tree, :table, :chart)
+const LOG_TOP_WAYS = (:logs, :table, :chart, :tree)
+
+top_ways_for(path::AbstractString) = is_log_file(path) ? LOG_TOP_WAYS : is_trace_json(path) ? TRACE_JSON_TOP_WAYS : TOP_WAYS
+default_top_way(path::AbstractString) = is_log_file(path) ? :logs : is_trace_json(path) ? :trace : lowercase(splitext(path)[2]) in TREES ? :tree : :table
 
 "What a window keeps of the way that each file's highest level last showed in: see `top_way`"
 mutable struct TopWays
@@ -551,17 +587,17 @@ mutable struct TopWays
 end
 TopWays() = TopWays(Dict{String,Symbol}())
 
-"True when the highest level of the file of `b` shows as a tree, as a table or as a chart: a JSON or TOML file that can show as a tree, or a CSV or TSV file"
-top_ways(b::Buffer) = b.view in FILE_VIEWS && isfile(b.path) && (json_page(b) || (lowercase(splitext(b.path)[2]) in TABLES && file_views(b) == FILE_VIEWS))
+"True when the highest level of the file of `b` shows in multiple ways (JSON/TOML, CSV/TSV, Chrome trace JSON, or JSONL/NDJSON logs)"
+top_ways(b::Buffer) = b.view in FILE_VIEWS && isfile(b.path) && (json_page(b) || log_page(b) || is_trace_json(b.path) || (lowercase(splitext(b.path)[2]) in TABLES && file_views(b) == FILE_VIEWS))
 
-"The way that the window of `e` shows the highest level of the file at `path` in: :tree, :table or :chart. A JSON file and a TOML file start as their tree, and a CSV file as its table."
-top_way(e, path=e.buf.path) = get(state_of(e, TopWays).of, path, lowercase(splitext(path)[2]) in TREES ? :tree : :table)
+"The way that the window of `e` shows the highest level of the file at `path` in."
+top_way(e, path=e.buf.path) = get(state_of(e, TopWays).of, path, default_top_way(path))
 
 "Show the highest level of the file at `path` in the way `way`, in the window of `e`"
 top_way!(e, way::Symbol, path=e.buf.path) = (state_of(e, TopWays).of[path] = way; e)
 
 "The way that the page of `e` shows the file at `path` in. Only the file that the window is on shows in the way that was chosen. A file in another page, like a table in a gallery, shows in the way that its kind starts in."
-shown_way(e, path) = e.buf.path == path && top_ways(e.buf) ? top_way(e) : lowercase(splitext(path)[2]) in TREES ? :tree : :table
+shown_way(e, path) = e.buf.path == path && top_ways(e.buf) ? top_way(e) : default_top_way(path)
 
 """
 The bytes of the file at `path` as lines of text. Each line has 16 bytes in

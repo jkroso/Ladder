@@ -26,6 +26,10 @@
 @use "../blocks/csv_view" exports...
 @use "../blocks/json_view" exports...
 @use "../blocks/filter_view" json_things json_table
+@use "../trace/logs" is_log_file load_logs logs_table logs_summary
+@use "../trace/profile" is_trace_file trace_summary format_trace_value
+@use "../trace/flame_view" flame_view_for flame_data
+@use "../trace/logs_view" logs_view_for
 @use "./file_view" exports...
 
 export WaysMade, file_rows, value_rows, rows_value, cell_value, MANY_BARS
@@ -62,8 +66,15 @@ rows_value(rows) = begin
   Any[JSONObject(names[1:length(row)], Any[cell_value(c) for c in row]) for row in @view rows[2:end]]
 end
 
-"The rows that the file of `v` holds, with the names of their columns first: a CSV file's table as the page has it now, or the table of a JSON or TOML file's values"
+"The rows that the file of `v` holds, with the names of their columns first: a CSV file's table as the page has it now, a JSONL log file's flattened rows, or the table of a JSON or TOML file's values"
 file_rows(v, e) = begin
+  if is_log_file(v.path)
+    idx = load_logs(v.path)
+    key = (:logs, v.path, idx.indexed_bytes, idx.mtime)
+    made = state_of(e, WaysMade)
+    (made.rows !== nothing && made.rows[1] == key) || (made.rows = (key, logs_table(idx; limit=20_000)))
+    return made.rows[2]
+  end
   lowercase(splitext(v.path)[2]) in TREES || return current_sheet!(v, e).table.rows
   root = json_of(v.path)
   made = state_of(e, WaysMade)
@@ -71,7 +82,20 @@ file_rows(v, e) = begin
   made.rows[2]
 end
 
-way_view(v::FileView, e, note, way::Symbol) = way == :tree ? rows_tree(v, e, note) : way == :table ? values_table(v, e, note) : rows_chart(v, e, note)
+way_view(v::FileView, e, note, way::Symbol) = begin
+  if way == :trace
+    fv = get!(() -> own!(v, flame_view_for(v.path)), state_of(e, WaysMade).parts, (:trace, v.path))
+    s = trace_summary(flame_data(fv))
+    s.total > 0 && note(format_trace_value(s.total, s.unit))
+    return fv
+  elseif way == :logs
+    lv = get!(() -> own!(v, logs_view_for(v.path)), state_of(e, WaysMade).parts, (:logs, v.path))
+    s = logs_summary(lv.index)
+    note("$(commas(s.lines)) lines")
+    return lv
+  end
+  way == :tree ? rows_tree(v, e, note) : way == :table ? values_table(v, e, note) : rows_chart(v, e, note)
+end
 
 "The tree of the rows of the CSV file that `v` shows. A change to the file's table makes the tree afresh."
 rows_tree(v, e, note) = begin

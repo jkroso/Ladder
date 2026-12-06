@@ -20,6 +20,7 @@
 @use "../blocks/spreadsheet" moved
 @use "../blocks/chart" => Charts
 @use "../blocks/csv" => Csvs
+@use "../trace/logs" => Logs
 @use "./eml" => Eml
 @use "../web" => Web
 @use "../web/fetch" => Webfetch
@@ -517,12 +518,12 @@ onkey(n::MediaNote, ev::KeyPress{Keys.mouse_left}) = click_page!(n, ev)
 const TABLE_ROWS = 30   # the rows under the names that a long file shows until you ask for the rest
 push!(BLOCK_ICONS, "exclamation-circle")
 
-"True when the file at `path` is one that holds a table: a CSV file or a TSV file"
-istable(path) = lowercase(splitext(path)[2]) in TABLES
+"True when the file at `path` is one that holds a table: a CSV file, a TSV file, or a JSONL/NDJSON log file"
+istable(path) = (x = lowercase(splitext(path)[2]); x in TABLES || x in Logs.LOGS)
 
-# What's known of each CSV file that a page shows: when the file last changed, how big it was then, and its table
+# What's known of each CSV or JSONL file that a page shows: when the file last changed, how big it was then, and its table
 const table_files = Dict{String,Tuple{Float64,Int,Csvs.Table}}()
-"The table in the CSV file at `path`. The file is read once, and again when it changes on the disk."
+"The table in the CSV or JSONL file at `path`. The file is read once, and again when it changes on the disk."
 file_table(path) = begin
   s = stat(path)
   at, size = Float64(s.mtime), Int(s.size)
@@ -530,7 +531,18 @@ file_table(path) = begin
   kept !== nothing && kept[1] == at && kept[2] == size && return kept[3]
   table_reads[] += 1
   length(table_files) >= 16 && empty!(table_files)
-  (table_files[path] = (at, size, Csvs.load(path)))[3]
+  tbl = if lowercase(splitext(path)[2]) in Logs.LOGS
+    idx = Logs.load_logs(path)
+    if isempty(idx.problem)
+      rows = Logs.logs_table(idx; limit=20_000)
+      Csvs.Table(rows, Csvs.numbers(rows), length(idx.entries) > 20_000, "")
+    else
+      Csvs.Table(Vector{String}[], Bool[], false, idx.problem)
+    end
+  else
+    Csvs.load(path)
+  end
+  (table_files[path] = (at, size, tbl))[3]
 end
 
 "The CSV file that the line `text` holds, if it holds only that, and the words of its link. It's nothing for any other line. `dir` is the document's folder."

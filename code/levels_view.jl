@@ -37,6 +37,7 @@
 @use "./julia_levels" exports...
 @use "../blocks/json_view" exports...
 @use "../files/file_view" exports...
+@use "../trace/profile" is_trace_json
 @use "../blocks/live_view" exports...
 @use "../blocks/check_view" exports...
 @use "../files/email_view" exports...
@@ -213,9 +214,11 @@ end
 const FILE_LEVELS = ("the file's bytes", "the file's text")   # and the tree or the table over them
 const BYTE_WAYS = ("the file's bytes in hexadecimal", "the file's bits")   # the ways that a file's bytes show, which are one level
 const BYTES_AS = (:hex, :bits)   # how the page shows in each of `BYTE_WAYS`
-# The ways that the highest level of a JSON file and of a CSV file show, in the order of `TOP_WAYS`: as a tree, as a table and as a chart
+# The ways that the highest level of a JSON file, a CSV file, a Chrome trace JSON, and a JSONL log show
 const JSON_WAYS = ("the tree of the file's values", "the file's values as a table", "the file's values as a chart")
 const TABLE_WAYS = ("the file's rows as a tree", "the file's table", "the file's table as a chart")
+const TRACE_JSON_WAYS = ("the trace flamegraph", "the tree of the file's values", "the file's values as a table", "the file's values as a chart")
+const LOG_WAYS = ("the log explorer", "the log's rows as a table", "the log's rows as a chart", "the log's rows as a tree")
 const GRAPHICS = "the graphics that the text makes"
 # A page that's no file of its own shows as graphics, and only the part under its caret goes down to its text: see `caret_level`
 const PAGE_LEVELS = ("the text of the part with the caret", GRAPHICS)
@@ -278,6 +281,8 @@ levels(d::Document) = begin
   views == FILE_VIEWS[1:3] && return FILE_LEVELS
   custom = file_custom_label(b.path)
   top = !isempty(custom) ? custom :
+        trace_page(b) ? "the trace flamegraph" :
+        log_page(b) ? "the log explorer" :
         json_page(b) ? "the tree of the file's values" : html_page(b) ? "the page that the HTML makes" :
         term_page(b) ? "the terminal that the file keeps" : chat_page(b) ? "the session that the file keeps" :
         cut_page(b) ? "the video editor for the file" :
@@ -426,7 +431,8 @@ ways(d::Document, i::Int) = begin
   b = e.buf
   page_shows(e) || return ()
   i == 1 && (md_file(b) || :bits in file_views(b)) && return BYTE_WAYS
-  i > 1 && top_ways(b) && i == length(levels(d)) && return json_page(b) ? JSON_WAYS : TABLE_WAYS
+  i > 1 && top_ways(b) && i == length(levels(d)) &&
+    return log_page(b) ? LOG_WAYS : is_trace_json(b.path) ? TRACE_JSON_WAYS : json_page(b) ? JSON_WAYS : TABLE_WAYS
   ()
 end
 
@@ -434,7 +440,7 @@ way(d::Document, i::Int) = begin
   ws = ways(d, i)
   isempty(ws) && return 1
   e = editor(d)
-  ws === BYTE_WAYS ? findfirst(==(bytes_as(e)), BYTES_AS) : findfirst(==(top_way(e)), TOP_WAYS)
+  ws === BYTE_WAYS ? findfirst(==(bytes_as(e)), BYTES_AS) : something(findfirst(==(top_way(e)), top_ways_for(e.buf.path)), 1)
 end
 
 way!(d::Document, i::Int, k::Int) = begin
@@ -443,8 +449,10 @@ way!(d::Document, i::Int, k::Int) = begin
   e = editor(d)
   b = e.buf
   if ws !== BYTE_WAYS
-    # The tree, the table and the chart are each as tall as they are, so each shows from its top
-    top_way(e) == TOP_WAYS[k] || (top_way!(e, TOP_WAYS[k]); b.view == :file && (e.scroll.offset = 0px))
+    syms = top_ways_for(b.path)
+    chosen = syms[clamp(k, 1, length(syms))]
+    # The tree, the table, the chart, the trace and the logs each show from their top
+    top_way(e) == chosen || (top_way!(e, chosen); b.view == :file && (e.scroll.offset = 0px))
     return level!(d, i)
   end
   view = BYTES_AS[k]
@@ -685,6 +693,8 @@ const SHORT_NAMES = Dict(
   "the file's text" => "Text", "the tree of the file's values" => "Tree", "the file's table" => "Table",
   "the file's values as a table" => "Table", "the file's values as a chart" => "Chart", "the file's rows as a tree" => "Tree",
   "the file's table as a chart" => "Chart",
+  "the trace flamegraph" => "Trace", "the log explorer" => "Logs",
+  "the log's rows as a table" => "Table", "the log's rows as a chart" => "Chart", "the log's rows as a tree" => "Tree",
   "the page that the HTML makes" => "Page", "the terminal that the file keeps" => "Terminal",
   "the session that the file keeps" => "Session", "the video editor for the file" => "Video",
   "the image editor for the file" => "Image", "the PDF editor for the file" => "PDF",

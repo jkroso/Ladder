@@ -11,11 +11,11 @@
 @use Dates
 @use "../base" exports...
 @use "../ext_kit" sk_paint draw_round_rect choose_save_path
-@use "../blocks/live_view" present present_inline
+@use "../blocks/live_view" present present_inline present_outcome
 @use "./profile" TRACES FrameKind TraceFrame FlameNode TraceLane TraceSpan TraceData HotspotRow TraceSummary load_trace layout_flame! hotspots trace_summary matching_frames format_trace_value filter_c_frames save_jlprof
 @use "./julia_profile" ProfileResult resolve_source_path
 
-export FlameView, FlameCanvas, FlameButton, flame_data, focus_flame!, reset_flame_zoom!, jump_to_frame!, flame_view_for
+export FlameView, FlameCanvas, FlameButton, HotspotItem, flame_search_box, flame_data, focus_flame!, reset_flame_zoom!, jump_to_frame!, flame_view_for
 
 const ROW_H_FLAME = 22.0
 const LANE_LABEL_W = 116.0
@@ -187,7 +187,7 @@ update_search!(v::FlameView, text::AbstractString) = begin
   v.match_pct = res.pct
 end
 
-search_box(v::FlameView) = get!(v.parts, :search) do
+flame_search_box(v::FlameView) = get!(v.parts, :search) do
   own!(v, TextInput(placeholder="Search frames…", font_family=SANS, font_size=12px,
                     look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text)))
 end
@@ -671,6 +671,7 @@ hotspots_panel(v::FlameView, td::TraceData) = begin
                 own!(v, FlameButton(of=v, kind=:sort, value=:total, label="Total", active=v.sort_by == :total))),
             Row(fixed(54px), justify=Alignment.End, label("%", 11px, color=colours.dim)))
   rows = [own!(v, HotspotItem(of=v, row=r, index=i)) for (i, r) in enumerate(hs)]
+  v.parts[:hot_rows] = rows
   tall = v.compact ? COMPACT_FLAME_H : 420px
   Column(width(grow=grow), height(tall), radius(6px), border(1px, :solid, colours.line), clip=true,
          hdr,
@@ -686,7 +687,7 @@ describe(v::FlameView) = begin
   end
 
   # Sync search input -> match state
-  sb = search_box(v)
+  sb = flame_search_box(v)
   update_search!(v, sb.text)
 
   has_timeline = !isempty(td.spans) && !isempty(td.lanes)
@@ -732,3 +733,4 @@ end
 present(p::ProfileResult) = FlameView(raw=p.data, label=p.label, compact=true, unsaved=true,
                                       hide_c=any(f -> f.kind == FrameKind.c, p.data.frames))
 present_inline(p::ProfileResult) = present(p)
+present_outcome(p::ProfileResult) = present(p)

@@ -635,6 +635,10 @@ run_piece(k, code, m, path, dir, nodes) = begin
     elseif nodes && shows isa Union{SemanticUI,GeometricUI}
       node = true
       string(nameof(typeof(shows)))
+    elseif (presented = Base.invokelatest(present_outcome, shows)) !== nothing
+      shows = presented
+      node = true
+      value_text(value, m)
     else
       # In a file of code a node is a value like any other, and its box lists its fields and its children
       whole = has_members(shows)

@@ -15,6 +15,7 @@
 @use "../window/settings" Setting SETTINGS HIDINGS
 @use "../window/bar_hides" hiding_name
 @use "../blocks/chart" => Charts
+@use "../trace/julia_profile" => JuliaProfile
 
 export page_getter, page_setter
 
@@ -127,6 +128,13 @@ sandbox(e) = begin
   Core.eval(m, :(const news_companion! = $(on -> (News.companion!(Bool(on)); nothing))))
   # ... and `sparkline`, which draws a small line of numbers in a line of text, like !`sparkline("Signups")`
   Core.eval(m, :(const sparkline = $(Charts.sparkline)))
+  # ... and `profview` / `@profview`, which sample Julia code and show an interactive flamegraph inline
+  Core.eval(m, :(const profview = $(JuliaProfile.profview)))
+  Core.eval(m, :(const ProfileResult = $(JuliaProfile.ProfileResult)))
+  Core.eval(m, :(macro profview(ex)
+    lbl = first(string(ex), 60)
+    :($(JuliaProfile.profview)(() -> $(esc(ex)); label=$lbl))
+  end))
   # ... and the names that code from the startup page adds
   foreach(f -> f(m, e), values(PAGE_NAMES))
   # The units that a sheet has, from Units.jl, so that code can work with lengths, times and so on: 12m * 2.4m.
