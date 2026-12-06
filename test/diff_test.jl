@@ -395,15 +395,15 @@ end
   first_view, second_view = K.item(e, line("notes.txt") - 1), K.item(e, line("other.txt") - 1)
   @test first_view.content isa K.Live && first_view.content.node isa K.ViewBlock
   # Nothing has a change, so there's no button
-  @test K.view_change(e, first_view) === nothing && !K.view_changed(e) && button() === nothing
+  @test K.block_change(e, first_view) === nothing && !K.block_changed(e) && button() === nothing
   # The file of the first view changes on the disk. The page is as the last commit has it, and the button shows.
   write(notes, "One line, and changed.\n")
   again()
   @test K.commit_change(e, viewer) === nothing
-  @test K.view_change(e, K.item(e, line("notes.txt") - 1)) === :changed
-  @test K.view_change(e, K.item(e, line("other.txt") - 1)) === nothing
-  @test K.view_change(e, K.item(e, line("Between."))) === nothing
-  @test K.view_changed(e) && K.shows_diff(e) && button() !== nothing
+  @test K.block_change(e, K.item(e, line("notes.txt") - 1)) === :changed
+  @test K.block_change(e, K.item(e, line("other.txt") - 1)) === nothing
+  @test K.block_change(e, K.item(e, line("Between."))) === nothing
+  @test K.block_changed(e) && K.shows_diff(e) && button() !== nothing
   @test K.works_here(e, Val(:show_changes_in_place))
   click(rect(button()))
   frames()
@@ -416,12 +416,12 @@ end
   e.buf.caret = e.buf.anchor = (1, 0)
   frames()
   @test length(K.gone_now(e).diff.changes) == 1
-  @test K.view_change(e, K.item(e, line("notes.txt") - 1)) === :changed
+  @test K.block_change(e, K.item(e, line("notes.txt") - 1)) === :changed
   K.undo!(e.buf); frames()
   # After a commit of the file, the view has no mark, and the button goes
   git("commit", "-q", "-am", "Change the notes")
   again()
-  @test K.view_change(e, K.item(e, line("notes.txt") - 1)) === nothing && !K.shows_diff(e)
+  @test K.block_change(e, K.item(e, line("notes.txt") - 1)) === nothing && !K.shows_diff(e)
   K.toggle_diff!(e)
 end
 

@@ -564,6 +564,8 @@ block_name(::Type{ViewBlock}) = "View"
 block_icon(::Type{ViewBlock}) = "eye"
 block_insert(::Type{ViewBlock}) = ("View", ["```$VIEW_BLOCK", "", "```"], (2, 0))
 block_html(e, v::ViewBlock) = view_html(e, v)
+# A page of the web and a folder are no file with a change of its own, and `commit_change` says so
+block_file(v::ViewBlock) = v.target
 # A block in the language `web` is a view by the name that it had before. It writes its line back in its own language.
 struct WebBlock end
 BLOCKS[WEBVIEW] = WebBlock

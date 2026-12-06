@@ -28,7 +28,7 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
        block_names, block_names_version, block_names_whole, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_part!, part!, BlockButton, PlanButton, block_button!, block_look, block_bar, block_note,
-       BLOCK_ROUND, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named,
+       BLOCK_ROUND, block_file, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named,
        LAYOUT_AT
 
 # Each kind of block decides these for its own parts, so this file only names them.
@@ -218,6 +218,14 @@ block_place(b::Buffer, lang, s) = count(i -> (k = kinds(b)[i]; k.kind == Kind.fe
 
 "A view-backed block as HTML, or nothing to show its lines"
 block_html(e, v) = nothing
+
+"""
+The whole path of the file that the block `v` shows, or "" when what it shows
+is all in its own lines, as for most blocks. While the window shows what
+changed since the last commit, a block of a file that has a change is marked,
+as its lines are the same as before: see `block_change`.
+"""
+block_file(v) = ""
 
 "The closed block of type `T` in `lang` from line `s` to line `t` as HTML, or nothing to show its lines"
 block_html(T, e, lang::AbstractString, s::Int, t::Int) = begin
