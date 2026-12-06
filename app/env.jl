@@ -20,7 +20,8 @@ extension_file(::Nothing) = false
 "A quote mark or a backslash in `text`, written so a TOML string keeps it"
 toml_string(text::AbstractString) = replace(replace(text, "\\" => "\\\\"), "\"" => "\\\"")
 
-import Pkg, TOML
+import Pkg
+import TOML
 
 "A key-value map written as a TOML inline table, like `{path = \"/a/b\"}`"
 toml_inline(d::AbstractDict) =

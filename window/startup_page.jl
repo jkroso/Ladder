@@ -12,6 +12,7 @@
 @use "./toasts" exports...
 @use "./commands" exports...
 @use "./update" => Update
+@use "../app/env" => AppEnv
 
 export STARTUP, STARTUP_FOLDER, STARTUP_TASK, page_commands, startup_text,
        startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
@@ -94,6 +95,8 @@ const STARTUP_BG_LOCK = ReentrantLock()
 const STARTUP_BG_RESULT = Ref(("", 0.0))
 
 const USE_LAD_LINE = r"^\s*@use\s+\"[^\"]*[/\\]([A-Za-z0-9_]+)\.lad\"\s*=>\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:#.*)?$"
+const USE_LAD_SPEC = r"^\s*@use\s+\"([^\"]+\.lad)(?:@[^\"/]*)?(?:/[^\"]*)?\""
+const GITHUB_SPEC = r"^(?:https?://)?github\.com/([\w\-.]+)/([\w\-.]+?)(?:\.git)?(?:@[^/]+)?(?:/.*)?$"
 const START_LAD_LINE = r"^\s*([A-Za-z_][A-Za-z0-9_]*)\.start\s*\("
 const EXTENSIONS_HEADING = r"^##\s+Extensions\s*$"i
 const CHECKED_ITEM = r"^\s*[-*]\s+\[[xX]\]\s+(.+)$"
@@ -192,9 +195,53 @@ startup_cache_code(path::AbstractString) = begin
   join(parts, "\n")
 end
 
+pkg_lock() = isdefined(Kip, :PKG_LOCK) ? Kip.PKG_LOCK : AppEnv.EXT_PKG_LOCK
+
+"Directory on disk for an extension `spec` (GitHub repo or local path relative to `base_dir`), or `nothing`."
+extension_dir(spec::AbstractString, base_dir::AbstractString) = begin
+  s = strip(spec)
+  isempty(s) && return nothing
+  if (m = match(GITHUB_SPEC, s)) !== nothing
+    user, repo = String(m[1]), String(m[2])
+    dir = isdefined(Kip, :findrepo) ? Kip.findrepo(user, repo) : joinpath(Kip.repos, user, repo)
+    return (dir !== nothing && isdir(dir)) ? dir : nothing
+  end
+  p = startswith(s, "~/") ? homedir() * s[2:end] : isabspath(s) ? String(s) : normpath(joinpath(base_dir, s))
+  isdir(p) ? p : isfile(p) ? dirname(p) : nothing
+end
+
+"Install any missing Julia packages declared in an extension's `Project.toml` into Ladder's user environment."
+sync_extension_deps!(spec::AbstractString, base_dir::AbstractString; on_status=nothing) = begin
+  dir = extension_dir(spec, base_dir)
+  (dir !== nothing && isdir(dir)) || return false
+  user_env = isempty(Kip.initial_pwd) ? dirname(Base.active_project()) : Kip.initial_pwd
+  AppEnv.ensure_ext_deps!(dir; user_env, pkg_lock=pkg_lock(), on_status)
+end
+
+"Sync `Project.toml` dependencies for any `.lad` extensions `@use`'d in `code`."
+sync_code_ext_deps!(code::AbstractString, base_dir::AbstractString; on_status=nothing) = begin
+  synced = false
+  for raw in split(code, '\n')
+    m = match(USE_LAD_SPEC, raw)
+    m === nothing && continue
+    sync_extension_deps!(m[1], base_dir; on_status) && (synced = true)
+  end
+  synced
+end
+
+"Sync `Project.toml` dependencies for any `.lad` extensions referenced in `julia` blocks of `path`."
+sync_page_ext_deps!(path::AbstractString) = begin
+  base_dir = dirname(path)
+  for (_, code) in page_code(path)
+    sync_code_ext_deps!(code, base_dir)
+  end
+  nothing
+end
+
 "Load and start one toggle-enabled extension from `startup.md` in module `m`."
 run_startup_extension!(m::Module, path::AbstractString, ext) = begin
   try
+    sync_extension_deps!(ext.spec, dirname(path))
     mod = Base.invokelatest(Kip.require, ext.spec, dirname(path))
     alias = Symbol(ext.alias)
     isdefined(m, alias) || Core.eval(m, :(const $alias = $mod))
@@ -259,6 +306,7 @@ end
 
 run_startup_stanza!(m::Module, path::AbstractString, stanza) = begin
   try
+    sync_code_ext_deps!(stanza.code, dirname(path))
     Base.invokelatest(run_in, m, "\n"^(stanza.line - 1) * stanza.code, path)
   catch err
     error("Line $(err isa LoadError ? err.line : stanza.line) of $(basename(path)): $(trouble(err))")
@@ -306,6 +354,7 @@ run_startup!(path=startup_page()) = begin
       for ext in startup_extensions(path)
         run_startup_extension!(m, path, ext)
       end
+      sync_page_ext_deps!(path)
       Base.invokelatest(run_page!, m, path)
     end
     ("", time())
@@ -370,6 +419,7 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
           preload === nothing || try Base.invokelatest(preload, "@use \"$(ext.spec)\"") catch end
           run_startup_extension!(m, path, ext)
         end
+        sync_page_ext_deps!(path)
         Base.invokelatest(run_page!, m, path)
       elseif isempty(exts) && ordered !== nothing
         # Run the active folder's extension first and let thread 1 refresh before loading the rest
@@ -395,6 +445,7 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
         for ext in exts
           run_startup_extension!(m, path, ext)
         end
+        sync_page_ext_deps!(path)
         Base.invokelatest(run_page!, m, path)
       end
       ("", time())
@@ -562,6 +613,8 @@ end
 
 const INSTALL_TASK = Ref{Any}(nothing)
 const INSTALL_CLONE = Ref{Any}(nothing)
+const INSTALL_STATUS_LOCK = ReentrantLock()
+const INSTALL_STATUS = Ref{Union{Nothing,String}}(nothing)
 
 "Finish installing `choice` on thread 1 after its repository is on disk: load, start, and add its toggle to `startup.md`."
 finish_install_extension!(choice::ExtensionChoice) = begin
@@ -571,6 +624,7 @@ finish_install_extension!(choice::ExtensionChoice) = begin
   try
     page = startup_page!()
     m = get!(() -> code_module(page), PAGE_MODULES, page_key(page))
+    sync_extension_deps!(choice.spec, dirname(page); on_status=name -> news!(:install_extension, "", "Installing packages for $name…", lasts=Inf))
     mod = Base.invokelatest(Kip.require, choice.spec, dirname(page))
     alias = Symbol(extension_alias(extension_name(repo)))
     isdefined(m, alias) || Core.eval(m, :(const $alias = $mod))
@@ -613,11 +667,18 @@ install_extension!(e, extension::ExtensionChoice) = begin
     return nothing
   end
   # The toast stays until the extension is installed, or a toast says why it couldn't be
+  @lock INSTALL_STATUS_LOCK (INSTALL_STATUS[] = nothing)
   news!(:install_extension, "", "Installing $repo…", lasts=Inf)
+  base_dir = dirname(startup_page())
   cloner = something(INSTALL_CLONE[], Kip.getrepo)
   INSTALL_TASK[] = Threads.@spawn begin
     err = try
       Base.invokelatest(cloner, user, repo)
+      sync_extension_deps!(extension.spec, base_dir; on_status=name -> begin
+        @lock INSTALL_STATUS_LOCK (INSTALL_STATUS[] = "Installing packages for $name…")
+        wake = STARTUP_WAKE[]
+        wake == C_NULL || ccall(wake, Cvoid, ())
+      end)
       nothing
     catch ex
       ex
@@ -637,6 +698,7 @@ install_tick!(e) = begin
   if t !== nothing
     if istaskdone(t)
       INSTALL_TASK[] = nothing
+      @lock INSTALL_STATUS_LOCK (INSTALL_STATUS[] = nothing)
       choice, err = try
         fetch(t)
       catch ex
@@ -649,6 +711,12 @@ install_tick!(e) = begin
         finish_install_extension!(choice)
       end
     else
+      status = @lock INSTALL_STATUS_LOCK begin
+        s = INSTALL_STATUS[]
+        INSTALL_STATUS[] = nothing
+        s
+      end
+      status === nothing || news!(:install_extension, "", status, lasts=Inf)
       redraw_in!(e, 0.1)
     end
   end

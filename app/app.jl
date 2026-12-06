@@ -225,11 +225,13 @@ files on disk and only wires up Kip's in-memory paths.
 unpack(dir) = begin
   repos = joinpath(dir, "source")
   env = joinpath(dir, "env")
+  builtin_env = joinpath(dir, "builtin-env")
   welcome = joinpath(dir, "Welcome")
   extensions = joinpath(welcome, "settings", "extensions")
   stamp = joinpath(dir, ".unpacked")
   fresh = isfile(stamp) && read(stamp, String) == UNPACK_STAMP &&
           isdir(repos) && isdir(welcome) &&
+          isfile(joinpath(builtin_env, "Project.toml")) &&
           isfile(joinpath(env, "Project.toml")) &&
           isfile(joinpath(welcome, "welcome.md"))
   if !fresh
@@ -245,15 +247,10 @@ unpack(dir) = begin
     end
     # Kip loads a registered package by name if its folder has a Project.toml with a name
     foreach(p -> put(joinpath(repos, p, "Project.toml"), "name = \"$(splitext(basename(p))[1])\"\n"), packages)
-    # Kip gives the file's module `using Kip`, which looks for a package called Kip. This folder says
-    # that it's the Kip that's in the app already. It says the same of every other package that the
-    # app has, so code that the startup page loads can use each of them by its name.
-    # An extension is left out, and a package that no registry lists names its
-    # folder. Extra packages that extensions added previously are kept, so
-    # Pkg.add doesn't run again on the next start: see env.jl.
-    proj = joinpath(env, "Project.toml")
-    existing = isfile(proj) ? read(proj, String) : nothing
-    put(proj, app_env_project(; existing, registered=BUILTIN_REGISTERED))
+    # Kip gives the file's module `using Kip`, which looks for a package called Kip. `builtin-env`
+    # lists Kip and every package baked into the app, while writable `env` stays clean for user
+    # packages installed by extensions: see env.jl.
+    put(joinpath(builtin_env, "Project.toml"), app_env_project(; registered=BUILTIN_REGISTERED))
     welcome_names = Set(Facts.WELCOME_FILES)
     for name in Facts.WELCOME_FILES
       data = read_welcome_file(name)
@@ -282,6 +279,7 @@ unpack(dir) = begin
   end
   mkpath(extensions)
   migrate_extensions!(repos, extensions)
+  migrate_user_env!(env, builtin_package_uuids())
   repos_real = realpath(repos)
   for (old, at) in source_map
     file = joinpath(repos_real, at)
@@ -295,13 +293,9 @@ unpack(dir) = begin
   # A file that the app wasn't built with, like one that defines a kind of block, is loaded from its
   # source. Kip compiles such a file with a Julia that the app doesn't have, so it's told not to try.
   ENV["KIP_FROZEN"] = "1"
-  env in LOAD_PATH || push!(LOAD_PATH, env)
-  # Julia looks for a package's name in the active project first. That was Ladder's own project on
-  # the Mac that built the app, and its file isn't on this Mac. So the app's own list is the active one.
-  Base.set_active_project(joinpath(env, "Project.toml"))
-  # For a line like `@use Dates`, Kip looks first in the folder that the app was started in, which can
-  # be any folder, and one that the app may not read. The app's own list is the place to look.
-  setglobal!(Kip, :initial_pwd, env)
+  # Stack writable user `env` on top of read-only `builtin-env` so extensions can install community
+  # packages without touching the built-in package list, and Kip resolves packages in `env`.
+  activate_stacked_env!(env, builtin_env; include_global=false, kip_mod=Kip)
   welcome_real = realpath(welcome)
   for (name, file) in code_files
     real = joinpath(welcome_real, name)
