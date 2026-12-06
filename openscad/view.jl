@@ -428,7 +428,7 @@ apply_override_entry!(v::ScadView, name::AbstractString, value) = begin
 end
 
 "Set a single Customizer parameter override with undo tracking and debounced recompile."
-set_override!(v::ScadView, name::AbstractString, value; debounce::Float64=0.15) = begin
+set_override!(v::ScadView, name::AbstractString, value; debounce::Float64=0.15, record_undo::Bool=true) = begin
   v.readonly && return v
   ks = String(name)
   p = find_param(v, ks)
@@ -439,7 +439,7 @@ set_override!(v::ScadView, name::AbstractString, value; debounce::Float64=0.15) 
   elseif !haskey(v.overrides, ks) && p !== nothing && same_val(next_val, p.default) && !haskey(v.page_given, ks)
     return v
   end
-  push_undo!(v)
+  record_undo && push_undo!(v)
   apply_override_entry!(v, ks, next_val)
   v.status_note = ""
   tick!(v; debounce=debounce)
@@ -527,6 +527,7 @@ end
 
 "Save current parameter values as preset `name` and persist `<stem>.json`."
 save_preset!(v::ScadView, name::AbstractString) = begin
+  v.readonly && return v
   nm = String(strip(name))
   isempty(nm) && return v
   v.presets.sets[nm] = active_values(v.params, v.overrides)
@@ -541,6 +542,7 @@ end
 
 "Delete preset `name` from `v.presets` and persist `<stem>.json`."
 delete_preset!(v::ScadView, name::AbstractString) = begin
+  v.readonly && return v
   nm = String(name)
   delete!(v.presets.sets, nm)
   filter!(!=(nm), v.presets.order)
@@ -778,15 +780,20 @@ onmouse(p::ScadPress, e::MouseMove) = begin
   handled
 end
 
-"Panel container that absorbs clicks so the 3D canvas underneath doesn't drag."
+"Panel container that absorbs pointer, scroll, and pinch events so the 3D canvas underneath doesn't drag."
 @def mutable struct ScadCard <: SemanticUI
   look::Any = nothing
 end
 describe(c::ScadCard) = c.look()
 onkey(::ScadCard, ::KeyPress{Keys.mouse_left}) = handled
-onkey(::ScadCard, ::KeyPress{Keys.mouse_right}) = handled
 onkey(::ScadCard, ::KeyRelease{Keys.mouse_left}) = handled
+onkey(::ScadCard, ::KeyPress{Keys.mouse_right}) = handled
+onkey(::ScadCard, ::KeyRelease{Keys.mouse_right}) = handled
+onkey(::ScadCard, ::KeyPress{Keys.mouse_middle}) = handled
+onkey(::ScadCard, ::KeyRelease{Keys.mouse_middle}) = handled
 onmouse(::ScadCard, ::MouseMove) = handled
+onscroll(::ScadCard, ::MouseScroll) = handled
+onpinch(::ScadCard, ::Pinch) = handled
 
 "Draggable titlebar region for moving the host window."
 @def mutable struct ScadGrip <: SemanticUI
@@ -863,6 +870,7 @@ onkey(::ScadMenuLine, ::KeyPress{Keys.mouse_right}) = handled
   is_int::Bool = false
   dragging::Bool = false
   disabled::Bool = false
+  on_start::Any = nothing
   on_change::Any = nothing
   on_commit::Any = nothing
 end
@@ -909,6 +917,7 @@ onkey(s::ScadSlider, e::KeyPress{Keys.mouse_left}) = begin
   s.disabled && return handled
   s.dragging = true
   focus(s)
+  s.on_start === nothing || s.on_start()
   val = slider_from_x(s, num(e.window.mouse[1]))
   s.value = val
   s.on_change === nothing || s.on_change(s.is_int ? round(Int, val) : val)
@@ -1176,7 +1185,7 @@ draw_2d_canvas(ctx, area::NTuple{4,Float64}, v::ScadView, pal, t) = begin
   doc = v.svg_doc
   doc === nothing && return
   Skia.sk_canvas_save(ctx)
-  Skia.sk_canvas_clip_rect(ctx, Ref(Skia.sk_rect_t(Float32(x), Float32(y), Float32(x + w), Float32(y + h))), Skia.SK_CLIP_OP_INTERSECT, true)
+  Skia.sk_canvas_clip_rect_with_operation(ctx, Ref(Skia.sk_rect_t(Float32(x), Float32(y), Float32(x + w), Float32(y + h))), Skia.SK_CLIP_OP_INTERSECT, true)
   pad = 24.0
   sw, sh = max(doc.wide, 1.0), max(doc.high, 1.0)
   base_scale = min(max(w - 2pad, 1.0) / sw, max(h - 2pad, 1.0) / sh)
@@ -1422,6 +1431,21 @@ end
 format_param_val(val) =
   val isa AbstractFloat ? string(round(val; digits=4)) : string(val)
 
+"Commit any previously focused `TextInput` that lost focus since the last frame."
+flush_blurred_input!(v::ScadView) = begin
+  prev = get(v.parts, :last_focused_input, nothing)
+  prev === nothing && return nothing
+  win = window_of(v)
+  if win === nothing || win.focus !== prev
+    delete!(v.parts, :last_focused_input)
+    commits = get(v.parts, :input_commits, nothing)
+    if commits !== nothing && haskey(commits, prev)
+      commits[prev](prev.text)
+    end
+  end
+  nothing
+end
+
 "Retrieve or create a tracked `TextInput` synchronized with `text` when unfocused."
 param_input!(v::ScadView, key, text::String, commit; placeholder="", w=nothing) = begin
   ti = part!(v, key) do
@@ -1431,11 +1455,7 @@ param_input!(v::ScadView, key, text::String, commit; placeholder="", w=nothing) 
   commits[ti] = commit
   win = window_of(v)
   is_focused = win !== nothing && win.focus === ti
-  prev_focused = get(v.parts, :last_focused_input, nothing)
-  if prev_focused === ti && !is_focused
-    delete!(v.parts, :last_focused_input)
-    commit(ti.text)
-  elseif is_focused
+  if is_focused
     v.parts[:last_focused_input] = ti
   elseif ti.text != text
     ti.text = text
@@ -1464,8 +1484,23 @@ param_control(v::ScadView, p::ScadParam) = begin
     sl.is_int = p.value_type == :int
     sl.disabled = v.readonly
     sl.dragging || (sl.value = Float64(val))
-    sl.on_change = nv -> set_override!(v, p.name, nv; debounce=0.12)
-    sl.on_commit = nv -> set_override!(v, p.name, nv; debounce=0.0)
+    sl.on_start = () -> (v.parts[(:slider_undo, p.name)] = false)
+    sl.on_change = nv -> begin
+      first_step = !get(v.parts, (:slider_undo, p.name), false)
+      if first_step
+        before_len = length(v.undo)
+        set_override!(v, p.name, nv; debounce=0.12, record_undo=true)
+        length(v.undo) > before_len && (v.parts[(:slider_undo, p.name)] = true)
+      else
+        set_override!(v, p.name, nv; debounce=0.12, record_undo=false)
+      end
+    end
+    sl.on_commit = nv -> begin
+      first_step = !get(v.parts, (:slider_undo, p.name), false)
+      delete!(v.parts, (:slider_undo, p.name))
+      set_override!(v, p.name, nv; debounce=0.0, record_undo=first_step)
+      tick!(v; debounce=0.0)
+    end
     ti = param_input!(v, (:slider_txt, p.name), format_param_val(val), txt -> begin
       parsed = tryparse(Float64, strip(txt))
       parsed === nothing || set_override!(v, p.name, parsed; debounce=0.0)
@@ -1583,7 +1618,7 @@ end
 
 preset_bar(v::ScadView) = begin
   t = theme(v)
-  adding = get(v.parts, :adding_preset, false) === true
+  adding = !v.readonly && get(v.parts, :adding_preset, false) === true
   cur_lbl = isempty(v.active_preset) ? "Design defaults" : v.active_preset
 
   drop = press!(v, :preset_drop; tip="Select parameter preset", act=e -> begin
@@ -1604,6 +1639,8 @@ preset_bar(v::ScadView) = begin
       Box(width(grow=GROW), Alignment.Start, clip_x=true, words(cur_lbl, 12px, color=t.text)),
       Glyph("chevron-down", size=10px, color=t.dim))
   end
+
+  v.readonly && return Row(width(grow=GROW), child_gap=4px, drop)
 
   add_btn = toolbar_btn(v, :preset_add, "+"; tip="Save new preset",
                         act=e -> (v.parts[:adding_preset] = !adding))
@@ -1737,11 +1774,14 @@ sidebar_panel(v::ScadView) = begin
 end
 
 describe(v::ScadView) = begin
+  flush_blurred_input!(v)
   if !v.loaded
     load!(v)
   else
     refresh_if_changed!(v)
-    (v.result.compiling || isempty(v.result.key)) && tick!(v; debounce=0.0)
+    if v.result.compiling || isempty(v.result.key)
+      tick!(v; debounce = v.result.waiting ? 0.15 : 0.0)
+    end
   end
   t = theme(v)
   canvas = part!(() -> ScadCanvas(of=v), v, :canvas)
@@ -1861,6 +1901,7 @@ onkey(v::ScadView, e::KeyPress{Keys.enter}) = begin
   commits = get(v.parts, :input_commits, nothing)
   if commits !== nothing && haskey(commits, e.window.focus)
     ti = e.window.focus
+    delete!(v.parts, :last_focused_input)
     commits[ti](ti.text)
     focus(v)
     return handled
@@ -1881,7 +1922,7 @@ end
 ontype(v::ScadView, e::Typed) = begin
   e.window.focus === v || return nothing
   (Keys.cmd in e.window.keys || Keys.ctrl in e.window.keys) && return nothing
-  if lowercase(e.char) == "f"
+  if lowercase(e.char) == 'f'
     fit_camera!(v)
     return handled
   end

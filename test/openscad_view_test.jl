@@ -10,7 +10,10 @@
 @use "../openscad/view" => Views
 @use "../openscad/view" ScadView ScadCanvas RIBBON_ROW load! close! tick! edited set_override! set_overrides! reset_param! reset_all! undo! redo! save! apply_to_scad! select_preset! save_preset! delete_preset! set_camera! fit_camera! set_cut! refresh_if_changed! effective_overrides export_scad! scad_snapshot file_part corner_room button_line levels_button edge_rounds jump_to_line! choose_export_path
 @use "../cad/scene" => Scenes
-@use "github.com/jkroso/UI.jl" describe px
+@use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed
+@use "github.com/jkroso/UI.jl" describe px theme handled MouseScroll Pinch
+@use GeometryBasics: Vec2
+@use Skia
 
 "Wait until `tick!(v)` finishes compiling (or timeout)."
 function wait_compiled!(v::ScadView; timeout::Float64=10.0)
@@ -533,6 +536,29 @@ try
     @test length(snap2d) > 32
     @test snap2d[1:4] == UInt8[0x89, 0x50, 0x4e, 0x47]
 
+    # End-to-end draw_2d_canvas on a raster Skia surface (verifies clip_rect_with_operation)
+    info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_PREMUL, 160, 80))
+    canvas_png = GC.@preserve info begin
+      surf = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+      @test surf != C_NULL
+      try
+        ctx = Skia.sk_surface_get_canvas(surf)
+        t = theme()
+        Views.draw_2d_canvas(ctx, (0.0, 0.0, 160.0, 80.0), v, Views.view_palette(t), t)
+        img = Skia.sk_surface_make_image_snapshot(surf)
+        @test img != C_NULL
+        try
+          Views.skdata_to_bytes(Skia.sk_encode_png(C_NULL, img, Int32(6)))
+        finally
+          Skia.sk_image_unref(img)
+        end
+      finally
+        Skia.sk_surface_unref(surf)
+      end
+    end
+    @test length(canvas_png) > 32
+    @test canvas_png[1:4] == UInt8[0x89, 0x50, 0x4e, 0x47]
+
     # 2D describe smoke test
     @test describe(v) !== nothing
     close!(v)
@@ -631,6 +657,107 @@ try
 
     close!(v)
     close!(v_inline)
+  end
+
+  @testset "review regression tests: shortcuts, debounce, card events, blur/enter, readonly presets, slider undo" begin
+    scad_path = joinpath(WORK_DIR, "review_reg.scad")
+    write(scad_path, SAMPLE_SCAD)
+    v = ScadView(path=scad_path)
+    w = Window(v, size=(900px, 600px))
+    load!(v)
+    wait_compiled!(v)
+    describe(v)
+
+    # 1. F / f shortcut fits camera when focused
+    w.focus = v
+    v.eye = Scenes.Eye((999.0, 999.0, 999.0), -35.0, 28.0, 5.0, 32.0)
+    @test Views.ontype(v, Typed('f', w)) === handled
+    @test v.eye.target == (5.0, 10.0, 15.0)
+    v.eye = Scenes.Eye((-500.0, 200.0, 100.0), -35.0, 28.0, 5.0, 32.0)
+    @test Views.ontype(v, Typed('F', w)) === handled
+    @test v.eye.target == (5.0, 10.0, 15.0)
+
+    # 2. ScadCard absorbs pointer, scroll, and pinch events
+    card = Views.ScadCard()
+    @test Views.onkey(card, KeyPress{Keys.mouse_left}(0, w)) === handled
+    @test Views.onkey(card, KeyRelease{Keys.mouse_left}(0, w)) === handled
+    @test Views.onkey(card, KeyPress{Keys.mouse_right}(0, w)) === handled
+    @test Views.onkey(card, KeyRelease{Keys.mouse_right}(0, w)) === handled
+    @test Views.onkey(card, KeyPress{Keys.mouse_middle}(0, w)) === handled
+    @test Views.onkey(card, KeyRelease{Keys.mouse_middle}(0, w)) === handled
+    @test Views.onmouse(card, MouseMove(Vec2{px}(10px, 10px), w)) === handled
+    @test Views.onscroll(card, MouseScroll(Vec2{px}(0px, 2px), w, true)) === handled
+    @test hasmethod(Views.onpinch, Tuple{Views.ScadCard, Pinch})
+
+    # 3. Slider drag collapses into a single undo entry & preserves debounce until release
+    undo_before = length(v.undo)
+    sl = v.parts[(:slider, "width")]
+    sl.on_start()
+    sl.on_change(50)
+    sl.on_change(55)
+    sl.on_change(60)
+    @test length(v.undo) == undo_before + 1
+    @test v.overrides["width"] === 60
+
+    # Debounced waiting compile is preserved across describe(v)
+    set_override!(v, "width", 62; debounce=5.0, record_undo=false)
+    @test v.result.waiting == true
+    describe(v)
+    @test v.result.waiting == true
+
+    # Slider release with same value flushes debounce immediately
+    sl.on_commit(62)
+    @test !v.result.waiting
+    wait_compiled!(v)
+
+    # Single undo reverts entire slider drag back to default
+    undo!(v)
+    @test !haskey(v.overrides, "width")
+    wait_compiled!(v)
+
+    # 4. Focus blur commits once at top of describe(v), and Enter does not double-commit
+    describe(v)
+    ti = v.parts[(:slider_txt, "width")]
+    w.focus = ti
+    describe(v)
+    @test v.parts[:last_focused_input] === ti
+    ti.text = "77"
+    w.focus = v
+    describe(v)
+    @test v.overrides["width"] === 77
+    @test !haskey(v.parts, :last_focused_input)
+
+    # Enter commits once and clears :last_focused_input so next describe(v) doesn't re-commit
+    commit_calls = Ref(0)
+    orig_commit = v.parts[:input_commits][ti]
+    v.parts[:input_commits][ti] = txt -> (commit_calls[] += 1; orig_commit(txt))
+    w.focus = ti
+    v.parts[:last_focused_input] = ti
+    ti.text = "66"
+    @test Views.onkey(v, KeyPress{Keys.enter}(0, w)) === handled
+    @test commit_calls[] == 1
+    @test v.overrides["width"] === 66
+    @test !haskey(v.parts, :last_focused_input)
+    describe(v)
+    @test commit_calls[] == 1
+
+    # 5. Readonly guards save_preset! and delete_preset! and hides preset edit controls
+    save_preset!(v, "Kept")
+    @test haskey(v.presets.sets, "Kept")
+    v.readonly = true
+    save_preset!(v, "Blocked")
+    @test !haskey(v.presets.sets, "Blocked")
+    delete_preset!(v, "Kept")
+    @test haskey(v.presets.sets, "Kept")
+    delete!(v.parts, :preset_add)
+    delete!(v.parts, :preset_del)
+    delete!(v.parts, :preset_rst)
+    describe(v)
+    @test !haskey(v.parts, :preset_add)
+    @test !haskey(v.parts, :preset_del)
+    @test !haskey(v.parts, :preset_rst)
+
+    close!(v)
   end
 
 finally
