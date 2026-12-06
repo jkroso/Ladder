@@ -519,9 +519,13 @@ end
 # While it holds the folder's files, the whole card is a part of the page, and
 # the line goes round the card.
 #
-# It's shaded with the sidebar's colour of the open file, as before, in two
-# cases. The first is agent mode, where the agent's pane is beside the
-# sidebar, not the page. The second is a web page that has a colour of its own.
+# In agent mode the agent's pane is beside the sidebar, not the page, so the
+# tab joins the pane in the same way: it has the glass's colour, and the line
+# between the sidebar and the pane goes round it. The agent's pane is the
+# agent of that tab, so the tab is a part of it.
+#
+# A web page that has a colour of its own has the sidebar's shade of the open
+# file, as before.
 #
 # --- the cutout slides ---
 #
@@ -533,8 +537,14 @@ end
 # tab shows another file in its place, as a click in the tab's list of files
 # does, or when it had no place to slide from, as when the sidebar was shut.
 
-"True when the tab of the file that shows can be a part of the page: see \"the tab that's a part of the page\""
-joins_page(e) = !agent_shows(e) && bar_tint(e) === nothing
+"""
+True when the tab of the file that shows can be a part of the page, or in
+agent mode of the agent's pane: see "the tab that's a part of the page"
+"""
+joins_page(e) = agent_shows(e) || bar_tint(e) === nothing
+
+"The colour of what the tab of the file that shows joins: the page's, or in agent mode the glass's, which the agent's pane is on"
+joined_colour(e) = agent_shows(e) ? glass_colour(e) : colours.bg
 
 const TAB_TURN = 6px   # how round the curve is where the line at the sidebar's edge turns to go round the tab of the page
 
@@ -663,7 +673,7 @@ draw(ctx, size, ui::ConcreteRect, c::TabCutout) = begin
     Skia.sk_path_line_to(p, R, B)
     Skia.sk_path_close(p)
   end
-  paint_path(shape, ctx, colours.bg, fill=true)
+  paint_path(shape, ctx, joined_colour(c.e), fill=true)
   nothing
 end
 
@@ -690,15 +700,18 @@ paint_path(f, ctx, c; fill=false) = begin
 end
 
 """
-The line at the sidebar's right edge, out of agent mode, with the page's
-shadow on the sidebar beside it. Beside the tab that's a part of the page, it
-goes round the tab. The ends of the line that go round are cut off where the
-list of tabs ends, so it goes round only the part of the tab that shows.
-Agent mode has a line of its own: see `sidebar_view`.
+The line at the sidebar's right edge, with the page's shadow on the sidebar
+beside it. Beside the tab that's a part of the page, it goes round the tab.
+The ends of the line that go round are cut off where the list of tabs ends,
+so it goes round only the part of the tab that shows. In agent mode it's the
+line between the sidebar and the agent's pane, in the panes' colours, and the
+pane casts no shadow.
 """
 draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   e = editor(s)
-  agent_shows(e) && return nothing
+  dark = agent_shows(e)
+  # The sidebar's column has turned the page's colours back on by now: see `PaneColours`
+  line, fill = dark ? (with_pane_colours(() -> on_glass(0.1)), glass_colour(e)) : (colours.line, colours.bg)
   col = isempty(ui.children) ? nothing : ui.children[1]
   col isa ConcreteRect || return nothing
   f(x) = Float32(num(x))
@@ -706,13 +719,13 @@ draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   x = right - 0.5f0
   top, bottom = f(col.top), f(col.top + col.height)
   t, seen = cutout(e), tabs_seen(col)
-  page_shadow(ctx, ui, right, top, bottom, t, seen)
+  dark || page_shadow(ctx, ui, right, top, bottom, t, seen)
   if t === nothing || seen === nothing
-    paint_path(p -> (Skia.sk_path_move_to(p, x, top); Skia.sk_path_line_to(p, x, bottom)), ctx, colours.line)
+    paint_path(p -> (Skia.sk_path_move_to(p, x, top); Skia.sk_path_line_to(p, x, bottom)), ctx, line)
     return nothing
   end
   above, under = f(seen.top), f(seen.top + seen.height)
-  paint_path(ctx, colours.line) do p
+  paint_path(ctx, line) do p
     Skia.sk_path_move_to(p, x, top); Skia.sk_path_line_to(p, x, above)
     Skia.sk_path_move_to(p, x, under); Skia.sk_path_line_to(p, x, bottom)
   end
@@ -721,7 +734,7 @@ draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   T, B, L = high + 0.5f0, low - 0.5f0, left + 0.5f0
   with_clip(ctx, col.left, seen.top, col.width + 1px, seen.height) do
     # The page's colour in the curves, where the line turns away from the sidebar's edge
-    paint_path(ctx, colours.bg, fill=true) do p
+    paint_path(ctx, fill, fill=true) do p
       Skia.sk_path_move_to(p, right, T - r); Skia.sk_path_line_to(p, x, T - r)
       Skia.sk_path_arc_to_with_points(p, x, T, x - r, T, r)
       Skia.sk_path_line_to(p, x - r, high + 1f0); Skia.sk_path_line_to(p, right, high + 1f0); Skia.sk_path_close(p)
@@ -729,7 +742,7 @@ draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
       Skia.sk_path_arc_to_with_points(p, x, B, x - r, B, r)
       Skia.sk_path_line_to(p, x - r, low - 1f0); Skia.sk_path_line_to(p, right, low - 1f0); Skia.sk_path_close(p)
     end
-    paint_path(ctx, colours.line) do p
+    paint_path(ctx, line) do p
       Skia.sk_path_move_to(p, x, above - 1f0)
       Skia.sk_path_arc_to_with_points(p, x, T, L, T, r)
       Skia.sk_path_arc_to_with_points(p, L, T, L, B, k)
@@ -875,7 +888,7 @@ describe(l::TabLabel) = begin
   closer || return row
   # The × covers the right end as the mouse comes over the tab, on a patch of the tab's own colour, so nothing moves to make
   # room for it and nothing under it shows through. Its middle is where the last dot has its middle.
-  tint = !shows ? colours.hover : joins_page(e) ? colours.bg : colours.active
+  tint = !shows ? colours.hover : joins_page(e) ? joined_colour(e) : colours.active
   Stack(width(grow=grow), height(grow=grow), row,
     Row(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.End, padding(0px, 10px + 3px - 9px, 0px, 0px),
       Box(height(grow=grow), padding(0px, 0px, 0px, 8px), Alignment.Center, background(tint), name="Close patch", l.close)))
@@ -1444,7 +1457,8 @@ window, so only its right part shows while it's partly out. It holds the tabs
 of the files that are open. The tab of the file that shows holds the folder's
 files and its path: see `TabFiles`. While no tab is the file that shows, the
 folder's files are under the tabs, with no path over them. In agent mode it's dark, on the window's glass, as the
-agent's pane beside it is, with a line between the two.
+agent's pane beside it is, with a line between the two that goes round the tab of the file that shows, as the line
+beside the page does.
 """
 describe(s::Sidebar) = (dark = agent_shows(editor(s)); with_pane_colours(() -> sidebar_view(s, dark), dark))
 
@@ -1464,9 +1478,9 @@ sidebar_view(s::Sidebar, dark::Bool) = begin
      reuse!(e.files_scroll, list))
   end
   Row(fixed(shows), height(grow=grow), Alignment.Start, clip=true,
-    # Out of agent mode, the sidebar draws the line at its right edge, so the line can go round the tab of the page
+    # The sidebar draws the line at its right edge, so the line can go round the tab of the file that shows
     Column(fixed(wide), height(grow=grow), Alignment.Start, background(dark ? clear : colours.panel), name="Files",
-           (dark ? (border(1px, :solid, on_glass(0.1))[:right],) : ())..., offset_x=shows - wide,
+           offset_x=shows - wide,
       (dark ? (PaneColours(on=true, across=true),) : ())...,   # it's drawn with the panes' colours too: see `PaneColours`
       Box(width(grow=grow), height(max(above_page(e), SIDE_GAP) - (dark ? 1px : 0px))),   # under the top bar
       tabs...,

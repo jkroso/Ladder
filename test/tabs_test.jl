@@ -7,6 +7,7 @@
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" KeyPress MouseMove Keys onkey onmouse
 @use "github.com/jkroso/UI.jl" rect frame save_png
+@use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
 @use "../folders/file_changes" => Changes
@@ -525,6 +526,28 @@ end
   @test 0.3full < gap() < 0.7full
   slid()
   @test gap() == 0 && K.files_open(e) == 1 && cut_on("c.md") == false && K.cutout(e).top == K.joined_rect(e).top
+  close(w)
+end
+
+@testset "in agent mode the tab of the file that shows is a part of the agent's pane" begin
+  e, w, f = window("a.md", "b.md")
+  show!(e, w, f, "b.md")
+  K.agent_mode!(e); frames(w); sleep(K.SLIDE_TIME); frames(w)
+  @test K.agent_shows(e) && basename(e.buf.path) == "b.md"
+  # The agent's pane is beside the sidebar, not the page, so the tab joins the pane: it has no shade of its own
+  @test K.joined_rect(e) == rect(tab(e, "b.md")) && K.cutout(e) !== nothing
+  "The colour of the window at the middle of the line between the sidebar and the agent's pane, beside the tab of `name`"
+  line_beside(name) = begin
+    file = joinpath(dir, "agent-tabs.png")
+    save_png(file, w)
+    p = pixels(file)
+    s = size(p, 2) / K.num(K.window_size(e)[1])   # the picture can have more than one pixel for each point. Agent mode widened the window.
+    r = rect(tab(e, name))
+    p[round(Int, K.num(r.top + r.height / 2) * s), round(Int, (K.num(K.menu_w(e)) - 0.5) * s)]
+  end
+  # The line goes round the tab, so it isn't there beside it, as it is beside the other tab
+  @test line_beside("a.md") != line_beside("b.md")
+  shot(w, "agent-mode-tabs.png")
   close(w)
 end
 
