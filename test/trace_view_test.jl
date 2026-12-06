@@ -5,8 +5,9 @@
 
 @use Test: @test, @testset
 @use "../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
+@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse onscroll
 @use "github.com/jkroso/UI.jl" rect
+@use GeometryBasics: Vec2
 @use "./drive" drive
 const px = K.px
 
@@ -127,6 +128,24 @@ end
   K.reset_flame_zoom!(fv)
   frames()
   @test fv.focus_node == 0 && fv.view_x0 == 0.0 && fv.view_x1 == 1.0
+
+  # Scroll, ⌘-scroll zoom, and horizontal pan on FlameCanvas (ev.delta is Vec2{px})
+  canvas = drawn(w, K.FlameCanvas)
+  at(canvas)
+  onscroll(w, Vec2{px}(0px, -2px))
+  frames()
+  @test fv.scroll_y >= 0.0
+  w.keys |= Keys.cmd
+  onscroll(w, Vec2{px}(0px, 4px))
+  w.keys ⊻= Keys.cmd
+  frames()
+  @test fv.view_x1 - fv.view_x0 < 1.0
+  was_x0 = fv.view_x0
+  onscroll(w, Vec2{px}(-3px, 0px))
+  frames()
+  @test fv.view_x0 >= was_x0
+  K.reset_flame_zoom!(fv)
+  frames()
 
   # Switch modes: Timeline & Hotspots
   fv.mode = :timeline

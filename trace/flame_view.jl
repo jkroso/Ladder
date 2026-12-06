@@ -177,9 +177,9 @@ jump_to_frame!(v::FlameView, f::TraceFrame) = begin
   true
 end
 
-update_search!(v::FlameView, text::AbstractString) = begin
+update_search!(v::FlameView, text::AbstractString; force::Bool=false) = begin
   s = String(text)
-  s == v.query && return
+  (!force && s == v.query) && return
   v.query = s
   td = flame_data(v)
   res = matching_frames(td, s)
@@ -279,14 +279,14 @@ end
 
 # --- Skia canvas drawing -----------------------------------------------------------------------
 
+flame_content_height(v::FlameView, td::TraceData) =
+  v.mode == :timeline && !isempty(td.lanes) ?
+    sum(l -> max(1, l.max_depth) * ROW_H_FLAME + 12.0, td.lanes) + AXIS_H_TIMELINE + 16.0 :
+    (maximum(n -> n.depth, td.nodes; init=0) + 2) * ROW_H_FLAME + 16.0
+
 describe(c::FlameCanvas) = begin
   v = c.of::FlameView
-  td = flame_data(v)
-  max_d = if v.mode == :timeline && !isempty(td.lanes)
-    sum(l -> max(1, l.max_depth) * ROW_H_FLAME + 12.0, td.lanes) + AXIS_H_TIMELINE + 16.0
-  else
-    (maximum(n -> n.depth, td.nodes; init=0) + 2) * ROW_H_FLAME + 16.0
-  end
+  max_d = flame_content_height(v, flame_data(v))
   h = v.compact ? COMPACT_FLAME_H : px(clamp(max_d, 260.0, 560.0))
   Box(width(grow=grow), height(h), radius(6px), background(colours.block), border(1px, :solid, colours.line), clip=true, name="FlameCanvas")
 end
@@ -320,7 +320,7 @@ draw_flamegraph(ctx, v::FlameView, td::TraceData, x0::Float64, y0::Float64, wide
   fg_dark = colorant"#181818"
   match_hi = colorant"#d946ef"
   hover_stroke = colours.ink
-  focused = v.focus_node > 1 ? v.focus_node : 0
+  focused = 1 < v.focus_node <= length(td.nodes) ? v.focus_node : 0
 
   for (i, n) in enumerate(td.nodes)
     (n.x1 <= v.view_x0 || n.x0 >= v.view_x1) && continue
@@ -522,11 +522,12 @@ end
 
 onscroll(c::FlameCanvas, ev::MouseScroll) = begin
   v = c.of::FlameView
+  dx, dy = num(ev.delta[1]), num(ev.delta[2])
   mx = num(ev.window.mouse[1])
   x0 = v.mode == :timeline ? c.box[1] + LANE_LABEL_W : c.box[1]
   wide = v.mode == :timeline ? max(1.0, c.box[3] - LANE_LABEL_W) : max(1.0, c.box[3])
   if only_held(ev.window, Keys.cmd)
-    factor = exp(-Float64(ev.delta[2]) * 0.08)
+    factor = exp(-dy * 0.08)
     span = v.view_x1 - v.view_x0
     new_span = clamp(span * factor, 1e-4, 1.0)
     anchor = clamp((mx - x0) / wide, 0.0, 1.0)
@@ -536,15 +537,17 @@ onscroll(c::FlameCanvas, ev::MouseScroll) = begin
     v.view_x1 = min(1.0, nv0 + new_span)
     return handled
   end
-  if abs(ev.delta[1]) > 0 && is_zoomed(v)
+  if abs(dx) > 0 && is_zoomed(v)
     span = v.view_x1 - v.view_x0
-    shift = -Float64(ev.delta[1]) * 0.015 * span
+    shift = -dx * 0.015 * span
     nv0 = clamp(v.view_x0 + shift, 0.0, max(0.0, 1.0 - span))
     v.view_x0 = nv0
     v.view_x1 = min(1.0, nv0 + span)
     return handled
   end
-  v.scroll_y = max(0.0, v.scroll_y - Float64(ev.delta[2]) * 18.0)
+  max_y = max(0.0, flame_content_height(v, flame_data(v)) - c.box[4])
+  max_y <= 0.0 && return nothing
+  v.scroll_y = clamp(v.scroll_y - dy * 18.0, 0.0, max_y)
   handled
 end
 
@@ -575,7 +578,7 @@ onkey(b::FlameButton, ev::KeyPress{Keys.mouse_left}) = begin
     v.view_x0 = 0.0
     v.view_x1 = 1.0
     v.hovered_node = 0
-    update_search!(v, v.query)
+    update_search!(v, v.query; force=true)
   elseif b.kind == :colour
     v.colour_by = v.colour_by == :category ? :package : :category
   elseif b.kind == :reset
