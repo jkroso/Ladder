@@ -27,10 +27,10 @@
 @use "../folders/git_marks" git_top
 @use "../folders/file_changes" exports...
 
-export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
+export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
        drop_gone_tabs!, fill_tabs!, focus_panel!, new_tab, new_tab!, own_scroll!, own_side_menu,
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
-       tab_folder, tab_keys, tab_keys_shown!, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
+       tab_folder, tab_keys, tab_keys_shown, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
        TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout
@@ -74,7 +74,7 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
 # the first tab, ⌘2 the second, and so on to ⌘9, and ⌥Tab drops a list of all
 # the tabs down from the top left: see "the tabs in a list that drops down". While ⌘ is held by itself,
 # each of the first nine tabs shows its keys at its right end, like ⌘1. They
-# show after `TAB_KEYS_WAIT`, so a quick ⌘S doesn't flash them. A file that
+# show as soon as ⌘ goes down, with no wait. A file that
 # gets a new name keeps its tab, and the tab of a file that goes to the Trash
 # closes. Ladder keeps the front window's tabs when it quits, and opens with
 # them the next time: see "where Ladder opens".
@@ -83,7 +83,6 @@ export TABS_MOST, TAB_KEYS_WAIT, TabClose, TabLabel, add_tab!, choose_tab!, clos
 @def mutable struct TabsState
   open::Vector{Tab} = Tab[]                         # the tabs that are open, in the order that they opened
   twins::Set{String} = Set{String}()                # the names that two tabs have: see `tab_folder`
-  keys_since::Union{Nothing,Float64} = nothing      # when ⌘ started to be held by itself, or nothing while it isn't
   keys_shown::Bool = false                          # the first nine tabs show their keys, like ⌘1
   checked::Float64 = 0.0                            # when the tabs whose files have gone were last closed
   shown::String = ""                                # the file whose tab was last scrolled into sight
@@ -985,23 +984,8 @@ tab_dots(e, path) = begin
    (changed ? (Box(width(6px), height(6px), radius(3px), background(colours.dim), name="Dot"),) : ())...)
 end
 
-"How long ⌘ is held by itself before the tabs show their keys, in seconds. A shortcut like ⌘S is quicker, so it doesn't flash them."
-const TAB_KEYS_WAIT = 0.4
-
-"""
-True when the tabs show the keys that show them: ⌘ has been held by itself for
-`TAB_KEYS_WAIT`. Until then, the window draws again when that time comes.
-"""
-tab_keys_shown!(e) = begin
-  w = window_of(e)
-  s = state_of(e, TabsState)
-  (w !== nothing && only_held(w, Keys.cmd)) || return (s.keys_since = nothing; false)
-  s.keys_since === nothing && (s.keys_since = time())
-  since = s.keys_since
-  left = TAB_KEYS_WAIT - (time() - since)
-  left > 0 && (redraw_in!(e, left); return false)
-  true
-end
+"True when the tabs show the keys that show them: while ⌘ is held by itself, from the moment it goes down"
+tab_keys_shown(e) = (w = window_of(e); w !== nothing && only_held(w, Keys.cmd))
 
 "The keys that show the tab of the file at `path`, like ⌘1, while the tabs show their keys, or \"\""
 tab_keys(e, path) = state_of(e, TabsState).keys_shown ? tab_key(e, path) : ""
@@ -1156,7 +1140,7 @@ have the whole sidebar, and scroll when they need more room than that.
 tab_list(e) = begin
   rows = tab_rows(e)
   isempty(rows) && return ()
-  state_of(e, TabsState).keys_shown = tab_keys_shown!(e)
+  state_of(e, TabsState).keys_shown = tab_keys_shown(e)
   tree = fill_tabs!(e, tab_tree(e))
   slide_cutout!(e, rows)
   high = TAB_H
