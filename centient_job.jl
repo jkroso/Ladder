@@ -222,8 +222,10 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   said = shown && !isempty(b.about) ? spared_width(b.about, said_face()) + LOCK_W + 70px : 0px
   side = max(isempty(more) && isempty(checks) ? 250px : 330px, said) + (isempty(mode) ? 0px : MODE_W)
   # What the page itself puts at the right end, like its buttons, has the room that it needs there, with the bar's
-  # own parts. So a page's buttons never lie over the middle of the bar, which would take their clicks.
-  own_ends = shown ? (o = page_object(e); o === nothing ? () : Base.invokelatest(page_actions, e, o)) : ()
+  # own parts. So a page's buttons never lie over the middle of the bar, which would take their clicks. A page that
+  # covers the page's space, like a beam's, has its buttons there too: it has no bar of its own under this one.
+  covered = page_covered(e)
+  own_ends = shown || covered ? (o = page_object(e); o === nothing ? () : Base.invokelatest(page_actions, e, o)) : ()
   isempty(own_ends) || (side = max(side, describe(Row(Alignment.Start, own_ends...), (9999px, 9999px)).width + 10px + said + LOCK_W +
                                          (isempty(mode) ? 0px : MODE_W) + (isempty(outside) ? 0px : 40px)))
   ended_rename!(e)
@@ -234,12 +236,16 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   # menu drops down from it over the page, so nothing in the bar moves.
   # The words have the room that the picture or the slider, the button after it and the edge leave them.
   # What covers the page's whole space, like a desktop, is no file that's only shown, so the bar says nothing of it.
-  # Nor does it say anything when the window shows no file.
+  # A file that an extension shows so, like a beam, still has its levels, so the bar has its ladder, after the page's
+  # own buttons. A page that shows the path itself, like a PDF's, has the ladder in its own toolbar, and the bar has no
+  # right end then.
+  # Nor does the bar say anything when the window shows no file.
   # A folder of a blog that shows only its list has the blog's buttons in place of the words, and the
   # front page of a folder of news has its buttons: Interests and the one that gets the news
   # A page that has a panel at the right has the button that hides it, at the end
   bar_ends(side) =
-    page_covered(e) || nofile(e) ? right_part(e) :
+    nofile(e) ? right_part(e) :
+    covered ? (own_ends..., mode..., right_part(e)...) :
     readonly(b) && (page_object(e) isa BlogFolder || page_object(e) isa NewsFolder) ? (more..., mode..., outside...) :
     shown ? (own_ends..., (isempty(b.about) ? () : (said_part(b.about, side - LOCK_W - (isempty(outside) ? 0px : 40px) - (isempty(mode) ? 0px : MODE_W)),))...,
              (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || byte_edits(b) || !(o = page_object(e); o === nothing ? (!isdir(b.path) || !iswritable(b.path)) : Bool(Base.invokelatest(shows_lock, e, o))) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session, a CSV file and a file's bytes
