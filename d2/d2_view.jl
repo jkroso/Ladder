@@ -174,8 +174,34 @@ Ask the page for the values of the `\${name}` that the code of `v` uses and
 doesn't give itself, at most once a second. The picture is made again when
 they change.
 """
+d2_meta(v::D2View) = begin
+  hit = get(v.parts, :d2_meta, nothing)
+  hit isa Tuple && hit[1] == v.code && return hit[2]::Tuple{Vector{String},String}
+  d = parse_d2(v.code)
+  wanted = if occursin("\${", v.code)
+    ns = String[]
+    for m in eachmatch(r"\$\{([^}]*)\}", v.code)
+      n = String(strip(m[1]))
+      haskey(d.vars, n) || n in ns || push!(ns, n)
+    end
+    ns
+  else
+    String[]
+  end
+  summary = if isempty(d.problems)
+    parents = Set{String}(s.parent for s in d.shapes if !isempty(s.parent))
+    n, k = count(s -> !(s.id in parents), d.shapes), length(d.edges)
+    "$n shape$(n == 1 ? "" : "s") · $k connection$(k == 1 ? "" : "s")"
+  else
+    ""
+  end
+  val = (wanted, summary)
+  v.parts[:d2_meta] = (v.code, val)
+  val
+end
+
 d2_given!(v::D2View, e, m) = begin
-  wanted = wanted_names(v.code)
+  wanted = d2_meta(v)[1]
   if isempty(wanted)
     v.given = Dict{String,String}()
   elseif time() - v.asked >= 1
@@ -193,12 +219,7 @@ end
 # --- what it shows ---------------------------------------------------------------------
 
 "How many shapes and connections the code of `v` has, as words"
-d2_summary(v::D2View) = begin
-  d = parse_d2(v.code)
-  isempty(d.problems) || return ""
-  n, k = count(s -> !container(d, s.id), d.shapes), length(d.edges)
-  "$n shape$(n == 1 ? "" : "s") · $k connection$(k == 1 ? "" : "s")"
-end
+d2_summary(v::D2View) = d2_meta(v)[2]
 
 describe(v::D2View) = begin
   e = editor(v)

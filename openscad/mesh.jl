@@ -200,17 +200,24 @@ const UNIT_TO_MM = Dict{String,Float64}(
 
 const IDENTITY_TRANSFORM = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
 
+local_name_eq(name::AbstractString, lname::AbstractString) = begin
+  name == lname && return true
+  n, m = ncodeunits(name), ncodeunits(lname)
+  (n > m && codeunit(name, n - m) == UInt8(':')) || return false
+  endswith(name, lname)
+end
+
 local_name(name::AbstractString) = begin
   k = findlast(':', name)
   k === nothing ? String(name) : String(name[nextind(name, k):end])
 end
 
 child_elements(el::Xml.Element, lname::AbstractString) =
-  Xml.Element[c for c in el.children if c isa Xml.Element && local_name(c.name) == lname]
+  Xml.Element[c for c in el.children if c isa Xml.Element && local_name_eq(c.name, lname)]
 
 first_child(el::Xml.Element, lname::AbstractString) = begin
   for c in el.children
-    c isa Xml.Element && local_name(c.name) == lname && return c
+    c isa Xml.Element && local_name_eq(c.name, lname) && return c
   end
   nothing
 end
@@ -218,7 +225,7 @@ end
 attr_local(el::Xml.Element, lname::AbstractString, default::AbstractString="") = begin
   haskey(el.attrs, lname) && return el.attrs[lname]
   for (k, v) in el.attrs
-    local_name(k) == lname && return v
+    local_name_eq(k, lname) && return v
   end
   String(default)
 end

@@ -790,32 +790,43 @@ or a comment isn't one.
 open_brackets(b::Buffer, from::Int, at::Pos) = begin
   i, col = at
   stack = Bracket[]
+  bufs = IOBuffer[]
+  flush_all!() = for k in eachindex(stack)
+    position(bufs[k]) > 0 && (stack[k].words = String(take!(bufs[k])))
+  end
   for l in from:i
     chars = collect(b.lines[l])
     for t in tokens(b.lines[l], "julia")
       t.kind == :comment && continue
       for (k, c) in enumerate(t.text)
         here = t.col + k - 1
-        l == i && here >= col && return stack
-        top = isempty(stack) ? nothing : stack[end]
+        l == i && here >= col && (flush_all!(); return stack)
+        top_buf = isempty(bufs) ? nothing : bufs[end]
         if t.kind == :string
-          top === nothing || (top.words *= '"')
+          top_buf === nothing || write(top_buf, '"')
         elseif c in ('(', '[', '{')
-          top === nothing || (top.words *= c)
+          top_buf === nothing || write(top_buf, c)
           push!(stack, Bracket((l, here), c == '(' ? callee(chars, here) : "", 0, String[], false, false, ""))
+          push!(bufs, IOBuffer())
         elseif c in (')', ']', '}')
-          isempty(stack) || pop!(stack)
-        elseif top === nothing
+          if !isempty(stack)
+            pop!(stack)
+            pop!(bufs)
+          end
+        elseif top_buf === nothing
         elseif c == ',' || c == ';'
+          top = stack[end]
+          top.words = String(take!(top_buf))
           next_value!(top)
           c == ';' && (top.named = true)
         else
-          top.words *= c
+          write(top_buf, c)
         end
       end
     end
-    isempty(stack) || (stack[end].words *= ' ')
+    isempty(bufs) || write(bufs[end], ' ')
   end
+  flush_all!()
   stack
 end
 

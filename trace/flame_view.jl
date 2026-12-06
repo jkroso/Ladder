@@ -115,15 +115,21 @@ end
 
 "Current `TraceData` displayed by `v` (applying `hide_c` projection when enabled)."
 flame_data(v::FlameView) = begin
-  if !isempty(v.path) && isfile(v.path)
-    mt = Float64(mtime(v.path))
-    if v.raw === nothing || mt != v.mtime
-      v.raw = load_trace(v.path)
-      v.filtered = nothing
-      v.mtime = mt
-      v.focus_node = 0
-      v.view_x0 = 0.0
-      v.view_x1 = 1.0
+  if !isempty(v.path)
+    now_t = time()
+    if v.raw === nothing || now_t - get(v.parts, :mtime_checked, 0.0) >= 0.5
+      v.parts[:mtime_checked] = now_t
+      if isfile(v.path)
+        mt = Float64(mtime(v.path))
+        if v.raw === nothing || mt != v.mtime
+          v.raw = load_trace(v.path)
+          v.filtered = nothing
+          v.mtime = mt
+          v.focus_node = 0
+          v.view_x0 = 0.0
+          v.view_x1 = 1.0
+        end
+      end
     end
   end
   td = v.raw
@@ -321,51 +327,60 @@ draw_flamegraph(ctx, v::FlameView, td::TraceData, x0::Float64, y0::Float64, wide
   match_hi = colorant"#d946ef"
   hover_stroke = colours.ink
   focused = 1 < v.focus_node <= length(td.nodes) ? v.focus_node : 0
+  fn = focused > 0 ? td.nodes[focused] : nothing
+  fill_paint = Skia.sk_paint_new()
+  Skia.sk_paint_set_antialias(fill_paint, true)
+  Skia.sk_paint_set_style(fill_paint, Skia.SK_PAINT_STYLE_FILL)
+  rect_ref = Ref{Skia.sk_rect_t}()
 
-  for (i, n) in enumerate(td.nodes)
-    (n.x1 <= v.view_x0 || n.x0 >= v.view_x1) && continue
-    ry = y0 + n.depth * ROW_H_FLAME - v.scroll_y + 4.0
-    (ry + ROW_H_FLAME < y0 || ry > y0 + tall) && continue
+  try
+    for (i, n) in enumerate(td.nodes)
+      (n.x1 <= v.view_x0 || n.x0 >= v.view_x1) && continue
+      ry = y0 + n.depth * ROW_H_FLAME - v.scroll_y + 4.0
+      (ry + ROW_H_FLAME < y0 || ry > y0 + tall) && continue
 
-    rx0 = x0 + max(0.0, (n.x0 - v.view_x0) / span) * wide
-    rx1 = x0 + min(1.0, (n.x1 - v.view_x0) / span) * wide
-    rw = rx1 - rx0
-    rw < 0.6 && continue
+      rx0 = x0 + max(0.0, (n.x0 - v.view_x0) / span) * wide
+      rx1 = x0 + min(1.0, (n.x1 - v.view_x0) / span) * wide
+      rw = rx1 - rx0
+      rw < 0.6 && continue
 
-    f = td.frames[n.frame]
-    base_col = frame_fill(f, v.colour_by)
-    alpha = 0.94
-    if focused > 0 && n.depth < td.nodes[focused].depth && is_ancestor(td, i, focused)
-      alpha = 0.45
-    end
-    matched = has_search && (n.frame in v.match_frames)
-    if has_search
-      base_col = matched ? match_hi : base_col
-      alpha = matched ? 0.98 : 0.24
-    end
+      f = td.frames[n.frame]
+      base_col = frame_fill(f, v.colour_by)
+      alpha = 0.94
+      # O(1) interval containment replaces parent-pointer walk `is_ancestor`
+      if fn !== nothing && n.depth < fn.depth && n.x0 <= fn.x0 && fn.x1 <= n.x1
+        alpha = 0.45
+      end
+      matched = has_search && (n.frame in v.match_frames)
+      if has_search
+        base_col = matched ? match_hi : base_col
+        alpha = matched ? 0.98 : 0.24
+      end
 
-    col = RGBA(base_col.r, base_col.g, base_col.b, alpha)
-    rh = ROW_H_FLAME - 2.0
-    w_draw = max(1.0, rw - 1.0)
-    r = Ref(Skia.sk_rect_t(Float32(rx0), Float32(ry), Float32(rx0 + w_draw), Float32(ry + rh)))
-    p = sk_paint(col)
-    Skia.sk_canvas_draw_rect(ctx, r, p)
-    Skia.sk_paint_delete(p)
+      col = RGBA(base_col.r, base_col.g, base_col.b, alpha)
+      rh = ROW_H_FLAME - 2.0
+      w_draw = max(1.0, rw - 1.0)
+      rect_ref[] = Skia.sk_rect_t(Float32(rx0), Float32(ry), Float32(rx0 + w_draw), Float32(ry + rh))
+      Skia.sk_paint_set_color(fill_paint, sk_color(col))
+      Skia.sk_canvas_draw_rect(ctx, rect_ref, fill_paint)
 
-    if i == v.hovered_node
-      sp = sk_paint(hover_stroke, 1.5)
-      Skia.sk_canvas_draw_rect(ctx, r, sp)
-      Skia.sk_paint_delete(sp)
-    end
+      if i == v.hovered_node
+        sp = sk_paint(hover_stroke, 1.5)
+        Skia.sk_canvas_draw_rect(ctx, rect_ref, sp)
+        Skia.sk_paint_delete(sp)
+      end
 
-    if w_draw >= 24.0
-      lbl = fit_label(sf, f.name, w_draw - 8.0)
-      if !isempty(lbl)
-        lum = 0.299 * base_col.r + 0.587 * base_col.g + 0.114 * base_col.b
-        tcol = has_search && !matched ? colours.dim : (lum > 0.62 ? fg_dark : fg_light)
-        draw_skia_text(ctx, sf, lbl, rx0 + 4.0, ry + 13.5, tcol)
+      if w_draw >= 24.0
+        lbl = fit_label(sf, f.name, w_draw - 8.0)
+        if !isempty(lbl)
+          lum = 0.299 * base_col.r + 0.587 * base_col.g + 0.114 * base_col.b
+          tcol = has_search && !matched ? colours.dim : (lum > 0.62 ? fg_dark : fg_light)
+          draw_skia_text(ctx, sf, lbl, rx0 + 4.0, ry + 13.5, tcol)
+        end
       end
     end
+  finally
+    Skia.sk_paint_delete(fill_paint)
   end
 end
 
@@ -653,7 +668,14 @@ flame_status_text(v::FlameView, td::TraceData) = begin
     dur = sp.t1 - sp.t0
     return "$(f.name)  ·  $(format_trace_value(dur, td.unit))  ·  @ $(format_trace_value(sp.t0 - td.t_min, td.unit))"
   end
-  s = trace_summary(td)
+  sum_hit = get(v.parts, :summary_cache, nothing)
+  s = if sum_hit isa Tuple && sum_hit[1] === td
+    sum_hit[2]
+  else
+    val = trace_summary(td)
+    v.parts[:summary_cache] = (td, val)
+    val
+  end
   parts = [format_trace_value(s.total, s.unit), "$(s.frame_count) frames"]
   s.gc_pct >= 0.5 && push!(parts, "GC $(round(s.gc_pct, digits=1))%")
   s.dispatch_pct >= 0.5 && push!(parts, "Dispatch $(round(s.dispatch_pct, digits=1))%")
@@ -662,19 +684,29 @@ flame_status_text(v::FlameView, td::TraceData) = begin
 end
 
 hotspots_panel(v::FlameView, td::TraceData) = begin
-  hs = hotspots(td; by=v.sort_by, limit=200)
+  hkey = (objectid(td), v.sort_by)
+  hcache = get(v.parts, :hot_rows_cache, nothing)
+  rows = if hcache isa Tuple && hcache[1] == hkey
+    hcache[2]
+  else
+    hs = hotspots(td; by=v.sort_by, limit=200)
+    rs = [own!(v, HotspotItem(of=v, row=r, index=i)) for (i, r) in enumerate(hs)]
+    v.parts[:hot_rows_cache] = (hkey, rs)
+    rs
+  end
+  v.parts[:hot_rows] = rows
+  btn_self = get!(v.parts, :sort_self) do; own!(v, FlameButton(of=v, kind=:sort, value=:self, label="Self")) end
+  btn_self.active = v.sort_by == :self
+  btn_total = get!(v.parts, :sort_total) do; own!(v, FlameButton(of=v, kind=:sort, value=:total, label="Total")) end
+  btn_total.active = v.sort_by == :total
   hdr = Row(width(grow=grow), height(26px), padding(8px, 0px), child_gap=8px, Alignment.Center,
             background(colours.head), border(1px, :solid, colours.line)[:bottom],
             Box(fixed(8px)),
             Row(width(grow=grow), label("Function", 11px, color=colours.dim)),
             Row(fixed(160px), label("Location", 11px, color=colours.dim)),
-            Row(fixed(86px), justify=Alignment.End,
-                own!(v, FlameButton(of=v, kind=:sort, value=:self, label="Self", active=v.sort_by == :self))),
-            Row(fixed(86px), justify=Alignment.End,
-                own!(v, FlameButton(of=v, kind=:sort, value=:total, label="Total", active=v.sort_by == :total))),
+            Row(fixed(86px), justify=Alignment.End, btn_self),
+            Row(fixed(86px), justify=Alignment.End, btn_total),
             Row(fixed(54px), justify=Alignment.End, label("%", 11px, color=colours.dim)))
-  rows = [own!(v, HotspotItem(of=v, row=r, index=i)) for (i, r) in enumerate(hs)]
-  v.parts[:hot_rows] = rows
   tall = v.compact ? COMPACT_FLAME_H : 420px
   Column(width(grow=grow), height(tall), radius(6px), border(1px, :solid, colours.line), clip=true,
          hdr,

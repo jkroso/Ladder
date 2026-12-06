@@ -305,11 +305,18 @@ end
 
 # --- Hashing, dependency stamps, & cache metadata ----------------------------
 
+const STAMP_CACHE = Dict{String,Tuple{Float64,Int64,String}}()
+
 function file_stamp(path::AbstractString)::String
-  isfile(path) || return "MISSING|$(path)"
   st = stat(path)
+  isfile(st) || return "MISSING|$(path)"
   if st.size <= 262_144
-    return "$(path)|$(st.mtime)|$(st.size)|$(bytes2hex(sha1(read(path))))"
+    hit = get(STAMP_CACHE, path, nothing)
+    hit !== nothing && hit[1] == st.mtime && hit[2] == st.size && return hit[3]
+    val = "$(path)|$(st.mtime)|$(st.size)|$(bytes2hex(sha1(read(path))))"
+    length(STAMP_CACHE) > 512 && empty!(STAMP_CACHE)
+    STAMP_CACHE[String(path)] = (st.mtime, st.size, val)
+    return val
   end
   "$(path)|$(st.mtime)|$(st.size)"
 end
@@ -355,6 +362,7 @@ function load_known_deps(base_key::AbstractString)::Vector{String}
   raw = get(obj, "deps", nothing)
   raw isa AbstractVector || return String[]
   deps = String[string(d) for d in raw]
+  length(KNOWN_DEPS) > 512 && empty!(KNOWN_DEPS)
   KNOWN_DEPS[base_key] = deps
   deps
 end
@@ -564,7 +572,7 @@ function fail!(j::Job, problem::AbstractString, msgs::Vector{ScadMessage}, deps:
   cleanup_job_temps!(j)
   dur = j.started > 0.0 ? max(0.0, time() - j.started) : 0.0
   final_key = isempty(deps) ? j.key : compute_full_key(j.base_key, deps)
-  isempty(deps) || (KNOWN_DEPS[j.base_key] = deps)
+  isempty(deps) || (length(KNOWN_DEPS) > 512 && empty!(KNOWN_DEPS); KNOWN_DEPS[j.base_key] = deps)
   res = CompileResult(
     output = "",
     format = :none,
@@ -579,6 +587,7 @@ function fail!(j::Job, problem::AbstractString, msgs::Vector{ScadMessage}, deps:
     problem = String(problem),
     key = final_key,
   )
+  length(FAILED) > 512 && empty!(FAILED)
   FAILED[j.key] = res
   FAILED[final_key] = res
 end

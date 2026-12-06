@@ -498,8 +498,9 @@ on_edges(c, how) = begin
     edges = Int[p.n for p in shown if p.of == name && 1 <= p.n <= length(b.edges)]
     get(c.params, "tangent_chain", true) === true && (edges = Pieces.chained(b, edges))
     around = Pieces.corners_of(b)
+    at = Dict{Tuple{Float64,Float64,Float64},Int}(p => i for (i, p) in enumerate(b.points))
     for n in edges
-      got = Pieces.edge_piece(piece(length(made) + 1), b, n; around, how...)
+      got = Pieces.edge_piece(piece(length(made) + 1), b, n; around, at, how...)
       got === nothing && continue
       shape, sticks_out = got
       push!(made, shape)

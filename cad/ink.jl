@@ -60,8 +60,36 @@ paint(colour::Colorant; width=0.0, dash=nothing) = begin
   p
 end
 
+const ICON_PATHS = Dict{String,NTuple{2,Ptr{Skia.sk_path_t}}}()
+const INK_PAINT = Ref{Ptr{Skia.sk_paint_t}}(C_NULL)
+
+__init__() = (empty!(ICON_PATHS); INK_PAINT[] = C_NULL; nothing)
+
 "Draw with a paint, and free it after"
-painted(draw, colour; kw...) = (p = paint(colour; kw...); try draw(p) finally Skia.sk_paint_delete(p) end; nothing)
+painted(draw, colour; width=0.0, dash=nothing) = begin
+  if Threads.threadid() == 1 && dash === nothing
+    p = INK_PAINT[]
+    if p == C_NULL
+      p = Skia.sk_paint_new()
+      INK_PAINT[] = p
+    else
+      Skia.sk_paint_reset(p)
+    end
+    Skia.sk_paint_set_antialias(p, true)
+    Skia.sk_paint_set_color(p, sk_color(convert(RGBA{Float64}, colour)))
+    if width > 0
+      Skia.sk_paint_set_style(p, Skia.sk_paint_style_t(1))
+      Skia.sk_paint_set_stroke_width(p, f(width))
+      Skia.sk_paint_set_stroke_cap(p, Skia.SK_STROKE_CAP_ROUND)
+      Skia.sk_paint_set_stroke_join(p, Skia.sk_stroke_join_t(1))
+    end
+    draw(p)
+    return nothing
+  end
+  p = paint(colour; width, dash)
+  try draw(p) finally Skia.sk_paint_delete(p) end
+  nothing
+end
 
 line(ctx, a, b, colour, width=1.0; dash=nothing) = through(ctx, (a, b), colour, width; dash)
 
@@ -228,17 +256,25 @@ icon(ctx, name, x, y, size, ink::Colorant, accent::Colorant) = begin
     data === nothing || render_svg(ctx, px(x + 0.1size), px(y + 0.1size), px(0.8size), px(0.8size), data.paths, data.viewbox, ink)
     return
   end
-  fill, lines = ICONS[mine]
+  fill_p, line_p = get!(ICON_PATHS, mine) do
+    fill_d, line_d = ICONS[mine]
+    fp = C_NULL
+    if !isempty(fill_d)
+      fp = Skia.sk_path_new()
+      Skia.sk_path_parse_svg_string(fp, fill_d)
+    end
+    lp = C_NULL
+    if !isempty(line_d)
+      lp = Skia.sk_path_new()
+      Skia.sk_path_parse_svg_string(lp, line_d)
+    end
+    (fp, lp)
+  end
   Skia.sk_canvas_save(ctx)
   Skia.sk_canvas_translate(ctx, f(x), f(y))
   Skia.sk_canvas_scale(ctx, f(size / 24), f(size / 24))
-  for (d, colour, width) in ((fill, faded(accent, 0.85), 0.0), (lines, ink, 1.5 * min(1.0, 24 / max(size, 14) + 0.25)))
-    isempty(d) && continue
-    shape = Skia.sk_path_new()
-    Skia.sk_path_parse_svg_string(shape, d)
-    painted(p -> Skia.sk_canvas_draw_path(ctx, shape, p), colour; width)
-    Skia.sk_path_delete(shape)
-  end
+  fill_p != C_NULL && painted(p -> Skia.sk_canvas_draw_path(ctx, fill_p, p), faded(accent, 0.85))
+  line_p != C_NULL && painted(p -> Skia.sk_canvas_draw_path(ctx, line_p, p), ink; width=1.5 * min(1.0, 24 / max(size, 14) + 0.25))
   Skia.sk_canvas_restore(ctx)
 end
 

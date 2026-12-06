@@ -600,7 +600,7 @@ attempt(r::Rule, s, chars, offs, i, n, nonspace, groups, seen) = begin
       j = i
       while j <= n && !isdelimiter(chars[j], r) j += 1 end
       if j > i
-        w = String(chars[i:j-1])
+        w = String(@view chars[i:j-1])
         (r.insensitive ? lowercase(w) : w) in r.words && (e = j)
       end
     end
@@ -688,30 +688,36 @@ says. A search from one place finds the next place it matches, and that's
 kept in `seen`, so that the places before it aren't searched again.
 """
 matched(r::Rule, s, offs, i, groups, seen) = begin
-  pattern = r.dynamic ? substitute(r.text, groups, true) : r.text
-  length(REGEXES) > 4000 && empty!(REGEXES)
-  re = get!(REGEXES, (r.id, pattern)) do
-    options = Base.DEFAULT_COMPILER_OPTS | (r.insensitive ? Base.PCRE.CASELESS : UInt32(0)) |
-              (r.minimal ? Base.PCRE.UNGREEDY : UInt32(0))
-    try Regex(pattern, options, Base.DEFAULT_MATCH_OPTS) catch; nothing end
-  end
-  re === nothing && return nothing
   b = offs[i]
   m = nothing
-  # PCRE gives up on a pattern that tries too many ways to match, as some of Texinfo's do on a long line. That's no match.
-  if r.dynamic
-    m = try match(re, s, b, Base.PCRE.ANCHORED) catch; nothing end
-  else
+  if !r.dynamic
     at, found = get(seen, r.id, (0, nothing))
-    if at > b
-      return nothing
-    elseif at == b
+    at > b && return nothing
+    if at == b
       m = found
     else
+      length(REGEXES) > 4000 && empty!(REGEXES)
+      re = get!(REGEXES, (r.id, r.text)) do
+        options = Base.DEFAULT_COMPILER_OPTS | (r.insensitive ? Base.PCRE.CASELESS : UInt32(0)) |
+                  (r.minimal ? Base.PCRE.UNGREEDY : UInt32(0))
+        try Regex(r.text, options, Base.DEFAULT_MATCH_OPTS) catch; nothing end
+      end
+      re === nothing && return nothing
+      # PCRE gives up on a pattern that tries too many ways to match, as some of Texinfo's do on a long line. That's no match.
       m = try match(re, s, b) catch; nothing end
       seen[r.id] = m === nothing ? (typemax(Int), nothing) : (m.offset, m)
       (m === nothing || m.offset != b) && return nothing
     end
+  else
+    pattern = substitute(r.text, groups, true)
+    length(REGEXES) > 4000 && empty!(REGEXES)
+    re = get!(REGEXES, (r.id, pattern)) do
+      options = Base.DEFAULT_COMPILER_OPTS | (r.insensitive ? Base.PCRE.CASELESS : UInt32(0)) |
+                (r.minimal ? Base.PCRE.UNGREEDY : UInt32(0))
+      try Regex(pattern, options, Base.DEFAULT_MATCH_OPTS) catch; nothing end
+    end
+    re === nothing && return nothing
+    m = try match(re, s, b, Base.PCRE.ANCHORED) catch; nothing end
   end
   m === nothing && return nothing
   e = searchsortedfirst(offs, m.offset + ncodeunits(m.match))

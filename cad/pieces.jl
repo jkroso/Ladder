@@ -912,11 +912,10 @@ faces. A chamfer has the two distances along the faces in `chamfer`. It's
 taken away from an edge that sticks out, and added to an edge in a corner.
 The piece, and whether the edge sticks out.
 """
-edge_piece(name, s::Shape, n; r=0.0, chamfer=nothing, around=corners_of(s)) = begin
+edge_piece(name, s::Shape, n; r=0.0, chamfer=nothing, around=corners_of(s), at=Dict{Vec3,Int}(p => i for (i, p) in enumerate(s.points))) = begin
   e = s.edges[n]
   f1, f2 = e.faces
   (f2 == 0 || length(e.points) < 2) && return nothing
-  at = Dict{Vec3,Int}(p => i for (i, p) in enumerate(s.points))
   points = e.closed && e.points[1] == e.points[end] ? e.points[1:end-1] : e.points
   m = length(points)
   m < 2 && return nothing
@@ -983,16 +982,25 @@ end
 "The lines where the plane through `o` that faces `n` cuts the body `s`, as the graphics card takes lines: 6 numbers for each"
 section(s::Shape, o::Vec3, n::Vec3) = begin
   data = Float32[]
-  height = [dot(p .- o, n) for p in s.points]
-  for t in s.triangles
-    cuts = Vec3[]
+  pts = s.points
+  height = [dot(p .- o, n) for p in pts]
+  z3 = (0.0, 0.0, 0.0)
+  @inbounds for t in s.triangles
+    c1 = z3
+    c2 = z3
+    nc = 0
     for k in 1:3
-      i, j = t[k], t[mod1(k + 1, 3)]
-      (height[i] > 0) == (height[j] > 0) && continue
-      x = height[i] / (height[i] - height[j])
-      push!(cuts, s.points[i] .+ (s.points[j] .- s.points[i]) .* x)
+      i, j = t[k], t[k == 3 ? 1 : k + 1]
+      hi, hj = height[i], height[j]
+      (hi > 0) == (hj > 0) && continue
+      x = hi / (hi - hj)
+      p = pts[i] .+ (pts[j] .- pts[i]) .* x
+      nc += 1
+      nc == 1 ? (c1 = p) : nc == 2 && (c2 = p)
     end
-    length(cuts) == 2 && (append!(data, cuts[1]); append!(data, cuts[2]))
+    if nc == 2
+      push!(data, Float32(c1[1]), Float32(c1[2]), Float32(c1[3]), Float32(c2[1]), Float32(c2[2]), Float32(c2[3]))
+    end
   end
   data
 end

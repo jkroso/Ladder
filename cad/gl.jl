@@ -803,6 +803,24 @@ picture!(s::Stage, w::Int, h::Int, e::Eye, things, background; reach=1000.0, cut
   read ? s.pixels : nothing
 end
 
+"Immediately delete GPU buffers in `s.kept` whose key satisfies `pred(key)`."
+drop_keys!(s::Stage, pred) = begin
+  (s.context == C_NULL || isempty(s.kept)) && return nothing
+  was = current()
+  setcurrent(s.context)
+  try
+    for (key, k) in collect(s.kept)
+      pred(key) || continue
+      glDeleteBuffers(1, Ref(k.buffer))
+      glDeleteVertexArrays(1, Ref(k.vao))
+      delete!(s.kept, key)
+    end
+  finally
+    setcurrent(was)
+  end
+  nothing
+end
+
 "A framebuffer of another context that shows a stage's last picture: see `over!`."
 mutable struct Over
   cgl::Ptr{Cvoid}

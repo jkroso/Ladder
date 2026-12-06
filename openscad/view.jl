@@ -303,6 +303,7 @@ tick!(v::ScadView; debounce::Float64=0.0) = begin
       v.is2d = true
       v.loaded_output = res.output
       v.mesh_version += 1
+      v.stage === nothing || GLs.drop_keys!(v.stage, k -> k isa Tuple && length(k) == 3 && k[1] in (:solid, :edge, :wire) && k[2] < v.mesh_version)
       invalidate_view_cache!(v)
     else
       loaded_meshes = try read_mesh(res.output) catch; ScadMesh[] end
@@ -312,6 +313,7 @@ tick!(v::ScadView; debounce::Float64=0.0) = begin
       v.is2d = false
       v.loaded_output = res.output
       v.mesh_version += 1
+      v.stage === nothing || GLs.drop_keys!(v.stage, k -> k isa Tuple && length(k) == 3 && k[1] in (:solid, :edge, :wire) && k[2] < v.mesh_version)
       invalidate_view_cache!(v)
       if !v.fitted && !isempty(v.meshes)
         fit_camera!(v)

@@ -707,6 +707,7 @@ container(d::D2Diagram, id::AbstractString) = any(s -> s.parent == id, d.shapes)
 
 "The names in `\${…}` in `code` that its own vars don't give"
 wanted_names(code::AbstractString) = begin
+  occursin("\${", code) || return String[]
   d = parse_d2(code)
   names = String[]
   for m in eachmatch(r"\$\{([^}]*)\}", code)

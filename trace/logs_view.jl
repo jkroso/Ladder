@@ -181,7 +181,9 @@ end
 toggle_log_expand!(v::LogsView, entry_idx::Int) = begin
   if entry_idx in v.expanded
     delete!(v.expanded, entry_idx)
+    delete!(v.trees, entry_idx)
   else
+    length(v.trees) >= 64 && empty!(v.trees)
     push!(v.expanded, entry_idx)
   end
   v
@@ -546,6 +548,26 @@ expanded_detail(v::LogsView, entry_idx::Int) = begin
       Text(raw, size=11.5px, family=codefont(), color=colours.dim, wrap=WrapMode.words))
 end
 
+cached_logs_summary(v::LogsView) = begin
+  idx = v.index
+  key = (idx.indexed_bytes, length(idx.entries))
+  hit = get(v.parts, :summary_cache, nothing)
+  hit isa Tuple && hit[1] == key && return hit[2]::LogSummary
+  s = logs_summary(idx)
+  v.parts[:summary_cache] = (key, s)
+  s
+end
+
+cached_service_order(v::LogsView) = begin
+  idx = v.index
+  key = (idx.indexed_bytes, length(idx.entries))
+  hit = get(v.parts, :svc_order_cache, nothing)
+  hit isa Tuple && hit[1] == key && return hit[2]::Vector{Int}
+  order = first(sortperm(idx.service_counts; rev=true), 5)
+  v.parts[:svc_order_cache] = (key, order)
+  order
+end
+
 logs_status_line(v::LogsView) = begin
   c = logs_hist_canvas(v)
   h = v.hist
@@ -561,7 +583,7 @@ logs_status_line(v::LogsView) = begin
     warns > 0 && push!(parts, "$warns warns")
     return join(parts, "  ·  ")
   end
-  s = logs_summary(v.index)
+  s = cached_logs_summary(v)
   shown = length(v.matched)
   parts = [shown == s.lines ? "$(commas(s.lines)) lines" : "$(commas(shown)) / $(commas(s.lines)) lines"]
   s.errors > 0 && push!(parts, "$(commas(s.errors)) errors ($(round(s.error_rate, digits=1))%)")
@@ -577,7 +599,9 @@ describe(v::LogsView) = begin
     now_t = time()
     if now_t - v.last_poll >= TAIL_INTERVAL
       v.last_poll = now_t
+      prev_bytes = v.index.indexed_bytes
       if refresh_logs!(v.index)
+        v.index.indexed_bytes < prev_bytes && (empty!(v.trees); empty!(v.expanded))
         v.dirty = true
       end
     end
@@ -617,8 +641,7 @@ describe(v::LogsView) = begin
   # Service chips (when multiple services exist, show top 5)
   svc_chips = Any[]
   if length(v.index.services) > 1
-    order = sortperm(v.index.service_counts; rev=true)
-    for sid in first(order, 5)
+    for sid in cached_service_order(v)
       u16 = UInt16(sid)
       push!(svc_chips, chip((:svc, u16), :service, u16, v.index.services[sid], v.index.service_counts[sid], u16 in v.services))
     end

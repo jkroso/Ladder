@@ -221,6 +221,23 @@ So is a name of `besides`, and a name whose code uses one of them, or uses a
 name that does. Those are the second thing it gives. A plan gives the page its
 numbers by its name, and a value that uses them can't be one of its parameters.
 """
+has_ident_part(words::AbstractString, t::AbstractString) = begin
+  isempty(t) && return true
+  n = ncodeunits(words)
+  at = firstindex(words)
+  while at <= n
+    r = findnext(t, words, at)
+    r === nothing && return false
+    lo, hi = first(r), last(r)
+    ok_lo = lo == 1 || codeunit(words, lo - 1) == UInt8('_')
+    next_b = nextind(words, hi)
+    ok_hi = next_b > n || codeunit(words, next_b) == UInt8('_')
+    ok_lo && ok_hi && return true
+    at = nextind(words, lo)
+  end
+  false
+end
+
 page_values(e; besides=()) = begin
   b = e.buf
   apart = Set{String}(ident(String(n)) for n in besides)
@@ -236,7 +253,7 @@ page_values(e; besides=()) = begin
         id = ident(n)
         (isempty(id) || id in tied) && continue
         words = ident(c)
-        any(t -> occursin(Regex("(^|_)" * t * "(_|\$)"), words), tied) || continue
+        any(t -> has_ident_part(words, t), tied) || continue
         push!(tied, id)
         grew = true
       end
