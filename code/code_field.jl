@@ -19,14 +19,18 @@
 #
 # Its text is as wide as the field was in the last frame, less the box. Text
 # that's longer than that goes on to the next line, and the field gets taller.
+# A field that's made with `below` keeps all of its width for its text: the
+# box hangs under the field, that far under its text, over what's there, as a
+# toolbar's field that's only as wide as its code needs.
 #
 #     f = code_field("1m + 20cm", workspace=m)   # a field that holds that code, and runs it in the module m
+#     f = code_field("5kN", below=12px)          # a field whose box hangs 12px under its text
 #     field_code(f)                              # what it holds now
 #     set_field_code!(f, "1.2m")                 # put other code in it, which ⌘Z doesn't take back
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" px Box Row width height GrowType Alignment SemanticUI describe window_of focus tabstop tabbed! with_theme handled hittest rect cursor
+@use "github.com/jkroso/UI.jl" px Box Row Column width height GrowType Alignment SemanticUI describe window_of focus tabstop tabbed! with_theme handled hittest rect cursor
 @use "github.com/jkroso/UI.jl/Interface/draw" tab!
 @use "../base" exports...
 @use "../files/file_view" exports...
@@ -41,15 +45,17 @@ export CodeField, code_field, field_code, set_field_code!
   size::px = 12px        # how big its text is
   wide::px = 120px       # how wide it is before it has been drawn
   took::Bool = false     # the editor of its text took the last key, which goes no further: see its `owner_key!`
+  below::Union{Nothing,px} = nothing   # how far under its text the box of what its code came to hangs, out of the flow, or nothing to put the box after the text
 end
 
 """
 A field of Julia code that holds `text`, `size` big, with the caret at its
 end. ⌘Return runs its code in the module `workspace`, or in a module of its
-own when that's nothing.
+own when that's nothing. With `below`, the box of what the code came to
+hangs that far under its text, and takes none of the text's room.
 """
-code_field(text::AbstractString=""; size=12px, workspace::Union{Nothing,Module}=nothing) = begin
-  f = CodeField(size=size isa px ? size : px(size))
+code_field(text::AbstractString=""; size=12px, workspace::Union{Nothing,Module}=nothing, below=nothing) = begin
+  f = CodeField(size=size isa px ? size : px(size), below=below === nothing || below isa px ? below : px(below))
   lines = String.(split(text, '\n'))
   buf = Buffer(lines=lines, view=:code, lang="julia")
   buf.caret = buf.anchor = line_end(buf, length(lines))
@@ -153,25 +159,33 @@ describe(f::CodeField) = begin
   o = code_outcome!(f)
   r = rect(f)
   full = r === nothing ? f.wide : r.width
-  if o !== nothing
+  # A box that hangs under the field takes none of the text's room
+  hang = o !== nothing && f.below !== nothing
+  if o !== nothing && !hang
     # The box has the room that the text leaves on its line, or half the field when the text needs more
     layout!(sub, full)
     alone = length(sub.layout) == 1 && sub.layout[1].content isa Flow && length(sub.layout[1].content.lines) == 1
     fit_code_box!(o, alone ? max(full - extent(sub.layout[1].content) - 2px, full / 2) : full / 2)
   end
   # The text wraps at the field's edge, before the box of what its code came to
-  room = max(full - code_box_room(o), 24px)
+  room = hang ? full : max(full - code_box_room(o), 24px)
   layout!(sub, room)
   tall = isempty(sub.layout) ? f.size * 1.5 : lowest(sub, sub.layout)
   one = length(sub.layout) == 1 && sub.layout[1].content isa Flow && length(sub.layout[1].content.lines) == 1
   # On one line, the box is just after the text, as it is after a line of a Julia file
-  across = o !== nothing && one ? min(extent(sub.layout[1].content) + 2px, room) : room
+  across = o !== nothing && one && !hang ? min(extent(sub.layout[1].content) + 2px, room) : room
   e = field_host(f)
   # The text and the box are made in the theme at its usual size, so they're as big as they were laid out
   with_theme(unscaled(component_theme(e === nothing ? 1.0 : e.zoom))) do
-    Row(width(grow=GrowType.Grow), height(tall), child_gap=OUTCOME_GAP, one ? Alignment.Center : Alignment.End, clip_x=true,
-        Row(fixed(across), height(tall), Alignment.Start, clip_x=true, node!(Document, sub, :document)),
-        (o === nothing ? () : (o,))...)
+    text = Row(width(grow=GrowType.Grow), height(tall), child_gap=OUTCOME_GAP, one ? Alignment.Center : Alignment.End, clip_x=true,
+               Row(fixed(across), height(tall), Alignment.Start, clip_x=true, node!(Document, sub, :document)),
+               (o === nothing || hang ? () : (o,))...)
+    hang || return text
+    # The box hangs from a place 1px big under the text, so the field is as big as its text, and the box isn't cut at its
+    # edges. A place of 0px isn't drawn, and a size of 0px would fit the box. The box's own height has a least, or the
+    # place would squash it.
+    Column(width(grow=GrowType.Grow), Alignment.Start, text,
+           Box(width(max=1px), height(max=1px), Alignment.Start, offset_y=f.below, Box(height(preferred=o.high, min=o.high), o)))
   end
 end
 
