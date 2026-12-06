@@ -567,6 +567,13 @@ end
   import Eta.Sub as ES
   import Qux.Sub: item
   import Theta, Iota as I
+  module InnerSub
+    using SubPkg
+  end
+  const QUOTED_EX = :(using QuotedExamplePkg)
+  const QUOTED_BLK = quote
+    using QuotedBlockPkg
+  end
   using .Host
   using ..Parent
   using .Host: f
@@ -590,8 +597,8 @@ end
 
   g = ext_graph(ext_dir)
   @test g !== nothing
-  @test g.pkgs == sort!(["Alpha", "Beta", "Colors", "Dates", "Delta", "Epsilon", "Eta", "Gamma", "Iota", "Qux", "Theta", "Zeta"])
-  for skipped in ("Host", "Parent", "Mod", "Base", "Core", "Main", "Kip", ".")
+  @test g.pkgs == sort!(["Alpha", "Beta", "Colors", "Dates", "Delta", "Epsilon", "Eta", "Gamma", "Iota", "Qux", "SubPkg", "Theta", "Zeta"])
+  for skipped in ("Host", "Parent", "Mod", "Base", "Core", "Main", "Kip", ".", "QuotedExamplePkg", "QuotedBlockPkg")
     @test !(skipped in g.pkgs)
   end
 end
@@ -812,6 +819,28 @@ end
   write(joinpath(empty_env, "Project.toml"), "[deps]\nWrapCommPkg = \"$comm_uuid\"\n")
   write_ext_wrapper(pkg_dir, pkg_id, g, Main; user_env=empty_env)
   @test !isfile(dest_manifest) && !islink(dest_manifest)
+
+  # Built-in-only extension must NOT get a Manifest.toml symlink (and any stale one is removed)
+  builtin_ext = joinpath(dir, "WrapBuiltin.lad")
+  mkpath(builtin_ext)
+  write(joinpath(builtin_ext, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(builtin_ext, "view.jl"), """
+  @use "./host" ladder
+  using Dates, Colors
+  __init__() = nothing
+  """)
+  write(joinpath(builtin_ext, "main.jl"), """
+  @use "./host" ladder
+  start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+  """)
+  g_bi = ext_graph(builtin_ext)
+  bi_id = ext_cache_id(g_bi.dir, g_bi.order, "wrap-stamp"; pkgs=g_bi.pkgs, user_env)
+  bi_pkg_dir = joinpath(dir, "pkgs", bi_id.name)
+  mkpath(bi_pkg_dir)
+  bi_dest = joinpath(bi_pkg_dir, "Manifest.toml")
+  write(bi_dest, "stale-builtin")
+  write_ext_wrapper(bi_pkg_dir, bi_id, g_bi, Main; user_env)
+  @test !isfile(bi_dest) && !islink(bi_dest)
 end
 
 @testset "build_ext_cache! and preload_ext_cache! round-trip an extension using a community package" begin
@@ -867,12 +896,27 @@ end
     cache_root = joinpath(dir, "ext-cache")
     stamp = "roundtrip-stamp-v1"
 
+    # Pre-resolve BEFORE ensure_ext_deps! syncs (stale resolved kwarg); build_ext_cache! must
+    # sync deps, invalidate EXT_RESOLVED, re-resolve post-sync, and compile the post-sync pkg_id.
+    stale_resolved = resolve_ext_cache(ext_dir, stamp; user_env)
+    @test stale_resolved !== nothing
+    stale_pkg_id = stale_resolved[2]
+    @test !uses_community_pkgs(stale_resolved[1].pkgs, user_env; dir=stale_resolved[1].dir)
+
     # build_ext_cache! syncs Project.toml deps, preloads MockCachePkg, writes wrapper + Manifest symlink, and compiles .ji
-    @test build_ext_cache!(cache_root, ext_dir, stamp, Main; user_env)
+    @test build_ext_cache!(cache_root, ext_dir, stamp, Main; resolved=stale_resolved, user_env)
 
     resolved = resolve_ext_cache(ext_dir, stamp; user_env)
     @test resolved !== nothing
     _, pkg_id = resolved
+    @test pkg_id != stale_pkg_id
+
+    # uses_community_pkgs is deterministic both before and after MockCachePkg is in Base.loaded_modules
+    mock_pkg_id = Base.PkgId(Base.UUID(mock_uuid), "MockCachePkg")
+    @test haskey(Base.loaded_modules, mock_pkg_id)
+    @test uses_community_pkgs(resolved[1].pkgs, user_env; dir=resolved[1].dir)
+    @test !uses_community_pkgs(["Dates", "Colors"], user_env)
+
     pkg_dir = joinpath(cache_root, "pkgs", pkg_id.name)
     @test islink(joinpath(pkg_dir, "Manifest.toml"))
     @test readlink(joinpath(pkg_dir, "Manifest.toml")) == abspath(joinpath(user_env, "Manifest.toml"))
@@ -893,6 +937,58 @@ end
     view_mod = Kip.modules[view_path]
     @test Base.invokelatest(getglobal, view_mod, :REGISTERED)[]
     @test Base.invokelatest(getglobal(view_mod, :greet)) == :hello_from_mock_cache
+
+    # Mutating user_env/Manifest.toml invalidates the cache so preload_ext_cache! returns false
+    manifest_path = joinpath(user_env, "Manifest.toml")
+    write(manifest_path, read(manifest_path, String) * "\n# updated-manifest-sentinel\n")
+    @test !preload_ext_cache!(cache_root, ext_dir, stamp; user_env)
+
+    # uses_community_pkgs and ext_cache_id are identical before and after loading a community package
+    determ_uuid = "77778888-9999-4aaa-8bbb-ccccddddeeee"
+    make_mock_pkg(joinpath(dir, "MockDetermPkg"), "MockDetermPkg", determ_uuid; version="1.0.0")
+    determ_ext = joinpath(dir, "DetermDemo.lad")
+    mkpath(determ_ext)
+    write(joinpath(determ_ext, "Project.toml"), """
+    [deps]
+    MockDetermPkg = "$determ_uuid"
+
+    [sources]
+    MockDetermPkg = {path = "../MockDetermPkg"}
+    """)
+    write(joinpath(determ_ext, "host.jl"), "const ladder = Ref{Module}()\n")
+    write(joinpath(determ_ext, "view.jl"), "@use \"./host\" ladder\nusing MockDetermPkg\n__init__() = nothing\n")
+    write(joinpath(determ_ext, "main.jl"), "@use \"./host\" ladder\nstart(L::Module) = (ladder[] = L; Kip.require(\"./view\", @__DIR__))\n")
+    @test ensure_ext_deps!(determ_ext; user_env)
+    determ_id = Base.PkgId(Base.UUID(determ_uuid), "MockDetermPkg")
+    g_determ = ext_graph(determ_ext)
+    @test !haskey(Base.loaded_modules, determ_id)
+    @test uses_community_pkgs(g_determ.pkgs, user_env; dir=g_determ.dir)
+    cid_before_load = ext_cache_id(g_determ.dir, g_determ.order, stamp; pkgs=g_determ.pkgs, user_env)
+    Base.require(determ_id)
+    @test haskey(Base.loaded_modules, determ_id)
+    @test uses_community_pkgs(g_determ.pkgs, user_env; dir=g_determ.dir)
+    cid_after_load = ext_cache_id(g_determ.dir, g_determ.order, stamp; pkgs=g_determ.pkgs, user_env)
+    @test cid_after_load == cid_before_load
+
+    # build_ext_cache! with user_env="" skips ensure_ext_deps! (never touches pwd()) and still caches a built-in ext
+    bi_ext = joinpath(dir, "EmptyUserEnvDemo.lad")
+    mkpath(bi_ext)
+    write(joinpath(bi_ext, "host.jl"), "const ladder = Ref{Module}()\n")
+    write(joinpath(bi_ext, "view.jl"), """
+    @use "./host" ladder
+    using Dates
+    __init__() = nothing
+    """)
+    write(joinpath(bi_ext, "main.jl"), """
+    @use "./host" ladder
+    start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+    """)
+    write(joinpath(bi_ext, "Project.toml"), """
+    [deps]
+    UnreachableFakePkg = "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
+    """)
+    @test build_ext_cache!(cache_root, bi_ext, stamp, Main; user_env="")
+    @test preload_ext_cache!(cache_root, bi_ext, stamp; user_env="")
   finally
     copy!(DEPOT_PATH, saved_depot)
     copy!(LOAD_PATH, saved_load_path)

@@ -773,10 +773,10 @@ build_startup_exts!(code::AbstractString) = begin
   cache_root = ext_cache_dir()
   active = Set{String}()
   for dir in ext_dirs_in_code(code)
+    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod)
     resolved = resolve_ext_cache(dir, UNPACK_STAMP)
     resolved === nothing && continue
     push!(active, resolved[2].name)
-    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod; resolved)
   end
   isempty(active) || prune_stale_ext_caches!(cache_root, active)
   nothing

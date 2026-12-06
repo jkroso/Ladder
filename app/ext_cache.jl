@@ -15,6 +15,7 @@
 import SHA, TOML
 
 const EXT_CACHE_LOCK = ReentrantLock()
+const EXT_RESOLVED_LOCK = ReentrantLock()
 const BUILTIN_MOD_NAMES = ("Base", "Core", "Main", "Kip")
 
 "Extract the top-level package name from a `using` or `import` AST argument, skipping relative imports and builtins."
@@ -36,6 +37,7 @@ end
 function _scan_ext_uses!(locals::Vector{String}, externals::Vector{String}, pkgs::Vector{String},
                          splats::Ref{Bool}, ex, dir::String)
   ex isa Expr || return
+  ex.head == :quote && return
   if ex.head in (:using, :import)
     for a in ex.args
       pkg = import_pkg_name(a)
@@ -167,12 +169,18 @@ project_dep_uuid(env_dir::AbstractString, name::AbstractString) = begin
   u isa AbstractString ? String(u) : nothing
 end
 
-"Look up `name`'s UUID in `env_dir/Manifest.toml` `[deps]`."
-manifest_dep_uuid(env_dir::AbstractString, name::AbstractString) = begin
-  parsed = parse_toml_safe(joinpath(env_dir, "Manifest.toml"))
+"Return the `[deps]` table from a `Manifest.toml` (v2.0 or v1.0), or `nothing`."
+manifest_deps_dict(path::AbstractString) = begin
+  parsed = parse_toml_safe(path)
   parsed isa AbstractDict || return nothing
   deps = get(parsed, "deps", parsed)
-  deps isa AbstractDict || return nothing
+  deps isa AbstractDict ? deps : nothing
+end
+
+"Look up `name`'s UUID in `env_dir/Manifest.toml` `[deps]`."
+manifest_dep_uuid(env_dir::AbstractString, name::AbstractString) = begin
+  deps = manifest_deps_dict(joinpath(env_dir, "Manifest.toml"))
+  deps === nothing && return nothing
   entries = get(deps, name, nothing)
   entries isa AbstractVector || return nothing
   for entry in entries
@@ -192,24 +200,25 @@ ext_project_file(dir::AbstractString) = begin
   nothing
 end
 
-is_loaded_pkg(name::AbstractString) =
-  any(id -> id.name == name && id.uuid !== nothing, keys(Base.loaded_modules))
-
 is_stdlib_pkg(name::AbstractString) = begin
   ident = try Base.identify_package(String(name)) catch; nothing end
   ident !== nothing && Base.is_stdlib(ident)
 end
 
-"True when any package used by the extension is a community (non-builtin, non-stdlib) dependency."
+"True when any non-builtin, non-stdlib package used by the extension is supplied by `user_env`."
 uses_community_pkgs(pkgs, user_env::AbstractString; dir::Union{Nothing,AbstractString}=nothing) = begin
-  user_deps = isempty(user_env) ? nothing : project_deps_dict(joinpath(user_env, "Project.toml"))
-  is_community(p) = begin
+  isempty(user_env) && return false
+  user_proj_deps = project_deps_dict(joinpath(user_env, "Project.toml"))
+  user_manifest_deps = manifest_deps_dict(joinpath(user_env, "Manifest.toml"))
+  (user_proj_deps === nothing && user_manifest_deps === nothing) && return false
+  in_user_env(p) = begin
     p in BUILTIN_MOD_NAMES && return false
-    user_deps !== nothing && haskey(user_deps, p) && return true
-    !is_stdlib_pkg(p) && !is_loaded_pkg(p)
+    is_stdlib_pkg(p) && return false
+    (user_proj_deps !== nothing && haskey(user_proj_deps, p)) ||
+      (user_manifest_deps !== nothing && haskey(user_manifest_deps, p))
   end
   for p in pkgs
-    is_community(String(p)) && return true
+    in_user_env(String(p)) && return true
   end
   if dir !== nothing
     ext_proj = ext_project_file(dir)
@@ -217,7 +226,7 @@ uses_community_pkgs(pkgs, user_env::AbstractString; dir::Union{Nothing,AbstractS
       ext_deps = project_deps_dict(ext_proj)
       if ext_deps !== nothing
         for p in keys(ext_deps)
-          is_community(String(p)) && return true
+          in_user_env(String(p)) && return true
         end
       end
     end
@@ -338,7 +347,7 @@ $deps_toml
 
   dest = joinpath(pkg_dir, "Manifest.toml")
   (isfile(dest) || islink(dest)) && rm(dest; force=true)
-  if !isempty(user_env)
+  if !isempty(user_env) && uses_community_pkgs(g.pkgs, user_env; dir=g.dir)
     manifest = joinpath(user_env, "Manifest.toml")
     isfile(manifest) && symlink(abspath(manifest), dest)
   end
@@ -420,13 +429,8 @@ end
 
 "True when a compiled `.ji` cache for `pkg_id` already exists in `depot`."
 function _has_ext_cache(depot::String, pkg_id::Base.PkgId)
-  pushfirst!(DEPOT_PATH, depot)
-  try
-    dir = Base.compilecache_dir(pkg_id)
-    isdir(dir) && any(endswith(".ji"), readdir(dir))
-  finally
-    filter!(!=(depot), DEPOT_PATH)
-  end
+  dir = joinpath(depot, "compiled", "v$(VERSION.major).$(VERSION.minor)", pkg_id.name)
+  isdir(dir) && any(endswith(".ji"), readdir(dir))
 end
 
 "Register every submodule in a loaded `LadExt_*` package into `Kip.modules`."
@@ -447,13 +451,13 @@ function resolve_ext_cache(dir::AbstractString, stamp::AbstractString;
   ad = abspath(dir)
   uenv = isempty(user_env) ? "" : abspath(user_env)
   key = (ad, String(stamp), uenv)
-  hit = get(EXT_RESOLVED, key, nothing)
+  hit = @lock EXT_RESOLVED_LOCK get(EXT_RESOLVED, key, nothing)
   if hit !== nothing
     g, pkg_id, sigs = hit
     if all(((p, mt, sz),) -> file_sig(p) == (mt, sz), sigs)
       return (g, pkg_id)
     end
-    delete!(EXT_RESOLVED, key)
+    @lock EXT_RESOLVED_LOCK delete!(EXT_RESOLVED, key)
   end
   ext_cache_ready(ad) || return nothing
   g = try ext_graph(ad) catch; return nothing end
@@ -463,12 +467,16 @@ function resolve_ext_cache(dir::AbstractString, stamp::AbstractString;
   for candidate in ("JuliaProject.toml", "Project.toml")
     push!(watched, joinpath(g.dir, candidate))
   end
-  if !isempty(uenv) && uses_community_pkgs(g.pkgs, uenv; dir=g.dir)
-    push!(watched, joinpath(uenv, "Manifest.toml"))
-    push!(watched, joinpath(uenv, "Project.toml"))
+  if !isempty(uenv)
+    if uses_community_pkgs(g.pkgs, uenv; dir=g.dir)
+      push!(watched, joinpath(uenv, "Manifest.toml"))
+      push!(watched, joinpath(uenv, "Project.toml"))
+    elseif ext_project_file(g.dir) !== nothing
+      push!(watched, joinpath(uenv, "Project.toml"))
+    end
   end
   sigs = Tuple{String,Float64,Int}[(p, file_sig(p)...) for p in watched]
-  EXT_RESOLVED[key] = (g, pkg_id, sigs)
+  @lock EXT_RESOLVED_LOCK EXT_RESOLVED[key] = (g, pkg_id, sigs)
   (g, pkg_id)
 end
 
@@ -519,13 +527,17 @@ function build_ext_cache!(cache_root::String, dir::AbstractString, stamp::Abstra
                           resolved=nothing, user_env::AbstractString=Kip.initial_pwd)
   ext_cache_ready(dir) || return false
   synced = false
-  if isdefined(@__MODULE__, :ensure_ext_deps!)
+  if !isempty(user_env) && isdefined(@__MODULE__, :ensure_ext_deps!)
     lock_ref = isdefined(Kip, :PKG_LOCK) ? Kip.PKG_LOCK :
                isdefined(@__MODULE__, :EXT_PKG_LOCK) ? EXT_PKG_LOCK : EXT_CACHE_LOCK
     synced = try
       ensure_ext_deps!(dir; user_env, pkg_lock=lock_ref)
-    catch
+    catch err
+      @debug "build_ext_cache!: ensure_ext_deps! failed" dir exception=(err, catch_backtrace())
       return false
+    end
+    if synced
+      @lock EXT_RESOLVED_LOCK delete!(EXT_RESOLVED, (abspath(dir), String(stamp), abspath(user_env)))
     end
   end
   res = (resolved === nothing || synced) ? resolve_ext_cache(dir, stamp; user_env) : resolved
@@ -534,26 +546,29 @@ function build_ext_cache!(cache_root::String, dir::AbstractString, stamp::Abstra
   depot = joinpath(cache_root, "depot")
   pkg_dir = joinpath(cache_root, "pkgs", pkg_id.name)
   (isdir(pkg_dir) && _has_ext_cache(depot, pkg_id)) && return true
+  # Pre-load community dependencies outside EXT_CACHE_LOCK and before writing the wrapper
+  # so they compile against the sysimage into the normal depot before LadExt_* compiles.
+  try
+    for pkg in g.pkgs
+      pkg in BUILTIN_MOD_NAMES && continue
+      u = _ext_pkg_uuid(pkg; user_env)
+      u === nothing && continue
+      id = Base.PkgId(Base.UUID(u), pkg)
+      if !haskey(Base.loaded_modules, id) && Base.locate_package(id) !== nothing
+        Base.require(id)
+      end
+    end
+  catch err
+    @debug "build_ext_cache!: failed to preload dependency" dir exception=(err, catch_backtrace())
+    return false
+  end
   @lock EXT_CACHE_LOCK begin
+    (isdir(pkg_dir) && _has_ext_cache(depot, pkg_id)) && return true
     mkpath(depot)
     src_path = try
       write_ext_wrapper(pkg_dir, pkg_id, g, ladder_mod; user_env)
-    catch
-      return false
-    end
-    # Pre-load community dependencies before disabling JULIA_PKG_PRECOMPILE_AUTO so they
-    # compile against the sysimage into the normal depot before LadExt_* compiles.
-    try
-      for pkg in g.pkgs
-        pkg in BUILTIN_MOD_NAMES && continue
-        u = _ext_pkg_uuid(pkg; user_env)
-        u === nothing && continue
-        id = Base.PkgId(Base.UUID(u), pkg)
-        if !haskey(Base.loaded_modules, id) && Base.locate_package(id) !== nothing
-          Base.require(id)
-        end
-      end
-    catch
+    catch err
+      @debug "build_ext_cache!: write_ext_wrapper failed" dir exception=(err, catch_backtrace())
       return false
     end
     pushfirst!(DEPOT_PATH, depot)
@@ -562,9 +577,14 @@ function build_ext_cache!(cache_root::String, dir::AbstractString, stamp::Abstra
     ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"
     try
       buf = IOBuffer()
-      res = Base.compilecache(pkg_id, src_path, buf)
-      !(res isa Exception)
-    catch
+      out = Base.compilecache(pkg_id, src_path, buf)
+      if out isa Exception
+        @debug "build_ext_cache!: Base.compilecache failed" dir pkg_id exception=out output=String(take!(buf))
+        return false
+      end
+      true
+    catch err
+      @debug "build_ext_cache!: Base.compilecache threw" dir pkg_id exception=(err, catch_backtrace())
       false
     finally
       if old_auto === nothing
