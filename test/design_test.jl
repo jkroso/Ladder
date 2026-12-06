@@ -1048,14 +1048,42 @@ else
     click(v.parts[(:eye, :body, "Body1")])
     settle()
     @test Models.shown(m, "Body1")
-    # Two clicks on a body's line ask for its new name
+    # Two clicks on a body's line edit its name in place, without a popup
+    row_rect = rect(v.parts[(:body, "Body1")])
     click(v.parts[(:body, "Body1")]); click(v.parts[(:body, "Body1")])
     frame(w)
-    @test any(p -> p.key == :ask, popups(w))
+    @test !any(p -> p.key == :ask, popups(w))
+    @test v.renaming == "Body1" && w.focus === v.parts[:renamer]
+    field = v.parts[:renamer]
+    @test field.text == "Body1" && (field.anchor, field.cursor) == (0, length("Body1"))
+    fr = rect(field)
+    @test fr !== nothing && K.num(fr.top) >= K.num(row_rect.top) && K.num(fr.top + fr.height) <= K.num(row_rect.top + row_rect.height)
+    shot("design-browser-rename.png")
+    # A click in the field keeps it open for editing
+    click(field)
+    @test v.renaming == "Body1" && w.focus === field
     V.set_text!(V.keyed(w.focus), "Block")
     key(Keys.enter)
     settle()
+    @test v.renaming === nothing && w.focus === v
     @test [b["name"] for b in Models.bodies(m)] == ["Block"]
+    # Renaming again focuses cleanly, and Esc cancels without changing the body's name
+    click(v.parts[(:body, "Block")]); click(v.parts[(:body, "Block")])
+    frame(w)
+    @test v.renaming == "Block" && w.focus === field
+    V.set_text!(field, "Nope")
+    key(Keys.escape)
+    settle()
+    @test v.renaming === nothing && w.focus === v && [b["name"] for b in Models.bodies(m)] == ["Block"]
+    # A click elsewhere commits the name that's typed
+    click(v.parts[(:body, "Block")]); click(v.parts[(:body, "Block")])
+    frame(w)
+    V.set_text!(field, "Renamed")
+    click((v.area[1] + v.area[3] - 40, v.area[2] + v.area[4] - 120))
+    settle()
+    @test v.renaming === nothing && [b["name"] for b in Models.bodies(m)] == ["Renamed"]
+    Models.change!(m, "body.rename", JSON.Object("body" => "Renamed", "name" => "Block"))
+    settle()
     # A name too long for its line ends in …, and the line's tip has all of it. Its eye
     # stays inside the browser, in line with the other eyes, and clear of its right edge.
     long = "Front radiator sleeve, bottom, at the far end"

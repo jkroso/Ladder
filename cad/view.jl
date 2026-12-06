@@ -127,12 +127,13 @@ cursor(::Press) = :hand
 
 # A click acts when the mouse button comes up over the part: see UI.jl's `click_starts!`
 onkey(p::Press, e::KeyPress{Keys.mouse_left}) = begin
+  leave_rename!(p)
   p.quiet = true
   hide_tooltip!(e.window)
   click_starts!(p, e)
   handled
 end
-onkey(p::Press, e::KeyPress{Keys.mouse_right}) = (p.other === nothing || (hide_tooltip!(e.window); p.other(e)); handled)
+onkey(p::Press, e::KeyPress{Keys.mouse_right}) = (leave_rename!(p); p.other === nothing || (hide_tooltip!(e.window); p.other(e)); handled)
 onkey(p::Press, e::KeyRelease{Keys.mouse_left}) = begin
   click_ends!(p, e) do
     now = time()
@@ -158,8 +159,8 @@ end
   look::Any = nothing
 end
 describe(c::Card) = c.look()
-onkey(::Card, ::KeyPress{Keys.mouse_left}) = handled
-onkey(::Card, ::KeyPress{Keys.mouse_right}) = handled
+onkey(c::Card, ::KeyPress{Keys.mouse_left}) = (leave_rename!(c); handled)
+onkey(c::Card, ::KeyPress{Keys.mouse_right}) = (leave_rename!(c); handled)
 onkey(::Card, ::KeyRelease{Keys.mouse_left}) = handled
 onmouse(::Card, ::MouseMove) = handled
 
@@ -324,6 +325,7 @@ Form(spec, step=nothing, inputs=Any[]) = Form(spec, Dict{String,Any}(), Dict{Str
   spots::Vector{Any} = Any[]          # where the last frame drew things to click in the picture: each a box and what it is
   closed::Set{String} = Set{String}(["Document Settings", "Named Views", "Origin"]) # the folders of the browser that are closed
   browsing::Bool = true               # the browser shows its list. A click on its title closes it to the title alone.
+  renaming::Union{Nothing,String} = nothing   # the body whose name is being edited in place in the browser, or nothing
   clicked::Float64 = 0.0              # when the picture was last clicked, to tell two clicks
   marks::Bool = true                  # the marks of a sketch's constraints show
   sizes::Bool = true                  # and its dimensions
@@ -890,6 +892,7 @@ describe(v::DesignView) = begin
   inspect!(v)
   offers!(v)
   left_row!(v)
+  ended_rename!(v)
   scene = part!(() -> Scene(of=v), v, :scene)
   Stack(width(grow=grow), height(grow=grow), Alignment.Start,
     scene,
@@ -1225,10 +1228,20 @@ fitted(t, room) = begin
   t
 end
 
-"A line of the browser. A name too long for the line ends in …, and shows whole in a tip."
-browser_row(v::DesignView, key, depth, icon, name; on=false, dim=false, eye=nothing, act=nothing, twice=nothing, other=nothing, note="", tint=nothing) = begin
+"A line of the browser. A name too long for the line ends in …, and shows whole in a tip. With `field`, the name is edited in place."
+browser_row(v::DesignView, key, depth, icon, name; on=false, dim=false, eye=nothing, act=nothing, twice=nothing, other=nothing, note="", tint=nothing, field=nothing) = begin
   t = theme(v)
   left = 8px + 14px * depth
+  if field !== nothing
+    bg = Ink.mixed(t.surface, colorant"black", dark(t) ? 0.2 : 0.03)
+    return press!(v, key) do _
+      Row(width(grow=grow), height(ROW_H), padding(0px, ROW_END, 0px, left), radius(5px), child_gap=7px,
+          background(on ? t.select : clear),
+        Glyph(icon, size=15px, color=dim ? Ink.faded(t.dim, 0.7) : t.dim, accent=tint),
+        Box(width(grow=grow), height(22px), padding(5px, 0px), radius(4px), Alignment.Start,
+            background(bg), border(1px, :solid, t.accent), field))
+    end
+  end
   noted = isempty(note) ? nothing : words(note, 11.5px, color=colorant"rgb(60,180,90)")
   # The line is as wide as the browser less its border and the list's padding of 4px.
   # The name gets what its padding, icon, note, eye and the gaps between them leave.
@@ -1339,7 +1352,8 @@ browser(v::DesignView) = begin
         tint=(own = get(m.colours, name, nothing); own === nothing ? nothing : RGB(own...)),
         eye=eye(v, (:eye, :body, name), shown, () -> Designs.show!(m, !shown; items=Any[name])),
         act=e -> body_clicked!(v, (kind=:body, of=name, n=0, at=(0.0, 0.0, 0.0)), Keys.shft in e.window.keys),
-        twice=e -> rename!(v, e.window, (:body, name), name, new -> Designs.change!(m, "body.rename", JSON.Object("body" => name, "name" => new)))))
+        twice=e -> rename_body!(v, name),
+        field=v.renaming == name ? body_renamer(v) : nothing))
     end
   end
   sketches = Designs.sketch_list(m)
@@ -1398,7 +1412,63 @@ in_sight(rows, top, tall) = begin
   (room(above)..., rows[above+1:upto]..., room(n - upto)...)
 end
 
-"Ask for a new name of something, in a field over its line of the browser or its step of the history"
+"The DesignView that `node` is in, or nothing"
+design_of(node) = begin
+  n = node
+  while n !== nothing && !(n isa DesignView)
+    n = hasproperty(n, :parent) ? n.parent : nothing
+  end
+  n
+end
+
+"The field that a body's new name is typed in, in its line of the browser"
+body_renamer(v::DesignView) = part!(v, :renamer) do
+  TextInput(placeholder="", font_size=12.5px,
+            look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
+end
+
+"Edit the name of the body `name` in place, in its line of the browser"
+rename_body!(v::DesignView, name) = begin
+  box = body_renamer(v)
+  set_text!(box, name)
+  select_all!(box)
+  v.renaming = String(name)
+  window_of(box) === nothing && setfield!(box, :parent, v)
+  focus(box)
+  nothing
+end
+
+"Give the body that's being renamed in place the name that's typed, and close its field"
+finish_rename!(v::DesignView) = begin
+  old = v.renaming
+  old === nothing && return nothing
+  v.renaming = nothing
+  box = get(v.parts, :renamer, nothing)
+  box === nothing && return nothing
+  new = String(strip(text_of(box)))
+  isempty(new) || new == old || Designs.change!(v.model, "body.rename", JSON.Object("body" => old, "name" => new))
+  nothing
+end
+
+"End an inline rename when its body is no longer shown, or the field has lost the keyboard"
+ended_rename!(v::DesignView) = begin
+  old = v.renaming
+  old === nothing && return
+  box = get(v.parts, :renamer, nothing)
+  w = part_window(v)
+  if !v.browsing || "Bodies" in v.closed || !any(b -> String(b["name"]) == old, Designs.bodies(v.model))
+    v.renaming = nothing
+    box !== nothing && has_keys(w, box) && focus(v)
+  elseif w !== nothing && (box === nothing || !has_keys(w, box))
+    finish_rename!(v)
+  end
+  nothing
+end
+
+"Finish an inline rename in the design of `node`, when a click landed outside its field"
+leave_rename!(node) = (v = design_of(node); v !== nothing && v.renaming !== nothing && (finish_rename!(v); focus(v)); nothing)
+
+"Ask for a new name of something, in a field over its step of the history"
 rename!(v::DesignView, window, key, name, done) = ask!(v, window, get(v.parts, key, nothing), name, done)
 
 """
@@ -3315,6 +3385,7 @@ What Return does in the field `box`. In a form's field, it gives the form to
 SolidCraft, and it gives nothing for a field that Return does nothing in.
 """
 commit!(v::DesignView, box) = begin
+  v.renaming !== nothing && box === get(v.parts, :renamer, nothing) && return (finish_rename!(v); :done)
   for (key, node) in v.parts
     node === box || continue
     key isa Tuple && key[1] == :field && return apply!(v)
@@ -4371,6 +4442,7 @@ end
 onkey(v::DesignView, e::KeyPress{Keys.mouse_left}) = begin
   v.model === nothing && return
   v.readonly && return grab!(v, e)
+  v.renaming !== nothing && finish_rename!(v)
   focus(v)
   hide_tooltip!(e.window)
   at = local_spot(v, e.window.mouse)
@@ -4429,6 +4501,7 @@ end
 onkey(v::DesignView, e::KeyPress{Keys.mouse_right}) = begin
   v.model === nothing && return
   at = local_spot(v, e.window.mouse)
+  v.renaming !== nothing && finish_rename!(v)
   focus(v)
   v.drag = Drag(:turn, at, nothing, false, turns_round(v, point_at(v, at)), (0.0, 0.0), false)
   handled
@@ -4439,6 +4512,7 @@ onkey(v::DesignView, ::KeyRelease{Keys.mouse_right}) = (v.drag = nothing; handle
 # Two clicks show all of it, and ⇧ with a click puts the point that a turn goes round.
 onkey(v::DesignView, e::KeyPress{Keys.mouse_middle}) = begin
   v.model === nothing && return
+  v.renaming !== nothing && finish_rename!(v)
   focus(v)
   hide_tooltip!(e.window)
   at = local_spot(v, e.window.mouse)
@@ -4563,7 +4637,9 @@ cursor(v::DesignView) = v.tool !== nothing ? :crosshair : nothing
 
 onkey(v::DesignView, e::KeyPress{Keys.escape}) = begin
   v.readonly && return nothing
-  if !isempty(v.clicks)
+  if v.renaming !== nothing
+    v.renaming = nothing
+  elseif !isempty(v.clicks)
     empty!(v.clicks)
   elseif v.tool !== nothing
     v.tool = nothing
@@ -4577,6 +4653,9 @@ onkey(v::DesignView, e::KeyPress{Keys.escape}) = begin
   focus(v)
   handled
 end
+
+onkey(v::DesignView, e::KeyPress{Keys.tab}) =
+  !v.readonly && v.renaming !== nothing && has_keys(e.window, get(v.parts, :renamer, nothing)) ? handled : nothing
 
 onkey(v::DesignView, e::KeyPress{Keys.enter}) = begin
   v.readonly && return nothing
