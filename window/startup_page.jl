@@ -95,8 +95,7 @@ const STARTUP_BG_LOCK = ReentrantLock()
 const STARTUP_BG_RESULT = Ref(("", 0.0))
 
 const USE_LAD_LINE = r"^\s*@use\s+\"[^\"]*[/\\]([A-Za-z0-9_]+)\.lad\"\s*=>\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:#.*)?$"
-const USE_LAD_SPEC = r"^\s*@use\s+\"([^\"]+\.lad)(?:@[^\"/]*)?(?:/[^\"]*)?\""
-const GITHUB_SPEC = r"^(?:https?://)?github\.com/([\w\-.]+)/([\w\-.]+?)(?:\.git)?(?:@[^/]+)?(?:/.*)?$"
+const GITHUB_SPEC = r"^(?:https?://)?github\.com/([\w\-.]+)/([\w\-.]+?)(?:\.git)?(?:@([^/]+))?(?:/.*)?$"
 const START_LAD_LINE = r"^\s*([A-Za-z_][A-Za-z0-9_]*)\.start\s*\("
 const EXTENSIONS_HEADING = r"^##\s+Extensions\s*$"i
 const CHECKED_ITEM = r"^\s*[-*]\s+\[[xX]\]\s+(.+)$"
@@ -198,33 +197,117 @@ end
 pkg_lock() = isdefined(Kip, :PKG_LOCK) ? Kip.PKG_LOCK : AppEnv.EXT_PKG_LOCK
 
 "Directory on disk for an extension `spec` (GitHub repo or local path relative to `base_dir`), or `nothing`."
-extension_dir(spec::AbstractString, base_dir::AbstractString) = begin
+extension_dir(spec::AbstractString, base_dir::AbstractString; allow_clone::Bool=false) = begin
   s = strip(spec)
   isempty(s) && return nothing
   if (m = match(GITHUB_SPEC, s)) !== nothing
-    user, repo = String(m[1]), String(m[2])
-    dir = isdefined(Kip, :findrepo) ? Kip.findrepo(user, repo) : joinpath(Kip.repos, user, repo)
-    return (dir !== nothing && isdir(dir)) ? dir : nothing
+    user, reponame = String(m[1]), String(m[2])
+    tag = m[3] === nothing ? nothing : String(m[3])
+    local_dir = isdefined(Kip, :findrepo) ? Kip.findrepo(user, reponame) : joinpath(Kip.repos, user, reponame)
+    if local_dir === nothing || !isdir(local_dir)
+      allow_clone || return nothing
+      repo = Base.invokelatest(Kip.getrepo, user, reponame)
+      dir = try
+        tag === nothing ? Kip.LibGit2.path(repo) : Base.invokelatest(Kip.checkout, repo, user, reponame, tag)
+      finally
+        repo isa Kip.LibGit2.GitRepo && close(repo)
+      end
+      return isdir(dir) ? dir : nothing
+    end
+    if tag !== nothing
+      repo = try
+        Kip.LibGit2.GitRepo(local_dir)
+      catch
+        Kip.FrozenRepo(local_dir)
+      end
+      dir = try
+        Base.invokelatest(Kip.checkout, repo, user, reponame, tag)
+      finally
+        repo isa Kip.LibGit2.GitRepo && close(repo)
+      end
+      return isdir(dir) ? dir : nothing
+    end
+    return local_dir
   end
   p = startswith(s, "~/") ? homedir() * s[2:end] : isabspath(s) ? String(s) : normpath(joinpath(base_dir, s))
   isdir(p) ? p : isfile(p) ? dirname(p) : nothing
 end
 
+"True when `dir` has an extension `Project.toml` with at least one unsatisfied dependency."
+needs_dep_sync(dir::AbstractString) = begin
+  info = AppEnv.read_ext_project(dir)
+  info !== nothing && any(((name, uuid),) -> !AppEnv.dep_satisfied(name, uuid), info.deps)
+end
+
 "Install any missing Julia packages declared in an extension's `Project.toml` into Ladder's user environment."
-sync_extension_deps!(spec::AbstractString, base_dir::AbstractString; on_status=nothing) = begin
-  dir = extension_dir(spec, base_dir)
-  (dir !== nothing && isdir(dir)) || return false
-  user_env = isempty(Kip.initial_pwd) ? dirname(Base.active_project()) : Kip.initial_pwd
+sync_extension_deps!(spec::AbstractString, base_dir::AbstractString; on_status=nothing, allow_clone::Bool=false) = begin
+  dir = extension_dir(spec, base_dir; allow_clone)
+  dir === nothing && return false
+  user_env = if isempty(Kip.initial_pwd)
+    active = Base.active_project()
+    active === nothing && return false
+    dirname(active)
+  else
+    Kip.initial_pwd
+  end
   AppEnv.ensure_ext_deps!(dir; user_env, pkg_lock=pkg_lock(), on_status)
 end
 
+"Normalize a `@use` string argument to a `.lad` spec (preserving any `@tag` on GitHub specs), or `nothing`."
+lad_spec(spec::AbstractString) = begin
+  s = strip(spec)
+  isempty(s) && return nothing
+  if (m = match(GITHUB_SPEC, s)) !== nothing
+    user, reponame, tag = String(m[1]), String(m[2]), m[3]
+    endswith(lowercase(reponame), ".lad") || return nothing
+    return tag === nothing ? "github.com/$user/$reponame" : "github.com/$user/$reponame@$(String(tag))"
+  end
+  m = match(r"^(.*\.lad)(?:[/\\].*)?$"i, s)
+  m === nothing ? nothing : String(m[1])
+end
+
+"Collect unique `.lad` specs from `@use` macro calls in `code` via AST walk."
+extract_lad_specs(code::AbstractString) = begin
+  specs = String[]
+  seen = Set{String}()
+  ast = try
+    Meta.parseall(String(code); filename="startup.md")
+  catch
+    return specs
+  end
+  walk(ex) = begin
+    ex isa Expr || return
+    if ex.head == :macrocall && !isempty(ex.args) && ex.args[1] == Symbol("@use")
+      args = [a for a in ex.args[2:end] if !(a isa LineNumberNode)]
+      isempty(args) && return
+      first_arg = args[1]
+      raw = (first_arg isa Expr && first_arg.head == :call && first_arg.args[1] == :(=>) && length(first_arg.args) == 3) ?
+        first_arg.args[2] : first_arg
+      if raw isa Expr && raw.head == :... && !isempty(raw.args)
+        raw = raw.args[1]
+      end
+      if raw isa AbstractString
+        s = lad_spec(raw)
+        if s !== nothing && !(s in seen)
+          push!(seen, s)
+          push!(specs, s)
+        end
+      end
+      return
+    end
+    for a in ex.args
+      walk(a)
+    end
+  end
+  walk(ast)
+  specs
+end
+
 "Sync `Project.toml` dependencies for any `.lad` extensions `@use`'d in `code`."
-sync_code_ext_deps!(code::AbstractString, base_dir::AbstractString; on_status=nothing) = begin
+sync_code_ext_deps!(code::AbstractString, base_dir::AbstractString; on_status=nothing, allow_clone::Bool=true) = begin
   synced = false
-  for raw in split(code, '\n')
-    m = match(USE_LAD_SPEC, raw)
-    m === nothing && continue
-    sync_extension_deps!(m[1], base_dir; on_status) && (synced = true)
+  for spec in extract_lad_specs(code)
+    sync_extension_deps!(spec, base_dir; on_status, allow_clone) && (synced = true)
   end
   synced
 end
@@ -241,7 +324,7 @@ end
 "Load and start one toggle-enabled extension from `startup.md` in module `m`."
 run_startup_extension!(m::Module, path::AbstractString, ext) = begin
   try
-    sync_extension_deps!(ext.spec, dirname(path))
+    sync_extension_deps!(ext.spec, dirname(path); allow_clone=true)
     mod = Base.invokelatest(Kip.require, ext.spec, dirname(path))
     alias = Symbol(ext.alias)
     isdefined(m, alias) || Core.eval(m, :(const $alias = $mod))
@@ -662,18 +745,20 @@ install_extension!(e, extension::ExtensionChoice) = begin
     news!(:install_busy, "", "Already installing an extension…")
     return nothing
   end
-  if isdir(joinpath(Kip.repos, user, repo))
+  repo_dir = joinpath(Kip.repos, user, repo)
+  already_cloned = isdir(repo_dir)
+  if already_cloned && !needs_dep_sync(repo_dir)
     finish_install_extension!(extension)
     return nothing
   end
   # The toast stays until the extension is installed, or a toast says why it couldn't be
   @lock INSTALL_STATUS_LOCK (INSTALL_STATUS[] = nothing)
-  news!(:install_extension, "", "Installing $repo…", lasts=Inf)
+  news!(:install_extension, "", already_cloned ? "Installing packages for $repo…" : "Installing $repo…", lasts=Inf)
   base_dir = dirname(startup_page())
   cloner = something(INSTALL_CLONE[], Kip.getrepo)
   INSTALL_TASK[] = Threads.@spawn begin
     err = try
-      Base.invokelatest(cloner, user, repo)
+      already_cloned || Base.invokelatest(cloner, user, repo)
       sync_extension_deps!(extension.spec, base_dir; on_status=name -> begin
         @lock INSTALL_STATUS_LOCK (INSTALL_STATUS[] = "Installing packages for $name…")
         wake = STARTUP_WAKE[]

@@ -11,6 +11,8 @@ include("../app/env.jl")
 @use "../code/guard" => Guard
 @use "../window/update" => Update
 @use "../window/startup_page" => StartupPage
+@use "../window/toasts" => Toasts
+@use "../app/facts" => Facts
 @use "github.com/jkroso/UI.jl" frame
 @use "github.com/jkroso/Font.jl/units" px
 
@@ -228,6 +230,7 @@ end
   was_startup = K.STARTUP_FOLDER[]
   was_settings = K.SETTINGS_FILE[]
   was_clone = K.INSTALL_CLONE[]
+  w = nothing
   try
     setglobal!(Kip, :repos, ext_dir)
     setglobal!(Kip, :refs, refs_dir)
@@ -313,10 +316,12 @@ end
 
     delete!(K.EACH_FRAME, :alpha_ext_test)
     delete!(K.EACH_FRAME, :beta_ext_test)
-    close(w)
   finally
-    K.INSTALL_CLONE[] = was_clone
+    t = K.INSTALL_TASK[]
+    t === nothing || (try wait(t) catch end)
     K.INSTALL_TASK[] = nothing
+    K.INSTALL_CLONE[] = was_clone
+    w === nothing || close(w)
     K.untoast!(:install_extension)
     K.STARTUP_FOLDER[] = was_startup
     K.SETTINGS_FILE[] = was_settings
@@ -466,14 +471,83 @@ end
     mod3 = Base.invokelatest(getglobal, m3, :PkgDirect)
     @test Base.invokelatest(getglobal, mod3, :FLAG) == :direct_stanza_ok
 
-    # extension_dir resolves GitHub specs (via Kip.repos / fallback_repos) and local paths without misclassifying ./Local.lad
+    # extension_dir resolves GitHub specs (including @branch/@ref checkouts) and local paths without misclassifying ./Local.lad
     local_lad = mkpath(joinpath(settings, "LocalOnly.lad"))
     write(joinpath(local_lad, "main.jl"), "const X = 1\n")
     @test StartupPage.extension_dir("github.com/test/PkgToggle.lad", settings) == joinpath(ext_dir, "test", "PkgToggle.lad")
-    @test StartupPage.extension_dir("github.com/test/PkgToggle.lad@main", settings) == joinpath(ext_dir, "test", "PkgToggle.lad")
     @test StartupPage.extension_dir("./LocalOnly.lad", settings) == local_lad
     @test StartupPage.extension_dir("./LocalOnly.lad/main.jl", settings) == local_lad
     @test StartupPage.extension_dir("github.com/test/DoesNotExist.lad", settings) === nothing
+
+    # @ref-pinned GitHub repo checks out that branch into Kip.refs so its Project.toml is read
+    tagged_dir = joinpath(ext_dir, "test", "Tagged.lad")
+    mkpath(tagged_dir)
+    tagged_repo = LibGit2.init(tagged_dir)
+    write(joinpath(tagged_dir, "main.jl"), "const VER = 1\n")
+    write(joinpath(tagged_dir, "Project.toml"), "[deps]\nDates = \"ade2ca70-3891-5945-98fb-dc099432e06a\"\n")
+    LibGit2.add!(tagged_repo, "main.jl", "Project.toml")
+    oid1 = LibGit2.commit(tagged_repo, "v1"; author=me(), committer=me())
+    head_ref = LibGit2.head(tagged_repo)
+    default_branch = LibGit2.shortname(head_ref)
+    close(head_ref)
+    LibGit2.branch!(tagged_repo, "pinned", string(oid1))
+    LibGit2.branch!(tagged_repo, default_branch)
+    write(joinpath(tagged_dir, "main.jl"), "const VER = 2\n")
+    LibGit2.add!(tagged_repo, "main.jl")
+    LibGit2.commit(tagged_repo, "v2"; author=me(), committer=me())
+    LibGit2.close(tagged_repo)
+    # Kip.checkout for a tagged ref loads Git from @v#.# (source mode); enable global env briefly to exercise it
+    activate_stacked_env!(user_env, builtin_env; include_global=true, kip_mod=Kip)
+    pinned_dir = StartupPage.extension_dir("github.com/test/Tagged.lad@pinned", settings)
+    activate_stacked_env!(user_env, builtin_env; include_global=false, kip_mod=Kip)
+    @test pinned_dir !== nothing && startswith(pinned_dir, joinpath(refs_dir, "test", "Tagged.lad"))
+    @test occursin("VER = 1", read(joinpath(pinned_dir, "main.jl"), String))
+
+    # AST-based extract_lad_specs ignores block comments and multiline strings, handles @use(...), .git, @ref, and splats
+    sample_code = """
+    #=
+    $use_kw "github.com/test/CommentedOut.lad" => CommentedOut
+    =#
+    const doc_str = \"\"\"
+    $use_kw "github.com/test/InString.lad" => InString
+    \"\"\"
+    $use_kw("github.com/test/CallForm.lad.git")
+    $use_kw "github.com/test/Pinned.lad@v1.0/main.jl" => Pinned
+    $use_kw "./LocalOnly.lad"...
+    $use_kw "github.com/jkroso/UI.jl" => UI
+    """
+    @test StartupPage.extract_lad_specs(sample_code) == [
+      "github.com/test/CallForm.lad",
+      "github.com/test/Pinned.lad@v1.0",
+      "./LocalOnly.lad",
+    ]
+    # Block-commented broken extension must not trigger sync_code_ext_deps!
+    broken_dir = mkpath(joinpath(settings, "BrokenCommented.lad"))
+    write(joinpath(broken_dir, "Project.toml"), """
+    [deps]
+    GhostPkg = "cccccccc-dddd-4eee-8fff-000000000099"
+
+    [sources]
+    GhostPkg = {path = "../DoesNotExist"}
+    """)
+    commented_code = "#=\n$use_kw \"./BrokenCommented.lad\" => BrokenCommented\n=#\n1 + 1\n"
+    @test !StartupPage.sync_code_ext_deps!(commented_code, settings; allow_clone=false)
+
+    # sync_extension_deps! returns false cleanly when Kip.initial_pwd is empty and Base.active_project() is nothing
+    saved_init_inner = Kip.initial_pwd
+    saved_act_inner = Base.ACTIVE_PROJECT[]
+    saved_lp_inner = copy(LOAD_PATH)
+    try
+      setglobal!(Kip, :initial_pwd, "")
+      Base.ACTIVE_PROJECT[] = nothing
+      empty!(LOAD_PATH)
+      @test Base.active_project() === nothing
+      @test !StartupPage.sync_extension_deps!("./BrokenCommented.lad", settings)
+    finally
+      copy!(LOAD_PATH, saved_lp_inner)
+      setglobal!(Kip, :initial_pwd, saved_init_inner)
+      Base.ACTIVE_PROJECT[] = saved_act_inner
+    end
 
     delete!(K.EACH_FRAME, :pkg_toggle_ext_test)
     delete!(K.EACH_FRAME, :pkg_stanza_ext_test)
@@ -522,6 +596,7 @@ end
   was_startup = K.STARTUP_FOLDER[]
   was_settings = K.SETTINGS_FILE[]
   was_clone = K.INSTALL_CLONE[]
+  w = nothing
 
   Pkg.offline(true)
   try
@@ -569,7 +644,7 @@ end
     @test any(t -> t.key == :install_extension && t.kind == :news && startswith(t.words, "Installed Gamma.lad"), K.TOASTS)
     @test TOML.parsefile(joinpath(user_env, "Project.toml"))["deps"]["ExtMockClonePkg"] == clone_uuid
 
-    # 2. Already-cloned fast path also syncs Project.toml dependencies via finish_install_extension!
+    # 2. Already-cloned extension with unsatisfied Project.toml deps runs dep sync in the background
     fast_uuid = "a1000004-2222-4333-8444-555555550004"
     fast_pkg_dir = make_mock_pkg(joinpath(dir, "ExtMockFastPkg"), "ExtMockFastPkg", fast_uuid;
                                  body="fast() = :fast_ok")
@@ -584,20 +659,62 @@ end
     [sources]
     ExtMockFastPkg = {path = "$(toml_string(fast_pkg_dir))"}
     """)
+    K.INSTALL_CLONE[] = (user, repo) -> error("cloner must not run for already-cloned repo")
     K.install_extension!(e, K.ExtensionChoice("Delta.lad", "github.com/test/Delta.lad", ""))
+    @test K.INSTALL_TASK[] !== nothing
+    deadline = time() + 30
+    while K.INSTALL_TASK[] !== nothing && time() < deadline
+      frame(w)
+      sleep(0.01)
+    end
     frame(w)
+    @test K.INSTALL_TASK[] === nothing
     @test haskey(K.EACH_FRAME, :delta_deps_ext_test)
     @test occursin("- [x] [Delta](extensions/test/Delta.lad)", read(K.startup_page(), String))
     @test TOML.parsefile(joinpath(user_env, "Project.toml"))["deps"]["ExtMockFastPkg"] == fast_uuid
 
+    # Re-installing Delta.lad now that deps are satisfied takes the synchronous fast path
+    K.install_extension!(e, K.ExtensionChoice("Delta.lad", "github.com/test/Delta.lad", ""))
+    @test K.INSTALL_TASK[] === nothing
+
+    # 3. Dep-sync failure during install_extension! shows error toast, leaves startup.md untouched, and rolls back user_env
+    startup_before = read(K.startup_page(), String)
+    proj_before = read(joinpath(user_env, "Project.toml"))
+    manifest_before = read(joinpath(user_env, "Manifest.toml"))
+    remote_broken = make_git_ext(joinpath(dir, "remote", "BadDeps.lad"), """
+    start(L::Module) = nothing
+    """; project_toml="""
+    [deps]
+    MissingDepPkg = "cccccccc-dddd-4eee-8fff-000000000077"
+
+    [sources]
+    MissingDepPkg = {path = "/nonexistent/path/MissingDepPkg"}
+    """)
+    K.INSTALL_CLONE[] = (user, repo) -> LibGit2.clone(remote_broken, joinpath(Kip.repos, user, repo))
+    K.install_extension!(e, K.ExtensionChoice("BadDeps.lad", "github.com/test/BadDeps.lad", ""))
+    @test K.INSTALL_TASK[] !== nothing
+    deadline = time() + 30
+    while K.INSTALL_TASK[] !== nothing && time() < deadline
+      frame(w)
+      sleep(0.01)
+    end
+    frame(w)
+    @test K.INSTALL_TASK[] === nothing
+    @test any(t -> t.key == :install_extension && t.kind == :error && occursin("BadDeps.lad", t.words), K.TOASTS)
+    @test read(K.startup_page(), String) == startup_before
+    @test read(joinpath(user_env, "Project.toml")) == proj_before
+    @test read(joinpath(user_env, "Manifest.toml")) == manifest_before
+
     delete!(K.EACH_FRAME, :gamma_deps_ext_test)
     delete!(K.EACH_FRAME, :delta_deps_ext_test)
-    close(w)
   finally
+    t = K.INSTALL_TASK[]
+    t === nothing || (try wait(t) catch end)
+    K.INSTALL_TASK[] = nothing
+    K.INSTALL_CLONE[] = was_clone
+    w === nothing || close(w)
     delete!(K.EACH_FRAME, :gamma_deps_ext_test)
     delete!(K.EACH_FRAME, :delta_deps_ext_test)
-    K.INSTALL_CLONE[] = was_clone
-    K.INSTALL_TASK[] = nothing
     K.untoast!(:install_extension)
     K.STARTUP_FOLDER[] = was_startup
     K.SETTINGS_FILE[] = was_settings
@@ -676,16 +793,24 @@ end
     @test Base.ACTIVE_PROJECT[] == abspath(user_proj_path)
     @test Kip.initial_pwd == abspath(joinpath(dir, "env"))
 
-    # Stamped fast path succeeds on second call
+    # Stamped fast path succeeds on second call, even if user deleted env/ to reset extension packages
+    rm(joinpath(dir, "env"); recursive=true, force=true)
+    write(welcome, "# Custom user edit\n")
     @test Base.invokelatest(sandbox.unpack, dir) == welcome
+    @test read(welcome, String) == "# Custom user edit\n"
+    @test isfile(user_proj_path)
     @test LOAD_PATH == [abspath(joinpath(dir, "env")), abspath(joinpath(dir, "builtin-env")), "@stdlib"]
 
-    # 2. Legacy upgrade: env/Project.toml with Kip + Dates + user pkg CSV is migrated
+    # 2. Stamped legacy upgrade: .unpacked matches while builtin-env/Project.toml is missing -> creates builtin-env and migrates env
     dates_uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
     csv_uuid = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
     kip_uuid = string(Base.PkgId(Kip).uuid)
     legacy_env = joinpath(legacy_dir, "env")
     mkpath(legacy_env)
+    mkpath(joinpath(legacy_dir, "source"))
+    mkpath(joinpath(legacy_dir, "Welcome"))
+    write(joinpath(legacy_dir, "Welcome", "welcome.md"), "# Old\n")
+    write(joinpath(legacy_dir, ".unpacked"), "test-stamp-v1")
     write(joinpath(legacy_env, "Project.toml"), """
     [deps]
     CSV = "$csv_uuid"
@@ -730,5 +855,48 @@ end
     Base.set_active_project(saved_active)
     rm(dir, recursive=true, force=true)
     rm(legacy_dir, recursive=true, force=true)
+  end
+end
+
+@testset "setup_source_env! stacks user env over Ladder root with global env and migrates legacy env" begin
+  saved_load_path = copy(LOAD_PATH)
+  saved_active = Base.ACTIVE_PROJECT[]
+  was_initial_pwd = Kip.initial_pwd
+  dir = realpath(mktempdir())
+  try
+    user_env = joinpath(dir, "env")
+    other_env = joinpath(dir, "other")
+    mkpath(user_env)
+    mkpath(other_env)
+    write(joinpath(other_env, "Project.toml"), "")
+
+    csv_uuid = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
+    kip_uuid = string(Base.PkgId(Kip).uuid)
+    write(joinpath(user_env, "Project.toml"), "[deps]\nCSV = \"$csv_uuid\"\nKip = \"$kip_uuid\"\n")
+
+    # Falls back to Facts.ROOT when Base.active_project() is nothing
+    Base.ACTIVE_PROJECT[] = nothing
+    empty!(LOAD_PATH)
+    @test Base.active_project() === nothing
+    Toasts.setup_source_env!(; user_env)
+    @test LOAD_PATH == [abspath(user_env), abspath(Facts.ROOT), "@v#.#", "@stdlib"]
+    @test Base.ACTIVE_PROJECT[] == joinpath(abspath(user_env), "Project.toml")
+    @test Kip.initial_pwd == abspath(user_env)
+    @test TOML.parsefile(joinpath(user_env, "Project.toml"))["deps"] == Dict("CSV" => csv_uuid)
+
+    # Falls back to Facts.ROOT when Base.ACTIVE_PROJECT[] points to an unrelated project
+    Base.set_active_project(joinpath(other_env, "Project.toml"))
+    Toasts.setup_source_env!(; user_env)
+    @test LOAD_PATH == [abspath(user_env), abspath(Facts.ROOT), "@v#.#", "@stdlib"]
+    @test Base.ACTIVE_PROJECT[] == joinpath(abspath(user_env), "Project.toml")
+
+    # Idempotent when called again while active project is already user_env
+    Toasts.setup_source_env!(; user_env)
+    @test LOAD_PATH == [abspath(user_env), abspath(Facts.ROOT), "@v#.#", "@stdlib"]
+  finally
+    setglobal!(Kip, :initial_pwd, was_initial_pwd)
+    copy!(LOAD_PATH, saved_load_path)
+    Base.set_active_project(saved_active)
+    rm(dir, recursive=true, force=true)
   end
 end

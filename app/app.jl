@@ -232,7 +232,6 @@ unpack(dir) = begin
   fresh = isfile(stamp) && read(stamp, String) == UNPACK_STAMP &&
           isdir(repos) && isdir(welcome) &&
           isfile(joinpath(builtin_env, "Project.toml")) &&
-          isfile(joinpath(env, "Project.toml")) &&
           isfile(joinpath(welcome, "welcome.md"))
   if !fresh
     res = bundle_dir()
