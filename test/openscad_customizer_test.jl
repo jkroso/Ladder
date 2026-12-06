@@ -419,3 +419,66 @@ end
   @test [p.name for p in secs[3][2]] == ["rounded"]
   @test isempty(param_sections(ScadParam[]))
 end
+
+@testset "review regression cases" begin
+  # 1. Inverted/degenerate slider bounds & float bound promotion in 3-part range
+  ps_rng = parse_customizer("""
+  inv2 = 50; // [100:10]
+  deg2 = 10; // [10:10]
+  inv3 = 50; // [100:1:10]
+  deg3 = 10; // [10:1:10]
+  flt_bounds = 5; // [0.5:1:10.5]
+  """)
+  @test length(ps_rng) == 5
+  @test ps_rng[1].kind == :number
+  @test ps_rng[2].kind == :number
+  @test ps_rng[3].kind == :number
+  @test ps_rng[4].kind == :number
+  @test ps_rng[5].kind == :slider
+  @test ps_rng[5].value_type == :float
+  @test ps_rng[5].default === 5.0
+  @test ps_rng[5].min === 0.5 && ps_rng[5].step === 1.0 && ps_rng[5].max === 10.5
+
+  # 2. Single-line /* ... */ headers, trailing code, chained comments, and geometry stop
+  src_bc = """
+  /* [a] [b] */
+  keep_sec = 1;
+  /* [NotSec] */ inline_x = 5;
+  /* note */ x = 5;
+  /* a */ /* b */ y = 6;
+  /* a */ /* multiline
+  skipped = 99;
+  */ z = 7;
+  /* geom */ cube(10);
+  after_geom = 8;
+  """
+  ps_bc = parse_customizer(src_bc)
+  @test [p.name for p in ps_bc] == ["keep_sec", "inline_x", "x", "y", "z"]
+  @test all(p -> p.section == "Parameters", ps_bc)
+  @test String(codeunits(src_bc)[ps_bc[2].value_span]) == "5"
+  @test String(codeunits(src_bc)[ps_bc[3].value_span]) == "5"
+  @test String(codeunits(src_bc)[ps_bc[4].value_span]) == "6"
+  @test String(codeunits(src_bc)[ps_bc[5].value_span]) == "7"
+  rewritten = apply_params(src_bc, ps_bc, Dict("x" => 42, "y" => 60, "z" => 70))
+  @test occursin("/* note */ x = 42;", rewritten)
+  @test occursin("/* a */ /* b */ y = 60;", rewritten)
+  @test occursin("*/ z = 70;", rewritten)
+
+  # 3. Overflowing float coercion to Int falls back cleanly without InexactError
+  p_int_unbounded = ScadParam(name="n", kind=:number, value_type=:int, default=7)
+  @test coerce_param(p_int_unbounded, "1e30") === 7
+  @test coerce_param(p_int_unbounded, 1e30) === 7
+  @test coerce_param(p_int_unbounded, "-1e30") === 7
+  @test coerce_param(p_int_unbounded, Float64(typemax(Int))) === 7
+
+  p_vint_unbounded = ScadParam(name="v", kind=:vector, value_type=:vec_num, default=[1, 2])
+  @test coerce_param(p_vint_unbounded, "[1, 1e30]") == [1, 2]
+  @test coerce_param(p_vint_unbounded, [1.0, 1e30]) == [1, 2]
+
+  # 4. Single-item numeric dropdown with quoted colon in label
+  ps_dd = parse_customizer("ratio = 1; // [1:\"16:9\"]\n")
+  @test length(ps_dd) == 1
+  @test ps_dd[1].kind == :dropdown
+  @test ps_dd[1].value_type == :int
+  @test ps_dd[1].options == Pair{Any,String}[1 => "16:9"]
+end

@@ -368,15 +368,15 @@ function parse_range_annotation(ann::AbstractString, base_strs::Vector{String})
       end
     elseif length(parts) == 2
       pa, pb = parse_scad_number(parts[1]), parse_scad_number(parts[2])
-      if pa !== nothing && pb !== nothing
+      if pa !== nothing && pb !== nothing && Float64(pa[1]) < Float64(pb[1])
         step_v, is_flt = infer_step(base_strs..., parts[1], parts[2])
         return (:slider, Float64(pa[1]), Float64(pb[1]), step_v, is_flt)
       end
     elseif length(parts) == 3
       pa, pb, pc = parse_scad_number(parts[1]), parse_scad_number(parts[2]), parse_scad_number(parts[3])
-      if pa !== nothing && pb !== nothing && pc !== nothing && Float64(pb[1]) > 0
+      if pa !== nothing && pb !== nothing && pc !== nothing && Float64(pb[1]) > 0 && Float64(pa[1]) < Float64(pc[1])
         step_v = Float64(pb[1])
-        is_flt = pb[2] == :float || !isinteger(step_v)
+        is_flt = pa[2] == :float || pb[2] == :float || pc[2] == :float || !isinteger(step_v)
         return (:slider, Float64(pa[1]), Float64(pc[1]), step_v, is_flt)
       end
     end
@@ -429,8 +429,11 @@ function build_param(name, section, desc, val, vtype, rhs, elem_strs, ann, linen
     elseif startswith(ann, '[') && endswith(ann, ']')
       inner = strip(ann[2:prevind(ann, lastindex(ann))])
       is_dropdown_cand = occursin(',', inner) || begin
-        parts = [String(strip(p)) for p in split(inner, ':')]
-        length(parts) == 2 && parse_scad_number(parts[1]) !== nothing && parse_scad_number(parts[2]) === nothing
+        k, lbl = split_option_pair(inner)
+        lbl !== nothing &&
+          parse_scad_number(k) !== nothing &&
+          parse_scad_number(lbl) === nothing &&
+          !all(p -> parse_scad_number(strip(p)) !== nothing, split(lbl, ':'))
       end
       parsed_opts = is_dropdown_cand ? parse_num_options(inner, vtype) : nothing
       if parsed_opts !== nothing
@@ -519,15 +522,23 @@ function parse_customizer(source::AbstractString)::Vector{ScadParam}
 
     if startswith(trimmed, "/*")
       empty!(pending_desc)
-      open_rng = findfirst("/*", line_str)
-      close_rng = findnext("*/", line_str, nextind(line_str, last(open_rng)))
-      if close_rng === nothing
-        in_block_comment = true
-      else
+      skip_line = false
+      while startswith(trimmed, "/*")
+        open_rng = findfirst("/*", line_str)
+        close_rng = findnext("*/", line_str, nextind(line_str, last(open_rng)))
+        if close_rng === nothing
+          in_block_comment = true
+          skip_line = true
+          break
+        end
         inner = strip(line_str[nextind(line_str, last(open_rng)):prevind(line_str, first(close_rng))])
-        if startswith(inner, '[') && endswith(inner, ']')
+        after = last(close_rng) + 1
+        rest_str = after <= ncodeunits(line_str) ? String(bytes[line_offset + after - 1:lstop]) : ""
+        rest_trimmed = strip(rest_str)
+        if (isempty(rest_trimmed) || startswith(rest_trimmed, "//")) &&
+           startswith(inner, '[') && endswith(inner, ']')
           sec = String(strip(inner[2:prevind(inner, lastindex(inner))]))
-          if !isempty(sec)
+          if !isempty(sec) && !occursin(']', sec)
             if lowercase(sec) == "hidden"
               hidden = true
             else
@@ -535,9 +546,18 @@ function parse_customizer(source::AbstractString)::Vector{ScadParam}
               section = lowercase(sec) == "global" ? "Global" : sec
             end
           end
+          skip_line = true
+          break
         end
+        if isempty(rest_trimmed)
+          skip_line = true
+          break
+        end
+        line_offset = line_offset + after - 1
+        line_str = rest_str
+        trimmed = rest_trimmed
       end
-      continue
+      skip_line && continue
     end
 
     if startswith(trimmed, "//")
@@ -665,12 +685,18 @@ function split_vec_raw(raw)
   nothing
 end
 
+function safe_round_int(v::Float64)
+  r = round(v)
+  (isfinite(r) && r >= Float64(typemin(Int)) && r < Float64(typemax(Int))) ? Int(r) : nothing
+end
+
 "Coerce `raw` (from JSON presets or UI controls) to the native type and bounds of `p`"
 function coerce_param(p::ScadParam, raw)
   if p.value_type == :int
     v = parse_numeric_raw(raw)
     v === nothing && return p.default
-    return round(Int, clamp_bound(p, v))
+    iv = safe_round_int(clamp_bound(p, v))
+    return iv === nothing ? p.default : iv
   elseif p.value_type == :float
     v = parse_numeric_raw(raw)
     v === nothing && return p.default
@@ -694,7 +720,16 @@ function coerce_param(p::ScadParam, raw)
       v === nothing && return p.default
       push!(nums, clamp_bound(p, v))
     end
-    return p.default isa Vector{Int} ? Int[round(Int, x) for x in nums] : nums
+    if p.default isa Vector{Int}
+      out = Int[]
+      for x in nums
+        iv = safe_round_int(x)
+        iv === nothing && return p.default
+        push!(out, iv)
+      end
+      return out
+    end
+    return nums
   elseif p.value_type == :vec_bool
     elems = split_vec_raw(raw)
     (elems === nothing || !(1 <= length(elems) <= 4)) && return p.default
