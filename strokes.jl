@@ -10,7 +10,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "./look" exports...
 
-export plan_sampling, paint_picture, ink, path_through, trace, write_ink, round_box, disc
+export plan_sampling, paint_picture, ink, path_through, trace, write_ink, round_box, glow_box, disc
 
 "How a picture is drawn bigger or smaller than it is: by straight lines between its pixels"
 const plan_sampling = Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
@@ -202,6 +202,23 @@ round_box(ctx, x, y, w, h, r; fill=nothing, line=nothing, wide=1.0) = begin
     rf == 0f0 ? Skia.sk_canvas_draw_rect(ctx, rect, paint) : Skia.sk_canvas_draw_round_rect(ctx, rect, rf, rf, paint)
     main || Skia.sk_paint_delete(paint)
   end
+end
+
+"""
+Draw a soft light of `colour` round the box whose corners have the radius `r`.
+It's brightest at the box's edge and fades out over `blur` pixels. None of it
+falls on the box, so what's in the box shows as it is.
+"""
+glow_box(ctx, x, y, w, h, r, colour; blur=10.0) = begin
+  rect = Ref(Skia.sk_rect_t(Float32(x), Float32(y), Float32(x + w), Float32(y + h)))
+  add(p) = Skia.sk_path_add_rounded_rect(p, rect, Float32(r), Float32(r), Skia.SK_PATH_DIRECTION_CW)
+  shape = Skia.sk_path_new()
+  add(shape)
+  Skia.sk_canvas_save(ctx)
+  Skia.sk_canvas_clip_path_with_operation(ctx, shape, Skia.SK_CLIP_OP_DIFFERENCE, true)
+  paint_shadow(add, ctx, colour; blur=Float32(blur), y=0f0)
+  Skia.sk_canvas_restore(ctx)
+  Skia.sk_path_delete(shape)
 end
 
 "Draw a filled circle"

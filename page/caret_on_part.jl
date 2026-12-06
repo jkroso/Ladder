@@ -33,7 +33,7 @@ export nodes_in
 #   - A drag of the handle of six dots in the margin beside it moves it: see
 #     `handle_lines` in code_thing.jl.
 
-"Draw a line round the part of the page that the caret is on as a whole. The page's text is at `ui`."
+"Make the part of the page that the caret is on as a whole glow a little round its edge. The page's text is at `ui`."
 ring_part(ctx, e, ui) = begin
   b = e.buf
   w = window_of(e)
@@ -49,11 +49,14 @@ ring_part(ctx, e, ui) = begin
   it.first <= run[1] <= it.last || return
   across, wide = item_room(e, it)   # a part in a column of the page is as wide as the column
   top, high = num(ui.top + it.top) + 1, max(4.0, num(it.tall) - 2)
-  # What a live block shows is LIVE_GAP under the top of its room, so the line is as far from it there as at the sides
-  it.content isa Live && ((top, high) = (num(ui.top + it.top + LIVE_GAP) - RING_OUT, num(it.tall - 2LIVE_GAP) + 2RING_OUT))
-  round_box(ctx, num(ui.left + across) - RING_OUT, top, num(wide) + 2RING_OUT, high, 8.0,
-            fill=tint(colours.accent, 0.06), line=tint(colours.accent, 0.75), wide=1.5)
+  # What a live block shows starts LIVE_GAP under the top of its room and ends LIVE_GAP over its bottom
+  it.content isa Live && ((top, high) = (num(ui.top + it.top + LIVE_GAP), num(it.tall - 2LIVE_GAP)))
+  glow_box(ctx, num(ui.left + across), top, num(wide), high, PICK_ROUND, tint(colours.accent, PICK_GLOW); blur=PICK_BLUR)
 end
+
+const PICK_ROUND = 8.0   # px, the radius of the corners of the light round a part that the caret is on
+const PICK_BLUR = 12.0   # px, how far that light fades out
+const PICK_GLOW = 0.5    # how much of the accent colour it has at the part's edge
 
 "The part of a component that takes the keys when the component has the keyboard, or nothing for a node that has none"
 keyboard_part(node) = nothing
