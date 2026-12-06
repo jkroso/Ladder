@@ -116,6 +116,12 @@ while IFS= read -r line; do
     done
     say '{"type":"assistant","message":{"content":[{"type":"text","text":"Five looks."}]}}'
     done_ ;;
+  *'keep at it'*)
+    # Five steps, and the agent is still at work on the last of them
+    for n in 10 11 12 13 14; do
+      say '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t'$n'","name":"Grep","input":{"pattern":"brush'$n'"}}]}}'
+      [ $n = 14 ] || say '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t'$n'","is_error":false}]}}'
+    done ;;
   *'a link'*)
     # Antigravity names a file and its lines with a file:// address
     say '{"type":"assistant","message":{"content":[{"type":"text","text":"Updated [plan.md](file://PAGE):\n\n- **[Paint](file://PAGE#L5-L7):** more paint.\n- **[A note](file://NOTES#L41):** a note."}]}}'
@@ -958,6 +964,35 @@ try
     ok = until(() -> !pane.session.busy)
     @test ok && occursin("\"interrupt\"", last(heard_lines()))
     @test last(items()) isa K.SessionNote && !last(items()).bad && items()[end-1].state == :done
+  end
+
+  @testset "The line of the steps that the agent is at work on hides them" begin
+    shown() = count(r -> hasproperty(r.from, :name) && r.from.name == "Step", flat(K.rect(e)))
+    lines() = filter(r -> hasproperty(r.from, :name) && r.from.name == "Steps", flat(K.rect(e)))
+    pane.field.buf.lines = ["Now keep at it"]
+    K.send_words!(pane)
+    ok = until(() -> count(it -> it isa K.AgentStep && startswith(it.words, "Looking for brush"), items()) == 5)
+    @test ok && pane.session.busy && last(items()).state == :going
+    frames(w, 2)
+    was = shown()
+    # It shows each step while the agent is at work on them, with a line above them that hides them
+    line = last(lines())
+    @test line.from.from.what[2] == 0
+    click((line.left + 30px, line.top + line.height / 2)); frames(w, 2)
+    @test shown() == was - 5 && last(lines()).from.from.what[2] == 5
+    # The agent goes on, so the pane says that it's at work, under the line. A Spinner draws a box called Spinner.
+    line = last(lines())
+    @test any(r -> hasproperty(r.from, :name) && r.from.name == "Spinner" && r.top > line.top, flat(named("Agent")))
+    click((line.left + 30px, line.top + line.height / 2)); frames(w, 2)
+    @test shown() == was && last(lines()).from.from.what[2] == 0
+    # Shut again, it stays shut after the agent stops
+    line = last(lines())
+    click((line.left + 30px, line.top + line.height / 2)); frames(w, 2)
+    stop = named("Stop")
+    click((stop.left + stop.width / 2, stop.top + stop.height / 2))
+    ok = until(() -> !pane.session.busy)
+    frames(w, 2)
+    @test ok && shown() == was - 5 && last(lines()).from.from.what[2] == 5
   end
 
   @testset "A key for the window works from the agent's pane, and Esc leaves your words" begin

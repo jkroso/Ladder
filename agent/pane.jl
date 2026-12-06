@@ -1681,6 +1681,15 @@ follow!(p::AgentPane) = begin
   p
 end
 
+"""
+Whether the run of steps that starts at the `k`th item of the talk shows each
+of its steps. Its line opens it or shuts it: `p.open` has `k` for a run that
+you opened and `-k` for one that you shut. A run that you left shows its steps
+while it's `live`, which is while the agent is at work on its newest step, and
+is shut after.
+"""
+steps_open(p::AgentPane, k, live) = k in p.open || live && !(-k in p.open)
+
 "The button of the pane `p` that does `action` to `what`. It's kept between frames."
 pane_button(p::AgentPane, action::Symbol, what=nothing) =
   get!(() -> own!(p, PaneButton(of=p, action=action, what=what)), p.parts, (:button, action, what === nothing ? 0 : what isa Int ? what : objectid(what)))
@@ -1726,6 +1735,7 @@ pane_talk(p::AgentPane, e, room) = begin
   s = p.session
   items = s === nothing ? Any[] : s.items
   rows = Any[]
+  hides_newest = false   # whether the steps that the agent is at work on are shut in their line
   k = 1
   while k <= length(items)
     it = items[k]
@@ -1733,7 +1743,9 @@ pane_talk(p::AgentPane, e, room) = begin
       # More than three steps in a row show as one line, which a click opens, once the agent has gone on from them
       j = k
       while j < length(items) && items[j+1] isa AgentStep; j += 1 end
-      if j - k >= 3 && !(k in p.open) && !(s.busy && j == length(items))
+      live = s.busy && j == length(items)
+      if j - k >= 3 && !steps_open(p, k, live)
+        hides_newest |= live
         push!(rows, pane_button(p, :steps, k))
         pane_button(p, :steps, k).what = (k, j - k + 1)
       else
@@ -1748,7 +1760,7 @@ pane_talk(p::AgentPane, e, room) = begin
   end
   # While the agent thinks, with nothing of its own under way to show it. Your words that wait for the turn, and a command that ran beside it, are no part of it.
   now = agent_newest(items)
-  waits = s !== nothing && s.busy && (now === nothing || !(now isa AgentStep && now.state == :going) &&
+  waits = s !== nothing && s.busy && (now === nothing || hides_newest || !(now isa AgentStep && now.state == :going) &&
                                                          !(now isa AgentReply && !now.whole) &&
                                                          !(now isa AgentWants && now.answer == :none))
   loads = s !== nothing && s.loading
@@ -2129,7 +2141,8 @@ onkey(b::PaneButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.action == :new && new_session!(p)
   b.action == :unattach && unattach!(p, b.what)
   b.action in (:allow, :refuse) && s !== nothing && answer!(s, b.what, b.action == :allow)
-  b.action == :steps && (k = b.what[1]; k in p.open ? delete!(p.open, k) : push!(p.open, k))
+  # A run that shows its steps has 0 as its count
+  b.action == :steps && ((k, n) = b.what; shows = n == 0; delete!(p.open, shows ? k : -k); push!(p.open, shows ? -k : k))
   hide_tooltip!(ev.window)
   redraw_in!(editor(p), SOON)
   handled
