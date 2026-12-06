@@ -225,7 +225,10 @@ close_html_node!(p) = begin
   (p === nothing || !hasproperty(p, :browser)) && return nothing
   b = p.browser
   b === nothing && return nothing
-  hasproperty(b, :view) && b.view.live !== nothing && try close(b.view.live) catch end
+  if hasproperty(b, :view) && b.view.live !== nothing
+    try close(b.view.live) catch end
+    b.view.live = nothing
+  end
   nothing
 end
 
