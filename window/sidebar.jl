@@ -7,6 +7,7 @@
 @use "../markdown" Kind Line classify
 @use "../blocks/sheet" parts shown
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
+@use Colors: RGBA
 @use "../files/remote" => Remote
 @use "../blocks/view_block" trail_steps
 @use "../base" exports...
@@ -26,7 +27,7 @@
 @use "./recent" recent_name
 @use "./commands" TreeTook
 @use "./showed_before" ignored_shown input in_tab!
-@use "./tabs" TabsState toggle_tab_files!
+@use "./tabs" TabsState toggle_tab_files! tab_icon
 
 export COMPONENTS, LAYOUTS, PanelEdge, SIDEBAR_GUIDES, SIDEBAR_ICONS, TRAIL_ARROW, TRAIL_GAP,
        TRAIL_PAD, TRAIL_SIZE, TrailName, chose!, go_entry!, goes, panel_edge, show_folder!, trail_names,
@@ -34,24 +35,32 @@ export COMPONENTS, LAYOUTS, PanelEdge, SIDEBAR_GUIDES, SIDEBAR_ICONS, TRAIL_ARRO
 
 # --- the sidebar --------------------------------------------------------------------------
 
-# A row of the file finder's list, or of the project picker's, looks like a row of the command palette's
+# A row of the file finder's list, or of the project picker's, has the command palette's colours and font: its
+# icon, its name, and its folder straight after the name
 describe(r::FileRow) = begin
   e = editor(r)
   c = omni(e)
   on = r.finder == e.picked
-  # A line is between two rows, but not at an edge of the row that's chosen
-  ruled = r.finder > 1 && !on && e.picked != r.finder - 1
   changed = haskey(e.buffers, r.path) && dirty(e.buffers[r.path])
+  name = recent_name(r.path)
   # The letters that were typed are in bold where the name has them
-  parts = [Box(omni_label(text, 14, c.ink, weight=typed ? OMNI_MATCH : OMNI_NAME)) for (text, typed) in letter_runs(recent_name(r.path), input(e).text)]
+  parts = [Box(omni_label(text, 13.5, c.ink, weight=typed ? OMNI_MATCH : "Medium")) for (text, typed) in letter_runs(name, input(e).text)]
   # A project, and a place that you opened before, say where they are
   where = e.popup == :projects ? project_place(r.path) : recent_where(e, r.path)
-  Row(width(grow=grow), height(px(OMNI_ROW_ONE)), padding(14px, 0px), child_gap=10px, name="File",
-      background(on ? c.selected : c.drop), border(1px, :solid, ruled ? c.rule : clear)[:top],
-    Box(width(grow=grow), Alignment.Start, clip_x=true, Row(parts...)),
-    # A page with changes that aren't saved says so at the right, faint, and a project or a place says where it is
-    (changed ? (Box(omni_label("Not saved", 12, on ? c.ink2 : c.muted)),) :
-     !isempty(where) ? (Box(omni_label(where, 12, on ? c.ink2 : c.muted)),) : ())...)
+  # The name always shows in full. Its folder has the room that's left: the row is inside the box's line and the
+  # room round the rows, and has its own 10px at each side, its icon, and 9px between its parts.
+  note = changed ? "Not saved" : ""
+  room = finder_place(e).w - 2 - 2FINDER_PAD - 20 - 14 - 9 - omni_wide(name, 13.5, OMNI_MATCH) - 9 - (changed ? omni_wide(note, 12) + 9 : 0)
+  where = place_fit(where, room)
+  Row(width(grow=grow), height(px(FINDER_ROW)), padding(10px, 0px), radius(6px), child_gap=9px, clip=true, name="File",
+      background(on ? c.selected : clear),
+    # A web page has a globe, a folder its kind's icon, and a file its own kind's
+    Box(Icon(isremote(r.path) ? "globe" : tab_icon(e, r.path), size=14px, color=on ? c.ink2 : c.muted)),
+    Box(Row(parts...)),
+    (isempty(where) ? () : (Box(omni_label(where, 12, c.muted)),))...,
+    Box(width(grow=grow)),
+    # A page with changes that aren't saved says so at the right, faint
+    (changed ? (Box(omni_label(note, 12, on ? c.ink2 : c.muted)),) : ())...)
 end
 
 cursor(::FileRow) = :hand
@@ -455,5 +464,6 @@ show_folder!(e, path) = (go_folder!(e, path); show_beside!(e, path); e)
 
 # The backdrop is behind the file finder, and a click on it closes the finder. It doesn't
 # dim the page, as the command palette doesn't.
-describe(b::Backdrop) = Box(width(grow=grow), height(grow=grow))
+# The window is grey behind the file finder and the project picker, so their box stands out from the page
+describe(b::Backdrop) = Box(width(grow=grow), height(grow=grow), background(RGBA(0, 0, 0, theme_shown(editor(b)) == :night ? 0.3 : 0.14)))
 onkey(b::Backdrop, ::KeyPress) = (e = editor(b); e.popup = :none; focus(e))

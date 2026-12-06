@@ -1,7 +1,7 @@
 # Tests for the file finder that ⌘O opens, a bar near the top of the window
 # with the folder's pages in a list under it, and the project picker that ⌘P
-# opens, which lists projects the same way. Both look like the command
-# palette. See "the file finder and the project picker" in finder.jl. Run them with
+# opens, which lists projects the same way. Both have the command palette's
+# colours and font, with shorter rows that start with an icon. See "the file finder and the project picker" in finder.jl. Run them with
 # `julia -O0 --project=. test/file_finder_test.jl`. They use windows that
 # aren't on the screen.
 
@@ -43,27 +43,42 @@ colour_at(w, x, y, wide) = begin
   p[round(Int, y * s), round(Int, x * s)]
 end
 
-@testset "the finder has the palette's look, and its list is as wide as its field" begin
+@testset "the finder has the palette's font, and its list is as wide as its field" begin
   e, w = window()
   page = colour_at(w, 900, 600, 1000)
   key(w, Keys.o, Keys.cmd)
   @test e.popup == :finder
   @test names(e) == NAMES
-  # The page isn't dimmed behind it, as it isn't behind the palette
-  @test colour_at(w, 900, 600, 1000) == page
+  # The page is grey behind it
+  @test colour_at(w, 900, 600, 1000) & 0xff < page & 0xff
   # The field has the palette's font
   @test K.input(e).font_family == K.omni_font() && K.input(e).font_size == 15px
-  # Each row is as tall as a row of the palette's lists
-  @test all(r -> K.num(rect(r).height) == K.OMNI_ROW_ONE, rows(e))
+  # Each row is shorter than a row of the palette's lists, so that 12 show
+  @test all(r -> K.num(rect(r).height) == K.FINDER_ROW, rows(e)) && K.FINDER_ROW < K.OMNI_ROW_ONE && K.FINDER_MOST == 12
   # The list is under the field, in the same box, and its rows go as far left and right as each other
-  # inside the field's sides: only the 6px round the card and the card's line are between them
+  # inside the field's sides: only the room round the rows is between them
   field = rect(e.nodes[:finder_input])
   first_row = rect(first(rows(e)))
-  @test K.num(first_row.top) >= K.num(field.top + field.height)
-  @test K.num(first_row.left - field.left) == 7
-  @test K.num((field.left + field.width) - (first_row.left + first_row.width)) == 7
+  @test K.num(first_row.left - field.left) == K.FINDER_PAD
+  @test K.num((field.left + field.width) - (first_row.left + first_row.width)) == K.FINDER_PAD
+  # The folder's pages have a heading over them, which takes its room between the field and the first row
+  @test K.finder_heads(e, K.finder_shown(e)) == Dict(1 => "In $(basename(dir))")
+  @test K.num(first_row.top) >= K.num(field.top + field.height) + K.FINDER_HEAD
+  # The text typed starts where the rows' icons do
+  @test K.num(rect(K.input(e)).left) == K.num(first_row.left) + 10
   key(w, Keys.escape)
   @test e.popup == :none
+  # The grey goes with the finder
+  @test colour_at(w, 900, 600, 1000) == page
+end
+
+@testset "a folder that's too long for its row loses folders from its start" begin
+  long = "~/Library/Application Support/Ladder/Welcome/settings/extensions/jkroso/Beam.lad"
+  @test K.place_fit("~/Blog", 200) == "~/Blog"
+  short = K.place_fit(long, 300)
+  @test startswith(short, "…/") && endswith(short, "/Beam.lad") && K.omni_wide(short, 12) <= 300
+  # With no room for even the last folder, the row says no folder
+  @test K.place_fit(long, 10) == ""
 end
 
 @testset "the letters typed are bold where a name has them, in order" begin
@@ -182,6 +197,8 @@ end
     key(w, Keys.o, Keys.cmd)
     @test K.finder_shown(e) == [notes, "https://example.com/guide.md", other, (joinpath(dir, "$n.md") for n in NAMES if n != "welcome")..., welcome]
     @test K.recent_name.(K.finder_shown(e)[1:3]) == ["notes.md", "example.com/guide.md", "other"]
+    # The places have a heading over them, and the folder's other pages have another. The page that shows is one of those.
+    @test K.finder_heads(e, K.finder_shown(e)) == Dict(1 => "Recent", 4 => "In $(basename(dir))")
     # A place says at its right which folder it's in. A web page's name has its site, and a page of the folder that you didn't open says nothing.
     @test K.recent_where(e, notes) == K.project_place(notes) && K.recent_where(e, other) == K.project_place(other)
     @test K.recent_where(e, "https://example.com/guide.md") == "" && K.recent_where(e, joinpath(dir, "julia.md")) == ""
@@ -256,6 +273,8 @@ end
     t === nothing || wait(t)
     frames(w)
     @test names(e) == ["Notes", "Mid", "New", "Old"]
+    # The project picker's list has no headings
+    @test isempty(K.finder_heads(e, K.finder_shown(e)))
     # The letters typed keep the projects whose names have them, in order
     typed(w, "new")
     @test names(e) == ["New"]
