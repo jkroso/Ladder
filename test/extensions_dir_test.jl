@@ -753,6 +753,7 @@ end
   Core.eval(sandbox, quote
     const UNPACK_STAMP = "test-stamp-v1"
     const BUILTIN_REGISTERED = Set{String}()
+    const BUILTIN_VERSIONS = Dict{Base.UUID,VersionNumber}(Base.UUID("11111111-2222-4333-8444-555555555555") => v"1.2.3")
     const source_map = Tuple{String,String}[]
     const packages = ["jkroso/Demo.jl"]
     const Facts = (WELCOME_FILES=("welcome.md",), PROGRAM="ladder")
@@ -781,6 +782,7 @@ end
     # 1. Fresh unpack creates builtin-env with Kip and clean env without Kip
     welcome = Base.invokelatest(sandbox.unpack, dir)
     @test welcome == joinpath(dir, "Welcome", "welcome.md")
+    @test sandbox.BUILTIN_PACKAGE_VERSIONS[] == sandbox.BUILTIN_VERSIONS
     builtin_proj_path = joinpath(dir, "builtin-env", "Project.toml")
     user_proj_path = joinpath(dir, "env", "Project.toml")
     @test isfile(builtin_proj_path)

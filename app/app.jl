@@ -14,6 +14,7 @@ include("env.jl")
 include("extensions.jl")
 
 @use "./facts" => Facts
+@use "./env" => AppEnv
 @use "./crash" crash_log_path crash_context log_crash!
 @use ".." => LadderMod
 @use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
@@ -279,6 +280,7 @@ unpack(dir) = begin
     put(stamp, UNPACK_STAMP)
   end
   BUILTIN_PACKAGE_VERSIONS[] = BUILTIN_VERSIONS
+  isdefined(@__MODULE__, :AppEnv) && (AppEnv.BUILTIN_PACKAGE_VERSIONS[] = BUILTIN_VERSIONS)
   mkpath(extensions)
   migrate_extensions!(repos, extensions)
   migrate_user_env!(env, builtin_package_uuids())
