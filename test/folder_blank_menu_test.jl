@@ -52,7 +52,7 @@ shown() = basename.(t.shown)
 renaming() = K.renaming(e, :table)
 
 const ITEMS = ["New Page", "New Folder", "New File", "New Terminal", "New Agent Session",
-               "Sort By  ›", "Show Hidden Files", "Copy Path", "Show in Finder", "Add to Favourites"]
+               "Sort By  ›", "Show Hidden Files", "Copy Path", "Show in Finder", "Add to Favourites", "Theme  ›"]
 
 @testset "a right-click under the rows shows the menu of the folder" begin
   @test e.buf.path == folder && shown() == ["portal.beam", "garage.beam", "deck.md"]

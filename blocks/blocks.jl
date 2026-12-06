@@ -177,7 +177,7 @@ measure_block!(e, v) = begin
   top_y, vis_from, vis_to = LAYOUT_AT[]
   if hosted(e) === nothing
     cached = get(e.flows, (:block_h, v), nothing)
-    if cached !== nothing && cached[2] == e.width && cached[3] == e.zoom && cached[4] == e.theme &&
+    if cached !== nothing && cached[2] == e.width && cached[3] == e.zoom && cached[4] == theme_shown(e) &&
        cached[5] == e.look && cached[6] == table_reads[] &&
        (top_y + cached[1] < vis_from || top_y > vis_to)
       return cached[1]::px
@@ -186,7 +186,7 @@ measure_block!(e, v) = begin
   concrete = describe(Column(fixed(e.width), Alignment.Start, geometry(v)), (e.width, 9999px))
   h = concrete.height
   can_fill(v) && (v.tall = h)
-  e.flows[(:block_h, v)] = (h, e.width, e.zoom, e.theme, e.look, table_reads[])
+  e.flows[(:block_h, v)] = (h, e.width, e.zoom, theme_shown(e), e.look, table_reads[])
   h
 end
 

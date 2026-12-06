@@ -186,7 +186,7 @@ print_pdf(e, paper=paper_size()) = begin
   finally
     Skia.sk_dynamic_memory_wstream_delete(stream)
     b.caret, b.anchor, e.wrap = caret, anchor, wrapped
-    use!(getproperty(THEMES, e.theme))
+    use!(getproperty(THEMES, theme_shown(e)))
     empty!(e.flows)
     layout!(e)
   end

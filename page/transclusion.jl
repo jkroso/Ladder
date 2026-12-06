@@ -302,8 +302,10 @@ follow_host!(sub, e) = begin
   for f in (FOLLOWED..., :look, :size)
     setfield!(sub, f, getfield(e, f))
   end
+  # The part has the colours that the page has, which can be its folder's own: see "a folder's own theme"
+  state_of(sub, ShownTheme).over = theme_shown(e)
   # Text that was laid out in another font or at another size is laid out again
-  key = (e.theme, e.look, e.font, e.weight, e.zoom, e.code_scale, e.code_font, e.code_weight)
+  key = (theme_shown(e), e.look, e.font, e.weight, e.zoom, e.code_scale, e.code_font, e.code_weight)
   style = state_of(sub, HostStyle)
   style.key == key || (style.key = key; empty!(sub.flows))
   sub

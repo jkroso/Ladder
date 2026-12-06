@@ -52,9 +52,10 @@ end
 @use "../page/printing" exports...
 @use "./tabs" exports...
 @use "../files/bytes_view" byte_key! byte_typed!
+@use "../folders/folder_theme" exports...
 
 export ADDED_ORDER, AT_EACH, AgentChoice, BUILDING_APP, BUNDLES, Bundle, COMMANDS, COMMAND_GROUPS,
-       COMMENT_MARKS, Colours, FIELD_KEYS, HOLDS, InsertKind, KEY_NAMES, KEY_OF, KEY_ROW_H,
+       COMMENT_MARKS, Colours, ThemePlace, kept_theme_said, FIELD_KEYS, HOLDS, InsertKind, KEY_NAMES, KEY_OF, KEY_ROW_H,
        KEY_SIGNS, KeyList, KeyReset, KeyRow, PAGE_NAMES, SETTINGS_FOLDERS, Shortcut, Stroke,
        TAB_ORDINALS, TYPING_KEYS, TabCommand, add_insert!, bundle!, bundle_keys, caps, caret_number,
        add_carets!, caret_beside, caret_line!, CaretGoals,
@@ -1452,8 +1453,45 @@ end
 choices_for(::Type{Colours}, e) = [Colours(name) for name in THEME_ORDER]
 chip_kind(::Type{Colours}) = :choice
 worded(c::Colours) = uppercasefirst(String(c.name))
-theme!(e, colours::Colours) = theme!(e, colours.name)
-add_command!(theme!, title="Use other colours for the page")
+
+"""
+Where colours are for, for Theme to take: the folder at `folder` and each
+folder in it, or everywhere, as the theme of the settings, for "". See
+"a folder's own theme".
+"""
+struct ThemePlace
+  folder::String
+end
+"The folder that the window is in, and everywhere. The folder is the one whose theme the window has, or else the folder of its page."
+choices_for(::Type{ThemePlace}, e) = begin
+  found = window_theme(e)
+  dir = found !== nothing ? found[1] : e.settings ? nothing : try theme_place(e) catch; nothing end
+  dir === nothing ? [ThemePlace("")] : [ThemePlace(dir), ThemePlace("")]
+end
+chip_kind(::Type{ThemePlace}) = :choice
+# In a folder with a theme of its own, Theme changes that folder's theme unless you choose Everywhere
+chip_start(::Type{ThemePlace}, e) = (found = window_theme(e); ThemePlace(found === nothing ? "" : found[1]))
+worded(p::ThemePlace) = isempty(p.folder) ? "Everywhere" : "In " * (p.folder == "/" ? "/" : basename(p.folder))
+
+"""
+Use other colours for the page: in its folder, and each folder in it, or
+everywhere. A folder that has colours of its own keeps them when you choose
+everywhere, and a toast says so.
+"""
+theme!(e, place::ThemePlace, colours::Colours) = begin
+  state_of(e, ShownTheme).preview = nothing
+  isempty(place.folder) && return (theme!(e, colours.name); kept_theme_said(e, colours.name))
+  folder_theme!(place.folder, colours.name)
+end
+add_command!(theme!, title="Use other colours for the page, in its folder or everywhere")
+
+"After the theme of the settings became `name`, say so when the window keeps the colours of its folder, which has a theme of its own"
+kept_theme_said(e, name) = begin
+  found = window_theme(e)
+  (found === nothing || found[2] == name) && return nothing
+  say_result!(e, "Ladder's theme is $(theme_name(name)) now. $(basename(found[1])) keeps its own theme, $(theme_name(found[2])).", title="Theme")
+  nothing
+end
 
 "A bundle of key bindings, for a command to take: Ladder's own keys, or the keys of another editor"
 struct Bundle

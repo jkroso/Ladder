@@ -17,6 +17,7 @@
 @use "../page/peek_cards" peeks!
 @use "./app_updates" updates! extension_checks! updater_days! check_name check_days EXTENSION_CHECKS
 @use "./bar_hides" hide_bar! hiding_name
+@use "../folders/folder_theme" theme_here!
 
 export SETTINGS_DROP, SETTINGS_SIZE, adopt_settings!, pages_dir, settings_dir, settings_editor,
        share_settings!, Setting, SETTINGS, SHARED, FOLLOWED, HIDINGS, on_unless_false, off_unless_true,
@@ -200,9 +201,10 @@ const HIDINGS = (:always, :full_screen, :never)
 
 "Each setting that every window has the same, in the order of the settings file's lines"
 const SETTINGS = Setting[
-  # The page's colours. A page's code calls them "Sepia", "Paper" and "Night".
+  # The page's colours. A page's code calls them "Sepia", "Paper" and "Night". `page_theme()` gives the colours that the window
+  # shows, which can be its folder's own, and `page_theme!` changes that folder's: see "a folder's own theme".
   Setting(:theme, "theme", text -> one_of(Symbol(text), THEME_ORDER), followed=true,
-          page=:page_theme, shown=e -> titlecase(string(e.theme)), set=theme!, takes=name -> Symbol(lowercase(string(name)))),
+          page=:page_theme, shown=e -> titlecase(string(theme_shown(e))), set=theme_here!, takes=name -> Symbol(lowercase(string(name)))),
   # The font of the page's text, by name
   Setting(:font, "font", text -> isempty(text) ? nothing : String(text), followed=true,
           page=:page_font, set=font!, takes=String),

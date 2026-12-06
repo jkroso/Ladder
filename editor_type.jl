@@ -34,7 +34,7 @@ export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Documen
        editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, BUTTONS, AgentKind, WebFolder, WebPage,
        PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
        Ties, ties, host!, shown_span, span!, WindowParts, window_parts, WindowModules, window_modules, BarSpace, bar_space,
-       NextFrame, next_frame, one_more_frame!
+       NextFrame, next_frame, one_more_frame!, ShownTheme, theme_shown
 
 # --- what a window holds ---------------------------------------------------------
 
@@ -430,6 +430,19 @@ end
 
 "What the next frame of the window of `e` is asked for: see `NextFrame`"
 next_frame(e) = state_of(e, NextFrame)
+
+"The colours that a window shows: see \"a folder's own theme\" in folders/folder_theme.jl"
+@def mutable struct ShownTheme
+  name::Symbol = :none                       # the theme that the window shows in this frame, or :none before its first frame
+  over::Union{Nothing,Symbol} = nothing      # the theme that it shows in place of the settings' theme: its folder's, or the palette's. Nothing for none.
+  preview::Union{Nothing,Symbol} = nothing   # the theme that the palette shows while the arrows go through Theme's list, or nothing
+end
+
+"""
+The theme that the window of `e` shows: its folder's own theme, or the one
+that the palette shows for now, or else the theme of the settings, `e.theme`.
+"""
+theme_shown(e) = something(state_of(e, ShownTheme).over, e.theme)
 
 """
 Draw one more frame of the window of `e` soon after the next one. Code that

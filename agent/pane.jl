@@ -108,7 +108,7 @@ pane_style!(sub, e; own=false) = begin
   follow_host!(sub, e)
   # What the agent says in a session's file has the page's own font: `own` is true for it there
   sub.font, sub.zoom, sub.look, sub.spelling = own ? e.font : SANS, talk_zoom(e) * (REPLY_SIZE / TEXT_SIZE), :own, false
-  talk_on_page[] || (sub.theme = :night)   # the pane is dark, so what's kept by the theme's name is kept apart from the page's
+  talk_on_page[] || (sub.theme = :night; state_of(sub, ShownTheme).over = :night)   # the pane is dark, so what's kept by the theme's name is kept apart from the page's
   sub.plain = page_symbols(e)   # at the snake, the run with the caret in a reply or in your words shows its markup too
   # Text that was laid out in other colours than the pane's is laid out again: each line keeps the colours that it was laid out in
   inks = (colours.ink, colours.dim, colours.accent)

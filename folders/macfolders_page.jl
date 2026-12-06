@@ -352,16 +352,17 @@ filelist_menu!(v::FileList, w, it::ListItem) = begin
   # Several lines have each item that the menu of every one of them has, apart from the ones for one alone, like Rename
   items = v.trash ? ["Put Back", "-", "Open", "Show in Finder"] :
           length(names) > 1 ? ["Open", "-", several_menu(paths)...] : ["Open", "-", file_menu(it.path)...]
-  act(i) = begin
+  act(i, j=0) = begin
     item = get(items, i, "")
     item == "Open" ? filelist_open!(v, names) :
     item == "Put Back" ? filelist_put_back!(v, names) :
     item == "Move to Trash" ? filelist_trash!(v, names) :
-    length(names) > 1 ? several_act!(e, paths, item) : file_act!(e, it.path, item)
+    length(names) > 1 ? several_act!(e, paths, item) : file_act!(e, it.path, item, j)
     nothing
   end
   off = v.trash && !any(n -> haskey(v.origins, n), names) ? [1] : Int[]
-  system_menu(w, items, act; off) || drawn_menu!(w, items, act; off)
+  ticked = length(names) > 1 ? () : menu_ticks(items, it.path)
+  system_menu(w, items, act; off, ticked) || drawn_menu!(w, items, act; off, ticked)
   nothing
 end
 
@@ -858,13 +859,14 @@ onkey(v::TilesView, ev::KeyPress{Keys.mouse_right}) = begin
   names = tiles_chosen(v)
   paths = joinpath.(v.path, names)
   items = length(names) > 1 ? ["Open", "-", several_menu(paths)...] : ["Open", "-", file_menu(t.path)...]
-  act(i) = begin
+  act(i, j=0) = begin
     item = get(items, i, "")
     item == "Open" ? tiles_open!(v, names) : item == "Move to Trash" ? tiles_trash!(v, names) :
-    length(names) > 1 ? several_act!(e, paths, item) : file_act!(e, t.path, item)
+    length(names) > 1 ? several_act!(e, paths, item) : file_act!(e, t.path, item, j)
     nothing
   end
-  system_menu(ev.window, items, act) || drawn_menu!(ev.window, items, act)
+  ticked = length(names) > 1 ? () : menu_ticks(items, t.path)
+  system_menu(ev.window, items, act; ticked) || drawn_menu!(ev.window, items, act; ticked)
   handled
 end
 

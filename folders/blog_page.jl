@@ -884,4 +884,4 @@ page_look(e) = !term_page(e.buf) && !cut_page(e.buf) && !art_page(e.buf) && (pag
 web_blog_page(e) = (o = text_object(e); o isa WebPage && o.parent isa WebFolder{<:BlogFolder})
 
 "What the window's colours are called now, for what's kept with them: :site on a page of a blog, or else the theme's name"
-look_key(e) = e.look in (:site, :news) ? e.look : e.theme
+look_key(e) = e.look in (:site, :news) ? e.look : theme_shown(e)

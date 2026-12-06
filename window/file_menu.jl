@@ -48,15 +48,21 @@ its icon on a `:desktop`, or its row in the `:table` of a folder's page.
 Rename puts the text field there.
 """
 file_menu!(e, w, path; at=:sidebar, items=file_menu(path)) = begin
-  act(i) = file_act!(e, path, get(items, i, ""); at)
+  act(i, j=0) = file_act!(e, path, get(items, i, ""), j; at)
   # A new file that isn't saved yet isn't on the disk, so the Finder can't show it, and there's nothing to copy, to open or to ignore
   off = ispath(path) ? Int[] : findall(in(("Open in New Window", "Duplicate", "Show in Finder", "Ignore")), items)
-  system_menu(w, items, act; off) || drawn_menu!(w, items, act; off)
+  ticked = menu_ticks(items, path)
+  system_menu(w, items, act; off, ticked) || drawn_menu!(w, items, act; off, ticked)
   nothing
 end
 
-"Do to the file or the folder at `path` what the item `name` of its menu says"
-file_act!(e, path, name; at=:sidebar) =
+"""
+Do to the file or the folder at `path` what the item `name` of its menu says.
+For an item that's a menu in the menu, like Theme, `j` is the place of what
+was chosen in it.
+"""
+file_act!(e, path, name, j=0; at=:sidebar) =
+  name isa Pair ? (first(name) == "Theme" ? theme_act!(e, path, j) : nothing) :
   name == "New Page" ? new_page!(e, path) :
   name == "New Folder" ? new_folder!(e, path) :
   name == "New Terminal" ? new_terminal!(e, path) :
@@ -152,7 +158,7 @@ file_menu!(e, w) = begin
   item = Tree.item_under(tree, w)
   if item === nothing
     (w.mouse[2] > bar_bottom(e) && isdir(e.folder) && ishovered(node!(Sidebar, e, :sidebar)) && files_listed(e)) || return
-    return file_menu!(e, w, e.folder, items=[FOLDER_MENU; "-"; favourite_item(e.folder)])
+    return file_menu!(e, w, e.folder, items=Any[FOLDER_MENU; "-"; favourite_item(e.folder); theme_item(e.folder)])
   end
   item.firstchild isa FileLabel || return
   path = item.firstchild.path

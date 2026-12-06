@@ -897,7 +897,7 @@ const TABLE_SORTS = ["Name" => (:name, false), "Kind" => (:kind, false), "Size" 
 "The items of the menu of the folder of the table `t`, as `system_menu` takes them. \"-\" is a line between two groups."
 table_menu(t::FolderTable) = Any["New Page", "New Folder", "New File", "New Terminal", "New Agent Session", "-",
                                  "Sort By" => first.(TABLE_SORTS), "Show Hidden Files", "-",
-                                 "Copy Path", "Show in Finder", "-", favourite_item(t.path)]
+                                 "Copy Path", "Show in Finder", "-", favourite_item(t.path), theme_item(t.path)]
 
 """
 Show the menu of the folder of the table `t`. The way that the rows are
@@ -915,11 +915,11 @@ table_menu!(t::FolderTable, w) = begin
     name == "New File" ? table_new!(t, :file) :
     name == "Sort By" ? table_sort!(t, j) :
     name == "Show Hidden Files" ? hidden!(e, !e.hidden) :
-    file_act!(e, t.path, name)
+    file_act!(e, t.path, items[i], j)
     nothing
   end
   on = findfirst(s -> last(s)[1] == t.sort, TABLE_SORTS)
-  ticked = Any[]
+  ticked = menu_ticks(items, t.path)
   on === nothing || push!(ticked, (sorts, on))
   e.hidden && push!(ticked, (hidden,))
   system_menu(w, items, act; ticked) || drawn_menu!(w, items, act; ticked)

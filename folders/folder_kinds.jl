@@ -22,6 +22,7 @@
 @use "./blog_page" exports...
 @use "./git_page" exports...
 @use "./news_page" exports...
+@use "../markdown" front_matter
 @use "../video/video_view" VideoDirectory
 @use "../image/image_view" ImageDirectory
 
@@ -523,7 +524,8 @@ end
 # address of a repository on GitHub that has one, like
 # github.com/jkroso/Media.lad. Then it writes the folder's own page, the file
 # `.ladder`, which says the kind: see "a folder's own page". Plain takes the
-# page away again.
+# page away again. Its front matter stays, like the line that gives the folder
+# a theme of its own: see "a folder's own theme".
 #
 # A kind of Ladder's own is in the list when it's in `OWN_KINDS`, by the name
 # that `kind_name` gives its type. A repository has a kind of folder when its
@@ -566,9 +568,20 @@ kind_page(k::KindChoice) =
   k.from isa AbstractString ? "Ladder shows this folder with $(k.from).\n\n```julia\nLadder.kind_from(\"$(k.from)\")\n```\n" :
                               "Ladder shows this folder as a kind of its own: $(k.name).\n\n```julia\nLadder.$(nameof(k.from))\n```\n"
 
-"True when `text` is a folder's page as `kind_page` writes it, and not one that somebody wrote"
+"""
+True when `text` is a folder's page as `kind_page` writes it, and not one
+that somebody wrote. Front matter before it, like the folder's own theme,
+doesn't count.
+"""
 kind_page_written(text::AbstractString) =
-  occursin(r"^Ladder shows this folder [^\n]*\n\n```julia\nLadder\.\w+(\(\"[^\"\n]*\"\))?\n```\n$", text)
+  occursin(r"^Ladder shows this folder [^\n]*\n\n```julia\nLadder\.\w+(\(\"[^\"\n]*\"\))?\n```\n$", last(matter_split(text)))
+
+"The front matter of the text of a page, with its last line's end, and the text after it: (\"\", text) for a page with none"
+matter_split(text::AbstractString) = begin
+  lines = split(text, '\n')
+  stop = front_matter(lines)
+  stop == 0 ? ("", String(text)) : (join(lines[1:stop], '\n') * "\n", join(lines[stop+1:end], '\n'))
+end
 
 """
 The kind of folder that the repository `source` has, like
@@ -590,10 +603,12 @@ the folder.
 show_folder_as!(e, folder::AbstractDirectory, kind::KindChoice) = begin
   path = path_of(folder)
   file = joinpath(path, FOLDER_PAGE)
-  text = kind.from === nothing ? "" : kind_page(kind)
   was = isfile(file) ? read(file, String) : ""
+  # The page's front matter stays, like the folder's own theme: see "a folder's own theme"
+  matter, body = matter_split(was)
+  text = matter * (kind.from === nothing ? "" : kind_page(kind))
   was == text && return nothing
-  isempty(was) || kind_page_written(was) ||
+  isempty(body) || kind_page_written(body) ||
     error("$(basename(path)) has a $FOLDER_PAGE page that somebody wrote. Change that page to change the folder's kind.")
   isempty(text) ? rm(file) : write(file, text)
   # The page runs now, and what it loaded is newer than this call

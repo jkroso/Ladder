@@ -593,14 +593,15 @@ icon_menu!(v::DesktopView, w, name) = begin
   paths = joinpath.(v.path, names)
   # Several icons have each item that the menu of every one of them has, apart from the ones for one alone, like Rename
   items = length(names) > 1 ? ["Open", "-", several_menu(paths)...] : ["Open", "-", file_menu(path)...]
-  act(i) = begin
+  act(i, j=0) = begin
     item = get(items, i, "")
     item == "Open" ? foreach(n -> desktop_open!(v, n), names) :
     item == "Move to Trash" ? desktop_trash!(v, names) :
-    length(names) > 1 ? several_act!(e, paths, item) : file_act!(e, path, item, at=:desktop)
+    length(names) > 1 ? several_act!(e, paths, item) : file_act!(e, path, item, j, at=:desktop)
     nothing
   end
-  system_menu(w, items, act) || drawn_menu!(w, items, act)
+  ticked = length(names) > 1 ? () : menu_ticks(items, path)
+  system_menu(w, items, act; ticked) || drawn_menu!(w, items, act; ticked)
   nothing
 end
 

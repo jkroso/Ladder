@@ -990,7 +990,7 @@ answer_part(a::AskBox) = begin
   gap() = isempty(rows) || (push!(rows, Box(width(grow=grow), height(12px))); total += 12px)
   for (k, x) in enumerate(a.answers)
     several && (gap(); say("You asked: " * x.asked, dim))
-    flows = get!(() -> answer_flows(e, x.answer), a.parts, (:answer, k, x.answer, e.zoom, e.theme))
+    flows = get!(() -> answer_flows(e, x.answer), a.parts, (:answer, k, x.answer, e.zoom, theme_shown(e)))
     append!(rows, [describe(e, Item(0, 0, 0px, tall(f), f), f) for f in flows])
     total += sum(tall, flows, init=0px)
   end

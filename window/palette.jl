@@ -224,7 +224,7 @@ const OMNI_GO, OMNI_GO_INK, OMNI_GO_LINE = colorant"#22c55e", colorant"#052e16",
 const OMNI_SWITCH_ON, OMNI_SWITCH_OFF, OMNI_KNOB = colorant"#8b5cf6", colorant"#374151", colorant"#e2e8f0"
 const OMNI_WRONG = colorant"#b42318"
 
-omni(e) = e.theme == :night ? OMNI_DARK : e.theme == :paper ? OMNI_PAPER : OMNI_LIGHT
+omni(e) = (t = theme_shown(e); t == :night ? OMNI_DARK : t == :paper ? OMNI_PAPER : OMNI_LIGHT)
 
 "What a chip holds before anything is said for it"
 struct Unsaid end
@@ -1247,7 +1247,7 @@ page has now. So the row that's chosen is the one that the window shows, and
 ↑ and ↓ go from there.
 """
 listed_from(e, ::Val, k) = nothing
-listed_from(e, ::Val{:theme}, k) = Colours(e.theme)
+listed_from(e, ::Val{:theme}, k) = Colours(theme_shown(e))
 
 "Go on from the chip that the keyboard is in to the next one, or to the Run button after the last. A command that runs at once runs when its last chip has something."
 palette_next!(e, p::CommandPalette) = run_when_ready!(e, p) || go_chip!(e, p, p.at + 1)
@@ -1266,10 +1266,12 @@ list in the window as the arrows reach it. `put_look!` puts that look back.
 It's nothing for a command that doesn't show its rows so.
 """
 look_of(e, ::Val) = nothing
-look_of(e, ::Val{:theme}) = e.theme
+look_of(e, ::Val{:theme}) = theme_shown(e)
 look_of(e, ::Val{:text_size}) = e.zoom
-put_look!(e, ::Val{:theme}, was) = theme!(e, was)
+# The colours that the arrows reach show in this window only, and change no setting and no folder's page until Return
+put_look!(e, ::Val{:theme}, was) = (state_of(e, ShownTheme).preview = nothing; e)
 put_look!(e, ::Val{:text_size}, was) = (e.zoom = was; rewrap!(e))
+look!(e, ::Val{:theme}, f, args...) = (i = findlast(a -> a isa Colours, args); i === nothing || (state_of(e, ShownTheme).preview = args[i].name); e)
 
 "Show in the window what the command `name` does with `args`, for a row that the arrows reached: see `look_of`. Most commands just run."
 look!(e, ::Val, f, args...) = Base.invokelatest(f, args...)
@@ -1854,7 +1856,7 @@ draw(ctx, size, ui::ConcreteRect, lens::PaletteLens) = begin
   f = plan.list.frame
   # The list's shadow, which stops at the bar
   with_clip(ctx, 0px, 0px, px(plan.W), px(plan.bar.y)) do
-    shade = ink(RGBA(0, 0, 0, e.theme == :night ? 0.5 : 0.14))
+    shade = ink(RGBA(0, 0, 0, theme_shown(e) == :night ? 0.5 : 0.14))
     blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, 9f0, true)
     Skia.sk_paint_set_maskfilter(shade, blur)
     shape = path_through([(f.x, f.y + 4); (f.x + f.w, f.y + 4); (f.x + f.w, f.y + f.h + 4); (f.x, f.y + f.h + 4)], true)

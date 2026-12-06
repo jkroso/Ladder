@@ -20,7 +20,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        plain_name, planned_tasks, redraw_windows!, run_in, run_sum, running_code, selected,
        sheet_given, sheet_html, sheet_work, shown_buffers, standing, text_left, tick!, tick_page!,
        tip_code, todos_then, value_parts, visit!, wiki_offered, wiki_path, worked, write_blocks!,
-       item_room, gallery_buttons, gallery_edges, view_name, side_w, look_key, player, show_crumb!,
+       item_room, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
        textview, model, terminal, design, make_default!, zoom_for, bar_bottom, chart_sources,
        isfilterable, filter_file, filter_write!, key_panel, server_said, keep_key, toggle_source!,
        tick_item!, block_end, type!, web_browser, sum_name, follows, given_and_sums, follow_remote!,
@@ -357,6 +357,15 @@ function side_w end
 
 "What the window's colours are called now, for what's kept with them"
 function look_key end
+
+"The Theme item of the menu of the folder at `path`: the themes that the folder can have of its own. See \"a folder's own theme\"."
+function theme_item end
+
+"The place in the Theme item of the menu of the folder at `path` that has a tick: the folder's own theme, or the last for none"
+function theme_ticked end
+
+"Give the folder at `path` the `j`th theme of its menu's Theme item, for the window of `e`"
+function theme_act! end
 
 "The player of the sound or the video file at `path`"
 function player end

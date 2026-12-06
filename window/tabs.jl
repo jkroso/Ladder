@@ -1405,7 +1405,7 @@ describe(d::TabsDrop) = begin
     list = Box(width(grow=grow), height(room), reuse!(scroll, list))
   end
   Column(width(grow=grow), Alignment.Start, radius(10px), background(colours.panel), border(1px, :solid, colours.line), clip=true,
-         shadow(0, 4, 18, RGBA(0, 0, 0, e.theme == :night ? 0.5 : 0.14)), name="Tabs list", list)
+         shadow(0, 4, 18, RGBA(0, 0, 0, theme_shown(e) == :night ? 0.5 : 0.14)), name="Tabs list", list)
 end
 
 # The list takes the keys that go from row to row before the page does. Esc closes it, as it closes any popup.

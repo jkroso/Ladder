@@ -336,33 +336,37 @@ end
   @test e.theme == :sepia
   take(w, "theme")
   p = K.palette(e)
-  # The command's name is a tag, and its one chip has the colours in a list over it
-  @test e.popup == :commands && p.command.name == :theme && p.at == 1 && kinds(e) == [:pick]
+  # The command's name is a tag. Its first chip, a choice of two, says where the colours are for: the folder that the
+  # window is in, or everywhere. It starts with Everywhere, as the folder has no theme of its own. The second chip has
+  # the colours in a list over it, and the keyboard is in it.
+  @test e.popup == :commands && p.command.name == :theme && p.at == 2 && kinds(e) == [:segment, :pick]
+  @test said(e, 1) == K.ThemePlace("")
   @test names(e) == ["Sepia", "Paper", "Night"] && w.focus === p
-  list, chip = p.plan.list, only(pl for pl in p.plan.places if pl.what == :chip)
+  list, chip = p.plan.list, only(pl for pl in p.plan.places if pl.what == :chip && pl.k == 2)
   @test list.kind == :envelope && list.target == chip && list.frame.y + list.frame.h == chip.y - 10
   @test list.frame.w >= 200 && list.frame.x >= p.plan.bar.x
   shot(w, "omni-pick.png")
   # The mouse over the chip for a moment shows the argument's name and its type
-  node = e.nodes[(:palette_chip, 1)]
+  node = e.nodes[(:palette_chip, 2)]
   over(w, node)
   @test node.over > 0 && !any(pop -> pop.key == :tooltip, popups(w))
   node.over = time() - 0.45
   frame(w); frame(w)
   @test any(pop -> pop.key == :tooltip, popups(w))
-  # It takes no text: the arrows choose, and say the row at once. The window shows each colours as the arrow reaches it.
+  # It takes no text: the arrows choose, and say the row at once. The window shows each colours as the arrow reaches it,
+  # and the theme of the settings stays as it was until the command runs.
   typed(w, "ni")
   @test names(e) == ["Sepia", "Paper", "Night"] && field(e) == ""
   key(w, Keys.down)
-  @test e.theme == :paper && p.before == :sepia
+  @test K.theme_shown(e) == :paper && e.theme == :sepia && p.before == :sepia
   # The palette's own colours follow: grey on the paper theme, not Centient's cream
   @test K.omni(e) === K.OMNI_PAPER && K.OMNI_PAPER.bar != K.OMNI_LIGHT.bar
   key(w, Keys.down)
-  @test said(e, 1) == K.Colours(:night) && p.at == 1 && e.theme == :night
+  @test said(e, 2) == K.Colours(:night) && p.at == 2 && K.theme_shown(e) == :night
   # Return takes the row, and Theme runs at once: it changes nothing that you'd want to look at first
   @test K.runs_at_once(Val(:theme)) && !K.runs_at_once(Val(:rename)) && !K.runs_at_once(Val(:ask_agent))
   key(w, Keys.enter)
-  @test e.theme == :night && e.popup == :none && w.focus === e && p.before === nothing
+  @test e.theme == :night && K.theme_shown(e) == :night && e.popup == :none && w.focus === e && p.before === nothing
   take(w, "go to")
   shot(w, "omni-night.png")
   key(w, Keys.escape); key(w, Keys.escape)
@@ -377,7 +381,7 @@ end
   @eval K runs_at_once(::Val{:theme}) = false
   take(w, "theme")
   key(w, Keys.down); key(w, Keys.enter)
-  @test p.at == 2 && p.plan.list === nothing && e.theme == :paper
+  @test p.at == 3 && p.plan.list === nothing && K.theme_shown(e) == :paper && e.theme == :sepia
   shot(w, "omni-run.png")
   key(w, Keys.enter)
   @test e.theme == :paper && e.popup == :none
@@ -385,40 +389,54 @@ end
   # The mouse does the same: a row, then the Run button
   take(w, "theme")
   click(w, e.nodes[(:palette_row, 2)])
-  @test said(e, 1) == K.Colours(:paper) && p.at == 2
+  @test said(e, 2) == K.Colours(:paper) && p.at == 3
   # A click on the chip puts the keyboard back in it, at the row that it has
-  click(w, e.nodes[(:palette_chip, 1)])
-  @test p.at == 1 && p.pick == 2
+  click(w, e.nodes[(:palette_chip, 2)])
+  @test p.at == 2 && p.pick == 2
   key(w, Keys.up)
-  @test said(e, 1) == K.Colours(:sepia)
+  @test said(e, 2) == K.Colours(:sepia)
   # A click on the Run button under an open list runs the command with the row that the arrow said
   click(w, e.nodes[:palette_run])
   @test e.theme == :sepia && e.popup == :none
   # Tab takes the row that's chosen, as Return does
   take(w, "theme")
   key(w, Keys.down); key(w, Keys.tab)
-  @test p.at == 2 && said(e, 1) == K.Colours(:paper) && e.theme == :paper
+  @test p.at == 3 && said(e, 2) == K.Colours(:paper) && K.theme_shown(e) == :paper
   # Esc puts back the colours that the page had before the arrows showed another
   key(w, Keys.escape); key(w, Keys.escape)
-  @test e.theme == :sepia && e.popup == :none
+  @test e.theme == :sepia && K.theme_shown(e) == :sepia && e.popup == :none
   @eval K runs_at_once(::Val{:theme}) = true
   # So does a click outside the palette
   take(w, "theme")
   key(w, Keys.down)
-  @test e.theme == :paper
+  @test K.theme_shown(e) == :paper
   K.close_palette!(e)
-  @test e.theme == :sepia
+  frame(w)
+  @test K.theme_shown(e) == :sepia
   # The list starts on the colours that the page has, not on the first row, so the row that's chosen is the one that shows
   K.theme!(e, :paper)
   take(w, "theme")
-  @test p.pick == 2 && said(e, 1) === K.UNSAID && e.theme == :paper
+  @test p.pick == 2 && said(e, 2) === K.UNSAID && e.theme == :paper
   key(w, Keys.down)
-  @test e.theme == :night
+  @test K.theme_shown(e) == :night
   key(w, Keys.up); key(w, Keys.up)
-  @test e.theme == :sepia
+  @test K.theme_shown(e) == :sepia
   K.close_palette!(e)
-  @test e.theme == :paper
+  frame(w)
+  @test K.theme_shown(e) == :paper && e.theme == :paper
   K.theme!(e, :sepia)
+  # ⇧Tab goes back to the first chip, where ← and → choose the folder that the window is in, which takes the colours
+  take(w, "theme")
+  key(w, Keys.tab, Keys.shft)
+  @test p.at == 1
+  key(w, Keys.left)
+  folder = K.theme_place(e)
+  @test said(e, 1) == K.ThemePlace(folder) && K.worded(said(e, 1)) == "In " * basename(folder)
+  key(w, Keys.tab); key(w, Keys.down); key(w, Keys.enter)
+  @test e.theme == :sepia && K.own_theme(folder) == :paper && K.theme_shown(e) == :paper
+  K.folder_theme!(folder, nothing)
+  frame(w)
+  @test K.theme_shown(e) == :sepia
   close(w)
 end
 

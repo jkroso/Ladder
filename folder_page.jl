@@ -25,7 +25,7 @@
 
 export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
-       series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu, several_menu, FOR_ONE,
+       series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu, several_menu, FOR_ONE, menu_ticks,
        ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
        page_note, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
@@ -138,11 +138,12 @@ commas(n::Int) = replace(string(n), r"(?<=\d)(?=(\d{3})+$)" => ",")
 """
 The items of the menu of the file or the folder at `path`, as `system_menu`
 takes them. "-" is a line between two groups. A file has an item that opens it
-in the app that the Mac uses for it, unless that's Ladder.
+in the app that the Mac uses for it, unless that's Ladder. A folder has Theme,
+a menu of the colours that it can have of its own: see `theme_item`.
 """
 file_menu(path) = begin
-  isdir(path) && return ["New Page", "New Folder", "New Terminal", "New Agent Session", "-", "Open in New Window", favourite_item(path), "-", "Rename", "Duplicate", "-",
-                         "Copy Path", "Show in Finder", "-", ignore_item(path), "Move to Trash"]
+  isdir(path) && return Any["New Page", "New Folder", "New Terminal", "New Agent Session", "-", "Open in New Window", favourite_item(path), theme_item(path), "-", "Rename", "Duplicate", "-",
+                            "Copy Path", "Show in Finder", "-", ignore_item(path), "Move to Trash"]
   app = outside_app(path)
   outside = isempty(app) ? String[] : ["Open in $(app_name(app))"]
   undo = changed_in_git(path) ? ["Undo Changes"] : String[]
@@ -168,12 +169,13 @@ const FOR_ONE = ("Rename", "New Page", "New Folder", "New Terminal", "New Agent 
 """
 The items of the menu of the files and folders at `paths`, when several are
 chosen: each item of their own menus that every one of them has, apart from
-the ones that are for one alone, like Rename. Each item does its work to every
-one of them: see `several_act!`. "-" is a line between two groups.
+the ones that are for one alone, like Rename, and a menu in the menu, like
+Theme. Each item does its work to every one of them: see `several_act!`. "-"
+is a line between two groups.
 """
 several_menu(paths) = begin
   menus = file_menu.(paths)
-  kept = filter(i -> i == "-" || (i ∉ FOR_ONE && all(m -> i in m, menus)), first(menus))
+  kept = filter(i -> i == "-" || (!(i isa Pair) && i ∉ FOR_ONE && all(m -> i in m, menus)), first(menus))
   # No line at either end, and no two lines together
   items = String[]
   for i in kept
@@ -183,6 +185,9 @@ several_menu(paths) = begin
   !isempty(items) && last(items) == "-" && pop!(items)
   items
 end
+
+"The ticks of the menu `items` of the folder at `path`, as `system_menu` takes them: the theme that the folder has of its own, in Theme"
+menu_ticks(items, path) = Any[(i, theme_ticked(path)) for i in eachindex(items) if items[i] isa Pair && first(items[i]) == "Theme"]
 
 "The item of a file's menu that leaves the file or the folder at `path` out of Ladder's lists, or shows it again"
 ignore_item(path) = Folders.isignored(path) ? "Stop Ignoring" : "Ignore"
