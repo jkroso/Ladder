@@ -144,6 +144,36 @@ plain_cell(text) = begin
   (occursin('*', s) || occursin('_', s) || occursin('`', s)) ? String(strip(replace(s, r"\*\*|__|`" => ""))) : String(s)
 end
 
+const PageTable = @NamedTuple{first::Int, last::Int, under::String, rows::Vector{Vector{String}}, headed::Bool, ranged::Bool}
+
+table_rows_vec(rows::Vector{Vector{String}}) = rows
+table_rows_vec(rows) = Vector{String}[String[String(c) for c in r] for r in rows]
+
+"Normalize a table entry pushed by `block_tables!` into `PageTable`, accepting any field order and defaulting `headed=true` and `ranged=false`."
+page_table(entry::PageTable, i::Int, t::Int, under::AbstractString) = entry
+page_table(entry::NamedTuple, i::Int, t::Int, under::AbstractString) = (
+  first = Int(get(entry, :first, i)),
+  last = Int(get(entry, :last, t)),
+  under = String(get(entry, :under, under)),
+  rows = table_rows_vec(entry.rows),
+  headed = Bool(get(entry, :headed, true)),
+  ranged = Bool(get(entry, :ranged, false)),
+)
+
+"Collector passed to `block_tables!` that normalizes extension NamedTuples into `PageTable` while staying readable as an `AbstractVector{PageTable}`."
+struct PageTableSink <: AbstractVector{PageTable}
+  items::Vector{PageTable}
+  first::Int
+  last::Int
+  under::String
+end
+Base.size(s::PageTableSink) = size(s.items)
+Base.IndexStyle(::Type{PageTableSink}) = IndexLinear()
+Base.getindex(s::PageTableSink, k::Int) = s.items[k]
+Base.push!(s::PageTableSink, entry::PageTable) = (push!(s.items, entry); s)
+Base.push!(s::PageTableSink, entry::NamedTuple) = (push!(s.items, page_table(entry, s.first, s.last, s.under)); s)
+Base.append!(s::PageTableSink, entries) = (for entry in entries; push!(s, entry); end; s)
+
 """
 Every table of the page that shows: each table, each spreadsheet and each
 sheet. Each one has its first and last line, the heading that it's under, and
@@ -157,7 +187,7 @@ page_tables(e) = begin
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == ver && return hit[2]
   ks = kinds(b)
-  out = @NamedTuple{first::Int, last::Int, under::String, rows::Vector{Vector{String}}, headed::Bool, ranged::Bool}[]
+  out = PageTable[]
   under = ""
   i = 1
   while i <= length(ks)
@@ -176,7 +206,7 @@ page_tables(e) = begin
     elseif k.kind == Kind.fence && k.level == 0
       t = codeblock(b, i)[2]
       if haskey(BLOCKS, k.lang) && t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-        block_tables!(BLOCKS[k.lang], e, i, t, under, out)
+        Base.invokelatest(block_tables!, BLOCKS[k.lang], e, i, t, under, PageTableSink(out, i, t, under))
       end
       stop = max(i, t)   # a table in a block of code isn't one
     elseif k.kind == Kind.paragraph && (rows = table_rows(e, i)) !== nothing

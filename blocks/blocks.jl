@@ -106,7 +106,7 @@ block_outline(T, lines::Vector{String}, i::Int, close::Int) =
 "What a form/source calls a table contributed by a block of type `T`"
 block_table_kind(T) = "block"
 
-"Contribute any table(s) from a closed block of type `T` (lines `i`..`t`) to `out`"
+"Contribute any table(s) from a closed block of type `T` (lines `i`..`t`) to `out` as `(first=i, last=t, under=..., rows=..., headed=true, ranged=false)` (`headed` and `ranged` default to `true` and `false`)"
 block_tables!(T, e, i::Int, t::Int, under::AbstractString, out) = nothing
 
 "Named values contributed by a block of type `T` for sheets and inline sums"

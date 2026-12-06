@@ -291,3 +291,61 @@ end
   @test c.spec == "github.com/jkroso/ArchLang.lad"
   @test c.about == "floor plans as code"
 end
+
+@testset "page_tables normalizes extension block_tables! NamedTuples and supports filter blocks" begin
+  struct DemoTableBlock end
+  K.BLOCKS["demotbl"] = DemoTableBlock
+  @eval K begin
+    block_tables!(::Type{$DemoTableBlock}, e, i::Int, t::Int, under::AbstractString, out) = begin
+      # Reordered 4-field NamedTuple omitting headed/ranged (e.g. GCode.lad)
+      push!(out, (under=isempty(under) ? "layers" : "$under layers",
+                  rows=[["Layer", "Z"], ["1", "0.2"], ["2", "0.4"]], first=i, last=t))
+      # SubString under + explicit headed/ranged
+      push!(out, (rows=[["a", "1"]], under=SubString("Part notes", 1:10), headed=false, ranged=true))
+      nothing
+    end
+  end
+  dir = mktempdir()
+  try
+    page = joinpath(dir, "part.md")
+    write(page, """
+# Part
+
+```demotbl
+G0 X0 Y0
+```
+
+```filter
+from: Part layers
+```
+""")
+    e = K.build_editor(page)
+    ts = K.page_tables(e)
+    @test length(ts) == 3
+    @test ts[1] == (first=3, last=5, under="Part layers", rows=[["Layer", "Z"], ["1", "0.2"], ["2", "0.4"]], headed=true, ranged=false)
+    @test ts[2] == (first=3, last=5, under="Part notes", rows=[["a", "1"]], headed=false, ranged=true)
+    @test ts[3].under == "Part" && ts[3].rows == [["Layer", "Z"], ["1", "0.2"], ["2", "0.4"]]
+  finally
+    delete!(K.BLOCKS, "demotbl")
+    rm(dir, recursive=true, force=true)
+  end
+end
+
+@testset "PAGE_NAMES hooks run across world ages via invokelatest" begin
+  run_with_new_hook(ed) = begin
+    fn = @eval (m, e) -> Core.eval(m, :(const demo_world_age_hook = 42))
+    K.PAGE_NAMES[:demo_world_age_hook] = fn
+    K.sandbox(ed)
+  end
+  dir = mktempdir()
+  try
+    page = joinpath(dir, "hook.md")
+    write(page, "# Test\n")
+    e = K.build_editor(page)
+    m = run_with_new_hook(e)
+    @test Base.invokelatest(getglobal, m, :demo_world_age_hook) == 42
+  finally
+    delete!(K.PAGE_NAMES, :demo_world_age_hook)
+    rm(dir, recursive=true, force=true)
+  end
+end

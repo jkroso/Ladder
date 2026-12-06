@@ -136,7 +136,7 @@ sandbox(e) = begin
     :($(JuliaProfile.profview)(() -> $(esc(ex)); label=$lbl))
   end))
   # ... and the names that code from the startup page adds
-  foreach(f -> f(m, e), values(PAGE_NAMES))
+  foreach(f -> Base.invokelatest(f, m, e), values(PAGE_NAMES))
   # The units that a sheet has, from Units.jl, so that code can work with lengths, times and so on: 12m * 2.4m.
   # They come in with `using`, so a name that a block makes or loads for itself wins over a unit with that name.
   Core.eval(m, :(const SheetUnits = $(units())))
