@@ -1,9 +1,12 @@
-# Tests for .lad Project.toml dependency sync, rollback, and sysimage drift checks in app/env.jl.
+# Tests for .lad Project.toml dependency sync, rollback, sysimage drift checks (app/env.jl),
+# and community-package extension precompilation/caching (app/ext_cache.jl).
 # Run with `julia -O0 --project=. test/ext_deps_test.jl`.
 
+using Kip
+import Colors, Pkg, SHA, TOML
 include("../app/env.jl")
+include("../app/ext_cache.jl")
 using Test
-import Pkg, TOML
 
 const dates_uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
 const toml_uuid = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
@@ -543,4 +546,360 @@ end
     "AlphaPkg: resolved v2.0.0 in user env, but Ladder's image has v1.4.2 loaded",
     "GammaPkg: resolved v1.0.0 in user env, but Ladder's image has v0.5.0 loaded",
   ]
+end
+
+# ---------------------------------------------------------------------------
+# app/ext_cache.jl tests
+# ---------------------------------------------------------------------------
+
+@testset "ext_graph scans @use, using, and import while skipping relative and builtin modules" begin
+  dir = realpath(mktempdir())
+  ext_dir = joinpath(dir, "ScanDemo.lad")
+  mkpath(ext_dir)
+  write(joinpath(ext_dir, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(ext_dir, "helper.jl"), """
+  @use Dates: Date
+  using Alpha
+  using Beta: x, y
+  using Gamma, Delta
+  using Epsilon.Sub: thing
+  import Zeta as Z
+  import Eta.Sub as ES
+  import Qux.Sub: item
+  import Theta, Iota as I
+  using .Host
+  using ..Parent
+  using .Host: f
+  import .Mod: g
+  import ..Mod as M
+  using Base, Core, Main, Kip
+  import Base: show
+  """)
+  write(joinpath(ext_dir, "view.jl"), """
+  @use "./host" ladder
+  @use "./helper"
+  @use Colors
+  @use Base
+  @use Kip
+  __init__() = nothing
+  """)
+  write(joinpath(ext_dir, "main.jl"), """
+  @use "./host" ladder
+  start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+  """)
+
+  g = ext_graph(ext_dir)
+  @test g !== nothing
+  @test g.pkgs == sort!(["Alpha", "Beta", "Colors", "Dates", "Delta", "Epsilon", "Eta", "Gamma", "Iota", "Qux", "Theta", "Zeta"])
+  for skipped in ("Host", "Parent", "Mod", "Base", "Core", "Main", "Kip", ".")
+    @test !(skipped in g.pkgs)
+  end
+end
+
+@testset "_ext_pkg_uuid resolves across loaded modules, LOAD_PATH, user_env, and builtin_env" begin
+  dir = realpath(mktempdir())
+  user_env = joinpath(dir, "user_env")
+  builtin_env = joinpath(dir, "builtin_env")
+  mkpath(user_env)
+  mkpath(builtin_env)
+
+  user_uuid = "11112222-3333-4444-8555-666677778888"
+  manifest_only_uuid = "22223333-4444-4555-8666-777788889999"
+  builtin_only_uuid = "33334444-5555-4666-8777-888899990000"
+
+  write(joinpath(user_env, "Project.toml"), """
+  [deps]
+  UserOnlyPkg = "$user_uuid"
+  """)
+  write(joinpath(user_env, "Manifest.toml"), """
+  manifest_format = "2.0"
+
+  [[deps.ManifestOnlyPkg]]
+  uuid = "$manifest_only_uuid"
+  version = "0.1.0"
+  """)
+  write(joinpath(builtin_env, "Project.toml"), """
+  [deps]
+  BuiltinOnlyPkg = "$builtin_only_uuid"
+  """)
+
+  @test _ext_pkg_uuid("Dates"; user_env, builtin_env) == dates_uuid
+  @test _ext_pkg_uuid("UserOnlyPkg"; user_env, builtin_env) == user_uuid
+  @test _ext_pkg_uuid("ManifestOnlyPkg"; user_env, builtin_env) == manifest_only_uuid
+  @test _ext_pkg_uuid("BuiltinOnlyPkg"; user_env, builtin_env) == builtin_only_uuid
+  @test _ext_pkg_uuid("CompletelyMissingPkg"; user_env, builtin_env) === nothing
+
+  # Corrupt TOML in user_env is handled gracefully without throwing
+  corrupt_env = joinpath(dir, "corrupt_env")
+  mkpath(corrupt_env)
+  write(joinpath(corrupt_env, "Project.toml"), "invalid = = [ toml")
+  write(joinpath(corrupt_env, "Manifest.toml"), "invalid = = [ toml")
+  @test _ext_pkg_uuid("BuiltinOnlyPkg"; user_env=corrupt_env, builtin_env) == builtin_only_uuid
+  @test _ext_pkg_uuid("CompletelyMissingPkg"; user_env=corrupt_env, builtin_env) === nothing
+end
+
+@testset "ext_cache_id and resolve_ext_cache scope invalidation to Project.toml and community Manifest.toml" begin
+  dir = realpath(mktempdir())
+  user_env = joinpath(dir, "user_env")
+  mkpath(user_env)
+  comm_uuid = "44445555-6666-4777-8888-9999aaaabbbb"
+  write(joinpath(user_env, "Project.toml"), """
+  [deps]
+  SomeCommPkg = "$comm_uuid"
+  """)
+  manifest_path = joinpath(user_env, "Manifest.toml")
+  write(manifest_path, """
+  manifest_format = "2.0"
+
+  [[deps.SomeCommPkg]]
+  uuid = "$comm_uuid"
+  version = "1.0.0"
+  """)
+
+  # 1. Built-in-only extension (Dates, Colors)
+  builtin_ext = joinpath(dir, "BuiltinOnly.lad")
+  mkpath(builtin_ext)
+  write(joinpath(builtin_ext, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(builtin_ext, "view.jl"), """
+  @use "./host" ladder
+  using Dates, Colors
+  __init__() = nothing
+  """)
+  write(joinpath(builtin_ext, "main.jl"), """
+  @use "./host" ladder
+  start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+  """)
+
+  # 2. Community-package extension
+  comm_ext = joinpath(dir, "CommExt.lad")
+  mkpath(comm_ext)
+  write(joinpath(comm_ext, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(comm_ext, "view.jl"), """
+  @use "./host" ladder
+  using Dates, SomeCommPkg
+  __init__() = nothing
+  """)
+  write(joinpath(comm_ext, "main.jl"), """
+  @use "./host" ladder
+  start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+  """)
+  comm_proj = joinpath(comm_ext, "Project.toml")
+  write(comm_proj, """
+  [deps]
+  SomeCommPkg = "$comm_uuid"
+  """)
+
+  g_builtin = ext_graph(builtin_ext)
+  g_comm = ext_graph(comm_ext)
+  stamp = "test-stamp-v1"
+
+  # Backward-compatible 3-arg call still works
+  id_3arg = ext_cache_id(g_builtin.dir, g_builtin.order, stamp)
+  @test id_3arg isa Base.PkgId
+
+  id_builtin_1 = ext_cache_id(g_builtin.dir, g_builtin.order, stamp; pkgs=g_builtin.pkgs, user_env)
+  id_comm_1 = ext_cache_id(g_comm.dir, g_comm.order, stamp; pkgs=g_comm.pkgs, user_env)
+
+  res_builtin_1 = resolve_ext_cache(builtin_ext, stamp; user_env)
+  res_comm_1 = resolve_ext_cache(comm_ext, stamp; user_env)
+  @test res_builtin_1[2] == id_builtin_1
+  @test res_comm_1[2] == id_comm_1
+
+  # Mutate user_env/Manifest.toml (different size + contents so mtime/size check triggers)
+  write(manifest_path, """
+  manifest_format = "2.0"
+
+  [[deps.SomeCommPkg]]
+  uuid = "$comm_uuid"
+  version = "1.1.0-updated"
+  """)
+
+  id_builtin_2 = ext_cache_id(g_builtin.dir, g_builtin.order, stamp; pkgs=g_builtin.pkgs, user_env)
+  id_comm_2 = ext_cache_id(g_comm.dir, g_comm.order, stamp; pkgs=g_comm.pkgs, user_env)
+
+  # Built-in-only extension cache ID is UNCHANGED; community extension cache ID CHANGES
+  @test id_builtin_2 == id_builtin_1
+  @test id_comm_2 != id_comm_1
+
+  # resolve_ext_cache also reflects the invalidation for comm_ext and stability for builtin_ext
+  res_builtin_2 = resolve_ext_cache(builtin_ext, stamp; user_env)
+  res_comm_2 = resolve_ext_cache(comm_ext, stamp; user_env)
+  @test res_builtin_2[2] == id_builtin_1
+  @test res_comm_2[2] == id_comm_2
+
+  # Changing ext_dir/Project.toml changes ext_cache_id and invalidates resolve_ext_cache
+  write(comm_proj, """
+  [deps]
+  SomeCommPkg = "$comm_uuid"
+
+  [compat]
+  SomeCommPkg = "1"
+  """)
+  id_comm_3 = ext_cache_id(g_comm.dir, g_comm.order, stamp; pkgs=g_comm.pkgs, user_env)
+  @test id_comm_3 != id_comm_2
+  res_comm_3 = resolve_ext_cache(comm_ext, stamp; user_env)
+  @test res_comm_3[2] == id_comm_3
+
+  # Distinct user_env gets a distinct EXT_RESOLVED entry
+  other_env = joinpath(dir, "other_user_env")
+  mkpath(other_env)
+  write(joinpath(other_env, "Project.toml"), "[deps]\nSomeCommPkg = \"$comm_uuid\"\n")
+  write(joinpath(other_env, "Manifest.toml"), "manifest_format = \"2.0\"\n\n[[deps.SomeCommPkg]]\nuuid = \"$comm_uuid\"\nversion = \"2.0.0\"\n")
+  res_other = resolve_ext_cache(comm_ext, stamp; user_env=other_env)
+  @test res_other[2] != res_comm_3[2]
+
+  # JuliaProject.toml takes precedence and also changes ext_cache_id
+  write(joinpath(comm_ext, "JuliaProject.toml"), "[deps]\nSomeCommPkg = \"$comm_uuid\"\n")
+  id_comm_jp = ext_cache_id(g_comm.dir, g_comm.order, stamp; pkgs=g_comm.pkgs, user_env)
+  @test id_comm_jp != id_comm_3
+  res_comm_jp = resolve_ext_cache(comm_ext, stamp; user_env)
+  @test res_comm_jp[2] == id_comm_jp
+end
+
+@testset "write_ext_wrapper writes community UUID and symlinks user_env/Manifest.toml" begin
+  dir = realpath(mktempdir())
+  user_env = joinpath(dir, "user_env")
+  mkpath(user_env)
+  comm_uuid = "55556666-7777-4888-8999-aaaabbbbcccc"
+  write(joinpath(user_env, "Project.toml"), """
+  [deps]
+  WrapCommPkg = "$comm_uuid"
+  """)
+  manifest_path = joinpath(user_env, "Manifest.toml")
+  write(manifest_path, """
+  manifest_format = "2.0"
+
+  [[deps.WrapCommPkg]]
+  uuid = "$comm_uuid"
+  version = "1.0.0"
+  """)
+
+  ext_dir = joinpath(dir, "WrapDemo.lad")
+  mkpath(ext_dir)
+  write(joinpath(ext_dir, "host.jl"), "const ladder = Ref{Module}()\n")
+  write(joinpath(ext_dir, "view.jl"), """
+  @use "./host" ladder
+  using Dates, WrapCommPkg
+  __init__() = nothing
+  """)
+  write(joinpath(ext_dir, "main.jl"), """
+  @use "./host" ladder
+  start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+  """)
+
+  g = ext_graph(ext_dir)
+  pkg_id = ext_cache_id(g.dir, g.order, "wrap-stamp"; pkgs=g.pkgs, user_env)
+  pkg_dir = joinpath(dir, "pkgs", pkg_id.name)
+
+  # Pre-create a stale Manifest.toml to verify replacement
+  mkpath(pkg_dir)
+  dest_manifest = joinpath(pkg_dir, "Manifest.toml")
+  write(dest_manifest, "stale")
+
+  src_path = write_ext_wrapper(pkg_dir, pkg_id, g, Main; user_env)
+  @test isfile(src_path)
+
+  proj = TOML.parsefile(joinpath(pkg_dir, "Project.toml"))
+  @test proj["deps"]["WrapCommPkg"] == comm_uuid
+  @test proj["deps"]["Dates"] == dates_uuid
+  @test proj["deps"]["Kip"] == string(Base.PkgId(Kip).uuid)
+  @test islink(dest_manifest)
+  @test readlink(dest_manifest) == abspath(manifest_path)
+
+  # If user_env has no Manifest.toml, existing symlink is removed cleanly
+  empty_env = joinpath(dir, "empty_env")
+  mkpath(empty_env)
+  write(joinpath(empty_env, "Project.toml"), "[deps]\nWrapCommPkg = \"$comm_uuid\"\n")
+  write_ext_wrapper(pkg_dir, pkg_id, g, Main; user_env=empty_env)
+  @test !isfile(dest_manifest) && !islink(dest_manifest)
+end
+
+@testset "build_ext_cache! and preload_ext_cache! round-trip an extension using a community package" begin
+  saved_depot = copy(DEPOT_PATH)
+  saved_load_path = copy(LOAD_PATH)
+  saved_active = Base.ACTIVE_PROJECT[]
+  saved_initial_pwd = Kip.initial_pwd
+  saved_offline = Pkg.OFFLINE_MODE[]
+  saved_kip_modules = copy(Kip.modules)
+  Pkg.offline(true)
+  try
+    dir = realpath(mktempdir())
+    # Prepend a temp depot for community pkg cache compilation so user's ~/.julia stays clean
+    pkg_depot = joinpath(dir, "pkg_depot")
+    mkpath(pkg_depot)
+    pushfirst!(DEPOT_PATH, pkg_depot)
+
+    user_env = joinpath(dir, "user_env")
+    builtin_env = joinpath(dir, "builtin_env")
+    mkpath(builtin_env)
+    write(joinpath(builtin_env, "Project.toml"), "")
+    # include_global=true so the compilecache subprocess can locate Kip from @v#.#
+    activate_stacked_env!(user_env, builtin_env; include_global=true, kip_mod=Kip)
+
+    mock_uuid = "66667777-8888-4999-8aaa-bbbbccccdddd"
+    make_mock_pkg(joinpath(dir, "MockCachePkg"), "MockCachePkg", mock_uuid;
+                  version="1.0.0", body="hello() = :hello_from_mock_cache")
+
+    ext_dir = joinpath(dir, "DemoComm.lad")
+    mkpath(ext_dir)
+    write(joinpath(ext_dir, "Project.toml"), """
+    [deps]
+    MockCachePkg = "$mock_uuid"
+
+    [sources]
+    MockCachePkg = {path = "../MockCachePkg"}
+    """)
+    write(joinpath(ext_dir, "host.jl"), "const ladder = Ref{Module}()\n")
+    write(joinpath(ext_dir, "view.jl"), """
+    @use "./host" ladder
+    using MockCachePkg
+    const REGISTERED = Ref(false)
+    register!() = (REGISTERED[] = true; nothing)
+    greet() = MockCachePkg.hello()
+    __init__() = register!()
+    Base.generating_output() || register!()
+    """)
+    write(joinpath(ext_dir, "main.jl"), """
+    @use "./host" ladder
+    start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
+    """)
+
+    cache_root = joinpath(dir, "ext-cache")
+    stamp = "roundtrip-stamp-v1"
+
+    # build_ext_cache! syncs Project.toml deps, preloads MockCachePkg, writes wrapper + Manifest symlink, and compiles .ji
+    @test build_ext_cache!(cache_root, ext_dir, stamp, Main; user_env)
+
+    resolved = resolve_ext_cache(ext_dir, stamp; user_env)
+    @test resolved !== nothing
+    _, pkg_id = resolved
+    pkg_dir = joinpath(cache_root, "pkgs", pkg_id.name)
+    @test islink(joinpath(pkg_dir, "Manifest.toml"))
+    @test readlink(joinpath(pkg_dir, "Manifest.toml")) == abspath(joinpath(user_env, "Manifest.toml"))
+
+    depot = joinpath(cache_root, "depot")
+    @test _has_ext_cache(depot, pkg_id)
+
+    # Preload the compiled cache into Kip.modules
+    @test preload_ext_cache!(cache_root, ext_dir, stamp; user_env)
+    origin = get(Base.pkgorigins, pkg_id, nothing)
+    @test origin !== nothing && origin.cachepath !== nothing && startswith(origin.cachepath, depot)
+
+    view_path = realpath(joinpath(ext_dir, "view.jl"))
+    main_path = realpath(joinpath(ext_dir, "main.jl"))
+    @test haskey(Kip.modules, view_path)
+    @test haskey(Kip.modules, main_path)
+
+    view_mod = Kip.modules[view_path]
+    @test Base.invokelatest(getglobal, view_mod, :REGISTERED)[]
+    @test Base.invokelatest(getglobal(view_mod, :greet)) == :hello_from_mock_cache
+  finally
+    copy!(DEPOT_PATH, saved_depot)
+    copy!(LOAD_PATH, saved_load_path)
+    Base.ACTIVE_PROJECT[] = saved_active
+    setglobal!(Kip, :initial_pwd, saved_initial_pwd)
+    Pkg.offline(saved_offline)
+    empty!(Kip.modules)
+    merge!(Kip.modules, saved_kip_modules)
+  end
 end
