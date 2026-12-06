@@ -21,7 +21,10 @@
 # that's longer than that goes on to the next line, and the field gets taller.
 # A field that's made with `below` keeps all of its width for its text: the
 # box hangs under the field, that far under its text, over what's there, as a
-# toolbar's field that's only as wide as its code needs.
+# toolbar's field that's only as wide as its code needs. A box that hangs
+# shows all of its line, however long, and moves left when it would go past
+# the window's right edge. A box after the text is cut short with … to fit
+# the room that the text leaves.
 #
 #     f = code_field("1m + 20cm", workspace=m)   # a field that holds that code, and runs it in the module m
 #     f = code_field("5kN", below=12px)          # a field whose box hangs 12px under its text
@@ -30,7 +33,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" px Box Row Column width height GrowType Alignment SemanticUI describe window_of focus tabstop tabbed! with_theme handled hittest rect cursor
+@use "github.com/jkroso/UI.jl" px Box Row Column Stack width height GrowType Alignment SemanticUI describe window_of focus tabstop tabbed! with_theme handled hittest rect cursor
 @use "github.com/jkroso/UI.jl/Interface/draw" tab!
 @use "../base" exports...
 @use "../files/file_view" exports...
@@ -129,9 +132,22 @@ fit_code_box!(o, most) = begin
 end
 
 """
+How far to the left the box `o` that hangs under the field at `r` in the
+window `w` moves, so that it ends 8px inside the window's right edge. It
+moves no further than 8px inside the window's left edge.
+"""
+hang_shift(o, r, w) = begin
+  (r === nothing || w === nothing) && return 0px
+  over = r.left + code_box_room(o) - OUTCOME_GAP - (w.size[1] - 8px)
+  over <= 0px ? 0px : -min(over, max(r.left - 8px, 0px))
+end
+
+"""
 The box of what the code of the field `f` came to when ⌘Return last ran it,
 or nothing when its code hasn't run or has changed since. It's as a field of
 a SolidCraft design shows it: see `field_outcome!`. It has no more to open.
+A box that hangs under the field shows all of its line. A box after the code
+shows `CODE_BOX_COLS` characters at most.
 """
 code_outcome!(f::CodeField) = begin
   sub = f.sub
@@ -141,7 +157,7 @@ code_outcome!(f::CodeField) = begin
   size = body(sub).size * 0.8   # as a page's box is beside its text
   o.size, o.high = size, px(round(num(size * 1.7)))
   o.low = nothing   # a field has no levels
-  o.shown = length(o.brief) > CODE_BOX_COLS ? first(o.brief, CODE_BOX_COLS - 1) * "…" : o.brief
+  o.shown = f.below !== nothing || length(o.brief) <= CODE_BOX_COLS ? o.brief : first(o.brief, CODE_BOX_COLS - 1) * "…"
   o.rest, o.from = "", 2
   o.more = false
   o.across = 0px
@@ -181,11 +197,14 @@ describe(f::CodeField) = begin
                Row(fixed(across), height(tall), Alignment.Start, clip_x=true, node!(Document, sub, :document)),
                (o === nothing || hang ? () : (o,))...)
     hang || return text
-    # The box hangs from a place 1px big under the text, so the field is as big as its text, and the box isn't cut at its
-    # edges. A place of 0px isn't drawn, and a size of 0px would fit the box. The box's own height has a least, or the
-    # place would squash it.
-    Column(width(grow=GrowType.Grow), Alignment.Start, text,
-           Box(width(max=1px), height(max=1px), Alignment.Start, offset_y=f.below, Box(height(preferred=o.high, min=o.high), o)))
+    # The box hangs from a place 1px big at the bottom left of the text, so the field is as big as its text. The place
+    # cuts off what's in it, so a wide box doesn't make the field or what it's in wider. The box is above the rest: it's
+    # drawn over what's under the field, and the place doesn't cut it off. A place of 0px isn't drawn, and a size of 0px
+    # would fit the box. The box's own height has a least, or the place would squash it.
+    Stack(width(grow=GrowType.Grow), height(tall), Alignment.Start, text,
+          Box(width(max=1px), height(max=1px), Alignment.Start, clip=true, offset_y=tall - 1px,
+              Box(height(preferred=o.high, min=o.high), Alignment.Start, above=true,
+                  offset_x=hang_shift(o, r, w), offset_y=f.below + 1px, o)))
   end
 end
 
