@@ -1,0 +1,19 @@
+[1;32m~/foil-lab[0m [36mmain[0m $ julia fea.jl --speed=28kn
+[2m  Loaded wing.sc · span 920 mm · chord 134 mm · T800 carbon[0m
+[2m  Meshing 42,810 tetrahedra · solving hydrodynamic loads @ 28 kn...[0m
+  Lift [1m1420 N[0m · drag [1m38.4 N[0m · L/D [1m37.0[0m
+  Peak Von Mises [1m118 MPa[0m (root spar) · tip bend [1m4.2 mm[0m
+  Safety factor [1m2.64[0m — [1;32mPASS[0m (min 2.0)
+[2m  Wrote 6 spanwise load stations to loads.csv[0m
+[1;32m~/foil-lab[0m [36mmain[0m $ julia fea.jl --speed=34kn
+[2m  Loaded wing.sc · span 920 mm · chord 134 mm · T800 carbon[0m
+[2m  Meshing 42,810 tetrahedra · solving hydrodynamic loads @ 34 kn...[0m
+  Lift [1m2094 N[0m · drag [1m56.6 N[0m · L/D [1m37.0[0m
+  Peak Von Mises [1m174 MPa[0m (root spar) · tip bend [1m6.2 mm[0m
+  Safety factor [1m1.79[0m — [1;31mFAIL[0m (min 2.0)
+[2m  Wrote 6 spanwise load stations to loads.csv[0m
+[1;32m~/foil-lab[0m [36mmain[0m $ head -n 4 loads.csv
+Station_mm,Lift_N,Stress_MPa
+150,1863.7,149.6
+300,1633.3,125.3
+450,1403.0,100.9

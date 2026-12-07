@@ -1,0 +1,79 @@
+# Port Inquiry — Whistleblower Cut
+# Open in Ladder to scrub visually, or press ⌘E to edit the cut as plain text.
+
+size: 1280x720
+fps: 24
+bg: #121316
+work: 0:00..0:18.00
+
+marker 0:00 #6a8dff "Chamber open"
+marker 0:05 #e05d44 "FOI Exhibit 14B"
+marker 0:09 #e89b3c "Key admission"
+marker 0:13 #3cb371 "Port aerial"
+
+clip cam-chair
+  image: clips/cam_chair.png
+  track: v1
+  at: 0:00 for 5.0s
+  fit: cover
+
+clip testimony-04
+  image: clips/testimony.png
+  track: v1
+  at: 0:05 for 8.0s
+  fit: cover
+
+clip port-aerial
+  image: clips/port_aerial.png
+  track: v1
+  at: 0:13 for 5.0s
+  fit: cover
+
+clip title-open
+  text: "SENATE INQUIRY · DAY 4"
+  track: v2
+  at: 0:00.20 for 4.5s
+  pos: top-left
+  size: 24
+  weight: 700
+  color: #f6f4ef
+  bg: #12151ce0
+
+clip foi-badge
+  text: "FOI EXHIBIT 14B · SIGNED 14 OCT (3 DAYS BEFORE BOARD)"
+  track: v2
+  at: 0:05.20 for 7.4s
+  pos: top-right
+  size: 22
+  weight: 700
+  color: #f6f4ef
+  bg: #9c5626ee
+
+clip aerial-badge
+  text: "WHARF 4 EXPANSION · $142M SOLE-SOURCE VARIATION"
+  track: v2
+  at: 0:13.20 for 4.5s
+  pos: top-right
+  size: 22
+  weight: 700
+  color: #f6f4ef
+  bg: #18282de8
+
+clip transcript
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 30
+  color: #ffffff
+  bg: #121316d8
+    0:00.40..0:04.70 | Chair: Please confirm the date the Wharf 4 contract was signed.
+    0:05.30..0:08.80 | Witness: The tender was signed three days before the board met.
+    0:09.10..0:12.70 | Chair: And Exhibit 14B shows no competing bid was tabled?
+    0:13.30..0:17.60 | Narrator: Public filings confirm the $142M variation bypassed tender.
+
+clip hansard-audio
+  audio: audio/hansard.m4a
+  track: a1
+  at: 0:00
+  cut: 0:00..0:18.00
+  gain: -14dB

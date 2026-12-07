@@ -1,0 +1,10 @@
+Part,Category,Supplier,Qty,Unit Cost,Lead Time
+STM32H7 Flight Controller,Avionics,Arrow Electronics,1,$68.00,14 days
+CNC 6061 Chassis Frame,Mechanical,Protolabs,1,$240.00,10 days
+Solid-state LiDAR Module,Perception,Ouster Direct,1,$395.00,21 days
+BLDC Hub Motor (48V),Drivetrain,CubeMars,4,$112.50,18 days
+6-Layer Power PCB (PCBA),Electronics,JLCPCB,2,$84.00,9 days
+RTK-GNSS Dual Antenna,Navigation,u-blox,1,$165.00,12 days
+LiFePO4 48V 20Ah Pack,Power,EVE Energy,1,$310.00,25 days
+IP67 Wiring Harness,Harness,TE Connectivity,1,$74.00,7 days
+Carbon Mast & Gimbal,Mechanical,DragonPlate,1,$148.00,11 days

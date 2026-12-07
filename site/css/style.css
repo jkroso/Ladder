@@ -194,8 +194,8 @@ a.plain:hover, a:hover > .plain { text-decoration-color: currentColor; color: va
 .tl-marks i { position: absolute; top: 2px; width: 9px; height: 9px; transform: translateX(-50%) rotate(45deg); border-radius: 2px; }
 .tl-track { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; height: 28px; margin-top: 4px; }
 .tl-track > b { color: #8E8A82; font-weight: 400; }
-.tl-lane { position: relative; height: 100%; }
-.tl-clip { position: absolute; top: 2px; bottom: 2px; border-radius: 5px; padding: 0 7px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; color: #1B1B1D; font-size: 11px; }
+.tl-lane { position: relative; height: 28px; }
+.tl-clip { position: absolute; top: 2px; height: 24px; border-radius: 5px; padding: 0 7px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; color: #1B1B1D; font-size: 11px; }
 .tl-clip.v1 { background: #8FB3E8; }
 .tl-clip.v2 { background: #D7B5F0; }
 .tl-clip.v3 { background: #E9DFA6; }

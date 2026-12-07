@@ -177,7 +177,8 @@
       if (reduce || stopped) return;
       clearTimeout(timer);
       const vid = q('.wv.on video', win);
-      timer = setTimeout(() => { open((at + 1) % tabs.length); schedule(); }, vid ? 14200 : 5200);
+      const dur = parseInt(tabs[at].dataset.dur || '', 10) || (vid ? 14200 : 5200);
+      timer = setTimeout(() => { open((at + 1) % tabs.length); schedule(); }, dur);
     };
     const go = () => { if (!reduce && !stopped && !timer) schedule(); };
     qa('.wv video', win).forEach((vid) => {
@@ -200,7 +201,7 @@
 
   /* ---------- A CSV file as a table: change a number, and the costs follow ---------- */
   const csv = q('#wv-csv');
-  if (csv) {
+  if (csv && q('#csv-total', csv)) {
     const money = (v) => '$' + v.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const num = (s) => parseFloat(String(s).replace(/[^0-9.\-]/g, '')) || 0;
     const add = () => {
