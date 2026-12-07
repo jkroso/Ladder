@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Store — Ladder</title>
+  <meta name="description" content="Buy extensions for Ladder. You pay once, and you get the extension's updates for good.">
+  <meta property="og:title" content="Store — Ladder">
+  <meta property="og:description" content="Buy extensions for Ladder. You pay once, and you get the extension's updates for good.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ladder.software/store.html">
+  <meta name="theme-color" content="#F3ECDA">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="preload" href="assets/fonts/Literata.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/GeistMono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/store.css">
+</head>
+<body>
+  <header class="bar" id="bar">
+    <div class="bar-in">
+      <span class="crumbs"><a href="index.html">~</a><span class="sep">/</span><a href="index.html">ladder.software</a><span class="sep">/</span><span class="now" id="crumb-now">store</span></span>
+      <nav aria-label="Main">
+        <a href="features.html">Features</a>
+        <a href="agents.html">Agents</a>
+        <a href="extensions.html">Extensions</a>
+        <a href="store.html" aria-current="page">Store</a>
+        <a href="https://github.com/jkroso/Ladder">GitHub</a>
+        <a class="get-it js-download" href="https://github.com/jkroso/Ladder/releases/latest">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="shelf">
+    <header class="head">
+      <h1 class="title">Store</h1>
+      <div>
+        <p class="lead">Extensions for Ladder. You pay once, and you get the extension's updates for good.</p>
+        <div id="account" aria-live="polite"><p class="say">Checking whether you're signed in…</p></div>
+      </div>
+    </header>
+
+    <div class="wrap">
+      <div id="bought" class="flash" hidden></div>
+      <div id="store-say" class="flash" hidden></div>
+
+      <section class="sec" id="all" aria-labelledby="h-all">
+        <div class="sec-top">
+          <h2 id="h-all"><span id="count">Extensions</span></h2>
+          <div class="listings" id="listings" aria-live="polite">
+            <p class="say">Getting the extensions…</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="install" aria-labelledby="h-install">
+        <div class="sec-top">
+          <h2 id="h-install">How to install</h2>
+          <p class="lead">Ladder installs an extension for you.</p>
+          <ol class="steps demo">
+            <li><h3>Open Ladder</h3><p>If you don't have it yet, <a class="plain js-download" href="https://github.com/jkroso/Ladder/releases/latest">download Ladder</a>. It's free.</p></li>
+            <li><h3>Run Install Extension</h3><p>Press ⌘⇧P, then run Install Extension. Choose the extension from the list.</p></li>
+            <li><h3>Sign in, once</h3><p>If Ladder asks you to sign in, use the email address that you gave Stripe. Ladder then downloads the extension and starts it.</p></li>
+          </ol>
+          <p class="note">Ladder gets the updates of each extension that you own by itself.</p>
+        </div>
+      </section>
+
+      <section class="sec" id="makers" aria-labelledby="h-makers">
+        <div class="sec-top">
+          <h2 id="h-makers">Sell your own</h2>
+          <p class="lead">Made an extension? Sell it here.</p>
+          <p class="body">Buyers pay you through your own Stripe account. Your code stays private on GitHub. Ladder keeps 20% of each sale, unless you choose another share.</p>
+          <p class="note"><a class="plain" href="sell.html">How selling works</a></p>
+        </div>
+      </section>
+    </div>
+
+    <section class="close" aria-labelledby="h-get">
+      <h2 id="h-get" class="vh">Download Ladder</h2>
+      <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
+        <img src="assets/icon.png" alt="" width="46" height="46">
+        <span><span class="plain">Download Ladder</span><small><span class="js-version">v0.6.0</span> · Apple Silicon · macOS 12+</small></span>
+      </a>
+      <p class="note">Ladder is free. It updates itself and the extensions that you install.</p>
+      <p class="next"><a class="plain" href="extensions.html">What extensions do</a></p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>ladder.software · Free for Mac · Everything stays a file</span>
+    <nav aria-label="Footer">
+      <a class="plain" href="index.html">Home</a>
+      <a class="plain" href="features.html">Features</a>
+      <a class="plain" href="agents.html">Agents</a>
+      <a class="plain" href="sell.html">Sell</a>
+      <a class="plain" href="https://github.com/jkroso/Ladder/releases">Releases</a>
+    </nav>
+  </footer>
+
+  <script src="js/main.js"></script>
+  <script src="js/store.js"></script>
+</body>
+</html>

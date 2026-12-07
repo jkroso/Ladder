@@ -502,6 +502,8 @@ a.plain:hover, a:hover > .plain { text-decoration-color: currentColor; color: va
 @media (max-width: 560px) {
   .bar-in { gap: 6px 16px; }
   .bar nav { gap: 2px 12px; font-size: 12.5px; }
+  /* Six links don't fit on a phone. A phone can't run Ladder, so GitHub goes first. */
+  .bar nav a[href="https://github.com/jkroso/Ladder"] { display: none; }
   .design { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .params { border-left: 0; border-top: 1px solid var(--card-line); padding: 10px 14px; }
   .params dl { grid-template-columns: repeat(2, auto minmax(0, 1fr)); column-gap: 12px; font-size: 12px; }

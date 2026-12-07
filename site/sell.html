@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sell an extension — Ladder</title>
+  <meta name="description" content="Sell your own Ladder extension in the store. Buyers pay you through your own Stripe account, and your code stays private.">
+  <meta property="og:title" content="Sell an extension — Ladder">
+  <meta property="og:description" content="Buyers pay you through your own Stripe account, and your code stays private.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ladder.software/sell.html">
+  <meta name="theme-color" content="#F3ECDA">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="preload" href="assets/fonts/Literata.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/GeistMono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/store.css">
+</head>
+<body>
+  <header class="bar" id="bar">
+    <div class="bar-in">
+      <span class="crumbs"><a href="index.html">~</a><span class="sep">/</span><a href="index.html">ladder.software</a><span class="sep">/</span><a href="store.html">store</a><span class="sep">/</span><span class="now" id="crumb-now">sell</span></span>
+      <nav aria-label="Main">
+        <a href="features.html">Features</a>
+        <a href="agents.html">Agents</a>
+        <a href="extensions.html">Extensions</a>
+        <a href="store.html">Store</a>
+        <a href="https://github.com/jkroso/Ladder">GitHub</a>
+        <a class="get-it js-download" href="https://github.com/jkroso/Ladder/releases/latest">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="sell">
+    <header class="head">
+      <h1 class="title">Sell</h1>
+      <div>
+        <p class="lead">Sell your own extension in Ladder's store. Buyers pay you, and your code stays private.</p>
+        <div class="links"><a class="plain" href="#dashboard">Start selling</a><a class="plain" href="extensions.html#makers">How to make an extension</a></div>
+      </div>
+    </header>
+
+    <div class="wrap">
+      <div id="sell-say" class="flash" hidden></div>
+
+      <section class="sec" id="how" aria-labelledby="h-how">
+        <div class="sec-top">
+          <h2 id="h-how">How it works</h2>
+          <p class="lead">You set the price. Stripe pays you.</p>
+          <ul class="rows demo">
+            <li><span class="name">Your Stripe account</span><div class="what"><p>Each buyer pays you through your own Stripe account. Stripe takes its card fee from your part of the sale.</p><p>You are the seller, so you handle your own sales tax.</p></div></li>
+            <li><span class="name">Ladder's share <small>20% unless you change it</small></span><div class="what"><p>Stripe sends Ladder its share of each sale. You choose the share: any whole number from 0% to 100%.</p></div></li>
+            <li><span class="name">Approval</span><div class="what"><p>An extension runs code on the buyer's Mac. So Ladder's maker, Jake Rosoman, checks each new extension before it goes on sale.</p><p>Your updates go to buyers without a second check.</p></div></li>
+            <li><span class="name">Private code</span><div class="what"><p>Your repository stays private on GitHub. You install the Ladder Store app on it. The app can only read it.</p><p>Each buyer's Ladder downloads your extension through ladder.software. Buyers don't need a GitHub account.</p></div></li>
+            <li><span class="name">Buyers keep it</span><div class="what"><p>A buyer keeps your extension and gets its updates for good. If you remove it from the store, people who bought it keep it.</p></div></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="sec" id="dashboard" aria-labelledby="h-dash">
+        <div class="sec-top">
+          <h2 id="h-dash">Your extensions</h2>
+          <p class="lead">Three steps put an extension in the store.</p>
+          <div id="account" class="demo" aria-live="polite"><p class="say">Checking whether you're signed in…</p></div>
+          <div id="board"></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="close" aria-labelledby="h-get">
+      <h2 id="h-get" class="vh">The store</h2>
+      <p class="note">Questions about selling? Write to <a class="plain" href="mailto:hello@ladder.software">hello@ladder.software</a>.</p>
+      <p class="next"><a class="plain" href="store.html">Back to the store</a></p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>ladder.software · Free for Mac · Everything stays a file</span>
+    <nav aria-label="Footer">
+      <a class="plain" href="index.html">Home</a>
+      <a class="plain" href="features.html">Features</a>
+      <a class="plain" href="agents.html">Agents</a>
+      <a class="plain" href="store.html">Store</a>
+      <a class="plain" href="https://github.com/jkroso/Ladder/releases">Releases</a>
+    </nav>
+  </footer>
+
+  <script src="js/main.js"></script>
+  <script src="js/store.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Approve listings — Ladder Store</title>
+  <meta name="theme-color" content="#F3ECDA">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/store.css">
+</head>
+<body>
+  <header class="bar" id="bar">
+    <div class="bar-in">
+      <span class="crumbs"><a href="index.html">~</a><span class="sep">/</span><a href="index.html">ladder.software</a><span class="sep">/</span><a href="store.html">store</a><span class="sep">/</span><span class="now" id="crumb-now">admin</span></span>
+      <nav aria-label="Main">
+        <a href="store.html">Store</a>
+        <a href="sell.html">Sell</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="admin">
+    <div class="wrap admin-wrap">
+      <section class="sec" aria-labelledby="h-admin">
+        <div class="sec-top">
+          <h2 id="h-admin">Approve listings</h2>
+          <div id="account" aria-live="polite"><p class="say">Checking whether you're signed in…</p></div>
+          <div class="modes" id="admin-status" role="radiogroup" aria-label="Status" hidden>
+            <button type="button" role="radio" aria-checked="true" data-status="pending">Waiting</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-status="live">On sale</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-status="rejected">Rejected</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-status="removed">Removed</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-status="all">All</button>
+          </div>
+          <div id="admin-board" class="demo" aria-live="polite"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="js/main.js"></script>
+  <script src="js/store.js"></script>
+</body>
+</html>
