@@ -58,7 +58,11 @@ locate(e, (x, y)) = begin
     k = line_at(f, dy - it.top - y)
     return (g.rows[r], cellcol(f, k, dx - x, cells[c]))
   end
-  it.content isa Sheet && return locate(e, it, it.content, dx - item_room(e, it)[1], dy - it.top)
+  if it.content isa Sheet
+    # A sheet whose names are in the margin sticks out left of the text, so a point there is in the sheet
+    it.content.left < 0px && (dx = x - e.origin[1])
+    return locate(e, it, it.content, dx - item_room(e, it)[1], dy - it.top)
+  end
   if it.content isa Live
     # A point on a live block counts as the end of the line above it or the start of the line below
     above = dy < it.top + it.tall/2 ? it.first > 1 : it.last == length(e.buf.lines)

@@ -248,8 +248,9 @@ layout!(e, width, room=width) = begin
       end
     end
     # A part like a picture, a diagram or a model, with a line `%%wide%%` just above it, is made with the room at the
-    # sides of the text, as a table is. A part in a column keeps to the column.
-    if room > e.width && (ks[i].kind == Kind.fence || ks[i].kind == Kind.paragraph) && (columns === nothing || columns.now === nothing) && widened(b, i)
+    # sides of the text, as a table is. A part in a column keeps to the column. A sheet lays itself out in that room.
+    spare = room > e.width && (ks[i].kind == Kind.fence || ks[i].kind == Kind.paragraph) && (columns === nothing || columns.now === nothing) && widened(b, i) ? room : e.width
+    if spare > e.width && !(ks[i].kind == Kind.fence && haskey(BLOCKS, ks[i].lang) && block_widens_itself(BLOCKS[ks[i].lang]))
       wide = (i, e.width, e.flows)
       e.width, e.flows = room, get!(() -> Dict{Any,Any}(), e.flows, (:wide, room))
     end
@@ -291,10 +292,12 @@ layout!(e, width, room=width) = begin
       lang = ks[i].lang
       seen[lang] = get(seen, lang, 0) + 1   # each one keeps its view by its place among the page's blocks in its language
       LAYOUT_AT[] = (top, vis_from, vis_to)
+      WIDE_ROOM[] = spare
       laid = try
         block_layout(BLOCKS[lang], e, lang, i, seen[lang])
       finally
         LAYOUT_AT[] = (0px, px(-1e9), px(1e9))
+        WIDE_ROOM[] = 0px
       end
       if laid !== nothing
         t, content = laid

@@ -48,7 +48,11 @@ struct Sheet
   heights::Vector{px}
   name_w::px                    # how wide the column of names is
   size::px                      # of the text
+  # How far its left edge is from the left edge of the page's text. It's less than 0 for a sheet whose names are
+  # in the margin at the left of the text, which a line `%%wide%%` above it lets it be: see `sheetgrid`.
+  left::px
 end
+Sheet(rows, cells, names, exprs, results, heights, name_w, size) = Sheet(rows, cells, names, exprs, results, heights, name_w, size, 0px)
 
 "What a `ui` code block made when its code ran, and how tall that is on the page"
 struct Live

@@ -197,7 +197,10 @@ item_room(e, it::Item) = begin
   c === nothing || return (c.left, c.wide)
   # A part that's wider than the text sticks out as far at each side of it: see `widen_part`
   l = it.content
-  l isa Live && l.left < 0px ? (l.left, e.width - 2l.left) : (0px, e.width)
+  l isa Live && l.left < 0px && return (l.left, e.width - 2l.left)
+  # A sheet whose names are in the margin sticks out at the text's left only: see `sheetgrid`
+  l isa Sheet && l.left < 0px && return (l.left, e.width - l.left)
+  (0px, e.width)
 end
 
 "The layouts of the lines of a column that's as wide as `c`, kept apart from those of the page's own width"

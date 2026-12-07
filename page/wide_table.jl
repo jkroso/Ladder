@@ -10,6 +10,9 @@
 # A part of the page that can fill the window, like a picture, a diagram, a
 # model, a video, a sketch or a board, can be wider than the text in the same
 # way: see `widen_part`. Its button is under the one that makes it fill the window.
+#
+# A sheet has the same line and the same button. With the line, its names go in
+# the margin at the left of the text: see `sheetgrid`.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -22,6 +25,7 @@
 @use "../blocks/map_view" MapView
 @use "../blocks/sketch_view" SketchView
 @use "../blocks/canvas_view" CanvasView
+@use "../blocks/sheet_view" SHEET_GAP
 @use "./slides_view" slideshow
 @use "./page_layout" table_room sheet_page widest
 
@@ -34,12 +38,17 @@ export WideButton, wide_over, wide_table, toggle_wide!, wide_tip
 end
 
 """
-Where the table of the item `it` is in the window in this frame: where the
-last frame drew the page's text, moved as far as the page has scrolled since
+Where the table or the sheet of the item `it` is in the window in this frame:
+where the last frame drew the page's text, moved as far as the page has
+scrolled since
 """
 table_rect(e, it::Item) = begin
-  g = it.content::Grid
   scrolled = something(state_of(e, FillState).laid_scroll, e.scroll.offset) - e.scroll.offset
+  if it.content isa Sheet
+    across, wide = item_room(e, it)
+    return (left=e.origin[1] + across, top=e.origin[2] + scrolled + it.top + SHEET_GAP, width=wide, height=it.tall - 2SHEET_GAP)
+  end
+  g = it.content::Grid
   (left=e.origin[1] + item_room(e, it)[1] + g.left, top=e.origin[2] + scrolled + it.top + TABLE_GAP,
    width=sum(g.widths) + 1px * (length(g.widths) + 1), height=sum(g.heights) + 1px * (length(g.heights) + 1))
 end
@@ -47,13 +56,14 @@ end
 """
 True when the table or the other part of the item `it` has a button that lets
 it be wider than the page's text: when it would be wider with the room beside
-the text, or when it already may be. A spreadsheet and a part in a column have
-none.
+the text, or when it already may be. A sheet has one while the window has room
+beside the text. A spreadsheet and a part in a column have none.
 """
 widens(e, it::Item) = begin
   g = it.content
   column_at(e, it.first) === nothing || return false
   g isa Live && return widened(e.buf, it.first) || widest(g.node, table_room(e)) > e.width + 0.5px
+  g isa Sheet && return widened(e.buf, it.first) || table_room(e) > e.width + 0.5px
   (g isa Grid && !isspread(g)) || return false
   widened(e.buf, it.first) || grid(e, it.first, it.last, table_room(e)).left < 0px
 end
@@ -63,10 +73,10 @@ end
 wide_page(e) = (b = e.buf; b.view == :markdown && !readonly(b) && !b.fixed && !sheet_page(b) && hosted(e) === nothing && slideshow(e) === nothing)
 
 """
-The item of the table that has the button beside it in this frame, and where
-the button goes: the table under the mouse, or under the button, or between the
-two. Nothing when the mouse is on no table that can be wider, or on a page that
-you can't change.
+The item of the table or the sheet that has the button beside it in this
+frame, and where the button goes: the one under the mouse, or under the button,
+or between the two. Nothing when the mouse is on no table or sheet that can be
+wider, or on a page that you can't change.
 """
 wide_table(e) = begin
   (wide_page(e) && zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return nothing
@@ -76,7 +86,7 @@ wide_table(e) = begin
   y < above_page(e) && return nothing
   shown = isempty(e.shown) ? e.layout : view(e.layout, e.shown)
   for it in shown
-    it.content isa Grid || continue
+    it.content isa Union{Grid,Sheet} || continue
     r = table_rect(e, it)
     spot = fill_spot(e, r)
     min(r.left, spot[1]) <= x < max(r.left + r.width, spot[1] + FILL_SIDE) || continue
@@ -152,7 +162,7 @@ draw(ctx, size, ui::ConcreteRect, b::WideButton) = begin
   end
   # Beside a part that can fill the window, it's in the column of that part's buttons, which goes where the part is
   b.parent isa Fillable && return
-  k = findfirst(it -> it.first == b.first && it.content isa Grid, e.layout)
+  k = findfirst(it -> it.first == b.first && it.content isa Union{Grid,Sheet}, e.layout)
   spot = k === nothing ? nothing : fill_spot(e, table_rect(e, e.layout[k]))
   (spot === nothing || abs(num(ui.left - spot[1])) + abs(num(ui.top - spot[2])) > 0.5) && redraw_in!(b, 0)
   nothing
@@ -174,8 +184,10 @@ end
 
 "What a click on `b` does, for its tooltip"
 wide_tip(b::WideButton) = begin
-  name = b.parent isa Fillable ? part_name(b.parent) : "table"
-  widened(editor(b).buf, b.first) ? "Force the $name to fit the page" : "Let the $name expand"
+  e = editor(b)
+  sheet = any(it -> it.first == b.first && it.content isa Sheet, e.layout)
+  name = b.parent isa Fillable ? part_name(b.parent) : sheet ? "sheet" : "table"
+  widened(e.buf, b.first) ? "Force the $name to fit the page" : "Let the $name expand"
 end
 
 # Beside a part that can fill the window, the tooltip is at the right, so that it covers none of the other buttons

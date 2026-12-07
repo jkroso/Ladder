@@ -203,14 +203,17 @@ its box is where it's drawn. Nothing else sticks out.
 overhang(b::Block) = length(b.items) == 1 ? overhang(b.items[1].content) : 0px
 overhang(g::Grid) = min(g.left, 0px)
 overhang(l::Live) = min(l.left, 0px)
+overhang(s::Sheet) = min(s.left, 0px)
 overhang(x) = 0px
 
 # A part that's wider than the text has a block as wide as itself, so its box takes in all of it, and so does the
-# box of the page's text: see `describe(::Document)`. A table's block stays as wide as the text.
+# box of the page's text: see `describe(::Document)`. A table's block stays as wide as the text. A sheet whose
+# names are in the margin sticks out at the text's left only, and the page puts the caret in it, as in a table.
 describe(b::Block) = begin
   out = overhang(b)
   e = editor(b)
-  Column(b isa LiveBlock && out < 0px ? fixed(e.width - 2out) : width(grow=grow), Alignment.Start, offset_x=out, [describe(e, it) for it in b.items]...)
+  wide = out == 0px ? width(grow=grow) : b isa LiveBlock ? fixed(e.width - 2out) : b isa SheetBlock ? fixed(e.width - out) : width(grow=grow)
+  Column(wide, Alignment.Start, offset_x=out, [describe(e, it) for it in b.items]...)
 end
 
 """
@@ -298,7 +301,8 @@ cursor(p::Page) = begin
   dx, dy = w.mouse[1] - e.origin[1], w.mouse[2] - e.origin[2]
   it = e.layout[item_under(e, dx, dy)]
   g = it.content
-  out = g isa Grid && g.left < 0px && it.top <= dy < it.top + it.tall && g.left <= dx < e.width - g.left
+  out = g isa Grid && g.left < 0px && it.top <= dy < it.top + it.tall && g.left <= dx < e.width - g.left ||
+        g isa Sheet && g.left < 0px && it.top <= dy < it.top + it.tall && g.left <= dx < e.width
   out ? cursor(node!(Document, e, :document)) : nothing
 end
 

@@ -317,8 +317,14 @@ sheet_case(e, texts, given) = begin
   k === nothing ? nothing : over.places[k]
 end
 
-"Lay out the sheet whose code block opens on line `from` and closes on line `to`"
-sheetgrid(e, from::Int, to::Int) = begin
+"""
+Lay out the sheet whose code block opens on line `from` and closes on line
+`to`. With `room` wider than the page's text, its names go in the margin at
+the left of the text, as far as the margin has room for them, and the line
+after them is at the text's left edge. Its right edge stays at the text's
+right edge, and its expressions take the room that the names had.
+"""
+sheetgrid(e, from::Int, to::Int, room=e.width) = begin
   load_sheet_font()
   b = e.buf
   caret = from < b.caret[1] < to && b.caret[1] == b.anchor[1] ? b.caret : nothing
@@ -327,7 +333,7 @@ sheetgrid(e, from::Int, to::Int) = begin
   given = sheet_given(e, from)
   # While the mouse is on one value of a chart of a sheet with a row over a range, the sheet shows itself at that value
   at = sheet_case(e, [parts(b.lines[i]) for i in from+1:to-1], given)
-  get!(e.flows, (:sheet, from, b.lines[from+1:to-1], caret, given, at)) do
+  get!(e.flows, (:sheet, from, b.lines[from+1:to-1], caret, given, at, room)) do
     size = body(e).size * 0.86
     lh = size * 1.7
     ink = Face(SHEET_FONT, SHEET_WEIGHT, size, colours.ink, false)
@@ -344,8 +350,11 @@ sheetgrid(e, from::Int, to::Int) = begin
       isempty(text) ? Piece[] : [piece(text, cs[1].lo, ink)]
     end
     name_w = clamp(maximum(ps -> sum(p -> measure(p.face, p.text), ps, init=0px), names, init=0px) + 2px, 3size, e.width * 0.4)
+    # With room beside the text, the sheet starts left of the text by its border, its names with the room beside
+    # them, and the line after them, so that this line is at the text's left edge
+    left = room > e.width ? -min(1px + name_w + 2SHEET_X, (room - e.width) / 2) : 0px
     # An expression has the room that its row's name and result leave it
-    room = e.width - 3px - 4SHEET_X - name_w
+    space = e.width - left - 3px - 4SHEET_X - name_w
     # While the sheet shows itself at one value, a result is narrower than the range that it shows the rest of the
     # time. The expressions wrap for the wider of the two, so the sheet keeps its height. If it got shorter, a chart
     # under it would move away from the mouse, the sheet would show the range again, and the two would shake.
@@ -353,11 +362,11 @@ sheetgrid(e, from::Int, to::Int) = begin
     exprs = map(enumerate(rows)) do (r, i)
       c = cells[r][end]
       chip = max(chip_w(ink, results[r]), chip_w(ink, ends[r]))
-      wrap(exprpieces(b.lines[i], c.lo, upto(i, c), known(texts, r, given), ink), max(80px, room - chip - (chip > 0px ? SHEET_X : 0px)); lh, size)
+      wrap(exprpieces(b.lines[i], c.lo, upto(i, c), known(texts, r, given), ink), max(80px, space - chip - (chip > 0px ? SHEET_X : 0px)); lh, size)
     end
     nameflows = [wrap(ps, name_w; lh, size) for ps in names]
     heights = [max(tall(n), tall(x)) for (n, x) in zip(nameflows, exprs)]
-    Sheet(rows, cells, nameflows, exprs, results, heights, name_w, size)
+    Sheet(rows, cells, nameflows, exprs, results, heights, name_w, size, left)
   end
 end
 
@@ -837,7 +846,8 @@ block_outline_inside(::Type{SheetBlock}) = true
 block_table_kind(::Type{SheetBlock}) = "sheet"
 block_html(::Type{SheetBlock}, e, lang::AbstractString, s::Int, t::Int) = sheet_html(e, s, t)
 block_layout(::Type{SheetBlock}, e, lang::AbstractString, i::Int, n::Int) =
-  (run = drawn(e.buf, i, SHEET); run === nothing ? nothing : (run[2], sheetgrid(e, run...)))
+  (run = drawn(e.buf, i, SHEET); run === nothing ? nothing : (run[2], sheetgrid(e, run..., max(e.width, WIDE_ROOM[]))))
+block_widens_itself(::Type{SheetBlock}) = true
 block_tables!(::Type{SheetBlock}, e, i::Int, t::Int, under::AbstractString, out) = begin
   b = e.buf
   texts = [parts(b.lines[r]) for r in i+1:t-1]

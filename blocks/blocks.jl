@@ -30,7 +30,7 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
        block_close!, evict_blocks!, close_blocks!,
        block_part!, part!, BlockButton, PlanButton, block_button!, block_look, block_bar, block_note,
        BLOCK_ROUND, block_file, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named,
-       LAYOUT_AT
+       LAYOUT_AT, WIDE_ROOM, block_widens_itself
 
 # Each kind of block decides these for its own parts, so this file only names them.
 
@@ -139,6 +139,17 @@ end
 
 # Current layout cursor `(top, vis_from, vis_to)` set by `page_layout.jl` so offscreen blocks can reuse cached heights.
 const LAYOUT_AT = Ref{Tuple{px,px,px}}((0px, px(-1e9), px(1e9)))
+
+# The room that the block being laid out may take at the sides of the page's text, set by `page_layout.jl`. It's
+# more than the text's width only for a block with a line `%%wide%%` above it, outside the page's columns.
+const WIDE_ROOM = Ref{px}(0px)
+
+"""
+True when a block of type `T` with a line `%%wide%%` above it lays itself out
+in the room beside the page's text, which `WIDE_ROOM` holds. Other blocks are
+made while the text is as wide as that room: see `widen_part`.
+"""
+block_widens_itself(T) = false
 
 "The views of the blocks that `blocks_tick!` goes through in each frame, each with its language and the path of its page"
 block_registry(e) = get!(() -> Tuple{String,String,Any}[], e.nodes, :block_registry)::Vector{Tuple{String,String,Any}}
