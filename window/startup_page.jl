@@ -12,12 +12,14 @@
 @use "./toasts" exports...
 @use "./commands" exports...
 @use "./update" => Update
+@use "./store" => Store
 @use "../app/env" => AppEnv
 
 export STARTUP, STARTUP_FOLDER, STARTUP_TASK, page_commands, startup_text,
        startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
        startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
-       install_extension!, install_tick!, finish_installed!, INSTALL_TASK, INSTALL_CLONE, extension_news!
+       install_extension!, install_tick!, finish_installed!, INSTALL_TASK, INSTALL_CLONE, extension_news!,
+       extension_choices, sign_in_to_store!, store_code!, sign_out_of_store!, AFTER_SIGN_IN, BUYING, BUY_POLL, BUY_WAIT
 
 # --- the startup page ------------------------------------------------------------------
 #
@@ -555,7 +557,8 @@ end
 
 # --- installing extensions ---------------------------------------------------------------
 #
-# Install Extension clones an extension from GitHub into `Kip.repos` (which is
+# Install Extension clones an extension from GitHub, or from the store when
+# you bought it (see "the store" below), into `Kip.repos` (which is
 # `Welcome/settings/extensions/` in the built app), loads and starts it right
 # away, and adds a checked toggle under `## Extensions` in `startup.md` pointing
 # to the extension's folder. Unchecking the box in `startup.md` disables it on
@@ -595,23 +598,55 @@ extension_installed(spec::AbstractString) = begin
   pair === nothing ? false : isdir(joinpath(Kip.repos, pair[1], pair[2]))
 end
 
-choices_for(::Type{ExtensionChoice}, e) = collect(KNOWN_EXTENSIONS)
+"""
+What the store's listing `l` says it is, short enough for a row's note: its
+`about` without the full stop, and with a small first letter, as the notes
+of `KNOWN_EXTENSIONS` are written
+"""
+listing_about(l) = begin
+  about = rstrip(isempty(l.about) ? l.title : l.about, '.')
+  length(about) > 1 && islowercase(about[nextind(about, 1)]) ? lowercasefirst(about) : String(about)
+end
+
+"""
+The extensions that Install Extension lists: the ones that Ladder knows, then
+each other one that the store has on sale. It starts a look at the store's
+catalogue, at most once in ten minutes, so the rows can change once it ends.
+"""
+extension_choices() = begin
+  Store.refresh!()
+  out = collect(ExtensionChoice, KNOWN_EXTENSIONS)
+  for l in Store.catalogue()
+    any(c -> lowercase(c.spec) == lowercase(l.spec), out) && continue
+    push!(out, ExtensionChoice(l.name, l.spec, listing_about(l)))
+  end
+  out
+end
+
+choices_for(::Type{ExtensionChoice}, e) = extension_choices()
 typed_as(::Type{ExtensionChoice}, text) = begin
   pair = parse_github_repo(text)
   pair === nothing && return nothing
   spec = "github.com/$(pair[1])/$(pair[2])"
   i = findfirst(k -> lowercase(k.spec) == lowercase(spec), KNOWN_EXTENSIONS)
   i === nothing || return KNOWN_EXTENSIONS[i]
+  l = Store.listing(spec)
+  l === nothing || return ExtensionChoice(l.name, l.spec, listing_about(l))
   ExtensionChoice("$(pair[1])/$(pair[2])", spec, "")
 end
 worded(x::ExtensionChoice) = x.name
+
+"""
+What a row of Install Extension says of `x` at its right, after what it is:
+installed, owned (bought, and not installed yet), free, or its price. One
+that the store doesn't sell comes from GitHub.
+"""
 sidenote(x::ExtensionChoice) = begin
-  installed = extension_installed(x.spec)
-  if isempty(x.about)
-    installed ? "installed" : "from GitHub"
-  else
-    installed ? "$(x.about) · installed" : x.about
-  end
+  l = Store.listing(x.spec)
+  state = extension_installed(x.spec) ? "installed" :
+          l === nothing ? (isempty(x.about) ? "from GitHub" : "") :
+          l.owned ? "owned" : Store.price_words(l.price)
+  isempty(x.about) ? state : isempty(state) ? x.about : "$(x.about) · $state"
 end
 
 "Link target written in `page` for an installed extension at `Kip.repos/<user>/<repo>`."
@@ -754,11 +789,22 @@ install_extension!(e, extension::ExtensionChoice) = begin
     finish_install_extension!(extension)
     return nothing
   end
+  # An extension that the store sells from a private repository comes from the store, once you've bought it
+  l = already_cloned ? nothing : Store.listing(extension.spec)
+  private = l !== nothing && !l.public
+  if private && !Store.signed_in()
+    AFTER_SIGN_IN[] = extension
+    news!(:install_extension, "", "Sign in to the store to install $repo.")
+    open_palette!(e, :sign_in_to_store)
+    return nothing
+  end
+  private && !l.owned && return buy!(e, extension, l)
   # The toast stays until the extension is installed, or a toast says why it couldn't be
   @lock INSTALL_STATUS_LOCK (INSTALL_STATUS[] = nothing)
   news!(:install_extension, "", already_cloned ? "Installing packages for $repo…" : "Installing $repo…", lasts=Inf)
   base_dir = dirname(startup_page())
-  cloner = something(INSTALL_CLONE[], Kip.getrepo)
+  from_store = (u, r) -> Store.clone(u, r, repo_dir)
+  cloner = something(INSTALL_CLONE[], private ? from_store : Kip.getrepo)
   INSTALL_TASK[] = Threads.@spawn begin
     err = try
       already_cloned || Base.invokelatest(cloner, user, repo)
@@ -778,10 +824,134 @@ install_extension!(e, extension::ExtensionChoice) = begin
   redraw_in!(e, 0.1)
   nothing
 end
-add_command!(install_extension!, title="Install an extension from GitHub into the settings folder and add its toggle to startup.md")
+add_command!(install_extension!, title="Install an extension from GitHub or the store into the settings folder, and add its toggle to startup.md")
+
+# --- the store -------------------------------------------------------------------------------
+#
+# ladder.software sells extensions (see store.jl). Install Extension lists
+# them with the ones that Ladder knows, and each row says its price, or that
+# you own it. An extension from a private repository comes from the store:
+#
+#   - While this Mac isn't signed in to the store, Install Extension runs Sign
+#     In To Store first, and goes on once you've typed the store's code.
+#   - When you haven't bought it, Ladder asks the store for a page to pay on,
+#     and opens it in your browser. It then asks the store every few seconds
+#     whether the payment has come, for 15 minutes at most, and installs the
+#     extension when it has. A free one is yours at once.
+#   - When you own it, Ladder clones it from the store, with the store's token.
+
+"The extension to install once you've signed in to the store, or nothing"
+const AFTER_SIGN_IN = Ref{Union{Nothing,ExtensionChoice}}(nothing)
+"Seconds between two questions to the store about a payment"
+const BUY_POLL = Ref(4.0)
+"Seconds that Ladder waits for a payment before it stops asking"
+const BUY_WAIT = Ref(15 * 60.0)
+"""
+The payment that Ladder waits for: the extension (`choice`), the store's
+`id` for it, the `task` that asks the store, and `stop`, which a newer
+purchase sets. Nothing while Ladder waits for none.
+"""
+const BUYING = Ref{Any}(nothing)
+
+"""
+Buy the extension `choice`, which the store's listing `l` sells: open the
+page to pay on, and wait for the payment. A free one, or one that's yours
+already, installs at once.
+"""
+buy!(e, choice::ExtensionChoice, l) = begin
+  got = Store.checkout(l.id)
+  if haskey(got, :owned)
+    Store.owns!(l.id)
+    return install_extension!(e, choice)
+  end
+  Base.invokelatest(Store.browser[], got.url)
+  news!(:install_extension, "", "Finish paying in your browser. Ladder installs $(l.name) when the payment arrives.", lasts=Inf)
+  wait_for_payment!(choice, l.id)
+end
+
+"Start a task that asks the store whether the address that's signed in owns `id`, every `BUY_POLL` seconds, for `BUY_WAIT` seconds at most"
+wait_for_payment!(choice::ExtensionChoice, id) = begin
+  old = BUYING[]
+  old === nothing || (old.stop[] = true)
+  stop, poll, patience = Ref(false), BUY_POLL[], BUY_WAIT[]
+  task = Threads.@spawn begin
+    until, paid = time() + patience, false
+    while !stop[] && time() < until
+      sleep(poll)
+      stop[] && break
+      got = try Store.me() catch; nothing end
+      got !== nothing && id in got.owned && (paid = true; break)
+    end
+    wake = STARTUP_WAKE[]
+    wake == C_NULL || ccall(wake, Cvoid, ())
+    paid
+  end
+  BUYING[] = (choice=choice, id=id, task=task, stop=stop)
+  nothing
+end
+
+"When the payment that Ladder waits for has come, install its extension. When Ladder stopped waiting, say so."
+buy_tick!(e) = begin
+  b = BUYING[]
+  b === nothing && return
+  istaskdone(b.task) || return redraw_in!(e, 2.0)
+  BUYING[] = nothing
+  paid = try fetch(b.task) catch; false end
+  b.stop[] && return
+  if !paid
+    news!(:install_extension, "Ladder stopped waiting for the payment for $(b.choice.name)",
+          "If you paid, run Install Extension again, and Ladder installs it.", lasts=Inf)
+    return
+  end
+  Store.owns!(b.id)
+  Store.refresh!(now=true)
+  try
+    install_extension!(e, b.choice)
+  catch err
+    toast!(:install_extension, "Couldn't install $(b.choice.name)", trouble(err))
+  end
+  nothing
+end
+
+"""
+Sign in to the extension store with your email address. The store emails
+you a code, and the palette asks for it next.
+"""
+sign_in_to_store!(e, email::String) = begin
+  address = strip(email)
+  occursin(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", address) || error("“$(address)” isn't an email address.")
+  Store.send_code(address)
+  news!(:store_sign_in, "", "The store emailed a code to $address.", lasts=15)
+  open_palette!(e, :store_code)
+  nothing
+end
+add_command!(sign_in_to_store!, title="Sign in to the extension store, to buy extensions and to install the ones you bought")
+
+"Type the 6-digit code that the store emailed you, to finish signing in"
+store_code!(e, code::String) = begin
+  address = Store.verify(code)
+  news!(:store_sign_in, "", "Signed in to the store as $address.")
+  Store.refresh!(now=true)
+  next = AFTER_SIGN_IN[]
+  AFTER_SIGN_IN[] = nothing
+  next === nothing || install_extension!(e, next)
+  nothing
+end
+works_here(e, ::Val{:store_code}) = !isempty(Store.pending[])
+add_command!(store_code!, title="Type the 6-digit code that the store emailed you, to finish signing in")
+
+"Sign out of the extension store on this Mac. The extensions that you installed stay."
+sign_out_of_store!(e) = begin
+  Store.sign_out!()
+  news!(:store_sign_in, "", "Signed out of the store. Your extensions stay installed. Ladder updates the ones you bought after you sign in again.")
+  nothing
+end
+works_here(e, ::Val{:sign_out_of_store}) = Store.signed_in()
+add_command!(sign_out_of_store!, title="Sign out of the extension store on this Mac")
 
 "Complete any background extension clone on thread 1, and show install status under the top bar."
 install_tick!(e) = begin
+  buy_tick!(e)
   t = INSTALL_TASK[]
   if t !== nothing
     if istaskdone(t)

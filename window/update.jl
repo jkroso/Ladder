@@ -43,6 +43,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
 @use LibGit2: LibGit2
 @use "../app/facts" => Facts
+@use "./store" => Store
 
 "The GitHub repo whose releases the app looks at. release.jl publishes to it."
 const REPO = Facts.REPO
@@ -451,6 +452,11 @@ end
 # Kip loads an extension from a copy of the commit that its clone was at, so
 # the code that's loaded now stays as it is.
 #
+# An extension that you bought from the store (see store.jl) is a clone of
+# the store's copy of its repository. Ladder fetches it with the store's
+# token. While this Mac isn't signed in to the store, Ladder leaves it as it
+# is, and the settings page says to sign in.
+#
 # Ladder leaves these clones as they are:
 #
 # - a link to a folder on this Mac, as `Kip.link` makes for an extension that
@@ -560,13 +566,25 @@ end
 "The name of each extension in `repos` whose new code waits"
 waiting(repos) = [named(c) for (c, linked) in clones(repos) if !linked && newer(joinpath(repos, c)) !== nothing]
 
-"Fetch the new commits of the clone at `dir`. It's false when Ladder couldn't."
+"""
+Fetch the new commits of the clone at `dir`. It's false when Ladder couldn't.
+A clone of an extension that you bought fetches from the store, with the
+store's token. While you're not signed in Ladder doesn't ask, and that isn't
+a failure: `signed_out` names those clones.
+"""
 fetched(dir) = try
-  LibGit2.with(LibGit2.fetch, LibGit2.GitRepo(dir))
+  LibGit2.with(LibGit2.GitRepo(dir)) do repo
+    from_store = Store.store_url(LibGit2.with(LibGit2.url, LibGit2.lookup_remote(repo, "origin")))
+    from_store ? Store.fetch_from_store(repo) : LibGit2.fetch(repo)
+  end
   true
 catch
   false
 end
+
+"The name of each clone in `repos` whose code comes from the store, while this Mac isn't signed in to it. Ladder fetches none of them."
+signed_out(repos) = Store.signed_in() ? String[] :
+  [named(c) for (c, linked) in clones(repos) if !linked && Store.from_store(joinpath(repos, c))]
 
 """
 Fetch the new commits of each clone in `repos` that isn't a link, all at once.
@@ -662,6 +680,22 @@ opened!(x::Extensions, task; patience=PATIENCE) = begin
   x
 end
 
+"""
+What the settings page says of a look: the extensions whose new code Ladder
+couldn't get (`failed`), from GitHub or from the store, and those that come
+from the store while this Mac isn't signed in to it. It's empty when there
+are none.
+"""
+problem(failed, repos) = begin
+  store = Set(named(c) for (c, linked) in clones(repos) if !linked && Store.from_store(joinpath(repos, c)))
+  github, bought = filter(n -> !(n in store), failed), filter(in(store), failed)
+  unsigned = signed_out(repos)
+  join(filter(!isempty, [
+    isempty(github) ? "" : "Ladder couldn't get the new code of $(listed(github)) from GitHub.",
+    isempty(bought) ? "" : "Ladder couldn't get the new code of $(listed(bought)) from the store.",
+    isempty(unsigned) ? "" : "Run Sign In To Store, and Ladder gets the new code of $(listed(unsigned)) from the store."]), " ")
+end
+
 "Take the end of a look: which extensions have new code now, which moved up to it, and which Ladder couldn't reach"
 fetched!(x::Extensions) = begin
   got = try
@@ -673,7 +707,7 @@ fetched!(x::Extensions) = begin
   x.checked = true
   isempty(got.moved) || (x.moved = got.moved)
   look!(x)
-  x.problem = isempty(got.failed) ? "" : "Ladder couldn't get the new code of $(listed(got.failed)) from GitHub."
+  x.problem = problem(got.failed, x.repos)
   changed!(x)
 end
 

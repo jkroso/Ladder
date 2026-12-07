@@ -303,7 +303,7 @@ end
   e, w = window(size=(1200px, 700px))
   take(w, "install extension")
   p = K.palette(e)
-  @test p.command.name == :install_extension && length(p.rows) == length(K.KNOWN_EXTENSIONS)
+  @test p.command.name == :install_extension && length(p.rows) == length(K.extension_choices())
   list = p.plan.list
   @test all(r -> list.frame.w >= K.choice_wide(r) + K.CHOICE_ENDS, p.rows)
   @test list.frame.x >= p.plan.bar.x && list.frame.x + list.frame.w <= p.plan.bar.x + p.plan.bar.w
