@@ -11,13 +11,3 @@ Why is this better? At first glance, it's not. I've just shown you examples of c
 And it's not just the way things look. You can also change the way objects behave towards each other. So when you create a to-do list, it doesn't just talk back to you. It talks to the other objects on your computer, such as your calendar, your Gantt chart or your Kanban board. It might even talk to your alarm clock. And they can talk back. With Ladder, nothing is special because everything is. Even the settings page in Ladder is just a file with some components in it. You could make your own.
 
 The final thing that makes Ladder unique, and this is where it gets its name, is that it lets you explicitly choose what level of abstraction you want to work at. You set the slider anywhere between a snake and a ladder, and objects will present themselves at that level. This feature is more for the interface designers. It makes their life easier. But in turn that helps the user. Ladder itself demonstrates the value of this with its built-in Markdown editor. The task of designing a Markdown editor is trivial when you know your user is familiar with going up and down the ladder of abstraction.
-
-## Get the app
-
-1. Download `Ladder-<version>.zip` from the [newest release](https://github.com/jkroso/Ladder/releases/latest).
-2. Open the zip file.
-3. Move Ladder to your Applications folder, and open it.
-
-The app needs a Mac with Apple silicon, and macOS 12 or later. To write down what's said in a recording, it needs macOS 26 or later. It opens on its welcome page, which shows what the editor does.
-
-The app updates itself. It also gets the new code of each extension that it got from GitHub, like Mail.lad, and the new code loads the next time it opens. A box on the settings page turns both off.
