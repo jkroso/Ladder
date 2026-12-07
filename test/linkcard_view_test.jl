@@ -223,7 +223,8 @@ end
   @test K.cursor(c) == :hand
   w.keys = Keys(0)
   click(c, Keys.cmd)
-  @test opened == [PAINT] && e.buf.caret == was && card(paint) !== nothing
+  # The click selected the card too, as a click on any part of a block does
+  @test opened == [PAINT] && e.buf.caret == (paint, 0) && K.picked(e.buf) == (paint, paint) && card(paint) !== nothing
   click(card(gone), Keys.cmd)
   @test opened == [PAINT, GONE]
   # A click with no key held opens nothing, and puts the caret on the card as a whole
