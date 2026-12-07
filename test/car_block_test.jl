@@ -183,19 +183,21 @@ end
   e.buf.caret = e.buf.anchor = (1, 0); K.touch!(e); frames()
   at((450, 60))
   @test ladder().of === nothing
-  # The mouse over the block shows its ladder, with a row for each level, and no tags yet
+  # The mouse over the block shows its ladder small, with a rung for each level, and no rows or tags yet
   box = K.block_box(e, K.block_lines(e.buf, "car", 1))
   at((K.num(box.left) + 200, K.num(box.top) + 100)); frames()
   l = ladder()
   @test l.of === block() && !l.open
   @test length(l.rungs) == 5
+  @test K.num(rect(l).height) == K.num(K.small_tall(block()))
+  shot("car-ladder-small")
   # It's as wide as the buttons that make a picture fill the window, which can be over it
   @test K.num(rect(l).width) == K.num(K.FILL_SIDE)
   # The ladder is at the right of the block, level with its top. The outline has the rest of this window, and the ladder is over its edge.
   @test K.num(rect(l).left) >= K.num(box.left + box.width)
   @test abs(K.num(rect(l).top - box.top)) <= 1
-  # The mouse over the ladder opens it: each row has its tags, at the right, where the window has room for them
-  at(l); frames()
+  # The mouse over the ladder opens it: it drops down, and each row has its tags, at the right, where the window has room for them
+  at(l); sleep(2K.OPENS_IN); frames()
   @test l.open && !l.left
   @test hittest(w) isa Union{K.SideRung,K.SideTag}
   @test K.side_names(block(), 4) == ("Algorithm", "Data")
@@ -220,14 +222,14 @@ end
   click(l.rungs[1]); frames(4)
   @test K.level(block()) == 1
   @test K.incode(e.buf, K.block_lines(e.buf, "car", 1)[1])
-  at(l); frames()
+  at(l); sleep(2K.OPENS_IN); frames()
   @test l.of === block()
   shot("car-ladder-text")
   click(l.rungs[2]); frames(30)
   @test K.level(block()) == 2
   @test lines()[1] == "level: graphics"
-  # Away from the block, the ladder goes
-  at((450, 60)); frames()
+  # Away from the block, the ladder goes up into the small one, and then it goes
+  at((450, 60)); sleep(2K.OPENS_IN); frames()
   @test ladder().of === nothing
 
   # A window with room at the right of the block has the ladder there, and its tags at the right of it
@@ -244,7 +246,7 @@ end
   l2 = e2.nodes[:side_ladder]
   @test l2.of === v2
   @test K.num(rect(l2).left) >= K.num(box.left + box.width)
-  d2.at(l2); d2.frames()
+  d2.at(l2); sleep(2K.OPENS_IN); d2.frames()
   @test l2.open && !l2.left
   d2.shot("car-ladder-beside")
   d2.click(l2.rungs[5]); d2.frames(40)
@@ -263,7 +265,7 @@ end
   l3 = e3.nodes[:side_ladder]
   @test l3.of isa K.FileBlock
   @test K.num(box.left) < K.num(rect(l3).left) && K.num(rect(l3).left + rect(l3).width) <= K.num(box.left + box.width)
-  d3.at(l3); d3.frames()
+  d3.at(l3); sleep(2K.OPENS_IN); d3.frames()
   @test l3.open && l3.left
   d3.shot("car-ladder-corner")
 end

@@ -48,7 +48,7 @@
 export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, level_names, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
        shown_name, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
-       slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, RUNGS, LEVEL_ROW_H, RUNG_GAP, go!, plain!, low, block_lang, block_span, page_level!,
+       slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, rails, RUNGS, LEVEL_ROW_H, RUNG_GAP, RAIL_END, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
@@ -685,8 +685,13 @@ slide!(m::Mode) = begin
   l
 end
 
-"How far the menu of the levels is open, from 0 for the picture to 1. It drops down quick at first, then slower, and closes the same way."
-openness(l::Levels) = begin
+"""
+How far the menu of the levels is open, from 0 for the picture to 1. It drops
+down quick at first, then slower, and closes the same way. The ladder beside a
+block drops down from its small ladder in the same way: see block_ladder.jl.
+`l` has the fields `open`, `since` and `from` of a `Levels`.
+"""
+openness(l) = begin
   t = clamp((time() - l.since) / OPENS_IN, 0.0, 1.0)
   k = 1 - (1 - t)^2
   l.open ? l.from + (1 - l.from) * k : l.from * (1 - k)

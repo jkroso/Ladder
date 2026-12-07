@@ -5,14 +5,17 @@
 # sum_functions.jl. The ladder in the top bar goes up and down them while the
 # block is selected. That ladder is about one part of the page at a time, and
 # it's far from the block. So while the mouse is over such a block, the block
-# has a ladder of its own beside it, at its right, level with its top. It has
-# a row for each level, with the highest at its top, as the menu of the levels
-# in the top bar has. The rung of the level that the block shows at is
-# coloured.
+# has a ladder of its own beside it, at its right, level with its top. It's
+# small and faint, so it doesn't take the eye from the block: two rails with a
+# rung for each level, the highest at the top, and the rung of the level that
+# the block shows at in the accent colour.
 #
-# While the mouse is over that ladder, each rung has a tag with the name of
-# its level, at the right of the ladder. A level that shows in more than one
-# way has a tag for each way. A click on a row or on a tag takes the block to
+# While the mouse is over that small ladder, it opens. It's then a strip with
+# a row for each level, as the menu of the levels in the top bar has, and each
+# rung has a tag with the name of its level, at the right of the ladder. A
+# level that shows in more than one way has a tag for each way. It drops down
+# from the small ladder as the menu drops down from the picture in the top
+# bar, and it goes up into it again in the same way when the mouse leaves. A click on a row or on a tag takes the block to
 # that level. Only the block changes: the caret and the rest of the page stay
 # as they are, but for a level that is the block's lines. The page shows a
 # block's lines while the caret is in them, so the caret goes there. The
@@ -30,18 +33,21 @@
 @use "./levels_view" exports...
 @use "./sum_functions" exports...
 
-export SideLadder, SideRung, SideTag, LADDER_OUT, ladder_over, block_box, ladder_box, line_under, side_names, side_tip, climb!
+export SideLadder, SideRung, SideTag, LADDER_OUT, ladder_over, block_box, ladder_box, line_under, side_names, side_tip, climb!, small_tall
 
 const LADDER_OUT = 16px   # between a block's right edge and its ladder: the line round a selected block is in that room
 const LADDER_IN = 4px     # between the ladder and the edge of the page, and of the block where the ladder is in the block's corner
 const SIDE_W = FILL_SIDE   # how wide the ladder's strip is: as wide as the buttons over it that make a picture fill the window
+const SMALL_PAD = 4px     # the room over and under the rails of the small ladder, which the mouse can open it from too
 
 "The ladder beside the block that the mouse is over, for a block with levels of its own. A window has one, and it goes to the block that has the mouse."
 @def mutable struct SideLadder <: SemanticUI
   of::Any = nothing            # the part with the levels of the block that it's beside: see `leveled_block`
   lines::Tuple{Int,Int} = (0, 0)   # the first and the last line of that block
   rungs::Vector{Any} = Any[]   # the SideRung of each level, from the lowest
-  open::Bool = false           # the mouse is over it, so its tags show
+  open::Bool = false           # the mouse is over it, so it's open, or opening, with its tags
+  since::Float64 = 0.0         # when it started to open or to close
+  from::Float64 = 0.0          # how far open it was then, from 0 to 1: see `openness`
   left::Bool = false           # its tags are at the left of its rungs, where the page has no room at the right
   at::Any = nothing            # where the block was when the ladder was put beside it
 end
@@ -138,17 +144,21 @@ buttons_end(e, r) = begin
   low
 end
 
+"How high the small ladder beside the block of `v` is: see `small_ladder`"
+small_tall(v) = (length(levels(v)) - 1) * RUNG_GAP + 2RAIL_END + 2SMALL_PAD
+
 """
 Where the ladder `l` of a block at `r` is in the window, as a rectangle, with
-`open` saying whether its tags show. The tags are at the right of its rungs
-where the page has room for them, and at the left where it has none. Sets
-which side that is.
+`open` saying whether it's open, with its tags. Shut, it's the small ladder,
+at the top of the room that it opens into. The tags are at the right of its
+rungs where the page has room for them, and at the left where it has none.
+Sets which side that is.
 """
 ladder_box(e, l::SideLadder, r, page, open) = begin
   v = l.of
   tall = length(levels(v)) * LEVEL_ROW_H
   left, top, inside = ladder_spot(e, r, page, tall)
-  open || return (left=left, top=top, width=SIDE_W, height=tall)
+  open || return (left=left, top=top, width=SIDE_W, height=small_tall(v))
   wide = tags_wide(v)
   l.left = inside || left + SIDE_W + wide + LADDER_IN > page.left + page.width
   (left=l.left ? left - wide : left, top=top, width=SIDE_W + wide, height=tall)
@@ -162,57 +172,98 @@ The ladder beside the block of the page that the mouse is over, for the
 window's overlays, or nothing where no block with levels of its own has the
 mouse. Any kind of block can have one: see `leveled_block`. It shows while
 the mouse is over the block, over the ladder, or between them. While the
-mouse is over the ladder itself, the ladder is open: its tags show.
+mouse is over the block, it's the small ladder. The mouse over the small
+ladder opens it, and it stays open while the mouse is over its rows or tags.
 """
 ladder_over(e) = begin
   l = get!(() -> own!(e, SideLadder()), e.nodes, :side_ladder)
-  was, wide_open, line = l.of, l.open, l.lines[1]
-  l.of, l.open, l.at = nothing, false, nothing
-  (rich(e.buf) && zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return ()
+  was, line, now = l.of, l.lines[1], openness(l)
+  l.of, l.at = nothing, nothing
+  (rich(e.buf) && zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return gone!(l)
   win = window_of(e)
-  win === nothing && return ()
+  win === nothing && return gone!(l)
   page = rect(node!(Page, e, :page))
-  page === nothing && return ()
+  page === nothing && return gone!(l)
   # The page's room goes under the panel at the right, like the outline. A ladder with no other room is over that panel's edge:
   # in the block's corner, it would cover what the block has there, like the button that runs a `check` block again.
   x, y = num(win.mouse[1]), num(win.mouse[2])
-  (holds_place(page, x, y) && y >= num(above_page(e))) || return ()
+  # A mouse over the top bar, or out of the page, is over no block, but a ladder that's going up into the small one still goes up
+  inpage = holds_place(page, x, y) && y >= num(above_page(e))
+  going = nothing
   # The block that has the ladder keeps it while the mouse is over the ladder, which can reach under a short block. Any other mouse is asked for the block under it.
-  for i in (was === nothing ? 0 : line, line_under(e, y))
+  for i in (was === nothing ? 0 : line, inpage ? line_under(e, y) : 0)
     found = i == 0 ? nothing : leveled_block(e, i)
     found === nothing && continue
     v, s, t = found
     r = block_box(e, (s, t))
     r === nothing && continue
     l.of, l.lines = v, (s, t)
+    # The ladder of another block starts small
+    v === was || ((l.open, l.from, l.since) = (false, 0.0, 0.0))
     shut = ladder_box(e, l, r, page, false)
-    # It opens when the mouse comes over its rungs, and stays open while the mouse is over its tags
-    open = holds_place(shut, x, y) || (was === v && wide_open && holds_place(ladder_box(e, l, r, page, true), x, y))
-    box = open ? ladder_box(e, l, r, page, true) : shut
+    # It opens when the mouse comes over the small ladder, and stays open while the mouse is over its rows or its tags
+    open = inpage && (holds_place(shut, x, y) || (l.open && holds_place(ladder_box(e, l, r, page, true), x, y)))
+    # It opens or shuts from as far open as it is, so a mouse that comes back while it shuts opens it again from there
+    open == l.open || ((l.from, l.since, l.open) = (now, time(), open))
+    box = openness(l) > 0 ? ladder_box(e, l, r, page, true) : shut
     # The rows of the window that the block is in, from the block to the far side of its ladder
     left = min(r.left, box.left)
     rows = (left=left, top=r.top, width=max(r.left + r.width, box.left + box.width) - left, height=r.height)
-    if holds_place(box, x, y) || holds_place(rows, x, y)
-      l.open, l.at = open, r
-      return (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(box.top, 0px, 0px, box.left), l),)
-    end
+    inpage && (holds_place(box, x, y) || holds_place(rows, x, y)) && return placed!(l, r, box)
+    # A ladder that's going up into the small one stays until it's there, unless the mouse is over another block with levels
+    v === was && openness(l) > 0 && (going = (at=r, box=box, lines=l.lines, left=l.left, from=l.from, since=l.since))
     l.of = nothing
   end
-  ()
+  going === nothing && return gone!(l)
+  l.of, l.open, l.lines, l.left, l.from, l.since = was, false, going.lines, going.left, going.from, going.since
+  placed!(l, going.at, going.box)
 end
+
+"Put the ladder `l` at `box`, beside its block, which is at `r`: what the window's overlays get"
+placed!(l::SideLadder, r, box) = (l.at = r; (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(box.top, 0px, 0px, box.left), l),))
+
+"Take the ladder `l` away from its block, shut, with nothing for the window's overlays"
+gone!(l::SideLadder) = ((l.of, l.at, l.open, l.from, l.since) = (nothing, nothing, false, 0.0, 0.0); ())
 
 describe(l::SideLadder) = begin
   v = l.of
   v === nothing && return Box(width(0px), height(0px))
   n = length(levels(v))
   length(l.rungs) == n || (l.rungs = Any[own!(l, SideRung(level=i)) for i in 1:n])
+  time() - l.since < OPENS_IN && redraw_in!(l, 1/60)
+  k = openness(l)
+  k > 0 || return small_ladder(v)
   full = n * LEVEL_ROW_H
-  wide = l.open ? SIDE_W + tags_wide(v) : SIDE_W
-  strip = Box(fixed(SIDE_W), height(full), radius(6px), background(colours.float), border(1px, :solid, colours.line), strip_shadow())
+  wide = SIDE_W + tags_wide(v)
+  # It drops down from the small ladder, so its top stays where the small ladder's is
+  now = small_tall(v) + (full - small_tall(v)) * k
   # The strip of the ladder is under its rungs, at the end of the rows that the rungs are at
-  back = Row(fixed(wide), height(full), Alignment.Start, (l.open && l.left ? (Box(width(grow=grow), height(1px)),) : ())..., strip)
-  Stack(width(wide), height(full), Alignment.Start, name="Side ladder", back,
-    Column(fixed(wide), height(full), Alignment.Start, reverse(l.rungs)...))
+  at_end(strip, tall) = Row(fixed(wide), height(tall), Alignment.Start, (l.left ? (Box(width(grow=grow), height(1px)),) : ())..., strip)
+  strip = Box(fixed(SIDE_W), height(full), radius(6px), background(colours.float), border(1px, :solid, colours.line))
+  # It's cut off at its foot while it drops down. Open, it's whole, so the shadows of its tags are too.
+  ladder = Column(width(wide), height(now), Alignment.Start, clip=k < 1,
+    Stack(fixed(wide), height(preferred=full, grow=GrowType.None), Alignment.Start, at_end(strip, full),
+      Column(fixed(wide), height(full), Alignment.Start, reverse(l.rungs)...)))
+  # The strip's shadow is under the ladder, as tall as the part that has dropped down, so the cut doesn't cut it off
+  under = at_end(Box(fixed(SIDE_W), height(now), radius(6px), background(colours.float), strip_shadow()), now)
+  Stack(width(wide), height(now), Alignment.Start, name="Side ladder", under, ladder)
+end
+
+"""
+The ladder beside the block of `v` while the mouse is over the block but not
+over the ladder: two rails, with a rung for each level of the block, `RUNG_GAP`
+apart, as the picture in the top bar has. The highest level is at the top.
+It's in the faint colour of the page's markup, with no strip under it. The
+rung of the level that the block shows at is in the accent colour and 2 high,
+as the coloured rungs of the other ladders are.
+"""
+small_ladder(v) = begin
+  n, now = length(levels(v)), level(v)
+  rung(i) = Box(width(8px), height(i == now ? 2px : 1px), offset_y=((n + 1) / 2 - i) * RUNG_GAP, name=i == now ? "Rung" : "",
+                background(i == now ? colours.accent : colours.faint))
+  Stack(width(SIDE_W), height(small_tall(v)), Alignment.Center, name="Small ladder",
+    Box(width(SIDE_W), height((n - 1) * RUNG_GAP + 2RAIL_END), rails(colours.faint, SIDE_W)),
+    (rung(i) for i in 1:n)...)
 end
 
 # A block that isn't where the ladder was put for it has moved for another reason than a scroll, like a block over it that grew. The next frame puts the ladder right.
@@ -235,7 +286,6 @@ describe(s::SideRung) = begin
   kinds = length(names) > 1 ? collect(1:length(names)) : [0]
   map(t -> t.way, s.tags) == kinds || (s.tags = Any[own!(s, SideTag(level=s.level, way=k)) for k in kinds])
   rung = ladder_part(s.level, length(levels(v)), s.level == level(v), over=over, wide=SIDE_W)
-  l.open || return Row(width(SIDE_W), height(LEVEL_ROW_H), Alignment.Center, name="Side rung", rung)
   link() = Box(width(TAG_LINK), height(1px), background(colours.line))
   # The first way's tag is the nearest to the rung, and a line runs from the rung through each tag to the next
   tags = collect(Any, Iterators.flatten((link(), t) for t in s.tags))

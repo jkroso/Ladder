@@ -68,6 +68,8 @@ opens(lang) = K.block_lines(e.buf, lang, 1)[1]
 over!(i) = (r = K.block_box(e, K.codeblock(e.buf, i)); at((K.num(r.left) + 150, K.num(r.top) + 12)); frames(2))
 "Put the mouse away from every block"
 away!() = (at((300, 60)); frames(2))
+"Put the mouse on the ladder `l`, which opens it, and wait until it has dropped down"
+open_ladder!(l) = (at(l); sleep(2K.OPENS_IN); frames())
 
 @testset "one question for every kind of block" begin
   julia, check, car = (K.leveled_block(e, opens(lang)) for lang in ("julia", "check", "car"))
@@ -96,8 +98,15 @@ end
   l = ladder()
   @test l.of isa K.JuliaCode && !l.open
   @test l.lines == K.block_lines(e.buf, "julia", 1)
-  at(l); frames(3)
-  @test l.open
+  # Over the block, the ladder is small: a rung for each level, with no rows or tags
+  small = rect(l)
+  @test K.num(small.height) == K.num(K.small_tall(l.of)) < K.num(K.LEVEL_ROW_H)
+  @test K.describe(l).name == "Small ladder"
+  shot("ladder-julia-small")
+  # The mouse over the small ladder opens it. It drops down from the small ladder, to a row for each level, from the same top.
+  open_ladder!(l)
+  @test l.open && K.openness(l) == 1 && K.describe(l).name == "Side ladder"
+  @test K.num(rect(l).height) == 4K.num(K.LEVEL_ROW_H) && rect(l).top == small.top
   @test [K.side_names(l.of, i) for i in 1:4] == [("Assembly",), ("LLVM",), ("Inferred",), ("Value",)]
   @test K.level(l.of) == 4
   @test K.side_tip(l.of, 3) == "Go down a level, to the inferred code of what you run"
@@ -117,7 +126,7 @@ end
   over!(opens("check"))
   l = ladder()
   @test l.of isa K.CheckView
-  at(l); frames(3)
+  open_ladder!(l)
   @test [K.side_names(l.of, i) for i in 1:3] == [("Code",), ("Results",), ("Dots",)]
   now = K.level(l.of)
   @test now in (2, 3)
@@ -128,7 +137,7 @@ end
   click(l.rungs[1]); frames(4)
   @test K.level(l.of) == 1
   @test K.incode(e.buf, opens("check"))
-  at(l); frames(3)
+  open_ladder!(l)
   @test l.of isa K.CheckView
   click(l.rungs[3]); frames(4)
   @test K.level(l.of) == 3
@@ -136,7 +145,8 @@ end
 
 @testset "blocks with no levels" begin
   for lang in ("python", "progress")
-    over!(opens(lang))
+    # An open ladder goes up into the small one before it goes
+    over!(opens(lang)); sleep(2K.OPENS_IN); frames()
     @test ladder().of === nothing
   end
 end
@@ -145,7 +155,7 @@ end
   over!(opens("car"))
   l = ladder()
   @test l.of isa K.FileBlock && length(l.rungs) == 5
-  at(l); frames(3)
+  open_ladder!(l)
   click(l.rungs[3].tags[1]); frames(30)
   @test K.level(l.of) == 3
   @test e.buf.lines[opens("car") + 1] == "level: time"
@@ -158,10 +168,36 @@ end
   over!(opens("check"))
   l = ladder()
   box = K.block_box(e, l.lines)
-  @test K.num(rect(l).height) > K.num(box.height)
+  open_ladder!(l)
+  @test l.open && K.num(rect(l).height) > K.num(box.height)
   # The mouse on the lowest rung is under the block's own rows, and the block keeps its ladder
   click(l.rungs[3]); frames(4)
   at(l.rungs[1]); frames(3)
   @test K.num(w.mouse[2]) > K.num(box.top + box.height)
   @test l.of isa K.CheckView && l.open
+end
+
+@testset "the ladder drops down and goes up as the menu in the top bar does" begin
+  over!(opens("julia"))
+  l = ladder()
+  small = rect(l)
+  # Half way through its drop, it's taller than the small ladder, and not yet as tall as a row for each level
+  at(l); sleep(K.OPENS_IN / 2); frames(1)
+  @test l.open && 0 < K.openness(l) < 1 && K.describe(l).name == "Side ladder"
+  @test K.num(small.height) < K.num(rect(l).height) < 4K.num(K.LEVEL_ROW_H) && rect(l).top == small.top
+  shot("ladder-julia-dropping")
+  sleep(2K.OPENS_IN); frames()
+  @test l.open && K.openness(l) == 1
+  # Back on the block, off the ladder, it goes up as the menu in the top bar does
+  over!(opens("julia"))
+  sleep(K.OPENS_IN / 2); frames(1)
+  @test !l.open && 0 < K.openness(l) < 1 && K.describe(l).name == "Side ladder"
+  sleep(2K.OPENS_IN); frames()
+  @test K.openness(l) == 0 && K.describe(l).name == "Small ladder" && l.of isa K.JuliaCode
+  # A mouse that leaves for the top bar leaves the ladder to go up, and then it goes
+  open_ladder!(l)
+  away!()
+  @test l.of isa K.JuliaCode && !l.open
+  sleep(2K.OPENS_IN); frames()
+  @test l.of === nothing
 end

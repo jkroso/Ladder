@@ -112,7 +112,9 @@ end
   at((r.left + r.width / 2, r.top + r.height / 2)); frames()
   l = e.nodes[:side_ladder]
   @test l.of === v1 && length(l.rungs) == 3
-  # A click on the middle rung shows the file's lines
+  # The mouse over the small ladder opens it. A click on the middle rung shows the file's lines.
+  at(l); sleep(2K.OPENS_IN); frames()
+  @test l.open
   at(middle(rect(l.rungs[2]))); frames()
   click(middle(rect(l.rungs[2]))); frames()
   @test K.embedded(v1).as_lines && block_text(1) == ["plan.shapes", "level: lines"]
