@@ -171,6 +171,37 @@ end
   end
 end
 
+@testset "a site that's typed is the first row when only web pages that you opened have its letters" begin
+  e, w = window()
+  post = "https://zz.io/someone/status/1/"
+  key(w, Keys.o, Keys.cmd)
+  K.state_of(e, K.FinderRecent).places = [post]
+  typed(w, "zz.io")
+  # The site comes first, so Return goes there, and ↓ chooses the page that you opened on it
+  @test K.finder_shown(e) == ["https://zz.io/", post] && e.picked == 1
+  @test K.recent_name(first(K.finder_shown(e))) == "zz.io"
+  key(w, Keys.escape)
+  # The site's own page that you opened is listed once, first
+  key(w, Keys.o, Keys.cmd)
+  K.state_of(e, K.FinderRecent).places = [post, "https://zz.io/"]
+  typed(w, "zz.io")
+  @test K.finder_shown(e) == ["https://zz.io/", post]
+  key(w, Keys.escape)
+  # A page of the folder with the letters stays first, as notes.md can be an address too
+  page = joinpath(dir, "zz.iota.md")
+  write(page, "# Iota\n")
+  try
+    K.list_files!(e)
+    key(w, Keys.o, Keys.cmd)
+    K.state_of(e, K.FinderRecent).places = [post]
+    typed(w, "zz.io")
+    @test K.finder_shown(e) == [post, page]
+    key(w, Keys.escape)
+  finally
+    rm(page)
+  end
+end
+
 @testset "a short window lists only the rows that fit, and ↓ stops at the last of them" begin
   e, w = window(700, 330)
   key(w, Keys.o, Keys.cmd)

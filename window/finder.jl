@@ -5,7 +5,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus cursor redraw_in!
 @use "../markdown" words
 @use "../files/remote" => Remote
-@use "../files/remote_page" typed_path
+@use "../files/remote_page" typed_path in_browser
 @use "../folders/folders" => Folders
 @use Colors: RGBA
 @use "../base" exports...
@@ -16,7 +16,7 @@
 @use "./recent" exports...
 
 export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SHARE, finder, finder_address, finder_list, finder_path, finder_place,
-       finder_shown, letter_runs, matches, open_picker!, picker_none, picker_open!, project_list, project_place,
+       finder_rows, finder_shown, letter_runs, matches, open_picker!, picker_none, picker_open!, project_list, project_place,
        recent_where, row_fit
 
 # --- the file finder and the project picker ------------------------------------------------
@@ -39,7 +39,9 @@ export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SH
 # path of the Mac, like ~/notes.md, /Users/sam/site/index.html or a file://
 # address, as Navigate (⌘L) does. Return shows what's there. A name like
 # x.com is a file first: a page that the list has, then any file of that name
-# in the page's folder, and the site only when there's neither.
+# in the page's folder, and the site only when there's neither. Web pages
+# that you opened, like x.com/someone/status/1, have the letters of x.com
+# too, but they don't hide the site: it's the first row, above them.
 #
 # Both have the command palette's colours, its font and its rows. The list is
 # in the same box as the field, so the two are as wide as each other. A row
@@ -162,11 +164,28 @@ const FINDER_MOST = 9       # the most rows that its list shows
 const PLACE_SHARE = 0.4     # the most of a row that the folder at its right takes
 const FINDER_NAME = "Medium" # the weight of a row's name, lighter than the palette's, so that the letters typed stand out in it
 
+"""
+The rows that the list can show: the places, or the projects, that `matches`
+finds. A web address that's typed, like x.com, is the first row when only web
+pages have its letters, so Return goes to the site and ↓ to a page of it that
+you opened. A file or a folder with the letters stays first, as a name like
+notes.md can be an address too. So does a file of that name in the page's
+folder. With no row at all, the list says that Return opens the address.
+"""
+finder_rows(e) = begin
+  found = matches(e)
+  address = finder_address(e)
+  (address === nothing || isempty(found) || !all(p -> isremote(p) || in_browser(p), found)) && return found
+  path = finder_path(e)
+  path !== nothing && ispath(path) && return [path; found]
+  [address; filter(!=(address), found)]
+end
+
 "The rows that the list shows: as many as fit in the window, up to `FINDER_MOST`"
 finder_shown(e) = begin
   # Besides the rows, the box has the field, 4 lines and 6px under the card. The window keeps 24px under the box.
   room = num(window_size(e)[2]) - FINDER_TOP - OMNI_FIELD_H - 4 - 6 - 24
-  first(matches(e), clamp(floor(Int, room / OMNI_ROW_ONE), 1, FINDER_MOST))
+  first(finder_rows(e), clamp(floor(Int, room / OMNI_ROW_ONE), 1, FINDER_MOST))
 end
 
 """
