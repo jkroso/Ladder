@@ -66,10 +66,11 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
 # file is open, the folder's files are under the tabs,
 # with no path over them.
 #
-# ⌘W closes the tab of the file that shows: see "closing a file". ⌘T opens a
-# new tab: the window shows no file, a tab called New Tab is at the bottom of
-# the tabs, and the file finder opens. The file that you choose shows in that
-# tab. ⌘W on it closes it, and the tab that showed last shows again. ⌘1 shows
+# ⌘W closes the tab of the file that shows: see "closing a file". ⌘T always
+# opens a new tab, at the bottom of the tabs, and the file finder over it: see
+# `new_tab!`. The tab shows the folder of the page, or, when that folder has a
+# tab already, no file, as a tab called New Tab. The file that you choose shows
+# in that tab. ⌘W on it closes it, and the tab that showed last shows again. ⌘1 shows
 # the first tab, ⌘2 the second, and so on to ⌘9, and ⌥Tab drops a list of all
 # the tabs down from the top left: see "the tabs in a list that drops down". While ⌘ is held by itself,
 # each of the first nine tabs shows its keys at its right end, like ⌘1. They
@@ -364,23 +365,21 @@ end
 """
 Open a new tab, at the bottom of the tabs, on the folder of the page that
 shows: the folder that a file is in, or the folder whose page it is. A folder
-that has a tab already shows in its own tab. A page with no folder of your own,
-like a web page or a page of a site's viewer such as x.com's, gets an empty new
-tab. A new tab that shows already stays. The file finder opens over the page
-in each case, as ⌘O opens it, to find a file to show.
+has one tab, so when it has a tab already, as the folder whose page shows does,
+the new tab is empty, and the file finder lists that folder's files. A page
+with no folder of your own, like a web page or a page of a site's viewer such
+as x.com's, gets an empty new tab too. A new tab that shows already stays. The
+file finder opens over the page in each case, as ⌘O opens it, to find a file
+to show.
 """
 new_tab!(e) = begin
   e = top_editor(e)
   folder = new_tab_folder(e)
-  if folder !== nothing && has_tab(e, folder)
-    choose_tab!(e, folder)
-    open_finder!(e)
-    return e
-  end
   nt = state_of(e, NewTab)
   nt.tab === nothing && (nt.tab = Tab())
   nt.open = true
-  if folder === nothing
+  if folder === nothing || has_tab(e, folder)
+    folder === nothing || e.folder == folder || go_folder!(e, folder)
     nofile(e) || show_no_file!(e)
   else
     # The folder takes the new tab's place, as a file from the finder does: see `add_tab!`

@@ -350,7 +350,7 @@ end
   close(w)
 end
 
-@testset "⌘T opens a new tab on the folder of the file that shows, with the file finder over it" begin
+@testset "⌘T always opens a new tab, on the folder of the file that shows, with the file finder over it" begin
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "b.md")
   key(w, Keys.t, cmd); frames(w)
@@ -362,14 +362,20 @@ end
   @test basename.(e.files) == ["a.md", "b.md", "c.md"] && K.input(e).placeholder == "Find a file, or type a path or a web address"
   shot(w, "new-tab.png")
   e.popup = :none; frames(w)
-  # A folder has one tab, so ⌘T on its page shows that tab, and the finder
+  # A folder has one tab, so ⌘T on its page opens an empty new tab, and the finder lists the folder's files
   key(w, Keys.t, cmd); frames(w)
-  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)] && e.popup == :finder
-  e.popup = :none; frames(w)
-  # ⌘T on a file whose folder has a tab shows the folder's tab, and the finder
+  @test K.new_tab(e) && K.nofile(e) && e.popup == :finder
+  @test K.tab_rows(e) == [joinpath(f, "a.md"), joinpath(f, "b.md"), f, ""] && basename.(e.files) == ["a.md", "b.md", "c.md"]
+  # ⌘W on it shows the folder's tab again
+  e.popup = :none
+  key(w, Keys.w, cmd); frames(w)
+  @test e.buf.path == f && !K.new_tab(e) && names(e) == ["a.md", "b.md", basename(f)]
+  # ⌘T on a file whose folder has a tab opens an empty new tab too, and the file chosen takes its place
   K.choose_tab!(e, joinpath(f, "a.md")); frames(w)
   key(w, Keys.t, cmd); frames(w)
-  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)] && e.popup == :finder
+  @test K.new_tab(e) && K.nofile(e) && e.popup == :finder && K.tab_rows(e)[end] == ""
+  K.open!(e, joinpath(f, "c.md")); frames(w)
+  @test !K.new_tab(e) && names(e) == ["a.md", "b.md", basename(f), "c.md"]
   close(w)
 end
 
