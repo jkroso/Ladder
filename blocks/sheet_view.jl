@@ -333,7 +333,7 @@ sheetgrid(e, from::Int, to::Int, room=e.width) = begin
   given = sheet_given(e, from)
   # While the mouse is on one value of a chart of a sheet with a row over a range, the sheet shows itself at that value
   at = sheet_case(e, [parts(b.lines[i]) for i in from+1:to-1], given)
-  get!(e.flows, (:sheet, from, b.lines[from+1:to-1], caret, given, at, room)) do
+  sheet = get!(e.flows, (:sheet, from, b.lines[from+1:to-1], caret, given, at, room)) do
     size = body(e).size * 0.86
     lh = size * 1.7
     ink = Face(SHEET_FONT, SHEET_WEIGHT, size, colours.ink, false)
@@ -368,6 +368,25 @@ sheetgrid(e, from::Int, to::Int, room=e.width) = begin
     heights = [max(tall(n), tall(x)) for (n, x) in zip(nameflows, exprs)]
     Sheet(rows, cells, nameflows, exprs, results, heights, name_w, size, left)
   end
+  pv = scrub_preview(e)
+  if pv !== nothing && from < pv.line < to
+    r = pv.line - from
+    if 1 <= r <= length(sheet.rows)
+      line = head(b.lines[pv.line], pv.lo) * pv.text * rest(b.lines[pv.line], pv.hi)
+      ink = Face(SHEET_FONT, SHEET_WEIGHT, sheet.size, colours.ink, false)
+      lh = sheet.size * 1.7
+      c = sheetcells(line)[end]
+      res = Result(preview_shown(pv.display, pv.text), false)
+      space = e.width - sheet.left - 3px - 4SHEET_X - sheet.name_w
+      chip = chip_w(ink, res)
+      expr = wrap(exprpieces(line, c.lo, c.hi, String[], ink), max(80px, space - chip - (chip > 0px ? SHEET_X : 0px)); lh, size=sheet.size)
+      exprs = copy(sheet.exprs); exprs[r] = expr
+      results = copy(sheet.results); results[r] = res
+      heights = copy(sheet.heights); heights[r] = max(tall(sheet.names[r]), tall(expr))
+      return Sheet(sheet.rows, sheet.cells, sheet.names, exprs, results, heights, sheet.name_w, sheet.size, sheet.left)
+    end
+  end
+  sheet
 end
 
 tall(s::Sheet) = sum(s.heights) + 2px + 2SHEET_Y + 2SHEET_GAP

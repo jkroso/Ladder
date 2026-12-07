@@ -236,3 +236,5 @@ onmouse(p::Page, ev::MouseMove) = begin
   byte_hover!(e, ev.position)
   band_move!(e, ev.position) ? handled : drag!(e, ev.position)
 end
+# Keep tracking an active number scrub even if the cursor drifts outside the page text (e.g. over the outline or sidebar)
+onmouse(e::Editor, ev::MouseMove) = scrubbing(e) && held(e, Keys.mouse_left) ? (scrub_to!(e, ev.position); handled) : nothing

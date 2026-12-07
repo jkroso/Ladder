@@ -683,10 +683,11 @@ describe_window(e::Editor) = begin
   caret_back!(e.buf)   # a caret that something placed since the last frame shows: before slide_tick! and app_tick!, which keep their pages with none
   find_tick!(e)     # it moves the caret and scrolls to what's found: before blocks_tick! and zoom_tick!, which keep the page where it was, and before confine!
   sound_tick!(e)    # it puts the words of a recording in the text: before inline_tick! and each other tick that looks for a change to the text
-  blocks_tick!(e)   # each block writes its lines, and one that fills the window keeps the page where it was: after find_tick!, before inline_tick!
+  scrub_tick!(e)    # flush/end a number scrub before blocks_tick! and inline_tick!; a click puts the caret there before confine!, slide_tick! and line_tick!
+  deferring = scrub_deferring(e)
+  deferring || blocks_tick!(e)   # each block writes its lines, and one that fills the window keeps the page where it was: after find_tick!, before inline_tick!
   point_tick!(e)    # it reads where the last frame put each line: before layout!
-  scrub_tick!(e)    # a click on a number puts the caret there: before confine!, slide_tick! and line_tick!
-  inline_tick!(e)   # after all that changes the text here, and before file_checks_tick!, which runs the checks again when a sum has a new value
+  deferring || inline_tick!(e)   # after all that changes the text here, and before file_checks_tick!, which runs the checks again when a sum has a new value
   confine!(e)   # while the lines of a block fill the window, the caret stays in them: after all that moves the caret
   job_tick!(e)      # its words hang from a button of the top bar: before bar_tick!, which keeps the bar out while something hangs from it
   update_tick!(e)   # the blocks of the settings page that show an update run again: before layout!
@@ -695,7 +696,7 @@ describe_window(e::Editor) = begin
   frame_ticks!(e)   # the work with no order, which each file added with `each_frame!`: before bar_tick!, as words of it can hang from the bar
   # On a live window's very first frame (or while startup.md is still loading on
   # a worker thread), paint the page before running startup extensions' EACH_FRAME hooks.
-  if !STARTUP_LOADING[] && !isempty(EACH_FRAME)
+  if !deferring && !STARTUP_LOADING[] && !isempty(EACH_FRAME)
     if win !== nothing && isopen(win) && !haskey(e.nodes, :painted)
       e.nodes[:painted] = true
       redraw_in!(e, 0)
@@ -747,7 +748,9 @@ describe_window(e::Editor) = begin
     win.wake = soon ? 0.05 : win.focus === e ? 0.51 - mod(time() - e.blink, 0.5) :
                win.focus === nothing ? 0.0 : 0.25
   end
-  Base.invokelatest(window_view, e, window_object(e))
+  view = Base.invokelatest(window_view, e, window_object(e))
+  scrub_measure!(e)
+  view
 end
 
 # The window is made by `window_view`, for the object of the file or the folder

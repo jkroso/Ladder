@@ -5,7 +5,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe window_of focus popup! show_tooltip! hide_tooltip! ishovered popups Icon redraw_in!
 @use "../markdown" Kind classify words front_matter wikitarget
 @use "../code/highlight" left_open
-@use "../blocks/sheet" shown nudged ident
+@use "../blocks/sheet" SHEET shown nudged ident
 @use "../blocks/spreadsheet" moved
 @use "../blocks/contact" => Contacts
 @use Colors: RGBA
@@ -28,7 +28,8 @@
 @use "../code/code_thing" code_place settled_line
 
 export PEEK_LINES, PEEK_PAGE_HIGH, PEEK_PAGE_W, PEEK_WAIT, PagePeek, inline_codes, linked_page,
-       page_peek, peek_card, peek_from, peek_lines, peek_page_lines, peeks!, scrub_to!, Scrubbing, scrubbing
+       page_peek, peek_card, peek_from, peek_lines, peek_page_lines, peeks!, scrub_to!, Scrubbing, scrubbing,
+       SCRUB_BUDGET, SCRUB_SETTLE, scrub_flush!, scrub_heavy
 
 # --- a card of what a name is ---
 #
@@ -286,21 +287,128 @@ preferred_agent!(e, name::String) = begin
   e
 end
 
+"Frame budget (seconds) above which scrubbing defers downstream side effects until the mouse pauses or releases."
+const SCRUB_BUDGET = 0.025
+"Single-frame stall threshold (seconds) that switches a drag to deferred preview immediately."
+const SCRUB_STALL = 0.250
+"Seconds of stillness while holding a deferred scrub before downstream side effects catch up."
+const SCRUB_SETTLE = 0.15
+"Block languages that never run expensive downstream recomputation on their own during a drag."
+const SCRUB_LIGHT_BLOCKS = Set{String}([
+  "sheet", "spreadsheet", "columns", "column", "board", "calendar", "contact", "day", "form",
+  "gallery", "map", "save", "schedule", "signature", "sketch", "canvas", "ask", "changes",
+  "find", "mermaid", "ui",
+])
+
 "The number that the mouse holds while a drag changes it, which the window keeps until the mouse lets go: see `scrub!`"
 @def mutable struct Scrubbing
   # The number's line and where it starts and ends there, where the mouse took hold of it, its text then,
   # how many steps the drag has changed it by, and whether the mouse has moved
   held::Union{Nothing,NamedTuple{(:line, :lo, :hi, :x, :text, :steps, :moved)}} = nothing
+  # Pending preview while deferring downstream side effects during an active drag
+  pending::Union{Nothing,NamedTuple{(:text, :steps, :at, :display, :buf_ver)}} = nothing
+  # Displayed text of the held number when the drag started (like "1,850mm" or "1.4m")
+  display::String = ""
+  # Whether this drag defers downstream commits while the mouse moves
+  defer::Bool = false
+  # Start timestamp of a scrub-triggered downstream frame being measured, or 0.0
+  measuring::Float64 = 0.0
+  # Consecutive frames over SCRUB_BUDGET in the current drag (ignores one-off GC/JIT blips)
+  slow_streak::Int = 0
+  # Last measured slow downstream frame duration (seconds) by page path
+  slow::Dict{String,Float64} = Dict{String,Float64}()
 end
 
 "True while the mouse holds a number of the page of `e`"
-scrubbing(e) = state_of(e, Scrubbing).held !== nothing
+scrubbing(e) = (st = get(e.nodes, Scrubbing, nothing); st !== nothing && st.held !== nothing)
+
+"True while an active scrub drag is deferring downstream side effects"
+scrub_deferring(e) = (st = get(e.nodes, Scrubbing, nothing); st !== nothing && st.held !== nothing && st.pending !== nothing)
+
+"Pending deferred scrub preview `(line, lo, hi, text, display)` while dragging, or nothing"
+scrub_preview(e) = begin
+  st = get(e.nodes, Scrubbing, nothing)
+  (st === nothing || st.held === nothing || st.pending === nothing) && return nothing
+  h, p = st.held, st.pending
+  (line=h.line, lo=h.lo, hi=h.hi, text=p.text, display=p.display)
+end
+
+"Replace the number inside `display` (like \"1,850mm\" or \"\$1,200\") with `new_num` formatted via `shown`, without eval."
+preview_shown(display::AbstractString, new_num::AbstractString) = begin
+  x = tryparse(Float64, new_num)
+  x === nothing && return String(new_num)
+  formatted = shown(x)
+  m = match(r"^([^\d-]*)(-?[\d,]+(?:\.\d+)?)(.*)$", display)
+  m === nothing ? formatted : String(m[1]) * formatted * String(m[3])
+end
+
+"What the number at `(i, lo, hi)` currently shows on screen (like \"1,850mm\" or \"1.4m\"), for live preview while deferring."
+scrub_display(e, i::Int, lo::Int, hi::Int) = begin
+  b = e.buf
+  fallback = rest(head(b.lines[i], hi), lo)
+  isempty(e.layout) && return fallback
+  k = findfirst(it -> it.first <= i <= it.last, e.layout)
+  k === nothing && return fallback
+  c = e.layout[k].content
+  if c isa Sheet
+    r = findfirst(==(i), c.rows)
+    return r !== nothing && !c.results[r].failed && !isempty(c.results[r].text) ? c.results[r].text : fallback
+  elseif c isa Flow
+    for vl in c.lines, seg in vl.segs
+      seg.atomic && seg.node === nothing && seg.col <= lo && hi <= seg.col + seg.n && return seg.text
+    end
+  elseif c isa Grid && !isspread(c)
+    r = findfirst(==(i), c.rows)
+    if r !== nothing
+      for f in c.flows[r], vl in f.lines, seg in vl.segs
+        seg.atomic && seg.node === nothing && seg.col <= lo && hi <= seg.col + seg.n && return seg.text
+      end
+    end
+  end
+  fallback
+end
+
+"True when the page of `e` has reactive/heavy blocks (CAD/web views, checks, charts, filters, results, extensions, or multiple/large sheets) or previously exceeded `SCRUB_BUDGET`."
+scrub_heavy(e) = begin
+  st = get(e.nodes, Scrubbing, nothing)
+  st !== nothing && get(st.slow, e.buf.path, 0.0) > SCRUB_BUDGET && return true
+  b = e.buf
+  ks = kinds(b)
+  sheets = 0
+  i = 1
+  while i <= length(ks)
+    k = ks[i]
+    if k.kind == Kind.fence && k.level == 0
+      t = codeblock(b, i)[2]
+      if t > i && ks[t].kind == Kind.fence && ks[t].level == 1 && haskey(BLOCKS, k.lang)
+        if k.lang == SHEET
+          sheets += 1
+          (sheets > 1 || t - i > 12) && return true
+        elseif !(k.lang in SCRUB_LIGHT_BLOCKS)
+          return true
+        end
+        i = t
+      end
+    end
+    i += 1
+  end
+  false
+end
+
+"How long to wait after the last mouse step before flushing a deferred scrub mid-drag."
+scrub_settle(st::Scrubbing, e) = clamp(max(SCRUB_SETTLE, 1.5 * get(st.slow, e.buf.path, 0.0)), SCRUB_SETTLE, 0.35)
 
 "Take hold of the number at `found`, which `scrub_at` gave, with the mouse at `pos`"
 scrub!(e, found, pos) = begin
   i, lo, hi = found
   b = e.buf
-  state_of(e, Scrubbing).held = (line=i, lo=lo, hi=hi, x=num(pos[1]), text=rest(head(b.lines[i], hi), lo), steps=0, moved=false)
+  st = state_of(e, Scrubbing)
+  st.held = (line=i, lo=lo, hi=hi, x=num(pos[1]), text=rest(head(b.lines[i], hi), lo), steps=0, moved=false)
+  st.pending = nothing
+  st.display = scrub_display(e, i, lo, hi)
+  st.defer = scrub_heavy(e)
+  st.measuring = 0.0
+  st.slow_streak = 0
   b.typed = 0.0   # the drag is taken back by itself, and not with what was typed before it
   e.popup = :none
   e.clicked = (time(), (i, 0), 0)
@@ -308,27 +416,77 @@ scrub!(e, found, pos) = begin
   e
 end
 
-"Give the number that the mouse holds the value for where the mouse is now, and write it into its line. The caret stays with its text."
-scrub_to!(e, pos) = begin
-  s = something(state_of(e, Scrubbing).held)
+"Write `new` for the held scrubbed number into its buffer line, keeping the caret with its text."
+scrub_apply!(e, new::AbstractString, steps::Int) = begin
+  st = state_of(e, Scrubbing)
+  s = st.held
+  (s === nothing || !(1 <= s.line <= length(e.buf.lines))) && return e
   b = e.buf
-  steps = scrub_steps(num(pos[1]) - s.x) * (only_held(e, Keys.shft) ? 10 : 1)
-  (steps == s.steps || !(1 <= s.line <= length(b.lines))) && return e
-  new = nudged(s.text, steps)
   caret, anchor = b.caret, b.anchor
-  edit!(b, (s.line, s.lo), (s.line, s.hi), new, typing=true)
-  by = length(new) - (s.hi - s.lo)
-  kept(p) = p[1] == s.line && p[2] >= s.hi ? (p[1], p[2] + by) : p
-  b.caret, b.anchor = kept(caret), kept(anchor)
-  state_of(e, Scrubbing).held = (; s..., hi=s.lo + length(new), steps, moved=true)
+  old = rest(head(b.lines[s.line], s.hi), s.lo)
+  if new != old
+    edit!(b, (s.line, s.lo), (s.line, s.hi), new, typing=true)
+    by = length(new) - (s.hi - s.lo)
+    kept(p) = p[1] == s.line && p[2] >= s.hi ? (p[1], p[2] + by) : p
+    b.caret, b.anchor = kept(caret), kept(anchor)
+  end
+  st.held = (; s..., hi=s.lo + length(new), steps, moved=true)
   e
 end
 
-"What happens in each frame to a number that the mouse holds: when the mouse lets go, the drag ends. A press that never moved was a click, and puts the caret there."
+"Commit any pending deferred scrub preview into the buffer so downstream side effects update."
+scrub_flush!(e) = begin
+  st = get(e.nodes, Scrubbing, nothing)
+  (st === nothing || st.pending === nothing) && return false
+  p = st.pending
+  st.pending = nothing
+  s = st.held
+  (s === nothing || e.buf.version != p.buf_ver || !(1 <= s.line <= length(e.buf.lines))) && return false
+  st.measuring = time()
+  scrub_apply!(e, p.text, p.steps)
+  true
+end
+
+"Give the number that the mouse holds the value for where the mouse is now, and write it into its line (or preview it immediately when deferring slow downstream work). The caret stays with its text."
+scrub_to!(e, pos) = begin
+  st = state_of(e, Scrubbing)
+  s = something(st.held)
+  b = e.buf
+  steps = scrub_steps(num(pos[1]) - s.x) * (only_held(e, Keys.shft) ? 10 : 1)
+  cur_steps = st.pending === nothing ? s.steps : st.pending.steps
+  (steps == cur_steps || !(1 <= s.line <= length(b.lines))) && return e
+  new = nudged(s.text, steps)
+  if st.defer
+    disp = st.pending !== nothing ? st.pending.display : st.display
+    st.pending = (text=new, steps=steps, at=time(), display=disp, buf_ver=b.version)
+    st.held = (; s..., moved=true)
+    redraw_in!(e, 0)
+    return e
+  end
+  st.measuring = time()
+  scrub_apply!(e, new, steps)
+end
+
+"What happens in each frame to a number that the mouse holds: deferred previews flush after a brief pause or when the mouse lets go. A press that never moved was a click, and puts the caret there."
 scrub_tick!(e) = begin
-  s = state_of(e, Scrubbing).held
-  (s === nothing || held(e, Keys.mouse_left)) && return e
-  state_of(e, Scrubbing).held = nothing
+  st = get(e.nodes, Scrubbing, nothing)
+  (st === nothing || st.held === nothing) && return e
+  if held(e, Keys.mouse_left)
+    if st.pending !== nothing
+      wait = scrub_settle(st, e) - (time() - st.pending.at)
+      if wait <= 0
+        scrub_flush!(e)
+      else
+        redraw_in!(e, wait)
+      end
+    end
+    return e
+  end
+  scrub_flush!(e)
+  s = st.held
+  st.held = nothing
+  st.pending = nothing
+  st.defer = false
   b = e.buf
   b.typed = 0.0
   w = window_of(e)
@@ -337,6 +495,23 @@ scrub_tick!(e) = begin
     touch!(e)
   end
   e
+end
+
+"Measure a scrub-triggered downstream frame and switch to deferred preview mode automatically if it exceeds `SCRUB_BUDGET`."
+scrub_measure!(e) = begin
+  st = get(e.nodes, Scrubbing, nothing)
+  (st === nothing || st.measuring == 0.0) && return nothing
+  dt = time() - st.measuring
+  st.measuring = 0.0
+  path = e.buf.path
+  if dt > SCRUB_STALL || (dt > SCRUB_BUDGET && (st.slow_streak += 1) >= 2)
+    st.slow[path] = dt
+    st.held !== nothing && (st.defer = true)
+  elseif dt <= SCRUB_BUDGET
+    st.slow_streak = 0
+    haskey(st.slow, path) && delete!(st.slow, path)
+  end
+  nothing
 end
 
 "The code of each sum in a line of text of the page, in the order of the page"
@@ -367,6 +542,7 @@ a name runs again once the name has a value: see `wanted!`.
 inline_tick!(e) = begin
   b = e.buf
   b.view == :markdown || return e
+  scrub_deferring(e) && return e
   wanted!(e)
   ver = block_names_ver(e)
   key = (:inline_seen, b.path)

@@ -18,6 +18,7 @@
 @use "./blocks/math" => Maths
 @use Colors: RGBA
 @use "./folder_page" own! node!
+@use "./host" scrub_preview preview_shown
 @use "./look" exports...
 @use "./flow" exports...
 @use "./buffer" exports...
@@ -548,6 +549,10 @@ const INLINE_W = 180px   # of a node in a line of text that has no width of its 
 
 "The piece that stands for the inline code of span `s`, on line `i`, in text drawn in `base`"
 inline(e, i::Int, s::Span, base::Face) = begin
+  pv = scrub_preview(e)
+  if pv !== nothing && pv.line == i && s.col <= pv.lo && pv.hi <= s.col + length(s.text)
+    return piece(preview_shown(pv.display, pv.text), s.col, Face(base, color=base.color, highlit=s.highlit), atomic=true, n=length(s.text), words=true)
+  end
   out = made(e, s.text, ordinal(e, i, s))
   n = length(s.text)
   out isa Tuple || return piece(s.text, s.col, base, atomic=true, n=n, node=fit(e, out))

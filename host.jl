@@ -31,7 +31,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        lens_shapes, theirs, right_opened, in_focus, right_view, commit_talk, ask_talk!, page_module,
        detail_view, type_brief, line_rect, declared, detail_wide, sandbox, coloured, show_method!,
        code_blocks, select_all!, add_block!, sources_tick!, from_pick_tick!, page_span, isword,
-       places, run!, as_app, bar_tint, right_panel, side_part, each_selection!, nofile, scrub_tick!,
+       places, run!, as_app, bar_tint, right_panel, side_part, each_selection!, nofile, scrub_tick!, scrubbing, scrub_preview, scrub_deferring, scrub_measure!, preview_shown,
        end_companions!, eased, omni_arc, tabs, tab_at, active_tab, all_tabs, has_tab, tab_paths, clear_tabs!, close_tabs_inside!, preferred_agent!, inline_tick!, unused, is_companion, outline,
        companion_pane, screen_room, palette_click!, show_window!, shown_parts, window!,
        paper_window, todo_box, go_chip!, palette_chips, palette, under_palette, startup_page,
@@ -648,6 +648,21 @@ function nofile end
 
 "What happens in each frame to a number that the mouse holds"
 function scrub_tick! end
+
+"True while the mouse holds a number of the page of `e`"
+function scrubbing end
+
+"Pending deferred scrub preview `(line, lo, hi, text, display)` while dragging, or nothing"
+function scrub_preview end
+
+"True while an active scrub drag is deferring downstream side effects"
+function scrub_deferring end
+
+"Record the duration of a scrub-triggered frame so heavy pages automatically defer during active drags"
+function scrub_measure! end
+
+"Format a scrubbed preview number into its previous display string without evaluating code"
+function preview_shown end
 
 "The reading companions of the window of `e` end with it"
 function end_companions! end

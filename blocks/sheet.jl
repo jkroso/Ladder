@@ -305,7 +305,12 @@ problem(err) = begin
   err isa Meta.ParseError && return "This isn't finished"
   # Printing an error can fail too. A MethodError prints the types of its
   # values, and Units.jl can't print a type like the one `m^2m^2area` makes.
+  # Format MethodError directly to avoid Julia's expensive method-table candidate scan.
   try
+    if err isa MethodError
+      args = err.args isa Tuple ? join(map(a -> string(typeof(a)), err.args), ", ") : ""
+      return brief("MethodError: no method matching $(err.f)($args)")
+    end
     brief(sprint(showerror, err))
   catch
     "This can't be worked out"
@@ -482,7 +487,7 @@ the names of the rows, as they're written.
 After each row, `each` is given the row's place and the names and values that
 the sheet knows then.
 """
-work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod::Union{Nothing,Module}=nothing) = begin
+work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod::Union{Nothing,Module}=nothing, format::Bool=true) = begin
   if mod === nothing
     mod = Module(:Sheet)
     Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits))))
@@ -514,11 +519,12 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
     filter!(p -> p.first != id, named)
     push!(named, id => value)
   end
+  show_val(v, solved=false) = format ? Result(brief(Base.invokelatest(shown, v)), false, solved) : NONE
   result_of(i, name, expr) = begin
     prior === nothing || i > prior.n || return prior.results[i]
     if expr isa Given
       keep!(name, expr.value)
-      return Result(brief(Base.invokelatest(shown, expr.value)), false)
+      return show_val(expr.value)
     end
     isempty(strip(expr)) && return NONE
     try
@@ -528,7 +534,7 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
         wanted = get(pairs, i, 0)
         if wanted == 0
           keep!(name, first)
-          return Result(brief(Base.invokelatest(shown, first)), false)
+          return show_val(first)
         end
         # The value is so many times the value after the ?, which gives it its unit
         unit = first isa Number && iszero(first) ? typeof(first)(1) : first
@@ -556,7 +562,7 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
         s === nothing && return Result("No value here gives the answer below", true)
         value = round(unit * s, sigdigits=12)   # 20m, and not 20.00000000000001m
         keep!(name, value)
-        return Result(brief(Base.invokelatest(shown, value)), false, true)
+        return show_val(value, true)
       end
       if i == over
         # The row is somewhere between its two values
@@ -565,16 +571,16 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
         far = gap isa Real ? Float64(gap) : Float64(getfield(gap, :value))
         value = at == 0 ? lo : at == 1 ? hi : round(lo + gap * at, sigdigits=12)
         keep!(name, value)
-        return Result(brief(Base.invokelatest(shown, value)), false)
+        return show_val(value)
       end
       ex = read(expr, names)
       ex isa Expr && ex.head in (:incomplete, :error) && return Result("This isn't finished", true)
       i in answers && (ex = goal(ex, ids(names))[1])   # the row shows what its own side of the = comes to
       value = run_row(mod, ex)
       keep!(name, value)
-      Result(brief(Base.invokelatest(shown, value)), false)
+      show_val(value)
     catch err
-      Result(problem(err), true)
+      format ? Result(problem(err), true) : Result("", true)
     end
   end
   results = map(enumerate(rows)) do (i, (name, expr))
@@ -748,7 +754,7 @@ cases(rows; given=(), cache=KEPT) = begin
 end
 
 "The value of each name of `rows`, under the name that Julia knows it by: wall_length for \"Wall length\""
-name_values(rows) = work(rows)[2]
+name_values(rows) = work(rows; format=false)[2]
 
 "The names that the expression of row `r` can use: those of the rows above it, and those that the sheet has from outside it"
 known(rows, r::Int, given=()) = unique(String[strip(name) for (name, _) in Iterators.flatten((given, rows[1:r-1])) if !isempty(ident(name))])

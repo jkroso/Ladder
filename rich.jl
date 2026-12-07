@@ -14,6 +14,7 @@
 @use "./blocks/sheet" sheetcells parts shown
 @use "./blocks/spreadsheet" spreadcells
 @use "./blocks/math" => Maths
+@use "./host" scrub_preview
 @use "./look" exports...
 @use "./flow" exports...
 @use "./buffer" exports...
@@ -588,6 +589,8 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i)) = begin
   # What inline code made can change its size, so lines with embedded inline nodes are laid out again each time.
   # Pure-text inline sums only change when the buffer version or `sums_run[]` changes.
   if !raw && occursin(INLINE, text) && !(line.kind in (Kind.code, Kind.fence, Kind.rule))
+    pv = scrub_preview(e)
+    pv !== nothing && pv.line == i && return build()
     spare_flows!(e)
     slot = (:inline_flow, text, line, open, e.buf.path)
     hit = get(e.flows, slot, nothing)
@@ -860,6 +863,8 @@ grid(e, from::Int, to::Int, room=e.width) = begin
     across > e.width ? Grid(g.rows, g.widths, g.heights, g.cells, g.flows, g.head, (e.width - across) / 2, g.values) : g
   end
   has_inline = any(text -> occursin(INLINE, text), @view b.lines[from:to])
+  pv = scrub_preview(e)
+  pv !== nothing && from <= pv.line <= to && return build()
   slot = (:grid, from, room)
   key = (objectid(b), b.version, to, caret, b.plain, open, has_inline ? sums_run[] : 0)
   hit = get(e.flows, slot, nothing)

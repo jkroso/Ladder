@@ -393,9 +393,10 @@ result!(v::ResultBlock, e) = begin
       LAST_RUN[] === current_task() && (LAST_RUN[] = nothing)
     end
   end
-  # A test waits for every run, as it does for the code of a page
-  until = time() + (isfinite(RUN_WAIT[]) ? RESULT_WAIT : Inf)
-  while !istaskdone(v.task) && time() < until
+  # A test waits for every run, as it does for the code of a page; while actively scrubbing, never block the UI thread
+  wait_s = !isfinite(RUN_WAIT[]) ? Inf : scrubbing(e) ? 0.0 : RESULT_WAIT
+  until = time() + wait_s
+  while wait_s > 0 && !istaskdone(v.task) && time() < until
     sleep(0.001)
   end
   finish!(v)

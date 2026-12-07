@@ -14,7 +14,7 @@
 @use "../markdown" Kind words
 @use "./sheet" parts
 @use Colors: RGBA
-@use "../host" editor
+@use "../host" editor scrub_deferring
 @use "../folder_page" own! node!
 @use "../look" exports...
 @use "../flow" exports...
@@ -199,7 +199,7 @@ measure_block!(e, v) = begin
     cached = get(e.flows, (:block_h, v), nothing)
     if cached !== nothing && cached[2] == e.width && cached[3] == e.zoom && cached[4] == theme_shown(e) &&
        cached[5] == e.look && cached[6] == table_reads[] &&
-       (top_y + cached[1] < vis_from || top_y > vis_to)
+       (scrub_deferring(e) || top_y + cached[1] < vis_from || top_y > vis_to)
       return cached[1]::px
     end
   end
