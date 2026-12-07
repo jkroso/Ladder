@@ -14,7 +14,8 @@
 @use "../spelling" misspelt learn!
 @use "../html" html footnotes NOTE escape
 @use "../markdown" Kind classify spans words
-@use "../blocks/sheet" parts shown
+@use "../blocks/sheet" parts shown uses ident
+@use "../blocks/sheet_view" cellflow row_top
 @use "../blocks/spreadsheet" moved
 @use "../merge" follow
 @use Colors: RGBA
@@ -662,16 +663,28 @@ left of that is from the top left of the page's text. A line of a table has
 them in each of its cells. The word is found only where it's a word by itself,
 as ⌘D finds it, so these are the places that ⌘D would select. A place that's
 selected already isn't one of them.
+
+A sheet has them in each of its cells too. When what's selected is a name that
+the sheet knows, like `height` or `wall length`, they're the places where the
+sheet reads that name, whatever their capitals are, as the sheet does: "Height"
+in the name of a row, and `height` in an expression.
 """
 same_word(e) = begin
   b = e.buf
   out = Tuple{Int,Int,Int,Flow,px,px}[]
-  word = selected_word(b)
-  word === nothing && return out
+  lo, hi = selection(b)
+  (lo != hi && lo[1] == hi[1]) || return out
+  text = excerpt(b, lo, hi)
+  word = all(isword, text) ? text : nothing
+  # The name of a row of a sheet can have spaces in it
+  named = text == strip(text) && all(c -> isword(c) || c in (' ', '_'), text) ? ident(text) : ""
+  (word === nothing && isempty(named)) && return out
   taken = [(b.anchor, b.caret); others(b)]
   free(i, from, to) = !any(t -> clash(((i, from), (i, to)), t), taken)
   for it in @view e.layout[e.shown]
     g = it.content
+    # Text and tables have the places only of a word
+    word === nothing && !(g isa Sheet) && continue
     if g isa Flow
       i = it.first
       for (from, to) in places(b.lines[i], word, true)
@@ -684,18 +697,70 @@ same_word(e) = begin
         x, y = cell_origin(g, r, c)
         push!(out, (i, from, to, g.flows[r][c], x, it.top + y))
       end
+    elseif g isa Sheet
+      for (r, i, from, to) in sheet_places(e, it, g, word, named)
+        c = findfirst(cell -> cell.lo <= from && to <= cell.limit, g.cells[r])
+        (c === nothing || !free(i, from, to)) && continue
+        f, x = cellflow(g, r, c)
+        # A wide sheet starts in the margin at the left of the text
+        push!(out, (i, from, to, f, item_room(e, it)[1] + x, it.top + row_top(g, r)))
+      end
     end
   end
   out
 end
 
-"Draw a line round each of the other places that have the word that's selected. The page's text is at `ui`."
+"""
+The places in the sheet `g`, the item `it`, that have what's selected: its
+row, its line, and its columns. When `named`, the name that Julia knows the
+selection by, is a name of the sheet, they're the places where the sheet reads
+it. Else they're the places where `word` is a word by itself, or none when
+`word` is nothing.
+"""
+sheet_places(e, it, g::Sheet, word, named) = begin
+  b = e.buf
+  out = Tuple{Int,Int,Int,Int}[]
+  # The names that the sheet has: its rows' and those that it has from the parts of the page over it. A row can
+  # also write a name as Julia knows it, like wall_length for "Wall length".
+  names = String[strip(name) for name in Iterators.flatten(((first(parts(b.lines[i])) for i in g.rows), first.(sheet_given(e, it.first))))]
+  names = unique!(filter!(!isempty, [names; ident.(names)]))
+  known = !isempty(named) && any(n -> ident(n) == named, names)
+  (known || word !== nothing) || return out
+  for (r, i) in enumerate(g.rows)
+    found = known ? [(lo, hi) for (lo, hi, n) in uses(b.lines[i], names) if ident(n) == named] : places(b.lines[i], word, true)
+    append!(out, ((r, i, lo, hi) for (lo, hi) in found))
+  end
+  out
+end
+
+"""
+Draw a line round each of the other places that have the word that's selected.
+The page's text is at `ui`. A name in a sheet's expression is a chip with round
+ends, and the line goes round the chip.
+"""
 outline_same_word(ctx, e, ui) = begin
   line = tint(colours.select, 0.8)
-  for (_, from, to, f, x, y) in same_word(e), (x1, x2, top, high) in stretches(f, from, to)
-    tall = num(f.size) * 1.35
-    round_box(ctx, num(ui.left + x + x1) - 1.5, num(ui.top + y + top) + (num(high) - tall) / 2, num(x2 - x1) + 3, tall, 3.0, line=line)
+  for (i, from, to, f, x, y) in same_word(e)
+    chip = item(e, i).content isa Sheet ? chip_at(f, from, to) : nothing
+    if chip !== nothing
+      seg, top, high = chip
+      tall = num(f.size) * 1.45 + 3   # as tall as the chip that `sheetseg` draws, and the line just outside it
+      round_box(ctx, num(ui.left + x + seg.x) - 1.5, num(ui.top + y + top) + (num(high) - tall) / 2, num(seg.w) + 3, tall, tall / 2, line=line)
+      continue
+    end
+    for (x1, x2, top, high) in stretches(f, from, to)
+      tall = num(f.size) * 1.35
+      round_box(ctx, num(ui.left + x + x1) - 1.5, num(ui.top + y + top) + (num(high) - tall) / 2, num(x2 - x1) + 3, tall, 3.0, line=line)
+    end
   end
+end
+
+"The chip of `f` that is columns `from` to `to`, with the top and the height of its line, or nothing"
+chip_at(f::Flow, from, to) = begin
+  for (k, vl) in enumerate(f.lines), seg in vl.segs
+    seg.face.chip && seg.col == from && seg.col + seg.n == to && return (seg, line_top(f, k), vl.high)
+  end
+  nothing
 end
 
 "What the item at `k` of the spelling part of the page's menu does. `fixes` are the words it offers for the wrong word at `wrong`."

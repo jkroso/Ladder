@@ -100,3 +100,44 @@ end
   inside = [y for (i, _, _, _, _, y) in K.same_word(e) if i == 13]
   @test length(inside) == 1 && table.top < inside[1] < table.top + table.tall
 end
+
+const sheet_page = joinpath(dir, "wall.md")
+write(sheet_page, """
+# Wall
+
+```sheet
+Wall length = 16m
+Height = 2.4m
+Area = wall length * height
+Twice = Area * 2 + max(height, 1m)
+Spare = wall_length - 1m
+```
+
+Height in words.
+""")
+
+@testset "in a sheet, the places that read the name that's selected" begin
+  e, w = open!(sheet_page)
+  b = e.buf
+  col(i, text) = (r = findfirst(text, b.lines[i]); length(b.lines[i], 1, first(r)) - 1)
+  pick!(i, text) = (lo = col(i, text); select!(e, w, (i, lo), (i, lo + length(text))))
+  @test K.item(e, 6).content isa K.Sheet
+  # `height` in the expression of Area: the name of the row Height, whatever its capitals, and `height` in Twice.
+  # Not the "Height" of the paragraph, which isn't in the sheet.
+  pick!(6, "height")
+  @test outlined(e) == [(5, 0, 6), (7, col(7, "height"), col(7, "height") + 6)]
+  shot(w, "sheet")
+  # A name with a space in it, and the same name as Julia knows it
+  pick!(6, "wall length")
+  @test outlined(e) == [(4, 0, 11), (8, 8, 19)]
+  # The name of a row, selected in its own cell
+  pick!(6, "Area")
+  @test outlined(e) == [(7, 8, 12)]
+  # What isn't a name of the sheet is found where it's a word by itself, as in a code block
+  pick!(7, "1m")
+  @test outlined(e) == [(8, col(8, "1m"), col(8, "1m") + 2)]
+  # The lines round the places are inside the sheet
+  sheet = K.item(e, 6)
+  pick!(6, "height")
+  @test all(y -> sheet.top < y < sheet.top + sheet.tall, [y for (_, _, _, _, _, y) in K.same_word(e)])
+end
