@@ -474,6 +474,13 @@ const RUN_ROW = Base.ScopedValues.ScopedValue{Any}(Core.eval)
 "Run the code `ex` of a row in the module `mod` of the sheet: see `RUN_ROW`"
 run_row(mod::Module, ex) = RUN_ROW[](mod, ex)
 
+"A new module for the code of a sheet's rows, with the units"
+sheet_module() = begin
+  mod = Module(:Sheet)
+  Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits))))
+  mod
+end
+
 """
 Work out every row of a sheet, from the top. `rows` holds the name and the
 expression of each one. A row that goes wrong says so, and the rows after it
@@ -489,8 +496,7 @@ the sheet knows then.
 """
 work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod::Union{Nothing,Module}=nothing, format::Bool=true) = begin
   if mod === nothing
-    mod = Module(:Sheet)
-    Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits))))
+    mod = sheet_module()
   end
   read(expr, names) = converting(Meta.parse(rewrite(expr, names)))
   ids(names) = Set(Symbol(ident(n)) for n in names)
@@ -736,8 +742,7 @@ cases(rows; given=(), cache=KEPT) = begin
   kept(cache, (:cases, all)) do
     prior = begun(all, over, cache)
     # Reuse one Sheet module across all range steps to avoid n+1 Module allocations and world-age bumps
-    shared_mod = Module(:Sheet)
-    Core.eval(shared_mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits))))
+    shared_mod = sheet_module()
     first, _, far = work(all; over, prior, mod=shared_mod)
     (far === nothing || first[over].failed) && return nothing
     n = steps(far)
@@ -783,4 +788,29 @@ properties_at(rows, r::Int, path; given=(), cache=KEPT) = begin
   end
 end
 
-export SHEET, Result, Given, sheetcells, parts, ident, uses, tally, known, name_values, ident, number_at, nudged, cases, properties_at
+"""
+Run `code`, a part of the expression of row `r` of a sheet, in the module
+`mod` as the row runs, and give what it comes to. It can use the name of each
+row over row `r`, as it's written, with the value that the row has there.
+`rows` and `given` are as `tally` has them. A part that says what a row must
+come to, like `ceil(tins) = 3`, gives what its left side comes to, as the row
+shows.
+"""
+run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
+  given = needed(collect(given), rows)
+  all = Tuple{String,Any}[given..., rows...]
+  # What the sheet knows after the row over row `r`. The rows under it run too, since a row over them that the
+  # sheet works out backwards needs them for its value.
+  k = length(given) + r - 1
+  named = Pair{String,Any}[]
+  work(all; over=range_row(all, length(given)), format=false, each=(i, now, _) -> i == k && (named = copy(now)))
+  assign!(mod, [Symbol(id) => value for (id, value) in named])
+  names = known(rows, r, given)
+  ex = converting(Meta.parse(rewrite(code, names)))
+  ex isa Expr && ex.head in (:incomplete, :error) && error("This isn't finished")
+  g = goal(ex, Set(Symbol(ident(n)) for n in names))
+  run_row(mod, g === nothing ? ex : g[1])
+end
+
+export SHEET, Result, Given, sheetcells, parts, ident, uses, tally, known, name_values, ident, number_at, nudged, cases, properties_at,
+       sheet_module, run_in_row

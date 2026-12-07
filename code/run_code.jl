@@ -12,6 +12,11 @@
 # it runs what's selected. The box is under that code, so it covers none of
 # it, and it goes when the caret leaves the sum. See `run_sum_here!`.
 #
+# So does the expression of a row of a sheet, with ⌘Return. What's selected
+# runs as the row does: it can use the names of the rows over it, as they're
+# written, with the values that they have there. Its box is to the right of
+# what ran, on the same line. See `run_sheet_here!`.
+#
 # In a Julia file, the command Run All (⌘⇧P) runs every expression of the
 # file, from the top, and shows what each one comes to. An expression that
 # fails doesn't stop the ones under it, so every result shows. Then the first
@@ -68,7 +73,7 @@
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "./highlight" tokens
-@use "../blocks/sheet" parts units shown
+@use "../blocks/sheet" parts units shown sheetcells sheet_module run_in_row SHEET
 @use "../agent/for_agents" on_main
 @use Colors: RGBA
 @use "../base" exports...
@@ -90,6 +95,7 @@ export OUTCOME_GAP, OUTCOME_LINES, OUTCOME_COLS, OUTCOME_NODE_W, OUTCOME_EDGE, M
        find_members, has_members, brief_text, member_lines, unfolded, printed_rest, member_cols,
        outcome_line, outcome_wide, outcomes, outcome!, SPIN_TURN, SPIN_FRAME, CodeRun, run_pieces!,
        run_piece, run_tick!, came_back!, run_here!, sum_code_at, run_sum_here!, in_its_sum,
+       sheet_code_at, run_sheet_here!, in_its_row,
        sum_box_place, run_all!, bring_failed!, follow_outcomes!, forget_outcomes!, outcome_over,
        value_row, isvalue, members_view, Spinner, inside_corner, CodeRuns, made_workspace
 
@@ -539,7 +545,7 @@ Run the code on the lines `r` of the page, and show what it comes to after the
 last of them. `code` is the part of those lines that runs. It gives the
 outcome, which waits for the code when the code takes longer than `RUN_WAIT`.
 """
-outcome!(e, r::UnitRange{Int}, code::String=join(e.buf.lines[r], "\n")) = only(run_pieces!(e, [r], [code]))
+outcome!(e, r::UnitRange{Int}, code::String=join(e.buf.lines[r], "\n"); kw...) = only(run_pieces!(e, [r], [code]; kw...))
 
 "How many seconds the ring of a spinner takes to go round once, and how often it moves"
 const SPIN_TURN = 0.9
@@ -579,11 +585,14 @@ The code runs in a thread of its own, so the window goes on drawing while it
 runs, and the box of each piece shows at once. Code that comes back within
 `RUN_WAIT` seconds shows what it came to straight away, as if the window had
 waited for it. A box whose code takes longer shows a spinner until then.
+
+The code runs in the module `m`, which is the page's own when it's nothing,
+and `run(m, code, path)` runs it: see `run_in`. A sheet gives its own of both.
 """
-run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=nothing) = begin
+run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=nothing, m=nothing, run=run_in) = begin
   b = e.buf
   path, dir = run_place(e)
-  m = in_folder(() -> workspace(e), dir)
+  m === nothing && (m = in_folder(() -> workspace(e), dir))
   isempty(b.path) || (PAGE_WINDOWS[page_key(b.path)] = e)
   # A UI node shows as itself on a page. In a file of code, it's a value like any other.
   nodes = b.view != :code
@@ -604,7 +613,7 @@ run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=noth
     prev === nothing || try wait(prev) catch end
     try
       for (k, code) in enumerate(codes)
-        piece = Base.invokelatest(run_piece, k, code, m, path, dir, nodes)
+        piece = Base.invokelatest(run_piece, k, code, m, path, dir, nodes, run)
         put!(came, piece)
         piece.failed && stop && break
       end
@@ -622,16 +631,16 @@ run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=noth
 end
 
 """
-Run `code`, piece `k` of a run, in the module `m`, as the file at `path` and in
-the folder `dir`. It gives what the outcome of the piece shows: the value, the
+Run `code`, piece `k` of a run, in the module `m` with `run`, as the file at
+`path` and in the folder `dir`. It gives what the outcome of the piece shows: the value, the
 text that the code printed, true when the code failed, the world that it ran
 in, and the value as text. With `nodes`, a UI node shows as itself, and its
 text is its type's name. The text is made here, straight after the code runs,
 so a piece after it that changes the value doesn't change what it shows.
 """
-run_piece(k, code, m, path, dir, nodes) = begin
+run_piece(k, code, m, path, dir, nodes, run=run_in) = begin
   world = Base.get_world_counter()
-  value, printed, failed = with_printed(() -> in_folder(() -> Base.invokelatest(run_in, m, code, path), dir))
+  value, printed, failed = with_printed(() -> in_folder(() -> Base.invokelatest(run, m, code, path), dir))
   # Code that ends with a semicolon shows no value, as it does at Julia's prompt
   shows = !failed && endswith(rstrip(code), ';') ? nothing : value
   node = whole = wrong = false
@@ -713,15 +722,16 @@ end
 
 """
 Run the code that the caret is in, for ⌘Return and ⇧Return. It's false when
-the caret isn't in a `julia` code block or in the code of a sum, so the key
-does what it does in other places. With `step`, the caret goes on to the next
-expression.
+the caret isn't in a `julia` code block, in the code of a sum, or in the
+expression of a row of a sheet, so the key does what it does in other places.
+With `step`, the caret goes on to the next expression. ⇧Return in a sheet
+starts a row, as Return does, so it runs no code there.
 """
 run_here!(e; step=false) = begin
   b = e.buf
   (caretless(b) || readonly(b)) && return false
   found = julia_code(b, b.caret[1])
-  (found !== nothing && julia_code(b, b.anchor[1]) == found) || return run_sum_here!(e)
+  (found !== nothing && julia_code(b, b.anchor[1]) == found) || return run_sum_here!(e) || (!step && run_sheet_here!(e))
   from, to = found
   lo, hi = minmax(b.caret, b.anchor)
   if lo != hi
@@ -795,6 +805,50 @@ run_sum_here!(e) = begin
 end
 
 """
+The expression of the row of a sheet that the place `p` is in: its line, and
+its cell. It's nothing when `p` isn't in the expression of a row of a sheet.
+"""
+sheet_code_at(b::Buffer, (i, col)::Pos) = begin
+  (b.view == :markdown && 1 <= i <= length(b.lines)) || return nothing
+  k = kinds(b)[i]
+  (k.kind == Kind.code && k.lang == SHEET) || return nothing
+  c = sheetcells(b.lines[i])[end]
+  within(c, col) ? (i, c) : nothing
+end
+
+"""
+Run the expression of the row of a sheet that the caret is in, for ⌘Return,
+or the part of it that's selected, like `1 - tax_rate`. It runs as the row
+does: it can use the names of the rows over it, as they're written, with the
+values that they have there, and the units. What it comes to shows in a box
+to the right of that code, on the line where the code ends. A box that has no
+room there goes under the code, as the box of a sum does. It's false when the
+caret isn't in the expression of a row of a sheet.
+"""
+run_sheet_here!(e) = begin
+  b = e.buf
+  foreign(b.path) && return false   # an email runs no code
+  at = sheet_code_at(b, b.caret)
+  (at !== nothing && sheet_code_at(b, b.anchor) == at) || return false
+  i, c = at
+  lo, hi = selecting(b) ? minmax(b.caret[2], b.anchor[2]) : (c.lo, c.hi)
+  code = excerpt(b, (i, lo), (i, hi))
+  if !isempty(strip(code))
+    s, t = codeblock(b, i)
+    rows = [parts(b.lines[k]) for k in s+1:t-1]
+    given = sheet_given(e, s)
+    # A page from a site that you don't trust runs it in its sandbox, as it does the sheet's rows
+    o = sheet_work(() -> outcome!(e, i:i, code; m=sheet_module(), run=(m, code, _) -> run_in_row(m, code, rows, i - s; given)), e)
+    o.cols = (lo, hi)
+  end
+  touch!(e)
+  true
+end
+
+"True while the caret is in the expression of the row of a sheet that the outcome `o` is of"
+in_its_row(b::Buffer, o::Outcome) = (at = sheet_code_at(b, b.caret); at !== nothing && at[1] == o.first)
+
+"""
 True while the caret is in the sum whose code the outcome `o` is of, so the sum
 shows its code: as plain text, from its ! to after its last `, and as rich
 text, in its code. A sum that shows its value has no box under it.
@@ -807,11 +861,16 @@ in_its_sum(b::Buffer, o::Outcome) = begin
 end
 
 """
-Where the box of `o`, an outcome of the code of a sum, goes: under the code
-that ran, from the left of it, or from the left of the screen line that the
-code ends on when the code wraps. It gives the left and the top of the box,
-and the left of that screen line, from the top left of the page's text. It's
-nothing when the line isn't laid out as text, or as a cell of a table.
+Where the box of `o`, an outcome of the code of a sum or of part of the
+expression of a row of a sheet, can go, from the top left of the page's text.
+It's nothing when the line isn't laid out as text, as a cell of a table or as
+a row of a sheet.
+
+- `left` and `top`: under the code that ran, from the left of it, or from the
+  left of the screen line that the code ends on when the code wraps
+- `line`: the left of that screen line
+- `right`, `row` and `high`: the end of the code, and the top and the height
+  of that screen line, for a box to the right of the code
 """
 sum_box_place(e, o::Outcome) = begin
   lo, hi = o.cols
@@ -822,6 +881,10 @@ sum_box_place(e, o::Outcome) = begin
   elseif g isa Grid && (at = gridcell(g, (o.first, lo))) !== nothing
     cx, cy = cell_origin(g, at...)
     f, x, y = g.flows[at[1]][at[2]], cx, it.top + cy
+  elseif g isa Sheet && (r = findfirst(==(o.first), g.rows)) !== nothing
+    f, dx = cellflow(g, r, length(g.cells[r]))
+    # A wide sheet starts in the margin at the left of the text
+    x, y = item_room(e, it)[1] + dx, it.top + row_top(g, r)
   else
     return nothing
   end
@@ -829,7 +892,8 @@ sum_box_place(e, o::Outcome) = begin
   k1, x1 = spot(f, lo)
   k2, _ = spot(f, max(lo, hi - 1))   # the screen line of the last character, as the end of a line is the start of the next
   vl = f.lines[k2]
-  (left=x + (k1 == k2 ? x1 : vl.x), top=y + line_top(f, k2) + vl.high, line=x + vl.x)
+  row = y + line_top(f, k2)
+  (left=x + (k1 == k2 ? x1 : vl.x), top=row + vl.high, line=x + vl.x, right=x + xcol(vl, hi), row=row, high=vl.high)
 end
 
 """
@@ -879,8 +943,9 @@ follow_outcomes!(e) = begin
     i = at(o.first) ? o.first : o.first + n - o.total
     at(i) || return false
     o.first, o.last, o.total = i, i + length(o.code) - 1, n
-    # The box of a sum's code goes when the caret leaves the sum, which then shows its value
-    o.cols === nothing || in_its_sum(b, o)
+    # The box of a sum's code goes when the caret leaves the sum, which then shows its value. The box of part of
+    # a sheet's expression goes when the caret leaves the expression, as it would cover the rows under it.
+    o.cols === nothing || in_its_sum(b, o) || in_its_row(b, o)
   end
 end
 
@@ -923,11 +988,15 @@ outcome_over(e) = begin
       top = y0 + it.top + line_top(f, length(f.lines)) + (vl.high - high) / 2
       under = (x0 + vl.x, top + vl.high)
     else
-      # The box of a sum's code is under that code, and so over none of it
+      # The box of a sum's code is under that code, and so over none of it, as the sum shows its code only while the
+      # caret is in it. The box of part of a sheet's expression is to the right of that part, on its line.
       p = sum_box_place(e, o)
       p === nothing && continue
       left, top = x0 + p.left, y0 + p.top + 2px
       under = (x0 + p.line, top)
+      if sheet_code_at(e.buf, (o.first, o.cols[1])) !== nothing
+        left, top = x0 + p.right + OUTCOME_GAP, y0 + p.row + (p.high - high) / 2
+      end
     end
     # While its code is down a level, the box shows the code of what ran, and not its value
     o.low = code_view(e, o)

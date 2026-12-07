@@ -335,6 +335,8 @@ Tins = ceil(litres / 4litre)
 
 Click a cell and type. Tab goes to the next cell and Return starts a row. To see the sheet as lines of code, hold ⌥ and click it.
 
+To see what part of an expression comes to, select it, like `litres / 4litre` in the row Tins, and press ⌘Return. A box to the right of what you selected shows its value, as it does for a `julia` block. The part runs as its row does, so each name has the value of the row that gives it. With nothing selected, ⌘Return runs the whole expression. The box goes when the caret leaves the expression.
+
 A row that is one number, like the wall's length, changes with a drag. Put the mouse on the `12m` at the right end of its row, and drag to the right or to the left. The rows under it follow while the mouse moves. Near where the drag starts, each step of the number is small. The further the mouse goes, the faster the steps come, so a long drag makes a big change. Hold ⇧ to make each step ten times as big.
 
 The keyboard can do the same to any number in the page. Put the caret in the number, or at either end of it, and press ⌃↑ to make it a step bigger or ⌃↓ to make it a step smaller. A step is one of its last digit, so 12 goes to 13 and 2.40 to 2.41. The unit stays as it is, so the caret can be after the m of 12m. The same keys change true to false, and false to true. Any other word gets capitals: ⌃↑ makes word into Word, then WORD, and ⌃↓ takes it back down. One ⌘Z takes back all the presses that came one after another.
