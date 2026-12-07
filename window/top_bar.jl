@@ -53,15 +53,15 @@ bar_tint(e) = begin
   v = get(e.nodes, (:html, e.buf.path), nothing)
   (v isa HTMLPage && v.browser !== nothing) || return nothing
   b = v.browser
-  p, s = b.view.page, Browsers.scrolled(b)
+  p, s, g = b.view.page, Browsers.scrolled(b), Browsers.visual_gen(b)
   p === nothing && return nothing
-  # The bar asks more than once in each frame, so the colour is kept until the page is laid out again or scrolls
+  # The bar asks more than once in each frame, so the colour is kept until the page is laid out again, composited or scrolls
   bar = state_of(e, BarTint)
   was = bar.tint
-  was !== nothing && was[1] === p && was[2] == s && return was[3]
+  was !== nothing && was[1] === p && was[2] == s && was[3] == g && return was[4]
   c = Browsers.tint(b)
   tint = c === nothing ? nothing : RGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255)
-  bar.tint = (p, s, tint)
+  bar.tint = (p, s, g, tint)
   tint
 end
 
@@ -82,13 +82,18 @@ page_side(e, top=nothing, bottom=top) = begin
   v = get(e.nodes, (:html, e.buf.path), nothing)
   (v isa HTMLPage && v.browser !== nothing) || return nothing
   b = v.browser
-  # It's asked more than once in each frame, so the colour is kept until the page is laid out again or scrolls
-  key = (b.view.page, Browsers.scrolled(b), top, bottom)
+  view = top === nothing ? nothing : rect(b)
+  # Before the browser has been laid out in this window, fall back without caching a stale colour
+  top !== nothing && view === nothing && return parse(RGB{Float64}, Browsers.under(b))
+  vtop = view === nothing ? nothing : view.top
+  from = view === nothing ? 0.0 : clamp(num(top - view.top), 0.0, num(view.height))
+  to = view === nothing ? 0.0 : clamp(num(bottom - view.top), from, num(view.height))
+  # It's asked more than once in each frame, so the colour is kept until the page is laid out again, composited or scrolls
+  key = (b.view.page, Browsers.scrolled(b), vtop, from, to, Browsers.visual_gen(b))
   side = state_of(e, SideTint)
   was = side.tint
-  was !== nothing && was[1] === key[1] && was[2:4] == key[2:4] && return was[5]
-  view = top === nothing ? nothing : rect(b)
-  c = view === nothing ? nothing : Browsers.side_colour(b, max(0.0, num(top - view.top)), max(0.0, num(bottom - view.top)))
+  was !== nothing && was[1] === key[1] && was[2:6] == key[2:6] && return was[7]
+  c = view === nothing ? nothing : Browsers.side_colour(b, from, to)
   tint = c === nothing ? parse(RGB{Float64}, Browsers.under(b)) : RGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255)
   side.tint = (key..., tint)
   tint

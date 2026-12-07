@@ -748,6 +748,11 @@ draw(ctx, size, ui::ConcreteRect, c::TabCutout) = begin
     Skia.sk_path_close(p)
   end
   paint_path(shape, ctx, joined_colour(c.e), fill=true)
+  # If the page's layout/compositing changed the side colour after the sidebar was described, redraw once so the tab's ink matches
+  if !agent_shows(c.e)
+    side = tab_side(c.e)
+    side !== nothing && side != TAB_COLOURS.bg && redraw_in!(c.e, 0)
+  end
   nothing
 end
 

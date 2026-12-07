@@ -7,7 +7,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
+@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse onscroll
 @use "github.com/jkroso/UI.jl" rect popups frame save_png hittest
 @use GeometryBasics: Vec2
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
@@ -34,6 +34,20 @@ const plain = file("plain.html", "<title>Plain</title><body style='margin:0'><p>
 const notes = file("notes.md", "# Notes\n\nSome words.\n")
 # A dark page
 const dark = file("dark.html", "<title>Dark</title><body style='margin:0;background:rgb(24,24,28);color:white'><p>Words</p></body>")
+# Sections whose left edge uses an SVG grid and an invisible gradient overlay, as github.com does
+const sections = file("sections.html", """<!DOCTYPE html><title>Sections</title>
+  <body style="margin:0;background:#ffffff">
+  <div style="height:300px;background:#ffffff">Top</div>
+  <div style="position:relative;height:400px">
+    <svg width="1000" height="400" viewBox="0 0 1000 400" style="display:block">
+      <rect width="1000" height="400" fill="#f2f5f3"/>
+      <path d="M0 20 H1000 M0 40 H1000 M0 60 H1000 M0 80 H1000 M0 100 H1000 M0 120 H1000 M0 140 H1000 M0 160 H1000 M0 180 H1000 M0 200 H1000" stroke="#dfe5e1" stroke-width="1"/>
+    </svg>
+  </div>
+  <div style="position:relative;height:400px;background:rgb(20,40,70)">
+    <div style="position:absolute;inset:0;width:64px;opacity:0;background:linear-gradient(to right, white, transparent)"></div>
+  </div>
+  <div style="height:2000px;background:#ffffff">End</div></body>""")
 
 const e = K.build_editor(site)
 const w = Window(e, size=(1000px, 800px))
@@ -93,6 +107,17 @@ const BAR_SPOT = (680, 3)
   @test Paint.side_colour(list((fill(300, 0, 200, 800, 0xff000000),)), 0, 10, 60) == 0xffffffff
   # What's fixed in the view stays beside it as the page scrolls
   @test Paint.side_colour(list((Paint.Pin(), head, Paint.Unpin())), 500, 10, 60) == 0xff142846
+  # An invisible (opacity: 0) gradient overlay doesn't hide the colour under it
+  grad_h = Paint.Backing(0, 0, wide, 80, Paint.SQUARE, Paint.Blend(:linear, false, 90.0, 0.5, 0.5, "", UInt32[0xff142846, 0xffffffff], Any[nothing, nothing]), 0, 0, wide, 80, (:no_repeat, :no_repeat), 0, 0, 16.0, C_NULL)
+  @test Paint.side_colour(list((head, Paint.Layer(0.0, :normal, Paint.Effect[], nothing), grad_h, Paint.Unlayer())), 0, 10, 60) == 0xff142846
+  @test Paint.edge_colour(list((head, Paint.Layer(0.0, :normal, Paint.Effect[], nothing), grad_h, Paint.Unlayer())), 0) == 0xff142846
+  # A horizontal gradient has one colour down its left edge; a strong vertical rainbow has none
+  @test Paint.side_colour(list((grad_h,)), 0, 10, 60) == 0xff142846
+  grad_v = Paint.Backing(0, 0, wide, 80, Paint.SQUARE, Paint.Blend(:linear, false, 180.0, 0.5, 0.5, "", UInt32[0xffff0000, 0xff0000ff], Any[nothing, nothing]), 0, 0, wide, 80, (:no_repeat, :no_repeat), 0, 0, 16.0, C_NULL)
+  @test Paint.side_colour(list((grad_v,)), 0, 10, 60) === nothing
+  # A sticky section stays beside the tab while scrolled within its containing block
+  stick = Paint.Stick(0.0, 80.0, 0.0, NaN, 0.0, 600.0)
+  @test Paint.side_colour(list((stick, head, Paint.Unstick())), 300, 10, 60) == 0xff142846
 end
 
 @testset "the bar takes the colour of the page's top" begin
@@ -163,6 +188,20 @@ end
   settle()
   sleep(K.SLIDE_TIME); frames()   # the cutout slides to the new tab
   @test near(tab_colour(), (24, 24, 28)) && K.TAB_COLOURS.ink == K.NIGHT.ink
+  # SVG-backed grid sections and sections under opacity:0 overlays update the tab as the wheel scrolls
+  K.open!(e, sections)
+  frames()
+  settle()
+  sleep(K.SLIDE_TIME); frames()
+  @test near(tab_colour(), (255, 255, 255))
+  br = rect(browser())
+  w.mouse = typeof(w.mouse)(br.left + 100px, br.top + 100px)
+  onscroll(w, Vec2{px}(0px, -12px))   # scroll 360px into the SVG grid section
+  settle()
+  @test near(tab_colour(), (242, 245, 243)) && K.TAB_COLOURS.ink == K.colours.ink
+  onscroll(w, Vec2{px}(0px, -14px))   # scroll another 420px (780px total) into the dark section under opacity:0 gradient
+  settle()
+  @test near(tab_colour(), (20, 40, 70)) && K.TAB_COLOURS.ink == K.NIGHT.ink
   # A Markdown page's tab has the window's colour
   K.open!(e, notes)
   frames(); sleep(K.SLIDE_TIME); frames()
