@@ -2,7 +2,8 @@
 # the text, unless a line `%%wide%%` is just above it. Then its names go in the
 # margin at the left of the text, the line between the names and the
 # expressions is at the text's left edge, and the expressions get the room that
-# the names had. The sheet's right edge stays at the text's right edge. A
+# the names had. The sheet's right edge stays at the text's right edge, and
+# what its rows come to goes in the margin at the right, after that edge. A
 # button beside a sheet puts that line in or takes it out, as it does beside a
 # table. See `sheetgrid` and page/wide_table.jl. Run them with
 # `julia -O0 --project=. test/wide_sheet_test.jl`. They use a window that isn't
@@ -12,6 +13,7 @@
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window Keys
 @use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/draw" _cursor_shape
 @use "./drive" drive
 
 const dir = mktempdir()
@@ -62,6 +64,18 @@ divider(s) = s.left + 1px + s.name_w + 2K.SHEET_X
 "The box of the sheet's block in the window"
 sheet_box(e) = rect(only(c for c in K.node!(K.Document, e, :document).children if c isa K.SheetBlock))
 
+"The button beside a table or a sheet, which shows while the mouse is over it"
+wide_button(e) = K.node!(() -> K.WideButton(), e, :wide_table)
+
+"The mouse's shape in the window `w`, as the nodes under it say"
+shown_cursor(w) = get(_cursor_shape, objectid(w), :arrow)
+
+"A place on what row `r` of the sheet comes to, a little in from the left end of its chip"
+on_result(e, r) = begin
+  s, it = laid(e), K.item(e, opens(e))
+  (K.num(e.origin[1] + s.left + K.result_x(s, r, K.item_room(e, it)[2])) + 4, K.num(e.origin[2] + it.top + K.row_top(s, r)) + 8)
+end
+
 @testset "a sheet is as wide as the page's text, though the window has room" begin
   e, w = window(SHEET; name="plain.md")
   @test e.width < K.text_room(e)
@@ -80,16 +94,51 @@ end
   # The names stick out left of the text, as far as the line after them
   @test s.left < 0px
   @test isapprox(K.num(divider(s)), 0, atol=0.01)
-  # The block is drawn from there to the right edge of the text
+  # The block is drawn from there to past the results, which are in the margin at the right of the text
   r = sheet_box(e)
   @test isapprox(K.num(r.left), K.num(e.origin[1] + s.left), atol=0.5)
-  @test isapprox(K.num(r.left + r.width), K.num(e.origin[1] + e.width), atol=0.5)
+  @test s.right > 0px && isapprox(K.num(r.left + r.width), K.num(e.origin[1] + e.width + s.right), atol=0.5)
   # The expressions have the room that the names had, so the long ones take fewer lines
   @test sum(f -> length(f.lines), s.exprs) < sum(f -> length(f.lines), laid(plain).exprs)
   # The line %%wide%% takes no room, so the sheet's top is where it was
   @test K.item(e, opens(e)).top == K.item(plain, opens(plain)).top
   # The text above and below keeps the page's width
   @test K.item(e, findfirst(==("Text above the sheet."), e.buf.lines)).content isa K.Flow
+end
+
+@testset "a wide sheet's results are in the margin at the right, after the sheet's right edge" begin
+  e, w = window(replace(WIDE, "```\n\nText below" => "Broken = height +\n```\n\nText below"; count=1); name="results.md")
+  shot(w, "wide sheet results")
+  s = laid(e)
+  @test s.right > 0px
+  # Each result starts past the text's right edge, which is the sheet's right edge
+  wide = K.item_room(e, K.item(e, opens(e)))[2]
+  @test all(r -> s.left + K.result_x(s, r, wide) == e.width + K.SHEET_X, eachindex(s.rows))
+  # The sheet's block takes in the results, so they take the mouse
+  r = sheet_box(e)
+  @test isapprox(K.num(r.left + r.width), K.num(e.origin[1] + e.width + s.right), atol=0.5)
+  @test e.spill >= s.right
+  # A press on a result takes hold of its number, as it does in a sheet that's as wide as the text
+  i = findfirst(==("Height = 120mm"), e.buf.lines)
+  at(w, on_result(e, 1))
+  @test shown_cursor(w) == :resize_x
+  found = K.scrub_at(e, w.mouse)
+  @test found !== nothing && found[1] == i && e.buf.lines[i][found[2]+1:found[3]] == "120"
+  # The ! of a row that went wrong says what went wrong while the mouse is over it
+  bad = findfirst(==("Broken = height +"), e.buf.lines) - opens(e)
+  @test s.results[bad].failed
+  at(w, on_result(e, bad))
+  @test hittest(w) isa K.Trouble
+  # Over a result, the page has the button that lets the sheet be wider, past the results
+  found = K.wide_table(e)
+  @test found !== nothing && found[1].first == opens(e)
+  b = rect(wide_button(e))
+  @test isapprox(K.num(b.left), K.num(e.origin[1] + e.width + s.right + K.FILL_GAP), atol=0.5)
+  # A click on a result that has no number to take hold of puts the caret at the end of its row's expression
+  at(w, on_result(e, 5))
+  @test K.scrub_at(e, w.mouse) === nothing
+  click(w, on_result(e, 5))
+  @test e.buf.caret == (opens(e) + 5, length(e.buf.lines[opens(e) + 5]))
 end
 
 @testset "a click on a name in the margin puts the caret in that name" begin
@@ -101,7 +150,7 @@ end
   # That point is left of the page's text
   @test spot[1] < K.num(e.origin[1])
   at(w, spot)
-  @test cursor(hittest(w)) == :ibeam
+  @test shown_cursor(w) == :ibeam
   click(w, spot)
   @test e.buf.caret[1] == s.rows[r] && e.buf.caret[2] < length("Thickness")
   shot(w, "wide sheet caret")
@@ -113,7 +162,7 @@ end
 @testset "with no room beside the text, a wide sheet keeps the page's width" begin
   e, w = window(WIDE; size=(800px, 700px), name="narrow.md")
   @test e.width == K.text_room(e)
-  @test laid(e).left == 0px
+  @test laid(e).left == 0px && laid(e).right == 0px
   # The window grows, and the names go into the margin
   w.size = typeof(w.size)(1800px, 700px)
   frames(w)
@@ -126,10 +175,11 @@ end
   margin = (K.text_room(e) - e.width) / 2
   @test margin < 1px + s.name_w + 2K.SHEET_X
   @test isapprox(K.num(s.left), K.num(-margin), atol=0.01)
+  # The results stay in the sheet while the margin has no room for the widest of them
+  @test s.right == 0px
+  wide = K.item_room(e, K.item(e, opens(e)))[2]
+  @test s.left + K.result_x(s, 1, wide) < e.width
 end
-
-"The button beside a table or a sheet, which shows while the mouse is over it"
-wide_button(e) = K.node!(() -> K.WideButton(), e, :wide_table)
 
 "A place over the expression of row `r` of the sheet"
 over_row(e, r) = begin

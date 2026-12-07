@@ -80,8 +80,8 @@ on_text(e, pos) = begin
   dx, dy = x - e.origin[1], y - e.origin[2]
   it = e.layout[item_under(e, dx, dy)]
   it.top <= dy < it.top + it.tall || return false
-  # A sheet whose names are in the margin sticks out at the text's left only
-  it.content isa Sheet && return it.content.left <= dx < e.width
+  # A sheet whose names are in the margin sticks out at the text's left, and its results at the right
+  it.content isa Sheet && return it.content.left <= dx < e.width + it.content.right
   left = it.content isa Union{Grid,Live} ? min(it.content.left, 0px) : 0px
   left < 0px && left <= dx < e.width - left
 end

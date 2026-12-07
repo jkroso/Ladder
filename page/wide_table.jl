@@ -45,8 +45,9 @@ scrolled since
 table_rect(e, it::Item) = begin
   scrolled = something(state_of(e, FillState).laid_scroll, e.scroll.offset) - e.scroll.offset
   if it.content isa Sheet
+    # A sheet's results in the margin count, so the button is past them
     across, wide = item_room(e, it)
-    return (left=e.origin[1] + across, top=e.origin[2] + scrolled + it.top + SHEET_GAP, width=wide, height=it.tall - 2SHEET_GAP)
+    return (left=e.origin[1] + across, top=e.origin[2] + scrolled + it.top + SHEET_GAP, width=wide + it.content.right, height=it.tall - 2SHEET_GAP)
   end
   g = it.content::Grid
   (left=e.origin[1] + item_room(e, it)[1] + g.left, top=e.origin[2] + scrolled + it.top + TABLE_GAP,

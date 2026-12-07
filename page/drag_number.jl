@@ -74,9 +74,10 @@ scrub_at(e, pos) = begin
     r = rowunder(c, y)
     res = c.results[r]
     (res.failed || isempty(res.text) || !(row_top(c, r) <= y < row_top(c, r) + c.heights[r])) && return nothing
-    # What the row comes to is at the right end of the row
+    # What the row comes to is at the right end of the row, or past the sheet's right edge: see `result_x`
     w = chip_w(Face(SHEET_FONT, SHEET_WEIGHT, c.size, colours.ink, false), res)
-    (wide - SHEET_X - w <= dx - across < wide - SHEET_X) || return nothing
+    x = result_x(c, r, wide)
+    (x <= dx - across < x + w) || return nothing
     cell = c.cells[r][end]
     at = number_at(rest(head(b.lines[c.rows[r]], cell.hi), cell.lo))
     return at === nothing ? nothing : (c.rows[r], cell.lo + at[1], cell.lo + at[2])

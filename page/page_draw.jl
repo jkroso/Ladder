@@ -208,11 +208,12 @@ overhang(x) = 0px
 
 # A part that's wider than the text has a block as wide as itself, so its box takes in all of it, and so does the
 # box of the page's text: see `describe(::Document)`. A table's block stays as wide as the text. A sheet whose
-# names are in the margin sticks out at the text's left only, and the page puts the caret in it, as in a table.
+# names are in the margin sticks out at the text's left, and the page puts the caret in it, as in a table. Its
+# results stick out at the right.
 describe(b::Block) = begin
   out = overhang(b)
   e = editor(b)
-  wide = out == 0px ? width(grow=grow) : b isa LiveBlock ? fixed(e.width - 2out) : b isa SheetBlock ? fixed(e.width - out) : width(grow=grow)
+  wide = out == 0px ? width(grow=grow) : b isa LiveBlock ? fixed(e.width - 2out) : b isa SheetBlock ? fixed(e.width - out + b.items[1].content.right) : width(grow=grow)
   Column(wide, Alignment.Start, offset_x=out, [describe(e, it) for it in b.items]...)
 end
 
@@ -221,8 +222,10 @@ How far the box of the page's text goes past the text at each side, so that
 it takes in the parts among `items` that stick out, like a model that's wider
 than the text. A part takes the mouse only where every box round it holds the
 mouse. A table that sticks out doesn't count: the page puts the caret in it.
+Nor do a sheet's names, but its results in the margin do, so that the ! of a
+row that went wrong says what went wrong while the mouse is over it.
 """
-spill(items) = -minimum(it -> it.content isa Live ? overhang(it.content) : 0px, items, init=0px)
+spill(items) = maximum(it -> it.content isa Live ? -overhang(it.content) : it.content isa Sheet ? it.content.right : 0px, items, init=0px)
 
 describe(d::Document) = begin
   e = editor(d)
@@ -302,7 +305,7 @@ cursor(p::Page) = begin
   it = e.layout[item_under(e, dx, dy)]
   g = it.content
   out = g isa Grid && g.left < 0px && it.top <= dy < it.top + it.tall && g.left <= dx < e.width - g.left ||
-        g isa Sheet && g.left < 0px && it.top <= dy < it.top + it.tall && g.left <= dx < e.width
+        g isa Sheet && (g.left < 0px || g.right > 0px) && it.top <= dy < it.top + it.tall && g.left <= dx < e.width + g.right
   out ? cursor(node!(Document, e, :document)) : nothing
 end
 

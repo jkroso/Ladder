@@ -29,7 +29,7 @@
 
 export SPREAD_Y, gridrows, cellnames, spreadgrid, spreadsheet, ring, spreadop!, droprow!,
        SpreadBlock, SHEET_GAP, SHEET_X, SHEET_Y, RAISE, RESULT_X, load_sheet_font, drawn,
-       exprpieces, chip_w, sheet_case, sheetgrid, row_top, expr_x, cellflow, cellunder, rowunder,
+       exprpieces, chip_w, result_x, sheet_case, sheetgrid, row_top, expr_x, cellflow, cellunder, rowunder,
        place, sheetseg, sheetlines, next_row!, sheet_tab!, erase_row!, isnamechar, offered,
        suggesting, suggestion, suggest_key!, suggestbox, LinkNotes, Suggesting, enter
 
@@ -322,7 +322,9 @@ Lay out the sheet whose code block opens on line `from` and closes on line
 `to`. With `room` wider than the page's text, its names go in the margin at
 the left of the text, as far as the margin has room for them, and the line
 after them is at the text's left edge. Its right edge stays at the text's
-right edge, and its expressions take the room that the names had.
+right edge. What its rows come to goes in the margin at the right of the text,
+lined up after the sheet's right edge, when the margin has room for the widest
+of them. Its expressions take the room that the names and the results had.
 """
 sheetgrid(e, from::Int, to::Int, room=e.width) = begin
   load_sheet_font()
@@ -359,14 +361,18 @@ sheetgrid(e, from::Int, to::Int, room=e.width) = begin
     # time. The expressions wrap for the wider of the two, so the sheet keeps its height. If it got shorter, a chart
     # under it would move away from the mouse, the sheet would show the range again, and the two would shake.
     ends = at === nothing ? results : get!(() -> sheet_work(() -> tally(texts; given, at=nothing, cache=e.flows), e), e.flows, (:sheetrun, texts, given, nothing))
+    chips = [max(chip_w(ink, results[r]), chip_w(ink, ends[r])) for r in eachindex(rows)]
+    # With room beside the text, the results go past the sheet's right edge, as far as the widest one needs
+    most = maximum(chips, init=0px)
+    right = room > e.width && most > 0px && SHEET_X + most <= (room - e.width) / 2 ? SHEET_X + most : 0px
     exprs = map(enumerate(rows)) do (r, i)
       c = cells[r][end]
-      chip = max(chip_w(ink, results[r]), chip_w(ink, ends[r]))
+      chip = right > 0px ? 0px : chips[r]
       wrap(exprpieces(b.lines[i], c.lo, upto(i, c), known(texts, r, given), ink), max(80px, space - chip - (chip > 0px ? SHEET_X : 0px)); lh, size)
     end
     nameflows = [wrap(ps, name_w; lh, size) for ps in names]
     heights = [max(tall(n), tall(x)) for (n, x) in zip(nameflows, exprs)]
-    Sheet(rows, cells, nameflows, exprs, results, heights, name_w, size, left)
+    Sheet(rows, cells, nameflows, exprs, results, heights, name_w, size, left, right)
   end
   pv = scrub_preview(e)
   if pv !== nothing && from < pv.line < to
@@ -378,12 +384,12 @@ sheetgrid(e, from::Int, to::Int, room=e.width) = begin
       c = sheetcells(line)[end]
       res = Result(preview_shown(pv.display, pv.text), false)
       space = e.width - sheet.left - 3px - 4SHEET_X - sheet.name_w
-      chip = chip_w(ink, res)
+      chip = sheet.right > 0px ? 0px : chip_w(ink, res)
       expr = wrap(exprpieces(line, c.lo, c.hi, String[], ink), max(80px, space - chip - (chip > 0px ? SHEET_X : 0px)); lh, size=sheet.size)
       exprs = copy(sheet.exprs); exprs[r] = expr
       results = copy(sheet.results); results[r] = res
       heights = copy(sheet.heights); heights[r] = max(tall(sheet.names[r]), tall(expr))
-      return Sheet(sheet.rows, sheet.cells, sheet.names, exprs, results, heights, sheet.name_w, sheet.size, sheet.left)
+      return Sheet(sheet.rows, sheet.cells, sheet.names, exprs, results, heights, sheet.name_w, sheet.size, sheet.left, sheet.right)
     end
   end
   sheet
@@ -440,23 +446,28 @@ describe(e::Editor, it::Item, s::Sheet) = begin
   n = length(s.rows)
   bare(f) = isempty(f.lines[1].segs)
   hint(text) = Row(height(lh), Text(text, size=s.size, family=SHEET_FONT, subfamily=SHEET_WEIGHT, color=colours.faint, wrap=WrapMode.none))
+  ink = Face(SHEET_FONT, SHEET_WEIGHT, s.size, colours.ink, false)
+  # The chip that shows what row `r` comes to, `w` wide
+  result(r, w) = begin
+    res = s.results[r]
+    res.failed && return own!(node!(Document, e, :document), Trouble(message=res.text, size=s.size))
+    # A value that the sheet worked out backwards, from an answer under it, has a line round it in the accent colour
+    Row(fixed(w), height(lh - 2px), Alignment.Center, padding(RESULT_X, 0px), radius(6px), background(colours.chip),
+        (res.solved ? (border(1px, :solid, colours.accent),) : ())...,
+      # Menlo's raised signs sit lower than Source Code Pro's raised digits, so they go up a little
+      [Box(padding(0px, 0px, f.family == SHEET_FONT ? 0px : s.size * RAISE, 0px),
+         Text(t, size=s.size, family=f.family, subfamily=f.style, color=res.solved ? colours.accent : colours.ink, wrap=WrapMode.none))
+       for (t, f) in runs(res.text, ink)]...)
+  end
   rows = map(1:n) do r
     above, below = (r == 1 ? SHEET_Y : 0px), (r == n ? SHEET_Y : 0px)
     pad = padding(above, SHEET_X, below, SHEET_X)
     # The caret is in this row's expression
     typing = b.caret[1] == b.anchor[1] == s.rows[r] && nearest(s.cells[r], b.caret[2]) == length(s.cells[r])
-    res = s.results[r]
-    w = chip_w(Face(SHEET_FONT, SHEET_WEIGHT, s.size, colours.ink, false), res)
-    chip = isempty(res.text) ? () :
-      (Column(fixed(w + SHEET_X), height(grow=grow), Alignment.Start, padding(above + 1px, SHEET_X, 0px, 0px),
-         res.failed ? own!(node!(Document, e, :document), Trouble(message=res.text, size=s.size)) :
-           # A value that the sheet worked out backwards, from an answer under it, has a line round it in the accent colour
-           Row(fixed(w), height(lh - 2px), Alignment.Center, padding(RESULT_X, 0px), radius(6px), background(colours.chip),
-               (res.solved ? (border(1px, :solid, colours.accent),) : ())...,
-             # Menlo's raised signs sit lower than Source Code Pro's raised digits, so they go up a little
-             [Box(padding(0px, 0px, f.family == SHEET_FONT ? 0px : s.size * RAISE, 0px),
-                Text(t, size=s.size, family=f.family, subfamily=f.style, color=res.solved ? colours.accent : colours.ink, wrap=WrapMode.none))
-              for (t, f) in runs(res.text, Face(SHEET_FONT, SHEET_WEIGHT, s.size, colours.ink, false))]...)),)
+    w = chip_w(ink, s.results[r])
+    # A sheet whose results are in the margin has them past its right edge: see `outside` below
+    chip = w == 0px || s.right > 0px ? () :
+      (Column(fixed(w + SHEET_X), height(grow=grow), Alignment.Start, padding(above + 1px, SHEET_X, 0px, 0px), result(r, w)),)
     Row(width(grow=grow), height(s.heights[r] + above + below), Alignment.Start,
       # A row without a name shows its number
       Column(fixed(s.name_w + 2SHEET_X + 1px), height(grow=grow), Alignment.Start, pad, border(1px, :solid, colours.line)[:right],
@@ -465,9 +476,27 @@ describe(e::Editor, it::Item, s::Sheet) = begin
         (bare(s.exprs[r]) && typing ? (hint("expression"),) : sheetlines(s.exprs[r]))...),
       chip...)
   end
+  sheet = Column(width(grow=grow), Alignment.Start, radius(6px), background(colours.float), border(1px, :solid, colours.line), name="Sheet", rows...)
+  s.right > 0px || return Box(width(grow=grow), padding(0px, SHEET_GAP), sheet)
+  # In the margin at the right of the text, each result is level with the first line of its row, after the sheet's right edge
+  outside = map(1:n) do r
+    above, below = (r == 1 ? SHEET_Y : 0px), (r == n ? SHEET_Y : 0px)
+    w = chip_w(ink, s.results[r])
+    Column(fixed(s.right), height(s.heights[r] + above + below), Alignment.Start, padding(above + 1px, 0px, 0px, SHEET_X),
+      (w == 0px ? () : (result(r, w),))...)
+  end
   Box(width(grow=grow), padding(0px, SHEET_GAP),
-    Column(width(grow=grow), Alignment.Start, radius(6px), background(colours.float), border(1px, :solid, colours.line), name="Sheet",
-      rows...))
+    Row(width(grow=grow), Alignment.Start, sheet, Column(fixed(s.right), Alignment.Start, padding(1px, 0px, 0px, 0px), outside...)))
+end
+
+"""
+How far the chip that shows what row `r` of `s` comes to starts from the left
+of the sheet, which is `wide` wide: at the right end of the row, or past the
+sheet's right edge for a sheet whose results are in the margin
+"""
+result_x(s::Sheet, r::Int, wide::px) = begin
+  w = chip_w(Face(SHEET_FONT, SHEET_WEIGHT, s.size, colours.ink, false), s.results[r])
+  s.right > 0px ? wide + SHEET_X : wide - SHEET_X - w
 end
 
 describe(t::Trouble) = begin
