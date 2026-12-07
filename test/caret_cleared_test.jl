@@ -1,8 +1,10 @@
 # Tests for a click that a part of a live block takes, like a click on a
-# button of a map: the page's caret goes, as it does after Escape, and ⌘Z of
-# what the click changed doesn't scroll the page to where the caret was. See
-# `ontaken` in page_mouse.jl. Nor does the page scroll to the caret when a block
-# gives it new values, as a survey does after each change. Run them with `KIP_FROZEN=1 julia -O0 --project=. test/caret_cleared_test.jl`.
+# button of a map: the block is selected, as a click on the rest of it selects
+# it, and ⌘Z of what the click changed doesn't scroll the page to where the
+# caret was. What code in a line of text made has no block, so a click on it
+# takes the caret off the page, as Escape does. See `ontaken` in
+# page_mouse.jl. Nor does the page scroll to the caret when a block gives it
+# new values, as a survey does after each change. Run them with `KIP_FROZEN=1 julia -O0 --project=. test/caret_cleared_test.jl`.
 # They click in a window that isn't on the screen.
 
 @use Test: @test, @testset
@@ -54,26 +56,29 @@ line(text) = findfirst(l -> occursin(text, l), e.buf.lines)
 caret_then_top!(i, col=0) = (e.buf.caret = e.buf.anchor = (i, col); K.touch!(e); frames(); e.scroll.offset = 0px; frames(3))
 "The place in the window of the middle of what line `i` shows"
 spot(i) = (it = K.item(e, i); (e.origin[1] + 40px, e.origin[2] + it.top + it.tall / 2))
+"The lines of the map block, from its ``` to its ```"
+map_lines() = K.block_lines(e.buf, K.MAP, 1)
+"True when the map block is selected, with the page's caret on it as a whole"
+map_picked() = !K.caretless(e.buf) && K.picked(e.buf) == map_lines()
 
-@testset "a click on a button of a block takes the caret off the page" begin
+@testset "a click on a button of a block selects the block" begin
   far = line("Paragraph 70")
   caret_then_top!(far, 4)
   @test !K.caretless(e.buf) && e.scroll.offset == 0px
   button(:in)
   @test block() == [WATTLE, "zoom: 16"]
-  @test K.caretless(e.buf) && e.buf.reading && e.scroll.offset == 0px
-  # The block isn't selected as a whole, as it is after a click that nothing in it takes
-  @test K.picked(e.buf) === nothing
+  # The caret went from far down the page onto the block, and the page stayed where it was
+  @test map_picked() && e.scroll.offset == 0px
 end
 
 @testset "⌘Z of what the button changed leaves the page where it is" begin
   key(Keys.z, Keys.cmd)
   @test block() == [WATTLE]
-  @test e.scroll.offset == 0px && K.caretless(e.buf)
+  @test e.scroll.offset == 0px && map_picked()
   # ⌘⇧Z does it again, and the page stays too
   key(Keys.z, Keys.cmd, Keys.shft)
   @test block() == [WATTLE, "zoom: 16"]
-  @test e.scroll.offset == 0px && K.caretless(e.buf)
+  @test e.scroll.offset == 0px && map_picked()
   key(Keys.z, Keys.cmd)
   @test block() == [WATTLE] && e.scroll.offset == 0px
 end
@@ -92,9 +97,9 @@ end
   e.scroll.offset = 0px; frames(3)
   # The button's change is taken back first, with no scroll. Then the typing is, and the page goes to it.
   button(:in)
-  @test K.caretless(e.buf)
+  @test map_picked()
   key(Keys.z, Keys.cmd)
-  @test block() == [WATTLE] && e.scroll.offset == 0px && K.caretless(e.buf)
+  @test block() == [WATTLE] && e.scroll.offset == 0px && map_picked()
   key(Keys.z, Keys.cmd)
   @test !startswith(e.buf.lines[far], "New words. ")
   @test !K.caretless(e.buf) && e.buf.caret[1] == far && e.scroll.offset > 0px
@@ -106,17 +111,35 @@ end
   e.scroll.offset = 0px; frames(3)
   @test K.selecting(e.buf)
   button(:in)
-  @test K.caretless(e.buf) && !K.selecting(e.buf)
+  @test map_picked() && !K.selecting(e.buf)
   key(Keys.z, Keys.cmd)
   @test block() == [WATTLE]
 end
 
-@testset "a click with the caret already gone changes nothing more" begin
-  @test K.caretless(e.buf)
+@testset "a click with the block already selected keeps it selected" begin
+  @test map_picked()
   button(:in)
-  @test block() == [WATTLE, "zoom: 16"] && K.caretless(e.buf)
+  @test block() == [WATTLE, "zoom: 16"] && map_picked()
   key(Keys.z, Keys.cmd)
   @test block() == [WATTLE] && e.scroll.offset == 0px
+end
+
+@testset "a click with ⌘ held selects the block too" begin
+  far = line("Paragraph 70")
+  caret_then_top!(far, 4)
+  click(middle(rect(view().parts[(:button, :in)])), Keys.cmd)
+  @test map_picked() && e.scroll.offset == 0px
+  block() == [WATTLE] || key(Keys.z, Keys.cmd)
+  @test block() == [WATTLE]
+end
+
+@testset "a page with no caret has one again, on the block, after a click on its button" begin
+  key(Keys.escape)
+  @test K.caretless(e.buf)
+  button(:in)
+  @test map_picked()
+  key(Keys.z, Keys.cmd)
+  @test block() == [WATTLE]
 end
 
 @testset "a button of the table's bar leaves the caret in the table" begin
@@ -143,9 +166,10 @@ end
 end
 
 # Components inside layouts like `Box(width(300px), Dropdown(...))` and
-# `Column(Checkbox(...), ...)` — as on the settings pages — must also clear
-# the caret when clicked so that typing (e.g. trying to search a dropdown)
-# doesn't enter text where the caret was in the document.
+# `Column(Checkbox(...), ...)`, as on the settings pages, select their block
+# when they're clicked, so that typing (as to search a dropdown) doesn't enter
+# text where the caret was in the document. One in a line of text takes the
+# caret off the page.
 const ui_page = joinpath(dir, "controls.md")
 write(ui_page, """
 # Controls
@@ -184,6 +208,12 @@ K.focus(ue)
 
 ui_line(text) = findfirst(l -> occursin(text, l), ue.buf.lines)
 ui_caret!(i, col=0) = (ue.buf.caret = ue.buf.anchor = (i, col); K.touch!(ue); u.frames())
+
+"True when the page of `ue` has its caret on the block that shows the node `n`"
+ui_picked(n) = begin
+  k = findfirst(it -> it.content isa K.Live && K.holds(it.content.node, n), ue.layout)
+  k !== nothing && !K.caretless(ue.buf) && K.picked(ue.buf) == (ue.layout[k].first, ue.layout[k].last)
+end
 
 "Find the first SemanticUI node of type name `T` inside a Shown on `ue`"
 find_ui(T::Symbol) = begin
@@ -235,7 +265,7 @@ find_inline_ui(i::Int, T::Symbol) = begin
   nothing
 end
 
-@testset "clicking a Dropdown in a Box clears the caret so typing doesn't edit the document" begin
+@testset "clicking a Dropdown in a Box selects its block, so typing doesn't edit the paragraph" begin
   para = ui_line("First paragraph")
   before = ue.buf.lines[para]
   ui_caret!(para, 5)
@@ -244,18 +274,19 @@ end
   @test d !== nothing && rect(d) !== nothing
   u.click(middle(rect(d)))
   @test d.open
-  @test K.caretless(ue.buf) && ue.buf.reading
+  @test ui_picked(d)
   # Typing while the dropdown is open must not enter text into the document
+  lines = copy(ue.buf.lines)
   u.typed("monaco")
-  @test ue.buf.lines[para] == before
-  # Escape closes the menu and still leaves the page with no caret
+  @test ue.buf.lines == lines
+  # Escape closes the menu and leaves its block selected
   u.key(Keys.escape)
-  @test !d.open && K.caretless(ue.buf)
+  @test !d.open && ui_picked(d)
   u.typed("z")
   @test ue.buf.lines[para] == before
 end
 
-@testset "clicking a Checkbox in a Column clears the caret" begin
+@testset "clicking a Checkbox in a Column selects its block" begin
   para = ui_line("First paragraph")
   before = ue.buf.lines[para]
   ui_caret!(para, 3)
@@ -265,12 +296,12 @@ end
   was = cb.checked
   u.click(middle(rect(cb)))
   @test cb.checked != was
-  @test K.caretless(ue.buf) && ue.buf.reading
+  @test ui_picked(cb)
   u.typed("abc")
   @test ue.buf.lines[para] == before
 end
 
-@testset "clicking a RadioGroup or Slider clears the caret" begin
+@testset "clicking a RadioGroup or Slider selects its block" begin
   para = ui_line("First paragraph")
   before = ue.buf.lines[para]
   rg = find_ui(:RadioGroup)
@@ -278,7 +309,7 @@ end
   ui_caret!(para, 2)
   r = rect(rg)
   u.click((K.num(r.left + r.width * 0.8), K.num(r.top + r.height / 2)))
-  @test K.caretless(ue.buf) && ue.buf.reading
+  @test ui_picked(rg)
   u.typed("abc")
   @test ue.buf.lines[para] == before
 
@@ -286,7 +317,7 @@ end
   @test sl !== nothing && rect(sl) !== nothing
   ui_caret!(para, 2)
   u.click(middle(rect(sl)))
-  @test K.caretless(ue.buf) && ue.buf.reading
+  @test ui_picked(sl)
   u.key(Keys.escape)
   u.typed("abc")
   @test ue.buf.lines[para] == before
@@ -315,14 +346,57 @@ end
   u.key(Keys.escape)
 end
 
-@testset "restyle with no caret doesn't scroll back to the old caret" begin
+@testset "restyle after a click on a part doesn't scroll back to the old caret" begin
   far = ui_line("Extra paragraph 35.")
   ui_caret!(far, 0)
   ue.scroll.offset = 0px; u.frames(3)
   d = find_ui(:Dropdown)
   u.click(middle(rect(d)))
-  @test K.caretless(ue.buf) && ue.scroll.offset == 0px
+  @test ui_picked(d) && ue.scroll.offset == 0px
   K.restyle!(ue); u.frames(3)
-  @test ue.scroll.offset == 0px && K.caretless(ue.buf)
+  @test ue.scroll.offset == 0px && ui_picked(d)
   u.key(Keys.escape)
+end
+
+# A model takes a drag for itself, to turn it, and takes the keyboard too. Its
+# block is selected all the same, and shows the shadow round it.
+cp(joinpath(K.pages_dir[], "knot.stl"), joinpath(dir, "knot.stl"); force=true)
+const model_page = joinpath(dir, "model.md")
+write(model_page, """
+# A model
+
+```view
+knot.stl
+```
+
+$(join(("Paragraph $i below." for i in 1:60), "\n\n"))
+""")
+
+const me = K.build_editor(model_page)
+me.right = false
+const mw = Window(me, size=(1000px, 900px))
+const m = drive(mw)
+m.frames()
+K.focus(me)
+
+@testset "a drag of a model selects its block, which shows as selected while the model has the keyboard" begin
+  far = findfirst(==("Paragraph 50 below."), me.buf.lines)
+  me.buf.caret = me.buf.anchor = (far, 3); K.touch!(me); m.frames()
+  me.scroll.offset = 0px; m.frames(3)
+  i = findfirst(==("```view"), me.buf.lines)
+  it = K.item(me, i)
+  @test it.content isa K.Live && K.shown_pick(me) === nothing
+  y = K.num(me.origin[2] + it.top + it.tall / 2)
+  x = K.num(me.origin[1] + 200px)
+  m.press((x, y)); m.at((x + 60, y + 20)); m.at((x + 120, y + 30)); m.release()
+  m.frames(3)
+  @test K.picked(me.buf) == (i, i + 2) && me.scroll.offset == 0px
+  # The model has the keyboard, and its block still has the shadow round it
+  @test mw.focus !== me && K.holds(it.content.node, mw.focus)
+  @test K.shown_pick(me) !== nothing && K.shown_pick(me).first == i
+  # A click on the text puts the caret there, and nothing shows as selected
+  para = findfirst(==("Paragraph 2 below."), me.buf.lines)
+  p = K.item(me, para)
+  m.click((K.num(me.origin[1]) + 40, K.num(me.origin[2] + p.top + p.tall / 2)))
+  @test me.buf.caret[1] == para && K.shown_pick(me) === nothing
 end

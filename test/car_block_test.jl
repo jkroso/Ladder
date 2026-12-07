@@ -143,8 +143,8 @@ end
   click(place(C.WholeTrip, t.x[201], t.y[201]))
   @test car().time in 195:205
   @test lines()[2] == "time: $(car().time)"
-  # The click took the caret off the page, and the block answers for the ladder
-  @test K.caretless(e.buf)
+  # The click selected the block, and the block answers for the ladder
+  @test !K.caretless(e.buf) && K.picked(e.buf) !== nothing
   @test K.level_part(e) === block()
   @test K.level(e) == 3
   shot("car-click")

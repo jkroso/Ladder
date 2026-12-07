@@ -100,7 +100,8 @@ end
   release()
   @test task(3).days == 3 && days(3) == (MON, MON + Day(2))
   @test block() == ["start: 2026-11-09", "", "Dig the trench | 2 days", "Lay the pipe | after Dig the trench", "Test the pipe | 3 days"]
-  @test K.dirty(e.buf) && e.buf.caret[1] < v.first
+  # The drag selected the block, so it shows as the chart and not as its lines
+  @test K.dirty(e.buf) && e.buf.caret == (v.first, 0) && K.picked(e.buf) !== nothing
   # A bar is never shorter than a day
   drag(bar_end(3), right(bar_end(3), -6))
   @test task(3).days == 1 && length(block()) == 4

@@ -91,7 +91,7 @@ end
   plan_click(5.6, 2.2)
   @test amounts()[1] == 3 && block()[5] == "count | Power points | acme 77"
   @test occursin(written(house(5.6, 2.2)), block()[6])
-  @test e.buf.caret[1] < v.first   # the caret stays out of the block, so the block doesn't show as lines
+  @test e.buf.caret == (v.first, 0) && K.picked(e.buf) !== nothing   # the click selected the block, so it doesn't show as lines
   @test K.dirty(e.buf)
 
   button((:tool, :length))

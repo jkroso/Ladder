@@ -155,8 +155,9 @@ end
   # The fields are empty again, the first has the keyboard, and the form says what it added
   @test all(k -> isempty(field(k).text), (1, 2, 4)) && w.focus === field(1) && choice.group.selected == 1
   @test v.said == "Added “Lee” to Jobs."
-  # The caret stays with its text, a line further down
-  @test e.buf.caret == (15, 3)
+  # The click on a word of the chooser selected the form, and the caret stays on it, a line further down
+  opens = findfirst(==("```form"), e.buf.lines)
+  @test e.buf.caret == (opens, 0) && K.picked(e.buf) !== nothing && K.picked(e.buf)[1] == opens
   K.undo!(e.buf); frames(2)
   @test join(e.buf.lines, "\n") == start
   # Esc gives the keyboard back to the page

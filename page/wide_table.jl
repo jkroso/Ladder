@@ -210,12 +210,16 @@ on after the change.
 toggle_wide!(e, first::Int) = begin
   b = e.buf
   caret, anchor = b.caret, b.anchor
+  on = picked(b) !== nothing && picked(b)[1] == first   # the caret is on the part as a whole, as after a click on the button
   wide = widened(b, first)
   lo, hi, new = wide ? ((first - 1, 0), (first, 0), "") : ((first, 0), (first, 0), WIDE_MARK * "\n")
   v = b.version
   edit!(b, lo, hi, new)
   b.version == v && return first   # a page that can't change stays as it is
   b.caret, b.anchor = moved(caret, lo, hi, b.caret), moved(anchor, lo, hi, b.caret)
+  # The caret stays on the part, and doesn't go onto the line %%wide%%
+  at = wide ? first - 1 : first + 1
+  on && (b.caret = b.anchor = (at, 0))
   redraw_in!(e, 0)
-  wide ? first - 1 : first + 1
+  at
 end

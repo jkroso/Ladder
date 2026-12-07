@@ -26,7 +26,7 @@
 @use "../files/bytes_view" byte_caret
 
 export keep_apart!, follow_heading!, go_lines!, heading_slug, holds, inline_at, link_at, linked_file, page_uri,
-       pick_clicked!, read_step, word_at, undo_page!
+       pick_clicked!, pick_part!, read_step, word_at, undo_page!
 
 # --- the mouse on the page --------------------------------------------------------------
 
@@ -339,21 +339,31 @@ end
 
 """
 After a click on the live block that `it` shows, put the caret on the block as a
-whole, as ↑ and ↓ do, so that it has the line round it. A click that a part of
-the block takes for itself, like a click on a button, never comes here. A click
-that a part uses and lets go on to the page, like a stroke of a pen or a click
-in a field, puts the caret on the block too, unless the part moved the caret.
-A click with a key like ⌘ or ⇧ held leaves the caret where it is. The page
-doesn't scroll, because the block is under the mouse.
+whole, as ↑ and ↓ do, so that it has the shadow round it. So does a click that
+a part uses and lets go on to the page, like a stroke of a pen or a click in a
+field. A click with a key like ⌘ or ⇧ held leaves the caret where it is. It's
+true when it put the caret on the block. See `pick_part!`.
 """
-pick_clicked!(e, it::Item) = begin
+pick_clicked!(e, it::Item) = unmodified(e) && pick_part!(e, it)
+
+"""
+Put the caret on the live block that `it` shows, as a whole, after a click on
+it or on a part of it: see `pick_clicked!` and `ontaken`. A part that moved the
+caret keeps it where it put it, and a part that changed the block's lines
+leaves it where it is. So does a page that can't change, and one that shows as
+slides. The page doesn't scroll, because the block is under the mouse. It's
+true when it put the caret on the block.
+"""
+pick_part!(e, it::Item) = begin
   b = e.buf
-  (unmodified(e) && rich(b) && !b.fixed && b.caret == b.stood) || return
-  # A part of the block that changed its lines leaves the caret where it is
-  part(b, it.first) == (it.first, it.last) || return
+  (rich(b) && !b.fixed && b.caret == b.stood && slideshow(e) === nothing) || return false
+  part(b, it.first) == (it.first, it.last) || return false
   b.caret = b.anchor = (it.first, 0)
+  empty!(b.others)
+  b.reading = false   # a page that had no caret has one again, on the block
   touch!(e)
   e.reveal = false
+  true
 end
 
 "True when `target` is a part of something live that the page of `e` shows, or the live thing itself: a block, what code in a line of text made, or a node an outcome shows"
@@ -384,20 +394,27 @@ end
 
 """
 A part of the page of `e` took a press of the mouse for itself, like a button of
-a map, a dropdown or a shape that's dragged. Such a part has no use for the page's caret,
-so the caret goes from the page, with any selection, as it does after Escape.
-A click on the text puts it back. Then ⌘Z of what the part changed leaves the
-page where it is: with the caret still far down the page, ⌘Z scrolled the page
-there. A part that put the caret somewhere itself keeps it there. The window
-keeps the block that took the press: while the page has no caret, the ladder
-in the top bar is about that block, when it has levels of its own.
+a map, a dropdown or a model that's dragged. The block that the part is in is
+selected: the caret goes onto it as a whole, as a click on the rest of the
+block puts it, and any selection goes. A key like ⌘ held makes no change to
+that, as the part used the press, not the page. Then ⌘Z of what the part
+changed leaves the page where it is: with the caret still far down the page,
+⌘Z scrolled the page there. A part that put the caret somewhere itself keeps
+it there.
+
+What code in a line of text made is in no block of its own, so a press that it
+takes takes the caret off the page, as Escape does, and so does one on a
+slide. A click on the text puts it back. The window keeps the block that took
+the press: while the page has no caret, the ladder in the top bar is about
+that block, when it has levels of its own.
 """
 ontaken(e::Editor, target, ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},KeyPress{Keys.mouse_middle}}) = begin
   # A part of another page that this one shows has an editor and a caret of its own
   (editor(target) === e && in_live(e, target, ev.window.mouse)) || return nothing
   k = findfirst(it -> it.content isa Live && holds(it.content.node, target), e.layout)
   state_of(e, TakenPart).node = k === nothing ? nothing : e.layout[k].content.node
-  clear_caret!(e)
+  (k !== nothing && pick_part!(e, e.layout[k])) || clear_caret!(e)
+  nothing
 end
 
 """

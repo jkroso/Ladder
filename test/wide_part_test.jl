@@ -172,8 +172,8 @@ buttons(e, i) = (f = fillable(e, i); (f.button, f.wide))
   @test e.buf.lines[i] == "%%wide%%" && startswith(e.buf.lines[i+1], "![a roof]")
   it = K.item(e, i + 1)
   @test it.content.left < 0px && across(e, it) > e.width + 100px
-  # The caret stays where it was in the text
-  @test e.buf.caret == e.buf.anchor == (below + 1, 4)
+  # The click selected the picture, and the caret stays on it, not on the line %%wide%%
+  @test e.buf.caret == e.buf.anchor == (i + 1, 0) && K.picked(e.buf) == (i + 1, i + 1)
   # The buttons go beside the wider picture, with no move of the mouse
   frames(w)
   fill, wide = buttons(e, i + 1)

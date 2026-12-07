@@ -11,16 +11,18 @@
 @use "../window/fill_view" exports...
 @use "../blocks/schedule_view" exports...
 @use "./transclusion" exports...
+@use "./page_mouse" holds
 
-export nodes_in
+export nodes_in, shown_pick
 
 # --- the caret on a part of the page as a whole ------------------------------------------------
 #
 # In rich text the caret doesn't go into a part of the page that shows as one
 # thing, like a form, a diagram or a picture. It goes onto the part, and a
-# line goes round the part to show that. See `picked`. A click on a live block
-# that no part of the block takes for itself puts the caret there too. See
-# `pick_clicked!`. From there:
+# shadow goes round the part to show that. See `picked`. A click on a live
+# block puts the caret there too, and so does a click or a drag that a part of
+# the block takes for itself, like a click on a button or a drag of a model.
+# See `pick_clicked!` and `ontaken`. From there:
 #
 #   - Return gives the part the keyboard. A form's first field takes it, and
 #     Tab goes to the next field. A plan, a schedule and a sketch take their
@@ -34,20 +36,32 @@ export nodes_in
 #   - A drag of the handle of six dots in the margin beside it moves it: see
 #     `handle_lines` in code_thing.jl.
 
-"Give the part of the page that the caret is on as a whole a little shadow round its edge. The page's text is at `ui`."
-ring_part(ctx, e, ui) = begin
+"""
+The item of the part of the page of `e` that shows as selected, with a shadow
+round it, or nothing. It's the part that the caret is on as a whole, while the
+page has the keyboard or a part of that part has it.
+"""
+shown_pick(e) = begin
   b = e.buf
   w = window_of(e)
-  # The top of an email that has the keyboard has the line round it too
+  # The top of an email that has the keyboard has the shadow round it too
   held = w !== nothing && w.focus isa SemanticUI && head_in_charge(e) === w.focus
   run = held ? (1, 1) : picked(b)
-  # A block that took the last click for itself took the caret off the page. While the top bar asks it for its levels, it has the line round it.
+  # A block that took the last click for itself took the caret off the page. While the top bar asks it for its levels, it has the shadow round it.
   run === nothing && caretless(b) && (v = block_in_charge(e)) !== nothing && (run = view_lines(e, v))
-  (run === nothing || isempty(e.layout)) && return
-  # While the part has the keyboard, the field in it that takes the keys shows that itself
-  (w === nothing || w.focus === e || held) || return
+  (run === nothing || isempty(e.layout)) && return nothing
   it = item(e, run[1])
-  it.first <= run[1] <= it.last || return
+  it.first <= run[1] <= it.last || return nothing
+  # It shows as selected while the page has the keyboard, and while a part of it has, like a model that a drag
+  # turned. While anything else has the keyboard, that shows itself.
+  mine = w !== nothing && it.content isa Live && w.focus isa SemanticUI && holds(it.content.node, w.focus)
+  w === nothing || w.focus === e || held || mine ? it : nothing
+end
+
+"Give the part of the page that shows as selected a little shadow round its edge. The page's text is at `ui`."
+ring_part(ctx, e, ui) = begin
+  it = shown_pick(e)
+  it === nothing && return
   across, wide = item_room(e, it)   # a part in a column of the page is as wide as the column
   top, high = num(ui.top + it.top) + 1, max(4.0, num(it.tall) - 2)
   # What a live block shows starts LIVE_GAP under the top of its room and ends LIVE_GAP over its bottom

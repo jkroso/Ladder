@@ -442,6 +442,9 @@ end
 end
 
 @testset "the page in the dark, and in a narrow window" begin
+  # A click on a gallery above selected it, and a change of colours shows the caret. With the caret at the top, as the
+  # page is, nothing scrolls.
+  e.buf.caret = e.buf.anchor = (1, 0)
   was = e.theme
   e.theme = :night; K.restyle!(e); settle()
   shot("gallery-night.png")
