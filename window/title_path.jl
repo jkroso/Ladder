@@ -47,7 +47,7 @@ export FolderList, FolderRow, PartArrow, RUN_ICONS, SearchButton, SearchChip, Se
        search_kinds_name, search_list, search_place, search_rows!, search_summary, search_tick!,
        searchable, show_title_trail!, take_option!, title_edited, title_go!, title_listing,
        title_parts, title_place, title_steps, title_trail!, title_wide, title_widths,
-       trail_can_show, trail_ground, trail_parts_wide, trail_pinned, trail_view, under_lines,
+       pinned_on_pane, trail_can_show, trail_ground, trail_parts_wide, trail_pinned, trail_view, under_lines,
        unfill_page!, SearchAsked, search_asked, TitlePathState, lists_files, listed_folder
 
 # --- the file's name in the top bar ----------------------------------------------------------
@@ -84,7 +84,8 @@ describe(t::Title) = begin
   end
   after = parts_wide(parts)
   state_of(e, TitlePathState).lead = isempty(parts) ? 0px : after + 6px   # how far the name is from the left of the title, for the path
-  Row(child_gap=6px, Alignment.Center,
+  # A pinned path over the agent's pane has no background, so the name under it isn't drawn. It keeps its room, so the path stays where it is.
+  Row(child_gap=6px, Alignment.Center, opacity=pinned_on_pane(e) ? 0.0 : 1.0,
     (isempty(parts) ? () : (Box(width(after)),))...,
     label(elide(named, 13px, max(room - 2after, 40px)), 13px, color=colours.dim),
     (edited ? (label("— edited", 13px, color=colours.faint),) : ())...,
@@ -253,6 +254,13 @@ end
 
 "True when the file's name is in the top bar over the agent's pane, after the agent's name: see `name_on_pane`"
 over_pane(e) = agent_shows(e) && name_on_pane(e)
+
+"""
+True when a pinned path shows over the agent's pane. It has no background
+there, as the agent's name beside it has none, so the file's name in the bar
+under it isn't drawn.
+"""
+pinned_on_pane(e) = over_pane(e) && trail_pinned(e) && (w = window_of(e); w !== nothing && any(p -> p.key == :title_trail, popups(w)))
 
 "How wide each name of `steps` is in the top bar. The file's name is a little bolder."
 title_widths(steps) = [measure(Face(SANS, i == length(steps) ? "Medium" : "", 13px, colours.ink, false), n) + 2TT_PAD
@@ -550,10 +558,12 @@ trail_view(v::TitleTrail) = begin
   end
   # Each name fills the height inside the border and 1px more, so its hover box has as much room above it as below.
   # A pinned path has no shadow and no border: it's part of the bar, not something that floats over the page. Its
-  # border is clear, so that its names stay where they are.
+  # border is clear, so that its names stay where they are. Over the agent's pane it has no background either: the
+  # pane is glass, which no colour matches.
   pinned = trail_pinned(e)
+  ground = pinned && over_pane(e) ? clear : trail_ground(e)
   Row(width(grow=grow), height(TT_H), padding(TT_EDGE, 1px), radius(7px), Alignment.Center, name="Path",
-      background(trail_ground(e)), border(1px, :solid, pinned ? clear : colours.line), (pinned ? () : (lifted,))..., parts...)
+      background(ground), border(1px, :solid, pinned ? clear : colours.line), (pinned ? () : (lifted,))..., parts...)
 end
 
 """
