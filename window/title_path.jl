@@ -245,11 +245,14 @@ is after that. So the path covers neither of them, and the names of its folders
 shrink to fit. Nothing when the name isn't over the pane.
 """
 pane_path_room(e, r) = begin
-  (agent_shows(e) && name_on_pane(e)) || return nothing
+  over_pane(e) || return nothing
   a = rect(pane_button(agent_pane(e), :agent))
   a === nothing && return nothing
   (a.left + a.width + 4px, r.left + r.width + 2px)
 end
+
+"True when the file's name is in the top bar over the agent's pane, after the agent's name: see `name_on_pane`"
+over_pane(e) = agent_shows(e) && name_on_pane(e)
 
 "How wide each name of `steps` is in the top bar. The file's name is a little bolder."
 title_widths(steps) = [measure(Face(SANS, i == length(steps) ? "Medium" : "", 13px, colours.ink, false), n) + 2TT_PAD
@@ -417,7 +420,7 @@ title_trail!(e, t) = begin
   # The path follows the file's name when the name moves, as it does while a sidebar or git's panel slides open.
   # The name's place is from the last frame, so one more frame checks that the path is where the name is now.
   placed = open && kept !== nothing && kept.path == path && kept.size == window_size(e) && kept.parts == focus_parts(e) &&
-           (kept.centred || !pinned) && kept.title_at == title_place(e, t)
+           (pinned ? kept.centred : !(kept.centred && over_pane(e))) && kept.title_at == title_place(e, t)
   placed || (show_title_trail!(e, t, w, path); redraw_in!(e, 0))
   # A top bar that hides moves the path while it slides out, and a move closes the search. So the search waits for the bar.
   asked && placed && !bar_sliding(e) && ask_search!(e, w, kept)
@@ -468,7 +471,9 @@ show_title_trail!(e, t, w, path) = begin
   v = s.trail
   v.path == path || (empty!(v.crumbs); empty!(v.arrows))
   # A pinned path is in the middle of the bar. After a click unpins it, it stays there until it closes, so the name doesn't move from under the mouse.
-  v.centred = trail_pinned(e) || (v.centred && any(p -> p.key == :title_trail, popups(w)))
+  # Over the agent's pane it doesn't stay: the folders of a pinned path there are shrunk to fit its small room, often to
+  # their first letters, so the path that the mouse is over shows at once, with their whole names.
+  v.centred = trail_pinned(e) || (v.centred && any(p -> p.key == :title_trail, popups(w)) && !over_pane(e))
   # Over the agent's pane a pinned path isn't in the middle of the name: it ends where the name ends, and has only the room after the agent's name
   span = v.centred ? pane_path_room(e, r) : nothing
   span === nothing || (shown = title_steps(all, span[2] - span[1] - more))
@@ -485,7 +490,7 @@ show_title_trail!(e, t, w, path) = begin
   x = clamp(x, start, max(start, wide - 8px - total))
   # Over the agent's pane the name is in the middle of the bar's height, as the agent's heading is: see `name_on_pane`
   top = inpage ? r.top + (r.height - TT_H) / 2 :
-        agent_shows(e) && name_on_pane(e) ? bar_top(e) + (bar_height(e) - TT_H) / 2 :
+        over_pane(e) ? bar_top(e) + (bar_height(e) - TT_H) / 2 :
         agent_shows(e) ? bar_top(e) + PAGE_CARD_GAP + (bar_height(e) - PAGE_CARD_GAP - TT_H) / 2 :
         bar_top(e) + (TOPBAR_H - TT_H) / 2
   popup!(w, v, anchor=(x, top), placement=:below, gap=0px, width=total, key=:title_trail, modal=false, theme=menu_theme())

@@ -35,7 +35,7 @@ const notes = file("notes.md", "# Notes\n\nSome words.\n")
 
 const e = K.build_editor(site)
 const w = Window(e, size=(1000px, 800px))
-const (; frames, shot) = drive(w, frames=3)
+const (; frames, shot, click, at) = drive(w, frames=3)
 e.panel = false   # the sidebar is closed, with no slide
 frames()
 
@@ -262,7 +262,16 @@ end
   # The folders' names shrink to fit that room
   @test K.state_of(e, K.TitlePathState).trail.steps != K.state_of(e, K.TitlePathState).trail.all
   shot("bar-tint-agent-pinned")
-  e.pinned = false
+  # A click on the file's name unpins the path. The mouse is still on it, so it shows as a path that the mouse is
+  # over: its folders have their whole names again, no longer shrunk to the room after the agent's name.
+  trail = K.state_of(e, K.TitlePathState).trail
+  short = copy(trail.steps)
+  click(trail.crumbs[e.buf.path])
+  @test !e.pinned && any(p -> p.key == :title_trail, popups(w))
+  @test !trail.centred && trail.steps != short
+  unpinned = copy(trail.steps)
+  shot("bar-tint-agent-unpinned")
+  at((800, 400))
   frames()
   @test !any(p -> p.key == :title_trail, popups(w))
   # The path over the name lies on the glass too
@@ -273,6 +282,8 @@ end
   sleep(K.TT_WAIT + 0.05)
   frames()
   @test any(p -> p.key == :title_trail, popups(w))
+  # It's the same path that showed just after the click unpinned it
+  @test K.state_of(e, K.TitlePathState).trail.steps == unpinned
   path = rect(K.state_of(e, K.TitlePathState).trail)
   @test abs(K.num(path.top + path.height / 2 - K.bar_height(e) / 2)) <= 1
   @test near(colour_at((K.num(path.left) + 4, K.num(path.top + path.height / 2))), rgb(K.PANE_COLOURS.bg))
