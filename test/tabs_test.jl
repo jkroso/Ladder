@@ -350,22 +350,26 @@ end
   close(w)
 end
 
-@testset "⌘T opens a new tab on the folder of the file that shows" begin
+@testset "⌘T opens a new tab on the folder of the file that shows, with the file finder over it" begin
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "b.md")
   key(w, Keys.t, cmd); frames(w)
-  # The folder's page shows, in a new tab at the bottom of the tabs, and no finder opens over it
-  @test e.buf.path == f && e.nodes[(:folder_page, f)] isa K.FolderPage && e.popup == :none
+  # The folder's page shows, in a new tab at the bottom of the tabs, and the finder opens over it as ⌘O opens it
+  @test e.buf.path == f && e.nodes[(:folder_page, f)] isa K.FolderPage && e.popup == :finder
   @test K.tab_rows(e) == [joinpath(f, "a.md"), joinpath(f, "b.md"), f] && !K.new_tab(e)
   @test K.tab_tree(e).focused === tab(e, basename(f))
+  # The finder lists the folder's files
+  @test basename.(e.files) == ["a.md", "b.md", "c.md"] && K.input(e).placeholder == "Find a file, or type a path or a web address"
   shot(w, "new-tab.png")
-  # A folder has one tab, so ⌘T on its page shows that tab
+  e.popup = :none; frames(w)
+  # A folder has one tab, so ⌘T on its page shows that tab, and the finder
   key(w, Keys.t, cmd); frames(w)
-  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)]
-  # ⌘T on a file whose folder has a tab shows the folder's tab
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)] && e.popup == :finder
+  e.popup = :none; frames(w)
+  # ⌘T on a file whose folder has a tab shows the folder's tab, and the finder
   K.choose_tab!(e, joinpath(f, "a.md")); frames(w)
   key(w, Keys.t, cmd); frames(w)
-  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)]
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)] && e.popup == :finder
   close(w)
 end
 
@@ -619,11 +623,11 @@ end
   # A plain number is typed, and shows no tab
   key(w, digit(1))
   @test basename(e.buf.path) == "b.md"
-  # They show from a new tab too, which ⌘T opened on the folder, as a fourth tab
+  # They show from a new tab too, which ⌘T opened on the folder, as a fourth tab. The finder that ⌘T opened closes.
   key(w, Keys.t, cmd)
-  @test e.buf.path == f && names(e) == ["a.md", "b.md", "c.md", basename(f)]
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", "c.md", basename(f)] && e.popup == :finder
   key(w, digit(1), cmd)
-  @test basename(e.buf.path) == "a.md" && !K.new_tab(e)
+  @test basename(e.buf.path) == "a.md" && !K.new_tab(e) && e.popup == :none
   # The palette lists a tab's command only while the window has that tab
   @test K.works_here(e, Val(:tab_4)) && !K.works_here(e, Val(:tab_5))
   close(w)

@@ -1307,7 +1307,11 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
     # that renames a file, it stays where it is.
     return K == Keys.tab && (w.focus === find_input(e) || w.focus === renamer(e)) ? handled : nothing
   end
-  e.popup in (:finder, :projects) && return (finder_key!(e, K); K == Keys.tab ? handled : nothing)
+  if e.popup in (:finder, :projects)
+    # ⌘1 to ⌘9 close the finder and show a tab, as they do from the new tab that ⌘T opens with the finder over it
+    command !== nothing && Val(command) isa TabCommand && return (e.popup = :none; run!(e, w, command); nothing)
+    return (finder_key!(e, K); K == Keys.tab ? handled : nothing)
+  end
   # The list of names under a sheet's expression takes ↑, ↓, Return, Tab and esc
   unmodified(w) && suggest_key!(e, K) && return nothing
   # Esc hides the box that lists what a function takes
