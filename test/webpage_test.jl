@@ -89,6 +89,23 @@ end
   s = W.shot(out)
   @test isempty(s.words) && S.letter_count(s.words) == 0 && S.place(s.words, 10, 10) == 0 && S.copied(s.words, 0, 5) == "" && S.marks(s.words, 0, 5) == []
   @test S.word(s.words, 0) == (0, 0) && S.paragraph(s.words, 0) == (0, 0)
+  # Two columns whose lines don't line up: dragging through a line gap in the left column stays in the left column
+  # (including in its left margin), and clicking directly on the right column stays in the right column even when
+  # a left-column line overlaps that height.
+  write(out, "page\t600\t200\nstrip\t200\tab-1.png\n" *
+             "text\tline\t10\t20\t40,60,80,100,120,140,160,180,200,220,240,260,280,300,320,340,360,380,400,420,440,460,480,500\tHeading across both col\n" *
+             "text\tline\t50\t20\t40,60,80,100,120,140,160,180,200\tLeft one\n" *
+             "text\t-\t76\t20\t40,60,80,100,120,140,160,180,200\tLeft two\n" *
+             "text\tline\t40\t20\t360,380,400,420,440,460,480,500,520\tRight 1!\n" *
+             "text\t-\t65\t20\t360,380,400,420,440,460,480,500,520\tRight 2!\n")
+  cols = W.shot(out).words
+  # In the 6px gap between Left one (50..70) and Left two (76..96), Right 2! (65..85) spans y=73: stay in Left column
+  @test 23 <= S.place(cols, 120, 73) <= 39
+  @test 23 <= S.place(cols, 20, 73) <= 39
+  # Under the wide heading (10..30) and above Left one (50..70), Right 1! (40..60) spans y=42: don't jump to Right 1!
+  @test S.place(cols, 120, 42) < 39
+  # Directly on Right 2! (65..85) where Left one (50..70) also overlaps at y=67: stay in Right 2!
+  @test S.place(cols, 420, 67) >= 47
 end
 
 @testset "what a page has from the web" begin
