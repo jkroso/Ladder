@@ -342,10 +342,12 @@ const pane = K.agent_pane(e)
 items() = pane.session.items
 "Move the mouse to `x`, `y`"
 mouse_to(x, y) = (w.mouse = typeof(w.mouse)(x, y); onmouse(w, MouseMove(w.mouse, w)); frames())
-"Move the mouse onto the box that you type in, at its left end, where no button is, so the model's button shows"
+"Move the mouse onto the box that you type in, at its left end, where no button is"
 on_slot() = (r = K.rect(K.pane_slot(pane)); mouse_to(r.left + 12px, r.top + r.height / 2))
-"Click the model's button, which shows only while the mouse is over the box that you type in"
-model_click() = (on_slot(); b = named("Model"); click((b.left + 10px, b.top + 10px)); frames())
+"Move the mouse onto the send button, so the buttons of the mode and the model show at its left, and wait while the send button opens"
+on_send() = (r = K.rect(K.pane_buttons(pane)); mouse_to(r.left + r.width - 14px, r.top + 14px); sleep(2K.SEND_GROWS); frames())
+"Click the model's button, which shows only while the mouse is on the send button or on it, or always under the words"
+model_click() = (named("Model") === nothing && on_send(); b = named("Model"); click((b.left + 10px, b.top + 10px)); frames())
 
 try
   @testset "Agent Mode widens the window, with the agent at the left, the page on a card and the outline at the right" begin
@@ -885,10 +887,14 @@ try
     w.mouse = typeof(w.mouse)(send.left + 14px, send.top + 14px)
     onmouse(w, MouseMove(w.mouse, w)); frames(w, 3); sleep(2K.SEND_GROWS); frames()
     about, pill = named("About"), named("Send pill")
-    @test about !== nothing && pill.width > 28px + about.width - 1px && pill.left < send.left && pill.left + pill.width == send.left + send.width
-    # The model's button doesn't show beside it then, though the mouse is over the box that you type in
-    @test named("Model") === nothing
-    @test (named("Send").left, named("Send").width, named("Agent foot").height) == (send.left, 28px, foot.height)
+    # The send button is where it was, or a hair from it: the buttons at its left now place it
+    same(a, b) = abs(K.num(a) - K.num(b)) < 0.01
+    @test about !== nothing && pill.width > 28px + about.width - 1px && pill.left < send.left && same(pill.left + pill.width, send.left + send.width)
+    # The buttons of the mode and the model show at its left, and they moved left with its open part
+    model, mode = named("Model"), named("Mode")
+    @test model !== nothing && same(model.left + model.width + K.SEND_ROOM - 28px, pill.left) && model.top == send.top
+    @test mode !== nothing && same(mode.left + mode.width + K.MODE_GAP, model.left)
+    @test same(named("Send").left, send.left) && (named("Send").width, named("Agent foot").height) == (28px, foot.height)
     @test (pane.field.width, length(pane.field.layout)) == words && pill.left < send.left - 40px
     # The tooltip says that the words go with what the button shows
     tip = only(p for p in K.popups(w) if p.key == :tooltip)
@@ -896,7 +902,7 @@ try
     # It shuts when the mouse leaves
     w.mouse = typeof(w.mouse)(send.left - 200px, send.top - 300px)
     onmouse(w, MouseMove(w.mouse, w)); frames(w, 3); sleep(2K.SEND_GROWS); frames()
-    @test named("About") === nothing && named("Send pill").width == 28px
+    @test named("About") === nothing && named("Send pill").width == 28px && named("Model") === nothing
     key(Keys.enter)
     @test pane.session !== nothing && pane.field.buf.lines == [""]
     @test w.focus === pane.field
@@ -1602,7 +1608,7 @@ try
     @test K.model_name("Claude", "claude-opus-4-8") == "Opus 4.8" && K.model_name("Claude", "claude-fable-5-2") == "Fable 5.2"
     @test [m.id for m in K.agent_models("Grok").listed] == ["grok-4.7", "grok-4.6"] && K.agent_models("Grok").default == "grok-4.7"
     @test K.pretty_model("claude-haiku-4-5-20251001") == "Haiku 4.5" && K.pretty_model("gemini-2.5-pro") == "Gemini 2.5 Pro" && K.pretty_model("grok-4.7-build-fast") == "Grok 4.7 Build Fast"
-    # The button shows only while the mouse is over the box that you type in, so the words have the box's whole width
+    # The button shows only while the mouse is on the send button, or on the buttons at its left
     away() = mouse_to(named("Agent").left + 20px, named("Agent").top + 200px)
     away()
     @test named("Model") === nothing && named("Send") !== nothing
@@ -1612,21 +1618,25 @@ try
     pane.field.buf.lines = ["Calculate compute"]
     frames()
     words = (pane.field.width, length(screen_lines()), named("Agent foot").height)
+    # The mouse over the box that you type in doesn't show it
     on_slot()
+    @test named("Model") === nothing
+    on_send()
     # Before a session, the button shows the model that Claude Code chooses by itself. It's beside the send button, in line with it.
     button, send = named("Model"), named("Send")
     @test button !== nothing && K.model_words(pane, e) == "Opus 5.5"
     @test button.left + button.width <= send.left && button.top == send.top && button.height == send.height
-    # Words that end before it, and before the mode's button at its left, move for none of them
+    # The words don't move for it
     @test (pane.field.width, length(screen_lines()), named("Agent foot").height) == words
-    @test named("Typed words").left + words_end() + K.MODEL_GAP <= named("Mode").left
-    # A click beside them still goes to the words, and one on it goes to it
-    mouse_to(named("Mode").left - 20px, button.top + 14px)
-    @test named("Model") !== nothing && K.editor(K.hittest(w)) === pane.field
+    # The mouse can go from the send button to it, and it stays. A click on it goes to it.
     mouse_to(button.left + 10px, button.top + 10px)
+    @test named("Model") !== nothing && named("Model").left == button.left
     @test K.hittest(w) isa K.PaneButton && K.hittest(w).action == :model
-    # Words whose last line would go under it flow round it: the last words of that line go onto a new line, which ends before
-    # the button. The lines above keep the box's whole width.
+    # Beside them, the mouse is on the words again: they hide, and a click goes to the words
+    mouse_to(named("Mode").left - 20px, button.top + 14px)
+    @test named("Model") === nothing && K.editor(K.hittest(w)) === pane.field
+    # Words whose last line goes under them don't move: the buttons cover the end of that line, and the box keeps its height.
+    # Words that went onto a new line would take the send button down from under the mouse.
     away()
     text = "Calculate the current value of a gigawatt of compute, and the cost of it in a year"
     pane.field.buf.lines = [text]
@@ -1637,21 +1647,15 @@ try
       frames()
     end
     before = [[s.text for s in vl.segs] for vl in screen_lines()]
-    tall = named("Agent foot").height
-    on_slot()
-    button, send = named("Model"), named("Send")
-    after = [[s.text for s in vl.segs] for vl in screen_lines()]
-    @test length(after) == length(before) + 1 && after[1:end-2] == before[1:end-1]
-    @test named("Typed words").left + words_end() + K.MODEL_GAP <= named("Mode").left
-    @test named("Agent foot").height > tall && button.top == send.top
-    # Its words are all still there, and the caret goes on them as they show
-    @test join(join.(after)) == text
-    pane.field.buf.anchor = pane.field.buf.caret = (1, length(text))
-    frames()
-    @test K.spot(pane.field.layout[end].content, length(text))[1] == length(after)
-    # When the mouse leaves, the words go back to the box's whole width
-    away()
+    tall, send = named("Agent foot").height, named("Send")
+    on_send()
+    button = named("Model")
     @test [[s.text for s in vl.segs] for vl in screen_lines()] == before && named("Agent foot").height == tall
+    @test button !== nothing && button.top == send.top == named("Send").top
+    @test named("Typed words").left + words_end() > named("Mode").left
+    # When the mouse leaves, they hide, and still nothing moves
+    away()
+    @test named("Model") === nothing && [[s.text for s in vl.segs] for vl in screen_lines()] == before && named("Agent foot").height == tall
     pane.field.buf.lines = [""]
     # Its menu is over it, with the models that Claude Code lists and a tick on the one that it uses
     model_click()
@@ -1788,14 +1792,12 @@ try
     @test [m.name for m in K.agent_modes("Claude")] == ["Ask", "Edits", "Auto", "Plan", "Never ask"] == [m.name for m in K.agent_modes("Antigravity")]
     @test [m.name for m in K.agent_modes("Grok")] == ["Ask", "Never ask"] && isempty(K.agent_modes("Codex"))
     @test K.chosen_mode("Claude") == "ask" && K.chosen_mode("Antigravity") == "edits" && K.chosen_mode("Grok") == "ask" && K.chosen_mode("Codex") == ""
-    # The button shows at the left of the model's, while the mouse is over the box that you type in, and the words end before it
+    # The button shows at the left of the model's, while the mouse is on the send button
     pane.field.buf.lines = [join(("Paint the shed" for _ in 1:6), " and ")]
-    on_slot()
+    on_send()
     mode, model, send = named("Mode"), named("Model"), named("Send")
     @test mode !== nothing && K.mode_words(pane, e) == "Ask"
     @test mode.left + mode.width + K.MODE_GAP == model.left && mode.top == model.top == send.top
-    seg = last(last(pane.field.layout[end].content.lines).segs)
-    @test named("Typed words").left + seg.x + seg.w + K.MODEL_GAP <= mode.left
     pane.field.buf.lines = [""]
     # Its menu lists the modes, each with what the agent does in it, and a tick on the one that it's in
     click((mode.left + 10px, mode.top + 10px))
@@ -1889,7 +1891,7 @@ try
     @test ok && r.agent == "Grok" && !any(it -> it isa K.AgentWants, r.items) && !any(l -> occursin("session/set_mode", l) && occursin("grok-1", l), acp_lines())
     # Codex never asks, so it has no button
     K.pane_agent!(pane, "Codex")
-    on_slot()
+    on_send()
     @test named("Mode") === nothing && named("Model") !== nothing
     # The settings file keeps the mode of each agent, and leaves out a mode that Ladder doesn't know
     e.remember = true
@@ -1913,7 +1915,7 @@ try
     away() = mouse_to(named("Agent").left + 20px, named("Agent").top + 200px)
     pane.field.buf.lines = ["another game"]
     away()
-    # In a wide pane the words have room beside the buttons, which show only while the mouse is over the box
+    # In a wide pane the words have room beside the buttons, which show only while the mouse is on the send button
     @test named("Model") === nothing && named("Agent buttons") === nothing
     # A wide card leaves the agent's pane its least width. Beside the buttons the words would have too little room there.
     K.page_card!(e, 3000px)
@@ -1943,7 +1945,7 @@ try
     mouse_to(send.left + 14px, send.top + 14px)
     frames(w, 20)
     @test named("Model") === nothing && named("About") !== nothing && named("Agent foot").height == tall
-    # A wider pane puts the buttons back beside the words, where they show only while the mouse is over the box
+    # A wider pane puts the buttons back beside the words, where they show only while the mouse is on the send button
     K.page_card!(e, nothing)
     K.PAGE_CARD_CHOSEN[] = nothing
     away()

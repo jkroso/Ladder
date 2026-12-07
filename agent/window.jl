@@ -131,10 +131,11 @@ end
 end
 
 """
-The slot of the agent's pane `of`: the box that you type in, with its
-buttons. It's a node so that Ladder knows where it was drawn, because the
-model's button shows only while the mouse is over it. `inside` is what it
-shows, which `pane_foot` makes on each frame.
+A part of the foot of the agent's pane `of` that's a node, so that Ladder
+knows where it was drawn: the slot that you type in, with its buttons
+(`pane_slot`), and the send button with the buttons of the mode and the model
+at its left (`pane_buttons`), which show only while the mouse is over that
+part. `inside` is what it shows, which `pane_foot` makes on each frame.
 """
 @def mutable struct PaneSlot <: SemanticUI
   of::Any = nothing
