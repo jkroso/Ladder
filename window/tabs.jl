@@ -7,7 +7,6 @@
 @use Skia
 @use "../agent/session" PAINTING_PICTURE close!
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
-@use "./top_bar" bar_tint
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "github.com/jkroso/UI.jl/Interface/abstract" UI
 @use "../files/remote" => Remote
@@ -494,18 +493,25 @@ TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
 Tree.describe_item(item::TabItem, tree::Tree.ListTree) = begin
   e = editor(item.firstchild)
   active = item === tree.focused
+  # The tab of a web page has the page's colour, so its words have colours that show on it, and so do its files
+  p = active ? tab_colours(e) : nothing
+  p === nothing && return tab_item(e, item, active)
+  Stack(width(grow=grow), Alignment.Start, colour_mark(p),
+        with_colours(() -> with_theme(() -> tab_item(e, item, active), panel_theme()), p),
+        colour_mark(nothing))
+end
+
+"The row of the tab `item`, or while it's the tab of the file that shows and holds the folder's files, its card"
+tab_item(e, item, active) = begin
   card = active && !isempty(item.firstchild.path) && files_open(e) > 0
-  joined = active && joins_page(e)
   inner = Box(width(grow=grow), height(grow=grow), padding(TAB_OVER, 0px, TAB_UNDER, 0px), describe!(item.firstchild))
-  row = tab_row(active, joined, Tree.hovered(item), inner)
+  row = tab_row(active, Tree.hovered(item), inner)
   row.from = item
   if !card
     gap = files_left(e, item.firstchild.path)
     tab = Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
     return gap > 0px ? Column(width(grow=grow), Alignment.Start, tab, Box(width(grow=grow), height(gap))) : tab
   end
-  joined || return Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), padding(TAB_CARD_PAD),
-                          offset_y=-TAB_CARD_EDGE, name="Tab files", row, slid_files(e, Column(width(grow=grow), Alignment.Start, tab_files(e)...)))
   # The card is a part of the page, as the tab is: the cutout under it gives it the page's colour, and the line at the
   # sidebar's edge goes round it. Its edge is where the tab's was, so the tab has no more room round it as the card
   # opens. The folder's files have a little room at their sides and under them.
@@ -563,8 +569,11 @@ end
 # between the sidebar and the pane goes round it. The agent's pane is the
 # agent of that tab, so the tab is a part of it.
 #
-# A web page that has a colour of its own has the sidebar's shade of the open
-# file, as before.
+# The tab of a web page has the colour of the part of the page beside it,
+# down the page's left edge, and words in colours that show on it: dark on a
+# light page and light on a dark one. It changes as the page scrolls past it.
+# Where that edge has no one colour, like a picture there, the tab has the
+# colour under the page's words.
 #
 # --- the cutout slides ---
 #
@@ -577,33 +586,56 @@ end
 # does, or when it had no place to slide from, as when the sidebar was shut.
 
 """
-True when the tab of the file that shows can be a part of the page, or in
-agent mode of the agent's pane: see "the tab that's a part of the page"
+The colour of what the tab of the file that shows joins: the page's, a web
+page's beside the tab, or in agent mode the glass's, which the agent's pane is on
 """
-joins_page(e) = agent_shows(e) || bar_tint(e) === nothing
+joined_colour(e) = agent_shows(e) ? glass_colour(e) : something(tab_side(e), colours.bg)
 
-"The colour of what the tab of the file that shows joins: the page's, or in agent mode the glass's, which the agent's pane is on"
-joined_colour(e) = agent_shows(e) ? glass_colour(e) : colours.bg
+"""
+The colour of the web page that shows, down its left edge beside the tab of
+the file that shows, or nothing for any other page: see `page_side`
+"""
+tab_side(e) = (r = joined_rect(e); r === nothing ? page_side(e) : page_side(e, r.top, r.top + r.height))
+
+"""
+The colours of the tab of the file that shows, or nothing for the window's
+own: the tab of a web page has the page's colour beside it, and words that
+show on it. See `tint_colours!`.
+"""
+tab_colours(e) = begin
+  agent_shows(e) && return nothing
+  c = tab_side(e)
+  c === nothing ? nothing : tint_colours!(c, TAB_COLOURS)
+end
+
+"""
+A mark in what the window draws, as a `ColourMark` is: from here on, it's
+drawn with the colours `palette`, or with nothing with the page's. It isn't a
+node (a `SemanticUI`), so the mouse goes through it to the tab under it.
+"""
+struct TabColours <: UI
+  palette
+end
+draw(ctx, size, ui::ConcreteRect, m::TabColours) = (over_colours!(m.palette); nothing)
+colour_mark(p) = (b = Box(fixed(1px), height(grow=grow)); b.from = TabColours(p); b)
 
 const TAB_TURN = 6px   # how round the curve is where the line at the sidebar's edge turns to go round the tab of the page
 
 """
-The row of a tab, which holds `inner`: shaded as the tab of the file that
-shows when `active`, and as a tab that the mouse is over when `over`. The tab
-that's a part of the page, `joined`, has no shade, since the cutout is under it.
-The shade of a tab that the mouse is over goes out to the sidebar's right edge,
-as the cutout does.
+The row of a tab, which holds `inner`: shaded as a tab that the mouse is over
+when `over`. The tab of the file that shows, `active`, has no shade, since the
+cutout is under it. The shade of a tab that the mouse is over goes out to the
+sidebar's right edge, as the cutout does.
 """
-tab_row(active, joined, over, inner) =
+tab_row(active, over, inner) =
   # A second box of the shade's colour, moved right after the layout, takes the shade out to the sidebar's edge,
   # and the row stays as wide as the others, so its × and its letters stay where they are
-  over && !active && !joined ?
+  over && !active ?
     Stack(width(grow=grow), height(TAB_H),
           Box(width(grow=grow), height(grow=grow), background(colours.hover), offset_x=TAB_LIST_X + 4px),
           Box(width(grow=grow), height(grow=grow), radius(6px, 0px, 0px, 6px), background(colours.hover), name="Hover shade"),
           inner) :
-    Row(width(grow=grow), height(TAB_H), Alignment.Center, radius(6px),
-        background(joined ? clear : active ? colours.active : clear), inner)
+    Row(width(grow=grow), height(TAB_H), Alignment.Center, inner)
 
 """
 Where the tab that's a part of the page is in this frame, with the folder's
@@ -613,7 +645,6 @@ shows before its file shows, so a picture drawn between the press and the next
 frame, as of the page that leaves, would otherwise find the cutout there already.
 """
 joined_rect(e) = begin
-  joins_page(e) || return nothing
   on = state_of(e, TabsState).cut_on
   item = nothing
   for i in tab_tree(e).children
@@ -750,7 +781,8 @@ draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   e = editor(s)
   dark = agent_shows(e)
   # The sidebar's column has turned the page's colours back on by now: see `PaneColours`
-  line, fill = dark ? (with_pane_colours(() -> on_glass(0.1)), glass_colour(e)) : (colours.line, colours.bg)
+  line = dark ? with_pane_colours(() -> on_glass(0.1)) : colours.line
+  fill = joined_colour(e)
   col = isempty(ui.children) ? nothing : ui.children[1]
   col isa ConcreteRect || return nothing
   f(x) = Float32(num(x))
@@ -938,7 +970,7 @@ describe(l::TabLabel) = begin
   closer || return row
   # The × covers the right end as the mouse comes over the tab, on a patch of the tab's own colour, so nothing moves to make
   # room for it and nothing under it shows through. Its middle is where the last dot has its middle.
-  tint = !shows ? colours.hover : joins_page(e) ? joined_colour(e) : colours.active
+  tint = !shows ? colours.hover : joined_colour(e)
   Stack(width(grow=grow), height(grow=grow), row,
     Row(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.End, padding(0px, 10px + 3px - 9px, 0px, 0px),
       Box(height(grow=grow), padding(0px, 0px, 0px, 8px), Alignment.Center, background(tint), name="Close patch", l.close)))

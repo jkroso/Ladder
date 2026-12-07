@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache click_starts! click_ends! handled
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui rect show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache click_starts! click_ends! handled
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts
 @use "../web/browser" => Browsers
@@ -20,7 +20,7 @@
 @use "./markdown_app" exports...
 @use "../page/editing" toggle_panel!
 
-export DOT_GAP, DOT_W, LOCK_SHAPES, LOCK_W, TINT_COLOURS, TIP_CODE, Tipped, bar_inks, blended,
+export DOT_GAP, DOT_W, LOCK_SHAPES, LOCK_W, TINT_COLOURS, TAB_COLOURS, TIP_CODE, Tipped, bar_inks, blended, page_side, SideTint,
        how_light, lock_icon, lock_part, page_actions, panel_w, shows_lock, side!, tint_colours!,
        tip_rect, waiting_dot, widest_panel, BarTint
 
@@ -65,6 +65,35 @@ bar_tint(e) = begin
   tint
 end
 
+"The colour that the tab of a window's web page last took from the page, kept between frames: see `page_side`"
+@def mutable struct SideTint
+  tint::Union{Nothing,Tuple} = nothing   # the page, how far it was scrolled, the part of the window looked at, and the colour
+end
+
+"""
+The colour of the web page that the window shows, down its left edge from
+`top` to `bottom` in the window, or nothing for any other page. The sidebar's
+tab of the page takes it: see "the tab that's a part of the page" in tabs.jl.
+Where the edge has no one colour there, like a picture, and with no `top`, it's
+the colour under the page's words, or white, as a browser shows it: see `Browsers.under`.
+"""
+page_side(e, top=nothing, bottom=top) = begin
+  (html_shown(e) && !filled(e) && !page_covered(e)) || return nothing
+  v = get(e.nodes, (:html, e.buf.path), nothing)
+  (v isa HTMLPage && v.browser !== nothing) || return nothing
+  b = v.browser
+  # It's asked more than once in each frame, so the colour is kept until the page is laid out again or scrolls
+  key = (b.view.page, Browsers.scrolled(b), top, bottom)
+  side = state_of(e, SideTint)
+  was = side.tint
+  was !== nothing && was[1] === key[1] && was[2:4] == key[2:4] && return was[5]
+  view = top === nothing ? nothing : rect(b)
+  c = view === nothing ? nothing : Browsers.side_colour(b, max(0.0, num(top - view.top)), max(0.0, num(bottom - view.top)))
+  tint = c === nothing ? parse(RGB{Float64}, Browsers.under(b)) : RGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255)
+  side.tint = (key..., tint)
+  tint
+end
+
 "How light the colour `c` looks, from 0 for black to 1 for white"
 how_light(c) = (k = convert(RGBA{Float64}, c); 0.2126k.r + 0.7152k.g + 0.0722k.b)
 
@@ -76,24 +105,26 @@ end
 
 "The colours of the top bar over a web page: see `tint_colours!`"
 const TINT_COLOURS = deepcopy(SEPIA)
+"The colours of the sidebar's tab of a web page, which has the colour of the page beside it: see `page_side`"
+const TAB_COLOURS = deepcopy(SEPIA)
 
 """
-The colours of the top bar over a web page of the colour `c`. They're the
-window's own when its ink shows on `c`, else those of the light or the dark
-theme. `c` is behind them, and a button under the mouse or turned on is a
-little darker than `c` on a light page and lighter on a dark one.
+The colours of the top bar over a web page of the colour `c`, put in `into`.
+They're the window's own when its ink shows on `c`, else those of the light or
+the dark theme. `c` is behind them, and a button under the mouse or turned on
+is a little darker than `c` on a light page and lighter on a dark one.
 """
-tint_colours!(c) = begin
+tint_colours!(c, into=TINT_COLOURS) = begin
   own = colours_over[] === nothing ? colours : PAGE_KEPT
   dark = how_light(c) < 0.5
   base = (how_light(own.bg) < 0.5) == dark ? own : dark ? NIGHT : PAPER
-  base === TINT_COLOURS || copy_palette!(TINT_COLOURS, base)
-  TINT_COLOURS.bg = c
-  TINT_COLOURS.panel = blended(c, base.ink, 0.04)
-  TINT_COLOURS.hover = blended(c, base.ink, 0.08)
-  TINT_COLOURS.active = blended(c, base.ink, 0.13)
-  TINT_COLOURS.line = blended(c, base.ink, 0.15)
-  TINT_COLOURS
+  base === into || copy_palette!(into, base)
+  into.bg = c
+  into.panel = blended(c, base.ink, 0.04)
+  into.hover = blended(c, base.ink, 0.08)
+  into.active = blended(c, base.ink, 0.13)
+  into.line = blended(c, base.ink, 0.15)
+  into
 end
 
 """

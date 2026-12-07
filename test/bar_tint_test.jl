@@ -32,6 +32,8 @@ const mixed = file("mixed.html", """<!DOCTYPE html><title>Mixed</title>
 # A page with no colour of its own is white, as a browser shows it
 const plain = file("plain.html", "<title>Plain</title><body style='margin:0'><p>Words</p></body>")
 const notes = file("notes.md", "# Notes\n\nSome words.\n")
+# A dark page
+const dark = file("dark.html", "<title>Dark</title><body style='margin:0;background:rgb(24,24,28);color:white'><p>Words</p></body>")
 
 const e = K.build_editor(site)
 const w = Window(e, size=(1000px, 800px))
@@ -81,6 +83,16 @@ const BAR_SPOT = (680, 3)
   @test Paint.edge_colour(list((Paint.Move((1.0, 0.0, 0.0, 1.0, 0.0, 100.0)), head, Paint.Unmove())), 120) == 0xff142846
   # A piece that's half see-through
   @test Paint.edge_colour(list((Paint.Layer(0.5, :normal, Paint.Effect[], nothing), fill(0, 0, wide, 80, 0xff000000), Paint.Unlayer())), 0) == 0xff808080
+  # Down the page's left edge: the header beside the top of the view, and the page under it further down
+  @test Paint.side_colour(list((head,)), 0, 10, 60) == 0xff142846
+  @test Paint.side_colour(list((head,)), 100, 10, 60) == 0xffffffff
+  # Beside the header's bottom edge it's the colour of three or more of five points down the edge
+  @test Paint.side_colour(list((head,)), 40, 10, 60) == 0xff142846
+  @test Paint.side_colour(list((head,)), 60, 10, 60) == 0xffffffff
+  # A column in the middle leaves the colour at the edge
+  @test Paint.side_colour(list((fill(300, 0, 200, 800, 0xff000000),)), 0, 10, 60) == 0xffffffff
+  # What's fixed in the view stays beside it as the page scrolls
+  @test Paint.side_colour(list((Paint.Pin(), head, Paint.Unpin())), 500, 10, 60) == 0xff142846
 end
 
 @testset "the bar takes the colour of the page's top" begin
@@ -125,6 +137,40 @@ end
   shot("bar-tint-sidebar")
   e.panel = false
   frames()
+end
+
+@testset "the sidebar's tab of a web page is a part of the page, in the colour of the page beside it" begin
+  e.panel = true
+  frames(); sleep(K.SLIDE_TIME); frames()
+  side = K.num(K.side_w(e))
+  "The colour of the cutout beside the tab that shows, between its row and the sidebar's edge"
+  tab_colour() = (r = K.joined_rect(e); colour_at((side - 2, K.num(r.top + r.height / 2))))
+  # The tab joins the page, as a Markdown page's does. It's beside the page's dark header, so it's dark, with the dark theme's words.
+  r = K.joined_rect(e)
+  @test r !== nothing && rgb(K.page_side(e, r.top, r.top + r.height)) == (20, 40, 70) && near(tab_colour(), (20, 40, 70))
+  @test K.TAB_COLOURS.ink == K.NIGHT.ink && K.colours_over[] === nothing
+  shot("tab-beside-header")
+  # The header scrolls away, and the tab has the colour of the page that's beside it now, with the window's ink
+  K.Browsers.scroll!(browser(), 400)
+  settle()
+  @test near(tab_colour(), (251, 250, 247)) && K.TAB_COLOURS.ink == K.colours.ink && K.colours_over[] === nothing
+  shot("tab-beside-article")
+  K.Browsers.scroll!(browser(), 0)
+  settle()
+  # A dark page
+  K.open!(e, dark)
+  frames()
+  settle()
+  sleep(K.SLIDE_TIME); frames()   # the cutout slides to the new tab
+  @test near(tab_colour(), (24, 24, 28)) && K.TAB_COLOURS.ink == K.NIGHT.ink
+  # A Markdown page's tab has the window's colour
+  K.open!(e, notes)
+  frames(); sleep(K.SLIDE_TIME); frames()
+  @test K.page_side(e) === nothing && near(tab_colour(), rgb(K.colours.bg))
+  K.open!(e, site)
+  e.panel = false
+  frames()
+  settle()
 end
 
 @testset "a page's theme-color" begin
