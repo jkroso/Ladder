@@ -163,7 +163,7 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
     # from being adopted by the editor instead of the `Shown` node that displays them.
     Base.ScopedValues.with(DESCRIBING => nothing) do
       # Kip finds a path like "./widgets.jl" from the folder of the document, and so does a relative FSPath
-      cd(isdir(docdir(e)) ? docdir(e) : pwd()) do
+      in_folder(isdir(docdir(e)) ? docdir(e) : working_dir()) do
         # The code runs in the page's module, with the page's other code
         value = running_code(m -> (inline ? run_sum : run_in)(m, code, isempty(path) ? joinpath(e.folder, "untitled.md") : path), e)
         node = inline ? present_inline(value) : present(value)

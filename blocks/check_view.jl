@@ -126,7 +126,7 @@ check_line(e, code::AbstractString; page_vals=nothing, code_syms=nothing) = begi
   syms = expr_symbols(ex)
   umod = units()
   value = try
-    cd(isdir(docdir(e)) ? docdir(e) : pwd()) do
+    in_folder(isdir(docdir(e)) ? docdir(e) : working_dir()) do
       running_code(e) do m
         # Untrusted web pages stay strictly on `run_in` (sandboxed)
         if !in_browser(path)
@@ -816,7 +816,7 @@ add_check!(e) = begin
   b = e.buf
   i, code = expression_at(e)
   value = try
-    cd(() -> running_code(m -> run_in(m, code, b.path), e), isdir(docdir(e)) ? docdir(e) : pwd())
+    in_folder(() -> running_code(m -> run_in(m, code, b.path), e), isdir(docdir(e)) ? docdir(e) : working_dir())
   catch err
     why = String(first(split(trouble(err), '\n')))
     error("Ladder couldn't work out $code. $why" * (loaded_module(page_key(b.path)) === nothing ? " Press ⌘Return in its function first." : ""))

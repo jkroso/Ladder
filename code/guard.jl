@@ -727,7 +727,8 @@ end
 
 "The full path of `p`, a path or a thing like one, with ~ for your home folder and no links"
 full_path(p) = begin
-  path = normpath(abspath(expanduser(string(p))))
+  raw = expanduser(string(p))
+  path = normpath(isabspath(raw) ? raw : joinpath(try pwd() catch; homedir() end, raw))
   ispath(path) ? (try realpath(path) catch; path end) : path
 end
 
@@ -791,7 +792,7 @@ place_action(c::Context, @nospecialize(f), @nospecialize(args::Tuple)) = begin
   target = !isempty(args) && args[1] isa Function ? args[2:end] : args
   # With no path, a call like readdir() reads the folder that the code works in
   isempty(target) && return n in (:mktemp, :mktempdir, :readline, :readlines, :eachline, :read, :readchomp) ? nothing :
-                             reads_action(c, pwd())
+                             reads_action(c, try pwd() catch; homedir() end)
   p = target[1]
   (p isa IO || p isa Base.DevNull) && return nothing
   p isa Base.AbstractCmd && return run_action(p)

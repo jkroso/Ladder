@@ -271,8 +271,8 @@ check_steps(e, check::FileCheck) = begin
   call = first_call(ex, (name,))
   call.args[1] = traced
   stopped, why = 0, ""
-  dir = isdir(docdir(e)) ? docdir(e) : pwd()
-  cd(dir) do
+  dir = isdir(docdir(e)) ? docdir(e) : working_dir()
+  in_folder(dir) do
     running_code(e) do m
       try
         for (line, def) in defs

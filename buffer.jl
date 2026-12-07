@@ -32,7 +32,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, save!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
-       unchanged, line_end, FOLDER_PAGE, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
+       unchanged, line_end, FOLDER_PAGE, working_dir, in_folder, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
        TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, QUERY, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
        TERM_PASTS, VIEW_BLOCK, PAGE_MODULES, table_reads, CHART, SAVE, RUN_WAIT, LAST_RUN, fetches,
        MATTER_TITLES, MATTER_CARDS, PAGE_MEDIA, page_media
@@ -735,8 +735,31 @@ const FOLDER_PAGE = ".ladder"
 
 # --- paths -----------------------------------------------------------------------------
 
-"The path that the module of the page at `path` is kept by: the file's real path, as Kip keeps a module by, or the address of a page on the web"
-page_key(path::AbstractString) = isremote(path) ? String(path) : isfile(path) ? realpath(path) : abspath(path)
+"The process's working folder, or the user's home folder when that folder no longer exists"
+working_dir() = try
+  pwd()
+catch
+  dir = homedir()
+  try cd(dir) catch end
+  dir
+end
+
+"Run `f` with `dir` as the working folder, restoring the old one if it is still there"
+in_folder(f, dir::AbstractString) = begin
+  old = working_dir()
+  target = isdir(dir) ? dir : old
+  try cd(target) catch; try cd(homedir()) catch end end
+  try
+    f()
+  finally
+    try cd(isdir(old) ? old : homedir()) catch; try cd(homedir()) catch end end
+  end
+end
+
+"The path that the module of the page at `path` is kept by: the file's real path, as Kip keeps a module by, the address of a page on the web, or \"\" for an unsaved page"
+page_key(path::AbstractString) =
+  isempty(path) ? "" : isremote(path) ? String(path) : isfile(path) ? realpath(path) :
+  normpath(isabspath(path) ? String(path) : joinpath(working_dir(), path))
 
 "The path that a link wrote with `escaped`"
 unescaped(path) = replace(path, "%20" => ' ', "%28" => '(', "%29" => ')')

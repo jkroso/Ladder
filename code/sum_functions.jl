@@ -268,14 +268,14 @@ here(repo::AbstractString) =
 
 "The module of the file or the repository `source`. A path like `./progress.jl` starts from the folder of the page."
 source_module(e, source::AbstractString) = begin
-  folder = isdir(docdir(e)) ? docdir(e) : pwd()
+  folder = isdir(docdir(e)) ? docdir(e) : working_dir()
   # A Markdown page isn't Julia code, so Kip doesn't load it: the page's `julia` blocks make its module
   if ismarkdown(source)
     file = repository(source) === nothing ? source_file(e, source) : repository_file(source)
     isfile(file) || error("Ladder can't find the page $source.")
-    return cd(() -> Base.invokelatest(page_run, e, realpath(file)), folder)
+    return in_folder(() -> Base.invokelatest(page_run, e, realpath(file)), folder)
   end
-  cd(() -> Base.invokelatest(Kip.require, source, folder), folder)
+  in_folder(() -> Base.invokelatest(Kip.require, source, folder), folder)
 end
 
 "True when `source` names a file or a folder that's on this Mac, as Kip looks for it: the path as it is, or with `.jl` after it"

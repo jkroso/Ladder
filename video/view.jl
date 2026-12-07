@@ -368,7 +368,7 @@ end
 
 # --- chrome hooks (overridden in video/video_view.jl for Ladder integration) ---------
 
-base_dir(v::VideoView)::String = isempty(v.path) ? pwd() : dirname(abspath(v.path))
+base_dir(v::VideoView)::String = isempty(v.path) ? (try pwd() catch; homedir() end) : dirname(abspath(v.path))
 
 function file_part(v, room, ground)
   t = theme(v)

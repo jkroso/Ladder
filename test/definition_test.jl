@@ -429,4 +429,18 @@ end
   @test K.cmd_words(e, point((1, 1))) === nothing
 end
 
+@testset "definition on an unsaved page survives a removed working directory" begin
+  unsaved = K.blank_editor()
+  K.edit!(unsaved.buf, (1, 0), (1, 0), "```julia\nprintln(1)\n```")
+  orig = pwd()
+  gone = mktempdir()
+  try
+    cd(gone)
+    rm(gone; recursive=true)
+    @test K.definition(unsaved, (2, 2)) isa Method
+  finally
+    cd(orig)
+  end
+end
+
 foreach(o -> (win = K.window_of(o); win === nothing || close(win)), copy(K.editors))

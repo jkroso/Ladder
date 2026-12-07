@@ -88,7 +88,7 @@ start_packages() = begin
       try
         # GLFW's __init__ also asks to shut GLFW down when Julia exits, which
         # Julia refuses while it builds an app. Starting GLFW is all that's needed.
-        m === GLFW ? GLFW.Init() : Base.invokelatest(getfield(m, :__init__))
+        m === GLFW ? (Sys.isapple() && GLFW.InitHint(GLFW.COCOA_CHDIR_RESOURCES, false); GLFW.Init()) : Base.invokelatest(getfield(m, :__init__))
         push!(started, m)
       catch e
         problems[m] = e
@@ -157,6 +157,10 @@ compiled while the app was built is all still there. `--libraries` then lists
 the native libraries the app loaded, so the build can leave out the rest.
 """
 run_app(open_app, args, warm_up; on_crash=nothing) = begin
+  # Stop GLFW from moving the process's working folder into Ladder.app/Contents/Resources,
+  # which becomes a deleted directory (ENOENT from pwd()) if the app bundle is replaced while running.
+  Sys.isapple() && GLFW.InitHint(GLFW.COCOA_CHDIR_RESOURCES, false)
+  try pwd() catch; try cd(homedir()) catch end end
   if "--self-test" in args
     n = 0
     t = try

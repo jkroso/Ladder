@@ -239,7 +239,7 @@ result_run(m, code, path, dir, whole, sums) = try
   for (name, value) in something(sums, ())
     try Core.eval(m, Expr(:(=), name, QuoteNode(value))) catch end
   end
-  (true, cd(() -> include_string(ex -> whole || !lasting(ex) ? own_units(m, ex) : nothing, m, code, path), dir))
+  (true, in_folder(() -> include_string(ex -> whole || !lasting(ex) ? own_units(m, ex) : nothing, m, code, path), dir))
 catch err
   # Julia says which line of the code it was. The long name that Julia has for the module says nothing more.
   said = replace(trouble(err), r" in `Main\.[^`]*`" => "")
@@ -316,7 +316,7 @@ finish!(v::ResultBlock) = begin
     return v
   end
   # A relative path, like fs"plan.pdf", is beside the page or the file, as it is for a live block
-  node = cd(() -> Base.invokelatest(present, value), isempty(v.file) ? run_place(editor(v))[2] : dirname(v.file))
+  node = in_folder(() -> Base.invokelatest(present, value), isempty(v.file) ? run_place(editor(v))[2] : dirname(v.file))
   if node === nothing
     v.node = nothing
     v.text = value isa AbstractString ? String(value) : try Base.invokelatest(value_text, value) catch err; trouble(err) end
@@ -371,7 +371,7 @@ result!(v::ResultBlock, e) = begin
   (new || given != v.given) || return v
   # The page's code made the names that the code uses. A page from somebody else runs none.
   m = try
-    ours ? cd(() -> running_code(identity, e), run_place(e)[2]) : (running_code(identity, e); result_module(e, v.file))
+    ours ? in_folder(() -> running_code(identity, e), run_place(e)[2]) : (running_code(identity, e); result_module(e, v.file))
   catch err
     v.fault, v.ready, v.given, v.code, v.saved = trouble(err), true, given, code, saved
     return v

@@ -335,7 +335,7 @@ run_code(e, code::String) = begin
   path, dir = run_place(e)
   # The code can load the drawing methods of a node, so the window draws one more frame soon after
   one_more_frame!(e)
-  out = with_printed(() -> cd(() -> running_code(m -> run_in(m, code, path), e), dir))
+  out = with_printed(() -> in_folder(() -> running_code(m -> run_in(m, code, path), e), dir))
   code_ran!(path)
   out
 end
@@ -345,7 +345,7 @@ The path that the page's code runs as, and the folder that it runs in. Kip
 finds a path like "./widgets.jl" from the folder of the document, as it does
 for a live block.
 """
-run_place(e) = (isempty(e.buf.path) ? joinpath(e.folder, "untitled.md") : e.buf.path, isdir(docdir(e)) ? docdir(e) : pwd())
+run_place(e) = (isempty(e.buf.path) ? joinpath(e.folder, "untitled.md") : e.buf.path, isdir(docdir(e)) ? docdir(e) : working_dir())
 
 """
 Run `f`, and keep the text that it prints. It gives the value that `f` came
@@ -583,7 +583,7 @@ waited for it. A box whose code takes longer shows a spinner until then.
 run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=nothing) = begin
   b = e.buf
   path, dir = run_place(e)
-  m = cd(() -> workspace(e), dir)
+  m = in_folder(() -> workspace(e), dir)
   isempty(b.path) || (PAGE_WINDOWS[page_key(b.path)] = e)
   # A UI node shows as itself on a page. In a file of code, it's a value like any other.
   nodes = b.view != :code
@@ -631,7 +631,7 @@ so a piece after it that changes the value doesn't change what it shows.
 """
 run_piece(k, code, m, path, dir, nodes) = begin
   world = Base.get_world_counter()
-  value, printed, failed = with_printed(() -> cd(() -> Base.invokelatest(run_in, m, code, path), dir))
+  value, printed, failed = with_printed(() -> in_folder(() -> Base.invokelatest(run_in, m, code, path), dir))
   # Code that ends with a semicolon shows no value, as it does at Julia's prompt
   shows = !failed && endswith(rstrip(code), ';') ? nothing : value
   node = whole = wrong = false

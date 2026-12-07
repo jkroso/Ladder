@@ -906,6 +906,7 @@ end
 
 "The app's self-test: the pages as the app writes them out, the code of a startup page, a cache of a package if the app can compile one, then some typing, then a shell in a terminal's file"
 self_test() = begin
+  occursin(".app/Contents/Resources", pwd()) && error("GLFW moved the working folder inside the app bundle: ", pwd())
   dir = mktempdir()
   welcome = unpack(dir)
   extensions = joinpath(dirname(welcome), "settings", "extensions")
