@@ -20,6 +20,9 @@
 # field with the name in the row, as the sidebar does. A right-click where no
 # row is shows the menu of the table's own folder: see "the menu of the folder".
 # The folder is read again each second, so a new file gets its row.
+#
+# Letters that you type on the folder's page search the names of its rows:
+# see "searching the table".
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -39,7 +42,8 @@
 @use "../window/showed_before" ignored_shown in_tab! hidden!
 
 @use "../flow" rows
-export FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind, FOLDER_COLUMNS, FOLDER_HEADS,
+@use "../fuzzy" fuzzy_match match_runs
+export search_text, search_shows, end_search!, table_scroll, FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind, FOLDER_COLUMNS, FOLDER_HEADS,
        FOLDER_ICON_W, FOLDER_COL_W, FOLDER_ROWS_FIRST, FOLDER_MENU_W, FOLDER_KEY, folder_table!,
        folder_items!, folder_sorted, read_size, day_edge, read_when, FOLDER_FIELD_HINTS, folder_field!,
        unread_field, folder_filtered, folder_was, field_keys, clear_filters!, folder_head, folder_part!,
@@ -98,6 +102,9 @@ end
   all_known::Bool = false
   view_key::Any = nothing
   view_items::Vector{FolderItem} = FolderItem[]
+  search::Any = nothing                          # the field of the letters typed to search the names, once a search has started: see "searching the table"
+  hits::Dict{String,Vector{Int}} = Dict{String,Vector{Int}}()   # the places of the letters that matched in each name that the search found, by its path
+  searched::String = ""                          # what the search had in the last frame, so that a change chooses its best row again
 end
 
 "The heading of a column of a folder's table. A click on it opens the column's menu."
@@ -508,10 +515,14 @@ folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   o = it.object
   name = entry_name(o)
   renamed = renaming(e, :table) == it.path
+  ink = ishidden(name) || ignored_shown(e, it.path) ? colours.dim : colours.ink
+  hits = get(t.hits, it.path, nothing)
   words = renamed ?
     Box(width(grow=grow), height(22px), padding(5px, 0px), radius(4px), Alignment.Start, background(colours.bg),
         border(1px, :solid, colours.accent), renamer(e)) :
-    Box(label(name, 13px, color=ishidden(name) || ignored_shown(e, it.path) ? colours.dim : colours.ink))
+    hits === nothing ? Box(label(name, 13px, color=ink)) :
+    # The letters that the search found are bold
+    Box(Row(Alignment.Start, (Box(label(part, 13px, color=ink, weight=hit ? "Bold" : "")) for (part, hit) in match_runs(name, hits))...))
   length(t.rows) > 4000 && empty!(t.rows)
   r = get!(() -> own!(t, TableRow(table=t, path=it.path)), t.rows, (:item, it.path))
   r.parts = (
@@ -544,12 +555,13 @@ size_cell(it::FolderItem) = it.sized ? Zips.size_words(it.size) : Folders.unread
 folder_view_items(t::FolderTable) = begin
   wl, wh = field_text(t, :when_lo), field_text(t, :when_hi)
   bucket = (isempty(wl) && isempty(wh)) ? 0 : floor(Int, time() / 30)
+  typed = search_text(t)
   key = (t.items_ver, t.sort, t.desc, isempty(t.kinds) ? UInt(0) : hash(t.kinds),
-         field_text(t, :name), field_text(t, :size_lo), field_text(t, :size_hi), wl, wh, bucket)
+         field_text(t, :name), field_text(t, :size_lo), field_text(t, :size_hi), wl, wh, bucket, typed)
   if t.view_key == key
     return t.view_items
   end
-  items = folder_filtered(t, folder_sorted(t))
+  items = search_items(t, folder_filtered(t, folder_sorted(t)), typed)
   t.view_key = key
   t.view_items = items
   items
@@ -561,6 +573,12 @@ describe(t::FolderTable) = begin
   redraw_in!(e, t.all_known ? 4.0 : 1.0)   # 1s while folder sizes load, 4s once settled
   isempty(t.items) && (empty!(t.shown); return Column(width(grow=grow), Alignment.Start, name="Table", page_note("This folder is empty.")))
   items = folder_view_items(t)
+  # A search that changed chooses the row that matches best, which Return opens
+  typed = search_text(t)
+  if typed != t.searched
+    t.searched = typed
+    search_has_keys(t) && (t.chosen = isempty(items) || isempty(strip(typed)) ? Set{String}() : Set([first(items).path]))
+  end
   shown = t.every ? items : items[1:min(FOLDER_ROWS_FIRST, end)]
   t.shown = [it.path for it in shown]
   more = length(items) - length(shown)
@@ -576,6 +594,7 @@ describe(t::FolderTable) = begin
        Box(label(isempty(items) ? "Nothing in this folder matches" : "$(commas(length(items))) of $(commas(length(t.items))) show", 12px, color=colours.dim)),
        page_button!(t, :clear, _ -> (clear_filters!(t); nothing), icon="funnel", words="Show All")),) : ()
   table = Column(width(grow=grow), Alignment.Start, name="Table",
+    (search_shows(t) ? (search_line(t, length(items)),) : ())...,
     heads, Box(width(grow=grow), height(1px), background(colours.line)),
     fewer...,
     [folder_item_row(t, e, it) for it in shown]...,
@@ -745,13 +764,20 @@ onkey(t::FolderTable, ev::KeyRelease{Keys.mouse_left}) = begin
   if moving
     isempty(into) || move_into!(t, paths, into)
   elseif !dragged && !p.more && !isempty(p.path) && row_at(t, w.mouse) == p.path
-    e = editor(t)
-    empty!(t.chosen)
-    t.last = p.path
-    w.focus === t && focus(e)
-    in_tab!(() -> open_folder!(e, p.path), e)
+    open_table_row!(t, p.path)
   end
   handled
+end
+
+"Open the row of the table `t` for `path` in the tab of the page that shows. A search ends, and the page has the keyboard again."
+open_table_row!(t::FolderTable, path) = begin
+  e = editor(t)
+  end_search!(t)
+  empty!(t.chosen)
+  t.last = path
+  w = window_of(e)
+  w === nothing || w.focus !== t || focus(e)
+  in_tab!(() -> open_folder!(e, path), e)
 end
 
 "End the press of the mouse button on the table `t`, and the box that it drew or the rows that it moved"
@@ -790,6 +816,8 @@ end
 onkey(t::FolderTable, ev::KeyPress{K}) where K = begin
   w = ev.window
   e = editor(t)
+  # A key that the field of a search has no use for, like ↓ or Return, is for the rows that it found
+  t.search !== nothing && w.focus === t.search && return search_key!(t, w, K)
   # A key in a field of a column's menu comes here too, when the field has no use for it. It's not the table's.
   (w.focus === t && t.asking == :none) || return nothing
   # Esc while rows are dragged leaves them where they are
@@ -960,11 +988,173 @@ past the first ones.
 """
 show_row!(t::FolderTable, path) = begin
   at() = findfirst(it -> it.path == path, folder_view_items(t))
-  at() === nothing && clear_filters!(t)
+  at() === nothing && (clear_filters!(t); end_search!(t))
   i = at()
   i !== nothing && i > FOLDER_ROWS_FIRST && (t.every = true)
   nothing
 end
+
+# --- searching the table ---
+#
+# On a folder's page, the letters that you type search the names of the
+# folders and files in its table, as the Finder's list jumps to a name. A
+# line over the headings shows the letters, and the rows are only the ones
+# whose names have those letters in order, not side by side: `fpg` finds
+# folder_page.jl. The best match is at the top, and the letters that matched
+# are bold: see fuzzy.jl. The search is of this folder's rows only, not of
+# the folders in it.
+#
+# The best row is chosen, so Return opens it. ↑ and ↓ choose the row above or
+# below. Esc, or ⌫ with nothing typed, ends the search and every row shows
+# again. A click on a row opens it, as it always does, and that ends the
+# search too. A space starts no search, since it scrolls the page.
+
+"The table of a window whose names are searched, if one is: see `table_search_tick!`"
+@def mutable struct TableSearch
+  table::Any = nothing
+end
+
+"The field of the letters typed to search the names in the table `t`"
+search_field!(t::FolderTable) = begin
+  t.search === nothing || return t.search
+  t.search = own!(t, TextInput(placeholder="Search this folder", font_family=SANS, font_size=13px,
+                               look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text)))
+end
+
+"What's typed in the search of the table `t`"
+search_text(t::FolderTable) = t.search === nothing ? "" : t.search.text
+
+"True when the field of the search of the table `t` has the keyboard"
+search_has_keys(t::FolderTable) = (w = window_of(editor(t)); t.search !== nothing && w !== nothing && w.focus === t.search)
+
+"True when the table `t` shows the line of its search: something is typed in it, or it has the keyboard"
+search_shows(t::FolderTable) = !isempty(search_text(t)) || search_has_keys(t)
+
+"""
+The folders and files of `items` whose names have the letters of `typed`, the
+best match first. Two that match as well keep the order of `items`, after the
+one with the shorter name. The table `t` keeps the places of the letters that
+matched in each name, so that its row shows them bold.
+"""
+search_items(t::FolderTable, items, typed) = begin
+  empty!(t.hits)
+  isempty(strip(typed)) && return items
+  found = Tuple{Int,Int,FolderItem}[]
+  for it in items
+    name = entry_name(it.object)
+    m = fuzzy_match(name, typed)
+    m === nothing && continue
+    t.hits[it.path] = m[2]
+    push!(found, (m[1], length(name), it))
+  end
+  sort!(found, by=f -> (-f[1], f[2]), alg=MergeSort)
+  [f[3] for f in found]
+end
+
+"The line over the headings of the table `t` while it's searched: the letters typed, and how many of the rows have them"
+search_line(t::FolderTable, found) = begin
+  f = search_field!(t)
+  words = isempty(strip(f.text)) ? "" : found == 0 ? "No names match" : "$(commas(found)) of $(commas(length(t.items)))"
+  Column(width(grow=grow), padding(0px, 0px, 8px, 0px), name="Search",
+    Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), child_gap=8px, Alignment.Center, radius(6px),
+        background(colours.bg), border(1px, :solid, search_has_keys(t) ? colours.accent : colours.line),
+      Box(width(FOLDER_ICON_W), Icon("search", size=13px, color=colours.dim)),
+      Box(width(grow=grow), height(grow=grow), f),
+      (isempty(words) ? () : (Box(label(words, 12px, color=colours.faint)),))...))
+end
+push!(BLOCK_ICONS, "search")
+
+"""
+A character typed on a folder's page starts a search of the names in its
+table, or goes on with one. The page gives it here when the page has the
+keyboard: see `ontype(e::Editor, …)`. So does the table, while it has the
+keyboard for the rows that are chosen.
+"""
+ontype(t::FolderTable, ev::Typed) = begin
+  w, e, c = ev.window, editor(t), ev.char
+  (iscntrl(c) || '' <= c <= '') && return nothing
+  (w.focus === e || w.focus === t) && t.asking == :none && e.popup == :none || return nothing
+  (rect(t) === nothing || isempty(t.items) || t.path != e.buf.path) && return nothing
+  isspace(c) && isempty(search_text(t)) && return nothing
+  f = search_field!(t)
+  isempty(f.text) && (table_scroll(t.parent).offset = 0px)   # the line of the search is at the top of the table
+  state_of(e, TableSearch).table = t
+  f.text *= string(c)
+  f.cursor = f.anchor = length(f.text)
+  f.last_action = time()
+  focus(f)
+  redraw_in!(t, 0)
+  handled
+end
+
+"The scroll of the page that the table of a folder is on, from the node `v` that shows the table"
+table_scroll(v) = editor(v).scroll
+
+"""
+A key that the field of the search of the table `t` has no use for: ↑ and ↓
+choose the row above or below, Return opens the chosen row, and esc, or ⌫
+with nothing typed, ends the search.
+"""
+search_key!(t::FolderTable, w, K) = begin
+  plain = unmodified(w)
+  if K in (Keys.up, Keys.down) && plain
+    isempty(t.shown) && return handled
+    at = length(t.chosen) == 1 ? findfirst(==(only(t.chosen)), t.shown) : nothing
+    k = at === nothing ? 1 : clamp(at + (K == Keys.down ? 1 : -1), 1, length(t.shown))
+    t.chosen, t.last = Set([t.shown[k]]), t.shown[k]
+    scroll_to_row!(t, t.shown[k])
+  elseif K == Keys.enter && plain
+    path = length(t.chosen) == 1 ? only(t.chosen) : isempty(t.shown) ? "" : first(t.shown)
+    isempty(path) || open_table_row!(t, path)
+  elseif K == Keys.escape && plain || K == Keys.backspace && isempty(search_text(t))
+    end_search!(t)
+  else
+    return nothing
+  end
+  redraw_in!(t, 0)
+  handled
+end
+
+"Scroll the page of the table `t` the least that shows the row for `path` whole, under the top bar"
+scroll_to_row!(t::FolderTable, path) = begin
+  r = row_rect(t, path)
+  r === nothing && return
+  s = table_scroll(t.parent)
+  top, bottom = num(r.top), num(r.top) + num(r.height)
+  up, down = num(TOPBAR_H) + 8, num(window_size(editor(t))[2]) - 8
+  by = top < up ? top - up : bottom > down ? bottom - down : 0.0
+  by == 0 || (s.offset = clamp(s.offset + px(by), 0px, max(0px, s.content_height - s.viewport)))
+  nothing
+end
+
+"End the search of the table `t`: its letters go, every row shows again, none is chosen, and the page has the keyboard"
+end_search!(t::FolderTable) = begin
+  t.search === nothing && return
+  e = editor(t)
+  s = state_of(e, TableSearch)
+  s.table === t && (s.table = nothing)
+  search_has_keys(t) && focus(e)
+  t.search.text, t.search.cursor, t.search.anchor = "", 0, 0
+  t.searched = ""
+  empty!(t.chosen)
+  redraw_in!(t, 0)
+  nothing
+end
+
+"""
+In each frame: a search whose table doesn't show any more, as when another
+page shows, ends. So the folder's page shows every row when it's back, and the
+page has the keyboard if the search had it.
+"""
+table_search_tick!(e) = begin
+  s = state_of(e, TableSearch)
+  t = s.table
+  (t === nothing || rect(t) !== nothing) && return
+  s.table = nothing
+  end_search!(t)
+end
+
+each_frame!(table_search_tick!)
 
 # --- moving rows ---
 #

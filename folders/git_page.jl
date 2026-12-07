@@ -159,6 +159,8 @@ describe(v::RepoView) = begin
 end
 
 cursor(::RepoView) = :arrow
+# The page of a repository has its own scroll, so a search of its table scrolls that: see "searching the table"
+table_scroll(v::RepoView) = v.scroll
 
 # --- git's panel ---------------------------------------------------------------------------
 #

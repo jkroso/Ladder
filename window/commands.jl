@@ -1369,6 +1369,9 @@ ontype(e::Editor, ev::Typed) = begin
   c = ev.char
   # macOS has characters of its own for keys like the arrows, which aren't text
   (iscntrl(c) || '\uf700' <= c <= '\uf8ff') && return nothing
+  # On the page of a folder, a character searches the names in its table: see "searching the table" in folder_table.jl
+  t = get(e.nodes, (:folder_table, e.buf.path), nothing)
+  t === nothing || ontype(t, ev) !== handled || return handled
   # While the page is read, a key that would change the text does nothing. A file that's only shown is never changed.
   # But in a file's bytes, a digit or a character goes in place of the one that the page's mark is on
   bytes_page(e.buf) && return byte_typed!(e, c)
