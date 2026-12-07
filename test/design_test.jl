@@ -311,6 +311,14 @@ else
     # Measure changes nothing, and Return closes it
     key(Keys.enter)
     @test v.form === nothing && Models.undos(m) == undos && isempty(m.said)
+    # No Close button under the rows: the × in the heading is drawn once, and a click on it closes the form
+    V.start!(v, "inspect.measure")
+    frame(w)
+    close = v.parts[(:form, :close)]
+    flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+    @test count(r -> r.from === close || hasproperty(r.from, :from) && r.from.from === close, flat(rect(v.parts[:form]))) == 1
+    click(close)
+    @test v.form === nothing
   end
 
   @testset "the Inspect tab: Mass Centre, Properties, Section and Interference" begin

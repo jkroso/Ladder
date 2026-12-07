@@ -3007,9 +3007,9 @@ form_card(v::DesignView) = begin
     # What SolidCraft says of the command as the form has it now, before OK is clicked
     push!(foot, Box(width(grow=grow), Alignment.Start, Text(trial.problem, size=11.5px, color=t.dim)))
   end
-  # Measure, Properties and Interference have only Close, as SolidCraft's have: they change nothing
-  ready = shows_only(f) || (form_of(f, "inspect.section") ? section_from(v, f) isa NamedTuple : !(request(v, f) isa String))
-  push!(foot, shows_only(f) ? Row(width(grow=grow), justify=Alignment.End, word_button(v, (:form, :close), "Close"; act=e -> (v.form = nothing), tip="Return")) :
+  # Measure, Properties and Interference change nothing, so they have no buttons under the rows: the × in the heading closes them, and so does Return
+  ready = form_of(f, "inspect.section") ? section_from(v, f) isa NamedTuple : !(request(v, f) isa String)
+  shows_only(f) || push!(foot,
     Row(width(grow=grow), justify=Alignment.End, child_gap=8px,
       word_button(v, (:form, :cancel), "Cancel"; act=e -> (v.form = nothing)),
       word_button(v, (:form, :ok), "OK"; act=e -> apply!(v), strong=true, faint=!ready, tip="Return")))
