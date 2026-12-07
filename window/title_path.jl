@@ -22,6 +22,7 @@
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
 @use "../agent/window" exports...
+@use "../agent/pane" pane_button
 @use "../code/code_thing" exports...
 @use "../page/copied_blocks" exports...
 @use "./top_bar" exports...
@@ -183,7 +184,7 @@ end
   parts::Vector{Entry} = Entry[]                                 # the headings over the caret and the component that it's on, after the file's name
   marks::Dict{Int,Any} = Dict{Int,Any}()                         # the TitlePart of each of those
   drops::Dict{Int,Any} = Dict{Int,Any}()                         # the PartArrow after the file's name (0) and after each heading, by its place in `parts`
-  centred::Bool = false                                          # true when it's in the middle of the bar, as a pinned path is
+  centred::Bool = false                                          # true when it's where a pinned path is: in the middle of the bar, or at the end of its room over the agent's pane (see `pane_path_room`)
   title_at::Any = nothing                                        # where the file's name was in the bar when the path was put in place
 end
 
@@ -230,12 +231,25 @@ the mouse leaves it. It's a setting: each window has the path pinned, and it
 stays pinned the next time the app opens. A page that shows the path itself,
 like a SolidCraft design in its toolbar, has little room for it, so there the
 path shows only while the mouse is over the name: see `crumb_in_page`. A
-video's top bar has room, so there it can be pinned: see `crumb_pins`. The
-path of a web page in agent mode shows only on hover too, as its name is in
-the bar over the agent's pane, where a pinned path would lie over the agent's
-heading: see `name_on_pane`.
+video's top bar has room, so there it can be pinned: see `crumb_pins`. When
+the name is in the bar over the agent's pane, a pinned path stays between the
+agent's name and the button after the file's name: see `pane_path_room`.
 """
-trail_pinned(e) = e.pinned && (!crumb_in_page(e) || crumb_pins(e)) && !name_on_pane(e)
+trail_pinned(e) = e.pinned && (!crumb_in_page(e) || crumb_pins(e))
+
+"""
+The room of a pinned path while the file's name is in the top bar over the
+agent's pane (see `name_on_pane`): from the agent's name to the end of the
+file's name, which `r` says the place of. The button that starts a new session
+is after that. So the path covers neither of them, and the names of its folders
+shrink to fit. Nothing when the name isn't over the pane.
+"""
+pane_path_room(e, r) = begin
+  (agent_shows(e) && name_on_pane(e)) || return nothing
+  a = rect(pane_button(agent_pane(e), :agent))
+  a === nothing && return nothing
+  (a.left + a.width + 4px, r.left + r.width + 2px)
+end
 
 "How wide each name of `steps` is in the top bar. The file's name is a little bolder."
 title_widths(steps) = [measure(Face(SANS, i == length(steps) ? "Medium" : "", 13px, colours.ink, false), n) + 2TT_PAD
@@ -415,9 +429,10 @@ end
 """
 Where the file's name is in the top bar, or in a page that shows the path
 itself: the left edge, the top and the width of its node, the room in it
-before the name, how far the bar has slid, and whether the name says "— edited"
+before the name, how far the bar has slid, whether the name says "— edited",
+and the room of a pinned path over the agent's pane
 """
-title_place(e, t) = (r = rect(t); r === nothing ? nothing : (r.left, r.top, r.width, state_of(e, TitlePathState).lead, bar_top(e), title_edited(e)))
+title_place(e, t) = (r = rect(t); r === nothing ? nothing : (r.left, r.top, r.width, state_of(e, TitlePathState).lead, bar_top(e), title_edited(e), pane_path_room(e, r)))
 
 "How wide \"— edited\" is after the file's name in the path, with the room after it, or 0px when the file has no changes"
 edited_wide(e) = title_edited(e) ? measure(Face(SANS, "", 13px, colours.ink, false), "— edited") + TT_PAD : 0px
@@ -454,13 +469,17 @@ show_title_trail!(e, t, w, path) = begin
   v.path == path || (empty!(v.crumbs); empty!(v.arrows))
   # A pinned path is in the middle of the bar. After a click unpins it, it stays there until it closes, so the name doesn't move from under the mouse.
   v.centred = trail_pinned(e) || (v.centred && any(p -> p.key == :title_trail, popups(w)))
+  # Over the agent's pane a pinned path isn't in the middle of the name: it ends where the name ends, and has only the room after the agent's name
+  span = v.centred ? pane_path_room(e, r) : nothing
+  span === nothing || (shown = title_steps(all, span[2] - span[1] - more))
   v.path, v.steps, v.all, v.size, v.parts, v.title_at = path, shown, all, window_size(e), parts, title_place(e, t)
   widths = title_widths(shown)
   total = title_wide(shown) + more
   # How far the file's name is from the path's left edge
   before = sum(widths[1:end-1], init=0px) + TT_ARROW * (length(shown) - 1) + TT_EDGE + 1px + TT_PAD
   # The name is in the middle of its room in the bar, with the headings after it and as much room before it, so the middle of the name's node is the bar's
-  x = v.centred ? r.left + r.width / 2 - total / 2 : r.left + state_of(e, TitlePathState).lead - before
+  x = span !== nothing ? span[2] - total :
+      v.centred ? r.left + r.width / 2 - total / 2 : r.left + state_of(e, TitlePathState).lead - before
   # In the page the path stays in the name's room, so it lies over nothing else of the page
   inpage && (x = clamp(x, lo, max(lo, lo + room - total)))
   x = clamp(x, start, max(start, wide - 8px - total))
@@ -684,7 +703,7 @@ cursor(::TitleArrow) = :hand
 onkey(c::TitleCrumb, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(c)
   cmd = only_held(ev, Keys.cmd)
-  c.last ? (cmd || (crumb_in_page(e) && !crumb_pins(e)) || name_on_pane(e) || pin_trail!(e)) : title_go!(e, ev.window, c.path; new_tab=cmd)
+  c.last ? (cmd || (crumb_in_page(e) && !crumb_pins(e)) || pin_trail!(e)) : title_go!(e, ev.window, c.path; new_tab=cmd)
   handled
 end
 

@@ -246,11 +246,25 @@ end
   ends = rect(e.nodes[:bar_end])
   @test ends.left >= card.left + card.width && ends.left + ends.width == w.size[1]
   @test hittest(w, Vec2{px}(ends.left + ends.width - 20px, 20px)) !== nothing
-  # A pinned path shows only while the mouse is on the name, so it never lies over the agent's heading
+  # A pinned path shows with the mouse on the page. It lies between the agent's name and the button after the file's
+  # name, so it covers neither, and it ends where the file's name ends.
   e.pinned = true
   frames()
-  @test !K.trail_pinned(e) && !any(p -> p.key == :title_trail, popups(w))
+  frames()
+  @test K.trail_pinned(e) && any(p -> p.key == :title_trail, popups(w))
+  pinned = rect(K.state_of(e, K.TitlePathState).trail)
+  agent = rect(K.pane_button(K.agent_pane(e), :agent))
+  title = rect(e.nodes[:title])
+  @test pinned.left >= agent.left + agent.width
+  @test abs(K.num(pinned.left + pinned.width - (title.left + title.width + 2px))) <= 1
+  @test abs(K.num(pinned.top + pinned.height / 2 - K.bar_height(e) / 2)) <= 1
+  @test near(colour_at((K.num(pinned.left) + 4, K.num(pinned.top + pinned.height / 2))), rgb(K.PANE_COLOURS.bg))
+  # The folders' names shrink to fit that room
+  @test K.state_of(e, K.TitlePathState).trail.steps != K.state_of(e, K.TitlePathState).trail.all
+  shot("bar-tint-agent-pinned")
   e.pinned = false
+  frames()
+  @test !any(p -> p.key == :title_trail, popups(w))
   # The path over the name lies on the glass too
   x, y = K.num(title.left + title.width / 2), K.num(title.top + title.height / 2)
   w.mouse = typeof(w.mouse)(px(x), px(y))
