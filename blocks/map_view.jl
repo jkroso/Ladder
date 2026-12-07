@@ -584,7 +584,7 @@ the line of the block that it's on. `lines` are the lines of the block. A
 block of contacts gives the address of each contact that has one.
 """
 block_places(lang::AbstractString, lines) =
-  haskey(BLOCKS, lang) ? block_places(BLOCKS[lang], lines) : @NamedTuple{name::String, place::String, line::Int}[]
+  haskey(BLOCKS, lang) ? in_latest(block_places, BLOCKS[lang], lines) : @NamedTuple{name::String, place::String, line::Int}[]
 
 """
 Every place that the page gives its maps, with the line of the page that
@@ -608,7 +608,7 @@ page_places(e) = begin
       (k.kind == Kind.fence && k.level == 0 && haskey(BLOCKS, k.lang)) || continue
       t = codeblock(b, i)[2]
       (t > i && ks[t].kind == Kind.fence && ks[t].level == 1) || continue
-      append!(out, ((name=p.name, place=p.place, line=i + p.line) for p in block_places(BLOCKS[k.lang], b.lines[i+1:t-1])))
+      append!(out, ((name=p.name, place=p.place, line=i + p.line) for p in in_latest(block_places, BLOCKS[k.lang], b.lines[i+1:t-1])))
     end
     out
   end

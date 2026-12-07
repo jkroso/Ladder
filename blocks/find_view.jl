@@ -413,7 +413,7 @@ cursor(::SearchView) = :arrow
 block_icon(kind::Symbol) = begin
   kind == :code && return "code-slash"
   lang = first(Searches.WHATS[kind].langs)
-  haskey(BLOCKS, lang) ? block_icon(BLOCKS[lang]) : "puzzle"
+  haskey(BLOCKS, lang) ? in_latest(block_icon, BLOCKS[lang]) : "puzzle"
 end
 
 """

@@ -2466,7 +2466,7 @@ same as before, so the page's own changes don't have it.
 block_change(e, it) = begin
   l = it.content
   l isa Live || return nothing
-  commit_change(e, block_file(l.node))
+  commit_change(e, in_latest(block_file, l.node))
 end
 
 "True when a file that a block of the page shows has a change since the last commit"

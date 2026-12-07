@@ -17,7 +17,7 @@
 export STARTUP, STARTUP_FOLDER, STARTUP_TASK, page_commands, startup_text,
        startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
        startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
-       install_extension!, install_tick!, INSTALL_TASK, INSTALL_CLONE, extension_news!
+       install_extension!, install_tick!, finish_installed!, INSTALL_TASK, INSTALL_CLONE, extension_news!
 
 # --- the startup page ------------------------------------------------------------------
 #
@@ -699,6 +699,7 @@ const INSTALL_TASK = Ref{Any}(nothing)
 const INSTALL_CLONE = Ref{Any}(nothing)
 const INSTALL_STATUS_LOCK = ReentrantLock()
 const INSTALL_STATUS = Ref{Union{Nothing,String}}(nothing)
+const INSTALL_READY = Ref{Union{Nothing,ExtensionChoice}}(nothing)
 
 "Finish installing `choice` on thread 1 after its repository is on disk: load, start, and add its toggle to `startup.md`."
 finish_install_extension!(choice::ExtensionChoice) = begin
@@ -723,6 +724,7 @@ finish_install_extension!(choice::ExtensionChoice) = begin
     add_startup_extension!(page, choice.spec)
     flush_icons!()
     flush_commands!()
+    flush_staged!(BLOCKS)
     refresh_after_startup!()
     x = Update.extensions_updater[]
     x === nothing || Update.look!(x)
@@ -794,7 +796,7 @@ install_tick!(e) = begin
         name = isempty(choice.name) ? "extension" : basename(choice.spec)
         toast!(:install_extension, "Couldn't install $name", trouble(err))
       else
-        finish_install_extension!(choice)
+        INSTALL_READY[] = choice
       end
     else
       status = @lock INSTALL_STATUS_LOCK begin
@@ -806,6 +808,14 @@ install_tick!(e) = begin
       redraw_in!(e, 0.1)
     end
   end
+end
+
+"Load and start any cloned extension queued by `install_tick!`, once the frame's scene has been built."
+finish_installed!() = begin
+  choice = INSTALL_READY[]
+  choice === nothing && return nothing
+  INSTALL_READY[] = nothing
+  finish_install_extension!(choice)
 end
 
 # --- a page's own commands ---
@@ -849,12 +859,14 @@ startup_tick!(e) = begin
     if Threads.atomic_xchg!(STARTUP_PARTIAL_FLUSH, false)
       flush_icons!()
       flush_commands!()
+      flush_staged!(BLOCKS)
       refresh_after_startup!()
     end
     redraw_in!(e, 0.1)
   elseif Threads.atomic_xchg!(STARTUP_READY_TO_FLUSH, false)
     flush_icons!()
     flush_commands!()
+    flush_staged!(BLOCKS)
     STARTUP[] = @lock STARTUP_BG_LOCK STARTUP_BG_RESULT[]
     words = STARTUP[][1]
     isempty(words) ? untoast!(:startup) : toast!(:startup, "The startup page stopped", words)

@@ -542,7 +542,7 @@ end
 # What the block shows saves its own changes with the page, like the lines of a file that it lets you change
 before_save!(v::ViewBlock) = begin
   had = get(v.parts, :embed, nothing)
-  had === nothing || had[2] === nothing || before_save!(had[2])
+  had === nothing || had[2] === nothing || in_latest(before_save!, had[2])
   v
 end
 

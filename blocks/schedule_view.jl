@@ -224,7 +224,7 @@ save_page!(e) = begin
   write_blocks!(e)   # what a block that a file defines holds now goes into its lines
   for (key, node) in collect(e.nodes)
     (key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path) || continue
-    before_save!(node)
+    in_latest(before_save!, node)
   end
   save!(e.buf)
   # A page that a part of this one shows, and that was changed there, is saved with it

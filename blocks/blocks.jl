@@ -10,7 +10,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe focus handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor Icon click_starts! click_ends!
 @use "../html" html
-@use "../shared" SyncDict
+@use "../shared" StagedSyncDict in_latest
 @use "../markdown" Kind words
 @use "./sheet" parts
 @use Colors: RGBA
@@ -68,7 +68,7 @@ struct BlockKind
 end
 
 "The languages whose blocks show as a component or built-in view, mapped to their block type"
-const BLOCKS = SyncDict{String,Any}()
+const BLOCKS = StagedSyncDict{String,Any}()
 
 # --- block dispatch protocol (defaults; each block type overrides only where it differs) ---
 
@@ -83,12 +83,12 @@ block_make(k::BlockKind, n::Int) = k.view(n=n)
 
 "The Insert menu entry `(menu_name, lines, caret)` for a block type, or nothing"
 block_insert(T) = nothing
-block_insert(lang::AbstractString) = block_insert(BLOCKS[lang])
+block_insert(lang::AbstractString) = in_latest(block_insert, BLOCKS[lang])
 
 "True when the closed block of type `T` with body `code` is stepped over as a whole unit by the caret"
 block_is_whole(T, code::AbstractString) = true
 block_is_whole(b::Buffer, lang::AbstractString, s::Int, t::Int) =
-  haskey(BLOCKS, lang) && block_is_whole(BLOCKS[lang], join(b.lines[s+1:t-1], "\n"))
+  haskey(BLOCKS, lang) && in_latest(block_is_whole, BLOCKS[lang], join(b.lines[s+1:t-1], "\n"))
 
 "True when the block's lines are Julia code that participates in name completion"
 block_is_code(T) = false
@@ -101,7 +101,7 @@ block_outline_inside(T) = false
 
 "The sidebar outline entry for a block of type `T` opening at line `i` and closing at `close`, or nothing"
 block_outline(T, lines::Vector{String}, i::Int, close::Int) =
-  Entry(i, 7, block_name(T), block_icon(T), min((block_outline_inside(T) ? i : close) + 1, length(lines)))
+  Entry(i, 7, in_latest(block_name, T), in_latest(block_icon, T), min((in_latest(block_outline_inside, T) ? i : close) + 1, length(lines)))
 
 "What a form/source calls a table contributed by a block of type `T`"
 block_table_kind(T) = "block"
@@ -113,7 +113,7 @@ block_tables!(T, e, i::Int, t::Int, under::AbstractString, out) = nothing
 block_names(T, lines) = Tuple{String,String}[]
 
 "Named values contributed by the `n`th block of type `T` on the page `e` (defaults to `block_names(T, lines)`)"
-block_names(T, e, lines, n::Int) = block_names(T, lines)
+block_names(T, e, lines, n::Int) = in_latest(block_names, T, lines)
 
 "Version of dynamic values contributed by the `n`th block of type `T` on `e` (0 for static blocks)"
 block_names_version(T, e, n::Int) = UInt(0)
@@ -167,7 +167,7 @@ block_view(e, lang, n) = begin
   key = (:block, lang, e.buf.path, n)
   v = get(e.nodes, key, nothing)
   if v === nothing
-    v = block_make(BLOCKS[lang], n)
+    v = in_latest(block_make, BLOCKS[lang], n)
     e.nodes[key] = v
     push!(block_registry(e), (String(lang), e.buf.path, v))
     can_fill(v) && push!(fillable_registry(e), (e.buf.path, v))
@@ -203,7 +203,7 @@ measure_block!(e, v) = begin
       return cached[1]::px
     end
   end
-  concrete = describe(Column(fixed(e.width), Alignment.Start, geometry(v)), (e.width, 9999px))
+  concrete = in_latest(describe, Column(fixed(e.width), Alignment.Start, in_latest(geometry, v)), (e.width, 9999px))
   h = concrete.height
   can_fill(v) && (v.tall = h)
   e.flows[(:block_h, v)] = (h, e.width, e.zoom, theme_shown(e), e.look, table_reads[])
@@ -216,9 +216,9 @@ block_item(e, lang, i, t, n) = begin
   v.first, v.last = i, t
   if !same_block_lines(v, e.buf.lines, i + 1, t - 1)
     delete!(e.flows, (:block_h, v))
-    reread!(v, e.buf.lines[i+1:t-1])
+    in_latest(reread!, v, e.buf.lines[i+1:t-1])
   end
-  prepare_block!(e, v)
+  in_latest(prepare_block!, e, v)
   # A block that fills the window is drawn over the page, and its room in the page stays empty
   filling(v) && return Live(Box(width(grow=grow), height(v.tall)), v.tall + 2LIVE_GAP)
   Live(v, measure_block!(e, v) + 2LIVE_GAP)
@@ -251,15 +251,15 @@ block_file(v) = ""
 block_html(T, e, lang::AbstractString, s::Int, t::Int) = begin
   v = block_view(e, lang, block_place(e.buf, lang, s))
   v.first, v.last = s, t
-  reread!(v, e.buf.lines[s+1:t-1])
-  block_html(e, v)
+  in_latest(reread!, v, e.buf.lines[s+1:t-1])
+  in_latest(block_html, e, v)
 end
 block_html(k::BlockKind, e, lang::AbstractString, s::Int, t::Int) = begin
   k.html === nothing && return nothing
   v = block_view(e, lang, block_place(e.buf, lang, s))
   v.first, v.last = s, t
-  reread!(v, e.buf.lines[s+1:t-1])
-  k.html(e, v)
+  in_latest(reread!, v, e.buf.lines[s+1:t-1])
+  in_latest(k.html, e, v)
 end
 
 "The block in the language `lang` that opens on line `s`, as HTML, or nothing to show its lines"
@@ -267,7 +267,7 @@ block_html(e, lang::AbstractString, s::Int, t::Int) = begin
   haskey(BLOCKS, lang) || return nothing
   ks = kinds(e.buf)
   t > s && ks[t].kind == Kind.fence && ks[t].level == 1 || return nothing
-  block_html(BLOCKS[lang], e, lang, s, t)
+  in_latest(block_html, BLOCKS[lang], e, lang, s, t)
 end
 
 """
@@ -284,14 +284,14 @@ write_block!(v, lang, new::Vector{String}; typing=false, reread::Bool=true) = be
   i, t = span
   v.first, v.last = i, t
   old = b.lines[i+1:t-1]
-  new == old && return (reread ? reread!(v, new) : (v.lines = new; v))
+  new == old && return (reread ? in_latest(reread!, v, new) : (v.lines = new; v))
   caret, anchor = b.caret, b.anchor
   edit!(b, line_end(b, i), line_end(b, t - 1), isempty(new) ? "" : "\n" * join(new, "\n"); typing)
   by = length(new) - length(old)
   moved(p) = p[1] >= t ? (p[1] + by, p[2]) : p[1] > i ? (i, 0) : p
   b.caret, b.anchor = moved(caret), moved(anchor)
   v.last += by
-  reread ? reread!(v, new) : (v.lines = new; v)
+  reread ? in_latest(reread!, v, new) : (v.lines = new; v)
 end
 
 "Release native resources held by a block view when its tab or window closes"
@@ -303,7 +303,7 @@ evict_blocks!(e, path::AbstractString) = begin
   if reg !== nothing
     for (lang, bpath, node) in reg
       bpath == path || continue
-      try block_close!(node) catch end
+      try in_latest(block_close!, node) catch end
       delete!(e.nodes, (:block, lang, path, node.n))
       delete!(e.flows, (:block_h, node))
     end
@@ -319,7 +319,7 @@ close_blocks!(e) = begin
   reg = get(e.nodes, :block_registry, nothing)
   reg === nothing && return nothing
   for (_, _, node) in reg
-    try block_close!(node) catch end
+    try in_latest(block_close!, node) catch end
   end
   empty!(reg)
   freg = get(e.nodes, :fillable_registry, nothing)
@@ -345,7 +345,7 @@ blocks_tick!(e) = begin
     lang, bpath, node = reg[i]
     i += 1
     bpath == path || continue
-    block_tick!(node)
+    in_latest(block_tick!, node)
     filling(node) || continue
     # A block whose lines have gone goes back to the page. Under one that fills the window, the page stays where it was.
     block_lines(e.buf, lang, node.n) === nothing ? (node.full = false) : (e.scroll.offset = node.pinned)
@@ -407,7 +407,7 @@ onkey(b::BlockButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); ha
 onkey(b::BlockButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.quiet = true
   hide_tooltip!(ev.window)
-  b.off ? handled : act!(b.of, b.action, ev.window)
+  b.off ? handled : in_latest(act!, b.of, b.action, ev.window)
 end
 
 const BLOCK_ROUND = 8px   # how round the corners of a block are, and of a table
@@ -466,16 +466,16 @@ end
 "Per-view preparation before toggling fullscreen"
 before_fill!(v, on::Bool) = v
 "Where keyboard focus goes after toggling fullscreen"
-fill_focus(v, on::Bool) = on ? keyboard_part(v) : editor(v)
+fill_focus(v, on::Bool) = on ? in_latest(keyboard_part, v) : editor(v)
 
 "Make a fillable block fill the window, or put it back in the page"
 full!(v, on::Bool) = begin
   e = editor(v)
   on && unfill!(e)   # one block of the page at a time fills the window
-  before_fill!(v, on)
+  in_latest(before_fill!, v, on)
   v.full = on
   v.pinned = e.scroll.offset
-  target = fill_focus(v, on)
+  target = in_latest(fill_focus, v, on)
   target === nothing || focus(target)
   handled
 end

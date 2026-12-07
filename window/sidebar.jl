@@ -151,7 +151,7 @@ outline(lines::Vector{String}, kinds::Vector{Line}, folder::AbstractString="") =
     elseif l.kind == Kind.fence && l.level == 0 && haskey(BLOCKS, l.lang)
       # The line that closes the block, or the last line when nothing closes it
       close = something(findnext(k -> k.kind == Kind.fence, kinds, i + 1), length(lines))
-      entry = block_outline(BLOCKS[l.lang], lines, i, close)
+      entry = in_latest(block_outline, BLOCKS[l.lang], lines, i, close)
       entry === nothing || push!(out, entry)
     elseif l.kind == Kind.fence && l.level == 0 && block_source(lines[i], l.lang, folder) !== nothing
       # A block that a file defines has the name of its language. The caret goes under the block.

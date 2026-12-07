@@ -18,7 +18,7 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        page_back!, wide_words, chip_click, chip_kind, chip_start, look!, look_of, put_look!, shown_at, drag!,
        hint, head_in_charge, block_in_charge, own_levels, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
        page_bottom, holds_words, move!, open_palette!, show_code!,
-       SyncDict, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
+       SyncDict, StagedSyncDict, flush_staged!, in_latest, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
        STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS,
        EXT_CACHE_PRELOAD, EXT_CACHE_BUILD
 
@@ -427,6 +427,66 @@ Base.pairs(d::SyncDict) = @lock d.lock (d.ps === nothing && (d.ps = collect(pair
 Base.copy(d::SyncDict) = @lock d.lock copy(d.dict)
 Base.iterate(d::SyncDict) = (snap = pairs(d); isempty(snap) ? nothing : (snap[1], (snap, 2)))
 Base.iterate(::SyncDict, (snap, i)) = i > length(snap) ? nothing : (snap[i], (snap, i + 1))
+
+"Call `f(args...)` in the latest world when methods were added since the current world began."
+@inline in_latest(f, args...; kw...) =
+  Base.tls_world_age() < Base.get_world_counter() ? Base.invokelatest(f, args...; kw...) : f(args...; kw...)
+
+"""
+A thread-safe Dict whose writes from a background startup thread stage in
+`pending` until `flush_staged!(d)` merges them on thread 1. Thread 1 never
+sees a half-registered extension block mid-frame, while the worker thread
+still sees its own staged entries.
+"""
+mutable struct StagedSyncDict{K,V} <: AbstractDict{K,V}
+  dict::Dict{K,V}
+  pending::Dict{K,V}
+  lock::ReentrantLock
+  ks::Union{Nothing,Vector{K}}
+  vs::Union{Nothing,Vector{V}}
+  ps::Union{Nothing,Vector{Pair{K,V}}}
+end
+StagedSyncDict{K,V}() where {K,V} = StagedSyncDict{K,V}(Dict{K,V}(), Dict{K,V}(), ReentrantLock(), nothing, nothing, nothing)
+staging_now() = STARTUP_LOADING[] && Threads.threadid() != 1
+sync_dirty!(d::StagedSyncDict) = (d.ks = nothing; d.vs = nothing; d.ps = nothing)
+Base.length(d::StagedSyncDict) = @lock d.lock length(d.dict)
+Base.isempty(d::StagedSyncDict) = @lock d.lock isempty(d.dict)
+Base.haskey(d::StagedSyncDict, k) = @lock d.lock (staging_now() ? (haskey(d.pending, k) || haskey(d.dict, k)) : haskey(d.dict, k))
+Base.getindex(d::StagedSyncDict, k) = @lock d.lock (staging_now() && haskey(d.pending, k) ? d.pending[k] : d.dict[k])
+Base.setindex!(d::StagedSyncDict, v, k) = (@lock d.lock (staging_now() ? (d.pending[k] = v) : (d.dict[k] = v; sync_dirty!(d))); d)
+Base.delete!(d::StagedSyncDict, k) = (@lock d.lock (staging_now() ? delete!(d.pending, k) : (delete!(d.dict, k); delete!(d.pending, k); sync_dirty!(d))); d)
+Base.empty!(d::StagedSyncDict) = (@lock d.lock (empty!(d.dict); empty!(d.pending); sync_dirty!(d)); d)
+Base.get(d::StagedSyncDict, k, default) = @lock d.lock (staging_now() && haskey(d.pending, k) ? d.pending[k] : get(d.dict, k, default))
+Base.get(f::Union{Function,Type}, d::StagedSyncDict, k) = @lock d.lock (staging_now() && haskey(d.pending, k) ? d.pending[k] : get(f, d.dict, k))
+Base.get!(d::StagedSyncDict, k, default) = @lock d.lock begin
+  if staging_now()
+    haskey(d.pending, k) ? d.pending[k] : haskey(d.dict, k) ? d.dict[k] : (d.pending[k] = default)
+  else
+    haskey(d.dict, k) ? d.dict[k] : (sync_dirty!(d); d.dict[k] = default)
+  end
+end
+Base.get!(f::Union{Function,Type}, d::StagedSyncDict, k) = @lock d.lock begin
+  if staging_now()
+    haskey(d.pending, k) ? d.pending[k] : haskey(d.dict, k) ? d.dict[k] : (d.pending[k] = f())
+  else
+    haskey(d.dict, k) ? d.dict[k] : (v = f(); sync_dirty!(d); d.dict[k] = v)
+  end
+end
+Base.keys(d::StagedSyncDict) = @lock d.lock (d.ks === nothing && (d.ks = collect(keys(d.dict))); d.ks)
+Base.values(d::StagedSyncDict) = @lock d.lock (d.vs === nothing && (d.vs = collect(values(d.dict))); d.vs)
+Base.pairs(d::StagedSyncDict) = @lock d.lock (d.ps === nothing && (d.ps = collect(pairs(d.dict))); d.ps)
+Base.copy(d::StagedSyncDict) = @lock d.lock copy(d.dict)
+Base.iterate(d::StagedSyncDict) = (snap = pairs(d); isempty(snap) ? nothing : (snap[1], (snap, 2)))
+Base.iterate(::StagedSyncDict, (snap, i)) = i > length(snap) ? nothing : (snap[i], (snap, i + 1))
+
+"Merge entries staged from a background startup thread into `d` on thread 1. True if any were merged."
+flush_staged!(d::StagedSyncDict) = @lock d.lock begin
+  isempty(d.pending) && return false
+  merge!(d.dict, d.pending)
+  empty!(d.pending)
+  sync_dirty!(d)
+  true
+end
 
 """
 Proxy for UI.jl's `icon_cache`. On thread 1 it reads and writes UI.jl's dict

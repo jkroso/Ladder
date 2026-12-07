@@ -72,7 +72,7 @@ table_kind(e, t) = begin
   k = kinds(e.buf)[t.first]
   k.kind == Kind.table && return "table"
   k.kind == Kind.fence || return "CSV file"
-  haskey(BLOCKS, k.lang) ? block_table_kind(BLOCKS[k.lang]) : "block"
+  haskey(BLOCKS, k.lang) ? in_latest(block_table_kind, BLOCKS[k.lang]) : "block"
 end
 
 # The language of each kind of block that reads rows, for writing its lines

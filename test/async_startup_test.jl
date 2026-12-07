@@ -134,6 +134,60 @@ try
     """)
     @test K.startup_stanzas(K.startup_page()) === nothing
   end
+
+  @testset "async startup registering a block in BLOCKS never hits a world-age crash mid-frame" begin
+    @test Threads.nthreads(:default) >= 2
+    blk_page = joinpath(dir, "with_block.md")
+    write(blk_page, "# Study\n\n```asyncblk\nline one\n```\n")
+    write(K.startup_page(), """
+    # Startup
+
+    ```julia
+    @eval Ladder begin
+      @def mutable struct AsyncDemoBlock <: SemanticUI
+        n::Int = 1
+        first::Int = 0
+        last::Int = 0
+        lines::Vector{String} = String[]
+        parts::Dict{Any,Any} = Dict{Any,Any}()
+      end
+      describe(v::AsyncDemoBlock) = Box(label(isempty(v.lines) ? "" : v.lines[1], 12px))
+      block_name(::Type{AsyncDemoBlock}) = "Async Demo"
+      block_icon(::Type{AsyncDemoBlock}) = "bounding-box"
+      reread!(v::AsyncDemoBlock, lines) = (v.lines = copy(lines); v)
+      BLOCKS["asyncblk"] = AsyncDemoBlock
+    end
+    ```
+    """)
+
+    e = K.build_editor(blk_page)
+    w = K.window!(e, title="async block test", size=(900px, 600px))
+    frame(w)
+    K.start_startup_async!(K.startup_page())
+    t = K.STARTUP_TASK[]
+    @test t !== nothing
+
+    # Keep calling `frame(w)` in a fixed world age while the worker defines and stages the block
+    run_frames(win, task) = begin
+      deadline = time() + 15
+      while (K.STARTUP_LOADING[] || !istaskdone(task)) && time() < deadline
+        frame(win)
+        sleep(0.002)
+      end
+      wait(task)
+      frame(win)
+      frame(win)
+    end
+    run_frames(w, t)
+
+    @test haskey(K.BLOCKS, "asyncblk")
+    v = e.nodes[(:block, "asyncblk", blk_page, 1)]
+    @test v.lines == ["line one"]
+    @test isempty(K.STARTUP[][1])
+
+    delete!(K.BLOCKS, "asyncblk")
+    close(w)
+  end
 finally
   K.SETTINGS_FILE[] = was_settings
   K.STARTUP_FOLDER[] = was_startup

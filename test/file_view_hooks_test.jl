@@ -349,3 +349,53 @@ end
     rm(dir, recursive=true, force=true)
   end
 end
+
+@testset "extension block protocol works across world ages (reread!, prepare_block!, layout!, outline, names)" begin
+  # Reproduce the exact crash from crash.log: an extension defines a new block view type and
+  # registers `BLOCKS[lang] = T` + `reread!(::T, lines)` in a newer world age while the caller
+  # (e.g. a running frame) is still in an older world age.
+  run_in_older_world(ed) = begin
+    T = @eval K begin
+      @def mutable struct WorldAgeDemoBlock <: SemanticUI
+        n::Int = 1
+        first::Int = 0
+        last::Int = 0
+        lines::Vector{String} = String[]
+        parts::Dict{Any,Any} = Dict{Any,Any}()
+        prepared::Bool = false
+      end
+      describe(v::WorldAgeDemoBlock) = Box(label(isempty(v.lines) ? "empty" : v.lines[1], 12px))
+      block_name(::Type{WorldAgeDemoBlock}) = "World Age Demo"
+      block_icon(::Type{WorldAgeDemoBlock}) = "bounding-box"
+      block_outline(::Type{WorldAgeDemoBlock}, lines::Vector{String}, i::Int, close::Int) =
+        Entry(i, 7, "Demo Outline", "bounding-box", min(close + 1, length(lines)))
+      block_names(::Type{WorldAgeDemoBlock}, e, lines, n::Int) = [("demo_val", "123")]
+      block_names_version(::Type{WorldAgeDemoBlock}, e, n::Int) = UInt(1)
+      prepare_block!(e, v::WorldAgeDemoBlock) = (v.prepared = true; v)
+      reread!(v::WorldAgeDemoBlock, lines) = (v.lines = copy(lines); v)
+      BLOCKS["wademo"] = WorldAgeDemoBlock
+      WorldAgeDemoBlock
+    end
+    # Still inside `run_in_older_world`: TLS world age is older than `T`'s methods!
+    K.layout!(ed)
+    out = K.outline(ed.buf)
+    names_got = K.block_names("wademo", ["hello"])
+    v = ed.nodes[(:block, "wademo", ed.buf.path, 1)]
+    (T, v, out, names_got)
+  end
+  dir = mktempdir()
+  try
+    page = joinpath(dir, "wademo.md")
+    write(page, "# Study\n\n```wademo\nhello world\n```\n")
+    e = K.build_editor(page)
+    T, v, out, names_got = run_in_older_world(e)
+    @test v isa T
+    @test v.lines == ["hello world"]
+    @test v.prepared
+    @test any(it -> it.title == "Demo Outline", out)
+    @test K.block_name(T) == "World Age Demo"
+  finally
+    delete!(K.BLOCKS, "wademo")
+    rm(dir, recursive=true, force=true)
+  end
+end

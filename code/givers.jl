@@ -108,7 +108,7 @@ block_names_ver(e) = begin
       if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
         if haskey(BLOCKS, k.lang)
           n = counts[k.lang] = get(counts, k.lang, 0) + 1
-          v = block_names_version(BLOCKS[k.lang], e, n)
+          v = in_latest(block_names_version, BLOCKS[k.lang], e, n)
           v == UInt(0) || (h = hash((k.lang, n, v), h))
         end
         i = t
@@ -173,7 +173,7 @@ block_givers!(give!, e, lang, i::Int, t::Int, n::Int=1) = begin
   lines = e.buf.lines[i+1:t-1]
   isempty(lines) && return
   T = BLOCKS[lang]
-  names = block_names_version(T, e, n) == UInt(0) ? get!(() -> block_names(T, e, lines, n), e.flows, (:block_names, lang, lines)) : block_names(T, e, lines, n)
+  names = in_latest(block_names_version, T, e, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, lang, lines)) : in_latest(block_names, T, e, lines, n)
   for (name, _) in names
     id = ident(name)
     isempty(id) && continue
@@ -334,7 +334,7 @@ lines of the block. A sheet gives its rows, a takeoff gives each measure with
 its amount, and a time log gives each task with its hours.
 """
 block_names(lang::AbstractString, lines) =
-  haskey(BLOCKS, lang) ? block_names(BLOCKS[lang], lines) : Tuple{String,String}[]
+  haskey(BLOCKS, lang) ? in_latest(block_names, BLOCKS[lang], lines) : Tuple{String,String}[]
 
 """
 The names that the sums in a line of text give, each with the code of its
@@ -502,9 +502,9 @@ given_and_sums(e, upto::Int, sums::Bool) = begin
           if haskey(BLOCKS, k.lang)
             n = counts[k.lang] = get(counts, k.lang, 0) + 1
             T = BLOCKS[k.lang]
-            if t < upto || block_names_whole(T)
+            if t < upto || in_latest(block_names_whole, T)
               lines = b.lines[i+1:t-1]
-              got = block_names_version(T, e, n) == UInt(0) ? get!(() -> block_names(T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : block_names(T, e, lines, n)
+              got = in_latest(block_names_version, T, e, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : in_latest(block_names, T, e, lines, n)
               isempty(got) || append!(out, got)
             end
           end

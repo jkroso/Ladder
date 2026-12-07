@@ -167,6 +167,7 @@ end
 "Refresh every open window on thread 1 once background startup has finished registering kinds and hooks"
 refresh_after_startup!() = begin
   for ed in copy(editors)
+    empty!(ed.flows)
     state_of(ed, FoundObject).found = nothing
     state_of(ed, TextObjectKept).found = nothing
     Base.invokelatest(list_files!, ed)
@@ -636,8 +637,12 @@ describe(e::Editor) = begin
   isempty(FOLDER_PAGES_DUE) || run_folder_pages!()
   # A web folder's page runs then too, once its site may run code. See "a web folder's own page".
   isempty(WEB_PAGES_DUE) || run_web_folder_pages!()
+  # An extension that finished cloning loads after the frame is made, so this frame never meets newer methods.
+  finish_installed!()
   ask_sandbox!(e)
   ask_reload!(e)   # when a page came changed from its server over changes of your own
+  # If background code defined new methods during this frame, redraw once in the new world for draw/cursor/popups.
+  Base.tls_world_age() < Base.get_world_counter() && redraw_in!(e, 0)
   scene
 end
 

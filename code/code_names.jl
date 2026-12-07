@@ -73,10 +73,10 @@ just_typed(e) = (b = e.buf; state_of(e, JustTyped).at == (b.path, b.version, b.c
 const NAME = r"[\p{L}_][\p{L}\p{N}_!]*"       # a name in code
 # The blocks that aren't code, and a block with no language. Blocks with `block_is_code(T)` (ui, check, result) are Julia.
 const NO_NAMES = (MATTER, TOML_MATTER, HEX, BITS, MATH, (l for (l, T) in BLOCKS if !block_is_code(T))..., "")
-no_names(lang) = isempty(lang) || lang in (MATTER, TOML_MATTER, HEX, BITS, MATH) || (haskey(BLOCKS, lang) && !block_is_code(BLOCKS[lang]))
+no_names(lang) = isempty(lang) || lang in (MATTER, TOML_MATTER, HEX, BITS, MATH) || (haskey(BLOCKS, lang) && !in_latest(block_is_code, BLOCKS[lang]))
 
 "The language that code in `lang` shares its names with. `jl` and Julia-backed blocks (`ui`, `check`, `result`) are Julia."
-shared_lang(lang) = (l = lowercase(lang); l in JULIA || (haskey(BLOCKS, l) && block_is_code(BLOCKS[l])) ? "julia" : l)
+shared_lang(lang) = (l = lowercase(lang); l in JULIA || (haskey(BLOCKS, l) && in_latest(block_is_code, BLOCKS[l])) ? "julia" : l)
 
 "Each name in the page's code of the language `lang`, with the places it's written: a line and a column"
 page_names(e, lang) = get!(e.flows, (:names, e.buf.path, e.buf.version, lang)) do
