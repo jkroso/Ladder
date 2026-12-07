@@ -29,9 +29,9 @@
 #     Pinch, or scroll with ⌘ held, to zoom it there, and drag it to move it.
 #   - Write a code block in the language `takeoff` to measure from a plan: drop
 #     a PDF file on it, count fittings, measure lengths and areas, say what
-#     each measure is or choose its item from Centient's catalogue, and make a
-#     quote in Centient. Corners snap to the plan's lines, and a shape can be
-#     cut out of an area.
+#     each measure is, and, with a catalogue that an extension gives Ladder
+#     (see CATALOGUE), choose its item and make a quote. Corners snap to the
+#     plan's lines, and a shape can be cut out of an area.
 #   - Write a code block in the language `schedule` to plan the page's to-do
 #     items: each one is a bar on a line of days. Drag a bar's end to say how
 #     long the task takes, and drag from the circle at its end to the task that
@@ -391,7 +391,6 @@
 @use "./blocks/timelog" => Timelogs
 @use "./blocks/day" => Days
 @use "./dates" => DatesRead
-@use "./centient" => Centient
 @use "./window/update" => Update
 @use "./files/mime" => Mime
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
@@ -587,7 +586,7 @@ const icon_cache = (p = IconCacheProxy(ui_icon_cache); ICON_CACHE_PROXY[] = p; p
 @use "./page/renames" exports...
 @use "./window/toasts" exports...
 @use "./page/printing" exports...
-@use "./centient_job" exports...
+@use "./window/bar_row" exports...
 @use "./window/tabs" exports...
 @use "./window/commands" exports...
 @use "./window/file_menu" exports...

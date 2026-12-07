@@ -1,10 +1,10 @@
-# Tests for a project page: a page whose videos and sounds are at web addresses,
-# and whose front matter has a `progress` line. See "video and sound from the
-# web" in media_view.jl and "a job in Centient from the page" in centient_job.jl.
+# Tests for a project page: a page whose videos and sounds are at web addresses.
+# See "video and sound from the web" in media_view.jl. Centient.lad tests the
+# button that makes a project page's job in Centient (its test/job_test.jl).
 # Run them with
 # `julia -O0 --project=. test/project_page_test.jl`. They use no network: `curl` is a
-# program of the test's own, and Centient is centient_fake.jl. They need ffmpeg
-# to make a video and a sound, and macOS to play them.
+# program of the test's own. They need ffmpeg to make a video and a sound, and
+# macOS to play them.
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
@@ -13,10 +13,6 @@
 @use "./drive" drive
 
 const dir = mktempdir()
-
-# Centient's server is looked for in this folder, and the one there is the fake
-cp(joinpath(@__DIR__, "centient_fake.jl"), joinpath(dir, "mcp_server.jl"))
-ENV["CENTIENT_SIDECAR"] = dir
 
 # This `curl` is found before the Mac's own. It copies the file that an address names from the
 # folder `web`, and fails as `curl` does if the folder hasn't got it. It waits while the folder
@@ -60,26 +56,6 @@ const site = "http://host:9330/walkthrough/projects/3f9c"
   @test K.local_media("walk.mov") == "walk.mov" && K.local_media("$site/media/kitchen-0135.jpg") == "$site/media/kitchen-0135.jpg"
 end
 
-@testset "what the front matter sets a key to" begin
-  yaml = ["---", "property: 12/40 Wattle Street, Dickson ACT 2602", "progress: \"$site/tasks?key=ab12\"", "---", "", "# A page", "purpose: not this"]
-  @test K.matter_value(yaml, "property") == "12/40 Wattle Street, Dickson ACT 2602"
-  @test K.matter_value(yaml, "progress") == "$site/tasks?key=ab12"
-  @test K.matter_value(yaml, "purpose") === nothing
-  @test K.matter_value(["+++", "progress = '$site/tasks'", "+++"], "progress") == "$site/tasks"
-  @test K.matter_value(["# A page", "", "progress: $site/tasks"], "progress") === nothing
-end
-
-@testset "what the button says of Centient's answer" begin
-  # No program of Centient's has opened a company's books yet, so the words name no company. A test
-  # that ran before this one in the same process can have left the name of the last company.
-  K.Centient.stop!()
-  K.Centient.server.company = ""
-  made = Dict{String,Any}("job" => 12.0, "title" => "12/40 Wattle Street", "tasks" => 1.0, "steps" => 1.0, "added" => 1.0, "existed" => false)
-  @test K.job_words(made) == "Centient has the job 12/40 Wattle Street, with 1 task for 1 trade."
-  @test K.job_words(merge(made, Dict("existed" => true))) == "Centient added 1 new task to the job 12/40 Wattle Street."
-  @test K.job_words(merge(made, Dict("existed" => true, "added" => 0.0))) == "Centient has this job already: 12/40 Wattle Street."
-end
-
 if Sys.isapple() && Sys.which("ffmpeg") !== nothing
   run(pipeline(`ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=2:size=90x160:rate=10 -pix_fmt yuv420p $(joinpath(dir, "walk.mov"))`, devnull))
   run(pipeline(`ffmpeg -loglevel error -y -f lavfi -i sine=frequency=440:duration=1 $(joinpath(dir, "note.m4a"))`, devnull))
@@ -118,13 +94,6 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
 
   The end.
   """)
-  # A page with no `progress` line, one whose `progress` isn't a web address, and one whose address can't be reached
-  const plain = joinpath(dir, "plain.md")
-  write(plain, "---\nproperty: 1 Short Street\n---\n\n# Notes\n")
-  const partly = joinpath(dir, "partly.md")
-  write(partly, "---\nprogress: half done\n---\n\n# Notes\n")
-  const far = joinpath(dir, "far.md")
-  write(far, "---\nprogress: http://unreachable:9330/walkthrough/projects/7/tasks?key=cd34\n---\n\n# 3 Far Road\n")
 
   const e = K.build_editor(page)
   const w = Window(e, size=(1000px, 1200px))
@@ -190,76 +159,5 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     K.downloads[K.media_file("$site/media/lost.m4a")] -= K.RETRY
     @test settle(() -> shown("![Another note]") isa K.SoundLine)
     @test length(calls("lost.m4a")) == 2 && length(calls("later.mov")) == 1
-  end
-
-  "The button of the top bar that makes the page's job"
-  maker() = e.nodes[:job]
-  "Click the button that makes the page's job"
-  make() = (r = rect(maker()); click((K.num(r.left + r.width / 2), K.num(r.top + r.height / 2))))
-  "The toast about the page's job in its window: its kind and what it says, or nothing"
-  toast() = (i = findfirst(t -> t.key == :job && t.in_window === e, K.TOASTS);
-             i === nothing ? nothing : (K.TOASTS[i].kind, K.TOASTS[i].title, K.TOASTS[i].words))
-
-  @testset "the top bar has the button for a page that has a progress address" begin
-    @test K.progress_address(e) == "$site/tasks?key=ab12"
-    @test length(K.job_part(e)) == 2 && K.job_part(e)[1] === maker()
-    @test K.tip(maker()) == "Make job in Centient" && !K.off(maker())
-    for other in (plain, partly)
-      K.open!(e, other); frames()
-      @test K.progress_address(e) === nothing && isempty(K.job_part(e))
-    end
-    K.open!(e, page); frames()
-  end
-
-  @testset "a click asks Centient for the job and says what it made" begin
-    make()
-    asked = K.state_of(e, K.JobState).ask
-    r = asked.request
-    @test r.tool == "make_job_from_page" && !K.Centient.finished(r)
-    # While Centient works, a toast says so, and the button does nothing
-    @test asked.said == "Making the job in Centient…" && toast() == (:news, "", "Making the job in Centient…") && K.off(maker())
-    @test K.tip(maker()) == "Making the job in Centient…"
-    @test settle(() -> asked.request === nothing)
-    @test r.value["asked"] == Dict("progress" => "$site/tasks?key=ab12", "title" => "12/40 Wattle Street", "page" => page,
-                                   "property" => "12/40 Wattle Street, Dickson ACT 2602", "purpose" => "Ready for a new tenant")
-    @test !asked.wrong && asked.said == "Centient has the job 12/40 Wattle Street in sample-co, with 10 tasks for 5 trades."
-    # A toast of news says it for a few seconds, and the button's tooltip says it after that
-    @test toast() == (:news, "", asked.said) && isfinite(K.TOASTS[findfirst(t -> t.key == :job, K.TOASTS)].until) && !K.off(maker())
-    K.untoast!(:job)
-    frames()
-    @test toast() === nothing && K.tip(maker()) == asked.said
-    # Centient has the job the next time. It says what it added, and then that there was nothing to add.
-    make()
-    @test settle(() -> !K.making(e))
-    @test K.state_of(e, K.JobState).ask.said == "Centient added 2 new tasks to the job 12/40 Wattle Street."
-    make()
-    @test settle(() -> !K.making(e))
-    @test K.state_of(e, K.JobState).ask.said == "Centient has this job already: 12/40 Wattle Street." && !K.state_of(e, K.JobState).ask.wrong
-    # The tooltip is about the page that Centient was asked for, and no other
-    K.open!(e, partly); frames()
-    @test K.tip(maker()) == "Make job in Centient"
-  end
-
-  @testset "what Centient says went wrong shows in a toast that stays" begin
-    K.open!(e, far); frames()
-    @test K.job_args(e) == Dict("progress" => "http://unreachable:9330/walkthrough/projects/7/tasks?key=cd34", "title" => "3 Far Road", "page" => far)
-    make()
-    @test settle(() -> !K.making(e))
-    asked = K.state_of(e, K.JobState).ask
-    @test asked.wrong && asked.said == "Couldn't reach the walkthrough service. Check the internet connection."
-    @test toast() == (:error, "Couldn't make the job in Centient", asked.said) && K.tip(maker()) == asked.said
-    K.untoast!(:job)
-  end
-
-  @testset "on a Mac that has no Centient the button does nothing, and says why" begin
-    K.Centient.stop!()
-    Core.eval(K.Centient, :(available() = false))
-    asked = K.state_of(e, K.JobState).ask
-    frames()
-    @test K.off(maker()) && K.tip(maker()) == "Centient isn't on this Mac"
-    make()
-    @test K.state_of(e, K.JobState).ask === asked && !K.making(e)
-    # Centient is looked for again, for the tests that share this process
-    Core.eval(K.Centient, :(available() = sidecar() !== nothing))
   end
 end

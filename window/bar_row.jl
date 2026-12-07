@@ -1,164 +1,44 @@
-# A job in Centient from the page: a project page asks the walkthrough service for its tasks
+# The top bar's row: what it has from its left end to its right end, and the buttons that go back and forward
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of popup! close_popup! redraw_in! popups Bubble SemanticUI drag_window!
-@use "./markdown" words front_matter
-@use "./blocks/sheet" shown
-@use "./centient" => Centient
-@use "./base" exports...
-@use "./blocks/takeoff_view" exports...
-@use "./window/fill_view" exports...
-@use "./files/file_view" exports...
-@use "./blocks/check_view" exports...
-@use "./page/slides_view" exports...
-@use "./page/cover_view" exports...
-@use "./folders/blog_page" exports...
-@use "./folders/git_page" exports...
-@use "./code/levels_view" exports...
-@use "./agent/window" exports...
-@use "./agent/page" exports...
-@use "./agent/pane" exports...
-@use "./folders/news_page" exports...
-@use "./window/showed_before" exports...
-@use "./window/markdown_app" exports...
-@use "./window/top_bar" exports...
-@use "./page/editing" exports...
-@use "./window/right_panel" exports...
-@use "./term/terminal_view" term_shown
-@use "./window/tabs" files_listed menu_w side_button side_least
-@use "./window/title_path" bar_name title_edited
+@use "../blocks/sheet" shown
+@use "../base" exports...
+@use "../blocks/takeoff_view" exports...
+@use "./fill_view" exports...
+@use "../files/file_view" exports...
+@use "../blocks/check_view" exports...
+@use "../page/slides_view" exports...
+@use "../page/cover_view" exports...
+@use "../folders/blog_page" exports...
+@use "../folders/git_page" exports...
+@use "../code/levels_view" exports...
+@use "../agent/window" exports...
+@use "../agent/page" exports...
+@use "../agent/pane" exports...
+@use "../folders/news_page" exports...
+@use "./showed_before" exports...
+@use "./markdown_app" exports...
+@use "./top_bar" exports...
+@use "../page/editing" exports...
+@use "./right_panel" exports...
+@use "../term/terminal_view" term_shown
+@use "./tabs" files_listed menu_w side_button side_least
+@use "./title_path" bar_name title_edited
 
-export JobAsk, BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, job,
-       job_args, job_part, job_tick!, job_words, making, matter_value, progress_address, said_face,
-       said_part, JobState
-
-# --- a job in Centient from the page ------------------------------------------------------
-#
-# A project page is one whose front matter has a `progress` line with a web
-# address. The walkthrough service keeps the page's tasks at that address. For
-# a project page, the top bar has a button that makes the page's job in
-# Centient: Centient reads the tasks from the address and gives each trade a
-# task. Centient needn't be open, and nothing waits for it. A toast says that
-# Centient works, and then what it made, for a few seconds, or why it couldn't,
-# until you close it. The button's tooltip says it too after that.
-
-"What Ladder asked Centient to make from a page, and what the button says of it"
-mutable struct JobAsk
-  path::String      # the page's file
-  request::Any      # what Centient was asked, or nothing once it has answered
-  said::String      # what the button says
-  wrong::Bool       # true when `said` is why Centient couldn't
-  at::Float64       # when Centient was asked, and then when it answered
-end
-
-"What the front matter of `lines` sets `key` to, without quotes around it, or nothing if it has no such key"
-matter_value(lines, key) = begin
-  t = front_matter(lines)
-  t == 0 && return nothing
-  for (_, k, v) in matter_rows(lines, t)
-    k == key && return String(strip(strip(v), ['"', '\'']))
-  end
-  nothing
-end
-
-"The web address of the page's tasks, from the `progress` line of its front matter, or nothing if the page isn't a project page"
-progress_address(e) = begin
-  url = matter_value(e.buf.lines, "progress")
-  url !== nothing && startswith(url, r"https?://") ? url : nothing
-end
-
-"What Centient needs to make the page's job: the progress address, the page's first # heading, the property and the purpose from the front matter, and where the page's file is, which the job keeps as its PRD"
-job_args(e) = begin
-  b = e.buf
-  args = Dict{String,Any}("progress" => progress_address(e))
-  isempty(b.path) || (args["page"] = abspath(b.path))
-  headings = outline(b)
-  i = findfirst(h -> h.level == 1, headings)
-  i === nothing || isempty(headings[i].title) || (args["title"] = headings[i].title)
-  for key in ("property", "purpose")
-    value = matter_value(b.lines, key)
-    value === nothing || isempty(value) || (args[key] = value)
-  end
-  args
-end
-
-"What a window keeps of the job that Centient makes from a page"
-@def mutable struct JobState
-  ask::Union{Nothing,JobAsk} = nothing   # what Ladder last asked Centient to make, or nothing
-end
-
-"What Ladder asked Centient to make from the page that shows, or nothing"
-job(e) = (j = state_of(e, JobState).ask; j !== nothing && j.path == e.buf.path ? j : nothing)
-
-"True while Centient makes a job"
-making(e) = (j = state_of(e, JobState).ask; j !== nothing && j.request !== nothing)
+export BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, said_face, said_part
 
 """
-True for a button of the top bar that does nothing now: the one that makes the
-job, when the Mac has no Centient or Centient makes a job, the ones that
-go back and forward, when they have no file to go to, and one that code from
-the startup page added, when that code says so
+True for a button of the top bar that does nothing now: the ones that go back
+and forward, when they have no file to go to, and one that code from the
+startup page added, when that code says so
 """
-off(b::ToolButton) = (b.action == :job && (!Centient.available() || making(editor(b)))) ||
-                     (b.action == :back && step_words(editor(b)) === nothing) ||
+off(b::ToolButton) = (b.action == :back && step_words(editor(b)) === nothing) ||
                      (b.action == :forward && step_words(editor(b), editor(b).ahead) === nothing) ||
                      (b.action in BLOG_ACTIONS && blog_off(editor(b), b.action)) ||
                      # A button that code from the startup page added says so itself
                      (haskey(BUTTONS, b.action) && BUTTONS[b.action].off(editor(b)))
-
-"What the top bar shows for a project page: the button that makes the page's job in Centient"
-job_part(e) = progress_address(e) === nothing ? () : (button(e, :job, "hammer"), Box(width(4px)))
-
-"What the tooltip of the button that makes the job says: what the button does, or what happened when it did it"
-job_tip(e) = begin
-  Centient.available() || return "Centient isn't on this Mac"
-  j = job(e)
-  j === nothing ? "Make job in Centient" : j.said
-end
-
-"Ask Centient to make the page's job. Centient answers later, and `job_tick!` takes the answer."
-make_job!(e) = begin
-  (progress_address(e) === nothing || !Centient.available() || making(e)) && return
-  state_of(e, JobState).ask = JobAsk(e.buf.path, Centient.ask("make_job_from_page", job_args(e)), "Making the job in Centient…", false, time())
-  news!(:job, "", "Making the job in Centient…", lasts=Inf, in_window=e)
-  nothing
-end
-
-"What to say of the job that Centient made, or that it had. `made` is Centient's answer."
-job_words(made) = begin
-  n(key) = (x = get(made, key, 0); x isa Real ? round(Int, x) : 0)
-  some(k, thing) = "$k $thing$(k == 1 ? "" : "s")"
-  title = string(something(get(made, "title", nothing), ""))
-  if get(made, "existed", false) === true
-    return n("added") > 0 ? "Centient added $(some(n("added"), "new task")) to the job $title." : "Centient has this job already: $title."
-  end
-  company = Centient.server.company
-  "Centient has the job $title$(isempty(company) ? "" : " in $company"), with $(some(n("steps"), "task")) for $(some(n("tasks"), "trade"))."
-end
-
-"""
-What happens to the page's job in each frame: Centient's answer is taken, and
-a toast says what Centient made, or why it couldn't
-"""
-job_tick!(e) = begin
-  j = state_of(e, JobState).ask
-  j === nothing && return
-  r = j.request
-  if r !== nothing
-    Centient.check!()
-    if Centient.finished(r)
-      j.request, j.at = nothing, time()
-      j.wrong = Centient.failed(r) || !(r.value isa AbstractDict)
-      j.said = Centient.failed(r) ? r.problem : j.wrong ? "Centient gave an answer that Ladder can't read" : job_words(r.value)
-      # The toast takes the place of the one that said Centient works
-      j.wrong ? toast!(:job, "Couldn't make the job in Centient", j.said, in_window=e) : news!(:job, "", j.said, in_window=e)
-    else
-      redraw_in!(e, 0.1)   # while Centient works, the window looks again soon
-    end
-  end
-  nothing
-end
 
 """
 The button beside the one that shows the sidebar. A click makes the sidebar
@@ -256,7 +136,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
              mode...,
              outside...,
              right_part(e)...) :   # as a folder in a repository has git's panel
-            (more..., job_part(e)..., agent_part(e)..., checks..., diff_part(e)..., commit_part(e)..., mode...,
+            (more..., agent_part(e)..., checks..., diff_part(e)..., commit_part(e)..., mode...,
              # A page that's never changed has a lock at the end
              (b.fixed ? (lock_part(e),) : ())...,
              # The button that shows and hides the outline is at the end

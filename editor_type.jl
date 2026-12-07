@@ -31,7 +31,7 @@ export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Documen
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
        GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, Rect, TranscriptButton,
        FileCheck, DesignSheet, FolderPage, SourceChooser, SearchView, SearchChoice, ChoiceMenu, ChoiceRow,
-       editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, BUTTONS, AgentKind, WebFolder, WebPage,
+       editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, BUTTONS, CATALOGUE, AgentKind, WebFolder, WebPage,
        PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
        Ties, ties, host!, shown_span, span!, WindowParts, window_parts, WindowModules, window_modules, BarSpace, bar_space,
        NextFrame, next_frame, one_more_frame!, ShownTheme, theme_shown
@@ -835,6 +835,37 @@ while that's on: the button is shaded then, as the sidebar's button is. A
 button whose work takes a while can have `busy=f(e)`: it spins while that's true.
 """
 const BUTTONS = SyncDict{Symbol,Any}()
+
+"""
+The catalogue that prices a takeoff and makes its quote, when code from the
+startup page gives one: a program that keeps a business's items, its
+suppliers' catalogues and its customers. It's `nothing` while no code gives
+one. A takeoff then only measures: it has no catalogue, no prices, no customer
+and no quote.
+
+It's `(name=…, ask=f(question, args), check=f(), place=f())`:
+
+- `name` is the program's name, for the words of the block: "Make quote in …".
+- `ask` starts to ask, and gives a request at once. The request has `tool`
+  (the question), `done` (true once there's an answer), `value` (the answer,
+  a Dict) and `problem` (why there's no answer, in a sentence, or "").
+- `check()` takes the answers that have come. A takeoff calls it in each frame
+  while a request waits.
+- `place()` names the books that answered, like a company's, or gives "".
+
+The questions, with what the takeoff sends and what it reads of the answer:
+
+- "search_catalogue": "query", and "catalogue" ("own" or a supplier's slug). It reads "items".
+- "list_catalogues": "query". It reads "catalogues", each with "slug", "name" and "products", how many it has.
+- "lookup_items": "refs". It reads "items".
+- "find_contacts": "query". It reads "contacts", each with "name".
+- "create_quote": "customer", "notes" and "lines". It reads "number" and "total".
+
+An item has "ref", "name", "unit", "price" and "source", the catalogue that
+it's from. The ref of the business's own item starts with "item ", and such an
+item can have a "description". A supplier's item has its code after the space.
+"""
+const CATALOGUE = Ref{Any}(nothing)
 
 """
 An agent that Ladder can start: the name that Settings shows, its command,

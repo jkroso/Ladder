@@ -576,7 +576,7 @@ const KNOWN_EXTENSIONS = (
   ExtensionChoice("Mail.lad", "github.com/jkroso/Mail.lad", "email client for ~/Mail"),
   ExtensionChoice("Media.lad", "github.com/jkroso/Media.lad", "films and shows library"),
   ExtensionChoice("X.lad", "github.com/jkroso/X.lad", "viewer for x.com"),
-  ExtensionChoice("Centient.lad", "github.com/jkroso/Centient.lad", "accounting books"),
+  ExtensionChoice("Centient.lad", "github.com/jkroso/Centient.lad", "accounting books, and quotes from a takeoff"),
   ExtensionChoice("ArchLang.lad", "github.com/jkroso/ArchLang.lad", "floor plans as code"),
   ExtensionChoice("TSCircuit.lad", "github.com/jkroso/TSCircuit.lad", "circuit boards as code"),
   ExtensionChoice("Geo.lad", "github.com/jkroso/Geo.lad", "GIS maps, contours & surveys"),

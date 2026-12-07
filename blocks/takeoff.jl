@@ -25,9 +25,9 @@
 #
 # Each measure has a line with its kind, its name, which is the words that
 # describe what it measures, and how much to add for waste. A measure that was
-# added from Centient's catalogue has what names its item there, like
-# `item 412`, after its name. A measure with none is matched to an item later,
-# in Centient. `in ft²` after the kind gives the unit that its amount is in. With none, it's in pieces, metres or square
+# added from the catalogue has what names its item there, like `item 412`,
+# after its name. A measure with none is matched to an item later, in the
+# program that keeps the catalogue. `in ft²` after the kind gives the unit that its amount is in. With none, it's in pieces, metres or square
 # metres. Under it, each line that starts
 # with spaces is one thing drawn on the plan: the marks of a count, the corners
 # of a line for a length, or the corners of an outline for an area. `2:` at its
@@ -98,7 +98,7 @@ own_unit(kind::Symbol) = kind == :count ? "Piece" : kind == :length ? "m" : "m²
 mutable struct Measure
   kind::Symbol            # :count, :length or :area
   name::String            # the words that describe what it measures
-  item::String            # what names its item in Centient's catalogue, like "item 412", or "" for a measure that's matched to an item later
+  item::String            # what names its item in the catalogue, like "item 412", or "" for a measure that's matched to an item later
   extra::Float64          # the share added for waste: 0.1 adds 10%
   shapes::Vector{Shape}
   unit::String            # the unit that its amount is in, like "mm", or "" for its kind's own

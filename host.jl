@@ -40,7 +40,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        reset_module!, bar_parts, bar_sliding, bar_top, blank_editor, block, callable_methods,
        close_file!, close_file_or_window!, code_module, delete_lines!, directory, ended_rename!,
        enter_part!, file_tree, fill_selection, fill_tree!, find!, finder_key!, folder_trail,
-       inside_path, issettings, job_tip, ladder_runs, load_settings!, make_job!, mark, mark_pointed,
+       inside_path, issettings, ladder_runs, load_settings!, mark, mark_pointed,
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
@@ -862,17 +862,11 @@ function inside_path end
 "True when the page at `path` is a page of the settings, or when the window of the editor `e` shows one."
 function issettings end
 
-"What the tooltip of the button that makes the job says: what the button does, or what happened when it did it"
-function job_tip end
-
 "True when Ladder runs the code of the page at `path` itself: the startup page, and a folder's page"
 function ladder_runs end
 
 "Give `e` the settings that were kept the last time one changed"
 function load_settings! end
-
-"Ask Centient to make the page's job."
-function make_job! end
 
 "The icon that a file, a heading or a component starts with in the sidebar, in the place a tree has its arrow"
 function mark end
@@ -890,7 +884,7 @@ function new_window! end
 function node_name! end
 
 
-"True for a button of the top bar that does nothing now: the one that makes the job, when the Mac has no Centient or Centient makes a job, the ones that go back and forward, when they have no file to go to, and one that code from the startup page added, when that code says so"
+"True for a button of the top bar that does nothing now: the ones that go back and forward, when they have no file to go to, and one that code from the startup page added, when that code says so"
 function off end
 
 "A line of words in the command palette's font, at the size and in the colour that it's given"

@@ -203,7 +203,6 @@ onkey(b::ToolButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.action == :hidden && hidden!(e, !e.hidden)
   b.action == :back && go_back!(e)
   b.action == :forward && go_forward!(e)
-  b.action == :job && make_job!(e)
   b.action in BLOG_ACTIONS && blog_act!(e, b.action)
   haskey(BUTTONS, b.action) && BUTTONS[b.action].run(e)
   hush!(b)
@@ -254,7 +253,6 @@ tip(b::ToolButton) = begin
     to = step_words(e, e.ahead)
     return to === nothing ? "No file to go forward to" : "Forward to $to" * hint(e, :forward)
   end
-  b.action == :job && return job_tip(e)
   b.action in BLOG_ACTIONS && return blog_tip(e, b.action)
   b.action == :right_panel && return BUTTONS[:right_panel].tip(e) * right_hint(e)
   haskey(BUTTONS, b.action) && return BUTTONS[b.action].tip(e)

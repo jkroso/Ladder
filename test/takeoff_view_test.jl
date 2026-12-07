@@ -1,20 +1,19 @@
 # Tests for the `takeoff` block of main.jl: the plan, the tools, the list of
-# measures and the work with Centient. Run them with
+# measures and the work with a catalogue. Run them with
 # `julia -O0 --project=. test/takeoff_view_test.jl`. They click and type in a window
-# that isn't on the screen. Centient is centient_fake.jl, so they need no
-# Centient and change no books.
+# that isn't on the screen. The catalogue is catalogue_fake.jl's, of a program
+# called Tally, so they need no other program and change no books.
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype onscroll
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 
-# Centient's server is looked for in this folder, and the one there is the fake
 const dir = mktempdir()
-cp(joinpath(@__DIR__, "centient_fake.jl"), joinpath(dir, "mcp_server.jl"))
-ENV["CENTIENT_SIDECAR"] = dir
 
 @use "../main" => K
+@use "./catalogue_fake" => Fake
+K.CATALOGUE[] = Fake.CATALOGUE
 @use "./drive" drive
 const P = K.Plans
 
@@ -60,7 +59,7 @@ command(k) = (w.keys |= Keys.cmd; key(k); w.keys ⊻= Keys.cmd)
 "The middle of a part of the takeoff, by the key that it's kept under"
 part(key) = (r = rect(v.parts[key]); (K.num(r.left + r.width / 2), K.num(r.top + r.height / 2)))
 button(key) = click(part((:button, key)))
-"Draw frames until `done()`, as the window would while Centient works"
+"Draw frames until `done()`, as the window would while the catalogue works"
 settle(done, most=30) = (t = time(); while !done() && time() - t < most; frames(1); sleep(0.02); end; done())
 amounts() = [P.amount(v.data, m) for m in v.data.measures]
 block() = (s = K.takeoff_lines(e.buf, 1); e.buf.lines[s[1]+1:s[2]-1])
@@ -69,7 +68,7 @@ block() = (s = K.takeoff_lines(e.buf, 1); e.buf.lines[s[1]+1:s[2]-1])
   @test K.plan_size(v) == (1190.55, 841.89) && K.plan_pages(v) == 1
   @test v.zoom > 0 && v.fitted == (joinpath(dir, "plan.pdf"), 1)
   @test K.outline(e.buf)[2].title == "Takeoff"
-  # Centient tells of the item that the count names
+  # The catalogue tells of the item that the count names
   @test settle(() -> K.known(v, "acme 77") !== nothing)
   @test K.known(v, "acme 77")["price"] == 12.5
 end
@@ -226,7 +225,7 @@ end
   button(:add)
   @test length(v.data.measures) == 4 && v.data.measures[4].name == "Count 2" && v.tool == :count
   @test v.asking == (:name, 4) && K.plan_input(v).text == "Count 2"
-  # No list of Centient's items shows. What's typed is what the measure is called, in place of the name it was made with.
+  # No list of the catalogue's items shows. What's typed is what the measure is called, in place of the name it was made with.
   typed("Skirting board")
   frames(5)
   @test isempty(found()) && v.search === nothing && isempty(v.rows)
@@ -245,7 +244,7 @@ end
   button((:delete, 4))
   @test length(v.data.measures) == 3
 
-  # Add from catalogue asks for an item of Centient's, and the measure takes the item's name. The conduit is sold by
+  # Add from catalogue asks for an item of the catalogue's, and the measure takes the item's name. The conduit is sold by
   # the metre, so it's a length, with the tool for one. The search looks in the business's own items first.
   K.tool!(v, :count)
   button(:add_item)
@@ -318,7 +317,7 @@ end
   @test v.current == 1 && v.data.measures[4].kind == :length
   button((:delete, 4))
   # An item with another unit doesn't change a measure that has something drawn. The block says that the price is for something else.
-  # ⌥ in the empty field shows the suppliers whose catalogues Centient holds. One of them opens its catalogue.
+  # ⌥ in the empty field shows the suppliers whose catalogues Tally holds. One of them opens its catalogue.
   K.tool!(v, :length)
   button(:add_item)
   @test v.asking == (:item, 4) && v.data.measures[4].kind == :length
@@ -588,13 +587,13 @@ end
   button(:quote)
   @test v.quoting !== nothing
   @test settle(() -> v.quoting === nothing)
-  @test !v.wrong && startswith(v.said, "Centient has quote Q-0007 for \$123.45 with GST")
+  @test !v.wrong && v.said == "Tally has quote Q-0007 for \$123.45 with GST, in sample-co"
   @test v.data.made == "Q-0007" && "quote: Q-0007" in block()
-  # What Centient says went wrong shows at the foot of the block
+  # What the catalogue says went wrong shows at the foot of the block
   v.data.customer = "Nobody"
   button(:quote)
   @test settle(() -> v.quoting === nothing)
-  @test v.wrong && v.said == "Centient has no contact called Nobody"
+  @test v.wrong && v.said == "Tally has no contact called Nobody"
 end
 
 @testset "filling the window" begin
@@ -621,7 +620,7 @@ end
   at((500, 400)); frames()
   @test isempty(popups(w))
   # The customer's field is at the foot of the window, where a long list of contacts has no room under it. So the
-  # list is over the field from the first, while Centient still searches and the list is one line, and it stays there.
+  # list is over the field from the first, while Tally still searches and the list is one line, and it stays there.
   button(:customer)
   @test v.asking == (:customer,)
   over() = (list = only(p for p in popups(w) if p.key == K.FOUND_KEY).scene; list.top + list.height <= rect(K.plan_input(v)).top)
@@ -842,9 +841,9 @@ end
   @test occursin("<td>Wall</td><td>9.67 m²</td>", K.page_html(e))
 end
 
-# A Mac with no Centient shows a measure's words and changes them the same way. The change is made between two testsets, so that the next one sees it.
-@eval K.Centient available() = false
-@testset "with no Centient, a measure shows its name and a click changes it" begin
+# With no catalogue, a measure shows its words and changes them the same way. The change is made between two testsets, so that the next one sees it.
+K.CATALOGUE[] = nothing
+@testset "with no catalogue, a measure shows its name and a click changes it" begin
   floor = findfirst(m -> m.name == "Floor", v.data.measures)
   v.current = 0
   frames()
@@ -855,15 +854,23 @@ end
   command(Keys.a); typed("Kitchen floor"); key(Keys.enter)
   @test v.asking === nothing && v.data.measures[floor].name == "Kitchen floor"
   @test any(l -> startswith(l, "area | Kitchen floor"), block())
+  # The block has no Add from catalogue, no customer and no quote. Its foot shows only what it says.
+  texts(n) = n isa K.Text ? [n.content] : n isa K.GeometricUI ? reduce(vcat, map(texts, n.children), init=String[]) : String[]
+  @test length(K.adders(v).children) == 1
+  said = v.said
+  v.said = "A scale is written like 1:100"
+  @test texts(K.foot(v)) == ["A scale is written like 1:100"]
+  v.said = ""
+  @test isempty(texts(K.foot(v)))
+  v.said = said
   K.tool!(v, :select)
-  # Centient is looked for again. This is in the testset so that it's done when a check above fails too: the
+  # The catalogue is there again. This is in the testset so that it's done when a check above fails too: the
   # tests that share this process need it.
-  @eval K.Centient available() = sidecar() !== nothing
+  K.CATALOGUE[] = Fake.CATALOGUE
 end
 
 @testset "what's written reads back" begin
   again = P.takeoff(block())
   @test P.written(again) == block()
   @test isempty(K.problems)
-  K.Centient.stop!()
 end

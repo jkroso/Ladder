@@ -9,9 +9,9 @@
 #     of a length that you know and type how long it is.
 #   - Two buttons under the table start a measure. Add a measure asks what it
 #     measures: type a few words that describe it, like "Double power point".
-#     Its item is defined later: the measure is matched to one in Centient.
-#     Add from catalogue asks for an item of Centient's catalogue, and shows
-#     only on a Mac that has Centient. The item gives the measure its name, and
+#     Its item is defined later: the measure is matched to one in the catalogue.
+#     Add from catalogue asks for an item of the catalogue, and shows only
+#     while Ladder has one. The item gives the measure its name, and
 #     its unit says what the measure is and chooses the tool: a length for an
 #     item sold by the metre, an area for one sold by the square metre, and a
 #     count for the rest.
@@ -23,7 +23,7 @@
 #     the catalogue that it's from, and the same click chooses another item.
 #   - The table has columns for the price of one and for the cost while a
 #     measure has an item. With none, there's no price to show.
-#   - What a search of Centient finds shows in a list that floats beside the
+#   - What a search of the catalogue finds shows in a list that floats beside the
 #     text field. The search for an item looks in one catalogue at a time: the
 #     business's own items, or a supplier's that ⌥ lets you choose. The headings of the table of measures sort and search it.
 #   - A click on the unit after a measure's amount lists the units that it can
@@ -53,13 +53,16 @@
 #     of measures beside the plan or under it. Esc puts it back in the page.
 #   - V, C, L, A, X and S choose the tools. Esc drops what's half drawn. ⌘Z takes
 #     the last change back.
-#   - Choose the customer, then Make quote in Centient. Centient makes a quote
-#     with a line for each measure. A measure with an item is priced from the
-#     catalogue. One with none is a line of its words, to price in Centient.
+#   - Choose the customer, then Make quote. The program that keeps the
+#     catalogue makes a quote with a line for each measure. A measure with an
+#     item is priced from the catalogue. One with none is a line of its words,
+#     to price in that program.
 #
 # Every change is written into the block's lines, so the file holds the whole
-# takeoff. The catalogue, the contacts and the quote come from Centient through
-# its MCP server, which centient.jl starts. Centient's app needn't be open.
+# takeoff. The catalogue, the contacts and the quote come from the program
+# that code from the startup page gives Ladder: see CATALOGUE in
+# editor_type.jl. Centient.lad gives Centient. While no code gives one, a
+# takeoff only measures: it has no catalogue, no prices, no customer and no quote.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl/skia" rounded_rectangle
@@ -73,7 +76,6 @@
 @use "./sheet" parts known shown
 @use "./spreadsheet" moved
 @use "./takeoff" => Plans
-@use "../centient" => Centient
 @use Colors: @colorant_str, RGBA
 @use "../base" exports...
 
@@ -81,7 +83,7 @@ export TAKEOFF, PLAN_LEAST, REACH, SNAP, NEAR, SETTLED, QUICK, MOST_FOUND, SIDE_
        PLAN_ICONS, hue, Sharp, TakeoffView, PlanArea, MeasureRow, AmountCell, UnitWord, UnitMenu, UnitRow,
        MeasureCell, ColumnHead, HeadWords, ColumnMenu, SortRow, FoundRow, CatalogueFoot, FoundList,
        plan_input, plan_path, ispdf, plan_pages, plan_size, plan_h, plan!, choose_plan!, takeoff_at,
-       takeoff_lines, lookup!, dollars, unit_price, cost_of, quote_line, make_quote!, settle_asking!,
+       takeoff_lines, has_catalogue, catalogue_name, lookup!, dollars, unit_price, cost_of, quote_line, make_quote!, settle_asking!,
        metres_typed, scale!, choose_row!, page_point, window_point, plan_lines, lines_of, aim, PAPER_EDGE,
        zoom_plan!, density, sharpen!, PAPER_ROUND, paper!, draw_plan, plan_ink, snap_mark, dot, tag,
        size_text, cut_text, draw_shapes, DONE_W, DONE_H, DONE_GAP, done_box, on_done, over_done, done_tip,
@@ -155,12 +157,12 @@ end
   asking::Any = nothing                   # what the text field is for: (:name, i), (:item, i), (:extra, i), (:scale,), (:length, a, b) or (:customer,)
   query::String = ""                      # the words that were last searched for
   typed::Float64 = 0.0                    # when the words in the text field last changed
-  search::Any = nothing                   # the search that Centient hasn't answered yet
+  search::Any = nothing                   # the search that the catalogue hasn't answered yet
   rows::Vector{Any} = Any[]               # what the last search found
   pick::Int = 1                           # the row of them that Return takes
-  known::Dict{String,Any} = Dict{String,Any}()   # what Centient says of each item: its name, its unit, its price
-  lookup::Any = nothing                   # the request for those that Centient hasn't answered yet
-  quoting::Any = nothing                  # the request for a quote that Centient hasn't answered yet
+  known::Dict{String,Any} = Dict{String,Any}()   # what the catalogue says of each item: its name, its unit, its price
+  lookup::Any = nothing                   # the request for those that the catalogue hasn't answered yet
+  quoting::Any = nothing                  # the request for a quote that the catalogue hasn't answered yet
   said::String = ""                       # what the foot of the block says
   wrong::Bool = false                     # it says what went wrong
   parts::Dict{Any,Any} = Dict{Any,Any}()  # its buttons, rows and text field, kept between frames
@@ -243,7 +245,7 @@ end
   key::Symbol = :item
   dir::Symbol = :asc
 end
-"A line of the list that a search shows: an item of Centient's catalogue, or a contact"
+"A line of the list that a search shows: an item of the catalogue, a supplier's catalogue, or a contact"
 @def mutable struct FoundRow <: SemanticUI
   of::Any = nothing
   k::Int = 0
@@ -385,19 +387,41 @@ measure_block!(e, v::TakeoffView) = begin
   v.tall
 end
 
-# --- Centient ----------------------------------------------------------------------------
+# --- the catalogue ---------------------------------------------------------------------
+#
+# The items, the customers and the quote come from the catalogue that code
+# from the startup page gives Ladder: see CATALOGUE. Its answers come in a
+# later frame, so nothing here waits for them.
 
-"What Centient says of the item that `ref` names, or nothing if it hasn't said yet"
+"True when code from the startup page gave Ladder a catalogue, so a takeoff has items, prices, a customer and a quote"
+has_catalogue() = CATALOGUE[] !== nothing
+
+"The name of the program that keeps the catalogue, like Centient, for the words of the block"
+catalogue_name() = (c = CATALOGUE[]; c === nothing ? "" : String(c.name))
+
+"Ask the catalogue `question`. The request that it gives has its answer in a later frame."
+ask_catalogue(question, args) = CATALOGUE[].ask(question, args)
+
+"Take the answers of the catalogue that have come"
+check_catalogue!() = (c = CATALOGUE[]; c === nothing || c.check(); nothing)
+
+"True once the catalogue has answered the request `r`, or can't"
+catalogue_done(r) = r.done
+
+"True when the catalogue gave nothing for the request `r`. `r.problem` says why."
+catalogue_failed(r) = r.done && !isempty(r.problem)
+
+"What the catalogue says of the item that `ref` names, or nothing if it hasn't said yet"
 known(v::TakeoffView, ref) = isempty(ref) ? nothing : get(v.known, ref, nothing)
 
-"Ask Centient for the items of the takeoff that it hasn't told of yet. The plan's view asks when it's drawn, so a takeoff that's out of sight asks nothing."
+"Ask the catalogue for the items of the takeoff that it hasn't told of yet. The plan's view asks when it's drawn, so a takeoff that's out of sight asks nothing."
 lookup!(v::TakeoffView) = begin
   v.lookup === nothing || return
   refs = unique!([m.item for m in v.data.measures if !isempty(m.item) && !haskey(v.known, m.item)])
-  (isempty(refs) || !Centient.available()) && return
-  # An item that Centient doesn't have is asked for once
+  (isempty(refs) || !has_catalogue()) && return
+  # An item that the catalogue doesn't have is asked for once
   foreach(ref -> v.known[ref] = nothing, refs)
-  v.lookup = Centient.ask("lookup_items", Dict("refs" => refs))
+  v.lookup = ask_catalogue("lookup_items", Dict("refs" => refs))
   nothing
 end
 
@@ -411,15 +435,15 @@ dollars(x::Real) = begin
 end
 
 """
-The price of one of measure `m`'s unit, from the catalogue's `row`. Centient's
-price is for one of the item's unit, so an item sold at \$2 a foot is \$6.56 a
+The price of one of measure `m`'s unit, from the catalogue's `row`. The
+catalogue's price is for one of the item's unit, so an item sold at \$2 a foot is \$6.56 a
 metre to a measure in metres. It's nothing when the item is sold by a unit
 that `m` can't be in, like a price a metre for a count.
 """
 unit_price(m, row) = begin
   u = string(something(get(row, "unit", nothing), ""))
   Plans.kind_for(u) == m.kind || return nothing
-  # A unit that Centient doesn't name, like "lineal metre" or "each", is its kind's own
+  # A unit that the catalogue doesn't name, like "lineal metre" or "each", is its kind's own
   row["price"] * get(Plans.UNIT_SIZES, Plans.unit(m), 1.0) / get(Plans.UNIT_SIZES, u, 1.0)
 end
 
@@ -431,9 +455,9 @@ end
 
 """
 The line of a quote for measure `m`, which comes to `amount` of its kind's own
-unit. The line is in the measure's unit, and Centient prices it from the item
-in that unit. A measure with no item names none, and its line is its words,
-to match to an item in Centient.
+unit. The line is in the measure's unit, and the catalogue prices it from the
+item in that unit. A measure with no item names none, and its line is its
+words, to match to an item later.
 """
 quote_line(m, amount::Real) = begin
   unit = Plans.unit(m)
@@ -442,11 +466,11 @@ quote_line(m, amount::Real) = begin
   line
 end
 
-"Ask Centient for a quote with a line for each measure"
+"Ask the catalogue for a quote with a line for each measure"
 make_quote!(v::TakeoffView) = begin
   v.quoting === nothing || return handled
   t = v.data
-  Centient.available() || return say!(v, "Centient isn't on this Mac, so Ladder can't make the quote", true)
+  has_catalogue() || return say!(v, "Ladder has no catalogue, so it can't make the quote", true)
   isempty(t.customer) && return say!(v, "Choose the customer first", true)
   lines = Any[]
   for m in t.measures
@@ -457,14 +481,14 @@ make_quote!(v::TakeoffView) = begin
   end
   isempty(lines) && return say!(v, "Nothing is measured yet", true)
   plan = isempty(t.plan) ? "" : " of " * basename(t.plan)
-  v.quoting = Centient.ask("create_quote", Dict{String,Any}("customer" => t.customer, "notes" => "From a takeoff$plan in Ladder", "lines" => lines))
-  say!(v, "Making the quote in Centient…")
+  v.quoting = ask_catalogue("create_quote", Dict{String,Any}("customer" => t.customer, "notes" => "From a takeoff$plan in Ladder", "lines" => lines))
+  say!(v, "Making the quote in $(catalogue_name())…")
 end
 
 """
 What happens to a takeoff in each frame, before the page is laid out: a drag
 that ended is written down, the text field that lost the keyboard closes, and
-Centient's answers are taken.
+the catalogue's answers are taken.
 """
 block_tick!(v::TakeoffView) = begin
   w = window_of(v)
@@ -488,17 +512,18 @@ block_tick!(v::TakeoffView) = begin
     if v.typed > 0 && time() - v.typed > 0.2
       v.typed = 0.0
       from = ITEM_FROM[]
-      v.search = v.asking[1] == :customer ? Centient.ask("find_contacts", Dict("query" => words)) :
-                 from[1] == :suppliers    ? Centient.ask("list_catalogues", Dict("query" => words)) :
-                 Centient.ask("search_catalogue", Dict("query" => words, "catalogue" => from[1] == :own ? "own" : from[2]))
+      v.search = !has_catalogue()           ? nothing :
+                 v.asking[1] == :customer ? ask_catalogue("find_contacts", Dict("query" => words)) :
+                 from[1] == :suppliers    ? ask_catalogue("list_catalogues", Dict("query" => words)) :
+                 ask_catalogue("search_catalogue", Dict("query" => words, "catalogue" => from[1] == :own ? "own" : from[2]))
     end
     waiting = v.typed > 0
   end
-  Centient.check!()
+  check_catalogue!()
   r = v.search
-  if r !== nothing && Centient.finished(r)
+  if r !== nothing && catalogue_done(r)
     v.search = nothing
-    if Centient.failed(r)
+    if catalogue_failed(r)
       v.rows = Any[]
       say!(v, r.problem, true)
     else
@@ -507,23 +532,23 @@ block_tick!(v::TakeoffView) = begin
     end
   end
   r = v.lookup
-  if r !== nothing && Centient.finished(r)
+  if r !== nothing && catalogue_done(r)
     v.lookup = nothing
-    Centient.failed(r) || foreach(row -> v.known[row["ref"]] = row, get(r.value, "items", Any[]))
+    catalogue_failed(r) || foreach(row -> v.known[row["ref"]] = row, get(r.value, "items", Any[]))
   end
   r = v.quoting
-  if r !== nothing && Centient.finished(r)
+  if r !== nothing && catalogue_done(r)
     v.quoting = nothing
-    if Centient.failed(r)
+    if catalogue_failed(r)
       say!(v, r.problem, true)
     else
       v.data.made = string(get(r.value, "number", ""))
-      company = Centient.server.company
-      say!(v, "Centient has quote $(v.data.made) for $(dollars(get(r.value, "total", 0.0))) with GST" * (isempty(company) ? "" : ", in $company"))
+      place = has_catalogue() ? String(CATALOGUE[].place()) : ""
+      say!(v, "$(catalogue_name()) has quote $(v.data.made) for $(dollars(get(r.value, "total", 0.0))) with GST" * (isempty(place) ? "" : ", in $place"))
       commit!(v)
     end
   end
-  # While Centient works, the window looks again soon
+  # While the catalogue works, the window looks again soon
   (waiting || v.search !== nothing || v.lookup !== nothing || v.quoting !== nothing) && redraw_in!(v, 0.1)
   v
 end
@@ -550,7 +575,7 @@ ask!(v::TakeoffView, what, text="", placeholder="") = begin
     ITEM_FROM[][1] == :suppliers && (ITEM_FROM[] = (:own,))
     i.placeholder = "⌥ to toggle catalogue"
   end
-  what[1] in (:item, :customer) && Centient.available() && show_found!(v)
+  what[1] in (:item, :customer) && has_catalogue() && show_found!(v)
   handled
 end
 
@@ -608,7 +633,7 @@ choose_row!(v::TakeoffView, k::Int) = begin
     commit!(v)
     v.current = a[2]
     tool!(v, m.kind)
-    m.kind == kind || say!(v, "Centient's price for $(row["name"]) is for $(sold_by(row)), and this measure is $(KIND_WORDS[m.kind])", true)
+    m.kind == kind || say!(v, "$(catalogue_name())'s price for $(row["name"]) is for $(sold_by(row)), and this measure is $(KIND_WORDS[m.kind])", true)
     return handled
   end
   stop_asking!(v)
@@ -662,7 +687,7 @@ end
 onkey(v::TakeoffView, ev::KeyPress{Keys.opt}) = begin
   setdiff(held_keys(ev.window), Keys.opt) == Keys(0) || return nothing   # ⌥ by itself
   a = v.asking
-  (a !== nothing && a[1] == :item && Centient.available() && isempty(strip(plan_input(v).text))) || return nothing
+  (a !== nothing && a[1] == :item && has_catalogue() && isempty(strip(plan_input(v).text))) || return nothing
   toggle_catalogue!(v)
 end
 onkey(v::TakeoffView, ev::KeyPress{Keys.down}) = unmodified(ev) ? (v.asking === nothing ? nothing : (v.pick = min(v.pick + 1, max(1, length(v.rows))); handled)) : nothing
@@ -1403,8 +1428,8 @@ act!(v::TakeoffView, action, w) = begin
     v.picked = nothing
     commit!(v)
   elseif a == :customer
-    Centient.available() ? ask!(v, (:customer,), "", "Search Centient's contacts") :
-                           ask!(v, (:customer,), t.customer, "The customer's name")
+    has_catalogue() ? ask!(v, (:customer,), "", "Search $(catalogue_name())'s contacts") :
+                      ask!(v, (:customer,), t.customer, "The customer's name")
   elseif a == :quote
     make_quote!(v)
   end
@@ -1431,7 +1456,7 @@ price_text(row) = begin
 end
 
 """
-What the table calls measure `m`. With an item that Centient has told of, it's
+What the table calls measure `m`. With an item that the catalogue has told of, it's
 the item's name. With no item, it's the words that describe the measure, which
 are its name in the block.
 """
@@ -1471,7 +1496,7 @@ describe(c::MeasureCell) = begin
   end
   c.what == :extra && return words((m.extra > 0 ? "+" * Plans.number(100m.extra) * "%" : "+0%", m.extra > 0 ? colours.ink : colours.faint))
   name, row = item_name(v, m), known(v, m.item)
-  # An item that Centient knows shows where it's from after its name
+  # An item that the catalogue knows shows where it's from after its name
   row === nothing ? words((name, colours.ink)) : words((name, colours.ink), ("  ·  " * string(row["source"]), colours.dim))
 end
 
@@ -1498,7 +1523,7 @@ onkey(c::MeasureCell, ::KeyPress{Keys.mouse_left}) = begin
   chosen || return handled
   c.what == :extra && return ask!(v, (:extra, i), m.extra > 0 ? Plans.number(100m.extra) : "", "%")
   # A measure from the catalogue chooses another item. One with no item changes the words that describe it.
-  isempty(m.item) || !Centient.available() ? ask!(v, (:name, i), m.name, "What it measures") : ask!(v, (:item, i))
+  isempty(m.item) || !has_catalogue() ? ask!(v, (:name, i), m.name, "What it measures") : ask!(v, (:item, i))
 end
 
 describe(r::MeasureRow) = begin
@@ -1576,7 +1601,7 @@ end
 const UNIT_EXTRAS = Dict("hectare" => ["ha", "hectares"], "ft" => ["feet"], "inch" => ["in", "inches"],
                          "ft²" => ["sq ft", "square feet"], "m" => ["meter"], "m²" => ["sqm", "square meter"], "Piece" => ["each"])
 
-"True when `words` find `unit`: they're in its name, its short form, or the name that Centient gives it"
+"True when `words` find `unit`: they're in its name, its short form, or the name that the catalogue gives it"
 unit_matches(unit::AbstractString, words::AbstractString) = begin
   isempty(words) && return true
   q = fold_unit(words)
@@ -1744,7 +1769,7 @@ const FOUND_KEY = :takeoff_found
 # The search for an item looks in one catalogue at a time, as Centient's own
 # item field does. It starts in the business's own items. ⌥ in an empty field,
 # or a click on the foot of the list, shows the suppliers whose catalogues
-# Centient holds. A supplier chosen there opens its catalogue, and the search
+# the program holds. A supplier chosen there opens its catalogue, and the search
 # goes on in that. ⌥ again goes back to the suppliers, and from the suppliers
 # to the business's own items. The next search starts where an item was last
 # chosen from.
@@ -1798,7 +1823,7 @@ const FOUND_GAP = 9px   # between the text field and the list, with the list's a
 Choose the side of the text field that the list is on, once for each time it
 opens. The list goes under the field when the longest list fits there, and
 if not, on the side with more room. A short list, like the one line that shows
-while Centient searches, is then on the side that the long list will be on, so
+while the catalogue searches, is then on the side that the long list will be on, so
 the list doesn't jump from one side to the other.
 """
 settle_side!(l::FoundList) = begin
@@ -1859,9 +1884,10 @@ describe(l::FoundList) = begin
   l.rows === v.rows || (l.rows = v.rows; l.pick = 0; scroll.offset = 0px)
   item = v.asking !== nothing && v.asking[1] == :item
   body = if n == 0
-    words = v.search !== nothing || v.typed > 0 ? "Searching Centient…" :
-            !isempty(v.query) && v.query != "\0" ? "Centient has nothing that matches" :
-            lists_suppliers(v) ? "Centient holds no supplier's catalogue" : item ? "Nothing here yet" : "Type to search"
+    name = catalogue_name()
+    words = v.search !== nothing || v.typed > 0 ? "Searching $name…" :
+            !isempty(v.query) && v.query != "\0" ? "$name has nothing that matches" :
+            lists_suppliers(v) ? "$name holds no supplier's catalogue" : item ? "Nothing here yet" : "Type to search"
     Row(width(grow=grow), height(34px), padding(12px, 0px), Alignment.Center, background(c.frame), label(words, 12px, color=c.dim))
   else
     # Half a row at the bottom says that the list goes on
@@ -2107,7 +2133,7 @@ prompt(v::TakeoffView) = begin
 end
 
 """
-True when a measure has an item of Centient's catalogue. Only then is there a
+True when a measure has an item of the catalogue. Only then is there a
 price to show, so only then has the table its columns for the price and the cost.
 """
 has_items(v::TakeoffView) = any(m -> !isempty(m.item), v.data.measures)
@@ -2125,8 +2151,8 @@ table_head(v::TakeoffView) = begin
   # Each heading fills its cell, so the mouse can use it anywhere over its column
   left(key) = Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, head(v, key, :start))
   right(wide, key) = Row(wide, height(grow=grow), Alignment.Center, clip=true, (key === nothing ? () : (head(v, key, :end),))...)
-  # With no Centient on the Mac there are no prices, so the columns for them have no headings
-  ours(key) = Centient.available() ? key : nothing
+  # With no catalogue there are no prices, so the columns for them have no headings
+  ours(key) = has_catalogue() ? key : nothing
   cost = has_items(v) ? (right(fixed(88px), ours(:cost)),) : ()
   look = (width(grow=grow), height(26px), Alignment.Center, background(colours.head), border(1px, :solid, colours.line)[:bottom])
   v.beside && return Row(look..., padding(10px, 0px), child_gap=8px, name="Headings",
@@ -2150,15 +2176,15 @@ table(v::TakeoffView, rows; tall=false) =
 
 """
 The buttons at the foot of the table that start a new measure. One starts a
-measure that you describe in words. The other starts one for an item of
-Centient's catalogue, and shows only on a Mac that has Centient.
+measure that you describe in words. The other starts one for an item of the
+catalogue, and shows only while Ladder has a catalogue.
 """
 adders(v::TakeoffView) =
   Row(width(grow=grow), height(36px), padding(6px, 0px), child_gap=2px, Alignment.Center, border(1px, :solid, colours.line)[:top],
     button!(v, :add, :add, icon="plus-lg", words="Add a measure",
             tip="Say what it measures. Then choose a tool: count, length or area."),
-    (Centient.available() ? (button!(v, :add_item, :add_item, icon="box-seam", words="Add from catalogue",
-                                     tip="Choose an item of Centient's catalogue. Its unit chooses the tool."),) : ())...)
+    (has_catalogue() ? (button!(v, :add_item, :add_item, icon="box-seam", words="Add from catalogue",
+                                tip="Choose an item of $(catalogue_name())'s catalogue. Its unit chooses the tool."),) : ())...)
 
 "The rows of the table of measures: those that the columns' searches keep, in the order of the column that's sorted"
 measure_rows(v::TakeoffView) = begin
@@ -2168,9 +2194,18 @@ measure_rows(v::TakeoffView) = begin
   Any[part!(() -> MeasureRow(of=v, i=i), v, (:row, i)) for i in v.order]
 end
 
-"The line at the foot of the block: the customer, what the measures come to, and the button that makes the quote"
+"""
+The line at the foot of the block: the customer, what the measures come to,
+and the button that makes the quote. With no catalogue, it's only what the
+block says, like how a scale is written.
+"""
 foot(v::TakeoffView) = begin
   t = v.data
+  if !has_catalogue()
+    isempty(v.said) && return Box(width(grow=grow), height(0px))
+    return Row(width(grow=grow), height(42px), padding(10px, 0px), Alignment.Center, border(1px, :solid, colours.line)[:top],
+               Row(width(grow=grow), clip=true, Box(label(v.said, 12px, color=v.wrong ? colours.accent : colours.dim))))
+  end
   total, priced, all_priced = 0.0, false, true
   for m in t.measures
     amount, row = Plans.amount(t, m), known(v, m.item)
@@ -2186,9 +2221,9 @@ foot(v::TakeoffView) = begin
   colour = v.wrong ? colours.accent : colours.dim
   customer = asking ? field(v, v.beside ? width(grow=grow) : fixed(220px)) :
              button!(v, :customer, :customer, words=isempty(t.customer) ? "Choose the customer" : t.customer, tip="Who the quote is for")
-  maker = button!(v, :quote, :quote, icon="receipt", words=busy ? "Making the quote…" : isempty(t.made) ? "Make quote in Centient" : "Make another quote",
-                  tip=Centient.available() ? "Centient makes a quote with a line for each measure" : "Centient isn't on this Mac",
-                  off=busy || isempty(t.measures) || !Centient.available())
+  name = catalogue_name()
+  maker = button!(v, :quote, :quote, icon="receipt", words=busy ? "Making the quote…" : isempty(t.made) ? "Make quote in $name" : "Make another quote",
+                  tip="$name makes a quote with a line for each measure", off=busy || isempty(t.measures))
   line = border(1px, :solid, colours.line)[:top]
   # In the panel beside a plan that fills the window, each part of the foot has a line of its own
   v.beside && return Column(width(grow=grow), Alignment.Start, padding(10px, 8px), child_gap=6px, line,
@@ -2200,7 +2235,7 @@ foot(v::TakeoffView) = begin
   Row(width(grow=grow), height(42px), padding(10px, 0px), child_gap=8px, Alignment.Center, line,
     Icon("person", size=14px, color=colours.dim), customer,
     Row(width(grow=grow), clip=true, justify=Alignment.End, Box(label(said, 12px, color=colour))),
-    # The catalogue's prices, before the GST and the margins that Centient adds to a quote
+    # The catalogue's prices, before the GST and the margins that the program adds to a quote
     (priced ? (label(total_words, 12px, color=colours.dim), label(dollars(total), 13px, weight="Semibold")) : ())...,
     maker)
 end
@@ -2322,7 +2357,7 @@ shown_state(v::TakeoffView) = begin
   e = editor(v)
   path, size, pages = plan_meta(v)
   (takeoff_hash(v.data), v.asking, v.current, v.filters, v.full, v.known, v.quoting === nothing, v.said, v.sort,
-   v.tool, v.snap, v.wrong, e.width, e.zoom, window_size(e), path, size, pages, Centient.available(),
+   v.tool, v.snap, v.wrong, e.width, e.zoom, window_size(e), path, size, pages, catalogue_name(), has_catalogue(),
    ntuple(k -> getfield(colours, k), nfields(colours)))
 end
 
