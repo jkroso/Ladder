@@ -45,8 +45,8 @@
 @use "../files/webpage_view" html_page
 @use "../files/pictures" pdf_page
 
-export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!,
-       LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, level_names, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
+export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!, email_levels, email_level!,
+       LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
        shown_name, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, rails, RUNGS, LEVEL_ROW_H, RUNG_GAP, RAIL_END, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
@@ -229,9 +229,10 @@ const MD_VIEWS = (:bits, :hex, :text, :markdown)     # the ways that a Markdown 
 """
 True when `b` is a Markdown file on the Mac, at any of its levels: its page,
 its text, its bytes in hexadecimal or its bits. A page that isn't a file of
-its own, like one from a web server, an email or what an agent said, has only
-the two levels of a page: see `PAGE_LEVELS`. So has a page of the browser
-folder, which is a copy of a web page.
+its own, like one from a web server or what an agent said, has only the two
+levels of a page: see `PAGE_LEVELS`. So has a page of the browser folder,
+which is a copy of a web page. An email file has levels of its own: see
+`email_levels`.
 """
 md_file(b::Buffer) = b.view in MD_VIEWS && ismarkdown(b.path) && isfile(b.path) && !in_browser(b.path) && !is_reply(b.path)
 const LEVELS_KEY = :levels
@@ -304,6 +305,7 @@ levels(d::Document) = begin
   e = editor(d)
   b = e.buf
   page_shows(e) || return BLOCK_LEVELS
+  email_file(b) && return email_levels(e)
   md_file(b) && return MD_LEVELS
   views = file_views(b)
   isempty(views) && return PAGE_LEVELS
@@ -332,6 +334,13 @@ page_shows(e) = begin
   !(kept !== nothing && e.plain && kept.path == e.buf.path && !e.buf.fixed)
 end
 
+"""
+The levels of an email file, from the lowest: its bytes, its raw text as a
+server sent it, and the email. The email of one with HTML shows in two ways,
+as the HTML email and as the plain text email: see `ways`.
+"""
+email_levels(e) = (FILE_LEVELS[1], EMAIL_TEXT, email_html(e) ? "the email" : "the plain text email")
+
 "The way that each level of a file shows first, from the lowest, for a file that shows in the ways `views`. Its bits are at the level of its bytes: see `ways`."
 level_views(views) = Tuple(v for v in views if v != :bits)
 
@@ -349,10 +358,10 @@ level(d::Document) = begin
   # A block that fills the window is graphics, and its lines that fill the window are its text
   page_shows(e) || return full_block(e) === nothing ? 1 : 2
   # A Markdown file's page is its highest level, whatever the part under the caret shows: see `caret_level`
-  md_file(b) && return b.view == :markdown ? 3 : b.view == :text ? 2 : 1
+  (md_file(b) || email_file(b)) && return b.view == :markdown ? 3 : b.view == :text ? 2 : 1
   views = level_views(file_views(b))
-  # A page that's no file always shows as graphics. An email with HTML shows as it was sent or as plain text.
-  isempty(views) && return sent_html(e) !== nothing && e.plain ? 1 : 2
+  # A page that's no file always shows as graphics
+  isempty(views) && return 2
   something(findfirst(==(b.view == :bits ? :hex : b.view), views), length(views))
 end
 
@@ -363,6 +372,7 @@ level!(d::Document, i::Int) = begin
   b = e.buf
   # The bytes show as they last did: see `ways`
   bytes = bytes_as(e)
+  page_shows(e) && email_file(b) && (email_level!(e, i == 1 ? bytes : i == 2 ? :text : :markdown); return d)
   if page_shows(e) && md_file(b)
     i <= 2 && (md_level!(e, i == 1 ? bytes : :text); return d)
     # The page shows already, so only the part under the caret is under it, and comes up
@@ -411,13 +421,14 @@ caret_level!(e::Editor, i::Int) = (caret_level!(level_part(e), i); e)
 caret_levels(e::Editor) = caret_levels(level_part(e))
 
 # A page has the second selection. A block that fills the window has none, a file that isn't a page has none, and an
-# email with HTML has none: its lower level is the whole email as plain text.
+# email has none: it has no caret, and its plain text is a way of its highest level.
 caret_level(d::Document) = begin
   e = editor(d)
   b = e.buf
   page_shows(e) || return nothing
+  email_file(b) && return nothing
   md_file(b) && return b.view == :markdown && e.plain ? 2 : level(d)
-  isempty(file_views(b)) && sent_html(e) === nothing ? (e.plain ? 1 : 2) : nothing
+  isempty(file_views(b)) ? (e.plain ? 1 : 2) : nothing
 end
 
 # While the view is at its highest level, the part under the caret is there or a level under it
@@ -454,12 +465,14 @@ way!(e::Editor, i::Int, k::Int) = (way!(level_part(e), i, k); e)
 way!(e::Editor) = (i = level(e); n = length(ways(e, i)); n > 1 && way!(e, i, mod1(way(e, i) + 1, n)); e)
 
 # A file's bytes are its lowest level, and they show in hexadecimal or as bits. The values of a JSON file and
-# the rows of a CSV file are its highest, and they show as a tree, as a table or as a chart.
+# the rows of a CSV file are its highest, and they show as a tree, as a table or as a chart. An email with HTML
+# is the highest level of its file, and it shows as the HTML email or as the plain text email.
 ways(d::Document, i::Int) = begin
   e = editor(d)
   b = e.buf
   page_shows(e) || return ()
-  i == 1 && (md_file(b) || :bits in file_views(b)) && return BYTE_WAYS
+  i == 1 && (md_file(b) || email_file(b) || :bits in file_views(b)) && return BYTE_WAYS
+  email_file(b) && return i == 3 && email_html(e) ? EMAIL_WAYS : ()
   i > 1 && top_ways(b) && i == length(levels(d)) &&
     return log_page(b) ? LOG_WAYS : is_trace_json(b.path) ? TRACE_JSON_WAYS : json_page(b) ? JSON_WAYS : TABLE_WAYS
   ()
@@ -469,6 +482,7 @@ way(d::Document, i::Int) = begin
   ws = ways(d, i)
   isempty(ws) && return 1
   e = editor(d)
+  ws === EMAIL_WAYS && return e.plain ? 2 : 1
   ws === BYTE_WAYS ? findfirst(==(bytes_as(e)), BYTES_AS) : something(findfirst(==(top_way(e)), top_ways_for(e.buf.path)), 1)
 end
 
@@ -477,6 +491,8 @@ way!(d::Document, i::Int, k::Int) = begin
   isempty(ws) && return level!(d, i)
   e = editor(d)
   b = e.buf
+  # The plain text email is the window's plain text, which each email shows in from then on: see `plain!`
+  ws === EMAIL_WAYS && (plain!(e, k == 2, hold=b.view == :markdown); return level!(d, i))
   if ws !== BYTE_WAYS
     syms = top_ways_for(b.path)
     chosen = syms[clamp(k, 1, length(syms))]
@@ -545,6 +561,29 @@ md_level!(e, view::Symbol) = begin
   e
 end
 
+"""
+Show the email file of the page at the level `view`: :bits, :hex, :text for
+the email's raw text, or :markdown for the email. The email is made from the
+file, so its lines aren't the file's, and a step between the email and a level
+under it starts at the top. An email is never changed, at any of its levels.
+"""
+email_level!(e, view::Symbol) = begin
+  b = e.buf
+  b.view == view && return e
+  state_of(e, LoweredState).kept === nothing || widen!(e)
+  if b.view == :markdown || view == :markdown
+    empty!(b.undo); empty!(b.redo); empty!(b.others)
+    e.scroll.offset = 0px
+  end
+  view == :markdown || return file_level!(e, view)
+  page = load(b.path)
+  b.lines, b.disk, b.told, b.sent, b.fixed, b.about = page.lines, page.disk, page.told, page.sent, page.fixed, ""
+  b.view, b.caret, b.anchor = :markdown, page.caret, page.anchor
+  b.saved = b.version = (stamp[] += 1)
+  focus(e)
+  e
+end
+
 "The level that ⌘E goes to: one down from the highest level, and the highest level from any other. On a page, it's only the part under the caret that goes down: see `level!(e)`."
 other_level(node) = (n = length(levels(node)); level(node) == n ? n - 1 : n)
 
@@ -564,20 +603,15 @@ does.
 """
 click_level(node, i::Int) = (n = length(levels(node)); i == n == level(node) ? n - 1 : i)
 
-"What each level of the part that the top bar asks shows, as the tips of the rows of the menu say it. An email with HTML has its own words for its two levels."
-level_names(e) = level_part(e) isa Document && full_block(e) === nothing && sent_html(e) !== nothing ? SENT_LEVELS : levels(e)
-
 """
 What the tip of the row of level `i` in the menu says. The row of the level
 that the window is at says what the window shows, and what a click on it does
 when a click does something. Each other row says what a click on it does.
 """
 stop_tip(e, i::Int) = begin
-  ls, now = level_names(e), level(e)
-  # An email that can't show as it was sent shows its words at both levels, and its ladder says why
-  ls === SENT_LEVELS && i == now == 2 && (why = sent_problem(e)) !== nothing && return why
-  # The stop of the other level of an email with HTML says plainly what a click on it shows
-  ls === SENT_LEVELS && i != now && return (i == 2 ? "Show HTML email" : "Show plain text email") * hint(e, :plain)
+  now = level(e)
+  # An email that can't show as it was sent shows its words in the HTML way too, and its ladder says why
+  i == now && level_part(e) isa Document && full_block(e) === nothing && (why = sent_problem(e)) !== nothing && return why
   (words = caret_tip(e, i)) === nothing || return words
   to = click_level(e, i)
   shows = "The window shows $(shown_name(e, now))"
@@ -620,7 +654,7 @@ step_tip(e) = begin
 end
 
 "What level `i` of the part that the top bar asks shows, or would show, as the tips say it. A level with more than one way shows in the way that it last did."
-shown_name(e, i::Int) = (ws = ways(e, i); isempty(ws) ? level_names(e)[i] : ws[way(e, i)])
+shown_name(e, i::Int) = (ws = ways(e, i); isempty(ws) ? levels(e)[i] : ws[way(e, i)])
 
 """
 What the tip of the tag of way `k` in the row of level `i` says. The tag of
@@ -735,7 +769,7 @@ const SHORT_NAMES = Dict(
   "the assembly of what you run" => "Assembly", "the LLVM code of what you run" => "LLVM",
   "the inferred code of what you run" => "Inferred", "the value of what you run" => "Value",
   "the checks as lines of Julia" => "Code", "each check, with what it found" => "Results", "a dot for each check" => "Dots",
-  "the plain text email" => "Plain text", "the HTML email" => "HTML",
+  "the plain text email" => "Plain text", "the HTML email" => "HTML", EMAIL_TEXT => "Raw text",
   "every field of the email's header" => "All fields", "the email's subject, sender and date" => "Summary")
 
 "The short name of the level that the words `s` say, for its row of the menu. A level with no short name of its own has the last word of `s`."
@@ -769,7 +803,7 @@ tag_shadow() = shadow(0, 1, 4, RGBA(0, 0, 0, dark_page() ? 0.4 : 0.16))
 tag_w(words, weight="") = measure(menu_face(weight), words) + 1px + 2TAG_PAD + 2px
 
 "The names on the tags in the row of level `i`: the short name of the level, or of each way that it can show in"
-tag_names(e, i::Int) = (ws = ways(e, i); isempty(ws) ? (short_name(level_names(e)[i]),) : map(short_name, ws))
+tag_names(e, i::Int) = (ws = ways(e, i); isempty(ws) ? (short_name(levels(e)[i]),) : map(short_name, ws))
 
 "How wide a row with tags of the names `names` is: each tag with its name in the medium weight, the line from each tag to the next or to the rung, and the strip of the ladder"
 row_w(names) = sum(n -> tag_w(n, "Medium") + TAG_LINK, names) + MODE_W
@@ -778,7 +812,7 @@ row_w(names) = sum(n -> tag_w(n, "Medium") + TAG_LINK, names) + MODE_W
 tag_reach(e, i) = (names = tag_names(e, i); length(names) > 1 ? row_w(names) : tag_w(only(names), i == level(e) ? "Medium" : "") + TAG_LINK + MODE_W)
 
 "How wide the menu of the levels of `e` is: its widest row of tags, with the line from each tag to its rung, and the strip of the ladder"
-menu_w(e) = maximum(row_w(tag_names(e, i)) for i in eachindex(level_names(e)))
+menu_w(e) = maximum(row_w(tag_names(e, i)) for i in eachindex(levels(e)))
 
 describe(l::Levels) = ladder_colours(editor(l)) do
   e = editor(l)

@@ -8,9 +8,11 @@
 # under it. A click on a link of the email opens it, and the mouse over a link
 # says where it goes.
 #
-# Down a level, where the ladder in the top bar has its mark, the email shows its words
-# as a page, as an email with no HTML always does. So does an email that
-# can't be laid out, and any email while the find bar is open.
+# The HTML email and the plain text email are two ways of the same level, the
+# email's highest. In the plain text way, the email shows its words as a
+# page, as an email with no HTML always does. So does an email that can't be
+# laid out, and any email while the find bar is open. Under the email are the
+# levels of any file: the email's raw text, as a server sent it, and its bytes.
 #
 # Ladder asks the web for nothing to draw an email, so its sender can't tell
 # when you open it. A picture that the email has from a web site is an empty
@@ -43,7 +45,7 @@
 
 export SENT_LINE, SENT_QUICK, SENT_FAILED, SENT_FRAME, SENT_PAGE, SentEmail, SentPage, sent_dir, sent_mark,
        picture_senders_file, picture_senders, picture_sender!, sent_html, sent_email, sent_page!, sent_bytes,
-       sent_arrivals!, SENT_LEVELS, sent_problem, sent_lines, attached_from, sent_item, sent_mouse, sent_link,
+       sent_arrivals!, EMAIL_WAYS, EMAIL_TEXT, email_file, sent_read, email_html, sent_problem, sent_lines, attached_from, sent_item, sent_mouse, sent_link,
        sent_place, sent_select!, sent_copy!, sent_select_all!, sent_keys, sent_address, FILE_ICON, FILE_NAME,
        FILE_SIZE, FILE_PAD, FILE_WIDE, FILE_GAP, FILE_LINE, FILE_LINK, AttachedFile, AttachedFiles, file_tall,
        attached_file, attached_item, files_across, icon_name
@@ -120,10 +122,17 @@ picture_sender!(address) = begin
   nothing
 end
 
-"The page's email as it was sent, when the page is an email with HTML, or nothing. Its HTML is read here, once."
-sent_html(e) = begin
+"True when `b` shows an email file, at any of its levels: the email, its raw text, its bytes in hexadecimal or its bits"
+email_file(b::Buffer) = b.view in (:bits, :hex, :text, :markdown) && Eml.isemail(b.path) && isfile(b.path)
+
+"""
+What's known of the page's email file, at whatever level the window shows it,
+or nothing for a page that isn't one. Its HTML is read here, once, and again
+when the file changes. It's "" for an email with no HTML.
+"""
+sent_read(e) = begin
   b = e.buf
-  (b.view == :markdown && Eml.isemail(b.path) && isfile(b.path)) || return nothing
+  email_file(b) || return nothing
   v = node!(SentEmail, e, :sent_email)
   at = mtime(b.path)
   if v.path != b.path || v.read != at
@@ -139,13 +148,19 @@ sent_html(e) = begin
     page = get(v.parts, :page, nothing)
     page === nothing || (page.anchor = page.caret = 0)
   end
-  isempty(v.html) ? nothing : v
+  v
 end
+
+"True when the page's email file has HTML, so that its highest level shows as the HTML email or as the plain text email"
+email_html(e) = (v = sent_read(e); v !== nothing && !isempty(v.html))
+
+"The page's email as it was sent, when the page shows an email with HTML at its highest level, or nothing"
+sent_html(e) = (e.buf.view == :markdown && (v = sent_read(e)) !== nothing && !isempty(v.html)) ? v : nothing
 
 """
 The email that shows, as it was sent, or nothing while the page shows its
-words: at the low level, for an email with no HTML, and when it can't be laid
-out. While the find bar is open, the page shows the email's words, since
+words: in the plain text way, for an email with no HTML, and when it can't be
+laid out. While the find bar is open, the page shows the email's words, since
 those are what the bar finds and marks.
 """
 sent_email(e) = begin
@@ -220,11 +235,14 @@ sent_arrivals!(e, v::SentEmail) = begin
   nothing
 end
 
-"What the two levels of an email with HTML show, from the lower, as the tips of the rows of the menu of the levels say it"
-const SENT_LEVELS = ("the plain text email", "the HTML email")
+"The two ways of the highest level of an email with HTML, as the tips of the menu of the levels say them. The HTML email is the first, nearest the rung."
+const EMAIL_WAYS = ("the HTML email", "the plain text email")
+
+"What the level under an email shows, as the tips say it: the email's file as text, as a server sent it"
+const EMAIL_TEXT = "the email's raw text"
 
 """
-Why the window shows the words of the page's email at the level where it
+Why the window shows the words of the page's email in the way where it
 should show the email as it was sent, or nothing. It's so when the email
 can't be laid out.
 """

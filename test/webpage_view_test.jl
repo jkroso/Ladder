@@ -46,7 +46,7 @@ const e = K.build_editor(quote_email)
 e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 900px))
 const (; frames, at, press, release, click, key, shot) = drive(w)
-e.plain && K.level!(e)   # the page starts at the high level, whatever the test before this one left
+K.plain!(e, false)   # the page starts as the HTML email, whatever the test before this one left
 frames(3)
 K.focus(e)
 
@@ -206,19 +206,45 @@ const PAGE = (255, 255, 255)
   K.focus(e)
 end
 
-@testset "down a level, the email shows its words, and up again as it was sent" begin
+@testset "the HTML email and the plain text email are two ways of the email's level" begin
   was = sent().shown.page
-  # Each stop's tip is of its own level
-  @test K.stop_tip(e, 2) == "The window shows the HTML email. A click goes down a level  ⌘E"
-  @test K.stop_tip(e, 1) == "Show plain text email  ⌘E" == K.tip(e.nodes[:mode])
-  K.level!(e); frames()
-  @test e.plain && item() === nothing && any(l -> occursin("Hi Jake, the [quote]", l), texts())
-  @test K.stop_tip(e, 2) == "Show HTML email  ⌘E" == K.tip(e.nodes[:mode])
-  @test K.stop_tip(e, 1) == "The window shows the plain text email"
+  @test K.levels(e) == (K.FILE_LEVELS[1], K.EMAIL_TEXT, "the email") && K.level(e) == 3
+  @test K.ways(e, 3) == K.EMAIL_WAYS && K.way(e, 3) == 1 && K.tag_names(e, 3) == ("HTML", "Plain text")
+  @test K.tag_names(e, 2) == ("Raw text",) && K.tag_names(e, 1) == ("Hex", "Bits")
+  @test K.way_tip(e, 3, 2) == "Show the plain text email  ⌘⌥E"
+  K.way!(e); frames()
+  @test e.plain && K.level(e) == 3 && K.way(e, 3) == 2
+  @test item() === nothing && any(l -> occursin("Hi Jake, the [quote]", l), texts())
+  @test K.way_tip(e, 3, 1) == "Show the HTML email  ⌘⌥E"
   shot("sent-3-words.png")
-  K.level!(e); frames()
+  K.way!(e, 3, 1); frames()
   # The page is kept, so the email isn't laid out again
   @test !e.plain && shows() && sent().shown.page === was
+end
+
+@testset "down a level, the email's raw text shows, and its bytes under that" begin
+  was = sent().shown.page
+  @test K.stop_tip(e, 3) == "The window shows the HTML email. A click goes down a level  ⌘E"
+  @test K.stop_tip(e, 2) == "Go down a level, to the email's raw text  ⌘E" == K.tip(e.nodes[:mode])
+  K.level!(e); frames()
+  b = e.buf
+  @test b.view == :text && K.level(e) == 2 && item() === nothing && b.fixed && !K.writes(b)
+  @test b.lines[1] == "From: Sam Lee <sam@example.com>" && any(l -> startswith(l, "Content-Type: multipart/mixed"), b.lines)
+  @test K.stop_tip(e, 3) == "Go up a level, to the HTML email  ⌘E" == K.tip(e.nodes[:mode])
+  shot("sent-3-raw.png")
+  K.level!(e, 1); frames()
+  @test b.view == :hex && K.level(e) == 1 && K.ways(e, 1) == K.BYTE_WAYS && !K.byte_edits(b)
+  @test startswith(b.lines[1], "46 72 6f 6d")   # "From"
+  K.way!(e, 1, 2); frames()
+  @test b.view == :bits
+  # The plain text email is a way of the email's level, so a click on its tag goes up to it from here
+  K.way!(e, 3, 2); frames()
+  @test b.view == :markdown && e.plain && K.level(e) == 3 && item() === nothing
+  K.way!(e, 3, 1); frames()
+  @test b.view == :markdown && !e.plain && shows()
+  K.level!(e, 2); frames()
+  K.level!(e); frames()
+  @test b.view == :markdown && shows() && sent().shown.page === was
 end
 
 @testset "while the find bar is open, the email shows its words" begin
@@ -242,12 +268,12 @@ end
   shot("sent-7-files.png")
   click(middle(r))
   @test e.buf.path == path
-  # Down a level, where the email shows its words, the file shows as its icon too
+  # In the plain text email, which shows the email's words, the file shows as its icon too
   show(quote_email)
-  K.level!(e); frames()
+  K.way!(e, 3, 2); frames()
   @test e.plain && item() === nothing && files() !== nothing && !any(l -> occursin("Roof quote.pdf", l), texts())
-  shot("sent-10-files-down-a-level.png")
-  K.level!(e); frames()
+  shot("sent-10-files-plain-text.png")
+  K.way!(e, 3, 1); frames()
   @test !e.plain && files() !== nothing
 end
 
@@ -373,12 +399,13 @@ end
 @testset "an email with no HTML shows its words" begin
   show(plain_email)
   @test item() === nothing && any(==("No HTML here."), texts())
-  @test K.sent_html(e) === nothing && K.level_names(e) == K.PAGE_LEVELS
+  @test K.sent_html(e) === nothing && K.levels(e) == (K.FILE_LEVELS[1], K.EMAIL_TEXT, "the plain text email")
+  @test isempty(K.ways(e, 3)) && K.tag_names(e, 3) == ("Plain text",)
   # A page that isn't an email has nothing to do with any of this
   note = joinpath(dir, "note.md")
   write(note, "# A note\n\nSome words.\n")
   show(note)
-  @test item() === nothing && K.level_names(e) == K.MD_LEVELS
+  @test item() === nothing && K.levels(e) == K.MD_LEVELS
 end
 
 @testset "a tall email goes on down the page" begin
@@ -414,8 +441,8 @@ end
   K.SENT_PAGE[] = (html; kw...) -> error("no page")
   show(email("No luck", "<p>These words show all the same.</p>"))
   @test item() === nothing && any(==("These words show all the same."), texts())
-  @test K.stop_tip(e, 2) == K.SENT_FAILED
+  @test K.stop_tip(e, 3) == K.SENT_FAILED == K.way_tip(e, 3, 1)
   K.SENT_PAGE[] = K.Web.page
   show(quote_email)
-  @test shows() && K.stop_tip(e, 2) != K.SENT_FAILED
+  @test shows() && K.stop_tip(e, 3) != K.SENT_FAILED
 end

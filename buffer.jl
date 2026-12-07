@@ -311,7 +311,7 @@ refresh!(b::Buffer) = begin
     lines = new.lines
     b.disk = copy(lines)
   else
-    theirs = Eml.isemail(b.path) ? (try Eml.render(b.path) catch; b.disk end) : text(b.path)
+    theirs = Eml.isemail(b.path) && b.view == :markdown ? (try Eml.render(b.path) catch; b.disk end) : text(b.path)
     theirs == b.disk && return
     # An agent knows the changes it made to the file, and none of yours until you send them
     b.told = combine(b.disk, b.told, theirs, keep=:theirs)

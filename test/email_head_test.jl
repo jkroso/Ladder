@@ -43,7 +43,7 @@ const e = K.build_editor(email)
 e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 900px))
 const (; frames, at, press, release, click, key, shot) = drive(w)
-e.plain && K.level!(e)   # the page starts at the high level, whatever a test before this one left
+K.plain!(e, false)   # the page starts at the high level, whatever a test before this one left
 frames(3)
 K.focus(e)
 
@@ -137,10 +137,10 @@ end
   K.level!(head(), 2); frames()
 end
 
-@testset "at the page's lower level, the top of the email still shows and has its levels" begin
+@testset "in plain text, the top of the email still shows and has its levels" begin
   K.focus(e)
-  cmd_e()
-  @test e.plain && K.level_part(e) isa K.Document
+  K.plain!(e, true); frames()
+  @test K.level(e) == 3 && K.level_part(e) isa K.Document
   @test head() isa K.EmailHead && has("Sam Lee")
   click(middle(rect(head())))
   @test w.focus === head()
@@ -148,8 +148,17 @@ end
   @test head().full && e.plain && has("Message-ID")
   cmd_e()
   key(Keys.escape)
-  cmd_e()
+  K.plain!(e, false); frames()
   @test !e.plain && !head().full
+end
+
+@testset "down a level from the email, its raw text shows, with no top" begin
+  K.focus(e)
+  cmd_e()
+  @test e.buf.view == :text && K.level(e) == 2 && K.level_part(e) isa K.Document
+  @test e.buf.lines[1] == "Delivered-To: jake@example.com" && "Message-ID: <abc123@example.com>" in e.buf.lines
+  cmd_e()
+  @test e.buf.view == :markdown && K.level(e) == 3 && !head().full && has("Sam Lee")
 end
 
 @testset "a page that's an email but not an .eml file shows its front matter as its header" begin
