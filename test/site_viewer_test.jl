@@ -106,6 +106,7 @@ end
 end
 
 @testset "Reload Page asks the kind again" begin
+  @test e.buf.view == :file && K.in_palette(e, K.COMMANDS[:reload_page])
   empty!(opened)
   K.reload_page!(e)
   frames()

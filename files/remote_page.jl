@@ -17,6 +17,7 @@
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use "./remote" => Remote
+@use "./webpage_view" HTMLPage html_shown
 @use "../folders/macfile" => MacFiles
 @use "../app/facts" APP_ID
 @use "../base" exports...
@@ -30,7 +31,7 @@
 
 export COPY_ADDRESSES, COPY_MARK, GOT_MARK, PAGE_WAIT, PageAsked, PageAsking, RELOAD_ASKER, SHOWN_BLOCKS,
        ask_reload!, fingerprint, forget_view_copies!, got_mark, land_page!, mark_copy!, mark_file!,
-       navigate!, navigate_place, open_in_browser!, place_label, reads_here, reload_page!,
+       navigate!, navigate_place, open_in_browser!, place_label, reads_here, reload_html!, reload_page!,
        reload_panel, remote_tick!, saved_page, show_page!, take_page!, typed_path, unsay_getting!,
        web_buffer, open_address!, site_folder, ReloadAsk
 
@@ -435,6 +436,8 @@ land_page!(e, a::PageAsked, got) = begin
       return e
     end
     take_page!(e, a, path, got.address, Vector{UInt8}(join(Remote.lines(got), "\n")))
+  elseif a.reload && in_browser(e.buf.path) && isfile(e.buf.path) && web_address(e.buf.path) == a.address
+    take_page!(e, a, e.buf.path, got.address, got.bytes)
   else
     # A picture, a PDF file, or a page that's neither Markdown nor HTML: a browser shows those
     untoast!(:remote_page)
@@ -461,8 +464,10 @@ take_page!(e, a::PageAsked, path, address, bytes) = begin
       redraw_in!(e, 0)
       return e
     end
+    a.reload && reload_html!(e, path)
   elseif read(path) == bytes
     mark_file!(path, GOT_MARK, fingerprint(bytes))   # what came is what you have, so nothing is changed after all
+    a.reload && reload_html!(e, path)
   elseif a.reload || fingerprint(bytes) != got_mark(path)
     state_of(e, ReloadAsk).page = (path, String(address), bytes)
   end
@@ -513,6 +518,7 @@ ask_reload!(e) = begin
       b = e.buffers[path] = web_buffer(path)
       e.buf.path == path && (b.offset = e.scroll.offset; e.buf = b)
     end
+    reload_html!(e, path)
   else
     mark_file!(path, GOT_MARK, fingerprint(bytes))
   end
@@ -653,18 +659,36 @@ place_label(to::AbstractString) = isremote(to) ? Remote.label(to) : tilde(to)
 runs_at_once(::Val{:navigate}) = true
 wide_words(::Val{:navigate}) = true
 
-"Reload Page: ask the server again for the page from the web that shows"
-reload_page!(e) = in_browser(e.buf.path) ? (at = web_address(e.buf.path); forget_view_copies!(web_site(at)); get_page!(e, at, record=false, again=true, reload=true)) : e
-add_command!(reload_page!, title="Ask the server again for the page from the web that shows", kind=:look)
+"Ask the rendered HTMLPage for `path`, if any, to hard-reload its HTML, stylesheets, scripts and assets on the next frame"
+reload_html!(e, path::AbstractString=e.buf.path) = begin
+  v = get(e.nodes, (:html, path), nothing)
+  v isa HTMLPage || return false
+  v.hard = true
+  redraw_in!(e, 0)
+  true
+end
+
+"Reload Page: refresh the remote page from its server, or reload the HTML file and its linked files"
+reload_page!(e) = begin
+  at = web_address(e.buf.path)
+  if !isempty(at)
+    forget_view_copies!(web_site(at))
+    return get_page!(e, at, record=false, again=true, reload=true)
+  end
+  html_shown(e) && reload_html!(e)
+  e
+end
+add_command!(reload_page!, title="Refresh the page: ask the server again, or reload the HTML file and its linked files", keys="cmd+r")
 
 "Ask again for the files that the `view` blocks of the pages of `site` show, the next time that each shows"
 forget_view_copies!(site) = filter!(((url, _),) -> web_site(url) != site, VIEW_COPIES)
 
 "Open In Browser: show the page from the web that shows in your browser"
-open_in_browser!(e) = (in_browser(e.buf.path) && BROWSER[](web_address(e.buf.path)); e)
-add_command!(open_in_browser!, title="Show the page from the web that shows in your browser", kind=:look)
+open_in_browser!(e) = (at = web_address(e.buf.path); isempty(at) || BROWSER[](at); e)
+add_command!(open_in_browser!, title="Show the page from the web that shows in your browser")
 
-works_here(e, ::Union{Val{:reload_page},Val{:open_in_browser}}) = in_browser(e.buf.path)
+works_here(e, ::Val{:reload_page}) = !isempty(web_address(e.buf.path)) || html_shown(e)
+works_here(e, ::Val{:open_in_browser}) = !isempty(web_address(e.buf.path))
 
 # --- the web address of a file ---------------------------------------------------------------
 #

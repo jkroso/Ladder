@@ -318,6 +318,12 @@ end
   frames()
   @test browsed == ["https://example.com/site/report.pdf"] && address() == "https://example.com/site/"
   empty!(browsed)
+  # Reload Page and Open In Browser are in the palette while viewing a remote HTML file, and "refresh" finds Reload Page first
+  @test K.html_shown(e) && K.in_palette(e, K.COMMANDS[:reload_page]) && K.in_palette(e, K.COMMANDS[:open_in_browser])
+  K.open_palette!(e); frames(1)
+  K.palette_text!(e, K.palette(e), "refresh")
+  @test first(K.palette_rows(e, K.palette(e))).value.name == :reload_page
+  K.close_palette!(e); frames(1)
   # Reload Page asks again, and the page shows what came, at the level that showed
   key(Keys.e, Keys.cmd)
   page!("https://example.com/site/", "<!DOCTYPE html><title>Again</title><p>New words</p>", type="text/html")
@@ -325,6 +331,11 @@ end
   @test e.buf.view == :text && e.buf.lines[1] == "<!DOCTYPE html><title>Again</title><p>New words</p>"
   key(Keys.e, Keys.cmd)
   @test K.html_shown(e) && e.nodes[(:html, e.buf.path)].browser.html == "<!DOCTYPE html><title>Again</title><p>New words</p>"
+  # Pressing ⌘R reloads a remote HTML page and its Browser even when the HTML bytes are unchanged
+  before = e.nodes[(:html, e.buf.path)].browser
+  n = length(asked)
+  key(Keys.r, Keys.cmd); frames()
+  @test length(asked) == n + 1 && e.nodes[(:html, e.buf.path)].browser !== before
 end
 
 @testset "what a server can answer" begin
@@ -689,6 +700,13 @@ end
     folder = e.folder
     K.go_view!(v); frames()
     @test e.buf.path == v.target && K.web_address(e.buf.path) == url && e.folder == folder
+    @test K.in_palette(e, K.COMMANDS[:reload_page])
+    # Reload Page on a remote non-HTML/non-Markdown file refreshes it in place from the server
+    empty!(browsed)
+    page!(url, "x = 2\n", type="text/plain")
+    K.reload_page!(e); frames()
+    @test isempty(browsed) && read(e.buf.path, String) == "x = 2\n" && e.buf.lines == ["x = 2", ""]
+    page!(url, "x = 1\n", type="text/plain")
     @test K.trail_steps(e.buf.path) == [("views.example.com", "$site/"), ("a", "$site/a/"), ("model.jl", url)]
     @test K.web_address(joinpath(dir, "mine.md")) == "" && K.trail_steps("$site/a/page.md")[end] == ("page.md", "$site/a/page.md")
     @test K.go_back!(e) && address() == "$site/a/page.md"

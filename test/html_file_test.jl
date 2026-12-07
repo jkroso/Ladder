@@ -103,6 +103,31 @@ end
   @test e.buf.view == :file
 end
 
+@testset "Reload Page refreshes a local HTML file and its linked files" begin
+  @test K.html_shown(e) && K.in_palette(e, K.COMMANDS[:reload_page])
+  # Typing "refresh" or "reload" in the command palette finds Reload Page first
+  K.open_palette!(e); frames(1)
+  K.palette_text!(e, K.palette(e), "refresh")
+  @test first(K.palette_rows(e, K.palette(e))).value.name == :reload_page
+  K.palette_text!(e, K.palette(e), "reload")
+  @test first(K.palette_rows(e, K.palette(e))).value.name == :reload_page
+  K.close_palette!(e)
+  @test timedwait(() -> (frames(1); !K.palette_shows(e)), 2) == :ok
+  # Editing only a linked stylesheet (not site.html) and pressing ⌘R reloads the stylesheet and restarts scripts
+  write(joinpath(dir, "look.css"), "h1 { color: rgb(180, 30, 40) }")
+  click(spot(400, 200))
+  @test w.focus === browser()
+  key(Keys.r, Keys.cmd)
+  frames(4)
+  settle()
+  @test live("getComputedStyle(document.querySelector('h1')).color") == "rgb(180, 30, 40)"
+  # On the text level of a local HTML file, Reload Page isn't listed
+  other_level()
+  @test e.buf.view == :text && !K.in_palette(e, K.COMMANDS[:reload_page])
+  other_level()
+  @test K.html_shown(e)
+end
+
 @testset "a change to the file shows" begin
   b = browser()
   sleep(0.1)   # so the file's time changes
@@ -127,7 +152,7 @@ end
 @testset "another file ends the page" begin
   K.open!(e, notes)
   frames()
-  @test e.buf.view == :markdown && !haskey(e.nodes, (:html, site))
+  @test e.buf.view == :markdown && !haskey(e.nodes, (:html, site)) && !K.in_palette(e, K.COMMANDS[:reload_page])
   # A file of Markdown has no page of HTML: it has the levels of a Markdown file
   @test K.levels(e) == K.MD_LEVELS
   K.open!(e, site)
