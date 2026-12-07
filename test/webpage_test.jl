@@ -73,6 +73,14 @@ end
   # A rectangle for each line: the word in bold goes on the line it's in, and makes it taller. Each cell of a row has its own.
   @test S.marks(s.words, 1, 9) == [(20.0, 10.0, 30.0, 20.0), (10.0, 28.0, 54.0, 24.0)]
   @test S.marks(s.words, 10, 14) == [(20.0, 60.0, 20.0, 20.0), (100.0, 60.0, 20.0, 20.0)] && S.marks(s.words, 4, 4) == []
+  # Joined, a line meets the one under it halfway, as their left, top, right and bottom. The cells of a row stay apart.
+  @test S.joined(s.words, 1, 9) == [(20.0, 10.0, 50.0, 29.0), (10.0, 29.0, 64.0, 52.0)]
+  @test S.joined(s.words, 10, 14) == [(20.0, 60.0, 40.0, 80.0), (100.0, 60.0, 120.0, 80.0)]
+  # A line that the words wrap onto meets the line above it, however far apart they are. A new block meets it only when
+  # they're as close as the lines of a paragraph, and not with the space that's between two paragraphs.
+  ms = [(0.0, 0.0, 50.0, 20.0), (0.0, 40.0, 40.0, 20.0), (0.0, 66.0, 40.0, 20.0), (0.0, 100.0, 40.0, 20.0)]
+  @test S.joined(ms; wraps=[true, true, false, false]) ==
+        [(0.0, 0.0, 50.0, 30.0), (0.0, 30.0, 40.0, 63.0), (0.0, 63.0, 40.0, 86.0), (0.0, 100.0, 40.0, 120.0)]
   # Two clicks select a word, and three a paragraph
   @test S.word(s.words, 4) == (4, 6) && S.word(s.words, 7) == (7, 9) && S.word(s.words, 2) == (2, 3) && S.word(s.words, 19) == (16, 19) && S.word(s.words, 1) == (0, 2)
   @test S.paragraph(s.words, 5) == (0, 9) && S.paragraph(s.words, 13) == (12, 15) && S.paragraph(s.words, 19) == (16, 19)
