@@ -166,6 +166,10 @@ profile_tick!(e) = begin
   end
 end
 
+works_here(e, ::Val{:profile_expression}) = begin
+  b = e.buf
+  !caretless(b) && !readonly(b) && (found = julia_code(b, b.caret[1]); found !== nothing && julia_code(b, b.anchor[1]) == found)
+end
 works_here(e, ::Val{:stop_profiling_ladder}) = ladder_profile_active()
 add_command!(profile_expression!, name=:profile_expression, title="Profile the Julia expression at the caret and show its flamegraph")
 add_command!(profile_ladder!, name=:profile_ladder, title="Profile Ladder for 5 seconds and open the flamegraph")

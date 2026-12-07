@@ -2062,6 +2062,10 @@ keep_change!(e) = begin
   nothing
 end
 add_command!(keep_change!, name=:keep_this_change, title="Keep the function at the caret for each time that Ladder starts: a change to Ladder's own code")
+works_here(e, ::Val{:keep_this_change}) = begin
+  file = page_key(e.buf.path)
+  !isempty(file) && file in values(SOURCE_FILES) && loaded_module(file) !== nothing
+end
 
 # Show Code takes the same node as Ask Agent: see "the code of a thing"
 """
