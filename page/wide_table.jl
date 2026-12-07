@@ -11,6 +11,11 @@
 # model, a video, a sketch or a board, can be wider than the text in the same
 # way: see `widen_part`. Its button is under the one that makes it fill the window.
 #
+# A filter block, a load block, a query block and a board have the line and the
+# button too, and the button is beside the block's top right corner, as a
+# table's is: see `wide_live`. A filter's table is then as wide as its columns
+# need, and a board's columns are each up to BOARD_COLUMN wide.
+#
 # A sheet has the same line and the same button. With the line, its names go in
 # the margin at the left of the text: see `sheetgrid`.
 
@@ -27,6 +32,8 @@
 @use "../blocks/canvas_view" CanvasView
 @use "../blocks/sheet_view" SHEET_GAP
 @use "./slides_view" slideshow
+@use "../blocks/filter_view" filter_need
+@use "../blocks/board_view" BoardView board_need
 @use "./page_layout" table_room sheet_page widest
 
 export WideButton, wide_over, wide_table, toggle_wide!, wide_tip
@@ -38,12 +45,32 @@ export WideButton, wide_over, wide_table, toggle_wide!, wide_tip
 end
 
 """
-Where the table or the sheet of the item `it` is in the window in this frame:
-where the last frame drew the page's text, moved as far as the page has
-scrolled since
+True when `node`, a part that a block of the page shows, has the button beside
+its top right corner, as a table has: a filter block, a load block, a query
+block or a board. A part that can fill the window has its button under the one
+that does that: see `wide_button`.
+"""
+wide_live(node) = node isa Union{FilterView,BoardView}
+
+# How wide each can be: a filter as wide as its table's columns need, and a board as wide as its columns are at most
+widest(v::FilterView, room) = min(room, filter_need(v))
+widest(v::BoardView, room) = min(room, board_need(v))
+
+"True when the item `it` is a table, a sheet, or a block that has the button beside its top right corner"
+has_wide_corner(it::Item) = it.content isa Union{Grid,Sheet} || it.content isa Live && wide_live(it.content.node)
+
+"""
+Where the table, the sheet or the block of the item `it` is in the window in
+this frame: where the last frame drew the page's text, moved as far as the
+page has scrolled since
 """
 table_rect(e, it::Item) = begin
   scrolled = something(state_of(e, FillState).laid_scroll, e.scroll.offset) - e.scroll.offset
+  if it.content isa Live
+    # A block that's wider than the text sticks out as far at each side of it
+    across, wide = item_room(e, it)
+    return (left=e.origin[1] + across, top=e.origin[2] + scrolled + it.top + LIVE_GAP, width=wide, height=it.content.tall - 2LIVE_GAP)
+  end
   if it.content isa Sheet
     # A sheet's results in the margin count, so the button is past them
     across, wide = item_room(e, it)
@@ -57,8 +84,9 @@ end
 """
 True when the table or the other part of the item `it` has a button that lets
 it be wider than the page's text: when it would be wider with the room beside
-the text, or when it already may be. A sheet has one while the window has room
-beside the text. A spreadsheet and a part in a column have none.
+the text, or when it already may be. A filter's table would be wider when its
+columns need more room than the text has. A sheet has one while the window has
+room beside the text. A spreadsheet and a part in a column have none.
 """
 widens(e, it::Item) = begin
   g = it.content
@@ -74,10 +102,10 @@ end
 wide_page(e) = (b = e.buf; b.view == :markdown && !readonly(b) && !b.fixed && !sheet_page(b) && hosted(e) === nothing && slideshow(e) === nothing)
 
 """
-The item of the table or the sheet that has the button beside it in this
-frame, and where the button goes: the one under the mouse, or under the button,
-or between the two. Nothing when the mouse is on no table or sheet that can be
-wider, or on a page that you can't change.
+The item of the table, the sheet or the block that has the button beside it in
+this frame, and where the button goes: the one under the mouse, or under the
+button, or between the two. Nothing when the mouse is on none that can be
+wider, or on a page that you can't change. See `has_wide_corner`.
 """
 wide_table(e) = begin
   (wide_page(e) && zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return nothing
@@ -87,7 +115,7 @@ wide_table(e) = begin
   y < above_page(e) && return nothing
   shown = isempty(e.shown) ? e.layout : view(e.layout, e.shown)
   for it in shown
-    it.content isa Union{Grid,Sheet} || continue
+    has_wide_corner(it) || continue
     r = table_rect(e, it)
     spot = fill_spot(e, r)
     min(r.left, spot[1]) <= x < max(r.left + r.width, spot[1] + FILL_SIDE) || continue
@@ -97,7 +125,7 @@ wide_table(e) = begin
   nothing
 end
 
-"The button beside the table under the mouse that lets it be wider than the page's text, placed in the window"
+"The button beside the table, the sheet or the block under the mouse that lets it be wider than the page's text, placed in the window"
 wide_over(e) = begin
   found = wide_table(e)
   found === nothing && return ()
@@ -163,7 +191,7 @@ draw(ctx, size, ui::ConcreteRect, b::WideButton) = begin
   end
   # Beside a part that can fill the window, it's in the column of that part's buttons, which goes where the part is
   b.parent isa Fillable && return
-  k = findfirst(it -> it.first == b.first && it.content isa Union{Grid,Sheet}, e.layout)
+  k = findfirst(it -> it.first == b.first && has_wide_corner(it), e.layout)
   spot = k === nothing ? nothing : fill_spot(e, table_rect(e, e.layout[k]))
   (spot === nothing || abs(num(ui.left - spot[1])) + abs(num(ui.top - spot[2])) > 0.5) && redraw_in!(b, 0)
   nothing
@@ -186,8 +214,9 @@ end
 "What a click on `b` does, for its tooltip"
 wide_tip(b::WideButton) = begin
   e = editor(b)
-  sheet = any(it -> it.first == b.first && it.content isa Sheet, e.layout)
-  name = b.parent isa Fillable ? part_name(b.parent) : sheet ? "sheet" : "table"
+  k = findfirst(it -> it.first == b.first, e.layout)
+  x = k === nothing ? nothing : e.layout[k].content
+  name = b.parent isa Fillable ? part_name(b.parent) : x isa Sheet ? "sheet" : x isa Live && x.node isa BoardView ? "board" : "table"
   widened(e.buf, b.first) ? "Force the $name to fit the page" : "Let the $name expand"
 end
 

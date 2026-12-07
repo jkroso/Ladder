@@ -32,7 +32,7 @@
 @use "./schedule_view" exports...
 
 export BOARD, BoardView, BoardColumn, BoardCard, DragLayer, columns!, board_folder, folder_todos, board_items,
-       card_place, cards_on_day, planned, past, card_done, card_todo, drop_column, card_page, board_html
+       card_place, cards_on_day, planned, past, card_done, card_todo, drop_column, card_page, board_html, board_need, BOARD_COLUMN
 
 const BOARD = Boards.BOARD
 push!(BLOCK_ICONS, "kanban")
@@ -256,6 +256,18 @@ describe(col::BoardColumn) = begin
     (isempty(cards) ? (Box(width(grow=grow), height(34px)),) : ())...)
 end
 
+"How wide a column of a board is at most, when a line `%%wide%%` above the board lets it be wider than the page's text"
+const BOARD_COLUMN = 320px
+
+"""
+How wide a board of `n` columns is when each column is `column` wide: with the
+line round the board, the room at each side of the columns and between them
+"""
+board_need(n::Int, column) = n * column + 2px + 16px + 8px * (n - 1)
+
+"How wide the board `v` can be: as wide as its columns are at most"
+board_need(v::BoardView) = board_need(length(v.data.columns), BOARD_COLUMN)
+
 describe(v::BoardView) = begin
   e = editor(v)
   w = window_of(v)
@@ -274,7 +286,7 @@ describe(v::BoardView) = begin
                  isdir(folder) ? "No page of the folder “$(basename(folder))” has a to-do item yet." :
                  "There's no folder called “$(Boards.folder(v.data))” beside this page."))
     n = length(v.data.columns)
-    wide = (e.width - 2px - 16px - 8px * (n - 1)) / n   # each column is as wide as the next
+    wide = (e.width - board_need(n, 0px)) / n   # each column is as wide as the next
     columns = Row(width(grow=grow), padding(8px), child_gap=8px, Alignment.Start,
       [Box(fixed(wide), Alignment.Start, block_part!(() -> BoardColumn(of=v, c=c), v, (:column, c))) for c in 1:n]...)
     # On another day than today, a line over the columns says whose cards these are

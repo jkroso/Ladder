@@ -65,7 +65,7 @@ export CHIP_H, HIDDEN_KEY, KIND_KEY, FilterKind, KindMenu, KindPick, column_kind
        FilterGrid, FilterHead, FilterMenu, FilterMore, FilterPick, chip_problem, chip_width,
        close_filter_menu!, filter_cell, chip_rows, hidden_columns, filter_field, filter_files,
        filter_found, filter_grid, filter_html, filter_page_table, filter_shown!, filter_subset,
-       filter_table, filter_values, filter_widths!, has_field, json_cell, json_cells!, json_filter_rows,
+       filter_table, filter_values, filter_widths!, filter_need, has_field, json_cell, json_cells!, json_filter_rows,
        json_first_list, json_line, json_table, json_things, no_rows, page_filter_rows, union_filter_rows, rows_to_show,
        save_name, save_rows, iscollapsed, toggle_collapsed!
 
@@ -723,16 +723,36 @@ columns have their text at the right: see `filter_right`.
 filter_widths!(v::FilterView, d, s, wide) = begin
   key = (objectid(v.shown[2]), wide, s.columns)
   v.widths !== nothing && v.widths[1] == key && return v.widths[2]
-  head, plain = cell_face(true), cell_face()
-  sample = first(s.rows, 200)
-  need(c) = max(measure(head, celltext(d.rows[1][c])) + 14px,
-                maximum(r -> measure(plain, first(celltext(Filters.cell_of(d.rows[r], c)), 300)), sample, init=0px))
-  widths = [clamp(need(c), 24px, WIDEST_CELL) + 2CELL_PAD for c in s.columns]
+  # What the columns need stays the same while the rows and the columns that show do
+  same = v.widths !== nothing && v.widths[1][1] == key[1]
+  needs = same && v.widths[1][3] == key[3] ? v.widths[4] : begin
+    head, plain = cell_face(true), cell_face()
+    sample = first(s.rows, 200)
+    need(c) = max(measure(head, celltext(d.rows[1][c])) + 14px,
+                  maximum(r -> measure(plain, first(celltext(Filters.cell_of(d.rows[r], c)), 300)), sample, init=0px))
+    [clamp(need(c), 24px, WIDEST_CELL) + 2CELL_PAD for c in s.columns]
+  end
+  widths = copy(needs)
   total = sum(widths, init=0px)
   total < wide && !isempty(widths) && (widths[end] += wide - total)
-  right = (v.widths !== nothing && v.widths[1][1] == key[1]) ? v.widths[3] : rightward(d.rows)
-  v.widths = (key, widths, right)
+  right = same ? v.widths[3] : rightward(d.rows)
+  v.widths = (key, widths, right, needs)
   widths
+end
+
+"""
+How wide the block `v` is when each column of its table is as wide as its
+first rows need, with the line round the block. It's 0 when it has no rows to
+show, or shows only its top.
+"""
+filter_need(v::FilterView) = begin
+  iscollapsed(v) && return 0px
+  d, s = filter_shown!(v)
+  (s === nothing || isempty(s.columns)) && return 0px
+  # The widths that the block was last drawn with have what its columns need, when they're for these rows
+  v.widths !== nothing && v.widths[1][1] == objectid(v.shown[2]) && v.widths[1][3] == s.columns ||
+    filter_widths!(v, d, s, editor(v).width - 2px)
+  sum(v.widths[4], init=0px) + 2px
 end
 
 "True when column `c` of what `v` reads has its text at the right of its cells: every cell of it that holds something is a number"

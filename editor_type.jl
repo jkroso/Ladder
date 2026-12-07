@@ -613,7 +613,7 @@ end
   lines::Vector{String} = String[]         # the lines that `spec` was read from
   shown::Any = nothing                     # what the rows were last worked out for, and what they are
   whole::Bool = false                      # every row shows, and not only the first FILTER_ROWS
-  widths::Any = nothing                    # what the widths of the columns were worked out for, the widths, and which columns have their text at the right
+  widths::Any = nothing                    # what the widths of the columns were worked out for, the widths, which columns have their text at the right, and how wide each column needs to be
   values::Dict{Int,Any} = Dict{Int,Any}()  # each column's values, for its menu, or nothing for a column with too many
   cut::Dict{Any,String} = Dict{Any,String}()   # the text of a cell as it shows, cut short for its column
   across::px = 0px                         # how far the table is scrolled to the right

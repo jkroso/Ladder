@@ -426,7 +426,8 @@ end
 # --- parts that are wider than the text ------------------------------------------------
 #
 # A table can be wider than the page's text, and so can a picture, a diagram, a
-# model, a video and the other parts that can fill the window. A line
+# model, a video and the other parts that can fill the window, a filter block
+# and a board. A line
 # `%%wide%%` just above one lets it take the room at each side of the text, as
 # far as the window has room. A picture is then as wide as its own size, and a
 # diagram as wide as it's drawn, and the rest take all of that room. Each is in
@@ -438,7 +439,8 @@ end
 """
 How wide the part that `node` shows can be when it has `room` across: a
 picture no wider than its own size, a diagram no wider than it's drawn. The
-rest take all the room.
+rest take all the room. A filter block and a board have theirs in
+page/wide_table.jl.
 """
 widest(node, room) = room
 widest(p::Picture, room) = isempty(p.key) ? room : min(room, own_width(p.key))
