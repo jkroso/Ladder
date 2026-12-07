@@ -184,7 +184,7 @@ end
   @test list.frame.w == plan.bar.w - 2 * 87 && list.frame.x - plan.bar.x == plan.bar.x + plan.bar.w - (list.frame.x + list.frame.w)
   shot(w, "omni-open.png")
   # It lists every command that makes sense here, in the order of their names
-  @test names(e) == sort(names(e)) && names(e)[1:3] == ["Add Caret Above", "Add Caret Below", "Add Comment"] && "Ask Agent" in names(e) && !("Ask About" in names(e))
+  @test names(e) == sort(names(e)) && names(e)[1:3] == ["Add Caret Above", "Add Caret Below", "Add Comment"] && !("Ask Agent" in names(e)) && !("Ask About" in names(e)) && !("Point" in names(e))
   # Known to fail since 9fed0cb: Add To Favourites, which makes the page's folder a favourite, isn't listed on a page. That
   # commit gave a page from the web a command of the same name, and its `works_here` in desktop_page.jl, which says yes
   # only for a page from the web, hides the folder's command too. The two commands need a name each to fix it.
@@ -364,7 +364,7 @@ end
   key(w, Keys.down)
   @test said(e, 2) == K.Colours(:night) && p.at == 2 && K.theme_shown(e) == :night
   # Return takes the row, and Theme runs at once: it changes nothing that you'd want to look at first
-  @test K.runs_at_once(Val(:theme)) && !K.runs_at_once(Val(:rename)) && !K.runs_at_once(Val(:ask_agent))
+  @test K.runs_at_once(Val(:theme)) && !K.runs_at_once(Val(:rename))
   key(w, Keys.enter)
   @test e.theme == :night && K.theme_shown(e) == :night && e.popup == :none && w.focus === e && p.before === nothing
   take(w, "go to")

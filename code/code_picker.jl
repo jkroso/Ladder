@@ -5,7 +5,7 @@
 # is in code_thing.jl.
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe rect draw_tool draw_tool_under tool_input tool_cursor redraw_in! popup_at
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe rect draw_tool draw_tool_under tool_input tool_cursor redraw_in! popup_at focus
 @use "../base" exports...
 @use "./run_code" exports...
 @use "../agent/kinds" exports...
@@ -13,13 +13,56 @@
 @use "./code_thing" exports...
 @use "../agent/ask" exports...
 @use "./check_fails" exports...
-@use "../agent/window" agent_shows
-@use "../agent/pointing" WebPart point_at! draw_points draw_inspected
+@use "../agent/window" agent_shows current_agent_pane
+@use "../agent/pointing" WebPart PointedUI point_at! pointing stop_pointing! draw_points draw_inspected POINT_COLOUR
 @use "../page/block_band" page_band stop_band!
+
+"True while the window of `t` is pointing at parts of the page for the agent, via Point or ⌘⌥"
+pointing_now(t::CodePicker, w) = agent_shows(t.editor) && (pointing(t.editor) || picks(t, w))
+
+"True when the window point `pos` lies inside the agent's pane"
+in_agent_pane(e, pos) = begin
+  p = current_agent_pane(e)
+  p === nothing && return false
+  r = try rect(p) catch; nothing end
+  r !== nothing && r.left <= pos[1] <= r.left + r.width && r.top <= pos[2] <= r.top + r.height
+end
+
+"A non-HTML UI component `node` (drawn by `m`) packaged as a `PointedUI` for the agent"
+pointed_ui(e, node, m) = begin
+  place = code_place(m)
+  file, line = place === nothing ? ("", 0) : place
+  lines = on_page_lines(e, node)
+  words = lines === nothing ? join(shown_words(node), " ") : ""
+  length(words) > 200 && (words = first(words, 199) * "…")
+  PointedUI(node, pick_name(node), file, line, lines, words)
+end
+
+"The hover label for a non-HTML UI component `node` drawn by `m`"
+point_label(e, node, m) = begin
+  lines = on_page_lines(e, node)
+  where = lines === nothing ? code_label(m) : lines[1] == lines[2] ? "line $(lines[1])" : "lines $(lines[1])–$(lines[2])"
+  "$(pick_name(node))  ·  $where"
+end
 
 tool_input(t::CodePicker, w, ::KeyPress{Keys.mouse_left}) = begin
   # The palette's chip that a click chooses for takes the click first
   palette_click!(t.editor, w) && (t.swallow = true; return true)
+  # While pointing (via the Point command or ⌘⌥ in agent mode), clicking inside the agent pane leaves pointing
+  # mode and lets the click focus it; clicking outside pins or unpins the UI component under the mouse.
+  if pointing_now(t, w) && popup_at(w, w.mouse) === nothing
+    if in_agent_pane(t.editor, w.mouse)
+      pointing(t.editor) && stop_pointing!(t.editor)
+      return false
+    end
+    found = code_under(w)
+    if found !== nothing
+      t.swallow = true   # the window's parts see neither the press nor the release
+      point_at!(t.editor, found[1] isa WebPart ? found[1].element : pointed_ui(t.editor, found[1], found[2]))
+      return true
+    end
+    pointing(t.editor) && (t.swallow = true; return true)
+  end
   # A press on the handle of the blocks that are selected as whole blocks starts a drag of them: see "blocks that a drag in the margin selects"
   grab_selected!(t, num(w.mouse[1]), num(w.mouse[2])) && (t.swallow = true; return true)
   # A click on the card of an agent's answer takes it away, and does nothing else. A click anywhere else leaves
@@ -64,13 +107,7 @@ tool_input(t::CodePicker, w, ::KeyPress{Keys.mouse_left}) = begin
   end
   # A button of a check of a file of Julia code, like Fix It: see "a check that fails"
   check_button!(t.editor, w) && (t.swallow = true; return true)
-  # In agent mode, ⌘⌥ and a click on a part of a web page points at it for your next message: see "parts of a web page that you point at"
-  picks(t, w) && agent_shows(t.editor) || return false
-  found = code_under(w)
-  found !== nothing && found[1] isa WebPart || return false
-  t.swallow = true   # the window's parts see neither the press nor the release
-  point_at!(t.editor, found[1].element)
-  true
+  false
 end
 
 tool_input(t::CodePicker, w, ::KeyRelease{Keys.mouse_left}) = (dropped = drop_block!(t, w); was = t.swallow; t.swallow = false; was || dropped)
@@ -84,6 +121,7 @@ tool_input(t::CodePicker, w, ::MouseMove) = dragging(t) ? (redraw_in!(t.editor, 
 # on the label stops an agent, and a click on the card takes an answer away. The field of a request in place takes
 # its own Esc: see "a request in place".
 tool_input(t::CodePicker, w, ::KeyPress{Keys.escape}) = begin
+  unmodified(w) && pointing(t.editor) && (stop_pointing!(t.editor); return true)
   (unmodified(w) && t.editor.popup == :none && !finding(t.editor) && !typing_ask(t.editor, w)) || return false
   dragging(t) && (block_drag(t.editor).lines = nothing; redraw_in!(t.editor, 0); return true)
   # Esc ends a selection of whole blocks, and the drag in the margin that makes one. The caret stays at its end.
@@ -92,6 +130,15 @@ tool_input(t::CodePicker, w, ::KeyPress{Keys.escape}) = begin
   # The values of Show Steps go: see "the steps of a check"
   shown_steps(t.editor) === nothing || (hide_steps!(t.editor); redraw_in!(t.editor, 0); return true)
   false
+end
+
+# Return while pointing leaves pointing mode and puts the keyboard in the agent's input field
+tool_input(t::CodePicker, w, ::KeyPress{Keys.enter}) = begin
+  unmodified(w) && pointing(t.editor) || return false
+  stop_pointing!(t.editor)
+  p = current_agent_pane(t.editor)
+  p === nothing || p.field === nothing || focus(p.field)
+  true
 end
 
 # A thing or a block of code that an agent is changing keeps its line, with what was asked, and then what the agent said.
@@ -134,25 +181,32 @@ draw_tool_under(ctx, w, t::CodePicker, scene) = begin
 end
 
 # The card of an agent's answer, block handles and drags, and in agent mode the
-# browser inspector overlay over an HTML page element while ⌘ and ⌥ are down.
+# hover inspector overlay while pointing (via the Point command or ⌘⌥).
 # These are over the window's popups.
 draw_tool(ctx, w, t::CodePicker, scene) = begin
   draw_answer(ctx, w, t)
   draw_selected_handle(ctx, w, t)
   draw_drag(ctx, w, t)
-  picks(t, w) && agent_shows(t.editor) || return nothing
+  pointing_now(t, w) && popup_at(w, w.mouse) === nothing && !in_agent_pane(t.editor, w.mouse) || return nothing
   redraw_in!(t.editor, 1/30)   # the line follows the mouse
   found = code_under(w)
-  found !== nothing && found[1] isa WebPart || return nothing
-  draw_inspected(ctx, w, found[1], code_label(found[2]))
+  found === nothing && return nothing
+  if found[1] isa WebPart
+    draw_inspected(ctx, w, found[1], code_label(found[2]))
+  else
+    r = drawn_rect(found[1])
+    r === nothing || pick_mark(ctx, w, r, point_label(t.editor, found[1], found[2]); colour=POINT_COLOUR)
+  end
 end
 
 """
-A hand over the handle of selected blocks, while a block is dragged by its
-handle, and over the label of a request or of the box round the words of a
-field where no popup covers it: a click on it does something.
+A crosshair while pointing outside the agent pane; otherwise a hand over the
+handle of selected blocks, while a block is dragged by its handle, and over
+the label of a request or of the box round the words of a field where no popup
+covers it: a click on it does something.
 """
 tool_cursor(t::CodePicker, w, pos) = begin
+  pointing_now(t, w) && popup_at(w, pos) === nothing && !in_agent_pane(t.editor, pos) && return :crosshair
   x, y = num(pos[1]), num(pos[2])
   on(left, top, wide, tall) = left <= x <= left + wide && top <= y <= top + tall
   d = block_drag(t.editor)

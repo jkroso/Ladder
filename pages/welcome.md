@@ -119,7 +119,7 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 | ⌘E | Shows the markup of the part of the page that the caret is in, or hides it again |
 | ⌘⌥E | Shows the same level another way, when it has more than one: a file's bytes in hexadecimal or as bits, and a CSV, JSON or TOML file as a tree, a table or a chart |
 | ⌘] and ⌘[ | Move the line that the caret is on in a step, and back out again, wherever the caret is in the line. They move each line of a selection. They work in a list and in a code block. |
-| ⌘⌥P | Prints the page, or saves it as a PDF |
+| ⌘⌥P | In agent mode, points at parts of the page for your next message to the agent |
 | ⌘⇧E | Saves the page as a page of HTML, for a website |
 | ⌘Return | Sends the page to an agent that waits for it |
 | ⌘, | Opens the settings in a tab. Press it again to close that tab and go back to your page. |

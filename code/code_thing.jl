@@ -36,7 +36,7 @@
 @use "../page/slides_view" exports...
 @use "./run_code" exports...
 @use "../agent/page" exports...
-@use "../agent/pointing" WebPart web_part part_name part_line WrittenAt
+@use "../agent/pointing" WebPart PointedUI web_part part_name part_line WrittenAt same_point point_rect
 @use "../blocks/json_view" file_level!
 @use "../window/showed_before" note_place!
 @use "../page/block_band" page_band moves_blocks takes_band BLOCK_OUT
@@ -378,6 +378,7 @@ same_thing(a, b) = a === b
 same_thing(a::TextRun, b::TextRun) = (a.line, a.from, a.to) == (b.line, b.from, b.to)
 same_thing(a::Block, b::Block) = a === b || (typeof(a) === typeof(b) && a.first == b.first && editor(a) === editor(b))
 same_thing(a::WebPart, b::WebPart) = a.element === b.element
+same_point(a::PointedUI, b::PointedUI) = same_thing(a.node, b.node)
 
 """
 The part of the window that is `x` in this frame. A block of the page is made
@@ -389,6 +390,11 @@ shown_now(b::Block) = begin
   parts = shown_parts(editor(b))
   k = findfirst(p -> p isa Block && same_thing(p, b), parts)
   k === nothing ? nothing : parts[k]
+end
+
+point_rect(e, p::PointedUI) = begin
+  node = shown_now(p.node)
+  node === nothing ? nothing : try rect(node) catch; nothing end
 end
 
 const PICK_LINE = colorant"rgb(48,128,236)"

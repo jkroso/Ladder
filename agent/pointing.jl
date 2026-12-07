@@ -1,35 +1,38 @@
-# Parts of a web page that you point at
+# Parts of a page that you point at
 #
-# The page that an HTML file makes is one part of the window, so ⌘⌥ looks in
-# it for the element under the mouse, like a button, a heading or a picture:
-# a `WebPart`. Its label names it as CSS would, like `a.button`, with the
-# line of the file where its tag starts. Show Code shows that line.
+# The page that an HTML file makes is one part of the window, so ⌘⌥ and the
+# Point command look in it for the element under the mouse, like a button, a
+# heading or a picture: a `WebPart`. Its label names it as CSS would, like
+# `a.button`, with the line of the file where its tag starts. Show Code shows
+# that line.
 #
-# In agent mode, ⌘⌥ and a click on such a part points at it for your next
-# message. It gets a number in a dot at its top left corner, and the agent
-# is told each part by its number: its tag as the file writes it, the line
-# and the column of that tag, and its words. So you can write "make 1
-# smaller". A click on it again stops pointing at it, and the rest count
-# again from 1. They go with the message, and they go when the window shows
-# another file.
+# In agent mode, the Point command enters pointing mode (and ⌘⌥ with a click
+# works as a quick shortcut) to point at any part of a page — an element of an
+# HTML page, or a block, run or widget of a Markdown, code or file page — for
+# your next message. Each gets a number in a dot at its top left corner, and
+# the agent is told each part by its number, so you can write "make 1 smaller".
+# A click on it again stops pointing at it, and the rest count again from 1.
+# They go with the message, and they go when the window shows another file.
 #
-# While ⌘ and ⌥ are down, the element under the mouse is lit as a browser's
-# inspector lights it: its content in blue, its padding in green, its border
-# in yellow and its margin in orange, with a label under it that gives its
-# name, its size in the page's px and the line of the file where it is.
+# While pointing over an HTML page, the element under the mouse is lit as a
+# browser's inspector lights it: its content in blue, its padding in green, its
+# border in yellow and its margin in orange, with a label under it that gives
+# its name, its size in the page's px and the line of the file where it is.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" px SemanticUI rect redraw_in! with_clip
 @use Colors: @colorant_str, RGBA
 @use "../base" exports...
+@use "../additions" add_command!
 @use "../files/webpage_view" exports...
-@use "./window" agent_shows
+@use "./window" agent_shows PageCard
 @use "../web/browser" => Browsers
 @use "../web/source" => Sources
 
-export WebPart, web_part, part_box, part_name, part_line, part_told, WrittenAt, PointedParts, pointed_at, point_at!,
-       points_told, points_words, drop_points!, draw_points, POINT_COLOUR, POINT_DOT, inspect_layers, inspect_words,
-       draw_inspected
+export WebPart, web_part, part_box, part_name, part_line, part_told, WrittenAt, PointedUI, PointedParts,
+       same_point, point_rect, pointed_at, point_at!, pointing, stop_pointing!, point!, point_told,
+       points_told, points_words, drop_points!, draw_points, POINT_COLOUR, POINT_DOT, inspect_layers,
+       inspect_words, draw_inspected
 
 """
 An element of the page that an HTML file makes, as ⌘⌥ picks it: `element`
@@ -209,58 +212,139 @@ end
 
 # --- the parts that you point at ---
 
-"What a window keeps of the parts of a web page that you pointed at, for your next message to the agent"
+"""
+A UI component of a non-HTML page or the window that you pointed at for your
+next message to the agent: its node (re-resolved each frame via `point_rect`),
+its name, where its drawing method lives (`file`, `line`), the lines of the
+page that it shows (`page_lines`, if any), and its shown words.
+"""
+struct PointedUI
+  node::Any
+  name::String
+  file::String
+  line::Int
+  page_lines::Union{Nothing,Tuple{Int,Int}}
+  words::String
+end
+
+same_point(a, b) = a === b
+
+point_rect(e, x::Browsers.Element) = html_shown(e) ? part_box(html_browser(html_part(e)), x) : nothing
+point_rect(e, x) = nothing
+
+"What a window keeps of the parts of a page that you pointed at, for your next message to the agent"
 @def mutable struct PointedParts
-  path::String = ""           # the HTML file whose page they're on
-  parts::Vector{Any} = Any[]  # their elements, in the order that you pointed at them
+  path::String = ""           # the file whose page they're on
+  parts::Vector{Any} = Any[]  # their elements (HTML) or `PointedUI`s, in the order that you pointed at them
+  pointing::Bool = false      # true while the Point command's pointing mode is on
 end
 
 "The root of the tree that the element `x` is in"
 root_of(x) = (while x.parent !== nothing; x = x.parent end; x)
 
+"True while pointing mode from the Point command is active in the window of `e`"
+pointing(e) = begin
+  s = state_of(e, PointedParts)
+  (agent_shows(e) && s.pointing && s.path == e.buf.path && e.popup == :none) || return false
+  true
+end
+
+"Leave pointing mode in the window of `e`, keeping any parts already pointed at"
+stop_pointing!(e) = begin
+  s = state_of(e, PointedParts)
+  s.pointing || return nothing
+  s.pointing = false
+  redraw_in!(e, 0)
+  nothing
+end
+
 """
-The elements that you pointed at on the page in the window of `e`, in their
-order, while agent mode shows the page of the HTML file that they're on.
-When the page is made again, as after a change to its file, each is the
-element at the same place in the new page, with the same name, or it goes.
+Enter or leave pointing mode in agent mode: hover to inspect parts of the page,
+and click to point at them for your next message to the agent.
+"""
+point!(e) = begin
+  agent_shows(e) || return nothing
+  s = state_of(e, PointedParts)
+  s.path == e.buf.path || (s.path = e.buf.path; empty!(s.parts))
+  s.pointing = !s.pointing
+  redraw_in!(e, 0)
+  nothing
+end
+add_command!(point!, title="Point at parts of the page for your next message to the agent", keys="cmd+opt+p")
+works_here(e, ::Val{:point}) = agent_shows(e)
+
+"""
+The parts that you pointed at on the page in the window of `e`, in their order,
+while agent mode shows the file that they're on. For elements of an HTML page,
+when the page is made again after a change to its file, each is the element at
+the same place in the new page, with the same tag, or it goes.
 """
 pointed_at(e) = begin
   s = state_of(e, PointedParts)
   isempty(s.parts) && return s.parts
-  (agent_shows(e) && html_shown(e) && s.path == e.buf.path) || return Any[]
-  p = html_browser(html_part(e)).view.page
-  (p === nothing || isempty(p.list.places)) && return s.parts
-  root = root_of(first(p.list.places).element)
-  for (k, x) in enumerate(s.parts)
-    root_of(x) === root && continue
-    at = Browsers.order_of(x)
-    y = root
-    for i in at
-      y = 1 <= i <= length(y.children) ? y.children[i] : nothing
-      y isa Browsers.Element || (y = nothing; break)
+  (agent_shows(e) && s.path == e.buf.path) || return Any[]
+  has_html = any(x -> x isa Browsers.Element, s.parts)
+  if has_html
+    if !html_shown(e)
+      filter!(x -> !(x isa Browsers.Element), s.parts)
+      return s.parts
     end
-    s.parts[k] = y !== nothing && y.tag == x.tag ? y : nothing
+    p = html_browser(html_part(e)).view.page
+    if p !== nothing && !isempty(p.list.places)
+      root = root_of(first(p.list.places).element)
+      for (k, x) in enumerate(s.parts)
+        x isa Browsers.Element || continue
+        root_of(x) === root && continue
+        at = Browsers.order_of(x)
+        y = root
+        for i in at
+          y = 1 <= i <= length(y.children) ? y.children[i] : nothing
+          y isa Browsers.Element || (y = nothing; break)
+        end
+        s.parts[k] = y !== nothing && y.tag == x.tag ? y : nothing
+      end
+      filter!(!isnothing, s.parts)
+      unique!(s.parts)
+    end
   end
-  filter!(!isnothing, s.parts)
-  unique!(s.parts)
+  s.parts
 end
 
 """
-Point at the element `x` of the page in the window of `e`, for your next
-message to the agent, or stop pointing at it when you did already. Parts of
-another file's page go.
+Point at the part `x` of the page in the window of `e`, for your next message
+to the agent, or stop pointing at it when you did already. Parts of another
+file's page go.
 """
 point_at!(e, x) = begin
   s = state_of(e, PointedParts)
   s.path == e.buf.path || (s.path = e.buf.path; empty!(s.parts))
-  k = findfirst(p -> p === x, s.parts)
+  k = findfirst(p -> same_point(p, x), s.parts)
   k === nothing ? push!(s.parts, x) : deleteat!(s.parts, k)
   redraw_in!(e, 0)
   nothing
 end
 
-"Stop pointing at the parts of the page in the window of `e`, as when they went to the agent with a message"
-drop_points!(e) = (empty!(state_of(e, PointedParts).parts); redraw_in!(e, 0); nothing)
+"Stop pointing at the parts of the page in the window of `e`, and leave pointing mode, as when they went to the agent with a message"
+drop_points!(e) = (s = state_of(e, PointedParts); empty!(s.parts); s.pointing = false; redraw_in!(e, 0); nothing)
+
+"What the agent is told of one pointed part `x` of the window of `e`"
+point_told(e, x::Browsers.Element) = part_told(e.buf.path, x)
+point_told(e, x::PointedUI) = begin
+  drawn = isempty(x.file) ? "" : " (drawn at $(x.file):$(x.line))"
+  if x.page_lines !== nothing
+    from, to = x.page_lines
+    lines = e.buf.lines
+    where = from == to ? "line $from" : "lines $from to $to"
+    if 1 <= from <= to <= length(lines)
+      shown = [length(l) > 400 ? first(l, 399) * "…" : l for l in lines[from:min(to, from + 11)]]
+      to > from + 11 && push!(shown, "…")
+      return "A $(x.name) of the page, on $where$drawn:\n" * join(("    " * l for l in shown), "\n")
+    end
+    return "A $(x.name) of the page, on $where$drawn."
+  end
+  said = isempty(x.words) ? "" : " Its words, as the window shows them: \"$(x.words)\"."
+  "A $(x.name) in the window$drawn.$said"
+end
 
 """
 What the agent is told of the parts of the page in the window of `e` that
@@ -270,10 +354,9 @@ has the number that the page shows by it.
 points_told(e) = begin
   parts = pointed_at(e)
   isempty(parts) && return ""
-  path = e.buf.path
   head = length(parts) == 1 ? "The user pointed at a part of the page, which shows the number 1 by it:" :
     "The user pointed at $(length(parts)) parts of the page, which show these numbers by them:"
-  join([head; ["$n. " * part_told(path, x) for (n, x) in enumerate(parts)]], "\n")
+  join([head; ["$n. " * point_told(e, x) for (n, x) in enumerate(parts)]], "\n")
 end
 
 "The few words for you that say how many parts you pointed at, like \" · 2 points\", or \"\""
@@ -282,26 +365,50 @@ points_words(e) = (n = length(pointed_at(e)); n == 0 ? "" : n == 1 ? " · 1 poin
 const POINT_COLOUR = RGBA(48/255, 128/255, 236/255, 1.0)   # the line and the dot of a part that you pointed at
 const POINT_DOT = 9.0   # px: the radius of the dot with a part's number
 
+"True when `node` lies inside the window's `PageCard`"
+in_page_card(node) = begin
+  while node !== nothing
+    node isa PageCard && return true
+    node = try node.parent catch; nothing end
+  end
+  false
+end
+
+"The clip and clamp bounds `(left, top, wide, tall)` for drawing a pin on `x`"
+point_bounds(w, e, x::Browsers.Element) = begin
+  html_shown(e) || return nothing
+  r = rect(html_browser(html_part(e)))
+  r === nothing ? nothing : (r.left, r.top, r.width, r.height)
+end
+point_bounds(w, e, x::PointedUI) = begin
+  if x.page_lines !== nothing || in_page_card(x.node)
+    card = get(e.nodes, :page_card, nothing)
+    r = card === nothing ? nothing : try rect(card) catch; nothing end
+    r === nothing || return (r.left, r.top, r.width, r.height)
+  end
+  (0px, 0px, w.size[1], w.size[2])
+end
+
 """
 Draw a line round each part of the page in the window `w` of `e` that you
 pointed at, and its number in a dot at its top left corner. They're drawn
 where the page shows the parts now, so they follow it as it scrolls. A part
-that's out of the window shows nothing, and a dot stays inside the page.
+that's out of view shows nothing, and a dot stays inside its bounds.
 """
 draw_points(ctx, w, e) = begin
   parts = pointed_at(e)
   isempty(parts) && return nothing
-  b = html_browser(html_part(e))
-  r = rect(b)
-  r === nothing && return nothing
-  left, top, wide, tall = num(r.left), num(r.top), num(r.width), num(r.height)
   face = Face(SANS, "Bold", 11px, colorant"white", false)
   for (n, x) in enumerate(parts)
-    box = part_box(b, x)
+    bounds = point_bounds(w, e, x)
+    bounds === nothing && continue
+    box = point_rect(e, x)
     box === nothing && continue
+    rl, rt, rw, rh = bounds
+    left, top, wide, tall = num(rl), num(rt), num(rw), num(rh)
     x0, y0, x1, y1 = num(box.left), num(box.top), num(box.left + box.width), num(box.top + box.height)
     (x1 > left && x0 < left + wide && y1 > top && y0 < top + tall) || continue
-    with_clip(ctx, r.left, r.top, r.width, r.height) do
+    with_clip(ctx, rl, rt, rw, rh) do
       round_box(ctx, x0 + 0.5, y0 + 0.5, max(1, x1 - x0 - 1), max(1, y1 - y0 - 1), 3;
                 fill=RGBA(POINT_COLOUR.r, POINT_COLOUR.g, POINT_COLOUR.b, 0.08), line=POINT_COLOUR, wide=1.5)
     end

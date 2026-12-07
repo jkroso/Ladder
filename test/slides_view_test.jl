@@ -310,8 +310,8 @@ end
     @test K.caps(first(of[:slides])) == "⌃⌘⇧P"
     @test [name for (name, strokes) in of if any(s -> K.caps(s) == "⌃⌘⇧P", strokes)] == [:slides]
   end
-  # Printing has the key that the slides first had, since ⌘P finds a project
-  @test K.caps(first(K.bundle_keys("VS Code")[:print])) == "⌘⌥P"
+  # Point has ⌘⌥P and Print has no default shortcut
+  @test isempty(K.bundle_keys("VS Code")[:print]) && K.caps(first(K.bundle_keys("VS Code")[:point])) == "⌘⌥P"
 end
 
 @testset "the dark page and a narrow window" begin

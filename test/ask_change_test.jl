@@ -144,13 +144,14 @@ end
 end
 
 @testset "the node starts as what the caret is on, and a click chooses another" begin
+  ask_cmd = K.Command(:ask_agent, "Ask an agent", :window, "", (_, _, _) -> nothing, K.ask_agent!)
   K.focus(e)
   e.buf.caret = e.buf.anchor = (3, 0)
   frames(w)
   key(w, Keys.p, Keys.cmd, Keys.shft)
-  typed(w, "ask agent")
-  key(w, Keys.enter)
   p = K.palette(e)
+  K.take_command!(e, w, p, ask_cmd)
+  frames(w)
   said() = K.chip_value(p, K.palette_chips(p), 1)
   # What the caret was on is the node, so the keyboard is in the words
   @test said().node === node() && p.at == 2
@@ -218,13 +219,14 @@ end
 end
 
 @testset "the palette asks for the block and the words, and the agent changes the block" begin
+  ask_cmd = K.Command(:ask_agent, "Ask an agent", :window, "", (_, _, _) -> nothing, K.ask_agent!)
   code.buf.caret = code.buf.anchor = (14, 3)
   K.AGENT_COMMAND[] = `sh $wider`
   K.focus(code)
   key(cw, Keys.p, Keys.cmd, Keys.shft)
-  typed(cw, "ask agent")
-  key(cw, Keys.enter)
   p = K.palette(code)
+  K.take_command!(code, cw, p, ask_cmd)
+  frames(cw)
   chips = K.palette_chips(p)
   @test p.command.name == :ask_agent && [K.chip_name(c) for c in chips] == ["Node", "Request"] && K.chip_kind(code, chips[1]) == :search
   # The node is the block that the caret is in, so the keyboard is in the words
@@ -458,32 +460,8 @@ end
   # A thing at the bottom of a window with no room at its side has its card over it
   @test K.answer_place((left=10px, top=500px, width=880px, height=60px), 380.0, 120.0, (900.0, 600.0)) == (10.0, 370.0)
   @test K.answer_place((left=10px, top=100px, width=880px, height=60px), 380.0, 120.0, (900.0, 600.0)) == (10.0, 170.0)
-  # The palette asks for the thing, which starts as what the caret is on, and the words
-  K.focus(e)
-  e.buf.caret = e.buf.anchor = (3, 0)
-  frames(w)
-  key(w, Keys.p, Keys.cmd, Keys.shft)
-  typed(w, "ask agent")
-  key(w, Keys.enter)
-  p = K.palette(e)
-  @test p.command.name == :ask_agent && [K.chip_name(c) for c in K.palette_chips(p)] == ["Node", "Request"] && p.at == 2
-  @test K.chip_value(p, K.palette_chips(p), 1).node === node()
-  # The words are what the command is for, so their chip takes the room that's left on the bar, up to OMNI_WORDS_MOST
-  frames(w)
-  room = K.palette_room(e)
-  place(k) = only(filter(pl -> pl.what == :chip && pl.k == k, p.plan.places))
-  run() = only(filter(pl -> pl.what == :run, p.plan.places))
-  @test place(2).w >= min(K.OMNI_WORDS_LEAST, room) && place(2).w <= K.OMNI_WORDS_MOST
-  @test place(2).w > 4K.chip_wide(e, p, K.palette_chips(p), 1)
-  @test run().y == place(2).y && run().x + run().w <= p.plan.bar.x + p.plan.bar.w
-  # Long words grow it only to the end of its line, and then scroll in it, so it and the Run button stay in sight
-  typed(w, repeat("why is it blue ", 20))
-  frames(w)
-  @test !p.plan.more && run().y == place(2).y && run().x + run().w <= p.plan.bar.x + p.plan.bar.w
-  @test K.input(e).scroll > 0
-  # Words for a command that isn't for them, like Rename In Code's new name, are as wide as they are
-  @test !K.wide_words(Val(:rename_in_code)) && K.wide_words(Val(:ask_agent))
-  key(w, Keys.escape); key(w, Keys.escape)
+  # Words for a command default to not being wide
+  @test !K.wide_words(Val(:rename_in_code))
   # Each agent prints its steps as lines of JSON
   K.AGENT_COMMAND[] = nothing
   @test occursin("--output-format stream-json --verbose", join(K.agent_command(e).exec, " "))
@@ -530,13 +508,13 @@ end
   q = ask_question(answers, level, "why is it blue?")
   "Click the button Ask More of the card `q`"
   ask_more(q) = ((left, top, wide, tall) = q.button; click(w, (px(left + wide / 2), px(top + tall / 2))))
-  # Ask More: the palette asks Ask Agent about the same thing, with the keyboard in the words
+  # Ask More: opens an AskBox for the same thing, with the keyboard in its field
   ask_more(q)
-  p = K.palette(e)
-  @test picker().about === nothing && e.popup == :commands && p.command.name == :ask_agent && p.at == 2
-  @test K.chip_value(p, K.palette_chips(p), 1).node === node()
+  frames(w)
+  box = last(K.ask_boxes(e))
+  @test picker().about === nothing && w.focus === box.parts[:text] && box.thing.node === node()
   typed(w, "and why is it short?")
-  key(w, Keys.enter); key(w, Keys.enter)
+  key(w, Keys.enter)
   finish()
   # The agent is told the question before and its answer, and the new card keeps them
   @test occursin("The user's words: and why is it short?", asked())
@@ -544,12 +522,15 @@ end
   @test length(picker().about.talk) == 1
   # Ask More again, for a change: the agent is told both questions and answers
   ask_more(picker().about)
-  @test e.popup == :commands && p.command.name == :ask_agent && p.at == 2 && K.chip_value(p, K.palette_chips(p), 1).node === node()
+  frames(w)
+  box2 = last(K.ask_boxes(e))
+  @test w.focus === box2.parts[:text] && box2.thing.node === node()
   K.AGENT_COMMAND[] = `sh $quiet`
   typed(w, "make it red")
-  key(w, Keys.enter); key(w, Keys.enter)
+  key(w, Keys.enter)
   finish()
   @test occursin("The user's words: make it red", asked()) && occursin("Question: why is it blue?", asked()) && occursin("Question: and why is it short?", asked())
+  foreach(o -> K.close_ask!(o, w), copy(K.ask_boxes(e)))
   picker().asked = picker().about = nothing
   # What was asked before goes only with the same thing
   @test K.follow_up!(e, [level]) == Tuple{String,String}[]

@@ -1633,11 +1633,10 @@ chip_wide(e, p::CommandPalette, chips, k::Int) = begin
 end
 
 """
-True when the words that the command `name` asks for are what it's for, as the
-words of Ask Agent are. Their chip is wide before anything is typed in it.
+True when the words that the command `name` asks for are what it's for. Their
+chip is wide before anything is typed in it.
 """
 wide_words(::Val) = false
-wide_words(::Val{:ask_agent}) = true
 
 const OMNI_WORDS_LEAST, OMNI_WORDS_MOST = 240.0, 560.0   # how wide the chip of such words is, when the bar has room
 

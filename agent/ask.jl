@@ -540,6 +540,7 @@ asked_rect(e, c::ToChange) = begin
   (left=e.origin[1] - 8px, top=y, width=e.width + 16px, height=e.origin[2] + bottom.top + bottom.tall - y)
 end
 
+asked_rect(e, t::Things) = isempty(t.all) ? nothing : asked_rect(e, first(t.all))
 asked_rect(e, ::Nothing) = nothing
 
 
@@ -1404,7 +1405,6 @@ ask_agent!(e, node::Union{ToChange,Things}, request::String) = begin
   queue_ask!(e, words, places, isempty(name) ? said -> ask_change!(e, places, said, prompt=either_prompt(places, said), asks=true, talk=talk) :
                                                said -> ask_sharer!(e, name, places, said, asks=true, talk=talk))
 end
-add_command!(ask_agent!, title="Ask an agent for a change to a block of code or a part of the window, or a question about it, in your own words")
 
 """
 It's an error, with `command` true, when this Mac has no agent that Ladder
@@ -1879,18 +1879,15 @@ end
 
 """
 What a click on the button Ask More of the card of the answer `q` does: it
-opens the palette with Ask Agent, with the same things in its first chip and
-the keyboard in its words. The questions and answers so far go to the agent
-with the words: see `follow_up!`.
+opens a field under the same things, with the keyboard in it. The questions
+and answers so far go to the agent with the words: see `follow_up!`.
 """
 follow_up_on!(e, q::AskedAbout) = begin
   state_of(e, AsksState).follow_up = (places=q.places, talk=[q.talk; (q.words, q.answer)])
-  open_palette!(e, :ask_agent)
-  p = palette(e)
-  chips = palette_chips(p)
-  isempty(chips) && return nothing
-  say!(p, chips, 1, length(q.places) == 1 ? only(q.places) : Things(q.places))
-  go_chip!(e, p, 2)
+  isempty(q.places) && return nothing
+  thing = length(q.places) == 1 ? only(q.places) : Things(q.places)
+  a = open_ask!(e, AskBox(of=e, thing=thing); anyway=true)
+  a === nothing || focus(a.parts[:text])
   nothing
 end
 

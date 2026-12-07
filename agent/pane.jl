@@ -673,17 +673,19 @@ page_context(e) = begin
   shows = "The window shows the file $path." * (dirty(b) ? " The window has changes that aren't in the file yet." : "")
   part = section_in_view(e)
   seen = part === nothing ? "" : "\nThe section in view is \"$(part.title)\"."
+  points = points_told(e)
+  pwords = points_words(e)
   if html_shown(e)
     picked, some = html_picked(e)
-    # The parts of the page that you pointed at go too: see "parts of a web page that you point at"
-    points = points_told(e)
-    return ((part === nothing ? name(b) : part.title) * some * points_words(e),
+    # The parts of the page that you pointed at go too: see "parts of a page that you point at"
+    return ((part === nothing ? name(b) : part.title) * some * pwords,
             "<ladder>\n$shows$seen\n$picked$(isempty(points) ? "" : "\n" * points)\n</ladder>")
   end
   if !(b.view in (:markdown, :code))
     # A thing that isn't text says what it shows now: see "the code that an agent runs"
     now = Offer.status(agent_shown(e))
-    return (part === nothing ? name(b) : part.title, "<ladder>\n$shows$seen$(isempty(now) ? "" : "\n" * now)\n</ladder>")
+    return ((part === nothing ? name(b) : part.title) * pwords,
+            "<ladder>\n$shows$seen$(isempty(now) ? "" : "\n" * now)$(isempty(points) ? "" : "\n" * points)\n</ladder>")
   end
   n = b.caret[1]
   heads = filter(x -> x.level <= 6 && x.line <= n, page_outline(e))
@@ -702,10 +704,10 @@ page_context(e) = begin
   caret = "The caret is on line $n, column $(b.caret[2] + 1)" * (isempty(under) ? "" : ", under the heading \"$under\"") * "."
   shown = agent_shown(e)
   now = shown === nothing ? "" : Offer.status(shown)
-  told = "<ladder>\n$shows$seen\n$caret\n$picked$(isempty(now) ? "" : "\n" * now)\n</ladder>"
-  # The few words for you say that a selection goes too
+  told = "<ladder>\n$shows$seen\n$caret\n$picked$(isempty(now) ? "" : "\n" * now)$(isempty(points) ? "" : "\n" * points)\n</ladder>"
+  # The few words for you say that a selection or pointed parts go too
   some = lo == hi ? "" : lo[1] == hi[1] ? " · selection" : " · $(hi[1] - lo[1] + 1) lines selected"
-  ((isempty(under) ? name(b) : under) * some, told)
+  ((isempty(under) ? name(b) : under) * some * pwords, told)
 end
 
 const MOST_PARAGRAPH = 2000   # characters. A longer paragraph doesn't go to the agent with the selection or the caret in it.
@@ -2730,6 +2732,7 @@ agent_mode!(e) = begin
     p.field === nothing && pane_field!(p)
     focus(p.field)
   else
+    stop_pointing!(e)
     alone && (narrow_from_agent!(e, w); mode.was = nothing)
     focus(e)
   end

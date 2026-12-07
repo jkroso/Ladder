@@ -670,7 +670,7 @@ try
     @test isempty(K.pointed_at(eh))
     rm(heard)   # the tests after this one read what the agent heard from their own first message
     # What the agent is told at the start says how to read them
-    @test occursin("point at parts of such a page", K.session_brief())
+    @test occursin("point at parts of a page", K.session_brief())
     # Out of agent mode, ⌘⌥ click does not point at the part, and Show Code via the omnibar shows the line of the file where its tag starts
     K.agent_mode!(eh)
     frames(3)
@@ -684,6 +684,141 @@ try
     click(middle(a))
     @test eh.buf.view == :text && eh.buf.caret[1] == L
     K.close_agent!(eh)
+  end
+
+  @testset "Point command enters pointing mode in agent mode on HTML and Markdown pages" begin
+    # HTML page: Point is unavailable outside agent mode, and available in agent mode (replacing Ask Agent)
+    html = joinpath(dir, "point_site.html")
+    write(html, """
+      <!doctype html><html><body style="margin:0;padding:16px">
+      <h1 style="margin:0;height:40px">Ladder</h1>
+      <a class="buy" href="#" style="display:block;width:200px;height:40px">Download</a>
+      </body></html>
+      """)
+    eh = K.build_editor(html)
+    wh = Window(eh, size=(1200px, 700px))
+    (; frames, click, at, key) = drive(wh, latest=true, slide=false)
+    frames(3)
+    @test !K.works_here(eh, Val(:point)) && !haskey(K.COMMANDS, :ask_agent) && haskey(K.COMMANDS, :point) && K.COMMANDS[:point].keys == "cmd+opt+p"
+    # ⌘⌥P outside agent mode does nothing
+    K.focus(eh)
+    key(Keys.p, Keys.cmd, Keys.opt)
+    @test !K.pointing(eh)
+    K.agent_mode!(eh)
+    frames(3)
+    @test K.works_here(eh, Val(:point)) && !K.pointing(eh)
+    # Running Point from the command palette closes the palette and enters pointing mode
+    K.focus(eh)
+    key(Keys.p, Keys.cmd, Keys.shft)
+    foreach(c -> ontype(wh, Typed(c, wh)), "point"); frames()
+    key(Keys.enter)
+    frames(2)
+    @test eh.popup == :none && K.pointing(eh)
+    b = eh.nodes[(:html, html)].browser
+    tagged(name) = only(unique(q.element for q in b.view.page.list.places if q.element.tag == name))
+    a, h1 = tagged("a"), tagged("h1")
+    middle(x) = (r = K.part_box(b, x); (r.left + r.width / 2, r.top + r.height / 2))
+    # Crosshair cursor over the page, not over the agent pane
+    ph = K.agent_pane(eh)
+    pr = K.rect(ph)
+    pane_pt = (pr.left + pr.width / 2, pr.top + pr.height - 20px)
+    @test K.tool_cursor(K.code_picker(eh), wh, middle(a)) == :crosshair
+    @test K.tool_cursor(K.code_picker(eh), wh, pane_pt) !== :crosshair
+    # Plain clicks in pointing mode pin and unpin HTML elements without holding ⌘⌥
+    click(middle(a))
+    @test K.pointed_at(eh) == [a] && K.pointing(eh)
+    click(middle(h1))
+    @test K.pointed_at(eh) == [a, h1] && K.page_context(eh)[1] == "Ladder · 2 points"
+    click(middle(a))
+    @test K.pointed_at(eh) == [h1]
+    # Esc exits pointing mode while keeping existing pins
+    key(Keys.escape)
+    @test !K.pointing(eh) && K.pointed_at(eh) == [h1]
+    # Return in pointing mode exits pointing mode and focuses the agent pane input
+    K.point!(eh)
+    @test K.pointing(eh)
+    K.focus(eh)
+    key(Keys.enter)
+    @test !K.pointing(eh) && wh.focus === ph.field && K.pointed_at(eh) == [h1]
+    # Clicking inside the agent pane exits pointing mode and passes the click through
+    K.point!(eh)
+    K.focus(eh)
+    @test K.pointing(eh)
+    click(pane_pt)
+    @test !K.pointing(eh) && wh.focus === ph.field
+    # ⌘⌥P toggles pointing mode on and off, including when the agent's input field has focus
+    K.focus(ph.field)
+    key(Keys.p, Keys.cmd, Keys.opt)
+    @test K.pointing(eh)
+    key(Keys.p, Keys.cmd, Keys.opt)
+    @test !K.pointing(eh)
+    # Sending a message sends the pointed element and clears pins and pointing mode
+    K.point!(eh)
+    ph.field.buf.lines = ["Make 1 bigger"]
+    K.send_words!(ph)
+    for _ in 1:250
+      frames(1)
+      ph.session !== nothing && !ph.session.busy && break
+      sleep(0.02)
+    end
+    said = last(heard_lines())
+    @test occursin("Make 1 bigger", said) && occursin("The user pointed at a part of the page", said)
+    @test isempty(K.pointed_at(eh)) && !K.pointing(eh)
+    rm(heard)
+    K.close_agent!(eh)
+
+    # Markdown page: Point also works in agent mode and pins Markdown UI blocks into <ladder>
+    md = joinpath(dir, "point_notes.md")
+    write(md, "# Overview\n\nFirst paragraph to focus on.\n\nSecond paragraph below.\n")
+    em = K.build_editor(md)
+    wm = Window(em, size=(1200px, 700px))
+    md_drive = drive(wm, latest=true, slide=false)
+    md_drive.frames(3)
+    @test !K.works_here(em, Val(:point))
+    K.agent_mode!(em)
+    md_drive.frames(3)
+    @test K.works_here(em, Val(:point))
+    K.point!(em)
+    @test K.pointing(em)
+    # Find the rendered rect of line 3 ("First paragraph to focus on.") and click it
+    it = K.item(em, 3)
+    pt = (em.origin[1] + 40px, em.origin[2] + it.top + it.tall / 2)
+    md_drive.at(pt)
+    md_drive.frames(1)
+    md_drive.click(pt)
+    @test length(K.pointed_at(em)) == 1 && only(K.pointed_at(em)) isa K.PointedUI
+    ui = only(K.pointed_at(em))
+    @test ui.page_lines == (3, 3) && K.point_rect(em, ui) !== nothing
+    about, told = K.page_context(em)
+    @test occursin(" · 1 point", about)
+    @test occursin("The user pointed at a part of the page, which shows the number 1 by it:\n1. A ", told)
+    @test occursin("First paragraph to focus on.", told)
+    md_drive.frames(2)   # draws the numbered pin on the Markdown block cleanly
+    # Clicking the same block again unpins it
+    md_drive.click(pt)
+    @test isempty(K.pointed_at(em))
+    # Re-pin, send to agent, verify it went in <ladder> and cleared
+    md_drive.click(pt)
+    @test length(K.pointed_at(em)) == 1
+    pm = K.agent_pane(em)
+    pm.field.buf.lines = ["Tighten 1"]
+    K.send_words!(pm)
+    for _ in 1:250
+      md_drive.frames(1)
+      pm.session !== nothing && !pm.session.busy && break
+      sleep(0.02)
+    end
+    said_md = last(heard_lines())
+    @test occursin("Tighten 1", said_md) && occursin("First paragraph to focus on.", said_md)
+    @test isempty(K.pointed_at(em)) && !K.pointing(em)
+    rm(heard)
+    # Leaving agent mode stops pointing mode and hides the Point command
+    K.point!(em)
+    @test K.pointing(em)
+    K.agent_mode!(em)
+    md_drive.frames(2)
+    @test !K.pointing(em) && !K.works_here(em, Val(:point))
+    K.close_agent!(em)
   end
 
   @testset "A file of a kind that has no outline, like a table, has nothing at the right, and the window grows only for the agent and the card" begin

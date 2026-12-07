@@ -61,10 +61,11 @@ end
   end
   # The keys that Ladder has always had
   of = K.bundle_keys("Ladder")
-  for (name, keys) in (:save => "⌘S", :open => "⌘O", :open_project => "⌘P", :print => "⌘⌥P", :export => "⌘⇧E", :close => "⌘W", :settings => "⌘,", :sidebar => "⌘\\",
+  for (name, keys) in (:save => "⌘S", :open => "⌘O", :open_project => "⌘P", :point => "⌘⌥P", :export => "⌘⇧E", :close => "⌘W", :settings => "⌘,", :sidebar => "⌘\\",
                        :undo => "⌘Z", :redo => "⌘⇧Z", :bold => "⌘B", :italic => "⌘I", :find => "⌘F", :run => "⌘Return", :run_step => "⇧Return")
     @test K.caps(first(of[name])) == keys
   end
+  @test isempty(of[:print])
 end
 
 @testset "the keys of the bundle called Ladder do what they always did" begin
