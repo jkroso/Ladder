@@ -50,6 +50,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! with_theme handled cursor redraw_in! STLViewer WorldView World show!
 @use "../markdown" words
 @use "./sheet" parts shown
+@use "../html_ui" ui_html
 @use "../base" exports...
 @use "./takeoff_view" exports...
 @use "../window/fill_view" exports...
@@ -465,10 +466,17 @@ cursor(::ResultBlock) = :arrow
 # A click with ⌘ held goes to the file. The rest are the model's, or go on to the document, which picks the block.
 onkey(v::ResultBlock, ::KeyPress{Keys.mouse_left}) = only_held(v, Keys.cmd) && !isempty(v.file) ? go_view!(v) : nothing
 
-"The `result` block as HTML: what its code came to, as text, or a link to its file, or nothing to show its lines"
+"The `result` block as HTML: its UI node, text value, or a link to its file"
 result_html(e, v::ResultBlock) = begin
   escaped(s) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
-  v.ready && isempty(v.fault) && v.node === nothing && return "<pre>" * escaped(v.text) * "</pre>"
+  if v.ready && isempty(v.fault)
+    if v.node !== nothing
+      made = ui_html(e, v.node)
+      made === nothing || return made
+    else
+      return "<pre>" * escaped(v.text) * "</pre>"
+    end
+  end
   isempty(v.named) ? nothing : "<p><a href=\"$(escaped(v.named))\">$(escaped(v.named))</a></p>"
 end
 

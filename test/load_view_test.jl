@@ -256,7 +256,7 @@ end
 end
 
 @testset "a load block as HTML" begin
-  @test startswith(K.filter_html(e, view(K.LOAD, 1)), "<table>\n<caption>orders.json: 4 rows")
+  @test occursin("<table>\n<caption>orders.json: 4 rows", K.filter_html(e, view(K.LOAD, 1)))
 end
 
 finally

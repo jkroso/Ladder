@@ -18,6 +18,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus with_theme handled draw ui rect popup! close_popup! ishovered cursor redraw_in! placed! TextInput Icon
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" words
 @use "./sheet" parts shown
 @use "./schedule" => Schedules
@@ -408,8 +409,13 @@ timelog_html(e, v::TimelogView) = begin
     push!(sums, sum_row("Total", Timelogs.total(log, at), "th"))
     length(tasks) > 1 && append!(sums, (sum_row(isempty(name) ? "No task" : name, minutes, "td") for (name, minutes) in tasks))
   end
-  "<table>\n<thead><tr><th>Day</th><th>From</th><th>To</th><th>Hours</th><th>Task</th></tr></thead>\n<tbody>\n" * join(rows, "\n") *
-  "\n</tbody>\n<tfoot>\n" * join(sums, "\n") * "\n</tfoot>\n</table>"
+  tbl = "<table>\n<thead><tr><th>Day</th><th>From</th><th>To</th><th>Hours</th><th>Task</th></tr></thead>\n<tbody>\n" * join(rows, "\n") *
+        "\n</tbody>\n<tfoot>\n" * join(sums, "\n") * "\n</tfoot>\n</table>"
+  stretches = [Dict("day" => Timelogs.day(r.day), "from" => Timelogs.hhmm(r.from),
+                    "to" => r.to !== nothing ? Timelogs.hhmm(r.to) : i == run ? "now" : "",
+                    "minutes" => (r.to === nothing && i != run ? 0 : Timelogs.counted(log, i, at)),
+                    "task" => r.task) for (i, r) in enumerate(log.rows) if r isa Timelogs.Stretch]
+  wrap_live("timelog", tbl, Dict("stretches" => stretches, "rate" => something(log.rate, 0.0)))
 end
 
 BLOCKS[TIMELOG] = TimelogView

@@ -18,6 +18,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" Kind words
 @use "./csv" => Csvs
 @use "./save" => Saves
@@ -452,12 +453,16 @@ describe(v::SaveView) = begin
   end
 end
 
-"The save block as HTML: which rows it saves, and where to"
+"The save block as HTML: description plus live CSV/JSON download button"
 save_html(e, v::SaveView) = begin
   d = save_data(v)
   to = String(strip(v.spec.to))
   what = isempty(d.problem) ? "the $(Saves.rows_words(length(d.rows) - 1)) of $(d.name)" : "the rows of the table above"
-  "<p><em>Saves $(escape(what)) $(isempty(to) ? "as a file" : "to " * escape(to)).</em></p>"
+  desc = "Saves $(escape(what)) $(isempty(to) ? "as a file" : "to " * escape(to))."
+  fname = isempty(to) || startswith(lowercase(to), "http") ? (isempty(d.name) ? "data.csv" : replace(d.name, r"[^\w.-]+" => "-") * ".csv") : basename(to)
+  body = "<div class=\"ld-save-row\"><p class=\"ld-save-desc\"><em>$desc</em></p>" *
+         "<button class=\"ladder-btn primary ld-save-btn\" type=\"button\">Download $(escape(fname))</button></div>"
+  wrap_live("save", body, Dict("source" => d.name, "filename" => fname, "rows" => isempty(d.problem) ? d.rows : Vector{String}[]))
 end
 
 BLOCKS[SAVE] = SaveView

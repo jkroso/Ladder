@@ -39,6 +39,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus with_theme handled draw ui rect popup! close_popup! ishovered cursor redraw_in! placed! TextInput RadioGroup Icon
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" Kind words
 @use "./sheet" parts
 @use "./spreadsheet" moved
@@ -579,11 +580,39 @@ describe(v::FormView) = begin
   end
 end
 
-"The form block as HTML: which table it adds rows to"
+"The form block as HTML: an interactive form that appends rows to its target table"
 form_html(e, v::FormView) = begin
   t = form_table(v)
-  title = isempty(v.spec.title) ? "" : "<strong>$(escape(v.spec.title))</strong>: "
-  "<p><em>$(title)A form that adds rows to $(t isa String ? "a table" : escape(form_target(t))).</em></p>"
+  title = isempty(v.spec.title) ? (t isa String ? "Form" : "Add a row to $(form_target(t))") : v.spec.title
+  if t isa String
+    pre = isempty(v.spec.title) ? "" : "<strong>$(escape(v.spec.title))</strong>: "
+    return "<p><em>$(pre)A form that adds rows to a table.</em></p>"
+  end
+  target = form_target(t)
+  fields = form_fields(v, t)
+  field_html = map(enumerate(fields)) do (k, f)
+    idx = k - 1
+    fname = escape(f.name)
+    ctrl = if f.kind == :tick
+      "<input type=\"checkbox\" name=\"f$idx\">"
+    elseif !isempty(f.choices)
+      opts = join("<option value=\"$(escape(c))\">$(escape(c))</option>" for c in f.choices)
+      "<select class=\"ladder-select\" name=\"f$idx\">$opts</select>"
+    elseif f.kind == :day
+      "<input class=\"ladder-input\" type=\"date\" name=\"f$idx\">"
+    elseif f.kind == :number
+      "<input class=\"ladder-input\" type=\"number\" step=\"any\" name=\"f$idx\" placeholder=\"$(escape(form_hint(f)))\">"
+    else
+      "<input class=\"ladder-input\" type=\"text\" name=\"f$idx\" placeholder=\"$(escape(form_hint(f)))\">"
+    end
+    "<div class=\"ld-field\"><label>$fname</label>$ctrl</div>"
+  end
+  body = "<div class=\"ladder-bar\"><strong style=\"color:var(--ld-ink)\">$(escape(title))</strong></div>" *
+         "<form class=\"ld-form-body\">" * join(field_html, "\n") *
+         "<div class=\"ld-form-foot\"><span class=\"ld-form-msg\">A form that adds rows to $(escape(target)).</span>" *
+         "<button class=\"ladder-btn primary\" type=\"submit\">Add</button></div></form>"
+  meta = [Dict("name" => f.name, "kind" => string(f.kind), "yes" => f.yes, "no" => f.no, "before" => strip(f.before), "after" => strip(f.after)) for f in fields]
+  wrap_live("form", body, Dict("target" => target, "fields" => meta))
 end
 
 BLOCKS[FORM] = FormView

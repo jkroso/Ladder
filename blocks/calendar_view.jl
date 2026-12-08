@@ -27,6 +27,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor TextInput Icon
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" Kind words
 @use "./sheet" parts shown
 @use "./schedule" => Schedules
@@ -550,7 +551,7 @@ end
 "A thing of a day as HTML. A thing that's done has a tick, and is grey."
 thing_html(t) = t.done ? "<span style=\"color: #8a8176\">✓ $(escape(t.words))</span>" : escape(t.words)
 
-"The calendar as HTML: a table with a row for each week of the month, and the things of each day in the day's cell"
+"The calendar as HTML: month table fallback plus interactive multi-month navigation data"
 calendar_html(e, v::CalendarView) = begin
   month = month_shown(v)
   days = things!(v)
@@ -560,7 +561,10 @@ calendar_html(e, v::CalendarView) = begin
   end
   heads = join("<th>$name</th>" for name in Calendars.DAYS)
   rows = join(("<tr>" * join(cell.(week)) * "</tr>" for week in Calendars.weeks(month)), "\n")
-  "<table style=\"width: 100%; table-layout: fixed\">\n<caption>$(Calendars.title(month))</caption>\n<tr>$heads</tr>\n$rows\n</table>"
+  tbl = "<table style=\"width: 100%; table-layout: fixed\">\n<caption>$(Calendars.title(month))</caption>\n<tr>$heads</tr>\n$rows\n</table>"
+  items = [Dict("day" => string(d), "words" => t.words, "key" => thing_name(t), "done" => t.done, "kind" => string(t.kind))
+           for (d, list) in days for t in list]
+  wrap_live("calendar", tbl, Dict("year" => Dates.year(month), "month" => Dates.month(month), "items" => items))
 end
 
 BLOCKS[CALENDAR] = CalendarView

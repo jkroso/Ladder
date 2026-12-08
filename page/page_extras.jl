@@ -13,8 +13,12 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../spelling" misspelt learn!
 @use "../html" html footnotes NOTE escape
+@use "../html_runtime" RawHtml with_html_ctx need! wrap_live
+@use "../html_ui" ui_html
+@use "../blocks/spark_view" SparkWord spark_html
+@use "../blocks/csv_view" live
 @use "../markdown" Kind classify spans words
-@use "../blocks/sheet" parts shown uses ident
+@use "../blocks/sheet" parts shown uses ident tally
 @use "../blocks/sheet_view" cellflow row_top
 @use "../blocks/spreadsheet" moved
 @use "../merge" follow
@@ -838,18 +842,44 @@ end
 # draws it. A live block goes in as its code, and inline code goes in as the
 # text it made, when it made text.
 
-"The sheet between lines `s` and `t`, as an HTML table, or nothing while the sheet shows as code"
+"The sheet between lines `s` and `t`, as an interactive HTML table, or nothing while the sheet shows as code"
 sheet_html(e, s, t) = begin
+  b = e.buf
   k = findfirst(it -> it.first == s && it.content isa Sheet, e.layout)
-  k === nothing && return nothing
-  sheet, b = e.layout[k].content, e.buf
-  rows = map(eachindex(sheet.rows)) do r
-    line, cells = b.lines[sheet.rows[r]], sheet.cells[r]
-    text(c) = escape(rest(head(line, c.hi), c.lo))
-    name = length(cells) > 1 ? text(cells[1]) : ""
-    "<tr><td>$name</td><td><code>$(isempty(cells) ? "" : text(cells[end]))</code></td><td>$(escape(sheet.results[r].text))</td></tr>"
+  heading = begin
+    ks = kinds(b)
+    h = ""
+    for i in s-1:-1:1
+      ks[i].kind == Kind.heading && (h = String(strip(chop(b.lines[i], head=ks[i].prefix, tail=0))); break)
+    end
+    h
   end
-  "<table>\n" * join(rows, "\n") * "\n</table>"
+  rows_html = String[]
+  rows_data = Dict{String,String}[]
+  if k !== nothing
+    sheet = e.layout[k].content
+    for r in eachindex(sheet.rows)
+      line, cells = b.lines[sheet.rows[r]], sheet.cells[r]
+      text(c) = rest(head(line, c.hi), c.lo)
+      name = length(cells) > 1 ? text(cells[1]) : ""
+      expr = isempty(cells) ? "" : text(cells[end])
+      val = sheet.results[r].text
+      push!(rows_html, "<tr><td>$(escape(name))</td><td><code>$(escape(expr))</code></td><td>$(escape(val))</td></tr>")
+      push!(rows_data, Dict("name" => String(strip(name)), "expr" => String(strip(expr)), "fallback" => String(val)))
+    end
+  else
+    t > s + 1 || return nothing
+    texts = [parts(b.lines[r]) for r in s+1:t-1]
+    given = sheet_given(e, s)
+    results = sheet_work(() -> tally(texts; given, cache=e.flows), e)
+    for (r, (name, expr)) in enumerate(texts)
+      val = results[r].failed ? "" : results[r].text
+      push!(rows_html, "<tr><td>$(escape(name))</td><td><code>$(escape(expr))</code></td><td>$(escape(val))</td></tr>")
+      push!(rows_data, Dict("name" => String(strip(name)), "expr" => String(strip(expr)), "fallback" => String(val)))
+    end
+  end
+  tbl = "<table>\n" * join(rows_html, "\n") * "\n</table>"
+  wrap_live("sheet", tbl, Dict("rows" => rows_data, "table" => heading); needs=(:formula, :sheet))
 end
 
 # Skia's SVG canvas draws text as shapes with this flag, so it needs no font where it's shown
@@ -937,22 +967,80 @@ drawn_diagram(f, code::AbstractString; language="", palette=SEPIA) = begin
   end
 end
 
-"The `mermaid` code block from line `s` to line `t` as HTML: its diagram, or nothing to show its code, as the editor does when the block isn't closed or can't be drawn"
+"The `mermaid` code block from line `s` to line `t` as HTML: its diagram in an interactive pan/zoom viewer, or nothing to show its code"
 diagram_html(e, s, t) = begin
   ks = kinds(e.buf)
   t > s && ks[t].kind == Kind.fence && ks[t].level == 1 || return nothing
   svg = diagram_svg(join(e.buf.lines[s+1:t-1], "\n"))
-  svg === nothing ? nothing : "<div class=\"diagram\">\n$svg</div>"
+  svg === nothing && return nothing
+  wrap_live("panzoom", "<div class=\"ld-pz-view\"><div class=\"ld-pz-inner\"><div class=\"diagram\">\n$svg</div></div></div>")
 end
 
-"The document as a page of HTML"
-page_html(e) = begin
+"Export a file-defined custom block (from `file_blocks.jl`) as HTML: module `html(node)` hook if defined, else `ui_html`"
+custom_block_html(e, lang::AbstractString, s::Int, t::Int) = begin
+  b = e.buf
+  src = block_source(b, s)
+  src === nothing && return nothing
+  # Look up existing live FileBlock in layout or e.nodes
+  k = findfirst(it -> it.first == s && it.content isa Live, e.layout)
+  node = k === nothing ? nothing : e.layout[k].content.node
+  if node === nothing
+    for (nk, nv) in e.nodes
+      if nk isa Tuple && length(nk) >= 3 && nk[1] === :file_block && nk[2] == b.path && hasfield(typeof(nv), :first) && nv.first == s
+        node = nv; break
+      end
+    end
+  end
+  val = node !== nothing && hasfield(typeof(node), :value) ? getfield(node, :value) : node
+  val === nothing && return nothing
+  # Check if the custom block's defining module defines an optional `html(val)` method
+  mod = parentmodule(typeof(val))
+  if Base.invokelatest(isdefined, mod, :html)
+    fn = Base.invokelatest(getglobal, mod, :html)
+    if Base.invokelatest(hasmethod, fn, Tuple{typeof(val)})
+      made = try Base.invokelatest(fn, val) catch; nothing end
+      made isa AbstractString && return String(made)
+    end
+  end
+  ui_html(e, val; diagram_fn=diagram_svg)
+end
+
+"""
+The document as a page of HTML. A sum in a line of text that hasn't run, or
+that went wrong, shows its code, and its code goes in `unshown`.
+"""
+page_html(e; unshown=String[]) = with_html_ctx() do _
   write_blocks!(e)   # a block that a file defines is in the page as what it holds now
   b = e.buf
   styled = Ref(false)   # whether the rules that give a card its look are in the page yet
   html(b.lines, title=title(b.path),
-       block=(lang, s, t) -> haskey(BLOCKS, lang) ? block_html(e, lang, s, t) : nothing,
-       value=code -> (made = get(e.nodes, (:inline, b.path, code, 1), nothing); made isa Tuple && !made[2] ? made[1] : nothing),
+       block=(lang, s, t) -> begin
+         if lang == LIVE
+           code = join(b.lines[s+1:t-1], "\n")
+           item = live(e, code)
+           return item === nothing ? nothing : ui_html(e, item.node; code, diagram_fn=diagram_svg)
+         elseif haskey(BLOCKS, lang)
+           return block_html(e, lang, s, t)
+         else
+           return custom_block_html(e, lang, s, t)
+         end
+       end,
+       value=code -> begin
+         made = get(e.nodes, (:inline, b.path, code, 1), nothing)
+         if made isa Tuple && !made[2]
+           need!(:formula, :sum)
+           return RawHtml("<span class=\"ladder-sum\" data-ladder=\"sum\" data-expr=\"$(escape(code))\">$(escape(made[1]))</span>")
+         elseif made isa Shown
+           val = made.value
+           if val isa SparkWord
+             return RawHtml(spark_html(e, val))
+           end
+           h = ui_html(e, val; code, inline=true, diagram_fn=diagram_svg)
+           h === nothing || return RawHtml(h)
+         end
+         (made === nothing || made isa Tuple) && push!(unshown, code)
+         nothing
+       end,
        file=text -> (made = table_html(e, text)) !== nothing ? made : card_html(e, text, styled),
        columns=html_columns(e))
 end

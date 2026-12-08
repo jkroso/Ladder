@@ -58,6 +58,7 @@
 @use "./forms" => Forms
 @use Colors: RGBA
 @use Dates: Dates, Day
+@use "../html_ui" ui_html
 @use "../base" exports...
 @use "./sketch_view" exports...
 
@@ -1425,7 +1426,12 @@ block_name(::Type{LiveBlock}) = "Live Block"
 block_icon(::Type{LiveBlock}) = "bounding-box"
 block_insert(::Type{LiveBlock}) = ("Live Block", ["```$LIVE", "", "```"], (2, 0))
 block_is_code(::Type{LiveBlock}) = true
-block_html(::Type{LiveBlock}, e, lang::AbstractString, s::Int, t::Int) = nothing
+block_html(::Type{LiveBlock}, e, lang::AbstractString, s::Int, t::Int) = begin
+  code = join(e.buf.lines[s+1:t-1], "\n")
+  item = live(e, code)
+  item === nothing && return nothing
+  ui_html(e, item.node; code)
+end
 block_outline(::Type{LiveBlock}, lines::Vector{String}, i::Int, close::Int) =
   ((name, icon) = component(view(lines, i+1:close-1)); Entry(i, 7, name, icon, min(close + 1, length(lines))))
 block_layout(::Type{LiveBlock}, e, lang::AbstractString, i::Int, n::Int) = begin

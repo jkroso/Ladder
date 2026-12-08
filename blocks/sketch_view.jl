@@ -46,6 +46,7 @@
 @use "../pasteboard" => Pasteboard
 @use InteractiveUtils: clipboard
 @use Colors: RGBA
+@use "../html_runtime" wrap_live
 @use "../base" exports...
 
 export SKETCH, SKETCH_TOOLS, SKETCH_SETTINGS, SKETCH_BAR, HANDLE, HANDLE_REACH, ROUND_CORNER, sketch_icon,
@@ -1279,7 +1280,7 @@ sketch_html(e, v::SketchView) = begin
   isempty(v.data.shapes) && return nothing
   cs = css_colour.(SERIES_LIGHT)
   picture = Sketches.svg(v.data, colours=(ink="#2b2622", red=cs[8], blue=cs[1], green=cs[6], orange=cs[2]), family="-apple-system, Helvetica, sans-serif")
-  "<div class=\"diagram\">\n$picture\n</div>"
+  wrap_live("panzoom", "<div class=\"ld-pz-view\"><div class=\"ld-pz-inner\"><div class=\"diagram\">\n$picture\n</div></div></div>")
 end
 
 BLOCKS[SKETCH] = SketchView

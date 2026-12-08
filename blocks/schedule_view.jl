@@ -25,6 +25,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor MouseScroll Pinch with_clip onpinch TextInput Icon click_starts! click_ends!
 @use "../files/transcribe" finished
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" words
 @use "./sheet" parts
 @use "./schedule" => Schedules
@@ -970,7 +971,7 @@ cursor(::ScheduleView) = :arrow
 onkey(v::ScheduleView, ::KeyPress{Keys.mouse_left}) = (focus(chart(v)); handled)
 onmouse(v::ScheduleView, ::MouseMove) = held(v, Keys.mouse_left) ? handled : nothing
 
-"The `schedule` code block as HTML: a table of the page's tasks and the days of each"
+"The `schedule` code block as HTML: semantic task table plus interactive SVG Gantt timeline"
 block_html(e, v::ScheduleView) = begin
   tasks = Schedules.plan!(Schedules.schedule(v.lines), page_todos(e))
   isempty(tasks) && return nothing
@@ -979,7 +980,10 @@ block_html(e, v::ScheduleView) = begin
              join((tasks[j].todo.name for j in task.after), ", ")]
     "<tr>" * join("<td>$(escape(c))</td>" for c in cells) * "</tr>"
   end
-  "<table>\n<tr><th>Task</th><th>Starts</th><th>Ends</th><th>Takes</th><th>After</th></tr>\n" * join(rows, "\n") * "\n</table>"
+  tbl = "<table>\n<tr><th>Task</th><th>Starts</th><th>Ends</th><th>Takes</th><th>After</th></tr>\n" * join(rows, "\n") * "\n</table>"
+  tdata = [Dict("name" => t.todo.name, "start" => string(t.start), "finish" => string(t.finish),
+                "days" => t.days, "after" => [j - 1 for j in t.after], "done" => t.todo.done) for t in tasks]
+  wrap_live("schedule", tbl, Dict("tasks" => tdata))
 end
 
 BLOCKS[SCHEDULE] = ScheduleView

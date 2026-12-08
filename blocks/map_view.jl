@@ -42,6 +42,7 @@
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../files/pictures" picture
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" Kind words front_matter
 @use "./sheet" parts shown
 @use "./map" => Maps
@@ -545,14 +546,29 @@ map_html(e, v::MapView) = begin
   end
   picture === nothing && v.shown !== nothing && isfile(v.shown.file) && map_shows(v) && (picture = v.shown)
   address = escape(facts === nothing || isempty(facts.address) ? s.place : facts.address)
+  plain_addr = facts === nothing || isempty(facts.address) ? s.place : facts.address
   shows = ""
+  pins = Dict{String,Any}[]
   if picture !== nothing && whole_picture(picture.file)
     at = pin === nothing ? nothing : Maps.point(pin, picture.centre, picture.zoom, picture.wide, Maps.TALL)
     inside = at !== nothing && 0 <= at[1] <= picture.wide && 0 <= at[2] <= Maps.TALL
     bytes = inside ? pinned_png(picture.file, at) : read(picture.file)
-    shows = "<img src=\"$(Maps.data_uri(bytes))\" alt=\"A map of $address\" width=\"$(picture.wide)\">\n"
+    shows = "<div class=\"ld-map-stage\"><div class=\"ld-map-inner\"><img src=\"$(Maps.data_uri(bytes))\" alt=\"A map of $address\" width=\"$(picture.wide)\"></div></div>\n"
+    inside && push!(pins, Dict("x" => at[1] / picture.wide, "y" => at[2] / Maps.TALL, "name" => plain_addr, "place" => s.place, "main" => true))
+    # Also include page contact/front-matter places that fall inside the viewport
+    for p in page_places(e)
+      pfound = Maps.found!(media_dir(), p.place, start=false)
+      pfacts = pfound.state == :there ? Maps.facts(pfound.file) : nothing
+      pcoord = something(Maps.coordinates(p.place), pfacts === nothing ? nothing : (pfacts.lat, pfacts.lon), Some(nothing))
+      pcoord === nothing && continue
+      pat = Maps.point(pcoord, picture.centre, picture.zoom, picture.wide, Maps.TALL)
+      (0 <= pat[1] <= picture.wide && 0 <= pat[2] <= Maps.TALL) || continue
+      push!(pins, Dict("x" => pat[1] / picture.wide, "y" => pat[2] / Maps.TALL, "name" => p.name, "place" => p.place, "main" => false))
+    end
   end
-  "<div class=\"diagram\">\n$shows<p><a href=\"$(escape(Maps.link(s.place)))\">$address</a></p>\n</div>"
+  link = Maps.link(s.place)
+  body = "<div class=\"diagram\">\n$shows<p><a href=\"$(escape(link))\">$address</a></p>\n</div>"
+  isempty(shows) ? body : wrap_live("map", body, Dict("address" => plain_addr, "link" => link, "pins" => pins))
 end
 
 BLOCKS[MAP] = MapView

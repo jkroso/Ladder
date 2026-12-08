@@ -45,6 +45,7 @@
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../files/pictures" natural
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" words
 @use "./sheet" shown
 @use "./csv" => Csvs
@@ -1304,12 +1305,16 @@ filter_html(e, v::FilterView) = begin
   table = filter_table(d, s)
   numbers = [get(d.numbers, c, false) for c in s.columns]
   side(c) = numbers[c] ? " style=\"text-align: right\"" : ""
-  row(tag, cells) = "<tr>" * join("<$tag$(side(c))>$(replace(escape(cell), "\n" => "<br>"))</$tag>" for (c, cell) in enumerate(cells)) * "</tr>"
+  row(tag, cells, mark=false) = begin
+    mk = mark && !isempty(cells) ? " data-mark-key=\"$(escape(cells[1]))\"" : ""
+    "<tr$mk>" * join("<$tag$(side(c))>$(replace(escape(cell), "\n" => "<br>"))</$tag>" for (c, cell) in enumerate(cells)) * "</tr>"
+  end
   good = [x.text for x in s.conditions if isempty(x.problem)]
   caption = escape(d.name) * ": " * Filters.summary(length(s.rows), length(d.rows) - 1, more=d.more) *
             (isempty(good) ? "" : ", where " * join(escape.(good), " and "))
-  "<table>\n<caption>$caption</caption>\n<thead>" * row("th", table[1]) * "</thead>\n<tbody>\n" *
-    join((row("td", cells) for cells in table[2:end]), "\n") * "\n</tbody>\n</table>"
+  tbl = "<table>\n<caption>$caption</caption>\n<thead>" * row("th", table[1]) * "</thead>\n<tbody>\n" *
+        join((row("td", cells, true) for cells in table[2:end]), "\n") * "\n</tbody>\n</table>"
+  wrap_live("table", tbl, Dict("name" => d.name, "headers" => table[1], "rows" => table[2:end], "numbers" => numbers))
 end
 
 BLOCKS[FILTER] = FilterView

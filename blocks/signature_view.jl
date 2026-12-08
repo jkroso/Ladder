@@ -21,6 +21,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus with_theme handled draw ui ishovered cursor MouseScroll with_round_clip TextInput
 @use "../files/pictures" picture
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" words
 @use "./sheet" parts
 @use "./signature" => Signatures
@@ -217,9 +218,11 @@ onkey(v::SignatureView, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (focus(edit
 signature_html(e, v::SignatureView) = begin
   s = v.data
   picture = Signatures.svg(s, ink="#2b2622", line="#d8d0bd", mark="#6b6259")
-  under = Signatures.issigned(s) ? Signatures.caption(s) : s.name
-  "<div class=\"diagram\">\n$picture\n</div>" *
-  (isempty(under) ? "" : "\n<p style=\"margin-top: -0.5em; font-size: 0.88em; color: #6b6259\">$(escape(under))</p>")
+  signed = Signatures.issigned(s)
+  under = signed ? Signatures.caption(s) : s.name
+  body = "<div class=\"diagram\">\n$picture\n</div>" *
+         (isempty(under) ? "" : "\n<p style=\"margin-top: -0.5em; font-size: 0.88em; color: #6b6259\">$(escape(under))</p>")
+  wrap_live("signature", body, Dict("signed" => signed, "name" => s.name, "caption" => under))
 end
 
 BLOCKS[SIGNATURE] = SignatureView

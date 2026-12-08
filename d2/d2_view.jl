@@ -31,6 +31,7 @@
 @use "../blocks/result_block" page_sums
 @use "../code/givers" page_given
 @use "../page/page_extras" diagram_svg diagram_png save_panel
+@use "../html_runtime" wrap_live
 
 export D2, D2File, D2View, D2_GIVEN, d2_kind, d2_diagram, d2_diagram!, show_d2_code!, undo_d2!, read_d2!, write_d2!, d2_changed!, d2_values, d2_given!, d2_summary,
        export_diagram!, d2_part_line, d2_shape_rows, d2_edge_rows, d2_tables!, d2_names, d2_outline, d2_html, new_d2_diagram!,
@@ -374,7 +375,8 @@ end
 "The diagram of the block of `v` in the page's HTML, as SVG"
 d2_html(e, v::D2View) = begin
   svg = diagram_svg(v.code; language=D2)
-  svg === nothing ? nothing : "<figure class=\"diagram\">$svg</figure>"
+  svg === nothing && return nothing
+  wrap_live("panzoom", "<div class=\"ld-pz-view\"><div class=\"ld-pz-inner\"><figure class=\"diagram\">$svg</figure></div></div>")
 end
 
 const D2_STARTER = ["direction: right", "web: Web app", "api: API {shape: hexagon}", "db: Database {shape: cylinder}",

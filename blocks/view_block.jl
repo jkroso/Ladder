@@ -47,7 +47,11 @@
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe focus with_theme handled cursor redraw_in! MouseScroll STLViewer VideoPlayer
-@use "../html" html
+@use "../html" html escape
+@use "../html_runtime" wrap_live need!
+@use "../html_ui" mesh_html_from_shapes mesh_html_from_file
+@use "github.com/jkroso/JSON.jl" parse_json
+@use "../blocks/csv" => Csvs
 @use "../markdown" words
 @use "./sheet" shown ident
 @use "../web/browser" => Browsers
@@ -582,7 +586,7 @@ end
 
 keyboard_part(v::ViewBlock) = view_web(v) ? web_browser(v) : v.crumb !== nothing && v.crumb.viewer isa Pages ? v.crumb.viewer : nothing
 
-"The `view` block as HTML: the page that it holds, in a frame, the picture that it shows, or a link to its file or its page"
+"The `view` block as HTML: embedded viewer, interactive 3D/data/media view, iframe, picture, or link"
 view_html(e, v::ViewBlock) = begin
   node = v.held || isempty(v.target) ? nothing : embedded(v)
   shown = node === nothing ? nothing : Base.invokelatest(embed_html, node)
@@ -595,6 +599,39 @@ view_html(e, v::ViewBlock) = begin
   isempty(v.target) && return nothing
   name = has_scheme(v.target) ? Browsers.whole(v.target) : String(strip(v.source[findfirst(l -> !isempty(strip(l)), v.source)]))
   shown = replace(name, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
+  if !has_scheme(v.target) && isfile(v.target)
+    ext = lowercase(splitext(v.target)[2])
+    # SolidCraft CAD design (.sc)
+    if ext == ".sc" && v.crumb !== nothing && v.crumb.viewer isa Designs.DesignView && v.crumb.viewer.model !== nothing
+      m = v.crumb.viewer.model
+      m3d = mesh_html_from_shapes(m.shapes, m.colours; title=basename(v.target), unit=" mm")
+      m3d === nothing || return m3d
+    elseif ext in (".stl", ".3mf", ".glb")
+      m3d = mesh_html_from_file(v.target; title=basename(v.target))
+      m3d === nothing || return m3d
+    elseif ext == ".json" && filesize(v.target) < 2_000_000
+      parsed = try parse_json(read(v.target, String)) catch; nothing end
+      parsed === nothing || return wrap_live("json", "<pre>$(escape(read(v.target, String)))</pre>", Dict("name" => basename(v.target), "value" => parsed); needs=(:json,))
+    elseif ext in (".csv", ".tsv") && filesize(v.target) < 2_000_000
+      lines = filter(!isempty, readlines(v.target))
+      if !isempty(lines)
+        mark = argmax(c -> count(==(c), lines[1]), (',', '\t', ';'))
+        rows = [Csvs.cells(l, mark) for l in lines[1:min(end, 500)]]
+        head = "<tr>" * join("<th>$(escape(c))</th>" for c in rows[1]) * "</tr>"
+        body = join(("<tr>" * join("<td>$(escape(c))</td>" for c in r) * "</tr>" for r in rows[2:end]), "\n")
+        tbl = "<table>\n<caption>$(escape(basename(v.target)))</caption>\n<thead>$head</thead>\n<tbody>\n$body\n</tbody>\n</table>"
+        return wrap_live("table", tbl, Dict("name" => basename(v.target), "headers" => rows[1], "rows" => rows[2:end]))
+      end
+    elseif ext == ".pdf"
+      return "<div class=\"ladder-widget\"><object data=\"$shown\" type=\"application/pdf\" style=\"width:100%;height:520px;border:1px solid var(--ld-line);border-radius:8px\"><p><a href=\"$shown\">$shown</a></p></object></div>"
+    elseif ext in (".mp4", ".mov", ".m4v")
+      need!(:media)
+      return wrap_live("media", "<div class=\"ld-media\"><video controls preload=\"metadata\" src=\"$shown\"></video><div class=\"ld-media-bar\"><span>$(escape(basename(v.target)))</span><button class=\"ladder-btn ld-media-speed\" type=\"button\" style=\"margin-left:auto\">1×</button></div></div>"; needs=(:media,))
+    elseif ext in (".mp3", ".m4a", ".wav", ".aif", ".aiff", ".aac", ".flac")
+      need!(:media)
+      return wrap_live("media", "<div class=\"ld-media\"><audio controls preload=\"metadata\" src=\"$shown\"></audio><div class=\"ld-media-bar\"><span>$(escape(basename(v.target)))</span><button class=\"ladder-btn ld-media-speed\" type=\"button\" style=\"margin-left:auto\">1×</button></div></div>"; needs=(:media,))
+    end
+  end
   ispicture(v.target) && return "<p><img src=\"$shown\" style=\"max-width:100%\"></p>"
   "<p><a href=\"$shown\">$shown</a></p>"
 end

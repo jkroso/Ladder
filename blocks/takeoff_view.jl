@@ -72,6 +72,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../files/pictures" pdf_pages pdf_page pdf_size pdf_part pdf_lines
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" words
 @use "./sheet" parts known shown
 @use "./spreadsheet" moved
@@ -2388,18 +2389,54 @@ block_names(::Type{TakeoffView}, lines) = begin
   out
 end
 
-"The `takeoff` code block as HTML: a table of what's measured and what each measure comes to"
+"The `takeoff` code block as HTML: interactive plan overlay plus measurements table"
 block_html(e, v::TakeoffView) = begin
   data = v.data
   isempty(data.measures) && return nothing
-  rows = map(data.measures) do m
+  cols = css_colour.(SERIES_LIGHT)
+  rows = map(enumerate(data.measures)) do (i, m)
     amount = Plans.amount(data, m)
-    "<tr><td>$(escape(m.name))</td><td>$(amount === nothing ? "" : escape(Plans.shown(m, amount)))</td></tr>"
+    amt_str = amount === nothing ? "" : Plans.shown(m, amount)
+    "<tr data-mark-key=\"$(escape(m.name))\"><td>$(escape(m.name))</td><td>$(escape(amt_str))</td></tr>"
+  end
+  # Build a clean SVG vector overlay of all drawn shapes on the active page
+  pts = [p for m in data.measures for sh in m.shapes if sh.page == data.page for p in sh.points]
+  overlay = ""
+  if !isempty(pts)
+    x0, x1 = extrema(first.(pts))
+    y0, y1 = extrema(last.(pts))
+    pad = max(20.0, 0.08 * max(x1 - x0, y1 - y0, 1.0))
+    vx, vy, vw, vh = x0 - pad, y0 - pad, max(1.0, x1 - x0) + 2pad, max(1.0, y1 - y0) + 2pad
+    shapes_svg = String[]
+    for (i, m) in enumerate(data.measures)
+      col = cols[mod1(i, length(cols))]
+      amount = Plans.amount(data, m)
+      tip = escape(m.name * (amount === nothing ? "" : ": " * Plans.shown(m, amount)))
+      mk = escape(m.name)
+      for sh in m.shapes
+        sh.page == data.page || continue
+        if m.kind == :count
+          for (px, py) in sh.points
+            push!(shapes_svg, "<circle cx=\"$(round(px, digits=1))\" cy=\"$(round(py, digits=1))\" r=\"$(round(max(4.0, vw * 0.008), digits=1))\" fill=\"$col\" stroke=\"#fff\" stroke-width=\"1.2\" data-mark-key=\"$mk\" data-tip=\"$tip\"/>")
+          end
+        elseif m.kind == :length && length(sh.points) >= 2
+          pstr = join(("$(round(x, digits=1)),$(round(y, digits=1))" for (x, y) in sh.points), " ")
+          push!(shapes_svg, "<polyline points=\"$pstr\" fill=\"none\" stroke=\"$col\" stroke-width=\"$(round(max(2.0, vw * 0.004), digits=1))\" stroke-linecap=\"round\" stroke-linejoin=\"round\" data-mark-key=\"$mk\" data-tip=\"$tip\"/>")
+        elseif m.kind == :area && length(sh.points) >= 3
+          pstr = join(("$(round(x, digits=1)),$(round(y, digits=1))" for (x, y) in sh.points), " ")
+          fillop = sh.cut ? "0.1" : "0.24"
+          dash = sh.cut ? " stroke-dasharray=\"4 3\"" : ""
+          push!(shapes_svg, "<polygon points=\"$pstr\" fill=\"$col\" fill-opacity=\"$fillop\" stroke=\"$col\" stroke-width=\"$(round(max(1.5, vw * 0.003), digits=1))\"$dash data-mark-key=\"$mk\" data-tip=\"$tip\"/>")
+        end
+      end
+    end
+    overlay = "<div class=\"ld-to-plan\"><svg viewBox=\"$(round(vx, digits=1)) $(round(vy, digits=1)) $(round(vw, digits=1)) $(round(vh, digits=1))\">" * join(shapes_svg, "\n") * "</svg></div>\n"
   end
   about = join(filter(!isempty, [isempty(data.plan) ? "" : "Measured from " * escape(basename(data.plan)),
                                  isempty(data.customer) ? "" : "for " * escape(data.customer),
                                  isempty(data.made) ? "" : "quote " * escape(data.made)]), ", ")
-  (isempty(about) ? "" : "<p>$about</p>\n") * "<table>\n" * join(rows, "\n") * "\n</table>"
+  body = (isempty(about) ? "" : "<p>$about</p>\n") * overlay * "<table>\n" * join(rows, "\n") * "\n</table>"
+  wrap_live("takeoff", body, Dict("measures" => [Dict("name" => m.name, "kind" => string(m.kind)) for m in data.measures]))
 end
 
 BLOCKS[TAKEOFF] = TakeoffView

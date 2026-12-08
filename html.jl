@@ -18,6 +18,7 @@
 
 @use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget
 @use "./blocks/math" mathml
+@use "./html_runtime" RawHtml with_html_ctx need! runtime_css runtime_js
 
 "`s` with the characters that mean something in HTML written as their names"
 escape(s::AbstractString) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
@@ -72,8 +73,15 @@ styled!(out, d::Document, text::AbstractString) = begin
 end
 
 styled!(out, d::Document, s::Span, mark) = begin
-  # A comment, like %%note%%, is for whoever writes the page, so the page of HTML leaves it out
-  s.comment && return
+  # A comment, like %%note%%, is for whoever writes the page, so the page of HTML leaves it out.
+  # A CriticMarkup margin comment {>>note<<} becomes an interactive comment badge.
+  if s.comment
+    if mark == "{>>"
+      need!(:comments)
+      print(out, "<span class=\"ladder-comment\" data-ladder=\"comments\" tabindex=\"0\"><span class=\"ladder-comment-pin\">💬</span><span class=\"ladder-comment-pop\">", escape(s.text), "</span></span>")
+    end
+    return
+  end
   # A formula between $$ is on a line of its own
   s.math && return print(out, mathml(s.text, display=mark == "\$\$"))
   if startswith(s.link, '^')
@@ -86,7 +94,7 @@ styled!(out, d::Document, s::Span, mark) = begin
   body = escape(s.text)
   if s.live
     made = d.value(s.text)
-    body = made === nothing ? "<code>" * body * "</code>" : escape(made)
+    body = made isa RawHtml ? made.html : made === nothing ? "<code>" * body * "</code>" : escape(made)
   elseif s.code
     body = "<code>" * body * "</code>"
   end
@@ -187,13 +195,15 @@ li.todo { list-style: none; margin-left: -1.4em; }
 The lines of a Markdown document as a page of HTML. `title` is what the
 browser's tab says.
 """
-html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last) -> nothing, value=code -> nothing, file=text -> nothing, columns=()) = begin
+html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last) -> nothing, value=code -> nothing, file=text -> nothing, columns=()) = with_html_ctx() do ctx
   kinds = classify(lines)
   d = Document(footnotes(lines), value)
   out = IOBuffer()
   lists = Tuple{Int,String}[]   # the lists that are open now: how far each is indented, and ul or ol
   notes = Tuple{String,String}[]
   quoted = false
+  heading = ""
+  table_n = 0
   shut!(to=-1) = while !isempty(lists) && last(lists)[1] > to
     println(out, "</li></", pop!(lists)[2], ">")
   end
@@ -238,6 +248,7 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
       i = t + 1
       continue
     elseif k == Kind.heading
+      heading = strip(chop(text, head=line.prefix, tail=0))
       println(out, "<h", line.level, ">", inline(d, chop(text, head=line.prefix, tail=0)), "</h", line.level, ">")
     elseif k == Kind.rule
       println(out, "<hr>")
@@ -252,9 +263,15 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
         println(out, "<", tag, ">")
         push!(lists, (line.level, tag))
       end
-      body = inline(d, chop(text, head=line.prefix, tail=0))
-      k == Kind.todo ? print(out, "<li class=\"todo\"><input type=\"checkbox\" disabled", isdone(text) ? " checked" : "", "> ", body) :
-                       print(out, "<li>", body)
+      raw_body = chop(text, head=line.prefix, tail=0)
+      body = inline(d, raw_body)
+      if k == Kind.todo
+        need!(:todo)
+        done = isdone(text)
+        print(out, "<li class=\"todo", done ? " done" : "", "\" data-mark-key=\"", escape(strip(raw_body)), "\"><input type=\"checkbox\" data-ladder-todo=\"", escape(strip(raw_body)), "\"", done ? " checked" : "", "> ", body)
+      else
+        print(out, "<li>", body)
+      end
     elseif k == Kind.blockquote
       # A callout is a quote with a class for its kind. Its first line is its title, or its kind's name when it has none.
       kind = callout(line)
@@ -266,11 +283,17 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
       j = i
       while j < n && kinds[j+1].kind == Kind.table; j += 1 end
       if j > i && isdivider(lines[i+1])
+        table_n += 1
         side = sides(lines[i+1])
-        row(tag, text) = "<tr>" * join(["<$tag$(c <= length(side) && !isempty(side[c]) ? " style=\"text-align: $(side[c])\"" : "")>$(inline(d, cell))</$tag>"
-                                        for (c, cell) in enumerate(cells(text))]) * "</tr>"
-        println(out, "<table>\n<thead>", row("th", lines[i]), "</thead>\n<tbody>")
-        foreach(r -> println(out, row("td", lines[r])), i+2:j)
+        tname = isempty(heading) ? "table-$table_n" : heading
+        row(tag, text, mark=false) = begin
+          cs = cells(text)
+          mk = mark && !isempty(cs) ? " data-mark-key=\"$(escape(cs[1]))\"" : ""
+          "<tr$mk>" * join(["<$tag$(c <= length(side) && !isempty(side[c]) ? " style=\"text-align: $(side[c])\"" : "")>$(inline(d, cell))</$tag>"
+                            for (c, cell) in enumerate(cs)]) * "</tr>"
+        end
+        println(out, "<table data-ladder-table=\"$(escape(tname))\">\n<thead>", row("th", lines[i]), "</thead>\n<tbody>")
+        foreach(r -> println(out, row("td", lines[r], true)), i+2:j)
         println(out, "</tbody>\n</table>")
       else
         foreach(r -> println(out, "<p>", inline(d, lines[r]), "</p>"), i:j)
@@ -293,6 +316,7 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
   shut!()
   unquote!()
   if !isempty(notes)
+    need!(:notes)
     # The footnotes go at the foot of the page, in the order of their numbers
     println(out, "<section class=\"footnotes\">\n<ol>")
     for (name, body) in sort(notes, by=note -> get(d.notes, note[1], 0))
@@ -300,6 +324,9 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
     end
     println(out, "</ol>\n</section>")
   end
+  extra_css = runtime_css(ctx.needs)
+  extra_js = runtime_js(ctx.needs)
+  script_tag = isempty(extra_js) ? "" : "<script>\n" * extra_js * "</script>\n"
   """
   <!DOCTYPE html>
   <html>
@@ -308,10 +335,10 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>$(escape(title))</title>
   <style>
-  $(STYLE)</style>
+  $(STYLE)$(extra_css)</style>
   </head>
   <body>
-  $(String(take!(out)))</body>
+  $(String(take!(out)))$(script_tag)</body>
   </html>
   """
 end

@@ -15,6 +15,7 @@
 @use "../folders/git" => Git
 @use Colors: RGBA
 @use Dates: Dates, Date, Day
+@use "../html_runtime" wrap_live
 @use "../base" exports...
 @use "../code/julia_levels" exports...
 @use "./schedule_view" exports...
@@ -275,7 +276,10 @@ onkey(::DayView, ::KeyPress{Keys.mouse_left}) = handled
 onmouse(v::DayView, ::MouseMove) = v.grab ? handled : nothing
 
 "The block as HTML: the day that the page shows"
-day_html(e, v::DayView) = (d = something(v.day, calendar_today()); "<p><strong>$(Dates.dayname(d)) $(Schedules.long(d))</strong></p>")
+day_html(e, v::DayView) = begin
+  d = something(v.day, calendar_today())
+  wrap_live("day", "<p><strong>$(Dates.dayname(d)) $(Schedules.long(d))</strong></p>", Dict("day" => string(d)))
+end
 
 BLOCKS[DAY_BLOCK] = DayView
 block_name(::Type{DayView}) = "Day"

@@ -8,11 +8,12 @@
 @use "../base" exports...
 @use "../additions" add_command! each_frame!
 @use "../code/run_code" julia_code statements outcome!
-@use "./profile" TRACES is_trace_json is_trace_file hotspots_table trace_summary format_trace_value
-@use "./logs" LOGS is_log_file logs_table logs_summary
+@use "./profile" TRACES is_trace_json is_trace_file hotspots_table trace_summary format_trace_value layout_flame!
+@use "./logs" LOGS is_log_file logs_table logs_summary level_name format_log_time read_log_line
 @use "./julia_profile" LADDER_PROFILER start_ladder_profile! stop_ladder_profile! ladder_profile_active ladder_profile_elapsed
-@use "./flame_view" FlameView flame_view_for flame_data
+@use "./flame_view" FlameView flame_view_for flame_data frame_fill
 @use "./logs_view" LogsView logs_view_for
+@use "../html_runtime" wrap_live
 
 export TraceFile, LogFile, profile_expression!, profile_ladder!, stop_profiling_ladder!, profile_tick!
 
@@ -78,13 +79,40 @@ embed_html(fv::FlameView) = begin
   td = flame_data(fv)
   isempty(td.problem) || return nothing
   s = trace_summary(td)
-  "<p><strong>Trace:</strong> $(escaped(basename(fv.path))) — $(escaped(format_trace_value(s.total, s.unit))) ($(s.frame_count) frames)</p>"
+  summary = "$(basename(fv.path)) — $(format_trace_value(s.total, s.unit)) ($(s.frame_count) frames)"
+  fallback = "<p><strong>Trace:</strong> $(escaped(summary))</p><div class=\"ld-flame-stage\"></div>"
+  isempty(td.nodes) && return fallback
+  # Ensure x0/x1 layout is computed
+  td.nodes[1].x1 == 0 && layout_flame!(td)
+  nodes = Dict{String,Any}[]
+  for (i, nd) in enumerate(td.nodes)
+    i == 1 && continue
+    (nd.x1 - nd.x0) < 0.001 && continue
+    fr = 1 <= nd.frame <= length(td.frames) ? td.frames[nd.frame] : nothing
+    nm = fr === nothing ? "frame" : fr.name
+    col = fr === nothing ? "#e07b53" : css_colour(frame_fill(fr, fv.colour_by))
+    push!(nodes, Dict("x0" => round(nd.x0, digits=5), "x1" => round(nd.x1, digits=5), "d" => nd.depth - 1,
+                      "name" => nm, "total" => nd.total_val, "self" => nd.self_val,
+                      "totalText" => format_trace_value(nd.total_val, td.unit),
+                      "selfText" => format_trace_value(nd.self_val, td.unit), "color" => col))
+    length(nodes) >= 1500 && break
+  end
+  wrap_live("flame", fallback, Dict("nodes" => nodes, "total" => max(td.total, 1.0), "unit" => string(td.unit), "summary" => summary))
 end
 
 embed_html(lv::LogsView) = begin
   isempty(lv.index.problem) || return nothing
   s = logs_summary(lv.index)
-  "<p><strong>Logs:</strong> $(escaped(basename(lv.path))) — $(commas(s.lines)) lines, $(commas(s.errors)) errors</p>"
+  summary = "$(basename(lv.path)) — $(commas(s.lines)) lines, $(commas(s.errors)) errors"
+  fallback = "<p><strong>Logs:</strong> $(escaped(summary))</p>"
+  entries = Dict{String,Any}[]
+  for idx in 1:min(length(lv.index.entries), 500)
+    en = lv.index.entries[idx]
+    raw = try read_log_line(lv.index, idx) catch; "" end
+    push!(entries, Dict("time" => isnan(en.ts_ms) ? "" : format_log_time(en.ts_ms),
+                        "level" => lowercase(level_name(en.level)), "msg" => en.preview, "raw" => raw))
+  end
+  wrap_live("logs", fallback, Dict("entries" => entries, "summary" => summary))
 end
 
 # --- Palette commands & Ladder self-profiler tick ----------------------------------------------

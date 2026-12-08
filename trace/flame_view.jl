@@ -15,7 +15,7 @@
 @use "./profile" TRACES FrameKind TraceFrame FlameNode TraceLane TraceSpan TraceData HotspotRow TraceSummary load_trace layout_flame! hotspots trace_summary matching_frames format_trace_value filter_c_frames save_jlprof
 @use "./julia_profile" ProfileResult resolve_source_path
 
-export FlameView, FlameCanvas, FlameButton, HotspotItem, flame_search_box, flame_data, focus_flame!, reset_flame_zoom!, jump_to_frame!, flame_view_for
+export FlameView, FlameCanvas, FlameButton, HotspotItem, flame_search_box, flame_data, focus_flame!, reset_flame_zoom!, jump_to_frame!, flame_view_for, frame_fill
 
 const ROW_H_FLAME = 22.0
 const LANE_LABEL_W = 116.0

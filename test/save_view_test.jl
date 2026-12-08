@@ -265,5 +265,6 @@ end
 end
 
 @testset "the block as HTML" begin
-  @test K.save_html(e, view(1)) == "<p><em>Saves the 3 rows of Costs to costs out.csv.</em></p>"
+  h = K.save_html(e, view(1))
+  @test occursin("Saves the 3 rows of Costs to costs out.csv.", h) && occursin("data-ladder=\"save\"", h)
 end

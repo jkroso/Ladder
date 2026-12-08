@@ -36,6 +36,7 @@
 @use "../files/pictures" picture thumbnail finder_icon pdf_pages
 @use "../files/solids" solid! solid_made
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" words
 @use "./gallery" => Galleries
 @use "../folders/folders" => Folders
@@ -519,7 +520,8 @@ gallery_html(e, v::GalleryView) = begin
                          "<a href=\"$src\" style=\"$box\">$(escape(p.name))</a>"
   end
   squares = join((square(p) for p in found.items), "\n")
-  "<div class=\"gallery\" style=\"display: grid; grid-template-columns: repeat(auto-fill, minmax($(Galleries.SIDES[v.data.size])px, 1fr)); gap: $(Galleries.GAP)px\">\n$squares\n</div>"
+  grid = "<div class=\"gallery\" style=\"display: grid; grid-template-columns: repeat(auto-fill, minmax($(Galleries.SIDES[v.data.size])px, 1fr)); gap: $(Galleries.GAP)px\">\n$squares\n</div>"
+  wrap_live("gallery", grid)
 end
 
 BLOCKS[GALLERY] = GalleryView

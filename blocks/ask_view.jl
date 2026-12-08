@@ -14,6 +14,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of focus with_theme handled ishovered cursor TextInput Slider Icon ColorPicker
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "./sheet" parts
 @use "./ask" => Asks
 @use Colors: @colorant_str, RGB, HSV, Colorant
@@ -186,12 +187,31 @@ onkey(v::AskView, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (focus(editor(v))
 "The question as HTML: its words, and each answer with a mark on the ones that are chosen"
 ask_html(e, v::AskView) = begin
   q = v.data
-  rows = ["<li>$(o.chosen ? "☑" : "☐") $(o.chosen ? "<strong>$(escape(o.text))</strong>" : escape(o.text))</li>" for o in q.options]
-  values = [f.kind == :slider ? "<li>$(escape(f.name)): <strong>$(escape(Asks.said(f)))</strong></li>" :
-            "<li>$(escape(f.name)): <span style=\"display: inline-block; width: 0.9em; height: 0.9em; vertical-align: middle; background: $(colour_hex(colour_of(f)))\"></span> <strong>$(escape(f.colour))</strong></li>"
-            for f in q.fields]
-  "<p><strong>$(escape(Asks.asked(q)))</strong></p>\n" * (isempty(values) ? "" : "<ul>\n" * join(values, "\n") * "\n</ul>\n") * (isempty(rows) ? "" : "<ul style=\"list-style: none; padding-left: 0.5em\">\n" * join(rows, "\n") * "\n</ul>\n") *
-  (isempty(strip(q.note)) ? "" : "<blockquote>$(escape(q.note))</blockquote>")
+  gid = "ask-$(v.n)"
+  rows = map(enumerate(q.options)) do (i, o)
+    kind = o.many ? "checkbox" : "radio"
+    chk = o.chosen ? " checked" : ""
+    lbl = "$(o.chosen ? "☑" : "☐") $(o.chosen ? "<strong>$(escape(o.text))</strong>" : escape(o.text))"
+    "<li><label class=\"ld-ask-opt\"><input type=\"$kind\" name=\"$gid\"$chk> <span>$lbl</span></label></li>"
+  end
+  values = map(q.fields) do f
+    if f.kind == :slider
+      step = f.digits > 0 ? string(10.0^(-f.digits)) : "1"
+      unit = replace(Asks.said(f), r"^[-+]?\d+(?:\.\d+)?" => "")
+      "<li class=\"ld-ask-field\"><span>$(escape(f.name)): <strong>$(escape(Asks.said(f)))</strong></span>" *
+      "<input type=\"range\" min=\"$(f.low)\" max=\"$(f.high)\" step=\"$step\" value=\"$(f.number)\" data-unit=\"$(escape(unit))\"></li>"
+    else
+      hex = colour_hex(colour_of(f))
+      "<li class=\"ld-ask-field\"><span>$(escape(f.name)): <span style=\"display: inline-block; width: 0.9em; height: 0.9em; vertical-align: middle; background: $hex\"></span> " *
+      "<strong>$(escape(f.colour))</strong></span><input type=\"color\" value=\"$hex\"></li>"
+    end
+  end
+  note = isempty(strip(q.note)) ? "" : "<blockquote>$(escape(q.note))</blockquote>\n"
+  body = "<div class=\"ld-ask-card\"><p class=\"ld-ask-q\"><strong>$(escape(Asks.asked(q)))</strong></p>\n" *
+         (isempty(values) ? "" : "<ul style=\"list-style: none; padding-left: 0\">\n" * join(values, "\n") * "\n</ul>\n") *
+         (isempty(rows) ? "" : "<ul style=\"list-style: none; padding-left: 0\">\n" * join(rows, "\n") * "\n</ul>\n") *
+         note * "<textarea class=\"ladder-input ld-ask-note\" placeholder=\"Add a note…\">$(escape(q.note))</textarea></div>"
+  wrap_live("ask", body)
 end
 
 BLOCKS[ASK] = AskView

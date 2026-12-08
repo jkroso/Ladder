@@ -21,6 +21,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of with_theme handled draw ui rect ishovered cursor Icon
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "./sheet" parts shown
 @use "./schedule" => Schedules
 @use "./board" => Boards
@@ -369,13 +370,20 @@ block_tick!(v::BoardView) = (v.grab !== nothing && !held(v, Keys.mouse_left) && 
 # A drag is the board's, so the page's text doesn't select
 onmouse(v::BoardView, ::MouseMove) = v.grab === nothing ? nothing : handled
 
-"The board as HTML: a table with a column for each of the board's columns"
+"The board as HTML: semantic fallback table plus interactive drag-and-drop Kanban data"
 board_html(e, v::BoardView) = begin
   columns = columns!(v)
   all(isempty, columns) && return nothing
   heads = join("<th>$(escape(name))</th>" for name in v.data.columns)
   cells = join("<td style=\"vertical-align: top\">" * join((escape(t.name) for t in cards), "<br>") * "</td>" for cards in columns)
-  "<table>\n<tr>$heads</tr>\n<tr>$cells</tr>\n</table>"
+  tbl = "<table>\n<tr>$heads</tr>\n<tr>$cells</tr>\n</table>"
+  cards = Dict{String,Any}[]
+  cid = 0
+  for (ci, list) in enumerate(columns), t in list
+    cid += 1
+    push!(cards, Dict("id" => cid, "name" => t.name, "col" => ci - 1, "done" => t.done))
+  end
+  wrap_live("board", tbl, Dict("columns" => v.data.columns, "cards" => cards))
 end
 
 BLOCKS[BOARD] = BoardView

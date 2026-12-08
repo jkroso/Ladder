@@ -33,6 +33,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe version window_of focus handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! TextInput Icon
 @use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" => TextInputs
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" Kind words
 @use "./sheet" parts shown units
 @use "./spreadsheet" moved
@@ -499,8 +500,12 @@ end
 
 check_html(e, v::CheckView) = begin
   checked!(v)
-  "<p><strong>$(escape(check_words(v.results)))</strong></p>\n<ul>\n" *
-    join(("<li>$(r.went == :pass ? "✓" : "✗") <code>$(escape(r.code))</code>$(isempty(r.said) ? "" : ": " * escape(r.said))</li>" for r in v.results), "\n") * "\n</ul>"
+  bar = "<div class=\"ladder-bar\"><strong>$(escape(check_words(v.results)))</strong>" *
+        "<button class=\"ladder-btn ld-chk-f on\" type=\"button\" data-filter=\"all\" style=\"margin-left:auto\">All</button>" *
+        "<button class=\"ladder-btn ld-chk-f\" type=\"button\" data-filter=\"pass\">Passed</button>" *
+        "<button class=\"ladder-btn ld-chk-f\" type=\"button\" data-filter=\"fail\">Failed</button></div>"
+  items = join(("<li>$(r.went == :pass ? "✓" : "✗") <code>$(escape(r.code))</code>$(isempty(r.said) ? "" : ": " * escape(r.said))</li>" for r in v.results), "\n")
+  wrap_live("check", "$bar\n<ul>\n$items\n</ul>")
 end
 
 BLOCKS[CHECK] = CheckView

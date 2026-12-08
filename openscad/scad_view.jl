@@ -9,8 +9,10 @@
 @use "github.com/jkroso/Units.jl" => Units
 @use Base64: base64encode
 @use "./customizer" ScadParam parse_customizer scad_literal coerce_param param_sections
-@use "./mesh" ScadStats
+@use "./mesh" ScadStats read_mesh
 @use "./view" => Scads
+@use "../html_runtime" wrap_live
+@use "../html_ui" mesh_html_from_scad
 @use "../blocks/sheet" shown name_values
 @use "../blocks/json_view" file_level!
 @use "../blocks/result_block" page_sums
@@ -543,9 +545,16 @@ scad_html(v::Scads.ScadView; wait_seconds::Float64=5.0) = begin
     Scads.tick!(v; debounce=0.0)
   end
   if v.is2d && !isempty(v.loaded_output) && isfile(v.loaded_output)
-    return "<figure class=\"openscad\">$(read(v.loaded_output, String))</figure>"
+    svg = read(v.loaded_output, String)
+    return wrap_live("panzoom", "<div class=\"ld-pz-view\"><div class=\"ld-pz-inner\"><figure class=\"openscad\">$svg</figure></div></div>")
   end
   png = Scads.scad_snapshot(v)
+  meshes = !isempty(v.meshes) ? v.meshes : (!isempty(v.loaded_output) && isfile(v.loaded_output) ? (try read_mesh(v.loaded_output) catch; Any[] end) : Any[])
+  if !isempty(meshes)
+    title = isempty(v.path) ? "OpenSCAD model" : basename(v.path)
+    m3d = mesh_html_from_scad(meshes; title, fallback_png=png)
+    m3d === nothing || return "<figure class=\"openscad\">$m3d</figure>"
+  end
   png === nothing && return nothing
   "<figure class=\"openscad\"><img src=\"data:image/png;base64,$(base64encode(png))\" alt=\"OpenSCAD model\" style=\"max-width:100%\"></figure>"
 end

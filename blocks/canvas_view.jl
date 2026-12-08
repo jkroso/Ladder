@@ -57,6 +57,7 @@
 @use "./canvas" => Canvases
 @use Colors: RGBA
 @use InteractiveUtils: clipboard
+@use "../html_runtime" wrap_live
 @use "../base" exports...
 @use "./linkcard_view" exports...
 @use "./sketch_view" exports...
@@ -1815,7 +1816,7 @@ canvas_html(e, v::CanvasView) = begin
   picture = Canvases.svg(d; size=c -> card_size(e, c, dir), lines=card_lines, source,
                          colours=(ink="#2b2622", red=cs[8], blue=cs[1], green=cs[6], orange=cs[2], card="#ffffff", edge="#dddddd", join="#9a9a9a", dim="#777777"),
                          family="-apple-system, Helvetica, sans-serif")
-  "<div class=\"diagram\">\n$picture\n</div>"
+  wrap_live("panzoom", "<div class=\"ld-pz-view\"><div class=\"ld-pz-inner\"><div class=\"diagram\">\n$picture\n</div></div></div>")
 end
 
 BLOCKS[CANVAS] = CanvasView

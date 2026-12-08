@@ -20,9 +20,11 @@
 @use "./chart_view" => ChartViews
 @use "./rows_from" named_table
 @use "./live_view" present present_inline
+@use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../base" exports...
 
-export SparkWord, spark_numbers
+export SparkWord, spark_numbers, spark_html
 
 "The node that shows a sparkline in a line of text"
 @def mutable struct SparkWord <: SemanticUI
@@ -124,4 +126,27 @@ onmouse(w::SparkWord, ev::MouseMove) = begin
   spot = (w.box[1] + x(w.at) - 3, w.box[2] + y(v) - 3, 6.0, 6.0)
   show_tooltip!(ev.window, tip_label(words), px.(spot)..., placement=:top, gap=6px)
   handled
+end
+
+"The sparkline `w` as an inline interactive SVG with hover tooltip and table cross-highlighting"
+spark_html(e, w::SparkWord) = begin
+  values, labels, before, after = isempty(w.of.column) ? (w.of.values, string.(eachindex(w.of.values)), w.of.before, w.of.after) : column_numbers(e, w.of)
+  wide, tall = round(Charts.SPARK_WIDE * 17.0), round(Charts.SPARK_TALL * 17.0)
+  rows = [i for i in eachindex(values) if values[i] !== nothing]
+  col = css_colour(ChartViews.SERIES_LIGHT[1])
+  if length(rows) < 2
+    svg = "<svg width=\"$(Int(wide))\" height=\"$(Int(tall))\" viewBox=\"0 0 $(Int(wide)) $(Int(tall))\"><line x1=\"0\" y1=\"$(tall/2)\" x2=\"$wide\" y2=\"$(tall/2)\" stroke=\"#999\" stroke-opacity=\"0.35\" stroke-width=\"1.2\"/></svg>"
+    return "<span class=\"ladder-sparkline\">$svg</span>"
+  end
+  x, y = Charts.spark_place(values, wide, tall)
+  curve = Charts.smooth(Float64[x(i) for i in rows], Float64[y(values[i]) for i in rows])
+  d = "M" * join(("$(round(px, digits=1)),$(round(py, digits=1))" for (px, py) in curve), " L")
+  ex, ey = round(x(rows[end]), digits=1), round(y(values[rows[end]]), digits=1)
+  svg = "<svg width=\"$(Int(wide))\" height=\"$(Int(tall))\" viewBox=\"0 0 $(Int(wide)) $(Int(tall))\">" *
+        "<path d=\"$d\" fill=\"none\" stroke=\"$col\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" *
+        "<circle cx=\"$ex\" cy=\"$ey\" r=\"2\" fill=\"$col\"/>" *
+        "<circle class=\"ld-spark-hover\" cx=\"$ex\" cy=\"$ey\" r=\"3.2\" fill=\"$col\" stroke=\"#fdfcf9\" stroke-width=\"1.5\" style=\"display:none\"/></svg>"
+  xs = [values[i] === nothing ? nothing : round(x(i), digits=1) for i in eachindex(values)]
+  ys = [values[i] === nothing ? nothing : round(y(values[i]), digits=1) for i in eachindex(values)]
+  wrap_live("sparkline", svg, Dict("values" => values, "labels" => labels, "before" => before, "after" => after, "xs" => xs, "ys" => ys, "w" => wide); tag="span")
 end

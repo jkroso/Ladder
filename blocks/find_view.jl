@@ -25,6 +25,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect popup! close_popup! ishovered cursor placed! TextInput Icon
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" Line classify words
 @use "./repeats" => Repeats
 @use "./find" => Searches
@@ -552,12 +553,13 @@ find_html(e, v::SearchView) = begin
   out = String[]
   for (i, m) in enumerate(ms)
     if i == 1 || ms[i-1].path != m.path
-      i == 1 || push!(out, "</ul>")
-      push!(out, "<p><strong>$(escape(page_name(v, m.path)))</strong></p>\n<ul style=\"list-style: none; padding-left: 0.5em\">")
+      i == 1 || push!(out, "</ul></div>")
+      push!(out, "<div class=\"ld-find-group\"><p><strong>$(escape(page_name(v, m.path)))</strong></p>\n<ul style=\"list-style: none; padding-left: 0.5em\">")
     end
     push!(out, "<li>$(m.kind == :done ? "☑ " : m.kind == :todo ? "☐ " : "")$(escape(m.text))</li>")
   end
-  join(out, "\n") * "\n</ul>"
+  bar = "<div class=\"ladder-bar\"><input class=\"ladder-input ld-find-q\" type=\"search\" placeholder=\"Filter matches…\" style=\"flex:1\"></div>"
+  wrap_live("find", bar * "<div class=\"ld-find-body\">\n" * join(out, "\n") * "\n</ul></div>\n</div>")
 end
 
 BLOCKS[FIND] = SearchView

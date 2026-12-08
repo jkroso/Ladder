@@ -22,6 +22,8 @@
 @use "../code/highlight" tokens
 @use "./sheet" SHEET Result sheetcells parts uses tally known ident cases properties_at
 @use "./spreadsheet" SPREADSHEET spreadcells spreadtexts isformula letters answers moved
+@use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../base" exports...
 @use "../code/julia_levels" exports...
 @use "./csv_view" exports...
@@ -194,6 +196,34 @@ droprow!(e) = begin
   touch!(e)
 end
 
+"The heading above line `s` in buffer `b`, or empty string"
+heading_above(b::Buffer, s::Int) = begin
+  ks = kinds(b)
+  for i in s-1:-1:1
+    ks[i].kind == Kind.heading && return String(strip(chop(b.lines[i], head=ks[i].prefix, tail=0)))
+  end
+  ""
+end
+
+"The spreadsheet between lines `s` and `t` as interactive HTML with evaluated fallback table"
+spread_html(e, s::Int, t::Int) = begin
+  b = e.buf
+  t > s + 1 || return nothing
+  texts = [spreadtexts(b.lines[r]) for r in s+1:t-1]
+  isempty(texts) && return nothing
+  ncols = maximum(length, texts; init=0)
+  ncols == 0 && return nothing
+  norm_texts = [String[c <= length(row) ? String(strip(row[c])) : "" for c in 1:ncols] for row in texts]
+  values = get!(() -> answers(norm_texts), e.flows, (:answers, norm_texts))
+  shown_grid = [String[isformula(norm_texts[r][c]) ? (values[r][c].failed ? norm_texts[r][c] : values[r][c].text) : norm_texts[r][c]
+                       for c in 1:ncols] for r in eachindex(norm_texts)]
+  head = "<tr><th></th>" * join("<th>$(letters(c))</th>" for c in 1:ncols) * "</tr>"
+  body_rows = ["<tr><th>$r</th>" * join("<td>$(escape(shown_grid[r][c]))</td>" for c in 1:ncols) * "</tr>" for r in eachindex(shown_grid)]
+  tbl = "<table>\n<thead>$head</thead>\n<tbody>\n" * join(body_rows, "\n") * "\n</tbody>\n</table>"
+  wrap_live("spreadsheet", tbl, Dict("cells" => norm_texts, "shown" => shown_grid, "table" => heading_above(b, s));
+            needs=(:formula, :spreadsheet))
+end
+
 struct SpreadBlock end
 BLOCKS[SPREADSHEET] = SpreadBlock
 block_name(::Type{SpreadBlock}) = "Spreadsheet"
@@ -202,7 +232,7 @@ block_insert(::Type{SpreadBlock}) = ("Spreadsheet", ["```$SPREADSHEET", "|  |  |
 block_is_whole(::Type{SpreadBlock}, ::AbstractString) = false
 block_outline_inside(::Type{SpreadBlock}) = true
 block_table_kind(::Type{SpreadBlock}) = "spreadsheet"
-block_html(::Type{SpreadBlock}, e, lang::AbstractString, s::Int, t::Int) = nothing
+block_html(::Type{SpreadBlock}, e, lang::AbstractString, s::Int, t::Int) = spread_html(e, s, t)
 block_layout(::Type{SpreadBlock}, e, lang::AbstractString, i::Int, n::Int) =
   (run = drawn(e.buf, i, SPREADSHEET); run === nothing ? nothing : (run[2], spreadgrid(e, run...)))
 block_tables!(::Type{SpreadBlock}, e, i::Int, t::Int, under::AbstractString, out) = begin

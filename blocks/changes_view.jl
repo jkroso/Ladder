@@ -29,6 +29,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus with_theme handled draw ui rect ishovered cursor with_clip TextInput Icon
 @use "../html" escape
+@use "../html_runtime" wrap_live
 @use "../markdown" words
 @use "../code/highlight" tokens
 @use "./sheet" parts shown folded
@@ -581,9 +582,13 @@ changes_html(e, v::ChangesView) = begin
     # What you said about a line is under the change, with the line
     said = join("\n<blockquote><code>$(escape(h.rows[j].sign * h.rows[j].text))</code><br>$(escape(c.notes[(k, j)]))</blockquote>"
                 for j in eachindex(h.rows) if haskey(c.notes, (k, j)))
-    "<p><strong>$(escape(about))</strong></p>\n<pre><code>" * join(lines) * "</code></pre>" * said
+    st_cls = h.state == :accepted ? " accepted" : h.state == :rejected ? " rejected" : ""
+    "<div class=\"ld-hunk$st_cls\"><div class=\"ld-hunk-head\"><strong>$(escape(about))</strong>" *
+    "<button class=\"ladder-btn ld-ch-acc$(h.state == :accepted ? " on" : "")\" type=\"button\" style=\"margin-left:auto\">Accept</button>" *
+    "<button class=\"ladder-btn ld-ch-rej$(h.state == :rejected ? " on" : "")\" type=\"button\">Reject</button></div>" *
+    "<div class=\"ld-hunk-body\"><pre><code>" * join(lines) * "</code></pre>$said</div></div>"
   end
-  join(parts, "\n")
+  wrap_live("changes", join(parts, "\n"))
 end
 
 BLOCKS[CHANGES] = ChangesView
