@@ -30,6 +30,10 @@ export nodes_in, shown_pick
 #     own keys. A picture, a diagram and a page of a PDF fill the window. The
 #     front matter and a formula show as they're written. esc gives the
 #     keyboard back to the page, with the caret still on the part.
+#   - esc takes the caret off the part, as it takes the caret out of text, so
+#     the part isn't selected. A part that has the keyboard and no caret of its
+#     own, like a model that a drag turned, stops being selected at the first
+#     esc: being selected stands for the caret that it doesn't have.
 #   - ↑ and ← go to the line before the part, and ↓ and → to the line after.
 #   - ⌫ and ⌦ take the part away, and the commands that move, copy and delete
 #     a line do that to all of its lines.

@@ -207,6 +207,21 @@ selected_over(bg) = (c = K.colours.select; Tuple(round.(Int, (1 - c.alpha) .* bg
   @test K.shown_picked(v) && K.pick_look(v, K.num(r.height)) == :shadow
   under = colour_at(r.left + r.width / 2, r.top + r.height + 3px)
   @test !near(under, bg) && !near(under, selected_over(bg))
+  # Esc in a check's field takes the field's caret away, and the block stays selected. The next Esc unselects the block.
+  K.forget_outcomes!(e)
+  K.open_check!(v, 1)
+  frames()
+  @test w.focus === K.check_input(v) && K.shown_picked(v)
+  key(Keys.escape)
+  frames()
+  @test w.focus === e && K.shown_picked(v) && v.editing == 0
+  key(Keys.escape)
+  frames()
+  @test w.focus === e && !K.shown_picked(v) && e.buf.reading
+  e.buf.reading = false
+  e.buf.caret = e.buf.anchor = (s, 0)
+  K.touch!(e)
+  frames()
   K.open_checks!(v, false)
   e.buf.caret = e.buf.anchor = (1, 0)
   frames()

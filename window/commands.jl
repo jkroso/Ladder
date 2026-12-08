@@ -8,7 +8,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled hide_menu! ishovered cursor toggle_inspector!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled hide_menu! ishovered cursor toggle_inspector! tabstop
 @use "../markdown" Kind MATH
 @use "../blocks/sheet" parts
 @use "../blocks/spreadsheet" letters
@@ -1312,7 +1312,12 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
       rename_key!(e, K)
     elseif K == Keys.escape && unmodified(w)
       hide_menu!(w)
+      # Esc takes away a caret. In a field of a part of the page, that's the field's, and the part stays selected.
+      # A part of the page that has the keyboard and no caret, like a model that a drag turned, is selected in place
+      # of a caret, so it stops being selected, as the caret goes from the page.
+      caretless_part = !tabstop(w.focus) && shown_picked(w.focus)
       focus(e)
+      caretless_part && let_go!(e)
     elseif command in (:sidebar, :sidebar_keys) && w.focus === file_tree(e) && !(command == :sidebar && right_cmd(w))
       # While the sidebar has the keyboard, its two commands give the keyboard back to the text, and the first hides it too.
       # With the right ⌘, the first is for the panel at the right, so the sidebar keeps the keyboard. With both ⌘ keys it hides both panels.
@@ -1368,8 +1373,7 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
       # The lines of a block that fill the window go back among the lines of the page
       widen!(e)
     elseif !forget_outcomes!(e)
-      b.anchor = b.caret
-      b.reading = true
+      let_go!(e)
     end
   elseif command !== nothing
     run!(e, w, command, select)
@@ -1377,6 +1381,20 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
     each_selection!(() -> newline!(e), e)
   end
   nothing
+end
+
+"""
+What Esc does when it has nothing else to close: it takes the caret away, so
+every line shows as it reads. A part of the page that the caret was on as a
+whole isn't selected any more, and neither is a block that took the last click
+and was selected in place of a caret.
+"""
+let_go!(e) = begin
+  b = e.buf
+  b.anchor = b.caret
+  b.reading = true
+  state_of(e, TakenPart).node = nothing
+  e
 end
 
 # What a key types comes as a character, so each keyboard types its own letters:

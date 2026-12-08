@@ -394,6 +394,11 @@ K.focus(me)
   # The model has the keyboard, and its block still has the shadow round it
   @test mw.focus !== me && K.holds(it.content.node, mw.focus)
   @test K.shown_pick(me) !== nothing && K.shown_pick(me).first == i
+  # The model has no caret, so its block being selected stands for one. Esc takes it away, as it takes the caret away,
+  # and gives the keyboard back to the page
+  m.key(Keys.escape)
+  m.frames()
+  @test mw.focus === me && me.buf.reading && K.shown_pick(me) === nothing
   # A click on the text puts the caret there, and nothing shows as selected
   para = findfirst(==("Paragraph 2 below."), me.buf.lines)
   p = K.item(me, para)

@@ -228,6 +228,7 @@ The caret doesn't go into a block like this one. Move it down the page with ↓,
 - ↑ and ↓ go on to the line before the block and the line after it.
 - ⌫ takes the block away.
 - ⌘E shows the block's code, so you can change it. ⌘E again shows what the code makes.
+- Esc unselects the block, as it takes the caret out of text. A block that you clicked, like a model that you turned, is selected in place of a caret, and Esc unselects it too. In a field of the block, the first Esc leaves the field and the block stays selected.
 
 A click on the block with ⌥ held shows its code too.
 
