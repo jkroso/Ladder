@@ -58,4 +58,32 @@ end
   K.untoast!(:failed)
 end
 
+@testset "an export saved in another folder still shows the page's pictures" begin
+  dir = mktempdir()
+  mkpath(joinpath(dir, ".media"))
+  png = UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  write(joinpath(dir, ".media", "Shot (1).png"), png)
+  doc = joinpath(dir, "shot.md")
+  write(doc, """
+  # Shot
+
+  ![Shot](.media/Shot%20%281%29.png)
+
+  ![Far](https://example.com/far.png) and ![Gone](.media/gone.png)
+  """)
+  o = K.build_editor(doc)
+  ow = Window(o, size=(800px, 600px))
+  K.layout!(o)
+  # The page goes to a folder that has no .media folder, as the Desktop has none
+  out = joinpath(mktempdir(), "shot.html")
+  K.write_html!(o, out)
+  made = read(out, String)
+  @test occursin("<img src=\"data:image/png;base64,$(K.base64encode(png))\" alt=\"Shot\">", made)
+  # A picture from the web, and a file that isn't there, keep their addresses
+  @test occursin("<img src=\"https://example.com/far.png\"", made) && occursin("<img src=\".media/gone.png\"", made)
+  # The page that a blog makes from the same document keeps its files' addresses, as its pictures are copied beside it
+  @test occursin("<img src=\".media/Shot%20%281%29.png\"", K.page_html(o))
+  close(ow)
+end
+
 exit()

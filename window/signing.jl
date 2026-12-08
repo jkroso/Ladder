@@ -24,7 +24,6 @@
 # page unlocks.
 
 @use Dates: Dates, DateTime
-@use Base64: base64encode
 @use "github.com/jkroso/UI.jl" redraw_in! focus clipboard! window_of
 @use "../markdown" Kind
 @use "../base" exports...
@@ -32,6 +31,7 @@
 @use "../blocks/signature" => Signatures
 @use "../blocks/signature_view" exports...
 @use "../page/page_extras" page_html
+@use "../html" inline_pictures
 @use "./commands" open_palette!
 @use "./store" => Store
 
@@ -89,27 +89,8 @@ page_heading(b) = begin
   title(b.path)
 end
 
-"The kind of picture that a file is, by its name, for a `data:` address"
-const PICTURES = Dict(".png" => "image/png", ".jpg" => "image/jpeg", ".jpeg" => "image/jpeg", ".gif" => "image/gif",
-                      ".webp" => "image/webp", ".svg" => "image/svg+xml", ".avif" => "image/avif")
-"The most bytes that one picture can have to go in the page"
+"The most bytes that one picture can have to go in the page that the signer reads"
 const MOST_PICTURE = 3_000_000
-
-"""
-The `html` with each picture that a file of the Mac gives, named from the
-folder `dir`, in the page itself as a `data:` address. The signer's browser
-has none of the Mac's files. A picture from the web stays as it is.
-"""
-inline_pictures(html::AbstractString, dir::AbstractString) =
-  replace(html, r"(<img\b[^>]*?\bsrc=\")([^\"]+)(\")"i => s -> begin
-    m = match(r"(<img\b[^>]*?\bsrc=\")([^\"]+)(\")"i, s)
-    src = m[2]
-    occursin(r"^(https?|data):"i, src) && return s
-    path = joinpath(dir, replace(replace(src, "%20" => " "), "&amp;" => "&"))
-    kind = get(PICTURES, lowercase(splitext(path)[2]), "")
-    (isempty(kind) || !isfile(path) || filesize(path) > MOST_PICTURE) && return s
-    m[1] * "data:" * kind * ";base64," * base64encode(read(path)) * m[3]
-  end)
 
 """
 The page of `e` as HTML for the signer of the block `v`: that block is an
@@ -121,7 +102,8 @@ page_to_sign(e, v; unshown=String[]) = begin
   html = try page_html(e; unshown) finally SIGN_HERE[] = nothing end
   # The copy that's signed is still: a script could change what it shows. The live parts of an export show their plain HTML without it.
   html = replace(html, r"<script\b[^>]*>.*?</script>\s*"is => "")
-  inline_pictures(html, dirname(e.buf.path))
+  # The signer's browser has none of the Mac's files
+  inline_pictures(html, dirname(e.buf.path); most=MOST_PICTURE)
 end
 
 """

@@ -19,6 +19,7 @@
 @use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget
 @use "./blocks/math" mathml
 @use "./html_runtime" RawHtml with_html_ctx need! runtime_css runtime_js with_widened
+@use Base64: base64encode
 
 "`s` with the characters that mean something in HTML written as their names"
 escape(s::AbstractString) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
@@ -389,4 +390,38 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
   """
 end
 
-export html, footnotes, NOTE
+"The kind of picture that a file is, by its name, for a `data:` address"
+const PICTURE_KINDS = Dict(".png" => "image/png", ".jpg" => "image/jpeg", ".jpeg" => "image/jpeg", ".gif" => "image/gif",
+                           ".webp" => "image/webp", ".svg" => "image/svg+xml", ".avif" => "image/avif")
+
+"The path that a picture's address in a page names: each %20 and the like as its character, with no ?query or #part"
+picture_path(src::AbstractString) = begin
+  src = replace(first(split(src, r"[?#]")), "&amp;" => "&", "&lt;" => "<", "&gt;" => ">", "&#39;" => "'")
+  b, out, i = codeunits(src), UInt8[], 1
+  while i <= length(b)
+    n = b[i] == UInt8('%') && i + 2 <= length(b) ? tryparse(UInt8, String(b[i+1:i+2]); base=16) : nothing
+    n === nothing ? push!(out, b[i]) : push!(out, n)
+    i += n === nothing ? 1 : 3
+  end
+  String(out)
+end
+
+"""
+The page of HTML `html` with each picture that a file on the Mac gives, named
+from the folder `dir`, in the page itself as a `data:` address. A page saved
+in another folder, or read in someone else's browser, has none of the Mac's
+files. A picture from the web stays as it is, and so does a picture with more
+than `most` bytes.
+"""
+inline_pictures(html::AbstractString, dir::AbstractString; most=typemax(Int)) =
+  replace(html, r"(<img\b[^>]*?\bsrc=\")([^\"]+)(\")"i => s -> begin
+    m = match(r"(<img\b[^>]*?\bsrc=\")([^\"]+)(\")"i, s)
+    # An address with a scheme, like https: or data:, isn't a file of the Mac
+    occursin(r"^[a-z][a-z0-9+.-]*:"i, m[2]) && return s
+    path = abspath(dir, expanduser(picture_path(m[2])))
+    kind = get(PICTURE_KINDS, lowercase(splitext(path)[2]), "")
+    (isempty(kind) || !isfile(path) || filesize(path) > most) && return s
+    m[1] * "data:" * kind * ";base64," * base64encode(read(path)) * m[3]
+  end)
+
+export html, footnotes, NOTE, inline_pictures

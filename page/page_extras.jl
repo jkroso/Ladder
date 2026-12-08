@@ -12,7 +12,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../spelling" misspelt learn!
-@use "../html" html footnotes NOTE escape
+@use "../html" html footnotes NOTE escape inline_pictures
 @use "../html_runtime" RawHtml with_html_ctx need! wrap_live style!
 @use "../html_ui" ui_html
 @use "../blocks/spark_view" SparkWord spark_html
@@ -1116,13 +1116,14 @@ export_html!(e, w) = begin
 end
 
 """
-Write the document as a page of HTML to the file at `path`. If Ladder can't
-make the page or write the file, a toast in the window says why, and the log
-has the whole error.
+Write the document as a page of HTML to the file at `path`. Its pictures are
+in the file, so the page shows them in any folder. If Ladder can't make the
+page or write the file, a toast in the window says why, and the log has the
+whole error.
 """
 write_html!(e, path) = begin
   try
-    write(path, page_html(e))
+    write(path, inline_pictures(page_html(e), docdir(e)))
   catch err
     @error "Ladder couldn't export the page as HTML" path exception=(err, catch_backtrace())
     say_failure!(e, "Ladder couldn't export the page", first(split(sprint(showerror, err), '\n')))
