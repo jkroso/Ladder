@@ -40,6 +40,9 @@
 # A label can be there more than once: two `email` lines are two emails. Any
 # other label, like `ABN`, is a detail that shows its label and its value.
 #
+# The block's first line can say how the block shows its contacts:
+# `show: table` shows a table of them. With no such line, and with
+# `show: cards`, it shows a card for each. That line is no contact's.
 # A line with no label, after the name, is read by its shape. One that starts
 # with http://, https:// or www. is a web address. One with an @ and no
 # spaces is an email address. One with only digits, spaces and + ( ) -, and
@@ -120,13 +123,35 @@ read_line(line::AbstractString, named::Bool) = begin
   Detail(kind, label, value, String(line))
 end
 
+"True for a line like `show: table`, which says how a block shows its contacts, when it's the block's first line"
+isshow(line::AbstractString) = (found = labelled(strip(line)); found !== nothing && lowercase(found[1]) == "show")
+
+"How the block of the lines `lines` shows its contacts, as its first line says: `:table`, or `:cards`"
+shown_as(lines) = !isempty(lines) && isshow(lines[1]) && lowercase(strip(labelled(strip(lines[1]))[2])) == "table" ? :table : :cards
+
+"The lines of a block that hold its contacts: all but a first line that says how the block shows them"
+contact_lines(lines) = !isempty(lines) && isshow(lines[1]) ? lines[2:end] : lines
+
+"""
+The lines of a block of the contacts `list`, after the line that says how it
+shows them, which `as` says: `:table` gives a `show: table` line, and an empty
+line before the first contact. `:cards` gives no line, as that's how a block
+shows with none.
+"""
+block_written(list::Vector{Contact}, as::Symbol) = begin
+  out = written(list)
+  as == :table || return out
+  ["show: table"; isempty(out) || isempty(strip(out[1])) ? String[] : [""]; out]
+end
+
 """
 Read the contacts of a block from its lines. An empty line ends a contact.
-Each line is kept as it's written, so `written` gives the same lines back.
+Each line is kept as it's written, so `written` gives the same lines back. A
+first line like `show: table` says how the block shows, and is no contact's.
 """
 contacts(lines) = begin
   out, gap, current = Contact[], 0, nothing
-  for line in lines
+  for line in contact_lines(lines)
     if isempty(strip(line))
       gap += 1
       current = nothing

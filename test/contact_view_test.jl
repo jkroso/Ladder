@@ -13,6 +13,9 @@
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
 const C = K.Contacts
+@use "../blocks/address_book" => Book
+@use SQLite
+@use SQLite: DBInterface
 
 # What the block opens goes here, and nowhere else
 const opened = String[]
@@ -329,41 +332,242 @@ end
   click(spot(u, :row, 1, 3)); wait()
   @test opened == ["mailto:hello@example.com"]
   empty!(opened)
-  # The button under the last card adds a contact, and starts on its name
+  # The + beside the block's top right corner opens a form under the cards. The buttons show while the mouse is over the block.
   at((900, 1000)); frames()
-  @test !shows(u, :button, (:new,))
+  @test K.corner_column(e) === nothing && !shows(u, :button, (:new,))
   at(spot(u, :face, 2)); frames()
-  @test shows(u, :button, (:new,)) && rect(part(u, :button, (:new,))).top >= rect(part(u, :card, 2)).top + rect(part(u, :card, 2)).height
-  at(spot(u, :button, (:new,))); frames()
-  @test tip() && part(u, :button, (:new,)).tip == "Add a contact"
+  found = K.corner_column(e)
+  @test found !== nothing && found[1].content.node === u && length(found[3]) == 2
+  new, pull = part(u, :corner, :new), part(u, :corner, :pull)
+  r, b = rect(u), rect(new)
+  @test b.left >= r.left + r.width && abs(b.top - r.top) < 1px && rect(pull).top >= b.top + b.height && abs(rect(pull).left - b.left) < 0.5px
+  at(middle(b)); frames()
+  @test tip() && new.tip == "Add a contact" && pull.tip == "Add from Contacts"
   tall = rect(u).height
-  click(spot(u, :button, (:new,)))
-  field = K.contact_input(u)
-  @test u.editing == (3, :name) && w.focus === field && field.placeholder == "Name" && shows(u, :card, 3) && length(block(2)) == 7
-  shot("contact-new.png")
-  typed("Grace Hopper"); key(Keys.enter)
-  @test block(2)[end-1:end] == ["", "Grace Hopper"] && length(u.data) == 3 && w.focus === e
+  click(middle(b)); frames()
+  f, name = K.contact_form(u), K.contact_form_field(u, :name)
+  @test K.contact_form_shown(u) && w.focus === name && new.on && new.tip == "Close the form" && length(block(2)) == 7
+  # It has a field for every detail, with its name at its left, under the cards
+  said = texts(f)
+  @test all(t -> t in said, ["New contact", "Kind", "Person", "Company", "Name", "Role", "Email", "Phone", "Address", "Website", "Photo", "Note", "Add", "Cancel"])
+  # It's a card of the grid, in the place of the card that it adds: here the first of the second row
+  one = rect(part(u, :card, 1))
+  @test rect(f).top >= rect(part(u, :card, 2)).top + rect(part(u, :card, 2)).height && rect(f).left ≈ one.left && rect(u).height > tall + 200px
+  @test rect(f).width ≈ K.contact_wide(u) && rect(f).width ≈ one.width && length(K.contact_form_kinds(u)) == 9
+  # The mouse can leave the block: the buttons stay while the form shows
+  at((900, 1000)); frames()
+  @test K.corner_column(e) !== nothing
+  shot("contact-form.png")
+  # Return with no name adds nothing, and says why
+  key(Keys.enter); frames()
+  @test f.tried && length(block(2)) == 7 && "A contact needs a name." in texts(f) && w.focus === name
+  # Tab goes from field to field, and ⇧Tab back
+  typed("Grace Hopper"); key(Keys.tab)
+  @test w.focus === K.contact_form_field(u, :role)
+  typed("Rear Admiral"); key(Keys.tab); key(Keys.tab)
+  @test w.focus === K.contact_form_field(u, :email)
+  key(Keys.tab, Keys.shft)
+  @test w.focus === K.contact_form_field(u, :company)
+  key(Keys.tab); typed("grace@example.com"); key(Keys.tab); typed("0400 555 111"); frames()
+  @test "GH" in texts(f)   # the picture shows the initials of the name as it's typed
+  shot("contact-form-typed.png")
+  key(Keys.enter)
+  @test block(2)[end-4:end] == ["", "Grace Hopper", "role: Rear Admiral", "email: grace@example.com", "phone: 0400 555 111"]
+  @test !K.contact_form_shown(u) && w.focus === e && length(u.data) == 3
   # The third card starts the second row of the grid, under the first
   frames()
   one, three = rect(part(u, :card, 1)), rect(part(u, :card, 3))
   @test three.left ≈ one.left && three.top >= one.top + one.height + K.CONTACT_GAP - 0.5px
-  # The new contact takes a detail
-  at(spot(u, :face, 3)); frames()
-  click(spot(u, :button, (:more, 3))); key(Keys.down); key(Keys.enter)
-  typed("grace@example.com"); key(Keys.enter)
-  @test block(2)[end-2:end] == ["", "Grace Hopper", "email: grace@example.com"]
-  shot("contact-several.png")
-  # A contact whose lines all go leaves the block, with the empty line before it
-  twice(spot(u, :row, 3, 2)); key(Keys.backspace); key(Keys.enter)
-  twice(spot(u, :words, 3, :name)); key(Keys.backspace); key(Keys.enter)
-  @test length(u.data) == 2 && block(2)[end] == "phone: (02) 9000 1234" && length(block(2)) == 7
-  # A new contact with no name typed adds nothing
-  at(spot(u, :face, 2)); frames()
-  click(spot(u, :button, (:new,))); key(Keys.escape)
-  @test length(block(2)) == 7 && u.editing === nothing && !shows(u, :card, 3)
+  # A company has no role and no company. The form opens with its fields empty again.
+  at(spot(u, :face, 1)); frames()
+  click(middle(rect(new))); frames()
+  @test isempty(name.text) && !f.tried && "Role" in texts(f)
+  click(middle(words_at(rect(K.contact_form_kind(u)), "Company"))); frames()
+  @test K.contact_form_company(u) && !("Role" in texts(f)) && "New company" in texts(f) && length(K.contact_form_kinds(u)) == 7
+  click(middle(rect(name))); typed("Acme Pty Ltd")
+  click(middle(rect(K.contact_form_field(u, :web)))); typed("acme.example"); frames()
+  shot("contact-form-company.png")
+  click(middle(rect(part(u, :button, :form_add))))
+  @test block(2)[end-3:end] == ["", "Acme Pty Ltd", "kind: company", "web: acme.example"] && C.iscompany(u.data[4]) && !K.contact_form_shown(u)
+  # Esc and Cancel close the form, and add nothing. So does a second click on the +.
+  at(spot(u, :face, 1)); frames()
+  click(middle(rect(new))); typed("Nobody"); key(Keys.escape)
+  @test !K.contact_form_shown(u) && w.focus === e && length(u.data) == 4
+  at(spot(u, :face, 1)); frames()
+  click(middle(rect(new))); typed("Nobody"); frames()
+  click(middle(rect(part(u, :button, :form_cancel))))
+  @test !K.contact_form_shown(u) && length(u.data) == 4
+  at(spot(u, :face, 1)); frames()
+  click(middle(rect(new))); click(middle(rect(new)))
+  @test !K.contact_form_shown(u) && length(u.data) == 4
+  # The bin of a card takes its contact out of the block, and ⌘Z brings it back
+  at(spot(u, :face, 4)); frames()
+  @test shows(u, :button, (:delete, 4)) && part(u, :button, (:delete, 4)).tip == "Delete this card" && !shows(u, :button, (:delete, 3))
+  shot("contact-delete.png")
+  click(spot(u, :button, (:delete, 4)))
+  @test length(u.data) == 3 && block(2)[end] == "phone: 0400 555 111"
+  K.undo!(e.buf); frames()
+  @test length(u.data) == 4 && C.title(u.data[4]) == "Acme Pty Ltd"
   # ⌘Z takes each change back
-  foreach(_ -> K.undo!(e.buf), 1:5); frames()
+  foreach(_ -> K.undo!(e.buf), 1:3); frames()
   @test block(2)[end] == "phone: (02) 9000 0000" && length(u.data) == 2 && !K.dirty(e.buf)
+end
+
+"A database of the Contacts app in the folder `folder`, as the app writes one for an account, with four people and a group"
+fake_book(folder) = begin
+  path = joinpath(folder, "Sources", "A1B2", "AddressBook-v22.abcddb")
+  mkpath(dirname(path))
+  db = SQLite.DB(path)
+  for sql in ["create table Z_PRIMARYKEY (Z_ENT integer, Z_NAME text)",
+              "insert into Z_PRIMARYKEY values (19, 'ABCDGroup'), (22, 'ABCDContact')",
+              "create table ZABCDRECORD (Z_PK integer primary key, Z_ENT integer, ZFIRSTNAME text, ZMIDDLENAME text, ZLASTNAME text, ZORGANIZATION text, ZJOBTITLE text, ZDISPLAYFLAGS integer)",
+              "insert into ZABCDRECORD values (1, 22, 'Grace', NULL, 'Hopper', 'US Navy', 'Rear Admiral', 0), (2, 22, NULL, NULL, NULL, 'Ridgeview Homes', NULL, 1), " *
+                "(3, 22, 'Ada', NULL, 'Lovelace', NULL, NULL, 0), (4, 19, 'Friends', NULL, NULL, NULL, NULL, 0), (5, 22, 'Alan', 'M', 'Turing', 'Bletchley Park', NULL, 0)",
+              "create table ZABCDEMAILADDRESS (ZOWNER integer, ZADDRESS text, ZORDERINGINDEX integer)",
+              "insert into ZABCDEMAILADDRESS values (1, 'grace@navy.example', 0), (2, 'hello@ridgeview.example', 0)",
+              "create table ZABCDPHONENUMBER (ZOWNER integer, ZFULLNUMBER text, ZLABEL text, ZORDERINGINDEX integer)",
+              "insert into ZABCDPHONENUMBER values (1, '0400 111 222', '_\$!<Mobile>!\$_', 0), (1, '(02) 6000 0000', '_\$!<Work>!\$_', 1), (2, '1300 000 000', NULL, 0)",
+              "create table ZABCDPOSTALADDRESS (ZOWNER integer, ZSTREET text, ZCITY text, ZSTATE text, ZZIPCODE text, ZCOUNTRYNAME text, ZCOUNTRYCODE text, ZORDERINGINDEX integer)",
+              "insert into ZABCDPOSTALADDRESS values (1, '1 Navy Rd\nUnit 2', 'Arlington', 'VA', '22201', 'United States', 'us', 0), (2, '18 Lochiel Street', 'Karabar', 'NSW', '2620', 'Australia', 'au', 0)",
+              "create table ZABCDURLADDRESS (ZOWNER integer, ZURL text, ZORDERINGINDEX integer)",
+              "insert into ZABCDURLADDRESS values (2, 'ridgeview.example', 0)",
+              "create table ZABCDNOTE (ZCONTACT integer, ZTEXT text)",
+              "insert into ZABCDNOTE values (1, 'Wrote the first\ncompiler.')"]
+    DBInterface.execute(db, sql)
+  end
+  close(db)
+  path
+end
+
+@testset "a contact from the Contacts app" begin
+  Book.FOLDER[], Book.REGION[] = joinpath(dir, "AddressBook"), "au"
+  fake_book(Book.FOLDER[])
+  # The Contacts app's contacts, by name. A group is no contact. A country that's this Mac's is left out.
+  people = Book.people()
+  @test [C.title(c) for c in people] == ["Ada Lovelace", "Alan M Turing", "Grace Hopper", "Ridgeview Homes"]
+  @test C.written(people[3]) == ["Grace Hopper", "role: Rear Admiral", "company: US Navy", "email: grace@navy.example", "mobile: 0400 111 222",
+                                 "work: (02) 6000 0000", "address: 1 Navy Rd, Unit 2, Arlington VA 22201, United States", "note: Wrote the first compiler."]
+  @test C.written(people[4]) == ["Ridgeview Homes", "kind: company", "email: hello@ridgeview.example", "phone: 1300 000 000",
+                                 "address: 18 Lochiel Street, Karabar NSW 2620", "web: ridgeview.example"]
+  # The button beside the corner opens the list under it, with the keyboard in its field
+  u = view(2)
+  at(spot(u, :face, 1)); frames()
+  pull = part(u, :corner, :pull)
+  click(middle(rect(pull))); frames()
+  p = K.contact_picker(u)
+  field = K.contact_picker_field(p)
+  @test K.contact_picking(u) && w.focus === field && pull.on && length(p.rows) == 4 && isempty(p.problem)
+  r, b = rect(p), rect(pull)
+  @test r.top > b.top + b.height && abs((r.left + r.width) - (b.left + b.width)) < 1px
+  @test "Rear Admiral, US Navy" in texts(p.parts[(:row, 3)]) && "hello@ridgeview.example" in texts(p.parts[(:row, 4)])
+  shot("contact-picker.png")
+  # Typed letters find the contacts that have them. Return adds the one that's picked.
+  typed("grace"); frames()
+  @test p.rows == [3] && p.pick == 1
+  key(Keys.enter); frames()
+  @test !K.contact_picking(u) && w.focus === e && block(2)[end-8:end] == ["", C.written(people[3])...]
+  # A click on a row adds its contact too. A company stays a company.
+  at(spot(u, :face, 1)); frames()
+  click(middle(rect(pull))); typed("ridge"); frames()
+  @test p.rows == [4]
+  click(middle(rect(p.parts[(:row, 1)])))
+  @test C.iscompany(u.data[end]) && block(2)[end] == "web: ridgeview.example" && !K.contact_picking(u)
+  # A contact that's in the block already says so, and isn't added again. Esc closes the list.
+  v = view(1)
+  at(spot(v, :face, 1)); frames()
+  click(middle(rect(part(v, :corner, :pull)))); frames()
+  q = K.contact_picker(v)
+  @test C.title(q.people[q.rows[1]]) == "Ada Lovelace" && "In the block" in texts(q.parts[(:row, 1)]) && !("In the block" in texts(q.parts[(:row, 2)]))
+  key(Keys.enter); frames()
+  @test K.contact_picking(v) && length(v.data) == 1
+  key(Keys.down); frames()
+  @test q.pick == 2
+  key(Keys.escape); frames()
+  @test !K.contact_picking(v) && w.focus === e && length(v.data) == 1
+  # With no files of the Contacts app, the list says so
+  Book.FOLDER[] = joinpath(dir, "none")
+  at(spot(v, :face, 1)); frames()
+  click(middle(rect(part(v, :corner, :pull)))); frames()
+  @test K.contact_picking(v) && q.problem == "The Contacts app has no contacts on this Mac." && q.problem in texts(q)
+  shot("contact-picker-none.png")
+  key(Keys.escape); frames()
+  foreach(_ -> K.undo!(e.buf), 1:2); frames()
+  @test block(2)[end] == "phone: (02) 9000 0000" && !K.dirty(e.buf)
+end
+
+@testset "the levels of a block of contacts" begin
+  u = view(2)
+  @test K.own_levels(u) && K.levels(u) == K.CONTACT_LEVELS && K.level(u) == 2
+  @test [K.short_name(l) for l in K.levels(u)] == ["Text", "Contacts"]
+  # The contacts show as cards or as a table: two ways of one level
+  @test K.ways(u, 1) == () && K.ways(u, 2) == K.CONTACT_WAYS && K.way(u, 2) == 1
+  @test [K.short_name(w) for w in K.ways(u, 2)] == ["Cards", "Table"]
+  was = block(2)
+  K.way!(u, 2, 2); frames()
+  @test K.contacts_tabled(u) && K.level(u) == 2 && K.way(u, 2) == 2 && !shows(u, :card, 1) && shows(u, :row, 1) && shows(u, :row, 2)
+  # The block's first line says so, with an empty line after it, so the page shows the table when it opens again
+  @test block(2) == ["show: table"; ""; was]
+  @test length(u.data) == 2 && K.Contacts.title(u.data[1]) == "Analytical Engines"
+  # A column for each kind of detail that a contact has: Analytical Engines has an email, Charles Babbage a phone and a photo
+  @test [c[1] for c in K.contact_columns_shown(u)] == [:name, :email, :phone]
+  said = texts(u)
+  @test all(t -> t in said, ["Name", "Email", "Phone", "Analytical Engines", "Charles Babbage", "hello@example.com"]) && any(startswith("(02) 9000"), said)
+  one, two = rect(part(u, :row, 1)), rect(part(u, :row, 2))
+  @test two.left ≈ one.left && two.top ≈ one.top + one.height && one.width ≈ two.width
+  @test rect(part(u, :cell, 1, :email)).left ≈ rect(part(u, :cell, 2, :email)).left
+  @test sum(c[3] for c in K.contact_columns_shown(u)) <= e.width
+  shot("contact-table.png")
+  # A click on an email opens a new email to it, as on a card
+  empty!(opened)
+  click(middle(rect(part(u, :cell, 1, :email))))
+  @test opened == ["mailto:hello@example.com"]
+  click(middle(rect(part(u, :cell, 2, :name))))
+  @test length(opened) == 1
+  # A contact that comes in while the table shows keeps the line
+  K.add_contacts!(u, [K.Contacts.contact(["Grace Hopper", "role: Admiral"])]); frames()
+  @test block(2)[1] == "show: table" && block(2)[end-1:end] == ["Grace Hopper", "role: Admiral"] && shows(u, :row, 3)
+  @test :role in [c[1] for c in K.contact_columns_shown(u)]
+  K.undo!(e.buf); frames()
+  @test block(2) == ["show: table"; ""; was]
+  # The cards take the line away, with the empty line after it
+  K.way!(u, 2, 1); frames()
+  @test !K.contacts_tabled(u) && K.way(u, 2) == 1 && shows(u, :card, 1) && block(2) == was
+  # The lowest level is the block's lines
+  K.level!(u, 1); frames()
+  @test K.level(u) == 1
+  K.level!(u, 2); frames()
+  @test K.level(u) == 2 && block(2) == was
+  # The ladder beside the block is under the buttons beside its corner, in line with them
+  at(spot(u, :face, 2)); frames()
+  l = e.nodes[:side_ladder]
+  pull = rect(part(u, :corner, :pull))
+  @test l.of === u && rect(l).top >= pull.top + pull.height && abs(rect(l).left - pull.left) < 1px
+  shot("contact-ladder.png")
+  # Open, it has the Cards and the Table side by side on the rung of the contacts, and a click on the Table shows it
+  at(l); sleep(2K.OPENS_IN); frames()
+  @test [K.side_names(u, i) for i in 1:2] == [("Text",), ("Cards", "Table")]
+  shot("contact-ladder-open.png")
+  click(l.rungs[2].tags[2]); frames(4)
+  @test K.contacts_tabled(u) && K.level(u) == 2 && shows(u, :row, 1) && block(2)[1] == "show: table"
+  K.way!(u, 2, 1); frames()
+  # Each change of the way is one step that ⌘Z takes back, and the page is as it was
+  K.undo!(e.buf); frames()
+  @test block(2)[1] == "show: table" && K.contacts_tabled(u)
+  for _ in 1:3 K.undo!(e.buf) end; frames()
+  @test block(2) == was && !K.contacts_tabled(u) && !K.dirty(e.buf)
+end
+
+@testset "the line that says how a block shows" begin
+  C = K.Contacts
+  lines = ["show: table", "", "Ada Lovelace", "address: 12 Example St", "", "Charles Babbage"]
+  @test C.shown_as(lines) == :table && [C.title(c) for c in C.contacts(lines)] == ["Ada Lovelace", "Charles Babbage"]
+  @test C.block_written(C.contacts(lines), :table) == lines
+  @test C.shown_as(["Show: Cards", "Ada"]) == :cards && C.shown_as(["Ada", "show: table"]) == :cards && C.shown_as(String[]) == :cards
+  # Only the first line says it: a later one is a detail of a contact
+  @test length(C.contacts(["Ada", "show: table"])[1].lines) == 2
+  @test C.block_written(C.contacts(["Ada"]), :table) == ["show: table", "", "Ada"]
+  # A place in a block counts the line
+  @test K.block_places(K.ContactView, lines) == [(name="Ada Lovelace", place="12 Example St", line=4)]
 end
 
 @testset "a block with nothing in it takes a name" begin
@@ -602,6 +806,7 @@ end
   drive(w4).at(spot(v, :row, 1, 3)); frames(w4, 2)
   # It has the buttons that copy and that add to Contacts, and none that changes the block
   @test shows(v, :button, (:copy, 1, 3)) && shows(v, :button, (:keep, 1)) && !shows(v, :button, (:more, 1)) && !shows(v, :button, (:new,))
+  @test isempty(K.corner_buttons(v)) && K.corner_column(e4) === nothing
   drive(w4).click(spot(v, :button, (:copy, 1, 3)))
   @test clipboard(w4) == "ada@example.com"
   # An empty block says nothing, and takes no name

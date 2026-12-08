@@ -28,7 +28,7 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
        block_names, block_names_version, block_names_whole, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_close!, evict_blocks!, close_blocks!,
-       block_part!, part!, BlockButton, PlanButton, block_button!, block_look, block_bar, block_note,
+       block_part!, part!, BlockButton, PlanButton, block_button!, CornerButton, corner_button!, corner_buttons, block_look, block_bar, block_note,
        BLOCK_ROUND, block_file, inner_round, css_colour, can_fill, filling, unfill!, full_block, before_fill!, fill_focus, full!, named,
        LAYOUT_AT, WIDE_ROOM, block_widens_itself
 
@@ -36,6 +36,15 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
 
 "Do what the button `action` of the block `v` says, in the window `w`"
 function act! end
+
+"""
+The buttons that the block `v` has beside its top right corner while the mouse
+is over it, each a `CornerButton` that it keeps, like the button of a contact
+block that adds a contact. They're under the button that lets the block be
+wider than the text, when it has that one. See page/corner_buttons.jl.
+"""
+function corner_buttons end
+corner_buttons(_) = ()
 
 "The part of the block `v` that takes the keys, while the block fills the window"
 function keyboard_part end
@@ -408,6 +417,51 @@ onkey(b::BlockButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.quiet = true
   hide_tooltip!(ev.window)
   b.off ? handled : in_latest(act!, b.of, b.action, ev.window)
+end
+
+"""
+A button beside the top right corner of a block, which shows while the mouse
+is over the block: see `corner_buttons`. It looks like the button that makes a
+picture fill the window. A click does `act!(view, action, window)`.
+"""
+@def mutable struct CornerButton <: SemanticUI
+  of::Any = nothing
+  action::Any = :none
+  icon::String = ""
+  tip::String = ""
+  on::Bool = false                            # what it opens shows now: it's lit, and it stays while the mouse is away from the block
+  rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was last drawn, to put its tooltip beside it
+  quiet::Bool = false                         # clicked, so no tooltip until the mouse leaves it
+end
+
+"The button beside the top right corner of the block view `v` that's kept under `key`, with what it does and shows now"
+corner_button!(v, key, action; icon="", tip="", on=false) = begin
+  b = block_part!(() -> CornerButton(of=v), v, (:corner, key))
+  b.action, b.icon, b.tip, b.on = action, icon, tip, on
+  b
+end
+
+describe(b::CornerButton) = begin
+  ishovered(b) || (b.quiet = false)
+  Box(width(FILL_SIDE), height(FILL_SIDE), radius(6px), Alignment.Center, justify=Alignment.Center, name="Button",
+      background(ishovered(b) || b.on ? colours.hover : colours.float), border(1px, :solid, colours.line),
+    Icon(b.icon, size=12px, color=colours.dim))
+end
+
+cursor(::CornerButton) = :hand
+draw(ctx, size, ui::ConcreteRect, b::CornerButton) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
+
+# The tooltip is at the right of the button, so that it covers none of the buttons under it
+onmouse(b::CornerButton, ev::MouseMove) = begin
+  b.quiet || isempty(b.tip) || show_tooltip!(ev.window, tip_label(b.tip), b.rect..., placement=:right, gap=6px)
+  handled
+end
+
+onkey(b::CornerButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::CornerButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
+  b.quiet = true
+  hide_tooltip!(ev.window)
+  in_latest(act!, b.of, b.action, ev.window)
 end
 
 const BLOCK_ROUND = 8px   # how round the corners of a block are, and of a table
