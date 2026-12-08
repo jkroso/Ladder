@@ -1,9 +1,13 @@
-# Record five real Ladder hero demo videos (matching `ladder-hero.mp4` framing & quality).
+# Record six real Ladder hero demo videos (matching `ladder-hero.mp4` framing & quality).
 #
-#     julia -O0 --project=. demos/hero-cases/film.jl
-#     julia -O0 --project=. demos/hero-cases/film.jl dossier rover solar foil-fea hearing
+#     KIP_FROZEN=1 julia -O0 --threads=2,1 --project=. demos/hero-cases/film.jl
+#     KIP_FROZEN=1 julia -O0 --threads=2,1 --project=. demos/hero-cases/film.jl dossier rover solar foil hearing earthworks
+#
+# With FILM_FRAMES=<folder>, each case's frames are kept in <folder>/<name> to look at.
 
 @use "../../main" => K
+@use "github.com/jkroso/Geo.lad/main" => Geo
+@use "github.com/jkroso/Geo.lad/canvas" geo_to_screen zoom_at!
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
@@ -102,14 +106,36 @@ todo_box(r::Recorder, words) = begin
   (K.num(e.origin[1] + seg.x + seg.w / 2), K.num(e.origin[2] + it.top + flow.above + first(flow.lines).high / 2))
 end
 
-"Record a demo by copying `src_dir` to a temp workspace, opening `entry`, running `fn`, and encoding."
+"The scroll at which the top of the part of the page at the line that holds `words` is `y` px from the window's top"
+scroll_for(r::Recorder, words, y) = begin
+  e = r.e
+  K.num(e.origin[2]) + K.num(e.scroll.offset) + K.num(K.item(e, line_of(r, words)).top) - y
+end
+
+"Scroll the page smoothly to `to` px over `seconds`"
+scroll!(r::Recorder, to; seconds=1.2) = begin
+  e = r.e
+  from = K.num(e.scroll.offset)
+  n = max(1, round(Int, seconds * FPS))
+  for k in 1:n
+    e.scroll.offset = px(from + (to - from) * ease(k / n))
+    shoot!(r)
+  end
+  r
+end
+
+"""
+Record a demo by copying `src_dir` to a temp workspace, opening `entry`, running `fn`, and encoding.
+`prepare(work)`, if given, changes the copy in the folder `work` before Ladder opens it.
+"""
 record_case(name::AbstractString, src_dir::AbstractString, entry::AbstractString, fn::Function;
-            zoom=1.05, settle=6, wait_s=0.3, crop="crop=1480:960:100:86", poster_frame=10) = begin
+            zoom=1.05, settle=6, wait_s=0.3, crop="crop=1480:960:100:86", poster_frame=10, prepare=nothing) = begin
   println("Recording $name...")
   dir = realpath(mktempdir(cleanup=true))
   frames = mkpath(joinpath(dir, "frames"))
   work = joinpath(dir, "work")
   cp(src_dir, work; force=true)
+  prepare === nothing || prepare(work)
   target = joinpath(work, entry)
 
   K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -139,6 +165,8 @@ record_case(name::AbstractString, src_dir::AbstractString, entry::AbstractString
   finally
     K.calendar_day[] = was
     close(w)
+    keep = get(ENV, "FILM_FRAMES", "")
+    isempty(keep) || cp(frames, joinpath(keep, name); force=true)
   end
 
   mkpath(OUT_DIR)
@@ -302,12 +330,132 @@ film_dossier() = record_case("dossier", joinpath(HERE, "dossier"), "dossier.md",
   hold!(r, 0.9)
 end; zoom=1.15, settle=6, wait_s=0.2, crop="crop=1480:960:100:86", poster_frame=12)
 
+# 6. Earthworks estimator — up and down the ladder of a survey block, from its map to every floor level and back,
+#    and the quote that the survey feeds (.md with Geo.lad's `geo` block)
+const EARTHWORKS = normpath(joinpath(HERE, "..", "..", "pages", "usage examples", "earthworks-cutfill"))
+
+"""
+Start the copy of the earthworks page at the same floor levels each time, as a drag in Ladder
+changes them in the page itself, and say what to drag in words that stay true while they change
+"""
+earthworks_prepare(work) = begin
+  page = joinpath(work, "estimate.md")
+  text = replace(read(page, String),
+                 r"upper_rl = [0-9.]+m" => "upper_rl = 595.1m",
+                 r"lower_rl = [0-9.]+m" => "lower_rl = 593.2m",
+                 r"drag `[0-9.]+m` or `[0-9.]+m` above" => "drag either floor level above")
+  write(page, text)
+end
+
+"Draw `seconds` of frames as the wall clock goes, for what moves by itself, like the ladder beside a block as it opens"
+live!(r::Recorder, seconds) = (foreach(_ -> (sleep(1 / FPS); shoot!(r)), 1:max(1, round(Int, seconds * FPS))); r)
+
+"The ladder beside the block that the mouse is over, which the window keeps"
+side_ladder(r::Recorder) = r.e.nodes[:side_ladder]
+
+"Take the mouse from the block that it's over onto the small ladder beside it, which opens it"
+open_ladder!(r::Recorder) = begin
+  l = side_ladder(r)
+  glide!(r, middle(rect(l)); seconds=0.5)
+  live!(r, 0.5)
+  l
+end
+
+"Click the row of level `i` of the open ladder beside a block"
+rung!(r::Recorder, i) = (click!(r, middle(rect(side_ladder(r).rungs[i])); seconds=0.35); live!(r, 0.2))
+
+"Where the chart `c` of a pad shows the floor level `z` metres, half way down it"
+chart_at(c, z) = begin
+  b = rect(c)
+  lo, hi = Geo.span(c.pad)
+  (K.num(b.left) + 52 + (z - lo) / (hi - lo) * (K.num(b.width) - 62), K.num(b.top) + K.num(b.height) / 2)
+end
+
+"Where the window shows `word`, `k` characters into it, in the row of a sheet that holds `row`"
+sheet_word(r::Recorder, row, word, k=1) = begin
+  e = r.e
+  i = line_of(r, row)
+  line = e.buf.lines[i]
+  c = length(line, 1, first(findfirst(word, line))) - 1 + k
+  it = K.item(e, i)
+  s = it.content
+  n = findfirst(==(i), s.rows)
+  f, dx = K.cellflow(s, n, findfirst(cell -> cell.lo <= c <= cell.limit, s.cells[n]))
+  l, cx = K.spot(f, c)
+  (K.num(e.origin[1] + K.item_room(e, it)[1] + dx + cx), K.num(e.origin[2] + it.top + K.row_top(s, n) + K.line_top(f, l) + f.lines[l].high / 2))
+end
+
+"""
+Two clicks where the mouse is, which select a word. A frame of the recording takes longer than a
+person's two clicks, so the second click is dated as soon after the first as a person's would be.
+"""
+double_click!(r::Recorder) = (click!(r); r.e.clicked = (time(), r.e.clicked[2], r.e.clicked[3]); click!(r))
+
+film_earthworks() = begin
+  Geo.start(K)
+  record_case("earthworks", EARTHWORKS, "estimate.md", r -> begin
+    e = r.e
+    # The floor levels at the top, the survey's map in the middle, and the volumes under it
+    e.scroll.offset = px(scroll_for(r, "upper_rl =", 60))
+    for _ in 1:4; Base.invokelatest(frame, r.w); end
+    # Zoom the map in on the two house pads
+    v = block_of(r, "geo")
+    c = v.canvas
+    mids = [Geo.feature_centroid(f) for f in c.dataset.features if f.id in ("upper_pad", "lower_pad")]
+    zoom_at!(c, 2.0, geo_to_screen(c, sum(p.lon for p in mids) / 2, sum(p.lat for p in mids) / 2)...)
+    for _ in 1:4; Base.invokelatest(frame, r.w); end
+    at!(r, 720, 165)
+    hold!(r, 0.6)
+    # Over the survey, its ladder shows beside it. Up a level: from the map at one floor level to every floor level.
+    glide!(r, (860, 330); seconds=0.6)
+    hold!(r, 0.2)
+    open_ladder!(r)
+    hold!(r, 0.4)
+    rung!(r, 3)
+    # Each pad's chart: the cut and the fill at every floor level. A drag on the Upper Pad's chart
+    # keeps each level it goes over, in the line at the top of the page.
+    chart = v.parts[(:pad_chart, "upper_pad")]
+    from, to = chart_at(chart, 595.1), chart_at(chart, 593.7)
+    glide!(r, from; seconds=0.6)
+    hold!(r, 0.5)
+    press!(r)
+    # Each step waits in wall time, so that Ladder writes the level and works out the volumes before the
+    # next frame, as it does for a hand that moves at a person's speed
+    n = 24
+    for k in 1:n
+      at!(r, from[1] + (to[1] - from[1]) * ease(k / n), from[2])
+      shoot!(r)
+      sleep(0.2)
+    end
+    hold!(r, 0.3)
+    release!(r)
+    hold!(r, 0.6)
+    # Down to the map: the pads at their new floor level, cut in blue
+    open_ladder!(r)
+    rung!(r, 2)
+    glide!(r, (860, 330); seconds=0.5)
+    hold!(r, 0.6)
+    # The survey's output feeds the quote. Its cut and fill are the first rows of the haulage sheet,
+    # and the truck loads, the costs and the total follow from them.
+    glide!(r, (1040, 470); seconds=0.4)
+    scroll!(r, scroll_for(r, "Soil cut =", 60); seconds=1.4)
+    hold!(r, 0.4)
+    # Two clicks on `hillside_parcel` select it, and the sheet outlines each other row that reads the survey
+    glide!(r, sheet_word(r, "Soil cut =", "hillside_parcel", 4); seconds=0.6)
+    double_click!(r)
+    hold!(r, 0.3)
+    glide!(r, (1050, 300); seconds=0.5)
+    hold!(r, 1.6)
+  end; zoom=1.05, settle=8, wait_s=0.8, crop="crop=1608:1044:36:51", poster_frame=61, prepare=earthworks_prepare)
+end
+
 const CASES = [
-  "dossier" => film_dossier,
-  "rover"   => film_rover,
-  "solar"   => film_solar,
-  "foil"    => film_foil,
-  "hearing" => film_hearing,
+  "dossier"    => film_dossier,
+  "rover"      => film_rover,
+  "solar"      => film_solar,
+  "foil"       => film_foil,
+  "hearing"    => film_hearing,
+  "earthworks" => film_earthworks,
 ]
 
 if abspath(PROGRAM_FILE) == @__FILE__
