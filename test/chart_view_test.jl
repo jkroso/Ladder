@@ -181,18 +181,24 @@ end
   @test block(1) == ["title: Sales and costs"]
 end
 
-@testset "a click on a name over the chart chooses its colour" begin
+@testset "a click on the swatch of a name over the chart chooses its colour" begin
   v = chart(1)
   @test block(1) == ["title: Sales and costs"]
-  p = first(m for m in v.marks if m.kind == :pick && m.colour == 2)
-  spot = (v.box[1] + p.at[1] + 8, v.box[2] + p.at[2] + 9)
+  # A click on the name opens nothing
+  name = first(m for m in v.marks if m.kind == :words && m.text == "Costs")
+  click((v.box[1] + name.at[1] + 12, v.box[2] + name.at[2] - 4))
+  @test !haskey(v.parts, :colours) && !any(q -> q.content isa K.ChartColours, K.popups(w))
+  swatch = first(m for m in v.marks if m.kind == :swatch && m.colour == 2)
+  spot = (v.box[1] + swatch.at[1] + 5, v.box[2] + swatch.at[2] + 5)
   at(spot)
   @test K.cursor(v.parts[:area]) == :hand && any(q -> q.key == :tooltip, K.popups(w))
   click(spot)
   card = v.parts[:colours].content
   @test card isa K.ChartColours && card.name == "Costs" && card.place == 2 && length(card.swatches) == 8
-  # The card is under the name, and the chart's colours are on it
-  @test rect(card) !== nothing && rect(card).top > px(v.box[2] + p.at[2] + p.at[4]) && rect(card.picker) !== nothing
+  # The card is under the swatch and points at its middle, and the chart's colours are on it
+  left, top, wide, tall = v.parts[:colours].anchor
+  @test K.num(left + wide / 2) ≈ spot[1] && K.num(top + tall / 2) ≈ spot[2]
+  @test rect(card) !== nothing && rect(card).top > px(v.box[2] + swatch.at[2] + swatch.at[4]) && rect(card.picker) !== nothing
   @test K.chart_hex(card.picker.color) == K.chart_hex(K.series_colours()[2])
   shot("colours.png")
   # A swatch gives its colour to the column. The line names it, and the bars and the swatch over the chart have it.

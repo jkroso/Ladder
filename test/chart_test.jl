@@ -257,18 +257,26 @@ end
   @test C.paint(C.recoloured(plain, d, :bars, 1, "Sales", nothing), d, :bars) == Dict(1 => "blue", 2 => "blue")
   @test C.paint(C.recoloured(C.chart(["colours: Sales = green, red"]), d, :bars, 1, "Sales", nothing), d, :bars) == Dict(1 => "blue", 2 => "red")
 
-  # A name over the chart, with its swatch, is where a click chooses its colour
+  # The swatch of a name over the chart is where a click chooses its colour. A click on the name does nothing.
   marks = C.plot(d, :bars, 600, 260, measure)
   picks = filter(m -> m.kind == :pick, marks)
   @test [m.colour for m in picks] == [1, 2]
   swatch = first(m for m in marks if m.kind == :swatch && m.colour == 2)
-  @test C.pick_at(marks, swatch.at[1] + 5, swatch.at[2] + 5) === picks[2] && C.pick_at(marks, picks[2].at[1] + 30, picks[2].at[2] + 9) === picks[2]
+  name = first(m for m in marks if m.kind == :words && m.text == "Costs")
+  @test C.pick_at(marks, swatch.at[1] + 5, swatch.at[2] + 5) === picks[2] && C.pick_at(marks, name.at[1] + 10, name.at[2] - 4) === nothing
   @test C.pick_at(marks, 300, 200) === nothing && C.hit(marks, swatch.at[1] + 5, swatch.at[2] + 5) === nothing
-  # So is a row beside a pie, and beside a waffle. Other has no colour of its own to choose.
-  @test [m.colour for m in C.plot(rooms, :pie, 600, 240, measure) if m.kind == :pick] == [2, 1]
+  # The card of colours points at the middle of the swatch
+  middle(m) = (m.at[1] + m.at[3] / 2, m.at[2] + m.at[4] / 2)
+  on_swatches(marks) = all(p -> any(s -> s.kind == :swatch && s.colour == p.colour && all(middle(s) .≈ middle(p)), marks), filter(m -> m.kind == :pick, marks))
+  on_names(marks) = any(m -> m.kind == :words && C.pick_at(marks, m.at[1] + 6, m.at[2] - 4) !== nothing, marks)
+  @test on_swatches(marks) && !on_names(marks)
+  # So is the swatch of a row beside a pie, and beside a waffle. Other has no colour of its own to choose.
+  pie = C.plot(rooms, :pie, 600, 240, measure)
+  @test [m.colour for m in pie if m.kind == :pick] == [2, 1] && on_swatches(pie) && !on_names(pie)
   many = C.data(C.chart(["kind: pie"]), [[string("Part ", k), string(k)] for k in 1:11])
   @test count(m -> m.kind == :pick, C.plot(many, :pie, 600, 240, measure)) == C.SLICES - 1
-  @test [m.colour for m in C.plot(C.data(C.chart(["kind: waffle"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"]], headed=true), :waffle, 600, 300, measure) if m.kind == :pick] == [1, 2]
+  waffle = C.plot(C.data(C.chart(["kind: waffle"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"]], headed=true), :waffle, 600, 300, measure)
+  @test [m.colour for m in waffle if m.kind == :pick] == [1, 2] && on_swatches(waffle) && !on_names(waffle)
   # One column has no names over it, so nothing to click there
   @test !any(m -> m.kind == :pick, C.plot(C.data(C.chart(["show: Sales"]), TABLE, headed=true), :bars, 600, 260, measure))
 
@@ -356,15 +364,18 @@ end
   flat = C.data(C.chart(["kind: treemap"]), [["Room", "Area"], ["Kitchen", "14"], ["Lounge", "22"]], headed=true)
   @test sort(C.colour_names(flat, :treemap)) == sort(C.colour_names(flat, :pie))
 
-  # A sunburst and a doughnut colour the parts of the group that they're open at, and a click on a name beside them
-  # chooses its colour
+  # A sunburst and a doughnut colour the parts of the group that they're open at, and a click on the swatch of a name
+  # beside them chooses its colour
   for kind in (:sunburst, :doughnut)
     d = C.data(C.chart(["kind: $kind"]), regions, headed=true)
     @test C.colour_names(d, kind) == [1 => "North America", 2 => "Europe", 3 => "Asia"]
     @test C.colour_names(d, kind; focus=["Europe"]) == [1 => "Germany", 2 => "France"]
     @test C.paint(C.chart(["colours: France = red"]), d, kind; focus=["Europe"]) == Dict(2 => "red")
     @test isempty(C.paint(C.chart(["colours: France = red"]), d, kind))
-    @test sort([m.colour for m in C.plot(d, kind, 600, 300, measure) if m.kind == :pick]) == [1, 2, 3]
+    marks = C.plot(d, kind, 600, 300, measure)
+    @test sort([m.colour for m in marks if m.kind == :pick]) == [1, 2, 3]
+    @test all(p -> any(s -> s.kind == :swatch && s.colour == p.colour && all(middle(s) .≈ middle(p)), marks), filter(m -> m.kind == :pick, marks))
+    @test !any(m -> m.kind == :words && m.text in ("North America", "Europe", "Asia") && C.pick_at(marks, m.at[1] + 6, m.at[2] - 4) !== nothing, marks)
     @test sort([m.colour for m in C.plot(d, kind, 600, 300, measure; focus=["Europe"]) if m.kind == :pick]) == [1, 2]
   end
 end

@@ -30,16 +30,16 @@
 # is one of the chart's own, by its name in `PALETTE`, or one as CSS writes it.
 # A colour with no name before it goes to the first column that no name takes,
 # so `colours: red, blue` makes the first column red and the second blue. A
-# click on a colour in the names over a chart chooses its colour, and writes
-# this line.
+# click on the swatch of a name over a chart chooses its colour, and writes
+# this line. A click on the name itself doesn't.
 #
 # A heatmap, a ridgeline, a violin chart and a box plot have one colour, with no
 # name: `colours: green`. A click on their key chooses it. A slope chart draws
 # its rows in ink, and the row that went up the most in colour: a colour with no
 # name is that row's, and a row's name gives it a colour of its own. A click on
 # the name of a row chooses it. A treemap, a sunburst and a doughnut colour
-# their parts by name, like `colours: Europe = blue`. A click on a name beside a
-# sunburst or a doughnut chooses its colour. So does a click on the name of a
+# their parts by name, like `colours: Europe = blue`. A click on the swatch of a
+# name beside a sunburst or a doughnut chooses its colour. So does a click on the name of a
 # group of a treemap, or on a box that opens nothing.
 #
 # The numbers come from a table of the page: a table, a spreadsheet or a
@@ -829,7 +829,7 @@ One part of a chart, and where it goes. What `at` holds depends on its kind:
 - `:key`: a row of the list beside a waffle, which the mouse can point at: its left, top, width and height. It draws nothing.
 - `:area`: the quiet fill under a sparkline: `points` is its outline. `at` is the box that it's in.
 - `:spot`: the band of a sparkline that stands for a row, which the mouse can point at: its left, top, width and height. It draws nothing.
-- `:pick`: a place that a click on chooses the colour at the place `colour`: a name over a chart, or beside a pie, a waffle or a sunburst, with the swatch of its colour, the key of a heatmap, a ridgeline, a violin chart or a box plot, the name of a row of a slope chart, or the name of a group of a treemap or a box that opens nothing (`style` `:tile`, whose mouse over it says its number). Its left, top, width and height. It draws nothing.
+- `:pick`: a place that a click on chooses the colour at the place `colour`: the swatch of a name over a chart, or beside a pie, a waffle or a sunburst, but not the name, the key of a heatmap, a ridgeline, a violin chart or a box plot, the name of a row of a slope chart, or the name of a group of a treemap or a box that opens nothing (`style` `:tile`, whose mouse over it says its number). Its left, top, width and height. It draws nothing.
 
 Words with the `tone` `:colour` are in the mark's colour. A `:line` or a `:dot`
 with the style `:after` is pale: the part of a sparkline after the row that
@@ -913,7 +913,7 @@ legend(d::Data, wide::Real, measure) = begin
     w = (j > 0 ? 16.0 : 0.0) + measure(words, 12.0) + 18
     x > 12 && x + w > wide && ((x, y) = (12.0, y + LEGEND_H))
     j > 0 && push!(marks, Mark(:swatch, (x, y + 4, 10, 10), colour=j),
-                       Mark(:pick, (x - 4, y, 16 + measure(words, 12.0) + 8, 18), colour=j))
+                       Mark(:pick, (x - 4, y, 18, 18), colour=j))
     push!(marks, Mark(:words, (x + (j > 0 ? 16 : 0), y + 13, 0, 0), text=words, style=:start, tone=j > 0 ? :ink : :dim, size=12.0))
     x += w
   end
@@ -1057,7 +1057,7 @@ pie(d::Data, wide::Real, tall::Real, measure) = begin
   y = cy - row * length(labels) / 2
   for i in eachindex(values)
     push!(marks, Mark(:swatch, (x, y + 7, 10, 10), colour=hue(i)))
-    hue(i) > 0 && push!(marks, Mark(:pick, (x - 4, y + 3, 16 + measure(named[i], 12.0) + 8, 18), colour=hue(i)))
+    hue(i) > 0 && push!(marks, Mark(:pick, (x - 4, y + 3, 18, 18), colour=hue(i)))
     push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text=named[i], style=:start, tone=:ink, size=12.0))
     sharing && push!(marks, Mark(:words, (right, y + 16, 0, 0), text=shares[i], style=:end, size=12.0))
     y += row
@@ -1797,7 +1797,7 @@ waffle(d::Data, j::Int, wide::Real, tall::Real, measure) = begin
     push!(marks, Mark(:key, (x - 6, y, right - x + 12, KEY_ROW), label=i, series=j))
     named = fit(d.labels[i], room, measure, 12.0)
     push!(marks, Mark(:swatch, (x, middle - 5, 10, 10), colour=k, style=unit_shape(k), label=i, series=j),
-                 Mark(:pick, (x - 4, middle - 9, 18 + measure(named, 12.0) + 8, 18), colour=k))
+                 Mark(:pick, (x - 4, middle - 9, 18, 18), colour=k))
     push!(marks, Mark(:words, (x + 18, middle + 4, 0, 0), text=named, style=:start, tone=:ink, size=12.0, label=i, series=j))
     push!(marks, Mark(:words, (right, middle + 4.5, 0, 0), text=shares[i], style=:end, tone=:strong, size=13.0, label=i, series=j))
     y += KEY_ROW
@@ -2181,7 +2181,7 @@ hit(marks::Vector{Mark}, x::Real, y::Real) = begin
   best
 end
 
-"The name over a chart, or beside a pie or a waffle, that's at `(x, y)`: its `:pick` mark, whose colour a click there chooses. Or nothing."
+"The place at `(x, y)` whose colour a click there chooses, like the swatch of a name over a chart: its `:pick` mark. Or nothing."
 pick_at(marks::Vector{Mark}, x::Real, y::Real) = begin
   for m in marks
     m.kind == :pick && m.at[1] <= x <= m.at[1] + m.at[3] && m.at[2] <= y <= m.at[2] + m.at[4] && return m
@@ -2624,7 +2624,7 @@ sunburst(d::Data, wide::Real, tall::Real, measure; focus=String[], one::Bool=fal
   y = cy - RING_KEY_ROW * (length(key.listed) + !isempty(key.more)) / 2
   for (q, name, share) in zip(key.listed, key.names, key.shares)
     push!(marks, Mark(:swatch, (x, y + 7, 10, 10), colour=q.colour))
-    q.colour > 0 && push!(marks, Mark(:pick, (x - 4, y + 3, 16 + measure(name, 12.0) + 8, 18), colour=q.colour))
+    q.colour > 0 && push!(marks, Mark(:pick, (x - 4, y + 3, 18, 18), colour=q.colour))
     push!(marks, Mark(:words, (x + 16, y + 16, 0, 0), text=name, style=:start, tone=:ink, size=12.0))
     key.sharing && push!(marks, Mark(:words, (x + key.right, y + 16, 0, 0), text=share, style=:end, size=12.0))
     y += RING_KEY_ROW

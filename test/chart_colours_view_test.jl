@@ -118,7 +118,7 @@ end
   close!()
 end
 
-@testset "a click on a name beside a sunburst chooses its colour" begin
+@testset "a click on the swatch of a name beside a sunburst chooses its colour" begin
   v = show_chart(3)
   click(spot(v, pick(v, 3)))
   @test card(v).name == "Asia"

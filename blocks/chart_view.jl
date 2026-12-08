@@ -527,7 +527,7 @@ open_colours!(v::ChartView, k::Integer, w; from=nothing, at=nothing) = begin
   handled
 end
 
-"Where the card `m` points to in the window: the square that it was opened from, or the name over its chart that has its colour. Nothing when that's gone."
+"Where the card `m` points to in the window: the square that it was opened from, or the swatch over its chart that has its colour. Nothing when that's gone."
 colours_aim(m::ChartColours) = begin
   m.from === nothing || return rect(m.from)
   v = m.of
@@ -539,7 +539,7 @@ colours_aim(m::ChartColours) = begin
   (left=px(v.box[1] + m.at[1]), top=px(v.box[2] + m.at[2]), width=px(m.at[3]), height=px(m.at[4]))
 end
 
-"Keep the card of colours of the chart `v` under the name that it was opened from, as the page scrolls"
+"Keep the card of colours of the chart `v` under the swatch that it was opened from, as the page scrolls"
 follow_colours!(v::ChartView) = begin
   p = get(v.parts, :colours, nothing)
   p === nothing && return
@@ -712,7 +712,7 @@ end
 
 cursor(::ChartView) = :arrow
 # Over a group of a treemap or a sunburst, or a name over it that goes back out, the mouse is a hand: a click opens it.
-# So it is over a name over the chart, or beside a pie or a waffle: a click chooses its colour.
+# So it is over the swatch of a name over the chart, or beside a pie or a waffle: a click chooses its colour.
 cursor(a::PlotArea) = begin
   v = a.of
   w = window_of(v)
@@ -960,7 +960,7 @@ end
 onmouse(a::PlotArea, ev::MouseMove) = begin
   v = a.of
   m = Charts.hit(v.marks, num(ev.position[1]) - v.box[1], num(ev.position[2]) - v.box[2])
-  # A name over the chart, or a key, says what a click on it does. A box of a treemap says its number.
+  # The swatch of a name over the chart, or a key, says what a click on it does. A box of a treemap says its number.
   p = pick_under_mouse(v, ev.window)
   if p !== nothing && (m === nothing || p.style != :tile)
     title = colour_name(v, p.colour)
@@ -991,7 +991,7 @@ group_under_mouse(v::ChartView, w) = Charts.opens(v.marks, num(w.mouse[1]) - v.b
 # The window sends the release to the node that has the keyboard, so the chart takes the keyboard while the button is down.
 onkey(a::PlotArea, ev::KeyPress{Keys.mouse_left}) = begin
   v = a.of
-  # A click on a name over the chart, or on a key or a box that opens nothing, opens the card of its colours, when the
+  # A click on the swatch of a name over the chart, or on a key or a box that opens nothing, opens the card of its colours, when the
   # mouse button comes up over it. The name of a group of a treemap chooses its colour, and the rest of its box opens it.
   p = unmodified(ev) ? pick_under_mouse(v, ev.window) : nothing
   if p !== nothing
