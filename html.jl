@@ -18,7 +18,7 @@
 
 @use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget
 @use "./blocks/math" mathml
-@use "./html_runtime" RawHtml with_html_ctx need! runtime_css runtime_js
+@use "./html_runtime" RawHtml with_html_ctx need! runtime_css runtime_js with_widened
 
 "`s` with the characters that mean something in HTML written as their names"
 escape(s::AbstractString) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
@@ -210,7 +210,8 @@ img, video { max-width: 100%; }
 video { display: block; max-height: 70vh; }
 .ld-block { margin: 1.5em 0; border: 1px solid var(--ld-line); border-radius: 8px; background: var(--ld-surface); overflow: hidden; font: 13px/1.45 var(--ld-sans); }
 .ld-block-bar { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; background: var(--ld-block); font-weight: 600; }
-.ld-block > svg { display: block; width: 100%; height: auto; }
+.ld-block > svg, .ld-at > svg { display: block; width: 100%; height: auto; }
+.ld-at { display: none; }
 .ld-widen { display: flex; justify-content: center; margin: 1.5em 0; }
 .ld-widen > * { flex: none; box-sizing: border-box; width: max-content; min-width: 100%; max-width: calc(100vw - 48px); margin-top: 0; margin-bottom: 0; }
 .ld-widen > img, .ld-widen > video { min-width: 0; }
@@ -261,7 +262,8 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
   # up to the width of the window, with its middle at the middle of the text. A part in a column stays in its
   # column. A part that widens by its own rules, as a sheet does, has the class ld-wide on its first tag.
   in_column(i) = any(from <= i <= to for group in columns for (from, to, _) in group)
-  widen(i, made) = i > 1 && strip(lines[i-1]) == WIDE_LINE && !in_column(i) && !occursin(r"^<\w+ class=\"[^\"]*\bld-wide\b", made) ?
+  marked(i) = i > 1 && strip(lines[i-1]) == WIDE_LINE && !in_column(i)
+  widen(i, made) = marked(i) && !occursin(r"^<\w+ class=\"[^\"]*\bld-wide\b", made) ?
     "<div class=\"ld-widen\">\n$made\n</div>" : made
   i, n = 1, length(lines)
   while i <= n
@@ -280,7 +282,7 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
       cover === nothing || println(out, "<img class=\"cover\" src=\"", escape(replace(cover, " " => "%20")), "\" alt=\"\">")
       if !(line.lang in (MATTER, TOML_MATTER, COMMENT))
         tex = line.lang == MATH && kinds[t].kind == Kind.fence ? join(lines[i+1:t-1], "\n") : ""
-        made = isempty(strip(tex)) ? block(line.lang, i, t) : mathml(tex, display=true)
+        made = isempty(strip(tex)) ? with_widened(() -> block(line.lang, i, t), marked(i)) : mathml(tex, display=true)
         if made === nothing
           lang = isempty(line.lang) ? "" : " class=\"language-$(escape(line.lang))\""
           println(out, "<pre><code", lang, ">", escape(join(lines[i+1:(kinds[t].kind == Kind.fence ? t - 1 : t)], "\n")), "</code></pre>")
@@ -344,7 +346,7 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
       continue
     elseif k == Kind.paragraph
       m = match(NOTE, text)
-      made = m === nothing ? file(text) : nothing   # a line that holds only a file can show as something else
+      made = m === nothing ? with_widened(() -> file(text), marked(i)) : nothing   # a line that holds only a file can show as something else
       made === nothing || (println(out, widen(i, made)); i += 1; continue)
       body = m === nothing ? inline(d, text) : ""
       # A line that holds only a picture can be wide too

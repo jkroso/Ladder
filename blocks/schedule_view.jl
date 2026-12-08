@@ -25,7 +25,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor MouseScroll Pinch with_clip onpinch TextInput Icon click_starts! click_ends!
 @use "../files/transcribe" finished
 @use "../html" escape
-@use "../html_runtime" need!
+@use "../html_runtime" need! stepped
 @use "../html_icons" icon_svg
 @use "../markdown" words
 @use "./sheet" parts
@@ -1114,29 +1114,34 @@ block_html(e, v::ScheduleView) = begin
   ks = kinds(b)
   # What the page's HTML calls a task's to-do item: the words of its line, with their marks
   todo(t) = 1 <= t.todo.line <= length(b.lines) ? String(strip(chop(b.lines[t.todo.line], head=ks[t.todo.line].prefix, tail=0))) : t.todo.name
-  wide = num(e.widest) - 2   # as wide as the page's text gets, less the card's line of 1px down each side
-  names = min(num(NAMES_W), round(wide * 0.36))
-  # The days are drawn as they are in the page when the schedule shows every task. The view is left as it was.
-  was = (v.box, v.zoom, v.at, v.full)
-  v.box, v.full = (0.0, 0.0, wide - names, DATES_H + TASK_H * length(ts)), false
-  picture = try
-    fit!(v)
-    days_svg(e, v, todo)
-  finally
-    v.box, v.zoom, v.at, v.full = was
-  end
   rows = map(ts) do t
     done = finished(e, t)
     indent = 12 + 14 * min(t.todo.level ÷ 2, 4)
     "<div class=\"ld-sch-task$(done ? " done" : "")\" data-todo=\"$(escape(todo(t)))\" style=\"padding-left: $(indent)px\" title=\"$(escape(t.todo.name))\">" *
     "$(icon_svg("check", 14))<span>$(escape(t.todo.name))</span></div>"
   end
+  # The names and the days for a card that is `wide` inside its lines
+  body(wide) = begin
+    names = min(num(NAMES_W), round(wide * 0.36))
+    # The days are drawn as they are in the page when the schedule shows every task. The view is left as it was.
+    was = (v.box, v.zoom, v.at, v.full)
+    v.box, v.full = (0.0, 0.0, wide - names, DATES_H + TASK_H * length(ts)), false
+    picture = try
+      fit!(v)
+      days_svg(e, v, todo)
+    finally
+      v.box, v.zoom, v.at, v.full = was
+    end
+    "<div class=\"ld-sch-body\">\n<div class=\"ld-sch-names\" style=\"width: $(svg_num(names))px\"><div class=\"ld-sch-head\">Task</div>\n" * join(rows, "\n") * "\n</div>\n" *
+    "<div class=\"ld-sch-days\">$picture</div>\n</div>"
+  end
   need!(:schedule)
+  # As wide as the page's text gets, less the card's line of 1px down each side. A schedule with the line %%wide%%
+  # over it is drawn for wider windows too: see `stepped`.
   "<div class=\"ld-block ld-schedule\">\n" *
   "<div class=\"ld-block-bar\">$(icon_svg("calendar-event", 14))<span>Starts $(escape(Schedules.long(Schedules.origin(v.data))))</span>" *
   "<span class=\"ld-rule\"></span><span>$(v.data.weekends ? "Every day" : "Weekdays")</span></div>\n" *
-  "<div class=\"ld-sch-body\">\n<div class=\"ld-sch-names\" style=\"width: $(svg_num(names))px\"><div class=\"ld-sch-head\">Task</div>\n" * join(rows, "\n") * "\n</div>\n" *
-  "<div class=\"ld-sch-days\">$picture</div>\n</div>\n</div>"
+  stepped(body, num(e.widest) - 2) * "\n</div>"
 end
 
 BLOCKS[SCHEDULE] = ScheduleView

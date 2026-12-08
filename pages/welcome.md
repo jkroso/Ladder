@@ -144,7 +144,9 @@ Click a cell and type. Tab goes to the next cell and Return goes down a row. Bot
 
 A table is as wide as the page. When a table has too many words for that width, hold the mouse over it, and a button shows beside its top right corner. Click the button, and the table gets wider than the page, into the room at each side of it, as far as the window has room. Make the window wider, and the table gets as much of the new room as its columns need. Ladder writes a line `%%wide%%` just above the table, which doesn't show in the page. Click the button again to make the table as wide as the page.
 
-A `filter`, `load` or `query` block and a `board` have the same button beside their top right corner. A filter's table then gets as wide as its columns need. A board's columns each get up to 320 pixels wide.
+A `filter`, `load` or `query` block, a `board`, a `chart` and a `schedule` have the same button beside their top right corner. A filter's table then gets as wide as its columns need. A board's columns each get up to 320 pixels wide. A chart and a schedule take all the room that the window has.
+
+A page saved as HTML keeps these parts wide. A browser shows each as wide as its window has room for.
 
 ## Tables from a file
 

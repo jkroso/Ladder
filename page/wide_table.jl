@@ -11,10 +11,11 @@
 # model, a video, a sketch or a board, can be wider than the text in the same
 # way: see `widen_part`. Its button is under the one that makes it fill the window.
 #
-# A filter block, a load block, a query block and a board have the line and the
-# button too, and the button is beside the block's top right corner, as a
-# table's is: see `wide_live`. A filter's table is then as wide as its columns
-# need, and a board's columns are each up to BOARD_COLUMN wide.
+# A filter block, a load block, a query block, a board, a chart and a schedule
+# have the line and the button too, and the button is beside the block's top
+# right corner, as a table's is: see `wide_live`. A filter's table is then as
+# wide as its columns need, and a board's columns are each up to BOARD_COLUMN
+# wide. A chart and a schedule take all the room that the window has.
 #
 # A sheet has the same line and the same button. With the line, its names go in
 # the margin at the left of the text: see `sheetgrid`.
@@ -34,6 +35,7 @@
 @use "./slides_view" slideshow
 @use "../blocks/filter_view" filter_need
 @use "../blocks/board_view" BoardView board_need
+@use "../blocks/schedule_view" ScheduleView
 @use "./page_layout" table_room sheet_page widest
 
 export WideButton, wide_over, wide_table, toggle_wide!, wide_tip
@@ -47,12 +49,13 @@ end
 """
 True when `node`, a part that a block of the page shows, has the button beside
 its top right corner, as a table has: a filter block, a load block, a query
-block or a board. A part that can fill the window has its button under the one
-that does that: see `wide_button`.
+block, a board, a chart or a schedule. A part that can fill the window has its
+button under the one that does that: see `wide_button`.
 """
-wide_live(node) = node isa Union{FilterView,BoardView}
+wide_live(node) = node isa Union{FilterView,BoardView,ChartView,ScheduleView}
 
-# How wide each can be: a filter as wide as its table's columns need, and a board as wide as its columns are at most
+# How wide each can be: a filter as wide as its table's columns need, and a board as wide as its columns are at most.
+# A chart and a schedule take all the room, as `widest` says of any other part.
 widest(v::FilterView, room) = min(room, filter_need(v))
 widest(v::BoardView, room) = min(room, board_need(v))
 
@@ -211,12 +214,15 @@ part_name(f::Fillable) = begin
   x isa STLViewer ? "model" : x isa WorldView ? "3D world" : x isa VideoPlayer ? "video" : "view"
 end
 
+"What the button beside the block `node` makes wider, in a word, for its tooltip"
+live_name(node) = node isa BoardView ? "board" : node isa ChartView ? "chart" : node isa ScheduleView ? "schedule" : "table"
+
 "What a click on `b` does, for its tooltip"
 wide_tip(b::WideButton) = begin
   e = editor(b)
   k = findfirst(it -> it.first == b.first, e.layout)
   x = k === nothing ? nothing : e.layout[k].content
-  name = b.parent isa Fillable ? part_name(b.parent) : x isa Sheet ? "sheet" : x isa Live && x.node isa BoardView ? "board" : "table"
+  name = b.parent isa Fillable ? part_name(b.parent) : x isa Sheet ? "sheet" : x isa Live ? live_name(x.node) : "table"
   widened(e.buf, b.first) ? "Force the $name to fit the page" : "Let the $name expand"
 end
 

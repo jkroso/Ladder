@@ -148,6 +148,55 @@ end
   shot(w, "wide board")
 end
 
+const DRAWN = """
+# Costs
+
+| Month | Cut | Fill |
+| --- | ---: | ---: |
+| Jan | 120 | 30 |
+| Feb | 180 | 45 |
+
+```chart
+from: Costs
+kind: bars
+```
+
+- [ ] Peg out the site
+- [ ] Cut the pads
+
+```schedule
+```
+
+The end.
+"""
+
+@testset "a chart and a schedule have the button, and take all the room beside the text" begin
+  for (lang, type, name) in (("chart", K.ChartView, "chart"), ("schedule", K.ScheduleView, "schedule"))
+    e, w = window(DRAWN; name="$lang.md")
+    i = line(e, "```$lang")
+    it = K.item(e, i)
+    v = it.content.node
+    @test v isa type && it.content.left == 0px
+    at(w, over(e, i))
+    found = K.wide_table(e)
+    @test found !== nothing && found[1].first == i
+    @test K.wide_tip(wide_button(e)) == "Let the $name expand"
+    click(w, wide_button(e))
+    @test e.buf.lines[i] == "%%wide%%" && e.buf.lines[i+1] == "```$lang"
+    it = K.item(e, i + 1)
+    @test it.content.left < -100px
+    @test isapprox(K.num(across(e, it)), K.num(K.table_room(e)), atol=0.5)
+    frames(w)
+    @test isapprox(K.num(rect(v).width), K.num(across(e, it)), atol=1)
+    @test K.wide_tip(wide_button(e)) == "Force the $name to fit the page"
+    shot(w, "wide $lang")
+    # A second click makes it as wide as the text again
+    at(w, over(e, i + 1))
+    click(w, wide_button(e))
+    @test e.buf.lines[i] == "```$lang" && K.item(e, i).content.left == 0px
+  end
+end
+
 @testset "a page that's as wide as the window has no room, so no button" begin
   e, w = window(PAGE; size=(800px, 1200px), name="narrow.md")
   @test K.table_room(e) <= e.width + 0.5px

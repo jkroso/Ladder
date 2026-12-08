@@ -10,7 +10,7 @@
 @use "./html_js_ui" UI_CSS UI_JS
 
 export HtmlContext, RawHtml, current_html_ctx, with_html_ctx, need!, next_id!,
-       json_safe, json_script, wrap_live, data_table, style!, runtime_css, runtime_js,
+       json_safe, json_script, wrap_live, data_table, style!, stepped, with_widened, wide_widths, runtime_css, runtime_js,
        RUNTIME_CSS, RUNTIME_JS, register_table_id!
 
 "HTML that `html.jl` inserts verbatim for an inline live value instead of escaping as text"
@@ -43,6 +43,52 @@ with_html_ctx(f) = begin
   finally
     CURRENT_HTML_CTX[] = prev
   end
+end
+
+# --- a drawing that can be wider than the text ---------------------------------------------------
+#
+# Julia draws a chart or a schedule for one width, and a browser can only
+# stretch that picture, which makes its words bigger. So a part with the line
+# %%wide%% over it is drawn more than once: for the width of the page's text,
+# and for each width that is WIDE_STEP more, up to WIDE_MOST. The page shows the
+# widest drawing that its window has room for, and hides the others.
+
+"True while the part that is being written has the line %%wide%% over it and is in no column, so it can be wider than the page's text"
+const WIDENED = Ref(false)
+
+"Run `f` as the writer of a part that can be wider than the page's text when `wide` is true"
+with_widened(f, wide::Bool) = begin
+  was = WIDENED[]
+  WIDENED[] = wide
+  try f() finally WIDENED[] = was end
+end
+
+"How much wider each drawing of a wide part is than the one before it, and how wide the widest is at least, in pixels"
+const WIDE_STEP = 160
+const WIDE_MOST = 1900
+"The room that a wide part leaves at the two sides of the window, and the lines down the two sides of its card, in pixels"
+const WIDE_EDGE = 48 + 2
+
+"The widths that a part is drawn at when it can be wider than the page's text, from `text`, the width that it has in the text"
+wide_widths(text::Real) = WIDENED[] ? collect(text:WIDE_STEP:max(text, WIDE_MOST)) : [text]
+
+"""
+The HTML of a part that Julia draws for a width: `draw(w)` is the part for the
+width `w`, and `text` is the width that it has in the page's text. A part that
+can be wider than the text is drawn at each of `wide_widths(text)`, and the
+page shows the widest one that the window has room for.
+"""
+stepped(draw, text::Real) = begin
+  ws = wide_widths(text)
+  length(ws) == 1 && return draw(text)
+  name(w) = replace(string(isinteger(w) ? Int(w) : w), "." => "_")
+  parts = map(enumerate(ws)) do (k, w)
+    from = k == 1 ? "" : "(min-width: $(ceil(Int, w + WIDE_EDGE))px)"
+    to = k == length(ws) ? "" : "(max-width: $(ceil(Int, ws[k+1] + WIDE_EDGE) - 0.02)px)"
+    style!("@media $(join(filter(!isempty, [from, to]), " and ")) { .ld-at-$(name(w)) { display: block; } }")
+    "<div class=\"ld-at ld-at-$(name(w))\">\n$(draw(w))\n</div>"
+  end
+  join(parts, "\n")
 end
 
 "Record that the exported page needs runtime module(s) `syms`"

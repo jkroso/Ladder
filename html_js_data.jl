@@ -792,13 +792,14 @@ const JS_SCHEDULE = raw"""
   const L = window.Ladder;
   const days = s => { const p = s.split("-").map(Number); return Math.round(Date.UTC(p[0], p[1] - 1, p[2]) / 86400000); };
   const boot = () => document.querySelectorAll(".ld-schedule").forEach(el => {
-    const svg = el.querySelector(".ld-sch-days svg"), mark = svg && svg.querySelector(".today[data-today]");
-    if (mark) {
+    el.querySelectorAll(".ld-sch-days svg").forEach(svg => {
+      const mark = svg.querySelector(".today[data-today]");
+      if (!mark) return;
       const now = new Date(), today = Math.round(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
       const by = (today - days(mark.dataset.today)) * parseFloat(svg.dataset.day);
       const x = (days(mark.dataset.today) - days(svg.dataset.zero) - parseFloat(svg.dataset.at) + 0.5) * parseFloat(svg.dataset.day) + by;
       if (by !== 0) { mark.setAttribute("transform", "translate(" + by + " 0)"); mark.setAttribute("display", x >= 0 && x <= svg.viewBox.baseVal.width ? "inline" : "none"); }
-    }
+    });
     L.on("todo", ev => {
       if (typeof ev.state.done !== "boolean") return;
       el.querySelectorAll("[data-todo]").forEach(part => { if (L.norm(part.dataset.todo) === ev.key) part.classList.toggle("done", ev.state.done); });

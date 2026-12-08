@@ -320,6 +320,28 @@ end
   cols = html(["%%wide%%", "| A | B |", "| --- | --- |", "| 1 | 2 |"], columns=[[(1, 4, 1.0)]])
   @test !occursin("class=\"ld-widen\"", cols)
 
+  # Julia draws a chart and a schedule for one width, so each with the line over it is drawn for the text's width
+  # and for wider windows too, 160px apart. The page shows one drawing: the widest that its window has room for.
+  drawn = joinpath(out_dir, "drawn.md")
+  parts(mark) = "# Costs\n\n| Month | Cut |\n| --- | ---: |\n| Jan | 120 |\n| Feb | 180 |\n\n$(mark)```chart\nfrom: Costs\nkind: bars\n```\n\n" *
+                "- [ ] Peg out the site\n- [ ] Cut the pads\n\n$(mark)```schedule\n```\n"
+  write(drawn, parts("%%wide%%\n"))
+  out = export_page(drawn)
+  @test count("<div class=\"ld-widen\">\n<div class=\"ld-block ld-chart\">", out) == 1 && count("<div class=\"ld-widen\">\n<div class=\"ld-block ld-schedule\">", out) == 1
+  # Each of the two has 8 drawings, from the 778px inside a card as wide as the text to 1898px
+  @test count("<div class=\"ld-at ld-at-778\">", out) == 2 && count("<div class=\"ld-at ld-at-938\">", out) == 2 && count("<div class=\"ld-at ld-at-1898\">", out) == 2
+  @test count("<div class=\"ld-at ", out) == 16 && count("<div class=\"ld-sch-days\">", out) == 8
+  @test occursin(r"<div class=\"ld-at ld-at-938\">\n<svg [^>]*viewBox=\"0 0 938 ", out)
+  # A drawing shows from the width of window that has room for it, to where the next one has room
+  @test occursin(".ld-at { display: none; }", out)
+  @test occursin("@media (max-width: 987.98px) { .ld-at-778 { display: block; } }", out)
+  @test occursin("@media (min-width: 988px) and (max-width: 1147.98px) { .ld-at-938 { display: block; } }", out)
+  @test occursin("@media (min-width: 1948px) { .ld-at-1898 { display: block; } }", out)
+  # With no line over them, each is drawn once
+  write(drawn, parts(""))
+  out = export_page(drawn)
+  @test !occursin("<div class=\"ld-at ", out) && !occursin("@media (max-width: 987.98px)", out) && count("<div class=\"ld-sch-days\">", out) == 1
+
   # A wide sheet has its names in the margin at the left of the text and its results past its right edge, as in the
   # editor. `--names` is the length of its longest name. Its results go out from the width of window that has room
   # for the longest of them, here the 4 letters of 25m².
