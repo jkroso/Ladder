@@ -745,7 +745,7 @@ The first time, the page says how long SolidCraft has taken. A small part takes 
 
 ## OpenSCAD models
 
-OpenSCAD makes a 3D model from code. A code block in the language `scad` holds such code, and shows the model that it makes. A `view` block shows a `.scad` file in the same way. Ladder runs OpenSCAD to make the model, so this needs OpenSCAD on your Mac. Install it from openscad.org, or with `brew install --cask openscad`.
+OpenSCAD makes a 3D model from code. A code block in the language `scad` holds such code, and shows the model that it makes. A `view` block shows a `.scad` file in the same way. Ladder runs OpenSCAD to make the model, so this needs OpenSCAD on your Mac. Install it from openscad.org, or with `brew install --cask openscad@snapshot`.
 
 ```scad
 /* [Box] */

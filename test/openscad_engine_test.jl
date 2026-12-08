@@ -251,7 +251,7 @@ try
     write(scad, "cube(10);\n")
     res = compile_state("missing"; path=scad)
     @test !res.compiling && isempty(res.output)
-    @test occursin("brew install --cask openscad", res.problem)
+    @test occursin("brew install --cask openscad@snapshot", res.problem)
     @test occursin("openscad.org", res.problem)
 
     # Mock with Manifold support

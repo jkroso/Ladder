@@ -65,7 +65,7 @@ const MOST_CACHED = 200
 const AT_ONCE = 2
 
 const MISSING_PROGRAM_MSG =
-  "Ladder renders OpenSCAD files with OpenSCAD, which isn't on this Mac. Install it with `brew install --cask openscad` or from openscad.org."
+  "Ladder renders OpenSCAD files with OpenSCAD, which isn't on this Mac. Install it with `brew install --cask openscad@snapshot` or from openscad.org."
 
 const FORMAT_FLAGS = Dict{Symbol,String}(
   :threemf => "3mf",
