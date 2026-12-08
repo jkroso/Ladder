@@ -1,0 +1,15 @@
+Part,Subsystem,Supplier,Mass_g,Unit_USD,Lead_Days,Status
+CNC 7075-T6 Yoke Frame,Structure,Apex Precision CNC,142,118,18,RFQ Sent
+Carbon Camera Cradle Tray,Structure,AeroPly Composites,58,64,21,Quoted
+Yaw Brushless Motor 4008,Actuation,T-Motor,84,52,16,Approved
+Pitch Brushless Motor 2805 (x2),Actuation,T-Motor,92,76,16,Approved
+Slip Ring 12-Channel Gold,Wiring,Moflon Tech,24,41,24,At Risk
+IMU Board ICM-42688-P,Avionics,DigiKey,8,19,4,In Stock
+FOC Gimbal Controller PCB,Avionics,JLCPCB Assembly,18,34,12,Approved
+6802-2RS Hybrid Ceramic Bearings (x4),Structure,Boca Bearing,32,28,7,In Stock
+Silicone Isolation Dampers (x4),Mounting,VibrationStop,26,14,5,In Stock
+Top Airframe Adapter Plate,Mounting,Apex Precision CNC,44,36,18,RFQ Sent
+Optical Lens Retention Ring,Structure,Apex Precision CNC,22,29,18,RFQ Sent
+Micro-Coax SDI Harness,Wiring,Cicoil,16,38,15,Quoted
+Ti-6Al-4V M3 Fastener Kit,Mounting,McMaster-Carr,14,22,3,In Stock
+Hard Anodise Finish (Black Type III),Structure,Apex Precision CNC,4,18,5,Quoted

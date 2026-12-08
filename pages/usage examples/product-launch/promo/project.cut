@@ -1,0 +1,57 @@
+# Relay v2 — Launch Teaser Cut
+# Open this folder in Ladder to edit visually, or press ⌘E on project.cut to edit as text.
+
+size: 1280x720
+fps: 24
+bg: #0b1120
+work: 0:00..0:15.00
+
+marker 0:00 #60a5fa "Hook"
+marker 0:05 #34d399 "Live Metrics"
+marker 0:10 #a78bfa "Sync Pipeline"
+
+clip hero-intro
+  image: clips/intro.png
+  track: v1
+  at: 0:00 for 5.0s
+  fit: cover
+
+clip live-metrics
+  image: clips/dashboard.png
+  track: v1
+  at: 0:05 for 5.0s
+  fit: cover
+
+clip sync-flow
+  image: clips/workflow.png
+  track: v1
+  at: 0:10 for 5.0s
+  fit: cover
+
+clip badge-speed
+  text: "14 ms P99 GLOBAL SYNC"
+  track: v2
+  at: 0:05.30 for 4.4s
+  pos: top-right
+  size: 24
+  weight: 700
+  color: #f8fafc
+  bg: #1d4ed8ee
+
+clip captions
+  captions: bottom
+  track: v3
+  at: 0:00
+  size: 28
+  color: #ffffff
+  bg: #0b1120d8
+    0:00.40..0:04.60 | Relay v2 brings offline-first sync to distributed teams.
+    0:05.40..0:09.60 | 14 millisecond median replication across every region.
+    0:10.40..0:14.60 | Available December 15 — try the instant sandbox.
+
+clip music-bed
+  audio: audio/bed.m4a
+  track: a1
+  at: 0:00
+  cut: 0:00..0:15.00
+  gain: -16dB

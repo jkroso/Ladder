@@ -1,0 +1,41 @@
+size: 1200x750
+bg: #0f172a
+
+layer backdrop
+  fill: linear 135deg #0f172a #312e81
+
+layer art
+  image: assets/harbour.png
+  fit: cover
+  pos: 68, 56
+  size: 1064x638
+  radius: 18
+  shadow: 0, 20, 40, #00000066
+
+layer tone
+  adjust:
+    contrast: 1.06
+    warmth: 0.12
+    vignette: 0.18
+
+layer title
+  text: "Harbour Lights Night Market"
+  at: 108, 524
+  font: Helvetica Neue
+  size: 38
+  weight: 700
+  color: #fef3c7
+  bg: #0f172ad8
+  padding: 12, 22
+  radius: 12
+
+layer details
+  text: "Sat 19 Dec · 5 pm – 10 pm · Honeysuckle Promenade"
+  at: 108, 598
+  font: Helvetica Neue
+  size: 22
+  weight: 500
+  color: #ffffff
+  bg: #9a3412dd
+  padding: 10, 18
+  radius: 10

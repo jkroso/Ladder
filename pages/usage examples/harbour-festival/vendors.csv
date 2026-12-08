@@ -1,0 +1,13 @@
+Stall,Zone,Category,Power_kW,Fee_AUD,Paid,Cert_Status
+Harbour Dumpling Bar,Food Row,Food,4.2,480,Yes,Verified
+Woodfire Pizza Truck,Food Row,Food,6.5,560,Yes,Verified
+Hunter Gelato Cart,Food Row,Dessert,2.4,390,Yes,Verified
+Smokehouse Bao Co,Food Row,Food,5.0,480,No,Pending
+Kombucha Taproom,Food Row,Drinks,1.8,360,Yes,Verified
+Chai & Spice Tent,Food Row,Drinks,2.8,360,No,Verified
+Saltwater Ceramics,Craft Lane,Craft,0.4,240,Yes,Verified
+Driftwood Prints,Craft Lane,Craft,0.4,240,Yes,Verified
+Lantern Press Books,Craft Lane,Craft,0.6,240,Yes,Verified
+Coastal Candle Studio,Craft Lane,Craft,0.4,240,No,Pending
+Harbour Vinyl Collective,Craft Lane,Music,1.2,290,Yes,Verified
+Night Market Info Booth,Promenade,Ops,1.5,0,Yes,Verified

@@ -1,0 +1,25 @@
+# Relay v2 — Launch Funnel & Sync Architecture
+direction: right
+
+title: Relay v2 Launch Pipeline {shape: text; near: top-center; style.font-size: 20; style.bold: true}
+
+channels: Acquisition {
+  ph: Product Hunt {shape: rectangle}
+  docs: Docs & Changelog {shape: rectangle}
+  webinar: Partner Webinar {shape: rectangle}
+}
+
+onboarding: Live Activation {
+  signup: Instant Sandbox {shape: hexagon}
+  edge: Global Sync Edge {shape: cloud}
+  merge: Conflict-Free CRDT {shape: cylinder}
+  signup -> edge: 14 ms sync
+  edge -> merge: persist
+}
+
+team: Paid Workspace {shape: person}
+
+channels.ph -> onboarding.signup: landing page
+channels.docs -> onboarding.signup: quickstart
+channels.webinar -> onboarding.signup: demo link
+onboarding.merge -> team: team upgrade

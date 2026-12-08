@@ -1,0 +1,56 @@
+From: Hannah Cho <hannah@apexprecision.example>
+To: Liam Patel <liam@kestrel-uav.example>
+Subject: Re: RFQ #MK4-09 — 7075-T6 Gimbal Yoke (25 units EVT)
+Date: Mon, 07 Dec 2026 14:22:10 +1100
+Message-ID: <mk4-rfq-09-reply@apexprecision.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="apex-boundary-01"
+
+--apex-boundary-01
+Content-Type: text/plain; charset="utf-8"
+
+Hi Liam,
+
+Thanks for sending through the updated Rev C yoke model with the 12 mm corner gussets.
+We can hold +-0.015 mm on the 24.00 mm pitch bearing bores and +-0.025 mm flatness across
+the top damper plate.
+
+EVT Batch Pricing (25 units, 7075-T6 + Type III black anodise):
+- CNC Yoke Frame: $118 USD/unit (18 calendar days)
+- Top Airframe Adapter Plate: $36 USD/unit (ships with yoke)
+- Lens Retention Ring: $29 USD/unit (ships with yoke)
+
+If you release the PO by Wednesday 10 Dec, we can ship first-article CMM reports on 19 Dec
+and full EVT batch by 28 Dec.
+
+Best,
+Hannah Cho
+Senior Applications Engineer | Apex Precision CNC
+
+--apex-boundary-01
+Content-Type: text/html; charset="utf-8"
+
+<html>
+<body style="font-family: -apple-system, Helvetica Neue, sans-serif; color: #1e293b; line-height: 1.5; max-width: 640px;">
+  <p>Hi Liam,</p>
+  <p>Thanks for sending through the updated <strong>Rev C yoke model</strong> with the 12 mm corner gussets. We can hold <code>&plusmn;0.015 mm</code> on the 24.00 mm pitch bearing bores and <code>&plusmn;0.025 mm</code> flatness across the top damper plate.</p>
+  <table style="border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14px;">
+    <thead>
+      <tr style="background: #f1f5f9; text-align: left;">
+        <th style="padding: 8px; border: 1px solid #cbd5e1;">Part</th>
+        <th style="padding: 8px; border: 1px solid #cbd5e1;">Unit Price (25 qty)</th>
+        <th style="padding: 8px; border: 1px solid #cbd5e1;">Lead Time</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td style="padding: 8px; border: 1px solid #cbd5e1;">CNC 7075-T6 Yoke Frame</td><td style="padding: 8px; border: 1px solid #cbd5e1;">$118 USD</td><td style="padding: 8px; border: 1px solid #cbd5e1;">18 days</td></tr>
+      <tr><td style="padding: 8px; border: 1px solid #cbd5e1;">Top Airframe Adapter Plate</td><td style="padding: 8px; border: 1px solid #cbd5e1;">$36 USD</td><td style="padding: 8px; border: 1px solid #cbd5e1;">18 days</td></tr>
+      <tr><td style="padding: 8px; border: 1px solid #cbd5e1;">Optical Lens Retention Ring</td><td style="padding: 8px; border: 1px solid #cbd5e1;">$29 USD</td><td style="padding: 8px; border: 1px solid #cbd5e1;">18 days</td></tr>
+    </tbody>
+  </table>
+  <p>Release the PO by <strong>Wednesday 10 Dec</strong> and we will ship CMM first-article inspection reports on <strong>19 Dec</strong> and the complete EVT batch by <strong>28 Dec</strong>.</p>
+  <p style="color: #64748b; font-size: 13px;">Hannah Cho &mdash; Senior Applications Engineer, Apex Precision CNC</p>
+</body>
+</html>
+
+--apex-boundary-01--

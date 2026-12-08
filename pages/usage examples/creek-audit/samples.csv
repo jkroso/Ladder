@@ -1,0 +1,7 @@
+Station,Site,Distance_km,Turbidity_NTU,pH,Dissolved_O2_mgL,Nitrates_mgL,Status
+BC-01,Upper Weir (Control),0.0,8.4,7.3,8.9,0.6,Pass
+BC-02,Old Mill Bridge,1.8,14.2,7.2,8.4,1.1,Pass
+BC-03,Quarry Culvert,3.4,46.8,6.6,6.1,3.8,Exceedance
+BC-04,Stormwater Outfall,4.1,61.5,6.4,5.4,4.9,Action Required
+BC-05,East Wetlands Bend,5.6,29.4,6.9,6.8,2.4,Exceedance
+BC-06,Tidal Estuary Mouth,7.2,17.8,7.4,7.7,1.4,Pass

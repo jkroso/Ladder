@@ -20,6 +20,7 @@ These pages show what a page can do:
 - [Data centres in space](../space-data-centres.md) is an explanation that you explore by dragging its numbers.
 - [Up and down the ladder of abstraction](../ladder-of-abstraction.md) retells Bret Victor's essay, with figures of a car on a road that you take up and down their levels.
 - [Drawing with an agent](../drawing-demo.md) has a canvas that you and an agent draw on together.
+- [Usage examples](../usage examples/usage examples.md) holds seven multi-app professional workflows — from solar quotes, earthworks cut-and-fill, and hardware reviews to investigations and event ops.
 
 ## Colours
 

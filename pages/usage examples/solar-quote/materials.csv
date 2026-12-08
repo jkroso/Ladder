@@ -1,0 +1,8 @@
+SKU,Item,Category,Supplier,Unit,Unit_AUD,Lead_Days
+SUN-450N,SunPeak 450W N-Type Bifacial Panel,Panels,SolarDirect,each,215,3
+INV-10HYB,Fronius Primo GEN24 10.0 Hybrid Inverter,Inverter,SolarDirect,each,2890,5
+BAT-13KWH,VoltWall 13.5 kWh LFP Home Battery,Battery,EnergyHub,each,7450,7
+RAIL-ALU4,Anodised 4.4 m Roof Rail + Tin Clamps,Mounting,Clenergy,length,68,2
+COND-25UV,25 mm Heavy-Duty UV Solar Conduit + DC Cable,Electrical,MM Electrical,m,14,1
+PROT-ACDC,"AC/DC Isolators, Surge Arrestor & Smart Meter",Electrical,MM Electrical,kit,490,2
+LAB-INST,CEC Accredited Crew (2-day install & commissioning),Labour,Coastal Solar,job,2150,0

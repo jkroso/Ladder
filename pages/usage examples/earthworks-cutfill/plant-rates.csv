@@ -1,0 +1,7 @@
+Code,Item,Category,Supplier,Unit,Rate_AUD,Notes
+EXC-14T,14t Excavator + Hydraulic Rock Breaker (wet hire),Plant,Redline Civil,hr,165,Includes operator & laser receiver
+TIP-10M,10 m3 Bogie Tipper Haulage (Karabar to Quarry),Haulage,Monaro Cartage,load,265,35 min return cycle
+TIP-VENM,Clean Fill / VENM Landfill Disposal Fee,Disposal,Bungendore Quarry,m3,42,Loose volume per weighbridge docket
+ROL-7T,7t Smooth-Drum Vibratory Pad Roller,Plant,Redline Civil,day,620,Compaction to 98% MDD
+SURV-SET,Licensed Surveyor Peg-Out & Batter Profiles,Survey,Capital Geomatics,job,1450,Two site visits
+BASE-DGB,DGB20 Roadbase Supply & Spread (Driveway),Materials,Bungendore Quarry,m2,95,150 mm compacted depth

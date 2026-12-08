@@ -1,0 +1,41 @@
+size: 1200x750
+bg: #0b1120
+
+layer backdrop
+  fill: linear 135deg #0f172a #1e3a8a
+
+layer hero
+  image: assets/hero.png
+  fit: cover
+  pos: 70, 58
+  size: 1060x634
+  radius: 18
+  shadow: 0, 20, 42, #00000066
+
+layer tone
+  adjust:
+    contrast: 1.05
+    saturation: 1.08
+    vignette: 0.16
+
+layer pointer
+  arrow: 940, 210 -> 790, 285
+  color: #38bdf8
+  width: 5
+
+layer badge
+  badge: 1
+  at: 958, 204
+  bg: #2563eb
+  size: 38
+
+layer headline
+  text: "Relay v2 — Launching Dec 15"
+  at: 108, 592
+  font: Helvetica Neue
+  size: 30
+  weight: 700
+  color: #ffffff
+  bg: #0f172ad8
+  padding: 12, 20
+  radius: 10
