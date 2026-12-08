@@ -222,3 +222,34 @@ K.level(t::TwoLevels) = t.at
   @test findall(r -> r.name == "Rung", rungs) == [1]
   @test findall(r -> r.name == "Rung", small(1).children[2:end]) == [K.RUNGS]
 end
+
+@testset "a click on the ladder leaves the page where it is" begin
+  # The caret is on the page's first line, far up the page from the block
+  long = joinpath(dir, "long.md")
+  write(long, "# A long page\n\n" * join(("Line $i of the words before the block." for i in 1:60), "\n\n") * "\n\n```check\n1 + 1 == 2\n```\n\nThe end.\n")
+  e2 = K.build_editor(long)
+  w2 = Window(e2, size=(1000px, 600px))
+  (; frames, at, click) = drive(w2, pressed=1)
+  w2.focus = e2
+  frames(10)
+  e2.buf.caret = e2.buf.anchor = (1, 0)
+  s = K.block_lines(e2.buf, "check", 1)[1]
+  e2.scroll.offset = px(K.num(K.item(e2, s).top) - 200)
+  frames(4)
+  offset, caret = e2.scroll.offset, e2.buf.caret
+  @test caret[1] == 1
+  r = K.block_box(e2, K.codeblock(e2.buf, s))
+  at((K.num(r.left) + 150, K.num(r.top) + 12)); frames(2)
+  l = e2.nodes[:side_ladder]
+  @test l.of isa K.CheckView
+  at(l); sleep(2K.OPENS_IN); frames()
+  now = K.level(l.of)
+  click(l.rungs[5 - now]); frames(4)
+  @test K.level(l.of) == 5 - now
+  @test e2.buf.caret == caret && e2.scroll.offset == offset
+  # The lowest level puts the caret in the block's lines, and the page shows it there
+  click(l.rungs[1]); frames(4)
+  @test K.level(l.of) == 1 && e2.buf.caret[1] == s + 1
+  @test K.num(K.item(e2, s).top) - K.num(e2.scroll.offset) < 600
+  close(w2)
+end

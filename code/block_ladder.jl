@@ -344,17 +344,22 @@ end
 Take the block of the ladder that `row` is a part of to level `i`, in way `k`,
 or with `k` 0 in the way that the level last showed in. `row` is a row of the
 ladder or a tag of one. The page gets the keyboard: at a level that is the
-block's lines, the caret is in them.
+block's lines, the caret is in them. A caret that the block leaves where it
+was can be far up or down the page, and the page stays where it is.
 """
 climb!(row, i::Int, k::Int=0) = begin
   l = row isa SideTag ? row.parent.parent : row.parent
   v = l.of
   v === nothing && return handled
+  e = editor(l)
+  was = (e.buf.caret, e.buf.anchor)
   k > 0 ? ((i, k) == (level(v), way(v, i)) || way!(v, i, k)) : (i == level(v) || level!(v, i))
   row.quiet = true
   w = window_of(row)
   w === nothing || hide_tooltip!(w)
-  focus(editor(l))
+  focus(e)
+  # A block's `level!` shows the caret, as it moves the caret into the block's lines or onto the block
+  (e.buf.caret, e.buf.anchor) == was && (e.reveal = false)
   redraw_in!(l, 0)
   handled
 end
