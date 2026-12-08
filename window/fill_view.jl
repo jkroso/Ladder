@@ -364,6 +364,7 @@ end
 own_button(n) = false
 
 # A `view` block has a button that goes to its file, `(:go, path)`. The rest make what they show fill the window.
+# A pinch on a picture makes it fill the window too, so its tooltip says so. A pinch on a block like a sketch or a takeoff doesn't.
 describe(b::FillButton) = begin
   ishovered(b) || (b.quiet = false)
   square_button(button_what(b)[1] == :go ? "arrow-up-right" : "arrows-fullscreen", ishovered(b))
@@ -375,7 +376,7 @@ draw(ctx, size, ui::ConcreteRect, b::FillButton) = (b.rect = (ui.left, ui.top, u
 onmouse(b::FillButton, ev::MouseMove) = begin
   b.quiet && return handled
   what = button_what(b)
-  tip = what[1] == :go ? "Go to " * view_name(what[2]) : what[1] == :node ? "Fill the window" : "Fill the window  pinch"
+  tip = what[1] == :go ? "Go to " * view_name(what[2]) : what[1] in (:node, :block) ? "Fill the window" : "Fill the window  pinch"
   # The tooltip of one of two buttons goes beside it, so that it doesn't cover the other button
   show_tooltip!(ev.window, tip_label(tip), b.rect...,
                 placement=buttons_tall(b.parent) == FILL_SIDE ? :bottom : :right, gap=6px)

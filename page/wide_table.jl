@@ -31,6 +31,7 @@
 @use "../blocks/map_view" MapView
 @use "../blocks/sketch_view" SketchView
 @use "../blocks/canvas_view" CanvasView
+@use "../blocks/takeoff_view" TakeoffView
 @use "../blocks/sheet_view" SHEET_GAP
 @use "./slides_view" slideshow
 @use "../blocks/filter_view" filter_need
@@ -209,7 +210,7 @@ part_name(f::Fillable) = begin
   o = f.parent
   what = f.what[1] == :go && f.also !== nothing ? f.also : f.what
   kind, x = what[1], what[2]
-  o isa Picture ? "picture" : o isa MapView ? "map" : o isa SketchView ? "sketch" : o isa CanvasView ? "canvas" :
+  o isa Picture ? "picture" : o isa MapView ? "map" : o isa SketchView ? "sketch" : o isa CanvasView ? "canvas" : o isa TakeoffView ? "takeoff" :
   kind == :diagram ? "diagram" : kind == :pdf ? "page" : kind == :picture ? "picture" :
   x isa STLViewer ? "model" : x isa WorldView ? "3D world" : x isa VideoPlayer ? "video" : "view"
 end

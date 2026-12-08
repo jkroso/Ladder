@@ -780,6 +780,7 @@ const SHORT_NAMES = Dict(
   "the inferred code of what you run" => "Inferred", "the value of what you run" => "Value",
   "the checks as lines of Julia" => "Code", "each check, with what it found" => "Results", "a dot for each check" => "Dots",
   "the contacts as lines of text" => "Text", "the contacts" => "Contacts", "a card for each contact" => "Cards", "a table of the contacts" => "Table",
+  "the takeoff as lines of text" => "Text", "the plan and what's measured on it" => "Takeoff",
   "the plain text email" => "Plain text", "the HTML email" => "HTML", EMAIL_TEXT => "Raw text",
   "every field of the email's header" => "All fields", "the email's subject, sender and date" => "Summary")
 

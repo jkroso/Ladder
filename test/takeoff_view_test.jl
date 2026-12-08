@@ -592,10 +592,20 @@ end
   @test v.wrong && v.said == "Tally has no contact called Nobody"
 end
 
+"The button beside the top right corner of the takeoff that makes it fill the window, or nothing while it doesn't show"
+corner() = (f = get(K.fills(e), objectid(v), nothing); f === nothing || f.button === nothing || rect(f.button) === nothing ? nothing : f.button)
+centre_of(r) = (K.num(r.left + r.width / 2), K.num(r.top + r.height / 2))
+
 @testset "filling the window" begin
   scrolled, small = e.scroll.offset, v.box
-  button(:full)
-  @test v.full && K.full_takeoff(e) === v
+  # In the page, the tools have no button that fills the window. The button beside the block's top right corner
+  # shows while the mouse is over the block, as a picture's does.
+  @test !haskey(v.parts, (:button, :full)) || rect(v.parts[(:button, :full)]) === nothing
+  at(K.window_point(v, house(14, 3))); frames()
+  @test corner() !== nothing
+  click(centre_of(rect(corner())))
+  @test v.full && K.full_takeoff(e) === v && corner() === nothing
+  @test rect(v.parts[(:button, :full)]) !== nothing
   # The plan is as wide as the window, under the top bar and the tools, and still shows whole
   @test v.box[1] == 0 && v.box[3] == 1000 && v.box[4] > small[4]
   @test v.box[2] ≈ K.num(K.TOPBAR_H) + 38
@@ -664,6 +674,25 @@ end
   frames()
   @test v.box[3] ≈ small[3] && v.box[4] ≈ small[4] && e.scroll.offset == scrolled
   @test v.zoom ≈ K.fit_zoom(v, K.plan_size(v))
+end
+
+@testset "the ladder beside the block" begin
+  caret = e.buf.caret
+  # A takeoff has two levels: its lines, and the plan with what's measured on it
+  @test K.levels(v) == K.TAKEOFF_LEVELS && K.level(v) == 2
+  @test [K.side_names(v, i) for i in 1:2] == [("Text",), ("Takeoff",)]
+  # While the mouse is over the block, its ladder is beside it, under the buttons beside its corner and in line with them
+  at(K.window_point(v, house(14, 3))); frames()
+  l = e.nodes[:side_ladder]
+  full = rect(corner())
+  @test l.of === v && rect(l).top >= full.top + full.height && abs(rect(l).left - full.left) < 1px
+  # The lowest level shows the block's lines, with the caret in them. The highest shows the plan again.
+  K.level!(v, 1); frames()
+  @test K.level(v) == 1 && K.takeoff_in_lines(v)
+  K.level!(v, 2); frames()
+  @test K.level(v) == 2 && !K.takeoff_in_lines(v)
+  e.buf.caret = e.buf.anchor = caret
+  at((10, 10)); frames()
 end
 
 @testset "the Done button ends a line and an outline" begin

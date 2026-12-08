@@ -49,8 +49,13 @@
 #     does a pinch. Two fingers on the trackpad move the plan. With ⌘ held, they
 #     make it bigger and smaller. In the page, the wheel and two fingers move
 #     the page until you click the plan. A plan that shows whole stays put.
-#   - The button with four arrows makes the block fill the window, with the list
-#     of measures beside the plan or under it. Esc puts it back in the page.
+#   - While the mouse is over the block, buttons show beside its top right
+#     corner, as they do beside a picture. The one with four arrows makes the
+#     block fill the window, with the list of measures beside the plan or
+#     under it. The one under it lets the block be wider than the text. Esc,
+#     or the button at the right of the tools, puts it back in the page.
+#   - A takeoff has two levels: its lines, and the plan with what's measured
+#     on it. The ladder beside the block, under its buttons, goes between them.
 #   - V, C, L, A, X and S choose the tools. Esc drops what's half drawn. ⌘Z takes
 #     the last change back.
 #   - Choose the customer, then Make quote. The program that keeps the
@@ -94,7 +99,7 @@ export TAKEOFF, PLAN_LEAST, REACH, SNAP, NEAR, SETTLED, QUICK, MOST_FOUND, SIDE_
        open_units!, unit!, float_list, float_none, FOUND_KEY, ITEM_FROM, browse!, toggle_catalogue!,
        catalogue_words, lists_suppliers, found_h, show_found!, FOUND_GAP, settle_side!, HEAD_KEY, COLUMNS,
        item_words, column_value, search_column!, shown_measures, head_words, next_order, prompt, has_items,
-       has_price, adders, measure_rows, foot, list_h, LIST_SHARE, goes_beside, shown_state
+       has_price, adders, measure_rows, foot, list_h, LIST_SHARE, goes_beside, shown_state, TAKEOFF_LEVELS, takeoff_in_lines
 
 const TAKEOFF = Plans.TAKEOFF
 const PLAN_LEAST = 220px      # how tall the plan's view is at the least
@@ -2111,7 +2116,8 @@ toolbar(v::TakeoffView) = begin
     button!(v, :smaller, (:zoom, 1 / 1.4), icon="zoom-out", tip="Smaller"),
     button!(v, :bigger, (:zoom, 1.4), icon="zoom-in", tip=v.full ? "Bigger  pinch, or the mouse wheel" : "Bigger  pinch, or ⌘ and scroll"),
     button!(v, :fit, :fit, icon="aspect-ratio", tip="Show the whole page"),
-    button!(v, :full, :full, icon=v.full ? "fullscreen-exit" : "arrows-fullscreen", tip=v.full ? "Back to the page  esc" : "Fill the window"),
+    # In the page, the button beside the block's top right corner makes it fill the window. Filling it, the block has the button that puts it back.
+    (v.full ? (button!(v, :full, :full, icon="fullscreen-exit", tip="Back to the page  esc"),) : ())...,
     rule(),
     button!(v, :plan, :choose, icon="file-earmark-pdf", words=length(file) > 28 ? first(file, 27) * "…" : file, tip="Choose the plan's file"))
 end
@@ -2262,11 +2268,13 @@ describe(v::TakeoffView) = begin
   v.beside = v.full && goes_beside(v)
   with_theme(component_theme(e.zoom)) do
     # Only the tools have a colour of their own behind them. The rest is on white, and the plan's paper has a shadow.
-    v.full || return Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), background(takeoff_back()),
-                            clip=true, name="Takeoff",
-      toolbar(v), prompt(v)..., area,
-      table(v, Column(width(grow=grow), Alignment.Start, measure_rows(v)...)),
-      foot(v))
+    # In the page, it has the buttons beside its top right corner that make it fill the window and let it be wider than the text.
+    v.full || return Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v),
+      Column(width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), background(takeoff_back()),
+             clip=true, name="Takeoff",
+        toolbar(v), prompt(v)..., area,
+        table(v, Column(width(grow=grow), Alignment.Start, measure_rows(v)...)),
+        foot(v)), wide=:grow))
     # In the window, the plan is as big as it can be. The wheel scrolls through a list of measures that's longer than its room.
     list = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :list)
     rows = Column(width(grow=grow), Alignment.Start, measure_rows(v)...)
@@ -2284,6 +2292,48 @@ describe(v::TakeoffView) = begin
 end
 
 cursor(::TakeoffView) = :arrow
+
+# --- the levels of a takeoff -------------------------------------------------------------
+#
+# A takeoff has two levels: its lines, and the plan with what's measured on it
+# and the table of measures. The ladder beside the block, while the mouse is
+# over it, and the ladder in the top bar, while the block is selected, go
+# between them. The page shows a block's lines while the caret is in them, so
+# the lowest level puts the caret there. A takeoff that fills the window has
+# the levels of the window: see `levels(::Document)`.
+
+const TAKEOFF_LEVELS = ("the takeoff as lines of text", "the plan and what's measured on it")
+
+levels(::TakeoffView) = TAKEOFF_LEVELS
+
+"True while the caret is in the lines of the block of `v`, so that the block shows as its lines"
+takeoff_in_lines(v::TakeoffView) = begin
+  b = editor(v).buf
+  span = takeoff_lines(b, v.n)
+  span !== nothing && span[1] <= b.caret[1] <= span[2] && picked(b) != span
+end
+
+level(v::TakeoffView) = takeoff_in_lines(v) ? 1 : 2
+
+level!(v::TakeoffView, i::Int) = begin
+  e = editor(v)
+  b = e.buf
+  span = takeoff_lines(b, v.n)
+  span === nothing && return v
+  s, t = span
+  if i == 1
+    # What's typed in its field goes into the block first. Then the block shows its lines, with the caret at the
+    # start of the first, as a click with ⌥ held puts it.
+    settle_asking!(v)
+    b.caret = b.anchor = (min(s + 1, t), 0)
+  else
+    # The caret leaves the block's lines and goes onto the block as a whole, so the block shows as what it makes
+    s <= b.caret[1] <= t && (b.caret = b.anchor = (s, 0))
+  end
+  touch!(e)
+  redraw_in!(v, 0)
+  v
+end
 
 # --- what a takeoff's parts read -----------------------------------------------------------
 #
