@@ -334,8 +334,8 @@ end
   @test rect(e.nodes[(:git_panel, repo)]) !== nothing
   # ⌘\ with the ⌘ key at the right of the space bar hides it and shows it again. The sidebar stays as it was.
   side = e.panel
-  backslash() = (K.RIGHT_CMD[] = true; w.keys |= Keys.cmd;
-                 try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= Keys.cmd; K.RIGHT_CMD[] = false) end;
+  backslash() = (K.CMD_KEYS[] = :right; w.keys |= Keys.cmd;
+                 try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= Keys.cmd; K.CMD_KEYS[] = :left) end;
                  sleep(K.SLIDE_TIME); frames())
   backslash()
   @test !K.right_on(e) && K.right_panel(e) == () && e.panel == side

@@ -64,7 +64,7 @@ export ADDED_ORDER, AT_EACH, AgentChoice, BUILDING_APP, BUNDLES, Bundle, COMMAND
        duplicate_lines!, erase_back!, erase_line_end!, erase_next!, erase_start!, findfirst_here,
        follow_lines!, in_order!, insert_block!, key_asking, key_bindings!, key_does!, keycap, keys!,
        keys_now, lost_note!, move_lines!, number_plus, pressed!, put_commands!, read_shortcuts,
-       read_stroke, rebind!, select_lines!, select_next!, select_word!, side_button!, side_key!, right_cmd, RIGHT_CMD, step_value!,
+       read_stroke, rebind!, select_lines!, select_next!, select_word!, side_button!, side_key!, right_cmd, cmd_keys, CMD_KEYS, step_value!,
        stop_asking_keys!, switch_agent!, toggle_comment!, touched, typing_key, with_added, TreeTook,
        tree_took!, KeysState, KeysAsked, written
 
@@ -797,7 +797,7 @@ const COMMAND_GROUPS = with_added([
     Command(:slides, "Show the page as slides, or as a page again", :window, "ctrl+cmd+shift+p", (e, w, _) -> slides!(e)),
     Command(:close, "Close the file, or the window when it shows no file", :window, "cmd+w", (e, w, _) -> close_file_or_window!(e, w)),
     Command(:settings, "Show or hide the settings", :window, "cmd+comma", (e, w, _) -> toggle_settings!(e)),
-    Command(:sidebar, "Show or hide the sidebar, or with the right ⌘ key the panel at the right", :window, "cmd+backslash", (e, w, _) -> side_key!(e, w)),
+    Command(:sidebar, "Show or hide the sidebar, or with the right ⌘ key the panel at the right, or with both ⌘ keys the two", :window, "cmd+backslash", (e, w, _) -> side_key!(e, w)),
     Command(:sidebar_keys, "Give the sidebar the keyboard", :window, "cmd+shift+backslash", (e, w, _) -> focus_panel!(e)),
     Command(:plain, "Go down a level in the part that the caret is in, or up again", :window, "cmd+e", (e, w, _) -> level!(e)),
     Command(:way, "Show the level another way, like a file's bytes as bits", :window, "cmd+opt+e", (e, w, _) -> way!(e)),
@@ -1007,28 +1007,44 @@ run!(e, w, name::Symbol, select::Bool=false) =
 hint(e, name::Symbol) = (list = keys_now(e).of[name]; isempty(list) ? "" : "  " * caps(first(list)))
 
 """
-True when the ⌘ key at the right of the space bar is down in the window `w`,
-and the one at the left isn't. A key press says only that ⌘ is down, but GLFW
-knows each of the two keys. A window that isn't on the screen has no keyboard
-to ask, so a test says which ⌘ is down with `RIGHT_CMD`.
+Which ⌘ keys are down in the window `w`: `:right` for the one at the right of
+the space bar, `:both`, or else `:left`. A key press says only that ⌘ is down,
+but GLFW knows each of the two keys. A window that isn't on the screen has no
+keyboard to ask, so a test says which ⌘ keys are down with `CMD_KEYS`.
 """
-right_cmd(w) = begin
-  w isa AbstractWindow || return false
-  isempty(w.glfw) && return RIGHT_CMD[]
+cmd_keys(w) = begin
+  w isa AbstractWindow || return :left
+  isempty(w.glfw) && return CMD_KEYS[]
   g = w.glfw[1]
-  GLFW.GetKey(g, GLFW.KEY_RIGHT_SUPER) && !GLFW.GetKey(g, GLFW.KEY_LEFT_SUPER)
+  right, left = GLFW.GetKey(g, GLFW.KEY_RIGHT_SUPER), GLFW.GetKey(g, GLFW.KEY_LEFT_SUPER)
+  right && left ? :both : right ? :right : :left
 end
 
-"Whether a test holds the ⌘ key at the right of the space bar down, in windows that aren't on the screen: see `right_cmd`"
-const RIGHT_CMD = Ref(false)
+"True when the ⌘ key at the right of the space bar is down in the window `w`, and the one at the left isn't: see `cmd_keys`"
+right_cmd(w) = cmd_keys(w) == :right
+
+"Which ⌘ keys a test holds down, in windows that aren't on the screen: `:left`, `:right` or `:both`. See `cmd_keys`."
+const CMD_KEYS = Ref(:left)
 
 """
 What the sidebar's keys, ⌘\\, do in the window `w` of `e`: they show or hide
 the sidebar. With the ⌘ key at the right of the space bar, they show or hide
 the panel at the right instead, as the button at the right end of the top bar
-does. So each hand has the panel on its own side.
+does. So each hand has the panel on its own side. With both ⌘ keys, they hide
+the two panels when either shows, and else show the two. A page with no panel
+at the right, like a design, has only the sidebar to show.
 """
-side_key!(e, w) = right_cmd(w) ? BUTTONS[:right_panel].run(e) : toggle_panel!(e)
+side_key!(e, w) = begin
+  keys = cmd_keys(w)
+  keys == :right && return BUTTONS[:right_panel].run(e)
+  keys == :left && return toggle_panel!(e)
+  side = BUTTONS[:right_panel]
+  right = right_view(e) !== nothing
+  show = !(e.panel || (right && side.on(e)))
+  e.panel == show || toggle_panel!(e)
+  right && side.on(e) != show && side.run(e)
+  e
+end
 
 "True when one of the shortcuts `a` and `b` starts with the other, so the keys of one would run the other"
 clashes(a::Shortcut, b::Shortcut) = (n = min(length(a), length(b)); a[1:n] == b[1:n])
@@ -1299,8 +1315,8 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
       focus(e)
     elseif command in (:sidebar, :sidebar_keys) && w.focus === file_tree(e) && !(command == :sidebar && right_cmd(w))
       # While the sidebar has the keyboard, its two commands give the keyboard back to the text, and the first hides it too.
-      # With the right ⌘, the first is for the panel at the right, so the sidebar keeps the keyboard.
-      command == :sidebar && toggle_panel!(e)
+      # With the right ⌘, the first is for the panel at the right, so the sidebar keeps the keyboard. With both ⌘ keys it hides both panels.
+      command == :sidebar && side_key!(e, w)
       focus(e)
     elseif any(f -> f(e, w, K), values(FIELD_KEYS))
       # Code from the startup page took the key, like Return in a field of a form that it shows

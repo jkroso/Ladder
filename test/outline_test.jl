@@ -144,11 +144,14 @@ end
   @test e.right && K.right_opened(e) == 1 && only(K.right_part(e)) === b
 end
 
-"Press ⌘\\ with the ⌘ key at the right of the space bar, or with the one at the left. The window isn't on the screen, so `RIGHT_CMD` says which."
-backslash(; right=false) = begin
-  K.RIGHT_CMD[] = right
+"""
+Press ⌘\\ with the ⌘ key at the right of the space bar, with the one at the
+left, or with both. The window isn't on the screen, so `CMD_KEYS` says which.
+"""
+backslash(; right=false, both=false) = begin
+  K.CMD_KEYS[] = both ? :both : right ? :right : :left
   w.keys |= Keys.cmd
-  try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= Keys.cmd; K.RIGHT_CMD[] = false) end
+  try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= Keys.cmd; K.CMD_KEYS[] = :left) end
   frames()
 end
 "End the slide of the sidebar, so it's all the way in or out"
@@ -180,6 +183,37 @@ side_slid!() = (e.slid = 0.0; frames())
   @test !e.panel && w.focus === e && e.right
   K.toggle_panel!(e); side_slid!()
   @test e.panel
+end
+
+@testset "⌘\\ with both ⌘ keys hides the sidebar and the outline when either shows, and else shows the two" begin
+  @test e.panel && e.right
+  backslash(both=true); side_slid!(); slid!()
+  @test !e.panel && !e.right && K.right_opened(e) == 0
+  backslash(both=true); side_slid!(); slid!()
+  @test e.panel && e.right && K.right_opened(e) == 1
+  # With only the outline showing, both hide, and then both show
+  backslash(); side_slid!()
+  @test !e.panel && e.right
+  backslash(both=true); side_slid!(); slid!()
+  @test !e.panel && !e.right
+  backslash(both=true); side_slid!(); slid!()
+  @test e.panel && e.right
+  # While the sidebar has the keyboard, both hide, and the text gets the keyboard back
+  K.focus_panel!(e); frames()
+  @test w.focus === K.file_tree(e)
+  backslash(both=true); side_slid!(); slid!()
+  @test !e.panel && !e.right && w.focus === e
+  backslash(both=true); side_slid!(); slid!()
+  @test e.panel && e.right
+  # A page with no panel at the right has only the sidebar to show and hide
+  K.show_folder!(e, empty); frames()
+  @test K.right_view(e) === nothing
+  backslash(both=true); side_slid!()
+  @test !e.panel && e.right
+  backslash(both=true); side_slid!()
+  @test e.panel && e.right
+  K.open!(e, page); frames()
+  @test K.right_view(e) isa K.OutlinePane && K.right_opened(e) == 1
 end
 
 @testset "A page with no outline, like an empty folder's, has no panel and no button" begin
