@@ -20,7 +20,7 @@ So a page does two jobs. It shows the user more than the terminal can. And it is
 4. Tell the user, in one or two sentences, what is on the page and what you need from them. Tell them to click your logo at the top right of Ladder, or press ⌘Return, when they are done. Then end your turn.
 5. When `ladder wait` stops, its output is what the user changed. Read it, and do what it asks.
 6. If you change the page, edit the file. Ladder shows your change in less than a second, so do not run `ladder show` again.
-7. If the work on the page goes on, run `ladder wait <file>` in the background again. If the work is done, do not, unless the user asked for a change with Ask Agent (see below). The Nudge button shows in Ladder only while a `ladder wait` runs.
+7. If the work on the page goes on, run `ladder wait <file>` in the background again. If the work is done, do not, unless the user asked you for a change from the page (see below). The Nudge button shows in Ladder only while a `ladder wait` runs.
 
 If the user answers in the terminal and not on the page, do what they say. A `ladder wait` that still runs does no harm.
 
@@ -51,14 +51,14 @@ How to read it:
 - Two new lines that start with `#` at the end of a `changes` block are the user's comment on one line of the diff. The first starts with `# Comment on change 2, line 3:` and has that line of the diff after it. The second has the user's words.
 - A new line that talks to you, like the question above, is a note. Do what it asks, or answer it, and then take the note out of the page.
 - `{==some words==}{>>a comment<<}` is a comment in the margin: Ladder shows the comment as a card beside those words. A new one is a note about those words. Do what it asks, or answer it. Then take out the comment and the four marks, and keep the words.
-- Words between two `%%` marks, or lines between a line of `%%` and another, are hidden in the page. The user can keep notes for themselves there. Read a new one as a note only if it talks to you, and leave the others as they are.
+- Words between two `%%` marks, or lines between a line of `%%` and another, are hidden in the page. The user can keep notes for themselves there. Read a new one as a note only if it talks to you, and leave the others as they are. A new `%%wide%%` line is not a note: the user made the part under it wider.
 - Any other changed text is the user's own wording. Keep it. Do not put your wording back.
 - "The user changed nothing in it" means that the user read the page and has nothing to add. If the page asked for approval, that is approval.
 - If the output ends with "The user selected this text", the user's note or their words in the terminal are about that text.
 
 ### A change that the user asks for
 
-While you wait, the user can also ask you for a change in their own words. They select words and right-click them, or click your logo beside a block, or use the command Ask Agent. Then `ladder wait` prints this:
+While you wait, the user can also ask you for a change in their own words. They select words, right-click them, and choose the item with your name, like Ask Claude…. With nothing selected, the request is about the line or the block that they right-click. Then `ladder wait` prints this:
 
 ```
 The user asked you for a change from Ladder, on the page /Users/sam/shop/.ladder/plan.md.
@@ -113,6 +113,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | Two or more things side by side, like options to compare | A `columns` code block before them. See below. |
 | When each task is done, and what it waits for | A `schedule` code block. See below. |
 | A table | A Markdown table. The user can type in its cells and add rows. |
+| A table or another part that needs more room than the text has, like a diagram, a sheet, a filter or a board | A line `%%wide%%` just above the part's first line. The part takes as much of the window's width as it needs. A sheet puts its names in the left margin. The user can add or take away the line with a button beside the part. It does nothing in a `columns` block or on slides. |
 | The rows of a CSV file | `![what it holds](prices.csv)` on a line of its own. The path starts at the page's folder. The user can't type in this table. See below. |
 | A flow, a sequence, states, classes, shares, a mind map, the tables of a database, tasks with dates, a timeline | A `mermaid` code block. See below. |
 | How the parts of a system connect: services, queues, databases, people | A `d2` code block. See below. |
@@ -129,6 +130,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | Another file, shown as it is | A `view` code block with the file's name in it, like `plan.pdf` beside the page, or its path. It shows a picture, a PDF file, a 3D model, a SolidCraft design (`.sc`, only shown: the button that goes to the file opens its editor. Each parameter of the design takes the value of the page's sum that has its name, in SI units, and the file keeps its own), a video, a CSV file, a Markdown page or the page of an HTML file. Beside the block, one button makes a page, a model, a video, a picture or a PDF file fill the window, and another goes to the file. A line like `aspect: 16:9` under the name sets the shape of a page, a model or a video. |
 | A web page that the user can use in the page | A `view` code block with the address in it, the name of an HTML file, or a page of HTML that starts with a tag. Ladder draws the page and runs its scripts. Use it only when the user must see a page work. Its scripts can read the page's sums: see `sums.md`. |
 | A 3D model, or anything else, that code makes from the page's sums | A `result` code block with Julia code in it, or the name of a Julia file beside the page. It shows what the last line comes to: the bytes of a .glb file as a 3D model, a UI.jl node as itself, and any other value as text. The code has the names of the page's sums, with their units, and runs again when they change: see `sums.md`. |
+| A 3D model from OpenSCAD code, with sizes from the page's sums | A `scad` code block with OpenSCAD code. `${name}` in the code is the value of the sum or the sheet row `name`, with lengths in millimetres. A Customizer parameter, like `width = 40; // [10:1:120]`, takes the value of the sum or the row with its name too. A `view` block shows a `.scad` file as a model too. This needs OpenSCAD on the Mac (`brew install --cask openscad`), so ask the user before you use it. |
 | A footnote | `[^1]` in the text, and a line that starts with `[^1]:`. |
 | Words with a highlighter's colour behind them | `==the words==`. |
 | Another page | `[[name]]` links to the page `name.md`, wherever it is in the project. `[[name#Heading]]` goes to a heading of it, and `[[name|other words]]` shows other words. A Markdown link to a `.md` file works too. The user holds ⌘ and clicks the link. |
@@ -144,7 +146,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | A plan to measure from: a page of a PDF, or a picture | A `takeoff` code block with the lines `plan: plan.pdf`, `page: 1` and `scale: 1:100`. The user counts and measures on the plan, and Ladder writes the measures into the block. |
 | A part of another page, which the user can change in this page | `![[name#Heading]]` on a line of its own shows the heading and the lines under it from the page `name.md`. `![[name#table 2]]` shows its second table, and `![[name]]` the whole page. What the user types there changes `name.md`. |
 
-Ladder does not draw HTML tags, except in a `view` block. Do not use them.
+Ladder draws HTML only on lines of its own, as in the table above, and in a `view` block. Use it only for what Markdown has no form for.
 
 The user can show a page as slides, one part at a time, with ⌃⌘⇧P. Each heading of level 1 or 2 starts a slide, and so does a line of `---`.
 
