@@ -116,9 +116,10 @@ tip() = any(p -> p.key == :tooltip, popups(w))
   said = texts(v)
   @test all(t -> t in said, ["Ada Lovelace", "Engineer", ",", "Analytical Engines", "ada@example.com", "mobile", "0400 123 456",
                              "12 Example St, Sydney NSW 2000", "example.com", "Met at the 2026 conference.", "ABN", "12 345 678 901", "AL"])
-  # The card is 420 px wide at the usual size of the text, and each of its parts is inside it
+  # The cards are in a grid. This page has room for two to a row, so a card is half of the text less the gap.
+  # Each part of a card is inside it.
   card = rect(part(v, :card, 1))
-  @test card.width ≈ 420px && card.left ≈ rect(v).left
+  @test K.contact_columns(v) == 2 && card.width ≈ (e.width - K.CONTACT_GAP) / 2 && card.width <= 420px && card.left ≈ rect(v).left
   for key in keys(v.parts)
     r = rect(v.parts[key])
     (r === nothing || key == :edit) && continue
@@ -129,7 +130,9 @@ tip() = any(p -> p.key == :tooltip, popups(w))
   @test face.width ≈ 44px && face.height ≈ 44px && name.left > face.left + face.width && name.top < face.top + face.height
   # A company has a building for its picture, and no line under its name. Its kind is no row.
   @test "Analytical Engines" in texts(u) && !("kind" in texts(u)) && !("company" in texts(u)) && C.iscompany(u.data[1])
-  @test rect(part(u, :card, 2)).top > rect(part(u, :card, 1)).top + rect(part(u, :card, 1)).height
+  # The second card is beside the first, and the two are as tall as each other
+  one, two = rect(part(u, :card, 1)), rect(part(u, :card, 2))
+  @test two.top ≈ one.top && two.left ≈ one.left + one.width + K.CONTACT_GAP && two.height ≈ one.height
   # A contact with a photo shows it, and has no initials
   @test !isempty(part(u, :face, 2).key) && !("CB" in texts(u)) && isempty(part(u, :face, 1).key)
   # A block with nothing in it shows a card with a place for a name
@@ -171,7 +174,8 @@ end
   @test shows(v, :button, (:copy, 1, i)) && !shows(v, :button, (:copy, 1, line(v, "mobile")))
   b = part(v, :button, (:copy, 1, i))
   # It's at the right end of the row
-  @test rect(b).left > rect(part(v, :row, 1, i)).left + 300px
+  row = rect(part(v, :row, 1, i))
+  @test rect(b).left > row.left + row.width / 2 && rect(b).left + rect(b).width ≈ row.left + row.width
   at(middle(rect(b))); frames()
   @test tip() && b.tip == "Copy the email address"
   shot("contact-copy.png")
@@ -336,6 +340,10 @@ end
   shot("contact-new.png")
   typed("Grace Hopper"); key(Keys.enter)
   @test block(2)[end-1:end] == ["", "Grace Hopper"] && length(u.data) == 3 && w.focus === e
+  # The third card starts the second row of the grid, under the first
+  frames()
+  one, three = rect(part(u, :card, 1)), rect(part(u, :card, 3))
+  @test three.left ≈ one.left && three.top >= one.top + one.height + K.CONTACT_GAP - 0.5px
   # The new contact takes a detail
   at(spot(u, :face, 3)); frames()
   click(spot(u, :button, (:more, 3))); key(Keys.down); key(Keys.enter)
@@ -414,10 +422,10 @@ end
   v = view()
   K.text_size!(e, 26); frames(3)
   card, face = rect(part(v, :card, 1)), rect(part(v, :face, 1))
-  @test e.zoom > 1.4 && card.width ≈ 420px * e.zoom && face.width ≈ 44px * e.zoom
+  @test e.zoom > 1.4 && card.width ≈ K.contact_wide(v) && card.width <= 420px * e.zoom + 0.5px && face.width ≈ 44px * e.zoom
   shot("contact-zoomed.png")
   K.text_size!(e, 17); frames(3)
-  @test rect(part(v, :card, 1)).width ≈ 420px
+  @test rect(part(v, :card, 1)).width ≈ (e.width - K.CONTACT_GAP) / 2
 end
 
 @testset "a vCard file that's dropped, and a contact that's pasted" begin

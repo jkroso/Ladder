@@ -3,8 +3,9 @@
 # A code block in the language `contact` holds contacts: people and
 # companies. contact.jl says how the block is written. Each contact shows as
 # a card: a round picture, the name, the role and the company under it, and a
-# row for each other detail. A block with nothing in it shows a card with a
-# place for a name.
+# row for each other detail. The cards sit in a grid, as many to a row as fit
+# in the page's text. A block with nothing in it shows a card with a place
+# for a name.
 #
 #   - A click on a row uses it. An email address starts a new email, a phone
 #     number a call, an address shows in the Maps app, and a web address
@@ -44,10 +45,10 @@
 @use "./schedule_view" exports...
 @use "./calendar_view" exports...
 
-export CONTACT, CONTACT_WIDE, CONTACT_FACE, CONTACT_PAD, CONTACT_NAME, CONTACT_LINE, CONTACT_WAIT,
+export CONTACT, CONTACT_WIDE, CONTACT_LEAST, CONTACT_GAP, CONTACT_FACE, CONTACT_PAD, CONTACT_NAME, CONTACT_LINE, CONTACT_WAIT,
        CONTACT_COPIED, CONTACT_MENU, CONTACT_ICONS, CONTACT_COPIES, ContactView, ContactCard, ContactFace,
        ContactWords, ContactRow, ContactButton, contact_input, contact_field, contact_part!, contact_card!,
-       contact_words!, contact_row!, contact_button!, contact_of, contact_cards, contact_wide, change!,
+       contact_words!, contact_row!, contact_button!, contact_of, contact_cards, contact_wide, contact_columns, change!,
        contact_twice!, contact_opens, use_row!, keep_contact!, contact_act!, contact_photo, contact_lines,
        contact_html, file_contacts, split_contacts, contacts_at, add_contacts!, put_contacts!,
        paste_contacts!, copied_contacts, WORK_ROWS, ContactWork, contact_names, names_one, contact_work,
@@ -57,6 +58,8 @@ const CONTACT = Contacts.CONTACT
 push!(BLOCK_ICONS, "person-vcard", "person", "building", "envelope", "telephone", "geo-alt", "globe", "card-text", "tag",
       "plus", "plus-circle", "person-plus", "copy", "check")
 const CONTACT_WIDE = 420px   # how wide a card is at the usual size of the text, in a page with room for it
+const CONTACT_LEAST = 300px  # how narrow a card can be in the grid. A page with less room for each card has a column fewer.
+const CONTACT_GAP = 8px      # the room between two cards of the grid
 const CONTACT_FACE = 44px    # how wide the round picture is
 const CONTACT_PAD = 12px     # the room inside a card's edge, and between the picture and the words
 const CONTACT_NAME = 22px    # how tall the line of the name is
@@ -180,8 +183,15 @@ contact_of(v::ContactView, k::Int) = k in eachindex(v.data) ? v.data[k] : Contac
 "How many cards the block shows: one for each contact, one for a block with none, and one more while a new contact gets its name"
 contact_cards(v::ContactView) = max(1, length(v.data), v.editing === nothing ? 0 : v.editing[1])
 
-"How wide a card is in the page: 420 px at the usual size of the text, and no wider than the page's text"
-contact_wide(v::ContactView) = (e = editor(v); min(CONTACT_WIDE * e.zoom, e.width))
+"How many cards a row of the grid holds: as many as fit in the page's text at 300 px each, at the usual size of the text"
+contact_columns(v::ContactView) = (e = editor(v); max(1, floor(Int, num(e.width + CONTACT_GAP * e.zoom) / num((CONTACT_LEAST + CONTACT_GAP) * e.zoom))))
+
+"How wide a card is in the page: an equal share of the page's text for each column of the grid, and no wider than 420 px at the usual size of the text"
+contact_wide(v::ContactView) = begin
+  e = editor(v)
+  n = contact_columns(v)
+  min(CONTACT_WIDE * e.zoom, (e.width - CONTACT_GAP * e.zoom * (n - 1)) / n)
+end
 
 """
 Keep what the field holds: write it into the line that was being changed, as
@@ -518,7 +528,8 @@ describe(card::ContactCard) = begin
   # A card with only a name, or a name and the line under it, has them level with the middle of the picture
   # A card is marked while the mouse is on its contact in another part of the page, like its pin on a map
   lit = !ishovered(card) && !isempty(Contacts.title(c)) && marked(v, Contacts.title(c))
-  Row(fixed(contact_wide(v)), isempty(rows) && isempty(jobs) ? Alignment.Center : Alignment.Start, padding(pad), child_gap=pad, radius(8px), border(1px, :solid, lit ? colours.accent : colours.line),
+  # Each card is as tall as the tallest card of its row in the grid
+  Row(fixed(contact_wide(v)), height(grow=grow), isempty(rows) && isempty(jobs) ? Alignment.Center : Alignment.Start, padding(pad), child_gap=pad, radius(8px), border(1px, :solid, lit ? colours.accent : colours.line),
       background(lit ? mark_colour(colours.block) : colours.block), clip=true, name="Contact",
     contact_part!(() -> ContactFace(of=v, k=k), v, (:face, k), card),
     Column(width(grow=grow), Alignment.Start, head, tag..., (isempty(rows) ? () : (Box(height(5px * z)),))..., rows..., jobs...))
@@ -538,9 +549,12 @@ describe(v::ContactView) = begin
   starting = v.editing !== nothing && v.editing[1] > length(v.data)
   more = !adds ? () : (Row(fixed(wide), height(22px * z), justify=Alignment.Start,
     (ishovered(v) && !starting && !isempty(v.data) ? (contact_button!(v, (:new,), "plus-circle", "Add a contact", v),) : ())...),)
+  # The cards fill the grid a row at a time, from the left
+  n, gap = contact_columns(v), CONTACT_GAP * z
+  grid = [Row(Alignment.Start, child_gap=gap, cards[i:min(i + n - 1, end)]...) for i in 1:n:length(cards)]
   Box(width(grow=grow), Alignment.Start,
-    Column(fixed(wide), Alignment.Start, name="Contacts",
-      Column(fixed(wide), Alignment.Start, child_gap=8px * z, cards...), more...))
+    Column(Alignment.Start, name="Contacts",
+      Column(Alignment.Start, child_gap=gap, grid...), more...))
 end
 
 "The contacts of the block as HTML: a card for each one, with the class names of the h-card microformat"
