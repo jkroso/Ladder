@@ -65,8 +65,9 @@ end
   edge = K.card_bottom(K.recorder(sound.path).player)
   speeds = parts(K.recorder(sound.path).player)[5]
   @test edge < r.top + r.height
-  # While the line is selected, its colour ends at the card, not at the bottom of the room under it
-  @test K.pick_room(sound, (num(r.left), num(r.top), num(r.width), num(r.height)))[4] ≈ num(edge) - num(r.top)
+  # While the line is selected, the marks at its corners go 6 px round the card, not round the room under it
+  room = K.pick_room(sound, (num(r.left) - 8, num(r.top) - 6, num(r.width) + 16, num(r.height) + 12))
+  @test room[2] + room[4] ≈ num(edge) + 6
   @test b.left ≈ r.left && b.top ≈ edge + K.TRANSCRIBE_GAP
   @test b.left + b.width < speeds.left
   @test b.height ≈ K.TRANSCRIBE_H

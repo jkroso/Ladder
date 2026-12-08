@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled draw ui ishovered cursor redraw_in! Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled draw ui rect ishovered cursor redraw_in! Icon
 @use "../markdown" Kind words front_matter block_id only_id
 @use "../blocks/sheet" shown
 @use "../blocks/spreadsheet" moved
@@ -17,7 +17,7 @@
 @use "../window/commands" exports...
 @use "../window/settings" FOLLOWED
 
-export DEEPEST_PART, KEEP_PART, LiveCover, PART_NOTE_H, PART_TAB, PartSource, TRANSCLUSION,
+export DEEPEST_PART, ring_room, KEEP_PART, LiveCover, PART_NOTE_H, PART_TAB, PartSource, TRANSCLUSION,
        Transclusion, block_link!, copy_link_to_block!, enter_shown!, heading_lines, heading_words,
        host_paths, keep_shown!, leave_part!, live_cover, open_part!, part_editor, part_tall,
        reveal_part!, show_part!, transclusion_blocks, transclusion_lines, transclusions, HostStyle,
@@ -384,8 +384,8 @@ under it, so that its text has room inside the line.
 """
 ring_room(x, y, w, h) = (x - RING_OUT, y + num(PART_TAB) - num(LIVE_GAP) + 2, w + 2RING_OUT, h - num(PART_TAB) + 2num(LIVE_GAP) - 4)
 
-# The shadow round the part while it's selected goes where that line goes, so the text doesn't touch it
-pick_room(v::Transclusion, room) = isempty(v.note) ? ring_room(room...) : room
+# While the part is selected, the marks at its corners go on the corners of that line
+pick_room(v::Transclusion, room) = isempty(v.note) ? (r = rect(v); ring_room(num(r.left), num(r.top), num(r.width), num(r.height))) : room
 
 "Draw a line round a part of another page while the mouse is over it or it has the keyboard"
 draw(ctx, size, ui::ConcreteRect, v::Transclusion) = begin

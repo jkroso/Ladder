@@ -179,10 +179,13 @@ colour_at(x, y) = begin
 end
 near(a, b) = all(abs.(a .- b) .< 4)
 
-"The colour of the page's colour `bg` with the colour of selected text over it"
-selected_over(bg) = (c = K.colours.select; Tuple(round.(Int, (1 - c.alpha) .* bg .+ c.alpha .* 255 .* Float64.((c.r, c.g, c.b)))))
+"The colour of links, as red, green and blue"
+accent() = (c = K.colours.accent; Tuple(round.(Int, 255 .* Float64.((c.r, c.g, c.b)))))
 
-@testset "the thin row of dots has the colour of selected text over it, and the open block a shadow round it" begin
+"A place on the top line of the mark at the top left corner of the block at `r`: a little out from the block, in the gap over it"
+corner(r) = (K.num(r.left) - K.BLOCK_OUT + 5, K.num(r.top) - (K.num(K.LIVE_GAP) - 2))
+
+@testset "a selected check block has a mark at each corner, and the block keeps its own colours" begin
   v = view()
   s, t = K.block_lines(e.buf, K.CHECK, 1)
   e.buf.caret = e.buf.anchor = (1, 0)
@@ -190,23 +193,21 @@ selected_over(bg) = (c = K.colours.select; Tuple(round.(Int, (1 - c.alpha) .* bg
   frames()
   r = rect(v)
   inside = (r.left + r.width - 20px, r.top + r.height / 2)   # right of the words
-  over = (r.left + r.width / 2, r.top - 4px)                  # in the gap over the row
   bg = colour_at(r.left + r.width / 2, r.top - 4px)
-  @test !K.shown_picked(v) && !K.shown_picked(v.parts[(:dot, 1)]) && near(colour_at(inside...), bg)
-  # With the caret on the block as a whole, the colour of selected text is over the row and the gaps round it, as when a drag selects the block
+  @test !K.shown_picked(v) && !K.shown_picked(v.parts[(:dot, 1)])
+  @test near(colour_at(inside...), bg) && near(colour_at(corner(r)...), bg)
+  # With the caret on the block as a whole, a mark in the colour of links shows at each corner. Nothing in the row changes.
   e.buf.caret = e.buf.anchor = (s, 0)
   frames()
-  @test K.picked(e.buf) == (s, t) && K.shown_picked(v) && K.pick_look(v, K.num(r.height)) == :fill
+  @test K.picked(e.buf) == (s, t) && K.shown_picked(v) && K.pick_look(v) == :corners
   @test K.shown_picked(v.parts[(:dot, 1)])   # a node inside the block is selected with it
-  @test near(colour_at(inside...), selected_over(bg)) && near(colour_at(over...), selected_over(bg))
+  @test near(colour_at(inside...), bg) && near(colour_at(corner(r)...), accent())
   haskey(ENV, "LADDER_SHOTS") && save_png(joinpath(ENV["LADDER_SHOTS"], "check-picked.png"), w)
-  # The open block is a card, and the page draws a shadow round it, which falls under it
+  # The open block is a taller card, and the marks go to its corners
   K.open_checks!(v, true)
   frames()
   r = rect(v)
-  @test K.shown_picked(v) && K.pick_look(v, K.num(r.height)) == :shadow
-  under = colour_at(r.left + r.width / 2, r.top + r.height + 3px)
-  @test !near(under, bg) && !near(under, selected_over(bg))
+  @test K.shown_picked(v) && near(colour_at(corner(r)...), accent())
   # Esc in a check's field takes the field's caret away, and the block stays selected. The next Esc unselects the block.
   K.forget_outcomes!(e)
   K.open_check!(v, 1)

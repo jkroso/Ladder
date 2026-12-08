@@ -3,7 +3,6 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus tabstop tabbed! scene
 @use "../markdown" MATTER TOML_MATTER MATH
-@use Colors: RGBA
 @use "../blocks/columns" => Columns
 @use "../base" exports...
 @use "../blocks/sketch_view" exports...
@@ -19,8 +18,8 @@ export nodes_in, shown_pick
 # --- the caret on a part of the page as a whole ------------------------------------------------
 #
 # In rich text the caret doesn't go into a part of the page that shows as one
-# thing, like a form, a diagram or a picture. It goes onto the part, and a
-# shadow goes round the part to show that. See `picked`. A click on a live
+# thing, like a form, a diagram or a picture. It goes onto the part, and
+# marks show at the part's four corners. See `picked`. A click on a live
 # block puts the caret there too, and so does a click or a drag that a part of
 # the block takes for itself, like a click on a button or a drag of a model.
 # See `pick_clicked!` and `ontaken`. From there:
@@ -42,17 +41,17 @@ export nodes_in, shown_pick
 #     `handle_lines` in code_thing.jl.
 
 """
-The item of the part of the page of `e` that shows as selected, with a shadow
-round it, or nothing. It's the part that the caret is on as a whole, while the
+The item of the part of the page of `e` that shows as selected, with marks at
+its corners, or nothing. It's the part that the caret is on as a whole, while the
 page has the keyboard or a part of that part has it.
 """
 shown_pick(e) = begin
   b = e.buf
   w = window_of(e)
-  # The top of an email that has the keyboard has the shadow round it too
+  # The top of an email that has the keyboard shows as selected too
   held = w !== nothing && w.focus isa SemanticUI && head_in_charge(e) === w.focus
   run = held ? (1, 1) : picked(b)
-  # A block that took the last click for itself took the caret off the page. While the top bar asks it for its levels, it has the shadow round it.
+  # A block that took the last click for itself took the caret off the page. While the top bar asks it for its levels, it shows as selected.
   run === nothing && caretless(b) && (v = block_in_charge(e)) !== nothing && (run = view_lines(e, v))
   (run === nothing || isempty(e.layout)) && return nothing
   it = item(e, run[1])
@@ -80,9 +79,9 @@ shown_picked(node) = begin
 end
 
 """
-Show which part of the page is selected, as `pick_look` says: the colour of
-selected text over a thin part, a little shadow round a taller one, or nothing
-for a part that shows it itself. The page's text is at `ui`.
+Show which part of the page is selected, as `pick_look` says: a mark at each
+of its four corners, or nothing for a part that shows it itself. The page's
+text is at `ui`.
 """
 ring_part(ctx, e, ui) = begin
   it = shown_pick(e)
@@ -92,23 +91,28 @@ ring_part(ctx, e, ui) = begin
   # What a live block shows starts LIVE_GAP under the top of its room and ends LIVE_GAP over its bottom
   it.content isa Live && ((top, high) = (num(ui.top + it.top + LIVE_GAP), num(it.tall - 2LIVE_GAP)))
   node = it.content isa Live ? it.content.node : nothing
-  x, y, w, h = pick_room(node, (num(ui.left + across), top, num(wide), high))
-  look = pick_look(node, h)
-  if look == :fill
-    # As a block that a drag in the margin selected: a little wider than the part, and into the gaps over and under it
-    out = it.content isa Live ? num(LIVE_GAP) - 1 : 0.0
-    round_box(ctx, x - BLOCK_OUT, y - out, w + 2BLOCK_OUT, h + 2out, 6.0; fill=colours.select)
-  elseif look == :shadow
-    shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
-    shadow_box(ctx, x, y, w, h, PICK_ROUND, shade; blur=PICK_BLUR, fall=PICK_FALL)
+  pick_look(node) == :corners || return
+  # The marks are a little out from the part, as far as a block that a drag in the margin selects: out at the sides,
+  # and into the gaps over and under a live block
+  out = it.content isa Live ? num(LIVE_GAP) - 2 : 0.0
+  x, y, w, h = pick_room(node, (num(ui.left + across) - BLOCK_OUT, top - out, num(wide) + 2BLOCK_OUT, high + 2out))
+  corner_marks(ctx, x, y, w, h, colours.accent)
+end
+
+"""
+Draw a short mark at each corner of the box at (`x`, `y`), `w` by `h` px: two
+lines of `PICK_ARM` px that meet at the corner. In a small box they're shorter,
+so that two marks don't meet.
+"""
+corner_marks(ctx, x, y, w, h, colour) = begin
+  a = max(2.0, min(PICK_ARM, w / 2 - 2, h / 2 - 2))
+  for (cx, cy, dx, dy) in ((x, y, 1, 1), (x + w, y, -1, 1), (x, y + h, 1, -1), (x + w, y + h, -1, -1))
+    trace(ctx, [(cx + dx * a, cy), (cx, cy), (cx, cy + dy * a)], colour, PICK_WIDE)
   end
 end
 
-const PICK_ROUND = 8.0        # px, the radius of the corners of the shadow round a part that the caret is on
-const PICK_BLUR = 8.0         # px, how far that shadow fades out
-const PICK_FALL = 2.0         # px, how far down it falls
-const PICK_SHADE = 0.14       # how dark it is at the part's edge on a light page
-const PICK_DARK_SHADE = 0.4   # and on a dark page
+const PICK_ARM = 10.0   # px, how long each line of a mark at a corner of a selected part is
+const PICK_WIDE = 2.0   # px, how wide those lines are
 
 "The part of a component that takes the keys when the component has the keyboard, or nothing for a node that has none"
 keyboard_part(node) = nothing

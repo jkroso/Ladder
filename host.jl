@@ -20,7 +20,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        plain_name, planned_tasks, redraw_windows!, run_in, run_sum, running_code, selected,
        sheet_given, sheet_html, sheet_work, shown_buffers, standing, text_left, tick!, tick_page!,
        tip_code, todos_then, value_parts, visit!, wiki_offered, wiki_path, worked, write_blocks!,
-       item_room, pick_look, pick_room, THIN_PART, shown_picked, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
+       item_room, pick_look, pick_room, shown_picked, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
        textview, model, terminal, design, make_default!, zoom_for, bar_bottom, chart_sources,
        isfilterable, filter_file, filter_write!, key_panel, server_said, keep_key, toggle_source!,
        tick_item!, block_end, type!, web_browser, sum_name, follows, given_and_sums, follow_remote!,
@@ -925,34 +925,28 @@ function rename_key! end
 "Show which part of the page the caret is on as a whole, as `pick_look` says"
 function ring_part end
 
-"How tall a part of a page is at most, in px, to look selected as a line of text does: about two lines of text"
-const THIN_PART = 72.0
-
 """
 How `node`, a part of a page that the caret is on as a whole, shows that it's
-selected. `high` is how tall, in px, the room that `pick_room` gives is.
+selected.
 
-  - `:fill`, the colour of selected text over the part, as a block that a drag
-    in the margin selected has. A part as thin as a line or two of text, like
-    a formula or a button, looks so. A shadow round it made it look like a
-    field to type in.
-  - `:shadow`, a little shadow round the part, as if it were a card lifted
-    from the page. A taller part looks so.
+  - `:corners`, a short mark in the colour of links at each of its four
+    corners, a little out from it. Nothing changes in the part itself, so it
+    looks as it does when it isn't selected.
   - `:own`, nothing: the part shows it itself. Its `describe` or `draw` asks
     `shown_picked(node)` to know when.
 
 A kind of part gives this a method to choose, as an extension's view can:
 
-    pick_look(v::MyView, high) = :own
-    describe(v::MyView) = Row(background(shown_picked(v) ? colours.select : clear), ...)
+    pick_look(v::MyView) = :own
+    describe(v::MyView) = Row(border(1px, :solid, shown_picked(v) ? colours.accent : colours.line), ...)
 """
-pick_look(node, high) = high <= THIN_PART ? :fill : :shadow
+pick_look(node) = :corners
 
 """
-Where the page shows that `node` is selected, as (left, top, width, height) in
-px in the window, from `room`: where the part's room on the page is. A part
-that doesn't fill its room, or that needs a gap between what it shows and its
-shadow, gives this a method.
+Where the marks at the corners of `node` go while it's selected, as (left,
+top, width, height) in px in the window. `room` is where they go by default:
+a little out from the part's room on the page. A part that doesn't fill its
+room, or that draws a line round itself, gives this a method.
 """
 pick_room(node, room) = room
 
