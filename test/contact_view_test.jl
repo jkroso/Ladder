@@ -16,7 +16,8 @@ const C = K.Contacts
 
 # What the block opens goes here, and nowhere else
 const opened = String[]
-K.BROWSER[] = to -> (push!(opened, to); nothing)
+const opened_at = Ref(0.0)   # when the last thing was opened
+K.BROWSER[] = to -> (push!(opened, to); opened_at[] = time(); nothing)
 # ⌘V reads a clipboard that only this test uses
 const board = K.Pasteboard.private_board()
 K.Pasteboard.other[] = board
@@ -150,11 +151,13 @@ end
     row = part(v, :row, 1, line(v, words))
     at(middle(rect(row)))
     @test K.cursor(row) == :hand
-    click(middle(rect(row)))
-    # It waits to know that no second click comes
-    @test isempty(opened)
-    wait()
-    @test opened == [to]
+    # It waits to know that no second click comes. No frame is drawn between the press and these tests,
+    # so they don't depend on how fast a frame is: the first one in a test run can take more than the wait.
+    press(middle(rect(row)))
+    @test isempty(opened) && v.waiting !== nothing
+    pressed = v.waiting[1]
+    release(); wait()
+    @test opened == [to] && opened_at[] - pressed >= K.CONTACT_WAIT
     empty!(opened)
   end
   # A note and a line with another label open nothing
