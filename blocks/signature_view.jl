@@ -2,8 +2,10 @@
 #
 # A code block in the language `signature` is a place where a person signs
 # the page with the mouse or the trackpad. signature.jl says how the block is
-# written. The block shows a box with a line to sign on, and under it the
-# name of who signs. A block with no name has a field there to type it in.
+# written. The block shows a line to sign on, with a ✕ at its left end and
+# the name of who signs right under it, as a paper form has. The box to sign
+# in has no fill and no border. A block with no name has a field under the
+# line to type it in.
 #
 #   - Press in the box and drag to draw. Each stroke is a line of the block,
 #     so the file holds the signature, and ⌘Z takes back the last stroke.
@@ -162,19 +164,28 @@ sign_scale(v::SignatureView) = v.box[3] > 0 ? v.box[3] / Signatures.WIDE : num(s
 "The place in the box that's at `pos` in the window. A place outside the box has numbers that are outside it."
 sign_place(v::SignatureView, pos) = (s = sign_scale(v); ((num(pos[1]) - v.box[1]) / s, (num(pos[2]) - v.box[2]) / s))
 
+"""
+How far down the box the page lays what comes under it, in the box's own
+measure: just under the line to sign on, so the name is right under the line,
+as on a paper form. The ink below the line goes on down to the box's foot.
+"""
+const SIGN_FOOT = Signatures.LINE + 2
+
+# The box has no fill and no border: the line, its ✕ and the name under it say where to sign
 describe(a::SignArea) = begin
   wide = sign_wide(a.of)
-  Box(fixed(wide), height(wide * (Signatures.TALL / Signatures.WIDE)), radius(8px), border(1px, :solid, colours.line),
-      background(takeoff_back()), name="Box to sign in")
+  Box(fixed(wide), height(wide * (SIGN_FOOT / Signatures.WIDE)), name="Box to sign in")
 end
 
 draw(ctx, size, ui::ConcreteRect, a::SignArea) = begin
   v = a.of
-  v.box = (num(ui.left), num(ui.top), num(ui.width), num(ui.height))
+  # The ink can go below the line, past the end of the box's place in the page, to the box's foot
+  tall = ui.width * (Signatures.TALL / Signatures.WIDE)
+  v.box = (num(ui.left), num(ui.top), num(ui.width), num(tall))
   v.box[3] > 0 || return
   s = sign_scale(v)
   at(p) = (v.box[1] + p[1] * s, v.box[2] + p[2] * s)
-  with_round_clip(ctx, ui.left, ui.top, ui.width, ui.height, 8px) do
+  with_round_clip(ctx, ui.left, ui.top, ui.width, tall, 8px) do
     # The line to sign on, and the ✕ at its left end, as paper forms have
     trace(ctx, [at((Signatures.EDGE, Signatures.LINE)), at((Signatures.WIDE - Signatures.EDGE, Signatures.LINE))], colours.marker, 1.0)
     foreach(((from, to),) -> trace(ctx, [at(from), at(to)], colours.dim, max(1.0, 1.5s)), Signatures.CROSS)
@@ -259,17 +270,17 @@ describe(v::SignatureView) = begin
                            border(1px, :solid, typing ? colours.accent : colours.line), input), Box(width(grow=grow))) :
             (Box(width(grow=grow), Text(s.name, size=size, family=SANS, subfamily="Medium", color=colours.ink, wrap=WrapMode.words)),)
     went = Signatures.went(s)
-    # A block that waits for its signer says where it went
-    Signatures.waiting(s) && (under = (Box(width(grow=grow), Text(Signatures.waiting_words(s), size=size, family=SANS, color=colours.dim, wrap=WrapMode.words)),))
     hovered = ishovered(v) && v.draft === nothing && !on_paper(v) && !page_fixed(v)
     # The buttons show while the mouse is over the block, and never on paper. Clear shows on a signed block. A block
     # that waits has Copy Link and Cancel Request. One that nobody signed has Send for Signing, once it has a name.
     buttons = signed && hovered ? (block_button!(v, :clear, :clear, words="Clear", tip=went ? "Take the signature away. The page unlocks." : "Take the signature away"),) :
               Signatures.waiting(s) && hovered ? (block_button!(v, :copy_link, :copy_link, words="Copy Link", tip="Copy the link that signs the page, to send it another way"),
-                                                  block_button!(v, :cancel_request, :cancel_request, words="Cancel Request", tip="Take the page back from ladder.software. The page unlocks.")) :
+                                                  block_button!(v, :cancel_request, :cancel_request, words="Cancel Request", tip="Make the link stop working, so they can't sign. The page unlocks.")) :
               !signed && !went && !v.asking && isempty(v.news) && hovered && !isempty(s.name) && isfile(e.buf.path) ?
-                (block_button!(v, :send_ask, :send_ask, words="Send for Signing…", tip="Email $(s.name) a link to sign this page on ladder.software"),) : ()
+                (block_button!(v, :send_ask, :send_ask, words="Send for Signing…", tip="Email $(s.name) a link to sign this page in a web browser"),) : ()
     rows = Any[Row(width(grow=grow), height(min=26px), child_gap=8px, Alignment.Center, under..., buttons...)]
+    # A block that waits for its signer says, under the name, where it went
+    Signatures.waiting(s) && push!(rows, Box(width(grow=grow), Text(Signatures.waiting_words(s), size=size, family=SANS, color=colours.dim, wrap=WrapMode.words)))
     if !isempty(v.news)
       push!(rows, Box(width(grow=grow), Text(v.news, size=size, family=SANS, color=colours.dim, wrap=WrapMode.words)))
     elseif v.asking && !signed && !went && !page_fixed(v)
@@ -280,13 +291,16 @@ describe(v::SignatureView) = begin
             border(1px, :solid, w !== nothing && w.focus === field ? colours.accent : colours.line), field),
         block_button!(v, :send, :send, words="Send", tip="Send the page to $(s.name)", bold=true),
         block_button!(v, :send_stop, :send_stop, words="Cancel", tip="Don't send the page")))
-      who = isempty(s.name) ? "them" : s.name
-      push!(rows, Box(width(grow=grow), Text("Ladder puts a copy of this page on ladder.software, and emails $who a link to sign it. The page locks until $who signs or you cancel the request.",
+      who = isempty(s.name) ? "the signer" : s.name
+      push!(rows, Box(width(grow=grow), Text("Ladder emails $who a link to sign this page in a web browser. They don't need an app or an account. " *
+                                           "You can't change this page until they sign or you cancel.",
                                            size=size, family=SANS, color=colours.dim, wrap=WrapMode.words)))
     end
+    # What's under the box starts and ends where the line to sign on does
+    edge = sign_wide(v) * (Signatures.EDGE / Signatures.WIDE)
     Box(width(grow=grow), Alignment.Start,
-      Column(fixed(sign_wide(v)), Alignment.Start, child_gap=6px, name="Signature",
-        sign_area(v), rows...))
+      Column(fixed(sign_wide(v)), Alignment.Start, name="Signature",
+        sign_area(v), Column(width(grow=grow), padding(0px, edge, 0px, edge), child_gap=6px, rows...)))
   end
 end
 

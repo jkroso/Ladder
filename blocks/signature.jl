@@ -176,9 +176,12 @@ end
 "Forget that the block went to its signer: the request was cancelled. The address stays, to send it again."
 unsent!(s::Signature) = (s.request = ""; s.sent = nothing; s)
 
-"What a block says while it waits for its signer: Sent to sam@example.com on 18 November 2026. Waiting for Sam Lee to sign."
+"""
+What a block says under its name while it waits for its signer: Sent to
+sam@example.com on 18 November 2026. The box above the line says who it waits for.
+"""
 waiting_words(s::Signature) =
-  "Sent to " * s.email * (s.sent === nothing ? "" : " on " * day(s.sent)) * ". Waiting for " * (isempty(s.name) ? "them" : s.name) * " to sign."
+  "Sent to " * s.email * (s.sent === nothing ? "" : " on " * day(s.sent)) * "."
 
 """
 True when the `lines` of a page have a signature that went to its signer: a

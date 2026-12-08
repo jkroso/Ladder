@@ -92,7 +92,7 @@ end
   s = S.signature(lines)
   @test s.email == "mark@example.com" && s.sent == DateTime(2026, 12, 8, 17, 30) && s.request == "12" && isempty(s.other)
   @test S.waiting(s) && S.went(s) && S.written(s) == lines
-  @test S.waiting_words(s) == "Sent to mark@example.com on 8 December 2026. Waiting for Mark Kowalski to sign."
+  @test S.waiting_words(s) == "Sent to mark@example.com on 8 December 2026."
   # The strokes that the signer drew on ladder.software come in, with the time that they signed
   S.signed_there!(s, [[[52, 80], [60, 71.5], [74, 90]], [[90, 62], [90, 62]]], DateTime(2026, 12, 9, 10, 14, 50))
   @test S.issigned(s) && !S.waiting(s) && S.went(s) && s.sent === nothing && s.when == DateTime(2026, 12, 9, 10, 14)

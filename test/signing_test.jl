@@ -129,7 +129,7 @@ try
 
   @testset "a page goes only when you're signed in" begin
     K.act!(v, :send, w)
-    @test isempty(ASKED) && occursin("sign in to ladder.software", toast().words)
+    @test isempty(ASKED) && occursin("sign in with your email address", toast().words)
     # A bad address doesn't go either
     Store.vault[]["jake@example.com"] = "tok-jake"
     mkpath(Store.home())
@@ -179,7 +179,7 @@ try
     @test block() == ["name: Mark Kowalski", "email: mark@example.com", "sent: 2026-12-08 17:30", "request: 7"]
     @test e.buf.fixed && K.sealed(e.buf) && !v.asking && v.news == ""
     @test occursin("request: 7", read(page, String)) && !K.dirty(e.buf)
-    @test toast().title == "Ladder sent the page to Mark Kowalski" && occursin("The page is locked", toast().words)
+    @test toast().title == "Ladder sent the page to Mark Kowalski" && occursin("the page is locked", toast().words)
     @test S.waiting(v.data) && K.locked(v)
     hover()
     @test haskey(v.parts, (:button, :copy_link)) && haskey(v.parts, (:button, :cancel_request))

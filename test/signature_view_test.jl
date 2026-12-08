@@ -130,9 +130,9 @@ end
   @test !shows(v, (:button, :clear))
   at(spot(v, 200, 60)); frames()
   @test shows(v, (:button, :clear)) && !shows(u, (:button, :clear))
-  # It's under the box, at the box's right end, so it covers none of the ink
+  # It's under the line to sign on, at the line's right end
   r = rect(v.parts[(:button, :clear)])
-  @test K.num(r.top) >= v.box[2] + v.box[4] && K.num(r.left + r.width) <= v.box[1] + v.box[3] + 1
+  @test K.num(r.top) >= v.box[2] + S.LINE * K.sign_scale(v) && K.num(r.left + r.width) <= v.box[1] + (S.WIDE - S.EDGE) * K.sign_scale(v) + 1
   shot("signature-clear.png")
   click(middle(r))
   @test block(1) == ["name: Sam Lee"] && !S.issigned(v.data) && !shows(v, (:button, :clear))

@@ -159,7 +159,7 @@ send_for_signing!(v) = begin
   html = page_to_sign(e, v; unshown)
   isempty(unshown) || return news!(:signing, "Ladder didn't send the page", unshown_words(e, unshown), lasts=20)
   if !Store.signed_in()
-    news!(:signing, "", "To send a page for signing, sign in to ladder.software with your email address. Then click Send again.", lasts=15)
+    news!(:signing, "", "To send a page for signing, sign in with your email address first. Then click Send again.", lasts=15)
     open_palette!(top_editor(e), :sign_in_to_store)
     return nothing
   end
@@ -317,7 +317,7 @@ answers!() = begin
         end
         CHECKS[id] = (at=time(), task=nothing)
         news!(:signing, "Ladder sent the page to $name",
-              "ladder.software emailed $(it.address) a link to sign it. The page is locked until $name signs or you cancel the request.", lasts=20)
+              "Ladder emailed $(it.address) a link to sign. When they sign, their signature shows here. Until then, the page is locked.", lasts=20)
       else
         toast!(:signing, "Ladder couldn't send the page", Store.trouble(status, said), lasts=20)
       end
@@ -325,7 +325,7 @@ answers!() = begin
       if status in (200, 404, 410)
         # The site took it back, or has it no more: either way nobody can sign it now
         b === nothing || fill_nth!(Signatures.unsent!, b, it.n)
-        news!(:signing, "", "ladder.software took the page back, so $(v.data.name) can't sign it now. The page is unlocked.", lasts=15)
+        news!(:signing, "", "The link stopped working, so $(v.data.name) can't sign the page now. The page is unlocked.", lasts=15)
       elseif status == 409 && b !== nothing
         # They signed it before it was taken back
         take_answer!(b, v.data.request, said)
