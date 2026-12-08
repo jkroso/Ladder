@@ -644,7 +644,7 @@ end
 corner_buttons(v::ContactView) = begin
   (locked(v) || on_paper(editor(v))) && return ()
   form, list = contact_form_shown(v), contact_picking(v)
-  (corner_button!(v, :new, (:new,), icon="plus-lg", tip=form ? "Close the form" : "Add a contact", on=form),
+  (corner_button!(v, :new, (:new,), icon="plus-lg", tip=form ? "Close the form" : "Add a card", on=form),
    corner_button!(v, :pull, (:pull,), icon="person-rolodex", tip="Add from Contacts", on=list))
 end
 

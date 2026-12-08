@@ -344,7 +344,7 @@ end
   r, b = rect(u), rect(new)
   @test b.left >= r.left + r.width && abs(b.top - r.top) < 1px && rect(pull).top >= b.top + b.height && abs(rect(pull).left - b.left) < 0.5px
   at(middle(b)); frames()
-  @test tip() && new.tip == "Add a contact" && pull.tip == "Add from Contacts"
+  @test tip() && new.tip == "Add a card" && pull.tip == "Add from Contacts"
   tall = rect(u).height
   click(middle(b)); frames()
   f, name = K.contact_form(u), K.contact_form_field(u, :name)
