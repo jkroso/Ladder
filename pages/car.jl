@@ -405,7 +405,8 @@ say(p::Paper, words, x, y, colour, family; align=0.0, behind=nothing) = begin
     Skia.sk_canvas_draw_rect(p.ctx, Ref(Skia.sk_rect_t(Float32(left - 3), down(p, y) - Float32(SMALL), Float32(left + wide + 3), down(p, y) + 4f0)), paint)
   end
   inked(colour) do paint
-    blob = Skia.sk_textblob_make_from_string(words, face.raw, Skia.SK_TEXT_ENCODING_UTF8)
+    s = String(words)
+    blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), face.raw, Skia.SK_TEXT_ENCODING_UTF8)
     Skia.sk_canvas_draw_text_blob(p.ctx, blob, Float32(left), down(p, y), paint)
     Skia.sk_textblob_unref(blob)
   end

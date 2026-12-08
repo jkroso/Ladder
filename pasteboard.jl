@@ -22,6 +22,7 @@
 #     release!()   # read the clipboard as it is again
 
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use InteractiveUtils: clipboard
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const Object = Ptr{Cvoid}
@@ -32,12 +33,13 @@ const other = Ref{Object}(C_NULL)
 "The clipboard to read: the Mac's own, or the one that a test named"
 board() = begin
   other[] == C_NULL || return other[]
+  Sys.isapple() || return C_NULL
   Base.Libc.Libdl.dlopen(AppKit)
   msg(cls("NSPasteboard"), "generalPasteboard")
 end
 
 "A new clipboard that nothing else uses, for a test"
-private_board() = (Base.Libc.Libdl.dlopen(AppKit); msg(cls("NSPasteboard"), "pasteboardWithUniqueName"))
+private_board() = Sys.isapple() ? (Base.Libc.Libdl.dlopen(AppKit); msg(cls("NSPasteboard"), "pasteboardWithUniqueName")) : C_NULL
 
 "How many bytes or items `x` holds"
 howmany(x::Object, name) = ccall((:objc_msgSend, libobjc), UInt, (Object, Object), x, sel(name))
@@ -45,13 +47,19 @@ howmany(x::Object, name) = ccall((:objc_msgSend, libobjc), UInt, (Object, Object
 "The text that the clipboard holds, or \"\""
 text() = (h = HELD[]; h === nothing ? text(board()) : h.text)
 text(pb::Object) = begin
-  Sys.isapple() || return ""
+  if !Sys.isapple()
+    return try String(clipboard()) catch; "" end
+  end
   with_pool(() -> jstring(msg(pb, "stringForType:", nsstring("public.utf8-plain-text"))))
 end
 
 "Put `s` on the clipboard `pb` as UTF-8 text."
 set_text!(s::AbstractString, pb::Object=board()) = begin
-  Sys.isapple() || return String(s)
+  if !Sys.isapple()
+    try clipboard(String(s)) catch end
+    HELD[] = nothing
+    return String(s)
+  end
   with_pool() do
     msg(pb, "clearContents")
     ccall((:objc_msgSend, libobjc), Bool, (Object, Object, Object, Object),

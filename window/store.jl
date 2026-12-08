@@ -203,9 +203,13 @@ token() = (a = signed(); a === nothing ? "" : a[2])
 const pending = Ref("")
 
 "The Mac's name, as the Sharing settings give it, which the store keeps beside the token so that you can tell your Macs apart"
-mac_name() = try
-  readchomp(pipeline(`scutil --get ComputerName`, stderr=devnull))
-catch
+mac_name() = if Sys.isapple()
+  try
+    readchomp(pipeline(`scutil --get ComputerName`, stderr=devnull))
+  catch
+    Libc.gethostname()
+  end
+else
   Libc.gethostname()
 end
 
@@ -453,7 +457,11 @@ feedback(words, email="", version="", macos="") = begin
 end
 
 "What opens an address with the Mac's app for it, like a web address in the browser. A test puts its own function here."
-const browser = Ref{Function}(url -> (run(pipeline(`open $url`, stdout=devnull, stderr=devnull), wait=false); nothing))
+const browser = Ref{Function}(url -> begin
+  cmd = Sys.isapple() ? `open $url` : Sys.iswindows() ? `cmd /c start "" $url` : `xdg-open $url`
+  run(pipeline(cmd, stdout=devnull, stderr=devnull), wait=false)
+  nothing
+end)
 
 """
 How a price shows: \"free\", \"US\$1\" or \"US\$2.50\", from US cents

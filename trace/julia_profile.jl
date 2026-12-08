@@ -191,7 +191,7 @@ end
   active::Bool = false
   started::Float64 = 0.0
   seconds::Float64 = 5.0
-  out_dir::String = "/tmp"
+  out_dir::String = tempdir()
   pending_path::String = ""
   pending_problem::String = ""
 end
@@ -202,7 +202,7 @@ ladder_profile_active() = LADDER_PROFILER.active
 ladder_profile_elapsed() = LADDER_PROFILER.active ? max(0.0, time() - LADDER_PROFILER.started) : 0.0
 
 "Start sampling Ladder itself for `seconds` seconds; finish via `stop_ladder_profile!`."
-start_ladder_profile!(; seconds::Real=5.0, delay::Real=0.001, out_dir::AbstractString="/tmp") = lock(PROFILE_LOCK) do
+start_ladder_profile!(; seconds::Real=5.0, delay::Real=0.001, out_dir::AbstractString=tempdir()) = lock(PROFILE_LOCK) do
   LADDER_PROFILER.active && return false
   Profile.clear()
   Profile.init(; delay=Float64(delay))

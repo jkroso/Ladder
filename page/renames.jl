@@ -312,14 +312,27 @@ end
 
 "Move the file or the folder at `path` to the Trash. It's true when it went there."
 trash(path) = begin
-  Sys.isapple() || return false
-  try
-    with_pool() do
-      url = msg(cls("NSURL"), "fileURLWithPath:", nsstring(path))
-      ccall((:objc_msgSend, libobjc), Bool, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
-            msg(cls("NSFileManager"), "defaultManager"), sel("trashItemAtURL:resultingItemURL:error:"), url, C_NULL, C_NULL)
-    end && !ispath(path)
-  catch
+  if Sys.iswindows()
+    try
+      ispath(path) || return false
+      abs = replace(abspath(path), "'" => "''")
+      method = isdir(path) ? "DeleteDirectory" : "DeleteFile"
+      script = "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::$method('$abs', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+      success(pipeline(`powershell -NoProfile -NonInteractive -Command $script`, stdout=devnull, stderr=devnull)) && !ispath(path)
+    catch
+      false
+    end
+  elseif Sys.isapple()
+    try
+      with_pool() do
+        url = msg(cls("NSURL"), "fileURLWithPath:", nsstring(path))
+        ccall((:objc_msgSend, libobjc), Bool, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
+              msg(cls("NSFileManager"), "defaultManager"), sel("trashItemAtURL:resultingItemURL:error:"), url, C_NULL, C_NULL)
+      end && !ispath(path)
+    catch
+      false
+    end
+  else
     false
   end
 end

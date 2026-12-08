@@ -650,7 +650,8 @@ draw_shape(ctx, shape, x0, y0, s; glow=false) = begin
   stroke(ps) = (line = path_through(ps, false); Skia.sk_canvas_draw_path(ctx, line, paint); Skia.sk_path_delete(line))
   if words
     x, y = at(shape.points[1])
-    blob = Skia.sk_textblob_make_from_string(shape.text, skia_font(SANS, px(shape.size * s), "").raw, Skia.SK_TEXT_ENCODING_UTF8)
+    t = String(shape.text)
+    blob = GC.@preserve t Skia.sk_textblob_make_from_text(pointer(t), Csize_t(ncodeunits(t)), skia_font(SANS, px(shape.size * s), "").raw, Skia.SK_TEXT_ENCODING_UTF8)
     # The light under words is drawn twice, since words are thin
     for _ in 1:(glow ? 2 : 1)
       Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x), Float32(y), paint)

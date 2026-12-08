@@ -59,8 +59,8 @@ const FALLBACK_PALETTE = (
   removed = colorant"rgb(186,52,40)",
 )
 
-const DEFAULT_SANS = isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
-const DEFAULT_MONO = isfile("/System/Library/Fonts/SFNSMono.ttf") ? ".SF NS Mono" : "Menlo"
+const DEFAULT_SANS = Sys.iswindows() ? "Segoe UI" : isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
+const DEFAULT_MONO = Sys.iswindows() ? "Consolas" : isfile("/System/Library/Fonts/SFNSMono.ttf") ? ".SF NS Mono" : "Menlo"
 
 # --- bounded LRU cache -------------------------------------------------------------------
 
@@ -658,7 +658,8 @@ draw_pill_badge(ctx, text::AbstractString, ax::Real, ay::Real, bounds::NTuple{4,
   by = clamp(Float64(ay) - ph - 8.0, bounds[2] + 8.0, max(bounds[2] + 8.0, bounds[2] + bounds[4] - ph - 8.0))
   draw_round_rect(ctx, bx, by, pw, ph, radius; fill=bg)
   paint = sk_paint(fg)
-  blob = Skia.sk_textblob_make_from_string(String(text), sf.raw, Skia.SK_TEXT_ENCODING_UTF8)
+  s = String(text)
+  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), sf.raw, Skia.SK_TEXT_ENCODING_UTF8)
   if blob != C_NULL
     Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(bx + 7.0), Float32(by + 14.5), paint)
     Skia.sk_textblob_unref(blob)

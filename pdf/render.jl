@@ -751,7 +751,8 @@ end
 function _draw_text_line(ctx, text::AbstractString, x::Real, baseline_y::Real,
                          font_raw, color_argb::UInt32)
   isempty(text) && return
-  blob = Skia.sk_textblob_make_from_string(String(text), font_raw, Skia.SK_TEXT_ENCODING_UTF8)
+  s = String(text)
+  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), font_raw, Skia.SK_TEXT_ENCODING_UTF8)
   blob == C_NULL && return
   paint = _fill_paint(color_argb)
   Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x), Float32(baseline_y), paint)

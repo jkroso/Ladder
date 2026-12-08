@@ -116,13 +116,25 @@ undo_changes!(e, path::AbstractString) = begin
   true
 end
 
-"Open a Finder window on the folder of the file at `path`, with the file selected"
-show_in_finder(path) = (Sys.isapple() && ispath(path) && run(pipeline(`open -R $path`, stdout=devnull, stderr=devnull), wait=false); nothing)
+"Open a Finder (or Explorer) window on the folder of the file at `path`, with the file selected"
+show_in_finder(path) = begin
+  ispath(path) || return nothing
+  if Sys.isapple()
+    run(pipeline(`open -R $path`, stdout=devnull, stderr=devnull), wait=false)
+  elseif Sys.iswindows()
+    run(pipeline(`explorer.exe /select,$(abspath(path))`, stdout=devnull, stderr=devnull), wait=false)
+  end
+  nothing
+end
 
 "Open a Finder window with the files and folders at `paths` selected in it"
 show_in_finder(paths::AbstractVector) = begin
   there = filter(ispath, paths)
-  (Sys.isapple() && !isempty(there)) || return nothing
+  isempty(there) && return nothing
+  if Sys.iswindows()
+    return show_in_finder(first(there))
+  end
+  Sys.isapple() || return nothing
   with_pool() do
     urls = msg(cls("NSMutableArray"), "array")
     foreach(p -> msg(urls, "addObject:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(p))), there)

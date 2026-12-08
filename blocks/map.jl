@@ -305,7 +305,11 @@ for anything else. A test puts a function of its own here.
 const FINDER = Ref{Any}(find_program)
 
 "Open the address `url` with the app that the Mac uses for it. An address that starts with maps: opens the Maps app."
-open_app(url) = (run(pipeline(`open $url`, stdout=devnull, stderr=devnull), wait=false); nothing)
+open_app(url) = begin
+  cmd = Sys.isapple() ? `open $url` : Sys.iswindows() ? `cmd /c start "" $url` : `xdg-open $url`
+  run(pipeline(cmd, stdout=devnull, stderr=devnull), wait=false)
+  nothing
+end
 
 "The function that opens the Maps app at a place, given the place's `app_link`. A test puts a function of its own here."
 const OPENER = Ref{Any}(open_app)

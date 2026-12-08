@@ -29,13 +29,13 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
 
 # --- look --------------------------------------------------------------------
 
-const SANS = isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
-const SERIF = "Charter"
-const MONO = "Menlo"
+const SANS = Sys.iswindows() ? "Segoe UI" : isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
+const SERIF = Sys.iswindows() ? "Georgia" : "Charter"
+const MONO = Sys.iswindows() ? "Consolas" : "Menlo"
 # Code is drawn in the light weight of the Mac's own font with letters of one width, so it reads
 # lighter than the page's text. Menlo has no light weight. A Mac without that font draws code in
 # Menlo. A character that the font lacks, like ∈, is in the font that macOS picks for it.
-const CODE_FONT, CODE_STYLE = isfile("/System/Library/Fonts/SFNSMono.ttf") ? (".SF NS Mono", "Light") : (MONO, "")
+const CODE_FONT, CODE_STYLE = Sys.iswindows() ? (MONO, "") : isfile("/System/Library/Fonts/SFNSMono.ttf") ? (".SF NS Mono", "Light") : (MONO, "")
 const CODE_SLANT = String(strip(CODE_STYLE * " Italic"))   # the style of a comment
 const CODE_SCALE = 0.86   # how big code is beside the page's text, until the settings page changes it
 
@@ -48,7 +48,7 @@ const code_type = Ref((CODE_FONT, CODE_STYLE))
 codefont() = code_type[][1]
 codestyle() = code_type[][2]
 codeslant() = (s = codestyle(); isempty(s) ? "Italic" : s == CODE_STYLE ? CODE_SLANT : String(strip(s * " Italic")))   # the style of a comment
-const SYMBOL_FONT = "Lucida Grande"
+const SYMBOL_FONT = Sys.iswindows() ? "Segoe UI Symbol" : "Lucida Grande"
 
 Base.@kwdef mutable struct Palette
   bg::RGB{Float64}        # the page

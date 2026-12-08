@@ -2114,7 +2114,8 @@ function _sk_text(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
                   x::Real, y::Real, color::UInt32)
   (isempty(text) || font_raw == C_NULL) && return nothing
   s = String(text)
-  blob = Skia.sk_textblob_make_from_string(s, font_raw, Skia.SK_TEXT_ENCODING_UTF8)
+  str = String(s)
+  blob = GC.@preserve str Skia.sk_textblob_make_from_text(pointer(str), Csize_t(ncodeunits(str)), font_raw, Skia.SK_TEXT_ENCODING_UTF8)
   blob == C_NULL && return nothing
   try
     Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
