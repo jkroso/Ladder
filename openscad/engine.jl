@@ -770,7 +770,10 @@ function compile_state(slot::AbstractString;
 
   if j === nothing
     cli === nothing && return CompileResult(problem=MISSING_PROGRAM_MSG, backend=backend, key=full_key)
-    actual_src = code !== nothing ? prepare_inline_source(code, bytes2hex(sha1(String(code)))) : src_path
+    # While the app's image is built, its warm-up draws the welcome page's model. Julia takes no exit hook then,
+    # and the image can't keep a running program, so the model waits and OpenSCAD doesn't start.
+    Base.generating_output() && return CompileResult(compiling=true, waiting=true, seconds=0.0, backend=backend, key=full_key)
+    actual_src =code !== nothing ? prepare_inline_source(code, bytes2hex(sha1(String(code)))) : src_path
     now = time()
     ov_copy = Dict{String,Any}(string(k) => v for (k, v) in overrides)
     j = JOBS[slot_key] = Job(
