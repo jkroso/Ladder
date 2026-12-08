@@ -141,3 +141,77 @@ Height in words.
   pick!(6, "height")
   @test all(y -> sheet.top < y < sheet.top + sheet.tall, [y for (_, _, _, _, _, y) in K.same_word(e)])
 end
+
+@testset "two clicks on a name in a sheet select all of it" begin
+  e, w = open!(sheet_page)
+  b = e.buf
+  (; click) = drive(w)
+  col(i, text) = (r = findfirst(text, b.lines[i]); length(b.lines[i], 1, first(r)) - 1)
+  "Where column `c` of line `i`, a row of the sheet, is in the window"
+  point(i, c) = begin
+    it = K.item(e, i)
+    s = it.content
+    r = findfirst(==(i), s.rows)
+    k = findfirst(cell -> cell.lo <= c <= cell.limit, s.cells[r])
+    f, dx = K.cellflow(s, r, k)
+    l, cx = K.spot(f, c)
+    (e.origin[1] + K.item_room(e, it)[1] + dx + cx + 1px, e.origin[2] + it.top + K.row_top(s, r) + K.line_top(f, l) + f.lines[l].high / 2)
+  end
+  twice!(i, c) = (click(point(i, c)); e.clicked = (time(), e.clicked[2], e.clicked[3]); click(point(i, c)))
+  picked() = (b.anchor, b.caret)
+  # "length" in the name of the row Wall length
+  twice!(4, col(4, "length") + 2)
+  @test picked() == ((4, 0), (4, 11))
+  # "wall" of `wall length` in the expression of Area
+  at = col(6, "wall length")
+  twice!(6, at + 1)
+  @test picked() == ((6, at), (6, at + 11))
+  # The name as Julia knows it
+  at = col(8, "wall_length")
+  twice!(8, at + 6)
+  @test picked() == ((8, at), (8, at + 11))
+  # What isn't a name of the sheet is a word
+  at = col(7, "max")
+  twice!(7, at + 1)
+  @test picked() == ((7, at), (7, at + 3))
+  # Outside the sheet, two clicks select a word as before
+  @test K.sheet_name_at(e, 11, 1) === nothing
+end
+
+@testset "⌘D in a sheet selects all of a name, then the places that read it" begin
+  e, w = open!(sheet_page)
+  b = e.buf
+  col(i, text) = (r = findfirst(text, b.lines[i]); length(b.lines[i], 1, first(r)) - 1)
+  d!() = (K.select_word!(e); frame(w))
+  picked() = sort!([(b.anchor, b.caret); K.others(b)])
+  # A new selection, as a click or a drag makes, with no others beside it
+  select!(e, w, lo, hi) = (empty!(b.others); b.anchor = lo; b.caret = hi; frame(w))
+  # The caret in "length" of the row Wall length: ⌘D selects the whole name
+  select!(e, w, (4, 7), (4, 7))
+  d!()
+  @test (b.anchor, b.caret) == ((4, 0), (4, 11))
+  # Again: `wall length` in Area, then `wall_length` in Spare, whatever the capitals
+  at = col(6, "wall length")
+  d!()
+  @test (b.anchor, b.caret) == ((6, at), (6, at + 11))
+  d!()
+  @test picked() == [((4, 0), (4, 11)), ((6, at), (6, at + 11)), ((8, 8), (8, 19))]
+  # They're all selected now, so ⌘D adds no other
+  d!()
+  @test length(picked()) == 3
+  # A selection that ends inside a name goes out to the ends of the name
+  select!(e, w, (6, at + 2), (6, at + 8))
+  d!()
+  @test (b.anchor, b.caret) == ((6, at), (6, at + 11))
+  # `height` in Area: `height` in Twice, then from the top the row Height
+  h = col(6, "height")
+  select!(e, w, (6, h), (6, h + 6))
+  d!()
+  @test picked() == [((6, h), (6, h + 6)), ((7, col(7, "height")), (7, col(7, "height") + 6))]
+  d!()
+  @test (b.anchor, b.caret) == ((5, 0), (5, 6))
+  # Outside a sheet, ⌘D finds the same text exactly, as before: "Height", not `height`
+  select!(e, w, (11, 0), (11, 6))
+  d!()
+  @test picked() == [((5, 0), (5, 6)), ((11, 0), (11, 6))]
+end

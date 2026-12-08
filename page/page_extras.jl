@@ -39,7 +39,7 @@ export notes, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card
        spelling!, stretches, FOUND, annotate, COMMENT_W, COMMENT_GAP, COMMENT_PAD, COMMENT_SPACE,
        COMMENT_LEADING, PageComment, has_comments, comments_in, comment_w, comment_room,
        comment_balance, with_comments, page_comments, comment_face, Comments, CommentCard,
-       mark_commented, add_comment!, selected_word, same_word, outline_same_word, spell_act!,
+       mark_commented, add_comment!, selected_word, same_word, sheet_name_at, name_places, outline_same_word, spell_act!,
        SVG_TEXT_AS_SHAPES, diagram_svg, diagram_png, export_html!, stay!, FRESH, FRESH_FADE, fresh!, fresh,
        draw_fresh, NotePeek, note_peeked, FindState, CommentsSeen, FreshLines, save_panel
 
@@ -720,10 +720,7 @@ it. Else they're the places where `word` is a word by itself, or none when
 sheet_places(e, it, g::Sheet, word, named) = begin
   b = e.buf
   out = Tuple{Int,Int,Int,Int}[]
-  # The names that the sheet has: its rows' and those that it has from the parts of the page over it. A row can
-  # also write a name as Julia knows it, like wall_length for "Wall length".
-  names = String[strip(name) for name in Iterators.flatten(((first(parts(b.lines[i])) for i in g.rows), first.(sheet_given(e, it.first))))]
-  names = unique!(filter!(!isempty, [names; ident.(names)]))
+  names = sheet_names(e, it, g)
   known = !isempty(named) && any(n -> ident(n) == named, names)
   (known || word !== nothing) || return out
   for (r, i) in enumerate(g.rows)
@@ -731,6 +728,61 @@ sheet_places(e, it, g::Sheet, word, named) = begin
     append!(out, ((r, i, lo, hi) for (lo, hi) in found))
   end
   out
+end
+
+"""
+The names that the sheet `g`, the item `it`, has: its rows' and those that it
+has from the parts of the page over it. A row can also write a name as Julia
+knows it, like wall_length for "Wall length", so each is there that way too.
+"""
+sheet_names(e, it, g::Sheet) = begin
+  b = e.buf
+  names = String[strip(name) for name in Iterators.flatten(((first(parts(b.lines[i])) for i in g.rows), first.(sheet_given(e, it.first))))]
+  unique!(filter!(!isempty, [names; ident.(names)]))
+end
+
+"""
+The columns of the name of a sheet at column `col` of line `i`, or nothing
+when the line isn't a row of a sheet or no name of the sheet is there. A name
+like "wall length" has a space in it, and two clicks select all of it, in the
+name of its row or in an expression.
+"""
+sheet_name_at(e, i::Int, col::Int) = begin
+  isempty(e.layout) && return nothing
+  it = item(e, i)
+  g = it.content
+  (g isa Sheet && it.first <= i <= it.last && i in g.rows) || return nothing
+  for (lo, hi, _) in uses(e.buf.lines[i], sheet_names(e, it, g))
+    lo <= col <= hi && return (lo, hi)
+  end
+  nothing
+end
+
+"""
+The places in the page that have the name that's selected, as ⌘D goes to them,
+in order, or nothing when what's selected isn't all of a name in a sheet. They
+are where each sheet that has the name reads it, whatever its capitals and also
+as Julia knows it, and, for a name that's one word, where that word is by
+itself outside the sheets. So they're the places that `same_word` outlines.
+"""
+name_places(e) = begin
+  b = e.buf
+  lo, hi = selection(b)
+  (lo[1] == hi[1] && sheet_name_at(e, lo...) == (lo[2], hi[2])) || return nothing
+  text = excerpt(b, lo, hi)
+  word = all(isword, text) ? text : nothing
+  out = Tuple{Tuple{Int,Int},Tuple{Int,Int}}[]
+  for it in e.layout
+    g = it.content
+    if g isa Sheet
+      append!(out, (((i, from), (i, to)) for (_, i, from, to) in sheet_places(e, it, g, word, ident(text))))
+    elseif word !== nothing
+      for i in it.first:it.last, (from, to) in places(b.lines[i], word, true)
+        push!(out, ((i, from), (i, to)))
+      end
+    end
+  end
+  sort!(out)
 end
 
 """

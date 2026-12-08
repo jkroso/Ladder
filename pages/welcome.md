@@ -339,7 +339,7 @@ Click a cell and type. Tab goes to the next cell and Return starts a row. To see
 
 To see what part of an expression comes to, select it, like `litres / 4litre` in the row Tins, and press ⌘Return. A box to the right of what you selected shows its value, as it does for a `julia` block. The part runs as its row does, so each name has the value of the row that gives it. With nothing selected, ⌘Return runs the whole expression. The box goes when the caret leaves the expression.
 
-Select a name, like `area` in the row Litres, and a line goes round each other place in the sheet that uses it, as it does in a code block. That includes the row that gives it, "Area", since a sheet reads a name whatever its capitals are.
+Select a name, like `area` in the row Litres, and a line goes round each other place in the sheet that uses it, as it does in a code block. That includes the row that gives it, "Area", since a sheet reads a name whatever its capitals are. Two clicks on a name select all of it, so two clicks on `height` in the row Area select `wall height`. ⌘D selects all of the name too, and each ⌘D after that adds the next place that uses the name, whatever its capitals. Type, and the name changes in each of them.
 
 A row that is one number, like the wall's length, changes with a drag. Put the mouse on the `12m` at the right end of its row, and drag to the right or to the left. The rows under it follow while the mouse moves. Near where the drag starts, each step of the number is small. The further the mouse goes, the faster the steps come, so a long drag makes a big change. Hold ⇧ to make each step ten times as big.
 

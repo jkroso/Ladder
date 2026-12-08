@@ -316,7 +316,8 @@ press!(e, pos) = begin
     b.others = taken
   end
   if count == 2
-    lo, hi = word_at(b.lines[at[1]], at[2])
+    # Two clicks select the word, or in a sheet all of a name like "wall length"
+    lo, hi = something(sheet_name_at(e, at...), word_at(b.lines[at[1]], at[2]))
     b.anchor, b.caret = (at[1], lo), (at[1], hi)
   elseif count == 3
     # Three clicks select the line, or in a table the cell

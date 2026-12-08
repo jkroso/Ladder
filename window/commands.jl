@@ -375,6 +375,8 @@ end
 Select the next place that has the text of the selection as well, and go to
 it. After the end of the page it looks from the top. Text that is one word is
 found only where it's a word by itself. A live block's own text isn't looked at.
+A name in a sheet, like "Wall length", is found where a sheet reads it, like
+`wall length` in an expression: see `name_places`.
 """
 select_next!(e) = begin
   b = e.buf
@@ -383,7 +385,8 @@ select_next!(e) = begin
   text = excerpt(b, lo, hi)
   whole = all(isword, text)
   taken = [(b.anchor, b.caret); others(b)]
-  found = [((i, from), (i, to)) for i in eachindex(b.lines) for (from, to) in places(b.lines[i], text, whole)]
+  found = name_places(e)
+  found === nothing && (found = [((i, from), (i, to)) for i in eachindex(b.lines) for (from, to) in places(b.lines[i], text, whole)])
   for s in [filter(s -> s[1] >= hi, found); filter(s -> s[1] < lo, found)]
     (any(t -> clash(s, t), taken) || item(e, s[1][1]).content isa Live) && continue
     push!(b.others, (b.anchor, b.caret))
@@ -394,8 +397,9 @@ select_next!(e) = begin
 end
 
 """
-Select the word that the caret is in or beside. With a selection, each end of
-it goes out to the edge of the word that it's in. With whole words selected
+Select the word that the caret is in or beside, or in a sheet all of the name,
+like "wall length". With a selection, each end of it goes out to the edge of
+the word or the name that it's in. With whole words selected
 already, the next place that has the same text is selected as well, so what's
 typed next goes in at each of them. With no word at the caret, nothing changes.
 
@@ -407,8 +411,8 @@ select_word!(e) = begin
   grew = Ref(false)
   each_selection!(e) do
     lo, hi = selection(b)
-    from = (lo[1], word_at(b.lines[lo[1]], lo[2])[1])
-    to = (hi[1], word_at(b.lines[hi[1]], hi[2])[2])
+    from = (lo[1], something(sheet_name_at(e, lo...), word_at(b.lines[lo[1]], lo[2]))[1])
+    to = (hi[1], something(sheet_name_at(e, hi...), word_at(b.lines[hi[1]], hi[2]))[2])
     (from, to) == (lo, hi) && return
     b.anchor, b.caret = from, to
     grew[] = true
