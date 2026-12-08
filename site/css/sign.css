@@ -1,0 +1,28 @@
+/* sign.html: a page that somebody sent from Ladder, and the box to sign it in */
+
+.signing { max-width: 920px; margin: 0 auto; padding: 28px var(--pad) 140px; }
+.sign-head { margin: 0 0 26px; }
+.sign-title { margin: 0 0 12px; font: 700 clamp(28px, 4.4vw, 44px)/1.08 var(--serif); font-variation-settings: "opsz" 48; letter-spacing: -.02em; text-wrap: balance; }
+.sign-lead { margin: 0; color: var(--dim); max-width: 64ch; text-wrap: pretty; }
+.sign-lead a { color: var(--accent); }
+.sign-lead.bad { color: #9A3B22; }
+
+/* The page itself, as a sheet of paper on the site's own paper */
+.sheet { position: relative; background: #fdfcf9; border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 1px 2px rgba(58, 50, 41, .06), 0 10px 30px -12px rgba(58, 50, 41, .18); overflow: hidden; }
+.sheet iframe { display: block; width: 100%; height: 70vh; border: 0; background: transparent; }
+
+/* The box to sign in lies over the place that the page keeps for it */
+.pad { position: absolute; left: 0; top: 0; touch-action: none; cursor: crosshair; border-radius: 8px; }
+.pad.done { cursor: default; }
+.pad.below { position: static; display: block; margin: 0 auto 28px; }
+.pad:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 3px; }
+
+/* The words and the buttons stay at the foot of the window while you read */
+.sign-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: color-mix(in srgb, var(--paper) 94%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-top: 1px solid var(--rule); }
+.sign-bar-in { max-width: 920px; margin: 0 auto; padding: 14px var(--pad) calc(14px + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between; }
+.sign-bar .say { margin: 0; flex: 1 1 36ch; font-size: 12.5px; line-height: 1.5; }
+.sign-bar .say.good { color: var(--done); }
+.sign-do { display: flex; gap: 8px; }
+.sign-do [hidden] { display: none; }   /* a .btn sets its own display, which would show a button that's hidden */
+.sign-do .btn.go { min-width: 92px; }
+.hash { display: block; margin-top: 2px; color: var(--faint); font-size: 11px; word-break: break-all; }

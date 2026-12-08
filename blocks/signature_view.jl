@@ -14,6 +14,13 @@
 #   - While the mouse is over a signed block, a Clear button shows. It takes
 #     the strokes and the day away, and ⌘Z brings them back.
 #   - A page that can't be changed, like an email, takes no strokes.
+#   - While the mouse is over a block that nobody signed, a Send for Signing
+#     button shows. It asks for the signer's email address, and then
+#     window/signing.jl sends the page to ladder.software, which emails them
+#     a link to sign it. The page is locked from then on: it takes no change
+#     but its signatures, until you cancel the request or clear the
+#     signature. The box says that it waits, and Copy Link and Cancel Request
+#     show under it. When they sign, their strokes come into the block.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
@@ -25,13 +32,14 @@
 @use "../markdown" words
 @use "./sheet" parts
 @use "./signature" => Signatures
+@use "./contact" => Contacts
 @use Dates: Dates
 @use "../base" exports...
 @use "./sketch_view" exports...
 @use "./schedule_view" exports...
 
 export SIGNATURE, SIGN_STEP, sign_clock, SignatureView, SignArea, sign_area, signer_input, sign_wide,
-       sign_scale, sign_place, signature_html
+       sign_scale, sign_place, signature_html, email_input, signer_email, SIGN_ACTIONS, SIGN_HERE, write_signature!
 
 const SIGNATURE = Signatures.SIGNATURE
 push!(BLOCK_ICONS, "pen")
@@ -51,7 +59,23 @@ const sign_clock = Ref{Function}(Dates.now)
   stay::px = 0px                           # how far the page was scrolled when the stroke started
   box::NTuple{4,Float64} = (0.0, 0.0, 0.0, 0.0)   # where the box was last drawn in the window
   parts::Dict{Any,Any} = Dict{Any,Any}()   # its box, its field and its button, kept between frames
+  asking::Bool = false                     # the field for the signer's email address shows, with Send
+  news::String = ""                        # what window/signing.jl says while it sends, or ""
 end
+
+"""
+What the buttons that send a block to its signer do: `f(v, action)`, where
+`action` is :send, :cancel_request or :copy_link. window/signing.jl puts its
+function here.
+"""
+const SIGN_ACTIONS = Ref{Function}((v, action) -> nothing)
+
+"""
+The place of the signature that goes to its signer while Ladder writes its
+page as HTML, as `(path, n)`, or nothing. That block is an empty place in the
+HTML, where ladder.software puts the box to sign in.
+"""
+const SIGN_HERE = Ref{Any}(nothing)
 
 "The box of a signature that's drawn in"
 @def mutable struct SignArea <: SemanticUI
@@ -66,6 +90,34 @@ signer_input(v::SignatureView) = block_part!(v, :input) do
             look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
 end
 
+"The text field that takes the email address of who signs, to send them the page"
+email_input(v::SignatureView) = block_part!(v, :email) do
+  TextInput(placeholder="Their email address", font_family=SANS, font_size=13px,
+            look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
+end
+
+"""
+The address to send the block to: its `email:` line, or else the email of a
+`contact` in the page whose name is the block's name, or else \"\"
+"""
+signer_email(v::SignatureView) = begin
+  s = v.data
+  isempty(s.email) || return s.email
+  isempty(s.name) && return ""
+  lines, i = editor(v).buf.lines, 1
+  while i <= length(lines)
+    t = lstrip(lines[i])
+    i += 1
+    (startswith(t, "```") && lowercase(strip(t[4:end])) == Contacts.CONTACT) || continue
+    j = something(findnext(l -> startswith(lstrip(l), "```"), lines, i), length(lines) + 1)
+    for c in Contacts.contacts(lines[i:j-1])
+      lowercase(Contacts.title(c)) == lowercase(s.name) && !isempty(Contacts.said(c, :email)) && return Contacts.said(c, :email)
+    end
+    i = j + 1
+  end
+  ""
+end
+
 reread!(v::SignatureView, lines) = begin
   lines == v.lines && return v
   v.lines = lines
@@ -76,8 +128,18 @@ reread!(v::SignatureView, lines) = begin
   v
 end
 
-"True for a signature in a page that can't be changed, like an email. It takes no strokes."
-locked(v::SignatureView) = (b = editor(v).buf; readonly(b) || b.fixed)
+"True for a signature in a page that's never changed, like an email. A page that's locked because a signature in it went to its signer is changed by its signatures."
+page_fixed(v::SignatureView) = (b = editor(v).buf; readonly(b) || (b.fixed && !sealed(b)))
+
+"True for a signature that takes no strokes: in a page that's never changed, or one that went to its signer, who signs it on ladder.software"
+locked(v::SignatureView) = page_fixed(v) || Signatures.went(v.data)
+
+"""
+Write the block's lines as its `data` has them. A page that's locked because
+a signature went to its signer takes it too, as only a signature changes it.
+"""
+write_signature!(v::SignatureView; typing=false) =
+  sign_edit!(() -> write_block!(v, SIGNATURE, Signatures.written(v.data); typing), editor(v).buf)
 
 "True while the page is drawn for paper. Printing puts the caret on no line."
 on_paper(v::SignatureView) = editor(v).buf.caret[1] == 0
@@ -116,10 +178,13 @@ draw(ctx, size, ui::ConcreteRect, a::SignArea) = begin
     # The line to sign on, and the ✕ at its left end, as paper forms have
     trace(ctx, [at((Signatures.EDGE, Signatures.LINE)), at((Signatures.WIDE - Signatures.EDGE, Signatures.LINE))], colours.marker, 1.0)
     foreach(((from, to),) -> trace(ctx, [at(from), at(to)], colours.dim, max(1.0, 1.5s)), Signatures.CROSS)
-    # The words go with the first stroke. A page that takes no strokes doesn't ask for one.
-    if !Signatures.issigned(v.data) && v.draft === nothing && !locked(v)
+    # The words go with the first stroke. A page that takes no strokes doesn't ask for one. A box that went
+    # to its signer says that it waits for them.
+    words = Signatures.waiting(v.data) ? "Waiting for " * (isempty(v.data.name) ? "the signer" : v.data.name) :
+            !Signatures.issigned(v.data) && v.draft === nothing && !locked(v) ? "Sign here" : ""
+    if !isempty(words)
       face = Face(SANS, "", 13px * editor(v).zoom, colours.faint, false)
-      write_ink(ctx, "Sign here", v.box[1] + (v.box[3] - num(measure(face, "Sign here"))) / 2, at((0.0, Signatures.LINE - 12))[2], face)
+      write_ink(ctx, words, v.box[1] + (v.box[3] - num(measure(face, words))) / 2, at((0.0, Signatures.LINE - 12))[2], face)
     end
     # The ink is the colour of the page's text, with round ends
     paint = ink(colours.ink, max(1.2, Signatures.INK * s))
@@ -161,7 +226,7 @@ drop!(v::SignatureView) = begin
   points = v.draft
   v.draft = nothing
   points === nothing && return v
-  Signatures.sign!(v.data, points, sign_clock[]()) && write_block!(v, SIGNATURE, Signatures.written(v.data))
+  Signatures.sign!(v.data, points, sign_clock[]()) && write_signature!(v)
   v
 end
 
@@ -174,7 +239,7 @@ block_tick!(v::SignatureView) = begin
   name = String(strip(signer_input(v).text))
   name == v.data.name && return v
   v.data.name = name
-  write_block!(v, SIGNATURE, Signatures.written(v.data), typing=true)
+  write_signature!(v, typing=true)
 end
 
 describe(v::SignatureView) = begin
@@ -193,30 +258,80 @@ describe(v::SignatureView) = begin
             asks(v) ? (Box(fixed(min(sign_wide(v), 240px * e.zoom)), height(28px * e.zoom), padding(9px, 0px), radius(6px), background(colours.bg),
                            border(1px, :solid, typing ? colours.accent : colours.line), input), Box(width(grow=grow))) :
             (Box(width(grow=grow), Text(s.name, size=size, family=SANS, subfamily="Medium", color=colours.ink, wrap=WrapMode.words)),)
-    # The Clear button shows while the mouse is over a signed block, and never on paper
-    clear = signed && ishovered(v) && v.draft === nothing && !locked(v) && !on_paper(v) ?
-      (block_button!(v, :clear, :clear, words="Clear", tip="Take the signature away"),) : ()
+    went = Signatures.went(s)
+    # A block that waits for its signer says where it went
+    Signatures.waiting(s) && (under = (Box(width(grow=grow), Text(Signatures.waiting_words(s), size=size, family=SANS, color=colours.dim, wrap=WrapMode.words)),))
+    hovered = ishovered(v) && v.draft === nothing && !on_paper(v) && !page_fixed(v)
+    # The buttons show while the mouse is over the block, and never on paper. Clear shows on a signed block. A block
+    # that waits has Copy Link and Cancel Request. One that nobody signed has Send for Signing, once it has a name.
+    buttons = signed && hovered ? (block_button!(v, :clear, :clear, words="Clear", tip=went ? "Take the signature away. The page unlocks." : "Take the signature away"),) :
+              Signatures.waiting(s) && hovered ? (block_button!(v, :copy_link, :copy_link, words="Copy Link", tip="Copy the link that signs the page, to send it another way"),
+                                                  block_button!(v, :cancel_request, :cancel_request, words="Cancel Request", tip="Take the page back from ladder.software. The page unlocks.")) :
+              !signed && !went && !v.asking && isempty(v.news) && hovered && !isempty(s.name) && isfile(e.buf.path) ?
+                (block_button!(v, :send_ask, :send_ask, words="Send for Signing…", tip="Email $(s.name) a link to sign this page on ladder.software"),) : ()
+    rows = Any[Row(width(grow=grow), height(min=26px), child_gap=8px, Alignment.Center, under..., buttons...)]
+    if !isempty(v.news)
+      push!(rows, Box(width(grow=grow), Text(v.news, size=size, family=SANS, color=colours.dim, wrap=WrapMode.words)))
+    elseif v.asking && !signed && !went && !page_fixed(v)
+      field = email_input(v)
+      field.color = colours.ink
+      push!(rows, Row(width(grow=grow), height(min=26px), child_gap=8px, Alignment.Center,
+        Box(width(grow=grow), height(28px * e.zoom), padding(9px, 0px), radius(6px), background(colours.bg),
+            border(1px, :solid, w !== nothing && w.focus === field ? colours.accent : colours.line), field),
+        block_button!(v, :send, :send, words="Send", tip="Send the page to $(s.name)", bold=true),
+        block_button!(v, :send_stop, :send_stop, words="Cancel", tip="Don't send the page")))
+      who = isempty(s.name) ? "them" : s.name
+      push!(rows, Box(width(grow=grow), Text("Ladder puts a copy of this page on ladder.software, and emails $who a link to sign it. The page locks until $who signs or you cancel the request.",
+                                           size=size, family=SANS, color=colours.dim, wrap=WrapMode.words)))
+    end
     Box(width(grow=grow), Alignment.Start,
       Column(fixed(sign_wide(v)), Alignment.Start, child_gap=6px, name="Signature",
-        sign_area(v),
-        Row(width(grow=grow), height(min=26px), child_gap=8px, Alignment.Center, under..., clear...)))
+        sign_area(v), rows...))
   end
 end
 
-# Clear takes the strokes and the day away in one change, so one ⌘Z brings them back
+# Clear takes the strokes and the day away in one change, so one ⌘Z brings them back. Send for Signing shows
+# the field for the signer's address, with the address that the block or a contact gives. Send, Copy Link and
+# Cancel Request are window/signing.jl's.
 act!(v::SignatureView, action, w) = begin
-  action == :clear || return handled
-  Signatures.clear!(v.data)
-  write_block!(v, SIGNATURE, Signatures.written(v.data))
+  if action == :clear
+    Signatures.clear!(v.data)
+    write_signature!(v)
+  elseif action == :send_ask
+    v.asking = true
+    field = email_input(v)
+    isempty(strip(field.text)) && (field.text = signer_email(v); field.anchor = field.cursor = length(field.text))
+    focus(field)
+  elseif action == :send_stop
+    v.asking = false
+    focus(editor(v))
+  elseif action in (:send, :cancel_request, :copy_link)
+    Base.invokelatest(SIGN_ACTIONS[], v, action)
+  end
   handled
 end
 
-# Return in the name's field gives the keyboard back to the page
-onkey(v::SignatureView, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (focus(editor(v)); handled) : nothing
+# Return in the name's field gives the keyboard back to the page. Return in the field of the signer's address sends the page.
+onkey(v::SignatureView, ev::KeyPress{Keys.enter}) = begin
+  unmodified(ev) || return nothing
+  w = window_of(v)
+  v.asking && w !== nothing && w.focus === email_input(v) && return act!(v, :send, w)
+  focus(editor(v))
+  handled
+end
 
-"The signature as HTML: a picture of the box and its strokes, with who signed and when under it"
+"""
+The signature as HTML: a picture of the box and its strokes, with who signed
+and when under it. The block that goes to its signer is an empty place as big
+as the box, where ladder.software's page lays the box to sign in.
+"""
 signature_html(e, v::SignatureView) = begin
   s = v.data
+  if SIGN_HERE[] == (e.buf.path, v.n)
+    return "<div class=\"diagram\">\n<div id=\"ladder-sign-here\" style=\"width: 420px; max-width: 100%; aspect-ratio: 420 / 130; margin: 0 auto; " *
+           "border: 1px dashed #d8d0bd; border-radius: 8px\"></div>\n</div>" *
+           (isempty(s.name) ? "" : "\n<p style=\"margin-top: -0.5em; font-size: 0.88em; color: #6b6259\">$(escape(s.name))</p>")
+  end
   picture = Signatures.svg(s, ink="#2b2622", line="#d8d0bd", mark="#6b6259")
   signed = Signatures.issigned(s)
   under = signed ? Signatures.caption(s) : s.name

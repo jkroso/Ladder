@@ -24,13 +24,14 @@
 @use "./blocks/timelog" => Timelogs
 @use "./blocks/chart" => Charts
 @use "./blocks/save" => Saves
+@use "./blocks/signature" => Signatures
 
 export look, table_text, editable_text, text_source, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, Buffer, readonly, protected, isremote,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        READ, refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
-       restore!, edit!, replace_text!, undo!, redo!, writes, save!, crlf, ismarkdown, CODE_FILES, iscode,
+       restore!, edit!, replace_text!, undo!, redo!, writes, save!, sealed, sign_edit!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
        unchanged, line_end, FOLDER_PAGE, working_dir, in_folder, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
        TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, QUERY, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
@@ -194,6 +195,14 @@ page of your own counts the same.
 """
 protected(path) = Eml.isemail(path) || julia_own(path) || (isfile(path) && !iswritable(path))
 
+"""
+True when the page `b` is locked because a signature in it went to its
+signer: it waits for them, or they signed it. Nothing but a signature block
+changes it then (see `sign_edit!`), so what was signed stays as it was. To
+change the page, cancel the request or clear the signature.
+"""
+sealed(b::Buffer) = b.view == :markdown && Signatures.sealed(b.lines)
+
 "True when `path` is the address of a page on a web server, like https://example.com/notes.md, and not a file on the Mac. See \"a page from a web server\"."
 isremote(path::AbstractString) = Remote.isaddress(path)
 
@@ -242,7 +251,7 @@ load(path) = begin
   end
   lines = text(path)
   saved = copy(lines)
-  b = Buffer(path=path, lines=lines, disk=saved, told=saved, view=:markdown, fixed=protected(path))
+  b = Buffer(path=path, lines=lines, disk=saved, told=saved, view=:markdown, fixed=protected(path) || Signatures.sealed(lines))
   b.sent = b.told   # nothing has changed from outside yet
   # The caret starts at the text, after any front matter, so the front matter shows as a card
   t = front_matter(b.lines)
@@ -284,7 +293,7 @@ refresh!(b::Buffer) = begin
   s = stat(b.path)
   isfile(s) || return
   # The Mac's mark can go on a file, or come off it, while the file is open
-  prot = Eml.isemail(b.path) || julia_own(b.path) || !iswritable(b.path)
+  prot = Eml.isemail(b.path) || julia_own(b.path) || !iswritable(b.path) || sealed(b)
   if b.fixed != prot
     b.fixed = prot
     b.picked_for = (-1, (0, 0), (0, 0), false, false)
@@ -537,6 +546,27 @@ edit!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = begin
   replace_text!(b, lo, hi, new; typing)
 end
 
+"""
+Let `f` change the page `b` as a signature block does: when the page sends a
+signature to its signer, or takes one back, or gets one that was signed. A
+page that's locked by a signature takes the change, and it's locked again
+when a signature in it still went. A page that locks or unlocks is saved at
+once, so that its file says so. A page that's never changed for another
+reason, like an email, isn't changed.
+"""
+sign_edit!(f, b::Buffer) = begin
+  was = sealed(b)
+  b.fixed && !was && return nothing
+  b.fixed = false
+  try
+    f()
+  finally
+    now = sealed(b)
+    (was || now) && save!(b)
+    b.fixed = now
+  end
+end
+
 "Replace the text from `lo` to `hi` with `new`, and put the caret after it, so that ⌘Z puts it back. `edit!` says what may be changed."
 replace_text!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = begin
   # Letters typed one after another undo together
@@ -561,8 +591,9 @@ replace_text!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = 
   b
 end
 
-undo!(b::Buffer) = isempty(b.undo) || (push!(b.redo, snapshot(b)); restore!(b, pop!(b.undo)))
-redo!(b::Buffer) = isempty(b.redo) || (push!(b.undo, snapshot(b)); restore!(b, pop!(b.redo)))
+# A page that's never changed has nothing to take back. A locked page keeps what was signed.
+undo!(b::Buffer) = b.fixed || isempty(b.undo) || (push!(b.redo, snapshot(b)); restore!(b, pop!(b.undo)))
+redo!(b::Buffer) = b.fixed || isempty(b.redo) || (push!(b.undo, snapshot(b)); restore!(b, pop!(b.redo)))
 
 """
 True when the lines of `b` are what its file holds, so they can be written to

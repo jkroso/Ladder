@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- The page to sign is somebody else's HTML. It shows in a frame that runs no script, and this rule stops script from anywhere but this site. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; media-src 'self' data: https:; connect-src 'self'; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Sign — Ladder</title>
+  <meta name="theme-color" content="#F3ECDA">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="preload" href="assets/fonts/Literata.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/GeistMono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/store.css?v=packages">
+  <link rel="stylesheet" href="css/sign.css?v=1">
+</head>
+<body>
+  <header class="bar" id="bar">
+    <div class="bar-in">
+      <span class="crumbs"><a href="index.html">~</a><span class="sep">/</span><a href="index.html">ladder.software</a><span class="sep">/</span><span class="now">sign</span></span>
+    </div>
+  </header>
+
+  <main class="signing">
+    <header class="sign-head">
+      <p class="lbl" id="kind">A page to sign</p>
+      <h1 class="sign-title" id="title">Opening the page…</h1>
+      <p class="sign-lead" id="lead" aria-live="polite"></p>
+    </header>
+
+    <div class="sheet" id="sheet" hidden>
+      <!-- No allow-scripts: the page's own code never runs. allow-same-origin lets this page measure it, to put the box to sign in its place. -->
+      <iframe id="page" title="The page to sign" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+      <canvas id="pad" class="pad" aria-label="The box to sign in. Draw your signature here." role="img"></canvas>
+    </div>
+
+    <div class="sign-bar" id="signbar" hidden>
+      <div class="sign-bar-in">
+        <p class="say" id="say"></p>
+        <div class="sign-do">
+          <button class="btn quiet" id="clear" type="button" disabled>Clear</button>
+          <button class="btn go" id="sign" type="button" disabled>Sign</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/sign.js?v=1"></script>
+</body>
+</html>

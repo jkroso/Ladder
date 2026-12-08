@@ -18,6 +18,18 @@
 # A block with no `pen` line isn't signed yet. A line that this file doesn't
 # know is kept as it is.
 #
+# A block can go to its signer, who signs on ladder.software (see
+# window/signing.jl). Then it has three more lines:
+#
+#     email: sam@example.com
+#     sent: 2026-11-18 09:14
+#     request: 12
+#
+# `email:` is where the link to sign went, `sent:` is when it went, and
+# `request:` is the number that ladder.software gave the request. A block with
+# a `request:` line locks its page, as it waits and after it's signed, so that
+# what was signed doesn't change. `sealed` says so.
+#
 # This file reads and writes those lines. It draws nothing in a window. `svg`
 # writes a signature as a picture for a page of HTML.
 
@@ -42,8 +54,12 @@ mutable struct Signature
   when::Union{DateTime,Nothing}            # when the first stroke was drawn
   strokes::Vector{Vector{Place}}           # each stroke of the pen, in the order that they were drawn
   other::Vector{String}                    # the lines that this file doesn't know, kept as they are
+  email::String                            # where the link to sign went, or the address to send it to, or ""
+  sent::Union{DateTime,Nothing}            # when the page went to its signer, while they haven't signed it
+  request::String                          # the number that ladder.software gave the request to sign, or ""
 end
 
+Signature(name, when, strokes, other) = Signature(name, when, strokes, other, "", nothing, "")
 Signature() = Signature("", nothing, Vector{Place}[], String[])
 
 "What comes after `key:` on a line, or nothing for a line that doesn't start with that key"
@@ -71,6 +87,12 @@ signature(lines) = begin
     isempty(text) && continue
     if (name = said("name", text)) !== nothing
       s.name = name
+    elseif (address = said("email", text)) !== nothing
+      s.email = address
+    elseif (number = said("request", text)) !== nothing
+      s.request = number
+    elseif (stamp = said("sent", text)) !== nothing && (at = tryparse(DateTime, stamp, STAMP)) !== nothing
+      s.sent = at
     elseif (stamp = said("signed", text)) !== nothing && (at = tryparse(DateTime, stamp, STAMP)) !== nothing
       s.when = at
     elseif (points = stroke(text)) !== nothing
@@ -86,7 +108,10 @@ end
 written(s::Signature) = begin
   out = String[]
   isempty(strip(s.name)) || push!(out, "name: " * strip(s.name))
+  isempty(strip(s.email)) || push!(out, "email: " * strip(s.email))
   s.when === nothing || push!(out, "signed: " * Dates.format(s.when, STAMP))
+  s.sent === nothing || push!(out, "sent: " * Dates.format(s.sent, STAMP))
+  isempty(strip(s.request)) || push!(out, "request: " * strip(s.request))
   for points in s.strokes
     push!(out, "pen " * join(("$(figure(x)),$(figure(y))" for (x, y) in points), " "))
   end
@@ -117,8 +142,60 @@ sign!(s::Signature, points::Vector{Place}, at::DateTime) = begin
   true
 end
 
-"Take the strokes away, and the day that they were drawn. The name stays."
-clear!(s::Signature) = (empty!(s.strokes); s.when = nothing; forget_day!(s); s)
+"""
+Take the strokes away, and the day that they were drawn. The name and the
+address stay. A signature that came from ladder.software forgets its request
+too, so the page isn't locked any more.
+"""
+clear!(s::Signature) = (empty!(s.strokes); s.when = nothing; forget_day!(s); s.request = ""; s.sent = nothing; s)
+
+# --- a signature that went to its signer ------------------------------------------------
+
+"True when the block went to its signer, who hasn't signed it yet"
+waiting(s::Signature) = !isempty(s.request) && !issigned(s)
+
+"True when the block went to its signer, and it waits or they signed it. Its page is locked."
+went(s::Signature) = !isempty(s.request)
+
+"""
+Put in the signature the `strokes` that its signer drew on ladder.software,
+at the time `at`. Each stroke is a list of places, as `(x, y)` or `[x, y]`.
+"""
+signed_there!(s::Signature, strokes, at::DateTime) = begin
+  empty!(s.strokes)
+  s.when = nothing
+  forget_day!(s)
+  for stroke in strokes
+    sign!(s, Place[(Float64(p[1]), Float64(p[2])) for p in stroke], at)
+  end
+  issigned(s) && (s.when = floor(at, Dates.Minute))
+  s.sent = nothing
+  s
+end
+
+"Forget that the block went to its signer: the request was cancelled. The address stays, to send it again."
+unsent!(s::Signature) = (s.request = ""; s.sent = nothing; s)
+
+"What a block says while it waits for its signer: Sent to sam@example.com on 18 November 2026. Waiting for Sam Lee to sign."
+waiting_words(s::Signature) =
+  "Sent to " * s.email * (s.sent === nothing ? "" : " on " * day(s.sent)) * ". Waiting for " * (isempty(s.name) ? "them" : s.name) * " to sign."
+
+"""
+True when the `lines` of a page have a signature that went to its signer: a
+`signature` block with a `request:` line. Such a page is locked.
+"""
+sealed(lines) = begin
+  open = nothing   # the language of the code block that the line is in, or nothing
+  for line in lines
+    t = lstrip(line)
+    if startswith(t, "```")
+      open = open === nothing ? lowercase(strip(t[4:end])) : nothing
+    elseif open == SIGNATURE && (n = said("request", strip(t))) !== nothing && !isempty(n)
+      return true
+    end
+  end
+  false
+end
 
 "A day as a person writes it: 18 November 2026"
 day(at) = Dates.format(at, "d U yyyy")

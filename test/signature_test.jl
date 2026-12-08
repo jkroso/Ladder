@@ -86,3 +86,34 @@ end
   named = S.svg(S.signature(["name: A <b> & \"Co\"", "pen 1,2 3,4"]), ink="#111", line="#ccc", mark="#888")
   @test occursin("Signed by A &lt;b&gt; &amp; &quot;Co&quot;", named) && !occursin("<b>", named)
 end
+
+@testset "a signature that went to its signer" begin
+  lines = ["name: Mark Kowalski", "email: mark@example.com", "sent: 2026-12-08 17:30", "request: 12"]
+  s = S.signature(lines)
+  @test s.email == "mark@example.com" && s.sent == DateTime(2026, 12, 8, 17, 30) && s.request == "12" && isempty(s.other)
+  @test S.waiting(s) && S.went(s) && S.written(s) == lines
+  @test S.waiting_words(s) == "Sent to mark@example.com on 8 December 2026. Waiting for Mark Kowalski to sign."
+  # The strokes that the signer drew on ladder.software come in, with the time that they signed
+  S.signed_there!(s, [[[52, 80], [60, 71.5], [74, 90]], [[90, 62], [90, 62]]], DateTime(2026, 12, 9, 10, 14, 50))
+  @test S.issigned(s) && !S.waiting(s) && S.went(s) && s.sent === nothing && s.when == DateTime(2026, 12, 9, 10, 14)
+  @test S.written(s) == ["name: Mark Kowalski", "email: mark@example.com", "signed: 2026-12-09 10:14", "request: 12",
+                         "pen 52,80 60,71.5 74,90", "pen 90,62 90,62"]
+  # Clear takes the signature and the request away. The name and the address stay, to send it again.
+  S.clear!(s)
+  @test S.written(s) == ["name: Mark Kowalski", "email: mark@example.com"] && !S.went(s)
+  # A cancelled request forgets that it went
+  t = S.unsent!(S.signature(lines))
+  @test S.written(t) == ["name: Mark Kowalski", "email: mark@example.com"]
+  # The old way to make one, with four parts, still works
+  @test S.Signature("Sam", nothing, S.Place[], String[]).request == ""
+end
+
+@testset "a page with a signature that went is sealed" begin
+  page(block...) = ["# Quote", "", "Some words.", "", "```signature", block..., "```", ""]
+  @test S.sealed(page("name: Mark", "request: 12"))
+  @test S.sealed(page("name: Mark", "request: 12", "signed: 2026-12-09 10:14", "pen 1,2 3,4"))
+  @test !S.sealed(page("name: Mark", "email: mark@example.com")) && !S.sealed(page("name: Mark", "request:"))
+  # A request line in another kind of code block isn't a signature's
+  @test !S.sealed(["```julia", "request: 12", "```", "```signature", "name: Mark", "```"])
+  @test !S.sealed(["request: 12"])
+end

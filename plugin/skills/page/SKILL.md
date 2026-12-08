@@ -455,6 +455,8 @@ name: Sam Lee
 
 Ladder writes the rest. The first stroke adds the line `signed: 2026-11-18 09:14`, and each stroke adds a line that starts with `pen`. A block with a `pen` line is signed. Do not write `signed:` or `pen` lines yourself, and do not change them.
 
+The user can send the page to the signer, who signs it in a browser. Then the block also has `email:`, `sent:` and `request:` lines. A page with a `request:` line is locked, so that the signer signs the page that went. Do not change any line of that page. If the user asks for a change, tell them to click Cancel Request under the box, or to clear the signature, first.
+
 ### A contact
 
 A `contact` code block shows the card of a person or a company: a round picture, the name, and a row for each detail. The user clicks an email address to start an email, a phone number to call, an address to see it in the Maps app, and a web address to open it.

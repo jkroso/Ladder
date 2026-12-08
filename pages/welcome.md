@@ -1247,6 +1247,10 @@ name: Sam Lee
 
 Without the `name:` line, a field under the box takes the name.
 
+Somebody else can sign the page in a browser, on a phone or a computer, with no app and no account. Put the mouse over the block with their name, and click Send for Signing. Type their email address, or let Ladder take it from a `contact` block with the same name. Then click Send. You must be signed in to ladder.software. Ladder puts a copy of the page there, and the site emails them a link to sign it.
+
+Until they sign, the page is locked. It takes no change, so that they sign the page that you sent. When they sign, their signature comes into the block, and the page stays locked. To change the page, click Cancel Request under the box, or clear the signature.
+
 ## Contacts
 
 A code block in the language `contact` is the card of a person or a company. The first line is the name, and each other line is a label, a colon and a value. Click a row to use it: an email address starts a new email, and a web address opens in the browser. While the mouse is over a row, a button at its right end copies its value. Click words twice to change them where they are.
