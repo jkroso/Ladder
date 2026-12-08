@@ -1110,6 +1110,28 @@ try
     @test last(items()) isa K.SessionNote && !last(items()).bad && items()[end-1].state == :done
   end
 
+  @testset "Esc in your words stops the agent, as the Stop button does, and leaves your words" begin
+    pane.field.buf.lines = ["Now go slow"]
+    K.send_words!(pane)
+    # The agent's step has the same id as before, so no new step shows: the agent is at work all the same
+    ok = until(() -> occursin("go slow", last(heard_lines())))
+    @test ok && pane.session.busy
+    K.focus(pane.field)
+    typed("next thought")
+    key(Keys.escape)
+    ok = until(() -> !pane.session.busy)
+    @test ok && occursin("\"interrupt\"", last(heard_lines()))
+    @test last(items()) isa K.SessionNote && !last(items()).bad
+    @test pane.field.buf.lines == ["next thought"] && w.focus === pane.field
+    # With the agent at rest, Esc does nothing
+    n = length(heard_lines())
+    key(Keys.escape); frames(w, 2)
+    @test length(heard_lines()) == n && pane.field.buf.lines == ["next thought"]
+    pane.field.buf.lines = [""]
+    pane.field.buf.caret = pane.field.buf.anchor = (1, 0)
+    K.focus(e)
+  end
+
   @testset "The line of the steps that the agent is at work on hides them" begin
     shown() = count(r -> hasproperty(r.from, :name) && r.from.name == "Step", flat(K.rect(e)))
     lines() = filter(r -> hasproperty(r.from, :name) && r.from.name == "Steps", flat(K.rect(e)))

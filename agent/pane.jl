@@ -156,10 +156,17 @@ What a key does in the words that you type to the agent, before their editor
 does what it does with a key: `handled` when the key is done with, or :text
 when it's the editor's. Return gives the words to the agent, ⇧Return starts a
 new line, ↑ and ↓ bring back the words that you gave before (see
-`recall_key!`), and ⇧Tab puts the agent in its next mode (see `next_mode!`). The rest is as in a reply: see `pane_key!`.
+`recall_key!`), ⇧Tab puts the agent in its next mode (see `next_mode!`), and
+Esc stops the agent while it works, as the Stop button does. Your words stay.
+The rest is as in a reply: see `pane_key!`.
 """
 owner_key!(o::PaneField, e, w, K, command, select) = begin
   p = o.pane
+  if K == Keys.escape && unmodified(w)
+    s = p.session
+    s !== nothing && s.busy && (stop!(s); redraw_in!(editor(p), SOON))
+    return handled
+  end
   recall_key!(p, w, K) && return handled
   # While the list of commands shows over the words, the arrows, Tab and Return are the list's
   slash_key!(p, w, K) && return handled
@@ -175,7 +182,8 @@ owner_key!(o::PaneReply, e, w, K, command, select) = pane_key!(o.pane, w, K, com
 """
 What a key does in any part of the agent's pane `p`: `handled` when the key
 is done with, or :text when it's the part's editor's. A command for the
-window runs in the window's page. Esc does nothing.
+window runs in the window's page. Esc does nothing here: only in your words
+does it stop the agent.
 """
 pane_key!(p::AgentPane, w, K, command) = begin
   K == Keys.escape && return handled
@@ -2191,7 +2199,7 @@ end
 onmouse(b::PaneButton, ev::MouseMove) = begin
   # The send button shows what goes with your words while the mouse is on it, so its tooltip says that they go together
   tip = b.action == :send ? send_tip(b.of) :
-        b.action == :stop ? "Stop the agent. What it changed so far stays." :
+        b.action == :stop ? "Stop the agent. What it changed so far stays. Esc in your words stops it too." :
         b.action == :new ? "End this session, and start a new one" : b.action == :agent ? "Choose the agent" :
         b.action == :model ? "Choose the model" :
         b.action == :mode ? "Choose how much $(pane_agent(b.of, editor(b.of))) asks you. ⇧Tab changes it too." :
