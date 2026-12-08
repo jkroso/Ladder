@@ -14,7 +14,7 @@
   <link rel="preload" href="assets/fonts/Literata.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/GeistMono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/store.css">
+  <link rel="stylesheet" href="css/store.css?v=packages">
 </head>
 <body>
   <header class="bar" id="bar">
@@ -44,6 +44,15 @@
       <div id="bought" class="flash" hidden></div>
       <div id="store-say" class="flash" hidden></div>
 
+      <section class="sec" id="packages" aria-labelledby="h-packages" hidden>
+        <div class="sec-top">
+          <h2 id="h-packages">Packages</h2>
+          <p class="lead">The extensions for one kind of work, for less than their prices added up.</p>
+          <p class="body">If you have some of a package's extensions already, its price leaves out their share. So you never pay twice for an extension.</p>
+          <div class="listings" id="package-list" aria-live="polite"></div>
+        </div>
+      </section>
+
       <section class="sec" id="all" aria-labelledby="h-all">
         <div class="sec-top">
           <h2 id="h-all"><span id="count">Extensions</span></h2>
@@ -60,7 +69,7 @@
           <ol class="steps demo">
             <li><h3>Open Ladder</h3><p>If you don't have it yet, <a class="plain js-download" href="https://github.com/jkroso/Ladder/releases/latest">download Ladder</a>. It's free.</p></li>
             <li><h3>Run Install Extension</h3><p>Press ⌘⇧P, then run Install Extension. Choose the extension from the list.</p></li>
-            <li><h3>Sign in, once</h3><p>If Ladder asks you to sign in, use the email address that you gave Stripe. Ladder then downloads the extension and starts it.</p></li>
+            <li><h3>Sign in, once</h3><p>If Ladder asks you to sign in, use the email address that you bought it with. Ladder then downloads the extension and starts it.</p></li>
           </ol>
           <p class="note">Ladder gets the updates of each extension that you own by itself.</p>
         </div>
@@ -99,6 +108,6 @@
   </footer>
 
   <script src="js/main.js"></script>
-  <script src="js/store.js"></script>
+  <script src="js/store.js?v=packages"></script>
 </body>
 </html>

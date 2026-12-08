@@ -81,10 +81,16 @@ select.input { appearance: none; -webkit-appearance: none; padding-right: 32px; 
 .listing .say { font-family: var(--mono); font-size: 12.5px; }
 .listing.is-owned { border-color: color-mix(in srgb, var(--done) 35%, var(--card-line)); }
 .listing .btn { background: var(--card); }
-/* The bundle takes a whole row, above the extensions that it gives */
-.listing.bundle { grid-column: 1 / -1; }
-.listing.bundle .about { flex: none; margin-bottom: 10px; }
-.listing.bundle .includes { margin: 0 0 18px; color: var(--card-dim); font: 400 12.5px/1.7 var(--mono); }
+/* A package lists its extensions. A tick marks each one that you have. */
+.listing.package .about { flex: none; margin-bottom: 14px; }
+.listing .includes { list-style: none; margin: 0 0 16px; padding: 0; flex: 1; font: 400 12.5px/1.9 var(--mono); color: var(--card-ink); }
+.listing .includes li::before { content: "·"; display: inline-block; width: 1.4em; color: var(--card-dim); }
+.listing .includes li.have { color: var(--card-dim); }
+.listing .includes li.have::before { content: "✓"; color: var(--done); }
+.listing .why { margin: 0 0 14px; color: var(--card-dim); font: 400 12.5px/1.5 var(--mono); }
+.listing .price .was { color: var(--card-dim); font-weight: 400; text-decoration-thickness: 1px; margin-right: 2px; }
+#packages[hidden] { display: none; }
+#packages[hidden] + .sec { margin-top: 0; }
 .listing .btn.go { background: var(--card-ink); color: var(--card); border-color: var(--card-ink); }
 .tag { display: inline-block; font: 400 11px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); border: 1px solid var(--rule); border-radius: 99px; padding: 2px 8px; white-space: nowrap; }
 .tag.owned, .tag.st-live { color: var(--done); border-color: #BCD3A6; background: var(--done-soft); }

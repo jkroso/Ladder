@@ -93,7 +93,7 @@
 
   // The name of an extension from its id: "jkroso/FEA.lad" → "FEA.lad"
   const nameOf = (id) => String(id).split('/').pop();
-  // "owner/repo", or a bundle's id, which has no slash
+  // "owner/repo", or a package's id, which has no slash
   const validId = (id) => /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)?$/.test(String(id || ''));
 
   /* ---------- Signing in, by a code that the store emails ----------
@@ -194,6 +194,7 @@
     const bought = params.get('bought');
     const fromApp = params.get('from') === 'app';
     const list = q('#listings');
+    const packList = q('#package-list');
     const top = q('#store-say');
     let catalogue = [];
     let status = {};
@@ -205,15 +206,15 @@
       if (!validId(bought)) return;
       const found = catalogue.find((l) => l.id === bought);
       const name = found ? found.name : nameOf(bought);
-      const body = found && found.bundle
+      const signin = 'If Ladder asks you to sign in, use the email address that you signed in with here.';
+      const body = found && found.package
         ? h('div', null,
-            h('p', null, 'To install one of them:'),
+            h('p', null, 'It gives you ', titles(found.includes).join(', '), '. To install one of them:'),
             h('ol', { class: 'howto' },
               h('li', null, 'Open Ladder.'),
               h('li', null, 'Press ⌘⇧P, then run Install Extension.'),
               h('li', null, 'Choose the extension.'),
-              h('li', null, 'If Ladder asks you to sign in, use the email address that you gave Stripe.')),
-            h('p', null, 'The extensions that Ladder adds to the store later are yours too.'))
+              h('li', null, signin)))
         : fromApp
         ? h('p', null, 'Go back to Ladder. It installs ', h('b', { text: name }), ' by itself.')
         : h('div', null,
@@ -222,8 +223,8 @@
               h('li', null, 'Open Ladder.'),
               h('li', null, 'Press ⌘⇧P, then run Install Extension.'),
               h('li', null, 'Choose ', h('b', { text: name }), '.'),
-              h('li', null, 'If Ladder asks you to sign in, use the email address that you gave Stripe.')));
-      flash(q('#bought'), 'ok', 'Stripe took your payment for ' + name + '.', body);
+              h('li', null, signin)));
+      flash(q('#bought'), 'ok', 'Stripe took your payment for ' + (found && found.package ? 'the ' + name + ' package' : name) + '.', body);
     }
 
     async function loadCatalogue() {
@@ -241,10 +242,84 @@
       top.hidden = true;
       if (status.payments === false) flash(top, '', 'Payments are off for now.', h('p', null, "You can't buy an extension today. Please come back later. Free extensions still work."));
       catalogue = cat.data.listings;
-      const n = catalogue.filter((l) => !l.bundle).length;
-      q('#count').textContent = n === 1 ? '1 extension' : n + ' extensions';
-      list.replaceChildren(...catalogue.map(card));
+      const packages = catalogue.filter((l) => l.package);
+      const singles = catalogue.filter((l) => !l.package);
+      q('#count').textContent = singles.length === 1 ? '1 extension' : singles.length + ' extensions';
+      list.replaceChildren(...singles.map(card));
+      q('#packages').hidden = packages.length === 0;
+      packList.replaceChildren(...packages.map(packageCard));
       showBought();
+    }
+
+    // The titles of extensions, by their ids, in the catalogue's words
+    function titles(ids) {
+      return (ids || []).map((id) => {
+        const x = catalogue.find((c) => c.id === id);
+        return x ? x.title || x.name : nameOf(id);
+      });
+    }
+    const titleOf = (id) => titles([id])[0];
+    const costs = (id) => { const x = catalogue.find((c) => c.id === id); return x ? Math.round(Number(x.price) || 0) : 0; };
+
+    // "A", "A and B", "A, B and C"
+    function andList(words) {
+      return words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
+    }
+
+    // Ask the store for Stripe's page, or for a listing that costs nothing now. `again` draws the card afresh.
+    function buyButton(l, label, msg, again) {
+      const btn = h('button', { class: 'btn go', type: 'button', disabled: status.payments === false && label !== 'Get' }, label);
+      btn.addEventListener('click', async () => {
+        if (!acct.me) { say(msg, 'Sign in first. The store then knows what you have, so you never pay twice.', 'bad'); acct.focus(); return; }
+        btn.disabled = true; btn.textContent = label === 'Get' ? 'Adding it…' : 'Opening Stripe…'; say(msg, '');
+        const r = await api('/checkout', { body: { listing: l.id, from: 'web' } });
+        if (r.ok && r.data.owned) { loadCatalogue(); return; }
+        if (r.ok && go(r.data.url)) return;
+        btn.disabled = false; btn.textContent = label;
+        if (r.status === 409) { loadCatalogue(); return; }
+        say(msg, r.ok ? "Stripe didn't open. Try again." : r.error, 'bad');
+      });
+      return btn;
+    }
+
+    // A package: the extensions in it, its price, and the price for whoever is signed in
+    function packageCard(l) {
+      const msg = h('p', { class: 'say', 'aria-live': 'polite' });
+      const full = Math.round(Number(l.price) || 0);
+      const value = Math.round(Number(l.value) || 0);
+      const signedIn = Array.isArray(l.have);
+      const have = new Set(l.have || []);
+      const mine = signedIn ? Math.round(Number(l.your_price) || 0) : full;
+      const ids = l.includes || [];
+
+      const items = h('ul', { class: 'includes' }, ids.map((id) =>
+        h('li', { class: have.has(id) ? 'have' : '' }, titleOf(id), have.has(id) ? h('span', { class: 'vh' }, ' (you have it)') : null)));
+
+      const priceEl = h('span', { class: 'price' });
+      if (signedIn && !l.owned && mine < full) priceEl.append(h('s', { class: 'was' }, usd(full)), ' ', usd(mine));
+      else priceEl.append(usd(full));
+      const buy = h('div', { class: 'buy' }, priceEl);
+      if (l.owned) {
+        buy.append(h('span', { class: 'owned' }, h('span', { class: 'tag owned' }, 'Owned'), h('a', { class: 'plain', href: '#install' }, 'How to install')));
+      } else if (signedIn && mine === 0) {
+        buy.append(buyButton(l, 'Get', msg));
+      } else {
+        buy.append(buyButton(l, 'Buy for ' + usd(mine), msg));
+      }
+
+      // Why the price is what it is
+      const paidHave = ids.filter((id) => have.has(id) && costs(id) > 0).map(titleOf);
+      const why = l.owned ? null
+        : signedIn && mine === 0 ? h('p', { class: 'why' }, 'You have each paid extension in it. The rest are free.')
+        : signedIn && paidHave.length ? h('p', { class: 'why' }, 'You have ', andList(paidHave), ', so the price leaves out ', paidHave.length === 1 ? 'its' : 'their', ' share.')
+        : value > full ? h('p', { class: 'why' }, usd(value) + ' if you buy them one by one.')
+        : null;
+
+      return h('article', { class: 'card listing package' + (l.owned ? ' is-owned' : '') },
+        h('h3', { class: 'ttl', text: l.title }),
+        h('span', { class: 'path' }, ids.length + ' extensions' + (l.maker ? ' · ' + l.maker : '')),
+        h('p', { class: 'about', text: l.about || '' }),
+        items, why, buy, msg);
     }
 
     function card(l) {
@@ -268,29 +343,7 @@
         });
         buy.append(btn);
       } else {
-        const off = status.payments === false;
-        const btn = h('button', { class: 'btn go', type: 'button', disabled: off }, 'Buy for ' + usd(l.price));
-        btn.addEventListener('click', async () => {
-          btn.disabled = true; btn.textContent = 'Opening Stripe…'; say(msg, '');
-          const r = await api('/checkout', { body: { listing: l.id, from: 'web' } });
-          if (r.ok && go(r.data.url)) return;
-          btn.disabled = false; btn.textContent = 'Buy for ' + usd(l.price);
-          if (r.status === 409) { l.owned = true; buy.parentNode.replaceWith(card(l)); return; }
-          say(msg, r.ok ? "Stripe didn't open. Try again." : r.error, 'bad');
-        });
-        buy.append(btn);
-      }
-      if (l.bundle) {
-        const names = (l.includes || []).map((id) => {
-          const x = catalogue.find((c) => c.id === id);
-          return x ? x.title || x.name : nameOf(id);
-        });
-        return h('article', { class: 'card listing bundle' + (l.owned ? ' is-owned' : '') },
-          h('h3', { class: 'ttl', text: l.title }),
-          h('span', { class: 'path' }, names.length + ' extensions' + (l.maker ? ' · ' + l.maker : '')),
-          h('p', { class: 'about', text: l.about || '' }),
-          names.length ? h('p', { class: 'includes', text: names.join(' · ') }) : null,
-          buy, msg);
+        buy.append(buyButton(l, 'Buy for ' + usd(l.price), msg));
       }
       return h('article', { class: 'card listing' + (l.owned ? ' is-owned' : '') },
         h('h3', { class: 'ttl', text: l.title || l.name }),
