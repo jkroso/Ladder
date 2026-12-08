@@ -58,7 +58,7 @@
 @use "./schedule_view" exports...
 @use "./calendar_view" exports...
 
-export CONTACT, CONTACT_SMALL, CONTACT_LEVELS, CONTACT_WAYS, contacts_tabled, PeopleRow, PeopleCell, contact_columns_shown, contact_in_lines, CONTACT_WIDE, CONTACT_LEAST, CONTACT_GAP, CONTACT_FACE, CONTACT_PAD, CONTACT_NAME, CONTACT_LINE, CONTACT_WAIT,
+export CONTACT, CONTACT_SMALL, CONTACT_LEVELS, CONTACT_WAYS, contacts_tabled, name_lead, open_row!, PeopleRow, PeopleCell, contact_columns_shown, contact_in_lines, CONTACT_WIDE, CONTACT_LEAST, CONTACT_GAP, CONTACT_FACE, CONTACT_PAD, CONTACT_NAME, CONTACT_LINE, CONTACT_WAIT,
        CONTACT_COPIED, CONTACT_MENU, CONTACT_ICONS, CONTACT_COPIES, ContactView, ContactCard, ContactFace,
        ContactWords, ContactRow, ContactButton, contact_input, contact_field, contact_part!, contact_card!,
        contact_words!, contact_row!, contact_button!, contact_of, contact_cards, contact_wide, contact_columns, change!,
@@ -72,7 +72,7 @@ export CONTACT, CONTACT_SMALL, CONTACT_LEVELS, CONTACT_WAYS, contacts_tabled, Pe
 
 const CONTACT = Contacts.CONTACT
 push!(BLOCK_ICONS, "person-vcard", "person", "building", "envelope", "telephone", "geo-alt", "globe", "card-text", "tag",
-      "plus", "plus-circle", "person-plus", "copy", "check", "plus-lg", "person-rolodex", "exclamation-circle", "search", "trash3")
+      "plus", "plus-circle", "person-plus", "copy", "check", "plus-lg", "person-rolodex", "exclamation-circle", "search", "trash3", "chevron-right", "chevron-down")
 const CONTACT_WIDE = 420px   # how wide a card is at the usual size of the text, in a page with room for it
 const CONTACT_LEAST = 300px  # how narrow a card can be in the grid. A page with less room for each card has a column fewer.
 const CONTACT_GAP = 8px      # the room between two cards of the grid
@@ -106,12 +106,14 @@ const CONTACT_COPIES = Dict(:email => "the email address", :phone => "the phone 
   copied::Any = (0.0, 0, 0)                # when a value was last copied, and its contact and its line
   menu::Int = 0                            # the card whose menu of details is open, or 0
   tabled::Union{Nothing,Bool} = nothing    # on a page that can't change, the way that it shows for as long as it's open: see `ways`
+  opened::Int = 0                          # the row of the table that's open, with the contact's details under it, or 0
 end
 
 "The card of one contact"
 @def mutable struct ContactCard <: SemanticUI
   of::Any = nothing
   k::Int = 0
+  in_table::Bool = false   # it's the details under an open row of the table, not a card of the grid
 end
 "The round picture of a card: the photo, the initials, or a building for a company"
 @def mutable struct ContactFace <: SemanticUI
@@ -534,7 +536,43 @@ onkey(r::ContactRow, ev::KeyPress{Keys.mouse_left}) = begin
   nothing
 end
 
+const CARD_BUTTONS = 64px   # the room at the top right of a card for its buttons, at the usual size of the text
+
+"The buttons at the top right of `card`, which show while the mouse is `over` it"
+card_buttons(card::ContactCard, over::Bool) = begin
+  v, k = card.of, card.k
+  z = editor(v).zoom
+  c = contact_of(v, k)
+  Row(fixed(CARD_BUTTONS * z), height(20px * z), child_gap=2px * z, justify=Alignment.End,
+    (over && !locked(v) ? (contact_button!(v, (:more, k), "plus", "Add a detail", card),) : ())...,
+    (over && !Contacts.isblank(c) ? (contact_button!(v, (:keep, k), "person-plus", "Add to Contacts", card),) : ())...,
+    (over && !locked(v) && k in eachindex(v.data) ? (contact_button!(v, (:delete, k), "trash3", "Delete this card", card),) : ())...)
+end
+
+"The rows of the details of `card`, `inner` wide, with the one that's being typed at the end"
+card_rows(card::ContactCard, inner) = begin
+  v, k = card.of, card.k
+  rows = Any[contact_row!(v, k, i) for i in Contacts.rows(contact_of(v, k))]
+  # A new detail that's being typed is a row at the end
+  v.editing !== nothing && v.editing[1] == k && v.editing[2] isa Symbol && v.editing[2] !== :name && push!(rows, contact_row!(v, k, v.editing[2]))
+  foreach(r -> r.room = inner, rows)
+  rows
+end
+
+"Under the details of `card`: the to-do items that name the contact, with a line over them"
+card_jobs(card::ContactCard, inner) = begin
+  v, k = card.of, card.k
+  z = editor(v).zoom
+  work = contact_work(v, k)
+  isempty(work) && return ()
+  (Box(height(6px * z)), Box(fixed(inner), height(1px), background(colours.line)), Box(height(4px * z)),
+   [(r = contact_part!(() -> ContactWork(of=v, k=k, i=i), v, (:work_row, k, i), card); r.room = inner; r) for i in 1:min(length(work), WORK_ROWS)]...,
+   (length(work) > WORK_ROWS ? (Row(fixed(inner), height(CONTACT_LINE * z), padding(0px, 0px, 0px, 25px * z), Alignment.Center,
+                                  Box(label("and $(length(work) - WORK_ROWS) more", 11.5px * z, color=colours.faint)), Box(width(grow=grow))),) : ())...)
+end
+
 describe(card::ContactCard) = begin
+  card.in_table && return describe_details(card)
   v, k = card.of, card.k
   e = editor(v)
   z = e.zoom
@@ -543,15 +581,11 @@ describe(card::ContactCard) = begin
   inner = contact_wide(v) - 2pad - 2px - CONTACT_FACE * z - pad   # how wide the column beside the picture is
   over = !on_paper(e) && (ishovered(card) || v.menu == k)
   # The buttons have their room at the top right, so the name isn't cut shorter when they show
-  buttons = 64px * z
+  buttons = CARD_BUTTONS * z
   name = contact_words!(v, k, :name)
   name.room, name.tight = inner - buttons - 4px * z, false
   filler(node) = v.editing == (k, node.i) && !node.tight ? () : (Box(width(grow=grow)),)
-  head = Row(width(grow=grow), height(CONTACT_NAME * z), justify=Alignment.Start, name, filler(name)...,
-    Row(fixed(buttons), height(20px * z), child_gap=2px * z, justify=Alignment.End,
-      (over && !locked(v) ? (contact_button!(v, (:more, k), "plus", "Add a detail", card),) : ())...,
-      (over && !Contacts.isblank(c) ? (contact_button!(v, (:keep, k), "person-plus", "Add to Contacts", card),) : ())...,
-      (over && !locked(v) && k in eachindex(v.data) ? (contact_button!(v, (:delete, k), "trash3", "Delete this card", card),) : ())...))
+  head = Row(width(grow=grow), height(CONTACT_NAME * z), justify=Alignment.Start, name, filler(name)..., card_buttons(card, over))
   # Under the name of a person: the role, a comma, the company
   role, firm = Contacts.under(c)
   grey = Face(SANS, "", 13px * z, colours.dim, false)
@@ -573,17 +607,8 @@ describe(card::ContactCard) = begin
     push!(under, t)
   end
   tag = isempty(under) ? () : (Row(width(grow=grow), height(CONTACT_LINE * z), justify=Alignment.Start, under..., filler(under[end])...),)
-  rows = Any[contact_row!(v, k, i) for i in Contacts.rows(c)]
-  # A new detail that's being typed is a row at the end
-  v.editing !== nothing && v.editing[1] == k && v.editing[2] isa Symbol && v.editing[2] !== :name && push!(rows, contact_row!(v, k, v.editing[2]))
-  foreach(r -> r.room = inner, rows)
-  # Under the details: the to-do items that name the contact, with a line over them
-  work = contact_work(v, k)
-  jobs = isempty(work) ? () :
-    (Box(height(6px * z)), Box(fixed(inner), height(1px), background(colours.line)), Box(height(4px * z)),
-     [(r = contact_part!(() -> ContactWork(of=v, k=k, i=i), v, (:work_row, k, i), card); r.room = inner; r) for i in 1:min(length(work), WORK_ROWS)]...,
-     (length(work) > WORK_ROWS ? (Row(fixed(inner), height(CONTACT_LINE * z), padding(0px, 0px, 0px, 25px * z), Alignment.Center,
-                                    Box(label("and $(length(work) - WORK_ROWS) more", 11.5px * z, color=colours.faint)), Box(width(grow=grow))),) : ())...)
+  rows = card_rows(card, inner)
+  jobs = card_jobs(card, inner)
   # A card with only a name, or a name and the line under it, has them level with the middle of the picture
   # A card is marked while the mouse is on its contact in another part of the page, like its pin on a map
   lit = !ishovered(card) && !isempty(Contacts.title(c)) && marked(v, Contacts.title(c))
@@ -608,7 +633,7 @@ describe(v::ContactView) = begin
       Column(width(grow=grow), Alignment.Start, child_gap=gap, name="Contacts", contact_table(v), (isempty(form) ? () : (Row(Alignment.Start, form...),))...))
   end
   # The form is a card of the grid, in the place of the card that it adds
-  cards = Any[(isempty(v.data) && !isempty(form) ? () : (contact_card!(v, k) for k in 1:contact_cards(v)))..., form...]
+  cards = Any[(isempty(v.data) && !isempty(form) ? () : ((c = contact_card!(v, k); c.in_table = false; c) for k in 1:contact_cards(v)))..., form...]
   # The cards fill the grid a row at a time, from the left
   grid = [Row(Alignment.Start, child_gap=gap, cards[i:min(i + n - 1, end)]...) for i in 1:n:length(cards)]
   Box(width(grow=grow), Alignment.Start,
@@ -703,16 +728,22 @@ end
 # has a column for each kind of detail that a contact in the block has, in the
 # order that a card shows them. The name has the contact's small picture
 # before it. Where a contact has two of a kind, like two emails, the column
-# shows the first. An email, a phone number, an address and a web address are
-# in the link colour, and a click on one opens it, as on a card. The columns
-# share the page's width as their words need it. When the page is too narrow,
-# the last columns go.
+# shows the first. The columns share the page's width as their words need it.
+# When the page is too narrow, the last columns go.
+#
+# A click on a row opens it, as an accordion does: the contact's details show
+# under it, as its card shows them, with the card's buttons. A click on a
+# detail opens it, and two change it. A click on the row again closes it, and
+# so does a click on another row, which opens that one.
 
 const TABLE_KINDS = ((:name, "Name"), (:role, "Role"), (:company, "Company"), (:email, "Email"), (:phone, "Phone"),
                      (:address, "Address"), (:web, "Website"))
 const TABLE_ROW = 30px      # how tall a row of the table is
 const TABLE_WIDEST = 260px  # the widest a column's words make it, before the columns share the room that's left
-const TABLE_LINKS = (:email, :phone, :address, :web)
+const TABLE_TWIST = 10px    # how wide the arrow at the start of a row is, which points down while it's open
+
+"How far the name of a row is from the start of its cell, at the zoom `z`: the arrow, the picture and the gaps after them"
+name_lead(z) = (TABLE_TWIST + CONTACT_SMALL + 16px) * z
 
 "A cell of the table of the contacts: the detail of kind `kind` of contact `k`, or its heading where `k` is 0"
 @def mutable struct PeopleCell <: SemanticUI
@@ -722,21 +753,18 @@ const TABLE_LINKS = (:email, :phone, :address, :web)
   wide::typeof(1px) = 0px
 end
 
-"A row of the table of the contacts"
+"A row of the table of the contacts, with the contact's details under it while it's open"
 @def mutable struct PeopleRow <: SemanticUI
   of::Any = nothing
   k::Int = 0
   cells::Vector{Any} = Any[]
 end
 
-"Where the detail of kind `kind` of contact `k` of `v` is in its lines, or nothing"
-table_line(v::ContactView, k::Int, kind::Symbol) = (c = contact_of(v, k); kind == :name ? nothing : Contacts.place(c, kind))
-
 "The words in the cell of contact `k`'s detail of kind `kind`"
 table_words(v::ContactView, k::Int, kind::Symbol) = begin
   c = contact_of(v, k)
   kind == :name && return Contacts.title(c)
-  i = table_line(v, k, kind)
+  i = Contacts.place(c, kind)
   i === nothing ? "" : c.lines[i].value
 end
 
@@ -750,13 +778,12 @@ contact_columns_shown(v::ContactView) = begin
   z = e.zoom
   plain, head = cell_face(), cell_face(true)
   room = e.width - 2px
-  picture = (CONTACT_SMALL + 8px) * z
   cols = Any[]
   for (kind, heading) in TABLE_KINDS
     words = [table_words(v, k, kind) for k in eachindex(v.data)]
     kind == :name || any(!isempty, words) || continue
     need = maximum((measure(plain, w) for w in words), init=0px)
-    need = max(need + (kind == :name ? picture : 0px), measure(head, heading))
+    need = max(need + (kind == :name ? name_lead(z) : 0px), measure(head, heading))
     push!(cols, (kind, heading, min(need, TABLE_WIDEST * z) + 2CELL_PAD))
   end
   while length(cols) > 2 && sum(c[3] for c in cols) > room
@@ -770,20 +797,51 @@ end
 "The table of the contacts of `v`: its headings, and a row for each contact"
 contact_table(v::ContactView) = begin
   cols = contact_columns_shown(v)
-  cell!(k, (kind, _, w)) = (c = contact_part!(() -> PeopleCell(of=v, k=k, kind=kind), v, (:cell, k, kind), v); c.wide = w; c)
+  v.opened in eachindex(v.data) || (v.opened = 0)
+  cell!(k, (kind, _, w), parent) = (c = contact_part!(() -> PeopleCell(of=v, k=k, kind=kind), v, (:table_cell, k, kind), parent); c.wide = w; c)
   heads = Row(width(grow=grow), height(HEAD_H), Alignment.Start, border(1px, :solid, colours.line)[:bottom], name="Headings",
-              (cell!(0, col) for col in cols)...)
+              (cell!(0, col, v) for col in cols)...)
   rows = map(eachindex(v.data)) do k
-    r = contact_part!(() -> PeopleRow(of=v, k=k), v, (:row, k), v)
-    r.cells = Any[cell!(k, col) for col in cols]
+    r = contact_part!(() -> PeopleRow(of=v, k=k), v, (:table_row, k), v)
+    # A click on a cell is the row's
+    r.cells = Any[cell!(k, col, r) for col in cols]
     r
   end
   Column(width(grow=grow), Alignment.Start, radius(SHEET_ROUND), border(1px, :solid, colours.line), background(colours.float), clip=true,
          name="Table", heads, rows...)
 end
 
-describe(r::PeopleRow) = Row(width(grow=grow), height(TABLE_ROW * editor(r.of).zoom), Alignment.Start, name="Row",
-                              (ishovered(r) ? (background(colours.hover),) : ())..., r.cells...)
+describe(r::PeopleRow) = begin
+  v, k = r.of, r.k
+  z = editor(v).zoom
+  open = v.opened == k
+  line = Row(width(grow=grow), height(TABLE_ROW * z), Alignment.Start, name="Row",
+             (!open && ishovered(r) ? (background(colours.hover),) : ())..., r.cells...)
+  open || return line
+  card = contact_card!(v, k)
+  card.in_table = true
+  # An open row and its details are one piece, in the colour of a card, with a line over it and under it.
+  # The first row has the headings' line over it already, and the last has the table's edge under it.
+  edge = border(1px, :solid, colours.line)
+  Column(width(grow=grow), Alignment.Start, background(colours.block), name="Open row",
+         (k > 1 ? (edge[:top],) : ())..., (k < length(v.data) ? (edge[:bottom],) : ())..., line, card)
+end
+
+cursor(::PeopleRow) = :hand
+onkey(r::PeopleRow, ev::KeyPress{Keys.mouse_left}) = unmodified(ev) ? (click_starts!(r, ev); handled) : nothing
+onkey(r::PeopleRow, ev::KeyRelease{Keys.mouse_left}) = click_ends!(r, ev) do
+  open_row!(r.of, r.of.opened == r.k ? 0 : r.k)
+end
+
+"Open row `k` of the table of `v`, with the contact's details under it, and close the one that was open. 0 closes them all."
+open_row!(v::ContactView, k::Int) = begin
+  # What was being changed in the details is kept first
+  settle!(v)
+  v.menu = 0
+  v.opened = k
+  redraw_in!(v, 0)
+  handled
+end
 
 describe(c::PeopleCell) = begin
   v = c.of
@@ -794,21 +852,35 @@ describe(c::PeopleCell) = begin
     face = cell_face(true)
     return Row(fixed(c.wide), height(HEAD_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true, Box(cell_label(shortened(face, heading, room), face)))
   end
-  link = c.kind in TABLE_LINKS
-  face = Face(cell_face(), color=link ? colours.accent : colours.ink)
-  picture = c.kind == :name ? (contact_part!(() -> ContactFace(of=v, k=c.k, small=true), v, (:small_face, c.k), c),) : ()
-  room -= c.kind == :name ? (CONTACT_SMALL + 8px) * z : 0px
+  face = cell_face()
+  lead = ()
+  if c.kind == :name
+    twist = Box(fixed(TABLE_TWIST * z), Alignment.Center, Icon(v.opened == c.k ? "chevron-down" : "chevron-right", size=TABLE_TWIST * z, color=colours.faint))
+    lead = (twist, contact_part!(() -> ContactFace(of=v, k=c.k, small=true), v, (:small_face, c.k), c))
+    room -= name_lead(z)
+  end
   Row(fixed(c.wide), height(TABLE_ROW * z), padding(CELL_PAD, 0px), child_gap=8px * z, Alignment.Center, clip=true,
-      picture..., Box(cell_label(shortened(face, table_words(v, c.k, c.kind), max(room, 8px)), face)))
+      lead..., Box(cell_label(shortened(face, table_words(v, c.k, c.kind), max(room, 8px)), face)))
 end
 
-"True when a click on `c` opens what it holds"
-table_link(c::PeopleCell) = c.k > 0 && c.kind in TABLE_LINKS && table_line(c.of, c.k, c.kind) !== nothing
+cursor(c::PeopleCell) = c.k > 0 ? :hand : :arrow
 
-cursor(c::PeopleCell) = table_link(c) ? :hand : :arrow
-onkey(c::PeopleCell, ev::KeyPress{Keys.mouse_left}) = (table_link(c) && unmodified(ev)) ? (click_starts!(c, ev); handled) : nothing
-onkey(c::PeopleCell, ev::KeyRelease{Keys.mouse_left}) = click_ends!(c, ev) do
-  use_row!(c.of, c.k, table_line(c.of, c.k, c.kind))
+"""
+The details of the contact of `card` under its open row of the table: the
+rows that its card has, under the row's name, with the card's buttons at the
+right.
+"""
+describe_details(card::ContactCard) = begin
+  v, k = card.of, card.k
+  e = editor(v)
+  z = e.zoom
+  over = !on_paper(e) && (ishovered(card) || v.menu == k)
+  indent = CELL_PAD + name_lead(z)
+  inner = e.width - 2px - indent - CELL_PAD - (CARD_BUTTONS + 8px) * z
+  rows, jobs = card_rows(card, inner), card_jobs(card, inner)
+  none = isempty(rows) && isempty(jobs) ? (Row(height(CONTACT_LINE * z), Alignment.Center, Box(label("No other details", 12px * z, color=colours.faint))),) : ()
+  Row(width(grow=grow), Alignment.Start, padding(0px, CELL_PAD, 10px * z, indent), child_gap=8px * z, name="Details",
+      Column(width(grow=grow), Alignment.Start, rows..., jobs..., none...), card_buttons(card, over))
 end
 
 # --- the form of a new contact ------------------------------------------------------------------

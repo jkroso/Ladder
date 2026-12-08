@@ -88,6 +88,8 @@ twice(place, w=w) = (drive(w).click(place); drive(w).click(place))
 wait() = (sleep(K.CONTACT_WAIT + 0.1); frames())
 "The lines of the `n`th block of contacts of the page that `e` shows"
 block(n=1, e=e) = (s = K.block_lines(e.buf, K.CONTACT, n); e.buf.lines[s[1]+1:s[2]-1])
+"Where the name of contact `k` starts in its row of the table of `v`"
+words_left(v, k) = (c = rect(part(v, :table_cell, k, :name)); c.left + K.CELL_PAD + K.name_lead(1.0))
 "A part of a block, and where it was last drawn"
 part(v, key...) = v.parts[key]
 spot(v, key...) = middle(rect(part(v, key...)))
@@ -504,7 +506,7 @@ end
   @test [K.short_name(w) for w in K.ways(u, 2)] == ["Cards", "Table"]
   was = block(2)
   K.way!(u, 2, 2); frames()
-  @test K.contacts_tabled(u) && K.level(u) == 2 && K.way(u, 2) == 2 && !shows(u, :card, 1) && shows(u, :row, 1) && shows(u, :row, 2)
+  @test K.contacts_tabled(u) && K.level(u) == 2 && K.way(u, 2) == 2 && !shows(u, :card, 1) && shows(u, :table_row, 1) && shows(u, :table_row, 2)
   # The block's first line says so, with an empty line after it, so the page shows the table when it opens again
   @test block(2) == ["show: table"; ""; was]
   @test length(u.data) == 2 && K.Contacts.title(u.data[1]) == "Analytical Engines"
@@ -512,20 +514,35 @@ end
   @test [c[1] for c in K.contact_columns_shown(u)] == [:name, :email, :phone]
   said = texts(u)
   @test all(t -> t in said, ["Name", "Email", "Phone", "Analytical Engines", "Charles Babbage", "hello@example.com"]) && any(startswith("(02) 9000"), said)
-  one, two = rect(part(u, :row, 1)), rect(part(u, :row, 2))
+  one, two = rect(part(u, :table_row, 1)), rect(part(u, :table_row, 2))
   @test two.left ≈ one.left && two.top ≈ one.top + one.height && one.width ≈ two.width
-  @test rect(part(u, :cell, 1, :email)).left ≈ rect(part(u, :cell, 2, :email)).left
+  @test rect(part(u, :table_cell, 1, :email)).left ≈ rect(part(u, :table_cell, 2, :email)).left
   @test sum(c[3] for c in K.contact_columns_shown(u)) <= e.width
   shot("contact-table.png")
-  # A click on an email opens a new email to it, as on a card
+  # A click on a row opens it, as an accordion does: the contact's details show under it, as its card shows them
+  tall = rect(part(u, :table_row, 2)).height
   empty!(opened)
-  click(middle(rect(part(u, :cell, 1, :email))))
-  @test opened == ["mailto:hello@example.com"]
-  click(middle(rect(part(u, :cell, 2, :name))))
-  @test length(opened) == 1
+  click(middle(rect(part(u, :table_cell, 1, :email)))); frames()
+  @test u.opened == 1 && isempty(opened) && shows(u, :card, 1) && u.parts[(:card, 1)].in_table
+  mail = K.Contacts.place(u.data[1], :email)
+  details = rect(part(u, :card, 1))
+  @test shows(u, :row, 1, mail) && details.top >= rect(part(u, :table_row, 1)).top + tall && rect(part(u, :table_row, 2)).top >= details.top + details.height
+  # The details start under the name, and the card's buttons are at the right while the mouse is over them
+  @test abs(rect(part(u, :row, 1, mail)).left - words_left(u, 1)) < 2px
+  at(middle(details)); frames()
+  @test shows(u, :button, (:more, 1)) && shows(u, :button, (:delete, 1))
+  shot("contact-table-open.png")
+  # A click on a detail opens it, as on a card
+  click(middle(rect(part(u, :row, 1, mail)))); wait()
+  @test opened == ["mailto:hello@example.com"] && u.opened == 1
+  # A click on another row opens that one and closes the first, and a click on it again closes it
+  click(middle(rect(part(u, :table_cell, 2, :name)))); frames()
+  @test u.opened == 2 && !shows(u, :card, 1) && shows(u, :card, 2) && "No other details" ∉ texts(u)
+  click(middle(rect(part(u, :table_cell, 2, :name)))); frames()
+  @test u.opened == 0 && !shows(u, :card, 2) && rect(part(u, :table_row, 2)).height ≈ tall
   # A contact that comes in while the table shows keeps the line
   K.add_contacts!(u, [K.Contacts.contact(["Grace Hopper", "role: Admiral"])]); frames()
-  @test block(2)[1] == "show: table" && block(2)[end-1:end] == ["Grace Hopper", "role: Admiral"] && shows(u, :row, 3)
+  @test block(2)[1] == "show: table" && block(2)[end-1:end] == ["Grace Hopper", "role: Admiral"] && shows(u, :table_row, 3)
   @test :role in [c[1] for c in K.contact_columns_shown(u)]
   K.undo!(e.buf); frames()
   @test block(2) == ["show: table"; ""; was]
@@ -548,7 +565,7 @@ end
   @test [K.side_names(u, i) for i in 1:2] == [("Text",), ("Cards", "Table")]
   shot("contact-ladder-open.png")
   click(l.rungs[2].tags[2]); frames(4)
-  @test K.contacts_tabled(u) && K.level(u) == 2 && shows(u, :row, 1) && block(2)[1] == "show: table"
+  @test K.contacts_tabled(u) && K.level(u) == 2 && shows(u, :table_row, 1) && block(2)[1] == "show: table"
   K.way!(u, 2, 1); frames()
   # Each change of the way is one step that ⌘Z takes back, and the page is as it was
   K.undo!(e.buf); frames()
