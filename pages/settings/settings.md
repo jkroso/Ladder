@@ -18,6 +18,8 @@ These pages show what a page can do:
 - [Schedule](../schedule.md) plans a job, with the days of each task.
 - [Counter](../counter.md) makes a new kind of block.
 - [Data centres in space](../space-data-centres.md) is an explanation that you explore by dragging its numbers.
+- [Up and down the ladder of abstraction](../ladder-of-abstraction.md) retells Bret Victor's essay, with figures of a car on a road that you take up and down their levels.
+- [Drawing with an agent](../drawing-demo.md) has a canvas that you and an agent draw on together.
 
 ## Colours
 

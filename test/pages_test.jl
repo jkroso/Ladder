@@ -48,11 +48,11 @@ end
     @test name in linked
   end
   # Every kind of block has an example in the welcome page or a page that it links to. `web` is the name that a `view`
-  # block had before, which still works, and the pages use the new one.
+  # block had before, which still works, and the pages use the new one. `openscad` is another name of a `scad` block.
   # A page that Ladder writes when it starts may not be there yet, and has no example that the other pages lack
   text = join((read(joinpath(pages, file), String) for file in unique([linked; "welcome.md"]) if K.ismarkdown(file) && isfile(joinpath(pages, file))), "\n")
   @test !occursin("\n```$(K.WEBVIEW)\n", text)
-  for lang in [K.LIVE, K.SHEET, K.SPREADSHEET, K.DIAGRAM, K.TAKEOFF, K.SCHEDULE, "julia", filter(!=(K.WEBVIEW), keys(K.BLOCKS))...]
+  for lang in [K.LIVE, K.SHEET, K.SPREADSHEET, K.DIAGRAM, K.TAKEOFF, K.SCHEDULE, "julia", filter(∉((K.WEBVIEW, K.OPENSCAD)), keys(K.BLOCKS))...]
     @test occursin("\n```$lang\n", text)
   end
   @test !isfile(joinpath(pages, "examples.md"))
