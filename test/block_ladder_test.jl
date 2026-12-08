@@ -98,9 +98,9 @@ end
   l = ladder()
   @test l.of isa K.JuliaCode && !l.open
   @test l.lines == K.block_lines(e.buf, "julia", 1)
-  # Over the block, the ladder is small: a rung for each level, with no rows or tags
+  # Over the block, the ladder is small: the top bar's picture of a ladder, with no rows or tags
   small = rect(l)
-  @test K.num(small.height) == K.num(K.small_tall(l.of)) < K.num(K.LEVEL_ROW_H)
+  @test K.num(small.height) == K.num(K.small_tall(l.of)) <= K.num(K.LEVEL_ROW_H)
   @test K.describe(l).name == "Small ladder"
   shot("ladder-julia-small")
   # The mouse over the small ladder opens it. It drops down from the small ladder, to a row for each level, from the same top.
@@ -200,4 +200,24 @@ end
   @test l.of isa K.JuliaCode && !l.open
   sleep(2K.OPENS_IN); frames()
   @test l.of === nothing
+end
+
+# A block with two levels, like a `build123d` block: its code and its model
+struct TwoLevels
+  at::Int
+end
+K.levels(::TwoLevels) = ["The code", "The model"]
+K.level(t::TwoLevels) = t.at
+
+@testset "the small ladder of a block with two levels is a whole ladder" begin
+  # It's the top bar's picture of a ladder, with all its rungs. Two rungs, one for each level, looked cut off.
+  small(at) = K.describe(K.SideLadder(of=TwoLevels(at)))
+  d = small(2)
+  @test d.name == "Small ladder"
+  @test K.num(K.small_tall(TwoLevels(2))) == K.num((K.RUNGS - 1) * K.RUNG_GAP + 2K.RAIL_END) + 8
+  rungs = d.children[2:end]
+  @test length(rungs) == K.RUNGS
+  # The block's level is the coloured rung: the top one at the highest level, the bottom one at the lowest
+  @test findall(r -> r.name == "Rung", rungs) == [1]
+  @test findall(r -> r.name == "Rung", small(1).children[2:end]) == [K.RUNGS]
 end

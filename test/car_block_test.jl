@@ -183,7 +183,7 @@ end
   e.buf.caret = e.buf.anchor = (1, 0); K.touch!(e); frames()
   at((450, 60))
   @test ladder().of === nothing
-  # The mouse over the block shows its ladder small, with a rung for each level, and no rows or tags yet
+  # The mouse over the block shows its ladder small, as the top bar's picture of a ladder, and no rows or tags yet
   box = K.block_box(e, K.block_lines(e.buf, "car", 1))
   at((K.num(box.left) + 200, K.num(box.top) + 100)); frames()
   l = ladder()

@@ -6,9 +6,9 @@
 # block is selected. That ladder is about one part of the page at a time, and
 # it's far from the block. So while the mouse is over such a block, the block
 # has a ladder of its own beside it, at its right, level with its top. It's
-# small and faint, so it doesn't take the eye from the block: two rails with a
-# rung for each level, the highest at the top, and the rung of the level that
-# the block shows at in the accent colour.
+# small and faint, so it doesn't take the eye from the block: the picture of
+# the ladder in the top bar, with the rung of the level that the block shows
+# at in the accent colour.
 #
 # While the mouse is over that small ladder, it opens. It's then a strip with
 # a row for each level, as the menu of the levels in the top bar has, and each
@@ -144,8 +144,8 @@ buttons_end(e, r) = begin
   low
 end
 
-"How high the small ladder beside the block of `v` is: see `small_ladder`"
-small_tall(v) = (length(levels(v)) - 1) * RUNG_GAP + 2RAIL_END + 2SMALL_PAD
+"How high the small ladder beside the block of `v` is: the picture of the ladder in the top bar, with `SMALL_PAD` over it and under it. See `small_ladder`."
+small_tall(v) = (RUNGS - 1) * RUNG_GAP + 2RAIL_END + 2SMALL_PAD
 
 """
 Where the ladder `l` of a block at `r` is in the window, as a rectangle, with
@@ -251,19 +251,23 @@ end
 
 """
 The ladder beside the block of `v` while the mouse is over the block but not
-over the ladder: two rails, with a rung for each level of the block, `RUNG_GAP`
-apart, as the picture in the top bar has. The highest level is at the top.
-It's in the faint colour of the page's markup, with no strip under it. The
-rung of the level that the block shows at is in the accent colour and 2 high,
-as the coloured rungs of the other ladders are.
+over the ladder: the picture of the ladder in the top bar, with its `RUNGS`
+rungs, whatever number of levels the block has. A block with two levels had
+two rungs once, and they looked like a ladder that was cut off. It's in the
+faint colour of the page's markup, with no strip under it. The rung of the
+level that the block shows at is in the accent colour and 2 high, as the
+coloured rungs of the other ladders are. It's as far down the ladder as the
+level's row is down the open ladder, as in the top bar: see `level_rung`. The
+top rung is the highest level's, and it's coloured too, as the block's level
+is always one of its own.
 """
 small_ladder(v) = begin
-  n, now = length(levels(v)), level(v)
-  rung(i) = Box(width(8px), height(i == now ? 2px : 1px), offset_y=((n + 1) / 2 - i) * RUNG_GAP, name=i == now ? "Rung" : "",
-                background(i == now ? colours.accent : colours.faint))
+  now = level_rung(v)
+  rung(r) = Box(width(8px), height(r == now ? 2px : 1px), offset_y=(r - (RUNGS + 1) ÷ 2) * RUNG_GAP, name=r == now ? "Rung" : "",
+                background(r == now ? colours.accent : colours.faint))
   Stack(width(SIDE_W), height(small_tall(v)), Alignment.Center, name="Small ladder",
-    Box(width(SIDE_W), height((n - 1) * RUNG_GAP + 2RAIL_END), rails(colours.faint, SIDE_W)),
-    (rung(i) for i in 1:n)...)
+    Box(width(SIDE_W), height((RUNGS - 1) * RUNG_GAP + 2RAIL_END), rails(colours.faint, SIDE_W)),
+    (rung(r) for r in 1:RUNGS)...)
 end
 
 # A block that isn't where the ladder was put for it has moved for another reason than a scroll, like a block over it that grew. The next frame puts the ladder right.
