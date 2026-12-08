@@ -332,6 +332,22 @@
       drawBoard();
     }
 
+    // A drop-down of the countries where Stripe can make an account, named in the reader's language
+    function countryPicker(codes) {
+      let names;
+      try { names = new Intl.DisplayNames([navigator.language || 'en'], { type: 'region' }); } catch (e) { names = null; }
+      const name = (c) => (names && names.of(c)) || c;
+      const mine = (String(navigator.language || '').split('-')[1] || '').toUpperCase();
+      const select = h('select', { class: 'input', id: 'f-country', name: 'country', required: true },
+        h('option', { value: '' }, 'Choose…'),
+        ...codes.slice().sort((a, b) => name(a).localeCompare(name(b))).map((c) => h('option', { value: c, selected: c === mine }, name(c))));
+      const field = h('div', { class: 'field' },
+        h('label', { class: 'lbl', for: select.id }, 'Where your business is'),
+        select,
+        h('p', { class: 'note' }, "Stripe can't change it later. If your country isn't here, Stripe can't pay you there yet."));
+      return { select, field };
+    }
+
     function drawBoard() {
       const stripe = seller.stripe || {};
       const gh = seller.github || {};
@@ -342,9 +358,12 @@
       const sBtn = stripe.charges_enabled
         ? h('a', { class: 'btn', href: 'https://dashboard.stripe.com', target: '_blank', rel: 'noopener' }, 'Open your Stripe dashboard')
         : h('button', { class: 'btn go', type: 'button' }, stripe.connected ? 'Finish with Stripe' : 'Connect Stripe');
+      // Stripe makes a seller's account in one country, so a new seller says which first
+      const country = stripe.connected ? null : countryPicker(seller.countries || []);
       if (!stripe.charges_enabled) sBtn.addEventListener('click', async () => {
+        if (country && !country.select.value) { say(s1, 'Choose the country where your business is.', 'bad'); country.select.focus(); return; }
         sBtn.disabled = true; say(s1, 'Opening Stripe…');
-        const r = await api('/seller/stripe', { body: {} });
+        const r = await api('/seller/stripe', { body: country ? { country: country.select.value } : {} });
         if (r.ok && go(r.data.url)) return;
         sBtn.disabled = false; say(s1, r.ok ? "Stripe didn't open. Try again." : r.error, 'bad');
       });
@@ -353,7 +372,7 @@
         h('p', null, !stripe.connected ? 'Buyers pay you through your own Stripe account. You need one for a paid extension.'
           : stripe.charges_enabled ? '✓ Stripe can take payments for you.'
           : 'Stripe needs more details from you before it can take payments.'),
-        sBtn, s1);
+        country ? country.field : null, sBtn, s1);
 
       // Step 2: GitHub
       const s2 = h('p', { class: 'say', 'aria-live': 'polite' });
