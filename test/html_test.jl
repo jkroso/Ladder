@@ -43,4 +43,19 @@ const w = Window(e, size=(1000px, 1300px))
   @test all(n -> getfield(K.colours, n) == getfield(before, n), fieldnames(typeof(before)))
 end
 
+@testset "an export that fails says why in a toast" begin
+  failed() = filter(t -> t.key == :failed, K.TOASTS)
+  # A good export writes the file and says nothing
+  good = joinpath(dirname(page), "diagrams.html")
+  K.write_html!(e, good)
+  @test startswith(read(good, String), "<!DOCTYPE html>") && isempty(failed())
+  # A file that Ladder can't write: the toast is in this window, it's an error, and it stays until it's closed
+  bad = joinpath(dirname(page), "no such folder", "diagrams.html")
+  @test K.write_html!(e, bad) === nothing && !isfile(bad)
+  t = only(failed())
+  @test t.kind == :error && t.in_window === e && t.until == Inf
+  @test t.title == "Ladder couldn't export the page" && occursin("no such folder", t.words) && !occursin('\n', t.words)
+  K.untoast!(:failed)
+end
+
 exit()

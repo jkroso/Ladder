@@ -11,7 +11,7 @@
 export editor, page_object, object, list_files!, go_folder!, open_folder!, show_path!, free_path,
        folder_kind, page_top, file_act!, several_act!, show_in_finder, above_page, under_bar, page_crumb,
        bar_corner, touch!, show_line!, page_day, save_settings!, rerun!, page_room, page_tables,
-       layout!, command_of, click_page!, text_object, say_result!, lowered, rewrap!, loaded_module,
+       layout!, command_of, click_page!, text_object, say_result!, say_failure!, lowered, rewrap!, loaded_module,
        fillable, diagram_html, outcome_face, calendar_today, marked, chat_page, scroll_page!,
        keep_talk!, follow_host!, lowest, component, unscaled, command_kind, another_day, blocks,
        chat_shown, code_offered, code_start, complete!, design_field_of, escaped, folder_pages,
@@ -144,6 +144,9 @@ function text_object end
 
 "Say `words` in a toast in the window of the editor `e`, which goes by itself after a few seconds"
 function say_result! end
+
+"Say in a toast in the window of the editor `e` that something failed: `title`, and why in `words`. It stays until it's closed."
+function say_failure! end
 
 "The first and the last line of the block whose lines fill the window of the editor `e` as text, or nothing"
 function lowered end

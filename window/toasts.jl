@@ -118,6 +118,13 @@ what the window said before this way.
 say_result!(e, words; title="", lasts::Real=NEWS_LASTS) =
   (news!(:said, isempty(title) ? "" : String(title), String(words); lasts=lasts, in_window=e); e)
 
+"""
+Say in a toast in the window of `e` that something failed: `title`, and why in
+`words`. It's a toast of the kind :error, so it stays until it's closed. It
+takes the place of the failure that the window said before this way.
+"""
+say_failure!(e, title, words) = (toast!(:failed, String(title), String(words); in_window=e); e)
+
 "What the window of `e` last said with `say_result!`, with when its toast goes, or nothing when the toast has gone"
 said_result(e) = begin
   i = findlast(it -> it.key == :said && it.in_window === e && it.until > time(), TOASTS)

@@ -44,7 +44,7 @@ export notes, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card
        COMMENT_LEADING, PageComment, has_comments, comments_in, comment_w, comment_room,
        comment_balance, with_comments, page_comments, comment_face, Comments, CommentCard,
        mark_commented, add_comment!, selected_word, same_word, sheet_name_at, name_places, outline_same_word, spell_act!,
-       SVG_TEXT_AS_SHAPES, diagram_svg, diagram_png, export_html!, stay!, FRESH, FRESH_FADE, fresh!, fresh,
+       SVG_TEXT_AS_SHAPES, diagram_svg, diagram_png, export_html!, write_html!, stay!, FRESH, FRESH_FADE, fresh!, fresh,
        draw_fresh, NotePeek, note_peeked, FindState, CommentsSeen, FreshLines, save_panel
 
 "The number of each footnote of the document, by name"
@@ -1112,9 +1112,20 @@ export_html!(e, w) = begin
   # The panel took the keyboard, so the window never heard the keys that opened it come up
   w.keys = Keys(0)
   path === nothing && return nothing
+  write_html!(e, path)
+end
+
+"""
+Write the document as a page of HTML to the file at `path`. If Ladder can't
+make the page or write the file, a toast in the window says why, and the log
+has the whole error.
+"""
+write_html!(e, path) = begin
   try
     write(path, page_html(e))
-  catch
+  catch err
+    @error "Ladder couldn't export the page as HTML" path exception=(err, catch_backtrace())
+    say_failure!(e, "Ladder couldn't export the page", first(split(sprint(showerror, err), '\n')))
   end
   nothing
 end
