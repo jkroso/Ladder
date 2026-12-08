@@ -160,7 +160,7 @@ end
   @test room == K.ring_room(x, y, wide, high)
   @test room[1] == x - K.RING_OUT && room[3] == wide + 2K.RING_OUT
   @test room[2] > y && room[2] + room[4] > y + high   # under the tab at its top, and into the gap under it
-  @test K.pick_look(v) == :corners
+  @test K.pick_look(v, room[4]) == :corners   # it has no line round it while the mouse isn't on it
   e.buf.caret = e.buf.anchor = (1, 0)
   frames()
 end

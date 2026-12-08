@@ -1,7 +1,7 @@
 # The caret on a part of the page as a whole: the line round it, and what Return does there
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus tabstop tabbed! scene
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus tabstop tabbed! scene rect
 @use "../markdown" MATTER TOML_MATTER MATH
 @use "../blocks/columns" => Columns
 @use "../base" exports...
@@ -12,8 +12,9 @@
 @use "./transclusion" exports...
 @use "./page_mouse" holds
 @use "./block_band" BLOCK_OUT
+@use Colors: RGBA, alpha
 
-export nodes_in, shown_pick
+export nodes_in, shown_pick, card_round
 
 # --- the caret on a part of the page as a whole ------------------------------------------------
 #
@@ -79,9 +80,9 @@ shown_picked(node) = begin
 end
 
 """
-Show which part of the page is selected, as `pick_look` says: a mark at each
-of its four corners, or nothing for a part that shows it itself. The page's
-text is at `ui`.
+Show which part of the page is selected, as `pick_look` says: a little shadow
+round a tall part with a line round it, a mark at each corner of any other
+part, or nothing for a part that shows it itself. The page's text is at `ui`.
 """
 ring_part(ctx, e, ui) = begin
   it = shown_pick(e)
@@ -91,12 +92,50 @@ ring_part(ctx, e, ui) = begin
   # What a live block shows starts LIVE_GAP under the top of its room and ends LIVE_GAP over its bottom
   it.content isa Live && ((top, high) = (num(ui.top + it.top + LIVE_GAP), num(it.tall - 2LIVE_GAP)))
   node = it.content isa Live ? it.content.node : nothing
-  pick_look(node) == :corners || return
-  # The marks are a little out from the part, as far as a block that a drag in the margin selects: out at the sides,
-  # and into the gaps over and under a live block
-  out = it.content isa Live ? num(LIVE_GAP) - 2 : 0.0
-  x, y, w, h = pick_room(node, (num(ui.left + across) - BLOCK_OUT, top - out, num(wide) + 2BLOCK_OUT, high + 2out))
-  corner_marks(ctx, x, y, w, h, colours.accent)
+  look = pick_look(node, high)
+  if look == :corners
+    # The marks are a little out from the part, as far as a block that a drag in the margin selects: out at the sides,
+    # and into the gaps over and under a live block
+    out = it.content isa Live ? num(LIVE_GAP) - 2 : 0.0
+    x, y, w, h = pick_room(node, (num(ui.left + across) - BLOCK_OUT, top - out, num(wide) + 2BLOCK_OUT, high + 2out))
+    corner_marks(ctx, x, y, w, h, colours.accent)
+  elseif look == :shadow
+    # The shadow goes round the line that the part draws round itself, with the same corners
+    card = card_round(node)
+    x, y, w, h, r = card === nothing ? (num(ui.left + across), top, num(wide), high, PICK_ROUND) :
+                    (num(card.left), num(card.top), num(card.width), num(card.height), num(card.radii[1]))
+    shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
+    shadow_box(ctx, x, y, w, h, r, shade; blur=PICK_BLUR, fall=PICK_FALL)
+  end
+end
+
+pick_look(node, high) = high > THIN_PART && card_round(node) !== nothing ? :shadow : :corners
+
+"""
+The box that `node` draws a line round, all the way round, which is about as
+tall and as wide as `node` is: a card, like a chart's. Or nothing for a node
+that has none, or that has a few, like a row of contacts' cards.
+"""
+card_round(node) = begin
+  node isa SemanticUI || return nothing
+  r = rect(node)
+  r isa ConcreteRect ? card_in(r, 0.9num(r.height), 0.9num(r.width)) : nothing
+end
+card_in(r::ConcreteRect, high, wide) = begin
+  (num(r.height) < high || num(r.width) < wide) && return nothing
+  edged(r) && return r
+  for c in r.children
+    c isa ConcreteRect && (card = card_in(c, high, wide)) !== nothing && return card
+  end
+  nothing
+end
+card_in(_, high, wide) = nothing
+
+"True when the box `r` has a line on each of its four sides"
+edged(r::ConcreteRect) = begin
+  hasproperty(r.from, :border) || return false
+  b = r.from.border
+  all(s -> s.style != BorderStyle.none && alpha(s.color) > 0, (b.top, b.right, b.bottom, b.left)) && all(>(0px), r.border_widths)
 end
 
 """
@@ -113,6 +152,12 @@ end
 
 const PICK_ARM = 10.0   # px, how long each line of a mark at a corner of a selected part is
 const PICK_WIDE = 2.0   # px, how wide those lines are
+const THIN_PART = 72.0  # px, how tall a part is at most to have the marks even with a line round it: about two lines of text
+const PICK_ROUND = 8.0        # px, the radius of the corners of the shadow round a part with no box of its own
+const PICK_BLUR = 8.0         # px, how far that shadow fades out
+const PICK_FALL = 2.0         # px, how far down it falls
+const PICK_SHADE = 0.14       # how dark it is at the part's edge on a light page
+const PICK_DARK_SHADE = 0.4   # and on a dark page
 
 "The part of a component that takes the keys when the component has the keyboard, or nothing for a node that has none"
 keyboard_part(node) = nothing

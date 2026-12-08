@@ -199,15 +199,19 @@ corner(r) = (K.num(r.left) - K.BLOCK_OUT + 5, K.num(r.top) - (K.num(K.LIVE_GAP) 
   # With the caret on the block as a whole, a mark in the colour of links shows at each corner. Nothing in the row changes.
   e.buf.caret = e.buf.anchor = (s, 0)
   frames()
-  @test K.picked(e.buf) == (s, t) && K.shown_picked(v) && K.pick_look(v) == :corners
+  @test K.picked(e.buf) == (s, t) && K.shown_picked(v) && K.pick_look(v, K.num(r.height)) == :corners
   @test K.shown_picked(v.parts[(:dot, 1)])   # a node inside the block is selected with it
   @test near(colour_at(inside...), bg) && near(colour_at(corner(r)...), accent())
   haskey(ENV, "LADDER_SHOTS") && save_png(joinpath(ENV["LADDER_SHOTS"], "check-picked.png"), w)
-  # The open block is a taller card, and the marks go to its corners
+  # The open block is a taller card with a line round it, so it's raised from the page with a shadow, which falls
+  # under it, and it has no marks
   K.open_checks!(v, true)
   frames()
   r = rect(v)
-  @test K.shown_picked(v) && near(colour_at(corner(r)...), accent())
+  card = K.card_round(v)
+  @test K.shown_picked(v) && K.pick_look(v, K.num(r.height)) == :shadow
+  @test card !== nothing && card.height > 0.9r.height
+  @test !near(colour_at(corner(r)...), accent()) && !near(colour_at(r.left + r.width / 2, card.top + card.height + 3px), bg)
   # Esc in a check's field takes the field's caret away, and the block stays selected. The next Esc unselects the block.
   K.forget_outcomes!(e)
   K.open_check!(v, 1)

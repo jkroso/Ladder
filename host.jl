@@ -927,20 +927,24 @@ function ring_part end
 
 """
 How `node`, a part of a page that the caret is on as a whole, shows that it's
-selected.
+selected. `high` is how tall the part is, in px.
 
+  - `:shadow`, a little shadow round the line that the part draws round
+    itself, as if it were a card lifted from the page. A part that's taller
+    than two lines of text and has a line round it, like a chart or a table of
+    loaded rows, looks so.
   - `:corners`, a short mark in the colour of links at each of its four
-    corners, a little out from it. Nothing changes in the part itself, so it
-    looks as it does when it isn't selected.
+    corners, a little out from it. Nothing changes in the part itself. Every
+    other part looks so.
   - `:own`, nothing: the part shows it itself. Its `describe` or `draw` asks
     `shown_picked(node)` to know when.
 
 A kind of part gives this a method to choose, as an extension's view can:
 
-    pick_look(v::MyView) = :own
+    pick_look(v::MyView, high) = :own
     describe(v::MyView) = Row(border(1px, :solid, shown_picked(v) ? colours.accent : colours.line), ...)
 """
-pick_look(node) = :corners
+function pick_look end
 
 """
 Where the marks at the corners of `node` go while it's selected, as (left,

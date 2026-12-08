@@ -222,7 +222,7 @@ To show the file or the folder in the window, put the mouse over the path and cl
 fs"."
 ```
 
-The caret doesn't go into a block like this one. Move it down the page with ↓, and it goes onto the block as a whole: a mark shows at each of its four corners. From there:
+The caret doesn't go into a block like this one. Move it down the page with ↓, and it goes onto the block as a whole: a mark shows at each of its four corners. A big block with a line round it, like a chart, rises from the page with a little shadow instead. From there:
 
 - Return gives the block the keyboard. In a form, the first field takes it, and Tab goes to the next field. Esc gives the keyboard back to the page.
 - ↑ and ↓ go on to the line before the block and the line after it.
