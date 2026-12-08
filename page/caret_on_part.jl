@@ -12,6 +12,7 @@
 @use "../blocks/schedule_view" exports...
 @use "./transclusion" exports...
 @use "./page_mouse" holds
+@use "./block_band" BLOCK_OUT
 
 export nodes_in, shown_pick
 
@@ -58,7 +59,27 @@ shown_pick(e) = begin
   w === nothing || w.focus === e || held || mine ? it : nothing
 end
 
-"Give the part of the page that shows as selected a little shadow round its edge. The page's text is at `ui`."
+# A node inside a part, like a button of a block, is selected with the part. A node with no editor above it, like one that's measured before it joins a page, isn't.
+shown_picked(node) = begin
+  e = node
+  while e !== nothing && !(e isa Editor)
+    e = hasproperty(e, :parent) ? e.parent : nothing
+  end
+  e === nothing && return false
+  it = shown_pick(e)
+  (it === nothing || !(it.content isa Live)) && return false
+  while node !== e
+    node === it.content.node && return true
+    node = node.parent
+  end
+  false
+end
+
+"""
+Show which part of the page is selected, as `pick_look` says: the colour of
+selected text over a thin part, a little shadow round a taller one, or nothing
+for a part that shows it itself. The page's text is at `ui`.
+"""
 ring_part(ctx, e, ui) = begin
   it = shown_pick(e)
   it === nothing && return
@@ -66,8 +87,17 @@ ring_part(ctx, e, ui) = begin
   top, high = num(ui.top + it.top) + 1, max(4.0, num(it.tall) - 2)
   # What a live block shows starts LIVE_GAP under the top of its room and ends LIVE_GAP over its bottom
   it.content isa Live && ((top, high) = (num(ui.top + it.top + LIVE_GAP), num(it.tall - 2LIVE_GAP)))
-  shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
-  shadow_box(ctx, num(ui.left + across), top, num(wide), high, PICK_ROUND, shade; blur=PICK_BLUR, fall=PICK_FALL)
+  node = it.content isa Live ? it.content.node : nothing
+  x, y, w, h = pick_room(node, (num(ui.left + across), top, num(wide), high))
+  look = pick_look(node, h)
+  if look == :fill
+    # As a block that a drag in the margin selected: a little wider than the part, and into the gaps over and under it
+    out = it.content isa Live ? num(LIVE_GAP) - 1 : 0.0
+    round_box(ctx, x - BLOCK_OUT, y - out, w + 2BLOCK_OUT, h + 2out, 6.0; fill=colours.select)
+  elseif look == :shadow
+    shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
+    shadow_box(ctx, x, y, w, h, PICK_ROUND, shade; blur=PICK_BLUR, fall=PICK_FALL)
+  end
 end
 
 const PICK_ROUND = 8.0        # px, the radius of the corners of the shadow round a part that the caret is on

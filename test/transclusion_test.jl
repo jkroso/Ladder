@@ -148,6 +148,22 @@ cline(v, text) = findfirst(l -> occursin(text, l), v.sub.buf.lines)
   shot("transclusion.png")
 end
 
+@testset "the shadow round a selected part has room between it and the part's text, as the line round it has" begin
+  i = line("![[costs#Prices]]")
+  v = part(i)
+  e.buf.caret = e.buf.anchor = (i, 0)
+  frames()
+  @test K.shown_picked(v)
+  r = rect(v)
+  x, y, wide, high = K.num(r.left), K.num(r.top), K.num(r.width), K.num(r.height)
+  room = K.pick_room(v, (x, y, wide, high))
+  @test room[1] == x - K.RING_OUT && room[3] == wide + 2K.RING_OUT
+  @test room[2] > y && room[2] + room[4] > y + high   # under the tab at its top, and into the gap under it
+  @test K.pick_look(v, room[4]) == :shadow
+  e.buf.caret = e.buf.anchor = (1, 0)
+  frames()
+end
+
 @testset "what's typed in the part changes the other page" begin
   v = part(line("![[costs#Prices]]"))
   i = cline(v, "| Paint")

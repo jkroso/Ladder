@@ -377,14 +377,23 @@ describe(v::Transclusion) = begin
     Row(width(grow=grow), Alignment.Start, justify=Alignment.End, padding(0px, 6px, 0px, 0px), source))
 end
 
+"""
+Where the line round a part of another page goes, from its room (left, top,
+width, height): out from its text at the sides, and into the gaps over and
+under it, so that its text has room inside the line.
+"""
+ring_room(x, y, w, h) = (x - RING_OUT, y + num(PART_TAB) - num(LIVE_GAP) + 2, w + 2RING_OUT, h - num(PART_TAB) + 2num(LIVE_GAP) - 4)
+
+# The shadow round the part while it's selected goes where that line goes, so the text doesn't touch it
+pick_room(v::Transclusion, room) = isempty(v.note) ? ring_room(room...) : room
+
 "Draw a line round a part of another page while the mouse is over it or it has the keyboard"
 draw(ctx, size, ui::ConcreteRect, v::Transclusion) = begin
   isempty(v.note) || return
   w = window_of(v)
   on = w !== nothing && w.focus === v.sub
   (on || ishovered(v)) || return
-  top, high = num(ui.top) + num(PART_TAB), num(ui.height) - num(PART_TAB)
-  round_box(ctx, num(ui.left) - RING_OUT, top - num(LIVE_GAP) + 2, num(ui.width) + 2RING_OUT, high + 2num(LIVE_GAP) - 4, 8.0,
+  round_box(ctx, ring_room(num(ui.left), num(ui.top), num(ui.width), num(ui.height))..., 8.0,
             line=on ? tint(colours.accent, 0.75) : colours.line, wide=on ? 1.5 : 1.0)
   # The button that opens the other page sits on the line, so it's drawn again over the line
   for row in ui.children

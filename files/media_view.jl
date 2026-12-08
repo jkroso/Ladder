@@ -1104,6 +1104,15 @@ sound_over(e) = begin
   ()
 end
 
+# While the line is selected, the colour goes over the player's card, not the room under it for the speed button
+pick_room(s::SoundLine, room) = begin
+  p = recorder(s.path).player
+  edge = p === nothing ? nothing : card_bottom(p)
+  edge === nothing && return room
+  x, y, w, h = room
+  (x, y, w, clamp(num(edge) - y, 4.0, h))
+end
+
 # A click beside the player goes to the page, which puts the caret on the line as a whole
 cursor(::SoundLine) = :arrow
 onkey(s::SoundLine, ev::KeyPress{Keys.mouse_left}) = click_page!(s, ev)

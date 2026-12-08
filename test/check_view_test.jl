@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
+@use "github.com/jkroso/UI.jl/Interface/testing" pixels
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -163,6 +164,50 @@ end
   e.buf.plain = true
   @test K.level_part(e) isa K.Document
   e.buf.plain = false
+  e.buf.caret = e.buf.anchor = (1, 0)
+  frames()
+end
+
+"The colour of the window's picture at a place in the window, as red, green and blue"
+colour_at(x, y) = begin
+  path = joinpath(dir, "window.png")
+  save_png(path, w)
+  ps = pixels(path)
+  k = size(ps, 2) / K.num(K.window_size(e)[1])   # the picture's pixels to a px of the window
+  p = ps[round(Int, K.num(y) * k), round(Int, K.num(x) * k)]
+  (Int(p >> 16 & 0xff), Int(p >> 8 & 0xff), Int(p & 0xff))
+end
+near(a, b) = all(abs.(a .- b) .< 4)
+
+"The colour of the page's colour `bg` with the colour of selected text over it"
+selected_over(bg) = (c = K.colours.select; Tuple(round.(Int, (1 - c.alpha) .* bg .+ c.alpha .* 255 .* Float64.((c.r, c.g, c.b)))))
+
+@testset "the thin row of dots has the colour of selected text over it, and the open block a shadow round it" begin
+  v = view()
+  s, t = K.block_lines(e.buf, K.CHECK, 1)
+  e.buf.caret = e.buf.anchor = (1, 0)
+  K.focus(e)
+  frames()
+  r = rect(v)
+  inside = (r.left + r.width - 20px, r.top + r.height / 2)   # right of the words
+  over = (r.left + r.width / 2, r.top - 4px)                  # in the gap over the row
+  bg = colour_at(r.left + r.width / 2, r.top - 4px)
+  @test !K.shown_picked(v) && !K.shown_picked(v.parts[(:dot, 1)]) && near(colour_at(inside...), bg)
+  # With the caret on the block as a whole, the colour of selected text is over the row and the gaps round it, as when a drag selects the block
+  e.buf.caret = e.buf.anchor = (s, 0)
+  frames()
+  @test K.picked(e.buf) == (s, t) && K.shown_picked(v) && K.pick_look(v, K.num(r.height)) == :fill
+  @test K.shown_picked(v.parts[(:dot, 1)])   # a node inside the block is selected with it
+  @test near(colour_at(inside...), selected_over(bg)) && near(colour_at(over...), selected_over(bg))
+  haskey(ENV, "LADDER_SHOTS") && save_png(joinpath(ENV["LADDER_SHOTS"], "check-picked.png"), w)
+  # The open block is a card, and the page draws a shadow round it, which falls under it
+  K.open_checks!(v, true)
+  frames()
+  r = rect(v)
+  @test K.shown_picked(v) && K.pick_look(v, K.num(r.height)) == :shadow
+  under = colour_at(r.left + r.width / 2, r.top + r.height + 3px)
+  @test !near(under, bg) && !near(under, selected_over(bg))
+  K.open_checks!(v, false)
   e.buf.caret = e.buf.anchor = (1, 0)
   frames()
 end
