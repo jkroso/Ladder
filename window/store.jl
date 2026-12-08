@@ -378,7 +378,22 @@ checkout(id) = begin
   (url=url,)
 end
 
-"What opens a web address in the Mac's browser. A test puts its own function here."
+"""
+Send `words` about Ladder to its makers through the store, which emails them
+on. `email` is an address to answer, and `version` and `macos` say which
+Ladder and which macOS the words are about: each can be empty. It needs no
+sign-in. It's true when the store took the words.
+"""
+feedback(words, email="", version="", macos="") = begin
+  body = Dict{String,Any}("words" => String(words))
+  for (name, value) in ("email" => email, "version" => version, "macos" => macos)
+    isempty(value) || (body[name] = String(value))
+  end
+  status, _ = request("POST", "/api/store/feedback", body=body, key="")
+  200 <= status < 300
+end
+
+"What opens an address with the Mac's app for it, like a web address in the browser. A test puts its own function here."
 const browser = Ref{Function}(url -> (run(pipeline(`open $url`, stdout=devnull, stderr=devnull), wait=false); nothing))
 
 """

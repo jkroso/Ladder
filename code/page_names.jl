@@ -14,6 +14,7 @@
 @use "../window/app_updates" update_act! extensions_news extensions_act! update_news EXTENSION_CHECKS
 @use "../window/settings" Setting SETTINGS HIDINGS
 @use "../window/bar_hides" hiding_name
+@use "../window/feedback" feedback_news send_feedback!
 @use "../blocks/chart" => Charts
 @use "../trace/julia_profile" => JuliaProfile
 
@@ -126,6 +127,10 @@ sandbox(e) = begin
   Core.eval(m, :(const news_agents! = $(when -> (News.agents!(Symbol(when)); nothing))))
   Core.eval(m, :(const news_companion = $(() -> (reads!(e, :news); News.companion()))))
   Core.eval(m, :(const news_companion! = $(on -> (News.companion!(Bool(on)); nothing))))
+  # ... and a page of feedback, whose Send button is code of the page: `feedback_news()` says that the page that
+  # shows is on its way to Ladder's makers, or when it went, or "" while it has still to go. `send_feedback!()` sends it.
+  Core.eval(m, :(const feedback_news = $(() -> feedback_news(e))))
+  Core.eval(m, :(const send_feedback! = $(() -> send_feedback!(e))))
   # ... and `sparkline`, which draws a small line of numbers in a line of text, like !`sparkline("Signups")`
   Core.eval(m, :(const sparkline = $(Charts.sparkline)))
   # ... and `profview` / `@profview`, which sample Julia code and show an interactive flamegraph inline
