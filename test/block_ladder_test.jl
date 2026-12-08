@@ -109,7 +109,8 @@ end
   @test K.num(rect(l).height) == 4K.num(K.LEVEL_ROW_H) && rect(l).top == small.top
   @test [K.side_names(l.of, i) for i in 1:4] == [("Assembly",), ("LLVM",), ("Inferred",), ("Value",)]
   @test K.level(l.of) == 4
-  @test K.side_tip(l.of, 3) == "Go down a level, to the inferred code of what you run"
+  @test K.side_tip(l.of, 3) == "Go down a level, to the inferred code of what you run. Only the results of ⌘Return change, not the code itself"
+  @test K.side_tip(l.of, 4) == "This shows the value of what you run"
   shot("ladder-julia")
   was = e.buf.caret
   click(l.rungs[3]); frames(4)

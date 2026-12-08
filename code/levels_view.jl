@@ -47,7 +47,7 @@
 
 export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!, email_levels, email_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
-       shown_name, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
+       shown_name, level_note, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, rails, RUNGS, LEVEL_ROW_H, RUNG_GAP, RAIL_END, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
@@ -614,11 +614,11 @@ stop_tip(e, i::Int) = begin
   i == now && level_part(e) isa Document && full_block(e) === nothing && (why = sent_problem(e)) !== nothing && return why
   (words = caret_tip(e, i)) === nothing || return words
   to = click_level(e, i)
-  shows = "The window shows $(shown_name(e, now))"
+  shows = "The window shows $(shown_name(e, now))$(level_note(e, now))"
   to == now && return shows
   steps = abs(to - now)
   go = "$(to > now ? "up" : "down") $(steps == 1 ? "a level" : "$steps levels")"
-  words = i == now ? "$shows. A click goes $go" : "Go $go, to $(shown_name(e, to))"
+  words = i == now ? "$shows. A click goes $go" : "Go $go, to $(shown_name(e, to))$(level_note(e, to))"
   to == other_level(e) ? words * hint(e, :plain) : words
 end
 
@@ -655,6 +655,16 @@ end
 
 "What level `i` of the part that the top bar asks shows, or would show, as the tips say it. A level with more than one way shows in the way that it last did."
 shown_name(e, i::Int) = (ws = ways(e, i); isempty(ws) ? levels(e)[i] : ws[way(e, i)])
+
+"""
+What the tip of level `i` of `node` says after what the level shows, with the
+full stop before it, or "" when it says nothing more. The levels of Julia code
+under its value change only the results that ⌘Return shows after its lines,
+and the tip says so.
+"""
+level_note(node, i::Int) = ""
+level_note(e::Editor, i::Int) = level_note(level_part(e), i)
+level_note(::JuliaCode, i::Int) = i < length(CODE_LEVELS) ? ". Only the results of ⌘Return change, not the code itself" : ""
 
 """
 What the tip of the tag of way `k` in the row of level `i` says. The tag of

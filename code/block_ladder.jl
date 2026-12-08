@@ -319,7 +319,7 @@ click shows.
 """
 side_tip(v, i::Int, k::Int=0) = begin
   now, ws = level(v), ways(v, i)
-  what = isempty(ws) ? levels(v)[i] : ws[k > 0 ? k : way(v, i)]
+  what = (isempty(ws) ? levels(v)[i] : ws[k > 0 ? k : way(v, i)]) * level_note(v, i)
   i == now && (isempty(ws) || k == 0 || k == way(v, i)) && return "This shows $what"
   i == now && return "Show $what"
   steps = abs(i - now)
