@@ -9,7 +9,9 @@
 #   you type it in the palette. The store then gives Ladder a token, which
 #   Ladder keeps in the Mac's Keychain, under "Ladder Store". A file in
 #   Ladder's folder in ~/Library/Application Support names the address.
-# - The list of extensions on sale is the catalogue. Ladder keeps a copy of it
+# - The list of extensions on sale is the catalogue. It has packages too:
+#   several of Ladder's extensions for one kind of work, for less than their
+#   prices added up. Ladder keeps a copy of it
 #   in the same folder, so Install Extension has it with no network. Ladder
 #   reads it again from the store when Install Extension shows its list, at
 #   most once in ten minutes, in a task of its own.
@@ -250,8 +252,9 @@ sign_out!() = begin
   keep!(a[1], "")
   rm(account_file(), force=true)
   account[], account_read[] = nothing, true
-  # The catalogue said which extensions this address owns
+  # The catalogue said which extensions this address owns, and what each package costs it
   listings[] = [Listing(l.id, l.name, l.spec, l.title, l.about, l.maker, l.price, l.public, false) for l in catalogue()]
+  package_list[] = [Package(p.id, p.title, p.about, p.price, p.value, p.includes, String[], p.price, false) for p in package_list[]]
   looked[] = 0.0
   nothing
 end
@@ -291,8 +294,47 @@ listings_of(said) = begin
   Listing[l for l in (r isa AbstractDict ? Listing(r) : nothing for r in rows) if l !== nothing]
 end
 
+"""
+A package that the store has on sale: several of Ladder's extensions for one
+kind of work, for less than their prices added up. Someone who has some of
+them already pays less, so they never pay twice for an extension.
+"""
+struct Package
+  id::String                 # as "builders". A package's id has no /.
+  title::String              # as "Builders"
+  about::String
+  price::Int                 # in US cents
+  value::Int                 # what its extensions cost one by one, in US cents
+  includes::Vector{String}   # the owner/repo of each extension in it
+  have::Vector{String}       # the ones in it that the address that's signed in has
+  yours::Int                 # what it costs the address that's signed in: `price` when nobody is
+  owned::Bool                # the address that's signed in has each extension in it
+end
+
+ids_of(v) = v isa AbstractVector ? String[String(x) for x in v if x isa AbstractString] : String[]
+cents_of(v, default) = v isa Real ? round(Int, v) : default
+
+"The `Package` that the store's JSON `d` gives, or nothing when `d` isn't a package"
+Package(d::AbstractDict) = begin
+  get(d, "package", false) === true || return nothing
+  id = text_of(d, "id")
+  (isempty(id) || occursin('/', id)) && return nothing
+  price = cents_of(get(d, "price", 0), 0)
+  Package(id, text_of(d, "title"), text_of(d, "about"), price, cents_of(get(d, "value", 0), 0),
+          ids_of(get(d, "includes", nothing)), ids_of(get(d, "have", nothing)),
+          cents_of(get(d, "your_price", nothing), price), get(d, "owned", false) === true)
+end
+
+packages_of(said) = begin
+  rows = get(said, "listings", nothing)
+  rows isa AbstractVector || return Package[]
+  Package[p for p in (r isa AbstractDict ? Package(r) : nothing for r in rows) if p !== nothing]
+end
+
 "The extensions on sale, as Ladder knows them now. Nothing until the copy in the file is read."
 const listings = Ref{Union{Nothing,Vector{Listing}}}(nothing)
+"The packages on sale, read with `listings`"
+const package_list = Ref(Package[])
 "When Ladder last asked the store for the catalogue: 0 for never"
 const looked = Ref(0.0)
 "The task that asks the store for the catalogue, while it runs"
@@ -306,9 +348,16 @@ catalogue() = begin
     said = try JSON.parse_json(read(catalogue_file(), String)) catch; nothing end
     got = said isa AbstractDict ? listings_of(said) : nothing
     listings[] = got === nothing ? Listing[] : got
+    package_list[] = got === nothing ? Package[] : packages_of(said)
   end
   listings[]
 end
+
+"The packages on sale, from the copy of the catalogue that Ladder keeps"
+packages() = (catalogue(); package_list[])
+
+"The package called `id`, like \"builders\", or nothing"
+package(id) = (i = findfirst(p -> p.id == id, packages()); i === nothing ? nothing : package_list[][i])
 
 "The listing of the extension that Kip calls `spec`, like \"github.com/jkroso/FEA.lad\", or nothing"
 listing(spec) = begin
@@ -326,7 +375,7 @@ read_catalogue() = begin
   200 <= status < 300 || return false
   got = listings_of(said)
   got === nothing && return false
-  listings[] = got
+  listings[], package_list[] = got, packages_of(said)
   try
     mkpath(home())
     write(catalogue_file(), sprint(JSON.write_json, said))
@@ -347,8 +396,18 @@ refresh!(; now=false) = begin
   reading[] = Threads.@spawn try read_catalogue() catch; false end
 end
 
-"Note that the address that's signed in owns the listing `id`, until the store's catalogue says so itself"
-owns!(id) = (listings[] = [l.id == id ? Listing(l.id, l.name, l.spec, l.title, l.about, l.maker, l.price, l.public, true) : l for l in catalogue()]; nothing)
+"""
+Note that the address that's signed in owns the listing `id`, until the
+store's catalogue says so itself. For a package, that's each extension in it.
+"""
+owns!(id) = begin
+  p = package(id)
+  ids = p === nothing ? [id] : [id; p.includes]
+  listings[] = [l.id in ids ? Listing(l.id, l.name, l.spec, l.title, l.about, l.maker, l.price, l.public, true) : l for l in catalogue()]
+  p === nothing || (package_list[] = [q.id == id ? Package(q.id, q.title, q.about, q.price, q.value, q.includes, q.includes, 0, true) : q
+                                      for q in package_list[]])
+  nothing
+end
 
 """
 What the store says of who's signed in: `(email, owned)`, where `owned` has
@@ -364,7 +423,7 @@ me() = begin
 end
 
 """
-Ask the store to sell the listing `id` (`owner/repo`). It gives `(url=…)`, the
+Ask the store to sell the listing `id` (`owner/repo`, or a package's id). It gives `(url=…)`, the
 page where you pay, or `(owned=true,)` when the address has it already or it's
 free.
 """

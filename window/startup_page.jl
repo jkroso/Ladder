@@ -19,7 +19,8 @@ export STARTUP, STARTUP_FOLDER, STARTUP_TASK, page_commands, startup_text,
        startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
        startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
        install_extension!, install_tick!, finish_installed!, INSTALL_TASK, INSTALL_CLONE, extension_news!,
-       extension_choices, sign_in_to_store!, store_code!, sign_out_of_store!, AFTER_SIGN_IN, BUYING, BUY_POLL, BUY_WAIT
+       extension_choices, sign_in_to_store!, store_code!, sign_out_of_store!, AFTER_SIGN_IN, BUYING, BUY_POLL, BUY_WAIT,
+       INSTALL_QUEUE
 
 # --- the startup page ------------------------------------------------------------------
 #
@@ -567,19 +568,22 @@ end
 """
 An extension repository that Install Extension can install from GitHub.
 `name` is what the palette shows, `spec` is `"github.com/user/repo"`, and
-`about` is a short description for built-in suggestions.
+`about` is a short description for built-in suggestions. A row for one of
+the store's packages has no `spec`: its `package` is the package's id, and
+choosing it gets each extension in the package.
 """
 struct ExtensionChoice
   name::String
   spec::String
   about::String
+  package::String
 end
+ExtensionChoice(name, spec, about) = ExtensionChoice(name, spec, about, "")
 
 const KNOWN_EXTENSIONS = (
   ExtensionChoice("Mail.lad", "github.com/jkroso/Mail.lad", "email client for ~/Mail"),
   ExtensionChoice("Media.lad", "github.com/jkroso/Media.lad", "films and shows library"),
   ExtensionChoice("X.lad", "github.com/jkroso/X.lad", "viewer for x.com"),
-  ExtensionChoice("Centient.lad", "github.com/jkroso/Centient.lad", "accounting books, and quotes from a takeoff"),
   ExtensionChoice("ArchLang.lad", "github.com/jkroso/ArchLang.lad", "floor plans as code"),
   ExtensionChoice("TSCircuit.lad", "github.com/jkroso/TSCircuit.lad", "circuit boards as code"),
   ExtensionChoice("Geo.lad", "github.com/jkroso/Geo.lad", "GIS maps, contours & surveys"),
@@ -609,18 +613,38 @@ listing_about(l) = begin
 end
 
 """
-The extensions that Install Extension lists: the ones that Ladder knows, then
-each other one that the store has on sale. It starts a look at the store's
-catalogue, at most once in ten minutes, so the rows can change once it ends.
+The extensions that Install Extension lists: the store's packages, the ones
+that Ladder knows, then each other one that the store has on sale. It starts
+a look at the store's catalogue, at most once in ten minutes, so the rows can
+change once it ends.
 """
 extension_choices() = begin
   Store.refresh!()
-  out = collect(ExtensionChoice, KNOWN_EXTENSIONS)
+  out = ExtensionChoice[package_choice(p) for p in Store.packages()]
+  append!(out, KNOWN_EXTENSIONS)
   for l in Store.catalogue()
     any(c -> lowercase(c.spec) == lowercase(l.spec), out) && continue
     push!(out, ExtensionChoice(l.name, l.spec, listing_about(l)))
   end
   out
+end
+
+"The title of the extension `id` (`owner/repo`), as the store's catalogue gives it"
+extension_title(id) = (l = Store.listing("github.com/$id"); l === nothing || isempty(l.title) ? extension_name(last(split(id, '/'))) : l.title)
+
+"\"A\", \"A and B\", or \"A, B and C\""
+and_list(words) = length(words) < 2 ? join(words) : join(words[1:end-1], ", ") * " and " * words[end]
+
+"The row of Install Extension for the store's package `p`: its name, and the extensions in it"
+package_choice(p) = ExtensionChoice("$(p.title) package", "", and_list(extension_title.(p.includes)), p.id)
+
+"The row of Install Extension for the extension `id` (`owner/repo`)"
+extension_choice(id) = begin
+  spec = "github.com/$id"
+  i = findfirst(k -> lowercase(k.spec) == lowercase(spec), KNOWN_EXTENSIONS)
+  i === nothing || return KNOWN_EXTENSIONS[i]
+  l = Store.listing(spec)
+  l === nothing ? ExtensionChoice(String(last(split(id, '/'))), spec, "") : ExtensionChoice(l.name, l.spec, listing_about(l))
 end
 
 choices_for(::Type{ExtensionChoice}, e) = extension_choices()
@@ -642,11 +666,28 @@ installed, owned (bought, and not installed yet), free, or its price. One
 that the store doesn't sell comes from GitHub.
 """
 sidenote(x::ExtensionChoice) = begin
+  isempty(x.package) || return package_note(x)
   l = Store.listing(x.spec)
   state = extension_installed(x.spec) ? "installed" :
           l === nothing ? (isempty(x.about) ? "from GitHub" : "") :
           l.owned ? "owned" : Store.price_words(l.price)
   isempty(x.about) ? state : isempty(state) ? x.about : "$(x.about) · $state"
+end
+
+"""
+What a package's row says at its right: the extensions in it, then whether
+they're all installed, or you own them, or its price. When you have some of
+them, its price leaves out their share, and the row says which you have.
+"""
+package_note(x::ExtensionChoice) = begin
+  p = Store.package(x.package)
+  p === nothing && return x.about
+  paid = [extension_title(id) for id in p.have if (l = Store.listing("github.com/$id"); l !== nothing && l.price > 0)]
+  state = p.owned ? (all(id -> extension_installed("github.com/$id"), p.includes) ? "installed" : "owned") :
+          p.yours == 0 ? "free for you, as you have the rest" :
+          p.yours < p.price && !isempty(paid) ? "$(Store.price_words(p.yours)) for you, as you have $(and_list(paid))" :
+          Store.price_words(p.price)
+  "$(x.about) · $state"
 end
 
 "Link target written in `page` for an installed extension at `Kip.repos/<user>/<repo>`."
@@ -776,6 +817,7 @@ Install an extension from GitHub into the settings folder (`settings/extensions`
 in the app), add a toggle for it to `startup.md`, and start it right away.
 """
 install_extension!(e, extension::ExtensionChoice) = begin
+  isempty(extension.package) || return install_package!(e, extension)
   pair = parse_github_repo(extension.spec)
   pair === nothing && error("Not a GitHub repository: $(extension.spec)")
   user, repo = pair
@@ -869,6 +911,61 @@ buy!(e, choice::ExtensionChoice, l) = begin
   wait_for_payment!(choice, l.id)
 end
 
+"""
+Get the store's package that the row `x` stands for. When you don't own it,
+Ladder opens the page to pay on, and waits for the payment, as for one
+extension. Then it installs each extension in the package that isn't
+installed, one after another.
+"""
+install_package!(e, x::ExtensionChoice) = begin
+  p = Store.package(x.package)
+  p === nothing && error("The store doesn't sell the $(x.name) any more.")
+  if !Store.signed_in()
+    AFTER_SIGN_IN[] = x
+    news!(:install_extension, "", "Sign in to the store to get the $(x.name).")
+    open_palette!(e, :sign_in_to_store)
+    return nothing
+  end
+  p.owned && return install_each!(e, p)
+  got = Store.checkout(p.id)
+  if haskey(got, :owned)
+    Store.owns!(p.id)
+    return install_each!(e, Store.package(p.id))
+  end
+  Base.invokelatest(Store.browser[], got.url)
+  news!(:install_extension, "", "Finish paying in your browser. Ladder installs the extensions in the $(x.name) when the payment arrives.", lasts=Inf)
+  wait_for_payment!(x, p.id)
+end
+
+"The extensions that Ladder installs after the one that it installs now: the rest of a package's"
+const INSTALL_QUEUE = ExtensionChoice[]
+
+"Install each extension in the package `p` that isn't installed, one after another"
+install_each!(e, p) = begin
+  todo = [extension_choice(id) for id in p.includes if !extension_installed("github.com/$id")]
+  filter!(x -> !any(q -> q.spec == x.spec, INSTALL_QUEUE), todo)
+  if isempty(todo) && isempty(INSTALL_QUEUE)
+    news!(:install_extension, "", "Each extension in the $(p.title) package is installed.")
+    return nothing
+  end
+  append!(INSTALL_QUEUE, todo)
+  INSTALL_TASK[] === nothing && INSTALL_READY[] === nothing && install_next!(e)
+  nothing
+end
+
+"Install the next extension that waits in `INSTALL_QUEUE`"
+install_next!(e) = begin
+  isempty(INSTALL_QUEUE) && return nothing
+  x = popfirst!(INSTALL_QUEUE)
+  try
+    install_extension!(e, x)
+  catch err
+    toast!(:install_extension, "Couldn't install $(x.name)", trouble(err))
+  end
+  redraw_in!(e, 0.1)
+  nothing
+end
+
 "Start a task that asks the store whether the address that's signed in owns `id`, every `BUY_POLL` seconds, for `BUY_WAIT` seconds at most"
 wait_for_payment!(choice::ExtensionChoice, id) = begin
   old = BUYING[]
@@ -952,6 +1049,8 @@ add_command!(sign_out_of_store!, title="Sign out of the extension store on this 
 "Complete any background extension clone on thread 1, and show install status under the top bar."
 install_tick!(e) = begin
   buy_tick!(e)
+  # The next extension of a package starts once the last one has loaded
+  INSTALL_TASK[] === nothing && INSTALL_READY[] === nothing && !isempty(INSTALL_QUEUE) && install_next!(e)
   t = INSTALL_TASK[]
   if t !== nothing
     if istaskdone(t)

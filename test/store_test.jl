@@ -51,6 +51,20 @@ const LISTINGS = [
                    "about" => "Index cards for a folder of notes.", "maker" => "Sam", "price" => 250, "currency" => "usd", "public" => false),
 ]
 
+# A package of the two that cost US$1, for US$1.50
+const PACKAGE = Dict{String,Any}("id" => "engineers", "name" => "Engineers", "title" => "Engineers", "about" => "For engineers.",
+                                 "maker" => "Ladder", "price" => 150, "currency" => "usd", "public" => false, "package" => true,
+                                 "includes" => ["jkroso/Mail.lad", "jkroso/FEA.lad"], "value" => 200)
+
+"What the fake catalogue says of the listing `l` to the address that's signed in. Each extension in a package costs US\$1."
+as_seen(l, s) = begin
+  get(l, "package", false) === true || return merge(l, Dict("owned" => l["id"] in s.owned))
+  have = [i for i in l["includes"] if i in s.owned]
+  left = l["value"] - 100 * length(have)
+  merge(l, Dict("have" => have, "your_price" => round(Int, l["price"] * left / l["value"]),
+                "owned" => length(have) == length(l["includes"])))
+end
+
 const FAKE = Ref{FakeStore}()
 fresh_store!() = (FAKE[] = FakeStore([], Dict(), Set{String}(), deepcopy(LISTINGS),
                                       Dict("url" => "https://checkout.example/pay/1")); FAKE[])
@@ -74,7 +88,7 @@ fake(method, url, body, token) = begin
   elseif path == "/api/store/signout"
     json(200, Dict("ok" => true))
   elseif path == "/api/store/catalogue"
-    json(200, Dict("listings" => [isempty(token) ? l : merge(l, Dict("owned" => l["id"] in s.owned)) for l in s.listings]))
+    json(200, Dict("listings" => [isempty(token) ? l : as_seen(l, s) for l in s.listings]))
   elseif path == "/api/store/me"
     isempty(token) && return json(401, Dict("error" => "not signed in"))
     json(200, Dict("email" => "sam@example.com", "owned" => collect(s.owned), "seller" => false, "admin" => false))
@@ -130,6 +144,9 @@ was = (transport=Store.transport[], cloner=Store.cloner[], browser=Store.browser
        poll=K.BUY_POLL[], wait=K.BUY_WAIT[])
 
 restore!() = begin
+  # A look at the catalogue that a test started must end first, or it changes the next test's catalogue
+  r = Store.reading[]
+  r === nothing || (try wait(r) catch end)
   Store.transport[], Store.cloner[], Store.browser[], Store.fetcher[] = was.transport, was.cloner, was.browser, was.fetcher
   Store.vault[], Store.place[], Store.pending[] = nothing, "", ""
   Store.forget!()
@@ -142,6 +159,7 @@ restore!() = begin
   b = K.BUYING[]
   b === nothing || (b.stop[] = true)
   K.BUYING[] = nothing
+  empty!(K.INSTALL_QUEUE)
   t = K.INSTALL_TASK[]
   t === nothing || (try wait(t) catch end)
   K.INSTALL_TASK[] = nothing
@@ -223,15 +241,14 @@ end
     @test [c.name for c in K.extension_choices()] == [c.name for c in K.KNOWN_EXTENSIONS]
     @test K.sidenote(choice("Mail.lad")) == "email client for ~/Mail"
 
-    # The store's bundle has no repository, so Ladder leaves it out
-    pushfirst!(s.listings, Dict{String,Any}("id" => "ladder-bundle", "name" => "All of Ladder's extensions",
-                                            "title" => "All of Ladder's extensions", "about" => "Every extension that Ladder makes.",
-                                            "maker" => "Ladder", "price" => 1000, "currency" => "usd", "public" => false,
-                                            "bundle" => true, "includes" => ["jkroso/Mail.lad", "jkroso/FEA.lad"]))
-    @test length(read_catalogue!()) == 4
+    # The store's packages come first. A package has no repository, so it isn't a listing.
+    pushfirst!(s.listings, deepcopy(PACKAGE))
+    @test length(read_catalogue!()) == 4 && [p.id for p in Store.packages()] == ["engineers"]
     names = [c.name for c in K.extension_choices()]
-    @test !any(n -> occursin("All of", n), names)
-    @test names[1:length(K.KNOWN_EXTENSIONS)] == [c.name for c in K.KNOWN_EXTENSIONS]
+    @test names[1] == "Engineers package"
+    @test names[2:length(K.KNOWN_EXTENSIONS)+1] == [c.name for c in K.KNOWN_EXTENSIONS]
+    @test K.sidenote(choice("Engineers package")) == "Mail and FEA · US\$1.50"
+    @test choice("Engineers package").spec == "" && choice("Engineers package").package == "engineers"
     @test names[end] == "Notes.lad"   # the one that Ladder didn't know
     @test count(==("Mail.lad"), names) == 1
     @test K.sidenote(choice("Mail.lad")) == "email client for ~/Mail · US\$1"
@@ -244,6 +261,9 @@ end
     signed_in!()
     read_catalogue!()
     @test K.sidenote(choice("FEA.lad")) == "the stress in a solid part, from a design, a STEP file or an STL file · owned"
+    # A package that has some of yours costs less, and says why
+    @test Store.package("engineers").yours == 75 && Store.package("engineers").have == ["jkroso/FEA.lad"]
+    @test K.sidenote(choice("Engineers package")) == "Mail and FEA · US\$0.75 for you, as you have FEA"
     @test any(a -> a[2] == "/api/store/catalogue" && a[4] == "tok-sam@example.com", s.asked)
     mkpath(joinpath(Kip.repos, "jkroso", "FEA.lad"))
     @test endswith(K.sidenote(choice("FEA.lad")), " · installed")
@@ -252,7 +272,7 @@ end
     Store.transport[] = (args...) -> (0, "")
     Store.forget!()
     Store.looked[] = 0.0
-    @test [l.id for l in read_catalogue!()] == [l["id"] for l in LISTINGS]
+    @test [l.id for l in read_catalogue!()] == [l["id"] for l in LISTINGS] && [p.id for p in Store.packages()] == ["engineers"]
     @test K.sidenote(choice("Notes.lad")) == "index cards for a folder of notes · US\$2.50"
     @test Store.price_words(0) == "free" && Store.price_words(100) == "US\$1" && Store.price_words(1999) == "US\$19.99"
   finally
@@ -317,6 +337,52 @@ end
     err = try K.install_extension!(e, choice("Mail.lad")); nothing catch x; x end
     @test err isa Store.StoreError && err.words == "The store can't take payments yet."
     @test K.BUYING[] === nothing
+  finally
+    w === nothing || close(w)
+    restore!()
+    rm(dir, recursive=true, force=true)
+  end
+end
+
+@testset "buying a package installs each extension in it, one after another" begin
+  dir = mktempdir()
+  w = nothing
+  try
+    s = fake_store!(dir)
+    pushfirst!(s.listings, deepcopy(PACKAGE))
+    e, w, ext_dir = install_setup(dir)
+    signed_in!()
+    read_catalogue!()
+    opened, cloned = String[], String[]
+    Store.browser[] = url -> push!(opened, url)
+    Store.cloner[] = (url, into, credentials) -> (push!(cloned, url); make_git_ext(into))
+    K.BUY_POLL[] = 0.05
+
+    K.install_extension!(e, choice("Engineers package"))
+    checkout = s.asked[findlast(a -> a[2] == "/api/store/checkout", s.asked)]
+    @test checkout[3] == Dict("listing" => "engineers", "from" => "app")
+    @test opened == ["https://checkout.example/pay/1"]
+    @test any(t -> t.key == :install_extension &&
+                   t.words == "Finish paying in your browser. Ladder installs the extensions in the Engineers package when the payment arrives.", K.TOASTS)
+    @test K.BUYING[] !== nothing && isempty(cloned)
+
+    # Paid: the store gives the package, and each extension in it
+    union!(s.owned, ["engineers", "jkroso/Mail.lad", "jkroso/FEA.lad"])
+    installed(name) = isfile(K.startup_page()) && occursin("[$name](extensions/jkroso/$name.lad)", read(K.startup_page(), String))
+    @test frames_until(() -> K.BUYING[] === nothing && installed("Mail") && installed("FEA") &&
+                             K.INSTALL_TASK[] === nothing && isempty(K.INSTALL_QUEUE), w)
+    @test cloned == ["https://ladder.software/git/jkroso/Mail.lad.git", "https://ladder.software/git/jkroso/FEA.lad.git"]
+    @test length(opened) == 1   # one payment, for the package
+    @test K.sidenote(choice("Engineers package")) == "Mail and FEA · installed"
+
+    # Chosen again, there's nothing to install, and it says so
+    K.install_extension!(e, choice("Engineers package"))
+    @test any(t -> t.key == :install_extension && t.words == "Each extension in the Engineers package is installed.", K.TOASTS)
+    @test length(cloned) == 2
+
+    # Signed out, Ladder forgets what the package cost you
+    Store.sign_out!()
+    @test Store.package("engineers").yours == 150 && !Store.package("engineers").owned
   finally
     w === nothing || close(w)
     restore!()
