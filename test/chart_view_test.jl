@@ -117,7 +117,9 @@ show_chart(n) = (K.show_line!(e, K.block_lines(e.buf, K.CHART, n)[2] + 1); frame
   @test any(en -> en.title == "Chart", K.outline(e.buf))
   @test any(x -> x isa Tuple && x[1] == "Chart", K.INSERTS)
   html = K.page_html(e)
-  @test occursin("<strong>Sales and costs</strong>", html) && occursin("<svg", html) && occursin(">Feb</text>", html)
+  @test occursin("<div class=\"ld-block-bar\">Sales and costs</div>", html) && occursin("<svg", html) && occursin(">Feb</text>", html)
+  # The picture is the editor's own, as wide as the page's text. Each bar says its numbers when the mouse is on it.
+  @test occursin("viewBox=\"0 0 778 ", html) && occursin("<g class=\"ld-mark ld-mark-bar\" data-tip=\"", html) && !occursin("data-ladder=\"chart\"", html)
   @test !K.dirty(e.buf)
   shot("bars.png")
 end

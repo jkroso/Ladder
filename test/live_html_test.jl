@@ -13,7 +13,7 @@ const px = K.px
   plain = html(["# Hello", "", "Just some **text** and a %%hidden%% comment."], title="Plain")
   @test occursin("<h1>Hello</h1>", plain)
   @test occursin("<strong>text</strong>", plain)
-  @test !occursin("hidden", plain)
+  @test occursin("and a  comment.", plain)   # the words between %% are left out
   @test !occursin("<script", plain)
 
   raw = html(["Check: !`x`"], value=code -> code == "x" ? RawHtml("<span class=\"live-val\">42</span>") : nothing)
@@ -234,26 +234,32 @@ mkpath(e2e_dir)
   out = export_page(all_md; frames_n=4)
   write(joinpath(e2e_dir, "all.html"), out)
 
-  # Verify every component exported with live hooks (no raw code fallbacks!)
-  @test occursin("data-ladder=\"sheet\"", out)
+  # Every component is exported as what it shows, never as its code
+  # A sheet, a sum, a chart, a schedule, the checks and a contact are drawn by Julia, as the editor draws them.
+  # The browser works out none of their numbers, because it has no units and none of the page's code.
+  @test occursin("class=\"ld-sheet\"", out) && occursin("<div class=\"ld-sh-res\">25m²</div>", out)
+  @test !occursin("data-ladder=\"sheet\"", out) && !occursin("language-sheet", out)
   @test occursin("data-ladder=\"spreadsheet\"", out)
   @test !occursin("language-spreadsheet", out)
-  @test occursin("data-ladder=\"sum\"", out)
+  @test occursin("double is 50.", out) && !occursin("data-ladder=\"sum\"", out)
   @test occursin("data-ladder=\"sparkline\"", out)
   @test occursin("data-ladder=\"table\"", out)
   @test occursin("data-ladder=\"form\"", out)
   @test occursin("data-ladder=\"save\"", out)
-  @test occursin("data-ladder=\"chart\"", out)
+  @test occursin("class=\"ld-block ld-chart\"", out) && occursin("<div class=\"ld-block-bar\">Budget Breakdown</div>", out)
+  @test occursin("class=\"ld-mark ld-mark-bar\" data-tip=", out) && !occursin("data-ladder=\"chart\"", out)
   @test occursin("data-ladder=\"board\"", out)
   @test occursin("data-ladder=\"calendar\"", out)
-  @test occursin("data-ladder=\"schedule\"", out)
+  @test occursin("class=\"ld-block ld-schedule\"", out) && occursin("<span>Starts 9 Dec 2026</span>", out)
+  # The page's `day` block shows 10 December, so the bar of a task that the plan ends by then is done
+  @test occursin("<g class=\"bar done\" data-todo=\"Dig trench 2026-12-10\"", out)
   @test occursin("data-ladder=\"day\"", out)
   @test occursin("data-ladder=\"timelog\"", out)
   @test occursin("data-ladder=\"panzoom\"", out)
   @test occursin("data-ladder=\"signature\"", out)
   @test occursin("data-ladder=\"ask\"", out)
-  @test occursin("data-ladder=\"check\"", out)
-  @test occursin("data-ladder=\"contact\"", out)
+  @test occursin("<details class=\"ld-check\" open>", out) && occursin("1 of 2 checks passes", out)
+  @test occursin("class=\"ld-contacts\"", out) && occursin("class=\"h-card\"", out) && !occursin("Download vCard", out)
   @test occursin("data-ladder=\"find\"", out)
   @test occursin("data-ladder=\"ui\"", out)
   @test !occursin("language-ui", out)
@@ -283,7 +289,9 @@ end
   # schedule.md
   sched_html = export_page(joinpath(K.pages_dir[], "schedule.md"); frames_n=3)
   write(joinpath(e2e_dir, "schedule.html"), sched_html)
-  @test occursin("data-ladder=\"schedule\"", sched_html)
+  @test occursin("class=\"ld-block ld-schedule\"", sched_html)
+  # An arrow goes from a task to each task that waits for it
+  @test occursin("<path class=\"link\"", sched_html) && occursin("<polygon class=\"head\"", sched_html)
 
   # counter.md (file-defined custom block)
   cnt_html = export_page(joinpath(K.pages_dir[], "counter.md"); frames_n=3)
@@ -294,6 +302,34 @@ end
   wel_html = export_page(joinpath(K.pages_dir[], "welcome.md"); frames_n=3)
   write(joinpath(e2e_dir, "welcome.html"), wel_html)
   @test length(wel_html) > 10_000 && occursin("window.Ladder", wel_html)
+end
+
+@testset "a part with %%wide%% over it is wide in the page of HTML" begin
+  # A table goes in a box that can be wider than the text. The table after it has no such line, and stays as it was.
+  page = html(["# Costs", "", "%%wide%%", "| Item | Price |", "| --- | ---: |", "| Wood | 50 |", "", "| Item | Price |", "| --- | ---: |", "| Nails | 5 |"])
+  @test occursin("<div class=\"ld-widen\">\n<table data-ladder-table=\"Costs\">", page) && count("class=\"ld-widen\"", page) == 1
+  @test occursin("<td style=\"text-align: right\">50</td></tr>\n</tbody>\n</table>\n</div>", page) && !occursin("%%wide%%", page)
+  # A block and a line that holds only a picture go in the same box
+  made = html(["%%wide%%", "```thing", "```"], block=(lang, s, t) -> "<div class=\"thing\"></div>")
+  @test occursin("<div class=\"ld-widen\">\n<div class=\"thing\"></div>\n</div>", made)
+  @test occursin(r"<div class=\"ld-widen\">\n<p><img [^>]*></p>\n</div>", html(["%%wide%%", "![The site](site.png)"]))
+  # A part that widens by its own rules says so with the class ld-wide, and gets no box
+  own = html(["%%wide%%", "```thing", "```"], block=(lang, s, t) -> "<div class=\"ld-sheet ld-wide\"></div>")
+  @test !occursin("class=\"ld-widen\"", own) && occursin("<div class=\"ld-sheet ld-wide\"></div>", own)
+  # A part in a column stays in its column
+  cols = html(["%%wide%%", "| A | B |", "| --- | --- |", "| 1 | 2 |"], columns=[[(1, 4, 1.0)]])
+  @test !occursin("class=\"ld-widen\"", cols)
+
+  # A wide sheet has its names in the margin at the left of the text and its results past its right edge, as in the
+  # editor. `--names` is the length of its longest name. Its results go out from the width of window that has room
+  # for the longest of them, here the 4 letters of 25m².
+  sums = joinpath(out_dir, "sums.md")
+  write(sums, "# Sums\n\n%%wide%%\n```sheet\nWidth = 10m\nTotal area = Width * 2.5m\n```\n\n```sheet\nDepth = 2m\n```\n")
+  out = export_page(sums)
+  @test occursin("<div class=\"ld-sheet ld-wide ld-res-4\" style=\"--names: 10\">", out) && count("<div class=\"ld-sheet\">", out) == 1
+  rule = match(r"@media \(min-width: (\d+)px\) \{ \.ld-wide\.ld-res-4 \.ld-sh-res \{ position: absolute; left: calc\(100% \+ 11px\)", replace(out, r"\.ld-wide\.ld-res-4 \.ld-sh-cell \{[^}]*\} " => ""))
+  @test rule !== nothing && 780 + 2 * (11 + 18) < parse(Int, rule[1]) < 1000
+  @test occursin("<div class=\"ld-sh-res\">25m²</div>", out)
 end
 
 exit()

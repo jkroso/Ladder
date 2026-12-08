@@ -256,7 +256,8 @@ end
 end
 
 @testset "a load block as HTML" begin
-  @test occursin("<table>\n<caption>orders.json: 4 rows", K.filter_html(e, view(K.LOAD, 1)))
+  html = K.filter_html(e, view(K.LOAD, 1))
+  @test occursin("<span>orders.json</span><span class=\"ld-note\">4 rows</span></div>", html) && occursin("<table>\n<thead><tr><th", html)
 end
 
 finally

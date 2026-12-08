@@ -33,7 +33,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe version window_of focus handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! TextInput Icon
 @use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" => TextInputs
 @use "../html" escape
-@use "../html_runtime" wrap_live
+@use "../html_runtime" need!
 @use "../markdown" Kind words
 @use "./sheet" parts shown units
 @use "./spreadsheet" moved
@@ -498,14 +498,20 @@ check_in_charge(e) = begin
   block_view(e, CHECK, block_place(b, CHECK, s))
 end
 
+"""
+The checks as HTML, as the editor shows them: a dot for each check, and how
+they went in words. A click opens the list of the checks. Checks that don't
+all pass show their list from the start.
+"""
 check_html(e, v::CheckView) = begin
   checked!(v)
-  bar = "<div class=\"ladder-bar\"><strong>$(escape(check_words(v.results)))</strong>" *
-        "<button class=\"ladder-btn ld-chk-f on\" type=\"button\" data-filter=\"all\" style=\"margin-left:auto\">All</button>" *
-        "<button class=\"ladder-btn ld-chk-f\" type=\"button\" data-filter=\"pass\">Passed</button>" *
-        "<button class=\"ladder-btn ld-chk-f\" type=\"button\" data-filter=\"fail\">Failed</button></div>"
-  items = join(("<li>$(r.went == :pass ? "✓" : "✗") <code>$(escape(r.code))</code>$(isempty(r.said) ? "" : ": " * escape(r.said))</li>" for r in v.results), "\n")
-  wrap_live("check", "$bar\n<ul>\n$items\n</ul>")
+  rs = v.results
+  dots = join("<i style=\"background: $(css_colour(check_colour(r)))\"></i>" for r in rs)
+  items = join(("<li class=\"$(r.went == :pass ? "ok" : "bad")\"><span>$(r.went == :pass ? "✓" : "✗")</span><code>$(escape(r.code))</code>" *
+                (isempty(r.said) ? "" : "<em>$(escape(r.said))</em>") * "</li>" for r in rs), "\n")
+  need!(:check)
+  "<details class=\"ld-check\"$(all(r -> r.went == :pass, rs) ? "" : " open")>" *
+  "<summary><span class=\"ld-dots\">$dots</span>$(escape(check_words(rs)))</summary>\n<ul>\n$items\n</ul>\n</details>"
 end
 
 BLOCKS[CHECK] = CheckView

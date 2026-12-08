@@ -10,7 +10,7 @@
 @use "./html_js_ui" UI_CSS UI_JS
 
 export HtmlContext, RawHtml, current_html_ctx, with_html_ctx, need!, next_id!,
-       json_safe, json_script, wrap_live, runtime_css, runtime_js,
+       json_safe, json_script, wrap_live, data_table, style!, runtime_css, runtime_js,
        RUNTIME_CSS, RUNTIME_JS, register_table_id!
 
 "HTML that `html.jl` inserts verbatim for an inline live value instead of escaping as text"
@@ -23,9 +23,10 @@ mutable struct HtmlContext
   needs::Set{Symbol}
   seq::Int
   tables::Dict{String,String}   # normalized table/heading name => DOM id
+  css::Vector{String}           # rules of CSS that parts of this page asked for, each once
 end
 
-HtmlContext() = HtmlContext(Set{Symbol}(), 0, Dict{String,String}())
+HtmlContext() = HtmlContext(Set{Symbol}(), 0, Dict{String,String}(), String[])
 
 const CURRENT_HTML_CTX = Ref{Union{Nothing,HtmlContext}}(nothing)
 
@@ -51,6 +52,18 @@ need!(syms::Symbol...) = begin
   for s in syms
     push!(ctx.needs, s)
   end
+  nothing
+end
+
+"""
+Give the exported page the `rule` of CSS, once however many parts ask for it.
+It's for a rule that depends on what a part holds, which no fixed style sheet
+can have: the width of the window from which a wide sheet's results have room.
+"""
+style!(rule::AbstractString) = begin
+  ctx = CURRENT_HTML_CTX[]
+  ctx === nothing && return nothing
+  rule in ctx.css || push!(ctx.css, String(rule))
   nothing
 end
 
@@ -93,25 +106,34 @@ wrap_live(kind::AbstractString, body::AbstractString, data=nothing;
   "<$tag id=\"$lid\" class=\"$cls\" data-ladder=\"$kind\"$extra>$body$payload</$tag>"
 end
 
+"`s` as HTML writes it"
+esc(s::AbstractString) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
+
+"""
+A table of data as HTML, in the card that the editor shows the table of a file
+in. The card's bar has `icon`, `title` and, in quiet words, `note`. `rows` holds
+the cells of each row, and its first row is the headings. A column whose place
+is true in `numbers` has its cells at the right. `after` is HTML that goes
+under the table, in the card. A click on a heading puts the rows in its order.
+"""
+data_table(title::AbstractString, note::AbstractString, rows; numbers=Bool[], after::AbstractString="", icon::AbstractString="") = begin
+  need!(:table)
+  side(c) = get(numbers, c, false) ? " class=\"num\"" : ""
+  row(tag, cells, mark=false) = begin
+    key = mark && !isempty(cells) ? " data-mark-key=\"$(esc(cells[1]))\"" : ""
+    "<tr$key>" * join("<$tag$(side(c))>$(replace(esc(cell), "\n" => "<br>"))</$tag>" for (c, cell) in enumerate(cells)) * "</tr>"
+  end
+  bar = "<div class=\"ld-block-bar\">$icon<span>$(esc(title))</span>" * (isempty(note) ? "" : "<span class=\"ld-note\">$(esc(note))</span>") * "</div>"
+  body = isempty(rows) ? "" : "<div class=\"ld-data-scroll\"><table>\n<thead>" * row("th", rows[1]) * "</thead>\n<tbody>\n" *
+                               join((row("td", cells, true) for cells in rows[2:end]), "\n") * "\n</tbody>\n</table></div>"
+  "<div id=\"$(next_id!("table-"))\" class=\"ld-block ld-data\" data-ladder=\"table\" data-name=\"$(esc(title))\">\n$bar\n$body$after\n</div>"
+end
+
 # --- On-demand CSS modules ----------------------------------------------------------------
 
+# What every part that JavaScript brings to life shares. The names of the page's colours are in html.jl.
 const CSS_CORE = """
-:root {
-  --ld-bg: #fdfcf9; --ld-ink: #2b2622; --ld-dim: #6b6259; --ld-faint: #a39a8a;
-  --ld-surface: #ffffff; --ld-block: #f1ede2; --ld-line: #d8d0bd; --ld-accent: #9c5626;
-  --ld-hover: rgba(156, 86, 38, 0.08); --ld-active: rgba(156, 86, 38, 0.14);
-  --ld-ok: #3f7a38; --ld-bad: #ba3428; --ld-font: Charter, Georgia, serif;
-  --ld-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, sans-serif;
-  --ld-mono: Menlo, Consolas, monospace; --ld-size: 17px; --ld-width: 44em;
-}
-body[data-theme="paper"] { --ld-bg: #ffffff; --ld-ink: #1f1f1f; --ld-dim: #666666; --ld-block: #f4f4f5; --ld-line: #e2e2e5; --ld-accent: #1d63b8; }
-body[data-theme="night"] { --ld-bg: #1c1b1a; --ld-ink: #e8e3da; --ld-dim: #a89f93; --ld-faint: #6f685e; --ld-surface: #252321; --ld-block: #2d2a27; --ld-line: #3e3a35; --ld-accent: #d98a4e; }
-body { font-family: var(--ld-font); font-size: var(--ld-size); color: var(--ld-ink); background: var(--ld-bg); max-width: var(--ld-width); }
-a { color: var(--ld-accent); }
-code, pre { background: var(--ld-block); }
-th { background: var(--ld-block); }
-th, td, hr, .footnotes { border-color: var(--ld-line); }
-.ladder-widget { margin: 1.1em 0; position: relative; font-family: var(--ld-sans); font-size: 14px; line-height: 1.45; }
+.ladder-widget { margin: 1.5em 0; position: relative; font-family: var(--ld-sans); font-size: 14px; line-height: 1.45; }
 .ladder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; background: var(--ld-block); border: 1px solid var(--ld-line); border-bottom: 0; border-radius: 8px 8px 0 0; font-size: 12px; color: var(--ld-dim); }
 .ladder-btn { font: 12px/1.2 var(--ld-sans); padding: 4px 9px; border-radius: 6px; border: 1px solid var(--ld-line); background: var(--ld-surface); color: var(--ld-ink); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .ladder-btn:hover { background: var(--ld-hover); border-color: var(--ld-accent); }
@@ -120,16 +142,16 @@ th, td, hr, .footnotes { border-color: var(--ld-line); }
 .ladder-input:focus, .ladder-select:focus { outline: 2px solid color-mix(in srgb, var(--ld-accent) 35%, transparent); border-color: var(--ld-accent); }
 .ladder-card { background: var(--ld-surface); border: 1px solid var(--ld-line); border-radius: 8px; padding: 12px; }
 .ladder-marked { outline: 2px solid var(--ld-accent) !important; background: var(--ld-active) !important; }
-.ladder-tip { position: fixed; z-index: 9999; pointer-events: none; background: #222; color: #fff; font: 12px/1.35 var(--ld-sans); padding: 5px 9px; border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,0.22); max-width: 280px; opacity: 0; transition: opacity 0.1s; }
+.ladder-tip { position: fixed; z-index: 9999; pointer-events: none; background: var(--ld-tip); color: var(--ld-tip-ink); font: 12px/1.35 var(--ld-sans); padding: 5px 9px; border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,0.22); max-width: 320px; white-space: pre-wrap; opacity: 0; transition: opacity 0.1s; }
 .ladder-tip.show { opacity: 1; }
-.ladder-toast { position: fixed; bottom: 18px; right: 18px; z-index: 9999; background: #222; color: #fff; font: 13px/1.35 var(--ld-sans); padding: 8px 14px; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.25); opacity: 0; transform: translateY(8px); transition: opacity 0.18s, transform 0.18s; pointer-events: none; }
+.ladder-toast { position: fixed; bottom: 18px; right: 18px; z-index: 9999; background: var(--ld-tip); color: var(--ld-tip-ink); font: 13px/1.35 var(--ld-sans); padding: 8px 14px; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.25); opacity: 0; transform: translateY(8px); transition: opacity 0.18s, transform 0.18s; pointer-events: none; }
 .ladder-toast.show { opacity: 1; transform: translateY(0); }
 @media print { .ladder-bar, .ladder-btn, .ladder-controls, .ladder-tip, .ladder-toast, .ladder-modal { display: none !important; } }
 """
 
 const CSS_TODO = """
-li.todo input[type="checkbox"] { cursor: pointer; accent-color: var(--ld-accent); width: 1.05em; height: 1.05em; vertical-align: -0.12em; margin-right: 0.25em; }
-li.todo.done { color: var(--ld-dim); text-decoration: line-through; }
+li.todo input[type="checkbox"] { cursor: pointer; accent-color: var(--ld-accent); width: 0.95em; height: 0.95em; vertical-align: -0.08em; margin: 0 0.45em 0 0.1em; }
+li.todo.done { color: var(--ld-dim); }
 """
 
 const CSS_NOTES = """
@@ -254,6 +276,20 @@ window.Ladder = window.Ladder || (() => {
     });
     emit("ready", {});
   };
+  // A part with data-tip says its words in a tooltip over it, while the mouse is on it
+  let tipped = null;
+  document.addEventListener("mouseover", ev => {
+    const m = ev.target instanceof Element ? ev.target.closest("[data-tip]") : null;
+    if (m === tipped) return;
+    tipped = m;
+    if (!m) return hideTip();
+    const r = m.getBoundingClientRect();
+    tip(esc(m.dataset.tip), 0, 0);
+    const t = tipEl.getBoundingClientRect();
+    tipEl.style.left = Math.min(window.innerWidth - t.width - 8, Math.max(8, r.left + r.width / 2 - t.width / 2)) + "px";
+    tipEl.style.top = (r.top - t.height - 6 < 8 ? r.bottom + 6 : r.top - t.height - 6) + "px";
+  });
+  document.addEventListener("scroll", () => { tipped = null; hideTip(); }, true);
   document.addEventListener("DOMContentLoaded", boot);
   return { state, norm, on, emit, esc, dataOf, tip, hideTip, toast, download, setTable, getTable, appendRow, setVar, setTodo, setHover, setDay, register, boot };
 })();

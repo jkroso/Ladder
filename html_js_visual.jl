@@ -27,10 +27,15 @@ const CSS_GALLERY = raw"""
 .ladder-modal .ld-lb-cap { color: #e8e3da; font: 14px var(--ld-sans); margin-top: 12px; }
 """
 
+# A place to sign, as the editor shows it: a line with a ✕ at its left end, and the name right under the line
 const CSS_SIGNATURE = raw"""
-.ladder-signature .ld-sig-box { max-width: 440px; border: 1px solid var(--ld-line); border-radius: 8px; background: var(--ld-surface); overflow: hidden; }
-.ladder-signature canvas { display: block; width: 100%; height: 130px; touch-action: none; cursor: crosshair; }
-.ladder-signature .ld-sig-bar { display: flex; gap: 6px; padding: 6px 10px; background: var(--ld-block); border-top: 1px solid var(--ld-line); align-items: center; font-size: 12px; color: var(--ld-dim); }
+.ld-sig { width: 420px; max-width: 100%; }
+.ld-sig svg { display: block; width: 100%; height: auto; overflow: visible; margin-bottom: -6.6%; touch-action: none; }
+.ladder-signature:not(.signed) svg { cursor: crosshair; }
+.ld-sig-under { position: relative; display: flex; align-items: baseline; gap: 10px; padding: 0 5.7%; min-height: 1.5em; font: 500 13px/1.5 var(--ld-sans); color: var(--ld-ink); }
+.ld-sig-under button { margin-left: auto; padding: 0; border: 0; background: none; font: inherit; font-weight: 400; color: var(--ld-dim); cursor: pointer; }
+.ld-sig-under button:hover { color: var(--ld-accent); }
+@media print { .ld-sig-under button { display: none; } }
 """
 
 const CSS_MAP = raw"""
@@ -70,23 +75,26 @@ const CSS_CHANGES = raw"""
 .ladder-changes .ld-hunk.collapsed .ld-hunk-body { display: none; }
 """
 
+# The checks of a page, as the editor shows them: a dot for each, and how they went
 const CSS_CHECK = raw"""
-.ladder-check ul { list-style: none; padding: 8px 12px; margin: 0; border: 1px solid var(--ld-line); border-top: 0; border-radius: 0 0 8px 8px; background: var(--ld-surface); }
-.ladder-check li { padding: 4px 0; border-bottom: 1px solid color-mix(in srgb, var(--ld-line) 50%, transparent); }
-.ladder-check li:last-child { border-bottom: 0; }
-.ladder-check li.pass { color: var(--ld-ok); }
-.ladder-check li.fail { color: var(--ld-bad); }
-.ladder-check li.hidden { display: none; }
+.ld-check { margin: 1.3em 0; font: 13px/1.5 var(--ld-sans); color: var(--ld-dim); }
+.ld-check summary { display: flex; align-items: center; gap: 12px; padding: 0 12px; cursor: pointer; list-style: none; }
+.ld-check summary::-webkit-details-marker { display: none; }
+.ld-dots { display: flex; gap: 6px; }
+.ld-dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--ld-ok); }
+.ld-dots i.bad { background: var(--ld-bad); }
+.ld-check ul { list-style: none; margin: 8px 0 0; padding: 0 12px; }
+.ld-check li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.ld-check li span { color: var(--ld-ok); font-weight: 600; }
+.ld-check li.bad span, .ld-check li.bad em { color: var(--ld-bad); }
+.ld-check li code { background: none; border: 0; padding: 0; font: 300 13px/1.5 var(--ld-mono); color: var(--ld-ink); }
+.ld-check li em { font-style: normal; }
 """
 
 const CSS_FIND = raw"""
 .ladder-find .ld-find-body { border: 1px solid var(--ld-line); border-top: 0; border-radius: 0 0 8px 8px; background: var(--ld-surface); padding: 10px 14px; }
 .ladder-find .ld-find-item { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
 .ladder-find .ld-find-item.hidden, .ladder-find .ld-find-group.hidden { display: none; }
-"""
-
-const CSS_CONTACT = raw"""
-.ladder-contact .ld-contact-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 """
 
 const CSS_FLAME = raw"""
@@ -192,56 +200,36 @@ const JS_GALLERY = raw"""
 })();
 """
 
+# A place that nobody signed takes a signature: a drag in it draws, as in the editor. Clear takes the strokes away.
 const JS_SIGNATURE = raw"""
 (() => {
   const L = window.Ladder;
   L.register("signature", (el, data) => {
-    const d = data || { signed: false, name: "" };
-    let strokes = [];
-    const renderSigned = svgStr => {
-      el.innerHTML = '<div class="ld-sig-box"><div style="padding:4px">' + svgStr + '</div><div class="ld-sig-bar"><span>' + L.esc(d.caption || d.name || "Signed") +
-        '</span><button class="ladder-btn ld-sig-dl" type="button" style="margin-left:auto">Download SVG</button><button class="ladder-btn ld-sig-re" type="button">Re-sign</button></div></div>';
-      el.querySelector(".ld-sig-dl").addEventListener("click", () => L.download("signature.svg", svgStr, "image/svg+xml"));
-      el.querySelector(".ld-sig-re").addEventListener("click", () => { strokes = []; renderPad(); });
-    };
-    const toSvg = () => {
-      const paths = strokes.filter(s => s.length > 1).map(s =>
-        '<path fill="none" stroke="#2b2622" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M' +
-        s.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" L") + '"/>'
-      ).join("");
-      return "<" + 'svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 130"><line x1="24" y1="100" x2="396" y2="100" stroke="#d8d0bd" stroke-width="1"/>' + paths + "</" + "svg>";
-    };
-    const renderPad = () => {
-      el.innerHTML = '<div class="ld-sig-box"><canvas width="420" height="130"></canvas><div class="ld-sig-bar"><span>' + L.esc(d.name || "Draw signature above") +
-        '</span><button class="ladder-btn ld-sig-clr" type="button" style="margin-left:auto">Clear</button><button class="ladder-btn primary ld-sig-ok" type="button">Done</button></div></div>';
-      const cv = el.querySelector("canvas"), ctx = cv.getContext("2d");
-      const draw = () => {
-        ctx.clearRect(0, 0, 420, 130);
-        ctx.strokeStyle = "#d8d0bd"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(24, 100); ctx.lineTo(396, 100); ctx.stroke();
-        ctx.strokeStyle = "#2b2622"; ctx.lineWidth = 2; ctx.lineCap = "round"; ctx.lineJoin = "round";
-        strokes.forEach(s => {
-          if (s.length < 2) return;
-          ctx.beginPath(); ctx.moveTo(s[0][0], s[0][1]);
-          for (let i = 1; i < s.length; i++) ctx.lineTo(s[i][0], s[i][1]);
-          ctx.stroke();
-        });
-      };
-      draw();
-      let cur = null;
-      const pt = ev => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * 420, (ev.clientY - r.top) / r.height * 130]; };
-      cv.addEventListener("pointerdown", ev => { cur = [pt(ev)]; strokes.push(cur); cv.setPointerCapture(ev.pointerId); draw(); });
-      cv.addEventListener("pointermove", ev => { if (!cur) return; cur.push(pt(ev)); draw(); });
-      cv.addEventListener("pointerup", () => { cur = null; });
-      el.querySelector(".ld-sig-clr").addEventListener("click", () => { strokes = []; draw(); });
-      el.querySelector(".ld-sig-ok").addEventListener("click", () => {
-        if (!strokes.length) { L.toast("Draw a signature first"); return; }
-        d.caption = (d.name ? d.name + " · " : "") + "Signed " + new Date().toLocaleDateString();
-        renderSigned(toSvg());
-      });
-    };
-    const existingSvg = el.querySelector("svg");
-    if (d.signed && existingSvg) renderSigned(existingSvg.outerHTML);
-    else renderPad();
+    const svg = el.querySelector("svg"), under = el.querySelector(".ld-sig-under");
+    if (!svg || !under || (data && data.signed)) { el.classList.add("signed"); return; }
+    const NS = "http://www.w3.org/2000/svg";
+    const box = svg.viewBox.baseVal;
+    const clear = document.createElement("button"); clear.type = "button"; clear.textContent = "Clear"; clear.hidden = true;
+    under.appendChild(clear);
+    let drawn = [], path = null, points = null;
+    const at = ev => { const r = svg.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * box.width, (ev.clientY - r.top) / r.height * box.height]; };
+    const show = () => path.setAttribute("d", "M" + points.map(p => p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" L") + (points.length === 1 ? " l0.01 0" : ""));
+    svg.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      path = document.createElementNS(NS, "path");
+      path.setAttribute("fill", "none"); path.setAttribute("stroke", "var(--ld-ink, #2b2622)"); path.setAttribute("stroke-width", "1.8");
+      path.setAttribute("stroke-linecap", "round"); path.setAttribute("stroke-linejoin", "round");
+      points = [at(ev)]; show();
+      svg.appendChild(path); drawn.push(path);
+      svg.setPointerCapture(ev.pointerId);
+      clear.hidden = false;
+    });
+    svg.addEventListener("pointermove", ev => { if (!path) return; points.push(at(ev)); show(); });
+    const stop = () => { path = null; points = null; };
+    svg.addEventListener("pointerup", stop);
+    svg.addEventListener("pointercancel", stop);
+    clear.addEventListener("click", () => { drawn.forEach(p => p.remove()); drawn = []; clear.hidden = true; });
   });
 })();
 """
@@ -336,22 +324,6 @@ const JS_CHANGES = raw"""
 })();
 """
 
-const JS_CHECK = raw"""
-(() => {
-  const L = window.Ladder;
-  L.register("check", el => {
-    const items = Array.from(el.querySelectorAll("li"));
-    items.forEach(li => li.classList.add(li.textContent.trim().startsWith("✓") ? "pass" : "fail"));
-    const btns = Array.from(el.querySelectorAll(".ld-chk-f"));
-    btns.forEach(b => b.addEventListener("click", () => {
-      const mode = b.dataset.filter;
-      btns.forEach(x => x.classList.toggle("on", x === b));
-      items.forEach(li => li.classList.toggle("hidden", mode !== "all" && !li.classList.contains(mode)));
-    }));
-  });
-})();
-"""
-
 const JS_FIND = raw"""
 (() => {
   const L = window.Ladder;
@@ -379,33 +351,6 @@ const JS_FIND = raw"""
       groups.forEach(g => g.classList.toggle("hidden", !g.querySelector("li:not(.hidden)")));
     };
     if (inp) inp.addEventListener("input", filter);
-  });
-})();
-"""
-
-const JS_CONTACT = raw"""
-(() => {
-  const L = window.Ladder;
-  L.register("contact", (el, data) => {
-    el.querySelectorAll("[data-mark-key]").forEach(card => {
-      card.addEventListener("mouseenter", () => L.setHover(card.dataset.markKey, el));
-      card.addEventListener("mouseleave", () => L.setHover(null, el));
-    });
-    el.querySelectorAll(".ld-copy-btn").forEach(b => {
-      b.addEventListener("click", () => {
-        const txt = b.dataset.copy || "";
-        if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => L.toast("Copied " + txt)).catch(() => L.toast(txt));
-        else L.toast(txt);
-      });
-    });
-    el.querySelectorAll(".ld-vcf-btn").forEach(b => {
-      const idx = parseInt(b.dataset.idx, 10) || 0;
-      b.addEventListener("click", () => {
-        const vcf = data && data.vcards && data.vcards[idx];
-        const name = (data && data.names && data.names[idx]) || "contact";
-        if (vcf) L.download(name.replace(/[^a-zA-Z0-9._-]+/g, "-") + ".vcf", vcf, "text/vcard;charset=utf-8");
-      });
-    });
   });
 })();
 """
@@ -547,7 +492,6 @@ const VISUAL_CSS = Dict{Symbol,String}(
   :changes => CSS_CHANGES,
   :check => CSS_CHECK,
   :find => CSS_FIND,
-  :contact => CSS_CONTACT,
   :flame => CSS_FLAME,
   :logs => CSS_LOGS,
   :json => CSS_JSON,
@@ -561,9 +505,7 @@ const VISUAL_JS = Dict{Symbol,String}(
   :takeoff => JS_TAKEOFF,
   :ask => JS_ASK,
   :changes => JS_CHANGES,
-  :check => JS_CHECK,
   :find => JS_FIND,
-  :contact => JS_CONTACT,
   :flame => JS_FLAME,
   :logs => JS_LOGS,
   :json => JS_JSON,

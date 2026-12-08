@@ -335,8 +335,8 @@ onkey(v::SignatureView, ev::KeyPress{Keys.enter}) = begin
 end
 
 """
-The signature as HTML: a picture of the box and its strokes, with who signed
-and when under it. The block that goes to its signer is an empty place as big
+The signature as HTML: a picture of the line to sign on and the strokes, with
+who signed and when under it. The block that goes to its signer is an empty place as big
 as the box, where ladder.software's page lays the box to sign in.
 """
 signature_html(e, v::SignatureView) = begin
@@ -346,12 +346,11 @@ signature_html(e, v::SignatureView) = begin
            "border: 1px dashed #d8d0bd; border-radius: 8px\"></div>\n</div>" *
            (isempty(s.name) ? "" : "\n<p style=\"margin-top: -0.5em; font-size: 0.88em; color: #6b6259\">$(escape(s.name))</p>")
   end
-  picture = Signatures.svg(s, ink="#2b2622", line="#d8d0bd", mark="#6b6259")
+  # As the editor shows it: no box, the line to sign on with its ✕, and the name right under the line
+  picture = Signatures.svg(s, ink="var(--ld-ink, #2b2622)", line="none", mark="var(--ld-marker, #968870)")
   signed = Signatures.issigned(s)
   under = signed ? Signatures.caption(s) : s.name
-  body = "<div class=\"diagram\">\n$picture\n</div>" *
-         (isempty(under) ? "" : "\n<p style=\"margin-top: -0.5em; font-size: 0.88em; color: #6b6259\">$(escape(under))</p>")
-  wrap_live("signature", body, Dict("signed" => signed, "name" => s.name, "caption" => under))
+  wrap_live("signature", "<div class=\"ld-sig\">\n$picture\n<div class=\"ld-sig-under\"><span>$(escape(under))</span></div>\n</div>", Dict("signed" => signed))
 end
 
 BLOCKS[SIGNATURE] = SignatureView

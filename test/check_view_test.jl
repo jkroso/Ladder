@@ -234,8 +234,10 @@ end
 
 @testset "the block as HTML, and in the Insert menu" begin
   html = K.check_html(e, view())
-  @test occursin("<strong>4 of 5 checks pass</strong>", html) && occursin("<li>✓ <code>length(walls) == 4</code></li>", html)
-  @test occursin("<li>✗ <code>no_such_name &gt; 1</code>: ", html)
+  # A dot for each check and how they went, as in the editor. The list of the checks is open, because one fails.
+  @test occursin("<details class=\"ld-check\" open>", html) && count("<i style=", html) == 5 && occursin("</span>4 of 5 checks pass</summary>", html)
+  @test occursin("<li class=\"ok\"><span>✓</span><code>length(walls) == 4</code></li>", html)
+  @test occursin("<li class=\"bad\"><span>✗</span><code>no_such_name &gt; 1</code><em>", html)
   @test any(x -> x isa Tuple && x[1] == "Check", K.INSERTS) && K.known_lang("check")
 end
 

@@ -238,13 +238,15 @@ end
 
 @testset "the page as HTML has the file as a table" begin
   out = K.page_html(e)
-  @test occursin("<table>\n<caption>Prices (prices.csv)</caption>\n<thead><tr><th>Item</th><th style=\"text-align: right\">Price</th></tr></thead>", out)
-  @test occursin("<tr><td>Paint</td><td style=\"text-align: right\">\$45</td></tr>", out)
+  # The table is in a card, as in the editor. The card's top has the link's words, then the file's name.
+  @test occursin("<span>Prices</span><span class=\"ld-note\">prices.csv</span></div>", out)
+  @test occursin("<table>\n<thead><tr><th>Item</th><th class=\"num\">Price</th></tr></thead>", out)
+  @test occursin("<tr data-mark-key=\"Paint\"><td>Paint</td><td class=\"num\">\$45</td></tr>", out)
   # A line break in a cell, a quote, and a file whose link has no words
   @test occursin("<td>The &quot;good&quot; pine<br>from the yard</td>", out)
-  @test occursin("<caption>long.csv</caption>", out)
+  @test occursin("<span>long.csv</span></div>", out)
   # Every row of a long file is in the page
-  @test occursin("<tr><td style=\"text-align: right\">100</td><td style=\"text-align: right\">2 mm</td></tr>", out)
+  @test occursin("<tr data-mark-key=\"100\"><td class=\"num\">100</td><td class=\"num\">2 mm</td></tr>", out)
   @test occursin("<p><em>Ladder can't find the file gone.csv.</em></p>", out)
   @test !occursin("<img", out)
 end

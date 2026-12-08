@@ -156,46 +156,83 @@ matter_cover(lines) = begin
   nothing
 end
 
+# The line over a part that lets it be wider than the text. rich.jl calls it WIDE_MARK. That file uses this one, so the mark is written here too.
+const WIDE_LINE = "%%wide%%"
+
+# The page's colours have names, so that the rules for each part of a page use the same ones. Their
+# values here are those of the sepia theme. `html` takes the values of another theme in `style`.
 const STYLE = """
+:root {
+  --ld-bg: #f3ecda; --ld-ink: #3c342a; --ld-dim: #807462; --ld-faint: #b0a48c; --ld-marker: #968870;
+  --ld-line: #d4cbb4; --ld-chip: #eae3ce; --ld-chip-line: #d9d0b9; --ld-block: #ece5d1; --ld-head: #eae3cf;
+  --ld-stripe: #eee7d4; --ld-accent: #9c5626; --ld-surface: #f8f3e5; --ld-hover: #e4dcc6; --ld-active: #ded5bd;
+  --ld-comment: #968a73; --ld-string: #54742c; --ld-number: #aa6214; --ld-keyword: #963a6c; --ld-call: #30628c;
+  --ld-type: #24746e; --ld-ok: #288038; --ld-bad: #ba3428; --ld-tip: #37373a; --ld-tip-ink: #f0f0f0;
+  --ld-font: Charter, "Bitstream Charter", Georgia, serif;
+  --ld-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --ld-mono: "Source Code Pro", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ld-size: 17px; --ld-width: 780px;
+}
 img.cover { display: block; width: 100%; height: 16em; object-fit: cover; border-radius: 8px; margin: 0 0 1.5em; }
-body { font: 17px/1.6 Charter, Georgia, serif; color: #2b2622; background: #fdfcf9; max-width: 44em; margin: 3em auto; padding: 0 1.5em; }
-h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.6em 0 0.5em; }
-a { color: #9c5626; }
+body { font: var(--ld-size)/1.65 var(--ld-font); color: var(--ld-ink); background: var(--ld-bg); max-width: var(--ld-width); margin: 3.4em auto 0; padding: 0 32px 6em; -webkit-text-size-adjust: 100%; }
+p { margin: 0.9em 0; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.3; font-weight: bold; margin: 1.9em 0 0.75em; }
+h1 { font-size: 2.1em; margin: 0 0 0.8em; }
+h2 { font-size: 1.75em; margin-top: 1.7em; }
+h3 { font-size: 1.4em; }
+h4 { font-size: 1.2em; }
+h5 { font-size: 1.05em; }
+h6 { font-size: 1em; }
+a { color: var(--ld-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
 mark { background: #f6e3a0; color: inherit; border-radius: 2px; padding: 0 0.1em; }
-code, pre { font: 0.86em/1.5 Menlo, Consolas, monospace; }
-code { background: #f1ede2; border-radius: 4px; padding: 0.1em 0.35em; }
-pre { background: #f1ede2; border-radius: 6px; padding: 0.9em 1.1em; overflow-x: auto; }
-pre code { background: none; padding: 0; font-size: 1em; }
-blockquote { margin: 1em 0; padding-left: 1em; border-left: 3px solid #d8d0bd; color: #6b6259; font-style: italic; }
+code, pre { font: 0.88em/1.5 var(--ld-mono); }
+code { background: var(--ld-chip); border: 1px solid var(--ld-chip-line); border-radius: 5px; padding: 0.08em 0.38em; }
+pre { background: var(--ld-block); border-radius: 8px; padding: 0.9em 1.1em; overflow-x: auto; }
+pre code { background: none; border: 0; padding: 0; font-size: 1em; }
+blockquote { margin: 1.3em 0; padding: 0.1em 0 0.1em 1.2em; border-left: 3px solid var(--ld-line); color: var(--ld-dim); font-style: italic; }
+blockquote p { margin: 0.3em 0; }
 blockquote.callout { --hue: #30628c; padding: 0.6em 1em; border-left-color: var(--hue); background: color-mix(in srgb, var(--hue) 8%, transparent); color: inherit; font-style: normal; }
-blockquote.callout p { margin: 0.3em 0; }
 blockquote.callout .callout-title { color: var(--hue); font-weight: bold; }
 blockquote.tip { --hue: #54742c; }
 blockquote.important { --hue: #963a6c; }
 blockquote.warning { --hue: #aa6214; }
 blockquote.caution { --hue: #ba3428; }
-table { border-collapse: collapse; margin: 1em 0; }
-caption { font-size: 0.85em; color: #6b6259; text-align: left; padding-bottom: 0.4em; }
-th, td { border: 1px solid #d8d0bd; padding: 0.35em 0.8em; text-align: left; }
-th { background: #f1ede2; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; margin: 1.5em 0; border: 1px solid var(--ld-line); border-radius: 8px; overflow: hidden; font-size: 0.94em; }
+caption { font-size: 0.85em; color: var(--ld-dim); text-align: left; padding-bottom: 0.4em; }
+th, td { border: 0 solid var(--ld-line); border-width: 0 1px 1px 0; padding: 0.55em 0.9em; text-align: left; vertical-align: top; }
+th:last-child, td:last-child { border-right-width: 0; }
+tr:last-child > td { border-bottom-width: 0; }
+thead:last-child > tr:last-child > th { border-bottom-width: 0; }
+th { background: var(--ld-head); font-weight: bold; }
+tbody tr:nth-child(even) > td { background: var(--ld-stripe); }
 img, video { max-width: 100%; }
 video { display: block; max-height: 70vh; }
-.diagram { margin: 1em 0; }
+.ld-block { margin: 1.5em 0; border: 1px solid var(--ld-line); border-radius: 8px; background: var(--ld-surface); overflow: hidden; font: 13px/1.45 var(--ld-sans); }
+.ld-block-bar { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; background: var(--ld-block); font-weight: 600; }
+.ld-block > svg { display: block; width: 100%; height: auto; }
+.ld-widen { display: flex; justify-content: center; margin: 1.5em 0; }
+.ld-widen > * { flex: none; box-sizing: border-box; width: max-content; min-width: 100%; max-width: calc(100vw - 48px); margin-top: 0; margin-bottom: 0; }
+.ld-widen > img, .ld-widen > video { min-width: 0; }
+.diagram { margin: 1.5em 0; }
 .diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
-hr { border: 0; border-top: 1px solid #d8d0bd; margin: 2em 0; }
-li.todo { list-style: none; margin-left: -1.4em; }
-.footnotes { font-size: 0.88em; color: #6b6259; border-top: 1px solid #d8d0bd; margin-top: 3em; }
+hr { border: 0; border-top: 1px solid var(--ld-line); margin: 2em 0; }
+ul, ol { padding-left: 1.5em; margin: 0.9em 0; }
+li.todo { list-style: none; margin-left: -1.5em; }
+.footnotes { font-size: 0.88em; color: var(--ld-dim); border-top: 1px solid var(--ld-line); margin-top: 3em; }
 .columns { display: flex; gap: 2em; align-items: flex-start; margin: 1em 0; }
 .columns > div { min-width: 0; }
 .columns > div > :first-child { margin-top: 0; }
-@media (max-width: 34em) { .columns { display: block; } }
+@media (max-width: 34em) { .columns { display: block; } body { padding: 0 18px; } }
+@media print { body { margin: 0 auto; } .ld-widen > * { max-width: 100%; } }
 """
 
 """
 The lines of a Markdown document as a page of HTML. `title` is what the
-browser's tab says.
+browser's tab says. `style` is CSS that goes after the page's own rules, like
+the colours of a theme.
 """
-html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last) -> nothing, value=code -> nothing, file=text -> nothing, columns=()) = with_html_ctx() do ctx
+html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last) -> nothing, value=code -> nothing, file=text -> nothing, columns=(), style="") = with_html_ctx() do ctx
   kinds = classify(lines)
   d = Document(footnotes(lines), value)
   out = IOBuffer()
@@ -220,6 +257,12 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
     unquote!()
     println(out, popfirst!(edges)[2])
   end
+  # A part with the line %%wide%% over it can be wider than the text, as it is in the editor: as wide as it needs,
+  # up to the width of the window, with its middle at the middle of the text. A part in a column stays in its
+  # column. A part that widens by its own rules, as a sheet does, has the class ld-wide on its first tag.
+  in_column(i) = any(from <= i <= to for group in columns for (from, to, _) in group)
+  widen(i, made) = i > 1 && strip(lines[i-1]) == WIDE_LINE && !in_column(i) && !occursin(r"^<\w+ class=\"[^\"]*\bld-wide\b", made) ?
+    "<div class=\"ld-widen\">\n$made\n</div>" : made
   i, n = 1, length(lines)
   while i <= n
     edge!(i)
@@ -242,7 +285,7 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
           lang = isempty(line.lang) ? "" : " class=\"language-$(escape(line.lang))\""
           println(out, "<pre><code", lang, ">", escape(join(lines[i+1:(kinds[t].kind == Kind.fence ? t - 1 : t)], "\n")), "</code></pre>")
         else
-          println(out, made)
+          println(out, widen(i, made))
         end
       end
       i = t + 1
@@ -292,9 +335,8 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
           "<tr$mk>" * join(["<$tag$(c <= length(side) && !isempty(side[c]) ? " style=\"text-align: $(side[c])\"" : "")>$(inline(d, cell))</$tag>"
                             for (c, cell) in enumerate(cs)]) * "</tr>"
         end
-        println(out, "<table data-ladder-table=\"$(escape(tname))\">\n<thead>", row("th", lines[i]), "</thead>\n<tbody>")
-        foreach(r -> println(out, row("td", lines[r], true)), i+2:j)
-        println(out, "</tbody>\n</table>")
+        println(out, widen(i, "<table data-ladder-table=\"$(escape(tname))\">\n<thead>" * row("th", lines[i]) * "</thead>\n<tbody>\n" *
+                              join(row("td", lines[r], true) * "\n" for r in i+2:j) * "</tbody>\n</table>"))
       else
         foreach(r -> println(out, "<p>", inline(d, lines[r]), "</p>"), i:j)
       end
@@ -303,8 +345,10 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
     elseif k == Kind.paragraph
       m = match(NOTE, text)
       made = m === nothing ? file(text) : nothing   # a line that holds only a file can show as something else
-      made === nothing || (println(out, made); i += 1; continue)
+      made === nothing || (println(out, widen(i, made)); i += 1; continue)
       body = m === nothing ? inline(d, text) : ""
+      # A line that holds only a picture can be wide too
+      m === nothing && occursin(r"^\s*<img\b[^>]*>\s*$", body) && (println(out, widen(i, "<p>$body</p>")); i += 1; continue)
       # A line that holds only a comment makes no paragraph
       m === nothing && isempty(strip(body)) && (i += 1; continue)
       m === nothing ? println(out, "<p>", body, "</p>") :
@@ -324,7 +368,7 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
     end
     println(out, "</ol>\n</section>")
   end
-  extra_css = runtime_css(ctx.needs)
+  extra_css = runtime_css(ctx.needs) * join(ctx.css, "\n")
   extra_js = runtime_js(ctx.needs)
   script_tag = isempty(extra_js) ? "" : "<script>\n" * extra_js * "</script>\n"
   """
@@ -335,7 +379,7 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>$(escape(title))</title>
   <style>
-  $(STYLE)$(extra_css)</style>
+  $(STYLE)$(style)$(extra_css)</style>
   </head>
   <body>
   $(String(take!(out)))$(script_tag)</body>

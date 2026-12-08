@@ -31,8 +31,6 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect clipboard! show_menu! show_tooltip! hide_tooltip! ishovered cursor open_url redraw_in! with_round_clip image_source TextInput Icon click_starts! click_ends!
 @use "../markdown" Kind words
-@use "../html" escape
-@use "../html_runtime" wrap_live
 @use "./sheet" parts shown
 @use "./spreadsheet" letters
 @use "../pasteboard" => Pasteboard
@@ -560,23 +558,7 @@ describe(v::ContactView) = begin
 end
 
 "The contacts of the block as HTML: a card for each one, with the class names of the h-card microformat"
-contact_html(e, v::ContactView) = begin
-  markup = Contacts.markup(v.data)
-  isempty(v.data) && return markup
-  vcards = [Contacts.vcard(c) for c in v.data]
-  names = [Contacts.title(c) for c in v.data]
-  actions = map(enumerate(v.data)) do (i, c)
-    nm = Contacts.title(c)
-    copies = String[]
-    for d in c.lines
-      d.kind in (:email, :phone, :address) && !isempty(strip(d.value)) &&
-        push!(copies, "<button class=\"ladder-btn ld-copy-btn\" type=\"button\" data-copy=\"$(escape(d.value))\">Copy $(escape(isempty(d.label) ? string(d.kind) : d.label))</button>")
-    end
-    "<div class=\"ld-contact-actions\" data-mark-key=\"$(escape(nm))\">" * join(copies, "") *
-    "<button class=\"ladder-btn ld-vcf-btn\" type=\"button\" data-idx=\"$(i - 1)\">Download vCard</button></div>"
-  end
-  wrap_live("contact", markup * "\n" * join(actions, "\n"), Dict("vcards" => vcards, "names" => names))
-end
+contact_html(e, v::ContactView) = Contacts.cards(v.data)
 
 BLOCKS[CONTACT] = ContactView
 block_name(::Type{ContactView}) = "Contact"

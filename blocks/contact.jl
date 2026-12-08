@@ -535,7 +535,12 @@ isvcard(text::AbstractString) = occursin(r"^\s*BEGIN:VCARD"i, text)
 "`s` as HTML writes it"
 escape(s::AbstractString) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
 
-const GREY = "color: #6b6259"
+@use "../html_icons" icon_svg
+
+# The card's colours are the page's, by the names that an exported page gives them (see `STYLE` in html.jl).
+# Each has the sepia theme's colour after it, for a card that's in some other page.
+const GREY = "color: var(--ld-dim, #807462)"
+const ROW_ICONS = Dict(:email => "envelope", :phone => "telephone", :address => "geo-alt", :web => "globe", :note => "card-text")
 "The picture of a building that the card of a company shows, as SVG"
 const BUILDING = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1.3em\" height=\"1.3em\" fill=\"currentColor\" viewBox=\"0 0 16 16\">" *
   "<path d=\"M4 2.5a.5.5 0 0 1 .5-.5h1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-1a.5.5 0 0 1-.5-.5zm3 0a.5.5 0 0 1 .5-.5h1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-1a.5.5 0 0 1-.5-.5zm3.5-.5a.5.5 0 0 0-.5.5v1a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5z" *
@@ -552,33 +557,38 @@ class names of the h-card microformat. A contact with nothing in it is "".
 markup(c::Contact) = begin
   isblank(c) && return ""
   out = IOBuffer()
-  println(out, "<div class=\"h-card\" style=\"display: flex; gap: 0.9em; max-width: 26em; margin: 1em 0; padding: 0.8em 1em; ",
-          "border: 1px solid #d8d0bd; border-radius: 8px; font: 0.9em/1.5 -apple-system, system-ui, sans-serif;\">")
-  round = "width: 2.9em; height: 2.9em; border-radius: 50%; flex: none;"
+  println(out, "<div class=\"h-card\" style=\"display: flex; gap: 12px; padding: 14px 16px; border: 1px solid var(--ld-line, #d4cbb4); border-radius: 8px; ",
+          "background: var(--ld-block, #ece5d1); color: var(--ld-ink, #3c342a); font: 13px/1.5 var(--ld-sans, -apple-system, system-ui, sans-serif);\">")
+  round = "width: 44px; height: 44px; border-radius: 50%; flex: none;"
   if !isempty(photo(c))
     println(out, "<img class=\"u-photo\" src=\"$(escape(photo(c)))\" alt=\"\" style=\"$round object-fit: cover;\">")
   else
-    println(out, "<span aria-hidden=\"true\" style=\"$round display: flex; align-items: center; justify-content: center; ",
-            "background: #ebe2cf; color: #9c5626; font-weight: 600;\">$(iscompany(c) ? BUILDING : escape(initials(title(c))))</span>")
+    println(out, "<span aria-hidden=\"true\" style=\"$round display: flex; align-items: center; justify-content: center; font-size: 15px; ",
+            "background: color-mix(in srgb, var(--ld-accent, #9c5626) 14%, transparent); color: var(--ld-accent, #9c5626); font-weight: 600;\">$(iscompany(c) ? BUILDING : escape(initials(title(c))))</span>")
   end
   println(out, "<div style=\"flex: 1; min-width: 0; overflow-wrap: anywhere;\">")
-  isempty(title(c)) || println(out, "<strong class=\"$(iscompany(c) ? "p-name p-org" : "p-name")\">$(escape(title(c)))</strong>")
+  isempty(title(c)) || println(out, "<div style=\"font-size: 15px; line-height: 1.35;\"><strong class=\"$(iscompany(c) ? "p-name p-org" : "p-name")\">$(escape(title(c)))</strong></div>")
   role, firm = under(c)
   parts = String[]
   role === nothing || push!(parts, "<span class=\"p-job-title\">$(escape(c.lines[role].value))</span>")
   firm === nothing || push!(parts, "<span class=\"p-org\">$(escape(c.lines[firm].value))</span>")
   isempty(parts) || println(out, "<div style=\"$GREY\">", join(parts, ", "), "</div>")
+  first_row = true
   for i in rows(c)
     d = c.lines[i]
     isempty(d.value) && continue
     v, to = escape(d.value), link(d, maps="https://maps.apple.com/?q=")
     href = to === nothing ? "" : " href=\"$(escape(to))\""
     lead = isempty(caption(d)) ? "" : "<span style=\"$GREY\">$(escape(caption(d)))</span> "
-    println(out, d.kind == :email ? "<div>$lead<a class=\"u-email\"$href>$v</a></div>" :
-                 d.kind == :phone && to !== nothing ? "<div>$lead<a class=\"p-tel\"$href>$v</a></div>" :
-                 d.kind == :address ? "<div class=\"p-adr\">$lead<a$href>$v</a></div>" :
-                 d.kind == :web ? "<div>$lead<a class=\"u-url\"$href>$v</a></div>" :
-                 d.kind == :note ? "<div class=\"p-note\">$v</div>" : "<div>$lead$v</div>")
+    row = d.kind == :email ? "<div>$lead<a class=\"u-email\"$href>$v</a></div>" :
+          d.kind == :phone && to !== nothing ? "<div>$lead<a class=\"p-tel\"$href>$v</a></div>" :
+          d.kind == :address ? "<div class=\"p-adr\">$lead<a$href>$v</a></div>" :
+          d.kind == :web ? "<div>$lead<a class=\"u-url\"$href>$v</a></div>" :
+          d.kind == :note ? "<div class=\"p-note\">$v</div>" : "<div>$lead$v</div>"
+    # Each detail has its kind's icon before it, as the editor's card has
+    icon = "<span style=\"$GREY; flex: none; display: flex; height: 1.5em; align-items: center;\">$(icon_svg(get(ROW_ICONS, d.kind, "tag"), 13))</span>"
+    println(out, "<div style=\"display: flex; gap: 8px;$(first_row ? " margin-top: 6px;" : "")\">", icon, row, "</div>")
+    first_row = false
   end
   print(out, "</div>\n</div>")
   String(take!(out))
@@ -586,3 +596,13 @@ end
 
 "Every contact of a block as HTML: one card for each. A block with nothing to show is \"\"."
 markup(list::Vector{Contact}) = join((markup(c) for c in list if !isblank(c)), "\n")
+
+"""
+The contacts of a block as HTML: their cards side by side, as many as the page
+has room for, each as tall as the tallest, as the editor shows them. A block
+with nothing to show is "".
+"""
+cards(list::Vector{Contact}) = begin
+  made = markup(list)
+  isempty(made) ? "" : "<div class=\"ld-contacts\" style=\"display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; margin: 1.5em 0;\">\n$made\n</div>"
+end

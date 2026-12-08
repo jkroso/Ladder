@@ -15,7 +15,8 @@
 @use "./pictures" natural
 @use "./transcribe" Transcription check! finished phrases words_between
 @use "../html" escape
-@use "../html_runtime" wrap_live
+@use "../html_runtime" data_table
+@use "../html_icons" icon_svg
 @use "../markdown" Kind words
 @use "../blocks/sheet" parts shown
 @use "../blocks/spreadsheet" moved
@@ -781,16 +782,9 @@ table_html(e, text) = begin
   path, words = found
   t = file_table(path)
   isempty(t.problem) || return "<p><em>$(escape(t.problem))</em></p>"
-  side(c) = t.numbers[c] ? " style=\"text-align: right\"" : ""
-  row(tag, cells, mark=false) = begin
-    mk = mark && !isempty(cells) ? " data-mark-key=\"$(escape(cells[1]))\"" : ""
-    "<tr$mk>" * join("<$tag$(side(c))>$(replace(escape(cell), "\n" => "<br>"))</$tag>" for (c, cell) in enumerate(cells)) * "</tr>"
-  end
-  name = escape(basename(path))
-  tbl = "<table>\n<caption>$(isempty(words) ? name : "$(escape(words)) ($name)")</caption>\n<thead>" * row("th", t.rows[1]) * "</thead>\n<tbody>\n" *
-        join((row("td", cells, true) for cells in t.rows[2:end]), "\n") * "\n</tbody>\n</table>" *
-        (t.more ? "\n<p><em>The file has more rows than these.</em></p>" : "")
-  wrap_live("table", tbl, Dict("name" => isempty(words) ? basename(path) : words, "headers" => t.rows[1], "rows" => t.rows[2:end], "numbers" => t.numbers))
+  title = isempty(words) ? basename(path) : String(words)
+  data_table(title, isempty(words) ? "" : basename(path), t.rows; numbers=t.numbers, icon=icon_svg("file-earmark", 13),
+             after=t.more ? "\n<p><em>The file has more rows than these.</em></p>" : "")
 end
 
 # --- video in the text -------------------------------------------------------------------

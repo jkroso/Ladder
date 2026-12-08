@@ -13,13 +13,13 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../spelling" misspelt learn!
 @use "../html" html footnotes NOTE escape
-@use "../html_runtime" RawHtml with_html_ctx need! wrap_live
+@use "../html_runtime" RawHtml with_html_ctx need! wrap_live style!
 @use "../html_ui" ui_html
 @use "../blocks/spark_view" SparkWord spark_html
 @use "../blocks/csv_view" live
 @use "../markdown" Kind classify spans words
-@use "../blocks/sheet" parts shown uses ident tally
-@use "../blocks/sheet_view" cellflow row_top
+@use "../blocks/sheet" parts shown uses ident tally sheetcells known
+@use "../blocks/sheet_view" cellflow row_top exprpieces
 @use "../blocks/spreadsheet" moved
 @use "../merge" follow
 @use Colors: RGBA
@@ -842,44 +842,87 @@ end
 # draws it. A live block goes in as its code, and inline code goes in as the
 # text it made, when it made text.
 
-"The sheet between lines `s` and `t`, as an interactive HTML table, or nothing while the sheet shows as code"
+"""
+The colours of the palette `p` as CSS, for the part of the page that `selector`
+names. The rules of an exported page read them by these names: see `STYLE` in html.jl.
+"""
+theme_css(p::Palette, selector=":root") = begin
+  dark = RGBA(p.bg).r < 0.5
+  vars = ["bg" => p.bg, "ink" => p.ink, "dim" => p.dim, "faint" => p.faint, "marker" => p.marker, "line" => p.line,
+          "chip" => p.chip, "chip-line" => p.chip_line, "block" => p.block, "head" => p.head, "stripe" => p.stripe,
+          "accent" => p.accent, "surface" => dark ? p.bg : p.float, "hover" => p.hover, "active" => p.active,
+          "comment" => p.comment, "string" => p.string, "number" => p.number, "keyword" => p.keyword, "call" => p.call,
+          "type" => p.type, "ok" => p.added, "bad" => p.removed]
+  selector * " { " * join(("--ld-$name: $(css_colour(c));" for (name, c) in vars), " ") * " }\n"
+end
+
+"The CSS that gives an exported page the look of the editor `e`: its theme's colours, its font, and how wide its text gets"
+page_css(e) = begin
+  font = ":root { " * (isempty(e.font) ? "" : "--ld-font: \"$(replace(e.font, '"' => ""))\", Charter, Georgia, serif; ") * "--ld-width: $(round(Int, num(e.widest)))px; }\n"
+  # A page with a control for its theme, like the `page_theme` picker, changes theme in the browser too
+  theme_css(colours) * font * join(theme_css(getproperty(THEMES, name), "body[data-theme=\"$name\"]") for name in keys(THEMES))
+end
+
+"The name of the kind of code that has the colour `c` in a sheet's expression, like number, or \"\" for the colour of plain text"
+token_kind(c) = begin
+  for kind in (:comment, :string, :number, :keyword, :call, :type)
+    RGBA{Float64}(getfield(colours, kind)) == RGBA{Float64}(c) && return string(kind)
+  end
+  ""
+end
+
+"A run of a sheet's expression as HTML: a name that the sheet knows is a chip, and code has its colour"
+piece_html(p) = begin
+  text = escape(p.text)
+  # A line can break before a chip and after it, so a name goes to the next line whole when it has the room
+  p.face.chip && return "<wbr><span class=\"ld-chip\">$text</span><wbr>"
+  kind = token_kind(p.face.color)
+  isempty(kind) ? text : "<span class=\"ld-tok-$kind\">$text</span>"
+end
+
+"""
+The sheet between lines `s` and `t` as HTML, drawn as the editor draws it: each
+row's name, its expression with a chip for each name that it uses, and what it
+comes to at the right. The numbers are the ones that the editor worked out.
+Nothing for a sheet that isn't closed, which the editor shows as code.
+"""
 sheet_html(e, s, t) = begin
   b = e.buf
-  k = findfirst(it -> it.first == s && it.content isa Sheet, e.layout)
-  heading = begin
-    ks = kinds(b)
-    h = ""
-    for i in s-1:-1:1
-      ks[i].kind == Kind.heading && (h = String(strip(chop(b.lines[i], head=ks[i].prefix, tail=0))); break)
-    end
-    h
+  ks = kinds(b)
+  (t > s + 1 && ks[t].kind == Kind.fence && ks[t].level == 1) || return nothing
+  rows = collect(s+1:t-1)
+  texts = [parts(b.lines[i]) for i in rows]
+  given = sheet_given(e, s)
+  results = get!(() -> sheet_work(() -> tally(texts; given, at=nothing, cache=e.flows), e), e.flows, (:sheetrun, texts, given, nothing))
+  ink = Face(SHEET_FONT, SHEET_WEIGHT, body(e).size * 0.86, colours.ink, false)
+  names = map(rows) do i
+    cells = sheetcells(b.lines[i])
+    length(cells) == 2 ? String(rest(head(b.lines[i], cells[1].hi), cells[1].lo)) : ""
   end
-  rows_html = String[]
-  rows_data = Dict{String,String}[]
-  if k !== nothing
-    sheet = e.layout[k].content
-    for r in eachindex(sheet.rows)
-      line, cells = b.lines[sheet.rows[r]], sheet.cells[r]
-      text(c) = rest(head(line, c.hi), c.lo)
-      name = length(cells) > 1 ? text(cells[1]) : ""
-      expr = isempty(cells) ? "" : text(cells[end])
-      val = sheet.results[r].text
-      push!(rows_html, "<tr><td>$(escape(name))</td><td><code>$(escape(expr))</code></td><td>$(escape(val))</td></tr>")
-      push!(rows_data, Dict("name" => String(strip(name)), "expr" => String(strip(expr)), "fallback" => String(val)))
-    end
-  else
-    t > s + 1 || return nothing
-    texts = [parts(b.lines[r]) for r in s+1:t-1]
-    given = sheet_given(e, s)
-    results = sheet_work(() -> tally(texts; given, cache=e.flows), e)
-    for (r, (name, expr)) in enumerate(texts)
-      val = results[r].failed ? "" : results[r].text
-      push!(rows_html, "<tr><td>$(escape(name))</td><td><code>$(escape(expr))</code></td><td>$(escape(val))</td></tr>")
-      push!(rows_data, Dict("name" => String(strip(name)), "expr" => String(strip(expr)), "fallback" => String(val)))
-    end
+  made = map(enumerate(rows)) do (r, i)
+    line, cells = b.lines[i], sheetcells(b.lines[i])
+    expr = isempty(cells) ? "" : join(piece_html(p) for p in exprpieces(line, cells[end].lo, cells[end].hi, known(texts, r, given), ink))
+    res = results[r]
+    # A row that went wrong shows a !, which says what went wrong while the mouse is over it
+    chip = isempty(res.text) ? "" : res.failed ? "<div class=\"ld-sh-res ld-sh-bad\" title=\"$(escape(res.text))\">!</div>" :
+                                                 "<div class=\"ld-sh-res\">$(escape(res.text))</div>"
+    "<div class=\"ld-sh-row\"><div class=\"ld-sh-name\">$(escape(names[r]))</div><div class=\"ld-sh-cell\"><div class=\"ld-sh-expr\">$expr</div>$chip</div></div>"
   end
-  tbl = "<table>\n" * join(rows_html, "\n") * "\n</table>"
-  wrap_live("sheet", tbl, Dict("rows" => rows_data, "table" => heading); needs=(:formula, :sheet))
+  need!(:sheet)
+  widened(b, s) || return "<div class=\"ld-sheet\">\n" * join(made, "\n") * "\n</div>"
+  # A sheet with %%wide%% over it is wide here too, as `sheetgrid` lays it out. Its names are in the margin at the
+  # left of the text, with the line after them at the text's left edge. `--names` is the length of the longest
+  # name, and the style sheet takes as much of the margin as the window has.
+  long = maximum(textwidth, names, init=0)
+  # The results are past the sheet's right edge when the margin has room for the longest. Each letter of the
+  # sheet's font is 0.6 of its size wide. A result has 9px each side of its words, and starts 11px past the edge.
+  widest = maximum(res -> res.failed ? 1 : textwidth(res.text), results, init=0)
+  letter = 0.6 * 0.86 * num(TEXT_SIZE)
+  window = ceil(Int, num(e.widest) + 2 * (11 + widest * letter + 18 + 14))
+  widest > 0 && style!("@media (min-width: $(window)px) { .ld-wide.ld-res-$widest .ld-sh-cell { position: relative; } " *
+                       ".ld-wide.ld-res-$widest .ld-sh-res { position: absolute; left: calc(100% + 11px); top: 0; } " *
+                       ".ld-wide.ld-res-$widest .ld-sh-row:first-child .ld-sh-res { top: 7px; } }")
+  "<div class=\"ld-sheet ld-wide ld-res-$widest\" style=\"--names: $long\">\n" * join(made, "\n") * "\n</div>"
 end
 
 # Skia's SVG canvas draws text as shapes with this flag, so it needs no font where it's shown
@@ -1013,36 +1056,41 @@ page_html(e; unshown=String[]) = with_html_ctx() do _
   write_blocks!(e)   # a block that a file defines is in the page as what it holds now
   b = e.buf
   styled = Ref(false)   # whether the rules that give a card its look are in the page yet
-  html(b.lines, title=title(b.path),
-       block=(lang, s, t) -> begin
-         if lang == LIVE
-           code = join(b.lines[s+1:t-1], "\n")
-           item = live(e, code)
-           return item === nothing ? nothing : ui_html(e, item.node; code, diagram_fn=diagram_svg)
-         elseif haskey(BLOCKS, lang)
-           return block_html(e, lang, s, t)
-         else
-           return custom_block_html(e, lang, s, t)
-         end
-       end,
-       value=code -> begin
-         made = get(e.nodes, (:inline, b.path, code, 1), nothing)
-         if made isa Tuple && !made[2]
-           need!(:formula, :sum)
-           return RawHtml("<span class=\"ladder-sum\" data-ladder=\"sum\" data-expr=\"$(escape(code))\">$(escape(made[1]))</span>")
-         elseif made isa Shown
-           val = made.value
-           if val isa SparkWord
-             return RawHtml(spark_html(e, val))
+  # The page has the colours of the theme that the editor shows it in. Each part reads them from `colours` as it's made.
+  was = deepcopy(colours)
+  use!(getproperty(THEMES, theme_shown(e)))
+  try
+    html(b.lines, title=title(b.path), style=page_css(e),
+         block=(lang, s, t) -> begin
+           if lang == LIVE
+             code = join(b.lines[s+1:t-1], "\n")
+             item = live(e, code)
+             return item === nothing ? nothing : ui_html(e, item.node; code, diagram_fn=diagram_svg)
+           elseif haskey(BLOCKS, lang)
+             return block_html(e, lang, s, t)
+           else
+             return custom_block_html(e, lang, s, t)
            end
-           h = ui_html(e, val; code, inline=true, diagram_fn=diagram_svg)
-           h === nothing || return RawHtml(h)
-         end
-         (made === nothing || made isa Tuple) && push!(unshown, code)
-         nothing
-       end,
-       file=text -> (made = table_html(e, text)) !== nothing ? made : card_html(e, text, styled),
-       columns=html_columns(e))
+         end,
+         value=code -> begin
+           made = get(e.nodes, (:inline, b.path, code, 1), nothing)
+           # A sum reads as the words that it made, as it does in the editor. The editor worked the number out, and
+           # a browser can't work it out again: it has no units, no maps and none of the page's code.
+           made isa Tuple && !made[2] && return made[1]
+           if made isa Shown
+             val = made.value
+             val isa SparkWord && return RawHtml(spark_html(e, val))
+             h = ui_html(e, val; code, inline=true, diagram_fn=diagram_svg)
+             h === nothing || return RawHtml(h)
+           end
+           (made === nothing || made isa Tuple) && push!(unshown, code)
+           nothing
+         end,
+         file=text -> (made = table_html(e, text)) !== nothing ? made : card_html(e, text, styled),
+         columns=html_columns(e))
+  finally
+    use!(was)
+  end
 end
 
 "Ask where to save a file, with `name` to start with, in the document's folder. It gives the path, or nothing if you cancel."

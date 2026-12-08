@@ -69,8 +69,10 @@ shows_details() = any(n -> n === details(), K.task_over(e) |> x -> isempty(x) ? 
   @test K.task_bar(v, 4)[1] + K.task_bar(v, 4)[3] < v.box[1] + v.box[3]
   @test any(en -> en.title == "Schedule", K.outline(e.buf))
   html = K.page_html(e)
-  @test occursin("<td>Dig the trench</td><td>Mon 9 Nov</td><td>Tue 10 Nov</td><td>2 days</td>", html)
-  @test occursin("<td>Lay the pipe</td><td>Wed 11 Nov</td><td>Wed 11 Nov</td><td>1 day</td><td>Dig the trench</td>", html)
+  # The page has the schedule as the editor draws it: a name and a bar for each task, and an arrow to a task that waits
+  @test occursin("class=\"ld-block ld-schedule\"", html) && occursin("<span>Dig the trench</span></div>", html)
+  @test occursin("data-todo=\"Dig the trench\" data-tip=\"Dig the trench\nMon 9 Nov – Tue 10 Nov  ·  2 days\">", html)
+  @test occursin("data-tip=\"Lay the pipe\nWed 11 Nov  ·  1 day\">", html) && occursin("<path class=\"link\" d=\"M", html)
   @test any(x -> x isa Tuple && x[1] == "Schedule", K.INSERTS)
   @test !K.dirty(e.buf)
 end

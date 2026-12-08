@@ -171,7 +171,7 @@ end
 @testset "the page as HTML and on paper" begin
   html = K.page_html(e)
   @test count("<svg ", html) == 2 && occursin("d=\"M60 70 Q70 50 77.5 69 Q85 88 92.5 71.5 Q100 55 110 70 L120 85\"", html)
-  @test occursin("Signed by Sam Lee on 18 November 2026</p>", html) && occursin("Signed by Jo Ng on 18 November 2026</p>", html)
+  @test occursin("<span>Signed by Sam Lee on 18 November 2026</span>", html) && occursin("<span>Signed by Jo Ng on 18 November 2026</span>", html)
   @test !occursin("```signature", html) && !occursin("pen 60,70", html)
   # Printing draws the page for paper, and leaves the window as it was
   at(spot(v, 200, 60))

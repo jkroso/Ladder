@@ -171,7 +171,7 @@ try
     @test body["title"] == "18 Lochiel St quote" && body["name"] == "Mark Kowalski" && body["email"] == "mark@example.com"
     html = body["html"]
     # The block that goes is an empty place for the box. The other signature is a picture, and the picture is in the page.
-    @test count("id=\"ladder-sign-here\"", html) == 1 && count("<svg", html) == 1 && occursin("Signed by Jake", html)
+    @test count("id=\"ladder-sign-here\"", html) == 1 && count("aria-label=\"Signed by Jake", html) == 1 && occursin("<span>Signed by Jake", html)
     @test occursin("src=\"data:image/png;base64,", html) && !occursin("src=\"site.png\"", html)
     @test !occursin("<script", html)
     @test occursin("4,200 dollars", html) && occursin("needs 5 days", replace(html, r"<[^>]+>" => "")) && K.SIGN_HERE[] === nothing

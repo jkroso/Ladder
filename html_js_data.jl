@@ -4,19 +4,22 @@
 
 export DATA_CSS, DATA_JS
 
+# A sheet, as the editor draws it: names at the left of a line, each expression with its chips, and what it comes to at the right
 const CSS_SHEET = raw"""
-.ladder-sheet table { width: 100%; border-collapse: collapse; margin: 0; background: var(--ld-surface); border: 1px solid var(--ld-line); border-radius: 8px; overflow: hidden; }
-.ladder-sheet td { padding: 6px 10px; border-color: var(--ld-line); vertical-align: middle; }
-.ladder-sheet .ld-sh-name { color: var(--ld-dim); width: 28%; font-weight: 500; }
-.ladder-sheet .ld-sh-expr { font-family: var(--ld-mono); font-size: 13px; }
-.ladder-sheet .ld-sh-expr input { width: 100%; border: 0; background: transparent; font: inherit; color: var(--ld-ink); outline: none; padding: 2px 4px; border-radius: 4px; }
-.ladder-sheet .ld-sh-expr input:focus { background: var(--ld-hover); }
-.ladder-sheet .ld-sh-val { text-align: right; font-family: var(--ld-mono); font-size: 13px; font-weight: 600; color: var(--ld-accent); white-space: nowrap; }
-.ladder-sheet .ld-sh-val.err { color: var(--ld-bad); font-weight: 400; }
-.ld-scrub { cursor: ew-resize; border-bottom: 1px dashed var(--ld-accent); color: var(--ld-accent); padding: 0 2px; border-radius: 3px; user-select: none; }
-.ld-scrub:hover { background: var(--ld-hover); }
-.ladder-sum { font-variant-numeric: tabular-nums; }
-.ladder-sum.scrubbable { cursor: ew-resize; border-bottom: 1px dashed var(--ld-accent); padding: 0 2px; border-radius: 3px; }
+.ld-sheet { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); margin: 1.5em 0; border: 1px solid var(--ld-line); border-radius: 8px; background: var(--ld-surface); font: 300 0.86em/1.7 var(--ld-mono); }
+.ld-sheet.ld-wide { grid-template-columns: max-content minmax(0, 1fr); margin-left: calc(-1 * min(var(--names) * 1ch + 24px, max(0px, (100vw - var(--ld-width)) / 2 - 14px))); }
+.ld-sheet.ld-wide .ld-sh-name { white-space: pre; }
+.ld-sh-row { display: contents; }
+.ld-sh-name { padding: 0 12px 0 10px; border-right: 1px solid var(--ld-line); white-space: pre-wrap; min-height: 1.7em; }
+.ld-sh-cell { display: flex; align-items: flex-start; gap: 12px; padding: 0 10px 0 12px; min-width: 0; }
+.ld-sh-expr { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.ld-sh-res { flex: none; margin: 0.16em 0; padding: 0 9px; border-radius: 5px; background: var(--ld-chip); line-height: 1.38; white-space: nowrap; }
+.ld-sh-bad { color: var(--ld-bad); font-weight: 600; cursor: help; }
+.ld-sh-row:first-child > div { padding-top: 7px; }
+.ld-sh-row:last-child > div { padding-bottom: 7px; }
+.ld-chip { padding: 0.06em 5px; border: 1px solid var(--ld-chip-line); border-radius: 9px; background: var(--ld-chip); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.ld-tok-comment { color: var(--ld-comment); } .ld-tok-string { color: var(--ld-string); } .ld-tok-number { color: var(--ld-number); }
+.ld-tok-keyword { color: var(--ld-keyword); } .ld-tok-call { color: var(--ld-call); } .ld-tok-type { color: var(--ld-type); }
 """
 
 const CSS_SPREADSHEET = raw"""
@@ -32,18 +35,23 @@ const CSS_SPREADSHEET = raw"""
 .ladder-spreadsheet .ld-ss-fx { flex: 1; min-width: 140px; font-family: var(--ld-mono); }
 """
 
+# The table of a file or of a filter, as the editor draws it: in a card, in the font of a sheet, with no lines between its cells
 const CSS_TABLE = raw"""
-.ladder-table-wrap { overflow-x: auto; border: 1px solid var(--ld-line); border-radius: 0 0 8px 8px; background: var(--ld-surface); }
-.ladder-table table { width: 100%; border-collapse: collapse; margin: 0; font-size: 13px; }
-.ladder-table caption { padding: 6px 10px; font-size: 12px; color: var(--ld-dim); background: var(--ld-block); border-bottom: 1px solid var(--ld-line); caption-side: top; }
-.ladder-table th { cursor: pointer; user-select: none; white-space: nowrap; position: relative; padding-right: 20px; }
-.ladder-table th:hover { background: var(--ld-hover); }
-.ladder-table th .ld-sort { position: absolute; right: 6px; opacity: 0.45; font-size: 10px; }
-.ladder-table th.asc .ld-sort, .ladder-table th.desc .ld-sort { opacity: 1; color: var(--ld-accent); }
-.ladder-table tbody tr:hover { background: var(--ld-hover); }
-.ladder-table .ld-cols-pop { position: absolute; right: 10px; top: 38px; z-index: 50; background: var(--ld-surface); border: 1px solid var(--ld-line); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 18px rgba(0,0,0,0.14); display: none; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
-.ladder-table .ld-cols-pop.open { display: flex; }
-.ladder-table .ld-cols-pop label { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.ld-data .ld-block-bar { background: none; font-weight: 500; gap: 7px; }
+.ld-data .ld-block-bar .ld-icon { color: var(--ld-dim); }
+.ld-data .ld-note { color: var(--ld-dim); font-weight: 400; padding-left: 10px; margin-left: 3px; border-left: 1px solid var(--ld-line); }
+.ld-data-scroll { overflow-x: auto; }
+.ld-data table { width: 100%; margin: 0; border: 0; border-radius: 0; font: 300 13px/1.55 var(--ld-mono); white-space: nowrap; }
+.ld-data th { background: none; font-weight: 300; color: var(--ld-dim); border-width: 0 0 1px 0; padding: 3px 14px 4px; cursor: pointer; user-select: none; }
+.ld-data td { border: 0; padding: 2px 14px; }
+.ld-data tbody tr:nth-child(even) > td { background: none; }
+.ld-data tbody tr:first-child > td { padding-top: 6px; }
+.ld-data tbody tr:last-child > td { padding-bottom: 8px; }
+.ld-data tbody tr:hover > td { background: var(--ld-hover); }
+.ld-data .num { text-align: right; }
+.ld-data th.asc::after { content: " ▲"; font-size: 8px; vertical-align: 1px; }
+.ld-data th.desc::after { content: " ▼"; font-size: 8px; vertical-align: 1px; }
+.ld-data > p { margin: 0; padding: 6px 14px 10px; color: var(--ld-dim); }
 """
 
 const CSS_FORM = raw"""
@@ -65,14 +73,10 @@ const CSS_SPARKLINE = raw"""
 .ladder-sparkline svg { display: inline-block; overflow: visible; }
 """
 
+# A chart is the editor's own drawing. While the mouse is on a bar or a slice, the others are pale, as in the editor.
 const CSS_CHART = raw"""
-.ladder-chart .ld-chart-stage { border: 1px solid var(--ld-line); border-radius: 0 0 8px 8px; background: var(--ld-surface); padding: 10px 12px; }
-.ladder-chart .ld-chart-stage svg { display: block; width: 100%; height: auto; }
-.ladder-chart .ld-legend { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
-.ladder-chart .ld-leg-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--ld-line); background: var(--ld-surface); cursor: pointer; user-select: none; }
-.ladder-chart .ld-leg-item.off { opacity: 0.4; text-decoration: line-through; }
-.ladder-chart .ld-leg-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-.ladder-chart [data-mark-key] { cursor: pointer; transition: opacity 0.12s; }
+.ld-chart .ld-mark { transition: opacity 0.12s; }
+.ld-chart svg:has(.ld-mark-bar:hover) .ld-mark-bar:not(:hover), .ld-chart svg:has(.ld-mark-slice:hover) .ld-mark-slice:not(:hover) { opacity: 0.4; }
 """
 
 const CSS_BOARD = raw"""
@@ -101,11 +105,41 @@ const CSS_CALENDAR = raw"""
 .ladder-calendar .ld-fallback { display: none; }
 """
 
+# A schedule, as the editor draws it. The colours of its drawing are the page's, so a tick in a to-do box can turn a bar.
 const CSS_SCHEDULE = raw"""
-.ladder-schedule .ld-gantt-wrap { overflow-x: auto; border: 1px solid var(--ld-line); border-radius: 0 0 8px 8px; background: var(--ld-surface); padding: 8px; }
-.ladder-schedule .ld-gantt-wrap svg { display: block; min-width: 100%; }
-.ladder-schedule .ld-sched-tbl.hidden { display: none; }
-.ladder-schedule .ld-bar-edge { cursor: ew-resize; }
+.ld-schedule .ld-block-bar { font-weight: 400; font-size: 12px; gap: 6px; }
+.ld-schedule .ld-block-bar .ld-icon { color: var(--ld-dim); }
+.ld-rule { width: 1px; height: 16px; margin: 0 6px; background: var(--ld-line); }
+.ld-sch-body { display: flex; align-items: flex-start; }
+.ld-sch-names { flex: none; border-right: 1px solid var(--ld-line); box-sizing: border-box; }
+.ld-sch-head { height: 46px; box-sizing: border-box; padding: 0 12px 8px; display: flex; align-items: flex-end; font-size: 11px; color: var(--ld-dim); border-bottom: 1px solid var(--ld-line); }
+.ld-sch-task { height: 30px; display: flex; align-items: center; gap: 6px; padding-right: 12px; box-sizing: border-box; font-size: 13px; }
+.ld-sch-task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ld-sch-task .ld-icon { display: none; flex: none; color: var(--ld-string); }
+.ld-sch-task.done { color: var(--ld-dim); }
+.ld-sch-task.done .ld-icon { display: block; }
+.ld-sch-days { flex: 1; min-width: 0; overflow-x: auto; }
+.ld-sch-days svg { display: block; font-family: var(--ld-sans); }
+.ld-sch-days .off { fill: var(--ld-ink); fill-opacity: 0.05; }
+.ld-sch-days line { stroke: var(--ld-ink); stroke-width: 1; shape-rendering: crispEdges; }
+.ld-sch-days .month { stroke-opacity: 0.16; } .ld-sch-days .week { stroke-opacity: 0.1; } .ld-sch-days .day { stroke-opacity: 0.05; }
+.ld-sch-days .top { stroke: var(--ld-line); } .ld-sch-days .row { stroke: var(--ld-line); stroke-opacity: 0.6; }
+.ld-sch-days .num { font-size: 11px; fill: var(--ld-dim); } .ld-sch-days .rest { fill: var(--ld-faint); }
+.ld-sch-days .name { font-size: 12px; font-weight: 500; fill: var(--ld-ink); }
+.ld-sch-days .today line { stroke-opacity: 0.6; }
+.ld-sch-days .today rect { fill: var(--ld-ink); }
+.ld-sch-days .today text { font-size: 10.5px; font-weight: 600; fill: var(--ld-bg); }
+.ld-sch-days .link { fill: none; stroke: var(--ld-dim); stroke-opacity: 0.9; stroke-width: 1.2; }
+.ld-sch-days .head { fill: var(--ld-dim); fill-opacity: 0.9; }
+.ld-sch-days .bar { --hue: var(--ld-accent); }
+.ld-sch-days .bar.done { --hue: var(--ld-string); }
+.ld-sch-days .bar rect { fill: var(--hue); fill-opacity: 0.17; stroke: var(--hue); stroke-opacity: 0.9; }
+.ld-sch-days .bar:hover rect { fill-opacity: 0.32; }
+.ld-sch-days .tick { display: none; fill: none; stroke: var(--hue); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ld-sch-days .bar.done .tick { display: inline; }
+.ld-sch-days .days { font-size: 10.5px; font-weight: 500; fill: var(--hue); }
+.ld-sch-days .bar.done .days { transform: translateX(12px); }
+.ld-sch-days .bar.done .days.tight { display: none; }
 """
 
 const CSS_DAY = raw"""
@@ -357,99 +391,6 @@ window.LadderFormula = (() => {
 })();
 """
 
-const JS_SHEET = raw"""
-(() => {
-  const L = window.Ladder, F = window.LadderFormula;
-  L.register("sheet", (el, data) => {
-    if (!data || !Array.isArray(data.rows)) return;
-    const rows = data.rows.map(r => Object.assign({}, r));
-    const tableName = data.table || el.id;
-    const inputs = [];
-    const valCells = [];
-    const table = el.querySelector("table");
-    if (!table) return;
-    const trs = Array.from(table.querySelectorAll("tr"));
-    rows.forEach((r, idx) => {
-      const tr = trs[idx]; if (!tr) return;
-      const tds = tr.querySelectorAll("td");
-      if (tds.length < 3) return;
-      tds[0].className = "ld-sh-name";
-      tds[1].className = "ld-sh-expr";
-      tds[2].className = "ld-sh-val";
-      const inp = document.createElement("input");
-      inp.type = "text"; inp.value = r.expr || ""; inp.setAttribute("aria-label", r.name || ("Row " + (idx + 1)));
-      tds[1].innerHTML = ""; tds[1].appendChild(inp);
-      inputs.push(inp); valCells.push(tds[2]);
-      inp.addEventListener("input", () => { r.expr = inp.value; recalc(true); });
-      // Drag number horizontally on value cell when expression is a plain number (with optional unit/$)
-      const parsed = F.parseUnitNum(r.expr);
-      if (parsed) {
-        tds[2].classList.add("ld-scrub");
-        tds[2].title = "Drag left or right to scrub";
-        tds[2].addEventListener("pointerdown", ev => {
-          const p = F.parseUnitNum(r.expr); if (!p) return;
-          ev.preventDefault();
-          const startX = ev.clientX, startV = p.v;
-          const step = Math.abs(startV) >= 100 ? 1 : (Math.abs(startV) >= 10 ? 0.5 : 0.1);
-          const move = e2 => {
-            const dx = Math.round((e2.clientX - startX) / 4);
-            const nv = Math.round((startV + dx * step) * 1000) / 1000;
-            r.expr = p.prefix ? (p.prefix + nv) : (nv + p.unit);
-            inp.value = r.expr;
-            recalc(true);
-          };
-          const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-          window.addEventListener("pointermove", move);
-          window.addEventListener("pointerup", up);
-        });
-      }
-    });
-    const recalc = broadcast => {
-      const vars = {};
-      const varNames = [];
-      Object.entries(L.state.vars).forEach(([k, info]) => {
-        const id = F.normId(k);
-        if (info && info.value !== undefined) { vars[id] = info.value; varNames.push(info.name || k); }
-      });
-      const outRows = [];
-      rows.forEach((r, idx) => {
-        const td = valCells[idx]; if (!td) return;
-        const raw = (r.expr || "").trim();
-        if (!raw) { td.textContent = ""; td.classList.remove("err"); return; }
-        const res = F.evalExpr(raw, { vars, varNames });
-        if (res.ok && !(typeof res.v === "object" && Number.isNaN(res.v.v))) {
-          td.textContent = res.text; td.classList.remove("err");
-          r.result = res.text;
-          if (r.name) {
-            const id = F.normId(r.name);
-            vars[id] = res.v;
-            varNames.push(r.name);
-            if (broadcast) L.setVar(r.name, res.v, res.text, el);
-          }
-          outRows.push([r.name || String(idx + 1), res.text]);
-        } else {
-          // Keep original evaluated fallback when Julia-only syntax isn't handled in JS
-          if (broadcast) { td.textContent = r.fallback || res.text; td.classList.toggle("err", !r.fallback); }
-          if (r.name && r.fallback) {
-            const p = F.parseUnitNum(r.fallback);
-            if (p) { vars[F.normId(r.name)] = p; varNames.push(r.name); }
-          }
-          outRows.push([r.name || String(idx + 1), r.fallback || ""]);
-        }
-      });
-      if (broadcast && outRows.length) L.setTable(tableName, outRows, el);
-    };
-    // Seed initial vars without overwriting Julia's evaluated fallbacks
-    rows.forEach(r => {
-      if (!r.name || !r.fallback) return;
-      const p = F.parseUnitNum(r.fallback);
-      if (p) L.setVar(r.name, p, r.fallback, el);
-    });
-    L.on("var", ev => { if (ev.source !== el) recalc(false); });
-  });
-})();
-"""
-
 const JS_SPREADSHEET = raw"""
 (() => {
   const L = window.Ladder, F = window.LadderFormula;
@@ -559,168 +500,44 @@ const JS_SPREADSHEET = raw"""
 })();
 """
 
-const JS_SUM = raw"""
-(() => {
-  const L = window.Ladder, F = window.LadderFormula;
-  L.register("sum", el => {
-    const expr = el.dataset.expr || "";
-    const assign = expr.match(/^\s*([a-zA-Z_][a-zA-Z0-9_ ]*)\s*=\s*(.+)$/);
-    const vname = assign ? assign[1].trim() : "";
-    let rhs = assign ? assign[2].trim() : expr.trim();
-    const initParsed = F.parseUnitNum(rhs);
-    if (vname && initParsed) {
-      L.setVar(vname, initParsed, el.textContent.trim(), el);
-      el.classList.add("scrubbable");
-      el.title = "Drag left or right to change " + vname;
-      el.addEventListener("pointerdown", ev => {
-        const p = F.parseUnitNum(rhs); if (!p) return;
-        ev.preventDefault();
-        const startX = ev.clientX, startV = p.v;
-        const step = Math.abs(startV) >= 100 ? 1 : (Math.abs(startV) >= 10 ? 0.5 : 0.1);
-        const move = e2 => {
-          const dx = Math.round((e2.clientX - startX) / 4);
-          const nv = Math.round((startV + dx * step) * 1000) / 1000;
-          rhs = p.prefix ? (p.prefix + nv) : (nv + p.unit);
-          const np = { v: nv, prefix: p.prefix, unit: p.unit };
-          const text = F.fmt(np);
-          el.textContent = text;
-          L.setVar(vname, np, text, el);
-        };
-        const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-        window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
-      });
-    }
-    const update = () => {
-      const vars = {}, varNames = [];
-      Object.entries(L.state.vars).forEach(([k, info]) => {
-        if (info && info.value !== undefined) { vars[F.normId(k)] = info.value; varNames.push(info.name || k); }
-      });
-      const res = F.evalExpr(rhs, { vars, varNames });
-      if (res.ok && !(typeof res.v === "object" && Number.isNaN(res.v.v))) {
-        el.textContent = res.text;
-        if (vname) L.setVar(vname, res.v, res.text, el);
-      }
-    };
-    L.on("var", ev => { if (ev.source !== el) update(); });
-  });
-})();
-"""
-
+# The table stays as the page drew it. A click on a heading puts its rows in that column's order, a second click
+# turns the order round, and a third puts the rows back. A form on the page can add a row to it.
 const JS_TABLE = raw"""
 (() => {
   const L = window.Ladder;
-  const parseNum = s => {
-    const t = String(s || "").replace(/[\$,%\s]/g, "").replace(/,/g, "");
-    return /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(t) ? parseFloat(t) : NaN;
-  };
-  L.register("table", (el, data) => {
-    const tbl = el.tagName === "TABLE" ? el : el.querySelector("table");
+  const num = s => { const t = String(s || "").replace(/[\$,%\s]/g, ""); return /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(t) ? parseFloat(t) : NaN; };
+  const cells = tr => Array.from(tr.children).map(td => td.textContent.trim());
+  L.register("table", el => {
+    const tbl = el.querySelector("table");
     if (!tbl) return;
-    const name = (data && data.name) || tbl.dataset.ladderTable || el.id;
-    const headCells = Array.from(tbl.querySelectorAll("thead th"));
-    const headers = (data && data.headers) || headCells.map(th => th.textContent.trim());
-    let rows = (data && data.rows) || Array.from(tbl.querySelectorAll("tbody tr")).map(tr => Array.from(tr.children).map(td => td.textContent.trim()));
-    const numbers = (data && data.numbers) || headers.map((_, c) => rows.some(r => !Number.isNaN(parseNum(r[c]))));
-    const visible = headers.map(() => true);
-    let sortCol = -1, sortDir = 0, query = "";
-
-    // Build wrapper + toolbar around table without destroying table identity
-    const host = el.tagName === "TABLE" ? (() => {
-      const w = document.createElement("div"); w.className = "ladder-widget ladder-table";
-      tbl.parentNode.insertBefore(w, tbl); w.appendChild(tbl); return w;
-    })() : el;
-    const bar = document.createElement("div"); bar.className = "ladder-bar";
-    const search = document.createElement("input"); search.className = "ladder-input"; search.type = "search"; search.placeholder = "Filter rows…";
-    const count = document.createElement("span"); count.style.marginLeft = "auto";
-    const colsBtn = document.createElement("button"); colsBtn.className = "ladder-btn"; colsBtn.type = "button"; colsBtn.textContent = "Columns";
-    const csvBtn = document.createElement("button"); csvBtn.className = "ladder-btn"; csvBtn.type = "button"; csvBtn.textContent = "CSV";
-    const pop = document.createElement("div"); pop.className = "ld-cols-pop";
-    headers.forEach((h, c) => {
-      const lb = document.createElement("label");
-      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = true;
-      cb.addEventListener("change", () => { visible[c] = cb.checked; render(); });
-      lb.append(cb, document.createTextNode(h || ("Col " + (c + 1)))); pop.appendChild(lb);
-    });
-    colsBtn.addEventListener("click", ev => { ev.stopPropagation(); pop.classList.toggle("open"); });
-    document.addEventListener("click", () => pop.classList.remove("open"));
-    pop.addEventListener("click", ev => ev.stopPropagation());
-    bar.append(search, count, colsBtn, csvBtn);
-    const wrap = document.createElement("div"); wrap.className = "ladder-table-wrap";
-    tbl.parentNode.insertBefore(bar, tbl);
-    tbl.parentNode.insertBefore(pop, tbl);
-    tbl.parentNode.insertBefore(wrap, tbl);
-    wrap.appendChild(tbl);
-
-    const tbody = tbl.querySelector("tbody") || tbl.appendChild(document.createElement("tbody"));
-    const theadRow = tbl.querySelector("thead tr");
-    const renderHead = () => {
-      if (!theadRow) return;
-      theadRow.innerHTML = "";
-      headers.forEach((h, c) => {
-        if (!visible[c]) return;
-        const th = document.createElement("th");
-        if (numbers[c]) th.style.textAlign = "right";
-        th.textContent = h;
-        const arrow = document.createElement("span"); arrow.className = "ld-sort";
-        arrow.textContent = sortCol === c ? (sortDir === 1 ? "▲" : "▼") : "⇅";
-        if (sortCol === c) th.classList.add(sortDir === 1 ? "asc" : "desc");
-        th.appendChild(arrow);
-        th.addEventListener("click", () => {
-          if (sortCol === c) { sortDir = sortDir === 1 ? -1 : 0; if (sortDir === 0) sortCol = -1; }
-          else { sortCol = c; sortDir = 1; }
-          render();
-        });
-        theadRow.appendChild(th);
+    const name = el.dataset.name || el.id;
+    const heads = Array.from(tbl.querySelectorAll("thead th"));
+    const tbody = tbl.querySelector("tbody");
+    const first = Array.from(tbody.children);   // the rows in the order that the page has them
+    let col = -1, dir = 0;
+    heads.forEach((th, c) => th.addEventListener("click", () => {
+      if (col === c) dir = dir === 1 ? -1 : 0; else { col = c; dir = 1; }
+      if (dir === 0) col = -1;
+      heads.forEach((h, k) => { h.classList.toggle("asc", k === col && dir === 1); h.classList.toggle("desc", k === col && dir === -1); });
+      const rows = first.slice();
+      if (dir !== 0) rows.sort((a, b) => {
+        const x = (a.children[c] || {}).textContent || "", y = (b.children[c] || {}).textContent || "";
+        const p = num(x), q = num(y);
+        return (Number.isNaN(p) || Number.isNaN(q) ? x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" }) : p - q) * dir;
       });
-    };
-    const filtered = () => {
-      const q = query.trim().toLowerCase();
-      let list = q ? rows.filter(r => r.some(cell => String(cell ?? "").toLowerCase().includes(q))) : rows.slice();
-      if (sortCol >= 0 && sortDir !== 0) {
-        list.sort((a, b) => {
-          const av = String(a[sortCol] ?? ""), bv = String(b[sortCol] ?? "");
-          const an = parseNum(av), bn = parseNum(bv);
-          if (!Number.isNaN(an) && !Number.isNaN(bn)) return (an - bn) * sortDir;
-          return av.localeCompare(bv, undefined, { numeric: true, sensitivity: "base" }) * sortDir;
-        });
-      }
-      return list;
-    };
-    const render = () => {
-      renderHead();
-      const shown = filtered();
-      tbody.innerHTML = "";
-      shown.forEach(r => {
-        const tr = document.createElement("tr");
-        if (r[0]) tr.dataset.markKey = r[0];
-        headers.forEach((_, c) => {
-          if (!visible[c]) return;
-          const td = document.createElement("td");
-          if (numbers[c]) td.style.textAlign = "right";
-          td.textContent = String(r[c] ?? "");
-          tr.appendChild(td);
-        });
-        tr.addEventListener("mouseenter", () => r[0] && L.setHover(r[0], el));
-        tr.addEventListener("mouseleave", () => L.setHover(null, el));
-        tbody.appendChild(tr);
-      });
-      count.textContent = shown.length === rows.length ? (rows.length + " rows") : (shown.length + " of " + rows.length + " rows");
-    };
-    search.addEventListener("input", () => { query = search.value; render(); });
-    csvBtn.addEventListener("click", () => {
-      const shown = filtered();
-      const escCsv = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-      const cols = headers.map((_, c) => c).filter(c => visible[c]);
-      const lines = [cols.map(c => escCsv(headers[c])).join(",")].concat(shown.map(r => cols.map(c => escCsv(r[c])).join(",")));
-      L.download((name || "table").replace(/[^a-zA-Z0-9._-]+/g, "-") + ".csv", lines.join("\n") + "\n", "text/csv;charset=utf-8");
+      rows.forEach(r => tbody.appendChild(r));
+    }));
+    first.forEach(tr => {
+      tr.addEventListener("mouseenter", () => tr.dataset.markKey && L.setHover(tr.dataset.markKey, el));
+      tr.addEventListener("mouseleave", () => L.setHover(null, el));
     });
-    L.setTable(name, [headers].concat(rows), el);
+    L.setTable(name, [heads.map(th => th.textContent.trim())].concat(first.map(cells)), el);
     L.on("table", ev => {
-      if (ev.source === el || ev.key !== L.norm(name)) return;
-      if (ev.appended) { rows = rows.concat([ev.appended]); render(); }
-      else if (Array.isArray(ev.rows) && ev.rows.length > 1) { rows = ev.rows.slice(1); render(); }
+      if (ev.source === el || ev.key !== L.norm(name) || !ev.appended) return;
+      const tr = document.createElement("tr");
+      ev.appended.forEach((cell, c) => { const td = document.createElement("td"); td.textContent = String(cell ?? ""); if (heads[c] && heads[c].classList.contains("num")) td.className = "num"; tr.appendChild(td); });
+      tbody.appendChild(tr); first.push(tr);
     });
-    render();
   });
 })();
 """
@@ -815,185 +632,6 @@ const JS_SPARKLINE = raw"""
       const idx = labels.findIndex(l => L.norm(l) === ev.key);
       showAt(idx);
     });
-  });
-})();
-"""
-
-const JS_CHART = raw"""
-(() => {
-  const L = window.Ladder;
-  const KINDS = [
-    ["bars", "Bars"], ["stacked", "Stacked"], ["lines", "Lines"], ["area", "Area"],
-    ["pie", "Pie"], ["donut", "Donut"], ["scatter", "Scatter"]
-  ];
-  L.register("chart", (el, data) => {
-    if (!data || !Array.isArray(data.series)) return;
-    let kind = data.kind || "bars";
-    let labels = (data.labels || []).slice();
-    let series = data.series.map((s, i) => Object.assign({ on: true, colour: (data.colours && data.colours[i % data.colours.length]) || "#2a78d6" }, s));
-    const stage = el.querySelector(".ld-chart-stage");
-    if (!stage) return;
-    const initialSvg = stage.innerHTML;
-    let touched = false;
-
-    const bar = document.createElement("div"); bar.className = "ladder-bar";
-    if (data.title) { const st = document.createElement("strong"); st.textContent = data.title; st.style.color = "var(--ld-ink)"; bar.appendChild(st); }
-    const sel = document.createElement("select"); sel.className = "ladder-select"; sel.style.marginLeft = "auto";
-    KINDS.forEach(([k, lbl]) => { const o = document.createElement("option"); o.value = k; o.textContent = lbl; if (k === kind) o.selected = true; sel.appendChild(o); });
-    if (!KINDS.some(([k]) => k === kind)) { const o = document.createElement("option"); o.value = kind; o.textContent = kind; o.selected = true; sel.prepend(o); }
-    sel.addEventListener("change", () => { kind = sel.value; touched = true; render(); });
-    bar.appendChild(sel);
-    el.insertBefore(bar, stage);
-
-    const legend = document.createElement("div"); legend.className = "ld-legend";
-    stage.after(legend);
-    const fmt = v => (data.before || "") + (Number.isInteger(v) ? v.toLocaleString() : (Math.round(v * 100) / 100).toLocaleString()) + (data.after || "");
-    const drawLegend = () => {
-      legend.innerHTML = "";
-      if (series.length <= 1) { legend.style.display = "none"; return; }
-      legend.style.display = "flex";
-      series.forEach(s => {
-        const b = document.createElement("button"); b.type = "button"; b.className = "ld-leg-item" + (s.on ? "" : " off");
-        b.innerHTML = '<span class="ld-leg-dot" style="background:' + L.esc(s.colour) + '"></span>' + L.esc(s.name);
-        b.addEventListener("click", () => {
-          const activeCount = series.filter(x => x.on).length;
-          if (s.on && activeCount <= 1) return;
-          s.on = !s.on; touched = true; render();
-        });
-        legend.appendChild(b);
-      });
-    };
-
-    const bindMarks = () => {
-      stage.querySelectorAll("[data-tip]").forEach(m => {
-        m.addEventListener("mousemove", ev => { L.tip(m.dataset.tip, ev.clientX, ev.clientY); if (m.dataset.markKey) L.setHover(m.dataset.markKey, el); });
-        m.addEventListener("mouseleave", () => { L.hideTip(); L.setHover(null, el); });
-      });
-    };
-
-    const renderSvg = () => {
-      const active = series.filter(s => s.on);
-      const W = 720, H = 300, pad = { l: 56, r: 20, t: 18, b: 42 };
-      const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
-      const n = labels.length;
-      if (!n || !active.length) return "<p style='color:var(--ld-dim)'>No data to display.</p>";
-      let parts = [];
-      if (kind === "pie" || kind === "donut") {
-        const s0 = active[0];
-        const total = s0.values.reduce((a, b) => a + Math.max(0, Number(b) || 0), 0) || 1;
-        const cx = W / 2, cy = H / 2, R = Math.min(pw, ph) * 0.44, rIn = kind === "donut" ? R * 0.54 : 0;
-        let ang = -Math.PI / 2;
-        s0.values.forEach((raw, i) => {
-          const v = Math.max(0, Number(raw) || 0); if (!v) return;
-          const da = (v / total) * Math.PI * 2, a2 = ang + da;
-          const x1 = cx + R * Math.cos(ang), y1 = cy + R * Math.sin(ang);
-          const x2 = cx + R * Math.cos(a2), y2 = cy + R * Math.sin(a2);
-          const large = da > Math.PI ? 1 : 0;
-          let d;
-          if (rIn > 0) {
-            const ix1 = cx + rIn * Math.cos(a2), iy1 = cy + rIn * Math.sin(a2);
-            const ix2 = cx + rIn * Math.cos(ang), iy2 = cy + rIn * Math.sin(ang);
-            d = "M" + x1 + "," + y1 + " A" + R + "," + R + " 0 " + large + " 1 " + x2 + "," + y2 + " L" + ix1 + "," + iy1 + " A" + rIn + "," + rIn + " 0 " + large + " 0 " + ix2 + "," + iy2 + " Z";
-          } else {
-            d = "M" + cx + "," + cy + " L" + x1 + "," + y1 + " A" + R + "," + R + " 0 " + large + " 1 " + x2 + "," + y2 + " Z";
-          }
-          const col = (data.colours && data.colours[i % data.colours.length]) || s0.colour;
-          const pct = Math.round(v / total * 1000) / 10;
-          const tip = "<strong>" + L.esc(labels[i]) + "</strong>: " + L.esc(fmt(v)) + " (" + pct + "%)";
-          parts.push('<path d="' + d + '" fill="' + col + '" stroke="var(--ld-surface)" stroke-width="1.5" data-mark-key="' + L.esc(labels[i]) + '" data-tip="' + L.esc(tip) + '"/>');
-          ang = a2;
-        });
-        return '<svg viewBox="0 0 ' + W + ' ' + H + '">' + parts.join("") + "</svg>";
-      }
-      // Cartesian charts: bars, stacked, lines, area, scatter
-      let maxV = 0, minV = 0;
-      if (kind === "stacked") {
-        for (let i = 0; i < n; i++) {
-          const sum = active.reduce((a, s) => a + Math.max(0, Number(s.values[i]) || 0), 0);
-          if (sum > maxV) maxV = sum;
-        }
-      } else {
-        active.forEach(s => s.values.forEach(v => { const x = Number(v); if (Number.isFinite(x)) { if (x > maxV) maxV = x; if (x < minV) minV = x; } }));
-      }
-      if (maxV === minV) maxV = minV + 1;
-      const yOf = v => pad.t + ph * (1 - (v - minV) / (maxV - minV));
-      const y0 = yOf(Math.max(minV, 0));
-      for (let g = 0; g <= 4; g++) {
-        const val = minV + (maxV - minV) * (g / 4), yy = yOf(val);
-        parts.push('<line x1="' + pad.l + '" y1="' + yy + '" x2="' + (W - pad.r) + '" y2="' + yy + '" stroke="var(--ld-line)" stroke-dasharray="2 3"/>');
-        parts.push('<text x="' + (pad.l - 8) + '" y="' + (yy + 4) + '" text-anchor="end" font-size="11" fill="var(--ld-dim)">' + L.esc(fmt(val)) + "</text>");
-      }
-      const step = pw / n;
-      labels.forEach((lbl, i) => {
-        if (n > 14 && i % Math.ceil(n / 12) !== 0) return;
-        const xx = pad.l + step * (i + 0.5);
-        parts.push('<text x="' + xx + '" y="' + (H - 12) + '" text-anchor="middle" font-size="11" fill="var(--ld-dim)">' + L.esc(lbl.slice(0, 14)) + "</text>");
-      });
-      if (kind === "bars" || kind === "stacked") {
-        const gw = step * 0.72, bw = kind === "stacked" ? gw : gw / active.length;
-        for (let i = 0; i < n; i++) {
-          let stackY = 0;
-          active.forEach((s, si) => {
-            const v = Number(s.values[i]); if (!Number.isFinite(v)) return;
-            const bx = pad.l + step * i + (step - gw) / 2 + (kind === "stacked" ? 0 : si * bw);
-            const top = kind === "stacked" ? yOf(stackY + Math.max(0, v)) : yOf(Math.max(0, v));
-            const bot = kind === "stacked" ? yOf(stackY) : yOf(Math.min(0, v));
-            if (kind === "stacked") stackY += Math.max(0, v);
-            const h = Math.max(1, Math.abs(bot - top));
-            const tip = "<strong>" + L.esc(labels[i]) + "</strong> · " + L.esc(s.name) + ": " + L.esc(fmt(v));
-            parts.push('<rect x="' + bx + '" y="' + Math.min(top, bot) + '" width="' + Math.max(2, bw - 2) + '" height="' + h + '" rx="3" fill="' + s.colour + '" data-mark-key="' + L.esc(labels[i]) + '" data-tip="' + L.esc(tip) + '"/>');
-          });
-        }
-      } else {
-        active.forEach(s => {
-          const pts = [];
-          s.values.forEach((raw, i) => {
-            const v = Number(raw); if (!Number.isFinite(v)) return;
-            pts.push([pad.l + step * (i + 0.5), yOf(v), v, i]);
-          });
-          if (kind === "area" && pts.length > 1) {
-            const d = "M" + pts[0][0] + "," + y0 + " " + pts.map(p => "L" + p[0] + "," + p[1]).join(" ") + " L" + pts[pts.length - 1][0] + "," + y0 + " Z";
-            parts.push('<path d="' + d + '" fill="' + s.colour + '" fill-opacity="0.18"/>');
-          }
-          if ((kind === "lines" || kind === "area") && pts.length > 1) {
-            parts.push('<polyline fill="none" stroke="' + s.colour + '" stroke-width="2.2" points="' + pts.map(p => p[0] + "," + p[1]).join(" ") + '"/>');
-          }
-          pts.forEach(([x, y, v, i]) => {
-            const tip = "<strong>" + L.esc(labels[i]) + "</strong> · " + L.esc(s.name) + ": " + L.esc(fmt(v));
-            parts.push('<circle cx="' + x + '" cy="' + y + '" r="' + (kind === "scatter" ? 5 : 4) + '" fill="' + s.colour + '" stroke="var(--ld-surface)" stroke-width="1.5" data-mark-key="' + L.esc(labels[i]) + '" data-tip="' + L.esc(tip) + '"/>');
-          });
-        });
-      }
-      return '<svg viewBox="0 0 ' + W + ' ' + H + '">' + parts.join("") + "</svg>";
-    };
-
-    const render = () => {
-      drawLegend();
-      if (touched) stage.innerHTML = renderSvg();
-      else {
-        // Attach tooltips even on the initial server-rendered SVG by switching to interactive SVG on first hover/interact if needed
-        stage.innerHTML = renderSvg();
-      }
-      bindMarks();
-    };
-    // Keep server-rendered SVG for exotic kinds (heatmap/waffle/slope/sparkline/treemap) until user switches kind
-    if (["bars", "stacked", "lines", "area", "pie", "donut", "scatter"].includes(kind)) render();
-    else { drawLegend(); stage.innerHTML = initialSvg; }
-
-    // Subscribe to upstream table updates (e.g., from forms or spreadsheets)
-    if (data.source) {
-      L.on("table", ev => {
-        if (ev.key !== L.norm(data.source) || !Array.isArray(ev.rows) || ev.rows.length < 2) return;
-        const head = ev.rows[0], body = ev.rows.slice(1);
-        labels = body.map(r => String(r[0] ?? ""));
-        series.forEach(s => {
-          const ci = head.findIndex(h => L.norm(h) === L.norm(s.name));
-          if (ci >= 0) s.values = body.map(r => parseFloat(String(r[ci] ?? "").replace(/[^0-9eE.+-]/g, "")) || 0);
-        });
-        touched = true;
-        render();
-      });
-    }
   });
 })();
 """
@@ -1148,129 +786,25 @@ const JS_CALENDAR = raw"""
 })();
 """
 
+# The schedule stays as the page drew it. A tick in a to-do box turns its task's bar, and "Today" moves to the day that it is.
 const JS_SCHEDULE = raw"""
 (() => {
   const L = window.Ladder;
-  const parseIso = s => { const p = s.split("-").map(Number); return new Date(p[0], p[1] - 1, p[2]); };
-  const addWorkDays = (d, n) => {
-    const out = new Date(d); let left = Math.max(0, n - 1);
-    while (out.getDay() === 0 || out.getDay() === 6) out.setDate(out.getDate() + 1);
-    while (left > 0) { out.setDate(out.getDate() + 1); if (out.getDay() !== 0 && out.getDay() !== 6) left--; }
-    return out;
-  };
-  const nextWorkDay = d => { const o = new Date(d); o.setDate(o.getDate() + 1); while (o.getDay() === 0 || o.getDay() === 6) o.setDate(o.getDate() + 1); return o; };
-  const fmtShort = d => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-  const dayDiff = (a, b) => Math.round((b - a) / 86400000);
-
-  L.register("schedule", (el, data) => {
-    if (!data || !Array.isArray(data.tasks) || !data.tasks.length) return;
-    const tasks = data.tasks.map(t => ({
-      name: t.name, start: parseIso(t.start), finish: parseIso(t.finish),
-      days: t.days || 1, after: t.after || [], done: !!t.done
-    }));
-    const fallbackTbl = el.querySelector("table");
-    if (fallbackTbl) fallbackTbl.classList.add("ld-sched-tbl", "hidden");
-    let showTable = false, activeDay = null;
-
-    const bar = document.createElement("div"); bar.className = "ladder-bar";
-    const lbl = document.createElement("strong"); lbl.textContent = "Schedule"; lbl.style.color = "var(--ld-ink)";
-    const hint = document.createElement("span"); hint.textContent = "Drag right edge of a bar to resize";
-    const toggle = document.createElement("button"); toggle.className = "ladder-btn"; toggle.type = "button"; toggle.textContent = "Table"; toggle.style.marginLeft = "auto";
-    bar.append(lbl, hint, toggle);
-    const wrap = document.createElement("div"); wrap.className = "ld-gantt-wrap";
-    el.insertBefore(bar, fallbackTbl);
-    el.insertBefore(wrap, fallbackTbl);
-    toggle.addEventListener("click", () => {
-      showTable = !showTable;
-      toggle.classList.toggle("on", showTable);
-      wrap.style.display = showTable ? "none" : "";
-      if (fallbackTbl) fallbackTbl.classList.toggle("hidden", !showTable);
-    });
-
-    const reflow = () => {
-      tasks.forEach(t => {
-        if (t.after.length) {
-          let latest = null;
-          t.after.forEach(j => { const p = tasks[j]; if (p && (!latest || p.finish > latest)) latest = p.finish; });
-          if (latest) t.start = nextWorkDay(latest);
-        }
-        t.finish = addWorkDays(t.start, t.days);
-      });
-    };
-
-    const render = () => {
-      const minD = new Date(Math.min(...tasks.map(t => t.start.getTime())));
-      const maxD = new Date(Math.max(...tasks.map(t => t.finish.getTime())));
-      const span = Math.max(7, dayDiff(minD, maxD) + 3);
-      const nameW = 185, dayW = 28, rowH = 30, topH = 26;
-      const W = nameW + span * dayW + 16, H = topH + tasks.length * rowH + 10;
-      const xOf = d => nameW + dayDiff(minD, d) * dayW;
-      let parts = [];
-      for (let i = 0; i <= span; i++) {
-        const d = new Date(minD); d.setDate(d.getDate() + i);
-        const x = nameW + i * dayW;
-        if (d.getDay() === 0 || d.getDay() === 6) parts.push('<rect x="' + x + '" y="' + topH + '" width="' + dayW + '" height="' + (H - topH) + '" fill="var(--ld-block)" fill-opacity="0.65"/>');
-        parts.push('<line x1="' + x + '" y1="' + topH + '" x2="' + x + '" y2="' + H + '" stroke="var(--ld-line)" stroke-opacity="0.5"/>');
-        if (i % 2 === 0) parts.push('<text x="' + (x + 4) + '" y="17" font-size="10.5" fill="var(--ld-dim)">' + d.getDate() + " " + d.toLocaleDateString(undefined, { month: "short" }) + "</text>");
-      }
-      if (activeDay) {
-        const ax = xOf(parseIso(activeDay));
-        if (ax >= nameW && ax <= W) parts.push('<line x1="' + ax + '" y1="' + topH + '" x2="' + ax + '" y2="' + H + '" stroke="var(--ld-bad)" stroke-width="1.8" stroke-dasharray="3 3"/>');
-      }
-      // Dependency arrows
-      tasks.forEach((t, i) => {
-        t.after.forEach(j => {
-          const p = tasks[j]; if (!p) return;
-          const x1 = xOf(p.finish) + dayW, y1 = topH + j * rowH + rowH / 2;
-          const x2 = xOf(t.start), y2 = topH + i * rowH + rowH / 2;
-          const mx = x1 + 8;
-          parts.push('<path d="M' + x1 + "," + y1 + " L" + mx + "," + y1 + " L" + mx + "," + y2 + " L" + x2 + "," + y2 + '" fill="none" stroke="var(--ld-faint)" stroke-width="1.3"/>');
-        });
-      });
-      tasks.forEach((t, i) => {
-        const y = topH + i * rowH;
-        const bx = xOf(t.start), bw = Math.max(dayW, (dayDiff(t.start, t.finish) + 1) * dayW);
-        const fill = t.done ? "#8a9a86" : "#9c5626";
-        const tip = "<strong>" + L.esc(t.name) + "</strong><br>" + fmtShort(t.start) + " – " + fmtShort(t.finish) + " (" + t.days + (t.days === 1 ? " day" : " days") + ")";
-        parts.push('<text class="ld-task-lbl" data-idx="' + i + '" x="8" y="' + (y + 19) + '" font-size="12" fill="var(--ld-ink)" style="cursor:pointer" data-mark-key="' + L.esc(t.name) + '">' + (t.done ? "✓ " : "○ ") + L.esc(t.name.slice(0, 24)) + "</text>");
-        parts.push('<rect class="ld-bar" data-idx="' + i + '" x="' + bx + '" y="' + (y + 5) + '" width="' + bw + '" height="20" rx="5" fill="' + fill + '" fill-opacity="' + (t.done ? 0.6 : 0.88) + '" data-mark-key="' + L.esc(t.name) + '" data-tip="' + L.esc(tip) + '" style="cursor:pointer"/>');
-        parts.push('<rect class="ld-bar-edge" data-idx="' + i + '" x="' + (bx + bw - 6) + '" y="' + (y + 5) + '" width="8" height="20" fill="transparent"/>');
-      });
-      wrap.innerHTML = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '">' + parts.join("") + "</svg>";
-      wrap.querySelectorAll(".ld-bar").forEach(r => {
-        const idx = parseInt(r.dataset.idx, 10);
-        r.addEventListener("mousemove", ev => { L.tip(r.dataset.tip, ev.clientX, ev.clientY); L.setHover(tasks[idx].name, el); });
-        r.addEventListener("mouseleave", () => { L.hideTip(); L.setHover(null, el); });
-        r.addEventListener("click", () => { tasks[idx].done = !tasks[idx].done; L.setTodo(tasks[idx].name, { done: tasks[idx].done }, el); render(); });
-      });
-      wrap.querySelectorAll(".ld-task-lbl").forEach(lb => {
-        const idx = parseInt(lb.dataset.idx, 10);
-        lb.addEventListener("click", () => { tasks[idx].done = !tasks[idx].done; L.setTodo(tasks[idx].name, { done: tasks[idx].done }, el); render(); });
-      });
-      wrap.querySelectorAll(".ld-bar-edge").forEach(edge => {
-        const idx = parseInt(edge.dataset.idx, 10);
-        edge.addEventListener("pointerdown", ev => {
-          ev.preventDefault(); ev.stopPropagation();
-          const startX = ev.clientX, startDays = tasks[idx].days;
-          const move = e2 => {
-            const delta = Math.round((e2.clientX - startX) / dayW);
-            const nd = Math.max(1, startDays + delta);
-            if (nd !== tasks[idx].days) { tasks[idx].days = nd; reflow(); render(); }
-          };
-          const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-          window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
-        });
-      });
-    };
+  const days = s => { const p = s.split("-").map(Number); return Math.round(Date.UTC(p[0], p[1] - 1, p[2]) / 86400000); };
+  const boot = () => document.querySelectorAll(".ld-schedule").forEach(el => {
+    const svg = el.querySelector(".ld-sch-days svg"), mark = svg && svg.querySelector(".today[data-today]");
+    if (mark) {
+      const now = new Date(), today = Math.round(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+      const by = (today - days(mark.dataset.today)) * parseFloat(svg.dataset.day);
+      const x = (days(mark.dataset.today) - days(svg.dataset.zero) - parseFloat(svg.dataset.at) + 0.5) * parseFloat(svg.dataset.day) + by;
+      if (by !== 0) { mark.setAttribute("transform", "translate(" + by + " 0)"); mark.setAttribute("display", x >= 0 && x <= svg.viewBox.baseVal.width ? "inline" : "none"); }
+    }
     L.on("todo", ev => {
-      if (ev.source === el) return;
-      let ch = false;
-      tasks.forEach(t => { if (L.norm(t.name) === ev.key && typeof ev.state.done === "boolean" && t.done !== ev.state.done) { t.done = ev.state.done; ch = true; } });
-      if (ch) render();
+      if (typeof ev.state.done !== "boolean") return;
+      el.querySelectorAll("[data-todo]").forEach(part => { if (L.norm(part.dataset.todo) === ev.key) part.classList.toggle("done", ev.state.done); });
     });
-    L.on("day", ev => { activeDay = ev.day; render(); });
-    render();
   });
+  document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", boot) : boot();
 })();
 """
 
@@ -1391,14 +925,11 @@ const DATA_CSS = Dict{Symbol,String}(
 
 const DATA_JS = Dict{Symbol,String}(
   :formula => JS_FORMULA,
-  :sheet => JS_SHEET,
   :spreadsheet => JS_SPREADSHEET,
-  :sum => JS_SUM,
   :table => JS_TABLE,
   :form => JS_FORM,
   :save => JS_SAVE,
   :sparkline => JS_SPARKLINE,
-  :chart => JS_CHART,
   :board => JS_BOARD,
   :calendar => JS_CALENDAR,
   :schedule => JS_SCHEDULE,

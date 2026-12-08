@@ -14,7 +14,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor placed! with_clip Icon click_starts! click_ends!
 @use "../files/pictures" picture
 @use "../html" escape
-@use "../html_runtime" wrap_live
+@use "../html_runtime" need!
 @use "../markdown" Kind tablecells
 @use "./sheet" folded
 @use "github.com/jkroso/Units.jl" => Units
@@ -1254,25 +1254,35 @@ draw_unit(ctx, m, x, y, colour, surface) = begin
   end
 end
 
-"The chart as HTML: its title, fallback SVG, and live interactive chart payload"
+"The colour `over`, as strong as `share` says, on `under`: one colour that a page of HTML can name"
+blend(over, under, share) = begin
+  a, b = RGB{Float64}(over), RGB{Float64}(under)
+  RGB(b.r + (a.r - b.r) * share, b.g + (a.g - b.g) * share, b.b + (a.b - b.b) * share)
+end
+
+"""
+The chart as HTML: the card that the editor draws, with the chart's title in
+its bar and the chart as a picture, drawn from the same marks and in the
+theme's colours. A bar, a dot, a slice or a square says its number while the
+mouse is on it, in the words that the editor's tooltip has.
+"""
 chart_html(e, v::ChartView) = begin
   d = shown!(v)
   isempty(d.problem) || return nothing
-  wide = 720.0
+  # As wide as the page's text gets, whatever the width of the window is now. The card has a line of 1px down each side.
+  wide = num(e.widest) - 2
   tall = v.spec.kind == :heatmap ? Charts.heat_tall(d, wide, chart_measure) : v.spec.kind == :sparkline ? Charts.spark_tall(d, wide) : num(plot_height(v))
   paint = Charts.paint(v.spec, d, v.spec.kind)
-  cols = css_colour.(SERIES_LIGHT)
-  picture = Charts.svg(Charts.plot(d, v.spec.kind, wide, tall, chart_measure; painted=keys(paint)), wide, tall, colours=cols,
-                       ink="#2b2622", dim="#6b6259", line="#e6e0d0", surface="#fdfcf9", family="-apple-system, Helvetica, sans-serif",
-                       paint=paint)
-  title = isempty(v.spec.title) ? "" : "<p><strong>$(escape(v.spec.title))</strong></p>\n"
-  stage = "<div class=\"diagram ld-chart-stage\">\n$title$picture\n</div>"
-  src = isempty(v.spec.from) ? "" : String(strip(first(split(v.spec.from, ','))))
-  sdata = [Dict("name" => s.name, "values" => [val === nothing ? nothing : val for val in s.values],
-                "colour" => cols[mod1(i, length(cols))]) for (i, s) in enumerate(d.series)]
-  wrap_live("chart", stage, Dict("kind" => string(v.spec.kind), "title" => v.spec.title,
-                                 "labels" => d.labels, "series" => sdata, "colours" => collect(cols),
-                                 "before" => d.before, "after" => d.after, "source" => src))
+  surface = takeoff_back()
+  numbered(m) = m.kind in (:tile, :arc, :ridge, :violin, :box) ? !isempty(m.text) : m.kind in (:bar, :dot, :slice, :unit, :cell) && m.label > 0 && m.series > 0
+  tip(m) = numbered(m) ? (try Charts.said(d, m) catch; "" end) : ""
+  picture = Charts.svg(Charts.plot(d, v.spec.kind, wide, tall, chart_measure; painted=keys(paint)), wide, tall, colours=css_colour.(series_colours()),
+                       ink=css_colour(colours.ink), dim=css_colour(colours.dim), line=css_colour(blend(colours.ink, surface, 0.08)),
+                       strong=css_colour(blend(colours.ink, surface, 0.3)), surface=css_colour(surface),
+                       family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif", paint=paint, tip=tip)
+  bar = isempty(v.spec.title) ? "" : "<div class=\"ld-block-bar\">$(escape(v.spec.title))</div>\n"
+  need!(:chart)
+  "<div class=\"ld-block ld-chart\">\n$bar$picture\n</div>"
 end
 
 BLOCKS[CHART] = ChartView

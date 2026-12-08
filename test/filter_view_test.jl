@@ -126,7 +126,7 @@ end
   @test K.filter_shown!(view(5)).data.problem == "Ladder can't find the file nowhere.json."
   @test K.filter_shown!(view(6)).data.problem == "The file has nothing at “data.nothing”."
   html = K.page_html(e)
-  @test occursin("<caption>orders.json: 3 of 5 rows, where total &gt; 100</caption>", html) && occursin("<td>Cy</td>", html)
+  @test occursin("<span>orders.json</span><span class=\"ld-note\">3 of 5 rows, where total &gt; 100</span></div>", html) && occursin("<td>Cy</td>", html)
   @test occursin("Ladder can&#39;t find the file nowhere.json.", html) || occursin("Ladder can't find the file nowhere.json.", html)
   show_filter(2)
   shot("filter-big.png")

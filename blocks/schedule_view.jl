@@ -25,7 +25,8 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor MouseScroll Pinch with_clip onpinch TextInput Icon click_starts! click_ends!
 @use "../files/transcribe" finished
 @use "../html" escape
-@use "../html_runtime" wrap_live
+@use "../html_runtime" need!
+@use "../html_icons" icon_svg
 @use "../markdown" words
 @use "./sheet" parts
 @use "./schedule" => Schedules
@@ -971,19 +972,171 @@ cursor(::ScheduleView) = :arrow
 onkey(v::ScheduleView, ::KeyPress{Keys.mouse_left}) = (focus(chart(v)); handled)
 onmouse(v::ScheduleView, ::MouseMove) = held(v, Keys.mouse_left) ? handled : nothing
 
-"The `schedule` code block as HTML: semantic task table plus interactive SVG Gantt timeline"
-block_html(e, v::ScheduleView) = begin
-  tasks = Schedules.plan!(Schedules.schedule(v.lines), page_todos(e))
-  isempty(tasks) && return nothing
-  rows = map(tasks) do task
-    cells = [task.todo.name, Schedules.short(task.start), Schedules.short(task.finish), Schedules.days_text(task.days),
-             join((tasks[j].todo.name for j in task.after), ", ")]
-    "<tr>" * join("<td>$(escape(c))</td>" for c in cells) * "</tr>"
+"A number as SVG writes it: with one digit after the point, and none for a whole number"
+svg_num(x::Real) = (r = round(Float64(x), digits=1); r == round(r) ? string(round(Int, r)) : string(r))
+
+"The corners `ps` of an arrow as the `d` of an SVG path, each corner a little round, and the three corners of its head"
+arrow_path(ps) = begin
+  out = IOBuffer()
+  print(out, "M", svg_num(ps[1][1]), " ", svg_num(ps[1][2]))
+  for k in 2:length(ps)-1
+    before, corner, after = ps[k-1], ps[k], ps[k+1]
+    d1, d2 = hypot((corner .- before)...), hypot((after .- corner)...)
+    r = min(4.0, d1 / 2, d2 / 2)
+    a = corner .+ (before .- corner) .* (r / max(d1, 1e-6))
+    b = corner .+ (after .- corner) .* (r / max(d2, 1e-6))
+    print(out, "L", svg_num(a[1]), " ", svg_num(a[2]), "Q", svg_num(corner[1]), " ", svg_num(corner[2]), " ", svg_num(b[1]), " ", svg_num(b[2]))
   end
-  tbl = "<table>\n<tr><th>Task</th><th>Starts</th><th>Ends</th><th>Takes</th><th>After</th></tr>\n" * join(rows, "\n") * "\n</table>"
-  tdata = [Dict("name" => t.todo.name, "start" => string(t.start), "finish" => string(t.finish),
-                "days" => t.days, "after" => [j - 1 for j in t.after], "done" => t.todo.done) for t in tasks]
-  wrap_live("schedule", tbl, Dict("tasks" => tdata))
+  tip, from = ps[end], ps[end-1]
+  along = (tip .- from) ./ max(hypot((tip .- from)...), 1e-6)
+  base = tip .- along .* 5.5
+  print(out, "L", svg_num(base[1]), " ", svg_num(base[2]))
+  across = (-along[2], along[1]) .* 3.4
+  String(take!(out)), join((svg_num(p[1]) * "," * svg_num(p[2]) for p in (tip, base .+ across, base .- across)), " ")
+end
+
+"""
+The days and the bars of a schedule as SVG, as `draw_days`, `draw_bars` and
+`draw_links` draw them in `v.box`. `todo` gives what the page's HTML calls the
+to-do item of a task, so that a tick in its box can turn the bar. The colours
+are the page's, by the classes of `CSS_SCHEDULE`.
+"""
+days_svg(e, v::ScheduleView, todo) = begin
+  left, top, wide, tall = v.box
+  z = v.zoom
+  rows = top + DATES_H
+  out = IOBuffer()
+  n = svg_num
+  print(out, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"", n(wide), "\" height=\"", n(tall), "\" viewBox=\"0 0 ", n(wide), " ", n(tall),
+        "\" role=\"img\" aria-label=\"The days of each task\" data-at=\"", v.at, "\" data-day=\"", z, "\" data-zero=\"", DAY_ZERO, "\">\n")
+  each_day, each_week = z >= 20, 7z >= 46
+  for k in floor(Int, v.at):ceil(Int, v.at + wide / z)
+    d = numday(k)
+    x = day_x(v, k)
+    off = !Schedules.works(d, v.data.weekends)
+    off && print(out, "<rect class=\"off\" x=\"", n(x), "\" y=\"", n(rows), "\" width=\"", n(z), "\" height=\"", n(tall - DATES_H), "\"/>")
+    month, monday = Dates.day(d) == 1, Dates.dayofweek(d) == 1
+    if month
+      print(out, "<line class=\"month\" x1=\"", n(x), "\" y1=\"", n(top + 4), "\" x2=\"", n(x), "\" y2=\"", n(top + tall), "\"/>")
+    elseif each_day || (monday && each_week)
+      print(out, "<line class=\"", monday ? "week" : "day", "\" x1=\"", n(x), "\" y1=\"", n(rows), "\" x2=\"", n(x), "\" y2=\"", n(top + tall), "\"/>")
+    end
+    if each_day
+      print(out, "<text class=\"", off ? "num rest" : "num", "\" x=\"", n(x + z / 2), "\" y=\"", n(top + 37), "\" text-anchor=\"middle\">", Dates.day(d), "</text>")
+    elseif monday && each_week
+      print(out, "<text class=\"num\" x=\"", n(x + 5), "\" y=\"", n(top + 37), "\">", Dates.day(d), " ", Dates.monthabbr(d), "</text>")
+    end
+    print(out, "\n")
+  end
+  other = another_day(e)
+  at = other ? page_day(e) : Dates.today()
+  pill_text = other ? "$(Dates.day(at)) $(Dates.monthabbr(at))" : "Today"
+  now = day_x(v, daynum(at)) + z / 2
+  pill = num(measure(Face(SANS, "Semibold", 10.5px, colours.bg, false), pill_text)) + 12
+  shows = left <= now <= left + wide
+  bold = Face(SANS, "Medium", 12px, colours.ink, false)
+  month = Dates.firstdayofmonth(numday(v.at))
+  while day_x(v, daynum(month)) < left + wide
+    next = month + Dates.Month(1)
+    words = "$(Dates.monthname(month)) $(Dates.year(month))"
+    long = num(measure(bold, words))
+    x = max(left + 8, day_x(v, daynum(month)) + 6)
+    shows && x < now + pill / 2 + 6 && x + long > now - pill / 2 - 6 && (x = now + pill / 2 + 8)
+    print(out, "<text class=\"name\" x=\"", n(min(x, day_x(v, daynum(next)) - long - 8)), "\" y=\"", n(top + 18), "\">", escape(words), "</text>\n")
+    month = next
+  end
+  print(out, "<line class=\"top\" x1=\"", n(left), "\" y1=\"", n(rows), "\" x2=\"", n(left + wide), "\" y2=\"", n(rows), "\"/>")
+  for i in 1:length(v.tasks)
+    y = rows + i * TASK_H
+    print(out, "<line class=\"row\" x1=\"", n(left), "\" y1=\"", n(y), "\" x2=\"", n(left + wide), "\" y2=\"", n(y), "\"/>")
+  end
+  # Today's line and name are in one group. On a later day, the page's script moves the group to that day.
+  print(out, "\n<g class=\"today\"", shows ? "" : " display=\"none\"", other ? "" : " data-today=\"$(Dates.today())\"", ">",
+        "<line x1=\"", n(now), "\" y1=\"", n(rows), "\" x2=\"", n(now), "\" y2=\"", n(top + tall), "\"/>",
+        "<rect x=\"", n(now - pill / 2), "\" y=\"", n(top + 6), "\" width=\"", n(pill), "\" height=\"16\" rx=\"4\"/>",
+        "<text x=\"", n(now), "\" y=\"", n(top + 17.5), "\" text-anchor=\"middle\">", pill_text, "</text></g>\n")
+  # The arrows, from each task to each task that waits for it
+  link(ps) = begin
+    line, head = arrow_path(ps)
+    print(out, "<path class=\"link\" d=\"", line, "\"/><polygon class=\"head\" points=\"", head, "\"/>\n")
+  end
+  for (a, r, b, k) in Schedules.links(v.tasks)
+    ps = link_points(v, a, Schedules.bar_of(v.tasks[a], r), b, k)
+    ps === nothing || link(ps)
+  end
+  for (i, t) in enumerate(v.tasks)
+    Schedules.repeats(t.todo) === nothing && continue
+    bars = row_bars(v, i)
+    for k in 1:length(bars)-1
+      x, y, w, h = bars[k]
+      nx = bars[k+1][1]
+      (nx < left || x > left + wide) && continue
+      mid = y + h / 2
+      nx - (x + w) >= 10 ? link([(x + w + 1, mid), (nx - 1, mid)]) :
+      nx - (x + w) >= 4 && print(out, "<path class=\"link\" d=\"M", n(x + w), " ", n(mid), "L", n(nx), " ", n(mid), "\"/>\n")
+    end
+  end
+  # The bars. A bar that's done has a tick. A bar with the room says how many days it is.
+  face = Face(SANS, "Medium", 10.5px, colours.accent, false)
+  bar(x, y, w, h, t, done, first, words) = begin
+    says = "$(t.days)d"
+    long = num(measure(face, says))
+    fits(inset) = long + inset + 5 <= w
+    print(out, "<g class=\"bar", done ? " done" : "", "\"", first ? " data-todo=\"$(escape(todo(t)))\"" : "", " data-tip=\"", escape(words), "\">",
+          "<rect x=\"", n(x), "\" y=\"", n(y), "\" width=\"", n(w), "\" height=\"", n(h), "\" rx=\"5\"/>")
+    w >= 18 && print(out, "<path class=\"tick\" d=\"M", n(x + 5.5), " ", n(y + h / 2 + 0.5), "L", n(x + 8.5), " ", n(y + h / 2 + 3.5), "L", n(x + 13.5), " ", n(y + h / 2 - 3.5), "\"/>")
+    # The days go after the tick. A bar with no room for both shows the tick alone.
+    fits(6.0) && print(out, "<text class=\"", fits(18.0) ? "days" : "days tight", "\" x=\"", n(x + 6), "\" y=\"", n(y + h / 2 + 3.8), "\">", says, "</text>")
+    print(out, "</g>\n")
+  end
+  for (i, t) in enumerate(v.tasks)
+    for (a, z) in task_runs(v, i)
+      x, y, w, h = bar_box(v, i, a, z)
+      x + w < left || bar(x, y, w, h, t, run_done(e, a, z, false), false, "“$(t.todo.name)” on $(Schedules.short(a))")
+    end
+    x, y, w, h = task_bar(v, i)
+    (x + w < left || x > left + wide) && continue
+    bar(x, y, w, h, t, run_done(e, t.start, t.finish, t.todo.done), true, t.todo.name * "\n" * task_words(t))
+  end
+  print(out, "</svg>")
+  String(take!(out))
+end
+
+"""
+The `schedule` code block as HTML, as the editor shows it when it shows every
+task: the bar that says when the work starts, the names of the tasks, and the
+days with a bar for each task and an arrow to each task that waits for another.
+"""
+block_html(e, v::ScheduleView) = begin
+  ts = tasks!(v)
+  isempty(ts) && return nothing
+  b = e.buf
+  ks = kinds(b)
+  # What the page's HTML calls a task's to-do item: the words of its line, with their marks
+  todo(t) = 1 <= t.todo.line <= length(b.lines) ? String(strip(chop(b.lines[t.todo.line], head=ks[t.todo.line].prefix, tail=0))) : t.todo.name
+  wide = num(e.widest) - 2   # as wide as the page's text gets, less the card's line of 1px down each side
+  names = min(num(NAMES_W), round(wide * 0.36))
+  # The days are drawn as they are in the page when the schedule shows every task. The view is left as it was.
+  was = (v.box, v.zoom, v.at, v.full)
+  v.box, v.full = (0.0, 0.0, wide - names, DATES_H + TASK_H * length(ts)), false
+  picture = try
+    fit!(v)
+    days_svg(e, v, todo)
+  finally
+    v.box, v.zoom, v.at, v.full = was
+  end
+  rows = map(ts) do t
+    done = finished(e, t)
+    indent = 12 + 14 * min(t.todo.level ÷ 2, 4)
+    "<div class=\"ld-sch-task$(done ? " done" : "")\" data-todo=\"$(escape(todo(t)))\" style=\"padding-left: $(indent)px\" title=\"$(escape(t.todo.name))\">" *
+    "$(icon_svg("check", 14))<span>$(escape(t.todo.name))</span></div>"
+  end
+  need!(:schedule)
+  "<div class=\"ld-block ld-schedule\">\n" *
+  "<div class=\"ld-block-bar\">$(icon_svg("calendar-event", 14))<span>Starts $(escape(Schedules.long(Schedules.origin(v.data))))</span>" *
+  "<span class=\"ld-rule\"></span><span>$(v.data.weekends ? "Every day" : "Weekdays")</span></div>\n" *
+  "<div class=\"ld-sch-body\">\n<div class=\"ld-sch-names\" style=\"width: $(svg_num(names))px\"><div class=\"ld-sch-head\">Task</div>\n" * join(rows, "\n") * "\n</div>\n" *
+  "<div class=\"ld-sch-days\">$picture</div>\n</div>\n</div>"
 end
 
 BLOCKS[SCHEDULE] = ScheduleView

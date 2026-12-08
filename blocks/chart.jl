@@ -2806,18 +2806,20 @@ end
 The marks of a chart as an SVG picture. `colours` holds the chart's colours,
 which `coloured` takes darker and lighter past the last of them, and `ink`, `dim`, `line` and `surface` are the colours of
 the page's text, its quiet text, its lines and the page itself, each as CSS
-writes a colour. `paint` holds the colours of a `colours` line, by their places: see `paint`.
+writes a colour. `strong` is the colour of the line of 0. `paint` holds the colours of a `colours` line, by their
+places: see `paint`. `tip(m)` gives the words that the mark `m` says while the mouse is on it, or "" for a mark that says nothing.
 """
-svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surface, family="sans-serif", paint=Dict{Int,String}()) = begin
+svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surface, strong=dim, family="sans-serif", paint=Dict{Int,String}(), tip=m -> "") = begin
+  page = IOBuffer()
   out = IOBuffer()
   c = coord
   through(points) = join(("$(c(x)),$(c(y))" for (x, y) in points), " ")
-  println(out, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $(c(wide)) $(c(tall))\" width=\"$(c(wide))\" font-family=\"$(xml(family))\" role=\"img\">")
+  println(page, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $(c(wide)) $(c(tall))\" width=\"$(c(wide))\" font-family=\"$(xml(family))\" role=\"img\">")
   own = Dict(k => w for (k, w) in ((k, css_paint(w, colours)) for (k, w) in paint) if w !== nothing)
   for m in marks
     colour = m.colour == 0 ? dim : get(() -> coloured(colours, m.colour), own, m.colour)
     if m.kind == :rule
-      println(out, "<line x1=\"$(c(m.at[1]))\" y1=\"$(c(m.at[2]))\" x2=\"$(c(m.at[3]))\" y2=\"$(c(m.at[4]))\" stroke=\"$(m.style == :strong ? dim : line)\" stroke-width=\"1\"/>")
+      println(out, "<line x1=\"$(c(m.at[1]))\" y1=\"$(c(m.at[2]))\" x2=\"$(c(m.at[3]))\" y2=\"$(c(m.at[4]))\" stroke=\"$(m.style == :strong ? strong : line)\" stroke-width=\"1\"/>")
     elseif m.kind == :bar
       println(out, "<path d=\"$(bar_path(m))\" fill=\"$colour\"/>")
     elseif m.kind == :line
@@ -2876,7 +2878,16 @@ svg(marks::Vector{Mark}, wide::Real, tall::Real; colours, ink, dim, line, surfac
       anchor = m.style == :end ? "end" : m.style == :middle ? "middle" : "start"
       println(out, "<text x=\"$(c(m.at[1]))\" y=\"$(c(m.at[2]))\" font-size=\"$(c(m.size))\" text-anchor=\"$anchor\" fill=\"$(m.tone in (:ink, :strong) ? ink : m.tone == :surface ? surface : m.tone == :colour ? colour : dim)\"$(m.tone == :strong ? " font-weight=\"500\"" : "")>$(xml(m.text))</text>")
     end
+    drawn = String(take!(out))
+    said = isempty(drawn) ? "" : tip(m)
+    if isempty(said)
+      print(page, drawn)
+    else
+      # A mark that stands for a number is a group that says the number. A dot is small, so it has more room round it for the mouse.
+      near = m.kind == :dot ? "<circle cx=\"$(c(m.at[1]))\" cy=\"$(c(m.at[2]))\" r=\"$(c(max(m.at[3], 3.0) + 5))\" fill=\"none\" pointer-events=\"all\"/>\n" : ""
+      print(page, "<g class=\"ld-mark ld-mark-$(m.kind)\" data-tip=\"$(xml(said))\">\n", near, drawn, "</g>\n")
+    end
   end
-  print(out, "</svg>")
-  String(take!(out))
+  print(page, "</svg>")
+  String(take!(page))
 end
