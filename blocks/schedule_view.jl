@@ -40,22 +40,23 @@
 @use "../files/file_view" exports...
 @use "./live_view" exports...
 @use "./columns_view" item_under
+@use "github.com/jkroso/MiniFB.jl/skia" rounded_rectangle
 
-export TASK_H, TASK_BAR, DATES_H, DAY_MOST, DAY_LEAST, DAY_USUAL, TASK_BAR_EDGE, KNOB, KNOB_GAP,
+export TASK_H, TASK_BAR, DATES_H, DAY_MOST, DAY_LEAST, DAY_FIT, TASK_BAR_EDGE, KNOB, KNOB_GAP,
        NAMES_W, NAMES_FULL, DETAILS_H, DAY_ZERO, SCHEDULE_ICONS, ScheduleView, ChartArea, TaskName,
        TaskDetails, DayButton, schedule_input, chart, page_todos, schedule_view, replan!, tasks!,
        task_place, chart_h, save_page!, daynum, numday, day_x, x_day, bar_box, task_bar, task_runs,
        time_bar, row_bars, knob_place, knob, time_at, time_words, link_points, away, under, hot_row,
-       task_days, task_words, zoom_days!, arrow, draw_days, task_hue, run_done, draw_bar, hot_time,
+       task_days, task_words, zoom_days!, arrow, day_naming, day_name, draw_days, task_hue, run_done, draw_bar, hot_time,
        draw_bars, draw_links, zoom_x, names_w, page_schedule, todo_line, task_over, task_of,
        page_log, todo_called
 
 const TASK_H = 30.0        # px: how tall the row of a task is
 const TASK_BAR = 20.0         # and how tall its bar is
 const DATES_H = 46.0       # how tall the months and the days over the rows are
-const DAY_MOST = 60.0      # the most px to a day
+const DAY_MOST = 120.0     # the most px to a day
 const DAY_LEAST = 2.5      # and the least
-const DAY_USUAL = 34.0     # the most px to a day when a schedule shows all its tasks
+const DAY_FIT = 60.0       # the most px to a day when a schedule shows all its tasks
 const TASK_BAR_EDGE = 7.0  # px at the right end of a bar, where a drag makes the task longer or shorter
 const KNOB = 4.5           # the radius of the circle after a bar, which a link is dragged from
 const KNOB_GAP = 11.0      # from the end of a bar to the middle of that circle
@@ -381,8 +382,8 @@ task_words(t) = task_days(t) * "  ·  " * Schedules.days_text(t.days)
 Show every task: the days from the day before the first task starts to the
 day after the last one finishes. A task that repeats with a limit, like `every
 day for 3 days`, finishes with its last run. One that repeats for ever finishes
-with its first. A short schedule's days are no wider than `DAY_USUAL` in the
-page, and no wider than `DAY_MOST` when it fills the window.
+with its first. The days fill the width of the chart, but a short schedule's
+days are no wider than `DAY_FIT`.
 """
 fit!(v::ScheduleView) = begin
   ts = v.tasks
@@ -390,7 +391,7 @@ fit!(v::ScheduleView) = begin
   ends(t) = something(Schedules.last_day(t, v.data.weekends), t.finish)
   lo, hi = isempty(ts) ? (today, today + Day(13)) : (minimum(t -> t.start, ts), maximum(ends, ts))
   days = daynum(hi) - daynum(lo) + 3.5
-  v.zoom = clamp(max(v.box[3], 1.0) / days, DAY_LEAST, v.full ? DAY_MOST : DAY_USUAL)
+  v.zoom = clamp(max(v.box[3], 1.0) / days, DAY_LEAST, DAY_FIT)
   v.at = daynum(lo) - 1
   v
 end
@@ -433,13 +434,31 @@ arrow(ctx, ps, colour, wide) = begin
   trace(ctx, [tip, base .+ across, base .- across], colour, 0.6; fill=colour, closed=true)
 end
 
+"""
+How each day is named over its column, when a day is `z` px wide and its name
+is written in `face`: `:long` for Tuesday 8, `:short` for Tue 8, `:number` for 8,
+or `:none` when a day is too narrow for its number. Every day is named the same
+way, so a day takes the longer name only when the widest name fits.
+"""
+day_naming(z, face) = begin
+  z < 20 && return :none
+  fits(name) = z >= maximum(k -> num(measure(face, name(k) * " 30")), 1:7) + 8
+  fits(Dates.dayname) ? :long : fits(Dates.dayabbr) ? :short : :number
+end
+
+"The name of the day `d` over its column, as `day_naming` gave it"
+day_name(d::Date, how::Symbol) =
+  how == :long ? "$(Dates.dayname(d)) $(Dates.day(d))" :
+  how == :short ? "$(Dates.dayabbr(d)) $(Dates.day(d))" : string(Dates.day(d))
+
 "Draw the months and the days over the rows, the lines between them, the days when no work is done, and today"
 draw_days(ctx, v::ScheduleView) = begin
   left, top, wide, tall = v.box
   z = v.zoom
   rows = top + DATES_H
   small = Face(SANS, "", 11px, colours.dim, false)
-  each_day, each_week = z >= 20, 7z >= 46
+  naming = day_naming(z, small)
+  each_day, each_week = naming != :none, 7z >= 46
   for n in floor(Int, v.at):ceil(Int, v.at + wide / z)
     d = numday(n)
     x = day_x(v, n)
@@ -452,7 +471,7 @@ draw_days(ctx, v::ScheduleView) = begin
       trace(ctx, [(x, rows), (x, top + tall)], RGBA(colours.ink, monday ? 0.1 : 0.05), 1.0)
     end
     if each_day
-      words = string(Dates.day(d))
+      words = day_name(d, naming)
       face = off ? Face(small, color=colours.faint) : small
       write_ink(ctx, words, x + (z - num(measure(face, words))) / 2, top + 37, face)
     elseif monday && each_week
@@ -481,7 +500,9 @@ draw_days(ctx, v::ScheduleView) = begin
     write_ink(ctx, words, min(x, day_x(v, daynum(next)) - long - 8), top + 18, bold)
     month = next
   end
-  trace(ctx, [(left, rows), (left + wide, rows)], colours.line, 1.0)
+  # The line under the days is drawn as the border under the names' heading is: the last px over the rows, not
+  # blended, so that the two meet on the same row of the screen's pixels wherever the page is scrolled to
+  rounded_rectangle(ctx, left, rows - 1, wide, 1, 0, background=colours.line)
   for i in 1:length(v.tasks)
     y = rows + i * TASK_H
     trace(ctx, [(left, y), (left + wide, y)], RGBA(colours.line, 0.6), 1.0)
@@ -1009,7 +1030,8 @@ days_svg(e, v::ScheduleView, todo) = begin
   n = svg_num
   print(out, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"", n(wide), "\" height=\"", n(tall), "\" viewBox=\"0 0 ", n(wide), " ", n(tall),
         "\" role=\"img\" aria-label=\"The days of each task\" data-at=\"", v.at, "\" data-day=\"", z, "\" data-zero=\"", DAY_ZERO, "\">\n")
-  each_day, each_week = z >= 20, 7z >= 46
+  naming = day_naming(z, Face(SANS, "", 11px, colours.dim, false))
+  each_day, each_week = naming != :none, 7z >= 46
   for k in floor(Int, v.at):ceil(Int, v.at + wide / z)
     d = numday(k)
     x = day_x(v, k)
@@ -1022,7 +1044,7 @@ days_svg(e, v::ScheduleView, todo) = begin
       print(out, "<line class=\"", monday ? "week" : "day", "\" x1=\"", n(x), "\" y1=\"", n(rows), "\" x2=\"", n(x), "\" y2=\"", n(top + tall), "\"/>")
     end
     if each_day
-      print(out, "<text class=\"", off ? "num rest" : "num", "\" x=\"", n(x + z / 2), "\" y=\"", n(top + 37), "\" text-anchor=\"middle\">", Dates.day(d), "</text>")
+      print(out, "<text class=\"", off ? "num rest" : "num", "\" x=\"", n(x + z / 2), "\" y=\"", n(top + 37), "\" text-anchor=\"middle\">", day_name(d, naming), "</text>")
     elseif monday && each_week
       print(out, "<text class=\"num\" x=\"", n(x + 5), "\" y=\"", n(top + 37), "\">", Dates.day(d), " ", Dates.monthabbr(d), "</text>")
     end
@@ -1045,7 +1067,8 @@ days_svg(e, v::ScheduleView, todo) = begin
     print(out, "<text class=\"name\" x=\"", n(min(x, day_x(v, daynum(next)) - long - 8)), "\" y=\"", n(top + 18), "\">", escape(words), "</text>\n")
     month = next
   end
-  print(out, "<line class=\"top\" x1=\"", n(left), "\" y1=\"", n(rows), "\" x2=\"", n(left + wide), "\" y2=\"", n(rows), "\"/>")
+  # As in the editor, the line under the days is in the last px over the rows, where the names' heading has its border
+  print(out, "<line class=\"top\" x1=\"", n(left), "\" y1=\"", n(rows - 0.5), "\" x2=\"", n(left + wide), "\" y2=\"", n(rows - 0.5), "\"/>")
   for i in 1:length(v.tasks)
     y = rows + i * TASK_H
     print(out, "<line class=\"row\" x1=\"", n(left), "\" y1=\"", n(y), "\" x2=\"", n(left + wide), "\" y2=\"", n(y), "\"/>")

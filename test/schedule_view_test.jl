@@ -10,6 +10,7 @@
 @use GeometryBasics: Vec2
 @use "../main" => K
 @use "./drive" drive middle
+@use Skia
 const S = K.Schedules
 
 # 9 November 2026 is a Monday
@@ -180,7 +181,10 @@ end
   onpinch(w, 1.5); frames()
   @test v.zoom ≈ min(1.5zoom, K.DAY_MOST)
   button(:fit)
-  @test v.zoom <= K.DAY_USUAL && v.at == K.daynum(MON) - 1
+  @test v.zoom <= K.DAY_FIT && v.at == K.daynum(MON) - 1
+  # The tasks take 3 days: with a day before them and a day and a half after, they need 5.5 days.
+  # The days are as wide as that needs, up to DAY_FIT. The page once kept them to 34 px.
+  @test v.zoom ≈ min(v.box[3] / 5.5, K.DAY_FIT) && v.zoom > 34
   # Scrolling sideways moves the days. Scrolling up and down is the page's.
   was = v.at
   at(spot); onscroll(w, Vec2{px}(px(-2), px(0))); frames()
@@ -197,6 +201,51 @@ end
   onpinch(w, 1.5); frames()
   @test v.zoom > zoom && v.at ≈ first
   button(:fit)
+end
+
+@testset "the days have names when there's room" begin
+  face = K.Face(K.SANS, "", 11px, K.colours.dim, false)
+  @test K.day_naming(10, face) == :none && K.day_naming(24, face) == :number
+  @test K.day_naming(K.DAY_FIT, face) == :short && K.day_naming(K.DAY_MOST, face) == :long
+  @test K.day_name(MON, :short) == "Mon 9" && K.day_name(MON, :long) == "Monday 9" && K.day_name(MON, :number) == "9"
+  # A day's name is written only when the widest name fits in its column
+  short = K.num(K.measure(face, "Wed 30")) + 8
+  @test K.day_naming(short - 1, face) == :number && K.day_naming(short + 1, face) == :short
+  # The page's HTML names the days as the editor does
+  @test occursin(">Mon 9</text>", K.page_html(e))
+end
+
+"The colour of each pixel of the window, drawn at twice its size as a Mac's screen draws it. `pixels[x, y]` is the one at (x, y)."
+pixels() = begin
+  frames()
+  W, H = round.(Int, 2 .* K.num.(w.size))
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, W, H))
+  out = Matrix{UInt32}(undef, W, H)
+  GC.@preserve info out begin
+    surface = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+    canvas = Skia.sk_surface_get_canvas(surface)
+    Skia.sk_canvas_scale(canvas, 2f0, 2f0)
+    draw(canvas, w.size, scene(w))
+    image = Skia.sk_surface_make_image_snapshot(surface)
+    Skia.sk_image_read_pixels(image, pointer_from_objref(info), pointer(out), Csize_t(4W), Cint(0), Cint(0), Skia.SK_IMAGE_CACHING_HINT_ALLOW)
+    Skia.sk_image_unref(image)
+    Skia.sk_surface_unref(surface)
+  end
+  out
+end
+"How dark a pixel is: the sum of its red, green and blue"
+darkness(p::UInt32) = 765 - Int(p & 0xff) - Int((p >> 8) & 0xff) - Int((p >> 16) & 0xff)
+
+@testset "the line under the days meets the line under the names' heading" begin
+  px_ = pixels()
+  rows = 2 * (v.box[2] + K.DATES_H)
+  # The block's top is part way through a pixel of the screen, where a line that's blended goes soft
+  @test !isinteger(rows)
+  ys = floor(Int, rows) - 6:ceil(Int, rows) + 6
+  # The pixels down a column of the names' heading, and down a column of the days, by how much darker each is than the column's top
+  column(x) = (x = round(Int, 2x); base = darkness(px_[x, ys[1]]); [darkness(px_[x, y]) - base for y in ys])
+  names, days = column(v.box[1] - 40), column(v.box[1] + 3v.zoom + 4)
+  @test any(>(20), names) && findall(>(20), names) == findall(>(20), days)
 end
 
 @testset "a schedule that fills the window" begin
@@ -358,6 +407,8 @@ end
   K.open!(e, job); frames()
   u = K.block_view(e, K.SCHEDULE, 1)
   nov(n) = Date(2026, 11, n)
+  # Two weeks are in sight. The schedule shows only the days of the tasks' first runs when it shows every task.
+  u.zoom = u.box[3] / 15; frames()
   # Every two days from Monday 9: the run that's due on Sunday 15 is done on Monday 16
   runs = K.task_runs(u, 2)
   @test runs[1:4] == [(nov(11), nov(11)), (nov(13), nov(13)), (nov(16), nov(16)), (nov(17), nov(17))]
