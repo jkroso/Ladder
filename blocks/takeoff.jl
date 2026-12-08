@@ -23,8 +23,8 @@
 # The lines at the top say which file holds the plan, which of its pages
 # shows, and the plan's scale. `scale 2: 1:50` gives page 2 a scale of its own.
 #
-# Each measure has a line with its kind, its name, which is the words that
-# describe what it measures, and how much to add for waste. A measure that was
+# Each measure has a line with its kind and its name, which is the words that
+# describe what it measures. A measure that was
 # added from the catalogue has what names its item there, like `item 412`,
 # after its name. A measure with none is matched to an item later, in the
 # program that keeps the catalogue. `in ft²` after the kind gives the unit that its amount is in. With none, it's in pieces, metres or square
@@ -99,12 +99,11 @@ mutable struct Measure
   kind::Symbol            # :count, :length or :area
   name::String            # the words that describe what it measures
   item::String            # what names its item in the catalogue, like "item 412", or "" for a measure that's matched to an item later
-  extra::Float64          # the share added for waste: 0.1 adds 10%
   shapes::Vector{Shape}
   unit::String            # the unit that its amount is in, like "mm", or "" for its kind's own
 end
 
-Measure(kind::Symbol, name::AbstractString="") = Measure(kind, String(name), "", 0.0, Shape[], "")
+Measure(kind::Symbol, name::AbstractString="") = Measure(kind, String(name), "", Shape[], "")
 
 "The unit that `m`'s amount is in, as Centient names it"
 unit(m::Measure) = isempty(m.unit) ? own_unit(m.kind) : m.unit
@@ -149,11 +148,8 @@ points(text::AbstractString) = begin
   out
 end
 
-"The share that `text` adds, like 0.1 for \"+10%\", or nothing when it isn't written that way"
-extra(text::AbstractString) = begin
-  m = match(r"^\s*\+?\s*(\d+(?:\.\d+)?)\s*%\s*$", text)
-  m === nothing ? nothing : parse(Float64, m[1]) / 100
-end
+"True when `text` is a share like \"+10%\". A measure's line had one for waste before, and a takeoff skips it now."
+waste(text::AbstractString) = occursin(r"^\s*\+?\s*\d+(?:\.\d+)?\s*%\s*$", text)
 
 """
 The kind of measure for an item that's sold by `unit`, as the catalogue writes
@@ -181,11 +177,9 @@ measure(line::AbstractString) = begin
   kind in KINDS || return nothing
   m = Measure(kind, length(cells) >= 2 ? cells[2] : "")
   first[2] === nothing || unit!(m, first[2])
-  # After the name are its item in the catalogue, if it has one, and what it adds for waste
+  # After the name is its item in the catalogue, if it has one
   for cell in cells[3:end]
-    isempty(cell) && continue
-    e = extra(cell)
-    e === nothing ? (m.item = cell) : (m.extra = e)
+    isempty(cell) || waste(cell) || (m.item = cell)
   end
   m
 end
@@ -264,7 +258,6 @@ written(t::Takeoff) = begin
   for m in t.measures
     cells = [string(m.kind) * (isempty(m.unit) ? "" : " in " * m.unit), m.name]
     isempty(m.item) || push!(cells, m.item)
-    m.extra > 0 && push!(cells, "+" * number(100m.extra) * "%")
     push!(out, join(cells, " | "))
     append!(out, drawn(m))
   end
@@ -370,7 +363,7 @@ cuts(m::Measure, j::Int) = begin
   j+1:last
 end
 
-"What one shape of a measure of this kind comes to, before anything is added for waste: a count, metres or square metres. It's nothing when its page has no scale."
+"What one shape of a measure of this kind comes to: a count, metres or square metres. It's nothing when its page has no scale."
 amount(t::Takeoff, kind::Symbol, s::Shape) = begin
   kind == :count && return Float64(length(s.points))
   n = scale(t, s.page)
@@ -379,7 +372,7 @@ amount(t::Takeoff, kind::Symbol, s::Shape) = begin
 end
 
 """
-What shape `j` of `m` comes to, before anything is added for waste. An outline
+What shape `j` of `m` comes to. An outline
 comes to what's left of it without its cut-outs. A cut-out comes to what it
 takes from its outline by itself. It's nothing when its page has no scale.
 """
@@ -396,8 +389,8 @@ amount(t::Takeoff, m::Measure, j::Int) = begin
 end
 
 """
-What `m` comes to, with what it adds for waste: a count, metres or square
-metres. It's nothing when a page that it's drawn on has no scale.
+What `m` comes to: a count, metres or square metres. It's nothing when a page
+that it's drawn on has no scale.
 """
 amount(t::Takeoff, m::Measure) = begin
   total = 0.0
@@ -407,7 +400,7 @@ amount(t::Takeoff, m::Measure) = begin
     a === nothing && return nothing
     total += a
   end
-  total * (1 + m.extra)
+  total
 end
 
 "An amount of its kind's own unit, a piece, a metre or a square metre, in the unit `u`"

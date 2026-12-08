@@ -820,7 +820,7 @@ count | Double power point
   586.5,426.9 586.5,353.1 461.8,324.8 529.8,245.4 586.5,245.4
 count | Ceiling light
   235.0,415.5 382.4,475.0 382.4,324.8 521.3,469.4 481.7,307.8 558.2,307.8
-length | Cable to the kitchen | +10%
+length | Cable to the kitchen
   161.3,500.6 314.4,500.6 314.4,398.5 382.4,398.5
 area | Kitchen floor tiles
   322.9,503.4 444.8,503.4 444.8,356.0 322.9,356.0
@@ -834,7 +834,7 @@ The tool after the area tool cuts a shape out of an area, like a window out of a
 
 Turn the mouse wheel, or pinch on the trackpad, to make the plan bigger or smaller round the mouse. Two fingers on the trackpad move the plan, and with ⌘ held they make it bigger or smaller. In the page, the wheel and two fingers scroll the page until you click the plan. A plan that's bigger than its view moves when you drag it. The button with four arrows makes the block fill the window, and Esc puts it back in the page. While it fills the window, ⌘E shows the lines of the block as text, and ⌘E again shows the plan again.
 
-Under the plan is the table of measures. **Add a measure** starts a new one and asks what it measures: type a few words that describe it, like "Double power point". Its item is defined later, in the program that keeps your catalogue. Click a measure to choose it and the tool that draws for it. Click the words of the measure that's chosen to change them. A new measure is what the tool you choose makes it: a count, a length or an area. The `+0%` adds a share for waste. Click the unit after an amount to choose another, like millimetres or feet. The price and the quote's line are in that unit too.
+Under the plan is the table of measures. **Add a measure** starts a new one and asks what it measures: type a few words that describe it, like "Double power point". Its item is defined later, in the program that keeps your catalogue. Click a measure to choose it and the tool that draws for it. Click the words of the measure that's chosen to change them. A new measure is what the tool you choose makes it: a count, a length or an area. Click the unit after an amount to choose another, like millimetres or feet. The price and the quote's line are in that unit too.
 
 The headings of the table sort and search it. Click **Amount** or **Cost** to sort from low to high, again for high to low, and once more for the order that the block is written in. Click **Item** for a menu with two orders and a field that searches the column. Return keeps the search, and Esc puts back the one before.
 

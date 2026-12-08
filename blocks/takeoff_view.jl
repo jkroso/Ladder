@@ -155,7 +155,7 @@ end
   grab::Any = nothing                     # a drag: of the plan, or of a corner
   clicked::NTuple{3,Float64} = (0.0, 0.0, 0.0)   # when and where the plan was last clicked
   moved::Float64 = 0.0                    # when the view last moved
-  asking::Any = nothing                   # what the text field is for: (:name, i), (:item, i), (:extra, i), (:scale,), (:length, a, b) or (:customer,)
+  asking::Any = nothing                   # what the text field is for: (:name, i), (:item, i), (:scale,), (:length, a, b) or (:customer,)
   query::String = ""                      # the words that were last searched for
   typed::Float64 = 0.0                    # when the words in the text field last changed
   search::Any = nothing                   # the search that the catalogue hasn't answered yet
@@ -211,11 +211,10 @@ end
   of::Any = nothing
   k::Int = 0
 end
-"A part of a measure's row that a click changes: its item, or what it adds for waste"
+"The item of a measure's row, which a click changes"
 @def mutable struct MeasureCell <: SemanticUI
   of::Any = nothing
   i::Int = 0
-  what::Symbol = :item
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was last drawn: its width cuts its words short, and its tooltip goes under it
   full::String = ""                           # its words when they're cut short with …, to show in its tooltip, or "" when they fit
 end
@@ -658,9 +657,6 @@ answer!(v::TakeoffView) = begin
     a[1] == :customer && !isempty(text) && (t.customer = text)
   elseif a[1] == :name
     a[2] <= length(t.measures) && !isempty(text) && (t.measures[a[2]].name = replace(text, '|' => '/'))
-  elseif a[1] == :extra
-    n = tryparse(Float64, strip(replace(text, '%' => "", '+' => "")))
-    a[2] <= length(t.measures) && (t.measures[a[2]].extra = n === nothing ? 0.0 : clamp(n, 0, 1000) / 100)
   elseif a[1] == :scale
     n = Plans.scale(text)
     n === nothing ? say!(v, "A scale is written like 1:100", true) : scale!(v, n)
@@ -1482,11 +1478,11 @@ describe(c::MeasureCell) = begin
   v, i = c.of, c.i
   i <= length(v.data.measures) || return Box(width(0px))
   m = v.data.measures[i]
-  wide = c.what == :extra ? fixed(52px) : width(grow=grow)
+  wide = width(grow=grow)
   c.full = ""
-  # The item's cell holds the field for the item, and the field for the words of a measure with none
+  # The cell holds the field for the item, and the field for the words of a measure with none
   a = v.asking
-  a !== nothing && a[1] in (c.what == :item ? (:item, :name) : (:extra,)) && a[2] == i && return field(v, wide)
+  a !== nothing && a[1] in (:item, :name) && a[2] == i && return field(v, wide)
   # The words are in a row with no width of its own, so long words take no room from the cells beside them.
   # They're cut short with … to fit the width the cell had when it was last drawn. Each of `parts` is words and their colour.
   words(parts...) = begin
@@ -1495,7 +1491,6 @@ describe(c::MeasureCell) = begin
     shown == s || (c.full = s)
     Row(wide, height(grow=grow), Alignment.Center, clip=true, Row(fixed(0px), runs(shown, parts)...))
   end
-  c.what == :extra && return words((m.extra > 0 ? "+" * Plans.number(100m.extra) * "%" : "+0%", m.extra > 0 ? colours.ink : colours.faint))
   name, row = item_name(v, m), known(v, m.item)
   # An item that the catalogue knows shows where it's from after its name
   row === nothing ? words((name, colours.ink)) : words((name, colours.ink), ("  ·  " * string(row["source"]), colours.dim))
@@ -1522,7 +1517,6 @@ onkey(c::MeasureCell, ::KeyPress{Keys.mouse_left}) = begin
   chosen = v.current == i
   chosen || choose_measure!(v, i)
   chosen || return handled
-  c.what == :extra && return ask!(v, (:extra, i), m.extra > 0 ? Plans.number(100m.extra) : "", "%")
   # A measure from the catalogue chooses another item. One with no item changes the words that describe it.
   isempty(m.item) || !has_catalogue() ? ask!(v, (:name, i), m.name, "What it measures") : ask!(v, (:item, i))
 end
@@ -1531,7 +1525,7 @@ describe(r::MeasureRow) = begin
   v, i = r.of, r.i
   i <= length(v.data.measures) || return Box(height(0px))
   m = v.data.measures[i]
-  cell(what) = part!(() -> MeasureCell(of=v, i=i, what=what), v, (:cell, i, what))
+  item = part!(() -> MeasureCell(of=v, i=i), v, (:cell, i, :item))
   amount = Plans.amount(v.data, m)
   row = known(v, m.item)
   # A Text on its own would take all of the row, so each is in a box that the row puts at its right
@@ -1547,10 +1541,10 @@ describe(r::MeasureRow) = begin
   # The cost and the price have columns only while a measure has an item to price it
   costs = has_items(v) ? (cost,) : ()
   v.beside && return Column(width(grow=grow), Alignment.Start, padding(10px, 4px), name="Measure", back, line...,
-    Row(width(grow=grow), height(26px), child_gap=8px, Alignment.Center, swatch(m.kind, hue(i)), cell(:item), size),
-    Row(width(grow=grow), height(26px), child_gap=8px, Alignment.Center, Box(width(14px)), cell(:extra), Box(width(grow=grow)), costs..., remove))
+    Row(width(grow=grow), height(26px), child_gap=8px, Alignment.Center, swatch(m.kind, hue(i)), item, size),
+    Row(width(grow=grow), height(26px), child_gap=8px, Alignment.Center, Box(width(grow=grow)), costs..., remove))
   Row(width(grow=grow), height(32px), padding(10px, 0px), child_gap=10px, Alignment.Center, name="Measure", back, line...,
-    swatch(m.kind, hue(i)), cell(:item), cell(:extra), size,
+    swatch(m.kind, hue(i)), item, size,
     # A narrow block has no room for the price of one, so it shows what the measure comes to and no more
     # The price is for one of the measure's unit, so it needs no unit after it. One that the measure can't be in says its own.
     (has_price(v) ? (right(96px, row === nothing ? "" : (p = unit_price(m, row); p === nothing ? price_text(row) : dollars(p)), colours.dim),) : ())...,
@@ -1953,7 +1947,7 @@ draw(ctx, size, ui::ConcreteRect, l::FoundList) = caret(ctx, ui, l.side, rect(pl
 
 const HEAD_KEY = :takeoff_column
 "The columns of the table that sort: the heading of each, and whether it holds text"
-const COLUMNS = (item=("Item", true), extra=("Waste", false), amount=("Amount", false), price=("Price", false), cost=("Cost", false))
+const COLUMNS = (item=("Item", true), amount=("Amount", false), price=("Price", false), cost=("Cost", false))
 "What the two orders of a column are called"
 order_words(text::Bool) = text ? ("A–Z", "Z–A") : ("Low → High", "High → Low")
 
@@ -1964,7 +1958,6 @@ item_words(v::TakeoffView, m) = (row = known(v, m.item); item_name(v, m) * (row 
 column_value(v::TakeoffView, i, key) = begin
   m = v.data.measures[i]
   key == :item && return lowercase(item_words(v, m))
-  key == :extra && return m.extra
   amount, row = Plans.amount(v.data, m), known(v, m.item)
   key == :amount ? something(amount, -1.0) :
   key == :price  ? (row === nothing ? -1.0 : Float64(something(unit_price(m, row), row["price"]))) :
@@ -2159,8 +2152,7 @@ table_head(v::TakeoffView) = begin
   v.beside && return Row(look..., padding(10px, 0px), child_gap=8px, name="Headings",
     Box(width(14px)), left(:item), cost..., Box(width(28px)))
   Row(look..., padding(10px, 0px), child_gap=10px, name="Headings",
-    Box(width(14px)), left(:item), Row(fixed(52px), height(grow=grow), Alignment.Center, clip=true, head(v, :extra, :start)),
-    right(fixed(AMOUNT_W), :amount), (has_price(v) ? (right(fixed(96px), ours(:price)),) : ())..., cost...,
+    Box(width(14px)), left(:item), right(fixed(AMOUNT_W), :amount), (has_price(v) ? (right(fixed(96px), ours(:price)),) : ())..., cost...,
     Box(width(28px)))   # over the buttons that remove a measure
 end
 
@@ -2338,7 +2330,7 @@ takeoff_hash(t::Plans.Takeoff) = begin
   end
   h = hash(length(t.measures), h)
   for m in t.measures
-    h = hash(m.kind, hash(m.name, hash(m.item, hash(m.extra, hash(m.unit, hash(length(m.shapes), h))))))
+    h = hash(m.kind, hash(m.name, hash(m.item, hash(m.unit, hash(length(m.shapes), h)))))
     for s in m.shapes
       h = hash(s.page, hash(s.cut, hash(length(s.points), h)))
       for (x, y) in s.points
@@ -2370,7 +2362,7 @@ inputs(b::BlockButton) = b.of isa TakeoffView ? (b.action, b.icon, b.words, b.ti
 inputs(r::MeasureRow) = (r.i, r.of.reads)
 inputs(c::AmountCell) = (c.i, c.of.reads)
 inputs(u::UnitWord) = (u.of.i, u.of.of.reads)
-inputs(c::MeasureCell) = (c.i, c.what, c.rect[3], c.of.reads)   # its width cuts its words short. Where it is doesn't matter.
+inputs(c::MeasureCell) = (c.i, c.rect[3], c.of.reads)   # its width cuts its words short. Where it is doesn't matter.
 inputs(h::ColumnHead) = (h.key, h.side, h.of.reads)
 inputs(w::HeadWords) = (w.of.key, w.of.side, ishovered(w.of), w.of.of.reads)   # it's lit while the mouse is over its heading
 # A click beside a button is the block's, and takes the keyboard from the text field

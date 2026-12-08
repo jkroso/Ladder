@@ -35,7 +35,7 @@ scale: 1:100
 
 count | Power points | acme 77
   $(written(house(0.5, 1))) $(written(house(0.5, 8.6)))
-length | Cable | +10%
+length | Cable
   $(written(house(0.4, 0.4))) $(written(house(5.8, 0.4)))
 area | Floor
   $(written(house(6, 0))) $(written(house(10, 0))) $(written(house(10, 5))) $(written(house(6, 5)))
@@ -102,7 +102,7 @@ end
   plan_click(10.3, 5.8)
   key(Keys.enter)
   @test isempty(v.draft) && length(v.data.measures[2].shapes) == 2
-  @test amounts()[2] ≈ (5.4 + 7.9) * 1.1 atol=0.02
+  @test amounts()[2] ≈ 5.4 + 7.9 atol=0.02
   # Two clicks in one place end a line, and one corner is no line
   plan_click(1, 9); plan_click(5, 9); click(K.window_point(v, house(5, 9)))
   @test isempty(v.draft) && length(v.data.measures[2].shapes) == 3
@@ -287,12 +287,8 @@ end
   # A click on a measure with no item chooses it and asks nothing. The next click changes its words.
   click(part((:cell, 2, :item)))
   @test v.current == 2 && v.tool == :length && v.asking === nothing
-  # What's typed is kept when the click goes somewhere else
-  click(part((:cell, 2, :extra)))
-  @test v.asking == (:extra, 2) && K.plan_input(v).text == "10"
-  command(Keys.a); typed("15")
-  click(part((:cell, 2, :item)))   # this click closes the field and asks for the measure's words
-  @test v.data.measures[2].extra == 0.15 && v.asking == (:name, 2) && isempty(found())
+  click(part((:cell, 2, :item)))
+  @test v.asking == (:name, 2) && K.plan_input(v).text == "Cable" && isempty(found())
   frames()
   # The words are changed in the item's cell
   @test abs(K.num(rect(K.plan_input(v)).left - rect(v.parts[(:head, :item)]).left)) <= 12
@@ -524,10 +520,10 @@ end
   m.name = "A cable with a very long name, longer than its cell in the table of measures by a long way"
   frames(3)
   cell = v.parts[(:cell, 2, :item)]
-  name, waste = rect(cell), rect(v.parts[(:cell, 2, :extra)])
-  # It takes no room from the waste beside it. Each is under its heading.
-  @test name.left ≈ rect(v.parts[(:head, :item)]).left && waste.left ≈ rect(v.parts[(:head, :extra)]).left
-  @test name.left + name.width <= waste.left
+  name, size = rect(cell), rect(v.parts[(:amount, 2)])
+  # It's under its heading, and it takes no room from the amount beside it
+  @test name.left ≈ rect(v.parts[(:head, :item)]).left
+  @test name.left + name.width <= size.left
   # Its words end with … and fit in the cell, and the mouse over it shows them whole
   whole = m.name
   shown = K.elide(whole, 13px, name.width)
@@ -546,13 +542,13 @@ end
 
 @testset "a heading's arrow doesn't move its words" begin
   K.tool!(v, :select)
-  # Waste's words are at the left of its cell. With the mouse over it, its arrow shows after them.
-  words = v.parts[(:head, :extra)].words
+  # Item's words are at the left of its cell. With the mouse over it, its arrow shows after them.
+  words = v.parts[(:head, :item)].words
   at((10, 10)); frames()
   word = only(rect(words).children)
-  cell = rect(v.parts[(:head, :extra)])
+  cell = rect(v.parts[(:head, :item)])
   at((K.num(cell.left) + 3, K.num(cell.top) + 3)); frames()
-  @test K.ishovered(v.parts[(:head, :extra)]) && length(rect(words).children) == 2
+  @test K.ishovered(v.parts[(:head, :item)]) && length(rect(words).children) == 2
   first, arrow = rect(words).children
   @test first.left == word.left && first.width == word.width && arrow.left > word.left
   at((10, 10)); frames()

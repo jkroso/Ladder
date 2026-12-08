@@ -7,7 +7,7 @@ const BLOCK = ["plan: ground-floor.pdf", "page: 2", "scale: 1:100", "scale 2: 1:
                "count | Double power point | item 412",
                "  120,340 410,380 505,120",
                "  2: 10,10",
-               "length | 20mm conduit | item 77 | +10%",
+               "length | 20mm conduit | item 77",
                "  0,0 720,0 720,720",
                "  2: 0,0 72,0",
                "area | Floor tiles",
@@ -21,18 +21,16 @@ const BLOCK = ["plan: ground-floor.pdf", "page: 2", "scale: 1:100", "scale 2: 1:
   @test [m.kind for m in t.measures] == [:count, :length, :area]
   @test [m.name for m in t.measures] == ["Double power point", "20mm conduit", "Floor tiles"]
   @test [m.item for m in t.measures] == ["item 412", "item 77", ""]
-  @test [m.extra for m in t.measures] == [0.0, 0.1, 0.0]
   @test [s.page for s in t.measures[1].shapes] == [1, 2]
   @test t.measures[2].shapes[1].points == [(0.0, 0.0), (720.0, 0.0), (720.0, 720.0)]
   # An empty block, and lines that say nothing, give an empty takeoff
   @test isempty(T.takeoff(String[]).measures)
   @test isempty(T.takeoff(["", "what", "  1,2 3,4"]).measures)
-  # A measure with no item: its waste comes after its name
-  bare = T.takeoff(["area | Tiles | +5%"]).measures[1]
-  @test bare.extra == 0.05 && bare.item == ""
-  @test T.takeoff(["area | Tiles | | +5%"]).measures[1].extra == 0.05
-  @test T.written(T.takeoff(["area | Tiles | +5%"])) == ["area | Tiles | +5%"]
-  @test T.written(T.takeoff(["area | Tiles | item 4 | +5%"])) == ["area | Tiles | item 4 | +5%"]
+  # A share for waste, which a measure's line had before, isn't an item. It's left out when the takeoff is written.
+  @test T.takeoff(["area | Tiles | +5%"]).measures[1].item == ""
+  @test T.takeoff(["area | Tiles | | +5%"]).measures[1].item == ""
+  @test T.written(T.takeoff(["area | Tiles | +5%"])) == ["area | Tiles"]
+  @test T.written(T.takeoff(["area | Tiles | item 4 | +5%"])) == ["area | Tiles | item 4"]
   @test T.written(T.takeoff(["count | Taps | item 4"])) == ["count | Taps | item 4"]
   @test T.scale("1:100") == 100 && T.scale("1 : 50") == 50 && T.scale("20") == 20 && T.scale("1/200") == 200
   @test T.scale("big") === nothing && T.scale("1:0") === nothing
@@ -62,7 +60,7 @@ end
   count, len, area = t.measures
   @test T.amount(t, count) == 4
   # 720 points are 10 inches of paper. At 1:100 that's 25.4 m, and at 1:50 an inch is 1.27 m.
-  @test T.amount(t, len) ≈ (2 * 25.4 + 1.27) * 1.1
+  @test T.amount(t, len) ≈ 2 * 25.4 + 1.27
   @test T.amount(t, area) ≈ 25.4^2
   @test T.shown(:count, 4.0) == "4" && T.shown(:length, 12.346) == "12.35 m" && T.shown(:area, 40.0) == "40 m²"
   # A page with no scale has no lengths yet, and its counts are still counts
@@ -79,12 +77,12 @@ end
 
 @testset "the unit of a measure" begin
   # It's written after the kind, and a measure with none is in its kind's own unit
-  t = T.takeoff(["scale: 1:100", "", "length in mm | Cable | +10%", "  0,0 720,0", "area in ft² | Tiles", "count | Taps"])
+  t = T.takeoff(["scale: 1:100", "", "length in mm | Cable", "  0,0 720,0", "area in ft² | Tiles", "count | Taps"])
   len, area, taps = t.measures
   @test (len.unit, area.unit, taps.unit) == ("mm", "ft²", "")
   @test (T.unit(len), T.unit(area), T.unit(taps)) == ("mm", "ft²", "Piece")
-  @test len.extra == 0.1 && len.name == "Cable"
-  @test T.written(t) == ["scale: 1:100", "", "length in mm | Cable | +10%", "  0,0 720,0", "area in ft² | Tiles", "count | Taps"]
+  @test len.name == "Cable"
+  @test T.written(t) == ["scale: 1:100", "", "length in mm | Cable", "  0,0 720,0", "area in ft² | Tiles", "count | Taps"]
   # Its kind's own unit is written as none, and a unit of another kind, or none that Centient knows, is left out
   @test T.takeoff(["length in m | Cable"]).measures[1].unit == ""
   @test T.takeoff(["length in ft² | Cable"]).measures[1].unit == ""
