@@ -954,6 +954,9 @@ Where the marks at the corners of `node` go while it's selected, as (left,
 top, width, height) in px in the window. `room` is where they go by default:
 a little out from the part's room on the page. A part that doesn't fill its
 room, or that draws a line round itself, gives this a method.
+
+A part that chose the shadow and has no line round it has the shadow there
+too. `room` is then the part's room itself, with nothing added.
 """
 pick_room(node, room) = room
 

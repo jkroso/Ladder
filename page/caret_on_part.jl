@@ -100,9 +100,10 @@ ring_part(ctx, e, ui) = begin
     x, y, w, h = pick_room(node, (num(ui.left + across) - BLOCK_OUT, top - out, num(wide) + 2BLOCK_OUT, high + 2out))
     corner_marks(ctx, x, y, w, h, colours.accent)
   elseif look == :shadow
-    # The shadow goes round the line that the part draws round itself, with the same corners
+    # The shadow goes round the line that the part draws round itself, with the same corners. A part with no line
+    # that chose the shadow has it round its room, or round the part of its room that it says it fills.
     card = card_round(node)
-    x, y, w, h, r = card === nothing ? (num(ui.left + across), top, num(wide), high, PICK_ROUND) :
+    x, y, w, h, r = card === nothing ? (pick_room(node, (num(ui.left + across), top, num(wide), high))..., PICK_ROUND) :
                     (num(card.left), num(card.top), num(card.width), num(card.height), num(card.radii[1]))
     shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
     shadow_box(ctx, x, y, w, h, r, shade; blur=PICK_BLUR, fall=PICK_FALL)
