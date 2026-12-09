@@ -30,8 +30,8 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow px Box Stack Column Row width height GrowType Alignment radius ConcreteRect SemanticUI describe draw window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in!
 @use "../base" exports...
 @use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP
-@use "../page/wide_table" table_rect has_wide_corner widens
-@use "../page/corner_buttons" column_tall
+@use "../page/wide_table" table_rect
+@use "../page/corner_buttons" column_end
 @use "./levels_view" exports...
 @use "./sum_functions" exports...
 
@@ -144,17 +144,17 @@ buttons_end(e, r) = begin
     (low === nothing || top + buttons_tall(f) > low[2]) && (low = (left, top + buttons_tall(f)))
   end
   # A block with buttons of its own beside its corner, like a contact block, or the one that lets a filter or a chart be
-  # wider than the text, has the ladder under them too
+  # wider than the text, has the ladder under them too. Its own buttons are under those of its picture, when it has one.
   for it in (isempty(e.shown) ? e.layout : view(e.layout, e.shown))
     it.content isa Live || continue
-    n = length(corner_buttons(it.content.node)) + (has_wide_corner(it) && widens(e, it))
-    n == 0 && continue
     p = table_rect(e, it)
     x, y = num(p.left + p.width / 2), num(p.top + p.height / 2)
     (num(r.left) <= x <= num(r.left + r.width) && num(r.top) <= y <= num(r.top + r.height)) || continue
-    left, top = fill_spot(e, p)
+    found = column_end(e, it)
+    found === nothing && continue
+    left, bottom = found
     left > r.left + r.width / 2 || continue
-    (low === nothing || top + column_tall(n) > low[2]) && (low = (left, top + column_tall(n)))
+    (low === nothing || bottom > low[2]) && (low = (left, bottom))
   end
   low
 end

@@ -41,7 +41,9 @@ function act! end
 The buttons that the block `v` has beside its top right corner while the mouse
 is over it, each a `CornerButton` that it keeps, like the button of a contact
 block that adds a contact. They're under the button that lets the block be
-wider than the text, when it has that one. See page/corner_buttons.jl.
+wider than the text, when it has that one. A block that shows a part that can
+fill the window, like a video, has them under that part's buttons, in the
+same column. See page/corner_buttons.jl.
 """
 function corner_buttons end
 corner_buttons(_) = ()

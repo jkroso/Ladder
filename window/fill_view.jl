@@ -57,7 +57,7 @@ export ZOOM_EDGE, BAR_ROOM, MODEL_FOOT, MOST_ZOOM, PAGE_COMMANDS, ZoomView, Zoom
        lay_diagram!, subject_size, zoom_edge, bar_room, view_middle, reframe!, fit_now!, zoom_by!,
        zoom_ink, pdf_ink, picture_spot, let_go!, zoom_key!, FillState, zoom_view, pinch_open,
        video_wide, fill_what, fill_wide, zoomed_node, held_room, square_button, filled, wide_button, close_fills!,
-       drawn_size, draw_at
+       drawn_size, draw_at, fill_buttons, cornered
 
 const ZOOM_EDGE = 24.0   # px of room round a picture that fits the window
 const BAR_ROOM = 64px    # the bottom of the window, where the bar of buttons is
@@ -267,6 +267,43 @@ buttons_tall(f::Fillable) = begin
   n * FILL_SIDE + (n - 1) * FILL_GAP
 end
 
+"""
+The part that can fill the window whose buttons show in the column of its
+block's own buttons in this frame, or nothing. A block that has buttons of its
+own beside its corner shows them under the buttons of such a part, in one
+column: see page/corner_buttons.jl.
+"""
+function cornered end
+cornered(_) = nothing
+
+"""
+The buttons beside `f`, from the top: the one that makes it fill the window,
+and those under it. A `view` block has two at the top: the first makes what
+it shows fill the window, and the second goes to its file. A part of the
+page that can be wider than the text has the button that makes it so, a
+video has the button that shows what was said in it, and a 3D world with
+parts that move has the button that pauses them.
+"""
+fill_buttons(f::Fillable) = begin
+  f.button === nothing && (f.button = own!(f, FillButton()))
+  buttons = Any[f.button]
+  if f.also !== nothing
+    f.expand === nothing && (f.expand = own!(f, FillButton(also=true)))
+    pushfirst!(buttons, f.expand)
+  end
+  wide = wide_button(f)
+  wide === nothing || push!(buttons, wide)
+  if video_of(f) !== nothing
+    f.transcript === nothing && (f.transcript = own!(f, TranscriptButton()))
+    push!(buttons, f.transcript)
+  end
+  if moving_world(f) !== nothing
+    f.play === nothing && (f.play = own!(f, PlayButton()))
+    push!(buttons, f.play)
+  end
+  buttons
+end
+
 # The buttons beside a picture are put in place before the frame's layout, so
 # `rect` gives where the last frame put the picture. A scroll of the page since
 # then moves the picture as far, so the buttons move with it in the same frame.
@@ -315,7 +352,8 @@ A part of the page that can be wider than the text has a button under that
 one, which makes it so: see `wide_button`. A video has a button under them,
 which shows what was said in the video. They show while the mouse is over the
 picture or the buttons, or between them, and while the drop-down of what was
-said is open.
+said is open. A picture whose buttons are in the column of its block's own
+buttons has none here: see `cornered`.
 """
 fill_over(e) = begin
   state_of(e, FillState).at = nothing
@@ -323,9 +361,11 @@ fill_over(e) = begin
   win = window_of(e)
   win === nothing && return ()
   x, y = num(win.mouse[1]), num(win.mouse[2])
+  taken = cornered(e)
   # A picture under a path is in a live block that can fill the window too, so the smallest one under the mouse has the button
   best, spot, least, at = nothing, nothing, Inf, nothing
   for f in values(fills(e))
+    f === taken && continue
     r = fill_rect(e, f)
     (r === nothing || button_above(f)) && continue
     s = fill_spot(e, r)
@@ -340,25 +380,8 @@ fill_over(e) = begin
   end
   state_of(e, FillState).at = best === nothing ? nothing : (best, at)
   best === nothing && return ()
-  b = best.button === nothing ? (best.button = own!(best, FillButton())) : best.button
-  buttons = Any[b]
-  # A `view` block has two: the first makes what it shows fill the window, and the second goes to its file
-  if best.also !== nothing
-    best.expand === nothing && (best.expand = own!(best, FillButton(also=true)))
-    pushfirst!(buttons, best.expand)
-  end
-  wide = wide_button(best)
-  wide === nothing || push!(buttons, wide)
-  if video_of(best) !== nothing
-    best.transcript === nothing && (best.transcript = own!(best, TranscriptButton()))
-    push!(buttons, best.transcript)
-  end
-  if moving_world(best) !== nothing
-    best.play === nothing && (best.play = own!(best, PlayButton()))
-    push!(buttons, best.play)
-  end
   (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(spot[2], 0px, 0px, spot[1]),
-     Column(Alignment.Start, child_gap=FILL_GAP, buttons...)),)
+     Column(Alignment.Start, child_gap=FILL_GAP, fill_buttons(best)...)),)
 end
 
 """
@@ -393,8 +416,8 @@ onmouse(b::FillButton, ev::MouseMove) = begin
   what = button_what(b)
   tip = what[1] == :go ? "Go to " * view_name(what[2]) : what[1] in (:node, :block) ? "Fill the window" : "Fill the window  pinch"
   # The tooltip of one of two buttons goes beside it, so that it doesn't cover the other button
-  show_tooltip!(ev.window, tip_label(tip), b.rect...,
-                placement=buttons_tall(b.parent) == FILL_SIDE ? :bottom : :right, gap=6px)
+  alone = buttons_tall(b.parent) == FILL_SIDE && cornered(editor(b)) !== b.parent
+  show_tooltip!(ev.window, tip_label(tip), b.rect..., placement=alone ? :bottom : :right, gap=6px)
   handled
 end
 
