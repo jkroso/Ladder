@@ -86,9 +86,9 @@
 #     the folder from two menus.
 #   - Write a code block in the language `email` to list the emails with a
 #     person, once Ladder has your email account.
-#   - Write a code block in the language `timelog` to keep the hours of a
-#     job. Type a task and click Start, and click Stop when you stop. The
-#     block adds up the hours of each task.
+#   - Write a code block in the language `timelog` to keep a timesheet: the
+#     hours that each person works on each task of a job. Type a task and
+#     click Start, and click Stop when you stop. The block adds up the hours.
 #   - An agent writes a code block in the language `ask` to ask you a
 #     question with answers to click, and one in the language `changes` to
 #     show you a diff, with a button on each change that accepts or rejects it.

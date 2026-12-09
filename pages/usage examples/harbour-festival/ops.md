@@ -57,11 +57,9 @@ sort: Fee_AUD, largest first
 ```
 
 ```timelog
-rate: 65
-
-2026-12-18 13:00-17:30 | Site bump in
-2026-12-19 08:30-12:00 | Electrical test
-2026-12-19 13:00-16:30 | Stall check in
+2026-12-18 13:00-17:30 Tessa Nguyen | Site bump in
+2026-12-19 08:30-12:00 Owen Gallagher | Electrical test
+2026-12-19 13:00-16:30 Tessa Nguyen | Stall check in
 ```
 
 *Try it: drag `Space per guest`, `Stall fees revenue`, or `Sponsor grant` to test crowd capacity and net surplus — `main crowd zone`, `perimeter fencing`, `lighting towers`, and logged crew hours all flow in automatically.*

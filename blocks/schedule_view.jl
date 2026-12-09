@@ -1301,12 +1301,15 @@ onkey(b::DayButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
 end
 
 "The view of the page's first time log, read again from the lines of its block, or nothing when the page has none or can't be changed"
-page_log(e) = begin
+page_log(e) = page_log(e, 1)
+
+"The view of the page's `n`th time log, read again from the lines of its block, or nothing when the page has fewer or can't be changed"
+page_log(e, n::Int) = begin
   b = e.buf
   (readonly(b) || b.fixed) && return nothing
-  span = get!(() -> block_lines(b, TIMELOG, 1), e.flows, (:log_block, b.path, b.version))
+  span = get!(() -> block_lines(b, TIMELOG, n), e.flows, (:log_block, b.path, b.version, n))
   span === nothing && return nothing
-  v = block_view(e, TIMELOG, 1)
+  v = block_view(e, TIMELOG, n)
   v.first, v.last = span
   reread!(v, b.lines[span[1]+1:span[2]-1])
 end

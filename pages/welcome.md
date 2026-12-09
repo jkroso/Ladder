@@ -1468,19 +1468,33 @@ A structured log file (`.jsonl` or `.ndjson`) opens in the log explorer, with a 
 
 ## Time logs
 
-A code block in the language `timelog` keeps the hours that you work on each task. Type a task in the field at its top and click Start. The block adds a line for now, and the row counts up. Click Stop when you stop. With an empty field, Start goes on with the task of the last line.
+A code block in the language `timelog` is a timesheet. It keeps the hours that each person works on each task. Type a task in the field at its top and click Start. The block adds a line for now, and the row counts up. Click Stop when you stop. With an empty field, Start goes on with the task of the last line, for the same person.
 
 ```timelog
-rate: 85
-
-2026-11-17 07:30-12:00 | Framing
-2026-11-17 12:30-15:45 | Framing
+2026-11-17 07:30-12:00 Ada Lovelace | Framing
+2026-11-17 12:30-15:45 Ada Lovelace | Framing
 2026-11-18 08:10-11:40 | Roofing
 ```
 
-Under the rows are the total, and the hours of each task. The line `rate: 85` is the dollars for each hour, so the totals show money too. A line like `round: 15` rounds each stretch to the nearest 15 minutes when the hours are added up. Click a time or a task in a row to change it there, and press Return. A `chart` block under a log draws the hours of each task. To see the block's lines, hold ⌥ and click the log.
+Each row has its day, who did the work, its two times, its task and its hours. Under the rows is the total of the hours. Click a name or a task in a row to change it there, and press Return. The field of a name offers the people that the log has, and the contacts of the page's `contact` blocks. Press ↓ and Return to take one, or type another name. Click a time in a row, and two reels float under it: one for the hours and one for the minutes. Turn a reel with the mouse wheel, a drag, or ↑ and ↓, and the row's hours follow. A reel that you let go while the mouse moves keeps its speed, slows, and stops on an entry. You can also type the digits: `1430` makes 14:30. ← and → go between the hours and the minutes, and from the start time to the stop time. Return writes the time, and Esc leaves the row as it was.
 
-On a page with a time log, each to-do item has a clock. Move the mouse over a to-do item, and a small button shows at the end of its line, with the hours that the log has for the item. Click it to start the log's clock on the item, and click it again to stop the clock. A tick in the item's box stops the clock too. A schedule of the page shows the hours of each task beside the task's name.
+A line like `round: 15` rounds each stretch to the nearest 15 minutes when the hours are added up. To see the block's lines, hold ⌥ and click the log.
+
+A log keeps hours, and no money. It gives the page a name for each task and for each person, with their hours, as a sheet gives the names of its rows. So a sum in a sheet or in a line of text works out what the hours cost. With \!`framing * 85USD/hr`, the framing above costs !`framing * 85USD/hr`. A `chart` block under a log draws the hours of each task.
+
+A log can be for one task: a to-do item of the page. On a page with to-do items, the button beside the field lists them. Choose one, and the log is for that item. The block then has a line `task:` with the item's name before its stretches. The top of the log has the task's name, and Start starts the clock on that task. A line of such a log needs no task of its own. When you tick the item's box, the work is done, and the log becomes a summary of the hours that the task took: the days of the work, the total, and the hours of each person. The arrow at its top left shows the rows again. A click on the task's name lists the to-do items again, to choose another, or "No task". Take the tick out of this item's box, and the log records hours again:
+
+- [x] Paint the shed
+
+```timelog
+task: Paint the shed
+
+2026-11-19 07:30-12:00 Grace Hopper
+2026-11-19 12:30-15:00 Alan Turing
+2026-11-20 08:00-10:30 Grace Hopper
+```
+
+On a page with a time log, each to-do item has a clock. Move the mouse over a to-do item, and a small button shows at the end of its line, with the hours that the log has for the item. Click it to start the log's clock on the item, and click it again to stop the clock. An item that a log is for, like the one above, has the clock of that log. A tick in the item's box stops the clock too. A schedule of the page shows the hours of each task beside the task's name.
 
 ## Recordings
 

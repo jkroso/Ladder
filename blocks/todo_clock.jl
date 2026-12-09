@@ -9,7 +9,7 @@
 @use "./schedule_view" exports...
 @use "./timelog_view" exports...
 
-export clocked, page_minutes, stop_clock!
+export clocked, page_minutes, stop_clock!, item_log
 
 # --- the clock of a to-do item -----------------------------------------------------------------
 #
@@ -18,6 +18,11 @@ export clocked, page_minutes, stop_clock!
 # the item. A click starts the log's clock on the item: the log gets a new
 # line for now, with the item's words as its task. While the clock runs on
 # the item, the button stops it. A tick in the item's box stops it too.
+#
+# A page can have a log that's for one task: its block has a line like
+# `task: Paint the shed`. The clock of the item of that name is that log's
+# clock. The clock of any other item is the clock of the page's first log
+# that's for no one task.
 #
 # The item and the log send each other nothing. The button calls the log's
 # own `Timelogs.start!` and `Timelogs.stop!` on the log's view, and writes
@@ -59,12 +64,28 @@ worked(e, name::AbstractString) = get(page_minutes(e), plain_name(name), 0)
 "True when the clock of the log `log` runs on the task called `name`"
 clocked(log::TimelogView, name::AbstractString) = begin
   run = Timelogs.running(log.data)
-  run !== nothing && plain_name(log.data.rows[run].task) == plain_name(name)
+  run !== nothing && plain_name(Timelogs.task_of(log.data, log.data.rows[run])) == plain_name(name)
+end
+
+"""
+The time log of the page that keeps the hours of the to-do item called
+`name`: the log whose task is that item, or else the page's first log that's
+for no one task. It's nothing when the page has neither, or can't be changed.
+"""
+item_log(e, name::AbstractString) = begin
+  free, n = nothing, 1
+  while (v = page_log(e, n)) !== nothing
+    plain_name(v.data.task) == plain_name(name) && return v
+    free === nothing && isempty(v.data.task) && (free = v)
+    n += 1
+  end
+  free
 end
 
 describe(c::ItemClock) = begin
   e = editor(c)
-  log, t = page_log(e), todo_called(e, c.key)
+  t = todo_called(e, c.key)
+  log = t === nothing ? nothing : item_log(e, t.name)
   (log === nothing || t === nothing) && return Box(width(0px), height(18px))
   on = clocked(log, t.name)
   on && redraw_in!(c, 1.0)   # the hours count up
@@ -82,7 +103,8 @@ draw(ctx, size, ui::ConcreteRect, c::ItemClock) = (c.rect = (ui.left, ui.top, ui
 
 onmouse(c::ItemClock, ev::MouseMove) = begin
   e = editor(c)
-  log, t = page_log(e), todo_called(e, c.key)
+  t = todo_called(e, c.key)
+  log = t === nothing ? nothing : item_log(e, t.name)
   (log === nothing || t === nothing) && return handled
   show_tooltip!(ev.window, tip_label(clocked(log, t.name) ? "Stop the clock" : "Start the clock on this item"), c.rect..., placement=:top, gap=6px)
   handled
@@ -90,7 +112,8 @@ end
 
 onkey(c::ItemClock, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(c)
-  log, t = page_log(e), todo_called(e, c.key)
+  t = todo_called(e, c.key)
+  log = t === nothing ? nothing : item_log(e, t.name)
   hide_tooltip!(ev.window)
   (log === nothing || t === nothing) && return handled
   at = Timelogs.now()
@@ -100,16 +123,16 @@ onkey(c::ItemClock, ev::KeyPress{Keys.mouse_left}) = begin
 end
 
 """
-Stop the clock of the page's time log, when it runs on the to-do item of line
+Stop the clock of the item's time log, when it runs on the to-do item of line
 `i` and the item has just been ticked. The stop is taken back with the tick.
 """
 stop_clock!(e, i::Int) = begin
   b = e.buf
   (1 <= i <= length(b.lines) && isdone(b.lines[i])) || return e
-  log = page_log(e)
-  log === nothing && return e
   k = findfirst(t -> t.line == i, page_todos(e))
-  (k !== nothing && clocked(log, page_todos(e)[k].name)) || return e
+  k === nothing && return e
+  log = item_log(e, page_todos(e)[k].name)
+  (log !== nothing && clocked(log, page_todos(e)[k].name)) || return e
   Timelogs.stop!(log.data, Timelogs.now())
   b.typed = time()   # the tick and the log's line change together, so one ⌘Z takes both back
   write_block!(log, TIMELOG, Timelogs.written(log.data), typing=true)

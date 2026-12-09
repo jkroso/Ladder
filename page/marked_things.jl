@@ -65,9 +65,19 @@ end
 
 pointed(v::ScheduleView) = (i = v.grab === nothing ? hot_row(v) : 0; i == 0 ? nothing : v.tasks[i].todo.key)
 
+# The mouse on a row's name points at the person, as it does on the person's contact. On the rest of the row, it points at the task.
 pointed(v::TimelogView) = begin
-  s = Timelogs.stretch(v.data, hot_stretch(v))
-  s === nothing || isempty(s.task) ? nothing : s.task
+  # While a time is changed, the reels are over the rows, and the mouse on the reels is on no row
+  v.editing !== nothing && v.editing[2] in (:from, :to) && return nothing
+  # The summary of a task that's done points at the task
+  !isempty(v.data.task) && window_of(v) !== nothing && ishovered(v) && log_done(v) && !v.open && return v.data.task
+  i = hot_stretch(v)
+  s = Timelogs.stretch(v.data, i)
+  s === nothing && return nothing
+  c = get(v.parts, (:cell, i, :who), nothing)
+  c !== nothing && !isempty(s.who) && ishovered(c) && return s.who
+  task = Timelogs.task_of(v.data, s)
+  isempty(task) ? nothing : task
 end
 
 pointed(v::ChartView) = begin

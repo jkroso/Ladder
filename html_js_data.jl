@@ -151,6 +151,10 @@ const CSS_DAY = raw"""
 const CSS_TIMELOG = raw"""
 .ladder-timelog .ld-tl-clock { font-family: var(--ld-mono); font-weight: 600; color: var(--ld-accent); min-width: 68px; text-align: right; }
 .ladder-timelog table { margin-top: 0; border-radius: 0 0 8px 8px; }
+.ladder-timelog .num { text-align: right; }
+.ladder-timelog caption { text-align: left; font-weight: 600; padding: 8px 10px; }
+.ladder-timelog .ld-tl-done { color: var(--ld-accent); }
+.ladder-timelog .ld-tl-when { color: var(--ld-dim); font-weight: 400; margin-left: 12px; }
 """
 
 # --- JavaScript modules ------------------------------------------------------------------
@@ -849,35 +853,33 @@ const JS_TIMELOG = raw"""
   const hhmm = d => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
   const fmtMin = m => { const h = Math.floor(m / 60), mm = Math.round(m % 60); return h > 0 ? (h + " h " + mm + " min") : (mm + " min"); };
   L.register("timelog", (el, data) => {
-    if (!data) return;
+    // The summary of a task that's done has no clock
+    if (!data || data.done) return;
     const stretches = (data.stretches || []).map(s => Object.assign({}, s));
-    const rate = Number(data.rate || 0), cur = data.currency || "$";
+    const named = !!data.named, noted = data.noted !== false, task = data.task || "";
     const tbl = el.querySelector("table"); if (!tbl) return;
     const bar = document.createElement("div"); bar.className = "ladder-bar";
     const inp = document.createElement("input"); inp.className = "ladder-input"; inp.placeholder = "Task name…"; inp.style.flex = "1";
     const clock = document.createElement("span"); clock.className = "ld-tl-clock"; clock.textContent = "00:00:00";
     const btn = document.createElement("button"); btn.className = "ladder-btn primary"; btn.type = "button"; btn.textContent = "Start";
+    // A log that's for one task has no field for a task
+    if (task) { inp.style.display = "none"; clock.style.marginLeft = "auto"; }
     bar.append(inp, clock, btn);
     el.insertBefore(bar, tbl);
     let running = null, timer = 0;
 
-    const money = m => rate > 0 ? (cur + (m / 60 * rate).toFixed(2)) : "";
     const render = () => {
       const tbody = tbl.querySelector("tbody"), tfoot = tbl.querySelector("tfoot");
       if (!tbody || !tfoot) return;
       let lastDay = "";
       tbody.innerHTML = stretches.map(s => {
         const d = s.day === lastDay ? "" : s.day; lastDay = s.day;
-        return "<tr><td>" + L.esc(d) + "</td><td>" + L.esc(s.from) + "</td><td>" + L.esc(s.to) + "</td><td>" + L.esc(fmtMin(s.minutes)) + "</td><td>" + L.esc(s.task) + "</td></tr>";
+        return "<tr><td>" + L.esc(d) + "</td>" + (named ? "<td>" + L.esc(s.who || "") + "</td>" : "") + "<td>" + L.esc(s.from) + "</td><td>" + L.esc(s.to) +
+               "</td>" + (noted ? "<td>" + L.esc(s.task) + "</td>" : "") + '<td class="num">' + L.esc(fmtMin(s.minutes)) + "</td></tr>";
       }).join("");
-      const byTask = new Map();
       let total = 0;
-      stretches.forEach(s => { total += s.minutes; const k = s.task || "No task"; byTask.set(k, (byTask.get(k) || 0) + s.minutes); });
-      let fhtml = '<tr><th colspan="3">Total</th><th>' + L.esc(fmtMin(total)) + "</th><th>" + L.esc(money(total)) + "</th></tr>";
-      if (byTask.size > 1) {
-        byTask.forEach((m, k) => { fhtml += '<tr><td colspan="3">' + L.esc(k) + "</td><td>" + L.esc(fmtMin(m)) + "</td><td>" + L.esc(money(m)) + "</td></tr>"; });
-      }
-      tfoot.innerHTML = fhtml;
+      stretches.forEach(s => { total += s.minutes; });
+      tfoot.innerHTML = '<tr><th colspan="' + (3 + (named ? 1 : 0) + (noted ? 1 : 0)) + '">Total</th><th class="num">' + L.esc(fmtMin(total)) + "</th></tr>";
     };
     const tick = () => {
       if (!running) return;
@@ -889,7 +891,8 @@ const JS_TIMELOG = raw"""
     btn.addEventListener("click", () => {
       if (!running) {
         const now = new Date();
-        const row = { day: now.toLocaleDateString(undefined, { day: "numeric", month: "short" }), from: hhmm(now), to: "now", minutes: 0, task: inp.value.trim() || "Work" };
+        const last = stretches[stretches.length - 1];
+        const row = { day: now.toLocaleDateString(undefined, { day: "numeric", month: "short" }), who: last ? last.who || "" : "", from: hhmm(now), to: "now", minutes: 0, task: task ? "" : inp.value.trim() || "Work" };
         stretches.push(row);
         running = { started: Date.now(), row };
         btn.textContent = "Stop"; btn.classList.remove("primary");

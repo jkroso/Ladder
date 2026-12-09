@@ -538,18 +538,31 @@ The first picture of a place needs the network.
 
 ### A time log
 
-A `timelog` code block keeps the hours that the user works on each task. Each line is one stretch of work: the day, the start time, a `-`, the stop time, a `|`, and the task. Write times with 24 hours. The block shows the rows, the total and the hours of each task. The user starts and stops the clock with a button, and Ladder writes the line.
+A `timelog` code block is a timesheet: it keeps the hours that each person works on each task. Each line is one stretch of work: the day, the start time, a `-`, the stop time, the name of who did the work, a `|`, and the task. Write times with 24 hours. The name can be left out. It must start with a letter. The block shows a table of the rows, and the total of the hours. The user starts and stops the clock with a button, and Ladder writes the line.
 
 ````
 ```timelog
-rate: 85
-
-2026-11-17 07:30-12:00 | Framing
-2026-11-17 12:30-15:45 | Framing
+2026-11-17 07:30-12:00 Tessa Nguyen | Framing
+2026-11-17 12:30-15:45 Owen Gallagher | Framing
 ```
 ````
 
-A line with no stop time, like `2026-11-18 08:10- | Roofing`, is the one that runs now. Write no more than one. `rate: 85` is the dollars for each hour, and makes the totals show money. `round: 15` rounds each stretch to the nearest 15 minutes in the totals. A `chart` block under the log draws the hours of each task.
+A line with no stop time, like `2026-11-18 08:10- Tessa Nguyen | Roofing`, is the one that runs now. Write no more than one. `round: 15` rounds each stretch to the nearest 15 minutes in the total. When the user changes a name in a row, the block offers the names of the page's `contact` blocks, so write the people there too.
+
+A log can be for one task. Write `task:` and the name of a to-do item of the page as its first line. Its lines then need no `|` and no task. Use this to record the hours of one job. When the user ticks the to-do item, the log shows a summary: the days of the work, the total, and the hours of each person.
+
+````
+- [ ] Paint the shed
+
+```timelog
+task: Paint the shed
+
+2026-11-17 07:30-12:00 Tessa Nguyen
+2026-11-18 08:00-10:30 Owen Gallagher
+```
+````
+
+A time log shows no money. It gives the page a name for each task and each person, with the hours as a value like `7.75hr`. To show what the hours cost, write a sheet under the log, with a row like `Labour = framing * 85AUD/hr`. A `chart` block under the log draws the hours of each task.
 
 ### A canvas
 
