@@ -145,10 +145,9 @@ end
   click(middle(rect(view(5).crumb.entries[joinpath(folder, "wing.txt")])))
   @test e.buf.path == joinpath(folder, "wing.txt")
   back!()
-  # A click with ⌘ held on a view goes to its file too
+  # A click with ⌘ held on a view opens nothing: the button goes to the file
   click(middle(rect(view(4))), Keys.cmd)
-  @test e.buf.path == notes
-  back!()
+  @test e.buf.path == page
 end
 
 @testset "an HTML file that the view goes to keeps the sums" begin

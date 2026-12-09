@@ -1822,8 +1822,9 @@ end
 held_keys(w) = (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys)
 
 onkey(v::ScadView, e::KeyPress{Keys.mouse_left}) = begin
-  cmd, shft, opt, _ = held_keys(e.window)
-  !v.fill && (cmd || opt) && return nothing
+  _, shft, opt, _ = held_keys(e.window)
+  # In a page, a click with ⌥ held is the page's. One with ⌘ held turns the model too.
+  !v.fill && opt && return nothing
   focus(v)
   at = local_spot(v, e.window.mouse)
   now = time()

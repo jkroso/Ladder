@@ -1606,6 +1606,12 @@ if Engines.available()
     onscroll(d, K.MouseScroll(Vec2{px}(px(0), px(-30)), w2))
     w2.keys ⊻= Keys.cmd
     @test d.eye != first_eye
+    # A drag with ⌘ held turns the design too, and the page stays: the button beside the block goes to the file
+    turned = d.eye
+    w2.keys |= Keys.cmd
+    move(mid); down(); move(mid .+ (60, 20)); up()
+    w2.keys ⊻= Keys.cmd
+    @test d.eye != turned && e2.buf.path == page
     # The first button beside the block makes the design fill the window, still with no panels
     @test K.view_fills(block(), e2) == (:node, d)
     K.zoom_in!(e2, (:node, d), block())

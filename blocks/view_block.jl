@@ -195,7 +195,7 @@ view_web(v::ViewBlock) = v.held || !isempty(v.target) && (has_scheme(v.target) |
 
 """
 True when the page of the `view` block `v` gets `ev`, a click, a turn of the
-wheel or a pinch. A click with ⌘ or ⌥ held is the block's, and the wheel
+wheel or a pinch. A click with ⌘ or ⌥ held isn't the page's, and the wheel
 scrolls the document unless ⌘ is held, as over a model. A page that fills
 the window gets them all.
 """
@@ -523,7 +523,7 @@ own_button(::ViewBlock) = true
 
 """
 Show the file of the `view` block `v` in the window, as a click on a link to
-it does. ⌘⌥← comes back. An HTML file there keeps the sums that the block gave
+it does. The block's button does it. ⌘⌥← comes back. An HTML file there keeps the sums that the block gave
 its page: see `carry_sums!`.
 """
 go_view!(v::ViewBlock) = begin
@@ -569,9 +569,8 @@ end
 
 cursor(v::ViewBlock) = :arrow
 
-# A click with ⌘ held goes to the file. The rest are the page's or the viewer's, or go on to the document, which picks
-# the block, or shows its line with ⌥ held.
-onkey(v::ViewBlock, ::KeyPress{Keys.mouse_left}) = only_held(v, Keys.cmd) ? go_view!(v) : nothing
+# A click is the page's or the viewer's, or goes on to the document, which picks the block, or shows its line with ⌥
+# held. A ⌘-click opens no file: the block's button goes to it.
 
 # Esc gives the keyboard back to the document, once no field of the page has it. A page that fills the window goes
 # back into the document.

@@ -4442,11 +4442,10 @@ end
 """
 The mouse was pressed on a design that's only shown. A drag from here turns
 it, and with ⇧ held moves it. Two clicks show all of it again. In a page, a
-click with ⌘ or ⌥ held is the page's.
+click with ⌥ held is the page's, and one with ⌘ held turns it too.
 """
 grab!(v::DesignView, e) = begin
-  cmd, _, opt, _ = held_keys(e.window)
-  !v.fill && (cmd || opt) && return nothing
+  !v.fill && Keys.opt in e.window.keys && return nothing
   # The keyboard comes too, so that the button's release comes here
   focus(v)
   at = local_spot(v, e.window.mouse)

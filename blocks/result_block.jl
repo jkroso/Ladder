@@ -463,8 +463,8 @@ go_view!(v::ResultBlock) = (isfile(v.file) && show_path!(top_editor(editor(v)), 
 
 cursor(::ResultBlock) = :arrow
 
-# A click with ⌘ held goes to the file. The rest are the model's, or go on to the document, which picks the block.
-onkey(v::ResultBlock, ::KeyPress{Keys.mouse_left}) = only_held(v, Keys.cmd) && !isempty(v.file) ? go_view!(v) : nothing
+# A click is the model's, or goes on to the document, which picks the block. A ⌘-click opens no file: the block's
+# button goes to it.
 
 "The `result` block as HTML: its UI node, text value, or a link to its file"
 result_html(e, v::ResultBlock) = begin
