@@ -245,7 +245,8 @@ describe(v::ViewBlock) = begin
     why = url === nothing ? nothing : view_coming(e, url, v.target)
     why === nothing || return Column(block_look()..., name="View", block_note(why))
   end
-  v.held || has_scheme(v.target) || ispath(v.target) ||
+  # A file that isn't there yet shows all the same when its kind says so: see `embeds_unmade`
+  v.held || has_scheme(v.target) || ispath(v.target) || embedded(v) !== nothing ||
     return Column(block_look()..., name="View", block_note("$(basename(v.target)) isn't there"))
   with_theme(component_theme(e.zoom)) do
     content = view_content(v, e)
@@ -380,11 +381,13 @@ embedded(v::ViewBlock, path=v.target) = begin
     had[2] !== nothing && return keep_level!(v, had[2])
     had[4] == Base.get_world_counter() && return nothing
   end
-  o = isfile(path) ? file_object(path) : nothing
+  there = isfile(path)
+  o = there ? file_object(path) : unmade_object(path)
   node = o === nothing ? nothing : Base.invokelatest(file_embed, v, o)
   world = Base.get_world_counter()
   if node === nothing
-    v.parts[:embed] = (path, nothing, named, world)
+    # A file that isn't there is asked again once it is
+    there && (v.parts[:embed] = (path, nothing, named, world))
     return nothing
   end
   v.parts[:embed] = (path, own!(v, node), named, world)

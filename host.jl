@@ -50,7 +50,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        unsaved_scads,
        folder_pages!, find_object_again!, folder_preview_path,
-       file_object, has_file_view, file_view_label, file_preview, file_embed, embed_names, embed_names_version, embed_tables, embed_html,
+       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_tables, embed_html,
        leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
 
@@ -1102,6 +1102,9 @@ folder_preview_path(::Any) = nothing
 "The `FS.File` object for `path`, or nothing when `path` isn't a regular file."
 function file_object end
 
+"The `FS.File` object for `path`, where nothing is yet, when its kind shows itself in a `view` block all the same: see `embeds_unmade`. Else nothing."
+function unmade_object end
+
 "True when an extension provides a `:file` page view for `o` on top of its text/bytes levels."
 has_file_view(::Any) = false
 
@@ -1118,6 +1121,13 @@ the file. The block adds no frame round it, and keeps its button that goes to
 the file. Nothing, as for most files, shows what the file shows under a path.
 """
 file_embed(v, o) = nothing
+
+"""
+True when a `view` block shows the file `o` with `file_embed` while the file
+isn't there yet, like a project that the block's own lines say how to make.
+For most kinds it's false, and the block says that the file isn't there.
+"""
+embeds_unmade(o) = false
 
 """
 The names that `node`, made by `file_embed`, gives the sums of the page, as

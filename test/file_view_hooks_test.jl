@@ -201,6 +201,39 @@ describe(d::DemoEmbed) = K.Box(K.label("the plan of $(basename(d.path))", 12px))
     frames(); frames()
     @test K.embedded(v) !== d && K.embedded(v).scale == "1:50"
     close(w)
+
+    # A file that isn't there: the block says so, and shows the file once it's there
+    late = joinpath(dir, "late.md")
+    write(late, "# Late\n\n```view\nnot-yet.demoext\n```\n")
+    e = K.build_editor(late)
+    w = Window(e, size=(800px, 600px))
+    (; frames) = drive(w, frames=3, latest=true)
+    frames()
+    v = e.nodes[(:block, "view", late, 1)]
+    @test K.embedded(v) === nothing && K.unmade_object(joinpath(dir, "not-yet.demoext")) === nothing
+    write(joinpath(dir, "not-yet.demoext"), "room hall\n")
+    K.touch!(e)
+    frames()
+    @test K.embedded(v) isa DemoEmbed
+    close(w)
+    # A kind that says so shows itself while its file isn't there yet, as when the block's lines say how to make it
+    K.embeds_unmade(::DemoFile) = true
+    made = joinpath(dir, "made.md")
+    write(made, "# Made\n\n```view\nto-make.demoext\nscale: 1:20\n```\n")
+    e = K.build_editor(made)
+    w = Window(e, size=(800px, 600px))
+    (; frames) = drive(w, frames=3, latest=true)
+    frames()
+    v = e.nodes[(:block, "view", made, 1)]
+    d = K.embedded(v)
+    @test d isa DemoEmbed && d.path == joinpath(dir, "to-make.demoext") && d.scale == "1:20" && !isfile(d.path)
+    @test K.unmade_object(joinpath(dir, "no-kind")) === nothing && K.unmade_object(page) === nothing
+    # It's the same node when the file has come
+    write(d.path, "room hall\n")
+    K.touch!(e)
+    frames()
+    @test K.embedded(v) === d
+    close(w)
   finally
     rm(dir, recursive=true, force=true)
   end

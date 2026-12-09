@@ -231,6 +231,12 @@ end
 "The `FS.File` object for `path`, or nothing when `path` isn't a regular file."
 file_object(path) = isfile(path) ? (try FS.File(path) catch; nothing end) : nothing
 
+unmade_object(path) = begin
+  (ispath(path) || isempty(splitext(path)[2])) && return nothing
+  o = try FS.File(path) catch; nothing end
+  o !== nothing && Base.invokelatest(embeds_unmade, o) === true ? o : nothing
+end
+
 const FILE_HOOK_WORLD = Ref(zero(Base.get_world_counter()))
 const FILE_VIEW_CACHE = Dict{String,Bool}()
 const FILE_LABEL_CACHE = Dict{String,String}()
