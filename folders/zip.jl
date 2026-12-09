@@ -52,7 +52,7 @@ u64(b, i) = u32(b, i) | u32(b, i + 4) << 32
 dos_time(date, time) = begin
   tm = Libc.TmStruct((time & 0x1f) * 2, (time >> 5) & 0x3f, (time >> 11) & 0x1f,
                      max(date & 0x1f, 1), max((date >> 5) & 0x0f, 1) - 1, ((date >> 9) & 0x7f) + 80, 0, 0, -1)
-  Float64(ccall(:mktime, Int, (Ref{Libc.TmStruct},), tm))
+  Float64(Sys.iswindows() ? ccall(:_mktime64, Int64, (Ref{Libc.TmStruct},), tm) : ccall(:mktime, Int, (Ref{Libc.TmStruct},), tm))
 end
 
 "A name of a zip file as text. An old zip file writes it in a set of 256 characters, which is read as Latin-1 when it isn't UTF-8."

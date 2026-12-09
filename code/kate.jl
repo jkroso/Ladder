@@ -18,6 +18,7 @@
 # file too after one.
 
 @use "../xml" Element element elements text parse_xml
+@use Zlib_jll
 
 # --- the definitions ---------------------------------------------------------------------------
 
@@ -123,7 +124,7 @@ const EMPTY_KATE_STRINGS = Set{String}()
 const EMPTY_KATE_RULES = Rule[]
 const EMPTY_KATE_CHARS = Char[]
 
-const LIBZ = Sys.isapple() ? "/usr/lib/libz.1.dylib" : "libz"
+const LIBZ = Sys.isapple() ? "/usr/lib/libz.1.dylib" : Zlib_jll.libz
 
 "Compress `bytes` with zlib so all 181 Kate XML files occupy < 1 MB in the image"
 zlib_compress(bytes::Vector{UInt8}) = begin

@@ -89,6 +89,7 @@
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue
 @use Skia
 @use "github.com/jkroso/JSON.jl" => JSON
+@use "../look" key_tip
 @use "./design" => Designs
 @use "./scene" => Scenes
 @use "./gl" => GLs
@@ -147,7 +148,7 @@ end
 const TIP_INK = colorant"rgb(236,236,238)"
 # A tip is made when the mouse moves, where no theme is set, so it takes the font of the button's
 # theme. With none it gets UI.jl's Helvetica, which has no ⌘ or ⇧ and draws a box for each.
-tip_label(words, t=theme()) = Box(padding(10px, 7px), Text(words, size=12px, family=t.family, color=TIP_INK, wrap=WrapMode.none))
+tip_label(words, t=theme()) = Box(padding(10px, 7px), Text(key_tip(words), size=12px, family=t.family, color=TIP_INK, wrap=WrapMode.none))
 
 onmouse(p::Press, e::MouseMove) = begin
   (p.quiet || isempty(p.tip) || rect(p) === nothing) || show_tooltip!(e.window, tip_label(p.tip, theme(p)), p, placement=:bottom, gap=6px)
@@ -4625,7 +4626,7 @@ end
 onscroll(v::DesignView, e::MouseScroll) = begin
   v.model === nothing && return
   # In a page, the wheel and two fingers scroll the page, unless ⌘ is held
-  v.readonly && !v.fill && !(Keys.cmd in e.window.keys) && return nothing
+  v.readonly && !v.fill && !((Sys.isapple() ? Keys.cmd : Keys.ctrl) in e.window.keys) && return nothing
   over = panel_at(v, e.window)
   dx, dy = num(e.delta[1]), num(e.delta[2])
   if over == :history
@@ -4713,16 +4714,19 @@ end
 onkey(v::DesignView, e::KeyPress{Keys.backspace}) = e.window.focus === v && !v.readonly ? (delete_picked!(v); handled) : nothing
 onkey(v::DesignView, e::KeyPress{Keys.delete}) = e.window.focus === v && !v.readonly ? (delete_picked!(v); handled) : nothing
 
-"Which of ⌘, ⇧, ⌥ and ⌃ are held"
-held_keys(w) = (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys)
+"Which of primary (⌘/Ctrl), ⇧, ⌥ and secondary (⌃/Win) are held"
+held_keys(w) = Sys.isapple() ?
+  (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys) :
+  (Keys.ctrl in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.cmd in w.keys)
 
-# ⌘S writes the file. ⌘Z takes back the last change, and ⇧⌘Z does it again. A design that's only shown leaves them to the page.
+# ⌘S/Ctrl+S writes the file. ⌘Z/Ctrl+Z takes back the last change, and ⇧⌘Z/Ctrl+Shift+Z/Ctrl+Y does it again.
 onkey(v::DesignView, e::KeyPress{Keys.s}) = !v.readonly && held_keys(e.window) == (true, false, false, false) ? (save!(v); handled) : nothing
 onkey(v::DesignView, e::KeyPress{Keys.z}) = begin
   v.readonly && return nothing
   keys = held_keys(e.window)
   keys == (true, false, false, false) ? (undo!(v); handled) : keys == (true, true, false, false) ? (redo!(v); handled) : nothing
 end
+onkey(v::DesignView, e::KeyPress{Keys.y}) = !Sys.isapple() && !v.readonly && held_keys(e.window) == (true, false, false, false) ? (redo!(v); handled) : nothing
 
 # A letter starts a command while the design has the keyboard, and not while a field is typed in
 ontype(v::DesignView, e::Typed) = begin

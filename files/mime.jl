@@ -73,6 +73,7 @@ when iconv doesn't know the character set. A byte that the character set
 doesn't have is left out.
 """
 converted(bytes::Vector{UInt8}, charset) = begin
+  Sys.isapple() || return nothing
   occursin(r"^[\w.:+()-]+$", charset) || return nothing
   try
     cd = ccall((:iconv_open, ICONV), Ptr{Cvoid}, (Cstring, Cstring), "UTF-8", charset)

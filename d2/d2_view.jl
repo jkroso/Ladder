@@ -132,12 +132,19 @@ undo_d2!(v::D2View; back=true) = begin
   true
 end
 
-# ⌘Z and ⇧⌘Z in a file's diagram. In a block they go on to the page, whose lines the changes are.
+# ⌘Z/Ctrl+Z and ⇧⌘Z/Ctrl+Shift+Z/Ctrl+Y in a file's diagram. In a block they go on to the page, whose lines the changes are.
 onkey(v::D2View, e::KeyPress{Keys.z}) = begin
   in_page(v) && return nothing
   w = e.window
-  keys = (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys)
+  keys = Sys.isapple() ? (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys) :
+                         (Keys.ctrl in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.cmd in w.keys)
   keys == (true, false, false, false) ? (undo_d2!(v); handled) : keys == (true, true, false, false) ? (undo_d2!(v, back=false); handled) : nothing
+end
+onkey(v::D2View, e::KeyPress{Keys.y}) = begin
+  (Sys.isapple() || in_page(v)) && return nothing
+  w = e.window
+  (Keys.ctrl in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.cmd in w.keys) == (true, false, false, false) ?
+    (undo_d2!(v, back=false); handled) : nothing
 end
 
 "Read the lines of the block again"

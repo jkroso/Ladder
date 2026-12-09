@@ -205,7 +205,8 @@ end
 
 draw_hist_text(ctx, font_obj, text::AbstractString, x::Float64, y::Float64, colour) = begin
   isempty(text) && return
-  blob = Skia.sk_textblob_make_from_string(String(text), font_obj.raw, Skia.SK_TEXT_ENCODING_UTF8)
+  s = String(text)
+  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), font_obj.raw, Skia.SK_TEXT_ENCODING_UTF8)
   blob == C_NULL && return
   p = sk_paint(colour)
   Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x), Float32(y), p)

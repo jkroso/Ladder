@@ -116,19 +116,33 @@ const APP_VERSION = Facts.app_version()
 
 "The `user/repo/file` that a file Kip got from GitHub has there, or nothing for any other file. A file of Ladder's own has a place too, so that the app can show the code that draws a thing."
 place(path) = begin
-  ladder = realpath(dirname(@__DIR__))
-  startswith(path, ladder * "/") && return joinpath(Facts.REPO, relpath(path, ladder))
-  if startswith(path, Kip.refs * "/")
-    # Kip keeps a copy of each commit at refs/user/repo/commit
-    user, repo, _, rest... = splitpath(relpath(path, Kip.refs))
-    return joinpath(user, repo, rest...)
+  p = ispath(path) ? realpath(path) : path
+  sep = Base.Filesystem.path_separator
+  under(a, root) = begin
+    prefix = rstrip(root, ('/', '\\')) * sep
+    Sys.iswindows() ? startswith(lowercase(a), lowercase(prefix)) : startswith(a, prefix)
   end
-  # A repo that's linked to a folder on this Mac is used from that folder
-  for user in readdir(Kip.repos), repo in readdir(joinpath(Kip.repos, user))
-    dir = joinpath(Kip.repos, user, repo)
-    ispath(dir) || continue
-    dir = realpath(dir)
-    startswith(path, dir * "/") && return joinpath(user, repo, relpath(path, dir))
+  ladder = realpath(dirname(@__DIR__))
+  under(p, ladder) && return joinpath(Facts.REPO, relpath(p, ladder))
+  if isdir(Kip.refs)
+    refs = realpath(Kip.refs)
+    if under(p, refs)
+      # Kip keeps a copy of each commit at refs/user/repo/commit
+      user, repo, _, rest... = splitpath(relpath(p, refs))
+      return joinpath(user, repo, rest...)
+    end
+  end
+  # A repo that's linked to a folder on this machine is used from that folder
+  isdir(Kip.repos) || return nothing
+  for user in readdir(Kip.repos)
+    udir = joinpath(Kip.repos, user)
+    isdir(udir) || continue
+    for repo in readdir(udir)
+      dir = joinpath(udir, repo)
+      ispath(dir) || continue
+      dir = realpath(dir)
+      under(p, dir) && return joinpath(user, repo, relpath(p, dir))
+    end
   end
   nothing
 end
@@ -201,7 +215,8 @@ stage_bundle!(dest) = begin
       mkpath(dirname(out))
       cp(old, out; force=true)
     end
-    run(`/usr/bin/tar -czf $(joinpath(dest, "sources.tar.gz")) -C $src_stage .`)
+    tar = Sys.iswindows() ? joinpath(get(ENV, "SystemRoot", "C:\\Windows"), "System32", "tar.exe") : "/usr/bin/tar"
+    run(`$tar -czf $(joinpath(dest, "sources.tar.gz")) -C $src_stage .`)
   finally
     rm(src_stage, recursive=true, force=true)
   end
@@ -246,7 +261,8 @@ unpack(dir) = begin
     tarball = res === nothing ? "" : joinpath(res, "sources.tar.gz")
     if isfile(tarball)
       mkpath(repos)
-      run(`/usr/bin/tar -xzf $tarball -C $repos`)
+      tar = Sys.iswindows() ? joinpath(get(ENV, "SystemRoot", "C:\\Windows"), "System32", "tar.exe") : "/usr/bin/tar"
+      run(`$tar -xzf $tarball -C $repos`)
     else
       for (old, at) in source_map
         put_bytes(joinpath(repos, at), read(old))
@@ -272,7 +288,7 @@ unpack(dir) = begin
     if isdir(written_dir)
       for (folder, _, names) in walkdir(written_dir), n in names
         was = joinpath(folder, n)
-        name = relpath(was, written_dir)
+        name = replace(relpath(was, written_dir), '\\' => '/')
         name in welcome_names && continue
         file = joinpath(welcome, name)
         (!isfile(file) || read(file) == read(was)) && (rm(file, force=true); rm(was))
@@ -393,7 +409,14 @@ warm_up() = begin
   w = window!(e, title="warm up", size=(1100px, 800px))
   hold(keys) = foreach(k -> (w.keys |= k), keys)
   release(keys) = foreach(k -> (w.keys ⊻= k), keys)
-  press(k, mods...) = (hold(mods); onkey(w, KeyPress{k}(0, w)); onkey(w, KeyRelease{k}(0, w)); release(mods); frame(w))
+  plat(k) = !Sys.isapple() && k == Keys.cmd ? Keys.ctrl : k
+  press(k, mods...) = begin
+    if !Sys.isapple() && mods == (Keys.cmd,) && k in (Keys.up, Keys.down)
+      k = k == Keys.up ? Keys.home : Keys._end
+    end
+    ms = map(plat, mods)
+    hold(ms); onkey(w, KeyPress{k}(0, w)); onkey(w, KeyRelease{k}(0, w)); release(ms); frame(w)
+  end
   mouse(x, y) = (pos = Vec2{px}(px(x), px(y)); onmouse(w, MouseMove(pos, w)); w.mouse = pos; frame(w))
   click(x, y) = begin
     mouse(x, y)
@@ -409,7 +432,7 @@ warm_up() = begin
   end
   frame(w)
   # Each set of colours and each font
-  for theme in (:paper, :night, :sepia), font in ("Helvetica Neue", "Charter")
+  for theme in (:paper, :night, :sepia), font in (Sys.iswindows() ? ("Segoe UI", "Georgia") : ("Helvetica Neue", "Charter"))
     e.theme, e.font = theme, font
     restyle!(e)
     frame(w)
@@ -462,6 +485,8 @@ warm_up() = begin
   # files are in the tab of the file that shows (⌘⇧\ opened them), and a file that a click opens gets a tab,
   # so the row is found again before each click.
   first_file() = begin
+    e.slid = 0.0
+    LadderMod.state_of(e, LadderMod.TabsState).files_at = 0.0
     LadderMod.files_scroll(e).offset = 0px
     frame(w)
     row = rect(LadderMod.file_tree(e).children[1].firstchild)
@@ -541,14 +566,16 @@ warm_up() = begin
   forget_waiters!(e)
   # The app's own update: a look for a newer version, and a download that finds no file. Both read this
   # folder, so nothing goes over a network, and they leave the app and its own folder alone.
-  write(joinpath(dir, "latest.txt"), "version=2.0.0\nfile=none.zip\nsha256=$(repeat('0', 64))\n")
-  u = Update.Updater(dir, v"1.0.0", feed="file://" * joinpath(dir, "latest.txt"), dir=joinpath(dir, "update"), rule="anchor apple", register="/usr/bin/true")
-  Update.tick!(u)
-  Update.finish!(u)
-  u.newest == v"2.0.0" || error("The app didn't read which version is the newest")
-  (u.staged === nothing && startswith(Update.says(u), "The download of Ladder 2.0.0 stopped.")) || error("A download with no file didn't fail: ", Update.says(u))
-  Update.label(u) == "Get Ladder 2.0.0" || error("The app didn't offer the newer version after its download failed")
-  Update.quit!(u) && error("A quit started an update with no new version ready")
+  if Sys.isapple()
+    write(joinpath(dir, "latest.txt"), "version=2.0.0\nfile=none.zip\nsha256=$(repeat('0', 64))\n")
+    u = Update.Updater(dir, v"1.0.0", feed="file://" * joinpath(dir, "latest.txt"), dir=joinpath(dir, "update"), rule="anchor apple", register="/usr/bin/true")
+    Update.tick!(u)
+    Update.finish!(u)
+    u.newest == v"2.0.0" || error("The app didn't read which version is the newest")
+    (u.staged === nothing && startswith(Update.says(u), "The download of Ladder 2.0.0 stopped.")) || error("A download with no file didn't fail: ", Update.says(u))
+    Update.label(u) == "Get Ladder 2.0.0" || error("The app didn't offer the newer version after its download failed")
+    Update.quit!(u) && error("A quit started an update with no new version ready")
+  end
   # An email as it was sent: its HTML laid out as a page, once as a page of today's kind and once as an old one,
   # with the mouse over it, a drag that selects its words, a bigger text size, and its words a level down. It
   # asks the web for nothing, and nothing is copied.
@@ -776,7 +803,10 @@ check_startup(dir) = begin
 end
 
 "True in an app whose image is a file of its own (APP_FORM=image in bundle.jl), with Julia's own starter beside the app's. Only that app can compile a cache."
-can_cache() = isfile(joinpath(Sys.BINDIR, "julia")) && endswith(unsafe_string(Base.JLOptions().image_file), ".dylib")
+can_cache() = begin
+  exe, ext = Sys.iswindows() ? ("julia.exe", ".dll") : ("julia", ".dylib")
+  isfile(joinpath(Sys.BINDIR, exe)) && endswith(unsafe_string(Base.JLOptions().image_file), ext)
+end
 
 include("ext_cache.jl")
 
@@ -925,9 +955,10 @@ self_test() = begin
   isempty(readdir(extensions)) || error("Bundled packages leaked into settings/extensions: ", join(readdir(extensions), ", "))
   check_cache(dir) && Core.println(Core.stdout, "The app compiled a cache of a package and loaded it.")
   warm_up()
-  check_terminal(shell=true)
+  Sys.iswindows() || check_terminal(shell=true)
   Engines.stop_all!()
-  rm(dir, recursive=true)
+  # On Windows, DLL caches loaded during check_cache stay open until exit, so rm can return ENOTEMPTY
+  try rm(dir, recursive=true, force=true) catch end
 end
 
 "Open the file or folder named in `args`, or the startup page"

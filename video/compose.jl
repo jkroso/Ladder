@@ -558,7 +558,8 @@ function _draw_styled_text!(canvas::Ptr{Skia.sk_canvas_t}, text::AbstractString,
         end
         ty = box_y + pad_y + (i - 1) * line_h + ascent + v_pad
 
-        blob = Skia.sk_textblob_make_from_string(line, font_raw, Skia.SK_TEXT_ENCODING_UTF8)
+        str = String(line)
+        blob = GC.@preserve str Skia.sk_textblob_make_from_text(pointer(str), Csize_t(ncodeunits(str)), font_raw, Skia.SK_TEXT_ENCODING_UTF8)
         blob == C_NULL && continue
         try
           if shadow_paint != C_NULL

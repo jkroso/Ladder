@@ -115,8 +115,10 @@ end
   refused::Union{Nothing,String} = nothing  # why the row didn't take the keys that were pressed, in words
 end
 
-# The keys that are held with another key: the name that the settings file has for each, and the Mac's sign for it
-const HOLDS = ((Keys.ctrl, "ctrl", "⌃"), (Keys.cmd, "cmd", "⌘"), (Keys.opt, "opt", "⌥"), (Keys.shft, "shift", "⇧"))
+# The keys that are held with another key: the name that the settings file has for each, and the sign for it
+const HOLDS = Sys.isapple() ?
+  ((Keys.ctrl, "ctrl", "⌃"), (Keys.cmd, "cmd", "⌘"), (Keys.opt, "opt", "⌥"), (Keys.shft, "shift", "⇧")) :
+  ((Keys.ctrl, "ctrl", "Ctrl"), (Keys.cmd, "cmd", "Win"), (Keys.opt, "opt", "Alt"), (Keys.shft, "shift", "Shift"))
 "Each key that a shortcut can have, by the name that the settings file has for it, like \"z\", \"f5\" or \"pageup\""
 const KEY_NAMES = Dict{String,Keys}(lstrip(string(name), '_') => getproperty(Keys, name) for name in keys(instances(Keys))
                                     if !(name in (:shft, :cmd, :opt, :ctrl, :capslock, :fn, :mouse_left, :mouse_right, :mouse_middle, :mouse_back, :mouse_forward)))
@@ -124,7 +126,8 @@ const KEY_OF = Dict{Keys,String}(key => name for (name, key) in KEY_NAMES)
 
 "What the key bindings page shows for a key that isn't a letter, a number or an F key"
 const KEY_SIGNS = Dict{Keys,String}(
-  Keys.enter => "Return", Keys.tab => "Tab", Keys.space => "Space", Keys.backspace => "⌫", Keys.delete => "⌦", Keys.escape => "esc",
+  Keys.enter => Sys.isapple() ? "Return" : "Enter", Keys.tab => "Tab", Keys.space => "Space",
+  Keys.backspace => Sys.isapple() ? "⌫" : "Bksp", Keys.delete => Sys.isapple() ? "⌦" : "Del", Keys.escape => Sys.isapple() ? "esc" : "Esc",
   Keys.left => "←", Keys.right => "→", Keys.up => "↑", Keys.down => "↓",
   Keys.home => "Home", Keys._end => "End", Keys.pageup => "Page Up", Keys.pagedown => "Page Down",
   Keys.tilde => "`", Keys.minus => "-", Keys.equal => "=", Keys.left_bracket => "[", Keys.right_bracket => "]", Keys.semicolon => ";",
@@ -166,8 +169,12 @@ written(s::Stroke) = join([[name for (key, name, _) in HOLDS if key in s.held]; 
 written(s::Shortcut) = join(map(written, s), ' ')
 written(list::Vector{Shortcut}) = join(map(written, list), ", ")
 
-"How a stroke or a shortcut reads, like ⌘⇧Z or ⌃X ⌃S"
-caps(s::Stroke) = join([sign for (key, _, sign) in HOLDS if key in s.held]) * get(() -> uppercase(KEY_OF[s.key]), KEY_SIGNS, s.key)
+"How a stroke or a shortcut reads, like ⌘⇧Z or Ctrl+Shift+Z"
+caps(s::Stroke) = begin
+  mods = [sign for (key, _, sign) in HOLDS if key in s.held]
+  key = get(() -> uppercase(KEY_OF[s.key]), KEY_SIGNS, s.key)
+  Sys.isapple() ? join(mods) * key : join([mods; key], '+')
+end
 caps(s::Shortcut) = join(map(caps, s), ' ')
 
 # A `Command` is something that a key does: its name, what the key bindings page calls it, its kind, its
@@ -798,7 +805,7 @@ const COMMAND_GROUPS = with_added([
     Command(:slides, "Show the page as slides, or as a page again", :window, "ctrl+cmd+shift+p", (e, w, _) -> slides!(e)),
     Command(:close, "Close the file, or the window when it shows no file", :window, "cmd+w", (e, w, _) -> close_file_or_window!(e, w)),
     Command(:settings, "Show or hide the settings", :window, "cmd+comma", (e, w, _) -> toggle_settings!(e)),
-    Command(:sidebar, "Show or hide the sidebar, or with the right ⌘ key the panel at the right, or with both ⌘ keys the two", :window, "cmd+backslash", (e, w, _) -> side_key!(e, w)),
+    Command(:sidebar, key_tip("Show or hide the sidebar, or with the right ⌘ key the panel at the right, or with both ⌘ keys the two"), :window, "cmd+backslash", (e, w, _) -> side_key!(e, w)),
     Command(:sidebar_keys, "Give the sidebar the keyboard", :window, "cmd+shift+backslash", (e, w, _) -> focus_panel!(e)),
     Command(:plain, "Go down a level in the part that the caret is in, or up again", :window, "cmd+e", (e, w, _) -> level!(e)),
     Command(:way, "Show the level another way, like a file's bytes as bits", :window, "cmd+opt+e", (e, w, _) -> way!(e)),
@@ -916,10 +923,45 @@ const BUNDLES = [
     :page_up => "opt+v, pageup", :page_down => "ctrl+v, pagedown",
     :erase => "ctrl+d, delete", :erase_word => "opt+d, opt+delete"]]
 
+# Windows/Linux defaults where macOS's naive Cmd->Ctrl mapping would collide or violate platform conventions
+# (e.g. Ctrl+Left/Right moves by word, Home/End jumps line edges, Ctrl+Home/End jumps doc edges,
+# Ctrl+Backspace/Delete deletes words, Alt+Left/Right navigates back/forward, Ctrl+Tab switches tabs, Ctrl+Y redoes).
+const NON_APPLE_DEFAULTS = Dict{Symbol,String}(
+  :redo => "ctrl+shift+z, ctrl+y",
+  :back => "opt+left",
+  :forward => "opt+right",
+  :word_left => "ctrl+left",
+  :word_right => "ctrl+right",
+  :line_start => "home",
+  :line_end => "end",
+  :doc_start => "ctrl+home",
+  :doc_end => "ctrl+end",
+  :erase_word_back => "ctrl+backspace",
+  :erase_word => "ctrl+delete",
+  :erase_line_start => "ctrl+shift+backspace",
+  :tabs_list => "ctrl+tab",
+  :line_up => "opt+up, ctrl+opt+left_bracket",
+  :line_down => "opt+down, ctrl+opt+right_bracket")
+
+"On non-macOS systems, map macOS's Cmd modifier to Ctrl (and Ctrl+Cmd to Ctrl+Alt)"
+platform_stroke(s::Stroke) = begin
+  Sys.isapple() && return s
+  Keys.cmd in s.held || return s
+  held = setdiff(s.held, Keys.cmd)
+  Stroke(held | (Keys.ctrl in held ? Keys.opt : Keys.ctrl), s.key)
+end
+platform_shortcut(s::Shortcut) = map(platform_stroke, s)
+
 "The shortcuts that the bundle called `name` gives each command"
 bundle_keys(name::AbstractString) = begin
   theirs = Dict(last(BUNDLES[something(findfirst(b -> first(b) == name, BUNDLES), 1)]))
-  Dict{Symbol,Vector{Shortcut}}(c.name => read_shortcuts(get(theirs, c.name, c.keys)) for c in values(COMMANDS))
+  Dict{Symbol,Vector{Shortcut}}(c.name => begin
+    if !Sys.isapple() && !haskey(theirs, c.name) && haskey(NON_APPLE_DEFAULTS, c.name)
+      read_shortcuts(NON_APPLE_DEFAULTS[c.name])
+    else
+      platform_shortcut.(read_shortcuts(get(theirs, c.name, c.keys)))
+    end
+  end for c in values(COMMANDS))
 end
 
 """
@@ -1017,7 +1059,8 @@ cmd_keys(w) = begin
   w isa AbstractWindow || return :left
   isempty(w.glfw) && return CMD_KEYS[]
   g = w.glfw[1]
-  right, left = GLFW.GetKey(g, GLFW.KEY_RIGHT_SUPER), GLFW.GetKey(g, GLFW.KEY_LEFT_SUPER)
+  right, left = Sys.isapple() ? (GLFW.GetKey(g, GLFW.KEY_RIGHT_SUPER), GLFW.GetKey(g, GLFW.KEY_LEFT_SUPER)) :
+                                (GLFW.GetKey(g, GLFW.KEY_RIGHT_CONTROL), GLFW.GetKey(g, GLFW.KEY_LEFT_CONTROL))
   right && left ? :both : right ? :right : :left
 end
 

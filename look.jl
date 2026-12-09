@@ -21,7 +21,7 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        PAGE_BOTTOM, CODE_END, CHIP_X, BLOCK_X, QUOTE_X, CELL_X, CELL_Y, grow, clear, lifted, fixed, spacer,
        num, label, draw_underline, Face, measured, measure, width_in, drawable, has, stand_ins, font_with, one_wide,
        one_width, stand_in_from, runs, hasall, spared_width, spared, LIVE_GAP, BLOCK_ICONS, removed_colour,
-       added_colour, TIP_INK, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours,
+       added_colour, TIP_INK, key_tip, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours,
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
        FILL_SIDE, CHECK_BAD, MOST_CHOICES, MARK_FILL, THEME_ORDER, NOTE_GAP, SPELL_RED, OUTCOME_ROUND,
        MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT,
@@ -29,13 +29,13 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
 
 # --- look --------------------------------------------------------------------
 
-const SANS = isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
-const SERIF = "Charter"
-const MONO = "Menlo"
+const SANS = Sys.iswindows() ? "Segoe UI" : isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
+const SERIF = Sys.iswindows() ? "Georgia" : "Charter"
+const MONO = Sys.iswindows() ? "Consolas" : "Menlo"
 # Code is drawn in the light weight of the Mac's own font with letters of one width, so it reads
 # lighter than the page's text. Menlo has no light weight. A Mac without that font draws code in
 # Menlo. A character that the font lacks, like ∈, is in the font that macOS picks for it.
-const CODE_FONT, CODE_STYLE = isfile("/System/Library/Fonts/SFNSMono.ttf") ? (".SF NS Mono", "Light") : (MONO, "")
+const CODE_FONT, CODE_STYLE = Sys.iswindows() ? (MONO, "") : isfile("/System/Library/Fonts/SFNSMono.ttf") ? (".SF NS Mono", "Light") : (MONO, "")
 const CODE_SLANT = String(strip(CODE_STYLE * " Italic"))   # the style of a comment
 const CODE_SCALE = 0.86   # how big code is beside the page's text, until the settings page changes it
 
@@ -48,7 +48,7 @@ const code_type = Ref((CODE_FONT, CODE_STYLE))
 codefont() = code_type[][1]
 codestyle() = code_type[][2]
 codeslant() = (s = codestyle(); isempty(s) ? "Italic" : s == CODE_STYLE ? CODE_SLANT : String(strip(s * " Italic")))   # the style of a comment
-const SYMBOL_FONT = "Lucida Grande"
+const SYMBOL_FONT = Sys.iswindows() ? "Segoe UI Symbol" : "Lucida Grande"
 
 Base.@kwdef mutable struct Palette
   bg::RGB{Float64}        # the page
@@ -453,8 +453,27 @@ added_colour() = colours.added
 
 const TIP_INK = colorant"rgb(240,240,240)"   # on the dark grey that every tooltip has
 
+"Adapt macOS shortcut glyphs (⌘, ⌥, ⇧, ⌃) in UI copy to Windows/Linux names when not on macOS"
+key_tip(words::AbstractString) = begin
+  Sys.isapple() && return words
+  occursin(r"[⌘⌥⇧⌃]", words) || return words
+  replace(words, r"([⌘⌥⇧⌃]+)(Return|Tab|Enter|Space|Esc|-(?![A-Za-z])|[A-Za-z0-9\[\],.=/\\+])?" => m -> begin
+    mm = match(r"^([⌘⌥⇧⌃]+)(.*)$", m)
+    mods_raw, key = mm[1], mm[2]
+    mods = String[]
+    for ch in mods_raw
+      ch == '⌘' || ch == '⌃' ? push!(mods, "Ctrl") :
+      ch == '⌥' ? push!(mods, "Alt") :
+      ch == '⇧' && push!(mods, "Shift")
+    end
+    unique!(mods)
+    sort!(mods, by=x -> x == "Ctrl" ? 1 : x == "Alt" ? 2 : 3)
+    isempty(key) ? join(mods, '+') : join(mods, '+') * "+" * (key == "Return" ? "Enter" : key)
+  end)
+end
+
 "What a tooltip shows: `words`, with room around them"
-tip_label(words) = Box(padding(10px, 7px), label(words, 12px, color=TIP_INK))
+tip_label(words) = Box(padding(10px, 7px), label(key_tip(words), 12px, color=TIP_INK))
 
 # --- lists that float over the page, and a few more looks ---------------------------
 

@@ -53,7 +53,16 @@ announce(dir=folder()) = begin
 end
 
 "True while process `pid` runs"
-running(pid::Integer) = ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0
+running(pid::Integer) = if Sys.iswindows()
+  h = ccall((:OpenProcess, "kernel32"), Ptr{Cvoid}, (UInt32, Cint, UInt32), UInt32(0x1000), Cint(0), UInt32(pid))
+  h == C_NULL && return false
+  code = Ref{UInt32}(0)
+  ok = ccall((:GetExitCodeProcess, "kernel32"), Cint, (Ptr{Cvoid}, Ref{UInt32}), h, code) != 0
+  ccall((:CloseHandle, "kernel32"), Cint, (Ptr{Cvoid},), h)
+  ok && code[] == UInt32(259)   # STILL_ACTIVE
+else
+  ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0
+end
 
 """
 Every agent that's waiting, for any page. Each one is told that Ladder has
@@ -85,8 +94,9 @@ waiting(path, dir=folder()) = begin
   isempty(path) && return Waiter[]
   all = waiters(dir)
   isempty(all) && return all
-  real = ispath(path) ? realpath(path) : abspath(path)
-  filter(w -> w.page == real, all)
+  canon(p) = (r = ispath(p) ? realpath(p) : abspath(p); Sys.iswindows() ? lowercase(r) : r)
+  real = canon(path)
+  filter(w -> w.page == path || canon(w.page) == real, all)
 end
 
 "Give `w` the text `text`. Its script prints the text and stops waiting."

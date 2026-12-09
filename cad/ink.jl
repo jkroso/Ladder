@@ -140,7 +140,8 @@ words(ctx, text, x, y, size, colour; at=:left, family="Helvetica", style="") = b
   font = skia_font(family, px(size), style)
   w = at == :left ? 0.0 : Float64(measure_text(font, text)[1])
   left = at == :middle ? x - w / 2 : at == :right ? x - w : x
-  blob = Skia.sk_textblob_make_from_string(text, font.raw, Skia.SK_TEXT_ENCODING_UTF8)
+  s = String(text)
+  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), font.raw, Skia.SK_TEXT_ENCODING_UTF8)
   blob == C_NULL && return
   painted(p -> Skia.sk_canvas_draw_text_blob(ctx, blob, f(left), f(y + 0.36size), p), colour)
   Skia.sk_textblob_unref(blob)

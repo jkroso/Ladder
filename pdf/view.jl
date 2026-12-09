@@ -25,7 +25,7 @@
 @use Skia
 @use Dates: Dates
 @use InteractiveUtils: clipboard
-@use "../look" SANS SERIF MONO TOPBAR_H colours dark_page tint lifted label elide fixed grow clear num
+@use "../look" SANS SERIF MONO TOPBAR_H colours dark_page tint lifted label elide fixed grow clear num key_tip
 @use "../files/pictures" => Pictures
 @use "../blocks/sketch" => Sketches
 @use "../blocks/signature" => Signatures
@@ -281,11 +281,13 @@ function _palette(v)
 end
 
 function _pdf_tip(words::AbstractString)
-  Box(padding(10px, 6px), Text(String(words), size=12px, family=SANS, color=colorant"rgb(240,240,240)", wrap=WrapMode.none))
+  Box(padding(10px, 6px), Text(key_tip(String(words)), size=12px, family=SANS, color=colorant"rgb(240,240,240)", wrap=WrapMode.none))
 end
 
-"Modifier tuple `(cmd, shift, opt, ctrl)` from window `w`."
-@inline _mods(w) = (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys)
+"Modifier tuple `(primary, shift, opt, secondary)` from window `w`."
+@inline _mods(w) = Sys.isapple() ?
+  (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys) :
+  (Keys.ctrl in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.cmd in w.keys)
 @inline _unmod(w)::Bool = !(Keys.cmd in w.keys || Keys.shft in w.keys || Keys.opt in w.keys || Keys.ctrl in w.keys)
 
 function _own!(parent, child)
@@ -3394,14 +3396,14 @@ function _describe_export_sheet(v::PDFEditorView, pal)
                    act=_ -> close_export_menu!(v), box_w=24px, box_h=24px, size=11px)),
       Column(width(grow=grow), child_gap=2px, Alignment.Start,
         action_row(:save, "save", "Save", "Write changes back to $(basename(v.path))",
-                   _ -> (save!(v); close_export_menu!(v)); shortcut="⌘S", disabled=is_locked),
+                   _ -> (save!(v); close_export_menu!(v)); shortcut=key_tip("⌘S"), disabled=is_locked),
         action_row(:save_as, "file-earmark-arrow-down", "Save As…", "Save a copy to a new file",
                    e -> begin
                      p = choose_save_file(e.window, stem0 * "-copy.pdf"; dir=dir0)
                      p === nothing && return
                      save_as!(v, p)
                      close_export_menu!(v)
-                   end; shortcut="⇧⌘S", disabled=is_locked),
+                   end; shortcut=key_tip("⇧⌘S"), disabled=is_locked),
         action_row(:flatten, "file-earmark-pdf", "Save Flattened Copy…", "Bake form fields and annotations into page content",
                    e -> begin
                      p = choose_save_file(e.window, stem0 * "-flattened.pdf"; dir=dir0)
@@ -6774,6 +6776,11 @@ onkey(v::PDFEditorView, e::KeyPress{Keys.z}) = begin
   m = _mods(e.window)
   m == (true, false, false, false) ? (undo!(v); handled) :
   m == (true, true, false, false) ? (redo!(v); handled) : nothing
+end
+
+onkey(v::PDFEditorView, e::KeyPress{Keys.y}) = begin
+  (Sys.isapple() || _in_text_input(v, e.window) || _modal_open(v)) && return nothing
+  _mods(e.window) == (true, false, false, false) ? (redo!(v); handled) : nothing
 end
 
 onkey(v::PDFEditorView, e::KeyPress{Keys.f}) = begin

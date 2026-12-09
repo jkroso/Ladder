@@ -107,8 +107,10 @@ Point Skia at the bundled library name before any code compiles calls into it,
 so build-time warm-ups don't compile every Skia wrapper twice and leave stale
 CodeInstances in the image.
 """
-relocate_skia!() =
-  Skia.libskia == "@rpath/libskia.dylib" || Core.eval(Skia, :(const libskia = "@rpath/libskia.dylib"))
+relocate_skia!() = begin
+  target = Sys.iswindows() ? "Skia.dll" : "@rpath/libskia.dylib"
+  Skia.libskia == target || Core.eval(Skia, :(const libskia = $target))
+end
 
 building && (Kip.__init__(); start_packages(); relocate_skia!())
 

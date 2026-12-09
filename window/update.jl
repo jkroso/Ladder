@@ -134,7 +134,7 @@ end
 built_here(app) = success(pipeline(`plutil -extract $(Facts.BUILT_HERE_KEY) raw $(joinpath(app, "Contents", "Info.plist"))`, stdout=devnull, stderr=devnull))
 
 "True when Ladder can change the file or folder at `path`"
-writable(path) = ccall(:access, Cint, (Cstring, Cint), path, 2) == 0
+writable(path) = Sys.iswindows() ? ccall(:_access, Cint, (Cstring, Cint), path, 2) == 0 : ccall(:access, Cint, (Cstring, Cint), path, 2) == 0
 
 "Why the app can't update itself, or an empty string when it can"
 blocked(u::Updater) = begin

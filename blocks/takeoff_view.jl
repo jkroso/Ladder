@@ -578,7 +578,7 @@ ask!(v::TakeoffView, what, text="", placeholder="") = begin
   if what[1] == :item
     # The list starts on the catalogue that an item was last chosen from, and not on the list of suppliers
     ITEM_FROM[][1] == :suppliers && (ITEM_FROM[] = (:own,))
-    i.placeholder = "⌥ to toggle catalogue"
+    i.placeholder = key_tip("⌥ to toggle catalogue")
   end
   what[1] in (:item, :customer) && has_catalogue() && show_found!(v)
   handled
@@ -944,7 +944,8 @@ tag(ctx, (x, y), words) = begin
   wide = num(measure(face, words))
   rounded_rectangle(ctx, px(x + 10), px(y - 22), px(wide + 12), 18px, 4px, background=RGBA(0.12, 0.12, 0.12, 0.85))
   paint = ink(colorant"white")
-  blob = Skia.sk_textblob_make_from_string(words, skia_font(face.family, face.size, face.style).raw, Skia.SK_TEXT_ENCODING_UTF8)
+  s = String(words)
+  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), skia_font(face.family, face.size, face.style).raw, Skia.SK_TEXT_ENCODING_UTF8)
   Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x + 16), Float32(y - 9), paint)
   Skia.sk_textblob_unref(blob)
   Skia.sk_paint_delete(paint)
@@ -1907,7 +1908,7 @@ describe(f::CatalogueFoot) = begin
   c = found_colours()
   Row(width(grow=grow), height(24px), padding(8px, 0px), radius(5px), child_gap=8px, Alignment.Center, background(ishovered(f) ? c.pick : c.frame),
     Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, label(catalogue_words(), 12px, color=c.ink, weight="Semibold")),
-    Box(label("⌥ to toggle catalogue", 11px, color=c.dim)))
+    Box(label(key_tip("⌥ to toggle catalogue"), 11px, color=c.dim)))
 end
 cursor(::CatalogueFoot) = :hand
 onmouse(::CatalogueFoot, ::MouseMove) = handled

@@ -251,9 +251,15 @@ inspect_val_html(val, label::AbstractString="", depth::Int=0) = begin
   end
 end
 
-const KEY_SYMS = Dict(:cmd => "⌘", :shift => "⇧", :opt => "⌥", :alt => "⌥", :ctrl => "⌃",
-                      :ArrowUp => "↑", :ArrowDown => "↓", :ArrowLeft => "←", :ArrowRight => "→",
-                      :Enter => "↩", :Escape => "⎋", :Tab => "⇥", :Backspace => "⌫")
+const KEY_SYMS = Dict(
+  :cmd => Sys.isapple() ? "⌘" : "Ctrl",
+  :shift => Sys.isapple() ? "⇧" : "Shift",
+  :opt => Sys.isapple() ? "⌥" : "Alt",
+  :alt => Sys.isapple() ? "⌥" : "Alt",
+  :ctrl => Sys.isapple() ? "⌃" : "Ctrl",
+  :ArrowUp => "↑", :ArrowDown => "↓", :ArrowLeft => "←", :ArrowRight => "→",
+  :Enter => Sys.isapple() ? "↩" : "Enter", :Escape => Sys.isapple() ? "⎋" : "Esc",
+  :Tab => Sys.isapple() ? "⇥" : "Tab", :Backspace => Sys.isapple() ? "⌫" : "Bksp")
 
 "Inner HTML of a single UI.jl node (recursive)"
 ui_node_html(e, node; code::AbstractString="", diagram_fn=nothing, depth::Int=0, skip_from::Bool=false) = begin

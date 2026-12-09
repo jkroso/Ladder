@@ -67,7 +67,7 @@ fix_check!(e, check::FileCheck) = begin
   julia_file(e) || error("Fix Check is for a check of a file of Julia code.")
   i, r = check_now(e, check)
   r.went == :pass && error("This check passes.")
-  needs_run(e, r) && error("The file's code hasn't run, so the check can't. Press ⌘Return in its function first.")
+  needs_run(e, r) && error(key_tip("The file's code hasn't run, so the check can't. Press ⌘Return in its function first."))
   agent_free(e)
   c = checked_block(e, i)
   _, start = thing_words(c)

@@ -67,7 +67,7 @@ startup_text() = """
   Ladder opens this page the first time it starts, and when the place where you last were is gone. The page is yours, so change it as you like.
 
   - [Welcome](../welcome.md) shows what Ladder can do.
-  - [Settings](settings.md) has the colours, the font and the keys. ⌘, opens it too.
+  - [Settings](settings.md) has the colours, the font and the keys. $(key_tip("⌘,")) opens it too.
 
   ## Code that runs when Ladder starts
 

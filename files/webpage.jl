@@ -71,7 +71,11 @@ the web.
 const HELPER = Ref{Any}(run_program)
 
 "Open the address `url` with the app that the Mac uses for it: a web page in the browser, and mailto: in the email app"
-open_app(url) = (run(pipeline(`open $url`, stdout=devnull, stderr=devnull), wait=false); nothing)
+open_app(url) = begin
+  cmd = Sys.isapple() ? `open $url` : Sys.iswindows() ? `cmd /c start "" $url` : `xdg-open $url`
+  run(pipeline(cmd, stdout=devnull, stderr=devnull), wait=false)
+  nothing
+end
 
 "The function that opens a link of a page, given its address. A test puts a function of its own here."
 const OPENER = Ref{Any}(open_app)

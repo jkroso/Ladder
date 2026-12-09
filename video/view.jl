@@ -22,6 +22,7 @@
 @use "./compose" => Compose
 @use "./export" => Export
 @use "./playback" => Playback
+@use "../look" key_tip
 
 # --- layout & colour constants -------------------------------------------------------
 
@@ -112,7 +113,7 @@ end
 onkey(p::Press, e::KeyRelease{Keys.mouse_left}) = p.drags ? nothing : click_ends!(() -> p.act === nothing || p.act(e), p, e)
 
 const TIP_INK = colorant"rgb(236,236,238)"
-tip_label(s, t=theme()) = Box(padding(8px, 5px), Text(String(s), size=11.5px, family=t.family, color=TIP_INK, wrap=WrapMode.none))
+tip_label(s, t=theme()) = Box(padding(8px, 5px), Text(key_tip(String(s)), size=11.5px, family=t.family, color=TIP_INK, wrap=WrapMode.none))
 
 onmouse(p::Press, e::MouseMove) = begin
   Keys.mouse_left in e.window.keys && return nothing
@@ -1486,7 +1487,7 @@ function _update_media_drag!(v::VideoView, mx::Float64, my::Float64, w)::Bool
   over = !v.readonly && track_x0 <= mx <= r[1] + r[3] && r[2] <= my <= r[2] + r[4]
   trk = over ? _media_track_at(v, my, d.spec.kind) : nothing
   t = max(0.0, x_to_time(v, mx, track_x0))
-  at = !over ? 0.0 : Keys.cmd in w.keys ? t : snap_time(v, t)
+  at = !over ? 0.0 : (Sys.isapple() ? Keys.cmd : Keys.ctrl) in w.keys ? t : snap_time(v, t)
   v.drag = merge(d, (moved=moved, track=trk, at=at))
   redraw_in!(v, 0)
   true
@@ -2114,7 +2115,8 @@ function _sk_text(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
                   x::Real, y::Real, color::UInt32)
   (isempty(text) || font_raw == C_NULL) && return nothing
   s = String(text)
-  blob = Skia.sk_textblob_make_from_string(s, font_raw, Skia.SK_TEXT_ENCODING_UTF8)
+  str = String(s)
+  blob = GC.@preserve str Skia.sk_textblob_make_from_text(pointer(str), Csize_t(ncodeunits(str)), font_raw, Skia.SK_TEXT_ENCODING_UTF8)
   blob == C_NULL && return nothing
   try
     Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
@@ -3257,7 +3259,7 @@ function _update_timeline_drag!(v::VideoView, mx::Float64, my::Float64, w)::Bool
   end
   r = v.timeline_area
   track_x0 = r[1] + LANE_HEADER_W
-  no_snap = Keys.cmd in w.keys
+  no_snap = (Sys.isapple() ? Keys.cmd : Keys.ctrl) in w.keys
   opt = Keys.opt in w.keys
 
   if d.kind == :playhead
@@ -3434,7 +3436,7 @@ onscroll(tl::TimelineCanvas, e::MouseScroll) = begin
   v = tl.of
   v === nothing && return nothing
   dx, dy = num(e.delta[1]), num(e.delta[2])
-  if Keys.cmd in e.window.keys
+  if (Sys.isapple() ? Keys.cmd : Keys.ctrl) in e.window.keys
     track_x0 = v.timeline_area[1] + LANE_HEADER_W
     mx = max(num(e.window.mouse[1]), track_x0)
     anchor_t = x_to_time(v, mx, track_x0)
@@ -3482,10 +3484,10 @@ onkey(v::VideoView, ev::KeyPress{K}) where K = begin
 
   w = ev.window
   doc = load!(v)
-  cmd = Keys.cmd in w.keys
+  cmd = (Sys.isapple() ? Keys.cmd : Keys.ctrl) in w.keys
   shft = Keys.shft in w.keys
   opt = Keys.opt in w.keys
-  ctrl = Keys.ctrl in w.keys
+  ctrl = (Sys.isapple() ? Keys.ctrl : Keys.cmd) in w.keys
   no_mod = !cmd && !shft && !opt && !ctrl
   only_cmd = cmd && !shft && !opt && !ctrl
   cmd_shft = cmd && shft && !opt && !ctrl
@@ -3501,7 +3503,7 @@ onkey(v::VideoView, ev::KeyPress{K}) where K = begin
     elseif only_cmd && K == Keys.z && !v.readonly && !in_text
       undo!(v)
       return handled
-    elseif cmd_shft && K == Keys.z && !v.readonly && !in_text
+    elseif (cmd_shft && K == Keys.z || !Sys.isapple() && only_cmd && K == Keys.y) && !v.readonly && !in_text
       redo!(v)
       return handled
     elseif only_cmd && K == Keys.b && !v.readonly && !in_text

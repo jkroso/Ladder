@@ -275,7 +275,7 @@ end
 
 "Turn on or off whether the card of a link to a page shows the start of the page, while ⌘ is held"
 peeks!(e, on::Bool) = (e.peeks = on; save_settings!(e); rerun!(e, :peeks); e)
-add_command!(peeks!, title="Turn on or off showing a page when you hold ⌘ over its link")
+add_command!(peeks!, title=key_tip("Turn on or off showing a page when you hold ⌘ over its link"))
 
 "Make the agent called `name` the one that Ladder starts for a change or a question: see \"the agents that Ladder can start\""
 preferred_agent!(e, name::String) = begin

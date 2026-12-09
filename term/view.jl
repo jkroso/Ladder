@@ -1077,13 +1077,15 @@ onkey(v::TerminalView, ev::KeyPress{K}) where K = begin
   K in (Keys.cmd, Keys.shft, Keys.opt, Keys.ctrl, Keys.capslock, Keys.fn) && return nothing
   held = held_keys(w)
   t = terminal(v)
-  if Keys.cmd in w.keys
-    # With ⌘ and no other key held, four keys are the view's. Any other key with ⌘ is the app's.
-    held == Keys.cmd || return nothing
+  term_cmd = Sys.isapple() ? Keys.cmd : (Keys.ctrl | Keys.shft)
+  if held == term_cmd
+    # With ⌘ on macOS (or Ctrl+Shift on Windows/Linux), four keys are the view's.
     K == Keys.c && return copy!(v, w) ? handled : nothing
     K == Keys.v && return (type!(v, Screens.paste(t, clipboard(w))); handled)
     K == Keys.a && return (select_all!(v); handled)
     K == Keys.k && return (Screens.clear!(t); v.back = 0; unselect!(v); v.dirty = running(v); redraw_in!(v, 0); handled)
+    return nothing
+  elseif Sys.isapple() && Keys.cmd in w.keys
     return nothing
   end
   name = get(NAMES, K, nothing)

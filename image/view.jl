@@ -18,7 +18,7 @@
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
-@use "../look" SANS TOPBAR_H colours dark_page tint label fixed grow clear num
+@use "../look" SANS TOPBAR_H colours dark_page tint label fixed grow clear num key_tip
 @use "./doc" => Docs
 @use "./commands" => Cmds
 @use "./io" => ImageIO
@@ -141,7 +141,7 @@ words(s, size=12px; color=colours.ink, weight="") =
   label(String(s), size; color=color, weight=weight)
 
 tip_label(s, _t=nothing) =
-  Box(padding(10px, 6px), Text(String(s), size=12px, family=SANS, color=TIP_INK, wrap=WrapMode.none))
+  Box(padding(10px, 6px), Text(key_tip(String(s)), size=12px, family=SANS, color=TIP_INK, wrap=WrapMode.none))
 
 function _own!(parent, child)
   setfield!(child, :parent, parent)
@@ -2245,7 +2245,7 @@ end
 
 # --- keyboard shortcuts on ImageView -------------------------------------------------
 
-_has_cmd(w) = Keys.cmd in w.keys
+_has_cmd(w) = (Sys.isapple() ? Keys.cmd : Keys.ctrl) in w.keys
 _has_shift(w) = Keys.shft in w.keys
 
 function ontype(v::ImageView, e::Typed)
@@ -2286,6 +2286,9 @@ function onkey(v::ImageView, e::KeyPress{K}) where {K}
   if cmd
     if K == Keys.z
       sh ? Cmds.redo!(doc) : Cmds.undo!(doc)
+      return handled
+    elseif K == Keys.y && !Sys.isapple() && !sh
+      Cmds.redo!(doc)
       return handled
     elseif K == Keys.s
       save!(v)

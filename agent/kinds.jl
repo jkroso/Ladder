@@ -103,7 +103,10 @@ end
 "The command of the agent `k` with the options `options`, which the words go after, with its own folder and Homebrew's on its PATH"
 kind_command(k::AgentKind, options) = begin
   found = agent_path(k)
-  path = join(unique([dirname(found), "/opt/homebrew/bin", "/usr/local/bin", split(get(ENV, "PATH", "/usr/bin:/bin"), ':')...]), ':')
+  sep = Sys.iswindows() ? ';' : ':'
+  extra = Sys.iswindows() ? String[] : ["/opt/homebrew/bin", "/usr/local/bin"]
+  default_path = Sys.iswindows() ? "" : "/usr/bin:/bin"
+  path = join(unique([dirname(found); extra; filter(!isempty, split(get(ENV, "PATH", default_path), sep))]), sep)
   addenv(Cmd([found; options]), "PATH" => path)
 end
 
