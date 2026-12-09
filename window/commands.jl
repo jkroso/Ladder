@@ -1321,6 +1321,21 @@ pressed!(e::Editor, w, K) = begin
 end
 
 """
+True when `node`, which has the keyboard, is the page that an HTML file makes
+or a part of it, like its Browser after a click on the page. The sidebar and
+the agent's box to type in aren't.
+"""
+on_html_page(e, node) = begin
+  v = get(e.nodes, (:html, e.buf.path), nothing)
+  v === nothing && return false
+  while node !== nothing
+    node === v && return true
+    node = hasfield(typeof(node), :parent) ? getfield(node, :parent) : nothing
+  end
+  false
+end
+
+"""
 Do what the key `K` does in the window `w` of `e`, where `command` is the
 command that the key runs, or nothing: see `command!`. It's compiled once for
 a key with a command and a key with none, so the first key that's pressed
@@ -1369,6 +1384,10 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
       focus(e)
     elseif any(f -> f(e, w, K), values(FIELD_KEYS))
       # Code from the startup page took the key, like Return in a field of a form that it shows
+    elseif command in (:undo, :redo) && on_html_page(e, w.focus) && (o = page_object(e); o !== nothing && page_undo!(e, o, command == :redo))
+      # The page that an HTML file makes has the keyboard after a click on it. ⌘Z that no field of the page took
+      # takes back a change to the file's text there too.
+      touch!(e)
     elseif kind == :window
       run!(e, w, command)
     end

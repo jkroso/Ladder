@@ -135,12 +135,59 @@ end
   foreach(_ -> key(Keys.backspace), 1:3)
   typed("New")
   @test b.lines[1] == "<!DOCTYPE html><title>New</title>" && K.dirty(b)
+  steps = length(b.undo)
   # A step up to the page writes the text first, so the page is the new one
   key(Keys.e, Keys.cmd)
   @test e.buf.view == :file && K.html_shown(e)
   @test startswith(read(page, String), "<!DOCTYPE html><title>New</title>\n")
   settle()
   @test browser().title == "New"
+  # The text keeps what ⌘Z takes back while the page shows
+  key(Keys.e, Keys.cmd)
+  @test e.buf === b && b.view == :text && b.lines[1] == "<!DOCTYPE html><title>New</title>" && length(b.undo) == steps
+  foreach(_ -> key(Keys.z, Keys.cmd), 1:steps)
+  @test b.lines == ["<!DOCTYPE html><title>Old</title>", "<body>", "<p>Words</p>", "</body>", ""] && K.dirty(b)
+  foreach(_ -> key(Keys.z, Keys.cmd, Keys.shft), 1:steps)
+  @test b.lines[1] == "<!DOCTYPE html><title>New</title>" && !K.dirty(b)
+  # A change to the file while the page shows is one more step
+  key(Keys.e, Keys.cmd)
+  @test e.buf.view == :file && K.html_shown(e)
+  write(page, replace(read(page, String), "<p>Words</p>" => "<p>Other words</p>"))
+  key(Keys.e, Keys.cmd)
+  @test b.view == :text && b.lines[3] == "<p>Other words</p>" && length(b.undo) == steps + 1
+  key(Keys.z, Keys.cmd)
+  @test b.lines[3] == "<p>Words</p>" && b.lines[1] == "<!DOCTYPE html><title>New</title>"
+  key(Keys.z, Keys.cmd, Keys.shft)
+  @test b.lines[3] == "<p>Other words</p>"
+  K.save!(b)
+  # ⌘Z on the page takes back a change to the text, and the page shows the file as it was
+  key(Keys.e, Keys.cmd)
+  @test e.buf.view == :file && K.html_shown(e)
+  settle()
+  key(Keys.z, Keys.cmd)
+  @test read(page, String) == "<!DOCTYPE html><title>New</title>\n<body>\n<p>Words</p>\n</body>\n"
+  # It works while the page has the keyboard too, as after a click on it
+  K.focus(browser())
+  @test w.focus === browser()
+  foreach(_ -> key(Keys.z, Keys.cmd), 1:steps)
+  @test read(page, String) == "<!DOCTYPE html><title>Old</title>\n<body>\n<p>Words</p>\n</body>\n"
+  settle()
+  @test browser().title == "Old"
+  # With no step left, ⌘Z leaves the file as it is
+  key(Keys.z, Keys.cmd)
+  @test read(page, String) == "<!DOCTYPE html><title>Old</title>\n<body>\n<p>Words</p>\n</body>\n"
+  # ⇧⌘Z makes the changes again
+  foreach(_ -> key(Keys.z, Keys.cmd, Keys.shft), 1:steps + 1)
+  @test read(page, String) == "<!DOCTYPE html><title>New</title>\n<body>\n<p>Other words</p>\n</body>\n"
+  settle()
+  @test browser().title == "New"
+  # The text has the page's steps when it shows again
+  key(Keys.z, Keys.cmd)
+  key(Keys.e, Keys.cmd)
+  @test b.view == :text && b.lines[3] == "<p>Words</p>" && length(b.undo) == steps && length(b.redo) == 1
+  key(Keys.z, Keys.cmd, Keys.shft)
+  @test b.lines[3] == "<p>Other words</p>"
+  K.save!(b)
 end
 
 @testset "a JSON file's text changes, and its tree shows the change" begin

@@ -43,6 +43,7 @@
 @use "../video/view" => Videos
 @use "../image/view" => Images
 @use InteractiveUtils: clipboard
+@use "github.com/jkroso/URI.jl/FS" => FS
 @use "../base" exports...
 @use "./sketch_view" exports...
 @use "./csv_view" exports...
@@ -343,13 +344,28 @@ change_place(a::Vector{String}, b::Vector{String}) = begin
 end
 
 """
+The steps that ⌘Z takes in the text of a file, which the window keeps while
+the file shows at a level whose view keeps none, like the page that an HTML
+file makes, or its bytes. `of` has them by the file's path, with the text that
+they lead up to and the Buffer whose they are.
+"""
+mutable struct KeptSteps
+  of::Dict{String,Any}   # (buf, lines, undo, redo)
+end
+KeptSteps() = KeptSteps(Dict{String,Any}())
+
+"""
 Give the steps that ⌘Z takes in the text of `b` to the view of its file, when
-that view keeps steps: see `file_view_history`. The page is about to show
+that view keeps steps: see `file_view_history`. A view that keeps none leaves
+them with the window, till the text shows again. The page is about to show
 another level of the file.
 """
 give_history!(e, b) = begin
   o = file_object(b.path)
-  (o === nothing || Base.invokelatest(file_view_history, e, o) === nothing) && return nothing
+  if o === nothing || Base.invokelatest(file_view_history, e, o) === nothing
+    state_of(e, KeptSteps).of[b.path] = (buf=b, lines=copy(b.lines), undo=copy(b.undo), redo=copy(b.redo))
+    return nothing
+  end
   whole(lines) = join(lines, "\n")
   Base.invokelatest(file_view_history!, e, o, whole(b.lines), String[whole(s[1]) for s in b.undo], String[whole(s[1]) for s in b.redo])
   nothing
@@ -358,13 +374,13 @@ end
 """
 Make the steps that the view of the file of `b` keeps the steps that ⌘Z takes
 in its text, which the page has just come to. The caret of a step is where
-its text differs from the text after it.
+its text differs from the text after it. A view that keeps none gives back
+the steps that the text had when it left: see `KeptSteps`.
 """
 take_history!(e, b) = begin
   o = file_object(b.path)
-  o === nothing && return nothing
-  h = Base.invokelatest(file_view_history, e, o)
-  h === nothing && return nothing
+  h = o === nothing ? nothing : Base.invokelatest(file_view_history, e, o)
+  h === nothing && return take_kept!(e, b)
   text, undo, redo = h
   now = join(b.lines, "\n")
   # A change that the view didn't make, to the file's bytes or from outside Ladder, is one more step
@@ -383,6 +399,56 @@ take_history!(e, b) = begin
   b.undo, b.redo = steps(undo), steps(redo)
   nothing
 end
+
+"""
+Give the text of `b` back the steps that the window kept when it left the text
+for a level whose view keeps none. Only the Buffer that had them gets them: a
+file that was closed and opened again starts with none. A change to the file
+while the other level showed, to its bytes or from outside Ladder, is one more
+step.
+"""
+take_kept!(e, b) = begin
+  kept = pop!(state_of(e, KeptSteps).of, b.path, nothing)
+  (kept === nothing || kept.buf !== b) && return nothing
+  b.undo, b.redo = kept_steps(kept, b.lines)
+  nothing
+end
+
+"""
+The steps that ⌘Z and ⇧⌘Z take from the lines `now` of a file, as `kept`
+has them: see `KeptSteps`. A change to the file since they were kept, to its
+bytes or from outside Ladder, is one more step.
+"""
+kept_steps(kept, now::Vector{String}) = kept.lines == now ? (kept.undo, kept.redo) : (Any[kept.undo; [step_to(kept.lines, now)]], Any[])
+
+"A step that ⌘Z takes from the lines `after` back to the lines `l`. Its caret is where they first differ."
+step_to(l::Vector{String}, after::Vector{String}) = (at = change_place(l, after); (l, at, at, stamp[] += 1, Tuple{Pos,Pos}[], false))
+
+"""
+Take back the last change to the text of the file that the page shows, or
+with `again` make it again, while a level of the file whose view keeps no
+steps shows: see `KeptSteps`. Ladder writes the file, so the page shows the
+change. The text gets the steps back when it shows again. False when there's
+no step to take, or the file can't be written.
+"""
+kept_undo!(e, again::Bool) = begin
+  b = e.buf
+  held = state_of(e, KeptSteps).of
+  kept = get(held, b.path, nothing)
+  (kept === nothing || kept.buf !== b || !isfile(b.path) || protected(b.path)) && return false
+  now = text(b.path)
+  undo, redo = kept_steps(kept, now)
+  from, to = again ? (redo, undo) : (undo, redo)
+  isempty(from) && return false
+  lines = pop!(from)[1]
+  push!(to, step_to(now, lines))
+  write(b.path, join(lines, crlf(b.path) ? "\r\n" : "\n"))
+  held[b.path] = (buf=b, lines=lines, undo=undo, redo=redo)
+  true
+end
+
+# ⌘Z and ⇧⌘Z on the page that an HTML file makes take back a change to its text and make it again. The page reads the file again.
+page_undo!(e, ::Union{FS.File{:html}, FS.File{:htm}, FS.File{:HTML}, FS.File{:HTM}}, again::Bool) = kept_undo!(e, again)
 
 "Show the file of the page at the level `view`: :bits, :hex, :text, or :file for the tree of a JSON file and the table of a CSV file"
 file_level!(e, view::Symbol) = begin
