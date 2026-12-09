@@ -1361,8 +1361,8 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
   if K == Keys.escape && finding(e) && unmodified(w)
     close_find!(e)
   elseif K == Keys.escape && unmodified(w)
-    # Escape closes a popup. With none open, it takes away what the page's code came to. With
-    # none of that either, it hides the caret, and so every line shows as it reads.
+    # Escape closes a popup. With none open, it puts a block that fills the window back into the page, or it takes
+    # away what the page's code came to. With none of that either, it hides the caret, and so every line shows as it reads.
     if e.popup != :none
       e.popup = :none
     elseif !isempty(others(b))
@@ -1373,6 +1373,9 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
     elseif lowered(e) !== nothing
       # The lines of a block that fill the window go back among the lines of the page
       widen!(e)
+    elseif (v = full_block(e)) !== nothing
+      # A block that fills the window goes back into the page, when nothing of its own took the key first
+      full!(v, false)
     elseif !forget_outcomes!(e)
       let_go!(e)
     end

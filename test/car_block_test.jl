@@ -270,9 +270,10 @@ end
   d3.shot("car-ladder-corner")
 end
 
-@testset "a block with no levels of its own" begin
+@testset "a block whose file gives it no levels has the two of any block" begin
   s = K.block_lines(e.buf, "progress", 1)[1]
   e.buf.caret = e.buf.anchor = (s, 0); K.touch!(e); frames()
-  @test K.block_in_charge(e) === nothing
-  @test K.level_part(e) isa K.Document
+  v = K.block_in_charge(e)
+  @test v isa K.FileBlock && K.level_part(e) === v
+  @test K.levels(e) == K.BLOCK_LEVELS && K.level(e) == 2
 end

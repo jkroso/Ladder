@@ -1,8 +1,9 @@
 # Tests for the ladder beside a block, in code/block_ladder.jl, and for the one
 # question that says whether a block has levels of its own: `own_levels`, with
 # `leveled_block` in code/sum_functions.jl. Any kind of block can have levels:
-# a block of Julia code, a `check` block, a block that a file defines. A kind
-# with none, like a block of Python, has no ladder.
+# a block of Julia code, a `check` block, a block that a file defines. A block
+# with none of its own has two: its lines, and what they make. Code that makes
+# nothing, like a block of Python, has no ladder.
 # Run them with `KIP_FROZEN=1 julia -O0 --project=. test/block_ladder_test.jl`.
 # They move the mouse and click in a window that isn't on the screen. Set
 # `LADDER_SHOTS` to a folder, and they save pictures there.
@@ -79,11 +80,15 @@ open_ladder!(l) = (at(l); sleep(2K.OPENS_IN); frames())
   @test all(K.own_levels, (julia[1], check[1], car[1]))
   # Any line of the block finds the same part
   @test K.leveled_block(e, opens("julia") + 1)[1] === julia[1]
-  # A kind of code with no levels, a block whose file gives it none, and the words of the page
+  # A kind of code with no levels, and the words of the page
   @test K.leveled_block(e, opens("python")) === nothing
-  @test K.leveled_block(e, opens("progress")) === nothing
-  @test !K.own_levels(e.nodes[(:block, "progress", page, 1)])
   @test K.leveled_block(e, 1) === nothing
+  # A block whose file gives it no levels has the two of any block: its lines, and what they make
+  bar = K.leveled_block(e, opens("progress"))
+  @test bar !== nothing && bar[1] === e.nodes[(:block, "progress", page, 1)] && K.own_levels(bar[1])
+  @test K.levels(bar[1]) == K.BLOCK_LEVELS && K.level(bar[1]) == 2
+  # A `columns` block holds the page's own words, so it has no ladder of its lines and what they make
+  @test occursin("columns_view", string(which(K.own_levels, Tuple{K.ColumnsView}).file))
   # The document answers for the page, and a part with no levels of its own passes the question on
   @test K.own_levels(K.node!(K.Document, e, :document))
   @test !K.own_levels(ladder())
@@ -144,12 +149,19 @@ end
   @test K.level(l.of) == 3
 end
 
-@testset "blocks with no levels" begin
-  for lang in ("python", "progress")
-    # An open ladder goes up into the small one before it goes
-    over!(opens(lang)); sleep(2K.OPENS_IN); frames()
-    @test ladder().of === nothing
-  end
+@testset "code with no levels, and a block with two" begin
+  # An open ladder goes up into the small one before it goes
+  over!(opens("python")); sleep(2K.OPENS_IN); frames()
+  @test ladder().of === nothing
+  # A block with no levels of its own has the ladder of its lines and what they make
+  over!(opens("progress"))
+  l = ladder()
+  @test l.of isa K.FileBlock && length(l.rungs) == 2
+  open_ladder!(l)
+  click(l.rungs[1]); frames(4)
+  @test K.level(l.of) == 1 && K.incode(e.buf, opens("progress"))
+  K.level!(l.of, 2); frames(4)
+  @test K.level(l.of) == 2 && !K.incode(e.buf, opens("progress") + 1)
 end
 
 @testset "a block that a file defines" begin

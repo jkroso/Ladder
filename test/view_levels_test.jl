@@ -78,8 +78,8 @@ block_text(n) = (span = K.block_lines(e.buf, "view", n); e.buf.lines[span[1]+1:s
   # With no line, the file shows at its highest level. The line `level: lines` names the level by its tag.
   @test K.level(v1) == 3 && !K.embedded(v1).as_lines
   @test K.level(v2) == 2 && K.embedded(v2).as_lines
-  # A file whose view has no levels gives its block none
-  @test K.embedded(v3) isa PlainEmbed && !K.own_levels(v3)
+  # A file whose view has no levels gives its block the two of any block: its lines, and the file
+  @test K.embedded(v3) isa PlainEmbed && K.own_levels(v3) && K.levels(v3) == K.BLOCK_LEVELS && K.level(v3) == 2
 end
 
 @testset "a level that's chosen is a line of the block" begin

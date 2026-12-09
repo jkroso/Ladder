@@ -11,11 +11,11 @@
 # model, a video, a sketch or a board, can be wider than the text in the same
 # way: see `widen_part`. Its button is under the one that makes it fill the window.
 #
-# A filter block, a load block, a query block, a board, a chart and a schedule
-# have the line and the button too, and the button is beside the block's top
-# right corner, as a table's is: see `wide_live`. A filter's table is then as
-# wide as its columns need, and a board's columns are each up to BOARD_COLUMN
-# wide. A chart and a schedule take all the room that the window has.
+# A filter block, a load block, a query block, a board and a chart have the line
+# and the button too, and the button is beside the block's top right corner, as
+# a table's is: see `wide_live`. A filter's table is then as wide as its columns
+# need, and a board's columns are each up to BOARD_COLUMN wide. A chart takes
+# all the room that the window has.
 #
 # A sheet has the same line and the same button. With the line, its names go in
 # the margin at the left of the text: see `sheetgrid`.
@@ -36,7 +36,6 @@
 @use "./slides_view" slideshow
 @use "../blocks/filter_view" filter_need
 @use "../blocks/board_view" BoardView board_need
-@use "../blocks/schedule_view" ScheduleView
 @use "./page_layout" table_room sheet_page widest
 
 export WideButton, wide_over, wide_table, toggle_wide!, wide_tip
@@ -50,10 +49,10 @@ end
 """
 True when `node`, a part that a block of the page shows, has the button beside
 its top right corner, as a table has: a filter block, a load block, a query
-block, a board, a chart or a schedule. A part that can fill the window has its
-button under the one that does that: see `wide_button`.
+block, a board or a chart. A part that can fill the window, like a schedule,
+has its button under the one that does that: see `wide_button`.
 """
-wide_live(node) = node isa Union{FilterView,BoardView,ChartView,ScheduleView}
+wide_live(node) = node isa Union{FilterView,BoardView,ChartView}
 
 # How wide each can be: a filter as wide as its table's columns need, and a board as wide as its columns are at most.
 # A chart and a schedule take all the room, as `widest` says of any other part.
@@ -211,12 +210,14 @@ part_name(f::Fillable) = begin
   what = f.what[1] == :go && f.also !== nothing ? f.also : f.what
   kind, x = what[1], what[2]
   o isa Picture ? "picture" : o isa MapView ? "map" : o isa SketchView ? "sketch" : o isa CanvasView ? "canvas" : o isa TakeoffView ? "takeoff" :
+  # Any other block that fills the window, like a schedule or a stress study, goes by the name of its kind
+  kind == :block ? lowercase(in_latest(block_name, typeof(o))) :
   kind == :diagram ? "diagram" : kind == :pdf ? "page" : kind == :picture ? "picture" :
   x isa STLViewer ? "model" : x isa WorldView ? "3D world" : x isa VideoPlayer ? "video" : "view"
 end
 
 "What the button beside the block `node` makes wider, in a word, for its tooltip"
-live_name(node) = node isa BoardView ? "board" : node isa ChartView ? "chart" : node isa ScheduleView ? "schedule" : "table"
+live_name(node) = node isa BoardView ? "board" : node isa ChartView ? "chart" : "table"
 
 "What a click on `b` does, for its tooltip"
 wide_tip(b::WideButton) = begin

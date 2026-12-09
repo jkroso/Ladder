@@ -902,7 +902,8 @@ toolbar(v::ScheduleView) = begin
     button!(v, :smaller, (:zoom, 1 / 1.4), icon="zoom-out", tip="Show more days"),
     button!(v, :bigger, (:zoom, 1.4), icon="zoom-in", tip="Show fewer days  pinch, or ⌘ and scroll"),
     button!(v, :fit, :fit, icon="aspect-ratio", tip="Show every task"),
-    button!(v, :full, :full, icon=v.full ? "fullscreen-exit" : "arrows-fullscreen", tip=v.full ? "Back to the page  esc" : "Fill the window"))
+    # In the page, the button that makes it fill the window is beside its top right corner. While it fills the window, this one puts it back.
+    (v.full ? (button!(v, :full, :full, icon="fullscreen-exit", tip="Back to the page  esc"),) : ())...)
 end
 
 "Do what a button of a schedule does"
@@ -973,15 +974,17 @@ describe(v::ScheduleView) = begin
     # In the page it's a box with round corners. In the window it takes all the room under the top bar.
     look = v.full ? (width(grow=grow), height(grow=grow), Alignment.Start, background(takeoff_back())) :
                     (width(grow=grow), Alignment.Start, radius(8px), border(1px, :solid, colours.line), background(takeoff_back()))
-    isempty(ts) && return Column(look..., clip=true, name="Schedule", toolbar(v),
+    # In the page, it has the buttons beside its top right corner that make it fill the window and let it be wider than the text
+    cornered(card) = Box(width(grow=grow), Alignment.Start, fillable(v, (:block, v), card, wide=:grow))
+    isempty(ts) && return (v.full ? identity : cornered)(Column(look..., clip=true, name="Schedule", toolbar(v),
       Row(width(grow=grow), height(64px), padding(16px, 0px), Alignment.Center, clip=true,
-          Box(label("This page has no to-do items yet. Start a line with - [ ] to make a task.", 13px, color=colours.dim))))
+          Box(label("This page has no to-do items yet. Start a line with - [ ] to make a task.", 13px, color=colours.dim)))))
     names = Column(fixed(names_w(v)), height(chart_h(v)), Alignment.Start, border(1px, :solid, colours.line)[:right],
       Row(width(grow=grow), height(px(DATES_H)), padding(12px, 0px, 9px, 12px), Alignment.End, border(1px, :solid, colours.line)[:bottom],
           Box(label("Task", 11px, color=colours.dim))),
       [part!(() -> TaskName(of=v, key=t.todo.key), v, (:name, t.todo.key)) for t in ts]...)
     rows = Row(width(grow=grow), Alignment.Start, names, chart(v))
-    v.full || return Column(look..., clip=true, name="Schedule", toolbar(v), rows)
+    v.full || return cornered(Column(look..., clip=true, name="Schedule", toolbar(v), rows))
     # The wheel scrolls through more tasks than the window has room for
     list = get!(() -> Scroll(width(grow=grow), height(grow=grow)), v.parts, :list)
     Column(look..., name="Schedule", toolbar(v), reuse!(list, rows))

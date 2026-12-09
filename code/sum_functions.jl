@@ -9,7 +9,7 @@
 @use "../base" exports...
 @use "../blocks/takeoff_view" exports...
 @use "./julia_levels" exports...
-@use "./levels_view" BLOCK_LEVELS SHORT_NAMES TakenPart
+@use "./levels_view" BLOCK_LEVELS SHORT_NAMES TakenPart page_block in_block_lines block_level!
 @use "../blocks/live_view" exports...
 @use "./run_code" exports...
 @use "../page/page_extras" exports...
@@ -527,15 +527,18 @@ file_levels(v::FileBlock) = (ls = file_gives(v, :levels); ls === nothing || isem
 "True while the caret is in the lines of the block of `v`, so that the block shows as its lines"
 in_lines(v::FileBlock) = (b = editor(v).buf; span = block_lines(b, v.lang, v.n); span !== nothing && incode(b, span[1]))
 
-levels(v::FileBlock) = (ls = file_levels(v); ls === nothing ? levels(v.parent) : (BLOCK_LEVELS[1], ls...))
+# A block whose file gives it no levels has the two of any block: its lines, and what they make
+levels(v::FileBlock) = (ls = file_levels(v); ls === nothing ? (page_block(v) === nothing ? levels(v.parent) : BLOCK_LEVELS) : (BLOCK_LEVELS[1], ls...))
 
 level(v::FileBlock) = begin
   ls = file_levels(v)
-  ls === nothing && return level(v.parent)
-  in_lines(v) ? 1 : 1 + clamp(Int(file_gives(v, :level)), 1, length(ls))
+  ls === nothing || return in_lines(v) ? 1 : 1 + clamp(Int(file_gives(v, :level)), 1, length(ls))
+  span = page_block(v)
+  span === nothing ? level(v.parent) : in_block_lines(v, span) ? 1 : 2
 end
 
-level!(v::FileBlock, i::Int) = file_levels(v) === nothing ? level!(v.parent, i) : to_level!(v, i, nothing)
+level!(v::FileBlock, i::Int) = file_levels(v) !== nothing ? to_level!(v, i, nothing) :
+                              (span = page_block(v); span === nothing ? level!(v.parent, i) : block_level!(v, span, i))
 
 ways(v::FileBlock, i::Int) = begin
   (i > 1 && file_levels(v) !== nothing) || return ()
@@ -578,7 +581,7 @@ to_level!(v::FileBlock, i::Int, k) = begin
 end
 
 # A block that a file defines has levels of its own when its file gives it some
-own_levels(v::FileBlock) = file_levels(v) !== nothing
+own_levels(v::FileBlock) = file_levels(v) !== nothing || page_block(v) !== nothing
 
 # --- the levels of a block ---------------------------------------------------------------------
 #

@@ -176,6 +176,8 @@ end
 
   # The page as HTML has the diagram as SVG
   @test occursin("<svg", K.d2_html(e, v))
+  # The button that makes it fill the window is beside its top right corner, as other blocks' are, not in its bar
+  @test K.fills(e)[objectid(v)].what == (:block, v) && !haskey(v.parts, (:button, :full))
   # It fills the window and goes back
   K.act!(v, :full, w); frames()
   @test v.full && K.full_block(e) === v

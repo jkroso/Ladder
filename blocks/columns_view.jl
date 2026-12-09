@@ -429,6 +429,9 @@ line with words that say how to write it.
   parts::Dict{Any,Any} = Dict{Any,Any}()
 end
 
+# Its lines are the page's own words, in columns, so it has no ladder of its lines and what they make: see "the two levels of a block"
+own_levels(::ColumnsView) = false
+
 reread!(v::ColumnsView, lines) = begin
   lines == v.lines && return v
   v.lines = lines

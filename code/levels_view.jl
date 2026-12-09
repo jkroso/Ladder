@@ -47,7 +47,7 @@
 
 export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!, email_levels, email_level!,
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
-       shown_name, level_note, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
+       page_block, in_block_lines, block_level!, shown_name, level_note, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, rails, RUNGS, LEVEL_ROW_H, RUNG_GAP, RAIL_END, go!, plain!, low, block_lang, block_span, page_level!,
        lower!, widen!, confine!, refill!, LoweredState
 
@@ -270,18 +270,70 @@ end
 """
 The levels of abstraction that `node` can show at, from the lowest to the
 highest. Each is what shows there, as the tip of its stop says it. A part of
-the window with no levels of its own gives those of the part that it's in.
+the window with no levels of its own gives those of the part that it's in. A
+block of a page with none of its own has two: see "the two levels of a block".
 """
-levels(node::SemanticUI) = levels(node.parent)
+levels(node::SemanticUI) = page_block(node) === nothing ? levels(node.parent) : BLOCK_LEVELS
 "The level that `node` shows at: its place in `levels(node)`"
-level(node::SemanticUI) = level(node.parent)
+level(node::SemanticUI) = (span = page_block(node); span === nothing ? level(node.parent) : in_block_lines(node, span) ? 1 : 2)
 "Show `node` at level `i` of `levels(node)`"
-level!(node::SemanticUI, i::Int) = level!(node.parent, i)
+level!(node::SemanticUI, i::Int) = (span = page_block(node); span === nothing ? level!(node.parent, i) : block_level!(node, span, i))
+
+# --- the two levels of a block ---------------------------------------------------------------
+#
+# Every block of a page that its lines make into something, like a chart, a map
+# or a stress study, has two levels at least: its lines, and what they make. So
+# each has the ladder beside it while the mouse is over it, under the buttons
+# beside its top right corner, and the ladder in the top bar is the block's while
+# it's selected. A kind of block with more levels, like the `check` block, has
+# its own `levels`, `level` and `level!`. The page shows a block's lines while
+# the caret is in them, so the lower level puts the caret there.
+
+"""
+The first and the last line of the block of a page that `node` is the view of,
+or nothing. A view of a file's own page, or of a file in a `view` block, is no
+block.
+"""
+page_block(node) = begin
+  T = typeof(node)
+  hasfield(T, :n) && hasfield(T, :parent) || return nothing
+  n = getfield(node, :n)
+  n isa Integer && n > 0 || return nothing
+  e = node
+  while e !== nothing && !(e isa Editor)
+    e = hasproperty(e, :parent) ? e.parent : nothing
+  end
+  e === nothing ? nothing : view_lines(e, node)
+end
+
+"True while the caret is in the lines `span` of the block of `v`, so that the page shows them"
+in_block_lines(v, span) = (b = editor(v).buf; span[1] <= b.caret[1] <= span[2] && picked(b) != span)
+
+"""
+Show the block of `v`, whose lines are `span`, at level `i`. At level 1 the
+caret goes into its lines, at the start of the first, as a click with ⌥ held
+puts it. At level 2 a caret in its lines goes onto the block as a whole, so the
+block shows what its lines make.
+"""
+block_level!(v, span, i::Int) = begin
+  e = editor(v)
+  b = e.buf
+  s, t = span
+  if i <= 1
+    b.caret = b.anchor = (min(s + 1, t), 0)
+  else
+    s <= b.caret[1] <= t && (b.caret = b.anchor = (s, 0))
+  end
+  touch!(e)
+  redraw_in!(v, 0)
+  v
+end
 
 const OWN_LEVELS_WORLD = Ref(UInt(0))
 const OWN_LEVELS_CACHE = Dict{DataType,Bool}()
 
-# A kind of part has levels of its own when its type has a method of `levels`, and not only the one above that passes the question on
+# A kind of part has levels of its own when its type has a method of `levels`, and not only the one above that passes the question on.
+# A block of a page has the two of a block.
 own_levels(node) = begin
   node isa SemanticUI || return false
   w = Base.get_world_counter()
@@ -292,7 +344,7 @@ own_levels(node) = begin
   T = typeof(node)
   get!(OWN_LEVELS_CACHE, T) do
     which(levels, Tuple{T}) !== which(levels, Tuple{SemanticUI})
-  end
+  end || page_block(node) !== nothing
 end
 
 # The window is at the top of the tree. It has no levels of its own, and answers with those of the part that the top bar asks.

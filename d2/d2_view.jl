@@ -233,12 +233,13 @@ describe(v::D2View) = begin
   picture = with_theme(() -> convert(GeometricUI, m), t)
   bar = block_bar(Box(width(10px)), label(d2_summary(v), 12px, color=colours.dim), Box(width(grow=GrowType.Grow)),
                   block_button!(v, :export, :export_menu, icon="box-arrow-up", tip="Export the diagram as SVG or PNG"),
-                  (in_page(v) ? (block_button!(v, :full, :full, icon=v.full ? "fullscreen-exit" : "fullscreen",
-                                                  tip=v.full ? "Put it back in the page" : "Fill the window"),) :
-                                   (block_button!(v, :code, :code, icon="code-slash", tip="Show the code of what's selected  ⌘E"),))...,
+                  # In the page, the button that makes it fill the window is beside its top right corner. While it fills the window, this one puts it back.
+                  (!in_page(v) ? (block_button!(v, :code, :code, icon="code-slash", tip="Show the code of what's selected  ⌘E"),) :
+                   v.full ? (block_button!(v, :full, :full, icon="fullscreen-exit", tip="Back to the page  esc"),) : ())...,
                   Box(width(4px)))
   if in_page(v) && !v.full
-    Column(block_look()..., clip=true, bar, Box(width(grow=GrowType.Grow), padding(16px), picture))
+    card = Column(block_look()..., clip=true, bar, Box(width(grow=GrowType.Grow), padding(16px), picture))
+    Box(width(grow=GrowType.Grow), Alignment.Start, fillable(v, (:block, v), card, wide=:grow))
   else
     Column(width(grow=GrowType.Grow), height(grow=GrowType.Grow), Alignment.Start, background(colours.bg), bar,
            Scroll(width(grow=GrowType.Grow), height(grow=GrowType.Grow), Box(width(grow=GrowType.Grow), padding(24px), picture)))

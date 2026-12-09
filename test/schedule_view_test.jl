@@ -47,6 +47,8 @@ const v = only(node for node in values(e.nodes) if node isa K.ScheduleView)
 drag(from, to) = (press(from); at(((from[1] + to[1]) / 2, (from[2] + to[2]) / 2)); at(to); release())
 command(k) = (w.keys |= Keys.cmd; key(k); w.keys ⊻= Keys.cmd)
 button(key) = click(middle(rect(v.parts[(:button, key)])))
+"Click the button beside the schedule's top right corner that makes it fill the window. It shows while the mouse is over the schedule."
+fill_window() = (at(middle(rect(v))); click(middle(rect(K.fills(e)[objectid(v)].button))))
 block() = (s = K.block_lines(e.buf, K.SCHEDULE, 1); e.buf.lines[s[1]+1:s[2]-1])
 task(i) = v.tasks[i]
 days(i) = (task(i).start, task(i).finish)
@@ -250,7 +252,9 @@ end
 
 @testset "a schedule that fills the window" begin
   small, offset = v.box, e.scroll.offset
-  button(:full)
+  # The button is beside the schedule's top right corner, as other blocks' are, not in its bar
+  @test K.fills(e)[objectid(v)].what == (:block, v) && !haskey(v.parts, (:button, :full))
+  fill_window()
   @test v.full && K.full_block(e) === v && w.focus === K.chart(v)
   # It's as wide as the window, and its days go down to the window's foot
   @test v.box[3] > small[3] + 150 && isapprox(v.box[2] + v.box[4], 900, atol=1)
@@ -270,8 +274,8 @@ end
   key(Keys.escape)
   @test !v.full && K.full_block(e) === nothing && e.scroll.offset == offset
   @test v.box[3] ≈ small[3] && v.box[4] ≈ small[4]
-  # The button puts it back too
-  button(:full); button(:full)
+  # Its bar has the button that puts it back
+  fill_window(); button(:full)
   @test !v.full
 end
 

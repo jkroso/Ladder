@@ -66,7 +66,7 @@
 @use "../files/file_view" exports...
 @use "./live_view" exports...
 @use "../files/webpage_view" exports...
-@use "../code/levels_view" BLOCK_LEVELS short_name
+@use "../code/levels_view" BLOCK_LEVELS short_name page_block in_block_lines block_level!
 
 export view_setting, view_parts, aspect_of, view_high, has_scheme, view_target, view_named, VIEW_COPIES,
        trail_steps, view_copy, view_coming, view_web, page_takes, view_crumb, view_fills, in_page,
@@ -447,14 +447,24 @@ keep_level!(v::ViewBlock, node) = begin
   node
 end
 
-own_levels(v::ViewBlock) = leveled_embed(v) !== nothing
+# A view of a file with no levels of its own has the two of any block: its lines, and the file
+own_levels(v::ViewBlock) = leveled_embed(v) !== nothing || page_block(v) !== nothing
 
 "True while the caret is in the lines of the `view` block `v`, so that the page shows them"
 view_in_lines(v::ViewBlock) = (b = editor(v).buf; span = block_lines(b, v.lang, v.n); span !== nothing && incode(b, span[1]))
 
-levels(v::ViewBlock) = (node = leveled_embed(v); node === nothing ? levels(v.parent) : (BLOCK_LEVELS[1], levels(node)...))
+levels(v::ViewBlock) = begin
+  node = leveled_embed(v)
+  node === nothing || return (BLOCK_LEVELS[1], levels(node)...)
+  page_block(v) === nothing ? levels(v.parent) : BLOCK_LEVELS
+end
 
-level(v::ViewBlock) = (node = leveled_embed(v); node === nothing ? level(v.parent) : view_in_lines(v) ? 1 : 1 + said_level(v, node))
+level(v::ViewBlock) = begin
+  node = leveled_embed(v)
+  node === nothing || return view_in_lines(v) ? 1 : 1 + said_level(v, node)
+  span = page_block(v)
+  span === nothing ? level(v.parent) : in_block_lines(v, span) ? 1 : 2
+end
 
 """
 Show the `view` block `v` at level `i` of `levels(v)`. Level 1 is its lines: the
@@ -464,7 +474,7 @@ block's line `level: …` says the level. The highest level needs no line.
 """
 level!(v::ViewBlock, i::Int) = begin
   node = leveled_embed(v)
-  node === nothing && return level!(v.parent, i)
+  node === nothing && return (span = page_block(v); span === nothing ? level!(v.parent, i) : block_level!(v, span, i))
   e = editor(v)
   b = e.buf
   span = block_lines(b, v.lang, v.n)

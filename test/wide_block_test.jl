@@ -178,21 +178,27 @@ The end.
     v = it.content.node
     @test v isa type && it.content.left == 0px
     at(w, over(e, i))
-    found = K.wide_table(e)
-    @test found !== nothing && found[1].first == i
-    @test K.wide_tip(wide_button(e)) == "Let the $name expand"
-    click(w, wide_button(e))
+    # A chart has the button beside its corner, as a table has. A schedule can fill the window, so its button is under the one that does that.
+    button() = lang == "chart" ? wide_button(e) : K.wide_button(K.fills(e)[objectid(v)])
+    if lang == "chart"
+      found = K.wide_table(e)
+      @test found !== nothing && found[1].first == i
+    else
+      @test K.wide_table(e) === nothing && K.fills(e)[objectid(v)].what == (:block, v)
+    end
+    @test K.wide_tip(button()) == "Let the $name expand"
+    click(w, button())
     @test e.buf.lines[i] == "%%wide%%" && e.buf.lines[i+1] == "```$lang"
     it = K.item(e, i + 1)
     @test it.content.left < -100px
     @test isapprox(K.num(across(e, it)), K.num(K.table_room(e)), atol=0.5)
     frames(w)
     @test isapprox(K.num(rect(v).width), K.num(across(e, it)), atol=1)
-    @test K.wide_tip(wide_button(e)) == "Force the $name to fit the page"
+    @test K.wide_tip(button()) == "Force the $name to fit the page"
     shot(w, "wide $lang")
     # A second click makes it as wide as the text again
     at(w, over(e, i + 1))
-    click(w, wide_button(e))
+    click(w, button())
     @test e.buf.lines[i] == "```$lang" && K.item(e, i).content.left == 0px
   end
 end
