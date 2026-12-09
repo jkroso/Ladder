@@ -144,6 +144,19 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     @test e.buf.lines == text && e.buf.version == version
   end
 
+  @testset "a selected video has a shadow round its picture, as a card has" begin
+    lounge = player(3)
+    node = K.item(e, 3).content.node
+    # A click on its times does nothing to the video, and selects its line
+    click(middle(parts(lounge)[6]))
+    @test K.shown_picked(lounge) && !playing(lounge.media)
+    # The shadow goes round the picture, with the picture's round corners. There are no marks at its corners.
+    picture = parts(lounge)[4]
+    card = K.card_round(node)
+    @test card !== nothing && (card.left, card.top, card.width, card.height) == (picture.left, picture.top, picture.width, picture.height)
+    @test card.radii[1] > 0px && K.pick_look(node, K.num(rect(node).height)) == :shadow
+  end
+
   @testset "while the mouse is over a video, a button under the fill button shows what was said" begin
     f = fillable(e, 3)
     at((5, 5))

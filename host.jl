@@ -935,7 +935,7 @@ selected. `high` is how tall the part is, in px.
   - `:shadow`, a little shadow round the line that the part draws round
     itself, as if it were a card lifted from the page. A part that's taller
     than two lines of text and has a line round it, like a chart or a table of
-    loaded rows, looks so.
+    loaded rows, looks so. So does a video, round its picture.
   - `:corners`, a short mark in the colour of links at each of its four
     corners, a little out from it. Nothing changes in the part itself. Every
     other part looks so.

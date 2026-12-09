@@ -1,7 +1,7 @@
 # The caret on a part of the page as a whole: the line round it, and what Return does there
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus tabstop tabbed! scene rect
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus tabstop tabbed! scene rect VideoPlayer
 @use "../markdown" MATTER TOML_MATTER MATH
 @use "../blocks/columns" => Columns
 @use "../base" exports...
@@ -81,8 +81,9 @@ end
 
 """
 Show which part of the page is selected, as `pick_look` says: a little shadow
-round a tall part with a line round it, a mark at each corner of any other
-part, or nothing for a part that shows it itself. The page's text is at `ui`.
+round a tall part with a line round it, or round a video's picture, a mark at
+each corner of any other part, or nothing for a part that shows it itself. The
+page's text is at `ui`.
 """
 ring_part(ctx, e, ui) = begin
   it = shown_pick(e)
@@ -114,13 +115,37 @@ pick_look(node, high) = high > THIN_PART && card_round(node) !== nothing ? :shad
 
 """
 The box that `node` draws a line round, all the way round, which is about as
-tall and as wide as `node` is: a card, like a chart's. Or nothing for a node
-that has none, or that has a few, like a row of contacts' cards.
+tall and as wide as `node` is: a card, like a chart's. The picture of a video
+counts as a card too: it has round corners and its controls lie over it. It's
+nothing for a node that has none, or that has a few, like a row of contacts' cards.
 """
 card_round(node) = begin
   node isa SemanticUI || return nothing
   r = rect(node)
-  r isa ConcreteRect ? card_in(r, 0.9num(r.height), 0.9num(r.width)) : nothing
+  r isa ConcreteRect || return nothing
+  card = card_in(r, 0.9num(r.height), 0.9num(r.width))
+  card === nothing ? video_card(r, 0.9num(r.height)) : card
+end
+
+"""
+The picture of the one video in the box `r`, if the picture is at least `high`
+px tall. It can be narrower than `r`, since a video is only as wide as its
+shape makes it. It's nothing when `r` has no video, or more than one.
+"""
+video_card(r::ConcreteRect, high) = begin
+  found = ConcreteRect[]
+  walk(x) = begin
+    x isa ConcreteRect || return
+    player = x.from isa GeometricUI ? x.from.from : nothing
+    if player isa VideoPlayer
+      # Its first box is its picture, with round corners and no line round it
+      player.over && !isempty(x.children) && x.children[1] isa ConcreteRect && push!(found, x.children[1])
+      return
+    end
+    foreach(walk, x.children)
+  end
+  walk(r)
+  length(found) == 1 && num(found[1].height) >= high ? found[1] : nothing
 end
 card_in(r::ConcreteRect, high, wide) = begin
   (num(r.height) < high || num(r.width) < wide) && return nothing
