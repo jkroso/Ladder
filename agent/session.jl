@@ -26,6 +26,8 @@
 @use "../base" exports...
 @use "../files/webpage_view" html_shown html_part
 @use "./kinds" exports...
+@use "../markdown" Kind
+@use "github.com/jkroso/URI.jl/FS" => FS
 
 export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, BRIEF_SHOWS,
        session_brief, session_command, session_options, running, note!, start!, ended!, tell!, user_message,
@@ -1092,28 +1094,72 @@ active_block(e) = begin
   end
   st = state_of(e, ActiveDrawing)
   st.path == e.buf.path && _has_offer(st.last) && _block_on_page(e, st.last) && return st.last
-  found = Any[]
+  found = offered_blocks(e)
   caret_line = e.buf.caret[1]
+  for (_, node) in found
+    hasproperty(node, :first) && hasproperty(node, :last) && node.first > 0 && node.first <= caret_line <= node.last && return node
+  end
+  length(found) == 1 ? found[1][2] : nothing
+end
+
+"Each block of the page of `e` that offers an agent something, with the line that it starts on, or 0 when it doesn't say"
+offered_blocks(e) = begin
+  found = Tuple{Int,Any}[]
   for (key, node) in e.nodes
     key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path || continue
     _has_offer(node) || continue
-    if hasproperty(node, :first) && hasproperty(node, :last) && node.first > 0 && node.first <= caret_line <= node.last
-      return node
-    end
-    push!(found, node)
+    push!(found, (hasproperty(node, :first) && node.first isa Integer ? Int(node.first) : 0, node))
   end
-  length(found) == 1 ? found[1] : nothing
+  found
 end
+
+"""
+The thing of each file that a `view` block of the page of `e` shows, when
+Ladder has functions for a file of its kind, like a SolidCraft design: see
+`Offer.part`. Each comes with the line of its block. The file need not be
+there yet, so an agent can name a new one in a block and then make it.
+"""
+shown_files(e) = begin
+  b = e.buf
+  found = Tuple{Int,Any}[]
+  (b.view == :markdown && !isempty(b.path) && !in_browser(b.path)) || return found
+  ks = kinds(b)
+  for i in eachindex(ks)
+    (ks[i].kind == Kind.fence && ks[i].level == 0 && lowercase(ks[i].lang) == "view") || continue
+    # The block's first line with words names what it shows
+    j = i + 1
+    while j <= length(ks) && ks[j].kind != Kind.fence && isempty(strip(b.lines[j])); j += 1 end
+    (j <= length(ks) && ks[j].kind != Kind.fence) || continue
+    name = String(strip(b.lines[j]))
+    (occursin(r"^[a-z][a-z0-9+.-]*:"i, name) || isempty(splitext(name)[2])) && continue
+    thing = try Offer.part(FS.File(abspath(docdir(e), expanduser(name)))) catch; nothing end
+    thing === nothing || any(f -> f[2] === thing, found) || push!(found, (i, thing))
+  end
+  found
+end
+
+"""
+The parts of the page of `e` that have functions for an agent, in the page's
+order: each block that offers some, and the thing of each file that a `view`
+block shows.
+"""
+page_parts(e) = Any[x for (_, x) in sort!(vcat(offered_blocks(e), shown_files(e)), by=first)]
 
 """
 The thing that the page of `e` shows, for an agent: an active offered block
 (like a fullscreen or focused `SketchView` / `CanvasView`), or what `page_view`
 gives for the page's file or folder, or else the file's or the folder's object.
-It's nothing for a plain page of text, which an agent changes in its file.
+A page of text with other parts that have functions, like a 3D design in a
+`view` block, is an `Offer.Page` of those parts. It's nothing for a plain page
+of text, which an agent changes in its file.
 """
 agent_shown(e) = begin
   b = active_block(e)
   b === nothing || return b
+  if e.buf.view == :markdown
+    parts = page_parts(e)
+    isempty(parts) || return Offer.Page(e.buf.path, parts)
+  end
   html_shown(e) && return html_part(e)
   o = page_object(e)
   o === nothing && return nothing
@@ -1128,6 +1174,7 @@ repl!(s::AgentSession) = begin
 end
 
 Offer.WAKE_MAIN[] = () -> (MiniFB.looping[] && GLFW.PostEmptyEvent(); nothing)
+Offer.LOOKS[] = () -> agent_looks()
 
 "Make the window that the pane `p` is in the one that the code of the session `s` works with: `shown` is what its page shows, and `look()` is its picture"
 beside!(s::AgentSession, p) = begin
@@ -1341,17 +1388,21 @@ session: what it is and the functions that change it, between
 guide_once!(s::AgentSession, e) = begin
   (has_code(s) && s.repl !== nothing) || return ""
   x = agent_shown(e)
-  (x === nothing || typeof(x) in s.repl.guided) && return ""
+  x === nothing && return ""
+  # A page says what its parts are when it has a kind of part that the agent wasn't told of
+  kind = x isa Offer.Page ? Set{Any}(map(typeof, x.parts)) : typeof(x)
+  told = x isa Offer.Page ? any(k -> k isa Set && issubset(kind, k), s.repl.guided) : kind in s.repl.guided
+  told && return ""
   (isempty(Offer.about(x)) && isempty(Offer.tools(x))) && return ""
-  push!(s.repl.guided, typeof(x))
+  push!(s.repl.guided, kind)
   "<ladder-guide>\n$(Offer.guide(x))\n</ladder-guide>"
 end
 
 "What every session whose agent has the tool is told of it"
-const BRIEF_CODE = "You have a tool named julia, from the tool server named ladder, which runs Julia code inside Ladder, in a module that is yours for this session: a name that you give a value keeps it, so hold a long result by a name and look only at the part that you need. `look()` saves a picture of the user's window and gives the PNG file's path, which you can read to see what the user sees. The code runs in a sandbox, and Ladder asks the user before a step that could harm, like changing a file."
+const BRIEF_CODE = "You have a tool named julia, from the tool server named ladder, which runs Julia code inside Ladder, in a module that is yours for this session: a name that you give a value keeps it, so hold a long result by a name and look only at the part that you need. `look()` saves a picture of the user's window and gives the PNG file's path, which you can read to see what the user sees. The code runs in a sandbox, and Ladder asks the user before a step that could harm, like changing a file. Do your sums with this tool, and not with another language in a shell. When you write a number in a page or in your answer, and a computation uses it or gives it, make it a real number and not text: a `Number` that the page's code holds by a name, so that each sum that uses it follows it. Which part of the page holds it is yours to choose. A number that no computation uses can be text."
 
 "What a session beside a page is told of the thing that the page shows, after `BRIEF_CODE`"
-const BRIEF_SHOWN = "In that code, `shown` is the thing that the user's window shows now, `guide(shown)` says what it is and lists the functions that read it and change it, and `status(shown)` says what it shows now. When the window shows something that isn't text, like a 3D design, the <ladder> block says what it shows now, and the first message with a thing of that kind also has a block between <ladder-guide> and </ladder-guide>: what the thing is, and its functions. Change such a thing only with the julia tool, and never by reading or changing its file: Ladder holds the thing in memory, with changes that the file doesn't have, and the user watches it change."
+const BRIEF_SHOWN = "In that code, `shown` is the thing that the user's window shows now, `guide(shown)` says what it is and lists the functions that read it and change it, and `status(shown)` says what it shows now. When the window shows something that isn't text, like a 3D design, the <ladder> block says what it shows now, and the first message with a thing of that kind also has a block between <ladder-guide> and </ladder-guide>: what the thing is, and its functions. A page of text can hold such things too, like a 3D design that a `view` block shows: `shown` is then the page, `parts(shown)` gives those parts, and the <ladder> block lists them. Change such a thing only with the julia tool, and never by reading or changing its file: Ladder holds the thing in memory, with changes that the file doesn't have, and the user watches it change."
 
 # --- an agent that works by turns ---
 #

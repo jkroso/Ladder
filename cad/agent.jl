@@ -19,6 +19,17 @@
 # work on the main thread, which owns the editor, and waits on the code's
 # thread for SolidCraft's answer. Each gives back names, numbers and lists of
 # the design as it was then, and never a part of the editor.
+#
+# A page of text can show a design too, in a `view` block. The block only
+# shows the file, so the agent doesn't get the block: it gets a `Held`, the
+# design of that file in a program of SolidCraft's that has no window. The
+# same functions read it and change it, and `save!` writes the file, which
+# the block then shows again:
+#
+#     d = parts(shown)[1]                                   # the design that the page's first such block shows
+#     run!(d, "solid.box"; length="40 mm", width="20 mm", height="5 mm")
+#     picture(d)                                            # a PNG file of the design as it is now
+#     save!(d)
 
 @use "../agent/for_agents" => Offer
 @use "../agent/for_agents" Tool on_main
@@ -28,6 +39,7 @@
 @use "./engine" => Engines
 @use "./scene" => Scenes
 @use "github.com/jkroso/JSON.jl" => JSON
+@use "github.com/jkroso/URI.jl/FS" => FS
 @use "github.com/jkroso/UI.jl"...
 
 const LIMIT = 180                        # seconds that a function waits for SolidCraft's program
@@ -89,6 +101,124 @@ kept(x) = x
 "The names of the things in `list`, a list of the design"
 names_of(list) = String[String(get(x, "name", "")) for x in list if x isa AbstractDict]
 
+# --- a design with no window ---
+
+"Seconds that the program of a design with no window stays open after an agent last used it, when it holds nothing that isn't saved. It holds hundreds of MB."
+const REST = Ref(600.0)
+
+"""
+The SolidCraft design of a file that a `view` block of a page shows, for an
+agent to work on. The block only shows the file, so SolidCraft's hidden
+program holds the design here with no window, as it holds an editor's. The
+program starts when a function first needs it. What the agent changes is in
+the program alone until `save!` writes the file.
+"""
+mutable struct Held
+  path::String
+  engine::Any                    # SolidCraft's program, or nothing while none runs
+  read::Float64                  # when the file had last changed, as the program opened it or saved it
+  used::Float64                  # when an agent last called a function of the design
+  rest::Any                      # the timer that ends the program when the design isn't used
+  commands::Vector{Any}          # SolidCraft's commands, once they're asked for
+end
+
+"The designs that agents work on with no window, by their files. An agent gets the same one each time, with what it hasn't saved. It's the main thread's."
+const HELD = Dict{String,Held}()
+
+"The design of the file at `path` that agents work on with no window"
+held(path::AbstractString) = get!(() -> Held(String(path), nothing, 0.0, 0.0, nothing, Any[]), HELD, String(path))
+
+const DesignFile = Union{FS.File{:sc},FS.File{:SC},FS.File{:solidcraft}}
+Offer.part(f::DesignFile) = held(string(f.path))
+
+"The folder of the pictures that `picture` saves: the one that an agent's program may read without asking"
+looks() = (f = Offer.LOOKS[]; mkpath(f === nothing ? joinpath(tempdir(), "Ladder agent looks") : f()))
+
+"SolidCraft's program for `d`, started when none runs. Call it on the main thread, which the program's answers come to."
+engine!(d::Held) = begin
+  e = d.engine
+  (e === nothing || !isempty(e.stopped)) || return e
+  Engines.available() || error("SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to open a design.")
+  isdir(dirname(d.path)) || error("There's no folder $(dirname(d.path)) for the design.")
+  d.read = mtime(d.path)
+  d.engine = Engines.start(d.path, rooms=[looks()])
+end
+
+"End the program of `d`. What wasn't saved is lost, and the next function starts the program on the file again."
+stop!(d::Held) = begin
+  d.engine === nothing || Engines.stop!(d.engine)
+  d.engine = nothing
+  d.rest === nothing || close(d.rest)
+  d.rest = nothing
+  d
+end
+
+"""
+Ask SolidCraft's program for the design `d` with `start`, which is given `d`
+and the function that takes the answer and the problem. Wait for the answer
+on the code's thread, while the main thread takes the program's lines. A
+problem is an error.
+"""
+waited(start, d::Held) = begin
+  got = Ref{Any}(nothing)
+  e = on_main() do
+    e = engine!(d)
+    start(d, (answer, problem) -> (got[] = (answer, problem)))
+    e
+  end
+  from = time()
+  while got[] === nothing
+    time() - from > LIMIT && error("SolidCraft's program didn't answer in $LIMIT seconds.")
+    on_main(() -> Engines.pump!(e))
+    got[] === nothing && sleep(0.01)
+  end
+  answer, problem = got[]
+  problem === nothing || error(problem)
+  answer
+end
+
+"The design's lists, as SolidCraft's program has them now: its steps, its bodies, its sketches, and whether it has changes that aren't saved"
+lists(d::Held) = begin
+  said = waited((d, then) -> Engines.run!(then, d.engine, "document.inspect", JSON.Object("timeline" => true, "bodies" => true, "sketch_counts" => true)), d)
+  said isa AbstractDict ? said : JSON.Object()
+end
+
+"Does the program of `d` hold changes that aren't in the file?"
+unsaved(d::Held) = get(lists(d), "dirty", false) === true
+
+"""
+End the program of `d` when something else has changed its file since the
+program read it, so that the next function reads the file again. A program
+that holds changes of its own stays: SolidCraft then refuses to save over
+the file, and says so.
+"""
+renew!(d::Held) = begin
+  e = d.engine
+  (e === nothing || !isempty(e.stopped) || mtime(d.path) == d.read) && return d
+  unsaved(d) || on_main(() -> stop!(d))
+  d
+end
+
+"End the program of `d` after `REST[]` seconds in which no agent uses the design, unless it holds changes that aren't saved"
+rest!(d::Held) = on_main() do
+  d.rest === nothing || close(d.rest)
+  at = d.used = time()
+  d.rest = Timer(REST[]) do _
+    (d.used == at && d.engine !== nothing) || return
+    keeps = try unsaved(d) catch; false end
+    d.used == at && !keeps && on_main(() -> stop!(d))
+  end
+  d
+end
+
+"Ask SolidCraft's program for the design `d`, as for an editor's, and wait for the answer"
+asked(start, d::Held) = begin
+  renew!(d)
+  answer = waited(start, d)
+  rest!(d)
+  answer
+end
+
 # --- what an agent calls ---
 
 "The names of the design's bodies"
@@ -118,25 +248,30 @@ selected(v::DesignView) = on_main(() -> Any[(kind=p.kind, of=p.of, at=p.at) for 
 SolidCraft's commands, each as its id and what it does. With `about`, only
 those that have that word in their id or their words.
 """
-commands(v::DesignView, about::AbstractString="") = on_main() do
-  m = model(v)
+commands(v::DesignView, about::AbstractString="") = on_main(() -> command_lines(values(model(v).commands), about))
+
+"A line for each of the commands `list` that has the word `about` in its id or its words: its id and what it does"
+command_lines(list, about::AbstractString) = begin
   word = lowercase(about)
   lines = String[]
-  for id in sort!(collect(keys(m.commands)))
-    c = m.commands[id]
-    does = something(get(c, "description", nothing), get(c, "title", nothing), get(c, "name", nothing), Some(""))
-    line = isempty(string(does)) ? id : "$id: $does"
+  for c in list
+    c isa AbstractDict && haskey(c, "id") || continue
+    does = something(get(c, "description", nothing), get(c, "title", nothing), get(c, "label", nothing), get(c, "name", nothing), Some(""))
+    line = isempty(string(does)) ? String(c["id"]) : "$(c["id"]): $does"
     (isempty(word) || occursin(word, lowercase(line))) && push!(lines, line)
   end
-  lines
+  sort!(lines)
 end
 
+"A design that an agent works with: the editor of one in a window, or one that's held with no window"
+const Design = Union{DesignView,Held}
+
 "What SolidCraft says of its command `id`, like `solid.fillet`: what it does and each thing that it takes"
-command(v::DesignView, id::AbstractString) =
+command(v::Design, id::AbstractString) =
   kept(asked((m, then) -> Engines.call!(then, m.engine, "describe_command", JSON.Object("id" => String(id))), v))
 
 "SolidCraft's own guide to its commands, for agents: how a face, an edge or a region of a sketch is named, and how a design is built. It's long, so give it a name and read parts of it."
-reference(v::DesignView) = begin
+reference(v::Design) = begin
   said = asked((m, then) -> Engines.call!(then, m.engine, "skill_reference"), v)
   said isa AbstractString ? String(said) : kept(said)
 end
@@ -154,7 +289,7 @@ run!(v::DesignView, id::AbstractString, params=(;); given...) = begin
 end
 
 "Give the parameter `name` the expression `expression`, like \"1200 km\" or \"width / 2\", and give the steps that SolidCraft couldn't make with it, if any"
-set!(v::DesignView, name::AbstractString, expression) =
+set!(v::Design, name::AbstractString, expression) =
   run!(v, "parameters.change"; name=String(name), expression=string(expression))
 
 "Take back the last change to the design, as ⌘Z does"
@@ -177,6 +312,95 @@ see!(v::DesignView, side::AbstractString) = on_main() do
   window_of(v) === nothing || redraw_in!(v, 0.001)
   nothing
 end
+
+# --- what an agent calls for a design with no window ---
+
+bodies(d::Held) = names_of(asked_list(d, "bodies"))
+
+body(d::Held, name::AbstractString) = begin
+  all = asked_list(d, "bodies")
+  i = findfirst(b -> b isa AbstractDict && get(b, "name", "") == name, all)
+  i === nothing && error("The design has no body called $name.")
+  kept(all[i])
+end
+
+steps(d::Held) = kept(asked_list(d, "timeline"))
+sketches(d::Held) = kept(asked_list(d, "sketches"))
+
+"The list `key` of the design `d`, asked for as an agent's function asks"
+asked_list(d::Held, key) = begin
+  said = asked((d, then) -> Engines.run!(then, d.engine, "document.inspect", JSON.Object("timeline" => true, "bodies" => true, "sketch_counts" => true)), d)
+  l = said isa AbstractDict ? get(said, key, nothing) : nothing
+  l isa Vector ? l : Any[]
+end
+
+parameters(d::Held) = begin
+  said = asked((d, then) -> Engines.run!(then, d.engine, "parameters.list"), d)
+  l = said isa AbstractDict ? get(said, "parameters", nothing) : nothing
+  l isa Vector ? kept(l) : Any[]
+end
+
+commands(d::Held, about::AbstractString="") = begin
+  if isempty(d.commands)
+    said = asked((d, then) -> Engines.call!(then, d.engine, "list_commands"), d)
+    said isa Vector && (d.commands = said)
+  end
+  command_lines(d.commands, about)
+end
+
+run!(d::Held, id::AbstractString, params=(;); given...) = begin
+  all = merge(plain(params isa NamedTuple ? params : Dict(params)), plain(values(given)))
+  kept(asked((d, then) -> Engines.run!(then, d.engine, String(id), all), d))
+end
+
+undo!(d::Held) = (asked((d, then) -> Engines.call!(then, d.engine, "undo"), d); nothing)
+redo!(d::Held) = (asked((d, then) -> Engines.call!(then, d.engine, "redo"), d); nothing)
+
+"Write the design to its file, which the page's `view` block then shows again"
+save!(d::Held) = begin
+  asked((d, then) -> Engines.run!(then, d.engine, "file.save", JSON.Object("path" => d.path)), d)
+  d.read = mtime(d.path)
+  "The design is in $(d.path)."
+end
+
+"""
+Save a picture of the design as SolidCraft's program has it now, with what
+isn't saved, and give the PNG file's path. `view` is iso, home, front, back,
+top, bottom, left or right.
+"""
+picture(d::Held, view::AbstractString="iso"; width::Integer=1200, height::Integer=800) = begin
+  file = joinpath(on_main(looks), "design $(first(splitext(basename(d.path)))).png")
+  asked((d, then) -> Engines.call!(then, d.engine, "screenshot", JSON.Object("path" => file, "view" => String(view), "width" => Int(width), "height" => Int(height))), d)
+  file
+end
+
+"Start the design again from nothing: every step, body and parameter goes. The file keeps what it has until `save!`."
+clear!(d::Held) = (asked((d, then) -> Engines.call!(then, d.engine, "new_design"), d); nothing)
+
+"Forget what isn't saved: the design is as its file has it again"
+revert!(d::Held) = (on_main(() -> stop!(d)); nothing)
+
+Offer.title(d::Held) = "the SolidCraft design $(basename(d.path)), which a `view` block of the page shows" * (isfile(d.path) ? "" : ". Its file isn't made yet")
+
+Offer.about(d::Held) = "A SolidCraft design is a 3D model made of steps like sketches and extrudes. The page shows a design's file in a `view` block. The file is a zip archive: never read it or change it, and don't run SolidCraft's programs in a shell. Ladder holds the design for you in SolidCraft's own program, with no window, and the functions below read it and change it, where `d` is the part. What you change is in that program alone until `save!(d)` writes the file: then the page shows the new design. A length or an angle is an expression in text, like \"12 mm\" or \"width / 2\", which can use the design's parameters by name. A point is [x, y, z] in mm. Find a command with `commands(d, \"word\")`, and read what it takes with `command(d, id)` before you run it. After a change, call `picture(d)` and read the PNG file to check the shape. Where the page shows the design, a parameter that has the name of a sum of the page takes the sum's value. The file keeps its own value, and that's the one you read here. To make a new design, write a `view` block in the page's file with a new file's name, like `bracket.sc`: the design is then a part of the page, empty until you build it and save it."
+
+Offer.tools(::Held) = Tool[
+  Tool(bodies, "bodies(d)", "The names of the design's bodies, as a list."),
+  Tool(body, "body(d, name)", "What SolidCraft says of one body."),
+  Tool(steps, "steps(d)", "The design's steps in order: each has its id, name and type."),
+  Tool(sketches, "sketches(d)", "The design's sketches."),
+  Tool(parameters, "parameters(d)", "The design's parameters: each has its name, its expression and its value."),
+  Tool(set!, "set!(d, name, expression)", "Give a parameter another expression, like set!(d, \"length\", \"1200 mm\"). The design is made again with it."),
+  Tool(commands, "commands(d, about=\"\")", "SolidCraft's commands, each as `id: what it does`. With a word, only the commands that have it. There are about a thousand, so give a word."),
+  Tool(command, "command(d, id)", "What one command does and each thing that it takes."),
+  Tool(run!, "run!(d, id; name=value, …)", "Run a command of SolidCraft on the design, like run!(d, \"solid.fillet\"; edges=[[30, 22.5, 6]], radius=\"2 mm\"), and give its answer. A command that fails is an error with SolidCraft's words. A command that writes a file, like an export, writes only in the design's folder."),
+  Tool(undo!, "undo!(d)", "Take back the last change."),
+  Tool(redo!, "redo!(d)", "Do again the change that was taken back."),
+  Tool(picture, "picture(d, view=\"iso\")", "Save a picture of the design as it is now, and give the PNG file's path, for you to read. A view is iso, home, front, back, top, bottom, left or right."),
+  Tool(save!, "save!(d)", "Write the design to its file. The page's `view` block then shows it."),
+  Tool(clear!, "clear!(d)", "Start the design again from nothing. The file keeps what it has until save!(d)."),
+  Tool(revert!, "revert!(d)", "Forget what isn't saved: the design is as its file has it again."),
+  Tool(reference, "reference(d)", "SolidCraft's own long guide to its commands. Give it a name, and read parts of it.")]
 
 # --- what the editor says of itself ---
 

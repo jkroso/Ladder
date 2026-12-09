@@ -27,6 +27,19 @@
 # since a window's state is the main thread's alone, and it gives back
 # values, like names and numbers, and never a part of the window that a later
 # frame makes again.
+#
+# A page of text has no functions of its own: an agent changes its file. But
+# the page can hold things that have, like a drawing, or a 3D design that a
+# `view` block shows. Then `shown` is a `Page`, and the agent gets what's on
+# the page:
+#
+#     parts(shown)                  # each part of the page that has functions, in the page's order
+#     d = parts(shown)[2]           # the design that the second of them shows
+#     bodies(d)                     # and one of that design's own functions
+#
+# A block of the page that offers `tools` is a part as it is. A file that a
+# `view` block shows is a part when its kind has a method of `part`, which
+# gives the thing that an agent works with for the file.
 
 """
 A function that a thing offers an agent. `use` shows how it's called, like
@@ -41,7 +54,18 @@ end
 
 "What `x` is and how an agent works with it, in a few sentences, or \"\" when Ladder has nothing to say of it"
 about(x) = ""
-about(::Nothing) = "The window shows text, or nothing that Ladder can say more of. Read and change its file with your own tools."
+about(::Nothing) = "The window shows text, or nothing that Ladder can say more of. Read and change its file with your own tools. A part of a page can bring functions of its own, like a 3D design that a `view` block shows: when the page has such a part, `guide(shown)` lists it, with its functions."
+
+"What `x` is in a few words, like \"the SolidCraft design bracket.sc\", for the list of a page's parts"
+title(x) = ""
+
+"""
+The thing that an agent works with for `file`, a file that a `view` block of
+a page shows, or nothing when Ladder has no functions for a file of its kind.
+A kind of file answers with a thing that has `title`, `about` and `tools`.
+The file need not be there yet.
+"""
+part(file) = nothing
 
 "The functions that `x` offers an agent: a list of `Tool`"
 tools(x) = Tool[]
@@ -56,6 +80,62 @@ guide(x) = begin
   isempty(offered) && return isempty(said) ? "Ladder has no functions for this. Read and change its file with your own tools." : said
   list = join(("- `$(t.use)`: $(t.does)" for t in offered), "\n")
   (isempty(said) ? "" : said * "\n\n") * "Its functions:\n\n" * list
+end
+
+# --- a page of text, and its parts ---
+
+"""
+A page of text, as an agent has it: its file, and the parts of the page that
+have functions of their own, in the page's order.
+"""
+struct Page
+  path::String
+  parts::Vector{Any}
+end
+
+"The parts of the page that have functions, in the page's order"
+parts(p::Page) = copy(p.parts)
+
+"What the part `x` of a page is, in a few words"
+named(x) = (said = title(x); isempty(said) ? "a $(nameof(typeof(x)))" : said)
+
+about(p::Page) = "The window shows the page $(p.path), which is text: read and change it in its file with your own tools. $(length(p.parts) == 1 ? "One part of it has" : "Parts of it have") functions of their own, which you call through the julia tool. `parts(shown)` gives those parts in the page's order, and the <ladder> block of each message lists them. Where the line of a function below says `shown`, give it the part."
+
+tools(p::Page) = begin
+  offered = Tool[Tool(parts, "parts(shown)", "The parts of the page that have functions, in the page's order.")]
+  for x in p.parts, t in tools(x)
+    any(o -> o.f === t.f, offered) || push!(offered, t)
+  end
+  offered
+end
+
+"The list of the parts of `p`, each with its place in `parts(shown)`"
+listed(p::Page) = join(("$i. `parts(shown)[$i]`: $(named(x))" for (i, x) in enumerate(p.parts)), "\n")
+
+status(p::Page) = "These parts of the page have functions through the julia tool:\n" * listed(p)
+
+# Each kind of part says what it is once, however many of its kind the page has
+guide(p::Page) = begin
+  said = String[about(p), listed(p)]
+  for T in unique(map(typeof, p.parts))
+    of = findall(x -> typeof(x) === T, p.parts)
+    push!(said, "$(length(of) == 1 ? "Part" : "Parts") $(join(of, ", ", " and ")):\n\n" * guide(p.parts[first(of)]))
+  end
+  join(said, "\n\n")
+end
+
+"""
+Functions of several kinds of thing that have one name, like the `save!` of a
+drawing and the `save!` of a design. A call goes to the first that takes what
+it's given.
+"""
+struct Either
+  fs::Vector{Any}
+end
+(e::Either)(given...; more...) = begin
+  i = findfirst(f -> applicable(f, given...), e.fs)
+  i === nothing && throw(MethodError(first(e.fs), given))
+  e.fs[i](given...; more...)
 end
 
 # --- what the agent's code is given while it runs ---
@@ -79,6 +159,9 @@ look() = begin
   f === nothing && error("No window shows beside this session, so there's nothing to take a picture of.")
   f()
 end
+
+"What gives the folder of the pictures that agents read, which an agent's program may read without asking. Set once the code of a session loads."
+const LOOKS = Ref{Any}(nothing)
 
 "What wakes the UI event loop when a background thread schedules work on the main thread. Set once the UI loads."
 const WAKE_MAIN = Ref{Any}(nothing)

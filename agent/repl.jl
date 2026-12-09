@@ -103,10 +103,16 @@ code's own, so the function runs as it is.
 """
 offer!(r::Repl, thing) = begin
   Core.eval(r.m, Expr(:(=), :shown, QuoteNode(thing)))
+  # A page's parts can be of several kinds, and two kinds can each have a function of one name
+  named = Dict{Symbol,Vector{Any}}()
   for t in Offer.tools(thing)
-    Core.eval(r.m, Expr(:(=), nameof(t.f), t.f))
+    fs = get!(named, nameof(t.f), Any[])
+    any(f -> f === t.f, fs) || push!(fs, t.f)
     home = parentmodule(t.f)
     home in r.context.also || push!(r.context.also, home)
+  end
+  for (name, fs) in named
+    Core.eval(r.m, Expr(:(=), name, length(fs) == 1 ? only(fs) : Offer.Either(fs)))
   end
   r
 end
