@@ -31,6 +31,7 @@
 @use "./recall" exports...
 @use "./pointing" exports...
 @use "../window/showed_before" note_place!
+@use "../page/caret_span" caret_span
 @use "../markdown" words
 
 export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom, page_symbols,
@@ -51,7 +52,7 @@ export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom,
        MODEL_GAP, pane_mode, mode_words, has_modes, mode_wide, buttons_wide, MODE_GAP, pane_mode!, next_mode!,
        MODE_MENU, MODE_MENU_W, ModeMenu, ModeMenuRow, choose_mode!, one_line, solid_on_glass, send_button, send_opens!, send_face, section_now, section_in_view, OUTLINE_STEP,
        OUTLINE_ROW, OUTLINE_LINE_X, OUTLINE_GAP, READ_AT, WORDS_A_MINUTE, OUTLINE_GLIDE, OutlineLine, outline_line,
-       PageGlide, read_at, read_from, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
+       PageGlide, read_at, read_from, dot_at, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
        line_depth, outline_points, point_along, scroll_place, glide_target, set_scroll!, glide_page!, page_glide_tick!,
        outline_follows!, outline_shows,
        widen_for_agent!, narrow_from_agent!, agent_mode!, mode_shown!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
@@ -2359,6 +2360,21 @@ reading_now(at, tops, ends) = begin
   (k, to <= tops[k] ? 1.0 : clamp((at - tops[k]) / (to - tops[k]), 0.0, 1.0))
 end
 
+"""
+Where the outline's dot is, in px down the page of `e`, when you read at `at`:
+at the caret, or at the part that the caret picks, while the window shows any
+of it. A click on a row of the outline puts the caret on its heading, so the
+dot goes there as the page glides. Elsewhere, and on a page that HTML makes,
+it's at `at`.
+"""
+dot_at(e, at) = begin
+  b = e.buf
+  (html_shown(e) || b.view == :file || caretless(b) || isempty(e.layout)) && return at
+  top, bottom = map(y -> num(PAGE_TOP + y), caret_span(e))
+  from, tall = num(e.scroll.offset), num(e.scroll.viewport)
+  state_of(e, PageGlide).line != 0 || (bottom > from && top < from + tall) ? top : at
+end
+
 "The line of the heading that you're reading in the window of `e`: the last of `entries` whose heading you've come to, or 0. A page that an HTML file makes has no lines, and gives the heading's place in `entries`."
 section_now(e, entries) = begin
   heads = filter(x -> x.level <= 6, entries)
@@ -2471,7 +2487,7 @@ outline_view(o, e) = begin
   was = (l.now, l.part)
   l.rows = rows
   l.wide = wide
-  l.now, l.part = place === nothing ? (isempty(rows) ? 0 : 1, 0.0) : reading_now(place...)
+  l.now, l.part = place === nothing ? (isempty(rows) ? 0 : 1, 0.0) : reading_now(dot_at(e, place[1]), place[2:3]...)
   for (k, r) in enumerate(rows)
     r.now = k == l.now
     r.read = k < l.now

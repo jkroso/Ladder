@@ -123,6 +123,30 @@ end
   @test K.top_of_line(e, brushes.line) - K.num(e.scroll.offset) ≈ K.num(K.READ_AT)
 end
 
+@testset "While the window shows the caret, the outline's dot is at it, and else where you read" begin
+  now() = only(r.title for r in rows() if r.now)
+  b = e.buf
+  b.reading = false
+  red = findfirst(==("Red and blue."), b.lines)
+  # At the top of the page you read the first section, but the caret is in the one under it
+  b.caret = b.anchor = (red, 0)
+  e.scroll.offset = 0px
+  frames(2)
+  @test K.num(e.scroll.offset) == 0 && now() == "Colours"
+  # Scrolled on till the window doesn't show the caret, the dot is where you read again
+  done = findfirst(==("## Done"), b.lines)
+  e.scroll.offset = K.px(K.top_of_line(e, done) - K.num(K.READ_AT))
+  frames(2)
+  @test now() == "Done"
+  # A page that you only read has no caret, and the dot is where you read
+  b.caret = b.anchor = (red, 0)
+  b.reading = true
+  e.scroll.offset = 0px
+  frames(2)
+  @test now() == "Paint"
+  b.reading = false
+end
+
 @testset "The button hides the outline, and the page's text takes its room" begin
   card = side()
   click(e.nodes[:right_panel]); slid!()

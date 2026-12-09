@@ -28,6 +28,7 @@
 @use "./editing" exports...
 @use "../window/tabs" side_least
 @use "../window/fill_view" fill_wide
+@use "./caret_span" caret_span
 
 export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width
@@ -483,23 +484,15 @@ end
 "Scroll so the caret is on screen"
 reveal!(e) = begin
   e.buf.view == :file && return   # a viewer has no caret
+  top, bottom = caret_span(e)
+  # A long line that doesn't wrap scrolls sideways to show the caret, with a little of the line on each side of it
   it = item(e, e.buf.caret[1])
-  top, bottom = it.top, it.top + it.tall
-  if it.content isa Flow
-    k, x = spot(it.content, e.buf.caret[2])
-    top = it.top + line_top(it.content, k)
-    bottom = top + it.content.lines[k].high
-    # A long line that doesn't wrap scrolls sideways to show the caret, with a little of the line on each side of it
-    if !wraps(e)
-      b = e.buf
-      x < b.across + SIDE_ROOM && (b.across = x - SIDE_ROOM)
-      x > b.across + e.width - SIDE_ROOM && (b.across = x - e.width + SIDE_ROOM)
-      scroll_sideways!(e, 0px)
-    end
-  elseif it.content isa Sheet
-    r = clamp(e.buf.caret[1] - it.first, 1, length(it.content.rows))
-    top = it.top + row_top(it.content, r)
-    bottom = top + it.content.heights[r]
+  if it.content isa Flow && !wraps(e)
+    x = spot(it.content, e.buf.caret[2])[2]
+    b = e.buf
+    x < b.across + SIDE_ROOM && (b.across = x - SIDE_ROOM)
+    x > b.across + e.width - SIDE_ROOM && (b.across = x - e.width + SIDE_ROOM)
+    scroll_sideways!(e, 0px)
   end
   scroll_into_view!(e.scroll, PAGE_TOP + top - 30px, PAGE_TOP + bottom + 40px)
 end
