@@ -32,7 +32,7 @@
 export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, BRIEF_SHOWS,
        session_brief, session_command, session_options, running, note!, start!, ended!, tell!, user_message,
        pictures_note, AGENT_PICTURE_KINDS, AGENT_PICTURE_MOST, picture_block, sendable_picture, model!,
-       model_note!, close!, step_of, open_reply, take_line!, model_answer!, stream_event!, step_file,
+       model_note!, close!, step_of, open_reply, agent_state, asks_you, take_line!, model_answer!, stream_event!, step_file,
        tool_words, tool_icon, ACP_COMMAND, AcpTalk, ACP_OPTIONS, speaks_acp, by_turns, acp_call!, acp_reply!,
        acp_start!, acp_session!, acp_model!, acp_ready!, acp_failed!, acp_prompt!, acp_message, acp_stop!,
        acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!, has_code,
@@ -506,6 +506,31 @@ step_of(s::AgentSession, id) = (k = findlast(it -> it isa AgentStep && it.id == 
 
 "The reply that the agent of the session `s` is writing, or nothing. Your words that wait for its turn to end can come after it, and so can a command that ran beside the turn."
 open_reply(s::AgentSession) = (it = agent_newest(s.items); it isa AgentReply && !it.whole ? it : nothing)
+
+"""
+What the agent of the session `s` does now, as its tab shows it:
+
+- `:asking` while it waits for you. It asks to take a step and waits for
+  Allow or Refuse, or its turn ended with a question for you (an `ask` block).
+- `:working` while it works on what you said.
+- `:done` when it has finished what you last said.
+- `:none` before you say anything to it, and when its program stopped with a fault.
+
+A question waits for you until you send your next words, even after you choose an answer.
+"""
+agent_state(s::AgentSession) = begin
+  any(it -> it isa AgentWants && it.answer == :none, s.items) && return :asking
+  s.busy && return :working
+  k = findlast(it -> it isa YouSaid, s.items)
+  k === nothing && return :none
+  turn = @view s.items[k+1:end]
+  last_one = findlast(it -> !(it isa RanBeside), turn)
+  last_one !== nothing && turn[last_one] isa SessionNote && turn[last_one].bad && return :none
+  any(it -> it isa AgentReply && asks_you(it.text), turn) ? :asking : :done
+end
+
+"True when the Markdown `text` has a question for you: a code block in the language `ask`"
+asks_you(text) = occursin(r"^[ \t]*(`{3,}|~{3,})[ \t]*ask[ \t]*$"m, text)
 
 """
 Take a line that the program of the session `s` printed. Each line is JSON

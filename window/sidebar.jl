@@ -121,7 +121,7 @@ const COMPONENTS = Dict(
   "Mermaid" => ("Diagram", "diagram-3"))
 const LAYOUTS = ("Box", "Row", "Column", "Stack", "Scroll", "Text", "Image")
 "Every icon that the sidebar and the page's outline can show. The built app reads them all when it's made."
-const SIDEBAR_ICONS = unique(["eye", "eye-slash", "file-earmark-text", "chevron-right", "chevron-down", "puzzle",
+const SIDEBAR_ICONS = unique(["eye", "eye-slash", "file-earmark-text", "chevron-right", "chevron-down", "puzzle", "question-circle", "check-lg",
                               ("type-h$n" for n in 1:6)..., (icon for (_, icon) in values(COMPONENTS))...,
                               (block_icon(T) for T in values(BLOCKS) if !isempty(block_icon(T)))...])
 

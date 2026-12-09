@@ -248,7 +248,8 @@ try
     @test e.buf.path == notes && s.busy && w.focus === e
     @test length(K.tab_marks(e, chat)) == 1   # the ring that turns
     ok = until(() -> !s.busy)
-    @test ok && last(s.items) isa K.AgentReply && last(s.items).text == "Slow **words**." && isempty(K.tab_marks(e, chat))
+    @test ok && last(s.items) isa K.AgentReply && last(s.items).text == "Slow **words**."
+    @test [m.name for m in K.tab_marks(e, chat)] == ["Done"]   # the tick: the agent has done
     ok = until(() -> p.kept == s.version)
     @test ok && last(K.read_talk(read(chat, String)).items).text == "Slow **words**."
     @test K.running(s)   # its file has a tab, so its program stays

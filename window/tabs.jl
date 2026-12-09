@@ -5,7 +5,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip
 @use Colors: RGBA
 @use Skia
-@use "../agent/session" PAINTING_PICTURE close!
+@use "../agent/session" PAINTING_PICTURE close! agent_state
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "github.com/jkroso/UI.jl/Interface/abstract" UI
@@ -50,7 +50,9 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
 # that aren't saved has a dot where the × shows. A tab shows what the tree
 # shows of its file too: git's letter, like M for a file with changes, and a
 # dot when an agent waits for the page. A terminal's tab has a ring that
-# turns while its shell runs a command. A right-click shows the file's menu. Every file, folder or web page that shows in the page has a tab.
+# turns while its shell runs a command. A tab with an agent has a ring that
+# turns while the agent works, a question mark while it waits for you to answer
+# it, and a tick when it has done. A right-click shows the file's menu. Every file, folder or web page that shows in the page has a tab.
 # The pages of the settings share one tab: see "settings". When two tabs have the same name, each shows the name
 # of its folder after it. When the tabs need more room than `TABS_MOST` of the
 # window, they scroll, and the tab of the file that shows stays in sight.
@@ -1122,25 +1124,40 @@ end
 What the tab of the file at `path` shows of the file's state, after its name,
 as the sidebar's tree shows it: git's letter for a file with changes, like M
 or U. A terminal's tab has a ring that turns while its shell runs a command,
-and none while the shell waits for one. The dots come after these: see `tab_dots`.
+and none while the shell waits for one. A tab with an agent shows what the
+agent does: a ring that turns while it works, a question mark while it waits
+for you to answer it, and a tick when it has done. The dots come after these:
+see `tab_dots`.
 """
 tab_marks(e, path) = begin
   isempty(path) && return ()
   t = tab_at(e, path)
-  pane = t === nothing ? nothing : t.agent
-  agent_working = pane isa AgentPane && pane.session !== nothing && pane.session.busy
-  if isremote(path)
-    agent_working || return ()
-    redraw_in!(e, SPIN_FRAME)
-    return (Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, Spinner(size=11px)),)
-  end
-  o = tab_object(e, path)
-  v = get(e.nodes, (:term, path), nothing)
-  talk = get(e.nodes, (:chat, path), nothing)   # a session's tab has the ring while its agent works
-  working = (v !== nothing && Terms.busy(v)) || (talk isa AgentPane && talk.session !== nothing && talk.session.busy) || agent_working
+  remote = isremote(path)
+  talk = remote ? nothing : get(e.nodes, (:chat, path), nothing)   # the agent of a session's own file
+  state = tab_agent_state(t === nothing ? nothing : t.agent, talk)
+  v = remote ? nothing : get(e.nodes, (:term, path), nothing)
+  working = state == :working || (v !== nothing && Terms.busy(v))
   working && redraw_in!(e, SPIN_FRAME)   # the ring turns
+  mark = working ? ("Working", Spinner(size=11px)) :
+         state == :asking ? ("Asking", Icon("question-circle", size=12px, color=colours.accent)) :
+         state == :done ? ("Done", Icon("check-lg", size=13px, color=colours.string)) : nothing
+  o = remote ? nothing : tab_object(e, path)
   ((o isa FSObject ? entry_marks(e, o) : ())...,
-   (working ? (Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, Spinner(size=11px)),) : ())...)
+   (mark === nothing ? () : (Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, name=mark[1], mark[2]),))...)
+end
+
+"""
+What the agents of the panes `panes` do, as one tab shows it: see
+`agent_state`. A tab can have two agents, its own and the session of its
+`.chat` file. Then it shows the one that needs you most: a question before
+work, and work before a finished turn.
+"""
+tab_agent_state(panes...) = begin
+  states = [agent_state(p.session) for p in panes if p isa AgentPane && p.session !== nothing]
+  for state in (:asking, :working, :done)
+    state in states && return state
+  end
+  :none
 end
 
 # A click with the middle button closes a tab, as it does in a web browser

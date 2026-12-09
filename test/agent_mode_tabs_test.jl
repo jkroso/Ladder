@@ -71,6 +71,9 @@ heard_lines() = isfile(heard) ? readlines(heard) : String[]
 
 has_spinner(nodes) = any(n -> nameof(typeof(n)) === :Spinner || (n isa K.GeometricUI && (n.name == "Spinner" || has_spinner(n.children))), nodes)
 
+"The name of the mark that says what a tab's agent does (Working, Asking or Done), or nothing"
+agent_mark(nodes) = (k = findfirst(n -> n isa K.GeometricUI && n.name in ("Working", "Asking", "Done"), collect(nodes)); k === nothing ? nothing : collect(nodes)[k].name)
+
 try
   @testset "Tab paths use FSPath for local files, URI for web URLs, and nothing for a new tab" begin
     for p in ("/tmp/a b.md", "/tmp/a#1%20.md", alpha)
@@ -183,6 +186,57 @@ try
     @test e.buf.path == delta
     @test any(it -> it isa K.AgentReply && occursin("Slow reply done.", it.text), sA.items)
     @test !has_spinner(K.tab_marks(e, alpha))
+    @test agent_mark(K.tab_marks(e, alpha)) == "Done"
+  end
+
+  @testset "A tab shows what its agent does: a ring while it works, a question mark while it waits for you, a tick when it has done" begin
+    url = "https://example.org/"
+    rtab = K.Tab(url)
+    rp = K.own!(e, K.AgentPane())
+    s = K.AgentSession(agent="Claude", dir=dir)
+    rp.session = s
+    rtab.agent = rp
+    push!(K.tabs(e), rtab)
+
+    # Nothing was said yet
+    @test K.agent_state(s) == :none && agent_mark(K.tab_marks(e, url)) === nothing
+
+    # It works on what you said
+    push!(s.items, K.YouSaid(words="Make a plan"))
+    s.busy = true
+    @test K.agent_state(s) == :working && agent_mark(K.tab_marks(e, url)) == "Working"
+
+    # It asks to take a step, and waits for Allow or Refuse
+    wants = K.AgentWants(id="w1", tool="Bash", words="run a command")
+    push!(s.items, wants)
+    @test K.agent_state(s) == :asking && agent_mark(K.tab_marks(e, url)) == "Asking"
+    wants.answer = :allowed
+    @test K.agent_state(s) == :working
+
+    # Its turn ends with a question for you: an `ask` block
+    push!(s.items, K.AgentReply(text="Which way?\n\n```ask\nWhich database?\n( ) SQLite\n( ) Postgres\n```\n", whole=true))
+    s.busy = false
+    @test K.agent_state(s) == :asking && agent_mark(K.tab_marks(e, url)) == "Asking"
+    # Choosing an answer isn't enough: the agent waits until you send it
+    s.items[end].text = replace(s.items[end].text, "( ) SQLite" => "(x) SQLite")
+    @test K.agent_state(s) == :asking
+
+    # You answer, and its next turn ends with no question
+    push!(s.items, K.YouSaid(words="SQLite"))
+    s.busy = true
+    @test agent_mark(K.tab_marks(e, url)) == "Working"
+    push!(s.items, K.AgentReply(text="Done with **SQLite**.", whole=true))
+    s.busy = false
+    @test K.agent_state(s) == :done && agent_mark(K.tab_marks(e, url)) == "Done"
+    # A block in another language, or the word ask in a fence's words, is no question
+    s.items[end].text = "```julia\nask = 1\n```\n\n```asks\nno\n```"
+    @test K.agent_state(s) == :done
+    @test K.asks_you("````ask\nWhy?\n````") && K.asks_you("  ~~~ ask\nWhy?\n~~~")
+
+    # Its program stopped with a fault: no tick
+    push!(s.items, K.SessionNote(words="Claude stopped: it broke", bad=true))
+    @test K.agent_state(s) == :none && agent_mark(K.tab_marks(e, url)) === nothing
+    K.close_tab!(e, url)
   end
 
   @testset "Closing a tab ends only that tab's session immediately" begin
