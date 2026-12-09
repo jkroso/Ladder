@@ -168,9 +168,11 @@ True when `path` is a file or a folder in the browser folder, of a site. A file
 at the top of the folder, like Favourites.md, is of no site: it's a page of your own.
 """
 in_browser(path::AbstractString) = begin
-  root = browser_folder() * "/"
-  (!isempty(path) && startswith(path, root)) || return false
-  occursin('/', SubString(path, ncodeunits(root) + 1)) || isdir(path)
+  sep = Base.Filesystem.path_separator
+  root = rstrip(browser_folder(), ('/', '\\')) * sep
+  (!isempty(path) && (Sys.iswindows() ? startswith(lowercase(path), lowercase(root)) : startswith(path, root))) || return false
+  rest = SubString(path, ncodeunits(root) + 1)
+  occursin('/', rest) || occursin('\\', rest) || isdir(path)
 end
 
 """
@@ -198,7 +200,7 @@ web_address(path::AbstractString) = begin
   from = isfile(path) ? copied_from(path) : ""
   isempty(from) || return from
   # A file that has lost its mark, or a folder: its place in the folder says its address
-  parts = split(relpath(path, browser_folder()), '/')
+  parts = split(replace(relpath(path, browser_folder()), '\\' => '/'), '/')
   rest = join(parts[2:end], '/')
   isdir(path) ? (rest = isempty(rest) ? "" : rest * "/") : (rest = replace(rest, r"(^|/)index\.(md|html)$" => s"\1"))
   "https://" * parts[1] * "/" * replace(rest, '%' => "%25", ' ' => "%20", '#' => "%23", '?' => "%3F")

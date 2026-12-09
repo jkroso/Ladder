@@ -21,7 +21,7 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        PAGE_BOTTOM, CODE_END, CHIP_X, BLOCK_X, QUOTE_X, CELL_X, CELL_Y, grow, clear, lifted, fixed, spacer,
        num, label, draw_underline, Face, measured, measure, width_in, drawable, has, stand_ins, font_with, one_wide,
        one_width, stand_in_from, runs, hasall, spared_width, spared, LIVE_GAP, BLOCK_ICONS, removed_colour,
-       added_colour, TIP_INK, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours,
+       added_colour, TIP_INK, key_tip, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours,
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
        FILL_SIDE, CHECK_BAD, MOST_CHOICES, MARK_FILL, THEME_ORDER, NOTE_GAP, SPELL_RED, OUTCOME_ROUND,
        MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT,
@@ -453,8 +453,27 @@ added_colour() = colours.added
 
 const TIP_INK = colorant"rgb(240,240,240)"   # on the dark grey that every tooltip has
 
+"Adapt macOS shortcut glyphs (⌘, ⌥, ⇧, ⌃) in UI copy to Windows/Linux names when not on macOS"
+key_tip(words::AbstractString) = begin
+  Sys.isapple() && return words
+  occursin(r"[⌘⌥⇧⌃]", words) || return words
+  replace(words, r"([⌘⌥⇧⌃]+)(Return|Tab|Enter|Space|Esc|-(?![A-Za-z])|[A-Za-z0-9\[\],.=/\\+])?" => m -> begin
+    mm = match(r"^([⌘⌥⇧⌃]+)(.*)$", m)
+    mods_raw, key = mm[1], mm[2]
+    mods = String[]
+    for ch in mods_raw
+      ch == '⌘' || ch == '⌃' ? push!(mods, "Ctrl") :
+      ch == '⌥' ? push!(mods, "Alt") :
+      ch == '⇧' && push!(mods, "Shift")
+    end
+    unique!(mods)
+    sort!(mods, by=x -> x == "Ctrl" ? 1 : x == "Alt" ? 2 : 3)
+    isempty(key) ? join(mods, '+') : join(mods, '+') * "+" * (key == "Return" ? "Enter" : key)
+  end)
+end
+
 "What a tooltip shows: `words`, with room around them"
-tip_label(words) = Box(padding(10px, 7px), label(words, 12px, color=TIP_INK))
+tip_label(words) = Box(padding(10px, 7px), label(key_tip(words), 12px, color=TIP_INK))
 
 # --- lists that float over the page, and a few more looks ---------------------------
 

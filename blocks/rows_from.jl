@@ -184,7 +184,7 @@ source_chooser(v) = block_part!(() -> SourceChooser(of=v), v, :sources)
 
 "The field at the top of the list of where rows can come from, that searches it. A chart's says how to draw several tables."
 choice_input(c::SourceChooser) = block_part!(c, :filter) do
-  TextInput(placeholder=c.of isa ChartView ? "Filter, or ⌘-click to add a table" : "Filter…", font_family=SANS, font_size=13px,
+  TextInput(placeholder=c.of isa ChartView ? key_tip("Filter, or ⌘-click to add a table") : "Filter…", font_family=SANS, font_size=13px,
             look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))
 end
 

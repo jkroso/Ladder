@@ -50,12 +50,12 @@ import Pkg, TOML
 option(name, default) = get(ENV, "APP_$name", default)
 
 "The name of the Developer ID certificate in your keychain, or `-` when there's none"
-developer_id() = try
+developer_id() = Sys.isapple() ? try
   m = match(r"\"(Developer ID Application: [^\"]+)\"", read(`security find-identity -v -p codesigning`, String))
   m === nothing ? "-" : String(m[1])
 catch
   "-"
-end
+end : "-"
 
 "The certificate name to sign the app with, from APP_SIGN or the keychain"
 default_signer() = option("SIGN", developer_id())
@@ -139,7 +139,7 @@ find_packages() = begin
       key = (String(m[1]), String(m[2]))
       (haskey(places, key) || !isdir(joinpath(Kip.repos, key...))) && continue
       places[key] = try
-        rstrip(Kip.checkout_repo(Kip.getrepo(key...), key..., nothing), '/')
+        rstrip(Kip.checkout_repo(Kip.getrepo(key...), key..., nothing), ('/', '\\'))
       catch
         # Kip can't tell which commit to use, so use the folder as it is
         realpath(joinpath(Kip.repos, key...))
@@ -158,12 +158,19 @@ uncommitted(packages=find_packages()) =
   sort!(["$user/$repo" for ((user, repo), place) in packages
          if isdir(joinpath(place, ".git")) && dirty(place)])
 
+"Link directory `src` at `dst`, falling back to a directory junction on Windows"
+link_dir(src, dst) = try
+  symlink(src, dst)
+catch
+  Sys.iswindows() ? run(pipeline(`cmd /c mklink /J $dst $src`, stdout=devnull, stderr=devnull)) : rethrow()
+end
+
 "A folder to be Kip's own while the app is built. It holds a link to where each package is."
 package_links(packages) = begin
   dir = mktempdir()
   for ((user, repo), place) in packages
     mkpath(joinpath(dir, "repos", user))
-    symlink(place, joinpath(dir, "repos", user, repo))
+    link_dir(place, joinpath(dir, "repos", user, repo))
   end
   dir
 end
@@ -178,18 +185,18 @@ Returns the path to the app.
 """
 build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothing, plist="", helpers=String[],
             releasing=is_releasing(), signer=default_signer(), packages=find_packages()) = begin
-  cpu = option("CPU", "apple-m1")
+  cpu = option("CPU", Sys.isapple() ? "apple-m1" : "generic")
   strips = split(option("STRIP", ""), ',', keepempty=false)
   imaged = option("FORM", "image") == "image"
   # An app that can compile a cache keeps every library. A package that it loads later can need one
   # that Ladder itself never loads: Poppler's needs the libiconv that the image names and doesn't use.
-  prune = option("PRUNE", imaged ? "0" : "1") == "1"
+  prune = Sys.isapple() && option("PRUNE", imaged ? "0" : "1") == "1"
   project = prepare_project()
 
   out = Facts.BUILD_DIR
-  bundle = joinpath(out, program)
-  app = joinpath(out, name * ".app")
-  contents = joinpath(app, "Contents")
+  bundle = joinpath(out, program * "-bundle")
+  app = Sys.isapple() ? joinpath(out, name * ".app") : joinpath(out, name)
+  contents = Sys.isapple() ? joinpath(app, "Contents") : app
   rm(bundle, recursive=true, force=true)
   rm(app, recursive=true, force=true)
 
@@ -204,12 +211,15 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   isempty(changed) || println("Building with the changes that aren't committed in ", join(changed, ", ", " and "))
 
   options = threads === nothing ? Dict{String,String}() : Dict("threads" => threads)
+  img_ext = Sys.iswindows() ? ".dll" : ".dylib"
+  exe_ext = Sys.iswindows() ? ".exe" : ""
   build_time = try
     @elapsed begin
       image = ImageRecipe(output_type=imaged ? "--output-sysimage" : "--output-exe", file=entry, project=project, cpu_target=cpu,
                           trim_mode="no", julia_args=["--strip-$s" for s in strips], jl_options=imaged ? Dict{String,String}() : options)
-      # The image goes in lib, beside Julia's own libraries, and Julia's other libraries are in lib/julia
-      link = LinkRecipe(image_recipe=image, outname=joinpath(bundle, imaged ? program * ".dylib" : program), rpath=imaged ? "." : "@bundle")
+      # On macOS the image goes in lib beside Julia's libraries; on Windows JuliaC puts libraries in bin
+      link = LinkRecipe(image_recipe=image, outname=joinpath(bundle, imaged ? program * img_ext : program * exe_ext),
+                        rpath=(imaged && !Sys.iswindows()) ? "." : "@bundle")
       compile_products(image)
       # JuliaC links in a few lines of C that set Julia's options again as the image loads. That drops the
       # program that the starter gave with -e, and the starter gives the options itself.
@@ -221,62 +231,85 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
     delete!(ENV, "APP_BUNDLE_DIR")
   end
 
-  # A Mac app is a folder with the program in Contents/MacOS. The program looks
-  # for its libraries in ../lib, so they move into Contents beside it.
   mkpath(contents)
   for part in readdir(bundle)
-    mv(joinpath(bundle, part), joinpath(contents, part == "bin" ? "MacOS" : part))
+    dest = Sys.isapple() && part == "bin" ? "MacOS" : part
+    mv(joinpath(bundle, part), joinpath(contents, dest))
   end
   rm(bundle)
-  imaged && starter!(contents, program, threads)
-  foreach(h -> cp(h, joinpath(contents, "MacOS", basename(h))), helpers)
   mkpath(joinpath(contents, "Resources"))
   if isdir(bundle_stage) && !isempty(readdir(bundle_stage))
-    mv(bundle_stage, joinpath(contents, "Resources", "bundle"))
+    dest = joinpath(contents, "Resources", "bundle")
+    try
+      mv(bundle_stage, dest)
+    catch
+      cp(bundle_stage, dest; force=true)
+      rm(bundle_stage, recursive=true, force=true)
+    end
   else
     rm(bundle_stage, recursive=true, force=true)
   end
-  if icon !== nothing
-    make_icns(icon, joinpath(contents, "Resources", "AppIcon.icns"))
-    plist = "  <key>CFBundleIconFile</key><string>AppIcon</string>\n" * plist
-  end
-  write(joinpath(contents, "Info.plist"), """
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0">
-    <dict>
-      <key>CFBundleName</key><string>$name</string>
-      <key>CFBundleDisplayName</key><string>$name</string>
-      <key>CFBundleIdentifier</key><string>$id</string>
-      <key>CFBundleVersion</key><string>$version</string>
-      <key>CFBundleShortVersionString</key><string>$version</string>
-      <key>CFBundlePackageType</key><string>APPL</string>
-      <key>CFBundleExecutable</key><string>$program</string>
-      <key>LSMinimumSystemVersion</key><string>$(Facts.MIN_MACOS)</string>
-      <key>NSHighResolutionCapable</key><true/>
-    $(plist)</dict>
-    </plist>
-    """)
 
-  executable = joinpath(contents, "MacOS", program)
+  if Sys.isapple()
+    imaged && starter!(contents, program, threads)
+    foreach(h -> cp(h, joinpath(contents, "MacOS", basename(h))), helpers)
+    if icon !== nothing
+      make_icns(icon, joinpath(contents, "Resources", "AppIcon.icns"))
+      plist = "  <key>CFBundleIconFile</key><string>AppIcon</string>\n" * plist
+    end
+    write(joinpath(contents, "Info.plist"), """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+      <plist version="1.0">
+      <dict>
+        <key>CFBundleName</key><string>$name</string>
+        <key>CFBundleDisplayName</key><string>$name</string>
+        <key>CFBundleIdentifier</key><string>$id</string>
+        <key>CFBundleVersion</key><string>$version</string>
+        <key>CFBundleShortVersionString</key><string>$version</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        <key>CFBundleExecutable</key><string>$program</string>
+        <key>LSMinimumSystemVersion</key><string>$(Facts.MIN_MACOS)</string>
+        <key>NSHighResolutionCapable</key><true/>
+      $(plist)</dict>
+      </plist>
+      """)
+  elseif Sys.iswindows()
+    ico = nothing
+    if icon !== nothing
+      ico = joinpath(contents, "Resources", "AppIcon.ico")
+      make_ico(icon, ico)
+    end
+    imaged && windows_starter!(contents, program, threads; icon=ico)
+    bundle_windows_dlls!(joinpath(contents, "bin"))
+    foreach(h -> cp(h, joinpath(contents, "bin", basename(h)); force=true), helpers)
+  end
+
+  executable = Sys.isapple() ? joinpath(contents, "MacOS", program) : joinpath(contents, "bin", program * exe_ext)
   loaded = self_test(contents, executable)
-  println("The self-test loaded ", length(loaded), " libraries, ", count(startswith(contents), loaded), " of them the app's own")
-  if prune
-    println("Pruning removed ", mb(prune_libraries(contents, loaded; imaged)))
-    println("Stand-ins for unused libraries saved ", mb(stub_unused_libraries(contents)))
-    self_test(contents, executable)
-  elseif imaged
-    println("Trimming macOS-unused artifacts saved ", mb(trim_artifacts(contents)))
-    self_test(contents, executable)
+  own = count(p -> Sys.iswindows() ? startswith(lowercase(p), lowercase(contents)) : startswith(p, contents), loaded)
+  println("The self-test loaded ", length(loaded), " libraries, ", own, " of them the app's own")
+  if Sys.isapple()
+    if prune
+      println("Pruning removed ", mb(prune_libraries(contents, loaded; imaged)))
+      println("Stand-ins for unused libraries saved ", mb(stub_unused_libraries(contents)))
+      self_test(contents, executable)
+    elseif imaged
+      println("Trimming macOS-unused artifacts saved ", mb(trim_artifacts(contents)))
+      self_test(contents, executable)
+    end
+    sign(app; signer, releasing)
   end
-
-  sign(app; signer, releasing)
 
   println("\nBuilt in ", round(build_time / 60, digits=1), " minutes with cpu=$cpu strip=$(join(strips, ','))",
           prune ? " pruned" : "")
   println(app, ": ", mb(disk_size(app)))
-  for part in ("MacOS/$program", "lib", "Resources", "share", (imaged ? ("lib/$program.dylib", "libexec") : ())...)
-    println("  ", rpad(part, 18), lpad(mb(disk_size(joinpath(contents, part))), 10))
+  parts = Sys.isapple() ?
+    ("MacOS/$program", "lib", "Resources", "share", (imaged ? ("lib/$program.dylib", "libexec") : ())...) :
+    ("bin/$program.exe", "bin", "Resources", "share", (imaged ? ("bin/$program.dll", "libexec") : ())...)
+  for part in parts
+    p = joinpath(contents, part)
+    ispath(p) && println("  ", rpad(part, 18), lpad(mb(disk_size(p)), 10))
   end
   app
 end
@@ -314,6 +347,114 @@ starter!(contents, program, threads) = begin
   helpers = joinpath("share", "julia", "test", "testhelpers")
   mkpath(joinpath(contents, dirname(helpers)))
   cp(normpath(Sys.BINDIR, "..", helpers), joinpath(contents, helpers))
+  nothing
+end
+
+"Build the Windows GUI starter (`bin/<program>.exe`) and copy Julia's cache-compilation tools"
+windows_starter!(contents, program, threads; icon=nothing) = begin
+  bindir = joinpath(contents, "bin")
+  mkpath(bindir)
+  gcc = JuliaC.get_compiler_cmd()
+  ccdir = dirname(first(gcc.exec))
+  windres = joinpath(ccdir, "windres.exe")
+  res_args = String[]
+  tmp = mktempdir()
+  try
+    if icon !== nothing && isfile(icon) && isfile(windres)
+      rc = joinpath(tmp, "app.rc")
+      res = joinpath(tmp, "app.res")
+      write(rc, "1 ICON \"$(replace(abspath(icon), '\\' => '/'))\"\n")
+      run(`$windres $rc -O coff -o $res`)
+      push!(res_args, res)
+    end
+    flags = String["-DIMAGE=\"$program.dll\""]
+    threads === nothing || push!(flags, "-DTHREADS=\"$threads\"")
+    run(`$gcc -O1 -mwindows $(Facts.STARTER_FILE) $res_args $flags -o $(joinpath(bindir, "$program.exe")) $(joinpath(bindir, "libjulia.dll"))`)
+  finally
+    rm(tmp, recursive=true, force=true)
+  end
+  cp(joinpath(Sys.BINDIR, "julia.exe"), joinpath(bindir, "julia.exe"); force=true)
+  libexec = normpath(Sys.BINDIR, Base.PRIVATE_LIBEXECDIR)
+  if isdir(libexec)
+    mkpath(joinpath(contents, "libexec"))
+    cp(libexec, joinpath(contents, "libexec", "julia"); force=true)
+  end
+  # Linker CRT objects and import libraries needed by lld.exe when compiling package/extension caches
+  src_lib = normpath(Sys.BINDIR, "..", "lib")
+  if isdir(src_lib)
+    dst_lib = joinpath(contents, "lib")
+    dst_jlib = joinpath(dst_lib, "julia")
+    mkpath(dst_jlib)
+    for f in readdir(src_lib)
+      src = joinpath(src_lib, f)
+      isfile(src) && cp(src, joinpath(dst_lib, f); force=true)
+    end
+    src_jlib = joinpath(src_lib, "julia")
+    if isdir(src_jlib)
+      for f in readdir(src_jlib)
+        f == "sys.dll" && continue
+        src = joinpath(src_jlib, f)
+        isfile(src) || continue
+        cp(src, joinpath(dst_jlib, f); force=true)
+        endswith(f, ".o") && cp(src, joinpath(dst_lib, f); force=true)
+      end
+    end
+  end
+  stdlib = joinpath(contents, "share", "julia", "stdlib")
+  mkpath(stdlib)
+  cp(Sys.STDLIB, joinpath(stdlib, basename(Sys.STDLIB)); force=true)
+  helpers = joinpath("share", "julia", "test", "testhelpers")
+  src_helpers = normpath(Sys.BINDIR, "..", helpers)
+  if isdir(src_helpers)
+    mkpath(joinpath(contents, dirname(helpers)))
+    cp(src_helpers, joinpath(contents, helpers); force=true)
+  end
+  nothing
+end
+
+"Copy Skia.dll and JavaScriptCore.dll (with its transitive DLL dependencies) into `bindir`"
+bundle_windows_dlls!(bindir) = begin
+  skias = filter(isfile, [
+    get(ENV, "LADDER_SKIA_DLL", ""),
+    joinpath(get(ENV, "WINDIR", "C:\\Windows"), "System32", "Skia.dll"),
+  ])
+  isempty(skias) || cp(first(skias), joinpath(bindir, "Skia.dll"); force=true)
+
+  jsc_dir = get(ENV, "LADDER_JSC_DIR", "")
+  if isempty(jsc_dir)
+    env_dll = get(ENV, "LADDER_JSC_DLL", "")
+    jsc_dir = isfile(env_dll) ? dirname(env_dll) : joinpath(homedir(), "ladder-win", "webkit")
+  end
+  isdir(jsc_dir) && isfile(joinpath(jsc_dir, "JavaScriptCore.dll")) || return nothing
+
+  avail = Dict(lowercase(f) => f for f in readdir(jsc_dir) if endswith(lowercase(f), ".dll"))
+  ccdir = dirname(first(JuliaC.get_compiler_cmd().exec))
+  objdump = joinpath(ccdir, "objdump.exe")
+  need = Set{String}()
+  if isfile(objdump)
+    queue = ["JavaScriptCore.dll"]
+    while !isempty(queue)
+      f = pop!(queue)
+      lf = lowercase(f)
+      haskey(avail, lf) || continue
+      real = avail[lf]
+      real in need && continue
+      push!(need, real)
+      out = read(`$objdump -p $(joinpath(jsc_dir, real))`, String)
+      for m in eachmatch(r"DLL Name:\s*(\S+)", out)
+        push!(queue, String(m[1]))
+      end
+    end
+  else
+    for (lf, real) in avail
+      (lf == "javascriptcore.dll" || lf == "wtf.dll" || startswith(lf, "icu") ||
+       startswith(lf, "msvcp") || startswith(lf, "vcruntime")) && push!(need, real)
+    end
+  end
+  for f in sort!(collect(need))
+    cp(joinpath(jsc_dir, f), joinpath(bindir, f); force=true)
+  end
+  println("Bundled ", length(need), " JavaScriptCore DLLs into ", bindir)
   nothing
 end
 
@@ -371,6 +512,49 @@ make_icns(png, icns) = begin
   run(`iconutil -c icns $set -o $icns`)
 end
 
+"Make a multi-resolution Windows .ico file at `ico` from PNG `png`"
+make_ico(png, ico) = begin
+  sizes = (16, 32, 48, 256)
+  tmp = mktempdir()
+  try
+    ps = joinpath(tmp, "resize.ps1")
+    write(ps, """
+      param([string]\$Src, [string]\$OutDir)
+      Add-Type -AssemblyName System.Drawing
+      \$img = [System.Drawing.Image]::FromFile(\$Src)
+      foreach (\$s in @(16, 32, 48, 256)) {
+        \$bmp = New-Object System.Drawing.Bitmap(\$s, \$s)
+        \$g = [System.Drawing.Graphics]::FromImage(\$bmp)
+        \$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        \$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        \$g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        \$g.DrawImage(\$img, 0, 0, \$s, \$s)
+        \$g.Dispose()
+        \$bmp.Save((Join-Path \$OutDir "icon_\$s.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        \$bmp.Dispose()
+      }
+      \$img.Dispose()
+      """)
+    run(`powershell -NoProfile -ExecutionPolicy Bypass -File $ps -Src $(abspath(png)) -OutDir $tmp`)
+    payloads = [read(joinpath(tmp, "icon_$s.png")) for s in sizes]
+    mkpath(dirname(ico))
+    open(ico, "w") do io
+      write(io, htol(UInt16(0)), htol(UInt16(1)), htol(UInt16(length(sizes))))
+      offset = UInt32(6 + 16 * length(sizes))
+      for (s, bytes) in zip(sizes, payloads)
+        dim = s == 256 ? UInt8(0) : UInt8(s)
+        write(io, dim, dim, UInt8(0), UInt8(0), htol(UInt16(1)), htol(UInt16(32)),
+              htol(UInt32(length(bytes))), htol(offset))
+        offset += UInt32(length(bytes))
+      end
+      foreach(bytes -> write(io, bytes), payloads)
+    end
+  finally
+    rm(tmp, recursive=true, force=true)
+  end
+  ico
+end
+
 """
 Run the app's self-test, and return the libraries it loaded. The test runs in a
 sandbox that can't read ~/.julia, ~/.kip, Ladder's own files or UI.jl's, as on a Mac
@@ -384,26 +568,38 @@ Each of those gets an empty folder of the name it looks for.
 """
 self_test(contents, executable) = begin
   depot = joinpath(contents, "share", "julia")
-  # The app can still look at Ladder's folders, since it sits inside one, but it
-  # can't read what's in them, or in a copy of UI.jl beside Ladder
-  sandbox = """(version 1)(allow default)
-    (deny file-read* (subpath "$(joinpath(homedir(), ".julia"))") (subpath "$(joinpath(homedir(), ".kip"))"))
-    (deny file-read-data (subpath "$(rstrip(Facts.ROOT, '/'))") (subpath "$(joinpath(dirname(rstrip(Facts.ROOT, '/')), "UI.jl"))"))
-    (allow file-read-data (subpath "$(Facts.BUILD_DIR)"))"""
+  sandbox = if Sys.isapple()
+    # The app can still look at Ladder's folders, since it sits inside one, but it
+    # can't read what's in them, or in a copy of UI.jl beside Ladder
+    """(version 1)(allow default)
+      (deny file-read* (subpath "$(joinpath(homedir(), ".julia"))") (subpath "$(joinpath(homedir(), ".kip"))"))
+      (deny file-read-data (subpath "$(rstrip(Facts.ROOT, '/'))") (subpath "$(joinpath(dirname(rstrip(Facts.ROOT, '/')), "UI.jl"))"))
+      (allow file-read-data (subpath "$(Facts.BUILD_DIR)"))"""
+  else
+    ""
+  end
   for _ in 1:20
     output, errors = IOBuffer(), IOBuffer()
-    cmd = addenv(`sandbox-exec -p $sandbox $executable --self-test --libraries`, "JULIA_DEPOT_PATH" => depot)
+    cmd = if Sys.isapple()
+      addenv(`sandbox-exec -p $sandbox $executable --self-test --libraries`, "JULIA_DEPOT_PATH" => depot)
+    else
+      addenv(`$executable --self-test --libraries`,
+             "JULIA_DEPOT_PATH" => depot,
+             "KIP_DIR" => nothing, "KIP_FROZEN" => nothing,
+             "LADDER_JSC_DLL" => nothing, "LADDER_JSC_DIR" => nothing)
+    end
     if success(pipeline(ignorestatus(cmd), stdout=output, stderr=errors))
-      lines = split(String(take!(output)), '\n', keepempty=false)
+      lines = split(replace(String(take!(output)), '\r' => ""), '\n', keepempty=false)
       # What the test says comes first, then the libraries, each a path
       foreach(println, Iterators.takewhile(!ispath, lines))
       return Set(realpath(l) for l in lines[2:end] if ispath(l))
     end
     problem = String(take!(errors))
-    # The error quotes the name and path, with backslashes before the quotes
-    m = match(r"Artifact \W*(\w+)\W* was not found by looking in the path \W*(/[^\"\\]+)", problem)
+    # The error quotes the name and path, with backslashes before the quotes (or doubled on Windows)
+    m = match(r"Artifact \W*(\w+)\W* was not found by looking in the path \W*((?:[A-Za-z]:|/)[^\"'\r\n]+)", problem)
     m === nothing && error("The self-test failed:\n", first(problem, 2000))
-    mkpath(m[2])
+    missing_dir = replace(rstrip(String(m[2]), ('\\', '"', '\'')), "\\\\" => "\\")
+    mkpath(missing_dir)
     println("Gave ", m[1], " an empty folder. The app doesn't use it.")
   end
   error("The self-test kept finding missing folders")
@@ -513,10 +709,53 @@ trim_artifacts(contents) = begin
 end
 
 """
-Copy `app` into /Applications, in place of any copy already there. Then tell
-macOS about it, so the Dock and Finder show its new icon.
+Install `app`: into /Applications on macOS, or `%LOCALAPPDATA%\\Programs\\<Name>`
+with Start Menu and Desktop shortcuts on Windows.
 """
 install(app) = begin
+  if Sys.iswindows()
+    name = basename(app)
+    local_app = get(ENV, "LOCALAPPDATA", joinpath(homedir(), "AppData", "Local"))
+    roaming = get(ENV, "APPDATA", joinpath(homedir(), "AppData", "Roaming"))
+    target = joinpath(local_app, "Programs", name)
+    exe = joinpath(target, "bin", Facts.PROGRAM * ".exe")
+    ico = joinpath(target, "Resources", "AppIcon.ico")
+    tmp = mktempdir()
+    try
+      stop_ps = joinpath(tmp, "stop.ps1")
+      write(stop_ps, """
+        param([string]\$Exe)
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { \$_.Path -eq \$Exe } | Stop-Process -Force -ErrorAction SilentlyContinue
+        """)
+      run(ignorestatus(`powershell -NoProfile -ExecutionPolicy Bypass -File $stop_ps -Exe $exe`))
+      rm(target, recursive=true, force=true)
+      mkpath(dirname(target))
+      cp(app, target; force=true)
+      links = [
+        joinpath(roaming, "Microsoft", "Windows", "Start Menu", "Programs", "$name.lnk"),
+        joinpath(homedir(), "Desktop", "$name.lnk"),
+      ]
+      link_ps = joinpath(tmp, "shortcut.ps1")
+      write(link_ps, """
+        param([string]\$LinkPath, [string]\$Target, [string]\$Icon, [string]\$WorkDir)
+        \$dir = Split-Path -Parent \$LinkPath
+        if (\$dir -and !(Test-Path \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null }
+        \$ws = New-Object -ComObject WScript.Shell
+        \$sc = \$ws.CreateShortcut(\$LinkPath)
+        \$sc.TargetPath = \$Target
+        \$sc.WorkingDirectory = \$WorkDir
+        if (\$Icon -and (Test-Path \$Icon)) { \$sc.IconLocation = "\$Icon,0" }
+        \$sc.Save()
+        """)
+      for lnk in links
+        run(`powershell -NoProfile -ExecutionPolicy Bypass -File $link_ps -LinkPath $lnk -Target $exe -Icon $ico -WorkDir $(homedir())`)
+      end
+    finally
+      rm(tmp, recursive=true, force=true)
+    end
+    println("Installed ", target)
+    return target
+  end
   target = joinpath("/Applications", basename(app))
   rm(target, recursive=true, force=true)
   run(`ditto $app $target`)

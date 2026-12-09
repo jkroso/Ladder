@@ -670,7 +670,7 @@ check_note(r::Checked, loaded::Bool) = begin
   r.went == :pass && return ""
   note = r.went == :fail ? (isempty(r.said) ? "It came to false." : r.said) : r.said
   # A name that the file makes isn't there until the file's code runs
-  !loaded && r.went == :stop && occursin("UndefVarError", note) && (note = rstrip(note, '.') * ". Press ⌘Return in its function to run it.")
+  !loaded && r.went == :stop && occursin("UndefVarError", note) && (note = rstrip(note, '.') * key_tip(". Press ⌘Return in its function to run it."))
   length(note) > 100 ? first(note, 99) * "…" : note
 end
 
@@ -830,7 +830,7 @@ add_check!(e) = begin
     in_folder(() -> running_code(m -> run_in(m, code, b.path), e), isdir(docdir(e)) ? docdir(e) : working_dir())
   catch err
     why = String(first(split(trouble(err), '\n')))
-    error("Ladder couldn't work out $code. $why" * (loaded_module(page_key(b.path)) === nothing ? " Press ⌘Return in its function first." : ""))
+    error("Ladder couldn't work out $code. $why" * (loaded_module(page_key(b.path)) === nothing ? key_tip(" Press ⌘Return in its function first.") : ""))
   end
   check = value === true ? code : value === false ? "!($code)" : "$code == $(check_value(code, value))"
   # The check goes over the function that the caret is in, after its documentation and the checks that it has

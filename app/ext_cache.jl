@@ -122,7 +122,7 @@ function ext_graph(dir::AbstractString)
     _scan_ext_uses!(locals, exts, pks, splats, ast, dirname(file))
     splats[] && return
     for dep in unique(locals)
-      startswith(dep, rdir * "/") || (splats[] = true; return)
+      startswith(dep, rstrip(rdir, ('/', '\\')) * Base.Filesystem.path_separator) || (splats[] = true; return)
       visit(dep)
       splats[] && return
     end
@@ -365,7 +365,7 @@ $deps_toml
   (isfile(dest) || islink(dest)) && rm(dest; force=true)
   if !isempty(user_env) && uses_community_pkgs(g.pkgs, user_env; dir=g.dir, externals=g.externals)
     manifest = joinpath(user_env, "Manifest.toml")
-    isfile(manifest) && symlink(abspath(manifest), dest)
+    isfile(manifest) && (Sys.iswindows() ? cp(abspath(manifest), dest; force=true) : symlink(abspath(manifest), dest))
   end
 
   io = IOBuffer()

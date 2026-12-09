@@ -805,7 +805,7 @@ const COMMAND_GROUPS = with_added([
     Command(:slides, "Show the page as slides, or as a page again", :window, "ctrl+cmd+shift+p", (e, w, _) -> slides!(e)),
     Command(:close, "Close the file, or the window when it shows no file", :window, "cmd+w", (e, w, _) -> close_file_or_window!(e, w)),
     Command(:settings, "Show or hide the settings", :window, "cmd+comma", (e, w, _) -> toggle_settings!(e)),
-    Command(:sidebar, "Show or hide the sidebar, or with the right ⌘ key the panel at the right, or with both ⌘ keys the two", :window, "cmd+backslash", (e, w, _) -> side_key!(e, w)),
+    Command(:sidebar, key_tip("Show or hide the sidebar, or with the right ⌘ key the panel at the right, or with both ⌘ keys the two"), :window, "cmd+backslash", (e, w, _) -> side_key!(e, w)),
     Command(:sidebar_keys, "Give the sidebar the keyboard", :window, "cmd+shift+backslash", (e, w, _) -> focus_panel!(e)),
     Command(:plain, "Go down a level in the part that the caret is in, or up again", :window, "cmd+e", (e, w, _) -> level!(e)),
     Command(:way, "Show the level another way, like a file's bytes as bits", :window, "cmd+opt+e", (e, w, _) -> way!(e)),
@@ -923,6 +923,26 @@ const BUNDLES = [
     :page_up => "opt+v, pageup", :page_down => "ctrl+v, pagedown",
     :erase => "ctrl+d, delete", :erase_word => "opt+d, opt+delete"]]
 
+# Windows/Linux defaults where macOS's naive Cmd->Ctrl mapping would collide or violate platform conventions
+# (e.g. Ctrl+Left/Right moves by word, Home/End jumps line edges, Ctrl+Home/End jumps doc edges,
+# Ctrl+Backspace/Delete deletes words, Alt+Left/Right navigates back/forward, Ctrl+Tab switches tabs, Ctrl+Y redoes).
+const NON_APPLE_DEFAULTS = Dict{Symbol,String}(
+  :redo => "ctrl+shift+z, ctrl+y",
+  :back => "opt+left",
+  :forward => "opt+right",
+  :word_left => "ctrl+left",
+  :word_right => "ctrl+right",
+  :line_start => "home",
+  :line_end => "end",
+  :doc_start => "ctrl+home",
+  :doc_end => "ctrl+end",
+  :erase_word_back => "ctrl+backspace",
+  :erase_word => "ctrl+delete",
+  :erase_line_start => "ctrl+shift+backspace",
+  :tabs_list => "ctrl+tab",
+  :line_up => "opt+up, ctrl+opt+left_bracket",
+  :line_down => "opt+down, ctrl+opt+right_bracket")
+
 "On non-macOS systems, map macOS's Cmd modifier to Ctrl (and Ctrl+Cmd to Ctrl+Alt)"
 platform_stroke(s::Stroke) = begin
   Sys.isapple() && return s
@@ -935,7 +955,13 @@ platform_shortcut(s::Shortcut) = map(platform_stroke, s)
 "The shortcuts that the bundle called `name` gives each command"
 bundle_keys(name::AbstractString) = begin
   theirs = Dict(last(BUNDLES[something(findfirst(b -> first(b) == name, BUNDLES), 1)]))
-  Dict{Symbol,Vector{Shortcut}}(c.name => platform_shortcut.(read_shortcuts(get(theirs, c.name, c.keys))) for c in values(COMMANDS))
+  Dict{Symbol,Vector{Shortcut}}(c.name => begin
+    if !Sys.isapple() && !haskey(theirs, c.name) && haskey(NON_APPLE_DEFAULTS, c.name)
+      read_shortcuts(NON_APPLE_DEFAULTS[c.name])
+    else
+      platform_shortcut.(read_shortcuts(get(theirs, c.name, c.keys)))
+    end
+  end for c in values(COMMANDS))
 end
 
 """

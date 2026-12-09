@@ -300,7 +300,7 @@ The sidebar's keys as the right hand presses them, like \"  Right ⌘\\\", to en
 the tooltip of the panel at the right with: with the ⌘ key at the right of the
 space bar, they show that panel (see `side_key!`). Nothing when they have no ⌘.
 """
-right_hint(e) = (keys = hint(e, :sidebar); occursin('⌘', keys) ? "  Right " * lstrip(keys) : "")
+right_hint(e) = (keys = hint(e, :sidebar); occursin(Sys.isapple() ? "⌘" : "Ctrl", keys) ? "  Right " * lstrip(keys) : "")
 
 tip(s::SendButton) = begin
   e = editor(s)

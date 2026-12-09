@@ -27,7 +27,7 @@
 
 export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TRACES, LOGS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
-       series_colours, trouble, held_keys, only_held, unmodified, HELD, commas, file_menu, several_menu, FOR_ONE, menu_ticks,
+       series_colours, trouble, held_keys, only_held, unmodified, HELD, PRIMARY, platform_keys, commas, file_menu, several_menu, FOR_ONE, menu_ticks,
        ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
        page_note, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
@@ -119,14 +119,21 @@ trouble(err) = sprint(showerror, err isa LoadError ? err.error : err)
 "The keys of ⌃, ⌘, ⌥ and ⇧ that are down in the window `w`"
 held_keys(w::Window) = w.keys & HELD
 
+"The primary command modifier on this OS: Cmd on macOS, Ctrl elsewhere"
+const PRIMARY = Sys.isapple() ? Keys.cmd : Keys.ctrl
+
+"Map macOS modifier expectations (`Keys.cmd`) to the platform's primary modifier (`Keys.ctrl` on Windows/Linux)"
+platform_keys(keys::Keys) =
+  Sys.isapple() || !(Keys.cmd in keys) ? keys : setdiff(keys, Keys.cmd) | PRIMARY
+
 """
 True when the keys of ⌃, ⌘, ⌥ and ⇧ that are down are `keys` and no others,
-like `Keys.cmd` for ⌘ alone. It takes a window, the event of a key, a click or
+like `Keys.cmd` for ⌘ alone (or Ctrl on Windows/Linux). It takes a window, the event of a key, a click or
 the wheel, or a part of a window. Each key and click that does something else
 with ⌃, ⌘, ⌥ or ⇧ held asks this, so each does it only with the keys that it's
 for. A key that holds all four, like a hyper key, does none of those things.
 """
-only_held(w::Window, keys::Keys) = held_keys(w) == keys
+only_held(w::Window, keys::Keys) = held_keys(w) == platform_keys(keys)
 
 only_held(ev::Union{KeyPress,KeyRelease,MouseScroll,Typed}, keys::Keys) = only_held(ev.window, keys)
 
@@ -419,7 +426,11 @@ const BROWSER_FOLDER = Ref("")
 browser_folder() = isempty(BROWSER_FOLDER[]) ? joinpath(home_folder(), "web") : BROWSER_FOLDER[]
 
 "The path of the file or the folder `o` as text, with no / at its end"
-path_of(o::FSObject) = (path = string(o.path); length(path) > 1 ? String(rstrip(path, '/')) : path)
+path_of(o::FSObject) = begin
+  path = string(o.path)
+  Sys.iswindows() && (path = replace(path, '/' => '\\'))
+  length(path) > 1 && !(Sys.iswindows() && length(path) == 3 && path[2] == ':') ? String(rstrip(path, ('/', '\\'))) : path
+end
 
 "The home folder that ⌘⇧H opens: the Mac's, unless a test names one of its own"
 const HOME = Ref("")

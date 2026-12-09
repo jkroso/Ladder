@@ -664,7 +664,7 @@ and the tip says so.
 """
 level_note(node, i::Int) = ""
 level_note(e::Editor, i::Int) = level_note(level_part(e), i)
-level_note(::JuliaCode, i::Int) = i < length(CODE_LEVELS) ? ". Only the results of ⌘Return change, not the code itself" : ""
+level_note(::JuliaCode, i::Int) = i < length(CODE_LEVELS) ? key_tip(". Only the results of ⌘Return change, not the code itself") : ""
 
 """
 What the tip of the tag of way `k` in the row of level `i` says. The tag of

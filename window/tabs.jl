@@ -506,7 +506,7 @@ end
 
 "The row of the tab `item`, or while it's the tab of the file that shows and holds the folder's files, its card"
 tab_item(e, item, active) = begin
-  card = active && !isempty(item.firstchild.path) && files_open(e) > 0
+  card = active && !isempty(item.firstchild.path) && (state_of(e, TabsState).files || files_open(e) > 0)
   inner = Box(width(grow=grow), height(grow=grow), padding(TAB_OVER, 0px, TAB_UNDER, 0px), describe!(item.firstchild))
   row = tab_row(active, Tree.hovered(item), inner)
   row.from = item
@@ -654,7 +654,7 @@ joined_rect(e) = begin
     i.firstchild.path == on && (item = i; break)
   end
   item === nothing && return nothing
-  !isempty(on) && files_open(e) > 0 ? rect(node!(TabCard, e, :tab_card)) : rect(item)
+  !isempty(on) && (state_of(e, TabsState).files || files_open(e) > 0) ? rect(node!(TabCard, e, :tab_card)) : rect(item)
 end
 
 """
@@ -1521,8 +1521,9 @@ onkey(d::TabsDrop, ev::KeyPress{K}) where K = begin
   w = ev.window
   K in (Keys.shft, Keys.opt, Keys.cmd, Keys.ctrl, Keys.mouse_left, Keys.mouse_right, Keys.mouse_middle, Keys.escape) && return nothing
   held = held_keys(w)
-  free = held in (Keys(0), Keys.opt)   # ⌥ may still be down from the ⌥Tab that dropped the list
-  if K == Keys.tab && held in (Keys(0), Keys.opt, Keys.shft, Keys.opt | Keys.shft)
+  tab_mod = Sys.isapple() ? Keys.opt : Keys.ctrl
+  free = held in (Keys(0), tab_mod)   # ⌥ (or Ctrl on Windows) may still be down from the shortcut that dropped the list
+  if K == Keys.tab && held in (Keys(0), tab_mod, Keys.shft, tab_mod | Keys.shft)
     drop_step!(e, Keys.shft in held ? -1 : 1)
   elseif (K == Keys.down || K == Keys.up) && free
     drop_step!(e, K == Keys.down ? 1 : -1)

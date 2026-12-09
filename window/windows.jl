@@ -514,6 +514,7 @@ open!(e, path; record=true) = begin
   hosted(e) === nothing || return open!(top_editor(e), path; record)
   # A page from a web server that isn't here yet is asked for, and shows when it has come
   isremote(path) && !haskey(e.buffers, path) && return get_page!(e, path; record)
+  Sys.iswindows() && path isa AbstractString && !isremote(path) && occursin('/', path) && (path = replace(path, '/' => '\\'))
   leave_page!(e, path; record)
   e.buf = get!(e.buffers, path) do
     isfile(path) ? (in_browser(path) ? web_buffer(path) : load(path)) : isdir(path) ? Buffer(path=path, view=:file) : Buffer(path=path)

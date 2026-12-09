@@ -30,8 +30,8 @@
 
 const GL = "/System/Library/Frameworks/OpenGL.framework/OpenGL"
 
-current() = ccall((:CGLGetCurrentContext, GL), Ptr{Cvoid}, ())
-setcurrent(c) = ccall((:CGLSetCurrentContext, GL), Int32, (Ptr{Cvoid},), c)
+current() = Sys.isapple() ? ccall((:CGLGetCurrentContext, GL), Ptr{Cvoid}, ()) : C_NULL
+setcurrent(c) = Sys.isapple() ? ccall((:CGLSetCurrentContext, GL), Int32, (Ptr{Cvoid},), c) : Int32(-1)
 
 # The OpenGL contexts of stages that Julia has freed, and the framebuffers of
 # `over!` that are no longer needed, each with the context it was made in.
@@ -45,6 +45,7 @@ const GOING = Threads.SpinLock()
 
 "Destroy the framebuffers, stage GL objects, and contexts that Julia has freed, each in its own context and never a context that's current"
 destroy_gone!() = begin
+  Sys.isapple() || return
   isempty(GONE_FBOS) && isempty(GONE_STAGES) && isempty(GONE) && return
   lock(GOING)
   fbos = copy(GONE_FBOS)
@@ -358,6 +359,7 @@ same renderbuffers: the window can show the stage's picture with no copy
 through the CPU. See `over!`.
 """
 Stage(share::Ptr{Cvoid}=C_NULL) = begin
+  Sys.isapple() || return nothing
   destroy_gone!()
   ctx = Ref{Ptr{Cvoid}}(C_NULL)
   if share == C_NULL
@@ -904,6 +906,7 @@ renderbuffer only when it's attached again. What's bound is bound again
 after, so Skia, which draws with the context, finds it as it left it.
 """
 over!(s::Stage, o::Union{Over,Nothing}=nothing) = begin
+  Sys.isapple() || return nothing
   destroy_gone!()
   now = current()
   now == C_NULL && return nothing

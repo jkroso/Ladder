@@ -13,7 +13,7 @@ const MIN_MACOS = "12.0"
 const LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 const BUILD_DIR_NAME = "build"
-const BUILD_DIR = joinpath(ROOT, BUILD_DIR_NAME)
+const BUILD_DIR = get(ENV, "APP_BUILD_DIR", joinpath(ROOT, BUILD_DIR_NAME))
 const VERSION_FILE = joinpath(ROOT, "VERSION")
 
 # The files in app/ and plugin/ that go into the built app
@@ -98,5 +98,6 @@ app_version() = strip(read(VERSION_FILE, String))
 "The zip file for a release of `version`"
 zip_file(version) = joinpath(BUILD_DIR, "$APP_NAME-$version.zip")
 
-"Ladder's folder in ~/Library/Application Support"
-support_dir() = joinpath(homedir(), "Library", "Application Support", APP_NAME)
+"Ladder's folder for app data (Application Support on macOS, AppData\\Local on Windows)"
+support_dir() = Sys.iswindows() ? joinpath(get(ENV, "LOCALAPPDATA", joinpath(homedir(), "AppData", "Local")), APP_NAME) :
+                                  joinpath(homedir(), "Library", "Application Support", APP_NAME)

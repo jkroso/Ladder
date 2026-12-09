@@ -14,6 +14,7 @@
 @use "../cad/ink" => Ink
 @use "../cad/ink" Glyph Spinner
 @use "../web/svg" => WebSvg
+@use "../look" key_tip
 @use "./customizer" ScadParam ScadPresets parse_customizer scad_literal coerce_param apply_params presets_path load_presets save_presets! preset_values active_values param_sections
 @use "./mesh" ScadMesh ScadStats DEFAULT_SCAD_COLOR read_mesh mesh_stats solid_data edge_lines wireframe_lines build_plate_grid
 @use "./engine" => Engines
@@ -762,7 +763,7 @@ cursor(::ScadPress) = :hand
 
 const TIP_INK = colorant"rgb(236,236,238)"
 tip_box(msg, t=theme()) =
-  Box(padding(10px, 7px), Text(msg, size=12px, family=t.family, color=TIP_INK, wrap=WrapMode.none))
+  Box(padding(10px, 7px), Text(key_tip(msg), size=12px, family=t.family, color=TIP_INK, wrap=WrapMode.none))
 
 onkey(p::ScadPress, e::KeyPress{Keys.mouse_left}) = begin
   p.quiet = true
@@ -1819,7 +1820,9 @@ local_spot(v::ScadView, pos) = begin
   (num(pos[1]) - a[1], num(pos[2]) - a[2])
 end
 
-held_keys(w) = (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys)
+held_keys(w) = Sys.isapple() ?
+  (Keys.cmd in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.ctrl in w.keys) :
+  (Keys.ctrl in w.keys, Keys.shft in w.keys, Keys.opt in w.keys, Keys.cmd in w.keys)
 
 onkey(v::ScadView, e::KeyPress{Keys.mouse_left}) = begin
   cmd, shft, opt, _ = held_keys(e.window)
@@ -1879,7 +1882,7 @@ onmouse(v::ScadView, e::MouseMove) = begin
 end
 
 onscroll(v::ScadView, e::MouseScroll) = begin
-  !v.fill && !(Keys.cmd in e.window.keys) && return nothing
+  !v.fill && !((Sys.isapple() ? Keys.cmd : Keys.ctrl) in e.window.keys) && return nothing
   dy = num(e.delta[2])
   factor = exp(dy / (e.wheel ? 6.0 : 60.0))
   if v.is2d
@@ -1920,6 +1923,9 @@ onkey(v::ScadView, e::KeyPress{Keys.z}) = begin
   hk == (true, false, false, false) ? (undo!(v); handled) :
   hk == (true, true, false, false) ? (redo!(v); handled) : nothing
 end
+
+onkey(v::ScadView, e::KeyPress{Keys.y}) =
+  !Sys.isapple() && !v.readonly && held_keys(e.window) == (true, false, false, false) ? (redo!(v); handled) : nothing
 
 ontype(v::ScadView, e::Typed) = begin
   e.window.focus === v || return nothing

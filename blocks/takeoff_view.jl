@@ -574,7 +574,7 @@ ask!(v::TakeoffView, what, text="", placeholder="") = begin
   if what[1] == :item
     # The list starts on the catalogue that an item was last chosen from, and not on the list of suppliers
     ITEM_FROM[][1] == :suppliers && (ITEM_FROM[] = (:own,))
-    i.placeholder = "⌥ to toggle catalogue"
+    i.placeholder = key_tip("⌥ to toggle catalogue")
   end
   what[1] in (:item, :customer) && has_catalogue() && show_found!(v)
   handled
@@ -1909,7 +1909,7 @@ describe(f::CatalogueFoot) = begin
   c = found_colours()
   Row(width(grow=grow), height(24px), padding(8px, 0px), radius(5px), child_gap=8px, Alignment.Center, background(ishovered(f) ? c.pick : c.frame),
     Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, label(catalogue_words(), 12px, color=c.ink, weight="Semibold")),
-    Box(label("⌥ to toggle catalogue", 11px, color=c.dim)))
+    Box(label(key_tip("⌥ to toggle catalogue"), 11px, color=c.dim)))
 end
 cursor(::CatalogueFoot) = :hand
 onmouse(::CatalogueFoot, ::MouseMove) = handled
