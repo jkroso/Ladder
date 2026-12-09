@@ -195,6 +195,13 @@ describe(d::DemoEmbed) = K.Box(K.label("the plan of $(basename(d.path))", 12px))
     @test K.view_block_at(e, 3) === v && K.view_block_at(e, 1) === nothing
     # In the page's HTML it's what the extension writes
     @test K.block_html(e, v) == "<figure>a plan at 1:100</figure>"
+    # Nothing of it fills the window, until its kind says what does: a part with a height that the window sets
+    f = K.fills(e)[objectid(v)]
+    @test f.what == (:go, joinpath(dir, "house-plan.demoext")) && f.also === nothing
+    K.embed_fills(d::DemoEmbed) = (:node, d)
+    frames()
+    @test K.fills(e)[objectid(v)].also == (:node, d)
+    Base.delete_method(which(K.embed_fills, Tuple{DemoEmbed}))
     # A change to its lines makes it again
     K.edit!(e.buf, (5, 7), (5, 12), "1:50")
     e.buf.caret = e.buf.anchor = (8, 0)

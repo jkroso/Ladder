@@ -50,7 +50,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        unsaved_scads,
        folder_pages!, find_object_again!, folder_preview_path,
-       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_tables, embed_html,
+       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_tables, embed_html, embed_fills,
        leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
 
@@ -1149,6 +1149,16 @@ embed_tables(node) = Tuple{String,Vector{Vector{String}}}[]
 
 "`node`, made by `file_embed`, in the HTML of the page, or nothing for a link to its file"
 embed_html(node) = nothing
+
+"""
+What fills the window when you click the button beside the `view` block that
+shows `node`, made by `file_embed`: `(:node, part)` for a part of it that has
+a field `height`, which the window sets while the part fills it, or a model
+viewer. While the part fills the window, the node shows `held_room(e)` in its
+place in the page: see `zoomed_node`. Nothing, as for most kinds, leaves the
+block with its one button, which goes to the file.
+"""
+embed_fills(node) = nothing
 
 "Called before stepping down from `:file` to `:text`/`:hex`/`:bits` so an extension can save edits."
 leave_file_view!(e, o) = nothing

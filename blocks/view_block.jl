@@ -268,6 +268,9 @@ button that goes to the file shows the whole of those.
 """
 view_fills(v::ViewBlock, e) = begin
   view_web(v) && return (:node, web_browser(v))
+  # A file that shows itself in its own way says what of it fills the window: see `embed_fills`
+  node = v.held || isempty(v.target) || isdir(v.target) ? nothing : embedded(v)
+  node === nothing || return Base.invokelatest(embed_fills, node)
   l = v.crumb
   l === nothing && return nothing
   # What the file shows under a path has a Fillable of its own, with no button while it's in a view
