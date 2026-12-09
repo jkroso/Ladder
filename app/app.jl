@@ -700,7 +700,7 @@ scrub_for_image!() = begin
   scrub_names!(WebScriptMod, (:ON_POST_FRAME,))
   scrub_names!(WebLiveMod, (:NO_IFRAMES, :LIVE_FRAMES, :FRAME_TO_PARENT, :FRAME_TO_CHILD, :STALE_EL, :STYLE_SNAP))
   scrub_names!(MiniFB, (:windows, :waiting, :drawn, :took))
-  scrub_names!(MiniFBSkia, (:buffers, :room, :gpus, :no_gpu))
+  scrub_names!(MiniFBSkia, (:buffers, :room, :gpus, :no_gpu, :no_gpu_reason))
   isdefined(MiniFBSkia, :clear_gpu_cache_fns!) && MiniFBSkia.clear_gpu_cache_fns!()
   scrub_names!(WebStyle, (:EXPAND_CACHE, :PROP_VALUE_CACHES, :USED_VARS_CACHE, :INLINE_USED_VARS, :INHERIT_NON_INH,
                           :LAST_CLEAN_ROOTS, :UNPAINTED_RUNS, :SHEET_CACHE, :SINGLE_SHEET_CACHE, :STARTING_INDEX_CACHE,

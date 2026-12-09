@@ -66,3 +66,9 @@ end
   screen!(false); settle()
   @test panel_left() ≈ 84
 end
+
+@testset "no traffic-light spacer off macOS" begin
+  screen!(false); settle()
+  @test K.mac_buttons_room(e; apple=true) ≈ 84px
+  @test K.mac_buttons_room(e; apple=false) == 8px
+end

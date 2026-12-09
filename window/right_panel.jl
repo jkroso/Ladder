@@ -309,8 +309,8 @@ cleared(e) = eased(e.screened_from, e.full_screen ? 1.0 : 0.0, e.screened)
 const MAC_BUTTONS_W = 84px   # the room at the left of the top bar for the close, minimise and zoom buttons
 
 """
-The room that the top bar leaves at its left for the close, minimise and zoom
-buttons. In full screen they're hidden, and it leaves 8px, as it does after
-the arrows at the right.
+The room that the top bar leaves at its left for macOS's close, minimise and
+zoom buttons. In full screen they're hidden, and on Windows/Linux the OS draws
+its own window frame, so it leaves 8px, as it does after the arrows at the right.
 """
-mac_buttons_room(e) = MAC_BUTTONS_W - (MAC_BUTTONS_W - 8px) * cleared(e)
+mac_buttons_room(e; apple::Bool=Sys.isapple()) = apple ? MAC_BUTTONS_W - (MAC_BUTTONS_W - 8px) * cleared(e) : 8px
