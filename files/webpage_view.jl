@@ -39,8 +39,10 @@
 @use "github.com/jkroso/Units.jl" => Units
 @use "github.com/jkroso/Units.jl/Money" => Cash
 @use "./eml" => Eml
+@use "github.com/jkroso/URI.jl/FS" => FS
 @use "../web/browser" => Browsers
 @use "../web/files" => Webfiles
+@use "../web/source" => Sources
 @use "../base" exports...
 @use "../blocks/linkcard_view" exports...
 
@@ -280,6 +282,53 @@ describe(v::HTMLPage) = begin
 end
 
 keyboard_part(v::HTMLPage) = html_browser(v)
+
+"An HTML file, as `file_object` gives it"
+const HTMLFile = Union{(FS.File{Symbol(x)} for d in HTMLS for x in (d[2:end], uppercase(d[2:end])))...}
+
+# How many letters an end of a selection moves into it at the most, to find letters that the HTML has
+const MOST_MOVES = 40
+
+"""
+The bytes of the HTML file of `o` that its page has selected, counted from 0,
+so that a step down to its text or its bytes selects them there: see
+`file_view_bytes`. After a click that selected nothing, it's no bytes at the
+place of the click, so the caret goes there in the text.
+
+The page keeps no link from its words back to the HTML, so its words are found
+in the HTML by the letters round them: see web/source.jl. An end of the
+selection whose letters the HTML doesn't have, like words that a script
+wrote, moves into the selection a letter at a time till it finds some that it
+has. It's nothing when neither end is found.
+"""
+file_view_bytes(e, o::HTMLFile) = begin
+  html_shown(e) || return nothing
+  v = get(e.nodes, (:html, e.buf.path), nothing)
+  (v isa HTMLPage && v.browser !== nothing && isfile(v.path)) || return nothing
+  b = v.browser
+  ws = Browsers.page_words(b)
+  lo, hi = Browsers.selection(b)
+  (lo < hi || b.clicks[2] == lo) || return nothing
+  s, p = Sources.seen(read(v.path, String)), Sources.shown(ws)
+  isempty(p.letters) && return nothing
+  # The first letter at or after `lo` that the HTML has, and the last before `hi`, each as its letter in the HTML
+  found(ks) = (for k in Iterators.take(ks, MOST_MOVES); i = Sources.letter_of(s, p, k); i === nothing || return i end; nothing)
+  first_k = searchsortedfirst(p.places, lo)
+  last_k = searchsortedlast(p.places, hi - 1)
+  if lo == hi
+    # A caret goes before the letter after it, or else after the letter before it
+    i = found(first_k:first_k)
+    i === nothing || return s.from[i]-1:s.from[i]-2
+    i = found(last_k:last_k)
+    return i === nothing ? nothing : s.upto[i]-1:s.upto[i]-2
+  end
+  a = found(first_k:min(last_k, length(p.letters)))
+  z = found(last_k:-1:max(first_k, 1))
+  a !== nothing && z !== nothing && a <= z && return s.from[a]-1:s.upto[z]-2
+  a !== nothing && return s.from[a]-1:s.from[a]-2
+  z !== nothing && return s.upto[z]-1:s.upto[z]-2
+  nothing
+end
 
 """
 Give the page of the HTML file of `v` the sums that a `view` block gave it, when

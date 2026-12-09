@@ -482,13 +482,13 @@ file_level!(e, view::Symbol) = begin
     v isa Images.ImageView && Images.edited(v) && Images.save!(v)
   end
   # Let an extension flush edits from its `:file` view before stepping down to text/bytes. The bytes that the view
-  # has selected are selected in the file's bytes or bits, and the byte with the caret there is what the view selects.
+  # has selected are selected in the file's text, bytes or bits, and the byte with the caret there is what the view selects.
   was = b.view
   picked = nothing
   if was == :file && view != :file
     o = file_object(b.path)
     if o !== nothing
-      view in (:bits, :hex) && (picked = Base.invokelatest(file_view_bytes, e, o))
+      view in (:bits, :hex, :text) && (picked = Base.invokelatest(file_view_bytes, e, o))
       Base.invokelatest(leave_file_view!, e, o)
     end
   end
@@ -536,8 +536,11 @@ file_level!(e, view::Symbol) = begin
     b.anchor, b.caret = byte_place(b, first(picked)), byte_place(b, last(picked), after=true)
     at = first(picked)
   end
+  # The text that the view had selected is selected in the file's text, and no bytes put the caret there
+  text_picked = picked isa AbstractRange && b.view == :text && !isempty(b.lines)
+  text_picked && ((b.anchor, b.caret) = (text_place(b, first(picked)), text_place(b, last(picked) + 1)))
   # The window stays at the same place in the file, between its bits, its bytes and its text
-  line = line_of_byte(b, at)
+  line = text_picked ? b.anchor[1] : line_of_byte(b, at)
   line > 1 && hold!(e, max(1, line - (picked === nothing ? 0 : 3)), 0px)
   focus(e)
   e
@@ -555,6 +558,20 @@ byte_place(b::Buffer, at::Int; after=false) = begin
   # A line of hexadecimal has a second space after its 8th byte
   col = HEX_BYTES + width * k + (b.view == :hex && k >= 8 ? 1 : 0)
   (line, after ? col + width - 1 : col)
+end
+
+"""
+Where the place before byte `at` of the file, counted from 0, is in the lines
+of `b`, which show the file's text: its line and its column. The lines have
+no `\\r` of a line break `\\r\\n`, so the place is found in the file's bytes.
+"""
+text_place(b::Buffer, at::Int) = begin
+  s = isfile(b.path) ? read(b.path, String) : join(b.lines, "\n")
+  i = clamp(at, 0, ncodeunits(s))
+  before = SubString(s, 1, prevind(s, i + 1))
+  line = clamp(count(==('\n'), before) + 1, 1, length(b.lines))
+  edge = findlast(==('\n'), before)
+  (line, clamp(length(edge === nothing ? before : SubString(before, edge + 1)), 0, length(b.lines[line])))
 end
 
 "The byte of the file, counted from 0, at the place `p` in the lines of `b`, which show its bytes in hexadecimal or its bits"
