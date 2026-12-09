@@ -99,8 +99,11 @@ end
   # Not over code that works something out, nor over a name that nothing on the page gives a value
   at(value_at(uses, "2area"))
   @test cursor(doc) == :ibeam && K.giver_at(e, w.mouse) === nothing
-  at(value_at(uses, "nowhere"))
-  @test cursor(doc) == :ibeam
+  # A sum like that went wrong, so it shows a mark, and a click on the mark shows what went wrong: see sum_error_test.jl
+  mark = only(seg.node.node for vl in K.item(e, uses).content.lines for seg in vl.segs
+              if seg.node !== nothing && seg.node.node isa K.SumError && seg.node.node.code == "nowhere")
+  at(mark)
+  @test cursor(doc) == :ibeam && K.giver_at(e, w.mouse) === nothing
   # Not with a key held: ⌥ and a click puts the caret in the code
   at(value_at(uses, "area"))
   w.keys |= Keys.opt
@@ -133,6 +136,8 @@ end
   click(value_at(uses, "wall_length"))
   sheet = findfirst(==("```sheet"), e.buf.lines)
   @test e.buf.caret == e.buf.anchor == (sheet + 1, 0)
+  # The julia block runs, as ⌘Return runs it, so !`paint` has a value to show. A sum that went wrong shows a mark.
+  K.run_code(e, "paint = 3")
   show_line(uses)
   click(value_at(uses, "paint"))
   @test e.buf.anchor == (line("paint ="), 0) && e.buf.caret == (line("paint ="), 5)

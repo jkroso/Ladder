@@ -175,9 +175,10 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
   catch err
     err = err isa LoadError ? err.error : err
     inline && length(key) == 4 && delete!(e.nodes, (:amount, key[2], key[3], key[4]))
-    push!(problems, sprint(showerror, err))
-    # A line of text has room for the first line of what went wrong
-    inline ? (said(first(split(sprint(showerror, err), '\n'))), true) : note(sprint(showerror, err), colours.accent)
+    words = sprint(showerror, err)
+    push!(problems, words)
+    # A line of text shows a mark in the place of a sum that went wrong, and a click on the mark shows all of this: see `SumError`
+    inline ? (first(words, LONGEST_FAILURE), true) : note(words, colours.accent)
   finally
     state_of(e, RunningBlock).key = nothing
     CODE_RUNS[] += 1   # the page's `check` blocks run again

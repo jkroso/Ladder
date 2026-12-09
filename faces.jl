@@ -10,6 +10,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode Theme light describe inputs detach! skia_font installed_faces weight_of weight_name isitalic Icon
+@use "github.com/jkroso/UI.jl" handled cursor rect popup! popups show_tooltip! hide_tooltip! click_starts! click_ends! Bubble
 @use "./html" NOTE
 @use "./markdown" Kind Line Span spans words isdone MATTER TOML_MATTER opens_callout
 @use "./markdown" COMMENT
@@ -17,7 +18,7 @@
 @use "./blocks/sheet" shown
 @use "./blocks/math" => Maths
 @use Colors: RGBA
-@use "./folder_page" own! node!
+@use "./folder_page" own! node! unmodified
 @use "./host" scrub_preview preview_shown
 @use "./look" exports...
 @use "./flow" exports...
@@ -30,7 +31,8 @@ export note_mark, equation, ticked_then, evaluate, keep_value!, TEXT_SIZE, body,
        installed_weight, use_code_font!, isfixed, font_label, font_family, fixed_fonts, once_each, COPIES,
        PICTURE_FONTS, code_fonts, TODO_OPEN, TODO_DONE, isbox, shows_box, pieces, CALLOUT_ICONS,
        callout_colour, callout_name, callout_tint, CalloutMark, CALLOUT_GAP, icon_size, wide, callout_mark,
-       INLINE, inline_lines, ordinal, sums_run, sums_shown, made, fit, INLINE_W, inline, LONGEST_VALUE, said,
+       INLINE, inline_lines, ordinal, sums_run, sums_shown, made, fit, INLINE_W, inline, LONGEST_VALUE, LONGEST_FAILURE, said,
+       SumError, SUM_ERROR, sum_error, show_failure!, readable_failure, failure_card,
        SYMBOLS, symbols!, codeblock, code_size, CELL_LANG, geometry, SITE_FONT, NEWS_TYPE, NEWS_HEADINGS,
        markup_shows, component_theme, SHEET_FILE, SHEET_FONT, SHEET_WEIGHT, capitals, capital
 
@@ -553,15 +555,125 @@ inline(e, i::Int, s::Span, base::Face) = begin
   if pv !== nothing && pv.line == i && s.col <= pv.lo && pv.hi <= s.col + length(s.text)
     return piece(preview_shown(pv.display, pv.text), s.col, Face(base, color=base.color, highlit=s.highlit), atomic=true, n=length(s.text), words=true)
   end
-  out = made(e, s.text, ordinal(e, i, s))
+  k = ordinal(e, i, s)
+  out = made(e, s.text, k)
   n = length(s.text)
   out isa Tuple || return piece(s.text, s.col, base, atomic=true, n=n, node=fit(e, out))
   text, failed = out
+  failed && return piece(s.text, s.col, base, atomic=true, n=n, node=sum_error(e, s.text, k, text, base))
   # A value between == and ==, or in the words that a comment is about, has the highlighter's colour behind it too
-  piece(text, s.col, Face(base, color=failed ? colours.accent : base.color, highlit=s.highlit), atomic=true, n=n, words=true)
+  piece(text, s.col, Face(base, highlit=s.highlit), atomic=true, n=n, words=true)
+end
+
+# --- a sum that went wrong -----------------------------------------------------------------
+
+push!(BLOCK_ICONS, "exclamation-circle-fill")
+
+"""
+What a sum in a line of text shows when its code went wrong: a mark in the
+colour of a failure, in the place of Julia's words, which can be long and
+would break up the paragraph. The mouse over it says what it is, and a click
+on it shows all of Julia's words in a card under it. A click anywhere else, or
+Escape, closes the card. A click with ⌥ held puts the caret in the sum's code,
+as it does for any sum.
+"""
+@def mutable struct SumError <: SemanticUI
+  code::String = ""                                          # the sum's code
+  said::String = ""                                          # what went wrong, in Julia's words
+  face::Face = Face("", "", TEXT_SIZE, colours.ink, false)   # of the text round it
+  zoom::Float64 = 1.0                                        # of the page
+end
+
+const SUM_ERROR = :sum_error   # the key of the card that shows what went wrong
+const FAILURE_W = 520px        # the widest that the card is, before the page is zoomed
+const FAILURE_LINES = 30       # the most lines of Julia's words that the card shows
+
+mark_size(m::SumError) = px(round(num(m.face.size) * 0.85))
+mark_wide(m::SumError) = mark_size(m) + px(round(num(m.face.size) * 0.3))
+
+describe(m::SumError) =
+  Row(fixed(mark_wide(m)), Alignment.Center, justify=Alignment.Center,
+    Icon("exclamation-circle-fill", size=mark_size(m), color=CHECK_BAD))
+
+inputs(m::SumError) = (m.face,)
+
+"""
+What stands in a line for the `n`th sum `code` of the page when it went wrong,
+with `said`, Julia's words, in a card behind its mark. The mark is kept, so
+that it's one node from frame to frame, and its card stays under it as the
+page's lines are laid out again.
+"""
+sum_error(e, code::AbstractString, n::Int, said::AbstractString, base::Face) = begin
+  key = (:sum_error, e.buf.path, String(code), n)
+  m = get(e.nodes, key, nothing)
+  if m === nothing
+    # The marks of sums that the page no longer has, or that work now, are forgotten
+    for k in collect(keys(e.nodes))
+      (k isa Tuple && length(k) == 4 && k[1] === :sum_error && k[2] == e.buf.path) || continue
+      was = get(e.nodes, (:inline, k[2], k[3], k[4]), nothing)
+      was isa Tuple && was[2] || delete!(e.nodes, k)
+    end
+    m = e.nodes[key] = SumError()
+    # It's part of its line. It can reach the document, and it isn't one of the document's children.
+    setfield!(m, :parent, node!(Document, e, :document))
+  end
+  m.code, m.said, m.face, m.zoom = String(code), String(said), base, e.zoom
+  Inline(m, mark_wide(m), base.size * 1.2)
+end
+
+cursor(::SumError) = :hand
+
+# The next mouse move takes the tooltip away, and it shows again while the mouse stays on the mark.
+# The move goes on to the page too, so a drag that passes over the mark goes on selecting.
+onmouse(m::SumError, ev::MouseMove) = begin
+  w = ev.window
+  r = rect(m)
+  showing = any(p -> p.key == SUM_ERROR, popups(w))
+  r === nothing || showing || Keys.mouse_left in w.keys ||
+    show_tooltip!(w, tip_label("This sum went wrong. Click to see why."), r.left, r.top, r.width, r.height, placement=:bottom, gap=6px)
+  nothing
+end
+
+# A click with a key held, like ⌥, goes on to the page
+onkey(m::SumError, ev::KeyPress{Keys.mouse_left}) = unmodified(ev) ? (click_starts!(m, ev); handled) : nothing
+onkey(m::SumError, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> show_failure!(m, ev.window), m, ev)
+
+"Show what went wrong with the sum of `m` in a card under the mark, in the window `w`"
+show_failure!(m::SumError, w) = begin
+  hide_tooltip!(w)
+  t = component_theme(m.zoom)
+  card = Bubble(content=failure_card(m), target=m, placement=:bottom, fill=t.surface, line=t.line, corner=8px,
+                shade=shadow(0, 6, 24, RGBA(0, 0, 0, 0.18)))
+  popup!(w, card; anchor=m, placement=:bottom, gap=8px, key=SUM_ERROR, theme=t)
+  handled
+end
+
+"""
+What went wrong, with the module of each page called by the name of the
+page's file, as `Main.var"⭒~/notes/pump.md"` is a long way to say pump.md
+"""
+readable_failure(text::AbstractString) =
+  replace(text, r"(?:Main\.)?var\"⭒([^\"]*)\"" => s -> basename(match(r"⭒([^\"]*)", s)[1]))
+
+"The card of what went wrong: the sum's code, then Julia's words, as wide as its longest line up to `FAILURE_W`"
+failure_card(m::SumError) = begin
+  z = m.zoom
+  lines = split(readable_failure(m.said), '\n')
+  length(lines) > FAILURE_LINES && (lines = [lines[1:FAILURE_LINES]; "…"])
+  size = 12px * z
+  code = Face(codefont(), codestyle(), size, colours.dim, false)
+  words = Face(code, color=colours.ink)
+  side, ends = 12px * z, 10px * z
+  most = FAILURE_W * z - 2side
+  longest = max(measure(code, m.code), maximum(l -> measure(words, l), lines))
+  # A whole pixel more, so a line that just fits isn't wrapped
+  inner = px(ceil(num(min(longest, most)))) + 1px
+  text(s, f) = Box(fixed(inner), Alignment.Start, Text(String(s), size=f.size, family=f.family, subfamily=f.style, color=f.color, wrap=WrapMode.words))
+  Column(padding(side, ends), Alignment.Start, child_gap=9px * z, text(m.code, code), text(join(lines, '\n'), words))
 end
 
 const LONGEST_VALUE = 200   # characters of a value that inline code shows as text
+const LONGEST_FAILURE = 4000   # characters of what went wrong with inline code that its card can show
 
 """
 A value as the text that inline code shows for it. A number reads the way a
