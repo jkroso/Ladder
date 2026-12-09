@@ -431,18 +431,16 @@ try
     @test rows[2].now
   end
 
-  @testset "You read a little under the window's top, and faster on the page's last window, so the page's end is read" begin
-    # Far from the end, you read READ_AT under the top
-    @test K.read_at(100.0, 600.0, 2000.0) == 100.0 + K.num(K.READ_AT)
-    # On the last window the place goes down faster, till at the foot of the page it's at the page's end
-    @test K.read_at(2000.0, 600.0, 2000.0) == 2600.0
-    @test 1700.0 + K.num(K.READ_AT) < K.read_at(1700.0, 600.0, 2000.0) < 2300.0
+  @testset "You read a little under the window's top, and the time left counts faster on the page's last window, so the page's end is read" begin
+    # You read READ_AT under the top, or at the foot of a window that's shorter than that
+    @test K.read_lead(600.0) == K.num(K.READ_AT) && K.read_lead(10.0) == 10.0
+    # Far from the end, the time left counts from there too
+    @test K.read_through(100.0, 600.0, 2000.0) == 100.0 + K.num(K.READ_AT)
+    # On the last window it goes down faster, till at the foot of the page it's at the page's end
+    @test K.read_through(2000.0, 600.0, 2000.0) == 2600.0
+    @test 1700.0 + K.num(K.READ_AT) < K.read_through(1700.0, 600.0, 2000.0) < 2300.0
     # A page that fits in the window is all read
-    @test K.read_at(0.0, 600.0, 0.0) == 600.0
-    # read_from is where the window's top goes for you to read at a place
-    for y in (50.0, 900.0, 1600.0, 1800.0, 2100.0, 2500.0)
-      @test K.read_at(K.read_from(y, 600.0, 2000.0), 600.0, 2000.0) ≈ y
-    end
+    @test K.read_through(0.0, 600.0, 0.0) == 600.0
     # Which row you're reading and how much of it. The last runs to the page's end.
     @test K.reading_now(10.0, [100.0, 300.0], 500.0) == (1, 0.0)
     @test K.reading_now(200.0, [100.0, 300.0], 500.0) == (1, 0.5)

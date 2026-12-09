@@ -134,10 +134,10 @@ end
   frames(2)
   @test K.num(e.scroll.offset) == 0 && now() == "Colours"
   # Scrolled on till the window doesn't show the caret, the dot is where you read again
-  done = findfirst(==("## Done"), b.lines)
-  e.scroll.offset = K.px(K.top_of_line(e, done) - K.num(K.READ_AT))
+  tenth = findfirst(startswith("Line 10 of the brushes"), b.lines)
+  e.scroll.offset = K.px(K.top_of_line(e, tenth) - K.num(K.READ_AT))
   frames(2)
-  @test now() == "Done"
+  @test now() == "Brushes"
   # A page that you only read has no caret, and the dot is where you read
   b.caret = b.anchor = (red, 0)
   b.reading = true
@@ -145,6 +145,34 @@ end
   frames(2)
   @test now() == "Paint"
   b.reading = false
+end
+
+@testset "At the foot of the page, the outline's dot is at the section at the window's top, not at the page's end" begin
+  now() = only(r.title for r in rows() if r.now)
+  b = e.buf
+  b.reading = false
+  # The caret is in a section over the window, so the dot is where you read
+  red = findfirst(==("Red and blue."), b.lines)
+  b.caret = b.anchor = (red, 0)
+  e.scroll.offset = 0px
+  frames(2)
+  reach = K.page_seen(e)[3]
+  e.scroll.offset = K.px(reach)
+  frames(2)
+  # The window shows the end of Brushes and all of Done, and Brushes is at its top
+  done = findfirst(==("## Done"), b.lines)
+  @test K.top_of_line(e, done) > reach + K.num(K.READ_AT)
+  @test now() == "Brushes"
+  # The head still says that you've read all of the page
+  @test "Finished" in words()
+  # The agent is told the section at the top too
+  @test K.section_in_view(e).title == "Brushes"
+  # A click on Done puts the caret on it, so the dot goes there, though the page can't bring it up to the top
+  at = K.rect(only(r for r in rows() if r.title == "Done"))
+  click((at.left + 60px, at.top + at.height / 2))
+  @test until(() -> K.state_of(e, K.PageGlide).line == 0)
+  frames(2)
+  @test b.caret[1] == done && now() == "Done" && K.num(e.scroll.offset) ≈ reach
 end
 
 @testset "The button hides the outline, and the page's text takes its room" begin
