@@ -265,7 +265,7 @@ try
     @test frames_until(() -> isempty(K.SENDS), w)
     @test !isempty(asked("POST", "/api/store/signings/8/cancel"))
     @test block() == ["name: Mark Kowalski", "email: mark@example.com"] && !e.buf.fixed && !occursin("request:", read(page, String))
-    @test occursin("can't sign it now", toast().words)
+    @test occursin("can't sign the page now", toast().words)
   end
 
   @testset "a request that the site cancelled or ended unlocks the page" begin
