@@ -212,7 +212,7 @@ part_name(f::Fillable) = begin
   o isa Picture ? "picture" : o isa MapView ? "map" : o isa SketchView ? "sketch" : o isa CanvasView ? "canvas" : o isa TakeoffView ? "takeoff" :
   # Any other block that fills the window, like a schedule or a stress study, goes by the name of its kind
   kind == :block ? lowercase(in_latest(block_name, typeof(o))) :
-  kind == :diagram ? "diagram" : kind == :pdf ? "page" : kind == :picture ? "picture" :
+  kind == :diagram ? "diagram" : kind == :pdf ? "page" : kind == :picture ? "picture" : kind == :drawn ? "shop drawing" :
   x isa STLViewer ? "model" : x isa WorldView ? "3D world" : x isa VideoPlayer ? "video" : "view"
 end
 

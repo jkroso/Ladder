@@ -739,6 +739,31 @@ In the editor, the design fills the window. A toolbar is at the top, a browser i
 - **Colours.** A body shows the colour that it has in SolidCraft: its own, or the colour of its material.
 - **Saving.** ⌘Z takes back the last change, and ⇧⌘Z does it again. ⌘S writes the file. Until then, a change isn't in the file. So a window asks before it closes with changes that aren't saved.
 
+### Shop drawings
+
+A `shopdrawing` block shows a design's 2D drawing: the sheet that a workshop gets, with the views of the part, their dimensions, the border and the title block. The block's first line names the design, as a `view` block's does:
+
+```shopdrawing
+bracket.sc
+```
+
+SolidCraft draws the sheet from the design as it is now, and Ladder draws the sheet's lines in the colour of the page's text. So the drawing follows the design. Drag the number of the holes above, and the dimensions on the sheet say what the holes then measure. When you save a change to the design, the sheet is drawn again.
+
+Lines under the name choose what shows. `view:` shows only the views that it names, with their dimensions and without the border, so they're bigger in the page:
+
+```shopdrawing
+bracket.sc
+view: Front, Above Front
+```
+
+- `sheet: 2`, or `sheet: Sheet 2`, shows another sheet than the first.
+- `view: Front` shows one view. A view's name is what SolidCraft calls it in the drawing.
+- `drawing: Welds` chooses one of a design's drawings by its name, when the design has more than one.
+
+Move the mouse over the block for the buttons beside its top right corner. The first makes the sheet fill the window. There, pinch or scroll with ⌘ held to make it bigger, and drag to move it. The lines stay sharp at any size. The second button goes to the design's file.
+
+You make a drawing in SolidCraft: its views, its dimensions and its notes. A design with no drawing shows SolidCraft's standard views of it on an A3 sheet: front, top, right and one from a corner. Nothing is written in the file for that.
+
 ### STEP and IGES files
 
 CAD programs send each other solid shapes in STEP and IGES files. Their names end in `.step`, `.stp`, `.igs` or `.iges`. Ladder shows one as a 3D model that you can turn, as it does an STL file. Open [bracket.step](bracket.step) to see one. SolidCraft reads the file, so this needs SolidCraft on your Mac too.

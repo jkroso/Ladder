@@ -56,7 +56,8 @@ export ZOOM_EDGE, BAR_ROOM, MODEL_FOOT, MOST_ZOOM, PAGE_COMMANDS, ZoomView, Zoom
        changing, refit!, write_diagram!, zoom_over, BAR_NEAR, bar_near, diagram_buttons, use_tool!,
        lay_diagram!, subject_size, zoom_edge, bar_room, view_middle, reframe!, fit_now!, zoom_by!,
        zoom_ink, pdf_ink, picture_spot, let_go!, zoom_key!, FillState, zoom_view, pinch_open,
-       video_wide, fill_what, fill_wide, zoomed_node, held_room, square_button, filled, wide_button, close_fills!
+       video_wide, fill_what, fill_wide, zoomed_node, held_room, square_button, filled, wide_button, close_fills!,
+       drawn_size, draw_at
 
 const ZOOM_EDGE = 24.0   # px of room round a picture that fits the window
 const BAR_ROOM = 64px    # the bottom of the window, where the bar of buttons is
@@ -67,7 +68,7 @@ const PAGE_COMMANDS = (:save, :open, :open_project, :print, :close, :settings, :
 
 "What fills the window, over the page"
 @def mutable struct ZoomView <: SemanticUI
-  what::Any = nothing                       # (:picture, key), (:diagram, code), (:pdf, path, page) or (:node, node). Nothing while the page shows.
+  what::Any = nothing                       # (:picture, key), (:diagram, code), (:pdf, path, page), (:drawn, thing) or (:node, node). Nothing while the page shows.
   path::String = ""                         # the document it was opened from. It closes when another document shows.
   from::Any = nothing                       # the node of the page that it was opened from
   page::Int = 1                             # of a PDF file
@@ -114,6 +115,20 @@ its button beside it.
   expand::Any = nothing       # the FillButton for `also`, once it has shown
   wide::Any = nothing         # the button that lets the part of the page that shows it be wider than the text, once it has shown
 end
+
+# Anything that draws itself at any size can fill the window as `(:drawn, thing)`, with the buttons, the pinch
+# and the drag of a picture: a sheet of a SolidCraft drawing does. It says how big it is, and draws itself.
+
+"""
+How wide and how tall `thing` is at its own size, in px, when it fills the
+window as `(:drawn, thing)`, or nothing while it has nothing to draw
+"""
+function drawn_size end
+drawn_size(_) = nothing
+
+"Draw `thing`, which fills the window as `(:drawn, thing)`, `zoom` times its own size, with its top left corner at `(x, y)` px of the canvas `ctx`"
+function draw_at end
+draw_at(ctx, _, x, y, zoom) = nothing
 
 "What a window keeps of what fills it, and of the pictures of its page that can"
 @def mutable struct FillState
@@ -794,6 +809,9 @@ subject_size(v::ZoomView) = begin
   elseif what[1] == :pdf
     s = pdf_size(what[2], v.page)
     s === nothing ? nothing : (Float64(s[1]), Float64(s[2]))
+  elseif what[1] == :drawn
+    s = in_latest(drawn_size, what[2])
+    s === nothing ? nothing : (Float64(s[1]), Float64(s[2]))
   end
 end
 
@@ -891,6 +909,9 @@ zoom_ink(ctx, v::ZoomView, s) = begin
     finally
       Skia.sk_canvas_restore(ctx)
     end
+  elseif kind == :drawn
+    # It draws itself at this size, so its lines stay sharp
+    in_latest(draw_at, ctx, v.what[2], x, y, v.zoom)
   else
     paper = (x, y, w, h)
     paper!(ctx, paper)
