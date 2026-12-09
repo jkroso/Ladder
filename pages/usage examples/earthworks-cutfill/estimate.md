@@ -1,12 +1,12 @@
 # 18 Lochiel St — Hillside Earthworks & Soil Removal Quote
 
-> **Replaces:** Civil 3D / QGIS (site survey & cut/fill surfaces) → Excel (bulking, truck loads & rates) → Mail (quarry disposal quote) → MS Project (crew dispatch) → DocuSign (builder sign-off)
-
 Estimating soil removal on a sloping block usually means exporting contours from GIS, measuring pads in CAD, typing volumes into a haulage spreadsheet, and emailing disposal quotes back and forth. Here Ladder's **Geo** extension computes cut-and-fill volumes live from the interactive site map and flows them straight into truck loads, disposal costs, compliance checks, and the excavation schedule.
 
 ## 1. Site & Project Contacts
 
 ```contact
+show: table
+
 Mark Kowalski
 role: Construction Manager
 company: Ridgeview Homes
@@ -22,9 +22,10 @@ email: samira@redlinecivil.example
 mobile: 0419 555 904
 address: 9 Stephens Road, Queanbeyan NSW 2620
 ```
+
 ## 2. Interactive Site Survey & Cut/Fill (`geo`)
 
-Set the finished floor levels to !`upper_rl = 594.4m` for the **Upper Pad** and !`lower_rl = 592.4m` for the **Lower Pad**.
+Set the finished floor levels to !`upper_rl = 595.1m` for the **Upper Pad** and !`lower_rl = 593.2m` for the **Lower Pad**.
 
 *Try it: drag `594.4m` or `592.4m` above — or drag any pad corner vertex on the map — to watch cut/fill shading, truck loads, cost breakdown, and compliance checks recalculate live.*
 
@@ -204,6 +205,7 @@ show: Elevation
 
 Plant wet-hire, cartage, and disposal unit rates load from [plant-rates.csv](plant-rates.csv), paired with the quarry confirmation email in [tip-quote.eml](tip-quote.eml).
 
+%%wide%%
 ```load
 from: plant-rates.csv
 ```

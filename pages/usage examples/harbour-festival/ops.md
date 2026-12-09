@@ -1,32 +1,32 @@
 # Harbour Lights Night Market — Operations Plan
 
-> **Replaces:** AutoCAD / PDF (venue takeoff) → Google Maps (precinct & contacts) → Excel (vendor roster & budget) → Illustrator (wayfinding poster) → Notion / Gantt (run-of-show & shifts)
-
 Producing a waterfront night market usually means juggling CAD layouts, vendor spreadsheets, poster proofs, and shift rosters across five apps. Here the site takeoff, crew contacts, unpaid-vendor filter, live crowd-capacity and budget sheet, layered poster, and run-of-show schedule stay connected in one folder.
 
 ## 1. Venue Site Plan Takeoff (`site-plan.pdf`)
 
-Measure the perimeter crowd-control fencing, net standing crowd area (with the main stage deck cut out), and lighting tower positions directly on [site-plan.pdf](site-plan.pdf).
+Measure the perimeter crowd-control fencing, net standing crowd area (with the 5 × 5 m FOH Mix tower cut out), and lighting tower positions directly on [site-plan.pdf](site-plan.pdf) (1:500 @ A1).
 
 *Try it: drag a corner of `Main crowd zone` or add a lighting tower — the capacity and budget sheet in Section 3 updates live.*
 
 ```takeoff
 plan: site-plan.pdf
 page: 1
-scale: 1:200
+scale: 1:500
 
 area | Main crowd zone
-  68.0,82.0 380.0,82.0 380.0,252.0 68.0,252.0
-  cut 68.0,110.0 153.0,110.0 153.0,224.0 68.0,224.0
+  1242.6,848.2 1205.6,801.4 1277.1,718.4 1504.2,534.8 1682.0,757.0 1598.0,820.9 1574.7,849.0 1369.8,1010.2
+  cut 1371.0,790.9 1391.4,771.2 1411.0,791.6 1390.6,811.3
 length | Perimeter fencing
-  54.0,54.0 54.0,280.8 507.5,280.8 507.5,54.0
+  1125.9,895.5 1117.3,884.5 1161.9,800.5 1239.7,665.8 1278.8,621.2 1529.4,421.3 1571.1,393.9 1648.6,364.2 1738.4,352.6 1809.2,361.5 1861.5,379.0 1915.5,406.4 1906.4,427.0 2071.5,521.4 1959.7,736.5 1853.5,913.4 1702.8,1030.5 1731.4,1075.8 1648.2,1157.6 1497.1,1277.4 1344.3,1474.2 899.6,1253.6 965.8,1140.8 1115.4,949.3 1096.2,918.1 1125.9,895.5
 count | Lighting towers
-  72.0,68.0 230.0,68.0 388.0,68.0 72.0,268.0 388.0,268.0 492.0,170.0
+  1185.0,815.0 1365.0,625.0 1555.0,470.0 1785.0,455.0 1965.0,560.0 1865.0,825.0 1660.0,865.0 1445.0,1005.0 1315.0,1210.0 1080.0,1165.0
 ```
 
 ## 2. Precinct Map & Key Leads
 
 ```contact
+show: table
+
 Tessa Nguyen
 role: Event Operations Director
 company: Harbour Events Co
@@ -46,9 +46,9 @@ address: 22 Steel Street, Newcastle West NSW 2302
 -32.9261, 151.7734
 ```
 
-## 3. Vendor Compliance, Shift Hours & Live Budget
+## 3. Vendor Compliance & Live Budget
 
-Filter [vendors.csv](vendors.csv) to chase stallholders with unpaid fees, then track bump-in crew hours and live site economics below.
+Filter [vendors.csv](vendors.csv) to chase stallholders with unpaid fees, and review live site economics below.
 
 ```filter
 from: vendors.csv
@@ -56,30 +56,24 @@ where: Paid is No
 sort: Fee_AUD, largest first
 ```
 
-```timelog
-2026-12-18 13:00-17:30 Tessa Nguyen | Site bump in
-2026-12-19 08:30-12:00 Owen Gallagher | Electrical test
-2026-12-19 13:00-16:30 Tessa Nguyen | Stall check in
-```
+*Try it: drag `Space per guest`, `Stall fees revenue`, or `Sponsor grant` to test crowd capacity and net surplus — `main crowd zone`, `perimeter fencing`, and `lighting towers` all flow in automatically.*
 
-*Try it: drag `Space per guest`, `Stall fees revenue`, or `Sponsor grant` to test crowd capacity and net surplus — `main crowd zone`, `perimeter fencing`, `lighting towers`, and logged crew hours all flow in automatically.*
-
+%%wide%%
 ```sheet
 Space per guest = 1.5m^2
 Safe crowd capacity = floor(main crowd zone / space per guest)
 Fencing hire = perimeter fencing * (18AUD / m)
 Lighting hire = lighting towers * 340AUD
-Generator and stage = 3200AUD
-Crew hours logged = site bump in + electrical test + stall check in
-Crew labour = crew hours logged * (65AUD / hr)
-Total costs = fencing hire + lighting hire + generator and stage + crew labour
+Generator and stage = 6800AUD
+Total costs = fencing hire + lighting hire + generator and stage
 Stall fees revenue = 4130AUD
-Sponsor grant = 4500AUD
-Total revenue = stall fees revenue + sponsor grant
+Bar and ticket revenue = 16500AUD
+Sponsor grant = 6500AUD
+Total revenue = stall fees revenue + bar and ticket revenue + sponsor grant
 Net surplus = total revenue - total costs
 ```
 
-The promenade supports **!`Int(safe_crowd_capacity)`** concurrent guests in the main stage zone (!`round(main_crowd_zone.value, digits=1)` m² net). With !`lighting_towers` lighting towers, !`round(perimeter_fencing.value, digits=1)` m of fencing, and !`crew_hours_logged` of logged crew shifts, the event projects a net surplus of **!`net_surplus`**.
+The promenade supports **!`Int(safe_crowd_capacity)`** concurrent guests in the main stage zone (!`round(main_crowd_zone.value, digits=1)` m² net). With !`lighting_towers` lighting towers and !`round(perimeter_fencing.value, digits=1)` m of fencing, the event projects a net surplus of **!`net_surplus`**.
 
 ### Budget Summary
 
@@ -88,12 +82,11 @@ The promenade supports **!`Int(safe_crowd_capacity)`** concurrent guests in the 
 | Fencing Hire | !`fencing_hire` |
 | Lighting Towers | !`lighting_hire` |
 | Generator & Stage | !`generator_and_stage` |
-| Crew Labour | !`crew_labour` |
 | Projected Surplus | !`net_surplus` |
 
 ```chart
+kind: doughnut
 title: Event cost structure & projected surplus (AUD)
-kind: bars
 ```
 
 ## 4. Event Poster (`poster/`)
@@ -107,8 +100,6 @@ aspect: 16:10
 
 ## 5. Run-of-Show Schedule & Crew Board
 
-*Try it: scrub the `day` slider from Dec 17 to Dec 20 to watch bump-in, show day, and pack-down move across both the Gantt schedule and crew board.*
-
 - [x] Confirm council waterfront permit with Tessa
 - [x] Finalise 60 kVA generator load plan with Owen
 - [ ] Chase unpaid stall fees from 3 pending vendors
@@ -116,19 +107,6 @@ aspect: 16:10
 - [ ] Run electrical test-and-tag across Food Row with Owen
 - [ ] Open Main Entry Gate for Harbour Lights Night Market
 - [ ] Pack down stage, fencing, and waterfront sweep
-
-```day
-```
-
-```board
-columns: Prep, Bump-In, Done
-
-Chase unpaid stall fees from 3 pending vendors | Prep
-Erect perimeter fencing and lighting towers | Bump-In
-Run electrical test-and-tag across Food Row with Owen | Bump-In
-Open Main Entry Gate for Harbour Lights Night Market | Prep
-Pack down stage, fencing, and waterfront sweep | Prep
-```
 
 ```schedule
 start: 2026-12-17
@@ -141,3 +119,21 @@ Run electrical test-and-tag across Food Row with Owen | 1 day | after Erect peri
 Open Main Entry Gate for Harbour Lights Night Market | 1 day | after Run electrical test-and-tag across Food Row with Owen
 Pack down stage, fencing, and waterfront sweep | 1 day | after Open Main Entry Gate for Harbour Lights Night Market
 ```
+
+```timelog
+task: Erect perimeter fencing and lighting towers
+
+2026-12-18 13:17-17:30 Tessa Nguyen
+2026-12-19 08:30-12:00 Owen Gallagher
+2026-12-19 13:00-16:30 Tessa Nguyen
+```
+
+### Crew Expenses
+
+```sheet
+Crew hours logged = erect perimeter fencing and lighting towers
+Crew rate = 65AUD / hr
+Crew labour = crew hours logged * crew rate
+```
+
+Logged crew shifts total **!`crew_hours_logged`** (**!`crew_labour`** at !`crew_rate`).

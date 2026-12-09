@@ -71,11 +71,9 @@ title: Log follow-up spot reading
 Logged inspection hours below feed directly into the audit fee calculation alongside the temporary sediment-trap volume calculator.
 
 ```timelog
-rate: 145
-
-2026-12-04 07:30-11:00 | Field sampling
-2026-12-04 12:00-14:30 | Lab QA review
-2026-12-05 09:00-11:30 | Report drafting
+2026-12-04 07:30-11:00 Dr. Priya Nair | Field sampling
+2026-12-04 12:00-14:30 Samira Haddad | Lab QA review
+2026-12-05 09:00-11:30 Dr. Priya Nair | Report drafting
 ```
 
 *Try it: drag `Peak runoff flow` or `Retention time` to resize the temporary silt-trap basin at Station BC-04.*
