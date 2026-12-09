@@ -428,9 +428,8 @@ Base.copy(d::SyncDict) = @lock d.lock copy(d.dict)
 Base.iterate(d::SyncDict) = (snap = pairs(d); isempty(snap) ? nothing : (snap[1], (snap, 2)))
 Base.iterate(::SyncDict, (snap, i)) = i > length(snap) ? nothing : (snap[i], (snap, i + 1))
 
-"Call `f(args...)` in the latest world when methods were added since the current world began."
-@inline in_latest(f, args...; kw...) =
-  Base.tls_world_age() < Base.get_world_counter() ? Base.invokelatest(f, args...; kw...) : f(args...; kw...)
+"Call `f(args...)` in the latest world without attaching method-table backedges to open extension hooks."
+in_latest(f, args...; kw...) = Base.invokelatest(f, args...; kw...)
 
 """
 A thread-safe Dict whose writes from a background startup thread stage in

@@ -677,6 +677,167 @@ check_terminal(; shell=false) = begin
   isempty(editors) || error("A window that closed is still in the list of the windows that are open")
 end
 
+"True in an app whose image is a file of its own (APP_FORM=image in bundle.jl), with Julia's own starter beside the app's. Only that app can compile a cache."
+can_cache() = begin
+  exe, ext = Sys.iswindows() ? ("julia.exe", ".dll") : ("julia", ".dylib")
+  isfile(joinpath(Sys.BINDIR, exe)) && endswith(unsafe_string(Base.JLOptions().image_file), ext)
+end
+
+include("ext_cache.jl")
+
+ext_cache_dir() = joinpath(support(), "ext-cache")
+
+preload_startup_exts!(code::AbstractString) = begin
+  cache_root = ext_cache_dir()
+  for dir in ext_dirs_in_code(code)
+    preload_ext_cache!(cache_root, dir, UNPACK_STAMP)
+  end
+  nothing
+end
+
+build_startup_exts!(code::AbstractString) = begin
+  cache_root = ext_cache_dir()
+  active = Set{String}()
+  for dir in ext_dirs_in_code(code)
+    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod)
+    resolved = resolve_ext_cache(dir, UNPACK_STAMP)
+    resolved === nothing && continue
+    push!(active, resolved[2].name)
+  end
+  isempty(active) || prune_stale_ext_caches!(cache_root, active)
+  nothing
+end
+
+"""
+Precompile the startup, real-window (MiniFB/GLFW/Skia GPU), extension-cache,
+and extension-registration paths that `warm_up()`'s headless window doesn't
+reach, so the built app opens without first-launch JIT stalls.
+"""
+warm_up_startup() = begin
+  # String/path/TOML helpers hit early in `open_ladder` and `open_editor`
+  joinpath("a", "b", "c", "d")
+  joinpath("a", "b", "c", SubString("d"))
+  toml_inline(Dict("a" => "1", "b" => "2"))
+  filter(!isempty, ("a", "b"))
+  join(filter(!isempty, ("a", "b")), "\n")
+  can_cache()
+  # Exercise `ext_cache.jl` AST scanning, graph walking, cache-id hashing, and resolution on a mock `.lad`
+  dir = mktempdir()
+  try
+    lad = joinpath(dir, "WarmExt.lad")
+    mkpath(lad)
+    write(joinpath(lad, "dep.jl"), "const VAL = 1\nexport VAL\n")
+    write(joinpath(lad, "view.jl"), """
+@use "./dep" exports...
+@use "github.com/jkroso/MiniFB.jl"... onscroll
+using Dates
+warm_tick!(e) = nothing
+start(L::Module) = (L.EACH_FRAME[:warm_ext] = warm_tick!; nothing)
+export start
+""")
+    write(joinpath(lad, "main.jl"), "@use \"./view\" exports...\nexport start\n")
+    ext_cache_ready(lad)
+    g = ext_graph(lad)
+    g === nothing || ext_cache_id(g.dir, g.order, UNPACK_STAMP; pkgs=g.pkgs, user_env=dir, externals=g.externals)
+    resolve_ext_cache(lad, UNPACK_STAMP; user_env=dir)
+    preload_ext_cache!(joinpath(dir, "cache"), lad, UNPACK_STAMP; user_env=dir)
+    precompile(preload_startup_exts!, (String,))
+    precompile(build_startup_exts!, (String,))
+    precompile(AppEnv.ensure_ext_deps!, (String,))
+    precompile(Core.kwcall, (NamedTuple{(:user_env, :pkg_lock, :on_status), Tuple{String, ReentrantLock, Nothing}}, typeof(AppEnv.ensure_ext_deps!), String))
+    # Exercise startup page parsing, async startup, bar_parts, and extension registration helpers
+    sp_mod = parentmodule(LadderMod.startup_extensions)
+    sp_mod.extract_lad_specs("@use \"github.com/jkroso/Mail.lad\" => Mail\nMail.start(Ladder)\n")
+    was_startup = STARTUP_FOLDER[]
+    STARTUP_FOLDER[] = joinpath(dir, "startup")
+    mkpath(STARTUP_FOLDER[])
+    write(startup_page(), "# Home\n\n```julia\nconst _warm_ok = 1\n```\n")
+    sp_mod.startup_cache_code(startup_page())
+    LadderMod.Folders.write_page(joinpath(dir, "ignored.md"), String[])
+    e = build_editor(startup_page())
+    e.size = LadderMod.paper_window(LadderMod.screen_room(), e.side)
+    w = window!(e, title="warm startup", size=e.size)
+    LadderMod.BAR_PARTS[:_warm_bar] = _ -> ()
+    try
+      LadderMod.bar_parts(e)
+      frame(w)
+    finally
+      delete!(LadderMod.BAR_PARTS, :_warm_bar)
+    end
+    # Exercise extension registration hooks (`add_insert!`, `add_command!`, `register_language!`) and restore
+    was_inserts = copy(INSERTS)
+    cmd_mod = parentmodule(LadderMod.add_insert!)
+    ins_menu = last(cmd_mod.PAGE_MENU[findfirst(x -> x isa Pair && first(x) == "Insert", cmd_mod.PAGE_MENU)])
+    was_menu = copy(ins_menu)
+    try
+      LadderMod.add_insert!("_WarmBlock", ["```_warm", "", "```"], (2, 0))
+    finally
+      empty!(INSERTS); append!(INSERTS, was_inserts)
+      empty!(ins_menu); append!(ins_menu, was_menu)
+    end
+    precompile(Core.kwcall, (NamedTuple{(:name, :group, :title), Tuple{Symbol, String, String}}, typeof(LadderMod.add_command!), Function))
+    precompile(Core.kwcall, (NamedTuple{(:name, :title, :group), Tuple{Symbol, String, String}}, typeof(LadderMod.add_command!), Function))
+    hl_mod = parentmodule(LadderMod.register_language!)
+    warm_lang = LadderMod.Language("if", "")
+    for names in ("_warm1", ("_warm2",), ("_warm3", "_warm4"), ("_warm5", "_warm6", "_warm7", "_warm8", "_warm9"))
+      LadderMod.register_language!(names, warm_lang)
+    end
+    for k in ("_warm1", "_warm2", "_warm3", "_warm4", "_warm5", "_warm6", "_warm7", "_warm8", "_warm9")
+      delete!(hl_mod.LANGUAGES, k)
+    end
+    # Exercise `run_startup!` and precompile `start_startup_async!` without spawning network/update tasks during build
+    run_startup!(startup_page())
+    precompile(LadderMod.start_startup_async!, (String,))
+    precompile(Core.kwcall, (NamedTuple{(:active,), Tuple{String}}, typeof(LadderMod.start_startup_async!), String))
+    frame(w)
+    LadderMod.STARTUP_TASK[] = nothing
+    LadderMod.quit_editor(e)
+    close(w)
+    STARTUP_FOLDER[] = was_startup
+    STARTUP[] = ("", 0.0)
+  finally
+    rm(dir; recursive=true, force=true)
+  end
+  # Precompile real-window MiniFB / GLFW / Skia GPU / event-loop signatures without opening an onscreen window
+  precompile(MiniFB.show!, (Window,))
+  precompile(MiniFB.draw!, (Window,))
+  precompile(MiniFB.redraw, (Window,))
+  precompile(MiniFB.to_draw, ())
+  precompile(MiniFB.wait_for_input, ())
+  precompile(MiniFB.wait_events, (Float64,))
+  precompile(MiniFB.wait_events, ())
+  precompile(MiniFB.shut!, (Window,))
+  precompile(MiniFB.drop_gpu!, (Window,))
+  precompile(MiniFB.onopen, (Window,))
+  precompile(MiniFB.onclose, (Window,))
+  precompile(MiniFB.onbuffer_resize, (Window, NamedTuple{(:width, :height), Tuple{Int32, Int32}}))
+  precompile(MiniFB.initial_pos, (Vec2{px}, NamedTuple{(:left, :top, :right, :bottom), NTuple{4, Int32}}, NamedTuple{(:x, :y, :width, :height), NTuple{4, Int64}}, Tuple{Float32, Float32}))
+  precompile(MiniFB.handle_key!, (Window, GLFW.Key, Int32, GLFW.Action, Int32))
+  precompile(MiniFB.modifiers!, (Window, Int32))
+  precompile(MiniFBSkia.gpu!, (Window,))
+  precompile(MiniFBSkia.make_gpu_surface!, (MiniFBSkia.GPU, Tuple{Int, Int}))
+  precompile(MiniFBSkia.draw_with_gpu, (Function, MiniFBSkia.GPU, Window))
+  precompile(GLFW.CreateWindow, (Int, Int, String))
+  precompile(GLFW.SetWindowPos, (GLFW.Window, Int, Int))
+  precompile(GLFW.SetWindowFocusCallback, (GLFW.Window, Function))
+  precompile(GLFW.SetWindowCloseCallback, (GLFW.Window, Function))
+  precompile(Base.isopen, (Window,))
+  precompile(Base.:(&), (Keys, Keys))
+  precompile(Base.indexed_iterate, (Vec2{Float32}, Int))
+  precompile(Base.indexed_iterate, (Vec2{Float32}, Int, Int))
+  precompile(Libdl.dlsym, (Ptr{Cvoid}, Symbol))
+  precompile(LadderMod.fills_screen, (Window,))
+  precompile(UIDraw.emit, (EditorTypeMod.Editor, MouseMove))
+  precompile(UIDraw.emit, (EditorTypeMod.Editor, KeyPress{Keys.cmd}))
+  precompile(UIDraw.emit, (EditorTypeMod.Editor, KeyRelease{Keys.cmd}))
+  precompile(MiniFB.onkey, (Window, KeyPress{Keys.cmd}))
+  precompile(MiniFB.onkey, (Window, KeyRelease{Keys.cmd}))
+  if isdefined(LadderMod, :OutlinePane)
+    precompile(UIDraw.emit, (LadderMod.OutlinePane, MouseMove))
+  end
+  nothing
+end
+
 """
 Drop build-time runtime caches (decoded images, web style/paint/font caches,
 PDF/video/file caches, leftover MiniFB window state) before JuliaC serialises
@@ -757,12 +918,16 @@ scrub_for_image!() = begin
   LookMod.__init__()
   empty!(problems)
   empty!(SANDBOX_ASKS)
+  @lock EXT_RESOLVED_LOCK empty!(EXT_RESOLVED)
+  LadderMod.STARTUP_TASK[] = nothing
+  STARTUP[] = ("", 0.0)
   GC.gc(true)
   GC.gc(true)
   nothing
 end
 
 warm_up()
+warm_up_startup()
 check_pages(PAGES)
 check_terminal()
 # The welcome page shows a design, so SolidCraft's program runs, and the build waits for it forever
@@ -800,37 +965,6 @@ check_startup(dir) = begin
   said[1] == "2026-11-18" || error("The code of a startup page gave the wrong day")
   said[4] == "1.00 AUD/hr" || error("The code of a startup page gave the wrong wage: ", said[4])
   said[5] == 2 || error("The code of a startup page gave the wrong SQLite answer: ", said[5])
-end
-
-"True in an app whose image is a file of its own (APP_FORM=image in bundle.jl), with Julia's own starter beside the app's. Only that app can compile a cache."
-can_cache() = begin
-  exe, ext = Sys.iswindows() ? ("julia.exe", ".dll") : ("julia", ".dylib")
-  isfile(joinpath(Sys.BINDIR, exe)) && endswith(unsafe_string(Base.JLOptions().image_file), ext)
-end
-
-include("ext_cache.jl")
-
-ext_cache_dir() = joinpath(support(), "ext-cache")
-
-preload_startup_exts!(code::AbstractString) = begin
-  cache_root = ext_cache_dir()
-  for dir in ext_dirs_in_code(code)
-    preload_ext_cache!(cache_root, dir, UNPACK_STAMP)
-  end
-  nothing
-end
-
-build_startup_exts!(code::AbstractString) = begin
-  cache_root = ext_cache_dir()
-  active = Set{String}()
-  for dir in ext_dirs_in_code(code)
-    build_ext_cache!(cache_root, dir, UNPACK_STAMP, LadderMod)
-    resolved = resolve_ext_cache(dir, UNPACK_STAMP)
-    resolved === nothing && continue
-    push!(active, resolved[2].name)
-  end
-  isempty(active) || prune_stale_ext_caches!(cache_root, active)
-  nothing
 end
 
 """

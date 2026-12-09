@@ -79,7 +79,7 @@ part that can fill the window, or with the button that lets it be wider.
 Nothing for a block that has no buttons beside its corner.
 """
 column_end(e, it::Item) = begin
-  own = length(corner_buttons(it.content.node))
+  own = length(in_latest(corner_buttons, it.content.node))
   f = own == 0 ? nothing : top_fill(e, it)
   if f !== nothing
     left, top = fill_spot(e, fill_rect(e, f))
@@ -108,7 +108,7 @@ corner_column(e) = begin
   shown = isempty(e.shown) ? e.layout : view(e.layout, e.shown)
   for it in shown
     it.content isa Live || continue
-    own = collect(Any, corner_buttons(it.content.node))
+    own = collect(Any, in_latest(corner_buttons, it.content.node))
     isempty(own) && continue
     f = top_fill(e, it)
     left, top = column_spot(e, it, f)

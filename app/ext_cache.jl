@@ -3,9 +3,11 @@
 # without parsing, lowering, or compiling their code from source.
 #
 # Safety rules:
-# - Only caches `.lad` repos whose `view.jl` defines `__init__()` so top-level
-#   registrations (`EACH_FRAME`, `BAR_PARTS`, `icon_cache`, `COMMANDS`, etc.)
-#   run on cache load. Older repos without `__init__()` load from source.
+# - Only caches `.lad` repos that are safe to precompile: either `view.jl` defines
+#   `__init__()` so top-level registrations re-run on cache load, or `view.jl` does
+#   not read `ladder[]` at top level and `main.jl`/`view.jl` registers inside
+#   `start(L::Module)`. Older repos that mutate `Ladder` at top level without
+#   `__init__()` load from source.
 # - Cache keys include `UNPACK_STAMP`, the repo path, every local `.jl` file's
 #   contents, and the `icons/` directory contents, so any app upgrade or repo
 #   update automatically compiles a fresh cache.
@@ -53,12 +55,11 @@ function _scan_ext_uses!(locals::Vector{String}, externals::Vector{String}, pkgs
     spec = (first_arg isa Expr && first_arg.head == :call && first_arg.args[1] == :(=>) && length(first_arg.args) == 3) ?
            first_arg.args[2] : first_arg
     if spec isa Expr && spec.head == :... && !isempty(spec.args) && spec.args[1] isa String
-      splats[] = true
-      return
+      spec = spec.args[1]
     end
     if spec isa String
       for a in args[2:end]
-        if a isa Expr && a.head == :...
+        if a isa Expr && a.head == :... && !(length(a.args) == 1 && a.args[1] == :exports)
           splats[] = true
           return
         end
@@ -89,13 +90,49 @@ _extract_pkg_name(ex) =
   ex isa Expr && ex.head == :tuple && !isempty(ex.args) ? _extract_pkg_name(ex.args[1]) :
   nothing
 
-"True when `dir` is a `.lad` extension whose `view.jl` is precompile-safe (defines `__init__()`)."
+"True when `dir` is a `.lad` extension safe to precompile into a package cache."
 function ext_cache_ready(dir::AbstractString)
   main_jl = joinpath(dir, "main.jl")
   view_jl = joinpath(dir, "view.jl")
   (isfile(main_jl) && isfile(view_jl)) || return false
   view_src = try read(view_jl, String) catch; return false end
-  occursin(r"^\s*(?:function\s+)?__init__\s*\(\s*\)"m, view_src)
+  occursin(r"^\s*(?:function\s+)?__init__\s*\(\s*\)"m, view_src) && return true
+  # Newer extensions keep `view.jl` free of top-level `ladder[]` reads and register inside `start(L::Module)`.
+  occursin(r"\bladder\s*\[\s*\]", view_src) && return false
+  main_src = try read(main_jl, String) catch; return false end
+  has_start(s) = occursin(r"^\s*(?:function\s+)?start\s*\(\s*[A-Za-z_][A-Za-z0-9_]*\s*::\s*Module\b"m, s)
+  has_start(main_src) || has_start(view_src)
+end
+
+_hook_table_name(ex) =
+  ex isa Symbol ? ex :
+  ex isa Expr && ex.head == :. && length(ex.args) == 2 && ex.args[2] isa QuoteNode ? ex.args[2].value :
+  nothing
+
+"Collect named hook functions assigned to `EACH_FRAME`, `BAR_PARTS`, `PAGE_TITLES`, `each_frame!`, or `AT_QUIT` in an AST."
+function _scan_ext_hooks!(editor_hooks::Vector{Symbol}, quit_hooks::Vector{Symbol}, ex)
+  ex isa Expr || return
+  ex.head == :quote && return
+  if ex.head == :(=) && length(ex.args) == 2 && ex.args[1] isa Expr && ex.args[1].head == :ref && !isempty(ex.args[1].args)
+    tbl = _hook_table_name(ex.args[1].args[1])
+    rhs = ex.args[2]
+    if rhs isa Symbol
+      if tbl in (:EACH_FRAME, :BAR_PARTS, :PAGE_TITLES)
+        push!(editor_hooks, rhs)
+      elseif tbl == :AT_QUIT
+        push!(quit_hooks, rhs)
+      end
+    end
+  elseif ex.head == :call && length(ex.args) == 2
+    fn = _hook_table_name(ex.args[1])
+    arg = ex.args[2]
+    if fn == :each_frame! && arg isa Symbol
+      push!(editor_hooks, arg)
+    end
+  end
+  for a in ex.args
+    _scan_ext_hooks!(editor_hooks, quit_hooks, a)
+  end
 end
 
 "Collect the topologically sorted local `.jl` files, external GitHub specs, and Julia package deps for `dir`."
@@ -254,7 +291,7 @@ function ext_cache_id(dir::AbstractString, order::Vector{String}, stamp::Abstrac
                       pkgs::Vector{String}=String[], user_env::AbstractString=Kip.initial_pwd,
                       externals=nothing)
   ctx = SHA.SHA256_CTX()
-  SHA.update!(ctx, codeunits("ladext:v1:"))
+  SHA.update!(ctx, codeunits("ladext:v2:"))
   SHA.update!(ctx, codeunits(stamp)); SHA.update!(ctx, UInt8[0])
   SHA.update!(ctx, codeunits(dir)); SHA.update!(ctx, UInt8[0])
   for file in order
@@ -383,9 +420,11 @@ function _require(spec::AbstractString, base::AbstractString="")
   haskey(_EXT_MODS, spec) && return _EXT_MODS[spec]
   if startswith(spec, "./") || startswith(spec, "../")
     p = normpath(base, spec)
-    endswith(p, ".jl") || (p *= ".jl")
-    rp = ispath(p) ? realpath(p) : p
-    haskey(_LOCAL_MODS, rp) && return _LOCAL_MODS[rp]
+    for cand in (endswith(p, ".jl") ? (p,) : (p * ".jl", joinpath(p, "main.jl"), p))
+      ispath(cand) || continue
+      rp = realpath(cand)
+      haskey(_LOCAL_MODS, rp) && return _LOCAL_MODS[rp]
+    end
   end
   _KIP.require(spec, base)
 end
@@ -396,8 +435,49 @@ function _rewrite_req(ex, req)
   Expr(ex.head, (_rewrite_req(a, req) for a in ex.args)...)
 end
 
+function _explicit_use_names(rest)
+  seen = Set{Symbol}()
+  for a in rest
+    if a isa Symbol
+      push!(seen, a)
+    elseif a isa Expr && a.head == :call && length(a.args) == 3 && a.args[1] == :(=>)
+      a.args[2] isa Symbol && push!(seen, a.args[2])
+      a.args[3] isa Symbol && push!(seen, a.args[3])
+    end
+  end
+  seen
+end
+
+function _expand_ext_splats(args, base::AbstractString)
+  isempty(args) && return args
+  first_arg = args[1]
+  rest = args[2:end]
+  is_first_splat = first_arg isa Expr && first_arg.head == :... && !isempty(first_arg.args) && first_arg.args[1] isa String
+  has_exports_splat = any(a -> a isa Expr && a.head == :... && length(a.args) == 1 && a.args[1] == :exports, rest)
+  (is_first_splat || has_exports_splat) || return args
+  spec = is_first_splat ? first_arg.args[1] :
+         (first_arg isa Expr && first_arg.head == :call && length(first_arg.args) == 3 && first_arg.args[1] == :(=>)) ?
+         first_arg.args[2] : first_arg
+  spec isa String || return args
+  mod = _require(spec, base)
+  explicit = _explicit_use_names(rest)
+  exported = Symbol[n for n in names(mod) if n != nameof(mod) && !(n in explicit)]
+  out = Any[is_first_splat ? spec : first_arg]
+  for a in rest
+    if a isa Expr && a.head == :... && length(a.args) == 1 && a.args[1] == :exports
+      append!(out, exported)
+    else
+      push!(out, a)
+    end
+  end
+  is_first_splat && append!(out, exported)
+  Tuple(out)
+end
+
 macro _ext_use(args...)
-  ex = macroexpand(__module__, Expr(:macrocall, getfield(_KIP, Symbol("@use")), __source__, args...))
+  base = dirname(String(__source__.file))
+  expanded = _expand_ext_splats(args, base)
+  ex = macroexpand(__module__, Expr(:macrocall, getfield(_KIP, Symbol("@use")), __source__, expanded...))
   esc(_rewrite_req(ex, GlobalRef(@__MODULE__, :_require)))
 end
 
@@ -416,6 +496,7 @@ end
 """)
 
   file_mod_entries = String[]
+  precompile_lines = String[]
   for (i, file) in enumerate(g.order)
     mname = Symbol("M_", i)
     println(io, "module ", mname)
@@ -426,9 +507,25 @@ end
     println(io, "end")
     println(io, "_LOCAL_MODS[", repr(file), "] = ", mname)
     if basename(file) == "host.jl"
-      println(io, "isdefined(", mname, ", :ladder) && (", mname, ".ladder[] = _LADDER)")
+      println(io, "isdefined(", mname, ", :ladder) && getfield(", mname, ", :ladder) isa Ref && (", mname, ".ladder[] = _LADDER)")
     end
     push!(file_mod_entries, "  $(repr(file)) => $(mname),")
+    # Collect startup/frame hooks from this file to precompile into the cache
+    ed_hooks = Symbol[]
+    q_hooks = Symbol[]
+    try
+      ast = Meta.parseall(read(file, String); filename=file)
+      _scan_ext_hooks!(ed_hooks, q_hooks, ast)
+    catch end
+    for sym in unique(ed_hooks)
+      push!(precompile_lines, "  _ED !== nothing && isdefined($mname, $(QuoteNode(sym))) && try precompile(getfield($mname, $(QuoteNode(sym))), (_ED,)) catch end")
+    end
+    for sym in unique(q_hooks)
+      push!(precompile_lines, "  isdefined($mname, $(QuoteNode(sym))) && try precompile(getfield($mname, $(QuoteNode(sym))), ()) catch end")
+    end
+    if basename(file) in ("main.jl", "view.jl")
+      push!(precompile_lines, "  isdefined($mname, :start) && try precompile(getfield($mname, :start), (Module,)) catch end")
+    end
   end
 
   println(io, "const _FILE_MODS = Pair{String,Module}[")
@@ -436,6 +533,13 @@ end
     println(io, entry)
   end
   println(io, "]")
+  if !isempty(precompile_lines)
+    println(io, "let _ED = isdefined(_LADDER, :Editor) ? _LADDER.Editor : nothing")
+    for line in precompile_lines
+      println(io, line)
+    end
+    println(io, "end")
+  end
   println(io, "end")
 
   src_path = joinpath(pkg_dir, "src", "$(pkg_id.name).jl")

@@ -1076,6 +1076,58 @@ end
     """)
     @test build_ext_cache!(cache_root, bi_ext, stamp, Main; user_env="")
     @test preload_ext_cache!(cache_root, bi_ext, stamp; user_env="")
+
+    # Runtime-registered `start(L::Module)` extensions with splats and function `ladder()` cache cleanly,
+    # while legacy extensions reading `ladder[]` at top level without `__init__()` are skipped.
+    legacy_ext = joinpath(dir, "LegacyNoInit.lad")
+    mkpath(legacy_ext)
+    write(joinpath(legacy_ext, "host.jl"), "const ladder = Ref{Module}()\n")
+    write(joinpath(legacy_ext, "view.jl"), "const Ladder = ladder[]\n")
+    write(joinpath(legacy_ext, "main.jl"), "start(L::Module) = (ladder[] = L; nothing)\n")
+    @test !ext_cache_ready(legacy_ext)
+
+    modern_ext = joinpath(dir, "ModernSplat.lad")
+    mkpath(modern_ext)
+    write(joinpath(modern_ext, "host.jl"), """
+    const LADDER = Ref{Any}(nothing)
+    set_ladder!(L) = (LADDER[] = L)
+    ladder() = LADDER[]
+    export set_ladder!, ladder
+    """)
+    write(joinpath(modern_ext, "helper.jl"), """
+    magic_answer() = 42
+    export magic_answer
+    """)
+    write(joinpath(modern_ext, "view.jl"), """
+    @use "./host" exports...
+    @use "./helper" exports...
+    modern_tick!(e) = nothing
+    register!(L::Module) = (set_ladder!(L); nothing)
+    function _hook_example(L)
+      L.EACH_FRAME[:modern] = modern_tick!
+    end
+    export register!, magic_answer, modern_tick!
+    """)
+    write(joinpath(modern_ext, "main.jl"), """
+    @use "./view" exports...
+    start(L::Module) = (register!(L); magic_answer())
+    export start
+    """)
+    @test ext_cache_ready(modern_ext)
+    g_mod = ext_graph(modern_ext)
+    @test g_mod !== nothing && length(g_mod.order) == 4
+    mod_id = ext_cache_id(g_mod.dir, g_mod.order, stamp; pkgs=g_mod.pkgs, user_env="")
+    mod_pkg_dir = joinpath(dir, "modern_wrap", mod_id.name)
+    src_path = write_ext_wrapper(mod_pkg_dir, mod_id, g_mod, Main; user_env="")
+    src_text = read(src_path, String)
+    @test occursin("getfield(", src_text) && occursin("isa Ref", src_text)
+    @test occursin("precompile(getfield(", src_text)
+    @test occursin(":modern_tick!", src_text)
+    @test occursin(":start), (Module,)", src_text)
+    @test build_ext_cache!(cache_root, modern_ext, stamp, Main; user_env="")
+    @test preload_ext_cache!(cache_root, modern_ext, stamp; user_env="")
+    mod_main = Kip.require(joinpath(modern_ext, "main.jl"), modern_ext)
+    @test Base.invokelatest(mod_main.start, Main) == 42
   finally
     copy!(DEPOT_PATH, saved_depot)
     copy!(LOAD_PATH, saved_load_path)

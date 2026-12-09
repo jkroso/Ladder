@@ -484,6 +484,10 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
   looking = Update.opening!(updater)
   STARTUP_TASK[] = Threads.@spawn begin
     Update.opened!(updater, looking)
+    if !isempty(updater.moved)
+      wake = STARTUP_WAKE[]
+      wake == C_NULL || ccall(wake, Cvoid, ())
+    end
     preload = EXT_CACHE_PRELOAD[]
     all_code = try startup_cache_code(path) catch; "" end
     result = try
@@ -1131,7 +1135,7 @@ startup_tick!(e) = begin
       flush_staged!(BLOCKS)
       refresh_after_startup!()
     end
-    redraw_in!(e, 0.1)
+    STARTUP_WAKE[] == C_NULL && redraw_in!(e, 0.1)
   elseif Threads.atomic_xchg!(STARTUP_READY_TO_FLUSH, false)
     flush_icons!()
     flush_commands!()

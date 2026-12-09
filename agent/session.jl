@@ -1157,7 +1157,7 @@ shown_files(e) = begin
     (j <= length(ks) && ks[j].kind != Kind.fence) || continue
     name = String(strip(b.lines[j]))
     (occursin(r"^[a-z][a-z0-9+.-]*:"i, name) || isempty(splitext(name)[2])) && continue
-    thing = try Offer.part(FS.File(abspath(docdir(e), expanduser(name)))) catch; nothing end
+    thing = try Base.invokelatest(Offer.part, FS.File(abspath(docdir(e), expanduser(name)))) catch; nothing end
     thing === nothing || any(f -> f[2] === thing, found) || push!(found, (i, thing))
   end
   found

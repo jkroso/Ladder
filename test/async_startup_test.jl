@@ -188,6 +188,42 @@ try
     delete!(K.BLOCKS, "asyncblk")
     close(w)
   end
+
+  @testset "extension block hooks do not invalidate compiled Editor UI methods" begin
+    e = K.build_editor(page)
+    w = K.window!(e, title="inval test", size=(900px, 600px))
+    frame(w)
+    frame(w)
+    active_ci(f, tt) = begin
+      mi = Base.method_instances(f, tt, Base.get_world_counter())[1]
+      ci = isdefined(mi, :cache) ? mi.cache : nothing
+      while ci !== nothing
+        ci.max_world == typemax(UInt) && return ci
+        ci = isdefined(ci, :next) ? ci.next : nothing
+      end
+      nothing
+    end
+    ci_layout = active_ci(K.layout!, Tuple{K.Editor, px, px})
+    ci_topbar = active_ci(K.describe, Tuple{K.TopBar})
+    ci_branch = active_ci(K.branch_list_tick!, Tuple{K.Editor})
+    @test ci_layout !== nothing && ci_topbar !== nothing && ci_branch !== nothing
+
+    @eval K begin
+      struct NoInvalDemoBlock <: SemanticUI end
+      can_fill(::NoInvalDemoBlock) = true
+      block_names_whole(::Type{NoInvalDemoBlock}) = true
+      block_names_version(::Type{NoInvalDemoBlock}, e, n::Int) = UInt(1)
+      block_file(::NoInvalDemoBlock) = ""
+      before_save!(v::NoInvalDemoBlock) = v
+      prepare_block!(e, v::NoInvalDemoBlock) = v
+      corner_buttons(::NoInvalDemoBlock) = ()
+    end
+
+    @test ci_layout.max_world == typemax(UInt)
+    @test ci_topbar.max_world == typemax(UInt)
+    @test ci_branch.max_world == typemax(UInt)
+    close(w)
+  end
 finally
   K.SETTINGS_FILE[] = was_settings
   K.STARTUP_FOLDER[] = was_startup

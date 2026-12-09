@@ -181,7 +181,7 @@ block_view(e, lang, n) = begin
     v = in_latest(block_make, BLOCKS[lang], n)
     e.nodes[key] = v
     push!(block_registry(e), (String(lang), e.buf.path, v))
-    can_fill(v) && push!(fillable_registry(e), (e.buf.path, v))
+    in_latest(can_fill, v) && push!(fillable_registry(e), (e.buf.path, v))
   end
   own!(node!(Document, e, :document), v)
   v
@@ -216,7 +216,7 @@ measure_block!(e, v) = begin
   end
   concrete = in_latest(describe, Column(fixed(e.width), Alignment.Start, in_latest(geometry, v)), (e.width, 9999px))
   h = concrete.height
-  can_fill(v) && (v.tall = h)
+  in_latest(can_fill, v) && (v.tall = h)
   e.flows[(:block_h, v)] = (h, e.width, e.zoom, theme_shown(e), e.look, table_reads[])
   h
 end
@@ -495,7 +495,7 @@ is how tall it was in the page, and `pinned`, which is how far the page was scro
 """
 can_fill(v) = hasfield(typeof(v), :full) && hasfield(typeof(v), :pinned)
 "True for a view that fills the window now"
-filling(v) = can_fill(v) && v.full
+filling(v) = in_latest(can_fill, v) && v.full
 
 "Put the block of the current page that fills the window back in the page"
 unfill!(e) = begin

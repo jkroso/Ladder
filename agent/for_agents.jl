@@ -75,8 +75,8 @@ status(x) = ""
 
 "What `x` is, how an agent works with it, and each function that it offers"
 guide(x) = begin
-  said = about(x)
-  offered = tools(x)
+  said = Base.invokelatest(about, x)
+  offered = Base.invokelatest(tools, x)
   isempty(offered) && return isempty(said) ? "Ladder has no functions for this. Read and change its file with your own tools." : said
   list = join(("- `$(t.use)`: $(t.does)" for t in offered), "\n")
   (isempty(said) ? "" : said * "\n\n") * "Its functions:\n\n" * list
@@ -97,13 +97,13 @@ end
 parts(p::Page) = copy(p.parts)
 
 "What the part `x` of a page is, in a few words"
-named(x) = (said = title(x); isempty(said) ? "a $(nameof(typeof(x)))" : said)
+named(x) = (said = Base.invokelatest(title, x); isempty(said) ? "a $(nameof(typeof(x)))" : said)
 
 about(p::Page) = "The window shows the page $(p.path), which is text: read and change it in its file with your own tools. $(length(p.parts) == 1 ? "One part of it has" : "Parts of it have") functions of their own, which you call through the julia tool. `parts(shown)` gives those parts in the page's order, and the <ladder> block of each message lists them. Where the line of a function below says `shown`, give it the part."
 
 tools(p::Page) = begin
   offered = Tool[Tool(parts, "parts(shown)", "The parts of the page that have functions, in the page's order.")]
-  for x in p.parts, t in tools(x)
+  for x in p.parts, t in Base.invokelatest(tools, x)
     any(o -> o.f === t.f, offered) || push!(offered, t)
   end
   offered
