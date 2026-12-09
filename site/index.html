@@ -35,84 +35,17 @@
     <header class="hero">
       <div>
         <h1 class="wordmark">Ladder</h1>
+        <p class="tagline">For the future of one lad<span class="tagline-y"><span>y</span></span> executive teams.</p>
+      </div>
+      <div>
         <p class="lead">The first of its kind: a general-purpose editor that can compose different kinds of files. A note can pass dimensions to a 3D drawing, which can feed into a physics simulation and anything else you might want.</p>
         <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
           <img src="assets/icon.png" alt="" width="46" height="46">
           <span>
             <span class="plain" style="font-size:19px">Download for Mac</span>
-            <small>Free · <span class="js-version">v0.6.0</span> · Apple Silicon</small>
+            <small><span class="js-version">v0.6.0</span> · Apple Silicon</small>
           </span>
         </a>
-      </div>
-
-      <div>
-        <div class="win" id="win">
-          <div class="win-bar">
-            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="path" id="win-path"><span>~</span><span class="sep">/</span><span>workshop</span><span class="sep">/</span><b>ladder.sc</b></span>
-            <span class="kind" id="win-kind">SolidCraft design</span>
-          </div>
-          <div class="win-body">
-
-            <div class="wv on" id="wv-sc" role="tabpanel" aria-label="ladder.sc, a SolidCraft design driven by a Ladder page">
-              <div class="design-video">
-                <video autoplay muted loop playsinline preload="auto" poster="assets/ladder-hero-poster.jpg" aria-label="Dragging dimensions in a Ladder page to resize a SolidCraft 3D wooden ladder live">
-                  <source src="assets/ladder-hero.mp4" type="video/mp4">
-                </video>
-              </div>
-            </div>
-
-            <div class="wv" id="wv-cut" role="tabpanel" aria-label="hearing.cut, an investigative journalism video project">
-              <div class="design-video">
-                <video muted loop playsinline preload="metadata" poster="assets/hearing-hero-poster.jpg" aria-label="Scrubbing a parliamentary inquiry cut with FOI exhibit overlays and captions in Ladder's video editor, then pressing Command+E to inspect the plain-text .cut file">
-                  <source src="assets/hearing-hero.mp4" type="video/mp4">
-                </video>
-              </div>
-            </div>
-
-            <div class="wv" id="wv-pdf" role="tabpanel" aria-label="roof.pdf, measured solar roof plan">
-              <div class="design-video">
-                <video muted loop playsinline preload="metadata" poster="assets/solar-hero-poster.jpg" aria-label="Measuring a north-facing roof pitch on a 1:100 PDF plan in Ladder with a skylight cut out, eighteen solar panels counted, and a ridge run measured">
-                  <source src="assets/solar-hero.mp4" type="video/mp4">
-                </video>
-              </div>
-            </div>
-
-            <div class="wv" id="wv-csv" role="tabpanel" aria-label="rover.csv, a robotics hardware bill of materials">
-              <div class="design-video">
-                <video muted loop playsinline preload="metadata" poster="assets/rover-hero-poster.jpg" aria-label="Sorting and filtering a robotics hardware bill of materials in Ladder's native CSV table editor, then dropping down to raw CSV text">
-                  <source src="assets/rover-hero.mp4" type="video/mp4">
-                </video>
-              </div>
-            </div>
-
-            <div class="wv" id="wv-vt" role="tabpanel" aria-label="foil-fea.vt, a structural FEA simulation terminal">
-              <div class="design-video">
-                <video muted loop playsinline preload="metadata" poster="assets/foil-hero-poster.jpg" aria-label="Running a live Julia hydrofoil FEA load simulation inside a Ladder .vt terminal file and inspecting the saved session">
-                  <source src="assets/foil-hero.mp4" type="video/mp4">
-                </video>
-              </div>
-            </div>
-
-            <div class="wv" id="wv-md" role="tabpanel" aria-label="dossier.md, an investigative story dossier">
-              <div class="design-video">
-                <video muted loop playsinline preload="metadata" poster="assets/dossier-hero-poster.jpg" aria-label="Ticking a verification task and dragging a card across a connected Kanban board in a Ladder Markdown dossier, then viewing the updated Markdown source">
-                  <source src="assets/dossier-hero.mp4" type="video/mp4">
-                </video>
-              </div>
-            </div>
-
-          </div>
-        </div>
-        <div class="switch" role="tablist" aria-label="Open a file">
-          <button type="button" role="tab" aria-selected="true" data-wv="wv-sc" data-dur="14200" data-path="~/workshop/ladder.sc" data-kind="SolidCraft design" data-cap="Furniture maker · Drag a dimension in the spec to resize the 3D ladder and update its timber cost.">ladder<span class="x">.sc</span></button>
-          <button type="button" role="tab" aria-selected="false" data-wv="wv-cut" data-dur="10200" data-path="~/desk/port-inquiry/hearing.cut" data-kind="video project" data-cap="Investigative journalist · Cut a parliamentary inquiry with FOI exhibit overlays and captions, or drop to plain text with ⌘E.">hearing<span class="x">.cut</span></button>
-          <button type="button" role="tab" aria-selected="false" data-wv="wv-pdf" data-dur="10400" data-path="~/jobs/48-banksia/roof.pdf" data-kind="PDF takeoff" data-cap="Solar engineer · Measure a 1:100 roof plan off a PDF, cut out the skylight, and count eighteen 450 W panels.">roof<span class="x">.pdf</span></button>
-          <button type="button" role="tab" aria-selected="false" data-wv="wv-csv" data-dur="10600" data-path="~/rover-v3/rover.csv" data-kind="CSV table" data-cap="Robotics founder · Sort and filter a hardware bill of materials as a live table, kept as plain CSV underneath.">rover<span class="x">.csv</span></button>
-          <button type="button" role="tab" aria-selected="false" data-wv="wv-vt" data-dur="10400" data-path="~/foil-lab/foil-fea.vt" data-kind="terminal" data-cap="Aero engineer · Re-open a saved FEA run, resume the shell on wing.sc, and log safety factors straight to disk.">foil-fea<span class="x">.vt</span></button>
-          <button type="button" role="tab" aria-selected="false" data-wv="wv-md" data-dur="9600" data-path="~/desk/port-inquiry/dossier.md" data-kind="Markdown page" data-cap="Investigative journalist · Tick a task or drag a card across the board — Ladder writes every edit back to Markdown.">dossier<span class="x">.md</span></button>
-        </div>
-        <p class="caption" id="win-cap">Furniture maker · Drag a dimension in the spec to resize the 3D ladder and update its timber cost.</p>
       </div>
     </header>
 
@@ -121,12 +54,13 @@
         <ol>
           <i class="dot" aria-hidden="true"></i>
           <li><a href="#watch">Watch</a></li>
-          <li><a href="#files">Every file</a></li>
+          <li><a href="#how">How does it do it?</a></li>
           <li><a href="#levels">Levels</a></li>
           <li><a href="#connected">Connected</a></li>
           <li><a href="#folders">Folders</a></li>
           <li><a href="#agents">Agents</a></li>
           <li><a href="#yours">Make it yours</a></li>
+          <li><a href="#files">Every file</a></li>
         </ol>
         <p class="left" aria-live="off"></p>
       </nav>
@@ -155,29 +89,16 @@
           </div>
         </section>
 
-        <section class="sec" id="files" aria-labelledby="h-files">
+        <section class="sec" id="how" aria-labelledby="h-how">
           <div class="sec-top">
-            <h2 id="h-files">Every file</h2>
-            <p class="lead">Open any file, and it shows as what it is.</p>
-            <p class="body">Ladder has an editor or a viewer for each kind of file below. They all use the same keys, so you learn them once.</p>
-            <div class="demo kinds">
-              <div><span class="k">Tables</span><span class="w">Change cells, rows and columns. Filter them, and chart them.</span><span class="x">.csv .tsv</span></div>
-              <div><span class="k">Pictures</span><span class="w">Layers, masks, callouts, and background removal with macOS Vision.</span><span class="x">.png .jpg .heic .psd · .art</span></div>
-              <div><span class="k">Video</span><span class="w">A timeline with tracks, cuts made from the transcript, and captions.</span><span class="x">.mp4 .mov · .cut</span></div>
-              <div><span class="k">Sound</span><span class="w">Play it, and write down what's said.</span><span class="x">.mp3 .m4a .wav .flac</span></div>
-              <div><span class="k">PDFs</span><span class="w">Read them, and measure lengths and areas off a plan.</span><span class="x">.pdf</span></div>
-              <div><span class="k">3D</span><span class="w">Models to turn, and SolidCraft parts to design.</span><span class="x">.stl .glb .3mf · .sc</span></div>
-              <div><span class="k">Web pages</span><span class="w">Drawn by Ladder's own engine, scripts and all.</span><span class="x">.html · any address</span></div>
-              <div><span class="k">Code</span><span class="w">In colour, with Julia that runs where it is.</span><span class="x">.jl .py .js .ts .rs .swift</span></div>
-              <div><span class="k">Data</span><span class="w">JSON as a tree that you open and close.</span><span class="x">.json .geojson</span></div>
-              <div><span class="k">Pages</span><span class="w">Markdown, with sums, charts, boards and schedules.</span><span class="x">.md</span></div>
-              <div><span class="k">Terminals</span><span class="w">A shell kept as a file, that starts again where it stopped.</span><span class="x">.vt</span></div>
-              <div><span class="k">Agents</span><span class="w">A session with an agent, kept as a file you can open again.</span><span class="x">.chat</span></div>
-              <div><span class="k">Email</span><span class="w">A message and its attachments.</span><span class="x">.eml</span></div>
-              <div><span class="k">Archives</span><span class="w">Look inside without unzipping.</span><span class="x">.zip .jar</span></div>
-              <div><span class="k">Documents</span><span class="w">Previews of Word, Pages, Excel, Keynote and EPUB files.</span><span class="x">.docx .pages .xlsx .key .epub</span></div>
-              <div><span class="k">Folders</span><span class="w">A page for each folder, and kinds that work like apps.</span><span class="x">git · Downloads · Pictures · Trash</span></div>
-            </div>
+            <h2 id="h-how">How does it do it?</h2>
+            <p class="lead">Plain files on disk, tied together by one live runtime.</p>
+            <p class="body">Most apps lock each discipline into its own silo. Ladder runs every editor in one live Julia environment over the plain files already in your folder, so any file can read from any other.</p>
+            <ol class="steps demo">
+              <li><h3>Plain files with levels</h3><p>A note, a table, a 3D part and a video timeline are all plain files on disk. Press ⌘E to drop down to the text underneath, or climb back up to work visually.</p></li>
+              <li><h3>Live values across files</h3><p>Name a number in a page and another file can use it. Drag that number, and every sum, chart, 3D drawing and simulation that reads it updates on the spot.</p></li>
+              <li><h3>Folders that act like apps</h3><p>Instead of switching apps, you give a folder a kind. Your files stay where they are, your keys stay the same, and your AI edits any file right beside you.</p></li>
+            </ol>
           </div>
         </section>
 
@@ -371,6 +292,32 @@ Media.library(Ladder)
             </div>
           </div>
         </section>
+
+        <section class="sec" id="files" aria-labelledby="h-files">
+          <div class="sec-top">
+            <h2 id="h-files">Every file</h2>
+            <p class="lead">Open any file, and it shows as what it is.</p>
+            <p class="body">Ladder has an editor or a viewer for each kind of file below. They all use the same keys, so you learn them once.</p>
+            <div class="demo kinds">
+              <div><span class="k">Tables</span><span class="w">Change cells, rows and columns. Filter them, and chart them.</span><span class="x">.csv .tsv</span></div>
+              <div><span class="k">Pictures</span><span class="w">Layers, masks, callouts, and background removal with macOS Vision.</span><span class="x">.png .jpg .heic .psd · .art</span></div>
+              <div><span class="k">Video</span><span class="w">A timeline with tracks, cuts made from the transcript, and captions.</span><span class="x">.mp4 .mov · .cut</span></div>
+              <div><span class="k">Sound</span><span class="w">Play it, and write down what's said.</span><span class="x">.mp3 .m4a .wav .flac</span></div>
+              <div><span class="k">PDFs</span><span class="w">Read them, and measure lengths and areas off a plan.</span><span class="x">.pdf</span></div>
+              <div><span class="k">3D</span><span class="w">Models to turn, and SolidCraft parts to design.</span><span class="x">.stl .glb .3mf · .sc</span></div>
+              <div><span class="k">Web pages</span><span class="w">Drawn by Ladder's own engine, scripts and all.</span><span class="x">.html · any address</span></div>
+              <div><span class="k">Code</span><span class="w">In colour, with Julia that runs where it is.</span><span class="x">.jl .py .js .ts .rs .swift</span></div>
+              <div><span class="k">Data</span><span class="w">JSON as a tree that you open and close.</span><span class="x">.json .geojson</span></div>
+              <div><span class="k">Pages</span><span class="w">Markdown, with sums, charts, boards and schedules.</span><span class="x">.md</span></div>
+              <div><span class="k">Terminals</span><span class="w">A shell kept as a file, that starts again where it stopped.</span><span class="x">.vt</span></div>
+              <div><span class="k">Agents</span><span class="w">A session with an agent, kept as a file you can open again.</span><span class="x">.chat</span></div>
+              <div><span class="k">Email</span><span class="w">A message and its attachments.</span><span class="x">.eml</span></div>
+              <div><span class="k">Archives</span><span class="w">Look inside without unzipping.</span><span class="x">.zip .jar</span></div>
+              <div><span class="k">Documents</span><span class="w">Previews of Word, Pages, Excel, Keynote and EPUB files.</span><span class="x">.docx .pages .xlsx .key .epub</span></div>
+              <div><span class="k">Folders</span><span class="w">A page for each folder, and kinds that work like apps.</span><span class="x">git · Downloads · Pictures · Trash</span></div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -380,15 +327,15 @@ Media.library(Ladder)
         <img src="assets/icon.png" alt="" width="46" height="46">
         <span>
           <span class="plain" style="font-size:19px">Download Ladder</span>
-          <small><span class="js-version">v0.6.0</span> · Apple Silicon · macOS 12+</small>
+          <small><span class="js-version">v0.6.0</span> · Apple Silicon</small>
         </span>
       </a>
-      <p class="note">Free. It opens on a Welcome page where you can try everything.</p>
+      <p class="note">It opens on a Welcome page where you can try everything.</p>
     </section>
   </main>
 
   <footer class="foot">
-    <span>ladder.software · Free for Mac · Everything stays a file</span>
+    <span>ladder.software · For Mac · Everything stays a file</span>
     <nav aria-label="Footer">
       <a class="plain" href="features.html">Features</a>
       <a class="plain" href="agents.html">Agents</a>

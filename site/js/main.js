@@ -167,10 +167,12 @@
           else vid.pause();
         }
       });
-      const parts = t.dataset.path.split('/');
-      path.innerHTML = parts.map((p, k) => (k === parts.length - 1 ? `<b>${p}</b>` : `<span>${p}</span>`)).join('<span class="sep">/</span>');
-      kind.textContent = t.dataset.kind;
-      cap.textContent = t.dataset.cap;
+      if (path) {
+        const parts = t.dataset.path.split('/');
+        path.innerHTML = parts.map((p, k) => (k === parts.length - 1 ? `<b>${p}</b>` : `<span>${p}</span>`)).join('<span class="sep">/</span>');
+      }
+      if (kind) kind.textContent = t.dataset.kind;
+      if (cap) cap.textContent = t.dataset.cap;
     };
     const stop = () => { stopped = true; clearTimeout(timer); timer = null; };
     const schedule = () => {
@@ -422,6 +424,19 @@
       resize.querySelector('span').textContent = tall ? '⌘Z Take it back' : 'Send';
       q('#resize-say').textContent = tall ? 'The agent set height = 25mm. Nothing is saved until you press ⌘S.' : '';
     });
+  }
+
+  /* ---------- The "y" in "one lad[y]" slides out width-wise ---------- */
+  const tagY = q('.tagline-y');
+  if (tagY && !reduce) {
+    const glyph = q('span', tagY);
+    let on = false;
+    setInterval(() => {
+      on = !on;
+      const w = glyph ? glyph.getBoundingClientRect().width : 0;
+      tagY.style.width = on ? w.toFixed(2) + 'px' : '0px';
+      tagY.classList.toggle('on', on);
+    }, 3000);
   }
 
   /* ---------- The path at the top and the outline follow your reading ---------- */
