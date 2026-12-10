@@ -95,9 +95,13 @@ const MIXED = ["# Plans",
   @test find("pictures") == ["The ground floor", "roof.png"] && find("images", "with: roof") == ["roof.png"]
   @test find("lines", "with: ground") == ["The ground floor", "Ground floor"]
   # Each kind has a name of its own, and a block that names a kind by any of its names is read as that kind
-  names = [n for k in keys(F.WHATS) for n in F.WHATS[k].names]
+  names = [lowercase(n) for k in keys(F.WHATS) for n in F.WHATS[k].names]
   @test allunique(names) && all(k -> F.query(["what: " * F.WHATS[k].names[1]]).what == k, keys(F.WHATS))
   @test F.title(:todo) == "To-do items" && F.title(:blockquote) == "Quotes" && F.what("Images") == :picture
+  # A name with capitals of its own is found in any capitals
+  @test F.title(:openscad) == "OpenSCAD models" && F.what("openscad models") == F.what("OpenSCAD Models") == :openscad
+  @test F.block_kind("scad") == F.block_kind("openscad") == :openscad && F.block_kind("shopdrawing") == :shopdrawing
+  @test F.title(:shopdrawing) == "Shop drawings" && F.what("shop drawings") == :shopdrawing
 end
 
 @testset "the kinds of block" begin
