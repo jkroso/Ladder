@@ -638,7 +638,7 @@ glow_bracket_pair(ctx, e, ui) = begin
   found = caret_pair(e)
   found === nothing && return
   light, lit = ink(tint(colours.accent, 0.65)), ink(colours.accent)
-  blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, 3f0, true)
+  blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, 1.5f0, true)
   Skia.sk_paint_set_maskfilter(light, blur)
   shown = e.shown
   isempty(shown) && return
