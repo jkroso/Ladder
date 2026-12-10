@@ -28,7 +28,7 @@
 export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TRACES, LOGS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
        series_colours, trouble, held_keys, only_held, unmodified, HELD, PRIMARY, platform_keys, commas, file_menu, several_menu, FOR_ONE, menu_ticks,
-       ignore_item, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
+       ignore_item, changed_in_git, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
        page_note, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
        on_screen, whole_picture, MEDIA_CACHE, media_dir, tilde, title, held, not_pictures,

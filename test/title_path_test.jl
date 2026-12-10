@@ -205,11 +205,12 @@ end
   key(Keys.escape)
 end
 
-@testset "a right-click on a folder shows its menu, with no Rename" begin
+@testset "a right-click on a folder shows its menu, with no Rename and no Ignore" begin
   hover!()
   at(middle(crumb(plain)))
   onkey(w, KeyPress{Keys.mouse_right}(0, w)); frames()
   @test menu() !== nothing && "Show in Finder" in menu().items && !("Rename" in menu().items)
+  @test !("Ignore" in menu().items) && !("Stop Ignoring" in menu().items) && "Move to Trash" in menu().items
   key(Keys.escape)
 end
 

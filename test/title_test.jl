@@ -44,9 +44,38 @@ renaming() = K.renaming(e, :title)
   @test r !== nothing
   right_click(middle(r))
   @test menu() !== nothing
-  @test ours(menu().items) == ["Open in New Window", "Rename", "Duplicate", "Copy Path", "Copy Link", "Show in Finder", "Ignore", "Move to Trash"]
+  @test ours(menu().items) == ["Open in New Window", "Rename", "Duplicate", "Copy Path", "Copy Link", "Show in Finder", "Move to Trash"]
   key(Keys.escape)
   @test menu() === nothing
+end
+
+@testset "a page with changes that aren't saved has Undo Changes, which throws them away, and ⌘Z brings them back" begin
+  b = e.buf
+  @test b.path == page && !K.dirty(b)
+  K.edit!(b, (3, 0), (3, 0), "More. ")
+  frames()
+  @test K.dirty(b) && K.title_edited(e)
+  # The mouse comes from the page, so the path in the top bar isn't open over the name
+  at((500, 400)); frames()
+  right_click(middle(rect(title())))
+  @test ours(menu().items) == ["Open in New Window", "Rename", "Duplicate", "Copy Path", "Copy Link", "Show in Finder", "Undo Changes", "Move to Trash"]
+  choose("Undo Changes")
+  frames()
+  @test b.lines == ["# Notes", "", "Some words.", ""] && !K.dirty(b) && !K.title_edited(e)
+  @test read(page, String) == "# Notes\n\nSome words.\n"
+  s = K.said_result(e)
+  @test s !== nothing && occursin("notes.md is back as it was last saved", first(s))
+  # The caret stays on its line
+  @test b.caret[1] == 3
+  K.undo!(b)
+  @test b.lines[3] == "More. Some words." && K.dirty(b)
+  # With no changes that aren't saved, the menu has no Undo Changes, since git keeps no copy of this folder
+  K.file_act!(e, page, "Undo Changes")
+  @test b.lines[3] == "Some words." && !K.dirty(b)
+  at((500, 400)); frames()
+  right_click(middle(rect(title())))
+  @test !("Undo Changes" in menu().items)
+  key(Keys.escape)
 end
 
 @testset "a right-click on the top bar beside the name shows no menu" begin

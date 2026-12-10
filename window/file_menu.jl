@@ -48,6 +48,7 @@ its icon on a `:desktop`, or its row in the `:table` of a folder's page.
 Rename puts the text field there.
 """
 file_menu!(e, w, path; at=:sidebar, items=file_menu(path)) = begin
+  items = with_undo(e, path, items)
   act(i, j=0) = file_act!(e, path, get(items, i, ""), j; at)
   # A new file that isn't saved yet isn't on the disk, so the Finder can't show it, and there's nothing to copy, to open or to ignore
   off = ispath(path) ? Int[] : findall(in(("Open in New Window", "Duplicate", "Show in Finder", "Ignore")), items)
@@ -78,8 +79,43 @@ file_act!(e, path, name, j=0; at=:sidebar) =
   name == "Remove from Favourites" ? Folders.unfavourite!(path) :
   name == "Ignore" ? ignore!(e, path) :
   name == "Stop Ignoring" ? ignore!(e, path, false) :
-  name == "Undo Changes" ? undo_changes!(e, [path]) :
+  name == "Undo Changes" ? (changed_in_git(path) ? undo_changes!(e, [path]) : undo_edits!(e, path)) :
   name == "Move to Trash" ? trash!(e, path) : nothing
+
+"True when the page of the file at `path` has changes that aren't saved to it, as \"— edited\" in the top bar says"
+unsaved_edits(e, path) = (b = get(e.buffers, path, nothing); b !== nothing && isfile(path) && writes(b) && dirty(b))
+
+"""
+The items of a file's menu, with Undo Changes in them when the page of the
+file at `path` has changes that aren't saved. It goes where the menu of a file
+that changed since the last commit has it: before Ignore and Move to Trash.
+"""
+with_undo(e, path, items) = begin
+  ("Undo Changes" in items || !unsaved_edits(e, path)) && return items
+  i = something(findfirst(in(("Ignore", "Stop Ignoring", "Move to Trash")), items), length(items) + 1)
+  Any[items[1:i-1]; "Undo Changes"; items[i:end]]
+end
+
+"""
+Throw away the changes that aren't saved to the page of the file at `path`,
+so it shows what its file has. ⌘Z brings them back. A change that something
+else made to the file shows too, since the file is read again first. A toast
+says what happened.
+"""
+undo_edits!(e, path) = begin
+  b = get(e.buffers, path, nothing)
+  (b === nothing || !writes(b)) && return nothing
+  refresh!(b)
+  caret = b.caret
+  b.lines == b.disk || replace_text!(b, (1, 0), (length(b.lines), length(b.lines[end])), join(b.disk, "\n"))
+  b.saved = b.version
+  # The caret stays where it was, as near as the saved text lets it
+  i = clamp(caret[1], 1, length(b.lines))
+  b.caret = b.anchor = (i, min(caret[2], length(b.lines[i])))
+  empty!(b.others)
+  say_result!(e, "$(basename(path)) is back as it was last saved. Press ⌘Z to bring your changes back.")
+  nothing
+end
 
 """
 Put each file at `paths` back as the last commit has it, as git's `checkout

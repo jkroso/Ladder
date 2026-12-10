@@ -126,7 +126,7 @@ title_edited(e) = (b = e.buf; dirty(b) || any(dirty, shown_buffers(e)) || page_e
 
 onkey(t::Title, ::KeyPress{Keys.mouse_right}) = begin
   e = editor(t)
-  isempty(e.buf.path) || isremote(e.buf.path) || file_menu!(e, window_of(t), e.buf.path; at=:title)
+  isempty(e.buf.path) || isremote(e.buf.path) || file_menu!(e, window_of(t), e.buf.path; at=:title, items=crumb_menu(e.buf.path))
   handled
 end
 
@@ -726,11 +726,18 @@ end
 pin_trail!(e) = (e.pinned = !e.pinned; save_settings!(e); nothing)
 onkey(a::TitleArrow, ev::KeyPress{Keys.mouse_left}) = (open_folder_list!(editor(a), ev.window, a); handled)
 
-# A right-click on a name shows the menu of its folder or file, as in the sidebar. Only the file's own name can be renamed in the bar.
+"""
+The menu of the folder or the file at `path` in the top bar: its menu in the
+sidebar, with no Ignore or Stop Ignoring. Only the file's own name can be
+renamed in the bar, so a folder's menu has no Rename.
+"""
+crumb_menu(path; rename=true) = filter(i -> !(i in ("Ignore", "Stop Ignoring")) && (rename || i != "Rename"), file_menu(path))
+
+# A right-click on a name shows the menu of its folder or file, as in the sidebar
 onkey(c::TitleCrumb, ev::KeyPress{Keys.mouse_right}) = begin
   e = editor(c)
   isremote(c.path) && return handled   # a folder of a web server has no file menu, but the file of the browser folder that shows has
-  c.last ? file_menu!(e, ev.window, c.path; at=:title) : file_menu!(e, ev.window, c.path; items=filter(!=("Rename"), file_menu(c.path)))
+  c.last ? file_menu!(e, ev.window, c.path; at=:title, items=crumb_menu(c.path)) : file_menu!(e, ev.window, c.path; items=crumb_menu(c.path, rename=false))
   handled
 end
 
