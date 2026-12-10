@@ -306,6 +306,41 @@
     });
   });
 
+  /* ---------- Geo survey edited across all three levels of abstraction ---------- */
+  qa('[data-geo-video]').forEach((demo) => {
+    const shot = q('.geo-shot', demo);
+    const vid = shot && q('video', shot);
+    if (!vid) return;
+    let inView = false;
+    let userPaused = false;
+    const sync = () => {
+      if (!reduce && inView && !userPaused) {
+        const p = vid.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+        shot.classList.remove('paused');
+      } else {
+        vid.pause();
+        shot.classList.toggle('paused', userPaused);
+      }
+    };
+    vid.addEventListener('click', () => {
+      if (vid.paused) {
+        userPaused = false;
+        const p = vid.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+        shot.classList.remove('paused');
+      } else {
+        userPaused = true;
+        vid.pause();
+        shot.classList.add('paused');
+      }
+    });
+    seen(demo, (on) => {
+      inView = on;
+      sync();
+    }, 0.15);
+  });
+
   /* ---------- Two levels of one file, with a line you drag ---------- */
   qa('.compare').forEach((cmp) => {
     const legend = document.querySelector(`[data-legend-for="${cmp.id}"]`);
