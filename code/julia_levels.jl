@@ -62,12 +62,16 @@ const MOST_FORMS = 12        # the most methods and sets of types that a functio
 "True when the page shows a file of Julia code that you change. The whole file is one block of Julia code."
 julia_file(b::Buffer) = b.view == :code && lowercase(splitext(b.path)[2]) == ".jl"
 
-"The place of the `julia` code block that opens on line `s` among the `julia` code blocks of `b`"
-julia_place(b::Buffer, s::Int) = (ks = kinds(b); count(i -> ks[i].kind == Kind.fence && ks[i].level == 0 && lowercase(ks[i].lang) in JULIA, 1:s))
+"True for the language of a block whose lines can be Julia code: `julia`, or a block of code like `result`"
+code_lang(lang) = (l = lowercase(lang); l in JULIA || (haskey(BLOCKS, l) && in_latest(block_is_code, BLOCKS[l])))
+
+"The place of the block of Julia code that opens on line `s` among the blocks of `b` whose lines can be Julia code"
+julia_place(b::Buffer, s::Int) = (ks = kinds(b); count(i -> ks[i].kind == Kind.fence && ks[i].level == 0 && code_lang(ks[i].lang), 1:s))
 
 """
 The Julia code that line `i` is in, as the part of the page that has levels: a
-`julia` code block of a page, or the whole of a file of Julia code. It's
+`julia` code block of a page, the code of a block like `result` (see
+`block_julia`), or the whole of a file of Julia code. It's
 nothing when the line isn't in Julia code. With `make` false, it's also
 nothing for code that was never asked for, which is at its highest level.
 """

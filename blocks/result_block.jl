@@ -27,6 +27,10 @@
 #   - A node draws itself, as it does in a `ui` block.
 #   - A Video shows in a player, and a Frame of one shows as a picture: see
 #     video/video.jl.
+#
+# While the page shows the lines of a block that holds its code, they're Julia
+# code as the lines of a `julia` block are, with all that Julia code does, but
+# for the levels under the code: see "the levels of a `result` block".
 #   - Any other value shows as text.
 #
 # The code runs again when a sum of the page that it can use changes, as
@@ -60,10 +64,12 @@
 @use "../window/fill_view" exports...
 @use "./live_view" exports...
 @use "./view_block" exports...
+@use "../code/julia_levels" julia_part
+@use "../code/levels_view" BLOCK_LEVELS page_block
 
 export RESULT, ResultBlock, RESULT_WAIT, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
        made_name, used_names, ends_lasting, result_module, result_run, followers, forget_followers!, glb_bytes, finish!, result!,
-       result_fills, result_content, result_html, SHEET_VALUES, sheet_rows
+       result_fills, result_content, result_html, SHEET_VALUES, sheet_rows, RESULT_LEVELS, code_part
 
 const RESULT = "result"
 push!(BLOCK_ICONS, "code-square")
@@ -517,6 +523,35 @@ result_html(e, v::ResultBlock) = begin
     end
   end
   isempty(v.named) ? nothing : "<p><a href=\"$(escaped(v.named))\">$(escaped(v.named))</a></p>"
+end
+
+# --- the levels of a `result` block -----------------------------------------------------------
+#
+# A block has two levels, as any block has: its lines, and what they make. In
+# a block that holds its code, the lines are Julia code as the lines of a
+# `julia` block are, with all that Julia code does: ⌘Return runs a piece of
+# them and shows what it comes to in a box. So its lower level is named for
+# code and not for text. The block doesn't have the levels that a `julia` block
+# has under its code, like its inferred code and its assembly: the ladder is
+# for going between the code and what it makes.
+
+"The levels of a `result` block that holds its code: the code, then what it comes to"
+const RESULT_LEVELS = ("the block's Julia code", BLOCK_LEVELS[2])
+
+block_julia(::Type{ResultBlock}, lines) = begin
+  source = String[view_setting(l) === nothing ? String(l) : "" for l in lines]
+  isempty(result_named(source)) ? source : nothing
+end
+
+"The Julia code of the block `v`, whose lines are `span`, as the part that Julia code has, or nothing for a block that names a file"
+code_part(v::ResultBlock, span) = julia_part(editor(v), min(span[1] + 1, span[2]))
+
+own_levels(v::ResultBlock) = page_block(v) !== nothing
+
+levels(v::ResultBlock) = begin
+  span = page_block(v)
+  span === nothing && return levels(v.parent)
+  code_part(v, span) === nothing ? BLOCK_LEVELS : RESULT_LEVELS
 end
 
 BLOCKS[RESULT] = ResultBlock

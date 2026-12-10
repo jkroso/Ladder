@@ -89,7 +89,7 @@
 @use "../window/showed_before" note_place!
 
 export OUTCOME_GAP, OUTCOME_LINES, OUTCOME_COLS, OUTCOME_NODE_W, OUTCOME_EDGE, MEMBERS, MEMBER_COLS,
-       MEMBER_INDENT, MEMBERS_LEAST, Outcome, Member, statements, window_names!, acts_on_window,
+       MEMBER_INDENT, MEMBERS_LEAST, Outcome, Member, statements, julia_lines, window_names!, acts_on_window,
        window_call, RUNNING_WINDOW, FRONT_WINDOW, acting_window, run_code, with_printed, code_ran!,
        written_in, clipped, Unset, Unlisted, NODE_LINKS, plainly_shown, field_pairs, members,
        find_members, has_members, brief_text, member_lines, unfolded, printed_rest, member_cols,
@@ -160,7 +160,9 @@ end
 """
 The first and last line of the code of the `julia` code block that line `i` is
 in, or nothing when the line isn't in one. The lines that open and close the
-block are in the block, and aren't code.
+block are in the block, and aren't code. A block whose lines are Julia code
+that runs where it is, like a `result` block that holds its code, is such a
+block too: see `block_julia`.
 """
 julia_code(b::Buffer, i::Int) = begin
   ks = kinds(b)
@@ -169,7 +171,22 @@ julia_code(b::Buffer, i::Int) = begin
   ks[i].kind in (Kind.fence, Kind.code) || return nothing
   s, t = codeblock(b, i)
   (t > s && ks[s].kind == Kind.fence && ks[s].level == 0 && ks[t].kind == Kind.fence && ks[t].level == 1) || return nothing
-  lowercase(ks[s].lang) in JULIA ? (s + 1, t - 1) : nothing
+  lang = lowercase(ks[s].lang)
+  lang in JULIA && return (s + 1, t - 1)
+  haskey(BLOCKS, lang) && in_latest(block_julia, BLOCKS[lang], view(b.lines, s+1:t-1)) !== nothing ? (s + 1, t - 1) : nothing
+end
+
+"""
+The lines `from` to `to` of `b`, which `julia_code` gave, as the code that
+runs. In a block like `result`, a line that's no code, like a line of
+settings, is empty.
+"""
+julia_lines(b::Buffer, from::Int, to::Int) = begin
+  lines = b.lines[from:to]
+  (b.view == :code || from < 2) && return lines
+  lang = lowercase(kinds(b)[from-1].lang)
+  (lang in JULIA || !haskey(BLOCKS, lang)) && return lines
+  something(in_latest(block_julia, BLOCKS[lang], lines), lines)
 end
 
 """
@@ -742,7 +759,7 @@ run_here!(e; step=false) = begin
     touch!(e)
     return true
   end
-  runs = [r .+ (from - 1) for r in statements(b.lines[from:to])]
+  runs = [r .+ (from - 1) for r in statements(julia_lines(b, from, to))]
   i = b.caret[1]
   if i < from || i > to
     # The line that opens or closes the block runs all of it, as far as the first piece that fails

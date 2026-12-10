@@ -7,7 +7,7 @@
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use "../base" exports...
 @use "../additions" add_command! each_frame!
-@use "../code/run_code" julia_code statements outcome!
+@use "../code/run_code" julia_code julia_lines statements outcome!
 @use "./profile" TRACES is_trace_json is_trace_file hotspots_table trace_summary format_trace_value layout_flame!
 @use "./logs" LOGS is_log_file logs_table logs_summary level_name format_log_time read_log_line
 @use "./julia_profile" LADDER_PROFILER start_ladder_profile! stop_ladder_profile! ladder_profile_active ladder_profile_elapsed
@@ -136,7 +136,7 @@ profile_expression!(e) = begin
     until = hi[2] == 0 && hi[1] > lo[1] ? hi[1] - 1 : hi[1]
     (lo[1]:until, c)
   else
-    runs = [r .+ (from - 1) for r in statements(b.lines[from:to])]
+    runs = [r .+ (from - 1) for r in statements(julia_lines(b, from, to))]
     i = b.caret[1]
     k = findfirst(r -> i in r, runs)
     k === nothing && (k = findlast(r -> last(r) < i, runs))

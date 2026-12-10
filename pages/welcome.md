@@ -705,6 +705,8 @@ A block can hold the code itself. That code runs with your page's code, so it ca
 l * h
 ```
 
+The lines of such a block are Julia code, as the lines of a `julia` block are. Put the caret in them, or click Code on the ladder beside the block. ⌘Return then runs the piece of code that the caret is in, and a box after it shows what it comes to.
+
 The first button beside a model makes it fill the window, where any scroll brings it nearer. A block that names a file has a second button, which goes to the file. A line like `aspect: 5:2` sets the shape of the model, as it does in a `view` block.
 
 The page [space-data-centres.md](space-data-centres.md) shows its satellite this way too, from the file `satellite.jl` beside it, with the Sun and the Earth round it.

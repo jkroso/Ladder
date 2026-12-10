@@ -24,7 +24,7 @@
 @use "../rich" exports...
 
 export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, block_make, block_insert,
-       block_is_code, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
+       block_is_code, block_julia, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
        block_names, block_names_version, block_names_whole, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_close!, evict_blocks!, close_blocks!,
@@ -103,6 +103,15 @@ block_is_whole(b::Buffer, lang::AbstractString, s::Int, t::Int) =
 
 "True when the block's lines are Julia code that participates in name completion"
 block_is_code(T) = false
+
+"""
+The lines `lines` of a block of type `T`, as Julia code that runs where it is,
+or nothing when they aren't such code. While the page shows the lines of such
+a block, they're Julia code as the lines of a `julia` block are: ⌘Return runs
+a piece and shows what it comes to. A line that's no code, like a line of
+settings, is left empty, so each line keeps its number.
+"""
+block_julia(T, lines) = nothing
 
 "True when the block is shown on foreign pages without trust"
 block_safe(T) = false

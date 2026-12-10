@@ -386,4 +386,59 @@ end
   @test any(i -> i[1] == "Result", K.INSERTS)
 end
 
+@testset "the lines of a block that holds its code are Julia code" begin
+  page = joinpath(dir, "code.md")
+  write(page, """
+  # Code
+
+  ```result
+  aspect: 2:1
+  double(x) = 2x
+  double(21)
+  ```
+
+  Words between.
+
+  ```result
+  shape.jl
+  ```
+  """)
+  OPEN, SET, DEFINE, CALL, FILE = 3, 4, 5, 6, 12
+  e = K.build_editor(page)
+  w = Window(e, size=(900px, 700px))
+  (; frames, shot) = drive(w)
+  K.focus(e)
+  frames(3)
+  b = e.buf
+  v, named = e.nodes[(:block, K.RESULT, page, 1)], e.nodes[(:block, K.RESULT, page, 2)]
+  @test isempty(v.fault) && v.value == 42
+  # A block that holds its code has two levels, its code and what the code comes to. A block that names a file has its text.
+  @test K.own_levels(v) && K.levels(v) == K.RESULT_LEVELS && K.level(v) == 2
+  @test K.short_name.(K.RESULT_LEVELS) == ("Code", "Graphics") && K.short_name.(K.levels(named)) == ("Text", "Graphics")
+  @test K.level(named) == 2
+  @test K.julia_code(b, DEFINE) == (SET, CALL) && K.julia_code(b, FILE) === nothing
+  # The level of its code puts the caret in its lines, and the top bar asks the block
+  K.level!(v, 1); frames()
+  @test b.caret == (SET, 0) && K.level(v) == 1 && K.level_part(e) === v && K.levels(e) == K.RESULT_LEVELS
+  @test K.julia_part(e, DEFINE) isa K.JuliaCode && K.leveled_block(e, DEFINE)[1] === v
+  # ⌘Return runs the piece that the caret is in, and shows what it comes to in a box. The line of settings is no piece.
+  K.move!(e, (CALL, 0), false); frames()
+  @test K.run_here!(e)
+  frames()
+  o = only(K.outcomes(e))
+  @test o.first == CALL && o.brief == "42" && !o.failed
+  K.move!(e, (OPEN, 0), false)
+  @test K.run_here!(e)
+  frames()
+  @test sort([x.first for x in K.outcomes(e)]) == [DEFINE, CALL] && !any(x -> x.failed, K.outcomes(e))
+  # A caret on the line that opens the block is on the block as a whole, which then shows what its code comes to
+  @test K.level(v) == 2
+  K.level!(v, 1); K.move!(e, (CALL, 0), false); frames()
+  shot("result-code-level.png")
+  # ⌘E goes between the code and what it comes to
+  @test K.level(v) == 1 && K.other_level(v) == 2
+  K.level!(v, 2); frames()
+  @test K.level(v) == 2 && b.caret == (OPEN, 0) && K.other_level(v) == 1
+end
+
 exit()
