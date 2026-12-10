@@ -387,7 +387,8 @@ picked(b::Buffer) = begin
   key = (b.version, b.caret, b.anchor, b.plain, b.reading)
   key == b.picked_for && return b.picked
   i, col = b.caret
-  run = rich(b) && col == 0 && alone(b, i) && i <= length(b.lines) ? part(b, i) : nothing
+  # A page that's drawn for paper has its caret on line 0, which is no line, so it's on no part
+  run = rich(b) && col == 0 && alone(b, i) && 1 <= i <= length(b.lines) ? part(b, i) : nothing
   b.picked_for = key
   b.picked = run !== nothing && run[1] == i ? run : nothing
 end

@@ -70,4 +70,16 @@ end
   @test !occursin("title: Kitchen", html)
 end
 
+@testset "a page with front matter goes onto paper, and the caret stays where it was" begin
+  again("---\ntitle: Kitchen\n---\n\n# Kitchen\n\nThe new bench goes in on Monday.")
+  e.buf.anchor = e.buf.caret = (7, 3); K.touch!(e); frames(2)
+  bytes = K.print_pdf(e)
+  @test String(bytes[1:5]) == "%PDF-" && length(bytes) > 1000
+  @test e.buf.caret == (7, 3) && e.buf.anchor == (7, 3)
+  # While a page is drawn for paper its caret is on no line, so it's on no part of the page
+  e.buf.anchor = e.buf.caret = (0, 0)
+  @test K.picked(e.buf) === nothing
+  e.buf.anchor = e.buf.caret = (7, 3)
+end
+
 close(w)
