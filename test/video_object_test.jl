@@ -247,6 +247,27 @@ end
   @test K.present_outcome(v) isa VideoPlayer && K.present_outcome(v[1s]) isa Still && K.present_outcome(2s) === nothing
 end
 
+@testset "a click on the video in the box of code that ran leaves the code and the box there" begin
+  v = block(1)
+  K.focus(e)
+  K.level!(v, 1); frames()
+  first_line = findfirst(l -> startswith(l, "Video((640px, 360px), axes=1s"), e.buf.lines)
+  K.move!(e, (first_line + 1, 0), false); frames()
+  @test K.level(v) == 1 && K.run_here!(e)
+  frames(); frames()
+  o = only(K.outcomes(e))
+  player = o.node.value
+  @test player isa VideoPlayer && !playing(player.source)
+  shot("video_in_box.png")
+  click(middle(rect(player))); frames()
+  # The video plays, the caret is where it was, and the page still shows the code and the box
+  @test playing(player.source) && e.buf.caret == (first_line + 1, 0) && !K.caretless(e.buf)
+  @test K.level(v) == 1 && only(K.outcomes(e)) === o && rect(player) !== nothing
+  pause!(player.source)
+  K.forget_outcomes!(e)
+  K.level!(v, 2); frames()
+end
+
 @testset "a page shows a frame as a picture" begin
   still = block(3).node.value
   @test still isa Still && size(still.frame) == (640px, 360px)

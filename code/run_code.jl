@@ -93,7 +93,7 @@ export OUTCOME_GAP, OUTCOME_LINES, OUTCOME_COLS, OUTCOME_NODE_W, OUTCOME_EDGE, M
        window_call, RUNNING_WINDOW, FRONT_WINDOW, acting_window, run_code, with_printed, code_ran!,
        written_in, clipped, Unset, Unlisted, NODE_LINKS, plainly_shown, field_pairs, members,
        find_members, has_members, brief_text, member_lines, unfolded, printed_rest, member_cols,
-       outcome_line, outcome_wide, outcomes, outcome!, SPIN_TURN, SPIN_FRAME, CodeRun, run_pieces!,
+       outcome_line, outcome_wide, outcomes, outcome_of, shown_by_caret, outcome!, SPIN_TURN, SPIN_FRAME, CodeRun, run_pieces!,
        run_piece, run_tick!, came_back!, run_here!, sum_code_at, run_sum_here!, in_its_sum,
        sheet_code_at, run_sheet_here!, in_its_row,
        sum_box_place, run_all!, bring_failed!, follow_outcomes!, forget_outcomes!, outcome_over,
@@ -556,6 +556,30 @@ outcome_wide(o::Outcome, cell) = cell * length(o.shown) + o.size * 0.8 + 20px
 
 "What the code of the page came to, for each piece of it that ran and hasn't changed since"
 outcomes(e) = get!(() -> Outcome[], e.nodes, (:outcomes, e.buf.path))::Vector{Outcome}
+
+"The outcome of the page of `e` whose box shows the node that `target` is, or is a part of, or nothing"
+outcome_of(e, target) = begin
+  list = get(e.nodes, (:outcomes, e.buf.path), nothing)
+  (list === nothing || isempty(list)) && return nothing
+  p = target
+  while p !== nothing && p !== e
+    k = findfirst(o -> o.node === p, list)
+    k === nothing || return list[k]
+    p = p.parent
+  end
+  nothing
+end
+
+"""
+True when line `i` of `b` is code of a block that shows what its lines make,
+like a `result` block. The page shows such lines only while the caret is in
+them, so the box of code that ran there is on the page only for that long.
+"""
+shown_by_caret(b::Buffer, i::Int) = begin
+  (b.view == :markdown && 1 <= i <= length(b.lines)) || return false
+  found = julia_code(b, i)
+  found !== nothing && found[1] > 1 && haskey(BLOCKS, lowercase(kinds(b)[found[1]-1].lang))
+end
 
 """
 Run the code on the lines `r` of the page, and show what it comes to after the

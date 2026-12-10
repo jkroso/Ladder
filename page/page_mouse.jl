@@ -10,6 +10,7 @@
 @use "../base" exports...
 @use "../blocks/math_view" exports...
 @use "../code/julia_levels" exports...
+@use "../code/run_code" outcome_of shown_by_caret
 @use "../blocks/schedule_view" exports...
 @use "./slides_view" exports...
 @use "../code/code_nav" exports...
@@ -410,10 +411,18 @@ takes takes the caret off the page, as Escape does, and so does one on a
 slide. A click on the text puts it back. The window keeps the block that took
 the press: while the page has no caret, the ladder in the top bar is about
 that block, when it has levels of its own.
+
+A press in the box of code that ran in the lines of a block like `result`
+leaves the caret in those lines, since the page shows them, and the box, only
+while the caret is there.
 """
 ontaken(e::Editor, target, ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},KeyPress{Keys.mouse_middle}}) = begin
   # A part of another page that this one shows has an editor and a caret of its own
   (editor(target) === e && in_live(e, target, ev.window.mouse)) || return nothing
+  # The box of code that ran in the lines of a block like `result` is on the page only while the caret is in those
+  # lines. So a press that a part in the box takes, like a click that plays a video, leaves the caret there.
+  o = outcome_of(e, target)
+  o !== nothing && shown_by_caret(e.buf, o.first) && return nothing
   k = findfirst(it -> it.content isa Live && holds(it.content.node, target), e.layout)
   state_of(e, TakenPart).node = k === nothing ? nothing : e.layout[k].content.node
   (k !== nothing && pick_part!(e, e.layout[k])) || clear_caret!(e)
