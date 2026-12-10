@@ -216,6 +216,7 @@ fi
 answer() { say '{"jsonrpc":"2.0","result":'"$2"',"id":"'"$1"'"}'; }
 update() { say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"'"$sid"'","update":'"$1"'}}'; }
 run() { printf '{"sessionUpdate":"%s","toolCallId":"call_2","name":"run_command","status":"%s","kind":"execute","title":"make paint","rawInput":{"CommandLine":"make paint","toolSummary":"Make the paint"}}' "$1" "$2"; }
+sum() { printf '{"sessionUpdate":"%s","toolCallId":"call_4","name":"call_mcp_tool","status":"%s","kind":"execute","title":"MCP Tool julia","rawInput":{"Arguments":{"code":"6 * 7"},"ServerName":"ladder","ToolName":"julia"}}' "$1" "$2"; }
 model=gemini-4-neon-low
 sid=""
 prompt=""
@@ -223,6 +224,10 @@ while IFS= read -r line; do
   printf '%s\n' "$line" >> "HEARD"
   id=$(printf '%s' "$line" | sed -n 's/.*"id":"\(ladder-[0-9]*\)".*/\1/p')
   case "$line" in
+  *'"id":"9"'*)
+    update "$(sum tool_call_update completed)"
+    update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"It is 42."}}'
+    answer "$prompt" '{"stopReason":"end_turn"}' ;;
   *'"optionId":"allow"'*)
     update "$(run tool_call_update completed)"
     update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"It ran."}}'
@@ -277,6 +282,10 @@ while IFS= read -r line; do
       update "$(run tool_call in_progress)"
       update "$(run tool_call_update pending)"
       say '{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"'"$sid"'","toolCall":'"$(run tool_call pending)"',"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":"7"}' ;;
+    *'do a sum'*)
+      update "$(sum tool_call in_progress)"
+      update "$(sum tool_call_update pending)"
+      say '{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"'"$sid"'","toolCall":'"$(sum tool_call pending)"',"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":"9"}' ;;
     *'make it taller'*)
       say '{"jsonrpc":"2.0","method":"_x.ai/mcp/init_progress","params":{"total":19,"connected":0,"sessionId":"grok-1"}}'
       say '{"jsonrpc":"2.0","method":"_x.ai/ask_user_question","params":{"sessionId":"grok-1"},"id":"g9"}'
@@ -1528,6 +1537,18 @@ try
     click((refuse.left + refuse.width / 2, refuse.top + refuse.height / 2))
     ok = until(() -> !s.busy)
     @test ok && any(l -> occursin("\"optionId\":\"deny\"", l), acp_lines()) && last(items()).text == "I left it." && items()[findlast(it -> it isa K.AgentStep, items())].state == :failed
+    # Antigravity reaches Ladder's tool through its own `call_mcp_tool`. The step shows the code, and Ladder allows it without asking you.
+    asked = count(it -> it isa K.AgentWants, items())
+    pane.field.buf.lines = ["Please do a sum"]
+    K.send_words!(pane)
+    ok = until(() -> !s.busy)
+    step = items()[findlast(it -> it isa K.AgentStep, items())]
+    @test ok && K.code_tool(step.tool) && step.words == "Running 6 * 7" && step.state == :done && last(items()).text == "It is 42."
+    @test count(it -> it isa K.AgentWants, items()) == asked && any(l -> occursin("\"id\":\"9\"", l) && occursin("\"optionId\":\"allow\"", l), acp_lines())
+    # A tool of another server shows the server's name and its own, and nothing allows it for you
+    given = K.JSONObject(["Arguments", "ServerName", "ToolName"], Any[K.JSONObject(["query"], Any["paint"]), "github", "search_issues"])
+    tool = K.acp_tool(K.JSONObject(["name", "rawInput"], Any["call_mcp_tool", given]))
+    @test K.tool_words(tool, K.acp_input(given)) == "Using github: search issues" && !K.code_tool(tool)
     # What you say while the agent works waits for it. Stop cancels the turn, and what waited never goes.
     pane.field.buf.lines = ["go slow"]
     K.send_words!(pane)

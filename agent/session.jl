@@ -978,21 +978,33 @@ one, which `tool_words` and `tool_icon` know. Antigravity gives the tool's
 name. Grok gives it in `_meta`, and as the step's first title, which a
 later update changes to words like "Execute `ls`". Grok reaches a tool of
 a tool server through its own tool `use_tool`, whose input names the tool.
+Antigravity does so through `call_mcp_tool`, whose input names the server
+too, and the two names together are written as Claude Code writes them.
 """
 acp_tool(u) = begin
   name = something(json_field(json_field(json_field(u, "_meta"), "x.ai/tool"), "name"), json_field(u, "name"), json_field(u, "title"), Some(nothing))
-  name == "use_tool" && (name = something(json_field(json_field(u, "rawInput"), "tool_name"), Some(name)))
+  input = json_field(u, "rawInput")
+  if name == "use_tool"
+    name = something(json_field(input, "tool_name"), Some(name))
+  elseif name == "call_mcp_tool"
+    server, tool = json_field(input, "ServerName"), json_field(input, "ToolName")
+    server isa String && tool isa String && (name = "mcp__$(server)__$tool")
+  end
   name isa String ? get(TOOL_NAMES, name, name) : "a tool"
 end
 
 """
 What the tool of a step was given, by the names that Claude Code gives them,
 which `tool_words` knows. `input` is the step's `rawInput`. For a tool that
-Grok reaches through `use_tool`, it's what that tool is given.
+Grok reaches through `use_tool`, or Antigravity through `call_mcp_tool`,
+it's what that tool is given.
 """
 acp_input(input) = begin
-  inner = json_field(input, "tool_input")
-  antigravity_input(json_field(input, "tool_name") isa String && inner !== nothing ? inner : input)
+  for (name, given) in (("tool_name", "tool_input"), ("ToolName", "Arguments"))
+    inner = json_field(input, given)
+    json_field(input, name) isa String && inner !== nothing && return antigravity_input(inner)
+  end
+  antigravity_input(input)
 end
 
 """
