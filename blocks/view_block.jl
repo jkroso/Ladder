@@ -281,6 +281,16 @@ view_fills(v::ViewBlock, e) = begin
   nothing
 end
 
+"""
+The buttons of the `view` block `v` beside its top right corner, under the
+ones that make it fill the window: those of the file that it shows, when the
+file shows itself in its own way. See `corner_buttons`.
+"""
+corner_buttons(v::ViewBlock) = begin
+  node = v.held || isempty(v.target) || isdir(v.target) || view_web(v) ? nothing : get(v.parts, :embed, (nothing, nothing))[2]
+  node === nothing ? () : Base.invokelatest(corner_buttons, node)
+end
+
 "`node`, or the empty room that the page keeps for it while it fills the window"
 in_page(e, node) = node isa SemanticUI && zoomed_node(e, node) ? held_room(e) : node
 
