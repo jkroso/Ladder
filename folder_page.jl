@@ -158,7 +158,7 @@ file_menu(path) = begin
   app = outside_app(path)
   outside = isempty(app) ? String[] : ["Open in $(app_name(app))"]
   undo = changed_in_git(path) ? ["Undo Changes"] : String[]
-  ["Open in New Window", outside..., "-", "Rename", "Duplicate", "-", "Copy Path", "Copy Link", "Show in Finder", "-", undo..., ignore_item(path), "Move to Trash"]
+  ["Open in New Window", outside..., "-", "Rename", "Duplicate", "-", "Copy Path", "Show in Finder", "-", undo..., ignore_item(path), "Move to Trash"]
 end
 
 """

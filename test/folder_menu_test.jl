@@ -258,7 +258,3 @@ end
   filter!(x -> x !== other, K.editors)
 end
 
-@testset "Copy Link copies a wiki link to the file" begin
-  @test K.wiki_link(joinpath(dir, "notes.md")) == "[[notes]]"
-  @test K.wiki_link(joinpath(dir, "plan.pdf")) == "[[plan.pdf]]"
-end

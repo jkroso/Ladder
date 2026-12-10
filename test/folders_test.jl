@@ -441,7 +441,7 @@ end
   @test chosen() == union(Set(["Gamma"]), span("Alpha", "Mail")) && length(chosen()) > 2
   @test !("Library" in chosen())
   # A right-click on one of them shows a menu for them all: each item that the menu of every one of them has,
-  # apart from the ones for one alone, like Rename. Files and folders are chosen, so Copy Link isn't there.
+  # apart from the ones for one alone, like Rename. Files and folders are chosen, so Add to Favourites isn't there.
   right_click(middle(row("Gamma")))
   @test menu().items == ["Open", "Open in New Window", "Duplicate", "Copy Path", "Show in Finder", "Ignore", "Move to Trash"]
   key(Keys.escape)
@@ -587,13 +587,13 @@ end
   chosen() = Set(basename.(v.chosen))
   a, b = made("m1.txt"), made("m2.txt")
   @test wait_until(() -> (v.read = 0.0; frames(1); joinpath(home, "m2.txt") in v.shown))
-  # Two files have Copy Link, two folders have Add to Favourites, and neither has what's for one alone
+  # Two folders have Add to Favourites, a file and a folder haven't, and none has what's for one alone
   f1, f2 = mkpath(joinpath(home, "F1")), mkpath(joinpath(home, "F2"))
   files, folders = K.several_menu([a, b]), K.several_menu([f1, f2])
-  @test "Copy Link" in files && "Duplicate" in files && !("Rename" in files) && last(files) == "Move to Trash"
-  @test "Add to Favourites" in folders && !any(in(K.FOR_ONE), folders) && !("Copy Link" in folders)
+  @test "Duplicate" in files && !("Rename" in files) && last(files) == "Move to Trash"
+  @test "Add to Favourites" in folders && !any(in(K.FOR_ONE), folders)
   both = K.several_menu([a, favs[1]])
-  @test !("Copy Link" in both) && !("Add to Favourites" in both) && "Copy Path" in both
+  @test !("Add to Favourites" in both) && "Copy Path" in both
   # A folder that's a favourite and one that isn't have neither Add to Favourites nor Remove from Favourites
   H.favourite!(f1)
   @test !any(i -> occursin("Favourites", i), K.several_menu([f1, f2]))
@@ -606,7 +606,7 @@ end
   click(middle(row("m1.txt")), Keys.cmd)
   click(middle(row("m2.txt")), Keys.cmd)
   right_click(middle(row("m2.txt")))
-  @test "Copy Link" in menu().items && !("Rename" in menu().items)
+  @test "Duplicate" in menu().items && !("Rename" in menu().items)
   choose("Duplicate")
   @test isfile(joinpath(home, "m1 copy.txt")) && isfile(joinpath(home, "m2 copy.txt"))
   key(Keys.escape)

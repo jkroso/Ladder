@@ -24,7 +24,7 @@
 @use "../folders/folder_table" FolderTable
 
 export FOLDER_MENU, copy_path, duplicate!, finish_rename!, new_folder!, new_terminal!, repath,
-       stop_rename!, wiki_link, NewlyMade, Renaming
+       stop_rename!, NewlyMade, Renaming
 
 # --- the menu of a file ---------------------------------------------------------------------
 #
@@ -33,7 +33,7 @@ export FOLDER_MENU, copy_path, duplicate!, finish_rename!, new_folder!, new_term
 # copies its path, shows it in the Finder or moves it to the Trash. A folder's
 # menu also makes a new page or a new folder in it, and opens it in a new
 # window. A file's menu also opens it in a new window or in the app that the
-# Mac uses for it, and copies a wiki link to it. A right-click under the files
+# Mac uses for it. A right-click under the files
 # shows the menu of the sidebar's own folder. It's a menu of macOS's own, so it
 # looks and works like the other menus on the Mac. A window that isn't on a
 # screen, like the one a test makes, gets a menu that Ladder draws.
@@ -73,7 +73,6 @@ file_act!(e, path, name, j=0; at=:sidebar) =
   name == "Rename" ? rename!(e, path; at) :
   name == "Duplicate" ? duplicate!(e, path) :
   name == "Copy Path" ? clipboard(path) :
-  name == "Copy Link" ? clipboard(wiki_link(path)) :
   name == "Show in Finder" ? show_in_finder(path) :
   name == "Add to Favourites" ? Folders.favourite!(path) :
   name == "Remove from Favourites" ? Folders.unfavourite!(path) :
@@ -181,13 +180,12 @@ end
 
 """
 Do what the item `name` of the menu of several files says to each of the
-files and folders at `paths`, as `several_menu` lists them. Copy Path and
-Copy Link copy all of them, a line for each, Show in Finder shows them all
-in one Finder window, and Undo Changes says how it went in one toast.
+files and folders at `paths`, as `several_menu` lists them. Copy Path
+copies all of them, a line for each, Show in Finder shows them all in one
+Finder window, and Undo Changes says how it went in one toast.
 """
 several_act!(e, paths, name) =
   name == "Copy Path" ? clipboard(join(paths, "\n")) :
-  name == "Copy Link" ? clipboard(join(wiki_link.(paths), "\n")) :
   name == "Show in Finder" ? show_in_finder(paths) :
   name == "Undo Changes" ? undo_changes!(e, paths) :
   (foreach(p -> file_act!(e, p, name), paths); nothing)
@@ -279,9 +277,6 @@ duplicate!(e, path) = begin
   list_files!(e)
   nothing
 end
-
-"The wiki link to the file at `path`, like [[Ideas]] for a page or [[plan.pdf]] for another file"
-wiki_link(path) = "[[" * (ismarkdown(path) ? title(path) : basename(path)) * "]]"
 
 "The text field that a file's new name is typed in"
 renamer(e) = node!(e, :renamer) do
