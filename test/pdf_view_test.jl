@@ -179,6 +179,17 @@ end
       @test e.buf.view == :text && K.level(e) == 2
       key(Keys.e, Keys.cmd)
       @test e.buf.view == :file && K.level(e) == 3
+
+      # G picks the signature, as its tooltip says, and leaves the pages panel shut
+      typed("g")
+      @test v.mode == :sign && v.tool == :signature && v.sidebar_open == false
+      # S picks a shape from any tab, and the next shape each time after that
+      typed("s")
+      @test v.mode == :annotate && v.tool == :rect
+      typed("s")
+      @test v.tool == :oval
+      typed("v")
+      @test v.mode == :view && v.tool == :select && v.toolbar_open == false
     end
 
     # -------------------------------------------------------------------------

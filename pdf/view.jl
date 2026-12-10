@@ -5787,10 +5787,10 @@ function _describe_tool_strip(v::PDFEditorView, pal; mode_override::Union{Nothin
       sym_tool(:freetext, "freetext", "Text Box  (T)"),
       sym_tool(:note, "note", "Sticky Note  (N)"),
       _vsep(pal),
-      sym_tool(:line, "line", "Line"),
-      sym_tool(:arrow, "arrow", "Arrow"),
-      sym_tool(:rect, "rect", "Rectangle"),
-      sym_tool(:oval, "oval", "Oval"),
+      sym_tool(:line, "line", "Line  (S)"),
+      sym_tool(:arrow, "arrow", "Arrow  (S)"),
+      sym_tool(:rect, "rect", "Rectangle  (S)"),
+      sym_tool(:oval, "oval", "Oval  (S)"),
       _vsep(pal),
       sym_tool(:ink, "ink", "Freehand Pen  (P)"),
       sym_tool(:eraser, "eraser", "Eraser  (E)"),
@@ -7061,24 +7061,19 @@ ontype(v::PDFEditorView, e::Typed) = begin
     set_tool!(v, :note; mode=:annotate)
     return handled
   elseif ch == "s"
-    if v.mode == :annotate
-      shapes = (:rect, :oval, :arrow, :line)
-      nxt = shapes[mod1(something(findfirst(==(v.tool), shapes), 0) + 1, length(shapes))]
-      set_tool!(v, nxt; mode=:annotate)
-    else
-      set_tool!(v, :signature; mode=:sign)
-    end
+    # The first S takes the rectangle, from any tab, and each S after it the next shape
+    shapes = (:rect, :oval, :arrow, :line)
+    nxt = shapes[mod1(something(findfirst(==(v.tool), shapes), 0) + 1, length(shapes))]
+    set_tool!(v, nxt; mode=:annotate)
+    return handled
+  elseif ch == "g"
+    set_tool!(v, :signature; mode=:sign)
     return handled
   elseif ch == "p"
     set_tool!(v, :ink; mode=:annotate)
     return handled
   elseif ch == "e"
     set_tool!(v, :eraser; mode=:annotate)
-    return handled
-  elseif ch == "g"
-    v.sidebar_open = !v.sidebar_open
-    v.sidebar_open && (v.sidebar_tab = :pages)
-    redraw_in!(v, 0)
     return handled
   end
   nothing

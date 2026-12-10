@@ -909,13 +909,13 @@ To make an image project, press ⌘⇧P and run New Image. To make one of a fold
 A PDF file opens in an editor of its own, where you fill in its form, mark it up, sign it and change its pages. Open [proposal.pdf](proposal.pdf) to try it. Four tabs at the top of the window choose the tools:
 
 - **Fill.** Click a field of the form and type. Tab and ⇧Tab go from field to field in the order that they're read, and Space ticks a box. On a form with no fields, Type (F) writes where you click. The tick, the cross, the dot and the Date (D) tools put a mark there. Detect Fields finds the blank lines and the boxes of the page that shows. Fill Profile writes your details into the fields that match them: see below.
-- **Annotate.** Highlight (H), Underline (U), Strikethrough (K), Text Box (T), Sticky Note (N), Line, Arrow, Rectangle, Oval, Pen (P) and Eraser (E). S goes from one shape to the next.
-- **Sign.** Signature, Stamp, Image and Date. Signatures… draws a signature, types one or takes a picture of one. The profile can keep it for the next form.
+- **Annotate.** Highlight (H), Underline (U), Strikethrough (K), Text Box (T), Sticky Note (N), Line, Arrow, Rectangle, Oval, Pen (P) and Eraser (E). S takes the rectangle from any tab, and each S after that takes the next shape.
+- **Sign.** Signature (G), Stamp, Image and Date. Signatures… draws a signature, types one or takes a picture of one. The profile can keep it for the next form.
 - **Edit.** Edit Text changes the PDF's own words where they are. Redact marks the parts to black out. A red button then takes the words and the pictures under the marks out of the file, for good.
 
 Select (V) chooses a mark, to move it or delete it. The Inspector, the button with sliders in the top bar, changes the colour, the line and the comment of the mark that's chosen.
 
-The pill at the top left says which page shows, like Pages 2/5. Click it, or press G, for a panel of the pages, with tabs for the contents and the notes. Drag a page to another place. Click a page, and hold ⌘ or ⇧ to choose more. The buttons at the foot of the panel turn them, take them out into a new file, or delete them. + Page adds a blank page or another PDF file. A PDF file that you drop on the editor goes in after the page that shows.
+The pill at the top left says which page shows, like Pages 2/5. Click it for a panel of the pages, with tabs for the contents and the notes. Drag a page to another place. Click a page, and hold ⌘ or ⇧ to choose more. The buttons at the foot of the panel turn them, take them out into a new file, or delete them. + Page adds a blank page or another PDF file. A PDF file that you drop on the editor goes in after the page that shows.
 
 The pill at the foot of the window has arrows for the pages, and the zoom. Its switch shows the pages as one long scroll, one at a time, or two side by side. ← and → turn the pages. ⌘+ and ⌘- zoom, ⌘0 fits the page's width to the window, and ⌘1 shows its real size. ⌘F finds words, and ⌘G goes to the next place that has them.
 
