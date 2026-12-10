@@ -37,8 +37,9 @@
 # While the mouse is over the block, buttons show beside its top right
 # corner. The first makes the sheet fill the window, where a pinch, or a
 # scroll with ⌘ held, makes it bigger and a drag moves it. The second goes to
-# the design's file, which shows SolidCraft's editor. The third lets the block
-# be wider than the page's text.
+# the design's file at its drawing, with the same sheet in the whole window:
+# the tag Model in the ladder shows the design in SolidCraft's editor. The
+# third lets the block be wider than the page's text.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
@@ -51,8 +52,11 @@
 @use "../window/fill_view" exports...
 @use "./live_view" exports...
 @use "./view_block" exports...
+@use "../files/file_view" top_way!
+@use "../files/long_file" file_about
+@use "../cad/design_view" drawing_page
 
-export SHOPDRAWING, ShopDrawingView, SheetArea, drawing_sheet, drawing_part, drawing_html
+export SHOPDRAWING, ShopDrawingView, SheetArea, drawing_sheet, drawing_part, drawing_html, SheetsShown
 
 const SHOPDRAWING = "shopdrawing"
 
@@ -121,8 +125,9 @@ that the page's numbers give the design's parameters. A sheet is drawn again
 when any of them changes.
 """
 wanted(v::ShopDrawingView, e) = begin
-  sums = design_sums(e)
-  given = isempty(sums) ? Dict{String,String}() : Models.changes(design_params(v), sums)
+  # The design's own page gives it no numbers
+  sums = e.buf.path == v.target ? nothing : design_sums(e)
+  given = sums === nothing || isempty(sums) ? Dict{String,String}() : Models.changes(design_params(v), sums)
   (v.target, mtime(v.target), v.drawing, v.sheet, given)
 end
 
@@ -297,8 +302,60 @@ end
 own_button(::ShopDrawingView) = true
 cursor(::ShopDrawingView) = :arrow
 
-# The block's second button goes to the design's file, which shows SolidCraft's editor. ⌘⌥← comes back.
-go_view!(v::ShopDrawingView) = (isfile(v.target) && show_path!(top_editor(editor(v)), v.target); handled)
+# The block's second button goes to the design's file at its drawing, with the sheet that the block shows. ⌘⌥← comes back.
+go_view!(v::ShopDrawingView) = begin
+  isfile(v.target) || return handled
+  e = top_editor(editor(v))
+  top_way!(e, :drawing, v.target)
+  state_of(e, SheetsShown).of[v.target] = (v.drawing, v.sheet)
+  show_path!(e, v.target)
+  handled
+end
+
+go_tip(::ShopDrawingView, target) = "Go to the drawing in " * view_name(target)
+
+# --- the page of a design at its drawing -------------------------------------------------------
+#
+# A design's file holds its drawings as well as the design. Its page shows
+# the design in SolidCraft's editor, or a sheet of its drawing: they're the
+# tags Model and Drawing of the file's highest level in the ladder. The sheet
+# covers the page's whole space, as a picture does on its own page.
+
+"What a window keeps of the drawing and the sheet that the page of each design shows: what the `shopdrawing` block that last went there named"
+@def mutable struct SheetsShown
+  of::Dict{String,Tuple{String,String}} = Dict{String,Tuple{String,String}}()
+end
+
+"""
+What covers the page of the design at `path` at its drawing: the sheet fills
+the page's space, and a pinch, or a scroll with ⌘ held, makes it bigger and a
+drag moves it, as on a picture's own page. It's the sheet that the
+`shopdrawing` block that went to the file named, or the first sheet of the
+design's first drawing. Until SolidCraft has drawn it, the page says so.
+"""
+drawing_page(e, path) = begin
+  s = node!(() -> ShopDrawingView(target=path), e, (:drawing_sheet, path))
+  s.drawing, s.sheet = get(state_of(e, SheetsShown).of, path, ("", ""))
+  keep_up!(s, e)
+  j = s.made
+  if sheet_of(s) === nothing
+    words = j === nothing ? "SolidCraft is drawing $(basename(path))…" : j.problem
+    return Column(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center, block_note(words))
+  end
+  z = node!(() -> ZoomView(bare=true), e, (:drawing_zoom, path))
+  what = (:drawn, s)
+  same_what(z.what, what) || ((z.what, z.path, z.zoom, z.fits, z.grab) = (what, path, 0.0, true, nothing))
+  # The top bar says which sheet it is, as it says how big a picture is. SolidCraft draws the sheet from the file, so a change
+  # to the design that the editor hasn't saved isn't in it.
+  o = page_object(e)
+  unsaved = o !== nothing && page_edited(e, o) ? "Changes to the model that aren't saved aren't in the drawing  ·  " : ""
+  e.buf.about = unsaved * sheet_about(j) * "  ·  " * file_about(path)
+  z
+end
+
+"What the top bar says of the sheet of the `Drawings.Job` `j` that a design's page shows"
+sheet_about(j) = !j.own ? "SolidCraft's standard views: the design has no drawing" :
+  length(j.sheets) > 1 ? "$(j.name), one of $(length(j.sheets)) sheets" : j.name
 
 "The `shopdrawing` block as HTML: its sheet as SVG, drawn in the colour of the text round it, or a link to the design"
 drawing_html(e, v::ShopDrawingView) = begin

@@ -770,6 +770,7 @@ In the editor, the design fills the window. A toolbar is at the top, a browser i
 - **The history.** Each step of the design is there, in order. Two clicks on a step open its form, so that you can change its lengths.
 - **Colours.** A body shows the colour that it has in SolidCraft: its own, or the colour of its material.
 - **Saving.** ⌘Z takes back the last change, and ⇧⌘Z does it again. ⌘S writes the file. Until then, a change isn't in the file. So a window asks before it closes with changes that aren't saved.
+- **The drawing.** The file holds the design's drawing too. The ladder at the right end of the toolbar has two tags for the file: Model, which is this editor, and Drawing, which shows the sheet of the drawing in the whole window. ⌘⌥E goes from one to the other. SolidCraft draws the sheet from the file, so save a change to see it in the drawing.
 
 ### Shop drawings
 
@@ -792,7 +793,7 @@ view: Front, Above Front
 - `view: Front` shows one view. A view's name is what SolidCraft calls it in the drawing.
 - `drawing: Welds` chooses one of a design's drawings by its name, when the design has more than one.
 
-Move the mouse over the block for the buttons beside its top right corner. The first makes the sheet fill the window. There, pinch or scroll with ⌘ held to make it bigger, and drag to move it. The lines stay sharp at any size. The second button goes to the design's file.
+Move the mouse over the block for the buttons beside its top right corner. The first makes the sheet fill the window. There, pinch or scroll with ⌘ held to make it bigger, and drag to move it. The lines stay sharp at any size. The second button goes to the design's file, which shows the same sheet. There, the tag Model in the ladder at the top right shows the design in its editor, and Drawing shows the sheet again.
 
 You make a drawing in SolidCraft: its views, its dimensions and its notes. A design with no drawing shows SolidCraft's standard views of it on an A3 sheet: front, top, right and one from a corner. Nothing is written in the file for that.
 

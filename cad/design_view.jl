@@ -44,7 +44,7 @@
 @use "../agent/window" WINDOW_ROUND agent_shows page_card_round
 @use "../code/levels_view" page_levels
 
-export DesignFile, design_part, DesignField, FIELD_PAD, FIELD_ROOM, FIELD_BOX_COLS, follow_page!,
+export DesignFile, design_part, drawing_page, DesignField, FIELD_PAD, FIELD_ROOM, FIELD_BOX_COLS, follow_page!,
        field_outcome!, box_room, FIELD_H, field_key, SHEET_OPEN, mend!, sheet_key, leave_design!,
        designs, unsaved_designs, close_designs!, closes!, CloseAsk, close_now!, save_and_close!, watch_close!,
        FieldStyle, CloseAnyway
@@ -507,10 +507,21 @@ Designs.wants(s::DesignSheet) = begin
   num(name + code + chip + 7SHEET_X + 3px)
 end
 
-page_view(e, o::DesignFile) = design_part(e, string(o.path))
+"""
+What covers the page of the SolidCraft design at `path` with the sheet of its
+drawing, in the window of `e`. blocks/shop_drawing.jl gives it its method.
+"""
+function drawing_page end
+
+# The page of a design shows the design in its editor, or the sheet of its drawing: they're the two ways of the file's highest
+# level, Model and Drawing, in the ladder. The editor has the file's path in its toolbar. The sheet has the top bar over it.
+page_view(e, o::DesignFile) = (path = string(o.path); top_way(e, path) == :drawing ? drawing_page(e, path) : design_part(e, path))
+# A design's file has its bytes under the design, as a file of bytes that an extension shows has: see `file_views`
+has_file_view(::DesignFile) = true
+file_view_label(::DesignFile) = "the design"
 page_fills(e, ::DesignFile) = true
 page_covers(e, ::DesignFile) = true
-crumb_in_page(e, ::DesignFile) = true
+crumb_in_page(e, o::DesignFile) = top_way(e, string(o.path)) != :drawing
 page_edited(e, o::DesignFile) = (v = get(e.nodes, (:design, string(o.path)), nothing); v isa Designs.DesignView && Designs.edited(v))
 
 # The design goes up to the top of the window, in the place of the top bar's middle. So its toolbar has the

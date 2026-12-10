@@ -57,7 +57,7 @@ export ZOOM_EDGE, BAR_ROOM, MODEL_FOOT, MOST_ZOOM, PAGE_COMMANDS, ZoomView, Zoom
        lay_diagram!, subject_size, zoom_edge, bar_room, view_middle, reframe!, fit_now!, zoom_by!,
        zoom_ink, pdf_ink, picture_spot, let_go!, zoom_key!, FillState, zoom_view, pinch_open,
        video_wide, fill_what, fill_wide, zoomed_node, held_room, square_button, filled, wide_button, close_fills!,
-       drawn_size, draw_at, fill_buttons, cornered
+       drawn_size, draw_at, go_tip, fill_buttons, cornered
 
 const ZOOM_EDGE = 24.0   # px of room round a picture that fits the window
 const BAR_ROOM = 64px    # the bottom of the window, where the bar of buttons is
@@ -118,6 +118,9 @@ end
 
 # Anything that draws itself at any size can fill the window as `(:drawn, thing)`, with the buttons, the pinch
 # and the drag of a picture: a sheet of a SolidCraft drawing does. It says how big it is, and draws itself.
+
+"What the tooltip of the button that goes to the file `target` of the block `owner` says"
+go_tip(owner, target) = "Go to " * view_name(target)
 
 """
 How wide and how tall `thing` is at its own size, in px, when it fills the
@@ -414,7 +417,7 @@ draw(ctx, size, ui::ConcreteRect, b::FillButton) = (b.rect = (ui.left, ui.top, u
 onmouse(b::FillButton, ev::MouseMove) = begin
   b.quiet && return handled
   what = button_what(b)
-  tip = what[1] == :go ? "Go to " * view_name(what[2]) : what[1] in (:node, :block) ? "Fill the window" : "Fill the window  pinch"
+  tip = what[1] == :go ? go_tip(b.parent.parent, what[2]) : what[1] in (:node, :block) ? "Fill the window" : "Fill the window  pinch"
   # The tooltip of one of two buttons goes beside it, so that it doesn't cover the other button
   alone = buttons_tall(b.parent) == FILL_SIDE && cornered(editor(b)) !== b.parent
   show_tooltip!(ev.window, tip_label(tip), b.rect..., placement=alone ? :bottom : :right, gap=6px)

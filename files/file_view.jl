@@ -23,7 +23,7 @@
 export MOST_ZIP, zipped, MOST_COLUMNS, FileTable, tabled, tableview, tablerow, PAGE_ZOOM,
        PAGE_HEIGHT, FilePage, room, filepage, pageview, pager, FILE_ICONS, framed, file_has_view,
        file_custom_label, peek, MOST_LINE, MOST_HEX, MOST_BITS, viewed, shown_line, text_look, too_long,
-       file_views, BYTE_VIEWS, TOP_WAYS, TRACE_JSON_TOP_WAYS, LOG_TOP_WAYS, TopWays, top_ways, top_ways_for,
+       file_views, BYTE_VIEWS, TOP_WAYS, TRACE_JSON_TOP_WAYS, LOG_TOP_WAYS, DESIGN_TOP_WAYS, design_file, TopWays, top_ways, top_ways_for,
        default_top_way, top_way, top_way!, shown_way, trace_page, log_page, hexlines, byte_lines, byte_line,
        hex_about, bitlines, bits_about, hex!, preview, scrolled, kept!, text!, bytes, solid_wait, db_tabled
 
@@ -584,8 +584,16 @@ const TOP_WAYS = (:tree, :table, :chart)
 const TRACE_JSON_TOP_WAYS = (:trace, :tree, :table, :chart)
 const LOG_TOP_WAYS = (:logs, :table, :chart, :tree)
 
-top_ways_for(path::AbstractString) = is_log_file(path) ? LOG_TOP_WAYS : is_trace_json(path) ? TRACE_JSON_TOP_WAYS : TOP_WAYS
-default_top_way(path::AbstractString) = is_log_file(path) ? :logs : is_trace_json(path) ? :trace : lowercase(splitext(path)[2]) in TREES ? :tree : :table
+# A SolidCraft design shows in two ways: the design itself in its editor, and the sheet of its drawing. A drawing is
+# in the same file as the design, so it's a way of the file's highest level, beside the design.
+"The ways that a SolidCraft design's file shows in, in the order of their tags in the ladder: see `drawing_page`"
+const DESIGN_TOP_WAYS = (:model, :drawing)
+
+"True when the file at `path` is a SolidCraft design"
+design_file(path::AbstractString) = lowercase(splitext(path)[2]) in DESIGNS
+
+top_ways_for(path::AbstractString) = design_file(path) ? DESIGN_TOP_WAYS : is_log_file(path) ? LOG_TOP_WAYS : is_trace_json(path) ? TRACE_JSON_TOP_WAYS : TOP_WAYS
+default_top_way(path::AbstractString) = design_file(path) ? :model : is_log_file(path) ? :logs : is_trace_json(path) ? :trace : lowercase(splitext(path)[2]) in TREES ? :tree : :table
 
 "What a window keeps of the way that each file's highest level last showed in: see `top_way`"
 mutable struct TopWays

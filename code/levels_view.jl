@@ -219,6 +219,8 @@ const JSON_WAYS = ("the tree of the file's values", "the file's values as a tabl
 const TABLE_WAYS = ("the file's rows as a tree", "the file's table", "the file's table as a chart")
 const TRACE_JSON_WAYS = ("the trace flamegraph", "the tree of the file's values", "the file's values as a table", "the file's values as a chart")
 const LOG_WAYS = ("the log explorer", "the log's rows as a table", "the log's rows as a chart", "the log's rows as a tree")
+# The ways that a SolidCraft design's page shows, in the order of `DESIGN_TOP_WAYS`: the design in its editor, and its drawing
+const DESIGN_WAYS = ("the design's model", "the sheet of the design's drawing")
 const GRAPHICS = "the graphics that the text makes"
 # A page that's no file of its own shows as graphics, and only the part under its caret goes down to its text: see `caret_level`
 const PAGE_LEVELS = ("the text of the part with the caret", GRAPHICS)
@@ -525,6 +527,7 @@ ways(d::Document, i::Int) = begin
   page_shows(e) || return ()
   i == 1 && (md_file(b) || email_file(b) || :bits in file_views(b)) && return BYTE_WAYS
   email_file(b) && return i == 3 && email_html(e) ? EMAIL_WAYS : ()
+  i > 1 && design_file(b.path) && i == length(levels(d)) && return DESIGN_WAYS
   i > 1 && top_ways(b) && i == length(levels(d)) &&
     return log_page(b) ? LOG_WAYS : is_trace_json(b.path) ? TRACE_JSON_WAYS : json_page(b) ? JSON_WAYS : TABLE_WAYS
   ()

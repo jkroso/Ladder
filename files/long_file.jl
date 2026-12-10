@@ -336,6 +336,14 @@ file_zoom(e) = begin
   v
 end
 
+"The view that covers the page of a SolidCraft design that shows its drawing, or nothing: see `drawing_page`. The keys of a picture's size change the sheet's."
+sheet_zoom(e) = begin
+  b = e.buf
+  (design_file(b.path) && top_way(e) == :drawing) || return nothing
+  z = get(e.nodes, (:drawing_zoom, b.path), nothing)
+  z isa ZoomView && z.what !== nothing ? z : nothing
+end
+
 "The player that covers the page's space with the video in the file that shows, or nothing if the page shows no video"
 video_part(e) = begin
   b = e.buf
@@ -356,6 +364,7 @@ picture.
 """
 file_key!(e, K, w, command) = begin
   v = file_zoom(e)
+  v === nothing && (v = sheet_zoom(e))
   if v !== nothing
     command == :bigger && return zoom_by!(v, ZOOM_STEP, view_middle(v)...)
     command == :smaller && return zoom_by!(v, 1 / ZOOM_STEP, view_middle(v)...)
