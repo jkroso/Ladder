@@ -15,6 +15,7 @@
 @use Colors: @colorant_str
 @use Skia
 @use "./drive" drive
+@use "../cad/sheet_editor" => Sheets
 
 K.SETTINGS_FILE[] = joinpath(mktempdir(), "settings")
 
@@ -251,35 +252,35 @@ else
     # The file has its bytes under the design, and the design shows in two ways: its model and its drawing. The drawing shows.
     @test K.levels(e) == ("the file's bytes", "the design") && K.level(e) == 2
     @test K.tag_names(e, 2) == ("Model", "Drawing") && K.way(e, 2) == 2
-    # The sheet has the top bar over it, with the ladder in it
-    @test !K.crumb_in_page(e) && !isempty(K.mode_part(e))
+    # The design's editor shows its drawing, with the file's path and the ladder in its toolbar
+    @test K.crumb_in_page(e)
     t = time()
-    while !haskey(e.nodes, (:drawing_zoom, design)) && time() - t < 120
+    shown() = (v = get(e.nodes, (:design, design), nothing); v !== nothing && (s = Sheets.sheets(v); s.marks !== nothing && !s.reading && s.zoom > 0))
+    while !shown() && time() - t < 120
       D.frames(1)
       sleep(0.01)
     end
     D.frames()
-    z = e.nodes[(:drawing_zoom, design)]
-    sheet = e.nodes[(:drawing_sheet, design)]
+    v = e.nodes[(:design, design)]
+    s = Sheets.sheets(v)
+    @test v.sheet
     # It's the whole sheet, though the block showed one view, and it fits the page
-    @test z.bare && z.what == (:drawn, sheet) && z.zoom > 0
-    @test K.drawing_part(sheet).box == (0.0, 0.0, 420.0, 297.0)
-    @test startswith(e.buf.about, "Sheet 1  ·  ")
+    @test s.marks.size == (420.0, 297.0) && Sheets.sheet_name(s) == "Sheet 1"
     D.shot("drawing_of_file")
     # ⌘+ makes the sheet bigger, and ⌘0 fits it to the page again
-    fit = z.zoom
+    fit = s.zoom
     K.file_key!(e, nothing, w, :bigger)
-    @test z.zoom > fit
+    @test s.zoom > fit
     K.file_key!(e, nothing, w, :usual_size)
-    @test z.zoom ≈ fit
+    @test s.zoom ≈ fit
     # The tag Model shows the design in its editor, which has the file's path and the ladder in its toolbar
     K.way!(e, 2, 1)
     @test K.top_way(e) == :model && K.crumb_in_page(e) && K.way(e, 2) == 1
-    @test nameof(typeof(K.page_view(e, K.page_object(e)))) == :DesignView
+    @test K.page_view(e, K.page_object(e)) === v && !v.sheet
     # The file's own page opens at the model until a block goes to its drawing
     @test K.top_way(K.build_editor(page), design) == :model
     K.close_designs!(e)
-    foreach(K.block_close!, [one, sheet])
+    K.block_close!(one)
     @test isempty(Engines.RUNNING)
   end
 

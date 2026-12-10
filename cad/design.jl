@@ -139,6 +139,9 @@ end
 "True while the program still works on something that was asked"
 busy(m::Model) = m.engine !== nothing && Engines.busy(m.engine) > 0
 
+"How many requests to the program wait for their answers to be taken"
+requests(m::Model) = m.engine === nothing ? 0 : Engines.busy(m.engine)
+
 "True when the program has stopped by itself"
 stopped(m::Model) = m.engine !== nothing && !isempty(m.engine.stopped)
 

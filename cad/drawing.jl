@@ -405,6 +405,75 @@ picture(s::Sheet, p::Part, wide::Int, high::Int, ink::Colorant) = begin
   end
 end
 
+# --- the lines under the mouse -----------------------------------------------------------
+
+"""
+The mark of the group `g` of the sheet `s` that's a line within `reach` mm of
+the point `(x, y)`, in mm from the sheet's top left corner: its number in the
+group, or nothing. Of several, it's the one that's nearest.
+"""
+near_mark(s::Sheet, g::Int, x, y, reach) = begin
+  ready!(s)
+  paint = Skia.sk_paint_new()
+  Skia.sk_paint_set_style(paint, Skia.sk_paint_style_t(1))
+  Skia.sk_paint_set_stroke_cap(paint, Skia.SK_STROKE_CAP_ROUND)
+  best, nearest = nothing, Inf
+  try
+    for (k, (m, p)) in enumerate(zip(s.groups[g].marks, s.made[g]))
+      (m isa Mark && m.wide > 0 && p != C_NULL) || continue
+      r = Ref(Skia.sk_rect_t(0f0, 0f0, 0f0, 0f0))
+      Skia.sk_path_get_bounds(Ptr{Skia.sk_path_t}(p), r)
+      b = r[]
+      (b.left - reach <= x <= b.right + reach && b.top - reach <= y <= b.bottom + reach) || continue
+      # The nearest of those that the point is in, when each is drawn as wide as `reach` on each side, then half that, and so on
+      for wide in (2reach, reach, reach / 2, reach / 4)
+        Skia.sk_paint_set_stroke_width(paint, Float32(wide))
+        out = Skia.sk_path_new()
+        inside = Skia.sk_paint_get_fill_path(paint, Ptr{Skia.sk_path_t}(p), out, C_NULL, 1f0) && Skia.sk_path_contains(out, Float32(x), Float32(y))
+        Skia.sk_path_delete(out)
+        inside || break
+        wide / 2 < nearest && ((best, nearest) = (k, wide / 2))
+      end
+    end
+  finally
+    Skia.sk_paint_delete(paint)
+  end
+  best
+end
+
+"""
+Draw the marks `which` of the sheet `s`, each `(group, mark)`, on the canvas
+`ctx` as `paint!` draws the sheet in the box `to`, in `ink` and `more` px
+wider, so that they stand out over the sheet.
+"""
+paint_marks!(ctx, s::Sheet, which, to, ink::Colorant; more=2.0) = begin
+  ready!(s)
+  isempty(which) && return nothing
+  k = Float64(to[3]) / s.size[1]
+  paint = Skia.sk_paint_new()
+  Skia.sk_paint_set_antialias(paint, true)
+  Skia.sk_paint_set_stroke_cap(paint, Skia.SK_STROKE_CAP_ROUND)
+  Skia.sk_paint_set_stroke_join(paint, Skia.sk_stroke_join_t(1))
+  Skia.sk_paint_set_color(paint, sk_color(convert(RGBA{Float64}, ink)))
+  Skia.sk_canvas_save(ctx)
+  try
+    Skia.sk_canvas_translate(ctx, Float32(to[1]), Float32(to[2]))
+    Skia.sk_canvas_scale(ctx, Float32(k), Float32(k))
+    for (g, i) in which
+      (1 <= g <= length(s.groups) && 1 <= i <= length(s.groups[g].marks)) || continue
+      m, p = s.groups[g].marks[i], s.made[g][i]
+      (m isa Mark && p != C_NULL) || continue
+      Skia.sk_paint_set_style(paint, Skia.sk_paint_style_t(m.wide > 0 ? 1 : 0))
+      m.wide > 0 && Skia.sk_paint_set_stroke_width(paint, Float32(m.wide + more / k))
+      Skia.sk_canvas_draw_path(ctx, Ptr{Skia.sk_path_t}(p), paint)
+    end
+  finally
+    Skia.sk_canvas_restore(ctx)
+    Skia.sk_paint_delete(paint)
+  end
+  nothing
+end
+
 # --- a sheet as SVG ---------------------------------------------------------------------------
 
 "A number as SVG writes it, to a thousandth of a mm"
@@ -484,6 +553,22 @@ object_of(id::AbstractString) = begin
     n > typemax(UInt64) && return ""
   end
   string(n)
+end
+
+"""
+SolidCraft's name for the thing whose number the SVG of a sheet writes as
+`object`: the 13 letters of `DIGITS` that `object_of` reads. "" for a number
+that's none.
+"""
+id_of(object::AbstractString) = begin
+  n = tryparse(UInt128, object)
+  n === nothing && return ""
+  out = Char[]
+  while n > 0
+    push!(out, DIGITS[Int(n % 32) + 1])
+    n ÷= 32
+  end
+  lpad(String(reverse(out)), 13, '0')
 end
 
 """

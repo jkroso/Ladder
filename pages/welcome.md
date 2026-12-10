@@ -770,7 +770,7 @@ In the editor, the design fills the window. A toolbar is at the top, a browser i
 - **The history.** Each step of the design is there, in order. Two clicks on a step open its form, so that you can change its lengths.
 - **Colours.** A body shows the colour that it has in SolidCraft: its own, or the colour of its material.
 - **Saving.** ⌘Z takes back the last change, and ⇧⌘Z does it again. ⌘S writes the file. Until then, a change isn't in the file. So a window asks before it closes with changes that aren't saved.
-- **The drawing.** The file holds the design's drawing too. The ladder at the right end of the toolbar has two tags for the file: Model, which is this editor, and Drawing, which shows the sheet of the drawing in the whole window. ⌘⌥E goes from one to the other. SolidCraft draws the sheet from the file, so save a change to see it in the drawing.
+- **The drawing.** The file holds the design's drawing too. The ladder at the right end of the toolbar has two tags for the file: Model, which shows the design, and Drawing, which shows its drawing in the same editor. ⌘⌥E goes from one to the other. A change to the design shows in the drawing at once. See *Changing a drawing* below.
 
 ### Shop drawings
 
@@ -793,9 +793,27 @@ view: Front, Above Front
 - `view: Front` shows one view. A view's name is what SolidCraft calls it in the drawing.
 - `drawing: Welds` chooses one of a design's drawings by its name, when the design has more than one.
 
-Move the mouse over the block for the buttons beside its top right corner. The first makes the sheet fill the window. There, pinch or scroll with ⌘ held to make it bigger, and drag to move it. The lines stay sharp at any size. The second button goes to the design's file, which shows the same sheet. There, the tag Model in the ladder at the top right shows the design in its editor, and Drawing shows the sheet again.
+Move the mouse over the block for the buttons beside its top right corner. The first makes the sheet fill the window. There, pinch or scroll with ⌘ held to make it bigger, and drag to move it. The lines stay sharp at any size. The second button goes to the design's file, at the same sheet of its drawing, where you can change it. There, the tag Model in the ladder at the top right shows the design, and Drawing shows the drawing again.
 
-You make a drawing in SolidCraft: its views, its dimensions and its notes. A design with no drawing shows SolidCraft's standard views of it on an A3 sheet: front, top, right and one from a corner. Nothing is written in the file for that.
+A design with no drawing shows SolidCraft's standard views of it on an A3 sheet in the block: front, top, right and one from a corner. Nothing is written in the file for that.
+
+### Changing a drawing
+
+The tag Drawing of a design's file shows its drawing in an editor that does what SolidCraft's Drawing workspace does. Its toolbar has four tabs:
+
+- **Layout.** Base, projected, section, detail, broken, auxiliary and flat pattern views. Move or copy views to another sheet, and put a picture on a sheet.
+- **Annotate.** Dimensions, the design's own dimensions, hole callouts, GD&T frames and datums, notes, notes with a leader line, centre marks, centre lines and symbols.
+- **Parts & Tables.** A parts list and a revision table.
+- **Review.** Update and check the drawing, add and issue revisions, and put revision tags on a sheet. Export a PDF, SVG, PNG or DXF file, or print. Add sheets, apply a template, and change the drawing's settings.
+
+A tool's form opens at the right and says what to click next. In the drawing:
+
+- A click selects a thing, and a drag moves it. ⇧ keeps a drag straight. The arrow keys move what's selected 1 mm, or 10 mm with ⇧.
+- Two clicks on a thing open its settings, and the right button gives its menu. Delete takes away what's selected.
+- The browser at the left lists the sheets and what's on them. The bar at the bottom chooses the sheet and its size.
+- B, P, D and N start the Base View, Projected, Dimension and Note tools. Esc ends a tool.
+
+⌘Z takes back a change. ⌘S writes the drawing in the design's file, with the design.
 
 ### STEP and IGES files
 

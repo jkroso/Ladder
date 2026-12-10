@@ -44,7 +44,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border px Box Stack Column Row Text width height GrowType Alignment radius ConcreteRect SemanticUI describe draw rect handled cursor redraw_in! Pinch onpinch
+@use "github.com/jkroso/UI.jl" padding background border px Box Stack Column Row Text width height GrowType Alignment radius ConcreteRect SemanticUI describe draw rect handled cursor redraw_in! Pinch onpinch window_of
 @use "../cad/drawing" => Drawings
 @use "../cad/design" => Models
 @use "../html" escape
@@ -53,8 +53,12 @@
 @use "./live_view" exports...
 @use "./view_block" exports...
 @use "../files/file_view" top_way!
-@use "../files/long_file" file_about
-@use "../cad/design_view" drawing_page
+@use "../files/long_file" file_about sheet_size_key!
+@use "../cad/design_view" drawing_page design_part
+@use "../cad/view" => Designs
+@use "../cad/sheet_editor" => SheetEditor
+@use "../page/printing" print_panel!
+@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 
 export SHOPDRAWING, ShopDrawingView, SheetArea, drawing_sheet, drawing_part, drawing_html, SheetsShown
 
@@ -317,45 +321,72 @@ go_tip(::ShopDrawingView, target) = "Go to the drawing in " * view_name(target)
 # --- the page of a design at its drawing -------------------------------------------------------
 #
 # A design's file holds its drawings as well as the design. Its page shows
-# the design in SolidCraft's editor, or a sheet of its drawing: they're the
-# tags Model and Drawing of the file's highest level in the ladder. The sheet
-# covers the page's whole space, as a picture does on its own page.
+# the design in SolidCraft's editor, or its drawing in the same editor, which
+# edits the drawing as SolidCraft's Drawing workspace does: see
+# cad/sheet_editor.jl. They're the tags Model and Drawing of the file's
+# highest level in the ladder.
 
-"What a window keeps of the drawing and the sheet that the page of each design shows: what the `shopdrawing` block that last went there named"
+"What a window keeps of the drawing and the sheet that the page of each design shows next: what the `shopdrawing` block that last went there named"
 @def mutable struct SheetsShown
   of::Dict{String,Tuple{String,String}} = Dict{String,Tuple{String,String}}()
 end
 
 """
-What covers the page of the design at `path` at its drawing: the sheet fills
-the page's space, and a pinch, or a scroll with ⌘ held, makes it bigger and a
-drag moves it, as on a picture's own page. It's the sheet that the
-`shopdrawing` block that went to the file named, or the first sheet of the
-design's first drawing. Until SolidCraft has drawn it, the page says so.
+What covers the page of the design at `path` at its drawing: the design's
+editor, showing its drawing. It opens at the sheet that the `shopdrawing`
+block that went there named, or the first sheet of the design's first
+drawing.
 """
 drawing_page(e, path) = begin
-  s = node!(() -> ShopDrawingView(target=path), e, (:drawing_sheet, path))
-  s.drawing, s.sheet = get(state_of(e, SheetsShown).of, path, ("", ""))
-  keep_up!(s, e)
-  j = s.made
-  if sheet_of(s) === nothing
-    words = j === nothing ? "SolidCraft is drawing $(basename(path))…" : j.problem
-    return Column(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.Center, block_note(words))
-  end
-  z = node!(() -> ZoomView(bare=true), e, (:drawing_zoom, path))
-  what = (:drawn, s)
-  same_what(z.what, what) || ((z.what, z.path, z.zoom, z.fits, z.grab) = (what, path, 0.0, true, nothing))
-  # The top bar says which sheet it is, as it says how big a picture is. SolidCraft draws the sheet from the file, so a change
-  # to the design that the editor hasn't saved isn't in it.
-  o = page_object(e)
-  unsaved = o !== nothing && page_edited(e, o) ? "Changes to the model that aren't saved aren't in the drawing  ·  " : ""
-  e.buf.about = unsaved * sheet_about(j) * "  ·  " * file_about(path)
-  z
+  v = design_part(e, path)
+  v.sheet = true
+  wanted = pop!(state_of(e, SheetsShown).of, path, nothing)
+  wanted === nothing || SheetEditor.want!(v, wanted...)
+  v
 end
 
-"What the top bar says of the sheet of the `Drawings.Job` `j` that a design's page shows"
-sheet_about(j) = !j.own ? "SolidCraft's standard views: the design has no drawing" :
-  length(j.sheets) > 1 ? "$(j.name), one of $(length(j.sheets)) sheets" : j.name
+# The Source design line of the drawing's browser goes to the tag Model of the file's ladder
+SheetEditor.show_model!(v::Designs.DesignView) = (top_way!(editor(v), :model, v.path); v.sheet = false; v)
+
+# The keys that change the size of a picture change the sheet's
+sheet_size_key!(e, command::Symbol) = begin
+  v = get(e.nodes, (:design, e.buf.path), nothing)
+  v isa Designs.DesignView && v.sheet ? SheetEditor.size_key!(v, command) : nothing
+end
+
+"Ask which file to put on the sheet, with the Mac's own panel: its path, or nothing"
+SheetEditor.choose_file(v::Designs.DesignView, kinds) = begin
+  w = window_of(v)
+  (Sys.isapple() && w !== nothing && !isempty(w.glfw)) || return nothing
+  path = with_pool() do
+    panel = msg(cls("NSOpenPanel"), "openPanel")
+    msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(dirname(v.path))))
+    # 1 is the panel's Open button
+    ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
+    jstring(msg(msg(panel, "URL"), "path"))
+  end
+  # The panel took the mouse, so the window never heard its button come up
+  Keys.mouse_left in w.keys && (w.keys ⊻= Keys.mouse_left)
+  path === nothing || lowercase(lstrip(splitext(path)[2], '.')) in kinds ? path : nothing
+end
+
+"Ask where to write a file called `name`, with the Mac's own panel: its path, or nothing"
+SheetEditor.choose_save(v::Designs.DesignView, name) = begin
+  w = window_of(v)
+  (Sys.isapple() && w !== nothing && !isempty(w.glfw)) || return nothing
+  path = with_pool() do
+    panel = msg(cls("NSSavePanel"), "savePanel")
+    msg(panel, "setNameFieldStringValue:", nsstring(name))
+    msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(dirname(v.path))))
+    # 1 is the panel's Save button
+    ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
+    jstring(msg(msg(panel, "URL"), "path"))
+  end
+  Keys.mouse_left in w.keys && (w.keys ⊻= Keys.mouse_left)
+  path
+end
+
+SheetEditor.print_sheets!(v::Designs.DesignView, window, bytes, title) = print_panel!(editor(v), window, bytes, title)
 
 "The `shopdrawing` block as HTML: its sheet as SVG, drawn in the colour of the text round it, or a link to the design"
 drawing_html(e, v::ShopDrawingView) = begin

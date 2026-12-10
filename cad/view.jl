@@ -340,7 +340,24 @@ Form(spec, step=nothing, inputs=Any[]) = Form(spec, Dict{String,Any}(), Dict{Str
   fill::Bool = true                   # it takes all the room that it's given. A design that's shown in a page has `height` instead.
   height::Any = nothing               # how tall it is in a page
   seen::Int = -1                      # the model's version when it was last drawn
+  sheet::Bool = false                 # it shows the design's drawing, a sheet of paper, in place of the design in 3D: see cad/sheet_editor.jl
 end
+
+"""
+What the editor of the design `v` shows while it shows the design's drawing:
+see cad/sheet_editor.jl, which gives this its method.
+"""
+function sheet_layout end
+
+"""
+What a key, a letter or a click does in the editor of the design `v` while
+it shows the design's drawing: `handled`, or nothing when it goes on to the
+window. cad/sheet_editor.jl gives this its methods.
+"""
+function sheet_key! end
+
+"The mouse's pointer over the editor of the design `v` while it shows the design's drawing: see cad/sheet_editor.jl"
+function sheet_cursor end
 
 "The node of `v` with `key`, made by `make` when it's first asked for. It stays the same node from frame to frame."
 part!(make, v::DesignView, key) = get!(v.parts, key) do
@@ -850,6 +867,7 @@ home!(v::DesignView) = (delete!(v.parts, :pivot); v.eye = Scenes.fit(Scenes.Eye(
 
 describe(v::DesignView) = begin
   v.readonly && return shown_only(v)
+  v.sheet && return sheet_layout(v)
   m = load!(v)
   t = theme(v)
   if !isempty(m.problem)
@@ -1102,6 +1120,9 @@ corner_round(v, i) = (r = edge_rounds(v); r === nothing ? 9px : max(r[i] - panel
 panel_round(v) = edge_rounds(v) === nothing ? 9px : maximum(i -> corner_round(v, i), 1:4)
 
 
+"How many questions SolidCraft has yet to answer that the mouse asked as it moved, as the editor of a drawing asks them. They turn no ring."
+glances(v::DesignView) = get(v.parts, :glances, 0)
+
 "How wide the ring after the file's name is, which turns while SolidCraft works on the design"
 const RING = 12px
 "How long the ring stays after SolidCraft's last answer, in seconds, so that it doesn't blink on and off between answers"
@@ -1114,7 +1135,7 @@ it does, so the ring turns, and goes when its time is up.
 """
 working(v::DesignView) = begin
   m = v.model
-  Designs.busy(m) && !m.trying && (v.parts[:worked] = time())
+  Designs.requests(m) > glances(v) && !m.trying && (v.parts[:worked] = time())
   on = time() - get(v.parts, :worked, -Inf) < RING_STAYS
   on && redraw_in!(v, 1 / 30)
   on
@@ -4462,6 +4483,7 @@ grab!(v::DesignView, e) = begin
 end
 
 onkey(v::DesignView, e::KeyPress{Keys.mouse_left}) = begin
+  v.sheet && return sheet_key!(v, e)
   v.model === nothing && return
   v.readonly && return grab!(v, e)
   v.renaming !== nothing && finish_rename!(v)
@@ -4487,6 +4509,7 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_left}) = begin
 end
 
 onkey(v::DesignView, e::KeyRelease{Keys.mouse_left}) = begin
+  v.sheet && return sheet_key!(v, e)
   d = v.drag
   v.drag = nothing
   d === nothing && return handled
@@ -4521,6 +4544,7 @@ end
 
 # The right button turns the design
 onkey(v::DesignView, e::KeyPress{Keys.mouse_right}) = begin
+  v.sheet && return sheet_key!(v, e)
   v.model === nothing && return
   at = local_spot(v, e.window.mouse)
   v.renaming !== nothing && finish_rename!(v)
@@ -4533,6 +4557,7 @@ onkey(v::DesignView, ::KeyRelease{Keys.mouse_right}) = (v.drag = nothing; handle
 # The middle button is Fusion 360's: a drag moves the design, with ⇧ it turns it, and with ⌃⇧ it brings it nearer.
 # Two clicks show all of it, and ⇧ with a click puts the point that a turn goes round.
 onkey(v::DesignView, e::KeyPress{Keys.mouse_middle}) = begin
+  v.sheet && return sheet_key!(v, e)
   v.model === nothing && return
   v.renaming !== nothing && finish_rename!(v)
   focus(v)
@@ -4550,7 +4575,8 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_middle}) = begin
   handled
 end
 
-onkey(v::DesignView, ::KeyRelease{Keys.mouse_middle}) = begin
+onkey(v::DesignView, e::KeyRelease{Keys.mouse_middle}) = begin
+  v.sheet && return sheet_key!(v, e)
   d = v.drag
   v.drag = nothing
   # A click: the mouse didn't move while the button was down
@@ -4578,6 +4604,7 @@ pull!(v::DesignView, d::Drag, at) = begin
 end
 
 onmouse(v::DesignView, e::MouseMove) = begin
+  v.sheet && return sheet_key!(v, e)
   v.model === nothing && return
   at = local_spot(v, e.position)
   d = v.drag
@@ -4624,6 +4651,7 @@ end
 # The wheel brings the design nearer, as in Fusion 360, and with ⇧ held turns it. Two fingers on the trackpad do the same:
 # Ladder can't tell them from the wheel of a mouse that scrolls smoothly.
 onscroll(v::DesignView, e::MouseScroll) = begin
+  v.sheet && return sheet_key!(v, e)
   v.model === nothing && return
   # In a page, the wheel and two fingers scroll the page, unless ⌘ is held
   v.readonly && !v.fill && !((Sys.isapple() ? Keys.cmd : Keys.ctrl) in e.window.keys) && return nothing
@@ -4647,17 +4675,19 @@ onscroll(v::DesignView, e::MouseScroll) = begin
 end
 
 onpinch(v::DesignView, e::Pinch) = begin
+  v.sheet && return sheet_key!(v, e)
   (v.model === nothing || panel_at(v, e.window) !== nothing) && return
   at = local_spot(v, e.window.mouse)
   v.eye = Scenes.nearer(v.eye, (v.area[3], v.area[4]), e.scale, point_at(v, at))
   handled
 end
 
-cursor(v::DesignView) = v.tool !== nothing ? :crosshair : nothing
+cursor(v::DesignView) = v.sheet ? sheet_cursor(v) : v.tool !== nothing ? :crosshair : nothing
 
 # --- the keys ------------------------------------------------------------------------
 
 onkey(v::DesignView, e::KeyPress{Keys.escape}) = begin
+  v.sheet && return sheet_key!(v, e)
   v.readonly && return nothing
   if v.renaming !== nothing
     v.renaming = nothing
@@ -4677,9 +4707,10 @@ onkey(v::DesignView, e::KeyPress{Keys.escape}) = begin
 end
 
 onkey(v::DesignView, e::KeyPress{Keys.tab}) =
-  !v.readonly && v.renaming !== nothing && has_keys(e.window, get(v.parts, :renamer, nothing)) ? handled : nothing
+  v.sheet ? sheet_key!(v, e) : !v.readonly && v.renaming !== nothing && has_keys(e.window, get(v.parts, :renamer, nothing)) ? handled : nothing
 
 onkey(v::DesignView, e::KeyPress{Keys.enter}) = begin
+  v.sheet && return sheet_key!(v, e)
   v.readonly && return nothing
   box = keyed(e.window.focus)
   # ⌘Return runs the code of a field, as it does in a Julia file
@@ -4711,8 +4742,8 @@ delete_picked!(v::DesignView) = begin
   v
 end
 
-onkey(v::DesignView, e::KeyPress{Keys.backspace}) = e.window.focus === v && !v.readonly ? (delete_picked!(v); handled) : nothing
-onkey(v::DesignView, e::KeyPress{Keys.delete}) = e.window.focus === v && !v.readonly ? (delete_picked!(v); handled) : nothing
+onkey(v::DesignView, e::KeyPress{Keys.backspace}) = v.sheet ? sheet_key!(v, e) : e.window.focus === v && !v.readonly ? (delete_picked!(v); handled) : nothing
+onkey(v::DesignView, e::KeyPress{Keys.delete}) = v.sheet ? sheet_key!(v, e) : e.window.focus === v && !v.readonly ? (delete_picked!(v); handled) : nothing
 
 "Which of primary (⌘/Ctrl), ⇧, ⌥ and secondary (⌃/Win) are held"
 held_keys(w) = Sys.isapple() ?
@@ -4730,6 +4761,7 @@ onkey(v::DesignView, e::KeyPress{Keys.y}) = !Sys.isapple() && !v.readonly && hel
 
 # A letter starts a command while the design has the keyboard, and not while a field is typed in
 ontype(v::DesignView, e::Typed) = begin
+  v.sheet && return sheet_key!(v, e)
   (v.model === nothing || v.readonly || e.window.focus !== v) && return
   (Keys.cmd in e.window.keys || Keys.ctrl in e.window.keys) && return
   id = get(sketch(v) === nothing ? MODEL_KEYS : SKETCH_KEYS, lowercase(e.char), nothing)

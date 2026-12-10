@@ -336,13 +336,12 @@ file_zoom(e) = begin
   v
 end
 
-"The view that covers the page of a SolidCraft design that shows its drawing, or nothing: see `drawing_page`. The keys of a picture's size change the sheet's."
-sheet_zoom(e) = begin
-  b = e.buf
-  (design_file(b.path) && top_way(e) == :drawing) || return nothing
-  z = get(e.nodes, (:drawing_zoom, b.path), nothing)
-  z isa ZoomView && z.what !== nothing ? z : nothing
-end
+"""
+What a key that changes the size of a picture does on the page of a SolidCraft
+design that shows its drawing: `command` is :bigger, :smaller or :usual_size.
+It's `handled`, or nothing. blocks/shop_drawing.jl gives it its method.
+"""
+sheet_size_key!(e, command) = nothing
 
 "The player that covers the page's space with the video in the file that shows, or nothing if the page shows no video"
 video_part(e) = begin
@@ -363,8 +362,8 @@ does. The keys that change the size of a page's text change the size of a
 picture.
 """
 file_key!(e, K, w, command) = begin
+  design_file(e.buf.path) && top_way(e) == :drawing && return sheet_size_key!(e, command)
   v = file_zoom(e)
-  v === nothing && (v = sheet_zoom(e))
   if v !== nothing
     command == :bigger && return zoom_by!(v, ZOOM_STEP, view_middle(v)...)
     command == :smaller && return zoom_by!(v, 1 / ZOOM_STEP, view_middle(v)...)

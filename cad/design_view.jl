@@ -508,20 +508,27 @@ Designs.wants(s::DesignSheet) = begin
 end
 
 """
-What covers the page of the SolidCraft design at `path` with the sheet of its
-drawing, in the window of `e`. blocks/shop_drawing.jl gives it its method.
+What covers the page of the SolidCraft design at `path` with its drawing, in
+the window of `e`: the design's editor, showing the drawing. See
+cad/sheet_editor.jl. blocks/shop_drawing.jl gives it its method.
 """
 function drawing_page end
 
-# The page of a design shows the design in its editor, or the sheet of its drawing: they're the two ways of the file's highest
-# level, Model and Drawing, in the ladder. The editor has the file's path in its toolbar. The sheet has the top bar over it.
-page_view(e, o::DesignFile) = (path = string(o.path); top_way(e, path) == :drawing ? drawing_page(e, path) : design_part(e, path))
+# The page of a design shows the design in its editor, or its drawing in the same editor: they're the two ways of the file's
+# highest level, Model and Drawing, in the ladder. The editor has the file's path in its toolbar either way.
+page_view(e, o::DesignFile) = begin
+  path = string(o.path)
+  top_way(e, path) == :drawing && return drawing_page(e, path)
+  v = design_part(e, path)
+  v.sheet = false
+  v
+end
 # A design's file has its bytes under the design, as a file of bytes that an extension shows has: see `file_views`
 has_file_view(::DesignFile) = true
 file_view_label(::DesignFile) = "the design"
 page_fills(e, ::DesignFile) = true
 page_covers(e, ::DesignFile) = true
-crumb_in_page(e, o::DesignFile) = top_way(e, string(o.path)) != :drawing
+crumb_in_page(e, o::DesignFile) = true
 page_edited(e, o::DesignFile) = (v = get(e.nodes, (:design, string(o.path)), nothing); v isa Designs.DesignView && Designs.edited(v))
 
 # The design goes up to the top of the window, in the place of the top bar's middle. So its toolbar has the
