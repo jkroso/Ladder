@@ -720,7 +720,7 @@ Waves = 2
 ```
 
 ```result
-Video((960px, 540px), axes=1s, wave=4s, rest=1s) do at
+v = Video((960px, 540px), axes=1s, wave=4s, rest=1s) do at
   x = at.wave * 2π * waves
   Column(child_gap=16px,
     Maths(raw"y = \sin x", size=40px, show=at.axes),
@@ -729,6 +729,7 @@ Video((960px, 540px), axes=1s, wave=4s, rest=1s) do at
       Graph(sin, to=x, colour=:blue),
       Dot((x, sin(x)), show=at.axes)))
 end
+[v[0px:end/2,:] v[end/2:end,:]] # chops the video in half and stiches it back together
 ```
 
 Change `Waves` in the sheet, and the video changes at once. The code gets each row of your sheets by the name that Julia knows it by, so `Waves` is `waves`.
@@ -1762,7 +1763,7 @@ At the level of its bytes, a file shows what each byte is. The digits of a byte 
 
 A Markdown page or a file of code that your Mac marks as read-only shows as it always does. Ladder doesn't change it, and the top bar has a lock. A click on a link in it opens the link, with no key held. Take the mark off in the Finder's Get Info window, and you can write in the page again.
 
-Right-click a file or a folder in the list to rename it, duplicate it, copy its path, show it in the Finder or move it to the Trash. A folder goes to the Trash with everything in it. A folder's menu also makes a new page or a new folder in it, and opens it in a new window. A file's menu also opens it in a new window or in the Mac's app for it. Its Copy Link item copies a wiki link to the file, like `[[schedule]]`. Right-click under the list to make a new page or folder in the folder that the list shows. Right-click the file's name at the top of the window for the file's menu.
+Right-click a file or a folder in the list to rename it, duplicate it, copy its path, show it in the Finder or move it to the Trash. A folder goes to the Trash with everything in it. A folder's menu also makes a new page or a new folder in it, and opens it in a new window. A file's menu also opens it in a new window or in the Mac's app for it. Right-click under the list to make a new page or folder in the folder that the list shows. Right-click the file's name at the top of the window for the file's menu.
 
 A folder can have colours of its own. Right-click it in the list, or where no row is on its page, choose Theme, and choose Sepia, Paper or Night. Every page in the folder, and in the folders inside it, then shows in those colours. So do the sidebar, the top bar and the agent's pane while such a page shows. Other pages keep the theme that you chose in [Settings](settings/settings.md). A folder inside can have colours of its own too, and the nearest folder with a theme wins. To take a folder's own colours away, choose the last item of Theme, like Same as Everywhere. The Theme command in the palette (⌘⇧P) asks where first: in the folder that the window is in, or Everywhere. In a folder that has its own colours, it starts with that folder. Choose Everywhere to change the theme of Settings instead. The folder then keeps its own colours, and a toast says so. Ladder writes the theme in the folder's `.ladder` file, as a line at its top, like `theme: night`. So the colours go with the folder to a copy of it, or to another Mac.
 
