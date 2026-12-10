@@ -1099,7 +1099,9 @@ end
 """
 The active offered block view on the current Markdown page of `e`, or nothing.
 Prefers: (1) fullscreen block, (2) focused block, (3) last interacted block,
-(4) block enclosing the caret, or (5) the sole offered block on the page.
+(4) block enclosing the caret, or (5) the sole offered block on the page, when
+no `view` block of the page shows a file with functions. A page with both is
+a page of parts, so that an agent reaches each.
 """
 active_block(e) = begin
   e.buf.view == :markdown || return nothing
@@ -1124,7 +1126,7 @@ active_block(e) = begin
   for (_, node) in found
     hasproperty(node, :first) && hasproperty(node, :last) && node.first > 0 && node.first <= caret_line <= node.last && return node
   end
-  length(found) == 1 ? found[1][2] : nothing
+  length(found) == 1 && isempty(shown_files(e)) ? found[1][2] : nothing
 end
 
 "Each block of the page of `e` that offers an agent something, with the line that it starts on, or 0 when it doesn't say"
