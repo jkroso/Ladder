@@ -4,7 +4,10 @@
 # of a folder: every to-do item that isn't ticked, say, or each line that has
 # some words. find.jl says how the block is written. The list has the name of
 # each page over that page's lines. A click on a line opens its page at that
-# line. A click on the box of a to-do item ticks it in its own page. If that
+# line. Each of the list's words has a yellow mark under it, as the search in
+# the top bar marks them. A block that has the words in its own lines shows the
+# heading over it, then a › and the line that has them.
+# A click on the box of a to-do item ticks it in its own page. If that
 # page isn't open, or is open with nothing to save, Ladder writes the tick to
 # the page's file at once. An item that you tick stays in the list, ticked,
 # until another page shows.
@@ -22,8 +25,10 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect popup! close_popup! ishovered cursor placed! TextInput Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect popup! close_popup! ishovered cursor placed! TextInput Icon
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
+@use "github.com/jkroso/MiniFB.jl/skia" measure_text rounded_rectangle
+@use Colors: RGBA
 @use "../html" escape
 @use "../html_runtime" wrap_live
 @use "../markdown" Line classify words
@@ -37,7 +42,7 @@
 export FIND, FIND_MOST, FIND_PAGES, FIND_EVERY, FIND_BUDGET, FIND_BAR, FIND_MENU, SearchPage,
        SearchRow, SearchTick, search_input, search_folders, look_in!, list_kind!, choice_words,
        choice_rows, open_choices!, pages_under, PAGE_TEXTS, search_folder, page_name, tick_found!,
-       forget_ticked!, search_words, find_html, choice_matches
+       forget_ticked!, search_words, find_html, choice_matches, mark_words, word_marks, laid_texts, marked_html
 
 const FIND = Searches.FIND
 const FIND_MOST = 200     # the most lines that a list shows
@@ -352,8 +357,10 @@ found!(v::SearchView) = begin
   end
   key = (v.lines, bh, listed === nothing ? 0.0 : listed.read, folder, length(v.kept))
   v.shown !== nothing && v.shown[1] == key && return v.shown[2]
-  listed === nothing && return (v.shown = (key, (matches=Searches.Match[], whole=true, problem="There's no folder called “$(q.folder)” beside this page.")))[2]
+  listed === nothing && return (v.shown = (key, (matches=Searches.Match[], whole=true, problem="There's no folder called “$(q.folder)” beside this page.", lines=Dict{Tuple{String,Int},String}())))[2]
   every, kept = Searches.Match[], Searches.Match[]
+  # A block shows as the heading over it. When the words are in the block's own lines, its row shows the line that has them too.
+  words, said = lowercase.(q.with), Dict{Tuple{String,Int},String}()
   for (path, at) in listed.pages
     lines, ks, mark = page_text(e, path, at)
     had = get(v.pages, path, nothing)
@@ -366,11 +373,16 @@ found!(v::SearchView) = begin
       push!(kept, Searches.Match(path, i, k.text, k.kind))
       any(m -> m.line == i, ms) || (ms = sort!([ms; kept[end]], by=m -> m.line))
     end
+    for m in ms
+      (Searches.isblock(m.kind) && !isempty(words) && !all(w -> occursin(w, lowercase(m.text)), words)) || continue
+      j = Searches.block_line(lines, ks, m.line, words)
+      j === nothing || (said[(path, m.line)] = String(strip(lines[j])))
+    end
     append!(every, ms)
   end
   v.kept = kept
   key = (key[1:4]..., length(v.kept))
-  (v.shown = (key, (matches=every, whole=listed.whole, problem="")))[2]
+  (v.shown = (key, (matches=every, whole=listed.whole, problem="", lines=said)))[2]
 end
 
 "The name of the page at `path` as the list shows it: where it is in the list's folder, without the end of its file's name"
@@ -394,17 +406,89 @@ end
 
 describe(r::SearchRow) = begin
   v = r.of
-  ms = v.shown === nothing ? found!(v).matches : v.shown[2].matches
+  got = v.shown === nothing ? found!(v) : v.shown[2]
+  ms = got.matches
   r.i <= length(ms) || return Box(height(0px))
   m = ms[r.i]
   r.box === nothing && (r.box = SearchTick(of=r); setfield!(r.box, :parent, r))
   boxed = m.kind in (:todo, :done)
+  line = get(got.lines, (m.path, m.line), "")
+  # The words that the row marks are clear here. The row draws them itself, over their marks: see `draw`.
+  marked = !isempty(v.data.with)
+  words(text, ink; weight="") = Box(width(grow=grow), Text(text, size=13.5px, family=SANS, subfamily=weight,
+                                                           color=marked ? tint(ink, 0) : ink, wrap=WrapMode.words))
+  dim(text) = Box(Text(text, size=13.5px, family=SANS, color=colours.dim, wrap=WrapMode.none))
   Row(width(grow=grow), padding(4px, 12px, 4px, 31px), child_gap=9px, Alignment.Start, name="Found", background(ishovered(r) ? colours.hover : clear),
     (boxed ? (Box(padding(0px, 1px, 0px, 0px), r.box),) : ())...,
     # A block has the icon of its kind, as it has in the sidebar
     (Searches.isblock(m.kind) ? (Box(padding(0px, 2px, 0px, 0px), Icon(block_icon(m.kind), size=13px, color=colours.dim)),) : ())...,
-    Box(width(grow=grow), Text(m.text, size=13.5px, family=SANS, subfamily=m.kind == :heading ? "Semibold" : "",
-                               color=m.kind == :done ? colours.dim : colours.ink, wrap=WrapMode.words)))
+    # A block whose own line has the words shows the heading over it, in grey, then a › and that line
+    (isempty(line) ? (words(m.text, m.kind == :done ? colours.dim : colours.ink, weight=m.kind == :heading ? "Semibold" : ""),) :
+                     (dim(m.text), dim("›"), words(line, colours.ink)))...)
+end
+
+"The row draws the words that it marks, over a mark under each of the list's words: they're clear in its layout"
+draw(ctx, size, ui::ConcreteRect, r::SearchRow) = begin
+  words = lowercase.(r.of.data.with)
+  isempty(words) && return
+  for t in laid_texts(ui)
+    c = convert(RGBA{Float64}, t.from.color)
+    c.alpha == 0 || continue
+    mark_words(ctx, t, words)
+    t.from.color = tint(c, 1)
+    try
+      draw(ctx, size, t)
+    finally
+      t.from.color = c
+    end
+  end
+end
+
+"The laid-out texts in `ui`, in the order they're drawn"
+laid_texts(ui, out=ConcreteText[]) = begin
+  ui isa ConcreteText ? push!(out, ui) : ui isa ConcreteRect && foreach(c -> laid_texts(c, out), ui.children)
+  out
+end
+
+"Paint a mark under each of `words` in the laid-out text `t`, as the bar that finds text in the page marks what it found"
+mark_words(ctx, t::ConcreteText, words) =
+  for (x, y, w, h) in word_marks(t, words)
+    rounded_rectangle(ctx, x, y, w, h, 3px, background=FOUND)
+  end
+
+"""
+Where the marks under `words` go in the laid-out text `t`: a rectangle as
+`(left, top, width, height)` for each run of them on each line that `t` wraps
+onto. A word that a line ends in the middle of has a mark on each line.
+"""
+word_marks(t::ConcreteText, words) = begin
+  out = NTuple{4,px}[]
+  s = t.from.content
+  # The bytes of `s` that each run of words that it has takes
+  spans, at = UnitRange{Int}[], 1
+  for (part, hit) in Searches.found_runs(s, words)
+    hit && push!(spans, at:at+ncodeunits(part)-1)
+    at += ncodeunits(part)
+  end
+  isempty(spans) && return out
+  f = font(t.from)
+  wide(a, z) = z < a ? 0px : px(measure_text(f, s[a:z])[1])
+  caph = skia_cap_height(t.from)
+  n = length(t.lines)
+  step = n > 1 ? (t.height - caph) / (n - 1) : 0px   # from one line's foot to the next's
+  across, down = FOUND_PAD
+  for (i, l) in enumerate(t.lines)
+    lo, hi = l.offset + 1, l.offset + ncodeunits(l)
+    foot = t.top + caph + (i - 1) * step
+    for sp in spans
+      a, z = max(first(sp), lo), min(last(sp), hi)
+      a <= z || continue
+      x1 = t.left + wide(lo, prevind(s, a))
+      x2 = t.left + wide(lo, thisind(s, z))
+      push!(out, (x1 - across, foot - caph - down, x2 - x1 + 2across, caph + 2down))
+    end
+  end
+  out
 end
 
 cursor(::Union{SearchPage,SearchRow,SearchTick}) = :hand
@@ -556,10 +640,20 @@ find_html(e, v::SearchView) = begin
       i == 1 || push!(out, "</ul></div>")
       push!(out, "<div class=\"ld-find-group\"><p><strong>$(escape(page_name(v, m.path)))</strong></p>\n<ul style=\"list-style: none; padding-left: 0.5em\">")
     end
-    push!(out, "<li>$(m.kind == :done ? "☑ " : m.kind == :todo ? "☐ " : "")$(escape(m.text))</li>")
+    words = lowercase.(v.data.with)
+    line = get(found!(v).lines, (m.path, m.line), "")
+    said = isempty(line) ? marked_html(m.text, words) : "<span style=\"opacity: 0.6\">$(escape(m.text)) ›</span> " * marked_html(line, words)
+    push!(out, "<li>$(m.kind == :done ? "☑ " : m.kind == :todo ? "☐ " : "")$said</li>")
   end
   bar = "<div class=\"ladder-bar\"><input class=\"ladder-input ld-find-q\" type=\"search\" placeholder=\"Filter matches…\" style=\"flex:1\"></div>"
   wrap_live("find", bar * "<div class=\"ld-find-body\">\n" * join(out, "\n") * "\n</ul></div>\n</div>")
+end
+
+"`text` as HTML, with each of `words` that it has in a <mark> of the colour that the app marks them with"
+marked_html(text, words) = begin
+  c = FOUND
+  mark = "<mark style=\"background: rgba($(round(Int, 255c.r)), $(round(Int, 255c.g)), $(round(Int, 255c.b)), $(c.alpha)); color: inherit; border-radius: 3px; padding: 0 1px\">"
+  join(hit ? mark * escape(part) * "</mark>" : escape(part) for (part, hit) in Searches.found_runs(text, words))
 end
 
 BLOCKS[FIND] = SearchView

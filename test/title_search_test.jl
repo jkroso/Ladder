@@ -69,6 +69,8 @@ drop(k) = trail().drops[k]
 "Open the search under the › after the file's name (0), or after the path's heading `k`"
 open!(k) = (hover!(); click(middle(drop(k))))
 clear!() = (f = K.search_field(search()); f.text = ""; f.anchor = f.cursor = 0; frames())
+"The drawn rectangle `r` and all the rectangles in it"
+flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
 
 @testset "a search of many kinds at once, in find.jl" begin
   Searches = K.Searches
@@ -191,6 +193,86 @@ end
   @test found() == ["Intro text."]
   @test K.search_summary(search()) == "1 thing under Plan."
   key(Keys.escape)
+end
+
+@testset "each row marks the words that it has, in any capitals" begin
+  @test K.Searches.found_runs("A video file", ["video"]) == [("A ", false), ("video", true), (" file", false)]
+  @test K.Searches.found_runs("Video of a VIDEO", ["video"]) == [("Video", true), (" of a ", false), ("VIDEO", true)]
+  @test K.Searches.found_runs("plumb the plumber", ["plumber", "the"]) == [("plumb ", false), ("the", true), (" ", false), ("plumber", true)]
+  # Words that fit are left as they are
+  @test K.fit_runs(K.Searches.found_runs("A video", ["video"]), 400px) == [("A ", false), ("video", true)]
+  # Far along a long line, the row starts a few words before the word, after a …
+  long = "This line goes on and on about nothing much for a long while before it comes to the word video at last, near its end"
+  runs = K.fit_runs(K.Searches.found_runs(long, ["video"]), 200px)
+  @test runs[1] == ("…word ", false) && runs[2] == ("video", true) && runs[end] == ("…", false)   # from the start of a word
+  # When the end of the line fits, the room that's left goes to words before it, from the start of a word
+  runs = K.fit_runs(K.Searches.found_runs(long, ["video"]), 330px)
+  @test runs[2:3] == [("video", true), (" at last, near its end", false)]
+  @test startswith(runs[1][1], "…") && endswith(long, runs[1][1][4:end] * "video at last, near its end") && length(runs[1][1]) > 20
+  @test runs[1][1][4] != ' ' && long[findfirst(runs[1][1][4:end], long)[1] - 1] == ' '
+  # Near its start, only the end goes
+  runs = K.fit_runs(K.Searches.found_runs("A video " * long, ["video"]), 200px)
+  @test runs[1:2] == [("A ", false), ("video", true)] && runs[end] == ("…", false)
+end
+
+const filler = join(("Filler line $i." for i in 1:40), "\n\n")
+const notes = made(joinpath(jobs, "notes.md"), """
+# Notes
+
+$filler
+
+This line goes on and on about nothing much for a long while, and on again for a good while more, before it comes to the word video at last, near its end.
+
+## Diagrams
+
+```mermaid
+graph TD
+A[Video wall] --> B[Screen]
+```
+
+$filler
+""")
+
+@testset "a row shows its words where they are, and a block shows its line that has them" begin
+  K.open!(e, notes); frames()
+  caret!(1)
+  open!(0)
+  typed("video")
+  rows = search().rows
+  @test found() == [rows[1].m.text, "Diagrams"]
+  @test isempty(rows[1].over) && rows[1].said == rows[1].m.text
+  @test rows[2].over == "Diagrams" && rows[2].said == "A[Video wall] --> B[Screen]"
+  # The word far along the line shows inside its row, with a mark under it
+  for k in 1:2
+    row = rect(search().parts[(:row, k)])
+    marks = [r for r in flat(row) if hasproperty(r.from, :name) && r.from.name == "Found"]
+    @test length(marks) == 1
+    m = only(marks)
+    @test row.left < m.left && m.left + m.width < row.left + row.width - 60px   # left of the kind's name
+  end
+  shot("title-search-marks")
+  key(Keys.escape)
+end
+
+@testset "a row that's chosen goes near the top of the window" begin
+  K.open!(e, notes); frames()
+  caret!(1)
+  near(i) = abs(K.num(K.item(e, i).top - e.scroll.offset) - K.num(24px - K.PAGE_TOP)) <= 1
+  line = findfirst(l -> occursin("word video", l), e.buf.lines)
+  open!(0)
+  typed("video")
+  key(Keys.enter)
+  frames()
+  @test e.buf.caret[1] == line && near(line)
+  # A block goes there by the line that opens it
+  open!(0)
+  typed("video")
+  key(Keys.down)
+  key(Keys.enter)
+  frames()
+  fence = findfirst(l -> startswith(l, "```mermaid"), e.buf.lines)
+  @test near(fence)
+  K.open!(e, plan); frames()
 end
 
 @testset "the Kinds button chooses kinds, and the list stays for more" begin

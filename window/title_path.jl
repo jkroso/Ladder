@@ -44,7 +44,7 @@ export FolderList, FolderRow, PartArrow, RUN_ICONS, SearchButton, SearchChip, Se
        open_beside!, open_folder_list!, open_search_menu!, open_title_search!, part_goes,
        part_width, parts_wide, pin_trail!, read_folder!, rest_tick!, rows!, search_box,
        search_field, search_file_name, search_go!, search_heading, search_icon, search_kind_name,
-       search_kinds_name, search_list, search_place, search_rows!, search_summary, search_tick!,
+       search_kinds_name, fit_runs, marked_words, TS_GAP, search_list, search_place, search_rows!, search_summary, search_tick!,
        searchable, show_title_trail!, take_option!, title_edited, title_go!, title_listing,
        title_parts, title_place, title_steps, title_trail!, title_wide, title_widths,
        pinned_on_pane, trail_can_show, trail_ground, trail_parts_wide, trail_pinned, trail_view, under_lines,
@@ -1055,6 +1055,10 @@ onkey(l::FolderList, ev::KeyPress{Keys.escape}) = unmodified(ev) ? (close_folder
 #   - Kinds and words go together, and either can be left out. Kinds with no
 #     words list every thing of those kinds. Words with no kinds find any line,
 #     and any block that has them in its own lines.
+#   - Each row marks the words that it has, in the yellow of the bar that finds
+#     text in the page. When they're far along a long line, the row starts a
+#     few words before them, after a …. A block that has them in its own lines
+#     shows the heading over it, then a › and the line that has them.
 #   - The › that was clicked says where the search looks: the whole file, or
 #     under its heading. The search has no button to choose another place.
 #   - The up and down arrows pick a row, and Return or a click shows it. Tab
@@ -1066,6 +1070,7 @@ const TS_MENU = :title_search_menu    # and of the list of kinds that its Kinds 
 const TS_WIDE = 480px                 # how wide the search is, at most
 const TS_MOST = 200                   # the most rows that its list shows
 const TS_ROWS = 12                    # the rows that show before the list scrolls
+const TS_GAP = 5px                    # between the heading over a block and its line, in a row
 
 "A search of what's in a page, or under one of its headings, under a › of the path in the top bar"
 @def mutable struct TitleSearch <: SemanticUI
@@ -1302,7 +1307,14 @@ search_rows!(s::TitleSearch) = begin
     for (m, as) in Searches.search(s.wants, words, s.page, lines, ks)
       m.line in span || continue
       things += 1
-      length(rows) < TS_MOST && push!(rows, (kind=:thing, path=s.page, m=m, as=as))
+      length(rows) < TS_MOST || continue
+      # A block shows as the heading over it. When the words are in the block's own lines, the row shows the line that has them too.
+      over, said = "", m.text
+      if Searches.isblock(m.kind) && !isempty(words) && !all(x -> occursin(x, lowercase(m.text)), words)
+        j = Searches.block_line(lines, ks, m.line, words)
+        j === nothing || ((over, said) = (m.text, String(strip(lines[j]))))
+      end
+      push!(rows, (kind=:thing, path=s.page, m=m, as=as, over=over, said=said))
     end
     total = things
   end
@@ -1324,7 +1336,7 @@ search_summary(s::TitleSearch) = begin
   "$(s.things == 1 ? "1 thing" : "$(s.things) things") $where." * more
 end
 
-"Show what row `k` of the search has, and close the search: a heading or a component goes to it, and a thing shows in its page"
+"Show what row `k` of the search has, near the top of the window, and close the search: a heading or a component goes to it, and a thing shows in its page"
 search_go!(s::TitleSearch, w, k) = begin
   k in eachindex(s.rows) || return handled
   row = s.rows[k]
@@ -1338,6 +1350,9 @@ search_go!(s::TitleSearch, w, k) = begin
     go_entry!(e, row.x.line, row.x.caret)
   else
     visit!(e, row.path, row.m)
+    # The thing goes near the top of the window, as a heading of the path does, not just into sight at its bottom
+    i = Searches.locate(row.m, e.buf.lines, kinds(e.buf))
+    i === nothing || near_top!(e, i)
   end
   handled
 end
@@ -1393,13 +1408,94 @@ describe(r::SearchFound) = begin
   m, as = row.m, row.as
   kind = search_kind_name(as)
   room = s.wide - 120px - measure(Face(SANS, "", 12px, c.ink, false), kind)
+  # A block whose own line has the words shows the heading over it first, in grey, with a › before the line
+  over = ()
+  if !isempty(row.over)
+    heading = elide(row.over, 13px, 0.4room)
+    over = (Box(label(heading, 13px, color=c.dim)), Box(label("›", 13px, color=c.dim)))
+    room -= measure(Face(SANS, "", 13px, c.ink, false), heading * "›") + 2TS_GAP
+  end
+  words = String.(split(lowercase(search_field(s).text)))
   Row(width(grow=grow), height(FLOAT_ROW), padding(0px, 8px, 0px, 8px), radius(6px), child_gap=8px,
       Alignment.Center, name="Thing", back,
     Icon(search_icon(as), size=12px, color=c.dim),
-    Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true,
-      label(elide(m.text, 13px, room), 13px, color=m.kind == :done ? c.dim : c.ink, weight=as == :heading ? "Semibold" : "")),
+    Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, child_gap=TS_GAP, over...,
+      marked_words(row.said, words, room, color=m.kind == :done ? c.dim : c.ink, weight=as == :heading ? "Semibold" : "")),
     Box(label(kind, 12px, color=c.dim)))
 end
+
+"""
+`runs`, from `Searches.found_runs`, cut short with … so that they're no wider than
+`room` in 13px words of the `weight` of the font. The end goes first. When the
+first marked part still wouldn't show, the start goes too, up to a word a
+little before that part, so the row shows why it was found. When the end then
+shows, the room that's left goes to more words before the part.
+"""
+fit_runs(runs, room; weight="") = begin
+  face = Face(SANS, weight, 13px, colours.ink, false)
+  marks = count(last, runs) * 2FOUND_PAD[1]
+  wide(s) = measure(face, s) + marks
+  cs = collect(join(first.(runs)))
+  (room <= 0px || wide(String(cs)) <= room) && return runs
+  hit = Bool[h for (r, h) in runs for _ in r]
+  from = 1
+  f = findfirst(hit)
+  if f !== nothing
+    stop = something(findnext(!, hit, f), length(cs) + 1) - 1
+    if wide(String(cs[1:stop]) * "…") > room
+      # The marked part has up to a third of the room before it, from the start of a word
+      from = f
+      while from > 1 && wide("…" * String(cs[from-1:f-1])) <= room / 3
+        from -= 1
+      end
+      if from > 1 && !isspace(cs[from-1])
+        k = findnext(isspace, cs, from)
+        k !== nothing && k < f && (from = k + 1)
+      end
+    end
+  end
+  lead = from > 1 ? "…" : ""
+  # The most letters from `from` on that fit, with … after them when some are left out
+  fits(to) = wide(lead * rstrip(String(cs[from:to])) * (to < length(cs) ? "…" : "")) <= room
+  lo, hi = from - 1, length(cs)
+  while lo < hi
+    mid = (lo + hi + 1) ÷ 2
+    fits(mid) ? (lo = mid) : (hi = mid - 1)
+  end
+  to = lo
+  # When the end shows, the room that's left goes to more words before the marked part
+  if from > 1 && to == length(cs)
+    while from > 1 && wide("…" * String(cs[from-1:to])) <= room
+      from -= 1
+    end
+    if from > 1 && !isspace(cs[from-1])
+      k = findnext(isspace, cs, from)
+      k !== nothing && k < f && (from = k + 1)
+    end
+  end
+  if to < length(cs)
+    while to >= from && isspace(cs[to])
+      to -= 1
+    end
+  end
+  out = Tuple{String,Bool}[]
+  isempty(lead) || push!(out, (lead, false))
+  for i in from:to
+    !isempty(out) && out[end][2] == hit[i] ? (out[end] = (out[end][1] * cs[i], hit[i])) : push!(out, (string(cs[i]), hit[i]))
+  end
+  to < length(cs) && push!(out, ("…", false))
+  out
+end
+
+"""
+`text` in 13px words, no wider than `room`, with a mark over each of `words`
+that it has, as the bar that finds text in the page marks what it found
+"""
+marked_words(text, words, room; color, weight="") =
+  Row(Alignment.Center, name="Words",
+    (hit ? Box(padding(FOUND_PAD...), radius(3px), background(FOUND), name="Found", label(part, 13px, color=color, weight=weight)) :
+           Box(label(part, 13px, color=color, weight=weight))
+     for (part, hit) in fit_runs(Searches.found_runs(text, words), room, weight=weight))...)
 
 describe(c::SearchChip) = begin
   f = found_colours()

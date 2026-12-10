@@ -40,7 +40,7 @@
 export notes, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card, note_peek!,
        FindBar, FindButton, find_input, open_find!, found, go_found!, find_step!, find_tick!,
        find_key!, FIND_W, findbar, CHECKED, spellable, misspellings, misspelling_at, respell!,
-       spelling!, stretches, FOUND, annotate, COMMENT_W, COMMENT_GAP, COMMENT_PAD, COMMENT_SPACE,
+       spelling!, stretches, annotate, COMMENT_W, COMMENT_GAP, COMMENT_PAD, COMMENT_SPACE,
        COMMENT_LEADING, PageComment, has_comments, comments_in, comment_w, comment_room,
        comment_balance, with_comments, page_comments, comment_face, Comments, CommentCard,
        mark_commented, add_comment!, selected_word, same_word, sheet_name_at, name_places, outline_same_word, spell_act!,
@@ -398,8 +398,6 @@ stretches(f::Flow, from, to) = begin
   end
   out
 end
-
-const FOUND = RGBA(1.0, 0.78, 0.16, 0.45)   # the colour of the mark over a place that the find bar found
 
 "Draw a mark over each place that the find bar found, and a line of dots under each word that's spelt wrong"
 annotate(ctx, e, ui) = begin

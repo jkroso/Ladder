@@ -30,7 +30,7 @@
 @use "./tabs" TabsState toggle_tab_files! tab_icon
 
 export COMPONENTS, LAYOUTS, PanelEdge, SIDEBAR_GUIDES, SIDEBAR_ICONS, TRAIL_ARROW, TRAIL_GAP,
-       TRAIL_PAD, TRAIL_SIZE, TrailName, chose!, go_entry!, goes, panel_edge, show_folder!, trail_names,
+       TRAIL_PAD, TRAIL_SIZE, TrailName, chose!, go_entry!, near_top!, goes, panel_edge, show_folder!, trail_names,
        SidebarTree, items, files_scroll
 
 # --- the sidebar --------------------------------------------------------------------------
@@ -175,10 +175,19 @@ go_entry!(e, line, caret) = begin
   b.caret = b.anchor = settle(b, (at, length(b.lines[at])))
   # The caret stays in a `columns` block that takes no room, so that the block shows its lines
   column_fold(b, at) === nothing || (b.caret = b.anchor = b.stood = line_end(b, at))
-  # Put its first line near the top of the window rather than just on screen.
-  # The next frame does it, once it has laid out the file that's showing.
-  hold!(e, clamp(line, 1, length(b.lines)), 24px - PAGE_TOP)
+  near_top!(e, line)
   e.blink = time()
+end
+
+"""
+Put line `line` of the page that shows near the top of the window, rather than
+just on screen, and don't scroll again to bring the caret in sight. The next
+frame does it, once it has laid out the file that's showing.
+"""
+near_top!(e, line) = begin
+  hold!(e, clamp(line, 1, length(e.buf.lines)), 24px - PAGE_TOP)
+  e.reveal = false
+  nothing
 end
 
 """

@@ -37,6 +37,7 @@
 # of a page. It draws nothing, and reads no file.
 
 @use "../markdown" Kind Line classify spans isdone isdivider MATTER TOML_MATTER
+@use "../fuzzy" match_runs
 
 "The language of a code block that is a list of what was found"
 const FIND = "find"
@@ -231,6 +232,43 @@ block_words(lines, kinds, i::Int, is::Symbol) = begin
     isempty(text) || return String(text)
   end
   uppercasefirst(WHATS[is].one)
+end
+
+"""
+The line of the block that opens on line `i` that has the most of `words`, as
+it's written, or the first such line when lines have as many: the line that
+shows why a search found the block. Nothing when no line of it has one.
+`words` are small letters, as `search` has them.
+"""
+block_line(lines, kinds, i::Int, words) = begin
+  best, most = nothing, 0
+  for j in block_span(kinds, i)
+    low = lowercase(lines[j])
+    n = count(w -> occursin(w, low), words)
+    n > most && ((best, most) = (j, n))
+  end
+  best
+end
+
+"""
+The parts of `text`, each with true when it's one of `words`, in any capitals:
+the words that a list of what was found marks, so that you see why each thing
+was found.
+
+    found_runs("A video file", ["video"])   # [("A ", false), ("video", true), (" file", false)]
+"""
+found_runs(text::AbstractString, words) = begin
+  low = lowercase.(collect(text))
+  hit = falses(length(low))
+  for x in words
+    w = lowercase.(collect(x))
+    n = length(w)
+    n == 0 && continue
+    for i in 1:length(low)-n+1
+      view(low, i:i+n-1) == w && (hit[i:i+n-1] .= true)
+    end
+  end
+  match_runs(text, Set(findall(hit)))
 end
 
 "The kind of the block that opens on line `i`, or nothing when no block opens there"

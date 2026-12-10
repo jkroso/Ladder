@@ -21,7 +21,7 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        PAGE_BOTTOM, CODE_END, CHIP_X, BLOCK_X, QUOTE_X, CELL_X, CELL_Y, grow, clear, lifted, fixed, spacer,
        num, label, draw_underline, Face, measured, measure, width_in, drawable, has, stand_ins, font_with, one_wide,
        one_width, stand_in_from, runs, hasall, spared_width, spared, LIVE_GAP, BLOCK_ICONS, removed_colour,
-       added_colour, TIP_INK, key_tip, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours,
+       added_colour, TIP_INK, key_tip, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours, FOUND, FOUND_PAD,
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
        FILL_SIDE, CHECK_BAD, MOST_CHOICES, MARK_FILL, THEME_ORDER, NOTE_GAP, SPELL_RED, OUTCOME_ROUND,
        MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT,
@@ -524,6 +524,9 @@ float_row(name, short=""; picked=false, on=false, icon="", tint=nothing, after=(
     Row(width(grow=grow), height(grow=grow), Alignment.Center, clip=true, label(name, 13px, color=c.ink, weight=on ? "Semibold" : "")),
     (isempty(short) ? () : (Box(label(short, 12px, color=c.dim)),))..., after...)
 end
+
+const FOUND = RGBA(1.0, 0.78, 0.16, 0.45)   # the colour of the mark over words that a search found: in the page, in a list of what it found
+const FOUND_PAD = (1px, 2px)                 # the room round the words that such a mark is over: at each side, and over and under them
 
 "The colours of the list: Centient's cream in a warm light page, grey in a paper one, and the page's own in a dark one"
 found_colours() = dark_page() ?

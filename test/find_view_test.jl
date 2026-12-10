@@ -257,3 +257,62 @@ end
   choose(choice(1, :kind), "To-do items")
   @test block(1) == ["what: to-do items"]
 end
+
+@testset "each row marks the list's words, on the line of the row that has them" begin
+  K.open!(e, page); frames()
+  # A list with words draws its rows' words itself, over their marks, so they're clear in its layout
+  t = only(K.laid_texts(rect(row(2, 1))))
+  @test t.from.content == "Call the plumber"
+  @test convert(K.RGBA{Float64}, t.from.color).alpha == 0
+  x, y, wide, high = only(K.word_marks(t, ["plumber"]))
+  @test t.left + 40px < x && 30px < wide < 80px   # after "Call the ", as wide as the word
+  @test y < t.top && t.top + t.height < y + high   # round the line's capitals
+  # A list with no words draws its rows as they are
+  @test convert(K.RGBA{Float64}, only(K.laid_texts(rect(row(1, 1)))).from.color).alpha == 1
+  shot("find-marks.png")
+  # The HTML marks them too
+  @test K.marked_html("Call the plumber", ["plumber"]) == "Call the <mark style=\"background: rgba(255, 199, 41, 0.45); color: inherit; border-radius: 3px; padding: 0 1px\">plumber</mark>"
+  @test occursin("plumber</mark>", K.find_html(e, list(2)))
+end
+
+@testset "a long row marks the word on the line that it wraps onto, and a block shows its line that has the words" begin
+  there = mktempdir()
+  long = joinpath(there, "long.md")
+  write(long, """
+  # Long
+
+  This line goes on and on about nothing much for a long while, and on again for a good while more, before it comes to the plumber at last.
+
+  ## Pipes
+
+  ```sketch
+  box 10 10 100 60 "Plumber's bench"
+  ```
+
+  ```find
+  plumber
+  ```
+
+  ```find
+  what: sketches
+  plumber
+  ```
+  """)
+  e2 = K.build_editor(long)
+  w2 = Window(e2, size=(560px, 900px))
+  d2 = drive(w2)
+  d2.frames()
+  lines = e2.nodes[(:block, K.FIND, long, 1)]
+  t = only(K.laid_texts(rect(lines.parts[(:row, 1)])))
+  @test length(t.lines) > 1
+  x, y, wide, high = only(K.word_marks(t, ["plumber"]))
+  @test y > t.top + 10px   # on a line under the first
+  # The sketch shows as the heading over it, then a › and its line that has the word
+  sketches = e2.nodes[(:block, K.FIND, long, 2)]
+  @test K.found!(sketches).lines[(long, 7)] == "box 10 10 100 60 \"Plumber's bench\""
+  ts = K.laid_texts(rect(sketches.parts[(:row, 1)]))
+  @test [x.from.content for x in ts] == ["Pipes", "›", "box 10 10 100 60 \"Plumber's bench\""]
+  @test length(K.word_marks(ts[3], ["plumber"])) == 1 && isempty(K.word_marks(ts[1], ["plumber"]))
+  @test occursin("Pipes ›</span> box 10 10 100 60 &quot;<mark", K.find_html(e2, sketches)) || occursin("Pipes ›</span> box 10 10 100 60 \"<mark", K.find_html(e2, sketches))
+  haskey(ENV, "LADDER_SHOTS") && save_png(joinpath(ENV["LADDER_SHOTS"], "find-marks-wrapped.png"), w2)
+end
