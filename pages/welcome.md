@@ -9,7 +9,7 @@ Ladder is a Markdown editor made with UI.jl. This page is a Markdown file. Each 
 
 This page shows everything that Ladder does, with an example of each. The block at the top of the page is front matter: lines at the very top of a file that say things about it.
 
-These pages have more examples. Hold ⌘ and click a link to go there. To come back, press ⌘⌥←.
+These pages have more examples. Click a link to go there, or hold ⌘ as you click to open the page in a new tab. To come back, press ⌘⌥←.
 
 - [components.md](components.md) has each component that a live block can show: buttons, menus, sliders, players for sound and video, and 3D models.
 - [julia.md](julia.md) runs Julia code where it is.
@@ -17,11 +17,12 @@ These pages have more examples. Hold ⌘ and click a link to go there. To come b
 - [counter.md](counter.md) defines a new kind of block, and says in words what each part of its code does.
 - [ladder-of-abstraction.md](ladder-of-abstraction.md) goes through an essay about levels of abstraction, with a car that finds its way along a road. Its figures have levels of their own above Graphics, and the ladder in the top bar goes up and down them.
 - [space-data-centres.md](space-data-centres.md) works out whether a data centre in orbit costs less than one on the ground. Its numbers are sums in a line of text, so a drag on one changes every sum after it.
+- [usage examples.md](usage examples/usage examples.md) has seven real projects, each in a folder of its own. Each does in one place what people do in four or five apps. One is a solar quote that's measured off a plan, priced, scheduled and signed.
 - [settings.md](settings/settings.md) has the colours, the font and the size of the text. ⌘, opens it too.
 
 ## Text
 
-You can write in **bold**, in *italic* or in ***both***. Use backticks for `code`, and square brackets for [a link](https://github.com/jkroso/UI.jl). Hold ⌘ and click a link to open it. A name like snake_case_name keeps its underscores.
+You can write in **bold**, in *italic* or in ***both***. Use backticks for `code`, and square brackets for [a link](https://github.com/jkroso/UI.jl). Click a link to open it. A click with ⌘ held opens a page in a new tab. To change a link, put the caret in its line and press ⌘E: a click on the link then puts the caret there. An address between < and >, like <https://julialang.org>, is a link too, with the address as its words. A name like snake_case_name keeps its underscores.
 
 Two square brackets around a page's name make a wiki link, as in Obsidian: [[schedule]] links to the page schedule.md. Ladder finds the page wherever it is in the project, so the link still works when the page moves to another folder. The project is the nearest folder above the page that has a `.git` or `.obsidian` folder in it. To show other words, write them after a |, like [[schedule|the plan of a driveway]]. [[schedule#Tasks]] goes to a heading of the page, and [[#Tables]] to a heading of this page. A link to a page that isn't there yet opens a new empty page, and Ladder makes its file when you write in it. While you type a name after [[, a list under it shows the pages whose names fit. Press ↑ and ↓ to choose one, and Return or Tab to finish the link. Esc hides the list.
 
@@ -50,7 +51,7 @@ A comment can show beside the text too, as one does in Word or Google Docs. Writ
 
 A word that the Mac's dictionary doesn't have, like teh, gets a line of red dots under it. Right-click the word to choose the word you meant. Press ⌘F to search the page.
 
-A line can point to a footnote[^note]. The footnote is a line of its own, anywhere in the file, and the page gives each footnote a number. Hold ⌘ and click the number to go to the footnote. To read it without going there, rest the mouse on the number: a card under it shows the footnote.
+A line can point to a footnote[^note]. The footnote is a line of its own, anywhere in the file, and the page gives each footnote a number. Click the number to go to the footnote. To read it without going there, rest the mouse on the number: a card under it shows the footnote.
 
 [^note]: This is the footnote. Its line starts with the same name in square brackets, and a colon.
 
@@ -236,9 +237,13 @@ The caret doesn't go into a block like this one. Move it down the page with ↓,
 
 A click on the block with ⌥ held shows its code too.
 
+Every block of a page has levels, like the page itself. While the mouse is over a block, a small faint ladder shows beside its top right corner, under its buttons. Move the mouse onto it, and it drops down with a tag for each level. Every block has at least two: Text, which is its lines as they're written, and Graphics, which is what they make. Click a tag to show the block at that level.
+
+While a block shows its lines, a button over its ladder makes the lines fill the window. They then look like a file of code, with the number of each line. The lines that open and close the block are hidden. Esc, or the button at the window's top right, puts them back in the page.
+
 Code can run in a line of text too. Write a `!` and then the code between backticks, like \!`fs"."`. This page is in the folder !`fs"."` and its colours are !`page_theme()`. A number works too: 12 × 2.4 is !`12 * 2.4`. Press ⌘E and click a line to see its code. [Sums in a line of text](#sums-in-a-line-of-text) has more.
 
-The page [components.md](components.md) has a live block for each of UI.jl's components: checkboxes, switches, a slider, a menu, a colour picker, a viewer for 3D models, players for sound and video, diagrams, a text field, a tree and an inspector. It shows shadows too. Hold ⌘ and click the link to open it.
+The page [components.md](components.md) has a live block for each of UI.jl's components: checkboxes, switches, a slider, a menu, a colour picker, a viewer for 3D models, players for sound and video, diagrams, a text field, a tree and an inspector. It shows shadows too. Click the link to open it.
 
 ## Blocks of your own
 
@@ -263,13 +268,13 @@ A function draws each thing in this window: a block, a button, a row of the list
 
 To select one or more blocks of the page, press the mouse button in the margin beside the page's text, and drag. The drag draws a box. Each block that the box touches is selected whole, with the colour of selected text behind it. ⌘C copies the blocks, and ⌫ takes them away. A handle of six dots is in the margin beside the first of them. Drag it, and the blocks move together to the gap that the blue line shows. ⌘Z puts them back, and Esc or a click anywhere ends the selection.
 
-A click on a picture, a board or another part that shows as one thing puts a line round it. That part has the same handle in the margin. Drag the handle to move the part.
+A click on a picture, a board or another part that shows as one thing selects it as a whole. Marks show at its corners, as they do when ↓ goes onto it. That part has the same handle in the margin. Drag the handle to move the part.
 
 To put two blocks side by side, drag one block's handle over the left or the right quarter of the other block. A blue line down its side shows where the block will go. Let go, and the two blocks are [columns](#columns): Ladder writes a `columns` block over them. Drag a block to the side of a column to add a column there. Drag a column out of its group to take it away, and the group's number goes down. A heading takes the blocks under it into its column. Where a column can't go, no blue line shows. An example is the right of a heading's column, because that column would take the block in.
 
 Try Show Code on the bar of the block above. The window shows `progress.jl`, with the caret on the function `describe`. Change a colour or a size there, and press ⌘Return in the function. The bar is drawn the new way at once. ⌘S writes the change to the file.
 
-It works on Ladder's own parts too, like the file's name in the middle of the top bar. Most of those are in one very long file. The window shows the whole of it, with the function at the top, and ⌘Return and ⌘S work there as they do in any file. The app that you installed writes its own files again each time it starts, so a change to one of its own parts lasts until you quit. To keep the change, put the caret in the function and run the command Keep This Change. It adds the function to your startup page, whose code runs each time Ladder starts.
+It works on Ladder's own parts too, like the file's name in the middle of the top bar. The window shows the file of Ladder's code that has the function, with the function at the top. ⌘Return and ⌘S work there as they do in any file. The app that you installed writes its own files again each time it starts, so a change to one of its own parts lasts until you quit. To keep the change, put the caret in the function and run the command Keep This Change. It adds the function to your startup page, whose code runs each time Ladder starts.
 
 In a line of text, clicking a link, **bold words** or `inline code` chooses that run on its own. Its function is the one that gives it its look, like the colour of a link. Over plain words, it chooses the whole paragraph.
 
@@ -375,6 +380,8 @@ A row can use the names of other blocks of the page, the way that it uses the na
 
 So `Tiles = kitchen floor tiles / 0.36m^2` follows the outline that's drawn on the plan.
 
+A sheet with long names or long expressions can be wider than the page, as a table can. Hold the mouse over the sheet, and click the button beside its top right corner. The names of the rows go out into the margin at the left. The line after them is at the left edge of the page's text. What each row comes to goes out into the margin at the right. So the expressions get the whole width of the text. Ladder writes a line `%%wide%%` just above the sheet. Click the button again to make the sheet as wide as the page.
+
 ## Sums in a line of text
 
 A sum can go in a line of text too. Write a `!` and then the sum between backticks, and the line shows what the sum comes to. Press ⌘E and click a line to see its sums.
@@ -397,6 +404,8 @@ A sum that is only a name, like \!`wall_length`, shows the value of that name. T
 
 When you delete the last part of the page that gives a name its value, the page's code forgets the name at once. Each sum and live block that still uses the name then shows an error. You see the problem as you make it, and not the next time that you open the page.
 
+A sum in a line of text that goes wrong shows a small red mark in its place, so the paragraph keeps its shape. Rest the mouse on the mark to see why. Click it for a card with the sum's code and all of Julia's message. Hold ⌥ and click the mark to change the sum's code.
+
 It works the other way too. A sheet under a sum can use the name that the sum gives, with a space for each `_`. Drag the size of the farm above, and the sheet follows.
 
 ```sheet
@@ -414,6 +423,8 @@ A chart of a table draws what the sums in its cells show:
 ```chart
 title: What the farms cost
 ```
+
+A sum in a cell of a table changes with a drag too, when it's one number, like \!`radius = 3.5m`.
 
 The page [space-data-centres.md](space-data-centres.md) is an explanation that you explore this way. Its sums work out what a data centre in orbit costs, and its words change with the numbers.
 
@@ -575,7 +586,7 @@ Write the address of a web page as you would a picture's, on a line of its own, 
 
 ![Julia](https://julialang.org)
 
-Hold ⌘ and click the card to open the page in your browser. To change the address, click the card: the line shows as it's written. Ladder gets each page once and keeps what the card shows, so the card is there the next time with no network.
+Hold ⌘ and click the card to open the page in your browser. A click with no key held selects the card. To change the address, hold ⌥ and click the card: the line shows as it's written. Ladder gets each page once and keeps what the card shows, so the card is there the next time with no network.
 
 An address that ends as a picture's does, like `![Julia](https://julialang.org/logo.png)`, shows the picture. So does an address that turns out to be a picture when Ladder gets it. A web address by itself, like https://julialang.org, is text.
 
@@ -609,12 +620,7 @@ In a page of your own, a click on a link to an address that ends in `.md` shows 
 
 A site can show in Ladder its own way, as a folder of films shows as posters. Its folder in the browser folder, like `~/web/x.com`, gets a kind, as any folder can: from code on the startup page, or from a `.ladder` page that you put in the folder. The kind then shows each address of the site, wherever the address comes from: a link, a link card, Navigate, or a favourite site. A site with no such kind shows as before.
 
-X.lad is such a viewer, for x.com. It shows your timeline, a post with its replies, and a person's page, and it likes, reposts and replies. This block on the [startup page](settings/startup.md) adds it:
-
-```
-@use "github.com/jkroso/X.lad" => X
-X.start(Ladder)
-```
+X.lad is such a viewer, for x.com. It shows your timeline, a post with its replies, and a person's page, and it likes, reposts and replies. To add it, run Install Extension and choose X.lad: see [Extensions](#extensions).
 
 Some sites give their pages only to a browser that's signed in. A viewer for one opens the site's real page in WebKit, in a window that's never on the screen, and reads what the site sends that page. You sign in once, in a window of the site's own sign-in page, and WebKit keeps the sign-in in a store that only that viewer uses. Ladder's `hiddenpage.jl` has the functions, and "a site with a viewer of its own" in `remote_page.jl` says how to write a kind.
 
@@ -636,7 +642,9 @@ What shows depends on the kind of file:
 - A folder shows its files and folders. Click one to go to it.
 - A Julia file shows its code. A `result` block shows what the code comes to: see [What code comes to](#what-code-comes-to).
 
-While the mouse is over the block, two buttons show beside its top right corner. The first makes what the block shows fill the window: a page, a model, a video, a picture or a PDF file. Your page is still the file that's open, and Esc puts it back. A view that would show no more that way, like a table or a folder, doesn't have this button. The second button goes to the file. The window shows the file, as it does when you click a link to it, and ⌘⌥← comes back to your page. A click on the block with ⌘ held does the same.
+While the mouse is over the block, two buttons show beside its top right corner. The first makes what the block shows fill the window: a page, a model, a video, a picture or a PDF file. Your page is still the file that's open, and Esc puts it back. A view that would show no more that way, like a table or a folder, doesn't have this button. The second button goes to the file. The window shows the file, as it does when you click a link to it, and ⌘⌥← comes back to your page.
+
+A file that an extension shows in its own way can have levels of its own. A toolpath of GCode.lad, for example, has its G-code a level down. The ladder beside the block then goes up and down those levels. A click on it writes a line like `level: g-code` under the file's name. So the page opens at that level again, and two blocks can show one file at two levels. Such a file can have buttons of its own too, like the Post button of a CamCraft job. They show under the block's two buttons.
 
 A line like `aspect: 16:9` under the file's name sets the shape of a page, a model, a SolidCraft design or a video: its width to its height. The view is as wide as your page's text, so it keeps that shape at any width of the window. `aspect: 2` is the same as `aspect: 2:1`. Without the line, a page of the web is as tall as what it shows, up to a limit, and a model or a design is 260 pixels tall.
 
@@ -710,6 +718,10 @@ The lines of such a block are Julia code, as the lines of a `julia` block are. P
 The first button beside a model makes it fill the window, where any scroll brings it nearer. A block that names a file has a second button, which goes to the file. A line like `aspect: 5:2` sets the shape of the model, as it does in a `view` block.
 
 The page [space-data-centres.md](space-data-centres.md) shows its satellite this way too, from the file `satellite.jl` beside it, with the Sun and the Earth round it.
+
+Code that comes to a `World` shows a whole 3D scene, with a sun that casts shadows and a sky. `World("town.glb")` reads a model, or the code can make the scene's parts itself. Drag to turn round the point under the mouse, and hold ⇧ or use the middle button to move across. Pinch, or scroll with ⌘ held, to go nearer. Click the scene, and W, A, S, D and the arrow keys fly through it. Two clicks take you back to where you started. When parts of the scene move, a second button beside it stops them and starts them again.
+
+Code in a `result` block can give the page names too, like `site = town()`. A sum that uses such a name runs again each time the code runs.
 
 ## A video that code makes
 
@@ -846,42 +858,72 @@ To print the model, run the command Export the OpenSCAD model as STL, or as 3MF.
 
 ## Video projects
 
-A video project is a folder whose `.ladder` file gives it the kind `Video`, with a plain-text `project.cut` file inside it alongside its clips and music. Like a SolidCraft design, Ladder shows it in two ways: a `view` block embeds a live preview in your page, and opening the folder opens the full timeline editor.
+A video project is a folder of clips and music, with a file called `project.cut` that says how they make the video. The folder's `.ladder` file gives it the kind Video. A `view` block shows the video in your page, and the folder itself opens in a video editor.
 
 ```view
 marketing-demo
 aspect: 16:9
 ```
 
-This block shows the video project in the folder `marketing-demo`, which is beside this page. Click the preview or press Space to play it here, or click the first button beside its top right corner to fill the window.
+This block shows the video project in the folder `marketing-demo`, beside this page. Click it, or press Space, to play it here. The first button beside its top right corner makes it fill the window. The second opens the folder in the video editor, and ⌘⌥← comes back to this page.
 
-To edit the project, click the second button beside its top right corner. The window opens the folder in the video editor, and ⌘⌥← comes back to this page:
+In the editor:
 
-- **The timeline.** Drag clips to move or snap them, drag their edges to trim (hold ⌥ for a ripple trim, ⌥⇧ to slip), press S to split at the playhead, and ⇧Backspace to ripple delete.
-- **Side panels.** Switch between **Media** (drop clips in), **Transcript** (transcribe on-device, click a phrase to seek, or cut a phrase to split and ripple-delete it), and **Inspector** (drag its left edge to widen or narrow it).
-- **Plain text with ⌘E.** Open `project.cut` and press ⌘E to edit the project directly as syntax-highlighted text, then ⌘E again to return to the timeline.
-- **Agent mode.** Ask an agent to inspect footage, detect silences, make rough cuts, add titles or captions, and export MP4, ProRes, WebM, audio, still frames, or SRT subtitles. Every agent edit shares your ⌘Z undo history.
+- **Media.** The sidebar lists the project's clips and music, each with its length and how many times the video uses it. Drag one onto the timeline. Click one to select each place where the video uses it.
+- **The timeline.** Drag a clip to move it. It snaps to the clips round it, unless you hold ⌘. Drag an end of a clip to trim it. With ⌥ held, the clips after it move to close the gap. With ⌥ and ⇧ held, a drag shows another part of the clip's file in the same place. S splits the clips at the playhead. ⌫ deletes what's selected, and ⇧⌫ deletes it and closes the gap. M adds a marker.
+- **Playing.** Space plays and stops. J, K and L play backwards, stop and play forwards. ← and → go a frame, or a second with ⇧ held. I and O set where a loop starts and stops.
+- **The Inspector.** The Inspector button in the top bar shows a card at the right of the video. With nothing selected, it has the video's size and background. With a clip selected, it has its times, its fades, its sound, its colours, its words and its captions.
+- **What's said.** Right-click a clip and choose Transcribe, and macOS writes down what's said in it. Show Transcript, in the same menu, lists the phrases with their times. Click a phrase to go to it. Its × cuts the phrase out of the video, and the clips after it move up.
+- **Export.** The first button in the top bar exports the video. It makes an MP4, ProRes or WebM file, the sound alone, a picture of the frame, or the captions as an SRT file.
+- **Text.** Open `project.cut` and press ⌘E to see it as text. ⌘E again shows the timeline.
+- **Agent mode.** An agent can look at the clips, find the silences, make a rough cut, add titles or captions, and export. Each change that it makes is in your ⌘Z too.
 
-Run **New Video** or **Show Folder As → Video** from ⌘⇧P to turn any folder into a video project.
+To make a video project, press ⌘⇧P and run New Video. To make one of a folder of clips, open a file of the folder, run Show Folder As and choose Video.
 
 ## Image projects
 
-An image project is a folder whose `.ladder` file gives it the kind `Image`, with a plain-text `project.art` file inside it alongside its source photos, pasted layers, and masks. Like a SolidCraft design or a video project, Ladder shows it in two ways: a `view` block embeds a live preview in your page, and opening the folder opens the full layered image editor. You can also open any `.png`, `.jpg`, `.heic`, or `.webp` directly to edit it in place.
+A picture file, like a `.png`, `.jpg`, `.heic` or `.webp` file, opens in an image editor. An image project is a folder for a picture of many layers: photos, pasted pictures, shapes, words and masks. Its file `project.art` lists them, and its `.ladder` file gives the folder the kind Image. A `view` block shows the picture in your page, and the folder itself opens in the image editor.
 
 ```view
 poster
 aspect: 16:10
 ```
 
-This block shows the image project in the folder `poster`, which is beside this page. Click the first button beside its top right corner to fill the window, or click the second button to open it in the image editor (and press ⌘⌥← to come back):
+This block shows the image project in the folder `poster`, beside this page. The first button beside its top right corner makes it fill the window. The second opens it in the image editor, and ⌘⌥← comes back to this page.
 
-- **Tools & canvas.** Pinch or ⌘-scroll to zoom, hold Space to pan, hold `\` (or click **Compare**) for Before/After, and use the left rail for Select (`V`), Crop (`C`), Pen/Highlighter (`B`), Shapes & Arrows (`S`), Text (`T`), Redact (`R`), Step Badges (`N`), and Eyedropper (`I`).
-- **Inspector & layers.** Press `Tab` (or click **Inspect**) to open the live RGB histogram, colour and tone sliders, presets, macOS Vision **Remove BG** and **OCR** text redaction, Screenshot **Beautify**, and the layer stack with blend modes and masks.
-- **Plain text with ⌘E.** Open `project.art` and press ⌘E to edit layers, coordinates, and adjustments directly as text, then ⌘E again to return to the canvas.
-- **Smart save & export.** Pressing ⌘S on a plain raster saves flat edits in place; if you add layers or masks, Ladder lets you save flattened or promote the file into an `Image` project folder. Press ⌘⇧E to export PNG, JPEG, WebP, HEIC, or TIFF.
-- **Agent mode.** Ask an agent to inspect layers or colours, crop, adjust tone, add callouts, remove backgrounds, redact sensitive text with OCR, or export — every change updates live and undoes with ⌘Z.
+In the editor:
 
-Run **New Image** or **Show Folder As → Image** from ⌘⇧P to turn any folder into an image project.
+- **Tools.** The tools are down the left side: Select (V), Crop (C), Pen (B), Shapes (S), Text (T), numbered Badges (N), Redact (R) and the Eyedropper (I). Shapes draws an arrow, a box, an oval or a line. The dot under them changes the colour, and [ and ] make a line thinner and thicker. Crop turns and flips the picture too. Redact blurs a part, pixelates it or covers it, and its Detect Text button finds the words in the picture for you.
+- **Looking round.** Pinch, or scroll with ⌘ held, to go nearer. Scroll, or drag with Space or the middle button held, to move round. ⌘0 fits the picture to the window, and ⌘1 shows it at its own size.
+- **The Inspector.** Press Tab, or click the button with sliders, for the Inspector. It has the picture's histogram, looks like Warm and Noir, and sliders for its light, its colours and its sharpness. Remove BG takes the background away. Beautify puts a screenshot on a backdrop, with round corners and a shadow. OCR finds the words in the picture.
+- **Layers.** The pill at the top left lists the layers.
+- **Before and after.** Click Compare, and a line that you drag splits the picture into how it was and how it is now. Hold `\` to see how it was.
+- **Saving.** ⌘S saves the project. On a picture file, ⌘S writes your changes into the file. When you've added layers, Ladder asks how to save them. It saves a flat picture, or makes an image project in a folder beside the picture. ⌘⇧E saves a copy as a PNG, JPEG, WebP, HEIC or TIFF picture.
+- **Text.** Open `project.art` and press ⌘E to see the layers as text. ⌘E again shows the picture.
+- **Agent mode.** An agent can look at the layers and the colours, crop the picture, and change its light and its colours. It can add callouts, take a background away, and cover the words that OCR finds. Each change shows at once, and ⌘Z takes it back.
+
+To make an image project, press ⌘⇧P and run New Image. To make one of a folder, open a file of the folder, run Show Folder As and choose Image.
+
+## PDF files
+
+A PDF file opens in an editor of its own, where you fill in its form, mark it up, sign it and change its pages. Open [proposal.pdf](proposal.pdf) to try it. Four tabs at the top of the window choose the tools:
+
+- **Fill.** Click a field of the form and type. Tab and ⇧Tab go from field to field in the order that they're read, and Space ticks a box. On a form with no fields, Type (F) writes where you click. The tick, the cross, the dot and the Date (D) tools put a mark there. Detect Fields finds the blank lines and the boxes of the page that shows. Fill Profile writes your details into the fields that match them: see below.
+- **Annotate.** Highlight (H), Underline (U), Strikethrough (K), Text Box (T), Sticky Note (N), Line, Arrow, Rectangle, Oval, Pen (P) and Eraser (E). S goes from one shape to the next.
+- **Sign.** Signature, Stamp, Image and Date. Signatures… draws a signature, types one or takes a picture of one. The profile can keep it for the next form.
+- **Edit.** Edit Text changes the PDF's own words where they are. Redact marks the parts to black out. A red button then takes the words and the pictures under the marks out of the file, for good.
+
+Select (V) chooses a mark, to move it or delete it. The Inspector, the button with sliders in the top bar, changes the colour, the line and the comment of the mark that's chosen.
+
+The pill at the top left says which page shows, like Pages 2/5. Click it, or press G, for a panel of the pages, with tabs for the contents and the notes. Drag a page to another place. Click a page, and hold ⌘ or ⇧ to choose more. The buttons at the foot of the panel turn them, take them out into a new file, or delete them. + Page adds a blank page or another PDF file. A PDF file that you drop on the editor goes in after the page that shows.
+
+The pill at the foot of the window has arrows for the pages, and the zoom. Its switch shows the pages as one long scroll, one at a time, or two side by side. ← and → turn the pages. ⌘+ and ⌘- zoom, ⌘0 fits the page's width to the window, and ⌘1 shows its real size. ⌘F finds words, and ⌘G goes to the next place that has them.
+
+Export, in the top bar, saves a copy with the form's fields made part of the page, and saves each page as a PNG picture. It also finds the words of a scan with OCR, so you can search and copy them. It makes the file smaller, and sets or takes away a password. ⌘S saves the file, and ⌘Z takes back a change. ⌘E shows the form's fields and the words of each page as text. A change to a field there goes into the PDF when ⌘E goes back up, or when you save.
+
+The editor takes your details from the page [PDF profile](settings/pdf-profile.md): your name, email, address and the like. Type them there once. Then click Fill Profile, or run Fill PDF Form from Profile. Ladder writes your details into the empty fields that match them.
+
+Under a path, in a `view` block and in a gallery, a PDF file shows its pages as they are. There, ← and → turn them.
 
 ## Takeoffs
 
@@ -1537,11 +1579,11 @@ To add a query, use Insert > Query. The block lists the databases beside the pag
 
 ## Profiles and logs
 
-A CPU profile or trace file — `.cpuprofile`, Chrome Trace `.json`, folded stacks (`.folded`, `.stacks`) or `.jlprof` — opens as a flamegraph, a timeline and a table of hotspots. Click a frame to zoom into it, drag to pan, double-click or press `0` to reset, and ⌘-click a frame to jump to its source file and line. A Chrome Trace `.json` file keeps Tree, Table and Chart on the top rung of its ladder beside Trace.
+A profile says where a program spends its time. A file of one opens as a flamegraph. Ladder reads `.cpuprofile` files, traces from Chrome's tools that end in `.json`, folded stacks in `.folded` or `.stacks` files, and Julia's `.jlprof` files. Each bar is a function, as wide as the time that it took, and the functions that it called are on top of it. The buttons at the top show the same time as a Timeline, or as Hotspots: a table of the functions that took the most time. Click a bar to fill the width with it and what it called. Drag to move along, and scroll with ⌘ held to zoom. Two clicks, Esc or 0 show all of it again. Hold ⌘ and click a bar to go to the line of code of its function. A trace from Chrome has Tree, Table and Chart beside Trace on the top rung of its ladder.
 
-In a `julia` code block, `@profview expr` or `profview(() -> ...)` samples the code and shows an interactive flamegraph in the outcome box. From the command palette, **Profile Expression** profiles the Julia expression at the caret without editing it, and **Profile Ladder** samples Ladder itself for five seconds and opens the captured `.jlprof` in a tab.
+To see where Julia code spends its time, write `@profview` before it in a `julia` block, like `@profview sum(rand(10^7))`, and press ⌘Return. The box after the code shows a flamegraph of it. To do the same without changing the code, put the caret in it, press ⌘⇧P and run Profile Expression. Profile Ladder watches Ladder itself for five seconds, and shows what it found in a tab.
 
-A structured log file (`.jsonl` or `.ndjson`) opens in the log explorer, with a stacked time-bucket histogram (drag to brush a time window), level and service filter chips, live search (`text`, `key=value` or `/regex/`), a **Follow** toggle for live tailing, and expandable JSON rows. Its top rung also offers Table, Chart and Tree, and `filter`, `chart` and `view` blocks can read `.jsonl` files directly.
+A log whose lines are JSON, in a file that ends in `.jsonl` or `.ndjson`, opens as a list of its entries. Over the list is a chart of how many entries came at each time. Drag across the chart to see only the entries of that time. The chips at the top show only the entries of a level, like errors, or of one service. Type in the search to find words, a field's value, like `status=500`, or a pattern between slashes, like `/time.?out/`. Click Follow, and new entries show as the program writes them. Click an entry to see all its fields. The top rung of its ladder has Table, Chart and Tree too. A `filter`, `chart` or `view` block reads such a file as it reads a CSV file.
 
 ## Time logs
 
@@ -1725,17 +1767,23 @@ Press → or Space to go to the next slide, and ← to go back. A click on the r
 
 The command Show As App opens the page in a window that has only the page: no sidebar, no caret, and nothing in the top bar. Drag the top bar to move the window. The blocks work as they do here, and what a block changes is saved at once. So a page with a board, a chart or a few sliders is a small tool that you leave open. Run the command in that window to change the page again.
 
+## Extensions
+
+An extension adds to Ladder: a kind of file, a kind of block, a kind of folder, or a viewer for a site. Mail.lad shows your email, X.lad shows x.com, and FEA.lad works out the stress in a solid part. To add one, press ⌘⇧P and run Install Extension. The list has each extension that Ladder knows, with what it does. Choose one, and Ladder gets its code, starts it at once, and adds it to the list under Extensions on your [startup page](settings/startup.md).
+
+Each extension in that list has a box with a tick. Take the tick out, and Ladder doesn't start the extension the next time that it opens. Its files stay on your Mac, so you can tick it again later. Click an extension's name to open its folder.
+
+Some extensions are for sale in the store on ladder.software, one at a time or in packages. Install Extension lists the packages first, each with its price, or says that you own it. To buy one, you sign in to the store. If you aren't signed in yet, the palette asks for your email address when you choose the extension. The store emails you a code, and the palette asks for that next. Then your browser shows the page where you pay. Ladder installs the extension when the payment comes through.
+
 ## Files, menus and settings
 
 The button at the top left shows the sidebar. At its top are the files that are open, as tabs. Each file that you open gets a tab at the bottom of them, and it stays there until you close it with ⌘W. The tab of the file that shows is in the page's colour, and it joins the page at the sidebar's edge, where the sidebar's line goes round it. While the tab shows its folder's files, the line goes round them too. In agent mode the tab joins the agent's pane in the same way, since that pane is the tab's agent. Click a tab to show its file again, or press ⌘1 for the first tab, ⌘2 for the second, and so on. Hold ⌘, and each tab shows its keys at once. Press ⌥Tab for a list of all the tabs that drops down from the top left, even while the sidebar is hidden. Each tab in it has a picture of its page, as the page looked when you last saw it, and its keys, like ⌘1. A tab that you haven't looked at since Ladder opened has its icon in the picture's place. Press Tab, or ⌥Tab again, to go down it, and Return to show the tab. Press ⌘T for a new tab on the folder of the page that shows, and press ⌘W to go back to the tab that you pressed ⌘T on. When that folder has a tab already, or the page has no folder, like a web page, the new tab is empty. The file finder opens over the new tab, and the file that you choose shows in it. Hold the mouse over a tab, and click the × at its right to close it, or click it with the middle button of the mouse. The × covers the right end of the tab, so nothing in the tab moves to make room for it. A tab with changes that aren't saved has a dot, and so does a page that an agent waits for. A tab shows git's letter for its file too, as the list of files does, like M for a file with changes. After its name, the tab of a file with changes since the last commit says how many lines are new and how many went, like +12 −3. Changes that you haven't saved count too. A name that's too long for its tab loses letters from its middle, like site_su…ey.md, so the counts show whole. Under its name, each tab says the folder that its file is in. A terminal's tab has a ring that turns while a command runs in it. A tab with an agent shows what the agent does: a ring that turns while it works, a question mark while it waits for you to allow a step or to answer its question, and a tick when it has done. The question mark stays until you send your answer. Right-click a tab for its file's menu. When two tabs have the same name, each shows the name of its folder after it.
 
-The tab of the file that shows holds the files and folders of its folder. They're hidden at first. Each tab names its file's folder under the file's name. Click the folder's name in the tab of the file that shows, and the tab shows the folder's path and files under it. Click the folder's name again to hide them. They stay shown or hidden as you go from tab to tab. Click a file in the list to show it in the same tab, or a folder to list its files. Click a folder in the path to show its page in the same tab. Click the folder at the end of the path, whose files the list shows, to hide the list. The ← and → buttons go back and forward in the tab too. A file that has its own tab shows in that tab, and a link opens a new one. Press ⌘⇧\ to show the list and use it with the keyboard: ↑ and ↓ move through it, and Return opens a file or a folder. While a page that has no tab shows, such as a folder that ⌘O opened, the list is under the tabs, with no path over it.
+The tab of the file that shows holds the files and folders of its folder. They're hidden at first. Each tab names its file's folder under the file's name. Click the folder's name in the tab of the file that shows, and the tab shows the folder's path and files under it. Click the folder's name again to hide them. They stay shown or hidden as you go from tab to tab. Click a file in the list to show it in the same tab, or a folder to list its files. Click a folder in the path to show its page in the same tab. Click the folder at the end of the path, whose files the list shows, to hide the list. The ← and → buttons go back and forward in the tab too. A file that has its own tab shows in that tab. A click on a link shows its page in the same tab, and a click with ⌘ held opens a new tab. Press ⌘⇧\ to show the list and use it with the keyboard: ↑ and ↓ move through it, and Return opens a file or a folder. While a page that has no tab shows, such as a folder that ⌘O opened, the list is under the tabs, with no path over it.
 
 A page has its outline at the right of the window, in a panel like the sidebar: its headings and its components, such as a slider, a sheet or a spreadsheet, from the top. A file of code has its sections and its functions there, and an HTML file the headings of the page that it makes. The outline reads along with you. A dot on the line at its left shows where you're reading, and its head says how many minutes the rest of the page takes to read. Click a heading or a component to glide the page to it. The arrow at the right of a heading shows when the mouse is on it, and hides the headings under it. The page's text keeps clear of the outline, and the page has no scroll bar while the outline shows, as the outline shows where you are. The button at the right end of the top bar hides the outline and shows it again. Ladder keeps your choice for every page and every window, in agent mode too.
 
-A file that isn't text shows as what it is, and it has the whole window under the top bar. A picture and a page of a PDF file fit the window. Pinch, or hold ⌘ and scroll, to make one bigger, and drag to move it. ← and → turn the pages of a PDF file. Put the mouse at the foot of the window for buttons that do the same. A video has black round its picture, and its controls lie over the foot of the picture while the mouse moves. F makes it fill the screen. A 3D model turns as you drag it.
-
-A PDF file with a form takes your details from the page [PDF profile](settings/pdf-profile.md): your name, email, address and the like. Type them there once. Then, with the form open, run Fill PDF Form from Profile. Ladder writes your details into the empty fields that match them. In a PDF file, Manage Signatures… draws or types a signature, and the profile keeps it for the next form.
+A file that isn't text shows as what it is, and it has the whole window under the top bar. A picture opens in the image editor, and a PDF file in the PDF editor: see [Image projects](#image-projects) and [PDF files](#pdf-files). A video has black round its picture, and its controls lie over the foot of the picture while the mouse moves. F makes it fill the screen. A 3D model turns as you drag it.
 
 Over the list are the names of the folders on the way to it. Click a name to open that folder in the page: its own page, like a desktop's, or else a table of its folders and files. The table has the size of each folder and file, and when it changed. Its icon shows its kind. The one that changed last is at the top. A folder's size is of every file in it, however deep, and its time is when anything in it last changed. Click a column's heading for its menu, to choose an order or to show fewer rows. In the menu of the heading over the icons, tick the kinds to show, as the Finder names them. In the Name menu, type words that a name has. In the Size menu, type the two ends, like 10 MB and 2 GB. In the Modified menu, type them as the column writes times, like 3 days ago, or as days, like 1 Nov 2026. Tab goes from one end to the other. A funnel marks a column that shows fewer rows, and Show All over the rows shows every row again. Return closes the menu, and esc puts back what the column had. To find a row, type its name on the folder's page. A field over the headings shows what you type. Only the rows whose names have those letters, in that order, show. The letters don't have to be side by side: fpg finds folder_page.jl. The best match is at the top, with its matching letters in bold. Press Return to open it, or ↑ and ↓ to choose another row. Esc ends the search. It looks only at the folder's own rows, not in the folders inside it. Press ⌘⇧H to open your home folder from any page. To make a folder a favourite, right-click it in the list and choose Add to Favourites. Then press ⌘⇧P and choose Go To Favourite to open it from any page. Click a folder in the table to open it, and a file to see it, in the same tab. Right-click a row for the menu of its folder or file. Its Rename puts the name in a field in the row: type the new name and press Return. Right-click where no row is, like under the rows or beside them, for the menu of the folder itself. Its New Page, New Folder and New File make one in the folder, with its name in a field in its row: type the name and press Return. A new file has no ending, so type all of its name, like data.csv. The menu also makes a terminal or an agent session in the folder, sorts the rows, and shows the hidden files. To choose more than one row, hold ⌘ as you click each one, or hold ⇧ to choose every row up to the one you click. Or drag a box over the rows, from a row past its name, or from beside or under the rows. Drag a row by its icon or its name onto a folder's row to move it into that folder, with the other rows that you chose. Drop it on a folder's name in the path at the top of the window to move it up. Hold it still over a folder for a second, and that folder opens, so you can drop it there. Hold it over the › at the end of the path, and the list of the folder's folders opens, to drop it on one of them. Links to it in your pages follow it. Press esc during the drag to leave it where it is. A right-click on one of the rows that you chose shows each item of their own menus that's for all of them, like Duplicate, Copy Path and Move to Trash, and does it to them all. ⌘A chooses every row, ⌘⌫ moves the rows that you chose to the Trash, and esc chooses none. While another page shows, click the last name to open its folder again.
 
@@ -1743,7 +1791,7 @@ Hold the mouse over the file's name at the top of the window, and the name grows
 
 After the file's name, the top bar shows where the caret is: the headings over it, and the component that it's on, like `welcome.md › H2 › Sheet`. When the caret is in inline code, a link or bold words, the bar ends with that too, like `welcome.md › H2 › Code`. A heading shows as its mark, like H2, to keep the bar short. Click a heading in the path to go to it.
 
-In the path, click the › after the file's name, or after a heading, to search what's in the file or under the heading. ⌘F opens the search of the whole file, with the words you selected in it. At first the search lists the headings and the components there. Click one to go to it. Type words, choose kinds of thing with the Kinds button, or do both. With kinds and no words, the search lists every thing of those kinds, like every to-do item that isn't ticked, or every sketch. Each kind that you choose shows as a chip in the search. Click a chip to take it away.
+In the path, click the › after the file's name, or after a heading, to search what's in the file or under the heading. ⌘F opens the search of the whole file, with the words you selected in it. At first the search lists the headings and the components there. Click one to go to it. Type words, choose kinds of thing with the Kinds button, or do both. With kinds and no words, the search lists every thing of those kinds, like every to-do item that isn't ticked, or every sketch. Each kind that you choose shows as a chip in the search. Click a chip to take it away. Each word that you typed has a yellow mark under it in the rows, so you see why a row is there.
 
 ↑ and ↓ pick a row, and Return or a click shows it. Tab opens the list of kinds, and Esc closes the search.
 
@@ -1761,7 +1809,7 @@ A CSV file shows as a table that you can change. Click a cell and type. Return k
 
 At the level of its bytes, a file shows what each byte is. The digits of a byte have the colour of its kind: a letter, a digit, a mark, a space, the end of a line. At the right are the same bytes as characters, and in a file of text each has the colour that it has one level up. A character that takes more than one byte, like é, shows once, with a line under its bytes. Hold the mouse on a byte, and its character lights up. Select bytes at one side, and they're marked at the other. The top bar says which byte the mark is on and what number it is, and for 2 to 8 selected bytes it says the whole number that they make. To change a byte, click a digit and type another. At the right, type a character. The arrow keys move the mark, ⌘Z takes a change back, and ⌘S writes the changed bytes to the file. A file that your Mac marks as read-only doesn't change. The strip at the right is a picture of all the bytes, a dot for each, with a box around the part in the window. Click it or drag in it to go to another part. Hold the mouse on it, and a tooltip says what each colour is and which byte the mouse is on. In a folder that git keeps, click the button at the top right that shows what changed in the file. The bytes of each line that changed since the last commit turn green. The bits work the same way, a bit at a time: click Bits beside Hex on the bottom rung, or press ⌘⌥E.
 
-A Markdown page or a file of code that your Mac marks as read-only shows as it always does. Ladder doesn't change it, and the top bar has a lock. A click on a link in it opens the link, with no key held. Take the mark off in the Finder's Get Info window, and you can write in the page again.
+A Markdown page or a file of code that your Mac marks as read-only shows as it always does. Ladder doesn't change it, and the top bar has a lock. Take the mark off in the Finder's Get Info window, and you can write in the page again.
 
 Right-click a file or a folder in the list to rename it, duplicate it, copy its path, show it in the Finder or move it to the Trash. A folder goes to the Trash with everything in it. A folder's menu also makes a new page or a new folder in it, and opens it in a new window. A file's menu also opens it in a new window or in the Mac's app for it. Right-click under the list to make a new page or folder in the folder that the list shows. Right-click the file's name at the top of the window for the file's menu.
 
@@ -1781,7 +1829,7 @@ Click an icon to choose it, and click it twice to open it in the page, as the Fi
 
 Ladder knows some folders by itself, and shows each in its own way:
 
-- **A folder that git keeps**, which is a folder with a `.git` in it. In the list, each file with changes since the last commit has a letter after its name: M for changed lines, A for a file that the next commit adds, U for a file that git doesn't keep yet, and R for a new name. A folder with such a file in it has a dot. Move the mouse over a letter or a dot, and a tooltip says what it means. To throw away the changes to a file with an M, right-click it and choose Undo Changes. The file goes back to what the last commit has. Ladder moves the changed file to the Trash first, so you can still get your changes back from there. A page with changes that aren't saved, which the top bar marks "— edited", has Undo Changes in its menu too, in the top bar and in the list. If git has no M for its file, Undo Changes throws away only the changes that aren't saved, and ⌘Z brings them back. Click the repository's name at the top of the list to see its page: the table of the folders and files in it, as any folder has, each with its letter. Click the git button at the right end of the top bar to see git's panel over the right of the page. It has the branch, the files with changes, and the last commits. It stays open while you go to the repository's files and folders, and it's shut again when you next go into a repository. The last commits come from every branch, with the tree that they make at their left: each branch has a lane and a colour, and a line goes down from each commit to the commit that it was made on. A branch's name or a tag is over the commit that it points to, and a ring marks the commit that's checked out. Click a file in either place to see it. Tick the box at the left of a changed file in git's panel to put it in the next commit, and click Commit at the right of the Changes heading to commit the ticked files. With no file ticked, the button says Commit all, and commits every changed file. An agent writes the message, as for the Commit button in the top bar. Click Push at the right of the branch's name to send the branch's new commits to the branch that it follows, like origin/main, and Pull to bring that branch's new commits here. Each button has the number of commits that it would send or bring after its word. When each has commits that the other hasn't, an arrow at the right of Pull shows the ways to join them: merge, which adds a commit that joins the two, or rebase, which makes your commits again after the other branch's. When both change the same lines of a file, Ladder undoes the merge or the rebase, and says which files those are. The command palette (⌘⇧P) has Push and Pull too, wherever the file or the folder that shows is in a repository, and Merge and Rebase while the two branches have gone apart. The git button at the right end of git's panel hides the panel again. While a file that shows has changes since the last commit, the top bar has two more buttons. The first shows what changed in the file itself: the lines that are new or changed have a green background, and the lines that went show in red under the line before them. You can go on typing, and the marks follow. Click Put back at the right of a change to put the last commit's lines back, and press ⌘Z to take that back. Click the button again to hide the marks. The second commits the file, with a message that the agent that Settings chose writes in a few seconds. Claude Code writes it unless you chose another, like Grok. In agent mode, once you have talked with the agent beside the page, that agent writes the message instead, because it knows why the page changed. You see the request and the message in the conversation. If the agent is still working on something, the commit waits until it has finished. The arrow beside it opens a list of the ways to commit: this file, part of this file (tick the changes, then click the button), or every file that changed. Turn on Write the message myself in that list, and each way asks for your words. In a folder that holds repositories, each one has its branch after its name. Ladder changes a repository only when you commit, tick a file, undo a file's changes, pull or push.
+- **A folder that git keeps**, which is a folder with a `.git` in it. In the list, each file with changes since the last commit has a letter after its name: M for changed lines, A for a file that the next commit adds, U for a file that git doesn't keep yet, and R for a new name. A folder with such a file in it has a dot. Move the mouse over a letter or a dot, and a tooltip says what it means. To throw away the changes to a file with an M, right-click it and choose Undo Changes. The file goes back to what the last commit has. Ladder moves the changed file to the Trash first, so you can still get your changes back from there. A page with changes that aren't saved, which the top bar marks "— edited", has Undo Changes in its menu too, in the top bar and in the list. If git has no M for its file, Undo Changes throws away only the changes that aren't saved, and ⌘Z brings them back. Click the repository's name at the top of the list to see its page: the table of the folders and files in it, as any folder has, each with its letter. Click the git button at the right end of the top bar to see git's panel over the right of the page. It has the branch, the files with changes, and the last commits. It stays open while you go to the repository's files and folders, and it's shut again when you next go into a repository. The last commits come from every branch, with the tree that they make at their left: each branch has a lane and a colour, and a line goes down from each commit to the commit that it was made on. A branch's name or a tag is over the commit that it points to, and a ring marks the commit that's checked out. Click a commit to see its page. It has the commit's message, who made it and when, and the lines that it changed in each file. Click a file in either place to see it. Click the branch's name at the top of the panel for a list of the branches, with a field to find one. Click a branch to switch to it. Type a name that no branch has, and the list has a row that makes a new branch with that name. Tick the box at the left of a changed file in git's panel to put it in the next commit, and click Commit at the right of the Changes heading to commit the ticked files. With no file ticked, the button says Commit all, and commits every changed file. An agent writes the message, as for the Commit button in the top bar. Click Push at the right of the branch's name to send the branch's new commits to the branch that it follows, like origin/main, and Pull to bring that branch's new commits here. Each button has the number of commits that it would send or bring after its word. When each has commits that the other hasn't, an arrow at the right of Pull shows the ways to join them: merge, which adds a commit that joins the two, or rebase, which makes your commits again after the other branch's. When both change the same lines of a file, Ladder undoes the merge or the rebase, and says which files those are. The command palette (⌘⇧P) has Push and Pull too, wherever the file or the folder that shows is in a repository, and Merge and Rebase while the two branches have gone apart. The git button at the right end of git's panel hides the panel again. While a file that shows has changes since the last commit, the top bar has two more buttons. The first shows what changed in the file itself: the lines that are new or changed have a green background, and the lines that went show in red under the line before them. You can go on typing, and the marks follow. Click Put back at the right of a change to put the last commit's lines back, and press ⌘Z to take that back. Click the button again to hide the marks. The second commits the file, with a message that the agent that Settings chose writes in a few seconds. Claude Code writes it unless you chose another, like Grok. In agent mode, once you have talked with the agent beside the page, that agent writes the message instead, because it knows why the page changed. You see the request and the message in the conversation. If the agent is still working on something, the commit waits until it has finished. The arrow beside it opens a list of the ways to commit: this file, part of this file (tick the changes, then click the button), or every file that changed. Turn on Write the message myself in that list, and each way asks for your words. In a folder that holds repositories, each one has its branch after its name. Ladder changes a repository only when you commit, tick a file, undo a file's changes, pull or push.
 - **A folder of notes**, which is a folder with an `.obsidian` in it. Under the text of each page, "Linked from" lists the pages that link to it. Click the line over the list to see the folder's own page: the pages that changed last, the names that pages link to and that no page has yet, and the pages that no page links to. Click a name with no page to start that page.
 - **Downloads.** The newest file is first, in the groups of days that the Finder has. A file that a browser saved has the site that it came from after its name.
 - **Pictures.** The pictures show as a grid, the newest first, with the month over each group. The folders in it come first. Type in the field over the grid to leave only the pictures that have what you typed, in their names or in the words that they show, like the text of a screenshot. Your Mac reads the words of each picture the first time that you type there, which takes a part of a second for each picture. When photos say where they were taken, as a phone's photos do, a map over the grid has a dot for each one. Click a dot to go to its photo. The folder that your Mac saves screenshots to, and a folder called Screenshots in Pictures, show their pictures by the day.
@@ -1887,7 +1935,7 @@ A file whose name ends in `.chat` opens as a session with an agent: see [Work wi
 
 Right-click the page to cut, copy or paste. The menu's Insert item adds a new block where you clicked: a heading, a list, a to-do item, a table, a sheet, a spreadsheet, a diagram, a takeoff, a schedule, a chart, a board, a calendar, a sketch, a canvas, a live block and more.
 
-A file can start with front matter: lines like `title: Notes` between two lines of `---`. Ladder shows it as a block of its own, as at the top of this page. To see how many words a page has, press ⌘⇧P and run Word Count. It leaves out the front matter and the comments, and it also says how many characters the page has and how long it takes to read.
+A file can start with front matter: lines like `title: Notes` between two lines of `---`. Ladder shows it as a block of its own, as at the top of this page. To see how many words a page has, press ⌘⇧P and run Word Count. It leaves out the front matter and the comments, and it also says how many characters the page has and how long it takes to read. To print the page, press ⌘⇧P and run Print. The Mac's print panel shows the page as it's drawn for paper.
 
 Press ⌘, to open [the settings](settings/settings.md) in a tab: the colours, the font and its weight, the size of the text and the width of the page. A button there makes Ladder the app that opens your Markdown files. Links at the top of that page go to the other pages of the settings. [Code editor](settings/code-editor.md) has the settings for code: its font, its weight, its size, its indent, its line numbers and whether a long line wraps. [Terminal](settings/terminal.md) has the settings for a terminal, like the shape of its caret. [Key bindings](settings/key-bindings.md) has the keys of each command. There you can choose the keys of VS Code, Sublime Text or Emacs, or click a command and press the keys you want for it.
 
