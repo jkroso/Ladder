@@ -180,8 +180,8 @@ Work out what the page shows and how tall each part is, for text that's `width`
 wide. A table can be as wide as `room`. The window's own page has the room at
 the sides of its text, and a page that's laid out to a width of its own has none.
 """
-layout!(e) = layout!(e, text_width(e), table_room(e))
-layout!(e, width, room=width) = begin
+layout!(e) = layout!(e, text_width(e), table_room(e); measure_file=false)
+layout!(e, width, room=width; measure_file::Bool=true) = begin
   b = e.buf
   unlist!(node!(Document, e, :document))   # the document's children are the parts that this layout gives it
   # The page is written as rich text or as plain text, as the switch in the top bar says. After a
@@ -194,7 +194,7 @@ layout!(e, width, room=width) = begin
   columns = page_columns!(e)   # the blocks that show side by side after a `columns` block, or nothing when the page has none
   no_wide_code!(e)             # the blocks of code that are wider than the text are found afresh: see page/wide_code.jl
   # A file that's only shown is one viewer, or lines of text that are laid out once and kept
-  b.view == :file && return e.layout = [file_item(e, b)]
+  b.view == :file && return e.layout = [file_item(e, b; measure=measure_file || hosted(e) !== nothing)]
   # The text of a CSV file is lines of text too, which a key can change
   (readonly(b) || b.view == :text) && return e.layout = file_lines(e, b)
   # A file of code is lines of text too, which a key can change

@@ -157,7 +157,8 @@ live_part(e, it::Item, l::Live) = begin
   # buttons while the mouse is on it.
   inner = hosted(e) === nothing || l.node isa Transclusion || is_reply(e.buf.path) ? geometry(l.node) :
     Stack(width(grow=grow), Alignment.Start, geometry(l.node), live_cover(e, it))
-  Box(width(grow=grow), height(l.tall), Alignment.Start, padding(0px, LIVE_GAP), inner)
+  l.tall > 0px ? Box(width(grow=grow), height(l.tall), Alignment.Start, padding(0px, LIVE_GAP), inner) :
+    Box(width(grow=grow), Alignment.Start, padding(0px, LIVE_GAP), inner)
 end
 
 "The kind of block that an item is part of, or nothing for a blank line"

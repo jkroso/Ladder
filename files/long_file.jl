@@ -260,11 +260,13 @@ onkey(b::HexButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (hex!(e
 cursor(::FileView) = :arrow
 
 "The one item of the page of a file that shows in a viewer"
-file_item(e, b::Buffer) = begin
+file_item(e, b::Buffer; measure::Bool=true) = begin
   v = node!(() -> FileView(path=b.path), e, (:fileview, b.path))
   # What covers the page's whole space isn't one of the page's items, so it has no height to learn
   b === e.buf && (page_covered(e) || html_shown(e) || term_shown(e) || chat_shown(e) || file_covers(e)) && return Item(1, 1, 0px, 1px, Live(v, 1px))
-  # Lay it out once to learn how tall it is
+  # A root window's single FileView is laid out naturally in Document, avoiding a redundant full describe+layout pass
+  measure || return Item(1, 1, 0px, 0px, Live(v, 0px))
+  # Lay it out once to learn how tall it is (for printing or transclusion)
   concrete = describe(Column(fixed(e.width), Alignment.Start, geometry(v)), (e.width, 9999px))
   high = concrete.height + 2LIVE_GAP
   Item(1, 1, 0px, high, Live(v, high))
@@ -528,7 +530,10 @@ describe(v::FileView) = begin
     # A table and the tree of a JSON file can be long, so what's said about them is in the top bar, where it
     # stays in sight while they scroll. Anything else has the line about it under it.
     if lowercase(splitext(v.path)[2]) in (TABLES..., TREES..., DATABASES...) || is_trace_file(v.path) || is_log_file(v.path)
-      e.buf.path == v.path && (e.buf.about = about)
+      if e.buf.path == v.path && e.buf.about != about
+        e.buf.about = about
+        redraw_in!(e, 0)
+      end
       return Box(width(grow=grow), Alignment.Start, content)
     end
     Column(width(grow=grow), child_gap=10px, content, Box(line))

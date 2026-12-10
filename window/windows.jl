@@ -18,6 +18,8 @@
 @use "../code/julia_levels" exports...
 @use "./fill_view" exports...
 @use "../files/file_view" exports...
+@use "../files/webpage_view" html_shown
+@use "../files/long_file" file_covers
 @use "../blocks/sheet_view" exports...
 @use "../blocks/schedule_view" exports...
 @use "../blocks/check_view" exports...
@@ -76,7 +78,7 @@
 @use "./app_updates" update_tick!
 
 export WELCOME, closes_to, current_folder, describe_window, leave_page!, window_body, window_over,
-       window_view, OpenedOn, TextObjectKept, listed, page_cover
+       window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks
 
 # --- the app -------------------------------------------------------------------------
 
@@ -660,6 +662,18 @@ where it finds it.
 hold!(e::Editor, line, top) = (next_frame(e).hold = (Int(line), convert(px, top)); nothing)
 hold!(e::Editor, ::Nothing) = (next_frame(e).hold = nothing; nothing)
 
+"True when `win` is the front window on screen (or an off-screen test window)."
+window_front(win) = isempty(win.glfw) || GLFW.GetWindowAttrib(win.glfw[1], GLFW.FOCUSED) != 0
+
+"True when focused editor `f` in `win` (whose root editor is `root`) displays a blinking caret."
+caret_blinks(f::Editor, root::Editor, win) = begin
+  window_front(win) || return false
+  b = f.buf
+  (caretless(b) || readonly(b) || b.view == :file) && return false
+  f === root && (filled(root) || page_covered(root) || html_shown(root) || term_shown(root) || chat_shown(root) || file_covers(root)) && return false
+  true
+end
+
 "What the window shows, and what Ladder does in each frame before it"
 describe_window(e::Editor) = begin
   # A page of a blog looks as the blog's site does, whatever the theme. Text laid out in the other look is laid out again.
@@ -749,10 +763,12 @@ describe_window(e::Editor) = begin
   if win !== nothing
     # While the sidebar or the panel at the right slides, the top bar's buttons slide, the command palette slides, or the caret moves to a new place, each frame is drawn as soon as it can be
     win.animating = sliding(e) || right_sliding(e) || clearing(e) || gliding(e) || palette_moving(e) || bar_sliding(e)
-    # A part of a live block that has the keyboard, like a text field, blinks its own caret
+    # Only wake between inputs when a focused editor actually shows a blinking caret in a front window.
+    # Focused child widgets that blink their own carets (TextInput, Browser, TermView, SketchView, CanvasView, etc.) call `redraw_in!` themselves.
     soon, asked.soon = asked.soon, false
-    win.wake = soon ? 0.05 : win.focus === e ? 0.51 - mod(time() - e.blink, 0.5) :
-               win.focus === nothing ? 0.0 : 0.25
+    f = win.focus
+    win.wake = soon ? 0.05 :
+               f isa Editor && caret_blinks(f, e, win) ? 0.51 - mod(time() - f.blink, 0.5) : 0.0
   end
   view = Base.invokelatest(window_view, e, window_object(e))
   scrub_measure!(e)

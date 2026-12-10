@@ -46,8 +46,9 @@ end
 watch_front!(e, w) = begin
   isempty(w.glfw) && return w
   GLFW.SetWindowFocusCallback(w.glfw[1], (_, front) -> begin
+    stale!(w)
     # A name of a page's module that acts on a window acts on the front one, when it shows the page
-    front && (FRONT_WINDOW[] = e; LAST_FRONT[] = e; return)
+    front && (e.blink = time(); FRONT_WINDOW[] = e; LAST_FRONT[] = e; return)
     try
       Base.invokelatest(left!, e)
     catch
