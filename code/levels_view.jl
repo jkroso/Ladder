@@ -1228,7 +1228,13 @@ fill_lines!(e, v) = begin
   touch!(e)
 end
 
-alone_lines(e::Editor) = lowered(e)
+alone_lines(e::Editor) = begin
+  span = lowered(e)
+  span === nothing && return nothing
+  s, t = span
+  # A block with no line of code has only the two lines that open and close it to show
+  t - s >= 2 ? (s + 1, t - 1) : span
+end
 
 """
 The first and the last line of the block whose lines fill the window as text,
@@ -1266,7 +1272,7 @@ end
 
 "Keep the caret, and each selection, in the lines that fill the window, or in the part of a page that another page shows"
 confine!(e) = begin
-  span = hosted(e) === nothing ? lowered(e) : shown_span(e)
+  span = hosted(e) === nothing ? alone_lines(e) : shown_span(e)
   span === nothing && return e
   b = e.buf
   s, t = span

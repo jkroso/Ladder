@@ -84,8 +84,9 @@ end
   s, t = span()
   offset = e.scroll.offset
   click(middle(rect(ladder().fill))); frames()
-  @test K.lowered(e) == (s, t) && K.alone_lines(e) == (s, t) && K.filled(e) && e.plain
-  @test first(e.layout).first == s && last(e.layout).last == t
+  @test K.lowered(e) == (s, t) && K.filled(e) && e.plain
+  # Only the lines of code show, and not the two lines that open and close the block
+  @test K.alone_lines(e) == (s + 1, t - 1) && first(e.layout).first == s + 1 && last(e.layout).last == t - 1
   @test s < e.buf.caret[1] < t && w.focus === e
   # Each line of code has its number, counted from the block's first line of code
   @test K.numbers(e) && K.gutter(e) > K.NUMBER_GAP && K.counted(e) == 3
@@ -93,7 +94,7 @@ end
   @test K.num(e.origin[1]) ≈ K.num(K.page_x(e)) + K.num(K.gutter(e)) atol=1
   @test !shows(ladder().fill) && shows(back())
   # The lines are on the page's own colour, as a file of code is, with no shade behind them
-  @test !shaded(s) && !shaded(s + 1) && !shaded(t)
+  @test !shaded(s + 1) && !shaded(t - 1)
   shot("lines-full.png")
   # What you type goes into the page's lines
   e.buf.caret = e.buf.anchor = (s + 1, 0); K.touch!(e); frames()
@@ -101,6 +102,26 @@ end
   @test e.buf.lines[s + 1] == "#1 + 1 == 2" && K.lowered(e) == (s, t)
   key(Keys.backspace)
   @test e.buf.lines[s + 1] == "1 + 1 == 2"
+  # ⌫ at the start of the code leaves the line that opens the block as it is, and so does ⌦ at the end of the code
+  key(Keys.backspace)
+  @test e.buf.lines[s] == "```check" && e.buf.lines[s + 1] == "1 + 1 == 2" && e.buf.caret == (s + 1, 0)
+  e.buf.caret = e.buf.anchor = K.line_end(e.buf, t - 1); K.touch!(e); frames()
+  key(Keys.delete)
+  @test e.buf.lines[t - 1] == "2 * 3 == 6" && e.buf.lines[t] == "```" && K.lowered(e) == (s, t)
+  # A line of code doesn't move past the end of the code, and the caret can't go to a line that doesn't show
+  @test K.past_code!(e, :line_down) && !K.past_code!(e, :line_up) && !K.past_code!(e, :erase_back)
+  key(Keys.down); frames()
+  @test e.buf.caret[1] == t - 1
+  e.buf.caret = e.buf.anchor = (s + 1, 0); K.touch!(e); frames()
+  key(Keys.up); frames()
+  @test e.buf.caret[1] == s + 1 && K.past_code!(e, :line_up)
+  # All of the code, selected and deleted, leaves one empty line between the two lines of the block
+  e.buf.anchor, e.buf.caret = (s + 1, 0), K.line_end(e.buf, t - 1); K.touch!(e); frames()
+  key(Keys.backspace); frames()
+  @test K.block_lines(e.buf, "check", 1) == (s, s + 2) && e.buf.lines[s + 1] == "" && K.alone_lines(e) == (s + 1, s + 1)
+  K.undo_page!(e); frames()
+  @test K.block_lines(e.buf, "check", 1) == (s, t) && e.buf.lines[s + 1] == "1 + 1 == 2"
+  e.buf.caret = e.buf.anchor = (s + 1, 0); K.touch!(e); frames()
   # Esc puts the lines back among the lines of the page, which shows as it did, with the caret still in the lines
   key(Keys.escape); frames()
   @test K.lowered(e) === nothing && !e.plain && !K.numbers(e) && K.gutter(e) == 0px && !shows(back())

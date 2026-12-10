@@ -47,8 +47,8 @@ mode() = (r = rect(e.nodes[:mode]); click((K.num(r.left + r.width - K.MODE_W / 2
 span() = K.block_lines(e.buf, K.SKETCH, 1)
 "True when the lines of the sketch show as text"
 astext() = (it = K.item(e, span()[1]); !(it.content isa K.Live))
-"True when the lines of the block from line `s` to line `t` are all that the window shows"
-alone(s, t) = K.lowered(e) == (s, t) && first(e.layout).first == s && last(e.layout).last == t
+"True when the lines of the block from line `s` to line `t` are all that the window shows: the lines between the two that open and close it"
+alone(s, t) = K.lowered(e) == (s, t) && first(e.layout).first == s + 1 && last(e.layout).last == t - 1
 "True when the sidebar shows"
 sidebar() = any(n -> n.from isa K.Sidebar, K.describe(e).children[1].children)
 "The names of the boxes in `node`'s layout"

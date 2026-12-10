@@ -66,7 +66,7 @@ export ADDED_ORDER, AT_EACH, AgentChoice, BUILDING_APP, BUNDLES, Bundle, COMMAND
        follow_lines!, in_order!, insert_block!, key_asking, key_bindings!, key_does!, keycap, keys!,
        keys_now, lost_note!, move_lines!, number_plus, pressed!, put_commands!, read_shortcuts,
        read_stroke, rebind!, select_lines!, select_next!, select_word!, side_button!, side_key!, right_cmd, cmd_keys, CMD_KEYS, step_value!,
-       stop_asking_keys!, switch_agent!, toggle_comment!, touched, typing_key, with_added, TreeTook,
+       stop_asking_keys!, switch_agent!, toggle_comment!, touched, past_code!, typing_key, with_added, TreeTook,
        tree_took!, KeysState, KeysAsked, written
 
 # --- key bindings ------------------------------------------------------------------------
@@ -262,6 +262,42 @@ end
 erase_line_end!(e) = (b = e.buf; at = line_end(b, b.caret[1]); at == b.caret ? erase_next!(e) : erase!(e, at))
 
 # --- commands for whole lines ---
+
+"""
+True when the command `name` would change a line that opens or closes the block
+whose code fills the window. Those two lines don't show there, so the command
+does nothing: ⌫ at the start of the code doesn't join its first line to the
+line that opens the block, and a line of code doesn't move past either of
+them. The command that deletes lines leaves one empty line when it would take
+all the code.
+"""
+past_code!(e, name::Symbol) = begin
+  span = alone_lines(e)
+  span === nothing && return false
+  b = e.buf
+  fences_show(b, span) && return false
+  s, t = span
+  each = Any[(b.anchor, b.caret), b.others...]
+  if name in (:erase_back, :erase_word_back)
+    any(((a, c),) -> a == c == (s, 0), each)
+  elseif name in (:erase, :erase_word, :erase_line_end)
+    stop = line_end(b, t)
+    any(((a, c),) -> a == c == stop, each)
+  elseif name == :line_up
+    any(((a, c),) -> min(a[1], c[1]) <= s, each)
+  elseif name == :line_down
+    any(((a, c),) -> max(a[1], c[1]) >= t, each)
+  elseif name == :delete_line
+    lo, hi = touched(b)
+    (isempty(b.others) && lo <= s && hi >= t) || return false
+    edit!(b, (s, 0), line_end(b, t), "")
+    b.caret = b.anchor = (s, 0)
+    touch!(e)
+    true
+  else
+    false
+  end
+end
 
 "The first and last line that the selection touches. A selection that ends at the start of a line doesn't touch that line."
 touched(b::Buffer) = begin
@@ -1442,7 +1478,7 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
       let_go!(e)
     end
   elseif command !== nothing
-    run!(e, w, command, select)
+    past_code!(e, command) || run!(e, w, command, select)
   elseif K == Keys.enter && (unmodified(w) || shift)
     each_selection!(() -> newline!(e), e)
   end

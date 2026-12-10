@@ -51,7 +51,7 @@
 export CODE_LEVELS, MOST_LOWERED, MOST_FORMS, julia_place, julia_part, code_depth, calls, is_definition,
        Defined, Thunk, Lowered, bare_code, source_of, thunk!, forms, call_words, tinted, inferred, LLVM_WORDS,
        llvm_row, llvm, assembly, code_view, FormPick, lowered_view, NUMBER_GAP, numbered, number_face,
-       numbers, gutter, draw_numbers, alone_lines, counted, INDENTS, GUIDES, CODE_SCALES, SIDE_ROOM, wraps, sideways, sideways_room,
+       numbers, gutter, draw_numbers, alone_lines, fences_show, counted, INDENTS, GUIDES, CODE_SCALES, SIDE_ROOM, wraps, sideways, sideways_room,
        scroll_sideways!, swipe!, wrap!, numbers!, shade!, indent_width!, guide!, code_font!, code_weight!,
        code_size!, indentation
 
@@ -387,20 +387,27 @@ numbered(b::Buffer) = b.view == :code || (b.view == :text && !(lowercase(splitex
 number_face(e) = (code = face(e, Line(Kind.code, 0, 0, "")); Face(code, size=code.size * 0.9, color=colours.faint))
 
 """
-The first and the last line of the block whose lines fill the window by
-themselves, or nothing: see `lower!` in levels_view.jl. Such lines have
-numbers beside them, as the lines of a file of code have. They're counted
-from the block's first line of code, as what a block says of its code counts
-them. The lines that open and close the block have no number.
+The first and the last of the lines that fill the window by themselves, or
+nothing: see `lower!` in levels_view.jl. They're the lines of a block's code.
+The two lines that open and close the block don't show, unless the block has
+no line of code between them. The lines of code have numbers beside them, as
+the lines of a file of code have, counted from the first of them, as what a
+block says of its code counts them.
 """
 function alone_lines end
 alone_lines(_) = nothing
+
+"True when the lines `span` that fill the window are the lines that open and close a block with no code between them"
+fences_show(b::Buffer, span) = kinds(b)[span[1]].kind == Kind.fence
 
 "True when the page shows the number of each line beside it: a file of code or of text, or the lines of a block that fill the window, unless the settings page hid them"
 numbers(e) = (numbered(e.buf) || alone_lines(e) !== nothing) && e.numbers
 
 "How many lines have a number: all of a file's, or those between the first and the last line of a block whose lines fill the window"
-counted(e) = (span = numbered(e.buf) ? nothing : alone_lines(e); span === nothing ? length(e.buf.lines) : span[2] - span[1] - 1)
+counted(e) = begin
+  span = numbered(e.buf) ? nothing : alone_lines(e)
+  span === nothing ? length(e.buf.lines) : fences_show(e.buf, span) ? 0 : span[2] - span[1] + 1
+end
 
 "How much room the numbers of the page's lines take beside the text, with the gap between them. A page with no numbers takes none."
 gutter(e) = numbers(e) ? measure(number_face(e), "0") * max(2, ndigits(max(1, counted(e)))) + NUMBER_GAP : 0px
@@ -414,12 +421,11 @@ draw_numbers(ctx, e, left, top) = begin
   rise = capital(face(e, Line(Kind.code, 0, 0, "")))
   # The lines of a block that fill the window are counted from the block's first line of code
   span = numbered(b) ? nothing : alone_lines(e)
+  span === nothing || !fences_show(b, span) || return
   for it in e.layout[e.shown]
     flow = it.content
     flow isa Flow || continue
-    n = span === nothing ? it.first : it.first - span[1]
-    (span === nothing || 0 < n < span[2] - span[1]) || continue
-    words = string(n)
+    words = string(span === nothing ? it.first : it.first - span[1] + 1)
     here = !caretless(b) && !readonly(b) && it.first == b.caret[1]
     x = left - NUMBER_GAP - measure(f, words)
     y = top + it.top + line_top(flow, 1) + (flow.lines[1].high + rise) / 2

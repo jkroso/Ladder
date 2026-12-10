@@ -45,8 +45,8 @@ mode() = (r = rect(e.nodes[:mode]); click((K.num(r.left + r.width - K.MODE_W / 2
 span() = K.block_lines(e.buf, K.SCHEDULE, 1)
 "True when the lines of the schedule show as text"
 astext() = (it = K.item(e, span()[1]); !(it.content isa K.Live))
-"True when the lines of the block from line `s` to line `t` are all that the window shows"
-alone(s, t) = K.lowered(e) == (s, t) && first(e.layout).first == s && last(e.layout).last == t
+"True when the lines of the block from line `s` to line `t` are all that the window shows: the lines between the two that open and close it"
+alone(s, t) = K.lowered(e) == (s, t) && first(e.layout).first == s + 1 && last(e.layout).last == t - 1
 "True when the sidebar shows"
 sidebar() = any(n -> n.from isa K.Sidebar, K.describe(e).children[1].children)
 "The names of the boxes in `node`'s layout"
@@ -79,16 +79,16 @@ area() = K.keyboard_part(v)
   # The text is as wide as the window, less the page's edges and the numbers of its lines
   @test K.numbers(e) && e.width == 1000px - 2K.PAGE_X - K.gutter(e) && K.text_left(e) == K.PAGE_X + K.gutter(e)
   shot("level-text.png")
-  # The caret stays in those lines
+  # The caret stays in those lines, and never goes to the two lines that open and close the block, which don't show
   key(Keys.up); key(Keys.up); key(Keys.up)
-  @test e.buf.caret == (s, 0)
+  @test e.buf.caret == (s + 1, 0)
   foreach(_ -> key(Keys.down), 1:8)
-  @test e.buf.caret[1] == t && alone(s, t)
+  @test e.buf.caret[1] == t - 1 && alone(s, t)
   K.move!(e, (1, 0), false); frames()
-  @test e.buf.caret == (s, 0)
+  @test e.buf.caret == (s + 1, 0)
   # What's typed there changes the schedule
-  K.move!(e, (t, 0), false)
-  K.type!(e, "Paint the walls | 2 days\n"); frames()
+  K.move!(e, K.line_end(e.buf, t - 1), false)
+  K.type!(e, "\nPaint the walls | 2 days"); frames()
   @test alone(s, t + 1)
   # A click on the snake goes back up, and the schedule fills the window again, over the page where it was
   mode()
@@ -141,9 +141,9 @@ end
   K.full!(v, true); frames()
   level()
   @test alone(s, t)
-  # The line that opens the block is taken away, so the page has no such block
-  K.move!(e, (s, 0), false); K.move!(e, (s + 1, 0), true)
-  K.type!(e, ""); frames()
+  # The line that opens the block is taken away, so the page has no such block. The caret can't go to that
+  # line, which doesn't show, so something else takes it away, as an agent does.
+  K.edit!(e.buf, (s, 0), (s + 1, 0), ""); K.touch!(e); frames()
   @test K.lowered(e) === nothing && first(e.layout).first == 1 && last(e.layout).last == length(e.buf.lines) && sidebar()
   K.undo!(e.buf); frames()
   @test span() == (s, t) && K.lowered(e) === nothing
