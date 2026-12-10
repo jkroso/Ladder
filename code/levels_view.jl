@@ -219,8 +219,9 @@ const JSON_WAYS = ("the tree of the file's values", "the file's values as a tabl
 const TABLE_WAYS = ("the file's rows as a tree", "the file's table", "the file's table as a chart")
 const TRACE_JSON_WAYS = ("the trace flamegraph", "the tree of the file's values", "the file's values as a table", "the file's values as a chart")
 const LOG_WAYS = ("the log explorer", "the log's rows as a table", "the log's rows as a chart", "the log's rows as a tree")
-# The ways that a SolidCraft design's page shows, in the order of `DESIGN_TOP_WAYS`: the design in its editor, and its drawing
-const DESIGN_WAYS = ("the design's model", "the sheet of the design's drawing")
+# The ways that a SolidCraft design's page shows, in the order of `DESIGN_TOP_WAYS`: the design in its editor, and its drawing.
+# Their tags are 3D and 2D.
+const DESIGN_WAYS = ("the design in 3D", "the design's drawing in 2D")
 const GRAPHICS = "the graphics that the text makes"
 # A page that's no file of its own shows as graphics, and only the part under its caret goes down to its text: see `caret_level`
 const PAGE_LEVELS = ("the text of the part with the caret", GRAPHICS)

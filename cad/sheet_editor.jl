@@ -65,7 +65,7 @@ const Spot = NTuple{2,Float64}
 
 """
 Go to the design in 3D, from the editor of its drawing `v`. Here it shows the
-design in the same editor. Ladder adds a method that chooses the tag Model of
+design in the same editor. Ladder adds a method that chooses the tag 3D of
 the file's ladder.
 """
 show_model!(v) = (v.sheet = false; v)
@@ -121,7 +121,7 @@ const FIXED = ("drawing_border", "")
   drag::Any = nothing                     # what a held button is doing
   pan::Bool = false                       # Pan is on: a drag moves the sheet
   shot::Any = nothing                     # the picture of the sheet that's drawn: what it's of, Skia's picture, its size and the process
-  edges::Dict{String,Any} = Dict{String,Any}()    # the edges of each body, as `body_topology` gives them
+  edges::Dict{String,Any} = Dict{String,Any}()    # the edges and the faces of each body, as `body_topology` gives them
   edges_of::Any = nothing                 # the design's revision that they're of
   views::Dict{String,Any} = Dict{String,Any}()    # each view, as `drawing.view.inspect` gives it
   views_of::Any = nothing                 # the design's revision that they're of
@@ -141,7 +141,7 @@ struct Pick
   view::String      # the view that was clicked, or ""
   at::Spot
   mark::Any         # the line's `(group, mark)` of the sheet's marks, or nothing
-  edge::Any         # the design's edge that the line draws, as `body_topology` lists it with its body, or nothing
+  edge::Any         # the design's edge that the line draws, as `body_topology` lists it with its body, or the face that it outlines (see `outline`), or nothing
 end
 
 "The form at the right: a tool while it's in use, or the settings of a thing"
@@ -650,11 +650,19 @@ two lines of two views.
 """
 dimension_kind(s::Sheets, lines, at) = begin
   e1 = lines[1].edge
+  # The outline of a round face, with no edge along it: a cylinder's diameter, or how far it is from another round face
+  cylinder(e) = JSON.Object("cylinder" => JSON.Object("face" => ref(e)))
   if length(lines) == 1
+    outline(e1) && return cylinder(e1)
     return straight(e1) ? JSON.Object("length" => JSON.Object("edge" => ref(e1))) : JSON.Object("radial" => JSON.Object("edge" => ref(e1)))
   end
   lines[1].view == lines[2].view || return nothing
   e2 = lines[2].edge
+  if outline(e1) || outline(e2)
+    (outline(e1) && outline(e2)) || return nothing
+    e1["index"] == e2["index"] && return cylinder(e1)
+    return JSON.Object("faces" => JSON.Object("a" => ref(e1), "b" => ref(e2), "direction" => across(s, lines[1], lines[2], at)))
+  end
   linear(a, b, way) = JSON.Object("linear" => JSON.Object("a" => a, "b" => b, "direction" => way))
   middle(e) = JSON.Object("centre" => ref(e))
   if !straight(e1) && !straight(e2)
@@ -755,46 +763,104 @@ dimension_preview!(ctx, s::Sheets, answer, to, colour) = begin
 end
 
 """
-The edge `index` of the body `body`, as `body_topology` lists it, with its
-body: `then` gets it, or nothing. The edges of each body are asked for once
-for each revision of the design.
+What `body_topology` says of the body `body`, its edges and its faces: `then`
+gets it, or nothing. It's asked for once for each revision of the design.
 """
-edge_of!(then, v::DesignView, s::Sheets, body, index) = begin
+topology!(then, v::DesignView, s::Sheets, body) = begin
   m = model(v)
   rev = get(m.doc, "revision", nothing)
   s.edges_of == rev || (empty!(s.edges); s.edges_of = rev)
-  found(list) = begin
-    i = findfirst(e -> e isa JSON.Object && get(e, "index", -1) == index, list)
-    i === nothing ? nothing : (e = copy(list[i]); e["body"] = body; e)
-  end
-  haskey(s.edges, body) && return then(found(s.edges[body]))
+  haskey(s.edges, body) && return then(s.edges[body])
   Models.free(m) do
     m.engine === nothing && return then(nothing)
     Engines.call!(m.engine, "body_topology", JSON.Object("body" => body)) do answer, problem
-      list = answer isa JSON.Object ? get(answer, "edges", Any[]) : Any[]
-      s.edges[body] = list
-      then(found(list))
+      topo = answer isa JSON.Object ? answer : nothing
+      topo === nothing || (s.edges[body] = topo)
+      then(topo)
     end
   end
 end
 
-"Ask SolidCraft which line of a view is at `p` on the sheet: `then` gets a pick of it, or nothing"
-line_pick!(then, v::DesignView, s::Sheets, f, p) = begin
+"The edge or the face (`key` is edges or faces) number `index` of the body `body` in `topo`, with its body, or nothing"
+listed(topo, key, body, index) = begin
+  topo === nothing && return nothing
+  list = get(topo, key, Any[])
+  i = findfirst(e -> e isa JSON.Object && get(e, "index", -1) == index, list)
+  i === nothing ? nothing : (e = copy(list[i]); e["body"] = body; e)
+end
+
+"The edge `index` of the body `body`, as `body_topology` lists it, with its body: `then` gets it, or nothing"
+edge_of!(then, v::DesignView, s::Sheets, body, index) = topology!(topo -> then(listed(topo, "edges", body, index)), v, s, body)
+
+"""
+The straight edge of the body `body` that the view `view` draws along the
+line `mark`, which is at `p` on the sheet: `then` gets it, or nothing. Of
+several, it's the longest in the view. SolidCraft names some lines as the
+outline of a curved face, as where a rounded corner seen side on meets a flat
+face, though an edge is drawn there too.
+"""
+edge_along!(then, v::DesignView, s::Sheets, view, body, p, mark) = begin
+  info = view_info(s, view)
+  frame = info === nothing ? nothing : get(info, "direction", nothing)
+  q = on_plane(s, view, p)
+  (frame isa JSON.Object && q !== nothing) || return then(nothing)
+  o, X, Y, d = (Float64.(frame[k]) for k in ("origin", "x", "y", "direction"))
+  flat(P) = (P = Float64.(P) .- o; (sum(P .* X), sum(P .* Y)))
+  # How near the line the click may be, in mm of the design, as SolidCraft was asked
+  near = 8 / max(s.zoom, 1e-3) / view_scale(info) + 0.05
+  # The line's box, in mm of the view's plane: an edge along it is in it
+  b = mark_box(s, mark)
+  box = b === nothing ? nothing : (cs = [on_plane(s, view, c) for c in ((b[1], b[2]), (b[3], b[2]), (b[1], b[4]), (b[3], b[4]))];
+    any(c -> c === nothing, cs) ? nothing : (minimum(first, cs) - near, minimum(last, cs) - near, maximum(first, cs) + near, maximum(last, cs) + near))
+  inside(a) = box === nothing || (box[1] <= a[1] <= box[3] && box[2] <= a[2] <= box[4])
+  topology!(v, s, body) do topo
+    best, longest, depth = nothing, 0.0, Inf
+    for e in (topo === nothing ? Any[] : get(topo, "edges", Any[]))
+      e isa JSON.Object && straight(e) || continue
+      a, z = flat(e["start"]), flat(e["end"])
+      long = hypot(z[1] - a[1], z[2] - a[2])
+      long < 1e-3 && continue
+      inside(a) && inside(z) || continue
+      t = clamp(((q[1] - a[1]) * (z[1] - a[1]) + (q[2] - a[2]) * (z[2] - a[2])) / long^2, 0.0, 1.0)
+      hypot(a[1] + t * (z[1] - a[1]) - q[1], a[2] + t * (z[2] - a[2]) - q[2]) <= near || continue
+      # Of two as long, the one nearer the eye
+      deep = sum((Float64.(get(e, "mid", e["start"])) .- o) .* d)
+      if long > longest + 1e-6 || (abs(long - longest) <= 1e-6 && deep < depth)
+        best, longest, depth = e, long, deep
+      end
+    end
+    then(best === nothing ? nothing : (e = copy(best); e["body"] = body; e))
+  end
+end
+
+"Is the line `e` of a pick the outline of a round face, with no edge along it?"
+outline(e) = e isa JSON.Object && get(e, "outline", false) == true
+
+"""
+Ask SolidCraft which line of a view is at `p` on the sheet: `then` gets a pick
+of it, or nothing. A line that's the outline of a curved face is the edge
+drawn along it. With no such edge, it's the face's outline, marked by
+`outline`, when `outlines` is true, as a dimension can measure it.
+"""
+line_pick!(then, v::DesignView, s::Sheets, f, p; outlines=false) = begin
   m = model(v)
   f.asking = true
   reach = r4(8 / max(s.zoom, 1e-3))
   Models.ask!(m, "drawing.scene.line", JSON.Object("sheet" => s.sheet, "point_mm" => up(s, p), "band_mm" => reach)) do answer, problem
     line = answer isa JSON.Object ? get(answer, "line", nothing) : nothing
     source = line isa JSON.Object ? get(line, "source", nothing) : nothing
-    if !(source isa JSON.Object) || get(source, "kind", "") != "edge"
-      f.asking = false
-      return then(nothing)
-    end
-    view = String(line["view"])
-    edge_of!(v, s, String(line["body"]), Int(source["edge"])) do edge
-      f.asking = false
-      then(edge === nothing ? nothing : Pick(:line, view, p, line_at(s, p), edge))
-      redraw_in!(v, 0)
+    kind = source isa JSON.Object ? get(source, "kind", "") : ""
+    kind in ("edge", "silhouette") || return (f.asking = false; then(nothing))
+    view, body, mark = String(line["view"]), String(line["body"]), line_at(s, p)
+    done(edge) = (f.asking = false; then(edge === nothing ? nothing : Pick(:line, view, p, mark, edge)); redraw_in!(v, 0))
+    kind == "edge" && return edge_of!(done, v, s, body, Int(source["edge"]))
+    edge_along!(v, s, view, body, p, mark) do edge
+      (edge !== nothing || !outlines) && return done(edge)
+      topology!(v, s, body) do topo
+        face = listed(topo, "faces", body, Int(source["face"]))
+        face === nothing || (face["outline"] = true)
+        done(face)
+      end
     end
   end
 end
@@ -1099,7 +1165,7 @@ tool_click!(v::DesignView, s::Sheets, f::Form, p) = begin
       push!(f.picks, Pick(:place, f.picks[1].view, p, nothing, nothing))
       return went!(v, s, f)
     end
-    line_pick!(v, s, f, p) do pick
+    line_pick!(v, s, f, p; outlines=f.tool == :dimension) do pick
       s.form === f || return
       if pick === nothing
         w == :line_or_place ? (push!(f.picks, Pick(:place, f.picks[1].view, p, nothing, nothing)); went!(v, s, f)) :
@@ -1192,7 +1258,8 @@ went!(v::DesignView, s::Sheets, f::Form) = begin
     keep!(f)
     f.preview = nothing
     kind = dimension_kind(s, lines, last_.at)
-    kind === nothing && return (f.problem = "Click two lines of one view.")
+    kind === nothing && return (f.problem = length(lines) == 2 && lines[1].view == lines[2].view ?
+      "SolidCraft measures from the outline of a round face only to another round face. Click the outline of one." : "Click two lines of one view.")
     run!(v, f, "drawing.dimension.add", dimension_params(v, s, f, lines, kind, last_.at))
   elseif t == :model_dims
     view = last_.view

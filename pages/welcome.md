@@ -770,7 +770,7 @@ In the editor, the design fills the window. A toolbar is at the top, a browser i
 - **The history.** Each step of the design is there, in order. Two clicks on a step open its form, so that you can change its lengths.
 - **Colours.** A body shows the colour that it has in SolidCraft: its own, or the colour of its material.
 - **Saving.** ⌘Z takes back the last change, and ⇧⌘Z does it again. ⌘S writes the file. Until then, a change isn't in the file. So a window asks before it closes with changes that aren't saved.
-- **The drawing.** The file holds the design's drawing too. The ladder at the right end of the toolbar has two tags for the file: Model, which shows the design, and Drawing, which shows its drawing in the same editor. ⌘⌥E goes from one to the other. A change to the design shows in the drawing at once. See *Changing a drawing* below.
+- **The drawing.** The file holds the design's drawing too. The ladder at the right end of the toolbar has two tags for the file: 3D, which shows the design, and 2D, which shows its drawing in the same editor. ⌘⌥E goes from one to the other. A change to the design shows in the drawing at once. See *Changing a drawing* below.
 
 ### Shop drawings
 
@@ -793,13 +793,13 @@ view: Front, Above Front
 - `view: Front` shows one view. A view's name is what SolidCraft calls it in the drawing.
 - `drawing: Welds` chooses one of a design's drawings by its name, when the design has more than one.
 
-Move the mouse over the block for the buttons beside its top right corner. The first makes the sheet fill the window. There, pinch or scroll with ⌘ held to make it bigger, and drag to move it. The lines stay sharp at any size. The second button goes to the design's file, at the same sheet of its drawing, where you can change it. There, the tag Model in the ladder at the top right shows the design, and Drawing shows the drawing again.
+Move the mouse over the block for the buttons beside its top right corner. The first makes the sheet fill the window. There, pinch or scroll with ⌘ held to make it bigger, and drag to move it. The lines stay sharp at any size. The second button goes to the design's file, at the same sheet of its drawing, where you can change it. There, the tag 3D in the ladder at the top right shows the design, and 2D shows the drawing again.
 
 A design with no drawing shows SolidCraft's standard views of it on an A3 sheet in the block: front, top, right and one from a corner. Nothing is written in the file for that.
 
 ### Changing a drawing
 
-The tag Drawing of a design's file shows its drawing in an editor that does what SolidCraft's Drawing workspace does. Its toolbar has four tabs:
+The tag 2D of a design's file shows its drawing in an editor that does what SolidCraft's Drawing workspace does. Its toolbar has four tabs:
 
 - **Layout.** Base, projected, section, detail, broken, auxiliary and flat pattern views. Move or copy views to another sheet, and put a picture on a sheet.
 - **Annotate.** Dimensions, the design's own dimensions, hole callouts, GD&T frames and datums, notes, notes with a leader line, centre marks, centre lines and symbols.

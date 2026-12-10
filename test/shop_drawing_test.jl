@@ -251,7 +251,7 @@ else
     @test e.buf.path == design
     # The file has its bytes under the design, and the design shows in two ways: its model and its drawing. The drawing shows.
     @test K.levels(e) == ("the file's bytes", "the design") && K.level(e) == 2
-    @test K.tag_names(e, 2) == ("Model", "Drawing") && K.way(e, 2) == 2
+    @test K.tag_names(e, 2) == ("3D", "2D") && K.way(e, 2) == 2
     # The design's editor shows its drawing, with the file's path and the ladder in its toolbar
     @test K.crumb_in_page(e)
     t = time()
@@ -273,7 +273,7 @@ else
     @test s.zoom > fit
     K.file_key!(e, nothing, w, :usual_size)
     @test s.zoom ≈ fit
-    # The tag Model shows the design in its editor, which has the file's path and the ladder in its toolbar
+    # The tag 3D shows the design in its editor, which has the file's path and the ladder in its toolbar
     K.way!(e, 2, 1)
     @test K.top_way(e) == :model && K.crumb_in_page(e) && K.way(e, 2) == 1
     @test K.page_view(e, K.page_object(e)) === v && !v.sheet

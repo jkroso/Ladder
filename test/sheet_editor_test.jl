@@ -1,5 +1,5 @@
 # Tests of the editor of a SolidCraft design's drawing: cad/sheet_editor.jl.
-# It shows on the page of a design at the tag Drawing of its ladder. Run them
+# It shows on the page of a design at the tag 2D of its ladder. Run them
 # with `KIP_FROZEN=1 julia -O0 --project=. test/sheet_editor_test.jl`. They
 # change a copy of pages/bracket.sc, in a window that isn't on the screen, and
 # need SolidCraft.app: they pass over when it isn't on this Mac. Set
@@ -191,6 +191,24 @@ else
     D.click(spot((262.0, 126.0))); settle()
     @test count_of("dimension") == dims + 1 && problem() == "" && s.form.preview === nothing && isempty(s.form.picks)
     D.key(Keys.escape)
+    # The end of the L in Right of Front: SolidCraft calls it the outline of the rounded corner, and the edge drawn along it is measured
+    b = box(right)
+    E.start!(v, s, :dimension, w); D.frames()
+    D.click(spot((b[3] - 0.15, b[4] - 3))); settle()
+    @test problem() == "" && length(s.form.picks) == 1
+    edge = s.form.picks[1].edge
+    @test !E.outline(edge) && startswith(edge["name"], "F2:side:l2|F4:blend")
+    D.at(spot((b[3] + 12, b[4] - 3))); settle()
+    @test s.form.preview["text"] == "6.00"
+    D.click(spot((b[3] + 12, b[4] - 3))); settle()
+    @test count_of("dimension") == dims + 2 && problem() == ""
+    D.key(Keys.escape)
+    # The outline of a round face with no edge along it is a cylinder's diameter, or how far it is from another round face
+    face(i) = E.JSON.Object("body" => "Body1", "index" => i, "outline" => true, "surface_type" => "cylinder")
+    pick(e, at) = E.Pick(:line, right, at, nothing, e)
+    @test E.dimension_kind(s, [pick(face(12), (0.0, 0.0))], (5.0, 5.0)) == E.JSON.Object("cylinder" => E.JSON.Object("face" => E.JSON.Object("body" => "Body1", "index" => 12)))
+    @test haskey(E.dimension_kind(s, [pick(face(12), (0.0, 0.0)), pick(face(13), (9.0, 0.0))], (5.0, 5.0)), "faces")
+    @test E.dimension_kind(s, [pick(face(12), (0.0, 0.0)), pick(edge, (9.0, 0.0))], (5.0, 5.0)) === nothing
   end
 
   @testset "views come from other views" begin
@@ -432,7 +450,7 @@ else
     @test length(s.drawings) == 1 && s.drawing == first_drawing
   end
 
-  @testset "⌘S saves the drawing in the design's file, and the tag Model shows the design" begin
+  @testset "⌘S saves the drawing in the design's file, and the tag 3D shows the design" begin
     D.key(Keys.s, Keys.cmd); settle()
     @test !Models.edited(m)
     K.way!(e, 2, 1); D.frames(3)

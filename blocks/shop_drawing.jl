@@ -38,7 +38,7 @@
 # corner. The first makes the sheet fill the window, where a pinch, or a
 # scroll with ⌘ held, makes it bigger and a drag moves it. The second goes to
 # the design's file at its drawing, with the same sheet in the whole window:
-# the tag Model in the ladder shows the design in SolidCraft's editor. The
+# the tag 3D in the ladder shows the design in SolidCraft's editor. The
 # third lets the block be wider than the page's text.
 
 @use "github.com/jkroso/Prospects.jl" @def
@@ -345,7 +345,7 @@ drawing_page(e, path) = begin
   v
 end
 
-# The Source design line of the drawing's browser goes to the tag Model of the file's ladder
+# The Source design line of the drawing's browser goes to the tag 3D of the file's ladder
 SheetEditor.show_model!(v::Designs.DesignView) = (top_way!(editor(v), :model, v.path); v.sheet = false; v)
 
 # The keys that change the size of a picture change the sheet's
