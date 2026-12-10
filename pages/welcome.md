@@ -166,6 +166,8 @@ title: The price of each item
 
 The numbers are the file's, so you can't type in this table. Open [costs.csv](costs.csv) to change it, or change it in another app, and the table shows the new numbers. A long file shows its first 30 rows, and a click on the line under them shows the rest. Click the table to see its line as it's written. A `chart` block under the line draws the file's numbers. So does a chart with the line `from: costs.csv`. Drop a CSV file on the page to add a line like this one.
 
+Open costs.csv on its own, and it fills the window as a grid, as a spreadsheet does. Each row's number is at the left. The search field in the toolbar shows only the rows that have your words. Click a cell to select it, and type to change it. Return opens the cell's text to add to it. The arrow keys move the selection, and ⇧ with them selects more. The toolbar says how many selected cells hold something, and the sum, average, smallest and largest of their numbers. ⌘C copies cells for a spreadsheet, ⌘V pastes cells from one, Delete empties them, and ⌘D copies the top row down. Under the rows, a row of totals gives the sum of each column of numbers. Click a total to choose another. Drag the edge of a heading to make its column wider. A heading's menu hides its column, and Columns in the toolbar shows it again.
+
 ## Code
 
 ```julia

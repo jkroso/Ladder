@@ -67,10 +67,10 @@ choose(path, name) = (click(tab(path, name)); frames(2))
   end
   @test !tab(shop, "orders").view && tab(shop, "big_orders").view
   @test K.num(rect(tab(shop, "customers")).left) < K.num(rect(tab(shop, "orders")).left)
-  # The headings of the table are under the names, and the room over the table is theirs
+  # The headings of the table are under the names and the table's toolbar, and the room over the table is theirs
   @test s.above > 0px
   head = s.parts[(:head, 1)]
-  @test K.num(rect(head).top) ≈ K.num(K.TOPBAR_H + K.sheet_top(s))
+  @test K.num(rect(head).top) ≈ K.num(K.TOPBAR_H + K.sheet_top(s) + K.TOOL_H)
   @test K.num(rect(head).top) > K.num(rect(tab(shop, "customers")).top + K.TABLE_TAB_H)
   # The top bar says how many rows there are
   @test occursin("120 rows", e.buf.about)
@@ -247,8 +247,8 @@ cell_spot(v, r, c) = begin
   s = v.table
   f = s.parts[:frame]
   k = findfirst(==(r), s.found)
-  (K.num(f.rect[1] + K.SHEET_LINE + sum(s.widths[1:c-1], init=0px) - s.across) + 20,
-   K.num(f.rect[2] + K.SHEET_LINE + K.HEAD_H + K.ROW_H * (k - 1)) + K.num(K.ROW_H) / 2)
+  (K.num(f.rect[1] + K.SHEET_LINE + s.gutter + sum(s.widths[1:c-1], init=0px) - s.across) + 20,
+   K.num(f.rect[2] + K.SHEET_LINE + K.TABLE_TOP + K.ROW_H * (k - 1)) + K.num(K.ROW_H) / 2)
 end
 "What the database at `path` gives for the SQL `sql`, as rows of text with the names of the columns first"
 asked(path, sql) = K.Databases.asked(path, sql).rows
@@ -264,8 +264,10 @@ leave() = (key(Keys.escape); K.focus(e); frames())
   choose(store, "items")
   s = v.table
   @test s.table.rows[1] == ["id", "name", "maker", "qty", "photo", "colour"]
-  click(cell_spot(v, 3, 2))
+  click(cell_spot(v, 3, 2)); key(Keys.enter)
   @test v.table.editing == (3, 2) && K.cell_text(v.table.input) == "Saw"
+  # Esc closes it, and what's typed on the selected cell takes the place of its text
+  key(Keys.escape)
   typed("Hand saw")
   key(Keys.enter)
   @test asked(store, "select name from items where id = 2")[2] == ["Hand saw"]
@@ -276,7 +278,7 @@ leave() = (key(Keys.escape); K.focus(e); frames())
   @test asked(store, "select typeof(qty), qty from items where id = 2")[2] == ["integer", "7"]
   # A cell that you empty has no value
   leave()
-  click(cell_spot(v, 2, 6)); key(Keys.delete); key(Keys.enter)
+  click(cell_spot(v, 2, 6)); key(Keys.delete)
   @test asked(store, "select quote(colour) from items where id = 1")[2] == ["NULL"]
   leave()
   # ⌘Z takes back each change in turn, and ⌘⇧Z makes it again
@@ -313,7 +315,7 @@ end
   # A cell of bytes can't be changed, and nor can its field open
   choose(store, "items")
   untoast()
-  click(cell_spot(v, 2, 5))
+  click(cell_spot(v, 2, 5)); key(Keys.enter)
   @test v.table.editing === nothing
   @test toasted() == [("Can't change this cell", "This cell holds bytes, which Ladder can't change.")]
   untoast()
@@ -323,9 +325,9 @@ end
   v = open_file(store)
   choose(store, "items")
   n = length(v.table.table.rows)
-  # Return in the last row opens a new row after it
-  click(cell_spot(v, n, 2)); key(Keys.enter)
-  @test v.table.editing == (n + 1, 2)
+  # ↓ from the last row selects a new row after it
+  click(cell_spot(v, n, 2)); key(Keys.down)
+  @test v.table.pick == ((n + 1, 2), (n + 1, 2)) && v.table.editing === nothing
   # SQLite refuses a row with no name, and the row stays, for you to finish
   key(Keys.tab); key(Keys.tab); typed("5"); key(Keys.enter)
   @test toasted() == [("Couldn't add the row", "name must have a value.")]

@@ -27,6 +27,7 @@ end
 @use "../blocks/takeoff_view" exports...
 @use "../code/julia_levels" exports...
 @use "../blocks/csv_view" exports...
+@use "../blocks/csv_grid" exports...
 @use "./fill_view" exports...
 @use "../blocks/sheet_view" exports...
 @use "../blocks/live_view" exports...
@@ -1320,6 +1321,9 @@ tree_took!(e) = (s = state_of(e, TreeTook); took = s.key; s.key = false; took)
 # first click in a window doesn't wait for the code of the key bindings to be made ready.
 onkey(e::Editor, ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},KeyPress{Keys.mouse_middle}}) = begin
   tree_took!(e) && return
+  # A click on the page past a table that fills the window selects no cell of it
+  g = ev isa KeyPress{Keys.mouse_left} ? grid_view(e) : nothing
+  g === nothing || (g.table.pick = nothing)
   # While a picture or a model fills the window, a right-click has no menu
   zooming(e) === nothing || e.popup != :none || return
   slideshow(e) === nothing || return   # nor has a right-click on a slide
@@ -1516,6 +1520,9 @@ ontype(e::Editor, ev::Typed) = begin
   # On the page of a folder, a character searches the names in its table: see "searching the table" in folder_table.jl
   t = get(e.nodes, (:folder_table, e.buf.path), nothing)
   t === nothing || ontype(t, ev) !== handled || return handled
+  # On a table that fills the window, a character goes in place of the text of the cell that's selected: see csv_grid.jl
+  g = grid_view(e)
+  g === nothing || grid_typed!(g, e, ev) !== handled || return handled
   # While the page is read, a key that would change the text does nothing. A file that's only shown is never changed.
   # But in a file's bytes, a digit or a character goes in place of the one that the page's mark is on
   bytes_page(e.buf) && return byte_typed!(e, c)

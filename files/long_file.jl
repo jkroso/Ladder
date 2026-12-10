@@ -24,6 +24,7 @@
 @use "../blocks/changes_view" exports...
 @use "../code/julia_levels" exports...
 @use "../blocks/csv_view" exports...
+@use "../blocks/csv_grid" exports...
 @use "../blocks/json_view" exports...
 @use "../window/fill_view" exports...
 @use "./file_view" exports...
@@ -40,7 +41,7 @@
 
 export Laid, pitches, pitch, typeable, quick_rows, quick_line, file_lines, in_colour, HexButton, file_item,
        model_part, model_shown, file_about, file_fill, file_zoom, video_part, file_covers, file_key!, fitted,
-       viewer
+       viewer, grid_view
 
 "The layout of a file's lines, kept from one frame to the next, with the lines that it's of"
 mutable struct Laid
@@ -356,12 +357,29 @@ end
 file_covers(e) = model_shown(e) || file_zoom(e) !== nothing || video_part(e) !== nothing
 
 """
+The view of the file that fills the window of `e` as a table, while the
+table shows, or nothing. It's a CSV file's table, the values of a JSON file
+shown as a table, or a database's table. See csv_grid.jl.
+"""
+grid_view(e) = begin
+  b = e.buf
+  (b.view == :file && hosted(e) === nothing) || return nothing
+  v = get(e.nodes, (:fileview, b.path), nothing)
+  (v isa FileView && v.table isa FileSheet) || return nothing
+  ext = lowercase(splitext(b.path)[2])
+  shows = ext in DATABASES ? !(b.path in DB_DIAGRAM) : (ext in TABLES || ext in TREES) && shown_way(e, b.path) == :table
+  shows ? v : nothing
+end
+
+"""
 Do what the key `K` does to the picture or the video that covers a file's own
-page. It's `handled`, or nothing for a key that the page takes as it always
-does. The keys that change the size of a page's text change the size of a
-picture.
+page, or to the table that fills it. It's `handled`, or nothing for a key that
+the page takes as it always does. The keys that change the size of a page's
+text change the size of a picture.
 """
 file_key!(e, K, w, command) = begin
+  g = grid_view(e)
+  g === nothing || grid_key!(g, e, K, w, command) !== handled || return handled
   design_file(e.buf.path) && top_way(e) == :drawing && return sheet_size_key!(e, command)
   v = file_zoom(e)
   if v !== nothing

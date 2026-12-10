@@ -74,10 +74,11 @@ column(c) = [sheet().table.rows[r][c] for r in sheet().found]
   ww, _ = K.window_size(e)
   room = ww - (e.panel ? K.panel_w(e) : 0px) - 2K.PAGE_X
   @test K.num(e.width) ≈ K.num(room)
-  # Four short columns grow to fill it, inside the line round it
-  @test K.num(sum(s.widths)) ≈ K.num(e.width - 2K.SHEET_LINE)
+  # Four short columns keep the widths of their text, as a spreadsheet's do. The room after them is empty.
+  @test s.widths == s.natural && K.num(sum(s.widths)) < K.num(e.width - 2K.SHEET_LINE - s.gutter)
   r = rect(head(1))
-  @test r !== nothing && K.num(r.top) ≈ K.num(K.TOPBAR_H + K.sheet_top())
+  # The headings are under the table's toolbar
+  @test r !== nothing && K.num(r.top) ≈ K.num(K.TOPBAR_H + K.sheet_top() + K.TOOL_H)
   # It starts 12px under the top bar, nearer than the text of a page. What's said of the file is in the top bar.
   @test K.num(rect(frame_of(v)).top) ≈ K.num(K.TOPBAR_H) + 12
   bar = texts(K.describe(e.nodes[:topbar]))
@@ -86,7 +87,7 @@ column(c) = [sheet().table.rows[r][c] for r in sheet().found]
   @test !any(t -> occursin("Read only", t), bar)
   @test !has_node(K.describe(e.nodes[:topbar]), K.ReadOnly)
   @test !any(t -> occursin("300 rows", t), texts(K.describe(v)))
-  @test K.num(r.left) ≈ K.num(K.text_left(e) + K.SHEET_LINE)
+  @test K.num(r.left) ≈ K.num(K.text_left(e) + K.SHEET_LINE + s.gutter)
   # A line with round corners goes round it. Outside the round corner is the page, not the headings.
   frame = K.sheet_view(v, e, _ -> nothing)
   @test frame isa K.SheetFrame
@@ -101,18 +102,19 @@ end
 @testset "the headings stay at the top of the window" begin
   e.scroll.offset = 2000px
   frames(3)
-  @test K.num(rect(head(1)).top) ≈ K.num(K.TOPBAR_H)
-  @test K.num(rect(head(3)).top) ≈ K.num(K.TOPBAR_H)
+  # The toolbar stays too, over them
+  @test K.num(rect(head(1)).top) ≈ K.num(K.TOPBAR_H + K.TOOL_H)
+  @test K.num(rect(head(3)).top) ≈ K.num(K.TOPBAR_H + K.TOOL_H)
   # The rows that show are the ones in the window. A row's cells are under their heading.
   shot("csv-file-down")
   # At the end of the table too
   e.scroll.offset = 99999px
   frames(3)
-  @test K.num(rect(head(1)).top) ≈ K.num(K.TOPBAR_H)
+  @test K.num(rect(head(1)).top) ≈ K.num(K.TOPBAR_H + K.TOOL_H)
   shot("csv-file-end")
   e.scroll.offset = 0px
   frames(3)
-  @test K.num(rect(head(1)).top) ≈ K.num(K.TOPBAR_H + K.sheet_top())
+  @test K.num(rect(head(1)).top) ≈ K.num(K.TOPBAR_H + K.sheet_top() + K.TOOL_H)
 end
 
 @testset "a heading's menu puts the rows in order" begin
@@ -229,7 +231,7 @@ end
   # It goes no further than the last column
   onscroll(w, Vec2{px}(-1000px, 0px))
   frames()
-  @test K.num(s.across) ≈ K.num(sum(s.widths) - (e.width - 2K.SHEET_LINE))
+  @test K.num(s.across) ≈ K.num(sum(s.widths) - (e.width - 2K.SHEET_LINE - s.gutter))
   r = rect(s.parts[(:head, 30)])
   @test K.num(r.left + r.width) ≈ K.num(K.text_left(e) + e.width - K.SHEET_LINE)
   # A long cell stops with an …

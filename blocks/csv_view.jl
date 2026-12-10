@@ -7,7 +7,9 @@
 # fingers that move sideways on the trackpad, or the wheel with ⇧ held. Text
 # that's too long for its column stops with an …. The row of headings stays at
 # the top of the window while the rows scroll under it. A thin line with round
-# corners goes round the table.
+# corners goes round the table. It has more than a table in a page has, as a
+# spreadsheet does: a toolbar with a search field, the numbers of the rows, a
+# row of totals, and cells that you select. See csv_grid.jl.
 #
 # Ladder works out what kind of thing each column holds: numbers, days, yes
 # or no, or text. csv.jl says how. The heading of a column of numbers, days or
@@ -66,7 +68,8 @@ export FILE_ROWS, FILE_BYTES, HEAD_H, CELL_PAD, SHEET_LINE, SHEET_ROUND, SHEET_A
        FEW_VALUES, SHEET_MENU_W, SHEET_KEY, DASH_W, FileSheet, cell_face, file_sheet, KIND_ROWS,
        spread!, ranged, worth, typed_worth, values_of, in_order, sheet_rows!, sought, sought_key, sheet_top, shown_cell,
        row_total, rows_note, show_rows!, cell_end, row_lit, peek_link!, leave_row!, fixed_cell, row_menu, hover_cell!,
-       sheet_part!, current_sheet!, sheet_of, database_sheet!, database_things, DB_CHOSEN, chosen_table, new_row, blank_row, sheet_view, cell_layer, SheetFrame,
+       sheet_part!, current_sheet!, sheet_of, database_sheet!, database_things, DB_CHOSEN, chosen_table, new_row, blank_row, SheetFrame,
+       TOOL_H, TABLE_TOP, FOOT_H, respread!, shown_columns, seeking, on_new_row, on_gutter, SearchField, hide_column!,
        SheetHead, SheetMenu, SheetOrder, SheetValue, SheetAction, KIND_ICONS, ORDER_WORDS,
        close_sheet_menu!, table_edits, table_look, table_level!, sheet_edits, sheet_whole,
        empty_row, edit_cell!, end_edit!, stop_edit!, put_cell!, table_edit!, add_line!, delete_row!,
@@ -87,6 +90,9 @@ const FEW_VALUES = 20           # a column with no more different values than th
 const SHEET_MENU_W = 240px
 const SHEET_KEY = :sheet_column
 const DASH_W = 10px             # the room for the dash between the two fields of a column's menu
+const TOOL_H = 40px             # how tall the toolbar over the headings is: see csv_grid.jl
+const TABLE_TOP = TOOL_H + HEAD_H   # how far down the table its first row is
+const FOOT_H = 28px             # how tall the row of totals is
 
 "The table of a CSV file that the page shows, and what's chosen for it"
 mutable struct FileSheet
@@ -121,6 +127,18 @@ mutable struct FileSheet
   seeking::Any                     # what a database is finding the rows for in the background, and the task that finds them, or nothing
   hover::Any                       # the cell of a column of links that the mouse is on, since when, and whether its card shows, or nothing
   marked::Any                      # the rowid of the row that a link went to, and when, or nothing
+  search::String                   # the words in the search field of the toolbar: a row shows when it has each of them in its cells
+  hidden::Set{Int}                 # the columns that don't show
+  chosen::Dict{Int,px}             # how wide each column is that a drag of its heading's edge made wider or narrower
+  pick::Any                        # the cells that are selected, or nothing: the cell where the selection started, and the cell it ends at, each a row and a column
+  totals::Dict{Int,Symbol}         # what the row of totals says under each column whose total was chosen: see TOTAL_WORDS
+  summed::Any                      # the totals that the row of totals shows, with what the rows were found for when they were worked out, or nothing
+  counted::Any                     # what the toolbar says of the cells that are selected, with what they were and how the rows were found then, or nothing
+  lower::Any                       # the text of each row in small letters, for the search, with the columns that were hidden then, or nothing
+  gutter::px                       # how wide the column of row numbers at the left is
+  stick::px                        # how far down the table the toolbar and the headings are, which stay at the top of the window
+  foot::px                         # how far down the table the row of totals is, which stays at the foot of the window
+  finder::Any                      # the search field of the toolbar
 end
 
 # The look of a table of rows: a CSV file's table, and the table of a filter or
@@ -192,12 +210,16 @@ sheet_of(t::Csvs.Table, at, old; places=UnitRange{Int}[], mark=',') = begin
   s = FileSheet(t, at, natural, copy(natural), 0px, nothing, Dict{Int,String}(), Dict{Int,Set{String}}(), nothing, Int[],
                 Dict{Int,Any}(), 0, nothing, nothing, Dict{Any,Any}(), 0px, Dict{Tuple{Int,Int},Tuple{px,String}}(),
                 Csvs.kinds(sample), Csvs.dayfirsts(sample), Dict{Int,Tuple{String,String}}(), nothing, places, mark, nothing, nothing,
-                rightward(rows), old isa FileSheet ? old.above : 0px, Dict{Int,String}(), nothing, nothing, nothing)
+                rightward(rows), old isa FileSheet ? old.above : 0px, Dict{Int,String}(), nothing, nothing, nothing,
+                "", Set{Int}(), Dict{Int,px}(), nothing, Dict{Int,Symbol}(), nothing, nothing, nothing, 0px, 0px, 0px, nothing)
   if old isa FileSheet
     # The fields of the menus and of a cell are kept, and so is the cell that's being changed, with what's typed in a new row
     s.field, s.upto, s.input, s.editing, s.draft, s.marked = old.field, old.upto, old.input, old.editing, old.draft, old.marked
+    # So are the search, the cells that are selected, and where the parts of the table were, for a click before the next frame
+    s.finder, s.search, s.pick, s.gutter, s.stick, s.foot = old.finder, old.search, old.pick, old.gutter, old.stick, old.foot
     if !isempty(rows) && !isempty(old.table.rows) && length(old.table.rows[1]) == length(rows[1])
       s.sort, s.filters, s.picks, s.bounds, s.across = old.sort, old.filters, old.picks, old.bounds, old.across
+      s.hidden, s.chosen, s.totals = old.hidden, old.chosen, old.totals
       s.asking, s.was, s.parts = old.asking, old.was, old.parts
       # The rows stay in their places
       length(rows) == length(old.table.rows) && ((s.sought, s.found) = (old.sought, old.found))
@@ -210,16 +232,26 @@ end
 
 const KIND_ROWS = 2000   # how many rows of a table say what kind of thing each column holds
 
-"Share the page's width `wide` among the columns of `s`. A table that's narrower than the page grows: its last column takes the room that's left."
+"""
+Give each column of `s` its width, for a page with the room `wide` for them. A
+column is as wide as a drag of its edge made it, or else as its text needs. A
+column that's hidden has no width. A table that's narrower than the page
+leaves the room after its last column empty.
+"""
 spread!(s::FileSheet, wide) = begin
   s.wide == wide && return s
-  total = sum(s.natural, init=0px)
-  s.widths = copy(s.natural)
-  total < wide && !isempty(s.widths) && (s.widths[end] += wide - total)
+  # As in a spreadsheet, a column is as wide as its text, or as a drag of its edge made it. Room past the last is empty.
+  s.widths = [c in s.hidden ? 0px : get(s.chosen, c, s.natural[c]) for c in eachindex(s.natural)]
   s.wide = wide
   empty!(s.cut)
   s
 end
+
+"Share the page's width among the columns of `s` again, after a column was hidden, shown, or made wider or narrower"
+respread!(s::FileSheet) = (wide = s.wide; s.wide = -1px; spread!(s, wide))
+
+"The columns of `s` that show, from the left"
+shown_columns(s::FileSheet) = [c for c in eachindex(s.widths) if !(c in s.hidden)]
 
 "True when column `c` of `s` shows only some rows"
 narrowed(s::FileSheet, c::Int) = haskey(s.filters, c) || haskey(s.picks, c) || haskey(s.bounds, c)
@@ -338,10 +370,25 @@ table.
 """
 sheet_rows!(e, s::FileSheet) = sheet_rows!(e, s, s.table.rows)
 
-"True when the rows of `s` that show were found for the order and what each column keeps now"
-sought(s::FileSheet) = s.sought !== nothing && s.sought[1] == s.sort && s.sought[2] == s.filters && s.sought[3] == s.picks && s.sought[4] == s.bounds
-"What the rows of `s` are found for: the order, and what each column keeps"
-sought_key(s::FileSheet) = (s.sort, copy(s.filters), Dict(c => copy(p) for (c, p) in s.picks), copy(s.bounds))
+"True when the rows of `s` that show were found for the order, what each column keeps, and the search, as they are now"
+sought(s::FileSheet) = s.sought !== nothing && s.sought[1] == s.sort && s.sought[2] == s.filters && s.sought[3] == s.picks && s.sought[4] == s.bounds &&
+                       s.sought[5] == seeking(s)
+"What the rows of `s` are found for: the order, what each column keeps, and the search with the columns that it looks in"
+sought_key(s::FileSheet) = (s.sort, copy(s.filters), Dict(c => copy(p) for (c, p) in s.picks), copy(s.bounds), seeking(s))
+"The words of the search of `s`, with the columns that don't show, which it doesn't look in. Without words, the columns don't count."
+seeking(s::FileSheet) = isempty(s.search) ? ("", Set{Int}()) : (s.search, copy(s.hidden))
+
+"""
+The text of each row of `s` in small letters, the cells that show one after the
+other, for the search to look in. It's worked out the first time it's needed,
+and again when a column is hidden or shown.
+"""
+lowered(s::FileSheet, rows::AbstractVector) = begin
+  s.lower !== nothing && s.lower[1] == s.hidden && return s.lower[2]
+  cols = shown_columns(s)
+  s.lower = (copy(s.hidden), [lowercase(join((row[c] for c in cols if c <= length(row)), '\n')) for row in rows])
+  s.lower[2]
+end
 
 "The rows of `s` that show, from its rows `rows`, which a CSV file's table has in memory: see `sheet_rows!`"
 sheet_rows!(e, s::FileSheet, rows::AbstractVector) = begin
@@ -351,7 +398,11 @@ sheet_rows!(e, s::FileSheet, rows::AbstractVector) = begin
   ranges = [(c, typed_worth(s, c, a), typed_worth(s, c, z, last=true)) for (c, (a, z)) in s.bounds]
   between(r, (c, lo, hi)) = (lo === nothing && hi === nothing) ||
     (v = worth(s, c, rows[r][c]); v !== nothing && (lo === nothing || v >= lo) && (hi === nothing || v <= hi))
-  keep = [r for r in 2:length(rows) if all(((c, w),) -> occursin(w, lowercase(rows[r][c])), words) &&
+  # The search keeps the rows that have each of its words in a cell that shows
+  seek = split(lowercase(s.search))
+  hay = isempty(seek) ? nothing : lowered(s, rows)
+  keep = [r for r in 2:length(rows) if (hay === nothing || all(w -> occursin(w, hay[r]), seek)) &&
+                                       all(((c, w),) -> occursin(w, lowercase(rows[r][c])), words) &&
                                        all(((c, p),) -> rows[r][c] in p, s.picks) && all(t -> between(r, t), ranges)]
   s.sort === nothing || (keep = in_order(s, keep, s.sort[1], s.sort[2], r -> rows[r][s.sort[1]]))
   s.sought === nothing || (e.scroll.offset = min(e.scroll.offset, sheet_top(s)))
@@ -484,71 +535,14 @@ new_row(s::FileSheet) = s.editing !== nothing && s.editing[1] > length(s.table.r
 
 """
 True when the table of `v` shows an empty row after its last, to write a new
-row in: it has only its headings, and it changes its file. A new row of a
-database's table that the database refused shows until it's taken back.
+row in: a cell of it is selected or being changed, or the table has only its
+headings, and it changes its file. A new row of a database's table that the
+database refused shows until it's taken back.
 """
-blank_row(v, s::FileSheet) = new_row(s) || !isempty(s.draft) || (length(s.table.rows) == 1 && sheet_edits(v) && sheet_whole(v))
+blank_row(v, s::FileSheet) = new_row(s) || on_new_row(s) || !isempty(s.draft) || (length(s.table.rows) == 1 && sheet_edits(v) && sheet_whole(v))
 
-"""
-The table of the CSV file that `v` shows, or nothing when the file has no
-table. It's as wide as the page and as tall as all the rows that show, but only
-the rows in the window are made. The headings stay at the top of the window
-while the page is scrolled down the table. `note(words)` adds to what the top
-bar says of the file.
-"""
-sheet_view(v, e, note) = begin
-  s = current_sheet!(v, e)
-  isempty(s.table.problem) || return nothing
-  # What the fields of a heading's menu hold is what its column keeps, as it's typed
-  c = s.asking
-  if c > 0 && s.field isa MenuField
-    ranged(s, c) ? hold!(s, c, cell_text(s.field), s.upto isa MenuField ? cell_text(s.upto) : "") :
-      values_of(s, c) === nothing && keep!(s, c, cell_text(s.field))
-  end
-  found = sheet_rows!(e, s)
-  held = s.table.rows
-  n, total = length(found), row_total(held)
-  note(rows_note(s, held, n))
-  wide = e.width - 2SHEET_LINE   # the room inside the line round the table
-  spread!(s, wide)
-  room = sum(s.widths, init=0px)
-  s.across = clamp(s.across, 0px, max(0px, room - wide))
-  _, h = window_size(e)
-  # A new row that's being written shows after the others, and so does an empty row under headings with no rows
-  shown = n + (blank_row(v, s) ? 1 : 0)
-  into = e.scroll.offset - sheet_top(s)   # how far the top of the window is past the top of the table
-  lo = clamp(floor(Int, (into - HEAD_H) / ROW_H) - 4, 0, shown)
-  hi = min(shown, lo + ceil(Int, h / ROW_H) + 8)
-  show_rows!(held, @view found[lo+1:min(hi, n)])
-  plain = cell_face()
-  line = border(TABLE_LINE, :solid, colours.line)
-  # A number is at the right of its cell
-  # A new row of a database's table shows what's typed in it. What shows at the end of a cell takes room from its text.
-  cell(r, c, w) = (after = cell_end(v, held, r, c);
-    Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true,
-        (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())...,
-        Box(cell_label(r <= length(held) ? shown_cell(s, r, c, w - 2CELL_PAD - (isempty(after) ? 0px : 20px), plain) : get(s.draft, c, ""), plain)),
-        after...))
-  row(k) = (r = k <= n ? found[k] : length(held) + 1;
-    Row(fixed(room), height(ROW_H), Alignment.Start, (row_lit(s, held, r) ? (background(colours.select),) : ())...,
-        [cell(r, c, w) for (c, w) in enumerate(s.widths)]...))
-  none = shown == 0 && total > 0 ? (Box(fixed(min(room, wide)), height(2ROW_H), label("No row has what the headings keep.", 12px, color=colours.dim)),) : ()
-  rows = Column(fixed(room), Alignment.Start, background(colours.float),
-                spacer(HEAD_H + ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (shown - hi)), none...)
-  heads = Row(fixed(room), height(HEAD_H), Alignment.Start, background(colours.float), line[:bottom],
-    [sheet_part!(() -> SheetHead(of=v, column=c), v, (:head, c)) for c in eachindex(s.widths)]...)
-  # The headings are over the rows, and move down with the window until the rows end
-  stick = clamp(into, 0px, ROW_H * max(shown - 1, 0))
-  # The field of the cell that's being changed lies over its cell, and over the rows under it when its text needs them
-  field = s.editing === nothing ? nothing : cell_layer(v, s, found, stick)
-  over_rows = field === nothing || s.editing[1] == 1 ? () : (field,)
-  over_heads = field === nothing || s.editing[1] != 1 ? () : (field,)
-  table = Stack(fixed(room), Alignment.Start, rows, over_rows..., Box(Alignment.Start, offset_y=stick, heads), over_heads...)
-  frame = sheet_part!(() -> SheetFrame(of=v), v, :frame)
-  frame.wide, frame.inside = e.width, Box(Alignment.Start, offset_x=-s.across, table)
-  peek_link!(v, held)
-  frame
-end
+"True when the cell of `s` that the selection ends at is in the new row after the last"
+on_new_row(s::FileSheet) = s.pick !== nothing && s.pick[2][1] > length(s.table.rows)
 
 "How many rows the table of the rows `rows` has, under its headings"
 row_total(rows::AbstractVector) = length(rows) - 1
@@ -571,49 +565,18 @@ row_lit(s::FileSheet, rows::AbstractVector, r) = false
 "Show the card of what the cell under the mouse points at, in the table of `v`, or take it away"
 peek_link!(v, rows::AbstractVector) = nothing
 
-"The field of the cell of `s` that's being changed, where the cell is in the table, or nothing when the cell doesn't show"
-cell_layer(v, s::FileSheet, found, stick) = begin
-  r, c = s.editing
-  k = r == 1 ? 0 : r > length(s.table.rows) ? length(found) + 1 : findfirst(==(r), found)
-  (k === nothing || !(s.input isa CellField)) && return nothing
-  f = s.input::CellField
-  f.wide, f.heading = s.widths[c], r == 1
-  f.icon = r == 1 ? get(KIND_ICONS, s.kinds[c], "") : ""
-  Box(Alignment.Start, offset_x=sum(s.widths[1:c-1], init=0px), offset_y=r == 1 ? stick : HEAD_H + ROW_H * (k - 1), f)
-end
-
 "The line round a CSV file's table, which has round corners. The table scrolls sideways inside it."
 @def mutable struct SheetFrame <: SemanticUI
   of::Any = nothing       # the FileView
   wide::px = 0px          # how wide it is, with its line
   inside::Any = nothing   # what's in it in this frame: the table, as far to the left as it's scrolled
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was drawn in the window, to find the cell under the mouse
+  dragging::Symbol = :none   # what a drag that started on the table selects: :cells, or :rows from the row numbers
+  clicked::Tuple = (0.0, nothing, 0)   # when the last click was, on which cell, and how many clicks in a row it made there
 end
 
-describe(f::SheetFrame) = Row(fixed(f.wide), Alignment.Start, padding(SHEET_LINE), clip_x=true, name="Table frame", detach!(f.inside))
-cursor(::SheetFrame) = :arrow
-# A database's table does something with the cell that the mouse is on: see `hover_cell!`
-onmouse(f::SheetFrame, ev::MouseMove) = (f.of.table isa FileSheet && hover_cell!(f.of, f.of.table.table.rows, ev.window); nothing)
 "Note the cell of the table of `v`, with the rows `rows`, that the mouse is on in the window `w`, for a table that does something with it"
 hover_cell!(v, rows::AbstractVector, w) = nothing
-
-# The rows of the table have square ends, so the page's colour goes over what of them is outside the
-# round corners. The line goes round on top of that.
-draw(ctx, size, ui::ConcreteRect, f::SheetFrame) = begin
-  f.rect = (ui.left, ui.top, ui.width, ui.height)
-  x, y, w, h, r = num(ui.left), num(ui.top), num(ui.width), num(ui.height), num(SHEET_ROUND)
-  shape = Skia.sk_path_new()
-  rect = Ref(Skia.sk_rect_t(Float32(x), Float32(y), Float32(x + w), Float32(y + h)))
-  Skia.sk_path_add_rounded_rect(shape, rect, Float32(r), Float32(r), Skia.SK_PATH_DIRECTION_CW)
-  Skia.sk_canvas_save(ctx)
-  Skia.sk_canvas_clip_path_with_operation(ctx, shape, Skia.SK_CLIP_OP_DIFFERENCE, true)
-  foreach(((cx, cy),) -> round_box(ctx, cx, cy, r, r, 0; fill=colours.bg), ((x, y), (x + w - r, y), (x, y + h - r), (x + w - r, y + h - r)))
-  Skia.sk_canvas_restore(ctx)
-  Skia.sk_path_delete(shape)
-  line = num(SHEET_LINE)
-  round_box(ctx, x + line / 2, y + line / 2, w - line, h - line, r - line / 2; line=colours.line, wide=line)
-  nothing
-end
 
 # Two fingers that move sideways, or the wheel with ⇧ held, scroll a wide table sideways. Their move up or down scrolls the page.
 onscroll(v::FileView, ev::MouseScroll) = begin
@@ -738,13 +701,16 @@ describe(m::SheetMenu) = begin
                                                       s.field, Box(fixed(DASH_W), Alignment.Center, label("–", 13px, color=c.dim)), s.upto)) : ()
   listed = values === nothing ? () : (section("SHOW"), [value(text, count) for (text, count) in values]...)
   contains = !ranged(s, col) && values === nothing ? (s.field.wide = room; (section("FILTER FOR"), Box(width(grow=grow), padding(4px, 2px), s.field))) : ()
+  # Any table can hide a column, while another shows
+  hide = count(>(0px), s.widths) > 1 ? (sheet_part!(() -> SheetAction(of=v, what=:hide), v, (:action, :hide)),) : ()
   # A file that the page changes can have its columns changed here
   changes = sheet_edits(v) && sheet_whole(v) ?
-    (rule(), [sheet_part!(() -> SheetAction(of=v, what=a), v, (:action, a)) for a in COLUMN_ACTIONS if a != :delete || length(s.widths) > 1]...) : ()
+    [sheet_part!(() -> SheetAction(of=v, what=a), v, (:action, a)) for a in COLUMN_ACTIONS if a != :delete || length(s.widths) > 1] : ()
+  ends = isempty(hide) && isempty(changes) ? () : (rule(), hide..., changes...)
   Box(width(grow=grow), padding(6px), radius(8px), background(c.frame), border(1px, :solid, c.line),
       shadow(0, 6, 16, c.shade), name="Column menu",
     Column(width(grow=grow), Alignment.Start,
-      section("SORT"), order(:asc), order(:desc), rule(), between..., listed..., contains..., changes...))
+      section("SORT"), order(:asc), order(:desc), rule(), between..., listed..., contains..., ends...))
 end
 
 # The menu sees a key before its text fields do. Return keeps what's chosen, and esc puts back what the column kept before.
@@ -816,19 +782,22 @@ end
 # say so. A longer file, and one that your Mac marks as read-only, is only
 # shown, with the lock in the top bar.
 #
-#   - A click on a cell opens a field over it, with the cell's text selected,
-#     so what you type takes its place. Return keeps what you typed and goes to
-#     the cell below, and ⇧Return to the cell above. ↓ and ↑ do the same. Tab
-#     goes to the cell on the right, and from the end of a row to the start of
-#     the next. ⇧Tab goes back. Esc puts back what the cell held. A click
-#     anywhere else keeps what you typed.
-#   - Return in the last row opens a new row under it, when the table shows
+#   - A click on a cell selects it: see csv_grid.jl. What you type takes the
+#     place of its text, in a field over it. Return or two clicks open the
+#     field with the caret after the cell's text. In the field, Return keeps
+#     what you typed and selects the cell below, and ⇧Return the cell above.
+#     ↓ and ↑ do the same. Tab selects the cell on the right, and from the end
+#     of a row the start of the next. ⇧Tab goes back. Esc puts back what the
+#     cell held. A click anywhere else keeps what you typed.
+#   - ↓ from the last row selects a new row under it, when the table shows
 #     every row of the file in the file's order. The row goes in the file once
 #     you type in it, so a new row that you leave empty doesn't.
-#   - A right-click on a row offers Add Row Above, Add Row Below and Delete Row.
+#   - A right-click on a row offers Add Row Above, Add Row Below and Delete
+#     Row. On a selection of several rows, it offers to delete them all.
 #   - A heading's menu has Rename Column, which opens a field over the heading,
 #     Add Column, which adds an empty column after it and opens a field for its
-#     name, and Delete Column.
+#     name, and Delete Column. Its Hide Column hides the column and changes
+#     nothing in the file: the toolbar's Columns shows it again.
 #   - A change writes only the cell that changed. The rest of the row stays as
 #     the file has it, quotes and all, and a cell that needs quotes gets them.
 #   - A row that you change stays where it is, though the table is in the order
@@ -887,10 +856,12 @@ empty_row(s::FileSheet, wide=length(s.widths)) = wide <= 1 ? "\"\"" : string(s.m
 
 """
 Open the field that changes the cell in row `r`, column `c` of the table of
-`v`, with the cell's text in it, selected. Row 1 is the headings, and a row
-after the last is a new row. A cell that was being changed keeps what was typed.
+`v`, with the cell's text in it, selected, so that what's typed takes its
+place. With `whole` false, the caret is after the text. Row 1 is the
+headings, and a row after the last is a new row. A cell that was being changed
+keeps what was typed. The cell is the one that's selected.
 """
-edit_cell!(v, r, c) = begin
+edit_cell!(v, r, c; whole=true) = begin
   end_edit!(v)
   sheet_edits(v) || return handled
   s = v.table::FileSheet
@@ -903,7 +874,9 @@ edit_cell!(v, r, c) = begin
   fixed_cell(v, rows, r, c) && return handled
   f = cell_field!(v)
   fill_cell!(f, r <= length(rows) ? rows[r][c] : get(s.draft, c, ""))
+  whole || (f.sub.buf.anchor = f.sub.buf.caret)
   s.editing = (r, c)
+  r > 1 && (s.pick = ((r, c), (r, c)))
   show_cell!(v, r, c)
   focus(f)
   handled
@@ -1037,19 +1010,21 @@ delete_column!(v, ::AbstractVector, c) = (mark = (v.table::FileSheet).mark; each
 
 """
 Scroll the page, and the table sideways, so that the cell in row `r`, column
-`c` of the table of `v` shows in the window. The headings always show.
+`c` of the table of `v` shows in the window. The toolbar, the headings and
+the row of totals always show.
 """
 show_cell!(v, r, c) = begin
   e = editor(v)
   s = v.table::FileSheet
+  c = clamp(c, 1, length(s.widths))
   left = sum(s.widths[1:c-1], init=0px)
   s.across = max(0px, min(left, max(s.across, left + s.widths[c] - s.wide)))
   r == 1 && return v
   k = something(findfirst(==(r), s.found), length(s.found) + 1)
-  top = sheet_top(s) + HEAD_H + ROW_H * (k - 1)   # from the top of the page
+  top = sheet_top(s) + TABLE_TOP + ROW_H * (k - 1)   # from the top of the page
   _, h = window_size(e)
-  # The row shows under the headings, which stay at the top of the window, and over the window's foot
-  e.scroll.offset = max(0px, min(max(e.scroll.offset, TOPBAR_H + top + ROW_H - h), top - HEAD_H))
+  # The row shows under the toolbar and the headings, which stay at the top of the window, and over the row of totals at its foot
+  e.scroll.offset = max(0px, min(max(e.scroll.offset, TOPBAR_H + top + ROW_H + FOOT_H - h), top - TABLE_TOP))
   v
 end
 
@@ -1059,29 +1034,47 @@ window, or nothing. The row is the table's: row 1 is the headings, and a row
 after the last is the new row that's being written.
 """
 cell_at(v, x, y) = begin
+  r = row_at(v, y)
+  r === nothing && return nothing
+  c = column_at(v, x)
+  c === nothing ? nothing : (r, c)
+end
+
+"""
+The row of the table of `v` at `y` in the window, or nothing. It's nothing over
+the toolbar and the headings, which stay at the top of the window, and over the
+row of totals at its foot.
+"""
+row_at(v, y) = begin
   s = v.table::FileSheet
   f = get(s.parts, :frame, nothing)
   f === nothing && return nothing
-  left, top = f.rect[1] + SHEET_LINE, f.rect[2] + SHEET_LINE
-  k = floor(Int, (y - top - HEAD_H) / ROW_H) + 1
+  dy = y - f.rect[2] - SHEET_LINE
+  (dy < s.stick + TABLE_TOP || dy >= s.foot) && return nothing
+  k = floor(Int, (dy - TABLE_TOP) / ROW_H) + 1
   n = length(s.found)
-  r = 1 <= k <= n ? s.found[k] : k == n + 1 && blank_row(v, s) ? length(s.table.rows) + 1 : nothing
-  r === nothing && return nothing
-  at, edge = x - left + s.across, 0px
+  1 <= k <= n ? s.found[k] : k == n + 1 && blank_row(v, s) ? length(s.table.rows) + 1 : nothing
+end
+
+"The column of the table of `v` at `x` in the window, or nothing. It's nothing over the row numbers, and past the last column."
+column_at(v, x) = begin
+  s = v.table::FileSheet
+  f = get(s.parts, :frame, nothing)
+  f === nothing && return nothing
+  at = x - f.rect[1] - SHEET_LINE - s.gutter
+  at < 0px && return nothing
+  at += s.across
+  edge = 0px
   for (c, w) in enumerate(s.widths)
     edge += w
-    at < edge && return (r, c)
+    w > 0px && at < edge && return c
   end
   nothing
 end
 
-# A click on a cell opens its field. A table that's only shown has no use for it.
-onkey(f::SheetFrame, ev::KeyPress{Keys.mouse_left}) = begin
-  v = f.of
-  sheet_edits(v) || return nothing
-  at = cell_at(v, ev.window.mouse[1], ev.window.mouse[2])
-  at === nothing ? (stop_edit!(v); handled) : edit_cell!(v, at...)
-end
+"True when `x` in the window is over the row numbers of the table of `v`"
+on_gutter(v, x) = (s = v.table::FileSheet; f = get(s.parts, :frame, nothing);
+                   f !== nothing && 0px <= x - f.rect[1] - SHEET_LINE < s.gutter)
 
 "The menu of a row of a CSV file's table"
 const ROW_MENU = ["Add Row Above", "Add Row Below", "-", "Delete Row"]
@@ -1089,47 +1082,36 @@ const ROW_MENU = ["Add Row Above", "Add Row Below", "-", "Delete Row"]
 "The menu of a row of a table with the rows `rows`. A database's rows have no place of their own, so a new row goes after the last."
 row_menu(rows::AbstractVector) = ROW_MENU
 
-onkey(f::SheetFrame, ev::KeyPress{Keys.mouse_right}) = begin
-  v = f.of
-  sheet_edits(v) || return nothing
-  at = cell_at(v, ev.window.mouse[1], ev.window.mouse[2])
-  stop_edit!(v)
-  rows = (v.table::FileSheet).table.rows
-  (at === nothing || !(2 <= at[1] <= length(rows))) && return handled
-  r = at[1]
-  menu = row_menu(rows)
-  act(i...) = (item = get(menu, last(i), "");
-               item == "Delete Row" ? delete_row!(v, r) : item in ("Add Row Above", "Add Row Below", "Add Row") ? add_row!(v, r, item != "Add Row Above") : nothing)
-  system_menu(ev.window, menu, act) || drawn_menu!(ev.window, menu, act)
-  handled
-end
-
 """
-The cell that the field of the table of `v` goes to from row `r`, column `c`,
-when it goes `way`: :up, :down, :left or :right. Up and down go by the rows as
-they show. Right goes on from the end of a row to the start of the next, and
-left back from the start of a row. Down from the last row is a new row, when
-the table shows every row of the file in its order. It's nothing past the
-headings, and after a new row that was left empty.
+The cell that the selection or the field of the table of `v` goes to from row
+`r`, column `c`, when it goes `way`: :up, :down, :left or :right. Up and down
+go by the rows as they show, and left and right by the columns that show.
+Right goes on from the end of a row to the start of the next, and left back
+from the start of a row. Down from the last row is a new row, when the table
+shows every row of the file in its order and changes its file. It's nothing
+past the headings, and after a new row that was left empty.
 """
 next_cell(v, r, c, way) = begin
   s = v.table::FileSheet
   found = sheet_rows!(editor(v), s)
-  wide = length(s.widths)
-  way == :right && c < wide && return (r, c + 1)
-  way == :left && c > 1 && return (r, c - 1)
+  cols = shown_columns(s)
+  isempty(cols) && return nothing
+  i = something(findfirst(>=(c), cols), length(cols))
+  way == :right && i < length(cols) && return (r, cols[i+1])
+  way == :left && i > 1 && return (r, cols[i-1])
   # The headings are before the first row that shows
-  k = r == 1 ? 0 : findfirst(==(r), found)
+  k = r == 1 ? 0 : r > length(s.table.rows) ? length(found) + 1 : findfirst(==(r), found)
   k === nothing && return nothing
   step = way in (:down, :right) ? 1 : -1
-  col = way == :right ? 1 : way == :left ? wide : c
+  col = way == :right ? cols[1] : way == :left ? cols[end] : c
   k + step == 0 && return (1, col)
   1 <= k + step <= length(found) && return (found[k+step], col)
-  step == 1 && sheet_whole(v) && s.sort === nothing && !narrowed(s) && return (length(s.table.rows) + 1, col)
+  step == 1 && k == length(found) && sheet_edits(v) && sheet_whole(v) && s.sort === nothing && !narrowed(s) && isempty(s.search) &&
+    return (length(s.table.rows) + 1, col)
   nothing
 end
 
-"Keep what's typed in the cell of the table of `v` that's being changed, and open the field of the cell `way` from it, if there's one"
+"Keep what's typed in the cell of the table of `v` that's being changed, close its field, and select the cell `way` from it, if there's one"
 edit_on!(v, way) = begin
   s = v.table
   (s isa FileSheet && s.editing !== nothing) || return nothing
@@ -1143,7 +1125,9 @@ edit_on!(v, way) = begin
     r = length(s.table.rows)
   end
   next = next_cell(v, r, c, way)
-  next === nothing ? focus(editor(v)) : edit_cell!(v, next...)
+  # The selection is of cells under the headings. Up from the first row, it stays where it is.
+  next === nothing || next[1] == 1 || (s = v.table::FileSheet; s.pick = (next, next); show_cell!(v, next...))
+  focus(editor(v))
   handled
 end
 
@@ -1187,8 +1171,21 @@ it's for.
   took::Bool = false          # the editor of its text took the last key, which goes no further: see `cell_key!`
 end
 
-"A field of a CSV file's table: the field of a cell, or a field in the menu of a column"
-const SheetField = Union{CellField,MenuField}
+"""
+The search field in the toolbar of a table that fills the window: see
+csv_grid.jl. It's Ladder's own editor of text, as the fields of a column's
+menu are. While it's empty, it says what it's for.
+"""
+@def mutable struct SearchField <: SemanticUI
+  sub::Any = nothing              # the editor of its text
+  of::Any = nothing               # the FileView
+  wide::px = 0px                  # how wide it is
+  placeholder::String = "Search"
+  took::Bool = false              # the editor of its text took the last key, which goes no further: see `cell_key!`
+end
+
+"A field of a CSV file's table: the field of a cell, a field in the menu of a column, or the search field of its toolbar"
+const SheetField = Union{CellField,MenuField,SearchField}
 
 const CELL_TEXT = 13px     # how big the text of a table's cells is: see `cell_face`
 const MENU_TEXT = 13px     # and the text of the menu of a column
@@ -1221,7 +1218,7 @@ fill_field!(f::MenuField, text, words) = (fill_cell!(f, text); b = f.sub.buf; b.
 
 "How big the text of the field `f` is, and how heavy"
 field_type(f::CellField) = (CELL_TEXT, cell_weight())
-field_type(::MenuField) = (MENU_TEXT, 400)
+field_type(::Union{MenuField,SearchField}) = (MENU_TEXT, 400)
 
 "The size and the font that the text of a cell's field was last laid out at"
 @def mutable struct CellStyle
@@ -1268,7 +1265,7 @@ field_text(f::SheetField, room; right=false) = begin
   shown = with_theme(unscaled(component_theme(editor(f.of).zoom))) do
     page = node!(Document, sub, :document)
     doc = Row(fixed(room), height(tall), Alignment.Start, shift > 0px ? Box(Alignment.Start, offset_x=shift, page) : page)
-    words = f isa MenuField && b.lines == [""] ? f.placeholder : ""
+    words = f isa Union{MenuField,SearchField} && b.lines == [""] ? f.placeholder : ""
     isempty(words) ? doc : Stack(fixed(room), height(tall), Alignment.Start,
                                  Row(fixed(room), height(tall), Alignment.Center, clip_x=true, label(words, MENU_TEXT, color=colours.dim)), doc)
   end
@@ -1369,9 +1366,38 @@ cell_key!(f::MenuField, e, w, K, command) = begin
   (command in CELL_COMMANDS || command_kind(command) in (:type, :move)) ? :text : nothing
 end
 
+"""
+What a key does in the search field of a table's toolbar: see `cell_key!`.
+Return and ↓ give the keyboard back to the table. Esc takes the words away,
+and when there are none it gives the keyboard back too.
+"""
+cell_key!(f::SearchField, e, w, K, command) = begin
+  v = f.of
+  if K == Keys.escape && unmodified(w)
+    isempty(cell_text(f)) ? focus(editor(v)) : fill_cell!(f, "")
+    return handled
+  end
+  K in (Keys.enter, Keys.down) && unmodified(w) && (focus(editor(v)); return handled)
+  K == Keys.tab && return handled
+  command === nothing && return :text
+  command in (:undo, :redo) && return isempty(command == :undo ? e.buf.undo : e.buf.redo) ? handled : :text
+  (command in CELL_COMMANDS || command_kind(command) in (:type, :move)) ? :text : nothing
+end
+
 "The menu items that change a column, in their order"
 const COLUMN_ACTIONS = (:rename, :add, :delete)
-const ACTION_WORDS = Dict(:rename => ("pencil", "Rename Column"), :add => ("plus-lg", "Add Column"), :delete => ("trash3", "Delete Column"))
+const ACTION_WORDS = Dict(:rename => ("pencil", "Rename Column"), :add => ("plus-lg", "Add Column"), :delete => ("trash3", "Delete Column"),
+                          :hide => ("eye-slash", "Hide Column"))
+
+"Hide column `c` of the table of `v`. The toolbar's Columns button shows it again. The selection goes."
+hide_column!(v, c) = begin
+  s = v.table::FileSheet
+  count(>(0px), s.widths) > 1 || return v
+  push!(s.hidden, c)
+  s.pick = nothing
+  respread!(s)
+  v
+end
 
 describe(a::SheetAction) = begin
   c = found_colours()
@@ -1388,7 +1414,7 @@ onkey(a::SheetAction, ::KeyPress{Keys.mouse_left}) = begin
   c = (v.table::FileSheet).asking
   close_sheet_menu!(v)
   c > 0 || return handled
-  a.what == :rename ? edit_cell!(v, 1, c) : a.what == :add ? add_column!(v, c) : delete_column!(v, c)
+  a.what == :hide ? hide_column!(v, c) : a.what == :rename ? edit_cell!(v, 1, c) : a.what == :add ? add_column!(v, c) : delete_column!(v, c)
   handled
 end
 

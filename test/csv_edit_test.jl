@@ -62,8 +62,8 @@ head(c) = sheet().parts[(:head, c)]
 place(k, c) = begin
   s = sheet()
   f = s.parts[:frame].rect
-  (K.num(f[1] + K.SHEET_LINE + sum(s.widths[1:c-1], init=0px) - s.across) + 8,
-   K.num(f[2] + K.SHEET_LINE + K.HEAD_H + K.ROW_H * (k - 1) + K.ROW_H / 2))
+  (K.num(f[1] + K.SHEET_LINE + s.gutter + sum(s.widths[1:c-1], init=0px) - s.across) + 8,
+   K.num(f[2] + K.SHEET_LINE + K.TABLE_TOP + K.ROW_H * (k - 1) + K.ROW_H / 2))
 end
 "The cells of column `c` of the rows that show, in their order"
 column(c) = [sheet().table.rows[r][c] for r in sheet().found]
@@ -81,42 +81,58 @@ disk() = read(jobs, String)
   @test b.lines[1] == "Name,Price,Note" && b.saved == b.version
 end
 
-@testset "a click on a cell opens its field" begin
+"The cells of the table that are selected: the first one, and the one the selection grows from"
+picked() = sheet().pick
+
+@testset "a click selects a cell, and Return opens its field" begin
   b = e.buf
   click(place(1, 2))
   s = sheet()
+  @test picked() == ((2, 2), (2, 2)) && s.editing === nothing && w.focus === e
+  shot("csv-edit-picked")
+  key(Keys.enter)
   # The field is Ladder's own editor of text, so its caret and selection are the page's
   f = s.input
   @test s.editing == (2, 2) && f isa K.CellField && w.focus === f.sub
-  # The cell's text is selected, so what's typed takes its place
-  @test K.cell_text(f) == "12" && f.sub.buf.anchor == (1, 0) && f.sub.buf.caret == (1, 2)
+  # The caret is at the end of the cell's text, to add to it
+  @test K.cell_text(f) == "12" && f.sub.buf.anchor == f.sub.buf.caret == (1, 2)
   # Its text is in the table's font and size, with no colours of code
   line = K.kinds(f.sub.buf)[1]
   shown = K.face(f.sub, line)
   @test shown.family == K.cell_face().family && K.num(shown.size) ≈ K.num(K.cell_face().size)
   @test all(p -> p.face.color == shown.color, K.pieces(f.sub, "3, \"x\" 4", line, false))
   shot("csv-edit-field")
+  # Esc closes it, and the cell stays selected
+  key(Keys.escape)
+  @test sheet().editing === nothing && w.focus === e && picked() == ((2, 2), (2, 2))
+  # What's typed on a selected cell takes the place of its text
   typed("15")
+  @test sheet().editing == (2, 2) && K.cell_text(sheet().input) == "15"
   shot("csv-edit-typed")
   @test b.lines[2] == "Paint,12,\"Two coats, low sheen\""   # nothing goes in the file until the field closes
   key(Keys.enter)
-  # Return keeps it, and goes to the cell below. The rest of the row is as the file had it.
+  # Return keeps it, and selects the cell below. The rest of the row is as the file had it.
   @test b.lines[2] == "Paint,15,\"Two coats, low sheen\"" && b.saved != b.version
-  @test sheet().editing == (3, 2) && K.cell_text(sheet().input) == "40"
+  @test sheet().editing === nothing && picked() == ((3, 2), (3, 2)) && w.focus === e
   @test column(2) == ["15", "40", "3"]
   # Tab goes right, and from the end of a row to the start of the next
   key(Keys.tab)
-  @test sheet().editing == (3, 3) && K.cell_text(sheet().input) == "The \"good\" pine"
+  @test picked() == ((3, 3), (3, 3))
   key(Keys.tab)
-  @test sheet().editing == (4, 1)
+  @test picked() == ((4, 1), (4, 1))
   key(Keys.tab, Keys.shft)
-  @test sheet().editing == (3, 3)
-  # A quote and a comma go in quotes
+  @test picked() == ((3, 3), (3, 3))
+  # A quote and a comma go in quotes. ↑ in a field keeps what's typed and selects the cell above.
   typed("A \"best\", pine")
   key(Keys.up)
   @test b.lines[3] == "Timber,40,\"A \"\"best\"\", pine\"" && sheet().table.rows[3][3] == "A \"best\", pine"
-  @test sheet().editing == (2, 3)
+  @test sheet().editing === nothing && picked() == ((2, 3), (2, 3))
+  # Two clicks on a cell open its field too
+  click(place(1, 1)); click(place(1, 1))
+  @test sheet().editing == (2, 1) && K.cell_text(sheet().input) == "Paint" && sheet().input.sub.buf.caret == (1, 5)
+  key(Keys.escape)
   # Esc puts back what the cell held
+  click(place(1, 3))
   typed("gone")
   key(Keys.escape)
   @test sheet().editing === nothing && w.focus === e && b.lines[2] == "Paint,15,\"Two coats, low sheen\""
@@ -138,25 +154,28 @@ end
   @test sheet().editing === nothing && b.lines[4] == "Screws,3,Box of 100"
 end
 
-@testset "Return in the last row opens a new row" begin
+@testset "↓ from the last row selects a new row" begin
   b = e.buf
   click(place(3, 1))
-  key(Keys.enter)
+  key(Keys.down)
   s = sheet()
-  @test s.editing == (5, 1) && K.new_row(s) && length(s.table.rows) == 4
+  @test picked() == ((5, 1), (5, 1)) && K.on_new_row(s) && length(s.table.rows) == 4
+  shot("csv-edit-new-row")
   # A new row that's left empty never goes in the file
+  key(Keys.enter)
+  @test sheet().editing == (5, 1) && K.new_row(sheet())
   key(Keys.enter)
   @test sheet().editing === nothing && length(sheet().table.rows) == 4 && b.lines[end] == ""
   click(place(3, 2))
-  key(Keys.enter)
+  key(Keys.down)
   typed("7")
   key(Keys.tab)
-  @test b.lines[5] == ",7," && length(sheet().table.rows) == 5 && sheet().editing == (5, 3)
+  @test b.lines[5] == ",7," && length(sheet().table.rows) == 5 && picked() == ((5, 3), (5, 3))
   typed("New")
   key(Keys.enter)
-  @test b.lines[5] == ",7,New" && b.lines[6] == "" && sheet().editing == (6, 3)
+  @test b.lines[5] == ",7,New" && b.lines[6] == "" && picked() == ((6, 3), (6, 3)) && sheet().editing === nothing
   key(Keys.escape)
-  @test length(sheet().table.rows) == 5
+  @test length(sheet().table.rows) == 5 && picked() === nothing
 end
 
 @testset "rows are added and taken away" begin
@@ -185,7 +204,7 @@ end
   @test sheet().editing == (1, 2) && K.cell_text(sheet().input) == "Price"
   typed("Cost")
   key(Keys.enter)
-  @test b.lines[1] == "Name,Cost,Note" && sheet().editing == (2, 2)
+  @test b.lines[1] == "Name,Cost,Note" && sheet().editing === nothing && picked() == ((2, 2), (2, 2))
   key(Keys.escape)
   click(middle(rect(head(1))))
   press(sheet().parts[(:action, :add)])
@@ -243,6 +262,7 @@ end
   room = (x0 + 4, y0 + 4, x0 + K.num(sheet().widths[3]) - 4, y0 + K.num(K.ROW_H) - 4)
   before = ink(room...)
   click(place(2, 3))
+  key(Keys.enter)
   @test sheet().editing == (3, 3)
   w.focus = nothing
   frames()
@@ -362,7 +382,7 @@ end
   @test K.table_text(b) && sheet().table.rows == [[""]]
   # Under its heading with no name is an empty row to write in
   click(place(1, 1))
-  @test sheet().editing == (2, 1)
+  @test picked() == ((2, 1), (2, 1))
   typed("Milk")
   key(Keys.enter)
   @test b.lines == ["\"\"", "Milk", ""]
@@ -390,7 +410,10 @@ end
   b = e.buf
   @test b.fixed && !K.sheet_edits(v)
   @test has_node(K.describe(e.nodes[:topbar]), K.ReadOnly)
+  # A click selects a cell, but Return, typing and Delete change nothing
   click(place(1, 1))
+  @test picked() == ((2, 1), (2, 1))
+  key(Keys.enter); typed("9"); key(Keys.backspace)
   @test sheet().editing === nothing && b.lines[2] == "1,2"
   K.put_cell!(v, 2, 1, "9")
   @test b.lines[2] == "1,2"
