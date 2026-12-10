@@ -82,7 +82,9 @@ on_text(e, pos) = begin
   it.top <= dy < it.top + it.tall || return false
   # A sheet whose names are in the margin sticks out at the text's left, and its results at the right
   it.content isa Sheet && return it.content.left <= dx < e.width + it.content.right
-  left = it.content isa Union{Grid,Live} ? min(it.content.left, 0px) : 0px
+  # And so does a block of code that's wider than the text
+  code = it.content isa Flow ? wide_code_at(e, it.first) : nothing
+  left = it.content isa Union{Grid,Live} ? min(it.content.left, 0px) : code === nothing ? 0px : code.left
   left < 0px && left <= dx < e.width - left
 end
 

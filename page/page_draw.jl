@@ -215,6 +215,11 @@ overhang(x) = 0px
 describe(b::Block) = begin
   out = overhang(b)
   e = editor(b)
+  # A block of code that's wider than the text has a block as wide as itself too. Its lines were laid out from
+  # the text's left edge, so that the caret finds them, and they're drawn from the block's own: see page/wide_code.jl.
+  code = b isa CodeBlock ? wide_code_at(e, b.first) : nothing
+  code === nothing || return Column(fixed(code.wide), Alignment.Start, offset_x=code.left,
+                                    [describe(e, Item(it.first, it.last, it.top, it.tall, shifted(it.content, -code.left))) for it in b.items]...)
   wide = out == 0px ? width(grow=grow) : b isa LiveBlock ? fixed(e.width - 2out) : b isa SheetBlock ? fixed(e.width - out + b.items[1].content.right) : width(grow=grow)
   Column(wide, Alignment.Start, offset_x=out, [describe(e, it) for it in b.items]...)
 end
@@ -307,7 +312,9 @@ cursor(p::Page) = begin
   it = e.layout[item_under(e, dx, dy)]
   g = it.content
   out = g isa Grid && g.left < 0px && it.top <= dy < it.top + it.tall && g.left <= dx < e.width - g.left ||
-        g isa Sheet && (g.left < 0px || g.right > 0px) && it.top <= dy < it.top + it.tall && g.left <= dx < e.width + g.right
+        g isa Sheet && (g.left < 0px || g.right > 0px) && it.top <= dy < it.top + it.tall && g.left <= dx < e.width + g.right ||
+        # So does a block of code that's wider than the text
+        g isa Flow && it.top <= dy < it.top + it.tall && (code = wide_code_at(e, it.first)) !== nothing && code.left <= dx < code.left + code.wide
   out ? cursor(node!(Document, e, :document)) : nothing
 end
 

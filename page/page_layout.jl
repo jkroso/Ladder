@@ -14,6 +14,7 @@
 @use "../files/file_view" exports...
 @use "../blocks/sheet_view" exports...
 @use "../blocks/columns_view" exports...
+@use "./wide_code" exports...
 @use "../files/long_file" exports...
 @use "./slides_view" exports...
 @use "./cover_view" exports...
@@ -191,6 +192,7 @@ layout!(e, width, room=width) = begin
   ks = kinds(b)
   width == e.width || (e.width = width; empty!(e.flows))
   columns = page_columns!(e)   # the blocks that show side by side after a `columns` block, or nothing when the page has none
+  no_wide_code!(e)             # the blocks of code that are wider than the text are found afresh: see page/wide_code.jl
   # A file that's only shown is one viewer, or lines of text that are laid out once and kept
   b.view == :file && return e.layout = [file_item(e, b)]
   # The text of a CSV file is lines of text too, which a key can change
@@ -225,6 +227,9 @@ layout!(e, width, room=width) = begin
   # page's text, which come back once it's made. See `widen_part`. If making it goes wrong, the next layout puts the
   # width back, as it does when the window changes size.
   wide = nothing
+  # The last line of the block of code that's wider than the text, while its lines are laid out, or 0. Its lines
+  # are laid out for the block's width, so none of them is kept as a line of the text, nor taken from those.
+  code_until::Int = 0
   runs = kept === nothing ? nothing : html_runs(b)
   _, win_h = window_size(e)
   vis_from = e.scroll.offset - PAGE_TOP - 200px
@@ -233,7 +238,7 @@ layout!(e, width, room=width) = begin
     wide === nothing || (wide = unwiden!(e, items, wide))
     # In a column, the page's text is as wide as the column, and each column starts level with the first
     columns === nothing || (top = column_turn!(columns, e, items, i, top))
-    if kept !== nothing && !(room_at_end && i == length(b.lines))
+    if kept !== nothing && i > code_until && !(room_at_end && i == length(b.lines))
       was = kept[i]
       if was !== nothing && (was.ver == 0 || was.ver == b.version) &&
          pointer(was.text) == pointer(b.lines[i]) && was.line === ks[i] && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
@@ -405,6 +410,11 @@ layout!(e, width, room=width) = begin
     end
     # The line is no such part, so it's as wide as the text
     wide === nothing || (wide = unwiden!(e, items, wide))
+    # But for the lines of a block of code with a line `%%wide%%` above it: they're as wide as the longest of them needs
+    if room > e.width && ks[i].kind == Kind.fence && ks[i].level == 0 && ks[i].lang != COMMENT &&
+       (columns === nothing || columns.now === nothing) && widened(b, i)
+      code_until = widen_code!(e, i, room)
+    end
     # A table needs its line of dashes. It shows as plain lines while the caret is on that line.
     if j > i && isdivider(b.lines[i+1]) && !israw(b, i + 1)
       # A table is as wide as the page's text, unless a line `%%wide%%` above it lets it be wider. A table in a column keeps to the column.
@@ -416,7 +426,7 @@ layout!(e, width, room=width) = begin
       content = flow(e, i)::Flow
       high = tall(content)
       push!(items, Item(i, i, top, high, content))
-      kept === nothing || (room_at_end && i == length(b.lines)) || keep_plain!(kept, b, i, ks[i], content, high)
+      kept === nothing || (room_at_end && i == length(b.lines)) || (i <= code_until ? (kept[i] = nothing) : keep_plain!(kept, b, i, ks[i], content, high))
       top += high
       i += 1
     end

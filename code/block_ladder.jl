@@ -31,19 +31,28 @@
 # of code does, with the number of each line beside it: see `fill_lines!` in
 # levels_view.jl. There, a button in the top right corner of the window puts
 # the lines back in the page, as Esc does.
+#
+# Under that button, a block whose longest line needs more than the width of
+# the page's text has the button that lets its lines be wider than the text,
+# as a table has: see page/wide_code.jl. The ladder is under the two. A block
+# of code with no levels of its own, like one of JavaScript, has that button
+# alone, beside its top right corner: see `wide_alone`.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow px Box Stack Column Row width height GrowType Alignment radius ConcreteRect SemanticUI describe draw window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! click_starts! click_ends!
+@use "../markdown" Kind
 @use "../base" exports...
 @use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP square_button
-@use "../page/wide_table" table_rect
+@use "../page/wide_table" table_rect wide_page WideButton
+@use "../page/page_layout" table_room
+@use "../page/wide_code" code_need
 @use "../page/corner_buttons" column_end
 @use "./levels_view" exports...
 @use "./sum_functions" exports...
 
 export SideLadder, SideRung, SideTag, LADDER_OUT, ladder_over, block_box, ladder_box, line_under, side_names, side_tip, climb!, small_tall,
-       LinesFill, LinesBack, fills_lines, lines_back_over
+       LinesFill, LinesBack, fills_lines, lines_back_over, widens_code
 
 const LADDER_OUT = 16px   # between a block's right edge and its ladder: the line round a selected block is in that room
 const LADDER_IN = 4px     # between the ladder and the edge of the page, and of the block where the ladder is in the block's corner
@@ -62,6 +71,8 @@ const SMALL_PAD = 4px     # the room over and under the rails of the small ladde
   at::Any = nothing            # where the block was when the ladder was put beside it
   fills::Bool = false          # the page shows the block's lines, and they can fill the window: a button is over the ladder
   fill::Any = nothing          # that button, its LinesFill, once it has shown
+  wides::Bool = false          # those lines can be wider than the page's text, or are: a second button is under the first
+  wide::Any = nothing          # that button, its WideButton, once it has shown
 end
 
 "The button over the ladder of a block whose lines the page shows as they're written. It makes those lines fill the window, as a file of code does."
@@ -134,9 +145,10 @@ that's at `page` in the window, for a ladder that's `tall`. It's beside the
 block's right edge, level with its top. While the block's top is under the
 top bar, the ladder stays in sight under the bar, for as long as the block
 has room for it. On a page with no room at the right of the block, it's
-`inside`: in the block's top right corner.
+`inside`: in the block's top right corner. `fills` and `wides` say which
+buttons are over it: see `SideLadder`.
 """
-ladder_spot(e, r, page, tall, fills=false) = begin
+ladder_spot(e, r, page, tall, fills=false, wides=false) = begin
   top = max(r.top, min(above_page(e) + LADDER_IN, r.top + r.height - tall))
   left = r.left + r.width + LADDER_OUT
   # A block whose picture has buttons beside it, like a `view` block, has the ladder under them, in line with them
@@ -144,7 +156,9 @@ ladder_spot(e, r, page, tall, fills=false) = begin
   # So has a block whose lines show, under the button that makes them fill the window
   if fills
     spot = fill_spot(e, r)
-    spot[1] > r.left + r.width / 2 && (under === nothing || spot[2] + FILL_SIDE > under[2]) && (under = (spot[1], spot[2] + FILL_SIDE))
+    # And under the button that lets them be wider than the text, when they have that one too
+    low = spot[2] + FILL_SIDE + (wides ? FILL_GAP + FILL_SIDE : 0px)
+    spot[1] > r.left + r.width / 2 && (under === nothing || low > under[2]) && (under = (spot[1], low))
   end
   under === nothing || ((left, top) = (under[1], max(top, under[2] + FILL_GAP)))
   left + SIDE_W + LADDER_IN <= page.left + page.width && return (left, top, false)
@@ -199,7 +213,7 @@ Sets which side that is.
 ladder_box(e, l::SideLadder, r, page, open) = begin
   v = l.of
   tall = length(levels(v)) * LEVEL_ROW_H
-  left, top, inside = ladder_spot(e, r, page, tall, l.fills)
+  left, top, inside = ladder_spot(e, r, page, tall, l.fills, l.wides)
   open || return (left=left, top=top, width=SIDE_W, height=small_tall(v))
   wide = tags_wide(v)
   l.left = inside || left + SIDE_W + wide + LADDER_IN > page.left + page.width
@@ -217,6 +231,21 @@ fills_lines(e, v, span) = begin
   (!b.fixed && hosted(e) === nothing && !isempty(e.layout)) || return false
   item(e, span[1]).content isa Live && return false
   block_span(b, v) == span
+end
+
+"""
+True when the block of code on the lines `span`, which the page of `e` shows
+as they're written, has the button that lets them be wider than the page's
+text: when its longest line needs more than the text's width and the window
+has room beside the text, or when a line `%%wide%%` is above the block
+already. A block in a column of the page has none, nor has a page that you
+can't change.
+"""
+widens_code(e, span) = begin
+  s, t = span
+  (wide_page(e) && column_at(e, s) === nothing) || return false
+  widened(e.buf, s) && return true
+  table_room(e) > e.width + 0.5px && code_need(e, s, t) > e.width + 0.5px
 end
 
 "True when the place (x, y) of the window, in px, is in the rectangle `r`, or within `out` of it"
@@ -254,6 +283,7 @@ ladder_over(e) = begin
     r === nothing && continue
     l.of, l.lines = v, (s, t)
     l.fills = fills_lines(e, v, (s, t))
+    l.wides = l.fills && widens_code(e, (s, t))
     # The ladder of another block starts small
     v === was || ((l.open, l.from, l.since) = (false, 0.0, 0.0))
     shut = ladder_box(e, l, r, page, false)
@@ -270,28 +300,60 @@ ladder_over(e) = begin
     v === was && openness(l) > 0 && (going = (at=r, box=box, lines=l.lines, left=l.left, from=l.from, since=l.since))
     l.of = nothing
   end
-  going === nothing && return gone!(l)
+  if going === nothing
+    gone!(l)
+    return inpage ? wide_alone(e, l, line_under(e, y), x, y) : ()
+  end
   l.of, l.open, l.lines, l.left, l.from, l.since = was, false, going.lines, going.left, going.from, going.since
-  l.fills = false   # the mouse has left the block, so the button over its ladder has gone
+  l.fills = l.wides = false   # the mouse has left the block, so the buttons over its ladder have gone
   placed!(l, going.at, going.box)
 end
 
 """
 Put the ladder `l` at `box`, beside its block, which is at `r`: what the
 window's overlays get. A block whose lines show has the button that makes them
-fill the window too, beside its top right corner, over the ladder.
+fill the window too, beside its top right corner, over the ladder. Under that
+button is the one that lets the lines be wider than the page's text, for a
+block that has it: see `widens_code`.
 """
 placed!(l::SideLadder, r, box) = begin
   l.at = r
-  ladder = Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(box.top, 0px, 0px, box.left), l)
+  at(left, top, node) = Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, left), node)
+  ladder = at(box.left, box.top, l)
   l.fills || return (ladder,)
   l.fill === nothing && (l.fill = own!(l, LinesFill()))
   left, top = fill_spot(editor(l), r)
-  (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, left), l.fill), ladder)
+  l.wides || return (at(left, top, l.fill), ladder)
+  l.wide === nothing && (l.wide = own!(l, WideButton(code=true)))
+  l.wide.first = l.lines[1]
+  (at(left, top, l.fill), at(left, top + FILL_SIDE + FILL_GAP, l.wide), ladder)
+end
+
+"""
+The button that lets the lines of a block of code be wider than the page's
+text, for a block with no levels of its own, and so with no ladder: for the
+window's overlays, while the mouse, at (x, y), is over the block or the
+button. Line `i` of the page is at the mouse's height. The window's ladder,
+`l`, keeps the button. Gives nothing for any other line.
+"""
+wide_alone(e, l::SideLadder, i::Int, x, y) = begin
+  b = e.buf
+  1 <= i <= length(b.lines) || return ()
+  ks = kinds(b)
+  ks[i].kind in (Kind.fence, Kind.code) || return ()
+  s, t = codeblock(b, i)
+  (t > s && ks[s].kind == Kind.fence && ks[s].level == 0 && item(e, s).content isa Flow && widens_code(e, (s, t))) || return ()
+  r = block_box(e, (s, t))
+  r === nothing && return ()
+  left, top = fill_spot(e, r)
+  num(min(r.left, left)) <= x < num(max(r.left + r.width, left + FILL_SIDE)) || return ()
+  l.wide === nothing && (l.wide = own!(l, WideButton(code=true)))
+  l.wide.first = s
+  (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, left), l.wide),)
 end
 
 "Take the ladder `l` away from its block, shut, with nothing for the window's overlays"
-gone!(l::SideLadder) = ((l.of, l.at, l.open, l.from, l.since, l.fills) = (nothing, nothing, false, 0.0, 0.0, false); ())
+gone!(l::SideLadder) = ((l.of, l.at, l.open, l.from, l.since, l.fills, l.wides) = (nothing, nothing, false, 0.0, 0.0, false, false); ())
 
 describe(b::LinesFill) = (ishovered(b) || (b.quiet = false); square_button("arrows-fullscreen", ishovered(b)))
 cursor(::LinesFill) = :hand

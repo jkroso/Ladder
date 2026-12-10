@@ -19,6 +19,10 @@
 #
 # A sheet has the same line and the same button. With the line, its names go in
 # the margin at the left of the text: see `sheetgrid`.
+#
+# So has a block whose lines the page shows as they're written: see
+# page/wide_code.jl. Its button is beside the block's top right corner, under
+# the one that makes the lines fill the window: see code/block_ladder.jl.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -43,6 +47,7 @@ export WideButton, wide_over, wide_table, toggle_wide!, wide_tip
 "The button beside a table, or another part of the page, that lets it be wider than the page's text, or makes it as wide as the text again"
 @def mutable struct WideButton <: SemanticUI
   first::Int = 0                              # the first line of the part that it's beside
+  code::Bool = false                          # it's beside the lines of a block of code, and the block's ladder puts it in its place
   rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was last drawn, to put its tooltip beside it
 end
 
@@ -192,8 +197,9 @@ draw(ctx, size, ui::ConcreteRect, b::WideButton) = begin
     stroke(p -> (move_to(p, (near, y)); line_to(p, (far, y))))
     stroke(p -> (move_to(p, (back, y - 2.75px)); line_to(p, (tip, y)); line_to(p, (back, y + 2.75px))))
   end
-  # Beside a part that can fill the window, it's in the column of that part's buttons, which goes where the part is
-  b.parent isa Fillable && return
+  # Beside a part that can fill the window, it's in the column of that part's buttons, which goes where the part is.
+  # Beside the lines of a block of code, it's over the block's ladder, which goes where the block is.
+  (b.parent isa Fillable || b.code) && return
   k = findfirst(it -> it.first == b.first && has_wide_corner(it), e.layout)
   spot = k === nothing ? nothing : fill_spot(e, table_rect(e, e.layout[k]))
   (spot === nothing || abs(num(ui.left - spot[1])) + abs(num(ui.top - spot[2])) > 0.5) && redraw_in!(b, 0)
@@ -224,13 +230,14 @@ wide_tip(b::WideButton) = begin
   e = editor(b)
   k = findfirst(it -> it.first == b.first, e.layout)
   x = k === nothing ? nothing : e.layout[k].content
-  name = b.parent isa Fillable ? part_name(b.parent) : x isa Sheet ? "sheet" : x isa Live ? live_name(x.node) : "table"
+  name = b.code ? "code" : b.parent isa Fillable ? part_name(b.parent) : x isa Sheet ? "sheet" : x isa Live ? live_name(x.node) : "table"
   widened(e.buf, b.first) ? "Force the $name to fit the page" : "Let the $name expand"
 end
 
-# Beside a part that can fill the window, the tooltip is at the right, so that it covers none of the other buttons
+# Beside a part that can fill the window, and beside the lines of a block of code, the tooltip is at the right,
+# so that it covers none of the other buttons
 onmouse(b::WideButton, ev::MouseMove) =
-  (show_tooltip!(ev.window, tip_label(wide_tip(b)), b.rect..., placement=b.parent isa Fillable ? :right : :bottom, gap=6px); handled)
+  (show_tooltip!(ev.window, tip_label(wide_tip(b)), b.rect..., placement=b.parent isa Fillable || b.code ? :right : :bottom, gap=6px); handled)
 onkey(b::WideButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
 onkey(b::WideButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   hide_tooltip!(ev.window)

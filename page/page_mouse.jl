@@ -69,6 +69,8 @@ locate(e, (x, y)) = begin
     return above && it.first > 1 ? line_end(e.buf, it.first - 1) : it.last < length(e.buf.lines) ? (it.last + 1, 0) : (it.first, 0)
   end
   f = it.content::Flow
+  # A block of code that's wider than the page's text sticks out left of the text, so a point there is in the block
+  wide_code_at(e, it.first) === nothing || (dx = x - e.origin[1])
   # A line of the page before can be longer than this page's line of the same number
   (it.first, min(colat(f, line_at(f, dy - it.top), dx), length(e.buf.lines[it.first])))
 end

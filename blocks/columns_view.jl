@@ -200,6 +200,11 @@ item_room(e, it::Item) = begin
   l isa Live && l.left < 0px && return (l.left, e.width - 2l.left)
   # A sheet whose names are in the margin sticks out at the text's left only: see `sheetgrid`
   l isa Sheet && l.left < 0px && return (l.left, e.width - l.left)
+  # So does a line of a block of code that's wider than the text: see page/wide_code.jl
+  if l isa Flow && l.kind in (Kind.code, Kind.fence)
+    block = wide_code_at(e, it.first)
+    block === nothing || return (block.left, block.wide)
+  end
   (0px, e.width)
 end
 

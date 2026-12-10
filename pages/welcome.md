@@ -146,6 +146,8 @@ A table is as wide as the page. When a table has too many words for that width, 
 
 A `filter`, `load` or `query` block, a `board`, a `chart` and a `schedule` have the same button beside their top right corner. A filter's table then gets as wide as its columns need. A board's columns each get up to 320 pixels wide. A chart and a schedule take all the room that the window has.
 
+A block of code has the button too, when one of its lines is too long for the page. It's beside the block's top right corner while the mouse is over the code. The block then gets as wide as its longest line needs, so no line goes on under itself. A block that shows something other than its code, like a `check` block, has the button while it shows its code: under the button that makes the code fill the window.
+
 A page saved as HTML keeps these parts wide. A browser shows each as wide as its window has room for.
 
 ## Tables from a file

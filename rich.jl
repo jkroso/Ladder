@@ -27,7 +27,8 @@ export spread, sheet, spare_flows!, maths_line, has_maths, column_fold, column_a
        comment_only, comment_fold, picked, step_over, settle_rich, stand!, caret_back!, markpairs, cutmask, richcut,
        halves!, flow, laid, restyle!, table, tablerows, rowcells, within, cellat, nearest, settle,
        settle_cells, row_edge, cellpieces, celltexts, tableline, aligns, align, share_widths, grid, TABLE_GAP,
-       cell_origin, cellcol, gridcell, unbroken, spare, PICTURE_LINE, incode, end_room, WIDE_MARK, widened
+       cell_origin, cellcol, gridcell, unbroken, spare, PICTURE_LINE, incode, end_room, WIDE_MARK, widened,
+       wide_code_at, wide_code_flow
 
 # The kinds of block decide these, so this file only names them.
 
@@ -54,6 +55,12 @@ function column_at end
 
 "Line `i` of the page, in the column `c`, laid out for the column's width"
 function column_flow end
+
+"The block of code that line `i` of the page is in, when the block's lines are wider than the page's text, or nothing: see page/wide_code.jl"
+function wide_code_at end
+
+"Line `i` of the page, in a block of code that's wider than the page's text, laid out for the block's width"
+function wide_code_flow end
 
 "Where the function of a block comes from, or nothing when no file defines its language"
 function block_source end
@@ -572,6 +579,9 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i)) = begin
   # A line in a column of the page is laid out for the column's width. See "blocks of the page side by side".
   column = column_at(e, i)
   column === nothing || return column_flow(e, column, i, raw)
+  # A line of a block of code that's wider than the page's text is laid out for the block's width: see page/wide_code.jl
+  block = wide_code_at(e, i)
+  block === nothing || return wide_code_flow(e, block, i, raw)
   text, line = e.buf.lines[i], kinds(e.buf)[i]
   if e.buf.view in (:code, :text)
     # A line of a file of code or of text is laid out as the layout of the whole file has it. Inside a docstring its colours differ.
