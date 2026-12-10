@@ -17,7 +17,7 @@
 #     v[1.2s]              the frame 1.2 seconds in
 #     v[1s:5s]             a video 4 seconds long
 #     v[end-1s:end]        its last second
-#     v[0px:480px, :, :]   its left half
+#     v[0px:480px, :, :]   its left half, which `v[0px:480px, :]` is too
 #     v[0s:1s/30:end]      a video with a frame each 30th of a second
 #
 # The first frame is at 0s. A video from a function has a frame at every time.
@@ -52,7 +52,7 @@
 @use "github.com/jkroso/UI.jl" Box Row Column width height GrowType Alignment with_theme
 @use "github.com/jkroso/UI.jl/Interface/abstract" dark
 
-export Video, Frame, Beats, early, smooth, over, mix, seconds, frame_count, LOOK, looked
+export Video, Frame, Beats, early, smooth, over, mix, seconds, frame_count, LOOK, looked, reach
 
 """
 The colours that a part of a frame has when it names none: light text, as on a
@@ -219,6 +219,9 @@ Base.getindex(v::Video, xs, ys, ts) = begin
           Video(t -> cropped(v.at(t), x, y, w, h, v.wide, v.high), w, h, v.long, v.every)
   piece[ts]
 end
+
+# With no time, a video gives all of its time, so `v[0px:480px, :]` is its left half for as long as it goes on
+Base.getindex(v::Video, xs, ys) = v[xs, ys, :]
 
 Base.getindex(f::Frame, xs::Union{Colon,QuantityRange}, ys::Union{Colon,QuantityRange}) = begin
   (x, w), (y, h) = reach(xs, f.wide), reach(ys, f.high)

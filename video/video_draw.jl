@@ -14,10 +14,10 @@
 
 @use Skia
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/Units.jl" Time s
+@use "github.com/jkroso/Units.jl" Time s QuantityRange
 @use "github.com/jkroso/UI.jl" Box width height Alignment describe draw GeometricUI
 @use Colors: RGBA
-@use "./video" Video Frame part seconds frame_count looked
+@use "./video" Video Frame part seconds frame_count looked reach
 
 "Where ffmpeg is: on the PATH, or where Homebrew puts it, which an app that the Finder started doesn't have on its PATH"
 ffmpeg() = begin
@@ -103,7 +103,55 @@ colour_at(f::Frame, x, y) = begin
 end
 
 Base.getindex(f::Frame, x::px, y::px) = colour_at(f, x, y)
+
+# --- a row or a column of a frame's colours -------------------------------------------------
+#
+# A frame takes an index as a matrix does. One place across and one down give
+# a colour, and two ranges give a smaller frame. One place with a range, or
+# with `:`, gives the colours along that line, as `A[:, 3]` gives a column:
+#
+#     f[:, 15px]            the colours across the frame, 15px down from its top
+#     f[100px, :]           the colours down the frame, 100px in from its left
+#     f[0px:480px, 15px]    those of the left half of the line 15px down
+#
+# There's a colour for each px. A video takes a time as its third index, so
+# `v[:, 15px, 2s]` is `v[2s][:, 15px]`. Over a range of times with a step, one
+# place gives a colour for each frame: `v[10px, 20px, 0s:0.1s:2s]`.
+
+"A range of places, or `:` for all of them"
+const Places = Union{Colon,QuantityRange}
+
+"Which of `n` rows or columns of pixels the place `at` is in, where all of them are `whole` across"
+cell(at, whole::px, n::Int) = begin
+  at = convert(px, at)
+  0px <= at <= whole || throw(BoundsError(whole, at))
+  clamp(floor(Int, num(at) * n / num(whole)) + 1, 1, n)
+end
+
+"The rows or columns of pixels, of `n`, that the places `r` take, where all of them are `whole` across"
+cells(::Colon, whole::px, n::Int) = 1:n
+cells(r::QuantityRange, whole::px, n::Int) = begin
+  from, long = reach(r, whole)
+  lo = clamp(floor(Int, num(from) * n / num(whole)) + 1, 1, n)
+  lo:clamp(ceil(Int, num(from + long) * n / num(whole)), lo, n)
+end
+
+Base.getindex(f::Frame, xs::Places, y::px) = (shot = pixels(f); shot[cell(y, f.high, size(shot, 1)), cells(xs, f.wide, size(shot, 2))])
+Base.getindex(f::Frame, x::px, ys::Places) = (shot = pixels(f); shot[cells(ys, f.high, size(shot, 1)), cell(x, f.wide, size(shot, 2))])
+
+# A video at one time is a frame, which takes the two places
 Base.getindex(v::Video, x::px, y::px, t::Time) = colour_at(v[t], x, y)
+Base.getindex(v::Video, xs::Places, y::px, t::Time) = v[t][xs, y]
+Base.getindex(v::Video, x::px, ys::Places, t::Time) = v[t][x, ys]
+
+# Over a time, one place has a colour for each frame. So the video must have its frames at steps.
+along(v::Video, x, y, ts) = begin
+  frames = v[ts]
+  frames.every > 0 || error("A video has a frame at every time, so one place in it has no list of colours. Give one time, as in v[10px, 20px, 1.2s], or a step, as in v[10px, 20px, 0s:0.1s:2s]")
+  [f[x, y] for f in frames]
+end
+Base.getindex(v::Video, x::px, y::Union{px,Places}, ts::Places) = along(v, x, y, ts)
+Base.getindex(v::Video, xs::Places, y::px, ts::Places) = along(v, xs, y, ts)
 
 # --- files -------------------------------------------------------------------------------
 

@@ -74,6 +74,35 @@ end
   @test_throws BoundsError v[0px:400px, :, :]
 end
 
+@testset "one place with a range gives a row or a column of colours" begin
+  R, G, B = colorant"red", colorant"lime", colorant"blue"
+  # Red in the left half and blue in the right, and under them red that's green from one second on
+  v = Video((200px, 100px, 2s)) do t
+    Column(Row(Box(width(100px), height(50px), background(R)), Box(width(100px), height(50px), background(B))),
+           Box(width(200px), height(50px), background(t >= 1s ? G : R)))
+  end
+  near(c, d) = abs(red(c) - red(d)) + abs(green(c) - green(d)) + abs(blue(c) - blue(d)) < 0.05
+  f = v[0.5s]
+  row = f[:, 15px]
+  @test row isa Vector && length(row) == 200 && near(row[10], R) && near(row[190], B)
+  @test length(f[0px:100px, 15px]) == 100 && all(c -> near(c, R), f[0px:90px, 15px])
+  col = f[150px, :]
+  @test length(col) == 100 && near(col[10], B) && near(col[90], R)
+  @test all(c -> near(c, B), f[150px, 0px:40px])
+  # A video takes the time as its third index
+  @test v[:, 75px, 1.5s] == v[1.5s][:, 75px] && near(v[:, 75px, 1.5s][20], G)
+  @test v[:, :, 1.5s] isa Frame && near(v[20px, 75px, 1.5s], G)
+  # Over a time, a place has a colour for each frame, so the time needs a step
+  over_time = v[20px, 75px, 0s:0.5s:2s]
+  @test length(over_time) == 5 && near(over_time[1], R) && near(over_time[2], R) && near(over_time[3], G) && near(over_time[5], G)
+  @test_throws ErrorException v[20px, 75px, :]
+  @test_throws BoundsError f[:, 150px]
+  # With no time, a video gives all of its time
+  piece = v[100px:200px, 0px:50px]
+  @test piece isa Video && size(piece) == (100px, 50px, 2s) && near(piece[1s][50px, 25px], B)
+  @test size(v[:, 50px:100px]) == (200px, 50px, 2s)
+end
+
 @testset "videos join as arrays do" begin
   v = plain_video()
   beside, over_under, then = [v v[0s:1.5s]], [v; v], [v[0s:1s];;; v[3s:4s]]
