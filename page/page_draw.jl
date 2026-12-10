@@ -109,7 +109,8 @@ describe(e::Editor, it::Item, f::Flow) = begin
     Column(width(grow=grow), Alignment.Start, padding(f.above, 0px, f.below, 0px), rows(f, edge)...)
   end
   if (k == Kind.code || k == Kind.fence) && !(1 <= it.first <= length(e.buf.lines) && kinds(e.buf)[it.first].lang == COMMENT)
-    col.background = background(colours.block)
+    # The lines of a block that fill the window are on the page's own colour, as a file of code is
+    alone_lines(e) === nothing && (col.background = background(colours.block))
   elseif k == Kind.blockquote
     # A callout has its kind's colour down its left, and a little of that colour behind it
     kind = 1 <= it.first <= length(e.buf.lines) ? callout(kinds(e.buf)[it.first]) : ""

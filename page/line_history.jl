@@ -28,7 +28,8 @@ export LineAsked, day_words, history_words, line_history!, line_tick!, LineHisto
 
 "The line whose number the point `pos` of the window is on, or nothing: the page shows numbers, and the point is beside the text, on them"
 number_at(e, pos) = begin
-  (numbers(e) && !isempty(e.layout)) || return nothing
+  # The lines of a block that fill the window are counted from the block's first line, so their numbers aren't the file's
+  (numbers(e) && numbered(e.buf) && !isempty(e.layout)) || return nothing
   x, y = pos
   left = e.origin[1] + sideways(e)   # the numbers stay at the left of a page that's scrolled sideways
   (left - gutter(e) <= x < left - NUMBER_GAP / 2 && y >= e.origin[2]) || return nothing

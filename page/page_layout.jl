@@ -130,7 +130,9 @@ text_left(e) = begin
   side, space = page_span(e)
   # The lines of a file's bytes start at the left too, and scroll to the right as numbered lines do
   # ... and a page of text is in the middle of the page's room, beside the outline or git's panel at the right
-  numbered(e.buf) || bytes_page(e.buf) ? side + PAGE_X + gutter(e) - sideways(e) : side + text_inset(e, space)
+  numbered(e.buf) || bytes_page(e.buf) ? side + PAGE_X + gutter(e) - sideways(e) :
+  # The lines of a block that fill the window have their numbers at the left, and fill the rest of the room
+  numbers(e) ? side + page_x(e) + gutter(e) : side + text_inset(e, space)
 end
 
 """

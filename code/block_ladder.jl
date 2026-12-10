@@ -24,18 +24,26 @@
 # Where the window has no room for the tags at the right of the ladder, they
 # are at its left, over the block. In a window with no room at the right of
 # the block at all, the ladder is in the block's top right corner.
+#
+# While the page shows the lines of a block as they're written, a button is
+# over the ladder, where a block that shows what its lines make has the button
+# that makes it fill the window. It makes the lines fill the window, as a file
+# of code does, with the number of each line beside it: see `fill_lines!` in
+# levels_view.jl. There, a button in the top right corner of the window puts
+# the lines back in the page, as Esc does.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow px Box Stack Column Row width height GrowType Alignment radius ConcreteRect SemanticUI describe draw window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in!
+@use "github.com/jkroso/UI.jl" padding background border shadow px Box Stack Column Row width height GrowType Alignment radius ConcreteRect SemanticUI describe draw window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! click_starts! click_ends!
 @use "../base" exports...
-@use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP
+@use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP square_button
 @use "../page/wide_table" table_rect
 @use "../page/corner_buttons" column_end
 @use "./levels_view" exports...
 @use "./sum_functions" exports...
 
-export SideLadder, SideRung, SideTag, LADDER_OUT, ladder_over, block_box, ladder_box, line_under, side_names, side_tip, climb!, small_tall
+export SideLadder, SideRung, SideTag, LADDER_OUT, ladder_over, block_box, ladder_box, line_under, side_names, side_tip, climb!, small_tall,
+       LinesFill, LinesBack, fills_lines, lines_back_over
 
 const LADDER_OUT = 16px   # between a block's right edge and its ladder: the line round a selected block is in that room
 const LADDER_IN = 4px     # between the ladder and the edge of the page, and of the block where the ladder is in the block's corner
@@ -52,6 +60,20 @@ const SMALL_PAD = 4px     # the room over and under the rails of the small ladde
   from::Float64 = 0.0          # how far open it was then, from 0 to 1: see `openness`
   left::Bool = false           # its tags are at the left of its rungs, where the page has no room at the right
   at::Any = nothing            # where the block was when the ladder was put beside it
+  fills::Bool = false          # the page shows the block's lines, and they can fill the window: a button is over the ladder
+  fill::Any = nothing          # that button, its LinesFill, once it has shown
+end
+
+"The button over the ladder of a block whose lines the page shows as they're written. It makes those lines fill the window, as a file of code does."
+@def mutable struct LinesFill <: SemanticUI
+  rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was last drawn, to put its tooltip beside it
+  quiet::Bool = false                         # clicked, so no tooltip until the mouse leaves it
+end
+
+"The button in the top right corner of the window while the lines of a block fill it. It puts the lines back among the lines of the page."
+@def mutable struct LinesBack <: SemanticUI
+  rect::NTuple{4,px} = (0px, 0px, 0px, 0px)
+  quiet::Bool = false
 end
 
 "A row of the ladder beside a block: the rung of one level, and its tags while the ladder is open. A click on it takes the block to its level."
@@ -114,11 +136,16 @@ top bar, the ladder stays in sight under the bar, for as long as the block
 has room for it. On a page with no room at the right of the block, it's
 `inside`: in the block's top right corner.
 """
-ladder_spot(e, r, page, tall) = begin
+ladder_spot(e, r, page, tall, fills=false) = begin
   top = max(r.top, min(above_page(e) + LADDER_IN, r.top + r.height - tall))
   left = r.left + r.width + LADDER_OUT
   # A block whose picture has buttons beside it, like a `view` block, has the ladder under them, in line with them
   under = buttons_end(e, r)
+  # So has a block whose lines show, under the button that makes them fill the window
+  if fills
+    spot = fill_spot(e, r)
+    spot[1] > r.left + r.width / 2 && (under === nothing || spot[2] + FILL_SIDE > under[2]) && (under = (spot[1], spot[2] + FILL_SIDE))
+  end
   under === nothing || ((left, top) = (under[1], max(top, under[2] + FILL_GAP)))
   left + SIDE_W + LADDER_IN <= page.left + page.width && return (left, top, false)
   (r.left + r.width - SIDE_W - LADDER_IN, top + LADDER_IN, true)
@@ -172,11 +199,24 @@ Sets which side that is.
 ladder_box(e, l::SideLadder, r, page, open) = begin
   v = l.of
   tall = length(levels(v)) * LEVEL_ROW_H
-  left, top, inside = ladder_spot(e, r, page, tall)
+  left, top, inside = ladder_spot(e, r, page, tall, l.fills)
   open || return (left=left, top=top, width=SIDE_W, height=small_tall(v))
   wide = tags_wide(v)
   l.left = inside || left + SIDE_W + wide + LADDER_IN > page.left + page.width
   (left=l.left ? left - wide : left, top=top, width=SIDE_W + wide, height=tall)
+end
+
+"""
+True when the lines `span` of the block of `v` show in the page of `e` as
+they're written, and can fill the window: see `fill_lines!`. A page that's
+never changed, and a part of a page that another page shows, keep them where
+they are.
+"""
+fills_lines(e, v, span) = begin
+  b = e.buf
+  (!b.fixed && hosted(e) === nothing && !isempty(e.layout)) || return false
+  item(e, span[1]).content isa Live && return false
+  block_span(b, v) == span
 end
 
 "True when the place (x, y) of the window, in px, is in the rectangle `r`, or within `out` of it"
@@ -213,6 +253,7 @@ ladder_over(e) = begin
     r = block_box(e, (s, t))
     r === nothing && continue
     l.of, l.lines = v, (s, t)
+    l.fills = fills_lines(e, v, (s, t))
     # The ladder of another block starts small
     v === was || ((l.open, l.from, l.since) = (false, 0.0, 0.0))
     shut = ladder_box(e, l, r, page, false)
@@ -231,14 +272,78 @@ ladder_over(e) = begin
   end
   going === nothing && return gone!(l)
   l.of, l.open, l.lines, l.left, l.from, l.since = was, false, going.lines, going.left, going.from, going.since
+  l.fills = false   # the mouse has left the block, so the button over its ladder has gone
   placed!(l, going.at, going.box)
 end
 
-"Put the ladder `l` at `box`, beside its block, which is at `r`: what the window's overlays get"
-placed!(l::SideLadder, r, box) = (l.at = r; (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(box.top, 0px, 0px, box.left), l),))
+"""
+Put the ladder `l` at `box`, beside its block, which is at `r`: what the
+window's overlays get. A block whose lines show has the button that makes them
+fill the window too, beside its top right corner, over the ladder.
+"""
+placed!(l::SideLadder, r, box) = begin
+  l.at = r
+  ladder = Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(box.top, 0px, 0px, box.left), l)
+  l.fills || return (ladder,)
+  l.fill === nothing && (l.fill = own!(l, LinesFill()))
+  left, top = fill_spot(editor(l), r)
+  (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, left), l.fill), ladder)
+end
 
 "Take the ladder `l` away from its block, shut, with nothing for the window's overlays"
-gone!(l::SideLadder) = ((l.of, l.at, l.open, l.from, l.since) = (nothing, nothing, false, 0.0, 0.0); ())
+gone!(l::SideLadder) = ((l.of, l.at, l.open, l.from, l.since, l.fills) = (nothing, nothing, false, 0.0, 0.0, false); ())
+
+describe(b::LinesFill) = (ishovered(b) || (b.quiet = false); square_button("arrows-fullscreen", ishovered(b)))
+cursor(::LinesFill) = :hand
+draw(ctx, size, ui::ConcreteRect, b::LinesFill) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
+
+# The tooltip is at the right of the button, so that it doesn't cover the ladder under it
+onmouse(b::LinesFill, ev::MouseMove) = begin
+  b.quiet || show_tooltip!(ev.window, tip_label("Fill the window with the code"), b.rect..., placement=:right, gap=6px)
+  handled
+end
+onkey(b::LinesFill, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::LinesFill, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
+  b.quiet = true
+  hide_tooltip!(ev.window)
+  l = b.parent::SideLadder
+  l.of === nothing || fill_lines!(editor(l), l.of)
+  handled
+end
+onkey(::LinesFill, ::KeyPress{Keys.mouse_right}) = handled
+
+"""
+The button that puts the lines of a block back in the page, while they fill
+the window: in the top right corner of the page's room, for the window's
+overlays. Esc does the same.
+"""
+lines_back_over(e) = begin
+  (lowered(e) !== nothing && zooming(e) === nothing && e.popup == :none) || return ()
+  page = rect(node!(Page, e, :page))
+  page === nothing && return ()
+  b = node!(() -> LinesBack(), e, :lines_back)
+  top = max(page.top, above_page(e)) + 2FILL_GAP
+  left = page.left + page.width - FILL_SIDE - 3FILL_GAP
+  (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, left), b),)
+end
+
+describe(b::LinesBack) = (ishovered(b) || (b.quiet = false); square_button("fullscreen-exit", ishovered(b)))
+cursor(::LinesBack) = :hand
+draw(ctx, size, ui::ConcreteRect, b::LinesBack) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
+onmouse(b::LinesBack, ev::MouseMove) = begin
+  b.quiet || show_tooltip!(ev.window, tip_label("Back to the page  esc"), b.rect..., placement=:bottom, gap=6px)
+  handled
+end
+onkey(b::LinesBack, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::LinesBack, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
+  b.quiet = true
+  hide_tooltip!(ev.window)
+  e = editor(b)
+  widen!(e)
+  focus(e)
+  touch!(e)
+  handled
+end
 
 describe(l::SideLadder) = begin
   v = l.of

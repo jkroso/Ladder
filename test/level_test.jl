@@ -76,8 +76,8 @@ area() = K.keyboard_part(v)
   @test e.plain && !v.full && K.full_block(e) === nothing && w.focus === e
   @test e.buf.caret == e.buf.anchor == (s + 1, 0) && astext() && marked()
   @test alone(s, t) && !sidebar() && e.scroll.offset == 0px
-  # The text is as wide as the window, less the page's edges
-  @test e.width == 1000px - 2K.PAGE_X && K.text_left(e) == K.PAGE_X
+  # The text is as wide as the window, less the page's edges and the numbers of its lines
+  @test K.numbers(e) && e.width == 1000px - 2K.PAGE_X - K.gutter(e) && K.text_left(e) == K.PAGE_X + K.gutter(e)
   shot("level-text.png")
   # The caret stays in those lines
   key(Keys.up); key(Keys.up); key(Keys.up)

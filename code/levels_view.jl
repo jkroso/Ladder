@@ -49,7 +49,7 @@ export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, l
        LEVELS_KEY, OPENS_IN, level_part, other_level, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
        page_block, in_block_lines, block_level!, shown_name, level_note, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, rails, RUNGS, LEVEL_ROW_H, RUNG_GAP, RAIL_END, go!, plain!, low, block_lang, block_span, page_level!,
-       lower!, widen!, confine!, refill!, LoweredState
+       lower!, widen!, confine!, refill!, LoweredState, fill_lines!
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
 const TITLE_ROOM = 160px   # the least room that the file's name keeps in the top bar of a narrow window
@@ -1197,10 +1197,38 @@ lower!(e, v) = begin
   b.caret = b.anchor = (min(s + 1, t), 0)
   plain!(e, true)
   hold!(e, nothing)   # the lines start at the top of the window
-  state_of(e, LoweredState).kept = (view=v, path=b.path, offset=e.scroll.offset)
+  state_of(e, LoweredState).kept = (view=v, path=b.path, offset=e.scroll.offset, rich=false)
   e.scroll.offset = 0px
   touch!(e)
 end
+
+"""
+Make the lines of the block of `v`, which the page of `e` shows as they're
+written, fill the window, as a file of code does: nothing else of the page
+shows, there's no sidebar, each line of code has its number, and the caret
+stays in them. Esc puts them back among the lines of the page, which shows as
+it did. Going up a level shows what the lines make. A page that's never
+changed keeps its lines where they are.
+"""
+fill_lines!(e, v) = begin
+  b = e.buf
+  span = block_span(b, v)
+  (span === nothing || b.fixed || lowered(e) !== nothing) && return e
+  s, t = span
+  empty!(b.others)
+  # A caret that's in the lines stays where it is
+  (s < b.caret[1] < t && s < b.anchor[1] < t) || (b.caret = b.anchor = (min(s + 1, t), 0))
+  b.reading = false
+  was, offset = e.plain, e.scroll.offset
+  plain!(e, true, hold=false)
+  hold!(e, nothing)
+  state_of(e, LoweredState).kept = (view=v, path=b.path, offset=offset, rich=!was)
+  e.scroll.offset = 0px
+  focus(e)
+  touch!(e)
+end
+
+alone_lines(e::Editor) = lowered(e)
 
 """
 The first and the last line of the block whose lines fill the window as text,
@@ -1226,6 +1254,13 @@ widen!(e) = begin
   kept === nothing && return e
   state.kept = nothing
   kept.path == e.buf.path && (e.scroll.offset = kept.offset; e.reveal = true)
+  # Lines that filled the window from a page of rich text go back into a page of rich text, with the caret still in them
+  if kept.rich && kept.path == e.buf.path && e.plain
+    plain!(e, false, hold=false)
+    # A caret would go onto the block as a whole when the page turns to rich text: see `stand!`. This one stays where it is.
+    b = e.buf
+    b.view == :markdown && (b.plain = false; b.stood = b.caret)
+  end
   e
 end
 
@@ -1252,6 +1287,7 @@ refill!(e, kept) = begin
   span === nothing && return e
   empty!(b.others)
   b.caret = b.anchor = (span[1], 0)
-  full!(kept.view, true)
+  # A block that can't fill the window shows what its lines make in the page, where the page was
+  can_fill(kept.view) ? full!(kept.view, true) : (e.reveal = true)
   e
 end
