@@ -23,7 +23,7 @@
 @use "github.com/jkroso/UI.jl" Stack Box padding Image Text width height GrowType radius background SemanticUI ConcreteRect describe draw VideoPlayer
 @use "github.com/jkroso/UI.jl/Interface/media" Drawn
 @use Colors: @colorant_str
-@use "../blocks/live_view" present bare
+@use "../blocks/live_view" present present_outcome bare
 @use "./video" => Videos
 @use "./video" Video Frame part looked
 @use "./video_draw" => Drawing
@@ -62,6 +62,10 @@ end
 
 present(f::Frame) = Still(frame=f)
 bare(::Still) = true
+
+# The box of a piece of code that ⌘Return ran shows a video in its player too, and a frame as its picture
+present_outcome(v::Video) = present(v)
+present_outcome(f::Frame) = present(f)
 
 describe(s::Still) =
   Stack(width(grow=GrowType.Grow, max=s.frame.wide), radius(CORNERS), background(colorant"black"),

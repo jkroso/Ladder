@@ -242,6 +242,11 @@ end
   @test occursin("no picture after a second", shown.children[1].content)
 end
 
+@testset "the box of code that ran shows a video in its player" begin
+  v = Video(t -> Text("now"), (320px, 180px, 2s))
+  @test K.present_outcome(v) isa VideoPlayer && K.present_outcome(v[1s]) isa Still && K.present_outcome(2s) === nothing
+end
+
 @testset "a page shows a frame as a picture" begin
   still = block(3).node.value
   @test still isa Still && size(still.frame) == (640px, 360px)
