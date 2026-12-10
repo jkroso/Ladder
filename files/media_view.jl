@@ -45,8 +45,8 @@ export Picture, own_width, pictures_dir, picture_item, HTML_BLOCK_TAGS, HTML_RAW
        TableLine, TableMore, FileGrid, file_grid, row_flows, caption_high, has_more, rows_shown,
        chart_files, media_part, clock_time, video_item, TRANSCRIPT_W, TRANSCRIPT_HIGH,
        TRANSCRIPT_PAD, COPIED_FOR, Transcript, CopyButton, video_words, transcribe_video!,
-       transcript_of, transcript_w, said_text, SoundLine, TranscribeButton, TRANSCRIBE_H,
-       TRANSCRIBE_GAP, recorders, transcriptions, transcribed, recorder, sound_file, sound_line,
+       transcript_of, transcript_w, said_text, SoundLine, TranscribeButton, TRANSCRIBE_GAP,
+       transcribe_note, recorders, transcriptions, transcribed, recorder, sound_file, sound_line,
        sound_item, sound_over, transcribing, add_recording!, new_recording, add_words!, sound_tick!,
        chart_file, file_table, istable, table_rows, chart_path, table_file, table_html
 
@@ -1003,23 +1003,26 @@ end
 # the line goes from the document, as it does when you undo the Insert, the
 # recording stops.
 #
-# While the mouse is over the player, a button under it writes down what's said
-# in the file. The button lies over the gap under the player, so it takes no
-# room in the page. macOS does the work on the Mac, and the words go into a
-# paragraph under the line. You can type while it works. See transcribe.jl.
+# While the mouse is over the player, a button beside its top right corner
+# writes down what's said in the file, as a video's button beside it shows what
+# was said in the video. While macOS works, a note in the gap under the player
+# says how far it has got. Neither takes room in the page. macOS does the work
+# on the Mac, and the words go into a paragraph under the line. You can type
+# while it works. See transcribe.jl.
 
 "A line of the document that holds only a sound file"
 @def mutable struct SoundLine <: SemanticUI
   path::String = ""
 end
 
-"The button under a sound file's player that writes down what's said in the file"
+"The button beside the top right corner of a sound file's player that writes down what's said in the file"
 @def mutable struct TranscribeButton <: SemanticUI
   path::String = ""
+  rect::NTuple{4,px} = (0px, 0px, 0px, 0px)   # where it was last drawn, to put its tooltip beside it
+  quiet::Bool = false                         # clicked, so no tooltip until the mouse leaves it
 end
 
-const TRANSCRIBE_H = 26px   # how tall the Transcribe button is
-const TRANSCRIBE_GAP = 6px  # between a sound's player and the Transcribe button under it
+const TRANSCRIBE_GAP = 6px  # between a sound's player and the note under it, which says how the transcription goes
 
 # The recorder of each sound file that a line has shown. They're kept while
 # Ladder runs, so that a recording goes on while another file shows.
@@ -1069,10 +1072,12 @@ describe(s::SoundLine) = begin
 end
 
 """
-The Transcribe button of a sound's player, under the player. It lies over the
-page, in the gap under the player, so the line is only as tall as its player
-and the text under it never moves. The button shows while the mouse is over
-the player or the button, or between them, and while macOS works.
+The Transcribe button of a sound's player, beside the top right corner of the
+player's card, where a picture's buttons go: see `fill_spot`. While macOS
+works, or when it found no words, a note says so in the gap under the card.
+They lie over the page, so the line is only as tall as its player and the text
+under it never moves. The button shows while the mouse is over the player or
+the button, or between them, and while macOS works.
 """
 sound_over(e) = begin
   (isempty(recorders) && isempty(transcriptions)) && return ()
@@ -1084,21 +1089,21 @@ sound_over(e) = begin
     (s isa SoundLine && plays(recorder(s.path))) || continue
     r = rect(s)
     r === nothing && continue
-    # Under the player's card. The speed button hangs off the card's bottom edge at the right, and this goes at the left.
+    # The player's card. The speed button hangs off its bottom edge at the right, so the line reaches lower.
     p = recorder(s.path).player
-    edge = p === nothing ? nothing : card_bottom(p)
-    top = something(edge, r.top + r.height) + TRANSCRIBE_GAP
-    over = r.left <= x < r.left + r.width && r.top <= y < max(top + TRANSCRIBE_H, r.top + r.height)
+    edge = something(p === nothing ? nothing : card_bottom(p), r.top + r.height)
+    left, top = fill_spot(e, (left=r.left, top=r.top, width=r.width, height=edge - r.top))
+    over = min(r.left, left) <= x < max(r.left + r.width, left + FILL_SIDE) &&
+           r.top <= y < max(r.top + r.height, top + FILL_SIDE)
     (over || transcribing(s.path)) || continue
     button = node!(() -> TranscribeButton(path=s.path), e, (:transcribe, s.path))
     button.parent === s || setfield!(button, :parent, s)
-    t = get(transcriptions, s.path, nothing)
-    # What went wrong the last time, or that there were no words
-    note = t === nothing || !finished(t) ? "" : t.text == "" ? "No words were heard in it" : t.problem
-    # The page's own colour is behind them, so that they read over a line of text that's right under the player
-    return (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, r.left),
-              Row(Alignment.Center, child_gap=10px, radius(6px), background(colours.bg),
-                button, (isempty(note) ? () : (label(note, 12px, color=colours.dim),))...)),)
+    note = transcribe_note(s.path)
+    # The page's own colour is behind the note, so that it reads over a line of text that's right under the player
+    return (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, left), button),
+            (isempty(note) ? () :
+             (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(edge + TRANSCRIBE_GAP, 0px, 0px, r.left),
+                Box(padding(6px, 2px), radius(6px), background(colours.bg), label(note, 12px, color=colours.dim))),))...)
   end
   ()
 end
@@ -1121,21 +1126,38 @@ onkey(s::SoundLine, ev::KeyPress{Keys.mouse_left}) = click_page!(s, ev)
 "Is the file at `path` being transcribed now?"
 transcribing(path) = (t = get(transcriptions, path, nothing); t !== nothing && !finished(t))
 
+"""
+What the note under the player of the sound file at `path` says: how far macOS
+has got, what went wrong the last time, or that there were no words. Empty
+when there's nothing to say.
+"""
+transcribe_note(path) = begin
+  t = get(transcriptions, path, nothing)
+  t === nothing && return ""
+  transcribing(path) && return t.downloading ? "Downloading what macOS needs to transcribe…" : "Transcribing… $(round(Int, 100t.done))%"
+  t.text == "" ? "No words were heard in it" : t.problem
+end
+
+# It's lit while macOS works
 describe(b::TranscribeButton) = begin
-  t = get(transcriptions, b.path, nothing)
-  busy = transcribing(b.path)
-  words = !busy ? (b.path in transcribed ? "Transcribe again" : "Transcribe") :
-          t.downloading ? "Downloading what macOS needs to transcribe…" : "Transcribing… $(round(Int, 100t.done))%"
-  Box(height(TRANSCRIBE_H), padding(10px, 0px), radius(6px), background(busy ? colours.hover : ishovered(b) ? colours.active : colours.hover),
-    Row(Alignment.Center, child_gap=6px,
-      Icon("text-paragraph", size=13px, color=colours.dim),
-      label(words, 12px, color=busy ? colours.dim : colours.ink)))
+  ishovered(b) || (b.quiet = false)
+  square_button("text-paragraph", transcribing(b.path) || ishovered(b))
 end
 
 cursor(b::TranscribeButton) = transcribing(b.path) ? :arrow : :hand
+draw(ctx, size, ui::ConcreteRect, b::TranscribeButton) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
+
+onmouse(b::TranscribeButton, ev::MouseMove) = begin
+  b.quiet && return handled
+  words = transcribing(b.path) ? transcribe_note(b.path) : b.path in transcribed ? "Transcribe again" : "Transcribe"
+  show_tooltip!(ev.window, tip_label(words), b.rect..., placement=:right, gap=6px)
+  handled
+end
 
 onkey(b::TranscribeButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
 onkey(b::TranscribeButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
+  b.quiet = true
+  hide_tooltip!(ev.window)
   if !transcribing(b.path)
     transcriptions[b.path] = Transcription(b.path)
     delete!(transcribed, b.path)

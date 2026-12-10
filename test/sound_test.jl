@@ -1,5 +1,5 @@
 # Tests for a line that holds only a sound file, and the Transcribe button
-# under its player. See "sound in the text" in media_view.jl. Run them with
+# beside its player's top right corner. See "sound in the text" in media_view.jl. Run them with
 # `julia -O0 --project=. test/sound_test.jl`. They move the mouse in a window that isn't
 # on the screen, and they don't transcribe anything. Set the environment
 # variable LADDER_SHOTS to a folder to keep a picture of each step.
@@ -55,37 +55,34 @@ button_rect() = isempty(K.sound_over(e)) || button() === nothing ? nothing : rec
   shot("1-away.png")
 end
 
-@testset "the Transcribe button shows under the player while the mouse is over it, and takes no room" begin
+@testset "the Transcribe button shows beside the player's top right corner while the mouse is over it, and takes no room" begin
   r = rect(sound)
   under = K.item(e, line("Some words under")).top
   at((num(r.left) + 200, num(r.top) + num(r.height) / 2))
   b = button_rect()
   @test b !== nothing
-  # It's under the player's card. The speed button hangs off the card's bottom edge, at the right, so the player reaches lower.
+  # The speed button hangs off the card's bottom edge, at the right, so the player reaches lower than its card
   edge = K.card_bottom(K.recorder(sound.path).player)
-  speeds = parts(K.recorder(sound.path).player)[5]
   @test edge < r.top + r.height
   # While the line is selected, the marks at its corners go 6 px round the card, not round the room under it
   room = K.pick_room(sound, (num(r.left) - 8, num(r.top) - 6, num(r.width) + 16, num(r.height) + 12))
   @test room[2] + room[4] ≈ num(edge) + 6
-  @test b.left ≈ r.left && b.top ≈ edge + K.TRANSCRIBE_GAP
-  @test b.left + b.width < speeds.left
-  @test b.height ≈ K.TRANSCRIBE_H
+  # It's beside the card's top right corner, where a picture's buttons go
+  @test b.left ≈ r.left + r.width + K.FILL_GAP && b.top ≈ r.top
+  @test b.width ≈ K.FILL_SIDE && b.height ≈ K.FILL_SIDE
+  # No note under the card until macOS has something to say
+  @test length(K.sound_over(e)) == 1
   # The text under the player is where it was
   @test K.item(e, line("Some words under")).top == under
   @test K.item(e, line("![A recording]")).tall ≈ r.height + 2K.LIVE_GAP
   shot("2-over-the-player.png")
-  # The mouse goes down from the player to the button, through the gap between them, and the button stays
-  at((num(b.left) + 20, num(edge) + num(K.TRANSCRIBE_GAP) / 2))
+  # The mouse goes right from the player to the button, through the gap between them, and the button stays
+  at((num(r.left + r.width) + num(K.FILL_GAP) / 2, num(b.top) + 10))
   @test button_rect() !== nothing
-  at((num(b.left) + 20, num(b.top) + num(b.height) / 2))
+  at((num(b.left) + 10, num(b.top) + 10))
   @test button_rect() !== nothing
   @test K.ishovered(button())
   shot("3-over-the-button.png")
-  # The button is over the gap, and doesn't reach the words under the player
-  words = K.item(e, line("Some words under"))
-  page_top = num(r.top) - num(K.item(e, line("![A recording]")).top) - num(K.LIVE_GAP)   # where the page's text starts in the window
-  @test num(b.top + b.height) <= page_top + num(words.top) + 2
   # Away from the player, it goes
   at((num(r.left) + 200, num(r.top) - 60))
   @test button_rect() === nothing
@@ -98,7 +95,7 @@ end
   at((num(r.left) + 200, num(r.top) + num(r.height) / 2))
   @test !isempty(K.sound_over(e))
   b = rect(e.nodes[(:transcribe, other.path)])
-  @test b.top ≈ K.card_bottom(K.recorder(other.path).player) + K.TRANSCRIBE_GAP
+  @test b.top ≈ r.top && b.left ≈ r.left + r.width + K.FILL_GAP
   shot("4-words-right-under.png")
   at((10, 10))
 end
@@ -111,6 +108,9 @@ end
   at((10, 10))
   @test K.transcribing(sound_path)
   @test button_rect() !== nothing
+  # A note in the gap under the card says how far it has got
+  @test K.transcribe_note(sound_path) == "Transcribing… 40%"
+  @test length(K.sound_over(e)) == 2
   shot("5-working.png")
   kill(t.process)
   delete!(K.transcriptions, sound_path)
