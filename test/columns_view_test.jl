@@ -514,7 +514,7 @@ end
   # Shares are the flex values, and a column with no block keeps its room
   e, w = window("html2.md", "```columns\n2 1 1\n```\n\n- [ ] one\n\n> two\n")
   html = K.page_html(e)
-  @test occursin("<div style=\"flex: 2 1 0\">\n<ul>\n<li class=\"todo\">", html) && occursin("</li></ul>\n</div>\n<div style=\"flex: 1 1 0\">\n<blockquote>\n<p>two</p>\n</blockquote>\n</div>\n<div style=\"flex: 1 1 0\">\n</div>\n</div>", html)
+  @test occursin("<div style=\"flex: 2 1 0\">\n<ul>\n<li class=\"todo\" data-mark-key=\"one\">", html) && occursin("</li></ul>\n</div>\n<div style=\"flex: 1 1 0\">\n<blockquote>\n<p>two</p>\n</blockquote>\n</div>\n<div style=\"flex: 1 1 0\">\n</div>\n</div>", html)
   # A block that says nothing is in the page as its lines
   K.write_block!(e.nodes[(:block, K.COLUMN_BLOCK, e.buf.path, 1)], K.COLUMN_BLOCK, ["lots"]); frames(w)
   @test occursin("language-columns", K.page_html(e)) && !occursin("<div class=\"columns\">", K.page_html(e))
