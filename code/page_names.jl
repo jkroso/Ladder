@@ -17,6 +17,7 @@
 @use "../window/feedback" feedback_news send_feedback!
 @use "../blocks/chart" => Charts
 @use "../trace/julia_profile" => JuliaProfile
+@use "../video/video_show" => VideoShow
 
 export page_getter, page_setter
 
@@ -140,6 +141,11 @@ sandbox(e) = begin
     lbl = first(string(ex), 60)
     :($(JuliaProfile.profview)(() -> $(esc(ex)); label=$lbl))
   end))
+  # ... and `Video`, which makes a video from a function of the time, with the parts for maths in one, like
+  # `Plane` and `Graph`: see video/video.jl and video/plane.jl
+  for (_, names) in VideoShow.NAMES, name in names
+    Core.eval(m, :(const $name = $(VideoShow.named(name))))
+  end
   # ... and the names that code from the startup page adds
   foreach(f -> Base.invokelatest(f, m, e), values(PAGE_NAMES))
   # The units that a sheet has, from Units.jl, so that code can work with lengths, times and so on: 12m * 2.4m.

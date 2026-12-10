@@ -709,6 +709,34 @@ The first button beside a model makes it fill the window, where any scroll bring
 
 The page [space-data-centres.md](space-data-centres.md) shows its satellite this way too, from the file `satellite.jl` beside it, with the Sun and the Earth round it.
 
+## A video that code makes
+
+Code can make a video. A `result` block that comes to a Video shows a player, and Ladder draws each frame as the video plays, so you never wait for a render. Give `Video` a width, a height and a length, and a function that gives what shows at a time:
+
+```sheet
+Waves = 2
+```
+
+```result
+Video((960px, 540px), axes=1s, wave=4s, rest=1s) do at
+  x = at.wave * 2π * waves
+  Column(child_gap=16px,
+    Maths(raw"y = \sin x", size=40px, show=at.axes),
+    Plane(x=(-0.5, 2π * waves + 0.5), y=(-1.4, 1.4), width=840px, height=380px,
+      Axes(draw=at.axes),
+      Graph(sin, to=x, colour=:blue),
+      Dot((x, sin(x)), show=at.axes)))
+end
+```
+
+Change `Waves` in the sheet, and the video changes at once. The code gets each row of your sheets by the name that Julia knows it by, so `Waves` is `waves`.
+
+- **Steps.** `axes=1s, wave=4s, rest=1s` names the steps of the video and says how long each is. Each step starts when the one before it ends. In the function, `at.wave` goes from 0 to 1 during its step, and `at.time` is the time. `wave=early(4s, 0.5s)` starts a step half a second early. A video with no steps takes a length, as in `Video((960px, 540px, 6s)) do t`, and its function gets the time.
+- **Parts.** The function gives any part that a `ui` block can show, like a Row, a Column or a Text. `Plane` is a part with numbers across and up. It draws `Axes`, `Grid`, `Graph`, `Curve`, `Area`, `Bars`, `Line`, `Arrow`, `Dot`, `Circle`, `Polygon` and `Label` by those numbers. `Maths` sets a formula from TeX. Most parts take `draw` or `show` from 0 to 1, which a step gives. A colour is a name like `:blue`, `:yellow` or `:red`, or any colour.
+- **Indexes.** A video is a block of width, height and time. `size(v)` is `(960px, 540px, 6s)`. `v[1.2s]` is the frame 1.2 seconds in, and a block that comes to a frame shows a picture. `v[1s:5s]` is a video 4 seconds long, `v[end-1s:end]` is its last second and `v[0px:480px, :, :]` is its left half. `v[1.2s][10px, 20px]` is the colour at a point.
+- **Joins.** `[a b]` puts two videos side by side, `[a; b]` puts one over the other and `[a;;; b]` plays one after the other. `reverse(v)` plays a video backwards and `repeat(v, 3)` plays it three times.
+- **Files.** `write("wave.mp4", v)` writes the video to a file, and `write("still.png", v[1.2s])` writes a frame. A video is written at 30 frames a second unless you say `fps=60`. It needs ffmpeg: `brew install ffmpeg`.
+
 ## SolidCraft designs
 
 A SolidCraft design is a file whose name ends in `.sc`. Ladder shows it in two ways. A `view` block shows the design alone, and the file's own page is an editor that's laid out as SolidCraft's window is. Ladder doesn't make a design's steps itself. It uses the program that's inside SolidCraft.app, so both ways need SolidCraft on your Mac.

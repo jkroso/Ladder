@@ -35,6 +35,7 @@
 @use "./code_names" page_bounds
 @use "../blocks/sheet_view" SHEET_X chip_w
 @use "../blocks/check_view" CHECK_PAGE_VALUES
+@use "../blocks/result_block" SHEET_VALUES
 
 export PanelSheet, sheet_field, field_rows, set_field_rows!, field_row, field_wide, page_values
 
@@ -279,5 +280,6 @@ check_page_context(e) = begin
   (vals, code_syms)
 end
 
-__init__() = (CHECK_PAGE_VALUES[] = check_page_context; nothing)
+__init__() = (CHECK_PAGE_VALUES[] = check_page_context; SHEET_VALUES[] = page_values; nothing)
 CHECK_PAGE_VALUES[] = check_page_context
+SHEET_VALUES[] = page_values

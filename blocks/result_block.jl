@@ -11,7 +11,9 @@
 # code gets the names that the page's sums give, with their units: a page with
 # !`l = 16m` gives the code `l`, which is 16m. Code in the block runs in the
 # page's module, as the page's `julia` and `ui` blocks do, so it has the names
-# that they make too. A file runs in a module of its own. Before each run,
+# that they make too. It gets the rows of the page's sheets as well, by the
+# names that Julia knows them by: the row `Turns` is `turns` (see
+# `sheet_rows`). A file runs in a module of its own. Before each run,
 # that module gets the sums whose names the file uses and doesn't make itself
 # (see `used_names`). So a name that the file makes, like a constant N, never
 # changes what the page's sums mean, where N is a newton, and a sum never
@@ -23,6 +25,8 @@
 #     graphics card draws. You can fly round it, and you stay where you were
 #     when the code makes it again.
 #   - A node draws itself, as it does in a `ui` block.
+#   - A Video shows in a player, and a Frame of one shows as a picture: see
+#     video/video.jl.
 #   - Any other value shows as text.
 #
 # The code runs again when a sum of the page that it can use changes, as
@@ -59,7 +63,7 @@
 
 export RESULT, ResultBlock, RESULT_WAIT, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
        made_name, used_names, ends_lasting, result_module, result_run, followers, forget_followers!, glb_bytes, finish!, result!,
-       result_fills, result_content, result_html
+       result_fills, result_content, result_html, SHEET_VALUES, sheet_rows
 
 const RESULT = "result"
 push!(BLOCK_ICONS, "code-square")
@@ -84,7 +88,8 @@ push!(BLOCK_ICONS, "code-square")
   filtered_seen::Int = -2                  # sums_run when filtered_sums was computed
   wanted::Set{Symbol} = Set{Symbol}()      # the names of sums that its file's code uses: see `used_names`
   follow::Set{Symbol} = Set{Symbol}()      # the names that the sums which follow what its code gives give: see `followers`
-  given::Any = nothing                     # the sums, and how many times the page's code had run, when the code last ran
+  given::Any = nothing                     # the sums, how many times the page's code had run, and the rows of the page's sheets, when the code last ran
+  lent::Set{Symbol} = Set{Symbol}()        # the names of rows of the page's sheets that its code has been given: see `sheet_rows`
   task::Any = nothing                      # the run that hasn't come back yet
   whole::Bool = true                       # that run, or the last one, ran all of the code
   ready::Bool = false                      # a run has come back
@@ -100,6 +105,33 @@ const RESULT_WAIT = 0.03
 
 "How many times the `julia` code of each page has run with ⌘Return, by the page's path as `page_key` gives it. A `result` block runs again when it's more."
 const PAGE_RUNS = Dict{String,Int}()
+
+"What gives each name of a page its value: `page_values` of code/sheet_field.jl, which is loaded after this file and puts itself here"
+const SHEET_VALUES = Ref{Any}(nothing)
+
+"""
+What the rows of the sheets of the page of `e` come to, by the names that
+Julia knows them by: the row `Turns` is `turns`, and `Living width` is
+`living_width`. The code in a `result` block gets them, as it gets the page's
+sums, and runs again when one changes. A name that a sum of the page gives is
+left out, since the page's code has it already.
+
+So is a name that `code` makes, and a row or a sum that uses one, or uses a
+name that does. Those change after each run, and must not make the code run
+again.
+"""
+sheet_rows(e, sums, code) = begin
+  SHEET_VALUES[] === nothing && return Dict{Symbol,Any}()
+  b = e.buf
+  apart = get!(e.flows, (:result_apart, b.path, b.version, code)) do
+    all = try Meta.parseall(code) catch; nothing end
+    made = Symbol[n for n in (all isa Expr ? made_name.(all.args) : ()) if n !== nothing]
+    Tuple(sort!(unique!(vcat(made, collect(followers(e, code)[2])))))
+  end
+  values = Base.invokelatest(SHEET_VALUES[], e; besides=apart)[1]
+  theirs = Set{String}(lowercase(String(name)) for name in keys(sums))
+  Dict{Symbol,Any}(Symbol(name) => x for (name, x) in values if Base.isidentifier(name) && !(name in theirs))
+end
 
 "The module that the Julia file of a `result` block runs in, for each page and file: see `result_module`"
 const RESULT_MODULES = Dict{Tuple{String,String},Module}()
@@ -356,7 +388,9 @@ result!(v::ResultBlock, e) = begin
   # Fast path: skip filtering sums when nothing changed since last run
   runs = isempty(e.buf.path) ? 0 : get(PAGE_RUNS, page_key(e.buf.path), 0)
   new = v.given === nothing || code != v.code || saved != v.saved
-  if !new && v.filtered_seen == v.seen && v.given[2] == runs
+  # The code in the block gets the rows of the page's sheets by name too
+  rows = ours ? sheet_rows(e, v.sums, code) : nothing
+  if !new && v.filtered_seen == v.seen && v.given[2] == runs && isequal(v.given[3], rows)
     return v
   end
   # The sums that follow what the code gives change after each run, and don't make it run again
@@ -368,8 +402,8 @@ result!(v::ResultBlock, e) = begin
     v.filtered_seen = v.seen
     fs
   end
-  given = (sums, runs)
-  (new || given != v.given) || return v
+  given = (sums, runs, rows)
+  (new || !isequal(given, v.given)) || return v
   # The page's code made the names that the code uses. A page from somebody else runs none.
   m = try
     ours ? in_folder(() -> running_code(identity, e), run_place(e)[2]) : (running_code(identity, e); result_module(e, v.file))
@@ -382,7 +416,10 @@ result!(v::ResultBlock, e) = begin
   v.code, v.saved, v.given = code, saved, given
   # The code in the block runs as the page, with the number that each of its lines has in the page
   path, dir = ours ? run_place(e) : (v.file, dirname(v.file))
-  text, whole, sums = ours ? "\n"^v.first * code : code, v.whole, ours ? nothing : sums
+  # A name that the page's own code makes stays the page's: a row of a sheet never takes its place
+  lend = ours ? filter(((name, _),) -> name in v.lent || !Base.invokelatest(isdefined, m, name), rows) : nothing
+  ours && union!(v.lent, keys(lend))
+  text, whole, sums = ours ? "\n"^v.first * code : code, v.whole, ours ? lend : sums
   before_ref = Ref{Any}(LAST_RUN[])
   v.task = LAST_RUN[] = Threads.@spawn begin
     prev = before_ref[]
@@ -416,6 +453,8 @@ result_content(v::ResultBlock, e) = begin
     zoomed_node(e, v.node) || (v.node.height = view_high(v, e))
     return bare_view(in_page(e, v.node))
   end
+  # So does a part with a frame of its own, like the player of a video that the code made
+  v.ready && isempty(v.fault) && v.node isa Shown && Base.invokelatest(bare, v.node.value) && return bare_view(v.node)
   content = !isempty(v.fault) ? note(v.fault, colours.accent) :
             !v.ready ? Box(padding(4px, 6px), label("Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
             v.node !== nothing ? v.node : note(v.text, colours.ink)
