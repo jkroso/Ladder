@@ -36,6 +36,7 @@
 @use "../html_runtime" need!
 @use "../markdown" Kind words
 @use "./sheet" parts shown units
+@use "./calc_async" async_calc calc_slot! calc_run! calc_reset!
 @use "./spreadsheet" moved
 @use Colors: @colorant_str
 @use "../base" exports...
@@ -109,50 +110,41 @@ same_check_key(a, b) = begin
   try isequal(a[4], b[4]) catch; false end
 end
 
-"Run `code`, one line of a `check` block, in the module of the page's code (with reactive page values and units), and give how it went"
-check_line(e, code::AbstractString; page_vals=nothing, code_syms=nothing) = begin
-  if page_vals === nothing || code_syms === nothing
-    pv, cs = check_page_values(e)
-    page_vals === nothing && (page_vals = pv)
-    code_syms === nothing && (code_syms = cs)
-  end
-  path = isempty(e.buf.path) ? joinpath(e.folder, "untitled.md") : e.buf.path
-  # The first line of what went wrong, without the long name that Julia has for the page's module
+"Evaluate one check line in module `m` (callable from main or worker thread)."
+check_line_in(m::Module, path::AbstractString, code::AbstractString, page_vals, code_syms) = begin
   why(err) = replace(String(first(split(trouble(err), '\n'))), r" in `Main\.[^`]*`" => "")
   ex = try Meta.parse(code) catch err; return Checked(code, :stop, why(err)) end
   Meta.isexpr(ex, (:incomplete, :error)) && return Checked(code, :stop, "Julia can't read this line.")
   two = Meta.isexpr(ex, :call, 3) && ex.args[1] in COMPARES
-  # A line that compares two values gives both, with what the comparison came to
   ran = two ? "let var\"#left\" = ($(ex.args[2])), var\"#right\" = ($(ex.args[3])); (var\"#left\", var\"#right\", $(ex.args[1])(var\"#left\", var\"#right\")) end" : String(code)
   syms = expr_symbols(ex)
   umod = units()
   value = try
-    in_folder(isdir(docdir(e)) ? docdir(e) : working_dir()) do
-      running_code(e) do m
-        # Untrusted web pages stay strictly on `run_in` (sandboxed)
-        if !in_browser(path)
-          bindings = Expr[]
-          for sym in syms
-            s = string(sym)
-            defined = Base.invokelatest(isdefined, m, sym)
-            if haskey(page_vals, s)
-              imported = defined && Base.is_some_imported(Base.invokelatest(Base.binding_kind, m, sym))
-              if !imported && !(sym in code_syms)
-                push!(bindings, :($sym = $(QuoteNode(page_vals[s]))))
-                continue
-              end
-            end
-            if !defined && isdefined(umod, sym)
-              push!(bindings, :($sym = $(QuoteNode(getfield(umod, sym)))))
-            end
-          end
-          if !isempty(bindings)
-            body = two ? :(let var"#left" = $(ex.args[2]), var"#right" = $(ex.args[3]); (var"#left", var"#right", $(ex.args[1])(var"#left", var"#right")) end) : ex
-            return Core.eval(m, Expr(:let, Expr(:block, bindings...), body))
+    # Untrusted web pages stay strictly on `run_in` (sandboxed)
+    if !in_browser(path)
+      bindings = Expr[]
+      for sym in syms
+        s = string(sym)
+        defined = Base.invokelatest(isdefined, m, sym)
+        if haskey(page_vals, s)
+          imported = defined && Base.is_some_imported(Base.invokelatest(Base.binding_kind, m, sym))
+          if !imported && !(sym in code_syms)
+            push!(bindings, :($sym = $(QuoteNode(page_vals[s]))))
+            continue
           end
         end
+        if !defined && isdefined(umod, sym)
+          push!(bindings, :($sym = $(QuoteNode(getfield(umod, sym)))))
+        end
+      end
+      if !isempty(bindings)
+        body = two ? :(let var"#left" = $(ex.args[2]), var"#right" = $(ex.args[3]); (var"#left", var"#right", $(ex.args[1])(var"#left", var"#right")) end) : ex
+        Core.eval(m, Expr(:let, Expr(:block, bindings...), body))
+      else
         run_in(m, ran, path)
       end
+    else
+      run_in(m, ran, path)
     end
   catch err
     return Checked(code, :stop, why(err))
@@ -161,6 +153,21 @@ check_line(e, code::AbstractString; page_vals=nothing, code_syms=nothing) = begi
   came === true && return Checked(code, :pass, "")
   came === false || return Checked(code, :fail, "It came to $(value_brief(came)), which is neither true nor false.")
   Checked(code, :fail, two ? "$(value_brief(value[1])) $(ex.args[1]) $(value_brief(value[2]))" : "")
+end
+
+"Run `code`, one line of a `check` block, in the module of the page's code (with reactive page values and units), and give how it went"
+check_line(e, code::AbstractString; page_vals=nothing, code_syms=nothing) = begin
+  if page_vals === nothing || code_syms === nothing
+    pv, cs = check_page_values(e)
+    page_vals === nothing && (page_vals = pv)
+    code_syms === nothing && (code_syms = cs)
+  end
+  path = isempty(e.buf.path) ? joinpath(e.folder, "untitled.md") : e.buf.path
+  in_folder(isdir(docdir(e)) ? docdir(e) : working_dir()) do
+    running_code(e) do m
+      check_line_in(m, path, code, page_vals, code_syms)
+    end
+  end
 end
 
 "What a `check` block shows: how each of its lines went"
@@ -191,10 +198,30 @@ check_places(lines) = findall(ischeck, lines)
 checked!(v::CheckView) = begin
   e = editor(v)
   pvals, csyms = check_page_values(e)
-  key = (checks(v.lines), CODE_RUNS[], e.buf.path, pvals)
+  cs = checks(v.lines)
+  key = (cs, CODE_RUNS[], e.buf.path, pvals)
   same_check_key(v.ran, key) && return v
-  v.results = Checked[check_line(e, code; page_vals=pvals, code_syms=csyms) for code in key[1]]
-  v.ran = key
+  path = isempty(e.buf.path) ? joinpath(e.folder, "untitled.md") : e.buf.path
+  if !async_calc(e) || in_browser(path)
+    v.results = Checked[check_line(e, code; page_vals=pvals, code_syms=csyms) for code in cs]
+    v.ran = key
+    return v
+  end
+  dir = isdir(docdir(e)) ? docdir(e) : working_dir()
+  m = in_folder(() -> running_code(identity, e), dir)
+  pvals_snap = copy(pvals)
+  csyms_snap = copy(csyms)
+  slot = calc_slot!(e, (:check_calc, e.buf.path, v.n))
+  v.ran === :rerun && (calc_reset!(slot); v.ran = nothing)
+  prev_run = LAST_RUN[]
+  res, fresh = calc_run!(slot, key, () -> begin
+    prev_run === nothing || try wait(prev_run) catch end
+    Checked[check_line_in(m, path, code, pvals_snap, csyms_snap) for code in cs]
+  end, e; fallback=() -> v.results)
+  if fresh
+    v.results = res::Vector{Checked}
+    v.ran = key
+  end
   v
 end
 
@@ -263,7 +290,7 @@ onkey(t::CheckTop, ev::KeyPress{Keys.mouse_left}) = unmodified(ev) ? (hide_toolt
 
 "Show each check of `v` with what it found, with `open`, or only a dot for each check. Opening runs the checks again."
 open_checks!(v::CheckView, open::Bool) = begin
-  open && (v.ran = nothing)
+  open && (v.ran = :rerun)
   # A check that's being changed is written as the block closes
   open || v.editing == 0 || (settle_check!(v); focus(editor(v)))
   v.open = open
@@ -272,7 +299,7 @@ open_checks!(v::CheckView, open::Bool) = begin
 end
 
 act!(v::CheckView, action, w) = begin
-  action == :again && (v.ran = nothing; redraw_in!(editor(v), 0))
+  action == :again && (v.ran = :rerun; redraw_in!(editor(v), 0))
   handled
 end
 
@@ -436,7 +463,8 @@ describe_dots(v::CheckView) = begin
   # The words after the dots need about 280px
   across = max(1, floor(Int, num(editor(v).width - 280px) / num(CHECK_DOT + 6px)))
   rows = [Row(Alignment.Center, dots[i:min(i + across - 1, end)]...) for i in 1:across:length(dots)]
-  words = check_words(rs) * (!isempty(rs) && ishovered(v) ? ". Click to see each one." : "")
+  words = isempty(rs) && !isempty(checks(v.lines)) ? "Checking…" :
+    check_words(rs) * (!isempty(rs) && ishovered(v) ? ". Click to see each one." : "")
   # Each dot has 3px of room of its own, so the first one is 12px in, as the icon of the open block's top is
   Row(width(grow=grow), Alignment.Center, padding(9px, 6px), child_gap=4px, name="Check",
       (isempty(rows) ? () : (Column(Alignment.Start, rows...),))...,

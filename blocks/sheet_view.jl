@@ -20,7 +20,8 @@
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "../code/highlight" tokens
-@use "./sheet" SHEET Result sheetcells parts uses tally known ident cases properties_at
+@use "./sheet" SHEET Result NONE compile_names add_compiled! sheetcells parts uses tally known ident cases properties_at
+@use "./calc_async" async_calc calc_slot! calc_run! safe_same
 @use "./spreadsheet" SPREADSHEET spreadcells spreadtexts isformula letters answers moved
 @use "../html" escape
 @use "../html_runtime" wrap_live
@@ -347,6 +348,32 @@ sheet_case(e, texts, given) = begin
   k === nothing ? nothing : over.places[k]
 end
 
+"Evaluate the rows of a sheet, reusing cached results or running on a background worker thread."
+sheet_results(e, slot_key, texts, given, at) = begin
+  key = (:sheetrun, texts, given, at)
+  hit = get(e.flows, key, nothing)
+  hit !== nothing && return (hit::Vector{Result}, true)
+  if !async_calc(e) || sandboxed(e.buf.path)
+    res = sheet_work(() -> tally(texts; given, at, cache=e.flows), e)
+    e.flows[key] = res
+    return (res, true)
+  end
+  slot = calc_slot!(e, (:sheet_calc, e.buf.path, slot_key))
+  local_texts = copy(texts)
+  local_given = copy(given)
+  res, fresh = calc_run!(slot, (local_texts, local_given, at),
+                         () -> tally(local_texts; given=local_given, at, cache=Dict{Any,Any}()),
+                         e; fallback=() -> fill(NONE, length(local_texts)))
+  if fresh
+    e.flows[key] = res
+    return (res::Vector{Result}, true)
+  end
+  prev = res::Vector{Result}
+  n = length(texts)
+  padded = length(prev) == n ? prev : Result[r <= length(prev) ? prev[r] : NONE for r in 1:n]
+  (padded, false)
+end
+
 """
 Lay out the sheet whose code block opens on line `from` and closes on line
 `to`. With `room` wider than the page's text, its names go in the margin at
@@ -356,7 +383,7 @@ right edge. What its rows come to goes in the margin at the right of the text,
 lined up after the sheet's right edge, when the margin has room for the widest
 of them. Its expressions take the room that the names and the results had.
 """
-sheetgrid(e, from::Int, to::Int, room=e.width) = begin
+sheetgrid(e, from::Int, to::Int, room=e.width, n::Int=0) = begin
   load_sheet_font()
   b = e.buf
   caret = from < b.caret[1] < to && b.caret[1] == b.anchor[1] ? b.caret : nothing
@@ -364,45 +391,66 @@ sheetgrid(e, from::Int, to::Int, room=e.width) = begin
   # The names that the sheet has from the parts of the page over it, like the measures of a takeoff and the sums in its lines of text
   given = sheet_given(e, from)
   # While the mouse is on one value of a chart of a sheet with a row over a range, the sheet shows itself at that value
-  at = sheet_case(e, [parts(b.lines[i]) for i in from+1:to-1], given)
-  sheet = get!(e.flows, (:sheet, from, b.lines[from+1:to-1], caret, given, at, room)) do
-    size = body(e).size * 0.86
-    lh = size * 1.7
-    ink = Face(SHEET_FONT, SHEET_WEIGHT, size, colours.ink, false)
+  lines_slice = b.lines[from+1:to-1]
+  texts = [parts(l) for l in lines_slice]
+  at = sheet_case(e, texts, given)
+  cache_key = (:sheet, from, lines_slice, caret, given, at, room)
+  sheet = get(e.flows, cache_key, nothing)
+  if sheet === nothing
     rows = collect(from+1:to-1)
-    cells = [sheetcells(b.lines[i]) for i in rows]
-    texts = [parts(b.lines[i]) for i in rows]
-    # The rows are only worked out again when the text of one changes
-    results = get!(() -> sheet_work(() -> tally(texts; given, at, cache=e.flows), e), e.flows, (:sheetrun, texts, given, at))
-    # The cell with the caret shows the spaces typed after its text
-    upto(i, c) = caret !== nothing && caret[1] == i && within(c, caret[2]) ? max(c.hi, caret[2]) : c.hi
-    names = map(zip(rows, cells)) do (i, cs)
-      length(cs) == 2 || return Piece[]
-      text = rest(head(b.lines[i], upto(i, cs[1])), cs[1].lo)
-      isempty(text) ? Piece[] : [piece(text, cs[1].lo, ink)]
+    slot_key = n > 0 ? n : from
+    results, ready = sheet_results(e, slot_key, texts, given, at)
+    ends, ends_ready = at === nothing ? (results, ready) : sheet_results(e, (:ends, slot_key), texts, given, nothing)
+    fresh = ready && ends_ready
+    if !fresh
+      pend = get(e.flows, (:sheet_pending, slot_key), nothing)
+      if pend isa Tuple && pend[1] == (from, lines_slice, caret, at, room) && pend[2] === results && pend[3] === ends
+        sheet = pend[4]::Sheet
+      end
     end
-    name_w = clamp(maximum(ps -> sum(p -> measure(p.face, p.text), ps, init=0px), names, init=0px) + 2px, 3size, e.width * 0.4)
-    # With room beside the text, the sheet starts left of the text by its border, its names with the room beside
-    # them, and the line after them, so that this line is at the text's left edge
-    left = room > e.width ? -min(1px + name_w + 2SHEET_X, (room - e.width) / 2) : 0px
-    # An expression has the room that its row's name and result leave it
-    space = e.width - left - 3px - 4SHEET_X - name_w
-    # While the sheet shows itself at one value, a result is narrower than the range that it shows the rest of the
-    # time. The expressions wrap for the wider of the two, so the sheet keeps its height. If it got shorter, a chart
-    # under it would move away from the mouse, the sheet would show the range again, and the two would shake.
-    ends = at === nothing ? results : get!(() -> sheet_work(() -> tally(texts; given, at=nothing, cache=e.flows), e), e.flows, (:sheetrun, texts, given, nothing))
-    chips = [max(chip_w(ink, results[r]), chip_w(ink, ends[r])) for r in eachindex(rows)]
-    # With room beside the text, the results go past the sheet's right edge, as far as the widest one needs
-    most = maximum(chips, init=0px)
-    right = room > e.width && most > 0px && SHEET_X + most <= (room - e.width) / 2 ? SHEET_X + most : 0px
-    exprs = map(enumerate(rows)) do (r, i)
-      c = cells[r][end]
-      chip = right > 0px ? 0px : chips[r]
-      wrap(exprpieces(b.lines[i], c.lo, upto(i, c), known(texts, r, given), ink), max(80px, space - chip - (chip > 0px ? SHEET_X : 0px)); lh, size)
+    if sheet === nothing
+      size = body(e).size * 0.86
+      lh = size * 1.7
+      ink = Face(SHEET_FONT, SHEET_WEIGHT, size, colours.ink, false)
+      cells = [sheetcells(b.lines[i]) for i in rows]
+      # The cell with the caret shows the spaces typed after its text
+      upto(i, c) = caret !== nothing && caret[1] == i && within(c, caret[2]) ? max(c.hi, caret[2]) : c.hi
+      names = map(zip(rows, cells)) do (i, cs)
+        length(cs) == 2 || return Piece[]
+        text = rest(head(b.lines[i], upto(i, cs[1])), cs[1].lo)
+        isempty(text) ? Piece[] : [piece(text, cs[1].lo, ink)]
+      end
+      name_w = clamp(maximum(ps -> sum(p -> measure(p.face, p.text), ps, init=0px), names, init=0px) + 2px, 3size, e.width * 0.4)
+      # With room beside the text, the sheet starts left of the text by its border, its names with the room beside
+      # them, and the line after them, so that this line is at the text's left edge
+      left = room > e.width ? -min(1px + name_w + 2SHEET_X, (room - e.width) / 2) : 0px
+      # An expression has the room that its row's name and result leave it
+      space = e.width - left - 3px - 4SHEET_X - name_w
+      # While the sheet shows itself at one value, a result is narrower than the range that it shows the rest of the
+      # time. The expressions wrap for the wider of the two, so the sheet keeps its height. If it got shorter, a chart
+      # under it would move away from the mouse, the sheet would show the range again, and the two would shake.
+      chips = [max(chip_w(ink, results[r]), chip_w(ink, ends[r])) for r in eachindex(rows)]
+      # With room beside the text, the results go past the sheet's right edge, as far as the widest one needs
+      most = maximum(chips, init=0px)
+      right = room > e.width && most > 0px && SHEET_X + most <= (room - e.width) / 2 ? SHEET_X + most : 0px
+      compiled = compile_names(known(texts, 1, given))
+      exprs = map(enumerate(rows)) do (r, i)
+        c = cells[r][end]
+        chip = right > 0px ? 0px : chips[r]
+        flow = wrap(exprpieces(b.lines[i], c.lo, upto(i, c), compiled, ink), max(80px, space - chip - (chip > 0px ? SHEET_X : 0px)); lh, size)
+        isempty(ident(texts[r][1])) || add_compiled!(compiled, strip(texts[r][1]))
+        flow
+      end
+      nameflows = [wrap(ps, name_w; lh, size) for ps in names]
+      heights = [max(tall(n), tall(x)) for (n, x) in zip(nameflows, exprs)]
+      sheet = Sheet(rows, cells, nameflows, exprs, results, heights, name_w, size, left, right)
+      if fresh
+        e.flows[cache_key] = sheet
+        delete!(e.flows, (:sheet_pending, slot_key))
+      else
+        e.flows[(:sheet_pending, slot_key)] = ((from, lines_slice, caret, at, room), results, ends, sheet)
+      end
     end
-    nameflows = [wrap(ps, name_w; lh, size) for ps in names]
-    heights = [max(tall(n), tall(x)) for (n, x) in zip(nameflows, exprs)]
-    Sheet(rows, cells, nameflows, exprs, results, heights, name_w, size, left, right)
   end
   pv = scrub_preview(e)
   if pv !== nothing && from < pv.line < to
@@ -924,7 +972,7 @@ block_outline_inside(::Type{SheetBlock}) = true
 block_table_kind(::Type{SheetBlock}) = "sheet"
 block_html(::Type{SheetBlock}, e, lang::AbstractString, s::Int, t::Int) = sheet_html(e, s, t)
 block_layout(::Type{SheetBlock}, e, lang::AbstractString, i::Int, n::Int) =
-  (run = drawn(e.buf, i, SHEET); run === nothing ? nothing : (run[2], sheetgrid(e, run..., max(e.width, WIDE_ROOM[]))))
+  (run = drawn(e.buf, i, SHEET); run === nothing ? nothing : (run[2], sheetgrid(e, run..., max(e.width, WIDE_ROOM[]), n)))
 block_widens_itself(::Type{SheetBlock}) = true
 block_tables!(::Type{SheetBlock}, e, i::Int, t::Int, under::AbstractString, out) = begin
   b = e.buf

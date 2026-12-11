@@ -1,0 +1,162 @@
+# Coalesced background runner for page calculations (sheets, page_values, inline_given, checks).
+# Keeps the last completed value visible while a newer calculation runs on a worker thread,
+# and wakes the window as soon as the worker finishes.
+
+@use "github.com/jkroso/Prospects.jl" @def
+@use "github.com/jkroso/UI.jl" window_of redraw_in!
+@use "../shared" STARTUP_WAKE
+@use "../editor_type" hosted
+@use "../buffer" RUN_WAIT
+
+export CALC_ASYNC, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, wait_calcs!, safe_same
+
+"""
+Whether page calculations run asynchronously on a worker thread.
+- `nothing` (default): async in live GUI windows when `RUN_WAIT[]` is finite, synchronous in headless tests, printing, and transclusion.
+- `true`: always run asynchronously (for async tests).
+- `false`: always run synchronously.
+"""
+const CALC_ASYNC = Ref{Union{Nothing,Bool}}(nothing)
+
+"Compare two calculation keys without throwing on mixed Units.jl dimensions."
+safe_same(a, b) = a === b || try isequal(a, b) catch; false end
+
+"Wake the GUI event loop from a background calculation thread."
+wake_ui!() = (f = STARTUP_WAKE[]; f == C_NULL || ccall(f, Cvoid, ()); nothing)
+
+"True when calculations for editor `e` should run asynchronously on a worker thread."
+async_calc(e) = begin
+  mode = CALC_ASYNC[]
+  mode isa Bool && return mode && Threads.nthreads(:default) >= 1
+  Threads.nthreads(:default) >= 1 && isfinite(RUN_WAIT[]) && hosted(e) === nothing &&
+    (w = window_of(e); w !== nothing && !isempty(w.glfw))
+end
+
+"Per-calculation coalescing slot: rapid edits replace queued work and drop intermediate results."
+@def mutable struct CalcSlot
+  lock::ReentrantLock = ReentrantLock()
+  done_key::Any = nothing
+  done_val::Any = nothing
+  has_done::Bool = false
+  done_count::Int = 0
+  want_key::Any = nothing
+  want_fn::Any = nothing
+  running::Bool = false
+  dirty::Bool = false
+  task::Any = nothing
+end
+
+"Get or create the `CalcSlot` under `key` in `e.nodes` (and register it in `:calc_slots` for `wait_calcs!`)."
+calc_slot!(e, key) = get!(e.nodes, key) do
+  slot = CalcSlot()
+  slots = get!(() -> CalcSlot[], e.nodes, :calc_slots)::Vector{CalcSlot}
+  push!(slots, slot)
+  slot
+end
+
+"Number of completed runs on `slot` (0 if none yet)."
+calc_done_count(slot::CalcSlot) = lock(slot.lock) do; slot.done_count end
+
+"Invalidate any cached completed result on `slot` so the next `calc_run!` recomputes."
+calc_reset!(slot::CalcSlot) = lock(slot.lock) do
+  slot.has_done = false
+  slot.done_key = nothing
+  slot
+end
+
+"True while `slot` has a background calculation running or queued."
+calc_busy(slot::CalcSlot) = lock(slot.lock) do; slot.running || slot.dirty end
+
+"""
+Run `run_fn()` for `key` on `slot`.
+Returns `(value, fresh::Bool)`:
+- If `key` already matches the latest completed result, returns `(done_val, true)` immediately.
+- If `sync` is true, computes synchronously and returns `(value, true)`.
+- Otherwise schedules a coalesced background job on `Threads.@spawn`, asks the window to
+  redraw soon, and returns `(previous_or_fallback, false)` without blocking the UI thread.
+"""
+calc_run!(slot::CalcSlot, key, run_fn, e; fallback, sync::Bool=false) = begin
+  hit, val, prev, launch = lock(slot.lock) do
+    if slot.has_done && safe_same(slot.done_key, key)
+      return (true, slot.done_val, nothing, false)
+    end
+    if sync
+      return (false, nothing, nothing, false)
+    end
+    already = slot.running && safe_same(slot.want_key, key)
+    if !already
+      slot.want_key = key
+      slot.want_fn = run_fn
+      slot.dirty = true
+    end
+    start = !slot.running
+    start && (slot.running = true)
+    (false, nothing, slot.has_done ? Some(slot.done_val) : nothing, start)
+  end
+  hit && return (val, true)
+  if sync
+    out = run_fn()
+    lock(slot.lock) do
+      slot.done_key = key
+      slot.done_val = out
+      slot.has_done = true
+      slot.done_count += 1
+    end
+    return (out, true)
+  end
+  if launch
+    t = Threads.@spawn begin
+      try
+        while true
+          k, fn = lock(slot.lock) do
+            if !slot.dirty
+              slot.running = false
+              slot.want_fn = nothing
+              return (nothing, nothing)
+            end
+            slot.dirty = false
+            (slot.want_key, slot.want_fn)
+          end
+          fn === nothing && break
+          res = try
+            Some(fn())
+          catch err
+            @warn "Async calculation failed" exception=(err, catch_backtrace())
+            nothing
+          end
+          if res !== nothing
+            lock(slot.lock) do
+              slot.done_key = k
+              slot.done_val = something(res)
+              slot.has_done = true
+              slot.done_count += 1
+            end
+            wake_ui!()
+          end
+        end
+      finally
+        lock(slot.lock) do
+          slot.running = false
+          slot.want_fn = nothing
+        end
+      end
+    end
+    lock(slot.lock) do
+      slot.task = t
+    end
+  end
+  redraw_in!(e, 0.02)
+  (prev === nothing ? fallback() : something(prev), false)
+end
+
+"Wait until all background calculations registered on editor `e` have finished (for tests)."
+wait_calcs!(e; timeout::Real=10.0) = begin
+  slots = get(e.nodes, :calc_slots, nothing)
+  slots === nothing && return true
+  deadline = time() + timeout
+  while time() < deadline
+    any(calc_busy, slots) || return true
+    sleep(0.005)
+  end
+  !any(calc_busy, slots)
+end

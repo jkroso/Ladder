@@ -28,7 +28,8 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" px Row width height GrowType Alignment SemanticUI describe window_of focus with_theme handled hittest rect cursor
-@use "../blocks/sheet" SHEET Given parts ident work
+@use "../blocks/sheet" SHEET Given parts ident work unknown units
+@use "../blocks/calc_async" async_calc calc_slot! calc_run! safe_same
 @use "../base" exports...
 @use "../files/file_view" exports...
 @use "./givers" block_names_ver
@@ -239,34 +240,82 @@ has_ident_part(words::AbstractString, t::AbstractString) = begin
   false
 end
 
+"Evaluate `rows` into a Dict of `ident => value`, omitting failed rows."
+eval_rows_dict(rows) = begin
+  results, named = work(rows; format=false)
+  values = Dict{String,Any}(id => x for (id, x) in named)
+  for ((n, _), r) in zip(rows, results)
+    r.failed && delete!(values, ident(n))
+  end
+  values
+end
+
+"Names in `codes` that are in `apart` or transitively reference any name in `apart`, content-keyed by `codes`."
+page_tied(e, codes, apart::Set{String}) = begin
+  isempty(apart) && return Set{String}()
+  slot = (:page_tied, apart)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == codes && return hit[2]::Set{String}
+  tied = copy(apart)
+  grew = true
+  while grew
+    grew = false
+    for (n, c) in codes
+      id = ident(n)
+      (isempty(id) || id in tied) && continue
+      words = ident(c)
+      any(t -> has_ident_part(words, t), tied) || continue
+      push!(tied, id)
+      grew = true
+    end
+  end
+  e.flows[slot] = (codes, tied)
+  tied
+end
+
+"Evaluate `rows` under a single-slot cache in `e.flows` and a coalesced background worker when async."
+eval_page_rows(e, flow_slot, calc_key, rows) = begin
+  hit = get(e.flows, flow_slot, nothing)
+  if hit isa Tuple && safe_same(hit[1], rows)
+    return (hit[2]::Dict{String,Any}, true)
+  end
+  if !async_calc(e) || sandboxed(e.buf.path)
+    vals = sheet_work(() -> eval_rows_dict(rows), e)
+    e.flows[flow_slot] = (rows, vals)
+    return (vals, true)
+  end
+  cslot = calc_slot!(e, calc_key)
+  snap = copy(rows)
+  vals, fresh = calc_run!(cslot, snap, () -> eval_rows_dict(snap), e; fallback=() -> Dict{String,Any}())
+  fresh && (e.flows[flow_slot] = (rows, vals))
+  (vals::Dict{String,Any}, fresh)
+end
+
 page_values(e; besides=()) = begin
   b = e.buf
   apart = Set{String}(ident(String(n)) for n in besides)
-  get!(e.flows, (:page_values, b.path, b.version, sums_run[], block_names_ver(e), apart)) do
-    given = sheet_given(e, typemax(Int))
-    codes = given_and_sums(e, typemax(Int), true)[1]
-    # The names that use one of `besides`, from the code of each: a sum's own code, and not what it came to
-    tied = copy(apart)
-    grew = true
-    while grew
-      grew = false
-      for (n, c) in codes
-        id = ident(n)
-        (isempty(id) || id in tied) && continue
-        words = ident(c)
-        any(t -> has_ident_part(words, t), tied) || continue
-        push!(tied, id)
-        grew = true
-      end
+  given = sheet_given(e, typemax(Int))
+  codes = given_and_sums(e, typemax(Int), true)[1]
+  tied = page_tied(e, codes, apart)
+  umod = units()
+  can_share = isempty(tied) || (!any(r -> unknown(r[2]) !== nothing, given) &&
+                                !any(t -> isdefined(umod, Symbol(t)) || isdefined(Base, Symbol(t)), tied))
+  if can_share
+    base_vals, _ = eval_page_rows(e, (:base_page_values, b.path), (:page_values_calc, b.path), given)
+    isempty(tied) && return (base_vals, Set{String}())
+    sub_slot = (:page_values_sub, b.path, apart)
+    sub_hit = get(e.flows, sub_slot, nothing)
+    if sub_hit isa Tuple && sub_hit[1] === base_vals && sub_hit[2] == tied
+      return (sub_hit[3]::Dict{String,Any}, sub_hit[4]::Set{String})
     end
-    rows = Tuple{String,Any}[(n, x) for (n, x) in given if !(ident(n) in tied)]
-    results, named = work(rows)
-    values = Dict{String,Any}(id => x for (id, x) in named)
-    for ((n, _), r) in zip(rows, results)
-      r.failed && delete!(values, ident(n))
-    end
-    values, setdiff(tied, apart)
+    filtered = Dict{String,Any}(k => v for (k, v) in base_vals if !(k in tied))
+    extra = setdiff(tied, apart)
+    e.flows[sub_slot] = (base_vals, tied, filtered, extra)
+    return (filtered, extra)
   end
+  rows = Tuple{String,Any}[(n, x) for (n, x) in given if !(ident(n) in tied)]
+  vals, _ = eval_page_rows(e, (:page_values_special, b.path, apart), (:page_values_calc, b.path, apart), rows)
+  (vals, setdiff(tied, apart))
 end
 
 "Reactive page values together with top-level symbols defined by explicit `julia` code blocks on `e`."

@@ -110,37 +110,95 @@ starts(chars, i) = begin
   k == 1 || !isname(chars[k-1])
 end
 
+"Pre-sorted, lowercased names for fast repeated matching in `uses`."
+struct CompiledNames
+  entries::Vector{Tuple{String,Vector{Char}}}
+end
+
+compile_names(names) = begin
+  list = sort(collect(names), by=length, rev=true)
+  entries = Tuple{String,Vector{Char}}[]
+  sizehint!(entries, length(list))
+  for name in list
+    want = map(lowercase, collect(strip(name)))
+    isempty(want) && continue
+    push!(entries, (String(name), want))
+  end
+  CompiledNames(entries)
+end
+
+"Insert `name` into `compiled` keeping descending length order (matching `compile_names`)."
+add_compiled!(compiled::CompiledNames, name::AbstractString) = begin
+  want = map(lowercase, collect(strip(name)))
+  isempty(want) && return compiled
+  s = String(name)
+  len = length(s)
+  entries = compiled.entries
+  pos = findfirst(e -> length(e[1]) < len, entries)
+  pos === nothing ? push!(entries, (s, want)) : insert!(entries, pos, (s, want))
+  compiled
+end
+
+"Remove entries whose `ident` matches `id` from `compiled`."
+drop_compiled!(compiled::CompiledNames, id::AbstractString) = (filter!(e -> ident(e[1]) != id, compiled.entries); compiled)
+
 """
 Where `text` uses one of `names`, as (lo, hi, name) with the columns the name
 runs from and to. A name counts whatever its capitals are, and only as whole
 words outside a string or a comment. The longest name wins, so "wall" doesn't
 take the start of "wall length".
 """
-uses(text::AbstractString, names) = begin
+uses(text::AbstractString, compiled::CompiledNames) = begin
+  (isempty(text) || isempty(compiled.entries)) && return Tuple{Int,Int,String}[]
   chars = collect(text)
-  low = map(lowercase, chars)
+  clen = length(chars)
+  low = Vector{Char}(undef, clen)
+  mask = UInt128(0)
+  @inbounds for i in 1:clen
+    c = lowercase(chars[i])
+    low[i] = c
+    u = UInt32(c)
+    u < 128 && (mask |= UInt128(1) << u)
+  end
   free = code(chars)
   out = Tuple{Int,Int,String}[]
-  for name in sort(collect(names), by=length, rev=true)
-    want = map(lowercase, collect(strip(name)))
+  for (name, want) in compiled.entries
     n = length(want)
-    n == 0 && continue
-    for i in 1:length(chars)-n+1
-      (low[i:i+n-1] == want && all(free[i:i+n-1]) && starts(chars, i)) || continue
-      i + n <= length(chars) && isname(chars[i+n]) && continue
-      free[i:i+n-1] .= false
-      push!(out, (i - 1, i + n - 1, String(name)))
+    n > clen && continue
+    w1 = @inbounds want[1]
+    u1 = UInt32(w1)
+    u1 < 128 && (mask & (UInt128(1) << u1)) == 0 && continue
+    last_i = clen - n + 1
+    @inbounds for i in 1:last_i
+      (low[i] == w1 && free[i]) || continue
+      starts(chars, i) || continue
+      i + n <= clen && isname(chars[i+n]) && continue
+      ok = true
+      for k in 2:n
+        if low[i+k-1] != want[k] || !free[i+k-1]
+          ok = false
+          break
+        end
+      end
+      ok || continue
+      for k in i:i+n-1
+        free[k] = false
+      end
+      push!(out, (i - 1, i + n - 1, name))
     end
   end
   sort!(out)
 end
+uses(text::AbstractString, names) = uses(text, compile_names(names))
 
 "`text` with each of `names` written as Julia knows it"
 rewrite(text::AbstractString, names) = begin
+  found = uses(text, names)
+  isempty(found) && return String(text)
   chars = collect(text)
   out = IOBuffer()
   at = 0
-  for (lo, hi, name) in uses(text, names)
+  for (lo, hi, name) in found
     print(out, String(chars[at+1:lo]), ident(name))
     at = hi
   end
@@ -348,8 +406,14 @@ struct Given
   value::Any
 end
 
+Base.isequal(a::Given, b::Given) =
+  a.value === b.value || (typeof(a.value) === typeof(b.value) && try isequal(a.value, b.value) catch; false end)
+Base.:(==)(a::Given, b::Given) = isequal(a, b)
+Base.hash(a::Given, h::UInt) = hash(a.value, hash(typeof(a.value), hash(:Given, h)))
+
 unknown(::Given) = nothing
 uses(::Given, names) = Tuple{Int,Int,String}[]
+uses(::Given, ::CompiledNames) = Tuple{Int,Int,String}[]
 
 "True when `left` is what a function's definition starts with, like f(x, y), where no value is the name of a row. `ids` are the names of the rows, as Julia knows them."
 signature(left, ids) =
@@ -415,16 +479,17 @@ end
 "The two ends of a row over a range, like `8m to 20m`, as code. It's nothing for any other row. `names` are the names that the row can use."
 ends(::Given, names) = nothing
 ends(expr::AbstractString, names) = begin
+  occursin("to", expr) || return nothing
   m = match(r"^(.*\S)\s+to\s+(\S.*)$", rewrite(expr, names))
   m === nothing || !all(code(collect(m.match))[m.offsets[1] + ncodeunits(m[1]):m.offsets[2] - 1]) ? nothing : (String(m[1]), String(m[2]))
 end
 
 "The place of the first row of `rows` that is over a range, or 0. With `own`, a row before that place doesn't count."
 ranged(rows, own::Int=1) = begin
-  seen = String[]
+  compiled = CompiledNames(Tuple{String,Vector{Char}}[])
   for (i, (name, expr)) in enumerate(rows)
-    i >= own && ends(expr, seen) !== nothing && return i
-    isempty(ident(name)) || push!(seen, String(strip(name)))
+    i >= own && ends(expr, compiled) !== nothing && return i
+    isempty(ident(name)) || add_compiled!(compiled, strip(name))
   end
   0
 end
@@ -514,14 +579,18 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
   answers = Set(values(pairs))
   far = nothing
   names = prior === nothing ? String[] : copy(prior.names)
+  compiled = compile_names(names)
   named = prior === nothing ? Pair{String,Any}[] : copy(prior.named)
   assign!(mod, [Symbol(id) => value for (id, value) in named])
   keep!(name, value) = begin
     id = ident(name)
     isempty(id) && return
     assign!(mod, [Symbol(id) => value])
+    s = String(strip(name))
     filter!(n -> ident(n) != id, names)
-    push!(names, String(strip(name)))
+    push!(names, s)
+    drop_compiled!(compiled, id)
+    add_compiled!(compiled, s)
     filter!(p -> p.first != id, named)
     push!(named, id => value)
   end
@@ -536,7 +605,7 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
     try
       start = unknown(expr)
       if start !== nothing
-        first = isempty(start) ? 1 : run_row(mod, read(start, names))
+        first = isempty(start) ? 1 : run_row(mod, read(start, compiled))
         wanted = get(pairs, i, 0)
         if wanted == 0
           keep!(name, first)
@@ -572,14 +641,14 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
       end
       if i == over
         # The row is somewhere between its two values
-        lo, hi = (run_row(mod, converting(Meta.parse(side))) for side in ends(expr, names))
+        lo, hi = (run_row(mod, converting(Meta.parse(side))) for side in ends(expr, compiled))
         gap = hi - lo
         far = gap isa Real ? Float64(gap) : Float64(getfield(gap, :value))
         value = at == 0 ? lo : at == 1 ? hi : round(lo + gap * at, sigdigits=12)
         keep!(name, value)
         return show_val(value)
       end
-      ex = read(expr, names)
+      ex = read(expr, compiled)
       ex isa Expr && ex.head in (:incomplete, :error) && return Result("This isn't finished", true)
       i in answers && (ex = goal(ex, ids(names))[1])   # the row shows what its own side of the = comes to
       value = run_row(mod, ex)
@@ -684,8 +753,9 @@ needed(given, rows) = begin
   isempty(given) && return given
   # The rows' own names count too, so "tile price" isn't read as "tile" and "price"
   names = unique!(String[s for (name, _) in Iterators.flatten((given, rows)) for s in (String(strip(name)), ident(name)) if !isempty(s)])
+  compiled = compile_names(names)
   want = Set{String}()
-  look(text) = foreach(((_, _, name),) -> push!(want, ident(name)), uses(text, names))
+  look(text) = foreach(((_, _, name),) -> push!(want, ident(name)), uses(text, compiled))
   foreach(((_, expr),) -> look(expr), rows)
   keep = falses(length(given))
   for i in reverse(eachindex(given))
@@ -812,5 +882,5 @@ run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
   run_row(mod, g === nothing ? ex : g[1])
 end
 
-export SHEET, Result, Given, sheetcells, parts, ident, uses, tally, known, name_values, ident, number_at, nudged, cases, properties_at,
-       sheet_module, run_in_row
+export SHEET, Result, NONE, Given, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
+       sheet_module, run_in_row, unknown, units, assign!, RUN_ROW

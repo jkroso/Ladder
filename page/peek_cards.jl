@@ -545,13 +545,14 @@ inline_tick!(e) = begin
   scrub_deferring(e) && return e
   wanted!(e)
   ver = block_names_ver(e)
+  ig_ver = inline_given_version(e)
   key = (:inline_seen, b.path)
   seen = get(e.nodes, key, nothing)
-  seen !== nothing && seen[1] == b.version && seen[5] == ver && return e
+  seen !== nothing && seen[1] == b.version && seen[5] == ver && length(seen) >= 6 && seen[6] == ig_ver && return e
   codes = inline_codes(e, b)
   also = inline_given!(e)
   gave, gone = forget_gone!(e, seen === nothing ? nothing : get(seen, 4, nothing))
-  e.nodes[key] = (b.version, codes, also, gave, ver)
+  e.nodes[key] = (b.version, codes, also, gave, ver, inline_given_version(e))
   seen === nothing && return e
   (also == seen[3] && isempty(gone) && ver == seen[5]) || (CODE_RUNS[] += 1)   # a name has a new value, or none, so the page's `check` blocks run again
   # What a block gives the page changed, like a design's mass or a survey's areas, so the sheets work their rows out again.

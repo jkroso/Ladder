@@ -4,7 +4,8 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ui hide_tooltip! redraw_in!
 @use "../markdown" Kind
-@use "../blocks/sheet" SHEET Given name_values ident sheetcells parts
+@use "../blocks/sheet" SHEET Given name_values ident sheetcells parts assign!
+@use "../blocks/calc_async" CalcSlot async_calc calc_slot! calc_run! calc_done_count safe_same
 @use "../base" exports...
 @use "../blocks/sheet_view" exports...
 @use "../page/slides_view" exports...
@@ -17,7 +18,7 @@
 @use "./run_code" made_workspace
 
 export NO_GIVERS, block_givers!, block_names_ver, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
-       inline_given!, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
+       inline_given!, inline_given_version, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
        value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any, want!, wanted!,
        find_page_given, set_page_given!
 
@@ -488,38 +489,41 @@ list, and the code and the ordinal that `made` keeps the sum by.
 given_and_sums(e, upto::Int, sums::Bool) = begin
   b = e.buf
   ver = block_names_ver(e)
-  get!(e.flows, (:given_sums, b.path, b.version, upto, sums, ver)) do
-    out = Tuple{String,String}[]
-    spots = Tuple{Int,String,Int}[]
-    ks = kinds(b)
-    counts = Dict{String,Int}()
-    i = 1
-    while i <= length(ks)
-      k = ks[i]
-      if k.kind == Kind.fence && k.level == 0
-        t = codeblock(b, i)[2]
-        if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-          if haskey(BLOCKS, k.lang)
-            n = counts[k.lang] = get(counts, k.lang, 0) + 1
-            T = BLOCKS[k.lang]
-            if t < upto || in_latest(block_names_whole, T)
-              lines = b.lines[i+1:t-1]
-              got = in_latest(block_names_version, T, e, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : in_latest(block_names, T, e, lines, n)
-              isempty(got) || append!(out, got)
-            end
+  slot = (:given_sums, b.path, upto, sums)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == (b.version, ver) && return hit[2]
+  out = Tuple{String,String}[]
+  spots = Tuple{Int,String,Int}[]
+  ks = kinds(b)
+  counts = Dict{String,Int}()
+  i = 1
+  while i <= length(ks)
+    k = ks[i]
+    if k.kind == Kind.fence && k.level == 0
+      t = codeblock(b, i)[2]
+      if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
+        if haskey(BLOCKS, k.lang)
+          n = counts[k.lang] = get(counts, k.lang, 0) + 1
+          T = BLOCKS[k.lang]
+          if t < upto || in_latest(block_names_whole, T)
+            lines = b.lines[i+1:t-1]
+            got = in_latest(block_names_version, T, e, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : in_latest(block_names, T, e, lines, n)
+            isempty(got) || append!(out, got)
           end
-          i = t
         end
-      elseif i < upto && sums && !(k.kind in (Kind.fence, Kind.code))
-        for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
-          push!(out, (name, expr))
-          push!(spots, (length(out), code, ordinal(e, i, col, code)))
-        end
+        i = t
       end
-      i += 1
+    elseif i < upto && sums && !(k.kind in (Kind.fence, Kind.code))
+      for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
+        push!(out, (name, expr))
+        push!(spots, (length(out), code, ordinal(e, i, col, code)))
+      end
     end
-    (out, spots)
+    i += 1
   end
+  res = (out, spots)
+  e.flows[slot] = ((b.version, ver), res)
+  res
 end
 
 """
@@ -545,17 +549,20 @@ sheet_given(e, upto::Int) = begin
   given, spots = given_and_sums(e, upto, true)
   foreach(((_, code, n),) -> made(e, code, n), spots)
   ver = block_names_ver(e)
-  get!(e.flows, (:sheet_given, b.path, b.version, upto, sums_run[], ver)) do
-    values = get(e.nodes, (:sum_values, b.path), nothing)
-    out = Tuple{String,Any}[given...]
-    values === nothing && return out
+  slot = (:sheet_given, b.path, upto)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == (b.version, sums_run[], ver) && return hit[2]
+  values = get(e.nodes, (:sum_values, b.path), nothing)
+  out = Tuple{String,Any}[given...]
+  if values !== nothing
     for (k, code, n) in spots
       made = get(e.nodes, (:inline, b.path, code, n), nothing)
       (made isa Tuple && !made[2] && haskey(values, (code, n))) || continue
       out[k] = (given[k][1], Given(values[(code, n)]))
     end
-    out
   end
+  e.flows[slot] = ((b.version, sums_run[], ver), out)
+  out
 end
 
 """
@@ -583,6 +590,12 @@ end
 const GIVEN_NAMES = WeakKeyDict{Module,Set{Symbol}}()
 given_names(m::Module) = get!(() -> Set{Symbol}(), GIVEN_NAMES, m)
 
+"Completion counter for async `inline_given!` on the current page, so `inline_tick!` runs again once background values land."
+inline_given_version(e) = begin
+  slot = get(e.nodes, (:inline_given_calc, e.buf.path), nothing)
+  slot isa CalcSlot ? calc_done_count(slot) : 0
+end
+
 """
 Give the page's code the names of the page's sheets, takeoffs and time logs,
 with their values, and say what they came to. A sum in a line of text, and
@@ -593,27 +606,47 @@ it is. `inline_tick!` runs the page's sums again when what this gives changes.
 inline_given!(e) = begin
   given = page_given(e)
   isempty(given) && return nothing
-  values = get!(() -> name_values(given), e.flows, (:name_values, given))
+  path = e.buf.path
+  slot_key = (:name_values, path)
+  hit = get(e.flows, slot_key, nothing)
+  values, fresh = if hit isa Tuple && safe_same(hit[1], given)
+    (hit[2], true)
+  elseif !async_calc(e) || sandboxed(path)
+    v = sheet_work(() -> name_values(given), e)
+    e.flows[slot_key] = (given, v)
+    (v, true)
+  else
+    cslot = calc_slot!(e, (:inline_given_calc, path))
+    snap = copy(given)
+    v, ok = calc_run!(cslot, snap, () -> name_values(snap), e; fallback=() -> Pair{String,Any}[])
+    ok && (e.flows[slot_key] = (given, v))
+    (v, ok)
+  end
+  fresh || return get(e.nodes, (:inline_given_hash, path), nothing)
+  h = hash(given)
   m = workspace(e)
+  last_inj = get(e.nodes, (:inline_given_injected, path), nothing)
+  last_inj isa Tuple && last_inj[1] === m && last_inj[2] == h && return h
   ours = given_names(m)
   have = Set{Symbol}()
+  to_set = Pair{Symbol,Any}[]
   for (id, value) in values
     name = Symbol(id)
     push!(have, name)
     (name in ours || !Base.invokelatest(isdefined, m, name)) || continue
-    try
-      Core.eval(m, Expr(:(=), name, QuoteNode(value)))
-      push!(ours, name)
-    catch
-    end
+    push!(to_set, name => value)
+    push!(ours, name)
   end
+  isempty(to_set) || assign!(m, to_set)
   # Forget names previously injected by `inline_given!` whose expression now fails (e.g. half-edited sheet row)
   for name in collect(ours)
     name in have && continue
     forget!(m, name)
     delete!(ours, name)
   end
-  hash(given)
+  e.nodes[(:inline_given_hash, path)] = h
+  e.nodes[(:inline_given_injected, path)] = (m, h)
+  h
 end
 
 # --- a name that the page no longer gives -----------------------------------------------
