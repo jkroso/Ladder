@@ -128,16 +128,15 @@ end
 
 """
 What the gallery shows, for a page in the folder `dir`. `pictures` holds the
-ends of the names of the files that are pictures, like .png. `skip` holds
-paths that the gallery leaves out, like the page that holds it. It gives:
+ends of the names of the files that are pictures, like .png. `skip` is true
+for a path that the gallery leaves out, like the page that holds it. It gives:
 
 - `items`: the files and the folders, in the order that the gallery shows them
 - `lost`: the lines of the block that name nothing
 - `problem`: why there's nothing to show, or "" when there's something
 """
-items(g::Gallery, dir; pictures, skip=()) = begin
+items(g::Gallery, dir; pictures, skip=path -> false) = begin
   out, lost = Item[], String[]
-  skip = Set(abspath(String(p)) for p in skip)
   from = folder(g, dir)
   there = from !== nothing && isdir(from)
   if there
@@ -145,7 +144,7 @@ items(g::Gallery, dir; pictures, skip=()) = begin
     for name in sort!(names, by=n -> (sortkey(n), n))
       path = joinpath(from, name)
       # A link that leads nowhere isn't there
-      startswith(name, '.') || path in skip || !ispath(path) || push!(out, Item(path; pictures))
+      startswith(name, '.') || skip(path) || !ispath(path) || push!(out, Item(path; pictures))
     end
   end
   for line in g.listed

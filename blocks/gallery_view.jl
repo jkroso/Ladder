@@ -101,7 +101,8 @@ found!(v::GalleryView) = begin
   s !== nothing && s.key == key && time() < s.next && return s.found
   started = time()
   # The page itself isn't in its gallery, and nor is what you ignore
-  found = Galleries.items(v.data, dir, pictures=GALLERY_KINDS, skip=(e.buf.path, Folders.ignored()...))
+  own, ignored = abspath(e.buf.path), Folders.ignored()
+  found = Galleries.items(v.data, dir, pictures=GALLERY_KINDS, skip=path -> path == own || Folders.isignored(path, ignored))
   v.shown = (key=key, next=time() + max(GALLERY_EVERY, 20 * (time() - started)), found=found)
   found
 end

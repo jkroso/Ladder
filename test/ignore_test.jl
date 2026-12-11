@@ -61,7 +61,7 @@ page_lines() = readlines(H.page())
   @test !isfile(H.page())   # reading the list writes no page
   H.favourite!(dirname(music))
   H.ignore!(movies * "/"); H.ignore!(movies)
-  @test H.ignored() == Set([movies]) && H.isignored(movies) && H.isignored(movies * "/")
+  @test H.ignored().lines == [movies] && H.isignored(movies) && H.isignored(movies * "/")
   @test H.favourites() == [dirname(music)] && !H.isignored(dirname(music))
   # The page says what it's for, then has a line for each path
   @test page_lines()[1] == "# Ignored files"
@@ -72,7 +72,7 @@ page_lines() = readlines(H.page())
   @test H.listed("- ~/Movies") == joinpath(homedir(), "Movies") && H.listed("* `~/Movies`") == joinpath(homedir(), "Movies")
   @test H.listed("Ladder leaves out the files") === nothing && H.listed("- [Settings](settings.md)") === nothing
   # Another window of Ladder reads the same page
-  H.LISTED[] = ("", -1.0, Set{String}())
+  H.LISTED[] = ("", -1.0, H.Ignored())
   @test H.isignored(movies)
   # The new line goes under the last one, and the others stay as they were
   H.ignore!(junk)
@@ -87,10 +87,64 @@ end
   before = H.changed()
   sleep(0.01)
   open(io -> println(io, "- ", movies, "\n- `", junk, "`\nA line of words isn't a path."), H.page(), "a")
-  @test H.ignored() == Set([movies, junk]) && H.changed() > before
+  @test H.ignored().lines == [movies, junk] && H.changed() > before
   H.relist!(filter(l -> H.listed(l) === nothing, page_lines()))
   @test isempty(H.ignored()) && "A line of words isn't a path." in page_lines()
   H.relist!(filter(!=("A line of words isn't a path."), page_lines()))
+end
+
+@testset "a line can be a pattern" begin
+  out(lines...) = (i = H.Ignored(collect(lines)); path -> path in i)
+  # A name, with or without a *, is one in any folder
+  bak = out("- *.bak")
+  @test bak("/a/wall.sc.bak") && bak("/a/b/OLD.BAK") && !bak("/a/wall.sc") && !bak("/a/x.bak.md") && !bak("/a/old.bak/notes.md")
+  @test out("- `*.bak`")("/a/x.bak") && out("* *.bak")("/a/x.bak")
+  named = out("- node_modules/")
+  @test named("/a/node_modules") && !named("/a/my_node_modules") && !named("/a/node_modules2")
+  @test out("- plan?.md")("/a/plan1.md") && !out("- plan?.md")("/a/plan.md")
+  # The signs that mean something to a regular expression mean themselves
+  @test out("- a+(b).*")("/x/a+(b).md") && !out("- a.md")("/x/abmd") && out("- ~\$*.docx")("/x/~\$plan.docx")
+  # A path with a * is for one folder, and ** goes down into its folders
+  desk = joinpath(homedir(), "Desktop")
+  right, deep = out("- ~/Desktop/*.bak"), out("- ~/Desktop/**/*.bak")
+  @test right("$desk/x.bak") && !right("$desk/a/x.bak") && !right("/tmp$desk/x.bak")
+  @test deep("$desk/x.bak") && deep("$desk/a/b/x.bak") && !deep("/a/x.bak")
+  @test out("- test/*.bak")("/a/test/x.bak") && !out("- test/*.bak")("/a/x.bak")
+  # The last line that matches decides
+  @test !out("- *.bak", "- !plan.bak")("/a/plan.bak") && out("- *.bak", "- !plan.bak")("/a/x.bak")
+  @test out("- !plan.bak", "- *.bak")("/a/plan.bak")
+  # Nothing that would leave out every file, and no line of words or of links
+  @test all(l -> H.listed(l) === nothing, ["- *", "- **", "* * *", "- *.*", "---", "*.bak", "- [ ] buy milk", "- [Settings](settings.md)"])
+end
+
+@testset "Ignore and Stop Ignoring work on a file that a pattern matches" begin
+  old, other = made("old.bak"), made("other.bak")
+  before = H.changed()
+  sleep(0.01)
+  H.relist!([page_lines(); "- *.bak"])
+  @test H.changed() > before
+  @test H.isignored(old) && H.isignored(other) && !H.isignored(page)
+  frames()
+  @test listed() == ["Movies", "Music", "junk.txt", "notes.md"]
+  @test K.listing(top) == ["Movies", "Music", "junk.txt", "notes.md"]
+  # Its menu shows one of them again, and the pattern still has the other
+  K.hidden!(e, true); frames()
+  @test K.ignored_shown(e, old)
+  row_menu("old.bak", "Stop Ignoring")
+  K.hidden!(e, false); frames()
+  @test page_lines()[end-1:end] == ["- *.bak", "- !$old"]
+  @test listed() == ["Movies", "Music", "junk.txt", "notes.md", "old.bak"]
+  # Ignore takes that line away again, and adds none, since the pattern does the rest
+  row_menu("old.bak", "Ignore")
+  @test page_lines()[end] == "- *.bak" && H.isignored(old)
+  # After a pattern that shows the file, a line of its own decides
+  H.relist!([page_lines(); "- !old.*"])
+  @test !H.isignored(old)
+  H.ignore!(old)
+  @test H.isignored(old) && page_lines()[end] == "- $old"
+  H.relist!(filter(l -> H.listed(l) === nothing, page_lines()))
+  rm(old); rm(other)
+  frames()
 end
 
 @testset "the first page has what the file of the favourites kept before" begin
@@ -98,7 +152,7 @@ end
   H.PAGE[] = joinpath(dir, "first", "ignored-files.md")
   write(H.file(), "ignored\t$music\nignored\t$junk\nfavourite\t$top\n")
   H.READ[] = (-1.0, H.Kept())
-  @test H.ignored() == Set([junk, music])
+  @test H.ignored().lines == [junk, music]
   @test page_lines()[1] == "# Ignored files" && page_lines()[end-1:end] == ["- $junk", "- $music"]
   # The file keeps them, so another copy of Ladder can start its own page from them
   @test occursin("ignored\t$junk", read(H.file(), String))
@@ -164,7 +218,7 @@ end
 end
 
 @testset "a line deleted from the page shows its file again in every window" begin
-  @test H.ignored() == Set([junk]) && !("junk.txt" in listed())
+  @test H.ignored().lines == [junk] && !("junk.txt" in listed())
   # The page is open in a window, where you delete the line and save the page
   s = K.build_editor(H.page())
   sw = Window(s, size=(720px, 600px))

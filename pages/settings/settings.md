@@ -186,6 +186,14 @@ To ignore a file or a folder that you never look at, right-click it in the sideb
 
 The page [Ignored files](ignored-files.md) lists them. To show a file again, delete its line on that page and save the page.
 
+To ignore files by a pattern, add a line to that page and save it. In a pattern, `*` stands for any part of a name:
+
+- `*.bak` ignores the files whose names end with .bak, in every folder.
+- `node_modules` ignores the files and folders with that name, in every folder.
+- `~/Desktop/*.bak` ignores the .bak files on the desktop, but not those in its folders.
+- `~/Desktop/**/*.bak` ignores the .bak files on the desktop and in all its folders.
+- `!plan.bak` shows the files called plan.bak, although a line above it ignores them.
+
 ## Updates
 
 ```ui

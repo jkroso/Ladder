@@ -17,7 +17,7 @@ file(name, age=0) = begin
 end
 names(found) = [p.name for p in found.items]
 kinds(found) = [p.kind for p in found.items]
-found_in(lines; skip=()) = G.items(G.gallery(lines), dir, pictures=KINDS, skip=skip)
+found_in(lines; skip=path -> false) = G.items(G.gallery(lines), dir, pictures=KINDS, skip=skip)
 
 file("photos/photo 10.png", 300); file("photos/photo 2.png", 100); file("photos/Photo 1.JPG", 200)
 file("photos/.hidden.png"); file("front.png", 50); file("plans/site.png", 400); file("plans/list.txt")
@@ -59,7 +59,7 @@ end
   @test names(own) == ["front.png", "mixed", "photos", "plans"]
   @test G.summary(G.gallery(String[]), own) == "1 file and 3 folders in this folder"
   page = file("job.md")
-  @test "job.md" in names(found_in(String[])) && !("job.md" in names(found_in(String[], skip=(page,))))
+  @test "job.md" in names(found_in(String[])) && !("job.md" in names(found_in(String[], skip=(==(page)))))
   rm(page)
 end
 

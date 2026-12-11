@@ -16,9 +16,9 @@
 # Ladder keeps the favourites in a file of its own, in its folder in
 # ~/Library/Application Support, one on each line. The Finder's own favourites
 # are in a file that only the Finder writes, so Ladder's list is apart from
-# them. The paths that you ignore are on a page of the settings, which you can
-# change as you change any page. Ladder never changes an ignored file or
-# folder, so the Finder and the other apps still show it.
+# them. The paths and the patterns that you ignore are on a page of the
+# settings, which you can change as you change any page. Ladder never changes an
+# ignored file or folder, so the Finder and the other apps still show it.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use FileWatching
@@ -108,19 +108,27 @@ end
 # A file or a folder that you ignore is one that Ladder leaves out, as it
 # leaves out one whose name starts with a dot: its lists of a folder don't
 # show it, unless they show the hidden files, and its searches don't look in
-# it. It's kept by its path, so a file or a folder of the same name in another
-# folder still shows.
+# it.
 #
 # The list is a page, `ignored-files.md` in the folder of the settings, with a
-# line for each path:
+# line for each path or pattern:
 #
-#     - ~/Library
-#     - ~/Movies
+#     - ~/Library                # this folder, and no other one of its name
+#     - *.bak                    # each file or folder with a name like this, in any folder
+#     - node_modules             # a name with no * is a pattern too
+#     - ~/Desktop/Hardware/*.pdf # right in this folder
+#     - ~/Desktop/**/*.pdf       # at any depth in this folder
+#     - !~/Desktop/plan.pdf      # shows, although a line above leaves it out
+#
+# The patterns are those of a .gitignore file, as far as `glob` reads them, and
+# the last line that matches a path decides, as it does there.
 #
 # Ignore in the menu of a file adds a line under the last one, and Stop
-# Ignoring deletes its line. You can type a line or delete one, as on any
-# page, and the list changes when the page is saved. Ladder leaves the page's
-# other lines as they are, so they can say what the page is for.
+# Ignoring deletes its line. A file that a pattern leaves out has no line of its
+# own, so Stop Ignoring adds one that starts with !. You can type a line or
+# delete one, as on any page, and the list changes when the page is saved.
+# Ladder leaves the page's other lines as they are, so they can say what the
+# page is for.
 
 "When the list of what you ignore last changed, in this window or in another. A list of a folder that was read before then is read again."
 const CHANGED = Ref(0.0)
@@ -147,16 +155,53 @@ const PAGE_TEXT = """
 
   To ignore a file or a folder, right-click it in the sidebar and choose Ignore. Ladder adds its path to the list. You can also type a path on a line of the list. To show a file again, delete its line and save the page. To see the files that you ignore, press ⌘⇧. as you do for hidden files.
 
+  A line can also be a pattern, where `*` stands for any part of a name. The line `- *.bak` ignores the files whose names end with .bak, in every folder. The line `- ~/Desktop/*.bak` ignores only the ones on the desktop. A line that starts with `!`, like `- !plan.bak`, shows a file that a line above it ignores.
+
   The other settings are on the [Settings](settings.md) page."""
 
-"The path on a line of the list, like `- ~/Movies`, as the list keeps it. A line of another kind gives nothing."
+"""
+What a line of the list names: a path, like `- ~/Movies`, from the top of the
+disk, or a pattern, like `- *.bak`, as it's written. Each has a ! before it
+when the line starts with one. A line of another kind gives nothing, and so
+does a pattern with nothing but stars and dots, which would leave out every file.
+"""
 listed(line::AbstractString) = begin
-  m = match(r"^\s*[-*+]\s+`?([~/][^`]*?)`?\s*$", line)
-  m === nothing ? nothing : clean(m[1])
+  m = match(r"^\s*[-*+]\s+`?(!?)([^`!\[][^`]*?)`?\s*$", line)
+  (m === nothing || !occursin(r"[^*?/.\s-]", m[2])) && return nothing
+  m[1] * (startswith(m[2], r"~?/") ? clean(m[2]) : rstrip(m[2], '/'))
 end
 
-"The line of the list for `path`"
-item(path::AbstractString) = "- " * Base.Filesystem.contractuser(path)
+"The line of the list for `path`, or with `out` false, the line that shows it although a pattern leaves it out"
+item(path::AbstractString, out::Bool=true) = (out ? "- " : "- !") * Base.Filesystem.contractuser(path)
+
+"""
+What matches the paths that `pattern` stands for. `*` is any part of a name,
+`?` is one character of it, and `**` is any number of folders. A pattern that
+doesn't start at the top of the disk matches the end of a path, so `*.bak` is a
+name in any folder. Capitals don't matter, as they don't in the Finder.
+"""
+glob(pattern::AbstractString) =
+  Regex((startswith(pattern, '/') ? "^" : "/") *
+        replace(pattern, "**/" => "(?:.*/)?", "**" => ".*", "*" => "[^/]*", "?" => "[^/]", r"[^\w\s/]" => c -> "\\" * c) * "\\z", "is")
+
+"""
+What you chose to ignore, as the lines of the page say. `path in ignored` is
+true for a path that Ladder leaves out, when the path is written as `clean`
+writes it.
+"""
+struct Ignored
+  lines::Vector{String}                              # what each line names, as `listed` gives it
+  rules::Vector{Tuple{Union{String,Regex},Bool}}     # the path or the pattern of each line, and whether it leaves out what it matches
+end
+Ignored(page=String[]) = begin
+  lines = String[l for l in map(listed, page) if l !== nothing]
+  rule(l) = (what = lstrip(l, '!'); startswith(what, '/') && !occursin(r"[*?]", what) ? String(what) : glob(what))
+  Ignored(lines, [(rule(l), !startswith(l, '!')) for l in lines])
+end
+matches(rule::String, path) = rule == path
+matches(rule::Regex, path) = occursin(rule, path)
+Base.in(path::AbstractString, i::Ignored) = (n = findlast(r -> matches(r[1], path), i.rules); n !== nothing && i.rules[n][2])
+Base.isempty(i::Ignored) = isempty(i.lines)
 
 "When the file at `path` last changed, or 0 when there's no file"
 changed_at(path) = try isfile(path) ? mtime(path) : 0.0 catch; 0.0 end
@@ -164,14 +209,14 @@ changed_at(path) = try isfile(path) ? mtime(path) : 0.0 catch; 0.0 end
 "Write `lines` to the page at `path`"
 write_page(path, lines) = (mkpath(dirname(path)); write(path, join(lines, '\n') * '\n'))
 
-"What was read from the page: its path, when it had changed then, and the paths that it lists"
-const LISTED = Ref(("", -1.0, Set{String}()))
+"What was read from the page: its path, when it had changed then, and what it lists"
+const LISTED = Ref(("", -1.0, Ignored()))
 
 """
-The paths of the files and folders that you chose to ignore, as the page lists
-them. The page is read again when it has changed. With no page yet, Ladder
-writes one with the paths that the file of the favourites kept before the
-list was a page. With none of those either, it writes no page.
+The files and folders that you chose to ignore, as the page lists them. The
+page is read again when it has changed. With no page yet, Ladder writes one
+with the paths that the file of the favourites kept before the list was a page.
+With none of those either, it writes no page.
 """
 ignored() = begin
   path = page()
@@ -184,20 +229,13 @@ ignored() = begin
       at = changed_at(path)
     end
   end
-  paths = Set{String}()
-  try
-    at > 0 && for line in eachline(path)
-      p = listed(line)
-      p === nothing || push!(paths, p)
-    end
-  catch
-  end
-  paths == LISTED[][3] || (CHANGED[] = time())
-  LISTED[] = (path, at, paths)
-  paths
+  found = try at > 0 ? Ignored(readlines(path)) : Ignored() catch; Ignored() end
+  found.lines == LISTED[][3].lines || (CHANGED[] = time())
+  LISTED[] = (path, at, found)
+  found
 end
 
-"True when you chose to ignore the file or the folder at `path`. `among` is what's ignored, for a caller that asks of many paths."
+"True when you chose to ignore the file or the folder at `path`, by its path or by a pattern. `among` is what's ignored, for a caller that asks of many paths."
 isignored(path::AbstractString, among=ignored()) = !isempty(among) && clean(path) in among
 
 "Write `lines` to the page of the list, and read the list from it again"
@@ -207,28 +245,33 @@ relist!(lines) = begin
   ignored()
 end
 
-"Leave the file or the folder at `path` out of Ladder's lists from now on. Its line goes under the last line of the list."
-ignore!(path::AbstractString) = begin
-  p = clean(path)
-  p in ignored() && return nothing
+"Leave the file or the folder at `path` out of Ladder's lists from now on"
+ignore!(path::AbstractString) = leave_out!(clean(path), true)
+
+"Show the file or the folder at `path` in Ladder's lists again"
+unignore!(path::AbstractString) = leave_out!(clean(path), false)
+
+"""
+Change the list so that it leaves out the path `p`, or with `out` false, so
+that it doesn't. The line of `p` that says the opposite goes from the list. If
+another line still decides otherwise, as a pattern can, a new line for `p`
+goes under the last line of the list, where it decides.
+"""
+leave_out!(p::String, out::Bool) = begin
+  (p in ignored()) == out && return nothing
   lines = isfile(page()) ? readlines(page()) : String.(split(PAGE_TEXT, '\n'))
-  last = findlast(l -> listed(l) !== nothing, lines)
-  if last === nothing
-    while !isempty(lines) && isempty(strip(lines[end])) pop!(lines) end
-    isempty(lines) || push!(lines, "")
-    push!(lines, item(p))
-  else
-    insert!(lines, last + 1, item(p))
+  opposite = out ? "!" * p : p
+  filter!(l -> listed(l) != opposite, lines)
+  if (p in Ignored(lines)) != out
+    last = findlast(l -> listed(l) !== nothing, lines)
+    if last === nothing
+      while !isempty(lines) && isempty(strip(lines[end])) pop!(lines) end
+      isempty(lines) || push!(lines, "")
+      last = length(lines)
+    end
+    insert!(lines, last + 1, item(p, out))
   end
   relist!(lines)
-  nothing
-end
-
-"Show the file or the folder at `path` in Ladder's lists again: its line goes from the list"
-unignore!(path::AbstractString) = begin
-  p = clean(path)
-  p in ignored() || return nothing
-  relist!(filter(l -> listed(l) != p, readlines(page())))
   nothing
 end
 
@@ -849,7 +892,7 @@ times_read(root::AbstractString) = (t = get(TIMES, root, nothing); t === nothing
 # the app, so the app starts with nothing read, and reads its file again.
 __init__() = begin
   READ[] = (-1.0, Kept())
-  LISTED[] = ("", -1.0, Set{String}())
+  LISTED[] = ("", -1.0, Ignored())
   # What was read, and what heard of changes, when the app was made, are gone
   empty!(TIMES)
   nothing
