@@ -907,8 +907,8 @@ sheet_html(e, s, t) = begin
     "<div class=\"ld-sh-row\"><div class=\"ld-sh-name\">$(escape(names[r]))</div><div class=\"ld-sh-cell\"><div class=\"ld-sh-expr\">$expr</div>$chip</div></div>"
   end
   need!(:sheet)
-  widened(b, s) || return "<div class=\"ld-sheet\">\n" * join(made, "\n") * "\n</div>"
-  # A sheet with %%wide%% over it is wide here too, as `sheetgrid` lays it out. Its names are in the margin at the
+  widened(b, s) && column_at(e, s) === nothing || return "<div class=\"ld-sheet\">\n" * join(made, "\n") * "\n</div>"
+  # A wide sheet is wide here too, as `sheetgrid` lays it out. Its names are in the margin at the
   # left of the text, with the line after them at the text's left edge. `--names` is the length of the longest
   # name, and the style sheet takes as much of the margin as the window has.
   long = maximum(textwidth, names, init=0)

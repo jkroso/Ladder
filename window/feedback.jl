@@ -2,7 +2,7 @@
 
 @use Dates: Dates, DateTime
 @use "github.com/jkroso/UI.jl" redraw_in! focus
-@use "../markdown" front_matter matter_keys after_matter
+@use "../markdown" front_matter matter_keys after_matter fence_lang
 @use "../base" exports...
 @use "../additions" exports...
 @use "../blocks/live_view" reads!
@@ -94,7 +94,7 @@ feedback_words(lines) = begin
   for line in after_matter(lines)
     fence = startswith(lstrip(line), "```")
     code && (code = !fence; continue)
-    fence && lowercase(strip(lstrip(line)[4:end])) == "ui" && (code = true; continue)
+    fence && lowercase(fence_lang(line)) == "ui" && (code = true; continue)
     (strip(line) in (FEEDBACK_HEAD, FEEDBACK_ASKS) || answers(line)) && continue
     push!(kept, String(line))
   end

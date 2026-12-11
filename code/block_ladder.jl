@@ -237,9 +237,8 @@ end
 True when the block of code on the lines `span`, which the page of `e` shows
 as they're written, has the button that lets them be wider than the page's
 text: when its longest line needs more than the text's width and the window
-has room beside the text, or when a line `%%wide%%` is above the block
-already. A block in a column of the page has none, nor has a page that you
-can't change.
+has room beside the text, or when the block is a wide one already. A block in
+a column of the page has none, nor has a page that you can't change.
 """
 widens_code(e, span) = begin
   s, t = span

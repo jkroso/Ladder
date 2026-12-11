@@ -273,7 +273,7 @@ function parse_profile(text::AbstractString)::PDFProfile
       elseif startswith(trimmed, "```")
         in_fence = true
         fence_header = raw
-        fence_lang = String(strip(trimmed[4:end]))
+        fence_lang = String(match(r"^\s*(\S*)", trimmed[4:end])[1])
         empty!(fence_lines)
       elseif !isempty(trimmed)
         push!(profile.extra, raw)

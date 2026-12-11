@@ -1,23 +1,23 @@
 # Blocks of code that are wider than the page's text
 #
 # The lines of a block of code are as wide as the page's text, and a long line
-# goes on under itself. A line `%%wide%%` just above the block lets its lines
-# take the room at each side of the text, as a table with that line does: see
-# `widened`. The block is then as wide as its longest line needs, and no wider
-# than the window has room for. It's in the middle of the text, so it sticks
-# out as far at each side.
+# goes on under itself. The setting `wide` on the line that opens the block, as
+# in ```js wide, lets its lines take the room at each side of the text, as a
+# wide table does: see `widened`. The block is then as wide as its longest line
+# needs, and no wider than the window has room for. It's in the middle of the
+# text, so it sticks out as far at each side.
 #
 # This is for a block whose lines the page shows as they're written: a block of
 # code in a language that Ladder only colours, and any other block while the
 # caret is in it, or while it's down at the level of its text. With the same
-# line, what such a block makes of its lines, like a video, is wider too: see
+# setting, what such a block makes of its lines, like a video, is wider too: see
 # `widen_part`.
 #
 # `layout!` finds these blocks: see `widen_code!`. Each of their lines is laid
 # out for the block's width, and placed at the block's left edge, which is left
 # of the text's: see `wide_code_flow`. So the caret, a selection and the mouse
 # find each character where it's drawn, as they do in a column of the page.
-# The button beside the block that puts the line in, or takes it out, is with
+# The button beside the block that puts the setting in, or takes it out, is with
 # the block's ladder: see code/block_ladder.jl.
 
 @use "github.com/jkroso/Prospects.jl" @def
@@ -76,7 +76,7 @@ no_wide_code!(e) = (s = get(e.nodes, WideCode, nothing); s === nothing || empty!
 
 """
 The layout of the page of `e` has come to line `i`, the first line of a block
-of code that shows as its lines, with a line `%%wide%%` above it. The page's
+of code that shows as its lines, and that `widened` says is wide. The page's
 text is `e.width` wide and the window has `room` across. When the block's
 longest line needs more than the text's width, note the block as one that's
 wider than the text, and give its last line. Else give 0.

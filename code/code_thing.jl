@@ -24,7 +24,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of hittest rect invalidate_layout! set_tool! window_tool redraw_in! render_svg load_icon popup_at focus
-@use "../markdown" Kind Span classify words front_matter wikitarget
+@use "../markdown" Kind Span classify words front_matter wikitarget wide_above
 @use "../blocks/math" => Maths
 @use "../blocks/columns" => Columns
 @use Colors: @colorant_str, RGBA
@@ -503,7 +503,8 @@ end
 # A line %%wide%% just above a block, which lets it be wider than the page's
 # text, goes to a gap with the block. A block that's dropped in front of a wide
 # one goes in front of that line. A column has its own width, so a block that
-# becomes one loses the line.
+# becomes one loses the line. A block that says `wide` on the line that opens it
+# keeps the word, which does nothing in a column.
 
 """
 A drag of the blocks that are selected as whole blocks, or of the block that
@@ -732,7 +733,7 @@ The line `%%wide%%` just above the block that starts on line `i` of `lines`, or
 `i` when there's none: see `widened`. `gs` is the page's groups of columns. A
 line like that at the end of another column isn't the block's.
 """
-mark_of(lines, gs, i::Int) = i > 1 && strip(lines[i-1]) == WIDE_MARK && column_of(gs, i - 1) == column_of(gs, i) ? i - 1 : i
+mark_of(lines, gs, i::Int) = wide_above(lines, i) && column_of(gs, i - 1) == column_of(gs, i) ? i - 1 : i
 
 "Where the line that was line `i` of the page is in `doc`, or nothing when it went"
 place_of(doc::Vector{Moved}, i::Int) = findfirst(x -> x.first == i, doc)

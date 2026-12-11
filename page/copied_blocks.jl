@@ -4,7 +4,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus handled clipboard! open_url redraw_in! rect
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
 @use "../folders/folder_table" drop_folder
-@use "../markdown" Kind wikitarget
+@use "../markdown" Kind wikitarget WIDE_SETTING
 @use "../files/eml" => Eml
 @use "../blocks/sheet" SHEET parts sheetcells
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
@@ -178,8 +178,7 @@ paste_rows!(e, rows; wide=false) = begin
     selecting(b) && type!(e, "")
     at = b.caret[1]
     if !insheet(b, at)
-      open = wide ? [WIDE_MARK, "```$SHEET"] : ["```$SHEET"]
-      return add_block!(e, [open; rows; "```"], (length(open) + length(rows), sheetcells(rows[end])[end].hi))
+      return add_block!(e, [wide ? "```$SHEET $WIDE_SETTING" : "```$SHEET"; rows; "```"], (length(rows) + 1, sheetcells(rows[end])[end].hi))
     end
     if all(isempty, parts(b.lines[at]))
       edit!(b, (at, 0), line_end(b, at), text)

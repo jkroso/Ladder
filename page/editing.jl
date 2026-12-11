@@ -4,7 +4,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font light describe window_of ui skia_font
-@use "../markdown" Kind spans words opens_callout
+@use "../markdown" Kind spans words opens_callout wide_above
 @use "../code/highlight" tokens
 @use "../blocks/sheet" SHEET parts sheetcells
 @use "../blocks/spreadsheet" SPREADSHEET moved
@@ -201,7 +201,7 @@ the page, one of them goes too. So does a line `%%wide%%` just above them.
 delete_blocks!(e) = begin
   b = e.buf
   s, t = block_selection(b)
-  widened(b, s) && (s -= 1)
+  wide_above(b.lines, s) && (s -= 1)
   bare(i) = 1 <= i <= length(b.lines) && isempty(strip(b.lines[i]))
   bare(t + 1) && (s == 1 || bare(s - 1)) ? (t += 1) : t == length(b.lines) && bare(s - 1) && (s -= 1)
   if t < length(b.lines)
@@ -866,7 +866,7 @@ as a whole, like a board or a picture, is copied as its lines. A whole block
 pastes in another page as a part of this one: see "a block that's copied
 pastes as a part of its page". Rows of a sheet paste as a sheet: see "rows
 that are copied from a sheet paste as a sheet". Whole blocks are copied with
-the line `%%wide%%` just above them, so a wide block is still wide where it's pasted.
+the line `%%wide%%` just above them, so a wide table is still wide where it's pasted.
 """
 copy_selection!(e) = begin
   b = e.buf
@@ -878,7 +878,7 @@ copy_selection!(e) = begin
   isempty(spans) && return false
   text = join((excerpt(b, s...) for s in sort(spans)), "\n")
   whole = run === nothing ? block_selection(b) : run
-  whole !== nothing && widened(b, whole[1]) && (text = WIDE_MARK * "\n" * text)
+  whole !== nothing && wide_above(b.lines, whole[1]) && (text = WIDE_MARK * "\n" * text)
   span = length(spans) == 1 ? only(spans) : nothing
   copied!(e, span, text)
   copied_rows!(e, span, text)

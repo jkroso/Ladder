@@ -1,5 +1,7 @@
-# Tests that a block stays wide when a drag of its handle moves it, or when it's
-# cut or copied and pasted: the line `%%wide%%` just above it goes with it. See
+# Tests that a wide part stays wide when a drag of its handle moves it, or when
+# it's cut or copied and pasted. The line `%%wide%%` just above a table goes
+# with it, and so does one above a block, as pages have it from before. A block
+# that opens with ```sheet wide has the word with it wherever it goes. See
 # "move a block by its handle" in code/code_thing.jl, and `copy_selection!` and
 # `delete_blocks!` in page/editing.jl. Run them with
 # `KIP_FROZEN=1 julia -O0 --project=. test/wide_move_test.jl`. They use a
@@ -18,6 +20,7 @@ K.Pasteboard.other[] = K.Pasteboard.private_board()
 const page = joinpath(dir, "page.md")
 const WIDE = "%%wide%%"
 const SHEET = ["```sheet", "Height = 2.4", "Width = 3", "```"]
+const NOW = ["```sheet wide", SHEET[2:end]...]   # the same sheet, with the setting on the line that opens it
 const TABLE = ["| Item | Cost |", "|---|---|", "| Milk | 3 |"]
 const LINES = ["# Wall", "", "First words.", "", WIDE, SHEET..., "", "Second words.", "", WIDE, TABLE..., "", "Last words."]
 write(page, join(LINES, "\n"))
@@ -143,8 +146,8 @@ end!() = (at = K.line_end(b, length(b.lines)); K.edit!(b, at, at, "\n\n"); b.car
   @test b.lines == ["# Wall", "", "First words.", "", "Second words.", "", WIDE, TABLE..., "", "Last words."]
   end!()
   key(Keys.v, Keys.cmd); frames(3)
-  @test b.lines[end-4:end] == [WIDE, SHEET...]
-  s = line("```sheet")
+  @test b.lines[end-4:end] == ["", NOW...]
+  s = line("```sheet wide")
   @test wide(s) && K.item(e, s + 1).content.left < 0px && b.caret == (s + 2, 9)
 end
 
@@ -182,7 +185,7 @@ end
   @test b.lines == LINES
   b.caret = b.anchor = (3, 5); K.touch!(e)
   key(Keys.v, Keys.cmd); frames(3)
-  @test b.lines[3:10] == ["First words.", "", WIDE, SHEET..., ""] && b.lines[11:end] == LINES[5:end]
+  @test b.lines[3:9] == ["First words.", "", NOW..., ""] && b.lines[10:end] == LINES[5:end]
   # Rows of a wide sheet make a wide sheet too
   fresh!()
   b.anchor, b.caret = (7, 2), (8, 4); K.touch!(e); frames(3)
@@ -190,7 +193,7 @@ end
   @test clipboard(w) == "Height = 2.4\nWidth = 3"
   b.caret = b.anchor = (3, 5); K.touch!(e)
   key(Keys.v, Keys.cmd); frames(3)
-  @test b.lines[3:10] == ["First words.", "", WIDE, SHEET..., ""]
+  @test b.lines[3:9] == ["First words.", "", NOW..., ""]
   # ... and join a sheet as rows, with no mark
   fresh!()
   whole!(6, 9)
@@ -207,4 +210,49 @@ end
   @test b.lines == ["# Wall", "", "First words.", "", "Second words.", "", WIDE, TABLE..., "", "Last words."]
   key(Keys.z, Keys.cmd)
   @test b.lines == LINES
+end
+
+# --- a block that says it's wide on the line that opens it ------------------------------------
+
+const SAYS = ["# Wall", "", "First words.", "", NOW..., "", "Second words."]
+
+@testset "a block that opens with ```sheet wide is dragged as it is" begin
+  fresh!(SAYS)
+  @test wide(5) && K.item(e, 6).content.left < 0px
+  drag!(5, 8, (left(5), bottom(line("Second words.")) + 10))
+  @test b.lines == ["# Wall", "", "First words.", "", "Second words.", "", NOW...]
+  @test K.item(e, line("```sheet wide") + 1).content.left < 0px
+  # As a column it keeps the word, which does nothing there
+  fresh!(SAYS)
+  r = place(line("Second words."))
+  drag!(5, 8, (K.num(r.left + r.width) - 10, K.num(r.top + r.height / 2)))
+  @test b.lines == ["# Wall", "", "First words.", "", "```columns", "2", "```", "", "Second words.", "", NOW...]
+  @test K.item(e, line("```sheet wide") + 1).content.left >= 0px
+  @test !occursin("ld-wide", K.sheet_html(e, line("```sheet wide"), length(b.lines)))
+end
+
+@testset "⌫ and ⌘X take only the block, and not the line above it" begin
+  fresh!(["First words.", NOW..., "Last words."])
+  whole!(2, 5)
+  key(Keys.backspace); frames(3)
+  @test b.lines == ["First words.", "Last words."]
+  board = ["```board wide", "```"]
+  fresh!(["First words.", "", board..., "", "Last words."])
+  b.caret = b.anchor = (3, 0); K.touch!(e); frames(3)
+  @test K.picked(b) == (3, 4) && wide(3)
+  copy!(Keys.x)
+  @test clipboard(w) == join(board, "\n") && b.lines == ["First words.", "", "", "Last words."]
+  end!()
+  key(Keys.v, Keys.cmd); frames(3)
+  @test b.lines[end-1:end] == board && wide(length(b.lines) - 1)
+end
+
+@testset "a wide sheet that's cut and pasted is as it was" begin
+  fresh!(SAYS)
+  whole!(5, 8)
+  copy!(Keys.x)
+  @test b.lines == ["# Wall", "", "First words.", "", "Second words."]
+  end!()
+  key(Keys.v, Keys.cmd); frames(3)
+  @test b.lines[end-4:end] == ["", NOW...] && wide(line("```sheet wide"))
 end

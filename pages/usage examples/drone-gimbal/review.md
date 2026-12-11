@@ -21,8 +21,7 @@ Compute the 6g hard-landing load split across the two pitch bearing bores (`Load
 
 *Try it: drag `Camera payload` or `Shock load factor` below — `Load per arm` recalculates and triggers a fresh 3D finite-element solve automatically.*
 
-%%wide%%
-```sheet
+```sheet wide
 Camera payload = 5.00kg
 Shock load factor = 6.0
 Peak inertial load = camera payload * 1gravity * shock load factor
@@ -54,8 +53,7 @@ show: stress
 
 *Hover any point on the chart to inspect the inertial load at that payload mass.*
 
-%%wide%%
-```sheet
+```sheet wide
 Test payload = 0.8kg to 2.2kg
 Shock multiplier = 6.0
 Design load = test payload * 1gravity * shock multiplier
@@ -92,8 +90,7 @@ to: rfq-long-lead.csv
 
 *Try it: drag `EVT batch size` or `Unit BOM cost` — `Camera payload` carries down live from Section 2.*
 
-%%wide%%
-```sheet
+```sheet wide
 Gimbal assembly mass = 0.584kg
 Total suspended mass = camera payload + gimbal assembly mass
 Max airframe budget = 6.50kg

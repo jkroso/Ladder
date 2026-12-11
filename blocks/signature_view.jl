@@ -31,7 +31,7 @@
 @use "../files/pictures" picture
 @use "../html" escape
 @use "../html_runtime" wrap_live
-@use "../markdown" words
+@use "../markdown" words fence_lang
 @use "./sheet" parts
 @use "./signature" => Signatures
 @use "./contact" => Contacts
@@ -110,7 +110,7 @@ signer_email(v::SignatureView) = begin
   while i <= length(lines)
     t = lstrip(lines[i])
     i += 1
-    (startswith(t, "```") && lowercase(strip(t[4:end])) == Contacts.CONTACT) || continue
+    (startswith(t, "```") && lowercase(fence_lang(t)) == Contacts.CONTACT) || continue
     j = something(findnext(l -> startswith(lstrip(l), "```"), lines, i), length(lines) + 1)
     for c in Contacts.contacts(lines[i:j-1])
       lowercase(Contacts.title(c)) == lowercase(s.name) && !isempty(Contacts.said(c, :email)) && return Contacts.said(c, :email)

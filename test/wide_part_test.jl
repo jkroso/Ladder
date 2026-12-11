@@ -1,8 +1,9 @@
 # Tests for a picture, a sketch or another part of the page that can fill the
-# window, when it's wider than the page's text. A line `%%wide%%` just above
-# such a part lets it take the room at each side of the text, as a table can:
-# see `widen_part` in page/page_layout.jl and page/wide_table.jl. A button under the
-# one that makes the part fill the window puts that line in or takes it out.
+# window, when it's wider than the page's text. The word `wide` on the line
+# that opens a block, or a line `%%wide%%` just above a picture, lets it take
+# the room at each side of the text, as a table can: see `widen_part` in
+# page/page_layout.jl and page/wide_table.jl. A button under the one that makes
+# the part fill the window puts either in or takes it out.
 # Run them with `julia -O0 --project=. test/wide_part_test.jl`. They use a
 # window that isn't on the screen. Set `LADDER_SHOTS` to a folder, and they
 # save pictures of it there.
@@ -107,8 +108,8 @@ end
   @test it.content.left == 0px && it.content.node.w == 300px
 end
 
-@testset "a sketch with %%wide%% above it takes all the room beside the text" begin
-  e, w = window(replace(PAGE, "```sketch" => "%%wide%%\n```sketch"); name="sketch.md")
+@testset "a wide sketch takes all the room beside the text" begin
+  e, w = window(replace(PAGE, "```sketch" => "```sketch wide"); name="sketch.md")
   shot(w, "wide sketch")
   i = line(e, "```sketch")
   it = K.item(e, i)
@@ -211,8 +212,8 @@ end
   @test wide isa K.WideButton && rect(wide) !== nothing
   @test K.wide_tip(wide) == "Let the sketch expand"
   click(w, wide)
-  @test e.buf.lines[i] == "%%wide%%"
-  @test isapprox(K.num(across(e, K.item(e, i + 1))), K.num(K.table_room(e)), atol=0.5)
+  @test e.buf.lines[i] == "```sketch wide"
+  @test isapprox(K.num(across(e, K.item(e, i))), K.num(K.table_room(e)), atol=0.5)
 end
 
 @testset "a page that's as wide as the window has no room, so no button" begin
@@ -229,8 +230,7 @@ end
   e, w = window("""
     # A model
 
-    %%wide%%
-    ```view
+    ```view wide
     knot.stl
     aspect: 2:1
     ```

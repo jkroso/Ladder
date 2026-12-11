@@ -1281,7 +1281,7 @@ chart_html(e, v::ChartView) = begin
                family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif", paint=paint, tip=tip)
   end
   # As wide as the page's text gets, whatever the width of the window is now. The card has a line of 1px down each side.
-  # A chart with the line %%wide%% over it is drawn for wider windows too: see `stepped`.
+  # A wide chart is drawn for wider windows too: see `stepped`.
   picture = stepped(draw, num(e.widest) - 2)
   bar = isempty(v.spec.title) ? "" : "<div class=\"ld-block-bar\">$(escape(v.spec.title))</div>\n"
   need!(:chart)

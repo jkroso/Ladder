@@ -48,7 +48,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source image_aspect onpinch TextInput system_menu
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../files/pictures" picture
-@use "../markdown" words
+@use "../markdown" words fence_lang
 @use "./sheet" parts
 @use "./spreadsheet" moved
 @use "../pasteboard" => Pasteboard
@@ -371,7 +371,7 @@ page_glance(e, name) = begin
     top && (s == "---" && (top = false); continue)
     if startswith(s, "```") || startswith(s, "~~~")
       if fence == ""
-        fence = "~" * lowercase(strip(s[4:end]))   # never "", even for a block with no language
+        fence = "~" * lowercase(fence_lang(s))   # never "", even for a block with no language
       else
         fence == "~" * CANVAS && board === nothing && (board = Canvases.canvas(block))
         fence = ""

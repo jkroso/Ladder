@@ -255,7 +255,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         j += 1
       end
     end
-    # A part like a picture, a diagram or a model, with a line `%%wide%%` just above it, is made with the room at the
+    # A wide part like a picture, a diagram or a model, as `widened` finds it, is made with the room at the
     # sides of the text, as a table is. A part in a column keeps to the column. A sheet lays itself out in that room.
     spare = room > e.width && (ks[i].kind == Kind.fence || ks[i].kind == Kind.paragraph) && (columns === nothing || columns.now === nothing) && widened(b, i) ? room : e.width
     if spare > e.width && !(ks[i].kind == Kind.fence && haskey(BLOCKS, ks[i].lang) && in_latest(block_widens_itself, BLOCKS[ks[i].lang]))
@@ -410,7 +410,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     # The line is no such part, so it's as wide as the text
     wide === nothing || (wide = unwiden!(e, items, wide))
-    # But for the lines of a block of code with a line `%%wide%%` above it: they're as wide as the longest of them needs
+    # But for the lines of a wide block of code: they're as wide as the longest of them needs
     if room > e.width && ks[i].kind == Kind.fence && ks[i].level == 0 && ks[i].lang != COMMENT &&
        (columns === nothing || columns.now === nothing) && widened(b, i)
       code_until = widen_code!(e, i, room)
@@ -440,14 +440,14 @@ end
 #
 # A table can be wider than the page's text, and so can a picture, a diagram, a
 # model, a video and the other parts that can fill the window, a filter block
-# and a board. A line
-# `%%wide%%` just above one lets it take the room at each side of the text, as
+# and a board. The setting `wide` on the line that opens a block, or a line
+# `%%wide%%` just above any part, lets it take the room at each side of the text, as
 # far as the window has room. A picture is then as wide as its own size, and a
 # diagram as wide as it's drawn, and the rest take all of that room. Each is in
 # the middle of the text, so it sticks out as far at each side. The part is
 # made while the page's text is as wide as that room, as a part in a column is
 # made while the text is as wide as the column: see `in_column`. The button
-# beside it that puts the line in, or takes it out, is in page/wide_table.jl.
+# beside it that puts either in, or takes it out, is in page/wide_table.jl.
 
 """
 How wide the part that `node` shows can be when it has `room` across: a

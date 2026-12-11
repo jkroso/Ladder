@@ -76,7 +76,7 @@ block_node(s) = begin
   nothing
 end
 "The first and the last line of the block of JavaScript"
-js() = (s = findfirst(==("```js"), e.buf.lines); (s, s + 3))
+js() = (s = findfirst(startswith("```js"), e.buf.lines); (s, s + 3))
 
 @testset "a block that shows what its lines make has no button for its lines" begin
   over!()
@@ -103,7 +103,8 @@ end
   caret = e.buf.caret
   click(middle(rect(ladder().wide)))
   frames(3)
-  @test e.buf.lines[s] == "%%wide%%" && span() == (s + 1, t + 1) && e.buf.caret == (caret[1] + 1, caret[2])
+  # The setting is on the line that opens the block, so no line moves
+  @test e.buf.lines[s] == "```check wide" && span() == (s, t) && e.buf.caret == caret
   s, t = span()
   code = K.wide_code_at(e, s + 2)
   @test code !== nothing && (code.first, code.last) == (s, t)
@@ -148,7 +149,7 @@ end
   @test K.screen_edge(e, -1) == (s + 2, 0) && K.screen_edge(e, 1) == (s + 2, length(LONG))
 end
 
-@testset "what the block makes is wider with the same line, and its lines are wide again when they show" begin
+@testset "what the block makes is wider with the same setting, and its lines are wide again when they show" begin
   s, t = span()
   e.buf.caret = e.buf.anchor = (1, 0)
   K.touch!(e); frames(3)
@@ -157,15 +158,15 @@ end
   @test K.wide_code_at(e, s + 1) !== nothing && rows(s + 2) == 1
 end
 
-@testset "a second click takes the line out" begin
+@testset "a second click takes the setting out" begin
   lines!()
   s, t = span()
   click(middle(rect(ladder().wide)))
   frames(3)
-  @test span() == (s - 1, t - 1) && !K.widened(e.buf, s - 1) && e.buf.lines[s - 2] != "%%wide%%"
+  @test span() == (s, t) && e.buf.lines[s] == "```check" && !K.widened(e.buf, s)
   s, t = span()
   @test K.wide_code_at(e, s + 2) === nothing && rows(s + 2) > 1 && K.item_room(e, K.item(e, s + 2)) == (0px, e.width)
-  # ⌘Z puts the line back
+  # ⌘Z puts the setting back
   K.undo!(e.buf); K.touch!(e); frames(3)
   @test K.widened(e.buf, span()[1]) && rows(span()[1] + 2) == 1
   K.redo!(e.buf); K.touch!(e); frames(3)
@@ -183,8 +184,7 @@ end
   r, b = K.block_box(e, (s, t)), rect(l.wide)
   @test b.left >= r.left + r.width && abs(b.top - r.top) < 1px
   click(middle(b)); frames(3)
-  @test e.buf.lines[s] == "%%wide%%"
-  s, t = js()
+  @test e.buf.lines[s] == "```js wide" && js() == (s, t)
   code = K.wide_code_at(e, s + 2)
   @test code !== nothing && (code.first, code.last) == (s, t) && rows(s + 2) == 1 && rows(s + 1) == 1
   # The lines are drawn from the block's left edge, in a box as wide as the block
@@ -206,7 +206,7 @@ end
   small = Window(e, size=(700px, 900px))
   drive(small, pressed=1).frames(4)
   @test K.table_room(e) <= e.width + 0.5px && K.wide_code_at(e, s + 2) === nothing && rows(s + 2) > 1
-  @test K.widens_code(e, (s, t))   # the button stays, to take the line out
+  @test K.widens_code(e, (s, t))   # the button stays, to take the setting out
   big = Window(e, size=(2300px, 1000px))
   drive(big, pressed=1).frames(4)
   @test K.wide_code_at(e, s + 2) !== nothing && rows(s + 2) == 1

@@ -25,7 +25,7 @@
 
 @use Dates: Dates, DateTime
 @use "github.com/jkroso/UI.jl" redraw_in! focus clipboard! window_of
-@use "../markdown" Kind
+@use "../markdown" Kind fence_lang
 @use "../base" exports...
 @use "../additions" exports...
 @use "../blocks/signature" => Signatures
@@ -192,7 +192,7 @@ requests_in(lines) = begin
     t = lstrip(lines[i])
     if startswith(t, "```")
       j = something(findnext(l -> startswith(lstrip(l), "```"), lines, i + 1), length(lines) + 1)
-      if lowercase(strip(t[4:end])) == Signatures.SIGNATURE
+      if lowercase(fence_lang(t)) == Signatures.SIGNATURE
         s = Signatures.signature(lines[i+1:j-1])
         Signatures.went(s) && push!(out, (i, j, s))
       end

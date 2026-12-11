@@ -16,7 +16,7 @@
 # of the width of each column. ==Words== are marked, as a highlighter marks
 # them, and a comment, like %%note%%, is left out.
 
-@use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget
+@use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget widened
 @use "./blocks/math" mathml
 @use "./html_runtime" RawHtml with_html_ctx need! runtime_css runtime_js with_widened
 @use Base64: base64encode
@@ -157,9 +157,6 @@ matter_cover(lines) = begin
   nothing
 end
 
-# The line over a part that lets it be wider than the text. rich.jl calls it WIDE_MARK. That file uses this one, so the mark is written here too.
-const WIDE_LINE = "%%wide%%"
-
 # The page's colours have names, so that the rules for each part of a page use the same ones. Their
 # values here are those of the sepia theme. `html` takes the values of another theme in `style`.
 const STYLE = """
@@ -259,11 +256,12 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
     unquote!()
     println(out, popfirst!(edges)[2])
   end
-  # A part with the line %%wide%% over it can be wider than the text, as it is in the editor: as wide as it needs,
-  # up to the width of the window, with its middle at the middle of the text. A part in a column stays in its
-  # column. A part that widens by its own rules, as a sheet does, has the class ld-wide on its first tag.
+  # A block with the setting `wide`, and a part with the line %%wide%% over it, can be wider than the text, as in
+  # the editor: as wide as it needs, up to the width of the window, with its middle at the middle of the text. A
+  # part in a column stays in its column. A part that widens by its own rules, as a sheet does, has the class
+  # ld-wide on its first tag.
   in_column(i) = any(from <= i <= to for group in columns for (from, to, _) in group)
-  marked(i) = i > 1 && strip(lines[i-1]) == WIDE_LINE && !in_column(i)
+  marked(i) = widened(lines, i) && !in_column(i)
   widen(i, made) = marked(i) && !occursin(r"^<\w+ class=\"[^\"]*\bld-wide\b", made) ?
     "<div class=\"ld-widen\">\n$made\n</div>" : made
   i, n = 1, length(lines)

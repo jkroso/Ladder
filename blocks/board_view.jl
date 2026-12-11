@@ -257,7 +257,7 @@ describe(col::BoardColumn) = begin
     (isempty(cards) ? (Box(width(grow=grow), height(34px)),) : ())...)
 end
 
-"How wide a column of a board is at most, when a line `%%wide%%` above the board lets it be wider than the page's text"
+"How wide a column of a board is at most, when the board can be wider than the page's text: see `widened`"
 const BOARD_COLUMN = 320px
 
 """

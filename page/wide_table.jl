@@ -7,17 +7,21 @@
 # is over a table, a button beside the table's top right corner puts the line
 # in, or takes it out again. The page doesn't scroll when it does.
 #
+# A code block says the same on the line that opens it, as ```sheet wide does,
+# and that's where the button writes it: see `toggle_wide!`. The line %%wide%%
+# over a block still works, as pages have it from before blocks had settings.
+#
 # A part of the page that can fill the window, like a picture, a diagram, a
 # model, a video, a sketch or a board, can be wider than the text in the same
 # way: see `widen_part`. Its button is under the one that makes it fill the window.
 #
-# A filter block, a load block, a query block, a board and a chart have the line
+# A filter block, a load block, a query block, a board and a chart have the setting
 # and the button too, and the button is beside the block's top right corner, as
 # a table's is: see `wide_live`. A filter's table is then as wide as its columns
 # need, and a board's columns are each up to BOARD_COLUMN wide. A chart takes
 # all the room that the window has.
 #
-# A sheet has the same line and the same button. With the line, its names go in
+# A sheet has the same setting and the same button. With the setting, its names go in
 # the margin at the left of the text: see `sheetgrid`.
 #
 # So has a block whose lines the page shows as they're written: see
@@ -29,6 +33,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" path=>skia_path move_to line_to
 @use "github.com/jkroso/UI.jl" padding background border radius px Box Row width height GrowType Alignment SemanticUI ConcreteRect describe draw window_of focus ishovered cursor click_starts! click_ends! handled show_tooltip! hide_tooltip! redraw_in! STLViewer WorldView VideoPlayer
 @use "../blocks/spreadsheet" moved
+@use "../markdown" WIDE_SETTING fence_lang fence_settings wide_above
 @use "../base" exports...
 @use "../window/fill_view" fill_spot FillState zooming Fillable wide_button
 @use "../files/media_view" Picture
@@ -247,23 +252,39 @@ onkey(b::WideButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
 end
 
 """
-Put a line `%%wide%%` just above the table that starts on line `first`, or
-take it out, as one change that ⌘Z undoes. The caret stays where it was in the
-text, and the page doesn't scroll to it. Gives the line that the table starts
-on after the change.
+Let the part that starts on line `first` be wider than the page's text, or no
+longer, as one change that ⌘Z undoes. A code block gets the setting `wide` after
+its language, on the line that opens it. A table, a picture and a code block
+that names no language get a line `%%wide%%` just above them. A block that has
+the line from before loses it here. The caret stays where it was in the text,
+and the page doesn't scroll to it. Gives the line that the part starts on
+after the change.
 """
 toggle_wide!(e, first::Int) = begin
   b = e.buf
   caret, anchor = b.caret, b.anchor
   on = picked(b) !== nothing && picked(b)[1] == first   # the caret is on the part as a whole, as after a click on the button
-  wide = widened(b, first)
-  lo, hi, new = wide ? ((first - 1, 0), (first, 0), "") : ((first, 0), (first, 0), WIDE_MARK * "\n")
+  text, above = b.lines[first], wide_above(b.lines, first)
+  said = filter(s -> s[1] == WIDE_SETTING, fence_settings(text))
+  at = first
+  if above || !isempty(said)
+    _, from, to = isempty(said) ? ("", 0, 0) : said[1]
+    lo, hi, new = (first, from), (first, to), ""
+    # The line above goes too, in the same change
+    above && ((lo, new) = ((first - 1, 0), head(text, from)); at -= 1)
+  elseif !isempty(fence_lang(text))
+    lo = hi = (first, length(rstrip(text)))
+    new = " " * WIDE_SETTING
+  else
+    lo = hi = (first, 0)
+    new = WIDE_MARK * "\n"
+    at += 1
+  end
   v = b.version
   edit!(b, lo, hi, new)
   b.version == v && return first   # a page that can't change stays as it is
   b.caret, b.anchor = moved(caret, lo, hi, b.caret), moved(anchor, lo, hi, b.caret)
   # The caret stays on the part, and doesn't go onto the line %%wide%%
-  at = wide ? first - 1 : first + 1
   on && (b.caret = b.anchor = (at, 0))
   redraw_in!(e, 0)
   at

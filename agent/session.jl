@@ -530,7 +530,7 @@ agent_state(s::AgentSession) = begin
 end
 
 "True when the Markdown `text` has a question for you: a code block in the language `ask`"
-asks_you(text) = occursin(r"^[ \t]*(`{3,}|~{3,})[ \t]*ask[ \t]*$"m, text)
+asks_you(text) = occursin(r"^[ \t]*(`{3,}|~{3,})[ \t]*ask(?:[ \t].*)?$"m, text)
 
 """
 Take a line that the program of the session `s` printed. Each line is JSON

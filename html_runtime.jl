@@ -48,12 +48,12 @@ end
 # --- a drawing that can be wider than the text ---------------------------------------------------
 #
 # Julia draws a chart or a schedule for one width, and a browser can only
-# stretch that picture, which makes its words bigger. So a part with the line
-# %%wide%% over it is drawn more than once: for the width of the page's text,
+# stretch that picture, which makes its words bigger. So a part that `widened`
+# in markdown.jl finds to be a wide one is drawn more than once: for the width of the page's text,
 # and for each width that is WIDE_STEP more, up to WIDE_MOST. The page shows the
 # widest drawing that its window has room for, and hides the others.
 
-"True while the part that is being written has the line %%wide%% over it and is in no column, so it can be wider than the page's text"
+"True while the part that is being written can be wider than the page's text: it's a wide one, and in no column"
 const WIDENED = Ref(false)
 
 "Run `f` as the writer of a part that can be wider than the page's text when `wide` is true"

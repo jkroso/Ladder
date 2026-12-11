@@ -1,11 +1,11 @@
 # Tests for a sheet that's wider than the page's text. A sheet is as wide as
-# the text, unless a line `%%wide%%` is just above it. Then its names go in the
+# the text, unless the line that opens it is ```sheet wide. Then its names go in the
 # margin at the left of the text, the line between the names and the
 # expressions is at the text's left edge, and the expressions get the room that
 # the names had. The sheet's right edge stays at the text's right edge, and
 # what its rows come to goes in the margin at the right, after that edge. A
-# button beside a sheet puts that line in or takes it out, as it does beside a
-# table. See `sheetgrid` and page/wide_table.jl. Run them with
+# button beside a sheet puts that word in or takes it out. A line `%%wide%%` just
+# above a sheet, as pages have it from before, says the same. See `sheetgrid` and page/wide_table.jl. Run them with
 # `julia -O0 --project=. test/wide_sheet_test.jl`. They use a window that isn't
 # on the screen. Set `LADDER_SHOTS` to a folder, and they save pictures of it there.
 
@@ -49,11 +49,12 @@ Cracked inertia = convert(mm^4, height * (cracked k * effective depth)^3 / 3 + 5
 Text below the sheet.
 """
 
-"The same page, with a line just above the sheet that lets it be wider than the page's text"
-const WIDE = replace(SHEET, "```sheet" => "%%wide%%\n```sheet"; count=1)
+"The same page, with a sheet that can be wider than the page's text, and as a page from before says so, with a line just above the sheet"
+const WIDE = replace(SHEET, "```sheet" => "```sheet wide"; count=1)
+const ABOVE = replace(SHEET, "```sheet" => "%%wide%%\n```sheet"; count=1)
 
 "The first line of the sheet on the page of `e`"
-opens(e) = findfirst(==("```sheet"), e.buf.lines)
+opens(e) = findfirst(startswith("```sheet"), e.buf.lines)
 
 "The sheet on the page of `e`, as it's laid out"
 laid(e) = K.item(e, opens(e)).content
@@ -85,7 +86,7 @@ end
   @test isapprox(K.num(r.left), K.num(e.origin[1]), atol=0.5) && isapprox(K.num(r.width), K.num(e.width), atol=0.5)
 end
 
-@testset "a sheet with %%wide%% above it has its names in the margin, and the line after them at the text's edge" begin
+@testset "a wide sheet has its names in the margin, and the line after them at the text's edge" begin
   plain, _ = window(SHEET; name="plain.md")
   e, w = window(WIDE)
   shot(w, "wide sheet")
@@ -100,7 +101,7 @@ end
   @test s.right > 0px && isapprox(K.num(r.left + r.width), K.num(e.origin[1] + e.width + s.right), atol=0.5)
   # The expressions have the room that the names had, so the long ones take fewer lines
   @test sum(f -> length(f.lines), s.exprs) < sum(f -> length(f.lines), laid(plain).exprs)
-  # The line %%wide%% takes no room, so the sheet's top is where it was
+  # The sheet's top is where it was
   @test K.item(e, opens(e)).top == K.item(plain, opens(plain)).top
   # The text above and below keeps the page's width
   @test K.item(e, findfirst(==("Text above the sheet."), e.buf.lines)).content isa K.Flow
@@ -189,7 +190,7 @@ end
 
 @testset "a button beside a sheet lets it be wider, and makes it as wide as the page again" begin
   e, w = window(SHEET; name="button.md")
-  i = opens(e)
+  i, was = opens(e), copy(e.buf.lines)
   at(w, over_row(e, 2))
   found = K.wide_table(e)
   @test found !== nothing && found[1].first == i
@@ -203,15 +204,38 @@ end
   below = findfirst(==("Text below the sheet."), e.buf.lines)
   e.buf.caret = e.buf.anchor = (below, 4)
   click(w, wide_button(e))
-  @test e.buf.lines[i] == "%%wide%%" && e.buf.lines[i+1] == "```sheet"
+  @test e.buf.lines[i] == "```sheet wide" && !any(==("%%wide%%"), e.buf.lines)
   @test laid(e).left < 0px
-  @test e.buf.caret == e.buf.anchor == (below + 1, 4)
+  @test e.buf.caret == e.buf.anchor == (below, 4)
   at(w, over_row(e, 2))
   @test K.wide_tip(wide_button(e)) == "Force the sheet to fit the page"
-  # A second click takes the line out, and the sheet is as wide as the text again
+  # A second click takes the word out, and the sheet is as wide as the text again
   click(w, wide_button(e))
-  @test e.buf.lines[i] == "```sheet" && !any(==("%%wide%%"), e.buf.lines)
+  @test e.buf.lines[i] == "```sheet"
   @test laid(e).left == 0px
+  # Each click is one step for ⌘Z
+  K.undo!(e.buf); frame(w); frame(w)
+  @test e.buf.lines[i] == "```sheet wide" && laid(e).left < 0px
+  K.undo!(e.buf); frame(w); frame(w)
+  @test e.buf.lines == was && laid(e).left == 0px
+end
+
+@testset "a line %%wide%% above a sheet, as pages have it from before, makes it as wide" begin
+  e, w = window(WIDE; name="now.md")
+  f, v = window(ABOVE; name="before.md")
+  i = opens(f)
+  @test f.buf.lines[i-1] == "%%wide%%" && laid(f).left == laid(e).left < 0px && laid(f).right == laid(e).right > 0px
+  # The line takes no room in the page
+  @test K.item(f, i).top == K.item(e, opens(e)).top
+  # A click on the button takes the line out, and the next click writes the word
+  at(v, over_row(f, 2))
+  @test K.wide_tip(wide_button(f)) == "Force the sheet to fit the page"
+  click(v, wide_button(f))
+  @test opens(f) == i - 1 && f.buf.lines[i-1] == "```sheet" && laid(f).left == 0px
+  at(v, over_row(f, 2))
+  click(v, wide_button(f))
+  @test opens(f) == i - 1 && f.buf.lines[i-1] == "```sheet wide" && laid(f).left < 0px
+  @test !any(==("%%wide%%"), f.buf.lines)
 end
 
 @testset "a sheet in a column keeps to the column, and has no button" begin
@@ -222,8 +246,7 @@ end
     2
     ```
 
-    %%wide%%
-    ```sheet
+    ```sheet wide
     Height = 120mm
     ```
 

@@ -205,15 +205,13 @@ show: Elevation
 
 Plant wet-hire, cartage, and disposal unit rates load from [plant-rates.csv](plant-rates.csv), paired with the quarry confirmation email in [tip-quote.eml](tip-quote.eml).
 
-%%wide%%
-```load
+```load wide
 from: plant-rates.csv
 ```
 
 *Try it: drag `Clay bulking factor`, `Truck capacity`, or `VENM tip fee` below — or nudge a pad's floor elevation on the map above — to watch loose spoil volume, truck loads, and total quote recalculate live.*
 
-%%wide%%
-```sheet
+```sheet wide
 Soil cut =            hillside_parcel.cut
 Soil fill =           hillside_parcel.fill
 Net bank cut =        max(0m^3, soil cut - soil fill)
@@ -253,8 +251,7 @@ kind: bars
 
 *Hover along either curve to see how raising or lowering a pad's finished floor level trades off bulk excavation against fill import.*
 
-%%wide%%
-```sheet
+```sheet wide
 Upper pad RL = 592.8m to 595.5m
 Upper cut =    hillside_parcel.features.upper_pad.cut_at(upper pad rl)
 Upper fill =   hillside_parcel.features.upper_pad.fill_at(upper pad rl)
@@ -265,8 +262,7 @@ title: Upper pad cut vs fill across finished floor elevation (m³)
 kind: lines
 ```
 
-%%wide%%
-```sheet
+```sheet wide
 Lower pad RL = 591.8m to 594.2m
 Lower cut =    hillside_parcel.features.lower_pad.cut_at(lower pad rl)
 Lower fill =   hillside_parcel.features.lower_pad.fill_at(lower pad rl)
@@ -278,8 +274,7 @@ title: Lower pad cut vs fill across finished floor elevation (m³)
 colours: Lower cut = purple, Lower fill = yellow
 ```
 
-%%wide%%
-```sheet
+```sheet wide
 Fill import rate = 110AUD / m^3
 Compaction rate =  22AUD / m^3
 Upper net cut =    max(0m^3, upper cut - upper fill)
@@ -289,8 +284,7 @@ Upper loads =      ceil(upper loose soil / truck capacity)
 Upper pad cost =   upper cut * excavation rate + upper loads * 265AUD + upper loose soil * venm tip fee + upper net fill * fill import rate + upper fill * compaction rate
 ```
 
-%%wide%%
-```sheet
+```sheet wide
 Lower net cut =    max(0m^3, lower cut - lower fill)
 Lower net fill =   max(0m^3, lower fill - lower cut)
 Lower loose soil = lower net cut * clay bulking factor

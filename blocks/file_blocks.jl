@@ -3,7 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
 @use "../markdown" Kind classify MATTER TOML_MATTER MATH
-@use "../markdown" COMMENT
+@use "../markdown" COMMENT WIDE_SETTING fence_settings
 @use "../code/guard" => Guard
 @use "../base" exports...
 @use "../page/page_extras" exports...
@@ -74,8 +74,8 @@ export DEFINES, PAGES_RUN, SOURCE, defines, page_module_name, run_page!
 # Such a block has a ladder beside it while the mouse is over it, as any block
 # with levels of its own has: see "the levels of a block" in sum_functions.jl.
 
-"The file or the repository that follows the language on the line that opens a code block"
-const SOURCE = r"^\s*(?:`{3,}|~{3,})\s*[^\s`]+[ \t]+((?:\.{1,2}/|~?/|github\.com/)\S+)\s*$"
+"The file or the repository that a word after the language names, on the line that opens a code block. The setting `wide` can be there too."
+const SOURCE = r"^(?:\.{1,2}/|~?/|github\.com/)\S+$"
 
 "True when Ladder itself says what a code block in the language `lang` shows"
 known_lang(lang) = lang in (MATTER, TOML_MATTER, MATH, HEX, BITS, COMMENT, "julia") || haskey(BLOCKS, lang)
@@ -106,8 +106,8 @@ it: a file or a GitHub repository. `text` is the line that opens the block, and
 """
 block_source(text::AbstractString, lang::AbstractString, folder::AbstractString) = begin
   (Base.isidentifier(lang) && !known_lang(lang)) || return nothing
-  m = match(SOURCE, text)
-  m === nothing || return String(m[1])
+  words = [w for (w,) in fence_settings(text) if w != WIDE_SETTING]
+  length(words) == 1 && occursin(SOURCE, words[1]) && return words[1]
   isempty(folder) && return nothing
   # A Julia file comes before a Markdown page with the same name
   k = findfirst(ext -> defines(joinpath(folder, lang * ext), lang), (".jl", ".md"))

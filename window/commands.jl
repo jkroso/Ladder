@@ -9,7 +9,7 @@
 @use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled hide_menu! ishovered cursor toggle_inspector! tabstop
-@use "../markdown" Kind MATH
+@use "../markdown" Kind MATH wide_above
 @use "../blocks/sheet" parts
 @use "../blocks/spreadsheet" letters
 @use "../pasteboard" => Pasteboard
@@ -320,7 +320,7 @@ end
 delete_lines!(e) = begin
   b = e.buf
   s, t = touched(b)
-  picked(b) !== nothing && widened(b, s) && (s -= 1)
+  picked(b) !== nothing && wide_above(b.lines, s) && (s -= 1)
   col = b.caret[2]
   if t < length(b.lines)
     edit!(b, (s, 0), (t + 1, 0), "")

@@ -34,6 +34,7 @@
 # writes a signature as a picture for a page of HTML.
 
 @use "./sketch" Place place figure simplify xml
+@use "../markdown" fence_lang
 @use Dates: Dates, DateTime
 
 "The language of a code block that is a signature"
@@ -192,7 +193,7 @@ sealed(lines) = begin
   for line in lines
     t = lstrip(line)
     if startswith(t, "```")
-      open = open === nothing ? lowercase(strip(t[4:end])) : nothing
+      open = open === nothing ? lowercase(fence_lang(t)) : nothing
     elseif open == SIGNATURE && (n = said("request", strip(t))) !== nothing && !isempty(n)
       return true
     end

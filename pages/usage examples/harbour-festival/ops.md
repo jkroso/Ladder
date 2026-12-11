@@ -58,8 +58,7 @@ sort: Fee_AUD, largest first
 
 *Try it: drag `Space per guest`, `Stall fees revenue`, or `Sponsor grant` to test crowd capacity and net surplus — `main crowd zone`, `perimeter fencing`, and `lighting towers` all flow in automatically.*
 
-%%wide%%
-```sheet
+```sheet wide
 Space per guest = 1.5m^2
 Safe crowd capacity = floor(main crowd zone / space per guest)
 Fencing hire = perimeter fencing * (18AUD / m)

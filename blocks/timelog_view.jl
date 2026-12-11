@@ -47,7 +47,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus with_theme handled draw ui rect popup! close_popup! ishovered cursor redraw_in! placed! TextInput Icon click_starts! click_ends! show_tooltip! hide_tooltip! MouseScroll
 @use "../html" escape
 @use "../html_runtime" wrap_live
-@use "../markdown" words
+@use "../markdown" words fence_lang
 @use "./sheet" parts shown
 @use "./schedule" => Schedules
 @use "./timelog" => Timelogs
@@ -365,7 +365,7 @@ page_people(e) = begin
     while i <= length(lines)
       t = lstrip(lines[i])
       i += 1
-      (startswith(t, "```") && lowercase(strip(t[4:end])) == Contacts.CONTACT) || continue
+      (startswith(t, "```") && lowercase(fence_lang(t)) == Contacts.CONTACT) || continue
       j = something(findnext(l -> startswith(lstrip(l), "```"), lines, i), length(lines) + 1)
       for c in Contacts.contacts(lines[i:j-1])
         name = Contacts.title(c)

@@ -161,11 +161,11 @@ end
 const LAYOUT_AT = Ref{Tuple{px,px,px}}((0px, px(-1e9), px(1e9)))
 
 # The room that the block being laid out may take at the sides of the page's text, set by `page_layout.jl`. It's
-# more than the text's width only for a block with a line `%%wide%%` above it, outside the page's columns.
+# more than the text's width only for a wide block outside the page's columns: see `widened`.
 const WIDE_ROOM = Ref{px}(0px)
 
 """
-True when a block of type `T` with a line `%%wide%%` above it lays itself out
+True when a wide block of type `T`, as `widened` finds it, lays itself out
 in the room beside the page's text, which `WIDE_ROOM` holds. Other blocks are
 made while the text is as wide as that room: see `widen_part`.
 """

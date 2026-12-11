@@ -51,7 +51,7 @@ How to read it:
 - Two new lines that start with `#` at the end of a `changes` block are the user's comment on one line of the diff. The first starts with `# Comment on change 2, line 3:` and has that line of the diff after it. The second has the user's words.
 - A new line that talks to you, like the question above, is a note. Do what it asks, or answer it, and then take the note out of the page.
 - `{==some words==}{>>a comment<<}` is a comment in the margin: Ladder shows the comment as a card beside those words. A new one is a note about those words. Do what it asks, or answer it. Then take out the comment and the four marks, and keep the words.
-- Words between two `%%` marks, or lines between a line of `%%` and another, are hidden in the page. The user can keep notes for themselves there. Read a new one as a note only if it talks to you, and leave the others as they are. A new `%%wide%%` line is not a note: the user made the part under it wider.
+- Words between two `%%` marks, or lines between a line of `%%` and another, are hidden in the page. The user can keep notes for themselves there. Read a new one as a note only if it talks to you, and leave the others as they are. A new `%%wide%%` line is not a note: the user made the part under it wider. The word `wide` on the line that opens a code block says the same for that block.
 - Any other changed text is the user's own wording. Keep it. Do not put your wording back.
 - "The user changed nothing in it" means that the user read the page and has nothing to add. If the page asked for approval, that is approval.
 - If the output ends with "The user selected this text", the user's note or their words in the terminal are about that text.
@@ -113,7 +113,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | Two or more things side by side, like options to compare | A `columns` code block before them. See below. |
 | When each task is done, and what it waits for | A `schedule` code block. See below. |
 | A table | A Markdown table. The user can type in its cells and add rows. |
-| A table or another part that needs more room than the text has, like a diagram, a sheet, a filter or a board | A line `%%wide%%` just above the part's first line. The part takes as much of the window's width as it needs. A sheet puts its names in the left margin. The user can add or take away the line with a button beside the part. It does nothing in a `columns` block or on slides. |
+| A table or another part that needs more room than the text has, like a diagram, a sheet, a filter or a board | For a code block, the word `wide` after the language on the line that opens it, as in ```` ```sheet wide ````. For a table or a picture, a line `%%wide%%` just above its first line. The part takes as much of the window's width as it needs. A sheet puts its names in the left margin. The user can add or take away either with a button beside the part. It does nothing in a `columns` block or on slides. |
 | The rows of a CSV file | `![what it holds](prices.csv)` on a line of its own. The path starts at the page's folder. The user can't type in this table. See below. |
 | A flow, a sequence, states, classes, shares, a mind map, the tables of a database, tasks with dates, a timeline | A `mermaid` code block. See below. |
 | How the parts of a system connect: services, queues, databases, people | A `d2` code block. See below. |

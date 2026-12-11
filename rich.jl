@@ -10,7 +10,7 @@
 @use "./files/pictures" natural
 @use "./html" NOTE
 @use "./markdown" Kind Line Span Cell spans tablecells isdivider MATTER TOML_MATTER MATH only_id
-@use "./markdown" COMMENT
+@use "./markdown" COMMENT WIDE_MARK widened
 @use "./blocks/sheet" sheetcells parts shown
 @use "./blocks/spreadsheet" spreadcells
 @use "./blocks/math" => Maths
@@ -682,11 +682,12 @@ end
 "The lines of a table that are rows of cells"
 tablerows((s, t)) = [s; s+2:t]
 
-"The line just above a table that lets it be wider than the page's text. It's a comment, so it takes no room in the page."
-const WIDE_MARK = "%%wide%%"
-
-"True when the line just above the table that starts on line `first` lets it be wider than the page's text: see `grid`"
-widened(b::Buffer, first::Int) = 2 <= first <= length(b.lines) && strip(b.lines[first-1]) == WIDE_MARK
+"""
+True when the part of the page that starts on line `first` can be wider than
+the page's text: a code block that opens with ```` ```sheet wide ````, say, or
+any part with a line `%%wide%%` just above it. See `grid` for a table.
+"""
+widened(b::Buffer, first::Int) = widened(b.lines, first)
 
 "The cells of the row that `p` is in, when that row is drawn in a grid or a sheet"
 rowcells(b::Buffer, p::Pos) = begin

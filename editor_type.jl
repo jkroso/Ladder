@@ -49,10 +49,10 @@ struct Sheet
   name_w::px                    # how wide the column of names is
   size::px                      # of the text
   # How far its left edge is from the left edge of the page's text. It's less than 0 for a sheet whose names are
-  # in the margin at the left of the text, which a line `%%wide%%` above it lets it be: see `sheetgrid`.
+  # in the margin at the left of the text, as those of a wide sheet are: see `sheetgrid` and `widened`.
   left::px
-  # How far what its rows come to goes past the right edge of the page's text. It's more than 0 for a sheet with a
-  # line `%%wide%%` above it, whose results are in the margin at the right of the text.
+  # How far what its rows come to goes past the right edge of the page's text. It's more than 0 for a
+  # wide sheet, whose results are in the margin at the right of the text.
   right::px
 end
 Sheet(rows, cells, names, exprs, results, heights, name_w, size) = Sheet(rows, cells, names, exprs, results, heights, name_w, size, 0px, 0px)
@@ -63,7 +63,7 @@ struct Live
   node::Any      # a SemanticUI or a GeometricUI
   tall::px
   # How far its left edge is from the left edge of the page's text. It's less than 0 for a part that's wider
-  # than the text, which a line `%%wide%%` above it lets it be, as a table's does: see `widen_part`.
+  # than the text, as a wide table's does: see `widened` and `widen_part`.
   left::px
 end
 Live(node, tall) = Live(node, tall, 0px)

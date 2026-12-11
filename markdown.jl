@@ -12,6 +12,11 @@
 # on lines of its own between a line of $$ and another. Those lines are read
 # as a code block in the language `math`, and so is a ```math code block.
 #
+# Words after the language on the line that opens a code block are settings. The
+# block on the lines under ```sheet wide is a sheet that can be wider than the
+# page's text. A table and a picture have no such line, so a line %%wide%%
+# just above one says the same: see `widened`.
+#
 # A callout is a quote whose first line names a kind of note, as GitHub writes
 # one: `> [!NOTE]`, with the lines of the note under it, each after a `>`. The
 # kinds are note, tip, important, warning and caution, in any case. Words after
@@ -288,6 +293,43 @@ end
 
 "The backticks or tildes that start a line of a fence, and the text after them"
 fence_parts(text) = (m = match(r"^\s*(`+|~+)(.*)$", text); (String(m[1]), String(m[2])))
+
+"The language that `text` names when it's a line that opens a code block: sheet for ```` ```sheet wide ````. It's \"\" for any other line."
+fence_lang(text::AbstractString) = (m = match(FENCE, text); m === nothing ? "" : String(m[2]))
+
+const SETTING = r"\s+((?:\"[^\"]*\"|[^\s\"]|\")+)"   # a word after the language, with the room before it. Words between two " are in one.
+
+"""
+The settings on `text`, a line that opens a code block: the words after its
+language, like `wide` in ```` ```sheet wide ````. Each comes with the columns
+of the line that it takes up, with the room before it. A block that names no
+language has none, since its first word would be its language.
+"""
+fence_settings(text::AbstractString) = begin
+  m = match(FENCE, text)
+  (m === nothing || isempty(m[2])) && return Tuple{String,Int,Int}[]
+  after = SubString(text, ncodeunits(m.match) + 1)
+  map(eachmatch(SETTING, after)) do w
+    from = length(m.match) + length(after, 1, w.offset) - 1
+    (String(w[1]), from, from + length(w.match))
+  end
+end
+
+"The line just above a table, a picture or another part of the page that lets it be wider than the page's text. It's a comment, so it takes no room in the page."
+const WIDE_MARK = "%%wide%%"
+"The setting on the line that opens a code block that says the same: ```` ```sheet wide ````"
+const WIDE_SETTING = "wide"
+
+"True when a line `%%wide%%` is just above line `first` of `lines`"
+wide_above(lines, first::Int) = 2 <= first <= length(lines) && strip(lines[first-1]) == WIDE_MARK
+
+"""
+True when the part of the page that starts on line `first` of `lines` can be
+wider than the page's text: a code block with the setting `wide`, or any part
+with a line `%%wide%%` just above it. A part in a column is as wide as its
+column whatever this says.
+"""
+widened(lines, first::Int) = wide_above(lines, first) || (1 <= first <= length(lines) && any(s -> s[1] == WIDE_SETTING, fence_settings(lines[first])))
 
 "A run of a line's text that is all drawn one way"
 struct Span
@@ -630,4 +672,4 @@ end
 words(lines) = sum(text -> count(_ -> true, eachmatch(r"[\p{L}\p{N}][\p{L}\p{N}'’-]*", text)), lines, init=0)
 
 export Kind, Line, Span, Cell, classify, spans, tablecells, isdivider, words, isdone, front_matter, matter_keys, after_matter, MATTER, TOML_MATTER, MATH, CALLOUTS, callout, opens_callout, wikilink, wikitarget, block_id, only_id
-export COMMENT, opens_comment, closes_comment
+export COMMENT, opens_comment, closes_comment, fence_lang, fence_settings, WIDE_SETTING, WIDE_MARK, wide_above, widened

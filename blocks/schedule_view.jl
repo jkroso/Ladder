@@ -1162,8 +1162,8 @@ block_html(e, v::ScheduleView) = begin
     "<div class=\"ld-sch-days\">$picture</div>\n</div>"
   end
   need!(:schedule)
-  # As wide as the page's text gets, less the card's line of 1px down each side. A schedule with the line %%wide%%
-  # over it is drawn for wider windows too: see `stepped`.
+  # As wide as the page's text gets, less the card's line of 1px down each side. A wide schedule
+  # is drawn for wider windows too: see `stepped`.
   "<div class=\"ld-block ld-schedule\">\n" *
   "<div class=\"ld-block-bar\">$(icon_svg("calendar-event", 14))<span>Starts $(escape(Schedules.long(Schedules.origin(v.data))))</span>" *
   "<span class=\"ld-rule\"></span><span>$(v.data.weekends ? "Every day" : "Weekdays")</span></div>\n" *
