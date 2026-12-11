@@ -54,9 +54,7 @@ end
 
 """
 The box of a to-do item: empty, or filled and ticked when the item is done.
-The tick's icon is as big as the box and draws the tick in its middle. A smaller
-icon would stay at the top left, because UI.jl doesn't move a child 1px or less
-to centre it.
+The tick's icon is as big as the box and draws the tick in its middle.
 """
 todo_box(seg::Seg) = begin
   side = px(round(num(seg.face.size) * 0.82))

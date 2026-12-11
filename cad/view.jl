@@ -1152,8 +1152,7 @@ grip!(v::DesignView, ground) = begin
   r = rect(g)
   gap = 6px
   room = r === nothing ? 10_000px : max(r.width - 2(RING + gap), 0px)
-  # The room on each side is as tall as the row, so the name is in the row's middle as it was without them. A Row
-  # doesn't move a child that's only 1.5px out of its middle.
+  # The room on each side is as tall as the row, so the name is in the row's middle as it was without them
   side(inside...) = Box(width(RING), height(28px), Alignment.Center, justify=Alignment.Center, inside...)
   g.inside = Row(Alignment.Center, child_gap=gap,
     side(),
@@ -1170,8 +1169,7 @@ ribbon(v::DesignView) = begin
   tab(name) = begin
     on = v.tab == name
     live = name == "Sketch"
-    # A tab is as tall as the row's buttons, with room over and under it, so that its middle is theirs. A Row
-    # doesn't move a child that's only 2px shorter than the others into its middle.
+    # A tab is as tall as the row's buttons, with room over and under it, so that its middle is theirs
     press!(v, (:tab, name); act=e -> editing && !live ? nothing : (v.tab = name)) do hovered
       Box(padding(0px, 1px),
         Box(height(26px), padding(11px, 0px), radius(tab_round(v)),

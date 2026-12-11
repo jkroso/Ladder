@@ -511,7 +511,8 @@ sheetseg(seg::Seg, lh::px) = begin
   t = Text(seg.text, size=f.size, family=f.family, subfamily=f.style, color=f.color, wrap=WrapMode.none)
   f.chip || return Box(fixed(seg.w), height(lh), Alignment.Center, t)
   h = f.size * 1.45
-  Box(fixed(seg.w), height(lh), Alignment.Center,
+  # The padding puts the chip in the middle of the line, so its text is level with the text beside it
+  Box(fixed(seg.w), height(lh), padding(0px, (lh - h) / 2),
     Box(fixed(seg.w), height(h), padding(CHIP_X, 0px), radius(h / 2), background(colours.chip), border(1px, :solid, colours.chip_line), t))
 end
 

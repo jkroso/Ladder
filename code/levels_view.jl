@@ -978,7 +978,7 @@ describe(s::Stop) = ladder_colours(editor(s)) do
   # The top row lies on the top bar. The words of the bar would show in the gaps between its tags, so the tags of a
   # level that shows in more than one way lie on the page's colour there.
   many && s.level == n && (tags = (Row(height(tall), Alignment.Center, background(colours.bg), name="Tags", tags...),))
-  # The room before the tags puts them against their rung, as a Row doesn't move what's in it by 1.5px or less
+  # The room before the tags puts them against their rung
   Row(width(grow=grow), height(tall), Alignment.Center, name="Stop", Box(width(grow=grow), height(1px)), tags..., rung)
 end
 
