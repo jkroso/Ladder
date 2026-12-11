@@ -499,6 +499,11 @@ end
 # Where the block meets the lines of another block, an empty line keeps them
 # apart, so a paragraph doesn't join the paragraph above it. Where it leaves
 # two empty lines together, one goes.
+#
+# A line %%wide%% just above a block, which lets it be wider than the page's
+# text, goes to a gap with the block. A block that's dropped in front of a wide
+# one goes in front of that line. A column has its own width, so a block that
+# becomes one loses the line.
 
 """
 A drag of the blocks that are selected as whole blocks, or of the block that
@@ -722,6 +727,13 @@ put_in!(doc::Vector{Moved}, p::Int, chunk) = begin
   doc
 end
 
+"""
+The line `%%wide%%` just above the block that starts on line `i` of `lines`, or
+`i` when there's none: see `widened`. `gs` is the page's groups of columns. A
+line like that at the end of another column isn't the block's.
+"""
+mark_of(lines, gs, i::Int) = i > 1 && strip(lines[i-1]) == WIDE_MARK && column_of(gs, i - 1) == column_of(gs, i) ? i - 1 : i
+
 "Where the line that was line `i` of the page is in `doc`, or nothing when it went"
 place_of(doc::Vector{Moved}, i::Int) = findfirst(x -> x.first == i, doc)
 
@@ -741,14 +753,17 @@ A block that starts a column moves with its column. A block that goes beside
 another takes the blocks under it, when it's a heading, and so does the block
 that it goes beside. Lines that go on past the end of the column that they
 start are several blocks: they move as they are. A group of columns that's
-all in them, with its `columns` block, keeps its columns.
+all in them, with its `columns` block, keeps its columns. The line %%wide%%
+above a block goes with it to a gap, and goes away when the block becomes a column.
 """
 rearranged(lines, ks, gs, s::Int, t::Int, drop::Drop; check=true) = begin
   alone(i) = alone_line(lines, ks, i)
   own = column_of(gs, s)
   own !== nothing && (first(gs[own[1]].spans[own[2]]) != s || t > last(gs[own[1]].spans[own[2]])) && (own = nothing)
-  unit = own !== nothing ? gs[own[1]].spans[own[2]] : drop.side == :gap ? (s:t) : (s:Columns.column_end(ks, s; alone))
+  mark(i) = mark_of(lines, gs, i)
+  unit = own !== nothing ? gs[own[1]].spans[own[2]] : drop.side == :gap ? (mark(s):t) : (s:Columns.column_end(ks, s; alone))
   drop.line in unit && return nothing
+  from = own !== nothing ? unit : mark(s):last(unit)   # the lines that leave their place
   share(gi, k) = k <= length(gs[gi].shares) ? gs[gi].shares[k] : 1.0
   # The shares of the width of the columns of each group that the drop changes, by the group's place in `gs`
   shares = Dict{Int,Vector{Float64}}()
@@ -759,10 +774,10 @@ rearranged(lines, ks, gs, s::Int, t::Int, drop::Drop; check=true) = begin
   doc = Moved[i => lines[i] for i in eachindex(lines)]
   chunk = Moved[i => lines[i] for i in unit]
   own === nothing || deleteat!(wants(own[1]), own[2])
-  take_out!(doc, unit)
+  take_out!(doc, from)
   target, them = nothing, nothing
   if drop.side == :gap
-    p = place_of(doc, drop.line)
+    p = place_of(doc, drop.after ? drop.line : mark(drop.line))
     p === nothing && return nothing
     put_in!(doc, drop.after ? p + 1 : p, chunk)
   elseif (target = column_of(gs, drop.line)) !== nothing
@@ -777,6 +792,7 @@ rearranged(lines, ks, gs, s::Int, t::Int, drop::Drop; check=true) = begin
   else
     them = drop.line:Columns.column_end(ks, drop.line; alone)
     fence = Moved[0 => "```$COLUMN_BLOCK", 0 => "2", 0 => "```"]
+    mark(drop.line) < drop.line && take_out!(doc, mark(drop.line):drop.line-1)
     p = place_of(doc, drop.line)
     if drop.side == :left
       put_in!(doc, p, [fence; Moved[0 => ""]; chunk])
@@ -803,7 +819,7 @@ rearranged(lines, ks, gs, s::Int, t::Int, drop::Drop; check=true) = begin
   want = Vector{Set{Int}}[held.(g.spans) for g in gs]
   moved = held(unit)
   whole(g) = g.first in unit && !isempty(g.spans) && last(last(g.spans)) in unit
-  own === nothing ? foreach(((g, cols),) -> whole(g) || foreach(c -> setdiff!(c, moved), cols), zip(gs, want)) : deleteat!(want[own[1]], own[2])
+  own === nothing ? foreach(((g, cols),) -> whole(g) || foreach(c -> setdiff!(c, held(from)), cols), zip(gs, want)) : deleteat!(want[own[1]], own[2])
   if drop.side == :gap
     c = drop.inner ? column_of(gs, drop.line) : nothing
     c === nothing || union!(want[c[1]][c[2]], moved)

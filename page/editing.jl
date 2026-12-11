@@ -196,11 +196,12 @@ end
 """
 Take away the blocks of the page that are selected as whole blocks. Where
 that would leave two empty lines together, or one at the start or the end of
-the page, one of them goes too.
+the page, one of them goes too. So does a line `%%wide%%` just above them.
 """
 delete_blocks!(e) = begin
   b = e.buf
   s, t = block_selection(b)
+  widened(b, s) && (s -= 1)
   bare(i) = 1 <= i <= length(b.lines) && isempty(strip(b.lines[i]))
   bare(t + 1) && (s == 1 || bare(s - 1)) ? (t += 1) : t == length(b.lines) && bare(s - 1) && (s -= 1)
   if t < length(b.lines)
@@ -864,7 +865,8 @@ of its own, in the order of the page. With none, the part that the caret is on
 as a whole, like a board or a picture, is copied as its lines. A whole block
 pastes in another page as a part of this one: see "a block that's copied
 pastes as a part of its page". Rows of a sheet paste as a sheet: see "rows
-that are copied from a sheet paste as a sheet".
+that are copied from a sheet paste as a sheet". Whole blocks are copied with
+the line `%%wide%%` just above them, so a wide block is still wide where it's pasted.
 """
 copy_selection!(e) = begin
   b = e.buf
@@ -875,6 +877,8 @@ copy_selection!(e) = begin
   isempty(spans) && run !== nothing && push!(spans, ((run[1], 0), line_end(b, run[2])))
   isempty(spans) && return false
   text = join((excerpt(b, s...) for s in sort(spans)), "\n")
+  whole = run === nothing ? block_selection(b) : run
+  whole !== nothing && widened(b, whole[1]) && (text = WIDE_MARK * "\n" * text)
   span = length(spans) == 1 ? only(spans) : nothing
   copied!(e, span, text)
   copied_rows!(e, span, text)
@@ -905,7 +909,7 @@ paste!(e) = begin
     link === nothing || return paste_part!(e, link)
     # Rows that were copied from a sheet go in as a sheet, or join the sheet that the caret is in
     rows = pasted_rows(e, text)
-    rows === nothing || return paste_rows!(e, rows)
+    rows === nothing || return paste_rows!(e, rows.rows; rows.wide)
     # A contact that was copied in the Contacts app goes in as a block of contacts
     list = copied_contacts(e, text)
     isempty(list) || return paste_contacts!(e, list)

@@ -114,15 +114,16 @@ end
 #
 # The rows of a sheet are on the clipboard as their text, like `Width = 3m`,
 # which is what another app gets. Ladder remembers that the text is rows, so
-# a paste in a page makes a sheet of them. In a sheet, the rows join it, and
-# in code they're pasted as their text.
+# a paste in a page makes a sheet of them, as wide as the one that they came
+# from: see `widened`. In a sheet, the rows join it, and in code they're
+# pasted as their text.
 
-"The rows that Ladder last copied from a sheet, and the text that it put on the clipboard for them"
+"The rows that Ladder last copied from a sheet, whether the sheet is wide, and the text that it put on the clipboard for them"
 const COPIED_ROWS = Ref{Any}(nothing)
 
 """
-The rows of a sheet that the selection from `lo` to `hi` of `b` holds, or
-nothing. The selection can go on to the empty lines round the sheet, as it
+The rows of a sheet that the selection from `lo` to `hi` of `b` holds, as
+`(; rows, wide)`, or nothing. `wide` is true when the sheet is a wide one. The selection can go on to the empty lines round the sheet, as it
 does when a drag goes past the last row. Text in one row is only a row when
 the row's name and its expression are both selected.
 """
@@ -136,18 +137,18 @@ rows_selected(b::Buffer, (lo, hi)) = begin
     cs = sheetcells(b.lines[lo[1]])
     (length(cs) == 2 && lo[2] <= cs[1].lo && cs[2].hi <= hi[2]) || return nothing
   end
-  b.lines[max(s + 1, lo[1]):min(t - 1, hi[1])]
+  (rows=b.lines[max(s + 1, lo[1]):min(t - 1, hi[1])], wide=widened(b, s))
 end
 
 "Note what was just copied: `text`, from the selection `span` of the page of `e`. Rows of a sheet are kept, for a paste."
 copied_rows!(e, span, text) = begin
   b = e.buf
-  rows = span === nothing || b.view != :markdown ? nothing : rows_selected(b, span)
-  COPIED_ROWS[] = rows === nothing ? nothing : (text=String(text), rows=rows)
+  found = span === nothing || b.view != :markdown ? nothing : rows_selected(b, span)
+  COPIED_ROWS[] = found === nothing ? nothing : (; text=String(text), found...)
   nothing
 end
 
-"The rows of a sheet to paste at the caret of `e`, when `text` is what Ladder copied from a sheet, or nothing. In code, the rows are pasted as text."
+"The rows of a sheet to paste at the caret of `e`, as `COPIED_ROWS` keeps them, when `text` is what Ladder copied from a sheet, or nothing. In code, the rows are pasted as text."
 pasted_rows(e, text) = begin
   c = COPIED_ROWS[]
   (c !== nothing && c.text == text) || return nothing
@@ -155,7 +156,7 @@ pasted_rows(e, text) = begin
   (b.view == :markdown && !readonly(b) && !b.fixed) || return nothing
   i = b.caret[1]
   incode = kinds(b)[i].kind in (Kind.fence, Kind.code) && !insheet(b, i) && picked(b) === nothing
-  incode ? nothing : c.rows
+  incode ? nothing : c
 end
 
 """
@@ -163,9 +164,10 @@ Put `rows`, which were copied from a sheet, in the page of `e`, and the caret
 at the end of the last one. In a sheet, they take the place of the rows that
 are selected, or of the caret's row when it's empty. Otherwise they go under
 the caret's row, or over it when the caret is at its very start. Anywhere
-else in the page, they're a new sheet, where the Insert menu would put one.
+else in the page, they're a new sheet, where the Insert menu would put one. The
+new sheet is wide when `wide`.
 """
-paste_rows!(e, rows) = begin
+paste_rows!(e, rows; wide=false) = begin
   b = e.buf
   lo, hi = selection(b)
   text = join(rows, "\n")
@@ -175,7 +177,10 @@ paste_rows!(e, rows) = begin
   else
     selecting(b) && type!(e, "")
     at = b.caret[1]
-    insheet(b, at) || return add_block!(e, ["```$SHEET"; rows; "```"], (length(rows) + 1, sheetcells(rows[end])[end].hi))
+    if !insheet(b, at)
+      open = wide ? [WIDE_MARK, "```$SHEET"] : ["```$SHEET"]
+      return add_block!(e, [open; rows; "```"], (length(open) + length(rows), sheetcells(rows[end])[end].hi))
+    end
     if all(isempty, parts(b.lines[at]))
       edit!(b, (at, 0), line_end(b, at), text)
     elseif b.caret[2] <= sheetcells(b.lines[at])[1].lo

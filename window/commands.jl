@@ -316,10 +316,11 @@ follow_lines!(e, caret::Pos, anchor::Pos, by::Int) = begin
   touch!(e)
 end
 
-"Take away each line that the selection touches"
+"Take away each line that the selection touches. A block that the caret is on as a whole goes with a line `%%wide%%` just above it."
 delete_lines!(e) = begin
   b = e.buf
   s, t = touched(b)
+  picked(b) !== nothing && widened(b, s) && (s -= 1)
   col = b.caret[2]
   if t < length(b.lines)
     edit!(b, (s, 0), (t + 1, 0), "")

@@ -384,7 +384,7 @@ A row can use the names of other blocks of the page, the way that it uses the na
 
 So `Tiles = kitchen floor tiles / 0.36m^2` follows the outline that's drawn on the plan.
 
-A sheet with long names or long expressions can be wider than the page, as a table can. Hold the mouse over the sheet, and click the button beside its top right corner. The names of the rows go out into the margin at the left. The line after them is at the left edge of the page's text. What each row comes to goes out into the margin at the right. So the expressions get the whole width of the text. Ladder writes a line `%%wide%%` just above the sheet. Click the button again to make the sheet as wide as the page.
+A sheet with long names or long expressions can be wider than the page, as a table can. Hold the mouse over the sheet, and click the button beside its top right corner. The names of the rows go out into the margin at the left. The line after them is at the left edge of the page's text. What each row comes to goes out into the margin at the right. So the expressions get the whole width of the text. Ladder writes a line `%%wide%%` just above the sheet. Click the button again to make the sheet as wide as the page. A wide sheet stays wide when you drag it, or cut or copy it and paste it.
 
 ## Sums in a line of text
 
