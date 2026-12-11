@@ -1534,7 +1534,7 @@ ontype(e::Editor, ev::Typed) = begin
   picked(e.buf) === nothing || return nothing
   # In code, a bracket or a quote comes with the one that closes it
   each_selection!(() -> pair!(e, c) || type!(e, string(c), typing=true), e)
-  # A code block offers names only just after a character is typed
+  # A list of names shows only just after a character is typed: see `offered`
   typed_here!(e)
   # The ( of a call opens the box of what the function takes, and so does a , or a ; in a call
   c in ('(', ',', ';') && call_typed!(e, c)

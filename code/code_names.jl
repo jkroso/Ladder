@@ -43,7 +43,7 @@ export NAMES_SHOWN, NAME, NO_NAMES, no_names, page_names, scope_names, Syntax, N
        how_made, value_note, CALL_SHOWN, CALL_LINES, Bracket, given_name, next_value!, open_brackets,
        caret_brackets, scope, named_value, method_parts, key_notes, call_lines, method_lines, takes_more,
        takes, caret_part, call_names, calling, call_typed!, call_shown, call_key!, call_pieces, call_fit,
-       callbox, KeptFileNames, kept_file_names, JustTyped, typed_here!, just_typed, NamesState, OpenCall
+       callbox, KeptFileNames, kept_file_names, NamesState, OpenCall
 
 "What a window keeps of the names that its page's code can use, between frames"
 @def mutable struct NamesState
@@ -59,17 +59,6 @@ end
 end
 
 const NAMES_SHOWN = 8                         # the most names in the list
-
-"Where a character was last typed, which the window keeps so that a list of names is offered only just after one is typed"
-@def mutable struct JustTyped
-  at::Union{Nothing,Tuple{String,Int,Pos}} = nothing   # the page, its version after the character, and the caret
-end
-
-"Note that a character was typed at the caret of `e` just now"
-typed_here!(e) = (b = e.buf; state_of(e, JustTyped).at = (b.path, b.version, b.caret); e)
-
-"True when a character was typed at the caret of `e` just now, and the caret and the text are as they were then"
-just_typed(e) = (b = e.buf; state_of(e, JustTyped).at == (b.path, b.version, b.caret))
 const NAME = r"[\p{L}_][\p{L}\p{N}_!]*"       # a name in code
 # The blocks that aren't code, and a block with no language. Blocks with `block_is_code(T)` (ui, check, result) are Julia.
 const NO_NAMES = (MATTER, TOML_MATTER, HEX, BITS, MATH, (l for (l, T) in BLOCKS if !block_is_code(T))..., "")
@@ -142,9 +131,6 @@ them the page's own.
 code_offered(e) = begin
   b = e.buf
   i, col = b.caret
-  # Only just after a character was typed here. The caret can move through code with no list in
-  # its way, and a caret that comes back to where it was has no list either.
-  just_typed(e) || (state_of(e, JustTyped).at = nothing; return nothing)
   line = kinds(b)[i]
   (line.kind == Kind.code && !no_names(line.lang)) || return nothing
   chars = collect(b.lines[i])

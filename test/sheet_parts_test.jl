@@ -108,3 +108,64 @@ end
   typed("hea")
   @test "Heating" in names() && "Heated" in names()
 end
+
+@testset "the list shows only after you type, not when the caret moves" begin
+  fresh!()
+  typed("2 * hea")
+  @test "Heating" in names()
+  col = b.caret[2]
+  # ← and then → back to the same place
+  key(Keys.left); key(Keys.right)
+  @test b.caret == (ROW, col)
+  @test names() === nothing && isempty(K.suggestbox(e))
+  # A selection that comes back to the same place
+  typed("t")
+  @test "Heating" in names()
+  key(Keys.left, Keys.shft); key(Keys.right, Keys.shft)
+  @test b.caret == b.anchor == (ROW, col + 1)
+  @test names() === nothing
+  # ↑ and ↓ move the caret, as no list takes them
+  key(Keys.up)
+  @test b.caret[1] == ROW - 1 && names() === nothing
+  key(Keys.down)
+  @test b.caret[1] == ROW && names() === nothing
+  # After a dot too
+  fresh!()
+  typed("house.")
+  @test names() !== nothing
+  key(Keys.left); key(Keys.right)
+  @test names() === nothing
+  # A character typed where the caret came to shows the list again
+  typed("r")
+  @test names() == ["rooms"]
+end
+
+@testset "no list while the unit after in is typed" begin
+  fresh!()
+  K.edit!(b, (ROW, 0), (ROW, 0), "Mass in stock = 5kg\nMetres = 3m\nLong side = 4m\n")
+  text, row = copy(b.lines), ROW + 3
+  ask(words) = begin
+    b.lines = copy(text)
+    b.version = (K.stamp[] += 1)
+    b.reading = false
+    K.focus(e)
+    b.caret = b.anchor = (row, length(b.lines[row]))
+    frames()
+    typed(words)
+    names()
+  end
+  for words in ("long side in m", "long side in mm", "(long side) in m", "mass in stock / long side in kg/m", "2 * (long side in m")
+    @test (words, ask(words)) == (words, nothing)
+  end
+  # Return makes a new row, and the m stays
+  ask("long side in m")
+  key(Keys.enter)
+  @test endswith(b.lines[row], "long side in m") && b.caret[1] == row + 1
+  # A name is offered before the in, and after the part that the in is for
+  @test "Metres" in ask("m")
+  @test "Metres" in ask("min(long side in mm, m")
+  # ... and a name that has the word in it, as it's typed
+  @test ask("mass in s") == ["Mass in stock"]
+  @test "Metres" in ask("mass in stock + m")
+  @test "Metres" in ask("mass in stock / m")
+end

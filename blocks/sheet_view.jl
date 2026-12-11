@@ -34,7 +34,8 @@ export SPREAD_Y, gridrows, cellnames, spreadgrid, spreadsheet, ring, spreadop!, 
        SpreadBlock, SHEET_GAP, SHEET_X, SHEET_Y, RAISE, RESULT_X, load_sheet_font, drawn,
        exprpieces, chip_w, result_x, sheet_case, sheetgrid, row_top, expr_x, cellflow, cellunder, rowunder,
        place, sheetseg, sheetlines, next_row!, sheet_tab!, erase_row!, isnamechar, offered,
-       suggesting, suggestion, suggest_key!, suggestbox, LinkNotes, Suggesting, enter
+       suggesting, suggestion, suggest_key!, suggestbox, LinkNotes, Suggesting, enter,
+       JustTyped, typed_here!, just_typed
 
 const SPREAD_Y = 5px   # above and below the text of a cell
 
@@ -793,18 +794,51 @@ end
 # one, Return or Tab types the rest of it, and esc hides the list. After a
 # dot, as in house.rooms, the list shows the parts of the value before the dot
 # in place of the names of rows.
+#
+# The list shows only just after you type a character. The caret can move
+# through a sheet with no list in its way. The lists of a code block and of a
+# wiki link are the same. A unit that you type after `in`, as in 3m in cm, has
+# no list, so Return after the m doesn't put a name like Mass in its place.
 
 isnamechar(c::Char) = isletter(c) || isdigit(c) || c == '_'
 
 """
+True when what comes after `text` in an expression is in the unit that an `in`
+asks for, as it is after `load in kN/`. An `in` that's a word of one of
+`names`, like the one of Amount in stock, asks for no unit.
+"""
+in_unit(text::AbstractString, names) = begin
+  asks = collect(eachmatch(r"(?<![\p{L}\p{N}_.])in\s+(?=[\p{L}\p{N}_\s/*^()·⋅°-]*$)", text))
+  isempty(asks) && return false
+  named = uses(text, names)
+  any(asks) do m
+    col = length(text, 1, prevind(text, m.offset))   # a column counts characters, and a match counts bytes
+    !any(((lo, hi, _),) -> lo <= col < hi, named)
+  end
+end
+
+"Where a character was last typed, which the window keeps so that a list of names is offered only just after one is typed"
+@def mutable struct JustTyped
+  at::Union{Nothing,Tuple{String,Int,Pos}} = nothing   # the page, its version after the character, and the caret
+end
+
+"Note that a character was typed at the caret of `e` just now"
+typed_here!(e) = (b = e.buf; state_of(e, JustTyped).at = (b.path, b.version, b.caret); e)
+
+"True when a character was typed at the caret of `e` just now, and the caret and the text are as they were then"
+just_typed(e) = (b = e.buf; state_of(e, JustTyped).at == (b.path, b.version, b.caret))
+
+"""
 The names that the text before the caret could be the start of: the line, the
-column where the name starts, and the names. Nothing when the caret isn't in an
-expression of a sheet, or no name fits. A name fits when it starts with what's
-typed, or when one of its words does.
+column where the name starts, and the names. Nothing when no character was typed
+just now, the caret isn't in an expression of a sheet, or no name fits. A name
+fits when it starts with what's typed, or when one of its words does.
 """
 offered(e) = begin
   b = e.buf
   i, col = b.caret
+  # A caret that comes back to where a character was typed has no list either
+  just_typed(e) || (state_of(e, JustTyped).at = nothing; return nothing)
   selecting(b) && return nothing
   # The sheet of a SolidCraft design's parameters shows the design's own list of names: see cad/view.jl
   design_field_of(e) isa DesignSheet && return nothing
@@ -832,7 +866,7 @@ offered(e) = begin
     typed = String(before[from:end])
     fits(n) = lowercase(n) != typed && (startswith(lowercase(n), typed) || any(w -> startswith(w, typed), split(lowercase(n))))
     found = filter(fits, names)
-    isempty(found) || return (i, c.lo + from - 1, found)
+    isempty(found) || return in_unit(String(before[1:from-1]), names) ? nothing : (i, c.lo + from - 1, found)
     # A whole name is typed already, so its last words aren't the start of another
     any(n -> lowercase(n) == typed, names) && return nothing
   end

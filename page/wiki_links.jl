@@ -131,13 +131,12 @@ end
 """
 The pages that the name being typed in a wiki link could be: the line, the
 column where the name starts, and the names. Nothing when the caret isn't in
-the name of a wiki link just after a character was typed, or no page fits.
+the name of a wiki link, or no page fits.
 """
 wiki_offered(e) = begin
   b = e.buf
   i, col = b.caret
   key = (b.path, b.version, b.caret)
-  just_typed(e) || return nothing
   s = state_of(e, WikiOffer)
   kept = s.offered
   kept !== nothing && kept[1] == key && return kept[2]
