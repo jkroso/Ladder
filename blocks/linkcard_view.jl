@@ -83,7 +83,7 @@ True when Ladder can ask the web for what a card shows: the page isn't an
 email, and its window is on the screen. A window that a test makes isn't, so a
 test asks the web for nothing, unless it put its own function in place of `curl`.
 """
-online(e) = !Eml.isemail(e.buf.path) && (Cards.getter[] !== Cards.curl || (w = window_of(e); w !== nothing && !isempty(w.glfw)))
+online(e) = !Eml.isemail(e.buf.path) && (Cards.getter[] !== Cards.curl || on_screen(e))
 
 "The key, for an Image, of the picture at the web address `url`, or \"\" while Ladder has none. It asks for the next frame while the picture is on its way."
 card_picture(e, url) = begin

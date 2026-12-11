@@ -31,7 +31,7 @@ export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, 
        ignore_item, changed_in_git, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
        page_note, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
-       on_screen, whole_picture, MEDIA_CACHE, media_dir, tilde, title, held, not_pictures,
+       on_screen, behind_of, whole_picture, MEDIA_CACHE, media_dir, tilde, title, held, not_pictures,
        picture_key, SETTINGS_FILE, settings_file, BROWSER_FOLDER, browser_folder, path_of, HOME,
        home_folder, go_home!, KEY_KEEPER, PAGE_GETTER, TRUE_PATHS, truepath, PASSING, show_beside!
 
@@ -381,8 +381,21 @@ it. `ignored` is what you ignore, for a caller that asks of many paths.
 """
 left_out(path, ignored=Folders.ignored()) = ishidden(path) || Folders.isignored(path, ignored)
 
-"True in a window that's on the screen. A window that a test makes isn't."
-on_screen(node) = (w = window_of(node); w !== nothing && !isempty(w.glfw))
+"The editor of the window that `ui`, what another window shows, is a page behind of, or nothing: see `Behind` in editor_type.jl"
+behind_of(ui) = nothing
+
+"""
+True in a window that's on the screen, and on a page behind one, which an
+agent works on while the window shows another tab. A window that a test makes
+isn't on the screen.
+"""
+on_screen(node) = begin
+  w = window_of(node)
+  w === nothing && return false
+  isempty(w.glfw) || return true
+  of = behind_of(w.ui)
+  of !== nothing && on_screen(of)
+end
 
 "True when `file` holds a picture that Ladder can draw"
 whole_picture(file) = try image_aspect(file) > 0 catch; false end

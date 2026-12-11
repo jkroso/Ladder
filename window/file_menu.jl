@@ -395,6 +395,7 @@ The links to it in the pages of its project change to match, unless `links`
 is false. See "links that follow a rename".
 """
 move!(e, old, new; links=true) = begin
+  bring_all_back!(e, inside=old)   # a page that an agent works on behind the window goes there again under its new name
   found = links && ispath(old) ? links_into(e, old, new) : nothing
   if ispath(old)
     try

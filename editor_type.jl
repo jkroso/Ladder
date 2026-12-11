@@ -27,7 +27,7 @@
 export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
        ToolButton, TableButton, Mode, Levels, Stop, Way, JuliaCode, Title, CheckCount, ReadOnly, SendButton, WaitDot,
        Paragraph, Heading, List, Quote, CodeBlock, Table, Rule, LiveBlock, SheetBlock, Trouble, Block,
-       FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, button, FileView,
+       FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, Behind, button, FileView,
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
        GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, Rect, TranscriptButton,
        FileCheck, DesignSheet, FolderPage, SourceChooser, SearchView, SearchChoice, ChoiceMenu, ChoiceRow,
@@ -504,6 +504,21 @@ item(e, i::Int) = begin
   end
   items[lo]
 end
+
+"""
+What ties the editor of a page behind a window to that window. It's the page
+of a tab that the window doesn't show now, which the tab's agent works on: see
+window/page_behind.jl.
+"""
+@def mutable struct Behind
+  of::Union{Nothing,Editor} = nothing   # the window's editor
+  version::Int = -1                     # the version of the page's text when it went behind
+  needed::Float64 = time()              # when its agent last worked
+  drawn::Float64 = 0.0                  # when its last frame was drawn, or 0 before its first
+end
+
+"The editor of the window that `e` is a page behind of, or nothing for a window's own editor"
+behind_of(e::Editor) = (b = get(e.nodes, Behind, nothing); b === nothing ? nothing : b.of)
 
 "The editor of the page that shows the part of a page that `e` edits, or nothing when `e` is the window's own"
 hosted(e) = ties(e).host

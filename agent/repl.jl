@@ -2,7 +2,7 @@
 #
 # An agent that works beside a page, in agent mode, has a tool called `julia`.
 # The tool runs code in Ladder itself, so the agent can ask the thing that
-# the window shows what it is, and change it while you watch: see
+# its page shows what it is, and change it while you watch: see
 # for_agents.jl. Each session has a module of its own. A name that the agent
 # gives a value keeps it for the session, so the agent can hold a long list
 # by a name and never read it.
@@ -43,11 +43,12 @@ const MOST_EVER = 60_000                 # and the most that it can ask for
 """
 The Julia code of one session of an agent: the module that it runs in, its
 sandbox, and the socket that the agent's program reaches it by. `shown` gives
-the thing that the window shows now, `look` saves a picture of the window and
+the thing that the agent's page shows now, `look` saves a picture of that page and
 gives its path, and `ask` asks you whether the code may do what the sandbox
 stopped: it's given the action and the code, and gives true or false when
-you've said. `shown` and `look` are called on the main thread. `ask` is
-called on the code's thread, and waits there.
+you've said. `ready` is called before each piece of code, and brings the page
+up to date. `shown` is called on the main thread. The others are called on
+the code's thread, and can wait there.
 """
 mutable struct Repl
   name::String                   # the agent's name
@@ -65,6 +66,7 @@ mutable struct Repl
   code::String                   # the code that runs now
   runs::Int                      # how many pieces have run
   guided::Set{Any}               # the kinds of thing that the agent was told of: see `guide_once!` in agent/session.jl
+  ready::Any                     # what brings the agent's page up to date before a piece of code runs
 end
 
 """
@@ -86,9 +88,9 @@ end
 
 Repl(name::AbstractString, dir::AbstractString; shown=() -> nothing, look=nothing, ask=(action, code) -> false) = begin
   m = Module(:Agent)
-  r = Repl(String(name), String(dir), m, nothing, shown, look, ask, Set{String}(), "", nothing, Any[], ReentrantLock(), "", 0, Set{Any}())
+  r = Repl(String(name), String(dir), m, nothing, shown, look, ask, Set{String}(), "", nothing, Any[], ReentrantLock(), "", 0, Set{Any}(), () -> nothing)
   r.context = Guard.Context(Guard.Site("the code of $name", String(dir), Asker(r)), m, Module[Offer])
-  # What every session's code has, whatever the window shows
+  # What every session's code has, whatever its page shows
   for (name, f) in (:guide => Offer.guide, :status => Offer.status, :look => Offer.look, :print => Offer.say, :println => Offer.sayln)
     Core.eval(m, Expr(:(=), name, f))
   end
@@ -156,6 +158,7 @@ run_code(r::Repl, code::AbstractString; most::Integer=MOST) = lock(r.lock) do
   try
     wrong = syntax_problem(code)
     wrong === nothing || error(wrong)
+    r.ready()
     offer!(r, Offer.on_main(r.shown))
     value = Base.ScopedValues.with(Offer.OUT => out, Offer.LOOK => r.look) do
       Guard.run_code(r.context, code, "julia")
@@ -174,7 +177,7 @@ end
 "What the agent is told of the tool, by its program"
 const TOOL = JSON.Object(
   "name" => "julia",
-  "description" => "Run Julia code inside Ladder, the app whose window the user looks at. The code runs in a module that is yours for this session, so a name that you give a value keeps it for later calls. `shown` is the thing that the window shows now. `guide(shown)` says what it is and lists the functions that read it and change it. `status(shown)` says what it shows now. `look()` saves a picture of the window and gives the PNG file's path, for you to read. The answer is what the code printed and what its last expression comes to, cut short when long: give a big value a name, and look at the part that you need. The code runs in a sandbox, and Ladder asks the user before a step that could harm.",
+  "description" => "Run Julia code inside Ladder, the app whose window the user looks at. The code runs in a module that is yours for this session, so a name that you give a value keeps it for later calls. `shown` is the thing that your own page in that window shows now, while the user looks at another tab too. `guide(shown)` says what it is and lists the functions that read it and change it. `status(shown)` says what it shows now. `look()` saves a picture of your page and gives the PNG file's path, for you to read. The answer is what the code printed and what its last expression comes to, cut short when long: give a big value a name, and look at the part that you need. The code runs in a sandbox, and Ladder asks the user before a step that could harm.",
   "inputSchema" => JSON.Object(
     "type" => "object",
     "properties" => JSON.Object(

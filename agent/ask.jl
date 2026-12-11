@@ -67,7 +67,7 @@ export start_agent, asking_words, request_words, agent_step, agent_text, ToChang
        box_label, labelled_requests, mark_labels, box_shows, close_tip!, close_words, labelled_box,
        typing_ask, close_ask!, hides_on_close, hide_ask!, reopen_ask!, open_about!, drop_request!, ask_agent!,
        agent_free, ask_queue, asks_ended, queued_label, label_words, queue_ask!, queue_tick!,
-       ASK_ALLOWS, BRIEF_ASKS, asks_session, ask_session!, close_asks!, ask_in!, session_ask_tick!,
+       ASK_ALLOWS, BRIEF_ASKS, asks_session, ask_session!, asked_page, close_asks!, ask_in!, session_ask_tick!,
        quoted_lines, on_page_lines, thing_told, ask_sharer!, hand_change!, sharer_tick!, asked_label,
        working_agents, stop_agent!, stop_agents!, AskedAbout, same_things, follow_up!, talk_words, card!,
        ANSWER_WIDE, ANSWER_LINE, ANSWER_BACK, ANSWER_BUTTON, ANSWER_BUTTONS, answer_lines, answer_place,
@@ -1429,6 +1429,7 @@ agent_free(e; command=true) = (command && agent_command(e); nothing)
   queue::Vector{Tuple{AskedChange,Function}} = Tuple{AskedChange,Function}[]   # the requests that wait, the next first: see `ask_queue`
   ended::Vector{AskedChange} = AskedChange[]                                   # the requests that ended while others waited
   session::Union{Nothing,AgentSession} = nothing                               # the session that the requests share: see `ask_session!`
+  page::String = ""                                                            # the path of the page that showed when you made the request that the agent works on
   # The questions and answers that go with the next question: `places`, the things that they are about, and `talk`,
   # each question with its answer. They go once: see `follow_up!`.
   follow_up::Union{Nothing,NamedTuple} = nothing
@@ -1456,6 +1457,10 @@ words, which you can change while the request waits.
 queue_ask!(e, words, places, start::Function) = begin
   t = code_picker(e)
   q = ask_queue(e)
+  # The request is about the page that shows now, whatever tab shows while the agent works on it
+  path = top_editor(e).buf.path
+  go = start
+  start = said -> (state_of(top_editor(e), AsksState).page = path; go(said))
   if (t.asked === nothing || t.asked.ended > 0) && isempty(q)
     # The label of the request before stays as long as it would have
     t.asked === nothing || (push!(asks_ended(e), t.asked); t.asked = nothing)
@@ -1514,8 +1519,9 @@ asks_session(e) = AGENT_COMMAND[] === nothing && haskey(ACP_OPTIONS, agent_kind(
 The session that works on the requests of Ask Agent in the window of `e`,
 with its program running. The agent works in the folder `dir`. A request for
 another folder, or after you chose another agent, ends the session and
-starts a new one. In the agent's Julia code, `shown` is what the window
-shows.
+starts a new one. In the agent's Julia code, `shown` is what the page
+shows that the request is about, and `look()` is a picture of that page, while
+the window shows another tab too.
 """
 ask_session!(e, dir) = begin
   e = top_editor(e)
@@ -1524,12 +1530,19 @@ ask_session!(e, dir) = begin
   if !(s isa AgentSession && s.agent == agent && s.dir == dir)
     s isa AgentSession && close!(s)
     s = state_of(e, AsksState).session = AgentSession(agent=agent, dir=dir, model=chosen_model(agent), brief=BRIEF_ASKS)
-    r = repl!(s)
-    r.shown = () -> agent_shown(e)
-    r.look = () -> window_picture(e)
+    works_on!(s, () -> (path = state_of(e, AsksState).page; isempty(path) ? e : page_editor(e, path)))
   end
   running(s) || start!(s, session_command(s))
   s
+end
+
+"""
+The path of the page that the request that a session works on now is about,
+and that session, or nothing while no session works on a request.
+"""
+asked_page(e) = begin
+  asks = state_of(e, AsksState)
+  asks.session !== nothing && asks.session.busy ? (asks.page, asks.session) : nothing
 end
 
 "End the session of the requests of Ask Agent in the window of `e`: the window has closed"

@@ -25,6 +25,7 @@
 @use Base64: base64encode
 @use "../base" exports...
 @use "../files/webpage_view" html_shown html_part
+@use "../blocks/calc_async" calcs_run
 @use "./kinds" exports...
 @use "../markdown" Kind
 @use "github.com/jkroso/URI.jl/FS" => FS
@@ -36,8 +37,8 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
        tool_words, tool_icon, ACP_COMMAND, AcpTalk, ACP_OPTIONS, speaks_acp, by_turns, acp_call!, acp_reply!,
        acp_start!, acp_session!, acp_model!, acp_ready!, acp_failed!, acp_prompt!, acp_message, acp_stop!,
        acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!, has_code,
-       agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture,
-       wait_for_frame!, look_starting!, look_drawn!, close_looks!, code_asks!,
+       agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, page_picture, works_on!,
+       wait_for_frame!, look_starting!, look_drawn!, look_waits, close_looks!, code_asks!,
        release_code!, code_config, code_servers, code_step, code_tool, guide_once!, BRIEF_CODE, BRIEF_SHOWN,
        TURN_COMMAND, TOOL_NAMES, turn_command, turn_options, fault_line, turn_ended!, more_words!, end_words!,
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
@@ -1215,11 +1216,24 @@ end
 Offer.WAKE_MAIN[] = () -> (MiniFB.looping[] && GLFW.PostEmptyEvent(); nothing)
 Offer.LOOKS[] = () -> agent_looks()
 
-"Make the window that the pane `p` is in the one that the code of the session `s` works with: `shown` is what its page shows, and `look()` is its picture"
-beside!(s::AgentSession, p) = begin
+"""
+Tie the session `s` to the tab of its pane `p`. In the agent's Julia code,
+`shown` is what the page of that tab shows, and `look()` is a picture of that
+page, whatever tab the window shows: see window/page_behind.jl. A session's
+file shows only the talk, so its agent has nothing as `shown`.
+"""
+beside!(s::AgentSession, p) = works_on!(s, () -> tab_editor(p), e -> on_page(p) ? nothing : agent_shown(e))
+
+"""
+Give the Julia code of the session `s` the page of the editor that `find`
+gives each time it's asked, or no page when `find` gives nothing. `shows`
+gives the thing that such an editor's page shows.
+"""
+works_on!(s::AgentSession, find, shows=agent_shown) = begin
   r = repl!(s)
-  r.shown = () -> on_page(p) ? nothing : agent_shown(editor(p))
-  r.look = () -> window_picture(on_main(() -> editor(p)))
+  r.ready = () -> page_ready(find)
+  r.shown = () -> (e = find(); e === nothing ? nothing : shows(e))
+  r.look = () -> page_picture(find)
   s
 end
 
@@ -1269,8 +1283,11 @@ look_drawn!(e) = begin
   nothing
 end
 
-"Wake any `look()` waiting on `e` when its window closes"
-close_looks!(e) = begin
+"True while a `look()` waits for a frame of `e`"
+look_waits(e) = @lock LOOK_LOCK haskey(LOOK_WAITERS, e)
+
+"Wake any `look()` waiting on `e` when its window closes, or with `why` as :moved, when its page goes back to the window that it was behind"
+close_looks!(e, why::Symbol=:closed) = begin
   ready = Channel{Symbol}[]
   @lock LOOK_LOCK begin
     list = pop!(LOOK_WAITERS, e, nothing)
@@ -1279,7 +1296,7 @@ close_looks!(e) = begin
     end
   end
   for ch in ready
-    isready(ch) || put!(ch, :closed)
+    isready(ch) || put!(ch, why)
   end
   nothing
 end
@@ -1302,9 +1319,20 @@ paint_window(ctx, size, w) = begin
   end
 end
 
+"""
+The name of the file that keeps the picture of the window `w` for an agent.
+Each window has one. A page behind a window gets a new window each time that
+it goes there, so its file has the name of the window that it's behind, and
+its own path.
+"""
+picture_name(w) = begin
+  of = w.ui isa Editor ? behind_of(w.ui) : nothing
+  of === nothing ? "window-$(objectid(w) % 100000).png" : "window-$(objectid(window_of(of)) % 100000)-$(hash(w.ui.buf.path) % 100000).png"
+end
+
 "Save what the window `w` last laid out as a PNG for an agent, and give the file's path"
 paint_window_png(w) = begin
-  path = joinpath(mkpath(agent_looks()), "window-$(objectid(w) % 100000).png")
+  path = joinpath(mkpath(agent_looks()), picture_name(w))
   k = min(2.0, LOOK_MOST / max(num(w.size[1]), num(w.size[2]), 1))
   save_png(path, w.size; scale=(k, k)) do ctx, size
     paint_window(ctx, size, w)
@@ -1317,6 +1345,10 @@ Wait for the next frame of the window of `e` to run on thread 1's main task
 (where JavaScriptCore may run for HTML pages), and give the window's root
 editor. If `before` is given, it runs on the main thread right before the frame
 is requested. On thread 1's main task, runs `before` and `frame(w)` directly.
+
+A page behind a window has no frames of its own: the window draws it in its
+own next frame, so that window is asked for one. When the page goes back to
+its window meanwhile, this waits for that window's next frame instead.
 """
 wait_for_frame!(e; before=nothing) = begin
   if Threads.threadid() == 1 && JSC.athome()
@@ -1327,20 +1359,26 @@ wait_for_frame!(e; before=nothing) = begin
     return w.ui
   end
   ch = Channel{Symbol}(1)
+  of = nothing   # the editor of the window that the page is behind, noted now, as the page lets go of it when it goes back
   root = on_main() do
     w = window_of(e)
-    w === nothing && return nothing
+    (w === nothing || w.ui isa Editor && haskey(w.ui.nodes, :closed)) && return nothing
     r = w.ui
     before === nothing || before(w)
     @lock LOOK_LOCK push!(get!(() -> Tuple{Channel{Symbol}, Ref{Symbol}}[], LOOK_WAITERS, r), (ch, Ref(:waiting)))
     stale!(w)
     redraw_in!(r, 0)
+    r isa Editor && (of = behind_of(r))
+    if of !== nothing && window_of(of) !== nothing
+      stale!(window_of(of))
+      redraw_in!(of, 0)
+    end
     r
   end
   root === nothing && error("The session's window is closed.")
   Offer.wake_main!()
-  try
-    take!(ch) == :closed && error("The session's window is closed.")
+  said = try
+    take!(ch)
   finally
     @lock LOOK_LOCK begin
       list = get(LOOK_WAITERS, root, nothing)
@@ -1350,7 +1388,72 @@ wait_for_frame!(e; before=nothing) = begin
       end
     end
   end
+  said == :closed && error("The session's window is closed.")
+  said == :moved && return wait_for_frame!(something(of, e); before)
   root
+end
+
+const SETTLE_MOST = 1.5   # seconds that a picture of a page behind a window waits for the page to stop changing
+
+"""
+Draw the page of `h`, which is behind a window, until it stops changing, and
+give the editor that has the page then. The page of a tab that shows is drawn
+as it changes, so its sums have run and its pictures have come before an agent looks. A
+page behind draws only when it's asked to. So this draws it again while a sum
+of it runs, or while it asks for another frame, for no more than `SETTLE_MOST` seconds.
+It draws at least two frames, as some parts know their place only from the frame before,
+like a design's toolbar, which leaves room for the top bar's buttons.
+"""
+settle_page!(h) = begin
+  from, frames = time(), 0
+  while true
+    version = on_main(() -> h.buf.version)
+    root = wait_for_frame!(h)
+    root === h || return root
+    frames += 1
+    again = on_main() do
+      w = window_of(h)
+      w !== nothing && (h.buf.version != version || calcs_run(h) || 0 < w.wake <= 0.3)
+    end
+    frames < 2 || again && time() - from < SETTLE_MOST || return root
+    sleep(0.03)
+  end
+end
+
+"""
+Before a piece of an agent's code runs: bring the page that `find` gives up to
+date, when it's behind a window. The agent can have changed its file since its
+last frame, and `shown` is made from the blocks that the page has then.
+"""
+page_ready(find) = begin
+  h = on_main(find)
+  (h === nothing || behind_of(h) === nothing) && return nothing
+  drawn, version = on_main(() -> (state_of(h, Behind).drawn, h.buf.version))
+  root = wait_for_frame!(h)
+  root === h && (drawn == 0 || on_main(() -> h.buf.version) != version) && settle_page!(h)
+  nothing
+end
+
+"""
+Save a picture of the page of the editor that `find` gives, for an agent to
+read, and give the PNG file's path. You can go to another tab while this waits
+for a frame. Then it asks `find` again, so the picture is always of the page
+that the agent works on.
+"""
+page_picture(find) = begin
+  for _ in 1:8
+    e = on_main(find)
+    e === nothing && error("The page of this session doesn't show now, so there's nothing to take a picture of.")
+    root = behind_of(e) === nothing ? wait_for_frame!(e) : settle_page!(e)
+    path = on_main() do
+      find() === root || return nothing
+      w = window_of(root)
+      w === nothing && error("The session's window is closed.")
+      paint_window_png(w)
+    end
+    path === nothing || return path
+  end
+  error("The window went from tab to tab while the picture was taken. Try again.")
 end
 
 """
@@ -1438,10 +1541,10 @@ guide_once!(s::AgentSession, e) = begin
 end
 
 "What every session whose agent has the tool is told of it"
-const BRIEF_CODE = "You have a tool named julia, from the tool server named ladder, which runs Julia code inside Ladder, in a module that is yours for this session: a name that you give a value keeps it, so hold a long result by a name and look only at the part that you need. `look()` saves a picture of the user's window and gives the PNG file's path, which you can read to see what the user sees. The code runs in a sandbox, and Ladder asks the user before a step that could harm, like changing a file. Do your sums with this tool, and not with another language in a shell. When you write a number in a page or in your answer, and a computation uses it or gives it, make it a real number and not text: a `Number` that the page's code holds by a name, so that each sum that uses it follows it. Which part of the page holds it is yours to choose. A number that no computation uses can be text."
+const BRIEF_CODE = "You have a tool named julia, from the tool server named ladder, which runs Julia code inside Ladder, in a module that is yours for this session: a name that you give a value keeps it, so hold a long result by a name and look only at the part that you need. `look()` saves a picture of the page that this conversation is about and gives the PNG file's path, which you can read to see what the user sees there. The code runs in a sandbox, and Ladder asks the user before a step that could harm, like changing a file. Do your sums with this tool, and not with another language in a shell. When you write a number in a page or in your answer, and a computation uses it or gives it, make it a real number and not text: a `Number` that the page's code holds by a name, so that each sum that uses it follows it. Which part of the page holds it is yours to choose. A number that no computation uses can be text."
 
 "What a session beside a page is told of the thing that the page shows, after `BRIEF_CODE`"
-const BRIEF_SHOWN = "In that code, `shown` is the thing that the user's window shows now, `guide(shown)` says what it is and lists the functions that read it and change it, and `status(shown)` says what it shows now. When the window shows something that isn't text, like a 3D design, the <ladder> block says what it shows now, and the first message with a thing of that kind also has a block between <ladder-guide> and </ladder-guide>: what the thing is, and its functions. A page of text can hold such things too, like a 3D design that a `view` block shows: `shown` is then the page, `parts(shown)` gives those parts, and the <ladder> block lists them. Change such a thing only with the julia tool, and never by reading or changing its file: Ladder holds the thing in memory, with changes that the file doesn't have, and the user watches it change."
+const BRIEF_SHOWN = "In that code, `shown` is the thing that the page that this conversation is about shows now, `guide(shown)` says what it is and lists the functions that read it and change it, and `status(shown)` says what it shows now. The page is a tab of the user's window, and the user can look at another tab while you work. `shown` and `look()` are still of your own page then, and your changes go into it. When the page shows something that isn't text, like a 3D design, the <ladder> block says what it shows now, and the first message with a thing of that kind also has a block between <ladder-guide> and </ladder-guide>: what the thing is, and its functions. A page of text can hold such things too, like a 3D design that a `view` block shows: `shown` is then the page, `parts(shown)` gives those parts, and the <ladder> block lists them. Change such a thing only with the julia tool, and never by reading or changing its file: Ladder holds the thing in memory, with changes that the file doesn't have, and the user watches it change."
 
 # --- an agent that works by turns ---
 #

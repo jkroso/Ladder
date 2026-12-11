@@ -2,13 +2,14 @@
 # agent to work with.
 #
 # An agent that works beside a page has a tool that runs Julia code inside
-# Ladder: see repl.jl. In that code, `shown` is the thing that the window shows
-# now, like the editor of a SolidCraft design. An agent can't know every kind of
+# Ladder: see repl.jl. In that code, `shown` is the thing that the agent's page
+# shows now, like the editor of a SolidCraft design. The page is that of the
+# agent's own tab, also while you look at another tab. An agent can't know every kind of
 # thing that Ladder shows, so it asks the thing itself:
 #
 #     guide(shown)     # what it is, and the functions that read it and change it
 #     status(shown)    # what it shows now: what's selected, what isn't saved
-#     look()           # a picture of the window, as a PNG file's path
+#     look()           # a picture of the page, as a PNG file's path
 #
 # A kind of thing answers with three methods, in a file of its own that holds
 # only what agents may call:
@@ -143,7 +144,7 @@ end
 "What the code that runs now prints with `print` and `println`. repl.jl gives each run its own."
 const OUT = Base.ScopedValues.ScopedValue{Any}(nothing)
 
-"What saves a picture of the window that the code's session is in, and gives the file's path. repl.jl gives each run its session's."
+"What saves a picture of the page that the code's session is about, and gives the file's path. repl.jl gives each run its session's."
 const LOOK = Base.ScopedValues.ScopedValue{Any}(nothing)
 
 "Print `xs` for the agent to read, with what the code comes to"
@@ -151,12 +152,12 @@ say(xs...) = (io = OUT[]; io === nothing || print(io, xs...); nothing)
 sayln(xs...) = say(xs..., '\n')
 
 """
-Save a picture of the window as it is now, and give the path of the PNG
-file. An agent reads the file to see what the user sees.
+Save a picture of the agent's page as it is now, and give the path of the PNG
+file. An agent reads the file to see what the user sees there.
 """
 look() = begin
   f = LOOK[]
-  f === nothing && error("No window shows beside this session, so there's nothing to take a picture of.")
+  f === nothing && error("No page shows beside this session, so there's nothing to take a picture of.")
   f()
 end
 

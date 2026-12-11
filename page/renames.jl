@@ -348,6 +348,7 @@ If the file that was showing went, the tab under its tab shows, or with no
 other tab open, the next file in the sidebar.
 """
 trash!(e, path) = begin
+  bring_all_back!(e, inside=path)   # what an agent works on behind the window goes to the Trash as it is
   gone = paths_inside(e.buffers, path)
   foreach(p -> dirty(e.buffers[p]) && save!(e.buffers[p]), gone)
   ispath(path) && !trasher[](path) && return

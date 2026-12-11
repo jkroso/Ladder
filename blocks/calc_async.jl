@@ -6,9 +6,10 @@
 @use "github.com/jkroso/UI.jl" window_of redraw_in!
 @use "../shared" STARTUP_WAKE
 @use "../editor_type" hosted
+@use "../folder_page" on_screen
 @use "../buffer" RUN_WAIT
 
-export CALC_ASYNC, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, wait_calcs!, safe_same
+export CALC_ASYNC, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, calcs_run, wait_calcs!, safe_same
 
 """
 Whether page calculations run asynchronously on a worker thread.
@@ -28,8 +29,7 @@ wake_ui!() = (f = STARTUP_WAKE[]; f == C_NULL || ccall(f, Cvoid, ()); nothing)
 async_calc(e) = begin
   mode = CALC_ASYNC[]
   mode isa Bool && return mode && Threads.nthreads(:default) >= 1
-  Threads.nthreads(:default) >= 1 && isfinite(RUN_WAIT[]) && hosted(e) === nothing &&
-    (w = window_of(e); w !== nothing && !isempty(w.glfw))
+  Threads.nthreads(:default) >= 1 && isfinite(RUN_WAIT[]) && hosted(e) === nothing && on_screen(e)
 end
 
 "Per-calculation coalescing slot: rapid edits replace queued work and drop intermediate results."
@@ -66,6 +66,9 @@ end
 
 "True while `slot` has a background calculation running or queued."
 calc_busy(slot::CalcSlot) = lock(slot.lock) do; slot.running || slot.dirty end
+
+"True while a calculation of the page of `e` runs on a worker thread, or waits to run"
+calcs_run(e) = (slots = get(e.nodes, :calc_slots, nothing); slots !== nothing && any(calc_busy, slots))
 
 """
 Run `run_fn()` for `key` on `slot`.

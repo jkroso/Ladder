@@ -1,9 +1,8 @@
 # The app's windows: the editor of each, the file or the folder that it opens, closing a file, what the whole window shows, and more windows
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll Screen
+@use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use GLFW
-@use GeometryBasics: Vec2
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../blocks/sheet" shown
@@ -65,6 +64,7 @@
 @use "../page/renames" exports...
 @use "./bar_row" exports...
 @use "./tabs" exports...
+@use "./page_behind" exports...
 @use "../page/transclusion" exports...
 @use "./startup_page" exports...
 @use "./palette" exports...
@@ -517,10 +517,11 @@ open!(e, path; record=true) = begin
   # A page from a web server that isn't here yet is asked for, and shows when it has come
   isremote(path) && !haskey(e.buffers, path) && return get_page!(e, path; record)
   Sys.iswindows() && path isa AbstractString && !isremote(path) && occursin('/', path) && (path = replace(path, '/' => '\\'))
+  # An agent that works on a page behind the window can open another: the window shows that one
+  of = behind_of(e)
+  of === nothing || return open!(of, path; record)
   leave_page!(e, path; record)
-  e.buf = get!(e.buffers, path) do
-    isfile(path) ? (in_browser(path) ? web_buffer(path) : load(path)) : isdir(path) ? Buffer(path=path, view=:file) : Buffer(path=path)
-  end
+  e.buf = page_buffer(e, path)
   add_tab!(e)   # the file stays open as a tab in the sidebar until ⌘W closes it
   no_new_tab!(e)   # a file that shows in a new tab takes the tab's place
   keep_recent!(e, path)
@@ -541,9 +542,12 @@ end
 """
 Get the window ready to show the page at `path`, or no page when `path` is "".
 The page that leaves keeps what its blocks hold and where it was scrolled to.
-It goes on the list that `go_back!` reads, unless `record` is false.
+It goes on the list that `go_back!` reads, unless `record` is false. While the
+agent of its tab works on it, the page goes behind the window, with all that it
+holds, and it comes back when the tab shows again: see page_behind.jl.
 """
 leave_page!(e, path; record=true) = begin
+  bring_back!(e, path)   # the page that shows now can be one that an agent works on behind the window
   # A sound that the last page was playing stops. A new window has no last page, and another window's sound plays on.
   isempty(e.buffers) || silence!()
   write_blocks!(e)   # the page that leaves keeps what its blocks hold
@@ -551,12 +555,7 @@ leave_page!(e, path; record=true) = begin
   from = e.buf.path
   from == path || keep_preview!(e)   # its tab in the list that ⌥Tab drops down shows it as it looked
   from == path || forget_ticked!(e)   # an item that was ticked in a list of what's found leaves that list
-  from == path || close_html_node!(pop!(e.nodes, (:html, from), nothing))   # the page of an HTML file ends, with its scripts
-  from == path || leave_design!(e, from)            # and a design with no changes gives up SolidCraft's program
-  from == path || leave_scad!(e, from)
-  from == path || leave_pdf!(e, from)
-  from == path || leave_video!(e, from)
-  from == path || leave_image!(e, from)
+  from == path || page_leaves!(e, from)
   from == path || empty!(fills(e))                  # drop Fillables from the page that left so fill_over doesn't scan dead pages
   # A new file ends the list of files to go forward to, as a new address does in a web browser
   record && !isempty(from) && from != path && (push!(e.back, from); empty!(e.ahead))
@@ -634,8 +633,10 @@ close_file_or_window!(e, w) = (nofile(e) && isempty(tabs(e)) && !new_tab(e)) ? (
 
 describe(e::Editor) = begin
   get(e.nodes, :closed, false) && return Box()
+  behind_tick!(e)   # the pages behind draw first, as each frame sets colours that the next frame sets again
   look_starting!(e)
   scene = describe_window(e)
+  behind_of(e) === nothing || return scene   # what follows is the window's, not a page's
   # A folder's page that waits runs when the frame is made, so that no part of a frame meets code that's
   # newer than the frame. The next frame is drawn with what the page loaded.
   isempty(FOLDER_PAGES_DUE) || run_folder_pages!()
@@ -650,7 +651,11 @@ describe(e::Editor) = begin
   scene
 end
 
-draw(ctx, size, ui::ConcreteRect, e::Editor) = (page_drawn!(e); look_drawn!(e))
+draw(ctx, size, ui::ConcreteRect, e::Editor) = begin
+  behind_of(e) === nothing || (state_of(e, Behind).drawn = time())
+  page_drawn!(e)
+  look_drawn!(e)
+end
 
 """
 Keep line `line` of the page of `e` at `top` under the top of the page's space
@@ -694,7 +699,8 @@ describe_window(e::Editor) = begin
     set_dark!(win, look_key(e) == :night)
     e.applied = look_key(e)
   end
-  receive!(e)   # a file that macOS asked for shows: before all that works on the page that shows
+  behind = behind_of(e) !== nothing   # a page behind a window, which an agent works on: what's the window's own has no turn
+  behind || receive!(e)   # a file that macOS asked for shows: before all that works on the page that shows
   await_default!(e)
   remote_tick!(e)   # a page from the web that came shows: before `refresh!`, and before all that works on the page that shows
   moved = refresh!(e.buf)
@@ -712,7 +718,7 @@ describe_window(e::Editor) = begin
   confine!(e)   # while the lines of a block fill the window, the caret stays in them: after all that moves the caret
   update_tick!(e)   # the blocks of the settings page that show an update run again: before layout!
   folder_pages_tick!(e)   # it can show a folder in the page: before all from zoom_tick! down that asks which file shows
-  startup_tick!(e)  # the toasts: after remote_tick!, whose toast it shows in this frame
+  behind || startup_tick!(e)  # the toasts: after remote_tick!, whose toast it shows in this frame
   frame_ticks!(e)   # the work with no order, which each file added with `each_frame!`: before bar_tick!, as words of it can hang from the bar
   # On a live window's very first frame (or while startup.md is still loading on
   # a worker thread), paint the page before running startup extensions' EACH_FRAME hooks.
@@ -727,7 +733,7 @@ describe_window(e::Editor) = begin
   zoom_tick!(e)     # after all that scrolls or shows another file: the page under what fills the window stays where it was
   slide_tick!(e)    # after all that moves the caret or changes the text: the caret's slide shows, and the slides have no caret and no sidebar
   screen_tick!(e)   # before bar_tick!: a bar that hides in full screen goes in the frame that the window fills its screen
-  right_tick!(e)    # after all that shows another file or folder: git's panel is hidden in a repository that the window just went into
+  behind || right_tick!(e)    # after all that shows another file or folder: git's panel is hidden in a repository that the window just went into
   bar_tick!(e)      # after all whose words hang from the bar, and after screen_tick!
   run_tick!(e)      # it takes what the page's code came to: before file_checks_tick!, which runs the checks again after code ran
   term_tick!(e)     # the terminals that the window doesn't show: after all that can show another file
@@ -863,11 +869,7 @@ Make a window for the editor `e`. `show_window!` puts it on the screen. Until
 it closes, `e` gets each setting that changes in another window.
 """
 window!(e; kw...) = begin
-  w = if !haskey(kw, :screen) && GLFW.GetPrimaryMonitor().handle == C_NULL
-    Window(e; screen=Screen(GLFW.Monitor(C_NULL), Vec2{px}(1920px, 1080px), Vec2{px}(0px, 0px), Vec2{Float32}(2f0, 2f0), "virtual"), kw...)
-  else
-    Window(e; kw...)
-  end
+  w = off_screen(e; kw...)
   push!(editors, e)
   focus(e)
   w
@@ -882,6 +884,10 @@ show_window!(w, by) = (by !== nothing && isopen(by) && open(w); w)
 onclose(e::Editor, ::Window) = begin
   # Where it is, for the next time Ladder opens, before it lets go of its tabs and its scroll: see "where Ladder opens"
   place = quit_place(e)
+  # It counts as closed from here on. The steps below can wait, as for a program to end, and an agent's code that asks
+  # for its page or a picture meanwhile is told that the window is closed
+  e.nodes[:closed], e.nodes[:place] = true, place
+  bring_all_back!(e)   # the pages that agents work on behind it close with it
   close_looks!(e)
   Base.filter!(o -> o !== e, editors)
   filter!(kv -> kv.second !== e, PAGE_WINDOWS)

@@ -52,7 +52,8 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        folder_pages!, find_object_again!, folder_preview_path,
        file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_tables, embed_html, embed_fills,
        leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
-       drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot
+       drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot,
+       tab_editor, page_editor, bring_back!, bring_all_back!, end_left!
 
 "The editor of the window that `node`, a part of a page, is part of"
 function editor end
@@ -1214,4 +1215,19 @@ function drawing_full_size end
 
 "Render a clean offscreen PNG snapshot of drawing block `v`, returning its metadata Dict."
 function drawing_snapshot end
+
+"The editor that has the page that the agent of the pane `p` works on: the page of the pane's tab, whatever tab the window shows. It's nothing when the pane has no page."
+function tab_editor end
+
+"The editor that has the page at `path` of the window of `e`: the window's own while it shows the page, or the one of the page behind the window"
+function page_editor end
+
+"Give the page at `path` back to the window of `e`, when it's behind the window for its agent. It gives true when it was."
+function bring_back! end
+
+"Give each page that's behind the window of `e` back to it, or only the file or the folder at `inside` and what's in it"
+function bring_all_back! end
+
+"Let go of what the window of `e` holds for the page at `path`, which has left and no agent works on, like a design's program"
+function end_left! end
 
