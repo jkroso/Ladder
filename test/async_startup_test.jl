@@ -203,7 +203,9 @@ try
       end
       nothing
     end
-    ci_layout = active_ci(K.layout!, Tuple{K.Editor, px, px})
+    # layout! has a keyword, so its code is in the function that Julia makes for the form with the keyword
+    layout_body = Base.bodyfunction(which(K.layout!, Tuple{K.Editor, px, px}))
+    ci_layout = active_ci(layout_body, Tuple{Bool, typeof(K.layout!), K.Editor, px, px})
     ci_topbar = active_ci(K.describe, Tuple{K.TopBar})
     ci_branch = active_ci(K.branch_list_tick!, Tuple{K.Editor})
     @test ci_layout !== nothing && ci_topbar !== nothing && ci_branch !== nothing

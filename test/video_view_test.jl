@@ -177,10 +177,9 @@ end
   @test K.cut_part !== K.video_part
 
   # Verify Videos.pause!(v) pauses both clock and pool players, and ⌘E calls pause!
-  dummy_cp = Videos.Playback.ClipPlayer(
-    edit_proj, true, C_NULL, C_NULL, C_NULL, 0, Ptr{Videos.Skia.sk_image_t}(C_NULL),
-    NaN, 0.0, time(), true, NaN, 1.0, 0, 0
-  )
+  # A player of a file that isn't there has no player of macOS behind it
+  dummy_cp = Videos.Playback.ClipPlayer(joinpath(root, "no such clip.mp4"))
+  dummy_cp.playing, dummy_cp.play_rate = true, 1.0
   v.pool.players["__dummy__"] = dummy_cp
   v.clock.playing = true
   Videos.pause!(v)

@@ -373,9 +373,11 @@ end
   u = K.block_view(e, K.SCHEDULE, 1)
   today = S.workday(Dates.today(), false)
   @test length(u.tasks) == 2 && u.tasks[1].start == today
-  # The first change writes the day that the work starts
+  # The first change writes the day that the work starts. The bar's end goes to the next working day, which is
+  # three days on when today is a Friday.
   b = K.task_bar(u, 1)
-  drag((b[1] + b[3] - 2, b[2] + b[4] / 2), (b[1] + b[3] - 2 + u.zoom, b[2] + b[4] / 2))
+  on = Dates.value(S.add(today, 1, false) - today)
+  drag((b[1] + b[3] - 2, b[2] + b[4] / 2), (b[1] + b[3] - 2 + on * u.zoom, b[2] + b[4] / 2))
   s = K.block_lines(e.buf, K.SCHEDULE, 1)
   @test e.buf.lines[s[1]+1:s[2]-1] == ["start: $today", "", "One | 2 days"]
   empty = joinpath(dir, "empty.md")

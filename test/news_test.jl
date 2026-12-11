@@ -75,7 +75,7 @@ const w = Window(e, size=(1200px, 900px))
 const (; frames, at, click, shot) = drive(w, frames=3, pressed=1, latest=true)
 frames()
 
-front(path=news) = e.nodes[(:news, path)]
+front(path=news, e=e) = e.nodes[(:news, path)]
 "Read the folder again now, as two seconds do"
 again(path=news) = (front(path).read = 0.0; frames())
 "The top bar's button that does `action` on the front page, or nothing when the top bar has none"
@@ -597,12 +597,21 @@ end
 
 close(w)
 
-@testset "in a wide window, the front page is no wider than NEWS_WIDEST, in the middle" begin
+"A window of `size` that shows the front page with no sidebar, and its editor. Each has an editor of its own, as one shows nothing once its window has closed."
+front_window(size) = begin
+  e = K.build_editor(joinpath(dir, "page.md"))
   e.panel = false
-  wide = Window(e, size=(2400px, 900px))
+  w = Window(e; size)
   K.open_folder!(e, news)
-  foreach(_ -> Base.invokelatest(frame, wide), 1:4)
-  shown = filter(r -> r !== nothing, [rect(s) for s in values(front().stories)])
+  foreach(_ -> Base.invokelatest(frame, w), 1:4)
+  w, e
+end
+"Where the stories are on the front page that the editor `e` shows"
+story_rects(e) = filter(r -> r !== nothing, [rect(s) for s in values(front(news, e).stories)])
+
+@testset "in a wide window, the front page is no wider than NEWS_WIDEST, in the middle" begin
+  wide, e = front_window((2400px, 900px))
+  shown = story_rects(e)
   @test !isempty(shown)
   left = minimum(K.num(r.left) for r in shown)
   right = maximum(K.num(r.left + r.width) for r in shown)
@@ -612,27 +621,20 @@ close(w)
   # A paper with many reporters with long names, as feeds and podcasts give it, stays in the window
   rows = join(("\"$(Dates.today() - Day(1))\",\"A show with a long name, number $i, about history and philosophy 🔓\",\"AI\",\"\",\"no\",\"Title $i\",\"\",\"x/$i.md\"\n" for i in 1:30))
   write(joinpath(news, "feedback.csv"), join(N.MARK_COLUMNS, ",") * "\n" * rows)
-  narrow = Window(e, size=(900px, 900px))
-  K.open_folder!(e, news)
-  front().read = 0.0
-  foreach(_ -> Base.invokelatest(frame, narrow), 1:4)
+  narrow, e = front_window((900px, 900px))
   @test length(N.scores(news)) >= 30
-  shown = filter(r -> r !== nothing, [rect(s) for s in values(front().stories)])
+  shown = story_rects(e)
   @test !isempty(shown) && all(r -> K.num(r.left) >= 0 && K.num(r.left + r.width) <= 900, shown)
   @test K.news_glyphs("Premium (🔓 for Sam)") == "Premium (for Sam)"
   close(narrow)
 end
 
 @testset "the date is at the left of the name when it fits, and the page doesn't scroll on into nothing" begin
-  e.panel = false
   # Where the lead story is in a window `w` wide, and the room under the last story
   at(w) = begin
-    win = Window(e, size=(w * px, 1400px))
-    K.open_folder!(e, news)
-    front().read = 0.0
-    foreach(_ -> Base.invokelatest(frame, win), 1:4)
-    lead = minimum(K.num(r.top) for r in filter(r -> r !== nothing, [rect(s) for s in values(front().stories)]))
-    last = maximum(K.num(r.top + r.height) for r in filter(r -> r !== nothing, [rect(s) for s in values(front().stories)]))
+    win, e = front_window((w * px, 1400px))
+    lead = minimum(K.num(r.top) for r in story_rects(e))
+    last = maximum(K.num(r.top + r.height) for r in story_rects(e))
     # The page's Scroll starts under the top bar
     room = K.num(e.scroll.content_height) - (last - K.num(K.above_page(e)) + K.num(e.scroll.offset))
     out = (lead=lead, room=room)

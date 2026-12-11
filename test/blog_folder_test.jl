@@ -73,8 +73,8 @@ end
   # The post is a page of HTML, with a link to the other post's page, and a way back to the first page
   @test occursin("<h1>Hello</h1>", page) && occursin("href=\"shed.html\"", page) && occursin("<a href=\"index.html\">← Sam's blog</a>", page)
   @test occursin("<title>Hello</title>", page) && occursin("20 November 2026", page)
-  # The sheet went in as a table of what its rows come to, as ⌘⇧E writes it
-  @test occursin("<td>600</td>", page)
+  # The sheet went in with what its rows come to, as ⌘⇧E writes it
+  @test occursin("<div class=\"ld-sh-res\">600</div>", page)
   # The picture that the post shows is in the site, and the draft isn't
   @test read(site("pics/a.png")) == read(joinpath(blog, "pics", "a.png")) && !isfile(site("shed.html"))
   first = read(site("index.html"), String)

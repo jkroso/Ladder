@@ -11,6 +11,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
+@use Dates: Dates, Day, Month
 
 include(joinpath(@__DIR__, "png_fake.jl"))   # `write_png` writes a small picture
 @use "./map_fake" => Fake                    # a pretend program for Apple's maps: no MapKit and no network
@@ -42,6 +43,8 @@ K.PLACE_KINDS[pics] = K.PicturesDirectory
 write(joinpath(dir, "page.md"), "# A page\n")
 
 const day = 86400
+# How long ago the 15th of last month was. That day and the one before it are in one month, whatever day it is today.
+const last_month = Dates.value(Dates.today() - (Dates.firstdayofmonth(Dates.today() - Month(1)) + Day(14))) * day
 "Make the picture `name` in `folder`, as if it was taken `ago` seconds ago"
 taken(folder, name, ago, colour, w=120, h=90) = begin
   path = write_png(joinpath(folder, name), w, h, colour isa Function ? colour : (x, y) -> colour)
@@ -51,8 +54,8 @@ end
 taken(pics, "beach.png", 3600, BLUE)
 # A tall picture and a wide one, each with its middle third in another colour: a square shows only that middle
 taken(pics, "garden.png", 2 * 3600, (x, y) -> 40 < y <= 80 ? GREEN : RED, 40, 120)
-taken(pics, "wall.png", 40day, (x, y) -> 100 < x <= 200 ? BLUE : RED, 300, 100)
-taken(pics, "sand.png", 41day, SAND)
+taken(pics, "wall.png", last_month, (x, y) -> 100 < x <= 200 ? BLUE : RED, 300, 100)
+taken(pics, "sand.png", last_month + day, SAND)
 taken(pics, "old house.png", 400day, RED)
 mkpath(joinpath(pics, "Holiday"))
 taken(joinpath(pics, "Holiday"), "boat.png", 5day, BLUE)
@@ -101,7 +104,7 @@ end
 @testset "the folders come first, then the pictures by month, the newest first, then the other files" begin
   @test shown() == ["Folders", ["Holiday", "Screenshots"],
                     M.month_name(time()), ["beach.png", "garden.png"],
-                    M.month_name(time() - 40day), ["wall.png", "sand.png"],
+                    M.month_name(time() - last_month), ["wall.png", "sand.png"],
                     M.month_name(time() - 400day), ["old house.png"],
                     "Other files", ["list.txt", "Photos Library.photoslibrary"]]
   v = view()
@@ -142,7 +145,7 @@ end
   v = view()
   K.focus(v.field)
   typed("SAN")
-  @test shown() == [M.month_name(time() - 41day), ["sand.png"]]
+  @test shown() == [M.month_name(time() - last_month), ["sand.png"]]
   shot("pictures-found")
   typed("zzz")
   @test shown() == []

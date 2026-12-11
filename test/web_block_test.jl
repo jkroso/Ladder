@@ -146,7 +146,7 @@ end
   frames()
 end
 
-@testset "its button goes to the page, and so does a click with ⌘ held" begin
+@testset "its button goes to the page, and a click with ⌘ held doesn't" begin
   opened = String[]
   old = K.BROWSER[]
   K.BROWSER[] = url -> push!(opened, url)
@@ -159,7 +159,7 @@ end
   w.keys |= Keys.cmd
   click(middle(rect(b)))
   w.keys = was
-  @test opened == ["https://example.com", "https://example.com"] && e.buf.path == page
+  @test opened == ["https://example.com"] && e.buf.path == page
   K.BROWSER[] = old
   # A page that the block holds is in no file, so no button goes to one. Its one button makes it fill the window.
   held = e.nodes[(:block, K.VIEW_BLOCK, page, 2)]
