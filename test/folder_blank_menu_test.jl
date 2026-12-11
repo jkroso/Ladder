@@ -194,3 +194,40 @@ end
   @test "Untitled 3" in shown()
   key(Keys.escape)
 end
+
+# A repository's top folder has a page of its own, with the same table, so it has the same menu
+const repo = mkpath(joinpath(dir, "work"))
+run(pipeline(`git -C $repo init -b main`, stdout=devnull, stderr=devnull))
+write(joinpath(repo, "Readme.md"), "# Work\n")
+
+@testset "a right-click anywhere on a repository's page but on a row shows the menu of its folder" begin
+  K.open!(e, repo)
+  frames()
+  page, table = e.nodes[(:repo, repo)], e.nodes[(:folder_table, repo)]
+  @test page isa K.RepoView
+  p, r = rect(page), rect(table)
+  left, top, right, bottom = K.num(p.left), K.num(p.top), K.num(p.left + p.width), K.num(p.top + p.height)
+  under = K.num(r.top) + K.num(r.height)
+  # On the folder's name, under the rows, at the foot of the page, and beside the table at its left and its right
+  for place in [(K.num(r.left) + 60, K.num(r.top) - 40), (K.num(r.left) + 200, under + 120), (K.num(r.left) + 200, bottom - 10),
+                (left + 10, K.num(r.top) + 10), (right - 20, K.num(r.top) + 10), (left + 10, bottom - 10), (right - 20, bottom - 10)]
+    right_click(place)
+    @test menu() !== nothing && menu().items == ITEMS
+    key(Keys.escape)
+    @test menu() === nothing
+  end
+  # A row still has the menu of its file
+  right_click(middle(table.rows[(:item, joinpath(repo, "Readme.md"))]))
+  @test menu() !== nothing && menu().items[1] == "Open in New Window"
+  key(Keys.escape)
+end
+
+@testset "New Folder from beside a repository's table makes the folder in the repository" begin
+  page = rect(e.nodes[(:repo, repo)])
+  right_click((K.num(page.left) + 10, K.num(page.top + page.height) - 10))
+  choose("New Folder")
+  @test isdir(joinpath(repo, "Untitled")) && renaming() == joinpath(repo, "Untitled")
+  typed("Plans")
+  key(Keys.enter)
+  @test isdir(joinpath(repo, "Plans")) && e.buf.path == repo
+end
