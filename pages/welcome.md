@@ -343,7 +343,7 @@ Litres = area * coats / coverage
 Tins = ceil(litres / 4litre)
 ```
 
-Click a cell and type. Tab goes to the next cell and Return starts a row. To see the sheet as lines of code, hold ⌥ and click it.
+Click a cell and type. Tab goes to the next cell and Return starts a row. In an expression, the two brackets that the caret is between glow, as they do in a code block. To see the sheet as lines of code, hold ⌥ and click it.
 
 To see what part of an expression comes to, select it, like `litres / 4litre` in the row Tins, and press ⌘Return. A box to the right of what you selected shows its value, as it does for a `julia` block. The part runs as its row does, so each name has the value of the row that gives it. With nothing selected, ⌘Return runs the whole expression. The box goes when the caret leaves the expression.
 

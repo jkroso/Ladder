@@ -6,7 +6,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font light describe window_of ui skia_font
 @use "../markdown" Kind spans words opens_callout
 @use "../code/highlight" tokens
-@use "../blocks/sheet" SHEET parts
+@use "../blocks/sheet" SHEET parts sheetcells
 @use "../blocks/spreadsheet" SPREADSHEET moved
 @use "../pasteboard" => Pasteboard
 @use InteractiveUtils: clipboard
@@ -25,7 +25,7 @@
 
 @use "../blocks/canvas_view" keep_copy keep_pasted passing
 export CLOSING, ENDING, OPENERS, OPENING, PAIRS, PAIR_REACH, SLIDE_TIME, backstep, bracket_pair,
-       bracket_runs, caret_pair, carry, copy_selection!, delete_blocks!, erase!, glow_bracket_pair, in_empty_pair,
+       bracket_glyphs, bracket_runs, caret_pair, carry, copy_selection!, delete_blocks!, erase!, glow_bracket_pair, in_empty_pair,
        in_long_string, indent!, indent_lines!, neighbour, newline!, next_cell!, opened, pair!,
        parts_of, pass, quotes, screen_edge, shift_lines!, sidebar_room!, sliding, surround!,
        text_size, typed_code, word_step, zoom!, BracketsState, after, opens, toggle_panel!,
@@ -495,6 +495,8 @@ end
 #     the caret in a string or a comment, the brackets are the ones in the
 #     strings or the comments of the caret's line.
 #   - A bracket that's closed by another kind of bracket doesn't glow.
+#   - A row of a sheet is code of its own, so its brackets are only those of its
+#     expression.
 #   - Nothing glows while text is selected.
 
 const PAIR_REACH = 2000   # lines. A bracket that's further from the caret than this isn't looked for.
@@ -512,11 +514,14 @@ parts_of(b::Buffer, i::Int) = begin
   out
 end
 
-"The part (:code, :string, or :comment) at the caret on line `i` column `col`, and bracket `(char_idx, char)` tuples for that part on line `i`"
-line_brackets(text::AbstractString, lang::String, part::Symbol) = begin
+"""
+The brackets of `text` that are in its `part`: :code, :string or :comment. Each
+is the number of its character and the character, or it's nothing when there
+are none. `text` is the end of a line, after the line's first `pos` characters.
+"""
+line_brackets(text::AbstractString, lang::String, part::Symbol, pos::Int=0) = begin
   any(c -> c in "()[]{}", text) || return nothing
   out = Tuple{Int,Char}[]
-  pos = 0
   for t in tokens(text, lang)
     k = t.kind in (:string, :comment) ? t.kind : :code
     if k == part
@@ -537,14 +542,19 @@ opens and the one that closes. Nothing when the caret isn't between two.
 """
 bracket_pair(b::Buffer) = begin
   i, col = b.caret
-  (!selecting(b) && picked(b) === nothing && typed_code(b, i)) || return nothing
+  row = insheet(b, i)
+  (!selecting(b) && picked(b) === nothing && (row || typed_code(b, i))) || return nothing
   ks = kinds(b)
-  lang = shared_lang(ks[i].lang)
+  # The code of a row of a sheet is Julia, and starts after the row's name
+  start = row ? sheetcells(b.lines[i])[end].lo : 0
+  col < start && return nothing
+  lang_of(l) = row ? "julia" : shared_lang(ks[l].lang)
+  code(l) = row ? rest(b.lines[l], start) : b.lines[l]
   # Find the part (:code, :string, :comment) before and after `col` without allocating a per-char Vector{Symbol}
   before = :code
   after = :code
-  pos = 0
-  for t in tokens(b.lines[i], lang)
+  pos = start
+  for t in tokens(code(i), lang_of(i))
     k = t.kind in (:string, :comment) ? t.kind : :code
     n = length(t.text)
     if col > pos && col <= pos + n
@@ -559,10 +569,10 @@ bracket_pair(b::Buffer) = begin
   col >= pos && (after = before == :comment ? :comment : :code)
   # At the edge of a string, the caret is in the code
   part = before == after ? before : :code
-  top, bottom = code_span(b, i)
+  top, bottom = row ? (i, i) : code_span(b, i)
   top, bottom = part == :code ? (max(top, i - PAIR_REACH), min(bottom, i + PAIR_REACH)) : (i, i)
   # The characters of line `l` that are brackets of the caret's part, or nothing when it has none
-  brackets(l) = line_brackets(b.lines[l], shared_lang(ks[l].lang), part)
+  brackets(l) = line_brackets(code(l), lang_of(l), part, start)
   open = nothing
   closed = Char[]   # the brackets between the caret and here that close one before here
   for l in i:-1:top
@@ -626,6 +636,40 @@ bracket_runs((open, close)) =
   open[1] == close[1] && close[2] == open[2] + 1 ? [(open[1], open[2], open[2] + 2)] : [(i, col, col + 1) for (i, col) in (open, close)]
 
 """
+Where the brackets at `found` are written on the screen: the text of each run
+of them with its face, where its left end is from the left of the page's text,
+and where the line that it stands on is from the top. A bracket that's scrolled
+off the screen isn't there.
+"""
+bracket_glyphs(e, found) = begin
+  out = Tuple{SubString{String},Face,px,px}[]
+  isempty(e.shown) && return out
+  first_line = e.layout[first(e.shown)].first
+  last_line = e.layout[last(e.shown)].last
+  for (i, from, to) in bracket_runs(found)
+    (first_line <= i <= last_line) || continue
+    it = item(e, i)
+    f, left, top = it.content, 0px, it.top
+    if f isa Sheet
+      # In a sheet, they're in the expression of their row
+      s, r = f, findfirst(==(i), f.rows)
+      r === nothing && continue
+      f, x = cellflow(s, r, length(s.cells[r]))
+      left, top = item_room(e, it)[1] + x, it.top + row_top(s, r)
+    elseif !(f isa Flow && it.first == i)
+      continue
+    end
+    for (k, vl) in enumerate(f.lines), seg in vl.segs
+      lo, hi = max(from, seg.col), min(to, seg.col + seg.n)
+      (hi > lo && seg.node === nothing && !seg.atomic) || continue
+      words = SubString(seg.text, nextind(seg.text, 0, lo - seg.col + 1), nextind(seg.text, 0, hi - seg.col))
+      push!(out, (words, seg.face, left + seg.x + inset(seg, lo - seg.col), top + line_top(f, k) + (vl.high + capital(seg.face)) / 2))
+    end
+  end
+  out
+end
+
+"""
 Make the two brackets that the caret is between glow: a soft light in the shape
 of each bracket, and the bracket over it in the light's colour. The page's text
 is at `ui`.
@@ -640,31 +684,13 @@ glow_bracket_pair(ctx, e, ui) = begin
   light, lit = ink(tint(colours.accent, 0.65)), ink(colours.accent)
   blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, 1.5f0, true)
   Skia.sk_paint_set_maskfilter(light, blur)
-  shown = e.shown
-  isempty(shown) && return
-  first_line = e.layout[first(shown)].first
-  last_line = e.layout[last(shown)].last
-  for (i, from, to) in bracket_runs(found)
-    (first_line <= i <= last_line) || continue
-    it = item(e, i)
-    f = it.content
-    (f isa Flow && it.first == i) || continue
-    for (k, vl) in enumerate(f.lines), seg in vl.segs
-      lo, hi = max(from, seg.col), min(to, seg.col + seg.n)
-      (hi > lo && seg.node === nothing && !seg.atomic) || continue
-      s_idx = nextind(seg.text, 0, lo - seg.col + 1)
-      e_idx = nextind(seg.text, 0, hi - seg.col)
-      words = SubString(seg.text, s_idx, e_idx)
-      x = num(ui.left + seg.x + inset(seg, lo - seg.col))
-      # The brackets stand on the line that the text stands on
-      y = num(ui.top + it.top + line_top(f, k) + (vl.high + capital(seg.face)) / 2)
-      blob = text_blob(words, skia_font(seg.face.family, seg.face.size, seg.face.style).raw)
-      # The light is drawn twice, since a bracket is thin
-      for paint in (light, light, lit)
-        Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x), Float32(y), paint)
-      end
-      Skia.sk_textblob_unref(blob)
+  for (words, face, x, y) in bracket_glyphs(e, found)
+    blob = text_blob(words, skia_font(face.family, face.size, face.style).raw)
+    # The light is drawn twice, since a bracket is thin
+    for paint in (light, light, lit)
+      Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(num(ui.left + x)), Float32(num(ui.top + y)), paint)
     end
+    Skia.sk_textblob_unref(blob)
   end
   Skia.sk_maskfilter_unref(blur)
   Skia.sk_paint_delete(light)
