@@ -345,6 +345,8 @@ Tins = ceil(litres / 4litre)
 
 Click a cell and type. Tab goes to the next cell and Return starts a row. In an expression, the two brackets that the caret is between glow, as they do in a code block. To see the sheet as lines of code, hold ⌥ and click it.
 
+To copy rows of a sheet, drag over them and press ⌘C. ⌘V in the page's text puts them in a new sheet under the caret's line. With the caret in a sheet, ⌘V adds them to that sheet: under the caret's row, or over it when the caret is at the row's very start. In a block of code and in other apps, they paste as text. ⌫ in an empty row takes the row away.
+
 To see what part of an expression comes to, select it, like `litres / 4litre` in the row Tins, and press ⌘Return. A box to the right of what you selected shows its value, as it does for a `julia` block. The part runs as its row does, so each name has the value of the row that gives it. With nothing selected, ⌘Return runs the whole expression. The box goes when the caret leaves the expression.
 
 Select a name, like `area` in the row Litres, and a line goes round each other place in the sheet that uses it, as it does in a code block. That includes the row that gives it, "Area", since a sheet reads a name whatever its capitals are. Two clicks on a name select all of it, so two clicks on `height` in the row Area select `wall height`. ⌘D selects all of the name too, and each ⌘D after that adds the next place that uses the name, whatever its capitals. Type, and the name changes in each of them.

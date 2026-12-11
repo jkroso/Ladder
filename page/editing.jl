@@ -863,7 +863,8 @@ Copy what's selected. With several selections, each one's text goes on a line
 of its own, in the order of the page. With none, the part that the caret is on
 as a whole, like a board or a picture, is copied as its lines. A whole block
 pastes in another page as a part of this one: see "a block that's copied
-pastes as a part of its page".
+pastes as a part of its page". Rows of a sheet paste as a sheet: see "rows
+that are copied from a sheet paste as a sheet".
 """
 copy_selection!(e) = begin
   b = e.buf
@@ -874,7 +875,9 @@ copy_selection!(e) = begin
   isempty(spans) && run !== nothing && push!(spans, ((run[1], 0), line_end(b, run[2])))
   isempty(spans) && return false
   text = join((excerpt(b, s...) for s in sort(spans)), "\n")
-  copied!(e, length(spans) == 1 ? only(spans) : nothing, text)
+  span = length(spans) == 1 ? only(spans) : nothing
+  copied!(e, span, text)
+  copied_rows!(e, span, text)
   copy_text!(e, text)
 end
 
@@ -900,6 +903,9 @@ paste!(e) = begin
     # A whole block that was copied from another page goes in as a part of that page
     link = pasted_part(e, text)
     link === nothing || return paste_part!(e, link)
+    # Rows that were copied from a sheet go in as a sheet, or join the sheet that the caret is in
+    rows = pasted_rows(e, text)
+    rows === nothing || return paste_rows!(e, rows)
     # A contact that was copied in the Contacts app goes in as a block of contacts
     list = copied_contacts(e, text)
     isempty(list) || return paste_contacts!(e, list)

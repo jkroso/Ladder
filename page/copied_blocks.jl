@@ -1,15 +1,17 @@
-# A block that's copied pastes into another page as a part of its page, like ![[costs#^prices]]
+# A block that's copied pastes into another page as a part of its page, like ![[costs#^prices]], and rows of a sheet paste as a sheet
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus handled clipboard! open_url redraw_in! rect
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
 @use "../folders/folder_table" drop_folder
-@use "../markdown" wikitarget
+@use "../markdown" Kind wikitarget
 @use "../files/eml" => Eml
+@use "../blocks/sheet" SHEET parts sheetcells
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use InteractiveUtils: clipboard
 @use "../base" exports...
 @use "../blocks/schedule_view" exports...
+@use "../blocks/sheet_view" exports...
 @use "../blocks/check_view" exports...
 @use "../blocks/canvas_view" exports...
 @use "./page_extras" exports...
@@ -21,7 +23,7 @@
 @use "./block_band" exports...
 @use "../files/bytes_view" byte_hover!
 
-export COPIED_BLOCK, follow_folder!, ispackage, paste_copy!, paste_part!, pasted_part
+export COPIED_BLOCK, COPIED_ROWS, copied_rows!, follow_folder!, ispackage, paste_copy!, paste_part!, paste_rows!, pasted_part, pasted_rows
 
 # --- a block that's copied pastes as a part of its page --------------------------------------
 #
@@ -106,6 +108,86 @@ paste_copy!(e) = begin
   copied = COPIED_BLOCK[]
   COPIED_BLOCK[] = nothing
   try paste!(e) finally COPIED_BLOCK[] = copied end
+end
+
+# --- rows that are copied from a sheet paste as a sheet --------------------------------------
+#
+# The rows of a sheet are on the clipboard as their text, like `Width = 3m`,
+# which is what another app gets. Ladder remembers that the text is rows, so
+# a paste in a page makes a sheet of them. In a sheet, the rows join it, and
+# in code they're pasted as their text.
+
+"The rows that Ladder last copied from a sheet, and the text that it put on the clipboard for them"
+const COPIED_ROWS = Ref{Any}(nothing)
+
+"""
+The rows of a sheet that the selection from `lo` to `hi` of `b` holds, or
+nothing. The selection can go on to the empty lines round the sheet, as it
+does when a drag goes past the last row. Text in one row is only a row when
+the row's name and its expression are both selected.
+"""
+rows_selected(b::Buffer, (lo, hi)) = begin
+  span = lo[1]:hi[1]
+  k = findfirst(i -> insheet(b, i), span)
+  k === nothing && return nothing
+  s, t = sheet(b, span[k])
+  all(i -> s <= i <= t || isempty(strip(b.lines[i])), span) || return nothing
+  if length(span) == 1
+    cs = sheetcells(b.lines[lo[1]])
+    (length(cs) == 2 && lo[2] <= cs[1].lo && cs[2].hi <= hi[2]) || return nothing
+  end
+  b.lines[max(s + 1, lo[1]):min(t - 1, hi[1])]
+end
+
+"Note what was just copied: `text`, from the selection `span` of the page of `e`. Rows of a sheet are kept, for a paste."
+copied_rows!(e, span, text) = begin
+  b = e.buf
+  rows = span === nothing || b.view != :markdown ? nothing : rows_selected(b, span)
+  COPIED_ROWS[] = rows === nothing ? nothing : (text=String(text), rows=rows)
+  nothing
+end
+
+"The rows of a sheet to paste at the caret of `e`, when `text` is what Ladder copied from a sheet, or nothing. In code, the rows are pasted as text."
+pasted_rows(e, text) = begin
+  c = COPIED_ROWS[]
+  (c !== nothing && c.text == text) || return nothing
+  b = e.buf
+  (b.view == :markdown && !readonly(b) && !b.fixed) || return nothing
+  i = b.caret[1]
+  incode = kinds(b)[i].kind in (Kind.fence, Kind.code) && !insheet(b, i) && picked(b) === nothing
+  incode ? nothing : c.rows
+end
+
+"""
+Put `rows`, which were copied from a sheet, in the page of `e`, and the caret
+at the end of the last one. In a sheet, they take the place of the rows that
+are selected, or of the caret's row when it's empty. Otherwise they go under
+the caret's row, or over it when the caret is at its very start. Anywhere
+else in the page, they're a new sheet, where the Insert menu would put one.
+"""
+paste_rows!(e, rows) = begin
+  b = e.buf
+  lo, hi = selection(b)
+  text = join(rows, "\n")
+  if lo[1] < hi[1] && insheet(b, lo[1]) && insheet(b, hi[1]) && sheet(b, lo[1]) == sheet(b, hi[1])
+    at = lo[1]
+    edit!(b, (at, 0), line_end(b, hi[1]), text)
+  else
+    selecting(b) && type!(e, "")
+    at = b.caret[1]
+    insheet(b, at) || return add_block!(e, ["```$SHEET"; rows; "```"], (length(rows) + 1, sheetcells(rows[end])[end].hi))
+    if all(isempty, parts(b.lines[at]))
+      edit!(b, (at, 0), line_end(b, at), text)
+    elseif b.caret[2] <= sheetcells(b.lines[at])[1].lo
+      edit!(b, (at, 0), (at, 0), text * "\n")
+    else
+      edit!(b, line_end(b, at), line_end(b, at), "\n" * text)
+      at += 1
+    end
+  end
+  b.caret = b.anchor = (at + length(rows) - 1, sheetcells(rows[end])[end].hi)
+  focus(e)
+  touch!(e)
 end
 
 "True when the Finder shows the folder at `path` as one file, as it shows an app"

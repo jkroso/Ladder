@@ -3,6 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus ishovered cursor Icon click_starts! click_ends! handled
 @use "../markdown" tablecells
+@use "../blocks/sheet" parts
 @use "../blocks/spreadsheet" spreadtexts
 @use "../base" exports...
 @use "../blocks/sheet_view" exports...
@@ -60,8 +61,9 @@ tableop!(e, action::Symbol) = begin
 end
 
 # The three buttons that move a column's text show the usual picture of lines of text on that side
-"True when the caret is in a row of a table, under the heading row, that has no text in any cell"
+"True when the caret is in a row that has no text in any cell, of a sheet, a spreadsheet, or a table under its heading row"
 emptyrow(b::Buffer) = begin
+  insheet(b, b.caret[1]) && return !selecting(b) && all(isempty, parts(b.lines[b.caret[1]]))
   inspread(b, b.caret[1]) && return !selecting(b) && all(isempty, spreadtexts(b.lines[b.caret[1]]))
   run = table(b, b.caret[1])
   run !== nothing && !selecting(b) && b.caret[1] > run[1] + 1 && all(isempty, celltexts(b.lines[b.caret[1]]))
@@ -70,6 +72,7 @@ end
 "Backspace in an empty row removes the row and puts the caret at the end of the row above"
 backrow!(e) = begin
   b = e.buf
+  insheet(b, b.caret[1]) && return erase_row!(e, line_end(b, b.caret[1] - 1))
   inspread(b, b.caret[1]) && return droprow!(e)
   s, _ = table(b, b.caret[1])
   i = b.caret[1]
