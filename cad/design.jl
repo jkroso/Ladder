@@ -58,13 +58,14 @@ mutable struct Model
   read::Float64                     # when the file had last changed, as it was opened or saved
   parameters::Vector{Any}           # every parameter, as `parameters.list` gives them: the user's, and the lengths of the steps, like d1
   properties::JSON.Object           # the design's physical properties (`mass_g`, `volume_mm3`, `area_mm2`), as `component.properties` gives them
+  materials::Vector{Any}            # every material known to the design, as `material.list` gives them
   joined::Dict{Int,Int}             # where several steps that can be taken back are one change: how many there are, by how many steps could be taken back after them
   rejoined::Dict{Int,Int}           # the same for steps that can be done again, by how many could be done again before them
 end
 
 Model(path) = Model(path, nothing, "", "", JSON.Object(), Shape[], nothing, Dict{String,Vec3}(), Dict{String,Float64}(), Any[],
                     Any[], nothing, true, false, Any[], 0, nothing,
-                    Dict{Int,JSON.Object}(), Any[], Dict{String,JSON.Object}(), 0, 0, "", 0.0, Any[], JSON.Object(), Dict{Int,Int}(), Dict{Int,Int}())
+                    Dict{Int,JSON.Object}(), Any[], Dict{String,JSON.Object}(), 0, 0, "", 0.0, Any[], JSON.Object(), Any[], Dict{Int,Int}(), Dict{Int,Int}())
 
 """
 Open the design at `path`. With no SolidCraft on this Mac, the model says so
@@ -98,17 +99,149 @@ open_design(path::AbstractString; changes=Dict{String,String}()) = begin
   finalizer(close!, m)
 end
 
-"The design's physical properties (`mass_g`, `volume_mm3`, `area_mm2`), or nothing until SolidCraft has measured it"
+"The extent `(x, y, z)` in mm of a `bbox` object from `component.properties`, or nothing"
+bbox_size(box) = begin
+  box isa AbstractDict || return nothing
+  lo, hi = get(box, "min", nothing), get(box, "max", nothing)
+  (lo isa AbstractVector && hi isa AbstractVector && length(lo) == 3 && length(hi) == 3 &&
+   all(x -> x isa Real && isfinite(x), lo) && all(x -> x isa Real && isfinite(x), hi)) || return nothing
+  (Float64(hi[1]) - Float64(lo[1]), Float64(hi[2]) - Float64(lo[2]), Float64(hi[3]) - Float64(lo[3]))
+end
+
+finite_num(x) = x isa Real && isfinite(x) ? Float64(x) : nothing
+
+"The measured physical properties of each body of `m`, from `component.properties`"
+body_properties(m::Model) = begin
+  list = get(m.properties, "bodies", nothing)
+  list isa AbstractVector || return NamedTuple[]
+  out = NamedTuple[]
+  for b in list
+    b isa AbstractDict || continue
+    name = get(b, "name", nothing)
+    (name isa AbstractString && !isempty(strip(name))) || continue
+    mat = get(b, "material", nothing)
+    push!(out, (
+      name = String(name),
+      mass_g = finite_num(get(b, "mass_g", nothing)),
+      volume_mm3 = finite_num(get(b, "volume_mm3", nothing)),
+      area_mm2 = finite_num(get(b, "area_mm2", nothing)),
+      density_g_cm3 = finite_num(get(b, "density_g_cm3", nothing)),
+      material = (mat isa AbstractString && !isempty(strip(mat))) ? String(mat) : nothing,
+      size_mm = bbox_size(get(b, "bbox", nothing)),
+    ))
+  end
+  out
+end
+
+"Sum of the non-nothing values in `xs`, or nothing when all are nothing"
+sum_present(xs) = begin
+  found = false
+  total = 0.0
+  for x in xs
+    x === nothing && continue
+    found = true
+    total += x
+  end
+  found ? total : nothing
+end
+
+"A scalar or directional `(x, y, z)` reading from a material card property"
+card_axes(v) = begin
+  x = finite_num(v)
+  x === nothing || return x
+  (v isa AbstractVector && length(v) == 3 && all(a -> finite_num(a) !== nothing, v)) || return nothing
+  a, b, c = Float64(v[1]), Float64(v[2]), Float64(v[3])
+  (isapprox(a, b; rtol=1e-9, atol=1e-15) && isapprox(a, c; rtol=1e-9, atol=1e-15)) ? a : (a, b, c)
+end
+
+"The measured totals and physical-card properties of each material used by the bodies of `m`"
+material_properties(m::Model, list=body_properties(m)) = begin
+  by_name = Dict{String,AbstractDict}()
+  for mat in m.materials
+    mat isa AbstractDict || continue
+    nm = get(mat, "name", nothing)
+    (nm isa AbstractString && !isempty(strip(nm))) && (by_name[String(nm)] = mat)
+  end
+  seen = String[]
+  for b in list
+    b.material === nothing && continue
+    b.material in seen || push!(seen, b.material)
+  end
+  out = NamedTuple[]
+  for name in seen
+    bs = [b for b in list if b.material == name]
+    mat = get(by_name, name, nothing)
+    rho = mat === nothing ? nothing : finite_num(get(mat, "density_g_cm3", nothing))
+    if rho === nothing
+      i = findfirst(b -> b.density_g_cm3 !== nothing, bs)
+      i === nothing || (rho = bs[i].density_g_cm3)
+    end
+    look = mat === nothing ? nothing : get(mat, "appearance", nothing)
+    col = look isa AbstractDict ? get(look, "color", nothing) : nothing
+    color = (col isa AbstractString && !isempty(strip(col))) ? String(col) : nothing
+    card = mat === nothing ? nothing : get(mat, "physical_card", nothing)
+    des = card isa AbstractDict ? get(card, "designation", nothing) : nothing
+    designation = (des isa AbstractString && !isempty(strip(des))) ? String(des) : nothing
+    E = nu = fy = fu = fc = k_th = cp = alpha = nothing
+    props = card isa AbstractDict ? get(card, "properties", nothing) : nothing
+    if props isa AbstractVector
+      for p in props
+        data = p isa AbstractDict ? get(p, "data", nothing) : nothing
+        data isa AbstractDict || continue
+        kind = get(data, "kind", "")
+        if kind == "elasticity"
+          model = get(data, "model", nothing)
+          if model isa AbstractDict
+            E === nothing && (E = finite_num(get(model, "young_modulus_pa", nothing)))
+            nu === nothing && (nu = finite_num(get(model, "poisson_ratio", nothing)))
+          end
+        elseif kind == "yield_strength"
+          fy === nothing && (fy = finite_num(get(data, "pa", nothing)))
+        elseif kind == "tensile_strength"
+          fu === nothing && (fu = finite_num(get(data, "pa", nothing)))
+        elseif kind == "compressive_strength"
+          fc === nothing && (fc = finite_num(get(data, "pa", nothing)))
+        elseif kind == "thermal_conductivity"
+          k_th === nothing && (k_th = card_axes(get(data, "w_m_k", nothing)))
+        elseif kind == "specific_heat"
+          cp === nothing && (cp = finite_num(get(data, "j_kg_k", nothing)))
+        elseif kind == "thermal_expansion"
+          alpha === nothing && (alpha = card_axes(get(data, "per_k", nothing)))
+        end
+      end
+    end
+    push!(out, (
+      name = name,
+      mass_g = sum_present(b.mass_g for b in bs),
+      volume_mm3 = sum_present(b.volume_mm3 for b in bs),
+      area_mm2 = sum_present(b.area_mm2 for b in bs),
+      density_g_cm3 = rho,
+      young_modulus_pa = E,
+      poisson_ratio = nu,
+      yield_strength_pa = fy,
+      tensile_strength_pa = fu,
+      compressive_strength_pa = fc,
+      thermal_conductivity_w_m_k = k_th,
+      specific_heat_j_kg_k = cp,
+      thermal_expansion_per_k = alpha,
+      color = color,
+      designation = designation,
+    ))
+  end
+  out
+end
+
+"The design's physical properties (`mass_g`, `volume_mm3`, `area_mm2`, `size_mm`, `bodies`, `materials`), or nothing until SolidCraft has measured it"
 properties(m::Model) = begin
   total = get(m.properties, "total", nothing)
-  total isa JSON.Object || return nothing
-  mass = get(total, "mass_g", nothing)
-  vol = get(total, "volume_mm3", nothing)
-  area = get(total, "area_mm2", nothing)
-  (mass isa Real || vol isa Real || area isa Real) || return nothing
-  (mass_g = mass isa Real ? Float64(mass) : nothing,
-   volume_mm3 = vol isa Real ? Float64(vol) : nothing,
-   area_mm2 = area isa Real ? Float64(area) : nothing)
+  total isa AbstractDict || return nothing
+  mass = finite_num(get(total, "mass_g", nothing))
+  vol = finite_num(get(total, "volume_mm3", nothing))
+  area = finite_num(get(total, "area_mm2", nothing))
+  size = bbox_size(get(total, "bbox", nothing))
+  list = body_properties(m)
+  (mass !== nothing || vol !== nothing || area !== nothing || !isempty(list)) || return nothing
+  (mass_g = mass, volume_mm3 = vol, area_mm2 = area, size_mm = size, bodies = list, materials = material_properties(m, list))
 end
 
 "The design's lists as its file at `path` has them, or nothing when the file can't be read"
@@ -219,13 +352,18 @@ refresh!(m::Model; then=nothing) = free(m) do
         (n == m.asked && m.engine === e) || return
         list isa JSON.Object && get(list, "parameters", nothing) isa Vector && (m.parameters = list["parameters"]; m.version += 1)
       end
-      # Physical properties (mass, volume, area) so pages showing this design can read them back
+      # Physical properties (mass, volume, area) and materials so pages showing this design can read them back
       if isempty(bodies(m))
         isempty(m.properties) || (m.properties = JSON.Object(); m.version += 1)
+        isempty(m.materials) || (m.materials = Any[]; m.version += 1)
       else
         Engines.call!(e, "execute", JSON.Object("command" => "component.properties", "params" => JSON.Object())) do props, _
           (n == m.asked && m.engine === e) || return
           props isa JSON.Object && (m.properties = props; m.version += 1)
+        end
+        Engines.call!(e, "execute", JSON.Object("command" => "material.list", "params" => JSON.Object())) do list, _
+          (n == m.asked && m.engine === e) || return
+          list isa JSON.Object && get(list, "materials", nothing) isa Vector && (m.materials = list["materials"]; m.version += 1)
         end
       end
     else

@@ -70,7 +70,7 @@
 
 export view_setting, view_parts, aspect_of, view_high, has_scheme, view_target, view_named, VIEW_COPIES,
        trail_steps, view_copy, view_coming, view_web, page_takes, view_crumb, view_fills, in_page,
-       view_content, bare_view, how_many, design_sums, view_html, WebBlock, embedded, view_embed, view_option, view_block_at
+       view_content, bare_view, how_many, design_sums, design_names, view_html, WebBlock, embedded, view_embed, view_option, view_block_at
 
 push!(BLOCK_ICONS, "eye", "arrow-up-right")
 
@@ -715,32 +715,126 @@ block_names_version(::Type{ViewBlock}, e, n::Int) = begin
   got === nothing ? UInt(0) : hash(got)
 end
 
+"A rounded number as Julia code, without a trailing `.0` when whole"
+design_num(x::Real; sigdigits::Int=5) = begin
+  r = round(Float64(x), sigdigits=sigdigits)
+  isinteger(r) && abs(r) < 1e15 ? string(Int(r)) : string(r)
+end
+
+design_mass(g::Real) = g >= 1000 ? "$(design_num(g / 1000))kg" : "$(design_num(g))g"
+design_volume(mm3::Real) = mm3 >= 1e6 ? "$(design_num(mm3 / 1e6))litre" : mm3 >= 1000 ? "$(design_num(mm3 / 1000))cm^3" : "$(design_num(mm3))mm^3"
+design_area(mm2::Real) = mm2 >= 1e6 ? "$(design_num(mm2 / 1e6))m^2" : mm2 >= 100 ? "$(design_num(mm2 / 100))cm^2" : "$(design_num(mm2))mm^2"
+design_density(g_cm3::Real) = "$(design_num(g_cm3 * 1000))kg/m^3"
+design_pressure(pa::Real) = pa >= 1e9 ? "$(design_num(pa / 1e9))GPa" : pa >= 1e6 ? "$(design_num(pa / 1e6))MPa" : pa >= 1e3 ? "$(design_num(pa / 1e3))kPa" : "$(design_num(pa))Pa"
+design_size((x, y, z)::NTuple{3,Float64}) = "(x = $(design_num(x))mm, y = $(design_num(y))mm, z = $(design_num(z))mm)"
+design_axes(v::Real, unit::AbstractString) = "$(design_num(v))$unit"
+design_axes((x, y, z)::NTuple{3,Float64}, unit::AbstractString) = "(x = $(design_num(x))$unit, y = $(design_num(y))$unit, z = $(design_num(z))$unit)"
+
+# (mass = 2kg) would be a sum that gives mass a value: a named tuple of one needs its comma
+named_tuple_expr(parts::Vector{String}) = "(" * join(parts, ", ") * (length(parts) == 1 ? ",)" : ")")
+
+"True when `s` can stand as a field name in a Julia NamedTuple literal"
+valid_field(s::AbstractString) = begin
+  isempty(s) && return false
+  ex = Meta.parse("($s = 1,)"; raise=false)
+  ex isa Expr && ex.head == :tuple && length(ex.args) == 1 && ex.args[1] isa Expr && ex.args[1].head == :(=) && ex.args[1].args[1] === Symbol(s)
+end
+
+"The field name of the `k`th item `name` inside a design's `bodies` or `materials` NamedTuple"
+design_field(name::AbstractString, fallback::AbstractString, k::Int) = begin
+  id = ident(name)
+  isempty(id) ? "$(fallback)_$k" : valid_field(id) ? id : "$(fallback)_$id"
+end
+
+"A NamedTuple expression keyed by each item's cleaned name, deduplicating collisions"
+named_collection_expr(items, fallback::AbstractString, render) = begin
+  used = Dict{String,Int}()
+  entries = String[]
+  for (k, item) in enumerate(items)
+    base = design_field(item.name, fallback, k)
+    n = used[base] = get(used, base, 0) + 1
+    key = n == 1 ? base : "$(base)_$n"
+    push!(entries, "$key = $(render(item))")
+  end
+  named_tuple_expr(entries)
+end
+
+"The NamedTuple expression for one body's measured physical properties"
+design_body_expr(b) = begin
+  parts = String["name = $(repr(b.name))"]
+  b.mass_g === nothing || push!(parts, "mass = $(design_mass(b.mass_g))")
+  b.volume_mm3 === nothing || push!(parts, "volume = $(design_volume(b.volume_mm3))")
+  b.area_mm2 === nothing || push!(parts, "area = $(design_area(b.area_mm2))")
+  b.density_g_cm3 === nothing || push!(parts, "density = $(design_density(b.density_g_cm3))")
+  b.material === nothing || push!(parts, "material = $(repr(b.material))")
+  b.size_mm === nothing || push!(parts, "size = $(design_size(b.size_mm))")
+  named_tuple_expr(parts)
+end
+
+"The NamedTuple expression for one material used in a design"
+design_material_expr(mat) = begin
+  parts = String["name = $(repr(mat.name))"]
+  mat.mass_g === nothing || push!(parts, "mass = $(design_mass(mat.mass_g))")
+  mat.volume_mm3 === nothing || push!(parts, "volume = $(design_volume(mat.volume_mm3))")
+  mat.area_mm2 === nothing || push!(parts, "area = $(design_area(mat.area_mm2))")
+  mat.density_g_cm3 === nothing || push!(parts, "density = $(design_density(mat.density_g_cm3))")
+  mat.young_modulus_pa === nothing || push!(parts, "young_modulus = $(design_pressure(mat.young_modulus_pa))")
+  mat.poisson_ratio === nothing || push!(parts, "poisson_ratio = $(design_num(mat.poisson_ratio))")
+  mat.yield_strength_pa === nothing || push!(parts, "yield_strength = $(design_pressure(mat.yield_strength_pa))")
+  mat.tensile_strength_pa === nothing || push!(parts, "tensile_strength = $(design_pressure(mat.tensile_strength_pa))")
+  mat.compressive_strength_pa === nothing || push!(parts, "compressive_strength = $(design_pressure(mat.compressive_strength_pa))")
+  mat.thermal_conductivity_w_m_k === nothing || push!(parts, "thermal_conductivity = $(design_axes(mat.thermal_conductivity_w_m_k, "W/(m*K)"))")
+  mat.specific_heat_j_kg_k === nothing || push!(parts, "specific_heat = $(design_num(mat.specific_heat_j_kg_k))J/(kg*K)")
+  mat.thermal_expansion_per_k === nothing || push!(parts, "thermal_expansion = $(design_axes(mat.thermal_expansion_per_k, "/K"))")
+  mat.color === nothing || push!(parts, "color = $(repr(mat.color))")
+  mat.designation === nothing || push!(parts, "designation = $(repr(mat.designation))")
+  named_tuple_expr(parts)
+end
+
+"The `(name, expr)` bindings a SolidCraft design gives to its page's sheets and sums"
+design_names(stem::AbstractString, p) = begin
+  out = Tuple{String,String}[]
+  parts = String[]
+  if p.mass_g !== nothing
+    mass = design_mass(p.mass_g)
+    push!(parts, "mass = $mass")
+    push!(out, ("$stem mass", mass))
+  end
+  if p.volume_mm3 !== nothing
+    vol = design_volume(p.volume_mm3)
+    push!(parts, "volume = $vol")
+    push!(out, ("$stem volume", vol))
+  end
+  if p.area_mm2 !== nothing
+    area = design_area(p.area_mm2)
+    push!(parts, "area = $area")
+    push!(out, ("$stem area", area))
+  end
+  if hasproperty(p, :size_mm) && p.size_mm !== nothing
+    sz = design_size(p.size_mm)
+    push!(parts, "size = $sz")
+    push!(out, ("$stem size", sz))
+  end
+  if hasproperty(p, :bodies) && !isempty(p.bodies)
+    bodies_expr = named_collection_expr(p.bodies, "body", design_body_expr)
+    push!(parts, "bodies = $bodies_expr")
+    push!(out, ("$stem bodies", bodies_expr))
+  end
+  if hasproperty(p, :materials) && !isempty(p.materials)
+    mats_expr = named_collection_expr(p.materials, "material", design_material_expr)
+    push!(parts, "materials = $mats_expr")
+    push!(out, ("$stem materials", mats_expr))
+  end
+  isempty(parts) || pushfirst!(out, (String(stem), named_tuple_expr(parts)))
+  out
+end
+
 block_names(::Type{ViewBlock}, e, lines, n::Int) = begin
   shown = view_embed(e, n)
   shown === nothing || return Base.invokelatest(embed_names, shown[2], shown[1])
   got = view_design_props(e, n)
   got === nothing && return Tuple{String,String}[]
-  stem, p = got
-  out = Tuple{String,String}[]
-  parts = String[]
-  if p.mass_g !== nothing
-    mass = p.mass_g >= 1000 ? "$(round(p.mass_g / 1000, digits=2))kg" : "$(round(p.mass_g, digits=1))g"
-    push!(parts, "mass = $mass")
-    push!(out, ("$stem mass", mass))
-  end
-  if p.volume_mm3 !== nothing
-    vol = "$(round(p.volume_mm3 / 1000, digits=1))cm^3"
-    push!(parts, "volume = $vol")
-    push!(out, ("$stem volume", vol))
-  end
-  if p.area_mm2 !== nothing
-    area = "$(round(p.area_mm2 / 1e6, digits=2))m^2"
-    push!(parts, "area = $area")
-    push!(out, ("$stem area", area))
-  end
-  # (mass = 2kg) would be a sum that gives mass a value: a named tuple of one needs its comma
-  isempty(parts) || pushfirst!(out, (stem, "(" * join(parts, ", ") * (length(parts) == 1 ? ",)" : ")")))
-  out
+  design_names(got[1], got[2])
 end
 
 BLOCKS[VIEW_BLOCK] = ViewBlock

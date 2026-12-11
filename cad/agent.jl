@@ -224,12 +224,27 @@ end
 "The names of the design's bodies"
 bodies(v::DesignView) = on_main(() -> names_of(Designs.bodies(model(v))))
 
-"What SolidCraft says of the body called `name`: whether it shows, and the rest of its line of the design's lists"
+"Merge physical properties of the body `name` from `props` (`component.properties`) into `info`"
+with_body_properties(info, props, name::AbstractString) = begin
+  out = kept(info)
+  (out isa Dict && props isa AbstractDict) || return out
+  list = get(props, "bodies", nothing)
+  list isa AbstractVector || return out
+  j = findfirst(b -> b isa AbstractDict && get(b, "name", "") == name, list)
+  j === nothing && return out
+  for (k, val) in kept(list[j])
+    haskey(out, k) || (out[k] = val)
+  end
+  out
+end
+
+"What SolidCraft says of the body called `name`: whether it shows, its feature, and its measured physical properties"
 body(v::DesignView, name::AbstractString) = on_main() do
-  list = Designs.bodies(model(v))
+  m = model(v)
+  list = Designs.bodies(m)
   i = findfirst(b -> b isa AbstractDict && get(b, "name", "") == name, list)
   i === nothing && error("The design has no body called $name.")
-  kept(list[i])
+  with_body_properties(list[i], m.properties, name)
 end
 
 "The design's steps in order, as SolidCraft lists them: each has its `id`, its `name` and its `type`, like Sketch or Extrude"
@@ -321,7 +336,8 @@ body(d::Held, name::AbstractString) = begin
   all = asked_list(d, "bodies")
   i = findfirst(b -> b isa AbstractDict && get(b, "name", "") == name, all)
   i === nothing && error("The design has no body called $name.")
-  kept(all[i])
+  props = try asked((d, then) -> Engines.run!(then, d.engine, "component.properties"), d) catch; nothing end
+  with_body_properties(all[i], props, name)
 end
 
 steps(d::Held) = kept(asked_list(d, "timeline"))

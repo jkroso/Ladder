@@ -300,6 +300,92 @@ end
   end
 end
 
+@testset "physical properties of each body" begin
+  m = Models.Model("parts.sc")
+  @test Models.properties(m) === nothing
+  m.properties = JSON.Object(
+    "total" => JSON.Object(
+      "mass_g" => 78390.57,
+      "volume_mm3" => 2.9889e7,
+      "area_mm2" => 1.5645e6,
+      "bbox" => JSON.Object("min" => Any[-1000.0, -37.5, 0.0], "max" => Any[1000.0, 37.5, 200.0]),
+    ),
+    "bodies" => Any[
+      JSON.Object(
+        "name" => "Concrete Sleeper",
+        "mass_g" => 73008.6,
+        "volume_mm3" => 2.920344e7,
+        "area_mm2" => 1.29674e6,
+        "density_g_cm3" => 2.5,
+        "material" => "Concrete (46 MPa)",
+        "bbox" => JSON.Object("min" => Any[-1000.0, -37.5, 0.0], "max" => Any[1000.0, 37.5, 200.0]),
+      ),
+      JSON.Object(
+        "name" => "Left Mount",
+        "mass_g" => 506.43,
+        "volume_mm3" => 64513.0,
+        "area_mm2" => 24595.7,
+        "density_g_cm3" => 7.85,
+        "material" => "Steel (Grade 300)",
+        "bbox" => JSON.Object("min" => Any[-995.0, -37.5, 25.0], "max" => Any[-949.0, 0.5, 175.0]),
+      ),
+      JSON.Object(
+        "name" => "Right Mount",
+        "mass_g" => 506.43,
+        "volume_mm3" => 64513.0,
+        "area_mm2" => 24595.7,
+        "density_g_cm3" => 7.85,
+        "material" => "Steel (Grade 300)",
+        "bbox" => JSON.Object("min" => Any[949.0, -37.5, 25.0], "max" => Any[995.0, 0.5, 175.0]),
+      ),
+    ],
+  )
+  m.materials = Any[
+    JSON.Object("name" => "Brass", "density_g_cm3" => 8.5, "user" => false),
+    JSON.Object(
+      "name" => "Concrete (46 MPa)",
+      "density_g_cm3" => 2.5,
+      "appearance" => JSON.Object("color" => "#b6b3aa"),
+      "physical_card" => JSON.Object(
+        "designation" => "AS 3600 46 MPa Precast Concrete",
+        "properties" => Any[
+          JSON.Object("data" => JSON.Object("kind" => "elasticity", "model" => JSON.Object("young_modulus_pa" => 3.53e10, "poisson_ratio" => 0.2))),
+          JSON.Object("data" => JSON.Object("kind" => "compressive_strength", "pa" => 4.6e7)),
+          JSON.Object("data" => JSON.Object("kind" => "tensile_strength", "pa" => 2.44e6)),
+          JSON.Object("data" => JSON.Object("kind" => "thermal_conductivity", "w_m_k" => Any[1.7, 1.7, 1.7])),
+          JSON.Object("data" => JSON.Object("kind" => "specific_heat", "j_kg_k" => 880.0)),
+          JSON.Object("data" => JSON.Object("kind" => "thermal_expansion", "per_k" => Any[1.0e-5, 1.0e-5, 1.0e-5])),
+        ],
+      ),
+    ),
+    JSON.Object(
+      "name" => "Steel (Grade 300)",
+      "density_g_cm3" => 7.85,
+      "physical_card" => JSON.Object(
+        "properties" => Any[
+          JSON.Object("data" => JSON.Object("kind" => "elasticity", "model" => JSON.Object("young_modulus_pa" => 2.0e11, "poisson_ratio" => 0.3))),
+          JSON.Object("data" => JSON.Object("kind" => "yield_strength", "pa" => 3.2e8)),
+        ],
+      ),
+    ),
+  ]
+  p = Models.properties(m)
+  @test p !== nothing && p.mass_g ≈ 78390.57 && p.volume_mm3 ≈ 2.9889e7 && p.area_mm2 ≈ 1.5645e6
+  @test p.size_mm == (2000.0, 75.0, 200.0)
+  @test length(p.bodies) == 3
+  @test p.bodies[1].name == "Concrete Sleeper" && p.bodies[1].mass_g ≈ 73008.6 && p.bodies[1].density_g_cm3 == 2.5
+  @test p.bodies[1].material == "Concrete (46 MPa)" && p.bodies[1].size_mm == (2000.0, 75.0, 200.0)
+  @test p.bodies[2].name == "Left Mount" && p.bodies[2].size_mm == (46.0, 38.0, 150.0)
+  # Only materials used by bodies are exported, with aggregated mass/volume/area and physical card fields
+  @test [mat.name for mat in p.materials] == ["Concrete (46 MPa)", "Steel (Grade 300)"]
+  conc, steel = p.materials
+  @test conc.mass_g ≈ 73008.6 && conc.young_modulus_pa == 3.53e10 && conc.poisson_ratio == 0.2
+  @test conc.compressive_strength_pa == 4.6e7 && conc.tensile_strength_pa == 2.44e6
+  @test conc.thermal_conductivity_w_m_k == 1.7 && conc.specific_heat_j_kg_k == 880.0 && conc.thermal_expansion_per_k == 1.0e-5
+  @test conc.color == "#b6b3aa" && conc.designation == "AS 3600 46 MPa Precast Concrete"
+  @test steel.mass_g ≈ 1012.86 && steel.volume_mm3 ≈ 129026.0 && steel.yield_strength_pa == 3.2e8
+end
+
 if !Engines.available()
   @info "SolidCraft isn't on this Mac, so the finer-body check is skipped."
 else
@@ -311,6 +397,11 @@ else
       Models.change!(m, "solid.box", JSON.Object("length" => 20, "width" => 20, "height" => 20, "corner" => Any[50, 0, 0], "body_name" => "Block"))
       Models.settle!(m)
       @test [s.name for s in m.shapes] == ["Rod", "Block"]
+      p = Models.properties(m)
+      @test p !== nothing && [b.name for b in p.bodies] == ["Rod", "Block"]
+      @test !isempty(p.materials) && isapprox(p.materials[1].volume_mm3, p.volume_mm3, rtol=1e-4)
+      @test isapprox(p.bodies[2].volume_mm3, 8000.0, rtol=1e-4)
+      @test p.bodies[2].size_mm !== nothing && all(isapprox.(p.bodies[2].size_mm, (20.0, 20.0, 20.0), atol=1e-4))
       rod, block = m.shapes
       @test Models.finer(rod) == "finest" && Models.finer(block) === nothing
       # A side of a triangle that slants along the rod's wall stays near the wall: its middle is within a 20th of the

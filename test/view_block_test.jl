@@ -6,6 +6,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
+@use "../blocks/sheet" properties_at
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
@@ -239,4 +240,84 @@ end
   e3.buf.caret = e3.buf.anchor = (length(e3.buf.lines), 0)
   foreach(_ -> frame(w3), 1:3)
   @test wide.aspect == 0 && wide.crumb.viewer.height == K.MODEL_HEIGHT
+end
+
+@testset "a SolidCraft design gives its bodies' properties to sheets" begin
+  props = (
+    mass_g = 78390.57,
+    volume_mm3 = 2.988904e7,
+    area_mm2 = 1.564525e6,
+    size_mm = (2000.0, 75.0, 200.0),
+    bodies = [
+      (name = "Concrete Sleeper", mass_g = 73008.6, volume_mm3 = 2.920344e7, area_mm2 = 1.29674e6, density_g_cm3 = 2.5, material = "Concrete (46 MPa)", size_mm = (2000.0, 75.0, 200.0)),
+      (name = "Left Mount", mass_g = 506.43, volume_mm3 = 64513.0, area_mm2 = 24595.7, density_g_cm3 = 7.85, material = "Steel (Grade 300)", size_mm = (46.0, 38.0, 150.0)),
+      (name = "Left Mount", mass_g = 506.43, volume_mm3 = 64513.0, area_mm2 = 24595.7, density_g_cm3 = 7.85, material = "Steel (Grade 300)", size_mm = (46.0, 38.0, 150.0)),
+      (name = "End", mass_g = 12.5, volume_mm3 = 400.0, area_mm2 = 50.0, density_g_cm3 = nothing, material = nothing, size_mm = nothing),
+    ],
+    materials = [
+      (name = "Concrete (46 MPa)", mass_g = 73008.6, volume_mm3 = 2.920344e7, area_mm2 = 1.29674e6, density_g_cm3 = 2.5,
+       young_modulus_pa = 3.53e10, poisson_ratio = 0.2, yield_strength_pa = nothing, tensile_strength_pa = 2.44e6,
+       compressive_strength_pa = 4.6e7, thermal_conductivity_w_m_k = 1.7, specific_heat_j_kg_k = 880.0,
+       thermal_expansion_per_k = 1.0e-5, color = "#b6b3aa", designation = "AS 3600 46 MPa Precast Concrete"),
+      (name = "Steel (Grade 300)", mass_g = 1012.86, volume_mm3 = 129026.0, area_mm2 = 49191.4, density_g_cm3 = 7.85,
+       young_modulus_pa = 2.0e11, poisson_ratio = 0.3, yield_strength_pa = 3.2e8, tensile_strength_pa = 4.4e8,
+       compressive_strength_pa = nothing, thermal_conductivity_w_m_k = 50.0, specific_heat_j_kg_k = 490.0,
+       thermal_expansion_per_k = 1.17e-5, color = nothing, designation = nothing),
+    ],
+  )
+  given = K.design_names("sleeper", props)
+  rows = [
+    ("Total", "sleeper.mass"),
+    ("Concrete vol", "sleeper.bodies.concrete_sleeper.volume in litre"),
+    ("Concrete mass", "sleeper.bodies.concrete_sleeper.mass"),
+    ("Concrete rho", "sleeper.bodies.concrete_sleeper.density"),
+    ("Concrete mat", "sleeper.bodies.concrete_sleeper.material"),
+    ("Sleeper len", "sleeper.bodies.concrete_sleeper.size.x"),
+    ("Mount 1", "sleeper.bodies.left_mount.mass"),
+    ("Mount 2", "sleeper.bodies.left_mount_2.volume"),
+    ("Keyword body", "sleeper.bodies.body_end.volume"),
+    ("Body count", "length(sleeper.bodies)"),
+    ("Sum mass", "sum(b.mass for b in sleeper.bodies) in kg"),
+    ("Mat concrete E", "sleeper.materials.concrete_46_mpa.young_modulus"),
+    ("Mat concrete fc", "sleeper.materials.concrete_46_mpa.compressive_strength"),
+    ("Mat concrete k", "sleeper.materials.concrete_46_mpa.thermal_conductivity"),
+    ("Mat steel mass", "sleeper.materials.steel_grade_300.mass"),
+    ("Mat steel fy", "sleeper.materials.steel_grade_300.yield_strength"),
+  ]
+  res = K.tally(rows; given)
+  @test all(r -> !r.failed, res)
+  @test res[1].text == "78.391kg"
+  @test res[2].text == "29.203litre"
+  @test res[3].text == "73.009kg"
+  @test res[4].text == "2,500kg/m³"
+  @test res[5].text == "\"Concrete (46 MPa)\""
+  @test res[6].text == "2,000mm"
+  @test res[7].text == "506.43g"
+  @test res[8].text == "64.513ml"
+  @test res[9].text == "400μl"
+  @test res[10].text == "4"
+  @test res[11].text == "74.0344kg"
+  @test res[12].text == "35.3GPa"
+  @test res[13].text == "46MPa"
+  @test res[14].text == "1.7W/m·K"
+  @test res[15].text == "1.0129kg"
+  @test res[16].text == "320MPa"
+  # Dot completion walks through sleeper -> bodies / materials -> item -> its fields
+  @test properties_at(rows, 1, ["sleeper"]; given) == ["mass", "volume", "area", "size", "bodies", "materials"]
+  @test properties_at(rows, 1, ["sleeper", "bodies"]; given) == ["concrete_sleeper", "left_mount", "left_mount_2", "body_end"]
+  @test properties_at(rows, 1, ["sleeper", "bodies", "concrete_sleeper"]; given) == ["name", "mass", "volume", "area", "density", "material", "size"]
+  @test properties_at(rows, 1, ["sleeper", "bodies", "concrete_sleeper", "size"]; given) == ["x", "y", "z"]
+  @test properties_at(rows, 1, ["sleeper", "materials"]; given) == ["concrete_46_mpa", "steel_grade_300"]
+  @test "young_modulus" in properties_at(rows, 1, ["sleeper", "materials", "concrete_46_mpa"]; given)
+  @test "yield_strength" in properties_at(rows, 1, ["sleeper", "materials", "steel_grade_300"]; given)
+  # A single-body, single-material design still produces valid 1-element NamedTuples
+  one = K.design_names("part", (mass_g = 100.0, volume_mm3 = nothing, area_mm2 = nothing, size_mm = nothing,
+                                bodies = [(name = "Only", mass_g = 100.0, volume_mm3 = nothing, area_mm2 = nothing, density_g_cm3 = nothing, material = "Steel", size_mm = nothing)],
+                                materials = [(name = "Steel", mass_g = 100.0, volume_mm3 = nothing, area_mm2 = nothing, density_g_cm3 = 7.85,
+                                              young_modulus_pa = nothing, poisson_ratio = nothing, yield_strength_pa = nothing, tensile_strength_pa = nothing,
+                                              compressive_strength_pa = nothing, thermal_conductivity_w_m_k = nothing, specific_heat_j_kg_k = nothing,
+                                              thermal_expansion_per_k = nothing, color = nothing, designation = nothing)]))
+  one_res = K.tally([("M", "part.bodies.only.mass"), ("Rho", "part.materials.steel.density")]; given=one)
+  @test !one_res[1].failed && one_res[1].text == "100g"
+  @test !one_res[2].failed && one_res[2].text == "7,850kg/m³"
 end

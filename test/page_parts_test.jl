@@ -102,6 +102,7 @@ else
       @test part().engine !== nothing
       said, failed = run("run!(d, \"parameters.add\"; name=\"tall\", expression=\"10 mm\"); run!(d, \"solid.box\"; length=\"40 mm\", width=\"20 mm\", height=\"tall\", name=\"Block\"); bodies(d)")
       @test !failed && occursin("1-element Vector{String}", said)
+      @test run("b = body(d, only(bodies(d))); (isapprox(b[\"volume_mm3\"], 8000, rtol=1e-4), b[\"mass_g\"] > 0)") == ("(true, true)", false)
       @test run("[s[\"name\"] for s in steps(d)]") == ("1-element Vector{String}:\n \"Block\"", false)
       @test run("only(p[\"name\"] for p in parameters(d) if p[\"name\"] == \"tall\")") == ("tall", false)
       # One of SolidCraft's commands, found by a word, and what it takes

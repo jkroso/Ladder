@@ -2551,6 +2551,23 @@ properties_rows(v::DesignView, f::Form) = begin
   skipped = get(total, "open_bodies_skipped", 0)
   skipped isa Real && skipped > 0 &&
     push!(rows, note_row(v, "$(Int(skipped)) of the bodies enclose no volume, so they aren't in the mass, the volume or the centre of mass."))
+  if length(bodies) > 1
+    push!(rows, section_head(v, f, "Bodies"))
+    if !("Bodies" in f.closed)
+      for b in bodies
+        bname = String(get(b, "name", ""))
+        isempty(bname) && continue
+        bnum(k) = (x = get(b, k, nothing); x isa Real ? Float64(x) : nothing)
+        bits = String[]
+        bnum("mass_g") === nothing || push!(bits, mass_words(bnum("mass_g")))
+        bnum("volume_mm3") === nothing || push!(bits, amount(v, bnum("volume_mm3"), 3))
+        bnum("area_mm2") === nothing || push!(bits, amount(v, bnum("area_mm2"), 2))
+        mat = get(b, "material", nothing)
+        mat isa AbstractString && !isempty(strip(mat)) && push!(bits, String(mat))
+        isempty(bits) || line(bname, join(bits, " · "))
+      end
+    end
+  end
   inertia = get(total, "inertia_g_mm2", nothing)
   if inertia isa AbstractVector && length(inertia) == 3 && all(three, inertia)
     push!(rows, section_head(v, f, "Moment of inertia"))
