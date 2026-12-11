@@ -101,6 +101,14 @@ end
   @test texts([("A", "22USD"), ("B", "1500.5USD"), ("C", "0.5AUD"), ("D", "-3e9USD"), ("E", "2.5e6EUR")]) ==
         ["22 USD", "1,500.50 USD", "0.50 AUD", "-3 billion USD", "€2.5 million"]
   @test texts([("Energy", "convert(TWh, 1GW * 5yr)"), ("Each", "1GW / 1MW")]) == ["43.8TWh", "1,000"]
+  # The stiffness of a material is in GPa
+  @test texts([("Stiffness", "35.3GPa"), ("Pressure", "convert(kPa, stiffness * 100mm^4 / (2m * 1m^3))")]) == ["35.3GPa", "0.001765kPa"]
+  # Units that measure the same thing mix, and their ratio is a number
+  @test texts([("Surcharge", "5kN/m^2"), ("Limit", "24kPa"), ("Left", "limit - surcharge"), ("Use", "surcharge / limit"), ("Most", "min(limit, surcharge)")])[3:5] ==
+        ["19kPa", "0.208333", "5kN/m²"]
+  @test texts([("Tank", "5kL + 500litre"), ("Torque", "20kNm"), ("Clock", "convert(Hz, 1MHz)"), ("Gas", "3mol")]) == ["5,500litre", "20kN·m", "1,000,000Hz", "3mol"]
+  # A row can have the name of a unit, and its value is the one that the rows under it read
+  @test texts([("F", "10kN"), ("H", "3m"), ("T", "2hr"), ("Moment", "F * H"), ("Twice", "T * 2")])[4:5] == ["30kN·m", "4hr"]
   @test texts([("Per watt", "22/W")]) == ["22/W"]
   # Money over money is a number
   @test texts([("Orbit", "10USD"), ("Ground", "3USD"), ("Times", "orbit / ground")])[3] == "3.3333"

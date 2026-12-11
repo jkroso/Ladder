@@ -297,7 +297,7 @@ A sum can go in a line of text: a `!`, and then the sum between backticks. The p
 
 Before you write one, read the file `sums.md` in the folder of this skill. It has examples, and how a sum uses names. They are in a file of their own because Claude Code runs a `!` and a code span in a skill as a shell command.
 
-- The units are those of Units.jl: `m`, `km`, `ft`, `inch`, `s`, `minute`, `hr`, `kg`, `litre`, `kW`, `GW`, `kWh`, `TWh`, and money like `USD`, `AUD` and `EUR`. A sheet has the same units.
+- The units are those of Units.jl: `m`, `km`, `ft`, `inch`, `s`, `minute`, `hr`, `kg`, `tonne`, `litre`, `kL`, `ML`, `ha`, `kN`, `MN`, `kNm`, `kPa`, `MPa`, `GPa`, `kph`, `rpm`, `kW`, `GW`, `hp`, `kWh`, `TWh`, `kcal`, `V`, `mA`, `Ah`, `kΩ`, `μF`, `mH`, `T` (tesla), `mol`, and money like `USD`, `AUD` and `EUR`. Units that measure the same thing mix, like `12kPa + 5kN/m^2`. Write `5minute`, as `min` is Julia's function, and `50Percent`, not `50%`. A sheet has the same units.
 - A cell of a table can hold a sum, and a `chart` of the table draws what the sums show.
 
 ### A schedule
