@@ -2,7 +2,7 @@
 #
 # A Markdown editor made with UI.jl, modelled on Constly. You type Markdown, and each line is drawn
 # the way it will read: headings are big, **bold** is bold, tables are tables.
-# A line keeps that look while you type in it. ⌘E, or the switch in the top bar, shows the
+# A line keeps that look while you type in it. ⌘E shows the
 # markup characters of the part that the caret is in, so you can change them. A table stays a table while you type in its cells. It opens the real files on your disk, and ⌘S writes your changes
 # to the file. It never writes anything until you press ⌘S. A Julia file opens as one block of
 # code that you change the same way: ⌘Return runs the expression that the caret is in.
@@ -96,17 +96,18 @@
 #     The diff has the colours of its code, and a mark on the words that are
 #     different. Two buttons put the new lines under the old or beside them.
 #     Click a line of the diff to say something about it to the agent.
-#   - Type in a line and it keeps its look: that's rich text. Press ⌘E, or
-#     click the ladder in the top bar, to go down a level: the part that the
-#     caret is in shows its markup. ⌘E again, or another click on the
-#     ladder, goes back up. Under the top level, a rung of the ladder is
+#   - Type in a line and it keeps its look: that's rich text. Press ⌘E, and
+#     the part that the caret is in goes down a level and shows its markup.
+#     ⌘E again takes it back up. Click the ladder in the top bar, and the
+#     whole page goes down a level, to the file's text. Another click on the
+#     ladder takes it back up. Under the top level, a rung of the ladder is
 #     coloured, to say how far down the window is: at the lowest level it's
 #     the bottom rung. While the mouse is over the ladder, a menu drops down
 #     from it, with a row for each level that the window can show at, the
 #     highest at the top.
-#     The levels are those of the part that the caret is in. In a `julia` code
-#     block, they're the value of what you run, its inferred code, its LLVM
-#     code and its assembly.
+#     A block has levels of its own, on the ladder beside it. Those of a
+#     `julia` code block are the value of what you run, its inferred code, its
+#     LLVM code and its assembly.
 #   - Move the caret down the page onto a form, a diagram or a picture. A
 #     line goes round it. Return gives it the keyboard, ⌫ takes it away, and
 #     ↑ and ↓ go on to the lines beside it. A click on such a part puts the

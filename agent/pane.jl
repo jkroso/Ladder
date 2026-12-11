@@ -89,9 +89,9 @@ const talk_on_page = Ref(false)
 talk_zoom(e) = e.zoom * (talk_on_page[] ? PAGE_TALK / REPLY_SIZE : 1.0)
 
 """
-True when the window of `e` shows its page at the low level, as symbols: the
-ladder in the top bar has its bottom rung coloured. The agent's replies and your words to it are then at
-that level too. A file with more than one way to show, like a session's file,
+True when the part under the caret of the page of `e` shows its text, as ⌘E
+makes it do. The agent's replies and your words to it are then at that level
+too. A file with more than one way to show, like a session's file,
 and a block that fills the window, are at the high level here.
 """
 page_symbols(e) = e.plain && e.buf.view == :markdown && full_block(e) === nothing

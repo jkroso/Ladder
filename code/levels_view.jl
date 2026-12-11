@@ -16,14 +16,12 @@
 # down the window is: the lower the level, the lower the rung, and at the
 # lowest level it's the bottom rung. While the part under the caret is under
 # the view, two rungs are coloured: the view's, even at the highest level, and
-# that part's. A click on the ladder goes down a level
-# from the highest, and up to the highest from any other, and ⌘E does too. On a
-# page, the level that it goes down to is that of the part under the caret alone,
-# when the caret is in the page's text. The ladder is always about the page as a
-# whole. A block, the code of a `julia` block and the top of an email have a
-# ladder of their own beside them, so while the caret is on one of those, a click
-# on the ladder in the top bar takes the page down, and ⌘E takes that part down.
-# See `whole_part` and `level_part`.
+# that part's. The ladder is always about the page as a whole: a click on it goes
+# down a level from the highest, and up to the highest from any other. ⌘E is
+# about the part under the caret. In the page's text, it takes that part alone
+# down, to the text that makes it, and up again. A block, the code of a `julia`
+# block and the top of an email have levels and a ladder of their own, and ⌘E
+# goes between those while the caret is on one. See `whole_part` and `level_part`.
 # While a takeoff, a schedule or a sketch fills the window, the click goes
 # down to the lines that make it, and those lines fill the window as text. See
 # `page_level!`. A file of text that's only shown has two levels, and a JSON
@@ -146,7 +144,7 @@ onmouse(m::Mode, ev::MouseMove) = begin
   nothing
 end
 # A block that the click makes fill the window again keeps the keyboard that it took
-onkey(m::Mode, ::KeyPress{Keys.mouse_left}) = (e = editor(m); other_level!(whole_part(e)); hush!(m); full_block(e) === nothing && focus(e); handled)
+onkey(m::Mode, ::KeyPress{Keys.mouse_left}) = (e = editor(m); click!(e, length(levels(e))); hush!(m); full_block(e) === nothing && focus(e); handled)
 # A right click on the picture does nothing, and the window under it shows no menu for it
 onkey(::Mode, ::KeyPress{Keys.mouse_right}) = handled
 # The tip says what a click does, as the count's tip does
@@ -199,8 +197,8 @@ end
 # drops down from there. A click on it while the window is at the highest
 # level goes one level down, as a click on the picture would. So with two
 # levels, a click on the picture still goes to the other level.
-# ⌘E goes one level down from the highest level, and to the highest level
-# from any other. The tip of a row says what a click on it does.
+# ⌘E takes the part under the caret one level down from the highest level, and
+# to the highest level from any other. The tip of a row says what a click on it does.
 #
 # The levels belong to a part of the window, not to the window. The top bar
 # asks one part for them, the one that stands for the page as a whole: see
@@ -488,8 +486,8 @@ end
 # In the menu, the tag of the view's level is filled, and the tag of the level
 # of the part under the caret has a line round it. A click on a row takes both
 # to its level, and a right click takes only the part under the caret there.
-# ⌘E and a click on the ladder in the top bar take the part under the caret
-# down a level and up again: see `other_level!`.
+# ⌘E takes the part under the caret down a level and up again: see
+# `other_level!`. A click on the ladder in the top bar takes both: see `click!`.
 
 caret_level(node::SemanticUI) = nothing
 caret_level!(node::SemanticUI, i::Int) = node
@@ -670,16 +668,18 @@ email_level!(e, view::Symbol) = begin
   e
 end
 
-"The level that ⌘E goes to: one down from the highest level, and the highest level from any other. On a page, it's only the part under the caret that goes down: see `other_level!`."
+"The level that ⌘E goes to: one down from the highest level, and the highest level from any other. On a page, ⌘E takes only the part under the caret down: see `other_level!`."
 other_level(node) = (n = length(levels(node)); level(node) == n ? n - 1 : n)
 
 """
 What a click on the row of level `i` of the menu does: the view goes to that
 level, and the part under the caret with it. The top row lies where the
-picture in the top bar is. So while all the window is at the highest level, a
-click on it does what a click on the picture does: see `other_level!`.
+picture in the top bar is, so a click on it does what a click on the picture
+does. While all the window is at the highest level, that takes all of it down a
+level. From any lower level, or with only the part under the caret down, it
+brings all of the window up.
 """
-click!(e, i::Int) = (n = length(levels(e)); i == n == level(e) && something(caret_level(e), n) == n ? other_level!(whole_part(e)) : level!(e, i))
+click!(e, i::Int) = (n = length(levels(e)); level!(e, i == n && !low(e) ? n - 1 : i))
 
 """
 The level that a click on the row of level `i` goes to: its own level. The
@@ -713,7 +713,7 @@ What the tip of the row of level `i` says on a page whose view is at its
 highest level, or nothing when the row's tip is as that of any other part:
 see `stop_tip`. A page has a second selection, the level of the part under
 the caret, and the two highest rows say what a click does to it. The row
-under the highest also says what a right click does. A page that's no file
+under the highest also says what a right click and ⌘E do. A page that's no file
 has no text for its view to go down to, so a click on that row takes only the
 part under the caret there.
 """
@@ -721,22 +721,26 @@ caret_tip(e, i::Int) = begin
   c, n = caret_level(e), length(levels(e))
   (c === nothing || level(e) < n || i < n - 1) && return nothing
   apart = "The part with the caret shows its text"
-  i == n && return c == n ? "The window shows $(shown_name(e, n)). A click shows the text of the part with the caret" * hint(e, :plain) :
-                            "$apart. A click shows it as graphics again" * hint(e, :plain)
-  md_file(e.buf) || return c == n ? step_tip(e) : apart
-  c == n ? "Go down a level, to $(shown_name(e, i)). A right click shows only the text of the part with the caret" :
+  i == n && c < n && return "$apart. A click shows it as graphics again" * hint(e, :plain)
+  if !md_file(e.buf)
+    i == n && return "The window shows $(shown_name(e, n)). A click shows the text of the part with the caret" * hint(e, :plain)
+    return c == n ? step_tip(e) : apart
+  end
+  i == n && return "The window shows $(shown_name(e, n)). A click goes down a level, to $(shown_name(e, n - 1))"
+  c == n ? "Go down a level, to $(shown_name(e, i)). A right click shows only the text of the part with the caret" * hint(e, :plain) :
            "$apart. A click goes down a level, to $(shown_name(e, i))"
 end
 
 """
 What the tip of the ladder in the top bar says: what a click on it does, and
-⌘E when that does the same. On a page whose view is at its highest level,
-that's to the part under the caret alone, or to the page while the caret is on
-a part with a ladder of its own.
+⌘E when that does the same. While only the part under the caret is down, both
+bring it up. A page that's no file has no text to go down to, so there both
+take the part under the caret down.
 """
 step_tip(e) = begin
   c, n = caret_level(e), length(levels(e))
   (c === nothing || level(e) < n) && return stop_tip(e, other_level(e))
+  c == n && md_file(e.buf) && return "Go down a level, to $(shown_name(e, n - 1))"
   (c == n ? "Show the text of the part with the caret" : "Show the part with the caret as graphics again") * hint(e, :plain)
 end
 
@@ -1192,8 +1196,8 @@ block_span(b::Buffer, v) = (lang = block_lang(v); lang === nothing ? nothing : b
 Take `node` down a level from its highest level, or up to that again. On a page
 whose view is at its highest level, only the part under the caret goes down,
 and the view stays: see `caret_level`. From any lower level, the view goes up,
-and that part with it. A click on the ladder in the top bar does this to the
-page as a whole: see `whole_part`.
+and that part with it. A click on the ladder in the top bar is about the page
+as a whole: see `click!`.
 """
 other_level!(node) = begin
   n, c = length(levels(node)), caret_level(node)

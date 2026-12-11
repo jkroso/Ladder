@@ -245,13 +245,19 @@ end
   K.level!(e); frames()
   @test K.level(v) != was && b.view == :markdown && !e.plain
   K.level!(v, 3); frames()
-  # In the page's text, a click takes the part under the caret down, as before
+  # With the caret in the page's text, a click takes the whole page down too, and ⌘E only the part under the caret
   put!((3, 0))
-  @test K.level_part(e) === K.whole_part(e) && endswith(K.step_tip(e), "⌘E")
+  @test K.level_part(e) === K.whole_part(e) && K.step_tip(e) == "Go down a level, to the file's text"
   click(e.nodes[:mode]); frames()
-  @test e.plain && b.view == :markdown
+  @test !e.plain && b.view == :text
   click(e.nodes[:mode]); frames()
   @test !e.plain && b.view == :markdown
+  K.level!(e); frames()
+  @test e.plain && b.view == :markdown && K.caret_level(e) == 2
+  # While only that part is down, a click brings it up, so all of the page is graphics again
+  @test K.step_tip(e) == "Show the part with the caret as graphics again  ⌘E"
+  click(e.nodes[:mode]); frames()
+  @test !e.plain && b.view == :markdown && K.caret_level(e) == 3
   away!()
 end
 

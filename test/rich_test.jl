@@ -522,16 +522,24 @@ end
   end
   picture() = box_names(K.level_picture(e.nodes[:mode]))
   @test "Ladder" in picture() && !("Rung" in picture())
-  @test K.tip(e.nodes[:mode]) == "Show the text of the part with the caret  ⌘E"
+  # A click takes the whole page down to the file's text, and another brings it up. The part under the caret has ⌘E.
+  @test K.tip(e.nodes[:mode]) == "Go down a level, to the file's text"
   click(w, e.nodes[:mode])
-  @test e.plain
+  frame(w)
+  @test e.buf.view == :text && !e.plain
+  # The mouse is still over the picture, so the menu of the levels has dropped down from it. Its top row is where the picture was.
+  click(w, e.nodes[K.LEVELS_KEY].stops[end])
+  frame(w)
+  @test e.buf.view == :markdown && !e.plain
+  key(w, Keys.e, cmd)
+  @test e.plain && e.buf.view == :markdown
   frame(w)
   # While the part under the caret is down, two rungs are coloured: the top one, as the view is still at the highest level, and the rung of that part's level
   @test "Ladder" in picture() && "Caret rung" in picture() && "Rung" in picture() && K.level_rung(e, K.caret_level(e)) == 3
   @test K.tip(e.nodes[:mode]) == "Show the part with the caret as graphics again  ⌘E"
-  # The mouse is still over the picture, so the menu of the levels has dropped down from it. Its top row is where the picture was.
+  # A click brings that part up again
   click(w, e.nodes[K.LEVELS_KEY].stops[end])
-  @test !e.plain
+  @test !e.plain && e.buf.view == :markdown
 end
 
 @testset "the settings file keeps how the page shows" begin

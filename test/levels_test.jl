@@ -191,16 +191,21 @@ before() = rect(e.nodes[:levels_test])
   @test rungs(1) == [2px, 6px, 10px, 14px, 18px, 22px]
   shot("levels-page.png")
   # The mouse is over the ladder. The view is at its level, so its tip says what the window shows, and what a click on it does:
-  # it takes only the part under the caret down, as ⌘E does.
-  @test K.stop_tip(e, 3) == "The window shows the graphics that the text makes. A click shows the text of the part with the caret  ⌘E"
-  @test K.tip(mode()) == "Show the text of the part with the caret  ⌘E"
-  # The row under it is of the file's text. A click takes the view there, and a right click only the part under the caret.
-  @test K.stop_tip(e, 2) == "Go down a level, to the file's text. A right click shows only the text of the part with the caret"
+  # it takes the whole page down. ⌘E takes only the part under the caret down, so neither tip names it.
+  @test K.stop_tip(e, 3) == "The window shows the graphics that the text makes. A click goes down a level, to the file's text"
+  @test K.tip(mode()) == "Go down a level, to the file's text"
+  # The row under it is of the file's text. A click takes the view there, and a right click only the part under the caret, as ⌘E does.
+  @test K.stop_tip(e, 2) == "Go down a level, to the file's text. A right click shows only the text of the part with the caret  ⌘E"
   # The row of the bytes says the way that they would show in, and the tag of each way says its own
   @test K.stop_tip(e, 1) == "Go down 2 levels, to the file's bytes in hexadecimal" == K.way_tip(e, 1, 1)
   @test K.way_tip(e, 1, 2) == "Go down 2 levels, to the file's bits"
-  # A click where the picture was takes the part under the caret down a level, as a click on the picture did. The view stays.
+  # A click where the picture was takes the whole page down to the file's text, as a click on the picture does, and another brings it up
   click(middle(m))
+  @test !e.plain && e.buf.view == :text && K.level(e) == 2 && K.caret_level(e) == 2 && w.focus === e
+  click(middle(m))
+  @test !e.plain && e.buf.view == :markdown && K.level(e) == 3 && K.caret_level(e) == 3 && w.focus === e
+  # ⌘E takes only the part under the caret down a level, and the view stays
+  other()
   @test e.plain && e.buf.view == :markdown && K.level(e) == 3 && K.caret_level(e) == 2 && K.low(e) && w.focus === e
   @test slider() === l   # the mouse is still over it
   # The view's tag is still the filled one, and the ring is round the tag of the text. Two levels are chosen, so two
@@ -291,8 +296,8 @@ end
   @test b.view == :bits
   other()
   @test b.view == :markdown && !e.plain && K.level(e) == 3
-  # A click on the top row from there takes the part under the caret down, not the view
-  click(middle(rect(stop(3))))
+  # A right click on the row of the text takes the part under the caret down, not the view
+  right(middle(rect(stop(2))))
   @test b.view == :markdown && e.plain && K.level(e) == 3 && K.caret_level(e) == 2
   # With that part down, a click on the row of the text takes the view down to it
   click(middle(rect(stop(2))))
