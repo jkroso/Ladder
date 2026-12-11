@@ -135,7 +135,7 @@ end
   @test !view().open && ran[] == 3
 end
 
-@testset "the ladder in the top bar goes up and down the block's three levels" begin
+@testset "⌘E goes up and down the block's three levels, and the ladder in the top bar stays the page's" begin
   v = view()
   s, t = K.block_lines(e.buf, K.CHECK, 1)
   # With the caret in the page's text, the page answers
@@ -146,20 +146,21 @@ end
   e.buf.caret = e.buf.anchor = (s, 0)
   frames()
   @test K.picked(e.buf) == (s, t) && K.level_part(e) === v
-  @test K.levels(e) == K.CHECK_LEVELS && K.level(e) == 3
+  @test K.levels(v) == K.CHECK_LEVELS && K.level(v) == 3
+  @test K.whole_part(e) isa K.Document && K.levels(e) == K.MD_LEVELS && K.level(e) == 3
   # ⌘E goes a level down: the block opens
   K.level!(e)
   frames()
-  @test v.open && K.level(e) == 2 && K.picked(e.buf) == (s, t)
+  @test v.open && K.level(v) == 2 && K.level(e) == 3 && K.picked(e.buf) == (s, t)
   # The lowest level shows the block's lines, with the caret in them, and the block still answers
-  K.level!(e, 1)
+  K.level!(v, 1)
   frames()
   @test e.buf.caret == (s + 1, 0) && K.picked(e.buf) === nothing
-  @test K.level_part(e) === v && K.level(e) == 1
+  @test K.level_part(e) === v && K.level(v) == 1 && K.level(e) == 3
   # ⌘E from there goes to the highest level: the dots, with the caret on the block as a whole
   K.level!(e)
   frames()
-  @test !v.open && K.level(e) == 3 && K.picked(e.buf) == (s, t)
+  @test !v.open && K.level(v) == 3 && K.picked(e.buf) == (s, t)
   # In the page as plain text, the page answers
   e.buf.plain = true
   @test K.level_part(e) isa K.Document

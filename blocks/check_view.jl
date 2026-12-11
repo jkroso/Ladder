@@ -12,7 +12,7 @@
 # stops says why. A click on the top of the open block shows the dots again. At
 # the lowest level, the block shows as its lines of Julia, with the caret in
 # them, as ⌥-click shows it. With the caret on the block as a whole or in its
-# lines, the ladder in the top bar goes up and down these levels, and ⌘E too.
+# lines, ⌘E goes up and down these levels. The ladder beside the block does too.
 #
 # Each check of the open block can be changed where it is: a click on its line
 # puts a field there, which shows the line as Julia code. Return or a click
@@ -511,7 +511,7 @@ end
 """
 The view of the `check` block that the caret is on as a whole, or in the lines
 of, in a page that shows rich text. It's nothing when the caret is elsewhere.
-The top bar asks this block for its levels.
+⌘E is about this block then.
 """
 check_in_charge(e) = begin
   b = e.buf

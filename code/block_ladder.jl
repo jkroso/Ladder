@@ -2,10 +2,11 @@
 #
 # Any kind of block can have levels of its own: a block that a file defines,
 # a `check` block, a block of Julia code. See "the levels of a block" in
-# sum_functions.jl. The ladder in the top bar goes up and down them while the
-# block is selected. That ladder is about one part of the page at a time, and
-# it's far from the block. So while the mouse is over such a block, the block
-# has a ladder of its own beside it, at its right, level with its top. It's
+# sum_functions.jl. The ladder in the top bar is always about the page as a
+# whole. So while the mouse is over such a block, the block
+# has a ladder of its own beside it, at its right, level with its top, and ⌘E
+# goes between the block's levels while the block is selected. The top of an
+# email has levels of its own too, and a ladder beside it: see `laddered`. It's
 # small and faint, so it doesn't take the eye from the block: the picture of
 # the ladder in the top bar, with the rung of the level that the block shows
 # at in the accent colour.
@@ -48,10 +49,11 @@
 @use "../page/page_layout" table_room
 @use "../page/wide_code" code_need
 @use "../page/corner_buttons" column_end
+@use "../files/email_head" leveled_top
 @use "./levels_view" exports...
 @use "./sum_functions" exports...
 
-export SideLadder, SideRung, SideTag, LADDER_OUT, ladder_over, block_box, ladder_box, line_under, side_names, side_tip, climb!, small_tall,
+export SideLadder, SideRung, SideTag, LADDER_OUT, laddered, ladder_over, block_box, ladder_box, line_under, side_names, side_tip, climb!, small_tall,
        LinesFill, LinesBack, fills_lines, lines_back_over, widens_code
 
 const LADDER_OUT = 16px   # between a block's right edge and its ladder: the line round a selected block is in that room
@@ -61,7 +63,7 @@ const SMALL_PAD = 4px     # the room over and under the rails of the small ladde
 
 "The ladder beside the block that the mouse is over, for a block with levels of its own. A window has one, and it goes to the block that has the mouse."
 @def mutable struct SideLadder <: SemanticUI
-  of::Any = nothing            # the part with the levels of the block that it's beside: see `leveled_block`
+  of::Any = nothing            # the part with the levels of the block that it's beside: see `laddered`
   lines::Tuple{Int,Int} = (0, 0)   # the first and the last line of that block
   rungs::Vector{Any} = Any[]   # the SideRung of each level, from the lowest
   open::Bool = false           # the mouse is over it, so it's open, or opening, with its tags
@@ -251,9 +253,21 @@ end
 holds_place(r, x, y, out=0px) = num(r.left - out) <= x < num(r.left + r.width + out) && num(r.top - out) <= y < num(r.top + r.height + out)
 
 """
+The part of the page of `e` with a ladder beside it that line `i` is in, as
+`(part, first, last)`, or nothing: a block with levels of its own, or what shows
+the front matter, like the top of an email.
+"""
+laddered(e, i::Int) = begin
+  found = leveled_block(e, i)
+  found === nothing || return found
+  top = leveled_top(e)
+  top !== nothing && top[2] <= i <= top[3] ? top : nothing
+end
+
+"""
 The ladder beside the block of the page that the mouse is over, for the
 window's overlays, or nothing where no block with levels of its own has the
-mouse. Any kind of block can have one: see `leveled_block`. It shows while
+mouse. Any kind of block can have one: see `laddered`. It shows while
 the mouse is over the block, over the ladder, or between them. While the
 mouse is over the block, it's the small ladder. The mouse over the small
 ladder opens it, and it stays open while the mouse is over its rows or tags.
@@ -262,7 +276,7 @@ ladder_over(e) = begin
   l = get!(() -> own!(e, SideLadder()), e.nodes, :side_ladder)
   was, line, now = l.of, l.lines[1], openness(l)
   l.of, l.at = nothing, nothing
-  (rich(e.buf) && zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return gone!(l)
+  (e.buf.view == :markdown && lowered(e) === nothing && zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return gone!(l)
   win = window_of(e)
   win === nothing && return gone!(l)
   page = rect(node!(Page, e, :page))
@@ -275,7 +289,7 @@ ladder_over(e) = begin
   going = nothing
   # The block that has the ladder keeps it while the mouse is over the ladder, which can reach under a short block. Any other mouse is asked for the block under it.
   for i in (was === nothing ? 0 : line, inpage ? line_under(e, y) : 0)
-    found = i == 0 ? nothing : leveled_block(e, i)
+    found = i == 0 ? nothing : laddered(e, i)
     found === nothing && continue
     v, s, t = found
     r = block_box(e, (s, t))
@@ -301,7 +315,7 @@ ladder_over(e) = begin
   end
   if going === nothing
     gone!(l)
-    return inpage ? wide_alone(e, l, line_under(e, y), x, y) : ()
+    return inpage && rich(e.buf) ? wide_alone(e, l, line_under(e, y), x, y) : ()
   end
   l.of, l.open, l.lines, l.left, l.from, l.since = was, false, going.lines, going.left, going.from, going.since
   l.fills = l.wides = false   # the mouse has left the block, so the buttons over its ladder have gone
@@ -496,23 +510,31 @@ end
 """
 What the tip of a row of the ladder beside the block of `v` says, for the row
 of level `i`, or for its tag of way `k`: what the block shows there, or what a
-click shows.
+click shows. While ⌘E is about the block, the tip of the level that it goes to
+says so, and so does the tip of the way that ⌘⌥E goes to: see `level_part`.
 """
 side_tip(v, i::Int, k::Int=0) = begin
   now, ws = level(v), ways(v, i)
+  keys(name) = (e = editor(v); level_part(e) === v ? hint(e, name) : "")
   what = (isempty(ws) ? levels(v)[i] : ws[k > 0 ? k : way(v, i)]) * level_note(v, i)
   i == now && (isempty(ws) || k == 0 || k == way(v, i)) && return "This shows $what"
-  i == now && return "Show $what"
+  i == now && return "Show $what" * (k == mod1(way(v, i) + 1, length(ws)) ? keys(:way) : "")
   steps = abs(i - now)
-  "Go $(i > now ? "up" : "down") $(steps == 1 ? "a level" : "$steps levels"), to $what"
+  "Go $(i > now ? "up" : "down") $(steps == 1 ? "a level" : "$steps levels"), to $what" *
+    (i == other_level(v) && (k == 0 || k == way(v, i)) ? keys(:plain) : "")
 end
 
 """
 Take the block of the ladder that `row` is a part of to level `i`, in way `k`,
 or with `k` 0 in the way that the level last showed in. `row` is a row of the
 ladder or a tag of one. The page gets the keyboard: at a level that is the
-block's lines, the caret is in them. A caret that the block leaves where it
+block's lines, the caret is in them. The top of an email that has the keyboard
+keeps it. A caret that the block leaves where it
 was can be far up or down the page, and the page stays where it is.
+
+While the page shows the text of the part under the caret, a block that the
+caret is in shows its lines whatever its level is. So a step up from its lines
+takes the part under the caret back up to graphics, as ⌘E does there.
 """
 climb!(row, i::Int, k::Int=0) = begin
   l = row isa SideTag ? row.parent.parent : row.parent
@@ -521,10 +543,11 @@ climb!(row, i::Int, k::Int=0) = begin
   e = editor(l)
   was = (e.buf.caret, e.buf.anchor)
   k > 0 ? ((i, k) == (level(v), way(v, i)) || way!(v, i, k)) : (i == level(v) || level!(v, i))
+  e.plain && i > 1 && level(v) == 1 && plain!(e, false)
   row.quiet = true
   w = window_of(row)
   w === nothing || hide_tooltip!(w)
-  focus(e)
+  head_in_charge(e) === nothing && focus(e)
   # A block's `level!` shows the caret, as it moves the caret into the block's lines or onto the block
   (e.buf.caret, e.buf.anchor) == was && (e.reveal = false)
   redraw_in!(l, 0)

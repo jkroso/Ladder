@@ -599,11 +599,12 @@ own_levels(v::FileBlock) = file_levels(v) !== nothing || page_block(v) !== nothi
 # nothing else of a kind of block, so a new kind with a method of `levels`
 # gets all of this:
 #
-# - The ladder in the top bar is the block's while the caret is on the block or
-#   in its lines, and while the block took the last click: see
-#   `block_in_charge`. A line goes round the block then.
 # - While the mouse is over the block, it has a ladder of its own beside it,
-#   which takes only that block up and down: see block_ladder.jl.
+#   which takes only that block up and down: see block_ladder.jl. The ladder in
+#   the top bar is always the page's.
+# - ⌘E is the block's while the caret is on the block or in its lines, and while
+#   the block took the last click: see `block_in_charge`. A line goes round the
+#   block then.
 
 """
 The part with levels of its own that stands for the block that line `i` of the
@@ -626,8 +627,8 @@ leveled_block(e, i::Int; code=true) = begin
 end
 
 """
-The block of the page of `e` with levels of its own, while the top bar asks it
-for them, or nothing. With a caret on the page, it's the block that the caret
+The block of the page of `e` with levels of its own, while ⌘E is about it, or
+nothing. With a caret on the page, it's the block that the caret
 is on as a whole or in the lines of. A block that takes a click for itself
 takes the caret off the page: see `ontaken`. So while the page has no caret,
 it's the block that took the last click, for as long as the page shows it. A
@@ -642,7 +643,7 @@ block_in_charge(e) = begin
     # What took the click can be another part with levels, like the top of an email, which answers for itself
     return v !== nothing && own_levels(v) && view_lines(e, v) !== nothing && any(it -> it.content isa Live && it.content.node === v, e.layout) ? v : nothing
   end
-  # A caret says by itself which part the top bar asks
+  # A caret says by itself which part ⌘E is about
   taken.node = nothing
   found = leveled_block(e, b.caret[1], code=false)
   found === nothing && return nothing

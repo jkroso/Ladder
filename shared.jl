@@ -326,10 +326,10 @@ function drag! end
 "The first shortcut of the command `name` with two spaces before it, to end a tooltip with, or nothing when the command has no keys"
 function hint end
 
-"What shows the page's front matter, like the top of an email, while the top bar asks it for its levels"
+"What shows the page's front matter, like the top of an email, while ⌘E is about it"
 function head_in_charge end
 
-"The block of the page of `e` with levels of its own, while the top bar asks it for its levels: see \"the levels of a block\" in sum_functions.jl"
+"The block of the page of `e` with levels of its own, while ⌘E is about it: see \"the levels of a block\" in sum_functions.jl"
 function block_in_charge end
 
 """

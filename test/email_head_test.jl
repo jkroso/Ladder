@@ -1,6 +1,6 @@
 # Tests for the top of an email, which has levels of its own: a click gives it
-# the keyboard, and ⌘E, the ladder or the slider then shows every field of
-# the email's header. See "the top of an email" in email_head.jl. Run them with
+# the keyboard, and ⌘E then shows every field of the email's header. So does the
+# ladder beside it, while the ladder in the top bar is the page's. See "the top of an email" in email_head.jl. Run them with
 # `julia -O0 --project=. test/email_head_test.jl`. They click in a window
 # that isn't on the screen. Set `LADDER_SHOTS` to a folder, and they save
 # pictures of the page there.
@@ -64,20 +64,22 @@ has(word) = any(t -> occursin(word, t), words())
 @testset "the top of an email is a part with levels of its own" begin
   @test parentmodule(K.fold) === parentmodule(K.whole_header)   # the email's own fold: no function of another module has the name
   @test head() isa K.EmailHead && has("RE: Centient production") && has("Sam Lee")
-  # Until the top has the keyboard, the ladder is the page's
-  @test K.level_part(e) isa K.Document && K.levels(e) != K.HEAD_LEVELS
+  # Until the top has the keyboard, ⌘E is the page's
+  @test K.level_part(e) isa K.Document
   low = rect(head()).height
   click(middle(rect(head())))
   @test w.focus === head() && K.level_part(e) === head()
-  @test K.levels(e) == K.HEAD_LEVELS && K.level(e) == 2
-  @test occursin("every field of the email's header", K.stop_tip(e, 1))
+  @test K.levels(head()) == K.HEAD_LEVELS && K.level(head()) == 2
+  @test K.side_tip(head(), 1) == "Go down a level, to every field of the email's header  ⌘E"
+  # The ladder in the top bar is the page's all the same
+  @test K.whole_part(e) isa K.Document && K.levels(e) != K.HEAD_LEVELS && K.level(e) == 3
   shot("head_focused.png")
 end
 
 @testset "⌘E shows every field of the header, and goes back up" begin
   page = e.plain
   cmd_e()
-  @test head().full && K.level(e) == 1 && e.plain == page   # the page stays at its own level
+  @test head().full && K.level(head()) == 1 && K.level(e) == 3 && e.plain == page   # the page stays at its own level
   @test w.focus === head()   # and the top keeps the keyboard
   @test has("Received") && has("Message-ID") && has("<abc123@example.com>") && has("DKIM-Signature")
   @test has("from mail.example.com (mail.example.com. [203.0.113.7]) by mx.example.com")   # a field on two lines is one
@@ -86,7 +88,7 @@ end
   @test item.content.node === head() && item.tall >= rect(head()).height
   shot("head_full.png")
   cmd_e()
-  @test !head().full && K.level(e) == 2 && w.focus === head()
+  @test !head().full && K.level(head()) == 2 && w.focus === head()
 end
 
 @testset "a long signature and a long name break onto more lines and stay in the card" begin
@@ -106,19 +108,37 @@ end
   cmd_e()
 end
 
-@testset "a click on the ladder, or on a stop of the slider, keeps the top's keyboard" begin
-  # The slider opens out from the picture with the ladder where the picture was, so a click there is on the ladder
-  picture = middle(rect(e.nodes[:mode]))
-  click(picture)
+"Put the mouse over the top of the email, then on the ladder beside it, and give that ladder once it has opened"
+beside() = begin
+  r = rect(head())
+  at((K.num(r.left) + 150, K.num(r.top) + 12)); frames()
+  at(middle(rect(e.nodes[:side_ladder]))); sleep(2K.OPENS_IN); frames()
+  e.nodes[:side_ladder]
+end
+
+@testset "the ladder beside the top of the email is the top's, and a click on it keeps the top's keyboard" begin
+  l = beside()
+  @test l.of === head() && l.open && length(l.rungs) == 2
+  @test [K.side_names(l.of, i) for i in 1:2] == [("All fields",), ("Summary",)]
+  shot("head_ladder.png")
+  click(middle(rect(l.rungs[1])))
   @test head().full && w.focus === head() && K.level_part(e) === head()
-  click(picture)
+  click(middle(rect(l.rungs[2])))
   @test !head().full && w.focus === head()
+  at((500, 600)); sleep(2K.OPENS_IN); frames()
+  @test e.nodes[:side_ladder].of === nothing
+end
+
+@testset "a click on the ladder in the top bar takes the email down, and not its top" begin
   l = hover()
-  @test length(l.stops) == 2
-  click(middle(rect(l.stops[1])))
-  @test head().full && w.focus === head()
-  at((500, 600))
-  K.level!(head(), 2); frames()
+  @test length(l.stops) == 3
+  click(middle(rect(l.stops[2])))
+  @test e.buf.view == :text && !head().full && w.focus === e
+  click(middle(rect(l.stops[3])))
+  @test e.buf.view == :markdown && !head().full
+  at((500, 600)); sleep(2K.OPENS_IN); frames()
+  click(middle(rect(head())))
+  @test w.focus === head()
 end
 
 @testset "esc, a click on the page and a key that scrolls give the keyboard back to the page" begin
@@ -174,7 +194,7 @@ end
   @test w.focus === e && e.buf.caret[1] == 2 && K.incode(e.buf, 1)
 end
 
-@testset "a page that can change: the caret on the top as a whole makes the ladder the top's" begin
+@testset "a page that can change: the caret on the top as a whole gives ⌘E to the top" begin
   b = e.buf
   b.caret = b.anchor = (8, 0); K.touch!(e); frames()
   K.level!(head(), 2)   # the test before left it a level down

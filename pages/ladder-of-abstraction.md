@@ -26,7 +26,7 @@ To take a figure up and down its levels:
 
 Each figure starts at the level that its section is about. You can take any of them to any level, and the rest of the page stays as it is.
 
-The ladder in the top bar does the same for the figure that you clicked last. A line goes round that figure.
+⌘E goes a level down, and up again, in the figure that you clicked last. A line goes round that figure. The ladder in the top bar is always for the page as a whole.
 
 ## On the ground
 

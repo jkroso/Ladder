@@ -33,8 +33,8 @@
 #
 # Ladder asks this file for the levels, as it asks for the lines with
 # `written`. The file has `levels`, `level` and `level!`, and `ways`, `way`
-# and `way!` for the two that are side by side. While the block is selected,
-# the ladder in the top bar goes up and down them. See welcome.md.
+# and `way!` for the two that are side by side. The ladder beside the block
+# goes up and down them. See welcome.md.
 #
 # The road, the car, its rule and each of these pictures are from the essay
 # "Up and Down the Ladder of Abstraction" by Bret Victor, 2011, at

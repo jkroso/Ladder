@@ -1,7 +1,7 @@
 # Tests for the levels of a `julia` code block of a page: each block has a
-# level of its own, and the slider in the top bar is about the block that the
-# caret is in. See "what Julia code ran, down a level" and "the slider of the
-# levels" in main.jl. Run them with
+# level of its own, which ⌘E and the ladder beside the block change, and the
+# ladder in the top bar is the page's. See "what Julia code ran, down a level" in
+# julia_levels.jl and block_ladder.jl. Run them with
 # `julia -O0 --project=. test/julia_block_levels_test.jl`. They write a page
 # into a temporary folder, and press keys in a window that isn't on the
 # screen. Set `LADDER_SHOTS` to a folder, and they save pictures there.
@@ -54,6 +54,13 @@ slider() = (l = get(e.nodes, K.LEVELS_KEY, nothing); l !== nothing && l.open ? l
 hover() = (at(middle(rect(e.nodes[:mode]))); sleep(2K.OPENS_IN); frames(); slider())
 "Take the mouse off the slider"
 leave() = (at((500, 600)); frames())
+"Put the mouse over the block of Julia code that line `i` is in, then on the ladder beside it, and give that ladder once it has opened"
+beside(i) = begin
+  r = K.block_box(e, K.codeblock(b, i))
+  at((K.num(r.left) + 150, K.num(r.top) + 12)); frames()
+  at(middle(rect(e.nodes[:side_ladder]))); sleep(2K.OPENS_IN); frames()
+  e.nodes[:side_ladder]
+end
 "The block of Julia code that line `i` is in"
 part(i) = K.julia_part(e, i)
 
@@ -64,15 +71,18 @@ part(i) = K.julia_part(e, i)
   leave()
 end
 
-@testset "with the caret in a block of Julia code, that block answers" begin
+@testset "with the caret in a block of Julia code, ⌘E is about that block, and the top bar's ladder is the page's" begin
   caret(FIRST)
   @test b.caret == (FIRST, 0)
   @test K.level_part(e) === part(FIRST) && part(FIRST) isa K.JuliaCode && part(FIRST).n == 1
   # Every line of the block is in it, with the lines that open and close it
   @test all(i -> part(i) === part(FIRST), FIRST-1:CALL+1) && part(SECOND).n == 2 && part(WORDS) === nothing
-  @test K.levels(e) == K.CODE_LEVELS && K.level(e) == 4 && !K.low(e)
+  @test K.levels(part(FIRST)) == K.CODE_LEVELS && K.level(part(FIRST)) == 4 && !K.low(part(FIRST))
+  @test K.whole_part(e) isa K.Document && K.levels(e) == K.MD_LEVELS && K.level(e) == 3 && !K.low(e)
   l = hover()
-  @test length(l.stops) == 4
+  @test length(l.stops) == 3
+  # ⌘E isn't about the page now, so no tip of the page's ladder names it
+  @test K.step_tip(e) == "Go down a level, to the file's text"
   shot("julia-block-slider.png")
   leave()
   # The nearest part up the tree answers: a part in the block gives the block's levels, and a part in the document gives the page's
@@ -93,7 +103,7 @@ end
 @testset "⌘E takes the block with the caret down a level, and no other part of the page" begin
   caret(CALL)
   other()
-  @test part(CALL).depth == 1 && K.level(e) == 3 && K.low(e)
+  @test part(CALL).depth == 1 && K.level(part(CALL)) == 3 && K.low(part(CALL)) && K.level(e) == 3 && !K.low(e)
   @test !e.plain   # the page is still at its own high level
   @test called.low isa K.Lowered && called.low.title == "::Int64" && called.shown == "::Int64"
   @test defined.low.title == "area(w::Int64, h::Int64)::Int64" && defined.low.forms == 2
@@ -105,17 +115,20 @@ end
   called.open = false; frames()
 end
 
-@testset "the slider is about the block that the caret is in" begin
+@testset "the ladder beside a block is about that block" begin
   caret(SECOND)
-  @test K.level_part(e) === part(SECOND) && K.level(e) == 4 && !K.low(e)
-  l = hover()
-  click(middle(rect(l.stops[1])))
-  @test part(SECOND).depth == 3 && K.level(e) == 1 && occursin(r"^[\d,]+ bytes$", summed.low.title)
+  @test K.level_part(e) === part(SECOND) && K.level(part(SECOND)) == 4 && !K.low(part(SECOND))
+  l = beside(SECOND)
+  @test l.of === part(SECOND) && length(l.rungs) == 4
+  # ⌘E is about the block with the caret, so its own ladder names the shortcut
+  @test endswith(K.side_tip(l.of, 3), "⌘E") && !endswith(K.side_tip(part(CALL), 4), "⌘E")
+  click(middle(rect(l.rungs[1])))
+  @test part(SECOND).depth == 3 && K.level(part(SECOND)) == 1 && K.level(e) == 3 && occursin(r"^[\d,]+ bytes$", summed.low.title)
   leave()
   # The first block is where it was
   @test part(FIRST).depth == 1 && called.low.title == "::Int64"
   caret(CALL)
-  @test K.level(e) == 3
+  @test K.level(part(CALL)) == 3
   # Code that runs while its block is down a level has its box open
   again = run(CALL:CALL)
   @test again.open && again.low.title == "::Int64"
@@ -129,11 +142,14 @@ end
   @test e.plain && K.level(e) == 3
   # Each block keeps its level
   @test part(FIRST).depth == 1 && part(SECOND).depth == 3
-  # The part of the page with the caret shows its text, and a block of code still answers for itself
+  # The part of the page with the caret shows its text, and a block of code still has its own levels and its own ladder
   caret(CALL)
-  @test K.levels(e) == K.CODE_LEVELS && K.level(e) == 3
-  K.level!(e, 4); frames()
+  @test K.level_part(e) === part(CALL) && K.level(part(CALL)) == 3
+  l = beside(CALL)
+  @test l.of === part(CALL) && l.open
+  click(middle(rect(l.rungs[4])))
   @test part(CALL).depth == 0 && e.plain
+  leave()
   caret(WORDS)
   other()
   @test !e.plain

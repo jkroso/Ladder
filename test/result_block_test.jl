@@ -417,9 +417,9 @@ end
   @test K.short_name.(K.RESULT_LEVELS) == ("Code", "Graphics") && K.short_name.(K.levels(named)) == ("Text", "Graphics")
   @test K.level(named) == 2
   @test K.julia_code(b, DEFINE) == (SET, CALL) && K.julia_code(b, FILE) === nothing
-  # The level of its code puts the caret in its lines, and the top bar asks the block
+  # The level of its code puts the caret in its lines, and ⌘E is about the block
   K.level!(v, 1); frames()
-  @test b.caret == (SET, 0) && K.level(v) == 1 && K.level_part(e) === v && K.levels(e) == K.RESULT_LEVELS
+  @test b.caret == (SET, 0) && K.level(v) == 1 && K.level_part(e) === v && K.levels(e) == K.MD_LEVELS
   @test K.julia_part(e, DEFINE) isa K.JuliaCode && K.leveled_block(e, DEFINE)[1] === v
   # ⌘Return runs the piece that the caret is in, and shows what it comes to in a box. The line of settings is no piece.
   K.move!(e, (CALL, 0), false); frames()

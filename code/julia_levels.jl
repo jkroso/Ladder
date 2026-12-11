@@ -10,14 +10,12 @@
 #
 # The levels belong to a block of code, not to the window. Each `julia` code
 # block of a page has a level of its own, and a file of Julia code, which is
-# one block, has one. While the caret is in a block, the slider in the top bar
-# is that block's: the top bar asks the part of the page that the caret is in
-# for its levels, and the block answers. See "the slider of the levels". The
-# slider goes to each level, and ⌘E goes between the value and the inferred
-# code. With the caret in the page's text, the slider is the page's again.
-# While the mouse is over a block of a page, the block also has a ladder of
-# its own beside it, which takes only that block up and down: see
-# block_ladder.jl.
+# one block, has one. While the mouse is over a block of a page, the block has a
+# ladder of its own beside it, which takes only that block up and down: see
+# block_ladder.jl. While the caret is in a block, ⌘E goes between the value and
+# the inferred code of that block: see `level_part` in levels_view.jl. The ladder
+# in the top bar is the page's, wherever the caret is, and in a file of Julia
+# code it's the code's.
 #
 # The code shows as it's written at every level, and you type in it as
 # always. The boxes of the block change with its level, so you can take one

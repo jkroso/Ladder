@@ -1,8 +1,8 @@
 # The top of an email: its subject, who sent it and when, and who it's to, and every field of its header a level down
 #
-# This file also says when the top of a page, like the top of an email, has
-# the ladder in the top bar: see `head_in_charge`. email_view.jl has the
-# email under its top, as it was sent.
+# This file also says when ⌘E is about the top of a page, like the top of an
+# email: see `head_in_charge`. email_view.jl has the email under its top, as it
+# was sent.
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus handled cursor
@@ -15,7 +15,7 @@
 @use "../page/cover_view" exports...
 @use "../window/showed_before" input
 
-export HEAD_LEVELS, fold, header_fields!, part_of, whole_header
+export HEAD_LEVELS, leveled_top, fold, header_fields!, part_of, whole_header
 
 # --- the top of an email -----------------------------------------------------------
 #
@@ -27,9 +27,10 @@ export HEAD_LEVELS, fold, header_fields!, part_of, whole_header
 # file shows the keys of its front matter there.
 #
 # A click on the top gives it the keyboard, and a line goes round it. On a page
-# that can change, the caret can also go onto it as a whole. The ladder in the
-# top bar is then the top's: ⌘E, the ladder and the slider go between its two
-# levels, and it keeps the keyboard. Esc, a click on the page, or a key that
+# that can change, the caret can also go onto it as a whole. ⌘E then goes between
+# the top's two levels, and the top keeps the keyboard. While the mouse is over
+# the top, it has a ladder of its own beside it, as a block has: see
+# block_ladder.jl. Esc, a click on the page, or a key that
 # scrolls the page gives the keyboard back to the page. The top stays at its
 # level until another file shows. On a page that can change, Return shows the
 # front matter as it's written.
@@ -148,23 +149,32 @@ level(h::EmailHead) = h.full ? 1 : 2
 level!(h::EmailHead, i::Int) = (h.full = i == 1; h)
 
 """
-What shows the page's front matter, like the top of an email, while the top
-bar asks it for its levels: while it or a part of it has the keyboard, or
-while the caret is on it as a whole. Otherwise it's nothing. One with no
-levels of its own, like the card of front matter, is never in charge: the
-page answers for it, as it does for any part with none. So code from the
-startup page can show front matter as a part with levels of its own: see
-`MATTER_CARDS`.
+What shows the page's front matter, like the top of an email, with its first
+and last line, as `(node, first, last)`, when it has levels of its own. One with
+none, like the card of front matter, gives nothing: the page answers for it, as
+it does for any part with none. So code from the startup page can show front
+matter as a part with levels of its own: see `MATTER_CARDS`.
 """
-head_in_charge(e) = begin
-  w = window_of(e)
-  (w === nothing || isempty(e.layout)) && return nothing
+leveled_top(e) = begin
+  isempty(e.layout) && return nothing
   it = e.layout[1]
   (it.content isa Live && it.first == 1 && it.last == front_matter(e.buf.lines)) || return nothing
   h = it.content.node
-  # A part with none passes the question up to the window. If the window asked that part again, the two would ask each other without end.
-  own_levels(h) || return nothing
-  (part_of(w.focus, h) || ((w.focus === e || w.focus === input(e)) && picked(e.buf) == (it.first, it.last))) ? h : nothing
+  own_levels(h) ? (h, it.first, it.last) : nothing
+end
+
+"""
+What shows the page's front matter, like the top of an email, while ⌘E is about
+it: while it or a part of it has the keyboard, or while the caret is on it as a
+whole. Otherwise it's nothing. One with no levels of its own is never in
+charge: see `leveled_top`.
+"""
+head_in_charge(e) = begin
+  w = window_of(e)
+  top = w === nothing ? nothing : leveled_top(e)
+  top === nothing && return nothing
+  h, s, t = top
+  (part_of(w.focus, h) || ((w.focus === e || w.focus === input(e)) && picked(e.buf) == (s, t))) ? h : nothing
 end
 
 "True when `node` is `part`, or is in it"

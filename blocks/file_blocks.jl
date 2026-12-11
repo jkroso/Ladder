@@ -69,7 +69,7 @@ export DEFINES, PAGES_RUN, SOURCE, defines, page_module_name, run_page!
 # changes as you write it. Each block that the file defines is then made again.
 #
 # The file can give its kind of block levels of abstraction of its own, for
-# the ladder in the top bar, with functions called `levels`, `level` and
+# the ladder beside the block, with functions called `levels`, `level` and
 # `level!`: see "the levels of a block that a file defines" in sum_functions.jl.
 # Such a block has a ladder beside it while the mouse is over it, as any block
 # with levels of its own has: see "the levels of a block" in sum_functions.jl.

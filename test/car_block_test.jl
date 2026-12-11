@@ -1,8 +1,9 @@
 # Tests for the levels of a block that a file defines, in code/sum_functions.jl,
 # with the `car` block of pages/car.jl: the block of the page
 # pages/ladder-of-abstraction.md. The file gives its block levels of
-# abstraction above its lines and its graphics, and the ladder in the top bar
-# goes up and down them while the block is selected or took the last click.
+# abstraction above its lines and its graphics. The ladder beside the block goes
+# up and down them, and so does ⌘E while the block is selected or took the last
+# click. The ladder in the top bar is always the page's.
 # Run them with `julia -O0 --project=. test/car_block_test.jl`. They click
 # and drag in a window that isn't on the screen. Set `LADDER_SHOTS` to a
 # folder, and they save a picture of each level there.
@@ -86,19 +87,22 @@ end
   shot("car-1-graphics")
 end
 
-@testset "the block's levels in the top bar" begin
+@testset "the block's levels" begin
   choose!()
-  @test K.level_part(e) === block()
-  @test length(K.levels(e)) == 5
-  @test [K.tag_names(e, i) for i in 1:5] == [("Text",), ("Graphics",), ("Time",), ("Algorithm", "Data"), ("Everything",)]
-  @test K.level(e) == 2
-  @test K.ways(e, 4) == ("the paths for every turning rate", "the paths for every bend of the road")
-  @test isempty(K.ways(e, 2))
+  v = block()
+  @test K.level_part(e) === v
+  # The ladder in the top bar is still the page's
+  @test K.whole_part(e) isa K.Document && K.levels(e) == K.MD_LEVELS && K.level(e) == 3
+  @test length(K.levels(v)) == 5
+  @test [K.side_names(v, i) for i in 1:5] == [("Text",), ("Graphics",), ("Time",), ("Algorithm", "Data"), ("Everything",)]
+  @test K.level(v) == 2
+  @test K.ways(v, 4) == ("the paths for every turning rate", "the paths for every bend of the road")
+  @test isempty(K.ways(v, 2))
   for (i, k, word, kinds) in ((3, 1, "time", (C.WholeTrip,)), (4, 1, "algorithm", (C.EveryRate, C.StepsPlot)),
                               (4, 2, "data", (C.WholeTrip, C.EveryBend, C.StepsPlot)), (5, 1, "everything", (C.Everything, C.WholeTrip)))
-    K.way!(e, i, k); frames(40)
-    @test K.level(e) == i
-    @test K.way(e, i) == k
+    K.way!(v, i, k); frames(40)
+    @test K.level(v) == i
+    @test K.way(v, i) == k
     # The level is a line of the block, so the page opens at it again
     @test lines()[1] == "level: $word"
     @test map(typeof, C.views(car())) == kinds
@@ -107,32 +111,37 @@ end
     shot("car-$i-$word")
   end
   # A level with two ways comes back in the way that it last showed in
-  K.level!(e, 3); frames()
-  K.level!(e, 4); frames()
+  K.level!(v, 3); frames()
+  K.level!(v, 4); frames()
   @test lines()[1] == "level: data"
+  # ⌘⌥E shows the block's level in its other way
+  K.way!(e); frames()
+  @test lines()[1] == "level: algorithm"
+  K.way!(e); frames()
+  @test lines()[1] == "level: data" && K.level(e) == 3
 end
 
 @testset "the lowest level is the block's lines" begin
   choose!()
-  K.level!(e, 1); frames()
-  @test K.level(e) == 1
+  K.level!(block(), 1); frames()
+  @test K.level(block()) == 1 && K.level(e) == 3
   @test K.incode(e.buf, K.block_lines(e.buf, "car", 1)[1])
   @test K.level_part(e) === block()
   shot("car-0-text")
   # A change to the lines as text makes the block again, and a step up shows the new one
   s = K.block_lines(e.buf, "car", 1)[1]
   K.edit!(e.buf, (s + 3, 0), K.line_end(e.buf, s + 3), "turn: 5°")
-  K.level!(e, 2); frames()
-  @test K.level(e) == 2
+  K.level!(block(), 2); frames()
+  @test K.level(block()) == 2
   @test !K.incode(e.buf, K.block_lines(e.buf, "car", 1)[1])
   @test car().turn == 5.0
   @test lines() == ["level: graphics", "time: 120", "turn: 5°", "bend: 40°"]
 end
 
-@testset "a click on the block keeps the ladder on it" begin
+@testset "a click on the block keeps ⌘E on it" begin
   choose!()
-  K.level!(e, 3); frames(6)
-  # A click in the words of the page gives the ladder back to the page
+  K.level!(block(), 3); frames(6)
+  # A click in the words of the page gives ⌘E back to the page
   e.buf.reading = true; frames()
   @test K.level_part(e) isa K.Document
   # The mouse on the path points at a time, and a click there keeps it
@@ -143,15 +152,15 @@ end
   click(place(C.WholeTrip, t.x[201], t.y[201]))
   @test car().time in 195:205
   @test lines()[2] == "time: $(car().time)"
-  # The click selected the block, and the block answers for the ladder
+  # The click selected the block, and ⌘E is about the block
   @test !K.caretless(e.buf) && K.picked(e.buf) !== nothing
   @test K.level_part(e) === block()
-  @test K.level(e) == 3
+  @test K.level(block()) == 3
   shot("car-click")
-  K.level!(e, 4); frames(40)
+  K.level!(block(), 4); frames(40)
   @test lines()[1] == "level: data"
   @test K.level_part(e) === block()
-  # A caret somewhere else on the page gives the ladder back to the page
+  # A caret somewhere else on the page gives ⌘E back to the page
   e.buf.caret = e.buf.anchor = (1, 0); K.touch!(e); frames()
   @test K.level_part(e) isa K.Document
   e.buf.reading = true; frames()
@@ -160,7 +169,7 @@ end
 
 @testset "the mouse steps down from the bars" begin
   choose!()
-  K.way!(e, 4, 1); frames(40)
+  K.way!(block(), 4, 1); frames(40)
   @test car().turn == 5.0
   # A bar stands for one turning rate: the mouse on it shows that car, and the block's own number stays
   wide = C.BARS / length(C.PLOT_RATES)
@@ -179,7 +188,7 @@ end
 @testset "the ladder beside the block" begin
   ladder() = e.nodes[:side_ladder]
   K.level!(block(), 2); frames(4)
-  # The caret is somewhere else on the page, so the ladder in the top bar is the page's
+  # The caret is somewhere else on the page, so ⌘E is the page's
   e.buf.caret = e.buf.anchor = (1, 0); K.touch!(e); frames()
   at((450, 60))
   @test ladder().of === nothing
@@ -206,7 +215,7 @@ end
   @test K.side_tip(block(), 3) == "Go up a level, to the car's path through all time"
   @test K.side_tip(block(), 4, 2) == "Go up 2 levels, to the paths for every bend of the road"
   shot("car-ladder-open")
-  # A click on a tag takes the block there, and leaves the caret and the page's ladder as they were
+  # A click on a tag takes the block there, and leaves the caret as it was
   was = e.buf.caret
   click(l.rungs[3].tags[1]); frames(30)
   @test K.level(block()) == 3
@@ -275,5 +284,5 @@ end
   e.buf.caret = e.buf.anchor = (s, 0); K.touch!(e); frames()
   v = K.block_in_charge(e)
   @test v isa K.FileBlock && K.level_part(e) === v
-  @test K.levels(e) == K.BLOCK_LEVELS && K.level(e) == 2
+  @test K.levels(v) == K.BLOCK_LEVELS && K.level(v) == 2
 end

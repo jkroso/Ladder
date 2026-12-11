@@ -215,6 +215,71 @@ end
   @test l.of === nothing
 end
 
+@testset "the ladder in the top bar is the page's, with the caret on a block or in its lines" begin
+  b = e.buf
+  s, t = K.block_lines(b, "check", 1)
+  v = K.leveled_block(e, s)[1]
+  put!(p) = (b.reading = false; b.caret = b.anchor = p; K.touch!(e); frames(3))
+  lit() = [n.name for n in K.level_picture(e.nodes[:mode]).children[1].children if n.name in ("Rung", "Caret rung")]
+  for place in ((s, 0), (s + 1, 0))
+    put!(place)
+    @test K.level_part(e) === v
+    @test K.whole_part(e) isa K.Document
+    @test K.levels(e) == K.MD_LEVELS && K.level(e) == 3
+    # The page is at its highest level, and the block's level is no business of this ladder
+    @test K.caret_level(e) === nothing && isempty(K.caret_levels(e)) && isempty(lit())
+    # ⌘E is about the block, so the page's ladder doesn't name it, and the block's does
+    @test K.step_tip(e) == "Go down a level, to the file's text"
+    @test !any(occursin("⌘E", K.stop_tip(e, i)) for i in 1:3)
+    @test endswith(K.side_tip(v, K.other_level(v)), "⌘E")
+    # A click takes the whole page down, and the block is where it was when the page comes up again
+    click(e.nodes[:mode]); frames()
+    @test b.view == :text && K.level(e) == 2 && !e.plain
+    click(e.nodes[:mode]); frames()
+    @test b.view == :markdown && K.level(e) == 3 && !e.plain
+    away!()
+  end
+  # ⌘E takes the block down, and the page stays
+  put!((s, 0))
+  was = K.level(v)
+  K.level!(e); frames()
+  @test K.level(v) != was && b.view == :markdown && !e.plain
+  K.level!(v, 3); frames()
+  # In the page's text, a click takes the part under the caret down, as before
+  put!((3, 0))
+  @test K.level_part(e) === K.whole_part(e) && endswith(K.step_tip(e), "⌘E")
+  click(e.nodes[:mode]); frames()
+  @test e.plain && b.view == :markdown
+  click(e.nodes[:mode]); frames()
+  @test !e.plain && b.view == :markdown
+  away!()
+end
+
+@testset "a block has its ladder while the part under the caret shows its text" begin
+  b = e.buf
+  s, t = K.block_lines(b, "check", 1)
+  b.reading = false; b.caret = b.anchor = (3, 0); K.touch!(e)
+  K.plain!(e, true); frames(3)
+  b.caret = b.anchor = (s + 1, 2); K.touch!(e); frames(3)
+  over!(s)
+  l = ladder()
+  @test l.of isa K.CheckView && K.level(l.of) == 1
+  open_ladder!(l)
+  shot("ladder-check-plain")
+  # A step up from the lines shows what they make, with the caret on the block as a whole
+  click(l.rungs[2]); frames(4)
+  @test K.level(l.of) == 2 && !e.plain && K.picked(b) == (s, t) && K.item(e, s).content isa K.Live
+  away!(); sleep(2K.OPENS_IN); frames()   # the ladder has gone up into the small one, and gone
+  # The level of a block that the caret isn't in is its own, and the caret's part keeps showing its text
+  b.caret = b.anchor = (3, 0); K.touch!(e)
+  K.plain!(e, true); frames(3)
+  over!(s); l = ladder(); open_ladder!(l)
+  click(l.rungs[3]); frames(4)
+  @test K.level(l.of) == 3 && e.plain && b.caret == (3, 0)
+  K.plain!(e, false); frames(3)
+  away!()
+end
+
 # A block with two levels, like a `build123d` block: its code and its model
 struct TwoLevels
   at::Int

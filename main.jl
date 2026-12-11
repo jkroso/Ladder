@@ -243,8 +243,8 @@
 #     sender then loads its pictures too. Ladder gets no email and
 #     sends none: that's the work of code that the startup page loads.
 #     Click the top of the email, with its subject and sender, and a line
-#     goes round it. ⌘E or the ladder then shows every field of its header,
-#     and goes back up again. Esc gives the keyboard back to the page.
+#     goes round it. ⌘E or the ladder beside it then shows every field of its
+#     header, and goes back up again. Esc gives the keyboard back to the page.
 #   - The Ladder app updates itself. It gets a newer version while you work,
 #     and the new version takes its place when you quit. A box in the settings
 #     turns that off. update.jl says how it works.

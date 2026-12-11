@@ -409,8 +409,8 @@ it there.
 What code in a line of text made is in no block of its own, so a press that it
 takes takes the caret off the page, as Escape does, and so does one on a
 slide. A click on the text puts it back. The window keeps the block that took
-the press: while the page has no caret, the ladder in the top bar is about
-that block, when it has levels of its own.
+the press: while the page has no caret, ⌘E is about that block, when it has
+levels of its own.
 
 A press in the box of code that ran in the lines of a block like `result`
 leaves the caret in those lines, since the page shows them, and the box, only

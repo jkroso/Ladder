@@ -654,7 +654,7 @@ end
 # contacts show in two ways, side by side on the ladder: a card for each, with
 # each detail, or a table with a row for each and a column for each kind of
 # detail. The cards are what a block shows until you choose the table, with
-# the ladder beside the block or in the top bar, or with ⌘⌥E. The table
+# the ladder beside the block, or with ⌘⌥E. The table
 # writes `show: table` as the block's first line, so the page shows the
 # table when it opens again. The cards take that line away.
 

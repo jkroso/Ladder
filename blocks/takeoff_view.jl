@@ -2298,7 +2298,7 @@ cursor(::TakeoffView) = :arrow
 #
 # A takeoff has two levels: its lines, and the plan with what's measured on it
 # and the table of measures. The ladder beside the block, while the mouse is
-# over it, and the ladder in the top bar, while the block is selected, go
+# over it, and ⌘E, while the block is selected, go
 # between them. The page shows a block's lines while the caret is in them, so
 # the lowest level puts the caret there. A takeoff that fills the window has
 # the levels of the window: see `levels(::Document)`.

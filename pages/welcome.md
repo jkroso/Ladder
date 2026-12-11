@@ -15,7 +15,7 @@ These pages have more examples. Click a link to go there, or hold ⌘ as you cli
 - [julia.md](julia.md) runs Julia code where it is.
 - [schedule.md](schedule.md) plans a job, with the days of each task.
 - [counter.md](counter.md) defines a new kind of block, and says in words what each part of its code does.
-- [ladder-of-abstraction.md](ladder-of-abstraction.md) goes through an essay about levels of abstraction, with a car that finds its way along a road. Its figures have levels of their own above Graphics, and the ladder in the top bar goes up and down them.
+- [ladder-of-abstraction.md](ladder-of-abstraction.md) goes through an essay about levels of abstraction, with a car that finds its way along a road. Its figures have levels of their own above Graphics, and the ladder beside each figure goes up and down them.
 - [space-data-centres.md](space-data-centres.md) works out whether a data centre in orbit costs less than one on the ground. Its numbers are sums in a line of text, so a drag on one changes every sum after it.
 - [usage examples.md](usage examples/usage examples.md) has seven real projects, each in a folder of its own. Each does in one place what people do in four or five apps. One is a solar quote that's measured off a plan, priced, scheduled and signed.
 - [settings.md](settings/settings.md) has the colours, the font and the size of the text. ⌘, opens it too.
@@ -262,7 +262,7 @@ The line that opens a block can name the file after the language, so one file ca
 
 Open [progress.jl](progress.jl) to see how a kind of block is written in a Julia file. When you save a change to that file, Ladder loads it again, and the block above changes with it.
 
-A kind of block can have levels of abstraction of its own, above its lines and its graphics. Its file says what they are with three functions: `levels`, `level` and `level!`. Ladder shows such a block as it shows any block with levels, like a `check` block or a block of Julia code. While the mouse is over the block, a ladder shows at its right. Move the mouse onto that ladder, and click the tag of a level. While the block is selected, the ladder in the top bar goes up and down its levels too. The page [ladder-of-abstraction.md](ladder-of-abstraction.md) has a block with five, and [car.jl](car.jl) is its file.
+A kind of block can have levels of abstraction of its own, above its lines and its graphics. Its file says what they are with three functions: `levels`, `level` and `level!`. Ladder shows such a block as it shows any block with levels, like a `check` block or a block of Julia code. While the mouse is over the block, a ladder shows at its right. Move the mouse onto that ladder, and click the tag of a level. While the block is selected, ⌘E goes down a level and up again. The ladder in the top bar is always for the page as a whole. The page [ladder-of-abstraction.md](ladder-of-abstraction.md) has a block with five, and [car.jl](car.jl) is its file.
 
 ## The code of a thing
 

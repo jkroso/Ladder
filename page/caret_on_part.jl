@@ -52,7 +52,7 @@ shown_pick(e) = begin
   # The top of an email that has the keyboard shows as selected too
   held = w !== nothing && w.focus isa SemanticUI && head_in_charge(e) === w.focus
   run = held ? (1, 1) : picked(b)
-  # A block that took the last click for itself took the caret off the page. While the top bar asks it for its levels, it shows as selected.
+  # A block that took the last click for itself took the caret off the page. While ⌘E is about it, it shows as selected.
   run === nothing && caretless(b) && (v = block_in_charge(e)) !== nothing && (run = view_lines(e, v))
   (run === nothing || isempty(e.layout)) && return nothing
   it = item(e, run[1])
