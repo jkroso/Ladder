@@ -35,7 +35,7 @@
 @use "./commands" open_palette!
 @use "./store" => Store
 
-export send_for_signing!, cancel_request!, copy_sign_link!, signing_tick!, page_to_sign, inline_pictures, page_heading,
+export send_for_signing!, cancel_request!, copy_sign_link!, signing_tick!, page_to_sign, inline_pictures,
        fill_request!, requests_in, SENDS, CHECKS, LINKS, CHECK_EVERY, SIGN_CLOCK
 
 "How often Ladder asks ladder.software whether a page that's open is signed, in seconds"
@@ -81,7 +81,7 @@ local_time(t::Real) = Dates.unix2datetime(t) + round(Dates.now() - Dates.now(Dat
 # --- the page that goes ------------------------------------------------------------------------
 
 "The page's first heading, which says what it is better than its file's name, or else the file's name"
-page_heading(b) = begin
+signing_name(b) = begin
   ks = kinds(b)
   for (i, k) in enumerate(ks)
     k.kind == Kind.heading && k.level == 1 && return String(strip(chop(b.lines[i], head=k.prefix, tail=0)))
@@ -146,7 +146,7 @@ send_for_signing!(v) = begin
     return nothing
   end
   v.news = "Sending the page to $address…"
-  task = ask_site("POST", "/api/store/signings", body=Dict("title" => page_heading(b), "html" => html, "name" => s.name, "email" => address))
+  task = ask_site("POST", "/api/store/signings", body=Dict("title" => signing_name(b), "html" => html, "name" => s.name, "email" => address))
   push!(SENDS, (view=v, editor=e, path=b.path, n=v.n, what=:send, w=window_of(v), address=address, task=task))
   redraw_in!(e, 0.1)
   nothing
@@ -262,15 +262,15 @@ take_answer!(b, id, said) = begin
       name[] = s.name
       Signatures.signed_there!(s, strokes, local_time(at))
     end && news!(:signing, "$(isempty(name[]) ? "The signer" : name[]) signed the page",
-                 "Their signature is in $(page_heading(b)). The page stays locked. To change it, clear the signature.", lasts=20)
+                 "Their signature is in $(signing_name(b)). The page stays locked. To change it, clear the signature.", lasts=20)
   elseif status in ("cancelled", "ended")
     name = Ref("")
     fill_request!(b, id) do s
       name[] = s.name
       Signatures.unsent!(s)
     end && news!(:signing, "", status == "ended" ?
-                 "The link to sign $(page_heading(b)) ended before $(name[]) signed it, so the page is unlocked. Send it again to ask once more." :
-                 "The request to sign $(page_heading(b)) was cancelled, so the page is unlocked.", lasts=20)
+                 "The link to sign $(signing_name(b)) ended before $(name[]) signed it, so the page is unlocked. Send it again to ask once more." :
+                 "The request to sign $(signing_name(b)) was cancelled, so the page is unlocked.", lasts=20)
   end
   nothing
 end
