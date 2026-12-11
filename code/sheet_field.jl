@@ -36,7 +36,7 @@
 @use "./code_names" page_bounds
 @use "../blocks/sheet_view" SHEET_X chip_w
 @use "../blocks/check_view" CHECK_PAGE_VALUES
-@use "../blocks/result_block" SHEET_VALUES
+@use "../blocks/view_block" SHEET_VALUES
 
 export PanelSheet, sheet_field, field_rows, set_field_rows!, field_row, field_wide, page_values
 

@@ -726,11 +726,16 @@ What the numbers `sums` of a page change in a design whose parameters are
 that has the name of a number. A page gives each number in SI units, so a
 length is in metres and an angle in radians: 0.03 for a parameter in mm is
 30 mm. A parameter that can't take its number keeps its own value.
+
+A sheet of a page knows its row `Width` as `width`, so the parameter `Width`
+takes that too, unless the design has a `width` of its own.
 """
 changes(params, sums) = begin
   out = Dict{String,String}()
   for p in params
+    low = lowercase(p.name)
     x = get(sums, p.name, nothing)
+    x === nothing && !any(q -> q.name == low, params) && (x = get(sums, low, nothing))
     text = x === nothing ? nothing : amount(x, p.unit)
     text === nothing || (out[p.name] = text)
   end

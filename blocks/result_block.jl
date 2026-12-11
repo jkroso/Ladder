@@ -69,7 +69,7 @@
 
 export RESULT, ResultBlock, RESULT_WAIT, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
        made_name, used_names, ends_lasting, result_module, result_run, followers, forget_followers!, glb_bytes, finish!, result!,
-       result_fills, result_content, result_html, SHEET_VALUES, sheet_rows, RESULT_LEVELS, code_part
+       result_fills, result_content, result_html, sheet_rows, RESULT_LEVELS, code_part
 
 const RESULT = "result"
 push!(BLOCK_ICONS, "code-square")
@@ -111,9 +111,6 @@ const RESULT_WAIT = 0.03
 
 "How many times the `julia` code of each page has run with ⌘Return, by the page's path as `page_key` gives it. A `result` block runs again when it's more."
 const PAGE_RUNS = Dict{String,Int}()
-
-"What gives each name of a page its value: `page_values` of code/sheet_field.jl, which is loaded after this file and puts itself here"
-const SHEET_VALUES = Ref{Any}(nothing)
 
 """
 What the rows of the sheets of the page of `e` come to, by the names that

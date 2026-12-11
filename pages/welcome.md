@@ -771,7 +771,7 @@ This block shows the design in the file `bracket.sc`, which is beside this page.
 - Pinch, or scroll with ⌘ held, to bring it nearer.
 - Click twice to see all of it again.
 
-A design takes numbers from your page too. The two holes in the bracket's base are !`hole = 6mm` across. Drag that number, and the holes in the view follow it. The design has a parameter called `hole`, and each parameter of a design takes the value of the sum on the page that has its name. A number with no unit is in SI units, so it's metres for a length and radians for an angle. The file keeps its own numbers. When SolidCraft can't make a step with the page's numbers, the view says which step.
+A design takes numbers from your page too. The two holes in the bracket's base are !`hole = 6mm` across. Drag that number, and the holes in the view follow it. The design has a parameter called `hole`, and each parameter of a design takes the value of the sum, or of the row of a sheet, that has its name on the page. A number with no unit is in SI units, so it's metres for a length and radians for an angle. The file keeps its own numbers. When SolidCraft can't make a step with the page's numbers, the view says which step.
 
 To change the design, move the mouse over the block and click the second button beside its top right corner. The window goes to the file, where the design has its editor, and ⌘⌥← comes back to this page. When you save a change there, this block shows the changed design.
 

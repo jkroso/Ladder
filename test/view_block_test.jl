@@ -321,3 +321,41 @@ end
   @test !one_res[1].failed && one_res[1].text == "100g"
   @test !one_res[2].failed && one_res[2].text == "7,850kg/m³"
 end
+
+@testset "a SolidCraft design takes the numbers of the page's sheets and of its sums" begin
+  sums(text; design="bracket.sc") = begin
+    path = joinpath(dir, "numbers-$(hash(text)).md")
+    write(path, text)
+    e4 = K.build_editor(path)
+    w4 = Window(e4, size=(900px, 700px))
+    foreach(_ -> frame(w4), 1:3)
+    (e4, w4, K.design_sums(e4, joinpath(dir, design)))
+  end
+  e4, w4, got = sums("# Sizes\n\nIt's !`deep = 30mm` deep.\n\n```sheet\nWire standoff = 2mm\nTwice = 2wire_standoff\nName = \"Left\"\n```\n")
+  @test got["wire_standoff"] ≈ 0.002 && got["twice"] ≈ 0.004 && got["deep"] ≈ 0.03 && got["name"] == "Left"
+  # Frames with no change give the same numbers, and a row that changes gives others
+  @test K.design_sums(e4, joinpath(dir, "bracket.sc")) === got
+  i = findfirst(startswith("Wire standoff"), e4.buf.lines)
+  K.edit!(e4.buf, (i, 16), (i, 17), "5", typing=true)
+  foreach(_ -> frame(w4), 1:3)
+  now = K.design_sums(e4, joinpath(dir, "bracket.sc"))
+  @test now["wire_standoff"] ≈ 0.005 && now["twice"] ≈ 0.01
+  # The lower one of a row and a sum with one name counts
+  @test sums("!`high = 1m`\n\n```sheet\nhigh = 2m\n```\n")[3]["high"] == 2
+  @test sums("```sheet\nhigh = 2m\n```\n\n!`high = 1m`\n")[3]["high"] == 1
+  # A row that goes by what the design itself gives the page would change the design for ever, so that design doesn't get it
+  text = "```sheet\nbracket mass = 100g\nwall = bracket_mass / 50g * 1mm\nbracket width = 40mm\n```\n"
+  own, other = sums(text)[3], sums(text; design="lid.sc")[3]
+  @test !haskey(own, "wall") && !haskey(own, "bracket_mass") && own["bracket_width"] ≈ 0.04
+  @test other["wall"] ≈ 0.002
+end
+
+@testset "a design's parameter with capital letters takes the row of its name" begin
+  changes(sums, names...) = K.Designs.Designs.changes([(name=n, unit="mm", expr="1 mm") for n in names], Dict{String,Any}(sums...))
+  # A sheet knows its row `Width` as `width`
+  @test changes(("width" => 0.04,), "Width") == Dict("Width" => "40 mm")
+  # A sum in a line of text keeps its capitals, and comes first
+  @test changes(("width" => 0.04, "Width" => 0.05), "Width") == Dict("Width" => "50 mm")
+  # `d` isn't the number of `D` in a design that has both
+  @test changes(("d" => 0.04,), "D", "d") == Dict("d" => "40 mm")
+end

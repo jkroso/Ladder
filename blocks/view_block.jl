@@ -70,7 +70,7 @@
 
 export view_setting, view_parts, aspect_of, view_high, has_scheme, view_target, view_named, VIEW_COPIES,
        trail_steps, view_copy, view_coming, view_web, page_takes, view_crumb, view_fills, in_page,
-       view_content, bare_view, how_many, design_sums, design_names, view_html, WebBlock, embedded, view_embed, view_option, view_block_at
+       view_content, bare_view, how_many, SHEET_VALUES, design_sums, design_names, view_html, WebBlock, embedded, view_embed, view_option, view_block_at
 
 push!(BLOCK_ICONS, "eye", "arrow-up-right")
 
@@ -347,7 +347,7 @@ view_content(v::ViewBlock, e) = begin
     s
   end
   # A SolidCraft design takes the page's numbers whose names its parameters have. It has them before it opens.
-  lowercase(splitext(path)[2]) in DESIGNS && Designs.give!(design(l, path), design_sums(e))
+  lowercase(splitext(path)[2]) in DESIGNS && Designs.give!(design(l, path), design_sums(e, path))
   content = try
     peek(l, path, lowercase(splitext(path)[2]), words -> (about *= "  ·  " * words))
   catch
@@ -531,17 +531,37 @@ end
 "`n` things of a kind, like 3 files or 1 folder, or nothing when there are none"
 how_many(n, thing) = n == 0 ? "" : "$n $thing$(n == 1 ? "" : "s")"
 
+"What gives each name of a page its value: `page_values` of code/sheet_field.jl, which is loaded after this file and puts itself here"
+const SHEET_VALUES = Ref{Any}(nothing)
+
+"The names that the SolidCraft design at `path` gives its page, as `design_names` makes them"
+design_gives(path::AbstractString) = begin
+  stem = ident(splitext(basename(path))[1])
+  Tuple("$stem $what" for what in ("mass", "volume", "area", "size", "bodies", "materials"))
+end
+
 """
-The numbers of the document of `e` that a SolidCraft design in a `view` block
-gets: those that the scripts of a page get, in SI units. They're read again
-only when the sums may have changed.
+The numbers of the document of `e` that the SolidCraft design at `path` gets,
+in SI units, as the scripts of a page get them: its sums in lines of text, and
+the rows of its sheets. A row has its name as `ident` gives it, so `Wall width`
+is `wall_width`. When two give one name, the lower one counts.
+
+A row that uses what the design itself gives the page, like its mass, is left
+out. The design would change it, and it would change the design, for ever.
+
+They're read again only when the sums or the rows may have changed.
 """
-design_sums(e) = begin
-  key = (:design_sums, e.buf.path)
+design_sums(e, path::AbstractString) = begin
+  rows = SHEET_VALUES[] === nothing ? nothing : Base.invokelatest(SHEET_VALUES[], e; besides=design_gives(path))[1]
+  key = (:design_sums, e.buf.path, path)
   had = get(e.nodes, key, nothing)
-  had !== nothing && had[1] == sums_run[] && return had[2]
+  had !== nothing && had[1] == sums_run[] && had[2] === rows && return had[3]
   sums = script_sums(e)[1]
-  e.nodes[key] = (sums_run[], sums)
+  for (name, x) in something(rows, ())
+    value = script_value(x)
+    value === nothing || (sums[name] = value)
+  end
+  e.nodes[key] = (sums_run[], rows, sums)
   sums
 end
 

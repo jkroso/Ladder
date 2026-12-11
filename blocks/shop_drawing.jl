@@ -130,7 +130,7 @@ when any of them changes.
 """
 wanted(v::ShopDrawingView, e) = begin
   # The design's own page gives it no numbers
-  sums = e.buf.path == v.target ? nothing : design_sums(e)
+  sums = e.buf.path == v.target ? nothing : design_sums(e, v.target)
   given = sums === nothing || isempty(sums) ? Dict{String,String}() : Models.changes(design_params(v), sums)
   (v.target, mtime(v.target), v.drawing, v.sheet, given)
 end

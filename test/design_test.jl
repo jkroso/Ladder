@@ -1729,6 +1729,35 @@ if Engines.available()
     K.close_designs!(e2)
   end
 
+  @testset "a design in a view block takes the rows of the page's sheets too" begin
+    given = joinpath(dir, "given.sc")
+    page = joinpath(dir, "sheet-gives.md")
+    write(page, "# A design that follows a sheet\n\n```sheet\nhigh = 25mm\n```\n\n```view\ngiven.sc\n```\n")
+    e2 = K.build_editor(page)
+    w2 = Window(e2, size=(900px, 700px))
+    top(d) = maximum(s.high[3] for s in d.model.shapes)
+    settled(d) = d.model !== nothing && !isempty(d.model.shapes) && !Models.busy(d.model) && !haskey(d.parts, :next)
+    until(done) = for _ in 1:1500
+      frame(w2)
+      done() && break
+      sleep(0.01)
+    end
+    V.KEEP_OPEN[] = 600.0
+    frame(w2); frame(w2)
+    d = e2.nodes[(:block, K.VIEW_BLOCK, page, 1)].crumb.viewer
+    until(() -> settled(d))
+    @test d.parts[:given] == Dict("high" => "25 mm")
+    @test top(d) ≈ 25 atol=0.01
+    # A row changes, and the design follows it
+    i = findfirst(==("high = 25mm"), e2.buf.lines)
+    K.edit!(e2.buf, (i, 7), (i, 9), "40", typing=true)
+    until(() -> settled(d) && top(d) > 30)
+    @test d.parts[:given] == Dict("high" => "40 mm")
+    @test top(d) ≈ 40 atol=0.01
+    V.KEEP_OPEN[] = 30.0
+    K.close_designs!(e2)
+  end
+
   @testset "a window asks before it closes with a design that has changes" begin
     K.open!(e, file)
     frame(w); settle()
