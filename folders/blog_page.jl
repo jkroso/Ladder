@@ -362,8 +362,9 @@ run_script(folder) = begin
   paths = [split(get(ENV, "PATH", "/usr/bin:/bin:/usr/sbin:/sbin"), ':'); [expanduser(p) for p in COMMAND_FOLDERS]]
   env["PATH"] = join(unique(filter(!isempty, paths)), ':')
   out = IOBuffer()
-  cmd = Sys.isexecutable(script) ? `$script` : `/bin/sh $script`
-  (run(pipeline(setenv(cmd, env; dir=folder), stdin=devnull, stdout=out, stderr=out), wait=false), out)
+  # What it prints and its errors come through one pipe, so that they stay in order: the last line says why it stopped
+  cmd = Sys.isexecutable(script) ? `/bin/sh -c 'exec "$0" 2>&1' $script` : `/bin/sh -c 'exec /bin/sh "$0" 2>&1' $script`
+  (run(pipeline(setenv(cmd, env; dir=folder), stdin=devnull, stdout=out), wait=false), out)
 end
 
 "The last line that's not blank in `said`, or \"\""
