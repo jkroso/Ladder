@@ -42,7 +42,7 @@
 @use "../page/block_band" page_band moves_blocks takes_band BLOCK_OUT
 
 export SOURCE_FILES, drawn_by, BUILT_JULIA, JULIA_CODE, code_under, TextRun, pick_name, run_kind,
-       span_kind, run_on, RUN_ROOM, text_run, code_label, code_picker, picks, code_tick!, asks_whom,
+       span_kind, run_on, RUN_ROOM, text_run, code_label, code_picker, code_tick!, asks_whom,
        same_thing, shown_now, PICK_LINE, LABEL_CLOSE, close_spot, pick_mark, PULSE_TIME, spin_ring,
        BlockDrag, block_drag, drop_tried, whole_block, HANDLE_WIDE, HANDLE_TALL, draw_handle,
        grab_selected!, draw_selected_handle, handle_top, Drop, SIDE_DEAD, alone_line, column_of, empty_line, take_out!, put_in!,
@@ -203,7 +203,7 @@ end
 
 # A paragraph, a heading, a list or a quote draws its words as runs of text,
 # and a link or bold words in it are runs too. They aren't parts of the
-# window, so the part under the mouse there is the whole block. ⌘⌥ looks in
+# window, so the part under the mouse there is the whole block. Pointing looks in
 # the block for the run under the mouse, and picks it when it's drawn its own
 # way. Its code is the function that gives it that look. A node in a line, like
 # a switch that inline code made, is a part of the window, and picks itself.
@@ -349,13 +349,6 @@ code_picker(e) = (s = state_of(e, MadePicker); s.picker === nothing && (s.picker
 
 "The picker of the code of the window of `e` when it has one already, or nothing"
 made_picker(e) = state_of(e, MadePicker).picker
-
-"""
-True while ⌘ and ⌥ are down with no other modifier key held. Used in agent mode
-for pointing at parts of an HTML page. With ⇧ or ⌃ down as well, as with a key
-that holds all four, it isn't.
-"""
-picks(t::CodePicker, w) = only_held(w, Keys.cmd | Keys.opt)
 
 "Give the window of `e` its picker, unless it has a tool, like the layout inspector"
 code_tick!(e) = begin

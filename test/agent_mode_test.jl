@@ -593,7 +593,7 @@ try
     K.close_agent!(eh)
   end
 
-  @testset "⌘⌥ and a click on the page of an HTML file points at a part of it, which goes to the agent with the next message" begin
+  @testset "Point and a click on the page of an HTML file point at a part of it, which goes to the agent with the next message; ⌘⌥ alone does not" begin
     html = joinpath(dir, "site.html")
     write(html, """<!DOCTYPE html><title>Site</title>
       <body style="margin:0;font:16px/20px Helvetica">
@@ -616,15 +616,22 @@ try
     middle(x) = (r = K.part_box(b, x); (r.left + r.width / 2, r.top + r.height / 2))
     lines = readlines(html)
     L, H = findfirst(l -> startswith(l, "<a class"), lines), findfirst(l -> startswith(l, "<h1"), lines)
-    # With ⌘ and ⌥ down, the line goes round the element under the mouse, not the whole page. Its label names it as CSS does, with its line in the file.
+    # Holding ⌘ and ⌥ without the Point command points at nothing: the mouse is no crosshair, and a click doesn't point
     at(middle(a))
     wh.keys |= Keys.cmd | Keys.opt
+    @test K.tool_cursor(K.code_picker(eh), wh, middle(a)) !== :crosshair
+    wh.keys ⊻= Keys.cmd | Keys.opt
+    click(middle(a), Keys.cmd, Keys.opt)
+    @test isempty(K.pointed_at(eh)) && !K.pointing(eh)
+    # After Point, the line goes round the element under the mouse, not the whole page. Its label names it as CSS does, with its line in the file.
+    K.point!(eh)
+    at(middle(a))
+    @test K.tool_cursor(K.code_picker(eh), wh, middle(a)) == :crosshair
     found = K.code_under(wh)
     @test found !== nothing && found[1] isa K.WebPart && found[1].element === a
     @test K.pick_name(found[1]) == "a.buy" && K.code_label(found[2]) == "site.html:$L"
     @test K.rect(found[1]) == K.part_box(b, a)
-    frames(1)   # it's lit while the keys are down
-    wh.keys ⊻= Keys.cmd | Keys.opt
+    frames(1)   # it's lit while you point
     # It's lit as a browser's inspector lights it: its margin, its border, its padding and its content, and a label with its size
     note = K.Browsers.named(b, "note")
     z = b.view.page.zoom
@@ -638,23 +645,24 @@ try
     @test allequal(only(K.inspect_layers(b, a)))
     # In agent mode, a click points at it, and it goes with the next message, with its tag as the file writes it
     @test isempty(K.pointed_at(eh)) && K.page_context(eh)[1] == "Ladder"
-    click(middle(a), Keys.cmd, Keys.opt)
+    click(middle(a))
     @test K.pointed_at(eh) == [a]
     about, told = K.page_context(eh)
     @test about == "Ladder · 1 point"
     @test endswith(told, "Nothing is selected.\nThe user pointed at a part of the page, which shows the number 1 by it:\n" *
       "1. <a class=\"buy\" href=\"#\" style=\"display:block;width:200px;height:40px\">, at line $L, column 1 of the file. " *
       "Its words, as the page shows them: \"Download\".\n</ladder>")
-    click(middle(h1), Keys.cmd, Keys.opt)
+    click(middle(h1))
     @test K.pointed_at(eh) == [a, h1] && K.page_context(eh)[1] == "Ladder · 2 points"
     @test occursin("The user pointed at 2 parts of the page, which show these numbers by them:\n1. <a class=", K.page_context(eh)[2])
     @test occursin("\n2. <h1 style=\"margin:0;height:40px\">, at line $H, column 1 of the file. Its words, as the page shows them: \"Ladder\".", K.page_context(eh)[2])
     # A click on a part again stops pointing at it, and the rest count again from 1
-    click(middle(a), Keys.cmd, Keys.opt)
+    click(middle(a))
     @test K.pointed_at(eh) == [h1] && occursin("\n1. <h1 style=", K.page_context(eh)[2])
-    click(middle(a), Keys.cmd, Keys.opt)
+    click(middle(a))
     @test K.pointed_at(eh) == [h1, a]
-    # A plain click on the page goes to the page, and leaves them
+    # Once you stop pointing, a click on the page goes to the page, and leaves them
+    K.stop_pointing!(eh)
     click(middle(a))
     @test K.pointed_at(eh) == [h1, a]
     # Their lines follow the page as it scrolls

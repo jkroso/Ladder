@@ -17,8 +17,8 @@
 @use "../agent/pointing" WebPart PointedUI point_at! pointing stop_pointing! draw_points draw_inspected POINT_COLOUR
 @use "../page/block_band" page_band stop_band!
 
-"True while the window of `t` is pointing at parts of the page for the agent, via Point or ⌘⌥"
-pointing_now(t::CodePicker, w) = agent_shows(t.editor) && (pointing(t.editor) || picks(t, w))
+"True while the window of `t` is pointing at parts of the page for the agent: only after the Point command (⌘⌥P), not while ⌘⌥ are held"
+pointing_now(t::CodePicker, w) = pointing(t.editor)
 
 "True when the window point `pos` lies inside the agent's pane"
 in_agent_pane(e, pos) = begin
@@ -48,7 +48,7 @@ end
 tool_input(t::CodePicker, w, ::KeyPress{Keys.mouse_left}) = begin
   # The palette's chip that a click chooses for takes the click first
   palette_click!(t.editor, w) && (t.swallow = true; return true)
-  # While pointing (via the Point command or ⌘⌥ in agent mode), clicking inside the agent pane leaves pointing
+  # While pointing (after the Point command in agent mode), clicking inside the agent pane leaves pointing
   # mode and lets the click focus it; clicking outside pins or unpins the UI component under the mouse.
   if pointing_now(t, w) && popup_at(w, w.mouse) === nothing
     if in_agent_pane(t.editor, w.mouse)
@@ -181,7 +181,7 @@ draw_tool_under(ctx, w, t::CodePicker, scene) = begin
 end
 
 # The card of an agent's answer, block handles and drags, and in agent mode the
-# hover inspector overlay while pointing (via the Point command or ⌘⌥).
+# hover inspector overlay while pointing (after the Point command).
 # These are over the window's popups.
 draw_tool(ctx, w, t::CodePicker, scene) = begin
   draw_answer(ctx, w, t)

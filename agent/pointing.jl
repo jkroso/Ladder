@@ -1,13 +1,13 @@
 # Parts of a page that you point at
 #
-# The page that an HTML file makes is one part of the window, so ⌘⌥ and the
-# Point command look in it for the element under the mouse, like a button, a
+# The page that an HTML file makes is one part of the window, so the Point
+# command looks in it for the element under the mouse, like a button, a
 # heading or a picture: a `WebPart`. Its label names it as CSS would, like
 # `a.button`, with the line of the file where its tag starts. Show Code shows
 # that line.
 #
-# In agent mode, the Point command enters pointing mode (and ⌘⌥ with a click
-# works as a quick shortcut) to point at any part of a page — an element of an
+# In agent mode, the Point command (⌘⌥P) enters pointing mode to point at any
+# part of a page — an element of an
 # HTML page, or a block, run or widget of a Markdown, code or file page — for
 # your next message. Each gets a number in a dot at its top left corner, and
 # the agent is told each part by its number, so you can write "make 1 smaller".
@@ -35,7 +35,7 @@ export WebPart, web_part, part_box, part_name, part_line, part_told, WrittenAt, 
        inspect_words, draw_inspected
 
 """
-An element of the page that an HTML file makes, as ⌘⌥ picks it: `element`
+An element of the page that an HTML file makes, as pointing picks it: `element`
 in the page that the Browser `browser` shows, which the HTML file `file`
 made. The page is one part of the window, so the element isn't a part of
 the window of its own.
