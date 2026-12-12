@@ -147,15 +147,35 @@ page() = begin
   isempty(p) ? normpath(joinpath(@__DIR__, "..", "pages", "settings", "ignored-files.md")) : String(p)
 end
 
-"What Ladder writes on the page above the list, when there's no page yet"
+"""
+What Ladder writes on the page above the list, when there's no page yet. It
+has no list items of its own, because `listed` would read each one as a line
+of the list: the examples are in a table.
+"""
 const PAGE_TEXT = """
   # Ignored files
 
-  Ladder leaves out the files and folders on this list, as it leaves out the files whose names start with a dot. The sidebar, the folder pages and the searches don't show them. Ladder doesn't change them, so the Finder still shows them.
+  Ladder leaves out the files and folders on this list, as it leaves out the files whose names start with a dot. The sidebar, the folder pages and the searches don't show them. Ladder doesn't look in a folder that you ignore, so it doesn't show what's in it either. Ladder doesn't change them, so the Finder still shows them.
 
-  To ignore a file or a folder, right-click it in the sidebar and choose Ignore. Ladder adds its path to the list. You can also type a path on a line of the list. To show a file again, delete its line and save the page. To see the files that you ignore, press ⌘⇧. as you do for hidden files.
+  To ignore a file or a folder, right-click it in the sidebar and choose Ignore. Ladder adds its path to the list. You can also type a path or a pattern on a line of the list. To show a file again, delete its line and save the page. To see the files that you ignore, press ⌘⇧. as you do for hidden files.
 
-  A line can also be a pattern, where `*` stands for any part of a name. The line `- *.bak` ignores the files whose names end with .bak, in every folder. The line `- ~/Desktop/*.bak` ignores only the ones on the desktop. A line that starts with `!`, like `- !plan.bak`, shows a file that a line above it ignores.
+  A line that starts with `~/` or `/` and has no `*` or `?` is the path of one file or folder. Any other line is a pattern. A pattern that starts with `~/` or `/` starts at that folder. Any other pattern can start in any folder.
+
+  | Line | What Ladder leaves out |
+  |---|---|
+  | `~/Movies` | The folder Movies in your home folder |
+  | `node_modules` | Each file or folder called node_modules, in any folder |
+  | `*.bak` | Each file or folder whose name ends with .bak, in any folder |
+  | `report-??.pdf` | report-01.pdf and report-AB.pdf, but not report-1.pdf |
+  | `Desktop/*.pdf` | The PDF files in each folder called Desktop |
+  | `~/Desktop/*.pdf` | The PDF files on your desktop, but not those in its folders |
+  | `~/Desktop/**/*.pdf` | The PDF files on your desktop and in all its folders |
+  | `~/Desktop/**` | All that's in your desktop folder, but not the folder |
+  | `!~/Desktop/plan.pdf` | Nothing. It shows plan.pdf again, although a line above it leaves it out. |
+
+  In a pattern, `*` stands for any part of a name, and `?` stands for one character. `**` stands for any number of folders, or none. Capitals don't matter. A `/` at the end of a line changes nothing, so `build/` leaves out files called build too.
+
+  When more than one line matches a file, the lowest line decides. A `!` line can't show a file in a folder that you ignore, because Ladder doesn't look in that folder.
 
   The other settings are on the [Settings](settings.md) page."""
 
