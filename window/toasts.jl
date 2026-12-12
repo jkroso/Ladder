@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! Icon click_starts! click_ends! focus
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! Icon
 @use "../markdown" words
 @use "../agent/waiters" => Agent
 @use "./update" => Update
@@ -13,12 +13,11 @@
 @use "../files/file_view" exports...
 @use "./last_place" exports...
 @use "./recent" keep_recent!
-@use "./tabs" has_tab choose_tab! show_tab_page!
 @use "../app/env" => AppEnv
 @use "../app/facts" => Facts
 
 export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
-       toast_kind, toast_goes_to, go_to_toast!, news_card, error_card, toasts_in, clear_toasts!, said_result, unsay_result!,
+       toast_kind, news_card, error_card, toasts_in, shows_in, clear_toasts!, said_result, unsay_result!, toasts_moved!,
        open_editor, toast_colours, toast_lines, toasts_tick!
 
 # --- toasts ---------------------------------------------------------------------------
@@ -40,19 +39,24 @@ export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastC
 # A toast about one window's page, like the count of its words, shows only in
 # that window.
 #
-# A toast that a window's page made knows that page. A click on the toast
-# shows the page's tab, so you can see what it's about while you're in
-# another tab. A page whose tab has closed opens again in a new tab.
+# A toast that a page made shows only in the tab of that page. In another tab
+# it's hidden, and it shows again when you go back to its tab. A toast that
+# came from no page, like news of a push to GitHub, shows in every tab. A
+# toast of news that a page made while its tab didn't show waits for the tab:
+# its seconds start when it first shows, so the end of work that took long
+# isn't missed.
 
 """
 The toasts that the windows show, the oldest first: what each is about
 (`key`), what stopped or what happened (`title`), why or what more there is
 to say (`words`), whether it's an `:error` or `:news`, when it goes by itself,
-in seconds, or Inf for never, the editor of the only window that shows it,
-or nothing when every window does (`in_window`), and the path of the page
-whose tab a click on it shows, or "" when it came from no tab (`from`)
+in seconds, or Inf for never or while it waits for its tab to show (`until`),
+the editor of the only window that shows it, or nothing when every window
+does (`in_window`), the path of the page whose tab it shows in, or "" for
+every tab (`from`), and how many seconds it stays once it shows (`lasts`)
 """
-const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until, :in_window, :from),Tuple{Any,String,String,Symbol,Float64,Any,String}}[]
+const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until, :in_window, :from, :lasts),
+                          Tuple{Any,String,String,Symbol,Float64,Any,String,Float64}}[]
 
 "How wide a toast is: wider than Centient's, which are 360px, so that a line of code that Julia quotes fits"
 const TOAST_W = 480px
@@ -78,24 +82,43 @@ const TOAST_DARK = (bg=colorant"#341a1d", line=colorant"#f87171", ink=colorant"#
 
 """
 Show a toast in each window that says `title`, and why or what more in
-`words`, or only in the window of the editor `in_window`. It takes the place
-of the toast about the same `key` in the same windows. A toast of the `kind`
-:error stays until it's closed. One of the kind :news goes by itself after
-`lasts` seconds: Inf keeps it, for news of something that hasn't ended. A
-click on it shows the tab of the page that it's about: `from`, which is a
-page's path, or the part of a page that the toast is from, like a view of a
-block or of a file. By itself it's the page that `in_window` has now, which
-is right only for what you did on that page. Code that runs while another tab
-shows, like the end of work that took long, gives its part.
+`words`, or only in the window of the editor `in_window`. It shows only in
+the tab of the page that it's about: `from`, which is a page's path, or the
+part of a page that the toast is from, like a view of a block or of a file.
+By itself it's the page that `in_window` has now, which is right only for
+what you did on that page. Code that runs while another tab shows, like the
+end of work that took long, gives its part. A toast that came from no page
+shows in every tab. It takes the place of the toast about the same `key` that
+shows with it: in the same windows, and in the same tab or in every tab. A toast of the `kind` :error stays until it's
+closed. One of the kind :news goes by itself `lasts` seconds after it first
+shows: Inf keeps it, for news of something that hasn't ended.
 """
 toast!(key, title::AbstractString, words::AbstractString; kind::Symbol=:error, lasts::Real=kind == :news ? NEWS_LASTS : Inf,
        in_window=nothing, from=page_of(in_window)) = begin
-  filter!(it -> !(it.key == key && it.in_window === in_window), TOASTS)
-  push!(TOASTS, (key=key, title=String(title), words=String(words), kind=kind, until=time() + lasts, in_window=in_window,
-                 from=from_page(from, in_window)))
+  from = from_page(from, in_window)
+  filter!(it -> !(it.key == key && it.in_window === in_window && (it.from == from || isempty(it.from) || isempty(from))), TOASTS)
+  it = (key=key, title=String(title), words=String(words), kind=kind, until=Inf, in_window=in_window, from=from, lasts=Float64(lasts))
+  push!(TOASTS, seen_now(it) ? started(it) : it)
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
 end
+
+"The toast `it` with its seconds started, if it goes by itself and they haven't started yet"
+started(it) = isinf(it.until) && isfinite(it.lasts) ? merge(it, (until=time() + it.lasts,)) : it
+
+"""
+True when the toast `it` came from no page, or a window shows its page now,
+so its seconds start now. Else it waits until its tab shows.
+"""
+seen_now(it) = isempty(it.from) ||
+  (it.in_window === nothing ? any(e -> shows_in(it, e), editors) : window_of(it.in_window) !== nothing && shows_in(it, it.in_window))
+
+"""
+True when the window of `e` shows the toast `it`: the toast is for that
+window or for every one, and it came from no page or from the page that the
+window shows.
+"""
+shows_in(it, e) = (it.in_window === nothing || it.in_window === e) && (isempty(it.from) || it.from == page_of(e))
 
 "Show a toast of news in each window, or only in the window of `in_window`: see `toast!`"
 news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS, in_window=nothing,
@@ -123,12 +146,21 @@ untoast!(key; in_window=nothing) = begin
   nothing
 end
 
-"The toasts that the window of `e` shows, the oldest first"
-toasts_in(e) = filter(it -> it.in_window === nothing || it.in_window === e, TOASTS)
+"The toasts that the window of `e` shows in the tab that shows, the oldest first"
+toasts_in(e) = filter(it -> shows_in(it, e), TOASTS)
 
-"Close every toast shown in the window of `e` (or every toast when `e === nothing`)."
+"Close every toast that the window of `e` shows (or every toast when `e === nothing`). Those of other tabs stay."
 clear_toasts!(e=nothing) = begin
-  gone(it) = e === nothing || it.in_window === nothing || it.in_window === e
+  gone(it) = e === nothing || shows_in(it, e)
+  any(gone, TOASTS) || return nothing
+  filter!(!gone, TOASTS)
+  foreach(ed -> redraw_in!(ed, 0), editors)
+  nothing
+end
+
+"Close the toast about `key` that the window of `e` shows. A toast about the same key in another tab stays."
+close_shown!(e, key) = begin
+  gone(it) = it.key == key && shows_in(it, e)
   any(gone, TOASTS) || return nothing
   filter!(!gone, TOASTS)
   foreach(ed -> redraw_in!(ed, 0), editors)
@@ -136,10 +168,22 @@ clear_toasts!(e=nothing) = begin
 end
 
 """
+Give each toast that came from a page that moved its new path, so it still
+shows in the page's tab. `to` gives the new path of a path, or the same path
+for one that didn't move.
+"""
+toasts_moved!(to) = begin
+  for (i, it) in enumerate(TOASTS)
+    isempty(it.from) || (p = to(it.from)) == it.from || (TOASTS[i] = merge(it, (from=String(p),)))
+  end
+  nothing
+end
+
+"""
 Say `words` in a toast of news in the window of `e`, which goes by itself
 after `lasts` seconds, under `title` when it has one. It takes the place of
-what the window said before this way. A click on it shows the tab of `from`:
-see `toast!`.
+what the window said before this way in the same tab. It shows only in the
+tab of `from`: see `toast!`.
 """
 say_result!(e, words; title="", lasts::Real=NEWS_LASTS, from=page_of(e)) =
   (news!(:said, isempty(title) ? "" : String(title), String(words); lasts=lasts, in_window=e, from=from); e)
@@ -147,8 +191,8 @@ say_result!(e, words; title="", lasts::Real=NEWS_LASTS, from=page_of(e)) =
 """
 Say in a toast in the window of `e` that something failed: `title`, and why in
 `words`. It's a toast of the kind :error, so it stays until it's closed. It
-takes the place of the failure that the window said before this way. A click
-on it shows the tab of `from`: see `toast!`.
+takes the place of the failure that the window said before this way in the
+same tab. It shows only in the tab of `from`: see `toast!`.
 """
 say_failure!(e, title, words; from=page_of(e)) = (toast!(:failed, String(title), String(words); in_window=e, from=from); e)
 
@@ -172,6 +216,7 @@ const TOAST_INSET = 12px
   cards::Dict{Any,Any} = Dict{Any,Any}()    # the card of each toast, by its key
   actions::Dict{Any,Any} = Dict{Any,Any}()  # expand / collapse / clear buttons
   expanded::Bool = false
+  page::String = ""                         # the page whose toasts it showed last: another tab's start in a deck
 end
 
 "The × of the toast about `key`, which closes it"
@@ -179,7 +224,7 @@ end
   key::Any = nothing
 end
 
-"The card of the toast about `key`, which looks like `look`. A click on it shows the tab that the toast came from."
+"The card of the toast about `key`, which looks like `look`. In a deck, a click on it spreads the deck out."
 @def mutable struct ToastCard <: SemanticUI
   of::Any = nothing   # the Toasts that it's in
   key::Any = nothing
@@ -214,8 +259,8 @@ toast_colours(kind=:error) = kind == :news ?
   (bg=colours.float, line=colours.line, ink=colours.ink, dim=colours.dim, hover=colours.hover) :
   dark_page() ? TOAST_DARK : TOAST_LIGHT
 
-"The kind of the toast about `key`: :error or :news"
-toast_kind(key) = (i = findfirst(it -> it.key == key, TOASTS); i === nothing ? :error : TOASTS[i].kind)
+"The kind of the toast about `key`, of those that the window of `e` shows when `e` is given: :error or :news"
+toast_kind(key, e=nothing) = (i = findlast(it -> it.key == key && (e === nothing || shows_in(it, e)), TOASTS); i === nothing ? :error : TOASTS[i].kind)
 
 """
 The lines that a toast shows of what went wrong, each with whether it wraps:
@@ -254,43 +299,14 @@ toast_action!(t::Toasts, key::Symbol, look) = begin
   a
 end
 
-"""
-The path of the page that a click on the toast about `key` in the window of
-`e` shows: the page that the toast came from, when it isn't the one that
-shows, and it has a tab or is still on the disk. Else nothing.
-"""
-toast_goes_to(e, key) = begin
-  i = findlast(it -> it.key == key && (it.in_window === nothing || it.in_window === e), TOASTS)
-  i === nothing && return nothing
-  from = TOASTS[i].from
-  (isempty(from) || from == e.buf.path) && return nothing
-  has_tab(e, from) || ispath(from) ? from : nothing
-end
-
-"""
-Show the tab of the page that the toast about `key` came from in the window of
-`e`. A page whose tab has closed opens in a new tab. The toast stays.
-"""
-go_to_toast!(e, key) = begin
-  path = toast_goes_to(e, key)
-  path === nothing && return nothing
-  has_tab(e, path) ? choose_tab!(e, path) : (show_tab_page!(e, path); focus(e))
-  redraw_in!(e, 0)
-  nothing
-end
-
 "True when the card `c` is the front one of a deck of toasts that hasn't spread out"
 in_deck(c::ToastCard) = c.of isa Toasts && !c.of.expanded && length(toasts_in(editor(c.of))) > 1
 
 describe(c::ToastCard) = c.look
-cursor(c::ToastCard) = toast_goes_to(editor(c), c.key) !== nothing || in_deck(c) ? :hand : nothing
+cursor(c::ToastCard) = in_deck(c) ? :hand : nothing
 onmouse(::ToastCard, ::MouseMove) = handled
-onkey(c::ToastCard, ev::KeyPress{Keys.mouse_left}) = begin
-  toast_goes_to(editor(c), c.key) === nothing || return (click_starts!(c, ev); handled)
-  # With no other tab to show, the front card of a deck spreads the deck out, as the rest of the deck does
-  in_deck(c) ? (c.of.expanded = true; handled) : nothing
-end
-onkey(c::ToastCard, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> go_to_toast!(editor(c), c.key), c, ev)
+# The front card of a deck spreads the deck out, as the rest of the deck does
+onkey(c::ToastCard, ::KeyPress{Keys.mouse_left}) = in_deck(c) ? (c.of.expanded = true; handled) : nothing
 
 "A small pill button in the expanded toast header (`Collapse` or `Clear all`)."
 stack_pill(icon::AbstractString, text::AbstractString, hovered::Bool) = begin
@@ -323,6 +339,8 @@ describe(t::Toasts) = begin
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.closes)
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.cards)
   n = length(shown)
+  # The toasts of another tab start in a deck, though the last tab's were spread out
+  t.page == page_of(e) || (t.page = page_of(e); t.expanded = false)
   n <= 1 && (t.expanded = false)
 
   make_card(it; extra::Int=0) = begin
@@ -417,22 +435,27 @@ of the ×. A title that wraps keeps its first line there.
 """
 by_close(t::Text) = Box(width(grow=grow), Alignment.Start, padding(max(0px, (CLOSE_W - skia_cap_height(t)) / 2), 0px, 0px, 0px), t)
 
-describe(x::ToastClose) = (c = toast_colours(toast_kind(x.key));
+describe(x::ToastClose) = (c = toast_colours(toast_kind(x.key, editor(x)));
   Box(fixed(CLOSE_W), height(CLOSE_W), radius(CLOSE_W / 2), Alignment.Center, justify=Alignment.Center,
       background(ishovered(x) ? c.hover : clear), Icon("x-lg", size=12px, color=c.ink)))
 cursor(::ToastClose) = :hand
 onmouse(::ToastClose, ::MouseMove) = handled
-onkey(x::ToastClose, ::KeyPress{Keys.mouse_left}) = (untoast!(x.key); handled)
+onkey(x::ToastClose, ::KeyPress{Keys.mouse_left}) = (close_shown!(editor(x), x.key); handled)
 
 """
-Show the toasts at the bottom right of the window of `e`, or none when there
-are none. While the palette of commands shows, they're over its bar.
+Show the toasts at the bottom right of the window of `e` that are for the tab
+that shows, or none when there are none. While the palette of commands shows,
+they're over its bar.
 """
 toasts_tick!(e) = begin
   win = window_of(e)
   win === nothing && return
   # A toast of news goes when its time is up. Till then the window draws again when the next one's is.
   filter!(it -> it.until > time(), TOASTS)
+  # The seconds of a toast that waited for its tab start when the tab shows
+  for (i, it) in enumerate(TOASTS)
+    shows_in(it, e) && (TOASTS[i] = started(it))
+  end
   shown = toasts_in(e)
   isempty(shown) && return close_popup!(win, :toasts)
   next = minimum(it -> it.until, shown)

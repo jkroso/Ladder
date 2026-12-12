@@ -187,9 +187,10 @@ share_page!(e, h, path) = begin
   for k in page_keys(h.nodes, path)
     get(e.nodes, k, nothing) === h.nodes[k] || (e.nodes[k] = h.nodes[k])
   end
-  # What the page has to say, like an error, shows in the window that you look at
+  # What the page has to say, like an error, shows in the window that you look at, in the page's tab. Nobody saw
+  # it behind the window, so a toast that goes by itself waits for that tab to show.
   for (i, it) in enumerate(TOASTS)
-    it.in_window === h && (TOASTS[i] = merge(it, (in_window=e,)))
+    it.in_window === h && (TOASTS[i] = merge(it, (in_window=e, until=isfinite(it.lasts) ? Inf : it.until)))
   end
   nothing
 end

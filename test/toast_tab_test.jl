@@ -1,11 +1,11 @@
-# Tests for a click on a toast, which shows the tab of the page that the toast
-# came from. See "toasts" in window/toasts.jl. Run them with
+# Tests for toasts in tabs: a toast that a page made shows only in the tab of
+# that page. See "toasts" in window/toasts.jl. Run them with
 # `KIP_FROZEN=1 julia -O0 --threads=2,1 --project=. test/toast_tab_test.jl`.
 # They click in a window that isn't on the screen.
 
 @use "../main" => K
 @use Test: @test, @testset
-@use "github.com/jkroso/UI.jl" rect cursor
+@use "github.com/jkroso/UI.jl" rect cursor popups
 @use "./drive" drive middle
 
 const px = K.px
@@ -32,8 +32,14 @@ end
 
 "The card of the toast about `key` in the window of `e`"
 card(e, key) = K.node!(K.Toasts, e, :toasts).cards[key]
+"The × of the toast about `key` in the window of `e`"
+cross(e, key) = K.node!(K.Toasts, e, :toasts).closes[key]
+"True when the window `w` shows toasts"
+toasts_show(w) = any(pop -> pop.key == :toasts, popups(w))
+"The titles of the toasts that the window of `e` shows, the oldest first"
+titles(e) = [it.title for it in K.toasts_in(e)]
 
-@testset "a click on a toast shows the tab that it came from" begin
+@testset "a toast shows only in the tab of the page that it came from" begin
   empty!(K.TOASTS)
   e, w, a, b = two_tabs()
   try
@@ -41,86 +47,143 @@ card(e, key) = K.node!(K.Toasts, e, :toasts).cards[key]
     K.say_failure!(e, "The board has a problem", "A trace is too close to a pad.")
     @test only(K.toasts_in(e)).from == a
     frames(w)
-    # On its own page, a toast has no other tab to show
-    @test K.toast_goes_to(e, :failed) === nothing
+    @test toasts_show(w)
+    # On a click, its card doesn't take you anywhere
     @test cursor(card(e, :failed)) === nothing
     K.choose_tab!(e, b); frames(w)
-    @test e.buf.path == b && K.toast_goes_to(e, :failed) == a
-    @test cursor(card(e, :failed)) == :hand
-    click(w, middle(rect(card(e, :failed))))
-    @test e.buf.path == a
-    # An error stays until it's closed, so it's still there to read
-    @test length(K.toasts_in(e)) == 1
+    @test e.buf.path == b && isempty(K.toasts_in(e)) && !toasts_show(w)
+    # An error stays until it's closed, so it's there again in its tab
+    K.choose_tab!(e, a); frames(w)
+    @test titles(e) == ["The board has a problem"] && toasts_show(w)
   finally
     close(w)
     empty!(K.TOASTS)
   end
 end
 
-@testset "a toast whose tab has closed opens its page in a new tab" begin
-  empty!(K.TOASTS)
-  e, w, a, b = two_tabs()
-  try
-    K.say_result!(e, "Copied the link."; lasts=Inf)
-    K.choose_tab!(e, b); frames(w)
-    K.close_tab!(e, a); frames(w)
-    @test !K.has_tab(e, a) && e.buf.path == b
-    click(w, middle(rect(card(e, :said))))
-    @test e.buf.path == a && K.has_tab(e, a)
-  finally
-    close(w)
-    empty!(K.TOASTS)
-  end
-end
-
-@testset "a toast that came from no tab, or whose page has gone, goes nowhere" begin
+@testset "a toast that came from no page shows in every tab" begin
   empty!(K.TOASTS)
   e, w, a, b = two_tabs()
   try
     K.toast!(:startup, "The startup page stopped", "UndefVarError: `x` not defined")
     @test only(K.toasts_in(e)).from == ""
-    @test K.toast_goes_to(e, :startup) === nothing
-    K.untoast!(:startup)
-    gone = joinpath(dirname(a), "gone.md")
-    K.toast!(:gone, "A page that's gone", ""; in_window=e, from=gone)
-    @test K.toast_goes_to(e, :gone) === nothing
+    K.choose_tab!(e, b); frames(w)
+    @test titles(e) == ["The startup page stopped"] && toasts_show(w)
   finally
     close(w)
     empty!(K.TOASTS)
   end
 end
 
-@testset "in a deck, the front card shows its tab, and its count spreads the deck out" begin
+@testset "each tab keeps its own toast about the same thing, and the × closes only the one that shows" begin
+  empty!(K.TOASTS)
+  e, w, a, b = two_tabs()
+  try
+    K.say_failure!(e, "a didn't export", "")
+    K.choose_tab!(e, b); frames(w)
+    K.say_failure!(e, "b didn't export", "")
+    frames(w)
+    @test titles(e) == ["b didn't export"] && length(K.TOASTS) == 2
+    click(w, middle(rect(cross(e, :failed))))
+    @test isempty(K.toasts_in(e)) && !toasts_show(w)
+    K.choose_tab!(e, a); frames(w)
+    @test titles(e) == ["a didn't export"]
+  finally
+    close(w)
+    empty!(K.TOASTS)
+  end
+end
+
+@testset "Clear all closes the toasts of the tab that shows, and those of every tab" begin
+  empty!(K.TOASTS)
+  e, w, a, b = two_tabs()
+  try
+    K.toast!(:of_a, "A problem of a", ""; in_window=e)
+    K.choose_tab!(e, b); frames(w)
+    K.toast!(:first, "The first problem of b", ""; in_window=e)
+    K.toast!(:second, "The second problem of b", ""; in_window=e)
+    K.toast!(:everywhere, "A problem of every tab", "")
+    @test length(K.toasts_in(e)) == 3
+    K.clear_toasts!(e)
+    @test isempty(K.toasts_in(e))
+    K.choose_tab!(e, a); frames(w)
+    @test titles(e) == ["A problem of a"]
+  finally
+    close(w)
+    empty!(K.TOASTS)
+  end
+end
+
+@testset "news that a page made while its tab didn't show waits for the tab" begin
+  empty!(K.TOASTS)
+  e, w, a, b = two_tabs()
+  try
+    # Work on a ends while b shows
+    K.choose_tab!(e, b); frames(w)
+    K.news!(:exported, "Exported the board", ""; in_window=e, from=a, lasts=0.3)
+    @test isinf(K.TOASTS[end].until)
+    sleep(0.4); frames(w)
+    @test length(K.TOASTS) == 1 && isinf(K.TOASTS[end].until)
+    # Its seconds start when its tab shows
+    K.choose_tab!(e, a); frames(w)
+    @test titles(e) == ["Exported the board"] && isfinite(K.TOASTS[end].until)
+    sleep(0.4); frames(w)
+    @test isempty(K.TOASTS) && !toasts_show(w)
+    # News of the page that shows starts at once, and goes on while another tab shows
+    K.news!(:copied, "Copied the link", ""; in_window=e, lasts=0.3)
+    @test isfinite(K.TOASTS[end].until)
+    K.choose_tab!(e, b); frames(w)
+    sleep(0.4); frames(w)
+    @test isempty(K.TOASTS)
+  finally
+    close(w)
+    empty!(K.TOASTS)
+  end
+end
+
+@testset "a toast follows its page to its new name" begin
+  empty!(K.TOASTS)
+  e, w, a, b = two_tabs()
+  try
+    K.say_failure!(e, "The board has a problem", "")
+    c = joinpath(dirname(a), "c.md")
+    K.move!(e, a, c); frames(w)
+    @test e.buf.path == c && only(K.TOASTS).from == c
+    @test titles(e) == ["The board has a problem"]
+  finally
+    close(w)
+    empty!(K.TOASTS)
+  end
+end
+
+@testset "in a deck, the front card and its count spread the deck out, and another tab's toasts start in a deck" begin
   empty!(K.TOASTS)
   e, w, a, b = two_tabs()
   try
     K.toast!(:first, "The first problem", ""; in_window=e)
-    K.choose_tab!(e, b); frames(w)
     K.toast!(:second, "The second problem", ""; in_window=e)
     frames(w)
     t = K.node!(K.Toasts, e, :toasts)
     @test !t.expanded && haskey(t.actions, :more)
-    # The front card is the newest toast, which came from b, the tab that shows: a click on it spreads the deck out
+    @test cursor(card(e, :second)) == :hand
     click(w, middle(rect(card(e, :second))))
-    @test t.expanded && e.buf.path == b
-    # In the list, a click on the card of the first toast shows a, the tab that it came from
-    click(w, middle(rect(card(e, :first))))
-    @test e.buf.path == a
-    # Back in a deck, the front card goes to b, and a click on its count spreads the deck out
+    @test t.expanded && e.buf.path == a
     t.expanded = false
     frames(w)
-    click(w, middle(rect(card(e, :second))))
-    @test e.buf.path == b && !t.expanded
-    K.choose_tab!(e, a); frames(w)
     click(w, middle(rect(t.actions[:more])))
-    @test t.expanded && e.buf.path == a
+    @test t.expanded
+    K.choose_tab!(e, b); frames(w)
+    K.toast!(:third, "The third problem", ""; in_window=e)
+    K.toast!(:fourth, "The fourth problem", ""; in_window=e)
+    frames(w)
+    @test titles(e) == ["The third problem", "The fourth problem"] && !t.expanded
   finally
     close(w)
     empty!(K.TOASTS)
   end
 end
 
-@testset "a toast from a part of a page names that page, whatever tab shows" begin
+@testset "a toast from a part of a page shows in that page's tab, whatever tab shows when it's made" begin
   empty!(K.TOASTS)
   e, w, a, b = two_tabs()
   try
@@ -130,16 +193,14 @@ end
     e.nodes[(:block, "tscircuit", a, 1)] = view
     inner = K.own!(view, K.ToastAction())
     @test K.part_page(view) == a && K.part_page(inner) == a
-    # Work that took long ends while b shows: the toast still names a
+    # Work that took long ends while b shows: the toast names a, and shows only there
     K.choose_tab!(e, b); frames(w)
     @test e.buf.path == b
     K.toast!(:check, "A trace is too close to a pad", ""; in_window=e, from=inner)
-    @test only(K.toasts_in(e)).from == a
     K.news!(:exported, "Exported the board", ""; in_window=e, from=view)
-    @test K.toast_goes_to(e, :exported) == a
-    frames(w)
-    click(w, middle(rect(card(e, :exported))))
-    @test e.buf.path == a
+    @test isempty(K.toasts_in(e))
+    K.choose_tab!(e, a); frames(w)
+    @test titles(e) == ["A trace is too close to a pad", "Exported the board"]
     # A toast of every window can come from a part too
     K.news!(:wrote, "Wrote board.png", ""; from=view)
     @test K.TOASTS[end].from == a
@@ -171,6 +232,10 @@ end
     @test K.part_page(view) == a
     K.toast!(:behind, "A trace is too close to a pad", ""; in_window=h, from=view)
     @test K.TOASTS[end].from == a
+    # In the window, news from behind waits for a's tab, since nobody saw it behind the window
+    K.news!(:checked, "Checked the board", ""; in_window=h, from=view)
+    frames(w)
+    @test all(it -> it.in_window === e, K.TOASTS) && isinf(K.TOASTS[end].until) && isempty(K.toasts_in(e))
   finally
     close(w)
     empty!(K.TOASTS)
