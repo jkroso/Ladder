@@ -36,7 +36,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        companion_pane, screen_room, palette_click!, show_window!, shown_parts, window!,
        paper_window, todo_box, go_chip!, palette_chips, palette, under_palette, startup_page,
        command_focus, copied!, mark_chips, mark_preview, text_width, code_module!, page_value,
-       page_code, show_opened!, toast!, untoast!, news!, site_code_changed!, go_heading!, known_lang,
+       page_code, show_opened!, toast!, untoast!, news!, part_page, site_code_changed!, go_heading!, known_lang,
        reset_module!, bar_parts, bar_sliding, bar_top, blank_editor, block, callable_methods,
        close_file!, close_file_or_window!, code_module, delete_lines!, directory, ended_rename!,
        enter_part!, file_tree, fill_selection, fill_tree!, find!, finder_key!, folder_trail,
@@ -793,6 +793,9 @@ function untoast! end
 
 "Show a toast of news in each window, which goes by itself after a few seconds: what came of something that you did"
 function news! end
+
+"The path of the page that `x`, a part of a window, is on, or \"\" for a part of no page, like the sidebar"
+function part_page end
 
 "Run the code of each page of `site` that a window shows again, from the start, in a new module: after you trust the site, put it back in the sandbox, or let its code do something more."
 function site_code_changed! end

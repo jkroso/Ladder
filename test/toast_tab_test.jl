@@ -119,3 +119,60 @@ end
     empty!(K.TOASTS)
   end
 end
+
+@testset "a toast from a part of a page names that page, whatever tab shows" begin
+  empty!(K.TOASTS)
+  e, w, a, b = two_tabs()
+  try
+    # A view that the window keeps under a key with a's path, as it keeps a file's view or a block's, with the block's language first
+    doc = K.node!(K.Document, e, :document)
+    view = K.own!(doc, K.ToastAction())
+    e.nodes[(:block, "tscircuit", a, 1)] = view
+    inner = K.own!(view, K.ToastAction())
+    @test K.part_page(view) == a && K.part_page(inner) == a
+    # Work that took long ends while b shows: the toast still names a
+    K.choose_tab!(e, b); frames(w)
+    @test e.buf.path == b
+    K.toast!(:check, "A trace is too close to a pad", ""; in_window=e, from=inner)
+    @test only(K.toasts_in(e)).from == a
+    K.news!(:exported, "Exported the board", ""; in_window=e, from=view)
+    @test K.toast_goes_to(e, :exported) == a
+    frames(w)
+    click(w, middle(rect(card(e, :exported))))
+    @test e.buf.path == a
+    # A toast of every window can come from a part too
+    K.news!(:wrote, "Wrote board.png", ""; from=view)
+    @test K.TOASTS[end].from == a
+    # A part of no page, like a part of the sidebar, names none
+    @test K.part_page(K.own!(e, K.ToastAction())) == ""
+  finally
+    close(w)
+    empty!(K.TOASTS)
+  end
+end
+
+@testset "a part of a page inside another page, or of a page behind the window, names the page of its tab" begin
+  empty!(K.TOASTS)
+  e, w, a, b = two_tabs()
+  try
+    # A part of another page that a shows, as a transclusion does: its small editor is in a's view
+    doc = K.node!(K.Document, e, :document)
+    view = K.own!(doc, K.ToastAction())
+    e.nodes[(:transclusion, a, 1)] = view
+    sub = K.small_editor(view)
+    K.host!(sub, e)
+    inner = K.own!(sub, K.ToastAction())
+    sub.nodes[(:block, "d2", b, 1)] = inner
+    @test K.part_page(inner) == a
+    # While an agent works on a's page in the background, its parts are behind the window, in an editor of their own
+    K.choose_tab!(e, b); frames(w)
+    h = K.send_behind!(e, a)
+    @test K.editor(view) === h
+    @test K.part_page(view) == a
+    K.toast!(:behind, "A trace is too close to a pad", ""; in_window=h, from=view)
+    @test K.TOASTS[end].from == a
+  finally
+    close(w)
+    empty!(K.TOASTS)
+  end
+end

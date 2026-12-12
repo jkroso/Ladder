@@ -82,20 +82,24 @@ Show a toast in each window that says `title`, and why or what more in
 of the toast about the same `key` in the same windows. A toast of the `kind`
 :error stays until it's closed. One of the kind :news goes by itself after
 `lasts` seconds: Inf keeps it, for news of something that hasn't ended. A
-click on it shows the tab of the page at `from`: by itself, the page that
-`in_window` has now.
+click on it shows the tab of the page that it's about: `from`, which is a
+page's path, or the part of a page that the toast is from, like a view of a
+block or of a file. By itself it's the page that `in_window` has now, which
+is right only for what you did on that page. Code that runs while another tab
+shows, like the end of work that took long, gives its part.
 """
 toast!(key, title::AbstractString, words::AbstractString; kind::Symbol=:error, lasts::Real=kind == :news ? NEWS_LASTS : Inf,
-       in_window=nothing, from::AbstractString=page_of(in_window)) = begin
+       in_window=nothing, from=page_of(in_window)) = begin
   filter!(it -> !(it.key == key && it.in_window === in_window), TOASTS)
-  push!(TOASTS, (key=key, title=String(title), words=String(words), kind=kind, until=time() + lasts, in_window=in_window, from=String(from)))
+  push!(TOASTS, (key=key, title=String(title), words=String(words), kind=kind, until=time() + lasts, in_window=in_window,
+                 from=from_page(from, in_window)))
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
 end
 
 "Show a toast of news in each window, or only in the window of `in_window`: see `toast!`"
 news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS, in_window=nothing,
-      from::AbstractString=page_of(in_window)) =
+      from=page_of(in_window)) =
   toast!(key, title, words; kind=:news, lasts=lasts, in_window=in_window, from=from)
 
 """
@@ -103,6 +107,12 @@ The path of the page that the editor `e` has: the one that its window shows,
 or the page behind the window that an agent works on. It's "" for no editor.
 """
 page_of(e) = e isa Editor ? String(e.buf.path) : ""
+
+"The path of the page that a toast is about, from the `from` of `toast!`: a path, an editor, a part of a page, or nothing"
+from_page(from::AbstractString, _) = String(from)
+from_page(from::Editor, _) = page_of(from)
+from_page(::Nothing, _) = ""
+from_page(from, in_window) = part_page(from, in_window isa Editor ? in_window : nothing)
 
 "Close the toast about `key` in every window, if there's one, or only the one in the window of `in_window`"
 untoast!(key; in_window=nothing) = begin
@@ -128,17 +138,19 @@ end
 """
 Say `words` in a toast of news in the window of `e`, which goes by itself
 after `lasts` seconds, under `title` when it has one. It takes the place of
-what the window said before this way.
+what the window said before this way. A click on it shows the tab of `from`:
+see `toast!`.
 """
-say_result!(e, words; title="", lasts::Real=NEWS_LASTS) =
-  (news!(:said, isempty(title) ? "" : String(title), String(words); lasts=lasts, in_window=e); e)
+say_result!(e, words; title="", lasts::Real=NEWS_LASTS, from=page_of(e)) =
+  (news!(:said, isempty(title) ? "" : String(title), String(words); lasts=lasts, in_window=e, from=from); e)
 
 """
 Say in a toast in the window of `e` that something failed: `title`, and why in
 `words`. It's a toast of the kind :error, so it stays until it's closed. It
-takes the place of the failure that the window said before this way.
+takes the place of the failure that the window said before this way. A click
+on it shows the tab of `from`: see `toast!`.
 """
-say_failure!(e, title, words) = (toast!(:failed, String(title), String(words); in_window=e); e)
+say_failure!(e, title, words; from=page_of(e)) = (toast!(:failed, String(title), String(words); in_window=e, from=from); e)
 
 "What the window of `e` last said with `say_result!`, with when its toast goes, or nothing when the toast has gone"
 said_result(e) = begin

@@ -51,7 +51,7 @@
 @use "./toasts" TOASTS
 @use "./tabs" tab_at all_tabs active_tab close_html_node!
 
-export behind_tick!, page_buffer, page_leaves!, send_behind!, off_screen, agent_works_on, PagesBehind, BEHIND_STAYS
+export part_page, behind_tick!, page_buffer, page_leaves!, send_behind!, off_screen, agent_works_on, PagesBehind, BEHIND_STAYS
 
 const BEHIND_STAYS = 2.0   # seconds that a page stays behind after its agent has done, as an agent's next turn can come at once
 const BEHIND_EVERY = 0.05  # seconds between two frames of a page behind that its agent's code waits for
@@ -111,6 +111,50 @@ end
 
 "Note that the small editor `sub`, which the page of `from` showed, is in the page of `to`"
 rehost!(sub::Editor, from, to) = (hosted(sub) === from && host!(sub, to); nothing)
+
+"""
+The path of the page that `x`, a part of a window, is on: the page whose path
+is in the key that the window keeps `x` under, or the part nearest `x` that
+holds it. A part of a page inside another page, as a transclusion shows one,
+is on the outer page. Each part of a page behind the window is on that page.
+It's "" for a part of no page, like the sidebar or an agent's pane. A part
+that isn't joined to a window yet is looked for in the editor `e`.
+"""
+part_page(x, e=nothing) = begin
+  ups = IdDict{Any,Int}()   # x and the parts that hold it, the nearest first
+  at = x
+  # Up to the editor of a window, or of a page behind one, through the small editor of a part of another page
+  while at isa SemanticUI && !(at isa Editor && hosted(at) === nothing)
+    ups[at] = length(ups)
+    at = getfield(at, :parent)
+  end
+  at isa Editor && (e = at)
+  e isa Editor || return ""
+  state_of(e, Behind).of === nothing || return String(e.buf.path)
+  nearest, page = typemax(Int), ""
+  for (k, v) in e.nodes
+    i = get(ups, v, nothing)
+    (i === nothing || i >= nearest || !(k isa Tuple) || isempty(k) || first(k) in STAYS) && continue
+    p = key_page(e, k)
+    p === nothing || ((nearest, page) = (i, p))
+  end
+  page
+end
+
+"""
+The path of a page in `k`, the key of a part that the window of `e` keeps, or
+nothing: a path that has a tab, or that the window shows, before any other
+file's path or web address. A key can have other words in it, like a block's
+language.
+"""
+key_page(e, k) = begin
+  paths = String[]
+  each_word(x) = x isa AbstractString ? push!(paths, String(x)) : x isa Tuple ? foreach(each_word, x) : nothing
+  each_word(k)
+  i = findfirst(p -> p == e.buf.path || tab_at(e, p) !== nothing, paths)
+  i === nothing && (i = findfirst(p -> isabspath(p) || isremote(p), paths))
+  i === nothing ? nothing : paths[i]
+end
 
 "Give all that the editor `from` keeps of the page at `path` to the editor `to`. What `to` kept of it goes."
 move_page!(from::Editor, to::Editor, path) = begin
