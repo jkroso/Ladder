@@ -59,7 +59,7 @@ export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom,
        TALK_MARK, chats, pane_wide, pane_context, talk_mark, talk_body, talk_part, talk_parts,
        talk_text, read_talk, load_talk!, chat_part, TALK_SLIDE, TalkRoom, said_nothing, talk_page,
        talk_greeting, chat_tick!, close_chats!, new_agent_session!, agent_dir, Recall, said_file,
-       pane_dir, on_edge, recall_key!, PaneText, PaneWords, PaneKept, ChatFiles
+       pane_dir, on_edge, recall_key!, suggested, take_suggested!, PaneText, PaneWords, PaneKept, ChatFiles
 
 "The words that you type to the agent in the pane `pane`, as the owner of the editor of them: see `small_editor`"
 struct PaneField
@@ -157,9 +157,10 @@ What a key does in the words that you type to the agent, before their editor
 does what it does with a key: `handled` when the key is done with, or :text
 when it's the editor's. Return gives the words to the agent, ⇧Return starts a
 new line, ↑ and ↓ bring back the words that you gave before (see
-`recall_key!`), ⇧Tab puts the agent in its next mode (see `next_mode!`), and
-Esc stops the agent while it works, as the Stop button does. Your words stay.
-The rest is as in a reply: see `pane_key!`.
+`recall_key!`), Tab or → puts the agent's guess at your next words in the
+empty box (see `take_suggested!`), ⇧Tab puts the agent in its next mode (see
+`next_mode!`), and Esc stops the agent while it works, as the Stop button
+does. Your words stay. The rest is as in a reply: see `pane_key!`.
 """
 owner_key!(o::PaneField, e, w, K, command, select) = begin
   p = o.pane
@@ -171,6 +172,7 @@ owner_key!(o::PaneField, e, w, K, command, select) = begin
   recall_key!(p, w, K) && return handled
   # While the list of commands shows over the words, the arrows, Tab and Return are the list's
   slash_key!(p, w, K) && return handled
+  K in (Keys.tab, Keys.right) && unmodified(w) && take_suggested!(p) && return handled
   K == Keys.enter && unmodified(w) && (send_words!(p); return handled)
   # ⇧Tab puts the agent in its next mode, as it does in Claude Code
   K == Keys.tab && only_held(w, Keys.shft) && next_mode!(p) && return handled
@@ -1010,6 +1012,32 @@ recall_key!(p::AgentPane, w, K) = begin
   true
 end
 
+"""
+The agent's guess at your next words that the box for your words in the pane
+`p` shows in place of its hint, or "". It shows while the agent waits for you
+and the box is empty, with no pictures: see "words that the agent suggests".
+"""
+suggested(p::AgentPane) = begin
+  s = p.session
+  (s === nothing || s.busy || p.field === nothing) && return ""
+  p.field.buf.lines == [""] && isempty(attached(p)) ? s.suggestion : ""
+end
+
+"""
+Put the agent's guess at your next words in the empty box of the pane `p`,
+for Return to send, as Tab and → do in Claude's own app. Return sends
+nothing before that. True when the box shows a guess.
+"""
+take_suggested!(p::AgentPane) = begin
+  guess = suggested(p)
+  isempty(guess) && return false
+  b = p.field.buf
+  edit!(b, (1, 0), line_end(b, length(b.lines)), guess)
+  p.field.goal = nothing
+  redraw_in!(editor(p), SOON)
+  true
+end
+
 # --- the list of commands over the field ---
 
 const SLASH_MENU = :slash_menu
@@ -1607,6 +1635,10 @@ pane_tick!(p::AgentPane, e; visible::Bool=true) = begin
   if s.busy || s.loading || s.looking || s.beside > 0
     yield()
     redraw_in!(e, 0.05)
+  elseif suggesting(s)
+    # Claude Code's guess at your next words comes a few seconds after its turn ends: see "words that the agent suggests"
+    yield()
+    redraw_in!(e, 0.25)
   end
   if visible
     for (key, sub) in p.parts
@@ -1962,9 +1994,12 @@ pane_foot(p::AgentPane, e, room) = begin
   words_room = under ? inside - 6px :
     pane_wide(p, e) - 2(PANE_X - 4px) - left - right - (SEND_ROOM - 28px) - 28px - 8px - (shows ? buttons_wide(p, e) + SEND_ROOM - 28px : 0px)
   empty = sub.buf.lines == [""]
+  # The agent's guess at your next words takes the place of the hint: see `suggested`
+  guess = suggested(p)
+  hint = !isempty(guess) ? guess : slot ? "Ask $who, or say what to do" : "Ask $who, or say what to change"
   text = empty ? Stack(width(grow=grow), height(tall), Alignment.Start,
                        Row(width(grow=grow), height(tall), Alignment.Center,
-                           label(shortened(pane_face(e, colours.faint), slot ? "Ask $who, or say what to do" : "Ask $who, or say what to change", words_room - 2px), REPLY_SIZE * talk_zoom(e), color=colours.faint)), doc) : doc
+                           label(shortened(pane_face(e, colours.faint), hint, words_room - 2px), REPLY_SIZE * talk_zoom(e), color=colours.faint)), doc) : doc
   mode = has_modes(p, e) ? (pane_button(p, :mode),) : ()
   action = s !== nothing && s.busy && empty ? :stop : :send
   send = pane_button(p, action)

@@ -46,7 +46,7 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
        one_line_of, claude_commands, acp_commands, own_command, slash_commands, slash_named, goes_bare,
        BESIDE_COMMANDS, ANTIGRAVITY_COMMANDS, GROK_COMMANDS, goes_beside, beside_command, grok_usage_command,
        run_beside!, beside_said, antigravity_beside, antigravity_usage, antigravity_credits,
-       grok_beside, grok_session_usage,
+       grok_beside, grok_session_usage, SUGGEST_WAIT, suggesting, unsuggest!,
        ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, in_words, CLAUDE_SESSIONS, SESSIONS_MOST,
        TITLE_READS, claude_folders, quick_field, claude_said, claude_title, claude_sessions, claude_history,
        acp_list!, acp_sessions, session_loaded!, resume!, pane_agent, on_page, claude_mode, ASKS_YOU, mode!,
@@ -160,6 +160,8 @@ program has stopped. `busy` is true while the agent works on what you said.
   talk::Any = nothing          # Ladder's talk with Antigravity's program: see `AcpTalk`
   repl::Any = nothing          # the Julia code that the agent runs inside Ladder: see "the code that an agent runs"
   brief::String = ""           # what the agent is told of where it is, when it's other than what a pane's session is told
+  suggestion::String = ""      # what Claude Code guesses that you'll say next, after its turn: see "words that the agent suggests"
+  suggests_till::Float64 = 0.0 # the time() till which Ladder waits for that guess, after a turn ended
   earlier::Any = nothing       # the earlier sessions of the folder, the newest first, once Ladder has looked for them: see "the commands of a session"
   looking::Bool = false        # Ladder waits for the agent's list of its earlier sessions
   loading::Bool = false        # the agent gives what was said in an earlier session, which the session goes on with
@@ -212,7 +214,7 @@ session_options(s::AgentSession) = begin
   looks = occursin(r"^[\w \-./@+~]+$", agent_looks()) ? ["Read(/$(agent_looks())/**)"] : String[]
   # --allowedTools takes all that comes after it as its list, so it's last
   ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-   "--permission-prompt-tool", "stdio", "--append-system-prompt", session_brief(s),
+   "--prompt-suggestions", "--permission-prompt-tool", "stdio", "--append-system-prompt", session_brief(s),
    (isempty(s.model) ? String[] : ["--model", s.model])..., (isempty(id) ? String[] : ["--resume", id])...,
    claude_mode(s)..., "--mcp-config", code_config(s), "--allowedTools", "mcp__ladder__julia", looks..., rule...]
 end
@@ -322,6 +324,7 @@ say!(s::AgentSession, words, about="", told=""; pictures=String[], changed=0, ba
   end
   content = join(filter(!isempty, [String(told), String(words), isempty(pictures) ? "" : pictures_note(s, pictures)]), "\n\n")
   s.sent = content
+  unsuggest!(s)
   if speaks_acp(s)
     acp_prompt!(s, acp_message(content, pictures))
   elseif !s.turns
@@ -557,6 +560,8 @@ take_line!(s::AgentSession, line::AbstractString) = begin
     json_field(o, "subtype") == "init" && id isa String && (s.id = id)
     # Each turn starts with this, and it names the model that works on it
     json_field(o, "subtype") == "init" && model isa String && (s.running = model)
+    # The guess at your next words was for the turn before
+    json_field(o, "subtype") == "init" && unsuggest!(s)
     # Its commands changed, as when a skill was added
     json_field(o, "subtype") == "commands_changed" && commands!(s, claude_commands(json_field(o, "commands")))
     # Its /compact, or Claude Code itself when the session grew long
@@ -615,10 +620,35 @@ take_line!(s::AgentSession, line::AbstractString) = begin
       note!(s, said isa String && !isempty(said) ? said : "$(s.agent) couldn't do that.", true)
     json_field(o, "subtype") == "error_during_execution" && note!(s, "You stopped $(s.agent).")
     json_field(o, "is_error") === true || ran_note!(s, said isa String ? said : "")
+    # Claude Code guesses your next words after a turn that went well
+    json_field(o, "is_error") === true || (s.suggests_till = time() + SUGGEST_WAIT)
+  elseif kind == "prompt_suggestion"
+    said = json_field(o, "suggestion")
+    s.suggests_till = 0.0
+    # A turn that started since then makes it old
+    s.busy || !(said isa String) || (s.suggestion = String(strip(said)))
   end
   s.version += 1
   s
 end
+
+# --- words that the agent suggests ---
+#
+# After each turn, Claude Code guesses what you'll say next, as it does in a
+# terminal, and prints it as a line of its own a few seconds after the turn
+# ended. It guesses only when your settings let it, and not after a turn that
+# failed or in a very short session. The empty box for your words shows the
+# guess in place of its hint, and Tab or → puts it in the box, as in Claude's
+# own app: see `suggested`. Antigravity, Grok and Codex don't guess.
+
+"How many seconds Ladder waits for Claude Code's guess at your next words, after a turn ends"
+const SUGGEST_WAIT = 20.0
+
+"True while Ladder waits for Claude Code's guess at your next words in the session `s`, so the task that reads it needs turns"
+suggesting(s::AgentSession) = time() < s.suggests_till && running(s)
+
+"Forget Claude Code's guess at your next words in the session `s`, and stop waiting for it, as when you say something"
+unsuggest!(s::AgentSession) = (s.suggestion = ""; s.suggests_till = 0.0; s)
 
 """
 Take Claude Code's answer `r` to a change of model that Ladder asked for: the
