@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! Icon click_starts! click_ends! focus
 @use "../markdown" words
 @use "../agent/waiters" => Agent
 @use "./update" => Update
@@ -13,11 +13,12 @@
 @use "../files/file_view" exports...
 @use "./last_place" exports...
 @use "./recent" keep_recent!
+@use "./tabs" has_tab choose_tab! show_tab_page!
 @use "../app/env" => AppEnv
 @use "../app/facts" => Facts
 
-export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, ToastAction, Toasts, NEWS_W, NEWS_LASTS,
-       toast_kind, news_card, error_card, toasts_in, clear_toasts!, said_result, unsay_result!,
+export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
+       toast_kind, toast_goes_to, go_to_toast!, news_card, error_card, toasts_in, clear_toasts!, said_result, unsay_result!,
        open_editor, toast_colours, toast_lines, toasts_tick!
 
 # --- toasts ---------------------------------------------------------------------------
@@ -38,15 +39,20 @@ export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastC
 #
 # A toast about one window's page, like the count of its words, shows only in
 # that window.
+#
+# A toast that a window's page made knows that page. A click on the toast
+# shows the page's tab, so you can see what it's about while you're in
+# another tab. A page whose tab has closed opens again in a new tab.
 
 """
 The toasts that the windows show, the oldest first: what each is about
 (`key`), what stopped or what happened (`title`), why or what more there is
 to say (`words`), whether it's an `:error` or `:news`, when it goes by itself,
-in seconds, or Inf for never, and the editor of the only window that shows it,
-or nothing when every window does (`in_window`)
+in seconds, or Inf for never, the editor of the only window that shows it,
+or nothing when every window does (`in_window`), and the path of the page
+whose tab a click on it shows, or "" when it came from no tab (`from`)
 """
-const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until, :in_window),Tuple{Any,String,String,Symbol,Float64,Any}}[]
+const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until, :in_window, :from),Tuple{Any,String,String,Symbol,Float64,Any,String}}[]
 
 "How wide a toast is: wider than Centient's, which are 360px, so that a line of code that Julia quotes fits"
 const TOAST_W = 480px
@@ -75,19 +81,28 @@ Show a toast in each window that says `title`, and why or what more in
 `words`, or only in the window of the editor `in_window`. It takes the place
 of the toast about the same `key` in the same windows. A toast of the `kind`
 :error stays until it's closed. One of the kind :news goes by itself after
-`lasts` seconds: Inf keeps it, for news of something that hasn't ended.
+`lasts` seconds: Inf keeps it, for news of something that hasn't ended. A
+click on it shows the tab of the page at `from`: by itself, the page that
+`in_window` has now.
 """
 toast!(key, title::AbstractString, words::AbstractString; kind::Symbol=:error, lasts::Real=kind == :news ? NEWS_LASTS : Inf,
-       in_window=nothing) = begin
+       in_window=nothing, from::AbstractString=page_of(in_window)) = begin
   filter!(it -> !(it.key == key && it.in_window === in_window), TOASTS)
-  push!(TOASTS, (key=key, title=String(title), words=String(words), kind=kind, until=time() + lasts, in_window=in_window))
+  push!(TOASTS, (key=key, title=String(title), words=String(words), kind=kind, until=time() + lasts, in_window=in_window, from=String(from)))
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
 end
 
 "Show a toast of news in each window, or only in the window of `in_window`: see `toast!`"
-news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS, in_window=nothing) =
-  toast!(key, title, words; kind=:news, lasts=lasts, in_window=in_window)
+news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS, in_window=nothing,
+      from::AbstractString=page_of(in_window)) =
+  toast!(key, title, words; kind=:news, lasts=lasts, in_window=in_window, from=from)
+
+"""
+The path of the page that the editor `e` has: the one that its window shows,
+or the page behind the window that an agent works on. It's "" for no editor.
+"""
+page_of(e) = e isa Editor ? String(e.buf.path) : ""
 
 "Close the toast about `key` in every window, if there's one, or only the one in the window of `in_window`"
 untoast!(key; in_window=nothing) = begin
@@ -142,6 +157,7 @@ const TOAST_INSET = 12px
 "The toasts of a window: a single card, a collapsed deck when several are active, or an expanded scrollable list"
 @def mutable struct Toasts <: SemanticUI
   closes::Dict{Any,Any} = Dict{Any,Any}()   # the × of each toast, by its key
+  cards::Dict{Any,Any} = Dict{Any,Any}()    # the card of each toast, by its key
   actions::Dict{Any,Any} = Dict{Any,Any}()  # expand / collapse / clear buttons
   expanded::Bool = false
 end
@@ -151,7 +167,14 @@ end
   key::Any = nothing
 end
 
-"A clickable control or deck wrapper on `Toasts` (expand, collapse, or clear all)"
+"The card of the toast about `key`, which looks like `look`. A click on it shows the tab that the toast came from."
+@def mutable struct ToastCard <: SemanticUI
+  of::Any = nothing   # the Toasts that it's in
+  key::Any = nothing
+  look::Any = nothing
+end
+
+"A clickable control or deck wrapper on `Toasts` (expand, the count that expands too, collapse, or clear all)"
 @def mutable struct ToastAction <: SemanticUI
   of::Any = nothing
   kind::Symbol = :expand    # :expand, :collapse, :clear
@@ -163,7 +186,7 @@ cursor(::ToastAction) = :hand
 onmouse(::ToastAction, ::MouseMove) = handled
 onkey(a::ToastAction, ::KeyPress{Keys.mouse_left}) = begin
   t = a.of
-  if a.kind === :expand
+  if a.kind in (:expand, :more)
     t.expanded = true
   elseif a.kind === :collapse
     t.expanded = false
@@ -219,6 +242,44 @@ toast_action!(t::Toasts, key::Symbol, look) = begin
   a
 end
 
+"""
+The path of the page that a click on the toast about `key` in the window of
+`e` shows: the page that the toast came from, when it isn't the one that
+shows, and it has a tab or is still on the disk. Else nothing.
+"""
+toast_goes_to(e, key) = begin
+  i = findlast(it -> it.key == key && (it.in_window === nothing || it.in_window === e), TOASTS)
+  i === nothing && return nothing
+  from = TOASTS[i].from
+  (isempty(from) || from == e.buf.path) && return nothing
+  has_tab(e, from) || ispath(from) ? from : nothing
+end
+
+"""
+Show the tab of the page that the toast about `key` came from in the window of
+`e`. A page whose tab has closed opens in a new tab. The toast stays.
+"""
+go_to_toast!(e, key) = begin
+  path = toast_goes_to(e, key)
+  path === nothing && return nothing
+  has_tab(e, path) ? choose_tab!(e, path) : (show_tab_page!(e, path); focus(e))
+  redraw_in!(e, 0)
+  nothing
+end
+
+"True when the card `c` is the front one of a deck of toasts that hasn't spread out"
+in_deck(c::ToastCard) = c.of isa Toasts && !c.of.expanded && length(toasts_in(editor(c.of))) > 1
+
+describe(c::ToastCard) = c.look
+cursor(c::ToastCard) = toast_goes_to(editor(c), c.key) !== nothing || in_deck(c) ? :hand : nothing
+onmouse(::ToastCard, ::MouseMove) = handled
+onkey(c::ToastCard, ev::KeyPress{Keys.mouse_left}) = begin
+  toast_goes_to(editor(c), c.key) === nothing || return (click_starts!(c, ev); handled)
+  # With no other tab to show, the front card of a deck spreads the deck out, as the rest of the deck does
+  in_deck(c) ? (c.of.expanded = true; handled) : nothing
+end
+onkey(c::ToastCard, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> go_to_toast!(editor(c), c.key), c, ev)
+
 "A small pill button in the expanded toast header (`Collapse` or `Clear all`)."
 stack_pill(icon::AbstractString, text::AbstractString, hovered::Bool) = begin
   c = toast_colours(:news)
@@ -248,12 +309,17 @@ describe(t::Toasts) = begin
   e = editor(t)
   shown = toasts_in(e)
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.closes)
+  filter!(((key, _),) -> any(it -> it.key == key, shown), t.cards)
   n = length(shown)
   n <= 1 && (t.expanded = false)
 
   make_card(it; extra::Int=0) = begin
     x = get!(() -> own!(t, ToastClose(key=it.key)), t.closes, it.key)
-    it.kind == :news ? news_card(it, x; extra=extra) : error_card(it, x; extra=extra)
+    # The count of the toasts under the front one spreads them out
+    badge = extra > 0 ? toast_action!(t, :more, _ -> stack_badge(extra, it.kind)) : nothing
+    c = get!(() -> own!(t, ToastCard(of=t, key=it.key)), t.cards, it.key)
+    c.look = it.kind == :news ? news_card(it, x; badge=badge) : error_card(it, x; badge=badge)
+    c
   end
 
   if n <= 1
@@ -291,18 +357,19 @@ describe(t::Toasts) = begin
 end
 
 """
-The card of the toast `it` of something that went wrong, with its × `x`. Its
+The card of the toast `it` of something that went wrong, with its × `x`, and
+the `badge` that counts the toasts under it in a deck, if it has one. Its
 title wraps, so a long one makes the card taller and not wider. What went
 wrong is under it, in the font of code.
 """
-error_card(it, x; extra::Int=0) = begin
+error_card(it, x; badge=nothing) = begin
   c = toast_colours()
   face = Face(codefont(), codestyle(), 12px, c.ink, false)
   room = floor(Int, num(TOAST_W - 24px) / num(measure(face, "0")))   # how many characters of code fit across the toast
   lines = [Box(width(grow=grow), Alignment.Start, Text(line, size=12px, family=codefont(), subfamily=codestyle(), color=c.ink,
                                                        wrap=wraps ? WrapMode.words : WrapMode.none))
            for (line, wraps) in toast_lines(it.words, room)]
-  badge = extra > 0 ? (stack_badge(extra, :error),) : ()
+  badge = badge === nothing ? () : (badge,)
   Box(width(TOAST_W), padding(14px, 12px, 12px, 12px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
     Column(width(grow=grow), Alignment.Start, child_gap=6px,
       # A Box of its own keeps the title from taking half of the row
@@ -313,16 +380,17 @@ error_card(it, x; extra::Int=0) = begin
 end
 
 """
-The card of the toast of news `it`, with its × `x`: its title, and what more it
-says under it. News with no title has its words in the title's place, in the
-title's colour, so a sentence goes over as many lines as it needs.
+The card of the toast of news `it`, with its × `x` and its `badge`, as
+`error_card`'s: its title, and what more it says under it. News with no
+title has its words in the title's place, in the title's colour, so a
+sentence goes over as many lines as it needs.
 """
-news_card(it, x; extra::Int=0) = begin
+news_card(it, x; badge=nothing) = begin
   c = toast_colours(:news)
   says(words, colour) = Box(width(grow=grow), Alignment.Start, Text(words, size=13px, family=SANS, color=colour, wrap=WrapMode.words))
   top = by_close(isempty(it.title) ? Text(it.words, size=14px, family=SANS, color=c.ink, wrap=WrapMode.words) :
                                      omni_label(it.title, 14, c.ink, weight="SemiBold", wrap=WrapMode.words))
-  badge = extra > 0 ? (stack_badge(extra, :news),) : ()
+  badge = badge === nothing ? () : (badge,)
   Box(width(NEWS_W), padding(NEWS_PAD...), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
     Column(width(grow=grow), Alignment.Start, child_gap=4px,
       Row(width(grow=grow), Alignment.Start, child_gap=8px, top, badge..., x),
