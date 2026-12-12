@@ -9,6 +9,10 @@
 # `filling` gives them under a bar of buttons, in a box that scrolls, for a
 # block that fills the window and for a file of Typst code.
 #
+# A press can be `clear`: its pages have no paper behind them, as the pages of
+# a `typst` block in a page have. In the page they show with no sheet at all,
+# and while they fill the window each is a sheet of the page's colour.
+#
 # macOS draws each sheet from the PDF file. Only the sheets that the window
 # shows are drawn, and each is drawn again when it gets wider, so that a sheet
 # is sharp at any size.
@@ -31,6 +35,7 @@ const MOST_PIXELS = 3600
 
 const GAP = 14px          # between two sheets
 const DESK_PAD = 24px     # between the sheets and the edge of the box that they scroll in
+const SHEET_PAD = 16px    # round clear pages on a sheet of the page's colour, which have almost no margin of their own
 const A4 = (595.276, 841.89)
 
 "A length in px, as a number"
@@ -63,6 +68,7 @@ end
   shown::Dict{Int,String} = Dict{Int,String}()   # the picture of each page that's drawn now, by the page's number
   version::UInt = UInt(0)          # changes when the pages or the faults change
   saving::Any = nothing            # the file that a run writes for the export button, and that run
+  clear::Bool = false              # its pages have no paper behind them: they're drawn on what's under them
 end
 
 "The folder that the press `p` keeps its PDF files in"
@@ -105,9 +111,11 @@ writes the pages to the PDF file `out`. It runs in a thread of its own, so it
 reads nothing of the window. One run goes at a time: a change that comes
 while a run is on its way is set when that run is back.
 """
-press!(work, p::Press, owner, key::UInt) = begin
+press!(work, p::Press, owner, key::UInt; wait::Bool=waits()) = begin
   finish!(p, owner)
   saved!(p, owner)
+  # A page that's drawn for paper waits for the run that's on its way, and then for its own
+  wait && p.job !== nothing && (Base.wait(p.job.task); finish!(p, owner))
   p.job === nothing || (redraw_in!(owner, 0.03); return p)
   # typst may have been installed since the press last asked for it
   !isempty(p.faults) && p.faults[1].words == NO_TYPST && time() - p.began > 3 && (p.made = UInt(0))
@@ -117,8 +125,8 @@ press!(work, p::Press, owner, key::UInt) = begin
   job = Job()
   job.task = Threads.@spawn work(job, out)
   p.job = job
-  if waits()
-    wait(job.task)
+  if wait
+    Base.wait(job.task)
     finish!(p, owner)
   else
     redraw_in!(owner, 0.03)
@@ -153,21 +161,26 @@ tell(path, ok, why=""; owner=nothing) =
 
 """
 Write the pages of `p` to the file at `path`, in the kind that its ending
-names. A PDF file is a copy of the pages that show. For a PNG or an SVG file,
-`work(job, out)` runs typst again, as for `press!`.
+names. A PDF file is a copy of the pages that show, unless they're clear. For
+clear pages, and for a PNG or an SVG file, `work(job, out)` runs typst again,
+as for `press!`.
 """
 save!(work, p::Press, owner, path::AbstractString) = begin
   ending = lowercase(splitext(path)[2])
-  if ending == ".pdf"
+  if ending == ".pdf" && !p.clear
     ok = !isempty(p.pdf) && isfile(p.pdf)
     why = ok ? "" : "There are no pages yet."
     ok && try cp(p.pdf, path, force=true) catch err; (ok, why) = (false, sprint(showerror, err)) end
     tell(path, ok, why; owner)
     return p
   end
-  out = pictures_name(path, length(p.sizes))
+  out = ending == ".pdf" ? String(path) : pictures_name(path, p.clear ? 1 : length(p.sizes))
   job = Job()
-  job.task = Threads.@spawn work(job, out)
+  job.task = Threads.@spawn begin
+    r = work(job, out)
+    # Clear pages say nothing of how many pages the code sets on its own: a picture of each needs its number in the name
+    !r.ok && out != pictures_name(out, 2) && any(f -> occursin("page number template", f.words), r.faults) ? work(job, pictures_name(out, 2)) : r
+  end
   p.saving = (out, job)
   redraw_in!(owner, 0.05)
   p
@@ -180,7 +193,7 @@ saved!(p::Press, owner) = begin
   istaskdone(job.task) || (redraw_in!(owner, 0.05); return p)
   p.saving = nothing
   r = try fetch(job.task) catch err; failed(sprint(showerror, err)) end
-  shown = replace(path, "{p}" => "1", "{0p}" => "1")
+  shown = replace(r.ok ? r.out : path, "{p}" => "1", "{0p}" => "1")
   tell(shown, r.ok, r.ok ? "" : first_error(r.faults).words; owner)
   p
 end
@@ -230,6 +243,7 @@ end
   wide::px = 0px           # how wide the widest sheet is
   span::Any = nothing      # the part of the sheets that shows, in px from their top, or nothing to work it out from where they were last drawn
   most::Int = typemax(Int) # how many sheets show at most: the first ones
+  look::Symbol = :paper    # what's behind each page: :paper, white with a shadow, :page, the page's colour with a shadow, or :bare, nothing
 end
 
 cursor(::Sheets) = :arrow
@@ -246,24 +260,32 @@ end
 
 "The picture of page `k` of `p`, `pixels` wide, or nothing when macOS can't draw it. The picture that the page had at another width goes."
 picture!(p::Press, k::Int, pixels::Int) = begin
-  key = pdf_page(p.pdf, k, pixels)
+  key = pdf_page(p.pdf, k, pixels; clear=p.clear)
   old = get(p.shown, k, "")
   isempty(old) || old == key || forget_picture(old)
   key === nothing ? delete!(p.shown, k) : (p.shown[k] = key)
   key
 end
 
-"One sheet of paper, `w` wide and `h` tall, with the picture `key` of its page on it once that's drawn"
-sheet(key, w, h) =
-  Box(width(w), height(h), background(colorant"white"), shadow(0px, 1px, 6px, RGBA(0, 0, 0, 0.2)), name="Sheet",
-      (key === nothing ? () : (Image(key, width(w), height(h)),))...)
+"""
+One sheet, `w` wide and `h` tall, with the picture `key` of its page on it
+once that's drawn. `look` says what's behind the page: see `Sheets`.
+"""
+sheet(key, w, h, look::Symbol=:paper) = begin
+  picture = key === nothing ? () : (Image(key, width(w), height(h)),)
+  look === :bare && return Box(width(w), height(h), name="Sheet", picture...)
+  look === :page && return Box(width(w + 2SHEET_PAD), height(h + 2SHEET_PAD), padding(SHEET_PAD), background(colours.bg),
+                               shadow(0px, 1px, 6px, RGBA(0, 0, 0, 0.2)), name="Sheet", picture...)
+  Box(width(w), height(h), background(look === :page ? colours.bg : colorant"white"), shadow(0px, 1px, 6px, RGBA(0, 0, 0, 0.2)),
+      name="Sheet", picture...)
+end
 
 describe(s::Sheets) = begin
   p = s.press
   (p === nothing || isempty(p.sizes) || s.wide <= 0px) && return Box(width(0px), height(0px))
   k = n(s.wide) / maximum(first, p.sizes)   # px to the point
   from, to = shown_span(s)
-  top, gap = 0.0, n(GAP)
+  top, gap = 0.0, n(GAP) + (s.look === :page ? 2n(SHEET_PAD) : 0.0)
   near = Set{Int}()
   rows = Any[]
   for (i, (w, h)) in enumerate(p.sizes)
@@ -272,13 +294,13 @@ describe(s::Sheets) = begin
     # A sheet that's within a sheet's height of the part that shows is drawn too, so that it's there when it scrolls in
     key = top + sh >= from - sh && top <= to + sh ? picture!(p, i, clamp(round(Int, 2sw), 1, MOST_PIXELS)) : nothing
     key === nothing || push!(near, i)
-    push!(rows, sheet(key, px(sw), px(sh)))
+    push!(rows, sheet(key, px(sw), px(sh), s.look))
     top += sh + gap
   end
   for (i, key) in collect(p.shown)
     i in near || (forget_picture(key); delete!(p.shown, i))
   end
-  Column(Alignment.Center, child_gap=GAP, name="Sheets", rows...)
+  Column(s.look === :bare ? Alignment.Start : Alignment.Center, child_gap=GAP, name="Sheets", rows...)
 end
 
 "The part of the view `v` that's kept under `key`, made by `make` the first time"
@@ -300,14 +322,15 @@ waiting_words(p::Press) = (said = trouble(p); isempty(said) ? "Setting the pages
 The sheets of `p` in a page, for the view `v`: one under another, as wide as
 the page's text, `wide`, at most. A sheet that's narrower than that at its
 own size, like a card, shows at its own size, times the page's `zoom`.
+Clear pages have no sheet, and start at the left of the page's text.
 """
 in_page(v, p::Press, wide::px, zoom::Real=1.0; most::Int=typemax(Int)) = begin
   s = part!(() -> Sheets(press=p), v, :sheets)
-  s.span, s.most = nothing, most
+  s.span, s.most, s.look = nothing, most, p.clear ? :bare : :paper
   s.wide = isempty(p.sizes) ? 0px : px(min(n(wide), maximum(first, p.sizes) * NATURAL * zoom))
   said = trouble(p)
   more = length(p.sizes) > most ? (words_line("The first " * (most == 1 ? "page" : "$most pages") * " of $(length(p.sizes))", colours.dim),) : ()
-  Column(width(grow=GrowType.Grow), Alignment.Center, name="Paper", padding(0px, 6px), s, more...,
+  Column(width(grow=GrowType.Grow), p.clear ? Alignment.Start : Alignment.Center, name="Paper", padding(0px, 6px), s, more...,
          (isempty(said) ? () : (words_line(said, colours.accent),))...)
 end
 
@@ -329,8 +352,8 @@ filling(v, p::Press, buttons...) = begin
   room = r === nothing ? 900.0 : n(r.width)
   r === nothing && redraw_in!(v, 0.02)
   widest = isempty(p.sizes) ? A4[1] : maximum(first, p.sizes)
-  fit = max(room - 2n(DESK_PAD), 80.0)
-  s.most = typemax(Int)
+  fit = max(room - 2n(DESK_PAD) - (p.clear ? 2n(SHEET_PAD) : 0.0), 80.0)
+  s.most, s.look = typemax(Int), p.clear ? :page : :paper
   s.wide = px(min(min(fit, widest * NATURAL * ROOMY) * v.zoom, fit))
   view = n(scroll.viewport)
   s.span = (n(scroll.offset) - n(DESK_PAD), n(scroll.offset) + (view > 0 ? view : 1400.0))

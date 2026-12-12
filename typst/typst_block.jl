@@ -1,15 +1,21 @@
 # A `typst` block in a page of Ladder: Typst code, and the pages that it sets.
 #
 #     ```typst
-#     #set page(width: 12cm, height: auto, margin: 1cm)
 #     = The beam
 #     The beam spans #span and carries #load.
 #     $ M = (w L^2) / 8 $
 #     ```
 #
-# `typst` sets the code into pages, and the block shows them as sheets of
-# paper: see engine.jl and paper.jl. The window goes on drawing while typst
-# runs, and the sheets of the last run show until the next are ready.
+# `typst` sets the code into pages: see engine.jl and paper.jl. The window
+# goes on drawing while typst runs, and the pages of the last run show until
+# the next are ready.
+#
+# The pages are part of the page that the block is in. Ladder puts a line
+# before the code that makes the page as wide as the page's text and as tall
+# as what's on it, with no paper behind it, and gives the text the page's
+# colours: see `page_rules`. A `#set page(...)` in the code still chooses its
+# own paper. A file that the export button writes is what typst makes of the
+# code alone, as black on white paper.
 #
 # The code can use the names of the page's sums and sheets, like `span` and
 # `load` above. `Unit price` in the page is `unit-price` or `unit_price` in
@@ -29,8 +35,8 @@
 @use "github.com/jkroso/Units.jl" => Units
 @use Dates
 @use "./engine" run_typst
-@use "./paper" Press press! close! save! trouble in_page filling zoom! words_line waiting_words ZOOM_STEP n typst_editor
-@use "../base" said editor block_lines picked touch! docdir full! colours block_look component_theme block_button! fillable corner_button! BLOCKS BLOCK_ICONS
+@use "./paper" NATURAL Press press! close! save! trouble in_page filling zoom! words_line waiting_words waits ZOOM_STEP n typst_editor
+@use "../base" said on_paper editor block_lines picked touch! docdir full! colours block_look component_theme block_button! fillable corner_button! BLOCKS BLOCK_ICONS
 @use "../base" block_name block_icon block_insert block_make prepare_block! reread! act! block_close! own_button corner_buttons levels level level!
 @use "../code/sheet_field" page_values
 @use "../blocks/result_block" page_sums
@@ -40,7 +46,6 @@ const LANG = "typst"
 
 "The code that a new block starts with"
 const STARTER = String[
-  "#set page(width: 14cm, height: auto, margin: 1cm)",
   "#set text(font: \"New Computer Modern\", size: 11pt)",
   "",
   "= A heading",
@@ -80,7 +85,8 @@ const STD = Set{String}(split("""
   code::String = ""                # those lines as one text
   wanted::Set{String} = Set{String}()            # the names in the code that the page may give
   values::Dict{String,String} = Dict{String,String}()   # the page's values that the last run got, each as Typst code
-  press::Press = Press()           # its pages
+  head::String = ""                # the line that put the pages of the last run into the page: see `page_rules`
+  press::Press = Press(clear=true) # its pages, which have no paper behind them
 end
 
 # --- the page's values, as Typst code gets them ------------------------------------------
@@ -164,11 +170,30 @@ values_given(wanted, e) = begin
 end
 
 """
-The line that goes before the code, to give it the page's `values`: a `let`
-for each. It's one line, so that the code's own lines are one further down,
-or \"\" when there are no values.
+The line that goes before the code: `head`, then a `let` for each of the
+page's `values`. It's one line, so that the code's own lines are one further
+down, or \"\" when it would be empty.
 """
-prelude(values) = isempty(values) ? "" : join(("#let $name = $code;" for (name, code) in sort!(collect(values)))) * "\n"
+prelude(values, head::AbstractString="") =
+  isempty(values) && isempty(head) ? "" : head * join(("#let $name = $code;" for (name, code) in sort!(collect(values)))) * "\n"
+
+"A colour as Typst code"
+typst_colour(c) = "rgb(\"#" * join(string(round(Int, 255 * clamp(x, 0, 1)), base=16, pad=2) for x in (c.r, c.g, c.b)) * "\")"
+
+"""
+The rules that put the pages of a block into the page of `e`: a page as wide
+as the page's text, as tall as what's on it, with no paper behind it and
+almost no margin. Its text, its lines and its links have the page's colours,
+and the lines of a table are as faint as a table's in the page. A rule in the
+code comes after these, so `#set page(paper: \"a4\")` in the code still gives
+a sheet of A4.
+"""
+page_rules(e) = begin
+  wide = e === nothing ? 640.0 / NATURAL : n(e.width) / (NATURAL * e.zoom)
+  ink = typst_colour(colours.ink)
+  "#set page(width: $(round(wide, digits=1))pt, height: auto, margin: 2pt, fill: none);#set text(fill: $ink);" *
+    "#set line(stroke: $ink);#set table(stroke: $(typst_colour(colours.line)));#show link: set text(fill: $(typst_colour(colours.accent)));"
+end
 
 "When each file that `code` names in a string was last changed, for the files in the folder `root`. A change to one makes the pages out of date."
 read_times(code::AbstractString, root::AbstractString) = begin
@@ -196,9 +221,9 @@ page_folder(e) = begin
   isempty(dir) || !isdir(dir) ? mktempdir() : dir
 end
 
-"What runs typst for the code of `v`, with the page's values `values`: see `press!`"
-work_of(v::TypstBlock, values, root) = begin
-  source = prelude(values) * v.code
+"What runs typst for the code of `v`, with the page's values `values` and the rules `head` before it: see `press!`"
+work_of(v::TypstBlock, values, root; head::AbstractString="") = begin
+  source = prelude(values, head) * v.code
   (job, out) -> run_typst(job, out; code=source, root=root)
 end
 
@@ -206,12 +231,14 @@ end
 run!(v::TypstBlock, e) = begin
   isempty(strip(v.code)) && return v
   values = values_given(v.wanted, e)
+  head = page_rules(e)
   root = get!(() -> page_folder(e), v.parts, (:root, e === nothing ? "" : e.buf.path))
-  key = hash(v.code, hash(sort!(collect(values)), hash(read_times(v.code, root), hash(root))))
+  key = hash(v.code, hash(sort!(collect(values)), hash(read_times(v.code, root), hash(root, hash(head)))))
   p = v.press
-  press!(work_of(v, values, root), p, v, key)
-  # The run that just started, or that just came back, had these values before the code
-  p.asked == key && (v.values = values; p.shift = isempty(values) ? 0 : 1)
+  # A page that's drawn for paper, as for the printer, can't wait for the next frame: it waits for typst
+  press!(work_of(v, values, root; head), p, v, key; wait=waits() || (e !== nothing && on_paper(e)))
+  # The run that just started, or that just came back, had this line before the code
+  p.asked == key && (v.values = values; v.head = head; p.shift = 1)
   v
 end
 
@@ -308,7 +335,7 @@ end
 BLOCKS[LANG] = TypstBlock
 block_name(::Type{TypstBlock}) = "Typst pages"
 block_icon(::Type{TypstBlock}) = "file-earmark-richtext"
-block_insert(::Type{TypstBlock}) = ("Typst pages", ["```" * LANG; STARTER; "```"], (5, 0))
+block_insert(::Type{TypstBlock}) = ("Typst pages", ["```" * LANG; STARTER; "```"], (4, 0))
 block_make(::Type{TypstBlock}, n::Int) = TypstBlock(n=n)
 prepare_block!(e, v::TypstBlock) = (run!(v, e); v)
 block_close!(v::TypstBlock) = close!(v.press)
@@ -322,5 +349,5 @@ for icon in ("file-earmark-richtext", "box-arrow-up", "zoom-in", "zoom-out", "fu
   icon in BLOCK_ICONS || push!(BLOCK_ICONS, icon)
 end
 
-export LANG, STARTER, STD, TypstBlock, quoted, typst_value, plain, names_in, values_for, values_given, prelude, read_times,
+export LANG, STARTER, STD, TypstBlock, quoted, typst_value, plain, names_in, values_for, values_given, prelude, typst_colour, page_rules, read_times,
        run!, corner, export_name, page_folder, in_lines, to_level!, EXPORT_TIP

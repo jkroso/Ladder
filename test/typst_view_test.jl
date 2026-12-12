@@ -17,7 +17,7 @@
 @use "../typst/paper" NATURAL trouble about save!
 @use "../typst/markup" MATHS
 @use "../typst/typst_block" => Block
-@use "../typst/typst_block" TypstBlock typst_value names_in values_for prelude
+@use "../typst/typst_block" TypstBlock typst_value names_in values_for prelude typst_colour page_rules
 @use "../typst/typst_file" TypstPages
 @use "../typst/typeset_block" => Publish
 @use "../typst/typeset_block" TypesetBlock options setting write! typeset_page!
@@ -164,6 +164,68 @@ end
     end
     @test isfile(path) && read(path)[1:length(start)] == start
   end
+end
+
+@testset "a block in the page's colours" begin
+  page = joinpath(tmp, "notes.md")
+  write(page, "# Notes\n\n```typst\n= Hello\nSome *words* and #link(\"https://typst.app\")[a link].\n#table(columns: 2, [a], [b])\n```\n\nA line under it.\n")
+  e = K.build_editor(page)
+  w = Window(e, size=(1000px, 900px))
+  (; frames, shot) = drive(w, frames=3, latest=true)
+  frames(); frames()
+  v = e.nodes[(:block, "typst", page, 1)]
+  p = v.press
+  @test p.clear && isempty(trouble(p)) && length(p.sizes) == 1
+  # The page is as wide as the page's text, as tall as what's on it, and has the page's colours
+  @test startswith(v.head, "#set page(width: ") && occursin("fill: none", v.head) && v.head == page_rules(e)
+  @test occursin("#set text(fill: $(typst_colour(K.colours.ink)))", v.head) && occursin(typst_colour(K.colours.accent), v.head)
+  @test abs(p.sizes[1][1] * NATURAL * e.zoom - K.num(e.width)) < 1 && p.sizes[1][2] < 200
+  s = v.parts[:sheets]
+  r = rect(s)
+  @test s.look == :bare && abs(K.num(r.width) - K.num(e.width)) < 2 && haskey(p.shown, 1) && endswith(p.shown[1], ":clear")
+  # A line of the code that typst can't set has its own number, after the line that Ladder puts first
+  @test typst_colour(K.RGB(1, 0, 0.5)) == "rgb(\"#ff0080\")" && p.shift == 1
+  isempty(shots) || shot("notes")
+  # Another theme gives the pages its colours
+  e.theme = :night; frames(); frames()
+  @test occursin(typst_colour(K.NIGHT.ink), v.head) && isempty(trouble(p))
+  isempty(shots) || shot("notes-night")
+  # While it fills the window, each page is a sheet of the page's colour
+  K.full!(v, true); frames(); frames()
+  @test s.look == :page
+  isempty(shots) || shot("notes-full")
+  K.full!(v, false); frames()
+  @test s.look == :bare
+  # A page that's drawn for paper, as for the printer, has its caret on no line. It waits for typst, not for a frame.
+  K.RUN_WAIT[] = 5.0
+  caret = e.buf.caret
+  e.buf.caret = e.buf.anchor = (0, 0)
+  K.use!(K.PAPER)
+  Block.run!(v, e)
+  @test p.job === nothing && p.made == p.asked && occursin(typst_colour(K.PAPER.ink), v.head) && isempty(trouble(p))
+  K.use!(K.NIGHT)
+  e.buf.caret = e.buf.anchor = caret
+  bytes = K.print_pdf(e)
+  K.RUN_WAIT[] = Inf
+  @test bytes[1:4] == b"%PDF"
+  frames(); frames()
+  @test occursin(typst_colour(K.NIGHT.ink), v.head)
+  # The file that the export button writes is what typst makes of the code alone: a sheet of A4, black on white
+  path = joinpath(tmp, "notes.pdf")
+  save!(Block.work_of(v, v.values, tmp), p, v, path)
+  for _ in 1:200
+    p.saving === nothing && break
+    sleep(0.05); frames(1)
+  end
+  @test isfile(path) && K.pdf_pages(path) == 1 && all(abs.(K.pdf_size(path, 1) .- (595.28, 841.89)) .< 1)
+  pictures = joinpath(tmp, "notes.png")
+  save!(Block.work_of(v, v.values, tmp), p, v, pictures)
+  for _ in 1:200
+    p.saving === nothing && break
+    sleep(0.05); frames(1)
+  end
+  @test isfile(pictures)
+  e.theme = :sepia
 end
 
 @testset "the example on the welcome page" begin

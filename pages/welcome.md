@@ -582,10 +582,9 @@ To change a formula in a line of text, put the caret in the line and press ⌘E:
 
 ## Typst
 
-[Typst](https://typst.app) is a language that sets pages, as LaTeX does. A code block in the language `typst` holds Typst code, and shows the pages that it sets. Ladder sets them again each time that the code changes, so the pages follow what you type.
+[Typst](https://typst.app) is a language that sets pages, as LaTeX does. A code block in the language `typst` holds Typst code, and shows what the code sets. Ladder sets it again each time that the code changes, so it follows what you type. It's part of the page: as wide as the page's text, with no paper behind it, and with the page's colours for its text, its lines and its links.
 
 ```typst
-#set page(width: 12cm, height: auto, margin: 1cm)
 #set text(font: "New Computer Modern", size: 11pt)
 
 = A square wave
@@ -603,7 +602,7 @@ The first #sines of them, added up:
 
 The code can use the names of the page's sums and sheets. Here it adds up !`sines = 4` sine waves: drag that number, and the pages follow it. A name like `Unit price` is `unit-price` or `unit_price` in the code. An amount with a unit comes as the words that the page shows for it, like "6 m". A number with no unit comes as a number, which the code can count with.
 
-While the caret is in the block, the page shows its code. The button beside the block's top right corner makes the pages fill the window. The button under it writes them to a PDF file, or to PNG or SVG pictures.
+While the caret is in the block, the page shows its code. The button beside the block's top right corner makes the pages fill the window. The button under it writes them to a PDF file, or to PNG or SVG pictures, as typst sets the code on its own: black on white paper. A `#set page(...)` line in the code chooses the paper, like `#set page(paper: "a5")`, and the page then shows the sheets of that paper.
 
 A `.typ` file, like [letter.typ](letter.typ), opens as its pages. ⌘E shows its code, and ⌘E again shows the pages.
 

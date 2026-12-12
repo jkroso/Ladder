@@ -265,9 +265,13 @@ pdf_pages(path::AbstractString) = begin
   doc == C_NULL ? 0 : Int(ccall((:CGPDFDocumentGetNumberOfPages, CoreGraphics), Csize_t, (Object,), doc))
 end
 
-"Page `n` of the PDF file at `path`, drawn `wide` pixels wide on white paper"
-pdf_page(path::AbstractString, n::Integer, wide::Integer) = begin
-  key = stamp("pdf", path, n, wide)
+"""
+Page `n` of the PDF file at `path`, drawn `wide` pixels wide on white paper.
+With `clear`, nothing is behind the page: what the page doesn't cover shows
+what's under the picture.
+"""
+pdf_page(path::AbstractString, n::Integer, wide::Integer; clear::Bool=false) = begin
+  key = clear ? stamp("pdf", path, n, wide, :clear) : stamp("pdf", path, n, wide)
   has_image(key) && return key
   (key in none || !Sys.isapple() || wide <= 0) && return nothing
   raster = try
@@ -277,7 +281,7 @@ pdf_page(path::AbstractString, n::Integer, wide::Integer) = begin
       found === nothing && return nothing
       page, w, h = found
       tall = max(1, round(Int, wide * h / w))
-      pixels = Vector{UInt8}(undef, 4 * Int(wide) * tall)
+      pixels = clear ? zeros(UInt8, 4 * Int(wide) * tall) : Vector{UInt8}(undef, 4 * Int(wide) * tall)
       colours = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), Object, ())
       paper = GC.@preserve pixels ccall((:CGBitmapContextCreate, CoreGraphics), Object,
                                         (Ptr{Cvoid}, Csize_t, Csize_t, Csize_t, Csize_t, Object, UInt32),
@@ -285,8 +289,10 @@ pdf_page(path::AbstractString, n::Integer, wide::Integer) = begin
       release(colours)
       paper == C_NULL && return nothing
       GC.@preserve pixels begin
-        ccall((:CGContextSetRGBFillColor, CoreGraphics), Cvoid, (Object, Float64, Float64, Float64, Float64), paper, 1.0, 1.0, 1.0, 1.0)
-        ccall((:CGContextFillRect, CoreGraphics), Cvoid, (Object, Rect), paper, (0.0, 0.0, Float64(wide), Float64(tall)))
+        if !clear
+          ccall((:CGContextSetRGBFillColor, CoreGraphics), Cvoid, (Object, Float64, Float64, Float64, Float64), paper, 1.0, 1.0, 1.0, 1.0)
+          ccall((:CGContextFillRect, CoreGraphics), Cvoid, (Object, Rect), paper, (0.0, 0.0, Float64(wide), Float64(tall)))
+        end
         ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (Object, Float64, Float64), paper, wide / w, wide / w)
         # This puts the page in a box of its own size, the right way up
         place = ccall((:CGPDFPageGetDrawingTransform, CoreGraphics), NTuple{6,Float64}, (Object, Int32, Rect, Int32, Bool),
