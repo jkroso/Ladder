@@ -111,6 +111,17 @@ end
   @test occursin("☑ <strong>SQLite", html) && occursin("☐ Postgres", html)
 end
 
+@testset "the field's words are as big as the answers'" begin
+  input = ask(1).parts[:input]
+  drawn() = parentmodule(TextInput).text_size(input).value
+  @test drawn() ≈ K.ASK_WORDS.value
+  # An agent's reply is a page with a smaller zoom. Its theme is smaller, and so the field's words were 9.6px.
+  zoom = e.zoom
+  e.zoom = K.REPLY_SIZE.value / K.TEXT_SIZE.value; frames()
+  @test drawn() ≈ K.ASK_WORDS.value
+  e.zoom = zoom; frames()
+end
+
 @testset "the page's own button sends the answers" begin
   # This process stands in for a script that waits for the page
   K.Agent.place[] = mktempdir()

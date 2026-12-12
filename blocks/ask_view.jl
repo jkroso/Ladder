@@ -20,7 +20,7 @@
 @use Colors: @colorant_str, RGB, HSV, Colorant
 @use "../base" exports...
 
-export ASK, AskView, AskOption, ask_input, colour_of, colour_hex, ask_field, beside_mark, ASK_NAME_W,
+export ASK, AskView, AskOption, ASK_WORDS, ask_input, colour_of, colour_hex, ask_field, beside_mark, ASK_NAME_W,
        ask_field_row, ask_html
 
 const ASK = Asks.ASK
@@ -41,6 +41,8 @@ end
   of::Any = nothing
   i::Int = 0
 end
+
+const ASK_WORDS = 13.5px   # how tall the words of an answer are, and what you type in the field
 
 "The text field of a question"
 ask_input(v::AskView) = block_part!(v, :input) do
@@ -133,7 +135,7 @@ describe(o::AskOption) = begin
   Row(width(grow=grow), padding(8px, 6px), radius(6px), child_gap=10px, Alignment.Start, name="Answer",
       background(opt.chosen ? colours.active : ishovered(o) ? colours.hover : clear),
     Box(mark),
-    beside_mark(16px, Text(opt.text, size=13.5px, family=SANS, subfamily=opt.chosen ? "Medium" : "", color=colours.ink, wrap=WrapMode.words)))
+    beside_mark(16px, Text(opt.text, size=ASK_WORDS, family=SANS, subfamily=opt.chosen ? "Medium" : "", color=colours.ink, wrap=WrapMode.words)))
 end
 
 cursor(::AskOption) = :hand
@@ -155,7 +157,11 @@ describe(v::AskView) = begin
   input.placeholder = isempty(q.options) && isempty(q.fields) ? "Type your answer" : "Add a note"
   w = window_of(v)
   typing = w !== nothing && w.focus === input
-  with_theme(component_theme(e.zoom)) do
+  theme = component_theme(e.zoom)
+  # The field's words are as big as the answers'. A size in points is a part of the theme's size,
+  # and the theme is smaller than the page's text, much smaller in an agent's reply.
+  input.font_size = (12 * num(ASK_WORDS) / num(theme.size))pt
+  with_theme(theme) do
     Column(block_look()..., padding(16px, 14px), child_gap=10px, name="Question",
       Row(width(grow=grow), child_gap=10px, Alignment.Start,
         Box(padding(0px, 1px), Icon("question-circle", size=16px, color=Asks.answered(q) ? colours.string : colours.accent)),
@@ -174,7 +180,7 @@ const ASK_NAME_W = 110px   # of the name beside a slider
 "A value that a question asks for: its name, with a slider beside it, or a colour picker under it"
 ask_field_row(v::AskView, i::Int) = begin
   f = v.data.fields[i]
-  name = Text(f.name, size=13.5px, family=SANS, color=colours.ink, wrap=WrapMode.words)
+  name = Text(f.name, size=ASK_WORDS, family=SANS, color=colours.ink, wrap=WrapMode.words)
   f.kind == :slider ?
     Row(width(grow=grow), padding(4px, 6px), child_gap=12px, Alignment.Center, name="Slider",
       Box(fixed(ASK_NAME_W), name), Box(width(grow=grow), ask_field(v, i))) :
