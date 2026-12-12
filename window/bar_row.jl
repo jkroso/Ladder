@@ -207,10 +207,13 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   # In agent mode the agent's heading is over the agent's pane. So it starts after the bar's buttons, or at the
   # sidebar's edge when that's further right, with its logo over the left edge of the talk.
   before_head = dark ? max(0px, menu_w(e) + PANE_LEFT - 7px - mac_buttons_room(e) - 32px * length(buttons)) : 0px
-  head = dark ? pane_head(agent_pane(e), e) : ()
+  # The heading is a Row, so its buttons are described as it's made. They take the left end's colours then. The
+  # bar is described with the right end's colours, which are the page's while the panel at the right is shut, and
+  # the agent's name was dark on the dark pane.
+  head = dark ? with_colours(() -> pane_head(agent_pane(e), e), inks[1]) : ()
   if on_pane
     # The file's name has the room that the rest leaves, and is cut short with an … to fit
-    bare = describe(Row(Alignment.Start, pane_head(agent_pane(e), e; grows=false)...), (9999px, 9999px)).width
+    bare = with_colours(() -> describe(Row(Alignment.Start, pane_head(agent_pane(e), e; grows=false)...), (9999px, 9999px)).width, inks[1])
     free = max(over - need - before_head - bare - 2px * (length(head) + 1), 0px)
     named = crumb isa Title ? measure(Face(SANS, "", 13px, colours.ink, false), bar_name(e)) + (title_edited(e) ? 70px : 16px) : free
     bar_space(e).title = min(named, free)

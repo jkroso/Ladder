@@ -1222,12 +1222,17 @@ try
     e.full_screen = false
     frames(w, 3)
     @test !e.panel && w.size[1] == window_was[1] && (named("Agent").width, named("Page card").left) == was[1:2]
+    # The agent's name in the top bar has the pane's ink
+    name_ink() = only(x.from.color for x in flat(named("Agent name")) if x.from isa K.Text)
+    @test name_ink() == K.PANE_COLOURS.ink
     # The button at the right end of the top bar hides the outline. The card stays beside the window's edge, and the agent has the room.
     K.toggle_right!(e)
     K.state_of(e, K.RightSlide).slid = (0.0, 0.0)
     frames(w, 2)
     @test named("Outline") === nothing && named("Page card").left + named("Page card").width + K.PAGE_CARD_GAP == w.size[1]
     @test named("Agent").width > was[1]
+    # The agent's name keeps the pane's ink. The bar's right end has the page's colours now, and the name took them, dark on the dark pane.
+    @test name_ink() == K.PANE_COLOURS.ink
     # The file's name in the top bar stays in the middle of the card, which is too narrow for the right end's usual room
     @test off_card_middle() <= 1
     # The card's right corners are in the window's corners, and have the window's curve, the gap less round

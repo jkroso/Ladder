@@ -361,6 +361,11 @@ try
     K.choose_tab!(e, alpha); frames(w, 2)
     @test w.focus !== paneE.field
     @test !any(q -> q.key == K.AGENT_MENU, K.popups(w))
+    # The menu opens on alpha's pane too, and stays open. The window keeps one menu, which held eta's pane, so it shut at once.
+    paneA = K.agent_pane(e)
+    K.choose_agent!(paneA, (20px, 40px, 120px, 24px), w); frames(w, 2)
+    @test any(q -> q.key == K.AGENT_MENU, K.popups(w)) && e.nodes[:agent_menu].of === paneA
+    K.close_popup!(w, K.AGENT_MENU); frames(w, 2)
 
     # Alpha leaves agent mode. Eta is still in it, so the window keeps its size, and eta shows its agent again.
     K.agent_mode!(e); frames(w, 3)

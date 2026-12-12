@@ -258,6 +258,7 @@ choose_agent!(p::AgentPane, under, w) = begin
   any(q -> q.key == AGENT_MENU, popups(w)) && return (close_popup!(w, AGENT_MENU); nothing)
   e = editor(p)
   menu = node!(() -> AgentMenu(of=p), e, :agent_menu)
+  menu.of = p   # the window keeps one menu for the panes of all its tabs. With another tab's pane, `session_tick!` shut it at once.
   menu.over = 0
   popup!(w, menu, anchor=under, placement=:below, gap=4px, width=AGENT_MENU_W, key=AGENT_MENU, theme=component_theme(e.zoom))
   nothing
@@ -437,6 +438,7 @@ choose_model!(p::AgentPane, under, w) = begin
   r === nothing && return nothing
   e = editor(p)
   menu = node!(() -> ModelMenu(of=p), e, :model_menu)
+  menu.of = p   # the window keeps one menu for the panes of all its tabs. With another tab's pane, `session_tick!` shut it at once.
   menu.over = 0
   wide = model_menu_wide(p)
   popup!(w, menu, anchor=(r.left + r.width - wide, r.top, wide, r.height), placement=:top, gap=6px,
@@ -606,6 +608,7 @@ choose_mode!(p::AgentPane, under, w) = begin
   r === nothing && return nothing
   e = editor(p)
   menu = node!(() -> ModeMenu(of=p), e, :mode_menu)
+  menu.of = p   # the window keeps one menu for the panes of all its tabs. With another tab's pane, `session_tick!` shut it at once.
   menu.over = 0
   # The menu's right edge is in line with the model's button, at the right of this one
   left = r.left + buttons_wide(p, e) - MODE_MENU_W
