@@ -180,10 +180,10 @@ const PICK_ARM = 10.0   # px, how long each line of a mark at a corner of a sele
 const PICK_WIDE = 2.0   # px, how wide those lines are
 const THIN_PART = 72.0  # px, how tall a part is at most to have the marks even with a line round it: about two lines of text
 const PICK_ROUND = 8.0        # px, the radius of the corners of the shadow round a part with no box of its own
-const PICK_BLUR = 8.0         # px, how far that shadow fades out
-const PICK_FALL = 2.0         # px, how far down it falls
-const PICK_SHADE = 0.14       # how dark it is at the part's edge on a light page
-const PICK_DARK_SHADE = 0.4   # and on a dark page
+const PICK_BLUR = 16.0        # px, how far that shadow fades out
+const PICK_FALL = 4.0         # px, how far down it falls
+const PICK_SHADE = 0.32       # how dark it is at the part's edge on a light page
+const PICK_DARK_SHADE = 0.7   # and on a dark page
 
 "The part of a component that takes the keys when the component has the keyboard, or nothing for a node that has none"
 keyboard_part(node) = nothing
