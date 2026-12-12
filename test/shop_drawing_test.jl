@@ -141,6 +141,10 @@ end
 if !Engines.available()
   @info "SolidCraft.app isn't on this Mac, so the tests of a real design were passed over"
 else
+  # The Mac's print panel, as a person answers it: the PDF that it was given, and its title
+  const PRINTED = Ref{Any}(nothing)
+  Sheets.print_sheets!(v::Sheets.DesignView, window, bytes::Vector{UInt8}, title::String) = (PRINTED[] = (bytes, title))
+
   @testset "a design's sheet shows in the page" begin
     design = joinpath(dir, "bracket.sc")
     cp(joinpath(K.pages_dir[], "bracket.sc"), design)
@@ -267,6 +271,15 @@ else
     # It's the whole sheet, though the block showed one view, and it fits the page
     @test s.marks.size == (420.0, 297.0) && Sheets.sheet_name(s) == "Sheet 1"
     D.shot("drawing_of_file")
+    # The palette's Print prints every sheet of the drawing, as the Print button of its toolbar does
+    @test K.works_here(e, Val(:print))
+    K.print!(e, w)
+    t = time()
+    while PRINTED[] === nothing && time() - t < 30
+      D.frames(1)
+      sleep(0.05)
+    end
+    @test PRINTED[] !== nothing && startswith(String(PRINTED[][1][1:5]), "%PDF") && PRINTED[][2] == "bracket"
     # ⌘+ makes the sheet bigger, and ⌘0 fits it to the page again
     fit = s.zoom
     K.file_key!(e, nothing, w, :bigger)
@@ -277,6 +290,8 @@ else
     K.way!(e, 2, 1)
     @test K.top_way(e) == :model && K.crumb_in_page(e) && K.way(e, 2) == 1
     @test K.page_view(e, K.page_object(e)) === v && !v.sheet
+    # The design in 3D has no sheets, so the palette doesn't offer Print
+    @test !K.works_here(e, Val(:print))
     # The file's own page opens at the model until a block goes to its drawing
     @test K.top_way(K.build_editor(page), design) == :model
     K.close_designs!(e)

@@ -15,7 +15,7 @@
 @use "../window/toasts" exports...
 
 export A4, NSSize, PRINT_TEXT, PRINT_X, PRINT_Y, breaks, clip!, listener, paper_size, print!,
-       print_listener, print_panel!, print_pdf, printed, PrintedPDF, blank, pages
+       print_listener, print_panel!, print_pdf, printed, PrintedPDF, blank, pages, print_drawing!, shows_drawing
 
 # --- printing ------------------------------------------------------------------------------
 #
@@ -26,6 +26,10 @@ export A4, NSSize, PRINT_TEXT, PRINT_X, PRINT_Y, breaks, clip!, listener, paper_
 # under a line of text or a row of a table or a sheet, never through one, and
 # never right under a heading. Then the Mac's print panel slides down over the
 # window with the PDF in it. The panel can save the PDF as a file too.
+#
+# A SolidCraft design's drawing prints too. SolidCraft writes every sheet of
+# it into a PDF, each sheet on a page of its own size, and the same panel
+# shows it: see `print_drawing!`.
 
 const PRINT_TEXT = 11.0   # the size of the page's text on paper, in points (1/72 of an inch)
 const PRINT_X = 60.0      # the margin left and right of the text, in points
@@ -256,5 +260,20 @@ print_listener() = begin
   listener[] = msg(msg(class, "alloc"), "init")
 end
 
-"Print the page: show the Mac's print panel with the page drawn for paper"
-print!(e, w) = e.buf.view != :markdown ? nothing : print_panel!(e, w, print_pdf(e), splitext(name(e.buf))[1])   # only a Markdown file is a page
+"""
+Print every sheet of the drawing of the SolidCraft design whose page shows in
+the window `w` of `e`, as the Print button of the drawing's toolbar does.
+blocks/shop_drawing.jl gives it its method.
+"""
+function print_drawing! end
+
+"True when the page of `e` shows a SolidCraft design's drawing, which Print prints"
+shows_drawing(e) = e.buf.view == :file && design_file(e.buf.path) && top_way(e) == :drawing
+
+"Print the page: show the Mac's print panel with the page drawn for paper, or with the sheets of the drawing that shows"
+print!(e, w) = begin
+  shows_drawing(e) && return print_drawing!(e, w)
+  # Only a Markdown file is a page
+  e.buf.view == :markdown || return nothing
+  print_panel!(e, w, print_pdf(e), splitext(name(e.buf))[1])
+end

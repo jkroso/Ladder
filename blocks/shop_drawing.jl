@@ -57,7 +57,7 @@
 @use "../cad/design_view" drawing_page design_part
 @use "../cad/view" => Designs
 @use "../cad/sheet_editor" => SheetEditor
-@use "../page/printing" print_panel!
+@use "../page/printing" print_panel! print_drawing!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 
 export SHOPDRAWING, ShopDrawingView, SheetArea, drawing_sheet, drawing_part, drawing_html, SheetsShown
@@ -387,6 +387,13 @@ SheetEditor.choose_save(v::Designs.DesignView, name) = begin
 end
 
 SheetEditor.print_sheets!(v::Designs.DesignView, window, bytes, title) = print_panel!(editor(v), window, bytes, title)
+
+# The command Print, in the palette, prints the drawing that shows as the Print button of its toolbar does: every sheet
+print_drawing!(e, w) = begin
+  v = get(e.nodes, (:design, e.buf.path), nothing)
+  v isa Designs.DesignView && v.sheet && SheetEditor.print!(v, SheetEditor.sheets(v), w)
+  nothing
+end
 
 "The `shopdrawing` block as HTML: its sheet as SVG, drawn in the colour of the text round it, or a link to the design"
 drawing_html(e, v::ShopDrawingView) = begin
