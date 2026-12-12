@@ -1127,7 +1127,8 @@ What the tab of the file at `path` shows of the file's state, after its name,
 as the sidebar's tree shows it: git's letter for a file with changes, like M
 or U. A terminal's tab has a ring that turns while its shell runs a command,
 and none while the shell waits for one. A tab with an agent shows what the
-agent does: a ring that turns while it works, a question mark while it waits
+agent does: a ring that turns while it works, or while agents that it started
+work for it, a question mark while it waits
 for you to answer it, and a tick when it has done. The dots come after these:
 see `tab_dots`.
 """

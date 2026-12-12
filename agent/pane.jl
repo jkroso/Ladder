@@ -47,7 +47,7 @@ export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom,
        made_pictures, attach!, unattach!, paste_for_agent!, give_files!, agent_pane_at,
        small_picture, attached_row, PICTURE_TALL, new_session!, close_agent!, session_tick!,
        pane_tick!, reply_tick!, reply_changed, changed_replies, changes_told, send_tip, pane_button,
-       pane_face, pane_head, pane_talk, words_block, code_wrapped, talk_row, step_row, pane_foot,
+       pane_face, pane_head, pane_talk, helpers_words, words_block, code_wrapped, talk_row, step_row, pane_foot,
        pane_slot, pane_buttons, model_shows, pane_model, model_words, model_face, model_wide, MODEL_BUTTON_ROOM,
        MODEL_GAP, pane_mode, mode_words, has_modes, mode_wide, buttons_wide, MODE_GAP, pane_mode!, next_mode!,
        MODE_MENU, MODE_MENU_W, ModeMenu, ModeMenuRow, choose_mode!, one_line, solid_on_glass, send_button, send_opens!, send_face, section_now, section_in_view, OUTLINE_STEP,
@@ -1635,6 +1635,10 @@ pane_tick!(p::AgentPane, e; visible::Bool=true) = begin
   if s.busy || s.loading || s.looking || s.beside > 0
     yield()
     redraw_in!(e, 0.05)
+  elseif !isempty(s.helpers)
+    # The agent takes up its turn again by itself when one of its helpers reports back, so the task that reads it needs turns
+    yield()
+    redraw_in!(e, 0.25)
   elseif suggesting(s)
     # Claude Code's guess at your next words comes a few seconds after its turn ends: see "words that the agent suggests"
     yield()
@@ -1809,9 +1813,11 @@ pane_talk(p::AgentPane, e, room) = begin
                                                          !(now isa AgentReply && !now.whole) &&
                                                          !(now isa AgentWants && now.answer == :none))
   loads = s !== nothing && s.loading
-  (waits || loads) && push!(rows, Row(height(24px), Alignment.Center, child_gap=8px,
+  # The agent's turn has ended, and agents that it started still work for it
+  helps = s !== nothing && !s.busy && !isempty(s.helpers)
+  (waits || loads || helps) && push!(rows, Row(height(24px), Alignment.Center, child_gap=8px,
                            Box(fixed(16px), height(16px), Alignment.Center, justify=Alignment.Center, Spinner(size=12px)),
-                           Box(label(loads ? "Opening the session" : "Thinking", 13px * talk_zoom(e), color=colours.dim))))
+                           Box(label(loads ? "Opening the session" : helps ? helpers_words(s.helpers) : "Thinking", 13px * talk_zoom(e), color=colours.dim))))
   isempty(p.error) || push!(rows, words_block(e, p.error, PICK_FAILED, room))
   isempty(rows) && return Column(width(grow=grow), Alignment.Start, padding(40px, PANE_X, 20px, PANE_LEFT), child_gap=6px, name="Talk",
     words_block(e, "Ask about this page, or say what to change in it.", colours.dim, room),
@@ -1819,6 +1825,9 @@ pane_talk(p::AgentPane, e, room) = begin
     words_block(e, "Type / for commands, like /resume to go on with an earlier session.", colours.faint, room))
   Column(width(grow=grow), Alignment.Start, padding(on_page(p) ? 24px : 6px, PANE_X, 20px, PANE_LEFT), child_gap=10px, name="Talk", rows...)
 end
+
+"What the pane says while the agents `helpers` work for its agent, after its turn"
+helpers_words(helpers) = length(helpers) == 1 ? "1 agent is working" : "$(length(helpers)) agents are working"
 
 "The words `words` in `colour`, wrapped to `room`, each line of them in turn"
 words_block(e, words, colour, room; size=13px) = begin
@@ -3157,7 +3166,7 @@ chat_tick!(e) = begin
         continue
       end
       # A reading companion's session has no tab of its own: it ends with its folder's tab
-      if s !== nothing && !s.busy && !has_tab(e, p.file) && !is_companion(p)
+      if s !== nothing && !s.busy && isempty(s.helpers) && !has_tab(e, p.file) && !is_companion(p)
         running(s) && close!(s)
         s.version != p.kept && keep_talk!(p)
         # Drop cached per-reply sub-editors while hidden and untabbed; they rebuild on reopen

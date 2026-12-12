@@ -50,7 +50,7 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
        ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, in_words, CLAUDE_SESSIONS, SESSIONS_MOST,
        TITLE_READS, claude_folders, quick_field, claude_said, claude_title, claude_sessions, claude_history,
        acp_list!, acp_sessions, session_loaded!, resume!, pane_agent, on_page, claude_mode, ASKS_YOU, mode!,
-       mode_note, mode_answer!, acp_mode
+       mode_note, mode_answer!, acp_mode, HELPER_TASKS, helper_tasks
 
 "Words that you gave the agent. `about` is what the window showed then, like the heading that the caret was under. `pictures` are the files of the pictures that went with them, and `changed` is how many of the agent's replies you had changed."
 @def mutable struct YouSaid
@@ -168,7 +168,18 @@ program has stopped. `busy` is true while the agent works on what you said.
   before::Any = nothing        # the session's name and what it showed before it went on with an earlier one, which come back if the agent can't open that one
   unbriefed::Bool = false      # the agent's session was made outside Ladder, so your next words tell it what Ladder says of itself
   beside::Int = 0              # how many of the agent's commands run beside its turn now, each in a program of its own: see `run_beside!`
+  helpers::Vector{String} = String[]   # what each agent that this one started in the background works on, while it works: see `HELPER_TASKS`
+  reported::Bool = false       # a background task of the program has reported back, so a turn can start that Ladder didn't start
 end
+
+"""
+The kinds of Claude Code's background tasks that are agents, or a workflow of
+them. Claude Code lists its background tasks with each change, and the agent
+of a session works while one of these does: it takes up its turn again by
+itself when one reports back. A background shell command or a monitor can run
+till the session ends, so it isn't one.
+"""
+const HELPER_TASKS = ("local_agent", "remote_agent", "local_workflow")
 
 "A command that a test puts in the place of the agent's: a program that reads and prints the same lines of JSON. Nothing means the agent that Settings chose."
 const SESSION_COMMAND = Ref{Any}(nothing)
@@ -238,7 +249,7 @@ start!(s::AgentSession, command::Cmd) = begin
   close(out.in)   # only the program writes to them now, so reading ends when the program does
   close(err.in)
   close(to.out)
-  s.process, s.to, s.closing = process, to, false
+  s.process, s.to, s.closing, s.reported = process, to, false, false
   speaks_acp(s) && acp_start!(s)
   # Claude Code's first answer lists its commands: see "the commands of a session"
   s.turns || speaks_acp(s) || tell!(s, Dict("type" => "control_request", "request_id" => "ladder-start", "request" => Dict("subtype" => "initialize")))
@@ -264,6 +275,7 @@ end
 ended!(s::AgentSession, wrong) = begin
   was = s.busy
   settle!(s)
+  empty!(s.helpers)   # they ran in the program
   s.looking = false
   # An earlier session that the program was still loading isn't there: the one before comes back
   s.loading && ((s.loading = false); s.before === nothing || ((s.id, s.items) = s.before); s.before = nothing)
@@ -499,6 +511,7 @@ model_note!(s::AgentSession, words, bad=false) = s.busy ? (s.later = (String(wor
 close!(s::AgentSession) = begin
   s.closing = true
   settle!(s)
+  empty!(s.helpers)
   s.to === nothing || try close(s.to) catch end
   s.repl === nothing || Repls.close!(s.repl)
   running(s) && try kill(s.process) catch end
@@ -516,21 +529,25 @@ What the agent of the session `s` does now, as its tab shows it:
 
 - `:asking` while it waits for you. It asks to take a step and waits for
   Allow or Refuse, or its turn ended with a question for you (an `ask` block).
-- `:working` while it works on what you said.
+- `:working` while it works on what you said, and while agents that it
+  started in the background work for it: see `HELPER_TASKS`.
 - `:done` when it has finished what you last said.
 - `:none` before you say anything to it, and when its program stopped with a fault.
 
-A question waits for you until you send your next words, even after you choose an answer.
+A question waits for you until you send your next words, even after you
+choose an answer. It shows even while the agent's helpers work, since only
+you can answer it.
 """
 agent_state(s::AgentSession) = begin
   any(it -> it isa AgentWants && it.answer == :none, s.items) && return :asking
   s.busy && return :working
   k = findlast(it -> it isa YouSaid, s.items)
-  k === nothing && return :none
+  k === nothing && return isempty(s.helpers) ? :none : :working
   turn = @view s.items[k+1:end]
   last_one = findlast(it -> !(it isa RanBeside), turn)
   last_one !== nothing && turn[last_one] isa SessionNote && turn[last_one].bad && return :none
-  any(it -> it isa AgentReply && asks_you(it.text), turn) ? :asking : :done
+  any(it -> it isa AgentReply && asks_you(it.text), turn) && return :asking
+  isempty(s.helpers) ? :done : :working
 end
 
 "True when the Markdown `text` has a question for you: a code block in the language `ask`"
@@ -562,6 +579,11 @@ take_line!(s::AgentSession, line::AbstractString) = begin
     json_field(o, "subtype") == "init" && model isa String && (s.running = model)
     # The guess at your next words was for the turn before
     json_field(o, "subtype") == "init" && unsuggest!(s)
+    # A turn that Ladder didn't start: Claude Code starts one by itself when a task that it started in the background reports back
+    json_field(o, "subtype") == "task_notification" && (s.reported = true)
+    json_field(o, "subtype") == "init" && s.reported && (s.busy = true)
+    # All the background tasks that run now, with each change: see `HELPER_TASKS`
+    json_field(o, "subtype") == "background_tasks_changed" && (s.helpers = helper_tasks(json_field(o, "tasks")))
     # Its commands changed, as when a skill was added
     json_field(o, "subtype") == "commands_changed" && commands!(s, claude_commands(json_field(o, "commands")))
     # Its /compact, or Claude Code itself when the session grew long
@@ -649,6 +671,10 @@ suggesting(s::AgentSession) = time() < s.suggests_till && running(s)
 
 "Forget Claude Code's guess at your next words in the session `s`, and stop waiting for it, as when you say something"
 unsuggest!(s::AgentSession) = (s.suggestion = ""; s.suggests_till = 0.0; s)
+
+"What each of Claude Code's background tasks `tasks` that is an agent works on, from its list of them: see `HELPER_TASKS`"
+helper_tasks(tasks) = String[(d = json_field(t, "description"); d isa String ? d : "")
+                             for t in (tasks isa AbstractVector ? tasks : ()) if json_field(t, "task_type") in HELPER_TASKS]
 
 """
 Take Claude Code's answer `r` to a change of model that Ladder asked for: the

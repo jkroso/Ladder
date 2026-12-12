@@ -239,6 +239,67 @@ try
     K.close_tab!(e, url)
   end
 
+  @testset "A tab's ring turns while agents that its agent started work for it, after its turn has ended" begin
+    url = "https://example.net/"
+    rtab = K.Tab(url)
+    rp = K.own!(e, K.AgentPane())
+    s = K.AgentSession(agent="Claude", dir=dir)
+    rp.session = s
+    rtab.agent = rp
+    push!(K.tabs(e), rtab)
+    # The lines that Claude Code 2.1.346 printed, with fewer fields
+    line(o) = K.take_line!(s, o)
+    init() = line("""{"type":"system","subtype":"init","session_id":"abc","model":"claude-opus-5-5"}""")
+    helper(id, what) = """{"task_id":"$id","task_type":"local_agent","subagent_type":"general-purpose","description":"$what","start_time":1797050677074}"""
+    tasks(ts...) = """{"type":"system","subtype":"background_tasks_changed","tasks":[$(join(ts, ","))]}"""
+    result(words) = line("""{"type":"result","subtype":"success","is_error":false,"result":"$words"}""")
+
+    # Before any task has reported back, the line that starts a turn is no turn of the program's own
+    init()
+    @test !s.busy
+
+    push!(s.items, K.YouSaid(words="Choose the parts"))
+    s.busy = true
+    init()
+    line(tasks(helper("a1", "Choose the LED driver")))
+    # A background shell command is no helper: it can run till the session ends
+    line(tasks(helper("a1", "Choose the LED driver"), helper("a2", "Choose the camera"),
+               """{"task_id":"b1","task_type":"local_bash","description":"Run the dev server","start_time":1797050677185}"""))
+    @test s.helpers == ["Choose the LED driver", "Choose the camera"]
+    push!(s.items, K.AgentReply(text="The 2 helpers are working.", whole=true))
+    result("The 2 helpers are working.")
+    @test !s.busy
+    @test K.agent_state(s) == :working && agent_mark(K.tab_marks(e, url)) == "Working"
+    @test K.helpers_words(s.helpers) == "2 agents are working"
+
+    # One reports back, and Claude Code starts a turn by itself
+    line("""{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed","summary":"Use the AL8860."}""")
+    line(tasks(helper("a2", "Choose the camera")))
+    init()
+    @test s.busy && K.agent_state(s) == :working
+    push!(s.items, K.AgentReply(text="The LED driver is chosen.", whole=true))
+    result("The LED driver is chosen.")
+    @test !s.busy && K.agent_state(s) == :working
+    @test K.helpers_words(s.helpers) == "1 agent is working"
+
+    # A question for you shows over the helpers' work, since only you can answer it
+    push!(s.items, K.AgentReply(text="```ask\nWhich one?\n( ) A\n( ) B\n```\n", whole=true))
+    @test K.agent_state(s) == :asking
+    pop!(s.items)
+
+    # The last one reports back
+    line(tasks())
+    @test isempty(s.helpers)
+    @test K.agent_state(s) == :done && agent_mark(K.tab_marks(e, url)) == "Done"
+
+    # Helpers end with the program
+    line(tasks(helper("a3", "Price the board")))
+    @test K.agent_state(s) == :working
+    K.close!(s)
+    @test isempty(s.helpers) && K.agent_state(s) == :done
+    K.close_tab!(e, url)
+  end
+
   @testset "Closing a tab ends only that tab's session immediately" begin
     paneA = K.tab_at(e, alpha).agent
     sA = paneA.session
