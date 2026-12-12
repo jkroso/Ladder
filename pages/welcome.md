@@ -580,6 +580,46 @@ $$
 
 To change a formula in a line of text, put the caret in the line and press ⌘E: the line shows its TeX. To change a formula on lines of its own, hold ⌥ and click it, or move the caret onto it and press Return. A command that Ladder doesn't know shows as its name, in colour. In a page of HTML, each formula is MathML, which a browser shows as maths.
 
+## Typst
+
+[Typst](https://typst.app) is a language that sets pages, as LaTeX does. A code block in the language `typst` holds Typst code, and shows the pages that it sets. Ladder sets them again each time that the code changes, so the pages follow what you type.
+
+```typst
+#set page(width: 12cm, height: auto, margin: 1cm)
+#set text(font: "New Computer Modern", size: 11pt)
+
+= A square wave
+
+A square wave is a sum of odd sine waves:
+
+$ f(x) = 4/pi sum_(k "odd") (sin k x) / k $
+
+The first #sines of them, added up:
+
+#let f(x) = range(1, 2 * sines, step: 2).map(k => calc.sin(k * x) / k).sum()
+#let at(i) = (i * 1.5pt, 22pt * (1 - f(i / 20)))
+#curve(stroke: blue, curve.move(at(0)), ..range(1, 170).map(i => curve.line(at(i))))
+```
+
+The code can use the names of the page's sums and sheets. Here it adds up !`sines = 4` sine waves: drag that number, and the pages follow it. A name like `Unit price` is `unit-price` or `unit_price` in the code. An amount with a unit comes as the words that the page shows for it, like "6 m". A number with no unit comes as a number, which the code can count with.
+
+While the caret is in the block, the page shows its code. The button beside the block's top right corner makes the pages fill the window. The button under it writes them to a PDF file, or to PNG or SVG pictures.
+
+A `.typ` file, like [letter.typ](letter.typ), opens as its pages. ⌘E shows its code, and ⌘E again shows the pages.
+
+A `typeset` block shows the page that it's in as a publication: an article, a report, a paper or a letter. You write no Typst code for it. [Painting the hall](painting-the-hall.md) is a page with one. The command Typeset Page adds one to the page that you're on. Each line of the block asks for one thing, and you can leave out any line:
+
+- `template:` is `article`, `report`, `paper` (two columns, as a journal sets it) or `letter`.
+- `title:`, `subtitle:`, `abstract:`, `author:` and `date:` say what goes at the top. `date: today` is the day that the pages are set. The page's front matter can give these too.
+- `paper:` is `a4`, `a5`, `a3`, `us-letter` or `us-legal`. `columns:` is 1 to 4, and `font:` and `size:` set the text.
+- `contents: yes` adds a table of contents, and `numbered: yes` puts a number before each heading.
+- `bibliography: works.bib` names a file of works beside the page. `[@key]` in the text cites one of them.
+- `from:`, `to:` and `closing:` are for a letter. A `;` ends each line of an address.
+
+A line right under a table, a picture or a block is its caption when it starts with `Figure:` or `Table:`, and the part gets a number. `^name` at the end of the caption names the part, and `[[#^name]]` in the text reads as its number, like "Table 1". Charts, diagrams and sheets go in as drawings of what the page shows, so they're sharp at any size.
+
+Ladder uses the program `typst` to set the pages. Install it with `brew install typst`.
+
 ## A cover picture
 
 A page can have a picture across its top, as a page in Notion does. Put a line like `cover: photos/1 footings.png` in the front matter: the lines between two lines of `---` at the very top of the file. The picture is as wide as the page's text, and its middle shows. The other lines of the front matter show under it. The picture can be a file, named from the page's folder, or an address on the web. To change it, hold ⌥ and click the picture, and the front matter shows its lines. A page that you save as HTML has the picture at its top too.

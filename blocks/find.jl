@@ -84,6 +84,8 @@ const WHATS = (todo=what_is("to-do items", "to-dos", "todos", "todo", "to-do", "
                view=what_is("views", "view", "view blocks", one="view block", langs=("view", "web")),
                openscad=what_is("OpenSCAD models", "OpenSCAD model", "openscad", "scad", one="OpenSCAD model", langs=("scad", "openscad")),
                shopdrawing=what_is("shop drawings", "shop drawing", "shopdrawings", "shopdrawing", one="shop drawing", langs=("shopdrawing",)),
+               typst=what_is("Typst pages", "Typst page", "typst", "typst blocks", one="block of Typst pages", many="blocks of Typst pages", langs=("typst",)),
+               publication=what_is("publications", "publication", "typeset", one="publication", langs=("typeset",)),
                result=what_is("results", "result", "result blocks", one="result block", langs=("result",)),
                find=what_is("find lists", "find list", "finds", one="find list", langs=(FIND,)),
                filter=what_is("filters", "filter", one="filter", langs=("filter",)),
