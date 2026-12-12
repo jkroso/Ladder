@@ -50,7 +50,7 @@
 @use Skia
 @use "github.com/jkroso/JSON.jl" => JSON
 @use "./view" => Views
-@use "./view" DesignView Press Card press! card! icon_button word_button words menu! menu_width side_card labelled choice tick field_look input! text_of set_text! panel_look panel_colour panel_gap panel_round corner_round tab_round tab_room corner_room button_line levels_button grip! said dark num fitted ROW_H ROW_END BROWSER_W SIDE_W LABEL_W FIELD_H held_keys plain
+@use "./view" DesignView Press Card press! card! icon_button word_button words menu! menu_width side_card labelled choice tick field_look input! text_of set_text! panel_look panel_colour panel_gap panel_round corner_round tab_round tab_room corner_room button_line levels_button outside_button grip! said dark num fitted ROW_H ROW_END BROWSER_W SIDE_W LABEL_W FIELD_H held_keys plain
 @use "./design" => Models
 @use "./engine" => Engines
 @use "./drawing" => Drawings
@@ -2070,6 +2070,7 @@ ribbon(v::DesignView, s::Sheets) = begin
         icon_button(v, :dwg_undo, "arrow-counterclockwise", "Undo (⌘Z)"; act=e -> Views.undo!(v), off=get(doc, "undo", 0) == 0),
         icon_button(v, :dwg_redo, "arrow-clockwise", "Redo (⇧⌘Z)"; act=e -> Views.redo!(v), off=Models.redoable(m) == 0),
         icon_button(v, :dwg_save, "save", "Save (⌘S)"; act=e -> Views.save!(v), off=!Models.edited(m)),
+        ((o = outside_button(v)) === nothing ? () : (o,))...,
         ((l = levels_button(v)) === nothing ? () :
           (Box(height(28px), Alignment.Center, Box(width(1px), height(18px), background(Ink.faded(t.line, 0.8)))), l))...),
       Row(width(grow=grow), padding(0px, 8px, 0px, 8px), Alignment.Start, child_gap=8px, clip_x=true, shown...))

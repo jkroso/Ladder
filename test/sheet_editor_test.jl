@@ -81,6 +81,10 @@ else
     # The browser lists each view with what's on it under it
     names = [x[3] for x in E.browser_lines(s)]
     @test "Front" in names && "Above Front" in names && "Title block" in names
+    # The toolbar has the button that opens the file in SolidCraft, after Save, as the design's has
+    outside, save = v.parts[:dwg_outside], rect(v.parts[:dwg_save])
+    @test outside.tip == "Open in SolidCraft" && outside.act !== nothing
+    @test K.num(rect(outside).left) >= K.num(save.left + save.width) && abs(K.num(rect(outside).top - save.top)) <= 0.5
     D.shot("sheet_editor")
   end
 

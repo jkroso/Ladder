@@ -43,6 +43,7 @@
 @use "../code/run_code" exports...
 @use "../agent/window" WINDOW_ROUND agent_shows page_card_round
 @use "../code/levels_view" page_levels
+@use "../window/markdown_app" open_outside
 
 export DesignFile, design_part, drawing_page, DesignField, FIELD_PAD, FIELD_ROOM, FIELD_BOX_COLS, follow_page!,
        field_outcome!, box_room, FIELD_H, field_key, SHEET_OPEN, mend!, sheet_key, leave_design!,
@@ -543,6 +544,14 @@ Designs.corner_room(v::Designs.DesignView) = (e = editor(v); crumb_in_page(e) ? 
 Designs.button_line(v::Designs.DesignView) = (e = editor(v); crumb_in_page(e) && under_bar(e) == 0px ? TOPBAR_H / 2 : nothing)
 # The toolbar's top row has the top bar's ladder, as tall as its buttons, so the design's other levels are a click away
 Designs.levels_button(v::Designs.DesignView) = page_levels(editor(v), Designs.RIBBON_ROW)
+# It has the button that the top bar has for the file at its text level too, which opens the file in SolidCraft. A design
+# has no top bar of its own for it, since its toolbar is in that bar's place. The drawing has the same toolbar.
+# SolidCraft opens the file as it was last saved.
+Designs.outside_button(v::Designs.DesignView) = begin
+  app = outside_app(v.path)
+  isempty(app) && return nothing
+  Designs.icon_button(v, v.sheet ? :dwg_outside : :outside, "box-arrow-up-right", "Open in $(app_name(app))"; act=_ -> open_outside(v.path))
+end
 # The panels go into the corners of the window, or in agent mode of the page's card, so their corners there have the same
 # middle as those. A window that fills a screen of its own has square corners.
 Designs.edge_rounds(v::Designs.DesignView) = begin

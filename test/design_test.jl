@@ -136,6 +136,10 @@ else
     @test V.tab_round(v) == V.corner_round(v, 1) - 3px
     # The tabs and the buttons of the top row have one middle
     @test abs(middle_y(rect(v.parts[(:tab, "Model")])) - middle_y(rect(v.parts[:undo]))) <= 0.5
+    # After Save is the button that opens the file in SolidCraft, as the top bar has at the file's text level
+    outside, save = v.parts[:outside], rect(v.parts[:save])
+    @test outside.tip == "Open in SolidCraft" && outside.act !== nothing
+    @test K.num(rect(outside).left) >= K.num(save.left + save.width) && abs(middle_y(rect(outside)) - middle_y(save)) <= 0.5
     @test !K.title_edited(e) && !K.page_edited(e)
     # The mouse over the name shows the path, in the toolbar's top row
     at((middle_x(rect(title)), middle_y(rect(title))))
