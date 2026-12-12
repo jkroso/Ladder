@@ -11,7 +11,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc sel msg nsstring
 @use GeometryBasics: Vec2
-@use "./drive" drive
+@use "./drive" drive middle
 
 # ⌘V reads a clipboard that only this test uses, and ⌘C in a window that isn't on the screen writes to none
 const pb = K.Pasteboard.private_board()
@@ -252,21 +252,72 @@ end
   @test v.sub.buf.lines == had
 end
 
-@testset "a link in the part opens its page in the window" begin
+@testset "a button beside the part's corner opens its page in the window" begin
   v = part(line("![[costs#Prices]]"))
-  # The button shows while the mouse is over the part, and stays while the mouse goes on to it
+  # Two buttons show beside the line round the part while the mouse is over it, and stay while the mouse goes on to them
   at(spot(v, cline(v, "## Prices")))
-  source = v.sub.nodes[:source]
-  r = rect(source)
-  x, y = r.left + r.width / 2, r.top + r.height / 2
-  at((x, y))
-  @test hittest(w) === source
+  found = K.corner_column(e)
+  @test found !== nothing && found[1].content.node === v
+  opens, folds = v.parts[(:corner, :open)], v.parts[(:corner, :fold)]
+  @test found[3] == Any[opens, folds]
+  ring = K.block_room(e, found[1])
+  r = rect(opens)
+  @test r.left >= ring.left + ring.width && abs(r.top - ring.top) < 1px   # beside the line round the part, not on it
+  @test rect(folds).top > r.top
+  at(opens)
+  @test ishovered(opens) && K.corner_column(e) !== nothing
   shot("part_button.png")
-  click((x, y))
+  click(opens)
   @test e.buf.path == costs
   @test e.buf.caret[1] == findfirst(==("## Prices"), e.buf.lines)
   K.go_back!(e); frames()
   @test e.buf.path == home
+end
+
+@testset "the other button collapses the part to one line, and its link says so" begin
+  @test K.folded_line("![[costs#Prices|collapsed]]") && K.folded_line("![[costs|a name, collapsed]]")
+  @test !K.folded_line("![[costs#Prices]]") && !K.folded_line("![[costs|a name]]")
+  @test K.with_folded("![[costs#Prices]]", true) == "![[costs#Prices|collapsed]]"
+  @test K.with_folded("![[costs#Prices|collapsed]]", false) == "![[costs#Prices]]"
+  @test K.with_folded("![[costs|name]]", true) == "![[costs|name collapsed]]"   # other words after the | stay
+  @test K.with_folded("![[costs|name collapsed]]", false) == "![[costs|name]]"
+  i = line("![[costs#Prices]]")
+  v = part(i)
+  tall, had = v.tall, copy(v.sub.buf.lines)
+  at(spot(v, cline(v, "## Prices")))
+  folds = v.parts[(:corner, :fold)]
+  @test folds.icon == "chevron-up"
+  click(folds); frames()
+  @test e.buf.lines[i] == "![[costs#Prices|collapsed]]"
+  v = part(i)
+  @test v !== nothing && v.folded && v.tall == K.FOLDED_H
+  @test K.item(e, i).tall == K.part_tall(v) + 2K.LIVE_GAP
+  @test v.sub.buf.lines == had   # the other page doesn't change
+  @test K.corner_column(e) !== nothing && folds.icon == "chevron-down"   # the buttons stay beside it
+  # The buttons go beside the line round it, which shows while the mouse is away too
+  ring = K.block_room(e, K.item(e, i))
+  @test rect(v.parts[(:corner, :open)]).left >= ring.left + ring.width
+  @test ring.height < 50px
+  shot("part_collapsed.png")
+  # A click on the collapsed part puts the caret on it as a whole, and Return shows all of it
+  click(middle(rect(v)))
+  @test w.focus === e && e.buf.caret[1] == i && K.picked(e.buf) !== nothing
+  key(Keys.enter)
+  @test w.focus === e && e.buf.lines[i] == "![[costs#Prices]]" && !part(i).folded && part(i).tall == tall
+  # The button collapses it again, and shows all of it again
+  at(spot(v, cline(v, "## Prices")))
+  click(folds); frames()
+  @test part(i).folded
+  at(folds); click(folds); frames()
+  @test e.buf.lines[i] == "![[costs#Prices]]" && !part(i).folded && part(i).tall == tall
+  # A part that has the keyboard gives it back to the page when it collapses
+  click(spot(v, cline(v, "## Prices"), 3))
+  @test w.focus === v.sub
+  K.fold_part!(v, true); frames()
+  @test w.focus === e && part(i).folded
+  K.fold_part!(v, false); frames()
+  e.buf.caret = e.buf.anchor = (line("Before the part"), 0); K.touch!(e); frames()
+  @test !part(i).folded
 end
 
 @testset "a part can't show its own page, or show parts too deeply" begin

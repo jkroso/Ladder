@@ -19,7 +19,7 @@
 @use "../window/fill_view" fill_spot zooming FILL_GAP Fillable fills fill_rect button_above fill_buttons buttons_tall cornered
 @use "./wide_table" wide_page table_rect has_wide_corner widens
 
-export CornerColumn, corner_column, corner_over, column_spot, column_tall, column_end, top_fill
+export CornerColumn, corner_column, corner_over, column_spot, column_tall, column_end, top_fill, block_room
 
 "The column of buttons beside a block's top right corner, in the window's overlays"
 @def mutable struct CornerColumn <: SemanticUI
@@ -58,6 +58,9 @@ top_fill(e, it::Item) = begin
   best
 end
 
+"Where the block of the item `it` is in the window in this frame, with what it draws out from its room: see `corner_room`"
+block_room(e, it::Item) = in_latest(corner_room, it.content.node, table_rect(e, it))
+
 """
 Where the column of buttons of the block of the item `it` goes in this frame.
 With `f`, the part of the block that can fill the window, it's beside that
@@ -67,7 +70,7 @@ lets the block be wider when it has that one.
 """
 column_spot(e, it::Item, f=top_fill(e, it)) = begin
   f === nothing || return fill_spot(e, fill_rect(e, f))
-  left, top = fill_spot(e, table_rect(e, it))
+  left, top = fill_spot(e, block_room(e, it))
   has_wide_corner(it) && widens(e, it) && (top += FILL_SIDE + FILL_GAP)
   (left, top)
 end
@@ -87,7 +90,7 @@ column_end(e, it::Item) = begin
   end
   n = own + (has_wide_corner(it) && widens(e, it))
   n == 0 && return nothing
-  left, top = fill_spot(e, table_rect(e, it))
+  left, top = fill_spot(e, block_room(e, it))
   (left, top + column_tall(n))
 end
 
@@ -117,7 +120,7 @@ corner_column(e) = begin
     stays = any(b -> b.on, own) || (f !== nothing && f.transcript !== nothing && f.transcript.open)
     stays && return (it, (left, top), buttons, f)
     above && continue
-    r = table_rect(e, it)
+    r = block_room(e, it)
     min(r.left, left) <= x < max(r.left + r.width, left + FILL_SIDE) || continue
     min(r.top, top) <= y < max(r.top + r.height, top + column_tall(length(buttons))) || continue
     return (it, (left, top), buttons, f)

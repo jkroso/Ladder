@@ -17,8 +17,9 @@
 @use "../window/commands" exports...
 @use "../window/settings" FOLLOWED
 
-export DEEPEST_PART, ring_room, KEEP_PART, LiveCover, PART_NOTE_H, PART_TAB, PartSource, TRANSCLUSION,
+export DEEPEST_PART, ring_room, KEEP_PART, LiveCover, PART_NOTE_H, PART_TAB, FOLDED_H, TRANSCLUSION,
        Transclusion, block_link!, copy_link_to_block!, enter_shown!, heading_lines, heading_words,
+       folded_line, with_folded, fold_part!,
        host_paths, keep_shown!, leave_part!, live_cover, open_part!, part_editor, part_tall,
        reveal_part!, show_part!, transclusion_blocks, transclusion_lines, transclusions, HostStyle,
        PartLines, PartToShow
@@ -52,6 +53,12 @@ export DEEPEST_PART, ring_room, KEEP_PART, LiveCover, PART_NOTE_H, PART_TAB, Par
 # on its last line and esc go back to this page. A key for the window, like
 # ⌘W, is this page's. A live block of the other page, like a board or a chart,
 # shows there what it shows in its own page, but a click on it does nothing.
+#
+# While the mouse is over the part, two buttons show beside its top right
+# corner, as other blocks have theirs: one opens the other page at the part,
+# and one collapses the part to one line with the page's name. A collapsed
+# part has the word collapsed after a | in its link, like
+# ![[Ideas#Plans|collapsed]], so the page keeps it collapsed.
 
 "A line that holds only a link to a part of another page. The name of the part is after the [[."
 const TRANSCLUSION = r"^\s*!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]\s*$"
@@ -66,11 +73,13 @@ const DEEPEST_PART = 3
 const PART_NOTE_H = 28px
 
 """
-The room over the text of a part of another page. The button that opens the
-other page sits there, on the line round the part. A click goes only to what's
-inside its parent's box, so the button can't be over the line above the part.
+The room over the text of a part of another page. The line round the part goes
+in it, so that the part's first line has as much room over it as a table has.
 """
 const PART_TAB = 15px
+
+"How tall the line with the page's name is that shows in place of a part that's collapsed"
+const FOLDED_H = 24px
 
 "A part of another page, as a line of this page shows it"
 @def mutable struct Transclusion <: SemanticUI
@@ -80,16 +89,13 @@ const PART_TAB = 15px
   sub::Any = nothing       # the editor of the other page's lines
   note::String = ""        # what shows in place of a part that isn't there
   tall::px = 0px
+  folded::Bool = false     # collapsed to one line with the page's name: its link says so
+  parts::Dict{Any,Any} = Dict{Any,Any}()   # the buttons beside its top right corner
 end
 
 "What covers a live block in a part of another page, so that a click on the block does nothing"
 @def mutable struct LiveCover <: SemanticUI
   tall::px = 0px
-end
-
-"The button over a part of another page that opens that page"
-@def mutable struct PartSource <: SemanticUI
-  of::Any = nothing   # the Transclusion
 end
 
 "The files of `e`'s page, of the page that shows a part of it, and so on up to the window's page"
@@ -223,6 +229,7 @@ transclusion_item(e, i, n) = begin
   v = get!(Transclusion, e.nodes, (:part, e.buf.path, n))
   own!(node!(Document, e, :document), v)
   v.line = i
+  v.folded = folded_line(e.buf.lines[i])
   show_part!(v, e, String(strip(match(TRANSCLUSION, e.buf.lines[i])[1])))
   Live(v, part_tall(v) + 2LIVE_GAP)
 end
@@ -290,6 +297,8 @@ show_part!(v::Transclusion, e, target::String) = begin
   v.note = ""
   span!(sub, span)
   lines.kept = (span, length(b.lines))
+  # A collapsed part shows one line, so its lines aren't laid out
+  v.folded && (v.tall = FOLDED_H; return v)
   # While no part of this page has the other page's caret, every line of the part shows as it reads
   (w !== nothing && w.focus isa Editor && w.focus.buf === b) || (b.reading = true; sub.plain = false)
   follow_host!(sub, e)
@@ -366,15 +375,73 @@ end
 describe(v::Transclusion) = begin
   isempty(v.note) || return Row(width(grow=grow), height(v.tall), Alignment.Center, child_gap=6px,
     Icon("link-45deg", size=14px, color=colours.faint), Box(label(v.note, 13px, color=colours.dim)))
-  doc = node!(Document, v.sub, :document)
-  w = window_of(v)
-  page = Box(width(grow=grow), height(part_tall(v)), Alignment.Start, padding(PART_TAB, 0px, 0px, 0px), doc)
-  # The name of the page that the part comes from shows at its top right while the mouse is over it or it has the keyboard
-  on = ishovered(v) || (w !== nothing && w.focus === v.sub)
-  on || return page
-  source = node!(() -> PartSource(of=v), v.sub, :source)
-  Stack(width(grow=grow), height(part_tall(v)), Alignment.Start, page,
-    Row(width(grow=grow), Alignment.Start, justify=Alignment.End, padding(0px, 6px, 0px, 0px), source))
+  v.folded && return Box(width(grow=grow), height(part_tall(v)), Alignment.Start, padding(PART_TAB, 0px, 0px, 0px), folded_row(v))
+  Box(width(grow=grow), height(part_tall(v)), Alignment.Start, padding(PART_TAB, 0px, 0px, 0px), node!(Document, v.sub, :document))
+end
+
+"What a collapsed part shows: the name of its page, and the name of the part after it"
+folded_row(v::Transclusion) = begin
+  part = occursin('#', v.target) ? lstrip(strip(split(v.target, '#', limit=2)[2]), '^') : ""
+  Row(width(grow=grow), height(FOLDED_H), Alignment.Center, child_gap=6px, clip=true,
+    Icon("file-earmark-text", size=13px, color=colours.dim), Box(label(title(v.path), 13px)),
+    (isempty(part) ? () : (Icon("chevron-right", size=9px, color=colours.faint), Box(label(String(part), 13px, color=colours.dim))))...)
+end
+
+"True when the line `line`, which shows a part of another page, says that the part is collapsed: ![[Ideas#Plans|collapsed]]"
+folded_line(line::AbstractString) = begin
+  m = match(r"\|([^\]]*)\]\]\s*$", line)
+  m !== nothing && any(w -> lowercase(w) == "collapsed", split(m[1], r"[\s,]+"))
+end
+
+"The line `line`, which shows a part of another page, with the word that collapses the part, or without it"
+with_folded(line::AbstractString, folded::Bool) = begin
+  m = match(r"^(.*?)(?:\|([^\]]*))?(\]\]\s*)$", line)
+  m === nothing && return String(line)
+  words = filter(w -> !isempty(w) && lowercase(w) != "collapsed", split(something(m[2], ""), r"\s+"))
+  folded && push!(words, "collapsed")
+  string(m[1], isempty(words) ? "" : "|" * join(words, ' '), m[3])
+end
+
+"""
+Collapse the part that `v` shows to one line, or show all of it again, by
+writing the word collapsed in its link or taking the word out. The keyboard
+leaves a part that collapses.
+"""
+fold_part!(v::Transclusion, folded::Bool) = begin
+  e = editor(v)
+  b = e.buf
+  line = b.lines[v.line]
+  occursin(TRANSCLUSION, line) || return v
+  sub = v.sub
+  w = window_of(e)
+  folded && sub !== nothing && w !== nothing && w.focus === sub && leave_part!(sub)
+  now = with_folded(line, folded)
+  now == line && return v
+  caret, anchor = b.caret, b.anchor
+  edit!(b, (v.line, 0), line_end(b, v.line), now)
+  b.caret, b.anchor = caret, anchor
+  v.folded = folded
+  touch!(e)
+  v
+end
+
+# The buttons beside the part's top right corner: one opens the other page at the part, one collapses the part
+corner_buttons(v::Transclusion) = isempty(v.note) ? (
+  corner_button!(v, :open, :open, icon="arrow-up-right", tip="Open $(title(v.path))"),
+  corner_button!(v, :fold, :fold, icon=v.folded ? "chevron-down" : "chevron-up",
+                 tip=v.folded ? "Show all of the part" : "Collapse to one line")) : ()
+
+act!(v::Transclusion, action::Symbol, w) = begin
+  action == :open && open_part!(v)
+  action == :fold && fold_part!(v, !v.folded)
+  handled
+end
+
+# The buttons go beside the line round the part, not over it
+corner_room(v::Transclusion, r) = begin
+  isempty(v.note) || return r
+  x, y, wide, high = ring_room(num(r.left), num(r.top), num(r.width), num(r.height))
+  (left=convert(px, x), top=convert(px, y), width=convert(px, wide), height=convert(px, high))
 end
 
 """
@@ -387,27 +454,21 @@ ring_room(x, y, w, h) = (x - RING_OUT, y + num(PART_TAB) - num(LIVE_GAP) + 2, w 
 # While the part is selected, the marks at its corners go on the corners of that line
 pick_room(v::Transclusion, room) = isempty(v.note) ? (r = rect(v); ring_room(num(r.left), num(r.top), num(r.width), num(r.height))) : room
 
-"Draw a line round a part of another page while the mouse is over it or it has the keyboard"
+"Draw a line round a part of another page while the mouse is over it or over its buttons, while it has the keyboard, and always while it's collapsed"
 draw(ctx, size, ui::ConcreteRect, v::Transclusion) = begin
   isempty(v.note) || return
   w = window_of(v)
   on = w !== nothing && w.focus === v.sub
-  (on || ishovered(v)) || return
+  (on || v.folded || ishovered(v) || any(ishovered, values(v.parts))) || return
   round_box(ctx, ring_room(num(ui.left), num(ui.top), num(ui.width), num(ui.height))..., 8.0,
             line=on ? tint(colours.accent, 0.75) : colours.line, wide=on ? 1.5 : 1.0)
-  # The button that opens the other page sits on the line, so it's drawn again over the line
-  for row in ui.children
-    row isa ConcreteRect || continue
-    for chip in row.children
-      chip isa ConcreteRect && chip.from.from isa PartSource && draw(ctx, chip.size, chip)
-    end
-  end
 end
 
 # A click in the part's text is for its editor, which puts the caret there. A click that the part's editor didn't take,
 # like one on the room round its text, puts this page's caret on the part as a whole.
+# A collapsed part has no text, so a click on it is this page's.
 onkey(v::Transclusion, ev::KeyPress{Keys.mouse_left}) =
-  (w = ev.window; v.sub !== nothing && (w.focus === v.sub || only_held(w, Keys.opt)) ? handled : click_page!(v, ev))
+  (w = ev.window; !v.folded && v.sub !== nothing && (w.focus === v.sub || only_held(w, Keys.opt)) ? handled : click_page!(v, ev))
 # A key that the part's editor had is done with: it isn't for this page too
 onkey(::Transclusion, ::KeyPress) = handled
 onmouse(::Transclusion, ::MouseMove) = handled
@@ -419,16 +480,6 @@ cursor(::LiveCover) = :arrow
 
 "What covers the live block that `it` shows in the part of another page that `e` edits"
 live_cover(e, it::Item) = (c = node!(LiveCover, e, (:cover, it.first)); c.tall = it.content.tall - 2LIVE_GAP; c)
-
-describe(s::PartSource) = begin
-  v = s.of
-  Row(height(18px), padding(7px, 0px), child_gap=4px, radius(9px), Alignment.Center,
-      background(ishovered(s) ? colours.active : colours.bg), border(1px, :solid, colours.line),
-    Box(label(splitext(basename(v.path))[1], 11px, color=colours.dim)), Icon("box-arrow-up-right", size=10px, color=colours.dim))
-end
-cursor(::PartSource) = :hand
-onkey(s::PartSource, ::KeyPress{Keys.mouse_left}) = (open_part!(s.of); handled)
-onmouse(::PartSource, ::MouseMove) = handled
 
 "Show the page that `v` shows a part of, with the part's first line near the top of the window"
 open_part!(v::Transclusion) = begin
@@ -442,11 +493,13 @@ end
 
 """
 Give the keyboard to the part that `v` shows, with its caret at the start of
-the part's first line, or at `at` in the other page's lines.
+the part's first line, or at `at` in the other page's lines. A part that's
+collapsed shows all of itself instead, and the keyboard stays where it is.
 """
 enter_shown!(v::Transclusion, at=nothing) = begin
   sub = v.sub
   (sub === nothing || !isempty(v.note)) && return nothing
+  v.folded && return (fold_part!(v, false); nothing)
   b = sub.buf
   s, t = shown_span(sub)
   b.reading = false
