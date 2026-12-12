@@ -36,6 +36,7 @@
 @use "../blocks/live_view" exports...
 @use "./email_view" exports...
 @use "../blocks/csv_view" celltext
+@use "../window/showed_before" in_tab!
 
 export Picture, own_width, pictures_dir, picture_item, HTML_BLOCK_TAGS, HTML_RAW_TAGS, HTML_OPENS,
        HTML_ATTRIBUTE, HTML_LONE, HTML_CLOSES, HTML_RUNS, html_end, html_runs, html_typed,
@@ -50,18 +51,35 @@ export Picture, own_width, pictures_dir, picture_item, HTML_BLOCK_TAGS, HTML_RAW
        sound_item, sound_over, transcribing, add_recording!, new_recording, add_words!, sound_tick!,
        chart_file, file_table, istable, table_rows, chart_path, table_file, table_html
 
-"A picture that a line of the document shows"
+"""
+A picture that a line of the document shows. Two clicks on it open its file in
+the tab, as a click on a link to the file does, and the back arrow comes back.
+"""
 @def mutable struct Picture <: SemanticUI
   line::Int = 0
   key::String = ""   # of the picture, for an Image
+  path::String = ""  # of the file that holds the picture
   w::px = 0px
   h::px = 0px
+  clicked::Tuple{Float64,Float64,Float64} = (0.0, 0.0, 0.0)   # when the last click on it was, and where
 end
 
 describe(p::Picture) = Box(width(grow=grow), Alignment.Start, fillable(p, (:picture, p.key), Image(p.key, fixed(p.w), height(p.h), radius(4px))))
 cursor(::Picture) = :arrow
 onpinch(p::Picture, ev::Pinch) = pinch_open(p, ev)
-onkey(p::Picture, ev::KeyPress{Keys.mouse_left}) = click_page!(p, ev)
+onkey(p::Picture, ev::KeyPress{Keys.mouse_left}) = begin
+  e, w = editor(p), ev.window
+  x, y = num(w.mouse[1]), num(w.mouse[2])
+  at, cx, cy = p.clicked
+  p.clicked = (time(), x, y)
+  # The second of two clicks in one place, with no key held, opens the picture's file
+  if time() - at < 0.4 && hypot(x - cx, y - cy) < 4 && unmodified(e) && isfile(p.path)
+    p.clicked = (0.0, 0.0, 0.0)   # so a third click is a first one again
+    in_tab!(() -> show_path!(e, p.path), top_editor(e))
+    return handled
+  end
+  click_page!(p, ev)
+end
 
 pictures_dir() = joinpath(homedir(), "Library", "Caches", "Ladder", "pictures")
 
@@ -130,7 +148,7 @@ picture_item(e, i) = begin
   w = min(e.width, own_width(key))
   h = w * source.height / source.width
   node = node!(Picture, e, (:picture, i))
-  node.line, node.key, node.w, node.h = i, key, w, h
+  node.line, node.key, node.path, node.w, node.h = i, key, path, w, h
   own!(node!(Document, e, :document), node)
   Live(node, h + 2LIVE_GAP)
 end

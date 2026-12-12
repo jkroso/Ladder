@@ -363,3 +363,28 @@ end
   frames()
   @test view() === nothing
 end
+
+@testset "two clicks on a picture open its file in the tab, and the back arrow comes back" begin
+  K.open!(e, page)
+  frames(3)
+  p = only(n for n in values(e.nodes) if n isa K.Picture)
+  @test p.path == joinpath(dir, "shot.png")
+  r = rect(p)
+  @test r !== nothing && K.num(r.top) + K.num(r.height) < 1400
+  # One click puts the caret on the picture, and the page stays
+  click(middle(r))
+  @test e.buf.path == page
+  sleep(0.5)   # so that the next click is a first one again
+  # Two quick clicks, with no frame between them as on a real Mac, open the file
+  quick = drive(w, frames=0, moved=0)
+  quick.click(middle(r)); quick.click(middle(r)); frames(3)
+  @test e.buf.path == joinpath(dir, "shot.png") && K.image_shown(e)
+  shot("12-opened")
+  K.go_back!(e); frames(3)
+  @test e.buf.path == page
+  # Two clicks with ⌥ held show the picture's line, and open nothing
+  p = only(n for n in values(e.nodes) if n isa K.Picture)
+  sleep(0.5)
+  quick.click(middle(rect(p)), Keys.opt); quick.click(middle(rect(p)), Keys.opt); frames(3)
+  @test e.buf.path == page
+end
