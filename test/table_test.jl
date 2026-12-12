@@ -4,8 +4,10 @@
 
 @use Test: @test, @testset
 @use "../main" => K
+@use "../page/caret_span" caret_span
 @use "github.com/jkroso/MiniFB.jl" Window
 @use "github.com/jkroso/UI.jl"...
+@use "./drive" drive
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -106,4 +108,46 @@ end
       @test K.locate(e, (x, y))[1] == g.rows[r]
     end
   end
+end
+
+@testset "selecting text in a table taller than the window keeps the page still" begin
+  above = join(("Paragraph $i above the table." for i in 1:12), "\n\n")
+  rows = join(("| R$i | 1 | 0.83 USD | Vishay MB6S-E3/80 | Description of part $i, with enough words to take two lines in the table. |" for i in 1:25), "\n")
+  e, w = window(above * "\n\n| Ref | Qty | Each | Buy this | What matches |\n| --- | --- | --- | --- | --- |\n" * rows * "\n"; name="tall.md")
+  (; frames, at, press, release) = drive(w, pressed=1)
+  first_row = findfirst(startswith("| Ref |"), e.buf.lines)
+  it = K.item(e, first_row)
+  g = it.content
+  @test g isa K.Grid && it.tall > e.scroll.viewport
+  # Start scrolled to the top of the table, then drag across one cell's text
+  start_scroll = K.PAGE_TOP + it.top - 30px
+  e.scroll.offset = start_scroll
+  frames()
+  r, c = 5, 4
+  x, y = K.cell_origin(g, r, c)
+  sx = K.num(e.origin[1] + x) + 12
+  sy = K.num(e.origin[2] + it.top + y) + 8
+  press((sx, sy))
+  @test e.scroll.offset == start_scroll
+  @test e.buf.caret[1] == g.rows[r]
+  for dx in (20, 40, 60, 80)
+    at((sx + dx, sy))
+    @test e.scroll.offset == start_scroll
+    @test e.buf.caret[1] == g.rows[r] && e.buf.anchor[1] == g.rows[r]
+  end
+  release()
+  # caret_span gives the caret's line inside the cell, not the whole table
+  lo, hi = caret_span(e)
+  @test hi - lo < g.heights[r] && lo >= it.top + K.TABLE_GAP + g.row_y[r] && hi <= it.top + K.TABLE_GAP + g.row_y[r] + g.heights[r]
+  # Clicking a row near the bottom of the tall table keeps the page scrolled there instead of jumping back to the top
+  e.scroll.offset = K.PAGE_TOP + it.top + it.tall - e.scroll.viewport + 40px
+  frames()
+  scrolled = e.scroll.offset
+  @test scrolled > start_scroll + 200px
+  r2 = 22
+  x2, y2 = K.cell_origin(g, r2, c)
+  press((K.num(e.origin[1] + x2) + 12, K.num(e.origin[2] + it.top + y2) + 8))
+  release()
+  @test e.buf.caret[1] == g.rows[r2]
+  @test e.scroll.offset == scrolled
 end

@@ -506,7 +506,10 @@ reveal!(e) = begin
     x > b.across + e.width - SIDE_ROOM && (b.across = x - e.width + SIDE_ROOM)
     scroll_sideways!(e, 0px)
   end
-  scroll_into_view!(e.scroll, PAGE_TOP + top - 30px, PAGE_TOP + bottom + 40px)
+  lo, hi = PAGE_TOP + top - 30px, PAGE_TOP + bottom + 40px
+  # A span taller than the window would bounce between its top and its bottom on each reveal
+  e.scroll.viewport > 0px && (hi = min(hi, lo + e.scroll.viewport))
+  scroll_into_view!(e.scroll, lo, hi)
 end
 
 "True when a kind of folder or of file shows the page its own way, as wide as the window has room for"
