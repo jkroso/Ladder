@@ -24,6 +24,7 @@
 #     turn it. ⌃⇧ and a drag of the middle button up brings it nearer.
 #   - The wheel brings the design nearer, towards the mouse. So does a pinch.
 #     ⇧ and the wheel, or ⇧ and two fingers on the trackpad, turn it.
+#   - ⌥ and two fingers on the trackpad move the design with the fingers.
 #   - ⇧ and a click of the middle button put the point that a turn goes round
 #     where the click was. A click on nothing takes the point away, and a
 #     turn then goes round the point that the mouse is over as it starts.
@@ -75,7 +76,7 @@
 # That one is the picture alone, with no panels, and nothing changes the
 # design. A drag turns it, and with ⇧ held moves it. The middle button works
 # as it does in the editor. A pinch, or two fingers with ⌘ held, bring it
-# nearer, and two clicks show all of it again. The
+# nearer. Two fingers with ⌥ held move it, and two clicks show all of it again. The
 # hidden program ends as soon as it has given the bodies. When the file
 # changes, the design is read again.
 
@@ -4673,12 +4674,14 @@ onmouse(v::DesignView, e::MouseMove) = begin
 end
 
 # The wheel brings the design nearer, as in Fusion 360, and with ⇧ held turns it. Two fingers on the trackpad do the same:
-# Ladder can't tell them from the wheel of a mouse that scrolls smoothly.
+# Ladder can't tell them from the wheel of a mouse that scrolls smoothly. With ⌥ held, two fingers move the design: a
+# trackpad's way to move it, which leaves the wheel as it was.
 onscroll(v::DesignView, e::MouseScroll) = begin
   v.sheet && return sheet_key!(v, e)
   v.model === nothing && return
-  # In a page, the wheel and two fingers scroll the page, unless ⌘ is held
-  v.readonly && !v.fill && !((Sys.isapple() ? Keys.cmd : Keys.ctrl) in e.window.keys) && return nothing
+  moves = held_keys(e.window) == (false, false, true, false)
+  # In a page, the wheel and two fingers scroll the page, unless ⌘ or ⌥ is held
+  v.readonly && !v.fill && !moves && !((Sys.isapple() ? Keys.cmd : Keys.ctrl) in e.window.keys) && return nothing
   over = panel_at(v, e.window)
   dx, dy = num(e.delta[1]), num(e.delta[2])
   if over == :history
@@ -4690,7 +4693,10 @@ onscroll(v::DesignView, e::MouseScroll) = begin
   at = local_spot(v, e.window.mouse)
   size = (v.area[3], v.area[4])
   about = point_at(v, at)
-  if Keys.shft in e.window.keys
+  if moves
+    # As far as a page moves for the same scroll, and the same way, so the point under the mouse follows the fingers
+    v.eye = Scenes.moved(v.eye, size, (30dx, 30dy), about)
+  elseif Keys.shft in e.window.keys
     v.eye = Scenes.turned(v.eye, size, -0.4dx, 0.4dy, turns_round(v, about))
   else
     v.eye = Scenes.nearer(v.eye, size, exp(dy / (e.wheel ? 6 : 60)), about)

@@ -939,6 +939,19 @@ else
     was = v.eye
     holding(() -> (onscroll(w, Vec2{px}(px(30), px(0)), false); frame(w)), Keys.shft)
     @test v.eye.turn != was.turn && v.eye.distance == was.distance
+    # With ⌥ held two fingers move it, and the point under the mouse follows the fingers as far as a page would move
+    V.fit!(v); frame(w)
+    at(empty)
+    was = v.eye
+    p = V.point_at(v, V.local_spot(v, w.mouse))
+    shown = V.shown_at(v, p)
+    holding(() -> (onscroll(w, Vec2{px}(px(2), px(-1)), false); frame(w)), Keys.opt)
+    @test v.eye.target != was.target && (v.eye.turn, v.eye.tilt, v.eye.distance) == (was.turn, was.tilt, was.distance)
+    @test all(isapprox.(V.shown_at(v, p), shown .+ (60, -30), atol=0.5))
+    # Only with ⌥ alone: ⌥⇧ and two fingers turn it, as ⇧ does
+    was = v.eye
+    holding(() -> (onscroll(w, Vec2{px}(px(30), px(0)), false); frame(w)), Keys.opt, Keys.shft)
+    @test v.eye.turn != was.turn
     # ⇧ and a click of the middle button on a body put the point that a turn goes round there
     V.fit!(v); frame(w)
     mid = (v.area[3] / 2, v.area[4] / 2)
@@ -1610,6 +1623,14 @@ if Engines.available()
     onscroll(d, K.MouseScroll(Vec2{px}(px(0), px(-30)), w2))
     w2.keys ⊻= Keys.cmd
     @test d.eye != first_eye
+    # Two fingers with ⌥ held move the design, and the page stays where it was
+    move(mid)
+    zoomed = d.eye
+    w2.keys |= Keys.opt
+    onscroll(w2, Vec2{px}(px(0), px(-2)), false); frame(w2)
+    w2.keys ⊻= Keys.opt
+    @test d.eye.target != zoomed.target && (d.eye.turn, d.eye.tilt, d.eye.distance) == (zoomed.turn, zoomed.tilt, zoomed.distance)
+    @test K.num(rect(d).top) == K.num(r.top)
     # A drag with ⌘ held turns the design too, and the page stays: the button beside the block goes to the file
     turned = d.eye
     w2.keys |= Keys.cmd
