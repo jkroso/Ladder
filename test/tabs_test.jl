@@ -109,14 +109,17 @@ end
   close(w)
 end
 
-@testset "⌘W closes the tab and shows the one under it" begin
-  e, w, f = window("a.md", "b.md", "c.md")
-  show!(e, w, f, "b.md", "c.md", "b.md")
+@testset "⌘W closes the tab and shows the tab that you were on before it" begin
+  e, w, f = window("a.md", "b.md", "c.md", "d.md")
+  show!(e, w, f, "b.md", "c.md", "d.md", "a.md", "c.md")
+  # c.md's tab is between b.md's and d.md's, but a.md's showed before it
   key(w, Keys.w, cmd)
-  @test names(e) == ["a.md", "c.md"] && basename(e.buf.path) == "c.md"
-  # The last tab shows the one above it
+  @test names(e) == ["a.md", "b.md", "d.md"] && basename(e.buf.path) == "a.md"
+  # Then the tab that showed before a.md's, and not c.md's, which closed
   key(w, Keys.w, cmd)
-  @test names(e) == ["a.md"] && basename(e.buf.path) == "a.md"
+  @test names(e) == ["b.md", "d.md"] && basename(e.buf.path) == "d.md"
+  key(w, Keys.w, cmd)
+  @test names(e) == ["b.md"] && basename(e.buf.path) == "b.md"
   # The last tab of all shows its folder, with the folder as the active tab
   key(w, Keys.w, cmd)
   @test names(e) == [basename(f)] && e.buf.path == f && !K.nofile(e)
@@ -128,14 +131,42 @@ end
   @test !(e in K.editors)
 end
 
-@testset "⌘W on a folder's tab closes it and shows the tab above it" begin
+@testset "⌘W on a folder's tab closes it and shows the tab that you were on before it" begin
   e, w, f = window("a.md", "b.md")
   show!(e, w, f, "b.md", "a.md")
   K.open_folder!(e, f); frames(w)
   @test e.buf.path == f && names(e) == ["a.md", "b.md", basename(f)]
   @test K.tab_tree(e).focused === tab(e, basename(f))
+  # b.md's tab is above the folder's, but a.md's showed before it
   key(w, Keys.w, cmd)
-  @test basename(e.buf.path) == "b.md" && names(e) == ["a.md", "b.md"]
+  @test basename(e.buf.path) == "a.md" && names(e) == ["a.md", "b.md"]
+  close(w)
+end
+
+@testset "a tab that a click or ⌘ and a number shows is one that ⌘W comes back to" begin
+  e, w, f = window("a.md", "b.md", "c.md")
+  show!(e, w, f, "b.md", "c.md")
+  click(w, middle(rect(tab(e, "a.md"))))
+  @test basename(e.buf.path) == "a.md"
+  key(w, digit(2), cmd)
+  @test basename(e.buf.path) == "b.md"
+  key(w, Keys.w, cmd)
+  @test names(e) == ["a.md", "c.md"] && basename(e.buf.path) == "a.md"
+  close(w)
+end
+
+@testset "⌘W with no tab shown before it shows the tab under it, or the one above" begin
+  # As with the tabs that Ladder opens with, before any other tab shows
+  e, w, f = window("a.md", "b.md", "c.md")
+  show!(e, w, f, "b.md", "c.md")
+  empty!(K.state_of(e, K.TabsState).seen)
+  K.choose_tab!(e, joinpath(f, "b.md")); frames(w)
+  empty!(K.state_of(e, K.TabsState).seen)
+  key(w, Keys.w, cmd)
+  @test names(e) == ["a.md", "c.md"] && basename(e.buf.path) == "c.md"
+  empty!(K.state_of(e, K.TabsState).seen)
+  key(w, Keys.w, cmd)
+  @test names(e) == ["a.md"] && basename(e.buf.path) == "a.md"
   close(w)
 end
 

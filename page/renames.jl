@@ -344,8 +344,8 @@ const trasher = Ref{Function}(trash)
 Move the file or the folder at `path` to the Trash and take it out of the
 sidebar. A folder goes with everything in it. Changes that aren't saved are
 written to their files first, so they are in the Trash too. Their tabs close.
-If the file that was showing went, the tab under its tab shows, or with no
-other tab open, the next file in the sidebar.
+If the file that was showing went, the tab that you were on before it shows,
+as ⌘W has it, or with no other tab open, the next file in the sidebar.
 """
 trash!(e, path) = begin
   bring_all_back!(e, inside=path)   # what an agent works on behind the window goes to the Trash as it is
@@ -364,7 +364,9 @@ trash!(e, path) = begin
   inside_path(e.folder, path) && (e.folder = dirname(path))
   list_files!(e)
   if inside_path(e.buf.path, path)
-    open!(e, !isempty(ts) ? tab_path(ts[min(over + 1, end)]) : isempty(e.files) ? joinpath(e.folder, "Untitled.md") : e.files[min(at, end)])
+    before = tab_before(e)
+    open!(e, before !== nothing ? tab_path(before) : !isempty(ts) ? tab_path(ts[min(over + 1, end)]) :
+             isempty(e.files) ? joinpath(e.folder, "Untitled.md") : e.files[min(at, end)])
   else
     focus(e)
   end

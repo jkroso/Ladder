@@ -556,6 +556,7 @@ leave_page!(e, path; record=true) = begin
   from == path || keep_preview!(e)   # its tab in the list that ⌥Tab drops down shows it as it looked
   from == path || forget_ticked!(e)   # an item that was ticked in a list of what's found leaves that list
   from == path || page_leaves!(e, from)
+  from == path || tab_left!(e)   # ⌘W on the tab that shows next comes back to this one: see `tab_before`
   from == path || empty!(fills(e))                  # drop Fillables from the page that left so fill_over doesn't scan dead pages
   # A new file ends the list of files to go forward to, as a new address does in a web browser
   record && !isempty(from) && from != path && (push!(e.back, from); empty!(e.ahead))
@@ -565,8 +566,8 @@ end
 # --- closing a file ----------------------------------------------------------------------
 #
 # ⌘W closes the file that the window shows, and its tab in the sidebar. The
-# tab under it shows, or the one above when it was the last tab. ⌘W on the
-# last tab shows the folder that its file is in, as a click on that folder in
+# tab that you were on before it shows, wherever it is in the list: see
+# `tab_before`. ⌘W on the last tab shows the folder that its file is in, as a click on that folder in
 # the sidebar's trail does, but it opens no file: a blog's folder shows only
 # its list, not its Readme. ⌘W on a folder's page shows the tab that showed
 # last, and with no tabs open it closes the folder, and the window stays open
@@ -593,8 +594,8 @@ closes_to(e) = begin
 end
 
 """
-Close the file that the window shows, and its tab, and show the tab under it.
-With no other tab open, show the folder that the file is in. A page with no
+Close the file that the window shows, and its tab, and show the tab that you
+were on before it: see `tab_after_close!`. With no other tab open, show the folder that the file is in. A page with no
 such folder closes to no file. The page keeps its changes, and goes on the
 list that `go_back!` reads.
 """

@@ -32,7 +32,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        detail_view, type_brief, line_rect, declared, detail_wide, sandbox, coloured, show_method!,
        code_blocks, select_all!, add_block!, sources_tick!, from_pick_tick!, page_span, isword,
        places, run!, as_app, bar_tint, right_panel, side_part, each_selection!, nofile, scrub_tick!, scrubbing, scrub_preview, scrub_deferring, scrub_measure!, preview_shown,
-       end_companions!, eased, omni_arc, tabs, tab_at, active_tab, all_tabs, has_tab, tab_paths, clear_tabs!, close_tabs_inside!, preferred_agent!, inline_tick!, unused, is_companion, outline,
+       end_companions!, eased, omni_arc, tabs, tab_at, active_tab, all_tabs, has_tab, tab_paths, clear_tabs!, close_tabs_inside!, tab_before, preferred_agent!, inline_tick!, unused, is_companion, outline,
        companion_pane, screen_room, palette_click!, show_window!, shown_parts, window!,
        paper_window, todo_box, go_chip!, palette_chips, palette, under_palette, startup_page,
        command_focus, copied!, mark_chips, mark_preview, text_width, code_module!, page_value,
@@ -44,7 +44,7 @@ export editor, page_object, object, list_files!, go_folder!, open_folder!, show_
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
-       toggle_palette!, toggle_settings!, show_settings!, opened_from!, transclusion_item, watch_front!, whole_node, window_object,
+       toggle_palette!, toggle_settings!, show_settings!, transclusion_item, watch_front!, whole_node, window_object,
        pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, leave_pdf!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
        cut_page, video_shown, videos, unsaved_videos, close_videos!, leave_video!, video_tick!, video,
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
@@ -701,6 +701,9 @@ function clear_tabs! end
 "Close and remove every tab of the window of `e` whose local path is inside `path`"
 function close_tabs_inside! end
 
+"The open tab that showed last in the window of `e`, other than the tab `not`, or nothing"
+function tab_before end
+
 "Make the agent called `name` the one that Ladder starts for a change or a question"
 function preferred_agent! end
 
@@ -821,7 +824,7 @@ function block end
 "The methods of `f` that the palette can call when the things in `focus` are in focus, each as its arguments, in the order that they're written in."
 function callable_methods end
 
-"Close the file that the window shows, and its tab, and show the tab under it."
+"Close the file that the window shows, and its tab, and show the tab that you were on before it."
 function close_file! end
 
 "What ⌘W does: close the file that the window shows, or the window when it shows a page of the settings, or no file and no tab is open."
@@ -993,9 +996,6 @@ function toggle_settings! end
 
 "Show a page of the settings in their tab of the window, opening the tab if it isn't open."
 function show_settings! end
-
-"⌘W on the tab of the page at `path` shows the page at `from` again, as it does on the tab that ⌘T opened."
-function opened_from! end
 
 "What line `i` shows when it holds a link to a part of another page."
 function transclusion_item end

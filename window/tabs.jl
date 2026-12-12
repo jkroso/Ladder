@@ -27,7 +27,7 @@
 @use "../folders/file_changes" exports...
 
 export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
-       drop_gone_tabs!, fill_tabs!, focus_panel!, new_tab, new_tab!, own_scroll!, own_side_menu,
+       drop_gone_tabs!, fill_tabs!, focus_panel!, new_tab, new_tab!, tab_left!, own_scroll!, own_side_menu,
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
        tab_folder, tab_keys, tab_keys_shown, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
@@ -84,6 +84,7 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
 "What a window keeps of its tabs between frames"
 @def mutable struct TabsState
   open::Vector{Tab} = Tab[]                         # the tabs that are open, in the order that they opened
+  seen::Vector{Tab} = Tab[]                         # the tabs that showed and then left, the one that left last at the end: see `tab_before`
   twins::Set{String} = Set{String}()                # the names that two tabs have: see `tab_folder`
   keys_shown::Bool = false                          # the first nine tabs show their keys, like ⌘1
   checked::Float64 = 0.0                            # when the tabs whose files have gone were last closed
@@ -277,39 +278,61 @@ drop_gone_tabs!(e) = begin
 end
 
 """
+The tab of the page that the window of `e` shows is leaving it, so it goes to
+the end of the tabs that showed: see `tab_before`. A page that takes the place
+of another in the same tab leaves that tab there too.
+"""
+tab_left!(e) = begin
+  e = top_editor(e)
+  t = active_tab(e)
+  t === nothing && return e
+  seen = state_of(e, TabsState).seen
+  filter!(s -> s !== t, seen)
+  push!(seen, t)
+  e
+end
+
+"""
+The open tab that showed last, other than the tab `not`, or nothing when no
+other open tab has shown since the window opened. ⌘W shows it: see
+`tab_after_close!`.
+"""
+tab_before(e, not=nothing) = begin
+  ts = tabs(e)
+  seen = state_of(e, TabsState).seen
+  filter!(t -> any(o -> o === t, ts), seen)   # a tab that closed leaves the list
+  i = findlast(t -> t !== not, seen)
+  i === nothing ? nothing : seen[i]
+end
+
+"""
 Take the tab of the file that shows out of the tabs, and give the tab that
-shows in its place: the one that was under it, or the one above when it was
-the last. For the tab that ⌘T made, it's the tab that ⌘T was pressed on, as
-in a web browser: see `TabOpener`. On a page that has no tab, like a folder's,
-it's the tab that showed last. It's nothing when no other tab is open.
+shows in its place: the tab that you were on before it. That's the tab that
+showed last, whatever its place in the list: see `tab_before`. When no other tab
+has shown since the window opened, as with the tabs that Ladder opens with,
+it's the one that was under it, or the one above when it was the last. It's
+nothing when no other tab is open.
 """
 tab_after_close!(e) = begin
   drop_gone_tabs!(e)
   ts = tabs(e)
   target = tab_target(e.buf.path)
   i = target === nothing ? nothing : findfirst(t -> t.path == target, ts)
-  if i === nothing
-    isempty(ts) && return nothing
-    j = findlast(p -> has_tab(e, p), e.back)
-    return j === nothing ? tab_path(ts[end]) : e.back[j]
+  closed = i === nothing ? nothing : ts[i]
+  if closed !== nothing
+    deleteat!(ts, i)
+    close_tab_agent!(closed)
+    forget_preview!(e, tab_path(closed))
   end
-  closed = ts[i]
-  deleteat!(ts, i)
-  close_tab_agent!(closed)
-  forget_preview!(e, tab_path(closed))
   isempty(ts) && return nothing
-  o = state_of(e, TabOpener)
-  if o.tab === closed
-    from = o.from
-    o.tab, o.from = nothing, nothing
-    from !== nothing && has_tab(e, from) && return tab_path(from)
-  end
-  tab_path(ts[min(i, end)])
+  before = tab_before(e, closed)
+  before === nothing || return tab_path(before)
+  tab_path(ts[i === nothing ? end : min(i, end)])
 end
 
 """
 Close the tab of the file at `path`. When its file is the one that shows, the
-file closes as ⌘W closes it, and the tab under it shows.
+file closes as ⌘W closes it, and the tab that you were on before it shows.
 """
 close_tab!(e, path) = begin
   path == e.buf.path && return (close_file!(e); nothing)
@@ -330,25 +353,6 @@ end
 @def mutable struct NewTab
   open::Bool = false
   tab::Union{Nothing,Tab} = nothing
-end
-
-"The tab that ⌘T made last, with the address of the page that showed when ⌘T was pressed, which ⌘W on that tab shows again: see `tab_after_close!`"
-@def mutable struct TabOpener
-  tab::Union{Nothing,Tab} = nothing
-  from::Union{Nothing,FSPath,URI} = nothing
-end
-
-"""
-⌘W on the tab of the page at `path` shows the page at `from` again, as it does
-on the tab that ⌘T opened from that page: see `TabOpener`. ⌘, does this for the
-tab of the settings, so ⌘, again shows the page that you were on.
-"""
-opened_from!(e, path, from) = begin
-  t, f = tab_at(e, path), tab_target(from)
-  (t === nothing || f === nothing) && return e
-  o = state_of(e, TabOpener)
-  o.tab, o.from = t, f
-  e
 end
 
 "True while the window shows the new tab that ⌘T opened, with no file in it yet"
@@ -386,10 +390,7 @@ new_tab!(e) = begin
     nofile(e) || show_no_file!(e)
   else
     # The folder takes the new tab's place, as a file from the finder does: see `add_tab!`
-    from = tab_target(e.buf.path)
     open_folder!(e, folder, own=false)
-    o = state_of(e, TabOpener)
-    o.tab, o.from = tab_at(e, folder), from
   end
   open_finder!(e)
   e

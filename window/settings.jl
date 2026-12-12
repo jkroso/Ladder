@@ -57,7 +57,7 @@ issettings(e) = issettings(e.buf.path)
 
 """
 Show the settings in the window of `e`, in their tab, or close their tab while
-a page of them shows: the tab under it shows, as ⌘W has it. See `show_settings!`.
+a page of them shows: the tab that you were on before shows, as ⌘W has it. See `show_settings!`.
 """
 toggle_settings!(e) = begin
   e = top_editor(e)
@@ -70,17 +70,14 @@ Show the page of the settings at `path` in the window of `e`, in the tab of
 the settings. With no tab of them open, they get one at the bottom of the
 tabs: see `add_tab!`. Without a path, the tab shows the page of the settings
 that it had, or the main page when there's no such tab. ⌘W or ⌘, on that tab
-then shows the page that showed before: see `opened_from!`.
+then shows the tab that showed before: see `tab_before`.
 """
 show_settings!(e, path=nothing) = begin
   e = top_editor(e)
   i = findfirst(t -> issettings(tab_path(t)), tabs(e))
   path = something(path, i === nothing ? settings_page() : tab_path(tabs(e)[i]))
   from = e.buf.path
-  if path != from
-    open!(e, path)
-    issettings(from) || opened_from!(e, path, from)
-  end
+  path == from || open!(e, path)
   focus(e)
   e
 end
