@@ -732,8 +732,8 @@ end
 """
 Return in a sheet starts a row under the caret's row. At the start of the name
 or the expression, with something there or after it, the new row goes above,
-and the caret stays where it was in its row, as it does in a line of text. In a
-last row that's empty, Return ends the sheet instead.
+and the caret goes into the same cell of the new row. In a last row that's
+empty, Return ends the sheet instead.
 """
 next_row!(e) = begin
   b = e.buf
@@ -748,7 +748,7 @@ next_row!(e) = begin
   k = findfirst(c -> c.lo == col, cs)
   if b.caret == b.anchor && k !== nothing && any(c -> c.hi > c.lo, cs[k:end])
     edit!(b, (i, 0), (i, 0), " = \n")
-    b.caret = b.anchor = (i + 1, col)
+    b.caret = b.anchor = (i, sheetcells(b.lines[i])[k].lo)
     return touch!(e)
   end
   edit!(b, line_end(b, i), line_end(b, i), "\n = ")

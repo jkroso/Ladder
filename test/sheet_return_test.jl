@@ -1,5 +1,6 @@
 # Tests of Return in a row of a sheet. At the start of the row's name or its
-# expression, it puts a new row above. Anywhere else it puts one under. See
+# expression, it puts a new row above, and the caret goes into the same cell of
+# the new row. Anywhere else it puts a row under. See
 # `next_row!` in blocks/sheet_view.jl. Run them with
 # `KIP_FROZEN=1 julia -O0 --project=. test/sheet_return_test.jl`. They press
 # keys in a window that isn't on the screen.
@@ -44,7 +45,7 @@ with_row(lines, i, row) = [lines[1:i-1]; row; lines[i:end]]
     start!(LINES, i, col)
     key(Keys.enter)
     @test b.lines == with_row(LINES, i, " = ")
-    @test b.caret == b.anchor == (i + 1, col)
+    @test b.caret == b.anchor == (i, lo(" = ", c))
   end
 end
 
@@ -54,7 +55,7 @@ end
     start!(lines, 7, lo(row, c))
     key(Keys.enter)
     @test b.lines == with_row(lines, 7, " = ")
-    @test b.caret == (8, lo(row, c))
+    @test b.caret == (7, lo(" = ", c))
   end
 end
 
@@ -62,7 +63,7 @@ end
   start!(SHEET, 2, 0)
   key(Keys.enter)
   @test b.lines == with_row(SHEET, 2, " = ")
-  @test b.caret == (3, 0)
+  @test b.caret == (2, 0)
 end
 
 @testset "anywhere else, the new row goes under" begin
