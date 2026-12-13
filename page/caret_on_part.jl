@@ -88,6 +88,8 @@ page's text is at `ui`.
 ring_part(ctx, e, ui) = begin
   it = shown_pick(e)
   it === nothing && return
+  # Only draw when the part is among the items built for this frame
+  isempty(e.shown) || any(x -> x === it, view(e.layout, intersect(e.shown, eachindex(e.layout)))) || return
   across, wide = item_room(e, it)   # a part in a column of the page is as wide as the column
   top, high = num(ui.top + it.top) + 1, max(4.0, num(it.tall) - 2)
   # What a live block shows starts LIVE_GAP under the top of its room and ends LIVE_GAP over its bottom

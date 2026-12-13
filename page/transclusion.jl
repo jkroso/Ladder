@@ -452,7 +452,7 @@ under it, so that its text has room inside the line.
 ring_room(x, y, w, h) = (x - RING_OUT, y + num(PART_TAB) - num(LIVE_GAP) + 2, w + 2RING_OUT, h - num(PART_TAB) + 2num(LIVE_GAP) - 4)
 
 # While the part is selected, the marks at its corners go on the corners of that line
-pick_room(v::Transclusion, room) = isempty(v.note) ? (r = rect(v); ring_room(num(r.left), num(r.top), num(r.width), num(r.height))) : room
+pick_room(v::Transclusion, room) = isempty(v.note) && (r = rect(v)) !== nothing ? ring_room(num(r.left), num(r.top), num(r.width), num(r.height)) : room
 
 "Draw a line round a part of another page while the mouse is over it or over its buttons, while it has the keyboard, and always while it's collapsed"
 draw(ctx, size, ui::ConcreteRect, v::Transclusion) = begin

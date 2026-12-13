@@ -1131,9 +1131,10 @@ end
 pick_room(s::SoundLine, room) = begin
   p = recorder(s.path).player
   edge = p === nothing ? nothing : card_bottom(p)
-  edge === nothing && return room
+  r = rect(s)
+  (edge === nothing || r === nothing) && return room
   x, y, w, h = room
-  out = num(rect(s).top) - y
+  out = num(r.top) - y
   (x, y, w, clamp(num(edge) + out - y, 4.0, h))
 end
 

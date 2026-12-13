@@ -165,6 +165,23 @@ end
   frames()
 end
 
+@testset "scrolling a selected part off the screen doesn't crash" begin
+  tall = joinpath(dir, "tall.md")
+  write(tall, "# Tall\n\n![[costs#Prices]]\n\n" * join(["Line $k of filler text." for k in 1:100], "\n\n"))
+  K.open!(e, tall); frames()
+  i = line("![[costs#Prices]]")
+  v = part(i)
+  e.buf.caret = e.buf.anchor = (i, 0)
+  frames()
+  @test K.shown_picked(v) && rect(v) !== nothing
+  e.scroll.offset = 2000px
+  frames()
+  @test rect(v) === nothing
+  fallback = (10.0, 20.0, 300.0, 100.0)
+  @test K.pick_room(v, fallback) == fallback
+  K.go_back!(e); frames()
+end
+
 @testset "what's typed in the part changes the other page" begin
   v = part(line("![[costs#Prices]]"))
   i = cline(v, "| Paint")
