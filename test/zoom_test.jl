@@ -239,12 +239,14 @@ end
   @test m.zoom ≈ 1.3z
   onscroll(w, Vec2{px}(0px, 2px)); frames()
   @test m.zoom > 1.3z
-  # A drag turns it
+  # A drag turns it, a quarter of a degree for each px. The mouse is still for a moment before the button comes up,
+  # so the model doesn't spin on.
   turn = m.turn
   press(middle(r))
   at(middle(r) .+ (40, 0))
+  sleep(0.1)
   release()
-  @test m.turn ≈ turn + 20
+  @test m.turn ≈ turn + 10
 end
 
 @testset "a glTF model shows what it's made of" begin
