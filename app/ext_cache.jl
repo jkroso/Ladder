@@ -291,7 +291,7 @@ function ext_cache_id(dir::AbstractString, order::Vector{String}, stamp::Abstrac
                       pkgs::Vector{String}=String[], user_env::AbstractString=Kip.initial_pwd,
                       externals=nothing)
   ctx = SHA.SHA256_CTX()
-  SHA.update!(ctx, codeunits("ladext:v2:"))
+  SHA.update!(ctx, codeunits("ladext:v3:"))
   SHA.update!(ctx, codeunits(stamp)); SHA.update!(ctx, UInt8[0])
   SHA.update!(ctx, codeunits(dir)); SHA.update!(ctx, UInt8[0])
   for file in order
@@ -518,13 +518,13 @@ end
       _scan_ext_hooks!(ed_hooks, q_hooks, ast)
     catch end
     for sym in unique(ed_hooks)
-      push!(precompile_lines, "  _ED !== nothing && isdefined($mname, $(QuoteNode(sym))) && try precompile(getfield($mname, $(QuoteNode(sym))), (_ED,)) catch end")
+      push!(precompile_lines, "  _ED !== nothing && isdefined($mname, $(QuoteNode(sym))) && push!(_SEEDS, Tuple{typeof(getfield($mname, $(QuoteNode(sym)))), _ED})")
     end
     for sym in unique(q_hooks)
-      push!(precompile_lines, "  isdefined($mname, $(QuoteNode(sym))) && try precompile(getfield($mname, $(QuoteNode(sym))), ()) catch end")
+      push!(precompile_lines, "  isdefined($mname, $(QuoteNode(sym))) && push!(_SEEDS, Tuple{typeof(getfield($mname, $(QuoteNode(sym))))})")
     end
     if basename(file) in ("main.jl", "view.jl")
-      push!(precompile_lines, "  isdefined($mname, :start) && try precompile(getfield($mname, :start), (Module,)) catch end")
+      push!(precompile_lines, "  isdefined($mname, :start) && push!(_SEEDS, Tuple{typeof(getfield($mname, :start)), Module})")
     end
   end
 
@@ -533,13 +533,122 @@ end
     println(io, entry)
   end
   println(io, "]")
-  if !isempty(precompile_lines)
-    println(io, "let _ED = isdefined(_LADDER, :Editor) ? _LADDER.Editor : nothing")
-    for line in precompile_lines
-      println(io, line)
-    end
-    println(io, "end")
+  println(io, """
+let _ED = isdefined(_LADDER, :Editor) ? _LADDER.Editor : nothing,
+    _PKG = @__MODULE__,
+    _SEEDS = DataType[]
+""")
+  for line in precompile_lines
+    println(io, line)
   end
+  println(io, """
+  _in_pkg(T) = T isa DataType && (m = T.name.module; m === _PKG || parentmodule(m) === _PKG)
+  _widen(t) = try Core.Compiler.widenconst(t) catch; t end
+  _world = Base.get_world_counter()
+  _hasm(sig) = try !isempty(Base._methods_by_ftype(sig, 1, _world)) catch; false end
+  # Also seed concrete zero-capture 0-arg closures (@async / Threads.@spawn / register helpers) in each submodule
+  for (_, _mod) in _FILE_MODS
+    for _nm in names(_mod; all=true)
+      isdefined(_mod, _nm) || continue
+      _v = getfield(_mod, _nm)
+      if _v isa DataType && isconcretetype(_v) && _v <: Function && fieldcount(_v) == 0 && startswith(String(nameof(_v)), "#")
+        _sig = Tuple{_v}
+        _hasm(_sig) && push!(_SEEDS, _sig)
+      end
+    end
+  end
+  _seen = Set{DataType}()
+  _queue = DataType[]
+  _enq(sig) = (sig isa DataType && !(sig in _seen) && length(_seen) < 256 && (push!(_seen, sig); push!(_queue, sig)); nothing)
+  for _s in _SEEDS; _enq(_s); end
+  _cands(ci, a) = begin
+    if a isa Core.Argument
+      t = _widen(ci.slottypes[a.n])
+      return isconcretetype(t) ? DataType[t] : DataType[]
+    elseif a isa Core.SlotNumber
+      t = _widen(ci.slottypes[a.id])
+      return isconcretetype(t) ? DataType[t] : DataType[]
+    elseif a isa Core.SSAValue
+      t = _widen(ci.ssavaluetypes[a.id])
+      isconcretetype(t) && return DataType[t]
+      st = ci.code[a.id]
+      if st isa Core.PhiNode
+        out = DataType[]
+        for k in 1:length(st.values)
+          isassigned(st.values, k) || continue
+          v = st.values[k]
+          vt = v isa Core.SSAValue ? _widen(ci.ssavaluetypes[v.id]) :
+               v isa Core.Argument ? _widen(ci.slottypes[v.n]) :
+               v isa Core.SlotNumber ? _widen(ci.slottypes[v.id]) :
+               typeof(v)
+          isconcretetype(vt) && !(vt in out) && push!(out, vt)
+        end
+        return out
+      end
+      return DataType[]
+    elseif a isa GlobalRef
+      return isdefined(a.mod, a.name) ? DataType[typeof(getfield(a.mod, a.name))] : DataType[]
+    else
+      t = typeof(a)
+      return isconcretetype(t) ? DataType[t] : DataType[]
+    end
+  end
+  _deadline = time() + 8.0
+  _idx = 0
+  while _idx < length(_queue) && time() < _deadline
+    _idx += 1
+    _sig = _queue[_idx]
+    try
+      precompile(_sig)
+      _ft = _sig.parameters[1]
+      _in_pkg(_ft) || continue
+      _fn_name = String(nameof(_ft))
+      _is_reg = occursin("start", _fn_name) || occursin("register", _fn_name)
+      _typed = Base.code_typed_by_type(_sig)
+      (_typed === nothing || isempty(_typed)) && continue
+      _ci = _typed[1][1]
+      for (_si, _st) in enumerate(_ci.code)
+        _st isa Expr || continue
+        if _st.head === :invoke && !isempty(_st.args)
+          _mi = _st.args[1] isa Core.CodeInstance ? _st.args[1].def : _st.args[1]
+          if _mi isa Core.MethodInstance && _mi.specTypes isa DataType && !isempty(_mi.specTypes.parameters) && _in_pkg(_mi.specTypes.parameters[1])
+            _enq(_mi.specTypes)
+          end
+        elseif _st.head === :new && !isempty(_st.args)
+          _nt = _widen(_ci.ssavaluetypes[_si])
+          if _nt isa DataType && isconcretetype(_nt) && _nt <: Function && _in_pkg(_nt)
+            _hasm(Tuple{_nt}) && _enq(Tuple{_nt})
+            _is_reg && _ED !== nothing && _hasm(Tuple{_nt, _ED}) && _enq(Tuple{_nt, _ED})
+          end
+        elseif _st.head === :call && length(_st.args) >= 2
+          _cal = _st.args[1]
+          if _cal === Base.invokelatest || _cal === Core.invokelatest || (_cal isa GlobalRef && _cal.name === :invokelatest)
+            _fts = _cands(_ci, _st.args[2])
+            isempty(_fts) && continue
+            _gt = _fts[1]
+            _in_pkg(_gt) || continue
+            _arglists = Vector{DataType}[_cands(_ci, a) for a in _st.args[3:end]]
+            any(isempty, _arglists) && continue
+            _combos = Vector{DataType}[DataType[_gt]]
+            for _al in _arglists
+              _next = Vector{DataType}[]
+              for _c in _combos, _t in _al
+                length(_next) >= 4 && break
+                push!(_next, vcat(_c, _t))
+              end
+              _combos = _next
+            end
+            for _c in _combos
+              _tsig = Tuple{_c...}
+              _hasm(_tsig) && _enq(_tsig)
+            end
+          end
+        end
+      end
+    catch end
+  end
+end
+""")
   println(io, "end")
 
   src_path = joinpath(pkg_dir, "src", "$(pkg_id.name).jl")

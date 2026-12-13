@@ -1101,18 +1101,34 @@ end
     write(joinpath(modern_ext, "view.jl"), """
     @use "./host" exports...
     @use "./helper" exports...
-    modern_tick!(e) = nothing
+    struct WorkerState
+      n::Int
+    end
+    modern_work!(e, xs::Vector{WorkerState}) = sum(x -> x.n, xs; init=0)
+    function spawn_worker(w::WorkerState)
+      @async (w.n + 1)
+    end
+    modern_tick!(e) = begin
+      xs = WorkerState[WorkerState(1)]
+      Base.invokelatest(modern_work!, e, xs)
+      spawn_worker(xs[1])
+      nothing
+    end
     register!(L::Module) = (set_ladder!(L); nothing)
     function _hook_example(L)
       L.EACH_FRAME[:modern] = modern_tick!
+      L.EACH_FRAME[:modern_closure] = e -> (modern_tick!(e); nothing)
     end
-    export register!, magic_answer, modern_tick!
+    export register!, magic_answer, modern_tick!, modern_work!, WorkerState
     """)
     write(joinpath(modern_ext, "main.jl"), """
     @use "./view" exports...
     start(L::Module) = (register!(L); magic_answer())
     export start
     """)
+    # Define Editor on Main so the generated wrapper exercises _ED hook precompilation,
+    # Core.Compiler.widenconst, invokelatest following, and @async closure precompilation.
+    isdefined(Main, :Editor) || Core.eval(Main, :(struct Editor end))
     @test ext_cache_ready(modern_ext)
     g_mod = ext_graph(modern_ext)
     @test g_mod !== nothing && length(g_mod.order) == 4
@@ -1121,9 +1137,9 @@ end
     src_path = write_ext_wrapper(mod_pkg_dir, mod_id, g_mod, Main; user_env="")
     src_text = read(src_path, String)
     @test occursin("getfield(", src_text) && occursin("isa Ref", src_text)
-    @test occursin("precompile(getfield(", src_text)
+    @test occursin("precompile(_sig)", src_text)
     @test occursin(":modern_tick!", src_text)
-    @test occursin(":start), (Module,)", src_text)
+    @test occursin(":start)), Module", src_text)
     @test build_ext_cache!(cache_root, modern_ext, stamp, Main; user_env="")
     @test preload_ext_cache!(cache_root, modern_ext, stamp; user_env="")
     mod_main = Kip.require(joinpath(modern_ext, "main.jl"), modern_ext)
