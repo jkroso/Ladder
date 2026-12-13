@@ -255,7 +255,8 @@ end
 # on its right. A row without a name shows its number instead.
 #
 # The caret moves from cell to cell, as it does in a table. Tab and shift-Tab
-# go to the next and the last cell, and Return starts a row. Hold ⌥ and click
+# go to the next and the last cell, and Return starts a row: above the caret's
+# row when the caret is at the start of a cell, else under it. Hold ⌥ and click
 # the sheet to see it as lines of code.
 
 const SHEET_GAP = 8px   # above and below a sheet
@@ -728,14 +729,26 @@ vertical(e, it::Item, s::Sheet, by::Int) = begin
   (it.last + 1, colat(flow(e, it.last + 1, b.plain && !by_runs(b, it.last + 1)), 1, x))
 end
 
-"Return in a sheet starts a row under the caret's row. In a last row that's empty, it ends the sheet instead."
+"""
+Return in a sheet starts a row under the caret's row. At the start of the name
+or the expression, with something there or after it, the new row goes above,
+and the caret stays where it was in its row, as it does in a line of text. In a
+last row that's empty, Return ends the sheet instead.
+"""
 next_row!(e) = begin
   b = e.buf
-  i = b.caret[1]
+  i, col = b.caret
   s, t = sheet(b, i)
   if i == t - 1 && t - s > 2 && all(isempty, parts(b.lines[i]))
     edit!(b, line_end(b, i - 1), line_end(b, t), "\n" * b.lines[t] * "\n")
     b.caret = b.anchor = (t, 0)
+    return touch!(e)
+  end
+  cs = sheetcells(b.lines[i])
+  k = findfirst(c -> c.lo == col, cs)
+  if b.caret == b.anchor && k !== nothing && any(c -> c.hi > c.lo, cs[k:end])
+    edit!(b, (i, 0), (i, 0), " = \n")
+    b.caret = b.anchor = (i + 1, col)
     return touch!(e)
   end
   edit!(b, line_end(b, i), line_end(b, i), "\n = ")
