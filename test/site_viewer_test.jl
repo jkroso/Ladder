@@ -137,6 +137,38 @@ end
   @test !K.site_shows!(e, "https://plain.test/a") && e.buf.path == at("shop.test/items/4")
 end
 
+# A site whose viewer leaves links to your browser, as x.com's does
+@def struct SignSite <: K.AbstractDirectory end
+K.SITE_KINDS["sign.test"] = SignSite
+K.takes_links(::SignSite) = false
+const signed = String[]   # each address that the sign site's viewer was asked to show
+K.open_address!(e, d::SignSite, address; record=true, reload=false) = (push!(signed, address); true)
+
+const leaves_links = parentmodule(K.site_folder).leaves_links   # remote_page.jl's own
+
+@testset "a site whose viewer leaves links to your browser" begin
+  @test leaves_links("https://sign.test/a")
+  @test !leaves_links("https://shop.test/a") && !leaves_links("https://plain.test/a") && !leaves_links("notes.md")
+  # A link of a page of your own goes to your browser, not to the viewer
+  @test !K.link_shows!(e, "https://sign.test/a") && isempty(signed)
+  # A link of the shop still shows in the shop's viewer
+  empty!(opened)
+  @test K.link_shows!(e, "https://shop.test/items/8") && only(opened)[2] == "https://shop.test/items/8"
+  frames()
+  # A link of a page from a web server goes to your browser, and no server is asked
+  K.open!(e, at("shop.test/server/terms.md"))
+  frames()
+  empty!(outside); empty!(asked)
+  K.follow_remote!(e, "https://sign.test/b")
+  frames()
+  @test outside == ["https://sign.test/b"] && isempty(signed) && isempty(asked) && e.buf.path == at("shop.test/server/terms.md")
+  # Navigate still shows the site in its viewer
+  K.navigate!(e, "sign.test/c")
+  frames()
+  @test signed == ["https://sign.test/c"] && outside == ["https://sign.test/b"] && isempty(asked)
+end
+
 K.BROWSER_FOLDER[], K.PAGE_GETTER[], K.BROWSER[] = was_folder, was_getter, was_browser
 delete!(K.SITE_KINDS, "shop.test")
 delete!(K.SITE_KINDS, "www.shop.test")
+delete!(K.SITE_KINDS, "sign.test")

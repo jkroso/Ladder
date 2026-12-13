@@ -245,6 +245,31 @@ end
   @test !e.buf.fixed
 end
 
+# Two viewers of a site: one that shows links, and one that leaves them to your browser, as x.com's does
+@use "github.com/jkroso/Prospects.jl" @def
+@def struct ShowsLinks <: K.AbstractDirectory end
+@def struct LeavesLinks <: K.AbstractDirectory end
+const viewed = String[]   # the addresses that a site's viewer was asked to show
+K.open_address!(e, d::Union{ShowsLinks,LeavesLinks}, address; record=true, reload=false) = (push!(viewed, address); true)
+K.takes_links(::LeavesLinks) = false
+
+@testset "a click on a card of a site with a viewer of its own" begin
+  was_folder = K.BROWSER_FOLDER[]
+  K.BROWSER_FOLDER[] = joinpath(dir, "web")
+  gone = lines()[3]
+  empty!(opened)
+  # A viewer that shows links shows the card's address, and the browser gets nothing
+  K.SITE_KINDS["gone.example.com"] = ShowsLinks
+  click(card(gone), Keys.cmd)
+  @test viewed == [GONE] && isempty(opened)
+  # A viewer that leaves links to your browser isn't asked
+  K.SITE_KINDS["gone.example.com"] = LeavesLinks
+  click(card(gone), Keys.cmd)
+  @test viewed == [GONE] && opened == [GONE]
+  delete!(K.SITE_KINDS, "gone.example.com")
+  K.BROWSER_FOLDER[] = was_folder
+end
+
 @testset "the page as HTML and the page on paper" begin
   made = K.page_html(e)
   @test occursin("<a class=\"card\" href=\"$PAINT\"><span class=\"card-words\"><strong>White paint &amp; primer, 4 L</strong>", made)

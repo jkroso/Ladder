@@ -661,9 +661,9 @@ In a page of your own, a click on a link to an address that ends in `.md` shows 
 
 ### A site with a viewer of its own
 
-A site can show in Ladder its own way, as a folder of films shows as posters. Its folder in the browser folder, like `~/web/x.com`, gets a kind, as any folder can: from code on the startup page, or from a `.ladder` page that you put in the folder. The kind then shows each address of the site, wherever the address comes from: a link, a link card, Navigate, or a favourite site. A site with no such kind shows as before.
+A site can show in Ladder its own way, as a folder of films shows as posters. Its folder in the browser folder, like `~/web/x.com`, gets a kind, as any folder can: from code on the startup page, or from a `.ladder` page that you put in the folder. The kind then shows each address of the site, wherever the address comes from: a link, a link card, Navigate, or a favourite site. A site with no such kind shows as before. A kind can leave links to your browser. Then a link or a link card opens the site there, and Navigate and a favourite site still show it in Ladder.
 
-X.lad is such a viewer, for x.com. It shows your timeline, a post with its replies, and a person's page, and it likes, reposts and replies. To add it, run Install Extension and choose X.lad: see [Extensions](#extensions).
+X.lad is such a viewer, for x.com. It shows your timeline, a post with its replies, and a person's page, and it likes, reposts and replies. A link to x.com in one of your pages opens in your browser. To add it, run Install Extension and choose X.lad: see [Extensions](#extensions).
 
 Some sites give their pages only to a browser that's signed in. A viewer for one opens the site's real page in WebKit, in a window that's never on the screen, and reads what the site sends that page. You sign in once, in a window of the site's own sign-in page, and WebKit keeps the sign-in in a store that only that viewer uses. Ladder's `hiddenpage.jl` has the functions, and "a site with a viewer of its own" in `remote_page.jl` says how to write a kind.
 

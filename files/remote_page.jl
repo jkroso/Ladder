@@ -33,7 +33,7 @@ export COPY_ADDRESSES, COPY_MARK, GOT_MARK, PAGE_WAIT, PageAsked, PageAsking, RE
        ask_reload!, fingerprint, forget_view_copies!, got_mark, land_page!, mark_copy!, mark_file!,
        navigate!, navigate_place, open_in_browser!, place_label, reads_here, reload_html!, reload_page!,
        reload_panel, remote_tick!, saved_page, show_page!, take_page!, typed_path, unsay_getting!,
-       web_buffer, open_address!, site_folder, ReloadAsk
+       web_buffer, open_address!, site_folder, takes_links, ReloadAsk
 
 # --- a page from a web server ----------------------------------------------------------------
 #
@@ -267,7 +267,9 @@ end
 # The kind then shows the site its own way, as a kind shows a folder of films
 # as posters. Ladder asks the kind before it asks the site's server, wherever
 # an address of the site comes from: a link, a link card, Navigate, a
-# favourite site, Reload Page.
+# favourite site, Reload Page. A kind can leave links to your browser, with
+# `takes_links`: then a link opens the site there, and the rest still show it
+# in the viewer.
 #
 #     Ladder.SITE_KINDS["x.com"] = XDirectory
 #     Ladder.open_address!(e, d::XDirectory, address; record=true, reload=false) = begin
@@ -329,6 +331,24 @@ site_shows!(e, address::AbstractString; record=true, reload=false) = begin
   # A kind that a folder's page gave is newer than the click that asks
   Base.invokelatest(open_address!, e, d, String(address); record, reload) === true
 end
+
+"""
+True when a link to the site whose folder of the browser folder is `d` shows
+in the site's viewer. A kind of folder has a method of this that says false
+to leave links to your browser, as x.com's does. Then a link in a page, a
+link card, or a link of a page from a web server opens the site in your
+browser. Navigate, a favourite site and the viewer's own links still show
+the site in its viewer.
+"""
+takes_links(d) = true
+
+"True when `address` is of a site whose viewer leaves links to your browser: see `takes_links`"
+leaves_links(address::AbstractString) = begin
+  d = site_folder(address)
+  d !== nothing && !Base.invokelatest(takes_links, d)
+end
+
+link_shows!(e, url::AbstractString) = !leaves_links(url) && site_shows!(e, url)
 
 "A page that the window of `e` has asked a web server for"
 mutable struct PageAsked
@@ -578,6 +598,7 @@ follow_remote!(e, url) = begin
     isempty(heading) || go_heading!(e, e.buf.path, heading)   # the page's file, which shows
     return e
   end
+  leaves_links(to) && return (BROWSER[](to); e)   # the site's viewer leaves links to your browser
   get_page!(e, to, else_browser=true)
 end
 

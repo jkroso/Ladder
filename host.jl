@@ -26,7 +26,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, page_busy, se
        isfilterable, filter_file, filter_write!, key_panel, server_said, keep_key, toggle_source!,
        tick_item!, block_end, type!, web_browser, sum_name, follows, given_and_sums, follow_remote!,
        run_place, value_text, usual_module, own_units, remote_src, finding, todo_at, link_on,
-       close_find!, took, keep_got!, get_page!, site_shows!, browser_path, page_online,
+       close_find!, took, keep_got!, get_page!, site_shows!, link_shows!, browser_path, page_online,
        changed_here, fetched, email_head!, email_shows, ismouse, file_menu!, page_html, new_page!,
        build_editor, news_look, web_page_kind, rename!, renaming, copy_text!, renamer, right_w, side_inner, side_band,
        lens_shapes, theirs, right_opened, in_focus, right_view, commit_talk, ask_talk!, page_module,
@@ -518,6 +518,9 @@ function get_page! end
 
 "Show the page at `address` in the window of `e` as the viewer of its site shows it: true when the site has a viewer, and it showed the page"
 function site_shows! end
+
+"Show the link `url` in the window of `e` as the viewer of its site shows it: true when the site has a viewer that takes links, and it showed the page"
+function link_shows! end
 
 "The file of the browser folder that keeps what's at `address`, or nothing when no file can, as for a name that starts with a dot"
 function browser_path end
