@@ -20,7 +20,7 @@
 export NO_GIVERS, block_givers!, block_names_ver, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
        inline_given!, inline_given_version, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
        value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any, want!, wanted!,
-       find_page_given, set_page_given!
+       find_page_given, set_page_given!, code_given
 
 # --- where the value of a name comes from ---------------------------------------------------------------
 #
@@ -551,7 +551,7 @@ sheet_given(e, upto::Int) = begin
   ver = block_names_ver(e)
   slot = (:sheet_given, b.path, upto)
   hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == (b.version, sums_run[], ver) && return hit[2]
+  hit isa Tuple && hit[1] == (b.version, sums_run[], ver, CODE_RUNS[]) && return hit[2]
   values = get(e.nodes, (:sum_values, b.path), nothing)
   out = Tuple{String,Any}[given...]
   if values !== nothing
@@ -561,9 +561,30 @@ sheet_given(e, upto::Int) = begin
       out[k] = (given[k][1], Given(values[(code, n)]))
     end
   end
-  e.flows[slot] = ((b.version, sums_run[], ver), out)
+  # What the page's `julia` code made comes first, so that a sum or a row over the sheet with the same name takes the name
+  out = Tuple{String,Any}[code_given(e, made_workspace(e))..., out...]
+  e.flows[slot] = ((b.version, sums_run[], ver, CODE_RUNS[]), out)
   out
 end
+
+"""
+The names that the page's `julia` code made, each with its value in the
+page's module `m` as a `Given`: what a sheet has from that code, as a sum in a
+line of text has it. A block's names are there once ⌘Return has run it. A
+name in `apart` is left out, as is a macro, which a sheet can't use.
+"""
+code_given(e, m::Module, apart=()) = begin
+  out = Tuple{String,Any}[]
+  seen = Set{Symbol}()
+  for x in page_bounds(e)
+    s = Symbol(x.name)
+    (x.span === nothing && !startswith(x.name, '@') && !(s in seen) && !(s in apart)) || continue
+    push!(seen, s)
+    Base.invokelatest(isdefined, m, s) && push!(out, (x.name, Given(Base.invokelatest(getglobal, m, s))))
+  end
+  out
+end
+code_given(e, ::Nothing, apart=()) = Tuple{String,Any}[]
 
 """
 Keep what the `n`th sum `code` of the page came to, when it gives a name and

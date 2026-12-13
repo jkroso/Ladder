@@ -235,6 +235,48 @@ end
   TAKES[] = String[]
 end
 
+@testset "a sheet can use the names that the page's `julia` code made, once ⌘Return ran it" begin
+  path = page("code.md", """
+  # Code
+
+  ```julia
+  w = 3
+  twice(x) = 2x
+  ```
+
+  ```sheet
+  V = twice(w) + 1
+  ```
+  """)
+  e = K.build_editor(path)
+  win = Window(e, size=(1000px, 500px))
+  (; frames) = drive(win)
+  @test settle(e, frames)
+  "What the window shows for the sheet's row"
+  row() = (frames(1); K.block_layout(K.SheetBlock, e, "sheet", 8, 1)[2].results[1])
+  @test row().failed   # the code hasn't run, so there's no `w`
+  was = get(e.nodes, (:sheet_run, e.buf.path, 1), nothing)
+  K.outcome!(e, 4:5)
+  t = time()
+  while time() - t < 60 && get(e.nodes, (:sheet_run, e.buf.path, 1), nothing) === was
+    frames(1)
+    sleep(0.01)
+  end
+  @test settle(e, frames)
+  @test row().text == "7"
+  # What the page's values say, as a chart or a check reads them, has the names too. It's worked out in the background.
+  value(name) = begin
+    t = time()
+    while time() - t < 60
+      v = get(K.page_values(e)[1], name, nothing)
+      v === nothing || return v
+      frames(1)
+      sleep(0.01)
+    end
+  end
+  @test value("v") == 7
+end
+
 @testset "a name whose sum went goes from the module, and the sum that used it shows its error" begin
   path = page("gone.md", """
   # Gone

@@ -38,7 +38,7 @@
 @use "../base" exports...
 @use "../blocks/live_view" present_inline problems
 @use "./run_code" workspace made_workspace
-@use "./givers" forget! forget_gone! name_givers uses_any block_names_ver
+@use "./givers" forget! forget_gone! name_givers uses_any block_names_ver code_given
 
 export PageRun, page_run, page_tick!, page_steps, wait_page!
 
@@ -455,7 +455,9 @@ send_steps!(e, run::PageRun) = begin
   isempty(path) || (PAGE_WINDOWS[page_key(path)] = e)
   dir = isdir(docdir(e)) ? docdir(e) : working_dir()
   run_path = isempty(path) ? joinpath(e.folder, "untitled.md") : path
-  given = Tuple{String,Any}[g for k in 1:min(length(run.given), run.done) for g in run.given[k]]
+  # The sheets have what the page's `julia` code made, before what the steps over them gave: see `code_given`.
+  # A name that the run gave is the run's, and no batch runs now, so `run.ours` is the main thread's to read.
+  given = Tuple{String,Any}[code_given(e, m, run.ours)..., (g for k in 1:min(length(run.given), run.done) for g in run.given[k])...]
   came = Channel{Any}(Inf)
   cut = Threads.Atomic{Int}(typemax(Int))
   first_run = run.done == 0
