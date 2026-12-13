@@ -668,9 +668,10 @@ gave values to before and gives none to now. `before` is what this gave for
 the page last time, or nothing when the window first shows the page: then
 it's what any window last saw of the page, so a part that went while no
 window showed the page counts too. Each name that went is taken out of the
-page's module: see `forget!`.
+page's module: see `forget!`. With `now` false, they stay in it: a page that
+runs from the top down takes them out in its run, which has the module.
 """
-forget_gone!(e, before) = begin
+forget_gone!(e, before; now::Bool=true) = begin
   gave = Set{Symbol}(Symbol(n) for n in keys(name_givers(e)))
   path = e.buf.path
   foreign(path) && return (gave, Set{Symbol}())
@@ -681,6 +682,7 @@ forget_gone!(e, before) = begin
   end
   before === nothing && return (gave, Set{Symbol}())
   gone = setdiff(before, gave)
+  now || return (gave, gone)
   # A page whose code hasn't run yet has no module, and nothing to take out of it. The module isn't made for this.
   m = made_workspace(e)
   if m !== nothing

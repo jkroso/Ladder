@@ -8,6 +8,7 @@
 @use "../editor_type" hosted
 @use "../folder_page" on_screen
 @use "../buffer" RUN_WAIT
+@use "../host" page_busy settle_page!
 
 export CALC_ASYNC, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, calcs_run, wait_calcs!, safe_same
 
@@ -67,8 +68,8 @@ end
 "True while `slot` has a background calculation running or queued."
 calc_busy(slot::CalcSlot) = lock(slot.lock) do; slot.running || slot.dirty end
 
-"True while a calculation of the page of `e` runs on a worker thread, or waits to run"
-calcs_run(e) = (slots = get(e.nodes, :calc_slots, nothing); slots !== nothing && any(calc_busy, slots))
+"True while a calculation of the page of `e` runs on a worker thread, or waits to run, or the page's run still has steps to run: see code/page_run.jl"
+calcs_run(e) = page_busy(e) || (slots = get(e.nodes, :calc_slots, nothing); slots !== nothing && any(calc_busy, slots))
 
 """
 Run `run_fn()` for `key` on `slot`.
@@ -154,6 +155,10 @@ end
 
 "Wait until all background calculations registered on editor `e` have finished (for tests)."
 wait_calcs!(e; timeout::Real=10.0) = begin
+  # The page's run goes first: what the old background jobs work out can use what it gives
+  started = time()
+  settle_page!(e; timeout) || return false
+  timeout -= time() - started
   slots = get(e.nodes, :calc_slots, nothing)
   slots === nothing && return true
   deadline = time() + timeout

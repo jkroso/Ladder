@@ -347,7 +347,8 @@ view_content(v::ViewBlock, e) = begin
     s
   end
   # A SolidCraft design takes the page's numbers whose names its parameters have. It has them before it opens.
-  lowercase(splitext(path)[2]) in DESIGNS && Designs.give!(design(l, path), design_sums(e, path))
+  # The page's run gives it them when the page runs from the top down: see code/page_run.jl
+  lowercase(splitext(path)[2]) in DESIGNS && !page_runs(e) && Designs.give!(design(l, path), design_sums(e, path))
   content = try
     peek(l, path, lowercase(splitext(path)[2]), words -> (about *= "  ·  " * words))
   catch
@@ -855,6 +856,74 @@ block_names(::Type{ViewBlock}, e, lines, n::Int) = begin
   got = view_design_props(e, n)
   got === nothing && return Tuple{String,String}[]
   design_names(got[1], got[2])
+end
+
+# --- a design in the page's run -------------------------------------------------------------
+#
+# A page runs from the top down: see code/page_run.jl. A `view` block of a
+# SolidCraft design is a step of that run. It takes the numbers of the page
+# over it, by the names of its parameters, and SolidCraft makes the design
+# again with them. The steps under it that use its mass or its size wait until
+# SolidCraft has measured the new design. The window doesn't have to draw the
+# block for that: the run lets the design go on while it's out of sight.
+
+"The path of the file that the `n`th `view` block of the page `e` shows. It's read from the block's lines when the window hasn't made the block yet."
+view_path(e, n::Int) = begin
+  v = get(e.nodes, (:block, VIEW_BLOCK, e.buf.path, n), nothing)
+  v isa ViewBlock && return v.held ? "" : v.target
+  span = block_lines(e.buf, VIEW_BLOCK, n)
+  span === nothing && return ""
+  try view_target(e, view_parts(e.buf.lines[span[1]+1:span[2]-1])[1]) catch; "" end
+end
+
+"True when the `n`th `view` block of `e` shows a SolidCraft design"
+shows_design(e, n::Int) = lowercase(splitext(view_path(e, n))[2]) in DESIGNS
+
+block_takes(::Type{ViewBlock}, e, n::Int) = begin
+  got = view_design(e, n)
+  got === nothing && return String[]
+  unique!(String[x for p in Designs.file_params(got[2]) for x in (p.name, lowercase(p.name))])
+end
+
+block_take!(::Type{ViewBlock}, e, n::Int, values) = begin
+  got = view_design(e, n)
+  got === nothing || Designs.give!(got[2], Dict{String,Any}(values))
+  nothing
+end
+
+block_follow!(::Type{ViewBlock}, e, n::Int) = begin
+  got = view_design(e, n)
+  got === nothing && return nothing
+  dv = got[2]
+  m = Designs.follow!(dv)
+  m === nothing || Designs.Designs.tick!(m)
+  nothing
+end
+
+block_waits(::Type{ViewBlock}, e, n::Int) = begin
+  shows_design(e, n) || return false
+  # A design file that isn't there gives the page nothing, so nothing waits for it
+  isfile(view_path(e, n)) || return false
+  got = view_design(e, n)
+  # Until the window has laid the block out once, it has no design to ask
+  got === nothing && return true
+  dv = got[2]
+  m = dv.model
+  m === nothing && return true
+  # A design that SolidCraft can't make gives the page nothing, and nothing waits for it
+  isempty(m.problem) || return false
+  haskey(dv.parts, :next) && return true
+  Designs.Designs.busy(m) && return true
+  isempty(m.doc) && return true
+  isfile(dv.path) && mtime(dv.path) != m.read && return true
+  get(dv.parts, :given, Designs.NO_CHANGES) != Designs.from_page(dv)
+end
+
+block_will_give(::Type{ViewBlock}, e, n::Int) = begin
+  shows_design(e, n) || return nothing
+  path = view_path(e, n)
+  stem = ident(splitext(basename(path))[1])
+  isempty(stem) ? String[] : String[stem; [ident(x) for x in design_gives(path)]]
 end
 
 BLOCKS[VIEW_BLOCK] = ViewBlock

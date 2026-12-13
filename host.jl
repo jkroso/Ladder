@@ -8,7 +8,8 @@
 #     go_folder!(e, "/Users/sam")    # list that folder in the sidebar
 #     open_folder!(e, "/Users/sam")  # show it in the page
 
-export editor, page_object, object, list_files!, go_folder!, open_folder!, show_path!, free_path,
+export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, page_busy, settle_page!,
+       editor, page_object, object, list_files!, go_folder!, open_folder!, show_path!, free_path,
        folder_kind, page_top, file_act!, several_act!, show_in_finder, above_page, under_bar, page_crumb,
        bar_corner, touch!, show_line!, page_day, save_settings!, rerun!, page_room, page_tables,
        layout!, command_of, click_page!, text_object, say_result!, say_failure!, lowered, rewrap!, loaded_module,
@@ -440,6 +441,30 @@ function type! end
 
 "The Browser of the `view` block `v`, for an HTML file or a page of the web"
 function web_browser end
+
+# A page runs its sums, sheets and blocks from the top down, in the background: see code/page_run.jl.
+# These have their methods there, for the window's editor. Anything else runs its sums as its lines are laid out.
+
+"True when the page of `e` runs its sums, sheets and blocks in the background, from the top down"
+page_runs(e) = false
+
+"What the page's run has for the `n`th sum `code` of the page of `e`: what the sum shows, and true while a newer value is on its way"
+function run_shown end
+
+"What the page's run worked out for the `n`th sheet of the page of `e`, whose rows are `texts`: the results, and true when they're for these rows and up to date. Nothing when it has none."
+function run_sheet end
+
+"True when the `n`th sheet of the page of `e` shows the results that it had, while the page's run works it out again"
+sheet_waits(e, n::Int) = false
+
+"Run again each step of the page of `e` under line `line`, as after code on the lines over it ran"
+rerun_below!(e, line::Int) = nothing
+
+"True while the page of `e` still has steps to run"
+page_busy(e) = false
+
+"Run the page of `e` until it has nothing more to run, as a test does. False when it's still running after `timeout` seconds."
+settle_page!(e; timeout::Real=20) = true
 
 "The name that the code of a sum gives, like `:farm` for `farm = 2GW`, or nothing"
 function sum_name end

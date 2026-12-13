@@ -201,6 +201,8 @@ checked!(v::CheckView) = begin
   cs = checks(v.lines)
   key = (cs, CODE_RUNS[], e.buf.path, pvals)
   same_check_key(v.ran, key) && return v
+  # While the page's run still has steps to run, the checks wait, so none fails only for a value that's on its way: see code/page_run.jl
+  page_busy(e) && return v
   path = isempty(e.buf.path) ? joinpath(e.folder, "untitled.md") : e.buf.path
   if !async_calc(e) || in_browser(path)
     v.results = Checked[check_line(e, code; page_vals=pvals, code_syms=csyms) for code in cs]

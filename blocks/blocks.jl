@@ -25,7 +25,7 @@
 
 export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, block_make, block_insert,
        block_is_code, block_julia, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
-       block_names, block_names_version, block_names_whole, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
+       block_names, block_names_version, block_names_whole, block_waits, block_follow!, block_takes, block_take!, block_will_give, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_close!, evict_blocks!, close_blocks!,
        block_part!, part!, BlockButton, PlanButton, block_button!, CornerButton, corner_button!, corner_buttons, corner_room, block_look, block_bar, block_note,
@@ -148,6 +148,25 @@ block_names_version(T, e, n::Int) = UInt(0)
 
 "True when a block of type `T` gives its dynamic values to sheets above it as well as below it (like a 3D design's measured mass)"
 block_names_whole(T) = false
+
+# A page runs from the top down: see code/page_run.jl. A block that takes long to
+# make what it gives the page, like a SolidCraft design or a 3D print's slice,
+# says so with these. The steps under it that use what it gives wait for it.
+
+"True while the `n`th block of type `T` on the page `e` still works on what it gives the page"
+block_waits(T, e, n::Int) = false
+
+"Let the `n`th block of type `T` on `e` go on with its work while the window doesn't draw it"
+block_follow!(T, e, n::Int) = nothing
+
+"The names of the page, as Julia knows them, that the `n`th block of type `T` on `e` takes, like a design's parameters"
+block_takes(T, e, n::Int) = String[]
+
+"Give the `n`th block of type `T` on `e` the values that the page has over it, by their names, in SI units"
+block_take!(T, e, n::Int, values) = nothing
+
+"The names, as Julia knows them, that the `n`th block of type `T` on `e` gives once it's done, or nothing when they're the ones that `block_names` gives now"
+block_will_give(T, e, n::Int) = nothing
 
 "Map places contributed by a block of type `T`"
 block_places(T, lines) = @NamedTuple{name::String, place::String, line::Int}[]

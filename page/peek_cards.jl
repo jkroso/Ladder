@@ -24,6 +24,7 @@
 @use "../agent/ask" exports...
 @use "./drag_number" exports...
 @use "../code/givers" exports...
+@use "../code/page_run" exports...
 @use "./page_mouse" exports...
 @use "../code/code_thing" code_place settled_line
 
@@ -543,6 +544,8 @@ inline_tick!(e) = begin
   b = e.buf
   b.view == :markdown || return e
   scrub_deferring(e) && return e
+  # A page in a window on the screen runs from the top down, in the background: see code/page_run.jl
+  page_runs(e) && return page_tick!(e)
   wanted!(e)
   ver = block_names_ver(e)
   ig_ver = inline_given_version(e)

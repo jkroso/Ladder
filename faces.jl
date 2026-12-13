@@ -19,7 +19,7 @@
 @use "./blocks/math" => Maths
 @use Colors: RGBA
 @use "./folder_page" own! node! unmodified
-@use "./host" scrub_preview preview_shown
+@use "./host" scrub_preview preview_shown page_runs run_shown
 @use "./look" exports...
 @use "./flow" exports...
 @use "./buffer" exports...
@@ -525,6 +525,8 @@ true if that text says what went wrong.
 """
 made(e, code::String, n::Int) = begin
   foreign(e.buf.path) && return (code, false)   # a page from a web server runs no code, and nor does an email, so the code itself shows
+  # A page that runs from the top down has what its run gave: see code/page_run.jl
+  page_runs(e) && return run_shown(e, code, n)[1]
   key = (:inline, e.buf.path, code, n)
   get!(e.nodes, key) do
     sums_run[] += 1
@@ -557,6 +559,8 @@ inline(e, i::Int, s::Span, base::Face) = begin
   end
   k = ordinal(e, i, s)
   out = made(e, s.text, k)
+  # A sum that waits for its new value shows the one that it had, in grey: see code/page_run.jl
+  page_runs(e) && run_shown(e, s.text, k)[2] && (base = Face(base, color=colours.dim))
   n = length(s.text)
   out isa Tuple || return piece(s.text, s.col, base, atomic=true, n=n, node=fit(e, out))
   text, failed = out

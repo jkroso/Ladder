@@ -728,6 +728,8 @@ run_tick!(e) = begin
     list = get(e.nodes, run.key, nothing)
     list === nothing || Base.filter!(o -> o.since == 0 || !any(p -> p === o, run.outcomes), list)
     Base.filter!(r -> r !== run, runs)
+    # The steps of the page under the code that ran run again, as they may use what it gave: see code/page_run.jl
+    isempty(run.outcomes) || rerun_below!(e, minimum(o -> o.first, run.outcomes))
     run.after === nothing || run.after(e, run.failed == 0 ? nothing : run.outcomes[run.failed])
   end
   isempty(runs) || redraw_in!(e, SPIN_FRAME)

@@ -400,8 +400,15 @@ sheetgrid(e, from::Int, to::Int, room=e.width, n::Int=0) = begin
   if sheet === nothing
     rows = collect(from+1:to-1)
     slot_key = n > 0 ? n : from
-    results, ready = sheet_results(e, slot_key, texts, given, at)
-    ends, ends_ready = at === nothing ? (results, ready) : sheet_results(e, (:ends, slot_key), texts, given, nothing)
+    # A page that runs from the top down works out its sheets in that run: see code/page_run.jl
+    ran = page_runs(e) && n > 0 ? something(run_sheet(e, n, texts), (fill(NONE, length(texts)), false)) : nothing
+    if ran === nothing
+      results, ready = sheet_results(e, slot_key, texts, given, at)
+      ends, ends_ready = at === nothing ? (results, ready) : sheet_results(e, (:ends, slot_key), texts, given, nothing)
+    else
+      ends, ends_ready = ran
+      results, ready = at === nothing ? ran : sheet_results(e, slot_key, texts, given, at)
+    end
     fresh = ready && ends_ready
     if !fresh
       pend = get(e.flows, (:sheet_pending, slot_key), nothing)
@@ -527,6 +534,8 @@ describe(e::Editor, it::Item, s::Sheet) = begin
   bare(f) = isempty(f.lines[1].segs)
   hint(text) = Row(height(lh), Text(text, size=s.size, family=SHEET_FONT, subfamily=SHEET_WEIGHT, color=colours.faint, wrap=WrapMode.none))
   ink = Face(SHEET_FONT, SHEET_WEIGHT, s.size, colours.ink, false)
+  # While the page's run works the sheet out again, its results are the ones it had, in grey: see code/page_run.jl
+  grey = page_runs(e) && sheet_waits(e, block_place(b, SHEET, it.first))
   # The chip that shows what row `r` comes to, `w` wide
   result(r, w) = begin
     res = s.results[r]
@@ -536,7 +545,7 @@ describe(e::Editor, it::Item, s::Sheet) = begin
         (res.solved ? (border(1px, :solid, colours.accent),) : ())...,
       # Menlo's raised signs sit lower than Source Code Pro's raised digits, so they go up a little
       [Box(padding(0px, 0px, f.family == SHEET_FONT ? 0px : s.size * RAISE, 0px),
-         Text(t, size=s.size, family=f.family, subfamily=f.style, color=res.solved ? colours.accent : colours.ink, wrap=WrapMode.none))
+         Text(t, size=s.size, family=f.family, subfamily=f.style, color=grey ? colours.dim : res.solved ? colours.accent : colours.ink, wrap=WrapMode.none))
        for (t, f) in runs(res.text, ink)]...)
   end
   rows = map(1:n) do r
