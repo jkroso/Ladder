@@ -395,13 +395,16 @@ sheetgrid(e, from::Int, to::Int, room=e.width, n::Int=0) = begin
   lines_slice = b.lines[from+1:to-1]
   texts = [parts(l) for l in lines_slice]
   at = sheet_case(e, texts, given)
-  cache_key = (:sheet, from, lines_slice, caret, given, at, room)
+  # A page that runs from the top down works out its sheets in that run: see code/page_run.jl. What the run gave is
+  # in the key, as it can change while the lines and the names over them stay the same: a design over the sheet that
+  # takes a number from under it runs after the sheet, and in its place again when the page no longer gives it that number
+  got = page_runs(e) && n > 0 ? run_sheet(e, n, texts) : nothing
+  cache_key = (:sheet, from, lines_slice, caret, given, at, room, got === nothing ? nothing : got[1])
   sheet = get(e.flows, cache_key, nothing)
   if sheet === nothing
     rows = collect(from+1:to-1)
     slot_key = n > 0 ? n : from
-    # A page that runs from the top down works out its sheets in that run: see code/page_run.jl
-    ran = page_runs(e) && n > 0 ? something(run_sheet(e, n, texts), (fill(NONE, length(texts)), false)) : nothing
+    ran = page_runs(e) && n > 0 ? something(got, (fill(NONE, length(texts)), false)) : nothing
     if ran === nothing
       results, ready = sheet_results(e, slot_key, texts, given, at)
       ends, ends_ready = at === nothing ? (results, ready) : sheet_results(e, (:ends, slot_key), texts, given, nothing)

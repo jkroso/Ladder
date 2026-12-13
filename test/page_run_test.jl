@@ -204,6 +204,37 @@ end
   @test !went_wrong(e, "t = w * time_ns()")
 end
 
+@testset "a sheet shows what the run gives it again, while its lines and the names over it stay the same" begin
+  READY[] = true
+  TAKES[] = ["below"]
+  path = page("moved.md", """
+  # Moved
+
+  ```slowgive
+  ```
+
+  ```sheet
+  V = slow + 1
+  ```
+
+  Then !`below = 7mm`.
+  """)
+  e = K.build_editor(path)
+  w = Window(e, size=(1000px, 500px))
+  (; frames) = drive(w)
+  @test settle(e, frames)
+  "What the window shows for the sheet's row"
+  row() = (frames(1); K.block_layout(K.SheetBlock, e, "sheet", 6, 1)[2].results[1])
+  # The block takes `below`, so it runs after that sum, and the sheet over it has no `slow`
+  @test row().failed
+  # With no `below`, the block runs in its place, over the sheet
+  reline!(e, 10, "Then !`other = 7mm`.")
+  @test settle(e, frames)
+  @test !row().failed
+  @test row().text == "43"
+  TAKES[] = String[]
+end
+
 @testset "a name whose sum went goes from the module, and the sum that used it shows its error" begin
   path = page("gone.md", """
   # Gone
