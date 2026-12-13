@@ -66,6 +66,7 @@
 @use "./view_block" exports...
 @use "../code/julia_levels" julia_part
 @use "../code/levels_view" BLOCK_LEVELS page_block
+@use "../window/showed_before" in_tab!
 
 export RESULT, ResultBlock, RESULT_WAIT, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
        made_name, used_names, ends_lasting, result_module, result_run, followers, forget_followers!, glb_bytes, finish!, result!,
@@ -500,8 +501,8 @@ end
 # The block's button stands for what it shows, so a model or a diagram in it has no button of its own
 own_button(::ResultBlock) = true
 
-"Show the file of the `result` block `v` in the window, as a click on a link to it does. ⌘⌥← comes back."
-go_view!(v::ResultBlock) = (isfile(v.file) && show_path!(top_editor(editor(v)), v.file); handled)
+"Show the file of the `result` block `v` in the window, as a click on a link to it does: in the page's tab. ⌘⌥← comes back."
+go_view!(v::ResultBlock) = (e = top_editor(editor(v)); isfile(v.file) && in_tab!(() -> show_path!(e, v.file), e); handled)
 
 cursor(::ResultBlock) = :arrow
 

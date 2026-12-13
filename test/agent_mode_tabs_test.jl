@@ -423,6 +423,59 @@ try
     @test until(() -> !K.running(sNT2))
     @test K.running(sNT)
   end
+
+  @testset "A view block's button in agent mode shows its file in the tab, and the agent stays beside it" begin
+    kappa = joinpath(dir, "kappa.md")
+    lambda = joinpath(dir, "lambda.md")
+    write(lambda, "# Lambda\n\nThe file in the view.\n")
+    write(kappa, "# Kappa\n\nWords.\n\n```view\nlambda.md\n```\n")
+    "The view block of kappa.md, once the window has made it"
+    view_of_kappa() = (until(() -> haskey(e.nodes, (:block, K.VIEW_BLOCK, kappa, 1))); e.nodes[(:block, K.VIEW_BLOCK, kappa, 1)])
+
+    K.open!(e, kappa); frames(w, 2)
+    K.agent_mode(e) || K.agent_mode!(e); frames(w, 3)
+    tabK = K.tab_at(e, kappa)
+    paneK = K.agent_pane(e)
+    @test tabK.agent === paneK && K.agent_shows(e)
+    count = length(K.tabs(e))
+
+    # The button shows lambda.md in kappa.md's tab, as a click on a link to it does
+    K.go_view!(view_of_kappa()); frames(w, 3)
+    @test e.buf.path == lambda && K.tab_at(e, lambda) === tabK && !K.has_tab(e, kappa) && length(K.tabs(e)) == count
+    @test K.agent_shows(e) && K.agent_pane(e) === paneK
+
+    # ⌘⌥← comes back to kappa.md in the same tab
+    K.go_back!(e); frames(w, 3)
+    @test e.buf.path == kappa && K.tab_at(e, kappa) === tabK && !K.has_tab(e, lambda) && K.agent_shows(e)
+
+    # lambda.md has a tab of its own, out of agent mode: it closes, and lambda.md takes kappa.md's tab with its agent
+    K.open!(e, lambda); frames(w, 2)
+    @test K.tab_at(e, lambda) !== tabK && !K.agent_mode(e) && length(K.tabs(e)) == count + 1
+    K.choose_tab!(e, kappa); frames(w, 3)
+    K.go_view!(view_of_kappa()); frames(w, 3)
+    @test e.buf.path == lambda && K.tab_at(e, lambda) === tabK && !K.has_tab(e, kappa) && length(K.tabs(e)) == count
+    @test K.agent_shows(e) && K.agent_pane(e) === paneK
+    K.go_back!(e); frames(w, 3)
+    @test e.buf.path == kappa && K.tab_at(e, kappa) === tabK
+
+    # A tab with an agent of its own stays: the button shows that tab
+    K.open!(e, lambda); frames(w, 2)
+    K.agent_mode!(e); frames(w, 3)
+    tabL = K.tab_at(e, lambda)
+    @test tabL !== tabK && tabL.agent_mode
+    K.choose_tab!(e, kappa); frames(w, 3)
+    K.go_view!(view_of_kappa()); frames(w, 3)
+    @test e.buf.path == lambda && K.tab_at(e, lambda) === tabL && K.tab_at(e, kappa) === tabK && K.agent_pane(e) === tabL.agent
+
+    # Out of agent mode, a page with a tab of its own still shows in that tab
+    tabL.agent_mode = false
+    K.close_tab_agent!(tabL)
+    K.choose_tab!(e, kappa); frames(w, 3)
+    K.agent_mode!(e); frames(w, 3)
+    @test !K.agent_mode(e)
+    K.go_view!(view_of_kappa()); frames(w, 3)
+    @test e.buf.path == lambda && K.tab_at(e, lambda) === tabL && K.tab_at(e, kappa) === tabK
+  end
 finally
   K.SESSION_COMMAND[] = nothing
   K.close_agent!(e)

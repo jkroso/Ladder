@@ -174,7 +174,7 @@ one that has the settings' tab, so they share one tab.
 """
 add_tab!(e) = begin
   path = e.buf.path
-  has_tab(e, path) && return e
+  has_tab(e, path) && return into_agent_tab!(e, path)
   if issettings(path)
     i = findfirst(t -> issettings(tab_path(t)), tabs(e))
     i === nothing || return (tabs(e)[i].path = tab_target(path); e)
@@ -203,6 +203,27 @@ add_tab!(e) = begin
   end
   e
 end
+
+"""
+While `in_tab!` runs from a tab in agent mode, the page at `path` takes that
+tab, though it has a tab of its own, so the agent stays beside it. Its own tab
+closes. A tab with an agent of its own stays, and the page shows in it, as a
+page with a tab does at other times. A step back or forward changes no tab.
+"""
+into_agent_tab!(e, path) = begin
+  s = state_of(e, InTab)
+  (isempty(s.into) || s.step || path == s.into) && return e
+  from, own = tab_at(e, s.into), tab_at(e, path)
+  (from === nothing || own === nothing || !from.agent_mode || has_agent(own)) && return e
+  filter!(t -> t !== own, tabs(e))
+  from.path = tab_target(path)
+  s.came[path] = s.into
+  s.into = path   # a page that it opens in turn takes the same tab
+  e
+end
+
+"True when the tab `t` has an agent of its own: it's in agent mode, or its agent's session goes on"
+has_agent(t::Tab) = t.agent_mode || (t.agent isa AgentPane && t.agent.session !== nothing)
 
 "Forget the cached tab preview image of `path` for `e`, dropping it from UI.jl if no other window keeps it"
 forget_preview!(e, path) = begin

@@ -53,6 +53,7 @@
 @use "./live_view" exports...
 @use "./view_block" exports...
 @use "../files/file_view" top_way!
+@use "../window/showed_before" in_tab!
 @use "../files/long_file" file_about sheet_size_key!
 @use "../cad/design_view" drawing_page design_part
 @use "../cad/view" => Designs
@@ -306,13 +307,13 @@ end
 own_button(::ShopDrawingView) = true
 cursor(::ShopDrawingView) = :arrow
 
-# The block's second button goes to the design's file at its drawing, with the sheet that the block shows. ⌘⌥← comes back.
+# The block's second button goes to the design's file at its drawing, with the sheet that the block shows, in the page's tab, as a link does. ⌘⌥← comes back.
 go_view!(v::ShopDrawingView) = begin
   isfile(v.target) || return handled
   e = top_editor(editor(v))
   top_way!(e, :drawing, v.target)
   state_of(e, SheetsShown).of[v.target] = (v.drawing, v.sheet)
-  show_path!(e, v.target)
+  in_tab!(() -> show_path!(e, v.target), e)
   handled
 end
 

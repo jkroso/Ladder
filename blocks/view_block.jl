@@ -67,6 +67,7 @@
 @use "./live_view" exports...
 @use "../files/webpage_view" exports...
 @use "../code/levels_view" BLOCK_LEVELS short_name page_block in_block_lines block_level!
+@use "../window/showed_before" in_tab!
 
 export view_setting, view_parts, aspect_of, view_high, has_scheme, view_target, view_named, VIEW_COPIES,
        trail_steps, view_copy, view_coming, view_web, page_takes, view_crumb, view_fills, in_page,
@@ -570,7 +571,8 @@ own_button(::ViewBlock) = true
 
 """
 Show the file of the `view` block `v` in the window, as a click on a link to
-it does. The block's button does it. ⌘⌥← comes back. An HTML file there keeps the sums that the block gave
+it does: in the tab of the page, so the agent of a tab in agent mode stays
+beside it (see `in_tab!`). The block's button does it. ⌘⌥← comes back. An HTML file there keeps the sums that the block gave
 its page: see `carry_sums!`.
 """
 go_view!(v::ViewBlock) = begin
@@ -578,10 +580,10 @@ go_view!(v::ViewBlock) = begin
   to = v.target
   isempty(to) && return handled
   # A page of Markdown or of HTML on a web server shows in the window, and anything else in your browser
-  has_scheme(to) && return (Remote.isaddress(to) && page_online(e) ? get_page!(e, to, else_browser=true) : BROWSER[](to); handled)
+  has_scheme(to) && return (Remote.isaddress(to) && page_online(e) ? in_tab!(() -> get_page!(e, to, else_browser=true), e) : BROWSER[](to); handled)
   ispath(to) || return handled
   sent = v.sent
-  show_path!(e, to)
+  in_tab!(() -> show_path!(e, to), e)
   if sent !== nothing && e.buf.path == to && html_shown(e)
     e.nodes[(:carried_sums, to)] = (sums=sent[3], shown=sent[4], page=html_part(e), given=nothing)
   end
