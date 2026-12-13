@@ -1460,7 +1460,8 @@ of it runs, or while it asks for another frame, for no more than `SETTLE_MOST` s
 It draws at least two frames, as some parts know their place only from the frame before,
 like a design's toolbar, which leaves room for the top bar's buttons.
 """
-settle_page!(h) = begin
+# Not `settle_page!`: host.jl exports that name, for a page's run of its sums, and its method for an Editor took every call
+settle_behind!(h) = begin
   from, frames = time(), 0
   while true
     version = on_main(() -> h.buf.version)
@@ -1486,7 +1487,7 @@ page_ready(find) = begin
   (h === nothing || behind_of(h) === nothing) && return nothing
   drawn, version = on_main(() -> (state_of(h, Behind).drawn, h.buf.version))
   root = wait_for_frame!(h)
-  root === h && (drawn == 0 || on_main(() -> h.buf.version) != version) && settle_page!(h)
+  root === h && (drawn == 0 || on_main(() -> h.buf.version) != version) && settle_behind!(h)
   nothing
 end
 
@@ -1500,7 +1501,7 @@ page_picture(find) = begin
   for _ in 1:8
     e = on_main(find)
     e === nothing && error("The page of this session doesn't show now, so there's nothing to take a picture of.")
-    root = behind_of(e) === nothing ? wait_for_frame!(e) : settle_page!(e)
+    root = behind_of(e) === nothing ? wait_for_frame!(e) : settle_behind!(e)
     path = on_main() do
       find() === root || return nothing
       w = window_of(root)
