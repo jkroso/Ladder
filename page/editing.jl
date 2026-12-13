@@ -900,6 +900,8 @@ on the clipboard as a file like that, and macOS removes the file later.
 paste!(e) = begin
   part = owner_of(e)
   part isa PaneField && return paste_for_agent!(part.pane, e)
+  # Words that wait for an agent take text. A picture goes with words while you type them in the field.
+  part isa PaneWaiting && return each_selection!(() -> type!(e, replace(Sys.isapple() ? Pasteboard.text() : clipboard(), "\r\n" => "\n", '\r' => '\n', '\t' => "  ")), e)
   b = e.buf
   paths = Pasteboard.files()
   if isempty(paths)

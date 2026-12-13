@@ -34,7 +34,8 @@
 @use "../page/caret_span" caret_span
 @use "../markdown" words
 
-export PaneField, PaneReply, pane_field!, reply_editor, talk_on_page, talk_zoom, page_symbols,
+export PaneField, PaneReply, PaneWaiting, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
+       pane_waiting, waiting_row, WAITING_LINES, pane_field!, reply_editor, talk_on_page, talk_zoom, page_symbols,
        pane_style!, page_inked, pane_layout!, show_reply!, pane_key!, session!, pane_agent!,
        AGENT_MENU, AGENT_MENU_W, AgentMenu, AgentMenuRow, choose_agent!, pane_model!, MODEL_MENU,
        MODEL_MENU_W, ModelMenu, ModelMenuRow, EffortButton, EFFORTS, model_effort, model_rows,
@@ -69,6 +70,12 @@ end
 "A reply of the agent in the pane `pane`, as the owner of the editor that shows it: see `small_editor`"
 struct PaneReply
   pane::AgentPane
+end
+
+"Words that wait for the agent in the pane `pane`, as the owner of the editor that shows them: see \"words that wait\""
+struct PaneWaiting
+  pane::AgentPane
+  it::WordsWaiting
 end
 
 "The editor of the words that you type to the agent, which the pane `p` of the window of `e` shows: lines that no file holds"
@@ -155,8 +162,8 @@ end
 """
 What a key does in the words that you type to the agent, before their editor
 does what it does with a key: `handled` when the key is done with, or :text
-when it's the editor's. Return gives the words to the agent, ⇧Return starts a
-new line, ↑ and ↓ bring back the words that you gave before (see
+when it's the editor's. Return gives the words to the agent, or puts them
+with the words that wait while the agent works, ⇧Return starts a new line, ↑ and ↓ bring back the words that you gave before (see
 `recall_key!`), Tab or → puts the agent's guess at your next words in the
 empty box (see `take_suggested!`), ⇧Tab puts the agent in its next mode (see
 `next_mode!`), and Esc stops the agent while it works, as the Stop button
@@ -870,14 +877,22 @@ end
 """
 Give the agent the words that you typed in the pane `p`. The page is saved
 first, so that the agent reads what the window shows. The session starts
-with the first words.
+with the first words. While the agent works, the words wait for it in a list
+over the field, where you can still change them: see "words that wait". With
+nothing typed, the agent gets what you changed in its replies, or the next
+of the words that wait.
 """
 send_words!(p::AgentPane) = begin
   e = editor(p)
   words = String(strip(join(p.field.buf.lines, "\n")))
   pictures = filter(isfile, attached(p))
-  edited = p.session === nothing ? AgentReply[] : changed_replies(p.session)
-  isempty(words) && isempty(pictures) && isempty(edited) && return nothing
+  was = p.session
+  if isempty(words) && isempty(pictures)
+    # An agent at work gets what you changed with the next words that it takes
+    (was === nothing || !at_rest(was)) && return nothing
+    isempty(was.waiting) || return give!(p, first(was.waiting))
+    isempty(changed_replies(was)) && return nothing
+  end
   # ↑ brings these words back later, in a new field or a new session of the same folder
   isempty(words) || keep_said!(said_file(), pane_dir(p), words)
   # A command that Ladder does itself, like /resume, doesn't go to the agent
@@ -896,17 +911,17 @@ send_words!(p::AgentPane) = begin
   if goes_beside(s, words)
     # A command like /usage, given while the agent works, runs at once in a program of its own: see "a command beside a turn"
     run_beside!(s, words)
-  elseif goes_bare(s, words)
-    # A command of the agent's goes as you typed it, with nothing before it, as the agent reads a command only at the start of a message
-    say!(s, words; bare=true)
   else
-    about, told = pane_context(p, e)
-    changes = changes_told(s)
-    guide = on_page(p) ? "" : guide_once!(s, e)
-    say!(s, words, about, join(filter(!isempty, [guide, told, changes]), "\n\n"); pictures=pictures, changed=length(edited))
-    # The agent knows what each reply says now, and the parts of the page that you pointed at went with your words
-    foreach(it -> it isa AgentReply && (it.saw = nothing), s.items)
-    on_page(p) || drop_points!(e)
+    # A command of the agent's goes as you typed it, with nothing before it, as the agent reads a command only at the start of a message
+    bare = goes_bare(s, words)
+    about, told = bare ? ("", "") : pane_context(p, e)
+    push!(s.waiting, WordsWaiting(words=words, about=about, told=told, pictures=pictures, bare=bare))
+    s.held = false   # new words send the ones that stayed when you stopped the agent, also when it's still stopping
+    s.version += 1
+    # The parts of the page that you pointed at went with your words
+    bare || on_page(p) || drop_points!(e)
+    # An agent at rest takes the words at once, after any that it left when its turn went wrong
+    at_rest(s) && give!(p, first(s.waiting))
   end
   p.follow = true
   # A new field takes the keyboard, when the old one had it
@@ -916,6 +931,171 @@ send_words!(p::AgentPane) = begin
   typing && focus(p.field)
   redraw_in!(e, SOON)
   nothing
+end
+
+# --- words that wait ---
+#
+# Words that you give while the agent works wait for it, in a list over the
+# field, the next first. Till the agent takes them you can change them: a
+# click in them puts the caret there, and Return gives the keyboard back to
+# the field. The × at their right takes them away. The agent takes the next
+# of them when it has done. The arrow at their right gives them at once to an
+# agent that reads words while it works, as Claude Code does. When you stop
+# the agent, and after a turn that went wrong, they stay till you give words
+# again or press Return in the empty field. What the window showed when you
+# gave the words goes with them. What you changed in a reply goes with the
+# words that the agent takes next. Nothing keeps them after the session ends.
+
+const WAITING_LINES = 6        # how many lines of words that wait show at most
+const WAITING_LEFT = 17px      # the room at the left of words that wait, which puts them under each other and over the words in the field
+const WAITING_RIGHT = 6px      # the room at the right of their buttons
+const WAITING_BUTTON = 24px    # how wide and tall each of their buttons is
+
+"True when the agent of the session `s` isn't at work on anything, so it takes the words that you give it now"
+at_rest(s::AgentSession) = !s.busy && !s.loading
+
+"True when the last turn of the session `s` went wrong, or its program stopped by itself: the last thing in it says so"
+ended_badly(s::AgentSession) = !isempty(s.items) && (it = last(s.items); it isa SessionNote && it.bad)
+
+"True when the agent of the session `s` takes words now: it's at rest, or its program reads words while it works, as Claude Code's does"
+gives_now(s::AgentSession) = !s.loading && (!s.busy || !(s.turns || speaks_acp(s)))
+
+"The editor of the words `it` that wait in the pane `p`, kept while they wait: you change the words in it"
+waiting_editor(p::AgentPane, it::WordsWaiting) = get!(p.parts, (:waiting, objectid(it))) do
+  sub = small_editor(PaneWaiting(p, it), parent=p)
+  sub.buf.lines = String.(split(it.words, '\n'))
+  sub.buf.reading = true
+  sub
+end
+
+"Forget what the pane `p` kept to show the words `it`. The field gets the keyboard when their editor had it."
+forget_waiting!(p::AgentPane, it::WordsWaiting) = begin
+  sub = pop!(p.parts, (:waiting, objectid(it)), nothing)
+  w = window_of(editor(p))
+  sub !== nothing && w !== nothing && w.focus === sub && p.field !== nothing && focus(p.field)
+  delete!(p.parts, (:button, :now, objectid(it)))
+  delete!(p.parts, (:button, :unwait, objectid(it)))
+  p
+end
+
+"Take the words `it` out of those that wait in the pane `p`. The agent never gets them."
+unwait!(p::AgentPane, it::WordsWaiting) = begin
+  s = p.session
+  s === nothing || (filter!(x -> x !== it, s.waiting); s.version += 1)
+  forget_waiting!(p, it)
+  redraw_in!(editor(p), SOON)
+  nothing
+end
+
+"""
+Give the agent of the pane `p` the words `it`, as they are now. They no
+longer wait, so you can't change them after this. The page of the agent's
+tab is saved first, when it has changes, so that the agent reads what the
+page has now. What you changed in the agent's replies goes with the words.
+"""
+give!(p::AgentPane, it::WordsWaiting) = begin
+  e = editor(p)
+  sub = get(p.parts, (:waiting, objectid(it)), nothing)
+  sub === nothing || (it.words = String(strip(join(sub.buf.lines, "\n"))))
+  s = try
+    session!(p, e)   # a program that stopped starts again
+  catch err
+    p.error = err isa ErrorException ? err.msg : sprint(showerror, err)
+    redraw_in!(e, SOON)
+    return nothing
+  end
+  p.error = ""
+  unwait!(p, it)
+  edited = changed_replies(s)
+  # Words that you took out of their line, with no picture, are nothing to give
+  isempty(it.words) && isempty(it.pictures) && isempty(edited) && return nothing
+  page = tab_editor(p)
+  page === nothing || try (b = page.buf; writes(b) && dirty(b) && save!(b)) catch end
+  if it.bare
+    say!(s, it.words; bare=true)
+  else
+    guide = on_page(p) || page === nothing ? "" : guide_once!(s, page)
+    say!(s, it.words, it.about, join(filter(!isempty, [guide, it.told, changes_told(s)]), "\n\n"); pictures=filter(isfile, it.pictures), changed=length(edited))
+    # The agent knows what each reply says now
+    foreach(x -> x isa AgentReply && (x.saw = nothing), s.items)
+  end
+  p.follow = true
+  redraw_in!(e, SOON)
+  nothing
+end
+
+"In each frame while words wait in the pane `p`: the agent takes the next of them once it's at rest. When you stopped it, and after a turn that went wrong, they stay till you give words again."
+waiting_tick!(p::AgentPane) = begin
+  s = p.session
+  (at_rest(s) && !s.held && isempty(p.error) && !ended_badly(s)) || return nothing
+  give!(p, first(s.waiting))
+end
+
+"""
+What a key does in words that wait for the agent, before their editor does
+what it does with a key: Return gives the keyboard back to the field, and
+takes the words away when none are left of them. ⇧Return starts a new line.
+The rest is as in a reply: see `pane_key!`.
+"""
+owner_key!(o::PaneWaiting, e, w, K, command, select) = begin
+  p, it = o.pane, o.it
+  if K == Keys.enter && unmodified(w)
+    all(l -> isempty(strip(l)), e.buf.lines) && isempty(it.pictures) && unwait!(p, it)
+    p.field === nothing || focus(p.field)
+    redraw_in!(editor(p), SOON)
+    return handled
+  end
+  pane_key!(p, w, K, command)
+end
+
+"""
+The words `it` that wait in the pane `p`, as a line of the list over the
+field: the words, which you change where they are, and at their right the
+buttons that give them to the agent now and take them away. It gives the line
+and how tall it is.
+"""
+waiting_row(p::AgentPane, e, it::WordsWaiting) = begin
+  s, z = p.session, talk_zoom(e)
+  sub = waiting_editor(p, it)
+  w = window_of(e)
+  # It shows a caret only while it has the keyboard, as a reply does
+  (w !== nothing && w.focus === sub) || (sub.buf.reading = true)
+  pane_style!(sub, e)
+  marks = gives_now(s) ? (pane_button(p, :now, it), pane_button(p, :unwait, it)) : (pane_button(p, :unwait, it),)
+  # As wide as the line leaves the words: less the room at each side of the pane, the border, the room inside it and the buttons
+  inside = max(40px, px(floor(num(pane_wide(p, e) - 2(PANE_X - 4px) - 2px - WAITING_LEFT - WAITING_RIGHT - 4px - length(marks) * WAITING_BUTTON))))
+  pane_layout!(sub, inside)
+  line = REPLY_SIZE * z * 1.5
+  tall = min(isempty(sub.layout) ? line : lowest(sub, sub.layout), WAITING_LINES * line)
+  high = PICTURE_TALL * z / 2
+  pictures = isempty(it.pictures) ? () :
+    (Row(height(high + 4px), Alignment.Start, child_gap=6px, padding(0px, 0px, 4px, 0px), (small_picture(path, high) for path in it.pictures)...),)   # top, right, bottom, left
+  row = Row(width(grow=grow), Alignment.Start, padding(5px, WAITING_RIGHT, 5px, WAITING_LEFT), radius(12px), child_gap=4px, name="Words that wait",   # top, right, bottom, left
+            border(1px, :solid, on_glass(0.12)),
+    Column(width(grow=grow), Alignment.Start, pictures..., Box(width(grow=grow), height(tall), Alignment.Start, clip=true, name="Waiting words", node!(Document, sub, :document))),
+    Row(height(max(WAITING_BUTTON, line)), Alignment.Center, marks...))
+  (row, max(tall, WAITING_BUTTON) + (isempty(it.pictures) ? 0px : high + 4px) + 12px)
+end
+
+"""
+The words that wait for the agent of the pane `p`, as a list over the field,
+the next first, or nothing when none wait. A line over them says what they
+wait for. A list that would take more than two fifths of the pane scrolls.
+"""
+pane_waiting(p::AgentPane, e) = begin
+  s = p.session
+  (s === nothing || isempty(s.waiting)) && return ()
+  rows = [waiting_row(p, e, it) for it in s.waiting]
+  n = length(rows)
+  says = !at_rest(s) ? "Waiting for $(s.agent)" : "Not sent yet. Return sends $(n == 1 ? "it" : "the first")."
+  head = Row(height(18px), Alignment.Center, padding(0px, 0px, 0px, WAITING_LEFT + 1px), name="Waiting for",   # top, right, bottom, left
+             Box(label(says, 11.5px * talk_zoom(e), color=colours.faint)))
+  list = Column(width(grow=grow), Alignment.Start, child_gap=5px, head, first.(rows)...)
+  tall = 18px + sum(last, rows) + 5px * n
+  r = rect(p)
+  most = max(120px, (r === nothing ? 600px : r.height) * 0.4)
+  shown = tall <= most ? list : Scroll(width(grow=grow), height(most), key=:waiting, list)
+  (Box(width(grow=grow), padding(6px, PANE_X - 4px, 2px, PANE_X - 4px), name="Waiting", shown),)   # top, right, bottom, left
 end
 
 drawing_agent_ready(e::Editor) = begin
@@ -1582,7 +1762,7 @@ new_session!(p::AgentPane) = begin
   p.session = nothing
   p.error = ""
   empty!(p.open)
-  filter!(((k, _),) -> !(k isa Tuple && k[1] == :reply), p.parts)
+  filter!(((k, _),) -> !(k isa Tuple && k[1] in (:reply, :waiting)), p.parts)
   p.scroll.offset, p.follow = 0px, true
   redraw_in!(editor(p), SOON)
   nothing
@@ -1647,6 +1827,8 @@ pane_tick!(p::AgentPane, e; visible::Bool=true) = begin
     yield()
     redraw_in!(e, 0.25)
   end
+  # The agent takes the next of the words that waited for it: see "words that wait"
+  isempty(s.waiting) || waiting_tick!(p)
   if visible
     for (key, sub) in p.parts
       key isa Tuple && first(key) == :reply && reply_tick!(p, sub)
@@ -1758,6 +1940,7 @@ describe(p::AgentPane) = on_page(p) ? talk_page(p) : with_pane_colours() do
     PaneColours(on=true, across=true),
     Box(width(grow=grow), height(max(above_page(e), SIDE_GAP) - 1px)),   # under the top bar, which has the pane's heading: see `pane_head`
     reuse!(p.scroll, pane_talk(p, e, room)),
+    pane_waiting(p, e)...,
     pane_foot(p, e, room),
     PaneColours(on=false, across=true))
 end
@@ -2146,6 +2329,12 @@ describe(b::PaneButton) = begin
     Box(fixed(20px), height(20px), radius(10px), Alignment.Center, justify=Alignment.Center, name="Take away",
         background(over ? RGBA(0, 0, 0, 0.85) : RGBA(0, 0, 0, 0.6)),
       Icon("x-lg", size=9px, color=RGBA(1, 1, 1, 1)))
+  elseif b.action in (:now, :unwait)
+    # The buttons of words that wait: see `waiting_row`
+    now = b.action == :now
+    Box(fixed(WAITING_BUTTON), height(WAITING_BUTTON), radius(WAITING_BUTTON / 2), Alignment.Center, justify=Alignment.Center, name=now ? "Give now" : "Take back",
+        background(over ? on_glass(0.14) : clear),
+      Icon(now ? "arrow-up" : "x-lg", size=now ? 12px : 9px, color=over ? colours.ink : colours.dim))
   elseif b.action == :steps
     # A run of steps as one line. `what` is where the run starts and how many it holds, or 0 while they show.
     k, n = b.what
@@ -2235,6 +2424,8 @@ onkey(b::PaneButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.action == :stop && s !== nothing && stop!(s)
   b.action == :new && new_session!(p)
   b.action == :unattach && unattach!(p, b.what)
+  b.action == :now && give!(p, b.what)
+  b.action == :unwait && unwait!(p, b.what)
   b.action in (:allow, :refuse) && s !== nothing && answer!(s, b.what, b.action == :allow)
   # A run that shows its steps has 0 as its count
   b.action == :steps && ((k, n) = b.what; shows = n == 0; delete!(p.open, shows ? k : -k); push!(p.open, shows ? -k : k))
@@ -2251,7 +2442,9 @@ onmouse(b::PaneButton, ev::MouseMove) = begin
         b.action == :new ? "End this session, and start a new one" : b.action == :agent ? "Choose the agent" :
         b.action == :model ? "Choose the model" :
         b.action == :mode ? "Choose how much $(pane_agent(b.of, editor(b.of))) asks you. ⇧Tab changes it too." :
-        b.action == :unattach ? "Don't send this picture" : ""
+        b.action == :unattach ? "Don't send this picture" :
+        b.action == :now ? (at_rest(b.of.session) ? "Send these words now" : "Send these words now, while $(pane_agent(b.of, editor(b.of))) works. You can't change them after that.") :
+        b.action == :unwait ? "Take these words away. $(pane_agent(b.of, editor(b.of))) doesn't get them." : ""
   r = isempty(tip) ? nothing : rect(b)
   r === nothing || show_tooltip!(ev.window, tip_label(tip), r.left, r.top, r.width, r.height; placement=:bottom, gap=6px)
   nothing
@@ -3118,6 +3311,7 @@ talk_page(p::AgentPane) = begin
     lift = px(round(num(eased(from, 0px, at; take=TALK_SLIDE))))
     Column(width(grow=grow), height(grow=grow), Alignment.Start, name="Agent",
       reuse!(p.scroll, middle(pane_talk(p, e, room))),
+      (middle(x) for x in pane_waiting(p, e))...,
       middle(pane_foot(p, e, room)),
       Box(width(grow=grow), height(lift)))
   finally
@@ -3169,7 +3363,7 @@ chat_tick!(e) = begin
         continue
       end
       # A reading companion's session has no tab of its own: it ends with its folder's tab
-      if s !== nothing && !s.busy && isempty(s.helpers) && !has_tab(e, p.file) && !is_companion(p)
+      if s !== nothing && !s.busy && isempty(s.helpers) && isempty(s.waiting) && !has_tab(e, p.file) && !is_companion(p)
         running(s) && close!(s)
         s.version != p.kept && keep_talk!(p)
         # Drop cached per-reply sub-editors while hidden and untabbed; they rebuild on reopen

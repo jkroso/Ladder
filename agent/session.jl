@@ -30,7 +30,7 @@
 @use "../markdown" Kind
 @use "github.com/jkroso/URI.jl/FS" => FS
 
-export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, BRIEF_SHOWS,
+export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, BRIEF_SHOWS,
        session_brief, session_command, session_options, running, note!, start!, ended!, tell!, user_message,
        pictures_note, AGENT_PICTURE_KINDS, AGENT_PICTURE_MOST, picture_block, sendable_picture, model!,
        model_note!, close!, step_of, open_reply, agent_state, asks_you, take_line!, model_answer!, stream_event!, step_file,
@@ -58,6 +58,21 @@ export YouSaid, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newes
   about::String = ""
   pictures::Vector{String} = String[]
   changed::Int = 0
+end
+
+"""
+Words that you gave while the agent worked. They wait for the agent, and you
+can change them till it takes them: see "words that wait" in pane.jl. `about`
+is what the window showed when you gave them, and `told` says it to the
+agent, as for `say!`. `bare` is true for a command of the agent's, which goes
+as you typed it.
+"""
+@def mutable struct WordsWaiting
+  words::String = ""
+  about::String = ""
+  told::String = ""
+  pictures::Vector{String} = String[]
+  bare::Bool = false
 end
 
 """
@@ -149,7 +164,9 @@ program has stopped. `busy` is true while the agent works on what you said.
   asked::Int = 0               # how many messages of its own Ladder has sent the program
   turns::Bool = false          # the agent's program runs once for each thing that you say: see "an agent that works by turns"
   stopped::Bool = false        # you stopped the turn that's under way
-  queue::Vector{String} = String[]   # what you said while a turn was under way, for the turns after it
+  queue::Vector{String} = String[]   # what the program was given while a turn was under way, for the turns after it
+  waiting::Vector{WordsWaiting} = WordsWaiting[]   # what you said while the agent worked, the next first, which you can still change: see `WordsWaiting`
+  held::Bool = false           # you stopped the agent, so the words that wait stay till you give it words again
   file::String = ""            # the file that keeps the session, or "" for the session of agent mode: see "a session's file"
   sent::String = ""            # the last thing that Ladder gave the program from you
   model::String = ""           # the model that you chose, by the name that the agent's command is given, or "" for the agent's own choice
@@ -336,6 +353,7 @@ say!(s::AgentSession, words, about="", told=""; pictures=String[], changed=0, ba
   end
   content = join(filter(!isempty, [String(told), String(words), isempty(pictures) ? "" : pictures_note(s, pictures)]), "\n\n")
   s.sent = content
+  s.held = false
   unsuggest!(s)
   if speaks_acp(s)
     acp_prompt!(s, acp_message(content, pictures))
@@ -398,6 +416,7 @@ end
 "Stop what the agent of the session `s` is doing. The session goes on, and what the agent changed so far stays."
 stop!(s::AgentSession) = begin
   s.busy || return s
+  s.held = true   # the words that wait in the pane stay there: see "words that wait"
   if s.turns
     # The turn's program ends, and with it what you said after. The session's name stays, so your next words go on from here.
     s.stopped = true

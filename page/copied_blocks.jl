@@ -276,8 +276,9 @@ onkey(d::Document, ev::KeyPress{Keys.mouse_left}) = begin
   # Beside the text, where the page's box takes in a part that's wider than the text, a drag selects blocks as it does
   # in the rest of the margin: see `spill`. On the text, this only ends a drag that went before.
   start_band!(e, ev.window.mouse)
-  # In what an agent said, once it's all said, the click puts the caret there. The pane under it would give the keyboard to the words that you type.
-  owner_of(e) isa PaneReply && !e.buf.fixed ? handled : done
+  # In what an agent said, once it's all said, the click puts the caret there, and so does a click in words that wait for the
+  # agent. The pane under it would give the keyboard to the words that you type.
+  owner_of(e) isa Union{PaneReply,PaneWaiting} && !e.buf.fixed ? handled : done
 end
 """
 The table of the folder whose page shows, when the page shows one, or nothing.

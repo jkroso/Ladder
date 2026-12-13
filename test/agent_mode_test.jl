@@ -1147,6 +1147,98 @@ try
     K.focus(e)
   end
 
+  @testset "Words that you give while the agent works wait over the field, where you change them, and the agent takes them when it has done" begin
+    says(r, words) = any(x -> occursin(words, sprint(show, x.from)), flat(r))
+    done = """{"type":"result","subtype":"success","is_error":false,"result":""}"""
+    K.focus(pane.field)
+    pane.field.buf.lines = ["Now go slow"]
+    K.send_words!(pane)
+    s = pane.session
+    ok = until(() -> occursin("go slow", last(heard_lines())))
+    @test ok && s.busy
+    n, yours = length(heard_lines()), count(it -> it isa K.YouSaid, items())
+    typed("Second thought")
+    key(Keys.enter)
+    typed("Third thought")
+    key(Keys.enter)
+    # Nothing went to the agent: the words wait in a list over the field, the next first
+    @test [x.words for x in s.waiting] == ["Second thought", "Third thought"] && length(heard_lines()) == n
+    @test count(it -> it isa K.YouSaid, items()) == yours && pane.field.buf.lines == [""] && w.focus === pane.field
+    frames(w, 3)
+    list, foot = named("Waiting"), named("Agent foot")
+    rows = [r for r in flat(K.rect(e)) if hasproperty(r.from, :name) && r.from.name == "Words that wait"]
+    @test list !== nothing && length(rows) == 2 && rows[1].top < rows[2].top && list.top + list.height <= foot.top + 1px
+    @test says(list, "Waiting for Claude") && named("Give now") !== nothing && named("Take back") !== nothing
+    shot("agent-words-wait")
+    # The words are laid out as wide as the box that shows them, less part of a pixel
+    next = s.waiting[1]
+    sub, box = K.waiting_editor(pane, next), named("Waiting words")
+    @test 0px <= box.width - sub.width < 1px
+    # A click in words that wait puts the caret there, and typing changes them. Return gives the keyboard back to the field.
+    click((box.left + 2px, box.top + box.height / 2))
+    @test w.focus === sub
+    typed("My ")
+    key(Keys.enter)
+    @test sub.buf.lines == ["My Second thought"] && w.focus === pane.field && length(s.waiting) == 2 && length(heard_lines()) == n
+    # The × takes words away
+    gone = s.waiting[2]
+    click(K.pane_button(pane, :unwait, gone))
+    @test length(s.waiting) == 1 && !haskey(pane.parts, (:waiting, objectid(gone)))
+    # When you stop the agent, the words stay, and the line over them says how to send them
+    K.stop!(s)
+    ok = until(() -> !s.busy)
+    frames(w, 3)
+    @test ok && length(s.waiting) == 1 && !any(l -> occursin("Second thought", l), heard_lines())
+    @test says(named("Waiting"), "Not sent yet. Return sends it.")
+    # Return in the empty field sends them as they are now, with what the window showed when you gave them
+    key(Keys.enter)
+    ok = until(() -> !s.busy && isempty(s.waiting))
+    @test ok && occursin("</ladder>\\n\\nMy Second thought", last(heard_lines())) && !any(l -> occursin("Third thought", l), heard_lines())
+    @test any(it -> it isa K.YouSaid && it.words == "My Second thought" && !isempty(it.about), items()) && last(items()) isa K.AgentReply
+    frames(w, 3)
+    @test named("Waiting") === nothing && !haskey(pane.parts, (:waiting, objectid(next)))
+    # The agent takes the next words by itself when its turn ends
+    pane.field.buf.lines = ["Now go slow"]
+    K.send_words!(pane)
+    ok = until(() -> occursin("go slow", last(heard_lines())))
+    pane.field.buf.lines = ["After that"]
+    K.send_words!(pane)
+    frames(w, 3)
+    n = length(heard_lines())
+    @test ok && length(s.waiting) == 1 && s.busy
+    K.take_line!(s, done)
+    ok = until(() -> isempty(s.waiting) && !s.busy)
+    @test ok && length(heard_lines()) == n + 1 && occursin("After that", last(heard_lines()))
+    # The arrow gives words to Claude Code at once, while it works. They no longer wait, so they can't change.
+    pane.field.buf.lines = ["Now go slow"]
+    K.send_words!(pane)
+    ok = until(() -> occursin("go slow", last(heard_lines())))
+    pane.field.buf.lines = ["Then wait your turn"]
+    K.send_words!(pane)
+    frames(w, 3)
+    n = length(heard_lines())
+    @test ok && length(s.waiting) == 1 && K.gives_now(s)
+    click(K.pane_button(pane, :now, only(s.waiting)))
+    ok = until(() -> length(heard_lines()) > n)
+    @test ok && s.busy && isempty(s.waiting) && occursin("wait your turn", last(heard_lines())) && last(items()) isa K.YouSaid
+    # After a turn that went wrong, the words stay. Your next words send them first, and then go themselves.
+    pane.field.buf.lines = ["And one more"]
+    K.send_words!(pane)
+    K.take_line!(s, done)
+    K.note!(s, "Claude stopped: no credit", true)
+    frames(w, 4)
+    n = length(heard_lines())
+    @test !s.busy && [x.words for x in s.waiting] == ["And one more"] && K.ended_badly(s)
+    pane.field.buf.lines = ["Go on"]
+    K.send_words!(pane)
+    ok = until(() -> isempty(s.waiting) && !s.busy)
+    said = heard_lines()
+    @test ok && length(said) == n + 2 && occursin("And one more", said[end-1]) && occursin("Go on", said[end])
+    pane.field.buf.lines = [""]
+    pane.field.buf.caret = pane.field.buf.anchor = (1, 0)
+    K.focus(e)
+  end
+
   @testset "The line of the steps that the agent is at work on hides them" begin
     shown() = count(r -> hasproperty(r.from, :name) && r.from.name == "Step", flat(K.rect(e)))
     lines() = filter(r -> hasproperty(r.from, :name) && r.from.name == "Steps", flat(K.rect(e)))
@@ -1480,16 +1572,18 @@ try
       @test startswith(said[end], "$agent|sess-$agent|<ladder>") && endswith(said[end], "And then?")
     end
     s = pane.session
-    # What you say while a turn is under way waits for the turn's end. Stop ends the turn and what waited.
+    # What you say while a turn is under way waits in the pane. Stop ends the turn, and what waited stays till you send again.
     pane.field.buf.lines = ["go slow"]
     K.send_words!(pane)
     pane.field.buf.lines = ["Later words"]
     K.send_words!(pane)
-    @test s.busy && K.running(s) && length(s.queue) == 1
+    @test s.busy && K.running(s) && [x.words for x in s.waiting] == ["Later words"] && isempty(s.queue)
     n = length(readlines(turns))
     K.stop!(s)
     ok = until(() -> !s.busy && !K.running(s))
-    @test ok && isempty(s.queue) && length(readlines(turns)) == n
+    frames(w, 3)
+    @test ok && length(s.waiting) == 1 && isempty(s.queue) && length(readlines(turns)) == n
+    K.unwait!(pane, only(s.waiting))
     @test last(items()) isa K.SessionNote && last(items()).words == "You stopped Codex." && !last(items()).bad
     # A turn whose program fails says the line of what it wrote that names the error
     pane.field.buf.lines = ["fail please"]
@@ -1562,18 +1656,22 @@ try
     given = K.JSONObject(["Arguments", "ServerName", "ToolName"], Any[K.JSONObject(["query"], Any["paint"]), "github", "search_issues"])
     tool = K.acp_tool(K.JSONObject(["name", "rawInput"], Any["call_mcp_tool", given]))
     @test K.tool_words(tool, K.acp_input(given)) == "Using github: search issues" && !K.code_tool(tool)
-    # What you say while the agent works waits for it. Stop cancels the turn, and what waited never goes.
+    # What you say while the agent works waits in the pane. Stop cancels the turn, and what waited stays till you send again.
     pane.field.buf.lines = ["go slow"]
     K.send_words!(pane)
     pane.field.buf.lines = ["Later words"]
     K.send_words!(pane)
     ok = until(() -> last(items()) isa K.AgentStep)
-    @test ok && s.busy && length(s.talk.held) == 1 && last(items()).words == "Reading notes.md"
+    @test ok && s.busy && length(s.waiting) == 1 && isempty(s.talk.held) && last(items()).words == "Reading notes.md"
+    # Antigravity's program takes words only between turns, so the words have no button that gives them now
+    @test !K.gives_now(s) && named("Take back") !== nothing && named("Give now") === nothing
     K.stop!(s)
     ok = until(() -> !s.busy)
-    @test ok && occursin("\"method\":\"session/cancel\"", last(acp_lines())) && isempty(s.talk.held)
+    frames(w, 3)
+    @test ok && occursin("\"method\":\"session/cancel\"", last(acp_lines())) && length(s.waiting) == 1
     @test last(items()) isa K.SessionNote && last(items()).words == "You stopped Antigravity." && !last(items()).bad
     @test !any(l -> occursin("Later words", l), acp_lines()) && K.running(s)
+    K.unwait!(pane, only(s.waiting))
     # Stop while the agent asks cancels what it asked
     pane.field.buf.lines = ["Please run it"]
     K.send_words!(pane)
@@ -2276,9 +2374,11 @@ try
     @test ok && !it.bad && it.reply.text == "Current week (all models): 50% used\nCurrent week (Fable): 11% used"
     # The agent's program never got it, and goes on with its turn
     @test s.busy && length(heard_lines()) == n
-    # Words that you give now wait for the turn to end
+    # Words that you give now wait in the pane. Given to Claude Code while it works, they wait there for the turn to end.
     pane.field.buf.lines = ["Then wait your turn"]
     K.send_words!(pane)
+    @test length(heard_lines()) == n && !(items()[end] isa K.YouSaid)
+    K.give!(pane, only(s.waiting))
     ok = until(() -> length(heard_lines()) > n)
     @test ok && occursin("wait your turn", last(heard_lines())) && items()[end] isa K.YouSaid && items()[end].words == "Then wait your turn"
     # The agent's words go on in the reply that it was writing, over the command and your words, and show once
