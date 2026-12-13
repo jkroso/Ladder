@@ -386,6 +386,87 @@ end
   @test steel.mass_g ≈ 1012.86 && steel.volume_mm3 ≈ 129026.0 && steel.yield_strength_pa == 3.2e8
 end
 
+@testset "orbit and pan coasting momentum" begin
+  v = V.DesignView(area=(0.0, 0.0, 800.0, 600.0), eye=Scenes.Eye((0.0, 0.0, 0.0), 35.0, 22.0, 120.0, 35.0))
+  pivot = (0.0, 0.0, 0.0)
+  t = 1000.0
+
+  # Orbit coast: 8 px right and 4 px down each 10 ms -> 800 px/s right, 400 px/s down
+  v.moves = [(t, 0.0, 0.0)]
+  foreach(_ -> V.moved_by!(v, t + 0.03, 8.0, 4.0), 1:3)
+  foreach(_ -> V.moved_by!(v, t + 0.06, 8.0, 4.0), 1:3)
+  V.let_go!(v, :turn, pivot, t + 0.07)
+  @test v.coast_kind == :turn && all(isapprox.(v.coast, (800.0, 400.0))) && isempty(v.moves)
+  # Frame-rate independent exponential decay: two half-steps match one full COAST_SLOW step
+  turn0, tilt0 = v.eye.turn, v.eye.tilt
+  V.coast!(v, t + 0.07 + V.COAST_SLOW / 2)
+  V.coast!(v, t + 0.07 + V.COAST_SLOW)
+  @test v.eye.turn ≈ turn0 - 0.4 * 800 * V.COAST_SLOW * (1 - exp(-1))
+  @test v.eye.tilt ≈ tilt0 + 0.4 * 400 * V.COAST_SLOW * (1 - exp(-1))
+  @test all(isapprox.(v.coast, (800.0, 400.0) ./ ℯ))
+  # Stops by itself after enough time
+  V.coast!(v, t + 10.0)
+  @test v.coast == (0.0, 0.0) && v.coast_kind == :none
+
+  # At the top pole (±90°), tilt stops and horizontal spin continues
+  v.eye = Scenes.Eye((0.0, 0.0, 0.0), 35.0, 80.0, 120.0, 35.0)
+  v.moves = [(t, 0.0, 0.0), (t + 0.05, 20.0, 120.0)]
+  V.let_go!(v, :turn, pivot, t + 0.05)
+  V.coast!(v, t + 0.5)
+  @test v.eye.tilt == 90.0 && v.coast[2] == 0.0 && v.coast[1] > 0.0
+  # Code moving v.eye stops the coast immediately
+  v.eye = Scenes.Eye((0.0, 0.0, 0.0), 0.0, 22.0, 120.0, 35.0)
+  V.coast!(v, t + 0.6)
+  @test v.coast == (0.0, 0.0) && v.coast_kind == :none && v.eye.turn == 0.0
+
+  # Flick speed is capped at COAST_FASTEST; still-before-release and too-short drags don't coast
+  v.moves = [(t, 0.0, 0.0), (t + 0.03, 200.0, 0.0)]
+  V.let_go!(v, :turn, pivot, t + 0.03)
+  @test v.coast[1] ≈ V.COAST_FASTEST
+  V.stop_coast!(v)
+  v.moves = [(t, 0.0, 0.0), (t + 0.05, 20.0, 0.0)]
+  V.let_go!(v, :turn, pivot, t + 0.05 + 2V.COAST_STILL)
+  @test v.coast == (0.0, 0.0)
+  v.moves = [(t, 0.0, 0.0), (t + V.COAST_SHORTEST / 2, 20.0, 0.0)]
+  V.let_go!(v, :turn, pivot, t + V.COAST_SHORTEST / 2)
+  @test v.coast == (0.0, 0.0)
+
+  # Pan coast moves the pivot across the view without turning
+  v.eye = Scenes.Eye((0.0, 0.0, 0.0), 35.0, 22.0, 120.0, 35.0)
+  size = (v.area[3], v.area[4])
+  v.moves = [(t, 0.0, 0.0)]
+  foreach(k -> V.moved_by!(v, t + k / 100, 2.0, -1.0), 1:5)
+  V.let_go!(v, :move, pivot, t + 0.05)
+  @test v.coast_kind == :move && all(isapprox.(v.coast, (200.0, -100.0)))
+  turn_before, was = v.eye.turn, Scenes.at(v.eye, size, pivot)[1:2]
+  V.coast!(v, t + 0.05 + V.COAST_SLOW)
+  went = Scenes.at(v.eye, size, pivot)[1:2] .- was
+  @test v.eye.turn == turn_before
+  @test all(isapprox.(went, (200.0, -100.0) .* (V.COAST_SLOW * (1 - exp(-1))), atol=0.05))
+  V.stop_coast!(v)
+  @test v.coast == (0.0, 0.0) && v.coast_kind == :none
+end
+
+@testset "ground grid hides when viewing from underside" begin
+  v = V.DesignView(area=(0.0, 0.0, 800.0, 600.0))
+  # Perspective: above z = 0 shows grid; at or below z = 0 hides it
+  v.eye = Scenes.Eye((0.0, 0.0, 0.0), 35.0, 22.0, 200.0, 32.0)
+  @test V.show_grid(v)
+  v.eye = Scenes.Eye((0.0, 0.0, 0.0), 35.0, -5.0, 200.0, 32.0)
+  @test !V.show_grid(v)
+  v.eye = Scenes.Eye((0.0, 0.0, 50.0), 35.0, -30.0, 200.0, 32.0)   # eye z = 50 - 100 = -50 < 0
+  @test !V.show_grid(v)
+  v.eye = Scenes.Eye((0.0, 0.0, 50.0), 35.0, -5.0, 200.0, 32.0)    # eye z = 50 - 17.4 > 0
+  @test V.show_grid(v)
+  # Orthographic: positive tilt shows grid; zero or negative tilt hides it
+  v.eye = Scenes.Eye((0.0, 0.0, 50.0), 35.0, 10.0, 200.0, 0.0)
+  @test V.show_grid(v)
+  v.eye = Scenes.Eye((0.0, 0.0, 50.0), 35.0, -10.0, 200.0, 0.0)
+  @test !V.show_grid(v)
+  v.eye = Scenes.Eye((0.0, 0.0, 0.0), 35.0, 0.0, 200.0, 0.0)
+  @test !V.show_grid(v)
+end
+
 if !Engines.available()
   @info "SolidCraft isn't on this Mac, so the finer-body check is skipped."
 else

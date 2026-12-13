@@ -342,6 +342,12 @@ Form(spec, step=nothing, inputs=Any[]) = Form(spec, Dict{String,Any}(), Dict{Str
   height::Any = nothing               # how tall it is in a page
   seen::Int = -1                      # the model's version when it was last drawn
   sheet::Bool = false                 # it shows the design's drawing, a sheet of paper, in place of the design in 3D: see cad/sheet_editor.jl
+  moves::Vector{NTuple{3,Float64}} = NTuple{3,Float64}[]   # the last moves of a drag: when each was, and how many px right and down
+  coast::NTuple{2,Float64} = (0.0, 0.0)                    # px a second, right and down, that a drag still goes on at after let go
+  coast_kind::Symbol = :none                               # :turn, :move, or :none
+  coast_pivot::Scenes.Vec3 = (0.0, 0.0, 0.0)               # the point of the design that a coast turns round or moves at
+  coasted::Float64 = 0.0                                   # when the coast last moved the design
+  coasted_to::Any = nothing                                # where the coast left the eye, so code that moves it stops the coast
 end
 
 """
@@ -687,6 +693,7 @@ close!(v::DesignView) = begin
   empty!(v.regions)
   empty!(v.faces)
   empty!(v.spots)
+  stop_coast!(v)
   nothing
 end
 
@@ -704,6 +711,7 @@ leave!(v::DesignView) = begin
   empty!(v.clicks)
   v.form = nothing
   v.drag = nothing
+  stop_coast!(v)
   v.model === nothing || Designs.forget!(v.model)
   v
 end
@@ -3492,6 +3500,10 @@ end
 "The plane that the grid is on: the sketch's while one is edited, and the ground if not"
 ground(v::DesignView) = (s = sketch(v); s === nothing ? Sketching.Frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)) : Sketching.Frame(s["plane"]))
 
+"True when the grid should show: always on a sketch's plane, and on the ground only when seen from above"
+show_grid(v::DesignView) =
+  sketch(v) !== nothing || (v.eye.wide > 0 ? Scenes.place(v.eye)[3] > 0.0 : v.eye.tilt > 0.0)
+
 "The lines of the grid: the thin ones, and each tenth one, which is stronger. Its squares are at least 7 px wide."
 grid(v::DesignView, frame, size) = begin
   mm = 1 / Scenes.scale(v.eye, size)
@@ -3669,10 +3681,12 @@ things(v::DesignView, size, dense, t) = begin
   m = v.model
   c = palette(t)
   out = Any[]
-  g = grid(v, ground(v), size)
-  fade = (Float32.(g.centre)..., Float32(0.35g.far), Float32(0.95g.far))
-  push!(out, GLs.Lines((:thin, g.key), g.thin, (c.grid..., 0.10f0), dense; fade))
-  push!(out, GLs.Lines((:strong, g.key), g.strong, (c.grid..., 0.22f0), dense; fade))
+  if show_grid(v)
+    g = grid(v, ground(v), size)
+    fade = (Float32.(g.centre)..., Float32(0.35g.far), Float32(0.95g.far))
+    push!(out, GLs.Lines((:thin, g.key), g.thin, (c.grid..., 0.10f0), dense; fade))
+    push!(out, GLs.Lines((:strong, g.key), g.strong, (c.grid..., 0.22f0), dense; fade))
+  end
   lit = rgba(t.accent, 0.42)
   chosen_ = rgba(t.accent, 0.78)
   marked = vcat(v.picked, form_picks(v))
@@ -3795,7 +3809,7 @@ end
 "How far from the eye's target the things of the picture go"
 far(v::DesignView) = begin
   low, high = Scenes.box(v.model.shapes)
-  g = get(v.parts, :grid, nothing)
+  g = show_grid(v) ? get(v.parts, :grid, nothing) : nothing
   max(Scenes.len(high .- v.eye.target), Scenes.len(low .- v.eye.target), g === nothing ? 0.0 : 1.5g.far, 1.0) * 1.05
 end
 
@@ -3816,6 +3830,7 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
   (m === nothing || !isempty(m.problem)) && return
   t = theme(scene)
   v.area = (num(ui.left), num(ui.top), max(num(ui.width), 1.0), max(num(ui.height), 1.0))
+  coast!(v, time())
   empty!(v.spots)
   area = (v.area[3], v.area[4])
   # The picture has as many pixels as the screen shows it with, and no more than 9 million
@@ -4495,6 +4510,7 @@ grab!(v::DesignView, e) = begin
   !v.fill && Keys.opt in e.window.keys && return nothing
   # The keyboard comes too, so that the button's release comes here
   focus(v)
+  stop_coast!(v)
   at = local_spot(v, e.window.mouse)
   v.mouse = at
   now = time()
@@ -4504,6 +4520,7 @@ grab!(v::DesignView, e) = begin
   v.parts[:clicked_at] = at
   twice && return (home!(v); handled)
   v.drag = Drag(:press, at, nothing, Keys.shft in e.window.keys, point_at(v, at), (0.0, 0.0), false)
+  v.moves = [(time(), 0.0, 0.0)]
   handled
 end
 
@@ -4513,6 +4530,7 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_left}) = begin
   v.readonly && return grab!(v, e)
   v.renaming !== nothing && finish_rename!(v)
   focus(v)
+  stop_coast!(v)
   hide_tooltip!(e.window)
   at = local_spot(v, e.window.mouse)
   v.mouse = at
@@ -4530,6 +4548,7 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_left}) = begin
     twice && what !== nothing && what.kind == :size && return (edit_size!(v, e.window, what); handled)
   end
   v.drag = Drag(:press, at, what, Keys.shft in e.window.keys, what === nothing ? point_at(v, at) : what.at, (0.0, 0.0), false)
+  v.moves = [(time(), 0.0, 0.0)]
   handled
 end
 
@@ -4538,6 +4557,7 @@ onkey(v::DesignView, e::KeyRelease{Keys.mouse_left}) = begin
   d = v.drag
   v.drag = nothing
   d === nothing && return handled
+  d.kind in (:turn, :move) && let_go!(v, d.kind, d.pivot, time())
   v.readonly && return handled
   d.kind == :press && click!(v, d.what, d.more)
   d.kind == :pull && v.model !== nothing && Designs.change!(v.model, "sketch.drag_end")
@@ -4574,10 +4594,17 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_right}) = begin
   at = local_spot(v, e.window.mouse)
   v.renaming !== nothing && finish_rename!(v)
   focus(v)
+  stop_coast!(v)
   v.drag = Drag(:turn, at, nothing, false, turns_round(v, point_at(v, at)), (0.0, 0.0), false)
+  v.moves = [(time(), 0.0, 0.0)]
   handled
 end
-onkey(v::DesignView, ::KeyRelease{Keys.mouse_right}) = (v.drag = nothing; handled)
+onkey(v::DesignView, ::KeyRelease{Keys.mouse_right}) = begin
+  d = v.drag
+  v.drag = nothing
+  d isa Drag && d.kind == :turn && let_go!(v, :turn, d.pivot, time())
+  handled
+end
 
 # The middle button is Fusion 360's: a drag moves the design, with ⇧ it turns it, and with ⌃⇧ it brings it nearer.
 # Two clicks show all of it, and ⇧ with a click puts the point that a turn goes round.
@@ -4586,6 +4613,7 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_middle}) = begin
   v.model === nothing && return
   v.renaming !== nothing && finish_rename!(v)
   focus(v)
+  stop_coast!(v)
   hide_tooltip!(e.window)
   at = local_spot(v, e.window.mouse)
   v.mouse = at
@@ -4597,6 +4625,7 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_middle}) = begin
   does = shift && ctrl ? :zoom : shift ? :turn : :move
   about = point_at(v, at)
   v.drag = Drag(:middle, at, does, false, does == :turn ? turns_round(v, about) : about, (0.0, 0.0), false)
+  v.moves = [(time(), 0.0, 0.0)]
   handled
 end
 
@@ -4609,6 +4638,8 @@ onkey(v::DesignView, e::KeyRelease{Keys.mouse_middle}) = begin
     d.what == :turn && place_pivot!(v, d.at)
     v.parts[:middle_clicked] = time()
     v.parts[:middle_at] = d.at
+  elseif d isa Drag && d.kind in (:turn, :move)
+    let_go!(v, d.kind, d.pivot, time())
   end
   handled
 end
@@ -4629,6 +4660,7 @@ pull!(v::DesignView, d::Drag, at) = begin
 end
 
 onmouse(v::DesignView, e::MouseMove) = begin
+  now = time()
   v.sheet && return sheet_key!(v, e)
   v.model === nothing && return
   at = local_spot(v, e.position)
@@ -4636,7 +4668,7 @@ onmouse(v::DesignView, e::MouseMove) = begin
   size = (v.area[3], v.area[4])
   # A button that was let go outside the window ends what it was doing
   held_ = Keys.mouse_left in e.window.keys || Keys.mouse_right in e.window.keys || Keys.mouse_middle in e.window.keys
-  d === nothing || held_ || (v.drag = d = nothing)
+  d === nothing || held_ || (v.drag = d = nothing; empty!(v.moves))
   if d === nothing
     v.mouse = at
     # Nothing lights in a design that's only shown, and the mouse's move goes on to the page
@@ -4665,12 +4697,79 @@ onmouse(v::DesignView, e::MouseMove) = begin
   end
   d.kind == :turn && (v.eye = Scenes.turned(v.eye, size, -0.4by[1], 0.4by[2], d.pivot))
   d.kind == :move && (v.eye = Scenes.moved(v.eye, size, by, d.pivot))
+  d.kind in (:turn, :move) && (by[1] != 0 || by[2] != 0) && moved_by!(v, now, by[1], by[2])
   # Up brings the design nearer
   d.kind == :zoom && (v.eye = Scenes.nearer(v.eye, size, exp(-by[2] / 100), d.pivot))
   d.kind == :pull && pull!(v, d, at)
   d.at = at
   v.mouse = at
   handled
+end
+
+# --- the coast after a drag -----------------------------------------------------
+#
+# A drag that lets go of the design while the mouse still moves leaves it going
+# on as fast as the mouse moved it: an orbit keeps turning round its pivot, and
+# a pan keeps gliding across the view. Matches STLViewer's momentum physics.
+
+const COAST_RECENT = 0.1      # seconds of the drag's last moves that tell how fast it went when let go
+const COAST_SHORTEST = 0.02   # seconds: a drag shorter than this gives no coast
+const COAST_STILL = 0.06      # seconds that the mouse can be still before let go and still coast
+const COAST_SLOW = 0.3        # seconds in which the coast loses two thirds of its speed (1/e)
+const COAST_FASTEST = 2880.0  # px a second: the fastest coast
+const COAST_STOPPED = 16.0    # px a second: a coast slower than this stops
+
+"Stop any active coast on `v`"
+stop_coast!(v::DesignView) = (v.coast = (0.0, 0.0); v.coast_kind = :none; v.coasted_to = nothing; empty!(v.moves); v)
+
+"Note that a drag moved the mouse `dx` px right and `dy` px down at `now`"
+moved_by!(v::DesignView, now, dx, dy) = begin
+  push!(v.moves, (now, dx, dy))
+  while length(v.moves) > 2 && now - v.moves[2][1] > COAST_RECENT
+    popfirst!(v.moves)
+  end
+  v
+end
+
+"Let go of a `:turn` or `:move` drag at `now`. If the mouse still moved, keep gliding at that speed."
+let_go!(v::DesignView, kind::Symbol, pivot::Scenes.Vec3, now) = begin
+  moves, v.moves = v.moves, NTuple{3,Float64}[]
+  length(moves) >= 2 && now - moves[end][1] <= COAST_STILL || return v
+  from = something(findlast(m -> now - m[1] > COAST_RECENT, moves), 1)
+  took = moves[end][1] - moves[from][1]
+  took >= COAST_SHORTEST || return v
+  speed = (sum(m -> m[2], moves[from+1:end]), sum(m -> m[3], moves[from+1:end])) ./ took
+  fast = hypot(speed...)
+  fast < COAST_STOPPED && return v
+  fast > COAST_FASTEST && (speed = speed .* (COAST_FASTEST / fast))
+  v.coast, v.coast_kind, v.coast_pivot, v.coasted, v.coasted_to = speed, kind, pivot, now, v.eye
+  redraw_in!(v, 0)
+  v
+end
+
+"Advance `v`'s coast to `now`, slowing exponentially until stopped"
+coast!(v::DesignView, now) = begin
+  (v.coast == (0.0, 0.0) || v.coast_kind == :none) && return v
+  v.eye == v.coasted_to || return stop_coast!(v)
+  dt = max(now - v.coasted, 0.0)
+  v.coasted = now
+  keep = exp(-dt / COAST_SLOW)
+  dx, dy = v.coast .* (COAST_SLOW * (1 - keep))
+  speed = v.coast .* keep
+  size = (v.area[3], v.area[4])
+  if v.coast_kind == :move
+    v.eye = Scenes.moved(v.eye, size, (dx, dy), v.coast_pivot)
+  else
+    v.eye = Scenes.turned(v.eye, size, -0.4dx, 0.4dy, v.coast_pivot)
+    abs(v.eye.tilt) >= 90 && sign(speed[2]) == sign(v.eye.tilt) && (speed = (speed[1], 0.0))
+  end
+  if hypot(speed...) < COAST_STOPPED
+    stop_coast!(v)
+  else
+    v.coast, v.coasted_to = speed, v.eye
+    redraw_in!(v, 0)
+  end
+  v
 end
 
 # The wheel brings the design nearer, as in Fusion 360, and with ⇧ held turns it. Two fingers on the trackpad do the same:
