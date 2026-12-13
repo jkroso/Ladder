@@ -78,12 +78,12 @@ the sidebar's folder, as while a file of the repository shows.
 """
 right_home(e) = begin
   o = page_object(e)
-  p = o === nothing ? nothing : page_side(e, o)
+  p = o === nothing ? nothing : in_latest(page_side, e, o)
   p === nothing || return p
   t = text_side(e)
   t === nothing || return t
   d = directory(e)
-  d === nothing ? nothing : page_side(e, d)
+  d === nothing ? nothing : in_latest(page_side, e, d)
 end
 
 """
@@ -194,7 +194,7 @@ agent's reply, which is in a window's page.
 right_view(e) = begin
   (filled(e) || as_app(e) || nofile(e) || slideshow(e) !== nothing || hosted(e) !== nothing) && return nothing
   o = page_object(e)
-  own = agent_shows(e) || o === nothing ? nothing : page_side(e, o)
+  own = agent_shows(e) || o === nothing ? nothing : in_latest(page_side, e, o)
   own === nothing || return own
   side = text_side(e)
   side === nothing || return side

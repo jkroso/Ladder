@@ -239,7 +239,7 @@ __init__() = (Folders.PAGE[] = () -> settings_page("ignored-files.md"); nothing)
 
 "What a click on `o` in the sidebar does: a folder shows in the sidebar, and a file shows in the page"
 open!(e, d::AbstractDirectory; record=true) = go_folder!(e, string(d.path))
-open!(e, o::FSObject; record=true) = open!(e, string(o.path); record)
+open!(e, @nospecialize(o::FSObject); record=true) = open!(e, string(o.path); record)
 
 "Show the folders and files of `folder` in the sidebar. The document that's showing stays."
 go_folder!(e, folder) = begin

@@ -95,18 +95,18 @@ ring_part(ctx, e, ui) = begin
   # What a live block shows starts LIVE_GAP under the top of its room and ends LIVE_GAP over its bottom
   it.content isa Live && ((top, high) = (num(ui.top + it.top + LIVE_GAP), num(it.tall - 2LIVE_GAP)))
   node = it.content isa Live ? it.content.node : nothing
-  look = pick_look(node, high)
+  look = in_latest(pick_look, node, high)
   if look == :corners
     # The marks are a little out from the part, as far as a block that a drag in the margin selects: out at the sides,
     # and into the gaps over and under a live block
     out = it.content isa Live ? num(LIVE_GAP) - 2 : 0.0
-    x, y, w, h = pick_room(node, (num(ui.left + across) - BLOCK_OUT, top - out, num(wide) + 2BLOCK_OUT, high + 2out))
+    x, y, w, h = in_latest(pick_room, node, (num(ui.left + across) - BLOCK_OUT, top - out, num(wide) + 2BLOCK_OUT, high + 2out))
     corner_marks(ctx, x, y, w, h, colours.accent)
   elseif look == :shadow
     # The shadow goes round the line that the part draws round itself, with the same corners. A part with no line
     # that chose the shadow has it round its room, or round the part of its room that it says it fills.
     card = card_round(node)
-    x, y, w, h, r = card === nothing ? (pick_room(node, (num(ui.left + across), top, num(wide), high))..., PICK_ROUND) :
+    x, y, w, h, r = card === nothing ? (in_latest(pick_room, node, (num(ui.left + across), top, num(wide), high))..., PICK_ROUND) :
                     (num(card.left), num(card.top), num(card.width), num(card.height), num(card.radii[1]))
     shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
     shadow_box(ctx, x, y, w, h, r, shade; blur=PICK_BLUR, fall=PICK_FALL)

@@ -1336,6 +1336,6 @@ refill!(e, kept) = begin
   empty!(b.others)
   b.caret = b.anchor = (span[1], 0)
   # A block that can't fill the window shows what its lines make in the page, where the page was
-  can_fill(kept.view) ? full!(kept.view, true) : (e.reveal = true)
+  in_latest(can_fill, kept.view) ? full!(kept.view, true) : (e.reveal = true)
   e
 end

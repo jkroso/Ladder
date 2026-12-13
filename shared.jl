@@ -410,12 +410,12 @@ Base.length(d::SyncDict) = @lock d.lock length(d.dict)
 Base.isempty(d::SyncDict) = @lock d.lock isempty(d.dict)
 Base.haskey(d::SyncDict, k) = @lock d.lock haskey(d.dict, k)
 Base.getindex(d::SyncDict, k) = @lock d.lock d.dict[k]
-Base.setindex!(d::SyncDict, v, k) = (@lock d.lock (d.dict[k] = v; sync_dirty!(d)); d)
+Base.setindex!(d::SyncDict, @nospecialize(v), k) = (@lock d.lock (d.dict[k] = v; sync_dirty!(d)); d)
 Base.delete!(d::SyncDict, k) = (@lock d.lock (delete!(d.dict, k); sync_dirty!(d)); d)
 Base.empty!(d::SyncDict) = (@lock d.lock (empty!(d.dict); sync_dirty!(d)); d)
-Base.get(d::SyncDict, k, default) = @lock d.lock get(d.dict, k, default)
+Base.get(d::SyncDict, k, @nospecialize(default)) = @lock d.lock get(d.dict, k, default)
 Base.get(f::Union{Function,Type}, d::SyncDict, k) = @lock d.lock get(f, d.dict, k)
-Base.get!(d::SyncDict, k, default) = @lock d.lock begin
+Base.get!(d::SyncDict, k, @nospecialize(default)) = @lock d.lock begin
   haskey(d.dict, k) ? d.dict[k] : (sync_dirty!(d); d.dict[k] = default)
 end
 Base.get!(f::Union{Function,Type}, d::SyncDict, k) = @lock d.lock begin
@@ -452,12 +452,12 @@ Base.length(d::StagedSyncDict) = @lock d.lock length(d.dict)
 Base.isempty(d::StagedSyncDict) = @lock d.lock isempty(d.dict)
 Base.haskey(d::StagedSyncDict, k) = @lock d.lock (staging_now() ? (haskey(d.pending, k) || haskey(d.dict, k)) : haskey(d.dict, k))
 Base.getindex(d::StagedSyncDict, k) = @lock d.lock (staging_now() && haskey(d.pending, k) ? d.pending[k] : d.dict[k])
-Base.setindex!(d::StagedSyncDict, v, k) = (@lock d.lock (staging_now() ? (d.pending[k] = v) : (d.dict[k] = v; sync_dirty!(d))); d)
+Base.setindex!(d::StagedSyncDict, @nospecialize(v), k) = (@lock d.lock (staging_now() ? (d.pending[k] = v) : (d.dict[k] = v; sync_dirty!(d))); d)
 Base.delete!(d::StagedSyncDict, k) = (@lock d.lock (staging_now() ? delete!(d.pending, k) : (delete!(d.dict, k); delete!(d.pending, k); sync_dirty!(d))); d)
 Base.empty!(d::StagedSyncDict) = (@lock d.lock (empty!(d.dict); empty!(d.pending); sync_dirty!(d)); d)
-Base.get(d::StagedSyncDict, k, default) = @lock d.lock (staging_now() && haskey(d.pending, k) ? d.pending[k] : get(d.dict, k, default))
+Base.get(d::StagedSyncDict, k, @nospecialize(default)) = @lock d.lock (staging_now() && haskey(d.pending, k) ? d.pending[k] : get(d.dict, k, default))
 Base.get(f::Union{Function,Type}, d::StagedSyncDict, k) = @lock d.lock (staging_now() && haskey(d.pending, k) ? d.pending[k] : get(f, d.dict, k))
-Base.get!(d::StagedSyncDict, k, default) = @lock d.lock begin
+Base.get!(d::StagedSyncDict, k, @nospecialize(default)) = @lock d.lock begin
   if staging_now()
     haskey(d.pending, k) ? d.pending[k] : haskey(d.dict, k) ? d.dict[k] : (d.pending[k] = default)
   else
@@ -504,7 +504,7 @@ Base.haskey(p::IconCacheProxy, k) =
   Threads.threadid() == 1 ? haskey(p.ui, k) : (@lock p.lock haskey(p.pending, k))
 Base.getindex(p::IconCacheProxy, k) =
   Threads.threadid() == 1 ? p.ui[k] : (@lock p.lock p.pending[k])
-Base.setindex!(p::IconCacheProxy, v, k) = begin
+Base.setindex!(p::IconCacheProxy, @nospecialize(v), k) = begin
   if Threads.threadid() == 1
     p.ui[k] = v
   else

@@ -439,7 +439,7 @@ const BROWSER_FOLDER = Ref("")
 browser_folder() = isempty(BROWSER_FOLDER[]) ? joinpath(home_folder(), "web") : BROWSER_FOLDER[]
 
 "The path of the file or the folder `o` as text, with no / at its end"
-path_of(o::FSObject) = begin
+path_of(@nospecialize(o::FSObject)) = begin
   path = string(o.path)
   Sys.iswindows() && (path = replace(path, '/' => '\\'))
   length(path) > 1 && !(Sys.iswindows() && length(path) == 3 && path[2] == ':') ? String(rstrip(path, ('/', '\\'))) : path

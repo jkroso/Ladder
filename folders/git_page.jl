@@ -88,7 +88,7 @@ FS.kind(::GitDirectory, path::FSPath) = (k = folder_kind(path); k === FS.Directo
 push!(BLOCK_ICONS, "git", "arrow-up", "arrow-down")
 
 entry_marks(e, o::GitDirectory) = git_marks(e, o)
-entry_marks(e, ::GitDirectory, o::FSObject) = git_marks(e, o)
+entry_marks(e, ::GitDirectory, @nospecialize(o::FSObject)) = git_marks(e, o)
 
 
 

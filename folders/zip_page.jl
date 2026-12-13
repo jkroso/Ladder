@@ -41,7 +41,7 @@ push!(BLOCK_ICONS, "file-zip", "box-arrow-up", "folder", "chevron-down", "chevro
 end
 
 # A file whose name ends as a zip file's does, in small letters or in capitals
-page_view(e, o::FS.File) = begin
+page_view(e, @nospecialize(o::FS.File)) = begin
   path = string(o.path)
   lowercase(splitext(path)[2]) in ZIPS ? node!(() -> ZipView(path=path), e, (:zip, path)) : nothing
 end

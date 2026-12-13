@@ -89,7 +89,7 @@ end
 pages_words(n) = n == 1 ? "1 page" : "$n pages"
 
 entry_marks(e, o::NotesDirectory) = git_marks(e, o)
-entry_marks(e, ::NotesDirectory, o::FSObject) = git_marks(e, o)
+entry_marks(e, ::NotesDirectory, @nospecialize(o::FSObject)) = git_marks(e, o)
 
 "The line over the sidebar's list, when the sidebar's folder holds notes"
 @def mutable struct NotesBar <: SemanticUI

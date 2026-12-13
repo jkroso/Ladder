@@ -94,7 +94,7 @@ const BlogFolder = Union{BlogDirectory,SectionFolder}
 
 entry_icon(::BlogDirectory) = "rss"
 entry_marks(e, o::BlogFolder) = git_marks(e, o)
-entry_marks(e, ::BlogFolder, o::FSObject) = git_marks(e, o)
+entry_marks(e, ::BlogFolder, @nospecialize(o::FSObject)) = git_marks(e, o)
 # A folder in a blog is a section of it, unless its own page gives it another kind, or Ladder finds one for it
 FS.kind(::BlogFolder, path::FSPath) = (k = folder_kind(path); k === FS.Directory ? BlogSection : k)
 # A folder of a blog on a web server is a section too, unless its own .ladder page gives it another kind. See "a web folder's own page".

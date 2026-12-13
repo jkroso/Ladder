@@ -375,7 +375,7 @@ worded(on::Bool) = on ? "On" : "Off"
 worded(x::Enum) = uppercasefirst(replace(string(x), '_' => ' '))
 worded(T::Type) = replace(string(nameof(T)), r"(?<=[a-z0-9])(?=[A-Z])" => " ")
 # A file or a folder has its name. A part of the window has no words, unless its type has a method that gives it some.
-worded(o::FSObject) = entry_name(o)
+worded(@nospecialize(o::FSObject)) = in_latest(entry_name, o)
 worded(::SemanticUI) = ""
 
 "Fainter words at the right of the row of `x`, or none"
@@ -508,7 +508,8 @@ in_focus(e) = begin
   # The page of a folder, or of a file of a kind that has a page of its own
   shown = page_object(e)
   if shown !== nothing
-    view = with_theme(() -> page_view(e, shown), component_theme(e.zoom))
+    obj = Ref{Any}(shown)
+    view = with_theme(() -> in_latest(page_view, e, obj[]), component_theme(e.zoom))
     view isa SemanticUI && hold(view)
   end
   b.view == :file || add(node!(Document, e, :document))

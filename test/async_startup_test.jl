@@ -207,8 +207,12 @@ try
     layout_body = Base.bodyfunction(which(K.layout!, Tuple{K.Editor, px, px}))
     ci_layout = active_ci(layout_body, Tuple{Bool, typeof(K.layout!), K.Editor, px, px})
     ci_topbar = active_ci(K.describe, Tuple{K.TopBar})
+    ci_title = active_ci(K.describe, Tuple{K.Title})
+    ci_crumb_pins = active_ci(K.crumb_pins, Tuple{K.Editor})
+    ci_page_edited = active_ci(K.page_edited, Tuple{K.Editor})
     ci_branch = active_ci(K.branch_list_tick!, Tuple{K.Editor})
-    @test ci_layout !== nothing && ci_topbar !== nothing && ci_branch !== nothing
+    @test ci_layout !== nothing && ci_topbar !== nothing && ci_title !== nothing &&
+          ci_crumb_pins !== nothing && ci_page_edited !== nothing && ci_branch !== nothing
 
     @eval K begin
       struct NoInvalDemoBlock <: SemanticUI end
@@ -219,10 +223,22 @@ try
       before_save!(v::NoInvalDemoBlock) = v
       prepare_block!(e, v::NoInvalDemoBlock) = v
       corner_buttons(::NoInvalDemoBlock) = ()
+      crumb_pins(e, ::FS.File{:noinvaldemo}) = true
+      crumb_in_page(e, ::FS.File{:noinvaldemo}) = true
+      page_edited(e, ::FS.File{:noinvaldemo}) = true
+      page_covers(e, ::FS.File{:noinvaldemo}) = true
+      page_fills(e, ::FS.File{:noinvaldemo}) = true
+      page_view(e, ::FS.File{:noinvaldemo}) = nothing
+      page_side(e, ::FS.File{:noinvaldemo}) = nothing
+      pick_look(::NoInvalDemoBlock, high) = :own
+      pick_room(::NoInvalDemoBlock, room) = room
     end
 
     @test ci_layout.max_world == typemax(UInt)
     @test ci_topbar.max_world == typemax(UInt)
+    @test ci_title.max_world == typemax(UInt)
+    @test ci_crumb_pins.max_world == typemax(UInt)
+    @test ci_page_edited.max_world == typemax(UInt)
     @test ci_branch.max_world == typemax(UInt)
     close(w)
   end

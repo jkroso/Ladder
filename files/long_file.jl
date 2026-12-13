@@ -504,7 +504,12 @@ describe(v::FileView) = begin
   words(parts) = Column(width(grow=grow), padding(90px, 0px, 30px, 0px), child_gap=10px, [p isa Text ? Box(p) : p for p in parts]...)
   # A kind of folder can show a file that it holds, or itself, its own way
   o = e.buf.path == v.path ? page_object(e) : object(e, v.path)
-  own = o === nothing ? nothing : with_theme(() -> page_view(e, o), component_theme(e.zoom))
+  own = if o === nothing
+    nothing
+  else
+    obj = Ref{Any}(o)
+    with_theme(() -> in_latest(page_view, e, obj[]), component_theme(e.zoom))
+  end
   own === nothing || return Box(width(grow=grow), Alignment.Start, own)
   # A folder with no page of its own shows its folders and files as the sidebar does
   isdir(v.path) && return Box(width(grow=grow), Alignment.Start, node!(() -> FolderPage(path=v.path), e, (:folder_page, v.path)))

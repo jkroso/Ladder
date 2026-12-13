@@ -439,12 +439,12 @@ end
 # the folder that holds that file.
 
 # The name is typed where it shows: in the sidebar, or in the top bar when the sidebar doesn't list it
-rename!(e, o::FSObject) = (path = path_of(o); rename!(e, path, at=e.panel && path in e.listed ? :sidebar : :title); nothing)
-duplicate!(e, o::FSObject) = (duplicate!(e, path_of(o)); nothing)
-trash!(e, o::FSObject) = (trash!(e, path_of(o)); nothing)
-show_in_finder(o::FSObject) = show_in_finder(path_of(o))
+rename!(e, @nospecialize(o::FSObject)) = (path = path_of(o); rename!(e, path, at=e.panel && path in e.listed ? :sidebar : :title); nothing)
+duplicate!(e, @nospecialize(o::FSObject)) = (duplicate!(e, path_of(o)); nothing)
+trash!(e, @nospecialize(o::FSObject)) = (trash!(e, path_of(o)); nothing)
+show_in_finder(@nospecialize(o::FSObject)) = show_in_finder(path_of(o))
 "Copy the path of the file or the folder `o`, to paste it somewhere"
-copy_path(o::FSObject) = (clipboard(path_of(o)); nothing)
+copy_path(@nospecialize(o::FSObject)) = (clipboard(path_of(o)); nothing)
 new_page!(e, d::AbstractDirectory) = new_page!(e, path_of(d))
 new_folder!(e, d::AbstractDirectory) = new_folder!(e, path_of(d))
 new_terminal!(e, d::AbstractDirectory) = new_terminal!(e, path_of(d))

@@ -513,7 +513,7 @@ reveal!(e) = begin
 end
 
 "True when a kind of folder or of file shows the page its own way, as wide as the window has room for"
-own_page(e) = (o = page_object(e); o !== nothing && page_fills(e, o))
+own_page(e) = (o = page_object(e); o !== nothing && in_latest(page_fills, e, o))
 
 """
 Take every child out of the document's list. Each one keeps the document as

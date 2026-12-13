@@ -80,7 +80,7 @@ of a repository has its branch and how many files have changes. A file with
 changes has its letter, and a folder with such a file in it has a dot. Each
 says what it means in a tooltip.
 """
-git_marks(e, o::FSObject) = begin
+git_marks(e, @nospecialize(o::FSObject)) = begin
   path = string(o.path)
   root = git_top(o isa AbstractDirectory ? path : dirname(path))
   isempty(root) && return ()

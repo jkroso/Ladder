@@ -161,7 +161,7 @@ show_opened!(e) = begin
   path, was = on
   (e.folder == path && e.buf.path == was) || return (opened.place = nothing; nothing)
   d = directory(e)
-  (d isa AbstractDirectory && !(d isa FS.Directory) && page_first(e, d) && page_view(e, d) !== nothing) || return
+  (d isa AbstractDirectory && !(d isa FS.Directory) && in_latest(page_first, e, d) && in_latest(page_view, e, d) !== nothing) || return
   opened.place = nothing
   in_tab!(() -> open!(e, d), e)
   nothing
@@ -253,11 +253,11 @@ directory(e) = get(e.entries, e.folder, nothing)
 object(e, path) = get(() -> ispath(path) ? FS.get(FSPath(path)) : nothing, e.entries, path)
 
 "The name that `o` has in the sidebar: its own name, unless its kind has a better one, as the Trash has"
-entry_name(o::FSObject) = basename(rstrip(string(o.path), '/'))
+entry_name(@nospecialize(o::FSObject)) = basename(rstrip(string(o.path), '/'))
 
 "The icon that `o` has in the sidebar"
-entry_icon(o::AbstractDirectory) = "folder"
-entry_icon(o::FSObject) = file_icon(string(o.path))
+entry_icon(@nospecialize(o::AbstractDirectory)) = "folder"
+entry_icon(@nospecialize(o::FSObject)) = file_icon(string(o.path))
 
 """
 What follows the name of `o` in its row of the sidebar, like how many emails of
@@ -265,15 +265,15 @@ a folder aren't read: nodes, or `()`. A kind of folder has a method with three
 arguments to say it for each thing that it holds: `entry_marks(e, d, o)`,
 where `d` is the directory that holds `o`.
 """
-entry_marks(e, o::FSObject) = Base.invokelatest(entry_marks, e, o.parent, o)
-entry_marks(e, d, o) = ()
+entry_marks(e, @nospecialize(o::FSObject)) = Base.invokelatest(entry_marks, e, o.parent, o)
+entry_marks(e, @nospecialize(d), @nospecialize(o)) = ()
 
 """
 What the line under the name of the tab of `o` says in place of the folder
 that `o` is in, like how many emails an inbox holds: words, or nothing for the
 folder. A kind of folder has a method for its type to say it.
 """
-tab_summary(e, o) = nothing
+tab_summary(e, @nospecialize(o)) = nothing
 
 """
 How the sidebar lists the directory `d`: `(list=..., bar=...)`. `list` is a
@@ -281,7 +281,7 @@ node that shows in place of the tree of what `entries` gives, or nothing to
 leave the tree. `bar` is a node for a line over the list, or nothing. `d` is
 nothing when the sidebar's folder isn't there.
 """
-folder_view(e, d) = (list=nothing, bar=nothing)
+folder_view(e, @nospecialize(d)) = (list=nothing, bar=nothing)
 
 """
 What the page shows for `o`, a file or a folder, in place of Ladder's own
@@ -290,17 +290,17 @@ method of this to show itself in the page, as a folder of films shows their
 posters, or to show a file that it holds its own way. A folder shows in the
 page after `open!(e, path)` with the folder's path.
 """
-page_view(e, o) = nothing
+page_view(e, @nospecialize(o)) = nothing
 
 "True when what `page_view` gives for `o` is as wide as the window has room for, as a table is, and not as wide as a page's text"
-page_fills(e, o) = false
+page_fills(e, @nospecialize(o)) = false
 
 """
 True when a window that's opened on the folder `d` shows what `page_view`
 gives for it. It's false for a kind of folder whose first page of text is the
 better start, as a folder that git keeps is: its Readme shows.
 """
-page_first(e, d) = true
+page_first(e, @nospecialize(d)) = true
 
 """
 The object of the file or the folder that the page shows in a viewer, or
@@ -324,7 +324,7 @@ window: from the sidebar to the window's right edge, and from the top bar to
 the bottom. It has no space round it, and the page doesn't scroll. A desktop
 covers the page so, with its wallpaper.
 """
-page_covers(e, o) = false
+page_covers(e, @nospecialize(o)) = false
 
 """
 True when what `page_view` gives for `o` runs up to the top of the window, and
@@ -334,7 +334,7 @@ page has the rest of the bar's room, and shows the path that the bar would
 have with `page_crumb`. Only a page that covers the page's space has it: see
 `page_covers`.
 """
-crumb_in_page(e, o) = false
+crumb_in_page(e, @nospecialize(o)) = false
 
 """
 True when the path in a page that shows it itself (see `crumb_in_page`) can be
@@ -343,10 +343,10 @@ Most such pages have little room for the path, like a SolidCraft design's
 toolbar, so there it shows only while the mouse is over the name. A video's
 top bar has room, so its path can be pinned.
 """
-crumb_pins(e, o) = false
+crumb_pins(e, @nospecialize(o)) = false
 
 "True when what `page_view` gives for `o` has changes that aren't in its file. The name of the file says \"— edited\" then."
-page_edited(e, o) = false
+page_edited(e, @nospecialize(o)) = false
 
 """
 What shows in a panel at the right of the window, beside what `page_view`
@@ -356,15 +356,15 @@ the sidebar does, and the top bar's button at its right end hides it. A page
 that covers the page's space (see `page_covers`) leaves it room, and any other
 page gets narrower beside it, as a folder in a repository does.
 """
-page_side(e, o) = nothing
-page_undo!(e, o, again::Bool) = false
+page_side(e, @nospecialize(o)) = nothing
+page_undo!(e, @nospecialize(o), again::Bool) = false
 
 """
 Take a step back in what `page_view` gives for `o`, before the window shows the
 file that showed before: true when it took one. The page of a repository goes
 from a commit back to the repository's files.
 """
-page_back!(e, o) = false
+page_back!(e, @nospecialize(o)) = false
 
 """
 What shows under the text of the page `o`, which the directory `d` holds: a
@@ -372,7 +372,7 @@ node, or nothing. A kind of folder has a method of this to add to each page
 that it holds, as a folder of notes lists the pages that link to the page.
 It's as wide as the page's text, `e.width`, and it scrolls with the text.
 """
-page_foot(e, d, o) = nothing
+page_foot(e, @nospecialize(d), @nospecialize(o)) = nothing
 
 """
 What shows in place of the card of the front matter of the page `o`, which the
@@ -421,31 +421,35 @@ page_foot(e) = begin
   b = e.buf
   (b.view == :markdown && !isempty(b.path) && !filled(e) && slideshow(e) === nothing) || return nothing
   o = text_object(e)
-  o === nothing ? nothing : with_theme(() -> Base.invokelatest(page_foot, e, o.parent, o), component_theme(e.zoom))
+  o === nothing && return nothing
+  obj = Ref{Any}(o)
+  with_theme(() -> in_latest(page_foot, e, obj[].parent, obj[]), component_theme(e.zoom))
 end
 
 
 
 "True when the folder or the file that shows covers the page's whole space with a view of its own"
-page_covered(e) = (o = page_object(e); o !== nothing && page_covers(e, o))
+page_covered(e) = (o = page_object(e); o !== nothing && in_latest(page_covers, e, o))
 
 "What covers the page's whole space, when the folder or the file that shows is of a kind that covers it, or nothing"
 page_cover(e) = begin
   o = page_object(e)
-  (o !== nothing && page_covers(e, o)) || return nothing
+  (o !== nothing && in_latest(page_covers, e, o)) || return nothing
   # The Box is made inside the theme too. A node that `page_view` gives, like a SolidCraft design's
   # editor, is described when it's put in the Box, and it takes the theme of that moment.
+  # Wrap `o` in `Ref{Any}` so `with_theme` doesn't specialize a new closure for every `FS.File{ext}`.
+  obj = Ref{Any}(o)
   with_theme(component_theme(e.zoom)) do
-    own = page_view(e, o)
+    own = in_latest(page_view, e, obj[])
     own === nothing ? nothing : Box(width(grow=grow), height(grow=grow), Alignment.Start, own)
   end
 end
 
 "True when the page that shows runs up to the top of the window, with the file's path in it: see `crumb_in_page(e, o)`"
-crumb_in_page(e) = (o = page_object(e); o !== nothing && !filled(e) && page_covers(e, o) && crumb_in_page(e, o))
+crumb_in_page(e) = (o = page_object(e); o !== nothing && !filled(e) && in_latest(page_covers, e, o) && in_latest(crumb_in_page, e, o))
 
 "True when the page that shows has the file's path in it, and that path can be pinned: see `crumb_pins(e, o)`"
-crumb_pins(e) = crumb_in_page(e) && crumb_pins(e, page_object(e))
+crumb_pins(e) = crumb_in_page(e) && in_latest(crumb_pins, e, page_object(e))
 
 """
 How much room the page leaves at its top for the top bar. A page that shows
@@ -477,7 +481,7 @@ path itself leaves this room at its top left. A bar that hides takes none.
 bar_corner(e) = hides_bar(e) ? 0px : bar_space(e).past_side
 
 "True when the page that shows has changes that aren't in its file: see `page_edited(e, o)`"
-page_edited(e) = (o = page_object(e); o !== nothing && page_edited(e, o))
+page_edited(e) = (o = page_object(e); o !== nothing && in_latest(page_edited, e, o))
 
 "How wide and how tall the page's space in the window is: beside the sidebar and the outline or git's panel, and under the top bar"
 page_room(e) = begin
@@ -815,9 +819,9 @@ for the folder, and `window_view(e, d, o)` for each thing `o` that it holds.
 Such a window needs `window_over(e)...` at its end to keep the top bar, the
 file finder and the command palette.
 """
-window_view(e, o) = Base.invokelatest(window_view, e, o.parent, o)
+window_view(e, @nospecialize(o)) = Base.invokelatest(window_view, e, o.parent, o)
 window_view(e, ::Nothing) = window_view(e, nothing, nothing)
-window_view(e, d, o) = Stack(width(grow=grow), height(grow=grow), Alignment.Start, name="Editor", window_body(e), window_over(e)...)
+window_view(e, @nospecialize(d), @nospecialize(o)) = Stack(width(grow=grow), height(grow=grow), Alignment.Start, name="Editor", window_body(e), window_over(e)...)
 
 """
 The sidebar, the page and a panel at the right like git's, side by side, so
