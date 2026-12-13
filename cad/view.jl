@@ -3806,11 +3806,14 @@ things(v::DesignView, size, dense, t) = begin
   out
 end
 
+"How far the corner of the box from `low` to `high` that is farthest from `p` is from it. It needn't be `low` or `high`."
+farthest(low, high, p) = Scenes.len(max.(abs.(low .- p), abs.(high .- p)))
+
 "How far from the eye's target the things of the picture go"
 far(v::DesignView) = begin
   low, high = Scenes.box(v.model.shapes)
   g = show_grid(v) ? get(v.parts, :grid, nothing) : nothing
-  max(Scenes.len(high .- v.eye.target), Scenes.len(low .- v.eye.target), g === nothing ? 0.0 : 1.5g.far, 1.0) * 1.05
+  max(farthest(low, high, v.eye.target), g === nothing ? 0.0 : 1.5g.far, 1.0) * 1.05
 end
 
 "Where the point `p` of the design shows in the window, or nothing when it's behind the eye"

@@ -465,6 +465,10 @@ end
   @test !V.show_grid(v)
   v.eye = Scenes.Eye((0.0, 0.0, 0.0), 35.0, 0.0, 200.0, 0.0)
   @test !V.show_grid(v)
+  # With no grid, the picture reaches the corner of the design farthest from the eye's target, which
+  # can be neither the low corner nor the high one. Seen from below, the near plane cut the design.
+  @test V.farthest((0.0, 0.0, 0.0), (100.0, 100.0, 100.0), (0.0, 100.0, 50.0)) ≈ 150.0
+  @test V.farthest((0.0, 0.0, 0.0), (100.0, 100.0, 100.0), (50.0, 50.0, 50.0)) ≈ sqrt(3 * 50.0^2)
 end
 
 if !Engines.available()
