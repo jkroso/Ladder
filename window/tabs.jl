@@ -377,7 +377,8 @@ the new tab is empty, and the file finder lists that folder's files. A page
 with no folder of your own, like a web page or a page of a site's viewer such
 as x.com's, gets an empty new tab too. A new tab that shows already stays. The
 file finder opens over the page in each case, as ⌘O opens it, to find a file
-to show.
+to show. The file that you choose there shows in the new tab, in the place of
+the folder's page.
 """
 new_tab!(e) = begin
   e = top_editor(e)
@@ -388,11 +389,13 @@ new_tab!(e) = begin
   if folder === nothing || has_tab(e, folder)
     folder === nothing || e.folder == folder || go_folder!(e, folder)
     nofile(e) || show_no_file!(e)
+    open_finder!(e)
   else
     # The folder takes the new tab's place, as a file from the finder does: see `add_tab!`
     open_folder!(e, folder, own=false)
+    # The file that you choose takes the folder's place in turn, so ⌘T makes one tab, not two
+    open_finder!(e, into=e.buf.path)
   end
-  open_finder!(e)
   e
 end
 

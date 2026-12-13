@@ -12,7 +12,7 @@
 @use "../files/file_view" exports...
 @use "../page/page_extras" exports...
 @use "./palette" exports...
-@use "./showed_before" input
+@use "./showed_before" input in_tab!
 @use "./recent" exports...
 
 export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SHARE, finder, finder_address, finder_list, finder_path, finder_place,
@@ -50,16 +50,33 @@ export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SH
 # when it can: a folder at its right that's too long loses folders from its
 # start. The page is grey behind the box while it shows.
 
-"The places that the file finder lists first, as they were when it opened"
+"The places that the file finder lists first, as they were when it opened, and the page whose tab is for what it opens"
 @def mutable struct FinderRecent
   places::Vector{String} = String[]
+  into::String = ""   # the folder's page that ⌘T showed in a new tab, or "": see `finder_go!`
 end
 
-"Open the file finder"
-open_finder!(e) = begin
+"""
+Open the file finder. With `into`, the path of the page that shows, what you
+choose takes that page's place in its tab: see `new_tab!`.
+"""
+open_finder!(e; into="") = begin
   list_files!(e)
-  state_of(e, FinderRecent).places = recent_places(e)
+  s = state_of(e, FinderRecent)
+  s.places = recent_places(e)
+  s.into = into
   open_picker!(e, :finder, "Find a file, or type a path or a web address")
+end
+
+"""
+Do `f`, which shows what the file finder chose. When ⌘T showed a folder's
+page in a new tab, and that page still shows, what `f` shows takes its place
+in that tab, as it does in an empty new tab: see `new_tab!`. Otherwise it gets
+a tab of its own.
+"""
+finder_go!(f, e) = begin
+  into = state_of(e, FinderRecent).into
+  e.popup == :finder && !isempty(into) && e.buf.path == into ? in_tab!(f, e) : f()
 end
 
 "Open the project picker. A search for the projects starts on a second thread."
@@ -116,7 +133,7 @@ recent_where(e, place) =
   isremote(place) || !(place in state_of(e, FinderRecent).places) ? "" : project_place(rstrip(place, '/'))
 
 "Open the row for `path`: a page, a folder or a web page, or a project in the window"
-picker_open!(e, path) =
+picker_open!(e, path) = finder_go!(e) do
   if e.popup == :projects || isdir(path)
     e.popup = :none
     focus(e)
@@ -128,6 +145,7 @@ picker_open!(e, path) =
   else
     open!(e, path)
   end
+end
 
 "The places, or the projects, whose names have the letters typed, in order"
 matches(e) = begin
@@ -240,8 +258,8 @@ finder_key!(e, K) = begin
     # Then an address on the web that's typed in the file finder is asked for: see "a page from a web server"
     address = finder_address(e)
     !isempty(found) ? picker_open!(e, found[clamp(e.picked, 1, length(found))]) :
-    path !== nothing ? (ispath(path) && (e.popup = :none; focus(e); show_path!(e, path))) :
-    address !== nothing ? (e.popup = :none; focus(e); get_page!(e, address)) :
+    path !== nothing ? (ispath(path) && finder_go!(() -> (e.popup = :none; focus(e); show_path!(e, path)), e)) :
+    address !== nothing ? finder_go!(() -> (e.popup = :none; focus(e); get_page!(e, address)), e) :
     (e.popup = :none; focus(e))
   elseif K == Keys.down
     e.picked = min(e.picked + 1, max(1, length(found)))

@@ -410,6 +410,40 @@ end
   close(w)
 end
 
+@testset "the file chosen in the finder that ⌘T opened on a folder takes the folder's place in the new tab" begin
+  e, w, f = window("a.md", "b.md", "c.md")
+  other = folder("x.md", "y.md")
+  show!(e, w, f, "b.md")
+  # A file of another folder, chosen in the list
+  key(w, Keys.t, cmd); frames(w)
+  @test e.buf.path == f && e.popup == :finder && names(e) == ["a.md", "b.md", basename(f)]
+  K.picker_open!(e, joinpath(other, "x.md")); frames(w)
+  @test e.buf.path == joinpath(other, "x.md") && e.popup == :none
+  @test names(e) == ["a.md", "b.md", "x.md"]
+  # A file of the same folder, chosen in the list with Return
+  K.choose_tab!(e, joinpath(f, "b.md")); frames(w)
+  key(w, Keys.t, cmd); frames(w)
+  e.picked = findfirst(==(joinpath(f, "c.md")), K.finder_shown(e))
+  key(w, Keys.enter); frames(w)
+  @test basename(e.buf.path) == "c.md" && names(e) == ["a.md", "b.md", "x.md", "c.md"]
+  # A path that's typed, with Return
+  key(w, Keys.t, cmd); frames(w)
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", "x.md", "c.md", basename(f)]
+  K.input(e).text = joinpath(other, "y.md")
+  key(w, Keys.enter); frames(w)
+  @test basename(e.buf.path) == "y.md" && names(e) == ["a.md", "b.md", "x.md", "c.md", "y.md"]
+  # Once Esc closes that finder, the folder keeps its tab, and a file that ⌘O finds gets a tab of its own
+  K.choose_tab!(e, joinpath(f, "a.md")); frames(w)
+  key(w, Keys.t, cmd); frames(w)
+  key(w, Keys.escape); frames(w)
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", "x.md", "c.md", "y.md", basename(f)]
+  write(joinpath(f, "d.md"), "# d.md\n")
+  key(w, Keys.o, cmd); frames(w)
+  K.picker_open!(e, joinpath(f, "d.md")); frames(w)
+  @test names(e) == ["a.md", "b.md", "x.md", "c.md", "y.md", basename(f), "d.md"]
+  close(w)
+end
+
 @testset "⌘W on a new tab shows the tab that ⌘T was pressed on" begin
   e, w, f = window("a.md", "b.md")
   show!(e, w, f, "b.md", "a.md")
