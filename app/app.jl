@@ -23,6 +23,7 @@ include("extensions.jl")
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/Font.jl/units" px
 @use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon rect register_image
+@use "github.com/jkroso/UI.jl/Interface/abstract" => UIAbstract
 @use "github.com/jkroso/UI.jl/Interface/fonts" => UIFonts
 @use "github.com/jkroso/UI.jl/Interface/draw" => UIDraw
 @use "github.com/jkroso/UI.jl/Interface/Specific" => UISpecific
@@ -46,6 +47,10 @@ include("extensions.jl")
 @use "../files/media_view" => MediaViewMod
 @use "../buffer" => BufferMod
 @use "../blocks/sheet" => SheetMod
+@use "../blocks/calc_async" => CalcAsyncMod
+@use "../blocks/csv_view" => CsvViewMod
+@use "../code/page_run" => PageRunMod
+@use "../page/autosave" => AutosaveMod
 @use "../blocks/find_view" => FindViewMod
 @use "../blocks/view_block" => ViewBlockMod
 @use "../blocks/math" => MathsMod
@@ -61,7 +66,10 @@ include("extensions.jl")
 @use "../files/remote_page" => RemotePageMod
 @use "../files/long_file" => LongFileMod
 @use "../folder_page" => FolderPageMod
+@use "../folders/git" => GitMod
 @use "../folders/git_marks" => GitMarksMod
+@use "../folders/git_page" => GitPageMod
+@use "../agent/kinds" => AgentKindsMod
 @use "../cad/gl" => CadGlMod
 @use "../cad/ink" => CadInkMod
 @use "../cad/view" => CadViewMod
@@ -736,6 +744,8 @@ start(L::Module) = (L.EACH_FRAME[:warm_ext] = warm_tick!; nothing)
 export start
 """)
     write(joinpath(lad, "main.jl"), "@use \"./view\" exports...\nexport start\n")
+    write(joinpath(dir, "Project.toml"), "[deps]\n")
+    write(joinpath(dir, "Manifest.toml"), "manifest_format = \"2.0\"\n[deps]\n")
     ext_cache_ready(lad)
     g = ext_graph(lad)
     g === nothing || ext_cache_id(g.dir, g.order, UNPACK_STAMP; pkgs=g.pkgs, user_env=dir, externals=g.externals)
@@ -760,9 +770,24 @@ export start
     LadderMod.BAR_PARTS[:_warm_bar] = _ -> ()
     try
       LadderMod.bar_parts(e)
+      LadderMod.STARTUP_LOADING[] = true
+      LadderMod.bar_parts(e)
+      LadderMod.STARTUP_LOADING[] = false
       frame(w)
     finally
+      LadderMod.STARTUP_LOADING[] = false
       delete!(LadderMod.BAR_PARTS, :_warm_bar)
+    end
+    # Exercise MiniFB.to_draw() and wait_for_input() generator paths with a real Window registered
+    push!(MiniFB.windows, w)
+    try
+      MiniFB.to_draw()
+      w.wake = 0.05
+      now = time()
+      minimum((get(MiniFB.drawn, objectid(win), now) + win.wake - now for win in MiniFB.windows if win.wake > 0), init=Inf)
+      w.wake = 0.0
+    finally
+      filter!(!=(w), MiniFB.windows)
     end
     # Exercise extension registration hooks (`add_insert!`, `add_command!`, `register_language!`) and restore
     was_inserts = copy(INSERTS)
@@ -834,6 +859,289 @@ export start
   precompile(MiniFB.onkey, (Window, KeyRelease{Keys.cmd}))
   if isdefined(LadderMod, :OutlinePane)
     precompile(UIDraw.emit, (LadderMod.OutlinePane, MouseMove))
+    precompile(UIDraw.ishovered, (LadderMod.OutlinePane,))
+    precompile(UIAbstract.same, (LadderMod.OutlinePane, EditorTypeMod.TopBar))
+  end
+  # Precompile MiniFB.show! GLFW callback closures, to_draw/wait_for_input closures, and autosave/startup closures
+  world = Base.get_world_counter()
+  glfw_sigs = (
+    (GLFW.Window, Int32, Int32),
+    (GLFW.Window, GLFW.Key, Int32, GLFW.Action, Int32),
+    (GLFW.Window, Char),
+    (GLFW.Window, Float64, Float64),
+    (GLFW.Window, GLFW.MouseButton, GLFW.Action, Int32),
+    (GLFW.Window, Float32, Float32),
+    (GLFW.Window, Vector{String}),
+    (GLFW.Window, Bool),
+  )
+  for nm in names(MiniFB; all=true)
+    s = String(nm)
+    (startswith(s, "#show!##") || startswith(s, "#to_draw##") || startswith(s, "#wait_for_input##")) || continue
+    v = getfield(MiniFB, nm)
+    if startswith(s, "#show!##") && v isa UnionAll
+      ct = try v{Window} catch; nothing end
+      ct isa DataType || continue
+      for args in glfw_sigs
+        sig = Tuple{ct, args...}
+        try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
+      end
+    elseif v isa DataType && isconcretetype(v) && v <: Function
+      for args in ((Window,),)
+        sig = Tuple{v, args...}
+        try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
+      end
+    end
+  end
+  precompile(AutosaveMod.left!, (EditorTypeMod.Editor,))
+  for nm in names(AutosaveMod; all=true)
+    startswith(String(nm), "#watch_front!##") || continue
+    v = getfield(AutosaveMod, nm)
+    if v isa UnionAll
+      ct = try v{EditorTypeMod.Editor, Window} catch; nothing end
+      ct isa DataType && try precompile(Tuple{ct, GLFW.Window, Bool}) catch end
+    end
+  end
+  # Precompile the async startup_page closure without triggering network update checks
+  sp_mod2 = parentmodule(LadderMod.startup_extensions)
+  try
+    ct = first(Base.code_typed(LadderMod.start_startup_async!, (String,)))[1]
+    for (si, st) in enumerate(ct.code)
+      if st isa Expr && st.head === :new
+        nt = ct.ssavaluetypes[si]
+        nt isa DataType && isconcretetype(nt) && nt <: Function &&
+          !isempty(Base._methods_by_ftype(Tuple{nt}, 1, world)) && precompile(Tuple{nt})
+      end
+    end
+  catch end
+  nothing
+end
+
+"""
+Build a minimal valid single-page PDF byte vector with exact xref offsets so
+`warm_up_features()` can exercise `PdfViewMod` without CoreGraphics warnings.
+"""
+minimal_warm_pdf() = begin
+  buf = IOBuffer()
+  write(buf, "%PDF-1.4\n")
+  offs = Int[]
+  objs = (
+    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >> endobj\n",
+    "4 0 obj << /Length 44 >> stream\nBT /F1 18 Tf 72 720 Td (Hello PDF) Tj ET\nendstream endobj\n",
+  )
+  for o in objs
+    push!(offs, position(buf))
+    write(buf, o)
+  end
+  xref_pos = position(buf)
+  write(buf, "xref\n0 $(length(objs) + 1)\n0000000000 65535 f \n")
+  for off in offs
+    write(buf, lpad(off, 10, '0'), " 00000 n \n")
+  end
+  write(buf, "trailer << /Size $(length(objs) + 1) /Root 1 0 R >>\nstartxref\n", string(xref_pos), "\n%%EOF\n")
+  take!(buf)
+end
+
+"""
+Exercise everyday and newly-added built-in views at build time so opening tabs,
+folders, CSV grids, wide code/tables, Typst, full-page CAD (3D + 2D), PDFs,
+images, git folders, toasts, find, scroll, async page runs, and agent mode
+don't JIT stall in the built app.
+"""
+warm_up_features() = begin
+  dir = mktempdir()
+  try
+    md_file = joinpath(dir, "doc.md")
+    write(md_file, """
+    # Warm Doc
+
+    Text with **bold**, *italic*, `code`, !`x = 10` and !`y = 2x`.
+
+    ```sheet
+    A = 1 to 4
+    B = A * x
+    ```
+
+    ```julia
+    z = x + 5
+    ```
+
+    ```result
+    z * 2
+    ```
+
+    | Col1 | Col2 | Col3 |
+    | --- | --- | --- |
+    | a | b | c |
+    | d | e | f |
+    """)
+    wide_md = joinpath(dir, "wide.md")
+    write(wide_md, """
+    # Wide
+
+    ```julia wide
+    function f(x)
+      return x + 1
+    end
+    ```
+
+    | A | B | C | D | E | F |
+    | --- | --- | --- | --- | --- | --- |
+    | 1 | 2 | 3 | 4 | 5 | 6 |
+    """)
+    csv_file = joinpath(dir, "data.csv")
+    write(csv_file, "Name,Qty,Price\nBolts,100,0.25\nNuts,100,0.15\nWashers,200,0.05\n")
+    jl_file = joinpath(dir, "sample.jl")
+    write(jl_file, "module Sample\nexport add\nadd(x, y) = x + y\nend\n")
+    typ_file = joinpath(dir, "note.typ")
+    write(typ_file, "= Hello Typst\n\n*bold* and \$E = m c^2\$.\n")
+    typ_md = joinpath(dir, "typ_blocks.md")
+    write(typ_md, """
+    # Typst
+
+    ```typst
+    = Heading
+    Some *bold* text and \$a^2 + b^2 = c^2\$.
+    ```
+
+    ```typeset
+    #set text(size: 11pt)
+    A typeset block.
+    ```
+    """)
+    sc_file = joinpath(dir, "part.sc")
+    write(sc_file, "box(40, 30, 20)\n")
+    pdf_file = joinpath(dir, "sample.pdf")
+    write(pdf_file, minimal_warm_pdf())
+    png_file = joinpath(dir, "icon.png")
+    isfile(Facts.ICON_FILE) && cp(Facts.ICON_FILE, png_file; force=true)
+
+    # Error-formatting hints hit when a live/result block references an undefined variable
+    sprint(showerror, UndefVarError(:_warm_undef))
+
+    e = build_editor(md_file)
+    e.spelling = false
+    w = window!(e, title="warm features", size=(1100px, 800px))
+    plat(k) = !Sys.isapple() && k == Keys.cmd ? Keys.ctrl : k
+    press(k, mods...) = begin
+      ms = map(plat, mods)
+      foreach(m -> (w.keys |= m), ms)
+      onkey(w, KeyPress{k}(0, w)); onkey(w, KeyRelease{k}(0, w))
+      foreach(m -> (w.keys ⊻= m), ms)
+      frame(w)
+    end
+    mouse(x, y) = (pos = Vec2{px}(px(x), px(y)); onmouse(w, MouseMove(pos, w)); w.mouse = pos; frame(w))
+
+    try
+      # 1. Async page run (`page_run` + `calc_async`), scroll wheel, and in-page find
+      was_async = CalcAsyncMod.CALC_ASYNC[]
+      CalcAsyncMod.CALC_ASYNC[] = true
+      try
+        frame(w); frame(w)
+        PageRunMod.wait_page!(e)
+        CalcAsyncMod.wait_calcs!(e)
+        frame(w)
+      finally
+        CalcAsyncMod.CALC_ASYNC[] = was_async
+      end
+      MiniFB.onscroll(w, UIDraw.MouseScroll(Vec2{px}(0px, -120px), w)); frame(w)
+      MiniFB.onscroll(w, UIDraw.MouseScroll(Vec2{px}(0px, 120px), w)); frame(w)
+      press(Keys.f, Keys.cmd)
+      foreach(c -> ontype(w, Typed(c, w)), "bold")
+      frame(w)
+      press(Keys.enter); press(Keys.escape)
+
+      # 2. New tab, folder table, tab switching, closing tab
+      press(Keys.t, Keys.cmd); frame(w)
+      open!(e, wide_md); frame(w); frame(w)
+      press(Keys.left_bracket, Keys.cmd, Keys.shft); frame(w)
+      press(Keys.right_bracket, Keys.cmd, Keys.shft); frame(w)
+      press(Keys.w, Keys.cmd); frame(w)
+
+      # 3. Wide code/table, CSV grid, Julia code file, PNG image, Folder page
+      open!(e, wide_md); frame(w); frame(w)
+      open!(e, csv_file); frame(w); frame(w)
+      open!(e, jl_file); frame(w); frame(w)
+      isfile(png_file) && (open!(e, png_file); frame(w); frame(w))
+      open!(e, dir); frame(w); frame(w)
+
+      # 4. Git folder view (tiny local repo so no external paths or network)
+      if Sys.which("git") !== nothing
+        git_dir = joinpath(dir, "repo")
+        mkpath(git_dir)
+        write(joinpath(git_dir, "README.md"), "# Repo\n")
+        write(joinpath(git_dir, "main.jl"), "x = 1\n")
+        write(joinpath(git_dir, "Project.toml"), "name = \"Warm\"\n")
+        try
+          run(pipeline(`git -C $git_dir init -q`, stdout=devnull, stderr=devnull))
+          run(pipeline(`git -C $git_dir config user.email warm@example.com`, stdout=devnull, stderr=devnull))
+          run(pipeline(`git -C $git_dir config user.name Warm`, stdout=devnull, stderr=devnull))
+          run(pipeline(`git -C $git_dir add .`, stdout=devnull, stderr=devnull))
+          run(pipeline(`git -C $git_dir commit -q -m init`, stdout=devnull, stderr=devnull))
+          write(joinpath(git_dir, "main.jl"), "x = 2\n")
+          open!(e, git_dir); frame(w); frame(w)
+        catch end
+      end
+
+      # 5. Typst file + typst/typeset blocks (synchronous during build so no tasks remain)
+      was_wait = BufferMod.RUN_WAIT[]
+      BufferMod.RUN_WAIT[] = Inf
+      try
+        open!(e, typ_file); frame(w); frame(w)
+        open!(e, typ_md); frame(w); frame(w)
+      finally
+        BufferMod.RUN_WAIT[] = was_wait
+      end
+
+      # 6. Full-page CAD design (3D orbit drag + 2D drawing sheet)
+      open!(e, sc_file)
+      cad_view = nothing
+      for _ in 1:60
+        sleep(0.05)
+        frame(w)
+        if cad_view === nothing
+          for (_, v) in e.nodes
+            v isa CadViewMod.DesignView && (cad_view = v; break)
+          end
+        end
+        cad_view !== nothing && cad_view.model !== nothing && break
+      end
+      frame(w); frame(w)
+      mouse(550, 400)
+      w.keys |= Keys.mouse_left; onkey(w, KeyPress{Keys.mouse_left}(0, w))
+      mouse(620, 430); mouse(680, 450)
+      w.keys ⊻= Keys.mouse_left; onkey(w, KeyRelease{Keys.mouse_left}(0, w))
+      frame(w); frame(w)
+      if cad_view !== nothing
+        cad_view.sheet = true; frame(w); frame(w)
+        cad_view.sheet = false; frame(w)
+      end
+
+      # 7. PDF viewer
+      open!(e, pdf_file); frame(w); frame(w)
+
+      # 8. Toasts and Agent mode (suppress external agent CLI model discovery during build)
+      open!(e, md_file); frame(w)
+      LadderMod.toast!(:_warm_toast, "Warm", "Body text", lasts=5)
+      frame(w); frame(w)
+      empty!(ToastsMod.TOASTS)
+      union!(AgentKindsMod.MODELS_ASKED, ("Claude", "Antigravity", "Grok", "Codex"))
+      try
+        LadderMod.agent_mode!(e); frame(w); frame(w)
+        foreach(c -> ontype(w, Typed(c, w)), "hi")
+        frame(w)
+        LadderMod.agent_mode!(e); frame(w)
+      finally
+        empty!(AgentKindsMod.MODELS_ASKED)
+      end
+    finally
+      close(w)
+      Engines.stop_all!()
+      LadderMod.Folders.forget_times!()
+    end
+  finally
+    rm(dir; recursive=true, force=true)
   end
   nothing
 end
@@ -903,6 +1211,12 @@ scrub_for_image!() = begin
   scrub_names!(FolderPageMod, (:OPENERS, :not_pictures, :TRUE_PATHS))
   FolderPageMod.__init__()
   scrub_names!(GitMarksMod, (:GIT_TOPS,))
+  LadderMod.Folders.forget_times!()
+  GitMod.__init__()
+  scrub_names!(GitPageMod, (:GIT_RUNS, :COMMITTED))
+  scrub_names!(CsvViewMod, (:DB_CHOSEN, :DB_THINGS))
+  scrub_names!(AgentKindsMod, (:AGENT_MODELS, :MODELS_ASKING, :MODELS_ASKED))
+  CalcAsyncMod.CALC_ASYNC[] = nothing
   scrub_names!(CadGlMod, (:GONE, :GONE_STAGES, :GONE_FBOS, :PLACES))
   CadInkMod.__init__()
   scrub_names!(CadViewMod, (:SHOWN_NAMES,))
@@ -928,6 +1242,7 @@ end
 
 warm_up()
 warm_up_startup()
+warm_up_features()
 check_pages(PAGES)
 check_terminal()
 # The welcome page shows a design, so SolidCraft's program runs, and the build waits for it forever
