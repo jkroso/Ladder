@@ -17,7 +17,8 @@
 # body whose name starts with LED. A name with a comma in it is in double
 # quotes, or on a line `body:` of its own, which holds one whole name. The picture can't be changed. The design's file can: the
 # block's second button goes to it, and when the file changes, Ladder renders
-# the picture again.
+# the picture again. While it does, a spinner turns in the top right corner
+# of the picture that shows. The picture has a block's round corners.
 #
 # A drag on the picture turns the part. While it turns, the picture follows
 # the camera: the card sends it straight to the window, with the few rays that
@@ -47,7 +48,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove onkey onmouse
-@use "github.com/jkroso/UI.jl" padding background px Box Stack Column Row Text Image width height GrowType Alignment SemanticUI ConcreteRect describe draw handled cursor redraw_in! window_of forget_image!
+@use "github.com/jkroso/UI.jl" padding background px Box Stack Column Row Text Image width height GrowType Alignment radius SemanticUI ConcreteRect describe draw handled cursor redraw_in! window_of forget_image! with_round_clip
+@use Colors: RGBA
 @use Skia
 @use "../cad/render" => Renders
 @use "../cad/design" => Models
@@ -411,7 +413,28 @@ act!(v::RenderView, action, w) = (motion!(v, !v.moving); handled)
 "A quiet line of words under the picture"
 render_note(words) = Box(width(grow=grow), padding(6px, 2px), Text(words, size=12px, family=SANS, color=colours.dim))
 
-"What the block says while the picture of `v` is made"
+"True while Ladder makes a new whole picture for `v`, and no drag turns its camera"
+rendering(v::RenderView) = v.job !== nothing && v.turning === nothing
+
+"How many seconds the ring of the spinner takes to go round once, as the spinner of a code block's outcome does"
+const SPIN_TURN = 0.9
+
+"The radius of the spinner in the picture's top right corner, and how far it is from the picture's top and right edges"
+const SPIN_R = 7.0
+const SPIN_INSET = 12.0
+
+"A faint ring of radius `r` round (`x`, `y`), with a quarter of it in full colour that goes round once in `SPIN_TURN` seconds"
+spin_ring(ctx, x, y, r, colour; wide=1.75) = begin
+  ring = ink(RGBA(colour, 0.35), wide)
+  Skia.sk_canvas_draw_circle(ctx, Float32(x), Float32(y), Float32(r), ring)
+  Skia.sk_paint_delete(ring)
+  oval = Ref(Skia.sk_rect_t(Float32(x - r), Float32(y - r), Float32(x + r), Float32(y + r)))
+  arc = ink(colour, wide)
+  Skia.sk_canvas_draw_arc(ctx, oval, Float32(360 * mod(time(), SPIN_TURN) / SPIN_TURN), 90f0, false, arc)
+  Skia.sk_paint_delete(arc)
+end
+
+"What the block says while the picture of `v` is made, when it has no picture to show yet"
 rendering_words(v::RenderView) = begin
   j = v.job
   of = isempty(v.bodies) ? basename(v.target) : "$(Renders.listed(v.bodies)) of $(basename(v.target))"
@@ -442,7 +465,6 @@ describe(v::RenderView) = begin
   m = v.made
   haskey(v.parts, :problem) && push!(notes, render_note(v.parts[:problem]))
   m !== nothing && !isempty(m.said) && push!(notes, render_note(m.said))
-  v.job === nothing || v.turning !== nothing || push!(notes, render_note(rendering_words(v)))
   content = Column(width(grow=grow), name="Render", Box(width(grow=grow), height(px(high)), shot), notes...)
   f = fillable(v, (:go, v.target), content, wide=:grow)
   # The first button shows the picture in the whole window
@@ -454,25 +476,31 @@ end
 describe(s::RenderShot) = begin
   v = s.of
   path = shown_picture(v)
-  v.followed !== nothing || path === nothing ? Box(width(grow=grow), height(grow=grow)) : Image(path, width(grow=grow), height(grow=grow))
+  v.followed !== nothing || path === nothing ? Box(width(grow=grow), height(grow=grow)) : Image(path, width(grow=grow), height(grow=grow), radius(BLOCK_ROUND))
 end
 
+# The picture has the round corners of a block. While Ladder makes a new whole picture, a spinner turns in its top right corner.
 draw(ctx, size, ui::ConcreteRect, s::RenderShot) = begin
-  f = s.of.followed
-  (f === nothing || f.image == C_NULL) && return nothing
+  v = s.of
+  f = v.followed
   x, y, wide, high = Float32(num(ui.left)), Float32(num(ui.top)), Float32(num(ui.width)), Float32(num(ui.height))
-  from = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(f.size[1]), Float32(f.size[2])))
-  to = Ref(Skia.sk_rect_t(x, y, x + wide, y + high))
-  sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0), Skia.SK_FILTER_MODE_LINEAR, Skia.SK_MIPMAP_MODE_NONE))
-  paint = Skia.sk_paint_new()
-  Skia.sk_canvas_draw_image_rect(ctx, f.image, from, to, sampling, paint, Skia.SRC_RECT_CONSTRAINT_FAST)
-  Skia.sk_paint_delete(paint)
+  if f !== nothing && f.image != C_NULL
+    with_round_clip(ctx, ui.left, ui.top, ui.width, ui.height, BLOCK_ROUND) do
+      from = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(f.size[1]), Float32(f.size[2])))
+      to = Ref(Skia.sk_rect_t(x, y, x + wide, y + high))
+      sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0), Skia.SK_FILTER_MODE_LINEAR, Skia.SK_MIPMAP_MODE_NONE))
+      paint = Skia.sk_paint_new()
+      Skia.sk_canvas_draw_image_rect(ctx, f.image, from, to, sampling, paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+      Skia.sk_paint_delete(paint)
+    end
+  end
+  rendering(v) && spin_ring(ctx, x + wide - SPIN_INSET - SPIN_R, y + SPIN_INSET + SPIN_R, SPIN_R, colours.dim)
   nothing
 end
 
-# The block is a card while it's selected: its picture, with square corners, or the frame of what it says
+# The block is a card while it's selected: its picture, with a block's round corners, or the frame of what it says
 pick_look(::RenderView, high) = :shadow
-own_card(s::RenderShot) = shown_picture(s.of) === nothing ? nothing : 0px
+own_card(s::RenderShot) = shown_picture(s.of) === nothing ? nothing : BLOCK_ROUND
 
 "True when a drag can turn the part of `v`: it has a picture, or motion mode is on"
 turns(v::RenderView) = v.moving || has_picture(v)
@@ -561,7 +589,7 @@ render_html(e, v::RenderView) = begin
     return "<p><a href=\"$name\">$name</a></p>"
   end
   what = isempty(v.bodies) ? basename(v.target) : "$(Renders.listed(v.bodies)) of $(basename(v.target))"
-  "<img class=\"ladder-widget\" style=\"display:block;width:100%;height:auto\" alt=\"$(escape(what))\" src=\"data:image/png;base64,$(base64encode(read(path)))\">"
+  "<img class=\"ladder-widget\" style=\"display:block;width:100%;height:auto;border-radius:$(round(Int, num(BLOCK_ROUND)))px\" alt=\"$(escape(what))\" src=\"data:image/png;base64,$(base64encode(read(path)))\">"
 end
 
 # --- the page's numbers ---------------------------------------------------------------------

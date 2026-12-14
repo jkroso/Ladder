@@ -140,13 +140,13 @@ end
     end
     @test v.asked !== nothing && v.asked[6] == Dict("hole" => "9 mm")
     @test v.made !== nothing && v.made.out == nine
-    # While it's selected, its picture is a card, with square corners
+    # While it's selected, its picture is a card, with a block's round corners
     s, _ = K.view_lines(e, v)
     e.buf.caret = e.buf.anchor = (s, 0)
     D.frames(2)
     card = K.card_round(v)
     @test K.shown_picked(v) && K.pick_look(v, K.num(rect(v).height)) == :shadow
-    @test card !== nothing && card.from.from === v.parts[:shot] && K.own_card(v.parts[:shot]) == 0px
+    @test card !== nothing && card.from.from === v.parts[:shot] && K.own_card(v.parts[:shot]) == K.BLOCK_ROUND
     # A changed number gives the block its new numbers, and the picture with them
     lines = copy(e.buf.lines)
     i = findfirst(l -> occursin("hole = 9mm", l), lines)
@@ -278,6 +278,9 @@ else
     D.frames(2)
     # The picture that followed the camera shows until the whole one comes, and the card works no more for it
     @test whole.live === nothing && (whole.followed !== nothing || whole.made.view == (-59.0, 30.0))
+    # While Ladder renders it, a spinner turns in the picture's top right corner, and no words say so under it
+    @test whole.job === nothing || RV.rendering(whole)
+    whole.job === nothing || D.shot("render_spinner")
     settle!(D, [whole])
     @test isempty(whole.made.problem) && whole.made.view == (-59.0, 30.0)
     @test whole.followed === nothing
