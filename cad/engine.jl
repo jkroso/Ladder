@@ -45,10 +45,13 @@ mutable struct Engine
   ready::Vector{Any}            # the answers that have come, each with its function
   stopped::String               # why the program isn't running any more, or ""
   sent::Int                     # how many commands that change the design were sent
+  lock::ReentrantLock           # the reader and the window both change the request lists
 end
 
 "How many requests have no answer yet"
-busy(e::Engine) = length(e.waiting) + length(e.ready)
+busy(e::Engine) = lock(e.lock) do
+  length(e.waiting) + length(e.ready)
+end
 
 "The programs that run now. A design that's open keeps one, until it closes."
 const RUNNING = Set{Engine}()
@@ -64,7 +67,7 @@ start(path::AbstractString; rooms=String[]) = begin
   # A path with no file yet starts an empty design, which `file.save` with that path then writes
   design = isfile(path) ? ["--in", abspath(path)] : String[]
   process = open(pipeline(`$cli mcp --headless $design $allowed`, stderr=devnull), "r+")
-  e = Engine(abspath(path), process, 0, Dict{Int,Any}(), Any[], "", 0)
+  e = Engine(abspath(path), process, 0, Dict{Int,Any}(), Any[], "", 0, ReentrantLock())
   push!(RUNNING, e)
   @async listen(e)
   send(e, "initialize", JSON.Object("protocolVersion" => "2024-11-05", "capabilities" => JSON.Object(),
@@ -82,18 +85,22 @@ listen(e::Engine) = begin
       isempty(line) && continue
       m = try JSON.parse_json(line, JSON.Object) catch; continue end
       m isa JSON.Object && haskey(m, "id") || continue
-      f = pop!(e.waiting, Int(m["id"]), nothing)
-      f === nothing || push!(e.ready, (f, m))
+      lock(e.lock) do
+        f = pop!(e.waiting, Int(m["id"]), nothing)
+        f === nothing || push!(e.ready, (f, m))
+      end
     end
   catch
   end
-  isempty(e.stopped) && (e.stopped = "SolidCraft's program stopped.")
-  delete!(RUNNING, e)
-  # What was asked gets no answer now
-  for (_, f) in e.waiting
-    push!(e.ready, (f, JSON.Object("error" => JSON.Object("message" => e.stopped))))
+  lock(e.lock) do
+    isempty(e.stopped) && (e.stopped = "SolidCraft's program stopped.")
+    # What was asked gets no answer now
+    for (_, f) in e.waiting
+      push!(e.ready, (f, JSON.Object("error" => JSON.Object("message" => e.stopped))))
+    end
+    empty!(e.waiting)
   end
-  empty!(e.waiting)
+  delete!(RUNNING, e)
 end
 
 """
@@ -112,13 +119,13 @@ wholes(x::Union{AbstractVector,Tuple}) = Any[wholes(v) for v in x]
 wholes(x) = x
 
 write_line(e::Engine, m) = begin
-  isempty(e.stopped) || return false
+  lock(e.lock) do; !isempty(e.stopped); end && return false
   try
     write(e.process, line_of(m), '\n')
     flush(e.process)
     true
   catch
-    e.stopped = "SolidCraft's program stopped."
+    lock(e.lock) do; e.stopped = "SolidCraft's program stopped."; end
     false
   end
 end
@@ -127,10 +134,17 @@ note(e::Engine, method) = write_line(e, JSON.Object("jsonrpc" => "2.0", "method"
 
 "Send a request, and give `f` its answer and its problem: one of the two is nothing"
 send(f, e::Engine, method, params) = begin
-  id = (e.next += 1)
-  e.waiting[id] = (m) -> haskey(m, "error") ? f(nothing, String(get(m["error"], "message", "It failed."))) : f(m["result"], nothing)
+  id = lock(e.lock) do
+    n = (e.next += 1)
+    e.waiting[n] = (m) -> haskey(m, "error") ? f(nothing, String(get(m["error"], "message", "It failed."))) : f(m["result"], nothing)
+    n
+  end
+  # The reader may already have taken this request if the program stopped while the line was written
   write_line(e, JSON.Object("jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params)) ||
-    (pop!(e.waiting, id); push!(e.ready, (m -> f(nothing, e.stopped), JSON.Object())))
+    lock(e.lock) do
+      pop!(e.waiting, id, nothing) === nothing ||
+        push!(e.ready, (m -> f(nothing, e.stopped), JSON.Object()))
+    end
   e
 end
 
@@ -159,8 +173,12 @@ run!(e::Engine, command::AbstractString, params=JSON.Object()) = run!((_, _) -> 
 "Give each answer that has come to its function"
 pump!(e::Engine) = begin
   yield()
-  while !isempty(e.ready)
-    f, m = popfirst!(e.ready)
+  while true
+    item = lock(e.lock) do
+      isempty(e.ready) ? nothing : popfirst!(e.ready)
+    end
+    item === nothing && break
+    f, m = item
     try
       f(m)
     catch err
@@ -207,7 +225,9 @@ end
 
 "End the program. What it didn't save is lost."
 stop!(e::Engine) = begin
-  isempty(e.stopped) && (e.stopped = "The design was closed.")
+  lock(e.lock) do
+    isempty(e.stopped) && (e.stopped = "The design was closed.")
+  end
   delete!(RUNNING, e)
   try close(e.process.in) catch end
   try kill(e.process) catch end
