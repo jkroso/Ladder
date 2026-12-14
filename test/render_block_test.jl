@@ -78,6 +78,13 @@ end
   @test a.job === nothing && b.job === nothing && c.job === nothing
   @test K.block_name(typeof(a)) == "Render"
   @test any(x -> x isa Tuple && x[1] == "Render", K.INSERTS)
+  # A block that says what it lacks is a card while it's selected, with the frame round its words
+  s, _ = K.view_lines(e, b)
+  e.buf.caret = e.buf.anchor = (s, 0)
+  D.frames()
+  card = K.card_round(b)
+  @test K.shown_picked(b) && K.pick_look(b, K.num(rect(b).height)) == :shadow
+  @test card !== nothing && K.num(card.height) > 0.9K.num(rect(b).height)
   D.shot("render_notes")
 end
 
@@ -123,6 +130,13 @@ end
     end
     @test v.asked !== nothing && v.asked[6] == Dict("hole" => "9 mm")
     @test v.made !== nothing && v.made.out == nine
+    # While it's selected, its picture is a card, with square corners
+    s, _ = K.view_lines(e, v)
+    e.buf.caret = e.buf.anchor = (s, 0)
+    D.frames(2)
+    card = K.card_round(v)
+    @test K.shown_picked(v) && K.pick_look(v, K.num(rect(v).height)) == :shadow
+    @test card !== nothing && card.from.from === v.parts[:shot] && K.own_card(v.parts[:shot]) == 0px
     # A changed number gives the block its new numbers, and the picture with them
     lines = copy(e.buf.lines)
     i = findfirst(l -> occursin("hole = 9mm", l), lines)

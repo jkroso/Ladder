@@ -517,6 +517,9 @@ end
 # The block's button stands for what it shows, so a model or a diagram in it has no button of its own
 own_button(::ResultBlock) = true
 
+# The block is a card while it's selected, however short: its frame, or the table, the video or the model that it shows
+pick_look(::ResultBlock, high) = :shadow
+
 "Show the file of the `result` block `v` in the window, as a click on a link to it does: in the page's tab. ⌘⌥← comes back."
 go_view!(v::ResultBlock) = (e = top_editor(editor(v)); isfile(v.file) && in_tab!(() -> show_path!(e, v.file), e); handled)
 

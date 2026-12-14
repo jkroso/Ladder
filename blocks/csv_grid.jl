@@ -661,6 +661,9 @@ onkey(g::SheetEdge, ::KeyRelease{Keys.mouse_left}) = (g.from = nothing; handled)
 describe(f::SheetFrame) = Row(fixed(f.wide), Alignment.Start, padding(SHEET_LINE), clip_x=true, name="Table frame", detach!(f.inside))
 cursor(::SheetFrame) = :arrow
 
+# Its line is drawn, not a border, so it says it's a card
+own_card(::SheetFrame) = SHEET_ROUND
+
 # The rows of the table have square ends, so the page's colour goes over what of them is outside the
 # round corners. The line goes round on top of that.
 draw(ctx, size, ui::ConcreteRect, f::SheetFrame) = begin

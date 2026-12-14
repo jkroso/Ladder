@@ -346,6 +346,10 @@ describe(s::RenderShot) = begin
   path === nothing ? Box(width(grow=grow), height(grow=grow)) : Image(path, width(grow=grow), height(grow=grow))
 end
 
+# The block is a card while it's selected: its picture, with square corners, or the frame of what it says
+pick_look(::RenderView, high) = :shadow
+own_card(s::RenderShot) = shown_picture(s.of) === nothing ? nothing : 0px
+
 "True when a drag can turn the part of `v`: it has a picture, so Ladder has its bodies"
 turns(v::RenderView) = v.made !== nothing && !isempty(v.made.out)
 

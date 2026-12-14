@@ -10,6 +10,7 @@
 @use GeometryBasics: Vec2
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
+@use "github.com/jkroso/UI.jl/Interface/testing" pixels
 
 # Every run has come back when a frame ends
 K.RUN_WAIT[] = Inf
@@ -91,6 +92,16 @@ over(n) = (at(middle(rect(block(n)))); K.fills(e)[objectid(block(n))])
 "The module that the file `shape.jl` runs in"
 shape_module() = K.RESULT_MODULES[(K.page_key(page), block(1).file)]
 calls() = Base.invokelatest(getglobal, shape_module(), :calls)[]
+"The colour of the picture of the window `w` of the editor `e` at a place in it, as red, green and blue"
+colour_at(w, e, x, y) = begin
+  path = joinpath(dir, "window.png")
+  save_png(path, w)
+  ps = pixels(path)
+  k = size(ps, 2) / K.num(K.window_size(e)[1])   # the picture's pixels to a px of the window
+  p = ps[round(Int, K.num(y) * k), round(Int, K.num(x) * k)]
+  (Int(p >> 16 & 0xff), Int(p >> 8 & 0xff), Int(p & 0xff))
+end
+near(a, b) = all(abs.(a .- b) .< 4)
 "The world in which the file's function `wedge` was made, which is later each time the function is made again"
 made_at() = first(methods(Base.invokelatest(getglobal, shape_module(), :wedge))).primary_world
 "The line of the page that has `text`, and the column where `part` starts in it"
@@ -494,6 +505,50 @@ end
   html = K.result_html(e, block(1))
   @test occursin("<table>", html) && occursin("<th>Part</th>", html) && occursin("<td class=\"num\">0.6491</td>", html)
   shot("result-table.png")
+end
+
+@testset "a selected block is a card lifted from the page, however short it is" begin
+  page = joinpath(dir, "cards.md")
+  write(page, """
+  # Cards
+
+  ```result
+  [(Part = "LED", Qty = 36), (Part = "Controller", Qty = 1), (Part = "Terminal", Qty = 1)]
+  ```
+
+  ```result
+  6 * 7
+  ```
+
+  The end.
+  """)
+  e = K.build_editor(page)
+  w = Window(e, size=(900px, 1000px))
+  w.focus = e
+  (; frames, shot) = drive(w)
+  frames(3)
+  block(n) = e.nodes[(:block, K.RESULT, page, n)]
+  table, short = block(1), block(2)
+  # A table draws the line round itself, so its frame is the card, with the frame's round corners
+  frame = table.node.value.table.parts[:frame]
+  card = K.card_round(table)
+  @test card !== nothing && card.from.from === frame && K.own_card(frame) == K.SHEET_ROUND
+  # A block of one line is a card too: the frame round what it comes to
+  @test short.value == 42 && K.card_round(short) !== nothing && K.num(rect(short).height) < 72   # under THIN_PART, so other parts this short have marks
+  # With the caret on the block as a whole, its shadow falls under its card. Before, the page was there.
+  for v in (table, short)
+    card = K.card_round(v)
+    under = card.top + card.height + 3px
+    shade() = colour_at(w, e, card.left + card.width / 2, under)
+    page_colour = colour_at(w, e, 5px, under)   # the page at the window's left edge
+    @test !K.shown_picked(v) && near(shade(), page_colour)
+    s, t = K.view_lines(e, v)
+    e.buf.caret = e.buf.anchor = (s, 0)
+    frames()
+    @test K.shown_picked(v) && K.pick_look(v, K.num(rect(v).height)) == :shadow
+    @test !near(shade(), page_colour)
+    shot("result-card-$(v === table ? "table" : "short").png")
+  end
 end
 
 exit()

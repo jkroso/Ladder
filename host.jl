@@ -21,7 +21,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        plain_name, planned_tasks, redraw_windows!, run_in, run_sum, running_code, selected,
        sheet_given, sheet_html, sheet_work, shown_buffers, standing, text_left, tick!, tick_page!,
        tip_code, todos_then, value_parts, visit!, wiki_offered, wiki_path, worked, write_blocks!,
-       item_room, pick_look, pick_room, shown_picked, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
+       item_room, pick_look, pick_room, own_card, shown_picked, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
        textview, model, terminal, design, make_default!, zoom_for, bar_bottom, chart_sources,
        isfilterable, filter_file, filter_write!, key_panel, server_said, keep_key, toggle_source!,
        tick_item!, block_end, type!, web_browser, sum_name, follows, given_and_sums, follow_remote!,
@@ -982,7 +982,8 @@ selected. `high` is how tall the part is, in px.
   - `:shadow`, a little shadow round the line that the part draws round
     itself, as if it were a card lifted from the page. A part that's taller
     than two lines of text and has a line round it, like a chart or a table of
-    loaded rows, looks so. So does a video, round its picture.
+    loaded rows, looks so. So does a video, round its picture. A `result`
+    block and a `render` block look so however short they are.
   - `:corners`, a short mark in the colour of links at each of its four
     corners, a little out from it. Nothing changes in the part itself. Every
     other part looks so.
@@ -1006,6 +1007,15 @@ A part that chose the shadow and has no line round it has the shadow there
 too. `room` is then the part's room itself, with nothing added.
 """
 pick_room(node, room) = room
+
+"""
+How round the corners of the card that `node` is are, when no `border` makes
+it one: it draws a line round itself, like the frame of a table, or it's a
+picture. It's nothing for any other node. A tall part that holds such a card
+shows as a card lifted from the page while it's selected, as a part with a
+`border` round it does: see `pick_look`.
+"""
+own_card(node) = nothing
 
 "True while the page shows `node`, or the part of the page that `node` is in, as selected as a whole"
 function shown_picked end

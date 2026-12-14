@@ -110,7 +110,7 @@ ring_part(ctx, e, ui) = begin
     # that chose the shadow has it round its room, or round the part of its room that it says it fills.
     card = card_round(node)
     x, y, w, h, r = card === nothing ? (in_latest(pick_room, node, (num(ui.left + across), top, num(wide), high))..., PICK_ROUND) :
-                    (num(card.left), num(card.top), num(card.width), num(card.height), num(card.radii[1]))
+                    (num(card.left), num(card.top), num(card.width), num(card.height), card_corner(card))
     shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
     shadow_box(ctx, x, y, w, h, r, shade; blur=PICK_BLUR, fall=PICK_FALL)
   end
@@ -120,9 +120,11 @@ pick_look(node, high) = high > THIN_PART && card_round(node) !== nothing ? :shad
 
 """
 The box that `node` draws a line round, all the way round, which is about as
-tall and as wide as `node` is: a card, like a chart's. The picture of a video
-counts as a card too: it has round corners and its controls lie over it. It's
-nothing for a node that has none, or that has a few, like a row of contacts' cards.
+tall and as wide as `node` is: a card, like a chart's. A box whose node says
+it's a card (`own_card`), like a table's frame or a rendered picture, counts
+too, and so does the picture of a video: it has round corners and its controls
+lie over it. It's nothing for a node that has none, or that has a few, like a
+row of contacts' cards.
 """
 card_round(node) = begin
   node isa SemanticUI || return nothing
@@ -154,13 +156,19 @@ video_card(r::ConcreteRect, high) = begin
 end
 card_in(r::ConcreteRect, high, wide) = begin
   (num(r.height) < high || num(r.width) < wide) && return nothing
-  edged(r) && return r
+  (edged(r) || in_latest(own_card, laid_for(r)) !== nothing) && return r
   for c in r.children
     c isa ConcreteRect && (card = card_in(c, high, wide)) !== nothing && return card
   end
   nothing
 end
 card_in(_, high, wide) = nothing
+
+"The node that the box `r` was laid out for, like a table's frame, or nothing"
+laid_for(r::ConcreteRect) = r.from isa GeometricUI ? r.from.from : nothing
+
+"How round the corners of the card `card` are, in px"
+card_corner(card::ConcreteRect) = num(something(in_latest(own_card, laid_for(card)), card.radii[1]))
 
 "True when the box `r` has a line on each of its four sides"
 edged(r::ConcreteRect) = begin
