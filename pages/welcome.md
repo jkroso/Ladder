@@ -873,6 +873,35 @@ A tool's form opens at the right and says what to click next. In the drawing:
 
 ⌘Z takes back a change. ⌘S writes the drawing in the design's file, with the design.
 
+### Pictures of a design
+
+A `render` block shows a design as a photograph of the real part would. Blender renders it, with soft studio lights, reflections in metal and paint, edges that catch the light, and a shadow on the page under it. The block's first line names the design:
+
+```render
+bracket.sc
+```
+
+A line `bodies:` shows only the bodies that it names, together in one picture. These are the laser and its mount, from the satellite in `satellite.sc`:
+
+```render
+satellite.sc
+bodies: Laser*, Deck
+view: -50°, 30°
+aspect: 16:9
+```
+
+- `bodies: Housing, Clip (2)` names the bodies, between commas. A body's name is what SolidCraft calls it in the design's list of bodies, in any capitals. Without the line, the picture has every body that the design shows.
+- `Laser*` is every body whose name starts with Laser. A `*` stands for any letters.
+- A name with a comma in it goes in double quotes, like `"Strap, top 1"`, or on a line `body:` of its own, which holds one whole name.
+- `view: -50°, 30°` says where the camera is. The first angle goes round the part from its front, and the second goes up from level.
+- `aspect: 16:9` gives the picture another shape. Without the line, it's 3:2.
+
+Drag the picture to turn the part. While you drag, Blender renders small quick pictures. When you let go, the block gets a line `view:` that says where the camera is, and Blender renders the whole picture from there. Click twice to put the camera back where it starts.
+
+You can't change the design in the picture. The second button beside the block's top right corner goes to the design's file, where you can. When you save a change there, Blender renders the picture again. The picture takes the page's numbers too, as a `view` block does: drag the size of the holes above, and the bracket's holes follow. The first button shows the picture in the whole window.
+
+Ladder keeps each picture, so a page shows it at once the next time. A new picture takes Blender a few seconds. The very first one on a Mac can take a few minutes, while Blender makes code for the graphics card, and the block says so. This needs SolidCraft, and Blender through the program `ba` of Baku.
+
 ### STEP and IGES files
 
 CAD programs send each other solid shapes in STEP and IGES files. Their names end in `.step`, `.stp`, `.igs` or `.iges`. Ladder shows one as a 3D model that you can turn, as it does an STL file. Open [bracket.step](bracket.step) to see one. SolidCraft reads the file, so this needs SolidCraft on your Mac too.
