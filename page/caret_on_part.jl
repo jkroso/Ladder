@@ -12,6 +12,7 @@
 @use "./transclusion" exports...
 @use "./page_mouse" holds
 @use "./block_band" BLOCK_OUT
+@use "../agent/page" typing_to_agent
 @use Colors: RGBA, alpha
 
 export nodes_in, shown_pick, card_round
@@ -44,7 +45,8 @@ export nodes_in, shown_pick, card_round
 """
 The item of the part of the page of `e` that shows as selected, with marks at
 its corners, or nothing. It's the part that the caret is on as a whole, while the
-page has the keyboard or a part of that part has it.
+page has the keyboard, a part of that part has it, or the agent's pane beside
+the page has it: see `typing_to_agent`.
 """
 shown_pick(e) = begin
   b = e.buf
@@ -58,9 +60,10 @@ shown_pick(e) = begin
   it = item(e, run[1])
   it.first <= run[1] <= it.last || return nothing
   # It shows as selected while the page has the keyboard, and while a part of it has, like a model that a drag
-  # turned. While anything else has the keyboard, that shows itself.
+  # turned. It does while you type to the agent too, since the agent is told what's selected. While anything else
+  # has the keyboard, that shows itself.
   mine = w !== nothing && it.content isa Live && w.focus isa SemanticUI && holds(it.content.node, w.focus)
-  w === nothing || w.focus === e || held || mine ? it : nothing
+  w === nothing || w.focus === e || held || mine || typing_to_agent(e) ? it : nothing
 end
 
 # A node inside a part, like a button of a block, is selected with the part. A node with no editor above it, like one that's measured before it joins a page, isn't.

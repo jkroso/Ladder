@@ -433,8 +433,8 @@ marks(f::Flow, x, y, (from, to, more); margin=true, edge=0px) = begin
 end
 
 """
-Fill the selection. Boxes that sit on top of each other are joined into one
-shape, and every corner of that shape is rounded, the ones that point in as
-well as the ones that point out.
+Fill the selection with `colour`. Boxes that sit on top of each other are
+joined into one shape, and every corner of that shape is rounded, the ones
+that point in as well as the ones that point out.
 """
-fill_selection(ctx, rects::Vector{Rect}) = fill_joined(ctx, rects, sk_color(colours.select))
+fill_selection(ctx, rects::Vector{Rect}, colour=colours.select) = fill_joined(ctx, rects, sk_color(colour))

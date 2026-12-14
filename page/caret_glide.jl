@@ -20,6 +20,7 @@
 @use "./editing" exports...
 @use "./block_band" exports...
 @use "../files/bytes_view" draw_bytes
+@use "../agent/page" typing_to_agent
 
 export GLIDE_TIME, SHADE, carets, glide!, glide_to!, glided, gliding, margin, selection_boxes,
        shade_line, within_code
@@ -74,10 +75,26 @@ end
 "Turn the caret's glide on or off"
 glide!(e, on::Bool) = (e.glide = on; save_settings!(e); rerun!(e, :glide); e)
 
-"Draw the caret at column `col` of `f`, whose top left corner is at (x, y)"
+const GHOST = 0.4   # how much of its colour the caret and the selection keep while you type to the agent
+
+"""
+The colour of what's selected on the page of `e`. While you type to the agent
+beside the page, the selection is a ghost of itself: it goes to the agent
+with your words, but keys don't reach it.
+"""
+selected_colour(e) = (c = colours.select; typing_to_agent(e) ? RGBA(c.r, c.g, c.b, c.alpha * GHOST) : c)
+
+"""
+Draw the caret at column `col` of `f`, whose top left corner is at (x, y). It
+shows while the page has the keyboard. While you type to the agent beside the
+page, a ghost of it shows where it is, faint and still, as the agent is told
+where it is.
+"""
 caret(ctx, e, f::Flow, x, y, col) = begin
   w = window_of(e)
-  (w !== nothing && w.focus === e) || return
+  w === nothing && return
+  ghost = w.focus !== e && typing_to_agent(e)
+  (w.focus === e || ghost) || return
   k, cx = spot(f, col)
   high = f.size * 1.25
   left, top = e.origin
@@ -86,10 +103,10 @@ caret(ctx, e, f::Flow, x, y, col) = begin
   moving = g.from != g.to && time() - g.left_at < GLIDE_TIME
   # The window draws each frame as soon as it can until the caret arrives
   moving && (w.animating = true)
-  # A caret that's moving doesn't blink
+  # A caret that's moving doesn't blink, and nor does a ghost
   since = time() - e.blink
-  (moving || since < 0.5 || mod(since - 0.5, 1.0) >= 0.5) || return
-  rectangle(ctx, left + px(at[1]) - 0.75px, top + px(at[2]), 1.5px, px(at[3]), background=colours.ink, border=0px)
+  (ghost || moving || since < 0.5 || mod(since - 0.5, 1.0) >= 0.5) || return
+  rectangle(ctx, left + px(at[1]) - 0.75px, top + px(at[2]), 1.5px, px(at[3]), background=ghost ? RGBA(colours.ink, GHOST) : colours.ink, border=0px)
 end
 
 # The caret and the selection are drawn over the text, once it has been placed
@@ -102,8 +119,9 @@ draw(ctx, size, ui::ConcreteRect, d::Document) = begin
   tint_new(ctx, e, ui)
   draw_bytes(ctx, e, ui)   # what a page of bytes marks: the byte under the mouse, the bytes that changed, and so on
   # Blocks that are selected as whole blocks each have a box of their own, and the text in them has none
-  fill_blocks(ctx, e, ui) || fill_selection(ctx, selection_boxes(ctx, e, ui))
-  with_others(() -> fill_selection(ctx, selection_boxes(ctx, e, ui)), b)
+  colour = selected_colour(e)
+  fill_blocks(ctx, e, ui, colour) || fill_selection(ctx, selection_boxes(ctx, e, ui), colour)
+  with_others(() -> fill_selection(ctx, selection_boxes(ctx, e, ui), colour), b)
   outline_same_word(ctx, e, ui)
   mark_pointed(ctx, e, ui)
   underline_scrubs(ctx, e, ui)
@@ -176,7 +194,7 @@ selection_boxes(ctx, e, ui) = begin
         sel = selected(b, i)
         (sel !== nothing && sel[1] < cell.limit && sel[2] > cell.lo) || continue
         x, y = cell_origin(g, r, c)
-        fill_selection(ctx, marks(g.flows[r][c], ui.left + x, top + y, (max(sel[1], cell.lo), min(sel[2], cell.limit), false), margin=false))
+        fill_selection(ctx, marks(g.flows[r][c], ui.left + x, top + y, (max(sel[1], cell.lo), min(sel[2], cell.limit), false), margin=false), selected_colour(e))
       end
     elseif it.content isa Sheet
       append!(rects, marks(e, it, it.content, left, top))

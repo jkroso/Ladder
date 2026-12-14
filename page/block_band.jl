@@ -206,16 +206,16 @@ end
 
 """
 Fill the room of each block of the page of `e` that's selected as a whole
-block with the colour of selected text. The page's text is at `ui`. Each
+block with `colour`, the colour of selected text. The page's text is at `ui`. Each
 block has its own box, with a little room between two of them. It's true when
 blocks are selected like this, so the page draws no other selection.
 """
-fill_blocks(ctx, e, ui) = begin
+fill_blocks(ctx, e, ui, colour=colours.select) = begin
   lines = block_selection(e.buf)
   lines === nothing && return false
   for c in block_places(ui, lines...)
     tall = num(c.height)
-    tall > 3 && round_box(ctx, num(c.left) - BLOCK_OUT, num(c.top) + 1, num(c.width) + 2BLOCK_OUT, tall - 2, 6.0; fill=colours.select)
+    tall > 3 && round_box(ctx, num(c.left) - BLOCK_OUT, num(c.top) + 1, num(c.width) + 2BLOCK_OUT, tall - 2, 6.0; fill=colour)
   end
   true
 end

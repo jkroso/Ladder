@@ -7,7 +7,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus ishovered cursor Icon click_starts! click_ends! handled
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus ishovered cursor Icon click_starts! click_ends! handled window_of
 @use "../merge" changes follow
 @use "./waiters" => Agent
 @use "../base" exports...
@@ -15,7 +15,7 @@
 @use "../folders/git_page" AgentMarks
 
 export waiters, agents, elsewhere, project_of, waiting_words, show_waiting!, send!, hand_over!, agent_part, toggle_marks!, whose, sharer,
-       PageAgents, page_agents, forget_waiters!, marking
+       PageAgents, page_agents, forget_waiters!, marking, typing_to_agent
 
 "What a window keeps about the agents that its page is shared with"
 @def mutable struct PageAgents
@@ -24,6 +24,27 @@ export waiters, agents, elsewhere, project_of, waiting_words, show_waiting!, sen
   last::String = "the agent"                                             # the name of the agent that last waited for a page that the window showed
   # What the lines that an agent changed were last worked out for, and the runs of those lines: see `theirs`
   changed::Union{Nothing,Tuple{Tuple{UInt,UInt,Int},Vector{UnitRange{Int}}}} = nothing
+end
+
+"""
+True while the keyboard is in the agent's pane beside the page of `e`, as
+when you type to the agent in agent mode. Your words go with the page's
+selected part, caret and selection, so the page still shows them: the part
+as it shows while the page has the keyboard, the caret and the selection as
+ghosts of themselves, since keys don't reach them. A session's file has its
+pane in the page itself, and sends nothing of the page.
+"""
+typing_to_agent(e) = begin
+  w = window_of(e)
+  (w === nothing || w.focus === nothing || w.focus === e) && return false
+  # The words that you type and those that wait are children of the pane. A reply's editor is too.
+  node = w.focus
+  for _ in 1:4
+    node isa AgentPane && return isempty(node.file) && node.parent === e
+    node = hasproperty(node, :parent) ? node.parent : nothing
+    node === nothing && return false
+  end
+  false
 end
 
 "What the window of `e` keeps about the agents that its page is shared with: see `PageAgents`"
