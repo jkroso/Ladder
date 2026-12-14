@@ -254,3 +254,46 @@ end
   @test K.total_kind(sheet(), 3) == :mean
   shot("grid-totals")
 end
+
+# A table of 10 columns of long words, which is wider than the window
+const wide = file("wide.csv", join(("Column $c" for c in 1:10), ",") * "\n" *
+  join((join(("Long words in row $r of column $c" for c in 1:10), ",") for r in 1:3), "\n") * "\n")
+
+@testset "a chevron at an end of the headings moves the table by a column" begin
+  u = open_file(wide)
+  s = u.table::K.FileSheet
+  chevron(side) = s.parts[(:shift, side)]
+  # At first only the columns at the right are out of sight, so only the right end has a chevron
+  @test !K.more_columns(s, -1) && K.more_columns(s, 1)
+  @test haskey(s.parts, (:shift, 1)) && !haskey(s.parts, (:shift, -1))
+  # It's at the right end of the headings, over the line under them
+  r, f = rect(chevron(1)), s.parts[:frame].rect
+  @test isapprox(K.num(r.left + r.width), K.num(f[1] + f[3] - K.SHEET_LINE), atol=0.5)
+  @test isapprox(K.num(r.top), K.num(f[2] + K.SHEET_LINE + K.TOOL_H), atol=0.5) && r.height == K.HEAD_H - K.TABLE_LINE
+  shot("grid-chevron")
+  # A click puts the second column at the left, and the first column's chevron shows
+  click(chevron(1)); frames()
+  @test s.across == s.widths[1]
+  @test K.more_columns(s, -1) && rect(chevron(-1)) !== nothing
+  # The left one is in the corner over the row numbers, beside the first heading, which it doesn't cover
+  @test isapprox(K.num(rect(chevron(-1)).left + rect(chevron(-1)).width), K.num(f[1] + K.SHEET_LINE + s.gutter - K.TABLE_LINE), atol=0.5)
+  # The click was the chevron's, so no heading's menu opened and nothing was sorted
+  @test s.asking == 0 && s.sort === nothing
+  click(chevron(1)); frames()
+  @test s.across == s.widths[1] + s.widths[2]
+  shot("grid-chevrons")
+  # The left one goes back a column at a time
+  click(chevron(-1)); frames()
+  @test s.across == s.widths[1]
+  click(chevron(-1)); frames()
+  @test s.across == 0px && !K.more_columns(s, -1)
+  # At the right end, the table goes as far as it can, and the right chevron goes
+  for _ in 1:10
+    K.more_columns(s, 1) || break
+    click(chevron(1)); frames()
+  end
+  @test s.across == K.most_across(s) > 0px && !K.more_columns(s, 1)
+  # Going left from there puts a whole column at the left
+  click(chevron(-1)); frames()
+  @test s.across in K.column_starts(s)
+end

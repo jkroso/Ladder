@@ -49,7 +49,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll system_menu Icon WrapMode clipboard! clipboard click_starts! click_ends! popups
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll system_menu Icon WrapMode clipboard! clipboard click_starts! click_ends! popups show_tooltip!
 @use "./chart" => Charts
 @use "./csv" => Csvs
 @use "../files/database" => Databases
@@ -64,13 +64,14 @@ export sheet_view, cell_layer, SheetTools, GridButton, SheetColumns, ColumnTick,
        LEAST_COLUMN, SEARCH_W, TOTAL_WORDS, gutter_width, pick_cells, pick_rows, place_in, pick_said, total_kind, total_choices,
        total_text, total_figure, grid_key!, grid_typed!, move_pick!, pick_all!, copy_cells!, cut_cells!, paste_cells!, clear_cells!,
        fill_down!, put_cells!, delete_rows!, reset_view!, changed_view, show_or_hide!, pasted_block, columns_open, rows_menu,
-       grid_window, cell_shows, framed!, in_part, PickedGrid, took_keys!, page_grid
+       grid_window, cell_shows, framed!, in_part, PickedGrid, took_keys!, page_grid, SheetShift, shift_columns!, more_columns, column_starts, most_across
 
 const GUTTER_PAD = 10px    # on each side of a row's number
 const HEAD_EDGE_W = 8px         # how wide the edge of a heading that a drag moves is
 const LEAST_COLUMN = 40px  # the narrowest a drag makes a column
 const SEARCH_W = 220px     # how wide the search field of the toolbar is
 const BUTTON_H = 28px      # how tall the buttons and the search field of the toolbar are
+push!(BLOCK_ICONS, "chevron-left", "chevron-right")
 
 "The face of a row's number at the left of the table, or of one whose row is selected with `on`"
 gutter_face(on=false) = Face(SHEET_FONT, SHEET_WEIGHT, 11px, on ? colours.ink : colours.faint, false)
@@ -160,9 +161,18 @@ sheet_view(v, e, note) = begin
   table = Stack(fixed(room), Alignment.Start, rows, pick_layer(s, found, lo, hi)..., over_rows...)
   # What scrolls sideways is cut off at the row numbers, which stay where they are
   across(x) = Row(fixed(wide), Alignment.Start, clip_x=true, Box(Alignment.Start, offset_x=-s.across, x))
-  corner = Box(fixed(s.gutter), height(HEAD_H), background(colours.float), line[:bottom], line[:right])
+  # A chevron at an end of the headings, while columns past that end don't show, moves the table by a column. The
+  # left one is in the corner over the row numbers, so it covers no heading: a click puts a whole column at the left.
+  # The right one covers the end of the last heading, which is cut off while it shows.
+  shift(side) = (b = sheet_part!(() -> SheetShift(of=v, side=side), v, (:shift, side));
+                 Box(Alignment.Start, offset_x=side > 0 ? wide - SHIFT_W : s.gutter - SHIFT_W - TABLE_LINE, b))
+  corner = Stack(fixed(s.gutter), height(HEAD_H), Alignment.Start,
+                 Box(fixed(s.gutter), height(HEAD_H), background(colours.float), line[:bottom], line[:right]),
+                 (more_columns(s, -1) ? (shift(-1),) : ())...)
   tops = Column(fixed(inside), Alignment.Start, sheet_part!(() -> SheetTools(of=v), v, :tools),
-                Row(Alignment.Start, corner, across(Stack(fixed(room), height(HEAD_H), Alignment.Start, heads, [edge(c) for c in shows]..., over_heads...))))
+                Row(Alignment.Start, corner, Stack(fixed(wide), height(HEAD_H), Alignment.Start,
+                    across(Stack(fixed(room), height(HEAD_H), Alignment.Start, heads, [edge(c) for c in shows]..., over_heads...)),
+                    (more_columns(s, 1) ? (shift(1),) : ())...)))
   totals = Row(fixed(room), height(FOOT_H), Alignment.Start, background(colours.float), line[:top],
                [sheet_part!(() -> SheetTotal(of=v, column=c), v, (:total, c)) for c in shows]...)
   feet_row = feet == 0px ? () : (Box(Alignment.Start, offset_y=s.foot, Row(Alignment.Start,
@@ -655,6 +665,68 @@ onmouse(g::SheetEdge, ev::MouseMove) = begin
   handled
 end
 onkey(g::SheetEdge, ::KeyRelease{Keys.mouse_left}) = (g.from = nothing; handled)
+
+# --- the chevrons at the ends of the headings ------------------------------------------------------
+
+"""
+The chevron at one end of the row of headings, while the table has columns
+past that end that don't show. A click moves the table sideways by a column.
+"""
+@def mutable struct SheetShift <: SemanticUI
+  of::Any = nothing
+  side::Int = 1   # 1 at the right end of the headings, and -1 at the left
+end
+
+"How wide the chevron at an end of the row of headings is"
+const SHIFT_W = 24px
+
+"The left edge of each column of `s` that shows, from the left edge of the first"
+column_starts(s::FileSheet) = begin
+  x, out = 0px, typeof(0px)[]
+  for w in s.widths
+    w > 0px && push!(out, x)
+    x += w
+  end
+  out
+end
+
+"How far `s` can scroll sideways: how much wider its columns are than the room for them"
+most_across(s::FileSheet) = max(0px, sum(s.widths, init=0px) - s.wide)
+
+"True when the table `s` has columns past its `side` end that don't show, or part of one: 1 is the right end, and -1 the left"
+more_columns(s::FileSheet, side) = side > 0 ? s.across < most_across(s) - 0.5px : s.across > 0.5px
+
+"""
+Move the table of `v` sideways by a column. To the right, the next column's
+left edge goes to the left edge of the room, so the column that was first
+goes out of sight. To the left, the column before comes back in at the left.
+At an end, the table goes as far as it can.
+"""
+shift_columns!(v, side) = begin
+  s = v.table::FileSheet
+  starts = column_starts(s)
+  k = side > 0 ? findfirst(x -> x > s.across + 0.5px, starts) : findlast(x -> x < s.across - 0.5px, starts)
+  s.across = clamp(k === nothing ? (side > 0 ? most_across(s) : 0px) : starts[k], 0px, most_across(s))
+  v
+end
+
+# It covers the end of the headings, over the line under them
+describe(b::SheetShift) = begin
+  on = ishovered(b)
+  Row(fixed(SHIFT_W), height(HEAD_H - TABLE_LINE), Alignment.Center, justify=Alignment.Center, name="Column chevron",
+      background(on ? colours.hover : colours.float),
+    Icon(b.side > 0 ? "chevron-right" : "chevron-left", size=11px, color=on ? colours.ink : colours.dim))
+end
+
+cursor(::SheetShift) = :hand
+onmouse(b::SheetShift, ev::MouseMove) = begin
+  r = rect(b)
+  r === nothing || Keys.mouse_left in ev.window.keys ||
+    show_tooltip!(ev.window, tip_label(b.side > 0 ? "Scroll right by a column" : "Scroll left by a column"), r.left, r.top, r.width, r.height, placement=:bottom, gap=6px)
+  handled
+end
+onkey(b::SheetShift, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::SheetShift, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> shift_columns!(b.of, b.side), b, ev)
 
 # --- the frame round the table ---------------------------------------------------------------------
 
