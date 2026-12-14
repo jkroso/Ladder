@@ -1851,7 +1851,39 @@ views(v::DesignView) = begin
       word_view(v, "Front", look(-90.0, 0.0)), word_view(v, "Top", look(-90.0, 90.0)), word_view(v, "Right", look(0.0, 0.0)),
       Box(width(1px), height(20px), background(t.line)),
       icon_button(v, :wide, "perspective", v.eye.wide > 0 ? "Draw far things as big as near ones" : "Draw far things smaller"; on=v.eye.wide > 0,
-                  act=e -> (v.eye = flat_or_deep(v.eye, (v.area[3], v.area[4])))))
+                  act=e -> (v.eye = flat_or_deep(v.eye, (v.area[3], v.area[4])))),
+      Box(width(1px), height(20px), background(t.line)),
+      pick_mode_button(v))
+  end
+end
+
+# --- what a click picks ----------------------------------------------------------
+#
+# As SolidCraft's Selection mode does, a button in the bar under the design
+# chooses what a click on the design picks: a face or an edge, or the whole
+# body. A drag of the left button draws a box that picks the same kind of thing.
+
+"Each selection mode: its name, its icon and its words, in the order of SolidCraft's menu"
+const PICK_MODES = [(:faces, "pick_faces", "Faces & edges"), (:bodies, "pick_bodies", "Bodies")]
+
+"The selection mode that a design opened from now on starts with: the last one chosen"
+const PICK_MODE = Ref(:faces)
+
+"What a click on the design `v` picks: `:faces` (a face or an edge) or `:bodies`"
+pick_mode(v::DesignView) = get(v.parts, :pick_mode, PICK_MODE[])
+
+"Make a click on the design `v` pick `mode`, and the next design that opens too"
+pick_mode!(v::DesignView, mode) = (v.parts[:pick_mode] = PICK_MODE[] = mode; v.hover = nothing; v)
+
+"The button that shows the selection mode, and lists the modes in a menu over it"
+pick_mode_button(v::DesignView) = begin
+  t = theme(v)
+  now = something(findfirst(m -> m[1] == pick_mode(v), PICK_MODES), 1)
+  press!(v, :picks; tip="Selection mode: what a click picks",
+         act=e -> menu!(e.window, [icon => label for (_, icon, label) in PICK_MODES], i -> pick_mode!(v, PICK_MODES[i][1]);
+                        anchor=v.parts[:picks], placement=:top, width=170px, title="What a click picks", now, t)) do hovered
+    Row(height(28px), padding(6px, 0px), radius(6px), child_gap=3px, Alignment.Center, background(hovered ? t.hover : clear),
+      Glyph(PICK_MODES[now][2], size=16px, color=t.dim, accent=Ink.faded(t.dim, 0.6)), Glyph("caret-up-fill", size=8px, color=t.dim))
   end
 end
 
@@ -3909,6 +3941,7 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
   active = Designs.editing(m)
   active !== nothing && haskey(m.sketches, active) && draw_sketch(ctx, v, m.sketches[active], true, t)
   draw_tool(ctx, v, t)
+  draw_box(ctx, v, t)
   draw_measure(ctx, v, t)
   draw_properties(ctx, v, t)
   draw_mass_centre(ctx, v, t)
@@ -4230,12 +4263,12 @@ end
 
 "What a held button is doing"
 mutable struct Drag
-  kind::Symbol          # :press or :middle until the mouse moves, then :turn, :move, :zoom or :pull
+  kind::Symbol          # :press or :middle until the mouse moves, then :turn, :move, :zoom, :pull or :box
   at::Spot              # where the mouse was on the last move
   what::Any             # what was pressed. For :middle, what the drag does once the mouse moves.
-  more::Bool            # ⇧ was held
+  more::Bool            # ⇧ was held, or for the left button of a design that's edited, ⇧ or ⌘: see `adds`
   pivot::Scenes.Vec3    # the point of the design that a turn goes round
-  from::Spot            # for a pull: the place of the sketch that's held
+  from::Spot            # for a pull: the place of the sketch that's held. For a box: the place of the picture it's drawn from.
   busy::Bool            # SolidCraft is still working on the last pull
 end
 
@@ -4354,7 +4387,8 @@ under(v::DesignView, at) = begin
     return sketch_under(v, s, at)
   end
   field = wanted(v)
-  kind = field === nothing ? :any : field.kind
+  # With no field to fill, a click picks what the selection mode says: a face or an edge (:any), or a whole body (:whole)
+  kind = field === nothing ? (pick_mode(v) == :bodies ? :whole : :any) : field.kind
   kind == :profiles && return profile_under(v, at)
   size = (v.area[3], v.area[4])
   shown = Designs.shows(m)
@@ -4362,7 +4396,7 @@ under(v::DesignView, at) = begin
   # A plane of the origin or a construction plane. A form that asks for a plane takes the nearest of it and a body's face.
   # With no form, a body in front or behind wins, so that a plane never gets in the way of a face.
   flat_one = square_under(v, at)
-  if flat_one !== nothing && ((kind == :plane && (hit === nothing || flat_one[2] < hit.far)) || (kind == :any && hit === nothing))
+  if flat_one !== nothing && ((kind == :plane && (hit === nothing || flat_one[2] < hit.far)) || (kind in (:any, :whole) && hit === nothing))
     return flat_one[1]
   end
   if kind in (:any, :edges, :items)
@@ -4372,7 +4406,7 @@ under(v::DesignView, at) = begin
   end
   hit === nothing && return nothing
   shape = m.shapes[hit.shape]
-  kind in (:bodies, :body) && return (kind=:body, of=shape.name, n=0, at=hit.point)
+  kind in (:bodies, :body, :whole) && return (kind=:body, of=shape.name, n=0, at=hit.point)
   kind == :plane && !shape.flat[hit.face] && return nothing
   (kind=:face, of=shape.name, n=hit.face, at=hit.point)
 end
@@ -4550,10 +4584,13 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_left}) = begin
     v.tool === nothing || return (tool_click!(v, s, at, what, twice); handled)
     twice && what !== nothing && what.kind == :size && return (edit_size!(v, e.window, what); handled)
   end
-  v.drag = Drag(:press, at, what, Keys.shft in e.window.keys, what === nothing ? point_at(v, at) : what.at, (0.0, 0.0), false)
+  v.drag = Drag(:press, at, what, adds(e.window), what === nothing ? point_at(v, at) : what.at, (0.0, 0.0), false)
   v.moves = [(time(), 0.0, 0.0)]
   handled
 end
+
+"True when ⇧ or ⌘ (Ctrl off a Mac) is held: a click then adds to what's selected, or takes out what it was, as in SolidCraft"
+adds(w) = Keys.shft in w.keys || (Sys.isapple() ? Keys.cmd : Keys.ctrl) in w.keys
 
 onkey(v::DesignView, e::KeyRelease{Keys.mouse_left}) = begin
   v.sheet && return sheet_key!(v, e)
@@ -4563,6 +4600,7 @@ onkey(v::DesignView, e::KeyRelease{Keys.mouse_left}) = begin
   d.kind in (:turn, :move) && let_go!(v, d.kind, d.pivot, time())
   v.readonly && return handled
   d.kind == :press && click!(v, d.what, d.more)
+  d.kind == :box && v.model !== nothing && box_pick!(v, d)
   d.kind == :pull && v.model !== nothing && Designs.change!(v.model, "sketch.drag_end")
   handled
 end
@@ -4691,10 +4729,16 @@ onmouse(v::DesignView, e::MouseMove) = begin
       d.kind = :pull
       spot = Sketching.on_plane(Sketching.Frame(s["plane"]), Scenes.ray(v.eye, size, d.at))
       d.from = spot === nothing ? (0.0, 0.0) : spot
-    else
-      # In a sketch a drag moves the view, since it's seen flat. Out of one it turns the design, and ⇧ moves it.
-      d.kind = d.more || s !== nothing ? :move : :turn
+    elseif v.readonly
+      # A design that's only shown turns, and with ⇧ held it moves
+      d.kind = d.more ? :move : :turn
       d.kind == :turn && (d.pivot = turns_round(v, d.pivot))
+    elseif Keys.shft in e.window.keys
+      d.kind = :move
+    else
+      # The drag draws a box from where the button was pressed, which picks what's in it when let go. The right button turns the design.
+      d.kind = :box
+      d.from = d.at
     end
     v.hover = nothing
   end
@@ -4707,6 +4751,257 @@ onmouse(v::DesignView, e::MouseMove) = begin
   d.at = at
   v.mouse = at
   handled
+end
+
+# --- the box that a drag of the left button draws --------------------------------
+#
+# As in SolidCraft, a drag of the left button over the design draws a box, and
+# what's in the box is selected when the button is let go. A box drawn from left
+# to right is blue and picks only what's wholly inside it. One drawn from right
+# to left is green with a dashed line, and picks what it touches too. It picks
+# what a click would: faces or whole bodies, as the selection mode says, or the
+# points and curves of the sketch that's edited, or what the lit field of a form
+# takes. Faces and edges are picked only where they show, and bodies also where
+# others hide them. With ⌘ held, what the box picks joins what's selected.
+
+"The colours of a box that picks what's wholly in it, and of one that picks what it touches: SolidCraft's"
+box_colours(t) = dark(t) ? (colorant"#6daff7", colorant"#89cf8e") : (colorant"#015ba6", colorant"#257231")
+
+"The box of a drag from `a` to `b` in the picture: its left, top, right and bottom"
+box_between(a, b) = (min(a[1], b[1]), min(a[2], b[2]), max(a[1], b[1]), max(a[2], b[2]))
+
+"True when the place `p` of the picture is in the box `r`"
+in_box(r, p) = r[1] <= p[1] <= r[3] && r[2] <= p[2] <= r[4]
+
+"True when the line from `a` to `b` in the picture goes through the box `r`, or has an end in it"
+through_box(r, a, b) = begin
+  t0, t1 = 0.0, 1.0
+  dx, dy = b[1] - a[1], b[2] - a[2]
+  for (p, q) in ((-dx, a[1] - r[1]), (dx, r[3] - a[1]), (-dy, a[2] - r[2]), (dy, r[4] - a[2]))
+    if p == 0
+      q < 0 && return false
+    elseif p < 0
+      t = q / p
+      t > t1 && return false
+      t0 = max(t0, t)
+    else
+      t = q / p
+      t < t0 && return false
+      t1 = min(t1, t)
+    end
+  end
+  true
+end
+
+"True when the place `p` is in the triangle `a`, `b`, `c` of the picture"
+in_triangle(p, a, b, c) = begin
+  side(u, v) = (v[1] - u[1]) * (p[2] - u[2]) - (v[2] - u[2]) * (p[1] - u[1])
+  s1, s2, s3 = side(a, b), side(b, c), side(c, a)
+  (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0)
+end
+
+"True when any part of the triangle `a`, `b`, `c` of the picture is in the box `r`"
+touches(r, a, b, c) = through_box(r, a, b) || through_box(r, b, c) || through_box(r, c, a) || in_triangle((r[1], r[2]), a, b, c)
+
+"The box round where the corners of the box from `low` to `high` show, or nothing when one of them is behind the eye"
+shown_box(see, low, high) = begin
+  r = (Inf, Inf, -Inf, -Inf)
+  for x in (low[1], high[1]), y in (low[2], high[2]), z in (low[3], high[3])
+    p = see((x, y, z))
+    p[3] > 0 || return nothing
+    r = (min(r[1], p[1]), min(r[2], p[2]), max(r[3], p[1]), max(r[4], p[2]))
+  end
+  r
+end
+
+"True when the boxes `a` and `b` of the picture overlap"
+overlap(a, b) = a[1] <= b[3] && b[1] <= a[3] && a[2] <= b[4] && b[2] <= a[4]
+
+"The bodies that show and that the box `r` holds wholly, or with `wholly` false touches. A body that others hide is picked too."
+boxed_bodies(v::DesignView, r, wholly) = begin
+  m = v.model
+  see = Scenes.seer(v.eye, (v.area[3], v.area[4]))
+  shows = Designs.shows(m)
+  out = Any[]
+  for s in m.shapes
+    shows(s) || continue
+    around = shown_box(see, s.low, s.high)
+    if around !== nothing
+      overlap(around, r) || continue
+      # All of it is in the box, so it's picked either way
+      if in_box(r, (around[1], around[2])) && in_box(r, (around[3], around[4]))
+        push!(out, (kind=:body, of=s.name, n=0, at=(s.low .+ s.high) ./ 2))
+        continue
+      end
+    end
+    seen = map(see, s.points)
+    took = wholly ? all(p -> p[3] > 0 && in_box(r, p), seen) :
+      any(t -> seen[t[1]][3] > 0 && seen[t[2]][3] > 0 && seen[t[3]][3] > 0 && touches(r, seen[t[1]], seen[t[2]], seen[t[3]]), s.triangles)
+    took && push!(out, (kind=:body, of=s.name, n=0, at=(s.low .+ s.high) ./ 2))
+  end
+  out
+end
+
+"""
+The faces that show in the box `r` and that it holds wholly, or with `wholly`
+false touches. Lines of sight through the box, a few px apart, find the faces
+that show in it. A face that's too small for them is checked through the
+middles of a few of its triangles.
+"""
+boxed_faces(v::DesignView, r, wholly) = begin
+  m = v.model
+  size = (v.area[3], v.area[4])
+  see = Scenes.seer(v.eye, size)
+  shows = Designs.shows(m)
+  first_hit(p) = (h = Scenes.hit(m.shapes, Scenes.ray(v.eye, size, p); shown=shows); h === nothing ? nothing : (h.shape, h.face, h.point))
+  # Each face that shows in the box, and a point of it that shows
+  found = Dict{Tuple{Int,Int},Scenes.Vec3}()
+  step = max(3.0, sqrt((r[3] - r[1]) * (r[4] - r[2]) / 3000))
+  for x in r[1]:step:r[3], y in r[2]:step:r[4]
+    h = first_hit((x, y))
+    h === nothing || haskey(found, (h[1], h[2])) || (found[(h[1], h[2])] = h[3])
+  end
+  out = Any[]
+  for (n, s) in enumerate(m.shapes)
+    shows(s) || continue
+    around = shown_box(see, s.low, s.high)
+    around === nothing || overlap(around, r) || continue
+    seen = map(see, s.points)
+    faces = length(s.flat)
+    whole, touched = fill(true, faces), fill(false, faces)
+    triangles = [Int[] for _ in 1:faces]
+    for (i, t) in enumerate(s.triangles)
+      f = s.face[i]
+      1 <= f <= faces || continue
+      push!(triangles[f], i)
+      a, b, c = seen[t[1]], seen[t[2]], seen[t[3]]
+      front = a[3] > 0 && b[3] > 0 && c[3] > 0
+      whole[f] &= front && in_box(r, a) && in_box(r, b) && in_box(r, c)
+      touched[f] || (touched[f] = front && touches(r, a, b, c))
+    end
+    for f in 1:faces
+      isempty(triangles[f]) && continue
+      (wholly ? whole[f] : touched[f]) || continue
+      point = get(found, (n, f), nothing)
+      if point === nothing
+        # Through the middles of up to three of its triangles that are in the box
+        tries = triangles[f][unique(round.(Int, range(1, length(triangles[f]), length=min(3, length(triangles[f])))))]
+        for i in tries
+          t = s.triangles[i]
+          middle = (s.points[t[1]] .+ s.points[t[2]] .+ s.points[t[3]]) ./ 3
+          q = see(middle)
+          (q[3] > 0 && in_box(r, q)) || continue
+          h = first_hit((q[1], q[2]))
+          h !== nothing && h[1] == n && h[2] == f && (point = h[3]; break)
+        end
+      end
+      point === nothing || push!(out, (kind=:face, of=s.name, n=f, at=point))
+    end
+  end
+  out
+end
+
+"""
+The edges that show in the box `r` and that it holds wholly, or with `wholly`
+false touches. An edge shows when nothing is in front of one of a few of its
+points in the box.
+"""
+boxed_edges(v::DesignView, r, wholly) = begin
+  m = v.model
+  size = (v.area[3], v.area[4])
+  see = Scenes.seer(v.eye, size)
+  shows = Designs.shows(m)
+  out = Any[]
+  for (n, s) in enumerate(m.shapes)
+    shows(s) || continue
+    around = shown_box(see, s.low, s.high)
+    around === nothing || overlap(around, r) || continue
+    for (k, e) in enumerate(s.edges)
+      isempty(e.points) && continue
+      seen = map(see, e.points)
+      all(p -> p[3] > 0, seen) || continue
+      took = wholly ? all(p -> in_box(r, p), seen) :
+        length(seen) == 1 ? in_box(r, seen[1]) : any(i -> through_box(r, seen[i], seen[i+1]), 1:length(seen)-1)
+      took || continue
+      inside = filter(i -> in_box(r, seen[i]), eachindex(seen))
+      isempty(inside) && (inside = [length(seen) ÷ 2 + 1])
+      tries = inside[unique(round.(Int, range(1, length(inside), length=min(3, length(inside)))))]
+      shown = any(tries) do i
+        o, d = Scenes.ray(v.eye, size, (seen[i][1], seen[i][2]))
+        far = Scenes.dot(e.points[i] .- o, d)
+        h = Scenes.hit(m.shapes, (o, d); shown=shows)
+        h === nothing || h.far >= far - max(0.05, 2e-3 * far) || (h.shape == n && h.face in e.faces)
+      end
+      shown && push!(out, (kind=:edge, of=s.name, n=k, at=Scenes.middle(e)))
+    end
+  end
+  out
+end
+
+"The points and curves of the sketch `s` that the box `r` holds wholly, or with `wholly` false touches"
+boxed_sketch(v::DesignView, s, r, wholly) = begin
+  f = Sketching.Frame(s["plane"])
+  id = Int(s["id"])
+  see = Scenes.seer(v.eye, (v.area[3], v.area[4]))
+  out = Any[]
+  for q in get(s, "points", Any[])
+    spot = Sketching.spot(q["at"])
+    p = see(Sketching.world(f, spot))
+    p[3] > 0 && in_box(r, p) && push!(out, (kind=:point, of=String(q["id"]), n=id, at=Sketching.world(f, spot)))
+  end
+  for c in get(s, "curves", Any[])
+    line = Sketching.outline(c)
+    isempty(line) && continue
+    seen = [see(Sketching.world(f, p)) for p in line]
+    all(p -> p[3] > 0, seen) || continue
+    took = wholly ? all(p -> in_box(r, p), seen) :
+      length(seen) == 1 ? in_box(r, seen[1]) : any(i -> through_box(r, seen[i], seen[i+1]), 1:length(seen)-1)
+    took && push!(out, (kind=:curve, of=String(c["id"]), n=id, at=Sketching.world(f, line[length(line) ÷ 2 + 1])))
+  end
+  out
+end
+
+"""
+The left button was let go at the end of the box drag `d`: select what's in
+the box, or put it in the lit field of the form when the field takes many
+things. With ⌘ held, what was selected stays selected.
+"""
+box_pick!(v::DesignView, d::Drag) = begin
+  r = box_between(d.from, d.at)
+  wholly = d.at[1] >= d.from[1]
+  s = sketch(v)
+  field = wanted(v)
+  if s !== nothing
+    v.tool === nothing || return v
+    found = boxed_sketch(v, s, r, wholly)
+  elseif field !== nothing
+    Commands.many(field) || return v
+    found = field.kind == :edges ? boxed_edges(v, r, wholly) : field.kind == :faces ? boxed_faces(v, r, wholly) :
+            field.kind == :bodies ? boxed_bodies(v, r, wholly) : Any[]
+    for p in found
+      suits(field, p) && !among(v.form.shows[field.key], p) && take!(v.form, field, p)
+    end
+    return v
+  else
+    found = pick_mode(v) == :bodies ? boxed_bodies(v, r, wholly) : boxed_faces(v, r, wholly)
+  end
+  d.more || empty!(v.picked)
+  foreach(p -> among(v.picked, p) || push!(v.picked, p), found)
+  v
+end
+
+"The box that a drag of the left button draws, while it's drawn"
+draw_box(ctx, v::DesignView, t) = begin
+  d = v.drag
+  d isa Drag && d.kind == :box || return
+  x0, y0 = v.area[1], v.area[2]
+  l, top, right, bottom = box_between(d.from, d.at)
+  window, crossing = box_colours(t)
+  wholly = d.at[1] >= d.from[1]
+  c = wholly ? window : crossing
+  Ink.box(ctx, x0 + l, y0 + top, right - l, bottom - top, Ink.faded(c, 0.12))
+  corners = [(x0 + l, y0 + top), (x0 + right, y0 + top), (x0 + right, y0 + bottom), (x0 + l, y0 + bottom)]
+  Ink.through(ctx, corners, c, 1.0; closed=true, dash=wholly ? nothing : (5.0, 3.0))
 end
 
 # --- the coast after a drag -----------------------------------------------------
@@ -4821,7 +5116,10 @@ cursor(v::DesignView) = v.sheet ? sheet_cursor(v) : v.tool !== nothing ? :crossh
 onkey(v::DesignView, e::KeyPress{Keys.escape}) = begin
   v.sheet && return sheet_key!(v, e)
   v.readonly && return nothing
-  if v.renaming !== nothing
+  if v.drag isa Drag && v.drag.kind == :box
+    # The box goes, and picks nothing
+    v.drag = nothing
+  elseif v.renaming !== nothing
     v.renaming = nothing
   elseif !isempty(v.clicks)
     empty!(v.clicks)

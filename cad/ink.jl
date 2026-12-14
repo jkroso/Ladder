@@ -170,6 +170,9 @@ const ICONS = Dict{String,NTuple{2,String}}(
   "axis" => (ring(5, 19, 1.8) * ring(19, 5, 1.8), "M5 19 L19 5"),
   "point" => (ring(12, 12, 3), "M12 3 V8 M12 16 V21 M3 12 H8 M16 12 H21"),
   "box" => ("M12 3 L20 7 L12 11 L4 7 Z", "M12 3 L20 7 V16 L12 21 L4 16 V7 Z M4 7 L12 11 L20 7 M12 11 V21"),
+  # What a click on a design picks: one face of a block, or the whole block
+  "pick_faces" => ("M12 11 L20 7 V16 L12 21 Z", "M12 3 L20 7 V16 L12 21 L4 16 V7 Z M4 7 L12 11 L20 7 M12 11 V21"),
+  "pick_bodies" => ("M12 3 L20 7 V16 L12 21 L4 16 V7 Z", "M12 3 L20 7 V16 L12 21 L4 16 V7 Z M4 7 L12 11 L20 7 M12 11 V21"),
   "cylinder" => (oval(12, 6, 7, 3), oval(12, 6, 7, 3) * "M5 6 V18 a7 3 0 0 0 14 0 V6"),
   "sphere" => (ring(12, 12, 8.5), ring(12, 12, 8.5) * "M3.5 12 a8.5 3.2 0 0 0 17 0"),
   "torus" => (oval(12, 12, 9, 5.5), oval(12, 12, 9, 5.5) * "M8.5 11.5 a3.5 1.6 0 0 0 7 0"),

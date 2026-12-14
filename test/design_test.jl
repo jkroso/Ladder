@@ -258,6 +258,101 @@ else
     @test isempty(v.picked)
   end
 
+  @testset "a click picks a face or an edge, or the whole body, as the selection mode says" begin
+    v = view()
+    v.eye = V.Scenes.Eye(v.eye.target, -35.0, 28.0, v.eye.distance, v.eye.wide)   # it's seen from +x, -y and +z
+    V.fit!(v); frame(w)
+    top, side = shows((0.0, 0.0, 10.0)), shows((20.0, 0.0, 5.0))
+    @test V.pick_mode(v) == :faces
+    # The button under the design lists the modes as SolidCraft's does
+    click(v.parts[:picks])
+    menu = only(p for p in popups(w) if p.key == V.MENU_KEY).content
+    @test [m.second for m in menu.items] == ["Faces & edges", "Bodies"] && menu.now == 1 && menu.title == "What a click picks"
+    # Bodies: the mouse lights the whole body, on a face or on an edge, and a click selects it
+    click(menu.lines[2])
+    @test V.pick_mode(v) == :bodies && !any(p -> p.key == V.MENU_KEY, popups(w))
+    @test V.PICK_MODE[] == :bodies                       # the next design opens with it
+    at(top)
+    @test v.hover !== nothing && v.hover.kind == :body
+    at(shows((0.0, -10.0, 10.0)))
+    @test v.hover.kind == :body
+    click(top)
+    @test length(v.picked) == 1 && v.picked[1].kind == :body && v.picked[1].of == only(v.model.shapes).name
+    shot("design-1-body-picked.png")
+    # A click on nothing selects nothing
+    click((330.0, 680.0))
+    @test isempty(v.picked)
+    # Faces & edges again
+    click(v.parts[:picks])
+    click(only(p for p in popups(w) if p.key == V.MENU_KEY).content.lines[1])
+    @test V.pick_mode(v) == :faces && V.PICK_MODE[] == :faces
+    # ⌘ and a click adds a face to what's selected, and a second takes it out again, as ⇧ does
+    click(top); click(side, Keys.cmd)
+    @test length(v.picked) == 2 && all(p -> p.kind == :face, v.picked)
+    click(side, Keys.cmd)
+    @test length(v.picked) == 1
+    key(Keys.escape)
+    @test isempty(v.picked)
+  end
+
+  @testset "a drag of the left button draws a box that picks what's in it, as in SolidCraft" begin
+    v = view()
+    v.eye = V.Scenes.Eye(v.eye.target, -35.0, 28.0, v.eye.distance, v.eye.wide)
+    V.fit!(v); frame(w)
+    was = v.eye
+    "The box round where the points `ps` of the design show, `room` px bigger on each side: left, top, right, bottom"
+    round_(ps; room=10.0) = (q = map(shows, ps); (minimum(first, q) - room, minimum(last, q) - room, maximum(first, q) + room, maximum(last, q) + room))
+    block = round_([(x, y, z) for x in (-20.0, 20.0), y in (-10.0, 10.0), z in (0.0, 10.0)])
+    end_ = round_([(20.0, y, z) for y in (-10.0, 10.0), z in (0.0, 10.0)])    # the end of the block at +x
+    # From left to right round all of the block: the three faces that show are picked, and the three behind them aren't
+    press((block[1], block[2])); at((block[3], block[4]))
+    @test v.drag.kind == :box && v.hover === nothing
+    shot("design-1-box.png")
+    release()
+    @test v.eye == was
+    @test length(v.picked) == 3 && all(p -> p.kind == :face, v.picked)
+    shape = only(v.model.shapes)
+    normal(p) = (t = findfirst(==(p.n), shape.face); shape.normals[3t])
+    @test sort([round.(Int, normal(p)) for p in v.picked]) == sort([(0, 0, 1), (1, 0, 0), (0, -1, 0)])
+    # From left to right round the end at +x: only that face is wholly in the box
+    press((end_[1], end_[2])); at((end_[3], end_[4])); release()
+    @test length(v.picked) == 1 && round.(Int, normal(v.picked[1])) == (1, 0, 0)
+    # From right to left, the box picks the faces that it touches and that show: the top and the side at -y too
+    press((end_[3], end_[4])); at((end_[1], end_[2]))
+    shot("design-1-box-crossing.png")
+    release()
+    @test length(v.picked) == 3
+    # With ⌘ held, what the box picks joins what's selected
+    click(shows((0.0, 0.0, 10.0)))
+    press((end_[1], end_[2]), Keys.cmd); at((end_[3], end_[4])); release(Keys.cmd)
+    @test length(v.picked) == 2
+    # Esc takes the box away, and it picks nothing
+    key(Keys.escape)
+    press((block[1], block[2])); at((block[3], block[4])); key(Keys.escape)
+    @test v.drag === nothing
+    release()
+    @test isempty(v.picked)
+    # Bodies: the box picks the body that it holds, or that it touches when drawn from right to left
+    V.pick_mode!(v, :bodies)
+    press((end_[1], end_[2])); at((end_[3], end_[4])); release()
+    @test isempty(v.picked)
+    press((end_[3], end_[4])); at((end_[1], end_[2])); release()
+    @test length(v.picked) == 1 && v.picked[1].kind == :body
+    press((block[1], block[2])); at((block[3], block[4])); release()
+    @test length(v.picked) == 1 && v.picked[1].kind == :body
+    V.pick_mode!(v, :faces)
+    key(Keys.escape)
+    # A form's lit field takes what the box picks: Fillet's edges, the four round the end at +x
+    V.start!(v, "solid.fillet")
+    frame(w)
+    @test v.form.active == "edges"
+    press((end_[1], end_[2])); at((end_[3], end_[4])); release()
+    @test length(v.form.values["edges"]) == 4 && isempty(v.picked)
+    key(Keys.escape)
+    @test v.form === nothing
+    @test v.eye == was
+  end
+
   @testset "a fillet from its form" begin
     v = view()
     V.start!(v, "solid.fillet")
@@ -474,6 +569,17 @@ else
     key(Keys.enter)
     settle()
     @test isapprox(V.sketch(v)["curves"][end]["radius"], 4.0, atol=1e-6)
+    # A drag from left to right round the circle picks it and its middle. One from right to left over its right end picks only the circle.
+    key(Keys.escape)
+    circle = String(V.sketch(v)["curves"][end]["id"])
+    a, b = shows(Sketching.world(f, (0.5, 6.5))), shows(Sketching.world(f, (9.5, -2.5)))
+    press((min(a[1], b[1]), min(a[2], b[2]))); at((max(a[1], b[1]), max(a[2], b[2]))); release()
+    @test any(p -> p.kind == :curve && p.of == circle, v.picked) && count(p -> p.kind == :curve, v.picked) == 1
+    @test count(p -> p.kind == :point, v.picked) >= 1
+    a, b = shows(Sketching.world(f, (8.0, 1.0))), shows(Sketching.world(f, (9.5, 3.0)))
+    press((max(a[1], b[1]), max(a[2], b[2]))); at((min(a[1], b[1]), min(a[2], b[2]))); release()
+    @test length(v.picked) == 1 && v.picked[1].of == circle
+    key(Keys.escape)
     V.start!(v, "sketch.finish")
     settle()
     @test Models.editing(v.model) === nothing && v.tab == "Model"
@@ -910,8 +1016,17 @@ else
     was = v.eye
     empty = (330.0, 680.0)                                        # a place of the picture with no body and no panel
     @test V.panel_at(v, w, Vec2{px}(px(empty[1]), px(empty[2]))) === nothing
-    press(empty); at((380.0, 660.0)); release()                   # a drag turns it
+    # A drag of the right button from `from` to `to`. `held` runs while the button is still down.
+    right(from, to; held=() -> nothing) = (at(from); w.keys |= Keys.mouse_right; onkey(w, KeyPress{Keys.mouse_right}(0, w)); at(to); held();
+                                           w.keys ⊻= Keys.mouse_right; onkey(w, KeyRelease{Keys.mouse_right}(0, w)); frame(w))
+    press(empty); at((380.0, 660.0)); release()                   # a drag of the left button draws a box, and leaves the view
+    @test v.eye == was && isempty(v.picked)
+    right(empty, (380.0, 660.0))                                  # a drag of the right button turns it
     @test v.eye.turn != was.turn && v.eye.tilt != was.tilt && isempty(v.picked)
+    # With ⇧ held, a drag of the left button moves it
+    was = v.eye
+    press(empty, Keys.shft); at((380.0, 660.0)); release(Keys.shft)
+    @test v.eye.target != was.target && (v.eye.turn, v.eye.tilt, v.eye.distance) == (was.turn, was.tilt, was.distance)
     # A drag of the middle button from `from` to `to`
     middle(from, to) = (at(from); w.keys |= Keys.mouse_middle; onkey(w, KeyPress{Keys.mouse_middle}(0, w)); at(to);
                         w.keys ⊻= Keys.mouse_middle; onkey(w, KeyRelease{Keys.mouse_middle}(0, w)); frame(w))
@@ -963,9 +1078,7 @@ else
     # A turn from anywhere then goes round it, so it stays where it shows
     was = v.eye
     shown = V.shown_at(v, hit.point)
-    press(empty); at((380.0, 660.0))
-    @test v.drag.pivot == hit.point
-    release()
+    right(empty, (380.0, 660.0); held=() -> @test v.drag.pivot == hit.point)
     @test all(isapprox.(V.shown_at(v, hit.point), shown, atol=0.5)) && v.eye.turn != was.turn
     # Two clicks of the middle button show all of it, as it's turned, and a turn goes round the point under the mouse again
     holding(() -> middle(empty, (330.0, 600.0)), Keys.ctrl, Keys.shft)
