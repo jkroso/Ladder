@@ -89,7 +89,7 @@ over(e, i) = (it = K.item(e, i); (K.num(e.origin[1] + it.content.left) + 30, K.n
   @test found !== nothing && found[1].first == i
   r = rect(wide_button(e))
   @test r !== nothing
-  @test isapprox(K.num(r.left), K.num(e.origin[1] + e.width + K.FILL_GAP), atol=0.5)
+  @test isapprox(K.num(r.left), K.num(e.origin[1] + e.width + K.FILL_OUT), atol=0.5)
   @test isapprox(K.num(r.top), K.num(e.origin[2] + it.top + K.LIVE_GAP), atol=0.5)
   @test K.wide_tip(wide_button(e)) == "Let the table expand"
   shot(w, "wide filter button")
@@ -105,6 +105,7 @@ over(e, i) = (it = K.item(e, i); (K.num(e.origin[1] + it.content.left) + 30, K.n
   # Its block is drawn as wide, and the button goes beside its new corner with no move of the mouse
   @test isapprox(K.num(rect(v).width), K.num(across(e, it)), atol=1)
   r = rect(wide_button(e))
+  # A block as wide as the window lets it be has the button as near its corner as the window's edge makes it
   @test isapprox(K.num(r.left), K.num(e.origin[1] + it.content.left + across(e, it) + K.FILL_GAP), atol=0.5)
   @test K.wide_tip(wide_button(e)) == "Force the table to fit the page"
   shot(w, "wide filter")

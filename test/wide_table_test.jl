@@ -195,7 +195,7 @@ end
   found = K.wide_table(e)
   @test found !== nothing && found[1].first == i
   r = rect(wide_button(e))
-  @test isapprox(K.num(r.left), K.num(e.origin[1] + g.left + across(g) + K.FILL_GAP), atol=0.5)
+  @test isapprox(K.num(r.left), K.num(e.origin[1] + g.left + across(g) + K.FILL_OUT), atol=0.5)
   @test isapprox(K.num(r.top), K.num(e.origin[2] + it.top + K.TABLE_GAP), atol=0.5)
   shot(w, "wide button")
   # The caret is in the text below the table
@@ -208,7 +208,7 @@ end
   @test wide.left < 0px && across(wide) > e.width + 100px
   # The caret stays where it was in the text
   @test e.buf.caret == e.buf.anchor == (below + 1, 4)
-  # With no move of the mouse, the button goes beside the wider table's corner
+  # With no move of the mouse, the button goes beside the wider table's corner, as near it as the window's edge makes it
   r = rect(wide_button(e))
   @test isapprox(K.num(r.left), K.num(e.origin[1] + wide.left + across(wide) + K.FILL_GAP), atol=0.5)
   # The button is still there, beside the table's new corner, for the table that now starts a line lower

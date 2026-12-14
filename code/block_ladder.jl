@@ -44,7 +44,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow px Box Stack Column Row width height GrowType Alignment radius ConcreteRect SemanticUI describe draw window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! click_starts! click_ends!
 @use "../markdown" Kind
 @use "../base" exports...
-@use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP square_button ladder_block
+@use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP FILL_OUT square_button ladder_block
 @use "../page/wide_table" table_rect wide_page WideButton
 @use "../page/page_layout" table_room
 @use "../page/wide_code" code_need
@@ -56,7 +56,7 @@
 export SideLadder, SideRung, SideTag, LADDER_OUT, laddered, ladder_over, block_box, ladder_box, line_under, side_names, side_tip, climb!, small_tall,
        LinesFill, LinesBack, fills_lines, lines_back_over, widens_code
 
-const LADDER_OUT = 16px   # between a block's right edge and its ladder: the line round a selected block is in that room
+const LADDER_OUT = FILL_OUT   # between a block's right edge and its ladder: the marks round a selected block are in that room, and the buttons over the ladder are as far out
 const LADDER_IN = 4px     # between the ladder and the edge of the page, and of the block where the ladder is in the block's corner
 const SIDE_W = FILL_SIDE   # how wide the ladder's strip is: as wide as the buttons over it that make a picture fill the window
 const SMALL_PAD = 4px     # the room over and under the rails of the small ladder, which the mouse can open it from too

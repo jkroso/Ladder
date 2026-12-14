@@ -73,6 +73,17 @@ end
   shot("corner-fill.png")
 end
 
+@testset "the column is clear of the marks at the corners of the selected block" begin
+  at(over()); frames()
+  it = K.corner_column(e)[1]
+  across, wide = K.item_room(e, it)
+  # The marks are BLOCK_OUT out from the block's room, and their lines are 2px wide
+  marks = K.num(e.origin[1] + across + wide) + K.BLOCK_OUT + 1
+  @test all(K.num(rect(b).left) > marks for b in K.corner_column(e)[3])
+  l = e.nodes[:side_ladder]
+  @test K.num(rect(l).left) > marks
+end
+
 @testset "the ladder is under the column" begin
   at(over()); frames()
   l = e.nodes[:side_ladder]

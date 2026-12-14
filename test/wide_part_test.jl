@@ -179,7 +179,7 @@ buttons(e, i) = (f = fillable(e, i); (f.button, f.wide))
   frames(w)
   fill, wide = buttons(e, i + 1)
   r = rect(fillable(e, i + 1))
-  @test isapprox(K.num(rect(fill).left), K.num(r.left + r.width + K.FILL_GAP), atol=0.5)
+  @test isapprox(K.num(rect(fill).left), K.num(r.left + r.width + K.FILL_OUT), atol=0.5)
   @test K.wide_tip(wide) == "Force the picture to fit the page"
   shot(w, "picture button on")
   # ⌘Z takes the line out again

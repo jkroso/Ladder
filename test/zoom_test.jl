@@ -88,9 +88,11 @@ end
   box(left, wide) = (left=px(left), top=px(300), width=px(wide), height=px(200))
   W = K.num(K.window_size(e)[1])
   # Room on the right
-  @test K.fill_spot(e, box(100, 400)) == (px(504), px(300))
+  @test K.fill_spot(e, box(100, 400)) == (px(516), px(300))
   # None on the right: beside the top left corner
-  @test K.fill_spot(e, box(40, W - 50)) == (px(12), px(300))
+  @test K.fill_spot(e, box(60, W - 70)) == (px(20), px(300))
+  # Less room on the right than the marks of a selected part leave: nearer the picture
+  @test K.fill_spot(e, box(100, W - 100 - 4 - 24 - 6)) == (px(W - 4 - 24), px(300))
   # None on either side: in the top right corner
   @test K.fill_spot(e, box(10, W - 20)) == (px(W - 10 - 4 - 24), px(304))
   # A picture whose top is under the top bar has its button under the top bar

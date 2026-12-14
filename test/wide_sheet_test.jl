@@ -134,7 +134,7 @@ end
   found = K.wide_table(e)
   @test found !== nothing && found[1].first == opens(e)
   b = rect(wide_button(e))
-  @test isapprox(K.num(b.left), K.num(e.origin[1] + e.width + s.right + K.FILL_GAP), atol=0.5)
+  @test isapprox(K.num(b.left), K.num(e.origin[1] + e.width + s.right + K.FILL_OUT), atol=0.5)
   # A click on a result that has no number to take hold of puts the caret at the end of its row's expression
   at(w, on_result(e, 5))
   @test K.scrub_at(e, w.mouse) === nothing
@@ -197,7 +197,7 @@ end
   it = K.item(e, i)
   # It's beside the sheet's top right corner
   r = rect(wide_button(e))
-  @test isapprox(K.num(r.left), K.num(e.origin[1] + e.width + K.FILL_GAP), atol=0.5)
+  @test isapprox(K.num(r.left), K.num(e.origin[1] + e.width + K.FILL_OUT), atol=0.5)
   @test isapprox(K.num(r.top), K.num(e.origin[2] + it.top + K.SHEET_GAP), atol=0.5)
   @test K.wide_tip(wide_button(e)) == "Let the sheet expand"
   shot(w, "sheet wide button")

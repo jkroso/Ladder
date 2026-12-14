@@ -50,7 +50,7 @@
 @use "../blocks/takeoff_view" exports...
 
 export ZOOM_EDGE, BAR_ROOM, MODEL_FOOT, MOST_ZOOM, PAGE_COMMANDS, ZoomView, ZoomArea, Fillable,
-       FillButton, button_what, FILL_GAP, zooming, same_what, fills, fill_spot, video_of,
+       FillButton, button_what, FILL_GAP, FILL_OUT, zooming, same_what, fills, fill_spot, video_of,
        buttons_tall, scrolls_with_page, fill_rect, fill_over, button_above, fill_window!, zoom_in!, ladder_block, holds_middle,
        screening, screen!, screen_video!, zoom_out!, zoom_tick!, diagram_code, diagram_block,
        changing, refit!, write_diagram!, zoom_over, BAR_NEAR, bar_near, diagram_buttons, use_tool!,
@@ -173,7 +173,8 @@ end
 "What the button `b` does: what it makes fill the window, or `(:go, path)` for the file that it goes to"
 button_what(b::FillButton) = b.also ? b.parent.also : b.parent.what
 
-const FILL_GAP = 4px     # between that button and the picture, and between it and the window's edge
+const FILL_GAP = 4px     # between that button and the window's edge, and between the buttons of a column
+const FILL_OUT = 16px    # between a picture and the button beside it: the marks at the corners of a selected part are in that room
 
 """
 A small square button with a line round it and the icon `icon`, like the one
@@ -232,18 +233,22 @@ describe(f::Fillable) = Box(f.sizing..., Alignment.Start, f.content isa Geometri
 
 """
 Where the button of a picture that's at `r` in the window goes: beside its top
-right corner, so it covers none of the picture. Where the window has no room
-there, it's beside the top left corner, and where there's room on neither
-side, it's in the top right corner. It stays under the top bar.
+right corner, so it covers none of the picture, and none of the marks at the
+corners of the part when it's selected. Where the window has less room there,
+as beside a table as wide as the window lets it be, it's nearer the picture,
+down to `FILL_GAP` from it. Where the window has no room there, it's beside
+the top left corner, and where there's room on neither side, it's in the top
+right corner. It stays under the top bar.
 """
 fill_spot(e, r) = begin
   w, _ = window_size(e)
   top = min(max(r.top, above_page(e) + FILL_GAP), r.top + r.height - FILL_SIDE)
-  right = r.left + r.width + FILL_GAP
-  right + FILL_SIDE <= w - FILL_GAP && return (right, top)
-  left = r.left - FILL_GAP - FILL_SIDE
-  left >= side_w(e) + FILL_GAP && return (left, top)
-  (right - 2FILL_GAP - FILL_SIDE, top + FILL_GAP)
+  right = r.left + r.width
+  out = w - FILL_GAP - FILL_SIDE - right
+  out >= FILL_GAP && return (right + min(out, FILL_OUT), top)
+  out = r.left - side_w(e) - FILL_GAP - FILL_SIDE
+  out >= FILL_GAP && return (r.left - min(out, FILL_OUT) - FILL_SIDE, top)
+  (right - FILL_GAP - FILL_SIDE, top + FILL_GAP)
 end
 
 "The video player that `f` shows, or nothing when it shows something else"

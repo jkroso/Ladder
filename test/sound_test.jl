@@ -68,7 +68,7 @@ end
   room = K.pick_room(sound, (num(r.left) - 8, num(r.top) - 6, num(r.width) + 16, num(r.height) + 12))
   @test room[2] + room[4] ≈ num(edge) + 6
   # It's beside the card's top right corner, where a picture's buttons go
-  @test b.left ≈ r.left + r.width + K.FILL_GAP && b.top ≈ r.top
+  @test b.left ≈ r.left + r.width + K.FILL_OUT && b.top ≈ r.top
   @test b.width ≈ K.FILL_SIDE && b.height ≈ K.FILL_SIDE
   # No note under the card until macOS has something to say
   @test length(K.sound_over(e)) == 1
@@ -77,7 +77,7 @@ end
   @test K.item(e, line("![A recording]")).tall ≈ r.height + 2K.LIVE_GAP
   shot("2-over-the-player.png")
   # The mouse goes right from the player to the button, through the gap between them, and the button stays
-  at((num(r.left + r.width) + num(K.FILL_GAP) / 2, num(b.top) + 10))
+  at((num(r.left + r.width) + num(K.FILL_OUT) / 2, num(b.top) + 10))
   @test button_rect() !== nothing
   at((num(b.left) + 10, num(b.top) + 10))
   @test button_rect() !== nothing
@@ -95,7 +95,7 @@ end
   at((num(r.left) + 200, num(r.top) + num(r.height) / 2))
   @test !isempty(K.sound_over(e))
   b = rect(e.nodes[(:transcribe, other.path)])
-  @test b.top ≈ r.top && b.left ≈ r.left + r.width + K.FILL_GAP
+  @test b.top ≈ r.top && b.left ≈ r.left + r.width + K.FILL_OUT
   shot("4-words-right-under.png")
   at((10, 10))
 end
