@@ -195,7 +195,7 @@ paste_rows!(e, rows; wide=false) = begin
 end
 
 "True when the Finder shows the folder at `path` as one file, as it shows an app"
-ispackage(path) = with_pool() do
+ispackage(path) = Sys.isapple() && with_pool() do
   ccall((:objc_msgSend, libobjc), Bool, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
         msg(cls("NSWorkspace"), "sharedWorkspace"), sel("isFilePackageAtPath:"), nsstring(path))
 end

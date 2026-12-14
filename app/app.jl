@@ -931,51 +931,51 @@ export start
       end
     end
   end
-  # Precompile `cad/render.jl`, `cad/trace.jl`, and `cad/metal.jl` without spawning tasks or Metal devices during build
-  try
-    precompile(CadRenderMod.start, (String,))
-    precompile(CadRenderMod.render!, (CadRenderMod.Job,))
-    precompile(CadRenderMod.picture!, (CadRenderMod.Job,))
-    precompile(CadRenderMod.rendered!, (CadRenderMod.Job,))
-    precompile(CadRenderMod.tick!, (CadRenderMod.Job,))
-    precompile(CadRenderMod.close!, (CadRenderMod.Job,))
-    precompile(CadRenderMod.Live, (String, Tuple{Int, Int}))
-    precompile(CadRenderMod.busy, (CadRenderMod.Live,))
-    precompile(CadRenderMod.close!, (CadRenderMod.Live,))
-    precompile(CadRenderMod.remember!, (String, CadRenderMod.Job))
-    precompile(CadRenderMod.recall, (String, String, Vector{String}, Tuple{Float64, Float64}, Tuple{Int, Int}))
-    for nm in names(CadRenderMod; all=true)
-      startswith(String(nm), "#") || continue
-      v = getfield(CadRenderMod, nm)
-      if v isa UnionAll
-        for targs in ((CadRenderMod.Job,), (Engines.Engine, CadRenderMod.Job), (String, Engines.Engine, CadRenderMod.Job))
-          ct = try v{targs...} catch; nothing end
-          ct isa DataType || continue
-          for args in ((Dict{String, Any}, Nothing), (Dict{String, Any}, String), ())
-            sig = Tuple{ct, args...}
-            try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
+  # Precompile `cad/render.jl`, `cad/trace.jl`, and `cad/metal.jl` (macOS Metal ray tracer) without spawning tasks or Metal devices
+  if Sys.isapple()
+    try
+      precompile(CadRenderMod.start, (String,))
+      precompile(CadRenderMod.render!, (CadRenderMod.Job,))
+      precompile(CadRenderMod.picture!, (CadRenderMod.Job,))
+      precompile(CadRenderMod.rendered!, (CadRenderMod.Job,))
+      precompile(CadRenderMod.tick!, (CadRenderMod.Job,))
+      precompile(CadRenderMod.close!, (CadRenderMod.Job,))
+      precompile(CadRenderMod.Live, (String, Tuple{Int, Int}))
+      precompile(CadRenderMod.busy, (CadRenderMod.Live,))
+      precompile(CadRenderMod.close!, (CadRenderMod.Live,))
+      precompile(CadRenderMod.remember!, (String, CadRenderMod.Job))
+      precompile(CadRenderMod.recall, (String, String, Vector{String}, Tuple{Float64, Float64}, Tuple{Int, Int}))
+      for nm in names(CadRenderMod; all=true)
+        startswith(String(nm), "#") || continue
+        v = getfield(CadRenderMod, nm)
+        if v isa UnionAll
+          for targs in ((CadRenderMod.Job,), (Engines.Engine, CadRenderMod.Job), (String, Engines.Engine, CadRenderMod.Job))
+            ct = try v{targs...} catch; nothing end
+            ct isa DataType || continue
+            for args in ((Dict{String, Any}, Nothing), (Dict{String, Any}, String), ())
+              sig = Tuple{ct, args...}
+              try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
+            end
+            try precompile(Engines.call!, (ct, Engines.Engine, String, Dict{String, Any})) catch end
           end
-          try precompile(Engines.call!, (ct, Engines.Engine, String, Dict{String, Any})) catch end
         end
       end
-    end
-    precompile(CadTraceMod.outside, (Vector{Float32},))
-    precompile(CadTraceMod.camera, (CadTraceMod.Part, Float64, Float64, Float64))
-    precompile(CadTraceMod.aim!, (CadTraceMod.Shot, Tuple{Float64, Float64}))
-    precompile(CadTraceMod.advance!, (CadTraceMod.Shot, Int))
-    precompile(CadTraceMod.more!, (CadTraceMod.Shot, Int))
-    precompile(CadTraceMod.pixels, (CadTraceMod.Shot,))
-    precompile(CadTraceMod.save, (String, CadTraceMod.Shot))
-    precompile(CadTraceMod.close!, (CadTraceMod.Shot,))
-    precompile(CadTraceMod.close!, (CadTraceMod.Part,))
-    if Sys.isapple()
+      precompile(CadTraceMod.outside, (Vector{Float32},))
+      precompile(CadTraceMod.camera, (CadTraceMod.Part, Float64, Float64, Float64))
+      precompile(CadTraceMod.aim!, (CadTraceMod.Shot, Tuple{Float64, Float64}))
+      precompile(CadTraceMod.advance!, (CadTraceMod.Shot, Int))
+      precompile(CadTraceMod.more!, (CadTraceMod.Shot, Int))
+      precompile(CadTraceMod.pixels, (CadTraceMod.Shot,))
+      precompile(CadTraceMod.save, (String, CadTraceMod.Shot))
+      precompile(CadTraceMod.close!, (CadTraceMod.Shot,))
+      precompile(CadTraceMod.close!, (CadTraceMod.Part,))
       precompile(CadMetalMod.card, ())
       precompile(CadMetalMod.traces, (CadMetalMod.Card,))
       precompile(CadMetalMod.program, (CadMetalMod.Card, String, String))
       precompile(CadMetalMod.triangles, (CadMetalMod.Card, Vector{Float32}))
       precompile(CadMetalMod.close!, (CadMetalMod.Card,))
-    end
-  catch end
+    catch end
+  end
   nothing
 end
 
