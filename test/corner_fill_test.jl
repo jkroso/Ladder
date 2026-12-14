@@ -89,6 +89,24 @@ end
   end
 end
 
+@testset "the column stays while the mouse is on a tag of the ladder" begin
+  at(over()); frames()
+  l = e.nodes[:side_ladder]
+  at(l); sleep(2K.OPENS_IN); frames()
+  @test l.open && !l.left
+  buttons = K.corner_column(e)[3]
+  tag = l.rungs[1].tags[1]
+  # The tag is at the right of the column, so the mouse on it isn't over the block or the buttons
+  @test rect(tag).left >= rect(buttons[1]).left + K.FILL_SIDE
+  at(middle(rect(tag))); frames()
+  @test l.open && ishovered(tag)
+  found = K.corner_column(e)
+  @test found !== nothing && found[3] == buttons && all(shows, buttons)
+  # The mouse off the ladder and the block takes the column away
+  at((300, 60)); frames()
+  @test K.corner_column(e) === nothing
+end
+
 @testset "a click on the block's own button does what the block says" begin
   at(over()); frames()
   click(middle(rect(v.parts[(:corner, :try)]))); frames()

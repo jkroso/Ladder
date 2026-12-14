@@ -44,7 +44,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow px Box Stack Column Row width height GrowType Alignment radius ConcreteRect SemanticUI describe draw window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! click_starts! click_ends!
 @use "../markdown" Kind
 @use "../base" exports...
-@use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP square_button
+@use "../window/fill_view" FillState zooming fills fill_rect fill_spot buttons_tall button_above FILL_GAP square_button ladder_block
 @use "../page/wide_table" table_rect wide_page WideButton
 @use "../page/page_layout" table_room
 @use "../page/wide_code" code_need
@@ -251,6 +251,19 @@ end
 
 "True when the place (x, y) of the window, in px, is in the rectangle `r`, or within `out` of it"
 holds_place(r, x, y, out=0px) = num(r.left - out) <= x < num(r.left + r.width + out) && num(r.top - out) <= y < num(r.top + r.height + out)
+
+"""
+Where the block is in the window whose ladder the mouse, at (x, y) in px, is
+over, as the last frame drew the ladder, or nothing. The buttons beside the
+block's corner, over the ladder, stay while the mouse is on its tags, which
+are at the right of those buttons: see `fill_over`.
+"""
+ladder_block(e::Editor, x, y) = begin
+  l = get(e.nodes, :side_ladder, nothing)
+  (l isa SideLadder && l.of !== nothing && l.at !== nothing) || return nothing
+  r = rect(l)
+  r !== nothing && holds_place(r, x, y) ? l.at : nothing
+end
 
 """
 The part of the page of `e` with a ladder beside it that line `i` is in, as

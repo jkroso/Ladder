@@ -51,7 +51,7 @@
 
 export ZOOM_EDGE, BAR_ROOM, MODEL_FOOT, MOST_ZOOM, PAGE_COMMANDS, ZoomView, ZoomArea, Fillable,
        FillButton, button_what, FILL_GAP, zooming, same_what, fills, fill_spot, video_of,
-       buttons_tall, scrolls_with_page, fill_rect, fill_over, button_above, fill_window!, zoom_in!,
+       buttons_tall, scrolls_with_page, fill_rect, fill_over, button_above, fill_window!, zoom_in!, ladder_block, holds_middle,
        screening, screen!, screen_video!, zoom_out!, zoom_tick!, diagram_code, diagram_block,
        changing, refit!, write_diagram!, zoom_over, BAR_NEAR, bar_near, diagram_buttons, use_tool!,
        lay_diagram!, subject_size, zoom_edge, bar_room, view_middle, reframe!, fit_now!, zoom_by!,
@@ -280,6 +280,20 @@ function cornered end
 cornered(_) = nothing
 
 """
+Where the block is in the window whose ladder the mouse, at (x, y) in px, is
+over, or nothing. The open ladder has the tags of the block's levels at the
+right of the buttons beside the block's corner, so the mouse on a tag isn't
+over the buttons' column. The buttons stay while it's there: see
+`holds_middle`. The ladder is code/block_ladder.jl's.
+"""
+function ladder_block end
+ladder_block(_, x, y) = nothing
+
+"True when the middle of the rectangle `r` is in the rectangle `b`. False when `b` is nothing."
+holds_middle(b, r) = b !== nothing &&
+  num(b.left) <= num(r.left + r.width / 2) <= num(b.left + b.width) && num(b.top) <= num(r.top + r.height / 2) <= num(b.top + b.height)
+
+"""
 The buttons beside `f`, from the top: the one that makes it fill the window,
 and those under it. A `view` block has two at the top: the first makes what
 it shows fill the window, and the second goes to its file. A part of the
@@ -354,17 +368,21 @@ The button that makes the picture under the mouse fill the window, beside it.
 A part of the page that can be wider than the text has a button under that
 one, which makes it so: see `wide_button`. A video has a button under them,
 which shows what was said in the video. They show while the mouse is over the
-picture or the buttons, or between them, and while the drop-down of what was
-said is open. A picture whose buttons are in the column of its block's own
+picture or the buttons, or between them, or over the ladder of the block that
+the picture is in, and while the drop-down of what was said is open. A picture whose buttons are in the column of its block's own
 buttons has none here: see `cornered`.
 """
 fill_over(e) = begin
+  had = state_of(e, FillState).at
+  had === nothing || (had = had[1])
   state_of(e, FillState).at = nothing
   (zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return ()
   win = window_of(e)
   win === nothing && return ()
   x, y = num(win.mouse[1]), num(win.mouse[2])
   taken = cornered(e)
+  # While the mouse is over the ladder of the block that a picture is in, as on the tags of its levels, the buttons that showed stay
+  held = ladder_block(e, x, y)
   # A picture under a path is in a live block that can fill the window too, so the smallest one under the mouse has the button
   best, spot, least, at = nothing, nothing, Inf, nothing
   for f in values(fills(e))
@@ -376,9 +394,12 @@ fill_over(e) = begin
       best, spot, at = f, s, r
       break
     end
-    num(min(r.left, s[1])) <= x < num(max(r.left + r.width, s[1] + FILL_SIDE)) || continue
-    num(min(r.top, s[2])) <= y < num(max(r.top + r.height, s[2] + buttons_tall(f))) || continue
-    area = num(r.width) * num(r.height)
+    kept = holds_middle(held, r)
+    if !kept
+      num(min(r.left, s[1])) <= x < num(max(r.left + r.width, s[1] + FILL_SIDE)) || continue
+      num(min(r.top, s[2])) <= y < num(max(r.top + r.height, s[2] + buttons_tall(f))) || continue
+    end
+    area = f === had && kept ? -1.0 : num(r.width) * num(r.height)
     area < least && ((best, spot, least, at) = (f, s, area, r))
   end
   state_of(e, FillState).at = best === nothing ? nothing : (best, at)

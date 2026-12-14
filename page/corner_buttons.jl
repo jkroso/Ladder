@@ -4,7 +4,8 @@
 # column where a picture has the button that makes it fill the window: see
 # `corner_buttons` in blocks/blocks.jl. A contact block has one that adds a
 # contact and one that adds a contact from the Contacts app. They show while
-# the mouse is over the block, over the buttons, or between them, and while
+# the mouse is over the block, over the buttons, between them, or over the
+# block's ladder, which is under them, and while
 # what one of them opened shows. A block that can be wider than the text has
 # them under the button that makes it so: see page/wide_table.jl.
 #
@@ -16,7 +17,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" padding px Box Row Column width height GrowType Alignment SemanticUI ConcreteRect describe draw window_of redraw_in!
 @use "../base" exports...
-@use "../window/fill_view" fill_spot zooming FILL_GAP Fillable fills fill_rect button_above fill_buttons buttons_tall cornered
+@use "../window/fill_view" fill_spot zooming FILL_GAP Fillable fills fill_rect button_above fill_buttons buttons_tall cornered ladder_block holds_middle
 @use "./wide_table" wide_page table_rect has_wide_corner widens
 
 export CornerColumn, corner_column, corner_over, column_spot, column_tall, column_end, top_fill, block_room
@@ -108,6 +109,8 @@ corner_column(e) = begin
   (win === nothing || isempty(e.layout)) && return nothing
   x, y = convert(px, win.mouse[1]), convert(px, win.mouse[2])
   above = y < above_page(e)
+  # The column stays while the mouse is over the block's ladder, as on the tags of its levels at the column's right
+  held = ladder_block(e, num(x), num(y))
   shown = isempty(e.shown) ? e.layout : view(e.layout, e.shown)
   for it in shown
     it.content isa Live || continue
@@ -121,6 +124,7 @@ corner_column(e) = begin
     stays && return (it, (left, top), buttons, f)
     above && continue
     r = block_room(e, it)
+    holds_middle(held, r) && return (it, (left, top), buttons, f)
     min(r.left, left) <= x < max(r.left + r.width, left + FILL_SIDE) || continue
     min(r.top, top) <= y < max(r.top + r.height, top + column_tall(length(buttons))) || continue
     return (it, (left, top), buttons, f)

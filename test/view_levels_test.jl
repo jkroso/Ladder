@@ -105,6 +105,28 @@ end
   @test K.level(v1) == 3 && block_text(1) == ["plan.shapes"]
 end
 
+@testset "the buttons beside a view block stay while the mouse is on a tag of its ladder" begin
+  e.buf.caret = e.buf.anchor = (1, 0)
+  frames()
+  f = K.fills(e)[objectid(v1)]
+  at(middle(rect(f))); frames()
+  buttons = K.fill_buttons(f)
+  @test !isempty(K.fill_over(e)) && K.state_of(e, K.FillState).at[1] === f
+  l = e.nodes[:side_ladder]
+  at(l); sleep(2K.OPENS_IN); frames()
+  @test l.of === v1 && l.open && !l.left
+  tag = l.rungs[3].tags[1]
+  # The tag is at the right of the buttons, so the mouse on it isn't over the block or the buttons
+  @test rect(tag).left >= rect(buttons[1]).left + K.FILL_SIDE
+  at(middle(rect(tag))); frames()
+  @test l.open && !isempty(K.fill_over(e)) && K.state_of(e, K.FillState).at[1] === f
+  # The mouse off the ladder and the block takes the buttons away
+  at((5, 300)); frames()
+  @test isempty(K.fill_over(e))
+  # The ladder goes up into the small one again, so the next test finds it shut
+  sleep(2K.OPENS_IN); frames()
+end
+
 @testset "the ladder beside a view block" begin
   e.buf.caret = e.buf.anchor = (1, 0)
   frames()

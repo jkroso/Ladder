@@ -35,7 +35,7 @@
 @use "../blocks/spreadsheet" moved
 @use "../markdown" WIDE_SETTING fence_lang fence_settings wide_above
 @use "../base" exports...
-@use "../window/fill_view" fill_spot FillState zooming Fillable wide_button
+@use "../window/fill_view" fill_spot FillState zooming Fillable wide_button ladder_block holds_middle
 @use "../files/media_view" Picture
 @use "../blocks/map_view" MapView
 @use "../blocks/sketch_view" SketchView
@@ -117,8 +117,9 @@ wide_page(e) = (b = e.buf; b.view == :markdown && !readonly(b) && !b.fixed && !s
 """
 The item of the table, the sheet or the block that has the button beside it in
 this frame, and where the button goes: the one under the mouse, or under the
-button, or between the two. Nothing when the mouse is on none that can be
-wider, or on a page that you can't change. See `has_wide_corner`.
+button, or between the two, or whose ladder the mouse is over. Nothing when
+the mouse is on none that can be wider, or on a page that you can't change.
+See `has_wide_corner`.
 """
 wide_table(e) = begin
   (wide_page(e) && zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return nothing
@@ -126,13 +127,17 @@ wide_table(e) = begin
   (win === nothing || isempty(e.layout)) && return nothing
   x, y = convert(px, win.mouse[1]), convert(px, win.mouse[2])
   y < above_page(e) && return nothing
+  # The button stays while the mouse is over the block's ladder, which is under it, as on the tags of its levels at its right
+  held = ladder_block(e, num(x), num(y))
   shown = isempty(e.shown) ? e.layout : view(e.layout, e.shown)
   for it in shown
     has_wide_corner(it) || continue
     r = table_rect(e, it)
     spot = fill_spot(e, r)
-    min(r.left, spot[1]) <= x < max(r.left + r.width, spot[1] + FILL_SIDE) || continue
-    min(r.top, spot[2]) <= y < max(r.top + r.height, spot[2] + FILL_SIDE) || continue
+    if !holds_middle(held, r)
+      min(r.left, spot[1]) <= x < max(r.left + r.width, spot[1] + FILL_SIDE) || continue
+      min(r.top, spot[2]) <= y < max(r.top + r.height, spot[2] + FILL_SIDE) || continue
+    end
     return widens(e, it) ? (it, spot) : nothing
   end
   nothing
