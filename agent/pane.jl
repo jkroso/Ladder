@@ -115,7 +115,9 @@ end
 pane_style!(sub, e; own=false) = begin
   follow_host!(sub, e)
   # What the agent says in a session's file has the page's own font: `own` is true for it there
-  sub.font, sub.zoom, sub.look, sub.spelling = own ? e.font : SANS, talk_zoom(e) * (REPLY_SIZE / TEXT_SIZE), :own, false
+  sub.font, sub.zoom, sub.look = own ? e.font : SANS, talk_zoom(e) * (REPLY_SIZE / TEXT_SIZE), :own
+  # Your own words have their spelling marked, as a page's are. What the agent said is its words as it wrote them.
+  sub.spelling = e.spelling && owner_of(sub) isa Union{PaneField,PaneWaiting}
   talk_on_page[] || (sub.theme = :night; state_of(sub, ShownTheme).over = :night)   # the pane is dark, so what's kept by the theme's name is kept apart from the page's
   sub.plain = page_symbols(e)   # at the snake, the run with the caret in a reply or in your words shows its markup too
   # Text that was laid out in other colours than the pane's is laid out again: each line keeps the colours that it was laid out in
@@ -2170,7 +2172,8 @@ pane_foot(p::AgentPane, e, room) = begin
   one = one_line(sub, line)
   inside = room_for(one)
   sub.width == inside || pane_layout!(sub, inside)
-  tall = min(isempty(sub.layout) ? line : lowest(sub, sub.layout), 9line)
+  whole = isempty(sub.layout) ? line : lowest(sub, sub.layout)
+  tall = min(whole, 9line)
   ends, right, left = sides(one)
   drop = max(0px, ends - 21px)   # 21px: the button's half, the room under the words, and the border
   # Pictures that go with the words are over them, in the slot
@@ -2178,7 +2181,7 @@ pane_foot(p::AgentPane, e, room) = begin
   above = isempty(pictures) ? 0px : PICTURE_TALL * talk_zoom(e) + 8px
   # The button's box is as tall as the words' box. A Row leaves a child where it is when the alignment would move it 1.5px or less.
   over = max(above + tall + 8px, 28px + drop) - 28px - drop
-  doc = Box(width(grow=grow), height(tall), Alignment.Start, clip=true, name="Typed words", node!(Document, sub, :document))
+  doc = Box(width(grow=grow), height(tall), Alignment.Start, clip=true, name="Typed words", typed_words(p, sub, whole, tall))
   who = pane_agent(p, e)
   # The model's button shows only while the mouse is on the send button or on the buttons at its left, or while its
   # menu is open. Under the words it shows always, but while the mouse is on the send button, which opens over it.
@@ -2232,6 +2235,42 @@ pane_foot(p::AgentPane, e, room) = begin
   buttons = Row(width(grow=grow), Alignment.Start, justify=Alignment.End, padding(over, 0px, drop, 0px), group)   # top, right, bottom, left
   holder.inside = slot_of(Stack(width(grow=grow), Alignment.Start, words, buttons))
   Box(width(grow=grow), padding(4px, PANE_X - 4px, slot ? 18px : PANE_X - 4px, PANE_X - 4px), name="Agent foot", holder)
+end
+
+"""
+The words that you type in the pane `p`, which its editor `sub` holds, in a
+box `tall` at the most. Words that fit show whole. Taller words, `whole`
+tall, scroll in the box, as a page scrolls in the window, and the line with
+the caret comes into sight when you type or move the caret. In a box that's
+too short for them, the layout would squeeze their lines on top of each
+other, and the caret would be under the box, where you can't see it.
+"""
+typed_words(p::AgentPane, sub, whole, tall) = begin
+  doc = node!(Document, sub, :document)
+  if whole <= tall
+    # Words that grow too tall again start at the top, with the caret's line brought into sight from there
+    kept = get(p.parts, :typed_scroll, nothing)
+    kept === nothing || (kept.offset = sub.scroll.offset = 0px)
+    return doc
+  end
+  sc = get!(() -> Scroll(width(grow=grow), height(grow=grow), scrollbar_color=RGBA(1, 1, 1, 0.3), scrollbar_track=RGBA(1, 1, 1, 0.06)),
+            p.parts, :typed_scroll)::Scroll
+  # The Scroll learns how tall it is in its first layout, so a caret that moved before then comes into sight a frame later
+  if sub.reveal && sc.viewport > 0px
+    sub.reveal = false
+    b = sub.buf
+    it = item(sub, b.caret[1])
+    top, high = it.top, it.tall
+    if it.content isa Flow
+      k, _ = spot(it.content, b.caret[2])
+      top, high = it.top + line_top(it.content, k), it.content.lines[k].high
+    end
+    scroll_into_view!(sc, top, top + high)
+  end
+  # The editor builds the lines near its own scroll's place, as a page builds the lines near the window, so it's told how far
+  # the box has scrolled. Else the lines of a long message past the window's height would be blank when you scroll to them.
+  sub.scroll.offset = sc.offset
+  reuse!(sc, Box(width(grow=grow), height(whole), Alignment.Start, doc))
 end
 
 "The slot of the pane `p`, kept between frames: see `PaneSlot`"

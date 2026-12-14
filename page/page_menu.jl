@@ -34,7 +34,7 @@
 @use "./copied_blocks" exports...
 @use "./editing" exports...
 
-export INSERTS, PAGE_MENU, add_front_matter!, context_menu!, cut!, page_act!, page_menu!
+export INSERTS, PAGE_MENU, FIELD_MENU, add_front_matter!, context_menu!, cut!, page_act!, page_menu!, is_field_text, field_menu!
 
 # --- the menu of the page ------------------------------------------------------------------
 #
@@ -221,6 +221,7 @@ page_menu!(e, w) = begin
   fixes = wrong === nothing ? String[] : first(guesses(rest(head(b.lines[wrong[1]], wrong[3]), wrong[2])), 5)
   spell = wrong === nothing ? Any[] : Any[(isempty(fixes) ? ["No Guesses Found"] : fixes)..., "Learn Spelling", "-"]
   n = length(spell)
+  is_field_text(e) && return field_menu!(e, w, b, spell, wrong, fixes)
   act(i, place...) = i <= n ? spell_act!(e, wrong, fixes, i) : page_act!(e, i - n, place...)
   # Cut and Copy are grey with nothing selected, and Front Matter is grey in a document that has it
   off = Any[]
@@ -236,6 +237,34 @@ page_menu!(e, w) = begin
   hosted(e) === nothing || append!(off, n .+ findall(x -> (x isa Pair ? first(x) : x) in ("Find…", "Export as HTML…", "Show as Slides"), PAGE_MENU))
   # Ask Agent… names the agent that it asks
   items = Any[spell..., (x == "Ask Agent…" ? "Ask $(asks_whom(e))…" : x for x in PAGE_MENU)...]
+  system_menu(w, items, act; off) || drawn_menu!(w, items, act; off)
+  nothing
+end
+
+"""
+True when `e` is the editor of a field's text: a small editor that shows no
+lines of a page, like the box that you type to an agent in, or a cell of a
+table. Its words are no page of their own.
+"""
+is_field_text(e) = owner_of(e) !== nothing && hosted(e) === nothing
+
+# A field's menu has the items of the page's menu that work on its text. What's in a field is no page, so it has
+# nothing to find, to export, to insert into or to show as slides, and the words that you type to an agent are
+# already for the agent.
+const FIELD_MENU = ["Cut", "Copy", "Paste", "-", "Select All"]
+
+"""
+Show the menu of the field `e` at the mouse: the words that a word spelt
+wrong may have been meant to be, as `spell` has them, and then `FIELD_MENU`
+"""
+field_menu!(e, w, b, spell, wrong, fixes) = begin
+  n = length(spell)
+  items = Any[spell..., FIELD_MENU...]
+  act(i) = i <= n ? spell_act!(e, wrong, fixes, i) : page_act!(e, findfirst(==(FIELD_MENU[i - n]), PAGE_MENU))
+  off = Any[]
+  wrong !== nothing && isempty(fixes) && push!(off, 1)
+  selecting(b) || append!(off, n .+ findall(in(("Cut", "Copy")), FIELD_MENU))
+  (readonly(b) || b.fixed) && append!(off, n .+ findall(in(("Cut", "Paste")), FIELD_MENU))
   system_menu(w, items, act; off) || drawn_menu!(w, items, act; off)
   nothing
 end
