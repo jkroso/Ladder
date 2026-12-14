@@ -81,6 +81,102 @@ end
   D.shot("render_notes")
 end
 
+@testset "a page that opens again shows its picture at once, and asks for one only with the page's numbers" begin
+  # The page runs from the top down in the background, as it does in a window on the screen
+  was, kept = K.CALC_ASYNC[], Renders.FOLDER[]
+  K.CALC_ASYNC[] = true
+  # A cache folder of its own, as its pictures are only stand-ins
+  Renders.FOLDER[] = mktempdir()
+  try
+    design = joinpath(dir, "bracket.sc")
+    cp(joinpath(K.pages_dir[], "bracket.sc"), design, force=true)
+    write(page, """
+    # Renders
+
+    The holes are !`hole = 9mm` across.
+
+    ```render
+    bracket.sc
+    ```
+    """)
+    # The cache folder has the pictures with the page's numbers, so neither SolidCraft nor Blender is asked for one
+    pictured(hole) = begin
+      out = Renders.picture_path(design, String[], Dict("hole" => hole), K.FIRST_VIEW, (1600, 1067), 128)
+      mkpath(dirname(out))
+      cp(joinpath(@__DIR__, "web_moving.png"), out, force=true)
+      out
+    end
+    nine, ten = pictured("9 mm"), pictured("10 mm")
+    e = K.build_editor(page)
+    w = Window(e, size=(1000px, 900px))
+    w.focus = e
+    D = drive(w, frames=1, latest=true)
+    D.frames()
+    v = block(e, 1)
+    @test K.page_runs(e)
+    @test "hole" in K.block_takes(K.RenderView, e, 1)
+    # Until the page's run gives the block its numbers, it asks for no picture, and has none to show
+    @test v.asked === nothing && v.job === nothing && v.made === nothing
+    t = time()
+    while v.made === nothing && time() - t < 60
+      D.frames(); sleep(0.01)
+    end
+    @test v.asked !== nothing && v.asked[6] == Dict("hole" => "9 mm")
+    @test v.made !== nothing && v.made.out == nine
+    # A changed number gives the block its new numbers, and the picture with them
+    lines = copy(e.buf.lines)
+    i = findfirst(l -> occursin("hole = 9mm", l), lines)
+    K.edit!(e.buf, (i, 0), (i, length(lines[i])), replace(lines[i], "9mm" => "10mm"))
+    K.touch!(e)
+    t = time()
+    while v.made.out != ten && time() - t < 60
+      D.frames(); sleep(0.01)
+    end
+    @test v.asked[6] == Dict("hole" => "10 mm") && v.made.out == ten
+    write(page, join(e.buf.lines, "\n"))
+
+    # The page opens again. Its first frame shows the picture that it showed last, before the page has its numbers.
+    e2 = K.build_editor(page)
+    w2 = Window(e2, size=(1000px, 900px))
+    w2.focus = e2
+    D2 = drive(w2, frames=1, latest=true)
+    D2.frames()
+    v2 = block(e2, 1)
+    @test v2.asked === nothing && v2.job === nothing
+    @test v2.made !== nothing && v2.made.out == ten
+    @test haskey(v2.parts, :shot)
+    # Once the numbers come, they give the same picture, and nothing is rendered
+    t = time()
+    while v2.asked === nothing && time() - t < 60
+      D2.frames(); sleep(0.01)
+    end
+    @test v2.asked[6] == Dict("hole" => "10 mm")
+    @test v2.job === nothing && v2.made.out == ten
+    foreach(K.block_close!, [v, v2])
+
+    # The page's file changed while it was shut. The last picture shows until the numbers give the right one.
+    write(page, replace(read(page, String), "10mm" => "9mm"))
+    e3 = K.build_editor(page)
+    w3 = Window(e3, size=(1000px, 900px))
+    w3.focus = e3
+    D3 = drive(w3, frames=1, latest=true)
+    D3.frames()
+    v3 = block(e3, 1)
+    @test v3.asked === nothing && v3.made !== nothing && v3.made.out == ten
+    t = time()
+    while v3.made.out != nine && time() - t < 60
+      D3.frames(); sleep(0.01)
+    end
+    @test v3.asked[6] == Dict("hole" => "9 mm") && v3.made.out == nine
+    K.block_close!(v3)
+    # A page that doesn't show the bodies from there has no picture to show until its numbers come
+    @test Renders.recall(page, design, String[], (10.0, 20.0), (1600, 1067)) === nothing
+    @test Renders.recall(joinpath(dir, "other.md"), design, String[], K.FIRST_VIEW, (1600, 1067)) === nothing
+  finally
+    K.CALC_ASYNC[], Renders.FOLDER[] = was, kept
+  end
+end
+
 if !Engines.available() || Renders.find_ba() === nothing
   @info "SolidCraft.app or Baku's ba isn't on this Mac, so the tests of a real picture were passed over"
 else

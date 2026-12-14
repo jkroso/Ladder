@@ -32,7 +32,9 @@
 # sum's value. The file keeps its own values.
 #
 # How the picture is made, and where it's kept, is in cad/render.jl. It needs
-# SolidCraft, and Blender through Baku's program `ba`.
+# SolidCraft, and Blender through Baku's program `ba`. A page that opens again
+# shows the picture that each block showed last at once, and Blender renders
+# a new one only when the design or the page's numbers have changed since.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove onkey onmouse
@@ -161,12 +163,32 @@ picture_size(v::RenderView) = (PICTURE_WIDE, round(Int, PICTURE_WIDE / v.aspect)
 What the picture of `v` is asked for: the design's file and when it last
 changed, the bodies, where the camera is, the picture's size, and the values
 that the page's numbers give the design's parameters. Blender renders it
-again when any of them changes.
+again when any of them changes. Nothing while the page hasn't given the
+block its numbers yet.
 """
 wanted(v::RenderView, e) = begin
-  sums = e.buf.path == v.target ? nothing : design_sums(e, v.target)
-  given = sums === nothing || isempty(sums) ? Dict{String,String}() : Models.changes(design_params(v), sums)
+  given = page_changes(v, e)
+  given === nothing && return nothing
   (v.target, mtime(v.target), copy(v.bodies), v.view, picture_size(v), given)
+end
+
+"""
+The values that the page's numbers give the parameters of the design of `v`,
+as `Models.changes` makes them, or nothing while the page's run hasn't given
+the block its numbers yet. A page that runs from the top down gives them
+with `block_take!`. Any other page has them as its lines are laid out.
+"""
+page_changes(v::RenderView, e) = begin
+  e.buf.path == v.target && return Dict{String,String}()
+  if page_runs(e)
+    isempty(param_names(v.target)) && return Dict{String,String}()
+    got = get(v.parts, :given, nothing)
+    # Numbers given to the block that had this place before don't count
+    (got === nothing || got.lines != v.lines) && return nothing
+    return Models.changes(design_params(v), got.values)
+  end
+  sums = design_sums(e, v.target)
+  isempty(sums) ? Dict{String,String}() : Models.changes(design_params(v), sums)
 end
 
 """
@@ -179,14 +201,17 @@ keep_up!(v::RenderView, e) = begin
   j = v.job
   if j !== nothing
     Renders.tick!(j)
-    j.done && (v.job = nothing; made!(v, j))
+    j.done && (v.job = nothing; made!(v, j, e))
   end
   if v.job === nothing && v.turning === nothing
     want = wanted(v, e)
-    if want != v.asked
+    if want === nothing
+      # Until the page's numbers come, the block shows the picture that it showed last
+      v.made === nothing && recall!(v, e)
+    elseif want != v.asked
       v.asked = want
       v.job = Renders.start(v.target; bodies=want[3], view=want[4], size=want[5], changes=want[6])
-      v.job.done && (made!(v, v.job); v.job = nothing)
+      v.job.done && (made!(v, v.job, e); v.job = nothing)
     end
   end
   look_on!(v)
@@ -195,14 +220,30 @@ keep_up!(v::RenderView, e) = begin
 end
 
 """
+Show the picture that the page of `v` showed last of its bodies, from where
+its camera is, if Ladder still has it. It's looked for once for each set of
+bodies, camera and size.
+"""
+recall!(v::RenderView, e) = begin
+  key = (v.target, copy(v.bodies), v.view, picture_size(v))
+  get(v.parts, :recalled, nothing) == key && return v
+  v.parts[:recalled] = key
+  j = Renders.recall(e.buf.path, v.target, v.bodies, v.view, picture_size(v))
+  j === nothing || (v.made = j)
+  v
+end
+
+"""
 Show the picture of the finished job `j` in `v`. A job that failed leaves the
 picture that showed, and says why. The picture that it replaces gives back
-its pixels, which a page with many turns would else keep.
+its pixels, which a page with many turns would else keep. The page notes the
+picture, to show it at once when it opens again.
 """
-made!(v::RenderView, j) = begin
+made!(v::RenderView, j, e) = begin
   old = v.made
   v.made = j
   if !isempty(j.out)
+    Renders.remember!(e.buf.path, j)
     forget_quick!(v)
     old === nothing || isempty(old.out) || old.out == j.out || try forget_image!(old.out) catch end
   elseif old !== nothing && !isempty(old.out)
@@ -401,6 +442,56 @@ render_html(e, v::RenderView) = begin
   end
   what = isempty(v.bodies) ? basename(v.target) : "$(Renders.listed(v.bodies)) of $(basename(v.target))"
   "<img class=\"ladder-widget\" style=\"display:block;width:100%;height:auto\" alt=\"$(escape(what))\" src=\"data:image/png;base64,$(base64encode(read(path)))\">"
+end
+
+# --- the page's numbers ---------------------------------------------------------------------
+#
+# A page runs from the top down: see code/page_run.jl. A `render` block of a
+# design that has parameters is a step of that run, as a `view` block of a
+# design is. It takes the page's numbers over it, and a sum under it that gives
+# one of its parameters runs before it. Until the run has given the block its
+# numbers, the block asks Blender for nothing. A picture of the design with its
+# own values would be thrown away once the numbers came. Blender renders one
+# picture at a time, so the right picture would wait for it, and it would have
+# another name in the cache folder from the right one.
+
+"The lines of the `n`th `render` block of the page of `e`, between its fences, or nothing"
+render_lines(e, n::Int) = begin
+  span = block_lines(e.buf, RENDER, n)
+  span === nothing ? nothing : e.buf.lines[span[1]+1:span[2]-1]
+end
+
+"The path of the design that the `n`th `render` block of the page of `e` names. It's read from the block's lines when the window hasn't made the block yet."
+render_path(e, n::Int) = begin
+  v = get(e.nodes, (:block, RENDER, e.buf.path, n), nothing)
+  v isa RenderView && v.lines !== nothing && return v.target
+  lines = render_lines(e, n)
+  lines === nothing ? "" : view_target(e, String[l for l in lines if render_option(l) === nothing])
+end
+
+"The names of the design's parameters at `path`, as their own and in small letters, by the path, with when the file changed"
+const PARAM_NAMES = Dict{String,Tuple{Float64,Vector{String}}}()
+
+"The names that the page's numbers can give the parameters of the design at `path`, read again only when the file has changed"
+param_names(path) = begin
+  (!has_scheme(path) && lowercase(splitext(path)[2]) in DESIGNS && isfile(path)) || return String[]
+  at = mtime(path)
+  had = get(PARAM_NAMES, path, nothing)
+  had !== nothing && had[1] == at && return had[2]
+  names = unique!(String[x for p in Models.file_params(path) for x in (p.name, lowercase(p.name))])
+  PARAM_NAMES[path] = (at, names)
+  names
+end
+
+block_takes(::Type{RenderView}, e, n::Int) = param_names(render_path(e, n))
+
+block_take!(::Type{RenderView}, e, n::Int, values) = begin
+  lines = render_lines(e, n)
+  lines === nothing && return nothing
+  v = block_view(e, RENDER, n)
+  v.parts[:given] = (lines=lines, values=Dict{String,Any}(values))
+  redraw_in!(v, 0)
+  nothing
 end
 
 BLOCKS[RENDER] = RenderView

@@ -25,7 +25,10 @@
 # says everything that it shows: the design's file as it is now, the bodies,
 # the page's numbers, where the camera is and how big the picture is. So a
 # page shows a picture at once when nothing it shows has changed, and Blender
-# renders one only when something has.
+# renders one only when something has. Ladder also notes the last picture that
+# a page showed of each set of bodies, so that the page shows it in its first
+# frame when it opens again, before it has worked out its numbers: see
+# `recall` at the end.
 #
 # Blender renders one picture at a time for Ladder. A picture that's asked
 # for meanwhile waits for its turn.
@@ -36,7 +39,8 @@
 @use SHA: sha1
 @use Skia
 
-export start, tick!, settle!, close!, look, cached, picture_path, find_ba, listed, ba_missing, model_names, fits, STUDIO_VERSION
+export start, tick!, settle!, close!, look, cached, picture_path, find_ba, listed, ba_missing, model_names, fits, STUDIO_VERSION,
+       remember!, recall
 
 "Changes when `STUDIO` changes, so that pictures of the old studio are made again"
 const STUDIO_VERSION = 4
@@ -254,6 +258,12 @@ trim!() = begin
   length(files) <= 2MOST && return
   sort!(files, by=mtime)
   foreach(f -> rm(f, force=true), files[1:end-2MOST])
+  # A note of the last picture that a page showed goes with the picture
+  for f in readdir(dir)
+    endswith(f, ".last") || continue
+    note = joinpath(dir, f)
+    noted(note) === nothing && rm(note, force=true)
+  end
 end
 
 # --- Baku -----------------------------------------------------------------------------------
@@ -579,4 +589,53 @@ look(j::Job, view; size=(j.size .÷ 4), samples=12) = begin
   # The folder of kept pictures may have dropped the bodies' file since: SolidCraft then writes it again
   isfile(q.model) || return start(j.path; bodies=j.bodies, changes=j.changes, view, size, samples, kept=false)
   tick!(q)
+end
+
+# --- the last picture that a page showed ----------------------------------------------------
+#
+# A page that opens again shows each of its pictures in its first frame. Until
+# the page has worked its numbers out, it can't know the name that its
+# picture has in the cache folder, as the numbers are in that name. So Ladder
+# notes, for each page, the picture of each set of bodies that it showed last,
+# under a name that leaves the numbers and the design's file out.
+
+"Where Ladder notes the picture of the bodies `bodies` of the design at `path`, from `view`, of `size`, that the page at `page` showed last"
+note_path(page, path, bodies, view, size, samples) =
+  joinpath(folder(), named(abspath(page), abspath(path), sort(String.(bodies)), Float64.(view), Int.(size), samples, STUDIO_VERSION) * ".last")
+
+"What the note at `file` says: the picture's whole path and the values that the page's numbers gave the parameters, or nothing when either is gone"
+noted(file) = begin
+  isfile(file) || return nothing
+  d = try JSON.parse_json(read(file, String), JSON.Object) catch; nothing end
+  d isa JSON.Object || return nothing
+  name, given = get(d, "picture", nothing), get(d, "changes", nothing)
+  (name isa AbstractString && given isa AbstractDict) || return nothing
+  out = joinpath(folder(), name)
+  isfile(out) ? (out, Dict{String,String}(String(k) => string(v) for (k, v) in given)) : nothing
+end
+
+"Note that the page at `page` showed the picture of `j`, so that it shows it at once when it opens again"
+remember!(page, j::Job) = begin
+  (j.kept && !isempty(j.out) && isfile(j.out)) || return j
+  file = note_path(page, j.path, j.bodies, j.view, j.size, j.samples)
+  text = JSON.json(Dict("picture" => basename(j.out), "changes" => j.changes))
+  try
+    (isfile(file) && read(file, String) == text) || (mkpath(dirname(file)); write(file, text))
+  catch
+  end
+  j
+end
+
+"""
+The picture of the bodies `bodies` of the design at `path` that the page at
+`page` showed last, from `view`, of `size`, as a finished `Job`, or nothing.
+The design or the page's numbers may have changed since.
+"""
+recall(page, path, bodies, view, size; samples=128) = begin
+  isfile(path) || return nothing
+  got = noted(note_path(page, path, bodies, view, size, samples))
+  got === nothing && return nothing
+  out, given = got
+  Job(String(path), String.(bodies), given, Float64.(view), Int.(size), Int(samples), out, :done, nothing, nothing, "", true,
+      model_path(path, bodies, given), String[], "", "", time(), 0.0, true)
 end
