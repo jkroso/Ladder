@@ -1047,7 +1047,7 @@ end
 "The size and the place of a window that opens beside the window `by`: at its right where the screen has room, or else at its left, or else over its right half"
 window_beside(by) = begin
   by === nothing && return (paper_window(screen_room(), 0px), (0px, 0px))
-  screen = Screen().size[1]
+  screen = try Screen().size[1] catch; 1920px end
   wide, tall = min(by.size[1], 760px), by.size[2]
   left, top = by.position
   right = left + by.size[1]

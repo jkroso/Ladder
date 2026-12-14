@@ -72,7 +72,7 @@ screen_room() = begin
     frame === nothing || return px(frame[4])
   end
   # Anywhere else, leave room for a menu bar and a Dock of the usual size
-  Screen().size[2] - 110px
+  try Screen().size[2] - 110px catch; 970px end
 end
 
 """
