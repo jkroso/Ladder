@@ -204,6 +204,57 @@ The end.
   end
 end
 
+const RESULTS = """
+# Prices
+
+```result
+[NamedTuple{Tuple(Symbol("column_\$c") for c in 1:8)}(Tuple("Long words in row \$r, column \$c" for c in 1:8)) for r in 1:4]
+```
+
+Text between.
+
+```result
+[(name="Ann", age=30), (name="Bob", age=41)]
+```
+
+The end.
+"""
+
+@testset "a result block that shows a table has the button, which lets the table be as wide as its columns need" begin
+  K.RUN_WAIT[] = Inf   # each block's code comes back before the frame goes on
+  e, w = window(RESULTS; name="result.md")
+  i = line(e, "```result")
+  it = K.item(e, i)
+  v = it.content.node
+  @test v isa K.ResultBlock && isempty(v.fault) && v.node.value isa K.ValueTable && it.content.left == 0px
+  t = v.node.value
+  need = K.table_need(t)
+  @test need > e.width + 100px
+  at(w, over(e, i))
+  found = K.wide_table(e)
+  @test found !== nothing && found[1].first == i
+  @test K.wide_tip(wide_button(e)) == "Let the table expand"
+  shot(w, "wide result button")
+  click(w, wide_button(e))
+  @test e.buf.lines[i] == "```result wide"
+  it = K.item(e, i)
+  @test isapprox(K.num(across(e, it)), K.num(min(K.table_room(e), need)), atol=0.5)
+  frames(w)
+  # The block shows the code's new table, which is drawn as wide
+  t = K.item(e, i).content.node.node.value
+  @test isapprox(K.num(rect(t).width), K.num(across(e, it)), atol=1)
+  @test K.wide_tip(wide_button(e)) == "Force the table to fit the page"
+  shot(w, "wide result")
+  at(w, over(e, i))
+  click(w, wide_button(e))
+  @test e.buf.lines[i] == "```result" && K.item(e, i).content.left == 0px
+  # A table whose columns fit across the text has no button
+  j = line(e, "```result", i + 1)
+  @test K.table_need(K.item(e, j).content.node.node.value) < e.width
+  at(w, over(e, j))
+  @test K.wide_table(e) === nothing
+end
+
 @testset "a page that's as wide as the window has no room, so no button" begin
   e, w = window(PAGE; size=(800px, 1200px), name="narrow.md")
   @test K.table_room(e) <= e.width + 0.5px

@@ -45,6 +45,9 @@
 @use "./slides_view" slideshow
 @use "../blocks/filter_view" filter_need
 @use "../blocks/board_view" BoardView board_need
+@use "../blocks/result_block" ResultBlock
+@use "../blocks/live_view" ValueTable
+@use "../blocks/value_grid" table_need
 @use "./page_layout" table_room sheet_page widest
 
 export WideButton, wide_over, wide_table, toggle_wide!, wide_tip
@@ -64,10 +67,19 @@ has its button under the one that does that: see `wide_button`.
 """
 wide_live(node) = node isa Union{FilterView,BoardView,ChartView}
 
+"The table that the `result` block `v` shows, like a DataFrame that its code came to, or nothing"
+shown_table(v::ResultBlock) = v.ready && isempty(v.fault) && v.node isa Shown && v.node.value isa ValueTable ? v.node.value : nothing
+
+# A `result` block that shows a table has the button beside its corner, as a filter has. One that names a file
+# has a button that goes to the file, and its button is under that one.
+wide_live(v::ResultBlock) = isempty(v.file) && shown_table(v) !== nothing
+
 # How wide each can be: a filter as wide as its table's columns need, and a board as wide as its columns are at most.
-# A chart and a schedule take all the room, as `widest` says of any other part.
+# A table that code gives is as wide as its columns need. A chart and a schedule take all the room, as `widest`
+# says of any other part.
 widest(v::FilterView, room) = min(room, filter_need(v))
 widest(v::BoardView, room) = min(room, board_need(v))
+widest(v::ResultBlock, room) = (t = shown_table(v); t === nothing ? room : min(room, table_need(t)))
 
 "True when the item `it` is a table, a sheet, or a block that has the button beside its top right corner"
 has_wide_corner(it::Item) = it.content isa Union{Grid,Sheet} || it.content isa Live && wide_live(it.content.node)
@@ -233,7 +245,7 @@ part_name(f::Fillable) = begin
 end
 
 "What the button beside the block `node` makes wider, in a word, for its tooltip"
-live_name(node) = node isa BoardView ? "board" : node isa ChartView ? "chart" : "table"
+live_name(node) = node isa BoardView ? "board" : node isa ChartView ? "chart" : "table"   # a filter's and a result's table too
 
 "What a click on `b` does, for its tooltip"
 wide_tip(b::WideButton) = begin

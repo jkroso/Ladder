@@ -41,7 +41,7 @@
 @use "./live_view" ValueTable
 @use "../files/media_view" TABLE_ROWS
 
-export value_cell, value_kind, MoreRows, more_rows, value_sheet!
+export value_cell, value_kind, MoreRows, more_rows, value_sheet!, table_need
 
 """
 The kind of the values of the type `T` in a column, as csv.jl names a column's
@@ -76,6 +76,19 @@ value_sheet!(v::ValueTable) = begin
   s = typed!(sheet_of(v.values, :value, nothing), v.types)
   s.most = TABLE_ROWS
   v.table = s
+end
+
+"""
+How wide the table of `v` is with each column that shows as wide as its text
+needs, or as a drag of its edge made it: its row numbers, its columns and the
+line round it. A page that lets it be wider than its text gives it this much.
+"""
+table_need(v::ValueTable) = begin
+  isempty(v.values.numbers) && return 0px
+  s = value_sheet!(v)
+  isempty(s.table.problem) || return 0px
+  columns = sum((c in s.hidden ? 0px : get(s.chosen, c, s.natural[c]) for c in eachindex(s.natural)), init=0px)
+  2SHEET_LINE + gutter_width(s.table.rows) + columns
 end
 
 current_sheet!(v::ValueTable, e) = value_sheet!(v)
