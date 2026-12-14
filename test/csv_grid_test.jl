@@ -12,6 +12,12 @@
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
 
+"The words of each `Text` in `node`, a node that `describe` made"
+texts(node, out=String[]) = begin
+  node isa K.Text ? push!(out, node.content) : node isa K.GeometricUI && foreach(n -> texts(n, out), node.children)
+  out
+end
+
 const dir = mktempdir()
 file(name, text) = (path = joinpath(dir, name); write(path, text); path)
 
@@ -208,6 +214,8 @@ end
   click(sheet().parts[(:button, :columns)])
   @test K.columns_open(w)
   shot("grid-columns")
+  # Each line of the list says its column's name
+  @test [only(texts(K.describe(sheet().parts[(:tick, c)]))) for c in 1:4] == ["Item", "Price", "Qty", "Note"]
   onkey(sheet().parts[(:tick, 4)], KeyPress{Keys.mouse_left}(0, w)); frames()
   @test isempty(sheet().hidden) && sheet().widths[4] > 0px
   click(sheet().parts[(:button, :columns)])
