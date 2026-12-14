@@ -8,6 +8,11 @@
 # page in a registry. Either one makes Pkg stop with "expected package to be
 # registered" the first time the startup page adds a package, which is what
 # X.lad does for SQLite. The view then never finishes loading.
+#
+# A third kind must not be in any project: the package that holds the compiled
+# cache of a `.lad` extension. It lives in a cache folder that the app deletes
+# when the cache is stale, and once that folder is gone Pkg stops with
+# "expected package `LadExt_…` to exist at path".
 
 "True when `file` is a package extension: it sits in an ext folder of another package"
 extension_file(file::AbstractString) = begin
@@ -16,6 +21,9 @@ extension_file(file::AbstractString) = begin
   k !== nothing && k >= length(parts) - 2
 end
 extension_file(::Nothing) = false
+
+"True when `name` is the package that holds the compiled cache of a `.lad` extension: see ext_cache_id"
+ext_cache_package(name::AbstractString) = startswith(name, "LadExt_")
 
 "A quote mark or a backslash in `text`, written so a TOML string keeps it"
 toml_string(text::AbstractString) = replace(replace(text, "\\" => "\\\\"), "\"" => "\\\"")
@@ -72,6 +80,8 @@ env_project(rows, registered, stdlibs; existing::Union{Nothing,AbstractString}=n
       sources[name] = Dict("path" => folder)
     end
   end
+  filter!(p -> !ext_cache_package(first(p)), deps)
+  filter!(p -> !ext_cache_package(first(p)), sources)
   dep_lines = ["$k = \"$(toml_string(v))\"" for (k, v) in sort!(collect(deps), by=first)]
   source_lines = ["$k = $(v isa AbstractDict ? toml_inline(v) : "\"$(toml_string(string(v)))\"")"
                   for (k, v) in sort!(collect(sources), by=first)]
@@ -176,8 +186,9 @@ format_project(deps, sources, compat, other) = begin
 end
 
 """
-Migrate a legacy single-tier `user_env` by stripping built-in packages and `Kip`
-from its `Project.toml` (and cleaning `Manifest.toml`), keeping user-added
+Migrate a legacy single-tier `user_env` by stripping built-in packages, `Kip` and
+the packages of extension caches from its `Project.toml` (and cleaning
+`Manifest.toml`), keeping user-added
 packages, their `[sources]`/`[compat]`, `"julia"` compat, and any other
 top-level sections. Returns `true` when an existing `Project.toml` was migrated
 or reset.
@@ -205,7 +216,7 @@ migrate_user_env!(user_env::AbstractString, builtin_uuids::AbstractSet{String}) 
   stripped = false
   for (k, v) in raw_deps
     name = String(k)
-    if name == "Kip" || (v isa AbstractString && v in builtin_uuids)
+    if name == "Kip" || ext_cache_package(name) || (v isa AbstractString && v in builtin_uuids)
       stripped = true
     else
       deps[name] = v
@@ -233,8 +244,11 @@ migrate_user_env!(user_env::AbstractString, builtin_uuids::AbstractSet{String}) 
   if isfile(manifest)
     if isempty(deps)
       rm(manifest; force=true)
-    elseif had_kip
-      strip_manifest_package!(manifest, "Kip")
+    else
+      had_kip && strip_manifest_package!(manifest, "Kip")
+      for name in keys(raw_deps)
+        ext_cache_package(String(name)) && strip_manifest_package!(manifest, String(name))
+      end
     end
   end
   true

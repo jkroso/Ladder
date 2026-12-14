@@ -312,6 +312,80 @@ end
   @test scalar_parsed["deps"] == Dict("CSV" => csv)
 end
 
+# A test script once loaded the caches of three extensions from /tmp, and the
+# app wrote them into the user's project. After a restart emptied /tmp, Pkg
+# stopped each time an extension added a package: "expected package
+# `LadExt_Mail_c0abf309` to exist at path /tmp/...".
+@testset "the package of an extension's cache leaves the user's project and manifest" begin
+  csv = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
+  mail = "c0abf309-77f3-432b-81a0-d9ddb8c4068b"
+  x = "df90a445-25b0-4dbd-855d-968655a02099"
+  builtins = Set([dates])
+  dir = mktempdir()
+
+  # The project and manifest as they were on the Mac where Pkg stopped
+  only_caches = joinpath(dir, "only_caches")
+  mkpath(only_caches)
+  write(joinpath(only_caches, "Project.toml"), """
+  [deps]
+  LadExt_Mail_c0abf309 = "$mail"
+  LadExt_X_df90a445 = "$x"
+
+  [sources.LadExt_Mail_c0abf309]
+  path = "/tmp/test-b4-cache/ext-cache/pkgs/LadExt_Mail_c0abf309"
+
+  [sources.LadExt_X_df90a445]
+  path = "/tmp/test-b4-cache/ext-cache/pkgs/LadExt_X_df90a445"
+  """)
+  write(joinpath(only_caches, "Manifest.toml"), """
+  manifest_format = "2.0"
+
+  [[deps.LadExt_Mail_c0abf309]]
+  path = "/tmp/test-b4-cache/ext-cache/pkgs/LadExt_Mail_c0abf309"
+  uuid = "$mail"
+  """)
+  @test migrate_user_env!(only_caches, builtins)
+  @test read(joinpath(only_caches, "Project.toml"), String) == ""
+  @test !isfile(joinpath(only_caches, "Manifest.toml"))
+  @test !migrate_user_env!(only_caches, builtins)
+
+  # A package that the user added stays, in the project and in the manifest
+  mixed = joinpath(dir, "mixed")
+  mkpath(mixed)
+  write(joinpath(mixed, "Project.toml"), """
+  [deps]
+  CSV = "$csv"
+  LadExt_Mail_c0abf309 = "$mail"
+
+  [sources.LadExt_Mail_c0abf309]
+  path = "/tmp/test-b4-cache/ext-cache/pkgs/LadExt_Mail_c0abf309"
+  """)
+  write(joinpath(mixed, "Manifest.toml"), """
+  manifest_format = "2.0"
+
+  [[deps.CSV]]
+  uuid = "$csv"
+  version = "0.10.14"
+
+  [[deps.LadExt_Mail_c0abf309]]
+  path = "/tmp/test-b4-cache/ext-cache/pkgs/LadExt_Mail_c0abf309"
+  uuid = "$mail"
+  """)
+  @test migrate_user_env!(mixed, builtins)
+  parsed = TOML.parsefile(joinpath(mixed, "Project.toml"))
+  @test parsed["deps"] == Dict("CSV" => csv)
+  @test !haskey(parsed, "sources")
+  man = TOML.parsefile(joinpath(mixed, "Manifest.toml"))
+  @test haskey(man["deps"], "CSV")
+  @test !haskey(man["deps"], "LadExt_Mail_c0abf309")
+
+  # The app's own project file never lists a cache, loaded or written before
+  text = env_project([
+    ("LadExt_X_df90a445", x, "/cache/pkgs/LadExt_X_df90a445/src/LadExt_X_df90a445.jl", "/cache/pkgs/LadExt_X_df90a445"),
+  ], Set{String}(), Set{String}(); existing="[deps]\nLadExt_Mail_c0abf309 = \"$mail\"\n\n[sources]\nLadExt_Mail_c0abf309 = {path = \"/tmp/gone\"}\n")
+  @test !occursin("LadExt_", text)
+end
+
 module FakeKipForEnvTest
   initial_pwd = ""
 end
