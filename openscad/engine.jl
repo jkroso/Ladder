@@ -481,6 +481,8 @@ end
 
 function ensure_atexit!()
   HOOKED[] && return
+  # While the app is being built, Julia is already writing it out, and takes no quit hook
+  Base.generating_output() && return
   HOOKED[] = true
   atexit(stop_all!)
 end

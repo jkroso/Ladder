@@ -121,7 +121,7 @@ const hooked = Ref(false)
 begin!(j::Job) = begin
   # A conversion that runs when Ladder quits would run on by itself. Julia is told when the first one
   # starts, and not when this file loads: an app that's being built loads this file, and Julia takes no such hook then.
-  hooked[] || (hooked[] = true; atexit(() -> foreach(stop!, collect(values(JOBS)))))
+  !hooked[] && !Base.generating_output() && (hooked[] = true; atexit(() -> foreach(stop!, collect(values(JOBS)))))
   mkpath(solid_folder())
   cmd = Cmd([program(), "run", "--in", j.path, "--out", part_path(j), "--validation", "off", "--quiet"])
   j.started = time()

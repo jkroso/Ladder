@@ -434,7 +434,8 @@ render!(j::Job) = begin
   RENDERING[] = j
   ba = find_ba()
   ba === nothing && return fail!(j, ba_missing())
-  if !hooked[]
+  # While the app is being built, Julia is already writing it out, and takes no quit hook
+  if !hooked[] && !Base.generating_output()
     hooked[] = true
     atexit(close_blender!)
   end
