@@ -291,7 +291,7 @@ function ext_cache_id(dir::AbstractString, order::Vector{String}, stamp::Abstrac
                       pkgs::Vector{String}=String[], user_env::AbstractString=Kip.initial_pwd,
                       externals=nothing)
   ctx = SHA.SHA256_CTX()
-  SHA.update!(ctx, codeunits("ladext:v3:"))
+  SHA.update!(ctx, codeunits("ladext:v4:"))
   SHA.update!(ctx, codeunits(stamp)); SHA.update!(ctx, UInt8[0])
   SHA.update!(ctx, codeunits(dir)); SHA.update!(ctx, UInt8[0])
   for file in order
@@ -526,6 +526,7 @@ end
     if basename(file) in ("main.jl", "view.jl")
       push!(precompile_lines, "  isdefined($mname, :start) && push!(_SEEDS, Tuple{typeof(getfield($mname, :start)), Module})")
     end
+    push!(precompile_lines, "  isdefined($mname, :__init__) && push!(_SEEDS, Tuple{typeof(getfield($mname, :__init__))})")
   end
 
   println(io, "const _FILE_MODS = Pair{String,Module}[")

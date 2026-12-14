@@ -43,6 +43,7 @@ ok(cmd) = success(pipeline(setenv(cmd, dir=Facts.ROOT), stdout=devnull, stderr=d
 
 "Make a notarised release of Ladder, and with `publish=true` publish it on GitHub"
 function release(; publish::Bool=false,
+                   windows::AbstractString="",
                    profile::AbstractString=get(ENV, "NOTARY_PROFILE", "kaydown"),
                    signer::AbstractString=get(ENV, "APP_SIGN", "Developer ID Application"))
   version = Facts.app_version()
@@ -50,6 +51,7 @@ function release(; publish::Bool=false,
   # The app compares versions, so the version is written the way Julia writes one
   string(something(tryparse(VersionNumber, version), "")) == version ||
     error("The VERSION file says \"", version, "\". Write the version with three numbers, like 1.2.0.")
+  isempty(windows) || isfile(windows) || error("Windows release zip not found: ", windows)
 
   # Find what would stop the release before the build, which takes a few minutes
   ok(`xcrun notarytool history --keychain-profile $profile`) ||
@@ -101,8 +103,9 @@ function release(; publish::Bool=false,
     ours = endswith(replace(output(`git remote get-url origin`), r"\.git$" => ""), "/" * repo)
     title = "$(Facts.APP_NAME) $version"
     notes = ours ? `--generate-notes` : `--notes $title`
-    # GitHub shows the release only once both files are there, so latest.txt never names a file that isn't
-    run(`gh release create $tag $zip $latest --repo $repo --title $title $notes`)
+    # GitHub shows the release only once all files are there, so latest.txt never names a file that isn't
+    assets = isempty(windows) ? [zip, latest] : [zip, latest, windows]
+    run(`gh release create $tag $assets --repo $repo --title $title $notes`)
     println("Published ", tag, " on github.com/", repo, ". Each copy of the app gets it within a day.")
   else
     println("Run it again with --publish to put it on GitHub as release ", tag, ".")
@@ -111,5 +114,7 @@ function release(; publish::Bool=false,
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-  release(publish="--publish" in ARGS)
+  i = findfirst(==("--windows"), ARGS)
+  win = i !== nothing && i < length(ARGS) ? ARGS[i + 1] : ""
+  release(publish="--publish" in ARGS, windows=win)
 end

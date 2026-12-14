@@ -116,7 +116,7 @@ ring_part(ctx, e, ui) = begin
   end
 end
 
-pick_look(node, high) = high > THIN_PART && card_round(node) !== nothing ? :shadow : :corners
+pick_look(@nospecialize(node), high) = high > THIN_PART && card_round(node) !== nothing ? :shadow : :corners
 
 """
 The box that `node` draws a line round, all the way round, which is about as
@@ -126,7 +126,7 @@ too, and so does the picture of a video: it has round corners and its controls
 lie over it. It's nothing for a node that has none, or that has a few, like a
 row of contacts' cards.
 """
-card_round(node) = begin
+card_round(@nospecialize(node)) = begin
   node isa SemanticUI || return nothing
   r = rect(node)
   r isa ConcreteRect || return nothing

@@ -215,7 +215,9 @@ list_files!(e) = begin
   found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
   d isa AbstractDirectory && (e.entries[e.folder] = d)
   e.listed = String[joinpath(e.folder, o.path.name) for o in found]
-  foreach((path, o) -> e.entries[path] = o, e.listed, found)
+  for (path, o) in zip(e.listed, found)
+    e.entries[path] = o
+  end
   # The file finder lists the Markdown files
   e.files = String[path for (path, o) in zip(e.listed, found) if isfile(o) && ismarkdown(path)]
 end
@@ -383,7 +385,7 @@ a book review's title and stars, and shows none on a folder's own page.
 `rows` are the front matter's keys, each as its line, the key and what it's
 set to, as it's written.
 """
-matter_view(e, d, o, rows) = nothing
+matter_view(e, @nospecialize(d), @nospecialize(o), rows) = nothing
 
 """
 What shows in place of the table in lines `from` to `to` of the page `o`,
@@ -392,7 +394,7 @@ nothing for the table. A kind of folder has a method of this to show a table
 of its pages its own way, as a blog on a web server shows the table of a
 folder's files as the list that the folder has on the Mac.
 """
-table_view(e, d, o, from, to) = nothing
+table_view(e, @nospecialize(d), @nospecialize(o), from, to) = nothing
 
 "The object of the page of text that a window shows, as it was last found"
 @def mutable struct TextObjectKept

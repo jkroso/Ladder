@@ -359,7 +359,7 @@ const OWN_LEVELS_CACHE = Dict{DataType,Bool}()
 
 # A kind of part has levels of its own when its type has a method of `levels`, and not only the one above that passes the question on.
 # A block of a page has the two of a block.
-own_levels(node) = begin
+own_levels(@nospecialize(node)) = begin
   node isa SemanticUI || return false
   w = Base.get_world_counter()
   if OWN_LEVELS_WORLD[] != w
@@ -367,9 +367,9 @@ own_levels(node) = begin
     OWN_LEVELS_WORLD[] = w
   end
   T = typeof(node)
-  get!(OWN_LEVELS_CACHE, T) do
-    which(levels, Tuple{T}) !== which(levels, Tuple{SemanticUI})
-  end || page_block(node) !== nothing
+  has = haskey(OWN_LEVELS_CACHE, T) ? OWN_LEVELS_CACHE[T] :
+        (OWN_LEVELS_CACHE[T] = which(levels, Tuple{T}) !== which(levels, Tuple{SemanticUI}))
+  has || page_block(node) !== nothing
 end
 
 # The window is at the top of the tree. It has no levels of its own, and answers with those of the page as a whole, as the top bar shows them.

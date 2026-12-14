@@ -203,7 +203,7 @@ buttons_end(e, r) = begin
 end
 
 "How high the small ladder beside the block of `v` is: the picture of the ladder in the top bar, with `SMALL_PAD` over it and under it. See `small_ladder`."
-small_tall(v) = (RUNGS - 1) * RUNG_GAP + 2RAIL_END + 2SMALL_PAD
+small_tall(@nospecialize(v)) = (RUNGS - 1) * RUNG_GAP + 2RAIL_END + 2SMALL_PAD
 
 """
 Where the ladder `l` of a block at `r` is in the window, as a rectangle, with
@@ -228,7 +228,7 @@ they're written, and can fill the window: see `fill_lines!`. A page that's
 never changed, and a part of a page that another page shows, keep them where
 they are.
 """
-fills_lines(e, v, span) = begin
+fills_lines(e, @nospecialize(v), span) = begin
   b = e.buf
   (!b.fixed && hosted(e) === nothing && !isempty(e.layout)) || return false
   item(e, span[1]).content isa Live && return false
@@ -469,7 +469,7 @@ level's row is down the open ladder, as in the top bar: see `level_rung`. The
 top rung is the highest level's, and it's coloured too, as the block's level
 is always one of its own.
 """
-small_ladder(v) = begin
+small_ladder(@nospecialize(v)) = begin
   now = level_rung(v)
   rung(r) = Box(width(8px), height(r == now ? 2px : 1px), offset_y=(r - (RUNGS + 1) ÷ 2) * RUNG_GAP, name=r == now ? "Rung" : "",
                 background(r == now ? colours.accent : colours.faint))

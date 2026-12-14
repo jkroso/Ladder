@@ -57,6 +57,15 @@ include("extensions.jl")
 @use "../video/view" => VideoViewMod
 @use "../video/playback" => VideoPlaybackMod
 @use "../image/render" => ImageRenderMod
+@use "../image/view" => ImageViewMod
+@use "../files/database" => DatabaseMod
+@use "../files/database_view" => DatabaseViewMod
+@use "../openscad/engine" => OpenscadEngineMod
+@use "../page/page_extras" => PageExtrasMod
+@use "../html" => HtmlMod
+@use "../cad/render" => CadRenderMod
+@use "../cad/trace" => CadTraceMod
+@use "../cad/metal" => CadMetalMod
 @use "../blocks/takeoff_view" => TakeoffViewMod
 @use "../blocks/result_block" => ResultBlockMod
 @use "../blocks/canvas_view" => CanvasViewMod
@@ -753,6 +762,8 @@ export start
     preload_ext_cache!(joinpath(dir, "cache"), lad, UNPACK_STAMP; user_env=dir)
     precompile(preload_startup_exts!, (String,))
     precompile(build_startup_exts!, (String,))
+    precompile(_extract_pkg_name, (Symbol,))
+    precompile(_extract_pkg_name, (Expr,))
     precompile(AppEnv.ensure_ext_deps!, (String,))
     precompile(Core.kwcall, (NamedTuple{(:user_env, :pkg_lock, :on_status), Tuple{String, ReentrantLock, Nothing}}, typeof(AppEnv.ensure_ext_deps!), String))
     # Exercise startup page parsing, async startup, bar_parts, and extension registration helpers
@@ -901,16 +912,68 @@ export start
       ct isa DataType && try precompile(Tuple{ct, GLFW.Window, Bool}) catch end
     end
   end
-  # Precompile the async startup_page closure without triggering network update checks
+  # Precompile the async startup_page worker and MiniFB event-loop closures without triggering network update checks
   sp_mod2 = parentmodule(LadderMod.startup_extensions)
-  try
-    ct = first(Base.code_typed(LadderMod.start_startup_async!, (String,)))[1]
-    for (si, st) in enumerate(ct.code)
-      if st isa Expr && st.head === :new
-        nt = ct.ssavaluetypes[si]
-        nt isa DataType && isconcretetype(nt) && nt <: Function &&
-          !isempty(Base._methods_by_ftype(Tuple{nt}, 1, world)) && precompile(Tuple{nt})
+  if isdefined(sp_mod2, :run_startup_bg!)
+    ext_vec = Vector{NamedTuple{(:name, :alias, :spec, :line), Tuple{String, String, String, Int}}}
+    for looking_t in (Nothing, Task), first_t in (Nothing, Int)
+      try precompile(sp_mod2.run_startup_bg!, (String, Nothing, Update.Extensions, looking_t, first_t, ext_vec, Module)) catch end
+    end
+  end
+  for nm in names(MiniFB; all=true)
+    s = String(nm)
+    startswith(s, "#") || continue
+    v = getfield(MiniFB, nm)
+    if v isa DataType && isconcretetype(v) && v <: Function
+      for args in ((Window,), (Float64, Window))
+        sig = Tuple{v, args...}
+        try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
       end
+    end
+  end
+  # Precompile `cad/render.jl`, `cad/trace.jl`, and `cad/metal.jl` without spawning tasks or Metal devices during build
+  try
+    precompile(CadRenderMod.start, (String,))
+    precompile(CadRenderMod.render!, (CadRenderMod.Job,))
+    precompile(CadRenderMod.picture!, (CadRenderMod.Job,))
+    precompile(CadRenderMod.rendered!, (CadRenderMod.Job,))
+    precompile(CadRenderMod.tick!, (CadRenderMod.Job,))
+    precompile(CadRenderMod.close!, (CadRenderMod.Job,))
+    precompile(CadRenderMod.Live, (String, Tuple{Int, Int}))
+    precompile(CadRenderMod.busy, (CadRenderMod.Live,))
+    precompile(CadRenderMod.close!, (CadRenderMod.Live,))
+    precompile(CadRenderMod.remember!, (String, CadRenderMod.Job))
+    precompile(CadRenderMod.recall, (String, String, Vector{String}, Tuple{Float64, Float64}, Tuple{Int, Int}))
+    for nm in names(CadRenderMod; all=true)
+      startswith(String(nm), "#") || continue
+      v = getfield(CadRenderMod, nm)
+      if v isa UnionAll
+        for targs in ((CadRenderMod.Job,), (Engines.Engine, CadRenderMod.Job), (String, Engines.Engine, CadRenderMod.Job))
+          ct = try v{targs...} catch; nothing end
+          ct isa DataType || continue
+          for args in ((Dict{String, Any}, Nothing), (Dict{String, Any}, String), ())
+            sig = Tuple{ct, args...}
+            try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
+          end
+          try precompile(Engines.call!, (ct, Engines.Engine, String, Dict{String, Any})) catch end
+        end
+      end
+    end
+    precompile(CadTraceMod.outside, (Vector{Float32},))
+    precompile(CadTraceMod.camera, (CadTraceMod.Part, Float64, Float64, Float64))
+    precompile(CadTraceMod.aim!, (CadTraceMod.Shot, Tuple{Float64, Float64}))
+    precompile(CadTraceMod.advance!, (CadTraceMod.Shot, Int))
+    precompile(CadTraceMod.more!, (CadTraceMod.Shot, Int))
+    precompile(CadTraceMod.pixels, (CadTraceMod.Shot,))
+    precompile(CadTraceMod.save, (String, CadTraceMod.Shot))
+    precompile(CadTraceMod.close!, (CadTraceMod.Shot,))
+    precompile(CadTraceMod.close!, (CadTraceMod.Part,))
+    if Sys.isapple()
+      precompile(CadMetalMod.card, ())
+      precompile(CadMetalMod.traces, (CadMetalMod.Card,))
+      precompile(CadMetalMod.program, (CadMetalMod.Card, String, String))
+      precompile(CadMetalMod.triangles, (CadMetalMod.Card, Vector{Float32}))
+      precompile(CadMetalMod.close!, (CadMetalMod.Card,))
     end
   catch end
   nothing
@@ -1032,9 +1095,23 @@ warm_up_features() = begin
       frame(w)
     end
     mouse(x, y) = (pos = Vec2{px}(px(x), px(y)); onmouse(w, MouseMove(pos, w)); w.mouse = pos; frame(w))
+    click(x, y; btn=Keys.mouse_left) = begin
+      mouse(x, y)
+      w.keys |= btn; onkey(w, KeyPress{btn}(0, w))
+      w.keys ⊻= btn; onkey(w, KeyRelease{btn}(0, w))
+      frame(w)
+    end
+    drag(x1, y1, x2, y2; btn=Keys.mouse_left) = begin
+      mouse(x1, y1)
+      w.keys |= btn; onkey(w, KeyPress{btn}(0, w))
+      mouse((x1 + x2) / 2, (y1 + y2) / 2)
+      mouse(x2, y2)
+      w.keys ⊻= btn; onkey(w, KeyRelease{btn}(0, w))
+      frame(w)
+    end
 
     try
-      # 1. Async page run (`page_run` + `calc_async`), scroll wheel, and in-page find
+      # 1. Async page run (`page_run` + `calc_async`), scroll wheel, find/replace, spelling, SumError, hover, block ladder
       was_async = CalcAsyncMod.CALC_ASYNC[]
       CalcAsyncMod.CALC_ASYNC[] = true
       try
@@ -1051,6 +1128,160 @@ warm_up_features() = begin
       foreach(c -> ontype(w, Typed(c, w)), "bold")
       frame(w)
       press(Keys.enter); press(Keys.escape)
+      press(Keys.f, Keys.cmd, Keys.opt); press(Keys.escape)
+
+      # Spelling, inline sum error card, drag-select, double/triple click, hover, and block ladder (⌘E)
+      spell_md = joinpath(dir, "spell_sum.md")
+      write(spell_md, """
+      # Heading One
+
+      A paragraph with **bold**, *italic*, ~~struck~~, `code`, a [link](https://example.com), and a mispelled wrd here.
+
+      - [ ] Todo one
+      - [x] Todo two
+
+      > A blockquote line.
+
+      Inline sum !`n = 42` and error !`bad = _warm_undef_xyz`.
+
+      ```julia
+      foo(x) = x + 1
+      ```
+      """)
+      open!(e, spell_md)
+      e.spelling = true
+      frame(w); frame(w)
+      for y in (20, 90, 150, 220, 300, 380, 460)
+        mouse(400, y)
+      end
+      drag(300, 150, 480, 150)
+      click(350, 150); click(350, 150); click(350, 150)
+      click(400, 150; btn=Keys.mouse_right); press(Keys.escape)
+      # Trigger breadcrumb search button (TitleSearch)
+      mouse(550, 20)
+      click(550, 20)
+      press(Keys.escape)
+      press(Keys.e, Keys.cmd); press(Keys.e, Keys.cmd)
+      e.spelling = false
+
+      # ValueGrid result block (table returned by Julia result block) + WideButton + ResultBlock card selection
+      vgrid_md = joinpath(dir, "vgrid.md")
+      write(vgrid_md, """
+      # Value Grid
+
+      ```julia
+      rows = [(Item="Bolt", Qty=10, Price=0.25), (Item="Nut", Qty=20, Price=0.15), (Item="Washer", Qty=50, Price=0.05)]
+      ```
+
+      ```result
+      rows
+      ```
+      """)
+      open!(e, vgrid_md)
+      frame(w); frame(w)
+      PageRunMod.wait_page!(e)
+      CalcAsyncMod.wait_calcs!(e)
+      frame(w); frame(w)
+      mouse(450, 260); click(450, 260)
+      MiniFB.onscroll(w, UIDraw.MouseScroll(Vec2{px}(0px, -80px), w)); frame(w)
+
+      # Rich built-in blocks (chart + hit, board, schedule, calendar, contact, timelog, columns, math, d2, form, check, spark, canvas, filter, sketch)
+      blocks_md = joinpath(dir, "blocks.md")
+      write(blocks_md, """
+      # Rich Blocks
+
+      ```chart
+      type: bar
+      data:
+        - name: A
+          value: 10
+        - name: B
+          value: 25
+      ```
+
+      ```board
+      ## Todo
+      - [ ] Task one
+      ## Done
+      - [x] Task two
+      ```
+
+      ```schedule
+      - 09:00 1h Standup
+      ```
+
+      ```calendar
+      2026-12-15 Release
+      ```
+
+      ```contact
+      name: Jane Doe
+      email: jane@example.com
+      role: Engineer
+      ```
+
+      ```timelog
+      2026-12-15 09:00-11:30 Jane Doe | Build release
+      ```
+
+      ```columns
+      Left column text.
+      ---
+      Right column text.
+      ```
+
+      ```math
+      \\int_0^1 x^2 \\, dx = \\frac{1}{3}
+      ```
+
+      ```d2
+      a -> b: hello
+      ```
+
+      ```form
+      title: Quick Form
+      - Name: text
+      - Count: number
+      - Agree: check
+      ```
+
+      ```check
+      - [ ] Item A
+      - [x] Item B
+      ```
+
+      ```spark
+      1, 4, 2, 8, 5, 7
+      ```
+
+      ```canvas
+      - [10, 10, 120, 60] Box A
+      ```
+
+      ```filter
+      folder: .
+      ```
+
+      ```sketch
+      M 10 10 L 90 10 L 50 80 Z
+      ```
+      """)
+      open!(e, blocks_md); frame(w)
+      for top in 0:550:ceil(Int, e.scroll.content_height.value)
+        e.scroll.offset = px(top)
+        frame(w); frame(w)
+        mouse(500, 300); click(500, 300)
+      end
+
+      # Slides view and HTML export (no NSSavePanel)
+      slides_md = joinpath(dir, "slides.md")
+      write(slides_md, "---\nslides: true\n---\n# Slide 1\n\nHello\n\n---\n\n# Slide 2\n\nWorld\n")
+      open!(e, slides_md); frame(w); frame(w)
+      press(Keys.right); press(Keys.left)
+      open!(e, md_file); frame(w)
+      try
+        HtmlMod.inline_pictures(PageExtrasMod.page_html(e), dir)
+      catch end
 
       # 2. New tab, folder table, tab switching, closing tab
       press(Keys.t, Keys.cmd); frame(w)
@@ -1059,11 +1290,67 @@ warm_up_features() = begin
       press(Keys.right_bracket, Keys.cmd, Keys.shft); frame(w)
       press(Keys.w, Keys.cmd); frame(w)
 
-      # 3. Wide code/table, CSV grid, Julia code file, PNG image, Folder page
+      # 3. Wide code/table, CSV grid, Julia code file, PNG image, Folder page, and built-in file viewers
       open!(e, wide_md); frame(w); frame(w)
-      open!(e, csv_file); frame(w); frame(w)
+      open!(e, csv_file); frame(w); frame(w); click(450, 220)
       open!(e, jl_file); frame(w); frame(w)
       isfile(png_file) && (open!(e, png_file); frame(w); frame(w))
+      # Additional code languages for syntax highlighting
+      for (ext, src) in (
+        ("a.py", "def fib(n):\n  return n if n < 2 else fib(n-1)+fib(n-2)\n"),
+        ("a.ts", "export interface Foo { bar: number }\nconst x: Foo = { bar: 1 };\n"),
+        ("a.rs", "fn main() { println!(\"hello {}\", 42); }\n"),
+        ("a.toml", "[package]\nname = \"demo\"\n"),
+        ("a.sh", "#!/bin/bash\necho hi\n"),
+        ("a.css", ".card { display: flex; color: #333; }\n"),
+        ("a.c", "#include <stdio.h>\nint main() { return 0; }\n"),
+      )
+        cf = joinpath(dir, ext)
+        write(cf, src)
+        open!(e, cf); frame(w)
+      end
+      # HTML file + level toggle, minimal valid ZIP archive, and OpenSCAD file
+      html_file = joinpath(dir, "page.html")
+      write(html_file, "<!DOCTYPE html><html><body><h1>Hi</h1><p>Warm</p><script>document.title='OK'</script></body></html>")
+      open!(e, html_file); frame(w); frame(w)
+      level!(e); frame(w); level!(e); frame(w)
+      zip_file = joinpath(dir, "sample.zip")
+      write(zip_file, UInt8[
+        0x50,0x4b,0x03,0x04,0x0a,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x21,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x05,0x00,0x00,0x00,0x61,0x2e,0x74,0x78,0x74,
+        0x50,0x4b,0x01,0x02,0x14,0x00,0x0a,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x21,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x05,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x61,0x2e,0x74,0x78,0x74,
+        0x50,0x4b,0x05,0x06,0x00,0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x33,0x00,0x00,0x00,0x23,0x00,0x00,0x00,0x00,0x00,
+      ])
+      open!(e, zip_file); frame(w); frame(w)
+      scad_file = joinpath(dir, "cube.scad")
+      write(scad_file, "cube([10, 10, 10]);\n")
+      open!(e, scad_file); frame(w); frame(w)
+      # Bundled welcome assets: JSON, SQLite DB, 3D solids, D2, image editor (.art), video/audio players & video editor (.cut)
+      for rel in ("orders.json", "shop.db", "knot.stl", "satellite.glb", "bracket.step",
+                  "usage examples/product-launch/architecture.d2",
+                  "poster/project.art", "knot.mp4", "hello.m4a", "marketing-demo/project.cut")
+        p = joinpath(PAGES, rel)
+        isfile(p) || continue
+        try
+          open!(e, p); frame(w); frame(w)
+          mouse(500, 350); click(500, 350)
+          if rel == "orders.json"
+            level!(e); frame(w); level!(e); frame(w)
+          elseif rel == "marketing-demo/project.cut"
+            # Let any background probe/waveform/thumbnail tasks spawned during build finish cleanly
+            t0 = time()
+            while time() - t0 < 5.0
+              busy = lock(() -> any(==(:making), values(VideoViewMod.FILMSTRIPS)) || any(==(:making), values(VideoViewMod.THUMBNAILS)), VideoViewMod.FILMSTRIP_LOCK)
+              for (_, v) in e.nodes
+                v isa VideoViewMod.VideoView || continue
+                busy |= VideoViewMod._has_pending_probes(v) || VideoViewMod._has_pending_waveforms(v)
+              end
+              busy || break
+              sleep(0.05)
+              frame(w)
+            end
+          end
+        catch end
+      end
       open!(e, dir); frame(w); frame(w)
 
       # 4. Git folder view (tiny local repo so no external paths or network)
@@ -1121,8 +1408,11 @@ warm_up_features() = begin
       # 7. PDF viewer
       open!(e, pdf_file); frame(w); frame(w)
 
-      # 8. Toasts and Agent mode (suppress external agent CLI model discovery during build)
+      # 8. Command palette filter, Toasts, and Agent mode (suppress external agent CLI model discovery during build)
       open!(e, md_file); frame(w)
+      press(Keys.p, Keys.cmd, Keys.shft)
+      foreach(c -> ontype(w, Typed(c, w)), "export")
+      frame(w); press(Keys.down); press(Keys.escape)
       LadderMod.toast!(:_warm_toast, "Warm", "Body text", lasts=5)
       frame(w); frame(w)
       empty!(ToastsMod.TOASTS)
@@ -1130,7 +1420,10 @@ warm_up_features() = begin
       try
         LadderMod.agent_mode!(e); frame(w); frame(w)
         foreach(c -> ontype(w, Typed(c, w)), "hi")
+        press(Keys.enter, Keys.shft)
+        foreach(c -> ontype(w, Typed(c, w)), "line two")
         frame(w)
+        click(200, 720; btn=Keys.mouse_right); press(Keys.escape)
         LadderMod.agent_mode!(e); frame(w)
       finally
         empty!(AgentKindsMod.MODELS_ASKED)
@@ -1138,6 +1431,7 @@ warm_up_features() = begin
     finally
       close(w)
       Engines.stop_all!()
+      OpenscadEngineMod.stop_all!()
       LadderMod.Folders.forget_times!()
     end
   finally
@@ -1196,9 +1490,14 @@ scrub_for_image!() = begin
   scrub!(ViewBlockMod.VIEW_COPIES)
   MathsMod.__init__()
   scrub_names!(MathsMod, (:set_formulas,))
-  scrub_names!(VideoViewMod, (:FILMSTRIPS, :THUMBNAILS))
+  scrub_names!(VideoViewMod, (:FILMSTRIPS, :THUMBNAILS, :TOASTS))
   VideoPlaybackMod.__init__()
   ImageRenderMod.__init__()
+  scrub_names!(ImageViewMod, (:_FINALIZED_IMAGE_VIEWS, :_PANEL_ANIMS, :_LAYERS_COLLAPSED_W))
+  scrub_names!(DatabaseMod, (:SEEN, :SHAPES))
+  scrub_names!(DatabaseViewMod, (:ER_CODES, :DB_UNDO, :DB_REDO))
+  OpenscadEngineMod.stop_all!()
+  scrub_names!(OpenscadEngineMod, (:JOBS, :KNOWN_DEPS, :FAILED, :STAMP_CACHE, :MANIFOLD_CACHE))
   scrub_names!(TakeoffViewMod, (:plan_lines,))
   scrub_names!(ResultBlockMod, (:PAGE_RUNS, :RESULT_MODULES))
   scrub_names!(CanvasViewMod, (:card_wraps, :page_glances))
@@ -1240,11 +1539,17 @@ scrub_for_image!() = begin
   nothing
 end
 
-warm_up()
-warm_up_startup()
-warm_up_features()
-check_pages(PAGES)
-check_terminal()
+was_keep_open = CadViewMod.KEEP_OPEN[]
+CadViewMod.KEEP_OPEN[] = 0.01
+try
+  warm_up()
+  warm_up_startup()
+  warm_up_features()
+  check_pages(PAGES)
+  check_terminal()
+finally
+  CadViewMod.KEEP_OPEN[] = was_keep_open
+end
 # The welcome page shows a design, so SolidCraft's program runs, and the build waits for it forever
 Engines.stop_all!()
 

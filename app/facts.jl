@@ -98,6 +98,9 @@ app_version() = strip(read(VERSION_FILE, String))
 "The zip file for a release of `version`"
 zip_file(version) = joinpath(BUILD_DIR, "$APP_NAME-$version.zip")
 
+"The zip file for a Windows release of `version`"
+windows_zip_file(version) = joinpath(BUILD_DIR, "$APP_NAME-Windows-$version.zip")
+
 "Ladder's folder for app data (Application Support on macOS, AppData\\Local on Windows)"
 support_dir() = Sys.iswindows() ? joinpath(get(ENV, "LOCALAPPDATA", joinpath(homedir(), "AppData", "Local")), APP_NAME) :
                                   joinpath(homedir(), "Library", "Application Support", APP_NAME)

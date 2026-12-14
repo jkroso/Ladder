@@ -482,82 +482,84 @@ start_startup_async!(path=startup_page(); active::AbstractString="") = begin
   # When it's time, Ladder gets the extensions' new code from GitHub before it loads them: see "the extensions' updates"
   updater = Update.extensions()
   looking = Update.opening!(updater)
-  STARTUP_TASK[] = Threads.@spawn begin
-    Update.opened!(updater, looking)
-    if !isempty(updater.moved)
-      wake = STARTUP_WAKE[]
-      wake == C_NULL || ccall(wake, Cvoid, ())
-    end
-    preload = EXT_CACHE_PRELOAD[]
-    all_code = try startup_cache_code(path) catch; "" end
-    result = try
-      if ext_first !== nothing && (length(exts) > 1 || !isempty(page_code(path)))
-        ordered_exts = [exts[ext_first]; exts[1:ext_first-1]; exts[ext_first+1:end]]
-        preload === nothing || try Base.invokelatest(preload, "@use \"$(ordered_exts[1].spec)\"") catch end
-        run_startup_extension!(m, path, ordered_exts[1])
-        precompile_startup_hooks!()
-        wake = STARTUP_WAKE[]
-        if wake != C_NULL
-          STARTUP_PARTIAL_FLUSH[] = true
-          ccall(wake, Cvoid, ())
-          t0 = time()
-          while STARTUP_PARTIAL_FLUSH[] && time() - t0 < 0.1
-            sleep(0.002)
-          end
-        end
-        for ext in @view ordered_exts[2:end]
-          preload === nothing || try Base.invokelatest(preload, "@use \"$(ext.spec)\"") catch end
-          run_startup_extension!(m, path, ext)
-        end
-        sync_page_ext_deps!(path)
-        Base.invokelatest(run_page!, m, path)
-      elseif isempty(exts) && ordered !== nothing
-        # Run the active folder's extension first and let thread 1 refresh before loading the rest
-        preload === nothing || try Base.invokelatest(preload, ordered[1].code) catch end
-        run_startup_stanza!(m, path, ordered[1])
-        precompile_startup_hooks!()
-        wake = STARTUP_WAKE[]
-        if wake != C_NULL
-          STARTUP_PARTIAL_FLUSH[] = true
-          ccall(wake, Cvoid, ())
-          # Briefly wait for thread 1 to flush and refresh without racing FS.kinds
-          t0 = time()
-          while STARTUP_PARTIAL_FLUSH[] && time() - t0 < 0.1
-            sleep(0.002)
-          end
-        end
-        for stanza in @view ordered[2:end]
-          preload === nothing || try Base.invokelatest(preload, stanza.code) catch end
-          run_startup_stanza!(m, path, stanza)
-        end
-      else
-        preload === nothing || try Base.invokelatest(preload, all_code) catch end
-        for ext in exts
-          run_startup_extension!(m, path, ext)
-        end
-        sync_page_ext_deps!(path)
-        Base.invokelatest(run_page!, m, path)
-      end
-      ("", time())
-    catch err
-      (trouble(err), time())
-    end
-    # Precompile newly registered hooks off the UI thread so frame handoff doesn't stall
-    precompile_startup_hooks!()
-    @lock STARTUP_BG_LOCK (STARTUP_BG_RESULT[] = result)
-    STARTUP_PARTIAL_FLUSH[] = false
-    STARTUP_READY_TO_FLUSH[] = true
-    STARTUP_LOADING[] = false
+  STARTUP_TASK[] = Threads.@spawn run_startup_bg!(String(path), ordered, updater, looking, ext_first, exts, m)
+  m
+end
+
+run_startup_bg!(path::String, ordered, updater, looking, ext_first, exts, m::Module) = begin
+  Update.opened!(updater, looking)
+  if !isempty(updater.moved)
     wake = STARTUP_WAKE[]
     wake == C_NULL || ccall(wake, Cvoid, ())
-    # Build any missing `.lad` extension caches in the background after startup handoff is complete
-    builder = EXT_CACHE_BUILD[]
-    if isempty(result[1]) && builder !== nothing && !isempty(all_code)
-      try Base.invokelatest(builder, all_code) catch end
-    end
-    nothing
   end
-  m
+  preload = EXT_CACHE_PRELOAD[]
+  all_code = try startup_cache_code(path) catch; "" end
+  result = try
+    if ext_first !== nothing && (length(exts) > 1 || !isempty(page_code(path)))
+      ordered_exts = [exts[ext_first]; exts[1:ext_first-1]; exts[ext_first+1:end]]
+      preload === nothing || try Base.invokelatest(preload, "@use \"$(ordered_exts[1].spec)\"") catch end
+      run_startup_extension!(m, path, ordered_exts[1])
+      precompile_startup_hooks!()
+      wake = STARTUP_WAKE[]
+      if wake != C_NULL
+        STARTUP_PARTIAL_FLUSH[] = true
+        ccall(wake, Cvoid, ())
+        t0 = time()
+        while STARTUP_PARTIAL_FLUSH[] && time() - t0 < 0.1
+          sleep(0.002)
+        end
+      end
+      for ext in @view ordered_exts[2:end]
+        preload === nothing || try Base.invokelatest(preload, "@use \"$(ext.spec)\"") catch end
+        run_startup_extension!(m, path, ext)
+      end
+      sync_page_ext_deps!(path)
+      Base.invokelatest(run_page!, m, path)
+    elseif isempty(exts) && ordered !== nothing
+      # Run the active folder's extension first and let thread 1 refresh before loading the rest
+      preload === nothing || try Base.invokelatest(preload, ordered[1].code) catch end
+      run_startup_stanza!(m, path, ordered[1])
+      precompile_startup_hooks!()
+      wake = STARTUP_WAKE[]
+      if wake != C_NULL
+        STARTUP_PARTIAL_FLUSH[] = true
+        ccall(wake, Cvoid, ())
+        # Briefly wait for thread 1 to flush and refresh without racing FS.kinds
+        t0 = time()
+        while STARTUP_PARTIAL_FLUSH[] && time() - t0 < 0.1
+          sleep(0.002)
+        end
+      end
+      for stanza in @view ordered[2:end]
+        preload === nothing || try Base.invokelatest(preload, stanza.code) catch end
+        run_startup_stanza!(m, path, stanza)
+      end
+    else
+      preload === nothing || try Base.invokelatest(preload, all_code) catch end
+      for ext in exts
+        run_startup_extension!(m, path, ext)
+      end
+      sync_page_ext_deps!(path)
+      Base.invokelatest(run_page!, m, path)
+    end
+    ("", time())
+  catch err
+    (trouble(err), time())
+  end
+  # Precompile newly registered hooks off the UI thread so frame handoff doesn't stall
+  precompile_startup_hooks!()
+  @lock STARTUP_BG_LOCK (STARTUP_BG_RESULT[] = result)
+  STARTUP_PARTIAL_FLUSH[] = false
+  STARTUP_READY_TO_FLUSH[] = true
+  STARTUP_LOADING[] = false
+  wake = STARTUP_WAKE[]
+  wake == C_NULL || ccall(wake, Cvoid, ())
+  # Build any missing `.lad` extension caches in the background after startup handoff is complete
+  builder = EXT_CACHE_BUILD[]
+  if isempty(result[1]) && builder !== nothing && !isempty(all_code)
+    try Base.invokelatest(builder, all_code) catch end
+  end
+  nothing
 end
 
 # --- installing extensions ---------------------------------------------------------------

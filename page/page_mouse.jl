@@ -371,7 +371,7 @@ pick_part!(e, it::Item) = begin
 end
 
 "True when `target` is a part of something live that the page of `e` shows, or the live thing itself: a block, what code in a line of text made, or a node an outcome shows"
-in_live(e, target, pos) = begin
+in_live(e, @nospecialize(target), pos) = begin
   p = target
   while p !== nothing && p !== e
     p isa Shown && return true
@@ -416,7 +416,7 @@ A press in the box of code that ran in the lines of a block like `result`
 leaves the caret in those lines, since the page shows them, and the box, only
 while the caret is there.
 """
-ontaken(e::Editor, target, ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},KeyPress{Keys.mouse_middle}}) = begin
+ontaken(e::Editor, @nospecialize(target), ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},KeyPress{Keys.mouse_middle}}) = begin
   # A part of another page that this one shows has an editor and a caret of its own
   (editor(target) === e && in_live(e, target, ev.window.mouse)) || return nothing
   # The box of code that ran in the lines of a block like `result` is on the page only while the caret is in those
@@ -481,7 +481,7 @@ scroll_page!(e, by) = begin
 end
 
 "True when `a` is `b` or holds it"
-holds(a, b) = begin
+holds(@nospecialize(a), @nospecialize(b)) = begin
   while b !== nothing
     b === a && return true
     b = b.parent

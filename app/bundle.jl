@@ -234,7 +234,7 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   mkpath(contents)
   for part in readdir(bundle)
     dest = Sys.isapple() && part == "bin" ? "MacOS" : part
-    mv(joinpath(bundle, part), joinpath(contents, dest))
+    mv(joinpath(bundle, part), joinpath(contents, dest); force=true)
   end
   rm(bundle)
   mkpath(joinpath(contents, "Resources"))

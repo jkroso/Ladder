@@ -178,15 +178,18 @@ folder_items!(e, t::FolderTable) = begin
   # How big each folder is, for the folders that have been read to the end
   bytes = Folders.sizes(t.path)
   length(t.kindof) > 10_000 && empty!(t.kindof)
-  t.items = map(zip(paths, found)) do (path, o)
+  items = FolderItem[]
+  sizehint!(items, length(paths))
+  for (path, o) in zip(paths, found)
     folder = o isa AbstractDirectory
     # macOS can refuse to say, as it does for the Trash before Ladder has Full Disk Access
     st = try stat(path) catch; nothing end
     own = st === nothing ? 0.0 : st.mtime
-    FolderItem(path=path, object=o, folder=folder, kind=get!(() -> MacFiles.finder_kind(path), t.kindof, path),
-               size=folder ? get(bytes, path, 0) : st === nothing ? 0 : Int(st.size), sized=!folder || haskey(bytes, path),
-               when=folder ? max(own, get(deep, path, 0.0)) : own, known=!folder || haskey(deep, path))
+    push!(items, FolderItem(path=path, object=o, folder=folder, kind=get!(() -> MacFiles.finder_kind(path), t.kindof, path),
+                            size=folder ? get(bytes, path, 0) : st === nothing ? 0 : Int(st.size), sized=!folder || haskey(bytes, path),
+                            when=folder ? max(own, get(deep, path, 0.0)) : own, known=!folder || haskey(deep, path)))
   end
+  t.items = items
   # A row whose file has gone is no longer chosen
   intersect!(t.chosen, paths)
   known = whole && all(it -> it.sized, t.items) && all(p -> haskey(bytes, p), out_folders)

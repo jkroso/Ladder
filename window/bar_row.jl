@@ -280,9 +280,9 @@ at the buttons of the bar's right end. `bar_space(e).title` is how wide
 that was in the last frame. What a kind of folder shows there starts at the
 page's left edge, unless `crumb_centred` says it stays in the middle.
 """
-bread_crumb(e, o) = Base.invokelatest(bread_crumb, e, o.parent, o)
+bread_crumb(e, @nospecialize(o)) = Base.invokelatest(bread_crumb, e, o.parent, o)
 bread_crumb(e, ::Nothing) = bread_crumb(e, nothing, nothing)
-bread_crumb(e, d, o) = node!(Title, e, :title)
+bread_crumb(e, @nospecialize(d), @nospecialize(o)) = node!(Title, e, :title)
 
 "True when `crumb` stays in the middle of the top bar, with the two ends as wide as each other. The file's name does."
 crumb_centred(crumb) = crumb isa Title
