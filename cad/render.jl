@@ -37,7 +37,7 @@
 @use "github.com/jkroso/JSON.jl" => JSON
 @use SHA: sha1
 
-export start, tick!, settle!, close!, look, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall
+export start, tick!, settle!, close!, bodies, Live, step!, busy, model_path, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall
 
 "Changes when the studio's look changes, so that pictures of the old studio are made again"
 const STUDIO_VERSION = 5
@@ -104,30 +104,64 @@ end
 "The picture that Ladder renders now, or nothing. It renders one picture at a time."
 const RENDERING = Ref{Any}(nothing)
 
-"Held by the one task that uses the card"
+"Held by the one task that renders a whole picture"
 const CARD = ReentrantLock()
 
 "The bodies that the card holds, by their glTF file, the last used last. A turn of the camera then needs no new copy of them."
 const PARTS = Pair{String,Tracer.Part}[]
 
-"How many sets of bodies the card holds at most"
+"How many pictures are being made of each set of bodies now, by the glTF file"
+const HELD = Dict{String,Int}()
+
+"Held for a moment by a task that reads or changes `PARTS` or `HELD`"
+const PARTS_LOCK = ReentrantLock()
+
+"How many sets of bodies the card holds at most, but for those that a picture is being made of"
 const MOST_PARTS = 3
 
-"The bodies in the glTF file at `model`, on the card. The task that calls this holds `CARD`."
-part_of(model) = begin
-  i = findfirst(p -> p.first == model, PARTS)
-  if i !== nothing
-    had = PARTS[i]
+"""
+The bodies in the glTF file at `model`, on the card, to make a picture of.
+The card keeps them until `release!` says that the picture is made. A task
+calls this, not a window: bodies that the card hasn't got take it a moment.
+"""
+hold!(model) = begin
+  had = lock(PARTS_LOCK) do
+    i = findfirst(p -> p.first == model, PARTS)
+    i === nothing && return nothing
+    found = PARTS[i]
     deleteat!(PARTS, i)
-    push!(PARTS, had)
-    return had.second
+    push!(PARTS, found)
+    HELD[model] = get(HELD, model, 0) + 1
+    found.second
   end
-  part = Tracer.Part(model)
-  push!(PARTS, model => part)
+  had === nothing || return had
+  made = Tracer.Part(model)
+  lock(PARTS_LOCK) do
+    # Another task may have put the same bodies on the card meanwhile
+    i = findfirst(p -> p.first == model, PARTS)
+    i === nothing ? push!(PARTS, model => made) : (Tracer.close!(made); made = PARTS[i].second)
+    HELD[model] = get(HELD, model, 0) + 1
+    spare!()
+    made
+  end
+end
+
+"The picture of the bodies in `model` that `hold!` was called for is made"
+release!(model) = lock(PARTS_LOCK) do
+  n = get(HELD, model, 0) - 1
+  n > 0 ? (HELD[model] = n) : delete!(HELD, model)
+  spare!()
+  nothing
+end
+
+"Take the bodies that were used longest ago off the card, when it holds too many. The caller holds `PARTS_LOCK`."
+spare!() = begin
   while length(PARTS) > MOST_PARTS
-    Tracer.close!(popfirst!(PARTS).second)
+    i = findfirst(p -> !haskey(HELD, p.first), PARTS)
+    i === nothing && break
+    Tracer.close!(PARTS[i].second)
+    deleteat!(PARTS, i)
   end
-  part
 end
 
 # --- a picture ------------------------------------------------------------------------------
@@ -144,7 +178,7 @@ mutable struct Job
   stage::Symbol                     # :design while SolidCraft writes the bodies, :waiting for its turn, :render, or :done
   engine::Any                       # SolidCraft's program, while it works
   task::Any                         # the task that renders it, while it does
-  kept::Bool                        # the picture goes into the cache folder. A quick one, while a drag turns the camera, doesn't.
+  kept::Bool                        # the picture goes into the cache folder. A job that's only for the bodies has none.
   model::String                     # the bodies as a glTF file
   names::Vector{String}             # the bodies of the design, by their names in SolidCraft
   problem::String                   # why there's no picture, or ""
@@ -192,7 +226,7 @@ start(path::AbstractString; bodies=String[], changes=Dict{String,String}(), view
   j = Job(String(path), String.(bodies), Dict{String,String}(changes), Float64.(view), Int.(size), Int(samples),
           "", :design, nothing, nothing, kept, "", String[], "", "", time(), 0.0, false)
   isfile(path) || return fail!(j, "$(basename(path)) isn't there.")
-  # A quick picture, while a drag turns the camera, needs the bodies' file, so a job whose picture was kept knows it too
+  # A picture that follows the camera needs the bodies' file, so a job whose picture was kept knows it too
   j.model = model_path(path, j.bodies, j.changes)
   had = kept ? cached(path, j.bodies, j.changes, j.view, j.size, j.samples) : nothing
   had === nothing || (j.out = had; return finish!(j))
@@ -242,6 +276,8 @@ end
 
 "Start the render of the picture of `j`, when it's its turn"
 render!(j::Job) = begin
+  # A job that was only for the bodies has them now
+  j.samples == 0 && return finish!(j)
   # While the app is being built, Julia writes itself out, and can't keep a task that runs or what the card gave it
   Base.generating_output() && return fail!(j, "Ladder renders no picture while it's being built.")
   r = RENDERING[]
@@ -265,9 +301,12 @@ when the block that asked for it closes.
 """
 picture!(j::Job) = lock(CARD) do
   j.done && return
-  shot = Tracer.Shot(part_of(j.model); view=j.view, size=j.size)
+  shot = Tracer.Shot(hold!(j.model); view=j.view, size=j.size)
   try
-    while !j.done && Tracer.advance!(shot, j.samples; each=EACH)
+    while !j.done
+      # A picture that follows the camera has the card first, so that the camera moves at full speed
+      following() && (sleep(0.02); continue)
+      Tracer.advance!(shot, j.samples; each=EACH) || break
       sleep(0.001)
     end
     j.done && return
@@ -277,6 +316,7 @@ picture!(j::Job) = lock(CARD) do
     mv(part, j.out, force=true)
   finally
     Tracer.close!(shot)
+    release!(j.model)
   end
   nothing
 end
@@ -340,16 +380,144 @@ end
 close!(j::Job) = (j.done || fail!(j, "Stopped."); j)
 
 """
-A quick picture of the bodies that `j` rendered, from the camera at `view`,
-while a drag turns it: the same bodies, which the card still holds, with fewer
-rays and fewer pixels. It's a Job of its own, whose picture isn't kept.
+Ask SolidCraft for the bodies `bodies` of the design at `path`, and for no
+picture of them. The job is done when their glTF file, `j.model`, is there, or
+when `j.problem` says why it can't be.
 """
-look(j::Job, view; size=(j.size .÷ 2), samples=24) = begin
-  q = Job(j.path, j.bodies, j.changes, Float64.(view), Int.(size), samples, "", :waiting, nothing, nothing, false, j.model,
-          j.names, "", "", time(), 0.0, false)
-  # The folder of kept pictures may have dropped the bodies' file since: SolidCraft then writes it again
-  isfile(q.model) || return start(j.path; bodies=j.bodies, changes=j.changes, view, size, samples, kept=false)
-  tick!(q)
+bodies(path::AbstractString; bodies=String[], changes=Dict{String,String}()) = start(path; bodies, changes, samples=0, kept=false)
+
+# --- a picture that follows the camera ------------------------------------------------------
+#
+# While a drag turns the camera, and in a block's motion mode, the picture
+# comes straight from the card to the window, with no file between them. Each
+# picture gets the few rays that the card can send in the time of one of the
+# window's frames, so the camera moves at the window's full speed and the
+# picture is a little grainy. A camera that stands still gets more rays in
+# each frame, as a whole picture does, until the picture is as clean.
+#
+# The card takes about a thousandth of a second for one ray of each pixel of a
+# whole picture, and four times that for a design with glass in it. When it
+# can't send two rays in a frame's time, the picture has a half or a quarter
+# of the pixels each way while the camera moves, and all of them again once
+# it stands still.
+
+"When a picture that follows the camera last gave the card rays"
+const FOLLOWING = Ref(0.0)
+
+"True while a picture follows the camera. A whole picture waits meanwhile."
+following() = time() - FOLLOWING[] < 0.2
+
+"How many seconds the card may take for one picture while the camera moves, so that the window draws 60 a second"
+const FRAME = 0.008
+
+"The most rays that a pixel gets in one piece of the card's work while a picture follows the camera"
+const MOST_EACH = 16
+
+"How many seconds the camera stands still before a picture with fewer pixels is made again with all of them"
+const STILL = 0.25
+
+"A picture of the bodies of a glTF file that follows the camera"
+mutable struct Live
+  model::String                    # the bodies as a glTF file
+  size::Tuple{Int,Int}             # the whole picture's width and height in px
+  loading::Any                     # the task that puts the bodies on the card, until the picture has them
+  part::Any                        # the bodies on the card
+  shots::Dict{Int,Tracer.Shot}     # the picture, by how many px of the whole picture one of its px covers each way
+  scale::Int                       # which of them the card works on
+  view::Any                        # where its camera is
+  cost::Float64                    # seconds that the card takes for one ray of each px of the whole picture, or 0 before it's known
+  moved::Float64                   # when the camera last moved
+  problem::String                  # why there's no picture, or ""
+  closed::Bool
+end
+
+"""
+A picture, `size` px, of the bodies in the glTF file at `model`, that follows
+the camera. Call `step!` in each frame, and `close!` when it's no more shown.
+"""
+Live(model::AbstractString, size) = begin
+  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, 0.0, 0.0, "", false)
+  # While the app is being built, Julia writes itself out, and can't keep a task that runs or what the card gave it
+  Base.generating_output() && (l.problem = "Ladder renders no picture while it's being built."; return l)
+  # The bodies go on the card in a task of their own, and the shader that sends rays at them is made there too
+  l.loading = Threads.@spawn begin
+    part = hold!(l.model)
+    Tracer.tracer(Tracer.tools(), part)
+    part
+  end
+  l
+end
+
+"True while the card works for `l`, or will: the window then draws again soon"
+busy(l::Live) = !l.closed && isempty(l.problem) && (l.part === nothing || any(s -> s.work !== nothing, values(l.shots)))
+
+"How many px of the whole picture one px covers each way, for the card to send two rays in a frame's time"
+scale_for(l::Live) = l.cost == 0 ? l.scale : 2l.cost <= FRAME ? 1 : 2l.cost / 4 <= FRAME ? 2 : 4
+
+"""
+Move the picture `l` on, with the camera at `view`: degrees round the part
+and up, as a block's line `view:` has them. It never waits for the card.
+When the card has made a new picture, `take` gets its pixels, as
+`Tracer.pixels` gives them but in the card's own memory, its width and height,
+and how many rays each pixel has had. `take` copies the pixels: the card
+writes the next picture there after it.
+"""
+step!(take, l::Live, view) = begin
+  (l.closed || !isempty(l.problem)) && return l
+  if l.part === nothing
+    t = l.loading
+    istaskdone(t) || return l
+    l.loading = nothing
+    if istaskfailed(t)
+      err = try fetch(t) catch e; e isa TaskFailedException ? e.task.result : e end
+      l.problem = "Ladder couldn't read the bodies: $(rstrip(first(split(sprint(showerror, err), '\n')), '.'))."
+      return l
+    end
+    l.part = fetch(t)
+  end
+  s = get(l.shots, l.scale, nothing)
+  if s !== nothing && s.work !== nothing
+    Tracer.ready!(s) || return l
+    whole = s.spent / s.last * l.scale^2
+    l.cost = l.cost == 0 ? whole : 0.7l.cost + 0.3whole
+    take(Tracer.picture(s), s.size, s.rays)
+  end
+  view = (Float64(view[1]), Float64(view[2]))
+  turned = view != l.view
+  if turned
+    l.view, l.moved = view, time()
+    l.scale = scale_for(l)
+  elseif l.scale > 1 && time() - l.moved > STILL
+    l.scale = 1
+  end
+  now = get!(() -> Tracer.Shot(l.part; view, size=max.(l.size .÷ l.scale, 8)), l.shots, l.scale)
+  # Each picture has random numbers of its own, so the eye sees the grain of many pictures as less grain
+  (turned || now !== s) && Tracer.aim!(now, view; salt=rand(UInt16))
+  if now.rays < RAYS
+    per = l.cost / l.scale^2
+    each = per == 0 ? 2 : clamp(floor(Int, FRAME / per), 1, MOST_EACH)
+    Tracer.advance!(now, RAYS; each, show=true)
+    FOLLOWING[] = time()
+  end
+  l
+end
+
+"`l` is shown no more: the card gives back its pictures, and its bodies if no other picture is made of them"
+close!(l::Live) = begin
+  l.closed && return l
+  l.closed = true
+  foreach(Tracer.close!, values(l.shots))
+  empty!(l.shots)
+  t = l.loading
+  l.loading = nothing
+  if l.part !== nothing
+    l.part = nothing
+    release!(l.model)
+  elseif t !== nothing
+    # The task that reads the bodies holds them when it ends
+    Threads.@spawn (try wait(t) catch end; istaskfailed(t) || release!(l.model))
+  end
+  l
 end
 
 # --- the last picture that a page showed ----------------------------------------------------

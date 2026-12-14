@@ -28,6 +28,9 @@ struct Uniforms {
   float nudge;     // how far a new ray starts off the surface it leaves
   float exposure;  // how bright the picture is
   float shadow;    // how dark the shadow on the page is, from 0 to 1
+  uint salt;       // other random numbers for the rays, so that two pictures needn't have the same grain
+  uint weighted;   // 1 for a picture whose colours are multiplied by how solid they are, as a window draws fastest
+  uint spare[2];
 };
 
 struct Material {
@@ -360,7 +363,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
   float level = u.ground.w;
 
   for (uint ray_no = 0; ray_no < u.samples; ray_no++) {
-    uint seed = mixed(pixel * 9781u + mixed((u.done + ray_no) * 6271u + 1u));
+    uint seed = mixed(pixel * 9781u + mixed((u.salt + u.done + ray_no) * 6271u + 1u));
     // A ray through a place near the pixel's middle, most often close to it: this is what makes edges smooth
     float jx = chance(seed) + chance(seed) - 1, jy = chance(seed) + chance(seed) - 1;
     float sx = (float(at.x) + 0.5f + jx * 0.75f) / float(u.width) * 2 - 1;
@@ -544,8 +547,14 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
     if (!all(isfinite(got))) got = float3(0);
     if (met) total += float4(got, 1 - open);
   }
-  light[pixel] += total;
-  floor_light[pixel] += floor_total;
+  // The first rays of a picture start it again, so a camera that has moved needs no cleared rows
+  if (u.done == 0) {
+    light[pixel] = total;
+    floor_light[pixel] = floor_total;
+  } else {
+    light[pixel] += total;
+    floor_light[pixel] += floor_total;
+  }
 }
 
 // Bright light pressed into what a screen can show, with its colour kept: the top of the Khronos "PBR Neutral"
@@ -574,7 +583,8 @@ kernel void resolve(uint2 at [[thread_position_in_grid]],
                     device uint *picture [[buffer(3)]]) {
   if (at.x >= u.width || at.y >= u.height) return;
   uint pixel = at.y * u.width + at.x;
-  float rays = max(1.0f, float(u.done));
+  // After `trace` in the same piece of work, the rays of that run count too
+  float rays = max(1.0f, float(u.done + u.samples));
   float4 l = light[pixel], f = floor_light[pixel];
   // The light that the part sends to this pixel. A pixel is as solid as the share of its rays that the part stopped.
   // A clear body stops few, but a lamp's reflection in it is bright: such a pixel is as solid as that light needs.
@@ -590,7 +600,7 @@ kernel void resolve(uint2 at [[thread_position_in_grid]],
   float edge = min(min(place.x, size.x - place.x), min(place.y, size.y - place.y));
   dark *= smoothstep(0.0f, 0.2f * min(size.x, size.y), edge);
   float solid = saturate(part + dark);
-  float3 out = solid > 0 ? colour * (part / solid) : float3(0);
+  float3 out = u.weighted == 1 ? colour * part : solid > 0 ? colour * (part / solid) : float3(0);
   uint3 c = uint3(round(saturate(out) * 255));
   picture[pixel] = c.x | (c.y << 8) | (c.z << 16) | (uint(round(solid * 255)) << 24);
 }

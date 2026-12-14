@@ -27,7 +27,7 @@
 # A model's sharp edges are made a little round, as a real part's are, and
 # catch the light (`rounded` in the shader).
 
-@use "./metal" Card Row Program Solid Work card traces program row numbers clear! triangles start! run! done close!
+@use "./metal" Card Row Program Solid Work card traces program row numbers clear! triangles start! run! done took close!
 @use "./trace_shader" SHADER
 @use "github.com/jkroso/UI.jl/Interface/Semantic/GLTF" model Model
 @use LinearAlgebra: cross, dot, norm, normalize
@@ -56,6 +56,9 @@ struct Uniforms
   nudge::Float32
   exposure::Float32
   shadow::Float32
+  salt::UInt32    # other random numbers for the rays
+  weighted::UInt32   # 1 for a picture whose colours are multiplied by how solid they are
+  spare::NTuple{2,UInt32}
 end
 
 "What a surface is made of, as the shader's `Material` has it"
@@ -107,9 +110,43 @@ struct Part
   stops::Union{Solid,Nothing}       # then: only the triangles that stop light,
   panes::Union{Solid,Nothing}       # only those that let it through,
   pane_of::Union{Row{UInt32},Nothing}  # and which triangle of the part each of those is, counted from 0
-  points::Vector{Float32}   # the corners, for placing the camera
+  points::Vector{Float32}   # the corners that are furthest out, for placing the camera: see `outside`
   lo::Vector{Float64}       # the least x, y and z of any corner
   hi::Vector{Float64}       # and the most
+end
+
+"How many ways `outside` looks from"
+const WAYS_OUT = 1024
+
+"""
+The corners of `points`, three numbers each, that are furthest out: for each
+of `WAYS_OUT` ways, spread evenly, the corner that's furthest that way. Only
+these can be at the edge of a picture, so the camera is placed by them. A
+window places it for each picture while it turns, and a part can have a
+million corners. A corner that's left out is at most 0.05% of the part's
+size further out than one that's kept.
+"""
+outside(points::Vector{Float32}) = begin
+  # Of a part with many corners, every few: SolidCraft gives so many to a curve that these still follow it
+  skip = 3max(1, length(points) ÷ 180_000)
+  kept = Set{Int}()
+  for k in 1:WAYS_OUT
+    # A spiral round a ball, which spreads the ways evenly
+    z = 1 - (2k - 1) / WAYS_OUT
+    wide, turn = sqrt(1 - z^2), k * Float32(π * (3 - sqrt(5)))
+    x, y, z = Float32(wide * cos(turn)), Float32(wide * sin(turn)), Float32(z)
+    best, most = 1, -Inf32
+    @inbounds for i in 1:skip:length(points)-2
+      far = points[i] * x + points[i+1] * y + points[i+2] * z
+      far > most && ((best, most) = (i, far))
+    end
+    push!(kept, best)
+  end
+  out = Float32[]
+  for i in sort!(collect(kept))
+    push!(out, points[i], points[i+1], points[i+2])
+  end
+  out
 end
 
 "The model in the .glb or .gltf file at `path`, on the card"
@@ -131,7 +168,7 @@ Part(m::Model; coat=0.0) = begin
   Part(triangles(t.gpu, points), row(t.gpu, ways), row(t.gpu, UInt32.(m.made_of .- 1)), row(t.gpu, materials),
        glass, glass ? some(setdiff(1:length(m.made_of), clear)) : nothing, glass ? some(clear) : nothing,
        glass ? row(t.gpu, UInt32.(clear .- 1)) : nothing,
-       points, Float64.(vec(minimum(xyz, dims=2))), Float64.(vec(maximum(xyz, dims=2))))
+       outside(points), Float64.(vec(minimum(xyz, dims=2))), Float64.(vec(maximum(xyz, dims=2))))
 end
 
 """
@@ -184,23 +221,26 @@ camera(p::Part, turn, tilt, aspect; fill=0.8) = begin
   right = normalize(cross(ahead, [0.0, 0, 1]))
   up = cross(right, ahead)
   sx, sy = SLOPE * fill, SLOPE / aspect * fill
-  corners = reshape(p.points, 3, :)
-  skip = max(1, size(corners, 2) ÷ 60_000)
+  points = p.points
+  rx, ry, rz = right; ux, uy, uz = up; ax, ay, az = ahead
   far = 0.0
   # Stand back until every corner is in the picture, then move sideways until the part is in its middle
   for _ in 1:4
-    far, least, most = 0.0, [Inf, Inf], [-Inf, -Inf]
-    for i in 1:skip:size(corners, 2)
-      q = Float64.(@view corners[:, i]) - c
-      x, y, z = dot(q, right), dot(q, up), dot(q, ahead)
+    cx, cy, cz = c
+    far = 0.0
+    @inbounds for i in 1:3:length(points)-2
+      qx, qy, qz = points[i] - cx, points[i+1] - cy, points[i+2] - cz
+      x, y, z = qx * rx + qy * ry + qz * rz, qx * ux + qy * uy + qz * uz, qx * ax + qy * ay + qz * az
       far = max(far, abs(x) / sx - z, abs(y) / sy - z)
     end
-    for i in 1:skip:size(corners, 2)
-      q = Float64.(@view corners[:, i]) - c
-      x, y, z = dot(q, right) / (far + dot(q, ahead)), dot(q, up) / (far + dot(q, ahead)), 0.0
-      least .= min.(least, (x, y)); most .= max.(most, (x, y))
+    left, low, most_x, most_y = Inf, Inf, -Inf, -Inf
+    @inbounds for i in 1:3:length(points)-2
+      qx, qy, qz = points[i] - cx, points[i+1] - cy, points[i+2] - cz
+      deep = far + (qx * ax + qy * ay + qz * az)
+      x, y = (qx * rx + qy * ry + qz * rz) / deep, (qx * ux + qy * uy + qz * uz) / deep
+      left, low, most_x, most_y = min(left, x), min(low, y), max(most_x, x), max(most_y, y)
     end
-    c += right * (least[1] + most[1]) / 2 * far + up * (least[2] + most[2]) / 2 * far
+    c += right * (left + most_x) / 2 * far + up * (low + most_y) / 2 * far
   end
   (eye=c - ahead * far, ahead=ahead, right=right * SLOPE, up=up * (SLOPE / aspect), far=far, at=c)
 end
@@ -244,6 +284,8 @@ mutable struct Shot
   coming::Int             # rays that the card is working on now
   work::Union{Work,Nothing}
   asked::Union{Row{Uniforms},Nothing}   # the settings of that work
+  spent::Float64          # seconds that the card took for the rays it was given last
+  last::Int               # how many rays for each pixel that was
 end
 
 """
@@ -262,8 +304,27 @@ Shot(part::Part; view=(-35.0, 22.0), size=(1600, 1067), ground=(0.8, 0.8, 0.8), 
   settings = Uniforms(four(cam.eye), four(cam.right), four(cam.up), four(cam.ahead),
                       four(ground, part.lo[3]), four((0.36, 0.37, 0.39)), four((0.17, 0.17, 0.18)),
                       w, h, 0, 0, length(lamps), part.glass ? max(bounces, GLASS_BOUNCES) : bounces, probes, part.glass,
-                      min(edge, bevel * r), 2e-5 * r, exposure, shadow)
-  Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, UInt32, w * h), 0, 0, nothing, nothing)
+                      min(edge, bevel * r), 2e-5 * r, exposure, shadow, 0, 0, (0, 0))
+  Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, UInt32, w * h), 0, 0, nothing, nothing, 0.0, 0)
+end
+
+"""
+Turn the camera of `s` to `view` and start its picture again. The lamps turn
+with the camera. `salt` gives the rays other random numbers, so that the
+grain of one picture isn't the grain of the next. It waits for rays that the
+card is working on.
+"""
+aim!(s::Shot, view; salt=0) = begin
+  settle!(s)
+  p, (w, h) = s.part, s.size
+  cam, c, r = camera(p, view[1], view[2], w / h), middle(p), reach(p)
+  lamps = numbers(s.lamps)
+  for (i, box) in enumerate(SOFTBOXES)
+    lamps[i] = lamp(c, r, view[1], box)
+  end
+  s.settings = with(s.settings, eye=four(cam.eye), right=four(cam.right), up=four(cam.up), forward=four(cam.ahead), salt=UInt32(salt))
+  s.rays = 0
+  s
 end
 
 close!(s::Shot) = (settle!(s); close!(s.lamps); close!(s.light); close!(s.floor); close!(s.picture); nothing)
@@ -272,27 +333,48 @@ close!(s::Shot) = (settle!(s); close!(s.lamps); close!(s.light); close!(s.floor)
 with(u::Uniforms; changes...) = Uniforms((get(changes, f, getfield(u, f)) for f in fieldnames(Uniforms))...)
 
 """
+True when the card has finished the rays that it was given for `s`, or was
+given none. It doesn't wait for the card.
+"""
+ready!(s::Shot) = begin
+  s.work === nothing && return true
+  done(s.work) || return false
+  s.spent, s.last = took(s.work), s.coming
+  close!(s.work); close!(s.asked)
+  s.work = nothing
+  s.rays += s.coming
+  true
+end
+
+"""
 Give the card the next few rays of `s`, when it's free and each pixel has had
 fewer than `wanted`. It doesn't wait for the card, so a window can call it in
 every frame and draw meanwhile. It gives true while there's more to come.
+With `show`, the card makes the picture too, after those rays, for a window to
+draw: see `picture`.
 """
-advance!(s::Shot, wanted::Integer; each=8) = begin
-  if s.work !== nothing
-    done(s.work) || return true
-    close!(s.work); close!(s.asked)
-    s.work = nothing
-    s.rays += s.coming
-  end
+advance!(s::Shot, wanted::Integer; each=8, show=false) = begin
+  ready!(s) || return true
   s.rays >= wanted && return false
   t = tools()
   s.coming = min(wanted - s.rays, each)
-  s.asked = row(t.gpu, [with(s.settings, done=UInt32(s.rays), samples=UInt32(s.coming))])
+  s.asked = row(t.gpu, [with(s.settings, done=UInt32(s.rays), samples=UInt32(s.coming), weighted=UInt32(show))])
   p = s.part
   rows = Any[s.asked, s.light, s.floor, p.solid.points, p.ways, p.made_of, p.materials, s.lamps, p.solid]
   p.glass && push!(rows, p.stops, p.panes, p.pane_of)
-  s.work = start!(t.gpu, tracer(t, p), s.size, rows)
+  steps = Any[(tracer(t, p), rows)]
+  show && push!(steps, (t.resolve, Any[s.asked, s.light, s.floor, s.picture]))
+  s.work = start!(t.gpu, s.size, steps)
   true
 end
+
+"""
+The picture that the card made after the last rays that were asked for with
+`show`, as `pixels` gives it, but with each colour multiplied by how solid the
+pixel is: a window draws such a picture with no more work. It's the card's
+own memory: copy it before the card gets more rays.
+"""
+picture(s::Shot) = numbers(s.picture)
 
 "Wait for the rays that the card is working on now"
 settle!(s::Shot) = begin
@@ -315,7 +397,7 @@ end
 pixels(s::Shot) = begin
   t = tools()
   settle!(s)
-  settings = row(t.gpu, [with(s.settings, done=UInt32(s.rays))])
+  settings = row(t.gpu, [with(s.settings, done=UInt32(s.rays), samples=UInt32(0), weighted=UInt32(0))])
   run!(t.gpu, t.resolve, s.size, [settings, s.light, s.floor, s.picture])
   close!(settings)
   copy(numbers(s.picture))
@@ -343,4 +425,4 @@ save(path::AbstractString, px::Vector{UInt32}, size) = begin
   path
 end
 
-export Part, Shot, more!, advance!, settle!, pixels, save, close!, camera, tools
+export Part, Shot, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer

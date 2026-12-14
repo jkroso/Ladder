@@ -149,30 +149,35 @@ struct Work
 end
 
 """
-Give the card `step` to run once for each point of a grid of `size`. The shader
-gets `rows` as its buffers 0, 1, 2 and so on. One of them can be a `Solid`,
-which the shader sends rays at, and `solid`, if there is one, is the buffer
-after them. It doesn't wait for the card: see `done` and `wait`.
+Give the card `steps` to run, one after another, each once for each point of a
+grid of `size`. A step is a program and its rows, which the shader gets as its
+buffers 0, 1, 2 and so on. One of the rows can be a `Solid`, which the shader
+sends rays at. It doesn't wait for the card: see `done` and `wait`.
 """
-start!(gpu::Card, step::Program, size, rows::Vector, solid::Union{Solid,Nothing}=nothing) = with_pool() do
-  solid === nothing || (rows = Any[rows..., solid])
+start!(gpu::Card, size, steps::Vector) = with_pool() do
   work = msg(msg(gpu.queue, "commandBuffer"), "retain")
-  coder = msg(work, "computeCommandEncoder")
-  msg(coder, "setComputePipelineState:", step.pipeline)
-  for (i, r) in enumerate(rows)
-    if r isa Solid
-      ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Id, UInt), coder, sel("setAccelerationStructure:atBufferIndex:"), r.structure, i - 1)
-    else
-      ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Id, UInt, UInt), coder, sel("setBuffer:offset:atIndex:"), r.buffer, 0, i - 1)
+  for (step, rows) in steps
+    coder = msg(work, "computeCommandEncoder")
+    msg(coder, "setComputePipelineState:", step.pipeline)
+    for (i, r) in enumerate(rows)
+      if r isa Solid
+        ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Id, UInt), coder, sel("setAccelerationStructure:atBufferIndex:"), r.structure, i - 1)
+      else
+        ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Id, UInt, UInt), coder, sel("setBuffer:offset:atIndex:"), r.buffer, 0, i - 1)
+      end
     end
+    # The card works on squares of 8 by 8 points. The shader must leave alone a point past the grid's edge.
+    ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Grid, Grid), coder, sel("dispatchThreadgroups:threadsPerThreadgroup:"),
+          Grid(cld(size[1], 8), cld(size[2], 8), 1), Grid(8, 8, 1))
+    msg(coder, "endEncoding")
   end
-  # The card works on squares of 8 by 8 points. The shader must leave alone a point past the grid's edge.
-  ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Grid, Grid), coder, sel("dispatchThreadgroups:threadsPerThreadgroup:"),
-        Grid(cld(size[1], 8), cld(size[2], 8), 1), Grid(8, 8, 1))
-  msg(coder, "endEncoding")
   msg(work, "commit")
   Work(work)
 end
+
+"The same for one step, `step` with `rows`. `solid`, if there is one, is the buffer after the rows."
+start!(gpu::Card, step::Program, size, rows::Vector, solid::Union{Solid,Nothing}=nothing) =
+  start!(gpu, size, Any[(step, solid === nothing ? rows : Any[rows..., solid])])
 
 "True when the card has finished `w`. It throws if the card failed at it."
 done(w::Work) = begin
@@ -180,6 +185,10 @@ done(w::Work) = begin
   status == 5 && error("The card stopped its work: $(said(msg(w.buffer, "error")))")
   status == 4
 end
+
+"How many seconds the card worked on `w`, which it has finished. The time that the work waited for its turn doesn't count."
+took(w::Work) = ccall((:objc_msgSend, libobjc), Cdouble, (Id, Id), w.buffer, sel("GPUEndTime")) -
+                ccall((:objc_msgSend, libobjc), Cdouble, (Id, Id), w.buffer, sel("GPUStartTime"))
 
 "Wait for the card to finish `w`, then let go of it"
 Base.wait(w::Work) = begin
@@ -198,4 +207,4 @@ close!(p::Program) = (msg(p.pipeline, "release"); nothing)
 close!(s::Solid) = (msg(s.structure, "release"); close!(s.points))
 close!(c::Card) = (msg(c.queue, "release"); msg(c.device, "release"); nothing)
 
-export Card, Row, Program, Solid, Work, card, traces, name, program, row, numbers, clear!, triangles, start!, run!, done, close!
+export Card, Row, Program, Solid, Work, card, traces, name, program, row, numbers, clear!, triangles, start!, run!, done, took, close!

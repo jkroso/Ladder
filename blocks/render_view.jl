@@ -19,13 +19,21 @@
 # block's second button goes to it, and when the file changes, Ladder renders
 # the picture again.
 #
-# A drag on the picture turns the part. While it turns, Ladder renders quick
-# pictures of half the size, and when the mouse lets go, the block gets a line
-# like `view: -35°, 22°`, which says where the camera is: degrees round the
-# part from its front, and degrees up from level. Ladder then renders the whole
-# picture from there. A double click takes the line out, so the camera goes
-# back where it starts. A line `aspect: 16:9` gives the picture another shape:
-# 3:2 is its own.
+# A drag on the picture turns the part. While it turns, the picture follows
+# the camera: the card sends it straight to the window, with the few rays that
+# it can send in a frame's time, so it's a little grainy. When the mouse lets
+# go, the block gets a line like `view: -35°, 22°`, which says where the camera
+# is: degrees round the part from its front, and degrees up from level. Ladder
+# then renders the whole picture from there. A double click takes the line
+# out, so the camera goes back where it starts. A line `aspect: 16:9` gives
+# the picture another shape: 3:2 is its own.
+#
+# The button beside the block's top right corner turns motion mode on. The
+# picture then goes on following the camera when the mouse lets go, and Ladder
+# renders no whole picture between the drags. A camera that stands still gets
+# more rays in each frame, so the picture gets clean. The button turns motion
+# mode off again: the block gets its line `view:`, and Ladder renders the
+# whole picture.
 #
 # The design takes the page's numbers, as a design in a `view` block does: a
 # parameter of the design that has the name of a sum on the page gets the
@@ -39,7 +47,8 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove onkey onmouse
-@use "github.com/jkroso/UI.jl" padding background px Box Stack Column Row Text Image width height GrowType Alignment SemanticUI describe handled cursor redraw_in! window_of forget_image!
+@use "github.com/jkroso/UI.jl" padding background px Box Stack Column Row Text Image width height GrowType Alignment SemanticUI ConcreteRect describe draw handled cursor redraw_in! window_of forget_image!
+@use Skia
 @use "../cad/render" => Renders
 @use "../cad/design" => Models
 @use "../html" escape
@@ -54,7 +63,7 @@ export RENDER, RenderView, RenderShot, render_html, FIRST_VIEW
 
 const RENDER = "render"
 
-push!(BLOCK_ICONS, "camera")
+push!(BLOCK_ICONS, "camera", "camera-video")
 
 "Where the camera starts: degrees round the part from its front, to the left, and degrees up from level"
 const FIRST_VIEW = (-35.0, 22.0)
@@ -82,9 +91,18 @@ const TURN = 0.4
   job::Any = nothing                       # the picture that's asked for now, a `Renders.Job`, or nothing
   made::Any = nothing                      # the `Renders.Job` whose picture shows, or which says why none does
   asked::Any = nothing                     # what the last picture was asked for: see `wanted`
-  turning::Any = nothing                   # where a drag has turned the camera to, while it goes on, or nothing
-  look::Any = nothing                      # the quick picture that's rendered for the drag now, or nothing
-  quick::Any = nothing                     # the quick picture that shows, and the view that it's from, until the whole picture from there comes
+  turning::Any = nothing                   # where a drag has turned the camera to, until the block's line says so, or nothing
+  moving::Bool = false                     # motion mode is on: the picture follows the camera between the drags too
+  live::Any = nothing                      # the picture that follows the camera, a `Renders.Live`, while a drag or motion mode goes on
+  followed::Any = nothing                  # its last picture, a `Followed`, which shows until the whole picture from there comes
+end
+
+"A picture that followed the camera, as the window draws it"
+mutable struct Followed
+  image::Ptr{Cvoid}                        # Skia's image of it
+  size::Tuple{Int,Int}                     # its width and height in px
+  view::Tuple{Float64,Float64}             # where the camera was
+  rays::Int                                # how many rays each pixel had
 end
 
 "The picture of a `render` block, which a drag turns"
@@ -201,7 +219,7 @@ keep_up!(v::RenderView, e) = begin
     Renders.tick!(j)
     j.done && (v.job = nothing; made!(v, j, e))
   end
-  if v.job === nothing && v.turning === nothing
+  if v.job === nothing && v.turning === nothing && !v.moving
     want = wanted(v, e)
     if want === nothing
       # Until the page's numbers come, the block shows the picture that it showed last
@@ -212,8 +230,8 @@ keep_up!(v::RenderView, e) = begin
       v.job.done && (made!(v, v.job, e); v.job = nothing)
     end
   end
-  look_on!(v)
-  (v.job === nothing && v.look === nothing) || redraw_in!(v, 0.05)
+  follow!(v, e)
+  v.job === nothing || redraw_in!(v, 0.05)
   v
 end
 
@@ -242,7 +260,7 @@ made!(v::RenderView, j, e) = begin
   v.made = j
   if !isempty(j.out)
     Renders.remember!(e.buf.path, j)
-    forget_quick!(v)
+    forget_followed!(v)
     old === nothing || isempty(old.out) || old.out == j.out || try forget_image!(old.out) catch end
   elseif old !== nothing && !isempty(old.out)
     # The picture that showed stays, under the reason for the new one
@@ -254,49 +272,141 @@ made!(v::RenderView, j, e) = begin
   v
 end
 
-"While a drag turns the camera, ask for a quick picture from where it's turned to, one at a time"
-look_on!(v::RenderView) = begin
-  q = v.look
-  if q !== nothing
-    Renders.tick!(q)
-    q.done || return v
-    v.look = nothing
-    if !isempty(q.out)
-      forget_quick!(v)
-      v.quick = (q.out, q.view)
-      redraw_in!(v, 0)
-    end
+"""
+The glTF file of the bodies that `v` shows now, with the page's numbers, when
+Ladder has it. Else SolidCraft is asked for the bodies, and it's nothing
+until they come.
+"""
+followed_bodies(v::RenderView, e) = begin
+  want = wanted(v, e)
+  want === nothing && return nothing
+  model = Renders.model_path(want[1], want[3], want[6])
+  isfile(model) && (delete!(v.parts, :bodies); return model)
+  j = get(v.parts, :bodies, nothing)
+  if j === nothing || j.model != model
+    j === nothing || Renders.close!(j)
+    j = v.parts[:bodies] = Renders.bodies(v.target; bodies=want[3], changes=want[6])
   end
-  base = v.made
-  (v.turning === nothing || base === nothing || isempty(base.out) || v.job !== nothing) && return v
-  # Each view is asked for once, so one that can't be rendered isn't asked for again on each frame
-  get(v.parts, :looked, nothing) == v.turning && return v
-  v.parts[:looked] = v.turning
-  v.look = Renders.look(base, v.turning)
+  Renders.tick!(j)
+  j.done ? (isempty(j.problem) || (v.parts[:problem] = j.problem)) : redraw_in!(v, 0.05)
+  nothing
+end
+
+"""
+While a drag turns the camera of `v`, and in motion mode, keep a picture that
+follows the camera, and show each picture that the card makes of it. The
+window draws again at once while the card works, so the camera moves at the
+window's full speed.
+"""
+follow!(v::RenderView, e) = begin
+  l = v.live
+  if !(v.moving || v.turning !== nothing)
+    l === nothing || (Renders.close!(l); v.live = nothing)
+    return v
+  end
+  model = followed_bodies(v, e)
+  size = picture_size(v)
+  # The design or the page's numbers have changed, or the picture's shape has
+  if l !== nothing && model !== nothing && (l.model != model || l.size != size)
+    Renders.close!(l)
+    v.live = l = nothing
+  end
+  l === nothing && model !== nothing && (v.live = l = Renders.Live(model, size))
+  l === nothing && return v
+  view = something(v.turning, v.view)
+  Renders.step!(l, view) do pixels, size, rays
+    forget_followed!(v)
+    v.followed = Followed(image_of(pixels, size), size, l.view, rays)
+  end
+  isempty(l.problem) || (v.parts[:problem] = l.problem)
+  Renders.busy(l) && redraw_in!(v, 0)
   v
 end
 
-"Drop the quick picture that shows, and its file"
-forget_quick!(v::RenderView) = begin
-  q = v.quick
-  v.quick = nothing
-  q === nothing && return v
-  try forget_image!(q[1]) catch end
-  rm(q[1], force=true)
+"Skia's image of the pixels of a picture `size` px, as the ray tracer gives them to a window. It copies them."
+image_of(pixels, size) = begin
+  w, h = size
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(w), Int32(h)))
+  GC.@preserve info pixels begin
+    data = Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4w * h))
+    image = Skia.sk_image_new_raster_data(info, data, Csize_t(4w))
+    Skia.sk_data_unref(data)
+    image
+  end
+end
+
+"Drop the picture that followed the camera"
+forget_followed!(v::RenderView) = begin
+  f = v.followed
+  v.followed = nothing
+  f === nothing || f.image == C_NULL || Skia.sk_image_unref(f.image)
   v
 end
 
-"The PNG that `v` shows now, or nothing: the quick one while a drag turns it, else the whole one"
-shown_picture(v::RenderView) = v.quick !== nothing ? v.quick[1] : v.made === nothing || isempty(v.made.out) ? nothing : v.made.out
+"The PNG of the whole picture of `v`, or nothing"
+shown_picture(v::RenderView) = v.made === nothing || isempty(v.made.out) ? nothing : v.made.out
+
+"True when `v` has a picture to show: the whole one, or one that followed the camera"
+has_picture(v::RenderView) = v.followed !== nothing || shown_picture(v) !== nothing
 
 block_close!(v::RenderView) = begin
   v.job === nothing || Renders.close!(v.job)
-  v.look === nothing || Renders.close!(v.look)
-  v.job = v.look = v.asked = nothing
-  forget_quick!(v)
+  v.live === nothing || Renders.close!(v.live)
+  j = get(v.parts, :bodies, nothing)
+  j === nothing || Renders.close!(j)
+  v.job = v.live = v.asked = v.turning = nothing
+  v.moving = false
+  forget_followed!(v)
   empty!(v.parts)
   nothing
 end
+
+"""
+Turn the motion mode of `v` on or off. While it's on, the picture follows the
+camera, and Ladder renders no whole picture. When it goes off, the block's
+line `view:` gets where the camera is, and Ladder renders the whole picture
+from there.
+"""
+motion!(v::RenderView, on::Bool) = begin
+  v.moving == on && return v
+  v.moving = on
+  if on
+    # A whole picture that's on its way would be of where the camera was
+    v.job === nothing || Renders.close!(v.job)
+    v.job = v.asked = nothing
+  else
+    keep_view!(v)
+  end
+  redraw_in!(v, 0)
+  v
+end
+
+"""
+The camera of `v` stays where a drag turned it to: the block's line `view:`
+gets the place, and Ladder then renders the whole picture from there. When
+the line says that place already, Ladder shows the whole picture that it has.
+"""
+keep_view!(v::RenderView) = begin
+  view = v.turning
+  v.turning = nothing
+  if view === nothing || view_line(view) == view_line(v.view)
+    # The whole picture is asked for again. Ladder has it, unless the design has changed meanwhile.
+    v.followed === nothing || v.job !== nothing || (v.asked = nothing)
+    redraw_in!(v, 0)
+  else
+    set_view!(v, view_line(view) == view_line(FIRST_VIEW) ? nothing : view)
+  end
+  v
+end
+
+# The button beside the block's top right corner, under the two that every block of a file has
+corner_buttons(v::RenderView) = begin
+  (isempty(v.target) || !isfile(v.target)) && return ()
+  (corner_button!(v, :motion, (:motion,), icon="camera-video", on=v.moving,
+                  tip=v.moving ? "Render in full detail" : "Motion mode: turn the part at full speed"),)
+end
+
+act!(v::RenderView, action, w) = (motion!(v, !v.moving); handled)
 
 "A quiet line of words under the picture"
 render_note(words) = Box(width(grow=grow), padding(6px, 2px), Text(words, size=12px, family=SANS, color=colours.dim))
@@ -321,8 +431,8 @@ describe(v::RenderView) = begin
   wide = num(e.width)
   high = round(wide / v.aspect)
   path = shown_picture(v)
-  if path === nothing
-    words = v.made === nothing ? rendering_words(v) : v.made.problem
+  if !has_picture(v)
+    words = v.made !== nothing ? v.made.problem : haskey(v.parts, :problem) ? v.parts[:problem] : rendering_words(v)
     # The room is as big as the picture will be, so the page doesn't move when it comes
     still = v.made === nothing ? (height(px(high)),) : ()
     return Column(block_look()..., still..., justify=Alignment.Center, name="Render", block_note(words))
@@ -336,22 +446,36 @@ describe(v::RenderView) = begin
   content = Column(width(grow=grow), name="Render", Box(width(grow=grow), height(px(high)), shot), notes...)
   f = fillable(v, (:go, v.target), content, wide=:grow)
   # The first button shows the picture in the whole window
-  f.also = (:picture, path)
+  path === nothing || (f.also = (:picture, path))
   Box(width(grow=grow), Alignment.Start, f)
 end
 
+# A picture that followed the camera is drawn by `draw`, from the card's pixels. The whole picture is a PNG.
 describe(s::RenderShot) = begin
   v = s.of
   path = shown_picture(v)
-  path === nothing ? Box(width(grow=grow), height(grow=grow)) : Image(path, width(grow=grow), height(grow=grow))
+  v.followed !== nothing || path === nothing ? Box(width(grow=grow), height(grow=grow)) : Image(path, width(grow=grow), height(grow=grow))
+end
+
+draw(ctx, size, ui::ConcreteRect, s::RenderShot) = begin
+  f = s.of.followed
+  (f === nothing || f.image == C_NULL) && return nothing
+  x, y, wide, high = Float32(num(ui.left)), Float32(num(ui.top)), Float32(num(ui.width)), Float32(num(ui.height))
+  from = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(f.size[1]), Float32(f.size[2])))
+  to = Ref(Skia.sk_rect_t(x, y, x + wide, y + high))
+  sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0), Skia.SK_FILTER_MODE_LINEAR, Skia.SK_MIPMAP_MODE_NONE))
+  paint = Skia.sk_paint_new()
+  Skia.sk_canvas_draw_image_rect(ctx, f.image, from, to, sampling, paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+  Skia.sk_paint_delete(paint)
+  nothing
 end
 
 # The block is a card while it's selected: its picture, with square corners, or the frame of what it says
 pick_look(::RenderView, high) = :shadow
 own_card(s::RenderShot) = shown_picture(s.of) === nothing ? nothing : 0px
 
-"True when a drag can turn the part of `v`: it has a picture, so Ladder has its bodies"
-turns(v::RenderView) = v.made !== nothing && !isempty(v.made.out)
+"True when a drag can turn the part of `v`: it has a picture, or motion mode is on"
+turns(v::RenderView) = v.moving || has_picture(v)
 
 cursor(s::RenderShot) = turns(s.of) ? :hand : :arrow
 
@@ -363,7 +487,7 @@ onkey(s::RenderShot, ev::KeyPress{Keys.mouse_left}) = begin
     # Two clicks put the camera back where it starts
     s.clicked = 0.0
     s.grab = nothing
-    set_view!(v, nothing)
+    v.moving ? (v.turning = FIRST_VIEW; redraw_in!(v, 0)) : set_view!(v, nothing)
     return handled
   end
   s.clicked = now
@@ -375,11 +499,8 @@ end
 onkey(s::RenderShot, ::KeyRelease{Keys.mouse_left}) = begin
   s.grab = nothing
   v = s.of
-  if v.turning !== nothing
-    view = v.turning
-    v.turning = nothing
-    set_view!(v, view)
-  end
+  # In motion mode the camera stays where it is, and the picture goes on following it
+  v.moving || v.turning === nothing || keep_view!(v)
   nothing
 end
 

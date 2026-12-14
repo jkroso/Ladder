@@ -27,11 +27,21 @@ block(e, n) = e.nodes[(:block, K.RENDER, page, n)]
 "Draw frames of `D` until each of the blocks `vs` has its picture, or says why it has none"
 settle!(D, vs; limit=300) = begin
   t = time()
-  while any(v -> v.job !== nothing || v.look !== nothing || v.made === nothing, vs) && time() - t < limit
+  while any(v -> v.job !== nothing || v.made === nothing, vs) && time() - t < limit
     D.frames(1)
     sleep(0.02)
   end
   D.frames()
+end
+
+"Draw frames of `D` until `ready()` is true, for a minute at most"
+until(ready, D; limit=60) = begin
+  t = time()
+  while !ready() && time() - t < limit
+    D.frames(1)
+    sleep(0.005)
+  end
+  ready()
 end
 
 "How see-through the pixel at `(x, y)` of the PNG at `path` is, from 0 for clear to 255 for solid"
@@ -246,30 +256,86 @@ else
     j = Renders.start(design; changes=Dict("hole" => "9 mm"), size=(1600, 1067))
     @test j.done && j.out == whole.made.out
 
-    # A drag turns the part: quick pictures while it goes on, then the block's line says where the camera is
+    # A drag turns the part. The picture follows the camera while it goes on, straight from the card.
     D.press(r)
     x, y = K.num(r.left + r.width / 2), K.num(r.top + r.height / 2)
     D.at((x + 60, y + 20))
     @test whole.turning == (K.FIRST_VIEW[1] - 24, K.FIRST_VIEW[2] + 8)
-    t = time()
-    while whole.quick === nothing && time() - t < 60
-      D.frames(1); sleep(0.02)
-    end
-    @test whole.quick !== nothing && whole.quick[2] == whole.turning
-    quick = whole.quick[1]
-    @test image_source(quick).width == 800
+    @test until(() -> whole.followed !== nothing && whole.followed.view == whole.turning, D)
+    @test whole.live !== nothing && whole.live.model == whole.made.model
+    # It has the whole picture's pixels, and the few rays that the card sends in one frame
+    @test whole.followed.size == (1600, 1067) && 1 <= whole.followed.rays <= 64
+    @test whole.job === nothing && Renders.following()
+    D.shot("render_following")
+    # A camera that stands still gets more rays in each frame
+    had = whole.followed.rays
+    @test until(() -> whole.followed.rays > had + 8, D)
+    @test whole.followed.view == whole.turning
+    # The mouse lets go: the block's line says where the camera is, and Ladder renders the whole picture from there
     D.release()
     @test any(l -> l == "view: -59°, 30°", e.buf.lines)
-    @test whole.view == (-59.0, 30.0)
+    @test whole.view == (-59.0, 30.0) && whole.turning === nothing
+    D.frames(2)
+    # The picture that followed the camera shows until the whole one comes, and the card works no more for it
+    @test whole.live === nothing && (whole.followed !== nothing || whole.made.view == (-59.0, 30.0))
     settle!(D, [whole])
     @test isempty(whole.made.problem) && whole.made.view == (-59.0, 30.0)
-    # The quick picture went once the whole one came
-    @test whole.quick === nothing && !isfile(quick)
+    @test whole.followed === nothing
     D.shot("render_turned")
     # Two clicks put the camera back where it starts, and take the line out
     D.click(rect(whole.parts[:shot])); D.click(rect(whole.parts[:shot]))
     @test !any(l -> startswith(l, "view:"), e.buf.lines)
     @test whole.view == K.FIRST_VIEW
+    settle!(D, [whole])
+    @test whole.made.view == K.FIRST_VIEW && whole.followed === nothing
+
+    # Motion mode: the button beside the block's corner turns it on, and the picture then follows the camera all the time
+    button = only(K.corner_buttons(whole))
+    @test button.icon == "camera-video" && !button.on && startswith(button.tip, "Motion mode")
+    r = rect(whole.parts[:shot])
+    D.at((K.num(r.left) + 40, K.num(r.top) + 40)); D.frames()
+    column = K.corner_column(e)
+    @test column !== nothing && button in column[3]
+    D.click(rect(button))
+    @test whole.moving && whole.job === nothing
+    button = only(K.corner_buttons(whole))
+    @test button.on && button.tip == "Render in full detail"
+    @test until(() -> whole.followed !== nothing && whole.followed.view == K.FIRST_VIEW, D)
+    # A drag turns the part, and when the mouse lets go the camera stays there: no line, and no whole picture
+    x, y = K.num(r.left + r.width / 2), K.num(r.top + r.height / 2)
+    D.press(r)
+    D.at((x - 50, y - 10))
+    D.release()
+    there = (K.FIRST_VIEW[1] + 20, K.FIRST_VIEW[2] - 4)
+    @test whole.turning == there && whole.moving
+    @test !any(l -> startswith(l, "view:"), e.buf.lines)
+    @test until(() -> whole.followed.view == there, D)
+    @test whole.job === nothing && whole.live !== nothing
+    # The camera stands still, so the picture gets as many rays as a whole one, and then the card rests
+    @test until(() -> whole.followed.rays == Renders.RAYS && !Renders.busy(whole.live), D; limit=120)
+    D.shot("render_motion")
+    # A second drag goes on from there
+    D.press(r)
+    D.at((x - 25, y))
+    D.release()
+    @test whole.turning == (there[1] + 10, there[2])
+    # The button turns motion mode off: the block's line gets where the camera is, and Ladder renders the whole picture
+    D.at((K.num(r.left) + 40, K.num(r.top) + 40)); D.frames()
+    D.click(rect(only(K.corner_buttons(whole))))
+    @test !whole.moving && whole.turning === nothing
+    @test any(l -> l == "view: -5°, 18°", e.buf.lines) && whole.view == (-5.0, 18.0)
+    settle!(D, [whole])
+    @test isempty(whole.made.problem) && whole.made.view == (-5.0, 18.0) && whole.made.samples == Renders.RAYS
+    @test whole.live === nothing && whole.followed === nothing
+    # Motion mode that's turned off with the camera where the line says changes no line, and shows the whole picture again
+    lines = copy(e.buf.lines)
+    RV.motion!(whole, true)
+    @test until(() -> whole.followed !== nothing, D)
+    RV.motion!(whole, false)
+    settle!(D, [whole])
+    @test e.buf.lines == lines && whole.followed === nothing && whole.made.view == (-5.0, 18.0)
+    # The card keeps the bodies of no picture that's made no more
+    @test isempty(Renders.HELD)
 
     foreach(K.block_close!, [whole, wrong])
     @test isempty(Engines.RUNNING)

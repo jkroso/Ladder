@@ -2,7 +2,7 @@
 # No window opens. Run with `julia -O0 --project=. test/trace_test.jl`.
 
 @use Test: @test, @testset, @test_throws
-@use "../cad/trace" Part Shot more! advance! settle! pixels save close! camera
+@use "../cad/trace" Part Shot more! advance! ready! aim! picture settle! pixels save close! camera
 @use "../cad/metal" card program
 @use "github.com/jkroso/UI.jl/Interface/Semantic/GLTF" Model Material Paint model
 @use LinearAlgebra: dot
@@ -98,6 +98,49 @@ at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff)
     @test s.rays == 64
     @test pixels(s) != first_look       # more rays change the picture a little
     close!(s)
+  end
+
+  @testset "a picture that follows the camera" begin
+    # A block that's red but for one green side, to tell where the camera is
+    both = Part(blocks(((-0.05, -0.05, 0.0), (0.05, 0.05, 0.1), stuff((0.8f0, 0.05f0, 0.04f0))),
+                       ((0.05, -0.05, 0.0), (0.051, 0.05, 0.1), stuff((0.05f0, 0.7f0, 0.05f0)))))
+    s = Shot(both; view=(0.0, 10.0), size=(w, h))
+    # The card makes the picture after the rays, in the same piece of work, so nothing waits for it
+    @test advance!(s, 64; each=8, show=true)
+    while !ready!(s) sleep(0.001) end
+    @test s.rays == 8 && s.last == 8 && 0 < s.spent < 1
+    front = copy(picture(s))
+    @test at(front, w, w ÷ 2, h ÷ 2)[4] == 255 && at(front, w, w ÷ 2, h ÷ 2)[1] > 2at(front, w, w ÷ 2, h ÷ 2)[2]
+    # It's the picture that `pixels` gives, with each colour multiplied by how solid its pixel is
+    whole = pixels(s)
+    @test all(i -> front[i] >> 24 == whole[i] >> 24, eachindex(front))
+    @test all(i -> front[i] == whole[i], (i for i in eachindex(front) if front[i] >> 24 == 255))
+    shadow = findfirst(p -> 60 < p >> 24 < 200 && p & 0xffffff == 0, whole)
+    @test shadow !== nothing && front[shadow] == whole[shadow]
+    edge = findfirst(i -> 40 < whole[i] >> 24 < 215 && whole[i] & 0xff > 60, eachindex(whole))
+    @test edge !== nothing && front[edge] & 0xff < whole[edge] & 0xff
+    # The camera turns to the green side, and the picture starts again there: the red of the old one is gone
+    @test aim!(s, (90.0, 10.0)) === s && s.rays == 0
+    advance!(s, 64; each=8, show=true)
+    while !ready!(s) sleep(0.001) end
+    @test s.rays == 8
+    side = copy(picture(s))
+    r, g, b, solid = at(side, w, w ÷ 2, h ÷ 2)
+    @test solid == 255 && g > 2r
+    # A picture from the same place with other random numbers has other grain, and is the same picture
+    aim!(s, (90.0, 10.0); salt=7)
+    advance!(s, 64; each=8, show=true)
+    while !ready!(s) sleep(0.001) end
+    other = copy(picture(s))
+    @test other != side
+    @test abs(at(other, w, w ÷ 2, h ÷ 2)[2] - g) < 40
+    # With no other random numbers, it's the picture that a new one from there is
+    fresh = Shot(both; view=(90.0, 10.0), size=(w, h))
+    more!(fresh, 8)
+    aim!(s, (90.0, 10.0))
+    more!(s, 8)
+    @test pixels(s) == pixels(fresh)
+    close!(s); close!(fresh); close!(both)
   end
 
   @testset "more rays make a cleaner picture" begin
