@@ -3003,7 +3003,7 @@ page stays where it is on the screen, as far as the screen allows. A window
 that fills a screen of its own stays as it is.
 """
 widen_for_agent!(e, w, side_was) = begin
-  (w === nothing || e.full_screen) && return nothing
+  (w === nothing || e.full_screen || (isempty(w.glfw) && w.screen.monitor.handle == C_NULL)) && return nothing
   wide, tall = w.size
   x, y = w.position
   screen = w.screen
