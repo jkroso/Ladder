@@ -1533,7 +1533,7 @@ ontype(e::Editor, ev::Typed) = begin
   (caretless(e.buf) || readonly(e.buf)) && return nothing
   # Nor does a character change a part that the caret is on as a whole, like a diagram
   picked(e.buf) === nothing || return nothing
-  # In code, a bracket or a quote comes with the one that closes it
+  # In code, a bracket or a quote comes with the one that closes it. Anywhere, it goes round the text that's selected.
   each_selection!(() -> pair!(e, c) || type!(e, string(c), typing=true), e)
   # A list of names shows only just after a character is typed: see `offered`
   typed_here!(e)

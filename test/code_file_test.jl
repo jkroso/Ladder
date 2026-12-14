@@ -224,6 +224,30 @@ end
   K.focus(e)
 end
 
+@testset "a bracket or a quote goes round the text that's selected in a page's words" begin
+  words = joinpath(dir, "words.md")
+  write(words, "# Words\n\nThe parts cost !`total = 2 + 3 * 4` each.\n")
+  K.open!(e, words); frames()
+  K.focus(e)
+  b = e.buf
+  # In a sum among the words
+  sum = findfirst("2 + 3", b.lines[3])
+  b.anchor, b.caret = (3, first(sum) - 1), (3, last(sum)); frames()
+  typed("(")
+  @test b.lines[3] == "The parts cost !`total = (2 + 3) * 4` each."
+  @test (b.anchor, b.caret) == ((3, first(sum)), (3, last(sum) + 1))   # the text stays selected
+  # In the words, with the caret at the start of what's selected
+  b.anchor, b.caret = (3, 9), (3, 4); frames()
+  typed("\"")
+  @test b.lines[3] == "The \"parts\" cost !`total = (2 + 3) * 4` each." && (b.anchor, b.caret) == ((3, 10), (3, 5))
+  # With nothing selected, a bracket in the words comes alone
+  caret!(3, length(b.lines[3]))
+  typed(" (")
+  @test b.lines[3] == "The \"parts\" cost !`total = (2 + 3) * 4` each. ("
+  K.open!(e, file); frames()
+  K.focus(e)
+end
+
 @testset "the two brackets that the caret is between glow" begin
   b = e.buf
   kept = copy(b.lines)

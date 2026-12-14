@@ -73,7 +73,7 @@ paint(area)
 Type `(`, `[`, `{` or `"` in code, and the one that closes it comes too. The caret stays between the two. This is so in every code block and in a file of code.
 
 - Type the closing bracket where it already is, and the caret goes over it. So `f(x)` typed one key after another is `f(x)`.
-- Select some text and type a bracket or a quote. The pair goes round the text.
+- Select some text and type a bracket or a quote. The pair goes round the text. This also works in a page's words and in a sum among them.
 - Press ⌫ between the two of a pair that has nothing in it, and both go.
 - Before a word, a bracket comes alone. A quote that ends a string comes alone too.
 - Type `"` three times for the six quotes of a string of several lines.

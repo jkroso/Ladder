@@ -404,7 +404,8 @@ backstep(b::Buffer, ::Type{Table}, n=0) = beside(b, b.caret, -1)
 #   - A closing bracket or a quote that you type where the same one already is
 #     goes over that one. So `f(x)` typed one key after another is `f(x)`.
 #   - With text selected, a bracket or a quote goes round the text, and the
-#     text stays selected.
+#     text stays selected. This is so anywhere on a page, in its words and in
+#     a sum among them too, and not only in code.
 #   - A quote that's typed in a string ends the string, and comes alone. A ' after
 #     a name is Julia's transpose, or the ' of a word like "don't", and comes alone too.
 #   - A third quote after two makes the six quotes of a string of several lines.
@@ -430,14 +431,14 @@ end
 
 """
 Type the character `c` at the caret, as code does: a bracket or a quote comes
-with the one that closes it. It returns false, and types nothing, where `c` is
-typed as any other character is.
+with the one that closes it. With text selected, anywhere on the page, the two
+go round it. It returns false, and types nothing, where `c` is typed as any
+other character is.
 """
 pair!(e, c::Char) = begin
   b = e.buf
   picked(b) === nothing || return false
   lo, hi = minmax(b.caret, b.anchor)
-  all(i -> typed_code(b, i), lo[1]:hi[1]) || return false
   close = get(PAIRS, c, nothing)
   if lo != hi
     # A bracket or a quote goes round the text that's selected, and the text stays selected
@@ -449,6 +450,7 @@ pair!(e, c::Char) = begin
     touch!(e)
     return true
   end
+  typed_code(b, lo[1]) || return false
   i, col = lo
   before, after = head(b.lines[i], col), rest(b.lines[i], col)
   next = isempty(after) ? nothing : first(after)
