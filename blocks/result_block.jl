@@ -325,6 +325,8 @@ forget_followers!(v::ResultBlock) = begin
     key = (:inline, e.buf.path, code, n)
     get(e.nodes, key, nothing) isa Union{Tuple,Shown} && delete!(e.nodes, key)
   end
+  # In a window, the sums are steps of the page's run, which takes back what it was working out for them
+  isempty(sums) || rerun_sums!(e, sums)
   v
 end
 

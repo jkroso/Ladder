@@ -8,7 +8,7 @@
 #     go_folder!(e, "/Users/sam")    # list that folder in the sidebar
 #     open_folder!(e, "/Users/sam")  # show it in the page
 
-export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, page_busy, settle_page!,
+export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, page_busy, settle_page!,
        editor, page_object, object, list_files!, go_folder!, open_folder!, show_path!, free_path,
        folder_kind, page_top, file_act!, several_act!, show_in_finder, above_page, under_bar, page_crumb,
        bar_corner, touch!, show_line!, page_day, save_settings!, rerun!, page_room, page_tables,
@@ -459,6 +459,9 @@ sheet_waits(e, n::Int) = false
 
 "Run again each step of the page of `e` under line `line`, as after code on the lines over it ran"
 rerun_below!(e, line::Int) = nothing
+
+"Run again the sums `sums` of the page of `e`, each as `(code, n)`, and each step under the first of them, as after code that gave a name that they use ran"
+rerun_sums!(e, sums) = nothing
 
 "True while the page of `e` still has steps to run"
 page_busy(e) = false

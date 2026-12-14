@@ -605,6 +605,22 @@ rerun_below!(e::Editor, line::Int) = begin
   nothing
 end
 
+# A `result` block's code gives names that sums under it use, and it runs as the
+# window lays the block out, not as a step of the run. When it has run, the sums
+# that use its names run again. What the run still works on from the first of
+# them is dropped: a sum that went wrong for want of such a name, as it does when
+# it runs before the block, would come back with that and show it.
+rerun_sums!(e::Editor, sums) = begin
+  page_runs(e) || return
+  run = page_run(e)
+  for (code, n) in sums
+    i = get(run.index, (String(code), n), 0)
+    i > 0 && (run.dirty = min(run.dirty, i))
+  end
+  redraw_in!(e, 0)
+  nothing
+end
+
 settle_page!(e::Editor; timeout::Real=20) = begin
   page_runs(e) || return true
   limit = time() + timeout

@@ -250,6 +250,29 @@ eval_rows_dict(rows) = begin
   values
 end
 
+"""
+The names, as `ident` gives them, that the code `c` of a sum, a row or a block
+uses. A field name isn't one: `bom` in `x.bom`, in `(bom = rows,)` or in
+`f(bom = rows)` is no value of the page. A circuit's value has a field `bom`,
+and a page that makes its own `bom` from it must still get the circuit's value.
+Code that Julia can't read, like a row that uses `Living width`, gives nothing:
+its words are found in its text instead.
+"""
+code_uses(c::AbstractString) = begin
+  ex = try Meta.parse(c) catch; return nothing end
+  ex isa Expr && ex.head in (:error, :incomplete) && return nothing
+  used = Set{String}()
+  key(a) = a isa Expr && a.head in (:(=), :kw) && a.args[1] isa Symbol
+  walk(x) =
+    x isa Symbol ? (id = ident(String(x)); isempty(id) || push!(used, id)) :
+    !(x isa Expr) ? nothing :
+    x.head === :kw ? walk(x.args[2]) :
+    x.head in (:tuple, :parameters) ? foreach(a -> key(a) ? walk(a.args[2]) : walk(a), x.args) :
+    foreach(walk, x.args)
+  walk(ex)
+  used
+end
+
 "Names in `codes` that are in `apart` or transitively reference any name in `apart`, content-keyed by `codes`."
 page_tied(e, codes, apart::Set{String}) = begin
   isempty(apart) && return Set{String}()
@@ -257,14 +280,16 @@ page_tied(e, codes, apart::Set{String}) = begin
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == codes && return hit[2]::Set{String}
   tied = copy(apart)
+  uses = Dict{String,Any}(c => code_uses(c) for (_, c) in codes)
   grew = true
   while grew
     grew = false
     for (n, c) in codes
       id = ident(n)
       (isempty(id) || id in tied) && continue
-      words = ident(c)
-      any(t -> has_ident_part(words, t), tied) || continue
+      used = uses[c]
+      words = used === nothing ? ident(c) : ""
+      any(t -> used === nothing ? has_ident_part(words, t) : t in used, tied) || continue
       push!(tied, id)
       grew = true
     end
