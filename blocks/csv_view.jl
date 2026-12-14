@@ -66,7 +66,7 @@
 
 export FILE_ROWS, FILE_BYTES, HEAD_H, CELL_PAD, SHEET_LINE, SHEET_ROUND, SHEET_ABOVE, WIDEST_CELL,
        FEW_VALUES, SHEET_MENU_W, SHEET_KEY, DASH_W, FileSheet, cell_face, file_sheet, KIND_ROWS,
-       spread!, ranged, worth, typed_worth, values_of, in_order, sheet_rows!, sought, sought_key, sheet_top, shown_cell,
+       spread!, ranged, worth, typed_worth, values_of, in_order, sheet_rows!, shown_rows, sought, sought_key, sheet_top, shown_cell,
        row_total, rows_note, show_rows!, cell_end, row_lit, peek_link!, leave_row!, fixed_cell, row_menu, hover_cell!,
        sheet_part!, current_sheet!, sheet_of, database_sheet!, database_things, DB_CHOSEN, chosen_table, new_row, blank_row, SheetFrame,
        TOOL_H, TABLE_TOP, FOOT_H, respread!, shown_columns, seeking, on_new_row, on_gutter, SearchField, hide_column!,
@@ -139,6 +139,8 @@ mutable struct FileSheet
   stick::px                        # how far down the table the toolbar and the headings are, which stay at the top of the window
   foot::px                         # how far down the table the row of totals is, which stays at the foot of the window
   finder::Any                      # the search field of the toolbar
+  place::Any                       # how far the top of the table is under the top of its page, for a table in a part of a page once it's drawn, or nothing: see `sheet_top`
+  most::Int                        # the most rows that show. A table in a part of a page shows its first rows until you ask for the rest.
 end
 
 # The look of a table of rows: a CSV file's table, and the table of a filter or
@@ -211,8 +213,10 @@ sheet_of(t::Csvs.Table, at, old; places=UnitRange{Int}[], mark=',') = begin
                 Dict{Int,Any}(), 0, nothing, nothing, Dict{Any,Any}(), 0px, Dict{Tuple{Int,Int},Tuple{px,String}}(),
                 Csvs.kinds(sample), Csvs.dayfirsts(sample), Dict{Int,Tuple{String,String}}(), nothing, places, mark, nothing, nothing,
                 rightward(rows), old isa FileSheet ? old.above : 0px, Dict{Int,String}(), nothing, nothing, nothing,
-                "", Set{Int}(), Dict{Int,px}(), nothing, Dict{Int,Symbol}(), nothing, nothing, nothing, 0px, 0px, 0px, nothing)
+                "", Set{Int}(), Dict{Int,px}(), nothing, Dict{Int,Symbol}(), nothing, nothing, nothing, 0px, 0px, 0px, nothing,
+                nothing, typemax(Int))
   if old isa FileSheet
+    s.place, s.most = old.place, old.most
     # The fields of the menus and of a cell are kept, and so is the cell that's being changed, with what's typed in a new row
     s.field, s.upto, s.input, s.editing, s.draft, s.marked = old.field, old.upto, old.input, old.editing, old.draft, old.marked
     # So are the search, the cells that are selected, and where the parts of the table were, for a click before the next frame
@@ -410,9 +414,19 @@ sheet_rows!(e, s::FileSheet, rows::AbstractVector) = begin
   keep
 end
 
-"How far the top of the table of a CSV file is under the top of the page, or of the table `s`, which can have room over it"
+"""
+How far the top of the table of a CSV file is under the top of the page, or of
+the table `s`. A file's table can have room over it. A table in a part of a
+page is where it was last drawn.
+"""
 sheet_top() = SHEET_ABOVE + LIVE_GAP + SHEET_LINE
-sheet_top(s::FileSheet) = sheet_top() + s.above
+sheet_top(s::FileSheet) = s.place === nothing ? sheet_top() + s.above : s.place::px
+
+"""
+The rows of `s` that show, in the order that they show in: those that
+`sheet_rows!` found, up to the most that the table shows
+"""
+shown_rows(s::FileSheet) = (found = s.found; s.most < length(found) ? view(found, 1:s.most) : found)
 
 "The text of row `r`, column `c` of `s`, as it shows in a column that's `room` wide: on one line, and cut short with an … when it's too long"
 shown_cell(s::FileSheet, r, c, room, face=cell_face(r == 1)) = begin
@@ -1020,7 +1034,8 @@ show_cell!(v, r, c) = begin
   left = sum(s.widths[1:c-1], init=0px)
   s.across = max(0px, min(left, max(s.across, left + s.widths[c] - s.wide)))
   r == 1 && return v
-  k = something(findfirst(==(r), s.found), length(s.found) + 1)
+  found = shown_rows(s)
+  k = something(findfirst(==(r), found), length(found) + 1)
   top = sheet_top(s) + TABLE_TOP + ROW_H * (k - 1)   # from the top of the page
   _, h = window_size(e)
   # The row shows under the toolbar and the headings, which stay at the top of the window, and over the row of totals at its foot
@@ -1052,8 +1067,9 @@ row_at(v, y) = begin
   dy = y - f.rect[2] - SHEET_LINE
   (dy < s.stick + TABLE_TOP || dy >= s.foot) && return nothing
   k = floor(Int, (dy - TABLE_TOP) / ROW_H) + 1
-  n = length(s.found)
-  1 <= k <= n ? s.found[k] : k == n + 1 && blank_row(v, s) ? length(s.table.rows) + 1 : nothing
+  found = shown_rows(s)
+  n = length(found)
+  1 <= k <= n ? found[k] : k == n + 1 && blank_row(v, s) ? length(s.table.rows) + 1 : nothing
 end
 
 "The column of the table of `v` at `x` in the window, or nothing. It's nothing over the row numbers, and past the last column."
@@ -1093,7 +1109,8 @@ past the headings, and after a new row that was left empty.
 """
 next_cell(v, r, c, way) = begin
   s = v.table::FileSheet
-  found = sheet_rows!(editor(v), s)
+  sheet_rows!(editor(v), s)
+  found = shown_rows(s)
   cols = shown_columns(s)
   isempty(cols) && return nothing
   i = something(findfirst(>=(c), cols), length(cols))

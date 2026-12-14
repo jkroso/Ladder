@@ -63,7 +63,8 @@
 export sheet_view, cell_layer, SheetTools, GridButton, SheetColumns, ColumnTick, SheetTotal, SheetEdge, GUTTER_PAD, HEAD_EDGE_W,
        LEAST_COLUMN, SEARCH_W, TOTAL_WORDS, gutter_width, pick_cells, pick_rows, place_in, pick_said, total_kind, total_choices,
        total_text, total_figure, grid_key!, grid_typed!, move_pick!, pick_all!, copy_cells!, cut_cells!, paste_cells!, clear_cells!,
-       fill_down!, put_cells!, delete_rows!, reset_view!, changed_view, show_or_hide!, pasted_block, columns_open, rows_menu
+       fill_down!, put_cells!, delete_rows!, reset_view!, changed_view, show_or_hide!, pasted_block, columns_open, rows_menu,
+       grid_window, cell_shows, framed!, in_part, PickedGrid, took_keys!, page_grid
 
 const GUTTER_PAD = 10px    # on each side of a row's number
 const HEAD_EDGE_W = 8px         # how wide the edge of a heading that a drag moves is
@@ -95,7 +96,8 @@ sheet_view(v, e, note) = begin
   end
   # And what the search field holds is what the rows must have
   s.finder isa SearchField && (s.search = String(strip(cell_text(s.finder))))
-  found = sheet_rows!(e, s)
+  sheet_rows!(e, s)
+  found = shown_rows(s)
   held = s.table.rows
   n, total = length(found), row_total(held)
   note(rows_note(s, held, n))
@@ -106,12 +108,11 @@ sheet_view(v, e, note) = begin
   used = sum(s.widths, init=0px)
   room = max(used, wide)   # the rows go on past the last column, to the line round the table
   s.across = clamp(s.across, 0px, max(0px, used - wide))
-  _, h = window_size(e)
   # A new row that's being written shows after the others, and so does an empty row under headings with no rows
   shown = n + (blank_row(v, s) ? 1 : 0)
-  into = e.scroll.offset - sheet_top(s)   # how far the top of the window is past the top of the table
+  into, seen = grid_window(v, e, s)
   lo = clamp(floor(Int, (into - TABLE_TOP) / ROW_H) - 4, 0, shown)
-  hi = min(shown, lo + ceil(Int, h / ROW_H) + 8)
+  hi = min(shown, lo + ceil(Int, (seen + TOPBAR_H) / ROW_H) + 8)
   show_rows!(held, @view found[lo+1:min(hi, n)])
   plain = cell_face()
   line = border(TABLE_LINE, :solid, colours.line)
@@ -123,7 +124,7 @@ sheet_view(v, e, note) = begin
   cell(r, c, w) = (after = cell_end(v, held, r, c);
     Row(fixed(w), height(ROW_H), padding(CELL_PAD, 0px), Alignment.Center, clip=true,
         (get(s.right, c, false) ? (Box(width(grow=grow)),) : ())...,
-        Box(cell_label(r <= length(held) ? shown_cell(s, r, c, w - 2CELL_PAD - (isempty(after) ? 0px : 20px), plain) : get(s.draft, c, ""), plain)),
+        Box(r <= length(held) ? cell_shows(v, s, r, c, w - 2CELL_PAD - (isempty(after) ? 0px : 20px), plain) : cell_label(get(s.draft, c, ""), plain)),
         after...))
   row_of(k) = k <= n ? found[k] : length(held) + 1
   row(k) = (r = row_of(k);
@@ -144,7 +145,6 @@ sheet_view(v, e, note) = begin
   # The toolbar and the headings are over the rows, and move down with the window until the rows end. The row of
   # totals is under the rows, and stays at the foot of the window while there are rows under it.
   stick = clamp(into, 0px, ROW_H * max(shown - 1, 0))
-  seen = h - TOPBAR_H   # how much of the page the window shows
   s.stick = stick
   s.foot = feet == 0px ? TABLE_TOP + body + 1000ROW_H : max(min(TABLE_TOP + body, into + seen - FOOT_H), stick + TABLE_TOP)
   shows = [c for c in eachindex(s.widths) if s.widths[c] > 0px]
@@ -173,6 +173,23 @@ sheet_view(v, e, note) = begin
   peek_link!(v, held)
   frame
 end
+
+"""
+How far the top of the window is past the top of the table `s` that `v` shows,
+and how much of the page the window shows under the top bar. The toolbar and
+the headings stay at the top of what the window shows, and the row of totals at
+its foot, and only the rows near it are made.
+"""
+grid_window(v, e, s::FileSheet) = (e.scroll.offset - sheet_top(s), window_size(e)[2] - TOPBAR_H)
+
+"What shows the cell in row `r`, column `c` of the table `s` that `v` shows, in the room `room` and the face `face`: its text on one line, cut short with an … when it's too long"
+cell_shows(v, s::FileSheet, r, c, room, face) = cell_label(shown_cell(s, r, c, room, face), face)
+
+"Note where the frame `f` round the table of `v` was drawn, for a table that moves with its page"
+framed!(v, f) = nothing
+
+"True when the table of `v` takes the selected cells' keys from the page: a table in a part of a page, which has cells selected"
+in_part(v) = false
 
 "True when the table `s` has a row of totals: its rows are in memory. A database's big table reads only the rows that show."
 foot_shows(s::FileSheet) = !(s.table.rows isa Databases.Fetched)
@@ -205,7 +222,7 @@ selection's cells don't show.
 pick_cells(s::FileSheet) = begin
   p = s.pick
   (p === nothing || isempty(s.widths)) && return nothing
-  found = s.found
+  found = shown_rows(s)
   (ra, ca), (rb, cb) = p
   ka, kb = place_in(s, found, ra), place_in(s, found, rb)
   (ka === nothing || kb === nothing) && return nothing
@@ -648,6 +665,7 @@ cursor(::SheetFrame) = :arrow
 # round corners. The line goes round on top of that.
 draw(ctx, size, ui::ConcreteRect, f::SheetFrame) = begin
   f.rect = (ui.left, ui.top, ui.width, ui.height)
+  framed!(f.of, f)
   x, y, w, h, r = num(ui.left), num(ui.top), num(ui.width), num(ui.height), num(SHEET_ROUND)
   shape = Skia.sk_path_new()
   rect = Ref(Skia.sk_rect_t(Float32(x), Float32(y), Float32(x + w), Float32(y + h)))
@@ -700,6 +718,7 @@ onkey(f::SheetFrame, ev::KeyPress{Keys.mouse_left}) = begin
     s.pick = shift ? (s.pick[1], (r, c)) : ((r, c), (r, c))
     f.dragging = :cells
   end
+  in_part(v) && took_keys!(v)
   focus(editor(v))
   handled
 end
@@ -756,6 +775,47 @@ end
 
 # --- the keys ------------------------------------------------------------------------------------------
 
+# A table in a part of a page, like the table that a `result` block's code
+# gives, takes the keys while it has cells selected, as a table that fills the
+# window does: the arrows, Tab, Esc, ⌘A and ⌘C. A key that would change the
+# page's text, like a character, Return or Delete, does nothing then. A click
+# in the page's text, which moves its caret, gives the keys back to the page,
+# and so does Esc once nothing is selected.
+
+"The table in a part of a page whose cells were selected last, and where the page's caret was after the click"
+@def mutable struct PickedGrid
+  grid::Any = nothing
+  caret::Any = nothing
+end
+
+"""
+Note that the table of `v`, in a part of a page, takes the keys. The click goes
+on to select the part that the table is in, which puts the page's caret on it,
+so where the caret is is noted when it's next asked for.
+"""
+took_keys!(v) = begin
+  p = state_of(editor(v), PickedGrid)
+  p.grid, p.caret = v, nothing
+  v
+end
+
+"""
+The table in a part of the page of `e` that has cells selected, which takes the
+keys, or nothing. Once the page's caret has moved, no cell of it is selected.
+"""
+page_grid(e) = begin
+  p = state_of(e, PickedGrid)
+  v = p.grid
+  v === nothing && return nothing
+  s = v.table
+  b = e.buf
+  p.caret === nothing && (p.caret = (b.caret, b.anchor))
+  (s isa FileSheet && s.pick !== nothing && p.caret == (b.caret, b.anchor)) && return v
+  s isa FileSheet && (s.pick = nothing)
+  p.grid = nothing
+  nothing
+end
+
 """
 What the key `K`, which runs `command`, does to the table of `v` that fills
 the window of `e` while the page has the keyboard: `handled`, or nothing for a
@@ -787,6 +847,8 @@ grid_key!(v, e, K, w, command) = begin
   command == :cut && edits && return cut_cells!(v, w)
   # In the app the copy is the Mac's, and a window that isn't on the screen, as in a test, keeps its own
   command == :paste && edits && return paste_cells!(v, Sys.isapple() && !isempty(w.glfw) ? Pasteboard.text() : clipboard(w))
+  # A key that would change the text of the page that a table is part of does nothing while the table has cells selected
+  in_part(v) && (command in (:cut, :paste) || (plain && K in (Keys.enter, Keys.backspace, Keys.delete))) && return handled
   nothing
 end
 
@@ -798,7 +860,9 @@ or nothing when the table doesn't take it.
 """
 grid_typed!(v, e, ev) = begin
   s = v.table
-  (s isa FileSheet && s.pick !== nothing && s.editing === nothing && ev.window.focus === e && e.popup == :none && sheet_edits(v)) || return nothing
+  (s isa FileSheet && s.pick !== nothing && s.editing === nothing && ev.window.focus === e && e.popup == :none) || return nothing
+  # A character typed while a table in a part of a page has cells selected doesn't go in the page's text
+  sheet_edits(v) || return in_part(v) ? handled : nothing
   r, c = s.pick[2]
   (c in s.hidden || r == 1) && return nothing
   edit_cell!(v, r, c)
@@ -821,7 +885,7 @@ selection leaves it.
 move_pick!(v, way; far=false, grow=false) = begin
   s = v.table::FileSheet
   anchor, (r, c) = s.pick
-  found = s.found
+  found = shown_rows(s)
   cols = shown_columns(s)
   (isempty(cols) || (isempty(found) && r <= length(s.table.rows))) && return handled
   c in cols || (c = cols[1])
@@ -870,7 +934,7 @@ end
 "Select every cell of the table of `v` that shows"
 pick_all!(v) = begin
   s = v.table::FileSheet
-  found, cols = s.found, shown_columns(s)
+  found, cols = shown_rows(s), shown_columns(s)
   (isempty(found) || isempty(cols)) && return handled
   s.pick = ((found[1], cols[1]), (found[end], cols[end]))
   handled

@@ -531,7 +531,7 @@ result_html(e, v::ResultBlock) = begin
   if v.ready && isempty(v.fault)
     shown = v.node isa Shown ? v.node.value : nothing
     if shown isa ValueTable
-      t = shown.table
+      t = shown.values
       return data_table("Table", "", t.rows; numbers=t.numbers,
                         after=t.more ? "\n<p><em>The table has more rows than these.</em></p>" : "")
     elseif v.node !== nothing

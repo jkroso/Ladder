@@ -769,6 +769,16 @@ Code that comes to a `World` shows a whole 3D scene, with a sun that casts shado
 
 Code in a `result` block can give the page names too, like `site = town()`. A sum that uses such a name runs again each time the code runs.
 
+Code that comes to a table shows it as a CSV file shows when you open it. A table is any value that Tables.jl knows, like a DataFrame, a list of named tuples or a named tuple of columns:
+
+```result
+[(item = "Paint", litres = 4, each = 12.5, stocked = true),
+ (item = "Primer", litres = 2, each = 9.75, stocked = false),
+ (item = "Brushes", litres = missing, each = 6.0, stocked = true)]
+```
+
+It has the same search field, headings, row numbers, row of totals and cells to select as a CSV file's table. Click a heading to sort the rows or to show only some of them. Click a cell, and the arrow keys move it, ⌘C copies the cells, and Esc gives the keys back to the page. The table only shows what the code gives, so you can't type in it. Each column has the kind of its values' type, so a column of strings is text even when they're digits. A cell shows its value as Julia has it: `true` and `false` are tick boxes, a colour is a swatch, and `missing` is a faint word. The page shows the first 30 rows, and a click on the line under the table shows the rest. The totals count every row that the search and the headings keep, and not only the first 30.
+
 ## A video that code makes
 
 Code can make a video. A `result` block that comes to a Video shows a player, and Ladder draws each frame as the video plays, so you never wait for a render. Give `Video` a width, a height and a length, and a function that gives what shows at a time:

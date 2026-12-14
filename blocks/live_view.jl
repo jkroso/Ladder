@@ -11,8 +11,9 @@
 # Column and px, a file path as fs"notes.md" and a colour as colorant"tomato".
 #
 # A value that's a table of Tables.jl, like a DataFrame, a list of named tuples
-# or a named tuple of columns, shows as a page shows a CSV file: see
-# `ValueTable`. In a line of text it shows as text, since it has no room there.
+# or a named tuple of columns, shows as a CSV file's table shows when it fills
+# the window: see `ValueTable` and value_grid.jl. In a line of text it shows as
+# text, since it has no room there.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
@@ -40,7 +41,7 @@
 export bare, USUAL, share!, reads!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
        problems, present, present_inline, present_outcome, note, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
        entry, steps, listing, listing_entries, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
-       MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock, ValueTable, value_table
+       MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock, ValueTable, value_table, value_parts, tabular
 
 "The modules whose names a live block can use with no line that loads them"
 const USUAL = ("github.com/jkroso/UI.jl/Interface/Semantic", "github.com/jkroso/UI.jl/Interface/Geometric")
@@ -192,45 +193,64 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
 end
 
 """
-A table of Tables.jl that a live block shows, as a page shows a CSV file. Its
-rows are text, with the names of the columns first. files/media_view.jl draws it.
+A table of Tables.jl that a live block shows, as a CSV file's table shows when
+it fills the window. Its rows are text, with the names of the columns first,
+and it keeps the values of its cells and the type of each column's values, to
+show them as Julia has them. blocks/value_grid.jl draws it.
 """
 @def mutable struct ValueTable <: SemanticUI
-  table::Csvs.Table = Csvs.nothing_to_show("")
-  whole::Bool = false                      # every row shows, and not only the first ones
-  laid::Any = nothing                      # the table laid out for the page: a FileGrid
-  key::Any = nothing                       # what it was laid out for: the page's width, its text's size, and `whole`
-  size::px = 13px                          # of the text of the line under the table
-  parts::Dict{Any,Any} = Dict{Any,Any}()   # that line, kept between frames
+  values::Csvs.Table = Csvs.nothing_to_show("")   # the text of its cells
+  cells::Vector{Vector{Any}} = Vector{Any}[]       # the values of its cells, a row at a time, under the names
+  types::Vector{Any} = Any[]                       # the type of each column's values
+  table::Any = nothing                             # the FileSheet that shows it, and what's chosen for it, once it shows
+  whole::Bool = false                              # every row shows, and not only the first ones
+  size::px = 13px                                  # of the text of the line under the table
+  parts::Dict{Any,Any} = Dict{Any,Any}()           # that line, kept between frames
 end
 
-# When the code runs again, as while you drag a number, a table that showed every row still does
-carry!(new::ValueTable, old::ValueTable) = (new.whole = old.whole; nothing)
-
-"The text of a cell of a `ValueTable`"
+"""
+The text of a cell of a `ValueTable`: what the search looks in, the sort reads
+and ⌘C copies. A table in a cell is its size, like 3×2 DataFrame, and a long
+list is cut short with an ….
+"""
 cell_text(::Missing) = ""
 cell_text(::Nothing) = ""
 cell_text(x::AbstractString) = String(x)
+cell_text(x::Union{Symbol,AbstractChar,Integer}) = string(x)
 cell_text(x::AbstractFloat) = string(round(x, sigdigits=12))
-cell_text(x) = string(x)
+cell_text(x) = tabular(x) ? summary(x) : sprint(print, x; context=(:compact => true, :limit => true))
 
 """
 The rows of the Tables.jl table `x` as text, with the names of its columns
 first. It keeps as many columns and rows as a CSV file keeps.
 """
-value_table(x) = begin
+value_table(x) = value_parts(x)[1]
+
+"""
+The rows of the Tables.jl table `x` as text, with the names of its columns
+first, the values of its cells, a row at a time, and the type of each column's
+values. When the table doesn't say the types, each is what the values that
+are read have in common.
+"""
+value_parts(x) = begin
   rows = Tables.rows(x)
   s = Tables.schema(rows)
   names = s === nothing ? nothing : first(collect(s.names), Csvs.MOST_COLUMNS)
+  types = s === nothing || s.types === nothing ? nothing : Any[s.types[1:length(names)]...]
   out = Vector{String}[]
+  cells = Vector{Any}[]
   more = false
   for r in rows
     length(out) == Csvs.MOST_ROWS && (more = true; break)
     names === nothing && (names = first(collect(Tables.columnnames(r)), Csvs.MOST_COLUMNS))
-    push!(out, String[cell_text(Tables.getcolumn(r, n)) for n in names])
+    row = Any[Tables.getcolumn(r, n) for n in names]
+    push!(cells, row)
+    push!(out, String[cell_text(v) for v in row])
   end
-  pushfirst!(out, String[string(n) for n in something(names, Symbol[])])
-  Csvs.Table(out, Csvs.numbers(out), more, "")
+  names = something(names, Symbol[])
+  types === nothing && (types = Any[isempty(cells) ? Any : mapreduce(r -> typeof(r[c]), Base.promote_typejoin, cells) for c in eachindex(names)])
+  pushfirst!(out, String[string(n) for n in names])
+  Csvs.Table(out, Csvs.numbers(out), more, ""), cells, types
 end
 
 "True when `x` is a table of Tables.jl. A value whose type can't say is none."
@@ -241,7 +261,7 @@ The node that shows `value` in a live block, or nothing to show it as text. A
 table of Tables.jl shows as a `ValueTable`. Add a method to show a type of your
 own as a node.
 """
-present(value) = tabular(value) ? ValueTable(table=value_table(value)) : nothing
+present(value) = tabular(value) ? ((values, cells, types) = value_parts(value); ValueTable(values=values, cells=cells, types=types)) : nothing
 
 """
 True for a node that has a frame of its own, like a video's player. A `result`

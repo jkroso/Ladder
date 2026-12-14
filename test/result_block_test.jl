@@ -441,7 +441,7 @@ end
   @test K.level(v) == 2 && b.caret == (OPEN, 0) && K.other_level(v) == 1
 end
 
-@testset "a table of Tables.jl shows as a page shows a CSV file" begin
+@testset "a table of Tables.jl shows as a CSV file's table does" begin
   page = joinpath(dir, "tables.md")
   write(page, """
   # Tables
@@ -468,22 +468,24 @@ end
   # A list of named tuples is a table: its rows are text, with the names of its columns first. A missing value is an empty cell.
   t = block(1).node.value
   @test isempty(block(1).fault) && t isa K.ValueTable
-  @test t.table.rows == [["Part", "Qty", "Each"], ["LED", "36", "0.016"], ["Controller", "1", "0.6491"], ["Terminal", "1", ""]]
-  @test t.table.numbers == [false, true, true]
-  # It's laid out as a file's table is, with no card round it and no line under it
-  @test K.bare(t) && t.laid isa K.FileGrid && t.laid.rows == 4 && rect(t) !== nothing && !K.has_more(t)
+  @test t.values.rows == [["Part", "Qty", "Each"], ["LED", "36", "0.016"], ["Controller", "1", "0.6491"], ["Terminal", "1", ""]]
+  @test t.values.numbers == [false, true, true]
+  # It's the grid of a CSV file's table, with no card round it and no line under it
+  s = t.table
+  @test K.bare(t) && s isa K.FileSheet && s.kinds == [:text, :number, :number] && rect(t) !== nothing && K.more_rows(t) == ("", "")
+  @test K.shown_rows(s) == 2:4 && haskey(s.parts, :tools) && haskey(s.parts, :frame)
   # A named tuple of columns is a table too. It shows its first rows, and the line under it says how many more it has.
-  s = block(2).node.value
-  @test s isa K.ValueTable && length(s.table.rows) == 41 && s.table.rows[41] == ["40", "1600"]
-  @test s.laid.rows == K.TABLE_ROWS + 1 && K.more_words(s)[1] == "and 10 more rows"
-  before = rect(s).height
+  u = block(2).node.value
+  @test u isa K.ValueTable && length(u.values.rows) == 41 && u.values.rows[41] == ["40", "1600"]
+  @test length(K.shown_rows(u.table)) == K.TABLE_ROWS && K.more_rows(u)[1] == "and 10 more rows"
+  before = rect(u).height
   # A click on that line shows the rest
-  click(s.parts[:more]); frames(2)
-  @test s.whole && s.laid.rows == 41 && rect(s).height > before
+  click(u.parts[:more]); frames(2)
+  @test u.whole && length(K.shown_rows(u.table)) == 40 && rect(u).height > before
   # A table that the code makes again keeps showing every row
-  again = K.ValueTable(table=s.table)
-  carry!(again, s)
-  @test again.whole
+  K.code_ran!(page); frames(2)
+  again = block(2).node.value
+  @test again !== u && again.whole && length(K.shown_rows(again.table)) == 40
   # A value that's no table shows as text
   @test block(3).node === nothing && block(3).value == [1, 2, 3]
   # In a line of text, a table shows as text, as it has no room there

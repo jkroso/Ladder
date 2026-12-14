@@ -361,9 +361,13 @@ file_covers(e) = model_shown(e) || file_zoom(e) !== nothing || video_part(e) !==
 """
 The view of the file that fills the window of `e` as a table, while the
 table shows, or nothing. It's a CSV file's table, the values of a JSON file
-shown as a table, or a database's table. See csv_grid.jl.
+shown as a table, or a database's table. See csv_grid.jl. It's also a table in
+a part of the page, like the table that a `result` block's code gives, while
+cells of it are selected.
 """
 grid_view(e) = begin
+  g = page_grid(e)
+  g === nothing || return g
   b = e.buf
   (b.view == :file && hosted(e) === nothing) || return nothing
   v = get(e.nodes, (:fileview, b.path), nothing)
