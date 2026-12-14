@@ -241,12 +241,12 @@ end
   @test m.zoom > 1.3z
   # A drag turns it, a quarter of a degree for each px. The mouse is still for a moment before the button comes up,
   # so the model doesn't spin on.
-  turn = m.turn
+  q0, turn = m.orient, m.turn
   press(middle(r))
   at(middle(r) .+ (40, 0))
   sleep(0.1)
   release()
-  @test m.turn ≈ turn + 10
+  @test 2 * acosd(clamp(abs(sum(q0 .* m.orient)), 0.0, 1.0)) ≈ 10 && m.turn > turn
 end
 
 @testset "a glTF model shows what it's made of" begin

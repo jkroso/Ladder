@@ -1897,8 +1897,8 @@ end
 "The same view with far things as big as near ones, or the other way round"
 flat_or_deep(e::Scenes.Eye, size) = begin
   # What's at the target stays as big as it was
-  e.wide > 0 ? Scenes.Eye(e.target, e.turn, e.tilt, 2e.distance * tand(e.wide / 2), 0.0) :
-               Scenes.Eye(e.target, e.turn, e.tilt, e.distance / (2tand(16.0)), 32.0)
+  e.wide > 0 ? Scenes.Eye(e.target, e.turn, e.tilt, 2e.distance * tand(e.wide / 2), 0.0, e.orient) :
+               Scenes.Eye(e.target, e.turn, e.tilt, e.distance / (2tand(16.0)), 32.0, e.orient)
 end
 
 "The bodies that show"
@@ -5059,7 +5059,6 @@ coast!(v::DesignView, now) = begin
     v.eye = Scenes.moved(v.eye, size, (dx, dy), v.coast_pivot)
   else
     v.eye = Scenes.turned(v.eye, size, -0.4dx, 0.4dy, v.coast_pivot)
-    abs(v.eye.tilt) >= 90 && sign(speed[2]) == sign(v.eye.tilt) && (speed = (speed[1], 0.0))
   end
   if hypot(speed...) < COAST_STOPPED
     stop_coast!(v)

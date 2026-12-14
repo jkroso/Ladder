@@ -298,10 +298,48 @@ end
 # --- the eye --------------------------------------------------------------------------
 #
 # The eye looks at a point of the design, its `target`, from `distance` away.
-# `turn` is the way it looks from, round the upright axis z, and `tilt` is how
-# far over the design it is: both in degrees. Things farther away look smaller
-# when `wide`, the angle of what it sees from top to bottom, is over 0. With 0
-# they don't, as in a drawing.
+# Its orientation is a unit quaternion `orient` turning the reference frame
+# `right = (0, 1, 0)`, `up = (0, 0, 1)`, `back = (1, 0, 0)` into the eye's
+# current axes, so dragging orbits freely with no gimbal lock. `turn` and `tilt`
+# hold the matching spherical angles in degrees (for level views and display).
+# Things farther away look smaller when `wide`, the angle of what it sees from
+# top to bottom, is over 0. With 0 they don't, as in a drawing.
+
+const Quat = NTuple{4,Float64}
+
+"Normalise a unit quaternion `q` with a canonical sign so `q` and `-q` compare equal"
+qnorm((w, x, y, z)::Quat)::Quat = begin
+  n = sqrt(w * w + x * x + y * y + z * z)
+  n > 0 || return (1.0, 0.0, 0.0, 0.0)
+  w, x, y, z = w / n, x / n, y / n, z / n
+  flip = w < 0 || (w == 0 && (x < 0 || (x == 0 && (y < 0 || (y == 0 && z < 0)))))
+  flip ? (-w, -x, -y, -z) : (w, x, y, z)
+end
+
+"Hamilton product of two quaternions"
+qmul((aw, ax, ay, az)::Quat, (bw, bx, by, bz)::Quat)::Quat =
+  (aw * bw - ax * bx - ay * by - az * bz,
+   aw * bx + ax * bw + ay * bz - az * by,
+   aw * by - ax * bz + ay * bw + az * bx,
+   aw * bz + ax * by - ay * bx + az * bw)
+
+"Unit quaternion for a rotation of `deg` degrees round the unit axis `(ax, ay, az)`"
+qaxis((ax, ay, az)::Vec3, deg::Real)::Quat = begin
+  s, c = sincosd(Float64(deg) / 2)
+  qnorm((c, ax * s, ay * s, az * s))
+end
+
+"Unit quaternion for the level eye turned `turn` degrees round z and tilted `tilt` degrees over the design"
+orient(turn::Real, tilt::Real)::Quat =
+  qnorm(qmul(qaxis((0.0, 0.0, 1.0), Float64(turn)), qaxis((0.0, 1.0, 0.0), -Float64(tilt))))
+
+"Spherical `(turn, tilt)` degrees of the eye direction of `q`, keeping `fallback` for `turn` at the poles"
+angles((w, x, y, z)::Quat, fallback::Float64=0.0) = begin
+  bx, by, bz = 1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)
+  tilt = asind(clamp(bz, -1.0, 1.0))
+  turn = hypot(bx, by) > 1e-6 ? atand(by, bx) : fallback
+  (turn, tilt)
+end
 
 struct Eye
   target::Vec3
@@ -309,17 +347,27 @@ struct Eye
   tilt::Float64
   distance::Float64
   wide::Float64
+  orient::Quat
+end
+
+Eye(target::Vec3, turn::Real, tilt::Real, distance::Real, wide::Real) =
+  Eye(target, Float64(turn), Float64(tilt), Float64(distance), Float64(wide), orient(turn, tilt))
+
+Eye(target::Vec3, q::Quat, distance::Real, wide::Real, fallback_turn::Real=0.0) = begin
+  u = qnorm(q)
+  turn, tilt = angles(u, Float64(fallback_turn))
+  Eye(target, turn, tilt, Float64(distance), Float64(wide), u)
 end
 
 Eye() = Eye((0.0, 0.0, 0.0), -35.0, 28.0, 200.0, 32.0)
 
 "The eye's three axes: to its right, up, and from the target back to the eye"
 axes(e::Eye) = begin
-  st, ct = sincosd(e.turn)
-  sp, cp = sincosd(e.tilt)
-  back = (cp * ct, cp * st, sp)
-  right = (-st, ct, 0.0)
-  (right, cross(back, right), back)
+  w, x, y, z = e.orient
+  right = (2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x))
+  up = (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
+  back = (1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y))
+  (right, up, back)
 end
 
 "The point that the eye is at"
@@ -371,13 +419,16 @@ fit(e::Eye, (low, high), size; room=1.25) = begin
   radius = max(len(high .- low) / 2, 1e-3) * room
   narrow = min(size[1], size[2]) / max(size[2], 1)   # a view that's taller than wide shows less from side to side
   distance = e.wide > 0 ? radius / (sind(e.wide / 2) * min(1.0, narrow)) : 2radius / min(1.0, narrow)
-  Eye(middle, e.turn, e.tilt, distance, e.wide)
+  Eye(middle, e.turn, e.tilt, distance, e.wide, e.orient)
 end
 
 "Turn the eye round the point `pivot` of the design, which stays where it shows"
 turned(e::Eye, size, turn, tilt, pivot::Vec3) = begin
   was = at(e, size, pivot)
-  new = Eye(e.target, e.turn + turn, clamp(e.tilt + tilt, -90.0, 90.0), e.distance, e.wide)
+  angle = hypot(turn, tilt)
+  # In reference camera space, right₀ = (0, 1, 0) and up₀ = (0, 0, 1)
+  q = angle > 0 ? qnorm(qmul(e.orient, qaxis((0.0, -Float64(tilt) / angle, Float64(turn) / angle), angle))) : e.orient
+  new = Eye(e.target, q, e.distance, e.wide, e.turn)
   now = at(new, size, pivot)
   moved(new, size, (was[1] - now[1], was[2] - now[2]), pivot)
 end
@@ -387,7 +438,7 @@ moved(e::Eye, size, by, about::Vec3=e.target) = begin
   right, up, _ = axes(e)
   depth = at(e, size, about)[3]
   k = e.wide > 0 ? max(depth, 1e-6) * tand(e.wide / 2) / (size[2] / 2) : 1 / scale(e, size)
-  Eye(e.target .- right .* (by[1] * k) .+ up .* (by[2] * k), e.turn, e.tilt, e.distance, e.wide)
+  Eye(e.target .- right .* (by[1] * k) .+ up .* (by[2] * k), e.turn, e.tilt, e.distance, e.wide, e.orient)
 end
 
 "Bring the eye `by` times nearer to the point `about` of the design, which stays where it shows"
@@ -397,10 +448,10 @@ nearer(e::Eye, size, by, about::Vec3) = begin
     # The eye and its target both go towards `about`, so `about` shows where it did, `by` times nearer. When only the
     # target moved, and only sideways, the eye came up to the plane through the target and no further: a part behind
     # that plane stopped growing, however much the wheel turned.
-    return Eye(about .+ (e.target .- about) .* (distance / e.distance), e.turn, e.tilt, distance, e.wide)
+    return Eye(about .+ (e.target .- about) .* (distance / e.distance), e.turn, e.tilt, distance, e.wide, e.orient)
   end
   was = at(e, size, about)
-  new = Eye(e.target, e.turn, e.tilt, distance, e.wide)
+  new = Eye(e.target, e.turn, e.tilt, distance, e.wide, e.orient)
   now = at(new, size, about)
   moved(new, size, (was[1] - now[1], was[2] - now[2]), about)
 end

@@ -398,22 +398,24 @@ end
   V.let_go!(v, :turn, pivot, t + 0.07)
   @test v.coast_kind == :turn && all(isapprox.(v.coast, (800.0, 400.0))) && isempty(v.moves)
   # Frame-rate independent exponential decay: two half-steps match one full COAST_SLOW step
-  turn0, tilt0 = v.eye.turn, v.eye.tilt
+  q0 = v.eye.orient
   V.coast!(v, t + 0.07 + V.COAST_SLOW / 2)
   V.coast!(v, t + 0.07 + V.COAST_SLOW)
-  @test v.eye.turn ≈ turn0 - 0.4 * 800 * V.COAST_SLOW * (1 - exp(-1))
-  @test v.eye.tilt ≈ tilt0 + 0.4 * 400 * V.COAST_SLOW * (1 - exp(-1))
+  total = 0.4 * hypot(800.0, 400.0) * V.COAST_SLOW * (1 - exp(-1))
+  axis = (0.0, -400.0 / hypot(800.0, 400.0), -800.0 / hypot(800.0, 400.0))
+  @test all(isapprox.(v.eye.orient, Scenes.qnorm(Scenes.qmul(q0, Scenes.qaxis(axis, total))), atol=1e-10))
   @test all(isapprox.(v.coast, (800.0, 400.0) ./ ℯ))
   # Stops by itself after enough time
   V.coast!(v, t + 10.0)
   @test v.coast == (0.0, 0.0) && v.coast_kind == :none
 
-  # At the top pole (±90°), tilt stops and horizontal spin continues
+  # Over the top pole it tumbles smoothly without clamping vertical coast speed
   v.eye = Scenes.Eye((0.0, 0.0, 0.0), 35.0, 80.0, 120.0, 35.0)
   v.moves = [(t, 0.0, 0.0), (t + 0.05, 20.0, 120.0)]
   V.let_go!(v, :turn, pivot, t + 0.05)
-  V.coast!(v, t + 0.5)
-  @test v.eye.tilt == 90.0 && v.coast[2] == 0.0 && v.coast[1] > 0.0
+  V.coast!(v, t + 0.12)
+  _, up_over, _ = Scenes.axes(v.eye)
+  @test up_over[3] < 0 && v.coast[2] > 0 && v.coast[1] > 0
   # Code moving v.eye stops the coast immediately
   v.eye = Scenes.Eye((0.0, 0.0, 0.0), 0.0, 22.0, 120.0, 35.0)
   V.coast!(v, t + 0.6)
@@ -469,6 +471,62 @@ end
   # can be neither the low corner nor the high one. Seen from below, the near plane cut the design.
   @test V.farthest((0.0, 0.0, 0.0), (100.0, 100.0, 100.0), (0.0, 100.0, 50.0)) ≈ 150.0
   @test V.farthest((0.0, 0.0, 0.0), (100.0, 100.0, 100.0), (50.0, 50.0, 50.0)) ≈ sqrt(3 * 50.0^2)
+end
+
+@testset "quaternion trackball avoids gimbal lock" begin
+  size = (800.0, 600.0)
+  pivot = (10.0, -5.0, 3.0)
+
+  # Level quaternion axes match spherical trig for arbitrary (turn, tilt)
+  for (t, p) in ((0.0, 0.0), (-35.0, 28.0), (-90.0, 0.0), (180.0, -45.0), (-90.0, 90.0), (45.0, -90.0))
+    r, u, b = Scenes.axes(Scenes.Eye((0.0, 0.0, 0.0), t, p, 200.0, 32.0))
+    st, ct = sincosd(t)
+    sp, cp = sincosd(p)
+    back = (cp * ct, cp * st, sp)
+    right = (-st, ct, 0.0)
+    up = Scenes.cross(back, right)
+    @test all(isapprox.(r, right, atol=1e-12))
+    @test all(isapprox.(u, up, atol=1e-12))
+    @test all(isapprox.(b, back, atol=1e-12))
+  end
+
+  # Pitching past +90° (north pole) crosses smoothly into the back hemisphere with no clamp, keeping pivot pinned
+  e0 = Scenes.Eye((0.0, 0.0, 0.0), 0.0, 80.0, 200.0, 32.0)
+  was = Scenes.at(e0, size, pivot)[1:2]
+  e1 = Scenes.turned(e0, size, 0.0, 20.0, pivot)
+  r1, u1, b1 = Scenes.axes(e1)
+  @test all(isapprox.(r1, (0.0, 1.0, 0.0), atol=1e-12))
+  @test u1[3] < 0 && b1[1] < 0 && b1[3] > 0
+  @test all(isapprox.(Scenes.at(e1, size, pivot)[1:2], was, atol=1e-6))
+
+  # Pitching past -90° (south pole) also crosses smoothly
+  e_s = Scenes.turned(Scenes.Eye((0.0, 0.0, 0.0), 0.0, -80.0, 200.0, 32.0), size, 0.0, -20.0, (0.0, 0.0, 0.0))
+  _, u_s, b_s = Scenes.axes(e_s)
+  @test u_s[3] < 0 && b_s[1] < 0 && b_s[3] < 0
+
+  # Horizontal drag directly AT the north pole (+90°) tilts sideways round camera's current up, not in-plane round world Z
+  top = Scenes.Eye((0.0, 0.0, 0.0), -90.0, 90.0, 200.0, 32.0)
+  r_top, u_top, _ = Scenes.axes(top)
+  tilted = Scenes.turned(top, size, -20.0, 0.0, (0.0, 0.0, 0.0))
+  r_p, u_p, b_p = Scenes.axes(tilted)
+  @test all(isapprox.(u_p, u_top, atol=1e-12))
+  @test Scenes.dot(b_p, r_top) ≈ -sind(20.0) && b_p[3] ≈ cosd(20.0)
+  @test r_p[3] ≈ sind(20.0)
+
+  # Full 360° vertical tumble returns to the starting orientation
+  e = Scenes.Eye((0.0, 0.0, 0.0), -35.0, 28.0, 200.0, 32.0)
+  q_start = e.orient
+  for _ in 1:36
+    e = Scenes.turned(e, size, 0.0, 10.0, (0.0, 0.0, 0.0))
+  end
+  @test all(isapprox.(e.orient, q_start, atol=1e-12))
+
+  # fit, moved, nearer, and perspective/ortho toggle preserve rolled orientation
+  rolled = Scenes.turned(Scenes.turned(Scenes.Eye(), size, -30.0, 25.0, (0.0, 0.0, 0.0)), size, 20.0, -15.0, (0.0, 0.0, 0.0))
+  @test Scenes.fit(rolled, ((-10.0, -10.0, -10.0), (10.0, 10.0, 10.0)), size).orient == rolled.orient
+  @test Scenes.moved(rolled, size, (25.0, -10.0)).orient == rolled.orient
+  @test Scenes.nearer(rolled, size, 1.5, (0.0, 0.0, 0.0)).orient == rolled.orient
+  @test V.flat_or_deep(rolled, size).orient == rolled.orient
 end
 
 if !Engines.available()

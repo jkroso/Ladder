@@ -602,7 +602,7 @@ fit_camera!(v::ScadView) = begin
     return v
   end
   wide = v.ortho ? 0.0 : DEFAULT_FOV
-  base = Scenes.Eye(v.eye.target, v.eye.turn, v.eye.tilt, v.eye.distance, wide)
+  base = Scenes.Eye(v.eye.target, v.eye.turn, v.eye.tilt, v.eye.distance, wide, v.eye.orient)
   v.eye = Scenes.fit(base, bounds_box(v), canvas_size(v))
   v.fitted = true
   v
@@ -625,9 +625,9 @@ toggle_ortho!(v::ScadView) = begin
   v.ortho = !v.ortho
   k = 2.0 * tand(DEFAULT_FOV / 2.0)
   if v.ortho
-    v.eye = Scenes.Eye(v.eye.target, v.eye.turn, v.eye.tilt, v.eye.distance * k, 0.0)
+    v.eye = Scenes.Eye(v.eye.target, v.eye.turn, v.eye.tilt, v.eye.distance * k, 0.0, v.eye.orient)
   else
-    v.eye = Scenes.Eye(v.eye.target, v.eye.turn, v.eye.tilt, v.eye.distance / k, DEFAULT_FOV)
+    v.eye = Scenes.Eye(v.eye.target, v.eye.turn, v.eye.tilt, v.eye.distance / k, DEFAULT_FOV, v.eye.orient)
   end
   v
 end
