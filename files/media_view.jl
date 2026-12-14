@@ -43,7 +43,7 @@ export Picture, own_width, pictures_dir, picture_item, HTML_BLOCK_TAGS, HTML_RAW
        HTMLBlock, html_base, html_file, html_bytes, html_arrivals!, LADDER_FONT_FILES, LADDER_FACES,
        font_faces, html_css, html_item, html_link, html_follow!, RETRY, downloads, MediaNote,
        web_file, web_media, media_file, local_media, download!, media_note, TABLE_ROWS, table_files,
-       TableLine, TableMore, FileGrid, file_grid, row_flows, caption_high, has_more, rows_shown,
+       TableLine, TableMore, FileGrid, file_grid, table_grid, grid_rows, row_flows, caption_high, has_more, more_words, rows_shown,
        chart_files, media_part, clock_time, video_item, TRANSCRIPT_W, TRANSCRIPT_HIGH,
        TRANSCRIPT_PAD, COPIED_FOR, Transcript, CopyButton, video_words, transcribe_video!,
        transcript_of, transcript_w, said_text, SoundLine, TranscribeButton, TRANSCRIBE_GAP,
@@ -609,13 +609,13 @@ tall(g::FileGrid) = isempty(g.heights) ? 0px : g.tops[end] + g.heights[end] + 1p
 
 
 """
-Lay out the table `t` of the file at `path` for the page of `e`, as `grid` lays
+Lay out the table `t` for the page of `e`, as `grid` lays
 out a table of the page: the same font, the same room in a cell, and columns
 that share the page's width. With `whole`, every row shows. When the columns
 don't all fit, text wraps before a number is cut short, as in a spreadsheet.
 Only the rows that the window shows are laid out as text.
 """
-file_grid(e, path, t::Csvs.Table, whole::Bool) = get!(e.flows, (:file_grid, path, whole, table_reads[])) do
+table_grid(e, t::Csvs.Table, whole::Bool) = begin
   base = Face(body(e), size=body(e).size * 0.94)
   head = emboldened(base)
   lh = base.size * 1.5
@@ -646,6 +646,9 @@ file_grid(e, path, t::Csvs.Table, whole::Bool) = get!(e.flows, (:file_grid, path
   g
 end
 
+"The table `t` of the file at `path` laid out by `table_grid`, kept until the file changes"
+file_grid(e, path, t::Csvs.Table, whole::Bool) = get!(() -> table_grid(e, t, whole), e.flows, (:file_grid, path, whole, table_reads[]))
+
 "The text of row `r` of `g` laid out: a Flow for each column. A column of numbers has its text on the right."
 row_flows(g::FileGrid, r::Int) = begin
   hit = get(g.flows, r, nothing)
@@ -656,22 +659,37 @@ row_flows(g::FileGrid, r::Int) = begin
                       w - 2CELL_X, g.table.numbers[c] ? :right : :left) for (c, w) in enumerate(g.widths)]
 end
 
-"How tall the line over a file's table is, and the line under it"
-caption_high(t::TableLine) = t.size * 2.1
+"A file's table, or a table that a live block shows"
+const Tabled = Union{TableLine,ValueTable}
+
+"How tall the line over a file's table is, and the line under a table"
+caption_high(t::Tabled) = t.size * 2.1
+
+"What the line under a table says when Ladder didn't read all of its rows"
+cut_words(::TableLine) = "The file has more rows than Ladder reads."
+cut_words(::ValueTable) = "The table has more rows than Ladder shows."
 
 "What the line under the table of `t` says, and what it says after that in fainter words. Both are \"\" when every row shows and there's nothing to say."
-more_words(t::TableLine) = begin
+more_words(t::Tabled) = begin
   g = t.laid::FileGrid
   rest = length(g.table.rows) - g.rows
-  cut = g.table.more ? "The file has more rows than Ladder reads." : ""
+  cut = g.table.more ? cut_words(t) : ""
   rest > 0 && return ("and $(g.table.more ? "more than " : "")$(Charts.commas(string(rest))) more row$(rest == 1 ? "" : "s")", "")
   t.whole && g.rows > TABLE_ROWS + 1 ? ("Show the first $TABLE_ROWS rows only", cut) : ("", cut)
 end
 
 "True when the table of `t` has a line under it"
-has_more(t::TableLine) = any(!isempty, more_words(t))
+has_more(t::Tabled) = any(!isempty, more_words(t))
 
 tall(t::TableLine) = caption_high(t) + tall(t.laid) + (has_more(t) ? caption_high(t) : 0px)
+tall(v::ValueTable) = tall(v.laid) + (has_more(v) ? caption_high(v) : 0px)
+
+"Lay out the table of `t` again, after it shows more rows or fewer"
+relay!(e, t::TableLine) = (t.laid = file_grid(e, t.path, t.laid.table, t.whole))
+relay!(e, v::ValueTable) = (v.key = grid_key(e, v); v.laid = table_grid(e, v.table, v.whole))
+
+"What the table of `v` is laid out for: the page's width, the size of its text, and whether every row shows"
+grid_key(e, v::ValueTable) = (e.width, body(e).size, v.whole)
 
 "What line `i` shows when it holds only a CSV file: the file as a table, or a line that says why it has no table. It's nothing for any other line."
 table_item(e, i) = begin
@@ -713,19 +731,23 @@ rows_shown(e, t::TableLine, g::FileGrid) = begin
   (lo, max(lo, something(findlast(r -> g.tops[r] <= to, 1:g.rows), 1)))
 end
 
-describe(t::TableLine) = begin
-  e = editor(t)
-  g, s = t.laid::FileGrid, t.size
+"The table `g` with its rows from `lo` to `hi` built, and the room of the others"
+grid_rows(g::FileGrid, lo, hi) = begin
   line = border(1px, :solid, colours.line; between=true)
-  lo, hi = rows_shown(e, t, g)
   # The room of the rows from `a` to `b`, which aren't built
   room(a, b) = spacer(g.tops[b] + g.heights[b] - g.tops[a])
   row(r) = Row(width(grow=grow), height(g.heights[r]), Alignment.Start, line[:between],
                background(r == 1 ? colours.head : iseven(r) ? colours.bg : colours.stripe),
              [Column(fixed(w), height(grow=grow), Alignment.Start, justify=Alignment.Center, rows(row_flows(g, r)[c])...)
               for (c, w) in enumerate(g.widths)]...)
-  table = Column(width(grow=grow), Alignment.Start, line, name="Table",
+  Column(width(grow=grow), Alignment.Start, line, name="Table",
     (lo > 1 ? (room(1, lo - 1),) : ())..., [row(r) for r in lo:hi]..., (hi < g.rows ? (room(hi + 1, g.rows),) : ())...)
+end
+
+describe(t::TableLine) = begin
+  e = editor(t)
+  g, s = t.laid::FileGrid, t.size
+  table = grid_rows(g, rows_shown(e, t, g)...)
   # The words of the link, and the name of the file that the numbers come from
   caption = Row(width(grow=grow), height(caption_high(t)), Alignment.Center, child_gap=s * 0.5, clip=true,
     Icon("file-earmark-spreadsheet", size=s * 1.1, color=colours.dim),
@@ -737,6 +759,20 @@ end
 
 cursor(::TableLine) = :arrow
 onkey(t::TableLine, ev::KeyPress{Keys.mouse_left}) = click_page!(t, ev)
+
+# A table that a live block shows looks as a file's table does, with no line over it, since it comes from no file.
+# It builds every row that shows: it has only the first `TABLE_ROWS` until you ask for the rest.
+describe(v::ValueTable) = begin
+  e = editor(v)
+  v.size = body(e).size * 0.76
+  isempty(v.table.numbers) && return Box(width(grow=grow), height(caption_high(v)), Alignment.Center, label("The table has no columns.", v.size, color=colours.dim))
+  v.key == grid_key(e, v) || relay!(e, v)
+  g = v.laid::FileGrid
+  Column(width(grow=grow), Alignment.Start, name="Value table", grid_rows(g, 1, g.rows),
+    (has_more(v) ? (block_part!(() -> TableMore(of=v), v, :more),) : ())...)
+end
+
+cursor(::ValueTable) = :arrow
 
 describe(m::TableMore) = begin
   t = m.of
@@ -755,7 +791,7 @@ onkey(m::TableMore, ::KeyPress{Keys.mouse_left}) = begin
   e = editor(t)
   before = tall(t)
   t.whole = !t.whole
-  t.laid = file_grid(e, t.path, t.laid.table, t.whole)
+  relay!(e, t)
   # When rows go, the line stays under the mouse
   t.whole || (e.scroll.offset = max(0px, e.scroll.offset - (before - tall(t))))
   handled

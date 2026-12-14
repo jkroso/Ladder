@@ -441,4 +441,57 @@ end
   @test K.level(v) == 2 && b.caret == (OPEN, 0) && K.other_level(v) == 1
 end
 
+@testset "a table of Tables.jl shows as a page shows a CSV file" begin
+  page = joinpath(dir, "tables.md")
+  write(page, """
+  # Tables
+
+  ```result
+  [(Part = "LED", Qty = 36, Each = 0.016), (Part = "Controller", Qty = 1, Each = 0.6491), (Part = "Terminal", Qty = 1, Each = missing)]
+  ```
+
+  ```result
+  (n = collect(1:40), square = collect(1:40) .^ 2)
+  ```
+
+  ```result
+  [1, 2, 3]
+  ```
+
+  The parts are !`parts = [(Part = "LED", Qty = 36)]`.
+  """)
+  e = K.build_editor(page)
+  w = Window(e, size=(900px, 2400px))
+  (; frames, click, shot) = drive(w)
+  frames(3)
+  block(n) = e.nodes[(:block, K.RESULT, page, n)]
+  # A list of named tuples is a table: its rows are text, with the names of its columns first. A missing value is an empty cell.
+  t = block(1).node.value
+  @test isempty(block(1).fault) && t isa K.ValueTable
+  @test t.table.rows == [["Part", "Qty", "Each"], ["LED", "36", "0.016"], ["Controller", "1", "0.6491"], ["Terminal", "1", ""]]
+  @test t.table.numbers == [false, true, true]
+  # It's laid out as a file's table is, with no card round it and no line under it
+  @test K.bare(t) && t.laid isa K.FileGrid && t.laid.rows == 4 && rect(t) !== nothing && !K.has_more(t)
+  # A named tuple of columns is a table too. It shows its first rows, and the line under it says how many more it has.
+  s = block(2).node.value
+  @test s isa K.ValueTable && length(s.table.rows) == 41 && s.table.rows[41] == ["40", "1600"]
+  @test s.laid.rows == K.TABLE_ROWS + 1 && K.more_words(s)[1] == "and 10 more rows"
+  before = rect(s).height
+  # A click on that line shows the rest
+  click(s.parts[:more]); frames(2)
+  @test s.whole && s.laid.rows == 41 && rect(s).height > before
+  # A table that the code makes again keeps showing every row
+  again = K.ValueTable(table=s.table)
+  carry!(again, s)
+  @test again.whole
+  # A value that's no table shows as text
+  @test block(3).node === nothing && block(3).value == [1, 2, 3]
+  # In a line of text, a table shows as text, as it has no room there
+  @test K.present_inline([(Part = "LED", Qty = 36)]) === nothing
+  # A page of HTML has the table as a table
+  html = K.result_html(e, block(1))
+  @test occursin("<table>", html) && occursin("<th>Part</th>", html) && occursin("<td class=\"num\">0.6491</td>", html)
+  shot("result-table.png")
+end
+
 exit()

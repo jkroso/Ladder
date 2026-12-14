@@ -59,6 +59,7 @@
 @use "../markdown" words
 @use "./sheet" parts shown
 @use "../html_ui" ui_html
+@use "../html_runtime" data_table
 @use "../base" exports...
 @use "./takeoff_view" exports...
 @use "../window/fill_view" exports...
@@ -509,11 +510,16 @@ cursor(::ResultBlock) = :arrow
 # A click is the model's, or goes on to the document, which picks the block. A ⌘-click opens no file: the block's
 # button goes to it.
 
-"The `result` block as HTML: its UI node, text value, or a link to its file"
+"The `result` block as HTML: its table, its UI node, its text value, or a link to its file"
 result_html(e, v::ResultBlock) = begin
   escaped(s) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
   if v.ready && isempty(v.fault)
-    if v.node !== nothing
+    shown = v.node isa Shown ? v.node.value : nothing
+    if shown isa ValueTable
+      t = shown.table
+      return data_table("Table", "", t.rows; numbers=t.numbers,
+                        after=t.more ? "\n<p><em>The table has more rows than these.</em></p>" : "")
+    elseif v.node !== nothing
       made = ui_html(e, v.node)
       made === nothing || return made
     else

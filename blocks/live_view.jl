@@ -9,10 +9,14 @@
 # The code can use the names that pages use most with no line that loads them:
 # UI.jl's components, like Slider and STLViewer, the parts of a layout, like
 # Column and px, a file path as fs"notes.md" and a colour as colorant"tomato".
+#
+# A value that's a table of Tables.jl, like a DataFrame, a list of named tuples
+# or a named tuple of columns, shows as a page shows a CSV file: see
+# `ValueTable`. In a line of text it shows as text, since it has no room there.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause! click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! carry! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme! DESCRIBING
 @use "../code/highlight" tokens left_open
 @use "./sheet" parts shown
@@ -24,6 +28,8 @@
 @use "../openscad/view" => Scads
 @use "../folders/folders" => Folders
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
+@use Tables
+@use "./csv" => Csvs
 @use "../base" exports...
 @use "../additions" exports...
 @use "./sketch_view" exports...
@@ -34,7 +40,7 @@
 export bare, USUAL, share!, reads!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
        problems, present, present_inline, present_outcome, note, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
        entry, steps, listing, listing_entries, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
-       MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock
+       MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock, ValueTable, value_table
 
 "The modules whose names a live block can use with no line that loads them"
 const USUAL = ("github.com/jkroso/UI.jl/Interface/Semantic", "github.com/jkroso/UI.jl/Interface/Geometric")
@@ -186,10 +192,56 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
 end
 
 """
-The node that shows `value` in a live block, or nothing to show it as text. Add
-a method to show a type of your own as a node.
+A table of Tables.jl that a live block shows, as a page shows a CSV file. Its
+rows are text, with the names of the columns first. files/media_view.jl draws it.
 """
-present(value) = nothing
+@def mutable struct ValueTable <: SemanticUI
+  table::Csvs.Table = Csvs.nothing_to_show("")
+  whole::Bool = false                      # every row shows, and not only the first ones
+  laid::Any = nothing                      # the table laid out for the page: a FileGrid
+  key::Any = nothing                       # what it was laid out for: the page's width, its text's size, and `whole`
+  size::px = 13px                          # of the text of the line under the table
+  parts::Dict{Any,Any} = Dict{Any,Any}()   # that line, kept between frames
+end
+
+# When the code runs again, as while you drag a number, a table that showed every row still does
+carry!(new::ValueTable, old::ValueTable) = (new.whole = old.whole; nothing)
+
+"The text of a cell of a `ValueTable`"
+cell_text(::Missing) = ""
+cell_text(::Nothing) = ""
+cell_text(x::AbstractString) = String(x)
+cell_text(x::AbstractFloat) = string(round(x, sigdigits=12))
+cell_text(x) = string(x)
+
+"""
+The rows of the Tables.jl table `x` as text, with the names of its columns
+first. It keeps as many columns and rows as a CSV file keeps.
+"""
+value_table(x) = begin
+  rows = Tables.rows(x)
+  s = Tables.schema(rows)
+  names = s === nothing ? nothing : first(collect(s.names), Csvs.MOST_COLUMNS)
+  out = Vector{String}[]
+  more = false
+  for r in rows
+    length(out) == Csvs.MOST_ROWS && (more = true; break)
+    names === nothing && (names = first(collect(Tables.columnnames(r)), Csvs.MOST_COLUMNS))
+    push!(out, String[cell_text(Tables.getcolumn(r, n)) for n in names])
+  end
+  pushfirst!(out, String[string(n) for n in something(names, Symbol[])])
+  Csvs.Table(out, Csvs.numbers(out), more, "")
+end
+
+"True when `x` is a table of Tables.jl. A value whose type can't say is none."
+tabular(x) = try Tables.istable(x) catch; false end
+
+"""
+The node that shows `value` in a live block, or nothing to show it as text. A
+table of Tables.jl shows as a `ValueTable`. Add a method to show a type of your
+own as a node.
+"""
+present(value) = tabular(value) ? ValueTable(table=value_table(value)) : nothing
 
 """
 True for a node that has a frame of its own, like a video's player. A `result`
@@ -198,6 +250,7 @@ your own.
 """
 bare(node) = false
 bare(::VideoPlayer) = true
+bare(::ValueTable) = true
 present_outcome(value) = nothing
 present(node::Union{SemanticUI,GeometricUI}) = node
 # Text on its own goes in a box as wide as the page, so that it wraps and takes the page's colours
@@ -212,7 +265,7 @@ end
 The node that shows `value` in a line of text, for inline code, or nothing to
 show it as text. It's what a live block shows, unless a type has a method here.
 """
-present_inline(value) = present(value)
+present_inline(value) = (node = present(value); node isa ValueTable ? nothing : node)
 present_inline(text::Text) = Box(Alignment.Start, text)
 # A file path in a line of text is as wide as its names. Its list floats under it.
 present_inline(p::FSPath) = (l = present(p); l.inline = true; l)
