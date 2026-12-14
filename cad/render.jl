@@ -242,6 +242,8 @@ end
 
 "Start the render of the picture of `j`, when it's its turn"
 render!(j::Job) = begin
+  # While the app is being built, Julia writes itself out, and can't keep a task that runs or what the card gave it
+  Base.generating_output() && return fail!(j, "Ladder renders no picture while it's being built.")
   r = RENDERING[]
   r === nothing || r === j || r.done || return j
   RENDERING[] = j
