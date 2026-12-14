@@ -49,6 +49,7 @@ export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, Ra
        grok_beside, grok_session_usage, SUGGEST_WAIT, suggesting, unsuggest!,
        ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, in_words, CLAUDE_SESSIONS, SESSIONS_MOST,
        TITLE_READS, claude_folders, quick_field, claude_said, claude_title, claude_sessions, claude_history,
+       CODEX_FOLDER, codex_folder, codex_names, codex_item, codex_text, codex_first_words, codex_sessions, codex_briefed, codex_history,
        acp_list!, acp_sessions, session_loaded!, resume!, pane_agent, on_page, claude_mode, ASKS_YOU, mode!,
        mode_note, mode_answer!, acp_mode, HELPER_TASKS, helper_tasks
 
@@ -1869,7 +1870,7 @@ end
 # commands, like `/compact`, and its skills. Such a command goes to the agent
 # as you typed it, with nothing of Ladder's before it, because the agent
 # reads a command only at the start of a message. An agent that works by
-# turns has no commands of its own, and no earlier session to go on with.
+# turns has no commands of its own.
 
 """
 A command that you type after a slash. `about` says what it does in a few
@@ -1893,7 +1894,7 @@ const OWN_COMMANDS = [
 "The commands of each agent in each folder, as the agent's program last listed them, by the agent's name and the folder"
 const AGENT_COMMANDS = Dict{Tuple{String,String},Vector{SlashCommand}}()
 
-"An earlier session of an agent: the name that the agent goes on with it by, its title, when it was last used, and for Claude Code the file that keeps it"
+"An earlier session of an agent: the name that the agent goes on with it by, its title, when it was last used, and for Claude Code and Codex the file that keeps it"
 struct EarlierSession
   id::String
   title::String
@@ -1929,12 +1930,10 @@ acp_commands(found) = begin
   list
 end
 
-"The command of Ladder's own called `name` that the pane `p` has, or nothing. An agent that works by turns has no earlier session to go on with."
+"The command of Ladder's own called `name` that the pane `p` has, or nothing"
 own_command(p::AgentPane, name::AbstractString) = begin
   k = findfirst(c -> c.name == name, OWN_COMMANDS)
-  k === nothing && return nothing
-  name == "resume" && by_turns(pane_agent(p, editor(p))) && return nothing
-  OWN_COMMANDS[k]
+  k === nothing ? nothing : OWN_COMMANDS[k]
 end
 
 "The commands that the pane `p` lists: Ladder's own, and then the agent's own, each name once"
@@ -2429,6 +2428,124 @@ claude_history(file) = begin
   items
 end
 
+# --- the earlier sessions of Codex ---
+#
+# Codex keeps each session in a file of its own, in a folder for the day that
+# the session started: ~/.codex/sessions/2026/12/14/rollout-…-<its name>.jsonl.
+# The sessions of all folders are together there, so the first line of each
+# file, which names the session's folder, says which are of this one. Each
+# line is JSON, and a line with an `item_completed` holds a thing that was
+# said or done: your words, the agent's words, a command, a search. A name
+# that you gave a session is in ~/.codex/session_index.jsonl. Codex's
+# program has no request that lists the sessions, so Ladder reads the files.
+
+"A folder that a test puts in the place of the one where Codex keeps its sessions and their names. \"\" means Codex's own."
+const CODEX_FOLDER = Ref("")
+const CODEX_FILES_MOST = 400   # how many of Codex's newest files Ladder looks in for the sessions of a folder
+
+"The folder where Codex keeps its sessions, in `sessions`, and their names, in `session_index.jsonl`"
+codex_folder() = isempty(CODEX_FOLDER[]) ? get(ENV, "CODEX_HOME", joinpath(homedir(), ".codex")) : CODEX_FOLDER[]
+
+"The names that you gave Codex's sessions, by the session's name. A later line has a newer name."
+codex_names() = begin
+  names = Dict{String,String}()
+  file = joinpath(codex_folder(), "session_index.jsonl")
+  isfile(file) || return names
+  for line in eachline(file)
+    o = agent_json(line)
+    id, name = json_field(o, "id"), json_field(o, "thread_name")
+    id isa String && name isa String && !isempty(strip(name)) && (names[id] = one_line_of(name))
+  end
+  names
+end
+
+"The thing in the line `line` of a session's file of Codex, or nothing when the line has no thing that was said or done"
+codex_item(line::AbstractString) = begin
+  occursin("\"item_completed\"", line) || return nothing
+  o = agent_json(line)
+  payload = json_field(o, "payload")
+  json_field(o, "type") == "event_msg" && json_field(payload, "type") == "item_completed" ? json_field(payload, "item") : nothing
+end
+
+"The text of the thing `item` of a session's file of Codex: its parts of text, put together"
+codex_text(item) = begin
+  content = json_field(item, "content")
+  content isa AbstractVector || return ""
+  join((t for t in (json_field(part, "text") for part in content) if t isa AbstractString), "\n")
+end
+
+"The words that you first said in the session that Codex keeps in `file`, as Codex got them, or \"\""
+codex_first_words(file) = begin
+  for line in eachline(file)
+    occursin("\"UserMessage\"", line) || continue
+    item = codex_item(line)
+    json_field(item, "type") == "UserMessage" && return codex_text(item)
+  end
+  ""
+end
+
+"The earlier sessions that Codex keeps for the folder of the session `s`, the newest first, without the one that `s` goes on with. A session that Codex started for one of its own agents is left out."
+codex_sessions(s::AgentSession) = begin
+  top = joinpath(codex_folder(), "sessions")
+  isdir(top) || return EarlierSession[]
+  files = String[]
+  for (folder, _, names) in walkdir(top), f in names
+    startswith(f, "rollout-") && endswith(f, ".jsonl") && push!(files, joinpath(folder, f))
+  end
+  dated = sort!([(mtime(f), f) for f in files], by=first, rev=true)
+  here, names = truepath(s.dir), codex_names()
+  found = EarlierSession[]
+  for (mt, file) in first(dated, CODEX_FILES_MOST)
+    meta = json_field(agent_json(open(readline, file)), "payload")
+    id, dir = json_field(meta, "id"), json_field(meta, "cwd")
+    (id isa String && id != s.id && dir isa String && json_field(meta, "source") isa String && truepath(dir) == here) || continue
+    title = get(names, id) do
+      said = try your_words(codex_first_words(file)) catch; "" end
+      isempty(said) ? "" : first(one_line_of(said), 90)
+    end
+    isempty(title) || push!(found, EarlierSession(id, title, mt, file))
+    length(found) >= SESSIONS_MOST && break
+  end
+  found
+end
+
+"True when the session that Codex keeps in `file` was started in Ladder: its first words have what Ladder says of itself"
+codex_briefed(file) = occursin("<ladder-brief>", codex_first_words(file))
+
+"""
+What was said in the session that Codex keeps in `file`, as the things that
+a session shows: your words, Codex's replies, and its steps. What Codex
+thought is left out.
+"""
+codex_history(file) = begin
+  items = Any[]
+  for line in eachline(file)
+    item = codex_item(line)
+    item === nothing && continue
+    what, id = json_field(item, "type"), json_field(item, "id")
+    id = id isa String ? id : string(length(items))
+    failed = json_field(item, "status") == "failed"
+    if what == "UserMessage"
+      said = your_words(codex_text(item))
+      isempty(said) || push!(items, YouSaid(words=said))
+    elseif what == "AgentMessage"
+      text = codex_text(item)
+      isempty(strip(text)) || push!(items, AgentReply(text=text, whole=true, n=1))
+    elseif what == "CommandExecution"
+      # Codex runs a command as a shell's script: ["/bin/zsh", "-lc", "the script"]
+      command = json_field(item, "command")
+      command = command isa AbstractVector && !isempty(command) ? last(command) : command
+      push!(items, AgentStep(id=id, tool="Bash", words=tool_words("Bash", JSONObject(["command"], Any[command])), state=failed ? :failed : :done))
+    elseif what == "Extension" && json_field(item, "kind") == "web.search"
+      push!(items, AgentStep(id=id, tool="WebSearch", words=tool_words("WebSearch", item), state=:done))
+    elseif what == "McpToolCall"
+      tool = "mcp__$(json_field(item, "server"))__$(json_field(item, "tool"))"
+      push!(items, AgentStep(id=id, tool=tool, words=tool_words(tool, json_field(item, "arguments")), state=failed ? :failed : :done))
+    end
+  end
+  items
+end
+
 # --- the earlier sessions of an agent that speaks ACP ---
 
 "Ask the ACP program of the session `s` for the earlier sessions of its folder. While the program still starts, `acp_ready!` asks."
@@ -2471,11 +2588,13 @@ end
 """
 Make the session `s` go on with the earlier session `x`. Claude Code's
 program starts again with that session's name, and Ladder reads what was
-said from the session's file. An agent that speaks ACP loads the session,
-and says again what was said. The caller starts the program when this ends
-it: see `resume_session!`.
+said from the session's file. Codex's next turn names that session, and
+Ladder reads what was said from its file too. An agent that speaks ACP
+loads the session, and says again what was said. The caller starts the
+program when this ends it: see `resume_session!`.
 """
 resume!(s::AgentSession, x::EarlierSession) = begin
+  briefed = true
   if speaks_acp(s)
     live = running(s) && s.talk !== nothing && s.talk.ready && isempty(s.talk.calls)
     live || (close!(s); s.process = s.to = nothing)
@@ -2485,9 +2604,11 @@ resume!(s::AgentSession, x::EarlierSession) = begin
   else
     close!(s)
     s.process = s.to = nothing
-    s.id, s.items = x.id, recent_part(claude_history(x.file))
+    s.id, s.items = x.id, recent_part(s.turns ? codex_history(x.file) : claude_history(x.file))
+    # Codex reads what Ladder says of itself only in a session's first words, so a session that was started outside Ladder gets it with your next words
+    s.turns && (briefed = try codex_briefed(x.file) catch; true end)
   end
-  s.sent, s.earlier, s.looking, s.unbriefed = "", nothing, false, false
+  s.sent, s.earlier, s.looking, s.unbriefed = "", nothing, false, !briefed
   s.version += 1
   s
 end

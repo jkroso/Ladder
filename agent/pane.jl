@@ -1396,16 +1396,15 @@ slash_tick!(p::AgentPane, e) = begin
   nothing
 end
 
-"Look for the earlier sessions of the folder of the pane `p`: Ladder reads Claude Code's, and asks an agent that speaks ACP for its own"
+"Look for the earlier sessions of the folder of the pane `p`: Ladder reads Claude Code's and Codex's, and asks an agent that speaks ACP for its own"
 look_for_sessions!(p::AgentPane) = begin
   e = editor(p)
   s = try session!(p, e) catch; return nothing end
-  s.turns && return nothing
   if speaks_acp(s)
     s.looking = true
     acp_list!(s)
   else
-    s.earlier = claude_sessions(s)
+    s.earlier = s.turns ? codex_sessions(s) : claude_sessions(s)
   end
   nothing
 end

@@ -2338,10 +2338,10 @@ try
     key(Keys.enter)
     ok = until(() -> !K.running(s))
     @test ok && pane.session === nothing && pane.field.buf.lines == [""]
-    # An agent that works by turns has no earlier sessions to go on with
+    # An agent that works by turns has Ladder's commands, and none of its own
     K.pane_agent!(pane, "Codex")
     typed("/")
-    @test names() == ["new", "clear", "model"]
+    @test names() == ["resume", "new", "clear", "model"]
     K.field!(pane, "")
     K.pane_agent!(pane, "Claude")
     frames()
@@ -2596,6 +2596,82 @@ try
     @test part[1] isa K.SessionNote && part[2].words == "Question 11" && length(part) == 61 && K.recent_part(long[1:20]) === long[1:20] || length(K.recent_part(long[1:20])) == 20
     K.new_session!(pane)
     K.CLAUDE_SESSIONS[] = ""
+    frames()
+  end
+
+  @testset "/resume lists Codex's earlier sessions of the folder, and Codex's next turn goes on with the one that you choose" begin
+    # The files that Codex keeps, as its version 0.177.3 writes them: a session that Ladder started, one that VS Code started and
+    # you named, and three that aren't listed: one of another folder, one of an agent that Codex started, and one with no words
+    kept = K.CODEX_FOLDER[] = joinpath(dir, "codex")
+    day = mkpath(joinpath(kept, "sessions", "2026", "12", "14"))
+    here = K.agent_dir(e)
+    meta(id, cwd=here, source="\"exec\"") =
+      """{"timestamp":"2026-12-14T07:17:44.003Z","ordinal":0,"type":"session_meta","payload":{"session_id":"$id","id":"$id","cwd":"$cwd","source":$source,"base_instructions":{"text":"You are Codex. Write \\"cwd\\": \\"/elsewhere\\" never."}}}"""
+    item(o) = """{"type":"event_msg","payload":{"type":"item_completed","thread_id":"x","turn_id":"t","item":$o}}"""
+    file(id) = joinpath(day, "rollout-2026-12-14T18-17-43-$id.jsonl")
+    write(file("codex-1111"), join([meta("codex-1111"),
+      """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\\n  <cwd>$here</cwd>\\n</environment_context>"}]}}""",
+      item("""{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"<ladder-brief>\\nYou are in Ladder.\\n</ladder-brief>\\n\\n<ladder>\\nThe window shows the file /tmp/x.md.\\n</ladder>\\n\\nPaint the fence"}]}"""),
+      item("""{"type":"Reasoning","id":"r1","summary_text":[],"raw_content":[]}"""),
+      item("""{"type":"AgentMessage","id":"m1","content":[{"type":"Text","text":"I will paint it."}],"phase":"commentary"}"""),
+      item("""{"type":"CommandExecution","id":"c1","command":["/bin/zsh","-lc","paint fence"],"status":"completed","aggregated_output":"ok"}"""),
+      item("""{"type":"CommandExecution","id":"c2","command":["/bin/zsh","-lc","paint gate"],"status":"failed","aggregated_output":"no"}"""),
+      item("""{"type":"Extension","kind":"web.search","id":"w1","query":"fence paint","action":{"type":"search"}}"""),
+      item("""{"type":"McpToolCall","id":"j1","server":"ladder","tool":"julia","arguments":{"code":"paint(:fence)"},"status":"completed"}"""),
+      item("""{"type":"AgentMessage","id":"m2","content":[{"type":"Text","text":"The fence is **painted**."}],"phase":"final"}""")], "\n") * "\n")
+    write(file("codex-2222"), join([meta("codex-2222", here, "\"vscode\""),
+      item("""{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"Count the brushes\\nand the tins"}]}"""),
+      item("""{"type":"AgentMessage","id":"m1","content":[{"type":"Text","text":"There are 3."}]}""")], "\n") * "\n")
+    write(file("codex-3333"), meta("codex-3333", "/tmp/elsewhere") * "\n" * item("""{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"Elsewhere"}]}""") * "\n")
+    write(file("codex-4444"), meta("codex-4444", here, """{"subagent":"review"}""") * "\n" * item("""{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"Review it"}]}""") * "\n")
+    write(file("codex-5555"), meta("codex-5555") * "\n")
+    write(joinpath(kept, "session_index.jsonl"), """{"id":"codex-2222","thread_name":"Brush count","updated_at":"2026-12-13T03:21:10.030138Z"}\n""")
+    run(`touch -t 202612130900 $(file("codex-2222"))`)
+    K.TURN_COMMAND[] = Cmd([turner])
+    K.pane_agent!(pane, "Codex")
+    frames()
+    menu = K.slash_menu(pane)
+    K.focus(pane.field)
+    # /resume is one of Codex's commands, and its list has the sessions of this folder, the newest first, by the name that you gave or the first words
+    typed("/res")
+    @test any(((kind, c),) -> kind == :command && c.name == "resume", menu.rows)
+    key(Keys.enter)
+    frames()
+    @test pane.field.buf.lines == ["/resume "]
+    @test [(kind, x.id, x.title) for (kind, x) in menu.rows] == [(:session, "codex-1111", "Paint the fence"), (:session, "codex-2222", "Brush count")]
+    K.field!(pane, "/resume fence")
+    frames()
+    key(Keys.enter)
+    s = pane.session
+    # What was said in that session shows: your words without what Ladder put round them, Codex's words and its steps, and not what it thought
+    @test s.turns && s.id == "codex-1111" && !s.unbriefed && pane.field.buf.lines == [""]
+    @test [typeof(i) for i in s.items] == [K.YouSaid, K.AgentReply, K.AgentStep, K.AgentStep, K.AgentStep, K.AgentStep, K.AgentReply]
+    @test s.items[1].words == "Paint the fence" && s.items[2].text == "I will paint it." && s.items[7].text == "The fence is **painted**."
+    @test s.items[3].words == "Running paint fence" && s.items[3].state == :done && s.items[4].state == :failed
+    @test s.items[5].words == "Searching the web for fence paint" && s.items[6].words == "Running paint(:fence)"
+    # The next turn names that session, so Codex goes on with it. Ladder told it of itself in the session's first words, so it isn't told again.
+    pane.field.buf.lines = ["And the gate"]
+    K.send_words!(pane)
+    ok = until(() -> !s.busy && !K.running(s))
+    said = last(readlines(turns))
+    @test ok && startswith(said, "Codex|codex-1111|") && endswith(said, "And the gate") && !occursin("<ladder-brief>", said)
+    # A session that VS Code started doesn't know of Ladder, so your next words tell it
+    K.new_session!(pane)
+    frames()
+    typed("/resume brush")
+    frames()
+    key(Keys.enter)
+    s = pane.session
+    @test s.id == "codex-2222" && s.unbriefed && [typeof(i) for i in s.items] == [K.YouSaid, K.AgentReply] && s.items[1].words == "Count the brushes\nand the tins"
+    pane.field.buf.lines = ["And the rollers"]
+    K.send_words!(pane)
+    ok = until(() -> !s.busy && !K.running(s))
+    said = last(readlines(turns))
+    @test ok && startswith(said, "Codex|codex-2222|<ladder-brief> You are in Ladder") && endswith(said, "And the rollers") && !s.unbriefed
+    K.new_session!(pane)
+    K.pane_agent!(pane, "Claude")
+    K.TURN_COMMAND[] = nothing
+    K.CODEX_FOLDER[] = ""
     frames()
   end
 
