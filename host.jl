@@ -1154,6 +1154,13 @@ What the `view` block `v` shows of the file `o`, when the file's kind shows
 itself in a page in its own way: a node, which the block keeps while it names
 the file. The block adds no frame round it, and keeps its button that goes to
 the file. Nothing, as for most files, shows what the file shows under a path.
+
+A kind with a level above its text (`has_file_view`) whose lines a block can
+also show should give the node that the block shows, drawn as the block draws
+it, with its changes going into the file. Then a view of the file and a block
+that holds the same lines look and work alike. A node that has the fields
+`full`, `pinned` and `tall` of a block can fill the window by itself: give
+`embed_fills(node) = (:block, node)`.
 """
 file_embed(v, o) = nothing
 

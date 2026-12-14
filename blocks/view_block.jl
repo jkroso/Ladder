@@ -28,6 +28,11 @@
 #     document its values, by the name of its file, and the document its
 #     tables: see `embed_names` and `embed_tables`. Lines like `spec: bmp.ksy`
 #     under the file's name are the extension's: see `view_option`.
+#   - A file with a level above its text, like a circuit board of TSCircuit.lad,
+#     shows that level as a block of its kind would show the same lines in the
+#     document. So a block and a view of a file look and work alike, and you
+#     can change one into the other with nothing lost. Such a view can fill the
+#     window by itself, as the block can, and takes the keyboard as it does.
 #
 # While the mouse is over the block, two buttons show beside its top right
 # corner. The first makes what the block shows fill the window, over the
@@ -327,9 +332,9 @@ view_content(v::ViewBlock, e) = begin
     end
     path = preview
   end
-  # A file that shows itself in its own way is all that the block shows
+  # A file that shows itself in its own way is all that the block shows. While it fills the window, its room stays empty.
   node = embedded(v, path)
-  node === nothing || return bare_view(node)
+  node === nothing || return bare_view(filling(node) ? Box(width(grow=grow), height(hasproperty(node, :tall) ? node.tall : MODEL_HEIGHT)) : node)
   # A player that was made for another file stops when the block names another
   l.viewer !== nothing && l.viewer.path != path && (hush!(l); l.viewer = nothing)
   l.at = path
@@ -382,6 +387,7 @@ page shows.
 """
 block_close!(v::ViewBlock) = begin
   v.crumb === nothing || hush!(v.crumb)
+  forget_fill!(v)
   b = get(v.parts, :web, nothing)
   b !== nothing && hasproperty(b, :view) && b.view.live !== nothing && try close(b.view.live) catch end
   empty!(v.parts)
@@ -405,8 +411,24 @@ embedded(v::ViewBlock, path=v.target) = begin
     there && (v.parts[:embed] = (path, nothing, named, world))
     return nothing
   end
+  forget_fill!(v)
   v.parts[:embed] = (path, own!(v, node), named, world)
+  # A node that can fill the window by itself, as a block can, does so from the page's list of them: see `full!`
+  e = editor(v)
+  in_latest(can_fill, node) && push!(fillable_registry(e), (e.buf.path, node))
   keep_level!(v, node)
+end
+
+"Take the node that the `view` block `v` showed with `file_embed` off the page's list of what can fill the window"
+forget_fill!(v::ViewBlock) = begin
+  had = get(v.parts, :embed, nothing)
+  (had === nothing || had[2] === nothing) && return nothing
+  node = had[2]
+  in_latest(can_fill, node) && node.full && (node.full = false)
+  e = try editor(v) catch; nothing end
+  reg = e === nothing ? nothing : get(e.nodes, :fillable_registry, nothing)
+  reg === nothing || filter!(x -> x[2] !== node, reg)
+  nothing
 end
 
 """
@@ -632,7 +654,13 @@ onkey(v::ViewBlock, ev::KeyPress{Keys.escape}) = begin
   handled
 end
 
-keyboard_part(v::ViewBlock) = view_web(v) ? web_browser(v) : v.crumb !== nothing && v.crumb.viewer isa Pages ? v.crumb.viewer : nothing
+keyboard_part(v::ViewBlock) = begin
+  view_web(v) && return web_browser(v)
+  # A file that shows itself in its own way has the part of it that takes the keyboard, as the block of its kind has
+  had = get(v.parts, :embed, nothing)
+  had === nothing || had[2] === nothing || return in_latest(keyboard_part, had[2])
+  v.crumb !== nothing && v.crumb.viewer isa Pages ? v.crumb.viewer : nothing
+end
 
 "The `view` block as HTML: embedded viewer, interactive 3D/data/media view, iframe, picture, or link"
 view_html(e, v::ViewBlock) = begin

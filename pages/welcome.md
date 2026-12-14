@@ -684,6 +684,7 @@ What shows depends on the kind of file:
 - A terminal's file shows its last lines: see [Terminals](#terminals).
 - A folder shows its files and folders. Click one to go to it.
 - A Julia file shows its code. A `result` block shows what the code comes to: see [What code comes to](#what-code-comes-to).
+- A file that an extension shows at a level above its text, like a circuit board of TSCircuit.lad, shows as a block with the same lines would show in your page. You can change a block into a view of a file, or back, and nothing is lost. A change that you make in the view goes into the file.
 
 While the mouse is over the block, two buttons show beside its top right corner. The first makes what the block shows fill the window: a page, a model, a video, a picture or a PDF file. Your page is still the file that's open, and Esc puts it back. A view that would show no more that way, like a table or a folder, doesn't have this button. The second button goes to the file. The window shows the file, as it does when you click a link to it, and ⌘⌥← comes back to your page.
 
