@@ -5,6 +5,7 @@
 @use "github.com/jkroso/UI.jl/Interface/draw" Changed onchanged
 @use "../markdown" words Kind
 @use "../blocks/sheet" units shown
+@use "github.com/jkroso/Units.jl" => Units
 @use "./guard" => Guard
 @use "../base" exports...
 @use "../blocks/takeoff_view" exports...
@@ -20,7 +21,7 @@
 export ALLOWED, BROKEN, LOADED, SUM_FUNCTIONS, allow!, allowed, allowed_file, defined_names!,
        fault!, file_block, file_block_item, file_blocks, file_gives, file_levels, here, in_function, leveled_block, lines_now, make!,
        makes_function, page_run, reload!, repository, repository_file, source_file, source_found,
-       source_module, sum_function, unit_of, write!
+       source_module, sum_function, unit_of, write!, with_convert, in_a_unit
 
 # --- a sum that makes a function --------------------------------------------------------------
 #
@@ -39,9 +40,24 @@ export ALLOWED, BROKEN, LOADED, SUM_FUNCTIONS, allow!, allowed, allowed_file, de
 """
 Run the code of a sum in a line of text in the module `m`, as `run_in` does.
 A sum that makes a function runs as a function that's made once: see "a sum
-that makes a function".
+that makes a function". A sum like `1m in cm` runs as `convert(cm, 1m)`, and
+the page's text changes to that: see "a value in another unit".
 """
-run_sum(m::Module, code::AbstractString, path::AbstractString) = begin
+run_sum(m::Module, code::AbstractString, path::AbstractString) = try
+  sum_value(m, code, path)
+catch err
+  fixed = in_a_unit(err) ? with_convert(m, code) : nothing
+  fixed === nothing && rethrow()
+  worked = true
+  value = try sum_value(m, fixed, path) catch; worked = false end
+  # The code with convert went wrong too, so the sum shows what went wrong with the code as it's written
+  worked || rethrow()
+  converted_sum!(code, fixed)
+  value
+end
+
+"What the code of a sum comes to in the module `m`, as `run_sum` gives it"
+sum_value(m::Module, code::AbstractString, path::AbstractString) = begin
   f = sum_function(m, code, sandbox_of(m, path))
   f === nothing && return run_in(m, code, path)
   value = Base.invokelatest(f)
@@ -92,6 +108,76 @@ in_function(ex, top::Bool) = begin
   top && (h == :(=) || (endswith(string(h), "=") && !(h in (:(==), :(!=), :(<=), :(>=), :(===), :(!==))))) && return false
   all(x -> in_function(x, top), ex.args)
 end
+
+# --- a value in another unit ------------------------------------------------------------------
+#
+# A sheet reads `1m in cm` as 100cm: see "a value in another unit" in
+# blocks/sheet.jl. Julia reads it as in(1m, cm), and looks for the things in
+# cm, which has none, as a unit is a type. A sum in a line of text is plain
+# Julia, that the page's other code and an agent can read. So when a sum goes
+# wrong that way, Ladder runs it with convert: !`81mA * 1Ω in mV` runs as
+# !`convert(mV, 81mA * 1Ω)`. When that works, the sum shows its value, and
+# the page's text changes to it: see `convert_sums!`.
+
+const JS = Base.JuliaSyntax
+
+"True when `err` is what Julia gives for `x in mV`: it looks for the things in a unit, and a unit is a type, which has none"
+in_a_unit(err) = begin
+  err isa LoadError && (err = err.error)
+  err isa MethodError && err.f === iterate && !isempty(err.args) && err.args[1] isa Type && err.args[1] <: Units.Unit
+end
+
+"""
+The code of a sum with each `x in unit` in it written as `convert(unit, x)`,
+or nothing when it has none. The unit is one that the module `m` has, like mV
+or km/hr. The rest of the code stays as it was written.
+"""
+with_convert(m::Module, code::AbstractString) = begin
+  text = String(code)
+  tree = try JS.parseall(JS.SyntaxNode, text) catch; return nothing end
+  out = convert_text(tree, text, m)
+  out == text ? nothing : out
+end
+
+"The text of the node `n` of the code `text`, with each `x in unit` in it written as `convert(unit, x)`"
+convert_text(n, text::String, m::Module) = begin
+  r = JS.byte_range(n)
+  kids = JS.children(n)
+  if unit_in(n, m)
+    x, _, unit = kids
+    whole = bytes_of(text, r)
+    lead, tail = match(r"^\s*", whole).match, match(r"\s*$", whole).match
+    return lead * "convert(" * strip(convert_text(unit, text, m)) * ", " * strip(convert_text(x, text, m)) * ")" * tail
+  end
+  kids === nothing && return bytes_of(text, r)
+  out = IOBuffer()
+  at = first(r)
+  for k in kids
+    kr = JS.byte_range(k)
+    # A node whose parts aren't in the order of its text stays as it's written
+    first(kr) < at && return bytes_of(text, r)
+    write(out, bytes_of(text, at:first(kr)-1), convert_text(k, text, m))
+    at = last(kr) + 1
+  end
+  write(out, bytes_of(text, at:last(r)))
+  String(take!(out))
+end
+
+"The bytes `r` of `text`. A part that Julia's parser finds can end inside a letter like Ω, which `text[r]` can't."
+bytes_of(text::String, r) = String(codeunits(text)[r])
+
+"True when the node `n` of a sum's code is `x in unit`, with a unit of the module `m` on its right"
+unit_in(n, m::Module) = begin
+  kids = JS.children(n)
+  JS.kind(n) == JS.K"call" && JS.is_infix_op_call(n) && kids !== nothing && length(kids) == 3 &&
+    strip(JS.sourcetext(kids[2])) == "in" && is_unit(m, Meta.parse(strip(JS.sourcetext(kids[3])), raise=false))
+end
+
+"True when `ex` is a unit that the module `m` has, like mV, or units with *, / and ^, like km/hr or m^2"
+is_unit(m::Module, ex) =
+  ex isa Symbol ? Base.invokelatest(isdefined, m, ex) && (u = Base.invokelatest(getglobal, m, ex); u isa Type && u <: Units.Unit) :
+  Meta.isexpr(ex, :call) && ex.args[1] in (:*, :/, :^) &&
+    any(a -> is_unit(m, a), ex.args[2:end]) && all(a -> a isa Number || is_unit(m, a), ex.args[2:end])
 
 "The expression `ex` of a page's code, with `function bar end` before it for each unit, like `bar`, that it defines a function of. See `run_in`."
 own_units(m::Module, ex) = begin

@@ -30,7 +30,7 @@
 
 export PEEK_LINES, PEEK_PAGE_HIGH, PEEK_PAGE_W, PEEK_WAIT, PagePeek, inline_codes, linked_page,
        page_peek, peek_card, peek_from, peek_lines, peek_page_lines, peeks!, scrub_to!, Scrubbing, scrubbing,
-       SCRUB_BUDGET, SCRUB_SETTLE, scrub_flush!, scrub_heavy
+       SCRUB_BUDGET, SCRUB_SETTLE, scrub_flush!, scrub_heavy, convert_sums!
 
 # --- a card of what a name is ---
 #
@@ -526,6 +526,38 @@ inline_codes(e, b::Buffer) = begin
 end
 
 """
+Write each sum of the page that went wrong as `x in unit` with the code that
+works in its place, `convert(unit, x)`: see "a value in another unit" in
+code/sum_functions.jl. ⌘Z takes it back. A sum with the caret in it waits
+until the caret leaves it, so it doesn't change while it's typed. A page that
+can't change yet, like a reply that the agent is still writing, waits too.
+"""
+convert_sums!(e) = begin
+  any_converted() || return e
+  b = e.buf
+  (b.fixed || readonly(b)) && return e
+  w = window_of(e)
+  typing = w !== nothing && w.focus === e
+  for i in inline_lines(e, b)
+    # From the end of the line, so the columns of the sums before a change stay as they were
+    for found in reverse(collect(eachmatch(r"!`([^`]+)`", b.lines[i])))
+      fixed = converted_sum(found[1])
+      fixed === nothing && continue
+      lo = length(b.lines[i], 1, found.offset) + 1
+      hi = lo + length(found[1])
+      typing && b.caret[1] == i && lo - 2 <= b.caret[2] <= hi + 1 && continue
+      caret, anchor = b.caret, b.anchor
+      edit!(b, (i, lo), (i, hi), fixed)
+      by = length(fixed) - (hi - lo)
+      kept(p) = p[1] == i && p[2] >= hi ? (p[1], p[2] + by) : p
+      b.caret, b.anchor = kept(caret), kept(anchor)
+      redraw_in!(e, 0)
+    end
+  end
+  e
+end
+
+"""
 Run again the sums in a line of text that come after a sum that changed, so
 that a sum which uses a name follows the sum that gives the name its value.
 What a sum made is forgotten, and the sum runs when its line is next laid
@@ -543,6 +575,7 @@ a name runs again once the name has a value: see `wanted!`.
 inline_tick!(e) = begin
   b = e.buf
   b.view == :markdown || return e
+  convert_sums!(e)
   scrub_deferring(e) && return e
   # A page in a window on the screen runs from the top down, in the background: see code/page_run.jl
   page_runs(e) && return page_tick!(e)

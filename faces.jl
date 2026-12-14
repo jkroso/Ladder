@@ -33,6 +33,7 @@ export note_mark, equation, ticked_then, evaluate, keep_value!, TEXT_SIZE, body,
        callout_colour, callout_name, callout_tint, CalloutMark, CALLOUT_GAP, icon_size, wide, callout_mark,
        INLINE, inline_lines, ordinal, sums_run, sums_shown, made, fit, INLINE_W, inline, LONGEST_VALUE, LONGEST_FAILURE, said,
        SumError, SUM_ERROR, sum_error, show_failure!, readable_failure, failure_card,
+       converted_sum!, converted_sum, any_converted,
        SYMBOLS, symbols!, codeblock, code_size, CELL_LANG, geometry, SITE_FONT, NEWS_TYPE, NEWS_HEADINGS,
        markup_shows, component_theme, SHEET_FILE, SHEET_FONT, SHEET_WEIGHT, capitals, capital
 
@@ -570,6 +571,28 @@ inline(e, i::Int, s::Span, base::Face) = begin
 end
 
 # --- a sum that went wrong -----------------------------------------------------------------
+
+"""
+The code of each sum that went wrong as `x in unit`, with the code that works
+in its place, `convert(unit, x)`: see "a value in another unit" in
+code/sum_functions.jl. `convert_sums!` writes it into the page. A sum can run
+in a thread of its own, so a lock keeps them.
+"""
+const CONVERTED_SUMS = Dict{String,String}()
+const CONVERTED_LOCK = ReentrantLock()
+
+"Keep `fixed`, the code that works in the place of the code `code` of a sum"
+converted_sum!(code::AbstractString, fixed::AbstractString) = lock(CONVERTED_LOCK) do
+  # Each page that has the sum changes it, so they're kept, and forgotten now and then
+  length(CONVERTED_SUMS) >= 200 && empty!(CONVERTED_SUMS)
+  CONVERTED_SUMS[String(code)] = String(fixed)
+end
+
+"The code that works in the place of the code `code` of a sum, or nothing"
+converted_sum(code::AbstractString) = lock(() -> get(CONVERTED_SUMS, code, nothing), CONVERTED_LOCK)
+
+"True when some sum has code that works in its place"
+any_converted() = lock(() -> !isempty(CONVERTED_SUMS), CONVERTED_LOCK)
 
 push!(BLOCK_ICONS, "exclamation-circle-fill")
 
