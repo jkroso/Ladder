@@ -16,13 +16,13 @@
 # any capitals. A `*` in a name stands for any letters, so `LED*` is every
 # body whose name starts with LED. A name with a comma in it is in double
 # quotes, or on a line `body:` of its own, which holds one whole name. The picture can't be changed. The design's file can: the
-# block's second button goes to it, and when the file changes, Blender renders
+# block's second button goes to it, and when the file changes, Ladder renders
 # the picture again.
 #
-# A drag on the picture turns the part. While it turns, Blender renders small
-# quick pictures, and when the mouse lets go, the block gets a line like
-# `view: -35°, 22°`, which says where the camera is: degrees round the part
-# from its front, and degrees up from level. Blender then renders the whole
+# A drag on the picture turns the part. While it turns, Ladder renders quick
+# pictures of half the size, and when the mouse lets go, the block gets a line
+# like `view: -35°, 22°`, which says where the camera is: degrees round the
+# part from its front, and degrees up from level. Ladder then renders the whole
 # picture from there. A double click takes the line out, so the camera goes
 # back where it starts. A line `aspect: 16:9` gives the picture another shape:
 # 3:2 is its own.
@@ -31,10 +31,11 @@
 # parameter of the design that has the name of a sum on the page gets the
 # sum's value. The file keeps its own values.
 #
-# How the picture is made, and where it's kept, is in cad/render.jl. It needs
-# SolidCraft, and Blender through Baku's program `ba`. A page that opens again
-# shows the picture that each block showed last at once, and Blender renders
-# a new one only when the design or the page's numbers have changed since.
+# How the picture is made, and where it's kept, is in cad/render.jl. SolidCraft
+# gives the bodies, and Ladder's own ray tracer (cad/trace.jl) renders them on
+# the Mac's graphics card. A page that opens again shows the picture that each
+# block showed last at once, and Ladder renders a new one only when the design
+# or the page's numbers have changed since.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove onkey onmouse
@@ -61,14 +62,11 @@ const FIRST_VIEW = (-35.0, 22.0)
 "The picture's width over its height, when the block has no line `aspect:`"
 const FIRST_ASPECT = 1.5
 
-"How many px wide Blender renders the picture: enough for a page's text on a screen with two px for each of the page's"
+"How many px wide the picture is rendered: enough for a page's text on a screen with two px for each of the page's"
 const PICTURE_WIDE = 1600
 
 "Degrees that a drag turns the part for each px that the mouse moves"
 const TURN = 0.4
-
-"How many seconds Blender may take before the block says why the first picture can take minutes"
-const SLOW = 8.0
 
 "A picture of some of a SolidCraft design's bodies, in the page"
 @def mutable struct RenderView <: SemanticUI
@@ -81,11 +79,11 @@ const SLOW = 8.0
   bodies::Vector{String} = String[]        # what its line `bodies:` names, or none for every body that the design shows
   view::Tuple{Float64,Float64} = FIRST_VIEW   # what its line `view:` says
   aspect::Float64 = FIRST_ASPECT           # what its line `aspect:` says
-  job::Any = nothing                       # the picture that Blender is asked for now, a `Renders.Job`, or nothing
+  job::Any = nothing                       # the picture that's asked for now, a `Renders.Job`, or nothing
   made::Any = nothing                      # the `Renders.Job` whose picture shows, or which says why none does
   asked::Any = nothing                     # what the last picture was asked for: see `wanted`
   turning::Any = nothing                   # where a drag has turned the camera to, while it goes on, or nothing
-  look::Any = nothing                      # the quick picture that Blender renders for the drag now, or nothing
+  look::Any = nothing                      # the quick picture that's rendered for the drag now, or nothing
   quick::Any = nothing                     # the quick picture that shows, and the view that it's from, until the whole picture from there comes
 end
 
@@ -156,13 +154,13 @@ design_params(v::RenderView) = begin
   list
 end
 
-"How big Blender renders the picture of `v`, in px"
+"How big the picture of `v` is rendered, in px"
 picture_size(v::RenderView) = (PICTURE_WIDE, round(Int, PICTURE_WIDE / v.aspect))
 
 """
 What the picture of `v` is asked for: the design's file and when it last
 changed, the bodies, where the camera is, the picture's size, and the values
-that the page's numbers give the design's parameters. Blender renders it
+that the page's numbers give the design's parameters. Ladder renders it
 again when any of them changes. Nothing while the page hasn't given the
 block its numbers yet.
 """
@@ -192,7 +190,7 @@ page_changes(v::RenderView, e) = begin
 end
 
 """
-Keep the picture of `v` as its block and its design are now. Blender renders
+Keep the picture of `v` as its block and its design are now. Ladder renders
 one picture at a time, and the picture that shows stays until the next has
 come. A picture that can't be made leaves the last one, and the block says
 why.
@@ -256,7 +254,7 @@ made!(v::RenderView, j, e) = begin
   v
 end
 
-"While a drag turns the camera, ask Blender for a quick picture from where it's turned to, one at a time"
+"While a drag turns the camera, ask for a quick picture from where it's turned to, one at a time"
 look_on!(v::RenderView) = begin
   q = v.look
   if q !== nothing
@@ -271,7 +269,7 @@ look_on!(v::RenderView) = begin
   end
   base = v.made
   (v.turning === nothing || base === nothing || isempty(base.out) || v.job !== nothing) && return v
-  # Each view is asked for once, so one that Blender can't render isn't asked for again on each frame
+  # Each view is asked for once, so one that can't be rendered isn't asked for again on each frame
   get(v.parts, :looked, nothing) == v.turning && return v
   v.parts[:looked] = v.turning
   v.look = Renders.look(base, v.turning)
@@ -303,16 +301,13 @@ end
 "A quiet line of words under the picture"
 render_note(words) = Box(width(grow=grow), padding(6px, 2px), Text(words, size=12px, family=SANS, color=colours.dim))
 
-"What the block says while Blender renders the first picture of `v`"
+"What the block says while the picture of `v` is made"
 rendering_words(v::RenderView) = begin
   j = v.job
   of = isempty(v.bodies) ? basename(v.target) : "$(Renders.listed(v.bodies)) of $(basename(v.target))"
-  j === nothing && return "Blender is rendering $of…"
-  j.stage == :design && return "SolidCraft is opening $(basename(v.target))…"
-  j.stage == :waiting && return "Blender is rendering another picture. Then it renders $of."
-  took = time() - j.rendering
-  took < SLOW ? "Blender is rendering $of…" :
-    "Blender is rendering $of: $(round(Int, took)) seconds so far. The first picture of a new kind of scene can take a few minutes, while Blender makes code for the graphics card. It keeps that code for the next time."
+  j !== nothing && j.stage == :design && return "SolidCraft is opening $(basename(v.target))…"
+  j !== nothing && j.stage == :waiting && return "Ladder is rendering another picture. Then it renders $of."
+  "Ladder is rendering $of…"
 end
 
 describe(v::RenderView) = begin
@@ -351,7 +346,7 @@ describe(s::RenderShot) = begin
   path === nothing ? Box(width(grow=grow), height(grow=grow)) : Image(path, width(grow=grow), height(grow=grow))
 end
 
-"True when a drag can turn the part of `v`: Blender has rendered it, and has its bodies"
+"True when a drag can turn the part of `v`: it has a picture, so Ladder has its bodies"
 turns(v::RenderView) = v.made !== nothing && !isempty(v.made.out)
 
 cursor(s::RenderShot) = turns(s.of) ? :hand : :arrow
@@ -403,7 +398,7 @@ end
 
 """
 Write where the camera of `v` is in its block's line `view:`, or take the
-line out for `nothing`, so the camera is where it starts. Blender then
+line out for `nothing`, so the camera is where it starts. Ladder then
 renders the picture from there.
 """
 set_view!(v::RenderView, view) = begin
@@ -450,8 +445,8 @@ end
 # design that has parameters is a step of that run, as a `view` block of a
 # design is. It takes the page's numbers over it, and a sum under it that gives
 # one of its parameters runs before it. Until the run has given the block its
-# numbers, the block asks Blender for nothing. A picture of the design with its
-# own values would be thrown away once the numbers came. Blender renders one
+# numbers, the block asks for no picture. A picture of the design with its
+# own values would be thrown away once the numbers came. Ladder renders one
 # picture at a time, so the right picture would wait for it, and it would have
 # another name in the cache folder from the right one.
 

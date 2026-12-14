@@ -1,0 +1,216 @@
+# Ladder's own ray tracer (cad/trace.jl): pictures of a red block, made on the Mac's graphics card.
+# No window opens. Run with `julia -O0 --project=. test/trace_test.jl`.
+
+@use Test: @test, @testset, @test_throws
+@use "../cad/trace" Part Shot more! advance! settle! pixels save close! camera
+@use "../cad/metal" card program
+@use "github.com/jkroso/UI.jl/Interface/Semantic/GLTF" Model Material Paint model
+@use LinearAlgebra: dot
+@use Base64: base64encode
+
+const BARE = Paint(0, 0, 0)
+stuff(colour; metal=0f0, rough=0.5f0, clear=0f0) =
+  Material(colour, metal, rough, (0f0, 0f0, 0f0), BARE, BARE, BARE, BARE, 1f0, BARE, 1f0, 0, (0f0, 0f0, 0f0), 0f0, clear, 1.5f0)
+
+"A block from `lo` to `hi`, as the triangles of its six faces, each seen from outside"
+block(lo, hi) = begin
+  c = [(x, y, z) for z in (lo[3], hi[3]), y in (lo[2], hi[2]), x in (lo[1], hi[1])]   # c[z, y, x], each 1 or 2
+  at(x, y, z) = Float32.(c[z, y, x])
+  faces = (((1, 1, 1), (1, 2, 1), (2, 2, 1), (2, 1, 1)),   # bottom
+           ((1, 1, 2), (2, 1, 2), (2, 2, 2), (1, 2, 2)),   # top
+           ((1, 1, 1), (2, 1, 1), (2, 1, 2), (1, 1, 2)),   # front
+           ((1, 2, 1), (1, 2, 2), (2, 2, 2), (2, 2, 1)),   # back
+           ((1, 1, 1), (1, 1, 2), (1, 2, 2), (1, 2, 1)),   # left
+           ((2, 1, 1), (2, 2, 1), (2, 2, 2), (2, 1, 2)))   # right
+  points = NTuple{3,Float32}[]
+  for (a, b, c2, d) in faces, corner in (a, b, c2, a, c2, d)
+    push!(points, at(corner...))
+  end
+  points
+end
+
+"A model of one block of one material"
+a_block(material; lo=(-0.05, -0.05, 0.0), hi=(0.05, 0.05, 0.1)) = begin
+  points = block(lo, hi)
+  Model(points, NTuple{3,Float32}[], NTuple{2,Float32}[], NTuple{3,Float32}[], fill(Int32(2), length(points) ÷ 3), [stuff((1f0, 1f0, 1f0)), material], Vector{UInt8}[])
+end
+
+"A model of some blocks, each `(lo, hi, material)`"
+blocks(them...) = begin
+  points, made_of, materials = NTuple{3,Float32}[], Int32[], [stuff((1f0, 1f0, 1f0))]
+  for (lo, hi, material) in them
+    push!(materials, material)
+    append!(points, block(lo, hi))
+    append!(made_of, fill(Int32(length(materials)), 12))
+  end
+  Model(points, NTuple{3,Float32}[], NTuple{2,Float32}[], NTuple{3,Float32}[], made_of, materials, Vector{UInt8}[])
+end
+
+"The red, green and blue of the pixel at (x, y), counted from 1 at the top left, and how solid it is"
+at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff), Int((p >> 16) & 0xff), Int(p >> 24)))
+
+@testset "the ray tracer" begin
+  red = Part(a_block(stuff((0.8f0, 0.05f0, 0.04f0))))
+  w, h = 300, 200
+
+  @testset "a picture of a red block" begin
+    s = Shot(red; size=(w, h))
+    more!(s, 64)
+    @test s.rays == 64
+    px = pixels(s)
+    @test length(px) == w * h
+    r, g, b, solid = at(px, w, w ÷ 2, h ÷ 2)
+    @test solid == 255                # the block is in the middle of the picture
+    @test r > 80 && r > 2g && r > 2b  # and it's red
+    @test at(px, w, 3, 3)[4] == 0     # the page shows at the corners
+    @test at(px, w, w - 2, 3)[4] == 0
+    # The ground shows only the block's shadow: black, and partly clear
+    shadow = count(i -> (p = at(px, w, i...); p[1:3] == (0, 0, 0) && 20 <= p[4] <= 250), ((x, y) for x in 1:w, y in 1:h))
+    @test shadow > 200
+    close!(s)
+  end
+
+  @testset "the camera sees all of the part" begin
+    for view in ((-35.0, 22.0), (120.0, 60.0), (0.0, 0.0), (200.0, 85.0))
+      cam = camera(red, view[1], view[2], w / h)
+      for x in (-0.05, 0.05), y in (-0.05, 0.05), z in (0.0, 0.1)
+        q = [x, y, z] - cam.eye
+        deep = dot(q, cam.ahead)
+        @test deep > 0
+        @test abs(dot(q, cam.right) / dot(cam.right, cam.right) / deep) <= 1
+        @test abs(dot(q, cam.up) / dot(cam.up, cam.up) / deep) <= 1
+      end
+    end
+  end
+
+  @testset "rays a few at a time, with no wait" begin
+    s = Shot(red; size=(w, h))
+    turns = 0
+    while advance!(s, 40)
+      turns += 1
+      sleep(0.001)
+      turns > 20_000 && break
+    end
+    @test s.rays == 40
+    @test !advance!(s, 40)
+    first_look = pixels(s)
+    more!(s, 24)
+    @test s.rays == 64
+    @test pixels(s) != first_look       # more rays change the picture a little
+    close!(s)
+  end
+
+  @testset "more rays make a cleaner picture" begin
+    # The same picture twice differs only by its speckles, and less so with more rays
+    gap(n) = begin
+      a, b = Shot(red; size=(w, h)), Shot(red; size=(w, h))
+      more!(a, n)
+      more!(b, 3)   # so that the two don't use the same rays
+      b.rays = 1000
+      more!(b, n)
+      pa, pb = pixels(a), pixels(b)
+      close!(a); close!(b)
+      sum(abs(at(pa, w, x, y)[1] - at(pb, w, x, y)[1]) for x in 100:200, y in 60:140) / (101 * 81)
+    end
+    @test gap(4) > 0
+    @test gap(256) < gap(4)
+  end
+
+  @testset "a sharp edge is made round, and a flat face is left as it was" begin
+    sharp, round = Shot(red; size=(w, h), probes=0), Shot(red; size=(w, h), bevel=0.06, edge=1.0)
+    more!(sharp, 256); more!(round, 256)
+    a, b = pixels(sharp), pixels(round)
+    close!(sharp); close!(round)
+    change(x, y) = sum(abs.(at(a, w, x, y)[1:3] .- at(b, w, x, y)[1:3]))
+    # The block's nearest upright edge is near the middle of the picture. Its top face is above the middle.
+    @test maximum(change(x, y) for x in 100:200, y in 60:150) > 25
+    top = [(x, y) for x in 100:200, y in 30:100 if at(a, w, x, y)[4] == 255]
+    flat = sort([change(x, y) for (x, y) in top])
+    @test flat[length(flat) ÷ 4] < 8   # a quarter of the block's pixels, at the least, didn't change
+  end
+
+  @testset "a metal reflects the studio, and doesn't scatter light" begin
+    steel = Part(a_block(stuff((0.9f0, 0.9f0, 0.9f0); metal=1f0, rough=0.1f0)))
+    chalk = Part(a_block(stuff((0.9f0, 0.9f0, 0.9f0); rough=1f0)))
+    a, b = Shot(steel; size=(w, h)), Shot(chalk; size=(w, h))
+    more!(a, 128); more!(b, 128)
+    pa, pb = pixels(a), pixels(b)
+    # The block's top face is lit by the main lamp. Chalk scatters that light to the eye, so its top is pale.
+    # A mirror sends it away from the eye, and shows the dim ceiling.
+    top(px) = sum(at(px, w, x, y)[1] for x in 140:160, y in 50:65) / (21 * 16)
+    @test top(pb) > 200
+    @test top(pa) < top(pb) - 50
+    close!(a); close!(b); close!(steel); close!(chalk)
+  end
+
+  @testset "a clear body" begin
+    lo, hi = (-0.05, -0.05, 0.0), (0.05, 0.05, 0.1)
+    glass = stuff((0.9f0, 0.95f0, 1f0); clear=0.95f0)
+    solid = Part(a_block(stuff((0.9f0, 0.95f0, 1f0))))
+    clear = Part(blocks((lo, hi, glass)))
+    @test clear.glass && !solid.glass
+    a, b = Shot(solid; size=(w, h)), Shot(clear; size=(w, h))
+    more!(a, 128); more!(b, 128)
+    pa, pb = pixels(a), pixels(b)
+    # The page shows through the middle of a clear block, and not through a solid one
+    @test at(pa, w, w ÷ 2, h ÷ 2)[4] == 255
+    @test 3 < at(pb, w, w ÷ 2, h ÷ 2)[4] < 200
+    # Its shadow is paler: at the places where the solid block's shadow is dark, the clear block's is less so
+    dark = [(x, y) for x in 1:w, y in 1:h if at(pa, w, x, y)[1:3] == (0, 0, 0) && at(pa, w, x, y)[4] >= 60]
+    @test length(dark) > 100
+    mean(px) = sum(at(px, w, x, y)[4] for (x, y) in dark) / length(dark)
+    @test mean(pb) < 0.7mean(pa)
+    close!(a); close!(b)
+
+    # A red block inside the clear one shows through it
+    inside = Part(blocks((lo, hi, glass), ((-0.025, -0.025, 0.02), (0.025, 0.025, 0.08), stuff((0.8f0, 0.05f0, 0.04f0)))))
+    c = Shot(inside; size=(w, h))
+    more!(c, 128)
+    r, g, b2, solidity = at(pixels(c), w, w ÷ 2, h ÷ 2)
+    @test solidity > 240
+    @test r > 80 && r > 1.5g && r > 1.5b2
+    close!(c); close!(inside); close!(solid); close!(clear)
+  end
+
+  @testset "a file says which of its materials are clear" begin
+    corners = Float32[0, 0, 0, 1, 0, 0, 0, 1, 0]
+    text = """
+    {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1, 2, 3]}],
+     "nodes": [{"mesh": 0}, {"mesh": 1}, {"mesh": 2}, {"mesh": 3}],
+     "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}, {"primitives": [{"attributes": {"POSITION": 0}, "material": 1}]},
+                {"primitives": [{"attributes": {"POSITION": 0}, "material": 2}]}, {"primitives": [{"attributes": {"POSITION": 0}, "material": 3}]}],
+     "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}},
+                   {"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.5]}},
+                   {"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 0.25]}},
+                   {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 0.9}, "KHR_materials_ior": {"ior": 1.33}}}],
+     "buffers": [{"byteLength": 36, "uri": "data:application/octet-stream;base64,$(base64encode(reinterpret(UInt8, corners)))"}],
+     "bufferViews": [{"buffer": 0, "byteLength": 36}],
+     "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}]}
+    """
+    path = joinpath(mktempdir(), "clear.gltf")
+    write(path, text)
+    m = model(path)
+    of(i) = m.materials[m.made_of[i]]
+    @test of(1).clear == 0
+    @test of(2).clear == 0             # a colour that's half solid means nothing unless the material is to be blended
+    @test of(3).clear == 0.75f0        # as SolidCraft writes a body that's a quarter solid
+    @test of(3).bends == 1.5f0
+    @test of(4).clear == 0.9f0 && of(4).bends == 1.33f0
+  end
+
+  @testset "a picture as a PNG" begin
+    s = Shot(red; size=(w, h))
+    more!(s, 16)
+    path = joinpath(mktempdir(), "block.png")
+    @test save(path, s) == path
+    @test read(path)[1:8] == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    @test filesize(path) > 2000
+    close!(s)
+  end
+
+  @testset "a shader that's wrong says why" begin
+    @test_throws "didn't compile" program(card(), "kernel void broken( {", "broken")
+  end
+
+  close!(red)
+end

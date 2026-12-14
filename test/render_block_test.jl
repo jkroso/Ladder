@@ -1,8 +1,8 @@
 # Tests for the `render` block: a picture of some of a SolidCraft design's
-# bodies, which Blender renders. Run them with
-# `KIP_FROZEN=1 julia -O0 --project=. test/render_block_test.jl`. They draw in a
-# window that isn't on the screen. The tests of a real picture need
-# SolidCraft.app and Baku's `ba`, and pass over when the Mac lacks either. Set
+# bodies, which Ladder's own ray tracer renders. Run them with
+# `KIP_FROZEN=1 julia -t 4,1 -O0 --project=. test/render_block_test.jl`. They draw
+# in a window that isn't on the screen. The tests of a real picture need
+# SolidCraft.app, and pass over when the Mac lacks it. Set
 # `LADDER_SHOTS` to a folder, and they save pictures of the page there.
 
 @use Test: @test, @testset
@@ -74,7 +74,7 @@ end
   D.frames()
   a, b, c = block(e, 1), block(e, 2), block(e, 3)
   @test isempty(a.target) && b.target == joinpath(dir, "none.sc")
-  # None of them asks SolidCraft or Blender for anything
+  # None of them asks SolidCraft for anything, and nothing is rendered
   @test a.job === nothing && b.job === nothing && c.job === nothing
   @test K.block_name(typeof(a)) == "Render"
   @test any(x -> x isa Tuple && x[1] == "Render", K.INSERTS)
@@ -99,9 +99,9 @@ end
     bracket.sc
     ```
     """)
-    # The cache folder has the pictures with the page's numbers, so neither SolidCraft nor Blender is asked for one
+    # The cache folder has the pictures with the page's numbers, so SolidCraft isn't asked for the bodies, and nothing is rendered
     pictured(hole) = begin
-      out = Renders.picture_path(design, String[], Dict("hole" => hole), K.FIRST_VIEW, (1600, 1067), 128)
+      out = Renders.picture_path(design, String[], Dict("hole" => hole), K.FIRST_VIEW, (1600, 1067), Renders.RAYS)
       mkpath(dirname(out))
       cp(joinpath(@__DIR__, "web_moving.png"), out, force=true)
       out
@@ -177,8 +177,8 @@ end
   end
 end
 
-if !Engines.available() || Renders.find_ba() === nothing
-  @info "SolidCraft.app or Baku's ba isn't on this Mac, so the tests of a real picture were passed over"
+if !Engines.available()
+  @info "SolidCraft.app isn't on this Mac, so the tests of a real picture were passed over"
 else
   @testset "a design's bodies show as a picture in the page" begin
     design = joinpath(dir, "bracket.sc")
@@ -204,7 +204,7 @@ else
     D = drive(w, frames=3, latest=true)
     D.frames()
     whole, wrong = block(e, 1), block(e, 2)
-    # While Blender works, the block keeps the room that the picture will take
+    # While the picture is made, the block keeps the room that it will take
     @test whole.job !== nothing
     settle!(D, [whole, wrong])
     @test isempty(whole.made.problem) && isfile(whole.made.out)
@@ -243,7 +243,7 @@ else
     end
     @test whole.quick !== nothing && whole.quick[2] == whole.turning
     quick = whole.quick[1]
-    @test image_source(quick).width == 400
+    @test image_source(quick).width == 800
     D.release()
     @test any(l -> l == "view: -59°, 30°", e.buf.lines)
     @test whole.view == (-59.0, 30.0)
@@ -284,7 +284,7 @@ else
     @test isempty(v.made.problem) && isfile(v.made.out)
     src = image_source(v.made.out)
     @test (src.width, src.height) == (1600, 800)
-    # Only the bodies that were named went to Blender
+    # Only the bodies that were named were rendered
     names = Renders.model_names(v.made.model)
     @test "Bus" in names && "Deck" in names && "Coolant manifold, top left" in names
     @test count(n -> startswith(n, "Compute module"), names) >= 6
