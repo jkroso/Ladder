@@ -24,6 +24,12 @@
 # A `julia` block still runs only with ⌘Return. When it has run, the steps
 # under it run again.
 #
+# A `result` block runs its code as the window lays it out, but not before the
+# parts over it that give the names its code uses have given them: see
+# `waits_over`. So it waits for a board that a `view` block shows, until the
+# board's compiler is done. When its code gives names, like `bom = …`, it's a
+# step of the run too, and the steps under it that use them wait for it.
+#
 # Tests, printing, a page that another page shows, and a window that isn't on
 # the screen run the sums as their lines are laid out: see `made`. And so does a
 # page that this doesn't run: an email, or a page in a file of code.
@@ -317,6 +323,8 @@ again!(e, run::PageRun, steps::Vector{Step}, from::Int) = begin
   # The names that the steps from there gave, as their text says and as they gave them, unless a step over them gives the name too
   later = Set{Symbol}()
   for s in Iterators.flatten((view(old, min(from, length(old) + 1):length(old)), view(steps, min(from, length(steps) + 1):length(steps))))
+    # A `result` block's code gives its names itself, and the run couldn't give them back
+    s.kind == :block && in_latest(block_gives_itself, BLOCKS[s.lang]) && continue
     union!(later, step_gives(e, s))
   end
   for i in from:length(run.gave)
@@ -618,6 +626,26 @@ rerun_sums!(e::Editor, sums) = begin
     i > 0 && (run.dirty = min(run.dirty, i))
   end
   redraw_in!(e, 0)
+  nothing
+end
+
+waits_over(e::Editor, line::Int, names) = begin
+  page_runs(e) || return nothing
+  run = page_run(e)
+  run.busy || return nothing
+  # Before the run has started, nothing over the line has given anything
+  started = !isempty(run.sent)
+  steps = started ? run.steps : page_steps(e)
+  # A block that's a step itself waits only for the steps before it. A design that takes numbers from under it runs
+  # after them, and one of those could wait for the block.
+  own = something(findfirst(s -> s.first == line, steps), length(steps) + 1)
+  for (i, s) in enumerate(steps)
+    (i < own && s.first < line) || continue
+    (!started || i > run.done || i in run.waiting) || continue
+    for n in step_gives(e, s)
+      n in names && return n
+    end
+  end
   nothing
 end
 

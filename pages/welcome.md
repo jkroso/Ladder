@@ -751,6 +751,8 @@ The code gets the names that your page's sums give, with their units. This block
 
 Ladder runs the code again each time the sums change. So the model follows a number while you drag it, and it stays turned as you left it. It runs again when you save the file, and when you run your page's code with ⌘Return. While you drag, Ladder doesn't make the file's functions again, so Julia doesn't compile them again. A slow file doesn't hold the window up: the block shows what the code came to last until the new value comes.
 
+The code waits for the parts of the page over it that give the names that it uses. A board that a `view` block shows gives its name when its compiler is done, and a SolidCraft design gives its mass when it's measured. Until then the block says what it waits for, like "Waiting for led_bar…". So a page that opens never shows an error only because a board isn't ready yet. When the code gives a name, like `bom = bom_cost(led_bar.bom)`, each sum under the block that uses that name waits for the block too.
+
 A block can hold the code itself. That code runs with your page's code, so it can use the names that your `julia` blocks make too:
 
 ```result

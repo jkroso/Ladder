@@ -25,7 +25,7 @@
 
 export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, block_make, block_insert,
        block_is_code, block_julia, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
-       block_names, block_names_version, block_names_whole, block_waits, block_follow!, block_takes, block_take!, block_will_give, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
+       block_names, block_names_version, block_names_whole, block_waits, block_follow!, block_takes, block_take!, block_will_give, block_gives_itself, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_close!, evict_blocks!, close_blocks!,
        block_part!, part!, BlockButton, PlanButton, block_button!, CornerButton, corner_button!, corner_buttons, corner_room, block_look, block_bar, block_note,
@@ -167,6 +167,14 @@ block_take!(T, e, n::Int, values) = nothing
 
 "The names, as Julia knows them, that the `n`th block of type `T` on `e` gives once it's done, or nothing when they're the ones that `block_names` gives now"
 block_will_give(T, e, n::Int) = nothing
+
+"""
+True when the code of a block of type `T` gives the page's module the names
+that `block_will_give` says, as a `result` block's code does, so the run has
+none of its own to give. The run never takes those names away: it couldn't
+give them back.
+"""
+block_gives_itself(T) = false
 
 "Map places contributed by a block of type `T`"
 block_places(T, lines) = @NamedTuple{name::String, place::String, line::Int}[]

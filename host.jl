@@ -8,7 +8,7 @@
 #     go_folder!(e, "/Users/sam")    # list that folder in the sidebar
 #     open_folder!(e, "/Users/sam")  # show it in the page
 
-export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, page_busy, settle_page!,
+export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, waits_over, page_busy, settle_page!,
        editor, page_object, object, list_files!, go_folder!, open_folder!, show_path!, free_path,
        folder_kind, page_top, file_act!, several_act!, show_in_finder, above_page, under_bar, page_crumb,
        bar_corner, touch!, show_line!, page_day, save_settings!, rerun!, page_room, page_tables,
@@ -51,7 +51,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        unsaved_scads,
        folder_pages!, find_object_again!, folder_preview_path,
-       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_tables, embed_html, embed_fills,
+       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_waits, embed_will_give, embed_tables, embed_html, embed_fills,
        leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot,
        tab_editor, page_editor, bring_back!, bring_all_back!, end_left!
@@ -462,6 +462,15 @@ rerun_below!(e, line::Int) = nothing
 
 "Run again the sums `sums` of the page of `e`, each as `(code, n)`, and each step under the first of them, as after code that gave a name that they use ran"
 rerun_sums!(e, sums) = nothing
+
+"""
+The first of the names `names` that a part of the page of `e` over the line
+`line` gives and hasn't given yet, while the page runs: a sum that hasn't run,
+or a block that still works, like a design or a board. Nothing when there's
+none. A `result` block waits for it, so its code never fails only because a
+name that it uses comes late.
+"""
+waits_over(e, line::Int, names) = nothing
 
 "True while the page of `e` still has steps to run"
 page_busy(e) = false
@@ -1183,6 +1192,22 @@ embed_names(node, stem) = Tuple{String,String}[]
 
 "A number that changes when the names that `node`, made by `file_embed`, gives the page change"
 embed_names_version(node) = UInt(0)
+
+"""
+True while `node`, made by `file_embed`, still works on the names that it
+gives the page, like a board that its compiler still makes. The steps of the
+page under its `view` block that use one of those names wait for it, so they
+never fail only because it isn't done: see code/page_run.jl.
+"""
+embed_waits(node) = false
+
+"""
+The names, as Julia knows them, that `node`, made by `file_embed`, gives the
+page once it's done, while `embed_waits` is true. Nothing when those are the
+names that `embed_names` gives now. A board gives the name of its title, which
+its code says before the compiler is done with it.
+"""
+embed_will_give(node, stem) = nothing
 
 """
 The tables that `node`, made by `file_embed`, gives the page, as (name, rows)

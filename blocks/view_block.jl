@@ -931,6 +931,9 @@ block_follow!(::Type{ViewBlock}, e, n::Int) = begin
 end
 
 block_waits(::Type{ViewBlock}, e, n::Int) = begin
+  # Another kind of file's own view, like a board that its compiler still makes, says when it's done
+  shown = view_embed(e, n)
+  shown === nothing || return Base.invokelatest(embed_waits, shown[2]) === true
   shows_design(e, n) || return false
   # A design file that isn't there gives the page nothing, so nothing waits for it
   isfile(view_path(e, n)) || return false
@@ -950,6 +953,12 @@ block_waits(::Type{ViewBlock}, e, n::Int) = begin
 end
 
 block_will_give(::Type{ViewBlock}, e, n::Int) = begin
+  shown = view_embed(e, n)
+  if shown !== nothing
+    Base.invokelatest(embed_waits, shown[2]) === true || return nothing
+    will = Base.invokelatest(embed_will_give, shown[2], shown[1])
+    return will === nothing ? nothing : filter!(!isempty, String[ident(String(x)) for x in will])
+  end
   shows_design(e, n) || return nothing
   path = view_path(e, n)
   stem = ident(splitext(basename(path))[1])

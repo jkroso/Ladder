@@ -48,6 +48,15 @@
 # so the window goes on drawing while slow code runs. What it came to last
 # shows until it comes back.
 #
+# In a window, the code waits for the parts over the block that give the names
+# that it uses: a sum that hasn't run yet, or a block that still works, like a
+# board that a `view` block shows while its compiler makes it (see
+# `waits_over`). Till then the block says what it waits for, or shows what the
+# code came to last. So the code never fails only because a name comes late.
+# Code that gives names, like `bom = bom_cost(…)`, makes the block a step of
+# the page's run, and the sums under it that use those names wait for it too:
+# see "a `result` block in the page's run".
+#
 # A line like `aspect: 16:9` sets the shape of a model, as in a `view` block.
 # While the mouse is over a model, a button beside the block's top right
 # corner makes the model fill the window. A block that names a file has a
@@ -380,6 +389,7 @@ number that you drag.
 """
 result!(v::ResultBlock, e) = begin
   finish!(v)
+  delete!(v.parts, :waits)
   # The sums run as their lines are laid out, so `sums_run` says when they may have changed
   sums_changed = v.seen != sums_run[]
   sums_changed && (v.seen = sums_run[]; v.sums = page_sums(e); v.filtered_seen = -2)
@@ -411,6 +421,9 @@ result!(v::ResultBlock, e) = begin
   end
   given = (sums, runs, rows)
   (new || !isequal(given, v.given)) || return v
+  # A part over the block that gives a name that the code uses isn't done yet, like a board that its compiler still makes
+  waits = waits_over(e, v.first, ours ? code_uses(v, code) : v.wanted)
+  waits === nothing || (v.parts[:waits] = waits; return v)
   # The page's code made the names that the code uses. A page from somebody else runs none.
   m = try
     ours ? in_folder(() -> running_code(identity, e), run_place(e)[2]) : (running_code(identity, e); result_module(e, v.file))
@@ -463,7 +476,7 @@ result_content(v::ResultBlock, e) = begin
   # So does a part with a frame of its own, like the player of a video that the code made
   v.ready && isempty(v.fault) && v.node isa Shown && Base.invokelatest(bare, v.node.value) && return bare_view(v.node)
   content = !isempty(v.fault) ? note(v.fault, colours.accent) :
-            !v.ready ? Box(padding(4px, 6px), label("Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
+            !v.ready ? Box(padding(4px, 6px), label(haskey(v.parts, :waits) ? "Waiting for $(v.parts[:waits])…" : "Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
             v.node !== nothing ? v.node : note(v.text, colours.ink)
   isempty(v.named) && return Column(block_look()..., padding(6px), name="Result", content)
   ts = v.saved > 0 ? v.saved : mtime(v.file)
@@ -559,6 +572,54 @@ levels(v::ResultBlock) = begin
   span === nothing && return levels(v.parent)
   code_part(v, span) === nothing ? BLOCK_LEVELS : RESULT_LEVELS
 end
+
+# --- a `result` block in the page's run -------------------------------------------------------
+#
+# In a window, a block whose code gives names, like `bom = bom_cost(…)`, is a
+# step of the page's run: see code/page_run.jl. The steps under it that use
+# those names wait until its code comes back, as they wait for a design. The
+# run lets its code run while the window doesn't draw it.
+
+"The names that the code `code` of the `result` block `v` uses and doesn't give a value at its top, kept while the code is the same"
+code_uses(v::ResultBlock, code) = begin
+  had = get(v.parts, :uses, nothing)
+  had isa Tuple && had[1] == code && return had[2]::Set{Symbol}
+  used = used_names(code)
+  v.parts[:uses] = (code, used)
+  used
+end
+
+"The `n`th `result` block of the page of `e`, once the window has made it"
+result_at(e, n::Int) = (v = get(e.nodes, (:block, RESULT, e.buf.path, n), nothing); v isa ResultBlock ? v : nothing)
+
+"True when the `result` block `v` runs, as the window lays it out: it has code, or the file that it names is there"
+runs_code(v::ResultBlock) = !all(l -> isempty(strip(l)), v.source) && (isempty(v.named) || isfile(v.file))
+
+block_will_give(::Type{ResultBlock}, e, n::Int) = begin
+  span = block_lines(e.buf, RESULT, n)
+  span === nothing && return String[]
+  lines = e.buf.lines[span[1]+1:span[2]-1]
+  get!(e.flows, (:result_gives, lines)) do
+    # A file runs in a module of its own, and gives the page nothing
+    source = block_julia(ResultBlock, lines)
+    all = source === nothing ? nothing : try Meta.parseall(join(source, "\n")) catch; nothing end
+    all isa Expr ? String[String(x) for x in made_name.(all.args) if x !== nothing] : String[]
+  end
+end
+
+block_waits(::Type{ResultBlock}, e, n::Int) = begin
+  v = result_at(e, n)
+  (v === nothing || !runs_code(v)) && return false
+  v.task !== nothing || !v.ready || haskey(v.parts, :waits)
+end
+
+block_follow!(::Type{ResultBlock}, e, n::Int) = begin
+  v = result_at(e, n)
+  v === nothing || !runs_code(v) || result!(v, e)
+  nothing
+end
+
+block_gives_itself(::Type{ResultBlock}) = true
 
 BLOCKS[RESULT] = ResultBlock
 block_name(::Type{ResultBlock}) = "Result"

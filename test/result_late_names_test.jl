@@ -15,6 +15,8 @@
 const LateFile = FS.File{:latecircuit}
 const READY = Ref(false)
 const VALUE = Ref("")
+# While true, the file's view says that it still works until READY, as a board does while its compiler makes it
+const SAYS = Ref(false)
 
 @def mutable struct LateEmbed <: SemanticUI
   path::String = ""
@@ -24,6 +26,8 @@ K.has_file_view(::LateFile) = true
 K.file_embed(v, o::LateFile) = LateEmbed(path=string(o.path))
 K.embed_names(d::LateEmbed, stem) = READY[] ? [(stem, VALUE[])] : Tuple{String,String}[]
 K.embed_names_version(d::LateEmbed) = READY[] ? UInt(2) : UInt(1)
+K.embed_waits(d::LateEmbed) = SAYS[] && !READY[]
+K.embed_will_give(d::LateEmbed, stem) = [stem]
 
 "Draw frames until the page's run is done, or for `limit` seconds"
 settle(e, frames; limit=60) = begin
@@ -93,6 +97,69 @@ end
   @test occursin("UndefVarError: `board` not defined", before)
   @test isempty(v.fault) && v.ready
   @test shows(e, "twice = total * 2") == "14"
+end
+
+# A board says that it still works while its compiler makes it, and which name
+# it will give. The block waits for it, and so does a sum that uses a name that
+# the block gives, so neither shows an error while the page opens.
+@testset "a result block and the sums under it wait for a view above that still works" begin
+  READY[] = false
+  SAYS[] = true
+  VALUE[] = "(qty = [3, 4],)"
+  try
+    dir = mktempdir()
+    write(joinpath(dir, "board.latecircuit"), "a board\n")
+    page = joinpath(dir, "cost.md")
+    write(page, """
+    # Cost
+
+    ```view
+    board.latecircuit
+    ```
+
+    We need !`lights = 3` lights.
+
+    ```result
+    total = sum(board.qty)
+    total
+    ```
+
+    So !`twice = total * 2`.
+    """)
+    e = K.build_editor(page)
+    w = Window(e, size=(900px, 700px))
+    (; frames) = drive(w, latest=true)
+    key = (:block, "result", page, 1)
+    faults, sums = String[], Any[]
+    t = time()
+    while time() - t < 3
+      frames(1)
+      v = get(e.nodes, key, nothing)
+      v isa K.ResultBlock && !isempty(v.fault) && push!(faults, v.fault)
+      push!(sums, shows(e, "twice = total * 2"))
+      sleep(0.01)
+    end
+    v = e.nodes[key]
+    # It waits for the board, and says so
+    @test isempty(faults)
+    @test !v.ready && get(v.parts, :waits, nothing) == :board
+    @test K.page_busy(e)
+    # The sum under it waits too, and shows no error
+    @test !any(x -> x isa AbstractString && occursin("not defined", x), sums)
+    @test shows(e, "twice = total * 2") in (nothing, "…")
+    # A sum between them that uses neither name doesn't wait
+    @test shows(e, "lights = 3") == "3"
+    READY[] = true
+    K.redraw_in!(e, 0)
+    for _ in 1:3
+      settle(e, frames); frames(5)
+    end
+    @test isempty(faults)
+    @test isempty(v.fault) && v.ready && !haskey(v.parts, :waits)
+    @test shows(e, "twice = total * 2") == "14"
+  finally
+    SAYS[] = false
+  end
 end
 
 @testset "the names that code uses are not its field names" begin
