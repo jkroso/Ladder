@@ -10,7 +10,7 @@
 # ~/Library/Caches/Ladder/rates.json, so a sum still converts with no internet.
 #
 # A sum that converts money waits while Ladder asks the site, for 5 seconds at
-# most. Ladder asks again only when its rates are more than 6 hours old. When
+# most. Ladder asks again only when its rates are more than 24 hours old. When
 # the site doesn't answer, the sum uses the rates that Ladder kept, however
 # old they are, and Ladder waits 10 minutes before it asks again. A sum in one
 # currency, like 3 * 2.5USD, never asks.
@@ -24,7 +24,7 @@
 
 "The address that gives the European Central Bank's latest rates"
 const SOURCE = "https://api.frankfurter.dev/v1/latest"
-const FRESH = 6 * 3600.0   # seconds that Ladder uses its rates for before it asks again
+const FRESH = 24 * 3600.0  # seconds that Ladder uses its rates for before it asks again
 const RETRY = 600.0        # seconds that Ladder waits to ask again when the site didn't answer
 const WAIT = 5             # seconds that a sum waits for the site's answer
 

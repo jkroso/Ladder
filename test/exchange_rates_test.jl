@@ -47,10 +47,10 @@ end
   @test read(X.FILE[], String) == ANSWER
 end
 
-@testset "Ladder asks again once its rates are 6 hours old" begin
+@testset "Ladder asks again once its rates are 24 hours old" begin
   convert(AUD, 1USD)
   @test asks[] == 1
-  older!(5)
+  older!(23)
   convert(AUD, 1USD)
   @test asks[] == 1
   older!(2)
@@ -61,7 +61,7 @@ end
 
 @testset "when the site doesn't answer, a sum uses the kept rates and Ladder waits to ask again" begin
   answer[] = nothing
-  older!(7)
+  older!(25)
   @test convert(AUD, 10754USD) == 17000AUD
   @test asks[] == 3
   @test convert(AUD, 10754USD) == 17000AUD
