@@ -8,7 +8,7 @@
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe version
-@use "./markdown" Kind Line classify front_matter
+@use "./markdown" Kind Line classify front_matter reclassify looks_back
 @use "./code/highlight" left_open
 @use "./shared" SyncDict
 @use "./blocks/sheet" parts
@@ -33,7 +33,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, save!, sealed, sign_edit!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
-       unchanged, line_end, FOLDER_PAGE, working_dir, in_folder, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
+       unchanged, change_since, line_end, FOLDER_PAGE, working_dir, in_folder, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
        TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, QUERY, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
        TERM_PASTS, VIEW_BLOCK, PAGE_MODULES, table_reads, CHART, SAVE, RUN_WAIT, LAST_RUN, fetches,
        MATTER_TITLES, MATTER_CARDS, PAGE_MEDIA, page_media
@@ -87,6 +87,20 @@ function sandbox_only! end
 
 const Pos = Tuple{Int,Int}   # a line, from 1, and a column, from 0
 
+# A conservative interval, in whole lines. The first head and last tail
+# lines survived this edit. No old text is retained by the journal.
+struct TextChange
+  before::Int
+  after::Int
+  old_length::Int
+  new_length::Int
+  head::Int
+  tail::Int
+  lookback::Bool
+end
+
+const CHANGE_LIMIT = 64
+
 "An open file"
 Base.@kwdef mutable struct Buffer
   path::String = ""
@@ -106,6 +120,9 @@ Base.@kwdef mutable struct Buffer
   across::px = 0px                      # how far it's scrolled to the right, in a file of code whose long lines don't wrap
   kinds::Vector{Line} = Line[]
   kinds_at::Int = -1
+  changes::Vector{TextChange} = TextChange[]
+  kinds_change::Union{Nothing,TextChange} = nothing
+  kinds_local::Bool = false
   sealed_at::Int = -1
   sealed_val::Bool = false
   # After Escape the caret is hidden, until a click puts the caret back
@@ -340,6 +357,7 @@ refresh!(b::Buffer) = begin
   moved = changes(b.lines, lines)
   if !isempty(moved)
     b.lines = lines
+    empty!(b.changes)
     empty!(b.undo); empty!(b.redo)
     b.version = (stamp[] += 1)
     # The caret stays on its line, wherever that line is now
@@ -353,8 +371,43 @@ end
 "The language of the file at `path`: the end of its name, like jl, or its whole name when it has no end, like makefile"
 file_lang(path) = (ext = lowercase(splitext(path)[2]); isempty(ext) ? lowercase(basename(path)) : String(lstrip(ext, '.')))
 
+"""
+The unchanged ends common to all edits since a consumer's version, or
+nothing if the journal cannot prove continuity. Versions are global stamps
+and need not be consecutive. Undo can revisit a stamp on a different branch.
+"""
+change_since(b::Buffer, version::Int, rows::Int) = begin
+  version < 0 && return nothing
+  at, n = b.version, length(b.lines)
+  head = tail = n
+  lookback = false
+  for change in Iterators.reverse(b.changes)
+    change.after == at && change.new_length == n || return nothing
+    head = min(head, change.head)
+    tail = min(tail, change.tail)
+    lookback |= change.lookback
+    at, n = change.before, change.old_length
+    if at == version
+      n == rows || return nothing
+      return TextChange(at, b.version, n, length(b.lines), head, tail, lookback)
+    end
+  end
+  nothing
+end
+
+# Editor caches can survive reopening a path. Version zero is shared by
+# newly loaded files, so compare the saved lines in that case.
+unchanged(b::Buffer, version::Int, old::Vector{String}) = begin
+  c = version > 0 ? change_since(b, version, length(old)) : nothing
+  # An insertion at column zero can leave the complete original line
+  # after it. Parsers need the tight boundary, especially for incomplete code.
+  c === nothing ? unchanged(b.lines, old) : unchanged(b.lines, old, c.head, c.tail)
+end
+
 kinds(b::Buffer) = begin
   if b.kinds_at != b.version && b.view != :markdown
+    b.kinds_local = false
+    b.kinds_change = nothing
     # Each line of a file that isn't Markdown is a line of code, in the language that the file's name gives
     lang = b.view == :hex ? HEX : b.view == :bits ? BITS : isempty(b.lang) ? file_lang(b.path) : b.lang
     n = length(b.lines)
@@ -369,10 +422,21 @@ kinds(b::Buffer) = begin
     end
     b.kinds_at = b.version
   elseif b.kinds_at != b.version
-    b.kinds = classify(b.lines)
-    # A page that somebody else wrote, like an email, shows the code of a block that would run code or read the Mac's files
-    # A page of a site that you don't trust runs only the code that the sandbox can check
-    foreign(b.path) ? shown_only!(b.kinds) : sandboxed(b.path) && sandbox_only!(b.kinds)
+    mail = foreign(b.path)
+    restricted = !mail && sandboxed(b.path)
+    trusted = !mail && !restricted
+    change = trusted && b.kinds_local ? change_since(b, b.kinds_at, length(b.kinds)) : nothing
+    b.kinds_change = nothing
+    if change === nothing || change.lookback
+      b.kinds = classify(b.lines)
+      # Always apply the full policy to foreign and sandboxed documents.
+      mail ? shown_only!(b.kinds) : restricted && sandbox_only!(b.kinds)
+    else
+      ks, head, tail = reclassify(b.lines, b.kinds, change.head, change.tail)
+      b.kinds = ks
+      b.kinds_change = TextChange(b.kinds_at, b.version, change.old_length, length(ks), head, tail, false)
+    end
+    b.kinds_local = trusted
     b.kinds_at = b.version
   end
   b.kinds
@@ -390,7 +454,6 @@ struct Opens
   path::String
   view::Symbol
   version::Int
-  lines::Vector{String}
   kinds::Vector{Line}
   at::Vector{Char}
 end
@@ -413,31 +476,39 @@ string_opens(b::Buffer) = begin
   kept !== nothing && (kept.path != b.path || kept.view != b.view) && (kept = nothing)
   lines, ks = b.lines, kinds(b)
   n = length(lines)
-  at = fill('\0', n)
-  was, before, wks = kept === nothing ? (Char[], String[], Line[]) : (kept.at, kept.lines, kept.kinds)
-  m = length(before)
-  head, tail = unchanged(lines, before)
-  # A line can change its kind though its text didn't, as when a ``` above it opens a code block
-  if b.view == :markdown
-    k = findfirst(k -> ks[k] != wks[k], 1:head)
-    k === nothing || (head = k - 1)
-    tail = min(tail, something(findfirst(k -> ks[n-k+1] != wks[m-k+1], 1:tail), tail + 1) - 1)
-  elseif n > 0 && m > 0 && ks[1] != wks[1]
-    head = tail = 0
+  was = kept === nothing ? Char[] : kept.at
+  m = length(was)
+  change = if kept === nothing
+    nothing
+  elseif b.view == :markdown && ks !== kept.kinds
+    c = b.kinds_change
+    c !== nothing && c.before == kept.version && c.old_length == m ? c : nothing
+  elseif n > 0 && m > 0 && !isempty(kept.kinds) && ks[1] == kept.kinds[1]
+    change_since(b, kept.version, m)
   end
-  copyto!(at, 1, was, 1, head)
-  q = head == 0 ? '\0' : leaves_open(lines[head], ks[head], at[head])
+  head, tail = change === nothing ? (0, 0) : (change.head, change.tail)
+  # Layout still owns the previous quote vector. Share it until a quote
+  # actually changes, then copy it once. A resize always needs a new vector.
+  at = n == m ? was : Vector{Char}(undef, n)
+  at === was || copyto!(at, 1, was, 1, head)
+  q = head == 0 ? '\0' : head < m ? was[head+1] : leaves_open(lines[head], ks[head], at[head])
   for i in head+1:n
     j = i - n + m
-    # The rest of the lines are as they were, and so are the strings in them
     if i > n - tail && q == was[j]
-      copyto!(at, i, was, j, n - i + 1)
+      at === was || copyto!(at, i, was, j, n - i + 1)
       break
     end
-    at[i] = q
+    if at === was
+      if q != was[i]
+        at = copy(was)
+        at[i] = q
+      end
+    else
+      at[i] = q
+    end
     q = leaves_open(lines[i], ks[i], q)
   end
-  OPENS[b] = Opens(b.path, b.view, b.version, copy(lines), ks, at)
+  OPENS[b] = Opens(b.path, b.view, b.version, ks, at)
   at
 end
 
@@ -643,6 +714,7 @@ snapshot(b::Buffer, history=nothing) = begin
 end
 
 restore!(b::Buffer, (lines, caret, anchor, version, rest, reading)) = begin
+  empty!(b.changes)
   lines isa HistoryLines && (lines = collect(lines))
   b.lines, b.caret, b.anchor, b.version, b.others = lines, caret, anchor, version, copy(rest)
   b.reading = reading
@@ -692,6 +764,8 @@ replace_text!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = 
   end
   empty!(b.redo)
   b.typed = typing ? time() : 0.0
+  old_length = length(b.lines)
+  lookback = b.view == :markdown && any(looks_back, @view b.lines[lo[1]:hi[1]])
   joined = head(b.lines[lo[1]], lo[2]) * new * rest(b.lines[hi[1]], hi[2])
   newline = findlast(==('\n'), new)
   if newline === nothing
@@ -709,7 +783,11 @@ replace_text!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = 
   b.caret = b.anchor = stop
   # Each of the other selections stays with its own text
   isempty(b.others) || map!(((a, c),) -> (moved(a, lo, hi, stop), moved(c, lo, hi, stop)), b.others, b.others)
+  before = b.version
   b.version = (stamp[] += 1)
+  lookback |= b.view == :markdown && any(looks_back, @view b.lines[lo[1]:stop[1]])
+  length(b.changes) >= CHANGE_LIMIT && popfirst!(b.changes)
+  push!(b.changes, TextChange(before, b.version, old_length, length(b.lines), lo[1]-1, old_length-hi[1], lookback))
   b
 end
 
@@ -868,13 +946,12 @@ const BITS_CHARS = HEX_BYTES + 9BITS_ROW + 1   # the column of such a line where
 same_text(a::String, b::String) = pointer(a) == pointer(b) || a == b
 
 "How many lines at the start of `new` are as they are in `old`, and how many at the end of the lines that are left"
-unchanged(new::Vector{String}, old::Vector{String}) = begin
+unchanged(new::Vector{String}, old::Vector{String}, head=0, tail=0) = begin
   n, m = length(new), length(old)
-  head = 0
   while head < min(n, m) && same_text(new[head+1], old[head+1])
     head += 1
   end
-  tail = 0
+  tail = min(tail, min(n, m) - head)
   while tail < min(n, m) - head && same_text(new[n-tail], old[m-tail])
     tail += 1
   end

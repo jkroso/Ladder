@@ -1,5 +1,7 @@
 # Ladder Architecture Review — Simplification & Deepening Opportunities
 
+See the [editor performance roadmap](editor-performance.md) for edit propagation, incremental parsing, layout, UI invalidation and text storage.
+
 This document records architectural simplification opportunities found across Ladder (~114k lines across `main.jl`, 56 top-level `.jl` files, `web/`, `cad/`, `term/`, and `app/`, plus ~52k lines across 218 test files).
 
 Vocabulary used throughout:

@@ -169,7 +169,8 @@ keep_plain!(e, kept::Vector{Union{Nothing,PlainLine}}, b::Buffer, i::Int, line::
           raw_part(b, i) === nothing
   if plain
     ver = (!flow.raw && occursin("[^", text)) ? notes_stamp(e) : 0
-    kept[i] = PlainLine(text, line, flow.raw, flow, tall, ver)
+    open = line.kind == Kind.code ? string_opens(b)[i] : '\0'
+    kept[i] = PlainLine(text, line, flow.raw, open, flow, tall, ver)
   else
     kept[i] = nothing
   end
@@ -237,7 +238,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     kvec = cache.kept
     if length(kvec) != length(b.lines)
       m, nlines = length(cache.lines), length(b.lines)
-      head, tail = m == length(kvec) ? unchanged(b.lines, cache.lines) : (0, 0)
+      head, tail = m == length(kvec) ? unchanged(b, cache.version, cache.lines) : (0, 0)
       next_kept = Vector{Union{Nothing,PlainLine}}(nothing, nlines)
       head > 0 && copyto!(next_kept, 1, kvec, 1, head)
       tail > 0 && copyto!(next_kept, nlines - tail + 1, kvec, m - tail + 1, tail)
@@ -251,6 +252,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     kvec
   end
   nstamp::Int = -1
+  opens = nothing
   # The last line, while it leaves room at its end for a button, is laid out afresh and not kept: see `end_room`
   room_at_end = end_room(e) > 0px
   # While a part that may be wider than the text is made: its first line, and the width and the layouts of the
@@ -270,6 +272,10 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     columns === nothing || (top = column_turn!(columns, e, items, i, top))
     if kept !== nothing && !in_col_or_fold(columns, i) && i > code_until && !(room_at_end && i == length(b.lines))
       was = kept[i]
+      if was !== nothing && was.line.kind == Kind.code
+        opens === nothing && (opens = string_opens(b))
+        was.open == opens[i] || (was = nothing)
+      end
       if was !== nothing && (was.ver == 0 || ((nstamp < 0 && (nstamp = notes_stamp(e)); was.ver == nstamp))) &&
          pointer(was.text) == pointer(b.lines[i]) && (was.line === ks[i] || was.line == ks[i]) && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
          runs[i][1] == 0

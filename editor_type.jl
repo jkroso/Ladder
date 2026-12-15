@@ -727,11 +727,12 @@ struct PlainLine
   text::String
   line::Line
   raw::Bool
+  open::Char     # quote or comment state at the start of a line of code
   flow::Flow
   tall::px
   ver::Int
 end
-PlainLine(text::String, line::Line, raw::Bool, flow::Flow, tall::px) = PlainLine(text, line, raw, flow, tall, 0)
+PlainLine(text::String, line::Line, raw::Bool, flow::Flow, tall::px) = PlainLine(text, line, raw, '\0', flow, tall, 0)
 
 "The cached `PlainLine` entries of a page alongside the lines snapshot used to shift them across inserts/deletes"
 mutable struct PlainCache

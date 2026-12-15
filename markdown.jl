@@ -206,9 +206,47 @@ closes_comment(text::AbstractString) = endswith(rstrip(text), "%%")
 matter_lang(lines) = rstrip(lines[1]) == "+++" ? TOML_MATTER : MATTER
 
 "What each line of a document is"
-classify(lines) = begin
-  n = length(lines)
+classify(lines) = classify_range(lines, 0, 0, nothing)
+
+# At a boundary outside a block or quote the next line can be read from
+# scratch. A closing fence has no effect on the next line.
+continues(l::Line) = l.kind in (Kind.code, Kind.blockquote) || (l.kind == Kind.fence && l.level == 0)
+
+# Adding or deleting a closing delimiter can reinterpret an earlier opener.
+looks_back(text) = occursin("%%", text) || (occursin('$', text) && occursin(DOLLARS, text))
+
+"""Reclassify the changed lines and any block they affect. Return the new
+kinds and the lengths of the prefix and suffix safe for syntax consumers."""
+reclassify(lines, old, head, tail) = begin
+  n, m = length(lines), length(old)
+  # An incomplete front matter block can become valid through a later edit.
+  if n == 0 || (rstrip(lines[1]) in ("---", "+++") && !(0 < front_matter(lines) <= head))
+    return classify(lines), 0, 0
+  end
+  # An ordinary edit inside a long fenced block cannot change its language.
+  if n == m && head + tail == n - 1 && old[head+1].kind == Kind.code &&
+     !occursin(FENCE, lines[head+1])
+    return old, head, tail
+  end
+  while head > 0 && continues(old[head])
+    head -= 1
+  end
+  patch = classify_range(lines, head, tail, old)
+  tail = n - head - length(patch)
+  if n == m && patch == view(old, head+1:n-tail)
+    return old, head, tail
+  end
+  # Old kinds may still be held by a slower consumer. Never mutate them.
   out = Vector{Line}(undef, n)
+  copyto!(out, 1, old, 1, head)
+  copyto!(out, head+1, patch, 1, length(patch))
+  copyto!(out, n-tail+1, old, m-tail+1, tail)
+  out, head, tail
+end
+
+classify_range(lines, head, tail, old) = begin
+  n = length(lines)
+  out = sizehint!(Line[], n - head - tail)
   lang::Union{Nothing,String} = nothing
   opened = ""   # the backticks or tildes of the fence that opened the code block being read
   dollars = 0   # the line of $$ that closes the formula whose lines are being read, or 0 outside one
@@ -216,22 +254,28 @@ classify(lines) = begin
   no_comment_close = false
   no_dollar_close = false
   noted, quoted = "", -1   # the kind of callout that the quote being read is, and the last line of a quote that was read
-  matter = front_matter(lines)
+  matter = head == 0 ? front_matter(lines) : 0
   mlang = matter > 0 ? matter_lang(lines) : ""
-  @inbounds for i in 1:n
+  @inbounds for i in head+1:n
+    # Reuse the suffix only when both scans have left their enclosing
+    # blocks. The previous row in the old document may have shifted.
+    if old !== nothing && i > n - tail && lang === nothing && hush == dollars == 0 && quoted != i-1
+      j = i - n + length(old) - 1
+      (j == 0 || !continues(old[j])) && break
+    end
     text = lines[i]
     # Front matter is a block of its own, like a code block: its first and last lines open and close it
     if i <= matter
-      out[i] = Line(i == 1 || i == matter ? Kind.fence : Kind.code, i == matter ? 1 : 0, 0, mlang)
+      push!(out, Line(i == 1 || i == matter ? Kind.fence : Kind.code, i == matter ? 1 : 0, 0, mlang))
       continue
     end
     # A comment on lines of its own is read as a code block in the language %%, so its lines are no part of the text
     if hush != 0
       if i < hush
-        out[i] = Line(Kind.code, 0, 0, COMMENT)
+        push!(out, Line(Kind.code, 0, 0, COMMENT))
       else
         hush = 0
-        out[i] = Line(Kind.fence, 1, 0, COMMENT)
+        push!(out, Line(Kind.fence, 1, 0, COMMENT))
       end
       continue
     elseif lang === nothing && dollars == 0 && !no_comment_close && opens_comment(text)
@@ -239,7 +283,7 @@ classify(lines) = begin
       close = findnext(closes_comment, lines, i + 1)
       if close !== nothing
         hush = close
-        out[i] = Line(Kind.fence, 0, 0, COMMENT)
+        push!(out, Line(Kind.fence, 0, 0, COMMENT))
         continue
       else
         no_comment_close = true
@@ -248,10 +292,10 @@ classify(lines) = begin
     if dollars != 0
       # Only a line of $$ closes a formula, so a line of ``` in it is one of its lines
       if i < dollars
-        out[i] = Line(Kind.code, 0, 0, MATH)
+        push!(out, Line(Kind.code, 0, 0, MATH))
       else
         dollars = 0
-        out[i] = Line(Kind.fence, 1, 0, MATH)
+        push!(out, Line(Kind.fence, 1, 0, MATH))
       end
       continue
     elseif lang === nothing && !no_dollar_close && occursin('$', text) && occursin(DOLLARS, text)
@@ -259,7 +303,7 @@ classify(lines) = begin
       close = findnext(t -> occursin('$', t) && occursin(DOLLARS, t), lines, i + 1)
       if close !== nothing
         dollars = close
-        out[i] = Line(Kind.fence, 0, 0, MATH)
+        push!(out, Line(Kind.fence, 0, 0, MATH))
         continue
       else
         no_dollar_close = true
@@ -273,15 +317,15 @@ classify(lines) = begin
       m = opens ? match(CALLOUT, text) : nothing
       opens && (noted = m === nothing ? "" : lowercase(m[1]))
       if isempty(noted)
-        out[i] = line
+        push!(out, line)
       else
-        out[i] = m === nothing ? Line(Kind.blockquote, 0, line.prefix, noted) : Line(Kind.blockquote, 1, length(m.match), noted)
+        push!(out, m === nothing ? Line(Kind.blockquote, 0, line.prefix, noted) : Line(Kind.blockquote, 1, length(m.match), noted))
       end
       continue
     end
     # The line that opens a code block names its language
     if line.kind != Kind.fence
-      out[i] = line
+      push!(out, line)
       continue
     end
     run, after = fence_parts(text)
@@ -289,14 +333,14 @@ classify(lines) = begin
       # Only a fence like the one that opened the block closes it, as on GitHub: the same character, at least
       # as many of them, and no language. So a block that opens with ```` can show a block that opens with ```.
       if !(run[1] == opened[1] && length(run) >= length(opened) && isempty(strip(after)))
-        out[i] = Line(Kind.code, 0, 0, lang)
+        push!(out, Line(Kind.code, 0, 0, lang))
       else
         lang = nothing
-        out[i] = Line(Kind.fence, 1, 0, line.lang)
+        push!(out, Line(Kind.fence, 1, 0, line.lang))
       end
     else
       opened, lang = run, line.lang
-      out[i] = Line(Kind.fence, 0, 0, line.lang)
+      push!(out, Line(Kind.fence, 0, 0, line.lang))
     end
   end
   out

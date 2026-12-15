@@ -96,6 +96,15 @@ end
   @test colours(5) == Set([K.colours.string]) && K.colours.call in colours(7)
   # The words after the block are words of the page, and nothing is open there
   @test !(K.colours.string in colours(10)) && K.string_opens(e2.buf)[10] == '\0'
+  # Editing just the opener also changes the cached layout of unchanged rows.
+  laid_colours(i) = Set(convert(typeof(K.colours.ink), s.face.color) for vl in K.item(e2, i).content.lines for s in vl.segs if !all(isspace, s.text))
+  @test laid_colours(5) == Set([K.colours.string])
+  K.edit!(e2.buf, (4, 0), (4, 3), "")
+  Base.invokelatest(frame, w2)
+  @test laid_colours(5) == colours(5) && K.colours.keyword in laid_colours(5)
+  K.undo!(e2.buf)
+  Base.invokelatest(frame, w2)
+  @test laid_colours(5) == Set([K.colours.string])
   close(w2)
 end
 

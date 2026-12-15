@@ -115,13 +115,16 @@ page_names(e, lang) = begin
     old_per = prev.per_line
     old_ks = prev.ks
     m = length(old_lines)
-    head, tail = unchanged(lines, old_lines)
-    if is_md
+    head, tail = unchanged(b, prev.version, old_lines)
+    change = b.kinds_change
+    if is_md && change !== nothing && prev.version > 0 && change.before == prev.version && change.old_length == m
+      head, tail = change.head, change.tail
+    elseif is_md && ks !== old_ks
       k = findfirst(k -> ks[k] != old_ks[k], 1:head)
       k === nothing || (head = k - 1)
       tcut = findfirst(k -> ks[n - k + 1] != old_ks[m - k + 1], 1:tail)
       tcut === nothing || (tail = tcut - 1)
-    elseif n > 0 && m > 0 && ks[1] != old_ks[1]
+    elseif !is_md && n > 0 && m > 0 && ks[1] != old_ks[1]
       head = tail = 0
     end
     if n == m && head == n
@@ -666,7 +669,7 @@ file_bounds(e, b::Buffer) = begin
   lines, n = b.lines, length(b.lines)
   parts = if old isa FileNames && old.key[1] == b.path
     m, ps = length(old.lines), old.parts
-    head, tail = unchanged(lines, old.lines)
+    head, tail = unchanged(b, old.key[2], old.lines)
     # The parts that the change touches, with the line before the change and the line after it:
     # what's typed at the start or the end of a part can join the code of the part beside it
     a = find_part(ps, max(head, 1))

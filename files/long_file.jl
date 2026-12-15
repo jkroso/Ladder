@@ -150,7 +150,7 @@ file_lines(e, b::Buffer) = begin
   wide = pitch(f)
   # The lines before the first that changed, and the lines after the last, keep their layout
   m = length(before)
-  head, tail = unchanged(lines, before)
+  head, tail = kept isa Laid ? unchanged(b, kept.version, before) : (0, 0)
   # Except a line that `file_line` laid out in its colours, when a docstring above it opened or closed. Its text is the same, so it's as tall.
   at = string_opens(b)::Vector{Char}
   laid = get(e.flows, (:opens, key), nothing)
@@ -158,7 +158,7 @@ file_lines(e, b::Buffer) = begin
   recoloured(it, i) = all(vl -> length(vl.segs) == 1, it.content.lines) ? it : Item(i, i, it.top, it.tall, quick_line(e, lines[i], ks[i], i, f, lh, wide))
   # O(1) in-place fast path when line count, changed-span total height, and surrounding string-open state are unchanged
   if kept isa Laid && n == m && length(was) == n && head + tail < n &&
-     length(laid_at) == n && same_chars(at, 1, laid_at, 1, head) && same_chars(at, n - tail + 1, laid_at, n - tail + 1, tail)
+     length(laid_at) == n && (at === laid_at || (same_chars(at, 1, laid_at, 1, head) && same_chars(at, n - tail + 1, laid_at, n - tail + 1, tail)))
     top = head > 0 ? was[head].top + was[head].tall : 0px
     old_span_end = was[n - tail].top + was[n - tail].tall
     new_items = Item[]
@@ -175,7 +175,7 @@ file_lines(e, b::Buffer) = begin
         @inbounds before[i] = lines[i]
       end
       e.flows[key] = Laid(b.version, before, was)
-      e.flows[(:opens, key)] = Opens(b.path, b.view, b.version, String[], Line[], at)
+      e.flows[(:opens, key)] = Opens(b.path, b.view, b.version, Line[], at)
       return was
     end
   end
@@ -205,7 +205,7 @@ file_lines(e, b::Buffer) = begin
     top += it.tall
   end
   e.flows[key] = Laid(b.version, copy(lines), items)
-  e.flows[(:opens, key)] = Opens(b.path, b.view, b.version, String[], Line[], at)
+  e.flows[(:opens, key)] = Opens(b.path, b.view, b.version, Line[], at)
   items
 end
 
