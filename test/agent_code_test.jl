@@ -215,6 +215,8 @@ else
       config = JSON.parse_json(options[k+1], JSON.Object)
       @test config["mcpServers"]["ladder"] == JSON.Object("command" => "/usr/bin/nc", "args" => Any["-U", s.repl.socket])
       @test ispath(s.repl.socket)
+      # Claude Code waits more than its own 30 s for the tool, as the window's thread answers it and can be busy that long
+      @test "MCP_TIMEOUT=$(get(ENV, "MCP_TIMEOUT", K.TOOL_WAIT))" in K.session_command(s).env
       # Claude Code runs the code without asking, since the sandbox asks, and reads the pictures of the window
       k = findfirst(==("--allowedTools"), options)
       @test "mcp__ladder__julia" in options[k+1:end] && "Read(/$(K.agent_looks())/**)" in options[k+1:end]

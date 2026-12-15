@@ -30,7 +30,7 @@
 @use "../markdown" Kind
 @use "github.com/jkroso/URI.jl/FS" => FS
 
-export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, BRIEF_SHOWS,
+export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, TOOL_WAIT, BRIEF_SHOWS,
        session_brief, session_command, session_options, running, note!, start!, ended!, tell!, user_message,
        pictures_note, AGENT_PICTURE_KINDS, AGENT_PICTURE_MOST, picture_block, sendable_picture, model!,
        model_note!, close!, step_of, open_reply, agent_state, asks_you, take_line!, model_answer!, stream_event!, step_file,
@@ -221,6 +221,14 @@ Each message of the user starts with a block between <ladder> and </ladder>. Lad
 session_brief(s::AgentSession) = (isempty(s.brief) ? session_brief(!isempty(s.file)) : s.brief) * (has_code(s) ? "\n\n" * BRIEF_CODE * (isempty(s.file) ? " " * BRIEF_SHOWN : "") : "")
 
 """
+How many milliseconds Claude Code waits for Ladder's tool server to answer
+when its program starts. Its own wait is 30 s. The window's thread answers
+the tool server, and while Ladder starts and opens a session's page it can be
+busy for longer. Claude Code doesn't try again, so the session had no tool.
+"""
+const TOOL_WAIT = "600000"
+
+"""
 The command that starts the program of the session `s`: Claude Code, which
 reads and prints lines of JSON. It asks Ladder before anything that your
 settings make it ask for, and it changes the session's page without asking.
@@ -230,8 +238,8 @@ Antigravity's is `agy acp` and Grok's is `grok agent stdio`: see
 """
 session_command(s::AgentSession) = begin
   speaks_acp(s) && return ACP_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), ACP_OPTIONS[agent_kind(s.agent).name]) : ACP_COMMAND[]
-  SESSION_COMMAND[] === nothing || return `$(SESSION_COMMAND[]) $(session_options(s))`
-  kind_command(agent_kind(s.agent), session_options(s))
+  command = SESSION_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), session_options(s)) : `$(SESSION_COMMAND[]) $(session_options(s))`
+  addenv(command, "MCP_TIMEOUT" => get(ENV, "MCP_TIMEOUT", TOOL_WAIT))
 end
 
 "The options of the command that starts the program of the session `s`: see `session_command`"
