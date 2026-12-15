@@ -30,7 +30,7 @@
 @use "../markdown" Kind
 @use "github.com/jkroso/URI.jl/FS" => FS
 
-export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, TOOL_WAIT, BRIEF_SHOWS,
+export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, TOOL_WAIT, PROGRAMS, ends_with_ladder!, end_programs!, BRIEF_SHOWS,
        session_brief, session_command, session_options, running, note!, start!, ended!, tell!, user_message,
        pictures_note, AGENT_PICTURE_KINDS, AGENT_PICTURE_MOST, picture_block, sendable_picture, model!,
        model_note!, close!, step_of, open_reply, agent_state, asks_you, take_line!, model_answer!, stream_event!, step_file,
@@ -265,13 +265,47 @@ running(s::AgentSession) = s.process !== nothing && process_running(s.process)
 "Put the line `words` in what the session `s` shows, as something that the session says of itself"
 note!(s::AgentSession, words, bad=false) = (push!(s.items, SessionNote(words=String(words), bad=bad)); s.version += 1; s)
 
+# --- the programs that end when Ladder does ---
+#
+# A window that closes ends the programs of its agents. But Ladder can end
+# while an agent's program doesn't hear of it, and then the agent works on
+# with no window and no tool: an agent went on for 4 minutes, and changed its
+# page, after Ladder had quit. So Ladder keeps each program that it starts for
+# an agent, and ends each one that still runs as Ladder itself ends.
+
+"The programs of agents that Ladder started: see `ends_with_ladder!`"
+const PROGRAMS = Base.Process[]
+const PROGRAMS_LOCK = ReentrantLock()
+const PROGRAMS_HOOKED = Ref(false)   # does Julia end them as Ladder ends?
+
+"Have the program `process` of an agent end when Ladder ends, and give it"
+ends_with_ladder!(process::Base.Process) = begin
+  # Julia is told when the first program starts, and not when this file loads: an app that's being built loads it, and Julia takes no such hook then
+  Base.generating_output() && return process
+  lock(PROGRAMS_LOCK) do
+    PROGRAMS_HOOKED[] || (PROGRAMS_HOOKED[] = true; atexit(end_programs!))
+    filter!(process_running, PROGRAMS)
+    push!(PROGRAMS, process)
+  end
+  process
+end
+
+"End each program of an agent that Ladder started and that still runs: Ladder is ending"
+end_programs!() = lock(PROGRAMS_LOCK) do
+  for p in PROGRAMS
+    process_running(p) && try kill(p) catch end
+  end
+  empty!(PROGRAMS)
+  nothing
+end
+
 """
 Start the program of the session `s` with `command`. A task reads each line
 that it prints, as the window gives it its turn: see `session_tick!`.
 """
 start!(s::AgentSession, command::Cmd) = begin
   to, out, err = Pipe(), Pipe(), Pipe()
-  process = run(pipeline(Cmd(command; dir=s.dir), stdin=to, stdout=out, stderr=err), wait=false)
+  process = ends_with_ladder!(run(pipeline(Cmd(command; dir=s.dir), stdin=to, stdout=out, stderr=err), wait=false))
   close(out.in)   # only the program writes to them now, so reading ends when the program does
   close(err.in)
   close(to.out)
@@ -1689,7 +1723,7 @@ turn!(s::AgentSession, words::AbstractString) = begin
   process = try
     out, err = Pipe(), Pipe()
     command = turn_command(s, first_words ? "<ladder-brief>\n$(session_brief(s))\n</ladder-brief>\n\n$words" : words)
-    process = run(pipeline(Cmd(command; dir=s.dir), stdin=devnull, stdout=out, stderr=err), wait=false)
+    process = ends_with_ladder!(run(pipeline(Cmd(command; dir=s.dir), stdin=devnull, stdout=out, stderr=err), wait=false))
     close(out.in)
     close(err.in)
     wrong = @async read(err, String)

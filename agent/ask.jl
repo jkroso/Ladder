@@ -84,7 +84,7 @@ steps there.
 """
 start_agent(command, prompt, dir, into) = begin
   out, err = Pipe(), Pipe()
-  process = run(pipeline(Cmd(`$command $prompt`; env=command.env, dir=dir), stdin=devnull, stdout=out, stderr=err), wait=false)
+  process = ends_with_ladder!(run(pipeline(Cmd(`$command $prompt`; env=command.env, dir=dir), stdin=devnull, stdout=out, stderr=err), wait=false))
   close(out.in)   # only the agent writes to them now, so reading ends when the agent does
   close(err.in)
   reading = @async begin

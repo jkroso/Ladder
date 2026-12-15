@@ -304,6 +304,23 @@ else
   end
 end
 
+@testset "Each program that Ladder starts for an agent ends when Ladder does" begin
+  gone(p) = (t = time(); while process_running(p) && time() - t < 10; sleep(0.05) end; !process_running(p))
+  s = K.AgentSession(agent="Claude", dir=dir)
+  K.start!(s, K.session_command(s))
+  other = K.ends_with_ladder!(Base.run(`sleep 60`, wait=false))
+  try
+    @test K.running(s) && s.process in K.PROGRAMS && other in K.PROGRAMS
+    # Julia ends them as Ladder ends, whatever way it ends
+    @test parentmodule(K.ends_with_ladder!).PROGRAMS_HOOKED[]
+    K.end_programs!()
+    @test gone(s.process) && gone(other) && isempty(K.PROGRAMS)
+  finally
+    K.close!(s)
+    process_running(other) && kill(other)
+  end
+end
+
 @testset "look() and reload!(shown) work on a window showing an HTML page with scripts and linked assets" begin
   site_dir = mktempdir(dir)
   css_file = joinpath(site_dir, "style.css")
