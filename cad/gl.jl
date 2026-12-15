@@ -842,10 +842,12 @@ picture!(s::Stage, w::Int, h::Int, e::Eye, things, background; reach=1000.0, cut
     else
       # Another context sees what this one drew once it has gone to the graphics card
       glFlush()
+      # Drop any CPU readback buffer left over from an earlier `read=true` call (e.g. an agent look)
+      isempty(s.pixels) || (empty!(s.pixels); sizehint!(s.pixels, 0))
     end
-    # What wasn't drawn for a while leaves the graphics card
-    for (key, k) in s.kept
-      s.frame - k.used > 120 || continue
+    # What wasn't drawn in this picture leaves the graphics card right away
+    for (key, k) in collect(s.kept)
+      k.used == s.frame && continue
       glDeleteBuffers(1, Ref(k.buffer))
       glDeleteVertexArrays(1, Ref(k.vao))
       delete!(s.kept, key)

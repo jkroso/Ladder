@@ -61,11 +61,12 @@ mutable struct Model
   materials::Vector{Any}            # every material known to the design, as `material.list` gives them
   joined::Dict{Int,Int}             # where several steps that can be taken back are one change: how many there are, by how many steps could be taken back after them
   rejoined::Dict{Int,Int}           # the same for steps that can be done again, by how many could be done again before them
+  props_cache::Any                  # cached `(version, properties, len, materials, len, result)` for `properties(m)`
 end
 
 Model(path) = Model(path, nothing, "", "", JSON.Object(), Shape[], nothing, Dict{String,Vec3}(), Dict{String,Float64}(), Any[],
                     Any[], nothing, true, false, Any[], 0, nothing,
-                    Dict{Int,JSON.Object}(), Any[], Dict{String,JSON.Object}(), 0, 0, "", 0.0, Any[], JSON.Object(), Any[], Dict{Int,Int}(), Dict{Int,Int}())
+                    Dict{Int,JSON.Object}(), Any[], Dict{String,JSON.Object}(), 0, 0, "", 0.0, Any[], JSON.Object(), Any[], Dict{Int,Int}(), Dict{Int,Int}(), nothing)
 
 """
 Open the design at `path`. With no SolidCraft on this Mac, the model says so
@@ -233,15 +234,26 @@ end
 
 "The design's physical properties (`mass_g`, `volume_mm3`, `area_mm2`, `size_mm`, `bodies`, `materials`), or nothing until SolidCraft has measured it"
 properties(m::Model) = begin
+  c = m.props_cache
+  if c !== nothing && c[1] == m.version && c[2] === m.properties && c[3] == length(m.properties) &&
+     c[4] === m.materials && c[5] == length(m.materials)
+    return c[6]
+  end
   total = get(m.properties, "total", nothing)
-  total isa AbstractDict || return nothing
-  mass = finite_num(get(total, "mass_g", nothing))
-  vol = finite_num(get(total, "volume_mm3", nothing))
-  area = finite_num(get(total, "area_mm2", nothing))
-  size = bbox_size(get(total, "bbox", nothing))
-  list = body_properties(m)
-  (mass !== nothing || vol !== nothing || area !== nothing || !isempty(list)) || return nothing
-  (mass_g = mass, volume_mm3 = vol, area_mm2 = area, size_mm = size, bodies = list, materials = material_properties(m, list))
+  out = if !(total isa AbstractDict)
+    nothing
+  else
+    mass = finite_num(get(total, "mass_g", nothing))
+    vol = finite_num(get(total, "volume_mm3", nothing))
+    area = finite_num(get(total, "area_mm2", nothing))
+    size = bbox_size(get(total, "bbox", nothing))
+    list = body_properties(m)
+    (mass !== nothing || vol !== nothing || area !== nothing || !isempty(list)) ?
+      (mass_g = mass, volume_mm3 = vol, area_mm2 = area, size_mm = size, bodies = list, materials = material_properties(m, list)) :
+      nothing
+  end
+  m.props_cache = (m.version, m.properties, length(m.properties), m.materials, length(m.materials), out)
+  out
 end
 
 "The design's lists as its file at `path` has them, or nothing when the file can't be read"

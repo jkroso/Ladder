@@ -95,12 +95,16 @@ givers(e, name::AbstractString) = get(name_givers(e), name, NO_GIVERS)
 
 const NO_GIVERS = Tuple{Pos,Pos}[]
 
-"Combined version of any dynamic block values on the page of `e` (e.g. a 3D SolidCraft design's measured mass)"
-block_names_ver(e) = begin
+"List of `(lang, n)` block instances in `e.buf` for languages registered in `BLOCKS`, cached per buffer version"
+block_instances(e) = begin
   b = e.buf
+  slot = (:block_instances, b.path)
+  ver = (b.version, length(BLOCKS))
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == ver && return hit[2]::Vector{Tuple{String,Int}}
   ks = kinds(b)
-  counts = Dict{String,Int}()
-  h = UInt(0)
+  counts = nothing
+  out = Tuple{String,Int}[]
   i = 1
   while i <= length(ks)
     k = ks[i]
@@ -108,14 +112,27 @@ block_names_ver(e) = begin
       t = codeblock(b, i)[2]
       if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
         if haskey(BLOCKS, k.lang)
+          counts === nothing && (counts = Dict{String,Int}())
           n = counts[k.lang] = get(counts, k.lang, 0) + 1
-          v = in_latest(block_names_version, BLOCKS[k.lang], e, n)
-          v == UInt(0) || (h = hash((k.lang, n, v), h))
+          push!(out, (k.lang, n))
         end
         i = t
       end
     end
     i += 1
+  end
+  e.flows[slot] = (ver, out)
+  out
+end
+
+"Combined version of any dynamic block values on the page of `e` (e.g. a 3D SolidCraft design's measured mass)"
+block_names_ver(e) = begin
+  h = UInt(0)
+  for (lang, n) in block_instances(e)
+    T = get(BLOCKS, lang, nothing)
+    T === nothing && continue
+    v = in_latest(block_names_version, T, e, n)
+    v == UInt(0) || (h = hash((lang, n, v), h))
   end
   h
 end

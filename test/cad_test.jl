@@ -529,6 +529,68 @@ end
   @test V.flat_or_deep(rolled, size).orient == rolled.orient
 end
 
+@testset "stage evicts stale GPU buffers and DesignView drops CPU duplicates" begin
+  s = V.GLs.Stage()
+  if s === nothing
+    @info "macOS gave no OpenGL context, so stage eviction isn't checked"
+  else
+    try
+      tri = Float32[0, 0, 0, 0, 0, 1, 1,  10, 0, 0, 0, 0, 1, 1,  0, 10, 0, 0, 0, 1, 1]
+      a = V.GLs.Solid((:solid, 1), tri, (0.7f0, 0.7f0, 0.7f0, 1f0))
+      b = V.GLs.Solid((:solid, 2), tri, (0.7f0, 0.7f0, 0.7f0, 1f0))
+      eye = Scenes.Eye()
+      # Frame 1 draws `a` with read=true; `s.pixels` is populated and `a` is cached on GPU
+      V.GLs.picture!(s, 16, 16, eye, Any[a], (0f0, 0f0, 0f0); read=true)
+      @test haskey(s.kept, (:solid, 1)) && !isempty(s.pixels)
+      vao1, buf1 = s.kept[(:solid, 1)].vao, s.kept[(:solid, 1)].buffer
+      # Frame 2 keeps `a` and adds `b` with read=false; `a` reuses its GPU handles and `s.pixels` is released
+      V.GLs.picture!(s, 16, 16, eye, Any[a, b], (0f0, 0f0, 0f0); read=false)
+      @test s.kept[(:solid, 1)].vao == vao1 && s.kept[(:solid, 1)].buffer == buf1
+      @test haskey(s.kept, (:solid, 2)) && isempty(s.pixels)
+      # Frame 3 drops `a` (e.g. replaced body or changed zoom axis); `a` is evicted immediately instead of waiting 120 frames
+      V.GLs.picture!(s, 16, 16, eye, Any[b], (0f0, 0f0, 0f0); read=false)
+      @test !haskey(s.kept, (:solid, 1)) && haskey(s.kept, (:solid, 2))
+      # DesignView.shape_data avoids CPU copies once a shape's solid and edges are on the stage
+      pts = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0)]
+      nrms = [(0.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 0.0, 1.0)]
+      sh = Scenes.Shape("Box", pts, [(1, 2, 3)], nrms, [1])
+      v = V.DesignView()
+      v.stage = s
+      arr = V.shape_data(v, sh, true)
+      @test !isempty(arr.solid) && haskey(v.data, sh)
+      V.GLs.picture!(s, 16, 16, eye, Any[
+        V.GLs.Solid((:solid, objectid(sh)), arr.solid, (0.7f0, 0.7f0, 0.7f0, 1f0)),
+        V.GLs.Lines((:edges, objectid(sh)), arr.lines, (0.1f0, 0.1f0, 0.1f0, 1f0), 1f0),
+      ], (0f0, 0f0, 0f0); read=false)
+      empty!(v.data)
+      cached = V.shape_data(v, sh, true)
+      @test cached.solid === V.EMPTY_F32 && cached.lines === V.EMPTY_F32 && isempty(v.data)
+      v.stage = nothing
+    finally
+      V.GLs.drop!(s)
+    end
+  end
+end
+
+@testset "Model.properties caches per version/data and invalidates on change" begin
+  m = Models.Model("cached.sc")
+  @test Models.properties(m) === nothing
+  m.properties = JSON.Object(
+    "total" => JSON.Object("mass_g" => 42.0, "volume_mm3" => 1000.0, "area_mm2" => 600.0),
+    "bodies" => Any[JSON.Object("name" => "Body1", "mass_g" => 42.0, "volume_mm3" => 1000.0, "area_mm2" => 600.0)],
+  )
+  p1 = Models.properties(m)
+  p2 = Models.properties(m)
+  @test p1 !== nothing && p1 === p2 && p1.mass_g == 42.0
+  # Replacing properties invalidates the cache even without bumping m.version
+  m.properties = JSON.Object(
+    "total" => JSON.Object("mass_g" => 84.0, "volume_mm3" => 2000.0, "area_mm2" => 1200.0),
+    "bodies" => Any[JSON.Object("name" => "Body1", "mass_g" => 84.0, "volume_mm3" => 2000.0, "area_mm2" => 1200.0)],
+  )
+  p3 = Models.properties(m)
+  @test p3 !== p1 && p3.mass_g == 84.0
+end
+
 if !Engines.available()
   @info "SolidCraft isn't on this Mac, so the finer-body check is skipped."
 else

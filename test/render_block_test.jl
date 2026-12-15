@@ -316,12 +316,15 @@ else
     @test whole.job === nothing && whole.live !== nothing
     # The camera stands still, so the picture gets as many rays as a whole one, and then the card rests
     @test until(() -> whole.followed.rays == Renders.RAYS && !Renders.busy(whole.live), D; limit=120)
+    # Once full rays finish at scale 1, Live releases its GPU Shot buffers until the camera moves again
+    @test whole.live.done && isempty(whole.live.shots)
     D.shot("render_motion")
     # A second drag goes on from there
     D.press(r)
     D.at((x - 25, y))
     D.release()
     @test whole.turning == (there[1] + 10, there[2])
+    @test until(() -> whole.followed.view == whole.turning && length(whole.live.shots) <= 1, D)
     # The button turns motion mode off: the block's line gets where the camera is, and Ladder renders the whole picture
     D.at((K.num(r.left) + 40, K.num(r.top) + 40)); D.frames()
     D.click(rect(only(K.corner_buttons(whole))))
@@ -337,8 +340,11 @@ else
     RV.motion!(whole, false)
     settle!(D, [whole])
     @test e.buf.lines == lines && whole.followed === nothing && whole.made.view == (-5.0, 18.0)
-    # The card keeps the bodies of no picture that's made no more
+    # The card keeps the bodies of no picture that's made no more, and idle parts can be expired off the card
     @test isempty(Renders.HELD)
+    @test length(Renders.PARTS) <= Renders.MOST_PARTS
+    Renders.expire_parts!(0.0)
+    @test isempty(Renders.PARTS)
 
     foreach(K.block_close!, [whole, wrong])
     @test isempty(Engines.RUNNING)

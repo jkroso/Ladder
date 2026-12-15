@@ -259,7 +259,8 @@ end
 "Drop unmodified buffers, cached layouts, and per-file viewer nodes for a closed tab `path`"
 evict_closed!(e, path) = begin
   (isempty(path) || path == e.buf.path || has_tab(e, path)) && return nothing
-  bring_back!(e, path) && end_left!(e, path)   # its agent worked on it behind the window
+  bring_back!(e, path)
+  end_left!(e, path)
   b = get(e.buffers, path, nothing)
   b !== nothing && !dirty(b) && delete!(e.buffers, path)
   objs = get(e.nodes, :tab_objects, nothing)

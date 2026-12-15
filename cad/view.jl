@@ -3496,22 +3496,44 @@ density(ctx) = begin
   sqrt(abs(m[].scaleX * m[].scaleY - m[].skewX * m[].skewY))
 end
 
+const EMPTY_F32 = Float32[]
+
+"True when `v`'s OpenGL stage already holds a buffer for `key`, so `things` needn't supply CPU vertex data"
+on_card(v::DesignView, key) = v.stage isa GLs.Stage && haskey(v.stage.kept, key)
+
 "The triangles and the edges of a body, as the graphics card takes them"
 arrays(v::DesignView, s::Scenes.Shape) = get!(v.data, s) do
   solid = Vector{Float32}(undef, 21 * length(s.triangles))
-  for (i, t) in enumerate(s.triangles), k in 1:3
+  @inbounds for (i, t) in enumerate(s.triangles), k in 1:3
     p, n = s.points[t[k]], s.normals[3i-3+k]
     at = 21(i - 1) + 7(k - 1)
-    solid[at+1], solid[at+2], solid[at+3] = p
-    solid[at+4], solid[at+5], solid[at+6] = n
-    solid[at+7] = s.face[i]
+    solid[at+1], solid[at+2], solid[at+3] = Float32(p[1]), Float32(p[2]), Float32(p[3])
+    solid[at+4], solid[at+5], solid[at+6] = Float32(n[1]), Float32(n[2]), Float32(n[3])
+    solid[at+7] = Float32(s.face[i])
   end
-  lines = Float32[]
-  for e in s.edges, i in 1:length(e.points)-1
-    append!(lines, e.points[i])
-    append!(lines, e.points[i+1])
+  nseg = 0
+  for e in s.edges
+    nseg += max(0, length(e.points) - 1)
+  end
+  lines = Vector{Float32}(undef, 6nseg)
+  at = 0
+  @inbounds for e in s.edges, i in 1:length(e.points)-1
+    p, q = e.points[i], e.points[i+1]
+    lines[at+1], lines[at+2], lines[at+3] = Float32(p[1]), Float32(p[2]), Float32(p[3])
+    lines[at+4], lines[at+5], lines[at+6] = Float32(q[1]), Float32(q[2]), Float32(q[3])
+    at += 6
   end
   (solid=solid, lines=lines)
+end
+
+"The CPU vertex/edge buffers for `s`, or empty vectors when both are already on `v`'s graphics card"
+shape_data(v::DesignView, s::Scenes.Shape, need_edges::Bool) = begin
+  sid, eid = (:solid, objectid(s)), (:edges, objectid(s))
+  if on_card(v, sid) && (!need_edges || on_card(v, eid))
+    (solid=EMPTY_F32, lines=EMPTY_F32)
+  else
+    arrays(v, s)
+  end
 end
 
 rgba(c::Colorant, a=1.0) = (Float32(red(c)), Float32(green(c)), Float32(blue(c)), Float32(a))
@@ -3723,8 +3745,8 @@ things(v::DesignView, size, dense, t) = begin
   chosen_ = rgba(t.accent, 0.78)
   marked = vcat(v.picked, form_picks(v))
   trial = shown_trial(v)
-  # What's kept of the bodies that a change replaced is let go
-  length(v.data) > length(m.shapes) + 8 && filter!(p -> any(s -> s === p.first, m.shapes) || (trial !== nothing && any(s -> s === p.first, trial.shapes)), v.data)
+  # What's kept of the bodies that a change replaced is let go immediately
+  isempty(v.data) || filter!(p -> any(s -> s === p.first, m.shapes) || (trial !== nothing && any(s -> s === p.first, trial.shapes)), v.data)
   length(v.faces) > 4000 && empty!(v.faces)
   h = v.hover
   visible = Designs.shows(m)
@@ -3735,7 +3757,8 @@ things(v::DesignView, size, dense, t) = begin
     visible(s) || continue
     # A piece shows in the place of a body that the command takes away or replaces
     made !== nothing && s.name in made.hide && continue
-    a = arrays(v, s)
+    replaced = trial !== nothing && made === nothing && (s.name in trial.changed || !any(b -> b.name == s.name, trial.shapes))
+    a = shape_data(v, s, !replaced)
     faces = Pair{Int,GLs.Colour}[]
     whole = among(marked, (kind=:body, of=s.name, n=0))
     for p in marked
@@ -3766,7 +3789,6 @@ things(v::DesignView, size, dense, t) = begin
     # While a command's result shows, a body that it changes shows as the command leaves it: see below.
     # Of the body as it is now, only what's lit and what's selected shows.
     # What Ladder makes is only pieces, so every body shows as it is.
-    replaced = trial !== nothing && made === nothing && (s.name in trial.changed || !any(b -> b.name == s.name, trial.shapes))
     push!(out, GLs.Solid((:solid, objectid(s)), a.solid, body; painted, lit=faces, bare=replaced, through=replaced ? false : body[4] < 1))
     replaced || push!(out, GLs.Lines((:edges, objectid(s)), a.lines, c.edge, 1.5dense; cut=true))
     edge(p, wide, hidden) = begin
@@ -3780,7 +3802,7 @@ things(v::DesignView, size, dense, t) = begin
   if trial !== nothing && made !== nothing
     # The pieces that Ladder made: what's added in the accent colour, what's taken away in red
     for s in trial.shapes
-      a = arrays(v, s)
+      a = shape_data(v, s, true)
       tint = get(made.tints, s.name, :add)
       colour = tint == :cut ? WRONG : t.accent
       push!(out, GLs.Solid((:solid, objectid(s)), a.solid, rgba(Ink.mixed(RGB(c.body[1:3]...), colour, 0.55), tint == :around ? GHOST : 1.0)))
@@ -3790,7 +3812,7 @@ things(v::DesignView, size, dense, t) = begin
   elseif trial !== nothing
     for s in trial.shapes
       (s.name in trial.changed && visible(s)) || continue
-      a = arrays(v, s)
+      a = shape_data(v, s, true)
       own = get(trial.colours, s.name, nothing)
       base = own === nothing ? RGB(c.body[1:3]...) : RGB(own...)
       push!(out, GLs.Solid((:solid, objectid(s)), a.solid, rgba(Ink.mixed(base, t.accent, 0.18), get(m.opacity, s.name, 1.0))))
@@ -3903,6 +3925,8 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
           end
           delete!(v.parts, :direct_gpu)
         end
+        # The graphics card now holds the uploaded meshes; drop the CPU Float32 duplicates
+        empty!(v.data)
         shot.of = of
       else
         shot.image == C_NULL || (Skia.sk_image_unref(shot.image); shot.image = C_NULL)

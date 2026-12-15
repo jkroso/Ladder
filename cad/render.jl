@@ -37,7 +37,7 @@
 @use "github.com/jkroso/JSON.jl" => JSON
 @use SHA: sha1
 
-export start, tick!, settle!, close!, bodies, Live, step!, busy, model_path, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall
+export start, tick!, settle!, close!, bodies, Live, step!, busy, model_path, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall, expire_parts!
 
 "Changes when the studio's look changes, so that pictures of the old studio are made again"
 const STUDIO_VERSION = 5
@@ -117,7 +117,51 @@ const HELD = Dict{String,Int}()
 const PARTS_LOCK = ReentrantLock()
 
 "How many sets of bodies the card holds at most, but for those that a picture is being made of"
-const MOST_PARTS = 3
+const MOST_PARTS = 2
+
+"Seconds that an unheld set of bodies stays on the card after its last picture finishes"
+const PART_IDLE = Ref(60.0)
+
+"When each cached set of bodies was last used or released, by its glTF file"
+const PART_USED = Dict{String,Float64}()
+
+"Timer that drops idle unheld bodies off the card, or nothing"
+const PART_TIMER = Ref{Any}(nothing)
+
+"Drop unheld bodies that have sat idle on the card for at least `idle` seconds"
+expire_parts!(idle::Real=PART_IDLE[]) = lock(PARTS_LOCK) do
+  now = time()
+  i = 1
+  while i <= length(PARTS)
+    model, part = PARTS[i]
+    if !haskey(HELD, model) && now - get(PART_USED, model, 0.0) >= idle
+      Tracer.close!(part)
+      deleteat!(PARTS, i)
+      delete!(PART_USED, model)
+    else
+      i += 1
+    end
+  end
+  schedule_expire!()
+  nothing
+end
+
+"Ensure a timer is armed to expire idle unheld parts when any are cached. Caller holds `PARTS_LOCK`."
+schedule_expire!() = begin
+  t = PART_TIMER[]
+  if t !== nothing
+    try close(t) catch end
+    PART_TIMER[] = nothing
+  end
+  (Base.generating_output() || PART_IDLE[] <= 0) && return nothing
+  any(p -> !haskey(HELD, p.first), PARTS) || return nothing
+  now = time()
+  wait_s = minimum(max(0.1, PART_IDLE[] - (now - get(PART_USED, p.first, now))) for p in PARTS if !haskey(HELD, p.first))
+  PART_TIMER[] = Timer(wait_s + 0.1) do _
+    try expire_parts!() catch end
+  end
+  nothing
+end
 
 """
 The bodies in the glTF file at `model`, on the card, to make a picture of.
@@ -132,6 +176,7 @@ hold!(model) = begin
     deleteat!(PARTS, i)
     push!(PARTS, found)
     HELD[model] = get(HELD, model, 0) + 1
+    PART_USED[model] = time()
     found.second
   end
   had === nothing || return had
@@ -141,6 +186,7 @@ hold!(model) = begin
     i = findfirst(p -> p.first == model, PARTS)
     i === nothing ? push!(PARTS, model => made) : (Tracer.close!(made); made = PARTS[i].second)
     HELD[model] = get(HELD, model, 0) + 1
+    PART_USED[model] = time()
     spare!()
     made
   end
@@ -150,7 +196,9 @@ end
 release!(model) = lock(PARTS_LOCK) do
   n = get(HELD, model, 0) - 1
   n > 0 ? (HELD[model] = n) : delete!(HELD, model)
+  PART_USED[model] = time()
   spare!()
+  schedule_expire!()
   nothing
 end
 
@@ -159,8 +207,10 @@ spare!() = begin
   while length(PARTS) > MOST_PARTS
     i = findfirst(p -> !haskey(HELD, p.first), PARTS)
     i === nothing && break
-    Tracer.close!(PARTS[i].second)
+    model, part = PARTS[i]
+    Tracer.close!(part)
     deleteat!(PARTS, i)
+    delete!(PART_USED, model)
   end
 end
 
@@ -422,12 +472,13 @@ mutable struct Live
   size::Tuple{Int,Int}             # the whole picture's width and height in px
   loading::Any                     # the task that puts the bodies on the card, until the picture has them
   part::Any                        # the bodies on the card
-  shots::Dict{Int,Tracer.Shot}     # the picture, by how many px of the whole picture one of its px covers each way
+  shots::Dict{Int,Tracer.Shot}     # the active shot, by how many px of the whole picture one of its px covers each way
   scale::Int                       # which of them the card works on
   view::Any                        # where its camera is
   cost::Float64                    # seconds that the card takes for one ray of each px of the whole picture, or 0 before it's known
   moved::Float64                   # when the camera last moved
   problem::String                  # why there's no picture, or ""
+  done::Bool                       # true once the current view has reached RAYS and its shot buffers have been released
   closed::Bool
 end
 
@@ -436,7 +487,7 @@ A picture, `size` px, of the bodies in the glTF file at `model`, that follows
 the camera. Call `step!` in each frame, and `close!` when it's no more shown.
 """
 Live(model::AbstractString, size) = begin
-  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, 0.0, 0.0, "", false)
+  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, 0.0, 0.0, "", false, false)
   # While the app is being built, Julia writes itself out, and can't keep a task that runs or what the card gave it
   Base.generating_output() && (l.problem = "Ladder renders no picture while it's being built."; return l)
   # The bodies go on the card in a task of their own, and the shader that sends rays at them is made there too
@@ -445,7 +496,17 @@ Live(model::AbstractString, size) = begin
     Tracer.tracer(Tracer.tools(), part)
     part
   end
-  l
+  finalizer(x -> !x.closed && Threads.@spawn(try close!(x) catch end), l)
+end
+
+"Close every `Tracer.Shot` in `l.shots` except `keep` (0 to close all)"
+drop_shots!(l::Live, keep::Int=0) = begin
+  for (k, shot) in collect(l.shots)
+    k == keep && continue
+    Tracer.close!(shot)
+    delete!(l.shots, k)
+  end
+  nothing
 end
 
 "True while the card works for `l`, or will: the window then draws again soon"
@@ -485,11 +546,15 @@ step!(take, l::Live, view) = begin
   view = (Float64(view[1]), Float64(view[2]))
   turned = view != l.view
   if turned
-    l.view, l.moved = view, time()
+    l.view, l.moved, l.done = view, time(), false
     l.scale = scale_for(l)
+  elseif l.done
+    return l
   elseif l.scale > 1 && time() - l.moved > STILL
     l.scale = 1
   end
+  # Keep only the active scale's GPU buffers on the card
+  drop_shots!(l, l.scale)
   now = get!(() -> Tracer.Shot(l.part; view, size=max.(l.size .÷ l.scale, 8)), l.shots, l.scale)
   # Each picture has random numbers of its own, so the eye sees the grain of many pictures as less grain
   (turned || now !== s) && Tracer.aim!(now, view; salt=rand(UInt16))
@@ -498,6 +563,10 @@ step!(take, l::Live, view) = begin
     each = per == 0 ? 2 : clamp(floor(Int, FRAME / per), 1, MOST_EACH)
     Tracer.advance!(now, RAYS; each, show=true)
     FOLLOWING[] = time()
+  elseif l.scale == 1
+    # All rays for this view are delivered to `take`; release the GPU shot buffers until the camera moves again
+    l.done = true
+    drop_shots!(l, 0)
   end
   l
 end

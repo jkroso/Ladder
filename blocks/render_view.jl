@@ -203,7 +203,12 @@ page_changes(v::RenderView, e) = begin
     got = get(v.parts, :given, nothing)
     # Numbers given to the block that had this place before don't count
     (got === nothing || got.lines != v.lines) && return nothing
-    return Models.changes(design_params(v), got.values)
+    params = design_params(v)
+    hit = get(v.parts, :page_changes, nothing)
+    hit !== nothing && hit[1] === got && hit[2] === params && return hit[3]
+    out = Models.changes(params, got.values)
+    v.parts[:page_changes] = (got, params, out)
+    return out
   end
   sums = design_sums(e, v.target)
   isempty(sums) ? Dict{String,String}() : Models.changes(design_params(v), sums)

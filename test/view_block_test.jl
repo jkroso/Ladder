@@ -359,3 +359,34 @@ end
   # `d` isn't the number of `D` in a design that has both
   @test changes(("d" => 0.04,), "D", "d") == Dict("d" => "40 mm")
 end
+
+@testset "view block caches design properties version and closes browser" begin
+  path = joinpath(dir, "props-cache.md")
+  sc = joinpath(dir, "box.sc")
+  write(path, "# Cache\n\n```view\nbox.sc\n```\n")
+  e5 = K.build_editor(path)
+  v = K.block_view(e5, K.VIEW_BLOCK, 1)
+  v.target = sc
+  v.source = ["box.sc"]
+  dv = K.Designs.DesignView(path=sc, readonly=true)
+  m = dv.model = K.Designs.Designs.Model(sc)
+  v.crumb = K.Breadcrumb(viewer=dv)
+  @test K.block_names_version(K.ViewBlock, e5, 1) == UInt(0)
+  m.properties = K.Designs.Designs.JSON.Object(
+    "total" => K.Designs.Designs.JSON.Object("mass_g" => 50.0),
+    "bodies" => Any[K.Designs.Designs.JSON.Object("name" => "Box", "mass_g" => 50.0)],
+  )
+  h1 = K.block_names_version(K.ViewBlock, e5, 1)
+  @test h1 != UInt(0) && haskey(v.parts, :design_props_ver)
+  @test K.block_names_version(K.ViewBlock, e5, 1) == h1
+  m.properties = K.Designs.Designs.JSON.Object(
+    "total" => K.Designs.Designs.JSON.Object("mass_g" => 99.0),
+    "bodies" => Any[K.Designs.Designs.JSON.Object("name" => "Box", "mass_g" => 99.0)],
+  )
+  h2 = K.block_names_version(K.ViewBlock, e5, 1)
+  @test h2 != UInt(0) && h2 != h1
+  # block_close! clears v.browser
+  v.browser = K.Browsers.Browser()
+  K.block_close!(v)
+  @test v.browser === nothing && isempty(v.parts)
+end

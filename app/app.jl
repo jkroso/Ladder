@@ -1517,6 +1517,7 @@ scrub_for_image!() = begin
   scrub_names!(AgentKindsMod, (:AGENT_MODELS, :MODELS_ASKING, :MODELS_ASKED))
   CalcAsyncMod.CALC_ASYNC[] = nothing
   scrub_names!(CadGlMod, (:GONE, :GONE_STAGES, :GONE_FBOS, :PLACES))
+  CadRenderMod.expire_parts!(0.0)
   CadInkMod.__init__()
   scrub_names!(CadViewMod, (:SHOWN_NAMES,))
   PdfViewMod.__init__()

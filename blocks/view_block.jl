@@ -388,31 +388,33 @@ page shows.
 block_close!(v::ViewBlock) = begin
   v.crumb === nothing || hush!(v.crumb)
   forget_fill!(v)
-  b = get(v.parts, :web, nothing)
-  b !== nothing && hasproperty(b, :view) && b.view.live !== nothing && try close(b.view.live) catch end
+  for b in (v.browser, get(v.parts, :web, nothing))
+    b !== nothing && hasproperty(b, :view) && b.view.live !== nothing && try close(b.view.live) catch end
+  end
+  v.browser = nothing
   empty!(v.parts)
   nothing
 end
 
 embedded(v::ViewBlock, path=v.target) = begin
-  # A line that says the block's level changes the level of the node, and not the node
-  named = filter(!level_line, v.source)
   had = get(v.parts, :embed, nothing)
-  if had !== nothing && had[1] == path && had[3] == named
+  # Fast path when neither `path` nor `v.source` has changed since the last lookup
+  if had !== nothing && had[1] == path && (had[5] === v.source || had[3] == filter(!level_line, v.source))
     had[2] !== nothing && return keep_level!(v, had[2])
     had[4] == Base.get_world_counter() && return nothing
   end
+  named = filter(!level_line, v.source)
   there = isfile(path)
   o = there ? file_object(path) : unmade_object(path)
   node = o === nothing ? nothing : Base.invokelatest(file_embed, v, o)
   world = Base.get_world_counter()
   if node === nothing
     # A file that isn't there is asked again once it is
-    there && (v.parts[:embed] = (path, nothing, named, world))
+    there && (v.parts[:embed] = (path, nothing, named, world, v.source))
     return nothing
   end
   forget_fill!(v)
-  v.parts[:embed] = (path, own!(v, node), named, world)
+  v.parts[:embed] = (path, own!(v, node), named, world, v.source)
   # A node that can fill the window by itself, as a block can, does so from the page's list of them: see `full!`
   e = editor(v)
   in_latest(can_fill, node) && push!(fillable_registry(e), (e.buf.path, node))
@@ -760,10 +762,29 @@ end
 block_names_whole(::Type{ViewBlock}) = true
 
 block_names_version(::Type{ViewBlock}, e, n::Int) = begin
+  v = get(e.nodes, (:block, VIEW_BLOCK, e.buf.path, n), nothing)
+  v isa ViewBlock || return UInt(0)
+  if v.crumb !== nothing && v.crumb.viewer isa Designs.DesignView
+    m = v.crumb.viewer.model
+    m === nothing && return UInt(0)
+    had = get(v.parts, :design_props_ver, nothing)
+    if had !== nothing && had[1] === m && had[2] == m.version && had[3] === m.properties &&
+       had[4] == length(m.properties) && had[5] === m.materials && had[6] == length(m.materials) &&
+       had[7] == v.target
+      return had[8]::UInt
+    end
+    p = Designs.Designs.properties(m)
+    h = if p === nothing
+      UInt(0)
+    else
+      stem = ident(splitext(basename(v.target))[1])
+      isempty(stem) ? UInt(0) : hash((stem, p))
+    end
+    v.parts[:design_props_ver] = (m, m.version, m.properties, length(m.properties), m.materials, length(m.materials), v.target, h)
+    return h
+  end
   shown = view_embed(e, n)
-  shown === nothing || return hash((shown[1], Base.invokelatest(embed_names_version, shown[2])))
-  got = view_design_props(e, n)
-  got === nothing ? UInt(0) : hash(got)
+  shown === nothing ? UInt(0) : hash((shown[1], Base.invokelatest(embed_names_version, shown[2])))
 end
 
 "A rounded number as Julia code, without a trailing `.0` when whole"
