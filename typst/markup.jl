@@ -68,7 +68,8 @@ end
 
 const NOTE = r"^\[\^([^\]\s]+)\]:\s*"                       # the start of the line that holds a footnote's text
 const CAPTION = r"^(Figure|Table):\s+(.*?)\s*$"i             # a line that's the caption of the part over it
-const PICTURE = r"^\s*!\[([^\]]*)\]\(\s*(?|<([^>\n]+)>|([^)\s\"<](?:[^)\"\n]*[^)\s\"])?))(?:\s+\"[^\"]*\")?\s*\)\s*$"
+# A picture's address can be between < and >, or have spaces and brackets that pair up, as markdown.jl reads one
+const PICTURE = r"^\s*!\[([^\]]*)\]\(\s*(?|<([^>\n]+)>|((?:[^()\s\"<]|\([^()\"\n]*\))(?:(?:[^()\"\n]|\([^()\"\n]*\))*(?:[^()\s\"]|\([^()\"\n]*\)))?))(?:\s+\"[^\"]*\")?\s*\)\s*$"
 const CITE = r"\[@([\p{L}\p{N}][\p{L}\p{N}_:.-]*)\]"         # [@key] names a work in the bibliography
 
 "What the reading of a page keeps: its footnotes, the names of its numbered parts, and what was asked for"

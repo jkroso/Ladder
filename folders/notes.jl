@@ -45,7 +45,8 @@ end
 ispage(name) = lowercase(splitext(name)[2]) in PAGES
 
 const WIKI = r"\[\[([^\[\]|#\n]*)(?:#[^\[\]|\n]*)?(?:\|[^\[\]\n]*)?\]\]"
-const FILE_LINK = r"\]\(<?([^()<>#\s]+?\.(?:md|markdown|mdx))(?:#[^()\s]*)?>?(?:\s+\"[^\"]*\")?\)"i
+# A link's address can be between < and >, with spaces and brackets, like [b](<My Plan (old).md>), as markdown.jl reads one
+const FILE_LINK = r"\]\((?|<([^<>#\n]+?\.(?:md|markdown|mdx))(?:#[^<>\n]*)?>|((?:[^()<>#\s]|\([^()<>#\s]*\))+?\.(?:md|markdown|mdx))(?:#[^()\s]*)?)(?:\s+\"[^\"]*\")?\)"i
 const CODE_SPAN = r"`[^`\n]*`"
 
 """

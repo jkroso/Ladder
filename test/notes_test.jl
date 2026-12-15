@@ -21,7 +21,7 @@ write(joinpath(root, "list.csv"), "a,b\n")
 
 @testset "the links of a page" begin
   @test N.links("See [[Ideas]] and [[Ideas#Plans]] and [[ plans/Garden | the garden ]].") == ["Ideas", "plans/Garden"]
-  @test N.links("[a](b.md) [c](<d e.md>) [web](https://x.org/y.md) [pic](z.png) [h](f.md#top \"Title\")") == ["b.md", "f.md"]
+  @test N.links("[a](b.md) [c](<d e.md>) [web](https://x.org/y.md) [pic](z.png) [h](f.md#top \"Title\") [o](<Plan (old).md#x>) [p](Plan_(new).md)") == ["b.md", "d e.md", "f.md", "Plan (old).md", "Plan_(new).md"]
   @test N.links("```julia\n[[no]]\n```\n[[yes]]\n~~~\n[[no]]\n~~~\n") == ["yes"]
   @test N.links("`[[no]]` and [[#only a heading]] and [[]]") == []
 end

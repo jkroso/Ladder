@@ -36,7 +36,7 @@
 # This file reads and writes those lines, and finds what matches in the lines
 # of a page. It draws nothing, and reads no file.
 
-@use "../markdown" Kind Line classify spans isdone isdivider MATTER TOML_MATTER
+@use "../markdown" Kind Line classify spans isdone isdivider MATTER TOML_MATTER PICTURE_ADDRESS
 @use "../fuzzy" match_runs
 
 "The language of a code block that is a list of what was found"
@@ -179,12 +179,12 @@ struct Match
   kind::Symbol    # what it is: :todo, :done, :heading, :line for any other line of text, or the kind of a block, like :takeoff
 end
 
-const PICTURE = r"!\[([^\]]*)\]\(\s*<?([^)\s>]*)>?[^)]*\)"
+const PICTURE = Regex("!\\[([^\\]]*)\\]\\(\\s*(?:" * PICTURE_ADDRESS * ")?[^)]*\\)")   # a picture with no address yet, like ![Recording](), counts
 const ADDRESS = r"https?://\S"
 
 "`text` with each picture in it as its words, or as the name of its file when it has none"
 without_pictures(text::AbstractString) =
-  occursin("![", text) ? replace(text, PICTURE => s -> (m = match(PICTURE, s); isempty(strip(m[1])) ? basename(m[2]) : m[1])) : text
+  occursin("![", text) ? replace(text, PICTURE => s -> (m = match(PICTURE, s); isempty(strip(m[1])) ? basename(something(m[2], "")) : m[1])) : text
 
 "The text of a line as it reads: without what starts it, like the # of a heading, without the marks of bold and the like, and without a comment"
 reads(text::AbstractString, l::Line) =

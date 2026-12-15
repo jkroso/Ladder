@@ -499,6 +499,115 @@ math_end(chars, i, n, to) = begin
   0
 end
 
+"""
+Where the words of the link that opens with [ at `i` end: the ] that a ( comes
+straight after. The brackets in the words must pair up, as in
+[see [1]](notes.md), so in "[a] and [b](c)" the link is only [b](c). A
+bracket after a \\, or in code between backticks, doesn't count. It's 0 when
+no such ] ends the words.
+"""
+link_text_end(chars, i, to) = begin
+  depth = 1
+  j = i + 1
+  while j <= to
+    c = chars[j]
+    if c == '\\'
+      j += 2
+      continue
+    elseif c == '`'
+      k = find(chars, "`", j + 1, to)
+      k > j + 1 && (j = k + 1; continue)
+    elseif c == '['
+      depth += 1
+    elseif c == ']'
+      depth -= 1
+      depth == 0 && return j < to && chars[j+1] == '(' ? j : 0
+    end
+    j += 1
+  end
+  0
+end
+
+"""
+Where the address of a link ends, when `j` is the ( after the link's words,
+as CommonMark reads it. Between < and >, the address can hold spaces and
+brackets: [board](<../Board (old).circuit.tsx>). Without them, its brackets
+must pair up, as in [board](Board_(old).tsx), and a bracket after a \\ is
+only that bracket. An address can have spaces without the < and > too, like
+[plan](My Plan.md), as Ladder's pages have always had. A title in quotes can
+come after it: [plan](plan.md "The plan"). It's the ) that ends the link and
+the first and the last index of the address in `chars`, or (0, 0, 0) when no
+) ends the link.
+"""
+link_end(chars, j, to) = begin
+  none = (0, 0, 0)
+  blank(c) = c == ' ' || c == '\t'
+  a = j + 1
+  while a <= to && blank(chars[a]); a += 1 end
+  a > to && return none
+  if chars[a] == '<'
+    b = a + 1
+    while b <= to && chars[b] != '>'
+      chars[b] == '<' && return none
+      b += chars[b] == '\\' ? 2 : 1
+    end
+    b > to && return none
+    from, upto = a + 1, b - 1
+    # A title can follow the >: "title", 'title' or (title)
+    k = b + 1
+    while k <= to && blank(chars[k]); k += 1 end
+    if k <= to && chars[k] in ('"', '\'', '(')
+      shut = chars[k] == '(' ? ')' : chars[k]
+      k += 1
+      while k <= to && chars[k] != shut
+        k += chars[k] == '\\' ? 2 : 1
+      end
+      k += 1
+      while k <= to && blank(chars[k]); k += 1 end
+    end
+    return k <= to && chars[k] == ')' ? (k, from, upto) : none
+  end
+  depth = 0
+  b = a
+  while b <= to
+    c = chars[b]
+    if c == '\\'
+      b += 2
+      continue
+    elseif c == '('
+      depth += 1
+    elseif c == ')'
+      depth == 0 && break
+      depth -= 1
+    end
+    b += 1
+  end
+  b > to && return none
+  upto = b - 1
+  while upto >= a && blank(chars[upto]); upto -= 1 end
+  # A title in quotes at the end, after a space, isn't part of the address
+  if upto > a && chars[upto] in ('"', '\'')
+    s = upto - 1
+    while s > a && chars[s] != chars[upto]; s -= 1 end
+    if s > a && blank(chars[s-1])
+      upto = s - 1
+      while upto >= a && blank(chars[upto]); upto -= 1 end
+    end
+  end
+  (b, a, upto)
+end
+
+"The address that `link_end` found, with each \\ before a mark taken out: `a\\(b.md` is `a(b.md`"
+link_address(chars, from, upto) = (s = String(@view chars[from:upto]); occursin('\\', s) ? replace(s, r"\\([!-/:-@\[-`{-~])" => s"\1") : s)
+
+"""
+What a picture's address can be in a regex, as `link_end` reads a link's: an
+address between < and >, or one without them whose brackets pair up, like
+`Plan (old).png`. The address is the regex's second group, in a regex that
+has one before it.
+"""
+const PICTURE_ADDRESS = raw"""(?|<([^>\n]+)>|((?:[^()\s"<]|\([^()"\n]*\))(?:(?:[^()"\n]|\([^()"\n]*\))*(?:[^()\s"]|\([^()"\n]*\)))?))"""
+
 "What CommonMark takes as the address in an autolink: a scheme, a colon and no space, or an email address"
 const AUTOLINK = r"^(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)$"
 
@@ -614,10 +723,11 @@ function scan!(out, chars, from, to, style::Style, offset)
         continue
       end
     elseif c == '['
-      j = find(chars, "](", i + 1, to)
-      k = j == 0 ? 0 : find(chars, ")", j + 2, to)
+      # [words](address). The words can hold brackets that pair up, and the address can too: see `link_end`.
+      j = link_text_end(chars, i, to)
+      k, from, upto = j == 0 ? (0, 0, 0) : link_end(chars, j + 1, to)
       if j > i + 1 && k != 0
-        url = String(@view chars[j+2:k-1])
+        url = link_address(chars, from, upto)
         emit(plain, i - 1); emit(i, i, markup=true)
         scan!(out, chars, i + 1, j - 1, Style(style.bold, style.italic, style.strike, url, style.highlit), offset)
         emit(j, k, markup=true)
@@ -728,5 +838,5 @@ end
 "How many words are in a document"
 words(lines) = sum(text -> count(_ -> true, eachmatch(r"[\p{L}\p{N}][\p{L}\p{N}'’-]*", text)), lines, init=0)
 
-export Kind, Line, Span, Cell, classify, spans, tablecells, isdivider, words, isdone, front_matter, matter_keys, after_matter, MATTER, TOML_MATTER, MATH, CALLOUTS, callout, opens_callout, wikilink, wikitarget, block_id, only_id
+export Kind, Line, Span, Cell, classify, spans, link_text_end, link_end, link_address, PICTURE_ADDRESS, tablecells, isdivider, words, isdone, front_matter, matter_keys, after_matter, MATTER, TOML_MATTER, MATH, CALLOUTS, callout, opens_callout, wikilink, wikitarget, block_id, only_id
 export COMMENT, opens_comment, closes_comment, fence_lang, fence_settings, WIDE_SETTING, WIDE_MARK, wide_above, widened

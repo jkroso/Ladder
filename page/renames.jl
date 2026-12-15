@@ -3,7 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
-@use "../markdown" Kind classify
+@use "../markdown" Kind classify link_text_end link_end
 @use "../blocks/sheet" parts known shown
 @use "../merge" changes combine
 @use "../base" exports...
@@ -66,8 +66,10 @@ named_links(lines) = begin
     (ks[i].kind in (Kind.code, Kind.fence) || !occursin('[', line)) && continue
     chars = collect(line)
     n = length(chars)
+    past = Dict{Int,Int}()   # where the reading goes from the ] of each link's words: past its address
     j = 1
     while j <= n
+      haskey(past, j) && (j = past[j]; continue)
       c, next = chars[j], j < n ? chars[j+1] : '\0'
       if c == '\\' && ispunct(next)
         j += 2
@@ -94,18 +96,18 @@ named_links(lines) = begin
         k = findnext(==(']'), chars, j + 2)
         j = k !== nothing && k > j + 2 && !any(isspace, @view chars[j+2:k-1]) ? k + 1 : j + 1
       elseif c == '['
-        k = find_chars(chars, "](", j + 1, n)
-        m = k == 0 ? 0 : find_chars(chars, ")", k + 2, n)
+        # A Markdown link reads as the page reads it: see `link_end` in markdown.jl. Its address can be
+        # between < and >, like [b](<My Board (old).tsx>), and can have brackets that pair up.
+        k = link_text_end(chars, j, n)
+        m, a, z = k == 0 ? (0, 0, 0) : link_end(chars, k + 1, n)
         if k > j + 1 && m != 0
-          a = k + 2
-          b = something(findnext(x -> x == '#' || isspace(x), chars, a), m) - 1
-          b = min(b, m - 1)
+          b = min(something(findnext(==('#'), chars, a), z + 1) - 1, z)   # the name ends before a heading
           url = String(chars[a:b])
-          (b >= a && !occursin("://", url) && !startswith(url, "mailto:") && !startswith(url, '<')) && push!(found, (i, a - 1, b, url, false))
-          j = m + 1
-        else
-          j += 1
+          (b >= a && !occursin("://", url) && !startswith(url, "mailto:")) && push!(found, (i, a - 1, b, url, false))
+          # The words can hold a picture, like [![plan](plan.png)](plan.md), so they're read too, and then the address is passed
+          past[k] = m + 1
         end
+        j += 1
       else
         j += 1
       end
@@ -160,13 +162,19 @@ wiki_name_for(dir, name, file; keep=()) = begin
   shown(relpath(file, dir))
 end
 
-"The path that a Markdown link written as `url`, in a page in the folder `dir`, gives the file at `file`: from the page's folder, from the top folder, or from the home folder, as `url` is"
-link_path_for(dir, url, file; keep=()) = begin
+"""
+The path that a Markdown link written as `url`, in a page in the folder `dir`,
+gives the file at `file`: from the page's folder, from the top folder, or from
+the home folder, as `url` is. An address between < and > (`angle`) keeps its
+spaces and brackets, and any other has them as their codes, like %20.
+"""
+link_path_for(dir, url, file; keep=(), angle=false) = begin
   out = startswith(url, '/') ? file :
         startswith(url, '~') && inside_path(file, homedir()) ? "~" * file[ncodeunits(homedir())+1:end] :
         relpath(file, dir)
   startswith(url, "./") && !startswith(out, "../") && (out = "./" * out)
-  escaped(spelled_like(unescaped(url), out; keep))
+  path = spelled_like(unescaped(url), out; keep)
+  angle ? replace(path, '<' => "%3C", '>' => "%3E") : escaped(path)
 end
 
 "The file that the Markdown link to `url`, in a page in the folder `dir`, names, as `follow!` finds it, or nothing when it isn't there"
@@ -270,7 +278,9 @@ relink!(e, found, old, new) = begin
     changes = Tuple{Int,Int,Int,String}[]
     for l in t.links
       file = to(l.file)
-      name = l.wiki ? wiki_name_for(dir, l.name, file; keep) : link_path_for(dir, l.name, file; keep)
+      # A link's address that's between < and > stays so
+      angle = !l.wiki && l.from >= 1 && collect(t.lines[l.line])[l.from] == '<'
+      name = l.wiki ? wiki_name_for(dir, l.name, file; keep) : link_path_for(dir, l.name, file; keep, angle)
       name == l.name || push!(changes, (l.line, l.from, l.to, name))
     end
     isempty(changes) && continue

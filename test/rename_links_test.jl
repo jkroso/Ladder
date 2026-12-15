@@ -26,6 +26,18 @@
   @test K.caret_after((1, 4), [(1, 2, 5, "abcdef")]) == (1, 8)
   @test K.caret_after((1, 1), [(1, 2, 5, "abcdef")]) == (1, 1)
   @test K.caret_after((2, 10), [(1, 2, 5, "abcdef")]) == (2, 10)
+  # A link's address can be between < and >, with spaces and brackets, or have brackets that pair up
+  line = "[b](<Board (old).tsx#x>) and [c](Plan_(new).md \"Title\") and [d](<a b.md>)"
+  found = K.named_links([line])
+  @test [n for (_, _, _, n, _) in found] == ["Board (old).tsx", "Plan_(new).md", "a b.md"]
+  @test only(K.with_names([line], [(i, from, to, "N") for (i, from, to, _, _) in found])) == "[b](<N#x>) and [c](N \"Title\") and [d](<N>)"
+  # A picture in a link's words is a link too, and so is the link
+  @test [n for (_, _, _, n, _) in K.named_links(["[![plan](plan.png)](plan.md)"])] == ["plan.md", "plan.png"]
+  # A ] that a ( doesn't follow ends no link
+  @test [n for (_, _, _, n, _) in K.named_links(["[a] and [b](b.md)"])] == ["b.md"]
+  # A new name between < and > keeps its spaces and brackets, and any other has their codes
+  @test K.link_path_for("/p", "Plan.md", "/p/A (b).md") == "A%20%28b%29.md"
+  @test K.link_path_for("/p", "Plan.md", "/p/A (b).md", angle=true) == "A (b).md"
 end
 
 const dir = realpath(mktempdir())
@@ -44,7 +56,7 @@ With folders: [[notes/Ideas]], and [[ideas]] in small letters.
 In code: `[[Ideas]]` stays, and \\[[Ideas]] isn't a link.
 A picture: ![a plan](notes/plan.png) and [[plan.png]].
 Deep: [deep](notes/sub/deep.md) and [[sub/deep]].
-A plan: [[My Plan]] and [plan](My%20Plan.md).
+A plan: [[My Plan]], [plan](My%20Plan.md) and [the plan](<My Plan.md#my-plan>).
 Not a page yet: [[Untitled]].
 
 ```
@@ -171,8 +183,9 @@ end
   rename_to!(joinpath(top, "thinking", "plan.png"), "drawing")
   @test e.buf.lines[7] == "A picture: ![a plan](thinking/drawing.png) and [[drawing.png]]."
   @test said() == "Changed 2 links in 1 page to the new name"
-  rename_to!(joinpath(top, "My Plan.md"), "Our Plan")
-  @test e.buf.lines[9] == "A plan: [[Our Plan]] and [plan](Our%20Plan.md)."
+  # A name with brackets: a link's address between < and > keeps its spaces and brackets
+  rename_to!(joinpath(top, "My Plan.md"), "Our Plan (new)")
+  @test e.buf.lines[9] == "A plan: [[Our Plan (new)]], [plan](Our%20Plan%20%28new%29.md) and [the plan](<Our Plan (new).md#my-plan>)."
 end
 
 @testset "a new name that's only other capitals" begin

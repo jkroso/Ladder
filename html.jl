@@ -16,7 +16,7 @@
 # of the width of each column. ==Words== are marked, as a highlighter marks
 # them, and a comment, like %%note%%, is left out.
 
-@use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget widened
+@use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget widened PICTURE_ADDRESS
 @use "./blocks/math" mathml
 @use "./html_runtime" RawHtml with_html_ctx need! runtime_css runtime_js with_widened
 @use Base64: base64encode
@@ -24,10 +24,11 @@
 "`s` with the characters that mean something in HTML written as their names"
 escape(s::AbstractString) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
 
-# A picture's path can have spaces in it, like ../images/air transport.png, or be between < and >
-const PICTURE = r"!\[([^\]]*)\]\(\s*(?|<([^>\n]+)>|([^)\s\"<](?:[^)\"\n]*[^)\s\"])?))(?:\s+\"[^\"]*\")?\s*\)"
+# A picture's path can have spaces in it, like ../images/air transport.png, brackets that pair up, like
+# plan (old).png, or be between < and >
+const PICTURE = Regex("!\\[([^\\]]*)\\]\\(\\s*" * PICTURE_ADDRESS * "(?:\\s+\"[^\"]*\")?\\s*\\)")
 const NOTE = r"^\[\^([^\]\s]+)\]:\s*"   # the start of the line that holds a footnote's text
-const LINK_END = r"^\s*\]\(\s*<?([^\s<>()]+)>?(?:\s+\"[^\"]*\")?\s*\)"   # what ends a link round a picture: ](https://ci.example.com)
+const LINK_END = r"^\s*\]\(\s*(?|<([^<>\n]+)>|([^\s<>()]+))(?:\s+\"[^\"]*\")?\s*\)"   # what ends a link round a picture: ](https://ci.example.com) or ](<My Plan.md>)
 
 """
 The columns of `text` where a picture's Markdown is only text: inline code, a
@@ -134,7 +135,7 @@ ends with a file's extension, like [[plan.pdf]], is the name of that file.
 """
 href(link) = begin
   target = wikitarget(link)
-  target === nothing && return link
+  target === nothing && return replace(link, ' ' => "%20")   # a space can't be in an address
   name, heading = occursin('#', target) ? split(target, '#', limit=2) : (target, "")
   name = strip(name)
   file = isempty(name) || occursin(r"\.[A-Za-z][A-Za-z0-9]{0,4}$", name) ? name : name * ".md"

@@ -9,7 +9,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
 @use "./files/pictures" natural
 @use "./html" NOTE
-@use "./markdown" Kind Line Span Cell spans tablecells isdivider MATTER TOML_MATTER MATH only_id
+@use "./markdown" Kind Line Span Cell spans tablecells isdivider MATTER TOML_MATTER MATH only_id PICTURE_ADDRESS
 @use "./markdown" COMMENT WIDE_MARK widened
 @use "./blocks/sheet" sheetcells parts shown
 @use "./blocks/spreadsheet" spreadcells
@@ -1035,7 +1035,7 @@ spare(ps::Vector{Piece}) = begin
   out
 end
 
-const PICTURE_LINE = r"^\s*(?:\[\s*)?!\[([^\]]*)\]\(\s*(?|<([^>\n]+)>|([^)\s\"<](?:[^)\"\n]*[^)\s\"])?))(?:\s+\"[^\"]*\")?\s*\)(?:\s*\]\([^)]*\))?\s*$"
+const PICTURE_LINE = Regex("^\\s*(?:\\[\\s*)?!\\[([^\\]]*)\\]\\(\\s*" * PICTURE_ADDRESS * "(?:\\s+\"[^\"]*\")?\\s*\\)(?:\\s*\\]\\((?:<[^<>\\n]*>|[^)]*)\\))?\\s*\$")
 
 """
 True when the caret is in the code block that line `i` is in, and the selection
