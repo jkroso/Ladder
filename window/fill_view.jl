@@ -1097,7 +1097,9 @@ zoom_key!(v::ZoomView, K, w, command) = begin
   if v.what[1] == :node && v.what[2] isa VideoPlayer && unmodified(w)
     # F makes a video fill the screen, and puts it back. The keys of the video are its own here too.
     K == Keys.f && return screen!(v, !v.screen)
-    K in (Keys.space, Keys.left, Keys.right) && return onkey(v.what[2], KeyPress{K}(0, w))
+    K == Keys.space && return onkey(v.what[2], KeyPress{Keys.space}(0, w))
+    K == Keys.left && return onkey(v.what[2], KeyPress{Keys.left}(0, w))
+    K == Keys.right && return onkey(v.what[2], KeyPress{Keys.right}(0, w))
   end
   v.what[1] == :node && return handled
   command == :bigger && return zoom_by!(v, ZOOM_STEP, view_middle(v)...)

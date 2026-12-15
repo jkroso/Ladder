@@ -175,24 +175,38 @@ blocktype(k::Kind) =
 "The kind of block that line `i` is in. The keys that edit the text do different things in different blocks."
 block(b::Buffer, i::Int) = blocktype(kinds(b)[i].kind)
 
+make_block(T, first::Int, last::Int, items::Vector{Item}) =
+  T === Paragraph ? Paragraph(first=first, last=last, items=items) :
+  T === Heading ? Heading(first=first, last=last, items=items) :
+  T === List ? List(first=first, last=last, items=items) :
+  T === Quote ? Quote(first=first, last=last, items=items) :
+  T === CodeBlock ? CodeBlock(first=first, last=last, items=items) :
+  T === Table ? Table(first=first, last=last, items=items) :
+  T === Rule ? Rule(first=first, last=last, items=items) :
+  T === LiveBlock ? LiveBlock(first=first, last=last, items=items) :
+  T === SheetBlock ? SheetBlock(first=first, last=last, items=items) :
+  T(first=first, last=last, items=items)
+
 "The items as the nodes of the document: one for each paragraph, list, table and so on"
 blocks(d::Document, items) = begin
   ks = kinds(editor(d).buf)
-  out, group, T = Any[], Item[], nothing
-  close() = begin
-    isempty(group) && return
-    T === nothing ? append!(out, group) : push!(out, own!(d, T(first=group[1].first, last=group[end].last, items=copy(group))))
-    empty!(group)
-  end
+  out, group = Any[], Item[]
+  T = nothing
   for it in items
     U = blocktype(it)
     # A heading, a rule, a table and a live block each stand alone, and a ``` line that opens a block starts a new one
-    alone = U in (Heading, Rule, LiveBlock, SheetBlock) || it.content isa Grid || (U === CodeBlock && ks[it.first].kind == Kind.fence && ks[it.first].level == 0)
-    (U !== T || alone) && close()
+    alone = U === Heading || U === Rule || U === LiveBlock || U === SheetBlock || it.content isa Grid ||
+            (U === CodeBlock && ks[it.first].kind == Kind.fence && ks[it.first].level == 0)
+    if (U !== T || alone) && !isempty(group)
+      T === nothing ? append!(out, group) : push!(out, own!(d, make_block(T, group[1].first, group[end].last, copy(group))))
+      empty!(group)
+    end
     T = U
     push!(group, it)
   end
-  close()
+  if !isempty(group)
+    T === nothing ? append!(out, group) : push!(out, own!(d, make_block(T, group[1].first, group[end].last, copy(group))))
+  end
   out
 end
 
@@ -327,7 +341,7 @@ page_bottom(e) = numbered(e.buf) ? max(PAGE_BOTTOM, e.scroll.viewport - CODE_END
   (o = page_object(e); o === nothing ? PAGE_BOTTOM : convert(px, something(Base.invokelatest(page_bottom, e, o), PAGE_BOTTOM)))
 
 "The room under the page that `page_view` gives for `o`, or nothing for a page's own room"
-page_bottom(e, o) = nothing
+page_bottom(e, @nospecialize(o)) = nothing
 
 describe(p::Page) = begin
   e = editor(p)

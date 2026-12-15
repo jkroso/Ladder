@@ -56,10 +56,10 @@ shown its own way, or nothing for the room that a page of text has. What the
 page shows is `LIVE_GAP` further down. A kind of folder has a method of this,
 and of `page_margin`, for a page like a table, which wants less room round it.
 """
-page_top(e, o) = nothing
+page_top(e, @nospecialize(o)) = nothing
 
 "How much room the page of `o` has at each side, for a file or a folder that's shown its own way, or nothing for the room that a page of text has"
-page_margin(e, o) = nothing
+page_margin(e, @nospecialize(o)) = nothing
 
 "How much room the page has at each side: the least beside a page's text, or what the kind of the file or folder that shows says"
 page_x(e) = (o = page_object(e); o === nothing ? PAGE_X : convert(px, something(Base.invokelatest(page_margin, e, o), PAGE_X)))
@@ -175,6 +175,16 @@ keep_plain!(kept::Vector{Union{Nothing,PlainLine}}, b::Buffer, i::Int, line::Lin
   end
 end
 
+"True when line `i` is inside an active column or a folded `columns` block header/blank"
+in_col_or_fold(columns, i::Int) = begin
+  columns === nothing && return false
+  columns.now !== nothing && return true
+  for f in columns.folds
+    f[1] <= i <= f[2] && return true
+  end
+  false
+end
+
 """
 Work out what the page shows and how tall each part is, for text that's `width`
 wide. A table can be as wide as `room`. The window's own page has the room at
@@ -215,9 +225,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   parts = 0   # how many lines that show a part of another page
   seen = Dict{String,Int}()   # and how many blocks in each of the languages of `BLOCKS`
   email_file = Eml.isemail(b.path)
-  # The lines of plain text as the frame before laid them out: see `PlainLine`. A page in columns, an email as it
-  # was sent, and a page of emails have lines that are laid out another way.
-  kept = columns === nothing && sent === nothing && !email_file ?
+  # The lines of plain text as the frame before laid them out: see `PlainLine`. Lines inside a column
+  # (or a folded `columns` block) bypass `kept`, while all other lines on a page with columns still use it.
+  kept = sent === nothing && !email_file ?
     get!(() -> Union{Nothing,PlainLine}[], e.flows, (:plain, b.path))::Vector{Union{Nothing,PlainLine}} : nothing
   # A page that has more lines than it had has nothing kept for the new ones
   kept === nothing || length(kept) == length(b.lines) || (had = length(kept); resize!(kept, length(b.lines)); fill!(view(kept, had+1:length(kept)), nothing))
@@ -238,7 +248,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     wide === nothing || (wide = unwiden!(e, items, wide))
     # In a column, the page's text is as wide as the column, and each column starts level with the first
     columns === nothing || (top = column_turn!(columns, e, items, i, top))
-    if kept !== nothing && i > code_until && !(room_at_end && i == length(b.lines))
+    if kept !== nothing && !in_col_or_fold(columns, i) && i > code_until && !(room_at_end && i == length(b.lines))
       was = kept[i]
       if was !== nothing && (was.ver == 0 || was.ver == b.version) &&
          pointer(was.text) == pointer(b.lines[i]) && was.line === ks[i] && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
@@ -426,7 +436,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
       content = flow(e, i)::Flow
       high = tall(content)
       push!(items, Item(i, i, top, high, content))
-      kept === nothing || (room_at_end && i == length(b.lines)) || (i <= code_until ? (kept[i] = nothing) : keep_plain!(kept, b, i, ks[i], content, high))
+      kept === nothing || (room_at_end && i == length(b.lines)) || ((i <= code_until || in_col_or_fold(columns, i)) ? (kept[i] = nothing) : keep_plain!(kept, b, i, ks[i], content, high))
       top += high
       i += 1
     end

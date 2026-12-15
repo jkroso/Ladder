@@ -22,7 +22,7 @@ include("extensions.jl")
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/Font.jl/units" px
-@use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon rect register_image
+@use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon rect register_image TextInput
 @use "github.com/jkroso/UI.jl/Interface/abstract" => UIAbstract
 @use "github.com/jkroso/UI.jl/Interface/fonts" => UIFonts
 @use "github.com/jkroso/UI.jl/Interface/draw" => UIDraw
@@ -90,6 +90,12 @@ include("extensions.jl")
 @use "../code/kate" => KateMod
 @use "../faces" => FacesMod
 @use "../look" => LookMod
+@use "../pasteboard" => PasteboardMod
+@use "../blocks/json_view" => JsonViewMod
+@use "../blocks/day_view" => DayViewMod
+@use "../trace/profile" => TraceProfileMod
+@use "../trace/logs" => TraceLogsMod
+@use "../web/browser" => WebBrowserMod
 @use GeometryBasics: Vec2
 # What the live blocks of the example pages load. A file that's loaded now is
 # in the app. The app can't load a file that it hasn't seen.
@@ -864,10 +870,36 @@ export start
   precompile(Libdl.dlsym, (Ptr{Cvoid}, Symbol))
   precompile(LadderMod.fills_screen, (Window,))
   precompile(UIDraw.emit, (EditorTypeMod.Editor, MouseMove))
+  # Precompile KeyPress/KeyRelease dispatch across every GLFW-mapped key so typing or pressing any shortcut
+  # never JIT-stalls (~35-60ms/key) in Editor or TextInput.
+  for k in unique!(collect(values(MiniFB.keymap)))
+    precompile(KeyPress{k}, (Int, Window))
+    precompile(KeyRelease{k}, (Int, Window))
+    precompile(MiniFB.onkey, (Window, KeyPress{k}))
+    precompile(MiniFB.onkey, (Window, KeyRelease{k}))
+    precompile(UIDraw.on, (EditorTypeMod.Editor, KeyPress{k}))
+    precompile(UIDraw.on, (TextInput, KeyPress{k}))
+  end
   precompile(UIDraw.emit, (EditorTypeMod.Editor, KeyPress{Keys.cmd}))
   precompile(UIDraw.emit, (EditorTypeMod.Editor, KeyRelease{Keys.cmd}))
-  precompile(MiniFB.onkey, (Window, KeyPress{Keys.cmd}))
-  precompile(MiniFB.onkey, (Window, KeyRelease{Keys.cmd}))
+  # Precompile every registered command closure (`COMMANDS`) and built-in `BUTTONS` spec closure
+  for c in values(LadderMod.COMMANDS)
+    try precompile(c.run, (EditorTypeMod.Editor, Window, Bool)) catch end
+  end
+  for spec in values(LadderMod.BUTTONS)
+    spec isa EditorTypeMod.ButtonSpec || continue
+    for fn in (spec.run, spec.tip, spec.off, spec.on, spec.busy)
+      try precompile(fn, (EditorTypeMod.Editor,)) catch end
+    end
+  end
+  # Precompile the non-parametric widget key handlers once (instead of per-key)
+  try
+    precompile(VideoViewMod.video_key!, (VideoViewMod.VideoView, Window, Keys))
+    precompile(ImageViewMod.image_key!, (ImageViewMod.ImageView, Window, Keys))
+    precompile(WebBrowserMod.browser_keydown!, (WebBrowserMod.Browser, Window, Keys, Bool))
+    precompile(WebBrowserMod.browser_keyup!, (WebBrowserMod.Browser, Window, Keys))
+    precompile(TermViewMod.terminal_key!, (TermViewMod.TerminalView, Window, Keys))
+  catch end
   if isdefined(LadderMod, :OutlinePane)
     precompile(UIDraw.emit, (LadderMod.OutlinePane, MouseMove))
     precompile(UIDraw.ishovered, (LadderMod.OutlinePane,))
@@ -1408,11 +1440,29 @@ warm_up_features() = begin
         cad_view.sheet = false; frame(w)
       end
 
-      # 7. PDF viewer
+      # 7. PDF viewer, binary file viewer (HexButton), and private-clipboard cut/copy/paste
       open!(e, pdf_file); frame(w); frame(w)
+      bin_file = joinpath(dir, "sample.bin")
+      write(bin_file, UInt8[0x00, 0x01, 0x02, 0xff, 0xfe, 0x7f, 0x80, 0x41, 0x42, 0x43, 0x00, 0x00])
+      open!(e, bin_file); frame(w); frame(w)
 
-      # 8. Command palette filter, Toasts, and Agent mode (suppress external agent CLI model discovery during build)
+      # 8. Command palette filter, private-board cut/copy/paste, Toasts, and Agent mode (suppress external agent CLI model discovery during build)
       open!(e, md_file); frame(w)
+      if Sys.isapple()
+        was_pb = PasteboardMod.other[]
+        PasteboardMod.other[] = PasteboardMod.private_board()
+        try
+          press(Keys.a, Keys.cmd)
+          press(Keys.c, Keys.cmd)
+          press(Keys.x, Keys.cmd)
+          press(Keys.v, Keys.cmd)
+          press(Keys.z, Keys.cmd)
+          press(Keys.escape)
+        finally
+          PasteboardMod.other[] = was_pb
+          PasteboardMod.release!()
+        end
+      end
       press(Keys.p, Keys.cmd, Keys.shft)
       foreach(c -> ontype(w, Typed(c, w)), "export")
       frame(w); press(Keys.down); press(Keys.escape)
@@ -1510,6 +1560,10 @@ scrub_for_image!() = begin
   scrub_names!(FileBlocksMod, (:DEFINES, :PAGES_RUN))
   scrub_names!(RemotePageMod, (:COPY_ADDRESSES,))
   scrub_names!(LongFileMod, (:pitches,))
+  scrub_names!(JsonViewMod, (:JSON_READ,))
+  scrub_names!(DayViewMod, (:PAGE_HISTORY, :COMMIT_LINES))
+  scrub_names!(TraceProfileMod, (:TRACE_JSON_CACHE, :TRACE_LOAD_CACHE))
+  scrub_names!(TraceLogsMod, (:LOG_INDEX_CACHE,))
   scrub_names!(FolderPageMod, (:OPENERS, :not_pictures, :TRUE_PATHS))
   FolderPageMod.__init__()
   scrub_names!(GitMarksMod, (:GIT_TOPS,))

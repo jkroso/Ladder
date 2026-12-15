@@ -34,7 +34,8 @@ export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Documen
        editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, BUTTONS, CATALOGUE, AgentKind, WebFolder, WebPage,
        PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
        Ties, ties, host!, shown_span, span!, WindowParts, window_parts, WindowModules, window_modules, BarSpace, bar_space,
-       NextFrame, next_frame, one_more_frame!, ShownTheme, theme_shown
+       NextFrame, next_frame, one_more_frame!, ShownTheme, theme_shown,
+       ButtonSpec, button_on, button_busy, button_half
 
 # --- what a window holds ---------------------------------------------------------
 
@@ -850,6 +851,26 @@ while that's on: the button is shaded then, as the sidebar's button is. A
 button whose work takes a while can have `busy=f(e)`: it spins while that's true.
 """
 const BUTTONS = SyncDict{Symbol,Any}()
+
+"Concrete spec for a top-bar button in `BUTTONS`, avoiding per-button NamedTuple closure specializations"
+struct ButtonSpec
+  run::Function
+  tip::Function
+  off::Function
+  strong::Bool
+  on::Function
+  busy::Function
+  half::Union{Bool,Symbol}
+end
+ButtonSpec(; run, tip, off=_ -> false, strong::Bool=false, on=_ -> false, busy=_ -> false, half::Union{Bool,Symbol}=false) =
+  ButtonSpec(run, tip, off, strong, on, busy, half)
+
+button_on(s::ButtonSpec, e) = s.on(e)
+button_on(s, e) = get(s, :on, _ -> false)(e)
+button_busy(s::ButtonSpec, e) = s.busy(e)
+button_busy(s, e) = get(s, :busy, _ -> false)(e)
+button_half(s::ButtonSpec) = s.half
+button_half(s) = get(s, :half, false)
 
 """
 The catalogue that prices a takeoff and makes its quote, when code from the

@@ -2576,6 +2576,8 @@ row that the outline last showed you: see `outline_follows!`.
   tops::Vector{Float64} = Float64[]   # how far down an HTML page each run of its words is, in px
   shown::Int = 0                      # the row that the outline last scrolled to, to show it
   wide::px = 0px                      # cached width of the outline pane for OutlineRow layout
+  scroll_top::px = 0px                # outline scroll offset for virtualizing long outlines
+  scroll_view::px = 0px               # outline viewport height for virtualizing long outlines
 end
 
 "The line of the outline of the window of `e`"
@@ -2805,6 +2807,8 @@ outline_view(o, e) = begin
     r.read = k < l.now
   end
   outline_follows!(o, l, (l.now, l.part) != was)
+  l.scroll_top = o.scroll.offset
+  l.scroll_view = o.scroll.viewport > 0px ? o.scroll.viewport : window_size(e)[2]
   clock = time_left(e)
   face = Face(SANS, "Semibold", 14px, colours.ink, false)
   counts = Row(width(grow=grow), height(16px), Alignment.Center, child_gap=8px,
@@ -2848,8 +2852,26 @@ end
 "True while the window shows the outline at the right. It shows where you are in the page, so the page has no scroll bar then."
 outline_shows(e) = e.right && right_view(e) isa OutlinePane
 
-# The rows, one under the other, with the line drawn over their left
-describe(l::OutlineLine) = Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px), l.rows...)
+# The rows, one under the other, with the line drawn over their left. Long outlines are virtualized
+# to the visible scroll window so 250-function files don't lay out every OutlineRow on every frame.
+describe(l::OutlineLine) = begin
+  n = length(l.rows)
+  if n <= 40 || l.scroll_view <= 0px
+    return Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px), l.rows...)
+  end
+  row_h = num(OUTLINE_ROW)
+  top = max(0.0, num(l.scroll_top) - 6.0)
+  view = num(l.scroll_view)
+  lo = clamp(floor(Int, top / row_h) - 3, 1, n)
+  hi = clamp(ceil(Int, (top + view) / row_h) + 4, lo, n)
+  parts = Any[]
+  lo > 1 && push!(parts, Box(width(grow=grow), height(OUTLINE_ROW * (lo - 1))))
+  for k in lo:hi
+    push!(parts, l.rows[k])
+  end
+  hi < n && push!(parts, Box(width(grow=grow), height(OUTLINE_ROW * (n - hi))))
+  Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px), parts...)
+end
 
 "How far in the line is at the row `r`: a component's row is in the heading over it, so the line doesn't bend to it"
 line_depth(r) = r.level <= 6 ? r.depth : max(0, r.depth - 1)
@@ -2904,11 +2926,45 @@ point_along(ps, far) = begin
   (out, ps[end])
 end
 
+outline_points_fixed(rows, left::Float64, top::Float64, row_h::Float64) = begin
+  line_x = num(OUTLINE_LINE_X)
+  step_x = num(OUTLINE_STEP)
+  x(k) = left + line_x + step_x * line_depth(rows[k])
+  y(k) = top + row_h * (k - 0.5)
+  ps = [(x(1), y(1))]
+  stops = [0.0]
+  far = 0.0
+  for k in 2:length(rows)
+    xa, ya = x(k - 1), y(k - 1)
+    xb, yb = x(k), y(k)
+    if xa != xb
+      h = min(OUTLINE_BEND, yb - ya)
+      y0, y1 = (ya + yb) / 2 - h / 2, (ya + yb) / 2 + h / 2
+      p = (xa, y0)
+      far += hypot(p[1] - ps[end][1], p[2] - ps[end][2]); push!(ps, p)
+      for i in 1:BEND_STEPS
+        t = i / BEND_STEPS
+        s = 1 - t
+        p = (xa + (xb - xa) * (3t^2 - 2t^3), s^3 * y0 + 3s^2 * t * (y0 + h / 2) + 3s * t^2 * (y1 - h / 2) + t^3 * y1)
+        far += hypot(p[1] - ps[end][1], p[2] - ps[end][2]); push!(ps, p)
+      end
+    end
+    p = (xb, yb)
+    far += hypot(p[1] - ps[end][1], p[2] - ps[end][2]); push!(ps, p)
+    push!(stops, far)
+  end
+  p_end = (ps[end][1], ps[end][2] + OUTLINE_LINE_ON)
+  far += hypot(p_end[1] - ps[end][1], p_end[2] - ps[end][2]); push!(ps, p_end)
+  (ps, stops, far)
+end
+
 # The line over the rows' left: its track, the part that you've read, and the dot where you are, with a gap round the dot
 draw(ctx, size, ui::ConcreteRect, l::OutlineLine) = begin
-  n = min(length(l.rows), length(ui.children))
+  n = length(l.rows)
   (n == 0 || l.now == 0) && return nothing
-  ps, stops, far = outline_points(l.rows, ui.children)
+  ps, stops, far = length(ui.children) == n && n <= 40 ?
+    outline_points(l.rows, ui.children) :
+    outline_points_fixed(l.rows, num(ui.left + 8px), num(ui.top + 6px), num(OUTLINE_ROW))
   k = min(l.now, n)
   to = k < n ? stops[k+1] : far
   done, dot = point_along(ps, stops[k] + l.part * (to - stops[k]))

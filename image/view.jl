@@ -2260,10 +2260,11 @@ function ontype(v::ImageView, e::Typed)
   handled
 end
 
-function onkey(v::ImageView, e::KeyPress{K}) where {K}
+onkey(v::ImageView, e::KeyPress{K}) where {K} = image_key!(v, e.window, K)
+
+function image_key!(v::ImageView, w, K::Keys)
   doc = ensure_loaded!(v)
   doc === nothing && return nothing
-  w = e.window
   cmd = _has_cmd(w)
   sh = _has_shift(w)
 

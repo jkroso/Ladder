@@ -462,8 +462,9 @@ While the email has the keyboard, ⌘C copies the words that are selected, and
 the keyboard back to the page, and the page takes the key, so the keys that
 scroll an email still scroll it. Esc only gives the keyboard back.
 """
-onkey(a::SentPage, ev::KeyPress{K}) where K = begin
-  w = ev.window
+onkey(a::SentPage, ev::KeyPress{K}) where K = sent_page_key!(a, ev.window, K)
+
+sent_page_key!(a::SentPage, w, K::Keys) = begin
   (ismouse(K) || K in (Keys.cmd, Keys.ctrl, Keys.opt, Keys.shft, Keys.fn, Keys.capslock)) && return nothing
   cmd = only_held(w, Keys.cmd)
   cmd && K == Keys.c && return (sent_copy!(a); handled)

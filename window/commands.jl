@@ -1265,13 +1265,15 @@ onkey(r::KeyRow, ::KeyPress{Keys.mouse_left}) = begin
 end
 
 # While a row waits, the next key with the keys held with it is the command's new shortcut. esc leaves the command as it was.
-onkey(r::KeyRow, ev::KeyPress{K}) where K = begin
+onkey(r::KeyRow, ev::KeyPress{K}) where K = key_row_press!(r, ev.window, K)
+
+key_row_press!(r::KeyRow, w, K::Keys) = begin
   e = editor(r)
   key_asking(e) == r.name || return nothing
   ismouse(K) && return nothing
   (K in HELD || K == Keys.capslock || K == Keys.fn) && return handled
   K == Keys.escape && return stop_asking_keys!(e)
-  s = Stroke(ev.window.keys & HELD, K)
+  s = Stroke(w.keys & HELD, K)
   # The text gets the keyboard back before the key types its character, like the π of ⌥P, so the character is dropped
   typing_key(K) && !(Keys.cmd in s.held) && !(Keys.ctrl in s.held) && (state_of(e, KeysState).mute = time())
   if typing_key(K) && !(Keys.cmd in s.held) && !(Keys.ctrl in s.held) && !(Keys.opt in s.held)
@@ -1438,7 +1440,7 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
   end
   if e.popup in (:finder, :projects)
     # ⌘1 to ⌘9 close the finder and show a tab, as they do from the new tab that ⌘T opens with the finder over it
-    command !== nothing && Val(command) isa TabCommand && return (e.popup = :none; run!(e, w, command); nothing)
+    command !== nothing && command in TAB_COMMAND_NAMES && return (e.popup = :none; run!(e, w, command); nothing)
     return (finder_key!(e, K); K == Keys.tab ? handled : nothing)
   end
   # The list of names under a sheet's expression takes ↑, ↓, Return, Tab and esc
@@ -1615,6 +1617,7 @@ add_commands!("Files and windows", [
 
 "The commands that show a tab, from ⌘1 to ⌘9"
 const TabCommand = Union{(Val{Symbol(:tab_, n)} for n in 1:9)...}
+const TAB_COMMAND_NAMES = Tuple(Symbol(:tab_, n) for n in 1:9)
 "The palette lists the command that shows a tab only while the window has that tab"
 works_here(e, ::V) where V<:TabCommand = length(tabs(top_editor(e))) >= parse(Int, String(V.parameters[1])[5:end])
 works_here(e, ::Val{:tabs_list}) = !isempty(tabs(top_editor(e)))

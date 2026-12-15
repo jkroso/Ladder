@@ -1361,7 +1361,9 @@ onkey(a::PlanArea, ev::KeyPress{Keys.escape}) = begin
   isempty(v.draft) || return (empty!(v.draft); handled)
   v.tool == :select ? (v.full ? full!(v, false) : nothing) : tool!(v, :select)
 end
-onkey(a::PlanArea, ::KeyPress{K}) where K = begin
+onkey(a::PlanArea, ::KeyPress{K}) where K = plan_area_key!(a, K)
+
+plan_area_key!(a::PlanArea, K::Keys) = begin
   v = a.of
   if K in (Keys.backspace, Keys.delete) && unmodified(window_of(a))
     # While something is being drawn, Delete takes its last corner back

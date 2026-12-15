@@ -14,7 +14,7 @@
 @use Colors: RGBA
 @use Skia
 export text_side, shown_text_file, side_of, MAC_BUTTONS_W, RIGHT_W, RIGHT_WIDEST, SIDE_CARD_GAP, side_round, side_look, cleared, clearing, mac_buttons_room, right_part, right_slid,
-       right_sliding, screen_tick!, RightSlide, toggle_right!, right_on, right_home, right_tick!, outline_side
+       right_sliding, screen_tick!, RightSlide, toggle_right!, right_on, right_home, right_tick!, outline_side, clear_right_view!
 
 # --- the panel at the right ---------------------------------------------------------------
 #
@@ -37,7 +37,12 @@ const SIDE_CARD_GAP = 5px    # between the panel's card and the window's top, ri
   slid::Tuple{Float64,Float64} = (0.0, 0.0)   # how far open the panel was when it last started to slide, from 0 to 1, and when that was
   open::Bool = false                          # whether a panel other than the outline shows, like git's, since its button was clicked
   home::Any = nothing                         # what the panel belonged to in the last frame, like git's panel of a repository: see `right_home`
+  view::Any = nothing                         # cached `right_view(e)` for the current frame
+  view_key::Tuple{String,Symbol,Int,Bool,Bool,Bool,Bool,Bool,UInt} = ("", :none, -1, false, false, false, false, false, UInt(0))
+  view_valid::Bool = false
 end
+
+clear_right_view!(e) = (state_of(e, RightSlide).view_valid = false; nothing)
 
 "When the panel at the right last started to slide in or out, and how far open it was then, from 0 to 1"
 right_slid(e) = state_of(e, RightSlide).slid
@@ -68,8 +73,8 @@ end
 add_command!(toggle_right!, name=:right_panel, title="Show or hide the panel at the right of the page: its outline, or git's panel beside a repository's files")
 
 # The button at the right end of the top bar that shows the panel and hides it
-BUTTONS[:right_panel] = (run=toggle_right!, tip=e -> (right_on(e) ? "Hide " : "Show ") * (agent_shows(e) || outline_side(e) ? "the outline" : side_name(e, side_of(e))),
-                         off=e -> false, strong=false, on=right_on)
+BUTTONS[:right_panel] = ButtonSpec(run=toggle_right!, tip=e -> (right_on(e) ? "Hide " : "Show ") * (agent_shows(e) || outline_side(e) ? "the outline" : side_name(e, side_of(e))),
+                                   off=e -> false, strong=false, on=right_on)
 
 """
 What the panel at the right of the window belongs to, like git's panel of the
@@ -93,7 +98,7 @@ outline. A kind of folder has a method of this to say what it knows of a page
 that it holds, as a repository from GitHub shows what GitHub says of it beside
 its Readme. Such a panel shows as soon as the page does, and its button hides it.
 """
-text_side(e, d, o) = nothing
+text_side(e, @nospecialize(d), @nospecialize(o)) = nothing
 
 "What shows in the panel at the right beside the page of text that shows, or nothing: see `text_side(e, d, o)`. None shows in agent mode."
 text_side(e) = begin
@@ -192,13 +197,22 @@ page has the room. Slides have none, and nor has a part of another page or an
 agent's reply, which is in a window's page.
 """
 right_view(e) = begin
-  (filled(e) || as_app(e) || nofile(e) || slideshow(e) !== nothing || hosted(e) !== nothing) && return nothing
+  f, app, nf, ss, h = filled(e), as_app(e), nofile(e), slideshow(e) !== nothing, hosted(e) !== nothing
+  (f || app || nf || ss || h) && return nothing
+  s = state_of(e, RightSlide)
+  b = e.buf
+  key = (b.path, b.view, b.version, agent_shows(e), f, app, ss, h, Base.get_world_counter())
+  s.view_valid && s.view_key == key && return s.view
   o = page_object(e)
   own = agent_shows(e) || o === nothing ? nothing : in_latest(page_side, e, o)
-  own === nothing || return own
-  side = text_side(e)
-  side === nothing || return side
-  page_outline(e) === nothing ? nothing : node!(OutlinePane, e, :outline_pane)
+  res = if own !== nothing
+    own
+  else
+    side = text_side(e)
+    side !== nothing ? side : (page_outline(e) === nothing ? nothing : node!(OutlinePane, e, :outline_pane))
+  end
+  s.view, s.view_key, s.view_valid = res, key, true
+  res
 end
 
 """

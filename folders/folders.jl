@@ -788,7 +788,18 @@ sizes(root::AbstractString) = begin
 end
 
 "The folder that was asked for that `path`, a folder in the folder of `t` at any depth, is in"
-top_of(t::Times, path::AbstractString) = joinpath(t.root, first(splitpath(relpath(path, t.root))))
+top_of(t::Times, path::AbstractString) = begin
+  root = t.root
+  if startswith(path, root)
+    n = ncodeunits(root)
+    if ncodeunits(path) > n && (root == "/" || codeunit(path, n + 1) == UInt8('/'))
+      start = root == "/" ? 2 : n + 2
+      slash = findnext('/', path, start)
+      return slash === nothing ? String(path) : String(SubString(path, 1, prevind(path, slash)))
+    end
+  end
+  joinpath(root, first(splitpath(relpath(path, root))))
+end
 
 "Keep the bytes of the files right in the folder `dir`, and add the difference to the size of the folder that it's in. The caller holds `t`'s lock."
 set_bytes!(t::Times, dir::AbstractString, bytes::Integer) = begin

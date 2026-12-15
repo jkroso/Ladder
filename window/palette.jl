@@ -527,7 +527,7 @@ True when the command called `name` has something to work on in the window of
 of this when it has a use only on some pages, as Bold has on a page of
 Markdown. The palette leaves out a command that has none.
 """
-works_here(e, ::Val) = true
+works_here(e, @nospecialize(::Val)) = true
 works_here(e, ::Union{Val{:bold},Val{:italic},Val{:export},Val{:slides},Val{:insert}}) = e.buf.view == :markdown
 # A SolidCraft design's drawing prints as well as a page
 works_here(e, ::Val{:print}) = e.buf.view == :markdown || shows_drawing(e)
@@ -1252,7 +1252,7 @@ has something, with no press of Run. A command that changes a file, or that
 starts something that takes a while, like Rename or Ask Agent, waits for
 Run. A command that takes nothing runs at once anyway.
 """
-runs_at_once(::Val) = false
+runs_at_once(@nospecialize(::Val)) = false
 runs_at_once(::Union{Val{:go_to},Val{:theme},Val{:text_size},Val{:key_bindings},Val{:spelling},Val{:autosave},Val{:peeks},Val{:insert},Val{:rename_in_code},Val{:show_code},Val{:find_uses}}) = true
 
 """
@@ -1269,7 +1269,7 @@ run_when_ready!(e, p::CommandPalette) = begin
 end
 
 "The number that ↑ and ↓ count from in chip `k` of the command `name` while the chip has nothing: 0, or for Text Size the size that the text is now"
-counts_from(e, ::Val, k) = 0
+counts_from(e, @nospecialize(::Val), k) = 0
 counts_from(e, ::Val{:text_size}, k) = text_size(e)
 
 """
@@ -1278,7 +1278,7 @@ has nothing: nothing, which is the first row, or for Theme the colours that the
 page has now. So the row that's chosen is the one that the window shows, and
 ↑ and ↓ go from there.
 """
-listed_from(e, ::Val, k) = nothing
+listed_from(e, @nospecialize(::Val), k) = nothing
 listed_from(e, ::Val{:theme}, k) = Colours(theme_shown(e))
 
 "Go on from the chip that the keyboard is in to the next one, or to the Run button after the last. A command that runs at once runs when its last chip has something."
@@ -1297,7 +1297,7 @@ that the command `name` changes it, for a command that shows each row of its
 list in the window as the arrows reach it. `put_look!` puts that look back.
 It's nothing for a command that doesn't show its rows so.
 """
-look_of(e, ::Val) = nothing
+look_of(e, @nospecialize(::Val)) = nothing
 look_of(e, ::Val{:theme}) = theme_shown(e)
 look_of(e, ::Val{:text_size}) = e.zoom
 # The colours that the arrows reach show in this window only, and change no setting and no folder's page until Return
@@ -1306,7 +1306,7 @@ put_look!(e, ::Val{:text_size}, was) = (e.zoom = was; rewrap!(e))
 look!(e, ::Val{:theme}, f, args...) = (i = findlast(a -> a isa Colours, args); i === nothing || (state_of(e, ShownTheme).preview = args[i].name); e)
 
 "Show in the window what the command `name` does with `args`, for a row that the arrows reached: see `look_of`. Most commands just run."
-look!(e, ::Val, f, args...) = Base.invokelatest(f, args...)
+look!(e, @nospecialize(::Val), f, args...) = Base.invokelatest(f, args...)
 
 "What the command's function takes: what's said for each chip, and the editor or the window where it takes them"
 palette_args(e, w, sig, said) = (said = copy(said); Any[a.from === nothing ? popfirst!(said) : a.from === :editor ? e : a.from === :window ? w : a.from for a in sig if !a.keyword])
@@ -1640,7 +1640,7 @@ end
 True when the words that the command `name` asks for are what it's for. Their
 chip is wide before anything is typed in it.
 """
-wide_words(::Val) = false
+wide_words(@nospecialize(::Val)) = false
 
 const OMNI_WORDS_LEAST, OMNI_WORDS_MOST = 240.0, 560.0   # how wide the chip of such words is, when the bar has room
 

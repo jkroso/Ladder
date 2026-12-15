@@ -656,8 +656,9 @@ desktop_step!(v::AbstractDesktop, dx, dy) = begin
   nothing
 end
 
-onkey(v::AbstractDesktop, ev::KeyPress{K}) where K = begin
-  w = ev.window
+onkey(v::AbstractDesktop, ev::KeyPress{K}) where K = desktop_key!(v, ev.window, K)
+
+desktop_key!(v::AbstractDesktop, w, K::Keys) = begin
   e = editor(v)
   cmd, none = only_held(w, Keys.cmd), unmodified(w)
   names = sort!(collect(v.chosen))
@@ -954,7 +955,7 @@ favourite_bar(e) = begin
   (b,)
 end
 BAR_PARTS[:favourite] = favourite_bar
-BUTTONS[:favourite] = (
+BUTTONS[:favourite] = ButtonSpec(
   run=e -> is_favourite(e) ? remove_from_favourites!(e) : add_to_favourites!(e),
   tip=e -> is_favourite(e) ? "A favourite site. Click to take it off the browser folder's desktop" :
                              "Click to put this page on the browser folder's desktop of favourite sites",

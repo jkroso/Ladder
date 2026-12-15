@@ -3476,13 +3476,14 @@ end
 
 # --- keyboard shortcuts --------------------------------------------------------------
 
-onkey(v::VideoView, ev::KeyPress{K}) where K = begin
+onkey(v::VideoView, ev::KeyPress{K}) where K = video_key!(v, ev.window, K)
+
+video_key!(v::VideoView, w, K::Keys) = begin
   # Ignore pure modifier presses & mouse buttons
   K in (Keys.cmd, Keys.shft, Keys.opt, Keys.ctrl, Keys.capslock, Keys.fn,
         Keys.mouse_left, Keys.mouse_right, Keys.mouse_middle,
         Keys.mouse_back, Keys.mouse_forward) && return nothing
 
-  w = ev.window
   doc = load!(v)
   cmd = (Sys.isapple() ? Keys.cmd : Keys.ctrl) in w.keys
   shft = Keys.shft in w.keys

@@ -1067,9 +1067,10 @@ scroll_key!(v::TerminalView, name) = begin
   true
 end
 
-onkey(v::TerminalView, ev::KeyPress{K}) where K = begin
+onkey(v::TerminalView, ev::KeyPress{K}) where K = terminal_key!(v, ev.window, K)
+
+terminal_key!(v::TerminalView, w, K::Keys) = begin
   v.shown && return nothing
-  w = ev.window
   # The right button has no menu here, and the other buttons are the app's
   K == Keys.mouse_right && return handled
   K in (Keys.mouse_middle, Keys.mouse_back, Keys.mouse_forward) && return nothing

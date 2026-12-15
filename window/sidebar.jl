@@ -243,9 +243,9 @@ that showed, in its tab: see `in_tab!`.
 """
 choose!(e, item) = begin
   l = item.firstchild
-  o = object(e, l.path)
-  o isa AbstractDirectory && return (in_tab!(() -> open!(e, o), e); chose!(e); nothing)
-  l.path == e.buf.path || in_tab!(() -> o === nothing ? open!(e, l.path) : open!(e, o), e)
+  o = Ref{Any}(object(e, l.path))
+  o[] isa AbstractDirectory && return (in_tab!(() -> open!(e, o[]), e); chose!(e); nothing)
+  l.path == e.buf.path || in_tab!(() -> o[] === nothing ? open!(e, l.path) : open!(e, o[]), e)
   focus(e)
   chose!(e)
   nothing

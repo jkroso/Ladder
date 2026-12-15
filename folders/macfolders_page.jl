@@ -376,8 +376,9 @@ onkey(v::FileList, ev::KeyPress{Keys.mouse_right}) = begin
   handled
 end
 
-onkey(v::FileList, ev::KeyPress{K}) where K = begin
-  w = ev.window
+onkey(v::FileList, ev::KeyPress{K}) where K = filelist_key!(v, ev.window, K)
+
+filelist_key!(v::FileList, w, K::Keys) = begin
   cmd, shift, none = only_held(w, Keys.cmd), only_held(w, Keys.shft), unmodified(w)
   names = filelist_chosen(v)
   if (K == Keys.down && cmd) || (K == Keys.enter && none)
@@ -884,8 +885,9 @@ tiles_step!(v::TilesView, by, more=false) = begin
   nothing
 end
 
-onkey(v::TilesView, ev::KeyPress{K}) where K = begin
-  w = ev.window
+onkey(v::TilesView, ev::KeyPress{K}) where K = tiles_key!(v, ev.window, K)
+
+tiles_key!(v::TilesView, w, K::Keys) = begin
   cmd, shift, none = only_held(w, Keys.cmd), only_held(w, Keys.shft), unmodified(w)
   names = tiles_chosen(v)
   cols = max(1, floor(Int, (max(num(editor(v).width), TILE_SIDE) + TILE_GAP) / (TILE_SIDE + TILE_GAP)))

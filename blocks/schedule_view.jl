@@ -830,7 +830,9 @@ onkey(a::ChartArea, ev::KeyPress{Keys.escape}) = begin
   v.picked === nothing || return (v.picked = nothing; handled)
   v.full ? full!(v, false) : nothing
 end
-onkey(a::ChartArea, ::KeyPress{K}) where K = begin
+onkey(a::ChartArea, ::KeyPress{K}) where K = chart_area_key!(a, K)
+
+chart_area_key!(a::ChartArea, K::Keys) = begin
   v = a.of
   if K in (Keys.backspace, Keys.delete) && unmodified(window_of(a))
     # Delete takes away the link that's selected

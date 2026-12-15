@@ -192,8 +192,9 @@ onkey(h::EmailHead, ::KeyPress{Keys.mouse_left}) = (focus(h); handled)
 onkey(h::EmailHead, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (editor(h).buf.fixed ? nothing : edit_matter!(h, isempty(h.rows) ? 1 : first(h.rows)[1])) : nothing
 # A key that isn't held with ⌘ or ⌃, like Space or ↓, gives the keyboard back to the page, and the page takes the key.
 # So the keys that scroll an email still scroll it. A shortcut like ⌘E goes on to the window with the top keeping the keyboard.
-onkey(h::EmailHead, ev::KeyPress{K}) where K = begin
-  w = ev.window
+onkey(h::EmailHead, ev::KeyPress{K}) where K = email_head_key!(h, ev.window, K)
+
+email_head_key!(h::EmailHead, w, K::Keys) = begin
   (K in (Keys.cmd, Keys.ctrl, Keys.opt, Keys.shft, Keys.fn, Keys.capslock, Keys.escape) || Keys.cmd in w.keys || Keys.ctrl in w.keys) && return nothing
   focus(editor(h))
   nothing

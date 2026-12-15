@@ -98,6 +98,7 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
   cut_from::Union{Nothing,Tuple{Float64,Float64}} = nothing   # the cutout's top, from the top of the list, and its height, where it began to slide, or nothing while it doesn't slide
   cut_at::Float64 = 0.0                             # when it began to slide
   cut_gone::Float64 = 1.0                           # how far it has slid in this frame, from 0 to 1
+  replaced::Vector{String} = String[]               # recent non-folder pages replaced in-tab, oldest first: see `remember_replaced!`
   cut_was::Union{Nothing,Tuple{Float64,Float64}} = nothing    # its top and its height, as `cut_from`, where it was drawn last, or nothing when it wasn't
   left_files::String = ""                           # the file of the tab that the folder's files slide shut under, as they slide open under the tab that shows
   left_tall::Float64 = 0.0                          # how tall they were there
@@ -177,16 +178,23 @@ add_tab!(e) = begin
   has_tab(e, path) && return into_agent_tab!(e, path)
   if issettings(path)
     i = findfirst(t -> issettings(tab_path(t)), tabs(e))
-    i === nothing || return (tabs(e)[i].path = tab_target(path); e)
+    if i !== nothing
+      old = tab_path(tabs(e)[i])
+      tabs(e)[i].path = tab_target(path)
+      old != path && remember_replaced!(e, old)
+      return e
+    end
   end
   s = state_of(e, InTab)
   i = isempty(s.into) || path == s.into ? nothing : findfirst(t -> tab_path(t) == s.into, tabs(e))
   # A step back or forward only undoes or does again a change of page in the tab
   i !== nothing && s.step && get(s.came, s.into, "") != path && get(s.came, path, "") != s.into && (i = nothing)
   if i !== nothing && tabbable(path)
+    old = tab_path(tabs(e)[i])
     tabs(e)[i].path = tab_target(path)
     s.step || (s.came[path] = s.into)
     s.into = path   # a page that it opens in turn, as a blog's folder opens its Readme, takes the same tab
+    old != path && remember_replaced!(e, old)
     return e
   end
   if tabbable(path)
@@ -215,10 +223,12 @@ into_agent_tab!(e, path) = begin
   (isempty(s.into) || s.step || path == s.into) && return e
   from, own = tab_at(e, s.into), tab_at(e, path)
   (from === nothing || own === nothing || !from.agent_mode || has_agent(own)) && return e
+  old = tab_path(from)
   filter!(t -> t !== own, tabs(e))
   from.path = tab_target(path)
   s.came[path] = s.into
   s.into = path   # a page that it opens in turn takes the same tab
+  old != path && remember_replaced!(e, old)
   e
 end
 
@@ -256,9 +266,24 @@ close_html_node!(p) = begin
   nothing
 end
 
+const KEPT_REPLACED = 4
+
+"Keep up to `KEPT_REPLACED` recently replaced non-folder pages so ⌘⌥← stays instant, evicting older ones"
+remember_replaced!(e, path) = begin
+  (isempty(path) || path == e.buf.path || has_tab(e, path) || isdir(path)) && return nothing
+  kept = state_of(e, TabsState).replaced
+  filter!(!=(path), kept)
+  push!(kept, path)
+  while length(kept) > KEPT_REPLACED
+    evict_closed!(e, popfirst!(kept))
+  end
+  nothing
+end
+
 "Drop unmodified buffers, cached layouts, and per-file viewer nodes for a closed tab `path`"
 evict_closed!(e, path) = begin
   (isempty(path) || path == e.buf.path || has_tab(e, path)) && return nothing
+  filter!(!=(path), state_of(e, TabsState).replaced)
   bring_back!(e, path)
   end_left!(e, path)
   b = get(e.buffers, path, nothing)
@@ -269,12 +294,21 @@ evict_closed!(e, path) = begin
   evict_blocks!(e, path)
   for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:outcomes, path),
             (:inline_seen, path), (:sum_values, path), (:folder_page, path), (:folder_table, path),
-            (:video_page, path), (:sound, path), (:read, path), (:carried_sums, path))
+            (:video_page, path), (:sound, path), (:transcribe, path), (:read, path), (:outline, path),
+            (:carried_sums, path), (:repo, path), (:git_panel, path), (:commit, path),
+            (:notes, path), (:linked_from, path), (:d2_file, path), (:typst_file, path),
+            (:typeset_fill, path), (:table_side, path), (:diagram_tab, path), (:media_rows, path),
+            (:inline_given_hash, path), (:inline_given_injected, path))
     delete!(e.nodes, k)
   end
   for k in collect(keys(e.nodes))
-    k isa Tuple && length(k) >= 2 && k[2] == path &&
-      k[1] in (:live, :part, :inline, :amount, :video, :html_lines, :julia) && delete!(e.nodes, k)
+    if k isa Tuple && length(k) >= 2 && k[2] == path &&
+       (k[1] in (:live, :part, :inline, :amount, :html_lines, :julia, :sheet_run, :table_tab, :db_diagram, :file_table) ||
+        (k[1] === :video && length(k) > 2))
+      delete!(e.nodes, k)
+    elseif k isa Tuple && length(k) == 2 && k[1] === :replaced && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] == path
+      delete!(e.nodes, k)
+    end
   end
   for k in collect(keys(e.flows))
     if k isa Tuple && ((length(k) >= 2 && k[2] == path) || (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] == path))
@@ -1583,9 +1617,10 @@ describe(d::TabsDrop) = begin
 end
 
 # The list takes the keys that go from row to row before the page does. Esc closes it, as it closes any popup.
-onkey(d::TabsDrop, ev::KeyPress{K}) where K = begin
+onkey(d::TabsDrop, ev::KeyPress{K}) where K = tabs_drop_key!(d, ev.window, K)
+
+tabs_drop_key!(d::TabsDrop, w, K::Keys) = begin
   e = editor(d)
-  w = ev.window
   K in (Keys.shft, Keys.opt, Keys.cmd, Keys.ctrl, Keys.mouse_left, Keys.mouse_right, Keys.mouse_middle, Keys.escape) && return nothing
   held = held_keys(w)
   tab_mod = Sys.isapple() ? Keys.opt : Keys.ctrl

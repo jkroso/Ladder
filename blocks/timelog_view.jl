@@ -721,8 +721,10 @@ onkey(f::TimeField, ev::KeyPress{Keys.tab}) = begin
   handled
 end
 # Backspace empties the part, and in minutes that are empty it goes back to the hours
-onkey(f::TimeField, ev::KeyPress{K}) where K = begin
-  unmodified(ev) || return nothing
+onkey(f::TimeField, ev::KeyPress{K}) where K = time_field_key!(f, ev.window, K)
+
+time_field_key!(f::TimeField, w, K::Keys) = begin
+  unmodified(w) || return nothing
   if K in (Keys.backspace, Keys.delete)
     if !isempty(f.at == :hour ? f.hour : f.minute)
       f.at == :hour ? (f.hour = "") : (f.minute = "")

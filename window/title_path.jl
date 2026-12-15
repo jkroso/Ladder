@@ -1544,8 +1544,9 @@ onkey(s::TitleSearch, ev::KeyPress{Keys.tab}) = unmodified(ev) ? open_search_men
 onkey(s::TitleSearch, ev::KeyPress{Keys.backspace}) =
   unmodified(ev) && isempty(search_field(s).text) && !isempty(s.wants) ? (pop!(s.wants); handled) : nothing
 # The key that finds, like ⌘F, selects the words in the field. The page never sees it, since the search has no parent there.
-onkey(s::TitleSearch, ev::KeyPress{K}) where K =
-  get(keys_now(s.of).commands, (Stroke(ev.window.keys & HELD, K),), nothing) == :find ? (find!(s.of, ev.window); handled) : nothing
+onkey(s::TitleSearch, ev::KeyPress{K}) where K = title_search_key!(s, ev.window, K)
+title_search_key!(s::TitleSearch, w, K::Keys) =
+  get(keys_now(s.of).commands, (Stroke(w.keys & HELD, K),), nothing) == :find ? (find!(s.of, w); handled) : nothing
 
 # --- the list of kinds under the search's Kinds button ---
 

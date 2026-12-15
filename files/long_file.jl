@@ -398,7 +398,9 @@ file_key!(e, K, w, command) = begin
   (p === nothing || !unmodified(w)) && return nothing
   # F makes the video fill the screen. Space plays and stops it, and ← and → go back and on in it.
   K == Keys.f && return screen_video!(e, p)
-  K in (Keys.space, Keys.left, Keys.right) ? onkey(p, KeyPress{K}(0, w)) : nothing
+  K == Keys.space ? onkey(p, KeyPress{Keys.space}(0, w)) :
+  K == Keys.left ? onkey(p, KeyPress{Keys.left}(0, w)) :
+  K == Keys.right ? onkey(p, KeyPress{Keys.right}(0, w)) : nothing
 end
 
 "The picture kept under `key`, `wide` across, and no wider than the page's text"

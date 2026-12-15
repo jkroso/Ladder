@@ -1257,11 +1257,12 @@ onkey(a::SketchArea, ev::KeyPress{Keys.mouse_right}) = begin
   sketch_context_menu!(v, w)
 end
 
-onkey(a::SketchArea, ev::KeyPress{K}) where K = begin
+onkey(a::SketchArea, ev::KeyPress{K}) where K = sketch_area_key!(a, ev.window, K)
+
+sketch_area_key!(a::SketchArea, w, K::Keys) = begin
   v = a.of
-  w = ev.window
-  K in (Keys.backspace, Keys.delete) && unmodified(ev) && return !isempty(selected_indices(v)) ? act!(v, :delete, w) : handled
-  if only_held(ev, Keys.cmd)
+  K in (Keys.backspace, Keys.delete) && unmodified(w) && return !isempty(selected_indices(v)) ? act!(v, :delete, w) : handled
+  if only_held(w, Keys.cmd)
     K == Keys.a && return select_all_sketch!(v)
     K == Keys.c && return copy_sketch!(v)
     K == Keys.x && return copy_sketch!(v; cut=true)

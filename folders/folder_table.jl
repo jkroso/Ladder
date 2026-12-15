@@ -174,20 +174,28 @@ folder_items!(e, t::FolderTable) = begin
   stats = whole ? [(p, try lstat(p) catch; nothing end) for p in out] : []
   out_folders = [p for (p, st) in stats if st !== nothing && isdir(st)]
   # When anything in each folder last changed, for the folders that have been read
-  deep = Folders.newest(t.path, [[p for (p, o) in zip(paths, found) if o isa AbstractDirectory]; out_folders])
+  dir_paths = String[paths[i] for i in eachindex(paths) if found[i] isa AbstractDirectory]
+  append!(dir_paths, out_folders)
+  deep = Folders.newest(t.path, dir_paths)
   # How big each folder is, for the folders that have been read to the end
   bytes = Folders.sizes(t.path)
   length(t.kindof) > 10_000 && empty!(t.kindof)
   items = FolderItem[]
   sizehint!(items, length(paths))
-  for (path, o) in zip(paths, found)
+  for i in eachindex(paths)
+    path = paths[i]
+    o = found[i]
     folder = o isa AbstractDirectory
     # macOS can refuse to say, as it does for the Trash before Ladder has Full Disk Access
     st = try stat(path) catch; nothing end
     own = st === nothing ? 0.0 : st.mtime
-    push!(items, FolderItem(path=path, object=o, folder=folder, kind=get!(() -> MacFiles.finder_kind(path), t.kindof, path),
-                            size=folder ? get(bytes, path, 0) : st === nothing ? 0 : Int(st.size), sized=!folder || haskey(bytes, path),
-                            when=folder ? max(own, get(deep, path, 0.0)) : own, known=!folder || haskey(deep, path)))
+    kind = get!(() -> MacFiles.finder_kind(path), t.kindof, path)
+    sz = folder ? get(bytes, path, 0) : st === nothing ? 0 : Int(st.size)
+    sized = !folder || haskey(bytes, path)
+    when = folder ? max(own, get(deep, path, 0.0)) : own
+    known_t = !folder || haskey(deep, path)
+    push!(items, invoke(FolderItem, Tuple{String,Any,Bool,String,Int,Bool,Float64,Bool},
+                        path, o, folder, kind, sz, sized, when, known_t))
   end
   t.items = items
   # A row whose file has gone is no longer chosen
@@ -816,8 +824,9 @@ move_into!(t::FolderTable, paths, into) = begin
   nothing
 end
 
-onkey(t::FolderTable, ev::KeyPress{K}) where K = begin
-  w = ev.window
+onkey(t::FolderTable, ev::KeyPress{K}) where K = folder_table_key!(t, ev.window, K)
+
+folder_table_key!(t::FolderTable, w, K::Keys) = begin
   e = editor(t)
   # A key that the field of a search has no use for, like ↓ or Return, is for the rows that it found
   t.search !== nothing && w.focus === t.search && return search_key!(t, w, K)

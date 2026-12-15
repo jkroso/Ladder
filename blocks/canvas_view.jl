@@ -1721,33 +1721,35 @@ onpinch(a::CanvasArea, ev::Pinch) = zoom_board!(a.of, ev.scale, num(ev.window.mo
 # In the page the page's text takes that Esc, and gets the keyboard back. Delete takes away what's selected. Tab
 # and ⇧Return add a note joined to the card that's selected. Return types in the note or the text that's selected,
 # or opens a card of a page.
-onkey(a::CanvasArea, ev::KeyPress{K}) where K = begin
-  v, w = a.of, ev.window
+onkey(a::CanvasArea, ev::KeyPress{K}) where K = canvas_area_key!(a, ev.window, K)
+
+canvas_area_key!(a::CanvasArea, w, K::Keys) = begin
+  v = a.of
   ro = readonly(editor(v).buf)
   p = v.picked
-  if K == Keys.escape && unmodified(ev)
+  if K == Keys.escape && unmodified(w)
     isempty(canvas_selected(v)) || return (clear_canvas_selection!(v); handled)
     v.tool == :select || return (v.tool = :select; handled)
     return v.full ? full!(v, false) : nothing
-  elseif K in (Keys.backspace, Keys.delete) && unmodified(ev)
+  elseif K in (Keys.backspace, Keys.delete) && unmodified(w)
     return ro ? handled : delete_picked!(v)
-  elseif K == Keys.tab && unmodified(ev)
+  elseif K == Keys.tab && unmodified(w)
     return p isa Canvases.Card && !ro ? add_after!(v, :child) : handled
-  elseif K == Keys.enter && only_held(ev, Keys.shft)
+  elseif K == Keys.enter && only_held(w, Keys.shft)
     return p isa Canvases.Card && !ro ? add_after!(v, :sibling) : handled
-  elseif K == Keys.enter && unmodified(ev)
+  elseif K == Keys.enter && unmodified(w)
     p isa Canvases.Card || return handled
     Canvases.wordy(p) && !ro && return start_typing!(v, p)
     return p.kind in (:page, :link) ? open_card!(v, p) : handled
-  elseif K == Keys.a && only_held(ev, Keys.cmd)
+  elseif K == Keys.a && only_held(w, Keys.cmd)
     return select_all_canvas!(v)
-  elseif K == Keys.c && only_held(ev, Keys.cmd)
+  elseif K == Keys.c && only_held(w, Keys.cmd)
     return copy_canvas!(v)
-  elseif K == Keys.x && only_held(ev, Keys.cmd)
+  elseif K == Keys.x && only_held(w, Keys.cmd)
     return copy_canvas!(v; cut=true)
-  elseif K == Keys.d && only_held(ev, Keys.cmd)
+  elseif K == Keys.d && only_held(w, Keys.cmd)
     return ro ? handled : duplicate_canvas!(v)
-  elseif K == Keys.v && only_held(ev, Keys.cmd)
+  elseif K == Keys.v && only_held(w, Keys.cmd)
     return ro ? handled : paste_canvas!(v, w)
   elseif (command = command_of(editor(v), w, K)) in (:undo, :redo)
     return undo_canvas!(v, command)
@@ -1758,19 +1760,21 @@ end
 # While words are typed, the text field takes the keys that it knows. The rest come here. Return starts a new
 # line, and Esc ends the typing. Tab and ⇧Return add a note joined to the one that's typed in. Up and Down move
 # the caret a line. ⌘Z ends the typing and takes back the last change.
-onkey(v::CanvasView, ev::KeyPress{K}) where K = begin
+onkey(v::CanvasView, ev::KeyPress{K}) where K = canvas_view_key!(v, ev.window, K)
+
+canvas_view_key!(v::CanvasView, w, K::Keys) = begin
   v.typing === nothing && return nothing
   if K == Keys.enter
-    unmodified(ev) && return type_newline!(v)
-    only_held(ev, Keys.shft) && return add_after!(v, :sibling)
-  elseif K == Keys.tab && unmodified(ev)
+    unmodified(w) && return type_newline!(v)
+    only_held(w, Keys.shft) && return add_after!(v, :sibling)
+  elseif K == Keys.tab && unmodified(w)
     return add_after!(v, :child)
-  elseif K == Keys.escape && unmodified(ev)
+  elseif K == Keys.escape && unmodified(w)
     finish_typing!(v)
     return handled
-  elseif K in (Keys.up, Keys.down) && (unmodified(ev) || only_held(ev, Keys.shft))
-    return caret_up_down!(v, K == Keys.down, only_held(ev, Keys.shft))
-  elseif (command = command_of(editor(v), ev.window, K)) in (:undo, :redo)
+  elseif K in (Keys.up, Keys.down) && (unmodified(w) || only_held(w, Keys.shft))
+    return caret_up_down!(v, K == Keys.down, only_held(w, Keys.shft))
+  elseif (command = command_of(editor(v), w, K)) in (:undo, :redo)
     finish_typing!(v)
     return undo_canvas!(v, command)
   end

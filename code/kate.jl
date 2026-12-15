@@ -337,6 +337,8 @@ load_language!(lang::String) = begin
   # Put each IncludeRules' rules in its place
   flat(id, seen) = begin
     haskey(FLAT_DONE, id) && return FLAT_DONE[id]
+    # Already flattened in an earlier batch (`RAW_RULES[id]` was freed after flattening)
+    !haskey(RAW_RULES, id) && 1 <= id <= length(CONTEXTS) && return CONTEXTS[id].rules
     id in seen && return Rule[]
     push!(seen, id)
     out = Rule[]
@@ -350,6 +352,11 @@ load_language!(lang::String) = begin
     # A context keeps the groups of the match that opened it when a rule of it uses them, marked or not
     CONTEXTS[id].dynamic |= any(r -> r.dynamic, CONTEXTS[id].rules)
   end
+  # Free unflattened raw rules and temporary flattening cache now that `CONTEXTS[id].rules` holds the result
+  for id in batch_ids
+    delete!(RAW_RULES, id)
+  end
+  empty!(FLAT_DONE)
   union!(LOADED_LANGS, batch_langs)
   nothing
 end

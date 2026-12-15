@@ -1768,12 +1768,12 @@ message_by(e) = e.own ? ", with a message that you write" :
 
 # A click commits the file with a message that the agent of the conversation beside the page writes, or else the
 # agent that Settings chose, or that you write when the setting says so. While ticked changes are chosen, it commits only those.
-BUTTONS[:commit] = (run=e -> commit_scope!(e, choosing(e) ? :part : :file), off=e -> choosing(e) && isempty(ticked(e)), strong=false,
-                    busy=e -> state_of(e, CommitState).writing !== nothing,
-                    tip=e -> (w = state_of(e, CommitState).writing) !== nothing ? "$(w.who) is writing the commit message…" :
-                             (!choosing(e) ? "Commit $(basename(e.buf.path))" :
-                              (n = length(ticked(e)); n == 0 ? "Tick the changes to commit" : n == 1 ? "Commit the ticked change" : "Commit the $n ticked changes")) *
-                             (choosing(e) && isempty(ticked(e)) ? "" : message_by(e)))
+BUTTONS[:commit] = ButtonSpec(run=e -> commit_scope!(e, choosing(e) ? :part : :file), off=e -> choosing(e) && isempty(ticked(e)), strong=false,
+                              busy=e -> state_of(e, CommitState).writing !== nothing,
+                              tip=e -> (w = state_of(e, CommitState).writing) !== nothing ? "$(w.who) is writing the commit message…" :
+                                       (!choosing(e) ? "Commit $(basename(e.buf.path))" :
+                                        (n = length(ticked(e)); n == 0 ? "Tick the changes to commit" : n == 1 ? "Commit the ticked change" : "Commit the $n ticked changes")) *
+                                       (choosing(e) && isempty(ticked(e)) ? "" : message_by(e)))
 
 "Commit every file of the repository that has a change, with words that say what changed"
 commit_all_files!(e, message::String) = begin
@@ -2202,8 +2202,8 @@ their button goes with it.
 toggle_diff!(e) = (diffing(e) ? (state_of(e, DiffState).path = ""; state_of(e, AgentMarks).page = "") : (state_of(e, DiffState).path = e.buf.path); redraw_in!(e, 0); e)
 add_command!(toggle_diff!, name=:show_changes_in_place, title="Show or hide what changed in the file since the last commit, in the file itself")
 
-BUTTONS[:diff] = (run=toggle_diff!, off=e -> false, strong=false, on=diffing,
-                  tip=e -> (diffing(e) ? "Hide what changed in " : "Show what changed in ") * basename(e.buf.path) * " since the last commit")
+BUTTONS[:diff] = ButtonSpec(run=toggle_diff!, off=e -> false, strong=false, on=diffing,
+                            tip=e -> (diffing(e) ? "Hide what changed in " : "Show what changed in ") * basename(e.buf.path) * " since the last commit")
 
 """
 Show the file at `path` with what changed in it since the last commit marked
@@ -2630,8 +2630,8 @@ end
 # The chevrons are half buttons, one over the other. Each does nothing while what changed shows and there's no change
 # to go to, as in slides.
 for (action, by, half) in ((:previous_change, -1, :top), (:next_change, 1, :bottom))
-  BUTTONS[action] = (run=e -> step_change!(e, by), off=e -> change_after(e) === nothing, strong=false, half=half,
-                     tip=e -> step_tip(e, by))
+  BUTTONS[action] = ButtonSpec(run=e -> step_change!(e, by), off=e -> change_after(e) === nothing, strong=false, half=half,
+                               tip=e -> step_tip(e, by))
 end
 push!(BLOCK_ICONS, "arrow-counterclockwise")
 

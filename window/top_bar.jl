@@ -182,12 +182,13 @@ ismouse(k) = k in (Keys.mouse_left, Keys.mouse_right, Keys.mouse_middle, Keys.mo
 describe(b::ToolButton) = begin
   e = editor(b)
   ishovered(b) || (b.quiet = false)
+  spec = get(BUTTONS, b.action, nothing)
   on = (b.action == :panel && e.panel) || (b.action == :marks && marking(e)) || (b.action == :hidden && e.hidden) ||
-       (haskey(BUTTONS, b.action) && get(BUTTONS[b.action], :on, _ -> false)(e))
+       (spec !== nothing && button_on(spec, e))
   # A button whose work takes a while, like a commit while the agent writes its message, spins until it's done
-  busy = haskey(BUTTONS, b.action) && get(BUTTONS[b.action], :busy, _ -> false)(e)
+  busy = spec !== nothing && button_busy(spec, e)
   # A half button, like each chevron beside the diff button, is half as tall as the others, with one over the other, and narrow
-  half = haskey(BUTTONS, b.action) && get(BUTTONS[b.action], :half, false) !== false
+  half = spec !== nothing && button_half(spec) !== false
   # While the sidebar is closed, a dot beside its button says that an agent waits for a page that isn't showing.
   # The dot is a node of its own, with its own tooltip and click, so the button doesn't light up under it.
   dot = b.action == :panel && waiting_dot(e) ? node!(() -> WaitDot(), e, :wait_dot) : nothing
@@ -199,7 +200,7 @@ describe(b::ToolButton) = begin
             background(lit && !off(b) ? colours.hover : clear),
           busy ? Spinner(size=15px) :
           Icon(b.icon, size=half ? 9px : 15px, color=off(b) ? colours.faint : on ? colours.ink :
-                                                     haskey(BUTTONS, b.action) && BUTTONS[b.action].strong ? colours.accent : colours.dim))
+                                                     spec !== nothing && spec.strong ? colours.accent : colours.dim))
   dot === nothing && return box
   Row(Alignment.Center, box, dot)
 end
@@ -337,7 +338,7 @@ that's only shown: nothing can be typed in it. A folder that you can write to
 has no lock, and a kind of folder whose own page takes changes its own way, as
 a company's books take a new invoice, has a method of this that says false.
 """
-shows_lock(e, o) = true
+shows_lock(e, @nospecialize(o)) = true
 shows_lock(e, d::AbstractDirectory) = (p = path_of(d); isdir(p) && !iswritable(p))
 
 """
@@ -345,7 +346,7 @@ What the right end of the top bar has for the page of `o`, a file or a folder
 that's shown its own way: nodes, like a button for what the page is for. A
 kind of folder has a method of this, as a company's books have New invoice.
 """
-page_actions(e, o) = ()
+page_actions(e, @nospecialize(o)) = ()
 
 draw(ctx, size, ui::ConcreteRect, b::Tipped) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
 
@@ -357,7 +358,7 @@ end
 
 "What a button's tooltip points at: the button itself, or the upper half button and the one under it, so the tooltip doesn't cover the lower one"
 tip_rect(b::Tipped) = b.rect
-tip_rect(b::ToolButton) = haskey(BUTTONS, b.action) && get(BUTTONS[b.action], :half, false) == :top ?
+tip_rect(b::ToolButton) = (spec = get(BUTTONS, b.action, nothing); spec !== nothing && button_half(spec) == :top) ?
                           (b.rect[1], b.rect[2], b.rect[3], 2b.rect[4]) : b.rect
 
 hush!(b::Tipped) = (b.quiet = true; hide_tooltip!(window_of(b)))

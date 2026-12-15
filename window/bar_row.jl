@@ -244,9 +244,19 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   right_end = bar_ends(side)
   # Beside the outline, the ladder is at the page's right edge, and the bar's other buttons still lie over the
   # outline. While its menu is open, it stays where it was. See `ladder_place`.
-  dist = short || dark || !any(p -> p in mode, right_end) ? nothing : ladder_place(e, beside)
+  mode_idx = 0
+  if !short && !dark && !isempty(mode)
+    mnode = mode[1]
+    for i in eachindex(right_end)
+      if right_end[i] === mnode
+        mode_idx = i
+        break
+      end
+    end
+  end
+  dist = mode_idx == 0 ? nothing : ladder_place(e, beside)
   if dist !== nothing
-    k = findfirst(p -> p in mode, right_end)
+    k = mode_idx
     before, after = right_end[1:k-1], right_end[k+1:end]
     used(parts) = describe(Row(Alignment.Start, parts...), (9999px, 9999px)).width
     # Over the outline go the parts that the ladder has before it too, while they fit. The rest keep their order, with

@@ -1163,13 +1163,13 @@ function file_object end
 function unmade_object end
 
 "True when an extension provides a `:file` page view for `o` on top of its text/bytes levels."
-has_file_view(::Any) = false
+has_file_view(@nospecialize(_)) = false
 
 "Tooltip label for the `:file` level on the Ladder of Abstraction slider for `o`, or empty for the default."
-file_view_label(::Any) = ""
+file_view_label(@nospecialize(_)) = ""
 
 "Breadcrumb preview node for `o`, or nothing to fall back to Ladder's built-in previews."
-file_preview(l, o, note) = nothing
+file_preview(l, @nospecialize(o), note) = nothing
 
 """
 What the `view` block `v` shows of the file `o`, when the file's kind shows
@@ -1184,14 +1184,14 @@ that holds the same lines look and work alike. A node that has the fields
 `full`, `pinned` and `tall` of a block can fill the window by itself: give
 `embed_fills(node) = (:block, node)`.
 """
-file_embed(v, o) = nothing
+file_embed(v, @nospecialize(o)) = nothing
 
 """
 True when a `view` block shows the file `o` with `file_embed` while the file
 isn't there yet, like a project that the block's own lines say how to make.
 For most kinds it's false, and the block says that the file isn't there.
 """
-embeds_unmade(o) = false
+embeds_unmade(@nospecialize(o)) = false
 
 """
 The names that `node`, made by `file_embed`, gives the sums of the page, as
@@ -1241,10 +1241,10 @@ block with its one button, which goes to the file.
 embed_fills(node) = nothing
 
 "Called before stepping down from `:file` to `:text`/`:hex`/`:bits` so an extension can save edits."
-leave_file_view!(e, o) = nothing
+leave_file_view!(e, @nospecialize(o)) = nothing
 
 "Called after returning to `:file` from `:text`/`:hex`/`:bits` so an extension can reload edits."
-reload_file_view!(e, o) = nothing
+reload_file_view!(e, @nospecialize(o)) = nothing
 
 """
 The steps that ⌘Z and ⇧⌘Z take in the `:file` view of `o`, as `(text, undo,
@@ -1253,7 +1253,7 @@ the view has it. `undo` and `redo` hold the file's text at each step, the
 nearest step last. A step down to the file's text gives them to the text, so
 ⌘Z there takes back a change that the view made.
 """
-file_view_history(e, o) = nothing
+file_view_history(e, @nospecialize(o)) = nothing
 
 """
 Give the `:file` view of `o` the steps that ⌘Z and ⇧⌘Z take in the file's
@@ -1261,21 +1261,21 @@ text, as `file_view_history` gives them, so that ⌘Z in the view takes back a
 change to the text. Called on a step from the file's text to another level,
 for a view that keeps steps.
 """
-file_view_history!(e, o, text, undo, redo) = nothing
+file_view_history!(e, @nospecialize(o), text, undo, redo) = nothing
 
 """
 The bytes of the file of `o` that its `:file` view has selected, counted from
 0, or nothing. A step down to the file's bytes or bits selects them there, as
 a field of a packet that's selected shows as its bytes.
 """
-file_view_bytes(e, o) = nothing
+file_view_bytes(e, @nospecialize(o)) = nothing
 
 """
 Called after a step up from the bytes or the bits of the file of `o` to its
 `:file` view, with the byte that the caret was on, counted from 0. The view
 can select what that byte is part of.
 """
-file_view_at!(e, o, at::Int) = nothing
+file_view_at!(e, @nospecialize(o), at::Int) = nothing
 
 "Record `v` as the last interacted drawing block (`SketchView` or `CanvasView`) on editor `e`."
 drawing_active!(e, v) = nothing

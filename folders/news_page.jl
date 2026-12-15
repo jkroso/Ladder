@@ -826,12 +826,12 @@ news_bar(e) = begin
   (button(e, :news_interests, "card-list"), (gets ? (button(e, :get_news, "arrow-clockwise"),) : ())..., Box(width(4px)))
 end
 BAR_PARTS[:news] = news_bar
-BUTTONS[:news_interests] = (
+BUTTONS[:news_interests] = ButtonSpec(
   run=e -> (v = news_front(e); v === nothing ? nothing : open_interests!(e, v.path)),
   tip=e -> "Interests: the page that says the news you want, with a heading for each section",
   off=e -> false,
   strong=false)
-BUTTONS[:get_news] = (
+BUTTONS[:get_news] = ButtonSpec(
   run=e -> (v = news_front(e); v === nothing ? nothing : isempty(news_runs(v.path)) ? news_now!(e, v.path) : stop_news!(v.path)),
   tip=e -> (v = news_front(e); v !== nothing && !isempty(news_runs(v.path)) ? "Click to stop the agents that are getting the news" :
                                 "Get the news now: the posts of the feeds, and the news of each section from Ladder's agent"),

@@ -456,7 +456,7 @@ trust_bar(e) = begin
   (b,)
 end
 BAR_PARTS[:trust] = trust_bar
-BUTTONS[:trust] = (
+BUTTONS[:trust] = ButtonSpec(
   run=e -> site_runs(page_site(e.buf.path)) === true ? stop_trusting_site!(e) : trust_site!(e),
   tip=e -> (host = Remote.host(page_site(e.buf.path));
             site_runs(page_site(e.buf.path)) === true ?

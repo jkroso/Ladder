@@ -213,13 +213,15 @@ list_files!(e) = begin
   empty!(e.entries)
   d = isdir(e.folder) ? FS.get(FSPath(e.folder)) : nothing
   found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
-  d isa AbstractDirectory && (e.entries[e.folder] = d)
+  d isa AbstractDirectory && invoke(setindex!, Tuple{Dict{String,FSObject}, Any, String}, e.entries, d, e.folder)
   e.listed = String[joinpath(e.folder, o.path.name) for o in found]
-  for (path, o) in zip(e.listed, found)
-    e.entries[path] = o
+  e.files = String[]
+  for i in eachindex(e.listed)
+    path = e.listed[i]
+    o = found[i]
+    invoke(setindex!, Tuple{Dict{String,FSObject}, Any, String}, e.entries, o, path)
+    isfile(o) && ismarkdown(path) && push!(e.files, path)
   end
-  # The file finder lists the Markdown files
-  e.files = String[path for (path, o) in zip(e.listed, found) if isfile(o) && ismarkdown(path)]
 end
 
 """
@@ -693,6 +695,7 @@ describe_window(e::Editor) = begin
   look == :site && load_site_font()
   look == e.look || (e.look = look; restyle!(e))
   colours_over[], pane_dark[] = nothing, false   # the page's colours, whatever the last frame left
+  clear_right_view!(e)
   # The theme of the folder that the window is in, or of the settings: see "a folder's own theme". Before all that reads `theme_shown`.
   shown = folder_theme_tick!(e)
   use!(look == :site ? SITE : look == :news ? NEWS : getproperty(THEMES, shown))
@@ -741,6 +744,7 @@ describe_window(e::Editor) = begin
   slide_tick!(e)    # after all that moves the caret or changes the text: the caret's slide shows, and the slides have no caret and no sidebar
   screen_tick!(e)   # before bar_tick!: a bar that hides in full screen goes in the frame that the window fills its screen
   behind || right_tick!(e)    # after all that shows another file or folder: git's panel is hidden in a repository that the window just went into
+  clear_right_view!(e)
   bar_tick!(e)      # after all whose words hang from the bar, and after screen_tick!
   run_tick!(e)      # it takes what the page's code came to: before file_checks_tick!, which runs the checks again after code ran
   term_tick!(e)     # the terminals that the window doesn't show: after all that can show another file

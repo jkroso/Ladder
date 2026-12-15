@@ -399,7 +399,8 @@ end
 cursor(::FormTick) = :hand
 onkey(t::FormTick, ::KeyPress{Keys.mouse_left}) = (focus(t); t.on = !t.on; handled)
 # Return, Tab and Esc are the form's. Any other key alone does nothing here, so that it does nothing to the page's text.
-onkey(::Union{FormTick,FormChoice}, ev::KeyPress{K}) where K = K in (Keys.enter, Keys.tab, Keys.escape) || !unmodified(ev) ? nothing : handled
+onkey(::Union{FormTick,FormChoice}, ev::KeyPress{K}) where K = form_control_key(ev.window, K)
+form_control_key(w, K::Keys) = K in (Keys.enter, Keys.tab, Keys.escape) || !unmodified(w) ? nothing : handled
 
 # --- the chooser ---
 

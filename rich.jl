@@ -588,67 +588,90 @@ halves!(b::Buffer) = begin
 end
 
 "Lay out line `i` of the document"
-flow(e, i::Int, raw::Bool=israw(e.buf, i)) = begin
+flow(e, i::Int, raw::Bool=israw(e.buf, i))::Flow = begin
   # A line in a column of the page is laid out for the column's width. See "blocks of the page side by side".
   column = column_at(e, i)
-  column === nothing || return column_flow(e, column, i, raw)
+  column === nothing || return column_flow(e, column, i, raw)::Flow
   # A line of a block of code that's wider than the page's text is laid out for the block's width: see page/wide_code.jl
   block = wide_code_at(e, i)
-  block === nothing || return wide_code_flow(e, block, i, raw)
+  block === nothing || return wide_code_flow(e, block, i, raw)::Flow
   text, line = e.buf.lines[i], kinds(e.buf)[i]
   if e.buf.view in (:code, :text)
     # A line of a file of code or of text is laid out as the layout of the whole file has it. Inside a docstring its colours differ.
     spare_flows!(e)
-    return get!(() -> file_line(e, text, line, i), e.flows, (:file, text, line, string_opens(e.buf)[i]))
+    key = (:file, text, line, string_opens(e.buf)[i])
+    hit = get(e.flows, key, nothing)
+    hit !== nothing && return hit::Flow
+    f = file_line(e, text, line, i)::Flow
+    e.flows[key] = f
+    return f
   end
   # The lines that open and close a code block show while the caret is in the block. As rich text, one only shows while it's typed.
   # A comment's first and last lines have its words, so they show with the rest of it
-  line.kind == Kind.fence && (raw = rich(e.buf) && line.lang != COMMENT ? israw(e.buf, i) : incode(e.buf, i))
+  is_raw = line.kind == Kind.fence ? (rich(e.buf) && line.lang != COMMENT ? israw(e.buf, i) : incode(e.buf, i)) : raw
   # As plain text, a line of text shows the markup of the run that the caret is in, and the rest of it reads as rich text
-  open = raw ? nothing : raw_part(e.buf, i)
-  build() = laid(e, text, line, raw, i; open)
+  open = is_raw ? nothing : raw_part(e.buf, i)
   # The last line of a field that has a button at its end leaves room for the button. It's laid out afresh each time.
-  i == length(e.buf.lines) && (room = end_room(e)) > 0px && return laid(e, text, line, raw, i; open, tail=room)
+  i == length(e.buf.lines) && (room = end_room(e)) > 0px && return laid(e, text, line, is_raw, i; open, tail=room)
   # What inline code made can change its size, so lines with embedded inline nodes are laid out again each time.
   # Pure-text inline sums only change when the buffer version or `sums_run[]` changes.
-  if !raw && occursin(INLINE, text) && !(line.kind in (Kind.code, Kind.fence, Kind.rule))
+  if !is_raw && occursin(INLINE, text) && !(line.kind in (Kind.code, Kind.fence, Kind.rule))
     pv = scrub_preview(e)
-    pv !== nothing && pv.line == i && return build()
+    pv !== nothing && pv.line == i && return laid(e, text, line, is_raw, i; open)
     spare_flows!(e)
     slot = (:inline_flow, text, line, open, e.buf.path)
     hit = get(e.flows, slot, nothing)
     hit isa Tuple && hit[1] == (e.buf.version, sums_run[]) && return hit[2]::Flow
-    f = build()
+    f = laid(e, text, line, is_raw, i; open)
     any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines) || (e.flows[slot] = ((e.buf.version, sums_run[]), f))
     return f
   end
   spare_flows!(e)
   # A picture's path starts at the page's folder, so a line with a picture is kept for the page's path. It's kept only once
   # its pictures show: one that's on its way from the web, or whose file isn't there yet, shows when it can.
-  if !raw && occursin("![", text) && line.kind in TEXT_KINDS
+  if !is_raw && occursin("![", text) && line.kind in TEXT_KINDS
     slot = (text, line, open, :pictures, e.buf.path)
     hit = get(e.flows, slot, nothing)
     hit isa Tuple && hit[1] == e.buf.version && return hit[2]::Flow
-    f = build()
+    f = laid(e, text, line, is_raw, i; open)
     shows_pictures((s for vl in f.lines for s in vl.segs), pictures_in(text, line.prefix, length(text))) && (e.flows[slot] = (e.buf.version, f))
     return f
   end
   # A footnote's number comes from the rest of the document, which `notes` reads once for each
   # version of it. Store version in the value so typing doesn't leak per-version keys into `e.flows`.
-  if !raw && occursin("[^", text)
-    slot = (text, line, raw, open, :notes, e.buf.path)
+  if !is_raw && occursin("[^", text)
+    slot = (text, line, is_raw, open, :notes, e.buf.path)
     hit = get(e.flows, slot, nothing)
     hit isa Tuple && hit[1] == e.buf.version && return hit[2]::Flow
-    f = build()
+    f = laid(e, text, line, is_raw, i; open)
     e.flows[slot] = (e.buf.version, f)
     return f
   end
   # On another day than today, the box of a to-do item shows the tick of that day, so the line is kept with it
-  then = line.kind == Kind.todo && !raw ? ticked_then(e, i) : nothing
-  then === nothing || return get!(build, e.flows, (text, line, raw, open, :then, then))
+  then = line.kind == Kind.todo && !is_raw ? ticked_then(e, i) : nothing
+  if then !== nothing
+    key = (text, line, is_raw, open, :then, then)
+    hit = get(e.flows, key, nothing)
+    hit !== nothing && return hit::Flow
+    f = laid(e, text, line, is_raw, i; open)
+    e.flows[key] = f
+    return f
+  end
   # A line of code inside a docstring has other colours than the same line outside it
-  line.kind == Kind.code && return get!(build, e.flows, (text, line, raw, string_opens(e.buf)[i]))
-  get!(build, e.flows, (text, line, raw, open))
+  if line.kind == Kind.code
+    key = (text, line, is_raw, string_opens(e.buf)[i])
+    hit = get(e.flows, key, nothing)
+    hit !== nothing && return hit::Flow
+    f = laid(e, text, line, is_raw, i; open)
+    e.flows[key] = f
+    return f
+  end
+  key = (text, line, is_raw, open)
+  hit = get(e.flows, key, nothing)
+  hit !== nothing && return hit::Flow
+  f = laid(e, text, line, is_raw, i; open)
+  e.flows[key] = f
+  f
 end
 
 """
@@ -883,7 +906,7 @@ grid(e, from::Int, to::Int, room=e.width) = begin
   # As plain text, the run that the caret is in shows its markup, inside the caret's cell
   open = caret === nothing ? nothing : raw_part(b, caret[1])
   # True when a picture in a cell didn't show, as one that's on its way from the web doesn't. The table isn't kept then.
-  short = false
+  short = Ref(false)
   build() = begin
     base = Face(body(e), size=body(e).size * 0.94)
     lh = base.size * 1.5
@@ -897,7 +920,7 @@ grid(e, from::Int, to::Int, room=e.width) = begin
       active = caret !== nothing && caret[1] == i && within(cell, caret[2])
       ps = cellpieces(e, i, b.lines[i], cell.lo, active ? max(cell.hi, caret[2]) : cell.hi,
                       r == 1 ? emboldened(base) : base, false; open=active ? open : nothing, most)
-      shows_pictures(ps, pictures_in(b.lines[i], cell.lo, cell.hi)) || (short = true)
+      shows_pictures(ps, pictures_in(b.lines[i], cell.lo, cell.hi)) || (short[] = true)
       ps
     end
     parts = [[cell_made(r, c) for c in 1:ncols] for r in eachindex(rows)]
@@ -930,8 +953,8 @@ grid(e, from::Int, to::Int, room=e.width) = begin
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == key && return hit[2]::Grid
   g = build()
-  if !short && (!has_inline || !any(row -> any(f -> any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines), row), g.flows))
-    e.flows[slot] = ((objectid(b), b.version, to, caret, b.plain, open, has_inline ? sums_run[] : 0), g)
+  if !short[] && (!has_inline || !any(row -> any(f -> any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines), row), g.flows))
+    e.flows[slot] = (key, g)
   end
   g
 end
