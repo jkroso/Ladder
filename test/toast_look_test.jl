@@ -68,7 +68,21 @@ try
     title = texts(card)[1]
     @test abs(caps_middle(title) - middle_y(cross(:failed))) < 0.5
     shot("error toast.png")
+    @test texts(card)[1].from.color == K.toast_colours(:error).ink
     K.untoast!(:failed)
+  end
+
+  @testset "a toast of a warning is amber, and stays until it's closed" begin
+    K.toast!(:check, "D3 has no pin with requires_power=true", ""; kind=:warning, in_window=e)
+    card = show!()
+    title = texts(card)[1]
+    @test title.from.color == K.toast_colours(:warning).ink
+    @test K.toast_colours(:warning).ink != K.toast_colours(:error).ink
+    @test K.toast_colours(:warning).bg in (K.TOAST_WARN_LIGHT.bg, K.TOAST_WARN_DARK.bg)
+    @test abs(caps_middle(title) - middle_y(cross(:check))) < 0.5
+    @test isinf(only(filter(it -> it.key == :check, K.TOASTS)).until)
+    shot("warning toast.png")
+    K.untoast!(:check)
   end
 finally
   close(w)

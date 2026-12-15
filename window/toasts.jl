@@ -16,7 +16,7 @@
 @use "../app/env" => AppEnv
 @use "../app/facts" => Facts
 
-export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
+export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_WARN_LIGHT, TOAST_WARN_DARK, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
        toast_kind, news_card, error_card, toasts_in, shows_in, clear_toasts!, said_result, unsay_result!, toasts_moved!,
        open_editor, toast_colours, toast_lines, toasts_tick!
 
@@ -31,6 +31,10 @@ export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastC
 # A toast stays until you close it with its ×, or until the same page runs
 # again with nothing wrong. Every window shows the same toasts, so a toast
 # that's closed in one window is closed in all of them.
+#
+# A toast of a warning says that something may be wrong, like a check of a
+# circuit board that didn't pass. It's amber, not red, and it stays until you
+# close it, as an error does.
 #
 # A toast of news says what came of something that you did, like a push to
 # GitHub or a commit, or what Ladder does for you while it takes long. It has
@@ -49,7 +53,7 @@ export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_LINES, TOAST_W, ToastC
 """
 The toasts that the windows show, the oldest first: what each is about
 (`key`), what stopped or what happened (`title`), why or what more there is
-to say (`words`), whether it's an `:error` or `:news`, when it goes by itself,
+to say (`words`), whether it's an `:error`, a `:warning` or `:news`, when it goes by itself,
 in seconds, or Inf for never or while it waits for its tab to show (`until`),
 the editor of the only window that shows it, or nothing when every window
 does (`in_window`), the path of the page whose tab it shows in, or "" for
@@ -79,6 +83,9 @@ const TOAST_LINES = 8
 "The colours of a toast for an error on a light page and on a dark one, which are Centient's"
 const TOAST_LIGHT = (bg=colorant"#fee2e2", line=colorant"#dc2626", ink=colorant"#991b1b", hover=RGBA(0.6, 0.106, 0.106, 0.1))
 const TOAST_DARK = (bg=colorant"#341a1d", line=colorant"#f87171", ink=colorant"#fca5a5", hover=RGBA(0.988, 0.647, 0.647, 0.12))
+"The colours of a toast for a warning on a light page and on a dark one: the same shades of amber as the error's of red"
+const TOAST_WARN_LIGHT = (bg=colorant"#fef3c7", line=colorant"#d97706", ink=colorant"#92400e", hover=RGBA(0.573, 0.251, 0.055, 0.1))
+const TOAST_WARN_DARK = (bg=colorant"#33280f", line=colorant"#fbbf24", ink=colorant"#fcd34d", hover=RGBA(0.988, 0.827, 0.302, 0.12))
 
 """
 Show a toast in each window that says `title`, and why or what more in
@@ -89,7 +96,7 @@ By itself it's the page that `in_window` has now, which is right only for
 what you did on that page. Code that runs while another tab shows, like the
 end of work that took long, gives its part. A toast that came from no page
 shows in every tab. It takes the place of the toast about the same `key` that
-shows with it: in the same windows, and in the same tab or in every tab. A toast of the `kind` :error stays until it's
+shows with it: in the same windows, and in the same tab or in every tab. A toast of the `kind` :error or :warning stays until it's
 closed. One of the kind :news goes by itself `lasts` seconds after it first
 shows: Inf keeps it, for news of something that hasn't ended.
 """
@@ -254,12 +261,13 @@ onkey(a::ToastAction, ::KeyPress{Keys.mouse_left}) = begin
   handled
 end
 
-"The colours of a toast of the `kind` :error or :news on the page that shows"
+"The colours of a toast of the `kind` :error, :warning or :news on the page that shows"
 toast_colours(kind=:error) = kind == :news ?
   (bg=colours.float, line=colours.line, ink=colours.ink, dim=colours.dim, hover=colours.hover) :
+  kind == :warning ? (dark_page() ? TOAST_WARN_DARK : TOAST_WARN_LIGHT) :
   dark_page() ? TOAST_DARK : TOAST_LIGHT
 
-"The kind of the toast about `key`, of those that the window of `e` shows when `e` is given: :error or :news"
+"The kind of the toast about `key`, of those that the window of `e` shows when `e` is given: :error, :warning or :news"
 toast_kind(key, e=nothing) = (i = findlast(it -> it.key == key && (e === nothing || shows_in(it, e)), TOASTS); i === nothing ? :error : TOASTS[i].kind)
 
 """
@@ -387,13 +395,14 @@ describe(t::Toasts) = begin
 end
 
 """
-The card of the toast `it` of something that went wrong, with its × `x`, and
+The card of the toast `it` of something that went wrong, or may have, in the
+colours of its kind: red for an error, amber for a warning. It has its × `x`, and
 the `badge` that counts the toasts under it in a deck, if it has one. Its
 title wraps, so a long one makes the card taller and not wider. What went
 wrong is under it, in the font of code.
 """
 error_card(it, x; badge=nothing) = begin
-  c = toast_colours()
+  c = toast_colours(it.kind)
   face = Face(codefont(), codestyle(), 12px, c.ink, false)
   room = floor(Int, num(TOAST_W - 24px) / num(measure(face, "0")))   # how many characters of code fit across the toast
   lines = [Box(width(grow=grow), Alignment.Start, Text(line, size=12px, family=codefont(), subfamily=codestyle(), color=c.ink,
