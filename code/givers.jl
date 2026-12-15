@@ -99,9 +99,14 @@ const NO_GIVERS = Tuple{Pos,Pos}[]
 block_instances(e) = begin
   b = e.buf
   slot = (:block_instances, b.path)
-  ver = (b.version, length(BLOCKS))
+  nblocks = length(BLOCKS)
   hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == ver && return hit[2]::Vector{Tuple{String,Int}}
+  if hit isa Tuple && length(hit) == 4 && hit[1] === b && hit[2] == nblocks
+    ks = kinds(b)
+    if hit[3] === ks
+      return hit[4]::Vector{Tuple{String,Int}}
+    end
+  end
   ks = kinds(b)
   counts = nothing
   out = Tuple{String,Int}[]
@@ -121,7 +126,7 @@ block_instances(e) = begin
     end
     i += 1
   end
-  e.flows[slot] = (ver, out)
+  e.flows[slot] = (b, nblocks, ks, out)
   out
 end
 
@@ -144,38 +149,45 @@ name_givers(e) = begin
   slot = (:name_givers, b.path)
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == ver && return hit[2]
-  out = begin
-    out = Dict{String,Vector{Tuple{Pos,Pos}}}()
+  blocks = block_instances(e)
+  inlines = inline_lines(e, b)
+  bounds = page_bounds(e)
+  out = Dict{String,Vector{Tuple{Pos,Pos}}}()
+  if !isempty(blocks) || !isempty(inlines) || !isempty(bounds)
     give!(name, from, to) = push!(get!(() -> Tuple{Pos,Pos}[], out, name), (from, to))
     ks = kinds(b)
-    counts = Dict{String,Int}()
-    i = 1
-    while i <= length(ks)
-      k = ks[i]
-      if k.kind == Kind.fence && k.level == 0
-        t = codeblock(b, i)[2]
-        if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-          if haskey(BLOCKS, k.lang)
-            n = counts[k.lang] = get(counts, k.lang, 0) + 1
-            block_givers!(give!, e, k.lang, i, t, n)
+    if !isempty(blocks)
+      counts = Dict{String,Int}()
+      i = 1
+      while i <= length(ks)
+        k = ks[i]
+        if k.kind == Kind.fence && k.level == 0
+          t = codeblock(b, i)[2]
+          if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
+            if haskey(BLOCKS, k.lang)
+              n = counts[k.lang] = get(counts, k.lang, 0) + 1
+              block_givers!(give!, e, k.lang, i, t, n)
+            end
+            i = t
           end
-          i = t
         end
-      elseif !(k.kind in (Kind.fence, Kind.code))
-        # From the ! to the ` that ends the sum
-        for (_, _, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
-          give!(String(sum_name(code)), (i, col - 2), (i, col + length(code) + 1))
-        end
+        i += 1
       end
-      i += 1
     end
-    for m in page_bounds(e)
+    for i in inlines
+      k = @inbounds ks[i]
+      k.kind in (Kind.fence, Kind.code) && continue
+      # From the ! to the ` that ends the sum
+      for (_, _, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
+        give!(String(sum_name(code)), (i, col - 2), (i, col + length(code) + 1))
+      end
+    end
+    for m in bounds
       # A line that brings a name in from another file, like `using Dates`, doesn't give it a value here
       (m.span === nothing && !occursin(r"^\s*(@use|using|import)\b", b.lines[m.at[1]])) || continue
       give!(m.name, m.at, (m.at[1], m.at[2] + length(m.name)))
     end
     foreach(sort!, values(out))
-    out
   end
   e.flows[slot] = (ver, out)
   out
@@ -509,34 +521,50 @@ given_and_sums(e, upto::Int, sums::Bool) = begin
   slot = (:given_sums, b.path, upto, sums)
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == (b.version, ver) && return hit[2]
+  blocks = block_instances(e)
+  inlines = sums ? inline_lines(e, b) : Int[]
   out = Tuple{String,String}[]
   spots = Tuple{Int,String,Int}[]
-  ks = kinds(b)
-  counts = Dict{String,Int}()
-  i = 1
-  while i <= length(ks)
-    k = ks[i]
-    if k.kind == Kind.fence && k.level == 0
-      t = codeblock(b, i)[2]
-      if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-        if haskey(BLOCKS, k.lang)
-          n = counts[k.lang] = get(counts, k.lang, 0) + 1
-          T = BLOCKS[k.lang]
-          if t < upto || in_latest(block_names_whole, T)
-            lines = b.lines[i+1:t-1]
-            got = in_latest(block_names_version, T, e, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : in_latest(block_names, T, e, lines, n)
-            isempty(got) || append!(out, got)
+  if !isempty(blocks) || !isempty(inlines)
+    ks = kinds(b)
+    if isempty(blocks)
+      for i in inlines
+        i < upto || break
+        k = @inbounds ks[i]
+        k.kind in (Kind.fence, Kind.code) && continue
+        for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
+          push!(out, (name, expr))
+          push!(spots, (length(out), code, ordinal(e, i, col, code)))
+        end
+      end
+    else
+      counts = Dict{String,Int}()
+      i = 1
+      while i <= length(ks)
+        k = ks[i]
+        if k.kind == Kind.fence && k.level == 0
+          t = codeblock(b, i)[2]
+          if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
+            if haskey(BLOCKS, k.lang)
+              n = counts[k.lang] = get(counts, k.lang, 0) + 1
+              T = BLOCKS[k.lang]
+              if t < upto || in_latest(block_names_whole, T)
+                lines = b.lines[i+1:t-1]
+                got = in_latest(block_names_version, T, e, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : in_latest(block_names, T, e, lines, n)
+                isempty(got) || append!(out, got)
+              end
+            end
+            i = t
+          end
+        elseif i < upto && sums && !(k.kind in (Kind.fence, Kind.code)) && occursin(INLINE, @inbounds(b.lines[i]))
+          for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
+            push!(out, (name, expr))
+            push!(spots, (length(out), code, ordinal(e, i, col, code)))
           end
         end
-        i = t
-      end
-    elseif i < upto && sums && !(k.kind in (Kind.fence, Kind.code))
-      for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
-        push!(out, (name, expr))
-        push!(spots, (length(out), code, ordinal(e, i, col, code)))
+        i += 1
       end
     end
-    i += 1
   end
   res = (out, spots)
   e.flows[slot] = ((b.version, ver), res)

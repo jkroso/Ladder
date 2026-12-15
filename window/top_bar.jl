@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui rect show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache click_starts! click_ends! handled
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui rect show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache click_starts! click_ends! handled
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts
 @use "../web/browser" => Browsers
@@ -178,6 +178,17 @@ end
 ismouse(k) = k in (Keys.mouse_left, Keys.mouse_right, Keys.mouse_middle, Keys.mouse_back, Keys.mouse_forward)
 
 # --- the top bar ------------------------------------------------------------------------
+
+# Extension buttons can supply arbitrary state and the panel can embed
+# a waiting indicator. Keep both on the normal description path.
+inputs(b::ToolButton) = begin
+  (b.action == :panel || haskey(BUTTONS, b.action)) && return nothing
+  e = editor(b)
+  hover = ishovered(b)
+  hover || (b.quiet = false)
+  on = (b.action == :marks && marking(e)) || (b.action == :hidden && e.hidden)
+  (b.action, b.icon, hover, on, off(b), colours.hover, colours.ink, colours.faint, colours.dim)
+end
 
 describe(b::ToolButton) = begin
   e = editor(b)

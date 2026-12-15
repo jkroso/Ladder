@@ -78,31 +78,58 @@ Run `KIP_FROZEN=1 julia -O0 --project=. test/benchmarks/source_layout.jl` from t
 
 Retained bytes use `Base.summarysize` for the layout and flow dictionary, subtracting shared source lines. These snapshots exclude native allocations and other editor state. Both caches periodically evict entries, so the end-of-scroll figure depends on where the scroll stops. Timings are warm medians over 15 samples or one full pass in 650 px steps for scrolling. The first-frame measurement excludes process startup and compilation. Baseline and candidate ran concurrently on the same machine. The clearest wins are memory and rebuilding layout. Steady frames were slightly slower and scroll times were similar.
 
-## 4. Invalidate UI regions selectively (proposed)
+## 4. Invalidate UI regions selectively (implemented)
 
-[Window description](../window/windows.jl) currently visits many subsystems and calls layout every frame. Profile those costs separately before changing UI.jl. Give the document, selection overlay, toolbar, sidebar and popups independent revision keys. First try reusing document geometry on a caret blink or toolbar hover. Preserve updates for input, animations, timers, live blocks, background completions and file changes.
+Ladder uses UI.jl's `inputs` methods to describe what changes a component's geometry. The window still processes input, timers, live controls and background updates every frame. The renderer paints the frame using any geometry it can reuse.
 
-| Event | Minimum expected work |
-|---|---|
-| Caret blink | Repaint the caret overlay |
-| Scroll | Update visible rows and dependent scroll indicators |
-| Local edit | Recompute affected syntax, geometry, selections and dependent views |
-| Background result | Invalidate its owning view and any changed geometry |
-| Font or width change | Invalidate affected measurements and re-anchor the viewport |
+| Region | What it reuses | What invalidates it |
+|---|---|---|
+| [Markdown layout](../page/page_layout.jl) | The last ordinary text item vector after checking that every row has a matching static flow (including footnote-stamped rows) | Buffer or version, selection and markup state, footnote stamp, typography, available space, mode, cache reset or code reload |
+| [Document](../page/page_draw.jl) | Visible static text blocks (`Paragraph`, `Heading`, `List`, `Quote`, `CodeBlock`, `Rule`) keyed by monotonic block sequence, including unchanged blocks across scroll and on rich Markdown pages with tables or live blocks | Edit, width/theme/look/colour change, wide-code layout change, or block replacement |
+| [Source selection](../page/caret_glide.jl) | One set of visible selection rectangles in a virtual file | Revision, endpoints, viewport, width or page origin. The caret and highlight colour are painted afresh. |
+| [Outline](../agent/pane.jl) | Heading entries (skipped on prose-only edits via `change_since`), heading rows per outline and fold set, positions per layout, incremental chunked word counts, and viewport-sliced guide polyline rendering | Heading/fence/code edits, folds, layout changes, or scroll range changes |
+| [Sidebar](../window/tabs.jl) and [toolbar](../window/top_bar.jl) | Virtualized visible tab rows (even when the active tab holds folder files), cached tab string paths, pure git-aware inactive tab labels (`TabLabel`), and simple toolbar buttons | Hover, state, text, shortcuts, git marks/tallies, available room and colours. Agent activity, extension buttons and waiting indicators keep their own refresh paths. |
+| [Command palette](../window/palette.jl) and [panel shadows](../look.jl) | Visible choice/command rows, offscreen cached `PaletteFrost` blurred backdrop, and device-pixel-aligned cached offscreen overlays for `PaletteLens`, `OutlineShadow`, and sidebar `page_shadow` | Query, selection, theme, geometry, scroll, buffer state, or backdrop changes |
+| [Incremental page analysis](../code/givers.jl) | Incremental `inline_lines`, pointer-identity `block_instances`, and `change_since`-guarded `name_givers`, `given_and_sums`, `page_bounds`, and `TitlePathState` outline/stat caches | Edits touching fences, code blocks, headings, inline `!` sums, or `BLOCKS` changes |
 
-Compare frame time and allocations for an idle window, typing, rapid scrolling and switching between 40 tabs. Validate keyboard focus, popup placement, hit testing and stale pixels against a forced full redraw. Keep the full path for components that cannot yet declare their dependencies.
+The Markdown eligibility check runs on a repeat frame, so consecutive edits don't pay for a separate scan. Tables, live nodes, columns, embedded pages, slides and inline diffs retain their own layout paths while sibling static text blocks on the same page still reuse their geometry via per-block `inputs`. Preserve the document's child list on cache hits; block selection and hit testing use that list even when the displayed pixels are identical.
 
-## 5. Evaluate persistent text storage (proposed)
+[Region tests](../test/regions_test.jl) compare cached Markdown, rich Markdown, sidebar, palette, and code frames pixel for pixel against frames with UI.jl skipping disabled and the editor's flow cache cleared. They also check block identity, scrolling, editing, undo, selection placement, popup row invalidation, and incremental outline/word-count parity.
 
-Keep `Vector{String}` as the baseline. Introduce a small interface for line lookup, sequential iteration, range replacement, snapshots and position conversion before migrating callers. Prototype a persistent balanced tree of line chunks. Each node can summarize line count, byte count and character count. A snapshot can retain a root and edits can share unchanged branches. Use an iterator that walks leaves in order so a full scan stays linear.
+### Frame measurements
 
-A tree of whole lines still copies a million-character line on edit. Include a byte-chunk rope or piece tree in the comparison if long single lines matter. Preserve zero-based character columns, UTF-8 boundaries, empty trailing lines, CRLF round trips, multicaret edits and saved-version semantics. Keep document summaries independent of window-specific wrapping and zoom.
+Run `KIP_FROZEN=1 julia -O0 --project=. test/benchmarks/regions.jl`. It measures 25 warm samples in a hidden 1200 × 800 window on 1,500 Markdown sections (`text.md`), a copy of `pdf/view.jl` (`code.jl`), and 40 open tabs with the sidebar visible (`1.md`). A typing pair inserts and deletes a character with a frame per key. Allocation counts measure Julia allocations per operation, separate from retained memory and native graphics resources.
 
-Benchmark ordinary files, 10k to 1M lines, long single lines, distant edits, undo depth, and background snapshot lifetimes. Compare against today's shared undo chunks. Adopt the tree only if the measured gains justify migration and ordinary typing, sequential access and small-file memory remain competitive.
+A local Julia 1.13.4 run with `-O0` measured the following medians comparing initial Stage 4 (`inputs`-only region skipping) against the completed Stage 4 (adding per-block rich-Markdown caching, 40-tab virtualization, viewport-sliced outline drawing, incremental word/outline/inline/giver analysis, and offscreen Skia backdrop/shadow caching):
+
+| Workload | Initial Stage 4 | Completed Stage 4 | Allocated bytes before → after |
+|---|---:|---:|---:|
+| `text.md` layout | 0.011 ms | 0.015 ms | 2,128 → 2,144 |
+| `text.md` idle | 4.052 ms | 3.255 ms | 1,097,584 → 496,608 |
+| `text.md` scroll | 5.148 ms | 4.643 ms | 1,300,880 → 555,040 |
+| `text.md` typing pair | 29.745 ms | 12.753 ms | 22,274,000 → 3,563,728 |
+| `text.md` palette | 12.710 ms | 6.376 ms | 1,260,304 → 690,992 |
+| `code.jl` idle | 3.851 ms | 4.022 ms | 737,520 → 552,848 |
+| `code.jl` typing pair | 11.396 ms | 12.652 ms | 3,991,440 → 3,622,608 |
+| `code.jl` palette | 11.553 ms | 7.676 ms | 899,680 → 746,800 |
+| `1.md` (40 tabs) idle | 6.952 ms | 4.730 ms | 1,224,608 → 724,880 |
+| `1.md` (40 tabs) scroll | 7.564 ms | 4.777 ms | 1,224,608 → 724,880 |
+| `1.md` (40 tabs) typing pair | 14.988 ms | 10.072 ms | 2,514,736 → 1,510,384 |
+| `1.md` (40 tabs) palette | 13.664 ms | 8.289 ms | 1,402,400 → 934,432 |
+
+With `describe` (~0.7 ms) and `layout` (~0.2 ms) now well under 1 ms on steady frames, the remaining ~2.3–3.0 ms steady-frame floor is full-window CPU Skia repainting in UI.jl/MiniFB.jl.
+
+## 5. Next architectural priorities (proposed)
+
+Prioritize renderer compositing and rich-Markdown virtualization ahead of text-storage migration:
+
+1. **Dirty-rect / static-layer compositing in UI.jl / MiniFB.jl.** Today, every caret blink or hover repaints the entire window on the CPU (~2.5–3.0 ms even when 0 nodes re-describe). Caching static composited layers or clipping repaints to dirty rectangles directly targets the remaining steady-frame floor.
+2. **Rich Markdown layout virtualization.** Extend chunked virtualization (as in Stage 3 `FileLayout`) to long Markdown documents with tables, fenced code blocks, and live blocks so edits and scroll avoid O(N) full-document item assembly.
+3. **Evaluate persistent text storage (deferred).** Keep `Vector{String}` as the baseline until the two items above are addressed or measurements isolate array/line-copy cost on 100k+ line files or megabyte single lines. When evaluated, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat today's shared undo chunks without regressing ordinary typing or small-file memory.
 
 ## Additional architectural experiments
 
 - **Typed state.** Profile dynamic lookups in `e.flows` and `e.nodes`. Move frequently accessed, stable data into concrete fields where measurements show a benefit. Keep extension-defined state flexible.
 - **Background analysis.** Run expensive indexing on immutable snapshots with a buffer identity, revision and configuration key. Discard stale results on the UI thread. Coalesce pending requests and cap in-flight snapshots so a slow analysis cannot retain every version.
-- **Startup and native memory.** Measure time to the first editable frame, first use of optional editors, process resident memory and native resource lifetimes. Lazy loading can shift a startup pause to the first interaction. Test both paths.
+- **Startup and native memory.** Bounded native handle caches (including `FontOwner`-finalized `sk_font_t`/`CTFontRef` eviction in [web/text.jl](../web/text.jl) and finalizer-backed Skia overlay images in [look.jl](../look.jl) and [window/palette.jl](../window/palette.jl)) prevent long-session native leaks. Continue measuring time to first editable frame, first use of optional editors, process resident memory, and `PAGE_MODULES` retention.
 - **Measurement discipline.** Keep small, medium and large fixtures. Report warm median and tail latency, allocated bytes, retained Julia objects and process memory separately. Use forced recomputation as the correctness reference for every incremental cache.

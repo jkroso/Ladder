@@ -572,9 +572,40 @@ const INLINE = "!`"   # what inline code starts with
 inline_lines(e, b::Buffer) = begin
   slot = (:inline, b.path)
   hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == b.version && return hit[2]::Vector{Int}
+  if hit isa Tuple && length(hit) == 4 && hit[1] === b
+    hit[2] == b.version && return hit[4]::Vector{Int}
+    ch = change_since(b, hit[2], hit[3])
+    if ch !== nothing
+      old = hit[4]::Vector{Int}
+      from, to = ch.head + 1, ch.new_length - ch.tail
+      if isempty(old)
+        found = Int[]
+        for i in from:to
+          occursin(INLINE, @inbounds(b.lines[i])) && push!(found, i)
+        end
+        val = isempty(found) ? old : found
+        e.flows[slot] = (b, b.version, ch.new_length, val)
+        return val
+      else
+        delta = ch.new_length - ch.old_length
+        tail_start = ch.old_length - ch.tail + 1
+        val = Int[]
+        for i in old
+          i <= ch.head && push!(val, i)
+        end
+        for i in from:to
+          occursin(INLINE, @inbounds(b.lines[i])) && push!(val, i)
+        end
+        for i in old
+          i >= tail_start && push!(val, i + delta)
+        end
+        e.flows[slot] = (b, b.version, ch.new_length, val)
+        return val
+      end
+    end
+  end
   val = [i for (i, text) in enumerate(b.lines) if occursin(INLINE, text)]
-  e.flows[slot] = (b.version, val)
+  e.flows[slot] = (b, b.version, length(b.lines), val)
   val
 end
 

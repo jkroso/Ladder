@@ -31,7 +31,7 @@
 @use "../window/fill_view" fill_wide
 @use "./caret_span" caret_span
 
-export PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
+export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width
 
 # --- the page's lines, laid out ----------------------------------------------------
@@ -186,6 +186,45 @@ in_col_or_fold(columns, i::Int) = begin
   false
 end
 
+# Only the active document can reuse its last layout. Keep a weak reference
+# so a tab switch doesn't leave a second item vector pinned by the cache.
+struct TextRegion
+  key::Tuple
+  items::WeakRef
+  ready::Bool
+end
+
+text_key(e, b, room) =
+  (objectid(b), b.path, b.version, b.caret, b.anchor, b.reading, b.fixed, b.plain,
+   block_selection(b), picked(b), e.width, room, body(e), e.look, e.theme,
+   e.code_font, e.code_weight, e.code_scale, e.indent, notes_stamp(e), Base.get_world_counter())
+
+# Prove eligibility only when a second frame asks for the same layout. Typing
+# successive characters should never add a scan to the ordinary layout pass.
+static_text(items, cache::PlainCache, nstamp::Int) = begin
+  length(items) == length(cache.kept) || return false
+  for (i, it) in enumerate(items)
+    line = cache.kept[i]
+    line !== nothing && line.flow === it.content && (line.ver == 0 || line.ver == nstamp) || return false
+    it.first == it.last == i || return false
+    for row in line.flow.lines, seg in row.segs
+      seg.node === nothing || return false
+    end
+  end
+  true
+end
+
+reusable_text(e) = begin
+  b = e.buf
+  if b.view == :code
+    e.layout isa FileLayout && return true
+    laid = get(e.flows, (:lines, b.path, b.view), nothing)
+    return laid isa Laid && laid.version == b.version && laid.items === e.layout
+  end
+  r = get(e.flows, :text_region, nothing)
+  r isa TextRegion && r.ready && r.items.value === e.layout
+end
+
 """
 Work out what the page shows and how tall each part is, for text that's `width`
 wide. A table can be as wide as `room`. The window's own page has the room at
@@ -210,6 +249,22 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   (readonly(b) || b.view == :text) && return e.layout = file_lines(e, b)
   # A file of code is lines of text too, which a key can change
   b.view == :code && columns === nothing && lowered(e) === nothing && return e.layout = slide_items(e, file_lines(e, b))
+  # Keep dynamic pages on the full path. Scroll, hover and caret blink
+  # don't change the geometry of ordinary text.
+  key = if b.view == :markdown && columns === nothing && hosted(e) === nothing &&
+           lowered(e) === nothing && alone_lines(e) === nothing && slideshow(e) === nothing &&
+           isempty(b.others) && end_room(e) == 0px && !Eml.isemail(b.path)
+    text_key(e, b, room)
+  end
+  previous = pop!(e.flows, :text_region, nothing)
+  if key !== nothing && previous isa TextRegion && key == previous.key && previous.items.value === e.layout
+    cache = get(e.flows, (:plain, b.path), nothing)
+    if cache isa PlainCache && (previous.ready || static_text(e.layout, cache, key[20]))
+      e.flows[:text_region] = previous.ready ? previous : TextRegion(key, previous.items, true)
+      return e.layout
+    end
+    key = nothing
+  end
   items = Item[]
   # These three have their types written out. What a block or a table gives has no type that Julia knows before it
   # runs, and without these the loop below would look up the type of each of them for every line of the page.
@@ -472,6 +527,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   end
   wide === nothing || (wide = unwiden!(e, items, wide))
   columns === nothing || column_turn!(columns, e, items, n + 1, top)   # the page ends in a column
+  if key !== nothing && cache !== nothing && sent === nothing && length(items) == length(b.lines)
+    e.flows[:text_region] = TextRegion(key, WeakRef(items), false)
+  end
   e.layout = slide_items(e, items)   # while the page shows as slides, only the items of one slide
 end
 

@@ -282,11 +282,26 @@ part_width(x::Entry) = (x.level < 7 ? TT_MARK : measure(Face(SANS, "", 13px, col
 "How wide the headings and the component after the file's name are, with a › before each"
 parts_wide(parts) = sum((part_width(x) + TT_ARROW for x in parts), init=0px)
 
+title_path_fs(e, path::String) = begin
+  s = state_of(e, TitlePathState)
+  now = time()
+  fc = s.fs_cache
+  if fc !== nothing && fc[1] == path && now - fc[2] < 0.5
+    return fc
+  end
+  is_f = !isempty(path) && isfile(path)
+  is_d = !is_f && !isempty(path) && isdir(path)
+  dir_ok = isabspath(path) && isdir(dirname(path))
+  res = (path, now, is_f, is_d, dir_ok)
+  s.fs_cache = res
+  res
+end
+
 "True when the path has a › after the file's name, to search the file: a Markdown page, of the Mac or from a web server"
-searchable(e) = e.buf.view == :markdown && (isfile(e.buf.path) || isremote(e.buf.path))
+searchable(e) = e.buf.view == :markdown && (isremote(e.buf.path) || title_path_fs(e, e.buf.path)[3])
 
 "True when the path ends with a › after the name of the folder that the page shows, which lists what's in it, as each › after a folder does"
-folder_arrow(e) = e.buf.view == :file && !isremote(e.buf.path) && isdir(e.buf.path)
+folder_arrow(e) = e.buf.view == :file && !isremote(e.buf.path) && title_path_fs(e, e.buf.path)[4]
 
 "How wide the path's parts after the file's name are: each heading and the component, with the › before each, and the › after the last heading, or the › after a folder's name"
 trail_parts_wide(e, parts) = searchable(e) ? parts_wide(parts) + (isempty(parts) || parts[end].level < 7 ? TT_ARROW : 0px) : folder_arrow(e) ? TT_ARROW : 0px
@@ -310,7 +325,32 @@ focus_parts(e) = begin
   ks = kinds(b)
   # The bar asks in every frame, and a code block in a language of its own makes `outline` look for a file, so it's kept until the text changes
   kept = s.outline
-  found = kept !== nothing && kept[1] === b && kept[2] == b.version ? kept[3] : (s.outline = (b, b.version, outline(b)))[3]
+  found = if kept !== nothing && kept[1] === b && kept[2] == b.version
+    kept[3]
+  else
+    reused = nothing
+    if kept !== nothing && kept[1] === b && s.outline_meta !== nothing
+      old_ks, old_len = s.outline_meta
+      if old_ks === ks
+        ch = change_since(b, kept[2], old_len)
+        if ch !== nothing && ch.new_length == ch.old_length
+          prose_only = true
+          for i in (ch.head + 1):(ch.new_length - ch.tail)
+            k = @inbounds ks[i].kind
+            if k == Kind.heading || k == Kind.fence || k == Kind.code
+              prose_only = false
+              break
+            end
+          end
+          prose_only && (reused = kept[3])
+        end
+      end
+    end
+    out_val = reused === nothing ? outline(b) : reused
+    s.outline = (b, b.version, out_val)
+    s.outline_meta = (ks, length(b.lines))
+    out_val
+  end
   heads, on = Entry[], nothing
   for x in found
     x.line > line && break
@@ -398,7 +438,7 @@ list like the file finder covers the page.
 trail_can_show(e) = begin
   path = e.buf.path
   # A page from a web server has a path too, from the server's name
-  !nofile(e) && (isremote(path) || (isabspath(path) && isdir(dirname(path)))) && renaming(e, :title) != path && e.popup == :none
+  !nofile(e) && (isremote(path) || title_path_fs(e, path)[5]) && renaming(e, :title) != path && e.popup == :none
 end
 
 """
@@ -1107,6 +1147,8 @@ end
 @def mutable struct TitlePathState
   lead::px = 0px                                 # how far the file's name is from the left of the title in the bar, for the path
   outline::Union{Nothing,Tuple} = nothing        # the text that shows, its version and its outline, kept until the text changes: see `focus_parts`
+  outline_meta::Any = nothing                    # (kinds_vec, line_count) for incremental outline skip on prose edits
+  fs_cache::Union{Nothing,Tuple{String,Float64,Bool,Bool,Bool}} = nothing   # short-TTL stat cache for path checks
   focus_cache::Union{Nothing,Tuple} = nothing    # cached `focus_parts(e)` for `(buf, version, caret, plain)`
   hover::Union{Nothing,Float64} = nothing        # when the mouse came over the file's name, or nothing while the path has no reason to show
   trail::Union{Nothing,TitleTrail} = nothing     # the path, or nothing until it first shows

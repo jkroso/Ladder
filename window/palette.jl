@@ -3,7 +3,9 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect scene show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_clip register_font weight_of weight_name TextInput Icon
+@use "github.com/jkroso/MiniFB.jl/skia" srgb
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect scene show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_clip register_font weight_of weight_name TextInput Icon popups
+@use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../markdown" Kind words
 @use "../blocks/sheet" parts shown
@@ -1918,15 +1920,20 @@ draw(ctx, size, ui::ConcreteRect, lens::PaletteLens) = begin
   outline, inside, closed = lens_shapes(plan.list)
   f = plan.list.frame
   # The list's shadow, which stops at the bar
-  with_clip(ctx, 0px, 0px, px(plan.W), px(plan.bar.y)) do
-    shade = ink(RGBA(0, 0, 0, theme_shown(e) == :night ? 0.5 : 0.14))
-    blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, 9f0, true)
-    Skia.sk_paint_set_maskfilter(shade, blur)
-    shape = path_through([(f.x, f.y + 4); (f.x + f.w, f.y + 4); (f.x + f.w, f.y + f.h + 4); (f.x, f.y + f.h + 4)], true)
-    Skia.sk_canvas_draw_path(ctx, shape, shade)
-    Skia.sk_path_delete(shape)
-    Skia.sk_maskfilter_unref(blur)
-    Skia.sk_paint_delete(shade)
+  sx0, sy0 = max(0.0, f.x - 32.0), max(0.0, f.y - 28.0)
+  sx1, sy1 = min(plan.W, f.x + f.w + 32.0), min(plan.bar.y, f.y + f.h + 36.0)
+  night = theme_shown(e) == :night
+  cached_overlay(ctx, :palette_lens, sx0, sy0, sx1 - sx0, sy1 - sy0, (plan.W, plan.bar.y, f.x, f.y, f.w, f.h, night)) do c_ctx
+    with_clip(c_ctx, 0px, 0px, px(plan.W), px(plan.bar.y)) do
+      shade = ink(RGBA(0, 0, 0, night ? 0.5 : 0.14))
+      blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, 9f0, true)
+      Skia.sk_paint_set_maskfilter(shade, blur)
+      shape = path_through([(f.x, f.y + 4); (f.x + f.w, f.y + 4); (f.x + f.w, f.y + f.h + 4); (f.x, f.y + f.h + 4)], true)
+      Skia.sk_canvas_draw_path(c_ctx, shape, shade)
+      Skia.sk_path_delete(shape)
+      Skia.sk_maskfilter_unref(blur)
+      Skia.sk_paint_delete(shade)
+    end
   end
   paint = ink(c.drop)
   shape = path_through(inside, true)
@@ -1939,39 +1946,115 @@ end
 # One pixel at the corner of the window, as the lens is, so it takes no clicks. It draws where the plan says.
 describe(::PaletteFrost) = Box(fixed(1px), height(1px))
 
-draw(ctx, size, ui::ConcreteRect, f::PaletteFrost) = begin
-  plan = palette(editor(f)).plan
-  plan === nothing && return
-  b, top = plan.band, plan.bar.y - OMNI_FADE
-  blur_under(ctx, b.x, top, b.w, b.y + b.h - top, OMNI_BLUR, fade=OMNI_FADE)
+mutable struct FrostCache
+  key::Tuple
+  img::Ptr{Skia.sk_image_t}
+  px0::Int
+  py0::Int
+  pw::Int
+  ph::Int
 end
 
-"""
-Blur what's drawn so far in the part `(x, y, w, h)` of the window, as frosted
-glass blurs what's behind it. `sigma` is how far the blur spreads. It copies
-the pixels drawn so far, and draws the copy back blurred, cut to that part. A
-canvas with no pixels of its own, like one that records, stays as it is. With
-`fade`, the blur is none at the top of the part, and comes in smoothly to the
-whole of it `fade` pixels down.
-"""
-blur_under(ctx, x, y, w, h, sigma; fade=0.0) = begin
+drop_frost!(fc::FrostCache) = begin
+  fc.img != C_NULL && (Skia.sk_image_unref(fc.img); fc.img = C_NULL)
+  nothing
+end
+
+frost_key(e, p, size, sx, sy, tx, ty, x, y, w, h) = begin
+  skipping[] || return nothing
+  win = window_of(e)
+  (win === nothing || (!win.animating && isempty(popups(win)))) || return nothing
+  isempty(fresh(e)) || return nothing
+  click_chip(e, p) === nothing || return nothing
+  b = e.buf
+  b.view in (:markdown, :code, :text) || return nothing
+  if !(e.layout isa FileLayout)
+    for i in e.shown
+      1 <= i <= length(e.layout) || return nothing
+      c = @inbounds e.layout[i].content
+      (c isa Flow || c isa Grid) || return nothing
+    end
+  end
+  tabs_scroll = get(e.nodes, :tabs_scroll, nothing)
+  tabs_off = tabs_scroll === nothing ? 0px : tabs_scroll.offset
+  (size, sx, sy, tx, ty, x, y, w, h, OMNI_BLUR, OMNI_FADE,
+   objectid(b), b.path, b.version, b.view, b.reading, b.plain, b.caret, b.anchor,
+   e.scroll.offset, sideways(e), e.width, e.theme, e.look, e.shown, e.panel, e.side, e.right,
+   e.origin, e.files_scroll.offset, tabs_off, win !== nothing && win.focus === e,
+   colours.bg, colours.ink, colours.panel, Base.get_world_counter())
+end
+
+draw(ctx, size, ui::ConcreteRect, f::PaletteFrost) = begin
+  e = editor(f)
+  p = palette(e)
+  plan = p.plan
+  plan === nothing && return
+  b, top = plan.band, plan.bar.y - OMNI_FADE
+  x, y, w, h = b.x, top, b.w, b.y + b.h - top
   (w > 0 && h > 0) || return
   surface = Skia.sk_canvas_get_surface(ctx)
   surface == C_NULL && return
-  image = Skia.sk_surface_make_image_snapshot(surface)
-  image == C_NULL && return
   m = Ref{Skia.sk_matrix_t}()
   Skia.sk_canvas_get_total_matrix(ctx, m)
   sx, sy, tx, ty = Float64(m[].scaleX), Float64(m[].scaleY), Float64(m[].transX), Float64(m[].transY)
+  key = frost_key(e, p, size, sx, sy, tx, ty, x, y, w, h)
+  if key === nothing
+    blur_under(ctx, x, y, w, h, OMNI_BLUR, fade=OMNI_FADE)
+    return
+  end
+  prev = get(e.flows, :palette_frost, nothing)
+  if prev isa FrostCache && prev.key == key && prev.img != C_NULL
+    paint_picture(ctx, prev.img, (0, 0, prev.pw, prev.ph),
+                  ((prev.px0 - tx) / sx, (prev.py0 - ty) / sy, prev.pw / sx, prev.ph / sy))
+    return
+  end
+  image = Skia.sk_surface_make_image_snapshot(surface)
+  image == C_NULL && return
+  iw, ih = Float64(Skia.sk_image_get_width(image)), Float64(Skia.sk_image_get_height(image))
+  px0 = max(0, floor(Int, sx * x + tx))
+  py0 = max(0, floor(Int, sy * y + ty))
+  px1 = min(Int(iw), ceil(Int, sx * (x + w) + tx))
+  py1 = min(Int(ih), ceil(Int, sy * (y + h) + ty))
+  pw, ph = px1 - px0, py1 - py0
+  if pw <= 0 || ph <= 0
+    Skia.sk_image_unref(image)
+    return
+  end
+  info = Ref(Skia.sk_image_info_t(srgb[], Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(pw), Int32(ph)))
+  off = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+  if off == C_NULL
+    Skia.sk_image_unref(image)
+    blur_under(ctx, x, y, w, h, OMNI_BLUR, fade=OMNI_FADE)
+    return
+  end
+  off_ctx = Skia.sk_surface_get_canvas(off)
+  Skia.sk_canvas_clear(off_ctx, 0x00000000)
+  Skia.sk_canvas_translate(off_ctx, Float32(-px0 + tx), Float32(-py0 + ty))
+  Skia.sk_canvas_scale(off_ctx, Float32(sx), Float32(sy))
+  blur_snapshot_onto(off_ctx, image, iw, ih, sx, sy, tx, ty, x, y, w, h, OMNI_BLUR; fade=OMNI_FADE, use_layer=false)
+  cached = Skia.sk_surface_make_image_snapshot(off)
+  Skia.sk_surface_unref(off)
+  Skia.sk_image_unref(image)
+  if cached == C_NULL
+    blur_under(ctx, x, y, w, h, OMNI_BLUR, fade=OMNI_FADE)
+    return
+  end
+  prev isa FrostCache && drop_frost!(prev)
+  fc = FrostCache(key, cached, px0, py0, pw, ph)
+  finalizer(drop_frost!, fc)
+  e.flows[:palette_frost] = fc
+  paint_picture(ctx, cached, (0, 0, pw, ph), ((px0 - tx) / sx, (py0 - ty) / sy, pw / sx, ph / sy))
+end
+
+blur_snapshot_onto(ctx, image, iw, ih, sx, sy, tx, ty, x, y, w, h, sigma; fade=0.0, use_layer::Bool=true) = begin
   # The copy is in the screen's pixels. Only the part that the blur reads is drawn: the part, and as far round it as the blur spreads.
   reach = 3sigma
-  iw, ih = Float64(Skia.sk_image_get_width(image)), Float64(Skia.sk_image_get_height(image))
   l, t = max(0.0, sx * (x - reach) + tx), max(0.0, sy * (y - reach) + ty)
   r, d = min(iw, sx * (x + w + reach) + tx), min(ih, sy * (y + h + reach) + ty)
   if r > l && d > t
     area = Ref(Skia.sk_rect_t(Float32(x), Float32(y), Float32(x + w), Float32(y + h)))
     # A fade needs a layer of its own, so that the mask takes away only some of the blur and none of what's under it
-    fade > 0 && Skia.sk_canvas_save_layer(ctx, area, C_NULL)
+    fade > 0 && use_layer && Skia.sk_canvas_save_layer(ctx, area, C_NULL)
     paint = Skia.sk_paint_new()
     blur = Skia.sk_imagefilter_new_blur(Float32(sigma), Float32(sigma), Skia.SK_TILE_MODE_CLAMP, C_NULL, C_NULL)
     Skia.sk_paint_set_imagefilter(paint, blur)
@@ -1992,9 +2075,31 @@ blur_under(ctx, x, y, w, h, sigma; fade=0.0) = begin
       Skia.sk_canvas_draw_rect(ctx, area, mask)
       Skia.sk_shader_unref(shader)
       Skia.sk_paint_delete(mask)
-      Skia.sk_canvas_restore(ctx)
+      use_layer && Skia.sk_canvas_restore(ctx)
     end
   end
+  nothing
+end
+
+"""
+Blur what's drawn so far in the part `(x, y, w, h)` of the window, as frosted
+glass blurs what's behind it. `sigma` is how far the blur spreads. It copies
+the pixels drawn so far, and draws the copy back blurred, cut to that part. A
+canvas with no pixels of its own, like one that records, stays as it is. With
+`fade`, the blur is none at the top of the part, and comes in smoothly to the
+whole of it `fade` pixels down.
+"""
+blur_under(ctx, x, y, w, h, sigma; fade=0.0) = begin
+  (w > 0 && h > 0) || return
+  surface = Skia.sk_canvas_get_surface(ctx)
+  surface == C_NULL && return
+  image = Skia.sk_surface_make_image_snapshot(surface)
+  image == C_NULL && return
+  m = Ref{Skia.sk_matrix_t}()
+  Skia.sk_canvas_get_total_matrix(ctx, m)
+  sx, sy, tx, ty = Float64(m[].scaleX), Float64(m[].scaleY), Float64(m[].transX), Float64(m[].transY)
+  iw, ih = Float64(Skia.sk_image_get_width(image)), Float64(Skia.sk_image_get_height(image))
+  blur_snapshot_onto(ctx, image, iw, ih, sx, sy, tx, ty, x, y, w, h, sigma; fade, use_layer=true)
   Skia.sk_image_unref(image)
 end
 
@@ -2004,6 +2109,21 @@ omni_key(c, sign, on) = Box(height(22px), padding(8px, 0px), radius(4px), backgr
 
 "The signs of the keys of a shortcut, one for each key, as Centient shows them: ⌘, ⇧ and P for ⌘⇧P"
 key_signs(s::Shortcut) = String[sign for stroke in s for sign in [[sign for (key, _, sign) in HOLDS if key in stroke.held]; get(() -> uppercase(KEY_OF[stroke.key]), KEY_SIGNS, stroke.key)]]
+
+# Moving the pick changes the old and new highlights and their adjacent
+# dividers. Argument choices also depend on the room for the note.
+inputs(r::PaletteRow) = begin
+  e = editor(r)
+  p = palette(e)
+  (p !== nothing && r.k in eachindex(p.rows)) || return nothing
+  row = p.rows[r.k]
+  state = (r.k, p.pick == r.k, p.pick == r.k-1, theme_shown(e), row.name, row.note)
+  if p.command === nothing
+    return (state, row.on, row.keys, strip_text(input(e)))
+  end
+  list = p.plan === nothing ? nothing : p.plan.list
+  (state, list === nothing ? Inf : list.frame.w)
+end
 
 describe(r::PaletteRow) = begin
   e = editor(r)

@@ -1,0 +1,182 @@
+# KIP_FROZEN=1 julia -O0 --project=. test/regions_test.jl
+@use Test: @testset, @test
+@use "../main" => K
+@use "github.com/jkroso/MiniFB.jl" Window
+@use "github.com/jkroso/UI.jl" px save_png
+@use "github.com/jkroso/UI.jl/Interface/abstract" skipping version
+@use "github.com/jkroso/UI.jl/Interface/testing" pixels
+@use "./drive" drive
+
+const dir = mktempdir()
+K.SETTINGS_FILE[] = joinpath(dir, "settings")
+K.PLACE_FILE[] = joinpath(dir, "place")
+
+function compare_redraw(e, w, frames)
+  path = joinpath(dir, "frame.png")
+  frames(3)
+  save_png(path, w)
+  before = pixels(path)
+  saved = skipping[]
+  try
+    skipping[] = false
+    empty!(e.flows)
+    frames(1)
+    save_png(path, w)
+    @test before == pixels(path)
+  finally
+    skipping[] = saved
+  end
+end
+
+@testset "text geometry survives a blink and follows scroll, edits and undo" begin
+  path = joinpath(dir, "text.md")
+  write(path, join(["## Title $i\n\nA **formatted** paragraph $i.\n" for i in 1:250], "\n"))
+  e = K.build_editor(path)
+  w = Window(e, size=(900px, 700px))
+  (; frames) = drive(w, frames=1)
+  try
+    e.buf.reading = true
+    frames(5)
+    block = first(K.shown_parts(e))
+    v, items, visible = version(block), e.layout, e.shown
+    e.blink = time()
+    frames()
+    @test first(K.shown_parts(e)) === block && version(block) == v != 0
+    @test e.layout === items
+    e.scroll.offset = 480px
+    frames()
+    @test first(K.shown_parts(e)) !== block && e.layout === items && e.shown != visible
+    K.edit!(e.buf, (3, 0), (3, 0), "More words ")
+    frames()
+    @test e.layout !== items
+    K.undo!(e.buf)
+    frames()
+    @test [it.top for it in e.layout] == [it.top for it in items]
+    e.buf.reading = true
+    e.scroll.offset = 0px
+    compare_redraw(e, w, frames)
+  finally
+    close(w)
+  end
+end
+
+@testset "source selection and document have separate revisions" begin
+  path = joinpath(dir, "code.jl")
+  write(path, join(["value$i = $i" for i in 1:800], "\n"))
+  e = K.build_editor(path)
+  w = Window(e, size=(900px, 700px))
+  (; frames) = drive(w, frames=1)
+  try
+    frames(5)
+    block = first(K.shown_parts(e))
+    v = version(block)
+    e.buf.anchor, e.buf.caret = (2, 1), (4, 2)
+    frames(2)
+    @test first(K.shown_parts(e)) === block && version(block) == v != 0
+    ui = (left=0px, top=0px)
+    boxes = K.selection_boxes(nothing, e, ui)
+    @test !isempty(boxes) && K.selection_boxes(nothing, e, ui) === boxes
+    e.buf.caret = (4, 5)
+    @test K.selection_boxes(nothing, e, ui) != boxes
+    @test K.selection_boxes(nothing, e, (left=20px, top=0px)) != K.selection_boxes(nothing, e, ui)
+    e.buf.reading = true
+    compare_redraw(e, w, frames)
+  finally
+    close(w)
+  end
+end
+
+@testset "popup updates only affected rows and tables keep their layout path" begin
+  path = joinpath(dir, "grid.md")
+  write(path, "| Name | Count |\n| --- | --- |\n| A | 123 |\n")
+  e = K.build_editor(path)
+  w = Window(e, size=(900px, 800px))
+  (; frames) = drive(w, frames=1, slide=false)
+  try
+    frames(5)
+    @test !K.reusable_text(e) && first(e.layout).content isa K.Grid
+    K.open_palette!(e)
+    frames(4)
+    p = K.palette(e)
+    row(k) = e.nodes[(:palette_row, k)]
+    frames(2)
+    v1, v4 = version(row(1)), version(row(4))
+    @test v1 > 0 && v4 > 0 && p.pick == 1
+    p.pick = 2
+    frames()
+    @test p.pick == 2
+    @test version(row(1)) != v1
+    @test version(row(4)) == v4
+    # Cached PaletteFrost blur and PaletteLens shadow must match fresh uncached redraw pixel-for-pixel
+    w.focus = nothing
+    compare_redraw(e, w, frames)
+  finally
+    close(w)
+  end
+end
+
+function first_of(parts, T)
+  for p in parts
+    p isa T && return p
+  end
+  nothing
+end
+
+@testset "rich Markdown reuses static blocks and incremental outline/word counts match fresh" begin
+  path = joinpath(dir, "rich.md")
+  write(path, join(["""## Section $i
+
+A **paragraph** with a footnote[^n$i].
+
+```python
+def f$i(x):
+    return x + $i
+```
+
+| Col | Val |
+| --- | --- |
+| A$i | $i |
+
+[^n$i]: Note $i.
+""" for i in 1:25], "\n"))
+  e = K.build_editor(path)
+  w = Window(e, size=(900px, 800px))
+  (; frames) = drive(w, frames=1, slide=false)
+  try
+    e.buf.reading = true
+    frames(5)
+    @test !K.reusable_text(e)
+    shown = K.shown_parts(e)
+    h = first_of(shown, K.Heading)
+    cb = first_of(shown, K.CodeBlock)
+    vh, vc = version(h), version(cb)
+    @test vh > 0 && vc > 0
+    e.blink = time()
+    frames()
+    shown2 = K.shown_parts(e)
+    @test first_of(shown2, K.Heading) === h && version(h) == vh
+    @test first_of(shown2, K.CodeBlock) === cb && version(cb) == vc
+    compare_redraw(e, w, frames)
+    # Sidebar with cached page_shadow matches uncached redraw pixel-for-pixel
+    e.panel || K.toggle_panel!(e)
+    while K.opened(e) != 1
+      frames(1)
+    end
+    compare_redraw(e, w, frames)
+    # Incremental prose edit keeps outline identity and updates word count accurately
+    e.buf.reading = false
+    frames(2)
+    out_before = K.page_outline(e)
+    w_before = K.words_left(e, -Inf)
+    K.edit!(e.buf, (3, 0), (3, 0), "Three extra words ")
+    frames(2)
+    @test K.page_outline(e) === out_before
+    @test K.words_left(e, -Inf) == w_before + 3
+    # Editing a heading invalidates outline
+    K.edit!(e.buf, (1, 0), (1, 0), "#")
+    frames(2)
+    @test K.page_outline(e) !== out_before
+  finally
+    close(w)
+  end
+end

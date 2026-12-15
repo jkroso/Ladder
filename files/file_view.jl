@@ -550,8 +550,22 @@ its bits, its bytes in hexadecimal and its text. A JSON file and a CSV file
 have a level over their text: :file, which is the tree of the one and the
 table of the other. So has an HTML file: the page that its HTML makes.
 """
+const FILE_VIEWS_CACHE = Dict{Tuple{String,Symbol},Tuple{Float64,Tuple}}()
+
 file_views(b::Buffer) = begin
-  (b.view in FILE_VIEWS && !isdir(b.path)) || return ()   # a folder that shows in the page has one way to show
+  b.view in FILE_VIEWS || return ()
+  now = time()
+  key = (b.path, b.view)
+  hit = get(FILE_VIEWS_CACHE, key, nothing)
+  hit !== nothing && now - hit[1] < 0.25 && return hit[2]
+  res = compute_file_views(b)
+  length(FILE_VIEWS_CACHE) >= 256 && empty!(FILE_VIEWS_CACHE)
+  FILE_VIEWS_CACHE[key] = (now, res)
+  res
+end
+
+compute_file_views(b::Buffer) = begin
+  isdir(b.path) && return ()   # a folder that shows in the page has one way to show
   (trace_page(b) || log_page(b) || json_page(b) || html_page(b) || term_page(b) || chat_page(b) || cut_page(b) || art_page(b) || pdf_page(b)) && return FILE_VIEWS
   if file_has_view(b.path)
     s = stat(b.path)

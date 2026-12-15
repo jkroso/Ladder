@@ -271,7 +271,7 @@ draw(ctx, size, ui::ConcreteRect, ::OutlineShadow) = begin
   far = left - 2PAGE_SHADOW_BLUR
   edge(p) = (Skia.sk_path_move_to(p, far, top); Skia.sk_path_line_to(p, left, top); Skia.sk_path_line_to(p, left, bottom);
              Skia.sk_path_line_to(p, far, bottom); Skia.sk_path_close(p))
-  shadow_beside(ctx, ui.left, ui.top, ui.width, ui.height, edge)
+  shadow_beside(ctx, ui.left, ui.top, min(ui.width, px(ceil(2PAGE_SHADOW_BLUR + 4))), ui.height, edge; tag=:outline, key=())
   nothing
 end
 

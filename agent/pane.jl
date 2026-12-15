@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! popups with_clip image_aspect Icon stop! click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! popups with_clip image_aspect Icon stop! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" thumbnail
 @use "../merge" unified
@@ -32,7 +32,7 @@
 @use "./pointing" exports...
 @use "../window/showed_before" note_place!
 @use "../page/caret_span" caret_span
-@use "../markdown" words
+@use "../markdown" Kind words
 
 export PaneField, PaneReply, PaneWaiting, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
        pane_waiting, waiting_row, waiting_about, waiting_changed, context_mark, changed_words, WAITING_LINES, WAITING_ABOUT,
@@ -742,6 +742,7 @@ const MOST_PARAGRAPH = 2000   # characters. A longer paragraph doesn't go to the
   html_letters::Union{Nothing,Tuple{Tuple,NamedTuple}} = nothing                      # an HTML file and when it last changed, and its text with the letters that its page can show
   page_letters::Union{Nothing,Tuple{Any,Any}} = nothing                               # the page that a Browser shows, and its letters
   outline::Union{Nothing,Tuple{Buffer,Int,Vector}} = nothing                          # the page's text, its version, and its outline: see `page_outline`
+  outline_meta::Any = nothing                                                         # (kinds_vec, line_count) for incremental outline skip on prose edits
   html_outline::Union{Nothing,Tuple{Any,Vector{Entry},Vector{Float64}}} = nothing     # the page of an HTML file, its headings, and how far down the page each one is
 end
 
@@ -845,11 +846,36 @@ It's kept until the text changes.
 """
 page_outline(e, b::Buffer) = begin
   b.view in (:markdown, :code) || return nothing
-  kept = state_of(e, PaneKept).outline
+  pk = state_of(e, PaneKept)
+  kept = pk.outline
   kept !== nothing && kept[1] === b && kept[2] == b.version && return kept[3]::Vector{Entry}
+  if b.view == :markdown && kept !== nothing && kept[1] === b && pk.outline_meta !== nothing
+    old_ks, old_len = pk.outline_meta
+    ks = kinds(b)
+    if old_ks === ks
+      ch = change_since(b, kept[2], old_len)
+      if ch !== nothing && ch.new_length == ch.old_length
+        from, to = ch.head + 1, ch.new_length - ch.tail
+        prose_only = true
+        for i in from:to
+          k = @inbounds ks[i].kind
+          if k == Kind.heading || k == Kind.fence || k == Kind.code
+            prose_only = false
+            break
+          end
+        end
+        if prose_only
+          pk.outline = (b, b.version, kept[3])
+          pk.outline_meta = (ks, ch.new_length)
+          return kept[3]::Vector{Entry}
+        end
+      end
+    end
+  end
   found = b.view == :markdown ? outline(b) :
           [Entry(h.line, h.what == "section" ? 1 : 2, h.words, h.what == "section" ? "text-left" : "braces", h.line) for h in code_places(e)]
-  state_of(e, PaneKept).outline = (b, b.version, found)
+  pk.outline = (b, b.version, found)
+  pk.outline_meta = b.view == :markdown ? (kinds(b), length(b.lines)) : nothing
   found
 end
 
@@ -2573,6 +2599,9 @@ row that the outline last showed you: see `outline_follows!`.
   part::Float64 = 0.0
   counted::Any = nothing
   words::Vector{Int} = Int[]          # how many words there are up to the end of each line, or of each run of an HTML page's words
+  words_ver::Int = -1                 # buffer version for incremental Markdown word counts
+  line_words::Vector{Int} = Int[]     # per-line word counts for Markdown buffers
+  chunk_words::Vector{Int} = Int[]    # cumulative word counts per WORD_CHUNK lines
   tops::Vector{Float64} = Float64[]   # how far down an HTML page each run of its words is, in px
   shown::Int = 0                      # the row that the outline last scrolled to, to show it
   wide::px = 0px                      # cached width of the outline pane for OutlineRow layout
@@ -2649,7 +2678,22 @@ reading_place(e, entries) = begin
   seen = page_seen(e)
   seen === nothing && return nothing
   top, tall, reach = seen
-  tops = html_shown(e) ? (t = html_outline(e)[2]; Float64[t[x.line] for x in entries]) : Float64[top_of_line(e, x.line) for x in entries]
+  kept = get(e.nodes, :outline_rows, nothing)
+  tops = if html_shown(e)
+    t = html_outline(e)[2]
+    Float64[t[x.line] for x in entries]
+  elseif kept !== nothing && kept.data.shown === entries
+    if kept.layout.value !== e.layout
+      resize!(kept.tops, length(entries))
+      for (i, x) in enumerate(entries)
+        kept.tops[i] = top_of_line(e, x.line)
+      end
+      e.nodes[:outline_rows] = merge(kept, (layout=WeakRef(e.layout),))
+    end
+    kept.tops
+  else
+    Float64[top_of_line(e, x.line) for x in entries]
+  end
   (top + read_lead(tall), tops, reach + tall)
 end
 
@@ -2716,6 +2760,36 @@ section_in_view(e) = begin
   k === nothing ? nothing : entries[k]
 end
 
+const WORD_CHUNK = 128
+
+rebuild_word_chunks!(chunks::Vector{Int}, lw::Vector{Int}) = begin
+  n = length(lw)
+  nc = cld(n, WORD_CHUNK)
+  resize!(chunks, nc)
+  acc = 0
+  for c in 1:nc
+    lo = (c - 1) * WORD_CHUNK + 1
+    hi = min(c * WORD_CHUNK, n)
+    @inbounds for i in lo:hi
+      acc += lw[i]
+    end
+    @inbounds chunks[c] = acc
+  end
+  chunks
+end
+
+words_up_to(lw::Vector{Int}, chunks::Vector{Int}, i::Int) = begin
+  i <= 0 && return 0
+  n = length(lw)
+  i >= n && return isempty(chunks) ? 0 : @inbounds(chunks[end])
+  c = i ÷ WORD_CHUNK
+  acc = c > 0 ? @inbounds(chunks[c]) : 0
+  @inbounds for j in (c * WORD_CHUNK + 1):i
+    acc += lw[j]
+  end
+  acc
+end
+
 """
 How many words of the page of `e` come after the place `at`, in px down the
 page, or nothing for a page that isn't words, like a file of code. The count
@@ -2732,25 +2806,53 @@ words_left(e, at) = begin
       l.tops = Float64[w.top * p.zoom for w in ws]
       l.words = cumsum(Int[words((String(w.letters),)) for w in ws])
       l.counted = p
+      l.words_ver = -1
     end
     k = searchsortedlast(l.tops, at)
     return isempty(l.words) ? 0 : l.words[end] - (k == 0 ? 0 : l.words[k])
   end
   bf = e.buf
   bf.view == :markdown || return nothing
-  if l.counted != (bf, bf.version)
-    l.words = cumsum(Int[words((s,)) for s in bf.lines])
-    l.counted = (bf, bf.version)
+  if l.counted !== bf || l.words_ver != bf.version
+    ch = l.counted === bf ? change_since(bf, l.words_ver, length(l.line_words)) : nothing
+    if ch !== nothing
+      n, old_n = ch.new_length, ch.old_length
+      from, to = ch.head + 1, n - ch.tail
+      if n == old_n
+        lw = l.line_words
+        for i in from:to
+          @inbounds lw[i] = words((bf.lines[i],))
+        end
+      else
+        old_lw = l.line_words
+        lw = Vector{Int}(undef, n)
+        ch.head > 0 && copyto!(lw, 1, old_lw, 1, ch.head)
+        ch.tail > 0 && copyto!(lw, n - ch.tail + 1, old_lw, old_n - ch.tail + 1, ch.tail)
+        for i in from:to
+          @inbounds lw[i] = words((bf.lines[i],))
+        end
+        l.line_words = lw
+      end
+      rebuild_word_chunks!(l.chunk_words, l.line_words)
+    else
+      l.line_words = Int[words((s,)) for s in bf.lines]
+      rebuild_word_chunks!(l.chunk_words, l.line_words)
+    end
+    l.counted = bf
+    l.words_ver = bf.version
   end
-  (isempty(l.words) || isempty(e.layout)) && return 0
+  (isempty(l.line_words) || isempty(e.layout)) && return 0
+  total = @inbounds l.chunk_words[end]
   # The line that `at` is in counts as much of its words as is under `at`
   k = last_up_to(it -> num(PAGE_TOP + it.top), e.layout, at)
-  k == 0 && return l.words[end]
+  k == 0 && return total
   it = e.layout[k]
-  last = min(it.last, length(l.words))
-  before = it.first > 1 ? l.words[min(it.first - 1, length(l.words))] : 0
+  n_lw = length(l.line_words)
+  last = min(it.last, n_lw)
+  before = it.first > 1 ? words_up_to(l.line_words, l.chunk_words, min(it.first - 1, n_lw)) : 0
+  at_last = words_up_to(l.line_words, l.chunk_words, last)
   part = it.tall <= 0px ? 1.0 : clamp((at - num(PAGE_TOP + it.top)) / num(it.tall), 0.0, 1.0)
-  l.words[end] - round(Int, before + part * (l.words[last] - before))
+  total - round(Int, before + part * (at_last - before))
 end
 
 "What the outline's head says of the time that the rest of the page of `e` takes to read, and whether you've read all of it: nothing for a page that isn't words, or isn't laid out yet"
@@ -2775,9 +2877,17 @@ agent's pane. Elsewhere it's in the page's colours, as the sidebar is.
 """
 describe(o::OutlinePane) = (e = editor(o); with_pane_colours(() -> outline_view(o, e), agent_shows(e)))
 
-outline_view(o, e) = begin
+# The heading tree changes on edits and folds. Its reading indicator and
+# hover state can move every frame without rebuilding all the row labels.
+outline_rows(o, e, entries) = begin
   b = e.buf
-  entries = something(page_outline(e), Entry[])
+  source = state_of(e, PaneKept).outline
+  cacheable = source !== nothing && source[1] === b && source[3] === entries
+  old = get(e.nodes, :outline_rows, nothing)
+  if cacheable && old !== nothing && old.pane === o && old.path == b.path &&
+     old.entries === entries && old.folded == o.folded
+    return old.data
+  end
   heads = filter(x -> x.level <= 6, entries)
   top = isempty(heads) ? 1 : minimum(x -> x.level, heads)
   # A page that starts with its one biggest heading has that for its title, and its sections are the headings a level down
@@ -2787,7 +2897,6 @@ outline_view(o, e) = begin
   said = html_shown(e) ? html_browser(html_part(e)).title : ""
   named = titled ? first(heads).title : !isempty(said) ? said : isempty(b.path) ? "Untitled" : title(b.path)
   sections = count(x -> x.level == base, titled ? heads[2:end] : heads)
-  wide = right_w(e)
   rows, shown = Any[], Entry[]
   under, depth = 0, 0   # the level of a folded heading, whose lines are left out, and how far in the last heading is
   for (k, x) in enumerate(entries)
@@ -2804,15 +2913,32 @@ outline_view(o, e) = begin
     push!(rows, r)
     push!(shown, x)
   end
+  data = (; named, sections, rows, shown)
+  if cacheable
+    e.nodes[:outline_rows] = (pane=o, path=b.path, entries=entries, folded=copy(o.folded), data=data,
+                              layout=WeakRef(nothing), tops=Float64[])
+  else
+    delete!(e.nodes, :outline_rows)
+  end
+  data
+end
+
+outline_view(o, e) = begin
+  entries = something(page_outline(e), Entry[])
+  (; named, sections, rows, shown) = outline_rows(o, e, entries)
+  wide = right_w(e)
   # The row that you're reading, and how much of it: each row that shows runs to the next, so a folded heading has all of its lines
   l = outline_line(e)
   l.parent === nothing && own!(o, l)
   place = reading_place(e, shown)
   was = (l.now, l.part)
+  same = l.rows === rows
   l.rows = rows
   l.wide = wide
   l.now, l.part = place === nothing ? (isempty(rows) ? 0 : 1, 0.0) : reading_now(dot_at(e, place[1]), place[2:3]...)
-  for (k, r) in enumerate(rows)
+  changed = same ? (max(1, min(was[1], l.now)):max(was[1], l.now)) : eachindex(rows)
+  for k in changed
+    r = rows[k]
     r.now = k == l.now
     r.read = k < l.now
   end
@@ -2936,48 +3062,80 @@ point_along(ps, far) = begin
   (out, ps[end])
 end
 
-outline_points_fixed(rows, left::Float64, top::Float64, row_h::Float64) = begin
+append_bend!(ps::Vector{Tuple{Float64,Float64}}, xa::Float64, ya::Float64, xb::Float64, yb::Float64) = begin
+  if xa != xb
+    h = min(OUTLINE_BEND, yb - ya)
+    y0, y1 = (ya + yb) / 2 - h / 2, (ya + yb) / 2 + h / 2
+    push!(ps, (xa, y0))
+    for i in 1:BEND_STEPS
+      t = i / BEND_STEPS
+      s = 1 - t
+      push!(ps, (xa + (xb - xa) * (3t^2 - 2t^3), s^3 * y0 + 3s^2 * t * (y0 + h / 2) + 3s * t^2 * (y1 - h / 2) + t^3 * y1))
+    end
+  end
+  push!(ps, (xb, yb))
+  ps
+end
+
+outline_points_slice(rows, lo::Int, hi::Int, k::Int, part::Float64, left::Float64, top::Float64, row_h::Float64) = begin
+  n = length(rows)
   line_x = num(OUTLINE_LINE_X)
   step_x = num(OUTLINE_STEP)
-  x(k) = left + line_x + step_x * line_depth(rows[k])
-  y(k) = top + row_h * (k - 0.5)
-  ps = [(x(1), y(1))]
-  stops = [0.0]
-  far = 0.0
-  for k in 2:length(rows)
-    xa, ya = x(k - 1), y(k - 1)
-    xb, yb = x(k), y(k)
-    if xa != xb
-      h = min(OUTLINE_BEND, yb - ya)
-      y0, y1 = (ya + yb) / 2 - h / 2, (ya + yb) / 2 + h / 2
-      p = (xa, y0)
-      far += hypot(p[1] - ps[end][1], p[2] - ps[end][2]); push!(ps, p)
-      for i in 1:BEND_STEPS
-        t = i / BEND_STEPS
-        s = 1 - t
-        p = (xa + (xb - xa) * (3t^2 - 2t^3), s^3 * y0 + 3s^2 * t * (y0 + h / 2) + 3s * t^2 * (y1 - h / 2) + t^3 * y1)
-        far += hypot(p[1] - ps[end][1], p[2] - ps[end][2]); push!(ps, p)
-      end
-    end
-    p = (xb, yb)
-    far += hypot(p[1] - ps[end][1], p[2] - ps[end][2]); push!(ps, p)
-    push!(stops, far)
+  x(i) = left + line_x + step_x * line_depth(rows[i])
+  y(i) = top + row_h * (i - 0.5)
+  # Exact dot position and partial segment for row k -> k+1 (or tail after n) in O(1)
+  xk, yk = x(k), y(k)
+  seg = Tuple{Float64,Float64}[(xk, yk)]
+  if k < n
+    append_bend!(seg, xk, yk, x(k + 1), y(k + 1))
+  else
+    push!(seg, (xk, yk + OUTLINE_LINE_ON))
   end
-  p_end = (ps[end][1], ps[end][2] + OUTLINE_LINE_ON)
-  far += hypot(p_end[1] - ps[end][1], p_end[2] - ps[end][2]); push!(ps, p_end)
-  (ps, stops, far)
+  seg_len = 0.0
+  for i in 2:length(seg)
+    seg_len += hypot(seg[i][1] - seg[i-1][1], seg[i][2] - seg[i-1][2])
+  end
+  seg_done, dot = point_along(seg, part * seg_len)
+  # Track polyline strictly over visible rows lo:hi
+  ps = Tuple{Float64,Float64}[(x(lo), y(lo))]
+  stop_k = k == lo ? 1 : 0
+  for i in (lo + 1):hi
+    append_bend!(ps, x(i - 1), y(i - 1), x(i), y(i))
+    i == k && (stop_k = length(ps))
+  end
+  hi == n && push!(ps, (ps[end][1], ps[end][2] + OUTLINE_LINE_ON))
+  done = if k < lo
+    Tuple{Float64,Float64}[]
+  elseif k > hi
+    ps
+  else
+    out = stop_k > 0 ? ps[1:stop_k] : Tuple{Float64,Float64}[]
+    for j in 2:length(seg_done)
+      push!(out, seg_done[j])
+    end
+    out
+  end
+  (ps, done, dot)
 end
 
 # The line over the rows' left: its track, the part that you've read, and the dot where you are, with a gap round the dot
 draw(ctx, size, ui::ConcreteRect, l::OutlineLine) = begin
   n = length(l.rows)
   (n == 0 || l.now == 0) && return nothing
-  ps, stops, far = length(ui.children) == n && n <= 40 ?
-    outline_points(l.rows, ui.children) :
-    outline_points_fixed(l.rows, num(ui.left + 8px), num(ui.top + 6px), num(OUTLINE_ROW))
   k = min(l.now, n)
-  to = k < n ? stops[k+1] : far
-  done, dot = point_along(ps, stops[k] + l.part * (to - stops[k]))
+  ps, done, dot = if length(ui.children) == n && n <= 40
+    p_all, stops, far = outline_points(l.rows, ui.children)
+    to = k < n ? stops[k+1] : far
+    d_all, pt = point_along(p_all, stops[k] + l.part * (to - stops[k]))
+    (p_all, d_all, pt)
+  else
+    row_h = num(OUTLINE_ROW)
+    scroll_top = max(0.0, num(l.scroll_top) - 6.0)
+    view_h = l.scroll_view > 0px ? num(l.scroll_view) : num(size[2])
+    lo = clamp(floor(Int, scroll_top / row_h) - 2, 1, n)
+    hi = clamp(ceil(Int, (scroll_top + view_h) / row_h) + 4, lo, n)
+    outline_points_slice(l.rows, lo, hi, k, l.part, num(ui.left + 8px), num(ui.top + 6px), row_h)
+  end
   Skia.sk_canvas_save(ctx)
   hole = Skia.sk_path_new()
   Skia.sk_path_add_circle(hole, Float32(dot[1]), Float32(dot[2]), Float32(OUTLINE_DOT_ROOM), Skia.SK_PATH_DIRECTION_CW)
@@ -2999,6 +3157,13 @@ draw(ctx, size, ui::ConcreteRect, l::OutlineLine) = begin
   Skia.sk_canvas_draw_circle(ctx, Float32(dot[1]), Float32(dot[2]), Float32(OUTLINE_DOT), paint)
   Skia.sk_paint_delete(paint)
   nothing
+end
+
+inputs(r::OutlineRow) = begin
+  e = editor(r)
+  wide = outline_line(e).wide
+  (r.title, r.icon, r.depth, r.level, r.opens, r.folded, r.read, r.now, ishovered(r),
+   wide > 0px ? wide : right_w(e), colours.ink, colours.dim, colours.faint)
 end
 
 describe(r::OutlineRow) = begin

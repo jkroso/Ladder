@@ -11,7 +11,8 @@
 #     use!(NIGHT)                 # draw with the night theme's colours from now on
 
 @use "github.com/jkroso/UI.jl"...
-@use "github.com/jkroso/MiniFB.jl/skia" measure_text line sk_color
+@use "github.com/jkroso/UI.jl/Interface/abstract" skipping
+@use "github.com/jkroso/MiniFB.jl/skia" measure_text line sk_color srgb
 @use Skia
 @use Colors: @colorant_str, RGB, RGBA, Colorant
 
@@ -25,7 +26,7 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
        FILL_SIDE, CHECK_BAD, MOST_CHOICES, MARK_FILL, THEME_ORDER, NOTE_GAP, SPELL_RED, OUTCOME_ROUND,
        MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT,
-       PAGE_SHADOW_BLUR, PAGE_SHADOW_Y, paint_shadow, shadow_beside
+       PAGE_SHADOW_BLUR, PAGE_SHADOW_Y, paint_shadow, shadow_beside, cached_overlay
 
 # --- look --------------------------------------------------------------------
 
@@ -262,22 +263,102 @@ paint_shadow(f, ctx, c; blur=PAGE_SHADOW_BLUR, y=PAGE_SHADOW_Y) = begin
   Skia.sk_path_delete(p)
 end
 
+mutable struct OverlayImage
+  key::Tuple
+  img::Ptr{Skia.sk_image_t}
+  px0::Int
+  py0::Int
+  pw::Int
+  ph::Int
+end
+
+drop_overlay!(o::OverlayImage) = begin
+  o.img != C_NULL && (Skia.sk_image_unref(o.img); o.img = C_NULL)
+  nothing
+end
+
+const OVERLAY_CACHE = Dict{Symbol,OverlayImage}()
+const OVERLAY_SAMPLING = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
+                                                      Skia.SK_FILTER_MODE_NEAREST, Skia.SK_MIPMAP_MODE_NONE))
+
+"Render `draw_fn(off_ctx)` into a cached device-pixel-aligned offscreen image for `(x, y, w, h)` keyed by `(tag, key)`."
+cached_overlay(draw_fn::Function, ctx, tag::Symbol, x::Real, y::Real, w::Real, h::Real, key) = begin
+  (w > 0 && h > 0) || return nothing
+  surface = Skia.sk_canvas_get_surface(ctx)
+  if surface == C_NULL
+    draw_fn(ctx)
+    return nothing
+  end
+  m = Ref{Skia.sk_matrix_t}()
+  Skia.sk_canvas_get_total_matrix(ctx, m)
+  sx, sy, tx, ty = Float64(m[].scaleX), Float64(m[].scaleY), Float64(m[].transX), Float64(m[].transY)
+  (sx > 0 && sy > 0) || (draw_fn(ctx); return nothing)
+  px0 = floor(Int, sx * x + tx)
+  py0 = floor(Int, sy * y + ty)
+  px1 = ceil(Int, sx * (x + w) + tx)
+  py1 = ceil(Int, sy * (y + h) + ty)
+  pw, ph = px1 - px0, py1 - py0
+  (pw > 0 && ph > 0) || return nothing
+  full_key = (sx, sy, tx - px0, ty - py0, pw, ph, key)
+  hit = skipping[] ? get(OVERLAY_CACHE, tag, nothing) : nothing
+  fresh_img = C_NULL
+  img = if hit !== nothing && hit.key == full_key && hit.img != C_NULL
+    hit.img
+  else
+    info = Ref(Skia.sk_image_info_t(srgb[], Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(pw), Int32(ph)))
+    off = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+    if off == C_NULL
+      draw_fn(ctx)
+      return nothing
+    end
+    off_ctx = Skia.sk_surface_get_canvas(off)
+    Skia.sk_canvas_clear(off_ctx, 0x00000000)
+    Skia.sk_canvas_translate(off_ctx, Float32(-px0 + tx), Float32(-py0 + ty))
+    Skia.sk_canvas_scale(off_ctx, Float32(sx), Float32(sy))
+    draw_fn(off_ctx)
+    made = Skia.sk_surface_make_image_snapshot(off)
+    Skia.sk_surface_unref(off)
+    if made == C_NULL
+      draw_fn(ctx)
+      return nothing
+    end
+    if skipping[]
+      prev = get(OVERLAY_CACHE, tag, nothing)
+      prev !== nothing && drop_overlay!(prev)
+      ov = OverlayImage(full_key, made, px0, py0, pw, ph)
+      finalizer(drop_overlay!, ov)
+      OVERLAY_CACHE[tag] = ov
+    else
+      fresh_img = made
+    end
+    made
+  end
+  src = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(pw), Float32(ph)))
+  dst = Ref(Skia.sk_rect_t(Float32((px0 - tx) / sx), Float32((py0 - ty) / sy),
+                           Float32((px0 + pw - tx) / sx), Float32((py0 + ph - ty) / sy)))
+  Skia.sk_canvas_draw_image_rect(ctx, img, src, dst, OVERLAY_SAMPLING, C_NULL, Skia.SRC_RECT_CONSTRAINT_FAST)
+  fresh_img != C_NULL && Skia.sk_image_unref(fresh_img)
+  nothing
+end
+
 """
 Draw the page's shadow on a panel beside it, in the part of the window from
 `left` and `top`, `wide` and `tall`. `edge` adds the page's shape to a path.
 The shadow is one shape, so it's as dark all along the page's edge. None of it
 falls on the page's shape.
 """
-shadow_beside(ctx, left, top, wide, tall, edge) =
-  with_clip(ctx, left, top, wide, tall) do
+shadow_beside(ctx, left, top, wide, tall, edge; tag=nothing, key=nothing) = begin
+  draw_it(c) = with_clip(c, left, top, wide, tall) do
     shape = Skia.sk_path_new()
     edge(shape)
-    Skia.sk_canvas_save(ctx)
-    Skia.sk_canvas_clip_path_with_operation(ctx, shape, Skia.SK_CLIP_OP_DIFFERENCE, true)
-    paint_shadow_path(shape, ctx, RGBA(0, 0, 0, dark_page() ? 0.3 : 0.08))
-    Skia.sk_canvas_restore(ctx)
+    Skia.sk_canvas_save(c)
+    Skia.sk_canvas_clip_path_with_operation(c, shape, Skia.SK_CLIP_OP_DIFFERENCE, true)
+    paint_shadow_path(shape, c, RGBA(0, 0, 0, dark_page() ? 0.3 : 0.08))
+    Skia.sk_canvas_restore(c)
     Skia.sk_path_delete(shape)
   end
+  tag === nothing ? draw_it(ctx) : cached_overlay(draw_it, ctx, tag, num(left), num(top), num(wide), num(tall), (left, top, wide, tall, key, dark_page()))
+end
 
 # --- fonts and measuring -------------------------------------------------------
 
@@ -350,7 +431,7 @@ end
 const stand_ins = Dict{Tuple{String,Char},String}()
 const LOOK_FONTMGR = Ref{Ptr{Skia.sk_font_mgr_t}}(C_NULL)
 
-__init__() = (LOOK_FONTMGR[] = C_NULL; SHADOW_PAINT[] = C_NULL; empty!(SHADOW_BLURS); nothing)
+__init__() = (LOOK_FONTMGR[] = C_NULL; SHADOW_PAINT[] = C_NULL; empty!(SHADOW_BLURS); empty!(OVERLAY_CACHE); nothing)
 
 look_fontmgr() = (LOOK_FONTMGR[] == C_NULL && (LOOK_FONTMGR[] = Skia.sk_fontmgr_ref_default()); LOOK_FONTMGR[])
 

@@ -50,6 +50,7 @@ export NAMES_SHOWN, NAME, NO_NAMES, no_names, page_names, scope_names, Syntax, N
   scope::Union{Nothing,Tuple{Any,UInt,NTuple{2,Vector{String}},NTuple{2,Vector{String}}}} = nothing   # module, world age, names, and pre-lowercased names
   key_notes::Dict{String,String} = Dict{String,String}()                     # what the list says at the right of each name that the function of a call gives a value: see `name_notes`
   bounds::Union{Nothing,Tuple{Tuple{String,Int},Vector{Bound}}} = nothing    # the page and its version, and the names that its Julia code made then: see `page_bounds`
+  bounds_meta::Any = nothing                                                 # (buf, version, kinds_vec, line_count, has_blocks) for fast Markdown prose edits
   block_bounds::Dict{String,Vector{Tuple{Vector{String},Int,Vector{Bound}}}} = Dict{String,Vector{Tuple{Vector{String},Int,Vector{Bound}}}}()   # per-page cached Markdown Julia block bounds
 end
 
@@ -710,6 +711,33 @@ page_bounds(e) = begin
   whole = b.view == :code && !isempty(ks) && julia(1)
   whole && (found = file_bounds(e, b))
   if !whole
+    meta = st.bounds_meta
+    nblocks = length(BLOCKS)
+    if meta !== nothing && meta[1] === b && meta[3] === ks && meta[6] == nblocks
+      if !meta[5]
+        st.bounds = ((b.path, b.version), Bound[])
+        st.bounds_meta = (b, b.version, ks, length(b.lines), false, nblocks)
+        return st.bounds[2]
+      elseif kept !== nothing
+        ch = change_since(b, meta[2], meta[4])
+        if ch !== nothing && ch.new_length == ch.old_length
+          from, to = ch.head + 1, ch.new_length - ch.tail
+          non_code = true
+          for idx in from:to
+            k = @inbounds ks[idx].kind
+            if k == Kind.code || k == Kind.fence
+              non_code = false
+              break
+            end
+          end
+          if non_code
+            st.bounds = ((b.path, b.version), kept[2])
+            st.bounds_meta = (b, b.version, ks, ch.new_length, true, nblocks)
+            return kept[2]
+          end
+        end
+      end
+    end
     prev = get(st.block_bounds, b.path, nothing)
     next_blocks = Tuple{Vector{String},Int,Vector{Bound}}[]
     i = 1
@@ -741,6 +769,9 @@ page_bounds(e) = begin
     end
     length(st.block_bounds) > 32 && empty!(st.block_bounds)
     st.block_bounds[b.path] = next_blocks
+    st.bounds_meta = (b, b.version, ks, length(b.lines), !isempty(next_blocks), nblocks)
+  else
+    st.bounds_meta = nothing
   end
   st.bounds = ((b.path, b.version), found)
   found

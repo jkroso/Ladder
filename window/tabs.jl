@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip
 @use Colors: RGBA
 @use Skia
 @use "../agent/session" PAINTING_PICTURE close! agent_state
@@ -23,7 +23,7 @@
 @use "./showed_before" exports...
 @use "./top_bar" exports...
 @use "../page/editing" exports...
-@use "../folders/git_marks" git_top GitBranch
+@use "../folders/git_marks" git_top GitBranch GitMark
 @use "../folders/file_changes" exports...
 
 export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
@@ -294,6 +294,10 @@ evict_closed!(e, path) = begin
   objs = get(e.nodes, :tab_objects, nothing)
   objs isa Dict && delete!(objs, path)
   forget_changes!(e, path)
+  for key in (:visible_blocks, :outline_rows, :selection_boxes)
+    region = get(e.nodes, key, nothing)
+    region !== nothing && region.path == path && delete!(e.nodes, key)
+  end
   close_html_node!(pop!(e.nodes, (:html, path), nothing))
   evict_blocks!(e, path)
   for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:outcomes, path),
@@ -526,6 +530,9 @@ toggle_tab_files!(e) = begin
   !s.files && w !== nothing && w.focus === file_tree(e) && focus(e)
   e
 end
+
+inputs(c::TabFiles) = (c.words, state_of(editor(c), TabsState).files, ishovered(c),
+                       colours.ink, colours.dim, colours.faint)
 
 describe(c::TabFiles) = begin
   open = state_of(editor(c), TabsState).files
@@ -924,7 +931,8 @@ page_shadow(ctx, ui, right, top, bottom, t, seen) = begin
     end
     Skia.sk_path_line_to(p, right, bottom); Skia.sk_path_line_to(p, far, bottom); Skia.sk_path_close(p)
   end
-  shadow_beside(ctx, ui.left, ui.top, (right - f(ui.left)) * px, ui.height, edge)
+  shadow_beside(ctx, ui.left, ui.top, (right - f(ui.left)) * px, ui.height, edge;
+                tag=:sidebar, key=(right, top, bottom, high, low, low - high > 2k ? f(t.left) : 0f0))
   nothing
 end
 
@@ -996,6 +1004,43 @@ same name, or nothing. It tells the two apart. `fill_tabs!` finds the names
 that two tabs have.
 """
 tab_folder(e, path) = !isempty(path) && !isremote(path) && tab_name(path) in state_of(e, TabsState).twins ? basename(dirname(path)) : nothing
+
+# Keep the label of an inactive local tab until its displayed data changes.
+# Hover and agent progress need their own child nodes and timers.
+peek_name_room(l) = begin
+  r = rect(l)
+  r === nothing && return l.room
+  line = find_drawn(r, "Tab words")
+  line === nothing ? l.room : line.width
+end
+
+inputs(l::TabLabel) = begin
+  e, path = editor(l), l.path
+  (path == e.buf.path || Tree.hovered(l.parent)) && return nothing
+  s = state_of(e, TabsState)
+  idx = get(s.row_index, path, 0)
+  idx in eachindex(s.open) && tab_path(s.open[idx]) == path || return nothing
+  !isempty(s.visible_range) && !(idx in s.visible_range) && return (:outside, path)
+  (isempty(path) || isremote(path) || s.open[idx].agent !== nothing ||
+   haskey(e.nodes, (:chat, path)) || haskey(e.nodes, (:term, path))) && return nothing
+  o = tab_object(e, path)
+  o isa FSObject || return nothing
+  emarks = entry_marks(e, o)
+  marks_key = if isempty(emarks)
+    ()
+  elseif all(m -> m isa GitBranch || m isa GitMark, emarks)
+    Tuple(m isa GitBranch ? (:branch, m.name) : (:mark, m.tip) for m in emarks)
+  else
+    return nothing
+  end
+  said = Base.invokelatest(tab_summary, e, o)
+  tally = tab_tally_words(e, path)
+  awaited = ismarkdown(path) && !isempty(agents(e, path))
+  changed = haskey(e.buffers, path) && dirty(e.buffers[path])
+  (path, tab_icon(e, path), tab_folder(e, path), tab_place(path), tab_keys(e, path),
+   peek_name_room(l), said, marks_key, tally, awaited, changed, e.theme,
+   colours.ink, colours.dim, colours.faint, colours.accent, colours.string, colours.number)
+end
 
 describe(l::TabLabel) = begin
   e = editor(l)
@@ -1381,13 +1426,21 @@ tab_list(e) = begin
   pad = 8px
   scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_scroll)
   if tab_holds_files(e)
-    state_of(e, TabsState).visible_range = 1:0
+    ts = state_of(e, TabsState)
     # The list of files scrolls with the tabs: see `files_scroll`
     e.nodes[:files_in] = (scroll=scroll, first=tree, gap=pad)
     at = findfirst(==(e.buf.path), rows)
-    if state_of(e, TabsState).shown != e.buf.path
-      scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad); state_of(e, TabsState).shown = e.buf.path) :
+    if ts.shown != e.buf.path
+      scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad); ts.shown = e.buf.path) :
                               redraw_in!(e, 0)
+    end
+    if !ts.files && files_open(e) == 0 && !files_sliding(e) && length(rows) > 16
+      view_h = scroll.viewport > 0px ? scroll.viewport : window_size(e)[2] - above_page(e)
+      lo = clamp(floor(Int, (num(scroll.offset) - num(pad)) / num(high)) - 1, 1, length(rows))
+      hi = clamp(ceil(Int, (num(scroll.offset) + num(view_h) - num(pad)) / num(high)) + 2, lo, length(rows))
+      ts.visible_range = lo:hi
+    else
+      ts.visible_range = 1:0
     end
     list = tabs_column(e, tree, pad)
     return (Box(width(grow=grow), height(grow=grow), Alignment.Start, name="Tabs", reuse!(scroll, list)),)

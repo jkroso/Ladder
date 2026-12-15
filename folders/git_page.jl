@@ -308,7 +308,7 @@ git_title(r, said) =
   r.what == :merge ? "Merged" : r.what == :rebase ? "Rebased" : "Pulled"
 
 "Say what came of each run of git that has ended. Each window does this in each frame, and draws again while git runs."
-git_run_tick!(e) = for (root, r) in collect(GIT_RUNS)
+git_run_tick!(e) = isempty(GIT_RUNS) ? nothing : for (root, r) in collect(GIT_RUNS)
   p, out = r.run
   late = time() - r.since > PUSH_LIMIT
   if process_running(p) && !late

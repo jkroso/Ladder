@@ -3,7 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath
 @use "../markdown" Kind Line callout
 @use "../markdown" COMMENT
 @use "../selection_shape" fill_joined
@@ -203,20 +203,86 @@ blocktype(k::Kind) =
 "The kind of block that line `i` is in. The keys that edit the text do different things in different blocks."
 block(b::Buffer, i::Int) = blocktype(kinds(b)[i].kind)
 
-make_block(T, first::Int, last::Int, items::Vector{Item}) =
-  T === Paragraph ? Paragraph(first=first, last=last, items=items) :
-  T === Heading ? Heading(first=first, last=last, items=items) :
-  T === List ? List(first=first, last=last, items=items) :
-  T === Quote ? Quote(first=first, last=last, items=items) :
-  T === CodeBlock ? CodeBlock(first=first, last=last, items=items) :
+const BLOCK_SEQ = Ref(0)
+
+static_block_items(items::Vector{Item}) = begin
+  for it in items
+    c = it.content
+    c isa Flow || return false
+    for row in c.lines, seg in row.segs
+      seg.node === nothing || return false
+    end
+  end
+  true
+end
+
+same_block_items(a::Vector{Item}, b::Vector{Item}) = begin
+  length(a) == length(b) || return false
+  for k in eachindex(a)
+    ak, bk = @inbounds(a[k]), @inbounds(b[k])
+    ak.first == bk.first && ak.last == bk.last && ak.top == bk.top && ak.tall == bk.tall && ak.content === bk.content || return false
+  end
+  true
+end
+
+make_block(T, first::Int, last::Int, items::Vector{Item}) = begin
+  if T === Paragraph || T === Heading || T === List || T === Quote || T === CodeBlock || T === Rule
+    seq = (BLOCK_SEQ[] += 1)
+    st = static_block_items(items)
+    return T === Paragraph ? Paragraph(first=first, last=last, items=items, seq=seq, static=st) :
+           T === Heading ? Heading(first=first, last=last, items=items, seq=seq, static=st) :
+           T === List ? List(first=first, last=last, items=items, seq=seq, static=st) :
+           T === Quote ? Quote(first=first, last=last, items=items, seq=seq, static=st) :
+           T === CodeBlock ? CodeBlock(first=first, last=last, items=items, seq=seq, static=st) :
+           Rule(first=first, last=last, items=items, seq=seq, static=st)
+  end
   T === Table ? Table(first=first, last=last, items=items) :
-  T === Rule ? Rule(first=first, last=last, items=items) :
   T === LiveBlock ? LiveBlock(first=first, last=last, items=items) :
   T === SheetBlock ? SheetBlock(first=first, last=last, items=items) :
   T(first=first, last=last, items=items)
+end
+
+reuse_block(d, T, group::Vector{Item}, prev_parts) = begin
+  first_i, last_i = group[1].first, group[end].last
+  if prev_parts !== nothing && (T === Paragraph || T === Heading || T === List || T === Quote || T === CodeBlock || T === Rule)
+    for x in prev_parts
+      if typeof(x) === T && x.first == first_i && x.last == last_i && x.static && same_block_items(x.items, group)
+        return own!(d, x)
+      end
+    end
+  end
+  own!(d, make_block(T, first_i, last_i, copy(group)))
+end
 
 "The items as the nodes of the document: one for each paragraph, list, table and so on"
+# Reattach the same semantic blocks on a blink, scroll or rich-page repeat frame.
+# The document rebuilds its child list every frame for hit testing and block selection.
+# Keep only the current viewport, never a history of scrolled-out blocks.
 blocks(d::Document, items) = begin
+  e = editor(d)
+  can_cache = hosted(e) === nothing && gone_now(e) === nothing && slideshow(e) === nothing &&
+              items isa SubArray && parent(items) === e.layout && parentindices(items) == (e.shown,)
+  stable = can_cache && reusable_text(e)
+  old = can_cache ? get(e.nodes, :visible_blocks, nothing) : nothing
+  if stable && old !== nothing && old.layout.value === e.layout && old.version == e.buf.version &&
+     old.shown == e.shown && old.document === d
+    for x in old.parts
+      x isa Block && own!(d, x)
+    end
+    return old.parts
+  end
+  prev_parts = (can_cache && old !== nothing && old.document === d && old.path == e.buf.path && old.version == e.buf.version) ? old.parts : nothing
+  parts = build_blocks(d, items, prev_parts)
+  if can_cache
+    e.nodes[:visible_blocks] = (layout=WeakRef(e.layout), version=e.buf.version, shown=e.shown,
+                                document=d, parts=parts, path=e.buf.path)
+  else
+    delete!(e.nodes, :visible_blocks)
+  end
+  parts
+end
+
+build_blocks(d, items, prev_parts=nothing) = begin
   ks = kinds(editor(d).buf)
   out, group = Any[], Item[]
   T = nothing
@@ -226,16 +292,30 @@ blocks(d::Document, items) = begin
     alone = U === Heading || U === Rule || U === LiveBlock || U === SheetBlock || it.content isa Grid ||
             (U === CodeBlock && ks[it.first].kind == Kind.fence && ks[it.first].level == 0)
     if (U !== T || alone) && !isempty(group)
-      T === nothing ? append!(out, group) : push!(out, own!(d, make_block(T, group[1].first, group[end].last, copy(group))))
+      T === nothing ? append!(out, group) : push!(out, reuse_block(d, T, group, prev_parts))
       empty!(group)
     end
     T = U
     push!(group, it)
   end
   if !isempty(group)
-    T === nothing ? append!(out, group) : push!(out, own!(d, make_block(T, group[1].first, group[end].last, copy(group))))
+    T === nothing ? append!(out, group) : push!(out, reuse_block(d, T, group, prev_parts))
   end
   out
+end
+
+# layout! detaches the previous children. Always describe the document to
+# attach them again, even when each block reuses its own geometry.
+inputs(::Document) = nothing
+
+# Static text blocks have immutable flow contents and reuse geometry even on rich Markdown pages.
+inputs(b::Union{Paragraph,Heading,List,Quote,CodeBlock,Rule}) = begin
+  b.static || return nothing
+  e = editor(b)
+  gone_now(e) === nothing || return nothing
+  code = b isa CodeBlock ? (wide_code_at(e, b.first), alone_lines(e) !== nothing) : nothing
+  (b.seq, e.buf.version, e.width, e.theme, e.look, code, colours.bg, colours.ink,
+   colours.line, colours.block, colours.accent, colours.chip, colours.chip_line, colours.marker)
 end
 
 """

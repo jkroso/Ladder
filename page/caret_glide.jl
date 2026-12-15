@@ -166,6 +166,15 @@ part of it that's in the cells of a table is filled here, a cell at a time.
 selection_boxes(ctx, e, ui) = begin
   b = e.buf
   selecting(b) || return Rect[]
+  # A source selection is independent of the caret blink. Keep only one
+  # visible set of rectangles. Grids also paint cells here and must always run.
+  key = if e.layout isa FileLayout && isempty(b.others)
+    (b.version, b.anchor, b.caret, e.shown, e.width, ui.left, ui.top)
+  end
+  if key !== nothing
+    old = get(e.nodes, :selection_boxes, nothing)
+    old !== nothing && old.layout.value === e.layout && old.key == key && return old.rects::Vector{Rect}
+  end
   # A line takes in the space left of its text only when the selection came into it from the line above
   margins = !within_code(b)
   # The selection goes under the caret, as one shape for each run of lines that touch
@@ -208,6 +217,7 @@ selection_boxes(ctx, e, ui) = begin
       sel === nothing || append!(rects, marks(it.content, ui.left, top, sel, margin=margins && selection(b)[1][1] < it.first, edge=across))
     end
   end
+  key === nothing || (e.nodes[:selection_boxes] = (layout=WeakRef(e.layout), key=key, rects=rects, path=b.path))
   rects
 end
 

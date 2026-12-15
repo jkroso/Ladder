@@ -344,13 +344,13 @@ and a click on it shows the page.
 end
 
 # The parts of the document. Each one holds the items that show its lines.
-@def mutable struct Paragraph <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[] end
-@def mutable struct Heading <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[] end
-@def mutable struct List <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[] end
-@def mutable struct Quote <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[] end
-@def mutable struct CodeBlock <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[] end
+@def mutable struct Paragraph <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[]; seq::Int = 0; static::Bool = false end
+@def mutable struct Heading <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[]; seq::Int = 0; static::Bool = false end
+@def mutable struct List <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[]; seq::Int = 0; static::Bool = false end
+@def mutable struct Quote <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[]; seq::Int = 0; static::Bool = false end
+@def mutable struct CodeBlock <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[]; seq::Int = 0; static::Bool = false end
 @def mutable struct Table <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[] end
-@def mutable struct Rule <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[] end
+@def mutable struct Rule <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[]; seq::Int = 0; static::Bool = false end
 "A code block in the language `ui`, showing what its code made"
 @def mutable struct LiveBlock <: SemanticUI; first::Int = 0; last::Int = 0; items::Vector{Item} = Item[] end
 "A code block in the language `sheet`, drawn as rows that work things out"
@@ -1076,6 +1076,8 @@ its own: see `agent_mode`.
   path::Union{Nothing,FSPath,URI} = nothing
   agent::Union{Nothing,AgentPane} = nothing
   agent_mode::Bool = false
+  path_for::Union{Nothing,FSPath,URI} = nothing
+  path_str::String = ""
 end
 
 "The typed address for a tab: `nothing` for \"\", `URI` for an http(s) URL, or `FSPath` for a local path"
@@ -1091,7 +1093,14 @@ tab_path(u::URI) = begin
   k = findfirst(c -> c == '?' || c == '#', s)
   k === nothing ? s * "/" : s[1:prevind(s, k)] * "/" * s[k:end]
 end
-tab_path(t::Tab) = tab_path(t.path)
+tab_path(t::Tab) = begin
+  p = t.path
+  p === nothing && return ""
+  t.path_for === p && return t.path_str
+  s = tab_path(p)
+  t.path_for = p
+  t.path_str = s
+end
 
 Tab(p::AbstractString; agent=nothing) = Tab(path=tab_target(p), agent=agent)
 Tab(p::Union{FSPath,URI}; agent=nothing) = Tab(path=p, agent=agent)
