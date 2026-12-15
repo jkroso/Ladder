@@ -823,6 +823,37 @@ end
   close(w)
 end
 
+@testset "the tab of a repository's folder has its branch under its name, so a long branch doesn't push the name out" begin
+  repo = joinpath(mktempdir(dir), "Smart Home System")
+  mkpath(repo)
+  git(args...) = run(pipeline(setenv(`git -C $repo -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false $args`,
+                                     merge(ENV, Dict("GIT_CONFIG_GLOBAL" => "/dev/null"))), stdout=devnull, stderr=devnull))
+  branch = "tidy-folders-and-downlight-and-the-rotary-encoder"
+  git("init", "-b", branch)
+  write(joinpath(repo, "idea.md"), "# Idea\n")
+  git("add", "-A")
+  git("commit", "-m", "First")
+  write(joinpath(repo, "idea.md"), "# Idea\n\nMore.\n")
+  e = K.build_editor(joinpath(repo, "idea.md"))
+  w = K.window!(e, size=(900px, 700px))
+  sidebar!(e, w)
+  K.open_folder!(e, repo); frames(w)
+  name = basename(repo)
+  said() = texts(tab(e, name).firstchild)
+  # git's answer comes on another task
+  until(done; seconds=10) = (t = time(); while !done() && time() - t < seconds; sleep(0.05); frame(w); end; frames(w); done())
+  @test until(() -> branch in said())
+  shot(w, "tab-branch.png")
+  # The name has the top line to itself, whole, and the branch is on the line under it, after the folder that holds the repository
+  col = K.describe(tab(e, name).firstchild).children[2]
+  @test texts(col.children[1]) == [name]
+  @test texts(col.children[end]) == [K.tab_place(repo), branch]
+  # At the right end there's only the count of files with changes
+  @test !any(m -> m isa K.GitBranch, K.tab_marks(e, repo))
+  @test "1" in reduce(vcat, texts.(K.tab_marks(e, repo)), init=String[])
+  close(w)
+end
+
 @testset "a terminal's tab has a ring that turns while a command runs" begin
   K.Terms.USUAL[] = ["/bin/sh"]
   e, w, f = window("a.md")

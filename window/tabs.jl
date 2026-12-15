@@ -23,7 +23,7 @@
 @use "./showed_before" exports...
 @use "./top_bar" exports...
 @use "../page/editing" exports...
-@use "../folders/git_marks" git_top
+@use "../folders/git_marks" git_top GitBranch
 @use "../folders/file_changes" exports...
 
 export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
@@ -1016,6 +1016,8 @@ end
 What the line under the name of the tab of `path` says: the folder that its
 file is in, or the site of a page from a web server. A kind of folder can say
 something else there, like how many emails an inbox holds: see `tab_summary`.
+The tab of a repository's top folder has the repository's branch after it, so a
+long branch loses its end and doesn't push the tab's name out: see `tab_branch`.
 The counts of a file's changed lines are on the name's line: see `tab_tally`.
 In the tab of the file that shows, `folder` is the name of the folder that
 opens the folder's files: see `TabFiles`. A new tab has no line, so its name
@@ -1028,7 +1030,26 @@ tab_line(e, path, folder=nothing) = begin
   at = web_address(path)
   words = isempty(at) ? something(tab_said(e, path), tab_place(path)) : Remote.trail(at)[1][1]
   # The words have the same room in every tab, so the name over them is in the same place
-  (folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder),)
+  place = folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder)
+  branch = isempty(at) ? tab_branch(e, path) : nothing
+  branch === nothing && return (place,)
+  (Row(Alignment.Center, child_gap=6px, name="Tab branch", place,
+       Row(Alignment.Center, child_gap=3px, Icon("git", size=10px, color=colours.faint), Box(label(branch.name, 12px, color=colours.faint)))),)
+end
+
+"""
+The branch of the repository whose top folder is the tab's, as a `GitBranch`,
+or nothing. A list of folders has it after the folder's name, and the tab has
+it under the name: see `tab_line`.
+"""
+tab_branch(e, path) = begin
+  (isempty(path) || isremote(path)) && return nothing
+  o = tab_object(e, path)
+  o isa FSObject || return nothing
+  for m in entry_marks(e, o)
+    m isa GitBranch && return m
+  end
+  nothing
 end
 
 "What the kind of the folder or the file at `path` says under the name of its tab, or nothing: see `tab_summary`"
@@ -1169,7 +1190,8 @@ tab_marks(e, path) = begin
          state == :asking ? ("Asking", Icon("question-circle", size=12px, color=colours.accent)) :
          state == :done ? ("Done", Icon("check-lg", size=13px, color=colours.string)) : nothing
   o = remote ? nothing : tab_object(e, path)
-  ((o isa FSObject ? entry_marks(e, o) : ())...,
+  # The branch of a repository's top folder is on the line under the name instead: see `tab_line`
+  ((o isa FSObject ? Tuple(m for m in entry_marks(e, o) if !(m isa GitBranch)) : ())...,
    (mark === nothing ? () : (Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, name=mark[1], mark[2]),))...)
 end
 

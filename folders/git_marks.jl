@@ -12,7 +12,7 @@
 @use "./git" => Git
 @use "../base" exports...
 
-export GIT_TOPS, git_top, watch_git!, GIT_LETTERS, GIT_WORDS, GIT_TIPS, GIT_LIST_FRESH, git_marks, GitBar, changes_words, GitMark
+export GIT_TOPS, git_top, watch_git!, GIT_LETTERS, GIT_WORDS, GIT_TIPS, GIT_LIST_FRESH, git_marks, GitBar, changes_words, GitMark, GitBranch
 
 "The top folder of the repository of each folder that was asked about, and when it was looked for"
 const GIT_TOPS = Dict{String,Tuple{Float64,String}}()
@@ -71,6 +71,20 @@ onmouse(m::GitMark, ev::MouseMove) = begin
   nothing
 end
 
+"""
+The branch of a repository, after the name of its top folder in a list of
+folders. A long one loses its end, so the folder's name and the count of its
+changes after it show whole. A tab has it on the line under its name instead:
+see `tab_line`.
+"""
+@def mutable struct GitBranch <: SemanticUI
+  name::String = ""
+end
+
+# Its box cuts off its words, so it can get narrower than them: it gives up its room before the name or the count do.
+# Its words start at its left edge, so it's the end of the branch's name that goes.
+describe(b::GitBranch) = Box(Alignment.Start, clip_x=true, label(b.name, 11px, color=colours.faint))
+
 "How many seconds the branch of a repository in a list of folders stays good. A folder can hold many repositories, and each look starts a git."
 const GIT_LIST_FRESH = 30.0
 
@@ -89,7 +103,7 @@ git_marks(e, @nospecialize(o::FSObject)) = begin
     s = watch_git!(e, root, fresh=GIT_LIST_FRESH)
     s.known || return ()
     n = length(s.changes)
-    return (Box(label(s.branch, 11px, color=colours.faint)),
+    return (GitBranch(name=s.branch),
             (n == 0 ? () : (GitMark(look=Box(label(string(n), 11px, color=git_colour(:changed), weight="Semibold")),
                                     tip=(n == 1 ? "1 file has" : "$n files have") * " changes since the last commit"),))...)
   end

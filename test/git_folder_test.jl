@@ -49,8 +49,8 @@ settle()
 trail_name(path) = only(n for n in values(e.nodes) if n isa K.TrailName && n.path == path && rect(n) !== nothing)
 "The words of every Text in the geometry `g`"
 texts(g) = g isa K.Text ? [String(g.content)] : reduce(vcat, map(texts, try collect(g.children) catch; Any[] end), init=String[])
-"What a mark draws: a mark of git's says what it means in a tooltip, around what it draws"
-look(m) = hasproperty(m, :look) ? m.look : m
+"What a mark draws: a mark of git's says what it means in a tooltip, around what it draws, and a branch draws its name"
+look(m) = m isa K.GitBranch ? K.describe(m) : hasproperty(m, :look) ? m.look : m
 "The words of what follows the name of the folder or the file at `path` in the sidebar"
 marks(path) = [look(m).children[1] isa K.Text ? look(m).children[1].content : "dot" for m in K.entry_marks(e, K.object(e, path))]
 "The words of the tooltip that shows, or nothing"
@@ -383,6 +383,39 @@ end
   @test marks(repo) == ["main", "4"]
   @test marks(joinpath(hold, "plain")) == []
   shot("git-list")
+end
+
+@testset "a long branch in the list of folders loses its end, and the folder's name and its count of changes show whole" begin
+  long = joinpath(hold, "Smart Home System")
+  mkpath(long)
+  run_git(args...) = run(pipeline(setenv(`git -C $long -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false $args`,
+                                         merge(ENV, Dict("GIT_CONFIG_GLOBAL" => "/dev/null"))), stdout=devnull, stderr=devnull))
+  branch = "tidy-folders-and-downlight-and-the-rotary-encoder"
+  run_git("init", "-b", branch)
+  write(joinpath(long, "idea.md"), "# Idea\n")
+  run_git("add", "-A")
+  run_git("commit", "-m", "First")
+  write(joinpath(long, "idea.md"), "# Idea\n\nMore.\n")
+  K.go_folder!(e, hold)
+  again()
+  @test marks(long) == [branch, "1"]
+  drawn = flat(rect(e))
+  node(r) = hasproperty(r, :from) && hasproperty(r.from, :from) ? r.from.from : nothing
+  row = only(r for r in drawn if hasproperty(r, :from) && hasproperty(r.from, :name) && r.from.name == "File" &&
+                                 any(t -> hasproperty(t, :from) && t.from isa K.Text && t.from.content == basename(long), flat(r)))
+  name = only(t for t in flat(row) if hasproperty(t, :from) && t.from isa K.Text && t.from.content == basename(long))
+  cut = only(r for r in drawn if node(r) isa K.GitBranch && node(r).name == branch)
+  count = mark_at("1 file has changes since the last commit")
+  right(r) = K.num(r.left + r.width)
+  # The name is whole, the branch takes the room between it and the count, and the count is in the row
+  @test right(name) <= K.num(cut.left)
+  @test right(cut) <= K.num(count.left)
+  @test right(count) <= right(row)
+  @test cut.width < K.measure(K.Face(K.SANS, "", 11px, K.colours.faint, false), branch)
+  # It's the branch's end that's cut off: its words start at the box's left edge
+  words = only(t for t in flat(cut) if hasproperty(t, :from) && t.from isa K.Text)
+  @test K.num(words.left) ≈ K.num(cut.left) atol=0.5
+  shot("git-list-long-branch")
 end
 
 @testset "a window that's opened on a repository shows its first page of text" begin
