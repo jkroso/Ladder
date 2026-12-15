@@ -203,6 +203,76 @@ reach(p::Part) = max(1e-6, norm(p.hi - p.lo) / 2)
 
 # --- the camera ----------------------------------------------------------------------------
 
+const Quat = NTuple{4,Float64}
+
+"Normalise a unit quaternion `q` with a canonical sign so `q` and `-q` compare equal"
+qnorm((w, x, y, z)::Quat)::Quat = begin
+  n = sqrt(w * w + x * x + y * y + z * z)
+  n > 0 || return (1.0, 0.0, 0.0, 0.0)
+  w, x, y, z = w / n, x / n, y / n, z / n
+  flip = w < 0 || (w == 0 && (x < 0 || (x == 0 && (y < 0 || (y == 0 && z < 0)))))
+  flip ? (-w, -x, -y, -z) : (w, x, y, z)
+end
+
+"Hamilton product of two quaternions"
+qmul((aw, ax, ay, az)::Quat, (bw, bx, by, bz)::Quat)::Quat =
+  (aw * bw - ax * bx - ay * by - az * bz,
+   aw * bx + ax * bw + ay * bz - az * by,
+   aw * by - ax * bz + ay * bw + az * bx,
+   aw * bz + ax * by - ay * bx + az * bw)
+
+"Unit quaternion for a rotation of `deg` degrees round the unit axis `(ax, ay, az)`"
+qaxis((ax, ay, az), deg::Real)::Quat = begin
+  s, c = sincosd(Float64(deg) / 2)
+  qnorm((c, ax * s, ay * s, az * s))
+end
+
+"""
+Unit quaternion turning the reference camera frame (`right = (1, 0, 0)`,
+`ahead = (0, 1, 0)`, `up = (0, 0, 1)`, camera at `-y` looking towards `+y`)
+by `turn` degrees round world z, `tilt` degrees up over the part, and `roll`
+degrees round the viewing axis.
+"""
+orient(turn::Real, tilt::Real, roll::Real=0.0)::Quat =
+  qnorm(qmul(qmul(qaxis((0.0, 0.0, 1.0), Float64(turn)), qaxis((1.0, 0.0, 0.0), -Float64(tilt))),
+             qaxis((0.0, 1.0, 0.0), Float64(roll))))
+orient(q::Quat)::Quat = qnorm(q)
+orient(view::NTuple{2,Real})::Quat = orient(view[1], view[2])
+orient(view::NTuple{3,Real})::Quat = orient(view[1], view[2], view[3])
+
+"The camera's three unit axes for `q`: `(right, ahead, up)`"
+frame((w, x, y, z)::Quat) = (
+  (1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)),
+  (2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)),
+  (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)),
+)
+
+"Spherical `(turn, tilt, roll)` in degrees matching `q`, so `orient(angles(q)...) ≈ q`"
+angles(q::Quat) = begin
+  right, ahead, up = frame(qnorm(q))
+  tilt = asind(clamp(-ahead[3], -1.0, 1.0))
+  if hypot(ahead[1], ahead[2]) > 1e-6
+    turn = atand(-ahead[1], ahead[2])
+    roll = atand(-right[3], up[3])
+  else
+    turn = atand(right[2], right[1])
+    roll = 0.0
+  end
+  (turn, tilt, roll)
+end
+
+"Turn camera orientation `q` by `turn` degrees round its current up and `tilt` degrees round its current right"
+turned(q::Quat, turn::Real, tilt::Real)::Quat = begin
+  angle = hypot(Float64(turn), Float64(tilt))
+  angle > 0 ? qnorm(qmul(q, qaxis((-Float64(tilt) / angle, 0.0, Float64(turn) / angle), angle))) : qnorm(q)
+end
+
+"Horizontal azimuth in degrees for the studio lamps from camera orientation `q`, smooth across the poles"
+lamp_turn(q::Quat) = begin
+  right, ahead, _ = frame(qnorm(q))
+  hypot(right[1], right[2]) > 1e-6 ? atand(right[2], right[1]) : atand(-ahead[1], ahead[2])
+end
+
 "A place `far` from `c`, `turn` round it and `tilt` up, both in radians. At no turn it's in front, which is towards -y."
 round_about(c, turn, tilt, far) = c + far * [sin(turn) * cos(tilt), -cos(turn) * cos(tilt), sin(tilt)]
 
@@ -210,19 +280,19 @@ round_about(c, turn, tilt, far) = c + far * [sin(turn) * cos(tilt), -cos(turn) *
 const SLOPE = 18 / 70
 
 """
-Where the camera stands to see all of a part from `turn` round it and `tilt`
-up, in degrees, with the part filling the share `fill` of a picture that's
-`aspect` times as wide as tall. It gives the eye and the three directions that
-the shader wants: ahead, half the picture's width, and half its height.
+Where the camera stands to see all of a part from orientation `q` (or `turn`,
+`tilt`, and optional `roll` in degrees), with the part filling the share `fill`
+of a picture that's `aspect` times as wide as tall. It gives the eye and the
+three directions that the shader wants: ahead, half the picture's width, and
+half its height.
 """
-camera(p::Part, turn, tilt, aspect; fill=0.8) = begin
+camera(p::Part, q::Quat, aspect; fill=0.8) = begin
   c = middle(p)
-  ahead = normalize(c - round_about(c, deg2rad(turn), deg2rad(tilt), 1.0))
-  right = normalize(cross(ahead, [0.0, 0, 1]))
-  up = cross(right, ahead)
+  r, a, u = frame(qnorm(q))
+  right, ahead, up = [r[1], r[2], r[3]], [a[1], a[2], a[3]], [u[1], u[2], u[3]]
   sx, sy = SLOPE * fill, SLOPE / aspect * fill
   points = p.points
-  rx, ry, rz = right; ux, uy, uz = up; ax, ay, az = ahead
+  rx, ry, rz = r; ux, uy, uz = u; ax, ay, az = a
   far = 0.0
   # Stand back until every corner is in the picture, then move sideways until the part is in its middle
   for _ in 1:4
@@ -244,6 +314,8 @@ camera(p::Part, turn, tilt, aspect; fill=0.8) = begin
   end
   (eye=c - ahead * far, ahead=ahead, right=right * SLOPE, up=up * (SLOPE / aspect), far=far, at=c)
 end
+camera(p::Part, turn::Real, tilt::Real, aspect; fill=0.8) = camera(p, orient(turn, tilt), aspect; fill)
+camera(p::Part, turn::Real, tilt::Real, roll::Real, aspect; fill=0.8) = camera(p, orient(turn, tilt, roll), aspect; fill)
 
 # --- the studio ----------------------------------------------------------------------------
 
@@ -299,8 +371,9 @@ Shot(part::Part; view=(-35.0, 22.0), size=(1600, 1067), ground=(0.8, 0.8, 0.8), 
      bevel=0.008, edge=0.0006, bounces=6, probes=4) = begin
   t = tools()
   w, h = size
-  cam, c, r = camera(part, view[1], view[2], w / h), middle(part), reach(part)
-  lamps = [lamp(c, r, view[1], box) for box in SOFTBOXES]
+  q = orient(view)
+  cam, c, r, lt = camera(part, q, w / h), middle(part), reach(part), lamp_turn(q)
+  lamps = [lamp(c, r, lt, box) for box in SOFTBOXES]
   settings = Uniforms(four(cam.eye), four(cam.right), four(cam.up), four(cam.ahead),
                       four(ground, part.lo[3]), four((0.36, 0.37, 0.39)), four((0.17, 0.17, 0.18)),
                       w, h, 0, 0, length(lamps), part.glass ? max(bounces, GLASS_BOUNCES) : bounces, probes, part.glass,
@@ -317,10 +390,11 @@ card is working on.
 aim!(s::Shot, view; salt=0) = begin
   settle!(s)
   p, (w, h) = s.part, s.size
-  cam, c, r = camera(p, view[1], view[2], w / h), middle(p), reach(p)
+  q = orient(view)
+  cam, c, r, lt = camera(p, q, w / h), middle(p), reach(p), lamp_turn(q)
   lamps = numbers(s.lamps)
   for (i, box) in enumerate(SOFTBOXES)
-    lamps[i] = lamp(c, r, view[1], box)
+    lamps[i] = lamp(c, r, lt, box)
   end
   s.settings = with(s.settings, eye=four(cam.eye), right=four(cam.right), up=four(cam.up), forward=four(cam.ahead), salt=UInt32(salt))
   s.rays = 0
@@ -425,4 +499,4 @@ save(path::AbstractString, px::Vector{UInt32}, size) = begin
   path
 end
 
-export Part, Shot, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer
+export Part, Shot, Quat, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer

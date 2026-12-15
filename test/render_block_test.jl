@@ -8,6 +8,7 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "../cad/render" => Renders
+@use "../cad/trace" => Tracer
 @use "../blocks/render_view" => RV
 @use "../cad/engine" => Engines
 @use "github.com/jkroso/MiniFB.jl" Window
@@ -64,10 +65,20 @@ end
   @test v.view == (-10.0, 30.0) && v.aspect ≈ 16 / 9
   K.reread!(v, ["light.sc"])
   @test isempty(v.bodies) && v.view == K.FIRST_VIEW && v.aspect == 1.5
-  # A camera can't go over the top, and a turn is written from -180° to 180°
-  @test RV.view_of("−20, 120°") == (-20.0, 89.0)
+  # A camera can go over the top and carry roll, and turns are written in (-180°, 180°]
+  @test RV.view_of("−20, 120°") == (-20.0, 120.0)
+  @test RV.view_of("-10°, 30°, 15°") == (-10.0, 30.0, 15.0)
+  @test RV.view_of("-10°, 30°, 0°") == (-10.0, 30.0)
   @test RV.view_of("20") === nothing
+  @test RV.view_of("1, 2, 3, 4") === nothing
   @test RV.view_line((190.4, 21.6)) == "view: -170°, 22°"
+  @test RV.view_line(Tracer.orient(0.0, 90.0)) == "view: 0°, 90°"
+  @test RV.view_line(Tracer.orient(0.0, 100.0)) == "view: 180°, 80°, 180°"
+  @test RV.view_line(Tracer.orient(120.0, 89.7, 120.0)) == "view: 0°, 90°"
+  # Roundtrip of an arbitrary tumbled orientation through view_line / view_of preserves orientation within rounding
+  q_over = Tracer.turned(Tracer.orient(-35.0, 80.0), -15.0, 25.0)
+  parsed = RV.view_of(RV.view_line(q_over)[6:end])
+  @test parsed !== nothing && 2 * acosd(clamp(abs(sum(q_over .* Tracer.orient(parsed))), 0.0, 1.0)) < 1.5
   # A name with * in it is every body whose name it fits
   @test Renders.fits("LED (12)", "led*") && Renders.fits("LED", "LED*") && !Renders.fits("Big LED", "LED*")
   @test Renders.fits("Clip (2)", "clip (2)") && !Renders.fits("Clip (2)", "Clip")
@@ -260,7 +271,8 @@ else
     D.press(r)
     x, y = K.num(r.left + r.width / 2), K.num(r.top + r.height / 2)
     D.at((x + 60, y + 20))
-    @test whole.turning == (K.FIRST_VIEW[1] - 24, K.FIRST_VIEW[2] + 8)
+    q_drag = Tracer.turned(Tracer.orient(K.FIRST_VIEW), -24, 8)
+    @test whole.turning == q_drag
     @test until(() -> whole.followed !== nothing && whole.followed.view == whole.turning, D)
     @test whole.live !== nothing && whole.live.model == whole.made.model
     # It has the whole picture's pixels, and the few rays that the card sends in one frame
@@ -272,17 +284,19 @@ else
     @test until(() -> whole.followed.rays > had + 8, D)
     @test whole.followed.view == whole.turning
     # The mouse lets go: the block's line says where the camera is, and Ladder renders the whole picture from there
+    expected_line = RV.view_line(q_drag)
+    expected_view = RV.view_of(expected_line[6:end])
     D.release()
-    @test any(l -> l == "view: -59°, 30°", e.buf.lines)
-    @test whole.view == (-59.0, 30.0) && whole.turning === nothing
+    @test any(l -> l == expected_line, e.buf.lines)
+    @test whole.view == expected_view && whole.turning === nothing
     D.frames(2)
     # The picture that followed the camera shows until the whole one comes, and the card works no more for it
-    @test whole.live === nothing && (whole.followed !== nothing || whole.made.view == (-59.0, 30.0))
+    @test whole.live === nothing && (whole.followed !== nothing || whole.made.view == expected_view)
     # While Ladder renders it, a spinner turns in the picture's top right corner, and no words say so under it
     @test whole.job === nothing || RV.rendering(whole)
     whole.job === nothing || D.shot("render_spinner")
     settle!(D, [whole])
-    @test isempty(whole.made.problem) && whole.made.view == (-59.0, 30.0)
+    @test isempty(whole.made.problem) && whole.made.view == expected_view
     @test whole.followed === nothing
     D.shot("render_turned")
     # Two clicks put the camera back where it starts, and take the line out
@@ -303,13 +317,13 @@ else
     @test whole.moving && whole.job === nothing
     button = only(K.corner_buttons(whole))
     @test button.on && button.tip == "Render in full detail"
-    @test until(() -> whole.followed !== nothing && whole.followed.view == K.FIRST_VIEW, D)
+    @test until(() -> whole.followed !== nothing && whole.followed.view == Tracer.orient(K.FIRST_VIEW), D)
     # A drag turns the part, and when the mouse lets go the camera stays there: no line, and no whole picture
     x, y = K.num(r.left + r.width / 2), K.num(r.top + r.height / 2)
     D.press(r)
     D.at((x - 50, y - 10))
     D.release()
-    there = (K.FIRST_VIEW[1] + 20, K.FIRST_VIEW[2] - 4)
+    there = Tracer.turned(Tracer.orient(K.FIRST_VIEW), 20, -4)
     @test whole.turning == there && whole.moving
     @test !any(l -> startswith(l, "view:"), e.buf.lines)
     @test until(() -> whole.followed.view == there, D)
@@ -319,19 +333,23 @@ else
     # Once full rays finish at scale 1, Live releases its GPU Shot buffers until the camera moves again
     @test whole.live.done && isempty(whole.live.shots)
     D.shot("render_motion")
-    # A second drag goes on from there
+    # A second drag goes on from there — and tumbling past the top pole works with no gimbal lock
     D.press(r)
-    D.at((x - 25, y))
+    D.at((x - 25, y + 250))
     D.release()
-    @test whole.turning == (there[1] + 10, there[2])
+    over_top = Tracer.turned(there, 10, 100)
+    @test whole.turning == over_top
+    @test Tracer.frame(over_top)[3][3] < 0
     @test until(() -> whole.followed.view == whole.turning && length(whole.live.shots) <= 1, D)
     # The button turns motion mode off: the block's line gets where the camera is, and Ladder renders the whole picture
+    expected_motion_line = RV.view_line(over_top)
+    expected_motion_view = RV.view_of(expected_motion_line[6:end])
     D.at((K.num(r.left) + 40, K.num(r.top) + 40)); D.frames()
     D.click(rect(only(K.corner_buttons(whole))))
     @test !whole.moving && whole.turning === nothing
-    @test any(l -> l == "view: -5°, 18°", e.buf.lines) && whole.view == (-5.0, 18.0)
+    @test any(l -> l == expected_motion_line, e.buf.lines) && whole.view == expected_motion_view
     settle!(D, [whole])
-    @test isempty(whole.made.problem) && whole.made.view == (-5.0, 18.0) && whole.made.samples == Renders.RAYS
+    @test isempty(whole.made.problem) && whole.made.view == expected_motion_view && whole.made.samples == Renders.RAYS
     @test whole.live === nothing && whole.followed === nothing
     # Motion mode that's turned off with the camera where the line says changes no line, and shows the whole picture again
     lines = copy(e.buf.lines)
@@ -339,7 +357,7 @@ else
     @test until(() -> whole.followed !== nothing, D)
     RV.motion!(whole, false)
     settle!(D, [whole])
-    @test e.buf.lines == lines && whole.followed === nothing && whole.made.view == (-5.0, 18.0)
+    @test e.buf.lines == lines && whole.followed === nothing && whole.made.view == expected_motion_view
     # The card keeps the bodies of no picture that's made no more, and idle parts can be expired off the card
     @test isempty(Renders.HELD)
     @test length(Renders.PARTS) <= Renders.MOST_PARTS

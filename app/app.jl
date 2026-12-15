@@ -945,6 +945,7 @@ export start
       precompile(CadRenderMod.close!, (CadRenderMod.Live,))
       precompile(CadRenderMod.remember!, (String, CadRenderMod.Job))
       precompile(CadRenderMod.recall, (String, String, Vector{String}, Tuple{Float64, Float64}, Tuple{Int, Int}))
+      precompile(CadRenderMod.recall, (String, String, Vector{String}, Tuple{Float64, Float64, Float64}, Tuple{Int, Int}))
       for nm in names(CadRenderMod; all=true)
         startswith(String(nm), "#") || continue
         v = getfield(CadRenderMod, nm)
@@ -962,7 +963,9 @@ export start
       end
       precompile(CadTraceMod.outside, (Vector{Float32},))
       precompile(CadTraceMod.camera, (CadTraceMod.Part, Float64, Float64, Float64))
+      precompile(CadTraceMod.camera, (CadTraceMod.Part, CadTraceMod.Quat, Float64))
       precompile(CadTraceMod.aim!, (CadTraceMod.Shot, Tuple{Float64, Float64}))
+      precompile(CadTraceMod.aim!, (CadTraceMod.Shot, CadTraceMod.Quat))
       precompile(CadTraceMod.advance!, (CadTraceMod.Shot, Int))
       precompile(CadTraceMod.more!, (CadTraceMod.Shot, Int))
       precompile(CadTraceMod.pixels, (CadTraceMod.Shot,))

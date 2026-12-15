@@ -20,14 +20,16 @@
 # the picture again. While it does, a spinner turns in the top right corner
 # of the picture that shows. The picture has a block's round corners.
 #
-# A drag on the picture turns the part. While it turns, the picture follows
-# the camera: the card sends it straight to the window, with the few rays that
-# it can send in a frame's time, so it's a little grainy. When the mouse lets
-# go, the block gets a line like `view: -35°, 22°`, which says where the camera
-# is: degrees round the part from its front, and degrees up from level. Ladder
-# then renders the whole picture from there. A double click takes the line
-# out, so the camera goes back where it starts. A line `aspect: 16:9` gives
-# the picture another shape: 3:2 is its own.
+# A drag on the picture turns the part freely, as a trackball turns it. While
+# it turns, the picture follows the camera: the card sends it straight to the
+# window, with the few rays that it can send in a frame's time, so it's a
+# little grainy. When the mouse lets go, the block gets a line like
+# `view: -35°, 22°` (or with a third roll angle when rolled), which says where
+# the camera is: degrees round the part from its front, degrees up from level,
+# and degrees rolled round the line of sight. Ladder then renders the whole
+# picture from there. A double click takes the line out, so the camera goes
+# back where it starts. A line `aspect: 16:9` gives the picture another shape:
+# 3:2 is its own.
 #
 # The button beside the block's top right corner turns motion mode on. The
 # picture then goes on following the camera when the mouse lets go, and Ladder
@@ -52,6 +54,7 @@
 @use Colors: RGBA
 @use Skia
 @use "../cad/render" => Renders
+@use "../cad/trace" => Tracer
 @use "../cad/design" => Models
 @use "../html" escape
 @use Base64: base64encode
@@ -88,7 +91,7 @@ const TURN = 0.4
   parts::Dict{Any,Any} = Dict{Any,Any}()
   target::String = ""                      # the whole path of the design that its first line names, or ""
   bodies::Vector{String} = String[]        # what its line `bodies:` names, or none for every body that the design shows
-  view::Tuple{Float64,Float64} = FIRST_VIEW   # what its line `view:` says
+  view::Union{NTuple{2,Float64},NTuple{3,Float64}} = FIRST_VIEW   # what its line `view:` says
   aspect::Float64 = FIRST_ASPECT           # what its line `aspect:` says
   job::Any = nothing                       # the picture that's asked for now, a `Renders.Job`, or nothing
   made::Any = nothing                      # the `Renders.Job` whose picture shows, or which says why none does
@@ -103,7 +106,7 @@ end
 mutable struct Followed
   image::Ptr{Cvoid}                        # Skia's image of it
   size::Tuple{Int,Int}                     # its width and height in px
-  view::Tuple{Float64,Float64}             # where the camera was
+  view::Tracer.Quat                        # where the camera was
   rays::Int                                # how many rays each pixel had
 end
 
@@ -127,16 +130,24 @@ between its commas. A name with a comma of its own is in double quotes, like
 """
 bodies_of(text) = String[strip(something(m[1], m[2])) for m in eachmatch(r"\"([^\"]*)\"|([^,\"]+)", text) if !isempty(strip(something(m[1], m[2])))]
 
-"The two angles that a line `view:` says, like -35°, 22°, in degrees, or nothing when it doesn't say two"
+"The two or three angles that a line `view:` says, like -35°, 22° or -35°, 22°, 15°, in degrees, or nothing"
 view_of(text) = begin
   numbers = [parse(Float64, replace(m.match, '−' => '-')) for m in eachmatch(r"[-−]?\d+(?:\.\d+)?", text)]
-  length(numbers) == 2 ? (numbers[1], clamp(numbers[2], -89.0, 89.0)) : nothing
+  length(numbers) == 2 ? (numbers[1], numbers[2]) :
+  length(numbers) == 3 ? (numbers[3] == 0 ? (numbers[1], numbers[2]) : (numbers[1], numbers[2], numbers[3])) :
+  nothing
 end
 
-"The line `view:` for the camera at `view`, in whole degrees, round the part from -180° to 180°"
+"Whole degrees in (-180, 180]"
+whole_deg(a) = (d = round(Int, mod(a + 180, 360) - 180); d == -180 ? 180 : d)
+
+"The line `view:` for the camera at `view`, in whole degrees, omitting roll when level"
 view_line(view) = begin
-  turn = mod(view[1] + 180, 360) - 180
-  "view: $(round(Int, turn))°, $(round(Int, view[2]))°"
+  turn, tilt, roll = Tracer.angles(Tracer.orient(view))
+  p = round(Int, tilt)
+  t = p == 90 ? whole_deg(turn - roll) : p == -90 ? whole_deg(turn + roll) : whole_deg(turn)
+  r = abs(p) == 90 ? 0 : whole_deg(roll)
+  r == 0 ? "view: $(t)°, $(p)°" : "view: $(t)°, $(p)°, $(r)°"
 end
 
 reread!(v::RenderView, lines) = begin
@@ -320,7 +331,7 @@ follow!(v::RenderView, e) = begin
   end
   l === nothing && model !== nothing && (v.live = l = Renders.Live(model, size))
   l === nothing && return v
-  view = something(v.turning, v.view)
+  view = v.turning === nothing ? Tracer.orient(v.view) : v.turning
   Renders.step!(l, view) do pixels, size, rays
     forget_followed!(v)
     v.followed = Followed(image_of(pixels, size), size, l.view, rays)
@@ -520,7 +531,7 @@ onkey(s::RenderShot, ev::KeyPress{Keys.mouse_left}) = begin
     # Two clicks put the camera back where it starts
     s.clicked = 0.0
     s.grab = nothing
-    v.moving ? (v.turning = FIRST_VIEW; redraw_in!(v, 0)) : set_view!(v, nothing)
+    v.moving ? (v.turning = Tracer.orient(FIRST_VIEW); redraw_in!(v, 0)) : set_view!(v, nothing)
     return handled
   end
   s.clicked = now
@@ -547,9 +558,9 @@ onmouse(s::RenderShot, ev::MouseMove) = begin
   s.clicked = 0.0
   v = s.of
   turns(v) || return handled
-  from = v.turning === nothing ? v.view : v.turning
+  from = v.turning === nothing ? Tracer.orient(v.view) : v.turning
   # The part turns as a hand would turn it: a drag to the right shows its left side, and a drag down shows its top
-  v.turning = (from[1] - TURN * dx, clamp(from[2] + TURN * dy, -89.0, 89.0))
+  v.turning = Tracer.turned(from, -TURN * dx, TURN * dy)
   redraw_in!(v, 0)
   handled
 end

@@ -2,7 +2,7 @@
 # No window opens. Run with `julia -O0 --project=. test/trace_test.jl`.
 
 @use Test: @test, @testset, @test_throws
-@use "../cad/trace" Part Shot more! advance! ready! aim! picture settle! pixels save close! camera
+@use "../cad/trace" Part Shot Quat orient frame angles turned lamp_turn more! advance! ready! aim! picture settle! pixels save close! camera
 @use "../cad/metal" card program
 @use "github.com/jkroso/UI.jl/Interface/Semantic/GLTF" Model Material Paint model
 @use LinearAlgebra: dot
@@ -71,8 +71,9 @@ at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff)
   end
 
   @testset "the camera sees all of the part" begin
-    for view in ((-35.0, 22.0), (120.0, 60.0), (0.0, 0.0), (200.0, 85.0))
+    for view in ((-35.0, 22.0), (120.0, 60.0), (0.0, 0.0), (200.0, 85.0), (0.0, 90.0), (45.0, -90.0))
       cam = camera(red, view[1], view[2], w / h)
+      @test all(isfinite, cam.eye) && all(isfinite, cam.ahead) && all(isfinite, cam.right) && all(isfinite, cam.up)
       for x in (-0.05, 0.05), y in (-0.05, 0.05), z in (0.0, 0.1)
         q = [x, y, z] - cam.eye
         deep = dot(q, cam.ahead)
@@ -80,6 +81,64 @@ at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff)
         @test abs(dot(q, cam.right) / dot(cam.right, cam.right) / deep) <= 1
         @test abs(dot(q, cam.up) / dot(cam.up, cam.up) / deep) <= 1
       end
+    end
+  end
+
+  @testset "quaternion trackball avoids gimbal lock" begin
+    # Level quaternion frame matches spherical trig for arbitrary (turn, tilt), including poles
+    for (t, p) in ((0.0, 0.0), (-35.0, 22.0), (120.0, 60.0), (200.0, 85.0), (0.0, 90.0), (-35.0, 90.0), (45.0, -90.0))
+      r, a, u = frame(orient(t, p))
+      st, ct = sincosd(t)
+      sp, cp = sincosd(p)
+      @test all(isapprox.(r, (ct, st, 0.0), atol=1e-12))
+      @test all(isapprox.(a, (-st * cp, ct * cp, -sp), atol=1e-12))
+      @test all(isapprox.(u, (-st * sp, ct * sp, cp), atol=1e-12))
+    end
+
+    # Pitching past +90° (north pole) crosses smoothly into the back hemisphere with no clamp or lamp flip
+    q_over = turned(orient(0.0, 80.0), 0.0, 20.0)
+    r1, a1, u1 = frame(q_over)
+    @test all(isapprox.(r1, (1.0, 0.0, 0.0), atol=1e-12))
+    @test u1[3] < 0 && a1[2] < 0 && a1[3] < 0
+    @test lamp_turn(q_over) ≈ 0.0 atol=1e-12
+
+    # Pitching past -90° (south pole) also crosses smoothly
+    q_under = turned(orient(0.0, -80.0), 0.0, -20.0)
+    _, a_u, u_u = frame(q_under)
+    @test u_u[3] < 0 && a_u[2] < 0 && a_u[3] > 0
+    @test lamp_turn(q_under) ≈ 0.0 atol=1e-12
+
+    # Horizontal drag directly AT the north pole (+90°) tilts sideways round camera's current up, not in-plane round world Z
+    top = orient(0.0, 90.0)
+    r_top, _, u_top = frame(top)
+    tilted = turned(top, -20.0, 0.0)
+    r_p, a_p, u_p = frame(tilted)
+    @test all(isapprox.(u_p, u_top, atol=1e-12))
+    @test dot(collect(a_p), collect(r_top)) ≈ sind(20.0) && a_p[3] ≈ -cosd(20.0)
+    @test r_p[3] ≈ sind(20.0)
+
+    # Full 360° vertical tumble returns to the starting orientation
+    q = orient(-35.0, 22.0)
+    q0 = q
+    for _ in 1:36
+      q = turned(q, 0.0, 10.0)
+    end
+    @test all(isapprox.(q, q0, atol=1e-12))
+
+    # angles(q) roundtrips back to q for level, rolled, polar, and upside-down orientations
+    for sample in (orient(-35.0, 22.0), orient(0.0, 90.0), orient(-35.0, 90.0), orient(45.0, -90.0),
+                   q_over, q_under, tilted, turned(orient(-35.0, 22.0), -24.0, 8.0))
+      @test all(isapprox.(orient(angles(sample)...), sample, atol=1e-10))
+    end
+
+    # Ray tracer renders cleanly straight down at +90° and tumbled upside-down past the pole
+    for q_test in (orient(0.0, 90.0), q_over)
+      s = Shot(red; view=q_test, size=(w, h))
+      more!(s, 16)
+      px = pixels(s)
+      r, g, b, solid = at(px, w, w ÷ 2, h ÷ 2)
+      @test solid == 255 && r > 80 && r > 2g && r > 2b
+      close!(s)
     end
   end
 

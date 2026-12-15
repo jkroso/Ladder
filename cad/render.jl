@@ -69,9 +69,16 @@ bodies_key(path, bodies, changes) = begin
   named(abspath(path), s.mtime, s.size, sort(collect(bodies)), sort(collect(pairs(changes))))
 end
 
+const View = Union{NTuple{2,Float64},NTuple{3,Float64},Tracer.Quat}
+
+"Canonical form of `view` for cache keys: 2-tuple when level, 3-tuple when rolled, or normalised quaternion"
+canonical_view(v::NTuple{2,Real}) = (Float64(v[1]), Float64(v[2]))
+canonical_view(v::NTuple{3,Real}) = v[3] == 0 ? (Float64(v[1]), Float64(v[2])) : (Float64(v[1]), Float64(v[2]), Float64(v[3]))
+canonical_view(q::Tracer.Quat) = Tracer.qnorm(q)
+
 "Where the picture of those bodies goes, from the camera at `view`, of `size`, with `samples` rays to a pixel"
 picture_path(path, bodies, changes, view, size, samples) =
-  joinpath(folder(), named(bodies_key(path, bodies, changes), view, size, samples, STUDIO_VERSION) * ".png")
+  joinpath(folder(), named(bodies_key(path, bodies, changes), canonical_view(view), size, samples, STUDIO_VERSION) * ".png")
 
 "Where SolidCraft writes the bodies for those pictures"
 model_path(path, bodies, changes) = joinpath(folder(), bodies_key(path, bodies, changes) * ".glb")
@@ -221,7 +228,7 @@ mutable struct Job
   path::String                      # the design's file
   bodies::Vector{String}            # the bodies that the block names, as it writes them, or none for all that show
   changes::Dict{String,String}      # the values that the page's numbers give the design's parameters
-  view::Tuple{Float64,Float64}      # where the camera is: degrees round the part from its front, and up from level
+  view::View                        # where the camera is: `(turn, tilt)`, `(turn, tilt, roll)` in degrees, or a unit quaternion
   size::Tuple{Int,Int}              # the picture's width and height in px
   samples::Int                      # rays to a pixel
   out::String                       # the PNG, once it's rendered
@@ -273,7 +280,7 @@ camera is, in degrees, and `size` how big the picture is, in px. Call `tick!`
 in each frame until `j.done`.
 """
 start(path::AbstractString; bodies=String[], changes=Dict{String,String}(), view=(-35.0, 22.0), size=(1600, 1067), samples=RAYS, kept=true) = begin
-  j = Job(String(path), String.(bodies), Dict{String,String}(changes), Float64.(view), Int.(size), Int(samples),
+  j = Job(String(path), String.(bodies), Dict{String,String}(changes), canonical_view(view), Int.(size), Int(samples),
           "", :design, nothing, nothing, kept, "", String[], "", "", time(), 0.0, false)
   isfile(path) || return fail!(j, "$(basename(path)) isn't there.")
   # A picture that follows the camera needs the bodies' file, so a job whose picture was kept knows it too
@@ -543,10 +550,10 @@ step!(take, l::Live, view) = begin
     l.cost = l.cost == 0 ? whole : 0.7l.cost + 0.3whole
     take(Tracer.picture(s), s.size, s.rays)
   end
-  view = (Float64(view[1]), Float64(view[2]))
-  turned = view != l.view
+  q = Tracer.orient(view)
+  turned = q != l.view
   if turned
-    l.view, l.moved, l.done = view, time(), false
+    l.view, l.moved, l.done = q, time(), false
     l.scale = scale_for(l)
   elseif l.done
     return l
@@ -555,9 +562,9 @@ step!(take, l::Live, view) = begin
   end
   # Keep only the active scale's GPU buffers on the card
   drop_shots!(l, l.scale)
-  now = get!(() -> Tracer.Shot(l.part; view, size=max.(l.size .÷ l.scale, 8)), l.shots, l.scale)
+  now = get!(() -> Tracer.Shot(l.part; view=q, size=max.(l.size .÷ l.scale, 8)), l.shots, l.scale)
   # Each picture has random numbers of its own, so the eye sees the grain of many pictures as less grain
-  (turned || now !== s) && Tracer.aim!(now, view; salt=rand(UInt16))
+  (turned || now !== s) && Tracer.aim!(now, q; salt=rand(UInt16))
   if now.rays < RAYS
     per = l.cost / l.scale^2
     each = per == 0 ? 2 : clamp(floor(Int, FRAME / per), 1, MOST_EACH)
@@ -599,7 +606,7 @@ end
 
 "Where Ladder notes the picture of the bodies `bodies` of the design at `path`, from `view`, of `size`, that the page at `page` showed last"
 note_path(page, path, bodies, view, size, samples) =
-  joinpath(folder(), named(abspath(page), abspath(path), sort(String.(bodies)), Float64.(view), Int.(size), samples, STUDIO_VERSION) * ".last")
+  joinpath(folder(), named(abspath(page), abspath(path), sort(String.(bodies)), canonical_view(view), Int.(size), samples, STUDIO_VERSION) * ".last")
 
 "What the note at `file` says: the picture's whole path and the values that the page's numbers gave the parameters, or nothing when either is gone"
 noted(file) = begin
@@ -634,6 +641,6 @@ recall(page, path, bodies, view, size; samples=RAYS) = begin
   got = noted(note_path(page, path, bodies, view, size, samples))
   got === nothing && return nothing
   out, given = got
-  Job(String(path), String.(bodies), given, Float64.(view), Int.(size), Int(samples), out, :done, nothing, nothing, true,
+  Job(String(path), String.(bodies), given, canonical_view(view), Int.(size), Int(samples), out, :done, nothing, nothing, true,
       model_path(path, bodies, given), String[], "", "", time(), 0.0, true)
 end
