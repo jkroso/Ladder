@@ -39,7 +39,7 @@
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
 @use "../code/block_ladder" ladder_over lines_back_over
-@use "../agent/session" look_starting! look_drawn! close_looks!
+@use "../agent/session" look_starting! look_drawn! close_looks! part_looks!
 @use "../agent/window" exports...
 @use "../agent/pane" exports...
 @use "../code/code_thing" exports...
@@ -783,6 +783,9 @@ describe_window(e::Editor) = begin
     win.wake = soon ? 0.05 :
                f isa Editor && caret_blinks(f, e, win) ? 0.51 - mod(time() - f.blink, 0.5) : 0.0
   end
+  # An agent's own picture of the page, from a place that it names: after all that lays the page out, and before the
+  # page is built for you, so that what the page notes of the lines that it shows is of your view when the frame ends
+  part_looks!(e, () -> page_room(e), () -> page_top(e))
   view = Base.invokelatest(window_view, e, window_object(e))
   scrub_measure!(e)
   view

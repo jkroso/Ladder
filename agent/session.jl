@@ -19,6 +19,7 @@
 @use "./for_agents" => Offer
 @use "./for_agents" on_main
 @use "./repl" => Repls
+@use "github.com/jkroso/UI.jl/Interface/draw" _soon
 @use "../web/jsc" => JSC
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
 @use Dates: Dates
@@ -38,7 +39,7 @@ export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, Ra
        acp_start!, acp_session!, acp_model!, acp_ready!, acp_failed!, acp_prompt!, acp_message, acp_stop!,
        acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!, has_code,
        agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, page_picture, works_on!,
-       wait_for_frame!, look_starting!, look_drawn!, look_waits, close_looks!, code_asks!,
+       wait_for_frame!, look_starting!, look_drawn!, look_waits, close_looks!, part_looks!, part_picture, code_asks!,
        release_code!, code_config, code_servers, code_step, code_tool, guide_once!, BRIEF_CODE, BRIEF_SHOWN,
        TURN_COMMAND, TOOL_NAMES, turn_command, turn_options, fault_line, turn_ended!, more_words!, end_words!,
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
@@ -1351,7 +1352,7 @@ works_on!(s::AgentSession, find, shows=agent_shown) = begin
   r = repl!(s)
   r.ready = () -> page_ready(find)
   r.shown = () -> (e = find(); e === nothing ? nothing : shows(e))
-  r.look = () -> page_picture(find)
+  r.look = (place=nothing, down=0) -> place === nothing ? page_picture(find) : part_picture(find, place, down)
   s
 end
 
@@ -1369,6 +1370,16 @@ const LOOK_MOST = 1568                   # px: the longer side of a picture that
 const LOOK_WAITERS = IdDict{Any, Vector{Tuple{Channel{Symbol}, Ref{Symbol}}}}()
 const LOOK_LOCK = ReentrantLock()
 const PAINTING_PICTURE = Ref(false)
+
+"A picture of its page that an agent's code waits for, from a place of its own: see \"an agent's own view of its page\""
+struct PartLook
+  place::Union{Int,String}   # a line of the page's file, or words that a line of it has
+  down::Float64              # how many pixels under the top of that line's part the picture starts
+  box::Channel{Any}          # what the frame gives: a `PartSeen`, an error for a place that the page hasn't got, or why no frame made it
+end
+
+"The pictures that agents wait for, by the editor that has the page. `LOOK_LOCK` guards it."
+const PART_LOOKS = IdDict{Any,Vector{PartLook}}()
 
 "Note that a new frame of `e` is starting on the main task, so any waiting `look()` takes this frame"
 look_starting!(e) = begin
@@ -1402,16 +1413,17 @@ look_drawn!(e) = begin
 end
 
 "True while a `look()` waits for a frame of `e`"
-look_waits(e) = @lock LOOK_LOCK haskey(LOOK_WAITERS, e)
+look_waits(e) = @lock LOOK_LOCK haskey(LOOK_WAITERS, e) || haskey(PART_LOOKS, e)
 
 "Wake any `look()` waiting on `e` when its window closes, or with `why` as :moved, when its page goes back to the window that it was behind"
 close_looks!(e, why::Symbol=:closed) = begin
-  ready = Channel{Symbol}[]
+  ready = Channel[]
   @lock LOOK_LOCK begin
     list = pop!(LOOK_WAITERS, e, nothing)
     list === nothing || for (ch, _) in list
       push!(ready, ch)
     end
+    foreach(l -> push!(ready, l.box), pop!(PART_LOOKS, e, PartLook[]))
   end
   for ch in ready
     isready(ch) || put!(ch, why)
@@ -1594,6 +1606,192 @@ window_picture(e) = begin
   end
 end
 
+# --- an agent's own view of its page ---
+#
+# `look()` is a picture of the window, with the page where you have it. An
+# agent that wrote a long page must see all of it, and it must not scroll the
+# page under you. So `look(place)` is a picture of the page alone, from a
+# place that the agent names:
+#
+#     look(120)                    # from line 120 of the page's file down
+#     look("The side connector")   # from the first heading that has these words
+#     look(120, down=800)          # 800 px further down, for a part that's taller than one picture
+#
+# The window makes the picture inside its next frame, before it builds the
+# page for you (`part_looks!`). There the page is built once more at the
+# agent's place, laid out in a box as big as the page's room, and painted to a
+# file. Then the page's scroll is yours again, and the frame builds the page
+# for you as it always does. So what the page notes of the lines that it shows
+# is of your view when the frame ends, and nothing on the screen moves.
+#
+# A part that the window never showed can still load when it's first built, as
+# a diagram or a picture does. So the agent's thread asks for the picture
+# again until the page asks for no more frames, as it does for a page behind a
+# window: see `settle_behind!`.
+
+"What a frame gives for a `PartLook`: the picture's file, what it shows of the page, and whether the page asked for another frame soon"
+struct PartSeen
+  path::String
+  from::Int       # the first line of the part at the top of the picture
+  to::Int         # the last line of the last part that shows whole, or of the part at the top when that one is cut
+  lines::Int      # how many lines the page has
+  cut::Float64    # how far down the part at the top the picture ends, in px, when that part goes on under the picture. Else 0.
+  again::Bool
+end
+
+const NOT_LINES = "This page isn't lines of text, so it has no place to look from. `look()` gives a picture of it."
+
+"The line of the page of `e` that `place` names, or an error that says why the page has no such line"
+place_line(e, place::Int) = 1 <= place <= length(e.buf.lines) ? place : ErrorException("The page has $(length(e.buf.lines)) lines, so it has no line $place.")
+place_line(e, words::String) = begin
+  ks, want = kinds(e.buf), lowercase(words)
+  has(i) = occursin(want, lowercase(e.buf.lines[i]))
+  i = findfirst(i -> ks[i].kind == Kind.heading && has(i), eachindex(e.buf.lines))
+  i === nothing && (i = findfirst(has, eachindex(e.buf.lines)))
+  i === nothing ? ErrorException("No line of the page has the words \"$words\".") : i
+end
+
+"""
+Paint the page of `e` from the place of `l` down, as big as `room`, and give
+a `PartSeen`, or an error for a place that the page hasn't got. `top` is the
+room over the page's first line. The page's scroll, and what the page notes
+of the lines that it shows, are afterwards as they were. Call it in a frame of
+the window of `e`, before the frame builds the page.
+"""
+paint_part(e, l::PartLook, room, top) = begin
+  (e.buf.view == :file || isempty(e.layout)) && return ErrorException(NOT_LINES)
+  line = place_line(e, l.place)
+  line isa Exception && return line
+  w = window_of(e)
+  wide, high = room
+  s = e.scroll
+  was = (s.offset, s.content_height, s.viewport, e.shown, e.spill, e.origin)
+  asked = pop!(_soon, objectid(w), nothing)   # what the frame's own parts asked, apart from what the page asks at the agent's place
+  it = item(e, line)
+  s.offset, s.viewport = max(0px, it.top + l.down * px), -1px
+  try
+    laid = describe(Box(width(wide), height(high), Alignment.Start, background(colours.bg), node!(Page, e, :page)), (wide, high))
+    s.viewport < 0px && return ErrorException(NOT_LINES)   # the page laid out something that doesn't scroll, like a slide
+    from = s.offset - top                                  # how far down the page's text the picture starts and ends
+    to = from + high
+    path = joinpath(mkpath(agent_looks()), "part-" * picture_name(w))
+    k = min(2.0, LOOK_MOST / max(num(wide), num(high), 1))
+    PAINTING_PICTURE[] = true
+    save_png((ctx, size) -> draw(ctx, size, laid), path, (wide, high); scale=(k, k))
+    cut = it.top + it.tall > to
+    last = findlast(o -> o.top >= it.top && o.top + o.tall <= to, e.layout)
+    soon = get(_soon, objectid(w), nothing)
+    PartSeen(path, it.first, cut || last === nothing ? it.last : e.layout[last].last, length(e.buf.lines), cut ? num(to - it.top) : 0.0,
+             calcs_run(e) || (soon !== nothing && soon <= 0.3))
+  finally
+    PAINTING_PICTURE[] = false
+    s.offset, s.content_height, s.viewport, e.shown, e.spill, e.origin = was
+    asked === nothing || (_soon[objectid(w)] = min(asked, get(_soon, objectid(w), Inf)))
+  end
+end
+
+"""
+In a frame of the window of `e`, before the page is built: make each picture
+of the page that an agent waits for from a place of its own. `room()` gives
+how big the page's room is, and `top()` the room over the page's first line.
+"""
+part_looks!(e, room, top) = begin
+  asked = @lock LOOK_LOCK pop!(PART_LOOKS, e, nothing)
+  asked === nothing && return nothing
+  for l in asked
+    # An agent's thread waits for each of them, so each gets an answer, also when the page can't be drawn
+    try
+      put!(l.box, paint_part(e, l, room(), top()))
+    finally
+      isready(l.box) || put!(l.box, :failed)
+    end
+  end
+  redraw_in!(e, 0)   # one more frame, in which what reads the last frame's places reads those of your view
+  nothing
+end
+
+"""
+Ask the window of `e` for a picture of its page from `place` down, wait for
+the frame that makes it, and give its `PartSeen`. It gives :moved when the
+page went back to its window, or behind it, before a frame came.
+"""
+part_pass(e, place, down) = begin
+  l = PartLook(place, down, Channel{Any}(1))
+  wants!() = @lock LOOK_LOCK push!(get!(() -> PartLook[], PART_LOOKS, e), l)
+  if Threads.threadid() == 1 && JSC.athome()
+    w = window_of(e)
+    w === nothing && error("The session's window is closed.")
+    wants!()
+    frame(w)
+  else
+    open = on_main() do
+      w = window_of(e)
+      (w === nothing || haskey(e.nodes, :closed)) && return false
+      wants!()
+      stale!(w)
+      redraw_in!(e, 0)
+      # A page behind a window has no frames of its own: the window draws it in its own next frame
+      of = behind_of(e)
+      if of !== nothing && window_of(of) !== nothing
+        stale!(window_of(of))
+        redraw_in!(of, 0)
+      end
+      true
+    end
+    open || error("The session's window is closed.")
+    Offer.wake_main!()
+  end
+  seen = try
+    Threads.threadid() == 1 && JSC.athome() && !isready(l.box) ? :failed : take!(l.box)
+  finally
+    @lock LOOK_LOCK begin
+      list = get(PART_LOOKS, e, nothing)
+      list === nothing || (filter!(o -> o !== l, list); isempty(list) && delete!(PART_LOOKS, e))
+    end
+  end
+  seen === :closed && error("The session's window is closed.")
+  seen === :failed && error("Ladder couldn't draw the page for the picture.")
+  seen isa Exception && throw(seen)
+  seen
+end
+
+"What an agent is told of the picture `seen`: the lines that it shows, and how to see what comes after them"
+seen_words(seen::PartSeen, place, down) = begin
+  span = seen.from == seen.to ? "line $(seen.from)" : "lines $(seen.from) to $(seen.to)"
+  seen.cut > 0 && return "The part at $span is taller than the picture, which shows it from $(round(Int, down)) px down to $(round(Int, seen.cut)) px down. `look($(seen.from), down=$(round(Int, seen.cut - 60)))` shows more of it."
+  seen.to >= seen.lines && return "The picture shows $span of the page's file, down to the page's end."
+  "The picture shows $span of the $(seen.lines) lines of the page's file. `look($(seen.to + 1))` shows what comes next."
+end
+
+"""
+Save a picture of the page of the editor that `find` gives, from `place`
+down, for an agent to read, and give the PNG file's path. `place` is a line
+of the page's file, or words that a heading or a line of it has. `down` starts
+the picture that many pixels further down. The picture is of the page alone,
+as wide as you see it, and your view of the page stays where it is. It says
+to the agent which lines the picture shows.
+"""
+part_picture(find, place, down=0) = begin
+  place = place isa Integer ? Int(place) : String(place)
+  from, passes, moves = time(), 0, 0
+  while true
+    e = on_main(find)
+    e === nothing && error("The page of this session doesn't show now, so there's nothing to take a picture of.")
+    seen = part_pass(e, place, Float64(down))
+    if seen === :moved
+      (moves += 1) > 8 && error("The window went from tab to tab while the picture was taken. Try again.")
+      continue
+    end
+    passes += 1
+    # At least two, as some parts know their place only from the frame before
+    if passes >= 2 && !(seen.again && time() - from < SETTLE_MOST)
+      Offer.sayln(seen_words(seen, place, down))
+      return seen.path
+    end
+    sleep(0.03)
+  end
+end
+
 """
 The sandbox stopped the code `code` of the agent of the session `s` before
 the action `action`. The pane asks you, and this waits for your answer on
@@ -1663,7 +1861,7 @@ end
 const BRIEF_CODE = "You have a tool named julia, from the tool server named ladder, which runs Julia code inside Ladder, in a module that is yours for this session: a name that you give a value keeps it, so hold a long result by a name and look only at the part that you need. `look()` saves a picture of the page that this conversation is about and gives the PNG file's path, which you can read to see what the user sees there. The code runs in a sandbox, and Ladder asks the user before a step that could harm, like changing a file. Do your sums with this tool, and not with another language in a shell. When you write a number in a page or in your answer, and a computation uses it or gives it, make it a real number and not text: a `Number` that the page's code holds by a name, so that each sum that uses it follows it. Which part of the page holds it is yours to choose. A number that no computation uses can be text."
 
 "What a session beside a page is told of the thing that the page shows, after `BRIEF_CODE`"
-const BRIEF_SHOWN = "In that code, `shown` is the thing that the page that this conversation is about shows now, `guide(shown)` says what it is and lists the functions that read it and change it, and `status(shown)` says what it shows now. The page is a tab of the user's window, and the user can look at another tab while you work. `shown` and `look()` are still of your own page then, and your changes go into it. When the page shows something that isn't text, like a 3D design, the <ladder> block says what it shows now, and the first message with a thing of that kind also has a block between <ladder-guide> and </ladder-guide>: what the thing is, and its functions. A page of text can hold such things too, like a 3D design that a `view` block shows: `shown` is then the page, `parts(shown)` gives those parts, and the <ladder> block lists them. Change such a thing only with the julia tool, and never by reading or changing its file: Ladder holds the thing in memory, with changes that the file doesn't have, and the user watches it change."
+const BRIEF_SHOWN = "In that code, `shown` is the thing that the page that this conversation is about shows now, `guide(shown)` says what it is and lists the functions that read it and change it, and `status(shown)` says what it shows now. The page is a tab of the user's window, and the user can look at another tab while you work. `shown` and `look()` are still of your own page then, and your changes go into it. `look()` shows a page of text where the user has scrolled it. To see another part, give `look` a place: `look(120)` is a picture of the page from line 120 of its file down, and `look(\"words of a heading\")` is one from that heading down. Such a picture is your own view: the user's view of the page stays where it is. Each one says which lines it shows and how to see the next ones, so you can look at all of a page that you wrote. When the page shows something that isn't text, like a 3D design, the <ladder> block says what it shows now, and the first message with a thing of that kind also has a block between <ladder-guide> and </ladder-guide>: what the thing is, and its functions. A page of text can hold such things too, like a 3D design that a `view` block shows: `shown` is then the page, `parts(shown)` gives those parts, and the <ladder> block lists them. Change such a thing only with the julia tool, and never by reading or changing its file: Ladder holds the thing in memory, with changes that the file doesn't have, and the user watches it change."
 
 # --- an agent that works by turns ---
 #

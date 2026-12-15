@@ -9,7 +9,8 @@
 #
 #     guide(shown)     # what it is, and the functions that read it and change it
 #     status(shown)    # what it shows now: what's selected, what isn't saved
-#     look()           # a picture of the page, as a PNG file's path
+#     look()           # a picture of the page where the user has it, as a PNG file's path
+#     look(120)        # a picture of the page from line 120 of its file down, which leaves the user's view where it is
 #
 # A kind of thing answers with three methods, in a file of its own that holds
 # only what agents may call:
@@ -154,11 +155,19 @@ sayln(xs...) = say(xs..., '\n')
 """
 Save a picture of the agent's page as it is now, and give the path of the PNG
 file. An agent reads the file to see what the user sees there.
+
+With a place, the picture is the agent's own view of a page of text: the page
+from that place down, wherever the user has scrolled, and the user's view
+stays where it is. The place is a line of the page's file, or words: the first
+heading that has them, or else the first line that has them. `down` starts the
+picture that many pixels further down, for a part that's taller than one
+picture. What's printed says which lines the picture shows, and how to see
+what comes after them.
 """
-look() = begin
+look(place::Union{Nothing,Integer,AbstractString}=nothing; down::Real=0) = begin
   f = LOOK[]
   f === nothing && error("No page shows beside this session, so there's nothing to take a picture of.")
-  f()
+  place === nothing ? f() : f(place, down)
 end
 
 "What gives the folder of the pictures that agents read, which an agent's program may read without asking. Set once the code of a session loads."
