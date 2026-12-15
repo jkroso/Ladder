@@ -276,3 +276,22 @@ end
 
 close(w)
 chmod(locked, 0o644)
+
+@testset "large file history across line groups and grouped typing" begin
+  original = string.(1:800)
+  b = K.Buffer(lines=copy(original))
+  K.edit!(b, (256, 1), (257, 2), "é\n語")
+  @test b.caret == (257, 1)
+  changed = copy(b.lines)
+  K.edit!(b, (600, 0), (600, 0), "x"; typing=true)
+  K.edit!(b, (600, 1), (600, 1), "y"; typing=true)
+  final = copy(b.lines)
+  @test b.undo[1][1].chunks[3] === b.undo[2][1].chunks[3]
+  K.undo!(b)
+  @test b.lines == changed
+  K.undo!(b)
+  @test b.lines == original
+  K.redo!(b)
+  K.redo!(b)
+  @test b.lines == final
+end

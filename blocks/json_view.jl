@@ -440,7 +440,7 @@ kept_undo!(e, again::Bool) = begin
   undo, redo = kept_steps(kept, now)
   from, to = again ? (redo, undo) : (undo, redo)
   isempty(from) && return false
-  lines = pop!(from)[1]
+  lines = convert(Vector{String}, pop!(from)[1])
   push!(to, step_to(now, lines))
   write(b.path, join(lines, crlf(b.path) ? "\r\n" : "\n"))
   held[b.path] = (buf=b, lines=lines, undo=undo, redo=redo)

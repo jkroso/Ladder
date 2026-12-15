@@ -42,50 +42,72 @@ from 1. A higher score is a better match. It's nothing when `name` doesn't
 have every letter of `typed` in order. With nothing typed, every name
 matches, with a score of 0.
 """
-fuzzy_match(name::AbstractString, typed::AbstractString) = begin
-  want = [lowercase(c) for c in typed if !isspace(c)]
+fuzzy_match(name::AbstractString, typed::AbstractString) = fuzzy_match(name, fuzzy_query(typed))
+fuzzy_query(typed) = [lowercase(c) for c in typed if !isspace(c)]
+
+fuzzy_match(name::AbstractString, want::Vector{Char}) = begin
   m = length(want)
   m == 0 && return (0, Int[])
-  chars = collect(name)
-  n = length(chars)
-  m > n && return nothing
-  low = lowercase.(chars)
-  # Most names don't match at all, and this finds that quickly
+  # The first keystroke only needs the earliest occurrence with the best bonus.
+  if m == 1
+    score, at, prev = NONE, 0, nothing
+    for (i, c) in enumerate(name)
+      if lowercase(c) == want[1]
+        value = MATCH + FIRST * word_start(prev, c)
+        value > score && ((score, at) = (value, i))
+        score == MATCH + FIRST * WORD && break
+      end
+      prev = c
+    end
+    return at == 0 ? nothing : (score, [at])
+  end
+  # Reject misses before allocating any per-name storage.
   j = 1
-  for c in low
-    j <= m && c == want[j] && (j += 1)
+  for c in name
+    lowercase(c) == want[j] || continue
+    j += 1
+    j > m && break
   end
   j > m || return nothing
-  bonus = [word_start(i == 1 ? nothing : chars[i-1], chars[i]) for i in 1:n]
-  # best[i, j]: the best score with the jth letter typed at the ith character, and from[i, j] where the one before it was
-  best = fill(NONE, n, m)
-  from = zeros(Int, n, m)
-  for i in 1:n
-    low[i] == want[1] && (best[i, 1] = MATCH + FIRST * bonus[i])
+  n = length(name)
+  low = Vector{Char}(undef, n)
+  bonus = Vector{Int}(undef, n)
+  best = fill(NONE, n)
+  before_char = nothing
+  for (i, c) in enumerate(name)
+    low[i] = lowercase(c)
+    bonus[i] = word_start(before_char, c)
+    before_char = c
+    low[i] == want[1] && (best[i] = MATCH + FIRST * bonus[i])
   end
+  # Only the preceding column of scores is needed. Keep the path for backtracking.
+  next = similar(best)
+  from = Matrix{Int}(undef, n, m-1)
   for j in 2:m
     # The best of the places for the letter before, with what the letters skipped since cost, as i goes on
+    fill!(next, NONE)
     gap, gap_at = NONE, 0
     for i in j:n
       if i >= 3
-        after = best[i-2, j-1] + GAP
+        after = best[i-2] + GAP
         gap = gap + GAP_MORE >= after ? gap + GAP_MORE : (gap_at = i - 2; after)
       end
       low[i] == want[j] || continue
-      side = best[i-1, j-1] == NONE ? NONE : best[i-1, j-1] + SIDE
+      side = best[i-1] == NONE ? NONE : best[i-1] + SIDE
       before, at = side >= gap ? (side, i - 1) : (gap, gap_at)
       before <= NONE ÷ 2 && continue
-      best[i, j] = MATCH + bonus[i] + before
-      from[i, j] = at
+      next[i] = MATCH + bonus[i] + before
+      from[i, j-1] = at
     end
+    best, next = next, best
   end
-  score, last = findmax(view(best, :, m))
+  score, last = findmax(best)
   score <= NONE ÷ 2 && return nothing
   places = zeros(Int, m)
   i = last
   for j in m:-1:1
     places[j] = i
-    i = from[i, j]
+    j > 1 && (i = from[i, j-1])
   end
   (score, places)
 end

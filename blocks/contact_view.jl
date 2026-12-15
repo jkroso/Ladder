@@ -41,7 +41,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus with_theme handled draw ui rect clipboard! show_menu! show_tooltip! hide_tooltip! ishovered cursor open_url redraw_in! with_round_clip image_source TextInput Icon click_starts! click_ends! popup! close_popup! popups placed! RadioGroup reuse!
 @use "../markdown" Kind words
-@use "../fuzzy" fuzzy_match
+@use "../fuzzy" fuzzy_query fuzzy_match
 @use "./sheet" parts shown
 @use "./spreadsheet" letters
 @use "../pasteboard" => Pasteboard
@@ -1155,9 +1155,10 @@ contact_picker_rows!(p::ContactPicker) = begin
     p.rows = collect(1:min(length(p.people), PICK_MOST))
   else
     found = Tuple{Int,Int}[]
+    query = fuzzy_query(typed)
     for (k, c) in enumerate(p.people)
       emails = [d.value for d in c.lines if d.kind == :email]
-      m = fuzzy_match(join([Contacts.title(c); Contacts.said(c, :company); emails], " "), typed)
+      m = fuzzy_match(join([Contacts.title(c); Contacts.said(c, :company); emails], " "), query)
       m === nothing || push!(found, (m[1], k))
     end
     sort!(found, by=x -> (-x[1], x[2]))

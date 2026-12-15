@@ -42,7 +42,7 @@
 @use "../window/showed_before" ignored_shown in_tab! hidden!
 
 @use "../flow" rows
-@use "../fuzzy" fuzzy_match match_runs
+@use "../fuzzy" fuzzy_query fuzzy_match match_runs
 export search_text, search_shows, end_search!, table_scroll, FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind, FOLDER_COLUMNS, FOLDER_HEADS,
        FOLDER_ICON_W, FOLDER_COL_W, FOLDER_ROWS_FIRST, FOLDER_MENU_W, FOLDER_KEY, folder_table!,
        folder_items!, folder_sorted, read_size, day_edge, read_when, FOLDER_FIELD_HINTS, folder_field!,
@@ -1051,10 +1051,11 @@ matched in each name, so that its row shows them bold.
 search_items(t::FolderTable, items, typed) = begin
   empty!(t.hits)
   isempty(strip(typed)) && return items
+  query = fuzzy_query(typed)
   found = Tuple{Int,Int,FolderItem}[]
   for it in items
     name = entry_name(it.object)
-    m = fuzzy_match(name, typed)
+    m = fuzzy_match(name, query)
     m === nothing && continue
     t.hits[it.path] = m[2]
     push!(found, (m[1], length(name), it))

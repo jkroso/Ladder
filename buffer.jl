@@ -527,11 +527,55 @@ end
 moved(p::Pos, lo::Pos, hi::Pos, stop::Pos) =
   p <= lo ? p : p < hi ? stop : p[1] == hi[1] ? (stop[1], stop[2] + p[2] - hi[2]) : (p[1] + stop[1] - hi[1], p[2])
 
+# Share unchanged groups of lines between history entries. Compare the actual
+# lines since a single undo step may include edits at several unrelated carets.
+const HISTORY_ROWS = 256
+struct HistoryLines <: AbstractVector{String}
+  chunks::Vector{Vector{String}}
+  rows::Int
+end
+Base.size(lines::HistoryLines) = (lines.rows,)
+Base.IndexStyle(::Type{HistoryLines}) = IndexLinear()
+Base.getindex(lines::HistoryLines, i::Int) = begin
+  chunk, row = divrem(i - 1, HISTORY_ROWS)
+  lines.chunks[chunk+1][row+1]
+end
+
+history_lines(lines, previous) = begin
+  length(lines) <= HISTORY_ROWS && return copy(lines)
+  chunks = Vector{Vector{String}}(undef, cld(length(lines), HISTORY_ROWS))
+  for k in eachindex(chunks)
+    start = (k-1)*HISTORY_ROWS
+    n = min(HISTORY_ROWS, length(lines)-start)
+    if previous isa HistoryLines && k <= length(previous.chunks)
+      old = previous.chunks[k]
+      if length(old) == n && matching_rows(lines, start, old)
+        chunks[k] = old
+        continue
+      end
+    end
+    chunks[k] = lines[start+1:start+n]
+  end
+  HistoryLines(chunks, length(lines))
+end
+
+matching_rows(lines, start, old) = begin
+  @inbounds for i in eachindex(old)
+    pointer(lines[start+i]) == pointer(old[i]) || return false
+  end
+  true
+end
+
 # What ⌘Z puts back: the lines, the caret and the selections, and whether the page had a caret at all. A change
 # that a button of a block made while the page had none leaves it with none when it's taken back: see `ontaken`.
-snapshot(b::Buffer) = (copy(b.lines), b.caret, b.anchor, b.version, copy(others(b)), b.reading)
+snapshot(b::Buffer, history=nothing) = begin
+  previous = history === nothing || isempty(history) ? nothing : last(history)[1]
+  lines = history === nothing ? copy(b.lines) : history_lines(b.lines, previous)
+  (lines, b.caret, b.anchor, b.version, copy(others(b)), b.reading)
+end
 
 restore!(b::Buffer, (lines, caret, anchor, version, rest, reading)) = begin
+  lines isa HistoryLines && (lines = collect(lines))
   b.lines, b.caret, b.anchor, b.version, b.others = lines, caret, anchor, version, copy(rest)
   b.reading = reading
   keep_others!(b)
@@ -571,7 +615,7 @@ end
 replace_text!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = begin
   # Letters typed one after another undo together
   if !(typing && time() - b.typed < 1 && !isempty(b.undo))
-    push!(b.undo, snapshot(b))
+    push!(b.undo, snapshot(b, b.undo))
     # Each step back keeps a list of the file's lines, so a long file keeps fewer steps: 500 for a
     # file of 16,000 lines or less, 228 for one of 35,000 lines, and never less than 20
     while length(b.undo) > clamp(8_000_000 ÷ max(length(b.lines), 1), 20, 500)
@@ -581,9 +625,19 @@ replace_text!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = 
   empty!(b.redo)
   b.typed = typing ? time() : 0.0
   joined = head(b.lines[lo[1]], lo[2]) * new * rest(b.lines[hi[1]], hi[2])
-  splice!(b.lines, lo[1]:hi[1], String.(split(joined, '\n')))
-  parts = split(new, '\n')
-  stop = (lo[1] + length(parts) - 1, length(parts) == 1 ? lo[2] + length(new) : length(last(parts)))
+  newline = findlast(==('\n'), new)
+  if newline === nothing
+    if lo[1] == hi[1]
+      b.lines[lo[1]] = joined
+    else
+      splice!(b.lines, lo[1]:hi[1], (joined,))
+    end
+    stop = (lo[1], lo[2] + length(new))
+  else
+    parts = String.(split(joined, '\n'))
+    splice!(b.lines, lo[1]:hi[1], parts)
+    stop = (lo[1] + length(parts) - 1, length(SubString(new, nextind(new, newline))))
+  end
   b.caret = b.anchor = stop
   # Each of the other selections stays with its own text
   isempty(b.others) || map!(((a, c),) -> (moved(a, lo, hi, stop), moved(c, lo, hi, stop)), b.others, b.others)
@@ -592,8 +646,8 @@ replace_text!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = 
 end
 
 # A page that's never changed has nothing to take back. A locked page keeps what was signed.
-undo!(b::Buffer) = b.fixed || isempty(b.undo) || (push!(b.redo, snapshot(b)); restore!(b, pop!(b.undo)))
-redo!(b::Buffer) = b.fixed || isempty(b.redo) || (push!(b.undo, snapshot(b)); restore!(b, pop!(b.redo)))
+undo!(b::Buffer) = b.fixed || isempty(b.undo) || (push!(b.redo, snapshot(b, b.redo)); restore!(b, pop!(b.undo)))
+redo!(b::Buffer) = b.fixed || isempty(b.redo) || (push!(b.undo, snapshot(b, b.undo)); restore!(b, pop!(b.redo)))
 
 """
 True when the lines of `b` are what its file holds, so they can be written to
