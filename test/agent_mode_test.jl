@@ -1169,7 +1169,33 @@ try
     rows = [r for r in flat(K.rect(e)) if hasproperty(r.from, :name) && r.from.name == "Words that wait"]
     @test list !== nothing && length(rows) == 2 && rows[1].top < rows[2].top && list.top + list.height <= foot.top + 1px
     @test says(list, "Waiting for Claude") && named("Give now") !== nothing && named("Take back") !== nothing
+    # Over the words of each, a line says what goes to the agent with them: what the window showed when you gave them
+    has(r, name) = any(x -> hasproperty(x.from, :name) && x.from.name == name, flat(r))
+    @test !isempty(s.waiting[1].about) && all(r -> has(r, "Waiting about") && says(r, s.waiting[1].about), rows)
+    about, box = named("Waiting about"), named("Waiting words")
+    @test about !== nothing && rows[1].top < about.top && about.top + about.height <= box.top + 1px && abs(about.left - box.left) < 1px
+    # The buttons are beside the words, under that line
+    @test named("Give now").top >= about.top + about.height - 1px
+    # What you changed in a reply goes with the words that the agent takes next, so the first of them say so
+    @test named("Waiting changes") === nothing && K.waiting_changed(s, s.waiting[1]) == 0
+    reply = last(filter(it -> it isa K.AgentReply, items()))
+    reply.saw = reply.text * "\nA line that you took out"
+    frames(w, 3)
+    rows = [r for r in flat(K.rect(e)) if hasproperty(r.from, :name) && r.from.name == "Words that wait"]
+    @test K.waiting_changed(s, s.waiting[1]) == 1 && K.waiting_changed(s, s.waiting[2]) == 0
+    @test has(rows[1], "Waiting changes") && says(rows[1], "Your changes to a reply") && !has(rows[2], "Waiting changes") && says(rows[1], s.waiting[1].about)
     shot("agent-words-wait")
+    reply.saw = nothing
+    frames(w, 3)
+    # Words that nothing goes with have no such line, and are as tall as before
+    tall = rows[2].height
+    kept = s.waiting[2].about
+    s.waiting[2].about = ""
+    frames(w, 3)
+    rows = [r for r in flat(K.rect(e)) if hasproperty(r.from, :name) && r.from.name == "Words that wait"]
+    @test !has(rows[2], "Goes with the words") && has(rows[1], "Goes with the words") && rows[2].height == tall - K.WAITING_ABOUT
+    s.waiting[2].about = kept
+    frames(w, 3)
     # The words are laid out as wide as the box that shows them, less part of a pixel
     next = s.waiting[1]
     sub, box = K.waiting_editor(pane, next), named("Waiting words")

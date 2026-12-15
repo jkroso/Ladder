@@ -35,7 +35,8 @@
 @use "../markdown" words
 
 export PaneField, PaneReply, PaneWaiting, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
-       pane_waiting, waiting_row, WAITING_LINES, pane_field!, reply_editor, talk_on_page, talk_zoom, page_symbols,
+       pane_waiting, waiting_row, waiting_about, waiting_changed, context_mark, changed_words, WAITING_LINES, WAITING_ABOUT,
+       pane_field!, reply_editor, talk_on_page, talk_zoom, page_symbols,
        pane_style!, page_inked, pane_layout!, show_reply!, pane_key!, session!, pane_agent!,
        AGENT_MENU, AGENT_MENU_W, AgentMenu, AgentMenuRow, choose_agent!, pane_model!, MODEL_MENU,
        MODEL_MENU_W, ModelMenu, ModelMenuRow, EffortButton, EFFORTS, model_effort, model_rows,
@@ -1050,11 +1051,44 @@ owner_key!(o::PaneWaiting, e, w, K, command, select) = begin
   pane_key!(p, w, K, command)
 end
 
+const WAITING_ABOUT = 20px     # how tall the line over words that wait is, which says what goes to the agent with them
+
+"""
+How many of the agent's replies that you changed go to the agent with the
+words `it` that wait in the session `s`. What you changed goes with the words
+that the agent takes next: the first that wait, other than a command of the
+agent's, which goes as you typed it.
+"""
+waiting_changed(s::AgentSession, it::WordsWaiting) = begin
+  k = findfirst(x -> !x.bare, s.waiting)
+  k !== nothing && s.waiting[k] === it ? length(changed_replies(s)) : 0
+end
+
+"""
+What goes to the agent with the words `it` that wait in the pane `p`, as a
+line no wider than `room` over the words: what the window showed when you
+gave them, and whether what you changed in the agent's replies goes with
+them. These are the marks that the words have in the talk once the agent has
+them. Nothing when nothing goes with the words.
+"""
+waiting_about(p::AgentPane, e, it::WordsWaiting, room) = begin
+  n = waiting_changed(p.session, it)
+  (isempty(it.about) && n == 0) && return ()
+  face = pane_face(e, colours.faint; size=11.5px)
+  changes = n == 0 ? "" : changed_words(n)
+  # Each mark is its icon, 5px and its words. The words of your changes show whole, and what the window showed gets the room that's left.
+  left = room - (n == 0 ? 0px : measure(face, changes) + 16px + (isempty(it.about) ? 0px : 12px)) - 16px
+  marks = Any[]
+  isempty(it.about) || left < 30px || push!(marks, context_mark(e, "file-earmark-text", shortened(face, it.about, left), "Waiting about"))
+  n == 0 || push!(marks, context_mark(e, "pencil", changes, "Waiting changes"))
+  (Row(height(WAITING_ABOUT), Alignment.Start, child_gap=12px, name="Goes with the words", marks...),)
+end
+
 """
 The words `it` that wait in the pane `p`, as a line of the list over the
-field: the words, which you change where they are, and at their right the
-buttons that give them to the agent now and take them away. It gives the line
-and how tall it is.
+field: what goes to the agent with them, the words, which you change where
+they are, and at their right the buttons that give them to the agent now and
+take them away. It gives the line and how tall it is.
 """
 waiting_row(p::AgentPane, e, it::WordsWaiting) = begin
   s, z = p.session, talk_zoom(e)
@@ -1072,11 +1106,14 @@ waiting_row(p::AgentPane, e, it::WordsWaiting) = begin
   high = PICTURE_TALL * z / 2
   pictures = isempty(it.pictures) ? () :
     (Row(height(high + 4px), Alignment.Start, child_gap=6px, padding(0px, 0px, 4px, 0px), (small_picture(path, high) for path in it.pictures)...),)   # top, right, bottom, left
+  about = waiting_about(p, e, it, inside)
+  over = isempty(about) ? 0px : WAITING_ABOUT
   row = Row(width(grow=grow), Alignment.Start, padding(5px, WAITING_RIGHT, 5px, WAITING_LEFT), radius(12px), child_gap=4px, name="Words that wait",   # top, right, bottom, left
             border(1px, :solid, on_glass(0.12)),
-    Column(width(grow=grow), Alignment.Start, pictures..., Box(width(grow=grow), height(tall), Alignment.Start, clip=true, name="Waiting words", node!(Document, sub, :document))),
-    Row(height(max(WAITING_BUTTON, line)), Alignment.Center, marks...))
-  (row, max(tall, WAITING_BUTTON) + (isempty(it.pictures) ? 0px : high + 4px) + 12px)
+    Column(width(grow=grow), Alignment.Start, about..., pictures..., Box(width(grow=grow), height(tall), Alignment.Start, clip=true, name="Waiting words", node!(Document, sub, :document))),
+    # The buttons are beside the words, under the line that says what goes with them
+    Row(height(max(WAITING_BUTTON, line) + over), Alignment.Center, padding(over, 0px, 0px, 0px), marks...))   # top, right, bottom, left
+  (row, max(tall, WAITING_BUTTON) + over + (isempty(it.pictures) ? 0px : high + 4px) + 12px)
 end
 
 """
@@ -2023,18 +2060,22 @@ words_block(e, words, colour, room; size=13px) = begin
                            for para in split(words, '\n') for l in wrapped(face, para, num(room))]...)
 end
 
+"A mark of what went to the agent with your words, or goes with words that wait: the icon `icon` and `words` in small faint letters, as the part named `name`"
+context_mark(e, icon, words, name) =
+  Row(height(18px), Alignment.Center, child_gap=5px, name=name, Icon(icon, size=11px, color=colours.faint),
+      Box(label(words, 11.5px * talk_zoom(e), color=colours.faint)))
+
+"What the mark of the `n` replies of the agent that you changed says"
+changed_words(n) = "Your changes to $(n == 1 ? "a reply" : "$n replies")"
+
 "Your words to the agent, at the right of the pane on a shape of their own, under what the window showed then"
 talk_row(p::AgentPane, e, it::YouSaid, room) = begin
   inside = min(room * 0.86, 520px) - 26px
-  about = isempty(it.about) ? () :
-    (Row(height(18px), Alignment.Center, child_gap=5px, Icon("file-earmark-text", size=11px, color=colours.faint),
-         Box(label(shortened(pane_face(e, colours.faint; size=11.5px), it.about, inside), 11.5px * talk_zoom(e), color=colours.faint))),)
+  about = isempty(it.about) ? () : (context_mark(e, "file-earmark-text", shortened(pane_face(e, colours.faint; size=11.5px), it.about, inside), "Shown then"),)
   pictures = isempty(it.pictures) ? () :
     (Row(Alignment.End, child_gap=8px, padding(2px, 0px, 2px, 0px), name="Your pictures", (small_picture(path, PICTURE_TALL * talk_zoom(e)) for path in it.pictures)...),)
   words = isempty(it.words) ? () : (Box(padding(13px, 8px), radius(12px), background(on_glass(0.09)), words_block(e, it.words, colours.ink, inside; size=REPLY_SIZE)),)
-  changes = it.changed == 0 ? () :
-    (Row(height(18px), Alignment.Center, child_gap=5px, name="Your changes", Icon("pencil", size=11px, color=colours.faint),
-         Box(label("Your changes to $(it.changed == 1 ? "a reply" : "$(it.changed) replies")", 11.5px * talk_zoom(e), color=colours.faint))),)
+  changes = it.changed == 0 ? () : (context_mark(e, "pencil", changed_words(it.changed), "Your changes"),)
   Column(width(grow=grow), Alignment.End, child_gap=3px, padding(6px, 0px, 2px, 0px), name="You said",
     about..., changes..., pictures..., words...)
 end
