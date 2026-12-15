@@ -15,7 +15,7 @@
 @use "./store" => Store
 @use "../app/env" => AppEnv
 
-export STARTUP, STARTUP_FOLDER, STARTUP_TASK, page_commands, startup_text,
+export STARTUP, STARTUP_FOLDER, STARTUP_TASK, STARTUP_BUILDING, page_commands, startup_text,
        startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
        startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
        install_extension!, install_tick!, finish_installed!, INSTALL_TASK, INSTALL_CLONE, extension_news!,
@@ -92,6 +92,9 @@ end
 "What failed in the code of the startup page when Ladder started, or \"\", and when Ladder started"
 const STARTUP = Ref(("", 0.0))
 const STARTUP_TASK = Ref{Any}(nothing)
+
+"The task that loaded the startup page, kept from when it hands the page over until it has built the extensions' caches too"
+const STARTUP_BUILDING = Ref{Any}(nothing)
 const STARTUP_READY_TO_FLUSH = Threads.Atomic{Bool}(false)
 const STARTUP_PARTIAL_FLUSH = Threads.Atomic{Bool}(false)
 const STARTUP_BG_LOCK = ReentrantLock()
@@ -408,8 +411,9 @@ code_module(path::AbstractString) = begin
   m = Module(page_module_name(path))
   Core.eval(m, :(const Kip = $Kip))
   Core.eval(m, :(using .Kip))
-  Core.eval(m, :(eval(x) = Core.eval($m, x)))
-  Core.eval(m, :(include(file) = Base.include($m, file)))
+  # From Julia 1.14 a new module has its own eval and include, and defining them again is an error
+  isdefined(m, :eval) || Core.eval(m, :(eval(x) = Core.eval($m, x)))
+  isdefined(m, :include) || Core.eval(m, :(include(file) = Base.include($m, file)))
   Core.eval(m, :(const Ladder = $(Guard.LADDER[])))
   m
 end
@@ -1128,6 +1132,25 @@ page_commands(e) = begin
   out
 end
 
+"How many seconds a built app waits between frames while the startup page loads in the background"
+const STARTUP_POLL = 0.25
+
+"How many seconds a window waits between frames while the extensions' caches are built, after the page has loaded"
+const BUILD_POLL = 0.5
+
+"""
+Keep the window waking while the task that loaded the startup page builds the
+extensions' caches. It builds them after it hands the page over, and it waits
+for another process for each one. Only thread 1 moves Julia's input and output
+along, so a window that slept would stop the builds until the next input.
+"""
+building_tick!(e) = begin
+  t = STARTUP_BUILDING[]
+  t === nothing && return nothing
+  istaskdone(t) ? (STARTUP_BUILDING[] = nothing) : redraw_in!(e, BUILD_POLL)
+  nothing
+end
+
 "Finish background startup on thread 1, then show toasts for startup/folder page errors and command results"
 startup_tick!(e) = begin
   if STARTUP_LOADING[]
@@ -1137,7 +1160,10 @@ startup_tick!(e) = begin
       flush_staged!(BLOCKS)
       refresh_after_startup!()
     end
-    STARTUP_WAKE[] == C_NULL && redraw_in!(e, 0.1)
+    # The task that loads wakes a built app when it has something to show. But while that task
+    # waits for another process, such as one that compiles a package, only this thread moves
+    # Julia's input and output along. With no input the window would sleep and the task with it.
+    redraw_in!(e, STARTUP_WAKE[] == C_NULL ? 0.1 : STARTUP_POLL)
   elseif Threads.atomic_xchg!(STARTUP_READY_TO_FLUSH, false)
     flush_icons!()
     flush_commands!()
@@ -1145,9 +1171,11 @@ startup_tick!(e) = begin
     STARTUP[] = @lock STARTUP_BG_LOCK STARTUP_BG_RESULT[]
     words = STARTUP[][1]
     isempty(words) ? untoast!(:startup) : toast!(:startup, "The startup page stopped", words)
+    STARTUP_BUILDING[] = STARTUP_TASK[]
     STARTUP_TASK[] = nothing
     refresh_after_startup!()
   end
+  building_tick!(e)
   extension_news!()
   install_tick!(e)
   toasts_tick!(e)

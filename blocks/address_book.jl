@@ -26,8 +26,14 @@
 
 export people, databases, NoAccess, FOLDER, REGION
 
+"The Contacts folder of the person who runs Ladder now"
+own_folder() = joinpath(homedir(), "Library", "Application Support", "AddressBook")
+
 "The folder of the Contacts app's files"
-const FOLDER = Ref(joinpath(homedir(), "Library", "Application Support", "AddressBook"))
+const FOLDER = Ref(own_folder())
+
+# A built app keeps the value that the line above had on the Mac that built it, so it is worked out again at each start
+__init__() = (FOLDER[] = own_folder(); nothing)
 
 "The name of the file of a database of contacts"
 const FILE = "AddressBook-v22.abcddb"

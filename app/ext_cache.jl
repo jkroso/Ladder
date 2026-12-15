@@ -808,7 +808,7 @@ function build_ext_cache!(cache_root::String, dir::AbstractString, stamp::Abstra
       ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"
       try
         buf = IOBuffer()
-        out = Base.compilecache(pkg_id, src_path, buf)
+        out = Kip.compilecache(pkg_id, src_path, buf)
         if out isa Exception
           @debug "build_ext_cache!: Base.compilecache failed" dir pkg_id exception=out output=String(take!(buf))
           return false

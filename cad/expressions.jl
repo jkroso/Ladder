@@ -55,7 +55,8 @@ workspace() = begin
   m = Module(:Design)
   Core.eval(m, :(const DesignUnits = $(units())))
   Core.eval(m, :(using .DesignUnits))
-  Core.eval(m, :(eval(x) = Core.eval($m, x)))
+  # From Julia 1.14 a new module has its own eval, and defining it again is an error
+  isdefined(m, :eval) || Core.eval(m, :(eval(x) = Core.eval($m, x)))
   m
 end
 

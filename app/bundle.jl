@@ -340,6 +340,12 @@ starter!(contents, program, threads) = begin
   # Julia's linker, and the 7z that Pkg runs as its own cache is compiled
   mkpath(joinpath(contents, "libexec"))
   cp(joinpath(Sys.BINDIR, Base.PRIVATE_LIBEXECDIR), joinpath(contents, "libexec", "julia"))
+  # From Julia 1.14, the linker reads two files that it expects beside the app's image, and Pkg
+  # works out which versions to install with libpicosat. JuliaC leaves all three out
+  own = normpath(Sys.BINDIR, Base.PRIVATE_LIBDIR)
+  for (file, to) in (("libSystem.tbd", "lib"), ("libclang_rt.osx.a", "lib"), ("libpicosat.dylib", joinpath("lib", "julia")))
+    isfile(joinpath(own, file)) && cp(joinpath(own, file), joinpath(mkpath(joinpath(contents, to)), file); force=true)
+  end
   stdlib = joinpath(contents, "share", "julia", "stdlib")
   mkpath(stdlib)
   cp(Sys.STDLIB, joinpath(stdlib, basename(Sys.STDLIB)))
@@ -562,6 +568,10 @@ without them. Without that, the app would find the libraries it wraps in
 ~/.julia, or icons in UI.jl's folder, and a missing one inside the app would go
 unnoticed.
 
+To the app, ~/.julia and ~/.kip look missing, not forbidden. Julia carries on when
+a file is missing, and stops when it may not read one. From Julia 1.14 it looks
+for each standard library's version in the Julia that built the app.
+
 Some packages look for their files when the app starts, even though the app
 never uses them. Git is one: Kip uses it to fetch code while the app is built.
 Each of those gets an empty folder of the name it looks for.
@@ -572,7 +582,7 @@ self_test(contents, executable) = begin
     # The app can still look at Ladder's folders, since it sits inside one, but it
     # can't read what's in them, or in a copy of UI.jl beside Ladder
     """(version 1)(allow default)
-      (deny file-read* (subpath "$(joinpath(homedir(), ".julia"))") (subpath "$(joinpath(homedir(), ".kip"))"))
+      (deny file-read* (subpath "$(joinpath(homedir(), ".julia"))") (subpath "$(joinpath(homedir(), ".kip"))") (with errno ENOENT))
       (deny file-read-data (subpath "$(rstrip(Facts.ROOT, '/'))") (subpath "$(joinpath(dirname(rstrip(Facts.ROOT, '/')), "UI.jl"))"))
       (allow file-read-data (subpath "$(Facts.BUILD_DIR)"))"""
   else

@@ -9,7 +9,7 @@
 @use "../page/copied_blocks" exports...
 @use "./tabs" news_tab
 
-export LAST_FRONT, PLACE_FILE, keep_place!, place_editor, put_place!, quit_editor, quit_place,
+export LAST_FRONT, PLACE_FILE, place_file, keep_place!, place_editor, put_place!, quit_editor, quit_place,
        take_place!
 
 # --- where Ladder opens --------------------------------------------------------------------
@@ -31,8 +31,19 @@ export LAST_FRONT, PLACE_FILE, keep_place!, place_editor, put_place!, quit_edito
 # Ladder with, after a double-click in the Finder or the `ladder` command,
 # shows after the place, so ⌘⌥← goes back to the place.
 
-"The file that keeps where Ladder was when it last quit. A test names a file of its own here."
-const PLACE_FILE = Ref(joinpath(homedir(), "Library", "Application Support", "Ladder", "place"))
+"""
+The file that keeps where Ladder was when it last quit, when one is named here.
+A test names a file of its own. With no name, the file is in the home folder of
+the person who runs Ladder: see `place_file`.
+"""
+const PLACE_FILE = Ref("")
+
+"""
+The file that keeps where Ladder was when it last quit. Its path is worked out
+at each use, and not once into `PLACE_FILE`: a built app would keep the home
+folder of the Mac that built it.
+"""
+place_file() = isempty(PLACE_FILE[]) ? joinpath(homedir(), "Library", "Application Support", "Ladder", "place") : PLACE_FILE[]
 
 "The last window that was in front, or nothing"
 const LAST_FRONT = Ref{Any}(nothing)
@@ -57,8 +68,8 @@ keep_place!(e) = begin
   p = quit_place(e)
   p === nothing && return nothing
   try
-    mkpath(dirname(PLACE_FILE[]))
-    write(PLACE_FILE[], "path=$(p.path)\nfolder=$(p.folder)\ncaret=$(p.caret[1]),$(p.caret[2])\nanchor=$(p.anchor[1]),$(p.anchor[2])\noffset=$(p.offset.value)\n" *
+    mkpath(dirname(place_file()))
+    write(place_file(), "path=$(p.path)\nfolder=$(p.folder)\ncaret=$(p.caret[1]),$(p.caret[2])\nanchor=$(p.anchor[1]),$(p.anchor[2])\noffset=$(p.offset.value)\n" *
                         join("tab=$t\n" for t in p.tabs))
   catch
     # A file that can't be written only means that Ladder opens on the startup page
@@ -72,7 +83,7 @@ there's no place or it has gone from the Mac. It deletes the place file, which
 `keep_place!` writes again when Ladder quits.
 """
 take_place!() = begin
-  file = PLACE_FILE[]
+  file = place_file()
   isfile(file) || return nothing
   kept = Dict{String,String}()
   tabbed = String[]   # a line for each tab

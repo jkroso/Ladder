@@ -291,7 +291,9 @@ const MODULE_CHANGERS = Dict{Any,Int}(Core.setglobal! => 1, Core.swapglobal! => 
                                       Core.declare_const => 1, Core._structtype => 1, Core._abstracttype => 1,
                                       Core._primitivetype => 1)
 "The functions that change a type as it's made, with the place of the type among their arguments"
-const TYPE_CHANGERS = Dict{Any,Int}(Core._setsuper! => 1, Core._typebody! => 2, Core._defaultctors => 1)
+# Julia 1.14 has no Core._defaultctors
+const TYPE_CHANGERS = Dict{Any,Int}(Core._setsuper! => 1, Core._typebody! => 2,
+                                    (isdefined(Core, :_defaultctors) ? (Core._defaultctors => 1,) : ())...)
 const LOADERS = (Base._eval_import, Base._eval_using)
 
 "The names of the functions of Base and of Base.Filesystem that read a file, or start a program when they're given one"

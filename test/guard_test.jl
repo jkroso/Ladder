@@ -19,8 +19,8 @@ const site = Guard.Site("https://example.com", site_dir, k -> k in yes ? true : 
 "A module for a page's code, with the `eval` and `include` that Ladder gives each one"
 page_module() = begin
   m = Module(:Page)
-  Core.eval(m, :(eval(x) = Core.eval($m, x)))
-  Core.eval(m, :(include(f) = Base.include($m, f)))
+  isdefined(m, :eval) || Core.eval(m, :(eval(x) = Core.eval($m, x)))
+  isdefined(m, :include) || Core.eval(m, :(include(f) = Base.include($m, f)))
   m
 end
 

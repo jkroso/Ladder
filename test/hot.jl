@@ -114,7 +114,7 @@ run_test(path, log) = open(log, "w") do io
       before = refs_now()
       left = left_now(Ladder)
       Core.eval(m, :(using Kip))
-      Core.eval(m, :(include(path) = Base.include($m, path)))
+      isdefined(m, :include) || Core.eval(m, :(include(path) = Base.include($m, path)))
       Core.eval(m, :(exit(code=0) = throw($Ended(code))))
       Cover.cover_start!()
       Base.include(m, path)

@@ -242,6 +242,50 @@ try
     @test ci_branch.max_world == typemax(UInt)
     close(w)
   end
+
+  @testset "a built app's window keeps waking while the startup page loads" begin
+    # A built app has a function that wakes its window. The task that loads calls it when it has
+    # something to show. While that task waits for another process, only thread 1 moves Julia's
+    # input and output along, so the window must not sleep until the load is done
+    e = K.build_editor(page)
+    w = K.window!(e, title="wake test", size=(900px, 600px))
+    frame(w)
+    was_wake, was_loading = K.STARTUP_WAKE[], K.STARTUP_LOADING[]
+    K.STARTUP_WAKE[] = @cfunction(() -> nothing, Cvoid, ())
+    K.STARTUP_LOADING[] = true
+    try
+      frame(w)
+      @test 0.0 < w.wake <= 0.25
+      # Once the load is done, the window sleeps as it did
+      K.STARTUP_LOADING[] = false
+      frame(w); frame(w)
+      @test !(0.0 < w.wake <= 0.25)
+    finally
+      K.STARTUP_WAKE[], K.STARTUP_LOADING[] = was_wake, was_loading
+    end
+    close(w)
+  end
+
+  @testset "the window keeps waking while the extensions' caches are built" begin
+    # The task that loads the startup page builds the caches after it hands the page over
+    e = K.build_editor(page)
+    w = K.window!(e, title="build test", size=(900px, 600px))
+    frame(w)
+    go = Channel{Nothing}(1)
+    t = K.STARTUP_BUILDING[] = Threads.@spawn take!(go)
+    try
+      frame(w)
+      @test 0.0 < w.wake <= 0.5
+      put!(go, nothing)
+      wait(t)
+      frame(w); frame(w)
+      @test K.STARTUP_BUILDING[] === nothing
+      @test !(w.wake == 0.5)
+    finally
+      K.STARTUP_BUILDING[] = nothing
+    end
+    close(w)
+  end
 finally
   K.SETTINGS_FILE[] = was_settings
   K.STARTUP_FOLDER[] = was_startup

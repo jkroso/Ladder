@@ -1664,7 +1664,7 @@ check_cache(dir) = begin
   pushfirst!(LOAD_PATH, pkg)
   try
     id = Base.PkgId(Base.UUID("5a1f0c1e-1111-4222-8333-0123456789ab"), "Rung")
-    made = Base.compilecache(id, joinpath(pkg, "src", "Rung.jl"))
+    made = Kip.compilecache(id, joinpath(pkg, "src", "Rung.jl"))
     made isa Exception && error("The app didn't compile a cache: ", sprint(showerror, made))
     m = Base.require(id)
     origin = get(Base.pkgorigins, id, nothing)

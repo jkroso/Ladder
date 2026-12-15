@@ -34,6 +34,8 @@ int main(int argc, char *argv[]) {
 #ifdef THREADS
   args[n++] = "--threads=" THREADS;
 #endif
+  /* The app must not run ~/.julia/config/startup.jl: that file is for the person's own Julia, and an error in it stops the app */
+  args[n++] = "--startup-file=no";
   args[n++] = "-e";
   args[n++] = "";
   args[n++] = "--";
@@ -65,6 +67,8 @@ int main(int argc, char *argv[]) {
 #ifdef THREADS
   args[n++] = "--threads=" THREADS;
 #endif
+  /* The app must not run ~/.julia/config/startup.jl: that file is for the person's own Julia, and an error in it stops the app */
+  args[n++] = "--startup-file=no";
   args[n++] = "-e";
   args[n++] = "";
   args[n++] = "--";

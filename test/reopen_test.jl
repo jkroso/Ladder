@@ -5,6 +5,7 @@
 
 @use "../main" => K
 @use Test: @test, @testset
+@use "../window/last_place" => LastPlace
 @use "github.com/jkroso/MiniFB.jl" KeyPress Keys onkey
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
@@ -130,6 +131,22 @@ end
   K.keep_place!(e)
   @test kept()["path"] == long
   rm(K.PLACE_FILE[])
+end
+
+@testset "with no file named, the place file is in the home folder of the person who runs Ladder" begin
+  # A built app holds each value as it was on the Mac that built it. So the path is worked out at each use
+  was = K.PLACE_FILE[]
+  K.PLACE_FILE[] = ""
+  home = joinpath(dir, "someone")
+  withenv("HOME" => home) do
+    @test LastPlace.place_file() == joinpath(home, "Library", "Application Support", "Ladder", "place")
+    e = K.build_editor(long)
+    K.keep_place!(e)
+    @test isfile(joinpath(home, "Library", "Application Support", "Ladder", "place"))
+    @test K.take_place!() !== nothing && !isfile(joinpath(home, "Library", "Application Support", "Ladder", "place"))
+  end
+  K.PLACE_FILE[] = was
+  @test LastPlace.place_file() == was
 end
 
 @testset "Ladder keeps the place of the last window that was in front" begin
