@@ -1737,7 +1737,7 @@ try
     pane.field.buf.lines = ["make it taller"]
     K.send_words!(pane)
     s = pane.session
-    @test !s.turns && K.speaks_acp(s) && K.has_code(s) && K.running(s) && s.busy
+    @test !s.turns && K.speaks_acp(s) && K.running(s) && s.busy
     @test K.session_command(K.AgentSession(agent="Grok")) == K.ACP_COMMAND[] && K.ACP_OPTIONS["Grok"] == ["agent", "stdio"]
     ok = until(() -> !s.busy)
     its = items()

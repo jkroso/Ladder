@@ -37,10 +37,10 @@ export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, Ra
        model_note!, close!, step_of, open_reply, agent_state, asks_you, take_line!, model_answer!, stream_event!, step_file,
        tool_words, tool_icon, ACP_COMMAND, AcpTalk, ACP_OPTIONS, speaks_acp, by_turns, acp_call!, acp_reply!,
        acp_start!, acp_session!, acp_model!, acp_ready!, acp_failed!, acp_prompt!, acp_message, acp_stop!,
-       acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!, has_code,
+       acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!,
        agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, page_picture, works_on!,
        wait_for_frame!, look_starting!, look_drawn!, look_waits, close_looks!, part_looks!, part_picture, code_asks!,
-       release_code!, code_config, code_servers, code_step, code_tool, guide_once!, BRIEF_CODE, BRIEF_SHOWN,
+       release_code!, code_config, code_servers, code_options, CALL_WAIT, code_step, code_tool, guide_once!, BRIEF_CODE, BRIEF_SHOWN,
        TURN_COMMAND, TOOL_NAMES, turn_command, turn_options, fault_line, turn_ended!, more_words!, end_words!,
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
        opening_line, codex_line!, SlashCommand, OWN_COMMANDS, AGENT_COMMANDS, EarlierSession, commands!,
@@ -219,7 +219,7 @@ You are in Ladder, a Markdown app on the user's Mac. The user's window shows a p
 Each message of the user starts with a block between <ladder> and </ladder>. Ladder wrote the block, not the user. It says which file the window shows, which section of it is in view, where the caret is, and what is selected. The section in view is the one at the top of the window. A web page that an HTML file makes has no lines or columns. Its block gives the exact text of a selection, and the paragraph that holds it between <paragraph> and </paragraph>. When nothing is selected, the caret is where the user last clicked, and the block gives the words before it and its paragraph. These are the words as the page shows them. Where Ladder can tell, the block also gives their lines and columns in the HTML file, which can have tags and entities between the words. The user can also point at parts of a page, like a button, a picture, or a block on a page. The block then lists them by the numbers that the page shows by them, so "1" in the user's words can mean the first. For an HTML page, each has its tag as the HTML file writes it, with the line and the column where the tag starts; for another page, each names the component and where it is. Lines and columns count from 1. A column is a place between characters: column 1 is before the first character of its line, so a selection ends before the character at its end column. The exact text of a selection is between <selection> and </selection>: it starts after the line break that follows <selection>, and ends before the line break in front of </selection>. Ladder saves the page to its file before each message, so the file has what the window shows, unless the block says otherwise. When the user asks for a change to the page, change its file: Ladder shows the change at once. Don't run `ladder show` or `ladder wait`: the page is open already, and the user talks to you here."""
 
 "What the agent of the session `s` is told of where it is: a session with a file of its own has no page beside it"
-session_brief(s::AgentSession) = (isempty(s.brief) ? session_brief(!isempty(s.file)) : s.brief) * (has_code(s) ? "\n\n" * BRIEF_CODE * (isempty(s.file) ? " " * BRIEF_SHOWN : "") : "")
+session_brief(s::AgentSession) = (isempty(s.brief) ? session_brief(!isempty(s.file)) : s.brief) * "\n\n" * BRIEF_CODE * (isempty(s.file) ? " " * BRIEF_SHOWN : "")
 
 """
 How many milliseconds Claude Code waits for Ladder's tool server to answer
@@ -1206,9 +1206,6 @@ end
 # could harm, the pane asks you, with Allow and Refuse, as it does for a
 # command of the shell. The code waits for your answer.
 
-"True when the agent of the session `s` has the tool that runs Julia code in Ladder: its program stays for the session, and takes a tool from Ladder"
-has_code(s::AgentSession) = !s.turns
-
 "The drawing block (`SketchView` or `CanvasView`) that the user last interacted with in this window"
 @def mutable struct ActiveDrawing
   last::Any = nothing
@@ -1824,7 +1821,6 @@ end
 
 "The tool servers that an ACP program is given for the session `s`"
 code_servers(s::AgentSession) = begin
-  has_code(s) || return Any[]
   program, given = Repls.command(repl!(s))
   Any[Dict("name" => "ladder", "command" => program, "args" => given, "env" => Any[])]
 end
@@ -1845,7 +1841,7 @@ session: what it is and the functions that change it, between
 <ladder-guide> tags. After that, and for a page of text, it's "".
 """
 guide_once!(s::AgentSession, e) = begin
-  (has_code(s) && s.repl !== nothing) || return ""
+  s.repl === nothing && return ""
   x = agent_shown(e)
   x === nothing && return ""
   # A page says what its parts are when it has a kind of part that the agent wasn't told of
@@ -1872,9 +1868,11 @@ const BRIEF_SHOWN = "In that code, `shown` is the thing that the page that this 
 # agent gave the session, and the agent goes on from where it was. It
 # prints lines of JSON while it works, in a form of its own, and Ladder shows
 # them as it shows Claude's: words, steps, and the end of the turn. Such an
-# agent can't ask you before a step, and has no tool from Ladder. It runs
-# with the same options as for a change that you ask for in the page: it
-# changes files, and what else it may do is in the agent's own settings.
+# agent can't ask you before a step. It runs with the same options as for a
+# change that you ask for in the page: it changes files, and what else it may
+# do is in the agent's own settings. Each turn's program reaches the tool of
+# the session through the session's socket, so the names that the agent's
+# Julia code gave values stay from turn to turn: see `code_options`.
 
 "A command that a test puts in the place of an agent that works by turns. It's given the agent's name, the session's name or \"\", and your words."
 const TURN_COMMAND = Ref{Any}(nothing)
@@ -1905,7 +1903,24 @@ end
 turn_options(s::AgentSession) = begin
   again = !isempty(s.id)
   model = isempty(s.model) ? String[] : ["-m", s.model]
-  ["exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", model..., (again ? ["resume", s.id] : String[])...]
+  ["exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", model..., code_options(s)..., (again ? ["resume", s.id] : String[])...]
+end
+
+"How many seconds Codex waits for one call of the tool. Its own wait is a minute, and the code can wait longer than that for your answer."
+const CALL_WAIT = 86400
+
+"""
+The options that give a turn of Codex the tool of the session `s`: Ladder's
+tool server as a setting of Codex for this turn alone, so its settings file
+stays as it is. Codex runs the tool without asking, since the sandbox asks
+you for what could harm, and a turn has nobody to ask. It waits as long as
+Claude Code does for the tool server to answer: see `TOOL_WAIT`.
+"""
+code_options(s::AgentSession) = begin
+  program, given = Repls.command(repl!(s))
+  set(key, value) = ["-c", "mcp_servers.ladder.$key=$(sprint(write_json, value))"]
+  [set("command", program); set("args", given); set("default_tools_approval_mode", "approve");
+   set("startup_timeout_sec", parse(Int, TOOL_WAIT) ÷ 1000); set("tool_timeout_sec", CALL_WAIT)]
 end
 
 """
@@ -1960,6 +1975,7 @@ end
 "The program of a turn of the session `s` has ended, and `wrong` is what it wrote of what went wrong"
 turn_ended!(s::AgentSession, wrong) = begin
   settle!(s)
+  s.repl === nothing || Repls.hang_up!(s.repl)   # the program that reached the code has gone
   if s.closing
     empty!(s.queue)
   elseif s.stopped
@@ -2075,7 +2091,9 @@ codex_line!(s::AgentSession, o, kind) = begin
       ended && step_ended!(s, id, true)
     elseif what == "mcp_tool_call"
       server, tool = json_field(item, "server"), json_field(item, "tool")
-      tool_step!(s, id, "mcp__$(server)__$(tool)", item)
+      # What the tool was given says what the step does, like the first line of the Julia code that runs in Ladder
+      given = json_field(item, "arguments")
+      tool_step!(s, id, "mcp__$(server)__$(tool)", given === nothing ? item : given)
       ended && step_ended!(s, id, json_field(item, "status") != "failed")
     elseif what == "todo_list"
       tool_step!(s, id, "TodoWrite", item)

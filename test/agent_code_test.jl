@@ -221,8 +221,24 @@ else
       k = findfirst(==("--allowedTools"), options)
       @test "mcp__ladder__julia" in options[k+1:end] && "Read(/$(K.agent_looks())/**)" in options[k+1:end]
       @test occursin("You have a tool named julia", K.session_brief(s))
-      # An agent that works by turns has no tool, and isn't told of one
-      @test !occursin("tool named julia", K.session_brief(K.AgentSession(agent="Codex", turns=true)))
+      # An agent that works by turns is told of the tool too, and each turn's program gets the session's tool server as a setting of its own
+      codex = K.AgentSession(agent="Codex", id="sess", turns=true)
+      @test occursin("You have a tool named julia", K.session_brief(codex))
+      given = K.turn_options(codex)
+      settings = [given[i+1] for i in eachindex(given) if given[i] == "-c"]
+      @test ispath(codex.repl.socket) && "mcp_servers.ladder.command=\"/usr/bin/nc\"" in settings
+      @test "mcp_servers.ladder.args=[\"-U\",\"$(codex.repl.socket)\"]" in settings
+      # Codex runs the tool without asking, and waits for it as long as Claude Code does
+      @test "mcp_servers.ladder.default_tools_approval_mode=\"approve\"" in settings
+      @test "mcp_servers.ladder.startup_timeout_sec=600" in settings && "mcp_servers.ladder.tool_timeout_sec=$(K.CALL_WAIT)" in settings
+      # The session's name comes after the settings, and your words after it
+      @test given[end-1:end] == ["resume", "sess"] && findlast(==("-c"), given) < length(given) - 2
+      # A step with the tool shows the first line of its code, and the turn's end closes the program's talk with the tool
+      K.turn_line!(codex, """{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"ladder","tool":"julia","arguments":{"code":"checks(shown)"},"result":null,"error":null,"status":"in_progress"}}""")
+      @test last(codex.items) isa K.AgentStep && last(codex.items).words == "Running checks(shown)" && last(codex.items).state != :done
+      K.turn_line!(codex, """{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"ladder","tool":"julia","arguments":{"code":"checks(shown)"},"result":{"content":[{"type":"text","text":"16"}]},"error":null,"status":"completed"}}""")
+      @test last(codex.items).state == :done
+      K.close!(codex)
       # The first words with a design have what the design says of itself, and each has what it shows now
       said = first(l for l in heard_lines() if occursin("What is this?", l))
       @test occursin("<ladder-guide>\\nThe window shows a SolidCraft design", said) && occursin("run!(shown, id; name=value, …)", said)

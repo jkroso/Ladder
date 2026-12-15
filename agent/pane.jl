@@ -222,7 +222,7 @@ session!(p::AgentPane, e) = begin
     agent = pane_agent(p, e)
     s = AgentSession(agent=agent, dir=agent_dir(e), page=writes(b) ? truepath(b.path) : "", turns=by_turns(agent), model=chosen_model(agent), mode=chosen_mode(agent))
   end
-  has_code(s) && beside!(s, p)
+  beside!(s, p)
   # An agent that works by turns has no program between turns: `say!` starts one
   s.turns || running(s) || start!(s, session_command(s))
   p.session = s
