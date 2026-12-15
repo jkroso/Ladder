@@ -47,7 +47,7 @@ export Laid, pitches, pitch, typeable, quick_rows, quick_line, file_lines, in_co
 mutable struct Laid
   version::Int
   lines::Vector{String}
-  items::Vector{Item}
+  items::Union{Vector{Item},FileLayout}
 end
 
 const pitches = Dict{Tuple{String,String,Float32},Union{Nothing,px}}()
@@ -115,19 +115,137 @@ its characters are many. A line with a character that a keyboard doesn't type,
 or in a font whose characters differ, when `wide` is nothing, is laid out by
 `file_line`. So is a line that `quick_rows` can't break.
 """
-quick_line(e, text::String, line::Line, i::Int, face::Face, lh::px, wide) = begin
+quick_line(e, text::String, line::Line, i::Int, face::Face, lh::px, wide, opening=string_open(e.buf, i, text)) = begin
+  wide === nothing && return file_line(e, text, line, i)
+  s = FileStyle(face, line, lh, wide, e.width, e.indent, wraps(e))
+  counted_line(s, text, opening)
+end
+
+counted_line(s::FileStyle, text, opening) = begin
+  typeable(text) || return detailed(s, text, opening)
+  face, lh, wide = s.face, s.lh, s.wide
   n = ncodeunits(text)
-  (wide !== nothing && typeable(text)) || return file_line(e, text, line, i)
   run(from, to, x) = Seg[Seg(from == 0 && to == n ? text : text[from+1:to], from, to - from, face, false, "", x, (to - from) * wide, nothing)]
   flow(lines) = Flow(lines, lh, face.size, 0px, 0px, Kind.paragraph, false)
   # A line that's sure to fit, or that goes on past the edge of the window, is one line on screen
-  (!wraps(e) || n * wide <= e.width - 1px) && return flow([VLine(n == 0 ? Seg[] : run(0, n, 0px), 0px, 0, n, 0px, lh)])
+  (!s.wrap || n * wide <= s.width - 1px) && return flow([VLine(n == 0 ? Seg[] : run(0, n, 0px), 0px, 0, n, 0px, lh)])
   # A line that goes on under itself starts there one step of indentation further in, as `file_line` has it
   lead = something(findfirst(!=(0x20), codeunits(text)), n + 1) - 1
-  hang = min((lead + e.indent) * wide, e.width / 2)
-  rows = quick_rows(text, num(wide), num(e.width), num(hang))
-  rows === nothing && return file_line(e, text, line, i)
+  hang = min((lead + s.indent) * wide, s.width / 2)
+  rows = quick_rows(text, num(wide), num(s.width), num(hang))
+  rows === nothing && return detailed(s, text, opening)
   flow([VLine(run(from, to, k == 1 ? 0px : hang), k == 1 ? 0px : hang, from, to, lh * (k - 1), lh) for (k, (from, to)) in enumerate(rows)])
+end
+
+# Enough for several screens of typical code. Charge the strings and both
+# vector levels as well as the entry itself. Oversized rows bypass the cache.
+const FLOW_BUDGET = 512 * 1024
+const CHUNK_LINES = 128
+
+detailed(s::FileStyle, text, opening) =
+  file_line(s, text, s.line, 0, s.face, s.lh, s.wrap, opening)
+
+line_flow(a::FileLayout, i, colour=false) = begin
+  s, text, opening = a.style, a.texts[i], a.openings[i]
+  cache = a.cache
+  key = (text, opening, colour)
+  old = get(cache.entries, key, nothing)
+  old === nothing || return old
+  f = colour ? detailed(s, text, opening) : counted_line(s, text, opening)
+  bytes = 256 + sizeof(text) + sizeof(f.lines)
+  for v in f.lines
+    bytes += 64 + sizeof(v.segs)
+    for seg in v.segs
+      bytes += 32 + sizeof(seg.text)
+    end
+  end
+  bytes > FLOW_BUDGET && return f
+  if cache.bytes + bytes > FLOW_BUDGET
+    empty!(cache.entries)
+    cache.bytes = 0
+  end
+  cache.bytes += bytes
+  cache.entries[key] = f
+end
+
+Base.getindex(a::FileLayout, i::Int) = begin
+  @boundscheck checkbounds(a, i)
+  top = file_top(a, i)
+  f = line_flow(a, i)
+  Item(i, i, top, tall(f), f)
+end
+
+"Measure unusual lines exactly. Ordinary lines need no segments or row vectors."
+measure_chunk(s, lines, at, lo, hi) = begin
+  bottoms = px[]
+  height = reach = 0px
+  for i in lo:hi
+    text = lines[i]
+    w = sizeof(text) * s.wide
+    h = s.lh
+    if !typeable(text) || (s.wrap && w > s.width - 1px)
+      f = counted_line(s, text, at[i])
+      h = tall(f)
+      w = extent(f)
+    end
+    reach = max(reach, w)
+    if h != s.lh && isempty(bottoms)
+      bottoms = [j * s.lh for j in 1:i-lo]
+    end
+    height += h
+    (h != s.lh || !isempty(bottoms)) && push!(bottoms, height)
+  end
+  FileChunk(hi-lo+1, bottoms, height, reach)
+end
+
+# Keep whole chunks on both sides of the edit, including a shifted suffix.
+# Absorb a short neighbour so repeated insertions can't fragment the index.
+file_index(s, lines, at, was, head, tail) = begin
+  n = length(lines)
+  # As in the eager layout, update the snapshot in place for a single edit
+  # that cannot change geometry. Cache entries are keyed by text, not index.
+  if was isa FileLayout && was.style === s && n == length(was) &&
+     at === was.openings && head + tail == n-1
+    i = head+1
+    old, new = was.texts[i], lines[i]
+    if typeable(old) && typeable(new)
+      chunk = was.chunks[searchsortedfirst(was.ends, i)]
+      w, v = sizeof(old) * s.wide, sizeof(new) * s.wide
+      if (!s.wrap || max(w, v) <= s.width - 1px) &&
+         (w == v || (w < chunk.reach && v <= chunk.reach))
+        was.texts[i] = new
+        return was
+      end
+    end
+  end
+  chunks = FileChunk[]
+  lo, hi = 1, n
+  cache = FileFlows(Dict(), 0)
+  if was isa FileLayout && was.style === s
+    cache = was.cache
+    m = length(was)
+    p = searchsortedlast(was.ends, head)
+    z = searchsortedfirst(was.ends, m-tail) + 1
+    m == tail && (z = 1)
+    p > 0 && was.chunks[p].count < CHUNK_LINES ÷ 2 && (p -= 1)
+    z <= length(was.chunks) && was.chunks[z].count < CHUNK_LINES ÷ 2 && (z += 1)
+    if at !== was.openings
+      same_chars(at, 1, was.openings, 1, head) || (p = 0)
+      same_chars(at, n-tail+1, was.openings, m-tail+1, tail) || (z = length(was.chunks)+1)
+    end
+    append!(chunks, view(was.chunks, 1:p))
+    lo = p == 0 ? 1 : was.ends[p]+1
+    hi = n - m + (z == 1 ? 0 : was.ends[z-1])
+  else
+    z = 0
+  end
+  for i in lo:CHUNK_LINES:hi
+    push!(chunks, measure_chunk(s, lines, at, i, min(i+CHUNK_LINES-1, hi)))
+  end
+  z > 0 && append!(chunks, view(was.chunks, z:length(was.chunks)))
+  ends = cumsum([c.count for c in chunks])
+  bottoms = accumulate(+, [c.height for c in chunks])
+  FileLayout(copy(lines), at, s, chunks, ends, bottoms, maximum(c -> c.reach, chunks), cache)
 end
 
 """
@@ -138,7 +256,8 @@ the edge of the page. See "the lines of a long file".
 file_lines(e, b::Buffer) = begin
   key = (:lines, b.path, b.view)
   kept = get(e.flows, key, nothing)
-  kept isa Laid && kept.version == b.version && return kept.items
+  current = kept isa Laid && kept.version == b.version
+  current && kept.items isa Vector && return kept.items
   # What was laid out before, and the lines that it was of. Julia knows the types of these two, so the loops below are quick.
   was, before = kept isa Laid ? (kept.items, kept.lines) : (Item[], String[])
   ks, lines = kinds(b), b.lines
@@ -148,6 +267,18 @@ file_lines(e, b::Buffer) = begin
   f = face(e, ks[1])
   lh = code_size(e) * 1.5 / CODE_SCALE
   wide = pitch(f)
+  virtual = b.view == :code && n >= 512 && wide !== nothing
+  if virtual
+    style = FileStyle(f, ks[1], lh, wide, e.width, e.indent, wraps(e))
+    current && was isa FileLayout && was.style === style && return was
+    head, tail = was isa FileLayout ? unchanged(b, kept.version, before) : (0, 0)
+    items = file_index(style, lines, string_opens(b), was, head, tail)
+    e.flows[key] = Laid(b.version, items.texts, items)
+    delete!(e.flows, (:opens, key))
+    return items
+  elseif was isa FileLayout
+    kept, was, before = nothing, Item[], String[]
+  end
   # The lines before the first that changed, and the lines after the last, keep their layout
   m = length(before)
   head, tail = kept isa Laid ? unchanged(b, kept.version, before) : (0, 0)
@@ -155,7 +286,7 @@ file_lines(e, b::Buffer) = begin
   at = string_opens(b)::Vector{Char}
   laid = get(e.flows, (:opens, key), nothing)
   laid_at::Vector{Char} = kept isa Laid && laid isa Opens ? laid.at : Char[]
-  recoloured(it, i) = all(vl -> length(vl.segs) == 1, it.content.lines) ? it : Item(i, i, it.top, it.tall, quick_line(e, lines[i], ks[i], i, f, lh, wide))
+  recoloured(it, i) = all(vl -> length(vl.segs) == 1, it.content.lines) ? it : Item(i, i, it.top, it.tall, quick_line(e, lines[i], ks[i], i, f, lh, wide, at[i]))
   # O(1) in-place fast path when line count, changed-span total height, and surrounding string-open state are unchanged
   if kept isa Laid && n == m && length(was) == n && head + tail < n &&
      length(laid_at) == n && (at === laid_at || (same_chars(at, 1, laid_at, 1, head) && same_chars(at, n - tail + 1, laid_at, n - tail + 1, tail)))
@@ -164,7 +295,7 @@ file_lines(e, b::Buffer) = begin
     new_items = Item[]
     sizehint!(new_items, n - tail - head)
     for i in head+1:n-tail
-      fl = quick_line(e, lines[i], ks[i], i, f, lh, wide)
+      fl = quick_line(e, lines[i], ks[i], i, f, lh, wide, at[i])
       high = tall(fl)
       push!(new_items, Item(i, i, top, high, fl))
       top += high
@@ -190,7 +321,7 @@ file_lines(e, b::Buffer) = begin
   end
   head > 0 && (top = items[head].top + items[head].tall)
   for i in head+1:n-tail
-    flow = quick_line(e, lines[i], ks[i], i, f, lh, wide)
+    flow = quick_line(e, lines[i], ks[i], i, f, lh, wide, at[i])
     high = tall(flow)
     items[i] = Item(i, i, top, high, flow)
     top += high
@@ -226,7 +357,12 @@ in_colour(e, it::Item, f::Flow) = begin
   bytes_page(b) && return byte_flow(e, it, f)
   line = kinds(b)[it.first]
   spare_flows!(e)
-  full = get!(() -> file_line(e, text, line, it.first), e.flows, (:file, text, line, string_opens(b)[it.first]))::Flow
+  a = e.layout
+  full = if a isa FileLayout
+    line_flow(a, it.first, true)
+  else
+    get!(() -> file_line(e, text, line, it.first), e.flows, (:file, text, line, string_opens(b)[it.first]))::Flow
+  end
   length(full.lines) == length(f.lines) && all(k -> full.lines[k].from == f.lines[k].from, eachindex(f.lines)) ? full : f
 end
 

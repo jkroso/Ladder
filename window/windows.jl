@@ -766,7 +766,9 @@ describe_window(e::Editor) = begin
   # A page whose long lines don't wrap scrolls sideways as far as its longest line goes, and no further when the window grows
   if !wraps(e)
     rf = get(e.flows, :reach_for, nothing)
-    if !(rf isa Tuple && rf[1] === e.layout && rf[2] == e.buf.version && rf[3] == e.width)
+    if e.layout isa FileLayout
+      e.reach = e.layout.reach
+    elseif !(rf isa Tuple && rf[1] === e.layout && rf[2] == e.buf.version && rf[3] == e.width)
       e.reach = maximum(it -> it.content isa Flow ? extent(it.content) : 0px, e.layout, init=0px)
       e.flows[:reach_for] = (e.layout, e.buf.version, e.width)
     end
@@ -935,7 +937,7 @@ onclose(e::Editor, ::Window) = begin
   e.nodes[:closed] = true
   e.nodes[:place] = place
   empty!(e.flows)
-  empty!(e.layout)
+  e.layout = Item[]
   nothing
 end
 

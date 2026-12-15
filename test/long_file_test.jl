@@ -85,6 +85,12 @@ end
     e.wrap = wrapped
     e.width = wide
     @test all(i -> alike(both(i)...), sample)
+    a = K.file_lines(e, b)
+    @test a isa K.FileLayout
+    @test all(i -> alike(a[i].content, last(both(i))), sample)
+    @test all(i -> K.file_row(a, a[i].top) == i && K.file_row(a, a[i].top + a[i].tall, true) == i, sample)
+    @test K.file_row(a, -1px) == 1 && K.file_row(a, last(a.bottoms)+1px) == length(a)
+    @test a.cache.bytes <= 512 * 1024
   end
   e.wrap = true
   e.width = K.text_width(e)
@@ -99,35 +105,73 @@ end
   kept = e.layout
   frames()
   @test e.layout === kept
-  full = count(k -> k isa Tuple && k[1] === :file, keys(e.flows))
+  bytes = kept.cache.bytes
+  for i in 1:30:length(b.lines)
+    @test K.top_of_line(e, i) == K.num(K.PAGE_TOP + K.file_top(kept, i))
+  end
+  @test kept.cache.bytes == bytes
+  full = count(last, keys(kept.cache.entries))
   @test 0 < full < 200
   # A line on screen is drawn with the colours of its code: more runs of text than the one that the layout has
   it = e.layout[first(e.shown)+1]
   @test length(it.content.lines[1].segs) == 1 && length(K.in_colour(e, it, it.content).lines[1].segs) > 1
-  # Many lines laid out in full make room for more, and the file's layout stays, with where its docstrings are. A long file keeps three for each of its lines.
+  # Many lines laid out in full make room for more, and the file's layout stays, with where its docstrings are.
   foreach(k -> e.flows[(:file, "line $k", code_line)] = it.content, 1:3length(b.lines)+100)
   K.spare_flows!(e)
-  @test length(e.flows) == 2 && all(p -> p.second isa K.Laid || p.second isa K.Opens, e.flows) && K.file_lines(e, b) === kept
+  @test length(e.flows) == 1 && only(values(e.flows)) isa K.Laid && K.file_lines(e, b) === kept
 end
 
 @testset "after a change, only the lines that changed are laid out again" begin
-  before = copy(e.layout)
+  before = e.layout
   n = length(b.lines)
   K.edit!(b, (3000, 0), (3000, 0), "  extra = 1\n  more = 2\n")
   frames()
   @test length(e.layout) == n + 2 && e.layout !== before
   # The lines before the change and after it keep what was laid out for them
-  @test all(k -> e.layout[k] === before[k], 1:2999)
-  @test all(k -> e.layout[k+2].content === before[k].content && e.layout[k+2].first == k + 2, 3001:20:n)
+  @test first(e.layout.chunks) === first(before.chunks)
+  @test last(e.layout.chunks) === last(before.chunks)
+  @test all(k -> e.layout[k].top == before[k].top && alike(e.layout[k].content, before[k].content), 1:2999)
+  @test all(k -> alike(e.layout[k+2].content, before[k].content) && e.layout[k+2].first == k + 2, 3001:20:n)
   @test all(k -> e.layout[k].top == e.layout[k-1].top + e.layout[k-1].tall, 2:length(e.layout))
   # It's what a new layout of the whole file gives
   tops = [it.top for it in e.layout]
+  @test e.layout.cache.bytes <= 512 * 1024 && length(e.layout.cache.entries) < n ÷ 10
   empty!(e.flows)
   frames()
   @test [it.top for it in e.layout] == tops
   K.undo!(b)
   frames()
   @test length(e.layout) == n && [it.top for it in e.layout] == [it.top for it in before]
+end
+
+@testset "line boundaries, quote changes and switching layout at 512 rows" begin
+  path = joinpath(dir, "boundary.jl")
+  write(path, join(fill("x = 123", 511), "\n"))
+  small = K.build_editor(path)
+  small.width = 380px
+  src = small.buf
+  layout() = K.file_lines(small, src)
+  @test layout() isa Vector
+  K.edit!(src, (1, 0), (1, 0), "\n")
+  a = small.layout = layout()
+  @test a isa K.FileLayout && length(a) == 512
+  for i in (1, 127, 128, 129, 256, 512)
+    @test K.item_under(small, 0px, a[i].top) == i
+    @test K.item(small, i).first == i
+  end
+  K.edit!(src, (1, 0), (1, 0), "abc")
+  @test layout() === a && only(a[1].content.lines[1].segs).text == "abc"
+  K.undo!(src)
+  @test layout() === a && isempty(a[1].content.lines[1].segs)
+  original = K.in_colour(small, a[129], a[129].content)
+  K.edit!(src, (1, 0), (1, 0), "\"\"\"")
+  changed = small.layout = layout()
+  coloured = K.in_colour(small, changed[129], changed[129].content)
+  @test length(first(coloured.lines).segs) < length(first(original.lines).segs)
+  K.undo!(src)
+  @test layout().openings == a.openings
+  K.undo!(src)
+  @test layout() isa Vector && length(layout()) == 511
 end
 
 "The names as they're kept, and as a new read of the whole file gives them"
@@ -178,6 +222,22 @@ end
   @test b.lines[4] == "  ztotal + 1" && length(e.layout) == length(b.lines)
   K.save!(b)
   @test read(long, String) == replace(code, "  total + 1\nend\n\n\"Number 2\"" => "  ztotal + 1\nend\n\n\"Number 2\"")
+end
+
+@testset "select at a distant row and discard the layout on close" begin
+  row = findfirst(==("function step8500(wall, count=8500)"), b.lines)
+  it = K.item(e, row)
+  e.scroll.offset = it.top - 100px
+  b.anchor, b.caret = (row, 1), (row, 5)
+  frames()
+  @test row in e.shown
+  x, y = e.origin
+  @test K.locate(e, (x + 5 * e.layout.style.wide, y + it.top + it.tall/2)) == b.caret
+  @test haskey(e.flows, (:lines, long, :code))
+  K.open!(e, start)
+  K.close_tab!(e, long)
+  frames()
+  @test !haskey(e.flows, (:lines, long, :code))
 end
 
 close(w)

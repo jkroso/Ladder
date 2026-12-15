@@ -1162,7 +1162,7 @@ plain!(e, on::Bool; hold=true) = begin
     line = e.buf.caret[1]
     it = item(e, line)
     if e.buf.reading || it.top + it.tall <= y || it.top >= y + e.scroll.viewport
-      k = something(findfirst(it -> it.top + it.tall > y, e.layout), 1)
+      k = something(e.layout isa FileLayout ? file_row(e.layout, y) : findfirst(it -> it.top + it.tall > y, e.layout), 1)
       it, line = e.layout[k], e.layout[k].first
     end
     hold!(e, line, it.top - y)

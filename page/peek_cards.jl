@@ -348,7 +348,7 @@ scrub_display(e, i::Int, lo::Int, hi::Int) = begin
   b = e.buf
   fallback = rest(head(b.lines[i], hi), lo)
   isempty(e.layout) && return fallback
-  k = findfirst(it -> it.first <= i <= it.last, e.layout)
+  k = e.layout isa FileLayout ? (i in eachindex(e.layout) ? i : nothing) : findfirst(it -> it.first <= i <= it.last, e.layout)
   k === nothing && return fallback
   c = e.layout[k].content
   if c isa Sheet

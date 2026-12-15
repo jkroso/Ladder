@@ -24,7 +24,7 @@
 @use "./blocks/gallery" => Galleries
 @use "./blocks/find" => Searches
 
-export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
+export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top, Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
        ToolButton, TableButton, Mode, Levels, Stop, Way, JuliaCode, Title, CheckCount, ReadOnly, SendButton, WaitDot,
        Paragraph, Heading, List, Quote, CodeBlock, Table, Rule, LiveBlock, SheetBlock, Trouble, Block,
        FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, Behind, button, FileView,
@@ -109,6 +109,68 @@ struct Item
   content::Union{Flow,Grid,Sheet,Live}
 end
 
+struct FileStyle
+  face::Face
+  line::Line
+  lh::px
+  wide::px
+  width::px
+  indent::Int
+  wrap::Bool
+end
+
+"Local line bottoms, omitted when all the lines have the same pitch"
+struct FileChunk
+  count::Int
+  bottoms::Vector{px}
+  height::px
+  reach::px
+end
+
+mutable struct FileFlows
+  entries::Dict{Tuple{String,Char,Bool},Flow}
+  bytes::Int
+end
+
+"One item per source line, with only the geometry kept for the whole file"
+mutable struct FileLayout <: AbstractVector{Item}
+  texts::Vector{String}
+  openings::Vector{Char}
+  style::FileStyle
+  chunks::Vector{FileChunk}
+  ends::Vector{Int}
+  bottoms::Vector{px}
+  reach::px
+  cache::FileFlows
+end
+
+Base.size(a::FileLayout) = size(a.texts)
+Base.IndexStyle(::Type{FileLayout}) = IndexLinear()
+
+"Top of a source row, without building its flow (also used by the outline)"
+file_top(a::FileLayout, i::Int) = begin
+  k = searchsortedfirst(a.ends, i)
+  c = a.chunks[k]
+  j = i - a.ends[k] + c.count
+  top = k == 1 ? 0px : a.bottoms[k-1]
+  top += isempty(c.bottoms) ? (j-1) * a.style.lh : j == 1 ? 0px : c.bottoms[j-1]
+end
+
+"Line at y. At a boundary the viewport includes the preceding line too."
+file_row(a::FileLayout, y, preceding=false) = begin
+  seek(v, x) = preceding ? searchsortedfirst(v, x) : searchsortedlast(v, x) + 1
+  k = min(seek(a.bottoms, y), length(a.chunks))
+  c = a.chunks[k]
+  dy = y - (k == 1 ? 0px : a.bottoms[k-1])
+  j = if isempty(c.bottoms)
+    q = num(dy) / num(a.style.lh)
+    preceding ? ceil(Int, q) : floor(Int, q) + 1
+  else
+    seek(c.bottoms, dy)
+  end
+  a.ends[k] - c.count + clamp(j, 1, c.count)
+end
+
 "True when `g` is a spreadsheet, not a table"
 isspread(g::Grid) = g.head > 0px
 
@@ -178,7 +240,7 @@ end
   files_scroll::Scroll = Scroll(width(grow=grow), height(grow=grow))
   nodes::Dict{Any,Any} = Dict{Any,Any}()   # the parts of the window, kept between frames
   flows::Dict{Any,Any} = Dict{Any,Any}()
-  layout::Vector{Item} = Item[]
+  layout::Union{Vector{Item},FileLayout} = Item[]
   shown::UnitRange{Int} = 1:0           # the items that were built for the last frame
   width::px = PROSE_W                   # how wide the text is
   widest::px = PROSE_W                  # the widest the text gets, before zooming. The settings page sets it.
@@ -494,6 +556,7 @@ docdir(e) = isempty(e.buf.path) ? e.folder : dirname(e.buf.path)
 "The item that shows line `i`"
 item(e, i::Int) = begin
   items = e.layout
+  items isa FileLayout && return items[clamp(i, 1, length(items))]
   lo, hi = 1, length(items)
   while lo < hi
     mid = (lo + hi) >>> 1

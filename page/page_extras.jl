@@ -1142,7 +1142,7 @@ jump when an agent adds lines above it.
 """
 stay!(e, moved) = begin
   y = e.scroll.offset
-  i = findfirst(it -> it.top + it.tall > y, e.layout)
+  i = e.layout isa FileLayout ? file_row(e.layout, y) : findfirst(it -> it.top + it.tall > y, e.layout)
   i === nothing && return
   it = e.layout[i]
   hold!(e, clamp(follow(moved, it.first), 1, length(e.buf.lines)), it.top - y)

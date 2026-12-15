@@ -285,7 +285,10 @@ describe(d::Document) = begin
   cols = laid_columns(e)
   if !isempty(items)
     n = length(items)
-    if cols === nothing || isempty(cols.columns)
+    if items isa FileLayout
+      lo = file_row(items, from, true)
+      hi = max(lo, file_row(items, to))
+    elseif cols === nothing || isempty(cols.columns)
       a, b_hi = 1, n
       while a < b_hi
         mid = (a + b_hi) >>> 1

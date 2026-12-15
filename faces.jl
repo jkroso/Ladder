@@ -295,8 +295,7 @@ shows_box(f) = f isa Flow && f.kind == Kind.todo && !f.raw && any(isbox, first(f
 The runs of text that line `text` is drawn as. With `raw`, the markup shows.
 With `open`, only the runs of the line in those columns show it: see `raw_part`.
 """
-pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing, most=e.width) = begin
-  base = face(e, line)
+pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing, most=e.width, base=face(e, line), opening=nothing) = begin
   out = Piece[]
   k = line.kind
   if k == Kind.code && line.lang == MATTER
@@ -351,7 +350,8 @@ pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing, most=e.wi
   elseif k == Kind.code
     # Each part of a line of code has its own colour, and comments slant. A `check` block's lines are Julia.
     # A line inside a docstring of several lines is all the colour of a string.
-    for t in tokens(text, shared_lang(line.lang), i > 0 ? string_open(e.buf, i, text) : '\0')
+    state = opening === nothing ? (i > 0 ? string_open(e.buf, i, text) : '\0') : opening
+    for t in tokens(text, shared_lang(line.lang), state)
       colour = t.kind == :plain ? base.color : getfield(colours, t.kind)
       f = Face(base, color=colour, style=t.kind == :comment ? codeslant() : base.style)
       occursin('\t', t.text) || (push!(out, piece(t.text, t.col, f)); continue)

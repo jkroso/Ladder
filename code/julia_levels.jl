@@ -539,12 +539,16 @@ indentation(e, block) = block === CodeBlock ? " "^e.indent : STEP
 
 "Lay out `text`, line `i` of a file that shows as text. It has no background of its own and starts at the edge of the page."
 file_line(e, text, line::Line, i::Int) = begin
-  ps = spare(pieces(e, text, line, false, i))
-  # Lines of bigger code are further apart
-  lh, size = code_size(e) * 1.5 / CODE_SCALE, face(e, line).size
-  wraps(e) || return wrap(ps, px(Inf); lh, size)
+  file_line(e, text, line, i, face(e, line), code_size(e) * 1.5 / CODE_SCALE, wraps(e), nothing)
+end
+
+# A virtual layout can supply its own face and string state without retaining the editor.
+file_line(e, text, line::Line, i::Int, base, lh, wrapped, opening) = begin
+  ps = spare(pieces(e, text, line, false, i; base, opening))
+  size = base.size
+  wrapped || return wrap(ps, px(Inf); lh, size)
   # The spaces at the start of the line, and one step more, though half the page is always left for the text
   indent = replace(match(r"^[ \t]*", text).match, '\t' => " "^e.indent)   # a tab is as wide as a step: see `pieces`
-  hang = min(measure(face(e, line), indent * " "^e.indent), e.width / 2)
+  hang = min(measure(base, indent * " "^e.indent), e.width / 2)
   wrap(ps, e.width; lh, size, hang)
 end

@@ -1,6 +1,6 @@
 # Editor performance
 
-The first two stages make edits cheaper while keeping the current line array. The next experiment is to retain less layout data for offscreen code. A change of text storage comes later, once measurements isolate its cost.
+The first two stages make edits cheaper while keeping the current line array. Stage 3 reduces the layout data retained for offscreen code. A change of text storage comes later, once measurements isolate its cost.
 
 ## 1. Share edit ranges across consumers (implemented)
 
@@ -47,16 +47,36 @@ A local Julia 1.13.4 run with `-O0` measured the following medians against `16c3
 
 A separate hidden-window run measured typing and deleting a character, with one full frame per key. On a 1,862-line Markdown document with 50 tables and 100 code blocks, mean time across ten pairs changed from 17.55 to 17.10 ms and allocations fell from 8,743 to 8,205 KiB per pair. On `pdf/view.jl`, the mean across 15 pairs went from 10.88 to 10.98 ms and allocations fell from 4,602 to 4,416 KiB. Markdown width changes took 6.82 ms versus 6.49 ms previously. Treat small timing differences in a single run as inconclusive. Full-frame costs remain the priority for stages 3 and 4.
 
-## 3. Virtualize source-file layout (proposed next)
+## 3. Virtualize source-file layout (implemented)
 
-Start with unwrapped monospaced code in [long_file.jl](../files/long_file.jl). Today even a short offscreen line can own a `Flow`, a vector of `VLine` and a vector of `Seg`. In a development probe on `pdf/view.jl`, the source line vector occupied 369,635 bytes and retaining the layout added another 2,679,541 bytes. These figures measure reachable Julia objects with shared strings counted once. Native allocations are outside this measurement.
+[FileLayout](../editor_type.jl) exposes one item per source line. [The layout builder](../files/long_file.jl) uses it for monospaced code files with at least 512 lines. Short files, proportional fonts, Markdown and byte views keep the existing layout. Inline diffs that need extra vertical space can still build a full item vector.
 
-1. Separate geometry from drawing. Use line number and pitch for uniform rows. Keep full flows only for the viewport, a small margin and lines explicitly requested for hit testing or navigation.
-2. For wrapped lines, store row counts or measured heights in chunks with cumulative totals. Support both line-to-height and height-to-line lookup. Preserve the top visible line and pixel offset while refining estimates.
-3. Invalidate changed chunks from the journal. Width, font, zoom and wrap changes invalidate the relevant measurements. Bound the flow cache by retained bytes and discard closed tabs' data.
-4. Compare against the existing full layout before extending the approach to Markdown. Tables, live blocks, folded spans and columns can put several source lines in one item or multiple items at the same height.
+- Each chunk holds up to 128 lines. Uniform rows need only a pitch. Chunks with wrapped rows also store local line bottoms. The index stores cumulative line counts and heights, so drawing and hit testing can locate rows without constructing intervening flows.
+- Widths and heights are exact under the existing layout rules. Unicode, tabs and ambiguous word breaks still use the full measurement path. There is no later refinement that could shift the viewport.
+- An edit reuses complete chunks before and after the changed span, including shifted chunks. A change to multiline string state can invalidate more rows. Changes to font, width, zoom, indentation or wrapping rebuild the index.
+- Quick and syntax-coloured flows share a 512 KiB estimated payload budget per layout. Text and incoming quote state key the cache, so identical rows can share flows. A single oversized entry bypasses it. The estimate includes text and segment storage. Dictionary capacity and allocator overhead can increase the measured total. Closing a tab removes its layout from the editor's cache.
+- A single ASCII edit that preserves row height and chunk width can update the snapshot in place. Other edits still copy a vector of string references. Large edits, a file full of complex lines and UI code that explicitly iterates the entire layout remain worth profiling.
 
-Measure first visible frame, memory after opening and after scrolling end to end, scroll latency, resize, jump to line, caret placement, selection and undo. Check that scrolling thousands of lines does not eventually retain an entire file of detailed flows.
+[Long-file tests](../test/long_file_test.jl) compare line breaks and geometry with full measurement at three widths, exercise chunk boundaries and shifted edits, and check cache growth after walking the file. Keep tables, live blocks, folds and columns on the existing Markdown path until there is a separate index for overlapping items and multi-line blocks.
+
+### Source layout measurements
+
+Run `KIP_FROZEN=1 julia -O0 --project=. test/benchmarks/source_layout.jl` from the repository root. The [benchmark](../test/benchmarks/source_layout.jl) opens a temporary copy of `pdf/view.jl` in a 1200 × 800 hidden window. For the baseline, run the same script in a checkout of `c8f80a4`. Both runs reached buffer row 7,081, including the final empty line.
+
+| Measurement | Wrap off, before → after | Wrap on, before → after |
+|---|---:|---:|
+| Initial retained bytes | 2,656,384 → 157,992 | 3,074,166 → 244,875 |
+| Retained bytes at end of scroll | 3,451,475 → 628,189 | 3,586,398 → 561,082 |
+| Layout rebuild, allocated bytes | 4,423,536 → 1,537,248 | 4,785,104 → 2,170,880 |
+| Layout rebuild, ms | 3.26 → 2.28 | 3.64 → 3.06 |
+| First frame with empty layout cache, ms | 9.88 → 8.66 | 9.75 → 9.54 |
+| Steady frame, ms | 5.37 → 5.70 | 5.45 → 5.55 |
+| Scroll frame, ms | 6.47 → 6.43 | 6.20 → 6.21 |
+| Type and delete, ms | 13.96 → 13.14 | 13.11 → 12.76 |
+| Half width and restore, ms | 6.76 → 4.47 | 11.70 → 11.43 |
+| Jump to end and back, ms | 9.78 → 9.83 | 9.20 → 9.16 |
+
+Retained bytes use `Base.summarysize` for the layout and flow dictionary, subtracting shared source lines. These snapshots exclude native allocations and other editor state. Both caches periodically evict entries, so the end-of-scroll figure depends on where the scroll stops. Timings are warm medians over 15 samples or one full pass in 650 px steps for scrolling. The first-frame measurement excludes process startup and compilation. Baseline and candidate ran concurrently on the same machine. The clearest wins are memory and rebuilding layout. Steady frames were slightly slower and scroll times were similar.
 
 ## 4. Invalidate UI regions selectively (proposed)
 

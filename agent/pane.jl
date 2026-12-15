@@ -2624,10 +2624,20 @@ last_up_to(key, list, x) = begin
 end
 
 "How far down the page of `e` the top of its text's line `i` is, in px, as the window's scroll counts"
-top_of_line(e, i) = num(PAGE_TOP + e.layout[max(last_up_to(it -> it.first, e.layout, i), 1)].top)
+top_of_line(e, i) = begin
+  a = e.layout
+  a isa FileLayout && return num(PAGE_TOP + file_top(a, clamp(i, 1, length(a))))
+  num(PAGE_TOP + a[max(last_up_to(it -> it.first, a, i), 1)].top)
+end
 
 "How far down the page of `e` its text ends, in px"
-page_end_y(e) = isempty(e.layout) ? 0.0 : (it = e.layout[end]; num(PAGE_TOP + it.top + it.tall))
+page_end_y(e) = begin
+  a = e.layout
+  isempty(a) && return 0.0
+  a isa FileLayout && return num(PAGE_TOP + last(a.bottoms))
+  it = a[end]
+  num(PAGE_TOP + it.top + it.tall)
+end
 
 """
 How far down the page of `e` you're reading, how far down it the top of each

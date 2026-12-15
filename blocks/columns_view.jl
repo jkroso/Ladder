@@ -293,6 +293,7 @@ end
 
 "How far down the page the lowest of `items` ends. In a group of columns, that's the end of the tallest column."
 lowest(e, items) = begin
+  items isa FileLayout && return last(items.bottoms)
   isempty(items) && return 0px
   s = laid_columns(e)
   s === nothing && return last(items).top + last(items).tall
@@ -324,6 +325,7 @@ last item.
 item_under(e, dx::px, dy::px) = begin
   items = e.layout
   isempty(items) && return 1
+  items isa FileLayout && return file_row(items, dy)
   s = laid_columns(e)
   if s === nothing || isempty(s.columns)
     lo, hi = 1, length(items)

@@ -377,6 +377,7 @@ in_live(e, @nospecialize(target), pos) = begin
     p isa Shown && return true
     p = p.parent
   end
+  e.layout isa FileLayout && return false
   for it in e.layout
     it.content isa Live && holds(it.content.node, target) && return true
   end
