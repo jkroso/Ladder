@@ -358,6 +358,7 @@
 @use "./blocks/sheet" SHEET Result Given sheetcells parts uses tally known units shown number_at nudged name_values ident cases folded RUN_ROW
 @use "github.com/jkroso/Units.jl" => Units
 @use "github.com/jkroso/Units.jl/Money" => Cash
+@use "./exchange_rates"
 @use "./blocks/spreadsheet" SPREADSHEET Value spreadcells spreadtexts isformula letters answers moved
 @use "./merge" changes combine follow unified
 @use "./agent/waiters" => Agent
