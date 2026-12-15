@@ -242,7 +242,7 @@ spare_flows!(e) = begin
   keep_key(k) = k isa Tuple && (
     (length(k) >= 2 && k[2] isa String && k[2] in live) ||
     (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] isa String && k[2][2] in live))
-  kept = [p for p in e.flows if (p.second isa Laid || p.second isa Opens || p.second isa Vector{Union{Nothing,PlainLine}}) && keep_key(p.first)]
+  kept = [p for p in e.flows if (p.second isa Laid || p.second isa Opens || p.second isa PlainCache) && keep_key(p.first)]
   empty!(e.flows)
   foreach(p -> e.flows[p.first] = p.second, kept)
   e

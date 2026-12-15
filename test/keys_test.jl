@@ -595,7 +595,8 @@ end
   # The top bar has the file's name, as any window's does, and no tabs
   @test s.nodes[:title] isa K.Title && !any(key -> key isa Tuple && first(key) == :settings_tab, keys(s.nodes))
   # Each other page of the settings' folder has a link on the main page, and a link back to it
-  others = filter(name -> endswith(name, ".md") && name != "settings.md", readdir(K.settings_dir()))
+  # PDF autofill stores user data beside the settings pages. It has no navigation links.
+  others = filter(name -> endswith(name, ".md") && name ∉ ("settings.md", "pdf-profile.md"), readdir(K.settings_dir()))
   # The startup page and the page of ignored files are there once Ladder has started, since Ladder writes them then
   @test sort(filter(!in(("startup.md", "ignored-files.md")), others)) == ["code-editor.md", "key-bindings.md", "terminal.md"]
   for name in others

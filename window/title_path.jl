@@ -301,10 +301,14 @@ one that's only read, one that Ladder only shows, and one that isn't Markdown.
 focus_parts(e) = begin
   b = e.buf
   (b.view == :markdown && !caretless(b)) || return Entry[]
+  s = state_of(e, TitlePathState)
+  fc = s.focus_cache
+  if fc !== nothing && fc[1] === b && fc[2] == b.version && fc[3] == b.caret && fc[4] == b.plain
+    return fc[5]::Vector{Entry}
+  end
   line = b.caret[1]
   ks = kinds(b)
   # The bar asks in every frame, and a code block in a language of its own makes `outline` look for a file, so it's kept until the text changes
-  s = state_of(e, TitlePathState)
   kept = s.outline
   found = kept !== nothing && kept[1] === b && kept[2] == b.version ? kept[3] : (s.outline = (b, b.version, outline(b)))[3]
   heads, on = Entry[], nothing
@@ -325,7 +329,9 @@ focus_parts(e) = begin
   end
   on === nothing || push!(heads, on)
   run = caret_run(b)
-  run === nothing ? heads : push!(heads, run)
+  res = run === nothing ? heads : push!(heads, run)
+  s.focus_cache = (b, b.version, b.caret, b.plain, res)
+  res
 end
 
 "The icon of each kind of run of text in the path in the top bar, by the name that `span_kind` gives it"
@@ -1101,6 +1107,7 @@ end
 @def mutable struct TitlePathState
   lead::px = 0px                                 # how far the file's name is from the left of the title in the bar, for the path
   outline::Union{Nothing,Tuple} = nothing        # the text that shows, its version and its outline, kept until the text changes: see `focus_parts`
+  focus_cache::Union{Nothing,Tuple} = nothing    # cached `focus_parts(e)` for `(buf, version, caret, plain)`
   hover::Union{Nothing,Float64} = nothing        # when the mouse came over the file's name, or nothing while the path has no reason to show
   trail::Union{Nothing,TitleTrail} = nothing     # the path, or nothing until it first shows
   search::Union{Nothing,TitleSearch} = nothing   # the search that last opened under a › of the path, or nothing

@@ -61,6 +61,17 @@ const FENCE   = r"^\s*(`{3,}|~{3,})\s*([^\s`]*)"
 const RULE    = r"^\s*([-*_])(\s*\1){2,}\s*$"
 const DIVIDER = r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"
 
+const LANG_INTERN = Dict{String,String}()
+intern_lang(s::AbstractString) = begin
+  isempty(s) && return ""
+  length(s) > 64 && return String(s)
+  hit = get(LANG_INTERN, s, nothing)
+  hit !== nothing && return hit
+  str = String(s)
+  length(LANG_INTERN) < 512 && (LANG_INTERN[str] = str)
+  str
+end
+
 "What `text` is. `lang` is the language of the code block it's inside, or nothing outside one."
 Line(text::AbstractString, lang::Union{Nothing,AbstractString}=nothing) = begin
   # Fast leading-character dispatch avoids running 7 PCRE regexes on ordinary prose lines
@@ -71,7 +82,7 @@ Line(text::AbstractString, lang::Union{Nothing,AbstractString}=nothing) = begin
   c = text[i]
   if c == '`' || c == '~'
     m = match(FENCE, text)
-    m === nothing || return Line(Kind.fence, 0, 0, m[2])
+    m === nothing || return Line(Kind.fence, 0, 0, intern_lang(m[2]))
   end
   lang === nothing || return Line(Kind.code, 0, 0, lang)
   if c == '#' && i == 1
@@ -186,7 +197,7 @@ end
 const COMMENT = "%%"   # the language of the lines of a comment that's on lines of its own
 
 "True when `text` can open a comment of several lines: it starts with %%, and no other %% closes it on the same line"
-opens_comment(text::AbstractString) = (s = strip(text); startswith(s, "%%") && !occursin("%%", chop(s, head=2, tail=0)))
+opens_comment(text::AbstractString) = occursin("%%", text) && (s = strip(text); startswith(s, "%%") && !occursin("%%", chop(s, head=2, tail=0)))
 
 "True when `text` can close a comment of several lines: it ends with %%"
 closes_comment(text::AbstractString) = endswith(rstrip(text), "%%")
@@ -321,7 +332,7 @@ const WIDE_MARK = "%%wide%%"
 const WIDE_SETTING = "wide"
 
 "True when a line `%%wide%%` is just above line `first` of `lines`"
-wide_above(lines, first::Int) = 2 <= first <= length(lines) && strip(lines[first-1]) == WIDE_MARK
+wide_above(lines, first::Int) = 2 <= first <= length(lines) && occursin(WIDE_MARK, lines[first-1]) && strip(lines[first-1]) == WIDE_MARK
 
 """
 True when the part of the page that starts on line `first` of `lines` can be
@@ -329,7 +340,9 @@ wider than the page's text: a code block with the setting `wide`, or any part
 with a line `%%wide%%` just above it. A part in a column is as wide as its
 column whatever this says.
 """
-widened(lines, first::Int) = wide_above(lines, first) || (1 <= first <= length(lines) && any(s -> s[1] == WIDE_SETTING, fence_settings(lines[first])))
+widened(lines, first::Int) =
+  wide_above(lines, first) ||
+  (1 <= first <= length(lines) && occursin(WIDE_SETTING, lines[first]) && any(s -> s[1] == WIDE_SETTING, fence_settings(lines[first])))
 
 "A run of a line's text that is all drawn one way"
 struct Span
@@ -623,10 +636,10 @@ end
 const BLOCK_ID = r"(?:^|\s)\^([\p{L}\p{N}][\p{L}\p{N}_-]*)\s*$"
 
 "The name that `text` gives its block, like `prices` for a line that ends with ^prices, or nothing"
-block_id(text::AbstractString) = (m = match(BLOCK_ID, text); m === nothing ? nothing : String(m[1]))
+block_id(text::AbstractString) = occursin('^', text) ? ((m = match(BLOCK_ID, text)) === nothing ? nothing : String(m[1])) : nothing
 
 "True when `text` holds only the name of the block above it, like ^prices"
-only_id(text::AbstractString) = block_id(text) !== nothing && startswith(lstrip(text), '^')
+only_id(text::AbstractString) = occursin('^', text) && startswith(lstrip(text), '^') && block_id(text) !== nothing
 
 "True for the line of dashes under a table's headings"
 isdivider(text::AbstractString) = occursin(DIVIDER, text) && occursin('-', text)

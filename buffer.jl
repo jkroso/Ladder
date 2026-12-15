@@ -106,6 +106,8 @@ Base.@kwdef mutable struct Buffer
   across::px = 0px                      # how far it's scrolled to the right, in a file of code whose long lines don't wrap
   kinds::Vector{Line} = Line[]
   kinds_at::Int = -1
+  sealed_at::Int = -1
+  sealed_val::Bool = false
   # After Escape the caret is hidden, until a click puts the caret back
   reading::Bool = false
   # True while the page is written as plain text: the part with the caret shows its markup. The window sets it from its setting.
@@ -201,7 +203,14 @@ signer: it waits for them, or they signed it. Nothing but a signature block
 changes it then (see `sign_edit!`), so what was signed stays as it was. To
 change the page, cancel the request or clear the signature.
 """
-sealed(b::Buffer) = b.view == :markdown && Signatures.sealed(b.lines)
+sealed(b::Buffer) = begin
+  b.view == :markdown || return false
+  if b.sealed_at != b.version
+    b.sealed_val = Signatures.sealed(b.lines)
+    b.sealed_at = b.version
+  end
+  b.sealed_val
+end
 
 "True when `path` is the address of a page on a web server, like https://example.com/notes.md, and not a file on the Mac. See \"a page from a web server\"."
 isremote(path::AbstractString) = Remote.isaddress(path)
@@ -348,7 +357,16 @@ kinds(b::Buffer) = begin
   if b.kinds_at != b.version && b.view != :markdown
     # Each line of a file that isn't Markdown is a line of code, in the language that the file's name gives
     lang = b.view == :hex ? HEX : b.view == :bits ? BITS : isempty(b.lang) ? file_lang(b.path) : b.lang
-    b.kinds = fill(Line(Kind.code, 0, 0, lang), length(b.lines))
+    n = length(b.lines)
+    if !isempty(b.kinds) && b.kinds[1].kind == Kind.code && b.kinds[1].lang == lang
+      old = length(b.kinds)
+      if old != n
+        resize!(b.kinds, n)
+        n > old && fill!(view(b.kinds, old+1:n), b.kinds[1])
+      end
+    else
+      b.kinds = fill(Line(Kind.code, 0, 0, lang), n)
+    end
     b.kinds_at = b.version
   elseif b.kinds_at != b.version
     b.kinds = classify(b.lines)
@@ -532,31 +550,81 @@ moved(p::Pos, lo::Pos, hi::Pos, stop::Pos) =
 const HISTORY_ROWS = 256
 struct HistoryLines <: AbstractVector{String}
   chunks::Vector{Vector{String}}
-  rows::Int
+  ends::Vector{Int}
 end
-Base.size(lines::HistoryLines) = (lines.rows,)
+Base.size(lines::HistoryLines) = (last(lines.ends),)
 Base.IndexStyle(::Type{HistoryLines}) = IndexLinear()
 Base.getindex(lines::HistoryLines, i::Int) = begin
-  chunk, row = divrem(i - 1, HISTORY_ROWS)
-  lines.chunks[chunk+1][row+1]
+  @boundscheck checkbounds(lines, i)
+  k = searchsortedfirst(lines.ends, i)
+  lines.chunks[k][i - (k == 1 ? 0 : lines.ends[k-1])]
+end
+
+# Restore into a fresh editable vector without searching for each row.
+Base.collect(lines::HistoryLines) = begin
+  result = Vector{String}(undef, length(lines))
+  start = 1
+  for chunk in lines.chunks
+    copyto!(result, start, chunk, 1, length(chunk))
+    start += length(chunk)
+  end
+  result
 end
 
 history_lines(lines, previous) = begin
-  length(lines) <= HISTORY_ROWS && return copy(lines)
-  chunks = Vector{Vector{String}}(undef, cld(length(lines), HISTORY_ROWS))
-  for k in eachindex(chunks)
-    start = (k-1)*HISTORY_ROWS
-    n = min(HISTORY_ROWS, length(lines)-start)
-    if previous isa HistoryLines && k <= length(previous.chunks)
-      old = previous.chunks[k]
-      if length(old) == n && matching_rows(lines, start, old)
-        chunks[k] = old
-        continue
-      end
+  n = length(lines)
+  n <= HISTORY_ROWS && return copy(lines)
+  if previous isa HistoryLines && length(previous) == n
+    # Ordinary typing keeps the boundaries, even across multiple carets.
+    chunks = copy(previous.chunks)
+    start = 0
+    for (k, chunk) in enumerate(chunks)
+      stop = previous.ends[k]
+      matching_rows(lines, start, chunk) || (chunks[k] = lines[start+1:stop])
+      start = stop
     end
-    chunks[k] = lines[start+1:start+n]
+    return HistoryLines(chunks, previous.ends)
   end
-  HistoryLines(chunks, length(lines))
+
+  # An insertion shifts every row after it. Match whole chunks from both
+  # ends so that only the middle needs new storage.
+  old = previous isa HistoryLines ? previous.chunks : Vector{String}[]
+  left, right = 0, length(old)
+  start, stop = 0, n
+  while left < right
+    chunk = old[left+1]
+    start + length(chunk) <= stop && matching_rows(lines, start, chunk) || break
+    start += length(chunk)
+    left += 1
+  end
+  while right > left
+    chunk = old[right]
+    offset = stop - length(chunk)
+    offset >= start && matching_rows(lines, offset, chunk) || break
+    stop = offset
+    right -= 1
+  end
+  # Avoid accumulating tiny chunks after repeated single-line insertions.
+  if 0 < stop - start < HISTORY_ROWS ÷ 2
+    if left > 0
+      start -= length(old[left])
+      left -= 1
+    elseif right < length(old)
+      right += 1
+      stop += length(old[right])
+    end
+  end
+  count = cld(stop - start, HISTORY_ROWS)
+  chunks = Vector{Vector{String}}(undef, left + count + length(old) - right)
+  copyto!(chunks, 1, old, 1, left)
+  for k in 1:count
+    # Spread extra rows evenly instead of leaving a short final chunk.
+    a = start + (k-1) * (stop-start) ÷ count
+    z = start + k * (stop-start) ÷ count
+    chunks[left+k] = lines[a+1:z]
+  end
+  copyto!(chunks, left+count+1, old, right+1, length(old)-right)
+  HistoryLines(chunks, cumsum(length.(chunks)))
 end
 
 matching_rows(lines, start, old) = begin

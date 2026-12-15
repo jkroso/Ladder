@@ -4,7 +4,7 @@
 # `KIP_FROZEN=1 julia -O0 --project=. test/text_edit_test.jl`. They type and
 # press keys in a window that isn't on the screen.
 
-@use Test: @test, @testset
+@use Test: @test, @testset, @test_throws
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey Typed ontype
 @use "github.com/jkroso/UI.jl"...
@@ -294,4 +294,26 @@ chmod(locked, 0o644)
   K.redo!(b)
   K.redo!(b)
   @test b.lines == final
+end
+
+@testset "undo history shares rows shifted by newlines" begin
+  original = string.(1:2048)
+  b = K.Buffer(lines=copy(original))
+  K.edit!(b, (513, 0), (513, 0), "\n")
+  inserted = copy(b.lines)
+  K.edit!(b, (513, 0), (514, 0), "")
+  before, after = b.undo[1][1], b.undo[2][1]
+  @test first(before.chunks) === first(after.chunks)
+  @test last(before.chunks) === last(after.chunks)
+  @test after == inserted
+  @test_throws BoundsError after[0]
+  @test_throws BoundsError after[end+1]
+  K.undo!(b)
+  @test b.lines == inserted
+  K.undo!(b)
+  @test b.lines == original
+  K.redo!(b)
+  @test b.lines == inserted
+  K.redo!(b)
+  @test b.lines == original
 end

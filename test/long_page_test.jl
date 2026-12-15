@@ -47,7 +47,7 @@ const w = Window(e, size=(1000px, 700px))
 const (; frames) = drive(w, latest=true)
 frames(3)
 const b = e.buf
-kept() = e.flows[(:plain, b.path)]
+kept() = e.flows[(:plain, b.path)].kept
 "The first line, the last line, the top and the height of each part of the page"
 shape() = [(it.first, it.last, it.top, it.tall) for it in e.layout]
 "True when the layout is what a layout made from nothing gives"

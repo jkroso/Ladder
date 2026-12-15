@@ -25,7 +25,7 @@
 @use "./buffer" exports...
 @use "./editor_type" exports...
 
-export note_mark, equation, ticked_then, evaluate, keep_value!, TEXT_SIZE, body, HEADINGS, SITE_HEADINGS,
+export note_mark, notes_stamp, col_slice, equation, ticked_then, evaluate, keep_value!, TEXT_SIZE, body, HEADINGS, SITE_HEADINGS,
        face, highlighter, WEIGHT_NAMES, HEAVIEST, weight_label, text_style, slanted, bolder, emboldened,
        Weight, font_weights, text_weights, nearest_weight, weight_called, text_weight, piece,
        installed_weight, use_code_font!, isfixed, font_label, font_family, fixed_fonts, once_each, COPIES,
@@ -42,6 +42,7 @@ export note_mark, equation, ticked_then, evaluate, keep_value!, TEXT_SIZE, body,
 
 "The number that shows for the footnote `name`, as text"
 function note_mark end
+function notes_stamp end
 
 "The piece that stands for the formula of a span, in text drawn in a face"
 function equation end
@@ -393,7 +394,7 @@ pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing, most=e.wi
     push!(out, piece(lead, 0, Face(base, color=colours.faint)))
   end
   start = line.prefix
-  note = k == Kind.paragraph ? match(NOTE, text) : nothing
+  note = k == Kind.paragraph && startswith(text, "[^") ? match(NOTE, text) : nothing
   note === nothing || written(0, length(note.match)) && (note = nothing)
   if note !== nothing
     # The line that holds a footnote's text starts with the footnote's number
@@ -403,23 +404,54 @@ pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing, most=e.wi
   # A picture in the line, like ![plan](plan.png), shows as the picture, unless its markup shows. Line -1 isn't one of
   # the page's lines, so its pictures aren't named from the page's folder, and they show as they're written.
   at = start
-  for p in (raw || i <= 0 ? () : pictures_in(text, start, length(text)))
-    open !== nothing && any(r -> r[1] < p.to && p.from < r[2], open) && continue
-    shot = picture_piece(e, i, p, base, most)
-    shot === nothing && continue
-    textpieces!(out, e, text, at, p.from, base, i, written)
-    push!(out, shot)
-    at = p.to
+  if !raw && i > 0 && occursin("![", text)
+    for p in pictures_in(text, start, length(text))
+      open !== nothing && any(r -> r[1] < p.to && p.from < r[2], open) && continue
+      shot = picture_piece(e, i, p, base, most)
+      shot === nothing && continue
+      textpieces!(out, e, text, at, p.from, base, i, written)
+      push!(out, shot)
+      at = p.to
+    end
   end
   textpieces!(out, e, text, at, length(text), base, i, written)
 end
+
+"The substring of `text` from character column `lo` (0-based) to `hi`, without copying"
+col_slice(text::AbstractString, lo::Int, hi::Int) = begin
+  hi <= lo && return SubString(text, 1, 0)
+  if isascii(text)
+    n = ncodeunits(text)
+    a = min(max(lo, 0), n)
+    b = min(hi, n)
+    return a >= b ? SubString(text, 1, 0) : SubString(text, a + 1, b)
+  end
+  last = lastindex(text)
+  pos = firstindex(text)
+  col = 0
+  while col < lo && pos <= last
+    pos = nextind(text, pos)
+    col += 1
+  end
+  pos > last && return SubString(text, 1, 0)
+  from = pos
+  stop = 0
+  while col < hi && pos <= last
+    stop = pos
+    pos = nextind(text, pos)
+    col += 1
+  end
+  stop == 0 ? SubString(text, 1, 0) : SubString(text, from, stop)
+end
+
+const NO_PICTURES = @NamedTuple{from::Int, to::Int, alt::String, src::String, link::String}[]
 
 """
 Add to `out` the pieces of columns `lo` to `hi` of `text`, line `i` of the
 page, as `pieces` makes them. `written` says which columns show their markup.
 """
 textpieces!(out, e, text::String, lo::Int, hi::Int, base::Face, i::Int, written) = begin
-  for s in spans(rest(head(text, hi), lo), lo)
+  for s in spans(col_slice(text, lo, hi), lo)
     shown = written(s.col, s.col + length(s.text))
     (s.markup || s.comment) && !shown && continue
     if startswith(s.link, '^') && !shown
@@ -445,9 +477,10 @@ where the picture is, as it's written, and where it goes when it's the text of
 a link, like [![build](badge.svg)](https://ci.example.com), or "" when it isn't.
 """
 pictures_in(text::AbstractString, lo::Int, hi::Int) = begin
-  part = rest(head(text, hi), lo)
+  occursin("![", text) || return NO_PICTURES
+  part = col_slice(text, lo, hi)
+  occursin("![", part) || return NO_PICTURES
   out = @NamedTuple{from::Int, to::Int, alt::String, src::String, link::String}[]
-  occursin("![", part) || return out
   plain = not_pictures(part, lo)
   for m in eachmatch(PICTURE, part)
     from = lo + length(part, 1, prevind(part, m.offset))
@@ -787,21 +820,30 @@ const SYMBOLS = r"[⌘⌥⇧⌃⏎⇥⌫⌦⎋←→↑↓]+"
 Add `text` to `out`, with its keyboard symbols in a font that has them. That's
 Lucida Grande, and for a symbol that it hasn't got, like ⏎, a font that macOS picks.
 """
-symbols!(out, text, col, face, link="") = begin
+symbols!(out, text, col::Int, face, link="") = begin
   if isascii(text)
     isempty(text) || push!(out, piece(String(text), col, face; link))
     return out
   end
   at = 1
-  add(part, f) = isempty(part) || (push!(out, piece(String(part), col, f; link)); col += length(part))
+  c = col
   for m in eachmatch(SYMBOLS, text)
-    add(SubString(text, at, prevind(text, m.offset)), face)
+    if at < m.offset
+      part = SubString(text, at, prevind(text, m.offset))
+      push!(out, piece(String(part), c, face; link))
+      c += length(part)
+    end
     for (part, f) in runs(m.match, Face(face, family=SYMBOL_FONT, style=""))
-      add(part, f)
+      isempty(part) && continue
+      push!(out, piece(String(part), c, f; link))
+      c += length(part)
     end
     at = m.offset + ncodeunits(m.match)
   end
-  add(SubString(text, at), face)
+  if at <= ncodeunits(text)
+    part = SubString(text, at)
+    isempty(part) || push!(out, piece(String(part), c, face; link))
+  end
   out
 end
 

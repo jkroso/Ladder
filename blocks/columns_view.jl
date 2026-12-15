@@ -38,7 +38,7 @@
 export COLUMN_BLOCK, COLUMN_GAP, COLUMN_MARK, PageColumn, ColumnGroup, PageColumns, column_gap,
        column_groups, page_columns!, flat, column_cache, in_column, shifted, column_turn!,
        whole_groups, page_parts, land, ColumnsView, COLUMN_WORDS, html_columns, columns_html,
-       LaidColumns, laid_columns, item_under, line_step
+       LaidColumns, laid_columns, item_under, line_step, group_for_line
 
 const COLUMN_BLOCK = Columns.COLUMNS   # the language of the block. `COLUMNS` is the columns of a takeoff's table.
 const COLUMN_GAP = 1.6     # the room between two columns, as a part of the size of the page's text
@@ -283,8 +283,24 @@ column_turn!(s::PageColumns, e, items::Vector{Item}, i::Int, top::px) = begin
   top
 end
 
+"The column group that line `i` belongs to in `s`, or nothing"
+group_for_line(s::PageColumns, i::Int) = begin
+  for c in s.columns
+    c.first <= i <= c.last && return s.groups[c.group]
+  end
+  nothing
+end
+
 "How far down the page the lowest of `items` ends. In a group of columns, that's the end of the tallest column."
-lowest(e, items) = laid_columns(e) !== nothing ? maximum(it -> it.top + it.tall, items) : last(items).top + last(items).tall
+lowest(e, items) = begin
+  isempty(items) && return 0px
+  s = laid_columns(e)
+  s === nothing && return last(items).top + last(items).tall
+  isempty(s.columns) && return last(items).top + last(items).tall
+  it = last(items)
+  g = group_for_line(s, it.first)
+  g === nothing ? it.top + it.tall : max(it.top + it.tall, g.top + g.tall)
+end
 
 "The first and the last of the items `lo` to `hi` of the page, with the whole of each group of columns that they're part of"
 whole_groups(e, items, lo::Int, hi::Int) = begin
@@ -307,8 +323,9 @@ last item.
 """
 item_under(e, dx::px, dy::px) = begin
   items = e.layout
+  isempty(items) && return 1
   s = laid_columns(e)
-  if s === nothing && !isempty(items)
+  if s === nothing || isempty(s.columns)
     lo, hi = 1, length(items)
     while lo < hi
       mid = (lo + hi + 1) >>> 1
@@ -316,16 +333,29 @@ item_under(e, dx::px, dy::px) = begin
     end
     return lo
   end
-  k = something(findlast(it -> it.top <= dy, items), 1)
-  s === nothing && return k
   g = findfirst(g -> g.top <= dy < g.top + g.tall, s.groups)
-  g === nothing && return k
-  mine = [c for c in s.columns if c.group == g]
-  c = mine[something(findlast(c -> c.left <= dx, mine), 1)]
-  lo = findfirst(it -> it.first >= c.first, items)
-  hi = findlast(it -> it.first <= c.last, items)
-  (lo === nothing || hi === nothing || hi < lo) && return k
-  lo - 1 + something(findlast(it -> it.top <= dy, view(items, lo:hi)), 1)
+  if g !== nothing
+    mine = [c for c in s.columns if c.group == g]
+    c = mine[something(findlast(c -> c.left <= dx, mine), 1)]
+    lo = searchsortedfirst(items, c.first; by=it -> it isa Item ? it.first : it)
+    hi = searchsortedlast(items, c.last; by=it -> it isa Item ? it.first : it)
+    if lo <= hi && lo <= length(items) && hi >= 1
+      a, b_hi = lo, hi
+      while a < b_hi
+        mid = (a + b_hi + 1) >>> 1
+        items[mid].top <= dy ? (a = mid) : (b_hi = mid - 1)
+      end
+      return a
+    end
+  end
+  lo, hi = 1, length(items)
+  while lo < hi
+    mid = (lo + hi + 1) >>> 1
+    it = items[mid]
+    gr = group_for_line(s, it.first)
+    (gr === nothing ? it.top : gr.top) <= dy ? (lo = mid) : (hi = mid - 1)
+  end
+  lo
 end
 
 """

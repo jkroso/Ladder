@@ -6,6 +6,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
+@use "../code/sum_functions" => Sums
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey Typed ontype
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
@@ -34,7 +35,7 @@ names() = [String(c.name) for c in K.palette_commands(e)]
 
 @testset "a page's functions are commands once its code has run" begin
   @test !("invoice" in names())
-  K.page_run(e, page)
+  Sums.page_run(e, page)
   frames()
   cs = K.page_commands(e)
   # Each function with a type for each argument, with its documentation. One with no types isn't a command.

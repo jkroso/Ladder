@@ -124,8 +124,32 @@ describe(e::Editor, it::Item, g::Grid) = begin
   # Its corners are round, as a chart's are
   n_rows = length(g.rows)
   n_cols = length(g.widths)
-  table_rows = Vector{Row}(undef, n_rows)
-  for r in 1:n_rows
+  r_lo, r_hi = 1, n_rows
+  if hosted(e) === nothing && n_rows > 40
+    _, win_h = window_size(e)
+    base_y = it.top + TABLE_GAP
+    vis_lo = e.scroll.offset - PAGE_TOP - 200px - base_y
+    vis_hi = e.scroll.offset + win_h + 200px - base_y
+    a, b_hi = 1, n_rows
+    while a < b_hi
+      mid = (a + b_hi) >>> 1
+      @inbounds g.row_y[mid] + g.heights[mid] < vis_lo ? (a = mid + 1) : (b_hi = mid)
+    end
+    r_lo = a
+    a, b_hi = r_lo, n_rows
+    while a < b_hi
+      mid = (a + b_hi + 1) >>> 1
+      @inbounds g.row_y[mid] <= vis_hi ? (a = mid) : (b_hi = mid - 1)
+    end
+    r_hi = @inbounds g.row_y[a] <= vis_hi ? a : r_lo
+  end
+  children = Any[]
+  sizehint!(children, (r_hi - r_lo + 1) + (r_lo > 1) + (r_hi < n_rows))
+  if r_lo > 1
+    top_h = g.row_y[r_lo] - 2px
+    top_h > 0px && push!(children, Box(width(grow=grow), height(top_h)))
+  end
+  for r in r_lo:r_hi
     fr = g.flows[r]
     cells = Vector{Column}(undef, n_cols)
     for c in 1:n_cols
@@ -134,10 +158,14 @@ describe(e::Editor, it::Item, g::Grid) = begin
         Column(fixed(g.widths[c]), height(grow=grow), Alignment.Start, justify=Alignment.Center, flow_row(fc.lines[1])) :
         Column(fixed(g.widths[c]), height(grow=grow), Alignment.Start, justify=Alignment.Center, rows(fc)...)
     end
-    table_rows[r] = Row(width(grow=grow), height(g.heights[r]), Alignment.Start, line[:between], inner_round(r, n_rows),
-                        background(r == 1 ? colours.head : iseven(r) ? colours.bg : colours.stripe), cells...)
+    push!(children, Row(width(grow=grow), height(g.heights[r]), Alignment.Start, line[:between], inner_round(r, n_rows),
+                        background(r == 1 ? colours.head : iseven(r) ? colours.bg : colours.stripe), cells...))
   end
-  table = Column(width(grow=grow), Alignment.Start, line, radius(BLOCK_ROUND), name="Table", table_rows...)
+  if r_hi < n_rows
+    bot_h = (g.row_y[n_rows] + g.heights[n_rows]) - (g.row_y[r_hi] + g.heights[r_hi]) - 1px
+    bot_h > 0px && push!(children, Box(width(grow=grow), height(bot_h)))
+  end
+  table = Column(width(grow=grow), Alignment.Start, line, radius(BLOCK_ROUND), name="Table", children...)
   Box(width(grow=grow), padding(0px, TABLE_GAP), table)
 end
 
@@ -254,23 +282,46 @@ describe(d::Document) = begin
   _, h = window_size(e)
   # Only the lines on screen, and a few either side, are built
   from, to = e.scroll.offset - PAGE_TOP - 200px, e.scroll.offset + h + 200px
-  if !isempty(items) && laid_columns(e) === nothing
+  cols = laid_columns(e)
+  if !isempty(items)
     n = length(items)
-    a, b_hi = 1, n
-    while a < b_hi
-      mid = (a + b_hi) >>> 1
-      items[mid].top + items[mid].tall < from ? (a = mid + 1) : (b_hi = mid)
+    if cols === nothing || isempty(cols.columns)
+      a, b_hi = 1, n
+      while a < b_hi
+        mid = (a + b_hi) >>> 1
+        items[mid].top + items[mid].tall < from ? (a = mid + 1) : (b_hi = mid)
+      end
+      lo = a
+      a, b_hi = lo, n
+      while a < b_hi
+        mid = (a + b_hi + 1) >>> 1
+        items[mid].top <= to ? (a = mid) : (b_hi = mid - 1)
+      end
+      hi = items[a].top <= to ? a : lo
+    else
+      a, b_hi = 1, n
+      while a < b_hi
+        mid = (a + b_hi) >>> 1
+        it = items[mid]
+        gr = group_for_line(cols, it.first)
+        bot = gr === nothing ? it.top + it.tall : gr.top + gr.tall
+        bot < from ? (a = mid + 1) : (b_hi = mid)
+      end
+      lo = a
+      a, b_hi = lo, n
+      while a < b_hi
+        mid = (a + b_hi + 1) >>> 1
+        it = items[mid]
+        gr = group_for_line(cols, it.first)
+        top_y = gr === nothing ? it.top : gr.top
+        top_y <= to ? (a = mid) : (b_hi = mid - 1)
+      end
+      it = items[a]
+      gr = group_for_line(cols, it.first)
+      hi = (gr === nothing ? it.top : gr.top) <= to ? a : lo
     end
-    lo = a
-    a, b_hi = lo, n
-    while a < b_hi
-      mid = (a + b_hi + 1) >>> 1
-      items[mid].top <= to ? (a = mid) : (b_hi = mid - 1)
-    end
-    hi = items[a].top <= to ? a : lo
   else
-    lo = something(findfirst(it -> it.top + it.tall >= from, items), length(items))
-    hi = something(findlast(it -> it.top <= to, items), lo)
+    lo, hi = 1, 0
   end
   # A part of this page that another page shows is built whole. That page's own scroll says what's on screen.
   hosted(e) === nothing || ((lo, hi) = (1, length(items)))

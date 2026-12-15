@@ -120,6 +120,42 @@ end
 "True when a line can't break between the words `a` and `b`, because `a` is a number and `b` its unit"
 number_unit(a::AbstractString, b::AbstractString) = number_gap(a) && unit_word(b)
 
+"True when `c` is a space that lines can break at (matching `BREAK` without PCRE)"
+is_break_space(c::Char) = isspace(c) && c != '\u00a0' && c != '\u2007' && c != '\u202f'
+is_ascii_break(b::UInt8) = b == 0x20 || (0x09 <= b <= 0x0d)
+
+"Scan the next word (matching `WORD`) starting at byte index `pos` in `text`, returning `(SubString, char_count, next_pos)`"
+next_word(text::String, pos::Int) = begin
+  nb = ncodeunits(text)
+  if isascii(text)
+    cu = codeunits(text)
+    i = pos
+    @inbounds if !is_ascii_break(cu[i])
+      while i <= nb && !is_ascii_break(cu[i]); i += 1 end
+    end
+    @inbounds while i <= nb && is_ascii_break(cu[i]); i += 1 end
+    return (SubString(text, pos, i - 1), i - pos, i)
+  end
+  i = pos
+  n = 0
+  @inbounds c = text[i]
+  if !is_break_space(c)
+    while i <= nb
+      @inbounds c = text[i]
+      is_break_space(c) && break
+      i = nextind(text, i)
+      n += 1
+    end
+  end
+  while i <= nb
+    @inbounds c = text[i]
+    is_break_space(c) || break
+    i = nextind(text, i)
+    n += 1
+  end
+  (SubString(text, pos, prevind(text, i)), n, i)
+end
+
 """
 The parts of `text` that a line can't break inside, each with the spaces after
 it: its words, and a number with its unit as one part.
@@ -127,15 +163,15 @@ it: its words, and a number with its unit as one part.
     unbreakable("about 58,880 m² of floor")   # ["about ", "58,880 m² ", "of ", "floor"]
 """
 unbreakable(text::AbstractString) = begin
+  s = text isa String ? text : String(text)
   parts = String[]
-  for m in eachmatch(WORD, text)
-    !isempty(parts) && number_unit(parts[end], m.match) ? (parts[end] *= m.match) : push!(parts, m.match)
+  pos, nb = 1, ncodeunits(s)
+  while pos <= nb
+    w, _, pos = next_word(s, pos)
+    !isempty(parts) && number_unit(parts[end], w) ? (parts[end] *= w) : push!(parts, String(w))
   end
   parts
 end
-
-"True when `c` is a space that lines can break at (matching `BREAK` without PCRE)"
-is_break_space(c::Char) = isspace(c) && c != '\u00a0' && c != '\u2007' && c != '\u202f'
 
 """
 Wrap `pieces` to `limit`. Lines start at `left`, and all but the first at
@@ -177,20 +213,33 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   run_x, run_pad = Ref(left), Ref(0px)
   run_face = Ref{Union{Nothing,Face}}(nothing)
   run_link = Ref("")
+  synced_n = Ref(0)
+  synced_str = Ref("")
+  synced_w = Ref(0px)
   sync_x!() = begin
     isempty(run_parts) && return x[]
-    joined = length(run_parts) == 1 ? String(run_parts[1]) : join(run_parts)
-    x[] = x_est[] = run_x[] + measure(run_face[]::Face, joined) + run_pad[]
+    if synced_n[] != length(run_parts)
+      joined = length(run_parts) == 1 ? String(run_parts[1]) : join(run_parts)
+      synced_str[] = joined
+      synced_w[] = measure(run_face[]::Face, joined) + run_pad[]
+      synced_n[] = length(run_parts)
+    end
+    x[] = x_est[] = run_x[] + synced_w[]
   end
   close_run!() = begin
     isempty(run_parts) && return
-    joined = length(run_parts) == 1 ? String(run_parts[1]) : join(run_parts)
     rf = run_face[]::Face
-    w = measure(rf, joined) + run_pad[]
+    if synced_n[] == length(run_parts)
+      joined, w = synced_str[], synced_w[]
+    else
+      joined = length(run_parts) == 1 ? String(run_parts[1]) : join(run_parts)
+      w = measure(rf, joined) + run_pad[]
+    end
     push!(segs, Seg(joined, run_col[], run_n[], rf, false, run_link[], run_x[], w, nothing))
     x[] = x_est[] = run_x[] + w
     empty!(run_parts)
     run_face[] = nothing
+    synced_n[] = 0
   end
   has_content() = !isempty(segs) || !isempty(run_parts)
   fits(w) = x_est[] + w <= edge - 2px || sync_x!() + w <= edge
@@ -240,8 +289,11 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
   words = Tuple{Piece,SubString{String},Int,Int}[]
   for p in pieces
     if p.words
-      for (k, m) in enumerate(eachmatch(WORD, p.text))
-        push!(words, (p, m.match, k == 1 ? p.col : p.col + p.n, k == 1 ? p.n : 0))
+      pos, nb, k = 1, ncodeunits(p.text), 0
+      while pos <= nb
+        w, _, pos = next_word(p.text, pos)
+        k += 1
+        push!(words, (p, w, k == 1 ? p.col : p.col + p.n, k == 1 ? p.n : 0))
       end
       continue
     elseif p.atomic
@@ -249,9 +301,10 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
       continue
     end
     col = p.col
-    for m in eachmatch(WORD, p.text)
-      n = length(m.match)
-      push!(words, (p, m.match, col, n))
+    pos, nb = 1, ncodeunits(p.text)
+    while pos <= nb
+      w, n, pos = next_word(p.text, pos)
+      push!(words, (p, w, col, n))
       col += n
     end
   end
@@ -299,6 +352,7 @@ wrap(pieces, limit::px; lh, size, left=0px, hang=left, above=0px, below=0px, kin
     empty!(segs)
     empty!(run_parts)
     run_face[] = nothing
+    synced_n[] = 0
     x[] = x_est[] = start[]
     foreach(place!, before)
     flush!()
@@ -312,13 +366,7 @@ end
 How far into `seg` the gap after its first `k` characters is. In a `code` chip the text
 is inside the chip's padding, so even the gaps at its two ends are inside the chip.
 """
-inset(seg::Seg, k::Int) = begin
-  seg.atomic && return k <= 0 ? 0px : seg.w
-  pad = seg.face.chip ? CHIP_X + 1px : 0px
-  k <= 0 && return pad
-  k >= seg.n && return seg.w - pad
-  pad + measure(seg.face, first(seg.text, k))
-end
+inset(seg::Seg, k::Int) = inset_uncached(seg, k)
 
 """
 True when `seg` is one of the words after the first of the text that inline
@@ -368,7 +416,7 @@ inset_uncached(seg::Seg, k::Int) = begin
   pad = seg.face.chip ? CHIP_X + 1px : 0px
   k <= 0 && return pad
   k >= seg.n && return seg.w - pad
-  s = SubString(seg.text, 1, nextind(seg.text, 0, k))
+  s = isascii(seg.text) ? SubString(seg.text, 1, k) : SubString(seg.text, 1, nextind(seg.text, 0, k))
   w = hasall(seg.face, s) ? width_in(seg.face, s) : sum(((t, f),) -> width_in(f, t), runs(s, seg.face))
   pad + w
 end

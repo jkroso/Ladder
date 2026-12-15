@@ -48,8 +48,23 @@ struct Rule
   minimal::Bool
   words::Set{String}       # a keyword rule's words, in small letters when it's insensitive
   delimiters::Set{Char}    # what ends a word, in its definition
+  delim_lo::UInt64         # fast bitmask for ASCII delimiters 0..63
+  delim_hi::UInt64         # fast bitmask for ASCII delimiters 64..127
   children::Vector{Rule}   # rules that go on from where it ends, like a suffix after a number
   include::Int             # the context that an IncludeRules includes
+end
+
+delim_bits(delims::Set{Char}) = begin
+  lo, hi = UInt64(0), UInt64(0)
+  for c in delims
+    u = UInt32(c)
+    if u < 64
+      lo |= UInt64(1) << u
+    elseif u < 128
+      hi |= UInt64(1) << (u - 64)
+    end
+  end
+  (lo, hi)
 end
 
 "A context of a definition"
@@ -62,6 +77,91 @@ mutable struct Context
   fallthrough::Union{Nothing,Switch}   # where it moves when no rule matches
   dynamic::Bool
   rules::Vector{Rule}                  # with the rules of each IncludeRules in their place
+  ascii_rules::Vector{Vector{Rule}}    # 128-entry first-char ASCII rule index preserving exact priority order
+end
+
+"First literal ASCII character required by a non-dynamic regex pattern, or '\\0' if general"
+regex_first_ascii(pat::String) = begin
+  isempty(pat) && return '\0'
+  occursin('|', pat) && return '\0'
+  b1 = codeunit(pat, 1)
+  b1 < 0x80 || return '\0'
+  c1 = Char(b1)
+  c1 in "^\\\$.|?*+()[]{}\\" && return '\0'
+  if ncodeunits(pat) >= 2
+    b2 = codeunit(pat, 2)
+    (b2 == UInt8('?') || b2 == UInt8('*') || b2 == UInt8('{')) && return '\0'
+  end
+  c1
+end
+
+"Build a 128-entry ASCII first-character rule dispatch table preserving exact rule priority order"
+build_ascii_rules(rules::Vector{Rule}) = begin
+  buckets = [Rule[] for _ in 1:128]
+  add_char!(r::Rule, c::Char) = (u = UInt32(c); u < 128 && push!(buckets[u + 1], r))
+  add_ci!(r::Rule, c::Char) = begin
+    if r.insensitive
+      lo, hi = lowercase(c), uppercase(c)
+      add_char!(r, lo)
+      hi != lo && add_char!(r, hi)
+    else
+      add_char!(r, c)
+    end
+  end
+  add_all!(r::Rule) = for b in buckets; push!(b, r) end
+  for r in rules
+    k = r.kind
+    if k === :DetectChar
+      r.dynamic ? add_all!(r) : (isempty(r.chars) || add_char!(r, r.chars[1]))
+    elseif k === :Detect2Chars || k === :RangeDetect
+      isempty(r.chars) || add_char!(r, r.chars[1])
+    elseif k === :AnyChar
+      for c in r.chars; add_char!(r, c) end
+    elseif k === :StringDetect || k === :WordDetect
+      r.dynamic ? add_all!(r) : (isempty(r.chars) || add_ci!(r, r.chars[1]))
+    elseif k === :keyword
+      seen_b = falses(128)
+      for w in r.words
+        isempty(w) && continue
+        c = first(w)
+        if r.insensitive
+          lo, hi = lowercase(c), uppercase(c)
+          for cc in (lo, hi)
+            u = UInt32(cc)
+            u < 128 && !seen_b[u + 1] && (seen_b[u + 1] = true; push!(buckets[u + 1], r))
+          end
+        else
+          u = UInt32(c)
+          u < 128 && !seen_b[u + 1] && (seen_b[u + 1] = true; push!(buckets[u + 1], r))
+        end
+      end
+    elseif k === :Int
+      for u in UInt32('0'):UInt32('9'); push!(buckets[u + 1], r) end
+    elseif k === :Float
+      for u in UInt32('0'):UInt32('9'); push!(buckets[u + 1], r) end
+      add_char!(r, '.')
+    elseif k === :HlCOct || k === :HlCHex
+      add_char!(r, '0')
+    elseif k === :HlCStringChar
+      add_char!(r, '\\')
+    elseif k === :HlCChar
+      add_char!(r, '\'')
+    elseif k === :LineContinue
+      add_char!(r, isempty(r.chars) ? '\\' : r.chars[1])
+    elseif k === :DetectSpaces
+      for c in (' ', '\t', '\n', '\r', '\f', '\v'); add_char!(r, c) end
+    elseif k === :DetectIdentifier
+      for u in UInt32('A'):UInt32('Z'); push!(buckets[u + 1], r) end
+      for u in UInt32('a'):UInt32('z'); push!(buckets[u + 1], r) end
+      add_char!(r, '_')
+    elseif k === :RegExpr && !r.dynamic
+      c1 = regex_first_ascii(r.text)
+      c1 == '\0' ? add_all!(r) : add_ci!(r, c1)
+    else
+      add_all!(r)
+    end
+  end
+  buckets
 end
 
 "How each of Kate's styles is coloured: a kind of token of highlight.jl"
@@ -256,7 +356,7 @@ load_language!(lang::String) = begin
   for root in batch
     language = root.attrs["name"]
     for c in elements(element(element(root, "highlighting"), "contexts"), "context")
-      push!(CONTEXTS, Context(c.attrs["name"], language, :plain, Switch(0, 0), Switch(0, 0), nothing, false, Rule[]))
+      push!(CONTEXTS, Context(c.attrs["name"], language, :plain, Switch(0, 0), Switch(0, 0), nothing, false, Rule[], Vector{Rule}[]))
       id = length(CONTEXTS)
       CTX_IDS[(language, c.attrs["name"])] = id
       haskey(FIRSTS, language) || (FIRSTS[language] = id)
@@ -314,13 +414,13 @@ load_language!(lang::String) = begin
       insensitive && !isempty(list) && (list = Set(lowercase.(list)))
       c1 = get(a, "char1", "")
       chars = isempty(t) ? EMPTY_KATE_CHARS : collect(t)
-      r = Rule(length(RULES) + 1, kind, t, chars, isempty(c1) ? '\0' : first(c1),
-               haskey(a, "attribute") ? get(kinds, a["attribute"], :plain) : :context, switch(get(a, "context", "#stay")),
-               yes(a, "lookAhead"), yes(a, "firstNonSpace"), parse(Int, get(a, "column", "-1")), insensitive,
-               yes(a, "dynamic"), yes(a, "minimal"), list, word_ends, children,
-               kind == :IncludeRules ? target(get(a, "context", "")) : 0)
-      push!(RULES, r)
-      r
+      dlo, dhi = delim_bits(word_ends)
+      id = (NEXT_RULE_ID[] += 1)
+      Rule(id, kind, t, chars, isempty(c1) ? '\0' : first(c1),
+           haskey(a, "attribute") ? get(kinds, a["attribute"], :plain) : :context, switch(get(a, "context", "#stay")),
+           yes(a, "lookAhead"), yes(a, "firstNonSpace"), parse(Int, get(a, "column", "-1")), insensitive,
+           yes(a, "dynamic"), yes(a, "minimal"), list, word_ends, dlo, dhi, children,
+           kind == :IncludeRules ? target(get(a, "context", "")) : 0)
     end
     for c in elements(element(highlighting, "contexts"), "context")
       id = CTX_IDS[(language, c.attrs["name"])]
@@ -348,9 +448,11 @@ load_language!(lang::String) = begin
     FLAT_DONE[id] = out
   end
   for id in batch_ids
-    CONTEXTS[id].rules = flat(id, Set{Int}())
+    rs = flat(id, Set{Int}())
+    CONTEXTS[id].rules = rs
+    CONTEXTS[id].ascii_rules = build_ascii_rules(rs)
     # A context keeps the groups of the match that opened it when a rule of it uses them, marked or not
-    CONTEXTS[id].dynamic |= any(r -> r.dynamic, CONTEXTS[id].rules)
+    CONTEXTS[id].dynamic |= any(r -> r.dynamic, rs)
   end
   # Free unflattened raw rules and temporary flattening cache now that `CONTEXTS[id].rules` holds the result
   for id in batch_ids
@@ -385,20 +487,21 @@ end
 reset!() = lock(LOAD_LOCK) do
   empty!(LOADED_LANGS)
   empty!(CONTEXTS)
-  empty!(RULES)
+  NEXT_RULE_ID[] = 0
   empty!(FIRSTS)
   empty!(NAMES)
   empty!(CTX_IDS)
   empty!(RAW_RULES)
   empty!(FLAT_DONE)
   empty!(REGEXES)
+  empty!(STATIC_REGEXES)
   empty!(STACKS)
   empty!(STACK_NUMBERS)
   nothing
 end
 
-"Every rule, by its number"
-const RULES = Rule[]
+"Monotonic ID counter for Kate rules (avoids retaining every Rule permanently)"
+const NEXT_RULE_ID = Ref(0)
 
 index!(normpath(joinpath(@__DIR__, "..", "syntax")))
 
@@ -411,9 +514,9 @@ const Stack = Vector{Tuple{Int,Vector{String}}}
 const STACKS = Stack[]
 const STACK_NUMBERS = Dict{Stack,Int}()
 
-"The character that stands for `stack`: '\\0' when it's `start`, else a character from U+F0001"
-state_char(stack::Stack, start::Stack) = begin
-  stack == start && return '\0'
+"The character that stands for `stack`: '\\0' when it's back at `first_id`, else a character from U+F0001"
+state_char(stack::Stack, first_id::Int) = begin
+  length(stack) == 1 && stack[1][1] == first_id && isempty(stack[1][2]) && return '\0'
   k = get(STACK_NUMBERS, stack, 0)
   if k == 0
     length(STACKS) >= 65000 && return '\0'
@@ -428,6 +531,7 @@ stack_of(c::Char) = (k = Int(UInt32(c)) - 0xf0000; 1 <= k <= length(STACKS) ? ST
 
 "The regular expression of each rule, compiled when it's first used, by the rule's number and its pattern"
 const REGEXES = Dict{Tuple{Int,String},Union{Regex,Nothing}}()
+const STATIC_REGEXES = Dict{Int,Union{Regex,Nothing}}()
 
 # A built app keeps what the module held when it was built. A Regex holds pointers, which mustn't be kept.
 __init__() = (empty!(REGEXES); empty!(STACKS); empty!(STACK_NUMBERS))
@@ -443,14 +547,16 @@ them, and what the line leaves open. Gives nothing when no definition has
 that name. `open` is what the line above left open, or '\\0'.
 """
 kate_line(text::AbstractString, name::AbstractString, open::Char) = begin
-  key = lowercase(name)
-  first_id = get(NAMES, key, 0)
-  first_id == 0 && (first_id = resolve_name!(key))
-  first_id == 0 && return nothing
-  start = Stack([(first_id, String[])])
+  first_id = get(NAMES, name, 0)
+  if first_id == 0
+    key = lowercase(name)
+    first_id = get(NAMES, key, 0)
+    first_id == 0 && (first_id = resolve_name!(key))
+    first_id == 0 && return nothing
+  end
   found = open == '\0' ? nothing : stack_of(open)
-  stack = found === nothing || found[1][1] != first_id ? copy(start) : copy(found)
-  s = String(text)
+  stack = found === nothing || found[1][1] != first_id ? Stack([(first_id, NO_GROUPS)]) : copy(found)
+  s = text isa String ? text : String(text)
   chars = collect(s)
   n = length(chars)
   marks = Tuple{Int,Int,Symbol}[]
@@ -458,14 +564,22 @@ kate_line(text::AbstractString, name::AbstractString, open::Char) = begin
     for _ in 1:64
       sw = CONTEXTS[last(stack)[1]].line_empty
       stays(sw) && break
-      switch!(stack, sw, String[]) || break
+      switch!(stack, sw, NO_GROUPS) || break
     end
-    return (marks, state_char(stack, start))
+    return (marks, state_char(stack, first_id))
   end
-  # The byte that each character starts at, for the regular expressions
+  # The byte that each character starts at, for the regular expressions and keyword slices
   offs = Vector{Int}(undef, n + 1)
-  for (j, b) in enumerate(eachindex(s)) offs[j] = b end
-  offs[n+1] = ncodeunits(s) + 1
+  if isascii(s)
+    @inbounds for j in 1:n + 1; offs[j] = j end
+  else
+    j = 1
+    for b in eachindex(s)
+      @inbounds offs[j] = b
+      j += 1
+    end
+    @inbounds offs[n + 1] = ncodeunits(s) + 1
+  end
   nonspace = something(findfirst(!isspace, chars), n + 1)
   seen = Dict{Int,Tuple{Int,Union{Nothing,RegexMatch}}}()   # for each regular expression: where it next matches, and the match
   i, still, continued = 1, 0, false
@@ -473,7 +587,9 @@ kate_line(text::AbstractString, name::AbstractString, open::Char) = begin
     top = last(stack)
     ctx = CONTEXTS[top[1]]
     hit = nothing
-    for r in ctx.rules
+    u = UInt32(@inbounds(chars[i]))
+    cand = u < 128 && !isempty(ctx.ascii_rules) ? @inbounds(ctx.ascii_rules[u + 1]) : ctx.rules
+    for r in cand
       m = attempt(r, s, chars, offs, i, n, nonspace, top[2], seen)
       m === nothing && continue
       # A rule that takes nothing and moves nowhere would match again and again
@@ -483,7 +599,7 @@ kate_line(text::AbstractString, name::AbstractString, open::Char) = begin
     end
     if hit === nothing
       if ctx.fallthrough !== nothing && still < 64
-        switch!(stack, ctx.fallthrough, String[])
+        switch!(stack, ctx.fallthrough, NO_GROUPS)
         still += 1
       else
         mark!(marks, i, i, ctx.colour)
@@ -507,10 +623,10 @@ kate_line(text::AbstractString, name::AbstractString, open::Char) = begin
     for _ in 1:64
       sw = CONTEXTS[last(stack)[1]].line_end
       stays(sw) && break
-      switch!(stack, sw, String[]) || break
+      switch!(stack, sw, NO_GROUPS) || break
     end
   end
-  (marks, state_char(stack, start))
+  (marks, state_char(stack, first_id))
 end
 
 "Colour the characters from `a` to `z` as `kind`, joined to the mark before when it's the same kind"
@@ -544,7 +660,12 @@ switch!(stack::Stack, sw::Switch, groups) = begin
 end
 
 "True when `c` ends a word in the definition of `r`"
-isdelimiter(c::Char, r::Rule) = c in r.delimiters
+isdelimiter(c::Char, r::Rule) = begin
+  u = UInt32(c)
+  u < 64 && return (r.delim_lo & (UInt64(1) << u)) != 0
+  u < 128 && return (r.delim_hi & (UInt64(1) << (u - 64))) != 0
+  c in r.delimiters
+end
 
 """
 `t` with %1 and the others replaced by `groups`, written for a regular
@@ -580,73 +701,83 @@ Whether the rule `r` matches at `chars[i]`: the place after what it matches,
 and the groups of a regular expression, or nothing. `groups` are those of the
 match that opened the context, for a dynamic rule.
 """
-attempt(r::Rule, s, chars, offs, i, n, nonspace, groups, seen) = begin
+attempt(r::Rule, s::String, chars::Vector{Char}, offs::Vector{Int}, i::Int, n::Int, nonspace::Int, groups, seen) = begin
   r.column >= 0 && r.column != i - 1 && return nothing
   r.first_non_space && i != nonspace && return nothing
-  c = chars[i]
+  @inbounds c = chars[i]
   k = r.kind
-  starts_word = i == 1 || isdelimiter(chars[i-1], r)
   e = 0
   if k === :DetectChar
     # A dynamic char is the number of a group, like 1 for %1
     want = r.dynamic ? (g = tryparse(Int, r.text); g === nothing || g + 1 > length(groups) || isempty(groups[g+1]) ? '\0' : first(groups[g+1])) :
-           isempty(r.chars) ? '\0' : r.chars[1]
+           isempty(r.chars) ? '\0' : @inbounds(r.chars[1])
     c == want && (e = i + 1)
   elseif k === :Detect2Chars
-    i < n && !isempty(r.chars) && c == r.chars[1] && chars[i+1] == r.char1 && (e = i + 2)
+    i < n && !isempty(r.chars) && c == @inbounds(r.chars[1]) && @inbounds(chars[i+1]) == r.char1 && (e = i + 2)
   elseif k === :AnyChar
     c in r.chars && (e = i + 1)
   elseif k === :StringDetect || k === :WordDetect
     t = r.dynamic ? collect(substitute(r.text, groups, false)) : r.chars
     m = length(t)
-    if m > 0 && i + m - 1 <= n &&
-       all(j -> r.insensitive ? lowercase(chars[i+j-1]) == lowercase(t[j]) : chars[i+j-1] == t[j], 1:m)
-      (k === :StringDetect || (starts_word && (i + m > n || isdelimiter(chars[i+m], r)))) && (e = i + m)
+    if m > 0 && i + m - 1 <= n
+      ok = true
+      if r.insensitive
+        @inbounds for j in 1:m
+          lowercase(chars[i+j-1]) == lowercase(t[j]) || (ok = false; break)
+        end
+      else
+        @inbounds for j in 1:m
+          chars[i+j-1] == t[j] || (ok = false; break)
+        end
+      end
+      if ok && (k === :StringDetect || ((i == 1 || isdelimiter(@inbounds(chars[i-1]), r)) && (i + m > n || isdelimiter(@inbounds(chars[i+m]), r))))
+        e = i + m
+      end
     end
   elseif k === :keyword
-    if starts_word
+    if i == 1 || isdelimiter(@inbounds(chars[i-1]), r)
       j = i
-      while j <= n && !isdelimiter(chars[j], r) j += 1 end
+      @inbounds while j <= n && !isdelimiter(chars[j], r); j += 1 end
       if j > i
-        w = String(@view chars[i:j-1])
-        (r.insensitive ? lowercase(w) : w) in r.words && (e = j)
+        w = SubString(s, @inbounds(offs[i]), @inbounds(offs[j - 1]))
+        (r.insensitive ? lowercase(w) in r.words : w in r.words) && (e = j)
       end
     end
   elseif k === :RegExpr
     return matched(r, s, offs, i, groups, seen)
   elseif k === :Int
-    if starts_word && isdigit(c)
+    if isdigit(c) && (i == 1 || isdelimiter(@inbounds(chars[i-1]), r))
       j = i
-      while j <= n && isdigit(chars[j]) j += 1 end
+      @inbounds while j <= n && isdigit(chars[j]); j += 1 end
       e = j
     end
   elseif k === :Float
-    if starts_word
+    if (isdigit(c) || c == '.') && (i == 1 || isdelimiter(@inbounds(chars[i-1]), r))
       j = i
-      while j <= n && isdigit(chars[j]) j += 1 end
-      if j <= n && chars[j] == '.'
+      @inbounds while j <= n && isdigit(chars[j]); j += 1 end
+      if j <= n && @inbounds(chars[j]) == '.'
         f = j + 1
-        while f <= n && isdigit(chars[f]) f += 1 end
+        @inbounds while f <= n && isdigit(chars[f]); f += 1 end
         if f > i + 1
           e = f
-          if f <= n && chars[f] in "eE"
+          if f <= n && (@inbounds(chars[f]) == 'e' || @inbounds(chars[f]) == 'E')
             x = f + 1
-            x <= n && chars[x] in "+-" && (x += 1)
+            x <= n && (@inbounds(chars[x]) == '+' || @inbounds(chars[x]) == '-') && (x += 1)
             y = x
-            while y <= n && isdigit(chars[y]) y += 1 end
+            @inbounds while y <= n && isdigit(chars[y]); y += 1 end
             y > x && (e = y)
           end
         end
       end
     end
   elseif k === :HlCOct
-    if starts_word && c == '0' && i < n && chars[i+1] in '0':'7'
+    if c == '0' && i < n && @inbounds(chars[i+1]) in '0':'7' && (i == 1 || isdelimiter(@inbounds(chars[i-1]), r))
       j = i + 1
       while j <= n && chars[j] in '0':'7' j += 1 end
       e = j
     end
   elseif k === :HlCHex
-    if starts_word && c == '0' && i + 2 <= n && chars[i+1] in "xX" && isxdigit(chars[i+2])
+    if c == '0' && i + 2 <= n && (@inbounds(chars[i+1]) == 'x' || @inbounds(chars[i+1]) == 'X') && isxdigit(@inbounds(chars[i+2])) && (i == 1 || isdelimiter(@inbounds(chars[i-1]), r))
       j = i + 2
       while j <= n && isxdigit(chars[j]) j += 1 end
       e = j
@@ -687,7 +818,7 @@ attempt(r::Rule, s, chars, offs, i, n, nonspace, groups, seen) = begin
       m === nothing || (e = m[1]; break)
     end
   end
-  (e, String[])
+  (e, NO_GROUPS)
 end
 
 """
@@ -704,8 +835,7 @@ matched(r::Rule, s, offs, i, groups, seen) = begin
     if at == b
       m = found
     else
-      length(REGEXES) > 4000 && empty!(REGEXES)
-      re = get!(REGEXES, (r.id, r.text)) do
+      re = get!(STATIC_REGEXES, r.id) do
         options = Base.DEFAULT_COMPILER_OPTS | (r.insensitive ? Base.PCRE.CASELESS : UInt32(0)) |
                   (r.minimal ? Base.PCRE.UNGREEDY : UInt32(0))
         try Regex(r.text, options, Base.DEFAULT_MATCH_OPTS) catch; nothing end

@@ -187,7 +187,12 @@ end
 "The font that draws `c`: `f` when it has the character, or else a font of this Mac that has it"
 font_for(v::TerminalView, f::Fount, c::Char) = begin
   Skia.sk_font_unichar_to_glyph(f.raw, Int32(c)) != 0 && return f.raw
-  length(stand_ins) > 4096 && empty!(stand_ins)
+  if length(stand_ins) > 4096
+    foreach(Skia.sk_font_delete, values(stand_in_fonts))
+    empty!(stand_in_fonts)
+    foreach(tf -> tf != C_NULL && Skia.sk_typeface_unref(tf), values(stand_ins))
+    empty!(stand_ins)
+  end
   face = get!(stand_ins, c) do
     st = Skia.sk_fontstyle_new(Int32(400), Int32(Skia.SK_FONT_STYLE_WIDTH_NORMAL), Skia.SK_FONT_STYLE_SLANT_UPRIGHT)
     found = Skia.sk_fontmgr_match_family_style_character(fontmgr[], v.family, st, C_NULL, Int32(0), Int32(c))
@@ -195,7 +200,10 @@ font_for(v::TerminalView, f::Fount, c::Char) = begin
     found
   end
   face == C_NULL && return f.raw
-  length(stand_in_fonts) > 256 && empty!(stand_in_fonts)
+  if length(stand_in_fonts) > 256
+    foreach(Skia.sk_font_delete, values(stand_in_fonts))
+    empty!(stand_in_fonts)
+  end
   get!(() -> Skia.sk_font_new_with_values(face, Float32(v.size), 1f0, 0f0), stand_in_fonts, (face, Float32(v.size)))
 end
 

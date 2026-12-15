@@ -37,7 +37,7 @@
 @use "../agent/page" marking
 @use "../files/media_view" table_html
 
-export notes, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card, note_peek!,
+export notes, notes_stamp, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card, note_peek!,
        FindBar, FindButton, find_input, open_find!, found, go_found!, find_step!, find_tick!,
        find_key!, FIND_W, findbar, CHECKED, spellable, misspellings, misspelling_at, respell!,
        spelling!, stretches, annotate, COMMENT_W, COMMENT_GAP, COMMENT_PAD, COMMENT_SPACE,
@@ -47,6 +47,8 @@ export notes, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card
        SVG_TEXT_AS_SHAPES, diagram_svg, diagram_png, export_html!, write_html!, stay!, FRESH, FRESH_FADE, fresh!, fresh,
        draw_fresh, NotePeek, note_peeked, FindState, CommentsSeen, FreshLines, save_panel
 
+const NOTES_STAMP = Ref(0)
+
 "The number of each footnote of the document, by name"
 notes(e) = begin
   b = e.buf
@@ -54,9 +56,13 @@ notes(e) = begin
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == b.version && return hit[2]::Dict{String,Int}
   val = footnotes(b.lines)
-  e.flows[slot] = (b.version, val)
+  stamp = hit isa Tuple && hit[2] == val ? hit[3]::Int : (NOTES_STAMP[] += 1)
+  e.flows[slot] = (b.version, val, stamp)
   val
 end
+
+"Changes only when the footnote numbering map of `e.buf` actually changes"
+notes_stamp(e) = (notes(e); e.flows[(:notes, e.buf.path)][3]::Int)
 
 "The number that shows for the footnote `name`, as text"
 note_mark(e, name) = (n = get(notes(e), String(name), 0); n == 0 ? String(name) : string(n))

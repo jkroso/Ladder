@@ -183,6 +183,7 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
     err = err isa LoadError ? err.error : err
     inline && length(key) == 4 && delete!(e.nodes, (:amount, key[2], key[3], key[4]))
     words = sprint(showerror, err)
+    length(problems) >= 500 && popfirst!(problems)
     push!(problems, words)
     # A line of text shows a mark in the place of a sum that went wrong, and a click on the mark shows all of this: see `SumError`
     inline ? (first(words, LONGEST_FAILURE), true) : note(words, colours.accent)

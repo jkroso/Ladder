@@ -29,7 +29,7 @@ export Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Documen
        Paragraph, Heading, List, Quote, CodeBlock, Table, Rule, LiveBlock, SheetBlock, Trouble, Block,
        FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, Behind, button, FileView,
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
-       GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, Rect, TranscriptButton,
+       GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, PlainCache, Rect, TranscriptButton,
        FileCheck, DesignSheet, FolderPage, SourceChooser, SearchView, SearchChoice, ChoiceMenu, ChoiceRow,
        editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, BUTTONS, CATALOGUE, AgentKind, WebFolder, WebPage,
        PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
@@ -732,6 +732,14 @@ struct PlainLine
   ver::Int
 end
 PlainLine(text::String, line::Line, raw::Bool, flow::Flow, tall::px) = PlainLine(text, line, raw, flow, tall, 0)
+
+"The cached `PlainLine` entries of a page alongside the lines snapshot used to shift them across inserts/deletes"
+mutable struct PlainCache
+  lines::Vector{String}
+  kept::Vector{Union{Nothing,PlainLine}}
+  version::Int
+end
+PlainCache() = PlainCache(String[], Union{Nothing,PlainLine}[], -1)
 
 const Rect = NTuple{4,Float64}   # left, top, right and bottom, in px
 

@@ -327,7 +327,9 @@ const DB_REDO = Dict{String,Vector{TableChange}}()
 
 "Keep `c` as the last change to the database of `v`, for ⌘Z"
 done!(v, c::TableChange) = begin
-  push!(get!(Vector{TableChange}, DB_UNDO, v.path), c)
+  stack = get!(Vector{TableChange}, DB_UNDO, v.path)
+  length(stack) >= 200 && popfirst!(stack)
+  push!(stack, c)
   empty!(get!(Vector{TableChange}, DB_REDO, v.path))
   untoast!(:database, in_window=editor(v))
   v

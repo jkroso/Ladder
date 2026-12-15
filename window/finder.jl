@@ -117,10 +117,17 @@ project_place(path) = (d = dirname(path); inside_path(d, homedir()) ? "~" * d[nc
 The places that the file finder lists: the places that you opened last, but
 the one that shows, then the pages of the folder that aren't among them
 """
-finder_list(e) = begin
-  now = (e.buf.path, web_address(e.buf.path))
-  recent = filter(p -> !(p in now), state_of(e, FinderRecent).places)
-  [recent; filter(!in(recent), e.files)]
+finder_list(e) = finder_list(e.files, state_of(e, FinderRecent).places, (e.buf.path, web_address(e.buf.path)))
+
+finder_list(files, places, now) = begin
+  isempty(places) && return copy(files)
+  recent = filter(p -> !(p in now), places)
+  seen = Set(recent)
+  sizehint!(recent, length(recent) + length(files))
+  for path in files
+    path in seen || push!(recent, path)
+  end
+  recent
 end
 
 """
@@ -147,17 +154,58 @@ picker_open!(e, path) = finder_go!(e) do
   end
 end
 
+# Keep the inputs, not just the merged list. Otherwise even a cache hit
+# compares each file with every recent place before it can return.
+struct FinderMatches
+  projects::Bool
+  now::Tuple{String,String}
+  places::Vector{String}
+  files::Vector{String}
+  query::String
+  rows::Vector{String}
+end
+
+# Match a local filename backwards, stopping at its last slash. This finds
+# the basename and checks the subsequence in one pass, without slicing it.
+# Folders, roots and URLs use the display name shown in the row.
+name_matches(path, query) = begin
+  file = startswith(path, '/') && !endswith(path, '/')
+  name = file ? path : recent_name(path)
+  at = lastindex(query)
+  for c in Iterators.reverse(name)
+    file && c == '/' && return false
+    lowercase(c) == query[at] || continue
+    at == 1 && return true
+    at = prevind(query, at)
+  end
+  false
+end
+
 "The places, or the projects, whose names have the letters typed, in order"
 matches(e) = begin
-  q = lowercase(input(e).text)
-  filter(e.popup == :projects ? project_list(e) : finder_list(e)) do path
-    name = lowercase(recent_name(path))
-    at = firstindex(name)
-    all(q) do c
-      found = findnext(c, name, at)
-      found === nothing ? false : (at = nextind(name, found); true)
-    end
+  txt = input(e).text
+  projects = e.popup == :projects
+  files = projects ? project_list(e) : e.files
+  places = projects ? String[] : state_of(e, FinderRecent).places
+  now = projects ? ("", "") : (e.buf.path, web_address(e.buf.path))
+  hit = get(e.nodes, :finder_matches_cache, nothing)
+  same = hit isa FinderMatches && hit.projects == projects && hit.now == now &&
+         hit.places == places && hit.files == files
+  same && hit.query == txt && return hit.rows
+  # Typing another letter can only narrow the previous results. A deletion
+  # or a change of source needs the original ordering again.
+  if same && startswith(txt, hit.query)
+    rows = copy(hit.rows)
+  else
+    rows = projects ? copy(files) : finder_list(files, places, now)
   end
+  if !isempty(txt)
+    q = lowercase(txt)
+    filter!(path -> name_matches(path, q), rows)
+  end
+  e.nodes[:finder_matches_cache] = FinderMatches(projects, now, same ? hit.places : copy(places),
+                                                same ? hit.files : copy(files), txt, rows)
+  rows
 end
 
 """
@@ -165,14 +213,26 @@ The parts of `name`, each with true when its letters are ones that `typed`
 has. They're the letters that `matches` finds: the first of each, in order.
 """
 letter_runs(name::AbstractString, typed::AbstractString) = begin
+  isempty(name) && return Tuple{String,Bool}[]
+  isempty(typed) && return [(String(name), false)]
   want = collect(lowercase(typed))
+  nwant = length(want)
   runs = Tuple{String,Bool}[]
+  buf = IOBuffer()
   j = 1
+  cur = false
+  has_cur = false
   for c in name
-    hit = j <= length(want) && lowercase(c) == want[j]
+    hit = j <= nwant && lowercase(c) == want[j]
     hit && (j += 1)
-    !isempty(runs) && last(runs)[2] == hit ? (runs[end] = (last(runs)[1] * c, hit)) : push!(runs, (string(c), hit))
+    if has_cur && hit != cur
+      push!(runs, (String(take!(buf)), cur))
+    end
+    write(buf, c)
+    cur = hit
+    has_cur = true
   end
+  has_cur && push!(runs, (String(take!(buf)), cur))
   runs
 end
 
@@ -314,10 +374,12 @@ finder(e) = begin
   # While the projects are searched for, the window looks again soon for what the search found
   e.popup == :projects && Folders.searching() !== nothing && redraw_in!(e, 0.1)
   found = finder_shown(e)
-  keep_picks = Set((:pick, n, p) for (n, p) in enumerate(found))
-  for k in collect(keys(e.nodes))
-    k isa Tuple && length(k) == 3 && k[1] === :pick && !(k in keep_picks) && delete!(e.nodes, k)
+  prev_picks = get!(Vector{Tuple{Symbol,Int,String}}, e.nodes, :finder_picks)
+  new_picks = Tuple{Symbol,Int,String}[(:pick, n, p) for (n, p) in enumerate(found)]
+  for k in prev_picks
+    k in new_picks || delete!(e.nodes, k)
   end
+  e.nodes[:finder_picks] = new_picks
   rows = isempty(found) ?
     Row(width(grow=grow), height(px(OMNI_ROW_ONE)), padding(14px, 0px), Box(omni_label(picker_none(e), 14, c.ink, weight=OMNI_NAME))) :
     Column(width(grow=grow), Alignment.Start, [node!(() -> FileRow(path=p, finder=n), e, (:pick, n, p)) for (n, p) in enumerate(found)]...)

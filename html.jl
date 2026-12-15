@@ -147,11 +147,15 @@ footnotes(lines) = begin
   notes = Dict{String,Int}()
   add(name) = get!(notes, String(name), length(notes) + 1)
   for line in lines
-    for m in eachmatch(r"\[\^([^\]\s]+)\]", replace(line, NOTE => ""))
+    occursin("[^", line) || continue
+    body = startswith(line, "[^") ? replace(line, NOTE => "") : line
+    occursin("[^", body) || continue
+    for m in eachmatch(r"\[\^([^\]\s]+)\]", body)
       add(m[1])
     end
   end
   for line in lines
+    startswith(line, "[^") || continue
     m = match(NOTE, line)
     m === nothing || add(m[1])
   end

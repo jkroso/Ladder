@@ -340,3 +340,39 @@ end
   @test K.project_place(joinpath(homedir(), "Notes")) == "~"
   @test K.project_place("/opt/work/thing") == "/opt/work"
 end
+
+@testset "finder keeps order and notices in-place changes while filtering" begin
+  e, w = window()
+  try
+    K.open_picker!(e, :finder, "Find a file")
+    field = K.input(e)
+    recent = K.state_of(e, K.FinderRecent)
+    a, b, c = [joinpath(dir, name) for name in ("Café.md", "Cycle.md", "Café月.md")]
+    e.files = [a, b, c]
+    recent.places = [b, e.buf.path]
+    @test K.finder_rows(e) == [b, a, c]
+    field.text = "c"
+    @test K.finder_rows(e) == [b, a, c]
+    field.text = "CÉ"
+    @test K.finder_rows(e) == [a, c]
+    field.text = "CÉ月"
+    @test K.finder_rows(e) == [c]
+    field.text = "/CÉ"
+    @test isempty(K.finder_rows(e))
+    field.text = "CÉ月"
+    @test K.finder_rows(e) == [c]
+    e.files[3] = joinpath(dir, "Other.md")
+    @test isempty(K.finder_rows(e))
+    field.text = "c"
+    @test K.finder_rows(e) == [b, a]
+    recent.places[1] = a
+    @test K.finder_rows(e) == [a, b]
+    empty!(recent.places)
+    reverse!(e.files)
+    @test K.finder_rows(e) == [b, a]
+    key(w, Keys.escape)
+    @test !haskey(e.nodes, :finder_matches_cache)
+  finally
+    close(w)
+  end
+end

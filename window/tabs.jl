@@ -102,6 +102,9 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
   cut_was::Union{Nothing,Tuple{Float64,Float64}} = nothing    # its top and its height, as `cut_from`, where it was drawn last, or nothing when it wasn't
   left_files::String = ""                           # the file of the tab that the folder's files slide shut under, as they slide open under the tab that shows
   left_tall::Float64 = 0.0                          # how tall they were there
+  twins_paths::Vector{String} = String[]            # tab paths for which `twins` and `row_index` were last computed
+  row_index::Dict{String,Int} = Dict{String,Int}()  # O(1) path -> row position for visible culling and ⌘1..⌘9 shortcuts
+  visible_range::UnitRange{Int} = 1:0               # tab rows currently within the tab list scroll viewport (empty = draw all)
 end
 
 "What a window keeps of a side menu that a kind of folder made, between frames: see `side_tick!`"
@@ -290,6 +293,7 @@ evict_closed!(e, path) = begin
   b !== nothing && !dirty(b) && delete!(e.buffers, path)
   objs = get(e.nodes, :tab_objects, nothing)
   objs isa Dict && delete!(objs, path)
+  forget_changes!(e, path)
   close_html_node!(pop!(e.nodes, (:html, path), nothing))
   evict_blocks!(e, path)
   for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:outcomes, path),
@@ -997,6 +1001,11 @@ describe(l::TabLabel) = begin
   e = editor(l)
   shows = l.path == e.buf.path
   over = Tree.hovered(l.parent)
+  s = state_of(e, TabsState)
+  if !shows && !over && !isempty(s.visible_range)
+    idx = get(s.row_index, l.path, 0)
+    idx > 0 && !(idx in s.visible_range) && return Box(width(grow=grow), height(grow=grow))
+  end
   over && l.close === nothing && (l.close = own!(l, TabClose()))
   over && (l.close.path = l.path)
   # The tab's own name of the folder, so the mouse over it is over this tab
@@ -1023,6 +1032,10 @@ describe(l::TabLabel) = begin
     end
     l.fit_name
   end
+  # Fetch the tab's FSObject and entry_marks once instead of invoking entry_marks twice (branch + marks)
+  remote = isempty(l.path) || isremote(l.path)
+  o = remote ? nothing : tab_object(e, l.path)
+  emarks = o isa FSObject ? entry_marks(e, o) : ()
   # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right
   row = Row(width(grow=grow), height(grow=grow), padding(0px, 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
     Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),
@@ -1034,8 +1047,8 @@ describe(l::TabLabel) = begin
         Box(clip_x=true, name="Tab name", label(name, 14px, color=colours.ink, weight=weight)),
         (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...,
         tab_tally(tally)...),
-      tab_line(e, l.path, shows ? l.files : nothing)...),
-    tab_marks(e, l.path)...,
+      tab_line(e, l.path, shows ? l.files : nothing; obj=o, marks=emarks)...),
+    tab_marks(e, l.path; marks=emarks)...,
     # While ⌘ is held, the keys that show the tab take the place of the dots
     (!isempty(shortcut) ? (Box(name="Keys", label(shortcut, 12px, color=colours.dim)),) : tab_dots(e, l.path))...)
   closer || return row
@@ -1060,13 +1073,13 @@ is in the middle.
 """
 const TAB_LINE_PAD = 4px   # over and under the folder's name under a tab's name
 
-tab_line(e, path, folder=nothing) = begin
+tab_line(e, path, folder=nothing; obj=missing, marks=missing) = begin
   isempty(path) && return ()
   at = web_address(path)
-  words = isempty(at) ? something(tab_said(e, path), tab_place(path)) : Remote.trail(at)[1][1]
+  words = isempty(at) ? something(obj === missing ? tab_said(e, path) : (obj isa FSObject ? Base.invokelatest(tab_summary, e, obj) : nothing), tab_place(path)) : Remote.trail(at)[1][1]
   # The words have the same room in every tab, so the name over them is in the same place
   place = folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder)
-  branch = isempty(at) ? tab_branch(e, path) : nothing
+  branch = isempty(at) ? (marks === missing ? tab_branch(e, path) : (idx = findfirst(m -> m isa GitBranch, marks); idx === nothing ? nothing : marks[idx])) : nothing
   branch === nothing && return (place,)
   (Row(Alignment.Center, child_gap=6px, name="Tab branch", place,
        Row(Alignment.Center, child_gap=3px, Icon("git", size=10px, color=colours.faint), Box(label(branch.name, 12px, color=colours.faint)))),)
@@ -1184,9 +1197,14 @@ tab_keys(e, path) = state_of(e, TabsState).keys_shown ? tab_key(e, path) : ""
 
 "The keys that show the tab of the file at `path`, like ⌘1, or \"\" for a tab after the ninth"
 tab_key(e, path) = begin
-  target = tab_target(path)
-  n = target === nothing ? nothing : findfirst(t -> t.path == target, tabs(e))
-  (n === nothing || n > 9) ? "" : String(strip(hint(e, Symbol(:tab_, n))))
+  s = state_of(e, TabsState)
+  n = get(s.row_index, path, 0)
+  if n == 0 || n > length(s.open) || tab_path(s.open[n]) != path
+    target = tab_target(path)
+    idx = target === nothing ? nothing : findfirst(t -> t.path == target, s.open)
+    n = idx === nothing ? 0 : idx
+  end
+  (n == 0 || n > 9) ? "" : String(strip(hint(e, Symbol(:tab_, n))))
 end
 
 "Cached `object(e, path)` for open tabs so sidebar redraws don't walk from `/` with `FS.get` every frame"
@@ -1212,9 +1230,11 @@ work for it, a question mark while it waits
 for you to answer it, and a tick when it has done. The dots come after these:
 see `tab_dots`.
 """
-tab_marks(e, path) = begin
+tab_marks(e, path; marks=missing) = begin
   isempty(path) && return ()
-  t = tab_at(e, path)
+  s = state_of(e, TabsState)
+  idx = get(s.row_index, path, 0)
+  t = (1 <= idx <= length(s.open) && tab_path(s.open[idx]) == path) ? s.open[idx] : tab_at(e, path)
   remote = isremote(path)
   talk = remote ? nothing : get(e.nodes, (:chat, path), nothing)   # the agent of a session's own file
   state = tab_agent_state(t === nothing ? nothing : t.agent, talk)
@@ -1224,9 +1244,9 @@ tab_marks(e, path) = begin
   mark = working ? ("Working", Spinner(size=11px)) :
          state == :asking ? ("Asking", Icon("question-circle", size=12px, color=colours.accent)) :
          state == :done ? ("Done", Icon("check-lg", size=13px, color=colours.string)) : nothing
-  o = remote ? nothing : tab_object(e, path)
+  emarks = marks === missing ? ((o = remote ? nothing : tab_object(e, path); o isa FSObject ? entry_marks(e, o) : ())) : marks
   # The branch of a repository's top folder is on the line under the name instead: see `tab_line`
-  ((o isa FSObject ? Tuple(m for m in entry_marks(e, o) if !(m isa GitBranch)) : ())...,
+  ((isempty(emarks) ? () : Tuple(m for m in emarks if !(m isa GitBranch)))...,
    (mark === nothing ? () : (Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, name=mark[1], mark[2]),))...)
 end
 
@@ -1298,19 +1318,24 @@ fill_tabs!(e, tree) = begin
     end
   end
   tree.focused = focused
-  find_twins!(e)
+  find_twins!(e, rows)
   tree
 end
 
-"Keep the names that two tabs have, so `tab_folder` can tell them apart"
-find_twins!(e) = begin
+"Keep the names that two tabs have, so `tab_folder` can tell them apart, and index row positions"
+find_twins!(e, rows=tab_rows(e)) = begin
   s = state_of(e, TabsState)
+  s.twins_paths == rows && return s.twins
   empty!(s.twins)
+  empty!(s.row_index)
   seen = Set{String}()
-  for t in tabs(e)
-    n = tab_name(tab_path(t))
+  for (k, p) in enumerate(rows)
+    s.row_index[p] = k
+    isempty(p) && continue
+    n = tab_name(p)
     n in seen ? push!(s.twins, n) : push!(seen, n)
   end
+  s.twins_paths = copy(rows)
   s.twins
 end
 
@@ -1356,6 +1381,7 @@ tab_list(e) = begin
   pad = 8px
   scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_scroll)
   if tab_holds_files(e)
+    state_of(e, TabsState).visible_range = 1:0
     # The list of files scrolls with the tabs: see `files_scroll`
     e.nodes[:files_in] = (scroll=scroll, first=tree, gap=pad)
     at = findfirst(==(e.buf.path), rows)
@@ -1378,6 +1404,14 @@ tab_list(e) = begin
     else
       redraw_in!(e, 0)
     end
+  end
+  if needs > room && length(rows) > 16
+    view_h = scroll.viewport > 0px ? scroll.viewport : room
+    lo = clamp(floor(Int, (num(scroll.offset) - num(pad)) / num(high)) - 1, 1, length(rows))
+    hi = clamp(ceil(Int, (num(scroll.offset) + num(view_h) - num(pad)) / num(high)) + 2, lo, length(rows))
+    state_of(e, TabsState).visible_range = lo:hi
+  else
+    state_of(e, TabsState).visible_range = 1:0
   end
   list = tabs_column(e, tree, pad)
   (Box(width(grow=grow), height(min(needs, room)), Alignment.Start, name="Tabs", border(1px, :solid, colours.line)[:bottom],

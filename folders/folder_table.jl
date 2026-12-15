@@ -105,6 +105,12 @@ end
   search::Any = nothing                          # the field of the letters typed to search the names, once a search has started: see "searching the table"
   hits::Dict{String,Vector{Int}} = Dict{String,Vector{Int}}()   # the places of the letters that matched in each name that the search found, by its path
   searched::String = ""                          # what the search had in the last frame, so that a change chooses its best row again
+  shown_key::Any = nothing                       # (view_key, every) for which `t.shown` was last built
+  item_by_path::Dict{String,FolderItem} = Dict{String,FolderItem}()   # O(1) lookup for `folder_item`
+  item_index_ver::Int = -1
+  doc_top::Float64 = 0.0                         # table's document-relative top (screen top + scroll offset) for accurate row culling
+  last_scroll::Float64 = 0.0                     # scroll offset when `rect(t)` was last laid out
+  has_doc_top::Bool = false
 end
 
 "The heading of a column of a folder's table. A click on it opens the column's menu."
@@ -534,7 +540,7 @@ folder_item_row(t::FolderTable, e, it::FolderItem) = begin
     hits === nothing ? Box(label(name, 13px, color=ink)) :
     # The letters that the search found are bold
     Box(Row(Alignment.Start, (Box(label(part, 13px, color=ink, weight=hit ? "Bold" : "")) for (part, hit) in match_runs(name, hits))...))
-  length(t.rows) > 4000 && empty!(t.rows)
+  length(t.rows) > max(4000, length(t.items) + 500) && empty!(t.rows)
   r = get!(() -> own!(t, TableRow(table=t, path=it.path)), t.rows, (:item, it.path))
   r.parts = (
     Box(width(FOLDER_ICON_W), Icon(entry_icon(o), size=14px, color=colours.dim)),
@@ -591,7 +597,11 @@ describe(t::FolderTable) = begin
     search_has_keys(t) && (t.chosen = isempty(items) || isempty(strip(typed)) ? Set{String}() : Set([first(items).path]))
   end
   shown = t.every ? items : items[1:min(FOLDER_ROWS_FIRST, end)]
-  t.shown = [it.path for it in shown]
+  skey = (t.view_key, t.every)
+  if t.shown_key != skey
+    t.shown = [it.path for it in shown]
+    t.shown_key = skey
+  end
   more = length(items) - length(shown)
   # The button can come up where the window doesn't hear it, like over a menu
   w = window_of(e)
@@ -604,11 +614,45 @@ describe(t::FolderTable) = begin
     (Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), child_gap=10px, Alignment.Center, name="Shown",
        Box(label(isempty(items) ? "Nothing in this folder matches" : "$(commas(length(items))) of $(commas(length(t.items))) show", 12px, color=colours.dim)),
        page_button!(t, :clear, _ -> (clear_filters!(t); nothing), icon="funnel", words="Show All")),) : ()
+  n_shown = length(shown)
+  row_nodes = Any[]
+  if n_shown > 40 && !t.band
+    s = table_scroll(t.parent)
+    scroll_y = num(s.offset)
+    r_t = rect(t)
+    if r_t !== nothing
+      t.doc_top = num(r_t.top) + t.last_scroll
+      t.has_doc_top = true
+    end
+    t.last_scroll = scroll_y
+    header_h = (search_shows(t) ? num(PAGE_ROW_H) + 8.0 : 0.0) + 25.0 + (narrowed(t) ? num(PAGE_ROW_H) : 0.0)
+    rows_y = (t.has_doc_top ? t.doc_top : num(above_page(e)) + num(PAGE_TOP)) - scroll_y + header_h
+    _, win_h = window_size(e)
+    row_h = num(PAGE_ROW_H)
+    lo = clamp(floor(Int, (-250.0 - rows_y) / row_h) + 1, 1, n_shown)
+    hi = clamp(ceil(Int, (num(win_h) + 250.0 - rows_y) / row_h), lo, n_shown)
+    ren = renaming(e, :table)
+    if !isempty(ren)
+      ridx = findfirst(==(ren), t.shown)
+      ridx === nothing || (lo = min(lo, ridx); hi = max(hi, ridx))
+    end
+    sizehint!(row_nodes, (hi - lo + 1) + (lo > 1) + (hi < n_shown))
+    lo > 1 && push!(row_nodes, Box(width(grow=grow), height(PAGE_ROW_H * (lo - 1))))
+    for k in lo:hi
+      push!(row_nodes, folder_item_row(t, e, shown[k]))
+    end
+    hi < n_shown && push!(row_nodes, Box(width(grow=grow), height(PAGE_ROW_H * (n_shown - hi))))
+  else
+    sizehint!(row_nodes, n_shown)
+    for it in shown
+      push!(row_nodes, folder_item_row(t, e, it))
+    end
+  end
   table = Column(width(grow=grow), Alignment.Start, name="Table",
     (search_shows(t) ? (search_line(t, length(items)),) : ())...,
     heads, Box(width(grow=grow), height(1px), background(colours.line)),
     fewer...,
-    [folder_item_row(t, e, it) for it in shown]...,
+    row_nodes...,
     (more > 0 ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = true; nothing), words="Show $more More")),) :
      t.every && length(items) > FOLDER_ROWS_FIRST ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = false; nothing), words="Show Fewer")),) : ())...)
   box = table_band(t)
@@ -620,7 +664,16 @@ describe(t::FolderTable) = begin
 end
 
 "The folder or the file of the table `t` at `path`, as it was read last, or nothing"
-folder_item(t::FolderTable, path) = (i = findfirst(it -> it.path == path, t.items); i === nothing ? nothing : t.items[i])
+folder_item(t::FolderTable, path) = begin
+  if t.item_index_ver != t.items_ver
+    empty!(t.item_by_path)
+    for it in t.items
+      t.item_by_path[it.path] = it
+    end
+    t.item_index_ver = t.items_ver
+  end
+  get(t.item_by_path, path, nothing)
+end
 
 cursor(::FolderTable) = :arrow
 
@@ -1130,10 +1183,19 @@ end
 
 "Scroll the page of the table `t` the least that shows the row for `path` whole, under the top bar"
 scroll_to_row!(t::FolderTable, path) = begin
-  r = row_rect(t, path)
-  r === nothing && return
   s = table_scroll(t.parent)
-  top, bottom = num(r.top), num(r.top) + num(r.height)
+  r = row_rect(t, path)
+  if r !== nothing
+    top, bottom = num(r.top), num(r.top) + num(r.height)
+  elseif t.has_doc_top
+    idx = findfirst(==(path), t.shown)
+    idx === nothing && return
+    header_h = (search_shows(t) ? num(PAGE_ROW_H) + 8.0 : 0.0) + 25.0 + (narrowed(t) ? num(PAGE_ROW_H) : 0.0)
+    top = t.doc_top - num(s.offset) + header_h + (idx - 1) * num(PAGE_ROW_H)
+    bottom = top + num(PAGE_ROW_H)
+  else
+    return
+  end
   up, down = num(TOPBAR_H) + 8, num(window_size(editor(t))[2]) - 8
   by = top < up ? top - up : bottom > down ? bottom - down : 0.0
   by == 0 || (s.offset = clamp(s.offset + px(by), 0px, max(0px, s.content_height - s.viewport)))

@@ -473,7 +473,17 @@ try
     frames(wl, 4)
     o, l = el.nodes[:outline_pane], K.outline_line(el)
     view() = (r = flat(K.rect(el)); r[findfirst(x -> x.from === o.scroll, r)])
-    in_view() = (s = view(); r = K.rect(l.rows[l.now]); s.top <= r.top && r.top + r.height <= s.top + s.height)
+    in_view() = begin
+      s = view()
+      r = K.rect(l.rows[l.now])
+      # Virtualized rows far outside the viewport have no rectangle.
+      if r === nothing
+        top = 6px + (l.now - 1) * K.OUTLINE_ROW - o.scroll.offset
+        @test top + K.OUTLINE_ROW <= 0px || top >= s.height
+        return false
+      end
+      s.top <= r.top && r.top + r.height <= s.top + s.height
+    end
     @test K.outline_shows(el) && el.scroll.scrollbar == ScrollbarMode.never
     @test l.now * K.OUTLINE_ROW > o.scroll.viewport   # the row would be under the outline's foot if it didn't scroll
     @test o.scroll.offset > 0px && in_view()

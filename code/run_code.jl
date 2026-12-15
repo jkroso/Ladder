@@ -980,7 +980,12 @@ outcome move its code down or up by that many lines.
 follow_outcomes!(e) = begin
   b = e.buf
   list = get(e.nodes, (:outcomes, b.path), nothing)
-  list === nothing && return Outcome[]
+  (list === nothing || isempty(list)) && return Outcome[]
+  fkey = (:outcomes_followed, b.path)
+  fk = get(e.nodes, fkey, nothing)
+  if fk isa Tuple && fk[1] == b.version && fk[2] == b.caret && fk[3] === list && fk[4] == length(list)
+    return list
+  end
   n = length(b.lines)
   Base.filter!(list) do o
     at(i) = i >= 1 && i + length(o.code) - 1 <= n && all(k -> b.lines[i+k-1] == o.code[k], eachindex(o.code))
@@ -991,6 +996,8 @@ follow_outcomes!(e) = begin
     # a sheet's expression goes when the caret leaves the expression, as it would cover the rows under it.
     o.cols === nothing || in_its_sum(b, o) || in_its_row(b, o)
   end
+  e.nodes[fkey] = (b.version, b.caret, list, length(list))
+  list
 end
 
 "Take every outcome off the page, for Escape. It's false when the page had none."
@@ -1042,6 +1049,8 @@ outcome_over(e) = begin
         left, top = x0 + p.right + OUTCOME_GAP, y0 + p.row + (p.high - high) / 2
       end
     end
+    # Reject off-screen outcomes before invoking `code_view` (which runs type inference / LLVM / assembly)
+    (max(top, under[2]) + high < above_page(e) || min(top, under[2]) > h) && continue
     # While its code is down a level, the box shows the code of what ran, and not its value
     o.low = code_view(e, o)
     brief = o.low === nothing ? o.brief : o.low.title

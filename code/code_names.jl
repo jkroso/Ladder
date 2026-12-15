@@ -25,7 +25,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
-@use "../markdown" Kind words MATTER TOML_MATTER MATH
+@use "../markdown" Kind Line words MATTER TOML_MATTER MATH
 @use "./highlight" tokens
 @use "../blocks/sheet" parts shown
 @use "../base" exports...
@@ -47,9 +47,10 @@ export NAMES_SHOWN, NAME, NO_NAMES, no_names, page_names, scope_names, Syntax, N
 
 "What a window keeps of the names that its page's code can use, between frames"
 @def mutable struct NamesState
-  scope::Union{Nothing,Tuple{Any,UInt,NTuple{2,Vector{String}}}} = nothing   # the module of the page's code, the age of Julia's world, and the lists of names then: see `scope_names`
+  scope::Union{Nothing,Tuple{Any,UInt,NTuple{2,Vector{String}},NTuple{2,Vector{String}}}} = nothing   # module, world age, names, and pre-lowercased names
   key_notes::Dict{String,String} = Dict{String,String}()                     # what the list says at the right of each name that the function of a call gives a value: see `name_notes`
   bounds::Union{Nothing,Tuple{Tuple{String,Int},Vector{Bound}}} = nothing    # the page and its version, and the names that its Julia code made then: see `page_bounds`
+  block_bounds::Dict{String,Vector{Tuple{Vector{String},Int,Vector{Bound}}}} = Dict{String,Vector{Tuple{Vector{String},Int,Vector{Bound}}}}()   # per-page cached Markdown Julia block bounds
 end
 
 "What a window keeps of the box of the call that the caret is in, between frames"
@@ -67,21 +68,113 @@ no_names(lang) = isempty(lang) || lang in (MATTER, TOML_MATTER, HEX, BITS, MATH)
 "The language that code in `lang` shares its names with. `jl` and Julia-backed blocks (`ui`, `check`, `result`) are Julia."
 shared_lang(lang) = (l = lowercase(lang); l in JULIA || (haskey(BLOCKS, l) && in_latest(block_is_code, BLOCKS[l])) ? "julia" : l)
 
-"Each name in the page's code of the language `lang`, with the places it's written: a line and a column"
-page_names(e, lang) = get!(e.flows, (:names, e.buf.path, e.buf.version, lang)) do
-  b = e.buf
-  found = Dict{String,Vector{Pos}}()
-  for (i, line) in enumerate(kinds(b))
-    (line.kind == Kind.code && !no_names(line.lang) && shared_lang(line.lang) == lang) || continue
-    for t in tokens(b.lines[i], lang)
-      t.kind in (:plain, :call, :type) || continue
-      for m in eachmatch(NAME, t.text)
-        # A column counts characters, and a match counts bytes
-        col = t.col + length(SubString(t.text, 1, prevind(t.text, m.offset)))
-        push!(get!(() -> Pos[], found, String(m.match)), (i, col))
-      end
+const NO_LINE_NAMES = Tuple{String,Int}[]
+
+"Extract `(name, col)` pairs from one code line `text` in language `lang`"
+line_names(text::String, lang::String) = begin
+  isempty(text) && return NO_LINE_NAMES
+  out = Tuple{String,Int}[]
+  for t in tokens(text, lang)
+    t.kind in (:plain, :call, :type) || continue
+    tt = t.text
+    ascii_tt = isascii(tt)
+    for m in eachmatch(NAME, tt)
+      col = ascii_tt ? t.col + m.offset - 1 : t.col + length(SubString(tt, 1, prevind(tt, m.offset)))
+      push!(out, (String(m.match), col))
     end
   end
+  isempty(out) ? NO_LINE_NAMES : out
+end
+
+mutable struct PageNamesCache
+  version::Int
+  lines::Vector{String}
+  ks::Vector{Line}
+  per_line::Vector{Vector{Tuple{String,Int}}}
+  found::Dict{String,Vector{Pos}}
+end
+
+"Each name in the page's code of the language `lang`, with the places it's written: a line and a column"
+page_names(e, lang) = begin
+  b = e.buf
+  slot = (:names_cache, b.path, lang)
+  prev = get(e.flows, slot, nothing)
+  if prev isa PageNamesCache && prev.version == b.version
+    return prev.found
+  end
+  lines = b.lines
+  ks = kinds(b)
+  n = length(lines)
+  is_md = b.view == :markdown
+  wants(i) = begin
+    l = @inbounds ks[i]
+    l.kind == Kind.code && !no_names(l.lang) && shared_lang(l.lang) == lang
+  end
+  if prev isa PageNamesCache
+    old_lines = prev.lines
+    old_per = prev.per_line
+    old_ks = prev.ks
+    m = length(old_lines)
+    head, tail = unchanged(lines, old_lines)
+    if is_md
+      k = findfirst(k -> ks[k] != old_ks[k], 1:head)
+      k === nothing || (head = k - 1)
+      tcut = findfirst(k -> ks[n - k + 1] != old_ks[m - k + 1], 1:tail)
+      tcut === nothing || (tail = tcut - 1)
+    elseif n > 0 && m > 0 && ks[1] != old_ks[1]
+      head = tail = 0
+    end
+    if n == m && head == n
+      prev.version = b.version
+      return prev.found
+    end
+    # Ultra-fast O(1)-line in-place patch when only a single line changed and line count is unchanged
+    if n == m && head + tail == n - 1
+      i = head + 1
+      old_entries = old_per[i]
+      new_entries = wants(i) ? line_names(lines[i], lang) : NO_LINE_NAMES
+      if old_entries != new_entries
+        found = prev.found
+        for (nm, _) in old_entries
+          ps = get(found, nm, nothing)
+          if ps !== nothing
+            filter!(p -> p[1] != i, ps)
+            isempty(ps) && delete!(found, nm)
+          end
+        end
+        for (nm, col) in new_entries
+          ps = get!(() -> Pos[], found, nm)
+          idx = searchsortedfirst(ps, (i, col))
+          insert!(ps, idx, (i, col))
+        end
+        old_per[i] = new_entries
+      end
+      old_lines[i] = lines[i]
+      prev.version = b.version
+      prev.ks = is_md ? ks : prev.ks
+      return prev.found
+    end
+    per_line = Vector{Vector{Tuple{String,Int}}}(undef, n)
+    head > 0 && copyto!(per_line, 1, old_per, 1, head)
+    tail > 0 && copyto!(per_line, n - tail + 1, old_per, m - tail + 1, tail)
+    for i in head+1:n-tail
+      @inbounds per_line[i] = wants(i) ? line_names(lines[i], lang) : NO_LINE_NAMES
+    end
+  else
+    per_line = Vector{Vector{Tuple{String,Int}}}(undef, n)
+    for i in 1:n
+      @inbounds per_line[i] = wants(i) ? line_names(lines[i], lang) : NO_LINE_NAMES
+    end
+  end
+  found = Dict{String,Vector{Pos}}()
+  for i in 1:n
+    @inbounds entries = per_line[i]
+    isempty(entries) && continue
+    for (nm, col) in entries
+      push!(get!(() -> Pos[], found, nm), (i, col))
+    end
+  end
+  e.flows[slot] = PageNamesCache(b.version, copy(lines), is_md ? ks : (n > 0 ? Line[ks[1]] : Line[]), per_line, found)
   found
 end
 
@@ -91,18 +184,21 @@ page's code made when it ran, and the rest, like `length`, `@show` and Slider.
 A page whose code hasn't run has Julia's own names. The lists are kept until
 something makes a new name.
 """
-scope_names(e) = begin
+scope_names_with_low(e) = begin
   m = something(made_workspace(e), window_modules(e).sandbox, Some(nothing))
   world = Base.get_world_counter()
   kept = state_of(e, NamesState).scope
-  kept !== nothing && kept[1] === m && kept[2] == world && return kept[3]
+  kept !== nothing && kept[1] === m && kept[2] == world && return (kept[3], kept[4])
   named(list) = String[s for s in (string(n) for n in list) if occursin(r"^[\p{L}_@]", s)]
   mine(n) = !(n in (nameof(m), :eval, :include, :Kip, :Usual, :SheetUnits))
   lists = m === nothing ? (String[], named([names(Base); names(Core)])) :
           (named(filter(mine, Base.invokelatest(names, m, all=true, imported=true))), named(Base.invokelatest(names, m, usings=true)))
-  state_of(e, NamesState).scope = (m, world, lists)
-  lists
+  lows = (lowercase.(lists[1]), lowercase.(lists[2]))
+  state_of(e, NamesState).scope = (m, world, lists, lows)
+  (lists, lows)
 end
+
+scope_names(e) = first(scope_names_with_low(e))
 
 "True when any `_`-delimited word of `low` starts with `pre`, without allocating `split` vectors."
 has_word_prefix(low::String, pre::String) = begin
@@ -157,14 +253,14 @@ code_offered(e) = begin
   found = Tuple{Int,Int,Int,String}[]   # how well it fits, where it's from, how far away it is, and the name
   seen = Set{String}()
   # False when the name is what's typed, so nothing is offered. A name that fits is noted.
-  note!(name, from, far) = begin
-    low = lowercase(name)
+  note_low!(name, low, from, far) = begin
     low == typed && return false
     name in seen && return true
     fit = startswith(low, typed) ? 0 : has_word_prefix(low, typed) ? 1 : 2
     fit < 2 && (push!(seen, name); push!(found, (fit, from, far, name)))
     true
   end
+  note!(name, from, far) = note_low!(name, lowercase(name), from, far)
   # A name of a value is written with its =, unless one is there already
   given = col < length(chars) && chars[col+1] == '=' ? "" : "="
   for (k, key) in enumerate(keys)
@@ -188,8 +284,12 @@ code_offered(e) = begin
       note!(name, 0, far) || return nothing
     end
     # The shortest name first, so `len` offers `length` before `lengthof`
-    for (from, list) in enumerate(scope_names(e)), name in list
-      note!(name, from, length(name)) || return nothing
+    lists, lows = scope_names_with_low(e)
+    for from in 1:2
+      list, llist = lists[from], lows[from]
+      @inbounds for idx in eachindex(list)
+        note_low!(list[idx], llist[idx], from, length(list[idx])) || return nothing
+      end
     end
   else
     for (name, places) in page_names(e, lang)
@@ -526,6 +626,7 @@ then words of it. A block that's half typed, like `function f(a,`, doesn't
 count: the code after it is still read as code.
 """
 ends_open(lines::AbstractVector{<:AbstractString}) = begin
+  any(l -> occursin('"', l) || occursin("#=", l) || occursin('`', l), lines) || return false
   s = Syntax.ParseStream(join(lines, '\n'))
   try
     Syntax.parse!(s, rule=:all)
@@ -549,6 +650,16 @@ part_names(parts::Vector{NamesPart}) = begin
   found
 end
 
+"Index of the last `NamesPart` in `ps` whose `first <= line`"
+find_part(ps::Vector{NamesPart}, line::Int) = begin
+  lo, hi = 1, length(ps)
+  while lo < hi
+    mid = (lo + hi + 1) >>> 1
+    @inbounds ps[mid].first <= line ? (lo = mid) : (hi = mid - 1)
+  end
+  lo
+end
+
 "The names that the file of Julia code in `b` makes. See \"the names of a long file\"."
 file_bounds(e, b::Buffer) = begin
   old = kept_file_names(e)
@@ -558,9 +669,8 @@ file_bounds(e, b::Buffer) = begin
     head, tail = unchanged(lines, old.lines)
     # The parts that the change touches, with the line before the change and the line after it:
     # what's typed at the start or the end of a part can join the code of the part beside it
-    starts = [p.first for p in ps]
-    a = searchsortedlast(starts, max(head, 1))
-    z = searchsortedlast(starts, min(m - tail + 1, m))
+    a = find_part(ps, max(head, 1))
+    z = find_part(ps, min(m - tail + 1, m))
     from = ps[a].first
     to = z == length(ps) ? n : ps[z+1].first - 1 + n - m
     # A string that the change leaves open, like the three quotes of a docstring, takes in the lines after it. Those
@@ -575,10 +685,20 @@ file_bounds(e, b::Buffer) = begin
   found
 end
 
+same_code_lines(cached::Vector{String}, lines::Vector{String}, from::Int, to::Int) = begin
+  len = to - from + 1
+  length(cached) == len || return false
+  @inbounds for k in 1:len
+    pointer(cached[k]) == pointer(lines[from + k - 1]) || return false
+  end
+  true
+end
+
 "The names that the page's Julia code makes, from every block of it. They're kept until the text changes."
 page_bounds(e) = begin
   b = e.buf
-  kept = state_of(e, NamesState).bounds
+  st = state_of(e, NamesState)
+  kept = st.bounds
   kept !== nothing && kept[1] == (b.path, b.version) && return kept[2]
   ks = kinds(b)
   julia(i) = ks[i].kind == Kind.code && !no_names(ks[i].lang) && shared_lang(ks[i].lang) == "julia"
@@ -586,14 +706,40 @@ page_bounds(e) = begin
   # A file of code is one language from its first line to its last
   whole = b.view == :code && !isempty(ks) && julia(1)
   whole && (found = file_bounds(e, b))
-  i = whole ? length(ks) + 1 : 1
-  while i <= length(ks)
-    j = i
-    while j <= length(ks) && julia(j); j += 1 end
-    j > i && append!(found, read_names(b.lines[i:j-1], i))
-    i = max(j, i + 1)
+  if !whole
+    prev = get(st.block_bounds, b.path, nothing)
+    next_blocks = Tuple{Vector{String},Int,Vector{Bound}}[]
+    i = 1
+    nth = 0
+    while i <= length(ks)
+      j = i
+      while j <= length(ks) && julia(j); j += 1 end
+      if j > i
+        nth += 1
+        if prev !== nothing && nth <= length(prev) && same_code_lines(prev[nth][1], b.lines, i, j - 1)
+          cached_lines, old_i, cached_bounds = prev[nth]
+          df = i - old_i
+          if df == 0
+            append!(found, cached_bounds)
+            push!(next_blocks, (cached_lines, i, cached_bounds))
+          else
+            shifted = Bound[Bound(x.name, (x.at[1] + df, x.at[2]), x.words, x.call, x.span === nothing ? nothing : x.span .+ df) for x in cached_bounds]
+            append!(found, shifted)
+            push!(next_blocks, (cached_lines, i, shifted))
+          end
+        else
+          slice = b.lines[i:j-1]
+          bs = read_names(slice, i)
+          append!(found, bs)
+          push!(next_blocks, (slice, i, bs))
+        end
+      end
+      i = max(j, i + 1)
+    end
+    length(st.block_bounds) > 32 && empty!(st.block_bounds)
+    st.block_bounds[b.path] = next_blocks
   end
-  state_of(e, NamesState).bounds = ((b.path, b.version), found)
+  st.bounds = ((b.path, b.version), found)
   found
 end
 

@@ -93,6 +93,8 @@ end
 
 "Register syntax highlighting for one or more language/extension names."
 register_language!(name::Union{AbstractString,Symbol}, language::Language) = register_language!((name,), language)
+const DISPATCH = Dict{String,Any}()
+
 register_language!(names, language::Language) = begin
   for raw in names
     name = lowercase(lstrip(string(raw), '.'))
@@ -100,6 +102,7 @@ register_language!(names, language::Language) = begin
     LANGUAGES[name] = language
     filter!(p -> lowercase(p.first) != name, STATEFUL)
   end
+  empty!(DISPATCH)
   language
 end
 
@@ -113,7 +116,36 @@ end
 isname(c::Char) = isletter(c) || isdigit(c) || c == '_'
 
 "True when the characters of `s` are at `chars[i]`"
-starts(chars, s, i) = !isempty(s) && i + length(s) - 1 <= length(chars) && all(chars[i+k-1] == c for (k, c) in enumerate(s))
+starts(chars::Vector{Char}, s::String, i::Int) = begin
+  isempty(s) && return false
+  n = length(chars)
+  if isascii(s)
+    m = ncodeunits(s)
+    i + m - 1 <= n || return false
+    cu = codeunits(s)
+    @inbounds for k in 1:m
+      chars[i + k - 1] == Char(cu[k]) || return false
+    end
+    return true
+  end
+  k = 0
+  for c in s
+    i + k <= n && @inbounds(chars[i + k] == c) || return false
+    k += 1
+  end
+  true
+end
+
+has_quote(quotes::String, c::Char) = begin
+  u = UInt32(c)
+  u < 0x80 || return c in quotes
+  b = u % UInt8
+  cu = codeunits(quotes)
+  @inbounds for k in eachindex(cu)
+    cu[k] == b && return true
+  end
+  false
+end
 
 "Where the name that starts at `chars[i]` ends"
 namend(chars, lang, i) = begin
@@ -218,7 +250,7 @@ code!(marks, chars, lang, i, close=nothing, left=Ref('\0')) = begin
     elseif starts(chars, lang.comment, i)
       push!(marks, (i, n, :comment))
       return n + 1
-    elseif c in lang.quotes
+    elseif has_quote(lang.quotes, c)
       k = string!(marks, chars, lang, i)
       close === nothing && k > n && triple_at(lang, chars, i) && (left[] = c)
       i = k + 1
@@ -264,7 +296,6 @@ string!(marks, chars, lang, i, open=nothing) = begin
   # A string that a line above opened can't be raw"..." or a Python f-string, as far as this line knows
   how = open === nothing ? holds(lang, chars, i) : lang.code == :julia ? :julia : :none
   from = i                          # the first character of the string that has no mark yet
-  text!(j) = from < j && push!(marks, (from, j - 1, :string))
   j = open !== nothing ? i : triple ? i + 3 : i + 1
   while j <= n
     c = chars[j]
@@ -280,7 +311,7 @@ string!(marks, chars, lang, i, open=nothing) = begin
     elseif (how in (:julia, :shell) && c == '$' && d == '(') || (how == :javascript && c == '$' && d == '{') ||
            (how == :python && c == '{')
       # Code: $(x) in Julia or a shell, ${x} in JavaScript, {x} in Python
-      text!(j)
+      from < j && push!(marks, (from, j - 1, :string))
       w = how == :python ? 1 : 2
       push!(marks, (j, j + w - 1, :keyword))
       k = how == :shell ? shell!(marks, chars, j + w, ')') : code!(marks, chars, lang, j + w, chars[j+w-1] == '(' ? ')' : '}')
@@ -288,22 +319,236 @@ string!(marks, chars, lang, i, open=nothing) = begin
       from = j = k + 1
     elseif how == :shell && c == '$' && d == '{'
       # ${name} and ${name:-word} in a shell are a name, not code
-      text!(j)
+      from < j && push!(marks, (from, j - 1, :string))
       k = something(findnext(==('}'), chars, j + 2), n)
       push!(marks, (j, j + 1, :keyword))
       k > j + 1 && chars[k] == '}' && push!(marks, (k, k, :keyword))
       from = j = k + 1
     elseif how in (:julia, :shell) && c == '$' && (isletter(d) || d == '_' || (how == :shell && (isdigit(d) || d in "@*#?\$!-")))
       # A name, like $x, or $1 and $? in a shell
-      text!(j)
+      from < j && push!(marks, (from, j - 1, :string))
       push!(marks, (j, j, :keyword))
       from = j = (isletter(d) || d == '_' ? namend(chars, lang, j + 1) : j + 1) + 1
     else
       j += 1
     end
   end
-  text!(n + 1)
+  from <= n && push!(marks, (from, n, :string))
   n + 1
+end
+
+# --- Fast ASCII scanner for standard languages (avoids collect(text) and per-identifier String allocs) ---
+
+isletter_b(b::UInt8) = (0x41 <= b <= 0x5a) || (0x61 <= b <= 0x7a)
+isdigit_b(b::UInt8) = 0x30 <= b <= 0x39
+isxdigit_b(b::UInt8) = (0x30 <= b <= 0x39) || (0x41 <= b <= 0x46) || (0x61 <= b <= 0x66)
+isname_b(b::UInt8) = isletter_b(b) || isdigit_b(b) || b == 0x5f
+
+has_quote_b(quotes::String, b::UInt8) = begin
+  cu = codeunits(quotes)
+  @inbounds for k in eachindex(cu)
+    cu[k] == b && return true
+  end
+  false
+end
+
+starts_b(cu::Base.CodeUnits{UInt8,String}, s::String, i::Int, n::Int) = begin
+  m = ncodeunits(s)
+  (m > 0 && i + m - 1 <= n) || return false
+  sc = codeunits(s)
+  m == 1 && return @inbounds cu[i] == sc[1]
+  m == 2 && return @inbounds cu[i] == sc[1] && cu[i + 1] == sc[2]
+  @inbounds for k in 1:m
+    cu[i + k - 1] == sc[k] || return false
+  end
+  true
+end
+
+namend_b(cu::Base.CodeUnits{UInt8,String}, bang::Bool, i::Int, n::Int) = begin
+  j = i
+  @inbounds while j < n
+    b = cu[j + 1]
+    if isname_b(b) || (bang && b == 0x21 && !(j + 1 < n && cu[j + 2] == 0x3d))
+      j += 1
+    else
+      break
+    end
+  end
+  j
+end
+
+scan_number_b(cu::Base.CodeUnits{UInt8,String}, i::Int, n::Int) = begin
+  @inbounds if cu[i] == 0x30 && i + 1 < n
+    c1 = cu[i + 1]
+    if (c1 == 0x78 || c1 == 0x58) && (isxdigit_b(cu[i + 2]) || cu[i + 2] == 0x5f)
+      j = i + 2
+      while j < n && (isxdigit_b(cu[j + 1]) || cu[j + 1] == 0x5f); j += 1 end
+      return j
+    elseif (c1 == 0x62 || c1 == 0x42) && (cu[i + 2] == 0x30 || cu[i + 2] == 0x31 || cu[i + 2] == 0x5f)
+      j = i + 2
+      while j < n && (cu[j + 1] == 0x30 || cu[j + 1] == 0x31 || cu[j + 1] == 0x5f); j += 1 end
+      return j
+    end
+  end
+  j = i
+  @inbounds while j < n && (isdigit_b(cu[j + 1]) || cu[j + 1] == 0x5f); j += 1 end
+  @inbounds if j + 1 < n && cu[j + 1] == 0x2e && isdigit_b(cu[j + 2])
+    j += 2
+    while j < n && isdigit_b(cu[j + 1]); j += 1 end
+  end
+  @inbounds if j < n && (cu[j + 1] == 0x65 || cu[j + 1] == 0x45)
+    k = j + 1
+    k < n && (cu[k + 1] == 0x2b || cu[k + 1] == 0x2d) && (k += 1)
+    if k < n && isdigit_b(cu[k + 1])
+      j = k + 1
+      while j < n && isdigit_b(cu[j + 1]); j += 1 end
+    end
+  end
+  j
+end
+
+has_lower_b(cu::Base.CodeUnits{UInt8,String}, a::Int, b::Int) = begin
+  @inbounds for k in a:b
+    0x61 <= cu[k] <= 0x7a && return true
+  end
+  false
+end
+
+fstring_b(cu::Base.CodeUnits{UInt8,String}, i::Int) = begin
+  k = i - 1
+  @inbounds while k >= 1 && isletter_b(cu[k]); k -= 1 end
+  (k >= 1 && isname_b(cu[k])) && return false
+  len = i - 1 - k
+  @inbounds if len == 1
+    b1 = cu[k + 1] | 0x20
+    return b1 == 0x66
+  elseif len == 2
+    b1 = cu[k + 1] | 0x20
+    b2 = cu[k + 2] | 0x20
+    return (b1 == 0x72 && b2 == 0x66) || (b1 == 0x66 && b2 == 0x72)
+  end
+  false
+end
+
+holds_b(lang::Language, cu::Base.CodeUnits{UInt8,String}, i::Int) = begin
+  @inbounds q = cu[i]
+  lang.code === :julia ? (i > 1 && @inbounds(isname_b(cu[i - 1])) ? :none : :julia) :
+  lang.code === :python ? (fstring_b(cu, i) ? :python : :none) :
+  lang.code === :javascript ? (q == 0x60 ? :javascript : :none) : :none
+end
+
+triple_b(lang::Language, cu::Base.CodeUnits{UInt8,String}, i::Int, n::Int) = begin
+  @inbounds q = cu[i]
+  ((lang.code === :julia && q == 0x22) || (lang.code === :python && (q == 0x22 || q == 0x27))) &&
+    i + 2 <= n && @inbounds(cu[i + 1] == q && cu[i + 2] == q)
+end
+
+string_ascii!(marks, text::String, cu::Base.CodeUnits{UInt8,String}, lang::Language, i::Int, n::Int, open::UInt8, want_tokens::Bool) = begin
+  q = open == 0x00 ? @inbounds(cu[i]) : open
+  triple = open != 0x00 || triple_b(lang, cu, i, n)
+  how = open == 0x00 ? holds_b(lang, cu, i) : lang.code === :julia ? :julia : :none
+  from = i
+  j = open != 0x00 ? i : triple ? i + 3 : i + 1
+  @inbounds while j <= n
+    b = cu[j]
+    d = j < n ? cu[j + 1] : 0x00
+    if b == 0x5c
+      j += 2
+    elseif b == q && (!triple || (j + 2 <= n && cu[j + 1] == q && cu[j + 2] == q))
+      k = triple ? j + 2 : j
+      want_tokens && push!(marks, (from, k, :string))
+      return k
+    elseif how === :python && b == 0x7b && d == 0x7b
+      j += 2
+    elseif (how === :julia && b == 0x24 && d == 0x28) || (how === :javascript && b == 0x24 && d == 0x7b) ||
+           (how === :python && b == 0x7b)
+      want_tokens && from < j && push!(marks, (from, j - 1, :string))
+      w = how === :python ? 1 : 2
+      want_tokens && push!(marks, (j, j + w - 1, :keyword))
+      k = code_ascii!(marks, text, cu, lang, j + w, n, cu[j + w - 1] == 0x28 ? 0x29 : 0x7d, nothing, want_tokens)
+      want_tokens && k <= n && push!(marks, (k, k, :keyword))
+      from = j = k + 1
+    elseif how === :julia && b == 0x24 && (isletter_b(d) || d == 0x5f)
+      want_tokens && from < j && push!(marks, (from, j - 1, :string))
+      want_tokens && push!(marks, (j, j, :keyword))
+      from = j = namend_b(cu, lang.bang, j + 1, n) + 1
+    else
+      j += 1
+    end
+  end
+  want_tokens && from <= n && push!(marks, (from, n, :string))
+  n + 1
+end
+
+code_ascii!(marks, text::String, cu::Base.CodeUnits{UInt8,String}, lang::Language, i::Int, n::Int, close::UInt8, left::Union{Nothing,Ref{Char}}, want_tokens::Bool) = begin
+  open = close == 0x29 ? 0x28 : close == 0x7d ? 0x7b : 0x00
+  depth = 0
+  @inbounds while i <= n
+    b = cu[i]
+    if close != 0x00 && b == close
+      depth == 0 && return i
+      depth -= 1
+      i += 1
+    elseif open != 0x00 && b == open
+      depth += 1
+      i += 1
+    elseif starts_b(cu, lang.comment, i, n)
+      want_tokens && push!(marks, (i, n, :comment))
+      return n + 1
+    elseif has_quote_b(lang.quotes, b)
+      k = string_ascii!(marks, text, cu, lang, i, n, 0x00, want_tokens)
+      close == 0x00 && left !== nothing && k > n && triple_b(lang, cu, i, n) && (left[] = Char(b))
+      i = k + 1
+    elseif b == 0x27 && lang.chars
+      j = i + 2 <= n && cu[i + 1] != 0x5c && cu[i + 2] == 0x27 ? i + 2 :
+          i + 3 <= n && cu[i + 1] == 0x5c && cu[i + 3] == 0x27 ? i + 3 : 0
+      want_tokens && j != 0 && push!(marks, (i, j, :string))
+      i = max(i, j) + 1
+    elseif isdigit_b(b) && (i == 1 || !isname_b(cu[i - 1]))
+      j = scan_number_b(cu, i, n)
+      want_tokens && push!(marks, (i, j, :number))
+      i = j + 1
+    elseif isletter_b(b) || b == 0x5f || (b == 0x40 && i < n && isletter_b(cu[i + 1]))
+      j = namend_b(cu, lang.bang, i, n)
+      if want_tokens
+        word = SubString(text, i, j)
+        kind = word in lang.keywords ? :keyword :
+               word in lang.literals ? :number :
+               b == 0x40 || (j < n && cu[j + 1] == 0x28) ? :call :
+               (0x41 <= b <= 0x5a) && has_lower_b(cu, i + 1, j) ? :type : :plain
+        kind === :plain || push!(marks, (i, j, kind))
+      end
+      i = j + 1
+    else
+      i += 1
+    end
+  end
+  n + 1
+end
+
+marked_ascii(text::String, marks::Vector{Tuple{Int,Int,Symbol}}) = begin
+  out = Token[]
+  sizehint!(out, 2 * length(marks) + 1)
+  plain = 1
+  n = ncodeunits(text)
+  for (i, j, kind) in marks
+    plain < i && push!(out, Token(plain - 1, String(SubString(text, plain, i - 1)), :plain))
+    push!(out, Token(i - 1, String(SubString(text, i, j)), kind))
+    plain = j + 1
+  end
+  plain <= n && push!(out, Token(plain - 1, String(SubString(text, plain, n)), :plain))
+  out
+end
+
+resolve_dispatch(name::String) = get!(DISPATCH, name) do
+  ishtml(name) && return :html
+  isrepl(name) && return :repl
+  isdiff(name) && return :diff
+  iscut(name) && return :cut
+  isshell(name) && return :shell
+  iscss(name) && return :css
+  bykate(name) && return :kate
+  get(LANGUAGES, lowercase(name), nothing)
 end
 
 """
@@ -327,40 +572,60 @@ left_open(text::AbstractString, name::AbstractString, open::Char='\0') =
 
 "The parts of the line `text`, and what `left_open` says of it"
 read_line(text, name, open, want_tokens::Bool=true) = begin
-  if ishtml(name)
+  mode = resolve_dispatch(name isa String ? name : String(name))
+  if mode isa Language
+    lang = mode
+    if text isa String && isascii(text) && lang.code !== :shell && isascii(lang.comment) && isascii(lang.quotes)
+      cu = codeunits(text)
+      n = length(cu)
+      marks = Tuple{Int,Int,Symbol}[]
+      left = Ref('\0')
+      i = 1
+      if open != '\0' && triples(lang, open)
+        i = string_ascii!(marks, text, cu, lang, 1, n, UInt8(open), want_tokens) + 1
+        i > n + 1 && (left[] = open)
+      end
+      i <= n && code_ascii!(marks, text, cu, lang, i, n, 0x00, left, want_tokens)
+      return (want_tokens ? marked_ascii(text, marks) : Token[], left[])
+    end
+    chars = collect(text)
+    marks = Tuple{Int,Int,Symbol}[]
+    left = Ref('\0')
+    i = 1
+    if open != '\0' && triples(lang, open)
+      i = string!(marks, chars, lang, 1, open) + 1
+      # A line that doesn't close the string is all string
+      i > length(chars) + 1 && (left[] = open)
+    end
+    i <= length(chars) && code!(marks, chars, lang, i, nothing, left)
+    return (want_tokens ? marked(chars, marks) : Token[], left[])
+  end
+  mode === nothing && return (want_tokens ? [Token(0, String(text), :plain)] : Token[], '\0')
+  if mode === :html
     chars = collect(text)
     marks = Tuple{Int,Int,Symbol}[]
     left = html!(marks, chars, open)
     return (want_tokens ? marked(chars, marks) : Token[], left)
-  end
-  isrepl(name) && return repl_line(text, name, open)
-  isdiff(name) && return (want_tokens ? diff_line(text) : Token[], '\0')
-  iscut(name) && return (want_tokens ? cut_line(text) : Token[], '\0')
-  isshell(name) && return shell_line(text, name, open)
-  if iscss(name)
+  elseif mode === :repl
+    return repl_line(text, name, open)
+  elseif mode === :diff
+    return (want_tokens ? diff_line(text) : Token[], '\0')
+  elseif mode === :cut
+    return (want_tokens ? cut_line(text) : Token[], '\0')
+  elseif mode === :shell
+    return shell_line(text, name, open)
+  elseif mode === :css
     chars = collect(text)
     marks = Tuple{Int,Int,Symbol}[]
     # Nothing open, '\0', is the same as being among the rules
     left = css!(marks, chars, 1, length(chars), open in CSS_OPENS ? open : IN_STYLE, Symbol(lowercase(name)))
     return (want_tokens ? marked(chars, marks) : Token[], left == IN_STYLE ? '\0' : left)
-  end
-  if bykate(name)
+  elseif mode === :kate
     marks, left = kate_line(text, name, open)
-    return (want_tokens ? marked(collect(text), marks) : Token[], left)
+    want_tokens || return (Token[], left)
+    return (text isa String && isascii(text) ? marked_ascii(text, marks) : marked(collect(text), marks), left)
   end
-  lang = get(LANGUAGES, lowercase(name), nothing)
-  lang === nothing && return (want_tokens ? [Token(0, String(text), :plain)] : Token[], '\0')
-  chars = collect(text)
-  marks = Tuple{Int,Int,Symbol}[]
-  left = Ref('\0')
-  i = 1
-  if open != '\0' && triples(lang, open)
-    i = string!(marks, chars, lang, 1, open) + 1
-    # A line that doesn't close the string is all string
-    i > length(chars) + 1 && (left[] = open)
-  end
-  i <= length(chars) && code!(marks, chars, lang, i, nothing, left)
-  (want_tokens ? marked(chars, marks) : Token[], left[])
+  (want_tokens ? [Token(0, String(text), :plain)] : Token[], '\0')
 end
 
 # --- HTML ---------------------------------------------------------------------------------

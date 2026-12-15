@@ -424,14 +424,19 @@ draw_numbers(ctx, e, left, top) = begin
   # The lines of a block that fill the window are counted from the block's first line of code
   span = numbered(b) ? nothing : alone_lines(e)
   span === nothing || !fences_show(b, span) || return
-  for it in e.layout[e.shown]
+  digit_w = measure(f, "0")
+  mono = abs(num(measure(f, "88")) - 2 * num(digit_w)) < 0.01 && abs(num(measure(f, "19")) - 2 * num(digit_w)) < 0.01
+  dim_f = Face(f, color=colours.dim)
+  caret_line = !caretless(b) && !readonly(b) ? b.caret[1] : 0
+  for it in @view e.layout[e.shown]
     flow = it.content
     flow isa Flow || continue
-    words = string(span === nothing ? it.first : it.first - span[1] + 1)
-    here = !caretless(b) && !readonly(b) && it.first == b.caret[1]
-    x = left - NUMBER_GAP - measure(f, words)
+    n = span === nothing ? it.first : it.first - span[1] + 1
+    words = string(n)
+    w = mono ? digit_w * ndigits(n) : measure(f, words)
+    x = left - NUMBER_GAP - w
     y = top + it.top + line_top(flow, 1) + (flow.lines[1].high + rise) / 2
-    write_ink(ctx, words, num(x), num(y), here ? Face(f, color=colours.dim) : f)
+    write_ink(ctx, words, num(x), num(y), it.first == caret_line ? dim_f : f)
   end
 end
 

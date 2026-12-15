@@ -18,7 +18,7 @@
 @use "./git_marks" git_top watch_git!
 @use "../base" exports...
 
-export FileChanges, file_changes, changed_parts, part_start, QUIET, MOST_COUNTED
+export FileChanges, file_changes, forget_changes!, changed_parts, part_start, QUIET, MOST_COUNTED
 
 "What changed in a file since the last commit"
 @def struct FileChanges
@@ -48,6 +48,21 @@ end
   files::Dict{String,Counted} = Dict{String,Counted}()
 end
 
+"Drop cached change-count state for a closed tab `path`"
+forget_changes!(e, path::AbstractString) = delete!(state_of(e, ChangesCounted).files, path)
+
+const GIT_TOP_CACHE = Dict{String,Tuple{Float64,String}}()
+
+git_top_cached(dir::String) = begin
+  now = time()
+  hit = get(GIT_TOP_CACHE, dir, nothing)
+  hit !== nothing && now - hit[1] < 1.5 && return hit[2]
+  length(GIT_TOP_CACHE) > 512 && empty!(GIT_TOP_CACHE)
+  root = git_top(dir)
+  GIT_TOP_CACHE[dir] = (now, root)
+  root
+end
+
 "The lines of the file at `rel` in the commit `head`, or none when the commit hasn't got it"
 const COMMITTED_TEXT = Dict{Tuple{String,String,String},Vector{String}}()
 
@@ -66,9 +81,10 @@ or nothing: the file isn't in a repository, it's the same as the last commit,
 or its changes haven't been counted yet. The window draws again when they have.
 """
 file_changes(e, path::AbstractString) = begin
-  (isempty(path) || isremote(path) || !isfile(path)) && return nothing
-  root = git_top(dirname(path))
+  (isempty(path) || isremote(path)) && return nothing
+  root = git_top_cached(dirname(path))
   isempty(root) && return nothing
+  isfile(path) || return nothing
   s = watch_git!(e, root)
   s.known || return nothing
   rel = relpath(path, root)

@@ -765,7 +765,11 @@ describe_window(e::Editor) = begin
   inline_diff!(e)   # room for the lines that went from the file, while the window shows what changed in it
   # A page whose long lines don't wrap scrolls sideways as far as its longest line goes, and no further when the window grows
   if !wraps(e)
-    e.reach = maximum(it -> it.content isa Flow ? extent(it.content) : 0px, e.layout, init=0px)
+    rf = get(e.flows, :reach_for, nothing)
+    if !(rf isa Tuple && rf[1] === e.layout && rf[2] == e.buf.version && rf[3] == e.width)
+      e.reach = maximum(it -> it.content isa Flow ? extent(it.content) : 0px, e.layout, init=0px)
+      e.flows[:reach_for] = (e.layout, e.buf.version, e.width)
+    end
     scroll_sideways!(e, 0px)
   end
   # A live block that changed the size of the text stays where it was in the window
@@ -862,6 +866,8 @@ edge of the sidebar that you drag, what floats over the page, the top bar,
 and last the file finder or the command palette.
 """
 window_over(e) = begin
+  # Drop the list of paths and search results once the picker closes.
+  e.popup in (:finder, :projects) || delete!(e.nodes, :finder_matches_cache)
   # The command palette has nothing behind it that dims the page, and it shows while it slides down after it closes
   popup = palette_shows(e) ? (palette(e),) : e.popup == :none ? () : (node!(Backdrop, e, :backdrop), finder(e))
   (panel_edge(e)..., tablebar(e)..., wide_over(e)..., corner_over(e)..., put_back_over(e)..., outcome_over(e)..., callbox(e)..., suggestbox(e)..., findbar(e)..., sound_over(e)..., fill_over(e)..., ladder_over(e)..., lines_back_over(e)..., task_over(e)..., slides_over(e)..., takeoff_over(e)..., zoom_over(e)...,

@@ -3,7 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
 @use "../markdown" Kind Line isdivider front_matter MATTER TOML_MATTER MATH
-@use "../markdown" COMMENT
+@use "../markdown" COMMENT wide_above
 @use "../blocks/sheet" parts
 @use "../files/eml" => Eml
 @use "../base" exports...
@@ -160,15 +160,15 @@ end
 "The kinds of line that are laid out from their own text alone. A to-do item is left out: on a day before today its box shows that day's tick."
 const PLAIN_KINDS = (Kind.blank, Kind.paragraph, Kind.heading, Kind.bullet, Kind.ordered, Kind.blockquote, Kind.code, Kind.rule)
 
-"Keep line `i` as it was laid out in this frame, for the next frame, when its layout came from its text alone (or buffer version for footnotes)"
-keep_plain!(kept::Vector{Union{Nothing,PlainLine}}, b::Buffer, i::Int, line::Line, flow::Flow, tall::px) = begin
+"Keep line `i` as it was laid out in this frame, for the next frame, when its layout came from its text alone (or footnote stamp for footnotes)"
+keep_plain!(e, kept::Vector{Union{Nothing,PlainLine}}, b::Buffer, i::Int, line::Line, flow::Flow, tall::px) = begin
   text = b.lines[i]
   # A picture, what inline code made, and comments come from more than the line's text;
-  # a footnote's number only changes when the buffer version changes
+  # a footnote's number only changes when the footnote numbering changes
   plain = line.kind in PLAIN_KINDS && !occursin("![", text) && !occursin(INLINE, text) && !occursin("%%", text) &&
           raw_part(b, i) === nothing
   if plain
-    ver = (!flow.raw && occursin("[^", text)) ? b.version : 0
+    ver = (!flow.raw && occursin("[^", text)) ? notes_stamp(e) : 0
     kept[i] = PlainLine(text, line, flow.raw, flow, tall, ver)
   else
     kept[i] = nothing
@@ -215,6 +215,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   top::px = 0px
   i::Int = 1
   n::Int = length(b.lines)
+  sizehint!(items, n)
   # The lines of a block that went down a level from the window it filled show by themselves, and so do
   # the lines of a part of this page that another page shows
   span = hosted(e) === nothing ? alone_lines(e) : shown_span(e)
@@ -223,14 +224,33 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   sent = span === nothing ? sent_email(e) : nothing
   sent === nothing || (lines = sent_lines(e); sent = lines === nothing ? nothing : (sent, lines))
   parts = 0   # how many lines that show a part of another page
+  grids = 0   # how many Markdown tables have been laid out on this page
   seen = Dict{String,Int}()   # and how many blocks in each of the languages of `BLOCKS`
   email_file = Eml.isemail(b.path)
   # The lines of plain text as the frame before laid them out: see `PlainLine`. Lines inside a column
   # (or a folded `columns` block) bypass `kept`, while all other lines on a page with columns still use it.
-  kept = sent === nothing && !email_file ?
-    get!(() -> Union{Nothing,PlainLine}[], e.flows, (:plain, b.path))::Vector{Union{Nothing,PlainLine}} : nothing
-  # A page that has more lines than it had has nothing kept for the new ones
-  kept === nothing || length(kept) == length(b.lines) || (had = length(kept); resize!(kept, length(b.lines)); fill!(view(kept, had+1:length(kept)), nothing))
+  cache = sent === nothing && !email_file ?
+    get!(PlainCache, e.flows, (:plain, b.path))::PlainCache : nothing
+  kept = if cache === nothing
+    nothing
+  else
+    kvec = cache.kept
+    if length(kvec) != length(b.lines)
+      m, nlines = length(cache.lines), length(b.lines)
+      head, tail = m == length(kvec) ? unchanged(b.lines, cache.lines) : (0, 0)
+      next_kept = Vector{Union{Nothing,PlainLine}}(nothing, nlines)
+      head > 0 && copyto!(next_kept, 1, kvec, 1, head)
+      tail > 0 && copyto!(next_kept, nlines - tail + 1, kvec, m - tail + 1, tail)
+      cache.kept = kvec = next_kept
+      cache.lines = copy(b.lines)
+      cache.version = b.version
+    elseif isempty(cache.lines) && !isempty(b.lines)
+      cache.lines = copy(b.lines)
+      cache.version = b.version
+    end
+    kvec
+  end
+  nstamp::Int = -1
   # The last line, while it leaves room at its end for a button, is laid out afresh and not kept: see `end_room`
   room_at_end = end_room(e) > 0px
   # While a part that may be wider than the text is made: its first line, and the width and the layouts of the
@@ -250,8 +270,8 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     columns === nothing || (top = column_turn!(columns, e, items, i, top))
     if kept !== nothing && !in_col_or_fold(columns, i) && i > code_until && !(room_at_end && i == length(b.lines))
       was = kept[i]
-      if was !== nothing && (was.ver == 0 || was.ver == b.version) &&
-         pointer(was.text) == pointer(b.lines[i]) && was.line === ks[i] && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
+      if was !== nothing && (was.ver == 0 || ((nstamp < 0 && (nstamp = notes_stamp(e)); was.ver == nstamp))) &&
+         pointer(was.text) == pointer(b.lines[i]) && (was.line === ks[i] || was.line == ks[i]) && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
          runs[i][1] == 0
         push!(items, Item(i, i, top, was.tall, was.flow))
         top += was.tall
@@ -267,7 +287,8 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     # A wide part like a picture, a diagram or a model, as `widened` finds it, is made with the room at the
     # sides of the text, as a table is. A part in a column keeps to the column. A sheet lays itself out in that room.
-    spare = room > e.width && (ks[i].kind == Kind.fence || ks[i].kind == Kind.paragraph) && (columns === nothing || columns.now === nothing) && widened(b, i) ? room : e.width
+    can_widen = ks[i].kind == Kind.fence ? widened(b, i) : ks[i].kind == Kind.paragraph && wide_above(b.lines, i)
+    spare = room > e.width && can_widen && (columns === nothing || columns.now === nothing) ? room : e.width
     if spare > e.width && !(ks[i].kind == Kind.fence && haskey(BLOCKS, ks[i].lang) && in_latest(block_widens_itself, BLOCKS[ks[i].lang]))
       wide = (i, e.width, e.flows)
       e.width, e.flows = room, get!(() -> Dict{Any,Any}(), e.flows, (:wide, room))
@@ -409,7 +430,8 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     # A kind of folder can show a table its own way, unless the caret is in the table: see `table_view`. A page
     # that you can't change has a caret on its first line, which doesn't count.
-    if j > i && isdivider(b.lines[i+1]) && (caretless(b) || block_selection(b) !== nothing || !(i <= b.caret[1] <= j))
+    divider = j > i && isdivider(b.lines[i+1])
+    if divider && (caretless(b) || block_selection(b) !== nothing || !(i <= b.caret[1] <= j))
       content = table_item(e, i, j)
       if content !== nothing
         push!(items, Item(i, j, top, content.tall, content))
@@ -426,9 +448,10 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
       code_until = widen_code!(e, i, room)
     end
     # A table needs its line of dashes. It shows as plain lines while the caret is on that line.
-    if j > i && isdivider(b.lines[i+1]) && !israw(b, i + 1)
+    if divider && !israw(b, i + 1)
+      grids += 1
       # A table is as wide as the page's text, unless a line `%%wide%%` above it lets it be wider. A table in a column keeps to the column.
-      content = grid(e, i, j, (columns === nothing || columns.now === nothing) && widened(b, i) ? room : e.width)
+      content = grid(e, i, j, (columns === nothing || columns.now === nothing) && wide_above(b.lines, i) ? room : e.width; nth=grids)
       push!(items, Item(i, j, top, tall(content), content))
       top += tall(content)
       i = j + 1
@@ -436,7 +459,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
       content = flow(e, i)::Flow
       high = tall(content)
       push!(items, Item(i, i, top, high, content))
-      kept === nothing || (room_at_end && i == length(b.lines)) || ((i <= code_until || in_col_or_fold(columns, i)) ? (kept[i] = nothing) : keep_plain!(kept, b, i, ks[i], content, high))
+      kept === nothing || (room_at_end && i == length(b.lines)) || ((i <= code_until || in_col_or_fold(columns, i)) ? (kept[i] = nothing) : keep_plain!(e, kept, b, i, ks[i], content, high))
       top += high
       i += 1
     end

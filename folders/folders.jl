@@ -629,7 +629,8 @@ read_all!(t::Times) = begin
       false
     end
     done && return
-    for (f, r) in collect(open)
+    done_keys = String[]
+    for (f, r) in open
       t.closed && (lock(() -> (t.reading = false), t.lock); return)
       # A change that macOS told of can make its time known first. The reading goes on to the end for its size.
       isempty(r.stack) || read_one!(t, r)
@@ -640,8 +641,11 @@ read_all!(t::Times) = begin
           push!(t.known, f)
           push!(t.sized, f)
         end
-        delete!(open, f)
+        push!(done_keys, f)
       end
+    end
+    for f in done_keys
+      delete!(open, f)
     end
     # The thread is the one that runs a page's code too, so that waits no more than a step
     yield()

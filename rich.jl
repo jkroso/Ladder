@@ -235,14 +235,14 @@ where that text starts.
 richspans(b::Buffer, i::Int) = begin
   text, line = b.lines[i], kinds(b)[i]
   if line.kind in TEXT_KINDS
-    note = line.kind == Kind.paragraph ? match(NOTE, text) : nothing
+    note = line.kind == Kind.paragraph && startswith(text, "[^") ? match(NOTE, text) : nothing
     start = note === nothing ? line.prefix : length(note.match)
-    return (start, spans(rest(text, start), start))
+    return (start, spans(col_slice(text, start, length(text)), start))
   end
   out = Span[]
   line.kind == Kind.table && table(b, i) !== nothing || return (0, out)
   for c in tablecells(text)
-    append!(out, spans(rest(head(text, c.hi), c.lo), c.lo))
+    append!(out, spans(col_slice(text, c.lo, c.hi), c.lo))
   end
   (0, out)
 end
@@ -631,20 +631,22 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i))::Flow = begin
   # its pictures show: one that's on its way from the web, or whose file isn't there yet, shows when it can.
   if !is_raw && occursin("![", text) && line.kind in TEXT_KINDS
     slot = (text, line, open, :pictures, e.buf.path)
+    nstamp = occursin("[^", text) ? notes_stamp(e) : 0
     hit = get(e.flows, slot, nothing)
-    hit isa Tuple && hit[1] == e.buf.version && return hit[2]::Flow
+    hit isa Tuple && hit[1] == nstamp && return hit[2]::Flow
     f = laid(e, text, line, is_raw, i; open)
-    shows_pictures((s for vl in f.lines for s in vl.segs), pictures_in(text, line.prefix, length(text))) && (e.flows[slot] = (e.buf.version, f))
+    shows_pictures((s for vl in f.lines for s in vl.segs), pictures_in(text, line.prefix, length(text))) && (e.flows[slot] = (nstamp, f))
     return f
   end
   # A footnote's number comes from the rest of the document, which `notes` reads once for each
-  # version of it. Store version in the value so typing doesn't leak per-version keys into `e.flows`.
+  # version of it. Validate against `notes_stamp` so edits that don't change footnote numbering hit cache.
   if !is_raw && occursin("[^", text)
     slot = (text, line, is_raw, open, :notes, e.buf.path)
+    nstamp = notes_stamp(e)
     hit = get(e.flows, slot, nothing)
-    hit isa Tuple && hit[1] == e.buf.version && return hit[2]::Flow
+    hit isa Tuple && hit[1] == nstamp && return hit[2]::Flow
     f = laid(e, text, line, is_raw, i; open)
-    e.flows[slot] = (e.buf.version, f)
+    e.flows[slot] = (nstamp, f)
     return f
   end
   # On another day than today, the box of a to-do item shows the tick of that day, so the line is kept with it
@@ -826,20 +828,22 @@ cellpieces(e, i::Int, text::String, lo::Int, hi::Int, base::Face, raw::Bool; ope
   out = Piece[]
   # A picture, like ![plan](plan.png), shows as the picture, unless its markup shows. The text round it reads as spans.
   at = lo
-  for p in (raw ? () : pictures_in(text, lo, hi))
-    open !== nothing && any(r -> r[1] < p.to && p.from < r[2], open) && continue
-    shot = picture_piece(e, i, p, base, most)
-    shot === nothing && continue
-    cellspans!(out, e, i, text, at, p.from, base, raw, open)
-    push!(out, shot)
-    at = p.to
+  if !raw && occursin("![", text)
+    for p in pictures_in(text, lo, hi)
+      open !== nothing && any(r -> r[1] < p.to && p.from < r[2], open) && continue
+      shot = picture_piece(e, i, p, base, most)
+      shot === nothing && continue
+      cellspans!(out, e, i, text, at, p.from, base, raw, open)
+      push!(out, shot)
+      at = p.to
+    end
   end
   cellspans!(out, e, i, text, at, hi, base, raw, open)
 end
 
 "Add to `out` the pieces of columns `lo` to `hi` of `text`, line `i`, as `cellpieces` makes them"
 cellspans!(out, e, i::Int, text::String, lo::Int, hi::Int, base::Face, raw::Bool, open) = begin
-  for s in spans(rest(head(text, hi), lo), lo)
+  for s in spans(col_slice(text, lo, hi), lo)
     shown = raw || markup_shows(open, s.col, s.col + length(s.text))
     (s.markup || s.comment) && !shown && continue
     s.math && !shown && Maths.available() ? push!(out, equation(e, s, base)) :
@@ -893,6 +897,16 @@ share_widths(natural, least, space) =
   sum(least) >= space ? least .* (num(space) / num(sum(least))) :
   least .+ (natural .- least) .* (num(space - sum(least)) / num(sum(natural .- least)))
 
+"True when `cached` holds the exact same line strings as `lines[from:to]`"
+same_slice_lines(cached::Vector{String}, lines::Vector{String}, from::Int, to::Int) = begin
+  len = to - from + 1
+  length(cached) == len || return false
+  @inbounds for k in 1:len
+    pointer(cached[k]) == pointer(lines[from + k - 1]) || return false
+  end
+  true
+end
+
 """
 Lay out the table in lines `from` to `to` of the document. A table whose
 columns don't fit across the page's text is wider than the text, up to `room`
@@ -900,7 +914,7 @@ across, and sticks out as far at each side of the text. The page gives a table
 more room than its text only when a line `%%wide%%` is just above it: see
 `widened`.
 """
-grid(e, from::Int, to::Int, room=e.width) = begin
+grid(e, from::Int, to::Int, room=e.width; nth::Int=0) = begin
   b = e.buf
   caret = from <= b.caret[1] <= to ? b.caret : nothing
   # As plain text, the run that the caret is in shows its markup, inside the caret's cell
@@ -920,7 +934,7 @@ grid(e, from::Int, to::Int, room=e.width) = begin
       active = caret !== nothing && caret[1] == i && within(cell, caret[2])
       ps = cellpieces(e, i, b.lines[i], cell.lo, active ? max(cell.hi, caret[2]) : cell.hi,
                       r == 1 ? emboldened(base) : base, false; open=active ? open : nothing, most)
-      shows_pictures(ps, pictures_in(b.lines[i], cell.lo, cell.hi)) || (short[] = true)
+      occursin("![", b.lines[i]) && !shows_pictures(ps, pictures_in(b.lines[i], cell.lo, cell.hi)) && (short[] = true)
       ps
     end
     parts = [[cell_made(r, c) for c in 1:ncols] for r in eachindex(rows)]
@@ -945,16 +959,35 @@ grid(e, from::Int, to::Int, room=e.width) = begin
     # Its left edge is as far left of the text's as its right edge is right of the text's
     across > e.width ? Grid(g.rows, g.widths, g.heights, g.cells, g.flows, g.head, (e.width - across) / 2, g.values) : g
   end
-  has_inline = any(text -> occursin(INLINE, text), @view b.lines[from:to])
+  has_inline = false
+  has_pic = false
+  has_note = false
+  @inbounds for k in from:to
+    t = b.lines[k]
+    has_inline || (has_inline = occursin(INLINE, t))
+    has_pic || (has_pic = occursin("![", t))
+    has_note || (has_note = occursin("[^", t))
+  end
   pv = scrub_preview(e)
   pv !== nothing && from <= pv.line <= to && return build()
-  slot = (:grid, from, room)
-  key = (objectid(b), b.version, to, caret, b.plain, open, has_inline ? sums_run[] : 0)
+  slot = nth > 0 ? (:grid, b.path, room, nth) : (:grid, from, room)
+  rel_caret = caret === nothing ? nothing : (caret[1] - from, caret[2])
+  key = (objectid(b), e.width, rel_caret, b.plain, open, has_inline ? sums_run[] : 0, has_note ? notes_stamp(e) : 0)
   hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == key && return hit[2]::Grid
+  if hit isa Tuple && length(hit) == 4 && hit[3] == key && same_slice_lines(hit[1]::Vector{String}, b.lines, from, to)
+    old_from = hit[2]::Int
+    g = hit[4]::Grid
+    old_from == from && return g
+    if !has_inline && !has_pic
+      df = from - old_from
+      g2 = Grid(g.rows .+ df, g.widths, g.heights, g.cells, g.flows, g.head, g.left, g.values, g.col_x, g.row_y)
+      e.flows[slot] = (hit[1], from, key, g2)
+      return g2
+    end
+  end
   g = build()
   if !short[] && (!has_inline || !any(row -> any(f -> any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines), row), g.flows))
-    e.flows[slot] = (key, g)
+    e.flows[slot] = (b.lines[from:to], from, key, g)
   end
   g
 end

@@ -77,6 +77,11 @@ mark(l, icon; size=13px) =
 
 describe(l::FileLabel) = begin
   e = editor(l)
+  st = state_of(e, SidebarTree)
+  if !isempty(st.visible_range) && l.path != e.buf.path && renaming(e, :sidebar) != l.path && !(l.parent isa Tree.TreeItem && Tree.hovered(l.parent))
+    idx = get(st.row_index, l.path, 0)
+    idx > 0 && !(idx in st.visible_range) && return Box(width(grow=grow), height(grow=grow))
+  end
   o = object(e, l.path)
   folder = o isa AbstractDirectory
   changed = haskey(e.buffers, l.path) && dirty(e.buffers[l.path])
@@ -263,11 +268,14 @@ end
 "What a window keeps of the tree in its sidebar, between frames"
 @def mutable struct SidebarTree
   at::Union{Nothing,Tree.TreeItem} = nothing   # the item that the tree marked in the last frame, or nothing
+  row_index::Dict{String,Int} = Dict{String,Int}()
+  visible_range::UnitRange{Int} = 1:0
 end
 
 "Make the sidebar's tree list the folder's files and folders"
 fill_tree!(e, tree) = begin
   tree.guides = SIDEBAR_GUIDES
+  st = state_of(e, SidebarTree)
   # A file that had its headings under it, in a window from before they went to the outline, is listed again
   same = true
   idx = 0
@@ -284,31 +292,51 @@ fill_tree!(e, tree) = begin
     kept = Dict(item.firstchild.path => item for item in tree.children if !(item isa Tree.ItemGroup))
     foreach(detach!, collect(tree.children))
     foreach(p -> add_child!(tree, get(() -> Tree.Item(FileLabel(path=p)), kept, p)), listed)
+    empty!(st.row_index)
+    for (k, p) in enumerate(listed)
+      st.row_index[p] = k
+    end
+  elseif length(st.row_index) != n_listed
+    empty!(st.row_index)
+    for (k, p) in enumerate(listed)
+      st.row_index[p] = k
+    end
+  end
+  if n_listed > 40 && get(e.nodes, :files_in, nothing) === nothing
+    view_h = e.files_scroll.viewport > 0px ? e.files_scroll.viewport : window_size(e)[2]
+    row_h = num(Tree.ROW_HEIGHT)
+    lo = clamp(floor(Int, num(e.files_scroll.offset) / row_h) - 2, 1, n_listed)
+    hi = clamp(ceil(Int, (num(e.files_scroll.offset) + num(view_h)) / row_h) + 3, lo, n_listed)
+    st.visible_range = lo:hi
+  else
+    st.visible_range = 1:0
   end
   ended_rename!(e)
   w = window_of(e)
-  shown = items(tree)
   if w === nothing || w.focus !== tree
     # While the text has the keyboard, the tree marks the file that shows
     tree.focused = here(e, tree)
-  elseif !any(item -> item === tree.focused, shown)
-    tree.focused = something(here(e, tree), get(shown, 1, nothing), Some(nothing))
-  elseif tree.focused !== state_of(e, SidebarTree).at
-    # An arrow key moved to another item. Keep it in sight, in the scroll that holds the list.
-    held = get(e.nodes, :files_in, nothing)
-    s, first, gap = held === nothing ? (e.files_scroll, tree, 0px) : (held.scroll, held.first, held.gap)
-    r, at = rect(tree.focused), rect(first)
-    if r === nothing || at === nothing
-      high = Tree.ROW_HEIGHT   # the height of a row while the theme's text has its usual size, as the sidebar's has
-      row = findfirst(item -> item === tree.focused, shown)
-      scroll_into_view!(s, high * (row - 1), high * row)
-    else
-      # How far down the scroll's content the row is: the first node in the content is `gap` from its top
-      top = r.top - at.top + gap
-      scroll_into_view!(s, top, top + r.height)
+  else
+    shown = items(tree)
+    if !any(item -> item === tree.focused, shown)
+      tree.focused = something(here(e, tree), get(shown, 1, nothing), Some(nothing))
+    elseif tree.focused !== st.at
+      # An arrow key moved to another item. Keep it in sight, in the scroll that holds the list.
+      held = get(e.nodes, :files_in, nothing)
+      s, first, gap = held === nothing ? (e.files_scroll, tree, 0px) : (held.scroll, held.first, held.gap)
+      r, at = rect(tree.focused), rect(first)
+      if r === nothing || at === nothing
+        high = Tree.ROW_HEIGHT   # the height of a row while the theme's text has its usual size, as the sidebar's has
+        row = findfirst(item -> item === tree.focused, shown)
+        scroll_into_view!(s, high * (row - 1), high * row)
+      else
+        # How far down the scroll's content the row is: the first node in the content is `gap` from its top
+        top = r.top - at.top + gap
+        scroll_into_view!(s, top, top + r.height)
+      end
     end
   end
-  state_of(e, SidebarTree).at = tree.focused
+  st.at = tree.focused
   tree
 end
 

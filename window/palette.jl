@@ -285,6 +285,7 @@ Wanted(names, types, optional) = Wanted(names, types, optional, false)
   inner::Vector{Any} = Any[]                             # what ⌥↑ made a chip bigger from, the last last, for ⌥↓ to go back to
   before::Any = nothing                                  # how the window looked before it showed a row of the list, for Esc to put back: see `preview!`
   pointed::Bool = false                                  # true once the mouse chose a row of the chip's list, for Return and Tab to take: see `palette_say!`
+  rows_cache::Any = nothing                              # cached command-mode rows keyed by (q, listed, focus, of, path, folder)
 end
 "What takes a click outside the palette"
 @def mutable struct PaletteCatch <: SemanticUI end
@@ -744,8 +745,17 @@ end
 
 # --- the lists ---
 
+const PALETTE_NAME_CACHE = Dict{Symbol,String}()
+const COMMAND_WORDS_CACHE = Dict{Tuple{Symbol,String},NTuple{3,String}}()
+
 "A command's name as the palette shows it: `:select_all` reads Select All"
-palette_name(name::Symbol) = join(uppercasefirst.(split(String(name), '_', keepempty=false)), ' ')
+palette_name(name::Symbol) = get!(PALETTE_NAME_CACHE, name) do
+  join(uppercasefirst.(split(String(name), '_', keepempty=false)), ' ')
+end
+
+command_words(c::Command) = get!(COMMAND_WORDS_CACHE, (c.name, c.title)) do
+  (lowercase(String(c.name)), lowercase(palette_name(c.name)), lowercase(c.title))
+end
 
 """
 How well `text` fits the letters `q`, both in small letters. 0 is not at all.
@@ -774,8 +784,9 @@ words that fit as well, so that "go to" finds Go To before a command whose
 words start with "Go to".
 """
 command_fit(c::Command, q::AbstractString) = begin
-  name = max(palette_fit(lowercase(String(c.name)), q), palette_fit(lowercase(palette_name(c.name)), q))
-  max(name == 0 ? 0 : name + 10, palette_fit(lowercase(c.title), q))
+  raw_low, label_low, title_low = command_words(c)
+  name = max(palette_fit(raw_low, q), palette_fit(label_low, q))
+  max(name == 0 ? 0 : name + 10, palette_fit(title_low, q))
 end
 
 """
@@ -842,6 +853,11 @@ palette_rows(e, p::CommandPalette) = begin
   if p.command === nothing
     q = lowercase(String(strip(input(e).text)))
     of = keys_now(e).of
+    cache = p.rows_cache
+    if cache isa Tuple && cache[1] == q && cache[2] === p.listed && cache[3] === p.focus &&
+       cache[4] === of && cache[5] == e.buf.path && cache[6] == e.folder
+      return cache[7]::Vector{Any}
+    end
     rows = Any[(name=palette_name(c.name), note=c.title, on=palette_target(c, p.focus),
                 keys=(list = get(of, c.name, Shortcut[]); isempty(list) ? nothing : first(list)), value=c)
                for c in best_fits(c -> command_fit(c, q), p.listed, q)]
@@ -852,6 +868,7 @@ palette_rows(e, p::CommandPalette) = begin
       c = p.listed[findfirst(c -> c.name == :navigate, p.listed)]
       pushfirst!(rows, (name=palette_name(c.name), note="Go to " * place_label(to), on="", keys=nothing, value=c))
     end
+    p.rows_cache = (q, p.listed, p.focus, of, e.buf.path, e.folder, rows)
     return rows
   end
   chips = palette_chips(p)
@@ -1813,7 +1830,22 @@ describe(p::CommandPalette) = begin
     card = if isempty(list.words)
       p.scroll.height = height(px(list.tall))
       p.shown == p.pick || (p.shown = p.pick; scroll_into_view!(p.scroll, px(list.row * (p.pick - 1)), px(list.row * p.pick)))
-      reuse!(p.scroll, Column(width(grow=grow), Alignment.Start, [node!(() -> PaletteRow(k=k), e, (:palette_row, k)) for k in eachindex(p.rows)]...))
+      n_rows = length(p.rows)
+      if n_rows > 20
+        off = num(p.scroll.offset)
+        lo = clamp(floor(Int, off / list.row) - 1, 1, n_rows)
+        hi = clamp(ceil(Int, (off + list.tall) / list.row) + 2, lo, n_rows)
+        row_nodes = Any[]
+        sizehint!(row_nodes, (hi - lo + 1) + (lo > 1) + (hi < n_rows))
+        lo > 1 && push!(row_nodes, Box(width(grow=grow), height(px(list.row * (lo - 1)))))
+        for k in lo:hi
+          push!(row_nodes, node!(() -> PaletteRow(k=k), e, (:palette_row, k)))
+        end
+        hi < n_rows && push!(row_nodes, Box(width(grow=grow), height(px(list.row * (n_rows - hi)))))
+        reuse!(p.scroll, Column(width(grow=grow), Alignment.Start, row_nodes...))
+      else
+        reuse!(p.scroll, Column(width(grow=grow), Alignment.Start, [node!(() -> PaletteRow(k=k), e, (:palette_row, k)) for k in eachindex(p.rows)]...))
+      end
     else
       Row(width(grow=grow), height(px(list.row)), padding(14px, 0px), Box(omni_label(list.words, 14, c.ink, weight=OMNI_NAME)))
     end
