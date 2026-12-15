@@ -57,6 +57,8 @@ A line can point to a footnote[^note]. The footnote is a line of its own, anywhe
 
 A line that holds only a picture, like `![plan](plan.png)`, shows the picture. Drop a picture on the page from the Finder to add one. Any other file that you drop goes in as a path that you can click. ⌘V does the same with files that you copied in the Finder: a picture, a video, a sound, a PDF or any other file. It also pastes a picture that you copied as itself, like a screenshot. Ladder keeps the picture as a file in a hidden folder called `.media`, beside the page.
 
+A picture can also be in a line of text, like `The footings ![Footings](photos/1 footings.png) went in first.`, or in a list item or a table's cell. It shows in the line at its own size, or as wide as the page's text when it's bigger, and the words go on beside it. A picture that's the text of a link, like a README's `[![build](badge.svg)](https://github.com/jkroso/UI.jl)`, goes where the link goes when you click it. Double-click a picture to open its file. To change its Markdown, put the caret in the line and press ⌘E.
+
 A line that holds only a video file shows a player for it, like `![The kitchen](walk.mov)`. To play only part of the video, add the seconds where the part starts and stops to the end of the file's name. `![The kitchen](walk.mov#t=61,86)` starts at 1:01 and stops at 1:26. Leave out the second number to play on to the end. To read what was said in the video, move the mouse over it, and click the button under the one that makes it fill the window. The first time, macOS writes down what's said in the file. A line that plays part of a file shows what was said in that part. A button in the drop-down copies the words.
 
 To play a video or a sound faster or slower, move the mouse over its player, and click the small 1× circle on the player's bottom edge. The circle also shows while the file plays. Each click goes to the next speed: 1½×, 2×, ½×, then 1× again. Once you've clicked a player, < and > change the speed by a quarter at a time, the space bar plays and stops, and ← and → go back and on by 5 seconds.
@@ -142,6 +144,12 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 | ⌘+ and ⌘- | Make the text bigger and smaller. ⌘0 puts it back to the size it started at. |
 
 Click a cell and type. Tab goes to the next cell and Return goes down a row. Both add a row when they reach the end of the table.
+
+A cell can hold a picture, written as a picture is anywhere else, like `![Footings](photos/1 footings.png)`. The picture shows in the cell at its own size, or as wide as its column when it's bigger. Two pictures side by side make a good before and after.
+
+| Footings | Frame |
+|----------|-------|
+| ![Footings](photos/1 footings.png) | ![Frame](photos/2 frame.png) |
 
 A table is as wide as the page. When a table has too many words for that width, hold the mouse over it, and a button shows beside its top right corner. Click the button, and the table gets wider than the page, into the room at each side of it, as far as the window has room. Make the window wider, and the table gets as much of the new room as its columns need. Ladder writes a line `%%wide%%` just above the table, which doesn't show in the page. Click the button again to make the table as wide as the page.
 

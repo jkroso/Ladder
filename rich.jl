@@ -26,7 +26,7 @@ export spread, sheet, spare_flows!, maths_line, has_maths, column_fold, column_a
        raw_part, marked_runs, closes_run, runs_at, richspans, unseen, wholes, first_stop, solid, free, part,
        comment_only, comment_fold, picked, step_over, settle_rich, stand!, caret_back!, markpairs, cutmask, richcut,
        halves!, flow, laid, restyle!, table, tablerows, rowcells, within, cellat, nearest, settle,
-       settle_cells, row_edge, cellpieces, celltexts, tableline, aligns, align, share_widths, grid, TABLE_GAP,
+       settle_cells, row_edge, cellpieces, cellspans!, celltexts, tableline, aligns, align, share_widths, grid, TABLE_GAP,
        cell_origin, cellcol, gridcell, unbroken, spare, PICTURE_LINE, incode, end_room, WIDE_MARK, widened,
        wide_code_at, wide_code_flow
 
@@ -266,10 +266,22 @@ unseen(b::Buffer, i::Int) = begin
   out
 end
 
-"The parts of line `i` that each show as one thing in rich text: the name of a footnote, inline code that runs, and a formula"
-wholes(b::Buffer, i::Int) =
-  Tuple{Int,Int}[(s.col, s.col + length(s.text)) for s in richspans(b, i)[2]
-                 if !s.markup && (s.live || (s.math && Maths.available()) || startswith(s.link, '^')) && length(s.text) > 1]
+"The parts of line `i` that each show as one thing in rich text: the name of a footnote, inline code that runs, a formula, and a picture"
+wholes(b::Buffer, i::Int) = begin
+  out = Tuple{Int,Int}[(s.col, s.col + length(s.text)) for s in richspans(b, i)[2]
+                       if !s.markup && (s.live || (s.math && Maths.available()) || startswith(s.link, '^')) && length(s.text) > 1]
+  occursin("![", b.lines[i]) || return out
+  # A picture in a line of text or in a table's cell. A line that holds only a picture shows as a part of the page.
+  k = kinds(b)[i]
+  if k.kind == Kind.table && table(b, i) !== nothing
+    for c in tablecells(b.lines[i]), p in pictures_in(b.lines[i], c.lo, c.hi)
+      push!(out, (p.from, p.to))
+    end
+  elseif k.kind in TEXT_KINDS && !pictured(b, i)
+    foreach(p -> push!(out, (p.from, p.to)), pictures_in(b.lines[i], k.prefix, length(b.lines[i])))
+  end
+  out
+end
 
 "The first column of line `i` where the caret can stop in rich text: where the text of a heading or a list item starts"
 first_stop(b::Buffer, i::Int) = begin
@@ -611,6 +623,16 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i)) = begin
     return f
   end
   spare_flows!(e)
+  # A picture's path starts at the page's folder, so a line with a picture is kept for the page's path. It's kept only once
+  # its pictures show: one that's on its way from the web, or whose file isn't there yet, shows when it can.
+  if !raw && occursin("![", text) && line.kind in TEXT_KINDS
+    slot = (text, line, open, :pictures, e.buf.path)
+    hit = get(e.flows, slot, nothing)
+    hit isa Tuple && hit[1] == e.buf.version && return hit[2]::Flow
+    f = build()
+    shows_pictures((s for vl in f.lines for s in vl.segs), pictures_in(text, line.prefix, length(text))) && (e.flows[slot] = (e.buf.version, f))
+    return f
+  end
   # A footnote's number comes from the rest of the document, which `notes` reads once for each
   # version of it. Store version in the value so typing doesn't leak per-version keys into `e.flows`.
   if !raw && occursin("[^", text)
@@ -653,6 +675,9 @@ laid(e, text, line::Line, raw::Bool, i::Int, wide=e.width; open=nothing, tail=0p
   left = code ? BLOCK_X : k == Kind.blockquote ? QUOTE_X : 0px
   # Lines that a list item wraps onto start under its text, not under its bullet
   hang = k in (Kind.bullet, Kind.ordered, Kind.todo) ? sum(p -> measure(p.face, p.text), ps[1:min(end, line.level > 0 ? 2 : 1)], init=0px) : left
+  # A picture that's wider than the room for the line's text is made again, as wide as that room
+  room = wide - max(left, hang)
+  occursin("![", text) && any(p -> p.node !== nothing && p.node.w > room, ps) && (ps = spare(pieces(e, text, line, raw, i; open, most=room)))
   above = k == Kind.heading ? lh * 0.3 : 0px
   below = k == Kind.heading ? lh * 0.12 : 0px
   f = wrap(ps, wide; lh, size=base.size, left, hang, above, below, kind=k, raw, tail)
@@ -774,8 +799,23 @@ The runs of text in a cell that shows columns `lo` to `hi` of `text`. With
 `raw`, the markup shows. With `open`, only the runs in those columns show it:
 see `raw_part`.
 """
-cellpieces(e, i::Int, text::String, lo::Int, hi::Int, base::Face, raw::Bool; open=nothing) = begin
+cellpieces(e, i::Int, text::String, lo::Int, hi::Int, base::Face, raw::Bool; open=nothing, most=e.width) = begin
   out = Piece[]
+  # A picture, like ![plan](plan.png), shows as the picture, unless its markup shows. The text round it reads as spans.
+  at = lo
+  for p in (raw ? () : pictures_in(text, lo, hi))
+    open !== nothing && any(r -> r[1] < p.to && p.from < r[2], open) && continue
+    shot = picture_piece(e, i, p, base, most)
+    shot === nothing && continue
+    cellspans!(out, e, i, text, at, p.from, base, raw, open)
+    push!(out, shot)
+    at = p.to
+  end
+  cellspans!(out, e, i, text, at, hi, base, raw, open)
+end
+
+"Add to `out` the pieces of columns `lo` to `hi` of `text`, line `i`, as `cellpieces` makes them"
+cellspans!(out, e, i::Int, text::String, lo::Int, hi::Int, base::Face, raw::Bool, open) = begin
   for s in spans(rest(head(text, hi), lo), lo)
     shown = raw || markup_shows(open, s.col, s.col + length(s.text))
     (s.markup || s.comment) && !shown && continue
@@ -842,22 +882,25 @@ grid(e, from::Int, to::Int, room=e.width) = begin
   caret = from <= b.caret[1] <= to ? b.caret : nothing
   # As plain text, the run that the caret is in shows its markup, inside the caret's cell
   open = caret === nothing ? nothing : raw_part(b, caret[1])
+  # True when a picture in a cell didn't show, as one that's on its way from the web doesn't. The table isn't kept then.
+  short = false
   build() = begin
     base = Face(body(e), size=body(e).size * 0.94)
     lh = base.size * 1.5
     rows = tablerows((from, to))
     cells = [tablecells(b.lines[i]) for i in rows]
     ncols = max(1, maximum(length, cells))
-    parts = map(enumerate(rows)) do (r, i)
-      map(1:ncols) do c
-        c <= length(cells[r]) || return Piece[]
-        cell = cells[r][c]
-        # The cell with the caret shows the spaces typed after its text, and as plain text the markup of the run that the caret is in
-        active = caret !== nothing && caret[1] == i && within(cell, caret[2])
-        cellpieces(e, i, b.lines[i], cell.lo, active ? max(cell.hi, caret[2]) : cell.hi,
-                   r == 1 ? emboldened(base) : base, false; open=active ? open : nothing)
-      end
+    cell_made(r, c, most=e.width) = begin
+      c <= length(cells[r]) || return Piece[]
+      i, cell = rows[r], cells[r][c]
+      # The cell with the caret shows the spaces typed after its text, and as plain text the markup of the run that the caret is in
+      active = caret !== nothing && caret[1] == i && within(cell, caret[2])
+      ps = cellpieces(e, i, b.lines[i], cell.lo, active ? max(cell.hi, caret[2]) : cell.hi,
+                      r == 1 ? emboldened(base) : base, false; open=active ? open : nothing, most)
+      shows_pictures(ps, pictures_in(b.lines[i], cell.lo, cell.hi)) || (short = true)
+      ps
     end
+    parts = [[cell_made(r, c) for c in 1:ncols] for r in eachindex(rows)]
     # Each column gets room in proportion to its longest cell, and never less than its longest word needs
     natural = [maximum(row -> sum(wide, row[c], init=0px), parts, init=0px) + 2CELL_X for c in 1:ncols]
     natural = [clamp(w, 60px, e.width * 0.75) for w in natural]
@@ -866,6 +909,11 @@ grid(e, from::Int, to::Int, room=e.width) = begin
     # A table whose columns don't fit across the page's text takes as much more room as they need, up to `room`
     across = clamp(sum(natural) + lines, e.width, max(room, e.width))
     widths = share_widths(natural, least, across - lines)
+    # A picture that's wider than its column is made again, as wide as the column
+    for r in eachindex(rows), c in 1:ncols
+      any(p -> p.node !== nothing && p.node.w > widths[c] - 2CELL_X, parts[r][c]) &&
+        occursin("![", b.lines[rows[r]]) && (parts[r][c] = cell_made(r, c, widths[c] - 2CELL_X))
+    end
     sides = aligns(b.lines[from+1])
     flows = [[align(wrap(row[c], widths[c] - CELL_X; lh, size=base.size, left=CELL_X), widths[c] - 2CELL_X, get(sides, c, :left))
               for c in 1:ncols] for row in parts]
@@ -882,7 +930,7 @@ grid(e, from::Int, to::Int, room=e.width) = begin
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == key && return hit[2]::Grid
   g = build()
-  if !has_inline || !any(row -> any(f -> any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines), row), g.flows)
+  if !short && (!has_inline || !any(row -> any(f -> any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines), row), g.flows))
     e.flows[slot] = ((objectid(b), b.version, to, caret, b.plain, open, has_inline ? sums_run[] : 0), g)
   end
   g

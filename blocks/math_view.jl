@@ -99,6 +99,8 @@ end
 "The formula of `m`, with where each of its characters goes"
 typeset(m::Equation) = Maths.formula(m.tex, num(m.size), m.display)
 
+clicks_through(::Equation) = true   # a click on a formula in a line of text puts the caret beside it
+
 "How far a formula in a line of text goes over and under the middle of the line. A row of the page puts the middle of each thing in it at the same height."
 half_height(m::Equation) = (f = typeset(m); px(max(Maths.height(f) - num(m.mid), Maths.depth(f) + num(m.mid))))
 

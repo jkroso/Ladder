@@ -249,8 +249,8 @@ press!(e, pos) = begin
   given === nothing || return go_to_giver!(e, given)
   it = e.layout[item_under(e, pos[1] - e.origin[1], pos[2] - e.origin[2])]
   made = only_held(e, Keys.opt) ? nothing : inline_at(e, pos)
-  # A click on a formula in a line of text puts the caret beside it, as a click on a word does
-  if made !== nothing && !(made.node isa Equation)
+  # A click on a formula or a picture in a line of text is a click on the text there, as a click on a word is
+  if made !== nothing && !clicks_through(made.node)
     # What inline code made takes its own clicks, as a live block does. A click with ⌥ held shows the code.
     e.popup = :none
     e.clicked = (time(), (it.first, 0), 0)

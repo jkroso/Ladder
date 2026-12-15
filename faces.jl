@@ -11,7 +11,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode Theme light describe inputs detach! skia_font installed_faces weight_of weight_name isitalic Icon
 @use "github.com/jkroso/UI.jl" handled cursor rect popup! popups show_tooltip! hide_tooltip! click_starts! click_ends! Bubble
-@use "./html" NOTE
+@use "./html" NOTE PICTURE LINK_END not_pictures
 @use "./markdown" Kind Line Span spans words isdone MATTER TOML_MATTER opens_callout
 @use "./markdown" COMMENT
 @use "./code/highlight" tokens
@@ -35,7 +35,8 @@ export note_mark, equation, ticked_then, evaluate, keep_value!, TEXT_SIZE, body,
        SumError, SUM_ERROR, sum_error, show_failure!, readable_failure, failure_card,
        converted_sum!, converted_sum, any_converted,
        SYMBOLS, symbols!, codeblock, code_size, CELL_LANG, geometry, SITE_FONT, NEWS_TYPE, NEWS_HEADINGS,
-       markup_shows, component_theme, SHEET_FILE, SHEET_FONT, SHEET_WEIGHT, capitals, capital
+       markup_shows, component_theme, SHEET_FILE, SHEET_FONT, SHEET_WEIGHT, capitals, capital,
+       picture_piece, pictures_in, shows_pictures, clicks_through
 
 # The kinds of block and of mark decide these, so this file only names them.
 
@@ -53,6 +54,20 @@ function evaluate end
 
 "Keep what the `n`th sum `code` of the page of the editor `e` came to, so that the sheets under it can use it"
 function keep_value! end
+
+"""
+The piece that stands for a picture on line `i` of the page, as `pictures_in`
+found it, in text drawn in a face. It's as wide as the picture, and no wider
+than `most`. Nothing when the picture can't show.
+"""
+function picture_piece end
+
+"""
+True when a click on `node`, which stands for some of a line's text, is a click
+on the page there, as a click on a word is: on a formula or a picture, which
+can be the text of a link. A node that inline code made takes its own clicks.
+"""
+clicks_through(node) = false
 
 # --- faces -----------------------------------------------------------------------------
 
@@ -279,7 +294,7 @@ shows_box(f) = f isa Flow && f.kind == Kind.todo && !f.raw && any(isbox, first(f
 The runs of text that line `text` is drawn as. With `raw`, the markup shows.
 With `open`, only the runs of the line in those columns show it: see `raw_part`.
 """
-pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing) = begin
+pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing, most=e.width) = begin
   base = face(e, line)
   out = Piece[]
   k = line.kind
@@ -385,7 +400,26 @@ pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing) = begin
     start = length(note.match)
     push!(out, piece(note_mark(e, note[1]) * ".  ", 0, Face(base, color=colours.accent), atomic=true, n=start, link="^" * note[1]))
   end
-  for s in spans(rest(text, start), start)
+  # A picture in the line, like ![plan](plan.png), shows as the picture, unless its markup shows. Line -1 isn't one of
+  # the page's lines, so its pictures aren't named from the page's folder, and they show as they're written.
+  at = start
+  for p in (raw || i <= 0 ? () : pictures_in(text, start, length(text)))
+    open !== nothing && any(r -> r[1] < p.to && p.from < r[2], open) && continue
+    shot = picture_piece(e, i, p, base, most)
+    shot === nothing && continue
+    textpieces!(out, e, text, at, p.from, base, i, written)
+    push!(out, shot)
+    at = p.to
+  end
+  textpieces!(out, e, text, at, length(text), base, i, written)
+end
+
+"""
+Add to `out` the pieces of columns `lo` to `hi` of `text`, line `i` of the
+page, as `pieces` makes them. `written` says which columns show their markup.
+"""
+textpieces!(out, e, text::String, lo::Int, hi::Int, base::Face, i::Int, written) = begin
+  for s in spans(rest(head(text, hi), lo), lo)
     shown = written(s.col, s.col + length(s.text))
     (s.markup || s.comment) && !shown && continue
     if startswith(s.link, '^') && !shown
@@ -403,6 +437,40 @@ pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing) = begin
   end
   out
 end
+
+"""
+Each picture in columns `lo` to `hi` of `text`, like ![plan](plan.png): the
+column that it starts at, the column after it ends, what its [ and ] hold,
+where the picture is, as it's written, and where it goes when it's the text of
+a link, like [![build](badge.svg)](https://ci.example.com), or "" when it isn't.
+"""
+pictures_in(text::AbstractString, lo::Int, hi::Int) = begin
+  part = rest(head(text, hi), lo)
+  out = @NamedTuple{from::Int, to::Int, alt::String, src::String, link::String}[]
+  occursin("![", part) || return out
+  plain = not_pictures(part, lo)
+  for m in eachmatch(PICTURE, part)
+    from = lo + length(part, 1, prevind(part, m.offset))
+    to = from + length(m.match)
+    # A picture's Markdown in inline code is code
+    any(r -> r[1] < to && from < r[2], plain) && continue
+    link = ""
+    # A picture that's the text of a link goes where the link goes
+    before = match(r"\[\s*$", SubString(part, 1, prevind(part, m.offset)))
+    after = match(LINK_END, SubString(part, m.offset + ncodeunits(m.match)))
+    if before !== nothing && after !== nothing
+      from -= length(before.match)
+      to += length(after.match)
+      link = String(after[1])
+    end
+    isempty(out) || from >= out[end].to || continue
+    push!(out, (from=from, to=to, alt=String(m[1]), src=String(m[2]), link=link))
+  end
+  out
+end
+
+"True when each picture of `pictures_in` that's in the pieces `ps` shows as the picture, and not as its Markdown"
+shows_pictures(ps, pictures) = all(p -> any(q -> q.node !== nothing && q.col == p.from, ps), pictures)
 
 # --- callouts ------------------------------------------------------------------------------
 #

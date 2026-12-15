@@ -66,6 +66,7 @@ end
 
 describe(p::Picture) = Box(width(grow=grow), Alignment.Start, fillable(p, (:picture, p.key), Image(p.key, fixed(p.w), height(p.h), radius(4px))))
 cursor(::Picture) = :arrow
+clicks_through(::Picture) = true   # a click on a picture in a line of text follows its link, or puts the caret beside it
 onpinch(p::Picture, ev::Pinch) = pinch_open(p, ev)
 onkey(p::Picture, ev::KeyPress{Keys.mouse_left}) = begin
   e, w = editor(p), ev.window
@@ -151,6 +152,31 @@ picture_item(e, i) = begin
   node.line, node.key, node.path, node.w, node.h = i, key, path, w, h
   own!(node!(Document, e, :document), node)
   Live(node, h + 2LIVE_GAP)
+end
+
+"""
+The piece that stands for the picture `p` on line `i`, in a line of text or in
+a cell of a table, as `pictures_in` found it, in text drawn in `base`. It
+shows at its own size, and no wider than `most`. Two clicks open its file, as
+they do for a picture on a line of its own, and a click on a picture that's
+the text of a link follows the link. Nothing while it's on its way from the
+web, or when it can't show: the line shows its Markdown then. A line that
+holds only a picture shows it as a part of the page: see `picture_item`.
+"""
+picture_piece(e, i::Int, p, base::Face, most) = begin
+  1 <= i <= length(e.buf.lines) && !pictured(e.buf, i) || return nothing
+  src = unescaped(p.src)
+  # A page from a web server names its pictures from its own address, and shows no file of the Mac
+  in_browser(e.buf.path) && (src = something(remote_src(e, p.src), ""); isempty(src) && return nothing)
+  path = startswith(src, r"https?://") ? fetched(e, src) : abspath(docdir(e), expanduser(src))
+  key = path === nothing ? nothing : picture_key(path)
+  key === nothing && return nothing
+  source = image_source(key)
+  w = max(1px, min(most, own_width(key)))
+  h = w * source.height / source.width
+  node = node!(Picture, e, (:inline_picture, i, p.from, p.src))
+  node.line, node.key, node.path, node.w, node.h = i, key, path, w, h
+  piece(p.alt, p.from, base, atomic=true, n=p.to - p.from, link=p.link, node=Inline(node, w, h))
 end
 
 # --- HTML in a page ------------------------------------------------------------------------

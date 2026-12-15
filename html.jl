@@ -27,6 +27,15 @@ escape(s::AbstractString) = replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&g
 # A picture's path can have spaces in it, like ../images/air transport.png, or be between < and >
 const PICTURE = r"!\[([^\]]*)\]\(\s*(?|<([^>\n]+)>|([^)\s\"<](?:[^)\"\n]*[^)\s\"])?))(?:\s+\"[^\"]*\")?\s*\)"
 const NOTE = r"^\[\^([^\]\s]+)\]:\s*"   # the start of the line that holds a footnote's text
+const LINK_END = r"^\s*\]\(\s*<?([^\s<>()]+)>?(?:\s+\"[^\"]*\")?\s*\)"   # what ends a link round a picture: ](https://ci.example.com)
+
+"""
+The columns of `text` where a picture's Markdown is only text: inline code, a
+formula and a comment. Each is the first column and the column after the last,
+counted from `offset`.
+"""
+not_pictures(text::AbstractString, offset::Int=0) =
+  [(s.col, s.col + length(s.text)) for s in spans(text, offset) if s.code || s.live || s.math || s.comment]
 
 "What turns Markdown into HTML needs to know of the document: its footnotes, and what its inline code made"
 struct Document
@@ -39,10 +48,21 @@ inline(d::Document, text::AbstractString) = begin
   out = IOBuffer()
   at = 1
   # A picture isn't one of the editor's spans, so the text between the pictures is read as spans
+  plain = not_pictures(text)
   for m in eachmatch(PICTURE, text)
-    styled!(out, d, SubString(text, at, prevind(text, m.offset)))
-    print(out, embed(m[2], m[1]))
-    at = m.offset + ncodeunits(m.match)
+    m.offset < at && continue
+    # A picture's Markdown in inline code is code
+    col = length(text, 1, prevind(text, m.offset))
+    any(r -> r[1] < col + length(m.match) && col < r[2], plain) && continue
+    before = SubString(text, at, prevind(text, m.offset))
+    # A picture that's the text of a link, like [![build](badge.svg)](https://ci.example.com), is a link
+    opens = match(r"\[\s*$", before)
+    closes = match(LINK_END, SubString(text, m.offset + ncodeunits(m.match)))
+    linked = opens !== nothing && closes !== nothing
+    styled!(out, d, linked ? SubString(before, 1, prevind(before, opens.offset)) : before)
+    picture = embed(m[2], m[1])
+    print(out, linked ? "<a href=\"" * escape(href(String(closes[1]))) * "\">" * picture * "</a>" : picture)
+    at = m.offset + ncodeunits(m.match) + (linked ? ncodeunits(closes.match) : 0)
   end
   styled!(out, d, SubString(text, at))
   String(take!(out))
@@ -422,4 +442,4 @@ inline_pictures(html::AbstractString, dir::AbstractString; most=typemax(Int)) =
     m[1] * "data:" * kind * ";base64," * base64encode(read(path)) * m[3]
   end)
 
-export html, footnotes, NOTE, inline_pictures
+export html, footnotes, NOTE, inline_pictures, not_pictures

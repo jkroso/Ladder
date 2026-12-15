@@ -151,3 +151,60 @@ end
   @test e.buf.caret[1] == g.rows[r2]
   @test e.scroll.offset == scrolled
 end
+
+# Pictures in a table's cells, like a table of a part before and after a change
+const roof = joinpath(K.pages_dir[], "photos", "3 roof.png")
+run(pipeline(`sips -z 200 300 $roof --out $(joinpath(dir, "before.png"))`, stdout=devnull, stderr=devnull))
+run(pipeline(`sips -z 200 300 $roof --out $(joinpath(dir, "after shot.png"))`, stdout=devnull, stderr=devnull))
+run(pipeline(`sips -z 600 1200 $roof --out $(joinpath(dir, "big.png"))`, stdout=devnull, stderr=devnull))
+
+"The pictures that a cell's flow shows"
+pictures(f) = [seg.node.node for vl in f.lines for seg in vl.segs if seg.node !== nothing && seg.node.node isa K.Picture]
+
+@testset "a picture in a table's cell shows as the picture" begin
+  e, w = window("""
+    | Before | After |
+    | --- | --- |
+    | ![before](before.png) | Now: ![after](<after shot.png>) |
+    """; name="pictures.md")
+  g = K.item(e, 1).content
+  @test g isa K.Grid
+  before, after = only(pictures(g.flows[2][1])), only(pictures(g.flows[2][2]))
+  @test before.path == joinpath(dir, "before.png") && after.path == joinpath(dir, "after shot.png")
+  # Each is at its own size, as it fits in its column
+  @test (before.w, before.h) == (300px, 200px) && (after.w, after.h) == (300px, 200px)
+  # Its Markdown doesn't show, and the words before it do
+  @test !any(t -> occursin("!", t) || occursin("before.png", t), words(g.flows[2][1]))
+  @test startswith(words(g.flows[2][2])[1], "Now:")
+  # The row is as tall as the pictures
+  @test g.heights[2] >= 200px
+  # In rich text, the caret steps over a picture as a whole, as it does over a formula
+  row = e.buf.lines[3]
+  from = findfirst("![before]", row)[1] - 1
+  @test (from, from + length("![before](before.png)")) in K.wholes(e.buf, 3)
+  drive(w).shot("table pictures")
+end
+
+@testset "a picture wider than its column is made as wide as the column" begin
+  e, w = window("""
+    | Part | Picture |
+    | --- | --- |
+    | Lid | ![lid](big.png) |
+    """; name="big.md")
+  g = K.item(e, 1).content
+  p = only(pictures(g.flows[2][2]))
+  @test p.w <= g.widths[2] - 2K.CELL_X && p.w < 1200px
+  @test isapprox(K.num(p.h), K.num(p.w) / 2, atol=0.5)
+  @test reach(g.flows[2][2]) <= g.widths[2] - K.CELL_X + 0.5px
+end
+
+@testset "a picture in a cell that can't show shows its Markdown" begin
+  e, w = window("""
+    | Before |
+    | --- |
+    | ![gone](missing.png) |
+    """; name="missing.md")
+  g = K.item(e, 1).content
+  @test isempty(pictures(g.flows[2][1]))
+  @test occursin("gone", join(words(g.flows[2][1])))
+end
