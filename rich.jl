@@ -192,8 +192,6 @@ a heading, or 0 when nothing that starts the line is hidden in rich text.
 """
 marked_runs(b::Buffer, i::Int) = begin
   start, ss = richspans(b, i)
-  line = kinds(b)[i]
-  lead = line.kind == Kind.paragraph && start == line.prefix ? 0 : start
   out = Tuple{Int,Int}[]
   opened = Int[]
   for (k, s) in enumerate(ss)
@@ -209,7 +207,7 @@ marked_runs(b::Buffer, i::Int) = begin
   end
   # Markup that's never closed is a run by itself
   foreach(k -> push!(out, (ss[k].col, ss[k].col + length(ss[k].text))), opened)
-  (lead, out)
+  (start, out)
 end
 
 "True when the markup `c` closes a run that the markup `o` opened, as `spans` reads them"
@@ -236,7 +234,8 @@ richspans(b::Buffer, i::Int) = begin
   text, line = b.lines[i], kinds(b)[i]
   if line.kind in TEXT_KINDS
     note = line.kind == Kind.paragraph && startswith(text, "[^") ? match(NOTE, text) : nothing
-    start = note === nothing ? line.prefix : length(note.match)
+    # Spaces that start a paragraph show as text, not hidden markup; only a footnote's prefix is hidden
+    start = note !== nothing ? length(note.match) : line.kind == Kind.paragraph ? 0 : line.prefix
     return (start, spans(col_slice(text, start, length(text)), start))
   end
   out = Span[]
@@ -256,7 +255,7 @@ one. The part that starts a line starts at -1, so that column 0 is inside it.
 unseen(b::Buffer, i::Int) = begin
   start, ss = richspans(b, i)
   out = Tuple{Int,Int}[]
-  kinds(b)[i].kind == Kind.paragraph && start == kinds(b)[i].prefix || start == 0 || push!(out, (-1, start))
+  start == 0 || push!(out, (-1, start))
   for s in ss
     # A comment, like %%note%%, takes no room either
     (s.markup || s.comment) || continue

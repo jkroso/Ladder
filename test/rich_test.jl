@@ -164,6 +164,50 @@ end
   @test e.buf.lines[1] == "Some  words"
 end
 
+@testset "spaces at the start of a paragraph can be deleted as rich text" begin
+  e, w = window(" shows\n\n   indented\n\n **bold**\n\n\ttabbed\n\n[^1]: note\n")
+  # ⌫ after a leading space deletes it instead of moving the caret over it
+  caret!(e, w, 1, 1)
+  key(w, Keys.backspace)
+  @test e.buf.lines[1] == "shows"
+  @test e.buf.caret == (1, 0)
+  # ⌦ before a leading space deletes it too
+  key(w, Keys.z, cmd)
+  @test e.buf.lines[1] == " shows"
+  caret!(e, w, 1, 0)
+  key(w, Keys.delete)
+  @test e.buf.lines[1] == "shows"
+  @test e.buf.caret == (1, 0)
+  # Selecting a leading space and typing replaces it
+  key(w, Keys.z, cmd)
+  select!(e, w, (1, 0), (1, 1))
+  type(e, w, "It ")
+  @test e.buf.lines[1] == "It shows"
+  # Several leading spaces delete in steps, and ⌘⌫ takes them with the line
+  caret!(e, w, 3, 3)
+  key(w, Keys.backspace)
+  @test e.buf.lines[3] == "  indented"
+  key(w, Keys.backspace)
+  @test e.buf.lines[3] == "indented"
+  key(w, Keys.z, cmd); key(w, Keys.z, cmd)
+  caret!(e, w, 3, length(e.buf.lines[3]))
+  key(w, Keys.backspace, cmd)
+  @test e.buf.lines[3] == ""
+  # A leading space before markup and a leading tab both delete
+  caret!(e, w, 5, 1)
+  key(w, Keys.backspace)
+  @test e.buf.lines[5] == "**bold**"
+  caret!(e, w, 7, 1)
+  key(w, Keys.backspace)
+  @test e.buf.lines[7] == "tabbed"
+  # A footnote's hidden prefix still hides and deletes at once with ⌫
+  @test K.first_stop(e.buf, 9) == 6
+  caret!(e, w, 9, 6)
+  key(w, Keys.backspace)
+  @test e.buf.lines[9] == "note"
+  @test e.buf.caret == (9, 0)
+end
+
 @testset "text that's deleted or typed over leaves the markup of what's left" begin
   e, w = window("Some **bold** words\n\n# Title\n\n- one\n- two\n")
   # From the middle of the bold word to the middle of the next
