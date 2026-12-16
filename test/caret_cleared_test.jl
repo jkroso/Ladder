@@ -405,3 +405,39 @@ K.focus(me)
   m.click((K.num(me.origin[1]) + 40, K.num(me.origin[2] + p.top + p.tall / 2)))
   @test me.buf.caret[1] == para && K.shown_pick(me) === nothing
 end
+
+# ⌫ takes away the block that's selected, as it takes away a part that ↓ put the
+# caret on. A part that takes a press but not the keyboard, like a button of a
+# map or a rendered picture, leaves the page with the keyboard: while you typed
+# to the agent, the agent's box kept it, and ⌫ went there. A part that took the
+# keyboard and doesn't use ⌫, like a model after a drag, lets the block go too.
+
+@testset "a press on a part of a block gives the page the keyboard, so ⌫ takes the block away" begin
+  K.agent_mode!(e); frames(4)
+  slot = rect(K.pane_slot(K.agent_pane(e)))
+  click((slot.left + 40px, slot.top + slot.height / 2))
+  @test K.typing_to_agent(e)
+  e.scroll.offset = 0px; frames(3)
+  button(:in)
+  @test map_picked() && w.focus === e
+  key(Keys.backspace)
+  @test line(WATTLE) === nothing && w.focus === e
+  # ⌘Z brings the block back
+  key(Keys.z, Keys.cmd)
+  @test line(WATTLE) !== nothing
+end
+
+@testset "⌫ takes away a model's block while the model has the keyboard" begin
+  me.scroll.offset = 0px; m.frames(3)
+  i = findfirst(==("```view"), me.buf.lines)
+  it = K.item(me, i)
+  y = K.num(me.origin[2] + it.top + it.tall / 2)
+  x = K.num(me.origin[1] + 200px)
+  m.press((x, y)); m.at((x + 60, y + 20)); m.release()
+  m.frames(3)
+  @test K.picked(me.buf) !== nothing && K.picked(me.buf)[1] == i && K.holds(it.content.node, mw.focus)
+  m.key(Keys.backspace)
+  @test !any(l -> occursin("knot.stl", l), me.buf.lines) && mw.focus === me
+  m.key(Keys.z, Keys.cmd)
+  @test findfirst(==("```view"), me.buf.lines) == i
+end

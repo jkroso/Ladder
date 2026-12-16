@@ -401,7 +401,8 @@ end
 A part of the page of `e` took a press of the mouse for itself, like a button of
 a map, a dropdown or a model that's dragged. The block that the part is in is
 selected: the caret goes onto it as a whole, as a click on the rest of the
-block puts it, and any selection goes. A key like ⌘ held makes no change to
+block puts it, and any selection goes. The page takes the keyboard, unless the
+part took it for itself. A key like ⌘ held makes no change to
 that, as the part used the press, not the page. Then ⌘Z of what the part
 changed leaves the page where it is: with the caret still far down the page,
 ⌘Z scrolled the page there. A part that put the caret somewhere itself keeps
@@ -426,7 +427,11 @@ ontaken(e::Editor, @nospecialize(target), ev::Union{KeyPress{Keys.mouse_left},Ke
   o !== nothing && shown_by_caret(e.buf, o.first) && return nothing
   k = findfirst(it -> it.content isa Live && holds(it.content.node, target), e.layout)
   state_of(e, TakenPart).node = k === nothing ? nothing : e.layout[k].content.node
-  (k !== nothing && pick_part!(e, e.layout[k])) || clear_caret!(e)
+  (k !== nothing && pick_part!(e, e.layout[k])) || return (clear_caret!(e); nothing)
+  # The page takes the keyboard, as a click on the rest of the block gives it, so ⌫ takes the block away. The box that
+  # you type to the agent in had kept it, and ⌫ went there. A part that took the keyboard itself, like a model on a drag, keeps it.
+  w = ev.window
+  w.focus === e || w.focus === input(e) || holds(e.layout[k].content.node, w.focus) || focus(e)
   nothing
 end
 

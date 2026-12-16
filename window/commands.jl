@@ -1420,6 +1420,11 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
       caretless_part = !tabstop(w.focus) && shown_picked(w.focus)
       focus(e)
       caretless_part && let_go!(e)
+    elseif command in (:erase_back, :erase_next) && !tabstop(w.focus) && shown_picked(w.focus) && !caretless(b) && !readonly(b) && picked(b) !== nothing
+      # So do ⌫ and ⌦ that such a part had no use for: they take the block away, as they do when the page has the keyboard
+      focus(e)
+      state_of(e, TakenPart).node = nothing
+      delete_lines!(e)
     elseif command in (:sidebar, :sidebar_keys) && w.focus === file_tree(e) && !(command == :sidebar && right_cmd(w))
       # While the sidebar has the keyboard, its two commands give the keyboard back to the text, and the first hides it too.
       # With the right ⌘, the first is for the panel at the right, so the sidebar keeps the keyboard. With both ⌘ keys it hides both panels.
