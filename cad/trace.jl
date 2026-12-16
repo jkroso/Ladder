@@ -185,7 +185,8 @@ end
 
 """
 Linear RGB colour of a blackbody light at temperature `T` kelvin (1700–25000 K),
-normalised to unit perceptual luminance so brightness scales predictably.
+chromatically adapted to D50 viewing white (matching perceptual indoor light and
+Blender's Cycles blackbody) and normalised to unit perceptual luminance.
 """
 kelvin(T::Real)::NTuple{3,Float32} = begin
   t = clamp(Float64(T), 1700.0, 25000.0)
@@ -196,9 +197,13 @@ kelvin(T::Real)::NTuple{3,Float32} = begin
       t <= 4000.0 ? (-0.9549476 * x^3 - 1.37418593 * x^2 + 2.09137015 * x - 0.16748867) :
                     ( 3.0817580 * x^3 - 5.87338670 * x^2 + 3.75112997 * x - 0.37001483)
   X, Y, Z = x / y, 1.0, (1.0 - x - y) / y
-  r = max(0.0,  3.2406 * X - 1.5372 * Y - 0.4986 * Z)
-  g = max(0.0, -0.9689 * X + 1.8758 * Y + 0.0415 * Z)
-  b = max(0.0,  0.0557 * X - 0.2040 * Y + 1.0570 * Z)
+  # Bradford chromatic adaptation from D50 to D65 so 3000K warm lamps look creamy white rather than orange
+  Xa =  0.9555766 * X - 0.0230393 * Y + 0.0631636 * Z
+  Ya = -0.0282895 * X + 1.0099416 * Y + 0.0210077 * Z
+  Za =  0.0122982 * X - 0.0204830 * Y + 1.3299098 * Z
+  r = max(0.0,  3.2406 * Xa - 1.5372 * Ya - 0.4986 * Za)
+  g = max(0.0, -0.9689 * Xa + 1.8758 * Ya + 0.0415 * Za)
+  b = max(0.0,  0.0557 * Xa - 0.2040 * Ya + 1.0570 * Za)
   lum = max(1e-6, 0.2126 * r + 0.7152 * g + 0.0722 * b)
   (Float32(r / lum), Float32(g / lum), Float32(b / lum))
 end
@@ -215,7 +220,7 @@ material_finish(name::AbstractString) = begin
   s == "default" && return nothing
   # Metals
   if occursin("aluminum", s) || occursin("aluminium", s) || occursin("6061", s) || occursin("7075", s)
-    (metal=0.85f0, rough=0.32f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+    (metal=0.72f0, rough=0.36f0, coat=0.0f0, bends=1.5f0, clear=nothing)
   elseif occursin("stainless", s)
     (metal=0.92f0, rough=0.24f0, coat=0.0f0, bends=1.5f0, clear=nothing)
   elseif occursin("cast iron", s)
@@ -309,7 +314,15 @@ Part(m::Model; coat=0.0, lights=(), materials=()) = begin
           rg = cl > 0 ? smooth_clear(fin.rough, cl) : fin.rough
           ct = cl > 0 ? Float32(coat) : max(Float32(coat), fin.coat)
           sc = opal_scatter(cl, r)
-          col = (base.colour[1], base.colour[2], base.colour[3], fin.metal)
+          # Unpainted neutral-grey CAD colours are darker than true metallic F0; lift bare metals toward realistic silver reflectance
+          c1, c2, c3 = base.colour[1], base.colour[2], base.colour[3]
+          if fin.metal >= 0.7f0 && max(c1, c2, c3) - min(c1, c2, c3) < 0.12f0 && (0.2126f0 * c1 + 0.7152f0 * c2 + 0.0722f0 * c3) > 0.25f0
+            lift = 0.45f0
+            c1 = c1 + (0.86f0 - c1) * lift
+            c2 = c2 + (0.88f0 - c2) * lift
+            c3 = c3 + (0.90f0 - c3) * lift
+          end
+          col = (c1, c2, c3, fin.metal)
           push!(mats, Material(col, (rg, ct, cl, fin.bends), (base.glow[1], base.glow[2], base.glow[3], sc)))
           Int32(length(mats))
         end
@@ -561,7 +574,7 @@ How densely a frosted or milky body scatters light inside it (in 1 / model unit)
 A body that's a quarter solid or less (`clear >= 0.75`) is clear glass with no
 internal scattering; one that's half solid scatters softly like opal polycarbonate.
 """
-opal_scatter(clear::Real, r) = (0 < clear < 0.75f0) ? Float32(clamp((0.75 - clear) / 0.5, 0.0, 1.0) * 35.0 / r) : 0f0
+opal_scatter(clear::Real, r) = (0 < clear < 0.75f0) ? Float32(clamp((0.75 - clear) / 0.5, 0.0, 1.0) * 50.0 / r) : 0f0
 opal_scatter(x, r) = opal_scatter(x.clear, r)
 
 """
@@ -681,8 +694,8 @@ end
 "A place `far` from `c`, `turn` round it and `tilt` up, both in radians. At no turn it's in front, which is towards -y."
 round_about(c, turn, tilt, far) = c + far * [sin(turn) * cos(tilt), -cos(turn) * cos(tilt), sin(tilt)]
 
-"Half of what the camera sees across, as a slope: this is a 70 mm lens on a 36 mm film, which shows a part with little distortion"
-const SLOPE = 18 / 70
+"Half of what the camera sees across, as a slope: a 100 mm studio lens on 36 mm film keeps perspective clean and restrained"
+const SLOPE = 18 / 100
 
 """
 Where the camera stands to see all of a part from orientation `q` (or `turn`,
@@ -733,10 +746,11 @@ in degrees, how far from the part and how wide and tall, in units of the
 part's reach, how bright, and how much of the shadow on the page is its.
 """
 const SOFTBOXES = (
-  (turn=-40.0, tilt=50.0, far=4.6, wide=3.4, tall=2.6, light=(5.2, 5.1, 4.9), casts=1.0),   # key: the main light, a little warm
-  (turn=75.0, tilt=16.0, far=4.2, wide=4.2, tall=3.2, light=(0.45, 0.48, 0.54), casts=0.0), # fill: dim and a little cool
-  (turn=-158.0, tilt=24.0, far=4.4, wide=2.0, tall=3.2, light=(6.5, 6.5, 6.8), casts=0.0),  # rim: from behind, along the edges
-  (turn=10.0, tilt=86.0, far=4.0, wide=5.0, tall=5.0, light=(0.5, 0.5, 0.5), casts=0.0),    # top: a broad sheen on flat faces
+  (turn=-40.0, tilt=50.0, far=4.6, wide=3.4, tall=2.6, light=(5.2, 5.1, 4.9), casts=1.0),    # key: the main light, a little warm
+  (turn=75.0, tilt=16.0, far=4.2, wide=4.2, tall=3.2, light=(0.45, 0.48, 0.54), casts=0.0),  # fill: dim and a little cool
+  (turn=-158.0, tilt=24.0, far=4.4, wide=2.0, tall=3.2, light=(6.5, 6.5, 6.8), casts=0.0),   # rim: from behind, along the edges
+  (turn=10.0, tilt=86.0, far=4.0, wide=5.0, tall=5.0, light=(0.5, 0.5, 0.5), casts=0.0),     # top: a broad sheen on flat faces
+  (turn=150.0, tilt=-42.0, far=4.0, wide=6.5, tall=5.5, light=(1.45, 1.45, 1.5), casts=0.0),  # under: broad studio reflection for undersides
 )
 
 "A softbox that faces `c`, as the shader has it"
@@ -787,11 +801,11 @@ Shot(part::Part; view=(-35.0, 22.0), zoom::Zoom=NO_ZOOM, size=(1600, 1067), grou
   t = tools()
   w, h = size
   q = orient(view)
-  st = Float64(studio === nothing ? (part.emit_count > 0 ? 0.6 : 1.0) : max(0.0, studio))
+  st = Float64(studio === nothing ? (part.emit_count > 0 ? 0.75 : 1.0) : max(0.0, studio))
   cam, c, r, lt = camera(part, q, w / h; zoom), middle(part), reach(part), lamp_turn(q)
   lamps = [lamp(c, r, lt, box, st) for box in SOFTBOXES]
   settings = Uniforms(four(cam.eye), four(cam.right), four(cam.up), four(cam.forward),
-                      four(ground, part.lo[3]), four((0.36, 0.37, 0.39) .* st), four((0.17, 0.17, 0.18) .* st),
+                      four(ground, part.lo[3]), four((0.36, 0.37, 0.39) .* st), four((0.24, 0.24, 0.25) .* st),
                       w, h, 0, 0, length(lamps), part.glass ? max(bounces, GLASS_BOUNCES) : bounces, probes, part.glass,
                       min(edge, bevel * r), 2e-5 * r, exposure, shadow, 0, 0, part.emit_count, part.emit_power)
   Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h),

@@ -269,7 +269,7 @@ at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff)
 
     # Physical SolidCraft materials (like Aluminum, Polycarbonate, Glass) map to realistic PBR finishes
     alu = material_finish("Aluminum")
-    @test alu !== nothing && alu.metal > 0.8f0 && alu.rough < 0.4f0
+    @test alu !== nothing && alu.metal >= 0.65f0 && alu.rough < 0.45f0
     @test material_finish("Aluminium") == alu
     pc = material_finish("Polycarbonate")
     @test pc !== nothing && pc.metal == 0f0 && pc.bends ≈ 1.585f0 && pc.coat > 0f0

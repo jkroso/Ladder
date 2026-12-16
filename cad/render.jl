@@ -40,7 +40,7 @@
 export start, tick!, settle!, close!, bodies, Live, step!, busy, model_path, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall, expire_parts!, design_materials
 
 "Changes when the studio's look changes, so that pictures of the old studio are made again"
-const STUDIO_VERSION = 9
+const STUDIO_VERSION = 10
 
 "How many rays each pixel of a picture gets. With fewer, the shadows are speckled."
 const RAYS = 512

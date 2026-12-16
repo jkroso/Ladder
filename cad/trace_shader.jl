@@ -390,7 +390,7 @@ static inline float light_tree_pmf(const device LightNode *nodes, const device E
 }
 
 // How a milky or frosted body scatters light inside: mostly forward (Henyey-Greenstein)
-constant float OPAL_G = 0.50f;
+constant float OPAL_G = 0.55f;
 static inline float hg_phase(float c, float g) {
   float g2 = g * g;
   float d = max(1e-4f, 1 + g2 - 2 * g * c);
@@ -531,6 +531,8 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
   part.stops = stops; part.panes = panes; part.pane_of = pane_of;
 #endif
   float level = u.ground.w;
+  // Only place a virtual ground table beneath the part when the camera is above it (not looking up at a ceiling part)
+  bool has_ground = u.eye.z >= level;
 
   // Screen-space R2 low-discrepancy shifts push Monte Carlo error into high frequencies (avoiding blotchy clumps)
   float salt_a = float(u.salt) * 0.6180339887f, salt_b = float(u.salt) * 0.3247179572f;
@@ -573,7 +575,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
       Hit h = nearest(solid, from, d, 0.0f, FAR);
       float far = h.far;
       bool on_ground = false;
-      if (d.z < -1e-7f) {
+      if (has_ground && d.z < -1e-7f) {
         float g = (level - from.z) / d.z;
         if (g > 0 && g < far) { far = g; on_ground = true; }
       }
@@ -663,7 +665,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
             w = odds * odds / (odds * odds + chosen * chosen);
           }
           float3 add = carried * m.glow.xyz * w;
-          if (had_opaque || bounce >= 3) add = clamp_lum(add, 16.0f);
+          if (had_opaque || bounce >= 4) add = clamp_lum(add, 24.0f);
           got += add;
         }
       }
@@ -723,23 +725,25 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
       }
       // Opal translucent body: glossy Fresnel + milky diffuse + two-lobe frosted/translucent transmission with exact two-sided NEE
       if (!on_ground && scatter > 0) {
-        float t_share = clamp(clear / 0.65f, 0.15f, 0.90f);
+        float t_share = clamp(clear / 0.78f, 0.15f, 0.78f);
         float f_nv = brightness(mirrored(s.mirror, dot(s.n, v)));
         float p_trans = (1.0f - f_nv) * t_share;
         float p_refl = 1.0f - p_trans;
+        // Real white opal polycarbonate has very high albedo (>96%) so multiple bounces stay bright and creamy, not grey/dirty
+        float3 opal_col = least_of(tint) > 0.75f ? mix(tint, float3(0.97f, 0.965f, 0.95f), 0.65f) : tint;
         Surface sr = s;
-        sr.matt = tint * (1.0f - t_share);
-        float3 wall_tint = sqrt(max(tint, float3(0.0f)));
+        sr.matt = opal_col * (1.0f - t_share);
+        float3 wall_tint = least_of(tint) > 0.75f ? mix(float3(1.0f), opal_col, 0.35f) : sqrt(max(tint, float3(0.0f)));
         float3 start_front = p + s.flat * u.nudge;
         float3 start_back = p - s.flat * u.nudge;
         bool each = bounce == 0;
-        // Blend between wide creamy Lambertian translucency (42%) and frosted forward transmission (58%)
-        float w_fwd = 0.58f, w_diff = 1.0f - w_fwd;
+        // Blend wide creamy Lambertian translucency (52%) and soft frosted forward transmission (48%)
+        float w_fwd = 0.48f, w_diff = 1.0f - w_fwd;
         float eta = entering ? 1.0f / bends : bends;
         float3 refr = refract(d, s.n, eta);
         float3 t0 = (dot(refr, refr) > 1e-6f && dot(refr, -s.flat) > 0.02f) ? normalize(refr) : -s.n;
-        float r_eff = clamp(s.rough, 0.22f, 0.55f);
-        float fwd_k = clamp(3.5f / (r_eff * r_eff) - 2.0f, 10.0f, 80.0f);
+        float r_eff = clamp(s.rough, 0.24f, 0.55f);
+        float fwd_k = clamp(1.8f / (r_eff * r_eff) - 2.0f, 8.0f, 36.0f);
 
         // Front-side NEE: studio lamps (on outer faces)
         if (entering && all_lamps > 0) {
@@ -834,7 +838,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
                   float chosen = pmf * (dist * dist) / (tilt * tri_area);
                   Material em = materials[made_of[e_tri]];
                   float3 add = carried * tr * (p_trans * wall_tint * lobe) * em.glow.xyz / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
-                  got += clamp_lum(add, (had_opaque || bounce >= 3) ? 16.0f : 120.0f) * inv_tries;
+                  got += clamp_lum(add, (had_opaque || bounce >= 4) ? 20.0f : 120.0f) * inv_tries;
                 }
               }
             }
