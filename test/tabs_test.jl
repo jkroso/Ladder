@@ -635,6 +635,42 @@ end
   close(w)
 end
 
+@testset "the tab of a page that paints its own colour, as a model's does, has the page's colour beside it" begin
+  e, w, f = window("a.md")
+  slid() = (sleep(K.SLIDE_TIME); frames(w))
+  "The colours of the window in the tab of the file that shows, by the sidebar's edge, and in the page beside it"
+  beside() = begin
+    file = joinpath(dir, "beside.png")
+    save_png(file, w)
+    p = pixels(file)
+    s = size(p, 2) / K.num(K.window_size(e)[1])   # the picture can have more than one pixel for each point
+    r, edge = K.joined_rect(e), K.num(K.side_w(e))
+    y = round(Int, K.num(r.top + r.height / 2) * s)
+    rgb(q) = (Int(q >> 16 & 0xff), Int(q >> 8 & 0xff), Int(q & 0xff))
+    rgb(p[y, round(Int, (edge - 3) * s)]), rgb(p[y, round(Int, (edge + 12) * s)])
+  end
+  near(a, b) = all(abs.(a .- b) .< 3)
+  slid()
+  # A page of Markdown is in the window's own colour, so the tab is too, with the window's own words
+  @test K.tab_side(e) === nothing
+  tab, page = beside()
+  @test near(tab, page)
+  # A model's page is a little lighter than the window, and so is its tab
+  model = joinpath(f, "knot.stl")
+  cp(joinpath(K.pages_dir[], "knot.stl"), model)
+  K.open!(e, model); frames(w); slid()
+  @test K.model_shown(e)
+  side = K.tab_side(e)
+  tab, page = beside()
+  @test side !== nothing && side != K.colours.bg && K.TAB_COLOURS.bg == side
+  @test near(tab, page) && !near(page, round.(Int, 255 .* (K.colours.bg.r, K.colours.bg.g, K.colours.bg.b)))
+  shot(w, "tab-beside-model.png")
+  # Back on the page of Markdown, the tab is in the window's colour again
+  K.open!(e, joinpath(f, "a.md")); frames(w); slid()
+  @test K.tab_side(e) === nothing && near(beside()...)
+  close(w)
+end
+
 @testset "in agent mode the tab of the file that shows is a part of the agent's pane" begin
   e, w, f = window("a.md", "b.md")
   show!(e, w, f, "b.md")

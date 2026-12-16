@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip paint_key paint_key_pure paint_bounds
-@use Colors: RGBA
+@use Colors: RGB, RGBA
 @use Skia
 @use "../agent/session" PAINTING_PICTURE close! agent_state
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
@@ -32,7 +32,7 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
        tab_folder, tab_keys, tab_keys_shown, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
-       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, close_html_node!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, close_html_node!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout, tab_side
 
 const TAB_SUMMARY_HOOK = HookCache(Tuple{Any,Any})
 const FOLDER_VIEW_HOOK = HookCache(Tuple{Any,Any})
@@ -669,6 +669,12 @@ end
 # Where that edge has no one colour, like a picture there, the tab has the
 # colour under the page's words.
 #
+# The tab of any other page has the colour that the page's boxes have beside
+# it, so a view that paints its own background, like a board's 3D view, has a
+# tab of that colour too. It's found in the last layout, not in the pixels:
+# see `laid_side`. What a view draws for itself, like a picture or a model,
+# isn't a box, so the tab has the colour of the box under it.
+#
 # --- the cutout slides ---
 #
 # The page's colour in the tab, and the line round it, are one shape: the
@@ -680,16 +686,98 @@ end
 # does, or when it had no place to slide from, as when the sidebar was shut.
 
 """
-The colour of what the tab of the file that shows joins: the page's, a web
-page's beside the tab, or in agent mode the glass's, which the agent's pane is on
+The colour of what the tab of the file that shows joins: the page's beside the
+tab, or in agent mode the glass's, which the agent's pane is on
 """
 joined_colour(e) = agent_shows(e) ? glass_colour(e) : something(tab_side(e), colours.bg)
 
 """
-The colour of the web page that shows, down its left edge beside the tab of
-the file that shows, or nothing for any other page: see `page_side`
+The colour of the page that shows, down its left edge beside the tab of the
+file that shows, or nothing where it's the window's own colour: a web page's
+from what it draws (see `page_side`), and any other page's from its boxes (see `laid_side`)
 """
-tab_side(e) = (r = joined_rect(e); r === nothing ? page_side(e) : page_side(e, r.top, r.top + r.height))
+tab_side(e) = begin
+  r = joined_rect(e)
+  r === nothing && return page_side(e)
+  web = page_side(e, r.top, r.top + r.height)
+  web === nothing ? laid_side(e, r.top, r.top + r.height) : web
+end
+
+"How many points down the page's edge beside the tab `laid_side` looks at"
+const SIDE_POINTS = 9
+
+"""
+The colour that the boxes of the window's last layout have down the page's
+left edge, 1.5px into the page, from `top` to `bottom`, or nothing where it's
+the window's own colour. It's the colour of most of the points looked at
+there, or, where no colour has most, as beside a picture, the colour of the
+boxes behind all of them. The sidebar's own boxes, and what floats over the
+rest, are left out.
+"""
+laid_side(e, top, bottom) = begin
+  w = window_of(e)
+  laid = w === nothing ? nothing : scene(w)
+  side = rect(node!(Sidebar, e, :sidebar))
+  (laid === nothing || side === nothing || isempty(side.children) || !(side.children[1] isa ConcreteRect)) && return nothing
+  col = side.children[1]
+  x = num(col.left + col.width) + 1.5
+  top, bottom = max(num(top), num(above_page(e))), num(bottom)
+  bottom - top < 2 && return nothing
+  ys = [top + (bottom - top) * (k - 0.5) / SIDE_POINTS for k in 1:SIDE_POINTS]
+  own = convert(RGBA{Float64}, (colours_over[] === nothing ? colours : PAGE_KEPT).bg)
+  # The last of `seen` is behind all the points: it's painted only by what covers them all
+  seen = Union{Nothing,RGBA{Float64}}[own for _ in 0:SIDE_POINTS]
+  paint_points!(seen, laid, x, ys, side, -Inf, Inf, 1.0)
+  bytes(c) = c === nothing ? nothing : (round(Int, 255c.r), round(Int, 255c.g), round(Int, 255c.b))
+  seen_bytes = map(bytes, seen)
+  most = nothing
+  for c in unique(seen_bytes[1:SIDE_POINTS])
+    c !== nothing && 2count(==(c), seen_bytes[1:SIDE_POINTS]) > SIDE_POINTS && (most = c; break)
+  end
+  c = most === nothing ? seen_bytes[end] : most
+  (c === nothing || c == bytes(own)) && return nothing
+  RGB(c[1] / 255, c[2] / 255, c[3] / 255)
+end
+
+"""
+Paint in `seen` what the box `ui` and the boxes in it paint at each point
+`(x, ys[k])`, and behind all the points (the last of `seen`), over what's there.
+A picture has no one colour, so a point under one is nothing till a box covers
+it. A scroll or a box that clips cuts off what's in it at its edges: `lo` and
+`hi` are how far down the window the boxes round `ui` let it paint. `skip` and
+what floats over the rest are left out. `fade` is how much of it they let through.
+"""
+paint_points!(seen, ui::ConcreteRect, x, ys, skip, lo, hi, fade) = begin
+  ui === skip && return seen
+  f = ui.from
+  (f isa Container && !f.above && f.opacity > 0) || return seen
+  L, T = num(ui.left), num(ui.top)
+  L <= x < L + num(ui.width) || return seen
+  B = T + num(ui.height)
+  from, to = max(lo, T), min(hi, B)   # where it paints
+  (to > ys[1] && from <= ys[end]) || return seen
+  fade *= f.opacity
+  c = convert(RGBA{Float64}, f.background.color)
+  a = f isa Wedge ? 0.0 : c.alpha * fade
+  if f isa Image || a > 0
+    for k in eachindex(seen)
+      covered = k > length(ys) ? from <= ys[1] && ys[end] < to : from <= ys[k] < to
+      covered || continue
+      was = seen[k]
+      seen[k] = f isa Image ? nothing :
+                a >= 1 ? RGBA(c.r, c.g, c.b, 1.0) :
+                was === nothing ? nothing :
+                RGBA(was.r + (c.r - was.r) * a, was.g + (c.g - was.g) * a, was.b + (c.b - was.b) * a, 1.0)
+    end
+  end
+  if f isa Scroll || f.clip
+    lo, hi = from, to
+  end
+  for child in ui.children
+    child isa ConcreteRect && paint_points!(seen, child, x, ys, skip, lo, hi, fade)
+  end
+  seen
+end
 
 """
 The colours of the tab of the file that shows, or nothing for the window's
