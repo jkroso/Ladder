@@ -207,6 +207,39 @@ Warm medians from `KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl` (u
 | `1.md` (40 tabs) typing pair | 4.113 ms | 4.260 ms | 2,298,528 → 2,239,136 |
 | `1.md` (40 tabs) palette | 1.814 ms | 1.869 ms | 1,273,152 → 1,247,712 |
 
+## 7. Stage 7 direct-drawn text, caret-glide dirty rects, and dynamic-leaf fast path (implemented)
+
+Profiling post-Stage-6 frame stages revealed three dominant remaining costs: 390–695 per-token `Text`/`Box`/`Row`/`Column` UI elements in text viewports, `:always` full-window invalidation triggered by the 70 ms caret glide on every keystroke (`dirty = -1`), and full-tree `snap_node` walks on unchanged scenes. Stage 7 addressed all six profiled bottlenecks across `MiniFB.jl`, `UI.jl`, and `Ladder`:
+
+1. **Direct Skia painting for plain `Flow` text blocks (`Ladder`).** [page/page_draw.jl](../page/page_draw.jl) renders static plain-text `Paragraph`, `Heading`, `List`, `Quote`, `CodeBlock`, and `Rule` blocks (no inline widgets, to-do checkboxes, chips, highlights, or footnote superscripts) as single leaf `Box` nodes painted directly in Skia (`SkiaDraw.text` using cached `SkTextBlob`s + `SkiaFont.metrics` + scratch `SkPaint`), with `paint_key_pure(::DirectBlock) = true` for O(1) `SnapCache` and scroll-blit matching. Collapses scene element counts on `code.jl` from ~600–695 down to ~207–232 and cuts allocations by 35–53%.
+2. **Line-scoped and caret-glide dirty rects on `Document` (`Ladder`).** [page/caret_glide.jl](../page/caret_glide.jl) splits `Document`'s `paint_key` into environment vs. revision/caret/glide state, computes tight bounding rects for gliding carets (`doc_caret_info`) instead of returning `:always` during `e.by_step` / 70 ms caret glides, and returns line-scoped dirty bands (`doc_line_band`) for single-line edits without height, line-count, or syntax-state shifts—turning typing repaints from full-window (`dirty = -1`) to single-band (`dirty = 1`).
+3. **Custom-leaf fast path in `plan_paint!` and cached `elements` (`UI.jl`).** [UI.jl/Interface/draw.jl](../../UI.jl/Interface/draw.jl) records dynamic nodes (`!paint_key_pure` custom leaves, `Scroll`, `Image`) on `WindowSnap` alongside cached `elements` counts, allowing `try_fast_plan_paint!` to verify unchanged `prev.scene === scene` frames in O(dynamic leaves) without walking or reallocating `NodeSnap` trees, and skips `follow!` allocation when no popups are open.
+4. **O(1) comment fast path in `file_bounds` and stable `OutlinePane` entries (`Ladder`).** [code/code_names.jl](../code/code_names.jl) short-circuits same-line-count pure `#` comment edits in `file_bounds` in-place (skipping 7k-line copies, `JuliaSyntax.parseall`, and `part_names`), and [agent/pane.jl](../agent/pane.jl) reuses unchanged `Vector{Entry}` by identity in `page_outline` so `OutlinePane` stays memoized across comment and function-body edits.
+5. **Shared text-width measurement cache (`MiniFB.jl` / `UI.jl`).** [MiniFB.jl/skia.jl](../../MiniFB.jl/skia.jl) adds a bounded 8,192-entry main-thread `measure_width` cache wired into `measure_text` and [UI.jl/Interface/Specific/main.jl](../../UI.jl/Interface/Specific/main.jl) to eliminate redundant `sk_font_measure_text` C calls.
+6. **Sidebar hover guard and `PanelEdge` memoization (`Ladder`).** [window/tabs.jl](../window/tabs.jl) replaces `w.mouse[1] <= wide + 12px` with `ishovered(s)` in `inputs(::Sidebar)` (so default `(0, 0)` mouse coordinates no longer disable sidebar memoization) and [window/sidebar.jl](../window/sidebar.jl) adds `inputs(::PanelEdge) = ()`.
+
+### Stage 7 measured results
+
+Warm medians from `KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl` (uncontended, 25 samples, 1200 × 800 hidden window):
+
+| Workload | Pre-Stage 5 | Stage 6 | Stage 7 | Allocated bytes (Stage 6 → Stage 7) |
+|---|---:|---:|---:|---:|
+| `text.md` layout | 0.015 ms | 0.006 ms | **0.005 ms** | 2,192 → 2,192 |
+| `text.md` idle | 4.92 ms | 0.698 ms | **0.570 ms** | 691,952 → 509,056 |
+| `text.md` scroll | 15.65 ms | 3.169 ms | **2.630 ms** | 1,232,256 → 953,472 |
+| `text.md` typing pair | 14.37 ms | 6.687 ms | **3.690 ms** | 2,585,376 → 1,781,088 |
+| `text.md` palette | 9.57 ms | 1.224 ms | **1.035 ms** | 961,024 → 781,664 |
+| `code.jl` layout | 0.015 ms | 0.005 ms | **0.004 ms** | 1,632 → 1,632 |
+| `code.jl` idle | 5.20 ms | 0.858 ms | **0.427 ms** | 898,784 → 423,792 |
+| `code.jl` scroll | 18.08 ms | 4.049 ms | **2.623 ms** | 1,898,528 → 974,576 |
+| `code.jl` typing pair | 14.22 ms | 9.136 ms | **2.809 ms** | 4,489,184 → 2,585,136 |
+| `code.jl` palette | 9.48 ms | 1.327 ms | **0.899 ms** | 1,115,632 → 646,256 |
+| `1.md` (40 tabs) layout | 0.015 ms | 0.008 ms | **0.006 ms** | 2,688 → 2,688 |
+| `1.md` (40 tabs) idle | 6.53 ms | 1.310 ms | **1.271 ms** | 1,023,248 → 1,019,248 |
+| `1.md` (40 tabs) scroll | 6.32 ms | 1.305 ms | **1.228 ms** | 1,023,248 → 1,019,248 |
+| `1.md` (40 tabs) typing pair | 9.54 ms | 4.260 ms | **3.663 ms** | 2,239,136 → 2,188,608 |
+| `1.md` (40 tabs) palette | 10.67 ms | 1.869 ms | **1.853 ms** | 1,247,712 → 1,260,192 |
+
 ### 5.6 Persistent text storage (deferred)
 
 Keep `Vector{String}` as the baseline until the priorities above are addressed or measurements isolate array/line-copy cost on 500k+ line files or multi-megabyte single lines. Today's chunked undo, `change_since`, incremental `classify`, and `FileLayout` already keep edits on 1k–50k line files fast. When evaluated later, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat shared undo chunks without regressing ordinary typing or small-file memory.

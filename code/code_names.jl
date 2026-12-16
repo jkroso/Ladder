@@ -668,13 +668,38 @@ find_part(ps::Vector{NamesPart}, line::Int) = begin
   lo
 end
 
+"True when `line` is a single-line `#` comment that cannot open or close a multiline comment (`#=` / `=#`)."
+is_plain_comment(line::String) = begin
+  i = findfirst(c -> c != ' ' && c != '\t', line)
+  i === nothing && return false
+  line[i] == '#' || return false
+  !occursin("#=", line) && !occursin("=#", line)
+end
+
 "The names that the file of Julia code in `b` makes. See \"the names of a long file\"."
 file_bounds(e, b::Buffer) = begin
   old = kept_file_names(e)
   lines, n = b.lines, length(b.lines)
-  parts = if old isa FileNames && old.key[1] == b.path
+  if old isa FileNames && old.key[1] == b.path
     m, ps = length(old.lines), old.parts
     head, tail = unchanged(b, old.key[2], old.lines)
+    if n == m && head + tail < n
+      opens = string_opens(b)
+      comment_only = true
+      @inbounds for i in (head + 1):(n - tail)
+        if opens[i] != '\0' || !is_plain_comment(old.lines[i]) || !is_plain_comment(lines[i])
+          comment_only = false
+          break
+        end
+      end
+      if comment_only
+        @inbounds for i in (head + 1):(n - tail)
+          old.lines[i] = lines[i]
+        end
+        state_of(e, KeptFileNames).names = FileNames((b.path, b.version), old.lines, ps, old.found)
+        return old.found
+      end
+    end
     # The parts that the change touches, with the line before the change and the line after it:
     # what's typed at the start or the end of a part can join the code of the part beside it
     a = find_part(ps, max(head, 1))
@@ -684,9 +709,9 @@ file_bounds(e, b::Buffer) = begin
     # A string that the change leaves open, like the three quotes of a docstring, takes in the lines after it. Those
     # lines are then read again too, as the names of the parts after the change were read with the string closed.
     to < n && ends_open(@view lines[from:to]) && ((to, z) = (n, length(ps)))
-    [ps[1:a-1]; read_parts(lines[from:to], from); [NamesPart(p.first + n - m, p.read, p.names) for p in ps[z+1:end]]]
+    parts = [ps[1:a-1]; read_parts(lines[from:to], from); [NamesPart(p.first + n - m, p.read, p.names) for p in ps[z+1:end]]]
   else
-    read_parts(lines, 1)
+    parts = read_parts(lines, 1)
   end
   found = part_names(parts)
   state_of(e, KeptFileNames).names = FileNames((b.path, b.version), copy(lines), parts, found)

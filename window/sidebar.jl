@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe add_child! detach! window_of focus handled ishovered cursor Icon rect draw paint_key
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe add_child! detach! window_of focus handled ishovered cursor Icon rect draw paint_key
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../markdown" Kind Line classify
 @use "../blocks/sheet" parts shown
@@ -363,6 +363,7 @@ panel_theme() = Theme(size=Tree.LABEL_SIZE, surface=colours.panel, text=colours.
   grab::px = 0px   # how far right of the sidebar's edge the mouse was when the drag started
 end
 
+inputs(::PanelEdge) = ()
 describe(::PanelEdge) = Box(width(EDGE_W), height(grow=grow), name="Edge")
 
 cursor(::PanelEdge) = :resize_x

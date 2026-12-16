@@ -1,9 +1,10 @@
 # Drawing the page's text: its lines, the selection, the boxes of to-do items and the guides of a block
 
-@use "github.com/jkroso/MiniFB.jl/skia" sk_color
+@use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
+@use "github.com/jkroso/MiniFB.jl/skia" sk_color rectangle font_metrics
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath skia_font with_clip draw paint_key paint_key_pure
 @use "../markdown" Kind Line callout
 @use "../markdown" COMMENT
 @use "../selection_shape" fill_joined
@@ -334,14 +335,100 @@ inputs(d::Document) = begin
   (objectid(e.layout), e.buf.version, e.shown, e.width, e.spill, e.reach)
 end
 
+const DirectBlock = Union{Paragraph,Heading,List,Quote,CodeBlock,Rule}
+
+direct_flow_item(it::Item) = begin
+  f = it.content
+  f isa Flow || return false
+  for vl in f.lines
+    for seg in vl.segs
+      (seg.node !== nothing || isbox(seg) || seg.face.chip || seg.face.highlit ||
+       (seg.atomic && startswith(seg.link, '^') && !endswith(seg.text, ' '))) && return false
+    end
+  end
+  true
+end
+
+direct_flow_block(e::Editor, b::DirectBlock) = begin
+  (b.static && gone_now(e) === nothing && !isempty(b.items)) || return false
+  for it in b.items
+    direct_flow_item(it) || return false
+  end
+  true
+end
+
 # Static text blocks have immutable flow contents and reuse geometry even on rich Markdown pages and across edits.
-inputs(b::Union{Paragraph,Heading,List,Quote,CodeBlock,Rule}) = begin
+inputs(b::DirectBlock) = begin
   b.static || return nothing
   e = editor(b)
   gone_now(e) === nothing || return nothing
   code = b isa CodeBlock ? (wide_code_at(e, b.first), alone_lines(e) !== nothing) : nothing
   (b.seq, e.width, e.theme, e.look, code, colours.bg, colours.ink,
    colours.line, colours.block, colours.accent, colours.chip, colours.chip_line, colours.marker)
+end
+
+paint_key_pure(::DirectBlock) = true
+
+paint_key(b::DirectBlock, ui::ConcreteRect) = begin
+  isempty(ui.children) || return :none
+  e = editor(b)
+  code = b isa CodeBlock ? (wide_code_at(e, b.first), alone_lines(e) !== nothing) : nothing
+  (b.seq, e.theme, e.look, code, colours.bg, colours.ink, colours.line, colours.block, colours.accent)
+end
+
+draw(ctx, size, ui::ConcreteRect, b::DirectBlock) = begin
+  isempty(ui.children) || return nothing
+  e = editor(b)
+  buf = e.buf
+  ks = kinds(buf)
+  nlines = length(buf.lines)
+  code = b isa CodeBlock ? wide_code_at(e, b.first) : nothing
+  x_shift = code === nothing ? 0px : -code.left
+  alone = alone_lines(e) !== nothing
+  with_clip(ctx, ui.left, ui.top, ui.width, ui.height) do
+    y_item = ui.top
+    for it in b.items
+      f = in_colour(e, it, it.content::Flow)
+      k = f.kind
+      if k == Kind.rule && !f.raw
+        rectangle(ctx, ui.left, y_item + (it.tall - 1px) / 2, ui.width, 1px, background=colours.line, border=0px)
+        y_item += it.tall
+        continue
+      end
+      if (k == Kind.code || k == Kind.fence) && !(1 <= it.first <= nlines && @inbounds(ks[it.first].lang) == COMMENT)
+        alone || rectangle(ctx, ui.left, y_item, ui.width, it.tall, background=colours.block, border=0px)
+      elseif k == Kind.blockquote
+        ckind = 1 <= it.first <= nlines ? callout(@inbounds ks[it.first]) : ""
+        isempty(ckind) || rectangle(ctx, ui.left, y_item, ui.width, it.tall, background=callout_tint(ckind), border=0px)
+        rectangle(ctx, ui.left, y_item, 3px, it.tall, background=isempty(ckind) ? colours.line : callout_colour(ckind), border=0px)
+      end
+      y_vl = y_item + f.above
+      for vl in f.lines
+        if !isempty(vl.segs)
+          for seg in vl.segs
+            sf = seg.face
+            sx = ui.left + seg.x + x_shift
+            if hasall(sf, seg.text)
+              skf = skia_font(sf.family, sf.size, sf.style)
+              caph = px(font_metrics(skf).capHeight)
+              SkiaDraw.text(ctx, (sx, y_vl + (vl.high + caph) / 2), skf, sf.color, seg.text)
+            else
+              px_x = sx
+              for (part, pf) in runs(seg.text, sf)
+                skf = skia_font(pf.family, pf.size, pf.style)
+                caph = px(font_metrics(skf).capHeight)
+                SkiaDraw.text(ctx, (px_x, y_vl + (vl.high + caph) / 2), skf, pf.color, part)
+                px_x += measure(pf, part)
+              end
+            end
+          end
+        end
+        y_vl += vl.high
+      end
+      y_item += it.tall
+    end
+  end
+  nothing
 end
 
 """
@@ -365,6 +452,11 @@ describe(b::Block) = begin
   # A block of code that's wider than the text has a block as wide as itself too. Its lines were laid out from
   # the text's left edge, so that the caret finds them, and they're drawn from the block's own: see page/wide_code.jl.
   code = b isa CodeBlock ? wide_code_at(e, b.first) : nothing
+  if b isa DirectBlock && out == 0px && direct_flow_block(e, b)
+    total_h = sum(it -> it.tall, b.items; init=0px)
+    return code === nothing ? Box(width(grow=grow), height(total_h), Alignment.Start) :
+                              Box(fixed(code.wide), height(total_h), Alignment.Start, offset_x=code.left)
+  end
   code === nothing || return Column(fixed(code.wide), Alignment.Start, offset_x=code.left,
                                     [describe(e, Item(it.first, it.last, it.top, it.tall, shifted(it.content, -code.left))) for it in b.items]...)
   wide = out == 0px ? width(grow=grow) : b isa LiveBlock ? fixed(e.width - 2out) : b isa SheetBlock ? fixed(e.width - out + b.items[1].content.right) : width(grow=grow)

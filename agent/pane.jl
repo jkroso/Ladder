@@ -871,17 +871,50 @@ page_outline(e, b::Buffer) = begin
       end
     end
   end
+  code_bounds = nothing
   if b.view == :code
     bounds, ready = file_bounds_async(e, b)
     if !ready
       redraw_in!(e, 1/60)
       return kept !== nothing && kept[1] === b ? kept[3]::Vector{Entry} : Entry[]
     end
+    code_bounds = bounds
+    if kept !== nothing && kept[1] === b && pk.outline_meta isa Tuple && length(pk.outline_meta) == 2 && pk.outline_meta[1] === bounds
+      ch = change_since(b, kept[2], pk.outline_meta[2]::Int)
+      if ch !== nothing && ch.new_length == ch.old_length
+        from, to = ch.head + 1, ch.new_length - ch.tail
+        prev_entries = kept[3]::Vector{Entry}
+        sec_changed = false
+        for i in from:to
+          line = @inbounds b.lines[i]
+          if startswith(line, '#') && match(SECTION, line) !== nothing
+            sec_changed = true
+            break
+          end
+        end
+        if !sec_changed
+          for en in prev_entries
+            if en.icon == "text-left" && from <= en.line <= to
+              sec_changed = true
+              break
+            end
+          end
+        end
+        if !sec_changed
+          pk.outline = (b, b.version, prev_entries)
+          pk.outline_meta = (bounds, ch.new_length)
+          return prev_entries
+        end
+      end
+    end
   end
   found = b.view == :markdown ? outline(b) :
           [Entry(h.line, h.what == "section" ? 1 : 2, h.words, h.what == "section" ? "text-left" : "braces", h.line) for h in code_places(e)]
+  if kept !== nothing && kept[1] === b && found == kept[3]
+    found = kept[3]::Vector{Entry}
+  end
   pk.outline = (b, b.version, found)
-  pk.outline_meta = b.view == :markdown ? (kinds(b), length(b.lines)) : nothing
+  pk.outline_meta = b.view == :markdown ? (kinds(b), length(b.lines)) : (code_bounds, length(b.lines))
   found
 end
 

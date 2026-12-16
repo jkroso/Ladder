@@ -1801,7 +1801,7 @@ inputs(s::Sidebar) = begin
   w = window_of(s)
   wide = panel_w(e)
   if w !== nothing
-    w.mouse[1] <= wide + 12px && return nothing
+    ishovered(s) && return nothing
     (w.focus === get(e.nodes, :file_tree, nothing) || w.focus === get(e.nodes, :tab_tree, nothing) ||
      w.focus === get(e.nodes, :renamer, nothing)) && return nothing
   end

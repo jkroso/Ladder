@@ -118,15 +118,15 @@ end
   since < 0.5 || mod(since - 0.5, 1.0) >= 0.5
 end
 
-"Compute the document caret visibility and padded bounding rect, or `:complex` for Grid/Sheet carets."
+"Compute the document caret visibility, padded bounding rect, and glide state, or `:complex` for Grid/Sheet carets."
 doc_caret_info(e, text_left::px, text_top::px, now::Float64) = begin
   b = e.buf
-  (caretless(b) || readonly(b)) && return (false, nothing)
+  (caretless(b) || readonly(b)) && return (false, nothing, false)
   w = window_of(e)
-  w === nothing && return (false, nothing)
+  w === nothing && return (false, nothing, false)
   ghost = w.focus !== e && typing_to_agent(e)
-  (w.focus === e || ghost) || return (false, nothing)
-  (isempty(e.layout) || isempty(e.shown)) && return (false, nothing)
+  (w.focus === e || ghost) || return (false, nothing, false)
+  (isempty(e.layout) || isempty(e.shown)) && return (false, nothing, false)
   on = caret_shows_now(e, ghost, now)
   for it in @view e.layout[e.shown]
     if it.content isa Grid
@@ -137,18 +137,52 @@ doc_caret_info(e, text_left::px, text_top::px, now::Float64) = begin
       f = it.content
       k, cx = spot(f, b.caret[2])
       high = f.size * 1.25
-      x = num(text_left + cx) - 0.75
-      y = num(text_top + it.top + line_top(f, k) + (f.lines[k].high - high) / 2)
-      h = num(high)
-      return (on, (x - 2.0, y - 2.0, 6.0, h + 4.0))
+      to_x = num(cx)
+      to_y = num(it.top + line_top(f, k) + (f.lines[k].high - high) / 2)
+      to_h = num(high)
+      x0 = num(text_left) + to_x - 0.75
+      y0 = num(text_top) + to_y
+      x1, y1 = x0 + 1.5, y0 + to_h
+      moving = false
+      g = get(e.glides, 1, nothing)
+      if g !== nothing && e.glide && g.buf == objectid(b)
+        will_start = g.key != (b.caret, b.version) && (e.by_step || g.key[2] != b.version)
+        in_flight = g.from != g.to && now - g.left_at < GLIDE_TIME
+        if will_start || in_flight
+          moving = true
+          cur_at = glided(g, now)
+          gx0 = num(text_left) + cur_at[1] - 0.75
+          gy0 = num(text_top) + cur_at[2]
+          gx1 = gx0 + 1.5
+          gy1 = gy0 + cur_at[3]
+          x0 = min(x0, gx0); y0 = min(y0, gy0)
+          x1 = max(x1, gx1); y1 = max(y1, gy1)
+          if in_flight
+            tx0 = num(text_left) + g.to[1] - 0.75
+            ty0 = num(text_top) + g.to[2]
+            x0 = min(x0, tx0); y0 = min(y0, ty0)
+            x1 = max(x1, tx0 + 1.5); y1 = max(y1, ty0 + g.to[3])
+          end
+        end
+      end
+      return (on || moving, (x0 - 3.0, y0 - 3.0, (x1 - x0) + 6.0, (y1 - y0) + 6.0), moving)
     end
   end
-  (false, nothing)
+  (false, nothing, false)
 end
 
 paint_bounds(d::Document, ui::ConcreteRect) = begin
   e = editor(d)
   (0.0, num(ui.top), num(window_size(e)[1]), num(ui.height))
+end
+
+"Full-width horizontal band covering source line `line` in `d`, or nothing if unavailable."
+doc_line_band(e::Editor, text_top::px, line::Int) = begin
+  (isempty(e.layout) || !(1 <= line <= length(e.buf.lines))) && return nothing
+  it = item(e, line)
+  (it.first == line && it.last == line) || return nothing
+  w, _ = window_size(e)
+  (0.0, num(text_top + it.top) - 2.0, num(w), num(it.tall) + 4.0)
 end
 
 paint_key(d::Document, ui::ConcreteRect) = begin
@@ -159,7 +193,7 @@ paint_key(d::Document, ui::ConcreteRect) = begin
   e.origin = (text_left, text_top)
   b.view == :markdown && note_peek!(e)
   now = time()
-  if !isempty(fresh(e)) || gliding(e, now) || e.by_step || !isempty(b.others) ||
+  if !isempty(fresh(e)) || !isempty(b.others) ||
      bytes_page(b) || block_selection(b) !== nothing || picked(b) !== nothing ||
      gone_now(e) !== nothing || page_band(e).from !== nothing ||
      page_then(e) !== nothing || shown_steps(e) !== nothing ||
@@ -169,39 +203,76 @@ paint_key(d::Document, ui::ConcreteRect) = begin
   end
   ci = doc_caret_info(e, text_left, text_top, now)
   ci === :complex && return :always
-  caret_on, caret_rect = ci
+  caret_on, caret_rect, moving = ci
   w = window_of(e)
   win_focus = w !== nothing && w.focus === e
   ghost = w !== nothing && !win_focus && typing_to_agent(e)
   win_mouse = w === nothing ? (0px, 0px) : w.mouse
   win_keys = w === nothing ? Keys() : w.keys
-  (base=(objectid(b), b.path, b.version, b.view, b.reading, b.plain, b.caret, b.anchor,
-         e.width, e.theme, e.look, e.spill, sideways(e), e.shade, e.numbers, e.guide,
-         e.spelling, SPELL_EPOCH[], win_focus, ghost, win_mouse, win_keys,
-         colours.bg, colours.ink, colours.select, colours.line, colours.dim),
+  has_pair = !(caretless(b) || readonly(b)) && win_focus && caret_pair(e) !== nothing
+  line_rect = doc_line_band(e, text_top, b.caret[1])
+  ks_id = objectid(kinds(b))
+  opens_id = b.view == :code ? objectid(string_opens(b)) : UInt(0)
+  (env=(objectid(b), b.path, b.view, b.reading, b.plain,
+        e.width, e.theme, e.look, e.spill, sideways(e), e.shade, e.numbers, e.guide,
+        e.spelling, SPELL_EPOCH[], win_focus, ghost, win_mouse, win_keys,
+        colours.bg, colours.ink, colours.select, colours.line, colours.dim),
+   ver=b.version,
+   nlines=length(b.lines),
+   caret=b.caret,
+   anchor=b.anchor,
+   has_pair=has_pair,
+   ks_id=ks_id,
+   opens_id=opens_id,
+   line_rect=line_rect,
    scroll=e.scroll.offset,
    caret_on=caret_on,
-   caret_rect=caret_rect)
+   caret_rect=caret_rect,
+   glide_t=moving ? now : 0.0)
 end
 
 paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
-  (prev isa NamedTuple && cur isa NamedTuple && prev.base == cur.base) || return nothing
-  if prev.scroll == cur.scroll
+  (prev isa NamedTuple && cur isa NamedTuple && prev.env == cur.env) || return nothing
+  same_doc_state = prev.ver == cur.ver && prev.caret == cur.caret && prev.anchor == cur.anchor && prev.has_pair == cur.has_pair
+  if same_doc_state
+    if prev.scroll == cur.scroll
+      out = NTuple{4,Float64}[]
+      prev.caret_rect !== nothing && push!(out, prev.caret_rect)
+      cur.caret_rect !== nothing && cur.caret_rect != prev.caret_rect && push!(out, cur.caret_rect)
+      return out
+    end
+    if prev.caret_on == cur.caret_on && prev.glide_t == 0.0 && cur.glide_t == 0.0
+      return NTuple{4,Float64}[]
+    end
     out = NTuple{4,Float64}[]
-    prev.caret_rect !== nothing && push!(out, prev.caret_rect)
-    cur.caret_rect !== nothing && cur.caret_rect != prev.caret_rect && push!(out, cur.caret_rect)
+    cur.caret_rect !== nothing && push!(out, cur.caret_rect)
+    if prev.caret_rect !== nothing
+      dy = num(prev.scroll - cur.scroll)
+      r = prev.caret_rect
+      shifted = (r[1], r[2] + dy, r[3], r[4])
+      shifted != cur.caret_rect && push!(out, shifted)
+    end
     return out
   end
-  if prev.caret_on == cur.caret_on
-    return NTuple{4,Float64}[]
+  # Line-scoped dirty rects for collapsed-caret moves, caret glides, and single-line edits without height/scroll/syntax shifts
+  (prev.scroll == cur.scroll && prev.caret == prev.anchor && cur.caret == cur.anchor &&
+   !prev.has_pair && !cur.has_pair && prev.nlines == cur.nlines &&
+   prev.ks_id == cur.ks_id && prev.opens_id == cur.opens_id &&
+   prev.line_rect !== nothing && cur.line_rect !== nothing) || return nothing
+  e = editor(d)
+  b = e.buf
+  if prev.ver != cur.ver
+    # Single-line edit whose height and syntax state did not shift any other line
+    (prev.caret[1] == cur.caret[1] && prev.line_rect[4] == cur.line_rect[4]) || return nothing
+    ch = change_since(b, prev.ver, prev.nlines)
+    (ch !== nothing && !ch.lookback && ch.head + ch.tail >= cur.nlines - 1) || return nothing
   end
   out = NTuple{4,Float64}[]
-  cur.caret_rect !== nothing && push!(out, cur.caret_rect)
-  if prev.caret_rect !== nothing
-    dy = num(prev.scroll - cur.scroll)
-    r = prev.caret_rect
-    shifted = (r[1], r[2] + dy, r[3], r[4])
-    shifted != cur.caret_rect && push!(out, shifted)
+  prev.caret_rect !== nothing && push!(out, prev.caret_rect)
+  cur.caret_rect !== nothing && cur.caret_rect != prev.caret_rect && push!(out, cur.caret_rect)
+  if prev.ver != cur.ver || prev.caret[1] != cur.caret[1]
+    push!(out, prev.line_rect)
+    cur.line_rect != prev.line_rect && push!(out, cur.line_rect)
   end
   out
 end
