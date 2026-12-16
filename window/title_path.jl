@@ -5,7 +5,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! ishovered cursor redraw_in! placed! popups sync_mouse! drag_window! TextInput Icon click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! ishovered cursor redraw_in! placed! popups sync_mouse! drag_window! TextInput Icon click_starts! click_ends! paint_key
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use "../markdown" Kind
@@ -619,6 +619,7 @@ in a folder, so for most sites it doesn't. A kind of folder that holds a true
 copy of its site's folder, like a repository that git got from GitHub, has a
 method of this that says true.
 """
+const LISTS_FILES_HOOK = HookCache(Tuple{Any})
 lists_files(d) = false
 
 """
@@ -634,7 +635,7 @@ listed_folder(e, address) = begin
   d = dir
   while startswith(d, top)
     o = try object(e, d) catch; nothing end
-    o !== nothing && Base.invokelatest(lists_files, o) && return dir
+    o !== nothing && !hook_is_default(LISTS_FILES_HOOK, lists_files, typeof(o)) && Base.invokelatest(lists_files, o) && return dir
     d = dirname(d)
   end
   nothing
@@ -665,6 +666,7 @@ describe(c::TitleCrumb) =
     label(c.name, 13px, color=c.last || ishovered(c) ? colours.ink : colours.dim, weight=c.last ? "Medium" : ""))
 
 drag_target(c::TitleCrumb) = drag_over(editor(c)) == c.path
+paint_key(c::TitleCrumb, ui::ConcreteRect) = (ishovered(c) && !drag_target(c), colours.ink)
 draw(ctx, size, ui::ConcreteRect, c::TitleCrumb) = ishovered(c) && !drag_target(c) ? draw_underline(ctx, ui.children[1], colours.ink) : nothing
 
 describe(g::TitleGap) =
@@ -710,6 +712,7 @@ describe(p::TitlePart) = begin
 end
 
 # The line is under the heading's mark, or under the component's kind and not its icon
+paint_key(p::TitlePart, ui::ConcreteRect) = (part_goes(p) && ishovered(p), colours.ink)
 draw(ctx, size, ui::ConcreteRect, p::TitlePart) =
   part_goes(p) && ishovered(p) && !isempty(ui.children) ? draw_underline(ctx, ui.children[end], colours.ink) : nothing
 

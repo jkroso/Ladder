@@ -348,9 +348,16 @@ scrub_display(e, i::Int, lo::Int, hi::Int) = begin
   b = e.buf
   fallback = rest(head(b.lines[i], hi), lo)
   isempty(e.layout) && return fallback
-  k = e.layout isa FileLayout ? (i in eachindex(e.layout) ? i : nothing) : findfirst(it -> it.first <= i <= it.last, e.layout)
-  k === nothing && return fallback
-  c = e.layout[k].content
+  it = if e.layout isa FileLayout
+    i in eachindex(e.layout) ? e.layout[i] : nothing
+  elseif e.layout isa PageLayout
+    1 <= i <= e.layout.nlines ? page_item_at_line(e.layout, i) : nothing
+  else
+    k = findfirst(it -> it.first <= i <= it.last, e.layout)
+    k === nothing ? nothing : e.layout[k]
+  end
+  it === nothing && return fallback
+  c = it.content
   if c isa Sheet
     r = findfirst(==(i), c.rows)
     return r !== nothing && !c.results[r].failed && !isempty(c.results[r].text) ? c.results[r].text : fallback

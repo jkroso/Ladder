@@ -45,24 +45,26 @@ export notes, notes_stamp, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_
        comment_balance, with_comments, page_comments, comment_face, Comments, CommentCard,
        mark_commented, add_comment!, selected_word, same_word, sheet_name_at, name_places, outline_same_word, spell_act!,
        SVG_TEXT_AS_SHAPES, diagram_svg, diagram_png, export_html!, write_html!, stay!, FRESH, FRESH_FADE, fresh!, fresh,
-       draw_fresh, NotePeek, note_peeked, FindState, CommentsSeen, FreshLines, save_panel
+       draw_fresh, NotePeek, note_peeked, FindState, CommentsSeen, FreshLines, save_panel, SPELL_EPOCH
 
 const NOTES_STAMP = Ref(0)
 
 "The number of each footnote of the document, by name"
 notes(e) = begin
   b = e.buf
-  slot = (:notes, b.path)
-  hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == b.version && return hit[2]::Dict{String,Int}
+  pc = page_cache(e, b)
+  pc.notes_ver == b.version && return pc.notes
   val = footnotes(b.lines)
-  stamp = hit isa Tuple && hit[2] == val ? hit[3]::Int : (NOTES_STAMP[] += 1)
-  e.flows[slot] = (b.version, val, stamp)
+  if pc.notes_ver < 0 || pc.notes != val
+    pc.notes_stamp = (NOTES_STAMP[] += 1)
+  end
+  pc.notes_ver = b.version
+  pc.notes = val
   val
 end
 
 "Changes only when the footnote numbering map of `e.buf` actually changes"
-notes_stamp(e) = (notes(e); e.flows[(:notes, e.buf.path)][3]::Int)
+notes_stamp(e) = (notes(e); page_cache(e).notes_stamp)
 
 "The number that shows for the footnote `name`, as text"
 note_mark(e, name) = (n = get(notes(e), String(name), 0); n == 0 ? String(name) : string(n))
@@ -363,7 +365,9 @@ misspellings(e, i) = begin
   # A page that's never changed is somebody's words as they wrote them, so its spelling isn't marked
   # ... and a slide is for someone to read, so nor is its spelling
   (e.spelling && !b.fixed && slideshow(e) === nothing && line.kind in CHECKED) || return Tuple{Int,Int}[]
-  get!(e.flows, (:spelling, text, line.prefix)) do
+  sp = page_cache(e, b).spelling
+  length(sp) >= 2048 && empty!(sp)
+  get!(sp, (text, line.prefix)) do
     out = Tuple{Int,Int}[]
     occursin(PICTURE_LINE, text) && return out
     for s in spans(rest(text, line.prefix), line.prefix)
@@ -383,8 +387,10 @@ misspelling_at(e, at::Pos) = begin
   k === nothing ? nothing : (at[1], misspellings(e, at[1])[k]...)
 end
 
+const SPELL_EPOCH = Ref(0)
+
 "Change the spelling of every line again, after the dictionary learns a word"
-respell!(e) = (filter!(kv -> !(kv.first isa Tuple && first(kv.first) === :spelling), e.flows); e)
+respell!(e) = (SPELL_EPOCH[] += 1; empty!(page_cache(e).spelling); e)
 
 "Turn the spelling check on or off"
 spelling!(e, on::Bool) = (e.spelling = on; save_settings!(e); rerun!(e, :spelling); e)
@@ -1142,7 +1148,9 @@ jump when an agent adds lines above it.
 """
 stay!(e, moved) = begin
   y = e.scroll.offset
-  i = e.layout isa FileLayout ? file_row(e.layout, y) : findfirst(it -> it.top + it.tall > y, e.layout)
+  i = e.layout isa FileLayout ? file_row(e.layout, y) :
+      e.layout isa PageLayout ? page_row(e.layout, y) :
+      findfirst(it -> it.top + it.tall > y, e.layout)
   i === nothing && return
   it = e.layout[i]
   hold!(e, clamp(follow(moved, it.first), 1, length(e.buf.lines)), it.top - y)

@@ -71,7 +71,7 @@ mutable struct PageColumns
   busy::Bool                        # a line of a column is being laid out, so `column_at` doesn't send it round again
   next::Int                         # the place in `columns` of the next column that the layout comes to
   from::Int                         # the first item of the column that the layout is in
-  flows::Dict{Any,Any}              # the page's own layouts and its width, to put back after a column
+  flows::FlowStore                  # the page's own layouts and its width, to put back after a column
   width::px
 end
 
@@ -209,7 +209,7 @@ item_room(e, it::Item) = begin
 end
 
 "The layouts of the lines of a column that's as wide as `c`, kept apart from those of the page's own width"
-column_cache(s::PageColumns, c::PageColumn) = get!(() -> Dict{Any,Any}(), s.flows, (:column, c.wide))
+column_cache(s::PageColumns, c::PageColumn) = get!(() -> FlowStore(false), s.flows, (:column, c.wide))
 
 "Do `f` while the page's text is as wide as the column `c`, so that what `f` lays out and describes fits the column"
 in_column(f, e, s::PageColumns, c::PageColumn) = begin
@@ -294,6 +294,7 @@ end
 "How far down the page the lowest of `items` ends. In a group of columns, that's the end of the tallest column."
 lowest(e, items) = begin
   items isa FileLayout && return last(items.bottoms)
+  items isa PageLayout && return page_total(items)
   isempty(items) && return 0px
   s = laid_columns(e)
   s === nothing && return last(items).top + last(items).tall
@@ -326,6 +327,7 @@ item_under(e, dx::px, dy::px) = begin
   items = e.layout
   isempty(items) && return 1
   items isa FileLayout && return file_row(items, dy)
+  items isa PageLayout && return page_row(items, dy)
   s = laid_columns(e)
   if s === nothing || isempty(s.columns)
     lo, hi = 1, length(items)

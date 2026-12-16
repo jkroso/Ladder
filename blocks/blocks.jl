@@ -8,7 +8,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe focus handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor Icon click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe focus handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor Icon click_starts! click_ends! paint_key
 @use "../html" html
 @use "../shared" StagedSyncDict in_latest
 @use "../markdown" Kind words
@@ -451,6 +451,7 @@ describe(b::BlockButton) = begin
 end
 
 cursor(b::BlockButton) = b.off ? :arrow : :hand
+paint_key(b::BlockButton, ui::ConcreteRect) = (b.rect = (ui.left, ui.top, ui.width, ui.height); :none)
 draw(ctx, size, ui::ConcreteRect, b::BlockButton) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
 
 onmouse(b::BlockButton, ev::MouseMove) = begin
@@ -495,6 +496,7 @@ describe(b::CornerButton) = begin
 end
 
 cursor(::CornerButton) = :hand
+paint_key(b::CornerButton, ui::ConcreteRect) = (b.rect = (ui.left, ui.top, ui.width, ui.height); :none)
 draw(ctx, size, ui::ConcreteRect, b::CornerButton) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
 
 # The tooltip is at the right of the button, so that it covers none of the buttons under it

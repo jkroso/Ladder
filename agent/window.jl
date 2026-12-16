@@ -44,7 +44,7 @@
 @use Skia
 @use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of handled draw ishovered cursor redraw_in! nswindow
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of handled draw ishovered cursor redraw_in! nswindow paint_key
 @use "github.com/jkroso/UI.jl/Interface/draw" box_path
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg with_pool send
 @use Colors: RGBA
@@ -405,6 +405,7 @@ wide as its column, so that it's drawn whenever what's beside it is.
   across::Bool = false
 end
 describe(c::PaneColours) = c.across ? Box(width(grow=grow), height(1px)) : Box(fixed(1px), height(grow=grow))
+paint_key(::PaneColours, ui::ConcreteRect) = :none
 draw(ctx, size, ui::ConcreteRect, c::PaneColours) = (over_colours!(c.on ? PANE_COLOURS : nothing); nothing)
 
 """
@@ -416,6 +417,7 @@ wide and as tall as its row, as `PaneColours` is.
   palette::Any = nothing
 end
 describe(c::ColourMark) = Box(fixed(1px), height(grow=grow))
+paint_key(::ColourMark, ui::ConcreteRect) = :none
 draw(ctx, size, ui::ConcreteRect, c::ColourMark) = (over_colours!(c.palette); nothing)
 
 "The mark that turns the panes' colours on, or off, in a row of the window while it's in agent mode. Nothing when `dark` is false."
@@ -525,6 +527,7 @@ drawing_full_size(e::Editor) = agent_shows(e) ? (page_card_wide(e), max(window_s
 # The card's left corners and its right corners can have two radii (see `page_card_round`). Skia makes a round
 # rectangle only with one radius at all four corners, and a shape made of arcs is no round rectangle to it, so it would
 # cut with a mask again. So the two corners at each side have a cut of their own: the card's shape with their radius.
+paint_key(c::PageCard, ui::ConcreteRect) = (e = editor(c); (page_card_round(e), glass(e), dark_page()))
 draw(ctx, size, ui::ConcreteRect, c::PageCard) = begin
   e = editor(c)
   x, y, w, h = num(ui.left), num(ui.top), num(ui.width), num(ui.height)

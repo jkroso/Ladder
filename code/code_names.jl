@@ -98,8 +98,9 @@ end
 "Each name in the page's code of the language `lang`, with the places it's written: a line and a column"
 page_names(e, lang) = begin
   b = e.buf
-  slot = (:names_cache, b.path, lang)
-  prev = get(e.flows, slot, nothing)
+  pc = page_cache(e, b)
+  prev_pair = pc.page_names
+  prev = prev_pair isa Tuple && prev_pair[1] == lang ? prev_pair[2] : nothing
   if prev isa PageNamesCache && prev.version == b.version
     return prev.found
   end
@@ -178,7 +179,7 @@ page_names(e, lang) = begin
       push!(get!(() -> Pos[], found, nm), (i, col))
     end
   end
-  e.flows[slot] = PageNamesCache(b.version, copy(lines), is_md ? ks : (n > 0 ? Line[ks[1]] : Line[]), per_line, found)
+  pc.page_names = (lang, PageNamesCache(b.version, copy(lines), is_md ? ks : (n > 0 ? Line[ks[1]] : Line[]), per_line, found))
   found
 end
 

@@ -153,9 +153,14 @@ Return the cached `PDFViews.PDFEditorView` for `path` in `e`.
 Loads on first access, automatically reloads if the file changed on disk while unmodified,
 and manages keyboard focus between the PDF editor and Ladder popups.
 """
+@def mutable struct PDFTickState
+  active::Bool = false
+end
+
 function pdf_part(e, path::AbstractString)
   p = String(path)
   v = node!(() -> PDFViews.PDFEditorView(path=p), e, (:pdf_editor, p))
+  state_of(e, PDFTickState).active = true
   if v.state === nothing && isfile(p)
     PDFViews.load!(v)
   elseif v.state !== nothing && isfile(p) && !PDFViews.edited(v)
@@ -176,6 +181,7 @@ function _ensure_pdf_view!(e, path::AbstractString)
   if v === nothing
     v = node!(() -> PDFViews.PDFEditorView(path=p), e, (:pdf_editor, p))
   end
+  state_of(e, PDFTickState).active = true
   if v.state === nothing && isfile(p)
     PDFViews.load!(v)
   end
@@ -755,11 +761,16 @@ and request redraws while active, return focus if a hidden PDF view still holds 
 and drop views whose file was deleted on disk (deleting by actual cache key).
 """
 pdf_tick!(e) = begin
+  ts = state_of(e, PDFTickState)
+  ts.active || return nothing
   entries = Tuple{Any,PDFViews.PDFEditorView}[
     (key, v) for (key, v) in e.nodes
     if key isa Tuple && length(key) == 2 && key[1] === :pdf_editor && v isa PDFViews.PDFEditorView
   ]
-  isempty(entries) && return nothing
+  if isempty(entries)
+    ts.active = false
+    return nothing
+  end
   shown_path = pdf_shown(e) ? e.buf.path : nothing
   shown = shown_path === nothing ? nothing : _find_pdf_view(e, shown_path)
   w = window_of(e)

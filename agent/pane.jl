@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! popups with_clip image_aspect Icon stop! click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! popups with_clip image_aspect Icon stop! click_starts! click_ends! paint_key paint_bounds paint_dirty
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" thumbnail
 @use "../merge" unified
@@ -1855,19 +1855,32 @@ session_tick!(e) = begin
   chat_p = chat_shown(e) ? get(e.nodes, (:chat, e.buf.path), nothing) : nothing
   w = window_of(e)
   if w !== nothing
-    for key in (AGENT_MENU, MODEL_MENU, MODE_MENU)
-      k = findfirst(q -> q.key == key, popups(w))
-      if k !== nothing
-        owner = popups(w)[k].content.of
-        owner === shown || owner === chat_p || close_popup!(w, key)
+    ps = popups(w)
+    if !isempty(ps)
+      for key in (AGENT_MENU, MODEL_MENU, MODE_MENU)
+        k = findfirst(q -> q.key == key, ps)
+        if k !== nothing
+          owner = ps[k].content.of
+          owner === shown || owner === chat_p || close_popup!(w, key)
+        end
       end
     end
   end
-  for p in agent_panes(e)
+  top = top_editor(e)
+  for t in all_tabs(top)
+    p = t.agent
+    p isa AgentPane || continue
     if p !== shown && w !== nothing && p.field !== nothing && w.focus === p.field
       focus(e)
     end
     pane_tick!(p, e; visible=(p === shown || p === chat_p))
+  end
+  fallback = state_of(top, AgentMode).pane
+  if fallback isa AgentPane
+    if fallback !== shown && w !== nothing && fallback.field !== nothing && w.focus === fallback.field
+      focus(e)
+    end
+    pane_tick!(fallback, e; visible=(fallback === shown || fallback === chat_p))
   end
   nothing
 end
@@ -2656,6 +2669,7 @@ end
 top_of_line(e, i) = begin
   a = e.layout
   a isa FileLayout && return num(PAGE_TOP + file_top(a, clamp(i, 1, length(a))))
+  a isa PageLayout && return num(PAGE_TOP + page_top_of_line(a, clamp(i, 1, max(1, a.nlines))))
   num(PAGE_TOP + a[max(last_up_to(it -> it.first, a, i), 1)].top)
 end
 
@@ -2664,6 +2678,7 @@ page_end_y(e) = begin
   a = e.layout
   isempty(a) && return 0.0
   a isa FileLayout && return num(PAGE_TOP + last(a.bottoms))
+  a isa PageLayout && return num(PAGE_TOP + page_total(a))
   it = a[end]
   num(PAGE_TOP + it.top + it.tall)
 end
@@ -2875,6 +2890,18 @@ The outline of the page, at the right of the window, with its head under the
 top bar. In agent mode it's on the window's glass, in the dark colours of the
 agent's pane. Elsewhere it's in the page's colours, as the sidebar is.
 """
+inputs(o::OutlinePane) = begin
+  e = editor(o)
+  (html_shown(e) || page_object(e) !== nothing) && return nothing
+  state_of(e, PageGlide).line != 0 && return nothing
+  b = e.buf
+  (objectid(b), b.path, b.view, b.version, b.caret, b.anchor, b.reading, b.fixed,
+   block_selection(b), picked(b), hash(o.folded), objectid(e.layout),
+   e.scroll.offset, e.scroll.viewport, o.scroll.offset, o.scroll.viewport,
+   right_w(e), window_size(e)[2], agent_shows(e), e.theme, e.look,
+   colours.ink, colours.dim, colours.string)
+end
+
 describe(o::OutlinePane) = (e = editor(o); with_pane_colours(() -> outline_view(o, e), agent_shows(e)))
 
 # The heading tree changes on edits and folds. Its reading indicator and
@@ -2990,6 +3017,19 @@ outline_shows(e) = e.right && right_view(e) isa OutlinePane
 
 # The rows, one under the other, with the line drawn over their left. Long outlines are virtualized
 # to the visible scroll window so 250-function files don't lay out every OutlineRow on every frame.
+inputs(l::OutlineLine) = begin
+  n = length(l.rows)
+  if n <= 40 || l.scroll_view <= 0px
+    return (objectid(l.rows), n, false, 1, n)
+  end
+  row_h = num(OUTLINE_ROW)
+  top = max(0.0, num(l.scroll_top) - 6.0)
+  view = num(l.scroll_view)
+  lo = clamp(floor(Int, top / row_h) - 3, 1, n)
+  hi = clamp(ceil(Int, (top + view) / row_h) + 4, lo, n)
+  (objectid(l.rows), n, true, lo, hi)
+end
+
 describe(l::OutlineLine) = begin
   n = length(l.rows)
   if n <= 40 || l.scroll_view <= 0px
@@ -3117,6 +3157,10 @@ outline_points_slice(rows, lo::Int, hi::Int, k::Int, part::Float64, left::Float6
   end
   (ps, done, dot)
 end
+
+paint_bounds(::OutlineLine, ui::ConcreteRect) = (num(ui.left), num(ui.top), 28.0, num(ui.height))
+paint_key(l::OutlineLine, ui::ConcreteRect) = (objectid(l.rows), length(l.rows), l.now, l.part, l.scroll_top, l.scroll_view, l.wide, colours.ink)
+paint_dirty(::OutlineLine, ui::ConcreteRect, prev, cur) = [(num(ui.left), num(ui.top), 28.0, num(ui.height))]
 
 # The line over the rows' left: its track, the part that you've read, and the dot where you are, with a gap round the dot
 draw(ctx, size, ui::ConcreteRect, l::OutlineLine) = begin

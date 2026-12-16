@@ -263,7 +263,8 @@ blocks(d::Document, items) = begin
   can_cache = hosted(e) === nothing && gone_now(e) === nothing && slideshow(e) === nothing &&
               items isa SubArray && parent(items) === e.layout && parentindices(items) == (e.shown,)
   stable = can_cache && reusable_text(e)
-  old = can_cache ? get(e.nodes, :visible_blocks, nothing) : nothing
+  pc = page_cache(e)
+  old = can_cache ? pc.visible_blocks : nothing
   if stable && old !== nothing && old.layout.value === e.layout && old.version == e.buf.version &&
      old.shown == e.shown && old.document === d
     for x in old.parts
@@ -274,10 +275,10 @@ blocks(d::Document, items) = begin
   prev_parts = (can_cache && old !== nothing && old.document === d && old.path == e.buf.path && old.version == e.buf.version) ? old.parts : nothing
   parts = build_blocks(d, items, prev_parts)
   if can_cache
-    e.nodes[:visible_blocks] = (layout=WeakRef(e.layout), version=e.buf.version, shown=e.shown,
-                                document=d, parts=parts, path=e.buf.path)
+    pc.visible_blocks = (layout=WeakRef(e.layout), version=e.buf.version, shown=e.shown,
+                         document=d, parts=parts, path=e.buf.path)
   else
-    delete!(e.nodes, :visible_blocks)
+    pc.visible_blocks = nothing
   end
   parts
 end
@@ -368,6 +369,9 @@ describe(d::Document) = begin
     if items isa FileLayout
       lo = file_row(items, from, true)
       hi = max(lo, file_row(items, to))
+    elseif items isa PageLayout
+      lo = page_row(items, from, true)
+      hi = max(lo, page_row(items, to))
     elseif cols === nothing || isempty(cols.columns)
       a, b_hi = 1, n
       while a < b_hi
@@ -471,8 +475,10 @@ lines are at the top of the window, so a box that opens under them has room to
 show. A kind of folder whose own page has no text to type at its end can have
 less: see `page_bottom(e, o)`.
 """
+const PAGE_BOTTOM_HOOK = HookCache(Tuple{Any,Any})
+
 page_bottom(e) = numbered(e.buf) ? max(PAGE_BOTTOM, e.scroll.viewport - CODE_END) :
-  (o = page_object(e); o === nothing ? PAGE_BOTTOM : convert(px, something(Base.invokelatest(page_bottom, e, o), PAGE_BOTTOM)))
+  (o = page_object(e); (o === nothing || hook_is_default(PAGE_BOTTOM_HOOK, page_bottom, typeof(e), typeof(o))) ? PAGE_BOTTOM : convert(px, something(Base.invokelatest(page_bottom, e, o), PAGE_BOTTOM)))
 
 "The room under the page that `page_view` gives for `o`, or nothing for a page's own room"
 page_bottom(e, @nospecialize(o)) = nothing

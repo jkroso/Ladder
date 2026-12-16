@@ -24,7 +24,9 @@
 @use "./blocks/gallery" => Galleries
 @use "./blocks/find" => Searches
 
-export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top, Item, Live, Grid, isspread, Glide, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
+export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top,
+       PageChunk, PageLayout, page_row, page_top_of_line, page_item_at_line, page_total,
+       Item, Live, Grid, isspread, Glide, FlowStore, page_cache, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
        ToolButton, TableButton, Mode, Levels, Stop, Way, JuliaCode, Title, CheckCount, ReadOnly, SendButton, WaitDot,
        Paragraph, Heading, List, Quote, CodeBlock, Table, Rule, LiveBlock, SheetBlock, Trouble, Block,
        FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, Behind, button, FileView,
@@ -171,6 +173,125 @@ file_row(a::FileLayout, y, preceding=false) = begin
   a.ends[k] - c.count + clamp(j, 1, c.count)
 end
 
+"A chunk of contiguous Markdown lines with local line offsets (1..lines) and local top offsets (0px..height)."
+struct PageChunk
+  count::Int            # number of Items in this chunk
+  lines::Int            # number of source lines covered by this chunk
+  items::Vector{Item}   # Items with local first/last (1..lines) and local top (0px..height)
+  height::px            # total height of this chunk
+  static::Bool          # true iff every item is a plain static single-line Flow (no live/table/node/raw/html/comment)
+  has_code::Bool        # true iff any line in this chunk has Kind.code (depends on string_opens)
+end
+
+"Chunked Markdown layout exposing `AbstractVector{Item}` with O(log chunks) lookup and O(edited chunks) incremental updates."
+mutable struct PageLayout <: AbstractVector{Item}
+  chunks::Vector{PageChunk}
+  ends::Vector{Int}          # cumulative item counts
+  line_ends::Vector{Int}     # cumulative source line counts
+  bottoms::Vector{px}        # cumulative chunk bottom y (px)
+  total::Int                 # total item count
+  nlines::Int                # total source lines covered
+  version::Int               # b.version when laid out
+  ks::Vector{Line}           # kinds(b) snapshot
+  opens::Union{Nothing,Vector{Char}}  # string_opens(b) if any chunk had Kind.code
+  caret_line::Int
+  anchor_line::Int
+  picked::Union{Nothing,Tuple{Int,Int}}
+  style_key::Tuple
+  all_static::Bool
+  full_key::Any
+end
+
+Base.size(pl::PageLayout) = (pl.total,)
+Base.IndexStyle(::Type{PageLayout}) = IndexLinear()
+
+Base.getindex(pl::PageLayout, idx::Int) = begin
+  @boundscheck (1 <= idx <= pl.total || throw(BoundsError(pl, idx)))
+  k = searchsortedfirst(pl.ends, idx)
+  c = @inbounds pl.chunks[k]
+  j = idx - (k == 1 ? 0 : @inbounds(pl.ends[k - 1]))
+  it = @inbounds c.items[j]
+  y0 = k == 1 ? 0px : @inbounds(pl.bottoms[k - 1])
+  l0 = k == 1 ? 0 : @inbounds(pl.line_ends[k - 1])
+  Item(it.first + l0, it.last + l0, it.top + y0, it.tall, it.content)
+end
+
+"Total height of a chunked Markdown layout."
+page_total(pl::PageLayout) = isempty(pl.bottoms) ? 0px : @inbounds(pl.bottoms[end])
+
+"Item containing source line `line` in `pl`, in O(log chunks)."
+page_item_at_line(pl::PageLayout, line::Int) = begin
+  isempty(pl.chunks) && return pl[1]
+  k = min(searchsortedfirst(pl.line_ends, line), length(pl.chunks))
+  c = @inbounds pl.chunks[k]
+  l0 = k == 1 ? 0 : @inbounds(pl.line_ends[k - 1])
+  y0 = k == 1 ? 0px : @inbounds(pl.bottoms[k - 1])
+  rel = clamp(line - l0, 1, c.lines)
+  if c.count == c.lines
+    it = @inbounds c.items[rel]
+    return Item(it.first + l0, it.last + l0, it.top + y0, it.tall, it.content)
+  end
+  lo, hi = 1, c.count
+  while lo < hi
+    mid = (lo + hi) >>> 1
+    @inbounds(c.items[mid].last) < rel ? (lo = mid + 1) : (hi = mid)
+  end
+  it = @inbounds c.items[lo]
+  Item(it.first + l0, it.last + l0, it.top + y0, it.tall, it.content)
+end
+
+"Top y (px) of source line `line` in `pl`, in O(log chunks) without allocating an Item."
+page_top_of_line(pl::PageLayout, line::Int) = begin
+  isempty(pl.chunks) && return 0px
+  k = min(searchsortedfirst(pl.line_ends, line), length(pl.chunks))
+  c = @inbounds pl.chunks[k]
+  l0 = k == 1 ? 0 : @inbounds(pl.line_ends[k - 1])
+  y0 = k == 1 ? 0px : @inbounds(pl.bottoms[k - 1])
+  rel = clamp(line - l0, 1, c.lines)
+  if c.count == c.lines
+    return @inbounds(c.items[rel].top) + y0
+  end
+  lo, hi = 1, c.count
+  while lo < hi
+    mid = (lo + hi) >>> 1
+    @inbounds(c.items[mid].last) < rel ? (lo = mid + 1) : (hi = mid)
+  end
+  @inbounds(c.items[lo].top) + y0
+end
+
+"Item index at vertical offset `y` (px) in `pl`, in O(log chunks). With `preceding=true`, first item whose bottom >= `y`; else last item whose top <= `y`."
+page_row(pl::PageLayout, y::px, preceding::Bool=false) = begin
+  isempty(pl.chunks) && return 1
+  if preceding
+    k = min(searchsortedfirst(pl.bottoms, y), length(pl.chunks))
+    c = @inbounds pl.chunks[k]
+    y0 = k == 1 ? 0px : @inbounds(pl.bottoms[k - 1])
+    dy = y - y0
+    base = k == 1 ? 0 : @inbounds(pl.ends[k - 1])
+    lo, hi = 1, c.count
+    while lo < hi
+      mid = (lo + hi) >>> 1
+      it = @inbounds c.items[mid]
+      it.top + it.tall < dy ? (lo = mid + 1) : (hi = mid)
+    end
+    return base + lo
+  else
+    # Last chunk whose top (prev bottom) <= y
+    k = searchsortedlast(pl.bottoms, y) + 1
+    k > length(pl.chunks) && (k = length(pl.chunks))
+    c = @inbounds pl.chunks[k]
+    y0 = k == 1 ? 0px : @inbounds(pl.bottoms[k - 1])
+    dy = y - y0
+    base = k == 1 ? 0 : @inbounds(pl.ends[k - 1])
+    lo, hi = 1, c.count
+    while lo < hi
+      mid = (lo + hi + 1) >>> 1
+      @inbounds(c.items[mid].top) <= dy ? (lo = mid) : (hi = mid - 1)
+    end
+    return base + lo
+  end
+end
+
 "True when `g` is a spreadsheet, not a table"
 isspread(g::Grid) = g.head > 0px
 
@@ -186,6 +307,34 @@ mutable struct Glide
   buf::UInt                 # the page it's on
   key::Tuple{Pos,Int}       # where the caret was in the text when it left, and the version of the text
 end
+
+mutable struct FlowStore <: AbstractDict{Any,Any}
+  dict::Dict{Any,Any}
+  gen::Int
+  palette_frost::Any
+  primary::Bool
+end
+FlowStore(primary::Bool=true) = FlowStore(Dict{Any,Any}(), 0, nothing, primary)
+Base.length(f::FlowStore) = length(f.dict)
+Base.isempty(f::FlowStore) = isempty(f.dict)
+Base.haskey(f::FlowStore, k) = haskey(f.dict, k)
+Base.getindex(f::FlowStore, k) = f.dict[k]
+Base.setindex!(f::FlowStore, @nospecialize(v), k) = (f.dict[k] = v; f)
+Base.get(f::FlowStore, k, @nospecialize(default)) = get(f.dict, k, default)
+Base.get(fn::Union{Function,Type}, f::FlowStore, k) = get(fn, f.dict, k)
+Base.get!(f::FlowStore, k, @nospecialize(default)) = get!(f.dict, k, default)
+Base.get!(fn::Union{Function,Type}, f::FlowStore, k) = get!(fn, f.dict, k)
+Base.delete!(f::FlowStore, k) = (delete!(f.dict, k); f)
+Base.pop!(f::FlowStore, k, @nospecialize(default)) = pop!(f.dict, k, default)
+Base.pop!(f::FlowStore, k) = pop!(f.dict, k)
+Base.empty!(f::FlowStore) = (empty!(f.dict); f.gen += 1; f.palette_frost = nothing; f)
+Base.keys(f::FlowStore) = keys(f.dict)
+Base.values(f::FlowStore) = values(f.dict)
+Base.pairs(f::FlowStore) = pairs(f.dict)
+Base.iterate(f::FlowStore) = iterate(f.dict)
+Base.iterate(f::FlowStore, s) = iterate(f.dict, s)
+Base.filter!(pred, f::FlowStore) = (filter!(pred, f.dict); f)
+Base.sizehint!(f::FlowStore, n) = (sizehint!(f.dict, n); f)
 
 @def mutable struct Editor <: SemanticUI
   buf::Buffer = Buffer()
@@ -239,8 +388,9 @@ end
   scroll::Scroll = Scroll(width(grow=grow), height(grow=grow), scrollbar_inset=0px)   # the page's scrollbar is at the window's edge
   files_scroll::Scroll = Scroll(width(grow=grow), height(grow=grow))
   nodes::Dict{Any,Any} = Dict{Any,Any}()   # the parts of the window, kept between frames
-  flows::Dict{Any,Any} = Dict{Any,Any}()
-  layout::Union{Vector{Item},FileLayout} = Item[]
+  states::IdDict{DataType,Any} = IdDict{DataType,Any}()   # typed per-window state structs (`state_of`)
+  flows::FlowStore = FlowStore()
+  layout::Union{Vector{Item},FileLayout,PageLayout} = Item[]
   shown::UnitRange{Int} = 1:0           # the items that were built for the last frame
   width::px = PROSE_W                   # how wide the text is
   widest::px = PROSE_W                  # the widest the text gets, before zooming. The settings page sets it.
@@ -455,7 +605,17 @@ What the window of the editor `e` keeps of the kind `T`: the one that it has,
 or a new `T()` the first time that it's asked for. `T` is a struct with a
 default for each field.
 """
-state_of(e, ::Type{T}) where T = get!(T, e.nodes, T)::T
+state_of(e, ::Type{T}) where T = get!(T, e.states, T)::T
+
+"Concrete typed per-buffer cache for `b` in editor `e`, auto-reset when `empty!(e.flows)` bumps `e.flows.gen`."
+@inline function page_cache(e::Editor, b::Buffer=e.buf)::PageCache
+  c = b.cache
+  e.flows.primary || return c
+  id = objectid(e)
+  gen = e.flows.gen
+  (c.gen == gen && c.owner == id) || reset_page_cache!(c, id, gen)
+  c
+end
 
 # --- what a window keeps for more than one file --------------------------------------------
 #
@@ -557,6 +717,7 @@ docdir(e) = isempty(e.buf.path) ? e.folder : dirname(e.buf.path)
 item(e, i::Int) = begin
   items = e.layout
   items isa FileLayout && return items[clamp(i, 1, length(items))]
+  items isa PageLayout && return page_item_at_line(items, i)
   lo, hi = 1, length(items)
   while lo < hi
     mid = (lo + hi) >>> 1

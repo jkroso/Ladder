@@ -118,7 +118,7 @@ end
   # Many lines laid out in full make room for more, and the file's layout stays, with where its docstrings are.
   foreach(k -> e.flows[(:file, "line $k", code_line)] = it.content, 1:3length(b.lines)+100)
   K.spare_flows!(e)
-  @test length(e.flows) == 1 && only(values(e.flows)) isa K.Laid && K.file_lines(e, b) === kept
+  @test isempty(e.flows) && K.page_cache(e, b).laid isa K.Laid && K.file_lines(e, b) === kept
 end
 
 @testset "after a change, only the lines that changed are laid out again" begin
@@ -233,11 +233,11 @@ end
   @test row in e.shown
   x, y = e.origin
   @test K.locate(e, (x + 5 * e.layout.style.wide, y + it.top + it.tall/2)) == b.caret
-  @test haskey(e.flows, (:lines, long, :code))
+  @test K.page_cache(e, b).laid isa K.Laid && haskey(e.buffers, long)
   K.open!(e, start)
   K.close_tab!(e, long)
   frames()
-  @test !haskey(e.flows, (:lines, long, :code))
+  @test !haskey(e.buffers, long)
 end
 
 close(w)

@@ -18,7 +18,7 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        page_back!, wide_words, chip_click, chip_kind, chip_start, look!, look_of, put_look!, shown_at, drag!,
        hint, head_in_charge, block_in_charge, own_levels, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
        page_bottom, holds_words, move!, open_palette!, show_code!,
-       SyncDict, StagedSyncDict, flush_staged!, in_latest, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
+       SyncDict, StagedSyncDict, flush_staged!, in_latest, HookCache, hook_is_default, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
        STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS,
        EXT_CACHE_PRELOAD, EXT_CACHE_BUILD
 
@@ -430,6 +430,65 @@ Base.iterate(::SyncDict, (snap, i)) = i > length(snap) ? nothing : (snap[i], (sn
 
 "Call `f(args...)` in the latest world without attaching method-table backedges to open extension hooks."
 in_latest(f, args...; kw...) = Base.invokelatest(f, args...; kw...)
+
+"""
+World-age-cached dispatch check for open extension hooks (e.g. `tab_summary`, `window_view`, `page_side`).
+Caches whether `(typeof(args)...)` resolves to the hook's known default method in the current world
+(`Base.get_world_counter()`), avoiding `Base.invokelatest` dynamic dispatch and tuple boxing on hot
+frames for plain `FS.File` / `FS.Directory` objects without attaching method-table backedges.
+"""
+mutable struct HookCache
+  world::UInt
+  fallback_tt::DataType
+  default_method::Any
+  a1::Any; a2::Any; a3::Any; av::Bool
+  b1::Any; b2::Any; b3::Any; bv::Bool
+end
+HookCache(fallback_tt::DataType) = HookCache(UInt(0), fallback_tt, nothing, nothing, nothing, nothing, false, nothing, nothing, nothing, false)
+
+@inline function hook_is_default(c::HookCache, @nospecialize(f), ::Type{T1}) where {T1}
+  w = Base.get_world_counter()
+  if c.world == w
+    c.a1 === T1 && return c.av
+    c.b1 === T1 && return c.bv
+  end
+  resolve_hook!(c, w, f, Tuple{T1}, T1, nothing, nothing)
+end
+
+@inline function hook_is_default(c::HookCache, @nospecialize(f), ::Type{T1}, ::Type{T2}) where {T1,T2}
+  w = Base.get_world_counter()
+  if c.world == w
+    (c.a1 === T1 && c.a2 === T2) && return c.av
+    (c.b1 === T1 && c.b2 === T2) && return c.bv
+  end
+  resolve_hook!(c, w, f, Tuple{T1,T2}, T1, T2, nothing)
+end
+
+@inline function hook_is_default(c::HookCache, @nospecialize(f), ::Type{T1}, ::Type{T2}, ::Type{T3}) where {T1,T2,T3}
+  w = Base.get_world_counter()
+  if c.world == w
+    (c.a1 === T1 && c.a2 === T2 && c.a3 === T3) && return c.av
+    (c.b1 === T1 && c.b2 === T2 && c.b3 === T3) && return c.bv
+  end
+  resolve_hook!(c, w, f, Tuple{T1,T2,T3}, T1, T2, T3)
+end
+
+@noinline function resolve_hook!(c::HookCache, w::UInt, @nospecialize(f), @nospecialize(tt),
+                                 @nospecialize(t1), @nospecialize(t2), @nospecialize(t3))
+  if c.world != w
+    c.world = w
+    c.a1 = c.a2 = c.a3 = nothing
+    c.b1 = c.b2 = c.b3 = nothing
+  end
+  dm = c.default_method
+  if dm === nothing
+    dm = c.default_method = try Base.invokelatest(which, f, c.fallback_tt) catch; nothing end
+  end
+  is_def = dm !== nothing && try Base.invokelatest(which, f, tt) === dm catch; false end
+  c.b1, c.b2, c.b3, c.bv = c.a1, c.a2, c.a3, c.av
+  c.a1, c.a2, c.a3, c.av = t1, t2, t3, is_def
+  is_def
+end
 
 """
 A thread-safe Dict whose writes from a background startup thread stage in

@@ -570,13 +570,13 @@ const INLINE = "!`"   # what inline code starts with
 
 "The lines of `b` that have inline code"
 inline_lines(e, b::Buffer) = begin
-  slot = (:inline, b.path)
-  hit = get(e.flows, slot, nothing)
-  if hit isa Tuple && length(hit) == 4 && hit[1] === b
-    hit[2] == b.version && return hit[4]::Vector{Int}
-    ch = change_since(b, hit[2], hit[3])
+  pc = page_cache(e, b)
+  if pc.inline_ver == b.version
+    return pc.inline_lines
+  elseif pc.inline_ver >= 0
+    ch = change_since(b, pc.inline_ver, pc.inline_len)
     if ch !== nothing
-      old = hit[4]::Vector{Int}
+      old = pc.inline_lines
       from, to = ch.head + 1, ch.new_length - ch.tail
       if isempty(old)
         found = Int[]
@@ -584,7 +584,7 @@ inline_lines(e, b::Buffer) = begin
           occursin(INLINE, @inbounds(b.lines[i])) && push!(found, i)
         end
         val = isempty(found) ? old : found
-        e.flows[slot] = (b, b.version, ch.new_length, val)
+        pc.inline_ver, pc.inline_len, pc.inline_lines = b.version, ch.new_length, val
         return val
       else
         delta = ch.new_length - ch.old_length
@@ -599,13 +599,13 @@ inline_lines(e, b::Buffer) = begin
         for i in old
           i >= tail_start && push!(val, i + delta)
         end
-        e.flows[slot] = (b, b.version, ch.new_length, val)
+        pc.inline_ver, pc.inline_len, pc.inline_lines = b.version, ch.new_length, val
         return val
       end
     end
   end
   val = [i for (i, text) in enumerate(b.lines) if occursin(INLINE, text)]
-  e.flows[slot] = (b, b.version, length(b.lines), val)
+  pc.inline_ver, pc.inline_len, pc.inline_lines = b.version, length(b.lines), val
   val
 end
 

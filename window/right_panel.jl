@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in! fills_screen draw
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in! fills_screen draw paint_key
 @use "github.com/jkroso/UI.jl/Interface/abstract" UI
 @use "../base" exports...
 @use "../additions" exports...
@@ -81,14 +81,20 @@ What the panel at the right of the window belongs to, like git's panel of the
 repository that the window is in, or nothing: the panel of the page, or else of
 the sidebar's folder, as while a file of the repository shows.
 """
+const PAGE_SIDE_HOOK = HookCache(Tuple{Any,Any})
+const TEXT_SIDE_HOOK = HookCache(Tuple{Any,Any,Any})
+
+@inline fast_page_side(e, @nospecialize(o)) =
+  hook_is_default(PAGE_SIDE_HOOK, page_side, typeof(e), typeof(o)) ? nothing : in_latest(page_side, e, o)
+
 right_home(e) = begin
   o = page_object(e)
-  p = o === nothing ? nothing : in_latest(page_side, e, o)
+  p = o === nothing ? nothing : fast_page_side(e, o)
   p === nothing || return p
   t = text_side(e)
   t === nothing || return t
   d = directory(e)
-  d === nothing ? nothing : in_latest(page_side, e, d)
+  d === nothing ? nothing : fast_page_side(e, d)
 end
 
 """
@@ -103,7 +109,8 @@ text_side(e, @nospecialize(d), @nospecialize(o)) = nothing
 "What shows in the panel at the right beside the page of text that shows, or nothing: see `text_side(e, d, o)`. None shows in agent mode."
 text_side(e) = begin
   o = shown_text_file(e)
-  o === nothing || o.parent === nothing ? nothing : Base.invokelatest(text_side, e, o.parent, o)
+  (o === nothing || o.parent === nothing) && return nothing
+  hook_is_default(TEXT_SIDE_HOOK, text_side, typeof(e), typeof(o.parent), typeof(o)) ? nothing : Base.invokelatest(text_side, e, o.parent, o)
 end
 
 """
@@ -204,7 +211,7 @@ right_view(e) = begin
   key = (b.path, b.view, b.version, agent_shows(e), f, app, ss, h, Base.get_world_counter())
   s.view_valid && s.view_key == key && return s.view
   o = page_object(e)
-  own = agent_shows(e) || o === nothing ? nothing : in_latest(page_side, e, o)
+  own = agent_shows(e) || o === nothing ? nothing : fast_page_side(e, o)
   res = if own !== nothing
     own
   else
@@ -264,6 +271,8 @@ as the sidebar has it at its right edge: see `shadow_beside`. It isn't a node,
 so the mouse goes through it to the outline.
 """
 struct OutlineShadow <: UI end
+
+paint_key(::OutlineShadow, ui::ConcreteRect) = (ui.left, ui.top, ui.width, ui.height, dark_page())
 
 draw(ctx, size, ui::ConcreteRect, ::OutlineShadow) = begin
   f(x) = Float32(num(x))

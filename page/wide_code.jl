@@ -113,7 +113,7 @@ wide_code_flow(e, sp::CodeSpan, i::Int, raw::Bool) = begin
   s = state_of(e, WideCode)
   was, flows = e.width, e.flows
   s.busy = true
-  e.width, e.flows = sp.wide, get!(() -> Dict{Any,Any}(), flows, (:wide, sp.wide))
+  e.width, e.flows = sp.wide, get!(() -> FlowStore(false), flows, (:wide, sp.wide))
   f = try
     flow(e, i, raw)
   finally

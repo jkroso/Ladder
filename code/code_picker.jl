@@ -5,16 +5,18 @@
 # is in code_thing.jl.
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe rect draw_tool draw_tool_under tool_input tool_cursor redraw_in! popup_at focus
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe rect draw_tool draw_tool_under tool_draws tool_input tool_cursor redraw_in! popup_at focus
 @use "../base" exports...
 @use "./run_code" exports...
 @use "../agent/kinds" exports...
 @use "../agent/page" exports...
 @use "./code_thing" exports...
+@use "./code_thing" handle_lines
 @use "../agent/ask" exports...
 @use "./check_fails" exports...
 @use "../agent/window" agent_shows current_agent_pane
-@use "../agent/pointing" WebPart PointedUI point_at! pointing stop_pointing! draw_points draw_inspected POINT_COLOUR
+@use "../agent/pointing" WebPart PointedUI point_at! pointing stop_pointing! draw_points draw_inspected POINT_COLOUR pointed_at
+@use "../window/palette" PaletteState CommandPalette
 @use "../page/block_band" page_band stop_band!
 
 "True while the window of `t` is pointing at parts of the page for the agent: only after the Point command (⌘⌥P), not while ⌘⌥ are held"
@@ -139,6 +141,15 @@ tool_input(t::CodePicker, w, ::KeyPress{Keys.enter}) = begin
   p = current_agent_pane(t.editor)
   p === nothing || p.field === nothing || focus(p.field)
   true
+end
+
+tool_draws(t::CodePicker, w) = begin
+  e = t.editor
+  (t.asked !== nothing || t.about !== nothing || dragging(t) || pointing_now(t, w) ||
+   !isempty(ask_boxes(e)) || !isempty(ask_queue(e)) || !isempty(asks_ended(e)) ||
+   !isempty(pointed_at(e)) || handle_lines(t) !== nothing) && return true
+  p = state_of(e, PaletteState).palette
+  p isa CommandPalette && e.popup == :commands && p.command !== nothing
 end
 
 # A thing or a block of code that an agent is changing keeps its line, with what was asked, and then what the agent said.

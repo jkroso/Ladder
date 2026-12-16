@@ -12,7 +12,7 @@
 
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping
-@use "github.com/jkroso/MiniFB.jl/skia" measure_text line sk_color srgb
+@use "github.com/jkroso/MiniFB.jl/skia" measure_text line sk_color srgb current_gpu_ctx
 @use Skia
 @use Colors: @colorant_str, RGB, RGBA, Colorant
 
@@ -26,7 +26,7 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
        FILL_SIDE, CHECK_BAD, MOST_CHOICES, MARK_FILL, THEME_ORDER, NOTE_GAP, SPELL_RED, OUTCOME_ROUND,
        MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT,
-       PAGE_SHADOW_BLUR, PAGE_SHADOW_Y, paint_shadow, shadow_beside, cached_overlay
+       PAGE_SHADOW_BLUR, PAGE_SHADOW_Y, paint_shadow, shadow_beside, cached_overlay, make_offscreen_surface
 
 # --- look --------------------------------------------------------------------
 
@@ -277,9 +277,19 @@ drop_overlay!(o::OverlayImage) = begin
   nothing
 end
 
-const OVERLAY_CACHE = Dict{Symbol,OverlayImage}()
+const OVERLAY_CACHE = Dict{Tuple{Symbol,UInt},OverlayImage}()
 const OVERLAY_SAMPLING = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
                                                       Skia.SK_FILTER_MODE_NEAREST, Skia.SK_MIPMAP_MODE_NONE))
+
+"Create a matching offscreen Skia surface (GPU-resident on live GPU windows, raster on CPU)."
+make_offscreen_surface(surface, pw::Int, ph::Int) = begin
+  if current_gpu_ctx[] != C_NULL
+    off = Skia.sk_surface_make_surface(surface, Int32(pw), Int32(ph))
+    off != C_NULL && return off
+  end
+  info = Ref(Skia.sk_image_info_t(srgb[], Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(pw), Int32(ph)))
+  GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+end
 
 "Render `draw_fn(off_ctx)` into a cached device-pixel-aligned offscreen image for `(x, y, w, h)` keyed by `(tag, key)`."
 cached_overlay(draw_fn::Function, ctx, tag::Symbol, x::Real, y::Real, w::Real, h::Real, key) = begin
@@ -296,17 +306,17 @@ cached_overlay(draw_fn::Function, ctx, tag::Symbol, x::Real, y::Real, w::Real, h
   px0 = floor(Int, sx * x + tx)
   py0 = floor(Int, sy * y + ty)
   px1 = ceil(Int, sx * (x + w) + tx)
-  py1 = ceil(Int, sy * (y + h) + ty)
+  py1 = ceil(Int, sx * (y + h) + ty)
   pw, ph = px1 - px0, py1 - py0
   (pw > 0 && ph > 0) || return nothing
+  cache_slot = (tag, UInt(current_gpu_ctx[]))
   full_key = (sx, sy, tx - px0, ty - py0, pw, ph, key)
-  hit = skipping[] ? get(OVERLAY_CACHE, tag, nothing) : nothing
+  hit = skipping[] ? get(OVERLAY_CACHE, cache_slot, nothing) : nothing
   fresh_img = C_NULL
   img = if hit !== nothing && hit.key == full_key && hit.img != C_NULL
     hit.img
   else
-    info = Ref(Skia.sk_image_info_t(srgb[], Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(pw), Int32(ph)))
-    off = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+    off = make_offscreen_surface(surface, pw, ph)
     if off == C_NULL
       draw_fn(ctx)
       return nothing
@@ -323,11 +333,17 @@ cached_overlay(draw_fn::Function, ctx, tag::Symbol, x::Real, y::Real, w::Real, h
       return nothing
     end
     if skipping[]
-      prev = get(OVERLAY_CACHE, tag, nothing)
+      prev = get(OVERLAY_CACHE, cache_slot, nothing)
       prev !== nothing && drop_overlay!(prev)
+      if length(OVERLAY_CACHE) >= 24
+        for old in values(OVERLAY_CACHE)
+          drop_overlay!(old)
+        end
+        empty!(OVERLAY_CACHE)
+      end
       ov = OverlayImage(full_key, made, px0, py0, pw, ph)
       finalizer(drop_overlay!, ov)
-      OVERLAY_CACHE[tag] = ov
+      OVERLAY_CACHE[cache_slot] = ov
     else
       fresh_img = made
     end

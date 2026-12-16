@@ -27,7 +27,7 @@
 @use "./blocks/signature" => Signatures
 
 export look, table_text, editable_text, text_source, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
-       inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, Buffer, readonly, protected, isremote,
+       inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, PageCache, reset_page_cache!, Buffer, readonly, protected, isremote,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        READ, refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
@@ -101,6 +101,57 @@ end
 
 const CHANGE_LIMIT = 64
 
+"Concrete typed per-buffer caches released automatically when a buffer closes or `empty!(e.flows)` advances `gen`."
+Base.@kwdef mutable struct PageCache
+  owner::UInt = UInt(0)
+  gen::Int = -1
+  notes_ver::Int = -1
+  notes::Dict{String,Int} = Dict{String,Int}()
+  notes_stamp::Int = 0
+  inline_ver::Int = -1
+  inline_len::Int = 0
+  inline_lines::Vector{Int} = Int[]
+  spelling::Dict{Tuple{String,Int},Vector{Tuple{Int,Int}}} = Dict{Tuple{String,Int},Vector{Tuple{Int,Int}}}()
+  plain_flows::Dict{Tuple{String,Line,Bool,Union{Nothing,Vector{Tuple{Int,Int}}}},Flow} = Dict{Tuple{String,Line,Bool,Union{Nothing,Vector{Tuple{Int,Int}}}},Flow}()
+  code_flows::Dict{Tuple{String,Line,Bool,Char},Flow} = Dict{Tuple{String,Line,Bool,Char},Flow}()
+  file_flows::Dict{Tuple{String,Line,Char},Flow} = Dict{Tuple{String,Line,Char},Flow}()
+  text_region::Any = nothing
+  plain_cache::Any = nothing
+  page_names::Any = nothing
+  outline_cache::Any = nothing
+  words_cache::Any = nothing
+  visible_blocks::Any = nothing
+  selection_boxes::Any = nothing
+  laid_key::Any = nothing
+  laid::Any = nothing
+  opens::Any = nothing
+  chunk_layout::Any = nothing
+end
+
+"Clear all cached layout/flow entries on `c` when its editor's flow generation advances."
+function reset_page_cache!(c::PageCache, owner::UInt, gen::Int)
+  c.owner = owner
+  c.gen = gen
+  c.notes_ver = -1
+  c.inline_ver = -1
+  empty!(c.spelling)
+  empty!(c.plain_flows)
+  empty!(c.code_flows)
+  empty!(c.file_flows)
+  c.text_region = nothing
+  c.plain_cache = nothing
+  c.page_names = nothing
+  c.outline_cache = nothing
+  c.words_cache = nothing
+  c.visible_blocks = nothing
+  c.selection_boxes = nothing
+  c.laid_key = nothing
+  c.laid = nothing
+  c.opens = nothing
+  c.chunk_layout = nothing
+  c
+end
+
 "An open file"
 Base.@kwdef mutable struct Buffer
   path::String = ""
@@ -153,6 +204,7 @@ Base.@kwdef mutable struct Buffer
   # The text as an agent last knew it: what you last sent it, with every change that was made to the file from outside since
   told::Vector{String} = [""]
   sent::Vector{String} = [""]           # the text as it was when you last sent it to an agent, or when the file was opened
+  cache::PageCache = PageCache()
 end
 
 "True when `b` shows the structured `:text` representation of a PDF file (form fields and page text)."

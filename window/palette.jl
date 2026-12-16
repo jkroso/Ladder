@@ -3,8 +3,8 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/MiniFB.jl/skia" srgb
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect scene show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_clip register_font weight_of weight_name TextInput Icon popups
+@use "github.com/jkroso/MiniFB.jl/skia" srgb current_gpu_ctx
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect scene show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_clip register_font weight_of weight_name TextInput Icon popups paint_key paint_bounds
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../markdown" Kind words
@@ -1912,6 +1912,27 @@ lens_shapes(list; q=8.0) = begin
   ([crown; right; under; left], [crown; right; (cr2, ct + 1.0); (cl2, ct + 1.0); left], true)
 end
 
+paint_bounds(lens::PaletteLens, ui::ConcreteRect) = begin
+  plan = palette(editor(lens)).plan
+  (plan === nothing || plan.list === nothing) && return nothing
+  f = plan.list.frame
+  x0 = min(max(0.0, f.x - 32.0), f.x - OMNI_FOOT - 2.0)
+  y0 = max(0.0, f.y - 28.0)
+  x1 = max(min(plan.W, f.x + f.w + 32.0), f.x + f.w + OMNI_FOOT + 2.0)
+  sy1 = min(plan.bar.y, f.y + f.h + 36.0)
+  t = plan.list.target
+  y1 = t === nothing ? max(sy1, plan.bar.y + 2.0) : max(sy1, t.y + t.h + 2.0)
+  (x0, y0, max(0.0, x1 - x0), max(0.0, y1 - y0))
+end
+
+paint_key(lens::PaletteLens, ui::ConcreteRect) = begin
+  e = editor(lens)
+  plan = palette(e).plan
+  (plan === nothing || plan.list === nothing) && return :empty
+  l = plan.list
+  (plan.W, plan.bar.y, l.frame, l.target, l.kind, l.round, theme_shown(e))
+end
+
 draw(ctx, size, ui::ConcreteRect, lens::PaletteLens) = begin
   e = editor(lens)
   plan = palette(e).plan
@@ -1960,7 +1981,7 @@ drop_frost!(fc::FrostCache) = begin
   nothing
 end
 
-frost_key(e, p, size, sx, sy, tx, ty, x, y, w, h) = begin
+frost_state_key(e, p, x, y, w, h) = begin
   skipping[] || return nothing
   win = window_of(e)
   (win === nothing || (!win.animating && isempty(popups(win)))) || return nothing
@@ -1968,7 +1989,7 @@ frost_key(e, p, size, sx, sy, tx, ty, x, y, w, h) = begin
   click_chip(e, p) === nothing || return nothing
   b = e.buf
   b.view in (:markdown, :code, :text) || return nothing
-  if !(e.layout isa FileLayout)
+  if !(e.layout isa FileLayout || (e.layout isa PageLayout && e.layout.all_static))
     for i in e.shown
       1 <= i <= length(e.layout) || return nothing
       c = @inbounds e.layout[i].content
@@ -1977,11 +1998,33 @@ frost_key(e, p, size, sx, sy, tx, ty, x, y, w, h) = begin
   end
   tabs_scroll = get(e.nodes, :tabs_scroll, nothing)
   tabs_off = tabs_scroll === nothing ? 0px : tabs_scroll.offset
-  (size, sx, sy, tx, ty, x, y, w, h, OMNI_BLUR, OMNI_FADE,
+  (x, y, w, h, OMNI_BLUR, OMNI_FADE,
    objectid(b), b.path, b.version, b.view, b.reading, b.plain, b.caret, b.anchor,
    e.scroll.offset, sideways(e), e.width, e.theme, e.look, e.shown, e.panel, e.side, e.right,
    e.origin, e.files_scroll.offset, tabs_off, win !== nothing && win.focus === e,
    colours.bg, colours.ink, colours.panel, Base.get_world_counter())
+end
+
+frost_key(e, p, size, sx, sy, tx, ty, x, y, w, h) = begin
+  sk = frost_state_key(e, p, x, y, w, h)
+  sk === nothing ? nothing : (size, sx, sy, tx, ty, UInt(current_gpu_ctx[]), sk)
+end
+
+paint_bounds(f::PaletteFrost, ui::ConcreteRect) = begin
+  plan = palette(editor(f)).plan
+  plan === nothing && return nothing
+  b, top = plan.band, plan.bar.y - OMNI_FADE
+  (b.x, top, b.w, max(0.0, b.y + b.h - top))
+end
+
+paint_key(f::PaletteFrost, ui::ConcreteRect) = begin
+  e = editor(f)
+  p = palette(e)
+  plan = p.plan
+  plan === nothing && return :empty
+  b, top = plan.band, plan.bar.y - OMNI_FADE
+  sk = frost_state_key(e, p, b.x, top, b.w, b.y + b.h - top)
+  sk === nothing ? :always : sk
 end
 
 draw(ctx, size, ui::ConcreteRect, f::PaletteFrost) = begin
@@ -2002,7 +2045,7 @@ draw(ctx, size, ui::ConcreteRect, f::PaletteFrost) = begin
     blur_under(ctx, x, y, w, h, OMNI_BLUR, fade=OMNI_FADE)
     return
   end
-  prev = get(e.flows, :palette_frost, nothing)
+  prev = e.flows.palette_frost
   if prev isa FrostCache && prev.key == key && prev.img != C_NULL
     paint_picture(ctx, prev.img, (0, 0, prev.pw, prev.ph),
                   ((prev.px0 - tx) / sx, (prev.py0 - ty) / sy, prev.pw / sx, prev.ph / sy))
@@ -2020,8 +2063,7 @@ draw(ctx, size, ui::ConcreteRect, f::PaletteFrost) = begin
     Skia.sk_image_unref(image)
     return
   end
-  info = Ref(Skia.sk_image_info_t(srgb[], Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(pw), Int32(ph)))
-  off = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+  off = make_offscreen_surface(surface, pw, ph)
   if off == C_NULL
     Skia.sk_image_unref(image)
     blur_under(ctx, x, y, w, h, OMNI_BLUR, fade=OMNI_FADE)
@@ -2042,7 +2084,7 @@ draw(ctx, size, ui::ConcreteRect, f::PaletteFrost) = begin
   prev isa FrostCache && drop_frost!(prev)
   fc = FrostCache(key, cached, px0, py0, pw, ph)
   finalizer(drop_frost!, fc)
-  e.flows[:palette_frost] = fc
+  e.flows.palette_frost = fc
   paint_picture(ctx, cached, (0, 0, pw, ph), ((px0 - tx) / sx, (py0 - ty) / sy, pw / sx, ph / sy))
 end
 

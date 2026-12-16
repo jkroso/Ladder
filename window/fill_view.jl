@@ -33,7 +33,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer WorldView play! has_life VideoPlayer pause! controls_show Mermaid click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer WorldView play! has_life VideoPlayer pause! controls_show Mermaid click_starts! click_ends! paint_key
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" => Diagrams
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" natural pdf_pages pdf_page pdf_size
@@ -332,6 +332,8 @@ end
 # Anything else that moved the picture, like a block above it that grew, puts
 # the buttons right on the next frame, which comes at once.
 
+paint_key(p::Page, ui::ConcreteRect) = (state_of(editor(p), FillState).laid_scroll = editor(p).scroll.offset; :none)
+
 "The scroll of the page that the last layout used, which the draw of the page keeps"
 draw(ctx, size, ui::ConcreteRect, p::Page) = begin
   e = editor(p)
@@ -356,6 +358,16 @@ fill_rect(e, f::Fillable) = begin
   moved = something(state_of(e, FillState).laid_scroll, e.scroll.offset) - e.scroll.offset
   (moved == 0px || !scrolls_with_page(e, f)) && return r
   (left=r.left, top=r.top + moved, width=r.width, height=r.height)
+end
+
+paint_key(f::Fillable, ui::ConcreteRect) = begin
+  at = state_of(editor(f), FillState).at
+  if at !== nothing && at[1] === f
+    r = at[2]
+    abs(num(ui.left - r.left)) + abs(num(ui.top - r.top)) + abs(num(ui.width - r.width)) + abs(num(ui.height - r.height)) > 0.5 &&
+      redraw_in!(f, 0)
+  end
+  :none
 end
 
 "The picture that has the buttons beside it draws again at once when it isn't where they were put for it"
@@ -438,6 +450,7 @@ describe(b::FillButton) = begin
 end
 
 cursor(::FillButton) = :hand
+paint_key(b::FillButton, ui::ConcreteRect) = (b.rect = (ui.left, ui.top, ui.width, ui.height); :none)
 draw(ctx, size, ui::ConcreteRect, b::FillButton) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
 
 onmouse(b::FillButton, ev::MouseMove) = begin
@@ -461,6 +474,7 @@ end
 describe(b::PlayButton) = (v = moving_world(b.parent); square_button(v !== nothing && v.playing ? "pause-fill" : "play-fill", ishovered(b)))
 
 cursor(::PlayButton) = :hand
+paint_key(b::PlayButton, ui::ConcreteRect) = (b.rect = (ui.left, ui.top, ui.width, ui.height); :none)
 draw(ctx, size, ui::ConcreteRect, b::PlayButton) = (b.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
 
 "What a click on the PlayButton `b` does, for its tooltip"

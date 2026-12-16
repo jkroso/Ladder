@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of popup! close_popup! redraw_in! popups Bubble SemanticUI drag_window!
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of popup! close_popup! redraw_in! popups Bubble SemanticUI drag_window!
 @use "../blocks/sheet" shown
 @use "../base" exports...
 @use "../blocks/takeoff_view" exports...
@@ -24,7 +24,7 @@
 @use "../page/editing" exports...
 @use "./right_panel" exports...
 @use "../term/terminal_view" term_shown
-@use "./tabs" files_listed menu_w side_button side_least
+@use "./tabs" files_listed menu_w side_button side_least own_side_menu
 @use "./title_path" bar_name title_edited
 
 export BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, said_face, said_part
@@ -62,6 +62,35 @@ bar that's over the sidebar.
 history_buttons(e) = e.panel || agent_shows(e) ? (button(e, :back, "arrow-left"), button(e, :forward, "arrow-right")) : ()   # in agent mode they're at the end of the agent's heading
 
 
+
+const BREAD_CRUMB_2 = HookCache(Tuple{Any,Any})
+const BREAD_CRUMB_3 = HookCache(Tuple{Any,Any,Any})
+
+fast_bread_crumb_default(e, @nospecialize(wo)) =
+  wo === nothing ? true :
+  hook_is_default(BREAD_CRUMB_2, bread_crumb, typeof(e), typeof(wo)) &&
+  hook_is_default(BREAD_CRUMB_3, bread_crumb, typeof(e), typeof(wo.parent), typeof(wo))
+
+inputs(t::TopBar) = begin
+  e = editor(t)
+  haskey(e.nodes, :renamer) && ended_rename!(e)
+  (agent_shows(e) || bar_inks(e) != (nothing, nothing, nothing) || slideshow(e) !== nothing || as_app(e) ||
+   sliding(e) || right_sliding(e) || clearing(e) || bar_sliding(e) ||
+   filled(e) || lowered(e) !== nothing || zooming(e) !== nothing ||
+   page_object(e) !== nothing || !isempty(BAR_PARTS) || own_side_menu(e) ||
+   !isempty(blog_part(e)) || !isempty(check_part(e)) || !isempty(agent_part(e)) ||
+   !isempty(diff_part(e)) || !isempty(commit_part(e))) && return nothing
+  wo = window_object(e)
+  fast_bread_crumb_default(e, wo) || return nothing
+  b = e.buf
+  rv = right_view(e)
+  (objectid(b), b.path, b.view, b.fixed, b.reading, b.about, readonly(b),
+   window_size(e)[1], e.panel, panel_w(e), opened(e), e.hidden, e.full_screen, e.plain, e.zoom,
+   bar_height(e), bar_top(e), waiting_dot(e),
+   rv === nothing ? UInt(0) : objectid(rv), rv === nothing ? 0px : right_w(e), right_opened(e),
+   e.width, text_left(e), isempty(e.back), isempty(e.ahead),
+   e.theme, e.look, colours.bg, colours.ink, colours.dim, colours.faint, colours.hover, colours.accent, colours.line)
+end
 
 # In agent mode the two ends of the bar lie over the dark panes, so they have the panes' colours. The middle is over the page's card.
 # Over a web page the bar has the page's colours. See `bar_inks`.
@@ -290,7 +319,8 @@ at the buttons of the bar's right end. `bar_space(e).title` is how wide
 that was in the last frame. What a kind of folder shows there starts at the
 page's left edge, unless `crumb_centred` says it stays in the middle.
 """
-bread_crumb(e, @nospecialize(o)) = Base.invokelatest(bread_crumb, e, o.parent, o)
+bread_crumb(e, @nospecialize(o)) =
+  hook_is_default(BREAD_CRUMB_3, bread_crumb, typeof(e), typeof(o.parent), typeof(o)) ? node!(Title, e, :title) : Base.invokelatest(bread_crumb, e, o.parent, o)
 bread_crumb(e, ::Nothing) = bread_crumb(e, nothing, nothing)
 bread_crumb(e, @nospecialize(d), @nospecialize(o)) = node!(Title, e, :title)
 

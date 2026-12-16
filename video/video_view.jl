@@ -95,6 +95,7 @@ function cut_part(e, path::AbstractString; scaffold::Bool=false)
     end
   end
   v = node!(() -> Videos.VideoView(path=p), e, (:video, p))
+  state_of(e, VideoTickState).active = true
   if v.doc !== nothing && isfile(p) && !Videos.edited(v)
     mt = Float64(mtime(p))
     mt != v.disk_mtime && Videos.reload!(v)
@@ -147,6 +148,10 @@ end
 
 # --- lifecycle & commands ------------------------------------------------------------
 
+@def mutable struct VideoTickState
+  active::Bool = false
+end
+
 "The video editors that are open in the window of `e`"
 videos(e) = Videos.VideoView[v for (key, v) in e.nodes if key isa Tuple && length(key) == 2 && key[1] === :video && v isa Videos.VideoView]
 
@@ -195,8 +200,13 @@ holds it, pause playback, poll running exports/transcriptions, and drop views wh
 `.cut` file has been deleted.
 """
 video_tick!(e) = begin
+  ts = state_of(e, VideoTickState)
+  ts.active || return nothing
   vs = videos(e)
-  isempty(vs) && return nothing
+  if isempty(vs)
+    ts.active = false
+    return nothing
+  end
   shown_path = video_shown(e) ? _shown_video_path(e) : nothing
   shown = shown_path === nothing ? nothing : get(e.nodes, (:video, shown_path), nothing)
   w = window_of(e)

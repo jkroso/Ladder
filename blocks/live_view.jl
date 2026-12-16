@@ -111,6 +111,8 @@ rewrap!(e) = begin
     y = win.mouse[2] - above_page(e) - PAGE_TOP + e.scroll.offset
     i = if e.layout isa FileLayout
       0px <= y < last(e.layout.bottoms) ? file_row(e.layout, y) : nothing
+    elseif e.layout isa PageLayout
+      0px <= y < page_total(e.layout) ? page_row(e.layout, y) : nothing
     else
       findfirst(it -> it.top <= y < it.top + it.tall, e.layout)
     end

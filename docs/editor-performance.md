@@ -119,17 +119,65 @@ A local Julia 1.13.4 run with `-O0` measured the following medians comparing ini
 
 With `describe` (~0.7 ms) and `layout` (~0.2 ms) now well under 1 ms on steady frames, the remaining ~2.3–3.0 ms steady-frame floor is full-window CPU Skia repainting in UI.jl/MiniFB.jl.
 
-## 5. Next architectural priorities (proposed)
+## 5. Stage 5 architectural upgrades (implemented)
 
-Prioritize renderer compositing and rich-Markdown virtualization ahead of text-storage migration:
+With Stage 4 idle `describe` and `layout` under 1 ms, Stage 5 addressed the remaining bottlenecks across `MiniFB.jl`, `UI.jl`, and `Ladder`: full-window CPU rasterization, GPU-retained compositing, chunked Markdown virtualization, top-level chrome memoization + zero-scan ticks + incremental `_rects`, and typed per-buffer caches + world-age-cached extension dispatch.
 
-1. **Dirty-rect / static-layer compositing in UI.jl / MiniFB.jl.** Today, every caret blink or hover repaints the entire window on the CPU (~2.5–3.0 ms even when 0 nodes re-describe). Caching static composited layers or clipping repaints to dirty rectangles directly targets the remaining steady-frame floor.
-2. **Rich Markdown layout virtualization.** Extend chunked virtualization (as in Stage 3 `FileLayout`) to long Markdown documents with tables, fenced code blocks, and live blocks so edits and scroll avoid O(N) full-document item assembly.
-3. **Evaluate persistent text storage (deferred).** Keep `Vector{String}` as the baseline until the two items above are addressed or measurements isolate array/line-copy cost on 100k+ line files or megabyte single lines. When evaluated, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat today's shared undo chunks without regressing ordinary typing or small-file memory.
+### 5.1 Dirty-rect repainting and scroll-blit compositing (`MiniFB.jl` / `UI.jl` / `Ladder`)
+
+- **Retained pixel buffer + dirty-rect clipping.** [MiniFB.jl/skia.jl](../../MiniFB.jl/skia.jl) retains the previous frame buffer (`cpu_valid`) and clips Skia painting to the planned dirty rectangles (`clip_dirty!`). [UI.jl/Interface/draw.jl](../../UI.jl/Interface/draw.jl) builds structural `NodeSnap` trees (with double-buffered O(1) `SnapCache` reuse for unchanged `ConcreteRect` subtrees and fast style hashing), diffs against the previous frame, merges dirty rects without L-shaped area blow-up, and skips painting entirely when `dirty` is empty.
+- **Scroll-blit for `Scroll` viewports.** When a `Scroll` shifts by `Δoffset` with matching rigid children (`try_scroll_blit!`, `finalize_scroll_blit!`), `MiniFB.jl` shifts the overlapping pixels in-place (`blit_cpu_rect!` via C `memmove` or `blit_gpu_rect!` via GPU FBO snapshot with `SK_BLEND_MODE_SRC`), trims opaque full-height side panels (`Sidebar`, `OutlinePane`) and top/bottom overlays, and repaints only the newly exposed band and floating overlays.
+- **Fine-grained custom-draw invalidation.** `paint_key`, `paint_bounds`, `paint_dirty`, and `tool_draws` protocols in [UI.jl/Interface/abstract.jl](../../UI.jl/Interface/abstract.jl) let custom-drawn nodes (`Document`, `OutlineLine`, `Sidebar`, `PaletteLens`, `PaletteFrost`, `CodePicker`, `Icon`, `SVG`, `Tipped`) report exact dirty bounds (e.g., <0.04% screen area on caret blink, 28px track strip on outline dot movement).
+
+### 5.2 GPU-retained offscreen FBO and GPU-resident overlays (`MiniFB.jl` / `Ladder`)
+
+- **Retained GPU FBO surface.** Live macOS windows already use GPU-backed Skia over OpenGL (`gr_direct_context_make_gl`, preserving compatibility with `ModernGL` in `cad/gl.jl` and `UI.jl` 3D views since `Skia.jl` lacks C-API Metal bindings). [MiniFB.jl/skia.jl](../../MiniFB.jl/skia.jl) now maintains a retained GPU-backed offscreen FBO (`GPU.retained` via `sk_surface_make_surface`), supports GPU-to-GPU dirty-rect and scroll-blit updates (`blit_gpu_rect!`), and exposes `current_gpu_ctx`.
+- **GPU-resident offscreen overlays.** [look.jl](../look.jl) (`make_offscreen_surface`, bounded `OVERLAY_CACHE`) and [window/palette.jl](../window/palette.jl) (`PaletteFrost`) create GPU-backed offscreen surfaces when `current_gpu_ctx[] != C_NULL`, keying caches by `(tag, UInt(current_gpu_ctx[]))` so blurred backdrops and shadows composite without CPU readback.
+
+### 5.3 Chunked virtualization for rich Markdown (`PageLayout`)
+
+- **Chunked local-coordinate layout.** [PageChunk and PageLayout](../editor_type.jl) (`<: AbstractVector{Item}`) partition eligible Markdown pages (≥256 lines) into ~64-line chunks storing chunk-local line indices (`1..lines`) and chunk-local `top` offsets (`0px..height`), indexed by cumulative `ends`, `line_ends`, and `bottoms` prefix arrays for O(log chunks) `getindex`, `page_item_at_line`, `page_top_of_line`, and `page_row` queries.
+- **O(edited chunks) incremental updates.** On edits, inserts, or deletes in [page/page_layout.jl](../page/page_layout.jl), untouched static prefix and suffix `PageChunk`s are reused by reference without shifting or reallocating their `Item`s, re-laying out only the dirty chunk(s) and rebuilding the ~120-element prefix-sum arrays. Idle and scroll frames return the existing `PageLayout` instance in O(1).
+
+### 5.4 Event-driven invalidation, chrome memoization, and incremental `_rects`
+
+- **Incremental reusable `_rects`.** [UI.jl/Interface/draw.jl](../../UI.jl/Interface/draw.jl) replaces per-frame `delete!(_rects, id)` with a reusable `RectIndex` that skips re-indexing when the `ConcreteRect` scene identity is unchanged and reuses its backing `IdDict` storage via `empty!` when dirty.
+- **Top-level chrome memoization.** `TopBar` ([window/bar_row.jl](../window/bar_row.jl)), `Sidebar` ([window/tabs.jl](../window/tabs.jl)), `OutlinePane`, and `OutlineLine` ([agent/pane.jl](../agent/pane.jl)) implement `inputs` so idle, scrolling, typing, and palette frames reuse their geometry and `ConcreteRect` subtrees without rebuilding 40-tab lists or top-bar rows.
+- **Zero-scan idle ticks.** `pdf_tick!` ([pdf/pdf_view.jl](../pdf/pdf_view.jl)), `video_tick!` ([video/video_view.jl](../video/video_view.jl)), `image_tick!` ([image/image_view.jl](../image/image_view.jl)), `file_checks_tick!` ([blocks/check_view.jl](../blocks/check_view.jl)), and `session_tick!` ([agent/pane.jl](../agent/pane.jl)) short-circuit without scanning `e.nodes` or allocating temporary vectors when their subsystems are inactive.
+
+### 5.5 Concrete typed caches and world-age-cached extension dispatch
+
+- **Typed per-buffer `PageCache` and `FlowStore`.** [buffer.jl](../buffer.jl) and [editor_type.jl](../editor_type.jl) move hot per-document caches (plain/code/file flow dicts, notes, inline lines, spelling, `PlainCache`, `TextRegion`, `PageLayout`, `Laid`, `visible_blocks`, `selection_boxes`, `page_names`) onto a concrete `PageCache` struct on `Buffer`, guarded by `FlowStore.gen` (with `FlowStore(false)` isolating secondary column/wide-block widths) and `Editor.states::IdDict{DataType,Any}`. Closing a tab releases its `PageCache` automatically.
+- **World-age-cached hook dispatch.** [shared.jl](../shared.jl) adds `HookCache` and `hook_is_default` (2-slot zero-allocation inline cache keyed by `Base.get_world_counter()` and argument types), wired into `window_view`, `side_menu`, `bread_crumb`, `entry_marks`, `tab_summary`, `folder_view`, `page_side`, `text_side`, `page_foot`, `page_covers`, `page_edited`, `page_top`, `page_margin`, `page_fills`, `page_bottom`, and `lists_files` to skip `Base.invokelatest` when no custom extension overrides the default method.
+
+### Stage 5 measured results
+
+Warm medians from `KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl` (default optimization, 25 samples, 1200 × 800 hidden window):
+
+| Workload | Pre-Stage 5 (full repaint) | After 5.1 + 5.2 | After 5.1 – 5.5 | Allocated bytes (5.1 – 5.5) |
+|---|---:|---:|---:|---:|
+| `text.md` layout | 0.015 ms | 0.007 ms | 0.006 ms | 2,176 |
+| `text.md` idle | 4.92 ms | 1.30 ms | 1.025 ms | 767,408 |
+| `text.md` scroll | 15.65 ms | 3.57 ms | 3.309 ms | 1,215,600 |
+| `text.md` typing pair | 14.37 ms | 9.34 ms | 6.936 ms | 2,807,104 |
+| `text.md` palette | 9.57 ms | 1.82 ms | 1.264 ms | 973,136 |
+| `code.jl` layout | 0.015 ms | 0.007 ms | 0.005 ms | 1,616 |
+| `code.jl` idle | 5.20 ms | 1.35 ms | 0.930 ms | 910,944 |
+| `code.jl` scroll | 18.08 ms | 4.89 ms | 4.211 ms | 2,194,960 |
+| `code.jl` typing pair | 14.22 ms | 9.91 ms | 8.415 ms | 5,060,064 |
+| `code.jl` palette | 9.48 ms | 1.74 ms | 1.267 ms | 1,118,416 |
+| `1.md` (40 tabs) layout | 0.015 ms | 0.010 ms | 0.007 ms | 2,672 |
+| `1.md` (40 tabs) idle | 6.53 ms | 1.95 ms | 1.623 ms | 1,052,592 |
+| `1.md` (40 tabs) scroll | 6.32 ms | 1.84 ms | 1.479 ms | 1,052,592 |
+| `1.md` (40 tabs) typing pair | 9.54 ms | 5.45 ms | 4.113 ms | 2,298,528 |
+| `1.md` (40 tabs) palette | 10.67 ms | 2.24 ms | 1.814 ms | 1,273,152 |
+
+### 5.6 Persistent text storage (deferred)
+
+Keep `Vector{String}` as the baseline until the priorities above are addressed or measurements isolate array/line-copy cost on 500k+ line files or multi-megabyte single lines. Today's chunked undo, `change_since`, incremental `classify`, and `FileLayout` already keep edits on 1k–50k line files fast. When evaluated later, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat shared undo chunks without regressing ordinary typing or small-file memory.
 
 ## Additional architectural experiments
 
-- **Typed state.** Profile dynamic lookups in `e.flows` and `e.nodes`. Move frequently accessed, stable data into concrete fields where measurements show a benefit. Keep extension-defined state flexible.
 - **Background analysis.** Run expensive indexing on immutable snapshots with a buffer identity, revision and configuration key. Discard stale results on the UI thread. Coalesce pending requests and cap in-flight snapshots so a slow analysis cannot retain every version.
 - **Startup and native memory.** Bounded native handle caches (including `FontOwner`-finalized `sk_font_t`/`CTFontRef` eviction in [web/text.jl](../web/text.jl) and finalizer-backed Skia overlay images in [look.jl](../look.jl) and [window/palette.jl](../window/palette.jl)) prevent long-session native leaks. Continue measuring time to first editable frame, first use of optional editors, process resident memory, and `PAGE_MODULES` retention.
 - **Measurement discipline.** Keep small, medium and large fixtures. Report warm median and tail latency, allocated bytes, retained Julia objects and process memory separately. Use forced recomputation as the correctness reference for every incremental cache.

@@ -254,8 +254,9 @@ whole page is code, so the lines have no background of their own and start at
 the edge of the page. See "the lines of a long file".
 """
 file_lines(e, b::Buffer) = begin
-  key = (:lines, b.path, b.view)
-  kept = get(e.flows, key, nothing)
+  pc = page_cache(e, b)
+  key = (b.path, b.view)
+  kept = pc.laid_key == key ? pc.laid : nothing
   current = kept isa Laid && kept.version == b.version
   current && kept.items isa Vector && return kept.items
   # What was laid out before, and the lines that it was of. Julia knows the types of these two, so the loops below are quick.
@@ -273,8 +274,9 @@ file_lines(e, b::Buffer) = begin
     current && was isa FileLayout && was.style === style && return was
     head, tail = was isa FileLayout ? unchanged(b, kept.version, before) : (0, 0)
     items = file_index(style, lines, string_opens(b), was, head, tail)
-    e.flows[key] = Laid(b.version, items.texts, items)
-    delete!(e.flows, (:opens, key))
+    pc.laid_key = key
+    pc.laid = Laid(b.version, items.texts, items)
+    pc.opens = nothing
     return items
   elseif was isa FileLayout
     kept, was, before = nothing, Item[], String[]
@@ -284,7 +286,7 @@ file_lines(e, b::Buffer) = begin
   head, tail = kept isa Laid ? unchanged(b, kept.version, before) : (0, 0)
   # Except a line that `file_line` laid out in its colours, when a docstring above it opened or closed. Its text is the same, so it's as tall.
   at = string_opens(b)::Vector{Char}
-  laid = get(e.flows, (:opens, key), nothing)
+  laid = pc.laid_key == key ? pc.opens : nothing
   laid_at::Vector{Char} = kept isa Laid && laid isa Opens ? laid.at : Char[]
   recoloured(it, i) = all(vl -> length(vl.segs) == 1, it.content.lines) ? it : Item(i, i, it.top, it.tall, quick_line(e, lines[i], ks[i], i, f, lh, wide, at[i]))
   # O(1) in-place fast path when line count, changed-span total height, and surrounding string-open state are unchanged
@@ -305,8 +307,9 @@ file_lines(e, b::Buffer) = begin
         @inbounds was[i] = new_items[idx]
         @inbounds before[i] = lines[i]
       end
-      e.flows[key] = Laid(b.version, before, was)
-      e.flows[(:opens, key)] = Opens(b.path, b.view, b.version, Line[], at)
+      pc.laid_key = key
+      pc.laid = Laid(b.version, before, was)
+      pc.opens = Opens(b.path, b.view, b.version, Line[], at)
       return was
     end
   end
@@ -335,8 +338,9 @@ file_lines(e, b::Buffer) = begin
     items[i] = Item(i, i, top, it.tall, it.content)
     top += it.tall
   end
-  e.flows[key] = Laid(b.version, copy(lines), items)
-  e.flows[(:opens, key)] = Opens(b.path, b.view, b.version, Line[], at)
+  pc.laid_key = key
+  pc.laid = Laid(b.version, copy(lines), items)
+  pc.opens = Opens(b.path, b.view, b.version, Line[], at)
   items
 end
 
@@ -379,7 +383,7 @@ spare_flows!(e) = begin
     (length(k) >= 2 && k[2] isa String && k[2] in live) ||
     (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] isa String && k[2][2] in live))
   kept = [p for p in e.flows if (p.second isa Laid || p.second isa Opens || p.second isa PlainCache) && keep_key(p.first)]
-  empty!(e.flows)
+  empty!(e.flows.dict)
   foreach(p -> e.flows[p.first] = p.second, kept)
   e
 end

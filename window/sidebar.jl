@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe add_child! detach! window_of focus handled ishovered cursor Icon rect draw
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe add_child! detach! window_of focus handled ishovered cursor Icon rect draw paint_key
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../markdown" Kind Line classify
 @use "../blocks/sheet" parts shown
@@ -460,6 +460,7 @@ describe(t::TrailName) =
   Box(padding(TRAIL_PAD, 1px),
     label(t.name, TRAIL_SIZE, color=t.last || goes(t) && ishovered(t) ? colours.ink : colours.dim, weight=t.last ? "Semibold" : ""))
 
+paint_key(t::TrailName, ui::ConcreteRect) = (goes(t) && ishovered(t), colours.ink)
 draw(ctx, size, ui::ConcreteRect, t::TrailName) = goes(t) && ishovered(t) ? draw_underline(ctx, ui.children[1], colours.ink) : nothing
 
 cursor(t::TrailName) = goes(t) ? :hand : :arrow

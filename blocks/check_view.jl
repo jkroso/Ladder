@@ -610,6 +610,7 @@ file_checks_tick!(e) = begin
   b = e.buf
   s = state_of(e, ChecksState)
   s.version == b.version || (s.found = file_checks(b.lines, string_opens(b)); s.version = b.version)
+  isempty(s.found) && return nothing
   key = (unique(last.(s.found)), CODE_RUNS[])
   if !isempty(key[1]) && key != s.ran
     s.results = Dict{String,Checked}(code => check_line(e, code) for code in key[1])

@@ -47,7 +47,7 @@ const w = Window(e, size=(1000px, 700px))
 const (; frames) = drive(w, latest=true)
 frames(3)
 const b = e.buf
-kept() = e.flows[(:plain, b.path)].kept
+kept() = K.page_cache(e, b).plain_cache.kept
 "The first line, the last line, the top and the height of each part of the page"
 shape() = [(it.first, it.last, it.top, it.tall) for it in e.layout]
 "True when the layout is what a layout made from nothing gives"
@@ -128,6 +128,50 @@ end
   e.plain = false
   frames()
   @test fresh()
+end
+
+@testset "PageLayout reuses untouched chunks across typing, inserts, and deletes" begin
+  prose = joinpath(dir, "prose.md")
+  write(prose, join(["## Heading $i\n\nA **bold** and *italic* paragraph with a [link](https://example.com/$i).\n\n- Bullet $i\n" for i in 1:250], "\n"))
+  e2 = K.build_editor(prose)
+  w2 = Window(e2, size=(1000px, 700px))
+  d2 = drive(w2, latest=true)
+  try
+    d2.frames(3)
+    @test e2.layout isa K.PageLayout
+    pl0 = e2.layout::K.PageLayout
+    @test pl0.all_static
+    @test length(pl0.chunks) >= 15
+    # Idle repeat returns the exact same PageLayout instance
+    d2.frames(1)
+    @test e2.layout === pl0
+    # Typing on line 3 reuses all suffix chunks by identity
+    K.focus(e2)
+    e2.buf.caret = e2.buf.anchor = (3, 0)
+    d2.frames(1)
+    pl1 = e2.layout::K.PageLayout
+    ontype(e2, Typed('z', w2))
+    d2.frames(1)
+    pl2 = e2.layout::K.PageLayout
+    @test pl2 !== pl1
+    @test length(pl2.chunks) == length(pl1.chunks)
+    @test all(k -> pl2.chunks[k] === pl1.chunks[k], 2:length(pl1.chunks))
+    # Inserting lines in the middle reuses both prefix and suffix chunks by identity
+    mid = 500
+    K.edit!(e2.buf, (mid, 0), (mid, 0), "New line A\nNew line B\n")
+    d2.frames(1)
+    pl3 = e2.layout::K.PageLayout
+    @test pl3.chunks[1] === pl2.chunks[1]
+    @test pl3.chunks[end] === pl2.chunks[end]
+    # Matches a fresh full layout (within float associativity on cumulative px)
+    got = [(it.first, it.last, it.top, it.tall) for it in e2.layout]
+    empty!(e2.flows)
+    d2.frames(1)
+    ref = [(it.first, it.last, it.top, it.tall) for it in e2.layout]
+    @test length(got) == length(ref) && all(k -> got[k][1] == ref[k][1] && got[k][2] == ref[k][2] && got[k][4] == ref[k][4] && abs(K.num(got[k][3]) - K.num(ref[k][3])) < 1e-6, eachindex(got))
+  finally
+    close(w2)
+  end
 end
 
 close(w)

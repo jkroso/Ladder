@@ -596,15 +596,21 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i))::Flow = begin
   block = wide_code_at(e, i)
   block === nothing || return wide_code_flow(e, block, i, raw)::Flow
   text, line = e.buf.lines[i], kinds(e.buf)[i]
+  pc = e.flows.primary ? page_cache(e) : nothing
   if e.buf.view in (:code, :text)
     # A line of a file of code or of text is laid out as the layout of the whole file has it. Inside a docstring its colours differ.
-    spare_flows!(e)
+    if pc !== nothing
+      ff = pc.file_flows
+      length(ff) >= 2048 && empty!(ff)
+      key = (text, line, string_opens(e.buf)[i])
+      hit = get(ff, key, nothing)
+      hit !== nothing && return hit
+      f = file_line(e, text, line, i)::Flow
+      ff[key] = f
+      return f
+    end
     key = (:file, text, line, string_opens(e.buf)[i])
-    hit = get(e.flows, key, nothing)
-    hit !== nothing && return hit::Flow
-    f = file_line(e, text, line, i)::Flow
-    e.flows[key] = f
-    return f
+    return get!(() -> file_line(e, text, line, i), e.flows, key)::Flow
   end
   # The lines that open and close a code block show while the caret is in the block. As rich text, one only shows while it's typed.
   # A comment's first and last lines have its words, so they show with the rest of it
@@ -661,19 +667,31 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i))::Flow = begin
   end
   # A line of code inside a docstring has other colours than the same line outside it
   if line.kind == Kind.code
+    if pc !== nothing
+      cf = pc.code_flows
+      length(cf) >= 2048 && empty!(cf)
+      key = (text, line, is_raw, string_opens(e.buf)[i])
+      hit = get(cf, key, nothing)
+      hit !== nothing && return hit
+      f = laid(e, text, line, is_raw, i; open)
+      cf[key] = f
+      return f
+    end
     key = (text, line, is_raw, string_opens(e.buf)[i])
-    hit = get(e.flows, key, nothing)
-    hit !== nothing && return hit::Flow
+    return get!(() -> laid(e, text, line, is_raw, i; open), e.flows, key)::Flow
+  end
+  if pc !== nothing
+    pf = pc.plain_flows
+    length(pf) >= 2048 && empty!(pf)
+    key = (text, line, is_raw, open)
+    hit = get(pf, key, nothing)
+    hit !== nothing && return hit
     f = laid(e, text, line, is_raw, i; open)
-    e.flows[key] = f
+    pf[key] = f
     return f
   end
   key = (text, line, is_raw, open)
-  hit = get(e.flows, key, nothing)
-  hit !== nothing && return hit::Flow
-  f = laid(e, text, line, is_raw, i; open)
-  e.flows[key] = f
-  f
+  get!(() -> laid(e, text, line, is_raw, i; open), e.flows, key)::Flow
 end
 
 """

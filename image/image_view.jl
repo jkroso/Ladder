@@ -117,6 +117,7 @@ function image_part(e, path::AbstractString; scaffold::Bool=false)
     end
     iv
   end, e, (:image, p))
+  state_of(e, ImageTickState).active = true
   if v.doc !== nothing && isfile(p) && !Images.edited(v)
     mt = Float64(mtime(p))
     mt != v.disk_mtime && Images.reload!(v)
@@ -178,6 +179,10 @@ end
 
 # --- lifecycle & commands ------------------------------------------------------------
 
+@def mutable struct ImageTickState
+  active::Bool = false
+end
+
 "The image editors open in the window of `e`."
 images(e) = Images.ImageView[v for (key, v) in e.nodes
                              if key isa Tuple && length(key) == 2 && key[1] === :image && v isa Images.ImageView]
@@ -215,8 +220,13 @@ end
 
 "Maintain hidden image views: return focus if one holds it and drop views whose file was deleted."
 image_tick!(e) = begin
+  ts = state_of(e, ImageTickState)
+  ts.active || return nothing
   vs = images(e)
-  isempty(vs) && return nothing
+  if isempty(vs)
+    ts.active = false
+    return nothing
+  end
   shown_path = image_shown(e) ? _shown_image_path(e) : nothing
   shown = shown_path === nothing ? nothing : get(e.nodes, (:image, shown_path), nothing)
   w = window_of(e)

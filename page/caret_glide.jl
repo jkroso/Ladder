@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of draw ui
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of draw ui paint_key paint_bounds paint_dirty
 @use "github.com/jkroso/UI.jl/Interface/objc" sel
 @use "../markdown" Kind
 @use Colors: RGBA
@@ -16,6 +16,8 @@
 @use "../code/check_fails" exports...
 @use "./drag_number" exports...
 @use "../blocks/day_view" exports...
+@use "../blocks/day_view" page_then
+@use "./marked_things" PointedThing
 @use "../code/givers" exports...
 @use "./editing" exports...
 @use "./block_band" exports...
@@ -109,6 +111,101 @@ caret(ctx, e, f::Flow, x, y, col) = begin
   rectangle(ctx, left + px(at[1]) - 0.75px, top + px(at[2]), 1.5px, px(at[3]), background=ghost ? RGBA(colours.ink, GHOST) : colours.ink, border=0px)
 end
 
+"True when the caret is currently on in its blink cycle at `now`."
+@inline caret_shows_now(e, ghost::Bool, now::Float64) = begin
+  ghost && return true
+  since = now - e.blink
+  since < 0.5 || mod(since - 0.5, 1.0) >= 0.5
+end
+
+"Compute the document caret visibility and padded bounding rect, or `:complex` for Grid/Sheet carets."
+doc_caret_info(e, text_left::px, text_top::px, now::Float64) = begin
+  b = e.buf
+  (caretless(b) || readonly(b)) && return (false, nothing)
+  w = window_of(e)
+  w === nothing && return (false, nothing)
+  ghost = w.focus !== e && typing_to_agent(e)
+  (w.focus === e || ghost) || return (false, nothing)
+  (isempty(e.layout) || isempty(e.shown)) && return (false, nothing)
+  on = caret_shows_now(e, ghost, now)
+  for it in @view e.layout[e.shown]
+    if it.content isa Grid
+      gridcell(it.content, b.caret) === nothing || return :complex
+    elseif it.content isa Sheet
+      return :complex
+    elseif it.first == b.caret[1] && it.content isa Flow
+      f = it.content
+      k, cx = spot(f, b.caret[2])
+      high = f.size * 1.25
+      x = num(text_left + cx) - 0.75
+      y = num(text_top + it.top + line_top(f, k) + (f.lines[k].high - high) / 2)
+      h = num(high)
+      return (on, (x - 2.0, y - 2.0, 6.0, h + 4.0))
+    end
+  end
+  (false, nothing)
+end
+
+paint_bounds(d::Document, ui::ConcreteRect) = begin
+  e = editor(d)
+  (0.0, num(ui.top), num(window_size(e)[1]), num(ui.height))
+end
+
+paint_key(d::Document, ui::ConcreteRect) = begin
+  e = editor(d)
+  b = e.buf
+  text_left = ui.left + e.spill
+  text_top = ui.top
+  e.origin = (text_left, text_top)
+  b.view == :markdown && note_peek!(e)
+  now = time()
+  if !isempty(fresh(e)) || gliding(e, now) || e.by_step || !isempty(b.others) ||
+     bytes_page(b) || block_selection(b) !== nothing || picked(b) !== nothing ||
+     gone_now(e) !== nothing || page_band(e).from !== nothing ||
+     page_then(e) !== nothing || shown_steps(e) !== nothing ||
+     !isempty(state_of(e, ChecksState).found) || has_comments(e) ||
+     state_of(e, PointedThing).found !== nothing || !isempty(found(e))
+    return :always
+  end
+  ci = doc_caret_info(e, text_left, text_top, now)
+  ci === :complex && return :always
+  caret_on, caret_rect = ci
+  w = window_of(e)
+  win_focus = w !== nothing && w.focus === e
+  ghost = w !== nothing && !win_focus && typing_to_agent(e)
+  win_mouse = w === nothing ? (0px, 0px) : w.mouse
+  win_keys = w === nothing ? Keys() : w.keys
+  (base=(objectid(b), b.path, b.version, b.view, b.reading, b.plain, b.caret, b.anchor,
+         e.width, e.theme, e.look, e.spill, sideways(e), e.shade, e.numbers, e.guide,
+         e.spelling, SPELL_EPOCH[], win_focus, ghost, win_mouse, win_keys,
+         colours.bg, colours.ink, colours.select, colours.line, colours.dim),
+   scroll=e.scroll.offset,
+   caret_on=caret_on,
+   caret_rect=caret_rect)
+end
+
+paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
+  (prev isa NamedTuple && cur isa NamedTuple && prev.base == cur.base) || return nothing
+  if prev.scroll == cur.scroll
+    out = NTuple{4,Float64}[]
+    prev.caret_rect !== nothing && push!(out, prev.caret_rect)
+    cur.caret_rect !== nothing && cur.caret_rect != prev.caret_rect && push!(out, cur.caret_rect)
+    return out
+  end
+  if prev.caret_on == cur.caret_on
+    return NTuple{4,Float64}[]
+  end
+  out = NTuple{4,Float64}[]
+  cur.caret_rect !== nothing && push!(out, cur.caret_rect)
+  if prev.caret_rect !== nothing
+    dy = num(prev.scroll - cur.scroll)
+    r = prev.caret_rect
+    shifted = (r[1], r[2] + dy, r[3], r[4])
+    shifted != cur.caret_rect && push!(out, shifted)
+  end
+  out
+end
+
 # The caret and the selection are drawn over the text, once it has been placed
 draw(ctx, size, ui::ConcreteRect, d::Document) = begin
   e = editor(d)
@@ -168,11 +265,12 @@ selection_boxes(ctx, e, ui) = begin
   selecting(b) || return Rect[]
   # A source selection is independent of the caret blink. Keep only one
   # visible set of rectangles. Grids also paint cells here and must always run.
-  key = if e.layout isa FileLayout && isempty(b.others)
+  key = if (e.layout isa FileLayout || (e.layout isa PageLayout && e.layout.all_static)) && isempty(b.others)
     (b.version, b.anchor, b.caret, e.shown, e.width, ui.left, ui.top)
   end
+  pc = page_cache(e, b)
   if key !== nothing
-    old = get(e.nodes, :selection_boxes, nothing)
+    old = pc.selection_boxes
     old !== nothing && old.layout.value === e.layout && old.key == key && return old.rects::Vector{Rect}
   end
   # A line takes in the space left of its text only when the selection came into it from the line above
@@ -217,7 +315,7 @@ selection_boxes(ctx, e, ui) = begin
       sel === nothing || append!(rects, marks(it.content, ui.left, top, sel, margin=margins && selection(b)[1][1] < it.first, edge=across))
     end
   end
-  key === nothing || (e.nodes[:selection_boxes] = (layout=WeakRef(e.layout), key=key, rects=rects, path=b.path))
+  key === nothing || (pc.selection_boxes = (layout=WeakRef(e.layout), key=key, rects=rects, path=b.path))
   rects
 end
 

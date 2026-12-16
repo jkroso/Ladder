@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip paint_key paint_bounds
 @use Colors: RGBA
 @use Skia
 @use "../agent/session" PAINTING_PICTURE close! agent_state
@@ -33,6 +33,17 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
        TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, close_html_node!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout
+
+const TAB_SUMMARY_HOOK = HookCache(Tuple{Any,Any})
+const FOLDER_VIEW_HOOK = HookCache(Tuple{Any,Any})
+const SIDE_MENU_2 = HookCache(Tuple{Any,Any})
+const SIDE_MENU_3 = HookCache(Tuple{Any,Any,Any})
+
+@inline fast_tab_summary(e, @nospecialize(o)) =
+  hook_is_default(TAB_SUMMARY_HOOK, tab_summary, typeof(e), typeof(o)) ? nothing : Base.invokelatest(tab_summary, e, o)
+
+@inline fast_folder_view(e, @nospecialize(d)) =
+  hook_is_default(FOLDER_VIEW_HOOK, folder_view, typeof(e), typeof(d)) ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d)
 
 # --- the files that are open, as tabs -------------------------------------------------------
 #
@@ -290,7 +301,9 @@ evict_closed!(e, path) = begin
   bring_back!(e, path)
   end_left!(e, path)
   b = get(e.buffers, path, nothing)
-  b !== nothing && !dirty(b) && delete!(e.buffers, path)
+  if b !== nothing
+    dirty(b) ? reset_page_cache!(b.cache, UInt(0), -1) : delete!(e.buffers, path)
+  end
   objs = get(e.nodes, :tab_objects, nothing)
   objs isa Dict && delete!(objs, path)
   forget_changes!(e, path)
@@ -693,6 +706,7 @@ node (a `SemanticUI`), so the mouse goes through it to the tab under it.
 struct TabColours <: UI
   palette
 end
+paint_key(::TabColours, ui::ConcreteRect) = :none
 draw(ctx, size, ui::ConcreteRect, m::TabColours) = (over_colours!(m.palette); nothing)
 colour_mark(p) = (b = Box(fixed(1px), height(grow=grow)); b.from = TabColours(p); b)
 
@@ -807,6 +821,14 @@ end
 The page's colour where the cutout is, out to the sidebar's edge and past it,
 under the tabs' words. Its shadow is the page's: see `draw(ctx, size, ui, ::Sidebar)`.
 """
+paint_bounds(::TabCutout, ui::ConcreteRect) = (num(ui.left), num(ui.top), num(ui.width) + 5.0, num(ui.height))
+paint_key(c::TabCutout, ui::ConcreteRect) = begin
+  t = cutout(c.e)
+  s = state_of(c.e, TabsState)
+  s.cut_from !== nothing && return :always
+  (t, joined_colour(c.e), agent_shows(c.e) ? nothing : tab_side(c.e))
+end
+
 draw(ctx, size, ui::ConcreteRect, c::TabCutout) = begin
   t = cutout(c.e)
   t === nothing && return nothing
@@ -859,6 +881,17 @@ so it goes round only the part of the tab that shows. In agent mode it's the
 line between the sidebar and the agent's pane, in the panes' colours, and the
 pane casts no shadow.
 """
+paint_key(s::Sidebar, ui::ConcreteRect) = begin
+  e = editor(s)
+  ts = state_of(e, TabsState)
+  ts.cut_from !== nothing && return :always
+  col = isempty(ui.children) ? nothing : ui.children[1]
+  col isa ConcreteRect || return :empty
+  seen = tabs_seen(col)
+  seen_r = seen === nothing ? nothing : (seen.left, seen.top, seen.width, seen.height)
+  (cutout(e), seen_r, agent_shows(e), dark_page(), colours.line, joined_colour(e))
+end
+
 draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   e = editor(s)
   dark = agent_shows(e)
@@ -946,7 +979,7 @@ its list, and the list of the folder's files.
 """
 tab_files(e) = begin
   room = panel_w(e) - 2TAB_LIST_X
-  own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d))
+  own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : fast_folder_view(e, d))
   # The card has as much room under the last file as at its sides and over its row
   list = own.list === nothing ? guided_files(e) : own.list
   (Row(width(grow=grow), height(26px), padding(8px, 0px), Alignment.Center, clip=true, name="Folder", folder_trail(e, room - 16px)...),
@@ -973,6 +1006,11 @@ end
 
 # The line goes down the middle of the room at the left, and turns to each file and folder of the folder at the
 # middle of its row, with the curve that the tree's own lines have. It ends at the last one.
+paint_key(g::FileGuides, ui::ConcreteRect) = begin
+  e = editor(g)
+  (colours.line, length(file_tree(e).children), e.files_scroll.offset, ui.left, ui.top, ui.height)
+end
+
 draw(ctx, size, ui::ConcreteRect, g::FileGuides) = begin
   items = [c for c in file_tree(editor(g)).children if c isa Tree.TreeItem]
   places = filter(!isnothing, map(rect, items))
@@ -1033,7 +1071,7 @@ inputs(l::TabLabel) = begin
   else
     return nothing
   end
-  said = Base.invokelatest(tab_summary, e, o)
+  said = fast_tab_summary(e, o)
   tally = tab_tally_words(e, path)
   awaited = ismarkdown(path) && !isempty(agents(e, path))
   changed = haskey(e.buffers, path) && dirty(e.buffers[path])
@@ -1121,7 +1159,7 @@ const TAB_LINE_PAD = 4px   # over and under the folder's name under a tab's name
 tab_line(e, path, folder=nothing; obj=missing, marks=missing) = begin
   isempty(path) && return ()
   at = web_address(path)
-  words = isempty(at) ? something(obj === missing ? tab_said(e, path) : (obj isa FSObject ? Base.invokelatest(tab_summary, e, obj) : nothing), tab_place(path)) : Remote.trail(at)[1][1]
+  words = isempty(at) ? something(obj === missing ? tab_said(e, path) : (obj isa FSObject ? fast_tab_summary(e, obj) : nothing), tab_place(path)) : Remote.trail(at)[1][1]
   # The words have the same room in every tab, so the name over them is in the same place
   place = folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder)
   branch = isempty(at) ? (marks === missing ? tab_branch(e, path) : (idx = findfirst(m -> m isa GitBranch, marks); idx === nothing ? nothing : marks[idx])) : nothing
@@ -1146,7 +1184,7 @@ tab_branch(e, path) = begin
 end
 
 "What the kind of the folder or the file at `path` says under the name of its tab, or nothing: see `tab_summary`"
-tab_said(e, path) = (o = tab_object(e, path); o isa FSObject ? Base.invokelatest(tab_summary, e, o) : nothing)
+tab_said(e, path) = (o = tab_object(e, path); o isa FSObject ? fast_tab_summary(e, o) : nothing)
 
 """
 The counts after the name of the tab of a file in a git repository with
@@ -1744,6 +1782,36 @@ folder's files are under the tabs, with no path over them. In agent mode it's da
 agent's pane beside it is, with a line between the two that goes round the tab of the file that shows, as the line
 beside the page does.
 """
+inputs(s::Sidebar) = begin
+  e = editor(s)
+  (!e.panel || opened(e) < 1 || sliding(e) || files_sliding(e) || agent_shows(e) || haskey(e.nodes, (:html, e.buf.path)) || new_tab(e)) && return nothing
+  files_listed(e) || return nothing
+  w = window_of(s)
+  wide = panel_w(e)
+  if w !== nothing
+    w.mouse[1] <= wide + 12px && return nothing
+    (w.focus === get(e.nodes, :file_tree, nothing) || w.focus === get(e.nodes, :tab_tree, nothing) ||
+     w.focus === get(e.nodes, :renamer, nothing)) && return nothing
+  end
+  ts = state_of(e, TabsState)
+  (ts.cut_from !== nothing || ts.files) && return nothing
+  b = e.buf
+  holds = tab_holds_files(e)
+  (holds || length(ts.open) > 0) && ts.shown != b.path && return nothing
+  tabs_h = UInt(length(ts.open))
+  @inbounds for t in ts.open
+    t.agent === nothing || return nothing
+    tabs_h = hash(tab_path(t), tabs_h)
+  end
+  tscroll = get(e.nodes, :tabs_scroll, nothing)
+  tscroll_key = tscroll === nothing ? (0px, 0px) : (tscroll.offset, tscroll.viewport)
+  (wide, window_size(e)[2], above_page(e), e.hidden, e.theme, e.look,
+   b.path, b.view, dirty(b), holds, tab_keys_shown(e),
+   tabs_h, ts.shown, tscroll_key,
+   e.folder, objectid(e.listed), length(e.listed), e.files_scroll.offset, e.files_scroll.viewport,
+   colours.panel, colours.bg, colours.ink, colours.dim, colours.faint, colours.line, colours.accent, colours.hover)
+end
+
 describe(s::Sidebar) = (dark = agent_shows(editor(s)); with_pane_colours(() -> sidebar_view(s, dark), dark))
 
 sidebar_view(s::Sidebar, dark::Bool) = begin
@@ -1755,7 +1823,7 @@ sidebar_view(s::Sidebar, dark::Bool) = begin
   # The tab of the file that shows holds the folder's files. Else they're under the tabs.
   folder = tab_holds_files(e) ? () : begin
     # A folder shows as a tree of its files, unless code from the startup page lists it another way, as a folder of emails is listed
-    own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : Base.invokelatest(folder_view, e, d))
+    own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : fast_folder_view(e, d))
     list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, padding(0px, 8px, 12px, 8px),
                                          with_theme(() -> describe!(fill_tree!(e, file_tree(e))), panel_theme())) : own.list
     ((own.bar === nothing ? () : (own.bar,))...,
@@ -1793,7 +1861,8 @@ menu draws its compact form. Such a menu is always there, so the top bar's own
 button that shows and hides the sidebar goes. A method of `side_button` for the
 menu's node gives a button of the menu's own for that place.
 """
-side_menu(e, @nospecialize(o)) = Base.invokelatest(side_menu, e, o.parent, o)
+side_menu(e, @nospecialize(o)) =
+  hook_is_default(SIDE_MENU_3, side_menu, typeof(e), typeof(o.parent), typeof(o)) ? node!(Sidebar, e, :sidebar) : Base.invokelatest(side_menu, e, o.parent, o)
 side_menu(e, ::Nothing) = side_menu(e, nothing, nothing)
 side_menu(e, @nospecialize(d), @nospecialize(o)) = node!(Sidebar, e, :sidebar)
 
@@ -1819,7 +1888,14 @@ Find the side menu of the window of `e` for this frame, before anything is
 laid out: the page beside it needs its width. `side_part` shows it.
 """
 side_tick!(e) = begin
-  menu = Base.invokelatest(side_menu, e, window_object(e))
+  wo = window_object(e)
+  menu = if wo === nothing
+    node!(Sidebar, e, :sidebar)
+  elseif hook_is_default(SIDE_MENU_2, side_menu, typeof(e), typeof(wo))
+    hook_is_default(SIDE_MENU_3, side_menu, typeof(e), typeof(wo.parent), typeof(wo)) ? node!(Sidebar, e, :sidebar) : Base.invokelatest(side_menu, e, wo.parent, wo)
+  else
+    Base.invokelatest(side_menu, e, wo)
+  end
   own = !(menu isa Sidebar)
   window_parts(e).side_menu = menu
   state_of(e, OwnSideMenu).own = own
@@ -1869,4 +1945,4 @@ end
 own_side_menu(e) = state_of(e, OwnSideMenu).own
 
 "True when the sidebar shows Ladder's own tree of the folder's files, and not a list or a menu that a kind of folder made"
-files_listed(e) = !own_side_menu(e) && (d = directory(e); d === nothing || Base.invokelatest(folder_view, e, d).list === nothing)
+files_listed(e) = !own_side_menu(e) && (d = directory(e); d === nothing || fast_folder_view(e, d).list === nothing)

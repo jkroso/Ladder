@@ -43,10 +43,14 @@ export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sh
 "True when the page shows a CSV file as a table, or a database's tables"
 sheet_page(b::Buffer) = b.view == :file && lowercase(splitext(b.path)[2]) in (TABLES..., DATABASES...)
 
+const PAGE_TOP_HOOK = HookCache(Tuple{Any,Any})
+const PAGE_MARGIN_HOOK = HookCache(Tuple{Any,Any})
+const PAGE_FILLS_HOOK = HookCache(Tuple{Any,Any})
+
 "How far under the top bar the page starts. A CSV file's table and a JSON file's tree start nearer than the text of a page does, and a kind of folder can say how near its own page starts."
 page_top(e) = begin
   o = page_object(e)
-  own = o === nothing ? nothing : Base.invokelatest(page_top, e, o)
+  own = (o === nothing || hook_is_default(PAGE_TOP_HOOK, page_top, typeof(e), typeof(o))) ? nothing : Base.invokelatest(page_top, e, o)
   own !== nothing ? convert(px, own) : sheet_page(e.buf) || (e.buf.view == :file && json_page(e.buf)) ? SHEET_ABOVE : PAGE_TOP
 end
 
@@ -62,7 +66,7 @@ page_top(e, @nospecialize(o)) = nothing
 page_margin(e, @nospecialize(o)) = nothing
 
 "How much room the page has at each side: the least beside a page's text, or what the kind of the file or folder that shows says"
-page_x(e) = (o = page_object(e); o === nothing ? PAGE_X : convert(px, something(Base.invokelatest(page_margin, e, o), PAGE_X)))
+page_x(e) = (o = page_object(e); (o === nothing || hook_is_default(PAGE_MARGIN_HOOK, page_margin, typeof(e), typeof(o))) ? PAGE_X : convert(px, something(Base.invokelatest(page_margin, e, o), PAGE_X)))
 
 """
 How much of the window's width the outline at the right takes from the page's
@@ -214,14 +218,104 @@ static_text(items, cache::PlainCache, nstamp::Int) = begin
   true
 end
 
+const PAGE_CHUNK = 64
+const PAGE_CHUNK_MIN = 256
+
+page_style_key(e, b, room) =
+  (objectid(b), b.path, b.reading, b.fixed, b.plain, block_selection(b),
+   e.width, room, body(e), e.look, e.theme, e.code_font, e.code_weight,
+   e.code_scale, e.indent, notes_stamp(e))
+
+static_flow(f::Flow) = begin
+  for row in f.lines
+    for seg in row.segs
+      seg.node === nothing || return false
+    end
+  end
+  true
+end
+
+"Slice globally-positioned `items` covering `first_line..last_line` into local-coordinate `PageChunk`s."
+append_page_chunks!(out::Vector{PageChunk}, items::Vector{Item}, kept::Vector{Union{Nothing,PlainLine}},
+                    ks::Vector{Line}, runs::Vector{Tuple{Int,Int}}) = begin
+  isempty(items) && return out
+  m = length(items)
+  idx = 1
+  while idx <= m
+    c_start_idx = idx
+    c_first = @inbounds items[idx].first
+    c_top = @inbounds items[idx].top
+    c_static = true
+    c_has_code = false
+    c_last = c_first
+    c_end_y = c_top
+    while idx <= m
+      it = @inbounds items[idx]
+      c_last = it.last
+      c_end_y = it.top + it.tall
+      if c_static
+        if it.first != it.last || !(it.content isa Flow) || @inbounds(runs[it.first][1]) != 0
+          c_static = false
+        else
+          kl = @inbounds kept[it.first]
+          c_static = (kl !== nothing && kl.flow === it.content && static_flow(it.content))
+        end
+      end
+      if !c_has_code && it.first == it.last && @inbounds(ks[it.first].kind) == Kind.code
+        c_has_code = true
+      end
+      idx += 1
+      c_last - c_first + 1 >= PAGE_CHUNK && break
+    end
+    cnt = idx - c_start_idx
+    local_items = Vector{Item}(undef, cnt)
+    l_off = c_first - 1
+    l_top = 0px
+    @inbounds for j in 1:cnt
+      it = items[c_start_idx + j - 1]
+      local_items[j] = Item(it.first - l_off, it.last - l_off, l_top, it.tall, it.content)
+      l_top += it.tall
+    end
+    push!(out, PageChunk(cnt, c_last - c_first + 1, local_items, l_top, c_static, c_has_code))
+  end
+  out
+end
+
+build_page_layout(chunks::Vector{PageChunk}, b::Buffer, ks::Vector{Line}, opens, skey, full_key) = begin
+  nc = length(chunks)
+  ends = Vector{Int}(undef, nc)
+  line_ends = Vector{Int}(undef, nc)
+  bottoms = Vector{px}(undef, nc)
+  ec = 0
+  lc = 0
+  yc = 0px
+  all_st = true
+  @inbounds for k in 1:nc
+    c = chunks[k]
+    ec += c.count
+    lc += c.lines
+    yc += c.height
+    all_st &= c.static
+    ends[k] = ec
+    line_ends[k] = lc
+    bottoms[k] = yc
+  end
+  PageLayout(chunks, ends, line_ends, bottoms, ec, lc, b.version, ks, opens,
+             b.caret[1], b.anchor[1], picked(b), skey, all_st, full_key)
+end
+
 reusable_text(e) = begin
   b = e.buf
+  pc = page_cache(e, b)
   if b.view == :code
     e.layout isa FileLayout && return true
-    laid = get(e.flows, (:lines, b.path, b.view), nothing)
+    laid = pc.laid
     return laid isa Laid && laid.version == b.version && laid.items === e.layout
   end
-  r = get(e.flows, :text_region, nothing)
+  if e.layout isa PageLayout
+    return e.layout.all_static
+  end
+  r = pc.text_region
   r isa TextRegion && r.ready && r.items.value === e.layout
 end
 
@@ -256,11 +350,20 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
            isempty(b.others) && end_room(e) == 0px && !Eml.isemail(b.path)
     text_key(e, b, room)
   end
-  previous = pop!(e.flows, :text_region, nothing)
-  if key !== nothing && previous isa TextRegion && key == previous.key && previous.items.value === e.layout
-    cache = get(e.flows, (:plain, b.path), nothing)
+  pc = page_cache(e, b)
+  previous = pc.text_region
+  pc.text_region = nothing
+  n::Int = length(b.lines)
+  can_chunk = key !== nothing && n >= PAGE_CHUNK_MIN
+  if can_chunk
+    prev_pl = pc.chunk_layout
+    if prev_pl isa PageLayout && prev_pl === e.layout && prev_pl.all_static && prev_pl.full_key == key
+      return e.layout
+    end
+  elseif key !== nothing && previous isa TextRegion && key == previous.key && previous.items.value === e.layout
+    cache = pc.plain_cache
     if cache isa PlainCache && (previous.ready || static_text(e.layout, cache, key[20]))
-      e.flows[:text_region] = previous.ready ? previous : TextRegion(key, previous.items, true)
+      pc.text_region = previous.ready ? previous : TextRegion(key, previous.items, true)
       return e.layout
     end
     key = nothing
@@ -270,8 +373,6 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   # runs, and without these the loop below would look up the type of each of them for every line of the page.
   top::px = 0px
   i::Int = 1
-  n::Int = length(b.lines)
-  sizehint!(items, n)
   # The lines of a block that went down a level from the window it filled show by themselves, and so do
   # the lines of a part of this page that another page shows
   span = hosted(e) === nothing ? alone_lines(e) : shown_span(e)
@@ -283,10 +384,14 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   grids = 0   # how many Markdown tables have been laid out on this page
   seen = Dict{String,Int}()   # and how many blocks in each of the languages of `BLOCKS`
   email_file = Eml.isemail(b.path)
+  can_chunk &= (sent === nothing && !email_file && span === nothing)
   # The lines of plain text as the frame before laid them out: see `PlainLine`. Lines inside a column
   # (or a folded `columns` block) bypass `kept`, while all other lines on a page with columns still use it.
-  cache = sent === nothing && !email_file ?
-    get!(PlainCache, e.flows, (:plain, b.path))::PlainCache : nothing
+  cache = if sent === nothing && !email_file
+    pc.plain_cache isa PlainCache ? pc.plain_cache::PlainCache : (pc.plain_cache = PlainCache())::PlainCache
+  else
+    nothing
+  end
   kept = if cache === nothing
     nothing
   else
@@ -321,7 +426,95 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   _, win_h = window_size(e)
   vis_from = e.scroll.offset - PAGE_TOP - 200px
   vis_to = e.scroll.offset + win_h + 200px
-  while i <= n
+  # For eligible long Markdown pages, reuse untouched static prefix and suffix PageChunks in O(1)
+  chunk_prev::Union{Nothing,PageLayout} = nothing
+  chunk_skey = nothing
+  p_cnt = 0
+  s_start = 1
+  chunk_delta = 0
+  loop_end::Int = n
+  if can_chunk && kept !== nothing && runs !== nothing
+    chunk_skey = page_style_key(e, b, room)
+    prev_pl = pc.chunk_layout
+    if prev_pl isa PageLayout && prev_pl.style_key == chunk_skey && !isempty(prev_pl.chunks)
+      chunk_prev = prev_pl
+      old_n = prev_pl.nlines
+      nc_prev = length(prev_pl.chunks)
+      s_start = nc_prev + 1
+      chunk_delta = n - old_n
+      ch_ok = false
+      head = 0
+      tail = 0
+      if b.version == prev_pl.version && n == old_n && ks === prev_pl.ks
+        head = n; tail = n; ch_ok = true
+      else
+        ch = prev_pl.version >= 0 ? change_since(b, prev_pl.version, old_n) : nothing
+        kc = b.kinds_change
+        if ch !== nothing && !ch.lookback && (ks === prev_pl.ks || (kc !== nothing && kc.before == prev_pl.version && kc.after == b.version))
+          head = ks === prev_pl.ks ? ch.head : min(ch.head, kc.head)
+          tail = ks === prev_pl.ks ? ch.tail : min(ch.tail, kc.tail)
+          ch_ok = true
+        end
+      end
+      if ch_ok
+        head = max(0, head - 1)
+        tail = max(0, tail - 1)
+        if b.plain
+          shrink_old!(L::Int) = begin
+            L <= head && (head = min(head, max(0, L - 2)))
+            L > old_n - tail && (tail = min(tail, max(0, old_n - (L + 1))))
+          end
+          shrink_new!(L::Int) = begin
+            L <= head && (head = min(head, max(0, L - 2)))
+            L > n - tail && (tail = min(tail, max(0, n - (L + 1))))
+          end
+          shrink_old!(prev_pl.caret_line); shrink_old!(prev_pl.anchor_line)
+          if prev_pl.picked !== nothing
+            shrink_old!(prev_pl.picked[1]); shrink_old!(prev_pl.picked[2])
+          end
+          shrink_new!(b.caret[1]); shrink_new!(b.anchor[1])
+          pk = picked(b)
+          if pk !== nothing
+            shrink_new!(pk[1]); shrink_new!(pk[2])
+          end
+        end
+        if head + tail > min(n, old_n)
+          tail = max(0, min(n, old_n) - head)
+        end
+        while p_cnt < nc_prev
+          c = @inbounds prev_pl.chunks[p_cnt + 1]
+          (c.static && @inbounds(prev_pl.line_ends[p_cnt + 1]) <= head) || break
+          p_cnt += 1
+        end
+        prefix_end = p_cnt == 0 ? 0 : @inbounds(prev_pl.line_ends[p_cnt])
+        s_idx = nc_prev
+        while s_idx > p_cnt
+          c = @inbounds prev_pl.chunks[s_idx]
+          old_first = s_idx == 1 ? 1 : @inbounds(prev_pl.line_ends[s_idx - 1]) + 1
+          (c.static && old_first > old_n - tail && old_first > prefix_end) || break
+          if c.has_code
+            opens === nothing && (opens = string_opens(b))
+            (prev_pl.opens !== nothing && @inbounds(opens[old_first + chunk_delta]) == @inbounds(prev_pl.opens[old_first])) || break
+          end
+          s_idx -= 1
+        end
+        s_start = s_idx + 1
+        i = prefix_end + 1
+        top = p_cnt == 0 ? 0px : @inbounds(prev_pl.bottoms[p_cnt])
+        loop_end = if s_start <= nc_prev
+          old_sf = s_start == 1 ? 1 : @inbounds(prev_pl.line_ends[s_start - 1]) + 1
+          old_sf + chunk_delta - 1
+        else
+          n
+        end
+      end
+    end
+    sizehint!(items, max(16, loop_end - i + 1))
+  else
+    sizehint!(items, n)
+  end
+  while true
+  while i <= loop_end
     wide === nothing || (wide = unwiden!(e, items, wide))
     # In a column, the page's text is as wide as the column, and each column starts level with the first
     columns === nothing || (top = column_turn!(columns, e, items, i, top))
@@ -352,7 +545,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     spare = room > e.width && can_widen && (columns === nothing || columns.now === nothing) ? room : e.width
     if spare > e.width && !(ks[i].kind == Kind.fence && haskey(BLOCKS, ks[i].lang) && in_latest(block_widens_itself, BLOCKS[ks[i].lang]))
       wide = (i, e.width, e.flows)
-      e.width, e.flows = room, get!(() -> Dict{Any,Any}(), e.flows, (:wide, room))
+      e.width, e.flows = room, get!(() -> FlowStore(false), e.flows, (:wide, room))
     end
     # Front matter shows as a card, unless the caret is in it
     if i == 1 && ks[1].kind == Kind.fence && ks[1].lang in (MATTER, TOML_MATTER) && !incode(b, 1)
@@ -525,10 +718,48 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
       i += 1
     end
   end
+    if chunk_prev !== nothing && (i > loop_end + 1 || code_until > loop_end)
+      # A multi-line item or wide code block crossed into the suffix chunks; drop overlapped suffix chunks and keep going
+      reach_line = max(i - 1, code_until)
+      nc_prev = length(chunk_prev.chunks)
+      while s_start <= nc_prev
+        old_sf = s_start == 1 ? 1 : @inbounds(chunk_prev.line_ends[s_start - 1]) + 1
+        old_sf + chunk_delta <= reach_line || break
+        s_start += 1
+      end
+      loop_end = if s_start <= nc_prev
+        old_sf = s_start == 1 ? 1 : @inbounds(chunk_prev.line_ends[s_start - 1]) + 1
+        old_sf + chunk_delta - 1
+      else
+        n
+      end
+      i <= loop_end && continue
+    end
+    break
+  end
   wide === nothing || (wide = unwiden!(e, items, wide))
   columns === nothing || column_turn!(columns, e, items, n + 1, top)   # the page ends in a column
+  if can_chunk && kept !== nothing && runs !== nothing
+    nc_prev = chunk_prev === nothing ? 0 : length(chunk_prev.chunks)
+    out_chunks = PageChunk[]
+    sizehint!(out_chunks, p_cnt + max(1, cld(loop_end - (p_cnt == 0 ? 0 : chunk_prev.line_ends[p_cnt]), PAGE_CHUNK)) + max(0, nc_prev - s_start + 1))
+    if chunk_prev !== nothing && p_cnt > 0
+      append!(out_chunks, view(chunk_prev.chunks, 1:p_cnt))
+    end
+    append_page_chunks!(out_chunks, items, kept, ks, runs)
+    if chunk_prev !== nothing && s_start <= nc_prev
+      append!(out_chunks, view(chunk_prev.chunks, s_start:nc_prev))
+    end
+    if opens === nothing && any(c -> c.has_code, out_chunks)
+      opens = string_opens(b)
+    end
+    pl = build_page_layout(out_chunks, b, ks, opens, chunk_skey, key)
+    pc.chunk_layout = pl
+    return e.layout = pl
+  end
+  pc.chunk_layout = nothing
   if key !== nothing && cache !== nothing && sent === nothing && length(items) == length(b.lines)
-    e.flows[:text_region] = TextRegion(key, WeakRef(items), false)
+    pc.text_region = TextRegion(key, WeakRef(items), false)
   end
   e.layout = slide_items(e, items)   # while the page shows as slides, only the items of one slide
 end
@@ -566,7 +797,7 @@ widen_part(l::Live, width, room) = Live(l.node, l.tall, min(0px, (width - clamp(
 "Do `f` while the page's text is `width` wide, as a part that's wider than the text is made and described"
 at_width(f, e, width) = begin
   was, flows = e.width, e.flows
-  e.width, e.flows = width, get!(() -> Dict{Any,Any}(), e.flows, (:wide, width))
+  e.width, e.flows = width, get!(() -> FlowStore(false), e.flows, (:wide, width))
   try
     f()
   finally
@@ -610,7 +841,7 @@ reveal!(e) = begin
 end
 
 "True when a kind of folder or of file shows the page its own way, as wide as the window has room for"
-own_page(e) = (o = page_object(e); o !== nothing && in_latest(page_fills, e, o))
+own_page(e) = (o = page_object(e); o !== nothing && !hook_is_default(PAGE_FILLS_HOOK, page_fills, typeof(e), typeof(o)) && in_latest(page_fills, e, o))
 
 """
 Take every child out of the document's list. Each one keeps the document as

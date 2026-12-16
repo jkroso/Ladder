@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use GLFW
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput paint_key
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../blocks/sheet" shown
 @use "../blocks/spreadsheet" moved
@@ -39,7 +39,7 @@
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
 @use "../code/block_ladder" ladder_over lines_back_over
-@use "../agent/session" look_starting! look_drawn! close_looks! part_looks!
+@use "../agent/session" look_starting! look_drawn! look_waits close_looks! part_looks!
 @use "../agent/window" exports...
 @use "../agent/pane" exports...
 @use "../code/code_thing" exports...
@@ -269,7 +269,15 @@ a folder aren't read: nodes, or `()`. A kind of folder has a method with three
 arguments to say it for each thing that it holds: `entry_marks(e, d, o)`,
 where `d` is the directory that holds `o`.
 """
-entry_marks(e, @nospecialize(o::FSObject)) = Base.invokelatest(entry_marks, e, o.parent, o)
+const ENTRY_MARKS_3 = HookCache(Tuple{Any,Any,Any})
+const PAGE_COVERS_HOOK = HookCache(Tuple{Any,Any})
+const PAGE_EDITED_HOOK = HookCache(Tuple{Any,Any})
+const PAGE_FOOT_HOOK = HookCache(Tuple{Any,Any,Any})
+const WINDOW_VIEW_2 = HookCache(Tuple{Any,Any})
+const WINDOW_VIEW_3 = HookCache(Tuple{Any,Any,Any})
+
+entry_marks(e, @nospecialize(o::FSObject)) =
+  hook_is_default(ENTRY_MARKS_3, entry_marks, typeof(e), typeof(o.parent), typeof(o)) ? () : Base.invokelatest(entry_marks, e, o.parent, o)
 entry_marks(e, @nospecialize(d), @nospecialize(o)) = ()
 
 """
@@ -426,6 +434,7 @@ page_foot(e) = begin
   (b.view == :markdown && !isempty(b.path) && !filled(e) && slideshow(e) === nothing) || return nothing
   o = text_object(e)
   o === nothing && return nothing
+  hook_is_default(PAGE_FOOT_HOOK, page_foot, typeof(e), typeof(o.parent), typeof(o)) && return nothing
   obj = Ref{Any}(o)
   with_theme(() -> in_latest(page_foot, e, obj[].parent, obj[]), component_theme(e.zoom))
 end
@@ -433,12 +442,12 @@ end
 
 
 "True when the folder or the file that shows covers the page's whole space with a view of its own"
-page_covered(e) = (o = page_object(e); o !== nothing && in_latest(page_covers, e, o))
+page_covered(e) = (o = page_object(e); o !== nothing && !hook_is_default(PAGE_COVERS_HOOK, page_covers, typeof(e), typeof(o)) && in_latest(page_covers, e, o))
 
 "What covers the page's whole space, when the folder or the file that shows is of a kind that covers it, or nothing"
 page_cover(e) = begin
   o = page_object(e)
-  (o !== nothing && in_latest(page_covers, e, o)) || return nothing
+  (o !== nothing && !hook_is_default(PAGE_COVERS_HOOK, page_covers, typeof(e), typeof(o)) && in_latest(page_covers, e, o)) || return nothing
   # The Box is made inside the theme too. A node that `page_view` gives, like a SolidCraft design's
   # editor, is described when it's put in the Box, and it takes the theme of that moment.
   # Wrap `o` in `Ref{Any}` so `with_theme` doesn't specialize a new closure for every `FS.File{ext}`.
@@ -450,7 +459,7 @@ page_cover(e) = begin
 end
 
 "True when the page that shows runs up to the top of the window, with the file's path in it: see `crumb_in_page(e, o)`"
-crumb_in_page(e) = (o = page_object(e); o !== nothing && !filled(e) && in_latest(page_covers, e, o) && in_latest(crumb_in_page, e, o))
+crumb_in_page(e) = (o = page_object(e); o !== nothing && !filled(e) && !hook_is_default(PAGE_COVERS_HOOK, page_covers, typeof(e), typeof(o)) && in_latest(page_covers, e, o) && in_latest(crumb_in_page, e, o))
 
 "True when the page that shows has the file's path in it, and that path can be pinned: see `crumb_pins(e, o)`"
 crumb_pins(e) = crumb_in_page(e) && in_latest(crumb_pins, e, page_object(e))
@@ -485,7 +494,7 @@ path itself leaves this room at its top left. A bar that hides takes none.
 bar_corner(e) = hides_bar(e) ? 0px : bar_space(e).past_side
 
 "True when the page that shows has changes that aren't in its file: see `page_edited(e, o)`"
-page_edited(e) = (o = page_object(e); o !== nothing && in_latest(page_edited, e, o))
+page_edited(e) = (o = page_object(e); o !== nothing && !hook_is_default(PAGE_EDITED_HOOK, page_edited, typeof(e), typeof(o)) && in_latest(page_edited, e, o))
 
 "How wide and how tall the page's space in the window is: beside the sidebar and the outline or git's panel, and under the top bar"
 page_room(e) = begin
@@ -660,6 +669,13 @@ describe(e::Editor) = begin
   scene
 end
 
+paint_key(e::Editor, ui::ConcreteRect) = begin
+  look_waits(e) && return :always
+  behind_of(e) === nothing || (state_of(e, Behind).drawn = time())
+  page_drawn!(e)
+  :none
+end
+
 draw(ctx, size, ui::ConcreteRect, e::Editor) = begin
   behind_of(e) === nothing || (state_of(e, Behind).drawn = time())
   page_drawn!(e)
@@ -796,7 +812,14 @@ describe_window(e::Editor) = begin
   # An agent's own picture of the page, from a place that it names: after all that lays the page out, and before the
   # page is built for you, so that what the page notes of the lines that it shows is of your view when the frame ends
   part_looks!(e, () -> page_room(e), () -> page_top(e))
-  view = Base.invokelatest(window_view, e, window_object(e))
+  wo = window_object(e)
+  view = if wo === nothing
+    window_view(e, nothing, nothing)
+  elseif hook_is_default(WINDOW_VIEW_2, window_view, typeof(e), typeof(wo))
+    hook_is_default(WINDOW_VIEW_3, window_view, typeof(e), typeof(wo.parent), typeof(wo)) ? window_view(e, wo.parent, wo) : Base.invokelatest(window_view, e, wo.parent, wo)
+  else
+    Base.invokelatest(window_view, e, wo)
+  end
   scrub_measure!(e)
   view
 end
@@ -834,7 +857,8 @@ for the folder, and `window_view(e, d, o)` for each thing `o` that it holds.
 Such a window needs `window_over(e)...` at its end to keep the top bar, the
 file finder and the command palette.
 """
-window_view(e, @nospecialize(o)) = Base.invokelatest(window_view, e, o.parent, o)
+window_view(e, @nospecialize(o)) =
+  hook_is_default(WINDOW_VIEW_3, window_view, typeof(e), typeof(o.parent), typeof(o)) ? window_view(e, o.parent, o) : Base.invokelatest(window_view, e, o.parent, o)
 window_view(e, ::Nothing) = window_view(e, nothing, nothing)
 window_view(e, @nospecialize(d), @nospecialize(o)) = Stack(width(grow=grow), height(grow=grow), Alignment.Start, name="Editor", window_body(e), window_over(e)...)
 
