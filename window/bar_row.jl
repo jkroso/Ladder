@@ -139,7 +139,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   # covers the page's space, like a beam's, has its buttons there too: it has no bar of its own under this one.
   covered = page_covered(e)
   own_ends = shown || covered ? (o = page_object(e); o === nothing ? () : Base.invokelatest(page_actions, e, o)) : ()
-  isempty(own_ends) || (side = max(side, describe(Row(Alignment.Start, own_ends...), (9999px, 9999px)).width + 10px + said + LOCK_W +
+  isempty(own_ends) || (side = max(side, describe(with_children!(Row(Alignment.Start), own_ends), (9999px, 9999px)).width + 10px + said + LOCK_W +
                                          (isempty(mode) ? 0px : MODE_W) + (isempty(outside) ? 0px : 40px)))
   ended_rename!(e)
   # The parts of the bar's right end, when it has the room `side`.
@@ -287,7 +287,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   if dist !== nothing
     k = mode_idx
     before, after = right_end[1:k-1], right_end[k+1:end]
-    used(parts) = describe(Row(Alignment.Start, parts...), (9999px, 9999px)).width
+    used(@nospecialize(parts)) = describe(with_children!(Row(Alignment.Start), parts), (9999px, 9999px)).width
     # Over the outline go the parts that the ladder has before it too, while they fit. The rest keep their order, with
     # room after the ladder that puts it where it goes.
     over_page = beside > 0px ? dist - 10px - used((before..., after...)) : -1px
@@ -298,14 +298,17 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
     reach = dist - beside + used(mode)
     reach > side && (side = reach; bar_space(e).title = wide - room - left - side)
   end
-  Row(short ? fixed(wide) : width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e),
-    mark(inks[1])...,
-    start,
-    mark(inks[2])...,
-    with_colours(() -> Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true, (on_pane ? () : (crumb,))...), inks[2]),
-    mark(inks[3])...,
-    Row(fixed(side + (short ? 0px : beside)), height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), right_end...),
-    mark(nothing)...)
+  right_row = with_children!(Row(fixed(side + (short ? 0px : beside)), height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px)), right_end)
+  mid_box = with_colours(() -> on_pane ? Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true) :
+                                         Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true, crumb), inks[2])
+  bar = Row(short ? fixed(wide) : width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e))
+  with_children!(bar, mark(inks[1]))
+  with_children!(bar, (start,))
+  with_children!(bar, mark(inks[2]))
+  with_children!(bar, (mid_box,))
+  with_children!(bar, mark(inks[3]))
+  with_children!(bar, (right_row,))
+  with_children!(bar, mark(nothing))
 end
 
 """

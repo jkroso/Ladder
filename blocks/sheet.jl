@@ -581,11 +581,11 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
   names = prior === nothing ? String[] : copy(prior.names)
   compiled = compile_names(names)
   named = prior === nothing ? Pair{String,Any}[] : copy(prior.named)
-  assign!(mod, [Symbol(id) => value for (id, value) in named])
-  keep!(name, value) = begin
+  assign!(mod, Pair{Symbol,Any}[Symbol(id) => value for (id, value) in named])
+  keep!(name, @nospecialize(value)) = begin
     id = ident(name)
     isempty(id) && return
-    assign!(mod, [Symbol(id) => value])
+    assign!(mod, Pair{Symbol,Any}[Symbol(id) => value])
     s = String(strip(name))
     filter!(n -> ident(n) != id, names)
     push!(names, s)
@@ -594,7 +594,7 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
     filter!(p -> p.first != id, named)
     push!(named, id => value)
   end
-  show_val(v, solved=false) = format ? Result(brief(Base.invokelatest(shown, v)), false, solved) : NONE
+  show_val(@nospecialize(v), solved=false) = format ? Result(brief(Base.invokelatest(shown, v)), false, solved) : NONE
   result_of(i, name, expr) = begin
     prior === nothing || i > prior.n || return prior.results[i]
     if expr isa Given
@@ -626,10 +626,10 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
         end
         goal_left, goal_right = goal(read(rows[wanted][2], known), ids(known))
         trial(s) = begin
-          isempty(ident(name)) || assign!(mod, [id => unit * s])
+          isempty(ident(name)) || assign!(mod, Pair{Symbol,Any}[id => unit * s])
           for (rid, ex_row) in mid_rows
             v = run_row(mod, ex_row)
-            rid === Symbol("") || assign!(mod, [rid => v])
+            rid === Symbol("") || assign!(mod, Pair{Symbol,Any}[rid => v])
           end
           Base.invokelatest(apart, run_row(mod, goal_left), run_row(mod, goal_right))
         end
@@ -671,18 +671,23 @@ Give each name of `pairs` its value in the module `mod`, as `name = value`
 there does. This has no code to lower, so it's much faster: a sheet over a
 range gives the names of the sums that it reads at each place of the range.
 """
-assign!(mod::Module, pairs) = begin
+assign!(mod::Module, pairs::Vector{Pair{Symbol,Any}}) = begin
   try
-    foreach(((name, _),) -> Core.declare_global(mod, name, true), pairs)
+    for (name, _) in pairs
+      Core.declare_global(mod, name, true)
+    end
     Base.invokelatest(setglobals!, mod, pairs)
   catch
     # A name that can't be given a value this way, like a constant, says why as `name = value` does
-    foreach(((name, value),) -> Core.eval(mod, Expr(:(=), name, QuoteNode(value))), pairs)
+    for (name, value) in pairs
+      Core.eval(mod, Expr(:(=), name, QuoteNode(value)))
+    end
   end
   nothing
 end
+assign!(mod::Module, pairs) = assign!(mod, Pair{Symbol,Any}[Symbol(name) => value for (name, value) in pairs])
 
-setglobals!(mod, pairs) = foreach(((name, value),) -> setglobal!(mod, name, value), pairs)
+setglobals!(mod::Module, pairs::Vector{Pair{Symbol,Any}}) = for (name, value) in pairs; setglobal!(mod, name, value); end
 
 """
 What `work` makes of the rows of `all` over the row `over`, which is over a
@@ -850,7 +855,7 @@ properties_at(rows, r::Int, path; given=(), cache=KEPT) = begin
     id = ident(path[1])
     haskey(values, id) || return nothing
     mod = Module(:Sheet)
-    assign!(mod, [Symbol(id) => values[id]])
+    assign!(mod, Pair{Symbol,Any}[Symbol(id) => values[id]])
     # The parts are read in the sheet's own way, so a page from the web reads them in its sandbox
     ex = foldl((x, part) -> Expr(:., x, QuoteNode(Symbol(part))), path[2:end]; init=Symbol(id))
     found = try run_row(mod, :(propertynames($ex))) catch; return nothing end
@@ -874,7 +879,7 @@ run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
   k = length(given) + r - 1
   named = Pair{String,Any}[]
   work(all; over=range_row(all, length(given)), format=false, each=(i, now, _) -> i == k && (named = copy(now)))
-  assign!(mod, [Symbol(id) => value for (id, value) in named])
+  assign!(mod, Pair{Symbol,Any}[Symbol(id) => value for (id, value) in named])
   names = known(rows, r, given)
   ex = converting(Meta.parse(rewrite(code, names)))
   ex isa Expr && ex.head in (:incomplete, :error) && error("This isn't finished")

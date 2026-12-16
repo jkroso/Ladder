@@ -96,6 +96,27 @@ include("extensions.jl")
 @use "../trace/profile" => TraceProfileMod
 @use "../trace/logs" => TraceLogsMod
 @use "../web/browser" => WebBrowserMod
+@use "../window/title_path" => TitlePathMod
+@use "../folders/folder_table" => FolderTableMod
+@use "../folders/desktop_page" => DesktopPageMod
+@use "../window/tabs" => TabsMod
+@use "../window/commands" => CommandsMod
+@use "../window/file_menu" => FileMenuMod
+@use "../files/email_head" => EmailHeadMod
+@use "../files/email_view" => EmailViewMod
+@use "../folders/macfolders_page" => MacFoldersMod
+@use "../blocks/sketch_view" => SketchViewMod
+@use "../blocks/form_view" => FormViewMod
+@use "../blocks/schedule_view" => ScheduleViewMod
+@use "../blocks/timelog_view" => TimelogViewMod
+@use "../blocks/csv_grid" => CsvGridMod
+@use "../blocks/sleep" => SleepMod
+@use "../code/code_nav" => CodeNavMod
+@use "../agent/recall" => AgentRecallMod
+@use "../agent/session" => AgentSessionMod
+@use "../agent/pane" => AgentPaneMod
+@use "github.com/jkroso/URI.jl/FS" => FS
+@use "github.com/jkroso/URI.jl/FSPath" => FSPath
 @use GeometryBasics: Vec2
 # What the live blocks of the example pages load. A file that's loaded now is
 # in the app. The app can't load a file that it hasn't seen.
@@ -739,9 +760,11 @@ reach, so the built app opens without first-launch JIT stalls.
 warm_up_startup() = begin
   # String/path/TOML helpers hit early in `open_ladder` and `open_editor`
   joinpath("a", "b", "c", "d")
+  joinpath("a", "b", "c", "d", "e")
   joinpath("a", "b", "c", SubString("d"))
   toml_inline(Dict("a" => "1", "b" => "2"))
   filter(!isempty, ("a", "b"))
+  join(("a", "b"), "\n")
   join(filter(!isempty, ("a", "b")), "\n")
   can_cache()
   # Exercise `ext_cache.jl` AST scanning, graph walking, cache-id hashing, and resolution on a mock `.lad`
@@ -871,14 +894,21 @@ export start
   precompile(LadderMod.fills_screen, (Window,))
   precompile(UIDraw.emit, (EditorTypeMod.Editor, MouseMove))
   # Precompile KeyPress/KeyRelease dispatch across every GLFW-mapped key so typing or pressing any shortcut
-  # never JIT-stalls (~35-60ms/key) in Editor or TextInput.
+  # never JIT-stalls (~35-60ms/key) in Editor, TextInput, or interactive widgets.
+  key_widgets = (
+    EditorTypeMod.Editor, TextInput, TitlePathMod.TitleSearch, TermViewMod.TerminalView,
+    FolderTableMod.FolderTable, ImageViewMod.ImageView, VideoViewMod.VideoView,
+    WebBrowserMod.Browser, EmailViewMod.SentPage, PdfViewMod.PDFEditorView,
+    JsonViewMod.JSONTree, UIDraw.MenuList,
+  )
   for k in unique!(collect(values(MiniFB.keymap)))
     precompile(KeyPress{k}, (Int, Window))
     precompile(KeyRelease{k}, (Int, Window))
     precompile(MiniFB.onkey, (Window, KeyPress{k}))
     precompile(MiniFB.onkey, (Window, KeyRelease{k}))
-    precompile(UIDraw.on, (EditorTypeMod.Editor, KeyPress{k}))
-    precompile(UIDraw.on, (TextInput, KeyPress{k}))
+    for WT in key_widgets
+      try precompile(UIDraw.on, (WT, KeyPress{k})) catch end
+    end
   end
   precompile(UIDraw.emit, (EditorTypeMod.Editor, KeyPress{Keys.cmd}))
   precompile(UIDraw.emit, (EditorTypeMod.Editor, KeyRelease{Keys.cmd}))
@@ -892,13 +922,73 @@ export start
       try precompile(fn, (EditorTypeMod.Editor,)) catch end
     end
   end
-  # Precompile the non-parametric widget key handlers once (instead of per-key)
+  # Precompile all non-parametric widget key handlers once (instead of per-key)
   try
     precompile(VideoViewMod.video_key!, (VideoViewMod.VideoView, Window, Keys))
     precompile(ImageViewMod.image_key!, (ImageViewMod.ImageView, Window, Keys))
     precompile(WebBrowserMod.browser_keydown!, (WebBrowserMod.Browser, Window, Keys, Bool))
     precompile(WebBrowserMod.browser_keyup!, (WebBrowserMod.Browser, Window, Keys))
     precompile(TermViewMod.terminal_key!, (TermViewMod.TerminalView, Window, Keys))
+    precompile(TitlePathMod.title_search_key!, (TitlePathMod.TitleSearch, Window, Keys))
+    precompile(TitlePathMod.close_title_search!, (EditorTypeMod.Editor, Window))
+    precompile(FolderTableMod.folder_table_key!, (FolderTableMod.FolderTable, Window, Keys))
+    precompile(DesktopPageMod.desktop_key!, (DesktopPageMod.AbstractDesktop, Window, Keys))
+    precompile(TabsMod.tabs_drop_key!, (TabsMod.TabsDrop, Window, Keys))
+    precompile(CommandsMod.key_row_press!, (CommandsMod.KeyRow, Window, Keys))
+    precompile(EmailHeadMod.email_head_key!, (EmailHeadMod.EmailHead, Window, Keys))
+    precompile(EmailViewMod.sent_page_key!, (EmailViewMod.SentPage, Window, Keys))
+    precompile(MacFoldersMod.filelist_key!, (MacFoldersMod.FileList, Window, Keys))
+    precompile(MacFoldersMod.tiles_key!, (MacFoldersMod.TilesView, Window, Keys))
+    precompile(SketchViewMod.sketch_area_key!, (SketchViewMod.SketchArea, Window, Keys))
+    precompile(TakeoffViewMod.plan_area_key!, (TakeoffViewMod.PlanArea, Keys))
+    precompile(FormViewMod.form_control_key, (Window, Keys))
+    precompile(ScheduleViewMod.chart_area_key!, (ScheduleViewMod.ChartArea, Keys))
+    precompile(CanvasViewMod.canvas_area_key!, (CanvasViewMod.CanvasArea, Window, Keys))
+    precompile(CanvasViewMod.canvas_view_key!, (CanvasViewMod.CanvasView, Window, Keys))
+    precompile(TimelogViewMod.time_field_key!, (TimelogViewMod.TimeField, Window, Keys))
+  catch end
+  # Precompile menu, sheet, terminal, agent recall/session, sleep, and common FS.File{:ext} paths
+  try
+    precompile(FolderPageMod.drawn_menu!, (Window, Vector{Any}, Function))
+    precompile(FolderPageMod.drawn_menu_impl!, (Window, Vector{Any}, Any, Vector{Any}, Vector{Any}, Vector{Int}, Tuple{px, px}))
+    precompile(SheetMod.assign!, (Module, Vector{Pair{Symbol, Any}}))
+    precompile(SheetMod.setglobals!, (Module, Vector{Pair{Symbol, Any}}))
+    for ET in (MethodError, UndefVarError, BoundsError, DomainError, DivideError, ArgumentError, ErrorException)
+      precompile(SheetMod.problem, (ET,))
+    end
+    precompile(FileMenuMod.new_terminal!, (EditorTypeMod.Editor, FS.Directory))
+    precompile(TermViewMod.caret_look, (TermViewMod.TerminalView, Terms.Screens.Terminal))
+    precompile(UIAbstract.blur!, (TermViewMod.TerminalView,))
+    precompile(UIAbstract.blur!, (PdfViewMod.PDFCanvas,))
+    precompile(AgentRecallMod.said_before, (String, String))
+    precompile(AgentRecallMod.keep_said!, (String, String, String))
+    precompile(AgentSessionMod.by_turns, (String,))
+    precompile(Core.kwcall, (NamedTuple{(:agent, :dir, :page, :turns, :model, :mode), NTuple{6, Any}}, typeof(AgentSessionMod.AgentSession)))
+    precompile(Core.kwcall, (NamedTuple{(:agent, :dir, :page, :turns, :model, :mode), Tuple{String, String, String, Bool, String, String}}, typeof(AgentSessionMod.AgentSession)))
+    precompile(EditorTypeMod.owner_key!, (AgentPaneMod.PaneField, EditorTypeMod.Editor, Window, Keys, Nothing, Bool))
+    precompile(AgentPaneMod.on_edge, (EditorTypeMod.Editor, Int))
+    precompile(CodeNavMod.definition, (EditorTypeMod.Editor, Tuple{Int, Int}))
+    precompile(CodeNavMod.go_to_definition!, (EditorTypeMod.Editor,))
+    precompile(SleepMod.note_path, (String, String, Int, String))
+    precompile(SleepMod.picture_look, (EditorTypeMod.Editor,))
+    precompile(SleepMod.read_note, (String,))
+    precompile(SleepMod.wake!, (SleepMod.Sleeper, Symbol))
+    precompile(SleepMod.forget_sleepers!, (EditorTypeMod.Editor, String))
+    precompile(SleepMod.sleepers_tick!, (EditorTypeMod.Editor,))
+    precompile(SleepMod.snap_blocks!, (EditorTypeMod.Editor, Window))
+    precompile(SleepMod.start_name, (Symbol,))
+    precompile(SleepMod.start_named, (String,))
+    precompile(SleepMod.blocks_start!, (EditorTypeMod.Editor, Symbol))
+    precompile(LadderMod.Folders.write_page, (String, Vector{String}))
+    for ext in (:md, :jl, :txt, :json, :csv, :tsv, :pdf, :png, :jpg, :jpeg, :gif, :webp, :svg,
+                :html, :css, :js, :ts, :tsx, :py, :rs, :go, :c, :h, :cpp, :swift, :sh, :zsh,
+                :toml, :yml, :yaml, :xml, :log, :plist, :zip, :db, :eml, :vt, :sc, :typ, :mp4, :m4a)
+      FT = FS.File{ext}
+      precompile(FT, (FSPath.AbsolutePath, FS.Directory))
+      precompile(FT, (FSPath.AbsolutePath, GitPageMod.GitDirectory))
+      precompile(Base.getproperty, (FT, Symbol))
+      precompile(Base.setindex!, (Dict{String, FS.FSObject}, FT, String))
+    end
   catch end
   if isdefined(LadderMod, :OutlinePane)
     precompile(UIDraw.emit, (LadderMod.OutlinePane, MouseMove))
@@ -950,6 +1040,20 @@ export start
     ext_vec = Vector{NamedTuple{(:name, :alias, :spec, :line), Tuple{String, String, String, Int}}}
     for looking_t in (Nothing, Task), first_t in (Nothing, Int)
       try precompile(sp_mod2.run_startup_bg!, (String, Nothing, Update.Extensions, looking_t, first_t, ext_vec, Module)) catch end
+    end
+    for nm in names(sp_mod2; all=true)
+      startswith(String(nm), "#") || continue
+      v = getfield(sp_mod2, nm)
+      v isa UnionAll || continue
+      for targs in (
+        (Nothing, ext_vec, Nothing, Module, Nothing, String, Update.Extensions),
+        (Task, ext_vec, Int, Module, Nothing, String, Update.Extensions),
+      )
+        ct = try v{targs...} catch; nothing end
+        ct isa DataType || continue
+        sig = Tuple{ct}
+        try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
+      end
     end
   end
   for nm in names(MiniFB; all=true)
@@ -1440,13 +1544,144 @@ warm_up_features() = begin
         cad_view.sheet = false; frame(w)
       end
 
-      # 7. PDF viewer, binary file viewer (HexButton), and private-clipboard cut/copy/paste
+      # 7. PDF viewer (zoom + find), Image zoom, JSONTree keyboard nav, Log viewer, binary file viewer (HexButton)
       open!(e, pdf_file); frame(w); frame(w)
+      press(Keys.equal, Keys.cmd); press(Keys.minus, Keys.cmd); press(Keys.var"0", Keys.cmd)
+      press(Keys.f, Keys.cmd)
+      foreach(c -> ontype(w, Typed(c, w)), "Hello")
+      frame(w); press(Keys.enter); press(Keys.escape)
+      if isfile(png_file)
+        open!(e, png_file); frame(w); frame(w)
+        press(Keys.equal, Keys.cmd); press(Keys.minus, Keys.cmd); press(Keys.var"0", Keys.cmd)
+      end
+      json_warm = joinpath(PAGES, "orders.json")
+      if isfile(json_warm)
+        open!(e, json_warm); frame(w); frame(w)
+        click(400, 220)
+        press(Keys.down); press(Keys.right); press(Keys.left); press(Keys.enter); press(Keys.up)
+      end
+      log_file = joinpath(dir, "app.log")
+      write(log_file, "2026-12-16 10:00:00 INFO Start\n2026-12-16 10:00:01 WARN Slow\n2026-12-16 10:00:02 ERROR Fail\n")
+      open!(e, log_file); frame(w); frame(w)
+      MiniFB.onscroll(w, UIDraw.MouseScroll(Vec2{px}(0px, -80px), w)); frame(w)
       bin_file = joinpath(dir, "sample.bin")
       write(bin_file, UInt8[0x00, 0x01, 0x02, 0xff, 0xfe, 0x7f, 0x80, 0x41, 0x42, 0x43, 0x00, 0x00])
       open!(e, bin_file); frame(w); frame(w)
 
-      # 8. Command palette filter, private-board cut/copy/paste, Toasts, and Agent mode (suppress external agent CLI model discovery during build)
+      # 7b. Long Markdown (≥256 lines, no columns -> PageLayout + DirectBlock Stage 7 + chunk edit + table edit + outline)
+      long_md = joinpath(dir, "long_doc.md")
+      let io = IOBuffer()
+        for idx in 1:45
+          println(io, "## Section ", idx, "\n")
+          println(io, "Paragraph ", idx, " with **bold**, *italic*, and `sym_", idx, "` for chunked layout warmup.\n")
+          if idx % 6 == 0
+            println(io, "| Col1 | Col2 | Col3 |\n| --- | --- | --- |\n| v", idx, " | ", idx * 10, " | ok |\n")
+          end
+          if idx % 9 == 0
+            println(io, "```julia\nf_", idx, "(x) = x + ", idx, "\n```\n")
+          end
+        end
+        write(long_md, String(take!(io)))
+      end
+      open!(e, long_md); frame(w); frame(w)
+      MiniFB.onscroll(w, UIDraw.MouseScroll(Vec2{px}(0px, -450px), w)); frame(w)
+      MiniFB.onscroll(w, UIDraw.MouseScroll(Vec2{px}(0px, 200px), w)); frame(w)
+      click(450, 260)
+      foreach(c -> ontype(w, Typed(c, w)), "edit ")
+      frame(w); press(Keys.enter); press(Keys.backspace); press(Keys.z, Keys.cmd)
+      press(Keys.down, Keys.cmd); press(Keys.up, Keys.cmd)
+      # Caret glide frame + outline hover/click
+      press(Keys.down); press(Keys.down); frame(w)
+      mouse(1060, 240); click(1060, 240)
+      # Markdown table cell edit (`marked_things.item_table` / `row_name`)
+      open!(e, md_file); frame(w)
+      e.buf.caret = (3, 39); e.buf.anchor = (3, 39)
+      foreach(c -> ontype(w, Typed(c, w)), "0")
+      frame(w); PageRunMod.wait_page!(e); CalcAsyncMod.wait_calcs!(e); frame(w)
+      press(Keys.z, Keys.cmd)
+      tbl_line = findfirst(l -> startswith(l, "| a |"), e.buf.lines)
+      if tbl_line !== nothing
+        e.buf.caret = (tbl_line, 3); e.buf.anchor = (tbl_line, 3); frame(w)
+        foreach(c -> ontype(w, Typed(c, w)), "9")
+        frame(w); press(Keys.tab); press(Keys.tab, Keys.shft); press(Keys.z, Keys.cmd)
+      end
+
+      # 7c. Long Julia source file (≥512 lines -> FileLayout + file_bounds_async + comment edit + drag-select + go-to-definition)
+      long_jl = joinpath(dir, "long_code.jl")
+      let io = IOBuffer()
+        println(io, "# Top comment line")
+        println(io, "helper_warm(x) = x + 1")
+        println(io, "caller_warm(y) = helper_warm(y) * 2")
+        for idx in 1:185
+          println(io, "# Section ", idx, " note")
+          println(io, "fn_", idx, "(a, b) = a + b + ", idx)
+          println(io, "")
+        end
+        write(long_jl, String(take!(io)))
+      end
+      open!(e, long_jl); frame(w); frame(w)
+      MiniFB.onscroll(w, UIDraw.MouseScroll(Vec2{px}(0px, -600px), w)); frame(w)
+      MiniFB.onscroll(w, UIDraw.MouseScroll(Vec2{px}(-30px, 0px), w)); frame(w)
+      # Plain-comment edit (Stage 7 O(1) comment file_bounds / outline fast path)
+      e.buf.caret = (1, 18); e.buf.anchor = (1, 18); frame(w)
+      foreach(c -> ontype(w, Typed(c, w)), "s")
+      frame(w); press(Keys.backspace)
+      drag(320, 220, 480, 290)
+      mouse(380, 240)
+      e.buf.caret = (3, 22); e.buf.anchor = (3, 22); frame(w)
+      try CodeNavMod.go_to_definition!(e); frame(w) catch end
+      sleep(0.05); frame(w)
+
+      # 7d. CSV grid cell editing, navigation, range selection, and column totals (`csv_grid.jl`)
+      open!(e, csv_file); frame(w); frame(w)
+      click(350, 200)
+      press(Keys.right); press(Keys.down); press(Keys.tab)
+      press(Keys.enter)
+      foreach(c -> ontype(w, Typed(c, w)), "99")
+      frame(w); press(Keys.enter); press(Keys.z, Keys.cmd)
+      click(350, 150)
+      for (_, v) in e.nodes
+        v isa EditorTypeMod.FileView && v.table isa CsvViewMod.FileSheet || continue
+        try CsvGridMod.total_text(v.table, 2, :sum) catch end
+        try CsvGridMod.total_text(v.table, 2, :count) catch end
+        break
+      end
+
+      # 7e. FolderTable interaction (hover, click, arrow keys, filter, open subfolder) + Sidebar tabs with varied extensions
+      sub_dir = joinpath(dir, "sub")
+      mkpath(sub_dir)
+      write(joinpath(sub_dir, "nested.md"), "# Nested\n")
+      open!(e, dir); frame(w); frame(w)
+      click(400, 220)
+      press(Keys.down); press(Keys.up); press(Keys.space)
+      foreach(c -> ontype(w, Typed(c, w)), "sub")
+      frame(w); press(Keys.backspace); press(Keys.escape)
+      press(Keys.backslash, Keys.cmd); frame(w); frame(w)
+      press(Keys.backslash, Keys.cmd); frame(w)
+
+      # 7f. Real GLFW key dispatch + Sleeping blocks (`blocks/sleep.jl`) warmup in temp cache folder
+      MiniFB.handle_key!(w, GLFW.KEY_A, Int32(0), GLFW.PRESS, Int32(0))
+      MiniFB.handle_key!(w, GLFW.KEY_A, Int32(0), GLFW.RELEASE, Int32(0))
+      MiniFB.handle_key!(w, GLFW.KEY_Z, Int32(0), GLFW.PRESS, Int32(GLFW.MOD_SUPER))
+      MiniFB.handle_key!(w, GLFW.KEY_Z, Int32(0), GLFW.RELEASE, Int32(GLFW.MOD_SUPER))
+      frame(w)
+      was_sleep_dir = SleepMod.SLEEP_FOLDER[]
+      SleepMod.SLEEP_FOLDER[] = joinpath(dir, "sleep-cache")
+      try
+        SleepMod.start_name(:on_use); SleepMod.start_named("When I use them")
+        np = SleepMod.note_path(md_file, "board", 1, SleepMod.picture_look(e))
+        SleepMod.read_note(np)
+        sl = SleepMod.Sleeper(lang="board", n=1, path=md_file, look=SleepMod.picture_look(e))
+        sv = SleepMod.SleepView(picture=isfile(png_file) ? png_file : "", tall=120px, of=sl)
+        sl.view = sv
+        UIDraw.describe(sv)
+        SleepMod.wake!(sl, :click)
+        SleepMod.forget_sleepers!(e, md_file)
+      finally
+        SleepMod.SLEEP_FOLDER[] = was_sleep_dir
+      end
+
+      # 8. Command palette filter + command with arguments (`PaletteChip`), private-board cut/copy/paste, Toasts, and Agent mode
       open!(e, md_file); frame(w)
       if Sys.isapple()
         was_pb = PasteboardMod.other[]
@@ -1465,6 +1700,16 @@ warm_up_features() = begin
       end
       press(Keys.p, Keys.cmd, Keys.shft)
       foreach(c -> ontype(w, Typed(c, w)), "export")
+      frame(w); press(Keys.down); press(Keys.escape)
+      # Exercise command-with-argument chips (`PaletteChip`, `askable_types`, `palette_items`, `chip_value`)
+      press(Keys.p, Keys.cmd, Keys.shft)
+      foreach(c -> ontype(w, Typed(c, w)), "go to line")
+      frame(w); press(Keys.enter)
+      foreach(c -> ontype(w, Typed(c, w)), "2")
+      frame(w); press(Keys.escape); press(Keys.escape)
+      # Exercise TitleSearch keyboard path (`title_search_key!`, `close_title_search!`)
+      press(Keys.f, Keys.cmd)
+      foreach(c -> ontype(w, Typed(c, w)), "Warm")
       frame(w); press(Keys.down); press(Keys.escape)
       LadderMod.toast!(:_warm_toast, "Warm", "Body text", lasts=5)
       frame(w); frame(w)
@@ -1570,6 +1815,8 @@ scrub_for_image!() = begin
   LadderMod.Folders.forget_times!()
   GitMod.__init__()
   scrub_names!(GitPageMod, (:GIT_RUNS, :COMMITTED))
+  scrub_names!(TabsMod, (:TAB_PLACE_CACHE,))
+  SleepMod.SLEEP_FOLDER[] = ""
   scrub_names!(CsvViewMod, (:DB_CHOSEN, :DB_THINGS))
   scrub_names!(AgentKindsMod, (:AGENT_MODELS, :MODELS_ASKING, :MODELS_ASKED))
   CalcAsyncMod.CALC_ASYNC[] = nothing

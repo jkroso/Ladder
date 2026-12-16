@@ -6,7 +6,7 @@
 #     page_row!(e, (:downloads, path), path, "plan.pdf", "file-earmark-pdf", "2 Nov")
 #     page_note(e, :downloads, "Nothing has been downloaded yet.")
 
-@use "github.com/jkroso/Prospects.jl" @def
+@use "github.com/jkroso/Prospects.jl" @def mixin!
 @use "github.com/jkroso/MiniFB.jl"...
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled show_menu! ishovered cursor viewport MouseScroll image_aspect Icon click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
@@ -25,7 +25,7 @@
 @use "./trace/profile" TRACES
 @use "./trace/logs" LOGS
 
-export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TRACES, LOGS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
+export own!, node!, with_children!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TRACES, LOGS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
        series_colours, trouble, held_keys, only_held, unmodified, HELD, PRIMARY, platform_keys, commas, file_menu, several_menu, FOR_ONE, menu_ticks,
        ignore_item, changed_in_git, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
@@ -39,6 +39,10 @@ export own!, node!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, 
 own!(e, node) = (node.parent === nothing && setfield!(node, :parent, e); node)
 
 node!(make, e, key) = get!(() -> own!(e, make()), e.nodes, key)
+
+"Add each child in `items` to `parent` via `mixin!` without splatting a variable-length collection into a container constructor"
+with_children!(parent, items::AbstractVector) = (for item in items; mixin!(parent, item); end; parent)
+with_children!(parent, @nospecialize(items::Tuple)) = (for item in items; mixin!(parent, item); end; parent)
 
 # A book review, as a blog's site tool reads it, is Markdown with a header that says the book's title
 const MARKDOWN = (".md", ".markdown", ".mdx", ".review")
@@ -135,12 +139,12 @@ for. A key that holds all four, like a hyper key, does none of those things.
 """
 only_held(w::Window, keys::Keys) = held_keys(w) == platform_keys(keys)
 
-only_held(ev::Union{KeyPress,KeyRelease,MouseScroll,Typed}, keys::Keys) = only_held(ev.window, keys)
+only_held(@nospecialize(ev::Union{KeyPress,KeyRelease,MouseScroll,Typed}), keys::Keys) = only_held(ev.window, keys)
 
-only_held(node, keys::Keys) = (w = window_of(node); w === nothing ? keys == Keys(0) : only_held(w, keys))
+only_held(@nospecialize(node), keys::Keys) = (w = window_of(node); w === nothing ? keys == Keys(0) : only_held(w, keys))
 
 "True when no key of ⌃, ⌘, ⌥ and ⇧ is down: in a window, with a key's event, or in the window of a part"
-unmodified(x) = only_held(x, Keys(0))
+unmodified(@nospecialize(x)) = only_held(x, Keys(0))
 
 const HELD = Keys.ctrl | Keys.cmd | Keys.opt | Keys.shft
 
@@ -213,15 +217,45 @@ Show `items` as a menu that Ladder draws, for a window that macOS has no menu
 for. They're the items that `system_menu` takes. An item that opens a menu
 shows that menu in this one's place.
 """
-drawn_menu!(w, items, act; off=(), ticked=(), path=(), at=(w.mouse[1], w.mouse[2])) = begin
-  isoff(i) = (path..., i) in off || (isempty(path) && i in off)
-  shown = [(i, entry) for (i, entry) in enumerate(items) if entry != "-" && !isoff(i)]
-  # An item with a tick, like the way that a desktop is sorted now, has the tick before its name
-  names = [entry isa Pair ? first(entry) * "  ›" : (path..., i) in ticked ? "✓ " * entry : entry for (i, entry) in shown]
+drawn_menu!(w, @nospecialize(items), @nospecialize(act); @nospecialize(off=()), @nospecialize(ticked=()), @nospecialize(path=()), at=(w.mouse[1], w.mouse[2])) = begin
+  items_v = items isa Vector{Any} ? items : Any[x for x in items]
+  off_v = Any[x for x in off]
+  ticked_v = Any[x for x in ticked]
+  path_v = Int[x for x in path]
+  drawn_menu_impl!(w, items_v, act, off_v, ticked_v, path_v, (convert(px, at[1]), convert(px, at[2])))
+end
+
+drawn_menu_impl!(w::Window, items::Vector{Any}, @nospecialize(act), off::Vector{Any}, ticked::Vector{Any}, path::Vector{Int}, at::Tuple{px,px}) = begin
+  has_path(list, i) = begin
+    isempty(path) && i in list && return true
+    for x in list
+      if x isa Tuple && length(x) == length(path) + 1 && x[end] == i
+        same = true
+        for j in eachindex(path)
+          x[j] == path[j] || (same = false; break)
+        end
+        same && return true
+      end
+    end
+    false
+  end
+  shown = Tuple{Int,Any}[]
+  names = String[]
+  for (i, entry) in enumerate(items)
+    (entry == "-" || has_path(off, i)) && continue
+    push!(shown, (i, entry))
+    push!(names, entry isa Pair ? first(entry) * "  ›" : has_path(ticked, i) ? "✓ " * string(entry) : string(entry))
+  end
   show_menu!(w, names, at[1], at[2], 170px, theme=menu_theme(), item_height=28px, lift=3.0, onselect=k -> begin
     k in eachindex(shown) || return
     i, entry = shown[k]
-    entry isa Pair ? drawn_menu!(w, last(entry), act; off, ticked, path=(path..., i), at) : act(path..., i)
+    if entry isa Pair
+      sub = last(entry)
+      sub_v = sub isa Vector{Any} ? sub : Any[x for x in sub]
+      drawn_menu_impl!(w, sub_v, act, off, ticked, [path; i], at)
+    else
+      isempty(path) ? act(i) : act(path..., i)
+    end
   end)
 end
 

@@ -544,7 +544,7 @@ folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   r = get!(() -> own!(t, TableRow(table=t, path=it.path)), t.rows, (:item, it.path))
   r.parts = (
     Box(width(FOLDER_ICON_W), Icon(entry_icon(o), size=14px, color=colours.dim)),
-    Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px, words, (renamed ? () : entry_marks(e, o))...),
+    with_children!(Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px, words), renamed ? () : entry_marks(e, o)),
     # Each at the right of its column, under its heading. A Box of their own keeps the words from filling the column.
     Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(size_cell(it), 12px, color=colours.faint))),
     Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(!it.known ? "Reading…" : it.when > 0 ? Git.ago(it.when) : "", 12px, color=colours.faint))))
@@ -648,13 +648,16 @@ describe(t::FolderTable) = begin
       push!(row_nodes, folder_item_row(t, e, it))
     end
   end
-  table = Column(width(grow=grow), Alignment.Start, name="Table",
-    (search_shows(t) ? (search_line(t, length(items)),) : ())...,
-    heads, Box(width(grow=grow), height(1px), background(colours.line)),
-    fewer...,
-    row_nodes...,
-    (more > 0 ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = true; nothing), words="Show $more More")),) :
-     t.every && length(items) > FOLDER_ROWS_FIRST ? (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = false; nothing), words="Show Fewer")),) : ())...)
+  table = Column(width(grow=grow), Alignment.Start, name="Table")
+  search_shows(t) && with_children!(table, (search_line(t, length(items)),))
+  with_children!(table, (heads, Box(width(grow=grow), height(1px), background(colours.line))))
+  isempty(fewer) || with_children!(table, fewer)
+  with_children!(table, row_nodes)
+  if more > 0
+    with_children!(table, (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = true; nothing), words="Show $more More")),))
+  elseif t.every && length(items) > FOLDER_ROWS_FIRST
+    with_children!(table, (Row(padding(8px, 8px), page_button!(t, :items, _ -> (t.every = false; nothing), words="Show Fewer")),))
+  end
   box = table_band(t)
   box === nothing && return table
   l, top, r, b = box

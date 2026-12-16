@@ -622,8 +622,11 @@ trail_view(v::TitleTrail) = begin
   # pane is glass, which no colour matches.
   pinned = trail_pinned(e)
   ground = pinned && over_pane(e) ? clear : trail_ground(e)
-  Row(width(grow=grow), height(TT_H), padding(TT_EDGE, 1px), radius(7px), Alignment.Center, name="Path",
-      background(ground), border(1px, :solid, pinned ? clear : colours.line), (pinned ? () : (lifted,))..., parts...)
+  row = pinned ? Row(width(grow=grow), height(TT_H), padding(TT_EDGE, 1px), radius(7px), Alignment.Center, name="Path",
+                     background(ground), border(1px, :solid, clear)) :
+                 Row(width(grow=grow), height(TT_H), padding(TT_EDGE, 1px), radius(7px), Alignment.Center, name="Path",
+                     background(ground), border(1px, :solid, colours.line), lifted)
+  with_children!(row, parts)
 end
 
 """
@@ -1440,10 +1443,10 @@ describe(s::TitleSearch) = begin
   chips = [get!(() -> own!(s, SearchChip(of=s, kind=k)), s.parts, (:chip, k)) for k in s.wants]
   kinds = get!(() -> own!(s, SearchButton(of=s)), s.parts, :kinds)
   top = Row(width(grow=grow), height(grow=grow), child_gap=5px, Alignment.Center,
-    Icon("search", size=12px, color=c.dim), chips...,
-    Box(width(grow=grow), height(grow=grow), field),
-    kinds)
-  float_list(top, Column(width(grow=grow), Alignment.Start, search_list(s)...), name="Search")
+    Icon("search", size=12px, color=c.dim))
+  isempty(chips) || with_children!(top, chips)
+  with_children!(top, (Box(width(grow=grow), height(grow=grow), field), kinds))
+  float_list(top, with_children!(Column(width(grow=grow), Alignment.Start), search_list(s)), name="Search")
 end
 
 "The rows under the search's field, and the line under them that says what was found"
@@ -1458,7 +1461,7 @@ search_list(s::TitleSearch) = begin
   # Half a row at the bottom says that the list goes on
   scroll.height = height(n <= TS_ROWS ? n * high : TS_ROWS * high - high / 2)
   s.shown == s.pick || (s.shown = s.pick; s.pick > 0 && scroll_into_view!(scroll, high * (s.pick - 1), high * s.pick))
-  reuse!(scroll, Column(width(grow=grow), Alignment.Start, [get!(() -> own!(s, SearchFound(of=s, k=k)), s.parts, (:row, k)) for k in 1:n]...))
+  reuse!(scroll, with_children!(Column(width(grow=grow), Alignment.Start), [get!(() -> own!(s, SearchFound(of=s, k=k)), s.parts, (:row, k)) for k in 1:n]))
   listing_parts(s) && return (scroll,)
   (scroll, Box(width(grow=grow), height(1px), background(c.rule)), float_none(search_summary(s)))
 end

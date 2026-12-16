@@ -457,10 +457,19 @@ describe(b::Block) = begin
     return code === nothing ? Box(width(grow=grow), height(total_h), Alignment.Start) :
                               Box(fixed(code.wide), height(total_h), Alignment.Start, offset_x=code.left)
   end
-  code === nothing || return Column(fixed(code.wide), Alignment.Start, offset_x=code.left,
-                                    [describe(e, Item(it.first, it.last, it.top, it.tall, shifted(it.content, -code.left))) for it in b.items]...)
+  if code !== nothing
+    col = Column(fixed(code.wide), Alignment.Start, offset_x=code.left)
+    for it in b.items
+      with_children!(col, (describe(e, Item(it.first, it.last, it.top, it.tall, shifted(it.content, -code.left))),))
+    end
+    return col
+  end
   wide = out == 0px ? width(grow=grow) : b isa LiveBlock ? fixed(e.width - 2out) : b isa SheetBlock ? fixed(e.width - out + b.items[1].content.right) : width(grow=grow)
-  Column(wide, Alignment.Start, offset_x=out, [describe(e, it) for it in b.items]...)
+  col = Column(wide, Alignment.Start, offset_x=out)
+  for it in b.items
+    with_children!(col, (describe(e, it),))
+  end
+  col
 end
 
 """
@@ -535,10 +544,10 @@ describe(d::Document) = begin
   # Parts that are wider than the text make the box wider at each side, with the text where it was
   e.spill = wraps(e) ? spill(view(items, lo:hi)) : 0px
   # Each row of text cuts off what's past its end, so long lines that don't wrap need a page as wide as the longest
-  Column(fixed(wraps(e) ? e.width + 2e.spill : max(e.width, e.reach + SIDE_ROOM)), padding(e.spill, 0px), Alignment.Start, name="Document",
-    gone_over(e, items, lo)...,
-    page_parts(d, e, view(items, lo:hi))...,
-    spacer(total - lowest(e, view(items, lo:hi))))
+  col = Column(fixed(wraps(e) ? e.width + 2e.spill : max(e.width, e.reach + SIDE_ROOM)), padding(e.spill, 0px), Alignment.Start, name="Document")
+  with_children!(col, gone_over(e, items, lo))
+  with_children!(col, page_parts(d, e, view(items, lo:hi)))
+  with_children!(col, (spacer(total - lowest(e, view(items, lo:hi))),))
 end
 
 # With ⌘ and no other key held, a click on a link opens it, so the mouse shows a hand there. In a page

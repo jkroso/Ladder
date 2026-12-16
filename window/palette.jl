@@ -1856,9 +1856,9 @@ describe(p::CommandPalette) = begin
           push!(row_nodes, node!(() -> PaletteRow(k=k), e, (:palette_row, k)))
         end
         hi < n_rows && push!(row_nodes, Box(width(grow=grow), height(px(list.row * (n_rows - hi)))))
-        reuse!(p.scroll, Column(width(grow=grow), Alignment.Start, row_nodes...))
+        reuse!(p.scroll, with_children!(Column(width(grow=grow), Alignment.Start), row_nodes))
       else
-        reuse!(p.scroll, Column(width(grow=grow), Alignment.Start, [node!(() -> PaletteRow(k=k), e, (:palette_row, k)) for k in eachindex(p.rows)]...))
+        reuse!(p.scroll, with_children!(Column(width(grow=grow), Alignment.Start), [node!(() -> PaletteRow(k=k), e, (:palette_row, k)) for k in eachindex(p.rows)]))
       end
     else
       Row(width(grow=grow), height(px(list.row)), padding(14px, 0px), Box(omni_label(list.words, 14, c.ink, weight=OMNI_NAME)))
@@ -1873,9 +1873,10 @@ describe(p::CommandPalette) = begin
                                                                   background(c.toast), border(1px, :solid, OMNI_WRONG), lifted,
                                                                   omni_label(p.fault, 13, OMNI_WRONG))))
   end
-  Stack(width(grow=grow), height(grow=grow), Alignment.Start, name="Command palette",
-    # While a click on the window chooses for a chip, the window's parts are there for the click to find
-    (showing && click_chip(e, p) === nothing ? (node!(PaletteCatch, e, :palette_catch),) : ())..., layers...)
+  st = Stack(width(grow=grow), height(grow=grow), Alignment.Start, name="Command palette")
+  # While a click on the window chooses for a chip, the window's parts are there for the click to find
+  showing && click_chip(e, p) === nothing && with_children!(st, (node!(PaletteCatch, e, :palette_catch),))
+  with_children!(st, layers)
 end
 
 inputs(::PaletteCatch) = ()

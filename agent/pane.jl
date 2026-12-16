@@ -3072,7 +3072,7 @@ end
 describe(l::OutlineLine) = begin
   n = length(l.rows)
   if n <= 40 || l.scroll_view <= 0px
-    return Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px), l.rows...)
+    return with_children!(Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px)), l.rows)
   end
   row_h = num(OUTLINE_ROW)
   top = max(0.0, num(l.scroll_top) - 6.0)
@@ -3085,7 +3085,7 @@ describe(l::OutlineLine) = begin
     push!(parts, l.rows[k])
   end
   hi < n && push!(parts, Box(width(grow=grow), height(OUTLINE_ROW * (n - hi))))
-  Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px), parts...)
+  with_children!(Column(width(grow=grow), Alignment.Start, padding(6px, 8px, 16px, 8px)), parts)
 end
 
 "How far in the line is at the row `r`: a component's row is in the heading over it, so the line doesn't bend to it"

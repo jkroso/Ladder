@@ -1056,6 +1056,8 @@ peek_name_room(l) = begin
   line === nothing ? l.room : line.width
 end
 
+const NO_MARK_KEYS = Tuple{Symbol,String}[]
+
 inputs(l::TabLabel) = begin
   e, path = editor(l), l.path
   Tree.hovered(l.parent) && return nothing
@@ -1071,11 +1073,19 @@ inputs(l::TabLabel) = begin
   o isa FSObject || return nothing
   emarks = entry_marks(e, o)
   marks_key = if isempty(emarks)
-    ()
-  elseif all(m -> m isa GitBranch || m isa GitMark, emarks)
-    Tuple(m isa GitBranch ? (:branch, m.name) : (:mark, m.tip) for m in emarks)
+    NO_MARK_KEYS
   else
-    return nothing
+    mk = Tuple{Symbol,String}[]
+    for m in emarks
+      if m isa GitBranch
+        push!(mk, (:branch, m.name))
+      elseif m isa GitMark
+        push!(mk, (:mark, m.tip))
+      else
+        return nothing
+      end
+    end
+    mk
   end
   said = fast_tab_summary(e, o)
   tally = tab_tally_words(e, path)
@@ -1128,20 +1138,20 @@ describe(l::TabLabel) = begin
   o = remote ? nothing : tab_object(e, l.path)
   emarks = o isa FSObject ? entry_marks(e, o) : ()
   # The icon's box is 2px wider than the icon on each side, so the icon is 10px in from the left, as the dot is from the right
+  name_row = Row(width(grow=grow), Alignment.Center, child_gap=6px,
+                 Box(clip_x=true, name="Tab name", label(name, 14px, color=colours.ink, weight=weight)))
+  folder === nothing || with_children!(name_row, (Box(label(folder, 11px, color=colours.faint)),))
+  isempty(tally) || with_children!(name_row, tab_tally(tally))
+  words_col = Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true, name="Tab words",
+                     name_row)
+  with_children!(words_col, tab_line(e, l.path, shows ? l.files : nothing; obj=o, marks=emarks))
   row = Row(width(grow=grow), height(grow=grow), padding(0px, 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
     Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),
     # The line under the name loses its end, and not git's letter or the dots after it, when it's too long for the sidebar
-    Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true, name="Tab words",
-      # The name gives up its room before the counts of changed lines do, so they show whole. It has a … in
-      # its middle when it's too long, and its box cuts it off for the frame before it's fitted to its room.
-      Row(width(grow=grow), Alignment.Center, child_gap=6px,
-        Box(clip_x=true, name="Tab name", label(name, 14px, color=colours.ink, weight=weight)),
-        (folder === nothing ? () : (Box(label(folder, 11px, color=colours.faint)),))...,
-        tab_tally(tally)...),
-      tab_line(e, l.path, shows ? l.files : nothing; obj=o, marks=emarks)...),
-    tab_marks(e, l.path; marks=emarks)...,
-    # While ⌘ is held, the keys that show the tab take the place of the dots
-    (!isempty(shortcut) ? (Box(name="Keys", label(shortcut, 12px, color=colours.dim)),) : tab_dots(e, l.path))...)
+    words_col)
+  with_children!(row, tab_marks(e, l.path; marks=emarks))
+  # While ⌘ is held, the keys that show the tab take the place of the dots
+  with_children!(row, !isempty(shortcut) ? (Box(name="Keys", label(shortcut, 12px, color=colours.dim)),) : tab_dots(e, l.path))
   closer || return row
   # The × covers the right end as the mouse comes over the tab, on a patch of the tab's own colour, so nothing moves to make
   # room for it and nothing under it shows through. Its middle is where the last dot has its middle.
@@ -1164,13 +1174,22 @@ is in the middle.
 """
 const TAB_LINE_PAD = 4px   # over and under the folder's name under a tab's name
 
-tab_line(e, path, folder=nothing; obj=missing, marks=missing) = begin
+tab_line(e, path, folder=nothing; @nospecialize(obj=missing), @nospecialize(marks=missing)) = begin
   isempty(path) && return ()
   at = web_address(path)
   words = isempty(at) ? something(obj === missing ? tab_said(e, path) : (obj isa FSObject ? fast_tab_summary(e, obj) : nothing), tab_place(path)) : Remote.trail(at)[1][1]
   # The words have the same room in every tab, so the name over them is in the same place
   place = folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder)
-  branch = isempty(at) ? (marks === missing ? tab_branch(e, path) : (idx = findfirst(m -> m isa GitBranch, marks); idx === nothing ? nothing : marks[idx])) : nothing
+  branch = nothing
+  if isempty(at)
+    if marks === missing
+      branch = tab_branch(e, path)
+    else
+      for m in marks
+        m isa GitBranch && (branch = m; break)
+      end
+    end
+  end
   branch === nothing && return (place,)
   (Row(Alignment.Center, child_gap=6px, name="Tab branch", place,
        Row(Alignment.Center, child_gap=3px, Icon("git", size=10px, color=colours.faint), Box(label(branch.name, 12px, color=colours.faint)))),)
@@ -1319,7 +1338,7 @@ tab_object(e, path::AbstractString) = begin
   hit !== nothing && now - hit[1] < 2.0 && return hit[2]
   o = try object(e, path) catch; nothing end
   length(cache) > 128 && empty!(cache)
-  cache[String(path)] = (now, o)
+  cache[String(path)] = Tuple{Float64,Any}((now, o))
   o
 end
 
@@ -1333,8 +1352,8 @@ work for it, a question mark while it waits
 for you to answer it, and a tick when it has done. The dots come after these:
 see `tab_dots`.
 """
-tab_marks(e, path; marks=missing) = begin
-  isempty(path) && return ()
+tab_marks(e, path; @nospecialize(marks=missing)) = begin
+  isempty(path) && return Any[]
   s = state_of(e, TabsState)
   idx = get(s.row_index, path, 0)
   t = (1 <= idx <= length(s.open) && tab_path(s.open[idx]) == path) ? s.open[idx] : tab_at(e, path)
@@ -1349,8 +1368,12 @@ tab_marks(e, path; marks=missing) = begin
          state == :done ? ("Done", Icon("check-lg", size=13px, color=colours.string)) : nothing
   emarks = marks === missing ? ((o = remote ? nothing : tab_object(e, path); o isa FSObject ? entry_marks(e, o) : ())) : marks
   # The branch of a repository's top folder is on the line under the name instead: see `tab_line`
-  ((isempty(emarks) ? () : Tuple(m for m in emarks if !(m isa GitBranch)))...,
-   (mark === nothing ? () : (Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, name=mark[1], mark[2]),))...)
+  out = Any[]
+  for m in emarks
+    m isa GitBranch || push!(out, m)
+  end
+  mark === nothing || push!(out, Box(fixed(18px), height(18px), Alignment.Center, justify=Alignment.Center, name=mark[1], mark[2]))
+  out
 end
 
 """
@@ -1729,13 +1752,12 @@ describe(t::TabPreview) = begin
     Image(key, fixed(wide), height(high), radius(4px), border(1px, :solid, colours.line), name="Preview") :
     Box(fixed(wide), height(high), radius(4px), border(1px, :solid, colours.line), background(colours.bg), Alignment.Center,
         justify=Alignment.Center, name="No preview", Icon(tab_icon(e, t.path), size=28px, color=colours.faint))
-  Column(width(grow=grow), Alignment.Start, child_gap=PREVIEW_GAP,
-    Row(width(grow=grow), height(PREVIEW_NAME), Alignment.Center, child_gap=6px, clip=true,
-      Icon(tab_icon(e, t.path), size=14px, color=shows ? colours.ink : colours.dim),
-      Box(width(grow=grow), clip_x=true, label(tab_name(t.path), 13px, color=colours.ink, weight=shows ? "Semibold" : "")),
-      tab_dots(e, t.path)...,
-      (isempty(keys) ? () : (Box(name="Keys", label(keys, 12px, color=colours.dim)),))...),
-    picture)
+  head = Row(width(grow=grow), height(PREVIEW_NAME), Alignment.Center, child_gap=6px, clip=true,
+    Icon(tab_icon(e, t.path), size=14px, color=shows ? colours.ink : colours.dim),
+    Box(width(grow=grow), clip_x=true, label(tab_name(t.path), 13px, color=colours.ink, weight=shows ? "Semibold" : "")))
+  with_children!(head, tab_dots(e, t.path))
+  isempty(keys) || with_children!(head, (Box(name="Keys", label(keys, 12px, color=colours.dim)),))
+  Column(width(grow=grow), Alignment.Start, child_gap=PREVIEW_GAP, head, picture)
 end
 
 describe(d::TabsDrop) = begin
