@@ -29,6 +29,11 @@
 # clicked. A block that woke for a change gives the page nothing of the note:
 # what it gave no longer holds, so the steps that use it wait as they did.
 #
+# The note also keeps how the block was seen, that its lines don't say, as
+# `block_state` gives it: where a design's eye was, which side of a board
+# showed and how near. The view that wakes takes it first, so it looks as its
+# picture did.
+#
 # The setting "Start boards and designs" says when a sleeping block starts:
 # when you use it, or at once. At once, the picture and the names of the note
 # still show in the first frame, and the block starts behind its picture.
@@ -95,7 +100,11 @@ note_path(path, lang, n, look) = joinpath(sleep_folder(), bytes2hex(sha1(join((a
   picture::String = ""                                                      # the whole path of its picture, or "" for a block that wasn't on the screen
   wide::Float64 = 0.0                                                       # how wide and tall it was, in points
   high::Float64 = 0.0
+  state::Dict{String,Any} = Dict{String,Any}()                              # how it was seen, as `block_state` gave it
 end
+
+"How the view `v` is seen, as `block_state` gives it, for a note"
+state_of(v) = (x = in_latest(block_state, v); x isa AbstractDict ? Dict{String,Any}(String(k) => y for (k, y) in x) : Dict{String,Any}())
 
 "A file's change time and size, or zeros when it isn't there"
 file_stamp(f) = (s = stat(f); isfile(s) ? (Float64(s.mtime), Int(s.size)) : (0.0, 0))
@@ -121,7 +130,8 @@ read_note(file) = begin
          tables = NamedTuple[(under=String(t["under"]), rows=Vector{String}[String.(r) for r in t["rows"]],
                               headed=Bool(t["headed"]), ranged=Bool(t["ranged"])) for t in d["tables"]],
          picture = isempty(d["picture"]) ? "" : joinpath(sleep_folder(), String(d["picture"])),
-         wide = Float64(d["wide"]), high = Float64(d["high"]))
+         wide = Float64(d["wide"]), high = Float64(d["high"]),
+         state = (x = get(d, "state", nothing); x isa AbstractDict ? Dict{String,Any}(String(k) => y for (k, y) in x) : Dict{String,Any}()))
   catch
     nothing
   end
@@ -136,7 +146,8 @@ note_text(note::Note) = JSON.json(Dict(
   "names" => [[a, b] for (a, b) in note.names],
   "tables" => [Dict("under" => t.under, "rows" => t.rows, "headed" => t.headed, "ranged" => t.ranged) for t in note.tables],
   "picture" => basename(note.picture),
-  "wide" => note.wide, "high" => note.high))
+  "wide" => note.wide, "high" => note.high,
+  "state" => note.state))
 
 "Only one task writes to the folder at a time"
 const WRITING = ReentrantLock()
@@ -190,7 +201,8 @@ note says, while its own view isn't made or isn't ready
   answers::Bool = true        # the note, and not the block's view, gives the page its names and tables
   values::Any = nothing       # what the page's run gave it last, for its view when it's made
   gave::Bool = false          # its view has had those values
-  ready_at::Float64 = 0.0     # when its view was first ready
+  ready_at::Float64 = 0.0     # since when its view has been ready
+  restored::Bool = false      # its view has taken the state of the note
   checked::Float64 = 0.0      # when its files were last looked at
   version::UInt = UInt(0)     # what `block_names_version` says while it answers
   view::SleepView = SleepView()
@@ -385,6 +397,8 @@ sleeper_tick!(e, s::Sleeper, values_for, out) = begin
   laid_out(e, s.lang, s.n) || return
   v = live_view(e, s.lang, s.n)
   T = BLOCKS[s.lang]
+  # The view is seen as its picture shows it
+  s.restored || (s.restored = isempty(s.note.state) || in_latest(block_state!, v, s.note.state) === true)
   # The view takes the values that the run gave the sleeper
   if !s.gave && s.values !== nothing
     s.gave = true
@@ -404,14 +418,17 @@ sleeper_tick!(e, s::Sleeper, values_for, out) = begin
   s.answers && return
   if view_ready(e, s.lang, s.n, v)
     s.ready_at == 0 && (s.ready_at = time())
-    # A moment after it's ready, so a 3D view has drawn its first picture
-    if time() - s.ready_at > 0.15
+    # A moment after it's ready, so a 3D view has drawn its first picture. One that never took its state goes too, later.
+    if time() - s.ready_at > (s.restored ? 0.15 : 1.0)
       delete!(e.nodes, sleep_key(s.lang, s.path, s.n))
       isempty(s.note.picture) || try forget_image!(s.note.picture) catch end
       redraw_in!(e, 0)
     else
       redraw_in!(e, 0.05)
     end
+  else
+    # A view that's seen as its state says can have more to make, as a board does when it shows in 3D
+    s.ready_at = 0.0
   end
 end
 
@@ -476,7 +493,8 @@ snap_check!(e::Editor, busy::Bool, values_for) = begin
     values = values_for(reads)
     values === nothing && continue
     lines = e.buf.lines[span[1]+1:span[2]-1]
-    had = hash((lines, in_latest(block_names_version, T, e, n), values, picture_look(e), e.width, st.epoch))
+    state = state_of(v)
+    had = hash((lines, in_latest(block_names_version, T, e, n), values, picture_look(e), e.width, st.epoch, state))
     # A block that's scrolled off the screen keeps the picture that it had, while it's as it was
     !seen && had == st.pictured && continue
     now = seen ? had : hash(had, UInt(1))
@@ -497,7 +515,7 @@ snap_check!(e::Editor, busy::Bool, values_for) = begin
                 names = Tuple{String,String}[(String(a), String(b)) for (a, b) in in_latest(block_names, T, e, lines, n)],
                 tables = NamedTuple[(under=String(get(t, :under, "")), rows=Vector{String}[String.(r) for r in t.rows],
                                      headed=Bool(get(t, :headed, true)), ranged=Bool(get(t, :ranged, false))) for t in tables],
-                picture = "", wide = 0.0, high = 0.0)
+                picture = "", wide = 0.0, high = 0.0, state = state)
     file = note_path(path, lang, n, picture_look(e))
     jobs = snaps_due(e)
     filter!(j -> j.file != file, jobs)
@@ -567,7 +585,7 @@ snap_blocks!(ctx, e::Editor, ui::ConcreteRect) = begin
   n = job.note
   picture = joinpath(sleep_folder(), splitext(basename(job.file))[1] * "-" * string(round(Int, time() * 1000), base=36) * ".png")
   note = Note(lines=n.lines, files=n.files, takes=n.takes, reads=n.reads, names=n.names, tables=n.tables,
-              picture=picture, wide=wide, high=high)
+              picture=picture, wide=wide, high=high, state=n.state)
   file = job.file
   Threads.@spawn try
     data = Skia.sk_encode_png(C_NULL, raster, Int32(3))

@@ -20,6 +20,7 @@ const READY = Ref(false)  # the view is done
 
 @def mutable struct SlowEmbed <: SemanticUI
   path::String = ""
+  turn::Float64 = 0.0     # how it's seen, as a model's camera is
 end
 describe(d::SlowEmbed) = Box(width(grow=K.grow), height(120px), background(RGBA(0.2, 0.5, 0.3, 1.0)), K.label("a slow thing", 12px))
 K.has_file_view(::SlowFile) = true
@@ -30,6 +31,8 @@ K.embed_waits(d::SlowEmbed) = !READY[]
 K.embed_will_give(d::SlowEmbed, stem) = [stem]
 K.embed_tables(d::SlowEmbed) = READY[] ? [("parts", [["part", "qty"], ["R1", "3"], ["R2", "4"]])] : Tuple{String,Vector{Vector{String}}}[]
 K.embed_costly(::SlowEmbed) = true
+K.embed_state(d::SlowEmbed) = Dict("turn" => d.turn)
+K.embed_state!(d::SlowEmbed, state) = (d.turn = Float64(state["turn"]); true)
 
 "Draw frames until the page's run is done and `done()` is true, or for `limit` seconds"
 settle(e, frames; limit=60, done=() -> true) = begin
@@ -194,6 +197,40 @@ end
   K.redraw_in!(e, 0)
   @test settle(e, d.frames, limit=10, done=() -> K.sleeper(e, "view", 1) === nothing)
   @test shows(e, "low_total = sum(thing.qty)") == "7"
+end
+
+@testset "the view that wakes is seen as its picture shows it" begin
+  READY[] = true
+  # A changed file starts the block as its page opens
+  sleep(1.1)
+  write(thing, "a slow thing, turned\n")
+  e0, d0 = open_page()
+  @test settle(e0, d0.frames)
+  live = e0.nodes[(:block, "view", page, 1)].parts[:embed][2]
+  @test live.turn == 0.0
+  live.turn = 42.0
+  K.redraw_in!(e0, 0)
+  # Turned, it has its picture taken again, with how it's seen
+  file = K.note_path(page, "view", 1, K.picture_look(e0))
+  @test settle(e0, d0.frames, limit=20, done=() -> (n = K.read_note(file); n !== nothing && get(n.state, "turn", 0) == 42 &&
+                                                         all(((f, t, z),) -> K.file_stamp(f) == (t, z), n.files)))
+
+  READY[] = false
+  e, d = open_page()
+  @test settle(e, d.frames)
+  s = K.sleeper(e, "view", 1)
+  @test s isa K.Sleeper && s.note.state["turn"] == 42
+  d.click(s.view)
+  @test settle(e, d.frames, limit=3, done=() -> s.restored)
+  woke = e.nodes[(:block, "view", page, 1)].parts[:embed][2]
+  @test woke !== live
+  # It's turned as it was before its picture goes
+  @test woke.turn == 42.0
+  @test K.sleeper(e, "view", 1) === s
+  READY[] = true
+  K.redraw_in!(e, 0)
+  @test settle(e, d.frames, limit=10, done=() -> K.sleeper(e, "view", 1) === nothing)
+  @test woke.turn == 42.0
 end
 
 finally

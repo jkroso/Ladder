@@ -51,7 +51,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        unsaved_scads,
        folder_pages!, find_object_again!, folder_preview_path,
-       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_waits, embed_will_give, embed_tables, embed_html, embed_fills, embed_costly, embed_reads, embed_files, embed_ready,
+       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_waits, embed_will_give, embed_tables, embed_html, embed_fills, embed_costly, embed_reads, embed_files, embed_ready, embed_state, embed_state!,
        leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot,
        tab_editor, page_editor, bring_back!, bring_all_back!, end_left!
@@ -1245,6 +1245,21 @@ embed_files(node) = String[]
 
 "True when `node`, made by `file_embed`, shows what it's made to show, as a board does once its 3D model has loaded"
 embed_ready(node) = true
+
+"""
+How `node`, made by `file_embed`, is seen, that its file doesn't say: where
+its camera is, which side of a board shows. A Dict of numbers, strings, true
+and false, and lists of them, as JSON keeps them, or nothing. A sleeping block
+keeps it with its picture: see `block_state`.
+"""
+embed_state(node) = nothing
+
+"""
+Give `node`, made by `file_embed` as its page opened, the `state` that
+`embed_state` gave last time, so it looks as its picture did. True when it took
+it, and false when it can't yet, so that Ladder gives it again in the next frame.
+"""
+embed_state!(node, state) = true
 
 """
 What fills the window when you click the button beside the `view` block that

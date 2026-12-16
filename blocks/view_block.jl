@@ -996,7 +996,7 @@ end
 shown_embed(v::ViewBlock) = (had = get(v.parts, :embed, nothing); had === nothing ? nothing : had[2])
 
 block_costly(v::ViewBlock) = begin
-  v.crumb !== nothing && v.crumb.viewer isa Designs.DesignView && return true
+  shown_design(v) === nothing || return true
   node = shown_embed(v)
   node !== nothing && Base.invokelatest(embed_costly, node) === true
 end
@@ -1010,7 +1010,31 @@ block_files(v::ViewBlock) = begin
   out
 end
 
-block_ready(v::ViewBlock) = (node = shown_embed(v); node === nothing || Base.invokelatest(embed_ready, node) === true)
+"The design that `v` shows, or nothing"
+shown_design(v::ViewBlock) = v.crumb !== nothing && v.crumb.viewer isa Designs.DesignView ? v.crumb.viewer : nothing
+
+block_ready(v::ViewBlock) = begin
+  d = shown_design(v)
+  d === nothing || return Designs.drawn(d)
+  node = shown_embed(v)
+  node === nothing || Base.invokelatest(embed_ready, node) === true
+end
+
+# Where a design's eye is, or how another file's view is seen, goes with its picture
+block_state(v::ViewBlock) = begin
+  d = shown_design(v)
+  d === nothing || return Designs.seen_state(d)
+  node = shown_embed(v)
+  node === nothing ? nothing : Base.invokelatest(embed_state, node)
+end
+
+block_state!(v::ViewBlock, state) = begin
+  d = shown_design(v)
+  d === nothing || return Designs.seen_state!(d, state)
+  node = shown_embed(v)
+  # The view of the file isn't made until the block is laid out
+  node === nothing ? isempty(v.target) : Base.invokelatest(embed_state!, node, state) === true
+end
 
 BLOCKS[VIEW_BLOCK] = ViewBlock
 block_name(::Type{ViewBlock}) = "View"

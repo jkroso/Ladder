@@ -874,6 +874,38 @@ end
 "Show all of the design, turned as it is when it's first shown. No panels lie over it, so it has little room round it."
 home!(v::DesignView) = (delete!(v.parts, :pivot); v.eye = Scenes.fit(Scenes.Eye(), Scenes.box(v.model.shapes), (max(v.area[3], 100.0), max(v.area[4], 100.0)); room=1.05); v)
 
+"""
+Where the eye of `v` is, as a page keeps it with the picture of a design that
+sleeps: see blocks/sleep.jl
+"""
+seen_state(v::DesignView) = (e = v.eye; Dict{String,Any}("target" => collect(e.target), "turn" => e.turn, "tilt" => e.tilt,
+                                                         "distance" => e.distance, "wide" => e.wide, "orient" => collect(e.orient)))
+
+"""
+Put the eye of `v` where `seen_state` said it was, so the design doesn't move
+to its whole view when its bodies come. True when it took it.
+"""
+seen_state!(v::DesignView, state) = begin
+  has(k, n) = (x = get(state, k, nothing); n == 0 ? x isa Real : x isa AbstractVector && length(x) == n && all(y -> y isa Real, x))
+  (has("target", 3) && has("orient", 4) && has("turn", 0) && has("tilt", 0) && has("distance", 0) && has("wide", 0)) || return true
+  t, q = Float64.(state["target"]), Float64.(state["orient"])
+  v.eye = Scenes.Eye((t[1], t[2], t[3]), Float64(state["turn"]), Float64(state["tilt"]), Float64(state["distance"]), Float64(state["wide"]),
+                     (q[1], q[2], q[3], q[4]))
+  v.fitted = true
+  true
+end
+
+"""
+True when `v` shows its design as SolidCraft made it, or why it can't: its
+bodies have come, SolidCraft has no more to do, and the picture of them is drawn
+"""
+drawn(v::DesignView) = begin
+  m = v.model
+  m === nothing && return false
+  isempty(m.problem) || return true
+  v.fitted && !Designs.busy(m) && (v.stage === false || get(v.parts, :drawn, -1) == m.version)
+end
+
 describe(v::DesignView) = begin
   v.readonly && return shown_only(v)
   v.sheet && return sheet_layout(v)
@@ -3954,6 +3986,7 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
     sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0), Skia.SK_FILTER_MODE_LINEAR, Skia.SK_MIPMAP_MODE_NONE))
     Ink.painted(p -> Skia.sk_canvas_draw_image_rect(ctx, image, from, to, sampling, p, Skia.SRC_RECT_CONSTRAINT_FAST), colorant"white")
   end
+  image == C_NULL || (v.parts[:drawn] = m.version)
   if v.readonly
     # Only the origin's point is drawn over the picture of a design that's only shown, and the point that a turn goes round
     draw_origin(ctx, v, t)
