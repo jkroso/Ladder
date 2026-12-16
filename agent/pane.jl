@@ -86,7 +86,6 @@ pane_field!(p::AgentPane) = (p.field = small_editor(PaneField(p), parent=p))
 reply_editor(p::AgentPane, e, dir) = begin
   sub = small_editor(PaneReply(p), Buffer(path=reply_page(dir), fixed=true, reading=true), parent=p)
   host!(sub, e)
-  span!(sub, (1, 1))
   sub
 end
 
@@ -156,7 +155,6 @@ show_reply!(sub, it::AgentReply) = begin
   b.lines = String.(split(rstrip(it.text), '\n'))
   b.version = (stamp[] += 1)   # a number that no other version has had, as an edit gives
   b.caret = b.anchor = (1, 0)
-  span!(sub, (1, length(b.lines)))
   kept.shown = it.n
   kept.buf_version = b.version
   sub

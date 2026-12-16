@@ -633,7 +633,7 @@ the page that shows them. A window's own editor has neither.
 @def mutable struct Ties
   owner::Any = nothing                            # the part of the window that it's the text of: see `owner_of`
   host::Union{Nothing,Editor} = nothing           # the editor of the page that shows it: see `hosted`
-  span::Union{Nothing,Tuple{Int,Int}} = nothing   # the first and the last of the lines of its page that it shows: see `shown_span`
+  span::Union{Nothing,Tuple{Int,Int}} = nothing   # the first and the last of the lines of its page that it shows, or nothing for all of them: see `shown_span`
   end_room::px = 0px                              # the room that its last line leaves free at its right end: see `end_room`
   # The names that the part that shows it gives a sheet in it, each with its value: see `sheet_given`
   given::Union{Nothing,Vector{Tuple{String,Any}}} = nothing
@@ -645,8 +645,15 @@ ties(e) = state_of(e, Ties)
 "Note that the page of the editor `e` shows the lines that the small editor `sub` edits"
 host!(sub, e) = (ties(sub).host = e; sub)
 
-"The first and the last of the lines of its page that `e` shows: the editor of a part of another page, or of a reply of an agent"
-shown_span(e) = ties(e).span::Tuple{Int,Int}
+"The first and the last of the lines of its page that `e` shows: a part's span clamped to its lines, or all lines when no span is set"
+shown_span(e) = begin
+  n = length(e.buf.lines)
+  n == 0 && return (1, 0)
+  sp = ties(e).span
+  sp === nothing && return (1, n)
+  s = clamp(sp[1], 1, n)
+  (s, clamp(sp[2], s, n))
+end
 
 "Note that `sub` shows the lines `span` of its page: the first and the last"
 span!(sub, span) = (ties(sub).span = span; sub)

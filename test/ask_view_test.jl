@@ -165,3 +165,47 @@ end
   @test slider.value == 80 && block(3)[2] == "Size: 80px (16px to 96px)"
   shot("ask values.png")
 end
+
+@testset "answering a question in an agent chat reply tracks shrinking and growing lines" begin
+  K.agent_mode!(e)
+  p = K.agent_pane(e)
+  s = K.AgentSession(agent="Claude", dir=dir)
+  it = K.AgentReply(text="""
+  Before the question.
+
+  ```ask
+  Which option should we pick?
+
+  ( ) Option A
+  ( ) Option B
+  ```
+
+  After the question.""", whole=true, n=1)
+  push!(s.items, K.YouSaid(words="Question?"), it)
+  p.session = s
+  frames(3)
+  sub = p.parts[(:reply, objectid(it))]
+  initial_n = length(sub.buf.lines)
+  @test K.shown_span(sub) == (1, initial_n) && last(sub.layout).last == initial_n
+  # Clicking an answer drops the blank line inside the `ask` block, shrinking the buffer
+  v = sub.nodes[(:block, K.ASK, sub.buf.path, 1)]
+  onkey(v.parts[(:option, 1)], KeyPress{Keys.mouse_left}(0, w))
+  frames(2)
+  @test length(sub.buf.lines) == initial_n - 1
+  @test K.shown_span(sub) == (1, initial_n - 1) && last(sub.layout).last == initial_n - 1
+  @test any(==("(x) Option A"), sub.buf.lines)
+  # Typing a note adds a `> ...` line, growing the buffer without clipping the trailing line
+  K.ask_input(v).text = "Keep it simple"
+  frames(2)
+  @test length(sub.buf.lines) == initial_n
+  @test K.shown_span(sub) == (1, initial_n) && last(sub.layout).last == initial_n
+  @test any(==("> Keep it simple"), sub.buf.lines)
+  # Clearing the note shrinks the buffer again, and select_all! tracks the current end
+  K.ask_input(v).text = ""
+  frames(2)
+  @test length(sub.buf.lines) == initial_n - 1
+  @test K.shown_span(sub) == (1, initial_n - 1)
+  K.select_all!(sub)
+  @test sub.buf.anchor == (1, 0) && sub.buf.caret[1] == initial_n - 1
+  K.agent_mode!(e)
+end
