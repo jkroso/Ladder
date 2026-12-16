@@ -833,12 +833,12 @@ const COMMAND_GROUPS = with_added([
     Command(:save, "Save the file", :window, "cmd+s", (e, w, _) -> save_page!(e)),
     Command(:new_window, "Open a new window on the folder that you're in", :window, "cmd+n", (e, w, _) -> new_window!(e)),
     Command(:open, "Find a file by name", :window, "cmd+o", (e, w, _) -> open_finder!(e)),
-    Command(:open_project, "Find a project by name and open it", :window, "cmd+p", (e, w, _) -> open_projects!(e)),
+    Command(:open_project, "Find a project by name and open it", :window, "", (e, w, _) -> open_projects!(e)),
     Command(:home, "Open your home folder in the page", :window, "cmd+shift+h", (e, w, _) -> go_home!(e)),
     Command(:commands, "Show the command palette, to run a command by its name", :window, "cmd+shift+p", (e, w, _) -> toggle_palette!(e)),
     Command(:back, "Go back to the line or the file that showed before", :window, "cmd+opt+left", (e, w, _) -> go_back!(e)),
     Command(:forward, "Go forward again, to the line or the file that you went back from", :window, "cmd+opt+right", (e, w, _) -> go_forward!(e)),
-    Command(:print, "Print the page, or every sheet of the SolidCraft drawing that shows", :window, "", (e, w, _) -> print!(e, w)),
+    Command(:print, "Print the page, or every sheet of the SolidCraft drawing that shows", :window, "cmd+p", (e, w, _) -> print!(e, w)),
     Command(:export, "Export the page as HTML", :window, "cmd+shift+e", (e, w, _) -> export_html!(e, w)),
     Command(:slides, "Show the page as slides, or as a page again", :window, "ctrl+cmd+shift+p", (e, w, _) -> slides!(e)),
     Command(:close, "Close the file, or the window when it shows no file", :window, "cmd+w", (e, w, _) -> close_file_or_window!(e, w)),
@@ -939,7 +939,7 @@ ones in the bundle called Ladder, with the shortcuts it gives them.
 """
 const BUNDLES = [
   "Ladder" => Pair{Symbol,String}[],
-  # ⌘P finds a project in every bundle, so printing has another key. The slides' key, ⌃⌘⇧P, is free in every bundle.
+  # ⌘P prints in every bundle, as in every Mac app. The slides' key, ⌃⌘⇧P, is free in every bundle.
   "VS Code" => [
     :back => "ctrl+minus", :forward => "ctrl+shift+minus",
     :line_up => "opt+up", :line_down => "opt+down", :duplicate_line => "opt+shift+down, opt+shift+up",

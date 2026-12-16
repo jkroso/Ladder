@@ -315,7 +315,7 @@ end
 #     projects(homedir())       # the same, newest first, as the last search found them
 #
 # A project is a git repository: a folder with a .git in it. The project
-# picker that ⌘P opens lists them. The search looks six folders down from the
+# picker that Open Project opens lists them. The search looks six folders down from the
 # home folder, and not in hidden folders, in folders that you ignore, in
 # Library, in node_modules or in an app. It doesn't look inside a repository,
 # so one inside another isn't a project of its own. In a home folder with 76

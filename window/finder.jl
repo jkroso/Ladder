@@ -26,7 +26,7 @@ export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SH
 # the folder's pages: see "the places that you opened last" in recent.jl. A
 # place is a file, a folder or a web page. The page that shows isn't listed
 # among them, so Return goes back to the place before it. A place's row says
-# at its right where the place is. ⌘P opens the project picker, which looks the
+# at its right where the place is. Open Project opens the project picker, which looks the
 # same and lists projects: the folders that you made favourites, in your
 # order, then the git repositories in your home folder, the one that git last
 # wrote in first. See "the projects" in folders.jl. Type some letters of a

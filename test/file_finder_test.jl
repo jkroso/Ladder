@@ -1,5 +1,5 @@
 # Tests for the file finder that ⌘O opens, a bar near the top of the window
-# with the folder's pages in a list under it, and the project picker that ⌘P
+# with the folder's pages in a list under it, and the project picker that Open Project
 # opens, which lists projects the same way. Both look like the command
 # palette, with an icon at the start of each row. See "the file finder and the
 # project picker" in finder.jl. Run them with
@@ -288,7 +288,7 @@ repository(home, path, when) = begin
   p
 end
 
-@testset "⌘P lists the favourites, then the git repositories of the home folder, newest first, and opens one in the window" begin
+@testset "Open Project lists the favourites, then the git repositories of the home folder, newest first, and opens one in the window" begin
   home = mkpath(joinpath(dir, "home"))
   old = repository(home, "Desktop/Old", "202601011200")
   new = repository(home, "Desktop/Code/New", "202611011200")
@@ -308,7 +308,7 @@ end
   K.Folders.forget_projects!()
   try
     e, w = window()
-    key(w, Keys.p, Keys.cmd)
+    K.open_projects!(e); frames(w)
     @test e.popup == :projects && K.input(e).placeholder == "Find a project"
     t = K.Folders.searching()
     t === nothing || wait(t)

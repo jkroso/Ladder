@@ -61,11 +61,11 @@ end
   end
   # The keys that Ladder has always had
   of = K.bundle_keys("Ladder")
-  for (name, keys) in (:save => "⌘S", :open => "⌘O", :open_project => "⌘P", :point => "⌘⌥P", :export => "⌘⇧E", :close => "⌘W", :settings => "⌘,", :sidebar => "⌘\\",
+  for (name, keys) in (:save => "⌘S", :open => "⌘O", :print => "⌘P", :point => "⌘⌥P", :export => "⌘⇧E", :close => "⌘W", :settings => "⌘,", :sidebar => "⌘\\",
                        :undo => "⌘Z", :redo => "⌘⇧Z", :bold => "⌘B", :italic => "⌘I", :find => "⌘F", :run => "⌘Return", :run_step => "⇧Return")
     @test K.caps(first(of[name])) == keys
   end
-  @test isempty(of[:print])
+  @test isempty(of[:open_project])
 end
 
 @testset "the keys of the bundle called Ladder do what they always did" begin
@@ -397,10 +397,9 @@ end
   @test b.lines == ["a", "b", "c"]
   key(w, Keys.down, opt, shift)                 # this has a command of its own, so it selects nothing
   @test b.lines == ["a", "a", "b", "c"] && b.caret == b.anchor
-  key(w, Keys.p, cmd)                           # ⌘P finds a project, as in every bundle
-  @test e.popup == :projects
-  key(w, Keys.escape)
-  @test e.popup == :none
+  w.keys |= cmd                                 # ⌘P prints, as in every bundle
+  @test K.command_of(e, w, Keys.p) == :print
+  w.keys ⊻= cmd
   @test_throws ErrorException K.bundle!(e, "Notepad")
   # The keys of the bundle called Ladder for a line don't move one here
   K.bundle!(e, "VS Code")
@@ -560,7 +559,7 @@ end
   frame(wa); frame(wb)
   K.bundle!(a, "Sublime Text")
   K.rebind!(a, :save, (K.read_stroke("ctrl+s"),))
-  K.rebind!(a, :italic, (K.read_stroke("cmd+p"),))   # this takes the shortcut that finds a project
+  K.rebind!(a, :italic, (K.read_stroke("cmd+p"),))   # this takes the shortcut that prints
   @test b.bundle == "Sublime Text" && b.rebound == a.rebound
   @test K.command_of(b, wb, Keys.k) === nothing
   wb.keys |= ctrl
@@ -568,7 +567,7 @@ end
   wb.keys ⊻= ctrl
   @test occursin("keys=Sublime Text\n", read(kept, String))
   @test occursin("key.save=ctrl+s\n", read(kept, String))
-  @test occursin("key.open_project=\n", read(kept, String))
+  @test occursin("key.print=\n", read(kept, String))
   # The next window that opens has them
   c = K.build_editor(joinpath(dir, "page.md"))
   K.load_settings!(c)
