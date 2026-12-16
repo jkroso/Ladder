@@ -117,7 +117,7 @@ tools() = lock(MAKING) do
   gpu = card()
   traces(gpu) || error("This Mac's graphics card can't trace rays")
   src = source(false)
-  Tools_steps = [row(gpu, UInt32[s]) for s in (1, 2, 4, 8)]
+  Tools_steps = [row(gpu, UInt32[s]) for s in (1, 2, 4, 8, 16)]
   TOOLS[] = Tools(gpu, program(gpu, src, "trace"), nothing, program(gpu, src, "denoise_prep"),
                   program(gpu, src, "denoise_atrous"), program(gpu, src, "resolve"), Tools_steps)
 end
@@ -203,10 +203,77 @@ kelvin(T::Real)::NTuple{3,Float32} = begin
   (Float32(r / lum), Float32(g / lum), Float32(b / lum))
 end
 
-"The model in the .glb or .gltf file at `path`, on the card"
-Part(path::AbstractString; coat=0.0, lights=()) = Part(model(path); coat, lights)
+"""
+Physical PBR finish `(metal, rough, coat, bends, clear)` for a named SolidCraft
+material (or `nothing` when unknown / `"Default"`). `clear` is `nothing` unless
+the material itself is inherently transparent (like Glass) and the body's
+appearance left opacity at 1.0.
+"""
+material_finish(name::AbstractString) = begin
+  s = lowercase(strip(name))
+  isempty(s) && return nothing
+  s == "default" && return nothing
+  # Metals
+  if occursin("aluminum", s) || occursin("aluminium", s) || occursin("6061", s) || occursin("7075", s)
+    (metal=0.85f0, rough=0.32f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("stainless", s)
+    (metal=0.92f0, rough=0.24f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("cast iron", s)
+    (metal=0.78f0, rough=0.58f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("steel", s) || occursin("iron", s)
+    (metal=0.90f0, rough=0.30f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("brass", s)
+    (metal=0.95f0, rough=0.25f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("copper", s)
+    (metal=0.95f0, rough=0.24f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("bronze", s)
+    (metal=0.92f0, rough=0.30f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("titanium", s)
+    (metal=0.88f0, rough=0.34f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("chrome", s) || occursin("silver", s) || occursin("gold", s)
+    (metal=0.98f0, rough=0.14f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  elseif occursin("nickel", s) || occursin("zinc", s)
+    (metal=0.92f0, rough=0.28f0, coat=0.0f0, bends=1.5f0, clear=nothing)
+  # Transparent / glossy polymers & glass
+  elseif occursin("polycarbonate", s) || s == "pc"
+    (metal=0.0f0, rough=0.26f0, coat=0.25f0, bends=1.585f0, clear=nothing)
+  elseif occursin("acrylic", s) || occursin("pmma", s) || occursin("plexiglass", s)
+    (metal=0.0f0, rough=0.15f0, coat=0.35f0, bends=1.49f0, clear=nothing)
+  elseif occursin("glass", s)
+    (metal=0.0f0, rough=0.04f0, coat=0.0f0, bends=1.52f0, clear=0.92f0)
+  # Engineering & 3D-printed plastics
+  elseif occursin("abs", s)
+    (metal=0.0f0, rough=0.38f0, coat=0.15f0, bends=1.54f0, clear=nothing)
+  elseif occursin("petg", s)
+    (metal=0.0f0, rough=0.28f0, coat=0.20f0, bends=1.57f0, clear=nothing)
+  elseif s == "pla" || occursin("pla ", s) || occursin(" pla", s)
+    (metal=0.0f0, rough=0.42f0, coat=0.10f0, bends=1.47f0, clear=nothing)
+  elseif occursin("nylon", s) || occursin("polyamide", s)
+    (metal=0.0f0, rough=0.52f0, coat=0.0f0, bends=1.53f0, clear=nothing)
+  elseif occursin("delrin", s) || occursin("acetal", s) || s == "pom"
+    (metal=0.0f0, rough=0.36f0, coat=0.10f0, bends=1.48f0, clear=nothing)
+  elseif occursin("ptfe", s) || occursin("teflon", s)
+    (metal=0.0f0, rough=0.45f0, coat=0.0f0, bends=1.35f0, clear=nothing)
+  elseif occursin("plastic", s) || occursin("polymer", s) || occursin("resin", s)
+    (metal=0.0f0, rough=0.38f0, coat=0.12f0, bends=1.50f0, clear=nothing)
+  # Elastomers, wood, composites, ceramics
+  elseif occursin("rubber", s) || occursin("silicone", s) || occursin("tpu", s) || occursin("elastomer", s)
+    (metal=0.0f0, rough=0.78f0, coat=0.0f0, bends=1.45f0, clear=nothing)
+  elseif occursin("oak", s) || occursin("wood", s) || occursin("plywood", s) || occursin("mdf", s) || occursin("birch", s) || occursin("walnut", s) || occursin("maple", s)
+    (metal=0.0f0, rough=0.68f0, coat=0.05f0, bends=1.50f0, clear=nothing)
+  elseif occursin("ceramic", s) || occursin("porcelain", s)
+    (metal=0.0f0, rough=0.18f0, coat=0.40f0, bends=1.54f0, clear=nothing)
+  elseif occursin("carbon", s)
+    (metal=0.15f0, rough=0.28f0, coat=0.45f0, bends=1.50f0, clear=nothing)
+  else
+    nothing
+  end
+end
 
-Part(m::Model; coat=0.0, lights=()) = begin
+"The model in the .glb or .gltf file at `path`, on the card"
+Part(path::AbstractString; coat=0.0, lights=(), materials=()) = Part(model(path); coat, lights, materials)
+
+Part(m::Model; coat=0.0, lights=(), materials=()) = begin
   isempty(m.points) && error("The model has no triangles")
   t = tools()
   points = collect(reinterpret(Float32, m.points))
@@ -214,9 +281,42 @@ Part(m::Model; coat=0.0, lights=()) = begin
   xyz = reshape(points, 3, :)
   lo, hi = Float64.(vec(minimum(xyz, dims=2))), Float64.(vec(maximum(xyz, dims=2)))
   r = max(1e-6, norm(hi - lo) / 2)
-  materials = [Material(four(x.colour, x.metal), (smooth(x), Float32(coat), x.clear, x.bends),
-                        four(x.glow, opal_scatter(x, r))) for x in m.materials]
+  mats = [Material(four(x.colour, x.metal), (smooth(x), Float32(coat), x.clear, x.bends),
+                   four(x.glow, opal_scatter(x.clear, r))) for x in m.materials]
   made_of = copy(m.made_of)
+  # Per-body physical material overrides (e.g. SolidCraft's Aluminum, Steel, Polycarbonate) match node names from the glTF file
+  if !isempty(materials) && !isempty(m.from) && !isempty(m.nodes)
+    mat_lookup = Dict(lowercase(strip(string(k))) => string(v) for (k, v) in materials)
+    node_finish = Dict{Int,NamedTuple{(:metal, :rough, :coat, :bends, :clear),Tuple{Float32,Float32,Float32,Float32,Union{Float32,Nothing}}}}()
+    for (ni, node) in enumerate(m.nodes)
+      nm = node isa AbstractDict ? lowercase(strip(string(get(node, "name", "")))) : ""
+      isempty(nm) && continue
+      mname = get(mat_lookup, nm, nothing)
+      mname === nothing && continue
+      fin = material_finish(mname)
+      fin === nothing || (node_finish[ni] = fin)
+    end
+    if !isempty(node_finish)
+      phys_mat = Dict{Tuple{Int32,Any},Int32}()
+      for ti in eachindex(made_of)
+        fin = get(node_finish, Int(m.from[ti]), nothing)
+        fin === nothing && continue
+        mi = made_of[ti]
+        key = (mi, fin)
+        new_mi = get!(phys_mat, key) do
+          base = mats[mi]
+          cl = base.more[3] > 0 ? base.more[3] : something(fin.clear, 0f0)
+          rg = cl > 0 ? smooth_clear(fin.rough, cl) : fin.rough
+          ct = cl > 0 ? Float32(coat) : max(Float32(coat), fin.coat)
+          sc = opal_scatter(cl, r)
+          col = (base.colour[1], base.colour[2], base.colour[3], fin.metal)
+          push!(mats, Material(col, (rg, ct, cl, fin.bends), (base.glow[1], base.glow[2], base.glow[3], sc)))
+          Int32(length(mats))
+        end
+        made_of[ti] = new_mi
+      end
+    end
+  end
   # Per-body light overrides match node names from the glTF file
   if !isempty(lights) && !isempty(m.from) && !isempty(m.nodes)
     node_glow = Dict{Int,NTuple{3,Float32}}()
@@ -237,23 +337,23 @@ Part(m::Model; coat=0.0, lights=()) = begin
         mi = made_of[ti]
         key = (mi, g)
         new_mi = get!(glow_mat, key) do
-          base = materials[mi]
-          push!(materials, Material(base.colour, base.more, four(g, base.glow[4])))
-          Int32(length(materials))
+          base = mats[mi]
+          push!(mats, Material(base.colour, base.more, four(g, base.glow[4])))
+          Int32(length(mats))
         end
         made_of[ti] = new_mi
       end
     end
   end
   # Build a spatial + orientation Light BVH over glowing triangles for importance sampling in the shader
-  light_nodes, emit_leaves, emit_count, emit_power = build_light_bvh(points, made_of, materials)
+  light_nodes, emit_leaves, emit_count, emit_power = build_light_bvh(points, made_of, mats)
   # A ray of light on its way to a lamp is stopped by a solid triangle, and only loses some light at a clear one.
   # The card answers the first question fast, and the second slowly. So the two kinds are kept apart for it.
-  clear = findall(i -> materials[i].more[3] > 0, made_of)
+  clear = findall(i -> mats[i].more[3] > 0, made_of)
   corners = reshape(points, 9, :)
   some(kept) = triangles(t.gpu, isempty(kept) ? zeros(Float32, 9) : vec(corners[:, kept]))
   glass = !isempty(clear)
-  Part(triangles(t.gpu, points), row(t.gpu, ways), row(t.gpu, UInt32.(made_of .- 1)), row(t.gpu, materials),
+  Part(triangles(t.gpu, points), row(t.gpu, ways), row(t.gpu, UInt32.(made_of .- 1)), row(t.gpu, mats),
        row(t.gpu, light_nodes), row(t.gpu, emit_leaves), emit_count, Float32(emit_power),
        glass, glass ? some(setdiff(1:length(made_of), clear)) : nothing, glass ? some(clear) : nothing,
        glass ? row(t.gpu, UInt32.(clear .- 1)) : nothing,
@@ -461,7 +561,8 @@ How densely a frosted or milky body scatters light inside it (in 1 / model unit)
 A body that's a quarter solid or less (`clear >= 0.75`) is clear glass with no
 internal scattering; one that's half solid scatters softly like opal polycarbonate.
 """
-opal_scatter(x, r) = (0 < x.clear < 0.75f0) ? Float32(clamp((0.75 - x.clear) / 0.5, 0.0, 1.0) * 35.0 / r) : 0f0
+opal_scatter(clear::Real, r) = (0 < clear < 0.75f0) ? Float32(clamp((0.75 - clear) / 0.5, 0.0, 1.0) * 35.0 / r) : 0f0
+opal_scatter(x, r) = opal_scatter(x.clear, r)
 
 """
 How rough a material's surface is. SolidCraft gives a see-through body no
@@ -469,7 +570,8 @@ roughness of its own, only how solid it is. So the more a body lets through,
 the smoother it is: one that's a quarter solid or less is as clear glass, and
 one that's half solid is frosted.
 """
-smooth(x) = x.clear > 0 ? (x.clear < 0.75f0 ? max(x.rough * (1 - x.clear)^2, 0.30f0 * (0.75f0 - x.clear) / 0.25f0) : x.rough * (1 - x.clear)^2) : x.rough
+smooth_clear(rough::Real, clear::Real) = clear > 0 ? (clear < 0.75f0 ? max(Float32(rough) * (1 - Float32(clear))^2, 0.30f0 * (0.75f0 - Float32(clear)) / 0.25f0) : Float32(rough) * (1 - Float32(clear))^2) : Float32(rough)
+smooth(x) = smooth_clear(x.rough, x.clear)
 
 "How many times a ray can be turned back in a part with clear bodies. Light is reflected many times inside glass before it leaves."
 const GLASS_BOUNCES = 12
@@ -729,6 +831,8 @@ resolve_steps(t::Tools, s::Shot, settings::Row{Uniforms}) = Any[
   (t.atrous, Any[settings, t.steps[2], s.light, s.gbuf, s.albedo_m2, s.pong, s.ping]),
   (t.atrous, Any[settings, t.steps[3], s.light, s.gbuf, s.albedo_m2, s.ping, s.pong]),
   (t.atrous, Any[settings, t.steps[4], s.light, s.gbuf, s.albedo_m2, s.pong, s.ping]),
+  (t.atrous, Any[settings, t.steps[5], s.light, s.gbuf, s.albedo_m2, s.ping, s.pong]),
+  (t.atrous, Any[settings, t.steps[1], s.light, s.gbuf, s.albedo_m2, s.pong, s.ping]),
   (t.resolve, Any[settings, s.light, s.floor, s.albedo_m2, s.ping, s.picture]),
 ]
 
@@ -811,4 +915,4 @@ save(path::AbstractString, px::Vector{UInt32}, size) = begin
   path
 end
 
-export Part, Shot, Quat, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer, kelvin
+export Part, Shot, Quat, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer, kelvin, material_finish

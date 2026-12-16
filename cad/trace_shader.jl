@@ -532,11 +532,14 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
 #endif
   float level = u.ground.w;
 
-  // Per-pixel Cranley-Patterson random shifts for low-discrepancy R2 primary sampling
-  uint pix_hash = mixed(pixel * 2654435761u ^ mixed(u.salt * 2246822519u + 17u));
-  float2 jitter_shift = float2(chance(pix_hash), chance(pix_hash));
-  float2 bsdf_shift = float2(chance(pix_hash), chance(pix_hash));
-  float2 lamp_shift = float2(chance(pix_hash), chance(pix_hash));
+  // Screen-space R2 low-discrepancy shifts push Monte Carlo error into high frequencies (avoiding blotchy clumps)
+  float salt_a = float(u.salt) * 0.6180339887f, salt_b = float(u.salt) * 0.3247179572f;
+  float2 jitter_shift = fract(float2(0.7548776662f * float(at.x) + 0.5698402910f * float(at.y) + salt_a,
+                                     0.5698402910f * float(at.x) + 0.4301597090f * float(at.y) + salt_b));
+  float2 bsdf_shift = fract(float2(0.6180339887f * float(at.x) + 0.7548776662f * float(at.y) + salt_b + 0.137f,
+                                   0.3247179572f * float(at.x) + 0.5698402910f * float(at.y) + salt_a + 0.419f));
+  float2 lamp_shift = fract(float2(0.4301597090f * float(at.x) + 0.6180339887f * float(at.y) + salt_a + 0.713f,
+                                   0.7548776662f * float(at.x) + 0.3247179572f * float(at.y) + salt_b + 0.281f));
 
   for (uint ray_no = 0; ray_no < u.samples; ray_no++) {
     uint sample_idx = u.done + ray_no;
@@ -660,7 +663,8 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
             w = odds * odds / (odds * odds + chosen * chosen);
           }
           float3 add = carried * m.glow.xyz * w;
-          got += (had_opaque ? clamp_lum(add, 20.0f) : add);
+          if (had_opaque || bounce >= 3) add = clamp_lum(add, 16.0f);
+          got += add;
         }
       }
       float3 v = -d;
@@ -804,7 +808,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         if (u.emitters > 0) {
           float3 back_n = -s.flat;
           float back_sc = entering ? scatter : 0.0f;
-          uint e_tries = (!entering && bounce <= 1) ? 2u : 1u;
+          uint e_tries = (!entering && bounce <= 2) ? 2u : 1u;
           float inv_tries = 1.0f / float(e_tries);
           for (uint ei = 0; ei < e_tries; ei++) {
             uint e_tri; float pmf;
@@ -830,7 +834,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
                   float chosen = pmf * (dist * dist) / (tilt * tri_area);
                   Material em = materials[made_of[e_tri]];
                   float3 add = carried * tr * (p_trans * wall_tint * lobe) * em.glow.xyz / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
-                  got += (had_opaque ? clamp_lum(add, 16.0f) : clamp_lum(add, 120.0f)) * inv_tries;
+                  got += clamp_lum(add, (had_opaque || bounce >= 3) ? 16.0f : 120.0f) * inv_tries;
                 }
               }
             }
@@ -1099,10 +1103,12 @@ kernel void denoise_prep(uint2 at [[thread_position_in_grid]],
     }
     if (cnt >= 3.0f) {
       float nbr_l = sum_l / cnt;
-      float cap = max(nbr_l * 3.5f + 0.5f, 2.0f);
-      if (mean_l > cap && var_sample > 0.5f * mean_l * mean_l) {
+      // Trigger only when sample variance is huge relative to mean² (true rare-ray firefly, never a real highlight)
+      float cap = nbr_l * 1.8f + 0.08f;
+      if (mean_l > cap && var_sample > 2.0f * mean_l * mean_l) {
         mean_rgb *= cap / mean_l;
         mean_l = cap;
+        var_mean = min(var_mean, cap * cap / rays);
       }
     }
   }
@@ -1137,6 +1143,27 @@ kernel void denoise_atrous(uint2 at [[thread_position_in_grid]],
   float3 alb_p = albedo_m2[pixel].xyz / max(lp.w, 1e-4f);
   float l_p = brightness(center.xyz);
 
+  // Local depth gradient (dz/dx, dz/dy) so tilted flat surfaces and curved walls aren't cut off by raw |z_p - z_q|
+  float dz_dx = 0.0f, dz_dy = 0.0f;
+  if (at.x + 1u < u.width && at.x > 0u) {
+    uint ql = pixel - 1u, qr = pixel + 1u;
+    float4 ll = light[ql], lr = light[qr];
+    bool vl = saturate(ll.w / rays) >= 0.85f && dot(n_p, safe_normal(gbuf[ql].xyz)) > 0.85f;
+    bool vr = saturate(lr.w / rays) >= 0.85f && dot(n_p, safe_normal(gbuf[qr].xyz)) > 0.85f;
+    if (vl && vr) dz_dx = 0.5f * (gbuf[qr].w / max(lr.w, 1e-4f) - gbuf[ql].w / max(ll.w, 1e-4f));
+    else if (vr) dz_dx = gbuf[qr].w / max(lr.w, 1e-4f) - z_p;
+    else if (vl) dz_dx = z_p - gbuf[ql].w / max(ll.w, 1e-4f);
+  }
+  if (at.y + 1u < u.height && at.y > 0u) {
+    uint qu = pixel - u.width, qd = pixel + u.width;
+    float4 lu = light[qu], ld = light[qd];
+    bool vu = saturate(lu.w / rays) >= 0.85f && dot(n_p, safe_normal(gbuf[qu].xyz)) > 0.85f;
+    bool vd = saturate(ld.w / rays) >= 0.85f && dot(n_p, safe_normal(gbuf[qd].xyz)) > 0.85f;
+    if (vu && vd) dz_dy = 0.5f * (gbuf[qd].w / max(ld.w, 1e-4f) - gbuf[qu].w / max(lu.w, 1e-4f));
+    else if (vd) dz_dy = gbuf[qd].w / max(ld.w, 1e-4f) - z_p;
+    else if (vu) dz_dy = z_p - gbuf[qu].w / max(lu.w, 1e-4f);
+  }
+
   // Smooth the variance estimate over 3x3 valid neighbors (SVGF) for stable luminance stopping
   float var_sum = 0.0f, var_w = 0.0f;
   float g3[3] = { 0.25f, 0.5f, 0.25f };
@@ -1154,8 +1181,8 @@ kernel void denoise_atrous(uint2 at [[thread_position_in_grid]],
     }
   }
   float var_p = var_w > 0.0f ? var_sum / var_w : center.w;
-  float sigma_l = 3.0f * sqrt(max(var_p, 1e-8f)) + 1e-3f;
-  float sigma_z = 0.03f * max(z_p, 1e-4f) * float(step_size);
+  float sigma_l = 4.0f * sqrt(max(var_p, 1e-8f)) + 1e-3f;
+  float z_floor = 0.006f * max(z_p, 1e-4f);
 
   float k5[5] = { 0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f };
   float3 sum_c = center.xyz * (k5[2] * k5[2]);
@@ -1178,22 +1205,27 @@ kernel void denoise_atrous(uint2 at [[thread_position_in_grid]],
       float3 n_q = safe_normal(gq.xyz);
       float nd = dot(n_p, n_q);
       if (nd <= 0.0f) continue;
-      float w_n = pow(nd, 64.0f);
+      float w_n = pow(nd, 28.0f);
       float z_q = gq.w / max(lq.w, 1e-4f);
-      float w_z = exp(-abs(z_p - z_q) / (sigma_z + 1e-6f));
+      float z_pred = z_p + float(dx * st) * dz_dx + float(dy * st) * dz_dy;
+      float z_tol = 1.5f * (abs(float(dx * st) * dz_dx) + abs(float(dy * st) * dz_dy)) + z_floor;
+      float w_z = exp(-abs(z_q - z_pred) / (z_tol + 1e-6f));
       float3 alb_q = albedo_m2[q].xyz / max(lq.w, 1e-4f);
       float3 da = alb_p - alb_q;
       float w_a = exp(-dot(da, da) / 0.015f);
       float4 sq = src[q];
       float l_q = brightness(sq.xyz);
-      float w_l = exp(-abs(l_p - l_q) / sigma_l);
+      float diff = max(abs(l_p - l_q), 0.5f * length(center.xyz - sq.xyz));
+      float w_l = exp(-diff / sigma_l);
       float w = ky * k5[dx + 2] * w_n * w_z * w_a * w_l;
       sum_c += w * sq.xyz;
       sum_v += w * w * sq.w;
       sum_w += w;
     }
   }
-  dst[pixel] = float4(sum_c / sum_w, sum_v / (sum_w * sum_w));
+  // Damped correlated variance propagation so wider wavelet scales keep smoothing low-frequency mottle
+  float next_v = max(sum_v / (sum_w * sum_w), center.w * 0.45f);
+  dst[pixel] = float4(sum_c / sum_w, next_v);
 }
 
 // Bright light pressed into what a screen can show, with its colour kept: the top of the Khronos "PBR Neutral"

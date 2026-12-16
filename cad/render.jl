@@ -37,10 +37,10 @@
 @use "github.com/jkroso/JSON.jl" => JSON
 @use SHA: sha1
 
-export start, tick!, settle!, close!, bodies, Live, step!, busy, model_path, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall, expire_parts!
+export start, tick!, settle!, close!, bodies, Live, step!, busy, model_path, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall, expire_parts!, design_materials
 
 "Changes when the studio's look changes, so that pictures of the old studio are made again"
-const STUDIO_VERSION = 7
+const STUDIO_VERSION = 9
 
 "How many rays each pixel of a picture gets. With fewer, the shadows are speckled."
 const RAYS = 512
@@ -79,6 +79,9 @@ canonical_view(q::Tracer.Quat) = Tracer.qnorm(q)
 const Light = Tuple{String,NTuple{3,Float32}}
 canonical_lights(lights) = Light[(String(p), (Float32(c[1]), Float32(c[2]), Float32(c[3]))) for (p, c) in lights]
 canonical_studio(studio) = studio === nothing ? nothing : max(0.0, Float64(studio))
+const BodyMat = Pair{String,String}
+canonical_materials(mats) = sort!(BodyMat[String(k) => String(v) for (k, v) in mats]; by=first)
+design_materials(path::AbstractString) = isfile(path) ? Designs.file_materials(path) : BodyMat[]
 
 "Where the picture of those bodies goes, from the camera at `view`, of `size`, with `samples` rays to a pixel"
 picture_path(path, bodies, changes, view, size, samples; lights=Light[], studio=nothing) = begin
@@ -178,17 +181,17 @@ schedule_expire!() = begin
   nothing
 end
 
-"Key under which a model (with optional per-body lights) is held on the card"
-part_key(model, lights) = isempty(lights) ? String(model) : named(String(model), canonical_lights(lights))
+"Key under which a model (with optional per-body lights and physical materials) is held on the card"
+part_key(model, lights, materials=BodyMat[]) = isempty(lights) && isempty(materials) ? String(model) : named(String(model), canonical_lights(lights), canonical_materials(materials))
 
 """
 The bodies in the glTF file at `model`, on the card, to make a picture of.
 The card keeps them until `release!` says that the picture is made. A task
 calls this, not a window: bodies that the card hasn't got take it a moment.
 """
-hold!(model; lights=Light[]) = begin
-  ls = canonical_lights(lights)
-  key = part_key(model, ls)
+hold!(model; lights=Light[], materials=BodyMat[]) = begin
+  ls, ms = canonical_lights(lights), canonical_materials(materials)
+  key = part_key(model, ls, ms)
   had = lock(PARTS_LOCK) do
     i = findfirst(p -> p.first == key, PARTS)
     i === nothing && return nothing
@@ -200,7 +203,7 @@ hold!(model; lights=Light[]) = begin
     found.second
   end
   had === nothing || return had
-  made = Tracer.Part(model; lights=ls)
+  made = Tracer.Part(model; lights=ls, materials=ms)
   lock(PARTS_LOCK) do
     # Another task may have put the same bodies on the card meanwhile
     i = findfirst(p -> p.first == key, PARTS)
@@ -213,8 +216,8 @@ hold!(model; lights=Light[]) = begin
 end
 
 "The picture of the bodies in `model` that `hold!` was called for is made"
-release!(model; lights=Light[]) = lock(PARTS_LOCK) do
-  key = part_key(model, canonical_lights(lights))
+release!(model; lights=Light[], materials=BodyMat[]) = lock(PARTS_LOCK) do
+  key = part_key(model, canonical_lights(lights), canonical_materials(materials))
   n = get(HELD, key, 0) - 1
   n > 0 ? (HELD[key] = n) : delete!(HELD, key)
   PART_USED[key] = time()
@@ -376,7 +379,8 @@ when the block that asked for it closes.
 """
 picture!(j::Job) = lock(CARD) do
   j.done && return
-  shot = Tracer.Shot(hold!(j.model; lights=j.lights); view=j.view, size=j.size, studio=j.studio)
+  mats = design_materials(j.path)
+  shot = Tracer.Shot(hold!(j.model; lights=j.lights, materials=mats); view=j.view, size=j.size, studio=j.studio)
   try
     while !j.done
       # A picture that follows the camera has the card first, so that the camera moves at full speed
@@ -391,7 +395,7 @@ picture!(j::Job) = lock(CARD) do
     mv(part, j.out, force=true)
   finally
     Tracer.close!(shot)
-    release!(j.model; lights=j.lights)
+    release!(j.model; lights=j.lights, materials=mats)
   end
   nothing
 end
@@ -507,20 +511,21 @@ mutable struct Live
   closed::Bool
   lights::Vector{Light}
   studio::Union{Float64,Nothing}
+  materials::Vector{BodyMat}
 end
 
 """
 A picture, `size` px, of the bodies in the glTF file at `model`, that follows
 the camera. Call `step!` in each frame, and `close!` when it's no more shown.
 """
-Live(model::AbstractString, size; lights=Light[], studio=nothing) = begin
-  ls, st = canonical_lights(lights), canonical_studio(studio)
-  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, 0.0, 0.0, "", false, false, ls, st)
+Live(model::AbstractString, size; lights=Light[], studio=nothing, materials=BodyMat[]) = begin
+  ls, st, ms = canonical_lights(lights), canonical_studio(studio), canonical_materials(materials)
+  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, 0.0, 0.0, "", false, false, ls, st, ms)
   # While the app is being built, Julia writes itself out, and can't keep a task that runs or what the card gave it
   Base.generating_output() && (l.problem = "Ladder renders no picture while it's being built."; return l)
   # The bodies go on the card in a task of their own, and the shader that sends rays at them is made there too
   l.loading = Threads.@spawn begin
-    part = hold!(l.model; lights=l.lights)
+    part = hold!(l.model; lights=l.lights, materials=l.materials)
     Tracer.tracer(Tracer.tools(), part)
     part
   end
@@ -609,11 +614,11 @@ close!(l::Live) = begin
   l.loading = nothing
   if l.part !== nothing
     l.part = nothing
-    release!(l.model; lights=l.lights)
+    release!(l.model; lights=l.lights, materials=l.materials)
   elseif t !== nothing
     # The task that reads the bodies holds them when it ends
-    ls = l.lights
-    Threads.@spawn (try wait(t) catch end; istaskfailed(t) || release!(l.model; lights=ls))
+    ls, ms = l.lights, l.materials
+    Threads.@spawn (try wait(t) catch end; istaskfailed(t) || release!(l.model; lights=ls, materials=ms))
   end
   l
 end

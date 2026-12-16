@@ -272,6 +272,51 @@ origin_hidden(doc) = begin
   !(seen isa JSON.Object && get(seen, "origin_hidden", true) === false)
 end
 
+"""
+Physical material names assigned to bodies in the SolidCraft design at `path`
+(excluding `"Default"` and bodies whose visual appearance already specifies
+explicit `pbr` properties). Returns `body_name => material_name` pairs sorted
+by body name.
+"""
+file_materials(path::AbstractString) = file_materials(file_document(path))
+file_materials(doc) = begin
+  out = Dict{String,String}()
+  doc isa JSON.Object || return Pair{String,String}[]
+  # Inherited bodies from linked sub-assemblies
+  links = get(doc, "links", nothing)
+  if links isa AbstractDict
+    for (_, lv) in links
+      lv isa AbstractDict || continue
+      for item in get(lv, "inherited", Any[])
+        item isa AbstractDict || continue
+        nm = string(get(item, "name", ""))
+        mat = string(get(item, "material", ""))
+        app = get(item, "appearance", nothing)
+        has_pbr = app isa AbstractDict && haskey(app, "pbr")
+        if !isempty(nm) && !isempty(mat) && lowercase(mat) != "default" && !has_pbr
+          out[nm] = mat
+        end
+      end
+    end
+  end
+  # Top-level body materials and appearances
+  app_bodies = get(get(doc, "appearances", JSON.Object()), "bodies", JSON.Object())
+  mats = get(doc, "materials", nothing)
+  if mats isa AbstractDict
+    for (k, v) in mats
+      nm, mat = string(k), string(v)
+      (isempty(nm) || isempty(mat) || lowercase(mat) == "default") && continue
+      app = app_bodies isa AbstractDict ? get(app_bodies, nm, nothing) : nothing
+      if app isa AbstractDict && haskey(app, "pbr")
+        delete!(out, nm)
+      else
+        out[nm] = mat
+      end
+    end
+  end
+  sort!(collect(out); by=first)
+end
+
 "End the program of `m`. What wasn't saved is lost."
 close!(m::Model) = begin
   m.engine === nothing || Engines.stop!(m.engine)

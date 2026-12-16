@@ -387,7 +387,7 @@ follow!(v::RenderView, e) = begin
     Renders.close!(l)
     v.live = l = nothing
   end
-  l === nothing && model !== nothing && (v.live = l = Renders.Live(model, size; lights=v.lights, studio=v.studio))
+  l === nothing && model !== nothing && (v.live = l = Renders.Live(model, size; lights=v.lights, studio=v.studio, materials=Renders.design_materials(v.target)))
   l === nothing && return v
   view = v.turning === nothing ? Tracer.orient(v.view) : v.turning
   Renders.step!(l, view) do pixels, size, rays

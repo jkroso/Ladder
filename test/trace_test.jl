@@ -2,7 +2,7 @@
 # No window opens. Run with `julia -O0 --project=. test/trace_test.jl`.
 
 @use Test: @test, @testset, @test_throws
-@use "../cad/trace" Part Shot Quat orient frame angles turned lamp_turn more! advance! ready! aim! picture settle! pixels save close! camera kelvin
+@use "../cad/trace" Part Shot Quat orient frame angles turned lamp_turn more! advance! ready! aim! picture settle! pixels save close! camera kelvin material_finish
 @use "../cad/metal" card program
 @use "github.com/jkroso/UI.jl/Interface/Semantic/GLTF" Model Material Paint model
 @use LinearAlgebra: dot
@@ -243,6 +243,30 @@ at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff)
     @test top(pb) > 200
     @test top(pa) < top(pb) - 50
     close!(a); close!(b); close!(steel); close!(chalk)
+
+    # Physical SolidCraft materials (like Aluminum, Polycarbonate, Glass) map to realistic PBR finishes
+    alu = material_finish("Aluminum")
+    @test alu !== nothing && alu.metal > 0.8f0 && alu.rough < 0.4f0
+    @test material_finish("Aluminium") == alu
+    pc = material_finish("Polycarbonate")
+    @test pc !== nothing && pc.metal == 0f0 && pc.bends ≈ 1.585f0 && pc.coat > 0f0
+    gl = material_finish("Glass")
+    @test gl !== nothing && gl.clear !== nothing && gl.clear > 0.8f0 && gl.bends ≈ 1.52f0
+    @test material_finish("Default") === nothing
+    @test material_finish("UnknownUnobtainium") === nothing
+
+    # Per-body physical material overrides turn a matte glTF node into metallic aluminum
+    m0 = a_block(stuff((0.6f0, 0.6f0, 0.63f0); metal=0f0, rough=0.5f0))
+    m_raw = Model(m0.points, m0.normals, m0.places, m0.tints, m0.made_of, m0.materials, m0.pictures,
+                  m0.sky, m0.sun, m0.sunlight, m0.eye, m0.gaze, m0.fov,
+                  fill(Int32(1), length(m0.made_of)), Any[Dict("name" => "Housing")])
+    p_matte = Part(m_raw)
+    p_alu = Part(m_raw; materials=["Housing" => "Aluminum"])
+    sm, sa = Shot(p_matte; size=(w, h)), Shot(p_alu; size=(w, h))
+    more!(sm, 64); more!(sa, 64)
+    pm, pa2 = pixels(sm), pixels(sa)
+    @test top(pa2) < top(pm) - 20
+    close!(sm); close!(sa); close!(p_matte); close!(p_alu)
   end
 
   @testset "a clear body" begin
