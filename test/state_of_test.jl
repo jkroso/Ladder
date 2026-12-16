@@ -21,5 +21,5 @@ end
   @test K.state_of(e, Other).n == 7                       # another kind is another thing
   @test K.state_of(e, Counted).n == 3
   @test K.state_of(o, Counted).n == 0                     # each window has its own
-  @test e.nodes[Counted] === s                            # it's kept in the window's nodes, under its type
+  @test e.states[Counted] === s                           # it's kept in the window's states, under its type
 end

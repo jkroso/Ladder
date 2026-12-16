@@ -473,6 +473,15 @@ end
   resolve_hook!(c, w, f, Tuple{T1,T2,T3}, T1, T2, T3)
 end
 
+@inline function hook_is_default(c::HookCache, @nospecialize(f), ::Type{T1}, ::Type{T2}, ::Type{T3}, ::Type{Int}, ::Type{Int}) where {T1,T2,T3}
+  w = Base.get_world_counter()
+  if c.world == w
+    (c.a1 === T1 && c.a2 === T2 && c.a3 === T3) && return c.av
+    (c.b1 === T1 && c.b2 === T2 && c.b3 === T3) && return c.bv
+  end
+  resolve_hook!(c, w, f, Tuple{T1,T2,T3,Int,Int}, T1, T2, T3)
+end
+
 @noinline function resolve_hook!(c::HookCache, w::UInt, @nospecialize(f), @nospecialize(tt),
                                  @nospecialize(t1), @nospecialize(t2), @nospecialize(t3))
   if c.world != w

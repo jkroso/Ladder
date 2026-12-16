@@ -1054,11 +1054,13 @@ end
 
 inputs(l::TabLabel) = begin
   e, path = editor(l), l.path
-  (path == e.buf.path || Tree.hovered(l.parent)) && return nothing
+  Tree.hovered(l.parent) && return nothing
+  shows = path == e.buf.path
+  shows && l.files === nothing && return nothing
   s = state_of(e, TabsState)
   idx = get(s.row_index, path, 0)
   idx in eachindex(s.open) && tab_path(s.open[idx]) == path || return nothing
-  !isempty(s.visible_range) && !(idx in s.visible_range) && return (:outside, path)
+  !shows && !isempty(s.visible_range) && !(idx in s.visible_range) && return (:outside, path)
   (isempty(path) || isremote(path) || s.open[idx].agent !== nothing ||
    haskey(e.nodes, (:chat, path)) || haskey(e.nodes, (:term, path))) && return nothing
   o = tab_object(e, path)
@@ -1075,7 +1077,7 @@ inputs(l::TabLabel) = begin
   tally = tab_tally_words(e, path)
   awaited = ismarkdown(path) && !isempty(agents(e, path))
   changed = haskey(e.buffers, path) && dirty(e.buffers[path])
-  (path, tab_icon(e, path), tab_folder(e, path), tab_place(path), tab_keys(e, path),
+  (path, shows, tab_icon(e, path), tab_folder(e, path), tab_place(path), tab_keys(e, path),
    peek_name_room(l), said, marks_key, tally, awaited, changed, e.theme,
    colours.ink, colours.dim, colours.faint, colours.accent, colours.string, colours.number)
 end
@@ -1252,12 +1254,22 @@ end
 Where the file at `path` is, in a few words: its folder, from the folder that
 holds its repository, like Ladder/docs, or from the home folder, like ~/Notes
 """
+const TAB_PLACE_CACHE = Dict{String,String}()
+
 tab_place(path) = begin
   dir = dirname(path)
+  hit = get(TAB_PLACE_CACHE, dir, nothing)
+  hit !== nothing && return hit
+  length(TAB_PLACE_CACHE) >= 512 && empty!(TAB_PLACE_CACHE)
   root = git_top(dir)
-  isempty(root) || return relpath(dir, dirname(root))
-  home = homedir()
-  dir == home || startswith(dir, home * "/") ? "~" * dir[length(home)+1:end] : dir
+  res = if !isempty(root)
+    relpath(dir, dirname(root))
+  else
+    home = homedir()
+    dir == home || startswith(dir, home * "/") ? "~" * dir[length(home)+1:end] : dir
+  end
+  TAB_PLACE_CACHE[dir] = res
+  res
 end
 
 """

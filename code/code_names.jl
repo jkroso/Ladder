@@ -24,7 +24,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of
 @use "../markdown" Kind Line words MATTER TOML_MATTER MATH
 @use "./highlight" tokens
 @use "../blocks/sheet" parts shown
@@ -39,7 +39,7 @@
 
 export NAMES_SHOWN, NAME, NO_NAMES, no_names, page_names, scope_names, Syntax, NOWHERE, Scan, inreach, kids,
        iskind, span_of, bind!, type_code, value_words, target!, method!, used!, scan!, read_names, NamesPart,
-       FileNames, read_parts, part_names, file_bounds, page_bounds, NOTE_COLS, bare_names, clip_note,
+       FileNames, read_parts, part_names, file_bounds, page_bounds, file_bounds_async, NOTE_COLS, bare_names, clip_note,
        how_made, value_note, CALL_SHOWN, CALL_LINES, Bracket, given_name, next_value!, open_brackets,
        caret_brackets, scope, named_value, method_parts, key_notes, call_lines, method_lines, takes_more,
        takes, caret_part, call_names, calling, call_typed!, call_shown, call_key!, call_pieces, call_fit,
@@ -52,6 +52,9 @@ export NAMES_SHOWN, NAME, NO_NAMES, no_names, page_names, scope_names, Syntax, N
   bounds::Union{Nothing,Tuple{Tuple{String,Int},Vector{Bound}}} = nothing    # the page and its version, and the names that its Julia code made then: see `page_bounds`
   bounds_meta::Any = nothing                                                 # (buf, version, kinds_vec, line_count, has_blocks) for fast Markdown prose edits
   block_bounds::Dict{String,Vector{Tuple{Vector{String},Int,Vector{Bound}}}} = Dict{String,Vector{Tuple{Vector{String},Int,Vector{Bound}}}}()   # per-page cached Markdown Julia block bounds
+  async_lock::ReentrantLock = ReentrantLock()
+  async_key::Union{Nothing,Tuple{String,Int}} = nothing
+  async_done::Any = nothing                                                  # (path, version, lines, parts, found) completed off-thread
 end
 
 "What a window keeps of the box of the call that the caret is in, between frames"
@@ -697,6 +700,84 @@ same_code_lines(cached::Vector{String}, lines::Vector{String}, from::Int, to::In
     pointer(cached[k]) == pointer(lines[from + k - 1]) || return false
   end
   true
+end
+
+"Non-blocking background wrapper for `file_bounds` used by live interactive outlines on large Julia files."
+file_bounds_async(e, b::Buffer) = begin
+  st = state_of(e, NamesState)
+  key = (b.path, b.version)
+  kept = st.bounds
+  kept !== nothing && kept[1] == key && return (kept[2], true)
+  done = @lock st.async_lock begin
+    d = st.async_done
+    if d !== nothing && d[1] == b.path && d[2] == b.version
+      st.async_done = nothing
+      st.async_key == key && (st.async_key = nothing)
+      d
+    else
+      nothing
+    end
+  end
+  if done !== nothing
+    _, _, lines_snap, parts, found = done
+    state_of(e, KeptFileNames).names = FileNames(key, lines_snap, parts, found)
+    st.bounds_meta = nothing
+    st.bounds = (key, found)
+    return (found, true)
+  end
+  win = window_of(e)
+  if length(b.lines) < 512 || Threads.nthreads() <= 1 || win === nothing || !isopen(win)
+    return (page_bounds(e), true)
+  end
+  ks = kinds(b)
+  whole = b.view == :code && !isempty(ks) && ks[1].kind == Kind.code && !no_names(ks[1].lang) && shared_lang(ks[1].lang) == "julia"
+  whole || return (page_bounds(e), true)
+  spawn_now = @lock st.async_lock begin
+    if st.async_key == key
+      false
+    else
+      st.async_key = key
+      true
+    end
+  end
+  if spawn_now
+    lines_snap = copy(b.lines)
+    old = kept_file_names(e)
+    old_pair = if old isa FileNames && old.key[1] == b.path
+      head, tail = unchanged(b, old.key[2], old.lines)
+      (length(old.lines), copy(old.parts), head, tail)
+    else
+      nothing
+    end
+    Threads.@spawn begin
+      try
+        n = length(lines_snap)
+        parts = if old_pair !== nothing
+          m, ps, head, tail = old_pair
+          a = find_part(ps, max(head, 1))
+          z = find_part(ps, min(m - tail + 1, m))
+          from = ps[a].first
+          to = z == length(ps) ? n : ps[z+1].first - 1 + n - m
+          to < n && ends_open(@view lines_snap[from:to]) && ((to, z) = (n, length(ps)))
+          [ps[1:a-1]; read_parts(lines_snap[from:to], from); [NamesPart(p.first + n - m, p.read, p.names) for p in ps[z+1:end]]]
+        else
+          read_parts(lines_snap, 1)
+        end
+        found = part_names(parts)
+        @lock st.async_lock begin
+          if st.async_key == key
+            st.async_done = (key[1], key[2], lines_snap, parts, found)
+          end
+        end
+      catch err
+        @debug "Background file_bounds failed" err
+        @lock st.async_lock begin
+          st.async_key == key && (st.async_key = nothing)
+        end
+      end
+    end
+  end
+  (nothing, false)
 end
 
 "The names that the page's Julia code makes, from every block of it. They're kept until the text changes."

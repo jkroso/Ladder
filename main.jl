@@ -622,6 +622,9 @@ const icon_cache = (p = IconCacheProxy(ui_icon_cache); ICON_CACHE_PROXY[] = p; p
 @use "./app/facts" => Facts
 @use "./app/crash" => CrashLog
 
+STD_FRAME_TICKS[] = length(FRAME_TICKS)
+STD_BAR_PARTS[] = length(BAR_PARTS)
+
 # --- the page's layout ---------------------------------------------------------------
 #
 # page_names.jl has the names that a window gives the code of its pages: see

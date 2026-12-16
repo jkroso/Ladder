@@ -6,7 +6,7 @@
 # number to go to its footnote, and click the footnote's number to go back.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "github.com/jkroso/MiniFB.jl/skia" rectangle rounded_rectangle sk_color
+@use "github.com/jkroso/MiniFB.jl/skia" rectangle rounded_rectangle sk_color with_fill_paint
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid click_starts! click_ends!
@@ -49,16 +49,70 @@ export notes, notes_stamp, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_
 
 const NOTES_STAMP = Ref(0)
 
-"The number of each footnote of the document, by name"
+"The number of each footnote of the document, by name, updated incrementally via `change_since`."
 notes(e) = begin
   b = e.buf
   pc = page_cache(e, b)
   pc.notes_ver == b.version && return pc.notes
-  val = footnotes(b.lines)
+  lines = b.lines
+  n = length(lines)
+  ch = pc.notes_ver >= 0 ? change_since(b, pc.notes_ver, pc.notes_len) : nothing
+  if ch !== nothing
+    old_n = ch.old_length
+    delta = n - old_n
+    lo = ch.head + 1
+    hi = n - ch.tail
+    old_hi = old_n - ch.tail
+    nl = pc.notes_lines
+    # Fast path: single-region edit on a document with no footnotes before or after
+    if isempty(nl)
+      any_new = false
+      @inbounds for i in lo:hi
+        if occursin("[^", lines[i])
+          push!(nl, i)
+          any_new = true
+        end
+      end
+      pc.notes_ver = b.version
+      pc.notes_len = n
+      if !any_new && isempty(pc.notes)
+        return pc.notes
+      end
+    else
+      # Rebuild sorted `notes_lines` keeping untouched prefix and shifted suffix
+      updated = Int[]
+      sizehint!(updated, length(nl))
+      for idx in nl
+        idx < lo && push!(updated, idx)
+      end
+      @inbounds for i in lo:hi
+        occursin("[^", lines[i]) && push!(updated, i)
+      end
+      for idx in nl
+        idx > old_hi && push!(updated, idx + delta)
+      end
+      pc.notes_lines = updated
+      pc.notes_ver = b.version
+      pc.notes_len = n
+    end
+    val = isempty(pc.notes_lines) ? Dict{String,Int}() : footnotes((@inbounds(lines[i]) for i in pc.notes_lines))
+    if pc.notes != val
+      pc.notes_stamp = (NOTES_STAMP[] += 1)
+      pc.notes = val
+    end
+    return pc.notes
+  end
+  nl = Int[]
+  @inbounds for i in 1:n
+    occursin("[^", lines[i]) && push!(nl, i)
+  end
+  pc.notes_lines = nl
+  val = isempty(nl) ? Dict{String,Int}() : footnotes((@inbounds(lines[i]) for i in nl))
   if pc.notes_ver < 0 || pc.notes != val
     pc.notes_stamp = (NOTES_STAMP[] += 1)
   end
   pc.notes_ver = b.version
+  pc.notes_len = n
   pc.notes = val
   val
 end
@@ -358,13 +412,16 @@ and nor is the app's own name.
 """
 spellable(text::AbstractString) = text != "Ladder" && !any(c -> isdigit(c) || c in "._/@:\\", text)
 
+const NO_MISSPELLINGS = Tuple{Int,Int}[]
+const SPELL_FRAME_BUDGET = 4
+
 "Every word of line `i` that's spelt wrong: the columns where it starts and ends"
 misspellings(e, i) = begin
   b = e.buf
   text, line = b.lines[i], kinds(b)[i]
   # A page that's never changed is somebody's words as they wrote them, so its spelling isn't marked
   # ... and a slide is for someone to read, so nor is its spelling
-  (e.spelling && !b.fixed && slideshow(e) === nothing && line.kind in CHECKED) || return Tuple{Int,Int}[]
+  (e.spelling && !b.fixed && slideshow(e) === nothing && line.kind in CHECKED) || return NO_MISSPELLINGS
   sp = page_cache(e, b).spelling
   length(sp) >= 2048 && empty!(sp)
   get!(sp, (text, line.prefix)) do
@@ -420,6 +477,12 @@ annotate(ctx, e, ui) = begin
   dots = C_NULL
   rect_ref = Ref{Skia.sk_rect_t}()
   left0 = Float32(num(ui.left))
+  win = window_of(e)
+  budget = win !== nothing && isopen(win) ? SPELL_FRAME_BUDGET : typemax(Int)
+  more_spell = false
+  check_spell = e.spelling && !b.fixed && slideshow(e) === nothing
+  sp = check_spell ? page_cache(e, b).spelling : nothing
+  ks = check_spell ? kinds(b) : nothing
   for it in @view e.layout[e.shown]
     f = it.content
     f isa Flow || continue
@@ -435,7 +498,21 @@ annotate(ctx, e, ui) = begin
         rounded_rectangle(ctx, ui.left + x1, top + y + (high - tall) / 2, x2 - x1, tall, 3px, background=FOUND)
       end
     end
-    for (from, to) in misspellings(e, i)
+    check_spell || continue
+    line = @inbounds ks[i]
+    line.kind in CHECKED || continue
+    text = @inbounds b.lines[i]
+    wrong = get(sp, (text, line.prefix), nothing)
+    if wrong === nothing
+      if budget > 0
+        budget -= 1
+        wrong = misspellings(e, i)
+      else
+        more_spell = true
+        continue
+      end
+    end
+    for (from, to) in wrong
       # A word that's still being typed isn't wrong yet
       !b.reading && b.caret[1] == i && from <= b.caret[2] <= to && continue
       for (x1, x2, y, high) in stretches(f, from, to)
@@ -450,12 +527,14 @@ annotate(ctx, e, ui) = begin
     end
   end
   if dots != C_NULL
-    paint = Skia.sk_paint_new()
-    Skia.sk_paint_set_color(paint, sk_color(SPELL_RED))
-    Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
-    Skia.sk_canvas_draw_path(ctx, dots, paint)
-    Skia.sk_paint_delete(paint)
+    with_fill_paint(SPELL_RED) do paint
+      Skia.sk_canvas_draw_path(ctx, dots, paint)
+    end
     Skia.sk_path_delete(dots)
+  end
+  if more_spell
+    SPELL_EPOCH[] += 1
+    redraw_in!(e, 0)
   end
 end
 

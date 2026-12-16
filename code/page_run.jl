@@ -113,11 +113,11 @@ page_run(e::Editor) = begin
   # It's busy from the start, so that one who waits for the page waits for its first run too
   fresh = PageRun(path=e.buf.path, busy=true, since=time())
   fresh.batches = run.batches
-  e.nodes[PageRun] = fresh
+  e.states[PageRun] = fresh
   fresh
 end
 
-page_busy(e::Editor) = (run = get(e.nodes, PageRun, nothing); run isa PageRun && run.path == e.buf.path && run.busy)
+page_busy(e::Editor) = (run = get(e.states, PageRun, nothing); run isa PageRun && run.path == e.buf.path && run.busy)
 
 # --- the steps -------------------------------------------------------------------------------------------
 
@@ -579,7 +579,7 @@ end
 
 run_shown(e::Editor, code::AbstractString, n::Int) = begin
   out = get(e.nodes, (:inline, e.buf.path, String(code), n), nothing)
-  run = get(e.nodes, PageRun, nothing)
+  run = get(e.states, PageRun, nothing)
   waits = run isa PageRun && run.path == e.buf.path && run.busy && get(run.index, (String(code), n), 0) > run.done
   out === nothing && return (WAITING, true)
   (out, waits && run.greyed)
@@ -592,7 +592,7 @@ run_sheet(e::Editor, n::Int, texts) = begin
   got = get(e.nodes, (:sheet_run, e.buf.path, n), nothing)
   got === nothing && return nothing
   rows, results = got
-  run = get(e.nodes, PageRun, nothing)
+  run = get(e.states, PageRun, nothing)
   place = run isa PageRun && run.path == e.buf.path ? get(run.sheets, n, 0) : 0
   fresh = rows == texts && !(run isa PageRun && run.busy && place > run.done)
   length(results) == length(texts) && return (results, fresh)
@@ -600,7 +600,7 @@ run_sheet(e::Editor, n::Int, texts) = begin
 end
 
 sheet_waits(e::Editor, n::Int) = begin
-  run = get(e.nodes, PageRun, nothing)
+  run = get(e.states, PageRun, nothing)
   run isa PageRun && run.path == e.buf.path && run.busy && run.greyed && get(run.sheets, n, 0) > run.done
 end
 

@@ -172,6 +172,41 @@ Warm medians from `KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl` (d
 | `1.md` (40 tabs) typing pair | 9.54 ms | 5.45 ms | 4.113 ms | 2,298,528 |
 | `1.md` (40 tabs) palette | 10.67 ms | 2.24 ms | 1.814 ms | 1,273,152 |
 
+## 6. Stage 6 architectural refinements (implemented)
+
+Building on Stage 5, Stage 6 tightened frame-level caching, Skia FFI overhead, source/table block granularity, and background/budgeted analysis across `MiniFB.jl`, `UI.jl`, and `Ladder`:
+
+1. **Bucketed source blocks and cross-edit static block reuse (`Ladder`).** [page/page_draw.jl](../page/page_draw.jl) splits visible source/text lines (`:code`, `:text`) into 4-line aligned blocks (`CODE_BUCKET = 4`) so typing or scrolling only rebuilds affected buckets instead of an entire visible block, and allows `reuse_block` to reuse unchanged static `Paragraph`, `Heading`, `List`, `CodeBlock`, and `Rule` blocks across edits (updating shifted `top` coordinates in-place and dropping `b.version` from static block `inputs`).
+2. **`SkTextBlob` caching, cached `SkiaFont.metrics`, and scratch `sk_paint_t` (`MiniFB.jl` / `UI.jl` / `Ladder`).** [MiniFB.jl/skia.jl](../../MiniFB.jl/skia.jl) caches font metrics on `SkiaFont` (zero C FFI per text draw), maintains a bounded main-thread `TextBlobHandle` cache (4,096 entries, pinning `SkiaFont` to prevent pointer recycling, finalized via `sk_textblob_unref`), and provides reusable `with_fill_paint` / `with_stroke_paint` helpers wired through `MiniFB.jl/skia.jl`, `UI.jl/Interface/draw.jl`, `UI.jl/Interface/Semantic/SVG.jl`, and `page/page_extras.jl`.
+3. **`paint_key_pure` and stationary/caret-blink `Editor`/`Page`/`Document`/`TopBar` memoization (`UI.jl` / `Ladder`).** [UI.jl/Interface/abstract.jl](../../UI.jl/Interface/abstract.jl) and [UI.jl/Interface/draw.jl](../../UI.jl/Interface/draw.jl) add `paint_key_pure(node)` so `Icon`, `SVG`, and `Tipped` subtrees hit `SnapCache` in O(1). [window/windows.jl](../window/windows.jl), [window/bar_row.jl](../window/bar_row.jl), and [page/page_draw.jl](../page/page_draw.jl) add `inputs` on `Editor`, `Page`, and `Document` and replace `isempty(BAR_PARTS)` with `STD_BAR_PARTS` + `!in_browser(b.path)` so built-in bar hooks no longer disable `Editor` and `TopBar` memoization on local files.
+4. **Incremental `notes(e)` and zero-alloc empty `inline_codes` (`Ladder`).** [buffer.jl](../buffer.jl) and [page/page_extras.jl](../page/page_extras.jl) maintain `PageCache.notes_lines` incrementally via `change_since` so prose edits skip full-document footnote scans; [page/peek_cards.jl](../page/peek_cards.jl) returns a shared `EMPTY_INLINE_CODES` vector when a page has no inline `!` sums.
+5. **`tab_place` cache and active-tab `TabLabel` memoization (`Ladder`).** [window/tabs.jl](../window/tabs.jl) adds a bounded 512-entry directory cache for `tab_place` (avoiding repeated `git_top`/`relpath` work) and extends `inputs(::TabLabel)` to memoize the active tab when unhovered and `files !== nothing`.
+6. **Static Markdown `Grid` chunks in `PageLayout` (`Ladder`).** [editor_type.jl](../editor_type.jl), [page/page_layout.jl](../page/page_layout.jl), [shared.jl](../shared.jl), and [rich.jl](../rich.jl) track per-chunk `grids::Int` on `PageChunk`, check `table_view` via `TABLE_VIEW_HOOK` (`hook_is_default`), mark pure static Markdown tables eligible for prefix/suffix chunk reuse (shifting `Grid.rows` on line inserts/deletes), and hoist `has_pic` scans out of `grid`'s per-cell loop.
+7. **Frame-budgeted spellcheck and off-thread large-file outline parsing (`Ladder`).** [page/page_extras.jl](../page/page_extras.jl) returns a shared `NO_MISSPELLINGS` vector for unchecked lines and caps uncached main-thread `NSSpellChecker` calls to `SPELL_FRAME_BUDGET = 4` lines per frame on live open windows (scheduling immediate progressive follow-up frames while remaining synchronous in headless tests). [code/code_names.jl](../code/code_names.jl) and [agent/pane.jl](../agent/pane.jl) add `file_bounds_async` to parse ≥512-line Julia files off the UI thread on live multi-threaded windows.
+8. **Native Metal Skia backend (blocked upstream).** Inspecting the prebuilt `Skia_jll` `libskia.dylib` shows C++ `GrMtl*` internals are linked, but no C-API Metal entry points (`gr_direct_context_make_metal`, `gr_backendrendertarget_new_mtl`) are exported and no C++ headers are shipped; live windows therefore continue using the Stage 5 GPU-retained OpenGL Skia backend (`gr_direct_context_make_gl`) until `Skia_jll`/`Skia.jl` expose Metal C-API bindings.
+
+### Stage 6 measured results
+
+Warm medians from `KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl` (uncontended, 25 samples, 1200 × 800 hidden window):
+
+| Workload | Stage 5 (5.1 – 5.5) | Stage 6 | Allocated bytes (Stage 5 → Stage 6) |
+|---|---:|---:|---:|
+| `text.md` layout | 0.006 ms | 0.006 ms | 2,176 → 2,192 |
+| `text.md` idle | 1.025 ms | 0.698 ms | 767,408 → 691,952 |
+| `text.md` scroll | 3.309 ms | 3.169 ms | 1,215,600 → 1,232,256 |
+| `text.md` typing pair | 6.936 ms | 6.687 ms | 2,807,104 → 2,585,376 |
+| `text.md` palette | 1.264 ms | 1.224 ms | 973,136 → 961,024 |
+| `code.jl` layout | 0.005 ms | 0.005 ms | 1,616 → 1,632 |
+| `code.jl` idle | 0.930 ms | 0.858 ms | 910,944 → 898,784 |
+| `code.jl` scroll | 4.211 ms | 4.049 ms | 2,194,960 → 1,898,528 |
+| `code.jl` typing pair | 8.415 ms | 9.136 ms | 5,060,064 → 4,489,184 |
+| `code.jl` palette | 1.267 ms | 1.327 ms | 1,118,416 → 1,115,632 |
+| `1.md` (40 tabs) layout | 0.007 ms | 0.008 ms | 2,672 → 2,688 |
+| `1.md` (40 tabs) idle | 1.623 ms | 1.310 ms | 1,052,592 → 1,023,248 |
+| `1.md` (40 tabs) scroll | 1.479 ms | 1.305 ms | 1,052,592 → 1,023,248 |
+| `1.md` (40 tabs) typing pair | 4.113 ms | 4.260 ms | 2,298,528 → 2,239,136 |
+| `1.md` (40 tabs) palette | 1.814 ms | 1.869 ms | 1,273,152 → 1,247,712 |
+
 ### 5.6 Persistent text storage (deferred)
 
 Keep `Vector{String}` as the baseline until the priorities above are addressed or measurements isolate array/line-copy cost on 500k+ line files or multi-megabyte single lines. Today's chunked undo, `change_since`, incremental `classify`, and `FileLayout` already keep edits on 1k–50k line files fast. When evaluated later, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat shared undo chunks without regressing ordinary typing or small-file memory.

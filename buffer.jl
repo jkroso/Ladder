@@ -106,6 +106,8 @@ Base.@kwdef mutable struct PageCache
   owner::UInt = UInt(0)
   gen::Int = -1
   notes_ver::Int = -1
+  notes_len::Int = 0
+  notes_lines::Vector{Int} = Int[]
   notes::Dict{String,Int} = Dict{String,Int}()
   notes_stamp::Int = 0
   inline_ver::Int = -1
@@ -133,6 +135,8 @@ function reset_page_cache!(c::PageCache, owner::UInt, gen::Int)
   c.owner = owner
   c.gen = gen
   c.notes_ver = -1
+  c.notes_len = 0
+  empty!(c.notes_lines)
   c.inline_ver = -1
   empty!(c.spelling)
   empty!(c.plain_flows)

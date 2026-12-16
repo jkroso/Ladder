@@ -174,4 +174,40 @@ end
   end
 end
 
+@testset "PageLayout reuses static Markdown Grid chunks across edits and inserts" begin
+  tabdoc = joinpath(dir, "tables.md")
+  write(tabdoc, join(["## Table $i\n\n| Name | Value |\n|---|---|\n| Row $i | $(i * 10) |\n" for i in 1:80], "\n"))
+  e3 = K.build_editor(tabdoc)
+  w3 = Window(e3, size=(1000px, 700px))
+  d3 = drive(w3, latest=true)
+  try
+    d3.frames(3)
+    @test e3.layout isa K.PageLayout
+    pl0 = e3.layout::K.PageLayout
+    @test pl0.all_static
+    @test sum(c -> c.grids, pl0.chunks) == 80
+    # Typing on line 1 reuses all suffix table chunks by identity
+    K.focus(e3)
+    e3.buf.caret = e3.buf.anchor = (1, 0)
+    d3.frames(1)
+    pl1 = e3.layout::K.PageLayout
+    ontype(e3, Typed('x', w3))
+    d3.frames(1)
+    pl2 = e3.layout::K.PageLayout
+    @test all(k -> pl2.chunks[k] === pl1.chunks[k], 2:length(pl1.chunks))
+    # Inserting lines shifts suffix Grid.rows accurately and matches a fresh layout
+    K.edit!(e3.buf, (1, 0), (1, 0), "Intro line 1\nIntro line 2\n")
+    d3.frames(1)
+    last_grid = e3.layout[findlast(it -> it.content isa K.Grid, e3.layout)]
+    @test last_grid.content.rows[1] == last_grid.first
+    got = [(it.first, it.last, it.top, it.tall, it.content isa K.Grid ? copy(it.content.rows) : nothing) for it in e3.layout]
+    empty!(e3.flows)
+    d3.frames(1)
+    ref = [(it.first, it.last, it.top, it.tall, it.content isa K.Grid ? copy(it.content.rows) : nothing) for it in e3.layout]
+    @test length(got) == length(ref) && all(k -> got[k][1] == ref[k][1] && got[k][2] == ref[k][2] && got[k][4] == ref[k][4] && got[k][5] == ref[k][5] && abs(K.num(got[k][3]) - K.num(ref[k][3])) < 1e-6, eachindex(got))
+  finally
+    close(w3)
+  end
+end
+
 close(w)

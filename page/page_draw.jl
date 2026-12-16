@@ -216,11 +216,13 @@ static_block_items(items::Vector{Item}) = begin
   true
 end
 
+const CODE_BUCKET = 4
+
 same_block_items(a::Vector{Item}, b::Vector{Item}) = begin
   length(a) == length(b) || return false
   for k in eachindex(a)
     ak, bk = @inbounds(a[k]), @inbounds(b[k])
-    ak.first == bk.first && ak.last == bk.last && ak.top == bk.top && ak.tall == bk.tall && ak.content === bk.content || return false
+    ak.first == bk.first && ak.last == bk.last && ak.tall == bk.tall && ak.content === bk.content || return false
   end
   true
 end
@@ -242,11 +244,16 @@ make_block(T, first::Int, last::Int, items::Vector{Item}) = begin
   T(first=first, last=last, items=items)
 end
 
-reuse_block(d, T, group::Vector{Item}, prev_parts) = begin
+reuse_block(d, T, group::Vector{Item}, prev_parts, same_ver::Bool) = begin
   first_i, last_i = group[1].first, group[end].last
-  if prev_parts !== nothing && (T === Paragraph || T === Heading || T === List || T === Quote || T === CodeBlock || T === Rule)
+  can_reuse = prev_parts !== nothing &&
+              (T === Paragraph || T === Heading || T === List || T === CodeBlock || T === Rule || (T === Quote && same_ver))
+  if can_reuse
     for x in prev_parts
       if typeof(x) === T && x.first == first_i && x.last == last_i && x.static && same_block_items(x.items, group)
+        @inbounds for k in eachindex(group)
+          x.items[k] = group[k]
+        end
         return own!(d, x)
       end
     end
@@ -272,50 +279,68 @@ blocks(d::Document, items) = begin
     end
     return old.parts
   end
-  prev_parts = (can_cache && old !== nothing && old.document === d && old.path == e.buf.path && old.version == e.buf.version) ? old.parts : nothing
-  parts = build_blocks(d, items, prev_parts)
+  # Allow reusing unchanged static blocks across edits too (not just same-version scrolls)
+  same_doc = can_cache && old !== nothing && old.document === d && old.path == e.buf.path &&
+             old.view == e.buf.view && !bytes_page(e.buf)
+  prev_parts = same_doc ? old.parts : nothing
+  same_ver = same_doc && old.version == e.buf.version
+  parts = build_blocks(d, items, prev_parts, same_ver)
   if can_cache
     pc.visible_blocks = (layout=WeakRef(e.layout), version=e.buf.version, shown=e.shown,
-                         document=d, parts=parts, path=e.buf.path)
+                         document=d, parts=parts, path=e.buf.path, view=e.buf.view)
   else
     pc.visible_blocks = nothing
   end
   parts
 end
 
-build_blocks(d, items, prev_parts=nothing) = begin
-  ks = kinds(editor(d).buf)
+build_blocks(d, items, prev_parts=nothing, same_ver::Bool=true) = begin
+  e = editor(d)
+  b = e.buf
+  ks = kinds(b)
+  bucket_code = b.view in (:code, :text) && !bytes_page(b)
   out, group = Any[], Item[]
   T = nothing
+  bucket = -1
   for it in items
     U = blocktype(it)
-    # A heading, a rule, a table and a live block each stand alone, and a ``` line that opens a block starts a new one
+    cur_bucket = (bucket_code && (U === CodeBlock || U === Paragraph)) ? ((it.first - 1) ÷ CODE_BUCKET) : -1
+    # A heading, a rule, a table and a live block each stand alone, and a ``` line that opens a block starts a new one.
+    # Source/text files split visible CodeBlocks into fixed line-aligned buckets so typing or scrolling only rebuilds affected lines.
     alone = U === Heading || U === Rule || U === LiveBlock || U === SheetBlock || it.content isa Grid ||
-            (U === CodeBlock && ks[it.first].kind == Kind.fence && ks[it.first].level == 0)
+            (U === CodeBlock && ks[it.first].kind == Kind.fence && ks[it.first].level == 0) ||
+            (cur_bucket != bucket)
     if (U !== T || alone) && !isempty(group)
-      T === nothing ? append!(out, group) : push!(out, reuse_block(d, T, group, prev_parts))
+      T === nothing ? append!(out, group) : push!(out, reuse_block(d, T, group, prev_parts, same_ver))
       empty!(group)
     end
     T = U
+    bucket = cur_bucket
     push!(group, it)
   end
   if !isempty(group)
-    T === nothing ? append!(out, group) : push!(out, reuse_block(d, T, group, prev_parts))
+    T === nothing ? append!(out, group) : push!(out, reuse_block(d, T, group, prev_parts, same_ver))
   end
   out
 end
 
-# layout! detaches the previous children. Always describe the document to
-# attach them again, even when each block reuses its own geometry.
-inputs(::Document) = nothing
+# layout! detaches the previous children via unlist!(d). When Editor skips
+# describe/layout on a stationary/blink frame, children stay attached and
+# Document can reuse its geometry directly.
+inputs(d::Document) = begin
+  getfield(d, :firstchild) === nothing && return nothing
+  e = editor(d)
+  reusable_text(e) || return nothing
+  (objectid(e.layout), e.buf.version, e.shown, e.width, e.spill, e.reach)
+end
 
-# Static text blocks have immutable flow contents and reuse geometry even on rich Markdown pages.
+# Static text blocks have immutable flow contents and reuse geometry even on rich Markdown pages and across edits.
 inputs(b::Union{Paragraph,Heading,List,Quote,CodeBlock,Rule}) = begin
   b.static || return nothing
   e = editor(b)
   gone_now(e) === nothing || return nothing
   code = b isa CodeBlock ? (wide_code_at(e, b.first), alone_lines(e) !== nothing) : nothing
-  (b.seq, e.buf.version, e.width, e.theme, e.look, code, colours.bg, colours.ink,
+  (b.seq, e.width, e.theme, e.look, code, colours.bg, colours.ink,
    colours.line, colours.block, colours.accent, colours.chip, colours.chip_line, colours.marker)
 end
 
@@ -482,6 +507,15 @@ page_bottom(e) = numbered(e.buf) ? max(PAGE_BOTTOM, e.scroll.viewport - CODE_END
 
 "The room under the page that `page_view` gives for `o`, or nothing for a page's own room"
 page_bottom(e, @nospecialize(o)) = nothing
+
+inputs(p::Page) = begin
+  e = editor(p)
+  (reusable_text(e) && !nofile(e) && page_object(e) === nothing &&
+   !html_shown(e) && !term_shown(e) && !chat_shown(e) && !bytes_page(e.buf) &&
+   !has_comments(e) && e.guide == 0 && page_foot(e) === nothing) || return nothing
+  (wraps(e), numbered(e.buf), page_top(e), page_x(e), right_room(e), page_bottom(e),
+   gutter(e), sideways(e), outline_shows(e), e.width, window_size(e))
+end
 
 describe(p::Page) = begin
   e = editor(p)

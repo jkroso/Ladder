@@ -72,7 +72,7 @@ code_need(e, s::Int, t::Int) = begin
 end
 
 "Forget the blocks of code that the last layout of the page of `e` found to be wider than its text: a new layout starts"
-no_wide_code!(e) = (s = get(e.nodes, WideCode, nothing); s === nothing || empty!(s.spans); nothing)
+no_wide_code!(e) = (s = get(e.states, WideCode, nothing); s === nothing || empty!(s.spans); nothing)
 
 """
 The layout of the page of `e` has come to line `i`, the first line of a block
@@ -94,7 +94,7 @@ widen_code!(e, i::Int, room::px) = begin
 end
 
 wide_code_at(e, i::Int) = begin
-  s = get(e.nodes, WideCode, nothing)
+  s = get(e.states, WideCode, nothing)
   (s === nothing || s.busy || isempty(s.spans)) && return nothing
   b = e.buf
   s.path == b.path || return nothing

@@ -33,7 +33,7 @@ export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top,
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
        GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, PlainCache, Rect, TranscriptButton,
        FileCheck, DesignSheet, FolderPage, SourceChooser, SearchView, SearchChoice, ChoiceMenu, ChoiceRow,
-       editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, BUTTONS, CATALOGUE, AgentKind, WebFolder, WebPage,
+       editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, STD_BAR_PARTS, BUTTONS, CATALOGUE, AgentKind, WebFolder, WebPage,
        PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
        Ties, ties, host!, shown_span, span!, WindowParts, window_parts, WindowModules, window_modules, BarSpace, bar_space,
        NextFrame, next_frame, one_more_frame!, ShownTheme, theme_shown,
@@ -179,8 +179,9 @@ struct PageChunk
   lines::Int            # number of source lines covered by this chunk
   items::Vector{Item}   # Items with local first/last (1..lines) and local top (0px..height)
   height::px            # total height of this chunk
-  static::Bool          # true iff every item is a plain static single-line Flow (no live/table/node/raw/html/comment)
+  static::Bool          # true iff every item is a plain static Flow or static pure Markdown Grid
   has_code::Bool        # true iff any line in this chunk has Kind.code (depends on string_opens)
+  grids::Int            # number of Markdown Grid items in this chunk
 end
 
 "Chunked Markdown layout exposing `AbstractVector{Item}` with O(log chunks) lookup and O(edited chunks) incremental updates."
@@ -750,7 +751,7 @@ window/page_behind.jl.
 end
 
 "The editor of the window that `e` is a page behind of, or nothing for a window's own editor"
-behind_of(e::Editor) = (b = get(e.nodes, Behind, nothing); b === nothing ? nothing : b.of)
+behind_of(e::Editor) = (b = get(e.states, Behind, nothing); b === nothing ? nothing : b.of)
 
 "The editor of the page that shows the part of a page that `e` edits, or nothing when `e` is the window's own"
 hosted(e) = ties(e).host
@@ -1080,6 +1081,7 @@ const AT_QUIT = SyncDict{Symbol,Any}()
 
 "More buttons for the right end of the top bar, for the page that shows: `f(e)` gives the nodes, or `()`"
 const BAR_PARTS = SyncDict{Symbol,Any}()
+const STD_BAR_PARTS = Ref(0)
 
 """
 What a button of the top bar does, when code from the startup page made it

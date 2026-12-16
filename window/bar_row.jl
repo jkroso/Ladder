@@ -26,6 +26,7 @@
 @use "../term/terminal_view" term_shown
 @use "./tabs" files_listed menu_w side_button side_least own_side_menu
 @use "./title_path" bar_name title_edited
+@use "../files/remote_page" in_browser
 
 export BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, said_face, said_part
 
@@ -77,7 +78,7 @@ inputs(t::TopBar) = begin
   (agent_shows(e) || bar_inks(e) != (nothing, nothing, nothing) || slideshow(e) !== nothing || as_app(e) ||
    sliding(e) || right_sliding(e) || clearing(e) || bar_sliding(e) ||
    filled(e) || lowered(e) !== nothing || zooming(e) !== nothing ||
-   page_object(e) !== nothing || !isempty(BAR_PARTS) || own_side_menu(e) ||
+   page_object(e) !== nothing || length(BAR_PARTS) != STD_BAR_PARTS[] || in_browser(e.buf.path) || own_side_menu(e) ||
    !isempty(blog_part(e)) || !isempty(check_part(e)) || !isempty(agent_part(e)) ||
    !isempty(diff_part(e)) || !isempty(commit_part(e))) && return nothing
   wo = window_object(e)

@@ -146,7 +146,7 @@ zoom_view(e) = (s = state_of(e, FillState); s.zoom === nothing && (s.zoom = own!
 
 "Release cached zoomed PDF rasters and tracked Fillables when a window closes"
 close_fills!(e) = begin
-  s = get(e.nodes, FillState, nothing)
+  s = get(e.states, FillState, nothing)
   s === nothing && return nothing
   if s.zoom !== nothing && s.zoom.sharp.image != C_NULL
     Skia.sk_image_unref(s.zoom.sharp.image)

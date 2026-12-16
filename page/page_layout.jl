@@ -46,6 +46,7 @@ sheet_page(b::Buffer) = b.view == :file && lowercase(splitext(b.path)[2]) in (TA
 const PAGE_TOP_HOOK = HookCache(Tuple{Any,Any})
 const PAGE_MARGIN_HOOK = HookCache(Tuple{Any,Any})
 const PAGE_FILLS_HOOK = HookCache(Tuple{Any,Any})
+const TABLE_VIEW_HOOK = HookCache(Tuple{Any,Any,Any,Any,Any})
 
 "How far under the top bar the page starts. A CSV file's table and a JSON file's tree start nearer than the text of a page does, and a kind of folder can say how near its own page starts."
 page_top(e) = begin
@@ -235,9 +236,44 @@ static_flow(f::Flow) = begin
   true
 end
 
+static_grid(g::Grid, b::Buffer, from::Int, to::Int, runs::Vector{Tuple{Int,Int}},
+            caret_line::Int, anchor_line::Int, pv) = begin
+  isspread(g) && return false
+  (from <= caret_line <= to || from <= anchor_line <= to) && return false
+  pv !== nothing && from <= pv.line <= to && return false
+  @inbounds for L in from:to
+    runs[L][1] == 0 || return false
+    t = b.lines[L]
+    (occursin("![", t) || occursin(INLINE, t) || occursin("%%", t)) && return false
+  end
+  for row in g.flows
+    for f in row
+      static_flow(f) || return false
+    end
+  end
+  true
+end
+
+shift_grid_chunk(c::PageChunk, delta::Int) = begin
+  (delta == 0 || c.grids == 0) && return c
+  items = Vector{Item}(undef, length(c.items))
+  @inbounds for j in eachindex(c.items)
+    it = c.items[j]
+    if it.content isa Grid
+      g = it.content::Grid
+      g2 = Grid(g.rows .+ delta, g.widths, g.heights, g.cells, g.flows, g.head, g.left, g.values, g.col_x, g.row_y)
+      items[j] = Item(it.first, it.last, it.top, it.tall, g2)
+    else
+      items[j] = it
+    end
+  end
+  PageChunk(c.count, c.lines, items, c.height, c.static, c.has_code, c.grids)
+end
+
 "Slice globally-positioned `items` covering `first_line..last_line` into local-coordinate `PageChunk`s."
 append_page_chunks!(out::Vector{PageChunk}, items::Vector{Item}, kept::Vector{Union{Nothing,PlainLine}},
-                    ks::Vector{Line}, runs::Vector{Tuple{Int,Int}}) = begin
+                    ks::Vector{Line}, runs::Vector{Tuple{Int,Int}}, b::Buffer, caret_line::Int,
+                    anchor_line::Int, pv, no_table_obj::Bool) = begin
   isempty(items) && return out
   m = length(items)
   idx = 1
@@ -247,13 +283,17 @@ append_page_chunks!(out::Vector{PageChunk}, items::Vector{Item}, kept::Vector{Un
     c_top = @inbounds items[idx].top
     c_static = true
     c_has_code = false
+    c_grids = 0
     c_last = c_first
     c_end_y = c_top
     while idx <= m
       it = @inbounds items[idx]
       c_last = it.last
       c_end_y = it.top + it.tall
-      if c_static
+      if it.content isa Grid
+        c_grids += 1
+        c_static && (c_static = no_table_obj && static_grid(it.content::Grid, b, it.first, it.last, runs, caret_line, anchor_line, pv))
+      elseif c_static
         if it.first != it.last || !(it.content isa Flow) || @inbounds(runs[it.first][1]) != 0
           c_static = false
         else
@@ -276,7 +316,7 @@ append_page_chunks!(out::Vector{PageChunk}, items::Vector{Item}, kept::Vector{Un
       local_items[j] = Item(it.first - l_off, it.last - l_off, l_top, it.tall, it.content)
       l_top += it.tall
     end
-    push!(out, PageChunk(cnt, c_last - c_first + 1, local_items, l_top, c_static, c_has_code))
+    push!(out, PageChunk(cnt, c_last - c_first + 1, local_items, l_top, c_static, c_has_code, c_grids))
   end
   out
 end
@@ -433,6 +473,13 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   s_start = 1
   chunk_delta = 0
   loop_end::Int = n
+  no_table_obj = if can_chunk
+    o = text_object(e)
+    o === nothing || hook_is_default(TABLE_VIEW_HOOK, table_view, typeof(e), typeof(o.parent), typeof(o), Int, Int)
+  else
+    false
+  end
+  chunk_pv = can_chunk ? scrub_preview(e) : nothing
   if can_chunk && kept !== nothing && runs !== nothing
     chunk_skey = page_style_key(e, b, room)
     prev_pl = pc.chunk_layout
@@ -481,9 +528,19 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         if head + tail > min(n, old_n)
           tail = max(0, min(n, old_n) - head)
         end
+        grid_chunk_safe(c::PageChunk, old_first::Int, old_last::Int, new_first::Int, new_last::Int) = begin
+          c.grids == 0 && return true
+          no_table_obj || return false
+          (old_first <= prev_pl.caret_line <= old_last || old_first <= prev_pl.anchor_line <= old_last) && return false
+          (new_first <= b.caret[1] <= new_last || new_first <= b.anchor[1] <= new_last) && return false
+          chunk_pv !== nothing && new_first <= chunk_pv.line <= new_last && return false
+          true
+        end
         while p_cnt < nc_prev
           c = @inbounds prev_pl.chunks[p_cnt + 1]
-          (c.static && @inbounds(prev_pl.line_ends[p_cnt + 1]) <= head) || break
+          c_first = p_cnt == 0 ? 1 : @inbounds(prev_pl.line_ends[p_cnt]) + 1
+          c_last = @inbounds(prev_pl.line_ends[p_cnt + 1])
+          (c.static && c_last <= head && grid_chunk_safe(c, c_first, c_last, c_first, c_last)) || break
           p_cnt += 1
         end
         prefix_end = p_cnt == 0 ? 0 : @inbounds(prev_pl.line_ends[p_cnt])
@@ -491,7 +548,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         while s_idx > p_cnt
           c = @inbounds prev_pl.chunks[s_idx]
           old_first = s_idx == 1 ? 1 : @inbounds(prev_pl.line_ends[s_idx - 1]) + 1
-          (c.static && old_first > old_n - tail && old_first > prefix_end) || break
+          old_last = @inbounds(prev_pl.line_ends[s_idx])
+          (c.static && old_first > old_n - tail && old_first > prefix_end &&
+           grid_chunk_safe(c, old_first, old_last, old_first + chunk_delta, old_last + chunk_delta)) || break
           if c.has_code
             opens === nothing && (opens = string_opens(b))
             (prev_pl.opens !== nothing && @inbounds(opens[old_first + chunk_delta]) == @inbounds(prev_pl.opens[old_first])) || break
@@ -501,6 +560,11 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         s_start = s_idx + 1
         i = prefix_end + 1
         top = p_cnt == 0 ? 0px : @inbounds(prev_pl.bottoms[p_cnt])
+        if p_cnt > 0
+          @inbounds for k in 1:p_cnt
+            grids += prev_pl.chunks[k].grids
+          end
+        end
         loop_end = if s_start <= nc_prev
           old_sf = s_start == 1 ? 1 : @inbounds(prev_pl.line_ends[s_start - 1]) + 1
           old_sf + chunk_delta - 1
@@ -685,7 +749,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     # A kind of folder can show a table its own way, unless the caret is in the table: see `table_view`. A page
     # that you can't change has a caret on its first line, which doesn't count.
     divider = j > i && isdivider(b.lines[i+1])
-    if divider && (caretless(b) || block_selection(b) !== nothing || !(i <= b.caret[1] <= j))
+    if divider && !no_table_obj && (caretless(b) || block_selection(b) !== nothing || !(i <= b.caret[1] <= j))
       content = table_item(e, i, j)
       if content !== nothing
         push!(items, Item(i, j, top, content.tall, content))
@@ -746,9 +810,15 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     if chunk_prev !== nothing && p_cnt > 0
       append!(out_chunks, view(chunk_prev.chunks, 1:p_cnt))
     end
-    append_page_chunks!(out_chunks, items, kept, ks, runs)
+    append_page_chunks!(out_chunks, items, kept, ks, runs, b, b.caret[1], b.anchor[1], chunk_pv, no_table_obj)
     if chunk_prev !== nothing && s_start <= nc_prev
-      append!(out_chunks, view(chunk_prev.chunks, s_start:nc_prev))
+      if chunk_delta == 0
+        append!(out_chunks, view(chunk_prev.chunks, s_start:nc_prev))
+      else
+        for k in s_start:nc_prev
+          push!(out_chunks, shift_grid_chunk(@inbounds(chunk_prev.chunks[k]), chunk_delta))
+        end
+      end
     end
     if opens === nothing && any(c -> c.has_code, out_chunks)
       opens = string_opens(b)

@@ -321,14 +321,14 @@ const SCRUB_LIGHT_BLOCKS = Set{String}([
 end
 
 "True while the mouse holds a number of the page of `e`"
-scrubbing(e) = (st = get(e.nodes, Scrubbing, nothing); st !== nothing && st.held !== nothing)
+scrubbing(e) = (st = get(e.states, Scrubbing, nothing); st !== nothing && st.held !== nothing)
 
 "True while an active scrub drag is deferring downstream side effects"
-scrub_deferring(e) = (st = get(e.nodes, Scrubbing, nothing); st !== nothing && st.held !== nothing && st.pending !== nothing)
+scrub_deferring(e) = (st = get(e.states, Scrubbing, nothing); st !== nothing && st.held !== nothing && st.pending !== nothing)
 
 "Pending deferred scrub preview `(line, lo, hi, text, display)` while dragging, or nothing"
 scrub_preview(e) = begin
-  st = get(e.nodes, Scrubbing, nothing)
+  st = get(e.states, Scrubbing, nothing)
   (st === nothing || st.held === nothing || st.pending === nothing) && return nothing
   h, p = st.held, st.pending
   (line=h.line, lo=h.lo, hi=h.hi, text=p.text, display=p.display)
@@ -378,7 +378,7 @@ end
 
 "True when the page of `e` has reactive/heavy blocks (CAD/web views, checks, charts, filters, results, extensions, or multiple/large sheets) or previously exceeded `SCRUB_BUDGET`."
 scrub_heavy(e) = begin
-  st = get(e.nodes, Scrubbing, nothing)
+  st = get(e.states, Scrubbing, nothing)
   st !== nothing && get(st.slow, e.buf.path, 0.0) > SCRUB_BUDGET && return true
   b = e.buf
   ks = kinds(b)
@@ -444,7 +444,7 @@ end
 
 "Commit any pending deferred scrub preview into the buffer so downstream side effects update."
 scrub_flush!(e) = begin
-  st = get(e.nodes, Scrubbing, nothing)
+  st = get(e.states, Scrubbing, nothing)
   (st === nothing || st.pending === nothing) && return false
   p = st.pending
   st.pending = nothing
@@ -477,7 +477,7 @@ end
 
 "What happens in each frame to a number that the mouse holds: deferred previews flush after a brief pause or when the mouse lets go. A press that never moved was a click, and puts the caret there."
 scrub_tick!(e) = begin
-  st = get(e.nodes, Scrubbing, nothing)
+  st = get(e.states, Scrubbing, nothing)
   (st === nothing || st.held === nothing) && return e
   if held(e, Keys.mouse_left)
     if st.pending !== nothing
@@ -507,7 +507,7 @@ end
 
 "Measure a scrub-triggered downstream frame and switch to deferred preview mode automatically if it exceeds `SCRUB_BUDGET`."
 scrub_measure!(e) = begin
-  st = get(e.nodes, Scrubbing, nothing)
+  st = get(e.states, Scrubbing, nothing)
   (st === nothing || st.measuring == 0.0) && return nothing
   dt = time() - st.measuring
   st.measuring = 0.0
@@ -523,11 +523,15 @@ scrub_measure!(e) = begin
 end
 
 "The code of each sum in a line of text of the page, in the order of the page"
+const EMPTY_INLINE_CODES = String[]
+
 inline_codes(e, b::Buffer) = begin
+  il = inline_lines(e, b)
+  isempty(il) && return EMPTY_INLINE_CODES
   slot = (:inline_codes, b.path)
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == b.version && return hit[2]::Vector{String}
-  val = String[m[1] for i in inline_lines(e, b) for m in eachmatch(r"!`([^`]+)`", b.lines[i])]
+  val = String[m[1] for i in il for m in eachmatch(r"!`([^`]+)`", b.lines[i])]
   e.flows[slot] = (b.version, val)
   val
 end

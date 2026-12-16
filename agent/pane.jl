@@ -23,6 +23,7 @@
 @use "../files/webpage_view" exports...
 @use "../folders/git_page" exports...
 @use "../code/run_code" exports...
+@use "../code/code_names" file_bounds_async
 @use "../code/code_nav" exports...
 @use "./kinds" exports...
 @use "./session" exports...
@@ -868,6 +869,13 @@ page_outline(e, b::Buffer) = begin
           return kept[3]::Vector{Entry}
         end
       end
+    end
+  end
+  if b.view == :code
+    bounds, ready = file_bounds_async(e, b)
+    if !ready
+      redraw_in!(e, 1/60)
+      return kept !== nothing && kept[1] === b ? kept[3]::Vector{Entry} : Entry[]
     end
   end
   found = b.view == :markdown ? outline(b) :

@@ -293,7 +293,7 @@ bring_back!(e, path) = begin
   end
   RUNNING_WINDOW[] === h && (RUNNING_WINDOW[] = e)
   # Lines that changed behind still have the bar beside them that says so, from now
-  fresh = get(h.nodes, FreshLines, nothing)
+  fresh = get(h.states, FreshLines, nothing)
   if fresh !== nothing && fresh.path == path && !isempty(fresh.runs)
     s = state_of(e, FreshLines)
     s.at, s.path, s.runs = time(), path, fresh.runs

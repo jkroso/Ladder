@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use GLFW
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput paint_key
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput popups paint_key
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../blocks/sheet" shown
 @use "../blocks/spreadsheet" moved
@@ -77,7 +77,7 @@
 @use "../page/marked_things" point_tick!
 @use "./app_updates" update_tick!
 
-export WELCOME, closes_to, current_folder, describe_window, leave_page!, window_body, window_over,
+export WELCOME, STD_FRAME_TICKS, closes_to, current_folder, describe_window, leave_page!, window_body, window_over,
        window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks
 
 # --- the app -------------------------------------------------------------------------
@@ -648,6 +648,56 @@ shows no file and no tab is open.
 close_file_or_window!(e, w) = (nofile(e) && isempty(tabs(e)) && !new_tab(e)) ? (closes!(e, w) && close(w)) : close_file!(e)
 
 # --- the whole window ---------------------------------------------------------------------
+
+"Number of built-in FRAME_TICKS registered at startup; extra hooks bypass the stationary Editor fast path."
+const STD_FRAME_TICKS = Ref(0)
+
+inputs(e::Editor) = begin
+  get(e.nodes, :closed, false) && return nothing
+  behind_of(e) === nothing || return nothing
+  win = window_of(e)
+  (win === nothing || win.animating || !isempty(popups(win))) && return nothing
+  (e.popup != :none || sliding(e) || right_sliding(e) || clearing(e) || gliding(e) ||
+   palette_moving(e) || bar_sliding(e) || hides_bar(e)) && return nothing
+  (filled(e) || agent_shows(e) || as_app(e) || slideshow(e) !== nothing ||
+   lowered(e) !== nothing || zooming(e) !== nothing || nofile(e)) && return nothing
+  b = e.buf
+  isempty(b.others) || return nothing
+  reusable_text(e) || return nothing
+  page_object(e) === nothing || return nothing
+  (length(FRAME_TICKS) == STD_FRAME_TICKS[] && isempty(inbox[]) && isempty(FOLDER_PAGES_DUE) &&
+   isempty(WEB_PAGES_DUE) && isempty(EACH_FRAME) && isempty(TOASTS) && isempty(fresh(e)) &&
+   isempty(GIT_RUNS) && isempty(state_of(e, CodeRuns).list) && isempty(terminals(e)) &&
+   isempty(chats(e)) && length(BAR_PARTS) == STD_BAR_PARTS[] && !in_browser(b.path)) || return nothing
+  (state_of(e, FindState).open || state_of(e, PageGlide).line != 0 || scrub_deferring(e) ||
+   look_waits(e) || STARTUP_LOADING[] || e.reveal || e.applied != look_key(e) ||
+   state_of(e, NamesState).async_key !== nothing) && return nothing
+  asked = next_frame(e)
+  (asked.hold !== nothing || asked.soon) && return nothing
+  picker = made_picker(e)
+  picker isa CodePicker && picker.asked !== nothing && return nothing
+  Base.tls_world_age() < Base.get_world_counter() && return nothing
+  if !isempty(b.path)
+    s = stat(b.path)
+    (!isfile(s) || s.mtime != get(READ, b.path, 0.0)) && return nothing
+  end
+  # Keep the caret blink timer paced accurately when describe(e) is skipped
+  f = win.focus
+  win.wake = f isa Editor && caret_blinks(f, e, win) ? 0.51 - mod(time() - f.blink, 0.5) : 0.0
+  tscroll = get(e.nodes, :tabs_scroll, nothing)
+  opane = get(e.nodes, :outline_pane, nothing)
+  (objectid(b), b.path, b.view, b.version, b.saved, b.caret, b.anchor, b.reading, b.plain, b.fixed,
+   block_selection(b), picked(b), objectid(e.layout),
+   e.scroll.offset, e.scroll.viewport, sideways(e), e.width, e.widest, e.zoom,
+   e.font, e.weight, e.theme, e.look, e.applied, e.panel, e.side, e.right,
+   e.hidden, e.full_screen, e.hide_bar, e.plain, e.spelling, SPELL_EPOCH[],
+   e.wrap, e.numbers, e.shade, e.guide, e.code_font, e.code_weight, e.code_scale, e.indent,
+   e.folder, objectid(e.listed), length(e.listed), length(tabs(e)), state_of(e, TabsState).files,
+   length(e.back), length(e.ahead),
+   e.files_scroll.offset, tscroll === nothing ? (0px, 0px) : (tscroll.offset, tscroll.viewport),
+   opane === nothing ? (0px, 0px) : (opane.scroll.offset, opane.scroll.viewport),
+   window_size(e), win.mouse, win.keys, win.focus === e, window_front(win))
+end
 
 describe(e::Editor) = begin
   get(e.nodes, :closed, false) && return Box()

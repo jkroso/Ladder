@@ -939,6 +939,15 @@ grid(e, from::Int, to::Int, room=e.width; nth::Int=0) = begin
   open = caret === nothing ? nothing : raw_part(b, caret[1])
   # True when a picture in a cell didn't show, as one that's on its way from the web doesn't. The table isn't kept then.
   short = Ref(false)
+  has_inline = false
+  has_pic = false
+  has_note = false
+  @inbounds for k in from:to
+    t = b.lines[k]
+    has_inline || (has_inline = occursin(INLINE, t))
+    has_pic || (has_pic = occursin("![", t))
+    has_note || (has_note = occursin("[^", t))
+  end
   build() = begin
     base = Face(body(e), size=body(e).size * 0.94)
     lh = base.size * 1.5
@@ -952,7 +961,7 @@ grid(e, from::Int, to::Int, room=e.width; nth::Int=0) = begin
       active = caret !== nothing && caret[1] == i && within(cell, caret[2])
       ps = cellpieces(e, i, b.lines[i], cell.lo, active ? max(cell.hi, caret[2]) : cell.hi,
                       r == 1 ? emboldened(base) : base, false; open=active ? open : nothing, most)
-      occursin("![", b.lines[i]) && !shows_pictures(ps, pictures_in(b.lines[i], cell.lo, cell.hi)) && (short[] = true)
+      has_pic && occursin("![", b.lines[i]) && !shows_pictures(ps, pictures_in(b.lines[i], cell.lo, cell.hi)) && (short[] = true)
       ps
     end
     parts = [[cell_made(r, c) for c in 1:ncols] for r in eachindex(rows)]
@@ -965,9 +974,11 @@ grid(e, from::Int, to::Int, room=e.width; nth::Int=0) = begin
     across = clamp(sum(natural) + lines, e.width, max(room, e.width))
     widths = share_widths(natural, least, across - lines)
     # A picture that's wider than its column is made again, as wide as the column
-    for r in eachindex(rows), c in 1:ncols
-      any(p -> p.node !== nothing && p.node.w > widths[c] - 2CELL_X, parts[r][c]) &&
-        occursin("![", b.lines[rows[r]]) && (parts[r][c] = cell_made(r, c, widths[c] - 2CELL_X))
+    if has_pic
+      for r in eachindex(rows), c in 1:ncols
+        any(p -> p.node !== nothing && p.node.w > widths[c] - 2CELL_X, parts[r][c]) &&
+          occursin("![", b.lines[rows[r]]) && (parts[r][c] = cell_made(r, c, widths[c] - 2CELL_X))
+      end
     end
     sides = aligns(b.lines[from+1])
     flows = [[align(wrap(row[c], widths[c] - CELL_X; lh, size=base.size, left=CELL_X), widths[c] - 2CELL_X, get(sides, c, :left))
@@ -976,15 +987,6 @@ grid(e, from::Int, to::Int, room=e.width; nth::Int=0) = begin
     g = Grid(rows, widths, heights, cells, flows)
     # Its left edge is as far left of the text's as its right edge is right of the text's
     across > e.width ? Grid(g.rows, g.widths, g.heights, g.cells, g.flows, g.head, (e.width - across) / 2, g.values) : g
-  end
-  has_inline = false
-  has_pic = false
-  has_note = false
-  @inbounds for k in from:to
-    t = b.lines[k]
-    has_inline || (has_inline = occursin(INLINE, t))
-    has_pic || (has_pic = occursin("![", t))
-    has_note || (has_note = occursin("[^", t))
   end
   pv = scrub_preview(e)
   pv !== nothing && from <= pv.line <= to && return build()
