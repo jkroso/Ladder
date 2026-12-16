@@ -2,7 +2,7 @@
 # No window opens. Run with `julia -O0 --project=. test/trace_test.jl`.
 
 @use Test: @test, @testset, @test_throws
-@use "../cad/trace" Part Shot Quat orient frame angles turned lamp_turn more! advance! ready! aim! picture settle! pixels save close! camera kelvin material_finish
+@use "../cad/trace" Part Shot Quat NO_ZOOM orient frame angles turned lamp_turn more! advance! ready! aim! picture settle! pixels save close! camera kelvin material_finish
 @use "../cad/metal" card program
 @use "github.com/jkroso/UI.jl/Interface/Semantic/GLTF" Model Material Paint model
 @use LinearAlgebra: dot
@@ -82,6 +82,29 @@ at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff)
         @test abs(dot(q, cam.up) / dot(cam.up, cam.up) / deep) <= 1
       end
     end
+  end
+
+  @testset "a zoomed camera sees a part of the picture that fits all" begin
+    # Where a point is in a picture: -1 at its left and bottom edges, and 1 at its right and top edges
+    spot(cam, p) = (q = p - cam.eye; d = q / dot(q, cam.ahead) - cam.forward; (dot(d, cam.right) / dot(cam.right, cam.right), dot(d, cam.up) / dot(cam.up, cam.up)))
+    whole = camera(red, -35.0, 22.0, w / h)
+    @test whole.forward == whole.ahead
+    for zoom in ((2.0, 0.0, 0.0), (4.0, 0.5, -0.25), (20.0, -0.9, 0.9)), p in ([0.05, -0.05, 0.1], [-0.05, 0.05, 0.0], [0.0, 0.0, 0.05])
+      cam = camera(red, -35.0, 22.0, w / h; zoom)
+      # The camera stands where it did, and the place of each point is as far from the middle as the zoom says
+      @test cam.eye == whole.eye && cam.ahead == whole.ahead
+      x, y = spot(whole, p)
+      @test all(spot(cam, p) .≈ ((x - zoom[2]) * zoom[1], (y - zoom[3]) * zoom[1]))
+    end
+    # Zoomed four times into the middle, the picture is all block. Zoomed into its top right corner, that corner is clear.
+    s = Shot(red; size=(w, h), zoom=(4.0, 0.0, 0.0))
+    more!(s, 16)
+    px = pixels(s)
+    @test all(c -> at(px, w, c...)[4] == 255, ((3, 3), (w - 2, 3), (3, h - 2), (w - 2, h - 2)))
+    aim!(s, (-35.0, 22.0); zoom=(4.0, 0.75, 0.75))
+    more!(s, 16)
+    @test at(pixels(s), w, w - 2, 3)[4] == 0
+    close!(s)
   end
 
   @testset "quaternion trackball avoids gimbal lock" begin

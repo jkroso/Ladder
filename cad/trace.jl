@@ -599,6 +599,17 @@ reach(p::Part) = max(1e-6, norm(p.hi - p.lo) / 2)
 
 const Quat = NTuple{4,Float64}
 
+"""
+How much bigger a picture shows the part than the picture that fits all of
+it, and where the middle of that picture is in the one that fits: across and
+up, as shares of half its width and of half its height. It's a longer lens,
+so the camera stays where it is and sees no less of the part's depth.
+"""
+const Zoom = NTuple{3,Float64}
+
+"The picture that fits all of the part"
+const NO_ZOOM = (1.0, 0.0, 0.0)
+
 "Normalise a unit quaternion `q` with a canonical sign so `q` and `-q` compare equal"
 qnorm((w, x, y, z)::Quat)::Quat = begin
   n = sqrt(w * w + x * x + y * y + z * z)
@@ -677,10 +688,11 @@ const SLOPE = 18 / 70
 Where the camera stands to see all of a part from orientation `q` (or `turn`,
 `tilt`, and optional `roll` in degrees), with the part filling the share `fill`
 of a picture that's `aspect` times as wide as tall. It gives the eye and the
-three directions that the shader wants: ahead, half the picture's width, and
-half its height.
+three directions that the shader wants: to the picture's middle (`forward`),
+half the picture's width, and half its height. `ahead` is the way the camera
+faces. With a `zoom`, the picture is that part of the one that fits all.
 """
-camera(p::Part, q::Quat, aspect; fill=0.8) = begin
+camera(p::Part, q::Quat, aspect; fill=0.8, zoom::Zoom=NO_ZOOM) = begin
   c = middle(p)
   r, a, u = frame(qnorm(q))
   right, ahead, up = [r[1], r[2], r[3]], [a[1], a[2], a[3]], [u[1], u[2], u[3]]
@@ -706,10 +718,12 @@ camera(p::Part, q::Quat, aspect; fill=0.8) = begin
     end
     c += right * (left + most_x) / 2 * far + up * (low + most_y) / 2 * far
   end
-  (eye=c - ahead * far, ahead=ahead, right=right * SLOPE, up=up * (SLOPE / aspect), far=far, at=c)
+  across, high = right * SLOPE, up * (SLOPE / aspect)
+  z, x, y = zoom
+  (eye=c - ahead * far, ahead=ahead, forward=ahead + across * x + high * y, right=across / z, up=high / z, far=far, at=c)
 end
-camera(p::Part, turn::Real, tilt::Real, aspect; fill=0.8) = camera(p, orient(turn, tilt), aspect; fill)
-camera(p::Part, turn::Real, tilt::Real, roll::Real, aspect; fill=0.8) = camera(p, orient(turn, tilt, roll), aspect; fill)
+camera(p::Part, turn::Real, tilt::Real, aspect; fill=0.8, zoom::Zoom=NO_ZOOM) = camera(p, orient(turn, tilt), aspect; fill, zoom)
+camera(p::Part, turn::Real, tilt::Real, roll::Real, aspect; fill=0.8, zoom::Zoom=NO_ZOOM) = camera(p, orient(turn, tilt, roll), aspect; fill, zoom)
 
 # --- the studio ----------------------------------------------------------------------------
 
@@ -761,22 +775,22 @@ end
 
 """
 A picture of `part` from `view`, which is how far round the part the camera is
-and how far up, in degrees. `size` is in pixels. `ground` is the colour of
-what the part stands on, as amounts of light: the part is lit a little from
-below by it. `bevel` is how round the edges are, as a share of the part's
-reach, and `edge` is the most that can be, in the model's units (metres).
-`studio` scales the studio's lamps and walls; when omitted it dims automatically
-for parts with glowing surfaces.
+and how far up, in degrees, with the camera's `zoom`. `size` is in pixels.
+`ground` is the colour of what the part stands on, as amounts of light: the
+part is lit a little from below by it. `bevel` is how round the edges are, as
+a share of the part's reach, and `edge` is the most that can be, in the
+model's units (metres). `studio` scales the studio's lamps and walls; when
+omitted it dims automatically for parts with glowing surfaces.
 """
-Shot(part::Part; view=(-35.0, 22.0), size=(1600, 1067), ground=(0.8, 0.8, 0.8), exposure=1.0, shadow=0.85,
+Shot(part::Part; view=(-35.0, 22.0), zoom::Zoom=NO_ZOOM, size=(1600, 1067), ground=(0.8, 0.8, 0.8), exposure=1.0, shadow=0.85,
      bevel=0.008, edge=0.0006, bounces=6, probes=4, studio=nothing) = begin
   t = tools()
   w, h = size
   q = orient(view)
   st = Float64(studio === nothing ? (part.emit_count > 0 ? 0.6 : 1.0) : max(0.0, studio))
-  cam, c, r, lt = camera(part, q, w / h), middle(part), reach(part), lamp_turn(q)
+  cam, c, r, lt = camera(part, q, w / h; zoom), middle(part), reach(part), lamp_turn(q)
   lamps = [lamp(c, r, lt, box, st) for box in SOFTBOXES]
-  settings = Uniforms(four(cam.eye), four(cam.right), four(cam.up), four(cam.ahead),
+  settings = Uniforms(four(cam.eye), four(cam.right), four(cam.up), four(cam.forward),
                       four(ground, part.lo[3]), four((0.36, 0.37, 0.39) .* st), four((0.17, 0.17, 0.18) .* st),
                       w, h, 0, 0, length(lamps), part.glass ? max(bounces, GLASS_BOUNCES) : bounces, probes, part.glass,
                       min(edge, bevel * r), 2e-5 * r, exposure, shadow, 0, 0, part.emit_count, part.emit_power)
@@ -786,21 +800,21 @@ Shot(part::Part; view=(-35.0, 22.0), size=(1600, 1067), ground=(0.8, 0.8, 0.8), 
 end
 
 """
-Turn the camera of `s` to `view` and start its picture again. The lamps turn
-with the camera. `salt` gives the rays other random numbers, so that the
-grain of one picture isn't the grain of the next. It waits for rays that the
-card is working on.
+Turn the camera of `s` to `view`, with its `zoom`, and start its picture
+again. The lamps turn with the camera. `salt` gives the rays other random
+numbers, so that the grain of one picture isn't the grain of the next. It
+waits for rays that the card is working on.
 """
-aim!(s::Shot, view; salt=0) = begin
+aim!(s::Shot, view; zoom::Zoom=NO_ZOOM, salt=0) = begin
   settle!(s)
   p, (w, h) = s.part, s.size
   q = orient(view)
-  cam, c, r, lt = camera(p, q, w / h), middle(p), reach(p), lamp_turn(q)
+  cam, c, r, lt = camera(p, q, w / h; zoom), middle(p), reach(p), lamp_turn(q)
   lamps = numbers(s.lamps)
   for (i, box) in enumerate(SOFTBOXES)
     lamps[i] = lamp(c, r, lt, box, s.studio)
   end
-  s.settings = with(s.settings, eye=four(cam.eye), right=four(cam.right), up=four(cam.up), forward=four(cam.ahead), salt=UInt32(salt))
+  s.settings = with(s.settings, eye=four(cam.eye), right=four(cam.right), up=four(cam.up), forward=four(cam.forward), salt=UInt32(salt))
   s.rays = 0
   s
 end
@@ -915,4 +929,4 @@ save(path::AbstractString, px::Vector{UInt32}, size) = begin
   path
 end
 
-export Part, Shot, Quat, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer, kelvin, material_finish
+export Part, Shot, Quat, Zoom, NO_ZOOM, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer, kelvin, material_finish

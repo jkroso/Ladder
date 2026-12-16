@@ -79,15 +79,19 @@ canonical_view(q::Tracer.Quat) = Tracer.qnorm(q)
 const Light = Tuple{String,NTuple{3,Float32}}
 canonical_lights(lights) = Light[(String(p), (Float32(c[1]), Float32(c[2]), Float32(c[3]))) for (p, c) in lights]
 canonical_studio(studio) = studio === nothing ? nothing : max(0.0, Float64(studio))
+"`zoom` as the tracer has it: see `Tracer.Zoom`"
+canonical_zoom(z) = (Float64(z[1]), Float64(z[2]), Float64(z[3]))
+"What a cache name adds for `zoom`: nothing for the picture that fits all, so that the names of those stay as they were"
+zoom_key(z) = (z = canonical_zoom(z); z == Tracer.NO_ZOOM ? () : (z,))
 const BodyMat = Pair{String,String}
 canonical_materials(mats) = sort!(BodyMat[String(k) => String(v) for (k, v) in mats]; by=first)
 design_materials(path::AbstractString) = isfile(path) ? Designs.file_materials(path) : BodyMat[]
 
-"Where the picture of those bodies goes, from the camera at `view`, of `size`, with `samples` rays to a pixel"
-picture_path(path, bodies, changes, view, size, samples; lights=Light[], studio=nothing) = begin
+"Where the picture of those bodies goes, from the camera at `view` with its `zoom`, of `size`, with `samples` rays to a pixel"
+picture_path(path, bodies, changes, view, size, samples; lights=Light[], studio=nothing, zoom=Tracer.NO_ZOOM) = begin
   ls, st = canonical_lights(lights), canonical_studio(studio)
   base = (bodies_key(path, bodies, changes), canonical_view(view), size, samples, STUDIO_VERSION)
-  key = isempty(ls) && st === nothing ? named(base...) : named(base..., ls, st)
+  key = isempty(ls) && st === nothing ? named(base..., zoom_key(zoom)...) : named(base..., ls, st, zoom_key(zoom)...)
   joinpath(folder(), key * ".png")
 end
 
@@ -95,9 +99,9 @@ end
 model_path(path, bodies, changes) = joinpath(folder(), bodies_key(path, bodies, changes) * ".glb")
 
 "The picture of those bodies, when Ladder has it: its path, or nothing"
-cached(path, bodies, changes, view, size, samples; lights=Light[], studio=nothing) = begin
+cached(path, bodies, changes, view, size, samples; lights=Light[], studio=nothing, zoom=Tracer.NO_ZOOM) = begin
   isfile(path) || return nothing
-  out = picture_path(path, bodies, changes, view, size, samples; lights, studio)
+  out = picture_path(path, bodies, changes, view, size, samples; lights, studio, zoom)
   isfile(out) ? out : nothing
 end
 
@@ -262,6 +266,7 @@ mutable struct Job
   done::Bool
   lights::Vector{Light}             # per-body light overrides `(pattern, linear_rgb)`
   studio::Union{Float64,Nothing}    # studio brightness multiplier, or nothing for default
+  zoom::Tracer.Zoom                 # the camera's zoom: see `Tracer.Zoom`
 end
 
 "Why SolidCraft gave nothing of the design of `j`, when it said `problem`"
@@ -295,18 +300,18 @@ Ask for a picture of the bodies `bodies` of the SolidCraft design at `path`,
 or of all the bodies that show when `bodies` is empty. A body's name is what
 SolidCraft calls it, in any capitals. `changes` gives the design's parameters
 other values first, as `Designs.changes` makes them. `view` is where the
-camera is, in degrees, and `size` how big the picture is, in px. Call `tick!`
-in each frame until `j.done`.
+camera is, in degrees, `zoom` how it zooms (see `Tracer.Zoom`), and `size`
+how big the picture is, in px. Call `tick!` in each frame until `j.done`.
 """
 start(path::AbstractString; bodies=String[], changes=Dict{String,String}(), view=(-35.0, 22.0), size=(1600, 1067), samples=RAYS, kept=true,
-      lights=Light[], studio=nothing) = begin
+      lights=Light[], studio=nothing, zoom=Tracer.NO_ZOOM) = begin
   ls, st = canonical_lights(lights), canonical_studio(studio)
   j = Job(String(path), String.(bodies), Dict{String,String}(changes), canonical_view(view), Int.(size), Int(samples),
-          "", :design, nothing, nothing, kept, "", String[], "", "", time(), 0.0, false, ls, st)
+          "", :design, nothing, nothing, kept, "", String[], "", "", time(), 0.0, false, ls, st, canonical_zoom(zoom))
   isfile(path) || return fail!(j, "$(basename(path)) isn't there.")
   # A picture that follows the camera needs the bodies' file, so a job whose picture was kept knows it too
   j.model = model_path(path, j.bodies, j.changes)
-  had = kept ? cached(path, j.bodies, j.changes, j.view, j.size, j.samples; lights=ls, studio=st) : nothing
+  had = kept ? cached(path, j.bodies, j.changes, j.view, j.size, j.samples; lights=ls, studio=st, zoom=j.zoom) : nothing
   had === nothing || (j.out = had; return finish!(j))
   Engines.available() ||
     return fail!(j, "SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to open a design.")
@@ -361,7 +366,7 @@ render!(j::Job) = begin
   r = RENDERING[]
   r === nothing || r === j || r.done || return j
   RENDERING[] = j
-  j.out = j.kept ? picture_path(j.path, j.bodies, j.changes, j.view, j.size, j.samples; lights=j.lights, studio=j.studio) : tempname() * ".png"
+  j.out = j.kept ? picture_path(j.path, j.bodies, j.changes, j.view, j.size, j.samples; lights=j.lights, studio=j.studio, zoom=j.zoom) : tempname() * ".png"
   j.stage = :render
   j.rendering = time()
   # The render is a task of its own, so the window goes on drawing while the card works
@@ -380,7 +385,7 @@ when the block that asked for it closes.
 picture!(j::Job) = lock(CARD) do
   j.done && return
   mats = design_materials(j.path)
-  shot = Tracer.Shot(hold!(j.model; lights=j.lights, materials=mats); view=j.view, size=j.size, studio=j.studio)
+  shot = Tracer.Shot(hold!(j.model; lights=j.lights, materials=mats); view=j.view, zoom=j.zoom, size=j.size, studio=j.studio)
   try
     while !j.done
       # A picture that follows the camera has the card first, so that the camera moves at full speed
@@ -504,6 +509,7 @@ mutable struct Live
   shots::Dict{Int,Tracer.Shot}     # the active shot, by how many px of the whole picture one of its px covers each way
   scale::Int                       # which of them the card works on
   view::Any                        # where its camera is
+  zoom::Tracer.Zoom                # how its camera zooms
   cost::Float64                    # seconds that the card takes for one ray of each px of the whole picture, or 0 before it's known
   moved::Float64                   # when the camera last moved
   problem::String                  # why there's no picture, or ""
@@ -520,7 +526,7 @@ the camera. Call `step!` in each frame, and `close!` when it's no more shown.
 """
 Live(model::AbstractString, size; lights=Light[], studio=nothing, materials=BodyMat[]) = begin
   ls, st, ms = canonical_lights(lights), canonical_studio(studio), canonical_materials(materials)
-  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, 0.0, 0.0, "", false, false, ls, st, ms)
+  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, Tracer.NO_ZOOM, 0.0, 0.0, "", false, false, ls, st, ms)
   # While the app is being built, Julia writes itself out, and can't keep a task that runs or what the card gave it
   Base.generating_output() && (l.problem = "Ladder renders no picture while it's being built."; return l)
   # The bodies go on the card in a task of their own, and the shader that sends rays at them is made there too
@@ -550,13 +556,14 @@ scale_for(l::Live) = l.cost == 0 ? l.scale : 2l.cost <= FRAME ? 1 : 2l.cost / 4 
 
 """
 Move the picture `l` on, with the camera at `view`: degrees round the part
-and up, as a block's line `view:` has them. It never waits for the card.
+and up, as a block's line `view:` has them, and zoomed as `zoom` says (see
+`Tracer.Zoom`). It never waits for the card.
 When the card has made a new picture, `take` gets its pixels, as
 `Tracer.pixels` gives them but in the card's own memory, its width and height,
 and how many rays each pixel has had. `take` copies the pixels: the card
 writes the next picture there after it.
 """
-step!(take, l::Live, view) = begin
+step!(take, l::Live, view, zoom=Tracer.NO_ZOOM) = begin
   (l.closed || !isempty(l.problem)) && return l
   if l.part === nothing
     t = l.loading
@@ -576,10 +583,10 @@ step!(take, l::Live, view) = begin
     l.cost = l.cost == 0 ? whole : 0.7l.cost + 0.3whole
     take(Tracer.picture(s), s.size, s.rays)
   end
-  q = Tracer.orient(view)
-  turned = q != l.view
+  q, z = Tracer.orient(view), canonical_zoom(zoom)
+  turned = q != l.view || z != l.zoom
   if turned
-    l.view, l.moved, l.done = q, time(), false
+    l.view, l.zoom, l.moved, l.done = q, z, time(), false
     l.scale = scale_for(l)
   elseif l.done
     return l
@@ -588,9 +595,9 @@ step!(take, l::Live, view) = begin
   end
   # Keep only the active scale's GPU buffers on the card
   drop_shots!(l, l.scale)
-  now = get!(() -> Tracer.Shot(l.part; view=q, size=max.(l.size .÷ l.scale, 8), studio=l.studio), l.shots, l.scale)
+  now = get!(() -> Tracer.Shot(l.part; view=q, zoom=z, size=max.(l.size .÷ l.scale, 8), studio=l.studio), l.shots, l.scale)
   # Each picture has random numbers of its own, so the eye sees the grain of many pictures as less grain
-  (turned || now !== s) && Tracer.aim!(now, q; salt=rand(UInt16))
+  (turned || now !== s) && Tracer.aim!(now, q; zoom=z, salt=rand(UInt16))
   if now.rays < RAYS
     per = l.cost / l.scale^2
     each = per == 0 ? 2 : clamp(floor(Int, FRAME / per), 1, MOST_EACH)
@@ -631,11 +638,11 @@ end
 # notes, for each page, the picture of each set of bodies that it showed last,
 # under a name that leaves the numbers and the design's file out.
 
-"Where Ladder notes the picture of the bodies `bodies` of the design at `path`, from `view`, of `size`, that the page at `page` showed last"
-note_path(page, path, bodies, view, size, samples; lights=Light[], studio=nothing) = begin
+"Where Ladder notes the picture of the bodies `bodies` of the design at `path`, from `view` with its `zoom`, of `size`, that the page at `page` showed last"
+note_path(page, path, bodies, view, size, samples; lights=Light[], studio=nothing, zoom=Tracer.NO_ZOOM) = begin
   ls, st = canonical_lights(lights), canonical_studio(studio)
   base = (abspath(page), abspath(path), sort(String.(bodies)), canonical_view(view), Int.(size), samples, STUDIO_VERSION)
-  key = isempty(ls) && st === nothing ? named(base...) : named(base..., ls, st)
+  key = isempty(ls) && st === nothing ? named(base..., zoom_key(zoom)...) : named(base..., ls, st, zoom_key(zoom)...)
   joinpath(folder(), key * ".last")
 end
 
@@ -653,7 +660,7 @@ end
 "Note that the page at `page` showed the picture of `j`, so that it shows it at once when it opens again"
 remember!(page, j::Job) = begin
   (j.kept && !isempty(j.out) && isfile(j.out)) || return j
-  file = note_path(page, j.path, j.bodies, j.view, j.size, j.samples; lights=j.lights, studio=j.studio)
+  file = note_path(page, j.path, j.bodies, j.view, j.size, j.samples; lights=j.lights, studio=j.studio, zoom=j.zoom)
   text = JSON.json(Dict("picture" => basename(j.out), "changes" => j.changes))
   try
     (isfile(file) && read(file, String) == text) || (mkpath(dirname(file)); write(file, text))
@@ -664,15 +671,15 @@ end
 
 """
 The picture of the bodies `bodies` of the design at `path` that the page at
-`page` showed last, from `view`, of `size`, as a finished `Job`, or nothing.
-The design or the page's numbers may have changed since.
+`page` showed last, from `view` with its `zoom`, of `size`, as a finished
+`Job`, or nothing. The design or the page's numbers may have changed since.
 """
-recall(page, path, bodies, view, size; samples=RAYS, lights=Light[], studio=nothing) = begin
+recall(page, path, bodies, view, size; samples=RAYS, lights=Light[], studio=nothing, zoom=Tracer.NO_ZOOM) = begin
   isfile(path) || return nothing
   ls, st = canonical_lights(lights), canonical_studio(studio)
-  got = noted(note_path(page, path, bodies, view, size, samples; lights=ls, studio=st))
+  got = noted(note_path(page, path, bodies, view, size, samples; lights=ls, studio=st, zoom))
   got === nothing && return nothing
   out, given = got
   Job(String(path), String.(bodies), given, canonical_view(view), Int.(size), Int(samples), out, :done, nothing, nothing, true,
-      model_path(path, bodies, given), String[], "", "", time(), 0.0, true, ls, st)
+      model_path(path, bodies, given), String[], "", "", time(), 0.0, true, ls, st, canonical_zoom(zoom))
 end

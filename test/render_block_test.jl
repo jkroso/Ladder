@@ -11,7 +11,8 @@
 @use "../cad/trace" => Tracer
 @use "../blocks/render_view" => RV
 @use "../cad/engine" => Engines
-@use "github.com/jkroso/MiniFB.jl" Window
+@use "github.com/jkroso/MiniFB.jl" Window Keys onscroll
+@use GeometryBasics: Vec2
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
 @use Skia
@@ -91,6 +92,21 @@ end
   @test RV.studio_of("0.4") ≈ 0.4 && RV.studio_of("0") == 0.0 && RV.studio_of("bad") === nothing
   K.reread!(v, ["light.sc"])
   @test isempty(v.lights) && v.studio === nothing
+  # A line `zoom:` says how much bigger than the picture that fits all, and where its middle is in that picture
+  K.reread!(v, ["light.sc", "zoom: 250% at 12%, -30%"])
+  @test v.zoom == (2.5, 0.12, -0.3)
+  K.reread!(v, ["light.sc"])
+  @test v.zoom == Tracer.NO_ZOOM
+  @test RV.zoom_of("300%") == (3.0, 0.0, 0.0)
+  # No further out than all of the part, no further in than MOST_ZOOM, and no further to a side than the picture that fits all
+  @test RV.zoom_of("50%") == Tracer.NO_ZOOM
+  @test RV.zoom_of("5000%")[1] == RV.MOST_ZOOM
+  @test RV.zoom_of("200% at 90%, −90%") == (2.0, 0.5, -0.5)
+  @test RV.zoom_of("200%, 10%") === nothing
+  @test RV.zoom_line(Tracer.NO_ZOOM) === nothing && RV.zoom_line((1.001, 0.0, 0.0)) === nothing
+  @test RV.zoom_line((2.0, 0.0, 0.0)) == "zoom: 200%"
+  @test RV.zoom_line((3.456, 0.1234, -0.5)) == "zoom: 346% at 12.3%, -50%"
+  @test all(RV.zoom_of(RV.zoom_line((3.456, 0.1234, -0.5))[7:end]) .≈ (3.46, 0.123, -0.5))
 end
 
 @testset "a block says what it lacks" begin
@@ -313,6 +329,51 @@ else
     @test whole.view == K.FIRST_VIEW
     settle!(D, [whole])
     @test whole.made.view == K.FIRST_VIEW && whole.followed === nothing
+
+    # Scrolling with no key held scrolls the page, and doesn't zoom
+    r = rect(whole.parts[:shot])
+    D.at((K.num(r.left + r.width / 4), K.num(r.top + r.height / 4)))
+    @test onscroll(whole.parts[:shot], MouseScroll(Vec2{px}(0px, 5px), w)) === nothing
+    @test whole.zooming === nothing
+    # With ⌘ held, it zooms round the mouse, and the picture follows the camera from the card
+    w.keys |= Keys.cmd
+    onscroll(w, Vec2{px}(0px, 5px))
+    w.keys ⊻= Keys.cmd
+    z = exp(0.5)
+    @test whole.zooming !== nothing && whole.zooming[1] ≈ z
+    # The place under the mouse is half way to the left edge and half way to the top: it stays there
+    @test whole.zooming[2] ≈ -0.5 + 0.5 / z && whole.zooming[3] ≈ 0.5 - 0.5 / z
+    @test until(() -> whole.followed !== nothing && whole.followed.zoom == whole.zooming, D)
+    @test whole.job === nothing
+    # Once the wheel rests, the block's line says where it zoomed, and Ladder renders the whole picture from there
+    @test !any(l -> startswith(l, "zoom:"), e.buf.lines)
+    zoomed = whole.zooming
+    @test until(() -> whole.zooming === nothing, D)
+    line = only(filter(l -> startswith(l, "zoom:"), e.buf.lines))
+    @test line == RV.zoom_line(zoomed) && whole.zoom == RV.zoom_of(line[7:end])
+    @test !any(l -> startswith(l, "view:"), e.buf.lines)
+    settle!(D, [whole])
+    @test isempty(whole.made.problem) && whole.made.zoom == whole.zoom && whole.made.view == K.FIRST_VIEW
+    @test whole.followed === nothing && whole.live === nothing
+    D.shot("render_zoomed")
+    # ⌘Z takes the zoom back
+    D.key(Keys.z, Keys.cmd)
+    @test !any(l -> startswith(l, "zoom:"), e.buf.lines) && whole.zoom == Tracer.NO_ZOOM
+    # A drag after a zoom keeps the zoom, and both lines are written when the mouse lets go
+    D.key(Keys.z, Keys.cmd, Keys.shft)
+    @test whole.zoom == RV.zoom_of(line[7:end])
+    D.press(r)
+    D.at((K.num(r.left + r.width / 2) + 30, K.num(r.top + r.height / 2)))
+    D.release()
+    @test any(l -> startswith(l, "view:"), e.buf.lines) && any(l -> l == line, e.buf.lines)
+    settle!(D, [whole])
+    @test whole.made.zoom == whole.zoom
+    # Two clicks put the camera back where it starts, with the picture that fits all of the part
+    D.click(rect(whole.parts[:shot])); D.click(rect(whole.parts[:shot]))
+    @test !any(l -> startswith(l, "view:") || startswith(l, "zoom:"), e.buf.lines)
+    @test whole.view == K.FIRST_VIEW && whole.zoom == Tracer.NO_ZOOM
+    settle!(D, [whole])
+    @test whole.made.view == K.FIRST_VIEW && whole.made.zoom == Tracer.NO_ZOOM
 
     # Motion mode: the button beside the block's corner turns it on, and the picture then follows the camera all the time
     button = only(K.corner_buttons(whole))

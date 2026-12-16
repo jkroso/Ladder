@@ -31,6 +31,15 @@
 # back where it starts. A line `aspect: 16:9` gives the picture another shape:
 # 3:2 is its own.
 #
+# With ⌘ held, the wheel or two fingers on the trackpad zoom the picture round
+# the place under the mouse, and so does a pinch. The picture follows the
+# camera while they do. When the wheel rests, the block gets a line like
+# `zoom: 250% at 12%, -30%`: how much bigger than the picture that fits all
+# of the part, and where the middle of the picture is in that one, across and
+# up, as shares of half its width and height. A zoom is a longer lens: the
+# camera stays where it is. It goes no further out than the picture that fits
+# all, and a double click takes the line out too.
+#
 # The button beside the block's top right corner turns motion mode on. The
 # picture then goes on following the camera when the mouse lets go, and Ladder
 # renders no whole picture between the drags. A camera that stands still gets
@@ -49,8 +58,8 @@
 # or the page's numbers have changed since.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove onkey onmouse
-@use "github.com/jkroso/UI.jl" padding background px Box Stack Column Row Text Image width height GrowType Alignment radius SemanticUI ConcreteRect describe draw handled cursor redraw_in! window_of forget_image! with_round_clip
+@use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove onkey onmouse onscroll
+@use "github.com/jkroso/UI.jl" padding background px Box Stack Column Row Text Image width height GrowType Alignment radius SemanticUI ConcreteRect describe draw handled cursor redraw_in! window_of forget_image! with_round_clip rect MouseScroll Pinch onpinch
 @use Colors: RGBA
 @use Skia
 @use "../cad/render" => Renders
@@ -82,6 +91,12 @@ const PICTURE_WIDE = 1600
 "Degrees that a drag turns the part for each px that the mouse moves"
 const TURN = 0.4
 
+"The most that the picture zooms in, as times the picture that fits all of the part. It zooms out no further than that picture."
+const MOST_ZOOM = 20.0
+
+"How many seconds the wheel rests before the block's line `zoom:` says where it zoomed to"
+const ZOOM_REST = 0.4
+
 "A picture of some of a SolidCraft design's bodies, in the page"
 @def mutable struct RenderView <: SemanticUI
   n::Int = 0                               # its place among the page's `render` blocks
@@ -92,6 +107,7 @@ const TURN = 0.4
   target::String = ""                      # the whole path of the design that its first line names, or ""
   bodies::Vector{String} = String[]        # what its line `bodies:` names, or none for every body that the design shows
   view::Union{NTuple{2,Float64},NTuple{3,Float64}} = FIRST_VIEW   # what its line `view:` says
+  zoom::Tracer.Zoom = Tracer.NO_ZOOM       # what its line `zoom:` says: see `Tracer.Zoom`
   aspect::Float64 = FIRST_ASPECT           # what its line `aspect:` says
   lights::Vector{Renders.Light} = Renders.Light[]   # what its `light:` lines say
   studio::Union{Float64,Nothing} = nothing # what its line `studio:` says, or nothing for default
@@ -99,6 +115,8 @@ const TURN = 0.4
   made::Any = nothing                      # the `Renders.Job` whose picture shows, or which says why none does
   asked::Any = nothing                     # what the last picture was asked for: see `wanted`
   turning::Any = nothing                   # where a drag has turned the camera to, until the block's line says so, or nothing
+  zooming::Any = nothing                   # where ⌘ and the wheel, or a pinch, have zoomed the camera to, until the block's line says so, or nothing
+  zoomed::Float64 = 0.0                    # when they last zoomed it
   moving::Bool = false                     # motion mode is on: the picture follows the camera between the drags too
   live::Any = nothing                      # the picture that follows the camera, a `Renders.Live`, while a drag or motion mode goes on
   followed::Any = nothing                  # its last picture, a `Followed`, which shows until the whole picture from there comes
@@ -109,6 +127,7 @@ mutable struct Followed
   image::Ptr{Cvoid}                        # Skia's image of it
   size::Tuple{Int,Int}                     # its width and height in px
   view::Tracer.Quat                        # where the camera was
+  zoom::Tracer.Zoom                        # how it zoomed
   rays::Int                                # how many rays each pixel had
 end
 
@@ -121,7 +140,7 @@ end
 
 "A line of a `render` block that says what shows, like `bodies: Pin`: its name and what it says, or nothing"
 render_option(line) = begin
-  m = match(r"^\s*(bodies|body|view|aspect|light|lights|studio)\s*:\s*(.*?)\s*$"i, line)
+  m = match(r"^\s*(bodies|body|view|zoom|aspect|light|lights|studio)\s*:\s*(.*?)\s*$"i, line)
   m === nothing ? nothing : (lowercase(m[1]), String(m[2]))
 end
 
@@ -202,12 +221,47 @@ view_line(view) = begin
   r == 0 ? "view: $(t)°, $(p)°" : "view: $(t)°, $(p)°, $(r)°"
 end
 
+"""
+`zoom` as far as it can go: no further in than `MOST_ZOOM`, no further out
+than the picture that fits all of the part, and only as far to a side as
+that picture goes.
+"""
+fit_zoom((z, x, y)) = begin
+  z = clamp(Float64(z), 1.0, MOST_ZOOM)
+  room = 1 - 1 / z
+  (z, clamp(Float64(x), -room, room), clamp(Float64(y), -room, room))
+end
+
+"""
+The zoom that a line `zoom:` says, like `250%`, or `250% at 12%, -30%` for a
+picture whose middle is 12% of the way to the right edge and 30% of the way
+to the bottom edge of the picture that fits all, or nothing
+"""
+zoom_of(text) = begin
+  numbers = [parse(Float64, replace(m.match, '−' => '-')) for m in eachmatch(r"[-−]?\d+(?:\.\d+)?", text)]
+  length(numbers) == 1 ? fit_zoom((numbers[1] / 100, 0.0, 0.0)) :
+  length(numbers) == 3 ? fit_zoom((numbers[1] / 100, numbers[2] / 100, numbers[3] / 100)) :
+  nothing
+end
+
+"A share as a percentage with no more than one place after the point, like `12%` or `-30.5%`"
+percent(x) = (p = round(100x, digits=1) + 0.0; p == round(p) ? "$(round(Int, p))%" : "$(p)%")
+
+"The line `zoom:` for `zoom`, or nothing for the picture that fits all of the part"
+zoom_line(zoom) = begin
+  whole = round(Int, 100fit_zoom(zoom)[1])
+  whole == 100 && return nothing
+  # The middle goes no further to a side than the zoom that the line says lets it
+  _, x, y = fit_zoom((whole / 100, zoom[2], zoom[3]))
+  round(1000x) == 0 && round(1000y) == 0 ? "zoom: $(whole)%" : "zoom: $(whole)% at $(percent(x)), $(percent(y))"
+end
+
 reread!(v::RenderView, lines) = begin
   lines == v.lines && return v
   v.lines = lines
   e = editor(v)
   v.target = view_target(e, String[l for l in lines if render_option(l) === nothing])
-  v.bodies, v.view, v.aspect, v.lights, v.studio = String[], FIRST_VIEW, FIRST_ASPECT, Renders.Light[], nothing
+  v.bodies, v.view, v.zoom, v.aspect, v.lights, v.studio = String[], FIRST_VIEW, Tracer.NO_ZOOM, FIRST_ASPECT, Renders.Light[], nothing
   for l in lines
     o = render_option(l)
     o === nothing && continue
@@ -219,6 +273,9 @@ reread!(v::RenderView, lines) = begin
     elseif name == "view"
       view = view_of(text)
       view === nothing || (v.view = view)
+    elseif name == "zoom"
+      zoom = zoom_of(text)
+      zoom === nothing || (v.zoom = zoom)
     elseif name == "light" || name == "lights"
       lt = light_of(text)
       lt === nothing || push!(v.lights, lt)
@@ -248,16 +305,19 @@ picture_size(v::RenderView) = (PICTURE_WIDE, round(Int, PICTURE_WIDE / v.aspect)
 
 """
 What the picture of `v` is asked for: the design's file and when it last
-changed, the bodies, where the camera is, the picture's size, and the values
-that the page's numbers give the design's parameters. Ladder renders it
-again when any of them changes. Nothing while the page hasn't given the
-block its numbers yet.
+changed, the bodies, where the camera is, the picture's size, the values
+that the page's numbers give the design's parameters, its lights and studio,
+and the camera's zoom. Ladder renders it again when any of them changes.
+Nothing while the page hasn't given the block its numbers yet.
 """
 wanted(v::RenderView, e) = begin
   given = page_changes(v, e)
   given === nothing && return nothing
-  (v.target, mtime(v.target), copy(v.bodies), v.view, picture_size(v), given, copy(v.lights), v.studio)
+  (v.target, mtime(v.target), copy(v.bodies), v.view, picture_size(v), given, copy(v.lights), v.studio, v.zoom)
 end
+
+"True while a drag, the wheel or motion mode moves the camera of `v`, and the picture follows it"
+camera_moves(v::RenderView) = v.moving || v.turning !== nothing || v.zooming !== nothing
 
 """
 The values that the page's numbers give the parameters of the design of `v`,
@@ -295,14 +355,14 @@ keep_up!(v::RenderView, e) = begin
     Renders.tick!(j)
     j.done && (v.job = nothing; made!(v, j, e))
   end
-  if v.job === nothing && v.turning === nothing && !v.moving
+  if v.job === nothing && !camera_moves(v)
     want = wanted(v, e)
     if want === nothing
       # Until the page's numbers come, the block shows the picture that it showed last
       v.made === nothing && recall!(v, e)
     elseif want != v.asked
       v.asked = want
-      v.job = Renders.start(v.target; bodies=want[3], view=want[4], size=want[5], changes=want[6], lights=want[7], studio=want[8])
+      v.job = Renders.start(v.target; bodies=want[3], view=want[4], size=want[5], changes=want[6], lights=want[7], studio=want[8], zoom=want[9])
       v.job.done && (made!(v, v.job, e); v.job = nothing)
     end
   end
@@ -317,10 +377,10 @@ its camera is, if Ladder still has it. It's looked for once for each set of
 bodies, camera and size.
 """
 recall!(v::RenderView, e) = begin
-  key = (v.target, copy(v.bodies), v.view, picture_size(v), copy(v.lights), v.studio)
+  key = (v.target, copy(v.bodies), v.view, v.zoom, picture_size(v), copy(v.lights), v.studio)
   get(v.parts, :recalled, nothing) == key && return v
   v.parts[:recalled] = key
-  j = Renders.recall(e.buf.path, v.target, v.bodies, v.view, picture_size(v); lights=v.lights, studio=v.studio)
+  j = Renders.recall(e.buf.path, v.target, v.bodies, v.view, picture_size(v); lights=v.lights, studio=v.studio, zoom=v.zoom)
   j === nothing || (v.made = j)
   v
 end
@@ -369,14 +429,14 @@ followed_bodies(v::RenderView, e) = begin
 end
 
 """
-While a drag turns the camera of `v`, and in motion mode, keep a picture that
-follows the camera, and show each picture that the card makes of it. The
-window draws again at once while the card works, so the camera moves at the
-window's full speed.
+While a drag turns the camera of `v`, the wheel zooms it, and in motion mode,
+keep a picture that follows the camera, and show each picture that the card
+makes of it. The window draws again at once while the card works, so the
+camera moves at the window's full speed.
 """
 follow!(v::RenderView, e) = begin
   l = v.live
-  if !(v.moving || v.turning !== nothing)
+  if !camera_moves(v)
     l === nothing || (Renders.close!(l); v.live = nothing)
     return v
   end
@@ -390,9 +450,9 @@ follow!(v::RenderView, e) = begin
   l === nothing && model !== nothing && (v.live = l = Renders.Live(model, size; lights=v.lights, studio=v.studio, materials=Renders.design_materials(v.target)))
   l === nothing && return v
   view = v.turning === nothing ? Tracer.orient(v.view) : v.turning
-  Renders.step!(l, view) do pixels, size, rays
+  Renders.step!(l, view, something(v.zooming, v.zoom)) do pixels, size, rays
     forget_followed!(v)
-    v.followed = Followed(image_of(pixels, size), size, l.view, rays)
+    v.followed = Followed(image_of(pixels, size), size, l.view, l.zoom, rays)
   end
   isempty(l.problem) || (v.parts[:problem] = l.problem)
   Renders.busy(l) && redraw_in!(v, 0)
@@ -430,7 +490,7 @@ block_close!(v::RenderView) = begin
   v.live === nothing || Renders.close!(v.live)
   j = get(v.parts, :bodies, nothing)
   j === nothing || Renders.close!(j)
-  v.job = v.live = v.asked = v.turning = nothing
+  v.job = v.live = v.asked = v.turning = v.zooming = nothing
   v.moving = false
   forget_followed!(v)
   empty!(v.parts)
@@ -440,8 +500,8 @@ end
 """
 Turn the motion mode of `v` on or off. While it's on, the picture follows the
 camera, and Ladder renders no whole picture. When it goes off, the block's
-line `view:` gets where the camera is, and Ladder renders the whole picture
-from there.
+lines `view:` and `zoom:` get where the camera is, and Ladder renders the
+whole picture from there.
 """
 motion!(v::RenderView, on::Bool) = begin
   v.moving == on && return v
@@ -458,21 +518,36 @@ motion!(v::RenderView, on::Bool) = begin
 end
 
 """
-The camera of `v` stays where a drag turned it to: the block's line `view:`
-gets the place, and Ladder then renders the whole picture from there. When
-the line says that place already, Ladder shows the whole picture that it has.
+The camera of `v` stays where a drag turned it to and the wheel zoomed it to:
+the block's lines `view:` and `zoom:` get the place, and Ladder then renders
+the whole picture from there. When the lines say that place already, Ladder
+shows the whole picture that it has.
 """
 keep_view!(v::RenderView) = begin
-  view = v.turning
-  v.turning = nothing
-  if view === nothing || view_line(view) == view_line(v.view)
+  view, zoom = something(v.turning, v.view), something(v.zooming, v.zoom)
+  v.turning = v.zooming = nothing
+  if view_line(view) == view_line(v.view) && zoom_line(zoom) == zoom_line(v.zoom)
     # The whole picture is asked for again. Ladder has it, unless the design has changed meanwhile.
     v.followed === nothing || v.job !== nothing || (v.asked = nothing)
     redraw_in!(v, 0)
   else
-    set_view!(v, view_line(view) == view_line(FIRST_VIEW) ? nothing : view)
+    set_view!(v, view_line(view) == view_line(FIRST_VIEW) ? nothing : view, zoom)
   end
   v
+end
+
+"""
+Once the wheel has rested for `ZOOM_REST` seconds, the block's line `zoom:`
+says where it zoomed the camera to. A drag that goes on writes it when the
+mouse lets go, and motion mode when it goes off.
+"""
+block_tick!(v::RenderView) = begin
+  (v.zooming === nothing || v.moving) && return v
+  rest = ZOOM_REST - (time() - v.zoomed)
+  rest > 0 && (redraw_in!(v, rest); return v)
+  s = get(v.parts, :shot, nothing)
+  s isa RenderShot && s.grab !== nothing && return v
+  keep_view!(v)
 end
 
 # The button beside the block's top right corner, under the two that every block of a file has
@@ -487,8 +562,8 @@ act!(v::RenderView, action, w) = (motion!(v, !v.moving); handled)
 "A quiet line of words under the picture"
 render_note(words) = Box(width(grow=grow), padding(6px, 2px), Text(words, size=12px, family=SANS, color=colours.dim))
 
-"True while Ladder makes a new whole picture for `v`, and no drag turns its camera"
-rendering(v::RenderView) = v.job !== nothing && v.turning === nothing
+"True while Ladder makes a new whole picture for `v`, and no drag or wheel moves its camera"
+rendering(v::RenderView) = v.job !== nothing && !camera_moves(v)
 
 "How many seconds the ring of the spinner takes to go round once, as the spinner of a code block's outcome does"
 const SPIN_TURN = 0.9
@@ -586,10 +661,16 @@ onkey(s::RenderShot, ev::KeyPress{Keys.mouse_left}) = begin
   turns(v) || return nothing
   now = time()
   if now - s.clicked < 0.4
-    # Two clicks put the camera back where it starts
+    # Two clicks put the camera back where it starts, and the picture fits all of the part again
     s.clicked = 0.0
     s.grab = nothing
-    v.moving ? (v.turning = Tracer.orient(FIRST_VIEW); redraw_in!(v, 0)) : set_view!(v, nothing)
+    if v.moving
+      v.turning, v.zooming = Tracer.orient(FIRST_VIEW), Tracer.NO_ZOOM
+      redraw_in!(v, 0)
+    else
+      v.zooming = nothing
+      set_view!(v, nothing, Tracer.NO_ZOOM)
+    end
     return handled
   end
   s.clicked = now
@@ -605,6 +686,38 @@ onkey(s::RenderShot, ::KeyRelease{Keys.mouse_left}) = begin
   v.moving || v.turning === nothing || keep_view!(v)
   nothing
 end
+
+"""
+Zoom the picture of `v`, which `s` shows, by `by` round the place that's under
+the mouse at `mouse`: that place stays under it. The picture follows the
+camera until the wheel rests.
+"""
+zoom_round!(v::RenderView, s::RenderShot, by, mouse) = begin
+  r = rect(s)
+  wide, high = num(r.width), num(r.height)
+  (wide > 0 && high > 0) || return handled
+  # Where the mouse is in the picture: -1 at its left and bottom edges, and 1 at its right and top edges
+  x = clamp(2(num(mouse[1]) - num(r.left)) / wide - 1, -1.0, 1.0)
+  y = clamp(1 - 2(num(mouse[2]) - num(r.top)) / high, -1.0, 1.0)
+  z, mx, my = something(v.zooming, v.zoom)
+  # The same place in the picture that fits all of the part
+  ax, ay = mx + x / z, my + y / z
+  z = clamp(z * by, 1.0, MOST_ZOOM)
+  v.zooming = fit_zoom((z, ax - x / z, ay - y / z))
+  v.zoomed = time()
+  redraw_in!(v, 0)
+  handled
+end
+
+# With ⌘ held, the wheel or two fingers zoom the picture round the mouse. Without it, they scroll the page.
+onscroll(s::RenderShot, ev::MouseScroll) = begin
+  w = ev.window
+  (only_held(w, Keys.cmd) && turns(s.of)) || return nothing
+  zoom_round!(s.of, s, exp(num(ev.delta[2]) / 10), w.mouse)
+end
+
+# Two fingers that move apart or together on the trackpad zoom the picture round the mouse
+onpinch(s::RenderShot, ev::Pinch) = turns(s.of) ? zoom_round!(s.of, s, ev.scale, ev.window.mouse) : nothing
 
 onmouse(s::RenderShot, ev::MouseMove) = begin
   w = window_of(s)
@@ -625,16 +738,19 @@ end
 
 """
 Write where the camera of `v` is in its block's line `view:`, or take the
-line out for `nothing`, so the camera is where it starts. Ladder then
+line out for `nothing`, so the camera is where it starts. The line `zoom:`
+says `zoom`, or goes for the picture that fits all of the part. Ladder then
 renders the picture from there.
 """
-set_view!(v::RenderView, view) = begin
-  lines = String[l for l in something(v.lines, String[]) if (o = render_option(l); o === nothing || o[1] != "view")]
-  if view !== nothing
-    # The line goes under the name of the design and the line of bodies
-    at = something(findlast(l -> (o = render_option(l); o !== nothing && o[1] in ("bodies", "body")), lines),
-                   findfirst(l -> !isempty(strip(l)) && render_option(l) === nothing, lines), Some(0))
-    insert!(lines, at + 1, view_line(view))
+set_view!(v::RenderView, view, zoom=v.zoom) = begin
+  lines = String[l for l in something(v.lines, String[]) if (o = render_option(l); o === nothing || !(o[1] in ("view", "zoom")))]
+  # The lines go under the name of the design and the line of bodies: `view:` first, then `zoom:`
+  at = something(findlast(l -> (o = render_option(l); o !== nothing && o[1] in ("bodies", "body")), lines),
+                 findfirst(l -> !isempty(strip(l)) && render_option(l) === nothing, lines), Some(0))
+  for line in (view === nothing ? nothing : view_line(view), zoom_line(zoom))
+    line === nothing && continue
+    insert!(lines, at + 1, line)
+    at += 1
   end
   write_block!(v, RENDER, lines)
   redraw_in!(v, 0)
@@ -725,4 +841,4 @@ block_html(e, v::RenderView) = render_html(e, v)
 block_file(v::RenderView) = v.target
 # A picture takes seconds to render, so the block sleeps behind the last one when its page opens: see blocks/sleep.jl
 block_costly(::RenderView) = true
-block_ready(v::RenderView) = !rendering(v) && !v.moving && v.turning === nothing && has_picture(v)
+block_ready(v::RenderView) = !rendering(v) && !camera_moves(v) && has_picture(v)

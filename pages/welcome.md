@@ -944,6 +944,8 @@ aspect: 16:9
 
 Drag the picture to turn the part. While you drag, the picture follows the camera at the window's full speed, and it's a little grainy. When you let go, the block gets a line `view:` that says where the camera is, and Ladder renders the whole picture from there. Click twice to put the camera back where it starts.
 
+Hold ⌘ and scroll, or pinch, to zoom in on the place under the mouse. When you stop, the block gets a line like `zoom: 250% at 12%, -30%`, and Ladder renders the whole picture from there. The two numbers after "at" say where the middle of the picture is, across and up. Clicking twice takes the zoom out too.
+
 The button with a video camera, beside the block's top right corner, turns motion mode on. The picture then goes on following the camera when you let go, so you can turn the part again and again with no wait. While the camera stands still, the picture gets clean. Click the button again to turn motion mode off: the block gets its line `view:`, and Ladder renders the whole picture.
 
 You can't change the design in the picture. The second button beside the block's top right corner goes to the design's file, where you can. When you save a change there, Ladder renders the picture again. The picture takes the page's numbers too, as a `view` block does: drag the size of the holes above, and the bracket's holes follow. The first button shows the picture in the whole window.
