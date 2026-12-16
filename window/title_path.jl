@@ -511,15 +511,6 @@ show_title_trail!(e, t, w, path) = begin
   all[end] = (bar_name(e), path)   # the file's name as the bar shows it
   parts = focus_parts(e)
   more = trail_parts_wide(e, parts) + edited_wide(e)   # what follows the file's name
-  shown = title_steps(all, room - more)
-  # In the page the name is in the middle of its room, and the path stays in that room. The file's name stays where it
-  # was, under the mouse, so the folders before it have only the room from the left end to the name, and their names
-  # shrink to fit it, as in the sidebar.
-  lo = r.left + r.width / 2 - room / 2
-  if inpage
-    left = r.left + state_of(e, TitlePathState).lead - lo   # the room for the folders, before the name
-    shown = title_steps(all, min(room - more, left + title_widths(all[end:end])[1] - TT_PAD + TT_EDGE + 1px))
-  end
   s = state_of(e, TitlePathState)
   s.trail === nothing && (s.trail = own!(t, TitleTrail()))
   v = s.trail
@@ -528,6 +519,16 @@ show_title_trail!(e, t, w, path) = begin
   # Over the agent's pane it doesn't stay: the folders of a pinned path there are shrunk to fit its small room, often to
   # their first letters, so the path that the mouse is over shows at once, with their whole names.
   v.centred = trail_pinned(e) || (v.centred && any(p -> p.key == :title_trail, popups(w)) && !over_pane(e))
+  shown = title_steps(all, room - more)
+  # In the page the name is in the middle of its room, and the path stays in that room. While the mouse shows the path,
+  # the file's name stays where it was, under the mouse, so the folders before it have only the room from the left end
+  # to the name, and their names shrink to fit it, as in the sidebar. A pinned path is in the middle of the room, with
+  # its name wherever that puts it, so its folders have the whole room.
+  lo = r.left + r.width / 2 - room / 2
+  if inpage && !v.centred
+    left = r.left + state_of(e, TitlePathState).lead - lo   # the room for the folders, before the name
+    shown = title_steps(all, min(room - more, left + title_widths(all[end:end])[1] - TT_PAD + TT_EDGE + 1px))
+  end
   # Over the agent's pane a pinned path isn't in the middle of the name: it ends where the name ends, and has only the room after the agent's name
   span = v.centred ? pane_path_room(e, r) : nothing
   span === nothing || (shown = title_steps(all, span[2] - span[1] - more))
