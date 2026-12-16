@@ -1829,10 +1829,12 @@ sidebar_inputs(s::Sidebar, e) = begin
   files_listed(e) || return nothing
   w = window_of(s)
   wide = panel_w(e)
+  tree = get(e.nodes, :tab_tree, nothing)
+  ftree = get(e.nodes, :tree, nothing)
   if w !== nothing
-    ishovered(s) && return nothing
-    (w.focus === get(e.nodes, :file_tree, nothing) || w.focus === get(e.nodes, :tab_tree, nothing) ||
-     w.focus === get(e.nodes, :renamer, nothing)) && return nothing
+    # `tab_tree` and `file_tree` are owned by `e` rather than `s`, so `ishovered(s)` is false while the pointer is on a row.
+    (ishovered(s) || (tree !== nothing && ishovered(tree)) || (ftree !== nothing && ishovered(ftree))) && return nothing
+    (w.focus === ftree || w.focus === tree || w.focus === get(e.nodes, :renamer, nothing)) && return nothing
   end
   ts = state_of(e, TabsState)
   (ts.cut_from !== nothing || ts.files) && return nothing

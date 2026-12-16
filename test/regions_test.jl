@@ -1,11 +1,12 @@
 # KIP_FROZEN=1 julia -O0 --project=. test/regions_test.jl
 @use Test: @testset, @test
 @use "../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl" px save_png frame_stats focus
+@use "github.com/jkroso/MiniFB.jl" Window MouseMove onmouse
+@use "github.com/jkroso/UI.jl" px save_png frame_stats focus rect scene
 @use "github.com/jkroso/UI.jl/Interface/draw" frame
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping version
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
+@use GeometryBasics: Vec2
 @use "./drive" drive
 
 const dir = mktempdir()
@@ -274,6 +275,68 @@ end
     st_pick = frame_stats(w)
     @test st_pick.dirty_rects >= 1 && st_pick.dirty_area < 0.3 && !st_pick.scroll_blitted
     compare_buffer(e, w, p_pick; label="palette pick", max_lsb_tol=4, max_pixels_tol=32)
+  finally
+    close(w)
+  end
+end
+
+@testset "sidebar tab hover shade updates when moving between tabs" begin
+  p1 = joinpath(dir, "tab_hover_a.md")
+  p2 = joinpath(dir, "tab_hover_b.md")
+  p3 = joinpath(dir, "tab_hover_c.md")
+  write(p1, "# Alpha\n\nAlpha body.\n")
+  write(p2, "# Beta\n\nBeta body.\n")
+  write(p3, "# Gamma\n\nGamma body.\n")
+  e = K.build_editor(p1)
+  w = Window(e, size=(900px, 700px))
+  (; frames) = drive(w, frames=1, slide=false)
+  try
+    K.open!(e, p2)
+    K.open!(e, p3)
+    e.panel || K.toggle_panel!(e)
+    while K.opened(e) != 1
+      frames(1)
+    end
+    frames(4)
+    focus(e); frames(2)
+    tree = K.tab_tree(e)
+    tab(name) = only([it for it in tree.children if basename(it.firstchild.path) == name])
+    t1, t2, t3 = tab("tab_hover_a.md"), tab("tab_hover_b.md"), tab("tab_hover_c.md")
+    r1, r2, r3 = rect(t1), rect(t2), rect(t3)
+    move!(pos) = (p = Vec2{px}(pos[1], pos[2]); onmouse(w, MouseMove(p, w)); w.mouse = p)
+    mid(r) = (r.left + r.width / 2, r.top + r.height / 2)
+    find_named(ui, name) = begin
+      hasproperty(ui, :from) && hasproperty(ui.from, :name) && ui.from.name == name && return ui
+      hasproperty(ui, :children) || return nothing
+      for c in ui.children
+        found = find_named(c, name)
+        found === nothing || return found
+      end
+      nothing
+    end
+    # Establish memoized sidebar/tab_tree state while pointer is over the page
+    move!((px(600), px(300))); frames(3)
+    @test version(tree) > 0
+    @test find_named(scene(w), "Hover shade") === nothing
+
+    # Move from page onto active tab (t3), then onto non-active tabs (t2 -> t1), then back to t3 and page
+    move!(mid(r3)); frame(w)
+    @test find_named(scene(w), "Hover shade") === nothing
+    move!(mid(r2)); frame(w)
+    hs2 = find_named(scene(w), "Hover shade")
+    @test hs2 !== nothing && hs2.top == r2.top
+    move!(mid(r1)); frame(w)
+    hs1 = find_named(scene(w), "Hover shade")
+    @test hs1 !== nothing && hs1.top == r1.top
+    move!(mid(r3)); frame(w)
+    @test find_named(scene(w), "Hover shade") === nothing
+    move!(mid(r1)); frame(w)
+    hs1_again = find_named(scene(w), "Hover shade")
+    @test hs1_again !== nothing && hs1_again.top == r1.top
+    # Moving back to the page clears hover shade and restores sidebar memoization
+    move!((px(600), px(300))); frame(w)
+    @test find_named(scene(w), "Hover shade") === nothing
+    @test version(tree) > 0
   finally
     close(w)
   end
