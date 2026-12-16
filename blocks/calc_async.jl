@@ -4,10 +4,10 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" window_of redraw_in!
-@use "../shared" STARTUP_WAKE
+@use "../shared" STARTUP_WAKE working!
 @use "../editor_type" hosted
 @use "../folder_page" on_screen
-@use "../buffer" RUN_WAIT working!
+@use "../buffer" RUN_WAIT
 @use "../host" page_busy settle_page!
 
 export CALC_ASYNC, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, calcs_run, wait_calcs!, safe_same

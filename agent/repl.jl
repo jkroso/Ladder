@@ -35,6 +35,7 @@
 @use "./for_agents" => Offer
 @use "github.com/jkroso/JSON.jl" => JSON
 @use Sockets
+@use "../shared" working!
 
 const NC = "/usr/bin/nc"                 # the program that joins an agent's program to the socket
 const MOST = 4000                        # how many characters of what the code comes to go back to the agent, unless it asks for more
@@ -258,7 +259,7 @@ answer(r::Repl, method::String, params) = begin
   end
 end
 
-"Run the code of a call of the tool in a thread of its own, and give the tool's answer when it has run"
+"Run the code of a call of the tool in a thread of its own, and give the tool's answer when it has run. Ladder waits for it when it quits."
 call(r::Repl, params) = begin
   given = params isa AbstractDict ? get(params, "arguments", nothing) : nothing
   code = given isa AbstractDict ? get(given, "code", nothing) : nothing
@@ -266,7 +267,7 @@ call(r::Repl, params) = begin
     return JSON.Object("content" => Any[JSON.Object("type" => "text", "text" => "Call the tool `julia` with `code`, the Julia code to run.")], "isError" => true)
   most = get(given, "most", MOST)
   most = most isa Real && isfinite(most) ? round(Int, most) : MOST
-  text, failed = fetch(Threads.@spawn run_code(r, code; most=most))
+  text, failed = fetch(working!(Threads.@spawn run_code(r, code; most=most)))
   JSON.Object("content" => Any[JSON.Object("type" => "text", "text" => text)], "isError" => failed)
 end
 
