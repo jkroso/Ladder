@@ -32,7 +32,8 @@
 #     selected in place of its text. Return or two clicks open the cell's
 #     field with the caret after its text. See "changing a CSV file" in
 #     csv_view.jl for the field. Delete takes the text out of the cells that
-#     are selected. ⌘X copies them and then takes their text out. ⌘V pastes
+#     are selected. When their rows are empty already, Delete takes the rows
+#     away. ⌘X copies the cells and then takes their text out. ⌘V pastes
 #     what was copied from the cell that's selected on: one row to a line, and
 #     a tab between two cells. One value pasted over several cells goes in
 #     each of them. Rows pasted past the last row are new rows, when the table
@@ -62,7 +63,7 @@
 
 export sheet_view, cell_layer, SheetTools, GridButton, SheetColumns, ColumnTick, SheetTotal, SheetEdge, GUTTER_PAD, HEAD_EDGE_W,
        LEAST_COLUMN, SEARCH_W, TOTAL_WORDS, gutter_width, pick_cells, pick_rows, place_in, pick_said, total_kind, total_choices,
-       total_text, total_figure, grid_key!, grid_typed!, move_pick!, pick_all!, copy_cells!, cut_cells!, paste_cells!, clear_cells!,
+       total_text, total_figure, grid_key!, grid_typed!, move_pick!, pick_all!, copy_cells!, cut_cells!, paste_cells!, clear_cells!, delete_cells!,
        fill_down!, put_cells!, delete_rows!, reset_view!, changed_view, show_or_hide!, pasted_block, columns_open, rows_menu,
        grid_window, cell_shows, framed!, in_part, PickedGrid, took_keys!, page_grid, SheetShift, shift_columns!, more_columns, column_starts, most_across
 
@@ -916,7 +917,7 @@ grid_key!(v, e, K, w, command) = begin
     return handled
   end
   K == Keys.enter && plain && edits && return edit_cell!(v, s.pick[2]...; whole=false)
-  K in (Keys.backspace, Keys.delete) && plain && edits && return clear_cells!(v)
+  K in (Keys.backspace, Keys.delete) && plain && edits && return delete_cells!(v)
   K == Keys.d && cmd && edits && return fill_down!(v)
   command == :copy && return copy_cells!(v, w)
   command == :cut && edits && return cut_cells!(v, w)
@@ -1039,6 +1040,37 @@ end
 
 "Copy the cells of the table of `v` that are selected, and then take their text out"
 cut_cells!(v, w) = (copy_cells!(v, w); clear_cells!(v))
+
+"""
+Delete in the table of `v`: take the text out of the cells that are selected.
+When each cell of their rows is empty already, in a CSV file's table, take the
+rows away instead, and select the cell that's then where the first of them was.
+Either is one change, which ⌘Z takes back.
+"""
+delete_cells!(v) = begin
+  s = v.table::FileSheet
+  got = pick_cells(s)
+  got === nothing && return handled
+  rows, cols = got
+  held = s.table.rows
+  # Delete only empties a database's cells: its rows go one change each, so one ⌘Z wouldn't put them all back
+  blank(r) = all(x -> isempty(strip(x)), held[r])
+  (held isa Databases.Fetched || isempty(rows) || !all(blank, rows)) && return clear_cells!(v)
+  e = editor(v)
+  k = something(place_in(s, shown_rows(s), rows[1]), 1)
+  c = s.pick[2][2]
+  delete_rows!(v, rows)
+  s = current_sheet!(v, e)
+  found = sheet_rows!(e, s)
+  if isempty(found)
+    s.pick = nothing
+  else
+    r = found[min(k, length(found))]
+    s.pick = ((r, c), (r, c))
+    show_cell!(v, r, c)
+  end
+  handled
+end
 
 "Take the text out of the cells of the table of `v` that are selected. It's one change."
 clear_cells!(v) = begin

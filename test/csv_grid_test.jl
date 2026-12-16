@@ -168,6 +168,21 @@ end
   key(Keys.z, Keys.cmd)
   @test column(1) == ["Paint", "Timber", "Nails", "Glue", "Screws"]
   @test K.rows_menu(sheet().table.rows, 2) == ["Add Row Above", "Add Row Below", "-", "Delete 2 Rows"]
+  # Delete on rows that are empty already takes them away, and selects the row that's then in their place
+  click(place(2, 1)); click(place(3, 4), Keys.shft)
+  key(Keys.backspace)
+  @test lines()[3] == ",,," && lines()[4] == ",,,"
+  key(Keys.backspace)
+  @test column(1) == ["Paint", "Glue", "Screws"]
+  @test picked() == ((3, 4), (3, 4))
+  key(Keys.z, Keys.cmd)
+  @test lines()[3] == ",,," && lines()[4] == ",,,"
+  key(Keys.z, Keys.cmd)
+  @test column(1) == ["Paint", "Timber", "Nails", "Glue", "Screws"]
+  # A row that has text in a cell that isn't selected stays
+  click(place(4, 4))
+  key(Keys.backspace)
+  @test column(1) == ["Paint", "Timber", "Nails", "Glue", "Screws"]
   K.save!(b)
 end
 
