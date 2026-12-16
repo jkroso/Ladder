@@ -875,6 +875,66 @@ else
     @test v.panel == :none
   end
 
+  @testset "⌘Return in the sheet of parameters runs a row's code" begin
+    v = view()
+    V.start!(v, "parameters")
+    frame(w)
+    s = v.parts[:param_sheet]
+    b = s.sub.buf
+    click(s)
+    i = findfirst(l -> startswith(l, "deep"), b.lines)
+    line = b.lines[i]
+    @test occursin("wall", line)
+    "The box of what ⌘Return ran, once it has come back from the code's thread"
+    ran() = begin
+      for _ in 1:500
+        list = K.follow_outcomes!(s.sub)
+        !isempty(list) && last(list).since == 0 && break
+        sleep(0.01)
+        frame(w)
+      end
+      frame(w)
+      list = K.follow_outcomes!(s.sub)
+      isempty(list) ? nothing : last(list)
+    end
+    # In the app, the code runs in a thread of its own, and what it came to shows in a later frame
+    K.RUN_WAIT[] = 0.0
+    try
+      # The part that's selected runs, and its box is to the right of it, on its line
+      from = length(line, 1, first(findfirst("wall", line))) - 1
+      b.anchor, b.caret = (i, from), (i, from + 4)
+      frame(w)
+      key(Keys.enter, Keys.cmd)
+      o = ran()
+      @test o !== nothing && o.brief == "3mm" && o.cols == (from, from + 4)
+      doc = rect(K.node!(K.Document, s.sub, :document))
+      r = rect(o)
+      p = K.sum_box_place(s.sub, o)
+      @test r !== nothing && abs(K.num(r.top - (doc.top + p.row + (p.high - o.high) / 2))) <= 1
+      @test abs(K.num(r.left - (doc.left + p.right + K.OUTCOME_GAP))) <= 1 && r.left + r.width <= doc.left + doc.width
+      # A click on the box is the box's
+      at(r)
+      @test hittest(w) === o
+      # Esc takes it away, and the panel stays open
+      key(Keys.escape)
+      @test isempty(K.follow_outcomes!(s.sub)) && v.panel == :params
+      # With nothing selected, the row's whole code runs
+      b.anchor = b.caret = K.line_end(b, i)
+      frame(w)
+      key(Keys.enter, Keys.cmd)
+      o = ran()
+      @test o !== nothing && o.brief == "6mm"
+      # The box goes when the caret leaves the row
+      b.anchor = b.caret = K.line_end(b, i - 1)
+      frame(w)
+      @test isempty(K.follow_outcomes!(s.sub))
+    finally
+      K.RUN_WAIT[] = Inf
+    end
+    key(Keys.escape)
+    @test v.panel == :none
+  end
+
   @testset "a field of code offers the parameters whose names are typed" begin
     v = view()
     m = v.model

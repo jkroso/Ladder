@@ -298,12 +298,20 @@ end
 "The rest of what the field's code came to, under the field while its box is open, or nothing"
 Designs.under(f::DesignField) = begin
   o = field_outcome!(f)
-  (o === nothing || !(o.open && o.more)) && return nothing
-  sub = f.sub
+  o === nothing && return nothing
+  d = outcome_rest!(f.sub, o, something(f.room, FIELD_ROOM))
+  d === nothing ? nothing : with_theme(() -> Box(Alignment.Start, d), unscaled(Designs.theme(f.parent)))
+end
+
+"""
+The rest of what the code that the editor `sub` ran came to, while its box `o`
+is open, set to be no wider than `most`. It's nothing while the box is shut.
+"""
+outcome_rest!(sub, o, most) = begin
+  (o.open && o.more) || return nothing
   o.body === nothing && (o.body = own!(sub, OutcomeBody(of=o)))
   d = o.body
   cell = measure(outcome_face(o.size), "0")
-  most = something(f.room, FIELD_ROOM)
   if o.whole !== nothing
     d.members === nothing && (d.members = member_lines(d, o.whole, 0))
     cols = max(maximum(length, printed_rest(o), init=0), maximum(member_cols, unfolded(d.members), init=0))
@@ -314,7 +322,7 @@ Designs.under(f::DesignField) = begin
            (o.whole !== nothing ? d.wide : cell * maximum(length, split(o.rest, '\n'))) + 19px
   d.across = min(across, most)
   d.corners = radius(OUTCOME_ROUND)
-  with_theme(() -> Box(Alignment.Start, d), unscaled(Designs.theme(f.parent)))
+  d
 end
 
 # --- the sheet of a SolidCraft design's parameters -----------------------------------------
@@ -332,9 +340,11 @@ end
 #
 # The list of names under a row's code is the design's, as in a field of code,
 # with each parameter's value. The keys work as they do in a page's sheet: Tab
-# goes to the next cell, and Return starts a row. Esc, ⌘S and the window's
-# keys go to the design, then to the window. ⌘Z takes back what was typed, and
-# when nothing was, the design's last change.
+# goes to the next cell, and Return starts a row. ⌘Return runs a row's code,
+# or the part of it that's selected, and shows what it comes to in a box to
+# the right of that code: see `sheet_outcome!`. Esc takes that box away. With
+# no box, Esc, ⌘S and the window's keys go to the design, then to the window.
+# ⌘Z takes back what was typed, and when nothing was, the design's last change.
 
 const SHEET_OPEN = "```" * SHEET   # the line that opens the block of the sheet
 
@@ -393,6 +403,7 @@ describe(s::DesignSheet) = begin
   sub = s.sub
   follow_page!(s)
   mend!(s)
+  run_tick!(sub)   # what code that runs in a thread of its own came to
   w = window_of(s)
   b = sub.buf
   # The selection shows only while the sheet has the keyboard
@@ -403,10 +414,50 @@ describe(s::DesignSheet) = begin
   wide = s.room !== nothing ? s.room : r !== nothing ? r.width : FIELD_ROOM
   layout!(sub, wide)
   tall = isempty(sub.layout) ? FIELD_H : lowest(sub, sub.layout)
+  shown = sheet_outcome!(s, wide)
   # The sheet is made in the theme at its usual size, so it's as big as it was laid out: see `DesignField`
   with_theme(unscaled(t)) do
-    Row(fixed(wide), height(tall), Alignment.Start, name="Parameters", node!(Document, sub, :document))
+    doc = Row(fixed(wide), height(tall), Alignment.Start, name="Parameters", node!(Document, sub, :document))
+    shown === nothing && return doc
+    # The box is over the sheet, and the rest of an open box is under the box. A box under the last row makes
+    # the sheet taller, so that a click on it is the box's.
+    o, left, top = shown
+    at(y, x, node) = Row(fixed(wide), Alignment.Start, padding(y, 0px, 0px, x), node)
+    rest = outcome_rest!(sub, o, wide)
+    under = rest === nothing ? () : (at(top + o.high + 3px, clamp(left, 0px, max(wide - rest.across, 0px)), rest),)
+    Stack(fixed(wide), Alignment.Start, doc, at(top, left, o), under...)
   end
+end
+
+"""
+The box of what ⌘Return last ran in the sheet `s` came to, and where it goes
+from the top left of the sheet's text, as `(box, left, top)`. As in a page's
+sheet, it's to the right of the code that ran, on the line where that code
+ends. When the sheet, which is `wide`, has no room there, it's under that
+line. It's nothing when no code ran, or the caret has left the row.
+"""
+sheet_outcome!(s::DesignSheet, wide) = begin
+  sub = s.sub
+  list = follow_outcomes!(sub)
+  isempty(list) && return nothing
+  o = last(list)
+  p = o.cols === nothing ? nothing : sum_box_place(sub, o)
+  p === nothing && return nothing
+  o.size = body(sub).size * 0.8   # as a page's box is beside its text
+  o.high = px(round(num(o.size * 1.7)))
+  o.low = nothing   # a sheet in a design has no levels
+  cell = measure(outcome_face(o.size), "0")
+  # How many characters a box that starts at `left` has room for, beside its padding, its border and its arrow
+  fits(left) = floor(Int, num(wide - left - 34px) / num(cell))
+  left, top = p.right + OUTCOME_GAP, p.row + (p.high - o.high) / 2
+  fits(left) < min(length(o.brief), 16) && ((left, top) = (p.line, p.top + 2px))
+  n = max(fits(left), 1)
+  o.shown = length(o.brief) > n ? first(o.brief, n - 1) * "…" : o.brief
+  o.rest = o.shown == o.brief ? String(chopprefix(chopprefix(o.full, o.brief), "\n")) : o.full
+  o.from = o.shown == o.brief ? 2 : 1
+  o.more = o.node !== nothing || o.subject !== nothing || o.whole !== nothing || !isempty(o.rest)
+  o.across = 0px   # the rest is under the box, and isn't one piece with it
+  (o, left, px(round(num(top))))
 end
 
 # A click on the sheet gives it the keyboard, and goes no further: the design would take the keyboard back. A click on
@@ -432,7 +483,8 @@ end
 sheet_key(s::DesignSheet, e, w, K, command) = begin
   # While the list of parameters shows under the row, ↑ ↓ Return Tab and Esc are the list's: see cad/view.jl
   K in (Keys.up, Keys.down, Keys.enter, Keys.tab, Keys.escape) && unmodified(w) && Designs.names_key!(s, w, K) && return handled
-  K == Keys.escape && return nothing
+  # Esc takes away the box of what ⌘Return ran, as it does on a page. With no box, it goes to the design.
+  K == Keys.escape && return unmodified(w) && !isempty(follow_outcomes!(e)) && forget_outcomes!(e) ? handled : nothing
   b = e.buf
   # ⌘A selects the rows, and not the lines of the block round them
   command == :select_all && ((b.anchor, b.caret) = ((2, 0), line_end(b, length(b.lines) - 1)); touch!(e); return handled)
