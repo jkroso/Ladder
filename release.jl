@@ -1,7 +1,9 @@
 # Make a release of Ladder: an app that other Macs open, in a zip file.
 #
-#     julia --project=. release.jl             builds build/Ladder-<version>.zip
-#     julia --project=. release.jl --publish   then puts it on GitHub as a release
+#     julia +nightly --project=. release.jl             builds build/Ladder-<version>.zip
+#     julia +nightly --project=. release.jl --publish   then puts it on GitHub as a release
+#
+# The app is built with Julia 1.15 or later: see app/build.jl.
 #
 # The version comes from the VERSION file. Change it before each release.
 #

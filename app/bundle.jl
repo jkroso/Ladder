@@ -1,8 +1,8 @@
 # Builds Ladder as a standalone Mac app with JuliaC. build.jl includes this
 # file and calls `Bundle.build_app`:
 #
-#     julia --project=. app/build.jl
-#     julia --project=. app/build.jl --install
+#     julia +nightly --project=. app/build.jl
+#     julia +nightly --project=. app/build.jl --install
 #
 # It writes the app into build/, checks it with the app's self-test, and prints
 # how much space each part takes. The app runs without Julia installed.
@@ -38,6 +38,7 @@
 #                        what it was built with.
 #   APP_KIP=path         a folder of Kip to build with, in place of the Kip that Julia's own list of
 #                        packages has.
+#   APP_ANY_JULIA=0      1 builds with a Julia older than 1.15, which build.jl refuses otherwise.
 #
 # The app's entry point is app.jl, which starts with start.jl.
 

@@ -1,6 +1,11 @@
-# Build Ladder as a standalone Mac app with JuliaC:
+# Build Ladder as a standalone Mac app with JuliaC, with Julia 1.15 or later:
 #
-#     julia --project=. app/build.jl
+#     julia +nightly --project=. app/build.jl
+#
+# `+nightly` is juliaup's name for Julia 1.15 until 1.15 is released. Plain
+# `julia` here is 1.13, and the build stops with a message if it's run with
+# that, so that it doesn't put a 1.13 app in place of the 1.15 one. 1.15 keeps
+# a cache of the code it compiles, so the app compiles far less as it starts.
 #
 # It writes build/Ladder.app, signed with your Developer ID certificate if your
 # keychain has one. Add `--install` to copy it into /Applications too. See
@@ -25,6 +30,9 @@ using Kip
 
 include("bundle.jl")
 
+"The oldest Julia that builds the app: see the top of this file"
+const LEAST_JULIA = v"1.15.0-"
+
 """
 Build Ladder into `build/Ladder.app` and return `(; app, version)`.
 With `install=true`, copy the built app into /Applications.
@@ -35,6 +43,9 @@ function build_ladder(; install::Bool=false,
                         releasing::Bool=Bundle.is_releasing(),
                         signer::AbstractString=Bundle.default_signer(),
                         packages=Bundle.find_packages())
+  VERSION >= LEAST_JULIA || Bundle.option("ANY_JULIA", "0") == "1" ||
+    error("Ladder's app is built with Julia 1.15 or later, and this is Julia $VERSION. " *
+          "Run `julia +nightly --project=. app/build.jl` instead. APP_ANY_JULIA=1 builds it with this Julia anyway.")
   version = Facts.app_version()
   # macOS asks before the app can read your Desktop, Documents and Downloads
   # folders, and shows this reason
