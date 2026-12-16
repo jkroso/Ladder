@@ -603,7 +603,7 @@ took!(e, run::PageRun, r) = begin
       e.nodes[key] = r.out
       r.out[2] && push!(problems, r.out[1])
     else
-      shown = Shown(value=r.out, inline=true)
+      shown = Shown(value=r.out, inline=true, of=r.value)
       r.out isa SemanticUI && own!(shown, r.out)
       e.nodes[key] = shown
     end
@@ -773,7 +773,7 @@ run_item(e, item, m, path, dir, given, cache, ours) = begin
         push!(given_now, (String(item.name), given_text(item.code)))
       end
     end
-    return (kind=:sum, place=item.place, code=item.code, n=item.n, out=out, amount=amount, gave=gave, given=given_now)
+    return (kind=:sum, place=item.place, code=item.code, n=item.n, out=out, value=failed ? nothing : value, amount=amount, gave=gave, given=given_now)
   elseif item.kind == :sheet
     rows = item.rows
     results = try

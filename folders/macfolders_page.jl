@@ -9,7 +9,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"...
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect ishovered cursor open_url redraw_in! image_aspect system_menu TextInput Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect ishovered cursor open_url redraw_in! image_aspect TextInput Icon
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use Colors: @colorant_str, RGBA
@@ -362,7 +362,7 @@ filelist_menu!(v::FileList, w, it::ListItem) = begin
   end
   off = v.trash && !any(n -> haskey(v.origins, n), names) ? [1] : Int[]
   ticked = length(names) > 1 ? () : menu_ticks(items, it.path)
-  system_menu(w, items, act; off, ticked) || drawn_menu!(w, items, act; off, ticked)
+  drawn_menu!(w, items, act; off, ticked)
   nothing
 end
 
@@ -867,7 +867,7 @@ onkey(v::TilesView, ev::KeyPress{Keys.mouse_right}) = begin
     nothing
   end
   ticked = length(names) > 1 ? () : menu_ticks(items, t.path)
-  system_menu(ev.window, items, act; ticked) || drawn_menu!(ev.window, items, act; ticked)
+  drawn_menu!(ev.window, items, act; ticked)
   handled
 end
 

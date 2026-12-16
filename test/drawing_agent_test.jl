@@ -292,10 +292,11 @@ end
   prev_pb = Pasteboard.other[]
   Sys.isapple() && (Pasteboard.other[] = Pasteboard.private_board())
   pick_menu(name) = begin
-    menu = only(p for p in popups(w) if p.key == :menu)
-    k = findfirst(==(name), menu.content.items)
-    k === nothing && error("Menu missing '$name': $(menu.content.items)")
-    click((round(Int, menu.scene.left.value) + 40, round(Int, menu.scene.top.value) + 1 + 28 * (k - 1) + 14))
+    menu = K.open_menu(w)
+    k = findfirst(it -> it.name == name, menu.entries)
+    k === nothing && error("Menu missing '$name': $(K.menu_words(menu))")
+    r = rect(menu.lines[k])
+    click((round(Int, r.left.value) + 40, round(Int, r.top.value) + 14))
     frames()
   end
   try
@@ -327,8 +328,7 @@ end
     mx, my = round(Int, K.num(r.left + r.width / 2)), round(Int, K.num(r.top + r.height / 2))
     at((mx, my))
     key(Keys.mouse_right)
-    menu = only(p for p in popups(w) if p.key == :menu)
-    @test "Select All" in menu.content.items
+    @test "Select All" in K.menu_words(K.open_menu(w))
     pick_menu("Select All")
     @test length(K.canvas_selected(cv)) == total_c + total_s
 
@@ -373,8 +373,7 @@ end
     smx, smy = round(Int, K.num(sr.left + sr.width / 2)), round(Int, K.num(sr.top + sr.height / 2))
     at((smx, smy))
     key(Keys.mouse_right)
-    smenu = only(p for p in popups(w) if p.key == :menu)
-    @test "Select All" in smenu.content.items
+    @test "Select All" in K.menu_words(K.open_menu(w))
     pick_menu("Select All")
     @test length(K.selected_indices(sv)) == total_sh
 

@@ -75,6 +75,7 @@ include("extensions.jl")
 @use "../files/remote_page" => RemotePageMod
 @use "../files/long_file" => LongFileMod
 @use "../folder_page" => FolderPageMod
+@use "../menu" => MenuMod
 @use "../folders/git" => GitMod
 @use "../folders/git_marks" => GitMarksMod
 @use "../folders/git_page" => GitPageMod
@@ -516,15 +517,16 @@ warm_up() = begin
   end
   press(Keys.up); press(Keys.right); press(Keys.down); press(Keys.enter)
   press(Keys.backslash, Keys.cmd, Keys.shft); press(Keys.up); press(Keys.enter)
-  # Ladder draws a menu, 28px for each item. `pick` clicks the item with the name it's given, where
-  # the menu is: a menu that would run off the bottom of the window moves up, an item that's grey isn't
-  # in it, and the items above Insert change. `x` is a place across the menu.
-  items() = only(p for p in popups(w) if p.key == :menu).content.items
-  pick(name, x=540) = begin
-    menu = only(p for p in popups(w) if p.key == :menu)
-    k = findfirst(in((name, name * "  ›")), menu.content.items)
-    k === nothing && error("The menu has no item called $name. Its items are ", join(menu.content.items, ", "))
-    click(x, round(Int, menu.scene.top.value) + 1 + 28(k - 1) + 14)
+  # `pick` clicks the item of the menu with the name it's given, where the item is. An item that a tall
+  # menu has scrolled out of the window is chosen with no click.
+  items() = LadderMod.menu_words(LadderMod.open_menu(w))
+  pick(name) = begin
+    menu = LadderMod.open_menu(w)
+    k = findfirst(it -> it.name == name && !it.off, menu.entries)
+    k === nothing && error("The menu has no item called $name. Its items are ", join(items(), ", "))
+    r = rect(menu.lines[k])
+    y = r === nothing ? -1 : round(Int, (r.top + r.height / 2).value)
+    0 < y < w.size[2].value - 10 ? click(round(Int, r.left.value) + 60, y) : (LadderMod.choose_item!(menu, name); frame(w))
   end
   # A click on a name in the sidebar, and on its icon. The files go back to the top of their scroll first. The
   # files are in the tab of the file that shows (⌘⇧\ opened them), and a file that a click opens gets a tab,
@@ -540,7 +542,7 @@ warm_up() = begin
   click(60, first_file()); click(19, first_file())
   # The menu of a file: open it and click away, then rename the file and change your mind
   right_click(60, first_file()); click(700, 500)
-  right_click(60, first_file()); pick("Rename", 120)
+  right_click(60, first_file()); pick("Rename")
   press(Keys.a); press(Keys.escape); press(Keys.escape)
   # The menu of the page: open it and click away, then add a block of each kind from its Insert menu.
   # A recording is left out, since it would record from the microphone while the app is built.
@@ -900,7 +902,7 @@ export start
     EditorTypeMod.Editor, TextInput, TitlePathMod.TitleSearch, TermViewMod.TerminalView,
     FolderTableMod.FolderTable, ImageViewMod.ImageView, VideoViewMod.VideoView,
     WebBrowserMod.Browser, EmailViewMod.SentPage, PdfViewMod.PDFEditorView,
-    JsonViewMod.JSONTree, UIDraw.MenuList,
+    JsonViewMod.JSONTree, MenuMod.MenuCard,
   )
   for k in unique!(collect(values(MiniFB.keymap)))
     precompile(KeyPress{k}, (Int, Window))
@@ -950,8 +952,8 @@ export start
   catch end
   # Precompile menu, sheet, terminal, agent recall/session, sleep, and common FS.File{:ext} paths
   try
-    precompile(FolderPageMod.drawn_menu!, (Window, Vector{Any}, Function))
-    precompile(FolderPageMod.drawn_menu_impl!, (Window, Vector{Any}, Any, Vector{Any}, Vector{Any}, Vector{Int}, Tuple{px, px}))
+    precompile(MenuMod.open_menu!, (Window, Vector{MenuMod.MenuItem}))
+    precompile(MenuMod.menu_list, (Vector{Any},))
     precompile(SheetMod.assign!, (Module, Vector{Pair{Symbol, Any}}))
     precompile(SheetMod.setglobals!, (Module, Vector{Pair{Symbol, Any}}))
     for ET in (MethodError, UndefVarError, BoundsError, DomainError, DivideError, ArgumentError, ErrorException)

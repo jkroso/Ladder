@@ -25,7 +25,7 @@
 @use "./buffer" exports...
 @use "./editor_type" exports...
 
-export note_mark, notes_stamp, col_slice, equation, ticked_then, evaluate, keep_value!, TEXT_SIZE, body, HEADINGS, SITE_HEADINGS,
+export note_mark, notes_stamp, col_slice, equation, ticked_then, evaluate, last_value, keep_value!, TEXT_SIZE, body, HEADINGS, SITE_HEADINGS,
        face, highlighter, WEIGHT_NAMES, HEAVIEST, weight_label, text_style, slanted, bolder, emboldened,
        Weight, font_weights, text_weights, nearest_weight, weight_called, text_weight, piece,
        installed_weight, use_code_font!, isfixed, font_label, font_family, fixed_fonts, once_each, COPIES,
@@ -52,6 +52,9 @@ function ticked_then end
 
 "Run the code `code` of a live block or of inline code on the page of the editor `e`, and give what it shows"
 function evaluate end
+
+"The value that the code that `evaluate` ran last gave"
+function last_value end
 
 "Keep what the `n`th sum `code` of the page of the editor `e` came to, so that the sheets under it can use it"
 function keep_value! end
@@ -665,7 +668,7 @@ made(e, code::String, n::Int) = begin
     sums_run[] += 1
     out = evaluate(e, code, key=key, inline=true)
     out isa Tuple && (keep_value!(e, code, n, out); return out)
-    shown = Shown(value=out, inline=true)
+    shown = Shown(value=out, inline=true, of=last_value(e))
     out isa SemanticUI && own!(shown, out)
     shown
   end

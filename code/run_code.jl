@@ -125,6 +125,7 @@ outcome_face(size, ink=colours.ink) = Face(codefont(), codestyle(), size, ink, f
   node::Any = nothing               # a Shown, when the value is a UI node
   subject::Any = nothing            # the value itself, when it's a function, a module or a type, which has more to show than its text
   whole::Any = nothing              # the value itself, when the open box lists its parts: a struct, or a UI node in a file of code
+  given::Any = nothing              # the value itself, for the items that `menu_items` gives it
   open::Bool = false                # the rest shows under the box
   body::Any = nothing               # the OutcomeBody that shows the rest
   source::Any = nothing             # what the levels under the value show the code of: a Defined or a Thunk, or nothing
@@ -752,8 +753,9 @@ came_back!(run::CodeRun, piece) = begin
   o.brief, o.full = String(first(split(full, '\n'))), full
   o.printed = isempty(said) ? 0 : count('\n', said) + 1
   o.failed = piece.wrong
-  o.node = piece.node ? own!(e, Shown(value=piece.shows, inline=true)) : nothing
+  o.node = piece.node ? own!(e, Shown(value=piece.shows, inline=true, of=piece.value)) : nothing
   o.whole = piece.whole ? piece.shows : nothing
+  o.given = piece.wrong ? nothing : piece.value
   o.subject = !piece.wrong && (piece.shows isa Union{Function,Module} || declared(piece.shows)) ? piece.shows : nothing
   # A node shows at once, because its name alone says little
   o.open = o.node !== nothing || o.whole isa Union{SemanticUI,GeometricUI}

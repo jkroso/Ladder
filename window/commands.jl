@@ -1327,8 +1327,8 @@ onkey(e::Editor, ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},
   # A click on the page past a table that fills the window selects no cell of it
   g = ev isa KeyPress{Keys.mouse_left} ? grid_view(e) : nothing
   g === nothing || (g.table.pick = nothing)
-  # While a picture or a model fills the window, a right-click has no menu
-  zooming(e) === nothing || e.popup != :none || return
+  # While a picture or a model fills the window, a click on it isn't the page's. A right-click shows the menu of what fills it.
+  zooming(e) === nothing || e.popup != :none || ev isa KeyPress{Keys.mouse_right} || return
   slideshow(e) === nothing || return   # nor has a right-click on a slide
   ev isa KeyPress{Keys.mouse_right} && return context_menu!(e, ev.window)
   nothing

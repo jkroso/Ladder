@@ -118,8 +118,8 @@ const w = Window(e, size=(1100px, 760px))
 const (; frames, at, press, release, click, typed, key, shot) = drive(w, frames=3, pressed=1, latest=true)
 frames()
 
-menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
-choose(name) = (m = menu(); foreach(_ -> key(Keys.down), 1:findfirst(==(name), m.items)); key(Keys.enter))
+menu() = (m = K.open_menu(w); m === nothing ? nothing : (items=K.menu_words(m),))
+choose(name) = (K.choose_item!(K.open_menu(w), name); frames())
 right_click(place) = (at(place); onkey(w, KeyPress{Keys.mouse_right}(0, w)); frames())
 "Sort the folder table `t` by the column `k` from its heading's menu, Z, the largest or the newest first when `desc` is true"
 sort_by(t, k, desc) = (click(middle(t.heads[k])); click(middle(t.parts[(:order, desc)])); K.close_folder_menu!(t); frames())

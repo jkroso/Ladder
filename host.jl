@@ -44,7 +44,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        inside_path, issettings, ladder_runs, load_settings!, mark, mark_pointed,
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
-       rename_key!, ring_part, run_startup!, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
+       rename_key!, ring_part, run_startup!, object_menu, node_groups, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
        toggle_palette!, toggle_settings!, show_settings!, transclusion_item, watch_front!, whole_node, window_object,
        pdf_shown, pdfs, unsaved_pdfs, save_unsaved_pdf!, close_pdfs!, leave_pdf!, pdf_tick!, pdf_text_look, pdf_level!, pdf_save_page!,
        cut_page, video_shown, videos, unsaved_videos, close_videos!, leave_video!, video_tick!, video,
@@ -557,6 +557,12 @@ function ismouse end
 
 "Show the menu of the file or the folder at `path`"
 function file_menu! end
+
+"The items of the menu of what's at the mouse on the page: see page/object_menu.jl"
+function object_menu end
+
+"The groups of items of the nodes at the mouse, and of the values that they show: see page/object_menu.jl"
+function node_groups end
 
 "The document as a page of HTML"
 function page_html end

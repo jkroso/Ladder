@@ -274,10 +274,11 @@ describe(t::CalendarTick) = begin
       (done ? (Icon("check", size=11px, color=colours.bg),) : ())...)
 end
 
-onkey(t::CalendarTick, ::KeyPress{Keys.mouse_left}) = begin
-  c = t.of
+onkey(t::CalendarTick, ::KeyPress{Keys.mouse_left}) = (settle!(t.of.of); tick_thing!(t.of))
+
+"Tick the to-do item that `c` shows, or take its tick away"
+tick_thing!(c::CalendarThing) = begin
   v, thing = c.of, c.thing
-  settle!(v)
   e = editor(v)
   (thing === nothing || readonly(e.buf)) && return handled
   place = item_place(v, thing.key)

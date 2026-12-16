@@ -12,7 +12,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll onfiledrop flt
 @use "github.com/jkroso/Font.jl" ["units" px]
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider show_menu! ColorPicker popup! popups Bubble system_menu click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font TextInput Icon ElasticSlider ColorPicker popup! popups Bubble click_starts! click_ends!
 @use Colors: Colorant, RGBA, RGB, HSV, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
@@ -23,6 +23,8 @@
 @use "./export" => Export
 @use "./playback" => Playback
 @use "../look" key_tip
+@use "../menu" => Menus
+@use "../menu" open_menu!
 
 # --- layout & colour constants -------------------------------------------------------
 
@@ -3397,9 +3399,7 @@ function _clip_menu(v::VideoView, c::Cuts.Clip)::Vector{Pair{String,Any}}
 end
 
 """
-A right-click on a clip selects it and shows its menu (see `_clip_menu`). It's a menu of
-macOS's own, like the other menus of Ladder. A window that isn't on a screen, like the one
-a test makes, gets a menu that UI.jl draws.
+A right-click on a clip selects it and shows its menu: see `_clip_menu`
 """
 onkey(tl::TimelineCanvas, e::KeyPress{Keys.mouse_right}) = begin
   v = tl.of
@@ -3412,15 +3412,7 @@ onkey(tl::TimelineCanvas, e::KeyPress{Keys.mouse_right}) = begin
   c = Commands.find_clip(doc, hit[2])
   items = c === nothing ? Pair{String,Any}[] : _clip_menu(v, c)
   isempty(items) && return handled
-  act(i...) = begin
-    f = get(items, first(i), "" => nothing)[2]
-    f === nothing || f()
-    redraw_in!(v, 0)
-    nothing
-  end
-  off = findall(x -> x[2] === nothing, items)
-  system_menu(e.window, first.(items), act; off) ||
-    show_menu!(e.window, first.(items), px(mx), px(my), 190px, theme=theme(v), item_height=28px, lift=3.0, onselect=act)
+  open_menu!(e.window, items)
   redraw_in!(v, 0)
   handled
 end

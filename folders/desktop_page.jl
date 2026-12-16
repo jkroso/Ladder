@@ -34,7 +34,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus handled rect cursor open_url redraw_in! image_source image_aspect system_menu Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus handled rect cursor open_url redraw_in! image_source image_aspect Icon
 @use "../files/pictures" picture thumbnail finder_icon
 @use "../markdown" words
 @use "../blocks/spreadsheet" moved
@@ -577,7 +577,7 @@ desktop_menu!(v::DesktopView, w, at) = begin
   # The way that the desktop is sorted now has a tick. A sorted desktop has nothing to clean up, as in the Finder.
   ticked = [(sorts, findfirst(==(desktop_sort(v.path)), DESKTOP_SORTS))]
   off = desktop_look(v).order == :none ? Int[] : [cleans - 1, cleans]
-  system_menu(w, DESKTOP_MENU, act; off, ticked) || drawn_menu!(w, DESKTOP_MENU, act; off, ticked)
+  drawn_menu!(w, DESKTOP_MENU, act; off, ticked)
   nothing
 end
 
@@ -601,7 +601,7 @@ icon_menu!(v::DesktopView, w, name) = begin
     nothing
   end
   ticked = length(names) > 1 ? () : menu_ticks(items, path)
-  system_menu(w, items, act; ticked) || drawn_menu!(w, items, act; ticked)
+  drawn_menu!(w, items, act; ticked)
   nothing
 end
 
@@ -875,7 +875,7 @@ desktop_menu!(v::SitesView, w, at) = begin
   ticked = [(sorts, findfirst(==(now), SITES_SORTS))]
   # A sorted desktop has nothing to clean up, as in the Finder
   off = look.order == :none ? Int[] : [sorts + 1, sorts + 2]
-  system_menu(w, SITES_MENU, act; off, ticked) || drawn_menu!(w, SITES_MENU, act; off, ticked)
+  drawn_menu!(w, SITES_MENU, act; off, ticked)
   nothing
 end
 
@@ -891,7 +891,7 @@ icon_menu!(v::SitesView, w, name) = begin
     item == "Remove from Favourites" ? desktop_remove!(v, names) : nothing
     nothing
   end
-  system_menu(w, items, act) || drawn_menu!(w, items, act)
+  drawn_menu!(w, items, act)
   nothing
 end
 

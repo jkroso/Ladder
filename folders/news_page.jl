@@ -49,7 +49,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! system_menu Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! Icon
 @use "../markdown" front_matter
 @use "../blocks/spreadsheet" moved
 @use "../files/remote" => Remote
@@ -646,7 +646,7 @@ onkey(s::NewsStory, ev::KeyPress{Keys.mouse_right}) = begin
   a === nothing && return handled
   ticked = a.liked === nothing ? () : [(a.liked ? 3 : 4,)]
   act(i...) = news_story_act!(editor(s), s.path, last(i))
-  system_menu(ev.window, NEWS_STORY_MENU, act; ticked) || drawn_menu!(ev.window, NEWS_STORY_MENU, act; ticked)
+  drawn_menu!(ev.window, NEWS_STORY_MENU, act; ticked)
   handled
 end
 

@@ -38,7 +38,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus tabbed! with_theme handled draw ui ishovered cursor redraw_in! MouseScroll Pinch with_clip skia_font onpinch TextInput SVGPath Icon icon_cache system_menu
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus tabbed! with_theme handled draw ui ishovered cursor redraw_in! MouseScroll Pinch with_clip skia_font onpinch TextInput SVGPath Icon icon_cache
 @use "../files/pictures" picture
 @use "../markdown" words
 @use "./sheet" parts
@@ -1241,7 +1241,7 @@ sketch_context_menu!(v::SketchView, w) = begin
     item == "Select All" ? select_all_sketch!(v) : nothing
     redraw_in!(v, 0.001)
   end
-  system_menu(w, DRAWING_MENU, act; off) || drawn_menu!(w, DRAWING_MENU, act; off)
+  drawn_menu!(w, DRAWING_MENU, act; off)
   handled
 end
 

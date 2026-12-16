@@ -272,6 +272,32 @@ Open [progress.jl](progress.jl) to see how a kind of block is written in a Julia
 
 A kind of block can have levels of abstraction of its own, above its lines and its graphics. Its file says what they are with three functions: `levels`, `level` and `level!`. Ladder shows such a block as it shows any block with levels, like a `check` block or a block of Julia code. While the mouse is over the block, a ladder shows at its right. Move the mouse onto that ladder, and click the tag of a level. While the block is selected, ⌘E goes down a level and up again. The ladder in the top bar is always for the page as a whole. The page [ladder-of-abstraction.md](ladder-of-abstraction.md) has a block with five, and [car.jl](car.jl) is its file.
 
+## The menu of a right-click
+
+Right-click anything on a page, and a menu shows what you can do with that thing. Each item has an icon, and the keys that do the same are at its right. The menu starts with what's under the mouse, then has the block that it's in, and then the page:
+
+- **Words** can be cut, copied, made bold or italic, commented on, or turned into a heading, a list, a to-do item or a quote with Turn Into.
+- **A link** opens, or goes on the clipboard. **A sum** gives what it came to.
+- **A table** takes a new row or column beside the cell, and takes one away.
+- **Code** runs, and its names go to their definitions and their uses.
+- **A chart** changes its kind, a card of a board moves to another column, a day of a calendar takes an event, and a contact takes a phone number.
+- **A 3D model, a map or a video** has what its own buttons do.
+
+Every block can move up or down, be copied with Duplicate, or be deleted. The sidebar, a folder's page and the canvas show their menus in the same look. A right-click in a SolidCraft design picks the face, the edge or the body under the mouse, and its menu has the commands for it, like Extrude or Fillet. A drag with the right button still turns the design.
+
+The arrow keys go from item to item, → opens the menu of an item, and Return chooses. Type the first letters of a name to go to that item. Esc closes the menu.
+
+A type of your own adds its items with a method of `menu_items`. The counter in [Live blocks](#live-blocks) has one in `widgets.jl`. Right-click that counter to see Start Again and Set To in its menu:
+
+```text
+menu_items(c::Counter) = [(name="Start Again", act=() -> c.count = 0, icon="arrow-counterclockwise"), "-",
+                          "Set To" => ["Ten" => () -> c.count = 10, "A Hundred" => () -> c.count = 100]]
+```
+
+Each item is its name and the function that it runs, as `"Ten" => f`. A list in place of the function makes a menu beside the item, and `"-"` is a line between two groups. An item in brackets can say more: `icon` is the name of a [Bootstrap icon](https://icons.getbootstrap.com), `keys` shows at its right, `off=true` makes it grey, `ticked=true` gives it a tick, and `danger=true` makes it red. In the page's own code, `MenuItem("Ten", f; icon="dice-5")` makes one too.
+
+The method can be in a `julia` block of the page, in a file that the page loads, or in an extension. It works for a node that draws itself, and for any other value that code in the page comes to.
+
 ## The code of a thing
 
 A function draws each thing in this window: a block, a button, a row of the list of files. To find that function, press ⌘⇧P and run Show Code. A blue A goes round what the caret is on, and Return opens a window beside this one with its function in it. To see the code of something else, click it.
@@ -2034,7 +2060,7 @@ A file whose name ends in `.vt` opens as a terminal: see [Terminals](#terminals)
 
 A file whose name ends in `.chat` opens as a session with an agent: see [Work with an agent](#work-with-an-agent).
 
-Right-click the page to cut, copy or paste. The menu's Insert item adds a new block where you clicked: a heading, a list, a to-do item, a table, a sheet, a spreadsheet, a diagram, a takeoff, a schedule, a chart, a board, a calendar, a sketch, a canvas, a live block and more.
+[The menu of a right-click](#the-menu-of-a-right-click) has an item called Insert, which adds a new block where you clicked: a heading, a list, a to-do item, a table, a sheet, a spreadsheet, a diagram, a takeoff, a schedule, a chart, a board, a calendar, a sketch, a canvas, a live block and more.
 
 A file can start with front matter: lines like `title: Notes` between two lines of `---`. Ladder shows it as a block of its own, as at the top of this page. To see how many words a page has, press ⌘⇧P and run Word Count. It leaves out the front matter and the comments, and it also says how many characters the page has and how long it takes to read. To print the page, press ⌘⇧P and run Print. The Mac's print panel shows the page as it's drawn for paper.
 

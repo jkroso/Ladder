@@ -39,7 +39,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus with_theme handled draw ui rect clipboard! show_menu! show_tooltip! hide_tooltip! ishovered cursor open_url redraw_in! with_round_clip image_source TextInput Icon click_starts! click_ends! popup! close_popup! popups placed! RadioGroup reuse!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus with_theme handled draw ui rect clipboard! show_tooltip! hide_tooltip! ishovered cursor open_url redraw_in! with_round_clip image_source TextInput Icon click_starts! click_ends! popup! close_popup! popups placed! RadioGroup reuse!
 @use "../markdown" Kind words
 @use "../fuzzy" fuzzy_query fuzzy_match
 @use "./sheet" parts shown
@@ -307,9 +307,9 @@ contact_act!(v::ContactView, action, w) = begin
     # The menu hangs under the button, which stays while the menu is open
     k = action[2]
     v.menu = k
-    show_menu!(w, [first(m) for m in CONTACT_MENU], w.mouse[1], w.mouse[2], 150px, theme=menu_theme(), item_height=28px, lift=3.0,
-               under=v.parts[(:button, action)], gap=4px,
-               onselect=j -> (v.menu = 0; j in eachindex(CONTACT_MENU) && change!(v, k, last(CONTACT_MENU[j])); nothing))
+    r = rect(v.parts[(:button, action)])
+    open_menu!(w, [first(m) => (() -> (v.menu = 0; change!(v, k, last(m)); nothing)) for m in CONTACT_MENU];
+               at=r === nothing ? w.mouse : (r.left, r.top + r.height + 4px), onclose=() -> v.menu = 0)
   elseif kind == :keep
     keep_contact!(v, action[2])
   elseif kind == :delete

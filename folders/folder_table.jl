@@ -26,7 +26,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled popup! close_popup! ishovered cursor redraw_in! TextInput Icon rect system_menu hittest
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled popup! close_popup! ishovered cursor redraw_in! TextInput Icon rect hittest
 @use "../markdown" words
 @use "../blocks/sheet" parts known shown
 @use "../dates" => DatesRead
@@ -935,7 +935,7 @@ chosen_menu!(t::FolderTable, w) = begin
   end
   # A file that isn't on the disk any more can't be opened, copied or shown, as in a file's own menu
   off = all(ispath, paths) ? Int[] : findall(in(("Open in New Window", "Duplicate", "Show in Finder", "Ignore")), items)
-  system_menu(w, items, act; off) || drawn_menu!(w, items, act; off)
+  drawn_menu!(w, items, act; off)
   nothing
 end
 
@@ -990,7 +990,7 @@ end
 "The ways to sort a folder's table, as its menu names them: the column, and true when the largest or the newest comes first, as in the Finder"
 const TABLE_SORTS = ["Name" => (:name, false), "Kind" => (:kind, false), "Size" => (:size, true), "Date Modified" => (:when, true)]
 
-"The items of the menu of the folder of the table `t`, as `system_menu` takes them. \"-\" is a line between two groups."
+"The items of the menu of the folder of the table `t`, as `drawn_menu!` takes them. \"-\" is a line between two groups."
 table_menu(t::FolderTable) = Any["New Page", "New Folder", "New File", "New Terminal", "New Agent Session", "-",
                                  "Sort By" => first.(TABLE_SORTS), "Show Hidden Files", "-",
                                  "Copy Path", "Show in Finder", "-", favourite_item(t.path), theme_item(t.path)]
@@ -1018,7 +1018,7 @@ table_menu!(t::FolderTable, w) = begin
   ticked = menu_ticks(items, t.path)
   on === nothing || push!(ticked, (sorts, on))
   e.hidden && push!(ticked, (hidden,))
-  system_menu(w, items, act; ticked) || drawn_menu!(w, items, act; ticked)
+  drawn_menu!(w, items, act; ticked)
   nothing
 end
 

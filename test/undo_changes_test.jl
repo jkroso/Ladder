@@ -52,8 +52,8 @@ settle()
 "What git says of the file `name` now"
 status(name) = (again(); G.mark(G.state(repo), name))
 "The menu that shows, or nothing"
-menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
-choose(name) = (m = menu(); foreach(_ -> key(Keys.down), 1:findfirst(==(name), m.items)); key(Keys.enter))
+menu() = (m = K.open_menu(w); m === nothing ? nothing : (items=K.menu_words(m),))
+choose(name) = (K.choose_item!(K.open_menu(w), name); frames())
 right_click(place) = (at(place); onkey(w, KeyPress{Keys.mouse_right}(0, w)); frames())
 "The words of the toast of what the window last said"
 said() = (s = K.said_result(e); s === nothing ? "" : first(s))

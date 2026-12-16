@@ -965,12 +965,12 @@ end
   @test box().thing.node.text == "The end."
   K.close_ask!(box(), w)
   # A right-click on a block that shows as one thing, like a formula, puts the caret on it as a whole, as a click does.
-  # The menu's first item then puts the box round all of the block's lines, not round an empty line beside it.
+  # Ask in the menu then puts the box round all of the block's lines, not round an empty line beside it.
   w.mouse = typeof(w.mouse)(on_line(e, 4)...)
   K.page_menu!(e, w)
   frames(w, 1)
   @test b.caret == b.anchor == (3, 0) && K.picked(b) == (3, 5)
-  key(w, Keys.down); key(w, Keys.enter)
+  K.choose_item!(K.open_menu(w), "Ask $(K.asks_whom(e))…")
   frames(w, 2)
   t = box().thing
   @test (t.first, t.last) == (3, 5) && t.node.text == "```level\n3\n```" && K.asked_rect(e, t) !== nothing

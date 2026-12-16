@@ -45,7 +45,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source image_aspect onpinch TextInput system_menu
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source image_aspect onpinch TextInput
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../files/pictures" picture
 @use "../markdown" words fence_lang
@@ -1419,7 +1419,7 @@ canvas_context_menu!(v::CanvasView, w) = begin
     item == "Select All" ? select_all_canvas!(v) : nothing
     redraw_in!(v, 0.001)
   end
-  system_menu(w, DRAWING_MENU, act; off) || drawn_menu!(w, DRAWING_MENU, act; off)
+  drawn_menu!(w, DRAWING_MENU, act; off)
   handled
 end
 

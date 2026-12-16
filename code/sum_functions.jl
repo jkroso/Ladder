@@ -426,7 +426,7 @@ it has no node. Words show as they are, and any other value as Julia prints it.
 shown(v::FileBlock) = begin
   node = Base.invokelatest(present, v.value)
   words = node !== nothing ? "" : v.value isa AbstractString ? v.value : Base.invokelatest(repr, "text/plain", v.value)
-  s = own!(v, Shown(value=node === nothing ? note(words, colours.ink) : node))
+  s = own!(v, Shown(value=node === nothing ? note(words, colours.ink) : node, of=v.value))
   s.value isa SemanticUI && own!(s, s.value)
   s
 end

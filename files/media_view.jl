@@ -46,7 +46,7 @@ export Picture, own_width, pictures_dir, picture_item, HTML_BLOCK_TAGS, HTML_RAW
        TableLine, TableMore, FileGrid, file_grid, table_grid, grid_rows, row_flows, caption_high, has_more, more_words, rows_shown,
        chart_files, media_part, clock_time, video_item, TRANSCRIPT_W, TRANSCRIPT_HIGH,
        TRANSCRIPT_PAD, COPIED_FOR, Transcript, CopyButton, video_words, transcribe_video!,
-       transcript_of, transcript_w, said_text, SoundLine, TranscribeButton, TRANSCRIBE_GAP,
+       transcript_of, transcript_w, said_text, show_transcript!, SoundLine, TranscribeButton, TRANSCRIBE_GAP,
        transcribe_note, recorders, transcriptions, transcribed, recorder, sound_file, sound_line,
        sound_item, sound_over, transcribing, add_recording!, new_recording, add_words!, sound_tick!,
        chart_file, file_table, istable, table_rows, chart_path, table_file, table_html
@@ -990,13 +990,18 @@ onkey(b::TranscriptButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev
 onkey(b::TranscriptButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.quiet = true
   hide_tooltip!(ev.window)
+  show_transcript!(b, ev.window)
+end
+
+"Show what's said in the video that the button `b` is beside, in a drop-down under the button"
+show_transcript!(b::TranscriptButton, w) = begin
   e, p = editor(b), video_of(b.parent)
   p === nothing && return handled
   transcribe_video!(p.path)
   b.open = true
   t = Transcript(player=p, wide=transcript_w(e))
   t.copy = own!(t, CopyButton())
-  popup!(ev.window, t, anchor=b, gap=6px, width=t.wide, key=:transcript,
+  popup!(w, t, anchor=b, gap=6px, width=t.wide, key=:transcript,
          onclose=() -> (b.open = false), theme=component_theme(e.zoom))
   handled
 end

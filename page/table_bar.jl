@@ -22,7 +22,11 @@ const DASHES = (left=":---", center=":---:", right="---:")
 const ALIGN_ICONS = (left="text-left", center="text-center", right="text-right")
 const BAR_H = 26px
 
-"Change the table the caret is in, then put the caret back in a cell"
+"""
+Change the table the caret is in, then put the caret back in a cell. `:addrow`
+and `:addcol` add a row under the caret's and a column at its right. `:above`
+and `:before` add one on the other side.
+"""
 tableop!(e, action::Symbol) = begin
   b = e.buf
   inspread(b, b.caret[1]) && return spreadop!(e, action)
@@ -36,15 +40,15 @@ tableop!(e, action::Symbol) = begin
   n = maximum(length, rows)
   rows = [[r; fill(k == 2 ? "---" : "", n - length(r))] for (k, r) in enumerate(rows)]
   k = i - s + 1   # the caret's row in `rows`, where row 2 is the line of dashes
-  if action == :addrow
-    k = max(k, 2) + 1
+  if action in (:addrow, :above)
+    k = action == :above ? max(k, 3) : max(k, 2) + 1
     insert!(rows, k, fill("", n))
   elseif action == :delrow
     k == 1 && return   # the heading row stays
     deleteat!(rows, k)
     k = k > length(rows) ? (length(rows) > 2 ? length(rows) : 1) : k
-  elseif action == :addcol
-    c += 1
+  elseif action in (:addcol, :before)
+    action == :addcol && (c += 1)
     foreach((j, r) -> insert!(r, c, j == 2 ? "---" : ""), eachindex(rows), rows)
   elseif action == :delcol
     n == 1 && return

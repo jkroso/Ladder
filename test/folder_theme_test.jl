@@ -38,9 +38,9 @@ frames()
 "Show the page at `path` in the window"
 go!(path) = (K.open!(e, path); frames())
 "The menu that Ladder drew, or nothing"
-menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
-"Choose the item called `name` in the menu that Ladder drew, with ↓ and Return"
-choose(name) = (m = menu(); foreach(_ -> key(Keys.down), 1:findfirst(==(name), m.items)); key(Keys.enter))
+menu() = (m = K.open_menu(w); m === nothing ? nothing : (items=K.menu_words(m),))
+"Choose the item called `name` in the menu"
+choose(name) = (K.choose_item!(K.open_menu(w), name); frames())
 right_click(place) = (at(place); onkey(w, KeyPress{Keys.mouse_right}(0, w)); frames())
 
 @testset "a folder's page gives the folder and each folder in it its theme" begin

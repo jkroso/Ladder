@@ -14,6 +14,7 @@
 @use "../cad/engine" => Engines
 @use "../cad/design" => Models
 @use "../cad/pieces" => Pieces
+@use "../menu" => Menus
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Typed Keys onkey onmouse onscroll ontype
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/MiniFB.jl/skia" gpus GPU srgb
@@ -1010,6 +1011,28 @@ else
     seen(id, was)
   end
 
+  @testset "a click of the right button shows the menu of what's under the mouse" begin
+    v = view()
+    V.leave!(v); empty!(v.picked); V.fit!(v); frame(w)
+    was = v.eye
+    right_at(p) = (at(p); w.keys |= Keys.mouse_right; onkey(w, KeyPress{Keys.mouse_right}(0, w)); w.keys ⊻= Keys.mouse_right;
+                   onkey(w, KeyRelease{Keys.mouse_right}(0, w)); frame(w); Menus.menu_words(Menus.open_menu(w)))
+    items = right_at((330.0, 680.0))                              # no body is there
+    @test isempty(v.picked) && issubset(["Create Sketch", "Show All of It"], items)
+    @test v.eye == was
+    Menus.close_menu!(w)
+    x, y = first((x, y) for x in 340:20:900, y in 200:20:700 if V.panel_at(v, w, Vec2{px}(px(x), px(y))) === nothing &&
+                 (u = V.under(v, V.local_spot(v, (px(x), px(y)))); u !== nothing && u.kind == :face))
+    items = right_at((x, y))
+    @test only(v.picked).kind == :face && issubset(["Extrude", "Press Pull", "Look At", "Measure", "Hide Body", "Clear Selection"], items)
+    Menus.choose_item!(Menus.open_menu(w), "Look At"); frame(w)
+    @test v.eye != was
+    right_at((x, y)); Menus.close_menu!(w)
+    right_at((330.0, 680.0)); Menus.close_menu!(w)
+    @test isempty(v.picked)
+    V.fit!(v); v.eye = was
+  end
+
   @testset "the view turns, moves and comes nearer as in Fusion 360" begin
     v = view()
     V.fit!(v); frame(w)
@@ -1265,33 +1288,32 @@ else
     step = rect_middle(v.parts[(:step, 2)])
     right_click() = (at(step); w.keys |= Keys.mouse_right; onkey(w, KeyPress{Keys.mouse_right}(0, w)); w.keys ⊻= Keys.mouse_right;
                      onkey(w, KeyRelease{Keys.mouse_right}(0, w)); frame(w))
-    menu() = only(p for p in popups(w) if p.key == V.MENU_KEY)
     right_click()
-    @test menu().content isa V.Menu
-    @test menu().content.title == uppercase(Models.timeline(m)[2]["name"])
-    @test [it isa Pair ? it.second : it for it in menu().content.items] == ["Edit", "Rename", "Suppress", "Roll the history to here", "-", "Delete"]
-    @test K.num(menu().scene.top + menu().scene.height) < step[2]
+    @test Menus.menu_words(Menus.open_menu(w)) == ["Edit", "Rename", "Suppress", "Roll the history to here", "Delete"]
+    menu_foot() = (p = only(p for p in popups(w) if p.content isa Menus.MenuCard); K.num(p.scene.top + p.scene.height))
+    @test menu_foot() < step[2]
     # The arrows light a line, past the rule, and Return picks it
     key(Keys.up); key(Keys.up)
-    @test menu().content.active == 4
+    @test Menus.open_menu(w).active == 4
     key(Keys.down); key(Keys.down)
-    @test menu().content.active == 1
+    @test Menus.open_menu(w).active == 1
     key(Keys.down); key(Keys.down)
-    @test menu().content.active == 3
+    @test Menus.open_menu(w).active == 3
     key(Keys.enter)
     settle()
-    @test !any(p -> p.key == V.MENU_KEY, popups(w))
+    @test Menus.open_menu(w) === nothing
     @test get(Models.timeline(m)[2], "suppressed", false) === true
     # A click on a line picks it too. The step is suppressed now, so its menu has Unsuppress.
     right_click()
-    @test menu().content.items[3] == ("eye" => "Unsuppress")
-    click(menu().content.lines[3])
+    @test Menus.menu_words(Menus.open_menu(w))[3] == "Unsuppress"
+    click(Menus.open_menu(w).lines[3])
     settle()
-    @test !any(p -> p.key == V.MENU_KEY, popups(w))
+    @test Menus.open_menu(w) === nothing
     @test get(Models.timeline(m)[2], "suppressed", false) !== true
     right_click()
     key(Keys.escape)
-    @test !any(p -> p.key == V.MENU_KEY, popups(w))
+    @test Menus.open_menu(w) === nothing
+    menu() = only(p for p in popups(w) if p.key == V.MENU_KEY)
     # The menu of a group lists the commands that have no button, each with its icon
     click(v.parts[(:group, "Model", "Create")]); frame(w)
     @test menu().content isa V.Menu && all(it -> it isa Pair && !isempty(it.first), menu().content.items)

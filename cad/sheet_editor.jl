@@ -50,7 +50,7 @@
 @use Skia
 @use "github.com/jkroso/JSON.jl" => JSON
 @use "./view" => Views
-@use "./view" DesignView Press Card press! card! icon_button word_button words menu! menu_width side_card labelled choice tick field_look input! text_of set_text! panel_look panel_colour panel_gap panel_round corner_round tab_round tab_room corner_room button_line levels_button outside_button grip! said dark num fitted ROW_H ROW_END BROWSER_W SIDE_W LABEL_W FIELD_H held_keys plain
+@use "./view" DesignView Press Card press! card! icon_button word_button words menu! right_menu! menu_width side_card labelled choice tick field_look input! text_of set_text! panel_look panel_colour panel_gap panel_round corner_round tab_round tab_room corner_room button_line levels_button outside_button grip! said dark num fitted ROW_H ROW_END BROWSER_W SIDE_W LABEL_W FIELD_H held_keys plain
 @use "./design" => Models
 @use "./engine" => Engines
 @use "./drawing" => Drawings
@@ -1905,7 +1905,7 @@ context_menu!(v::DesignView, s::Sheets, t, window) = begin
     end
   end
   isempty(items) && return
-  menu!(window, items, i -> acts[i](); width=220px, t=theme(v))
+  right_menu!(window, items, i -> acts[i]())
 end
 
 # Two fingers move the sheet. The wheel of a mouse, or two fingers with ⌘ held, make it bigger or smaller round the mouse.
@@ -2191,7 +2191,7 @@ drawing_menu!(v::DesignView, s::Sheets, window) = begin
   add("journal-plus", "New Drawing", () -> new_drawing!(v, s))
   push!(items, "-"); push!(acts, () -> nothing)
   add("trash", "Delete Drawing", () -> delete_drawing!(v, s))
-  menu!(window, items, i -> acts[i](); width=220px, t=theme(v))
+  right_menu!(window, items, i -> acts[i]())
 end
 
 "Make a new drawing of the design, with a sheet, and show it"
@@ -2220,7 +2220,7 @@ sheet_menu_of!(v::DesignView, s::Sheets, id, window; anchor=window.mouse) = begi
     k < length(order) && add("arrow-down", "Move Sheet Later", () -> reorder!(v, s, id, 1))
     add("trash", "Delete Sheet", () -> delete_sheet!(v, s, id))
   end
-  menu!(window, items, i -> acts[i](); anchor, width=200px, t=theme(v))
+  anchor === window.mouse ? right_menu!(window, items, i -> acts[i]()) : menu!(window, items, i -> acts[i](); anchor, width=200px, t=theme(v))
 end
 
 "Move the sheet `id` one place earlier among the drawing's sheets, with `by` -1, or later with 1"

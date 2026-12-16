@@ -56,6 +56,8 @@ sandbox(e) = begin
   foreach(path -> share!(m, path), USUAL)
   include_string(m, "@use \"github.com/jkroso/URI.jl/FSPath\" FSPath @fs_str")
   Core.eval(m, :(const $(Symbol("@colorant_str")) = $(var"@colorant_str")))
+  # A page's type gives its values items in the menu of a right-click with a method of its own: `menu_items(d::Dice) = [MenuItem("Roll", …)]`. See menu.jl.
+  Core.eval(m, :(const MenuItem = $MenuItem))
   # A live block can read and set each setting that has a name for a page's code: `page_theme()` gives "Sepia",
   # "Paper" or "Night", and `page_theme!("Night")` sets it. The rows of SETTINGS say what each name is and gives.
   for s in SETTINGS

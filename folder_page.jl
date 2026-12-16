@@ -8,7 +8,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def mixin!
 @use "github.com/jkroso/MiniFB.jl"...
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled show_menu! ishovered cursor viewport MouseScroll image_aspect Icon click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled ishovered cursor viewport MouseScroll image_aspect Icon click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
 @use Colors: @colorant_str, RGBA
 @use "./files/eml" => Eml
@@ -28,7 +28,7 @@
 export own!, node!, with_children!, MARKDOWN, window_size, PICTURES, MODELS, SOLIDS, DATABASES, TRACES, LOGS, TERMINALS, CHATS, CUTS, ARTS, SOUNDS, VIDEOS, ZIPS,
        TABLES, MAC_PICTURES, DOCUMENTS, FONTS, CODE, file_icon, SERIES_LIGHT, SERIES_DARK,
        series_colours, trouble, held_keys, only_held, unmodified, HELD, PRIMARY, platform_keys, commas, file_menu, several_menu, FOR_ONE, menu_ticks,
-       ignore_item, changed_in_git, menu_theme, drawn_menu!, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
+       ignore_item, changed_in_git, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
        page_note, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
        on_screen, behind_of, whole_picture, MEDIA_CACHE, media_dir, tilde, title, held, not_pictures,
@@ -151,7 +151,7 @@ const HELD = Keys.ctrl | Keys.cmd | Keys.opt | Keys.shft
 commas(n::Int) = replace(string(n), r"(?<=\d)(?=(\d{3})+$)" => ",")
 
 """
-The items of the menu of the file or the folder at `path`, as `system_menu`
+The items of the menu of the file or the folder at `path`, as `drawn_menu!`
 takes them. "-" is a line between two groups. A file has an item that opens it
 in the app that the Mac uses for it, unless that's Ladder. A folder has Theme,
 a menu of the colours that it can have of its own: see `theme_item`.
@@ -201,63 +201,11 @@ several_menu(paths) = begin
   items
 end
 
-"The ticks of the menu `items` of the folder at `path`, as `system_menu` takes them: the theme that the folder has of its own, in Theme"
+"The ticks of the menu `items` of the folder at `path`, as `drawn_menu!` takes them: the theme that the folder has of its own, in Theme"
 menu_ticks(items, path) = Any[(i, theme_ticked(path)) for i in eachindex(items) if items[i] isa Pair && first(items[i]) == "Theme"]
 
 "The item of a file's menu that leaves the file or the folder at `path` out of Ladder's lists, or shows it again"
 ignore_item(path) = Folders.isignored(path) ? "Stop Ignoring" : "Ignore"
-
-# A menu's text is 13/12 of its theme's size. This size makes it 13px, the size of a file's name in the sidebar.
-"The colours and the text size of a menu that floats over the window"
-menu_theme() = Theme(size=12px, surface=colours.float, text=colours.ink, dim=colours.dim, line=colours.line,
-                     hover=colours.hover, select=colours.active, family=SANS)
-
-"""
-Show `items` as a menu that Ladder draws, for a window that macOS has no menu
-for. They're the items that `system_menu` takes. An item that opens a menu
-shows that menu in this one's place.
-"""
-drawn_menu!(w, @nospecialize(items), @nospecialize(act); @nospecialize(off=()), @nospecialize(ticked=()), @nospecialize(path=()), at=(w.mouse[1], w.mouse[2])) = begin
-  items_v = items isa Vector{Any} ? items : Any[x for x in items]
-  off_v = Any[x for x in off]
-  ticked_v = Any[x for x in ticked]
-  path_v = Int[x for x in path]
-  drawn_menu_impl!(w, items_v, act, off_v, ticked_v, path_v, (convert(px, at[1]), convert(px, at[2])))
-end
-
-drawn_menu_impl!(w::Window, items::Vector{Any}, @nospecialize(act), off::Vector{Any}, ticked::Vector{Any}, path::Vector{Int}, at::Tuple{px,px}) = begin
-  has_path(list, i) = begin
-    isempty(path) && i in list && return true
-    for x in list
-      if x isa Tuple && length(x) == length(path) + 1 && x[end] == i
-        same = true
-        for j in eachindex(path)
-          x[j] == path[j] || (same = false; break)
-        end
-        same && return true
-      end
-    end
-    false
-  end
-  shown = Tuple{Int,Any}[]
-  names = String[]
-  for (i, entry) in enumerate(items)
-    (entry == "-" || has_path(off, i)) && continue
-    push!(shown, (i, entry))
-    push!(names, entry isa Pair ? first(entry) * "  ›" : has_path(ticked, i) ? "✓ " * string(entry) : string(entry))
-  end
-  show_menu!(w, names, at[1], at[2], 170px, theme=menu_theme(), item_height=28px, lift=3.0, onselect=k -> begin
-    k in eachindex(shown) || return
-    i, entry = shown[k]
-    if entry isa Pair
-      sub = last(entry)
-      sub_v = sub isa Vector{Any} ? sub : Any[x for x in sub]
-      drawn_menu_impl!(w, sub_v, act, off, ticked, [path; i], at)
-    else
-      isempty(path) ? act(i) : act(path..., i)
-    end
-  end)
-end
 
 workspace() = msg(cls("NSWorkspace"), "sharedWorkspace")
 

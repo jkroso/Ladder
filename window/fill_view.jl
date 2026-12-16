@@ -33,7 +33,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer WorldView play! has_life VideoPlayer pause! controls_show Mermaid click_starts! click_ends! paint_key
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe detach! window_of focus with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source has_image fills_screen fill_screen! onpinch Icon STLViewer WorldView play! has_life VideoPlayer pause! controls_show Mermaid click_starts! click_ends! paint_key
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" => Diagrams
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" natural pdf_pages pdf_page pdf_size
@@ -829,9 +829,7 @@ use_tool!(v::ZoomView, name, w) = begin
   isempty(tool.choices) && return (Diagrams.use!(m, name); handled)
   b = get(v.parts, (:button, (:tool, name)), nothing)
   left, top = b === nothing ? (w.mouse[1], w.mouse[2]) : (b.rect[1], b.rect[2])
-  tall = 28px * length(tool.choices) + 10px
-  show_menu!(w, [first(c) for c in tool.choices], left, top - tall - 6px, 200px, theme=menu_theme(), item_height=28px, lift=3.0,
-             onselect=k -> k in eachindex(tool.choices) && Diagrams.use!(m, name, last(tool.choices[k])))
+  open_menu!(w, [first(c) => (() -> Diagrams.use!(m, name, last(c))) for c in tool.choices]; at=(left, top), above=true)
   handled
 end
 
@@ -1082,8 +1080,7 @@ end
 onpinch(a::ZoomArea, ev::Pinch) = zoom_by!(a.of, ev.scale, num(ev.window.mouse[1]), num(ev.window.mouse[2]))
 
 # The keys are the view's, so none of them change the page under it: the editor gives each key to `zoom_key!`
-# when the key comes up to it. A right-click has no menu here.
-onkey(a::ZoomArea, ::KeyPress{Keys.mouse_right}) = handled
+# when the key comes up to it.
 ontype(::ZoomArea, ::Typed) = handled
 
 """

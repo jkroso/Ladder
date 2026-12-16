@@ -49,7 +49,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll system_menu Icon WrapMode clipboard! clipboard click_starts! click_ends! popups show_tooltip!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll Icon WrapMode clipboard! clipboard click_starts! click_ends! popups show_tooltip!
 @use "./chart" => Charts
 @use "./csv" => Csvs
 @use "../files/database" => Databases
@@ -620,7 +620,7 @@ onkey(t::SheetTotal, ev::KeyPress{Keys.mouse_left}) = begin
   now = findfirst(==(total_kind(s, c)), choices)
   act(i...) = (k = get(choices, last(i), nothing); k === nothing || ((v.table::FileSheet).totals[c] = k); nothing)
   ticked = now === nothing ? () : (now,)
-  system_menu(ev.window, items, act; ticked) || drawn_menu!(ev.window, items, act; ticked)
+  drawn_menu!(ev.window, items, act; ticked)
   handled
 end
 
@@ -844,7 +844,7 @@ onkey(f::SheetFrame, ev::KeyPress{Keys.mouse_right}) = begin
   act(i...) = (item = get(menu, last(i), "");
                startswith(item, "Delete") ? (length(picked) > 1 ? delete_rows!(v, picked) : delete_row!(v, r); (v.table::FileSheet).pick = nothing) :
                item in ("Add Row Above", "Add Row Below", "Add Row") ? add_row!(v, r, item != "Add Row Above") : nothing)
-  system_menu(w, menu, act) || drawn_menu!(w, menu, act)
+  drawn_menu!(w, menu, act)
   handled
 end
 

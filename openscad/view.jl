@@ -15,6 +15,7 @@
 @use "../cad/ink" Glyph Spinner
 @use "../web/svg" => WebSvg
 @use "../look" key_tip
+@use "../menu" right_click!
 @use "./customizer" ScadParam ScadPresets parse_customizer scad_literal coerce_param apply_params presets_path load_presets save_presets! preset_values active_values param_sections
 @use "./mesh" ScadMesh ScadStats DEFAULT_SCAD_COLOR read_mesh mesh_stats solid_data edge_lines wireframe_lines build_plate_grid
 @use "./engine" => Engines
@@ -1848,9 +1849,18 @@ onkey(v::ScadView, e::KeyPress{Keys.mouse_right}) = begin
   focus(v)
   at = local_spot(v, e.window.mouse)
   v.drag = ScadDrag(v.is2d ? :pan2d : :pan, at, v.eye.target)
+  v.parts[:right_at] = (at, v.eye)
   handled
 end
-onkey(v::ScadView, e::KeyRelease{Keys.mouse_right}) = (v.drag = nothing; handled)
+# A press that came up where it went down is a click, and shows the menu
+onkey(v::ScadView, e::KeyRelease{Keys.mouse_right}) = begin
+  v.drag = nothing
+  from, eye = pop!(v.parts, :right_at, (nothing, v.eye))
+  at = local_spot(v, e.window.mouse)
+  (from === nothing || hypot(at[1] - from[1], at[2] - from[2]) >= 4) && return handled
+  v.eye = eye
+  right_click!(v, e.window)
+end
 
 onkey(v::ScadView, e::KeyPress{Keys.mouse_middle}) = begin
   focus(v)

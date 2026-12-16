@@ -30,13 +30,9 @@ title() = e.nodes[:title]
 "The items of a menu, without the one that opens the file in the Mac's app for it, which this Mac chooses"
 ours(items) = filter(i -> i == "Open in New Window" || !startswith(i, "Open in "), items)
 "The menu that Ladder drew, or nothing"
-menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
-"Choose the item called `name` in the menu that Ladder drew, with ↓ and Return"
-choose(name) = begin
-  m = menu()
-  foreach(_ -> key(Keys.down), 1:findfirst(==(name), m.items))
-  key(Keys.enter)
-end
+menu() = (m = K.open_menu(w); m === nothing ? nothing : (items=K.menu_words(m),))
+"Choose the item called `name` in the menu"
+choose(name) = (K.choose_item!(K.open_menu(w), name); frames())
 renaming() = K.renaming(e, :title)
 
 @testset "a right-click on the file's name shows the file's menu" begin

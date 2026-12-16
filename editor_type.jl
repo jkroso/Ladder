@@ -541,6 +541,7 @@ a click on a checkbox shows.
   value::Any = nothing   # a SemanticUI or a GeometricUI
   was::Theme = light     # the theme that the text in a GeometricUI value has now
   inline::Bool = false   # made by inline code, so it's in a line of text and only as wide as what it shows
+  of::Any = nothing      # the value that the code gave, when it's known: a right-click on the node has its `menu_items`
 end
 
 # --- a small editor ----------------------------------------------------------------------

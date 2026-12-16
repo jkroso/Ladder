@@ -147,7 +147,8 @@ ring(ctx, g::Grid, (r, c), x, y) =
 
 """
 Add or remove a row or a column of the spreadsheet the caret is in, at the
-caret. Each formula still names the same cells after it: a cell that moved has
+caret. `:above` and `:before` add one before the caret's, and `:addrow` and
+`:addcol` one after it. Each formula still names the same cells after it: a cell that moved has
 a new name, so the formula is written with that name.
 """
 spreadop!(e, action::Symbol) = begin
@@ -160,8 +161,8 @@ spreadop!(e, action::Symbol) = begin
   rows = [[row; fill("", n - length(row))] for row in rows]
   r = i - s                                           # the caret's row
   c = nearest(spreadcells(b.lines[i]), b.caret[2])    # and its column
-  if action == :addrow
-    r += 1
+  if action in (:addrow, :above)
+    action == :addrow && (r += 1)
     rows = [moved.(row, 1, row=r) for row in rows]
     insert!(rows, r, fill("", n))
   elseif action == :delrow
@@ -169,8 +170,8 @@ spreadop!(e, action::Symbol) = begin
     deleteat!(rows, r)
     rows = [moved.(row, -1, row=r + 1) for row in rows]
     r = min(r, length(rows))
-  elseif action == :addcol
-    c += 1
+  elseif action in (:addcol, :before)
+    action == :addcol && (c += 1)
     rows = [moved.(row, 1, col=c) for row in rows]
     foreach(row -> insert!(row, c, ""), rows)
   elseif action == :delcol

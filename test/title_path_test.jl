@@ -34,7 +34,7 @@ const w = Window(e, size=(1100px, 760px))
 const (; frames, at, click, typed, key, shot) = drive(w, frames=3, pressed=1, latest=true)
 frames()
 
-menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
+menu() = (m = K.open_menu(w); m === nothing ? nothing : (items=K.menu_words(m),))
 "The lists of folders that show, from the one under the › on"
 lists() = K.folder_lists(w)
 "The list of a folder at `level`"

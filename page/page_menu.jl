@@ -1,7 +1,7 @@
 # The menu of the page, which a right-click on the page opens
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ishovered system_menu
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ishovered
 @use "../spelling" guesses
 @use "../markdown" Kind Line Cell tablecells front_matter
 @use "../blocks/sheet" SHEET
@@ -39,8 +39,8 @@ export INSERTS, PAGE_MENU, FIELD_MENU, add_front_matter!, context_menu!, cut!, p
 
 # --- the menu of the page ------------------------------------------------------------------
 #
-# A right-click on the page opens a menu at the mouse: cut, copy, paste, select
-# all, find, export, Insert and Show as Slides. On a word that's spelt wrong, the menu starts
+# A right-click on the page opens a menu at the mouse. Its items are about what's
+# there: see page/object_menu.jl. On a word that's spelt wrong, the menu starts
 # with the words it may have been meant to be. Insert opens a menu of the kinds of block that a page can
 # hold. A right-click on the selection keeps it. Anywhere else, it puts the
 # caret there first.
@@ -86,7 +86,8 @@ const INSERTS = [
   ("Front Matter",  ["---", "title: ", "---"],      (2, 7)),
 ]
 
-# Ask Agent… shows with the name of the agent that it asks, like "Ask Claude…": see `page_menu!`
+# The items of the menu that are about the whole page, or that put a block in it. `page_act!` does what each one says.
+# Ask Agent… shows with the name of the agent that it asks, like "Ask Claude…".
 const PAGE_MENU = ["Ask Agent…", "-", "Cut", "Copy", "Paste", "-", "Select All", "-", "Find…", "Export as HTML…", "-",
                    "Insert" => [x isa String ? x : x[1] for x in INSERTS], "-", "Show as Slides"]
 
@@ -204,8 +205,9 @@ end
 "Show the page's menu at the mouse"
 page_menu!(e, w) = begin
   b = e.buf
-  b.view == :file && return nothing   # a viewer has no text to copy or to find
   e.popup = :none
+  # A viewer has no text to put the caret in, and nor has a block that fills the window
+  (b.view == :file || full_block(e) !== nothing) && return (open_menu!(w, object_menu(e, w, nothing, [])); nothing)
   focus(e)
   at = settle(b, locate(e, w.mouse))
   # A right-click on a part that shows as one thing, like a formula or a diagram, puts the caret on it as a whole, as a click does
@@ -223,22 +225,9 @@ page_menu!(e, w) = begin
   spell = wrong === nothing ? Any[] : Any[(isempty(fixes) ? ["No Guesses Found"] : fixes)..., "Learn Spelling", "-"]
   n = length(spell)
   is_field_text(e) && return field_menu!(e, w, b, spell, wrong, fixes)
-  act(i, place...) = i <= n ? spell_act!(e, wrong, fixes, i) : page_act!(e, i - n, place...)
-  # Cut and Copy are grey with nothing selected, and Front Matter is grey in a document that has it
-  off = Any[]
-  wrong !== nothing && isempty(fixes) && push!(off, 1)
-  selecting(b) || append!(off, n .+ findall(in(("Cut", "Copy")), PAGE_MENU))
-  front_matter(b.lines) == 0 || push!(off, (n + findfirst(x -> x isa Pair, PAGE_MENU), length(INSERTS)))
-  # Each item that would change the text is grey for a file that's only shown
-  readonly(b) && append!(off, n .+ findall(x -> (x isa Pair ? first(x) : x) in ("Cut", "Paste", "Export as HTML…", "Insert", "Show as Slides"), PAGE_MENU))
-  b.fixed && append!(off, n .+ findall(x -> (x isa Pair ? first(x) : x) in ("Cut", "Paste", "Insert"), PAGE_MENU))
-  # A file of code or of text is no page, and has no place for a table or a recording
-  b.view in (:code, :text) && append!(off, n .+ findall(x -> (x isa Pair ? first(x) : x) in ("Export as HTML…", "Insert", "Show as Slides"), PAGE_MENU))
-  # A part of another page isn't the page that the window shows
-  hosted(e) === nothing || append!(off, n .+ findall(x -> (x isa Pair ? first(x) : x) in ("Find…", "Export as HTML…", "Show as Slides"), PAGE_MENU))
-  # Ask Agent… names the agent that it asks
-  items = Any[spell..., (x == "Ask Agent…" ? "Ask $(asks_whom(e))…" : x for x in PAGE_MENU)...]
-  system_menu(w, items, act; off) || drawn_menu!(w, items, act; off)
+  off = wrong !== nothing && isempty(fixes)
+  words = Any[x == "-" ? x : MenuItem(x, () -> spell_act!(e, wrong, fixes, k); icon="spell", off=off && k == 1) for (k, x) in enumerate(spell)]
+  open_menu!(w, object_menu(e, w, it, words))
   nothing
 end
 
@@ -266,13 +255,20 @@ field_menu!(e, w, b, spell, wrong, fixes) = begin
   wrong !== nothing && isempty(fixes) && push!(off, 1)
   selecting(b) || append!(off, n .+ findall(in(("Cut", "Copy")), FIELD_MENU))
   (readonly(b) || b.fixed) && append!(off, n .+ findall(in(("Cut", "Paste")), FIELD_MENU))
-  system_menu(w, items, act; off) || drawn_menu!(w, items, act; off)
+  drawn_menu!(w, items, act; off)
   nothing
 end
 
-"Show the menu for what the mouse is over: the page, or a file in the sidebar"
+host_menu!(e::Editor, w) = (context_menu!(e, w); true)
+
+"Show the menu for what the mouse is over: the page, what a piece of its code came to, or a file in the sidebar"
 context_menu!(e, w) = begin
   # The text is the editor's own node, so the mouse can be over it and not over the area around it
   onpage = ishovered(node!(Document, e, :document)) || ishovered(node!(Page, e, :page))
-  onpage ? page_menu!(e, w) : file_menu!(e, w)
+  onpage && return page_menu!(e, w)
+  # The click on a small editor, like the box that you type to an agent in, comes to the window's editor too
+  open_menu(w) === nothing || return nothing
+  # A part over the page, like the box of what code came to, has the items of its own
+  open_menu!(w, menu_groups(node_groups(e, w)...)) === nothing && file_menu!(e, w)
+  nothing
 end

@@ -85,11 +85,10 @@ end
   at((K.num(r.left) + 40, K.num(r.top + r.height / 2)))
   w.keys |= Keys.mouse_right; onkey(w, KeyPress{Keys.mouse_right}(0, w)); frames()
   w.keys ⊻= Keys.mouse_right; onkey(w, KeyRelease{Keys.mouse_right}(0, w)); frames()
-  i = findfirst(q -> q.key == :menu, popups(w))
-  @test i !== nothing
+  @test K.open_menu(w) !== nothing
   # Nothing is selected, so Cut and Copy don't show
-  @test popups(w)[i].content.items == ["Paste", "Select All"]
-  K.hide_menu!(w); frames()
+  @test K.menu_words(K.open_menu(w)) == ["Paste", "Select All"]
+  K.close_menu!(w); frames()
   # Select All from it selects the box's words, and not the page's
   K.page_act!(pane.field, findfirst(==("Select All"), K.PAGE_MENU))
   @test K.selection(pane.field.buf) == ((1, 0), (1, length("Some words to send")))

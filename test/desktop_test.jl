@@ -56,13 +56,9 @@ drag(from, to) = begin
 end
 right_click(place) = (at(place); onkey(w, KeyPress{Keys.mouse_right}(0, w)); frames())
 "The menu that Ladder drew, or nothing"
-menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
-"Choose the item called `name` in the menu that Ladder drew, with ↓ and Return"
-choose(name) = begin
-  m = menu()
-  foreach(_ -> key(Keys.down), 1:findfirst(==(name), m.items))
-  key(Keys.enter)
-end
+menu() = (m = K.open_menu(w); m === nothing ? nothing : (items=K.menu_words(m),))
+"Choose the item called `name` in the menu"
+choose(name) = (K.choose_item!(K.open_menu(w), name); frames())
 chosen() = sort!(collect(view().chosen))
 kept() = K.desktop_kept(desk)
 
@@ -200,6 +196,7 @@ end
   frames()
   @test all(n -> all(isapprox.(view().spots[n], before[n], atol=0.01)), keys(before))
   to = empty_spot()
+  sleep(0.6)   # so that the drag's press isn't the second click of a double click
   drag(icon("notes.md"), to)
   r = rect(view())
   @test all(isapprox.(view().spots["notes.md"], (to[1] - K.num(r.left), to[2] - K.num(r.top)), atol=0.5))

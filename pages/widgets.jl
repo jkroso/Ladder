@@ -19,6 +19,10 @@ describe(c::Counter) =
 cursor(::Counter) = :hand
 onkey(c::Counter, ::KeyPress{Keys.mouse_left}) = c.count += 1
 
+# What a right-click on a counter adds to the menu: each item's name, and the function that it runs
+menu_items(c::Counter) = [(name="Start Again", act=() -> c.count = 0, icon="arrow-counterclockwise"), "-",
+                          "Set To" => ["Ten" => () -> c.count = 10, "A Hundred" => () -> c.count = 100]]
+
 "A bar that shows how much of something is done, from 0 to 1"
 @def mutable struct Meter <: SemanticUI
   done::Float64 = 0.5

@@ -49,7 +49,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll system_menu Icon WrapMode
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll Icon WrapMode
 @use "../files/pictures" natural
 @use "../markdown" Kind words
 @use "./sheet" parts known shown
@@ -1452,7 +1452,7 @@ live(e, code::String) = begin
         k isa Tuple && length(k) == 3 && k[1] === :live && k[2] == e.buf.path && k != key && !(v in kept) && delete!(e.nodes, k)
       end
     end
-    shown = Shown(value=evaluate(e, code))
+    shown = Shown(value=evaluate(e, code), of=last_value(e))
     shown.value isa SemanticUI && own!(shown, shown.value)
     old = pop!(e.nodes, (:replaced, key), nothing)
     old isa Shown && carry!(shown.value, old.value)

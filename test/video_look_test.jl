@@ -629,8 +629,8 @@ end
   at((VideoViews.time_to_x(v, 1.0, x0), y))
   w.keys |= Keys.mouse_right; onkey(w, KeyPress{Keys.mouse_right}(0, w)); w.keys ⊻= Keys.mouse_right
   frames()
-  menu = only(p for p in popups(w) if p.key == :menu)
-  @test menu.content.items == ["Transcribe"] && v.selected == ["opening"]
+  menu = VideoViews.Menus.open_menu(w)
+  @test VideoViews.Menus.menu_words(menu) == ["Transcribe"] && v.selected == ["opening"]
   close_popup!(w, :menu)
 
   # Once its file has words, the item shows them in the Transcript panel, which lists them with Generate Captions

@@ -60,6 +60,7 @@ end
 "The live block of a window's page that runs now"
 @def mutable struct RunningBlock
   key::Any = nothing   # the key of what the block makes in the window's nodes, or nothing while no block runs
+  value::Any = nothing # the value that the code that ran last gave: see `last_value`
 end
 
 """
@@ -170,6 +171,7 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
   # can't call them yet. So the window draws one more frame soon after.
   one_more_frame!(e)
   state_of(e, RunningBlock).key = key
+  state_of(e, RunningBlock).value = nothing
   try
     # `layout!` runs inside `describe(e::Editor)`, so `DESCRIBING` holds the editor.
     # Clearing it keeps components built inside a layout like `Box(Dropdown(...))`
@@ -179,6 +181,7 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
       in_folder(isdir(docdir(e)) ? docdir(e) : working_dir()) do
         # The code runs in the page's module, with the page's other code
         value = running_code(m -> (inline ? run_sum : run_in)(m, code, isempty(path) ? joinpath(e.folder, "untitled.md") : path), e)
+        state_of(e, RunningBlock).value = value
         node = inline ? present_inline(value) : present(value)
         # Keep the amount, with its unit, so a chart can read that and not the words around it
         inline && node === nothing && length(key) == 4 && (e.nodes[(:amount, key[2], key[3], key[4])] = value)
@@ -198,6 +201,9 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
     CODE_RUNS[] += 1   # the page's `check` blocks run again
   end
 end
+
+"The value that the code that `evaluate` ran last gave, for the node that shows it. It's nothing when the code went wrong. It's forgotten once it's asked for."
+last_value(e) = (r = state_of(e, RunningBlock); v = r.value; r.value = nothing; v)
 
 """
 A table of Tables.jl that a live block shows, as a CSV file's table shows when

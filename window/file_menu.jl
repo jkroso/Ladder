@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ishovered system_menu TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ishovered TextInput
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../files/eml" => Eml
 @use "../folders/folders" => Folders
@@ -35,9 +35,7 @@ export FOLDER_MENU, copy_path, duplicate!, finish_rename!, new_folder!, new_term
 # menu also makes a new page or a new folder in it, and opens it in a new
 # window. A file's menu also opens it in a new window or in the app that the
 # Mac uses for it. A right-click under the files
-# shows the menu of the sidebar's own folder. It's a menu of macOS's own, so it
-# looks and works like the other menus on the Mac. A window that isn't on a
-# screen, like the one a test makes, gets a menu that Ladder draws.
+# shows the menu of the sidebar's own folder. menu.jl draws the menu.
 
 "The menu of the sidebar's own folder, for a right-click under the files that it lists"
 const FOLDER_MENU = ["New Page", "New Folder", "New Terminal", "New Agent Session", "-", "Copy Path", "Show in Finder"]
@@ -54,7 +52,7 @@ file_menu!(e, w, path; at=:sidebar, items=file_menu(path)) = begin
   # A new file that isn't saved yet isn't on the disk, so the Finder can't show it, and there's nothing to copy, to open or to ignore
   off = ispath(path) ? Int[] : findall(in(("Open in New Window", "Duplicate", "Show in Finder", "Ignore")), items)
   ticked = menu_ticks(items, path)
-  system_menu(w, items, act; off, ticked) || drawn_menu!(w, items, act; off, ticked)
+  drawn_menu!(w, items, act; off, ticked)
   nothing
 end
 

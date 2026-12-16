@@ -102,6 +102,8 @@
 @use "./pieces" => Pieces
 @use "./expressions" => Expressions
 @use "../folders/zip" => Zips
+@use "../menu" MenuItem menu_items open_menu! right_click!
+@use "../menu_icons" menu_look
 @use "github.com/jkroso/UI.jl/Interface/Specific" text_width
 @use InteractiveUtils: clipboard
 
@@ -230,6 +232,16 @@ menu!(window, items, pick; anchor=window.mouse, placement=:below, gap=4px, width
   popup!(window, m; anchor, placement, gap, width, key=MENU_KEY, theme=t)
   nothing
 end
+
+"The icon `name` of the editor in a menu that `open_menu!` shows"
+design_icon(name) = side -> Glyph(name, size=side, color=menu_look().ink, accent=menu_look().blue)
+
+"""
+Show the menu of a right-click, which looks as every menu of the app does.
+`items` and `pick` are those that `menu!` takes.
+"""
+right_menu!(window, items, pick; above=false, at=(window.mouse[1], window.mouse[2])) =
+  open_menu!(window, [it isa Pair ? MenuItem(it.second, () -> pick(i), icon=it.first == "" ? "" : design_icon(it.first), danger=startswith(it.second, "Delete")) : "-" for (i, it) in enumerate(items)]; above, at)
 
 "How wide `node` is on the screen, and at least `least`: a menu under a field is as wide as the field"
 menu_width(node, least) = (r = rect(node); r === nothing ? least : max(least, r.width))
@@ -1803,14 +1815,15 @@ step_menu(v::DesignView, f, window) = begin
   items = ["pencil" => "Edit", "cursor-text" => "Rename", off ? "eye" => "Unsuppress" : "eye-slash" => "Suppress",
            "skip-backward" => "Roll the history to here", "-", "trash3" => "Delete"]
   # The history is at the foot of the editor, so the menu goes over the step
-  step = get(v.parts, (:step, id), nothing)
-  menu!(window, items, i -> begin
+  r = (step = get(v.parts, (:step, id), nothing); step === nothing ? nothing : rect(step))
+  at = r === nothing ? (window.mouse[1], window.mouse[2]) : (r.left, r.top)
+  right_menu!(window, items, i -> begin
     i == 1 ? edit_step!(v, id, window) :
     i == 2 ? rename!(v, window, (:step, id), name, new -> Designs.change!(m, "timeline.rename", JSON.Object("feature" => id, "name" => new))) :
     i == 3 ? Designs.change!(m, "timeline.suppress", JSON.Object("feature" => id)) :
     i == 4 ? Designs.change!(m, "timeline.roll_to", JSON.Object("feature" => id)) :
     i == 6 ? Designs.change!(m, "timeline.delete", JSON.Object("feature" => id)) : nothing
-  end; anchor=something(step, window.mouse), placement=:top, gap=6px, width=220px, title=uppercase(name), t=theme(v))
+  end; above=true, at)
 end
 
 history(v::DesignView) = begin
@@ -4685,7 +4698,26 @@ place_pivot!(v::DesignView, at) = begin
   v
 end
 
-# The right button turns the design
+"How far the mouse moves, in px, before a press of the right button is a drag that turns the design and not a click"
+const RIGHT_STILL = 4
+
+"""
+A click of the right button at `at`: it picks what's there, unless that's
+selected already, and shows the menu of it. See right_menu.jl. A design that's
+only shown, like one in a page, has the page's menu with its own items in it.
+"""
+right_clicked!(v::DesignView, at, w) = begin
+  v.readonly && return right_click!(v, w)
+  if v.form === nothing && v.tool === nothing
+    what = under(v, at)
+    what !== nothing && what.kind == :look && (what = nothing)
+    what === nothing ? empty!(v.picked) : any(p -> same(p, what), v.picked) || pick!(v, what)
+  end
+  open_menu!(w, Base.invokelatest(menu_items, v))
+  handled
+end
+
+# A drag of the right button turns the design, and a click shows its menu
 onkey(v::DesignView, e::KeyPress{Keys.mouse_right}) = begin
   v.sheet && return sheet_key!(v, e)
   v.model === nothing && return
@@ -4695,11 +4727,18 @@ onkey(v::DesignView, e::KeyPress{Keys.mouse_right}) = begin
   stop_coast!(v)
   v.drag = Drag(:turn, at, nothing, false, turns_round(v, point_at(v, at)), (0.0, 0.0), false)
   v.moves = [(time(), 0.0, 0.0)]
+  v.parts[:right_at] = (at, v.eye)
   handled
 end
-onkey(v::DesignView, ::KeyRelease{Keys.mouse_right}) = begin
+onkey(v::DesignView, e::KeyRelease{Keys.mouse_right}) = begin
   d = v.drag
   v.drag = nothing
+  from, eye = pop!(v.parts, :right_at, (nothing, v.eye))
+  at = local_spot(v, e.window.mouse)
+  if from !== nothing && v.model !== nothing && !v.sheet && hypot(at[1] - from[1], at[2] - from[2]) < RIGHT_STILL
+    v.eye = eye   # a hand that shook a little doesn't turn the design
+    return right_clicked!(v, at, e.window)
+  end
   d isa Drag && d.kind == :turn && let_go!(v, :turn, d.pivot, time())
   handled
 end

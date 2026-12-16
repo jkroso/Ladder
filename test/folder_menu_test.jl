@@ -41,13 +41,9 @@ listed() = [basename(i.firstchild.path) for i in K.file_tree(e).children]
 "The row of the folder or file `name` in the sidebar"
 row(name) = only(i for i in K.file_tree(e).children if basename(i.firstchild.path) == name).firstchild
 "The menu that Ladder drew, or nothing"
-menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
-"Choose the item called `name` in the menu that Ladder drew, with ↓ and Return"
-choose(name) = begin
-  m = menu()
-  foreach(_ -> key(Keys.down), 1:findfirst(==(name), m.items))
-  key(Keys.enter)
-end
+menu() = (m = K.open_menu(w); m === nothing ? nothing : (items=K.menu_words(m),))
+"Choose the item called `name` in the menu"
+choose(name) = (K.choose_item!(K.open_menu(w), name); frames())
 renaming() = K.renaming(e, :sidebar)
 "Right-click the folder `name` in the sidebar and choose `item` from its menu"
 folder_menu(name, item) = (right_click(middle(rect(row(name)))); choose(item))

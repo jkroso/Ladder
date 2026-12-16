@@ -370,7 +370,7 @@ finish!(v::ResultBlock) = begin
     v.node = nothing
     v.text = value isa AbstractString ? String(value) : try Base.invokelatest(value_text, value) catch err; trouble(err) end
   else
-    shown = Shown(value=node)
+    shown = Shown(value=node, of=value)
     node isa SemanticUI && own!(shown, node)
     # A node that carries on from the one before, like a chooser that slides to its choice, gets what that one had
     v.node isa Shown && typeof(v.node.value) === typeof(node) && Base.invokelatest(carry!, node, v.node.value)

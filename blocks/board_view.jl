@@ -337,13 +337,17 @@ drop!(v::BoardView) = begin
   g = v.grab
   v.grab = nothing
   (g === nothing || !g[4]) && return v
-  c = drop_column(v)
+  move_card!(v, g[1], drop_column(v))
+end
+
+"Put the card `key` in the column `c`, and tick its item if that's the last column"
+move_card!(v::BoardView, key, c) = begin
   e = editor(v)
   b = e.buf
   items = board_items(v)
-  t = card_todo(v, g[1])
+  t = card_todo(v, key)
   (c === nothing || t === nothing || readonly(b) || Boards.column(v.data, t, items) == c) && return v
-  place = card_place(v, g[1])
+  place = card_place(v, key)
   # The item of another page is ticked there first. If its page can't be written, the card stays where it is.
   if place !== nothing
     last = length(v.data.columns)

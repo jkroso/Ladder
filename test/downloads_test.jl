@@ -81,8 +81,8 @@ end
 "What the list shows, from the top: the words over each group, and each name"
 shown(folder=down) = [l isa K.MacPages.ListItem ? l.name : "— " * l for l in view(folder).lines]
 chosen(folder=down) = K.MacPages.filelist_chosen(view(folder))
-menu() = (ps = [p for p in popups(w) if p.key == :menu]; isempty(ps) ? nothing : only(ps).content)
-choose(name) = (m = menu(); foreach(_ -> key(Keys.down), 1:findfirst(==(name), m.items)); key(Keys.enter))
+menu() = (m = K.open_menu(w); m === nothing ? nothing : (items=K.menu_words(m),))
+choose(name) = (K.choose_item!(K.open_menu(w), name); frames())
 
 @testset "a click on Downloads in the sidebar shows it in the page, and the sidebar lists it" begin
   @test K.object(e, down) isa K.DownloadsDirectory
