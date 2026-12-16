@@ -35,7 +35,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
        unchanged, change_since, line_end, FOLDER_PAGE, working_dir, in_folder, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
        TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, QUERY, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
-       TERM_PASTS, VIEW_BLOCK, PAGE_MODULES, table_reads, CHART, SAVE, RUN_WAIT, LAST_RUN, fetches,
+       TERM_PASTS, VIEW_BLOCK, PAGE_MODULES, table_reads, CHART, SAVE, RUN_WAIT, LAST_RUN, working!, work_ended, fetches,
        MATTER_TITLES, MATTER_CARDS, PAGE_MEDIA, page_media
 
 # A kind of page or of file decides these, so this file only names them. The
@@ -1191,6 +1191,29 @@ const RUN_WAIT = Ref(0.1)
 
 "The task of the code that started to run last, in any window. Each run waits for the one before it to end, so two pieces of code never run at once."
 const LAST_RUN = Ref{Any}(nothing)
+
+"Other work on worker threads that Ladder waits for when it quits, besides the runs of `LAST_RUN`: see `work_ended`"
+const WORKING = Task[]
+const WORKING_LOCK = ReentrantLock()
+
+"Count the task `t` among the work that Ladder waits for when it quits, and give it back"
+working!(t::Task) = @lock WORKING_LOCK (filter!(!istaskdone, WORKING); push!(WORKING, t); t)
+
+"""
+Wait until the code of the pages has stopped and the work of `working!` has
+ended, for at most `most` seconds. True when it has. Julia's exit frees what
+that code still uses, and the code then crashes Ladder.
+"""
+work_ended(most::Real) = begin
+  until = time() + most
+  while true
+    # A run that ends can start another, so the list is read again each time
+    left = @lock WORKING_LOCK (filter!(!istaskdone, WORKING); Any[LAST_RUN[], WORKING...])
+    all(t -> !(t isa Task) || istaskdone(t), left) && return true
+    time() < until || return false
+    sleep(0.01)
+  end
+end
 
 # What's known of each web address that a picture has: the `curl` that's fetching
 # it, the file it's kept in, or nothing if it couldn't be fetched

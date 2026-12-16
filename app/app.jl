@@ -17,7 +17,7 @@ include("extensions.jl")
 @use "./env" => AppEnv
 @use "./crash" crash_log_path crash_context log_crash!
 @use ".." => LadderMod
-@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
+@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN work_ended Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
@@ -403,8 +403,9 @@ check_pages(dir) = begin
   end
   # A `result` block, like the welcome page's wall, runs its code in a task, and the last task
   # stays in LAST_RUN. Julia can't write a task into the app, so the build failed with "Task cannot be serialized".
-  run = LAST_RUN[]
-  run === nothing || (try wait(run) catch end; LAST_RUN[] = nothing)
+  # The tasks of other work, like the note of a sleeping block, are in the list of `working!` till they've ended.
+  work_ended(600) || error("The warm-up's code still ran after 10 minutes")
+  LAST_RUN[] = nothing
   nothing
 end
 

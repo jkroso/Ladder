@@ -7,7 +7,7 @@
 @use "../shared" STARTUP_WAKE
 @use "../editor_type" hosted
 @use "../folder_page" on_screen
-@use "../buffer" RUN_WAIT
+@use "../buffer" RUN_WAIT working!
 @use "../host" page_busy settle_page!
 
 export CALC_ASYNC, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, calcs_run, wait_calcs!, safe_same
@@ -109,7 +109,7 @@ calc_run!(slot::CalcSlot, key, run_fn, e; fallback, sync::Bool=false) = begin
     return (out, true)
   end
   if launch
-    t = Threads.@spawn begin
+    t = working!(Threads.@spawn begin
       try
         while true
           k, fn = lock(slot.lock) do
@@ -144,7 +144,7 @@ calc_run!(slot::CalcSlot, key, run_fn, e; fallback, sync::Bool=false) = begin
           slot.want_fn = nothing
         end
       end
-    end
+    end)
     lock(slot.lock) do
       slot.task = t
     end

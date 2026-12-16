@@ -15,6 +15,7 @@
 @use "./recent" keep_recent!
 @use "../app/env" => AppEnv
 @use "../app/facts" => Facts
+@use "../app/crash" leave
 
 export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_WARN_LIGHT, TOAST_WARN_DARK, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
        toast_kind, news_card, error_card, toasts_in, shows_in, clear_toasts!, said_result, unsay_result!, toasts_moved!,
@@ -530,5 +531,12 @@ open_editor(args) = begin
   # After Restart Ladder, the program that puts a newer version of the app in its place opens it again too
   x.again && (Update.own().again = true)
   # A newer version of the app that's ready takes the app's place once Ladder has quit
-  Update.quit!(Update.own()) || Update.reopen!(x)
+  done = Update.quit!(Update.own()) || Update.reopen!(x)
+  # Julia's exit frees what the code of a page still uses, so Ladder waits for that code. Code that runs on
+  # after that time stops with Ladder, and Ladder ends with no finalizers: see `leave`
+  work_ended(QUIT_WAIT) || leave(0)
+  done
 end
+
+"How many seconds Ladder waits, once its windows have closed, for the code of its pages to end"
+const QUIT_WAIT = 5.0

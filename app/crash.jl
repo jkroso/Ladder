@@ -4,7 +4,7 @@
 
 @use "./facts" => Facts
 
-export CRASH_LOG_MAX_BYTES, crash_log_path, crash_context, format_crash, log_crash!, run_logged
+export CRASH_LOG_MAX_BYTES, crash_log_path, crash_context, format_crash, log_crash!, run_logged, leave
 
 const CRASH_LOG_MAX_BYTES = 512_000
 
@@ -119,4 +119,16 @@ run_logged(f;
     log_crash!(e, bt; path, version, args, context=ctx, max_bytes, io)
     1
   end
+end
+
+"""
+End Ladder with the exit code `code`, as Julia's exit does but with no
+finalizers. Julia's exit runs the finalizer of every object, even one that code
+on another thread still uses, so that code crashes Ladder, as a regex that it
+matches does. The `atexit` functions still run.
+"""
+leave(code::Integer) = begin
+  try Base._atexit(Cint(code)) catch err; Core.println(Core.stderr, "An atexit function failed: ", err) end
+  try flush(stdout); flush(stderr) catch end
+  ccall(:_exit, Union{}, (Cint,), code)
 end

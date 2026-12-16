@@ -526,7 +526,7 @@ snap_check!(e::Editor, busy::Bool, values_for) = begin
     else
       # It's as tall as the page measured it, at the page's width
       note.wide, note.high = num(e.width), num(measure_block!(e, v))
-      Threads.@spawn try write_note!(file, note, UInt8[]) catch err; @warn "Ladder couldn't keep the note of a block" exception=err end
+      working!(Threads.@spawn try write_note!(file, note, UInt8[]) catch err; @warn "Ladder couldn't keep the note of a block" exception=err end)
     end
   end
 end
@@ -587,7 +587,7 @@ snap_blocks!(ctx, e::Editor, ui::ConcreteRect) = begin
   note = Note(lines=n.lines, files=n.files, takes=n.takes, reads=n.reads, names=n.names, tables=n.tables,
               picture=picture, wide=wide, high=high, state=n.state)
   file = job.file
-  Threads.@spawn try
+  working!(Threads.@spawn try
     data = Skia.sk_encode_png(C_NULL, raster, Int32(3))
     data == C_NULL && return
     bytes = copy(unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(data)), Int(Skia.sk_data_get_size(data))))
@@ -597,6 +597,6 @@ snap_blocks!(ctx, e::Editor, ui::ConcreteRect) = begin
     @warn "Ladder couldn't keep the picture of a block" exception=err
   finally
     Skia.sk_image_unref(raster)
-  end
+  end)
   nothing
 end
