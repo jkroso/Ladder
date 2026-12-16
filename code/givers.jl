@@ -16,6 +16,7 @@
 @use "../window/showed_before" note_place!
 @use "../blocks/columns_view" item_under
 @use "./run_code" made_workspace
+@use "../blocks/sleep" given_names given_version
 
 export NO_GIVERS, block_givers!, block_names_ver, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
        inline_given!, inline_given_version, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
@@ -136,7 +137,7 @@ block_names_ver(e) = begin
   for (lang, n) in block_instances(e)
     T = get(BLOCKS, lang, nothing)
     T === nothing && continue
-    v = in_latest(block_names_version, T, e, n)
+    v = given_version(e, lang, T, n)
     v == UInt(0) || (h = hash((lang, n, v), h))
   end
   h
@@ -203,7 +204,7 @@ block_givers!(give!, e, lang, i::Int, t::Int, n::Int=1) = begin
   lines = e.buf.lines[i+1:t-1]
   isempty(lines) && return
   T = BLOCKS[lang]
-  names = in_latest(block_names_version, T, e, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, lang, lines)) : in_latest(block_names, T, e, lines, n)
+  names = given_version(e, lang, T, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, lang, lines)) : given_names(e, lang, T, lines, n)
   for (name, _) in names
     id = ident(name)
     isempty(id) && continue
@@ -550,7 +551,7 @@ given_and_sums(e, upto::Int, sums::Bool) = begin
               T = BLOCKS[k.lang]
               if t < upto || in_latest(block_names_whole, T)
                 lines = b.lines[i+1:t-1]
-                got = in_latest(block_names_version, T, e, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : in_latest(block_names, T, e, lines, n)
+                got = given_version(e, k.lang, T, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : given_names(e, k.lang, T, lines, n)
                 isempty(got) || append!(out, got)
               end
             end

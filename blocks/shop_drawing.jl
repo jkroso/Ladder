@@ -417,3 +417,18 @@ block_insert(::Type{ShopDrawingView}) = ("Shop Drawing", ["```$SHOPDRAWING", "",
 block_html(e, v::ShopDrawingView) = drawing_html(e, v)
 # While the window shows what changed since the last commit, the block is marked when its design has a change
 block_file(v::ShopDrawingView) = v.target
+
+# SolidCraft takes seconds to make a sheet, so the block sleeps behind a picture of it when its page opens: see blocks/sleep.jl
+block_costly(::ShopDrawingView) = true
+block_ready(v::ShopDrawingView) = v.job === nothing && v.made !== nothing
+
+"The names of the design's parameters, as their own and in small letters: a sum by one of them wakes the block. They're read again when the file changes."
+block_reads(v::ShopDrawingView) = begin
+  isfile(v.target) || return String[]
+  at = mtime(v.target)
+  had = get(v.parts, :param_names, nothing)
+  had !== nothing && had[1] == v.target && had[2] == at && return had[3]
+  names = try unique!(String[x for p in Models.file_params(v.target) for x in (p.name, lowercase(p.name))]) catch; String[] end
+  v.parts[:param_names] = (v.target, at, names)
+  names
+end

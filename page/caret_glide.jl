@@ -9,6 +9,7 @@
 @use "../base" exports...
 @use "../code/julia_levels" exports...
 @use "../files/file_view" exports...
+@use "../blocks/sleep" snap_blocks! snaps_waiting
 @use "../blocks/sheet_view" exports...
 @use "../blocks/check_view" exports...
 @use "../folders/git_page" exports...
@@ -193,7 +194,7 @@ paint_key(d::Document, ui::ConcreteRect) = begin
   e.origin = (text_left, text_top)
   b.view == :markdown && note_peek!(e)
   now = time()
-  if !isempty(fresh(e)) || !isempty(b.others) ||
+  if !isempty(fresh(e)) || snaps_waiting(e) || !isempty(b.others) ||
      bytes_page(b) || block_selection(b) !== nothing || picked(b) !== nothing ||
      gone_now(e) !== nothing || page_band(e).from !== nothing ||
      page_then(e) !== nothing || shown_steps(e) !== nothing ||
@@ -281,6 +282,7 @@ end
 draw(ctx, size, ui::ConcreteRect, d::Document) = begin
   e = editor(d)
   b = e.buf
+  snap_blocks!(ctx, e, ui)   # the picture of a costly block, drawn again by itself: see blocks/sleep.jl
   # The box takes in the parts that are wider than the text: see `spill`. What's drawn here goes by the text's own box.
   e.spill > 0px && (ui = ConcreteRect(left=ui.left + e.spill, top=ui.top, width=ui.width - 2e.spill, height=ui.height, children=ui.children, from=ui.from))
   e.origin = (ui.left, ui.top)

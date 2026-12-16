@@ -665,3 +665,6 @@ block_insert(::Type{RenderView}) = ("Render", ["```$RENDER", "", "```"], (2, 0))
 block_html(e, v::RenderView) = render_html(e, v)
 # While the window shows what changed since the last commit, the block is marked when its design has a change
 block_file(v::RenderView) = v.target
+# A picture takes seconds to render, so the block sleeps behind the last one when its page opens: see blocks/sleep.jl
+block_costly(::RenderView) = true
+block_ready(v::RenderView) = !rendering(v) && !v.moving && v.turning === nothing && has_picture(v)

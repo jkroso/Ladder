@@ -99,6 +99,20 @@ Checkbox(label="Show a page when I hold ⌘ over its link", checked=page_peeks()
 
 With this on, hold ⌘ and rest the mouse on a link to a page. A card under the link shows the start of that page. A link to a heading shows the part under that heading. With this off, the card says only where the link goes.
 
+## Boards and designs
+
+```ui
+say(text) = Text(text, size=page_text_size() * 1px)
+names = block_starts()
+Row(Alignment.Center, child_gap=12px, say("Start boards and designs"),
+    Box(width(200px), Dropdown(options=names, selected=something(findfirst(==(page_blocks_start()), names), 1),
+                               onchange=dropdown -> page_blocks_start!(names[dropdown.selected]))))
+```
+
+A board, a SolidCraft design or a shop drawing takes many seconds to start. So Ladder keeps a picture of each one, with the values that it gives the page. When you open the page again, it shows the picture and those values at once.
+
+With When I use them, the block starts when you click it, or when a number, a file or a line that it uses changes. With At once, every block starts as the page opens, behind its picture. Either way, the picture stays until the block is ready.
+
 ## Agent
 
 ```ui

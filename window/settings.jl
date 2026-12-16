@@ -17,6 +17,7 @@
 @use "../page/peek_cards" peeks!
 @use "./app_updates" updates! extension_checks! updater_days! check_name check_days EXTENSION_CHECKS
 @use "./bar_hides" hide_bar! hiding_name
+@use "../blocks/sleep" BLOCK_STARTS start_name start_named blocks_start!
 @use "../folders/folder_theme" theme_here!
 
 export adopt_settings!, pages_dir, settings_dir, show_settings!,
@@ -228,6 +229,10 @@ const SETTINGS = Setting[
   Setting(:autosave, "autosave", off_unless_true, followed=true, page=:page_autosave, set=autosave!, takes=Bool),
   # The card of a link to a page shows the start of the page, while ⌘ is held
   Setting(:peeks, "peeks", on_unless_false, page=:page_peeks, set=peeks!, takes=Bool),
+  # When a board, a design or another block that costs a lot to start starts: when you use it, or as its page opens.
+  # Its picture shows first either way. A page's code calls each choice by its name on the settings page.
+  Setting(:blocks_start, "blockstart", text -> one_of(Symbol(text), first.(BLOCK_STARTS)),
+          page=:page_blocks_start, shown=e -> start_name(e.blocks_start), set=blocks_start!, takes=name -> start_named(String(name))),
   # The agent that Ladder starts for a change or a question, by its name. A file that has an agent's old name means the agent.
   Setting(:ai, "agent", text -> (name = agent_renamed(text); k = findfirst(k -> k.name == name, AGENT_KINDS); k === nothing ? nothing : AGENT_KINDS[k].name),
           page=:page_agent, set=preferred_agent!, takes=String),

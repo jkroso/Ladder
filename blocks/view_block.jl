@@ -986,6 +986,32 @@ block_will_give(::Type{ViewBlock}, e, n::Int) = begin
   isempty(stem) ? String[] : String[stem; [ident(x) for x in design_gives(path)]]
 end
 
+# --- a costly view sleeps behind its picture ------------------------------------------------
+#
+# A design that SolidCraft opens, or a board that tscircuit compiles, takes
+# seconds to start. Its `view` block shows a picture of it when the page opens
+# again, and starts when it's used: see blocks/sleep.jl.
+
+"The node of another kind of file's own view that `v` shows now, or nothing. It makes none."
+shown_embed(v::ViewBlock) = (had = get(v.parts, :embed, nothing); had === nothing ? nothing : had[2])
+
+block_costly(v::ViewBlock) = begin
+  v.crumb !== nothing && v.crumb.viewer isa Designs.DesignView && return true
+  node = shown_embed(v)
+  node !== nothing && Base.invokelatest(embed_costly, node) === true
+end
+
+block_reads(v::ViewBlock) = (node = shown_embed(v); node === nothing ? String[] : String.(Base.invokelatest(embed_reads, node)))
+
+block_files(v::ViewBlock) = begin
+  out = v.held || isempty(v.target) || has_scheme(v.target) ? String[] : String[v.target]
+  node = shown_embed(v)
+  node === nothing || append!(out, String.(Base.invokelatest(embed_files, node)))
+  out
+end
+
+block_ready(v::ViewBlock) = (node = shown_embed(v); node === nothing || Base.invokelatest(embed_ready, node) === true)
+
 BLOCKS[VIEW_BLOCK] = ViewBlock
 block_name(::Type{ViewBlock}) = "View"
 block_icon(::Type{ViewBlock}) = "eye"

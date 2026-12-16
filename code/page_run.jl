@@ -45,6 +45,7 @@
 @use "../blocks/live_view" present_inline problems
 @use "./run_code" workspace made_workspace
 @use "./givers" forget! forget_gone! name_givers uses_any block_names_ver code_given
+@use "../blocks/sleep" given_names given_version block_waits_now will_give_now takes_now take_now! follow_now! sleepers_tick! print_of
 
 export PageRun, page_run, page_tick!, page_steps, wait_page!
 
@@ -165,9 +166,9 @@ step_gives(e, s::Step) =
 
 block_gives(e, s::Step) = begin
   T = BLOCKS[s.lang]
-  will = in_latest(block_will_give, T, e, s.n)
+  will = will_give_now(e, s.lang, T, s.n)
   will !== nothing && return Symbol[Symbol(x) for x in will if !isempty(x)]
-  Symbol[Symbol(ident(name)) for (name, _) in in_latest(block_names, T, e, s.lines, s.n) if !isempty(ident(name))]
+  Symbol[Symbol(ident(name)) for (name, _) in given_names(e, s.lang, T, s.lines, s.n) if !isempty(ident(name))]
 end
 
 """
@@ -181,7 +182,7 @@ page_steps(e) = begin
   moves = Tuple{Int,Set{String}}[]
   for (i, s) in enumerate(steps)
     s.kind == :block || continue
-    takes = in_latest(block_takes, BLOCKS[s.lang], e, s.n)
+    takes = takes_now(e, s.lang, BLOCKS[s.lang], s.n)
     isempty(takes) || push!(moves, (i, Set{String}(String.(takes))))
   end
   ver = block_names_ver(e)
@@ -227,13 +228,15 @@ page_tick!(e::Editor) = begin
   run = page_run(e)
   # A run that hasn't started waits until the window has made the page's blocks, which it does as it lays the page
   # out, so that a block that gives the page names, like a design, is a step from the first. It waits a few frames at most.
-  if isempty(run.sent) && run.held < 10 && any(s -> s.kind == :block && !haskey(e.nodes, (:block, s.lang, e.buf.path, s.n)), line_steps(e))
+  # A block that sleeps behind its picture has no view, and needs none: see blocks/sleep.jl
+  if isempty(run.sent) && run.held < 10 && any(s -> s.kind == :block && !haskey(e.nodes, (:block, s.lang, e.buf.path, s.n)) && !haskey(e.nodes, (:asleep, s.lang, e.buf.path, s.n)), line_steps(e))
     run.held += 1
     redraw_in!(e, 0)
     return e
   end
   take_back!(e, run)
   steps = page_steps(e)
+  wakes!(e, run, steps)
   gone_names!(e, run, steps)
   from = first_changed(e, run, steps)
   from === nothing ? (run.steps === steps || (run.steps = steps; index!(run))) : again!(e, run, steps, from)
@@ -271,6 +274,46 @@ gone_names!(e, run::PageRun, steps::Vector{Step}) = begin
   end
 end
 
+"""
+What the run does for the blocks that sleep behind a picture: see
+blocks/sleep.jl. A block whose view, now ready, gives what its note gave
+keeps its place in the run. One whose view gives something else, or that woke
+for a change, runs again from its step.
+"""
+wakes!(e, run::PageRun, steps::Vector{Step}) = begin
+  for (lang, n, what) in sleepers_tick!(e, run.busy, names -> read_values(e, run, names))
+    i = findfirst(s -> s.kind == :block && s.lang == lang && s.n == n, steps)
+    i === nothing && continue
+    if what == :same && haskey(run.versions, i)
+      run.versions[i] = in_latest(block_names_version, BLOCKS[lang], e, n)
+    else
+      run.dirty = min(run.dirty, i)
+      run.busy || (run.since = time(); run.greyed = false)
+      run.busy = true
+    end
+  end
+end
+
+"""
+A print of the value that the run gave each of `names`, by name, or nothing
+while a step that gives one of them hasn't come back. A name that no step
+gives has none.
+"""
+read_values(e, run::PageRun, names) = begin
+  out = Dict{String,String}()
+  isempty(names) && return out
+  want = Set{Symbol}(Symbol.(names))
+  for i in run.done+1:length(run.steps)
+    any(in(want), step_gives(e, run.steps[i])) && return nothing
+  end
+  for k in 1:min(run.done, length(run.gave)), (n, v) in run.gave[k]
+    n in want || continue
+    x = script_value(v)
+    out[String(n)] = print_of(x === nothing ? v : x)
+  end
+  out
+end
+
 "The place of each sum and sheet of the run"
 index!(run::PageRun) = begin
   empty!(run.index)
@@ -305,7 +348,7 @@ first_changed(e, run::PageRun, steps::Vector{Step}) = begin
     elseif s.kind == :block && !(i in run.waiting) && haskey(run.versions, i)
       T = BLOCKS[s.lang]
       # A block works again, as when its file changed, or it has other names now
-      (in_latest(block_waits, T, e, s.n) || in_latest(block_names_version, T, e, s.n) != run.versions[i]) && (from = i; break)
+      (block_waits_now(e, s.lang, T, s.n) || given_version(e, s.lang, T, s.n) != run.versions[i]) && (from = i; break)
     end
   end
   from > length(steps) && from > length(run.sent) && return nothing
@@ -384,7 +427,7 @@ follow_blocks!(e, run::PageRun) = begin
   for i in copy(run.waiting)
     s = run.steps[i]
     T = BLOCKS[s.lang]
-    in_latest(block_follow!, T, e, s.n)
+    follow_now!(e, s.lang, T, s.n)
   end
 end
 
@@ -413,10 +456,10 @@ send_steps!(e, run::PageRun) = begin
   for i in copy(run.waiting)
     s = steps[i]
     T = BLOCKS[s.lang]
-    in_latest(block_waits, T, e, s.n) && continue
+    block_waits_now(e, s.lang, T, s.n) && continue
     filter!(!=(i), run.waiting)
-    push!(items, (kind=:names, place=i, pairs=Tuple{String,Any}[in_latest(block_names, T, e, s.lines, s.n)...]))
-    run.versions[i] = in_latest(block_names_version, T, e, s.n)
+    push!(items, (kind=:names, place=i, pairs=Tuple{String,Any}[given_names(e, s.lang, T, s.lines, s.n)...]))
+    run.versions[i] = given_version(e, s.lang, T, s.n)
   end
   waits_for = Set{Symbol}()
   for i in run.waiting
@@ -431,17 +474,17 @@ send_steps!(e, run::PageRun) = begin
       # A block takes the values over it, so what the steps over it gave has to be back. A block that still works gives nothing yet.
       any(it -> it.kind != :forget, items) && break
       T = BLOCKS[s.lang]
-      in_latest(block_take!, T, e, s.n, values_over(run, i))
-      in_latest(block_follow!, T, e, s.n)
+      take_now!(e, s.lang, T, s.n, values_over(run, i))
+      follow_now!(e, s.lang, T, s.n)
       push_sent!(run, i, s)
       run.at += 1
-      if in_latest(block_waits, T, e, s.n)
+      if block_waits_now(e, s.lang, T, s.n)
         push!(run.waiting, i)
         union!(waits_for, step_gives(e, s))
         continue
       end
-      push!(items, (kind=:names, place=i, pairs=Tuple{String,Any}[in_latest(block_names, T, e, s.lines, s.n)...]))
-      run.versions[i] = in_latest(block_names_version, T, e, s.n)
+      push!(items, (kind=:names, place=i, pairs=Tuple{String,Any}[given_names(e, s.lang, T, s.lines, s.n)...]))
+      run.versions[i] = given_version(e, s.lang, T, s.n)
       # The steps under it need what it gives, which comes back with this batch
       break
     elseif s.kind == :sum

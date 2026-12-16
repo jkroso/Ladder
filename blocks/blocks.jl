@@ -27,7 +27,7 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
        block_is_code, block_julia, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
        block_names, block_names_version, block_names_whole, block_waits, block_follow!, block_takes, block_take!, block_will_give, block_gives_itself, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
-       block_close!, evict_blocks!, close_blocks!,
+       block_close!, evict_blocks!, close_blocks!, block_costly, block_reads, block_files, block_ready, sleeping_item, forget_sleepers!,
        block_part!, part!, BlockButton, PlanButton, block_button!, CornerButton, corner_button!, corner_buttons, corner_room, block_look, block_bar, block_note,
        BLOCK_ROUND, block_file, inner_round, css_colour, can_fill, filling, fillable_registry, unfill!, full_block, before_fill!, fill_focus, full!, named,
        LAYOUT_AT, WIDE_ROOM, block_widens_itself
@@ -176,6 +176,38 @@ give them back.
 """
 block_gives_itself(T) = false
 
+# A block that costs a lot to start, like a board that tscircuit compiles or a
+# design that SolidCraft opens, sleeps behind a picture of itself when its page
+# opens, and starts when it's used: see blocks/sleep.jl. Its view says so with
+# these.
+
+"True when the view `v` of a block costs a lot to start, so that its page shows a picture of it until it's used"
+block_costly(v) = false
+
+"""
+The names of the page, as Julia knows them, that the view `v` reads by itself,
+as a board reads its parameters. A sleeping block wakes when one of them, or
+one of the names that `block_takes` says, gets another value.
+"""
+block_reads(v) = String[]
+
+"The whole paths of the files that what the view `v` shows comes from. A sleeping block wakes when one of them changes."
+block_files(v) = (f = block_file(v); isempty(f) ? String[] : String[f])
+
+"True when the view `v` shows what it's made to show, as a board does once its 3D model has loaded, so its picture can go"
+block_ready(v) = true
+
+"""
+What the page shows in the place of the `n`th block in `lang`, from line `i`
+to line `t`, while the block sleeps or wakes: a `Live`, a function that takes
+the block's own `Live` and gives what shows, or nothing for the block's own
+view. See blocks/sleep.jl.
+"""
+sleeping_item(e, lang, i, t, n) = nothing
+
+"Forget what the sleeping blocks of the page at `path` show, as its tab closes"
+forget_sleepers!(e, path) = nothing
+
 "Map places contributed by a block of type `T`"
 block_places(T, lines) = @NamedTuple{name::String, place::String, line::Int}[]
 
@@ -267,6 +299,8 @@ end
 
 "What the block in the language `lang` from line `i` to line `t` shows. `n` is its place among the page's blocks in that language."
 block_item(e, lang, i, t, n) = begin
+  asleep = in_latest(sleeping_item, e, lang, i, t, n)
+  asleep isa Live && return asleep
   v = block_view(e, lang, n)
   v.first, v.last = i, t
   if !same_block_lines(v, e.buf.lines, i + 1, t - 1)
@@ -276,7 +310,9 @@ block_item(e, lang, i, t, n) = begin
   in_latest(prepare_block!, e, v)
   # A block that fills the window is drawn over the page, and its room in the page stays empty
   filling(v) && return Live(Box(width(grow=grow), height(v.tall)), v.tall + 2LIVE_GAP)
-  Live(v, measure_block!(e, v) + 2LIVE_GAP)
+  live = Live(v, measure_block!(e, v) + 2LIVE_GAP)
+  # A block that wakes shows its picture over its view, until the view is ready
+  asleep === nothing ? live : asleep(live)
 end
 
 "Lay out the block of type `T` in `lang` opening on line `i` (the `n`th in `lang` on the page). Returns `(last_line, content)` or nothing."
@@ -364,6 +400,7 @@ evict_blocks!(e, path::AbstractString) = begin
     end
     filter!(x -> x[2] != path, reg)
   end
+  in_latest(forget_sleepers!, e, path)
   freg = get(e.nodes, :fillable_registry, nothing)
   freg === nothing || filter!(x -> x[1] != path, freg)
   nothing

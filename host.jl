@@ -51,7 +51,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        unsaved_scads,
        folder_pages!, find_object_again!, folder_preview_path,
-       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_waits, embed_will_give, embed_tables, embed_html, embed_fills,
+       file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_waits, embed_will_give, embed_tables, embed_html, embed_fills, embed_costly, embed_reads, embed_files, embed_ready,
        leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot,
        tab_editor, page_editor, bring_back!, bring_all_back!, end_left!
@@ -1229,6 +1229,22 @@ embed_tables(node) = Tuple{String,Vector{Vector{String}}}[]
 
 "`node`, made by `file_embed`, in the HTML of the page, or nothing for a link to its file"
 embed_html(node) = nothing
+
+"""
+True when `node`, made by `file_embed`, costs a lot to start, as a board that
+its compiler makes does. Its `view` block then sleeps behind a picture of
+itself when its page opens, and starts when it's used: see blocks/sleep.jl.
+"""
+embed_costly(node) = false
+
+"The names of the page, as Julia knows them, that `node`, made by `file_embed`, reads by itself, as a board reads its parameters"
+embed_reads(node) = String[]
+
+"The whole paths of the files, besides its own, that what `node`, made by `file_embed`, shows comes from, as a board's imports"
+embed_files(node) = String[]
+
+"True when `node`, made by `file_embed`, shows what it's made to show, as a board does once its 3D model has loaded"
+embed_ready(node) = true
 
 """
 What fills the window when you click the button beside the `view` block that

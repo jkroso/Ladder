@@ -14,6 +14,7 @@
 @use "../window/app_updates" update_act! extensions_news extensions_act! update_news EXTENSION_CHECKS
 @use "../window/settings" Setting SETTINGS HIDINGS
 @use "../window/bar_hides" hiding_name
+@use "../blocks/sleep" BLOCK_STARTS
 @use "../window/feedback" feedback_news send_feedback!
 @use "../blocks/chart" => Charts
 @use "../trace/julia_profile" => JuliaProfile
@@ -66,6 +67,8 @@ sandbox(e) = begin
   Core.eval(m, :(const page_weights = $(() -> (reads!(e, :font); [w.label for w in text_weights(e.font)]))))
   # ... and when the top bar can hide, by the names that the settings page gives each choice
   Core.eval(m, :(const bar_hidings = $(() -> [hiding_name(how) for how in HIDINGS])))
+  # ... and when the blocks that cost a lot to start start, by the names that the settings page gives each choice
+  Core.eval(m, :(const block_starts = $(() -> last.(BLOCK_STARTS))))
   # ... and the names that the agent can be
   Core.eval(m, :(const agent_names = $(() -> (reads!(e, :agents); reads!(e, :ai); listed_agents(e)))))
   # ... and every agent that Ladder can start, and whether each is in the lists that you choose an agent from

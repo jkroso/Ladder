@@ -371,6 +371,7 @@ Base.sizehint!(f::FlowStore, n) = (sizehint!(f.dict, n); f)
   extension_days::Float64 = 1.0         # days from one look for the extensions' new code to the next, as Ladder opens: 0 each time, Inf never
   autosave::Bool = false                # a page is written to its file when its window stops being the front window
   peeks::Bool = true                    # the card of a link to a page, while ⌘ is held, shows the start of the page. See "the start of a page in a link's card".
+  blocks_start::Symbol = :on_use        # when a costly block, like a board or a design, starts: :on_use or :at_once. Its picture shows first either way: see blocks/sleep.jl.
   ai::String = "Claude"                 # the agent that Ladder starts for a change or a question, by its name in AGENT_KINDS. See "the agents that Ladder can start".
   glide::Bool = true                    # the caret moves to a new place in a short time, and doesn't jump there
   wrap::Bool = true                     # a line of a file of code that's too long for the window goes on under itself

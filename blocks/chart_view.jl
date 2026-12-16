@@ -26,6 +26,7 @@
 @use "./takeoff_view" exports...
 @use "./rows_from" exports...
 @use "../files/media_view" chart_file file_table istable table_rows
+@use "./sleep" tables_now!
 
 export CHART_KINDS, CHART_MENU, ChartMenu, ChartMenuButton, ChartMenuRow, PIE_H, PLOT_H, PlotArea,
        cell_amount, chart_buttons_shown, chart_colour, chart_columns, chart_data, chart_hit,
@@ -207,7 +208,7 @@ page_tables(e) = begin
     elseif k.kind == Kind.fence && k.level == 0
       t = codeblock(b, i)[2]
       if haskey(BLOCKS, k.lang) && t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-        Base.invokelatest(block_tables!, BLOCKS[k.lang], e, i, t, under, PageTableSink(out, i, t, under))
+        tables_now!(e, k.lang, BLOCKS[k.lang], i, t, under, PageTableSink(out, i, t, under))
       end
       stop = max(i, t)   # a table in a block of code isn't one
     elseif k.kind == Kind.paragraph && (rows = table_rows(e, i)) !== nothing
