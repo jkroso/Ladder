@@ -40,11 +40,16 @@ struct Material {
   float4 glow;     // red, green, blue light that the surface gives off itself, and in w how densely a clear body scatters light inside
 };
 
-struct Emitter {
-  uint triangle;   // which triangle of the part gives off light
-  float cdf;       // cumulative share of emit_power, up to 1 for the last
-  float power;     // area times brightness of its light
-  uint spare;
+struct LightNode {
+  float4 bmin;     // AABB min, and in w total power (area * brightness)
+  float4 bmax;     // AABB max, and in w orientation cone half-angle theta_o (0..pi)
+  float4 axis;     // orientation cone unit axis, and in w plane offset dot(axis, a) for leaves
+  uint4 meta;      // x = left or triangle, y = right, z = parent, w = leaf flag (1 = leaf)
+};
+
+struct EmitLeaf {
+  uint triangle;
+  uint node;
 };
 
 struct Lamp {
@@ -90,6 +95,18 @@ static inline float3 scattered(float3 n, float2 u) {
 }
 
 static inline float brightness(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
+
+// Clamp brightness without shifting hue
+static inline float3 clamp_lum(float3 c, float limit) {
+  float m = max(c.x, max(c.y, c.z));
+  return m > limit ? c * (limit / m) : c;
+}
+
+// Cranley-Patterson shifted R2 low-discrepancy 2D point for sample index k
+static inline float2 r2_point(uint k, float2 shift) {
+  float2 p = shift + float2(float(k) * 0.7548776662466927f, float(k) * 0.5698402909980532f);
+  return fract(p);
+}
 
 // --- the studio --------------------------------------------------------------------------
 
@@ -193,11 +210,9 @@ static inline float3 facet(float3 v, float a, float2 u) {
   return normalize(float3(a * h.x, a * h.y, max(1e-6f, h.z)));
 }
 
-// A direction for the next ray from s, picked as s would send light
-static inline float3 sent(Surface s, float3 v, thread uint &seed) {
+// A direction for the next ray from s, picked as s would send light (using 3 random numbers pick, u.x, u.y)
+static inline float3 sent_u(Surface s, float3 v, float pick, float2 u) {
   float nv = dot(s.n, v);
-  float pick = chance(seed);
-  float2 u = float2(chance(seed), chance(seed));
   float over = coat_share(s, nv);
   bool on_coat = pick < over;
   if (!on_coat) pick = (pick - over) / (1 - over);
@@ -210,6 +225,25 @@ static inline float3 sent(Surface s, float3 v, thread uint &seed) {
     return reflect(-v, world);
   }
   return scattered(s.n, u);
+}
+
+static inline float3 sent(Surface s, float3 v, thread uint &seed) {
+  float pick = chance(seed);
+  float2 u = float2(chance(seed), chance(seed));
+  return sent_u(s, v, pick, u);
+}
+
+// Forward-peaked cosine-power lobe around unit axis `t0` with exponent `k`, for frosted opal transmission
+static inline float fwd_lobe_pdf(float3 t0, float3 l, float k) {
+  float c = dot(t0, l);
+  return c > 0.0f ? (k + 1.0f) / (2.0f * PI) * pow(c, k) : 0.0f;
+}
+static inline float3 sample_fwd_lobe(float3 t0, float k, float2 u) {
+  float cos_a = pow(max(1e-6f, u.x), 1.0f / (k + 1.0f));
+  float sin_a = sqrt(max(0.0f, 1.0f - cos_a * cos_a));
+  float phi = 2.0f * PI * u.y;
+  float3 t, b; sides(t0, t, b);
+  return normalize(t * (sin_a * cos(phi)) + b * (sin_a * sin(phi)) + t0 * cos_a);
 }
 
 // --- the part ----------------------------------------------------------------------------
@@ -251,19 +285,112 @@ static inline float3 flat_way(const device packed_float3 *corners, uint triangle
   return normalize(tri_cross(corners, triangle));
 }
 
-// Pick one of the part's light-giving triangles by its share of their total power
-static inline uint pick_emitter(const device Emitter *emitters, uint count, float pick) {
-  uint lo = 0, hi = count - 1;
+// Importance of a LightNode as seen from shading point p (with optional geometric normal n and medium scatter)
+static inline float node_importance(LightNode nd, float3 p, float3 n, bool has_n, float scatter) {
+  float energy = nd.bmin.w;
+  if (energy <= 0.0f) return 0.0f;
+  float3 bmin = nd.bmin.xyz, bmax = nd.bmax.xyz;
+  float3 axis = nd.axis.xyz;
+  float theta_o = nd.bmax.w;
+  if (nd.meta.w == 1u) {
+    // Exact plane cull for a single-triangle leaf: a planar one-sided triangle emits nothing behind its plane
+    if (dot(axis, p) <= nd.axis.w) return 0.0f;
+  }
+  float3 c = 0.5f * (bmin + bmax);
+  float radius = 0.5f * length(bmax - bmin);
+  float3 to_p = p - c;
+  float dist_c = length(to_p);
+  float3 q = clamp(p, bmin, bmax);
+  float d_min = length(p - q);
+  float cos_emit = 1.0f;
+  if (dist_c > radius + 1e-6f && theta_o < PI - 1e-4f) {
+    float3 w_out = to_p / dist_c;
+    float theta = acos(clamp(dot(axis, w_out), -1.0f, 1.0f));
+    float theta_u = asin(clamp(radius / dist_c, 0.0f, 1.0f));
+    float theta_p = max(0.0f, theta - theta_o - theta_u);
+    if (theta_p >= 0.5f * PI) return 0.0f;
+    cos_emit = cos(theta_p);
+  }
+  float cos_surf = 1.0f;
+  if (has_n && dist_c > radius + 1e-6f) {
+    float3 w_in = -to_p / dist_c;
+    float theta_i = acos(clamp(dot(n, w_in), -1.0f, 1.0f));
+    float theta_u = asin(clamp(radius / dist_c, 0.0f, 1.0f));
+    float theta_ip = max(0.0f, theta_i - theta_u);
+    if (theta_ip >= 0.5f * PI) return 0.0f;
+    cos_surf = cos(theta_ip);
+  }
+  float d2 = d_min * d_min + 0.25f * radius * radius + 1e-7f;
+  float atten = 1.0f / d2;
+  if (scatter > 0.0f) {
+    atten *= exp(-min(scatter * d_min, 16.0f));
+  }
+  return energy * cos_emit * cos_surf * atten;
+}
+
+// Probability of descending into the left child of node `nd`; returns -1 if neither child can illuminate p
+static inline float left_prob(const device LightNode *nodes, LightNode nd, float3 p, float3 n, bool has_n, float scatter) {
+  float il = node_importance(nodes[nd.meta.x], p, n, has_n, scatter);
+  float ir = node_importance(nodes[nd.meta.y], p, n, has_n, scatter);
+  float sum = il + ir;
+  return sum > 0.0f ? il / sum : -1.0f;
+}
+
+// Sample a glowing triangle from the Light BVH; returns triangle index and discrete selection probability in `pmf`
+static inline bool sample_light_tree(const device LightNode *nodes, float3 p, float3 n, bool has_n, float scatter,
+                                     float u, thread uint &triangle, thread float &pmf) {
+  uint cur = 0u;
+  pmf = 1.0f;
+  for (uint depth = 0; depth < 64u; depth++) {
+    LightNode nd = nodes[cur];
+    if (nd.meta.w == 1u) {
+      if (node_importance(nd, p, n, has_n, scatter) <= 0.0f) return false;
+      triangle = nd.meta.x;
+      return pmf > 0.0f;
+    }
+    float pl = left_prob(nodes, nd, p, n, has_n, scatter);
+    if (pl < 0.0f) return false;
+    if (u < pl) {
+      cur = nd.meta.x;
+      pmf *= pl;
+      u = pl > 1e-7f ? min(u / pl, 0.999999f) : 0.0f;
+    } else {
+      float pr = 1.0f - pl;
+      cur = nd.meta.y;
+      pmf *= pr;
+      u = pr > 1e-7f ? min((u - pl) / pr, 0.999999f) : 0.0f;
+    }
+  }
+  return false;
+}
+
+// Exact discrete selection probability of `triangle` from shading point p (for unbiased MIS)
+static inline float light_tree_pmf(const device LightNode *nodes, const device EmitLeaf *leaves, uint count,
+                                   uint triangle, float3 p, float3 n, bool has_n, float scatter) {
+  uint lo = 0u, hi = count;
   while (lo < hi) {
     uint mid = (lo + hi) >> 1;
-    if (emitters[mid].cdf < pick) lo = mid + 1;
+    if (leaves[mid].triangle < triangle) lo = mid + 1u;
     else hi = mid;
   }
-  return lo;
+  if (lo >= count || leaves[lo].triangle != triangle) return 0.0f;
+  uint cur = leaves[lo].node;
+  if (node_importance(nodes[cur], p, n, has_n, scatter) <= 0.0f) return 0.0f;
+  float pmf = 1.0f;
+  for (uint depth = 0; depth < 64u; depth++) {
+    uint parent = nodes[cur].meta.z;
+    if (parent == 0xffffffffu) break;
+    LightNode pnd = nodes[parent];
+    float pl = left_prob(nodes, pnd, p, n, has_n, scatter);
+    if (pl < 0.0f) return 0.0f;
+    pmf *= (pnd.meta.x == cur) ? pl : (1.0f - pl);
+    cur = parent;
+  }
+  return pmf;
 }
 
 // How a milky or frosted body scatters light inside: mostly forward (Henyey-Greenstein)
-constant float OPAL_G = 0.35f;
+constant float OPAL_G = 0.50f;
 static inline float hg_phase(float c, float g) {
   float g2 = g * g;
   float d = max(1e-4f, 1 + g2 - 2 * g * c);
@@ -325,10 +452,11 @@ static float3 let_through(constant Uniforms &u, Shade part, float3 from, float3 
   if (h.far >= FAR) return float3(1);
   uint triangle = part.pane_of[h.triangle];
   Material m = part.materials[part.made_of[triangle]];
+  // Milky opal bodies scatter light diffusely through their translucent surfaces rather than transmitting unscattered rays
+  if (m.glow.w > 0.0f) return float3(0);
   float c = abs(dot(flat_way(part.corners, triangle), d));
   float face = m.more.z * (1 - thrown_back(c, 1 / max(m.more.w, 1.0001f)));
-  float opal = m.glow.w > 0 ? 0.25f : 1.0f;
-  return face * face * opal * m.colour.xyz;
+  return face * face * m.colour.xyz;
 #endif
 }
 
@@ -369,32 +497,32 @@ static float3 rounded(constant Uniforms &u, primitive_acceleration_structure sol
 
 // --- one picture -------------------------------------------------------------------------
 
-// Buffers: 0 the settings, 1 the light that each pixel has had so far (red, green, blue, and how many rays the
-// part stopped), 2 what the ground under the part got (its light with the part in the way, its light with no
-// part, how many rays met the ground), 3 the corners of the triangles, 4 the way the surface faces at each
-// corner, 5 which material each triangle is, 6 the materials, 7 the lamps, 8 the triangles for rays, 9 the
-// triangles that give off light. A part with clear bodies has three more: 10 its solid triangles alone,
-// 11 its clear ones alone, 12 which triangle each of those is.
+// Buffers: 0 settings, 1 light sums, 2 floor sums, 3 primary normal+depth, 4 primary albedo+lum²,
+// 5 corners, 6 vertex normals, 7 material ids, 8 materials, 9 lamps, 10 solid BVH, 11 light BVH nodes,
+// 12 emitter leaf map. With GLASS: 13 solid-only BVH, 14 clear-only BVH, 15 pane triangle ids.
 kernel void trace(uint2 at [[thread_position_in_grid]],
                   constant Uniforms &u [[buffer(0)]],
                   device float4 *light [[buffer(1)]],
                   device float4 *floor_light [[buffer(2)]],
-                  const device packed_float3 *corners [[buffer(3)]],
-                  const device packed_float3 *ways [[buffer(4)]],
-                  const device uint *made_of [[buffer(5)]],
-                  const device Material *materials [[buffer(6)]],
-                  const device Lamp *lamps [[buffer(7)]],
-                  primitive_acceleration_structure solid [[buffer(8)]],
-                  const device Emitter *emitters [[buffer(9)]]
+                  device float4 *gbuf [[buffer(3)]],
+                  device float4 *albedo_m2 [[buffer(4)]],
+                  const device packed_float3 *corners [[buffer(5)]],
+                  const device packed_float3 *ways [[buffer(6)]],
+                  const device uint *made_of [[buffer(7)]],
+                  const device Material *materials [[buffer(8)]],
+                  const device Lamp *lamps [[buffer(9)]],
+                  primitive_acceleration_structure solid [[buffer(10)]],
+                  const device LightNode *light_nodes [[buffer(11)]],
+                  const device EmitLeaf *emit_leaves [[buffer(12)]]
 #if GLASS
-                  , primitive_acceleration_structure stops [[buffer(10)]],
-                  primitive_acceleration_structure panes [[buffer(11)]],
-                  const device uint *pane_of [[buffer(12)]]
+                  , primitive_acceleration_structure stops [[buffer(13)]],
+                  primitive_acceleration_structure panes [[buffer(14)]],
+                  const device uint *pane_of [[buffer(15)]]
 #endif
                   ) {
   if (at.x >= u.width || at.y >= u.height) return;
   uint pixel = at.y * u.width + at.x;
-  float4 total = float4(0), floor_total = float4(0);
+  float4 total = float4(0), floor_total = float4(0), gbuf_total = float4(0), alb_total = float4(0);
   float all_lamps = 0;
   for (uint i = 0; i < u.lamps; i++) all_lamps += strength(lamps[i]);
   Shade part;
@@ -404,10 +532,19 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
 #endif
   float level = u.ground.w;
 
+  // Per-pixel Cranley-Patterson random shifts for low-discrepancy R2 primary sampling
+  uint pix_hash = mixed(pixel * 2654435761u ^ mixed(u.salt * 2246822519u + 17u));
+  float2 jitter_shift = float2(chance(pix_hash), chance(pix_hash));
+  float2 bsdf_shift = float2(chance(pix_hash), chance(pix_hash));
+  float2 lamp_shift = float2(chance(pix_hash), chance(pix_hash));
+
   for (uint ray_no = 0; ray_no < u.samples; ray_no++) {
-    uint seed = mixed(pixel * 9781u + mixed((u.salt + u.done + ray_no) * 6271u + 1u));
+    uint sample_idx = u.done + ray_no;
+    uint seed = mixed(pixel * 9781u + mixed((u.salt + sample_idx) * 6271u + 1u));
     // A ray through a place near the pixel's middle, most often close to it: this is what makes edges smooth
-    float jx = chance(seed) + chance(seed) - 1, jy = chance(seed) + chance(seed) - 1;
+    float2 u_pix = r2_point(sample_idx, jitter_shift);
+    float jx = (u_pix.x < 0.5f ? sqrt(2.0f * u_pix.x) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * u_pix.x));
+    float jy = (u_pix.y < 0.5f ? sqrt(2.0f * u_pix.y) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * u_pix.y));
     float sx = (float(at.x) + 0.5f + jx * 0.75f) / float(u.width) * 2 - 1;
     float sy = 1 - (float(at.y) + 0.5f + jy * 0.75f) / float(u.height) * 2;
     float3 from = u.eye.xyz;
@@ -418,8 +555,14 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
     bool one_lamp = false;        // that surface took the light of one lamp, picked by chance, and not of each
     bool nee_lamps = false;       // that step took direct light from the studio's lamps
     bool nee_emits = false;       // that step took direct light from the part's own glowing triangles
+    float3 emit_n = float3(0);    // geometric normal at the previous NEE point (for exact Light BVH MIS)
+    bool emit_has_n = false;
+    float emit_scatter = 0.0f;    // medium scatter at the previous NEE point (for exact Light BVH MIS)
     bool straight = true;         // the ray has come straight from the eye, but for clear bodies that it went through
     bool met = false;             // the first thing in the ray's way was the part
+    bool had_opaque = false;      // the ray has bounced off an opaque surface (for indirect firefly clamping)
+    float3 hit_n = float3(0), hit_alb = float3(1);
+    float hit_z = 0.0f;
     float open = 0;               // how much of the page shows along this ray: all of it beside the part, some through a clear body
     uint bounce = 0;              // how many times the ray has been turned back. Going through a clear face doesn't count.
 
@@ -500,18 +643,24 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         s.rough = clamp(m.more.x, 0.02f, 1.0f);
         s.coat = m.more.y;
         clear = m.more.z; bends = max(m.more.w, 1.0001f); tint = m.colour.xyz; scatter = m.glow.w;
-        if (step == 0) met = true;
+        if (step == 0) {
+          met = true;
+          hit_n = s.n;
+          hit_z = far;
+          hit_alb = most_of(m.glow.xyz) > 0 ? float3(1.0f) : max(m.colour.xyz, float3(0.05f));
+        }
         // Light that this surface gives off itself
         if (entering && most_of(m.glow.xyz) > 0) {
           float w = 1.0f;
           if (nee_emits && u.emitters > 0) {
             float tri_area = 0.5f * length(tri_cross(corners, h.triangle));
-            float tri_power = tri_area * brightness(m.glow.xyz);
             float cos_e = max(1e-6f, -dot(d, s.flat));
-            float chosen = (tri_power / u.emit_power) * (far * far) / (cos_e * max(tri_area, 1e-12f));
+            float pmf = light_tree_pmf(light_nodes, emit_leaves, u.emitters, h.triangle, from, emit_n, emit_has_n, emit_scatter);
+            float chosen = pmf * (far * far) / (cos_e * max(tri_area, 1e-12f));
             w = odds * odds / (odds * odds + chosen * chosen);
           }
-          got += carried * m.glow.xyz * w;
+          float3 add = carried * m.glow.xyz * w;
+          got += (had_opaque ? clamp_lum(add, 20.0f) : add);
         }
       }
       float3 v = -d;
@@ -525,34 +674,12 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         float t_s = -log(max(1e-6f, chance(seed))) / scatter;
         if (t_s < far) {
           float3 sp = from + t_s * d;
-          carried *= tint;
-          if (all_lamps > 0) {
-            float pick = chance(seed) * all_lamps, sum = 0;
-            uint li = 0;
-            for (uint i = 0; i < u.lamps; i++) {
-              li = i; sum += strength(lamps[i]);
-              if (pick < sum) break;
-            }
-            float a = chance(seed) * 2 - 1, b = chance(seed) * 2 - 1;
-            float3 on_lamp = lamps[li].centre.xyz + a * lamps[li].across.xyz + b * lamps[li].down.xyz;
-            float3 l = on_lamp - sp; float dist = length(l); l /= dist;
-            float tilt = -dot(l, facing(lamps[li]));
-            if (tilt > 0 && !blocked(part.stops, sp, l, dist)) {
-              Hit pe = nearest(part.panes, sp, l, 0.0f, dist);
-              float tin = min(pe.far, dist);
-              float tr = exp(-scatter * tin);
-              float phase = hg_phase(dot(d, l), OPAL_G);
-              float chosen = (strength(lamps[li]) / all_lamps) * (dist * dist) / (tilt * area(lamps[li]));
-              float3 add = carried * tr * phase * glow(lamps[li], a, b) / chosen * (chosen * chosen / (chosen * chosen + phase * phase));
-              got += min(add, float3(12));
-            }
-          }
+          // High single-scattering albedo for opal diffusers (avoids muddy exponential darkening across bounces)
+          carried *= pow(max(tint, float3(0.01f)), float3(0.15f));
           if (u.emitters > 0) {
-            uint e_tries = bounce == 0 ? 2u : 1u;
-            float inv_tries = 1.0f / float(e_tries);
-            for (uint ei = 0; ei < e_tries; ei++) {
-              Emitter e = emitters[pick_emitter(emitters, u.emitters, chance(seed))];
-              float3 a = corners[3 * e.triangle], b = corners[3 * e.triangle + 1], c = corners[3 * e.triangle + 2];
+            uint e_tri; float pmf;
+            if (sample_light_tree(light_nodes, sp, float3(0), false, scatter, chance(seed), e_tri, pmf)) {
+              float3 a = corners[3 * e_tri], b = corners[3 * e_tri + 1], c = corners[3 * e_tri + 2];
               float r1 = sqrt(chance(seed)), r2 = chance(seed);
               float3 ep = a * (1 - r1) + b * (r1 * (1 - r2)) + c * (r1 * r2);
               float3 cr = cross(b - a, c - a);
@@ -564,15 +691,14 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
               if (dist > u.nudge * 4 && tri_area > 0) {
                 l /= dist;
                 float tilt = -dot(l, en);
-                if (tilt > 0 && !blocked(part.stops, sp, l, max(0.0f, dist - u.nudge * 2))) {
-                  Hit pe = nearest(part.panes, sp, l, 0.0f, dist);
-                  float tin = min(pe.far, dist);
-                  float tr = exp(-scatter * tin);
+                // Only directly sample emitters inside the same medium (not across opaque/translucent walls, avoiding double-counting)
+                if (tilt > 0 && !blocked(part.solid, sp, l, max(0.0f, dist - u.nudge * 2))) {
+                  float tr = exp(-scatter * dist);
                   float phase = hg_phase(dot(d, l), OPAL_G);
-                  float chosen = (e.power / u.emit_power) * (dist * dist) / (tilt * tri_area);
-                  Material em = materials[made_of[e.triangle]];
+                  float chosen = pmf * (dist * dist) / (tilt * tri_area);
+                  Material em = materials[made_of[e_tri]];
                   float3 add = carried * tr * phase * em.glow.xyz / chosen * (chosen * chosen / (chosen * chosen + phase * phase));
-                  got += min(add, float3(40)) * inv_tries;
+                  got += clamp_lum(add, bounce == 0 ? 40.0f : 16.0f);
                 }
               }
             }
@@ -585,11 +711,191 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
             carried /= keep;
           }
           from = sp; d = next;
-          one_lamp = true; nee_lamps = all_lamps > 0; nee_emits = u.emitters > 0; straight = false; bounce++;
+          one_lamp = true; nee_lamps = false; nee_emits = u.emitters > 0;
+          emit_n = float3(0); emit_has_n = false; emit_scatter = scatter;
+          straight = false; bounce++;
           continue;
         }
       }
-      if (scatter > 0 || (clear > 0 && chance(seed) < clear)) {
+      // Opal translucent body: glossy Fresnel + milky diffuse + two-lobe frosted/translucent transmission with exact two-sided NEE
+      if (!on_ground && scatter > 0) {
+        float t_share = clamp(clear / 0.65f, 0.15f, 0.90f);
+        float f_nv = brightness(mirrored(s.mirror, dot(s.n, v)));
+        float p_trans = (1.0f - f_nv) * t_share;
+        float p_refl = 1.0f - p_trans;
+        Surface sr = s;
+        sr.matt = tint * (1.0f - t_share);
+        float3 wall_tint = sqrt(max(tint, float3(0.0f)));
+        float3 start_front = p + s.flat * u.nudge;
+        float3 start_back = p - s.flat * u.nudge;
+        bool each = bounce == 0;
+        // Blend between wide creamy Lambertian translucency (42%) and frosted forward transmission (58%)
+        float w_fwd = 0.58f, w_diff = 1.0f - w_fwd;
+        float eta = entering ? 1.0f / bends : bends;
+        float3 refr = refract(d, s.n, eta);
+        float3 t0 = (dot(refr, refr) > 1e-6f && dot(refr, -s.flat) > 0.02f) ? normalize(refr) : -s.n;
+        float r_eff = clamp(s.rough, 0.22f, 0.55f);
+        float fwd_k = clamp(3.5f / (r_eff * r_eff) - 2.0f, 10.0f, 80.0f);
+
+        // Front-side NEE: studio lamps (on outer faces)
+        if (entering && all_lamps > 0) {
+          uint first = 0, last = u.lamps;
+          float picked = 1;
+          if (!each) {
+            float pick = chance(seed) * all_lamps, sum = 0;
+            for (uint i = 0; i < u.lamps; i++) {
+              first = i; sum += strength(lamps[i]);
+              if (pick < sum) break;
+            }
+            last = first + 1;
+            picked = strength(lamps[first]) / all_lamps;
+          }
+          for (uint i = first; i < last; i++) {
+            float2 ul = each ? r2_point(sample_idx + i * 193u, lamp_shift) : float2(chance(seed), chance(seed));
+            float a = ul.x * 2 - 1, b = ul.y * 2 - 1;
+            float3 on_lamp = lamps[i].centre.xyz + a * lamps[i].across.xyz + b * lamps[i].down.xyz;
+            float3 l = on_lamp - start_front; float dist = length(l); l /= dist;
+            float tilt = -dot(l, facing(lamps[i]));
+            if (tilt <= 0 || dot(l, s.flat) <= 0) continue;
+            float mine;
+            float3 share = passed(sr, v, l, mine);
+            mine *= p_refl;
+            if (mine <= 0) continue;
+            float chosen = picked * dist * dist / (tilt * area(lamps[i]));
+            float3 through = let_through(u, part, start_front, l, dist);
+            if (most_of(through) <= 0) continue;
+            float3 add = carried * through * share * dot(s.n, l) * glow(lamps[i], a, b) / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
+            got += bounce > 0 ? clamp_lum(add, 12.0f) : add;
+          }
+        }
+        // Front-side NEE: emitters on the reflection side
+        if (u.emitters > 0) {
+          uint e_tri; float pmf;
+          float front_sc = entering ? 0.0f : scatter;
+          if (sample_light_tree(light_nodes, start_front, s.flat, true, front_sc, chance(seed), e_tri, pmf)) {
+            float3 a = corners[3 * e_tri], b = corners[3 * e_tri + 1], c = corners[3 * e_tri + 2];
+            float r1 = sqrt(chance(seed)), r2 = chance(seed);
+            float3 ep = a * (1 - r1) + b * (r1 * (1 - r2)) + c * (r1 * r2);
+            float3 cr = cross(b - a, c - a);
+            float len = length(cr);
+            float tri_area = 0.5f * len;
+            float3 en = len > 1e-12f ? cr / len : float3(0, 0, 1);
+            float3 l = ep - start_front;
+            float dist = length(l);
+            if (dist > u.nudge * 4 && tri_area > 0) {
+              l /= dist;
+              float tilt = -dot(l, en);
+              if (tilt > 0 && dot(l, s.flat) > 0) {
+                float mine;
+                float3 share = passed(sr, v, l, mine);
+                mine *= p_refl;
+                if (mine > 0 && !blocked(part.solid, start_front, l, max(0.0f, dist - u.nudge * 2))) {
+                  float tr = entering ? 1.0f : exp(-scatter * dist);
+                  float chosen = pmf * (dist * dist) / (tilt * tri_area);
+                  Material em = materials[made_of[e_tri]];
+                  float3 add = carried * tr * share * dot(s.n, l) * em.glow.xyz / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
+                  got += bounce > 0 ? clamp_lum(add, 12.0f) : clamp_lum(add, 24.0f);
+                }
+              }
+            }
+          }
+        }
+        // Back-side (translucent + frosted forward) NEE: emitters behind the translucent wall
+        if (u.emitters > 0) {
+          float3 back_n = -s.flat;
+          float back_sc = entering ? scatter : 0.0f;
+          uint e_tries = (!entering && bounce <= 1) ? 2u : 1u;
+          float inv_tries = 1.0f / float(e_tries);
+          for (uint ei = 0; ei < e_tries; ei++) {
+            uint e_tri; float pmf;
+            if (!sample_light_tree(light_nodes, start_back, back_n, true, back_sc, chance(seed), e_tri, pmf)) break;
+            float3 a = corners[3 * e_tri], b = corners[3 * e_tri + 1], c = corners[3 * e_tri + 2];
+            float r1 = sqrt(chance(seed)), r2 = chance(seed);
+            float3 ep = a * (1 - r1) + b * (r1 * (1 - r2)) + c * (r1 * r2);
+            float3 cr = cross(b - a, c - a);
+            float len = length(cr);
+            float tri_area = 0.5f * len;
+            float3 en = len > 1e-12f ? cr / len : float3(0, 0, 1);
+            float3 l = ep - start_back;
+            float dist = length(l);
+            if (dist > u.nudge * 4 && tri_area > 0) {
+              l /= dist;
+              float tilt = -dot(l, en);
+              float nl_back = dot(-s.n, l);
+              if (tilt > 0 && dot(l, back_n) > 0 && nl_back > 0) {
+                if (!blocked(part.solid, start_back, l, max(0.0f, dist - u.nudge * 2))) {
+                  float tr = entering ? exp(-scatter * dist) : 1.0f;
+                  float lobe = w_diff * (nl_back / PI) + w_fwd * fwd_lobe_pdf(t0, l, fwd_k);
+                  float mine = p_trans * lobe;
+                  float chosen = pmf * (dist * dist) / (tilt * tri_area);
+                  Material em = materials[made_of[e_tri]];
+                  float3 add = carried * tr * (p_trans * wall_tint * lobe) * em.glow.xyz / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
+                  got += (had_opaque ? clamp_lum(add, 16.0f) : clamp_lum(add, 120.0f)) * inv_tries;
+                }
+              }
+            }
+          }
+        }
+        // Back-side NEE to studio lamps when exiting into air
+        if (!entering && all_lamps > 0) {
+          float pick = chance(seed) * all_lamps, sum = 0;
+          uint li = 0;
+          for (uint i = 0; i < u.lamps; i++) {
+            li = i; sum += strength(lamps[i]);
+            if (pick < sum) break;
+          }
+          float a = chance(seed) * 2 - 1, b = chance(seed) * 2 - 1;
+          float3 on_lamp = lamps[li].centre.xyz + a * lamps[li].across.xyz + b * lamps[li].down.xyz;
+          float3 l = on_lamp - start_back; float dist = length(l); l /= dist;
+          float tilt = -dot(l, facing(lamps[li]));
+          float nl_back = dot(-s.n, l);
+          if (tilt > 0 && dot(l, -s.flat) > 0 && nl_back > 0 && !blocked(part.solid, start_back, l, dist)) {
+            float lobe = w_diff * (nl_back / PI) + w_fwd * fwd_lobe_pdf(t0, l, fwd_k);
+            float mine = p_trans * lobe;
+            float chosen = (strength(lamps[li]) / all_lamps) * dist * dist / (tilt * area(lamps[li]));
+            float3 add = carried * (p_trans * wall_tint * lobe) * glow(lamps[li], a, b) / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
+            got += clamp_lum(add, 12.0f);
+          }
+        }
+
+        // Continue ray: either two-lobe translucent/frosted transmission or surface reflection
+        if (chance(seed) < p_trans) {
+          float2 ut = each ? r2_point(sample_idx, bsdf_shift) : float2(chance(seed), chance(seed));
+          float3 next = (chance(seed) < w_fwd) ? sample_fwd_lobe(t0, fwd_k, ut) : scattered(-s.n, ut);
+          float nl_back = dot(-s.n, next);
+          if (dot(next, -s.flat) <= 0 || nl_back <= 0) break;
+          odds = p_trans * (w_diff * (nl_back / PI) + w_fwd * fwd_lobe_pdf(t0, next, fwd_k));
+          carried *= wall_tint;
+          if (bounce >= 3) {
+            float keep = clamp(most_of(carried), 0.05f, 1.0f);
+            if (chance(seed) > keep) break;
+            carried /= keep;
+          }
+          from = start_back; d = next;
+          one_lamp = true; nee_lamps = !entering && all_lamps > 0; nee_emits = u.emitters > 0;
+          emit_n = -s.flat; emit_has_n = true; emit_scatter = entering ? scatter : 0.0f;
+          straight = false; bounce++;
+        } else {
+          float2 ur = each ? r2_point(sample_idx, bsdf_shift) : float2(chance(seed), chance(seed));
+          float3 next = sent_u(sr, v, chance(seed), ur);
+          if (dot(next, s.flat) <= 0) break;
+          float3 share = passed(sr, v, next, odds);
+          odds *= p_refl;
+          if (odds <= 1e-8f) break;
+          carried *= share * dot(s.n, next) / odds;
+          if (bounce >= 3) {
+            float keep = clamp(most_of(carried), 0.05f, 1.0f);
+            if (chance(seed) > keep) break;
+            carried /= keep;
+          }
+          from = start_front; d = next;
+          one_lamp = !each; nee_lamps = entering && all_lamps > 0; nee_emits = u.emitters > 0;
+          emit_n = s.flat; emit_has_n = true; emit_scatter = entering ? 0.0f : scatter;
+          straight = false; bounce++;
+        }
+        continue;
+      }
+      if (clear > 0 && chance(seed) < clear) {
         // A clear face reflects a little of the light, more at a glancing angle, and bends the rest on its way through
         float a = s.rough * s.rough;
         float3 facet_way = s.n;
@@ -613,6 +919,8 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
           // The light takes the body's colour once on its way through the body: so half at each of the two faces
           carried *= sqrt(tint);
           from = p - s.flat * u.nudge;
+          nee_lamps = false; nee_emits = false;
+          if (s.rough > 0.03f) straight = false;
         }
         if (s.rough > 0.03f) carried *= seen(abs(dot(s.n, next)), a);
         d = normalize(next);
@@ -638,7 +946,8 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
           picked = strength(lamps[first]) / all_lamps;
         }
         for (uint i = first; i < last; i++) {
-          float a = chance(seed) * 2 - 1, b = chance(seed) * 2 - 1;
+          float2 ul = each ? r2_point(sample_idx + i * 193u, lamp_shift) : float2(chance(seed), chance(seed));
+          float a = ul.x * 2 - 1, b = ul.y * 2 - 1;
           float3 on_lamp = lamps[i].centre.xyz + a * lamps[i].across.xyz + b * lamps[i].down.xyz;
           float3 l = on_lamp - start; float dist = length(l); l /= dist;
           float tilt = -dot(l, facing(lamps[i]));
@@ -650,17 +959,18 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
           float3 through = let_through(u, part, start, l, dist);
           if (most_of(through) <= 0) continue;
           float3 add = carried * through * share * dot(s.n, l) * glow(lamps[i], a, b) / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
-          got += bounce > 0 ? min(add, float3(12)) : add;
+          got += bounce > 0 ? clamp_lum(add, 12.0f) : add;
         }
       }
 
-      // Direct light from the part's own glowing triangles, picked by power (skipped on the invisible virtual ground)
+      // Direct light from the part's own glowing triangles via the Light BVH (skipped on the invisible virtual ground)
       if (!on_ground && u.emitters > 0) {
-        uint e_tries = bounce == 0 ? 8u : 1u;
+        uint e_tries = bounce == 0 ? 2u : 1u;
         float inv_tries = 1.0f / float(e_tries);
         for (uint ei = 0; ei < e_tries; ei++) {
-          Emitter e = emitters[pick_emitter(emitters, u.emitters, chance(seed))];
-          float3 a = corners[3 * e.triangle], b = corners[3 * e.triangle + 1], c = corners[3 * e.triangle + 2];
+          uint e_tri; float pmf;
+          if (!sample_light_tree(light_nodes, start, s.flat, true, 0.0f, chance(seed), e_tri, pmf)) break;
+          float3 a = corners[3 * e_tri], b = corners[3 * e_tri + 1], c = corners[3 * e_tri + 2];
           float r1 = sqrt(chance(seed)), r2 = chance(seed);
           float3 ep = a * (1 - r1) + b * (r1 * (1 - r2)) + c * (r1 * r2);
           float3 cr = cross(b - a, c - a);
@@ -676,12 +986,12 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
               float mine;
               float3 share = passed(s, v, l, mine);
               if (mine > 0) {
-                float chosen = (e.power / u.emit_power) * (dist * dist) / (tilt * tri_area);
+                float chosen = pmf * (dist * dist) / (tilt * tri_area);
                 float3 through = let_through(u, part, start, l, max(0.0f, dist - u.nudge * 2));
                 if (most_of(through) > 0) {
-                  Material em = materials[made_of[e.triangle]];
+                  Material em = materials[made_of[e_tri]];
                   float3 add = carried * through * share * dot(s.n, l) * em.glow.xyz / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
-                  got += (bounce > 0 ? min(add, float3(12)) : min(add, float3(20))) * inv_tries;
+                  got += (bounce > 0 ? clamp_lum(add, 12.0f) : clamp_lum(add, 24.0f)) * inv_tries;
                 }
               }
             }
@@ -695,8 +1005,9 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         break;
       }
 
-      // The ray goes on, the way the surface would send light
-      float3 next = sent(s, v, seed);
+      // The ray goes on, the way the surface would send light (QMC stratified on bounce 0)
+      float2 ub = each ? r2_point(sample_idx, bsdf_shift) : float2(chance(seed), chance(seed));
+      float3 next = sent_u(s, v, chance(seed), ub);
       if (dot(next, s.flat) <= 0) break;
       float3 share = passed(s, v, next, odds);
       if (odds <= 1e-8f) break;
@@ -708,20 +1019,181 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         carried /= keep;
       }
       from = start; d = next;
-      one_lamp = !each; nee_lamps = all_lamps > 0; nee_emits = !on_ground && u.emitters > 0; straight = false; bounce++;
+      one_lamp = !each; nee_lamps = all_lamps > 0; nee_emits = !on_ground && u.emitters > 0;
+      emit_n = s.flat; emit_has_n = true; emit_scatter = 0.0f;
+      had_opaque = true; straight = false; bounce++;
     }
     // A ray's light is odd now and then, from a number divided by nearly nothing. Leave such a ray out.
     if (!all(isfinite(got))) got = float3(0);
-    if (met) total += float4(got, 1 - open);
+    if (met) {
+      float w_cov = 1.0f - open;
+      float lum = brightness(got);
+      total += float4(got, w_cov);
+      gbuf_total += float4(hit_n * w_cov, hit_z * w_cov);
+      alb_total += float4(hit_alb * w_cov, lum * lum);
+    }
   }
   // The first rays of a picture start it again, so a camera that has moved needs no cleared rows
   if (u.done == 0) {
     light[pixel] = total;
     floor_light[pixel] = floor_total;
+    gbuf[pixel] = gbuf_total;
+    albedo_m2[pixel] = alb_total;
   } else {
     light[pixel] += total;
     floor_light[pixel] += floor_total;
+    gbuf[pixel] += gbuf_total;
+    albedo_m2[pixel] += alb_total;
   }
+}
+
+// --- edge-preserving variance-guided A-Trous denoiser ------------------------------------
+
+static inline float3 safe_normal(float3 n) {
+  float l = length(n);
+  return l > 1e-6f ? n / l : float3(0, 0, 1);
+}
+
+// Prepare demodulated radiance + per-pixel variance of the mean, with gentle firefly suppression
+kernel void denoise_prep(uint2 at [[thread_position_in_grid]],
+                         constant Uniforms &u [[buffer(0)]],
+                         const device float4 *light [[buffer(1)]],
+                         const device float4 *gbuf [[buffer(2)]],
+                         const device float4 *albedo_m2 [[buffer(3)]],
+                         device float4 *out_buf [[buffer(4)]]) {
+  if (at.x >= u.width || at.y >= u.height) return;
+  uint pixel = at.y * u.width + at.x;
+  float rays = max(1.0f, float(u.done + u.samples));
+  float4 lp = light[pixel];
+  float cov = saturate(lp.w / rays);
+  if (cov < 0.01f) { out_buf[pixel] = float4(0); return; }
+
+  float3 mean_rgb = lp.xyz / rays;
+  float4 ap = albedo_m2[pixel];
+  float3 mean_alb = max(ap.xyz / max(lp.w, 1e-4f), float3(0.05f));
+  float mean_l = brightness(mean_rgb);
+  float mean_l2 = ap.w / rays;
+  float var_sample = max(0.0f, mean_l2 - mean_l * mean_l);
+  float var_mean = var_sample / rays;
+
+  // Suppress isolated single-pixel fireflies on opaque regions before wavelet filtering
+  if (cov >= 0.85f && rays >= 8.0f && var_mean > 1e-4f) {
+    float3 np = safe_normal(gbuf[pixel].xyz);
+    float sum_l = 0.0f;
+    float cnt = 0.0f;
+    for (int dy = -1; dy <= 1; dy++) {
+      int ny = int(at.y) + dy;
+      if (ny < 0 || ny >= int(u.height)) continue;
+      for (int dx = -1; dx <= 1; dx++) {
+        if (dx == 0 && dy == 0) continue;
+        int nx = int(at.x) + dx;
+        if (nx < 0 || nx >= int(u.width)) continue;
+        uint q = uint(ny) * u.width + uint(nx);
+        float4 lq = light[q];
+        if (saturate(lq.w / rays) < 0.85f) continue;
+        float3 nq = safe_normal(gbuf[q].xyz);
+        if (dot(np, nq) < 0.8f) continue;
+        sum_l += brightness(lq.xyz / rays);
+        cnt += 1.0f;
+      }
+    }
+    if (cnt >= 3.0f) {
+      float nbr_l = sum_l / cnt;
+      float cap = max(nbr_l * 3.5f + 0.5f, 2.0f);
+      if (mean_l > cap && var_sample > 0.5f * mean_l * mean_l) {
+        mean_rgb *= cap / mean_l;
+        mean_l = cap;
+      }
+    }
+  }
+
+  float alb_lum = max(brightness(mean_alb), 0.05f);
+  float3 demod = mean_rgb / mean_alb;
+  float var_demod = var_mean / (alb_lum * alb_lum);
+  out_buf[pixel] = float4(demod, var_demod);
+}
+
+// One 5x5 A-Trous wavelet pass guided by primary normal, depth, albedo, and per-pixel variance
+kernel void denoise_atrous(uint2 at [[thread_position_in_grid]],
+                           constant Uniforms &u [[buffer(0)]],
+                           constant uint &step_size [[buffer(1)]],
+                           const device float4 *light [[buffer(2)]],
+                           const device float4 *gbuf [[buffer(3)]],
+                           const device float4 *albedo_m2 [[buffer(4)]],
+                           const device float4 *src [[buffer(5)]],
+                           device float4 *dst [[buffer(6)]]) {
+  if (at.x >= u.width || at.y >= u.height) return;
+  uint pixel = at.y * u.width + at.x;
+  float rays = max(1.0f, float(u.done + u.samples));
+  float4 lp = light[pixel];
+  float cov_p = saturate(lp.w / rays);
+  float4 center = src[pixel];
+  // Leave background and partial-coverage silhouette / clear-glass pixels untouched for crisp edges
+  if (cov_p < 0.85f) { dst[pixel] = center; return; }
+
+  float4 gp = gbuf[pixel];
+  float3 n_p = safe_normal(gp.xyz);
+  float z_p = gp.w / max(lp.w, 1e-4f);
+  float3 alb_p = albedo_m2[pixel].xyz / max(lp.w, 1e-4f);
+  float l_p = brightness(center.xyz);
+
+  // Smooth the variance estimate over 3x3 valid neighbors (SVGF) for stable luminance stopping
+  float var_sum = 0.0f, var_w = 0.0f;
+  float g3[3] = { 0.25f, 0.5f, 0.25f };
+  for (int dy = -1; dy <= 1; dy++) {
+    int ny = int(at.y) + dy;
+    if (ny < 0 || ny >= int(u.height)) continue;
+    for (int dx = -1; dx <= 1; dx++) {
+      int nx = int(at.x) + dx;
+      if (nx < 0 || nx >= int(u.width)) continue;
+      uint q = uint(ny) * u.width + uint(nx);
+      if (saturate(light[q].w / rays) < 0.85f) continue;
+      float w = g3[dx + 1] * g3[dy + 1];
+      var_sum += w * src[q].w;
+      var_w += w;
+    }
+  }
+  float var_p = var_w > 0.0f ? var_sum / var_w : center.w;
+  float sigma_l = 3.0f * sqrt(max(var_p, 1e-8f)) + 1e-3f;
+  float sigma_z = 0.03f * max(z_p, 1e-4f) * float(step_size);
+
+  float k5[5] = { 0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f };
+  float3 sum_c = center.xyz * (k5[2] * k5[2]);
+  float sum_v = center.w * (k5[2] * k5[2]) * (k5[2] * k5[2]);
+  float sum_w = k5[2] * k5[2];
+  int st = int(step_size);
+
+  for (int dy = -2; dy <= 2; dy++) {
+    int ny = int(at.y) + dy * st;
+    if (ny < 0 || ny >= int(u.height)) continue;
+    float ky = k5[dy + 2];
+    for (int dx = -2; dx <= 2; dx++) {
+      if (dx == 0 && dy == 0) continue;
+      int nx = int(at.x) + dx * st;
+      if (nx < 0 || nx >= int(u.width)) continue;
+      uint q = uint(ny) * u.width + uint(nx);
+      float4 lq = light[q];
+      if (saturate(lq.w / rays) < 0.85f) continue;
+      float4 gq = gbuf[q];
+      float3 n_q = safe_normal(gq.xyz);
+      float nd = dot(n_p, n_q);
+      if (nd <= 0.0f) continue;
+      float w_n = pow(nd, 64.0f);
+      float z_q = gq.w / max(lq.w, 1e-4f);
+      float w_z = exp(-abs(z_p - z_q) / (sigma_z + 1e-6f));
+      float3 alb_q = albedo_m2[q].xyz / max(lq.w, 1e-4f);
+      float3 da = alb_p - alb_q;
+      float w_a = exp(-dot(da, da) / 0.015f);
+      float4 sq = src[q];
+      float l_q = brightness(sq.xyz);
+      float w_l = exp(-abs(l_p - l_q) / sigma_l);
+      float w = ky * k5[dx + 2] * w_n * w_z * w_a * w_l;
+      sum_c += w * sq.xyz;
+      sum_v += w * w * sq.w;
+      sum_w += w;
+    }
+  }
+  dst[pixel] = float4(sum_c / sum_w, sum_v / (sum_w * sum_w));
 }
 
 // Bright light pressed into what a screen can show, with its colour kept: the top of the Khronos "PBR Neutral"
@@ -741,22 +1213,29 @@ static inline float3 screen(float3 c) {
   return mix(12.92f * c, 1.055f * pow(c, float3(1 / 2.4f)) - 0.055f, float3(c > 0.0031308f));
 }
 
-// Buffers: 0 the settings, 1 and 2 the sums that `trace` keeps, 3 the picture: one number for each pixel, with
-// red in its lowest 8 bits, then green, blue, and how solid the pixel is
+// Buffers: 0 settings, 1 light sums, 2 floor sums, 3 primary albedo+lum², 4 denoised demodulated rgb, 5 picture
 kernel void resolve(uint2 at [[thread_position_in_grid]],
                     constant Uniforms &u [[buffer(0)]],
                     const device float4 *light [[buffer(1)]],
                     const device float4 *floor_light [[buffer(2)]],
-                    device uint *picture [[buffer(3)]]) {
+                    const device float4 *albedo_m2 [[buffer(3)]],
+                    const device float4 *denoised [[buffer(4)]],
+                    device uint *picture [[buffer(5)]]) {
   if (at.x >= u.width || at.y >= u.height) return;
   uint pixel = at.y * u.width + at.x;
   // After `trace` in the same piece of work, the rays of that run count too
   float rays = max(1.0f, float(u.done + u.samples));
   float4 l = light[pixel], f = floor_light[pixel];
+  float cov = saturate(l.w / rays);
+  float3 rgb = l.xyz / rays;
+  if (cov >= 0.85f) {
+    float3 alb = max(albedo_m2[pixel].xyz / max(l.w, 1e-4f), float3(0.05f));
+    rgb = denoised[pixel].xyz * alb;
+  }
   // The light that the part sends to this pixel. A pixel is as solid as the share of its rays that the part stopped.
   // A clear body stops few, but a lamp's reflection in it is bright: such a pixel is as solid as that light needs.
-  float3 own = saturate(pressed(l.xyz / rays * u.exposure));
-  float part = max(saturate(l.w / rays), most_of(own));
+  float3 own = saturate(pressed(rgb * u.exposure));
+  float part = max(cov, most_of(own));
   float3 colour = part > 0 ? screen(own / part) : float3(0);
   // The shadow is black, and as solid as the share of the ground's light that the part keeps off it
   float lit = f.y > 0 ? saturate(f.x / f.y) : 1.0f;

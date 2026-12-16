@@ -331,6 +331,35 @@ at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff)
     r, g, b2, solidity = at(pixels(sd), w, w ÷ 2, h ÷ 2)
     @test solidity > 240 && r > 150 && r > b2
     close!(sd); close!(diffused)
+
+    # Many tiny high-power LEDs behind an opal diffuser + nearby matte flange render cleanly without firefly noise
+    led_mat = stuff((1f0, 0.7f0, 0.2f0); glow=warm .* 250f0)
+    flange_mat = stuff((0.6f0, 0.6f0, 0.62f0); rough=0.5f0)
+    led_boxes = Any[((-0.045, -0.045, 0.0), (0.045, 0.045, 0.008), opal),
+                    ((-0.065, -0.065, 0.008), (0.065, 0.065, 0.012), flange_mat)]
+    for k in 0:11
+      ang = 2π * k / 12
+      cx, cy = 0.028 * cos(ang), 0.028 * sin(ang)
+      push!(led_boxes, ((cx - 0.002, cy - 0.002, 0.007), (cx + 0.002, cy + 0.002, 0.0078), led_mat))
+    end
+    array_part = Part(blocks(led_boxes...))
+    @test array_part.emit_count == 12 * 12
+    sa = Shot(array_part; view=(-20.0, -35.0), size=(w, h))
+    more!(sa, 128)
+    pa = pixels(sa)
+    # Check low high-frequency noise across opaque interior pixels
+    hf_sum, hf_n = 0.0, 0
+    for y in 2:h-1, x in 2:w-1
+      p0 = at(pa, w, x, y)
+      p0[4] == 255 || continue
+      all(at(pa, w, x + dx, y + dy)[4] == 255 for dy in -1:1, dx in -1:1) || continue
+      nbr = (at(pa, w, x - 1, y)[1] + at(pa, w, x + 1, y)[1] + at(pa, w, x, y - 1)[1] + at(pa, w, x, y + 1)[1]) / 4
+      hf_sum += abs(p0[1] - nbr)
+      hf_n += 1
+    end
+    @test hf_n > 500
+    @test hf_sum / hf_n < 3.0
+    close!(sa); close!(array_part)
   end
 
   @testset "a picture as a PNG" begin

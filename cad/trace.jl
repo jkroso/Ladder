@@ -69,12 +69,18 @@ struct Material
   glow::F4     # red, green, blue light that the surface gives off itself, and in w how densely a clear body scatters light inside
 end
 
-"One triangle of the part that gives off light, as the shader's `Emitter` has it"
-struct Emitter
+"One node of the light BVH over glowing triangles, as the shader's `LightNode` has it"
+struct LightNode
+  bmin::F4                  # AABB min, and in w total power (area * brightness)
+  bmax::F4                  # AABB max, and in w orientation cone half-angle theta_o (0..pi)
+  axis::F4                  # orientation cone unit axis, and in w plane offset dot(axis, a) for leaves
+  meta::NTuple{4,UInt32}    # (left_or_triangle, right, parent, leaf_flag)
+end
+
+"Maps a glowing triangle index to its leaf node in the light BVH, sorted by triangle"
+struct EmitLeaf
   triangle::UInt32
-  cdf::Float32
-  power::Float32
-  spare::UInt32
+  node::UInt32
 end
 
 "A softbox, as the shader's `Lamp` has it"
@@ -92,7 +98,10 @@ mutable struct Tools
   gpu::Card
   trace::Program                 # for a part of solid bodies
   glass::Union{Program,Nothing}  # for a part with clear bodies: compiled when the first such part comes
+  prep::Program                  # prepares demodulated radiance + variance for denoising
+  atrous::Program                # one edge-preserving A-Trous wavelet pass
   resolve::Program
+  steps::Vector{Row{UInt32}}     # step sizes (1, 2, 4, 8) for the A-Trous passes
 end
 
 "The shader's source with the code for clear bodies in it, or left out, which is faster"
@@ -107,7 +116,10 @@ tools() = lock(MAKING) do
   Sys.isapple() || error("Ladder's ray tracer needs a Mac")
   gpu = card()
   traces(gpu) || error("This Mac's graphics card can't trace rays")
-  TOOLS[] = Tools(gpu, program(gpu, source(false), "trace"), nothing, program(gpu, source(false), "resolve"))
+  src = source(false)
+  Tools_steps = [row(gpu, UInt32[s]) for s in (1, 2, 4, 8)]
+  TOOLS[] = Tools(gpu, program(gpu, src, "trace"), nothing, program(gpu, src, "denoise_prep"),
+                  program(gpu, src, "denoise_atrous"), program(gpu, src, "resolve"), Tools_steps)
 end
 
 "A model on the card, ready for pictures of it"
@@ -116,7 +128,8 @@ struct Part
   ways::Row{Float32}
   made_of::Row{UInt32}
   materials::Row{Material}
-  emitters::Row{Emitter}
+  light_nodes::Row{LightNode}
+  emit_leaves::Row{EmitLeaf}
   emit_count::UInt32
   emit_power::Float32
   glass::Bool               # some of it lets light through
@@ -232,32 +245,8 @@ Part(m::Model; coat=0.0, lights=()) = begin
       end
     end
   end
-  # Build power-weighted CDF of triangles that give off light, for direct sampling in the shader
-  emit_list = Emitter[]
-  emit_power = 0.0
-  for ti in eachindex(made_of)
-    gl = materials[made_of[ti]].glow
-    lum = 0.2126 * gl[1] + 0.7152 * gl[2] + 0.0722 * gl[3]
-    lum > 0 || continue
-    o = 9 * (ti - 1)
-    ax, ay, az = points[o+1], points[o+2], points[o+3]
-    bx, by, bz = points[o+4] - ax, points[o+5] - ay, points[o+6] - az
-    cx, cy, cz = points[o+7] - ax, points[o+8] - ay, points[o+9] - az
-    area = 0.5 * sqrt((by * cz - bz * cy)^2 + (bz * cx - bx * cz)^2 + (bx * cy - by * cx)^2)
-    pw = area * lum
-    pw > 0 || continue
-    emit_power += pw
-    push!(emit_list, Emitter(UInt32(ti - 1), Float32(emit_power), Float32(pw), UInt32(0)))
-  end
-  emit_count = UInt32(length(emit_list))
-  if emit_count > 0
-    for i in eachindex(emit_list)
-      e = emit_list[i]
-      emit_list[i] = Emitter(e.triangle, i == length(emit_list) ? 1f0 : Float32(e.cdf / emit_power), e.power, UInt32(0))
-    end
-  else
-    push!(emit_list, Emitter(UInt32(0), 1f0, 0f0, UInt32(0)))
-  end
+  # Build a spatial + orientation Light BVH over glowing triangles for importance sampling in the shader
+  light_nodes, emit_leaves, emit_count, emit_power = build_light_bvh(points, made_of, materials)
   # A ray of light on its way to a lamp is stopped by a solid triangle, and only loses some light at a clear one.
   # The card answers the first question fast, and the second slowly. So the two kinds are kept apart for it.
   clear = findall(i -> materials[i].more[3] > 0, made_of)
@@ -265,10 +254,206 @@ Part(m::Model; coat=0.0, lights=()) = begin
   some(kept) = triangles(t.gpu, isempty(kept) ? zeros(Float32, 9) : vec(corners[:, kept]))
   glass = !isempty(clear)
   Part(triangles(t.gpu, points), row(t.gpu, ways), row(t.gpu, UInt32.(made_of .- 1)), row(t.gpu, materials),
-       row(t.gpu, emit_list), emit_count, Float32(emit_power),
+       row(t.gpu, light_nodes), row(t.gpu, emit_leaves), emit_count, Float32(emit_power),
        glass, glass ? some(setdiff(1:length(made_of), clear)) : nothing, glass ? some(clear) : nothing,
        glass ? row(t.gpu, UInt32.(clear .- 1)) : nothing,
        outside(points), lo, hi)
+end
+
+"Orientation cone measure M_omega(theta_o) from Conty Estevez & Kulla (2018)"
+cone_measure(th::Real) = begin
+  t = Float64(th)
+  tw = min(t + Float64(π) / 2, Float64(π))
+  2π * (1 - cos(t)) + (π / 2) * (2tw * sin(t) - cos(t - 2tw) - 2t * sin(t) + cos(t))
+end
+
+"Any unit vector perpendicular to unit vector `a`"
+perp_unit((x, y, z)::NTuple{3,Float64}) = begin
+  u = abs(z) < 0.9 ? (-y, x, 0.0) : (0.0, -z, y)
+  l = sqrt(u[1]^2 + u[2]^2 + u[3]^2)
+  (u[1] / l, u[2] / l, u[3] / l)
+end
+
+"Smallest orientation cone containing `(a1, th1)` and `(a2, th2)`"
+merge_cones(a1::NTuple{3,Float64}, th1::Float64, a2::NTuple{3,Float64}, th2::Float64) = begin
+  th1 < th2 && return merge_cones(a2, th2, a1, th1)
+  cd = clamp(a1[1] * a2[1] + a1[2] * a2[2] + a1[3] * a2[3], -1.0, 1.0)
+  d = acos(cd)
+  min(d + th2, Float64(π)) <= th1 && return (a1, th1)
+  th = (th1 + d + th2) / 2
+  th >= Float64(π) && return ((0.0, 0.0, 1.0), Float64(π))
+  sd = sin(d)
+  if sd < 1e-6
+    a = d > 1.5 ? perp_unit(a1) : a1
+    return (a, th)
+  end
+  tr = th - th1
+  s1, s2 = sin(d - tr), sin(tr)
+  nx, ny, nz = a1[1] * s1 + a2[1] * s2, a1[2] * s1 + a2[2] * s2, a1[3] * s1 + a2[3] * s2
+  l = sqrt(nx^2 + ny^2 + nz^2)
+  l > 1e-12 ? ((nx / l, ny / l, nz / l), th) : (perp_unit(a1), th)
+end
+
+"Bounding box surface area (with a tiny floor so flat coplanar sets still prefer normal splits)"
+box_area(lo::NTuple{3,Float64}, hi::NTuple{3,Float64}) = begin
+  dx, dy, dz = max(0.0, hi[1] - lo[1]), max(0.0, hi[2] - lo[2]), max(0.0, hi[3] - lo[3])
+  2 * (dx * dy + dy * dz + dz * dx) + 1e-8
+end
+
+"Build a spatial + orientation Light BVH over glowing triangles of a model"
+build_light_bvh(points::Vector{Float32}, made_of::Vector{Int32}, materials::Vector{Material}) = begin
+  Item = @NamedTuple{tri::UInt32, lo::NTuple{3,Float64}, hi::NTuple{3,Float64}, c::NTuple{3,Float64}, n::NTuple{3,Float64}, d::Float64, pw::Float64}
+  items = Item[]
+  total_power = 0.0
+  for ti in eachindex(made_of)
+    gl = materials[made_of[ti]].glow
+    lum = 0.2126 * gl[1] + 0.7152 * gl[2] + 0.0722 * gl[3]
+    lum > 0 || continue
+    o = 9 * (ti - 1)
+    ax, ay, az = Float64(points[o+1]), Float64(points[o+2]), Float64(points[o+3])
+    bx, by, bz = Float64(points[o+4]), Float64(points[o+5]), Float64(points[o+6])
+    cx, cy, cz = Float64(points[o+7]), Float64(points[o+8]), Float64(points[o+9])
+    ex, ey, ez = bx - ax, by - ay, bz - az
+    fx, fy, fz = cx - ax, cy - ay, cz - az
+    nx, ny, nz = ey * fz - ez * fy, ez * fx - ex * fz, ex * fy - ey * fx
+    len = sqrt(nx^2 + ny^2 + nz^2)
+    area = 0.5 * len
+    pw = area * lum
+    (pw > 0 && len > 1e-18) || continue
+    n = (nx / len, ny / len, nz / len)
+    lo = (min(ax, bx, cx), min(ay, by, cy), min(az, bz, cz))
+    hi = (max(ax, bx, cx), max(ay, by, cy), max(az, bz, cz))
+    c = ((ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3)
+    d = n[1] * ax + n[2] * ay + n[3] * az
+    total_power += pw
+    push!(items, (tri=UInt32(ti - 1), lo=lo, hi=hi, c=c, n=n, d=d, pw=pw))
+  end
+  isempty(items) && return ([LightNode((0f0, 0f0, 0f0, 0f0), (0f0, 0f0, 0f0, 0f0), (0f0, 0f0, 1f0, 0f0), (UInt32(0), UInt32(0), typemax(UInt32), UInt32(1)))],
+                            [EmitLeaf(UInt32(0), UInt32(0))], UInt32(0), 0.0)
+  nodes = LightNode[]
+  leaves = EmitLeaf[]
+  sizehint!(nodes, 2 * length(items))
+  sizehint!(leaves, length(items))
+
+  function stats(s::Int, e::Int)
+    lo = items[s].lo; hi = items[s].hi
+    ax = items[s].n; th = 0.0; pw = items[s].pw
+    for i in s+1:e
+      it = items[i]
+      lo = (min(lo[1], it.lo[1]), min(lo[2], it.lo[2]), min(lo[3], it.lo[3]))
+      hi = (max(hi[1], it.hi[1]), max(hi[2], it.hi[2]), max(hi[3], it.hi[3]))
+      ax, th = merge_cones(ax, th, it.n, 0.0)
+      pw += it.pw
+    end
+    (lo, hi, ax, th, pw)
+  end
+
+  function build(s::Int, e::Int, parent::UInt32)::UInt32
+    idx = UInt32(length(nodes))
+    if s == e
+      it = items[s]
+      push!(nodes, LightNode(four(it.lo, it.pw), four(it.hi, 0.0), four(it.n, it.d), (it.tri, UInt32(0), parent, UInt32(1))))
+      push!(leaves, EmitLeaf(it.tri, idx))
+      return idx
+    end
+    lo, hi, ax, th, pw = stats(s, e)
+    push!(nodes, LightNode(four(lo, pw), four(hi, th), four(ax, 0.0), (UInt32(0), UInt32(0), parent, UInt32(0))))
+    # Choose best SAH + orientation split across 3 spatial axes and 3 normal axes
+    best_cost = Inf
+    best_axis = 0
+    best_thresh = 0.0
+    for dim in 1:6
+      k = dim <= 3 ? dim : dim - 3
+      vmin, vmax = Inf, -Inf
+      for i in s:e
+        v = dim <= 3 ? items[i].c[k] : items[i].n[k]
+        v < vmin && (vmin = v)
+        v > vmax && (vmax = v)
+      end
+      vmax - vmin < 1e-7 && continue
+      nbins = dim <= 3 ? 8 : 4
+      inv_span = nbins / (vmax - vmin)
+      blo = fill((Inf, Inf, Inf), nbins)
+      bhi = fill((-Inf, -Inf, -Inf), nbins)
+      bax = fill((0.0, 0.0, 1.0), nbins)
+      bth = zeros(Float64, nbins)
+      bpw = zeros(Float64, nbins)
+      bcnt = zeros(Int, nbins)
+      for i in s:e
+        it = items[i]
+        v = dim <= 3 ? it.c[k] : it.n[k]
+        bi = clamp(floor(Int, (v - vmin) * inv_span) + 1, 1, nbins)
+        if bcnt[bi] == 0
+          blo[bi] = it.lo; bhi[bi] = it.hi; bax[bi] = it.n; bth[bi] = 0.0
+        else
+          blo[bi] = (min(blo[bi][1], it.lo[1]), min(blo[bi][2], it.lo[2]), min(blo[bi][3], it.lo[3]))
+          bhi[bi] = (max(bhi[bi][1], it.hi[1]), max(bhi[bi][2], it.hi[2]), max(bhi[bi][3], it.hi[3]))
+          bax[bi], bth[bi] = merge_cones(bax[bi], bth[bi], it.n, 0.0)
+        end
+        bpw[bi] += it.pw
+        bcnt[bi] += 1
+      end
+      for split in 1:nbins-1
+        lc, rc = 0, 0
+        llo, lhi, lax, lth, lpw = (Inf, Inf, Inf), (-Inf, -Inf, -Inf), (0.0, 0.0, 1.0), 0.0, 0.0
+        rlo, rhi, rax, rth, rpw = (Inf, Inf, Inf), (-Inf, -Inf, -Inf), (0.0, 0.0, 1.0), 0.0, 0.0
+        for bi in 1:split
+          bcnt[bi] == 0 && continue
+          if lc == 0
+            llo, lhi, lax, lth = blo[bi], bhi[bi], bax[bi], bth[bi]
+          else
+            llo = (min(llo[1], blo[bi][1]), min(llo[2], blo[bi][2]), min(llo[3], blo[bi][3]))
+            lhi = (max(lhi[1], bhi[bi][1]), max(lhi[2], bhi[bi][2]), max(lhi[3], bhi[bi][3]))
+            lax, lth = merge_cones(lax, lth, bax[bi], bth[bi])
+          end
+          lpw += bpw[bi]; lc += bcnt[bi]
+        end
+        for bi in split+1:nbins
+          bcnt[bi] == 0 && continue
+          if rc == 0
+            rlo, rhi, rax, rth = blo[bi], bhi[bi], bax[bi], bth[bi]
+          else
+            rlo = (min(rlo[1], blo[bi][1]), min(rlo[2], blo[bi][2]), min(rlo[3], blo[bi][3]))
+            rhi = (max(rhi[1], bhi[bi][1]), max(rhi[2], bhi[bi][2]), max(rhi[3], bhi[bi][3]))
+            rax, rth = merge_cones(rax, rth, bax[bi], bth[bi])
+          end
+          rpw += bpw[bi]; rc += bcnt[bi]
+        end
+        (lc == 0 || rc == 0) && continue
+        cost = lpw * box_area(llo, lhi) * cone_measure(lth) + rpw * box_area(rlo, rhi) * cone_measure(rth)
+        if cost < best_cost
+          best_cost = cost
+          best_axis = dim
+          best_thresh = vmin + split * (vmax - vmin) / nbins
+        end
+      end
+    end
+    mid = if best_axis > 0
+      k = best_axis <= 3 ? best_axis : best_axis - 3
+      i, j = s, e
+      while i <= j
+        v = best_axis <= 3 ? items[i].c[k] : items[i].n[k]
+        if v < best_thresh
+          i += 1
+        else
+          items[i], items[j] = items[j], items[i]
+          j -= 1
+        end
+      end
+      clamp(j, s, e - 1)
+    else
+      (s + e) ÷ 2
+    end
+    left = build(s, mid, idx)
+    right = build(mid + 1, e, idx)
+    nd = nodes[idx + 1]
+    nodes[idx + 1] = LightNode(nd.bmin, nd.bmax, nd.axis, (left, right, parent, UInt32(0)))
+    idx
+  end
+
+  build(1, length(items), typemax(UInt32))
+  sort!(leaves, by=x -> x.triangle)
+  (nodes, leaves, UInt32(length(items)), total_power)
 end
 
 """
@@ -276,7 +461,7 @@ How densely a frosted or milky body scatters light inside it (in 1 / model unit)
 A body that's a quarter solid or less (`clear >= 0.75`) is clear glass with no
 internal scattering; one that's half solid scatters softly like opal polycarbonate.
 """
-opal_scatter(x, r) = (0 < x.clear < 0.75f0) ? Float32(clamp((0.75 - x.clear) / 0.5, 0.0, 1.0) * 200.0 / r) : 0f0
+opal_scatter(x, r) = (0 < x.clear < 0.75f0) ? Float32(clamp((0.75 - x.clear) / 0.5, 0.0, 1.0) * 35.0 / r) : 0f0
 
 """
 How rough a material's surface is. SolidCraft gives a see-through body no
@@ -284,7 +469,7 @@ roughness of its own, only how solid it is. So the more a body lets through,
 the smoother it is: one that's a quarter solid or less is as clear glass, and
 one that's half solid is frosted.
 """
-smooth(x) = x.clear > 0 ? (x.clear < 0.75f0 ? max(x.rough * (1 - x.clear)^2, 0.25f0 * (0.75f0 - x.clear) / 0.25f0) : x.rough * (1 - x.clear)^2) : x.rough
+smooth(x) = x.clear > 0 ? (x.clear < 0.75f0 ? max(x.rough * (1 - x.clear)^2, 0.30f0 * (0.75f0 - x.clear) / 0.25f0) : x.rough * (1 - x.clear)^2) : x.rough
 
 "How many times a ray can be turned back in a part with clear bodies. Light is reflected many times inside glass before it leaves."
 const GLASS_BOUNCES = 12
@@ -299,7 +484,7 @@ tracer(t::Tools, p::Part) = begin
 end
 
 close!(p::Part) = begin
-  close!(p.solid); close!(p.ways); close!(p.made_of); close!(p.materials); close!(p.emitters)
+  close!(p.solid); close!(p.ways); close!(p.made_of); close!(p.materials); close!(p.light_nodes); close!(p.emit_leaves)
   p.glass && (close!(p.stops); close!(p.panes); close!(p.pane_of))
   nothing
 end
@@ -458,6 +643,10 @@ mutable struct Shot
   lamps::Row{Lamp}
   light::Row{Float32}     # what each pixel has had from the part: red, green, blue, and how many rays met the part
   floor::Row{Float32}     # what the ground got at each pixel: see the shader
+  gbuf::Row{Float32}      # primary hit normal (xyz) and depth (w), summed over rays
+  albedo_m2::Row{Float32} # primary hit albedo (xyz) and squared luminance (w), summed over rays
+  ping::Row{Float32}      # denoiser working buffer A: demodulated rgb + variance
+  pong::Row{Float32}      # denoiser working buffer B
   picture::Row{UInt32}
   rays::Int               # rays that each pixel has had
   coming::Int             # rays that the card is working on now
@@ -489,7 +678,9 @@ Shot(part::Part; view=(-35.0, 22.0), size=(1600, 1067), ground=(0.8, 0.8, 0.8), 
                       four(ground, part.lo[3]), four((0.36, 0.37, 0.39) .* st), four((0.17, 0.17, 0.18) .* st),
                       w, h, 0, 0, length(lamps), part.glass ? max(bounces, GLASS_BOUNCES) : bounces, probes, part.glass,
                       min(edge, bevel * r), 2e-5 * r, exposure, shadow, 0, 0, part.emit_count, part.emit_power)
-  Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, UInt32, w * h), 0, 0, nothing, nothing, 0.0, 0, st)
+  Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h),
+       row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h),
+       row(t.gpu, UInt32, w * h), 0, 0, nothing, nothing, 0.0, 0, st)
 end
 
 """
@@ -512,7 +703,7 @@ aim!(s::Shot, view; salt=0) = begin
   s
 end
 
-close!(s::Shot) = (settle!(s); close!(s.lamps); close!(s.light); close!(s.floor); close!(s.picture); nothing)
+close!(s::Shot) = (settle!(s); close!(s.lamps); close!(s.light); close!(s.floor); close!(s.gbuf); close!(s.albedo_m2); close!(s.ping); close!(s.pong); close!(s.picture); nothing)
 
 "The settings with some of them changed"
 with(u::Uniforms; changes...) = Uniforms((get(changes, f, getfield(u, f)) for f in fieldnames(Uniforms))...)
@@ -531,6 +722,16 @@ ready!(s::Shot) = begin
   true
 end
 
+"GPU steps to denoise and tone-map `s` into `s.picture`"
+resolve_steps(t::Tools, s::Shot, settings::Row{Uniforms}) = Any[
+  (t.prep, Any[settings, s.light, s.gbuf, s.albedo_m2, s.ping]),
+  (t.atrous, Any[settings, t.steps[1], s.light, s.gbuf, s.albedo_m2, s.ping, s.pong]),
+  (t.atrous, Any[settings, t.steps[2], s.light, s.gbuf, s.albedo_m2, s.pong, s.ping]),
+  (t.atrous, Any[settings, t.steps[3], s.light, s.gbuf, s.albedo_m2, s.ping, s.pong]),
+  (t.atrous, Any[settings, t.steps[4], s.light, s.gbuf, s.albedo_m2, s.pong, s.ping]),
+  (t.resolve, Any[settings, s.light, s.floor, s.albedo_m2, s.ping, s.picture]),
+]
+
 """
 Give the card the next few rays of `s`, when it's free and each pixel has had
 fewer than `wanted`. It doesn't wait for the card, so a window can call it in
@@ -545,10 +746,10 @@ advance!(s::Shot, wanted::Integer; each=8, show=false) = begin
   s.coming = min(wanted - s.rays, each)
   s.asked = row(t.gpu, [with(s.settings, done=UInt32(s.rays), samples=UInt32(s.coming), weighted=UInt32(show))])
   p = s.part
-  rows = Any[s.asked, s.light, s.floor, p.solid.points, p.ways, p.made_of, p.materials, s.lamps, p.solid, p.emitters]
+  rows = Any[s.asked, s.light, s.floor, s.gbuf, s.albedo_m2, p.solid.points, p.ways, p.made_of, p.materials, s.lamps, p.solid, p.light_nodes, p.emit_leaves]
   p.glass && push!(rows, p.stops, p.panes, p.pane_of)
   steps = Any[(tracer(t, p), rows)]
-  show && push!(steps, (t.resolve, Any[s.asked, s.light, s.floor, s.picture]))
+  show && append!(steps, resolve_steps(t, s, s.asked))
   s.work = start!(t.gpu, s.size, steps)
   true
 end
@@ -583,7 +784,7 @@ pixels(s::Shot) = begin
   t = tools()
   settle!(s)
   settings = row(t.gpu, [with(s.settings, done=UInt32(s.rays), samples=UInt32(0), weighted=UInt32(0))])
-  run!(t.gpu, t.resolve, s.size, [settings, s.light, s.floor, s.picture])
+  wait(start!(t.gpu, s.size, resolve_steps(t, s, settings)))
   close!(settings)
   copy(numbers(s.picture))
 end
