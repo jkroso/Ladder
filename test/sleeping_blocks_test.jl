@@ -45,6 +45,17 @@ settle(e, frames; limit=60, done=() -> true) = begin
   false
 end
 
+"The words that the rectangles under `r` draw"
+words(r, out=String[]) = (r isa K.ConcreteText ? push!(out, r.from.content) : hasproperty(r, :children) && foreach(c -> words(c, out), r.children); out)
+
+"Each rectangle under `r`, and `r`"
+flat(r, out=Any[]) = (push!(out, r); hasproperty(r, :children) && foreach(c -> flat(c, out), r.children); out)
+
+const Sleep = parentmodule(K.sleeper)
+
+"The part of the page of `e` that shows `node`, or nothing"
+part_of(e, node) = (k = findfirst(it -> it.content isa K.Live && it.content.node === node, e.layout); k === nothing ? nothing : e.layout[k])
+
 "What the sum `code` of the page of `e` shows, or nothing while it has nothing"
 shows(e, code) = (x = get(e.nodes, (:inline, e.buf.path, code, 1), nothing); x isa Tuple ? x[1] : x)
 
@@ -95,6 +106,10 @@ end
   @test s isa K.Sleeper && s.wake == :none
   @test rect(s.view) !== nothing
   @test !haskey(e.nodes, (:block, "view", page, 1))
+  # Selected, it's a card with a shadow, as the blocks that sleep are when they're awake
+  @test part_of(e, s.view) !== nothing
+  @test Base.invokelatest(K.pick_look, s.view, 200.0) == :shadow
+  @test !("Loading" in words(rect(s.view)))
   # The sum has what the block gave last time
   @test shows(e, "total = sum(thing.qty)") == "7"
   # And so has a table that reads the block's
@@ -108,6 +123,16 @@ end
     @test K.sleeper(e, "view", 1) === s
     # It's laid out under the picture
     @test haskey(e.nodes, (:block, "view", page, 1))
+    # The picture is still the part of the page, so the click selected it and it looks selected as before.
+    # A card at its top right says that it's loading.
+    it = part_of(e, s.view)
+    @test it !== nothing && K.shown_pick(e) === it
+    @test s.view.live === e.nodes[(:block, "view", page, 1)]
+    @test "Loading" in words(rect(s.view))
+    card = rect(s.view)
+    ring = only(r for r in flat(card) if r isa K.ConcreteRect && hasproperty(r.from, :from) && r.from.from isa Sleep.LoadingRing)
+    @test K.num(card.left + card.width) - K.num(ring.left + ring.width) < 150   # at its right
+    @test K.num(ring.top - card.top) < 30                                       # and at its top
     # The steps that use what it gives don't wait for a block that was only clicked
     @test !K.page_busy(e)
     @test shows(e, "total = sum(thing.qty)") == "7"

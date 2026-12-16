@@ -23,11 +23,12 @@
 #   parameter does when a sum over it changes
 # - the window shows another theme, for which the picture is wrong
 #
-# Its picture stays, with a ring that turns, until the block that woke is
-# ready. Then the block shows itself. Until then the page has the names of the
-# note, so the steps under it don't wait for a block that only woke to be
-# clicked. A block that woke for a change gives the page nothing of the note:
-# what it gave no longer holds, so the steps that use it wait as they did.
+# Its picture stays, with a card at its top right that says "Loading", until
+# the block that woke is ready. Then the block shows itself. Until then the
+# page has the names of the note, so the steps under it don't wait for a block
+# that only woke to be clicked. A block that woke for a change gives the page
+# nothing of the note: what it gave no longer holds, so the steps that use it
+# wait as they did.
 #
 # The note also keeps how the block was seen, that its lines don't say, as
 # `block_state` gives it: where a design's eye was, which side of a board
@@ -45,7 +46,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" px Box Stack Image width height SemanticUI ConcreteRect GeometricUI describe draw rect handled cursor redraw_in! ishovered window_of forget_image!
+@use "github.com/jkroso/UI.jl" px Box Stack Row Text Alignment padding radius border background shadow Image width height SemanticUI ConcreteRect GeometricUI describe draw rect handled cursor redraw_in! ishovered window_of forget_image!
 @use Skia
 @use SHA: sha1
 @use Colors: RGBA
@@ -179,11 +180,15 @@ end
 
 # --- a block that sleeps --------------------------------------------------------------------------
 
-"The picture of a block that sleeps, in the place of the block"
+"""
+The picture of a block that sleeps, in the place of the block. While the block
+wakes, its own view is made under the picture.
+"""
 @def mutable struct SleepView <: SemanticUI
   picture::String = ""
   tall::px = 0px
   waking::Bool = false
+  live::Any = nothing        # the node of the block's own view, while it wakes
   of::Any = nothing          # its Sleeper
 end
 
@@ -277,13 +282,43 @@ sleeping_item(e::Editor, lang::AbstractString, i::Int, t::Int, n::Int) = begin
   # It's as wide as the page's text is now, and as tall as the picture's shape makes it
   s.view.tall = px(round(num(e.width) * s.note.high / s.note.wide))
   s.wake == :none && return Live(s.view, s.view.tall + 2LIVE_GAP)
-  # Its view is made, and laid out under the picture, until it's ready
-  live -> Live(Box(width(grow=grow), height(s.view.tall), clip=true, Stack(width(grow=grow), height(grow=grow), live.node, s.view)),
-               s.view.tall + 2LIVE_GAP, live.left)
+  # Its view is made, and laid out under the picture, until it's ready. The picture stays the part of the page,
+  # so a click on it selects the block, and the block looks selected as it did.
+  live -> (s.view.live = live.node; Live(s.view, s.view.tall + 2LIVE_GAP, live.left))
 end
 
-describe(s::SleepView) = isempty(s.picture) ? Box(width(grow=grow), height(s.tall)) :
-  Box(width(grow=grow), height(s.tall), Image(s.picture, width(grow=grow), height(grow=grow)))
+describe(s::SleepView) = begin
+  picture = isempty(s.picture) ? () : (Image(s.picture, width(grow=grow), height(grow=grow)),)
+  s.waking || return Box(width(grow=grow), height(s.tall), picture...)
+  live = s.live === nothing ? () : (s.live,)
+  Box(width(grow=grow), height(s.tall), clip=true,
+    Stack(width(grow=grow), height(grow=grow), live..., Box(width(grow=grow), height(grow=grow), picture...),
+      # A Box puts its child at one alignment both ways, so a Row puts the card at the top right
+      Row(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.End, padding(LOADING_INSET), loading_card())))
+end
+
+"A sleeping block is a card when it's selected, as most blocks that sleep are when they're awake: see `pick_look`"
+pick_look(::SleepView, high) = :shadow
+
+"""
+How far the card that says a block is loading is from the block's top and right
+edges. It's as near as a block's own button in that corner, like a board's
+share button, and taller, so it covers the button and not half of it.
+"""
+const LOADING_INSET = 7px
+
+"The card at the top right of a block that wakes, which says that the picture will give way to the block"
+loading_card() =
+  Box(padding(12px, 12px, 12px, 10px), radius(8px), border(1px, :solid, colours.line), background(colours.float),
+      shadow(0, 2, 8, RGBA(0, 0, 0, 0.18)),
+    Row(Alignment.Center, child_gap=8px, LoadingRing(), Box(Text("Loading", size=13px, family=SANS, color=colours.ink))))
+
+"The ring that turns in the card of a block that wakes"
+@def mutable struct LoadingRing <: SemanticUI
+  size::px = 14px
+end
+
+describe(r::LoadingRing) = Box(width(r.size), height(r.size))
 
 cursor(::SleepView) = :arrow
 
@@ -294,21 +329,24 @@ onkey(s::SleepView, ::KeyRelease{Keys.mouse_left}) = handled
 "How long the ring of a waking block takes to go round once"
 const SPIN_TURN = 0.9
 
+# A faint ring, with a quarter of it in the accent colour that goes round once in `SPIN_TURN` seconds
+draw(ctx, size, ui::ConcreteRect, ::LoadingRing) = begin
+  wide = 2.0
+  r = Float32((min(num(ui.width), num(ui.height)) - wide) / 2)
+  x, y = Float32(num(ui.left) + num(ui.width) / 2), Float32(num(ui.top) + num(ui.height) / 2)
+  ring = ink(RGBA(colours.dim, 0.3), wide)
+  Skia.sk_canvas_draw_circle(ctx, x, y, r, ring)
+  Skia.sk_paint_delete(ring)
+  oval = Ref(Skia.sk_rect_t(x - r, y - r, x + r, y + r))
+  arc = ink(colours.accent, wide)
+  Skia.sk_canvas_draw_arc(ctx, oval, Float32(360 * mod(time(), SPIN_TURN) / SPIN_TURN), 90f0, false, arc)
+  Skia.sk_paint_delete(arc)
+end
+
 draw(ctx, size, ui::ConcreteRect, s::SleepView) = begin
   # A block with no picture starts as you scroll to it
   isempty(s.picture) && s.of isa Sleeper && s.of.wake == :none && wake!(s.of, :start)
-  s.waking || return
-  r, inset = 7.0, 14.0
-  x, y = num(ui.left + ui.width) - inset - r, num(ui.top) + inset + r
-  colour = colours.dim
-  ring = ink(RGBA(colour, 0.35), 1.75)
-  Skia.sk_canvas_draw_circle(ctx, Float32(x), Float32(y), Float32(r), ring)
-  Skia.sk_paint_delete(ring)
-  oval = Ref(Skia.sk_rect_t(Float32(x - r), Float32(y - r), Float32(x + r), Float32(y + r)))
-  arc = ink(colour, 1.75)
-  Skia.sk_canvas_draw_arc(ctx, oval, Float32(360 * mod(time(), SPIN_TURN) / SPIN_TURN), 90f0, false, arc)
-  Skia.sk_paint_delete(arc)
-  redraw_in!(s, 1 / 30)
+  s.waking && redraw_in!(s, 1 / 30)   # the ring of its card turns
 end
 
 # --- what the page asks of a block ----------------------------------------------------------------
