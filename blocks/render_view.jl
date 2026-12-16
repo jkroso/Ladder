@@ -93,6 +93,8 @@ const TURN = 0.4
   bodies::Vector{String} = String[]        # what its line `bodies:` names, or none for every body that the design shows
   view::Union{NTuple{2,Float64},NTuple{3,Float64}} = FIRST_VIEW   # what its line `view:` says
   aspect::Float64 = FIRST_ASPECT           # what its line `aspect:` says
+  lights::Vector{Renders.Light} = Renders.Light[]   # what its `light:` lines say
+  studio::Union{Float64,Nothing} = nothing # what its line `studio:` says, or nothing for default
   job::Any = nothing                       # the picture that's asked for now, a `Renders.Job`, or nothing
   made::Any = nothing                      # the `Renders.Job` whose picture shows, or which says why none does
   asked::Any = nothing                     # what the last picture was asked for: see `wanted`
@@ -119,8 +121,58 @@ end
 
 "A line of a `render` block that says what shows, like `bodies: Pin`: its name and what it says, or nothing"
 render_option(line) = begin
-  m = match(r"^\s*(bodies|body|view|aspect)\s*:\s*(.*?)\s*$"i, line)
+  m = match(r"^\s*(bodies|body|view|aspect|light|lights|studio)\s*:\s*(.*?)\s*$"i, line)
   m === nothing ? nothing : (lowercase(m[1]), String(m[2]))
+end
+
+"Default colour and brightness for a `light:` line that leaves them out: 3000 K warm white"
+const FIRST_LIGHT_TEMP = 3000.0
+const FIRST_LIGHT_POWER = 300.0
+
+srgb_linear(x::Float64) = x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055)^2.4
+
+"Parse a hex colour like `#ffcc66` to linear RGB, or nothing"
+hex_colour(s::AbstractString) = begin
+  m = match(r"^#([0-9a-fA-F]{6})$", strip(s))
+  m === nothing && return nothing
+  h = m[1]
+  rgb = ntuple(i -> srgb_linear(parse(Int, h[2i-1:2i]; base=16) / 255.0), 3)
+  lum = max(1e-6, 0.2126 * rgb[1] + 0.7152 * rgb[2] + 0.0722 * rgb[3])
+  (Float32(rgb[1] / lum), Float32(rgb[2] / lum), Float32(rgb[3] / lum))
+end
+
+"""
+Parse a `light:` line such as `*phosphor*, 3000K, 300` or `LED*, #ffaa44, 150`.
+Returns `(pattern, linear_rgb)` or nothing when no body name is given.
+"""
+light_of(text) = begin
+  parts = bodies_of(text)
+  isempty(parts) && return nothing
+  pat = parts[1]
+  colour = Tracer.kelvin(FIRST_LIGHT_TEMP)
+  power = FIRST_LIGHT_POWER
+  for tok in parts[2:end]
+    s = strip(tok)
+    if (m = match(r"^(\d+(?:\.\d+)?)\s*k$"i, s)) !== nothing
+      colour = Tracer.kelvin(parse(Float64, m[1]))
+    elseif (c = hex_colour(s)) !== nothing
+      colour = c
+    elseif (m = match(r"^(\d+(?:\.\d+)?)$", s)) !== nothing
+      power = parse(Float64, m[1])
+    end
+  end
+  (pat, (Float32(colour[1] * power), Float32(colour[2] * power), Float32(colour[3] * power)))
+end
+
+"Parse a `studio:` brightness line such as `0.5` or `60%`, or nothing"
+studio_of(text) = begin
+  s = strip(text)
+  if (m = match(r"^(\d+(?:\.\d+)?)\s*%$", s)) !== nothing
+    return clamp(parse(Float64, m[1]) / 100.0, 0.0, 4.0)
+  elseif (m = match(r"^(\d+(?:\.\d+)?)$", s)) !== nothing
+    return clamp(parse(Float64, m[1]), 0.0, 4.0)
+  end
+  nothing
 end
 
 """
@@ -155,7 +207,7 @@ reread!(v::RenderView, lines) = begin
   v.lines = lines
   e = editor(v)
   v.target = view_target(e, String[l for l in lines if render_option(l) === nothing])
-  v.bodies, v.view, v.aspect = String[], FIRST_VIEW, FIRST_ASPECT
+  v.bodies, v.view, v.aspect, v.lights, v.studio = String[], FIRST_VIEW, FIRST_ASPECT, Renders.Light[], nothing
   for l in lines
     o = render_option(l)
     o === nothing && continue
@@ -167,6 +219,12 @@ reread!(v::RenderView, lines) = begin
     elseif name == "view"
       view = view_of(text)
       view === nothing || (v.view = view)
+    elseif name == "light" || name == "lights"
+      lt = light_of(text)
+      lt === nothing || push!(v.lights, lt)
+    elseif name == "studio"
+      st = studio_of(text)
+      st === nothing || (v.studio = st)
     else
       a = aspect_of(text)
       a > 0 && (v.aspect = clamp(a, 0.25, 4.0))
@@ -198,7 +256,7 @@ block its numbers yet.
 wanted(v::RenderView, e) = begin
   given = page_changes(v, e)
   given === nothing && return nothing
-  (v.target, mtime(v.target), copy(v.bodies), v.view, picture_size(v), given)
+  (v.target, mtime(v.target), copy(v.bodies), v.view, picture_size(v), given, copy(v.lights), v.studio)
 end
 
 """
@@ -244,7 +302,7 @@ keep_up!(v::RenderView, e) = begin
       v.made === nothing && recall!(v, e)
     elseif want != v.asked
       v.asked = want
-      v.job = Renders.start(v.target; bodies=want[3], view=want[4], size=want[5], changes=want[6])
+      v.job = Renders.start(v.target; bodies=want[3], view=want[4], size=want[5], changes=want[6], lights=want[7], studio=want[8])
       v.job.done && (made!(v, v.job, e); v.job = nothing)
     end
   end
@@ -259,10 +317,10 @@ its camera is, if Ladder still has it. It's looked for once for each set of
 bodies, camera and size.
 """
 recall!(v::RenderView, e) = begin
-  key = (v.target, copy(v.bodies), v.view, picture_size(v))
+  key = (v.target, copy(v.bodies), v.view, picture_size(v), copy(v.lights), v.studio)
   get(v.parts, :recalled, nothing) == key && return v
   v.parts[:recalled] = key
-  j = Renders.recall(e.buf.path, v.target, v.bodies, v.view, picture_size(v))
+  j = Renders.recall(e.buf.path, v.target, v.bodies, v.view, picture_size(v); lights=v.lights, studio=v.studio)
   j === nothing || (v.made = j)
   v
 end
@@ -324,12 +382,12 @@ follow!(v::RenderView, e) = begin
   end
   model = followed_bodies(v, e)
   size = picture_size(v)
-  # The design or the page's numbers have changed, or the picture's shape has
-  if l !== nothing && model !== nothing && (l.model != model || l.size != size)
+  # The design or the page's numbers have changed, or the picture's shape or lights have
+  if l !== nothing && model !== nothing && (l.model != model || l.size != size || l.lights != v.lights || l.studio != v.studio)
     Renders.close!(l)
     v.live = l = nothing
   end
-  l === nothing && model !== nothing && (v.live = l = Renders.Live(model, size))
+  l === nothing && model !== nothing && (v.live = l = Renders.Live(model, size; lights=v.lights, studio=v.studio))
   l === nothing && return v
   view = v.turning === nothing ? Tracer.orient(v.view) : v.turning
   Renders.step!(l, view) do pixels, size, rays

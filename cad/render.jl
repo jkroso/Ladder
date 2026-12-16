@@ -40,7 +40,7 @@
 export start, tick!, settle!, close!, bodies, Live, step!, busy, model_path, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall, expire_parts!
 
 "Changes when the studio's look changes, so that pictures of the old studio are made again"
-const STUDIO_VERSION = 5
+const STUDIO_VERSION = 6
 
 "How many rays each pixel of a picture gets. With fewer, the shadows are speckled."
 const RAYS = 512
@@ -76,17 +76,25 @@ canonical_view(v::NTuple{2,Real}) = (Float64(v[1]), Float64(v[2]))
 canonical_view(v::NTuple{3,Real}) = v[3] == 0 ? (Float64(v[1]), Float64(v[2])) : (Float64(v[1]), Float64(v[2]), Float64(v[3]))
 canonical_view(q::Tracer.Quat) = Tracer.qnorm(q)
 
+const Light = Tuple{String,NTuple{3,Float32}}
+canonical_lights(lights) = Light[(String(p), (Float32(c[1]), Float32(c[2]), Float32(c[3]))) for (p, c) in lights]
+canonical_studio(studio) = studio === nothing ? nothing : max(0.0, Float64(studio))
+
 "Where the picture of those bodies goes, from the camera at `view`, of `size`, with `samples` rays to a pixel"
-picture_path(path, bodies, changes, view, size, samples) =
-  joinpath(folder(), named(bodies_key(path, bodies, changes), canonical_view(view), size, samples, STUDIO_VERSION) * ".png")
+picture_path(path, bodies, changes, view, size, samples; lights=Light[], studio=nothing) = begin
+  ls, st = canonical_lights(lights), canonical_studio(studio)
+  base = (bodies_key(path, bodies, changes), canonical_view(view), size, samples, STUDIO_VERSION)
+  key = isempty(ls) && st === nothing ? named(base...) : named(base..., ls, st)
+  joinpath(folder(), key * ".png")
+end
 
 "Where SolidCraft writes the bodies for those pictures"
 model_path(path, bodies, changes) = joinpath(folder(), bodies_key(path, bodies, changes) * ".glb")
 
 "The picture of those bodies, when Ladder has it: its path, or nothing"
-cached(path, bodies, changes, view, size, samples) = begin
+cached(path, bodies, changes, view, size, samples; lights=Light[], studio=nothing) = begin
   isfile(path) || return nothing
-  out = picture_path(path, bodies, changes, view, size, samples)
+  out = picture_path(path, bodies, changes, view, size, samples; lights, studio)
   isfile(out) ? out : nothing
 end
 
@@ -170,40 +178,46 @@ schedule_expire!() = begin
   nothing
 end
 
+"Key under which a model (with optional per-body lights) is held on the card"
+part_key(model, lights) = isempty(lights) ? String(model) : named(String(model), canonical_lights(lights))
+
 """
 The bodies in the glTF file at `model`, on the card, to make a picture of.
 The card keeps them until `release!` says that the picture is made. A task
 calls this, not a window: bodies that the card hasn't got take it a moment.
 """
-hold!(model) = begin
+hold!(model; lights=Light[]) = begin
+  ls = canonical_lights(lights)
+  key = part_key(model, ls)
   had = lock(PARTS_LOCK) do
-    i = findfirst(p -> p.first == model, PARTS)
+    i = findfirst(p -> p.first == key, PARTS)
     i === nothing && return nothing
     found = PARTS[i]
     deleteat!(PARTS, i)
     push!(PARTS, found)
-    HELD[model] = get(HELD, model, 0) + 1
-    PART_USED[model] = time()
+    HELD[key] = get(HELD, key, 0) + 1
+    PART_USED[key] = time()
     found.second
   end
   had === nothing || return had
-  made = Tracer.Part(model)
+  made = Tracer.Part(model; lights=ls)
   lock(PARTS_LOCK) do
     # Another task may have put the same bodies on the card meanwhile
-    i = findfirst(p -> p.first == model, PARTS)
-    i === nothing ? push!(PARTS, model => made) : (Tracer.close!(made); made = PARTS[i].second)
-    HELD[model] = get(HELD, model, 0) + 1
-    PART_USED[model] = time()
+    i = findfirst(p -> p.first == key, PARTS)
+    i === nothing ? push!(PARTS, key => made) : (Tracer.close!(made); made = PARTS[i].second)
+    HELD[key] = get(HELD, key, 0) + 1
+    PART_USED[key] = time()
     spare!()
     made
   end
 end
 
 "The picture of the bodies in `model` that `hold!` was called for is made"
-release!(model) = lock(PARTS_LOCK) do
-  n = get(HELD, model, 0) - 1
-  n > 0 ? (HELD[model] = n) : delete!(HELD, model)
-  PART_USED[model] = time()
+release!(model; lights=Light[]) = lock(PARTS_LOCK) do
+  key = part_key(model, canonical_lights(lights))
+  n = get(HELD, key, 0) - 1
+  n > 0 ? (HELD[key] = n) : delete!(HELD, key)
+  PART_USED[key] = time()
   spare!()
   schedule_expire!()
   nothing
@@ -243,6 +257,8 @@ mutable struct Job
   began::Float64                    # when it started
   rendering::Float64                # when its render started, or 0
   done::Bool
+  lights::Vector{Light}             # per-body light overrides `(pattern, linear_rgb)`
+  studio::Union{Float64,Nothing}    # studio brightness multiplier, or nothing for default
 end
 
 "Why SolidCraft gave nothing of the design of `j`, when it said `problem`"
@@ -279,13 +295,15 @@ other values first, as `Designs.changes` makes them. `view` is where the
 camera is, in degrees, and `size` how big the picture is, in px. Call `tick!`
 in each frame until `j.done`.
 """
-start(path::AbstractString; bodies=String[], changes=Dict{String,String}(), view=(-35.0, 22.0), size=(1600, 1067), samples=RAYS, kept=true) = begin
+start(path::AbstractString; bodies=String[], changes=Dict{String,String}(), view=(-35.0, 22.0), size=(1600, 1067), samples=RAYS, kept=true,
+      lights=Light[], studio=nothing) = begin
+  ls, st = canonical_lights(lights), canonical_studio(studio)
   j = Job(String(path), String.(bodies), Dict{String,String}(changes), canonical_view(view), Int.(size), Int(samples),
-          "", :design, nothing, nothing, kept, "", String[], "", "", time(), 0.0, false)
+          "", :design, nothing, nothing, kept, "", String[], "", "", time(), 0.0, false, ls, st)
   isfile(path) || return fail!(j, "$(basename(path)) isn't there.")
   # A picture that follows the camera needs the bodies' file, so a job whose picture was kept knows it too
   j.model = model_path(path, j.bodies, j.changes)
-  had = kept ? cached(path, j.bodies, j.changes, j.view, j.size, j.samples) : nothing
+  had = kept ? cached(path, j.bodies, j.changes, j.view, j.size, j.samples; lights=ls, studio=st) : nothing
   had === nothing || (j.out = had; return finish!(j))
   Engines.available() ||
     return fail!(j, "SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to open a design.")
@@ -340,7 +358,7 @@ render!(j::Job) = begin
   r = RENDERING[]
   r === nothing || r === j || r.done || return j
   RENDERING[] = j
-  j.out = j.kept ? picture_path(j.path, j.bodies, j.changes, j.view, j.size, j.samples) : tempname() * ".png"
+  j.out = j.kept ? picture_path(j.path, j.bodies, j.changes, j.view, j.size, j.samples; lights=j.lights, studio=j.studio) : tempname() * ".png"
   j.stage = :render
   j.rendering = time()
   # The render is a task of its own, so the window goes on drawing while the card works
@@ -358,7 +376,7 @@ when the block that asked for it closes.
 """
 picture!(j::Job) = lock(CARD) do
   j.done && return
-  shot = Tracer.Shot(hold!(j.model); view=j.view, size=j.size)
+  shot = Tracer.Shot(hold!(j.model; lights=j.lights); view=j.view, size=j.size, studio=j.studio)
   try
     while !j.done
       # A picture that follows the camera has the card first, so that the camera moves at full speed
@@ -373,7 +391,7 @@ picture!(j::Job) = lock(CARD) do
     mv(part, j.out, force=true)
   finally
     Tracer.close!(shot)
-    release!(j.model)
+    release!(j.model; lights=j.lights)
   end
   nothing
 end
@@ -487,19 +505,22 @@ mutable struct Live
   problem::String                  # why there's no picture, or ""
   done::Bool                       # true once the current view has reached RAYS and its shot buffers have been released
   closed::Bool
+  lights::Vector{Light}
+  studio::Union{Float64,Nothing}
 end
 
 """
 A picture, `size` px, of the bodies in the glTF file at `model`, that follows
 the camera. Call `step!` in each frame, and `close!` when it's no more shown.
 """
-Live(model::AbstractString, size) = begin
-  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, 0.0, 0.0, "", false, false)
+Live(model::AbstractString, size; lights=Light[], studio=nothing) = begin
+  ls, st = canonical_lights(lights), canonical_studio(studio)
+  l = Live(String(model), Int.(size), nothing, nothing, Dict{Int,Tracer.Shot}(), 1, nothing, 0.0, 0.0, "", false, false, ls, st)
   # While the app is being built, Julia writes itself out, and can't keep a task that runs or what the card gave it
   Base.generating_output() && (l.problem = "Ladder renders no picture while it's being built."; return l)
   # The bodies go on the card in a task of their own, and the shader that sends rays at them is made there too
   l.loading = Threads.@spawn begin
-    part = hold!(l.model)
+    part = hold!(l.model; lights=l.lights)
     Tracer.tracer(Tracer.tools(), part)
     part
   end
@@ -562,7 +583,7 @@ step!(take, l::Live, view) = begin
   end
   # Keep only the active scale's GPU buffers on the card
   drop_shots!(l, l.scale)
-  now = get!(() -> Tracer.Shot(l.part; view=q, size=max.(l.size .÷ l.scale, 8)), l.shots, l.scale)
+  now = get!(() -> Tracer.Shot(l.part; view=q, size=max.(l.size .÷ l.scale, 8), studio=l.studio), l.shots, l.scale)
   # Each picture has random numbers of its own, so the eye sees the grain of many pictures as less grain
   (turned || now !== s) && Tracer.aim!(now, q; salt=rand(UInt16))
   if now.rays < RAYS
@@ -588,10 +609,11 @@ close!(l::Live) = begin
   l.loading = nothing
   if l.part !== nothing
     l.part = nothing
-    release!(l.model)
+    release!(l.model; lights=l.lights)
   elseif t !== nothing
     # The task that reads the bodies holds them when it ends
-    Threads.@spawn (try wait(t) catch end; istaskfailed(t) || release!(l.model))
+    ls = l.lights
+    Threads.@spawn (try wait(t) catch end; istaskfailed(t) || release!(l.model; lights=ls))
   end
   l
 end
@@ -605,8 +627,12 @@ end
 # under a name that leaves the numbers and the design's file out.
 
 "Where Ladder notes the picture of the bodies `bodies` of the design at `path`, from `view`, of `size`, that the page at `page` showed last"
-note_path(page, path, bodies, view, size, samples) =
-  joinpath(folder(), named(abspath(page), abspath(path), sort(String.(bodies)), canonical_view(view), Int.(size), samples, STUDIO_VERSION) * ".last")
+note_path(page, path, bodies, view, size, samples; lights=Light[], studio=nothing) = begin
+  ls, st = canonical_lights(lights), canonical_studio(studio)
+  base = (abspath(page), abspath(path), sort(String.(bodies)), canonical_view(view), Int.(size), samples, STUDIO_VERSION)
+  key = isempty(ls) && st === nothing ? named(base...) : named(base..., ls, st)
+  joinpath(folder(), key * ".last")
+end
 
 "What the note at `file` says: the picture's whole path and the values that the page's numbers gave the parameters, or nothing when either is gone"
 noted(file) = begin
@@ -622,7 +648,7 @@ end
 "Note that the page at `page` showed the picture of `j`, so that it shows it at once when it opens again"
 remember!(page, j::Job) = begin
   (j.kept && !isempty(j.out) && isfile(j.out)) || return j
-  file = note_path(page, j.path, j.bodies, j.view, j.size, j.samples)
+  file = note_path(page, j.path, j.bodies, j.view, j.size, j.samples; lights=j.lights, studio=j.studio)
   text = JSON.json(Dict("picture" => basename(j.out), "changes" => j.changes))
   try
     (isfile(file) && read(file, String) == text) || (mkpath(dirname(file)); write(file, text))
@@ -636,11 +662,12 @@ The picture of the bodies `bodies` of the design at `path` that the page at
 `page` showed last, from `view`, of `size`, as a finished `Job`, or nothing.
 The design or the page's numbers may have changed since.
 """
-recall(page, path, bodies, view, size; samples=RAYS) = begin
+recall(page, path, bodies, view, size; samples=RAYS, lights=Light[], studio=nothing) = begin
   isfile(path) || return nothing
-  got = noted(note_path(page, path, bodies, view, size, samples))
+  ls, st = canonical_lights(lights), canonical_studio(studio)
+  got = noted(note_path(page, path, bodies, view, size, samples; lights=ls, studio=st))
   got === nothing && return nothing
   out, given = got
   Job(String(path), String.(bodies), given, canonical_view(view), Int.(size), Int(samples), out, :done, nothing, nothing, true,
-      model_path(path, bodies, given), String[], "", "", time(), 0.0, true)
+      model_path(path, bodies, given), String[], "", "", time(), 0.0, true, ls, st)
 end

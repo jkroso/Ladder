@@ -2,15 +2,15 @@
 # No window opens. Run with `julia -O0 --project=. test/trace_test.jl`.
 
 @use Test: @test, @testset, @test_throws
-@use "../cad/trace" Part Shot Quat orient frame angles turned lamp_turn more! advance! ready! aim! picture settle! pixels save close! camera
+@use "../cad/trace" Part Shot Quat orient frame angles turned lamp_turn more! advance! ready! aim! picture settle! pixels save close! camera kelvin
 @use "../cad/metal" card program
 @use "github.com/jkroso/UI.jl/Interface/Semantic/GLTF" Model Material Paint model
 @use LinearAlgebra: dot
 @use Base64: base64encode
 
 const BARE = Paint(0, 0, 0)
-stuff(colour; metal=0f0, rough=0.5f0, clear=0f0) =
-  Material(colour, metal, rough, (0f0, 0f0, 0f0), BARE, BARE, BARE, BARE, 1f0, BARE, 1f0, 0, (0f0, 0f0, 0f0), 0f0, clear, 1.5f0)
+stuff(colour; metal=0f0, rough=0.5f0, clear=0f0, glow=(0f0, 0f0, 0f0)) =
+  Material(colour, metal, rough, glow, BARE, BARE, BARE, BARE, 1f0, BARE, 1f0, 0, (0f0, 0f0, 0f0), 0f0, clear, 1.5f0)
 
 "A block from `lo` to `hi`, as the triangles of its six faces, each seen from outside"
 block(lo, hi) = begin
@@ -298,6 +298,39 @@ at(px, w, x, y) = (p = px[(y - 1) * w + x]; (Int(p & 0xff), Int((p >> 8) & 0xff)
     @test of(3).clear == 0.75f0        # as SolidCraft writes a body that's a quarter solid
     @test of(3).bends == 1.5f0
     @test of(4).clear == 0.9f0 && of(4).bends == 1.33f0
+  end
+
+  @testset "a glowing body lights itself and what's near it" begin
+    warm, cool = kelvin(3000), kelvin(6500)
+    @test warm[1] > warm[2] > warm[3]
+    @test abs(0.2126 * warm[1] + 0.7152 * warm[2] + 0.0722 * warm[3] - 1.0) < 1e-4
+    @test cool[3] > warm[3]
+
+    # A warm glowing lamp beside a matte white wall in a dark studio lights the wall warm
+    lamp_box = ((-0.05, -0.02, 0.02), (-0.03, 0.02, 0.08), stuff((1f0, 0.8f0, 0.5f0); glow=warm .* 15f0))
+    wall_box = ((0.0, -0.05, 0.0), (0.05, 0.05, 0.1), stuff((0.9f0, 0.9f0, 0.9f0); rough=0.9f0))
+    lit = Part(blocks(lamp_box, wall_box))
+    @test lit.emit_count == 12 && lit.emit_power > 0
+    s = Shot(lit; view=(-50.0, 15.0), size=(w, h), studio=0.0)
+    more!(s, 128)
+    px = pixels(s)
+    # The glowing lamp itself is bright, and the matte wall beside it picks up warm light even with studio=0
+    bright = count(i -> (p = at(px, w, i...); p[4] == 255 && p[1] > 200), ((x, y) for x in 1:w, y in 1:h))
+    warm_lit = count(i -> (p = at(px, w, i...); p[4] == 255 && 20 < p[1] < 245 && p[1] > p[3] + 15), ((x, y) for x in 1:w, y in 1:h))
+    @test bright > 50
+    @test warm_lit > 100
+    close!(s); close!(lit)
+
+    # A glowing emitter inside an opal frosted shell lights the shell evenly in a dark studio
+    opal = stuff((0.96f0, 0.96f0, 0.95f0); clear=0.55f0)
+    core = stuff((1f0, 0.8f0, 0.4f0); glow=warm .* 40f0)
+    diffused = Part(blocks(((-0.05, -0.05, 0.0), (0.05, 0.05, 0.1), opal),
+                           ((-0.02, -0.02, 0.03), (0.02, 0.02, 0.07), core)))
+    sd = Shot(diffused; size=(w, h), studio=0.0)
+    more!(sd, 128)
+    r, g, b2, solidity = at(pixels(sd), w, w ÷ 2, h ÷ 2)
+    @test solidity > 240 && r > 150 && r > b2
+    close!(sd); close!(diffused)
   end
 
   @testset "a picture as a PNG" begin

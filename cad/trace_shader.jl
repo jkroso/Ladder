@@ -30,12 +30,21 @@ struct Uniforms {
   float shadow;    // how dark the shadow on the page is, from 0 to 1
   uint salt;       // other random numbers for the rays, so that two pictures needn't have the same grain
   uint weighted;   // 1 for a picture whose colours are multiplied by how solid they are, as a window draws fastest
-  uint spare[2];
+  uint emitters;   // how many triangles of the part give off light
+  float emit_power; // their total power, weighted by area and brightness
 };
 
 struct Material {
   float4 colour;   // red, green, blue, and how much a metal
   float4 more;     // how rough, how much of a clear coat, how much of the light goes through, how much it bends that light
+  float4 glow;     // red, green, blue light that the surface gives off itself, and in w how densely a clear body scatters light inside
+};
+
+struct Emitter {
+  uint triangle;   // which triangle of the part gives off light
+  float cdf;       // cumulative share of emit_power, up to 1 for the last
+  float power;     // area times brightness of its light
+  uint spare;
 };
 
 struct Lamp {
@@ -233,10 +242,40 @@ static inline bool blocked(primitive_acceleration_structure solid, float3 from, 
   return finder.intersect(r, solid).type != intersection_type::none;
 }
 
-// The way a triangle truly faces
-static inline float3 flat_way(const device packed_float3 *corners, uint triangle) {
+// The way a triangle truly faces, and its cross product (twice its area)
+static inline float3 tri_cross(const device packed_float3 *corners, uint triangle) {
   float3 a = corners[3 * triangle], b = corners[3 * triangle + 1], c = corners[3 * triangle + 2];
-  return normalize(cross(b - a, c - a));
+  return cross(b - a, c - a);
+}
+static inline float3 flat_way(const device packed_float3 *corners, uint triangle) {
+  return normalize(tri_cross(corners, triangle));
+}
+
+// Pick one of the part's light-giving triangles by its share of their total power
+static inline uint pick_emitter(const device Emitter *emitters, uint count, float pick) {
+  uint lo = 0, hi = count - 1;
+  while (lo < hi) {
+    uint mid = (lo + hi) >> 1;
+    if (emitters[mid].cdf < pick) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// How a milky or frosted body scatters light inside: mostly forward (Henyey-Greenstein)
+constant float OPAL_G = 0.35f;
+static inline float hg_phase(float c, float g) {
+  float g2 = g * g;
+  float d = max(1e-4f, 1 + g2 - 2 * g * c);
+  return (1 - g2) / (4 * PI * d * sqrt(d));
+}
+static inline float3 sample_hg(float3 dir, float g, float2 u) {
+  float s = (1 - g * g) / (1 - g + 2 * g * u.x);
+  float c = clamp((1 + g * g - s * s) / (2 * g), -1.0f, 1.0f);
+  float sin_t = sqrt(max(0.0f, 1 - c * c));
+  float phi = 2 * PI * u.y;
+  float3 t, b; sides(dir, t, b);
+  return normalize(t * (sin_t * cos(phi)) + b * (sin_t * sin(phi)) + dir * c);
 }
 
 // The way the surface faces at a place in a triangle, as the file says for a curve that looks smooth
@@ -288,7 +327,8 @@ static float3 let_through(constant Uniforms &u, Shade part, float3 from, float3 
   Material m = part.materials[part.made_of[triangle]];
   float c = abs(dot(flat_way(part.corners, triangle), d));
   float face = m.more.z * (1 - thrown_back(c, 1 / max(m.more.w, 1.0001f)));
-  return face * face * m.colour.xyz;
+  float opal = m.glow.w > 0 ? 0.25f : 1.0f;
+  return face * face * opal * m.colour.xyz;
 #endif
 }
 
@@ -332,8 +372,9 @@ static float3 rounded(constant Uniforms &u, primitive_acceleration_structure sol
 // Buffers: 0 the settings, 1 the light that each pixel has had so far (red, green, blue, and how many rays the
 // part stopped), 2 what the ground under the part got (its light with the part in the way, its light with no
 // part, how many rays met the ground), 3 the corners of the triangles, 4 the way the surface faces at each
-// corner, 5 which material each triangle is, 6 the materials, 7 the lamps, 8 the triangles for rays. A part with
-// clear bodies has three more: 9 its solid triangles alone, 10 its clear ones alone, 11 which triangle each of those is.
+// corner, 5 which material each triangle is, 6 the materials, 7 the lamps, 8 the triangles for rays, 9 the
+// triangles that give off light. A part with clear bodies has three more: 10 its solid triangles alone,
+// 11 its clear ones alone, 12 which triangle each of those is.
 kernel void trace(uint2 at [[thread_position_in_grid]],
                   constant Uniforms &u [[buffer(0)]],
                   device float4 *light [[buffer(1)]],
@@ -343,11 +384,12 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
                   const device uint *made_of [[buffer(5)]],
                   const device Material *materials [[buffer(6)]],
                   const device Lamp *lamps [[buffer(7)]],
-                  primitive_acceleration_structure solid [[buffer(8)]]
+                  primitive_acceleration_structure solid [[buffer(8)]],
+                  const device Emitter *emitters [[buffer(9)]]
 #if GLASS
-                  , primitive_acceleration_structure stops [[buffer(9)]],
-                  primitive_acceleration_structure panes [[buffer(10)]],
-                  const device uint *pane_of [[buffer(11)]]
+                  , primitive_acceleration_structure stops [[buffer(10)]],
+                  primitive_acceleration_structure panes [[buffer(11)]],
+                  const device uint *pane_of [[buffer(12)]]
 #endif
                   ) {
   if (at.x >= u.width || at.y >= u.height) return;
@@ -374,7 +416,8 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
     float3 got = float3(0);
     float odds = 0;               // how likely the surface before was to send the ray this way
     bool one_lamp = false;        // that surface took the light of one lamp, picked by chance, and not of each
-    bool sharp = false;           // a clear face reflected the ray, as a mirror does, and no lamp's light was counted there
+    bool nee_lamps = false;       // that step took direct light from the studio's lamps
+    bool nee_emits = false;       // that step took direct light from the part's own glowing triangles
     bool straight = true;         // the ray has come straight from the eye, but for clear bodies that it went through
     bool met = false;             // the first thing in the ray's way was the part
     float open = 0;               // how much of the page shows along this ray: all of it beside the part, some through a clear body
@@ -389,7 +432,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         if (g > 0 && g < far) { far = g; on_ground = true; }
       }
       // A lamp in the ray's way. The eye doesn't see the lamps themselves, nor through glass: only their light on the part.
-      if (!straight) {
+      if (!straight && all_lamps > 0) {
         float best = far; float3 lit = float3(0);
         for (uint i = 0; i < u.lamps; i++) {
           float a, b;
@@ -398,7 +441,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
             best = t;
             float chosen = t * t / (max(1e-6f, -dot(d, facing(lamps[i]))) * area(lamps[i]));
             if (one_lamp) chosen *= strength(lamps[i]) / all_lamps;
-            lit = glow(lamps[i], a, b) * (sharp ? 1.0f : odds * odds / (odds * odds + chosen * chosen));
+            lit = glow(lamps[i], a, b) * (nee_lamps ? odds * odds / (odds * odds + chosen * chosen) : 1.0f);
           }
         }
         if (best < far) { got += carried * lit; break; }
@@ -438,7 +481,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
       }
 
       Surface s;
-      float clear = 0, bends = 1.5f;
+      float clear = 0, bends = 1.5f, scatter = 0;
       bool entering = true;
       float3 tint = float3(1);
       if (on_ground) {
@@ -456,8 +499,20 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         s.mirror = mix(float3(0.04f), m.colour.xyz, m.colour.w);
         s.rough = clamp(m.more.x, 0.02f, 1.0f);
         s.coat = m.more.y;
-        clear = m.more.z; bends = max(m.more.w, 1.0001f); tint = m.colour.xyz;
+        clear = m.more.z; bends = max(m.more.w, 1.0001f); tint = m.colour.xyz; scatter = m.glow.w;
         if (step == 0) met = true;
+        // Light that this surface gives off itself
+        if (entering && most_of(m.glow.xyz) > 0) {
+          float w = 1.0f;
+          if (nee_emits && u.emitters > 0) {
+            float tri_area = 0.5f * length(tri_cross(corners, h.triangle));
+            float tri_power = tri_area * brightness(m.glow.xyz);
+            float cos_e = max(1e-6f, -dot(d, s.flat));
+            float chosen = (tri_power / u.emit_power) * (far * far) / (cos_e * max(tri_area, 1e-12f));
+            w = odds * odds / (odds * odds + chosen * chosen);
+          }
+          got += carried * m.glow.xyz * w;
+        }
       }
       float3 v = -d;
       // A surface that leans away from the eye, as a round edge can, is seen as if edge on
@@ -465,7 +520,76 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
       if (nv < 0.02f) s.n = normalize(s.n + v * (0.02f - nv));
 
 #if GLASS
-      if (clear > 0 && chance(seed) < clear) {
+      // A ray travelling inside a milky or frosted body may scatter before it reaches the far wall
+      if (!on_ground && !entering && scatter > 0) {
+        float t_s = -log(max(1e-6f, chance(seed))) / scatter;
+        if (t_s < far) {
+          float3 sp = from + t_s * d;
+          carried *= tint;
+          if (all_lamps > 0) {
+            float pick = chance(seed) * all_lamps, sum = 0;
+            uint li = 0;
+            for (uint i = 0; i < u.lamps; i++) {
+              li = i; sum += strength(lamps[i]);
+              if (pick < sum) break;
+            }
+            float a = chance(seed) * 2 - 1, b = chance(seed) * 2 - 1;
+            float3 on_lamp = lamps[li].centre.xyz + a * lamps[li].across.xyz + b * lamps[li].down.xyz;
+            float3 l = on_lamp - sp; float dist = length(l); l /= dist;
+            float tilt = -dot(l, facing(lamps[li]));
+            if (tilt > 0 && !blocked(part.stops, sp, l, dist)) {
+              Hit pe = nearest(part.panes, sp, l, 0.0f, dist);
+              float tin = min(pe.far, dist);
+              float tr = exp(-scatter * tin);
+              float phase = hg_phase(dot(d, l), OPAL_G);
+              float chosen = (strength(lamps[li]) / all_lamps) * (dist * dist) / (tilt * area(lamps[li]));
+              float3 add = carried * tr * phase * glow(lamps[li], a, b) / chosen * (chosen * chosen / (chosen * chosen + phase * phase));
+              got += min(add, float3(12));
+            }
+          }
+          if (u.emitters > 0) {
+            uint e_tries = bounce == 0 ? 2u : 1u;
+            float inv_tries = 1.0f / float(e_tries);
+            for (uint ei = 0; ei < e_tries; ei++) {
+              Emitter e = emitters[pick_emitter(emitters, u.emitters, chance(seed))];
+              float3 a = corners[3 * e.triangle], b = corners[3 * e.triangle + 1], c = corners[3 * e.triangle + 2];
+              float r1 = sqrt(chance(seed)), r2 = chance(seed);
+              float3 ep = a * (1 - r1) + b * (r1 * (1 - r2)) + c * (r1 * r2);
+              float3 cr = cross(b - a, c - a);
+              float len = length(cr);
+              float tri_area = 0.5f * len;
+              float3 en = len > 1e-12f ? cr / len : float3(0, 0, 1);
+              float3 l = ep - sp;
+              float dist = length(l);
+              if (dist > u.nudge * 4 && tri_area > 0) {
+                l /= dist;
+                float tilt = -dot(l, en);
+                if (tilt > 0 && !blocked(part.stops, sp, l, max(0.0f, dist - u.nudge * 2))) {
+                  Hit pe = nearest(part.panes, sp, l, 0.0f, dist);
+                  float tin = min(pe.far, dist);
+                  float tr = exp(-scatter * tin);
+                  float phase = hg_phase(dot(d, l), OPAL_G);
+                  float chosen = (e.power / u.emit_power) * (dist * dist) / (tilt * tri_area);
+                  Material em = materials[made_of[e.triangle]];
+                  float3 add = carried * tr * phase * em.glow.xyz / chosen * (chosen * chosen / (chosen * chosen + phase * phase));
+                  got += min(add, float3(40)) * inv_tries;
+                }
+              }
+            }
+          }
+          float3 next = sample_hg(d, OPAL_G, float2(chance(seed), chance(seed)));
+          odds = hg_phase(dot(d, next), OPAL_G);
+          if (bounce >= 2) {
+            float keep = clamp(most_of(carried), 0.05f, 1.0f);
+            if (chance(seed) > keep) break;
+            carried /= keep;
+          }
+          from = sp; d = next;
+          one_lamp = true; nee_lamps = all_lamps > 0; nee_emits = u.emitters > 0; straight = false; bounce++;
+          continue;
+        }
+      }
+      if (scatter > 0 || (clear > 0 && chance(seed) < clear)) {
         // A clear face reflects a little of the light, more at a glancing angle, and bends the rest on its way through
         float a = s.rough * s.rough;
         float3 facet_way = s.n;
@@ -482,7 +606,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
           next = reflect(d, facet_way);
           if (dot(next, s.flat) <= 0) break;
           from = p + s.flat * u.nudge;
-          sharp = true; straight = false; bounce++;
+          nee_lamps = false; nee_emits = false; straight = false; bounce++;
         } else {
           next = refract(d, facet_way, eta);
           if (dot(next, s.flat) >= 0) break;
@@ -501,31 +625,74 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
       // lamp. A surface that the ray meets later takes the light of one, picked by how bright the lamps are: such a
       // surface adds little to the picture, and a ray to each lamp from it would take most of the card's time.
       bool each = bounce == 0;
-      uint first = 0, last = u.lamps;
-      float picked = 1;
-      if (!each) {
-        float pick = chance(seed) * all_lamps, sum = 0;
-        for (uint i = 0; i < u.lamps; i++) {
-          first = i; sum += strength(lamps[i]);
-          if (pick < sum) break;
+      if (all_lamps > 0) {
+        uint first = 0, last = u.lamps;
+        float picked = 1;
+        if (!each) {
+          float pick = chance(seed) * all_lamps, sum = 0;
+          for (uint i = 0; i < u.lamps; i++) {
+            first = i; sum += strength(lamps[i]);
+            if (pick < sum) break;
+          }
+          last = first + 1;
+          picked = strength(lamps[first]) / all_lamps;
         }
-        last = first + 1;
-        picked = strength(lamps[first]) / all_lamps;
+        for (uint i = first; i < last; i++) {
+          float a = chance(seed) * 2 - 1, b = chance(seed) * 2 - 1;
+          float3 on_lamp = lamps[i].centre.xyz + a * lamps[i].across.xyz + b * lamps[i].down.xyz;
+          float3 l = on_lamp - start; float dist = length(l); l /= dist;
+          float tilt = -dot(l, facing(lamps[i]));
+          if (tilt <= 0 || dot(l, s.flat) <= 0) continue;
+          float mine;
+          float3 share = passed(s, v, l, mine);
+          if (mine <= 0) continue;
+          float chosen = picked * dist * dist / (tilt * area(lamps[i]));
+          float3 through = let_through(u, part, start, l, dist);
+          if (most_of(through) <= 0) continue;
+          float3 add = carried * through * share * dot(s.n, l) * glow(lamps[i], a, b) / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
+          got += bounce > 0 ? min(add, float3(12)) : add;
+        }
       }
-      for (uint i = first; i < last; i++) {
-        float a = chance(seed) * 2 - 1, b = chance(seed) * 2 - 1;
-        float3 on_lamp = lamps[i].centre.xyz + a * lamps[i].across.xyz + b * lamps[i].down.xyz;
-        float3 l = on_lamp - start; float dist = length(l); l /= dist;
-        float tilt = -dot(l, facing(lamps[i]));
-        if (tilt <= 0 || dot(l, s.flat) <= 0) continue;
-        float mine;
-        float3 share = passed(s, v, l, mine);
-        if (mine <= 0) continue;
-        float chosen = picked * dist * dist / (tilt * area(lamps[i]));
-        float3 through = let_through(u, part, start, l, dist);
-        if (most_of(through) <= 0) continue;
-        float3 add = carried * through * share * dot(s.n, l) * glow(lamps[i], a, b) / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
-        got += bounce > 0 ? min(add, float3(12)) : add;
+
+      // Direct light from the part's own glowing triangles, picked by power (skipped on the invisible virtual ground)
+      if (!on_ground && u.emitters > 0) {
+        uint e_tries = bounce == 0 ? 8u : 1u;
+        float inv_tries = 1.0f / float(e_tries);
+        for (uint ei = 0; ei < e_tries; ei++) {
+          Emitter e = emitters[pick_emitter(emitters, u.emitters, chance(seed))];
+          float3 a = corners[3 * e.triangle], b = corners[3 * e.triangle + 1], c = corners[3 * e.triangle + 2];
+          float r1 = sqrt(chance(seed)), r2 = chance(seed);
+          float3 ep = a * (1 - r1) + b * (r1 * (1 - r2)) + c * (r1 * r2);
+          float3 cr = cross(b - a, c - a);
+          float len = length(cr);
+          float tri_area = 0.5f * len;
+          float3 en = len > 1e-12f ? cr / len : float3(0, 0, 1);
+          float3 l = ep - start;
+          float dist = length(l);
+          if (dist > u.nudge * 4 && tri_area > 0) {
+            l /= dist;
+            float tilt = -dot(l, en);
+            if (tilt > 0 && dot(l, s.flat) > 0) {
+              float mine;
+              float3 share = passed(s, v, l, mine);
+              if (mine > 0) {
+                float chosen = (e.power / u.emit_power) * (dist * dist) / (tilt * tri_area);
+                float3 through = let_through(u, part, start, l, max(0.0f, dist - u.nudge * 2));
+                if (most_of(through) > 0) {
+                  Material em = materials[made_of[e.triangle]];
+                  float3 add = carried * through * share * dot(s.n, l) * em.glow.xyz / chosen * (chosen * chosen / (chosen * chosen + mine * mine));
+                  got += (bounce > 0 ? min(add, float3(12)) : min(add, float3(20))) * inv_tries;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // The invisible virtual ground only bounces studio light; don't let it act like a mirror under a glowing part
+      if (on_ground) {
+        got += carried * s.matt * walls(u, float3(0, 0, 1));
+        break;
       }
 
       // The ray goes on, the way the surface would send light
@@ -541,7 +708,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         carried /= keep;
       }
       from = start; d = next;
-      one_lamp = !each; sharp = false; straight = false; bounce++;
+      one_lamp = !each; nee_lamps = all_lamps > 0; nee_emits = !on_ground && u.emitters > 0; straight = false; bounce++;
     }
     // A ray's light is odd now and then, from a number divided by nearly nothing. Leave such a ray out.
     if (!all(isfinite(got))) got = float3(0);

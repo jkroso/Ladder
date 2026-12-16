@@ -58,13 +58,23 @@ struct Uniforms
   shadow::Float32
   salt::UInt32    # other random numbers for the rays
   weighted::UInt32   # 1 for a picture whose colours are multiplied by how solid they are
-  spare::NTuple{2,UInt32}
+  emitters::UInt32   # how many triangles of the part give off light
+  emit_power::Float32   # their total power, weighted by area and brightness
 end
 
 "What a surface is made of, as the shader's `Material` has it"
 struct Material
   colour::F4   # red, green, blue as amounts of light, and how much a metal
   more::F4     # how rough, how much of a clear coat, how much of the light goes through, how much it bends that light
+  glow::F4     # red, green, blue light that the surface gives off itself, and in w how densely a clear body scatters light inside
+end
+
+"One triangle of the part that gives off light, as the shader's `Emitter` has it"
+struct Emitter
+  triangle::UInt32
+  cdf::Float32
+  power::Float32
+  spare::UInt32
 end
 
 "A softbox, as the shader's `Lamp` has it"
@@ -106,6 +116,9 @@ struct Part
   ways::Row{Float32}
   made_of::Row{UInt32}
   materials::Row{Material}
+  emitters::Row{Emitter}
+  emit_count::UInt32
+  emit_power::Float32
   glass::Bool               # some of it lets light through
   stops::Union{Solid,Nothing}       # then: only the triangles that stop light,
   panes::Union{Solid,Nothing}       # only those that let it through,
@@ -149,27 +162,121 @@ outside(points::Vector{Float32}) = begin
   out
 end
 
-"The model in the .glb or .gltf file at `path`, on the card"
-Part(path::AbstractString; coat=0.0) = Part(model(path); coat)
+"True when `name` matches wildcard `pattern` (case-insensitive; `*` matches any letters)"
+body_fits(name::AbstractString, pattern::AbstractString) = begin
+  w = lowercase(strip(pattern))
+  occursin('*', w) || return lowercase(name) == w
+  rx = Regex("^" * join(map(p -> replace(p, r"[\\^$.|?+()\[\]{}]" => s -> "\\" * s), split(w, '*')), ".*") * "\$")
+  occursin(rx, lowercase(name))
+end
 
-Part(m::Model; coat=0.0) = begin
+"""
+Linear RGB colour of a blackbody light at temperature `T` kelvin (1700–25000 K),
+normalised to unit perceptual luminance so brightness scales predictably.
+"""
+kelvin(T::Real)::NTuple{3,Float32} = begin
+  t = clamp(Float64(T), 1700.0, 25000.0)
+  # Kang et al. (2002) Planckian locus chromaticity
+  x = t <= 4000.0 ? (-0.2661239e9 / t^3 - 0.2343589e6 / t^2 + 0.8776956e3 / t + 0.179910) :
+                    (-3.0258469e9 / t^3 + 2.1070379e6 / t^2 + 0.2226347e3 / t + 0.240390)
+  y = t <= 2222.0 ? (-1.1063814 * x^3 - 1.34811020 * x^2 + 2.18555832 * x - 0.20219683) :
+      t <= 4000.0 ? (-0.9549476 * x^3 - 1.37418593 * x^2 + 2.09137015 * x - 0.16748867) :
+                    ( 3.0817580 * x^3 - 5.87338670 * x^2 + 3.75112997 * x - 0.37001483)
+  X, Y, Z = x / y, 1.0, (1.0 - x - y) / y
+  r = max(0.0,  3.2406 * X - 1.5372 * Y - 0.4986 * Z)
+  g = max(0.0, -0.9689 * X + 1.8758 * Y + 0.0415 * Z)
+  b = max(0.0,  0.0557 * X - 0.2040 * Y + 1.0570 * Z)
+  lum = max(1e-6, 0.2126 * r + 0.7152 * g + 0.0722 * b)
+  (Float32(r / lum), Float32(g / lum), Float32(b / lum))
+end
+
+"The model in the .glb or .gltf file at `path`, on the card"
+Part(path::AbstractString; coat=0.0, lights=()) = Part(model(path); coat, lights)
+
+Part(m::Model; coat=0.0, lights=()) = begin
   isempty(m.points) && error("The model has no triangles")
   t = tools()
   points = collect(reinterpret(Float32, m.points))
   ways = isempty(m.normals) ? zeros(Float32, length(points)) : collect(reinterpret(Float32, m.normals))
-  materials = [Material(four(x.colour, x.metal), (smooth(x), Float32(coat), x.clear, x.bends)) for x in m.materials]
   xyz = reshape(points, 3, :)
+  lo, hi = Float64.(vec(minimum(xyz, dims=2))), Float64.(vec(maximum(xyz, dims=2)))
+  r = max(1e-6, norm(hi - lo) / 2)
+  materials = [Material(four(x.colour, x.metal), (smooth(x), Float32(coat), x.clear, x.bends),
+                        four(x.glow, opal_scatter(x, r))) for x in m.materials]
+  made_of = copy(m.made_of)
+  # Per-body light overrides match node names from the glTF file
+  if !isempty(lights) && !isempty(m.from) && !isempty(m.nodes)
+    node_glow = Dict{Int,NTuple{3,Float32}}()
+    for (ni, node) in enumerate(m.nodes)
+      nm = node isa AbstractDict ? string(get(node, "name", "")) : ""
+      isempty(nm) && continue
+      for (pat, rgb) in lights
+        if body_fits(nm, pat)
+          node_glow[ni] = (Float32(rgb[1]), Float32(rgb[2]), Float32(rgb[3]))
+        end
+      end
+    end
+    if !isempty(node_glow)
+      glow_mat = Dict{Tuple{Int32,NTuple{3,Float32}},Int32}()
+      for ti in eachindex(made_of)
+        g = get(node_glow, Int(m.from[ti]), nothing)
+        g === nothing && continue
+        mi = made_of[ti]
+        key = (mi, g)
+        new_mi = get!(glow_mat, key) do
+          base = materials[mi]
+          push!(materials, Material(base.colour, base.more, four(g, base.glow[4])))
+          Int32(length(materials))
+        end
+        made_of[ti] = new_mi
+      end
+    end
+  end
+  # Build power-weighted CDF of triangles that give off light, for direct sampling in the shader
+  emit_list = Emitter[]
+  emit_power = 0.0
+  for ti in eachindex(made_of)
+    gl = materials[made_of[ti]].glow
+    lum = 0.2126 * gl[1] + 0.7152 * gl[2] + 0.0722 * gl[3]
+    lum > 0 || continue
+    o = 9 * (ti - 1)
+    ax, ay, az = points[o+1], points[o+2], points[o+3]
+    bx, by, bz = points[o+4] - ax, points[o+5] - ay, points[o+6] - az
+    cx, cy, cz = points[o+7] - ax, points[o+8] - ay, points[o+9] - az
+    area = 0.5 * sqrt((by * cz - bz * cy)^2 + (bz * cx - bx * cz)^2 + (bx * cy - by * cx)^2)
+    pw = area * lum
+    pw > 0 || continue
+    emit_power += pw
+    push!(emit_list, Emitter(UInt32(ti - 1), Float32(emit_power), Float32(pw), UInt32(0)))
+  end
+  emit_count = UInt32(length(emit_list))
+  if emit_count > 0
+    for i in eachindex(emit_list)
+      e = emit_list[i]
+      emit_list[i] = Emitter(e.triangle, i == length(emit_list) ? 1f0 : Float32(e.cdf / emit_power), e.power, UInt32(0))
+    end
+  else
+    push!(emit_list, Emitter(UInt32(0), 1f0, 0f0, UInt32(0)))
+  end
   # A ray of light on its way to a lamp is stopped by a solid triangle, and only loses some light at a clear one.
   # The card answers the first question fast, and the second slowly. So the two kinds are kept apart for it.
-  clear = findall(i -> m.materials[i].clear > 0, m.made_of)
+  clear = findall(i -> materials[i].more[3] > 0, made_of)
   corners = reshape(points, 9, :)
   some(kept) = triangles(t.gpu, isempty(kept) ? zeros(Float32, 9) : vec(corners[:, kept]))
   glass = !isempty(clear)
-  Part(triangles(t.gpu, points), row(t.gpu, ways), row(t.gpu, UInt32.(m.made_of .- 1)), row(t.gpu, materials),
-       glass, glass ? some(setdiff(1:length(m.made_of), clear)) : nothing, glass ? some(clear) : nothing,
+  Part(triangles(t.gpu, points), row(t.gpu, ways), row(t.gpu, UInt32.(made_of .- 1)), row(t.gpu, materials),
+       row(t.gpu, emit_list), emit_count, Float32(emit_power),
+       glass, glass ? some(setdiff(1:length(made_of), clear)) : nothing, glass ? some(clear) : nothing,
        glass ? row(t.gpu, UInt32.(clear .- 1)) : nothing,
-       outside(points), Float64.(vec(minimum(xyz, dims=2))), Float64.(vec(maximum(xyz, dims=2))))
+       outside(points), lo, hi)
 end
+
+"""
+How densely a frosted or milky body scatters light inside it (in 1 / model unit).
+A body that's a quarter solid or less (`clear >= 0.75`) is clear glass with no
+internal scattering; one that's half solid scatters softly like opal polycarbonate.
+"""
+opal_scatter(x, r) = (0 < x.clear < 0.75f0) ? Float32(clamp((0.75 - x.clear) / 0.5, 0.0, 1.0) * 200.0 / r) : 0f0
 
 """
 How rough a material's surface is. SolidCraft gives a see-through body no
@@ -177,7 +284,7 @@ roughness of its own, only how solid it is. So the more a body lets through,
 the smoother it is: one that's a quarter solid or less is as clear glass, and
 one that's half solid is frosted.
 """
-smooth(x) = x.clear > 0 ? x.rough * (1 - x.clear)^2 : x.rough
+smooth(x) = x.clear > 0 ? (x.clear < 0.75f0 ? max(x.rough * (1 - x.clear)^2, 0.25f0 * (0.75f0 - x.clear) / 0.25f0) : x.rough * (1 - x.clear)^2) : x.rough
 
 "How many times a ray can be turned back in a part with clear bodies. Light is reflected many times inside glass before it leaves."
 const GLASS_BOUNCES = 12
@@ -192,7 +299,7 @@ tracer(t::Tools, p::Part) = begin
 end
 
 close!(p::Part) = begin
-  close!(p.solid); close!(p.ways); close!(p.made_of); close!(p.materials)
+  close!(p.solid); close!(p.ways); close!(p.made_of); close!(p.materials); close!(p.emitters)
   p.glass && (close!(p.stops); close!(p.panes); close!(p.pane_of))
   nothing
 end
@@ -332,13 +439,13 @@ const SOFTBOXES = (
 )
 
 "A softbox that faces `c`, as the shader has it"
-lamp(c, r, turn, box) = begin
+lamp(c, r, turn, box, scale=1.0) = begin
   at = round_about(c, deg2rad(turn + box.turn), deg2rad(box.tilt), r * box.far)
   facing = normalize(c - at)
   side = cross(facing, [0.0, 0, 1])
   across = (norm(side) < 1e-6 ? [1.0, 0, 0] : normalize(side)) * (r * box.wide / 2)
   down = normalize(cross(facing, across)) * (r * box.tall / 2)
-  Lamp(four(at), four(across), four(down), four(box.light, box.casts))
+  Lamp(four(at), four(across), four(down), four(box.light .* scale, box.casts))
 end
 
 # --- a picture -----------------------------------------------------------------------------
@@ -358,6 +465,7 @@ mutable struct Shot
   asked::Union{Row{Uniforms},Nothing}   # the settings of that work
   spent::Float64          # seconds that the card took for the rays it was given last
   last::Int               # how many rays for each pixel that was
+  studio::Float64         # brightness of the studio's softboxes and walls (1.0 normal, lower when the part lights itself)
 end
 
 """
@@ -366,19 +474,22 @@ and how far up, in degrees. `size` is in pixels. `ground` is the colour of
 what the part stands on, as amounts of light: the part is lit a little from
 below by it. `bevel` is how round the edges are, as a share of the part's
 reach, and `edge` is the most that can be, in the model's units (metres).
+`studio` scales the studio's lamps and walls; when omitted it dims automatically
+for parts with glowing surfaces.
 """
 Shot(part::Part; view=(-35.0, 22.0), size=(1600, 1067), ground=(0.8, 0.8, 0.8), exposure=1.0, shadow=0.85,
-     bevel=0.008, edge=0.0006, bounces=6, probes=4) = begin
+     bevel=0.008, edge=0.0006, bounces=6, probes=4, studio=nothing) = begin
   t = tools()
   w, h = size
   q = orient(view)
+  st = Float64(studio === nothing ? (part.emit_count > 0 ? 0.6 : 1.0) : max(0.0, studio))
   cam, c, r, lt = camera(part, q, w / h), middle(part), reach(part), lamp_turn(q)
-  lamps = [lamp(c, r, lt, box) for box in SOFTBOXES]
+  lamps = [lamp(c, r, lt, box, st) for box in SOFTBOXES]
   settings = Uniforms(four(cam.eye), four(cam.right), four(cam.up), four(cam.ahead),
-                      four(ground, part.lo[3]), four((0.36, 0.37, 0.39)), four((0.17, 0.17, 0.18)),
+                      four(ground, part.lo[3]), four((0.36, 0.37, 0.39) .* st), four((0.17, 0.17, 0.18) .* st),
                       w, h, 0, 0, length(lamps), part.glass ? max(bounces, GLASS_BOUNCES) : bounces, probes, part.glass,
-                      min(edge, bevel * r), 2e-5 * r, exposure, shadow, 0, 0, (0, 0))
-  Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, UInt32, w * h), 0, 0, nothing, nothing, 0.0, 0)
+                      min(edge, bevel * r), 2e-5 * r, exposure, shadow, 0, 0, part.emit_count, part.emit_power)
+  Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, UInt32, w * h), 0, 0, nothing, nothing, 0.0, 0, st)
 end
 
 """
@@ -394,7 +505,7 @@ aim!(s::Shot, view; salt=0) = begin
   cam, c, r, lt = camera(p, q, w / h), middle(p), reach(p), lamp_turn(q)
   lamps = numbers(s.lamps)
   for (i, box) in enumerate(SOFTBOXES)
-    lamps[i] = lamp(c, r, lt, box)
+    lamps[i] = lamp(c, r, lt, box, s.studio)
   end
   s.settings = with(s.settings, eye=four(cam.eye), right=four(cam.right), up=four(cam.up), forward=four(cam.ahead), salt=UInt32(salt))
   s.rays = 0
@@ -434,7 +545,7 @@ advance!(s::Shot, wanted::Integer; each=8, show=false) = begin
   s.coming = min(wanted - s.rays, each)
   s.asked = row(t.gpu, [with(s.settings, done=UInt32(s.rays), samples=UInt32(s.coming), weighted=UInt32(show))])
   p = s.part
-  rows = Any[s.asked, s.light, s.floor, p.solid.points, p.ways, p.made_of, p.materials, s.lamps, p.solid]
+  rows = Any[s.asked, s.light, s.floor, p.solid.points, p.ways, p.made_of, p.materials, s.lamps, p.solid, p.emitters]
   p.glass && push!(rows, p.stops, p.panes, p.pane_of)
   steps = Any[(tracer(t, p), rows)]
   show && push!(steps, (t.resolve, Any[s.asked, s.light, s.floor, s.picture]))
@@ -499,4 +610,4 @@ save(path::AbstractString, px::Vector{UInt32}, size) = begin
   path
 end
 
-export Part, Shot, Quat, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer
+export Part, Shot, Quat, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer, kelvin

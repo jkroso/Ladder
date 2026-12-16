@@ -83,6 +83,14 @@ end
   @test Renders.fits("LED (12)", "led*") && Renders.fits("LED", "LED*") && !Renders.fits("Big LED", "LED*")
   @test Renders.fits("Clip (2)", "clip (2)") && !Renders.fits("Clip (2)", "Clip")
   @test Renders.fits("a.b(c)", "a.b(*") && !Renders.fits("axb(c)", "a.b(*")
+  # Light and studio lines parse colour temperature, hex colours, brightness and studio scaling
+  K.reread!(v, ["light.sc", "light: *phosphor*, 3000K, 400", "light: \"LED, inner*\", #ff8800, 50", "studio: 50%"])
+  @test length(v.lights) == 2 && v.lights[1][1] == "*phosphor*" && v.lights[1][2][1] > v.lights[1][2][3]
+  @test v.lights[2][1] == "LED, inner*" && v.lights[2][2][1] > v.lights[2][2][2] > v.lights[2][2][3]
+  @test v.studio ≈ 0.5
+  @test RV.studio_of("0.4") ≈ 0.4 && RV.studio_of("0") == 0.0 && RV.studio_of("bad") === nothing
+  K.reread!(v, ["light.sc"])
+  @test isempty(v.lights) && v.studio === nothing
 end
 
 @testset "a block says what it lacks" begin
