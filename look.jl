@@ -493,9 +493,9 @@ stand_in_from(face::Face) = one_width(face) || face.family == SYMBOL_FONT ? MONO
 `face` doesn't have is in a font that has it (see `stand_in_from`). In code,
 that's Menlo for the raised minus of m⁻¹, and a font of symbols for the ⋮ in a
 big matrix. Charter has no raised minus, so the minus of yr⁻¹ in a page's text
-is Lucida Grande's.
+is Lucida Grande's. `from` is the font that macOS starts from instead.
 """
-runs(text::AbstractString, face::Face) = begin
+runs(text::AbstractString, face::Face; from::AbstractString=stand_in_from(face)) = begin
   out = Tuple{String,Face}[]
   isempty(text) && return out
   run_start = firstindex(text)
@@ -506,7 +506,7 @@ runs(text::AbstractString, face::Face) = begin
   last_i = lastindex(text)
   while i <= last_i
     c = text[i]
-    family = isascii(c) || has(face, c) ? face.family : font_with(c, stand_in_from(face))
+    family = isascii(c) || has(face, c) ? face.family : font_with(c, from)
     f = family == face.family || isempty(family) ? face : Face(face, family=family, style="")
     if !started
       run_start = i
@@ -527,13 +527,14 @@ end
 "True when the font of `face` has every character of `text`"
 hasall(face::Face, text::AbstractString) = isascii(text) || all(c -> isascii(c) || has(face, c), text)
 
-"How wide `text` is in the face `f`, with each character that the font lacks in a font that has it"
-spared_width(text::AbstractString, f::Face) = isempty(text) ? 0px : sum(measure(pf, part) for (part, pf) in runs(text, f))
+"How wide `text` is in the face `f`, with each character that the font lacks in a font that has it (see `runs`)"
+spared_width(text::AbstractString, f::Face; from::AbstractString=stand_in_from(f)) =
+  isempty(text) ? 0px : sum(measure(pf, part) for (part, pf) in runs(text, f; from))
 
-"`text` in the face `f`, as the parts of a row. A character that the font lacks is in a font that has it."
-spared(text::AbstractString, f::Face) =
+"`text` in the face `f`, as the parts of a row. A character that the font lacks is in a font that has it (see `runs`)."
+spared(text::AbstractString, f::Face; from::AbstractString=stand_in_from(f)) =
   [Box(fixed(measure(pf, part)), Alignment.Start,
-     Text(part, size=pf.size, family=pf.family, subfamily=pf.style, color=pf.color, wrap=WrapMode.none)) for (part, pf) in runs(text, f)]
+     Text(part, size=pf.size, family=pf.family, subfamily=pf.style, color=pf.color, wrap=WrapMode.none)) for (part, pf) in runs(text, f; from)]
 
 # --- what every block of a page has ---------------------------------------------------
 

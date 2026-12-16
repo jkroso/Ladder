@@ -1,6 +1,7 @@
 # The menu that a right-click shows: the mouse, the keys, a menu in a menu, and what can't be chosen
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease Keys onkey Typed ontype
 @use "github.com/jkroso/UI.jl" px rect popups
+@use "github.com/jkroso/MiniFB.jl/skia" text_bounds
 @use "./drive.jl" drive
 @use Test: @testset, @test
 @use "../main.jl" => K
@@ -79,7 +80,7 @@ middle(l) = (r = rect(l); (K.num(r.left + r.width / 2), K.num(r.top + r.height /
     # Source Code Pro, a code font that the settings page offers, has the arrows but no ⌘ or ⌥
     font = e.code_font
     e.code_font = "Source Code Pro"
-    c = show!([does("Down", keys="⌘⌥↓"), does("Cut", keys="⌘X")])
+    c = show!([does("Down", keys="⌘⌥↓"), does("Cut", keys="⌘X"), does("Export", keys="⌘⇧E")])
     @test K.codefont() == "Source Code Pro" && !K.has(K.Face(K.codefont(), K.codestyle(), 11.5px, K.colours.ink, false), '⌘')
     for l in c.lines
       parts = texts(K.describe(l))
@@ -87,6 +88,13 @@ middle(l) = (r = rect(l); (K.num(r.left + r.width / 2), K.num(r.top + r.height /
       @test join(t.content for t in parts if t.content != l.of.entries[l.i].name) == keys
       for t in parts, ch in t.content
         @test K.has(K.Face(t.family, t.subfamily, t.size, K.colours.ink, false), ch) || isascii(ch)
+        # ⌘, ⌥ and ⇧ sit at the middle of the capitals, as in the Mac's own menus. Menlo has
+        # them too, but its ⇧ is a pixel lower than its ⌘. At ten times the size, as text_bounds
+        # gives whole pixels.
+        ch in "⌘⌥⇧" || continue
+        f = K.skia_font(t.family, 10t.size, t.subfamily)
+        b = text_bounds(f, string(ch))
+        @test abs((b.top + b.bottom) / 2 + f.metrics.capHeight / 2) < 4
       end
     end
     key(K.Keys.escape)

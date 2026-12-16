@@ -21,7 +21,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype
 @use "github.com/jkroso/UI.jl" px border radius shadow padding background Box Row Column Scroll Text Theme SemanticUI width height Alignment describe handled cursor window_of rect popup! close_popup! popups hide_tooltip! scroll_into_view! redraw_in!
-@use "./look" SANS codefont codestyle colours Face measure label elide grow fixed key_tip spared spared_width hasall
+@use "./look" SANS CODE_FONT codefont codestyle colours Face measure label elide grow fixed key_tip spared spared_width hasall
 @use "./menu_icons" MenuIcon MENU_ICONS menu_look
 
 export MenuItem, MenuCard, MenuLine, MENU_KEYS, menu_items, menu_list, open_menu!, close_menu!, open_menu, menu_words, menu_theme,
@@ -192,13 +192,18 @@ key_face(c) = Face(codefont(), codestyle(), KEY_TEXT, c, false)
 
 """
 The keys of a menu item, as `keys` gives them, in the code font. A code font
-like Source Code Pro has no ⌘ or ⌥: those signs are in a font that has them.
+like Source Code Pro has no ⌘, ⌥ or ⇧. Those signs come from the Mac's own
+font of code, which puts each one at the middle of its capitals. Menlo, where
+other code finds such signs, draws ⇧ a pixel lower than ⌘.
 """
 key_words(keys, c) = begin
   f = key_face(c)
-  hasall(f, keys) || return Row(Alignment.Start, spared(keys, f)...)
+  hasall(f, keys) || return Row(Alignment.Start, spared(keys, f, from=CODE_FONT)...)
   Text(keys, size=KEY_TEXT, family=f.family, subfamily=f.style, color=c)
 end
+
+"How wide `key_words` draws `keys`"
+keys_width(keys, c) = spared_width(keys, key_face(c), from=CODE_FONT)
 
 "True when the items of `card` leave room at their left for an icon or a tick"
 has_icons(card) = any(it -> it.icon != "" || it.ticked, card.entries)
@@ -212,7 +217,7 @@ card_width(card) = begin
   for it in card.entries
     isrule(it) && continue
     w = measure(face, it.name)
-    isempty(it.keys) || (w += 18px + spared_width(it.keys, key_face(colours.ink)))
+    isempty(it.keys) || (w += 18px + keys_width(it.keys, colours.ink))
     isempty(it.items) || (w += 18px)
     it.ticked && it.icon != "" && (w += 20px)
     wide = max(wide, w)
@@ -371,7 +376,7 @@ describe(l::MenuLine) = begin
   isempty(it.keys) || push!(right, Box(key_words(it.keys, small)))
   it.ticked && it.icon != "" && push!(right, Box(MenuIcon(name="check", side=13px, faded=dead)))
   isempty(it.items) || push!(right, Box(MenuIcon(name="chevron-right", side=11px, faded=dead)))
-  used = sum((spared_width(it.keys, key_face(c.dim)) + 14px for _ in 1:!isempty(it.keys)), init=0px) + (isempty(it.items) ? 0px : 18px)
+  used = sum((keys_width(it.keys, c.dim) + 14px for _ in 1:!isempty(it.keys)), init=0px) + (isempty(it.items) ? 0px : 18px)
   name = elide(it.name, TEXT, card.wide - 2CARD_PAD - 2px - name_x(card) - 8px - used)
   icon = it.ticked && it.icon == "" ? "check" : it.icon
   mark = !has_icons(card) ? Box(width(name_x(card) - ITEM_X)) :
