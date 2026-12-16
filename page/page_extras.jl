@@ -483,10 +483,17 @@ annotate(ctx, e, ui) = begin
   check_spell = e.spelling && !b.fixed && slideshow(e) === nothing
   sp = check_spell ? page_cache(e, b).spelling : nothing
   ks = check_spell ? kinds(b) : nothing
+  clip_ref = Ref{Skia.sk_rect_t}()
+  has_clip = Skia.sk_canvas_get_local_clip_bounds(ctx, clip_ref)
+  vis_top = has_clip ? px(clip_ref[].top) - 4px : px(-Inf)
+  vis_bot = has_clip ? px(clip_ref[].bottom) + 4px : px(Inf)
   for it in @view e.layout[e.shown]
+    top = ui.top + it.top
+    top > vis_bot && break
+    top + it.tall < vis_top && continue
     f = it.content
     f isa Flow || continue
-    i, top = it.first, ui.top + it.top
+    i = it.first
     k = searchsortedfirst(places, (i, 0, 0))
     while k <= length(places) && places[k][1] == i
       _, from, to = places[k]
@@ -573,19 +580,60 @@ end
 "What a window keeps of whether its page has a comment for the margin: the page, its version, and whether it had one then"
 @def mutable struct CommentsSeen
   seen::Union{Nothing,Tuple{String,Int,Bool}} = nothing
+  buf::Any = nothing
+  len::Int = 0
+  ks::Any = nothing
+  lines::Vector{Int} = Int[]
 end
 
 "True when the page shows comments in the margin: a page of Markdown, as rich text, with a comment in it"
 has_comments(e) = begin
   b = e.buf
   (b.view == :markdown && !numbered(b) && wraps(e) && slideshow(e) === nothing && lowered(e) === nothing && hosted(e) === nothing) || return false
-  seen = state_of(e, CommentsSeen).seen
-  seen !== nothing && seen[1] == b.path && seen[2] == b.version && return seen[3]
+  cs = state_of(e, CommentsSeen)
+  seen = cs.seen
+  cs.buf === b && seen !== nothing && seen[1] == b.path && seen[2] == b.version && return seen[3]
   ks = kinds(b)
+  lines = b.lines
+  n = length(lines)
+  ch = (cs.buf === b && seen !== nothing && seen[1] == b.path && cs.ks === ks) ? change_since(b, seen[2], cs.len) : nothing
+  if ch !== nothing
+    lo, hi = ch.head + 1, n - ch.tail
+    old_hi = ch.old_length - ch.tail
+    delta = n - ch.old_length
+    cl = cs.lines
+    if isempty(cl)
+      @inbounds for i in lo:hi
+        occursin("{>>", lines[i]) && push!(cl, i)
+      end
+    else
+      updated = Int[]
+      sizehint!(updated, length(cl))
+      for idx in cl
+        idx < lo && push!(updated, idx)
+      end
+      @inbounds for i in lo:hi
+        occursin("{>>", lines[i]) && push!(updated, i)
+      end
+      for idx in cl
+        idx > old_hi && push!(updated, idx + delta)
+      end
+      cs.lines = updated
+    end
+  else
+    cl = Int[]
+    @inbounds for i in 1:n
+      occursin("{>>", lines[i]) && push!(cl, i)
+    end
+    cs.lines = cl
+  end
   # {>> in code, or in a table, is no comment that the margin shows
-  yes = any(i -> occursin("{>>", b.lines[i]) && !(ks[i].kind in (Kind.code, Kind.fence, Kind.table)) &&
-                 !isempty(comments_in(spans(rest(b.lines[i], ks[i].prefix), ks[i].prefix))), eachindex(b.lines))
-  state_of(e, CommentsSeen).seen = (b.path, b.version, yes)
+  yes = !isempty(cs.lines) && any(i -> !(ks[i].kind in (Kind.code, Kind.fence, Kind.table)) &&
+                                       !isempty(comments_in(spans(rest(lines[i], ks[i].prefix), ks[i].prefix))), cs.lines)
+  cs.buf = b
+  cs.len = n
+  cs.ks = ks
+  cs.seen = (b.path, b.version, yes)
   yes
 end
 

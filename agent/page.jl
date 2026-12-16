@@ -79,7 +79,8 @@ end
 "The agents that wait for the file at `path`"
 agents(e, path) = begin
   ws = waiters(e)
-  (isempty(ws) || isempty(path)) && return ws[1:0]
+  isempty(ws) && return ws
+  isempty(path) && return ws[1:0]
   at = agent_truepath(path)
   filter(w -> w.page == at, ws)
 end

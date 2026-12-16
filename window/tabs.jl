@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip paint_key paint_bounds
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip paint_key paint_key_pure paint_bounds
 @use Colors: RGBA
 @use Skia
 @use "../agent/session" PAINTING_PICTURE close! agent_state
@@ -576,6 +576,10 @@ const TAB_UNDER = 6px
 
 TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
 
+# Tabs are always top-level ListTree items (depth 0), so TreeItem's custom draw never paints guides.
+paint_key_pure(::TabItem) = true
+paint_key(item::TabItem, ui::ConcreteRect) = (item.left = ui.left; :none)
+
 # The list makes each tab's row `TAB_H` tall, and shades the tab that the mouse is over. The tab of the file that
 # shows is a part of the page: see "the tab that's a part of the page". It's a card with the folder's files under
 # its row, while they're open. The card's edge is outside the row, so the row stays where it was as the card opens:
@@ -1041,7 +1045,7 @@ The name of the folder that the file of a tab is in, when another tab has the
 same name, or nothing. It tells the two apart. `fill_tabs!` finds the names
 that two tabs have.
 """
-tab_folder(e, path) = !isempty(path) && !isremote(path) && tab_name(path) in state_of(e, TabsState).twins ? basename(dirname(path)) : nothing
+tab_folder(e, path) = !isempty(path) && !isempty(state_of(e, TabsState).twins) && !isremote(path) && tab_name(path) in state_of(e, TabsState).twins ? basename(dirname(path)) : nothing
 
 # Keep the label of an inactive local tab until its displayed data changes.
 # Hover and agent progress need their own child nodes and timers.
@@ -1077,9 +1081,11 @@ inputs(l::TabLabel) = begin
   tally = tab_tally_words(e, path)
   awaited = ismarkdown(path) && !isempty(agents(e, path))
   changed = haskey(e.buffers, path) && dirty(e.buffers[path])
-  (path, shows, tab_icon(e, path), tab_folder(e, path), tab_place(path), tab_keys(e, path),
-   peek_name_room(l), said, marks_key, tally, awaited, changed, e.theme,
-   colours.ink, colours.dim, colours.faint, colours.accent, colours.string, colours.number)
+  folder = tab_folder(e, path)
+  room = peek_name_room(l)
+  h = hash((path, shows, tab_icon(e, path), folder !== nothing, folder === nothing ? "" : folder, tab_keys(e, path)))
+  h = hash((room === nothing ? -1px : room, said !== nothing, said === nothing ? "" : string(said), marks_key, tally, awaited, changed, e.theme), h)
+  hash((colours.ink, colours.dim, colours.faint, colours.accent, colours.string, colours.number), h)
 end
 
 describe(l::TabLabel) = begin
@@ -1196,11 +1202,13 @@ went, in red. Other tabs have none.
 tab_tally(e, path) = tab_tally(tab_tally_words(e, path))
 tab_tally(words) = Tuple(Box(label(w, 12px, color=git_colour(kind), weight="Medium")) for (w, kind) in words)
 
+const EMPTY_TALLY = Tuple{String,Symbol}[]
+
 "The words of the counts of changed lines after the name of the tab of `path`, each with its kind of change, like (\"+12\", :added)"
 tab_tally_words(e, path) = begin
-  (isempty(path) || !isempty(web_address(path))) && return Tuple{String,Symbol}[]
+  (isempty(path) || !isempty(web_address(path))) && return EMPTY_TALLY
   c = file_changes(e, path)
-  c === nothing && return Tuple{String,Symbol}[]
+  c === nothing && return EMPTY_TALLY
   [(w, kind) for (n, w, kind) in ((c.added, "+$(c.added)", :added), (c.removed, "−$(c.removed)", :deleted)) if n > 0]
 end
 
@@ -1794,8 +1802,7 @@ folder's files are under the tabs, with no path over them. In agent mode it's da
 agent's pane beside it is, with a line between the two that goes round the tab of the file that shows, as the line
 beside the page does.
 """
-inputs(s::Sidebar) = begin
-  e = editor(s)
+sidebar_inputs(s::Sidebar, e) = begin
   (!e.panel || opened(e) < 1 || sliding(e) || files_sliding(e) || agent_shows(e) || haskey(e.nodes, (:html, e.buf.path)) || new_tab(e)) && return nothing
   files_listed(e) || return nothing
   w = window_of(s)
@@ -1817,11 +1824,18 @@ inputs(s::Sidebar) = begin
   end
   tscroll = get(e.nodes, :tabs_scroll, nothing)
   tscroll_key = tscroll === nothing ? (0px, 0px) : (tscroll.offset, tscroll.viewport)
-  (wide, window_size(e)[2], above_page(e), e.hidden, e.theme, e.look,
-   b.path, b.view, dirty(b), holds, tab_keys_shown(e),
-   tabs_h, ts.shown, tscroll_key,
-   e.folder, objectid(e.listed), length(e.listed), e.files_scroll.offset, e.files_scroll.viewport,
-   colours.panel, colours.bg, colours.ink, colours.dim, colours.faint, colours.line, colours.accent, colours.hover)
+  h = hash((wide, window_size(e)[2], above_page(e), e.hidden, e.theme, e.look, b.path, b.view))
+  h = hash((holds, tab_keys_shown(e), tabs_h, ts.shown, tscroll_key, e.folder, objectid(e.listed), length(e.listed)), h)
+  h = hash((e.files_scroll.offset, e.files_scroll.viewport, colours.panel, colours.bg, colours.ink, colours.dim), h)
+  hash((colours.faint, colours.line, colours.accent, colours.hover), h)
+end
+
+inputs(s::Sidebar) = begin
+  e = editor(s)
+  key = sidebar_inputs(s, e)
+  tree = get(e.nodes, :tab_tree, nothing)
+  tree === nothing || (tree.memo_key = key)
+  key
 end
 
 describe(s::Sidebar) = (dark = agent_shows(editor(s)); with_pane_colours(() -> sidebar_view(s, dark), dark))

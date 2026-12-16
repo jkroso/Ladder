@@ -676,6 +676,38 @@ is_plain_comment(line::String) = begin
   !occursin("#=", line) && !occursin("=#", line)
 end
 
+@inline bound_matches(old::Bound, by::Int, cur::Bound) =
+  old.name == cur.name &&
+  old.at[1] + by == cur.at[1] && old.at[2] == cur.at[2] &&
+  old.words == cur.words && old.call == cur.call &&
+  (old.span === nothing ? cur.span === nothing : (cur.span !== nothing && first(old.span) + by == first(cur.span) && last(old.span) + by == last(cur.span)))
+
+same_part_names(ps::Vector{NamesPart}, a::Int, z::Int, new_parts::Vector{NamesPart}) = begin
+  old_n = 0
+  @inbounds for k in a:z
+    old_n += length(ps[k].names)
+  end
+  new_n = 0
+  @inbounds for q in new_parts
+    new_n += length(q.names)
+  end
+  old_n == new_n || return false
+  old_n == 0 && return true
+  oi, oj = a, 1
+  ni, nj = 1, 1
+  for _ in 1:old_n
+    @inbounds while oj > length(ps[oi].names); oi += 1; oj = 1; end
+    @inbounds while nj > length(new_parts[ni].names); ni += 1; nj = 1; end
+    op = @inbounds ps[oi]
+    ob = @inbounds op.names[oj]
+    nb = @inbounds new_parts[ni].names[nj]
+    bound_matches(ob, op.first - op.read, nb) || return false
+    oj += 1
+    nj += 1
+  end
+  true
+end
+
 "The names that the file of Julia code in `b` makes. See \"the names of a long file\"."
 file_bounds(e, b::Buffer) = begin
   old = kept_file_names(e)
@@ -683,6 +715,10 @@ file_bounds(e, b::Buffer) = begin
   if old isa FileNames && old.key[1] == b.path
     m, ps = length(old.lines), old.parts
     head, tail = unchanged(b, old.key[2], old.lines)
+    if n == m && head + tail >= n
+      state_of(e, KeptFileNames).names = FileNames((b.path, b.version), old.lines, ps, old.found)
+      return old.found
+    end
     if n == m && head + tail < n
       opens = string_opens(b)
       comment_only = true
@@ -709,7 +745,29 @@ file_bounds(e, b::Buffer) = begin
     # A string that the change leaves open, like the three quotes of a docstring, takes in the lines after it. Those
     # lines are then read again too, as the names of the parts after the change were read with the string closed.
     to < n && ends_open(@view lines[from:to]) && ((to, z) = (n, length(ps)))
-    parts = [ps[1:a-1]; read_parts(lines[from:to], from); [NamesPart(p.first + n - m, p.read, p.names) for p in ps[z+1:end]]]
+    new_parts = read_parts(lines[from:to], from)
+    if n == m
+      unchanged_names = same_part_names(ps, a, z, new_parts)
+      @inbounds for i in (head + 1):(n - tail)
+        old.lines[i] = lines[i]
+      end
+      parts = if length(new_parts) == z - a + 1
+        @inbounds for k in eachindex(new_parts)
+          ps[a + k - 1] = new_parts[k]
+        end
+        ps
+      else
+        out = Vector{NamesPart}(undef, (a - 1) + length(new_parts) + (length(ps) - z))
+        a > 1 && copyto!(out, 1, ps, 1, a - 1)
+        copyto!(out, a, new_parts, 1, length(new_parts))
+        z < length(ps) && copyto!(out, a + length(new_parts), ps, z + 1, length(ps) - z)
+        out
+      end
+      found = unchanged_names ? old.found : part_names(parts)
+      state_of(e, KeptFileNames).names = FileNames((b.path, b.version), old.lines, parts, found)
+      return found
+    end
+    parts = [ps[1:a-1]; new_parts; [NamesPart(p.first + n - m, p.read, p.names) for p in ps[z+1:end]]]
   else
     parts = read_parts(lines, 1)
   end

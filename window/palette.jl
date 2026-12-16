@@ -1800,6 +1800,18 @@ omni_at(x, y, child) = Row(width(grow=grow), height(grow=grow), Alignment.Start,
 omni_label(text, size, colour; weight="", family=omni_font(), wrap=WrapMode.none) =
   Text(text, size=px(size), family=family, subfamily=family == omni_font() ? omni_weight(weight) : weight, color=colour, wrap=wrap)
 
+inputs(p::CommandPalette) = begin
+  e = editor(p)
+  (e.popup == :commands && !palette_moving(e) && p.command === nothing && isempty(p.fault)) || return nothing
+  i = input(e)
+  (i.text == p.typed && p.plan !== nothing && p.shown == p.pick) || return nothing
+  w = window_of(e)
+  (w !== nothing && w.focus === i) || return nothing
+  (e.popup, p.typed, p.pick, p.shown, p.scroll.offset, p.scroll.viewport,
+   objectid(p.rows), length(p.rows), objectid(p.listed),
+   e.buf.path, e.folder, window_size(e), side_w(e), theme_shown(e), omni_font())
+end
+
 describe(p::CommandPalette) = begin
   e = editor(p)
   c = omni(e)
@@ -1866,6 +1878,7 @@ describe(p::CommandPalette) = begin
     (showing && click_chip(e, p) === nothing ? (node!(PaletteCatch, e, :palette_catch),) : ())..., layers...)
 end
 
+inputs(::PaletteCatch) = ()
 describe(::PaletteCatch) = Box(width(grow=grow), height(grow=grow))
 # A click outside the list of commands closes the palette. While a command has its chips, the palette stays.
 onkey(c::PaletteCatch, ::KeyPress) = begin
@@ -1876,6 +1889,7 @@ end
 
 # It's one pixel at the corner of the window, so the mouse goes through to the chips under what it draws,
 # which is placed by the plan. With no size at all it wouldn't be drawn.
+inputs(::PaletteLens) = ()
 describe(::PaletteLens) = Box(fixed(1px), height(1px))
 
 "The places along a quarter of a circle round `(cx, cy)`, from the angle `from` to the angle `to`. 0 is to the right, and a quarter turn on is down."
@@ -1965,6 +1979,7 @@ draw(ctx, size, ui::ConcreteRect, lens::PaletteLens) = begin
 end
 
 # One pixel at the corner of the window, as the lens is, so it takes no clicks. It draws where the plan says.
+inputs(::PaletteFrost) = ()
 describe(::PaletteFrost) = Box(fixed(1px), height(1px))
 
 mutable struct FrostCache
@@ -2220,6 +2235,14 @@ omni_field(e, p::CommandPalette, size) = begin
   Stack(width(grow=grow), height(grow=grow),
     Row(width(grow=grow), height(grow=grow), Box(fixed(px(omni_wide(i.text, size)))), Box(omni_label(ghost, size, omni(e).placeholder)), Box(width(grow=grow))),
     i)
+end
+
+inputs(b::PaletteBar) = begin
+  e = editor(b)
+  p = palette(e)
+  p.command === nothing || return nothing
+  i = input(e)
+  (p.typed, i.text, palette_ghost(e, p), omni(e), omni_font())
 end
 
 describe(b::PaletteBar) = begin

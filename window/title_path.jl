@@ -5,7 +5,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! ishovered cursor redraw_in! placed! popups sync_mouse! drag_window! TextInput Icon click_starts! click_ends! paint_key
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! ishovered cursor redraw_in! placed! popups sync_mouse! drag_window! TextInput Icon click_starts! click_ends! paint_key
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use "../markdown" Kind
@@ -58,6 +58,17 @@ onkey(t::TopBar, ::KeyPress{Keys.mouse_left}) = drag_window!(window_of(t))
 # A right-click on the file's name shows the same menu as a right-click on the
 # file in the sidebar. While the file is renamed from there, a text field with
 # its name is where the name was.
+
+inputs(t::Title) = begin
+  w = window_of(t)
+  (w === nothing || ishovered(t) || !isempty(popups(w))) && return nothing
+  e = editor(t)
+  (trail_pinned(e) || search_asked(e) || state_of(e, TitlePathState).hover !== nothing) && return nothing
+  b = e.buf
+  !isempty(b.path) && renaming(e, :title) == b.path && return nothing
+  (nofile(e), b.path, title_edited(e), bar_space(e).title, bar_name(e), focus_parts(e),
+   pinned_on_pane(e), colours.dim, colours.faint)
+end
 
 describe(t::Title) = begin
   e = editor(t)
@@ -313,9 +324,11 @@ that the caret is in, like inline code or a link (see `caret_run`). The path in
 the top bar shows them after the file's name. A page with no caret has none:
 one that's only read, one that Ladder only shows, and one that isn't Markdown.
 """
+const EMPTY_ENTRIES = Entry[]
+
 focus_parts(e) = begin
   b = e.buf
-  (b.view == :markdown && !caretless(b)) || return Entry[]
+  (b.view == :markdown && !caretless(b)) || return EMPTY_ENTRIES
   s = state_of(e, TitlePathState)
   fc = s.focus_cache
   if fc !== nothing && fc[1] === b && fc[2] == b.version && fc[3] == b.caret && fc[4] == b.plain

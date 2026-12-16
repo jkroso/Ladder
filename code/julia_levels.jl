@@ -37,6 +37,7 @@
 # assembly. Only the lines of an open box that are in sight are made.
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! handled ishovered cursor MouseScroll
 @use "../markdown" Kind Line words
@@ -83,13 +84,13 @@ julia_part(e, i::Int; make=true) = begin
     n = julia_place(b, found[1] - 1)
   end
   key = (:julia, b.path, n)
-  make || return get(e.nodes, key, nothing)
-  get!(e.nodes, key) do
-    c = JuliaCode(n=n)
-    # It's a part of the document, so the document answers what it doesn't
-    setfield!(c, :parent, node!(Document, e, :document))
-    c
-  end
+  hit = get(e.nodes, key, nothing)
+  hit !== nothing && return hit
+  make || return nothing
+  c = JuliaCode(n=n)
+  # It's a part of the document, so the document answers what it doesn't
+  setfield!(c, :parent, node!(Document, e, :document))
+  e.nodes[key] = c
 end
 
 "How many levels down the Julia code that line `i` is in shows what it comes to: 0 for the value, 1 for inferred code, 2 for LLVM code and 3 for assembly"
@@ -418,6 +419,11 @@ gutter(e) = numbers(e) ? measure(number_face(e), "0") * max(2, ndigits(max(1, co
 draw_numbers(ctx, e, left, top) = begin
   b = e.buf
   numbers(e) || return
+  clip_ref = Ref{Skia.sk_rect_t}()
+  has_clip = Skia.sk_canvas_get_local_clip_bounds(ctx, clip_ref)
+  has_clip && Float64(clip_ref[].left) > num(left) && return
+  vis_top = has_clip ? px(clip_ref[].top) - 4px : px(-Inf)
+  vis_bot = has_clip ? px(clip_ref[].bottom) + 4px : px(Inf)
   f = number_face(e)
   # A number stands on the line that its line of code stands on
   rise = capital(face(e, Line(Kind.code, 0, 0, "")))
@@ -428,7 +434,27 @@ draw_numbers(ctx, e, left, top) = begin
   mono = abs(num(measure(f, "88")) - 2 * num(digit_w)) < 0.01 && abs(num(measure(f, "19")) - 2 * num(digit_w)) < 0.01
   dim_f = Face(f, color=colours.dim)
   caret_line = !caretless(b) && !readonly(b) ? b.caret[1] : 0
-  for it in @view e.layout[e.shown]
+  lay = e.layout
+  if lay isa FileLayout
+    lh = lay.style.lh
+    n_total = length(lay)
+    for idx in e.shown
+      it_top = file_top(lay, idx)
+      top + it_top > vis_bot && break
+      it_bot = idx < n_total ? file_top(lay, idx + 1) : lay.bottoms[end]
+      top + it_bot < vis_top && continue
+      n = span === nothing ? idx : idx - span[1] + 1
+      words = string(n)
+      w = mono ? digit_w * ndigits(n) : measure(f, words)
+      x = left - NUMBER_GAP - w
+      y = top + it_top + (lh + rise) / 2
+      write_ink(ctx, words, num(x), num(y), idx == caret_line ? dim_f : f)
+    end
+    return
+  end
+  for it in @view lay[e.shown]
+    top + it.top > vis_bot && break
+    top + it.top + it.tall < vis_top && continue
     flow = it.content
     flow isa Flow || continue
     n = span === nothing ? it.first : it.first - span[1] + 1

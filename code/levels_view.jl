@@ -32,7 +32,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Colors: RGBA
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! sync_mouse! popup! close_popup! popups
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! sync_mouse! popup! close_popup! popups
 @use "../markdown" words
 @use "../blocks/sheet" parts
 @use "../base" exports...
@@ -55,6 +55,24 @@ export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, l
 
 const MODE_W = 30px   # the room that the picture takes in the top bar
 const TITLE_ROOM = 160px   # the least room that the file's name keeps in the top bar of a narrow window
+
+inputs(m::Mode) = begin
+  ishovered(m) && return nothing
+  e = editor(m)
+  w = window_of(m)
+  (w === nothing || any(p -> p.key == LEVELS_KEY, popups(w))) && return nothing
+  l = get(e.nodes, LEVELS_KEY, nothing)
+  (l === nothing || l.open || openness(l) > 0) && return nothing
+  m.quiet = false
+  wp = whole_part(e)
+  lv = level(wp)
+  nl = length(levels(wp))
+  cl = caret_level(wp)
+  tall = mode_tall(m)
+  ladder_colours(e) do
+    (tall, lv, nl, cl, colours.dim, colours.accent, colours.hover)
+  end
+end
 
 describe(m::Mode) = ladder_colours(editor(m)) do
   ishovered(m) || (m.quiet = false)

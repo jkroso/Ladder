@@ -182,7 +182,20 @@ ismouse(k) = k in (Keys.mouse_left, Keys.mouse_right, Keys.mouse_middle, Keys.mo
 # Extension buttons can supply arbitrary state and the panel can embed
 # a waiting indicator. Keep both on the normal description path.
 inputs(b::ToolButton) = begin
-  (b.action == :panel || haskey(BUTTONS, b.action)) && return nothing
+  if b.action == :panel
+    e = editor(b)
+    waiting_dot(e) && return nothing
+    hover = ishovered(b)
+    hover || (b.quiet = false)
+    return (:panel, b.icon, hover, e.panel, colours.hover, colours.ink, colours.faint, colours.dim)
+  end
+  if b.action == :right_panel && haskey(BUTTONS, :right_panel)
+    e = editor(b)
+    hover = ishovered(b)
+    hover || (b.quiet = false)
+    return (:right_panel, b.icon, hover, button_on(BUTTONS[:right_panel], e), colours.hover, colours.ink, colours.faint, colours.dim)
+  end
+  haskey(BUTTONS, b.action) && return nothing
   e = editor(b)
   hover = ishovered(b)
   hover || (b.quiet = false)

@@ -124,6 +124,7 @@ end
 blank_editor() = begin
   e = Editor()
   window_parts(e).input = own!(e, TextInput(placeholder="Find a file", font_family=SANS, font_size=15px,
+                                              pure_look=true,
                                               look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text)))
   e
 end
@@ -657,7 +658,17 @@ inputs(e::Editor) = begin
   behind_of(e) === nothing || return nothing
   win = window_of(e)
   (win === nothing || win.animating || !isempty(popups(win))) && return nothing
-  (e.popup != :none || sliding(e) || right_sliding(e) || clearing(e) || gliding(e) ||
+  pal_key = if e.popup == :none
+    nothing
+  elseif e.popup == :commands && !palette_moving(e)
+    p = state_of(e, PaletteState).palette
+    (p isa CommandPalette && p.command === nothing && isempty(p.fault) &&
+     p.plan !== nothing && p.shown == p.pick && input(e).text == p.typed &&
+     win.focus === input(e)) ? (p.typed, p.pick, p.scroll.offset, p.scroll.viewport, objectid(p.rows)) : return nothing
+  else
+    return nothing
+  end
+  (sliding(e) || right_sliding(e) || clearing(e) || gliding(e) ||
    palette_moving(e) || bar_sliding(e) || hides_bar(e)) && return nothing
   (filled(e) || agent_shows(e) || as_app(e) || slideshow(e) !== nothing ||
    lowered(e) !== nothing || zooming(e) !== nothing || nofile(e)) && return nothing
@@ -686,17 +697,16 @@ inputs(e::Editor) = begin
   win.wake = f isa Editor && caret_blinks(f, e, win) ? 0.51 - mod(time() - f.blink, 0.5) : 0.0
   tscroll = get(e.nodes, :tabs_scroll, nothing)
   opane = get(e.nodes, :outline_pane, nothing)
-  (objectid(b), b.path, b.view, b.version, b.saved, b.caret, b.anchor, b.reading, b.plain, b.fixed,
-   block_selection(b), picked(b), objectid(e.layout),
-   e.scroll.offset, e.scroll.viewport, sideways(e), e.width, e.widest, e.zoom,
-   e.font, e.weight, e.theme, e.look, e.applied, e.panel, e.side, e.right,
-   e.hidden, e.full_screen, e.hide_bar, e.plain, e.spelling, SPELL_EPOCH[],
-   e.wrap, e.numbers, e.shade, e.guide, e.code_font, e.code_weight, e.code_scale, e.indent,
-   e.folder, objectid(e.listed), length(e.listed), length(tabs(e)), state_of(e, TabsState).files,
-   length(e.back), length(e.ahead),
-   e.files_scroll.offset, tscroll === nothing ? (0px, 0px) : (tscroll.offset, tscroll.viewport),
-   opane === nothing ? (0px, 0px) : (opane.scroll.offset, opane.scroll.viewport),
-   window_size(e), win.mouse, win.keys, win.focus === e, window_front(win))
+  h = hash((objectid(b), b.path, b.view, b.version, b.saved, b.caret, b.anchor, b.reading))
+  h = hash((b.plain, b.fixed, block_selection(b), picked(b), objectid(e.layout), e.scroll.offset, e.scroll.viewport, sideways(e)), h)
+  h = hash((e.width, e.widest, e.zoom, e.font, e.weight, e.theme, theme_shown(e), THEMES_WRITTEN[]), h)
+  h = hash((e.look, e.applied, e.panel, e.side, e.right, e.hidden, e.full_screen, e.hide_bar), h)
+  h = hash((e.plain, e.spelling, SPELL_EPOCH[], e.wrap, e.numbers, e.shade, e.guide, e.code_font), h)
+  h = hash((e.code_weight, e.code_scale, e.indent, e.folder, objectid(e.listed), length(e.listed), length(tabs(e)), state_of(e, TabsState).files), h)
+  h = hash((length(e.back), length(e.ahead), e.files_scroll.offset,
+            tscroll === nothing ? (0px, 0px) : (tscroll.offset, tscroll.viewport),
+            opane === nothing ? (0px, 0px) : (opane.scroll.offset, opane.scroll.viewport)), h)
+  hash((pal_key, window_size(e), win.mouse, win.keys, win.focus === e, window_front(win)), h)
 end
 
 describe(e::Editor) = begin

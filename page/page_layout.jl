@@ -367,7 +367,7 @@ the sides of its text, and a page that's laid out to a width of its own has none
 layout!(e) = layout!(e, text_width(e), table_room(e); measure_file=false)
 layout!(e, width, room=width; measure_file::Bool=true) = begin
   b = e.buf
-  unlist!(node!(Document, e, :document))   # the document's children are the parts that this layout gives it
+  doc = node!(Document, e, :document)
   # The page is written as rich text or as plain text, as the switch in the top bar says. After a
   # change, the caret's place is looked at afresh.
   shows = e.plain && b.view == :markdown
@@ -378,11 +378,22 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   columns = page_columns!(e)   # the blocks that show side by side after a `columns` block, or nothing when the page has none
   no_wide_code!(e)             # the blocks of code that are wider than the text are found afresh: see page/wide_code.jl
   # A file that's only shown is one viewer, or lines of text that are laid out once and kept
-  b.view == :file && return e.layout = [file_item(e, b; measure=measure_file || hosted(e) !== nothing)]
+  if b.view == :file
+    unlist!(doc)
+    return e.layout = [file_item(e, b; measure=measure_file || hosted(e) !== nothing)]
+  end
   # The text of a CSV file is lines of text too, which a key can change
-  (readonly(b) || b.view == :text) && return e.layout = file_lines(e, b)
+  if readonly(b) || b.view == :text
+    res = file_lines(e, b)
+    (res === e.layout && reusable_text(e)) || unlist!(doc)
+    return e.layout = res
+  end
   # A file of code is lines of text too, which a key can change
-  b.view == :code && columns === nothing && lowered(e) === nothing && return e.layout = slide_items(e, file_lines(e, b))
+  if b.view == :code && columns === nothing && lowered(e) === nothing
+    res = slide_items(e, file_lines(e, b))
+    (res === e.layout && reusable_text(e)) || unlist!(doc)
+    return e.layout = res
+  end
   # Keep dynamic pages on the full path. Scroll, hover and caret blink
   # don't change the geometry of ordinary text.
   key = if b.view == :markdown && columns === nothing && hosted(e) === nothing &&
@@ -408,6 +419,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     key = nothing
   end
+  unlist!(doc)
   items = Item[]
   # These three have their types written out. What a block or a table gives has no type that Julia knows before it
   # runs, and without these the loop below would look up the type of each of them for every line of the page.

@@ -331,8 +331,8 @@ end
 inputs(d::Document) = begin
   getfield(d, :firstchild) === nothing && return nothing
   e = editor(d)
-  reusable_text(e) || return nothing
-  (objectid(e.layout), e.buf.version, e.shown, e.width, e.spill, e.reach)
+  (reusable_text(e) && gone_now(e) === nothing) || return nothing
+  (objectid(e.layout), e.buf.version, e.scroll.offset, window_size(e)[2], wraps(e), e.width, e.reach)
 end
 
 const DirectBlock = Union{Paragraph,Heading,List,Quote,CodeBlock,Rule}
@@ -475,6 +475,7 @@ spill(items) = maximum(it -> it.content isa Live ? -overhang(it.content) : it.co
 
 describe(d::Document) = begin
   e = editor(d)
+  reusable_text(e) && unlist!(d)
   items = e.layout
   total = isempty(items) ? 0px : lowest(e, items)
   _, h = window_size(e)

@@ -589,7 +589,10 @@ julia_file(e) = endswith(e.buf.path, ".jl") && e.buf.view == :code
 
 "What a window keeps of the checks of a file of Julia code, between frames"
 @def mutable struct ChecksState
+  buf::Any = nothing                                        # the buffer whose checks `found` came from
   version::Union{Nothing,Int} = nothing                     # the version of the text that the checks were found in, or nothing before any were looked for
+  len::Int = 0                                              # `length(b.lines)` at `version`, for incremental `change_since` updates
+  opens::Any = nothing                                      # `string_opens(b)` vector at `version`
   found::Vector{Tuple{Int,String}} = Tuple{Int,String}[]    # the line of each check, and its code
   ran::Any = nothing                                        # what the checks last ran for: the code of each, and how many times code had run
   results::Dict{String,Checked} = Dict{String,Checked}()    # how each check went, by its code
@@ -609,7 +612,49 @@ file_checks_tick!(e) = begin
   julia_file(e) || return nothing
   b = e.buf
   s = state_of(e, ChecksState)
-  s.version == b.version || (s.found = file_checks(b.lines, string_opens(b)); s.version = b.version)
+  if s.buf !== b || s.version != b.version
+    lines = b.lines
+    n = length(lines)
+    opens = string_opens(b)
+    ch = (s.buf === b && s.version !== nothing && s.opens === opens) ? change_since(b, s.version, s.len) : nothing
+    if ch !== nothing
+      lo, hi = ch.head + 1, n - ch.tail
+      old_hi = ch.old_length - ch.tail
+      delta = n - ch.old_length
+      if isempty(s.found)
+        @inbounds for i in lo:hi
+          l = lines[i]
+          occursin("check:", l) || continue
+          opens[i] == '\0' || continue
+          m = match(FILE_CHECK, l)
+          m === nothing || push!(s.found, (i, String(m[1])))
+        end
+      else
+        updated = Tuple{Int,String}[]
+        sizehint!(updated, length(s.found))
+        for (idx, code) in s.found
+          idx < lo && push!(updated, (idx, code))
+        end
+        @inbounds for i in lo:hi
+          l = lines[i]
+          occursin("check:", l) || continue
+          opens[i] == '\0' || continue
+          m = match(FILE_CHECK, l)
+          m === nothing || push!(updated, (i, String(m[1])))
+        end
+        for (idx, code) in s.found
+          idx > old_hi && push!(updated, (idx + delta, code))
+        end
+        s.found = updated
+      end
+    else
+      s.found = file_checks(lines, opens)
+    end
+    s.buf = b
+    s.version = b.version
+    s.len = n
+    s.opens = opens
+  end
   isempty(s.found) && return nothing
   key = (unique(last.(s.found)), CODE_RUNS[])
   if !isempty(key[1]) && key != s.ran

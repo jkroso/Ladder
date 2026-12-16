@@ -240,6 +240,47 @@ Warm medians from `KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl` (u
 | `1.md` (40 tabs) typing pair | 9.54 ms | 4.260 ms | **3.663 ms** | 2,239,136 → 2,188,608 |
 | `1.md` (40 tabs) palette | 10.67 ms | 1.869 ms | **1.853 ms** | 1,247,712 → 1,260,192 |
 
+## 8. Stage 8 end-to-end scene reuse, `SnapCache` fix, incremental analysis, and allocation pruning (implemented)
+
+Profiling post-Stage-7 frames revealed four major remaining bottlenecks: (1) `same_scene` hit rate was `0%` on every idle and palette frame because `ToolButton`, `Title`, `Mode`, `ListTree`, `TextInput`, and `CommandPalette` lacked `inputs(...)`, defeating `resolve_layout` caching and `try_fast_plan_paint!`; (2) `UI.jl`'s `grow_heights!` cleared `cui.reused = false` before checking `cui.height == cui.final_height`, giving `SnapCache` a `0%` hit rate; (3) non-comment edits in large Julia files still rebuilt `part_names` + `copy(lines)` + `code_places` (~750 KB) and scanned all 7k–9k lines in `file_checks_tick!` and `has_comments`; and (4) hashing 30–61 element `inputs` tuples plus per-node `ambient` closures allocated ~55–100 KB on every idle frame. Stage 8 addressed all of these across `UI.jl` and `Ladder`:
+
+1. **`SnapCache` reuse fix, `resolve_layout` position skip, `inline_tag`, `refresh!` `reuse!` safety, and zero-alloc `signature`/`ambient` (`UI.jl`).**
+   - [UI.jl/Interface/Specific/main.jl](../../UI.jl/Interface/Specific/main.jl) preserves `cui.reused = true` in `grow_heights!` when `cui.height == cui.final_height`, enabling `SnapCache` O(1) subtree reuse in `snap_node`.
+   - [UI.jl/Interface/draw.jl](../../UI.jl/Interface/draw.jl) skips redundant full-tree `position!(geo, cui)` walks in `resolve_layout` when `ws.scene === cui` and `scroll_offsets_unchanged(ws)`, and replaces closure-allocating `any(n -> same(n, node), ...)` in `ambient` / `ishovered` with a zero-alloc `hovered_in` loop.
+   - [UI.jl/Interface/abstract.jl](../../UI.jl/Interface/abstract.jl) adds `inline_tag` (used by `TreeItem` in [UI.jl/Interface/Semantic/ListTree.jl](../../UI.jl/Interface/Semantic/ListTree.jl)) so hit-test tag nodes recurse into real `SemanticUI` children during `adopt_inline!`, fixes `refresh!` via `relink!` so unmemoized children whose `describe` calls `reuse!` on their own root stay linked in memoized parents, and adds iterative `hash_inputs` for large `inputs` tuples.
+   - [UI.jl/Interface/Semantic/ListTree.jl](../../UI.jl/Interface/Semantic/ListTree.jl) adds an optional `memo_key` for `inputs(::ListTree)`, and [UI.jl/Interface/Semantic/TextInput.jl](../../UI.jl/Interface/Semantic/TextInput.jl) adds `inputs(::TextInput)` (with `pure_look`) and moves caret-blink `redraw_in!` out of `describe` into `paint_key`.
+2. **Full idle and command-palette scene reuse (`Ladder`).**
+   - [window/top_bar.jl](../window/top_bar.jl), [window/title_path.jl](../window/title_path.jl), [code/levels_view.jl](../code/levels_view.jl), [window/tabs.jl](../window/tabs.jl), [window/palette.jl](../window/palette.jl), [window/windows.jl](../window/windows.jl), and [page/page_draw.jl](../page/page_draw.jl) complete `inputs` coverage across `ToolButton` (`:panel`/`:right_panel`), `Title`, `Mode`, `Sidebar`/`ListTree`, `CommandPalette`/`PaletteBar`/`PaletteCatch`/`PaletteFrost`/`PaletteLens`, `Editor` (including stationary `:commands` palette and folder-theme invalidation), and `Document` (dropping output-only `e.shown`/`e.spill` and avoiding redundant `unlist!` on cache-hit `layout!`).
+   - [window/tabs.jl](../window/tabs.jl) marks `paint_key_pure(::TabItem) = true` (removing 40 tab nodes from `WindowSnap.dynamic`), drops `dirty(b)` from `sidebar_inputs` (since `TabLabel` tracks dirty state per tab, keeping `Sidebar` and `ListTree` memoized across keystrokes), and folds large `inputs` tuples (`Editor`, `TopBar`, `Sidebar`, `TabLabel`) via chunked `hash(...)` while avoiding per-frame allocations in `tab_tally_words`, `tab_folder`, `agents`, `julia_part`, and `Mode`.
+3. **In-place `file_bounds` identity fast path, incremental `file_checks_tick!` / `has_comments`, and clip-culled overlays (`Ladder`).**
+   - [code/code_names.jl](../code/code_names.jl) checks `bound_matches` / `same_part_names` on same-line-count edits in `file_bounds` and updates `old.lines` + `ps` in place when top-level definitions are unchanged, returning `old.found` by identity (`===`) so `part_names`, `copy(lines)`, `code_places`, and `OutlinePane` all stay O(1).
+   - [blocks/check_view.jl](../blocks/check_view.jl) (`file_checks_tick!`) and [page/page_extras.jl](../page/page_extras.jl) (`has_comments`) update their line indices incrementally via `change_since` instead of scanning the whole buffer on every keystroke.
+   - [code/julia_levels.jl](../code/julia_levels.jl) (`draw_numbers`) and [page/page_extras.jl](../page/page_extras.jl) (`annotate`) clip-cull against `Skia.sk_canvas_get_local_clip_bounds` (with direct `FileLayout` iteration in `draw_numbers`), and [window/title_path.jl](../window/title_path.jl) shares `EMPTY_ENTRIES` in `focus_parts`.
+
+### Stage 8 measured results
+
+Warm medians from `KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl` (uncontended, 25 samples, 1200 × 800 hidden window):
+
+| Workload | Pre-Stage 5 | Stage 7 | **Stage 8** | Speedup vs Stage 7 | Allocated bytes (Stage 7 → Stage 8) |
+|---|---:|---:|---:|---:|---:|
+| `text.md` layout | 0.015 ms | 0.005 ms | **0.005 ms** | 1.0× | 2,192 → 2,192 |
+| `text.md` idle | 4.92 ms | 0.570 ms | **0.129 ms** | **4.4×** | 509,056 → **140,720** (−72%) |
+| `text.md` scroll | 15.65 ms | 2.630 ms | **2.755 ms** | 0.95× | 953,472 → **752,896** (−21%) |
+| `text.md` typing pair | 14.37 ms | 3.690 ms | **2.788 ms** | **1.32×** | 1,781,088 → **1,643,712** (−8%) |
+| `text.md` palette | 9.57 ms | 1.035 ms | **0.167 ms** | **6.2×** | 781,664 → **155,664** (−80%) |
+| `code.jl` layout | 0.015 ms | 0.004 ms | **0.005 ms** | 0.8× | 1,632 → 1,632 |
+| `code.jl` idle | 5.20 ms | 0.427 ms | **0.108 ms** | **4.0×** | 423,792 → **112,768** (−73%) |
+| `code.jl` scroll | 18.08 ms | 2.623 ms | **2.877 ms** | 0.91× | 974,576 → 970,704 (−0.4%) |
+| `code.jl` typing pair | 14.22 ms | 2.809 ms | **1.427 ms** | **1.97×** | 2,585,136 → **612,656** (−76%) |
+| `code.jl` palette | 9.48 ms | 0.899 ms | **0.147 ms** | **6.1×** | 646,256 → **126,976** (−80%) |
+| `1.md` (40 tabs) layout | 0.015 ms | 0.006 ms | **0.007 ms** | 0.9× | 2,688 → 2,688 |
+| `1.md` (40 tabs) idle | 6.53 ms | 1.271 ms | **0.252 ms** | **5.0×** | 1,019,248 → **119,600** (−88%) |
+| `1.md` (40 tabs) scroll | 6.32 ms | 1.228 ms | **0.289 ms** | **4.2×** | 1,019,248 → **155,440** (−85%) |
+| `1.md` (40 tabs) typing pair | 9.54 ms | 3.663 ms | **2.280 ms** | **1.61×** | 2,188,608 → **1,139,136** (−48%) |
+| `1.md` (40 tabs) palette | 10.67 ms | 1.853 ms | **0.307 ms** | **6.0×** | 1,260,192 → **134,384** (−89%) |
+
+On the 7,081-line `test/benchmarks/source_layout.jl` benchmark (`KIP_FROZEN=1 julia --project=.`), steady frames drop to **0.082–0.091 ms** (105–111 KB) and type-and-delete pairs drop to **1.52–1.60 ms** (630–660 KB).
+
 ### 5.6 Persistent text storage (deferred)
 
 Keep `Vector{String}` as the baseline until the priorities above are addressed or measurements isolate array/line-copy cost on 500k+ line files or multi-megabyte single lines. Today's chunked undo, `change_since`, incremental `classify`, and `FileLayout` already keep edits on 1k–50k line files fast. When evaluated later, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat shared undo chunks without regressing ordinary typing or small-file memory.

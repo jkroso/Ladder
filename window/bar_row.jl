@@ -85,12 +85,11 @@ inputs(t::TopBar) = begin
   fast_bread_crumb_default(e, wo) || return nothing
   b = e.buf
   rv = right_view(e)
-  (objectid(b), b.path, b.view, b.fixed, b.reading, b.about, readonly(b),
-   window_size(e)[1], e.panel, panel_w(e), opened(e), e.hidden, e.full_screen, e.plain, e.zoom,
-   bar_height(e), bar_top(e), waiting_dot(e),
-   rv === nothing ? UInt(0) : objectid(rv), rv === nothing ? 0px : right_w(e), right_opened(e),
-   e.width, text_left(e), isempty(e.back), isempty(e.ahead),
-   e.theme, e.look, colours.bg, colours.ink, colours.dim, colours.faint, colours.hover, colours.accent, colours.line)
+  h = hash((objectid(b), b.path, b.view, b.fixed, b.reading, b.about, readonly(b), window_size(e)[1]))
+  h = hash((e.panel, panel_w(e), opened(e), e.hidden, e.full_screen, e.plain, e.zoom, bar_height(e)), h)
+  h = hash((bar_top(e), waiting_dot(e), rv === nothing ? UInt(0) : objectid(rv), rv === nothing ? 0px : right_w(e), right_opened(e), e.width, text_left(e)), h)
+  h = hash((isempty(e.back), isempty(e.ahead), e.theme, e.look, colours.bg, colours.ink, colours.dim), h)
+  hash((colours.faint, colours.hover, colours.accent, colours.line), h)
 end
 
 # In agent mode the two ends of the bar lie over the dark panes, so they have the panes' colours. The middle is over the page's card.
