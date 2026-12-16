@@ -21,7 +21,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype
 @use "github.com/jkroso/UI.jl" px border radius shadow padding background Box Row Column Scroll Text Theme SemanticUI width height Alignment describe handled cursor window_of rect popup! close_popup! popups hide_tooltip! scroll_into_view! redraw_in!
-@use "./look" SANS codefont codestyle colours Face measure label elide grow fixed key_tip
+@use "./look" SANS codefont codestyle colours Face measure label elide grow fixed key_tip spared spared_width hasall
 @use "./menu_icons" MenuIcon MENU_ICONS menu_look
 
 export MenuItem, MenuCard, MenuLine, MENU_KEYS, menu_items, menu_list, open_menu!, close_menu!, open_menu, menu_words, menu_theme,
@@ -189,6 +189,17 @@ const KEY_TEXT = 11.5px
 menu_theme() = (c = menu_look(); Theme(size=12px, surface=c.frame, text=c.label, dim=c.dim, line=c.rule, hover=c.pick, select=c.pick, family=SANS))
 
 key_face(c) = Face(codefont(), codestyle(), KEY_TEXT, c, false)
+
+"""
+The keys of a menu item, as `keys` gives them, in the code font. A code font
+like Source Code Pro has no ⌘ or ⌥: those signs are in a font that has them.
+"""
+key_words(keys, c) = begin
+  f = key_face(c)
+  hasall(f, keys) || return Row(Alignment.Start, spared(keys, f)...)
+  Text(keys, size=KEY_TEXT, family=f.family, subfamily=f.style, color=c)
+end
+
 "True when the items of `card` leave room at their left for an icon or a tick"
 has_icons(card) = any(it -> it.icon != "" || it.ticked, card.entries)
 name_x(card) = has_icons(card) ? NAME_X : ITEM_X + 3px
@@ -201,7 +212,7 @@ card_width(card) = begin
   for it in card.entries
     isrule(it) && continue
     w = measure(face, it.name)
-    isempty(it.keys) || (w += 18px + measure(key_face(colours.ink), it.keys))
+    isempty(it.keys) || (w += 18px + spared_width(it.keys, key_face(colours.ink)))
     isempty(it.items) || (w += 18px)
     it.ticked && it.icon != "" && (w += 20px)
     wide = max(wide, w)
@@ -357,10 +368,10 @@ describe(l::MenuLine) = begin
   ink = dead ? colours.faint : it.danger ? c.danger : c.label
   small = dead ? colours.faint : it.danger ? c.danger : c.dim
   right = Any[]
-  isempty(it.keys) || push!(right, Box(Text(it.keys, size=KEY_TEXT, family=codefont(), subfamily=codestyle(), color=small)))
+  isempty(it.keys) || push!(right, Box(key_words(it.keys, small)))
   it.ticked && it.icon != "" && push!(right, Box(MenuIcon(name="check", side=13px, faded=dead)))
   isempty(it.items) || push!(right, Box(MenuIcon(name="chevron-right", side=11px, faded=dead)))
-  used = sum((measure(key_face(c.dim), it.keys) + 14px for _ in 1:!isempty(it.keys)), init=0px) + (isempty(it.items) ? 0px : 18px)
+  used = sum((spared_width(it.keys, key_face(c.dim)) + 14px for _ in 1:!isempty(it.keys)), init=0px) + (isempty(it.items) ? 0px : 18px)
   name = elide(it.name, TEXT, card.wide - 2CARD_PAD - 2px - name_x(card) - 8px - used)
   icon = it.ticked && it.icon == "" ? "check" : it.icon
   mark = !has_icons(card) ? Box(width(name_x(card) - ITEM_X)) :

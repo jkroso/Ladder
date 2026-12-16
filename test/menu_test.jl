@@ -74,6 +74,25 @@ middle(l) = (r = rect(l); (K.num(r.left + r.width / 2), K.num(r.top + r.height /
     @test did == ["Item 60"]
   end
 
+  @testset "an item's keys draw ⌘ and ⌥ in a font that has them" begin
+    texts(node, out=K.Text[]) = (node isa K.Text ? push!(out, node) : node isa K.GeometricUI && foreach(n -> texts(n, out), node.children); out)
+    # Source Code Pro, a code font that the settings page offers, has the arrows but no ⌘ or ⌥
+    font = e.code_font
+    e.code_font = "Source Code Pro"
+    c = show!([does("Down", keys="⌘⌥↓"), does("Cut", keys="⌘X")])
+    @test K.codefont() == "Source Code Pro" && !K.has(K.Face(K.codefont(), K.codestyle(), 11.5px, K.colours.ink, false), '⌘')
+    for l in c.lines
+      parts = texts(K.describe(l))
+      keys = l.of.entries[l.i].keys
+      @test join(t.content for t in parts if t.content != l.of.entries[l.i].name) == keys
+      for t in parts, ch in t.content
+        @test K.has(K.Face(t.family, t.subfamily, t.size, K.colours.ink, false), ch) || isascii(ch)
+      end
+    end
+    key(K.Keys.escape)
+    e.code_font = font
+  end
+
   @testset "an item that goes wrong in a method of `menu_items` is a grey item" begin
     @test K.thing_items(42, nothing) == []
     it = only(K.thing_items(Broken(), nothing))
