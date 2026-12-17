@@ -80,6 +80,7 @@ end
 
 const COVER_MOST = 260px   # how tall a cover can be
 const COVER_GAP = 16px     # between the cover and the card under it
+const EMAIL_HEAD_ROUND = 8px   # how round the corners of the line round the top of an email are, as a block's are
 
 "The cover picture across the top of the page, with the card of the front matter under it, or with no card"
 @def mutable struct CoverPicture <: SemanticUI
@@ -215,7 +216,9 @@ end
 """
 The top of an email at its highest level: the subject as a title, then who
 sent it with the date at the right, then who it's to. `said` is what the front
-matter sets each key to.
+matter sets each key to. A line with round corners goes all round it, as it
+does round the top of a draft that Mail.lad shows. So while the top has the
+keyboard, it shows as a card lifted from the page: see `pick_look`.
 """
 email_head(c::EmailHead, said) = begin
   s = c.size
@@ -227,8 +230,9 @@ email_head(c::EmailHead, said) = begin
   subject = get(said, "subject", "")
   line(words) = Box(width(grow=grow), Alignment.Start, Text(words, size=s, family=SANS, color=colours.dim, wrap=WrapMode.words))
   high = s * 1.5   # a line of one size of text, with room for the tails of its letters
-  Column(width(grow=grow), Alignment.Start, padding(0px, s * 0.2, s * 1.1, 0px), child_gap=s * 0.55, name="Email head",
-         border(1px, :solid, colours.line)[:bottom],
+  # The room inside the line is a little more at the bottom, where the tails of the last line's letters hang
+  Column(width(grow=grow), Alignment.Start, padding(s * 0.9, s * 0.8, s * 1.1, s * 0.8), child_gap=s * 0.55, name="Email head",
+         radius(EMAIL_HEAD_ROUND), border(1px, :solid, colours.line),
     Box(width(grow=grow), Alignment.Start, padding(0px, 0px, s * 0.5, 0px),
       Text(isempty(subject) ? "No subject" : subject, size=s * 1.6, family=SANS, subfamily="Semibold", color=colours.ink, wrap=WrapMode.words)),
     # A line of text is as tall as its capitals, with the foot of its letters at its bottom. So the

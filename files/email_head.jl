@@ -26,8 +26,9 @@ export HEAD_LEVELS, leveled_top, fold, header_fields!, part_of, whole_header
 # DKIM-Signature, each with its value. A page that's an email but not an .eml
 # file shows the keys of its front matter there.
 #
-# A click on the top gives it the keyboard, and a line goes round it. On a page
-# that can change, the caret can also go onto it as a whole. ⌘E then goes between
+# A line with round corners goes all round the top. A click on the top gives it
+# the keyboard, and it then has a soft shadow too, as a card lifted from the
+# page. On a page that can change, the caret can also go onto it as a whole. ⌘E then goes between
 # the top's two levels, and the top keeps the keyboard. While the mouse is over
 # the top, it has a ladder of its own beside it, as a block has: see
 # block_ladder.jl. Esc, a click on the page, or a key that
