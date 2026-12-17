@@ -27,7 +27,7 @@
 @use "./blocks/signature" => Signatures
 
 export look, table_text, editable_text, text_source, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
-       inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, PageCache, reset_page_cache!, Buffer, readonly, protected, isremote,
+       inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, PageCache, reset_page_cache!, Buffer, readonly, protected, isremote, web_link,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
@@ -290,6 +290,18 @@ end
 
 "True when `path` is the address of a page on a web server, like https://example.com/notes.md, and not a file on the Mac. See \"a page from a web server\"."
 isremote(path::AbstractString) = Remote.isaddress(path)
+
+"""
+The address of the web page that the link at `path` leads to, or nothing when
+`path` isn't a link to one. A link to a site is a symbolic link whose target is
+the site's address, as `ln -s https://julialang.org Julia` makes. It leads to
+no file, so the Finder can't open it, but a click on it in Ladder shows the site.
+"""
+web_link(path::AbstractString) = begin
+  islink(path) || return nothing
+  to = try readlink(path) catch; return nothing end
+  isremote(to) ? to : nothing
+end
 
 """
 True when somebody else wrote the page at `path` and Ladder runs none of its

@@ -229,8 +229,9 @@ end
 What the sidebar lists of the directory `d`: its folders, then its files, each
 in the order of their names. A name that starts with a dot is hidden, as it is
 in the Finder, and so is a file or a folder that you ignore, unless the sidebar
-shows those. .DS_Store is the Finder's own file, and never shows. What's
-neither a folder nor a file isn't listed. The home folder lists the Mac's
+shows those. .DS_Store is the Finder's own file, and never shows. A link to a
+web page lists with the files: see `web_link`. Anything else that's neither a
+folder nor a file isn't listed. The home folder lists the Mac's
 Trash, whose folder is hidden, since the Finder has it in the Dock and Ladder
 has no other place for it.
 """
@@ -248,8 +249,12 @@ entries(e, d::AbstractDirectory) = begin
     o = try FS.child(d, name) catch; nothing end
     o === nothing || push!(found, o)
   end
-  [filter(isdir, found); filter(isfile, found)]
+  [filter(isdir, found); filter(o -> isfile(o) || web_link(o) !== nothing, found)]
 end
+
+"The address of the web page that the link `o` leads to, or nothing when `o` isn't a link to one"
+web_link(o::FS.SymLink) = web_link(string(o.path))
+web_link(@nospecialize(o::FSObject)) = nothing
 
 "The object of the sidebar's folder, or nothing when no folder is there"
 directory(e) = get(e.entries, e.folder, nothing)
@@ -263,6 +268,13 @@ entry_name(@nospecialize(o::FSObject)) = basename(rstrip(string(o.path), '/'))
 "The icon that `o` has in the sidebar"
 entry_icon(@nospecialize(o::AbstractDirectory)) = "folder"
 entry_icon(@nospecialize(o::FSObject)) = file_icon(string(o.path))
+entry_icon(o::FS.SymLink) = web_link(o) === nothing ? file_icon(string(o.path)) : "globe"
+
+"A click on a link to a web page shows the page in the window, as a favourite site does. What isn't a page of Markdown or HTML opens in your browser."
+open!(e, o::FS.SymLink; record=true) = begin
+  address = web_link(o)
+  address === nothing ? open!(e, string(o.path); record) : get_page!(e, address; record, else_browser=true)
+end
 
 """
 What follows the name of `o` in its row of the sidebar, like how many emails of
@@ -685,6 +697,8 @@ inputs(e::Editor) = begin
    state_of(e, NamesState).async_key !== nothing) && return nothing
   asked = next_frame(e)
   (asked.hold !== nothing || asked.soon) && return nothing
+  # A page that's asked for from a web server is asked for and shown by `remote_tick!`, which runs only when the window is described
+  state_of(e, PageAsking).asked === nothing || return nothing
   picker = made_picker(e)
   picker isa CodePicker && picker.asked !== nothing && return nothing
   Base.tls_world_age() < Base.get_world_counter() && return nothing

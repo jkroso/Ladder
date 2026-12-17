@@ -112,6 +112,7 @@ shows, like Folder or PNG image. Another system gives the end of the file's name
 """
 facts(path::AbstractString) = begin
   st = stat(path)
+  ispath(st) || (st = lstat(path))   # a link that leads to no file, like a link to a web page, has its own facts
   kept = get(known, path, nothing)
   kept !== nothing && kept[1] == st.mtime && return kept[2]
   folder = isdir(st)

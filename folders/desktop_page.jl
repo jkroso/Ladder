@@ -168,7 +168,7 @@ desktop_names(e, v::DesktopView) = begin
   found = try readdir(v.path) catch; String[] end
   ignored = Folders.ignored()
   shows(n) = n != ".DS_Store" && (e.hidden || !(Desks.facts(joinpath(v.path, n)).hidden || Folders.isignored(joinpath(v.path, n), ignored)))
-  String[n for n in found if shows(n) && ispath(joinpath(v.path, n))]
+  String[n for n in found if shows(n) && (ispath(joinpath(v.path, n)) || web_link(joinpath(v.path, n)) !== nothing)]
 end
 
 "Read the folder of the desktop `v` again, a second after it was last read. An icon whose file left is no longer chosen, and its place is forgotten."
@@ -254,6 +254,9 @@ The picture of the icon of the folder or the file called `name` on the desktop
 icon_face(e, v::DesktopView, name, look, budget) = begin
   path = joinpath(v.path, name)
   side = look.icon
+  # A link to a web page has the tile of its site, as a favourite site has
+  address = web_link(path)
+  address === nothing || return site_tile(e, address, name, side)
   key = desktop_picture(e, path, look, budget)
   key === nothing && return Icon(isdir(path) ? "folder-fill" : "file-earmark-fill", size=px(0.8side), color=RGBA(1, 1, 1, 0.9))   # the Finder's picture isn't made yet, or this isn't a Mac
   shape = image_aspect(key)
@@ -783,13 +786,15 @@ const SITE_TILES = (RGBA(0.89, 0.33, 0.27, 1.0), RGBA(0.95, 0.58, 0.18, 1.0), RG
                     RGBA(0.23, 0.47, 0.85, 1.0), RGBA(0.48, 0.36, 0.8, 1.0), RGBA(0.82, 0.32, 0.56, 1.0), RGBA(0.45, 0.47, 0.5, 1.0))
 
 "The tile of the site called `name`: its icon on white, or the first letter of its name on a colour of its own"
-icon_face(e, v::SitesView, name, look, budget) = begin
-  side = look.icon
-  key = site_picture(e, get(v.sites, name, ""))
+icon_face(e, v::SitesView, name, look, budget) = site_tile(e, get(v.sites, name, ""), name, look.icon)
+
+"The tile of the site of `address`, `side` wide: its icon on white, or the first letter of `name` on a colour of its own"
+site_tile(e, address, name, side) = begin
+  key = site_picture(e, address)
   corner = px(0.22side)
   tile(colour, part) = Box(fixed(px(side)), height(px(side)), radius(corner), Alignment.Center, justify=Alignment.Center, clip=true, background(colour), part)
   if key === nothing
-    colour = SITE_TILES[mod(Int(hash(Sites.host(get(v.sites, name, name))) % 1024), length(SITE_TILES)) + 1]
+    colour = SITE_TILES[mod(Int(hash(Sites.host(isempty(address) ? name : address)) % 1024), length(SITE_TILES)) + 1]
     # A Box of its own keeps the letter as wide as it is, so it's in the tile's middle
     return tile(colour, Box(label(uppercase(string(first(name))), px(0.45side), color=RGBA(1, 1, 1, 1), weight="Semibold")))
   end

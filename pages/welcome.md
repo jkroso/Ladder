@@ -693,6 +693,8 @@ The browser folder has a globe for its icon. Open it, and its page is a desktop 
 
 In a page of your own, a click on a link to an address that ends in `.md` shows that page in Ladder. Any other web address opens in your browser.
 
+A folder of your Mac can hold a link to a site, beside its files. It's a symbolic link whose target is the site's address. To make one, type `ln -s https://julialang.org Julia` in a terminal. The Finder can't open it, but Ladder can. The sidebar lists it with a globe for its icon, and a folder's table calls its kind Web link. On a desktop it has the site's own icon. Click it, and the site shows in the window, as a favourite site does. A link to it in a page does the same. What isn't a page of Markdown or HTML, like a PDF, opens in your browser.
+
 ### A site with a viewer of its own
 
 A site can show in Ladder its own way, as a folder of films shows as posters. Its folder in the browser folder, like `~/web/x.com`, gets a kind, as any folder can: from code on the startup page, or from a `.ladder` page that you put in the folder. The kind then shows each address of the site, wherever the address comes from: a link, a link card, Navigate, or a favourite site. A site with no such kind shows as before. A kind can leave links to your browser. Then a link or a link card opens the site there, and Navigate and a favourite site still show it in Ladder.

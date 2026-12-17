@@ -192,10 +192,12 @@ folder_items!(e, t::FolderTable) = begin
     path = paths[i]
     o = found[i]
     folder = o isa AbstractDirectory
+    # A link to a web page leads to no file, so its size and time are the link's own
+    link = !folder && web_link(path) !== nothing
     # macOS can refuse to say, as it does for the Trash before Ladder has Full Disk Access
-    st = try stat(path) catch; nothing end
+    st = try link ? lstat(path) : stat(path) catch; nothing end
     own = st === nothing ? 0.0 : st.mtime
-    kind = get!(() -> MacFiles.finder_kind(path), t.kindof, path)
+    kind = link ? "Web link" : get!(() -> MacFiles.finder_kind(path), t.kindof, path)
     sz = folder ? get(bytes, path, 0) : st === nothing ? 0 : Int(st.size)
     sized = !folder || haskey(bytes, path)
     when = folder ? max(own, get(deep, path, 0.0)) : own

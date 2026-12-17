@@ -338,7 +338,7 @@ trash(path) = begin
         url = msg(cls("NSURL"), "fileURLWithPath:", nsstring(path))
         ccall((:objc_msgSend, libobjc), Bool, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
               msg(cls("NSFileManager"), "defaultManager"), sel("trashItemAtURL:resultingItemURL:error:"), url, C_NULL, C_NULL)
-      end && !ispath(path)
+      end && !ispath(path) && !islink(path)
     catch
       false
     end
@@ -361,7 +361,8 @@ trash!(e, path) = begin
   bring_all_back!(e, inside=path)   # what an agent works on behind the window goes to the Trash as it is
   gone = paths_inside(e.buffers, path)
   foreach(p -> dirty(e.buffers[p]) && save!(e.buffers[p]), gone)
-  ispath(path) && !trasher[](path) && return
+  # A link to a web page leads to no file, but it goes to the Trash too
+  (ispath(path) || islink(path)) && !trasher[](path) && return
   at = something(findfirst(==(path), e.files), 1)
   ts = tabs(e)
   # The tabs over the one of the file that shows, that stay open

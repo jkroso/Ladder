@@ -213,7 +213,7 @@ follow!(e, url) = begin
   go_lines!(e, url) && return e   # lines of a file, like main.jl#L12-L20
   occursin('#', url) && follow_heading!(e, url) && return e   # a heading of a page, like welcome.md#tables
   to = linked_file(e, url)
-  to !== nothing && ispath(to[1]) && return show_path!(e, to[1])
+  to !== nothing && (ispath(to[1]) || web_link(to[1]) !== nothing) && return show_path!(e, to[1])
   # The address of a page of Markdown on a web server shows in the window: see "a page from a web server"
   reads_here(e, url) && return get_page!(e, url, else_browser=true)
   # A site with a viewer of its own shows in the window too, unless the viewer leaves links to your browser: see "a site with a viewer of its own"
@@ -224,10 +224,13 @@ end
 Show the file or the folder at `path` in the window, as a link to it does.
 The sidebar lists the folder, and it stays as it was: open or closed. Only
 you open it. A folder that the Finder shows as one file, like an app, opens as
-that file does.
+that file does. A link to a web page shows the page, as a favourite site does:
+see `web_link`.
 """
 show_path!(e, path) = begin
   hosted(e) === nothing || return show_path!(top_editor(e), path)   # a link in a part of another page shows in the window
+  address = web_link(path)
+  address === nothing || return get_page!(e, address, else_browser=true)
   isfile(path) && return open!(e, path)
   (isdir(path) && !ispackage(path)) || return open_url(path)
   path = String(rstrip(path, '/'))
