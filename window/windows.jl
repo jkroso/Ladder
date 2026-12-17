@@ -306,7 +306,9 @@ tab_summary(e, @nospecialize(o)) = nothing
 How the sidebar lists the directory `d`: `(list=..., bar=...)`. `list` is a
 node that shows in place of the tree of what `entries` gives, or nothing to
 leave the tree. `bar` is a node for a line over the list, or nothing. `d` is
-nothing when the sidebar's folder isn't there.
+nothing when the sidebar's folder isn't there. A list of things that aren't
+files can also give `name`, what to call them, like "the mailboxes". The
+tooltip of the tab's switch that shows the list then says "Show the mailboxes".
 """
 folder_view(e, @nospecialize(d)) = (list=nothing, bar=nothing)
 

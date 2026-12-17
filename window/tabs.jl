@@ -554,7 +554,13 @@ describe(c::TabFiles) = begin
 end
 
 cursor(::TabFiles) = :hand
-tip(c::TabFiles) = state_of(editor(c), TabsState).files ? "Hide the folder's files" : "Show the folder's files"
+tip(c::TabFiles) = (e = editor(c); string(state_of(e, TabsState).files ? "Hide " : "Show ", listed_name(e)))
+
+"What to call the things that the tab of the file that shows lists: the folder's files, or what the folder's kind calls its own list"
+listed_name(e) = begin
+  d = directory(e)
+  d === nothing ? "the folder's files" : get(fast_folder_view(e, d), :name, "the folder's files")
+end
 onkey(c::TabFiles, ev::KeyPress{Keys.mouse_left}) = (click_starts!(c, ev); handled)
 onkey(c::TabFiles, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> toggle_tab_files!(editor(c)), c, ev)
 
