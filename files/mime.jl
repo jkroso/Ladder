@@ -624,7 +624,7 @@ end
 same(a::Seg, b::Seg) = a.bold == b.bold && a.italic == b.italic && a.strike == b.strike && a.code == b.code
 
 "The Markdown of runs of text that are all in one link, or in none. The text of a heading is bold already."
-styled(segs, heading) = begin
+styled(segs, heading; autolink=false) = begin
   out = IOBuffer()
   i = 1
   while i <= length(segs)
@@ -639,8 +639,9 @@ styled(segs, heading) = begin
     front, back = mark, reverse(mark)
     s.strike && !s.code && ((front, back) = ("~~" * front, back * "~~"))
     # The spaces round the text go outside the marks, or the marks don't read
-    isempty(core) || isempty(front) ? print(out, text) :
-      print(out, startswith(text, ' ') ? " " : "", front, core, back, endswith(text, ' ') ? " " : "")
+    isempty(core) ? print(out, text) :
+      isempty(front) ? print(out, autolink && !s.code ? linkify_md(text) : text) :
+      print(out, startswith(text, ' ') ? " " : "", front, autolink && !s.code ? linkify_md(core) : core, back, endswith(text, ' ') ? " " : "")
     i = j + 1
   end
   String(take!(out))
@@ -655,7 +656,7 @@ render(segs, heading) = begin
     while j < length(segs) && segs[j+1].href == segs[i].href
       j += 1
     end
-    inner = styled(view(segs, i:j), heading)
+    inner = styled(view(segs, i:j), heading, autolink=isempty(segs[i].href))
     label = strip(inner)
     if isempty(segs[i].href)
       print(out, inner)
@@ -1130,7 +1131,327 @@ unflowed(text, delsp) = begin
   out
 end
 
-"The lines of plain text as a page holds them: no spaces at the end of a line, and no more than one empty line in a row"
+# --- bare URLs in email text ------------------------------------------------------
+
+const HAS_URL = r"https?://|www\."i
+const BARE_URL = r"(?:https?://[^\s<>\"`]+|www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:[:/?#][^\s<>\"`]*)?)"i
+const URL_HOST = r"^(?:https?://[A-Za-z0-9\p{L}\[]|www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)"i
+const URL_END = Set(".,;:!?'’”»›…—–")
+const MD_AUTOLINK = r"^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>@]+)>"
+const HTML_ENTITY = r"&(?:[A-Za-z][A-Za-z0-9]*|#\d+|#x[0-9A-Fa-f]+);"
+const HTML_AMP = r"^&(?:amp|#38|#x0*26);$"i
+const HTML_RAW_SKIP = Set(["script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript"])
+const HTML_RAW_CLOSE = Dict(t => Regex("</$(t)(?:[\\s/][^>]*)?>", "i") for t in HTML_RAW_SKIP)
+const HTML_SKIP = Set(["a", "code", "pre", "svg", "math", "template", "option", "button"])
+
+"Trim sentence punctuation and unmatched closing brackets from the end of a bare URL `u`"
+trim_url(u::AbstractString, before::Char='\0') = begin
+  while !isempty(u)
+    c = last(u)
+    if c in URL_END ||
+       (c == ')' && count(==(')'), u) > count(==('('), u)) ||
+       (c == ']' && count(==(']'), u) > count(==('['), u)) ||
+       (c == '}' && count(==('}'), u) > count(==('{'), u)) ||
+       (c in ('*', '~') && before == c)
+      u = chop(u)
+    else
+      break
+    end
+  end
+  u
+end
+
+"Scan plain text `s` for bare web addresses, writing each one through `emit(out, url)`"
+scan_urls!(out::IOBuffer, s::AbstractString, emit::Function; html::Bool=false) = begin
+  occursin(HAS_URL, s) || return (print(out, s); nothing)
+  at = pos = firstindex(s)
+  last_i = lastindex(s)
+  while pos <= last_i
+    m = match(BARE_URL, s, pos)
+    m === nothing && break
+    before = m.offset == 1 ? '\0' : s[prevind(s, m.offset)]
+    www = startswith(lowercase(m.match), "www.")
+    if isletter(before) || isdigit(before) || before == '_' || (www && before in ('.', '/', '@', ':'))
+      pos = nextind(s, m.offset)
+      continue
+    end
+    u = m.match
+    if html && occursin('&', u)
+      for ent in eachmatch(HTML_ENTITY, u)
+        occursin(HTML_AMP, ent.match) && continue
+        u = SubString(u, 1, prevind(u, ent.offset))
+        break
+      end
+    end
+    u = trim_url(u, before)
+    if isempty(u) || !occursin(URL_HOST, u)
+      pos = m.offset + ncodeunits(m.match)
+      continue
+    end
+    m.offset > at && print(out, SubString(s, at, prevind(s, m.offset)))
+    emit(out, u)
+    at = pos = m.offset + ncodeunits(u)
+  end
+  at <= last_i && print(out, SubString(s, at))
+  nothing
+end
+
+"Write a bare URL `u` as a Markdown link"
+md_url(out::IOBuffer, u::AbstractString) =
+  if startswith(lowercase(u), "www.")
+    label = replace(u, r"([\\`*_\[\]~])" => s"\\\1")
+    print(out, '[', label, "](https://", escaped(u), ')')
+  else
+    print(out, '<', u, '>')
+  end
+
+"Byte index after the Markdown link `[...](...)` that starts at `i` in `s`, or 0"
+md_link_end(s::AbstractString, i::Int) = begin
+  last_i = lastindex(s)
+  j = nextind(s, i)
+  depth = 1
+  while j <= last_i
+    c = s[j]
+    if c == '\\'
+      j = nextind(s, j)
+      j <= last_i && (j = nextind(s, j))
+      continue
+    elseif c == '`'
+      k = findnext('`', s, nextind(s, j))
+      k !== nothing && (j = nextind(s, k); continue)
+    elseif c == '['
+      depth += 1
+    elseif c == ']'
+      depth -= 1
+      if depth == 0
+        j = nextind(s, j)
+        (j <= last_i && s[j] == '(') || return 0
+        break
+      end
+    end
+    j = nextind(s, j)
+  end
+  depth == 0 || return 0
+  k = nextind(s, j)
+  while k <= last_i && (s[k] == ' ' || s[k] == '\t'); k = nextind(s, k) end
+  k > last_i && return 0
+  if s[k] == '<'
+    k = nextind(s, k)
+    while k <= last_i && s[k] != '>'
+      s[k] == '<' && return 0
+      k = s[k] == '\\' ? (n = nextind(s, k); n <= last_i ? nextind(s, n) : n) : nextind(s, k)
+    end
+    k > last_i && return 0
+    k = nextind(s, k)
+    while k <= last_i && s[k] != ')'
+      k = s[k] == '\\' ? (n = nextind(s, k); n <= last_i ? nextind(s, n) : n) : nextind(s, k)
+    end
+    return k <= last_i ? nextind(s, k) : 0
+  end
+  parens = 0
+  while k <= last_i
+    c = s[k]
+    if c == '\\'
+      k = nextind(s, k)
+      k <= last_i && (k = nextind(s, k))
+      continue
+    elseif c == '('
+      parens += 1
+    elseif c == ')'
+      parens == 0 && return nextind(s, k)
+      parens -= 1
+    end
+    k = nextind(s, k)
+  end
+  0
+end
+
+"Turn bare web addresses in a line of Markdown into links, leaving inline code and existing links alone"
+linkify_md(s::AbstractString) = begin
+  occursin(HAS_URL, s) || return String(s)
+  out = IOBuffer()
+  last_i = lastindex(s)
+  plain_from = i = firstindex(s)
+  flush_plain(stop) = stop >= plain_from && scan_urls!(out, SubString(s, plain_from, stop), md_url)
+  while i <= last_i
+    c = s[i]
+    if c == '`'
+      ticks = 0
+      j = i
+      while j <= last_i && s[j] == '`'
+        ticks += 1
+        j = nextind(s, j)
+      end
+      close_end = 0
+      k = j
+      while k <= last_i
+        if s[k] == '`'
+          n = 0
+          m = k
+          while m <= last_i && s[m] == '`'
+            n += 1
+            m = nextind(s, m)
+          end
+          n == ticks && (close_end = m; break)
+          k = m
+        else
+          k = nextind(s, k)
+        end
+      end
+      if close_end > 0
+        i > plain_from && flush_plain(prevind(s, i))
+        print(out, SubString(s, i, prevind(s, close_end)))
+        plain_from = i = close_end
+      else
+        i = j
+      end
+    elseif c == '<'
+      m = match(MD_AUTOLINK, SubString(s, i))
+      if m !== nothing
+        i > plain_from && flush_plain(prevind(s, i))
+        print(out, m.match)
+        plain_from = i = i + ncodeunits(m.match)
+      else
+        i = nextind(s, i)
+      end
+    elseif c == '['
+      stop = md_link_end(s, i)
+      if stop > 0
+        i > plain_from && flush_plain(prevind(s, i))
+        print(out, SubString(s, i, prevind(s, stop)))
+        plain_from = i = stop
+      else
+        i = nextind(s, i)
+      end
+    else
+      i = nextind(s, i)
+    end
+  end
+  plain_from <= last_i && flush_plain(last_i)
+  String(take!(out))
+end
+
+"Write a bare URL `u` as an HTML link"
+html_url(out::IOBuffer, u::AbstractString) = begin
+  raw = startswith(lowercase(u), "www.") ? "https://" * u : u
+  href = replace(raw, r"&(?!(?:amp|#38|#x0*26);)"i => "&amp;")
+  print(out, "<a href=\"", href, "\">", u, "</a>")
+end
+
+"Turn bare web addresses in HTML-escaped text into `<a>` links"
+linkify_html_text(s::AbstractString) = begin
+  occursin(HAS_URL, s) || return String(s)
+  out = IOBuffer()
+  scan_urls!(out, s, html_url, html=true)
+  String(take!(out))
+end
+
+"Byte index of the `>` closing the HTML tag that starts at `start`, respecting quoted attributes, or 0"
+tag_end(cu::AbstractVector{UInt8}, start::Int, nb::Int) = begin
+  j = start + 1
+  q = 0x00
+  while j <= nb
+    b = cu[j]
+    if q != 0x00
+      b == q && (q = 0x00)
+    elseif b == UInt8('"') || b == UInt8('\'')
+      q = b
+    elseif b == UInt8('>')
+      return j
+    end
+    j += 1
+  end
+  0
+end
+
+"Turn bare web addresses in HTML text into `<a>` links, leaving tags, existing links, scripts, styles and code alone"
+linkify_html(src::AbstractString) = begin
+  occursin(HAS_URL, src) || return String(src)
+  s = String(src)
+  cu = codeunits(s)
+  nb = length(cu)
+  out = IOBuffer()
+  skipped = String[]
+  i = 1
+  while i <= nb
+    lt = findnext(==(UInt8('<')), cu, i)
+    text_end = lt === nothing ? nb : lt - 1
+    if text_end >= i
+      chunk = SubString(s, i, prevind(s, text_end + 1))
+      isempty(skipped) ? scan_urls!(out, chunk, html_url, html=true) : print(out, chunk)
+    end
+    lt === nothing && break
+    if lt + 3 <= nb && cu[lt+1] == UInt8('!') && cu[lt+2] == UInt8('-') && cu[lt+3] == UInt8('-')
+      if lt + 4 <= nb && cu[lt+4] == UInt8('>')
+        after = lt + 5
+      else
+        stop = lt + 4 <= nb ? findfirst("-->", SubString(s, lt + 4)) : nothing
+        after = stop === nothing ? nb + 1 : lt + 3 + last(stop) + 1
+      end
+      print(out, SubString(s, lt, prevind(s, after)))
+      i = after
+    elseif lt + 8 <= nb && cu[lt+1] == UInt8('!') && cu[lt+2] == UInt8('[') && cu[lt+3] == UInt8('C') && cu[lt+4] == UInt8('D') &&
+           cu[lt+5] == UInt8('A') && cu[lt+6] == UInt8('T') && cu[lt+7] == UInt8('A') && cu[lt+8] == UInt8('[')
+      stop = lt + 9 <= nb ? findfirst("]]>", SubString(s, lt + 9)) : nothing
+      after = stop === nothing ? nb + 1 : lt + 8 + last(stop) + 1
+      print(out, SubString(s, lt, prevind(s, after)))
+      i = after
+    elseif lt < nb && (cu[lt+1] == UInt8('!') || cu[lt+1] == UInt8('?'))
+      gt = findnext(==(UInt8('>')), cu, lt + 2)
+      after = gt === nothing ? nb + 1 : gt + 1
+      print(out, SubString(s, lt, prevind(s, after)))
+      i = after
+    elseif lt + 1 < nb && cu[lt+1] == UInt8('/')
+      gt = findnext(==(UInt8('>')), cu, lt + 2)
+      after = gt === nothing ? nb + 1 : gt + 1
+      k = lt + 2
+      while k < after && (UInt8('A') <= cu[k] <= UInt8('Z') || UInt8('a') <= cu[k] <= UInt8('z') || UInt8('0') <= cu[k] <= UInt8('9') || cu[k] == UInt8('-'))
+        k += 1
+      end
+      if k > lt + 2
+        name = lowercase(String(cu[lt+2:k-1]))
+        idx = findlast(==(name), skipped)
+        idx === nothing || deleteat!(skipped, idx)
+      end
+      print(out, SubString(s, lt, prevind(s, after)))
+      i = after
+    elseif lt < nb && (UInt8('A') <= cu[lt+1] <= UInt8('Z') || UInt8('a') <= cu[lt+1] <= UInt8('z'))
+      gt = tag_end(cu, lt, nb)
+      if gt == 0
+        print(out, SubString(s, lt))
+        break
+      end
+      k = lt + 1
+      while k < gt && (UInt8('A') <= cu[k] <= UInt8('Z') || UInt8('a') <= cu[k] <= UInt8('z') || UInt8('0') <= cu[k] <= UInt8('9') || cu[k] == UInt8('-'))
+        k += 1
+      end
+      name = lowercase(String(cu[lt+1:k-1]))
+      p = gt - 1
+      while p > lt && (cu[p] == SPACE || cu[p] == TAB || cu[p] == CR || cu[p] == LF); p -= 1 end
+      closed = cu[p] == UInt8('/')
+      print(out, SubString(s, lt, gt))
+      i = gt + 1
+      if !closed && name in HTML_RAW_SKIP
+        m = i <= nb ? match(HTML_RAW_CLOSE[name], SubString(s, i)) : nothing
+        if m === nothing
+          i <= nb && print(out, SubString(s, i))
+          break
+        end
+        after = i + m.offset - 1 + ncodeunits(m.match)
+        print(out, SubString(s, i, prevind(s, after)))
+        i = after
+      elseif !closed && name in HTML_SKIP
+        push!(skipped, name)
+      end
+    else
+      print(out, '<')
+      i = lt + 1
+    end
+  end
+  String(take!(out))
+end
+
+"The lines of plain text as a page holds them: no spaces at the end of a line, no more than one empty line in a row, and bare web addresses as links"
 plain(text::AbstractString; flowed=false, delsp=false) = begin
   text = replace(text, "\r\n" => "\n", '\r' => '\n')
   out = String[]
@@ -1143,6 +1464,14 @@ plain(text::AbstractString; flowed=false, delsp=false) = begin
   # A line that opens a block of code with none that closes it would make code of the rest of the page
   fences = findall(l -> occursin(r"^\s*(```|~~~)", l), out)
   isodd(length(fences)) && (out[fences[end]] = "\u200b" * out[fences[end]])
+  in_fence = false
+  for i in eachindex(out)
+    if occursin(r"^\s*(```|~~~)", out[i])
+      in_fence = !in_fence
+    elseif !in_fence
+      out[i] = linkify_md(out[i])
+    end
+  end
   out
 end
 
@@ -1234,8 +1563,8 @@ webpage(p::Part) = begin
     f = get(cids, lowercase(String(chopprefix(lowercase(m), "cid:"))), nothing)
     f === nothing ? String(m) : "data:$(f.type);base64,$(base64encode(f.body))"
   end
-  typed(s) = "<pre style=\"white-space: pre-wrap; font: inherit\">" * replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;") * "</pre>"
-  join((t.type == "text/html" ? replace(text(t), r"(?<=[\"'=(\s])cid:[^\s\"'<>)]+"i => inside) : typed(text(t)) for t in found.texts), "\n")
+  typed(s) = "<pre style=\"white-space: pre-wrap; font: inherit\">" * linkify_html_text(replace(s, '&' => "&amp;", '<' => "&lt;", '>' => "&gt;")) * "</pre>"
+  join((t.type == "text/html" ? linkify_html(replace(text(t), r"(?<=[\"'=(\s])cid:[^\s\"'<>)]+"i => inside)) : typed(text(t)) for t in found.texts), "\n")
 end
 
 # --- an email to send -------------------------------------------------------------

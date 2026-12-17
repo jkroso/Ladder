@@ -401,6 +401,34 @@ end
   @test item() === nothing && any(==("No HTML here."), texts())
   @test K.sent_html(e) === nothing && K.levels(e) == (K.FILE_LEVELS[1], K.EMAIL_TEXT, "the plain text email")
   @test isempty(K.ways(e, 3)) && K.tag_names(e, 3) == ("Plain text",)
+  # Bare URLs in a plain-text email are highlighted in the link colour and clickable
+  bare_plain = email("Plain links", "Compare plans: https://example.com/pricing or www.example.com/credits.", type="text/plain")
+  show(bare_plain)
+  it = only(it for it in e.layout if it.content isa K.Flow && occursin("example.com/pricing", e.buf.lines[it.first]))
+  segs = [seg for vl in it.content.lines for seg in vl.segs]
+  url_segs = filter(s -> !isempty(s.link), segs)
+  @test [s.link for s in url_segs] == ["https://example.com/pricing", "https://www.example.com/credits"]
+  theme = K.THEMES[e.theme]
+  @test all(s -> s.face.color == K.RGBA(theme.accent), url_segs)
+  @test any(s -> isempty(s.link) && s.face.color == K.RGBA(theme.ink), segs)
+  # Hovering a bare URL shows the hand cursor and names its address
+  vl = only(vl for vl in it.content.lines if any(s -> s.link == "https://example.com/pricing", vl.segs))
+  seg = only(s for s in vl.segs if s.link == "https://example.com/pricing")
+  pt = (K.num(e.origin[1] + seg.x + seg.w / 2), K.num(e.origin[2] + it.top + it.content.above + vl.top + vl.high / 2))
+  at(pt)
+  @test K.link_on(e, (px(pt[1]), px(pt[2]))) == "https://example.com/pricing"
+  @test K.cursor(K.node!(K.Document, e, :document)) == :hand
+  # Bare URLs inside an HTML email (not wrapped in <a>) are also highlighted and clickable
+  bare_html = email("HTML bare links", "<p>Visit https://example.com/html-bare or www.example.com/docs.</p>")
+  show(bare_html)
+  empty!(Fake.opened)
+  @test shows() && [l.url for l in laid().links] == ["https://example.com/html-bare", "https://www.example.com/docs"]
+  area = sent().parts[:page]
+  at(link(1))
+  @test K.cursor(area) == :hand && K.sent_link(area).url == "https://example.com/html-bare"
+  click(link(1))
+  click(link(2))
+  @test Fake.opened == ["https://example.com/html-bare", "https://www.example.com/docs"]
   # A page that isn't an email has nothing to do with any of this
   note = joinpath(dir, "note.md")
   write(note, "# A note\n\nSome words.\n")

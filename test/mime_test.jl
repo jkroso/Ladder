@@ -321,6 +321,87 @@ end
   @test M.webpage(m) == "<pre style=\"white-space: pre-wrap; font: inherit\">1 &lt; 2 &amp; 3 &gt; 2\r\n  kept as typed</pre>\n<p>Then <b>HTML</b></p>"
 end
 
+@testset "bare URLs in emails become links" begin
+  # Plain text emails: http(s):// and www. become Markdown links, trimming sentence punctuation while keeping balanced brackets
+  m = M.message(crlf("""
+    Subject: Links
+
+    See https://example.com/pricing.
+    Compare (https://en.wikipedia.org/wiki/Julia_(programming_language)), or visit www.example.com/docs!
+    Tracked: https://track.pstmrk.it/3ts/www.oilpriceapi.com%2Fcredits/BOO6/Yx3KAQ/AQ/b1485fc1-bf2c
+    Bracketed [https://example.com/a] and quoted 'https://example.com/b' and *https://example.com/c*.
+    Already linked: <https://example.com/d> and [docs](https://example.com/e) and `https://example.com/code`.
+    Not URLs: https:// www. www.solo foohttps://example.com a.www.example.com notes.md
+    ```
+    https://example.com/in-fence
+    ```
+    After https://example.com/after
+    """))
+  @test M.page(m)[6:end] == [
+    "See <https://example.com/pricing>.",
+    "Compare (<https://en.wikipedia.org/wiki/Julia_(programming_language)>), or visit [www.example.com/docs](https://www.example.com/docs)!",
+    "Tracked: <https://track.pstmrk.it/3ts/www.oilpriceapi.com%2Fcredits/BOO6/Yx3KAQ/AQ/b1485fc1-bf2c>",
+    "Bracketed [<https://example.com/a>] and quoted '<https://example.com/b>' and *<https://example.com/c>*.",
+    "Already linked: <https://example.com/d> and [docs](https://example.com/e) and `https://example.com/code`.",
+    "Not URLs: https:// www. www.solo foohttps://example.com a.www.example.com notes.md",
+    "```",
+    "https://example.com/in-fence",
+    "```",
+    "After <https://example.com/after>"]
+  # www. links with Markdown punctuation escape the label so underscores aren't read as italic
+  @test M.linkify_md("See www.example.com/_a_(1)") == "See [www.example.com/\\_a\\_(1)](https://www.example.com/_a_%281%29)"
+
+  # HTML converted to Markdown: bare URLs outside <a> and <code> become links
+  @test md("<p>See https://example.com/a and <b>https://example.com/b</b>.</p>" *
+           "<p>Keep <a href=\"https://example.com/c\">https://example.com/c</a> and <code>https://example.com/d</code>.</p>" *
+           "<pre>https://example.com/pre</pre>") == [
+    "See <https://example.com/a> and **<https://example.com/b>**.",
+    "",
+    "Keep [https://example.com/c](https://example.com/c) and `https://example.com/d`.",
+    "",
+    "```",
+    "https://example.com/pre",
+    "```"]
+
+  # HTML rendered as a web page: bare URLs in text become <a> links, respecting existing tags, entities and scripts
+  m = M.message(crlf("""
+    Content-Type: text/html; charset=utf-8
+
+    <p>Visit https://example.com/pricing. Query https://example.com/?a=1&amp;b=2&nbsp;ok &lt;https://example.com/angle&gt; and www.example.com/docs!</p>
+    <p><a href="https://example.com/kept">https://example.com/kept</a> <code>https://example.com/code</code> <img src="https://example.com/i.png" title="see https://example.com/attr"></p>
+    <script>var u = "https://example.com/js";</script><style>/* https://example.com/css */</style><!-- https://example.com/comment -->
+    """))
+  html_out = M.webpage(m)
+  @test occursin("Visit <a href=\"https://example.com/pricing\">https://example.com/pricing</a>.", html_out)
+  @test occursin("Query <a href=\"https://example.com/?a=1&amp;b=2\">https://example.com/?a=1&amp;b=2</a>&nbsp;ok", html_out)
+  @test occursin("&lt;<a href=\"https://example.com/angle\">https://example.com/angle</a>&gt;", html_out)
+  @test occursin("and <a href=\"https://www.example.com/docs\">www.example.com/docs</a>!", html_out)
+  @test occursin("<a href=\"https://example.com/kept\">https://example.com/kept</a>", html_out)
+  @test occursin("<code>https://example.com/code</code>", html_out)
+  @test occursin("<img src=\"https://example.com/i.png\" title=\"see https://example.com/attr\">", html_out)
+  @test occursin("<script>var u = \"https://example.com/js\";</script>", html_out)
+  @test occursin("<style>/* https://example.com/css */</style>", html_out)
+  @test occursin("<!-- https://example.com/comment -->", html_out)
+
+  # Plain text part mixed beside HTML also gets clickable links in webpage()
+  mixed = M.message(crlf("""
+    Content-Type: multipart/mixed; boundary=m
+
+    --m
+    Content-Type: text/plain
+
+    See https://example.com/plain?a=1&b=2.
+    --m
+    Content-Type: text/html
+
+    <p>HTML</p>
+    --m--
+    """))
+  @test M.webpage(mixed) == "<pre style=\"white-space: pre-wrap; font: inherit\">See <a href=\"https://example.com/plain?a=1&amp;b=2\">https://example.com/plain?a=1&amp;b=2</a>.</pre>\n<p>HTML</p>"
+  # Non-ASCII near HTML declarations doesn't fail on UTF-8 boundaries
+  @test M.linkify_html("<!ééééééé>https://example.com/utf8") == "<!ééééééé><a href=\"https://example.com/utf8\">https://example.com/utf8</a>"
+end
+
 @testset "broken emails" begin
   # No empty line between the headers and the text
   m = M.message("Subject: Hi\nFrom: a@example.com\nHello there\nSecond line")
