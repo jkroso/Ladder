@@ -7,7 +7,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window
+@use "github.com/jkroso/MiniFB.jl" Window Keys
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
 
@@ -50,7 +50,7 @@ write(joinpath(desk, "todo.md"), "# To do\n")
 
 const e = K.build_editor(joinpath(links, "notes.md"))
 const w = Window(e, size=(1000px, 800px))
-const (; frames) = drive(w, frames=3, latest=true)
+const (; frames, key, typed) = drive(w, frames=3, latest=true)
 frames()
 docs() = K.web_address(e.buf.path) == "https://example.com/docs/"
 leave!() = (K.open!(e, joinpath(links, "notes.md")); frames())
@@ -105,6 +105,24 @@ end
   @test sort(v.names) == ["Docs", "todo.md"]
   K.desktop_open!(v, "Docs"); frames()
   @test docs()
+end
+
+@testset "⌘O finds it by its name, with the folder's pages, and Return shows the site" begin
+  leave!()
+  @test basename.(K.finder_files(e)) == ["Docs", "notes.md", "Plans"]
+  K.tree_took!(e)   # an earlier test chose in the sidebar with no key, so the next key would be the sidebar's
+  key(Keys.o, Keys.cmd)
+  typed("Docs")
+  link = joinpath(links, "Docs")
+  found = K.finder_shown(e)
+  @test link in found
+  row = e.nodes[(:pick, findfirst(==(link), found), link)]
+  # The icons that the row drew
+  flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
+  @test "globe" in [x.from.from.name for x in flat(K.rect(row)) if hasproperty(x.from, :from) && x.from.from isa K.Icon]
+  e.picked = findfirst(==(link), found)
+  key(Keys.enter)
+  @test e.popup == :none && docs()
 end
 
 @testset "Move to Trash takes it away" begin

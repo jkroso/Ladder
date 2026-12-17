@@ -53,7 +53,7 @@ describe(r::FileRow) = begin
   parts = [Box(omni_label(text, 14, c.ink, weight=hit ? OMNI_MATCH : FINDER_NAME)) for (text, hit) in letter_runs(name, typed)]
   Row(width(grow=grow), height(px(OMNI_ROW_ONE)), padding(14px, 0px), child_gap=10px, name="File",
       background(on ? c.selected : c.drop), border(1px, :solid, ruled ? c.rule : clear)[:top],
-    Box(Icon(isremote(r.path) ? "globe" : tab_icon(e, r.path), size=14px, color=on ? c.ink2 : c.muted)),
+    Box(Icon(isremote(r.path) || web_link(r.path) !== nothing ? "globe" : tab_icon(e, r.path), size=14px, color=on ? c.ink2 : c.muted)),
     Box(width(grow=grow), Alignment.Start, clip_x=true, Row(parts...)),
     (isempty(where) ? () : (Box(omni_label(where, 12, on ? c.ink2 : c.muted)),))...)
 end

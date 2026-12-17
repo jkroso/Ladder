@@ -15,7 +15,7 @@
 @use "./showed_before" input in_tab!
 @use "./recent" exports...
 
-export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SHARE, finder, finder_address, finder_list, finder_path, finder_place,
+export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SHARE, finder, finder_address, finder_files, finder_list, finder_path, finder_place,
        finder_rows, finder_shown, letter_runs, matches, open_picker!, picker_none, picker_open!, project_list, project_place,
        recent_where, row_fit
 
@@ -34,6 +34,8 @@ export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SH
 # row, Return opens it and Esc closes the list. A project opens in the window,
 # as a click on a folder in the top bar's path opens it. `e.popup` is
 # `:finder` or `:projects` while one shows.
+#
+# The folder's links to web pages are listed with its pages, with a globe.
 #
 # The file finder also takes a web address, like example.com/notes.md, and a
 # path of the Mac, like ~/notes.md, /Users/sam/site/index.html or a file://
@@ -117,7 +119,16 @@ project_place(path) = (d = dirname(path); inside_path(d, homedir()) ? "~" * d[nc
 The places that the file finder lists: the places that you opened last, but
 the one that shows, then the pages of the folder that aren't among them
 """
-finder_list(e) = finder_list(e.files, state_of(e, FinderRecent).places, (e.buf.path, web_address(e.buf.path)))
+finder_list(e) = finder_list(finder_files(e), state_of(e, FinderRecent).places, (e.buf.path, web_address(e.buf.path)))
+
+"""
+What the file finder lists of the sidebar's folder: its pages, and its links
+to web pages, in the order of their names. See `web_link`.
+"""
+finder_files(e) = begin
+  links = get(e.nodes, :web_links, String[])::Vector{String}
+  isempty(links) ? e.files : sort!([e.files; links], by=p -> lowercase(basename(p)))
+end
 
 finder_list(files, places, now) = begin
   isempty(places) && return copy(files)
@@ -139,12 +150,16 @@ that you haven't opened says nothing too.
 recent_where(e, place) =
   isremote(place) || !(place in state_of(e, FinderRecent).places) ? "" : project_place(rstrip(place, '/'))
 
-"Open the row for `path`: a page, a folder or a web page, or a project in the window"
+"Open the row for `path`: a page, a folder, a web page or a link to one, or a project in the window"
 picker_open!(e, path) = finder_go!(e) do
   if e.popup == :projects || isdir(path)
     e.popup = :none
     focus(e)
     open_folder!(e, path)
+  elseif web_link(path) !== nothing
+    e.popup = :none
+    focus(e)
+    show_path!(e, path)
   elseif isremote(path)
     e.popup = :none
     focus(e)
@@ -185,7 +200,7 @@ end
 matches(e) = begin
   txt = input(e).text
   projects = e.popup == :projects
-  files = projects ? project_list(e) : e.files
+  files = projects ? project_list(e) : finder_files(e)
   places = projects ? String[] : state_of(e, FinderRecent).places
   now = projects ? ("", "") : (e.buf.path, web_address(e.buf.path))
   hit = get(e.nodes, :finder_matches_cache, nothing)

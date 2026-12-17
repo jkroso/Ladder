@@ -223,6 +223,8 @@ list_files!(e) = begin
     invoke(setindex!, Tuple{Dict{String,FSObject}, Any, String}, e.entries, o, path)
     isfile(o) && ismarkdown(path) && push!(e.files, path)
   end
+  # The file finder lists the links to web pages with the folder's pages: see `finder_files`
+  e.nodes[:web_links] = String[e.listed[i] for i in eachindex(found) if web_link(found[i]) !== nothing]
 end
 
 """
