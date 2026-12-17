@@ -600,7 +600,7 @@ function pdf_save_page!(e)::Bool
       updates = PDFDoc.parse_structured_updates(join(b.lines, '\n'))
       _apply_structured_updates_to_view!(v, updates)
       if PDFViews.save!(v)
-        READ[b.path] = isfile(b.path) ? mtime(b.path) : 0.0
+        b.disk_at = isfile(b.path) ? mtime(b.path) : 0.0
         b.disk = copy(b.lines)
         b.saved = b.version
       end
@@ -710,18 +710,14 @@ function save_unsaved_pdf!(e, item)::Bool
   if ok
     mt = isfile(v.path) ? mtime(v.path) : 0.0
     ap = abspath(v.path)
-    READ[v.path] = mt
-    for b in values(e.buffers)
-      if pdf_text(b) && abspath(b.path) == ap
-        READ[b.path] = mt
+    # Each page of the PDF in this window knows the file as it's saved, so it doesn't read it again
+    for b in (values(e.buffers)..., e.buf)
+      abspath(b.path) == ap || continue
+      b.disk_at = mt
+      if pdf_text(b)
         b.disk = copy(b.lines)
         b.saved = b.version
       end
-    end
-    if pdf_text(e.buf) && abspath(e.buf.path) == ap
-      READ[e.buf.path] = mt
-      e.buf.disk = copy(e.buf.lines)
-      e.buf.saved = e.buf.version
     end
   end
   ok

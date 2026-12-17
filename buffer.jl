@@ -29,7 +29,7 @@
 export look, table_text, editable_text, text_source, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, PageCache, reset_page_cache!, Buffer, readonly, protected, isremote,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
-       READ, refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
+       refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, save!, sealed, sign_edit!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
@@ -205,6 +205,9 @@ Base.@kwdef mutable struct Buffer
   fixed::Bool = false
   about::String = ""                    # what the top bar says of a file that's only shown, like how much of it shows
   disk::Vector{String} = [""]           # the file's text as it was last read or written
+  # The file's time when `disk` was read or written, as the disk tells it. Each page of a file has its own, so when one
+  # window saves the file, another window's page of it finds the file changed, and reads it again: see `refresh!`.
+  disk_at::Float64 = 0.0
   # The text as an agent last knew it: what you last sent it, with every change that was made to the file from outside since
   told::Vector{String} = [""]
   sent::Vector{String} = [""]           # the text as it was when you last sent it to an agent, or when the file was opened
@@ -318,9 +321,14 @@ follows_links(b::Buffer) = b.fixed || in_browser(b.path) || is_reply(b.path)
 
 const stamp = Ref(0)
 
-load(path) = begin
-  length(READ) > 1_024 && empty!(READ)
-  READ[path] = mtime(path)
+"""
+The page of the file at `path`, read from the disk. It notes the file's time
+before it reads the file, so a change that's made while it reads is read again.
+"""
+load(path) = (at = mtime(path); b = read_page(path); b.disk_at = at; b)
+
+"The page of the file at `path`, as `load` reads it"
+read_page(path) = begin
   Eml.isemail(path) && return load_email(path)
   md = ismarkdown(path)
   if !md
@@ -361,8 +369,6 @@ load_email(path) = begin
   b
 end
 
-const READ = Dict{String,Float64}()   # when each open file was last read or written, as the disk tells it
-
 """
 Read the file again if something else changed it on the disk, like an agent
 that's working on the page with you. A document with changes that aren't saved
@@ -381,8 +387,8 @@ refresh!(b::Buffer) = begin
     b.picked_for = (-1, (0, 0), (0, 0), false, false)
   end
   at = s.mtime
-  at == get(READ, b.path, 0.0) && return
-  READ[b.path] = at
+  at == b.disk_at && return
+  b.disk_at = at
   unsaved = false
   if readonly(b)
     # Bytes that you changed and haven't saved stay as you changed them. ⌘S writes only those bytes: see `save_bytes!`.
@@ -406,7 +412,8 @@ refresh!(b::Buffer) = begin
     theirs == b.disk && return
     # An agent knows the changes it made to the file, and none of yours until you send them
     b.told = combine(b.disk, b.told, theirs, keep=:theirs)
-    lines = dirty(b) ? combine(b.disk, b.lines, theirs) : theirs
+    # The page's lines are a copy, so a change that you make to them later never changes `disk` too
+    lines = dirty(b) ? combine(b.disk, b.lines, theirs) : copy(theirs)
     b.disk = theirs
     unsaved = lines != theirs
   end
@@ -867,7 +874,7 @@ save!(b::Buffer) = begin
   refresh!(b)   # a change that something else made to the file a moment ago is kept
   # A file whose lines end as Windows ends them keeps them that way, so a change to one line changes no others
   write(b.path, join(b.lines, crlf(b.path) ? "\r\n" : "\n"))
-  READ[b.path] = mtime(b.path)
+  b.disk_at = mtime(b.path)
   b.disk = copy(b.lines)
   b.saved = b.version
 end
@@ -1109,7 +1116,7 @@ save_bytes!(b::Buffer) = begin
       end
     end
   end
-  READ[b.path] = mtime(b.path)
+  b.disk_at = mtime(b.path)
   b.disk = copy(b.lines)
   b.saved = b.version
 end
@@ -1122,17 +1129,17 @@ const JULIA = ("julia", "jl")   # the names of the language whose code blocks ru
 
 const LIVE = "ui"
 
-"Whether each file that was asked about is text, with when the file was last read then. Only the last few are kept."
+"Whether each file that was asked about is text, with the file's time then. Only the last few are kept."
 const TEXT_READ = Dict{String,Tuple{Float64,Bool}}()
 
 """
 True when the file at `path` is text, so it can show as its text. A file is
-read once to find out, and again after the page reads it again. A zip isn't
-text: what shows for it is the list of its files.
+read once to find out, and again after it changes. A zip isn't text: what
+shows for it is the list of its files.
 """
 text_file(path::AbstractString) = begin
   lowercase(splitext(path)[2]) in ZIPS && return false
-  at = get(READ, path, 0.0)
+  at = mtime(path)
   kept = get(TEXT_READ, path, nothing)
   kept !== nothing && kept[1] == at && return kept[2]
   found = isfile(path) && (try reading(path, tidy=false) !== nothing catch; false end)

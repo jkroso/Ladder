@@ -509,7 +509,7 @@ file_level!(e, view::Symbol) = begin
     if text_source(b)
       b.told = copy(b.lines)
       b.sent = b.told
-      isfile(b.path) && (READ[b.path] = mtime(b.path))
+      isfile(b.path) && (b.disk_at = mtime(b.path))
     end
   end
   # Returning to the visual image editor reloads any changes made in text mode

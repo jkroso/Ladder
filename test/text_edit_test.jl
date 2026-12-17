@@ -272,6 +272,36 @@ end
   write(css, "body {\n\tmargin: 1px;\n}\n")
   K.refresh!(b); frames()
   @test b.lines[2] == "\tmargin: 1px;" && !K.dirty(b)
+  # What you type after that, and don't save, stays when the file changes again
+  K.edit!(b, (3, 0), (3, 1), "};")
+  sleep(1.1)
+  write(css, "body {\n\tmargin: 3px;\n}\n")
+  K.refresh!(b); frames()
+  @test b.lines[2:3] == ["\tmargin: 3px;", "};"] && K.dirty(b)
+  K.save!(b)
+end
+
+@testset "what one window saves shows in another window on the file" begin
+  open!(css)
+  b = e.buf
+  e2 = K.build_editor(css)
+  w2 = Window(e2, size=(1000px, 800px))
+  frames(w2)
+  b2 = e2.buf
+  @test b2 !== b && b2.lines == b.lines
+  # The first window has a change that isn't saved. It keeps it, and gets the other window's change too.
+  K.edit!(b, (1, 0), (1, 4), "html")
+  sleep(1.1)   # so that the file's time changes
+  K.edit!(b2, (2, 0), (2, length(b2.lines[2])), "\tmargin: 2px;")
+  K.save!(b2)
+  frames()
+  @test b.lines[1:2] == ["html {", "\tmargin: 2px;"] && K.dirty(b)
+  # What the first window saves shows in the second, and the second has nothing left to save
+  sleep(1.1)
+  K.save!(b)
+  frames(w2)
+  @test b2.lines == b.lines && !K.dirty(b2)
+  close(w2)
 end
 
 close(w)

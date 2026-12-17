@@ -690,7 +690,7 @@ inputs(e::Editor) = begin
   Base.tls_world_age() < Base.get_world_counter() && return nothing
   if !isempty(b.path)
     s = stat(b.path)
-    (!isfile(s) || s.mtime != get(READ, b.path, 0.0)) && return nothing
+    (!isfile(s) || s.mtime != b.disk_at) && return nothing
   end
   # Keep the caret blink timer paced accurately when describe(e) is skipped
   f = win.focus

@@ -415,7 +415,6 @@ move!(e, old, new; links=true) = begin
     t.path = tab_target(to(tab_path(t)))
   end
   toasts_moved!(to)   # a toast of the page still shows in its tab
-  foreach(p -> READ[to(p)] = pop!(READ, p), paths_inside(READ, old))
   foreach(k -> e.nodes[(k[1], to(k[2]))] = pop!(e.nodes, k), nodes_inside(e, old, kinds=(:read, :outline)))
   for item in items(file_tree(e), hidden=true)
     item.firstchild.path = to(item.firstchild.path)

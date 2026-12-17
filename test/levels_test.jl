@@ -486,12 +486,12 @@ end
 @testset "a file that's read again stays at its level" begin
   K.way!(e, 1, 1); frames()
   write(job, """{"job": "Bathroom"}\n""")
-  K.READ[job] = 0.0   # as if the file's time had changed
+  e.buf.disk_at = 0.0   # as if the file's time had changed
   K.refresh!(e.buf); frames()
   @test e.buf.view == :hex && startswith(e.buf.lines[1], "7b 22 6a 6f 62 22 3a 20  22 42 61 74")
   K.way!(e, 1, 2); frames()
   write(job, """{"job": "Laundry"}\n""")
-  K.READ[job] = 0.0
+  e.buf.disk_at = 0.0
   K.refresh!(e.buf); frames()
   @test e.buf.view == :bits && endswith(e.buf.lines[2], ": \"Lau")
 end
@@ -611,13 +611,13 @@ end
   # A file that's read again while it shows its text goes on showing its text
   K.level!(e, 2); frames()
   write(prices, "Item,Price\nPaint,45\n")
-  K.READ[prices] = 0.0
+  e.buf.disk_at = 0.0
   K.refresh!(e.buf); frames()
   # A CSV file's text is yours to change, so it's the file's text exactly, with the line after its last line break
   @test e.buf.view == :text && e.buf.lines == ["Item,Price", "Paint,45", ""]
   leave()
   write(prices, "Item,Price\nPaint,42.50\nTimber,8\nNails,3.20\n")
-  K.READ[prices] = 0.0
+  e.buf.disk_at = 0.0
   K.refresh!(e.buf); frames()
 end
 
