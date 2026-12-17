@@ -24,6 +24,10 @@
 # A `julia` block still runs only with ⌘Return. When it has run, the steps
 # under it run again.
 #
+# A step that went wrong for want of something from outside Ladder, like the
+# exchange rates when the Mac was offline, runs again when that comes: see
+# `SUMS_AGAIN`.
+#
 # A `result` block runs its code as the window lays it out, but not before the
 # parts over it that give the names its code uses have given them: see
 # `waits_over`. So it waits for a board that a `view` block shows, until the
@@ -39,7 +43,7 @@
 @use "../markdown" Kind
 @use "../blocks/sheet" SHEET Given Result NONE parts ident tally name_values needed assign!
 @use "../blocks/calc_async" async_calc
-@use "../shared" STARTUP_WAKE
+@use "../shared" STARTUP_WAKE SUMS_AGAIN
 @use "../files/webpage_view" script_value
 @use "../base" exports...
 @use "../blocks/live_view" present_inline problems
@@ -94,6 +98,7 @@ end
   sheets::Dict{Int,Int} = Dict{Int,Int}()                        # the place of each sheet, by which sheet it is
   cache::Dict{Any,Any} = Dict{Any,Any}()                         # the sheets' own, which only the worker thread touches
   ours::Set{Symbol} = Set{Symbol}()                              # the names that sheets and blocks gave the module, which only the worker touches
+  again::Int = SUMS_AGAIN[]                                      # what `SUMS_AGAIN` was when the run last looked
 end
 
 # --- whether the page runs this way ------------------------------------------------------------------
@@ -235,6 +240,7 @@ page_tick!(e::Editor) = begin
     return e
   end
   take_back!(e, run)
+  outside_came!(e, run)
   steps = page_steps(e)
   wakes!(e, run, steps)
   gone_names!(e, run, steps)
@@ -323,6 +329,40 @@ index!(run::PageRun) = begin
     s.kind == :sheet && (run.sheets[s.n] = i)
   end
   run
+end
+
+"""
+What a step went wrong for want of, like the exchange rates, may have come from
+outside Ladder: see `SUMS_AGAIN`. The steps run again from the first one that
+went wrong.
+"""
+outside_came!(e, run::PageRun) = begin
+  now = SUMS_AGAIN[]
+  run.again == now && return
+  run.again = now
+  i = first_wrong(e, run)
+  i === nothing && return
+  run.dirty = min(run.dirty, i)
+  # A sheet keeps what it came to, by its rows and what it's given, and those are the same as before.
+  # A batch that runs now keeps the old one, which is all it touches.
+  run.cache = Dict{Any,Any}()
+  nothing
+end
+
+"The place of the first step of the run that went wrong, or nothing"
+first_wrong(e, run::PageRun) = begin
+  path = e.buf.path
+  for (i, s) in enumerate(run.steps)
+    i > run.done && break
+    if s.kind == :sum
+      out = get(e.nodes, (:inline, path, s.code, s.n), nothing)
+      out isa Tuple && out[2] === true && return i
+    elseif s.kind == :sheet
+      got = get(e.nodes, (:sheet_run, path, s.n), nothing)
+      got isa Tuple && any(r -> r isa Result && r.failed, got[2]) && return i
+    end
+  end
+  nothing
 end
 
 """

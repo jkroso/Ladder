@@ -19,7 +19,7 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        hint, head_in_charge, block_in_charge, own_levels, compact_width, chip_wider, open!, trash!, julia_code, go_view!, follow!,
        page_bottom, holds_words, move!, open_palette!, show_code!,
        SyncDict, StagedSyncDict, flush_staged!, in_latest, HookCache, hook_is_default, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
-       STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS, working!,
+       STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS, working!, SUMS_AGAIN,
        EXT_CACHE_PRELOAD, EXT_CACHE_BUILD
 
 "A drag on the part `v` ended: what moved is written down"
@@ -382,6 +382,13 @@ const STARTUP_LOADING = Threads.Atomic{Bool}(false)
 
 "Optional C callback (glfwPostEmptyEvent) to wake the UI event loop when background startup finishes"
 const STARTUP_WAKE = Ref{Ptr{Cvoid}}(C_NULL)
+
+"""
+Ladder adds 1 to this when a sum that went wrong may work now, because what it
+read from outside Ladder has come, like the exchange rates. Each page then runs
+again its steps that went wrong: see `page_tick!`.
+"""
+const SUMS_AGAIN = Threads.Atomic{Int}(0)
 
 "Other work on worker threads that Ladder waits for when it quits, besides the runs of `LAST_RUN`: see `work_ended` in buffer.jl"
 const WORKING = Task[]
