@@ -21,11 +21,13 @@
 # program, and gives the bodies. The design shows as a design in a `view`
 # block does: a drag turns it, and two clicks show all of it. The design that
 # the program made last shows until the new one comes, turned as it was. A
-# program that goes wrong leaves the last design, and the line under it says
-# where and why. A comment like `// aspect: 16:9` sets the design's shape in
-# the page. The button under the design writes it as a SolidCraft design
-# (.sc), to open in the editor, or as a STEP, STL or GLB file: the ending of
-# the name that you give says which.
+# program that goes wrong leaves the last design, and a red toast says which
+# line went wrong and why. A comment like `// aspect: 16:9` sets the design's
+# shape in the page. The block has nothing under the design. Its button
+# beside the top right corner, under the one that makes the design fill the
+# window, writes the design as a SolidCraft design (.sc), to open in the
+# editor, or as a STEP, STL or GLB file: the ending of the name that you give
+# says which.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" SemanticUI Box Column Row Text WrapMode Alignment GrowType width padding px describe with_theme redraw_in! cursor handled
@@ -68,7 +70,6 @@ const SCRIPT_STARTER = String[
   asked::UInt = 0                  # what the run that hasn't come back was asked
   next::Any = nothing              # the design that the run that hasn't come back makes
   answer::Any = nothing            # what SolidCraft said of that run once it has, and the problem in words, or nothing
-  began::Float64 = 0.0             # when that run began
   view::Any = nothing              # the view of the design that the program made last
   fault::String = ""               # what went wrong in the last run, or ""
   line::Int = 0                    # the line of the program that it went wrong at, or 0
@@ -150,10 +151,11 @@ run_program!(v::ScriptBlock, e) = begin
   values = page_numbers(v, e)
   key = hash(v.code, hash(sort!([k => repr(x) for (k, x) in values])))
   key == v.made && return v
-  v.values, v.asked, v.began, v.answer = values, key, time(), nothing
+  v.values, v.asked, v.answer = values, key, nothing
   m = new_run(v, Scripts.with_values(v.code, values), (said, words) -> (v.answer = (said, words)))
   if !isempty(m.problem)
     v.fault, v.line, v.made = m.problem, 0, key
+    tell_fault!(v)
     return v
   end
   v.next = m
@@ -185,11 +187,34 @@ take_run!(v::ScriptBlock) = begin
     v.line, v.fault = Scripts.failure_line(said)
     Models.close!(m)
   end
+  tell_fault!(v)
   redraw_in!(v, 0)
   v
 end
 
+"The key of the toast that says what went wrong in the last run of `v`"
+fault_toast(v::ScriptBlock) = (:solidcraft_program, objectid(v))
+
+"""
+Say in a red toast what went wrong in the last run of `v`, while the block
+shows the design that the program made before it. The toast goes when a run
+works. With no design yet, the block itself says what went wrong.
+"""
+tell_fault!(v::ScriptBlock) = begin
+  if isempty(v.fault) || v.view === nothing
+    untoast!(fault_toast(v))
+  else
+    title = v.line > 0 ? "Line $(v.line) of the design's program went wrong" : "The design's program went wrong"
+    toast!(fault_toast(v), title, sentence(v.fault) * " The block shows the design that the program made before."; from=v)
+  end
+  v
+end
+
+"The words `s` with a full stop at their end, if they have nothing there that ends a sentence"
+sentence(s) = (t = rstrip(s); isempty(t) || last(t) in ".!?…" ? t : t * ".")
+
 block_close!(v::ScriptBlock) = begin
+  untoast!(fault_toast(v))
   v.next === nothing || Models.close!(v.next)
   v.view === nothing || Views.close!(v.view)
   v.saving === nothing || Models.close!(v.saving[2])
@@ -264,30 +289,6 @@ end
 
 # --- what shows --------------------------------------------------------------------------
 
-"A length in millimetres, with two decimals at most"
-mm_words(x) = (r = round(x, digits=2); isinteger(r) ? string(Int(r)) : string(r))
-
-"A volume in mm³ in words: cubic centimetres when it has at least one"
-volume_words(x) = x >= 1000 ? "$(round(x / 1000, sigdigits=4)) cm³" : "$(round(x, sigdigits=4)) mm³"
-
-"What the line under the design says: how many bodies, the sides of the box round them all, and their volume"
-foot_words(v::ScriptBlock) = begin
-  v.view === nothing && return ""
-  m = v.view.model
-  m === nothing && return ""
-  n = length(Models.bodies(m))
-  parts = String[n == 1 ? "1 body" : "$n bodies"]
-  total = get(m.properties, "total", nothing)
-  if total isa AbstractDict
-    size = Models.bbox_size(get(total, "bbox", nothing))
-    size === nothing || push!(parts, join(mm_words.(size), " × ") * " mm")
-    volume = get(total, "volume_mm3", nothing)
-    volume isa Real && volume > 0 && push!(parts, volume_words(volume))
-  end
-  v.next !== nothing && time() - v.began > 0.3 && push!(parts, "Running the program…")
-  join(parts, "  ·  ")
-end
-
 "What went wrong in the last run of `v`, with the line of the program that it went wrong at"
 fault_words(v::ScriptBlock) = v.line > 0 ? "Line $(v.line): $(v.fault)" : v.fault
 
@@ -309,13 +310,14 @@ describe(v::ScriptBlock) = begin
       zoomed_node(e, v.view) || (v.view.height = view_high(v, e))
       fillable(v, (:node, v.view), bare_view(in_page(e, v.view)), wide=:grow)
     end
-    foot = Row(width(grow=grow), Alignment.Center, child_gap=6px,
-               Box(width(grow=grow), words_line(foot_words(v), colours.dim)),
-               block_button!(v, :export, :export, icon="box-arrow-up", tip="Write the design as a SolidCraft design, or a STEP, STL or GLB file"))
-    wrong = isempty(v.fault) ? () : (words_line(fault_words(v), colours.accent),)
-    Column(width(grow=grow), Alignment.Start, name="SolidCraft", model, wrong..., foot)
+    Column(width(grow=grow), Alignment.Start, name="SolidCraft", model)
   end
 end
+
+# The button that writes the design to a file is beside the block's top right
+# corner, under the one that makes the design fill the window
+corner_buttons(v::ScriptBlock) = v.view === nothing ? () :
+  (corner_button!(v, :export, :export, icon="box-arrow-up", tip="Write the design as a SolidCraft design, or a STEP, STL or GLB file"),)
 
 cursor(::ScriptBlock) = :arrow
 own_button(::ScriptBlock) = true

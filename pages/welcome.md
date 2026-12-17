@@ -970,8 +970,8 @@ for (let i = 0; i < plate_holes; i++) {
 The plate is !`plate_long = 120mm` long, with !`plate_holes = 4` holes along it. Drag either number, and the design follows it. The program can use the names of the page's sums and sheets. A length comes to it in millimetres, an angle in degrees, and any other number as it is.
 
 - Each command takes one object, like `solid.box({length: 80, width: 50, height: 6})`. A second object checks the design after that step, like `{expect: {bodies: 1, volume_mm3: 24000}}`. `check(ok, "what")` checks a number of your own.
-- When the program goes wrong, the last design stays. A line under the design says which line of the program went wrong, and why.
-- The button under the design writes it to a file. Give a name that ends in `.sc` for a design that you can open in the editor, or in `.step`, `.stl` or `.glb`.
+- When the program goes wrong, the last design stays. A red toast says which line of the program went wrong, and why. It goes when the program works again.
+- Hold the mouse over the design, and two buttons show beside its top right corner. The first shows the design in the whole window. The second writes it to a file. Give a name that ends in `.sc` for a design that you can open in the editor, or in `.step`, `.stl` or `.glb`.
 - A comment like `// aspect: 16:9` gives the design another shape in the page.
 
 An agent uses programs like this too. In a design's editor, or with a design in a `view` block, the agent makes many steps with one program. In the editor, ⌘Z takes back all of the program at once. This needs SolidCraft 0.67 or later.

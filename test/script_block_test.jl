@@ -133,7 +133,10 @@ else
       @test v.values == Dict("width" => 60.0, "holes" => 3) && isempty(v.fault)
       @test all(isapprox.(sides(), (60.0, 40.0, 5.0), atol=1e-6))
       @test length(Models.bodies(v.view.model)) == 1 && length(Models.timeline(v.view.model)) == 4
-      @test occursin("1 body  ·  60 × 40 × 5 mm", SB.foot_words(v))
+      # Nothing shows under the design. The button that writes it to a file is beside the block's top right corner,
+      # under the one that makes the design fill the window.
+      button = only(K.corner_buttons(v))
+      @test button.action === :export && button.icon == "box-arrow-up"
       # Its lines have the colours of TypeScript, and the Insert menu has it
       highlight = parentmodule(K.register_language!)
       @test highlight.LANGUAGES["solidcraft"] === highlight.LANGUAGES["typescript"]
@@ -165,9 +168,15 @@ else
       change!("diameter: 4});", "diameter: 4});\ncheck(holes > 5, \"more than five holes\");")
       @test until(() -> !isempty(block().fault))
       @test block().line == 3 && block().fault == "Check failed: more than five holes"
-      @test SB.fault_words(block()) == "Line 3: Check failed: more than five holes"
       @test block().view === shown && sides()[1] ≈ 75.0
+      # A red toast in the page's tab says it, and it stays until a run works again
+      told = [it for it in K.toasts_in(e) if it.key == SB.fault_toast(block())]
+      @test length(told) == 1 && told[1].kind === :error && told[1].title == "Line 3 of the design's program went wrong" &&
+            told[1].words == "Check failed: more than five holes. The block shows the design that the program made before."
       shot("solidcraft-block")
+      change!("holes > 5", "holes < 5")
+      @test until(() -> isempty(block().fault))
+      @test !any(it -> it.key == SB.fault_toast(block()), K.TOASTS)
       # The block's program ends with the block
       m = block().view.model
       K.block_close!(block())
