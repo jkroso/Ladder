@@ -65,10 +65,10 @@ a.plain:hover, a:hover > .plain { text-decoration-color: currentColor; color: va
 /* ---------- Type ---------- */
 .wordmark { margin: 0; font: 800 clamp(76px, 9.5vw, 136px)/.84 var(--serif); font-variation-settings: "opsz" 72; letter-spacing: -.04em; color: var(--ink); }
 .tagline { margin: 18px 0 0; font-family: var(--serif); font-size: 20px; line-height: 1.4; font-style: italic; font-variation-settings: "opsz" 18; color: var(--dim); }
-.tagline-y { display: inline-block; vertical-align: baseline; white-space: nowrap; clip-path: inset(-25% 0); width: 0; opacity: 0; transition: width .55s var(--ease), opacity .35s var(--ease); }
-.tagline-y > span { display: inline-block; transform: translateX(-35%); transition: transform .55s var(--ease); }
-.tagline-y.on { opacity: 1; }
-.tagline-y.on > span { transform: translateX(0); }
+.tagline-ie { display: inline-block; vertical-align: baseline; white-space: nowrap; clip-path: inset(-25% 0); width: 0; opacity: 0; transition: width .55s var(--ease), opacity .35s var(--ease); }
+.tagline-ie > span { display: inline-block; transform: translateX(-35%); transition: transform .55s var(--ease); }
+.tagline-ie.on { opacity: 1; }
+.tagline-ie.on > span { transform: translateX(0); }
 .title { margin: 0; font: 800 clamp(60px, 7.4vw, 108px)/.88 var(--serif); font-variation-settings: "opsz" 72; letter-spacing: -.035em; }
 .lead { margin: 0 0 18px; font-size: 18px; line-height: 1.55; max-width: 34ch; text-wrap: balance; }
 .body { margin: 0 0 14px; color: var(--dim); max-width: 62ch; text-wrap: pretty; }

@@ -461,16 +461,16 @@
     });
   }
 
-  /* ---------- The "y" in "one lad[y]" slides out width-wise ---------- */
-  const tagY = q('.tagline-y');
-  if (tagY && !reduce) {
-    const glyph = q('span', tagY);
+  /* ---------- The "ie" in "lad[ie]s" slides out width-wise ---------- */
+  const tagIe = q('.tagline-ie');
+  if (tagIe && !reduce) {
+    const glyph = q('span', tagIe);
     let on = false;
     setInterval(() => {
       on = !on;
       const w = glyph ? glyph.getBoundingClientRect().width : 0;
-      tagY.style.width = on ? w.toFixed(2) + 'px' : '0px';
-      tagY.classList.toggle('on', on);
+      tagIe.style.width = on ? w.toFixed(2) + 'px' : '0px';
+      tagIe.classList.toggle('on', on);
     }, 3000);
   }
 
