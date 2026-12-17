@@ -13,6 +13,7 @@
 #     commands(shown, "fillet")                             # SolidCraft's commands that have that word
 #     command(shown, "solid.fillet")                        # what one command takes
 #     run!(shown, "solid.fillet"; edges=[[30, 22.5, 6]], radius=2)
+#     script!(shown, """solid.box({length: 80, width: 50, height: 6})""")   # a TypeScript program: see cad/script.jl
 #
 # This file holds only what an agent may call. The sandbox takes this module
 # as the agent's own, so each function here runs as it is. Each one does its
@@ -37,6 +38,7 @@
 @use "./view" DesignView
 @use "./design" => Designs
 @use "./engine" => Engines
+@use "./script" => Scripts
 @use "./scene" => Scenes
 @use "github.com/jkroso/JSON.jl" => JSON
 @use "github.com/jkroso/URI.jl/FS" => FS
@@ -285,10 +287,53 @@ const Design = Union{DesignView,Held}
 command(v::Design, id::AbstractString) =
   kept(asked((m, then) -> Engines.call!(then, m.engine, "describe_command", JSON.Object("id" => String(id))), v))
 
-"SolidCraft's own guide to its commands, for agents: how a face, an edge or a region of a sketch is named, and how a design is built. It's long, so give it a name and read parts of it."
-reference(v::Design) = begin
-  said = asked((m, then) -> Engines.call!(then, m.engine, "skill_reference"), v)
+"""
+SolidCraft's own guides for agents. With no file, the guide to its commands:
+how a face, an edge or a region of a sketch is named, and how a design is
+built. "code-mode.md" is the guide to the programs that `script!` runs, and
+"SKILL.md" the way to work. `skill` names another of SolidCraft's guides,
+like "solidcraft-checking". They're long, so give one a name and read parts
+of it.
+"""
+reference(v::Design, file::AbstractString="reference.md"; skill::AbstractString="solidcraft-modeling") = begin
+  args = JSON.Object("skill" => String(skill), "file" => String(file))
+  said = asked((m, then) -> Engines.call!(then, m.engine, "skill_reference", args), v)
   said isa AbstractString ? String(said) : kept(said)
+end
+
+"""
+The TypeScript types of SolidCraft's commands `ids`, like "solid.box", for
+the programs that `script!` runs: each thing that a command takes, with its
+type and notes, and what it gives back. A family, like "solid", is every
+command in it: hundreds of KB.
+"""
+script_types(v::Design, ids::AbstractString...) = begin
+  isempty(ids) && error("Name the commands, like script_types(shown, \"solid.box\", \"sketch.rectangle\").")
+  args = JSON.Object("command" => "engine.script_types", "params" => JSON.Object("commands" => Any[String(id) for id in ids]))
+  said = asked((m, then) -> Engines.call!(then, m.engine, "execute", args), v)
+  said isa AbstractDict ? String(get(said, "declarations", "")) : string(said)
+end
+
+"""
+Run `source`, one TypeScript program, in SolidCraft: its code mode, which
+builds or changes the design with many commands, its own sums, loops and
+checks. Give SolidCraft's answer when the window has the new design: `value`
+(the program's last expression), `output` (what it logged) and `steps`, each
+step's line, command, and what it added, changed and took away. A program
+that goes wrong is an error with SolidCraft's words and the line, and leaves
+nothing. With `dry_run`, SolidCraft measures each step and then takes them
+all back. ⌘Z takes back all of a program at once.
+"""
+script!(v::DesignView, source::AbstractString; dry_run::Bool=false) =
+  kept(asked((m, then) -> Designs.script!(m, source; dry_run, quiet=true, then=then), v))
+
+script!(d::Held, source::AbstractString; dry_run::Bool=false) = begin
+  args = JSON.Object("source" => String(source))
+  dry_run && (args["dry_run"] = true)
+  start(d, then) = Engines.call!(d.engine, "run_script", args) do answer, problem
+    problem === nothing ? then(answer, nothing) : then(nothing, Scripts.failure(Scripts.said(problem)))
+  end
+  kept(asked(start, d))
 end
 
 """
@@ -398,7 +443,7 @@ revert!(d::Held) = (on_main(() -> stop!(d)); nothing)
 
 Offer.title(d::Held) = "the SolidCraft design $(basename(d.path)), which a `view` block of the page shows" * (isfile(d.path) ? "" : ". Its file isn't made yet")
 
-Offer.about(d::Held) = "A SolidCraft design is a 3D model made of steps like sketches and extrudes. The page shows a design's file in a `view` block. The file is a zip archive: never read it or change it, and don't run SolidCraft's programs in a shell. Ladder holds the design for you in SolidCraft's own program, with no window, and the functions below read it and change it, where `d` is the part. What you change is in that program alone until `save!(d)` writes the file: then the page shows the new design. A length or an angle is an expression in text, like \"12 mm\" or \"width / 2\", which can use the design's parameters by name. A point is [x, y, z] in mm. Find a command with `commands(d, \"word\")`, and read what it takes with `command(d, id)` before you run it. After a change, call `picture(d)` and read the PNG file to check the shape. Where the page shows the design, a parameter that has the name of a sum of the page takes the sum's value. The file keeps its own value, and that's the one you read here. To make a new design, write a `view` block in the page's file with a new file's name, like `bracket.sc`: the design is then a part of the page, empty until you build it and save it."
+Offer.about(d::Held) = "A SolidCraft design is a 3D model made of steps like sketches and extrudes. The page shows a design's file in a `view` block. The file is a zip archive: never read it or change it, and don't run SolidCraft's programs in a shell. Ladder holds the design for you in SolidCraft's own program, with no window, and the functions below read it and change it, where `d` is the part. What you change is in that program alone until `save!(d)` writes the file: then the page shows the new design. A length or an angle is an expression in text, like \"12 mm\" or \"width / 2\", which can use the design's parameters by name. A point is [x, y, z] in mm. Find a command with `commands(d, \"word\")`, and read what it takes with `command(d, id)` before you run it. For more than a few steps, write one TypeScript program and run it with `script!(d, source)`, SolidCraft's code mode: read `reference(d, \"code-mode.md\")` first. After a change, call `picture(d)` and read the PNG file to check the shape. Where the page shows the design, a parameter that has the name of a sum of the page takes the sum's value. The file keeps its own value, and that's the one you read here. To make a new design, write a `view` block in the page's file with a new file's name, like `bracket.sc`: the design is then a part of the page, empty until you build it and save it."
 
 Offer.tools(::Held) = Tool[
   Tool(bodies, "bodies(d)", "The names of the design's bodies, as a list."),
@@ -410,17 +455,19 @@ Offer.tools(::Held) = Tool[
   Tool(commands, "commands(d, about=\"\")", "SolidCraft's commands, each as `id: what it does`. With a word, only the commands that have it. There are about a thousand, so give a word."),
   Tool(command, "command(d, id)", "What one command does and each thing that it takes."),
   Tool(run!, "run!(d, id; name=value, …)", "Run a command of SolidCraft on the design, like run!(d, \"solid.fillet\"; edges=[[30, 22.5, 6]], radius=\"2 mm\"), and give its answer. A command that fails is an error with SolidCraft's words. A command that writes a file, like an export, writes only in the design's folder."),
+  Tool(script!, "script!(d, source; dry_run=false)", "Run one TypeScript program in SolidCraft that builds or changes the design: SolidCraft's code mode. Each command is a function that takes one object, like solid.box({length: 80, width: 50, height: 6}), and a second argument like {expect: {bodies: 1, volume_mm3: 24000}} checks the design after that step. The program has its own sums, loops and check(ok, \"what\"). It stops at the first wrong step, and SolidCraft takes back every step of it. Gives SolidCraft's answer: value (the last expression), output (console.log) and steps (each step's line, command and what it changed). With dry_run=true, SolidCraft takes the steps back after it measures them. Each step of a program is one step for undo!(d)."),
+  Tool(script_types, "script_types(d, ids...)", "The TypeScript types of the commands that a program calls, like script_types(d, \"solid.box\", \"sketch.rectangle\"): each thing that a command takes, with its type and notes, and what it gives back."),
   Tool(undo!, "undo!(d)", "Take back the last change."),
   Tool(redo!, "redo!(d)", "Do again the change that was taken back."),
   Tool(picture, "picture(d, view=\"iso\")", "Save a picture of the design as it is now, and give the PNG file's path, for you to read. A view is iso, home, front, back, top, bottom, left or right."),
   Tool(save!, "save!(d)", "Write the design to its file. The page's `view` block then shows it."),
   Tool(clear!, "clear!(d)", "Start the design again from nothing. The file keeps what it has until save!(d)."),
   Tool(revert!, "revert!(d)", "Forget what isn't saved: the design is as its file has it again."),
-  Tool(reference, "reference(d)", "SolidCraft's own long guide to its commands. Give it a name, and read parts of it.")]
+  Tool(reference, "reference(d, file=\"reference.md\")", "SolidCraft's own long guides: reference(d) to its commands, reference(d, \"code-mode.md\") to the programs of script!, reference(d, \"SKILL.md\") to the way to work. Give one a name, and read parts of it.")]
 
 # --- what the editor says of itself ---
 
-Offer.about(v::DesignView) = "The window shows a SolidCraft design, a 3D model made of steps like sketches and extrudes, in Ladder's editor of designs. Its file, $(v.path), is a zip archive: never read it or change it. The editor holds the design, with the user's changes that aren't saved. Read the design and change it with the functions below, through the julia tool. A change shows in the user's window at once, and the user takes it back with ⌘Z. A length or an angle is an expression in text, like \"12 mm\" or \"width / 2\", which can use the design's parameters by name. A point is [x, y, z] in mm. Find a command with `commands(shown, \"word\")`, and read what it takes with `command(shown, id)` before you run it. After a change, call `look()` and read the picture to check what the user sees."
+Offer.about(v::DesignView) = "The window shows a SolidCraft design, a 3D model made of steps like sketches and extrudes, in Ladder's editor of designs. Its file, $(v.path), is a zip archive: never read it or change it. The editor holds the design, with the user's changes that aren't saved. Read the design and change it with the functions below, through the julia tool. A change shows in the user's window at once, and the user takes it back with ⌘Z. A length or an angle is an expression in text, like \"12 mm\" or \"width / 2\", which can use the design's parameters by name. A point is [x, y, z] in mm. Find a command with `commands(shown, \"word\")`, and read what it takes with `command(shown, id)` before you run it. For more than a few steps, write one TypeScript program and run it with `script!(shown, source)`, SolidCraft's code mode: read `reference(shown, \"code-mode.md\")` first. After a change, call `look()` and read the picture to check what the user sees."
 
 Offer.tools(v::DesignView) = Tool[
   Tool(bodies, "bodies(shown)", "The names of the design's bodies, as a list."),
@@ -433,11 +480,13 @@ Offer.tools(v::DesignView) = Tool[
   Tool(commands, "commands(shown, about=\"\")", "SolidCraft's commands, each as `id: what it does`. With a word, only the commands that have it. There are hundreds, so give a word."),
   Tool(command, "command(shown, id)", "What one command does and each thing that it takes."),
   Tool(run!, "run!(shown, id; name=value, …)", "Run a command of SolidCraft in the editor, like run!(shown, \"solid.fillet\"; edges=[[30, 22.5, 6]], radius=\"2 mm\"), and give its answer. A command that fails is an error with SolidCraft's words."),
+  Tool(script!, "script!(shown, source; dry_run=false)", "Run one TypeScript program in SolidCraft that builds or changes the design: SolidCraft's code mode. Each command is a function that takes one object, like solid.box({length: 80, width: 50, height: 6}), and a second argument like {expect: {bodies: 1, volume_mm3: 24000}} checks the design after that step. The program has its own sums, loops and check(ok, \"what\"). It stops at the first wrong step, and SolidCraft takes back every step of it. Gives SolidCraft's answer when the window shows the new design: value (the last expression), output (console.log) and steps (each step's line, command and what it changed). With dry_run=true, SolidCraft takes the steps back after it measures them. ⌘Z takes back all of a program at once."),
+  Tool(script_types, "script_types(shown, ids...)", "The TypeScript types of the commands that a program calls, like script_types(shown, \"solid.box\", \"sketch.rectangle\"): each thing that a command takes, with its type and notes, and what it gives back."),
   Tool(undo!, "undo!(shown)", "Take back the last change."),
   Tool(redo!, "redo!(shown)", "Do again the change that was taken back."),
   Tool(save!, "save!(shown)", "Write the design to its file. Only when the user asks."),
   Tool(see!, "see!(shown, side)", "Turn the design to be seen from \"front\", \"top\", \"right\" or \"home\", for the next look()."),
-  Tool(reference, "reference(shown)", "SolidCraft's own long guide to its commands. Give it a name, and read parts of it.")]
+  Tool(reference, "reference(shown, file=\"reference.md\")", "SolidCraft's own long guides: reference(shown) to its commands, reference(shown, \"code-mode.md\") to the programs of script!, reference(shown, \"SKILL.md\") to the way to work. Give one a name, and read parts of it.")]
 
 "How many of something, in words: 1 body, 3 bodies"
 count_words(n, one, many) = "$n $(n == 1 ? one : many)"

@@ -786,6 +786,20 @@ follow!(v::DesignView) = begin
   m
 end
 
+"""
+Show the design `m` in `v`, which only shows, in place of the one that it
+shows now. The program of that one ends, and the eye stays where it is: a
+`solidcraft` block (cad/script_block.jl) shows each design that its program
+makes this way, so the design doesn't jump as a number is dragged.
+"""
+shown!(v::DesignView, m) = begin
+  old = v.model
+  v.model = m
+  old === nothing || old === m || Designs.close!(old)
+  v.image === nothing || (v.image.of = nothing)
+  v
+end
+
 # A design in a `view` block takes the numbers of its page: each parameter of
 # the design that has the name of a sum on the page gets the sum's value, as
 # `Designs.changes` says. The file is never changed.

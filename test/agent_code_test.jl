@@ -273,6 +273,12 @@ else
       # ⌘Z's step takes it back, and a command that SolidCraft can't do says why
       @test !last(run("undo!(shown)"))
       @test length(Models.timeline(v.model)) == 2
+      # One TypeScript program makes several steps in the window, and one ⌘Z takes all of them back
+      program = "solid.cylinder({diameter: 4, height: 4, base: [30, 0, 0], name: \"A\"});\nsolid.cylinder({diameter: 4, height: 4, base: [40, 0, 0], name: \"B\"});\n2"
+      @test run("r = script!(shown, $(repr(program))); (r[\"value\"], length(r[\"steps\"]), length(steps(shown)))") == ("(2.0, 2, 4)", false)
+      @test length(Models.timeline(v.model)) == 4
+      @test !last(run("undo!(shown)"))
+      @test length(Models.timeline(v.model)) == 2
       said, failed = run("run!(shown, \"solid.fillet\"; edges=[[500, 500, 500]], radius=\"2 mm\")")
       @test failed && !isempty(said)
       # The design itself isn't the code's to change, but with your yes

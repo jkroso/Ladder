@@ -954,6 +954,28 @@ You can't change the design in the picture. The second button beside the block's
 
 Ladder keeps each picture, so a page shows it at once the next time. A new picture takes a second or two, and a design with glass in it takes a few seconds. A body that SolidCraft shows see-through is glass in the picture: the less solid it is, the clearer. This needs SolidCraft.
 
+### A design that a program makes
+
+A `solidcraft` block is a design, and the program that makes it is the level of the block under the design. The program is TypeScript, and each of SolidCraft's commands is a function in it. The page shows the design, which you turn as you turn a design in a `view` block. To see and change the program, put the caret in the block, or click Program on the ladder beside it. Click Design on the ladder to see the design again.
+
+```solidcraft
+const T = 6, d = 5;
+solid.box({length: plate_long, width: 50, height: T, name: "Plate"});
+for (let i = 0; i < plate_holes; i++) {
+  const x = plate_long * (i + 1) / (plate_holes + 1);
+  solid.hole({position: [x, 25, T], diameter: d, name: `Hole${i + 1}`});
+}
+```
+
+The plate is !`plate_long = 120mm` long, with !`plate_holes = 4` holes along it. Drag either number, and the design follows it. The program can use the names of the page's sums and sheets. A length comes to it in millimetres, an angle in degrees, and any other number as it is.
+
+- Each command takes one object, like `solid.box({length: 80, width: 50, height: 6})`. A second object checks the design after that step, like `{expect: {bodies: 1, volume_mm3: 24000}}`. `check(ok, "what")` checks a number of your own.
+- When the program goes wrong, the last design stays. A line under the design says which line of the program went wrong, and why.
+- The button under the design writes it to a file. Give a name that ends in `.sc` for a design that you can open in the editor, or in `.step`, `.stl` or `.glb`.
+- A comment like `// aspect: 16:9` gives the design another shape in the page.
+
+An agent uses programs like this too. In a design's editor, or with a design in a `view` block, the agent makes many steps with one program. In the editor, ⌘Z takes back all of the program at once. This needs SolidCraft 0.67 or later.
+
 ### STEP and IGES files
 
 CAD programs send each other solid shapes in STEP and IGES files. Their names end in `.step`, `.stp`, `.igs` or `.iges`. Ladder shows one as a 3D model that you can turn, as it does an STL file. Open [bracket.step](bracket.step) to see one. SolidCraft reads the file, so this needs SolidCraft on your Mac too.

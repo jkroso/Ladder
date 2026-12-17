@@ -26,6 +26,7 @@
 # it. Until it's undone, everything else that's asked for waits.
 
 @use "./engine" => Engines
+@use "./script" => Scripts
 @use "github.com/jkroso/JSON.jl" => JSON
 @use "./scene" Shape read_glb Vec3
 @use "./scene" => Scenes
@@ -625,6 +626,36 @@ together!(m::Model, before) = begin
   now = undos(m)
   now - before > 1 && (m.joined[now] = now - before)
   m
+end
+
+"""
+Run `source`, a TypeScript program of SolidCraft's code mode (see
+cad/script.jl), on the design, then ask for the design again. Each command of
+the program is a step that the program can take back, and ⌘Z takes them all
+back together. A program that goes wrong leaves nothing: SolidCraft takes its
+steps back. `dry_run` measures each step, and then takes them all back.
+`then(answer, problem)` gets SolidCraft's answer, and the problem in words
+when the program went wrong: the answer is then what SolidCraft said of the
+run, with its line. A problem also stays in `m.said` unless `quiet`.
+"""
+script!(m::Model, source::AbstractString; dry_run=false, then=nothing, quiet=false) = free(m) do
+  e = m.engine
+  e === nothing && return
+  m.said = ""
+  empty!(m.rejoined)
+  filter!(p -> p.first <= undos(m), m.joined)
+  before = undos(m)
+  args = JSON.Object("source" => String(source))
+  dry_run && (args["dry_run"] = true)
+  Engines.call!(e, "run_script", args) do answer, problem
+    said = problem === nothing ? answer : Scripts.said(problem)
+    words = problem === nothing ? nothing : Scripts.failure(said)
+    words === nothing || quiet || (m.said = words)
+    m.version += 1
+    # A program that went wrong, and a trial, leave the design as it was
+    problem === nothing && !dry_run && refresh!(m; then=() -> together!(m, before))
+    then === nothing || then(said, words)
+  end
 end
 
 "Run a command that changes nothing, and give `then` its answer"

@@ -146,6 +146,42 @@ else
     end
   end
 
+  @testset "An agent builds the design of a view block with one TypeScript program, and reads SolidCraft's guides" begin
+    r = Repls.Repl("Test", dir; shown=() -> K.agent_shown(e), ask=(_, _) -> false)
+    run(code) = Repls.run_code(r, code)
+    try
+      @test !last(run("d = parts(shown)[1]; clear!(d); nothing"))
+      program = """
+        const L = 80, W = 50, T = 6;
+        solid.box({length: L, width: W, height: T, name: "Plate"}, {expect: {bodies: 1, volume_mm3: L * W * T}});
+        for (let i = 0; i < 3; i++) solid.hole({position: [20 + 20 * i, 25, T], diameter: 4, name: `Hole\${i + 1}`});
+        console.log("holes", inspect.holes({}).holes.length);
+        inspect.measure({}).total.volume_mm3
+        """
+      said, failed = run("r = script!(d, $(repr(program))); (round(Int, r[\"value\"]), r[\"output\"], length(r[\"steps\"]))")
+      @test !failed && said == "($(round(Int, 80 * 50 * 6 - 3 * π * 2^2 * 6)), \"holes 3\", 4)"
+      @test run("[s[\"name\"] for s in steps(d)]") == ("4-element Vector{String}:\n \"Plate\"\n \"Hole1\"\n \"Hole2\"\n \"Hole3\"", false)
+      # A program that goes wrong says where, and leaves nothing of itself
+      said, failed = run("script!(d, \"solid.box({length: 5, width: 5, height: 5});\\nsolid.box({length: 5, width: 5, height: 5}, {expect: {bodies: 7}});\")")
+      @test failed && occursin("line 2", said) && occursin("bodies: measured", said) && occursin("the design is as it was", said)
+      @test run("length(steps(d))") == ("4", false)
+      # A trial measures, and takes its steps back
+      said, failed = run("r = script!(d, \"solid.cylinder({diameter: 5, height: 5, base: [100, 0, 0]}); 1\"; dry_run=true); (r[\"value\"], length(steps(d)))")
+      @test (said, failed) == ("(1.0, 4)", false)
+      # The types of a command, and SolidCraft's guide to programs
+      said, failed = run("t = script_types(d, \"solid.box\"); (occursin(\"box(\", t), length(t) < 100_000)")
+      @test (said, failed) == ("(true, true)", false)
+      said, failed = run("occursin(\"run_script\", reference(d, \"code-mode.md\"))")
+      @test (said, failed) == ("true", false)
+      said, failed = run("length(reference(d)) > 1000")
+      @test (said, failed) == ("true", false)
+      @test occursin("script!(d, source; dry_run=false)", Offer.guide(K.agent_shown(e)))
+    finally
+      DesignTools.stop!(part())
+      Repls.close!(r)
+    end
+  end
+
   @testset "The program of a design that isn't used ends, unless it holds changes that aren't saved" begin
     r = Repls.Repl("Test", dir; shown=() -> K.agent_shown(e), ask=(_, _) -> false)
     d = part()
