@@ -74,7 +74,7 @@ Open the design at `path`. With no SolidCraft on this Mac, the model says so
 in `problem`. `changes` gives parameters other values before the bodies are
 asked for, as `vary!` does. The file keeps its own.
 """
-open_design(path::AbstractString; changes=Dict{String,String}()) = begin
+open_design(path::AbstractString; changes=Dict{String,String}(), sandbox::Union{Nothing,AbstractString}=nothing) = begin
   m = Model(String(path))
   m.read = mtime(path)
   m.origin_hidden = origin_hidden(path)
@@ -82,9 +82,9 @@ open_design(path::AbstractString; changes=Dict{String,String}()) = begin
     m.problem = "SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to open a design."
     return m
   end
-  m.room = mktempdir()
+  m.room = sandbox === nothing ? mktempdir() : mktempdir(sandbox)
   try
-    m.engine = Engines.start(path, rooms=[m.room])
+    m.engine = Engines.start(path; rooms=[m.room], sandbox)
   catch err
     m.problem = sprint(showerror, err)
     return m

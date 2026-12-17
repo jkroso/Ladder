@@ -113,8 +113,13 @@ page_numbers(v::ScriptBlock, e) = begin
   out
 end
 
+"A single scratch folder that holds every `solidcraft` block's room, so all blocks share one sandboxed warm server"
+const SCRIPTS_ROOT = Ref("")
+scripts_root() = (isempty(SCRIPTS_ROOT[]) || !isdir(SCRIPTS_ROOT[])) ? (SCRIPTS_ROOT[] = mktempdir()) : SCRIPTS_ROOT[]
+__init__() = (SCRIPTS_ROOT[] = ""; nothing)
+
 "The folder of the block's own, where SolidCraft's program may write. It goes when the block closes."
-room!(v::ScriptBlock) = (isempty(v.room) || !isdir(v.room)) ? (v.room = mktempdir()) : v.room
+room!(v::ScriptBlock) = (isempty(v.room) || !isdir(v.room)) ? (v.room = mktempdir(scripts_root())) : v.room
 
 """
 A new design in SolidCraft's program, which runs `code`, and `answer(said,
@@ -122,7 +127,7 @@ words)` gets what SolidCraft said of it, and the problem in words when it
 went wrong. The program writes only in the block's own folder.
 """
 new_run(v::ScriptBlock, code, answer) = begin
-  m = Models.open_design(joinpath(room!(v), "design.sc"))
+  m = Models.open_design(joinpath(room!(v), "design.sc"); sandbox=scripts_root())
   isempty(m.problem) && Models.script!(m, code; quiet=true, then=answer)
   m
 end
