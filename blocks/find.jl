@@ -20,7 +20,7 @@
 #
 # - `code blocks`: the blocks of code that Ladder shows as code
 # - `sheets`, `spreadsheets`, `live blocks`, `diagrams`, `takeoffs`,
-#   `schedules`, `charts`, `boards`, `calendars`, `day sliders`, `columns`, `sketches`, `signatures`, `contacts`, `maps`, `views`, `OpenSCAD models`, `shop drawings`, `find lists`, `filters`, `save blocks`, `forms`, `load blocks`, `email lists`,
+#   `schedules`, `charts`, `boards`, `calendars`, `day sliders`, `columns`, `sketches`, `signatures`, `contacts`, `maps`, `views`, `shop drawings`, `find lists`, `filters`, `save blocks`, `forms`, `load blocks`, `email lists`,
 #   `time logs`, `questions`, `changes`: the blocks that Ladder shows as that component
 #
 # A block is listed by the heading that it's under. A block of code, and a
@@ -82,7 +82,6 @@ const WHATS = (todo=what_is("to-do items", "to-dos", "todos", "todo", "to-do", "
                gallery=what_is("galleries", "gallery", one="gallery", langs=("gallery",)),
                map=what_is("maps", "map", one="map", langs=("map",)),
                view=what_is("views", "view", "view blocks", one="view block", langs=("view", "web")),
-               openscad=what_is("OpenSCAD models", "OpenSCAD model", "openscad", "scad", one="OpenSCAD model", langs=("scad", "openscad")),
                shopdrawing=what_is("shop drawings", "shop drawing", "shopdrawings", "shopdrawing", one="shop drawing", langs=("shopdrawing",)),
                render=what_is("renders", "render", "rendered pictures", one="render", langs=("render",)),
                typst=what_is("Typst pages", "Typst page", "typst", "typst blocks", one="block of Typst pages", many="blocks of Typst pages", langs=("typst",)),

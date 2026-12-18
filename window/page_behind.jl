@@ -42,7 +42,6 @@
 @use "../files/remote_page" web_buffer
 @use "../code/run_code" PAGE_WINDOWS RUNNING_WINDOW
 @use "../cad/design_view" leave_design!
-@use "../openscad/scad_view" leave_scad!
 @use "../page/page_extras" FreshLines
 @use "../agent/repl" => Repls
 @use "../agent/session" AgentSession ActiveDrawing on_page look_waits close_looks!
@@ -322,7 +321,6 @@ its memory.
 end_left!(e, path) = begin
   close_html_node!(pop!(e.nodes, (:html, path), nothing))
   leave_design!(e, path)
-  leave_scad!(e, path)
   leave_pdf!(e, path)
   leave_video!(e, path)
   leave_image!(e, path)

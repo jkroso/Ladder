@@ -982,28 +982,6 @@ CAD programs send each other solid shapes in STEP and IGES files. Their names en
 
 The first time, the page says how long SolidCraft has taken. A small part takes a few seconds, and a big assembly can take two minutes. Ladder keeps the model, so the file shows at once after that, until it changes. The sizes under the model are in metres. Press ⌘E to see the file's text.
 
-## OpenSCAD models
-
-OpenSCAD makes a 3D model from code. A code block in the language `scad` holds such code, and shows the model that it makes. A `view` block shows a `.scad` file in the same way. Ladder runs OpenSCAD to make the model, so this needs OpenSCAD on your Mac. Install it from openscad.org, or with `brew install --cask openscad@snapshot`.
-
-```scad
-/* [Box] */
-box_width = 40; // [20:1:120]
-box_depth = 30; // [20:1:120]
-box_height = 20; // [5:1:60]
-wall = 2; // [1:0.5:5]
-
-difference() {
-  cube([box_width, box_depth, box_height]);
-  translate([wall, wall, wall])
-    cube([box_width - 2 * wall, box_depth - 2 * wall, box_height]);
-}
-```
-
-The lines at the top, with a range in a comment, are the model's parameters, as OpenSCAD's Customizer reads them. A parameter takes the value of the sum on your page that has its name. This box is !`box_width = 60mm` wide: drag that number, and the model follows it. A length goes to OpenSCAD in millimetres, and a number with no unit goes as it is. In the code, `${box_width}` is the value of a sum too.
-
-To print the model, run the command Export the OpenSCAD model as STL, or as 3MF.
-
 ## Video projects
 
 A video project is a folder of clips and music, with a file called `project.cut` that says how they make the video. The folder's `.ladder` file gives it the kind Video. A `view` block shows the video in your page, and the folder itself opens in a video editor.

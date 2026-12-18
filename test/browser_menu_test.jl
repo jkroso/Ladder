@@ -7,7 +7,6 @@
 @use "../main.jl" => K
 
 const dir = realpath(mktempdir())
-write(joinpath(dir, "cube.scad"), "cube(10);\n")
 write(joinpath(dir, "page.md"), "# T\n\n```web\n<p><a href=\"https://example.com/plan\">The plan of the house</a></p>\n```\n\nThe end.\n\n```mermaid\ngraph LR\nA --> B\n```\n")
 const e = K.build_editor(joinpath(dir, "page.md"))
 const w = Window(e, size=(1100px, 900px))

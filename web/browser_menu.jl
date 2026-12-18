@@ -3,7 +3,6 @@
 @use "github.com/jkroso/UI.jl" window_of open_url clipboard!
 @use "../base" exports...
 @use "../window/fill_view" exports... ZoomView zoom_out! zoom_by! fit_now! view_middle ZOOM_STEP
-@use "../openscad/view" => Scads
 @use "./browser" => Browsers
 @use "./browser" Browser
 
@@ -34,20 +33,5 @@ menu_items(v::ZoomView) = begin
   v.what === nothing || v.what[1] == :node ||
     push!(out, "-", MenuItem("Zoom In", () -> zoom_by!(v, ZOOM_STEP, view_middle(v)...), icon="zoom-in"),
                MenuItem("Zoom Out", () -> zoom_by!(v, 1 / ZOOM_STEP, view_middle(v)...), icon="zoom-out"), MenuItem("Fit", () -> fit_now!(v), icon="fit"))
-  out
-end
-
-# A design written in OpenSCAD
-menu_items(v::Scads.ScadView) = begin
-  side(name, to) = MenuItem(name, () -> Scads.set_camera!(v, to))
-  out = Any[MenuItem("Show All of It", () -> Scads.fit_camera!(v), icon="fit", keys=v.readonly ? "" : "F"),
-            MenuItem("View", icon="eye", items=[side("Isometric", :iso), "-", side("Front", :front), side("Back", :back), side("Left", :left), side("Right", :right),
-                                                side("Top", :top), side("Bottom", :bottom), "-",
-                                                MenuItem("Orthographic", () -> Scads.toggle_ortho!(v), ticked=v.ortho)])]
-  stem = isempty(v.path) ? "model" : splitext(basename(v.path))[1]
-  push!(out, MenuItem("Export", icon="export", items=[MenuItem(String(name), () -> begin
-    to = Scads.choose_export_path(v, ext, "$stem.$ext")
-    to === nothing || isempty(to) || Scads.export_scad!(v, to)
-  end) for (ext, name) in Scads.EXPORT_ITEMS]))
   out
 end

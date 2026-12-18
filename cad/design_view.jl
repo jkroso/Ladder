@@ -32,7 +32,6 @@
 @use "./view" => Designs
 @use "../video/view" => Videos
 @use "../image/view" => Images
-@use "../openscad/view" => Scads
 @use "github.com/jkroso/UI.jl/Interface/draw" tab!
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use Colors: @colorant_str, RGBA
@@ -648,7 +647,7 @@ that aren't saved: this asks about them, and the window closes when the
 answer is Save or Don't Save.
 """
 closes!(e, w) = begin
-  waiting = Any[unsaved_designs(e); unsaved_videos(e); unsaved_images(e); unsaved_pdfs(e); unsaved_scads(e)]
+  waiting = Any[unsaved_designs(e); unsaved_videos(e); unsaved_images(e); unsaved_pdfs(e)]
   (isempty(waiting) || state_of(e, CloseAnyway).on) && return true
   ask = CloseAsk(of=e, window=w)
   wide = 380px
@@ -699,14 +698,6 @@ save_and_close!(a::CloseAsk) = begin
       a.problem = "$(basename(item.path)) wasn't saved: $(trouble(err))"
     end
   end
-  for v in unsaved_scads(a.of)
-    try
-      Scads.save!(v)
-      Scads.edited(v) && (a.problem = "$(basename(v.path)) wasn't saved")
-    catch err
-      a.problem = "$(basename(v.path)) wasn't saved: $(trouble(err))"
-    end
-  end
   a.saving = unsaved_designs(a.of)
   for v in a.saving
     Designs.Designs.save!(v.model; then=problem -> begin
@@ -725,8 +716,7 @@ describe(a::CloseAsk) = begin
   wv = unsaved_videos(a.of)
   wi = unsaved_images(a.of)
   wp = unsaved_pdfs(a.of)
-  ws = unsaved_scads(a.of)
-  waiting = Any[wd; wv; wi; wp; ws]
+  waiting = Any[wd; wv; wi; wp]
   # A design that the window doesn't show now gets SolidCraft's answers here
   if !isempty(a.saving)
     foreach(v -> v.model === nothing || Designs.Designs.tick!(v.model), a.saving)

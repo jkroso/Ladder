@@ -1,16 +1,15 @@
 # Recursive HTML serializer for UI.jl components, 3D meshes (WebGL2 orbit viewer),
 # and custom SemanticUI / file-defined blocks.
 
-@use "github.com/jkroso/UI.jl" Checkbox Toggle RadioGroup Dropdown Slider ColorPicker TextInput KeyCombo Tooltip ListTree ItemGroup Inspector STLViewer AudioPlayer VideoPlayer AudioRecorder Mermaid Column Row Box Stack Scroll Text Icon Image Shadow SemanticUI GeometricUI describe load! px
+@use "github.com/jkroso/UI.jl" Checkbox Toggle RadioGroup Dropdown Slider ColorPicker TextInput KeyCombo Tooltip ListTree ItemGroup Inspector STLViewer AudioPlayer VideoPlayer AudioRecorder Mermaid Column Row Box Stack Scroll Text Icon Image Shadow SemanticUI GeometricUI describe load! px read_model
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use Base64: base64encode
 @use Colors: RGBA, RGB, Colorant
 @use "./html" escape
 @use "./html_runtime" wrap_live need! RawHtml
 @use "./cad/scene" => CadScene
-@use "./openscad/mesh" => ScadMeshes
 
-export ui_html, mesh_html_from_shapes, mesh_html_from_scad, mesh_html_from_file, pack_mesh_payload
+export ui_html, mesh_html_from_shapes, mesh_html_from_file, pack_mesh_payload
 
 const MAX_WEBGL_TRIS = 80_000
 
@@ -112,26 +111,29 @@ mesh_html_from_shapes(shapes, colours=Dict(); title::AbstractString="", fallback
   pack_mesh_payload(pos, norm, has_col ? col : nothing; title, tris=total, fallback_png, unit)
 end
 
-"Pack `ScadMeshes.ScadMesh` list (`.stl`, `.3mf`, OpenSCAD 3D) into a WebGL2 orbit viewer"
-mesh_html_from_scad(meshes; title::AbstractString="", fallback_png=nothing, unit::AbstractString=" mm") = begin
-  total = sum(m -> length(m.triangles), meshes; init=0)
+"""
+Pack the model `m`, which UI.jl's `read_model` read from an `.stl` or a `.3mf`
+file, into a WebGL2 orbit viewer. UI.jl fits a model in a ball of radius 1, so
+this scales it back to the size that its file gives, for the sizes under it.
+"""
+mesh_html_from_model(m; title::AbstractString="", fallback_png=nothing, unit::AbstractString=" mm") = begin
+  total = length(m.normals)
   total == 0 && return nothing
+  lo = reduce((a, b) -> min.(a, b), m.corners)
+  hi = reduce((a, b) -> max.(a, b), m.corners)
+  span = maximum(hi .- lo)
+  grow = span > 0 ? Float32(maximum(m.size) / span) : 1f0
   stride = max(1, cld(total, MAX_WEBGL_TRIS))
-  pos = Float32[]; norm = Float32[]; col = Float32[]
-  for m in meshes
-    r, g, b = m.color[1], m.color[2], m.color[3]
-    for ti in 1:stride:length(m.triangles)
-      t = m.triangles[ti]
-      n = ScadMeshes.triangle_normal(m, ti)
-      for k in 1:3
-        p = m.points[t[k]]
-        push!(pos, Float32(p[1]), Float32(p[2]), Float32(p[3]))
-        push!(norm, Float32(n[1]), Float32(n[2]), Float32(n[3]))
-        push!(col, r, g, b)
-      end
+  pos = Float32[]; norm = Float32[]
+  for ti in 1:stride:total
+    n = m.normals[ti]
+    for k in 1:3
+      p = m.corners[3(ti - 1) + k]
+      push!(pos, p[1] * grow, p[2] * grow, p[3] * grow)
+      push!(norm, n[1], n[2], n[3])
     end
   end
-  pack_mesh_payload(pos, norm, col; title, tris=total, fallback_png, unit)
+  pack_mesh_payload(pos, norm; title, tris=total, fallback_png, unit)
 end
 
 "Read a `.stl`, `.3mf`, or `.glb` file and export it as an interactive WebGL2 orbit viewer"
@@ -140,8 +142,8 @@ mesh_html_from_file(path::AbstractString; title::AbstractString=basename(path), 
   ext = lowercase(splitext(path)[2])
   try
     if ext in (".stl", ".3mf")
-      meshes = ScadMeshes.read_mesh(path)
-      return mesh_html_from_scad(meshes; title, fallback_png)
+      m = read_model(path)
+      return m isa AbstractString ? nothing : mesh_html_from_model(m; title, fallback_png)
     elseif ext == ".glb"
       shapes, colours = CadScene.read_glb(read(path))
       return mesh_html_from_shapes(shapes, colours; title, fallback_png)

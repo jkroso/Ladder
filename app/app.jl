@@ -60,7 +60,6 @@ include("extensions.jl")
 @use "../image/view" => ImageViewMod
 @use "../files/database" => DatabaseMod
 @use "../files/database_view" => DatabaseViewMod
-@use "../openscad/engine" => OpenscadEngineMod
 @use "../page/page_extras" => PageExtrasMod
 @use "../html" => HtmlMod
 @use "../cad/render" => CadRenderMod
@@ -1451,7 +1450,7 @@ warm_up_features() = begin
         write(cf, src)
         open!(e, cf); frame(w)
       end
-      # HTML file + level toggle, minimal valid ZIP archive, and OpenSCAD file
+      # HTML file + level toggle, and minimal valid ZIP archive
       html_file = joinpath(dir, "page.html")
       write(html_file, "<!DOCTYPE html><html><body><h1>Hi</h1><p>Warm</p><script>document.title='OK'</script></body></html>")
       open!(e, html_file); frame(w); frame(w)
@@ -1463,9 +1462,6 @@ warm_up_features() = begin
         0x50,0x4b,0x05,0x06,0x00,0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x33,0x00,0x00,0x00,0x23,0x00,0x00,0x00,0x00,0x00,
       ])
       open!(e, zip_file); frame(w); frame(w)
-      scad_file = joinpath(dir, "cube.scad")
-      write(scad_file, "cube([10, 10, 10]);\n")
-      open!(e, scad_file); frame(w); frame(w)
       # Bundled welcome assets: JSON, SQLite DB, 3D solids, D2, image editor (.art), video/audio players & video editor (.cut)
       for rel in ("orders.json", "shop.db", "knot.stl", "satellite.glb", "bracket.step",
                   "usage examples/product-launch/architecture.d2",
@@ -1732,7 +1728,6 @@ warm_up_features() = begin
     finally
       close(w)
       Engines.stop_all!()
-      OpenscadEngineMod.stop_all!()
       LadderMod.Folders.forget_times!()
     end
   finally
@@ -1797,8 +1792,6 @@ scrub_for_image!() = begin
   scrub_names!(ImageViewMod, (:_FINALIZED_IMAGE_VIEWS, :_PANEL_ANIMS, :_LAYERS_COLLAPSED_W))
   scrub_names!(DatabaseMod, (:SEEN, :SHAPES))
   scrub_names!(DatabaseViewMod, (:ER_CODES, :DB_UNDO, :DB_REDO))
-  OpenscadEngineMod.stop_all!()
-  scrub_names!(OpenscadEngineMod, (:JOBS, :KNOWN_DEPS, :FAILED, :STAMP_CACHE, :MANIFOLD_CACHE))
   scrub_names!(TakeoffViewMod, (:plan_lines,))
   scrub_names!(ResultBlockMod, (:PAGE_RUNS, :RESULT_MODULES))
   scrub_names!(CanvasViewMod, (:card_wraps, :page_glances))

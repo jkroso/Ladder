@@ -99,8 +99,8 @@ const MIXED = ["# Plans",
   @test allunique(names) && all(k -> F.query(["what: " * F.WHATS[k].names[1]]).what == k, keys(F.WHATS))
   @test F.title(:todo) == "To-do items" && F.title(:blockquote) == "Quotes" && F.what("Images") == :picture
   # A name with capitals of its own is found in any capitals
-  @test F.title(:openscad) == "OpenSCAD models" && F.what("openscad models") == F.what("OpenSCAD Models") == :openscad
-  @test F.block_kind("scad") == F.block_kind("openscad") == :openscad && F.block_kind("shopdrawing") == :shopdrawing
+  @test F.title(:typst) == "Typst pages" && F.what("typst pages") == F.what("Typst Pages") == :typst
+  @test F.block_kind("shopdrawing") == :shopdrawing
   @test F.title(:shopdrawing) == "Shop drawings" && F.what("shop drawings") == :shopdrawing
 end
 
