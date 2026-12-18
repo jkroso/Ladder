@@ -26,7 +26,7 @@ Column(Alignment.Start, child_gap=8px, switch("Wi-Fi", true), switch("Bluetooth"
 ```ui
 names = ["Sepia", "Paper", "Night"]
 RadioGroup(labels=names, selected=findfirst(==(page_theme()), names),
-           onchange=group -> page_theme!(names[group.selected]))
+           onchange=group -> page_theme!(group.labels[group.selected]))
 ```
 
 These choices set the colours of the page. `page_theme()` gives the name of the colours in use, and `page_theme!("Night")` changes them.
@@ -36,7 +36,7 @@ Click the box to open its menu. The font you pick becomes the font of the page's
 ```ui
 fonts = ["Charter", "Helvetica Neue", "Menlo", "Lucida Grande"]
 Box(width(240px), Dropdown(options=fonts, families=fonts, selected=something(findfirst(==(page_font()), fonts), 1),
-                           onchange=dropdown -> page_font!(fonts[dropdown.selected])))
+                           onchange=dropdown -> page_font!(dropdown.options[dropdown.selected])))
 ```
 
 ## Numbers and colours

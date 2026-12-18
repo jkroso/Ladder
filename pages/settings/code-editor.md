@@ -42,7 +42,7 @@ This is for all code, in a file or in a code block on a page. Tab moves a line i
 ```ui
 fonts = code_fonts()
 Box(width(300px), Dropdown(options=fonts, families=code_family.(fonts), selected=something(findfirst(==(code_font()), fonts), 1),
-                           onchange=dropdown -> code_font!(fonts[dropdown.selected])))
+                           onchange=dropdown -> code_font!(dropdown.options[dropdown.selected])))
 ```
 
 This is for all code, in a file or in a code block on a page. The list has each font on this Mac whose letters are all one width.
@@ -53,7 +53,7 @@ This is for all code, in a file or in a code block on a page. The list has each 
 weights = code_weights()
 length(weights) < 2 ? Text("$(code_font()) has one weight for code: $(code_weight()).", size=page_text_size() * 1px) :
   Box(width(300px), Dropdown(options=weights, selected=something(findfirst(==(code_weight()), weights), 1),
-                             onchange=dropdown -> code_weight!(weights[dropdown.selected])))
+                             onchange=dropdown -> code_weight!(dropdown.options[dropdown.selected])))
 ```
 
 This is for all code too. The list has the weights that the code font has, up to Semibold, by the names that the font gives them. Code starts in Light, so that it reads lighter than the page's text.

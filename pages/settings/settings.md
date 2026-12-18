@@ -28,14 +28,14 @@ These pages show what a page can do:
 ```ui
 names = ["Sepia", "Paper", "Night"]
 RadioGroup(labels=names, selected=findfirst(==(page_theme()), names),
-           onchange=group -> page_theme!(names[group.selected]))
+           onchange=group -> page_theme!(group.labels[group.selected]))
 ```
 
 ## Font
 
 ```ui
 fonts = unique([page_font(), "Charter", "Helvetica Neue", "Georgia", "Palatino", "Lucida Grande", "Menlo"])
-Box(width(240px), Dropdown(options=fonts, families=fonts, selected=1, onchange=dropdown -> page_font!(fonts[dropdown.selected])))
+Box(width(240px), Dropdown(options=fonts, families=fonts, selected=1, onchange=dropdown -> page_font!(dropdown.options[dropdown.selected])))
 ```
 
 ## Font weight
@@ -44,7 +44,7 @@ Box(width(240px), Dropdown(options=fonts, families=fonts, selected=1, onchange=d
 weights = page_weights()
 length(weights) < 2 ? Text("$(page_font()) has one weight for text: $(page_weight()).", size=page_text_size() * 1px) :
   Box(width(240px), Dropdown(options=weights, selected=something(findfirst(==(page_weight()), weights), 1),
-                             onchange=dropdown -> page_weight!(weights[dropdown.selected])))
+                             onchange=dropdown -> page_weight!(dropdown.options[dropdown.selected])))
 ```
 
 The list has the weights that the font has, up to Semibold, by the names that the font gives them. Bold text and headings are heavier than the rest. Most of the fonts above have one weight for text. Helvetica Neue has five, from UltraLight to Medium.
@@ -76,7 +76,7 @@ say(text) = Text(text, size=page_text_size() * 1px)
 names = bar_hidings()
 Row(Alignment.Center, child_gap=12px, say("Hide the top bar"),
     Box(width(200px), Dropdown(options=names, selected=something(findfirst(==(page_bar_hides()), names), length(names)),
-                               onchange=dropdown -> page_bar_hides!(names[dropdown.selected]))))
+                               onchange=dropdown -> page_bar_hides!(dropdown.options[dropdown.selected]))))
 ```
 
 These are the choices that a Mac gives for its menu bar. With Always, the top bar hides in every window. With In full screen only, it hides while a window fills the screen, after you click the green button at the top left of the window.
@@ -106,7 +106,7 @@ say(text) = Text(text, size=page_text_size() * 1px)
 names = block_starts()
 Row(Alignment.Center, child_gap=12px, say("Start boards and designs"),
     Box(width(200px), Dropdown(options=names, selected=something(findfirst(==(page_blocks_start()), names), 1),
-                               onchange=dropdown -> page_blocks_start!(names[dropdown.selected]))))
+                               onchange=dropdown -> page_blocks_start!(dropdown.options[dropdown.selected]))))
 ```
 
 A board, a SolidCraft design or a shop drawing takes many seconds to start. So Ladder keeps a picture of each one, with the values that it gives the page. When you open the page again, it shows the picture and those values at once.
@@ -118,7 +118,7 @@ With When I use them, the block starts when you click it, or when a number, a fi
 ```ui
 names = agent_names()
 Box(width(240px), Dropdown(options=names, selected=something(findfirst(==(page_agent()), names), 1),
-                           onchange=dropdown -> page_agent!(names[dropdown.selected])))
+                           onchange=dropdown -> page_agent!(dropdown.options[dropdown.selected])))
 ```
 
 This is the agent that Ladder starts when you ask for a change to a part of the window, or ask about it. Its command must be on this Mac: `claude` for Claude, `agy` for Antigravity, `codex` for Codex and `grok` for Grok.
@@ -231,7 +231,7 @@ say(text) = Text(text, size=page_text_size() * 1px)
 names = extension_check_choices()
 Row(Alignment.Center, child_gap=12px, say("Look for new code"),
     Box(width(220px), Dropdown(options=names, selected=something(findfirst(==(extension_checks()), names), 2),
-                               onchange=dropdown -> extension_checks!(names[dropdown.selected]))))
+                               onchange=dropdown -> extension_checks!(dropdown.options[dropdown.selected]))))
 ```
 
 ```ui

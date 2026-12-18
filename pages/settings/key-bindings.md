@@ -9,7 +9,7 @@ The other settings are on the [Settings](settings.md) page.
 ```ui
 bundles = key_bundles()
 RadioGroup(labels=bundles, selected=something(findfirst(==(key_bundle()), bundles), 1),
-           onchange=group -> key_bundle!(bundles[group.selected]))
+           onchange=group -> key_bundle!(group.labels[group.selected]))
 ```
 
 A bundle gives every command its keys. Ladder has the keys that this app started with. The others have the keys of another editor, for the commands that Ladder has too.
