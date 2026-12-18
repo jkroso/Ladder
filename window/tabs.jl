@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip paint_key paint_key_pure paint_bounds
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip paint_key paint_key_pure paint_bounds
 @use Colors: RGB, RGBA
 @use Skia
 @use "../agent/session" PAINTING_PICTURE close! agent_state
@@ -513,6 +513,7 @@ end
   close::Any = nothing   # its ×, made the first time the mouse is over the tab
   files::Any = nothing   # the name of its folder that opens the folder's files, made the first time it's the tab of the file that shows: see `TabFiles`
   room::Any = nothing    # how wide its name's line was, the last time its name was fitted to it: see `name_room`
+  moves::Bool = false    # it's the tab of the file that shows, and its line says where the file is: see `place_moves`
   fit_key::Tuple{String,String,px} = ("", "", -1px)
   fit_name::String = ""
 end
@@ -524,10 +525,10 @@ end
 
 """
 The name of the folder under the file's name in the tab of the file that
-shows. A click on it opens the folder's files inside the tab, and another
-click closes them, as a click anywhere on the tab's row does. So the mouse
-over it changes nothing in how it looks. It's darker while they're open, and
-its tooltip says what a click does.
+shows. A click on it opens the folder's files inside the tab, as a click
+anywhere on the tab's row does. So the mouse over it changes nothing in how it
+looks. Its tooltip says what a click does. As the files open, it moves down and
+becomes the path over them: see `place_moves`. A click on the row closes them.
 """
 @def mutable struct TabFiles <: SemanticUI
   words::String = ""   # the folder's name, as `tab_place` gives it, or what the folder's kind says: see `tab_line`
@@ -549,13 +550,10 @@ toggle_tab_files!(e) = begin
   e
 end
 
-inputs(c::TabFiles) = (c.words, state_of(editor(c), TabsState).files, colours.dim, colours.faint)
+inputs(c::TabFiles) = (c.words, colours.faint)
 
-describe(c::TabFiles) = begin
-  open = state_of(editor(c), TabsState).files
-  # Room over and under its words, so it's easy to click: a Text is only as tall as its capitals
-  Box(padding(0px, TAB_LINE_PAD), name="Folder files", label(c.words, 12px, color=open ? colours.dim : colours.faint))
-end
+# Room over and under its words, so it's easy to click: a Text is only as tall as its capitals
+describe(c::TabFiles) = Box(padding(0px, TAB_LINE_PAD), name="Folder files", label(c.words, 12px, color=colours.faint))
 
 cursor(::TabFiles) = :hand
 tip(c::TabFiles) = (e = editor(c); string(state_of(e, TabsState).files ? "Hide " : "Show ", listed_name(e)))
@@ -633,10 +631,60 @@ tab_item(e, item, active) = begin
   # The card is a part of the page, as the tab is: the cutout under it gives it the page's colour, and the line at the
   # sidebar's edge goes round it. Its edge is where the tab's was, so the tab has no more room round it as the card
   # opens. The folder's files have a little room at their sides and under them.
+  files = tab_files(e)
+  gone = place_moves(e, item.firstchild)
+  moving = 0 < gone < 1 ? moving_place(e, item, gone) : ()
+  # The path over the files shows only once the copy that moves into its place has got there
+  0 < gone < 1 && (files[1].opacity = 0.0)
   body = Column(width(grow=grow), Alignment.Start, name="Tab files",
-                row, slid_files(e, Column(width(grow=grow), Alignment.Start, padding(0px, TAB_CARD_EDGE, TAB_CARD_EDGE, TAB_CARD_EDGE), tab_files(e)...)))
+                row, slid_files(e, Column(width(grow=grow), Alignment.Start, padding(0px, TAB_CARD_EDGE, TAB_CARD_EDGE, TAB_CARD_EDGE), files...)))
   body.from = node!(TabCard, e, :tab_card)
-  Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), body)
+  Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), isempty(moving) ? body : Stack(width(grow=grow), Alignment.Start, body, moving...))
+end
+
+"""
+How far the line under the name of the tab `l` has moved down into the path
+over the folder's files, from 0 to 1. The line says where the file is, and so
+does the path over the folder's files, so while they're open under the tab, the
+tab doesn't say it twice: as they open, the line moves down and becomes the
+path, and the name moves down to the middle of the tab. As they shut, the path
+moves back up and becomes the line. A line that says what the kind of a folder
+says, like how many emails an inbox holds, doesn't say where the file is, so it
+stays.
+"""
+place_moves(e, l::TabLabel) = l.moves && l.path == e.buf.path ? files_open(e) : 0.0
+
+"""
+The line under the tab's name and the path over the folder's files, part of the
+way from one to the other: a copy of each, in the same place, over the tab's
+card, so the boxes that the line and the path are in don't cut them off as they
+move. The line fades out as the path fades in. Each starts where the last frame
+laid it out, and its words go to where the other's are. Before a frame has laid
+out the path, the line has nowhere to go, and while the line isn't there, the
+path has nowhere to come from: each one stays where it is then.
+"""
+moving_place(e, item, gone) = begin
+  l = item.firstchild
+  row, card = rect(item), rect(node!(TabCard, e, :tab_card))
+  words = row === nothing ? nothing : find_drawn(row, "Folder files")
+  words === nothing && row !== nothing && (words = find_drawn(row, "Tab place"))
+  path = card === nothing ? nothing : find_drawn(card, "Folder")
+  first_name = path === nothing || isempty(path.children) ? nothing : path.children[1]
+  # Where the words of each are, from the top left corner of the tab. Each is in a box with room round it.
+  inside(r) = isempty(r.children) ? r : r.children[1]
+  from = words === nothing ? nothing : (w = inside(words); (w.left - row.left, w.top - row.top))
+  to = first_name === nothing ? nothing : (w = inside(first_name); (w.left - card.left, w.top - card.top))
+  from === nothing && to === nothing && return ()
+  from === nothing && (from = to)
+  at = to === nothing ? from : from .+ (to .- from) .* gone
+  line = Box(offset_x=at[1], offset_y=at[2], opacity=1 - gone, label(l.files.words, 12px, color=colours.faint))
+  to === nothing && return (line,)
+  # The path's row is where the words of its first name are at `at`
+  room = panel_w(e) - 2TAB_LIST_X
+  trail = Row(height(26px), padding(8px, 0px), Alignment.Center, opacity=gone,
+              offset_x=path.left - card.left + at[1] - to[1], offset_y=path.top - card.top + at[2] - to[2],
+              folder_trail(e, room - 16px; acts=false)...)
+  (line, trail)
 end
 
 "How far the tab's list of the folder's files is open, from 0 to 1. It slides open and shut in as long as the sidebar takes to slide."
@@ -1213,6 +1261,7 @@ inputs(l::TabLabel) = begin
   room = peek_name_room(l)
   h = hash((path, shows, tab_icon(e, path), folder !== nothing, folder === nothing ? "" : folder, tab_keys(e, path)))
   h = hash((room === nothing ? -1px : room, said !== nothing, said === nothing ? "" : string(said), marks_key, tally, awaited, changed, e.theme), h)
+  h = hash(shows ? files_open(e) : 0.0, h)
   hash((colours.ink, colours.dim, colours.faint, colours.accent, colours.string, colours.number), h)
 end
 
@@ -1262,7 +1311,16 @@ describe(l::TabLabel) = begin
   isempty(tally) || with_children!(name_row, tab_tally(tally))
   words_col = Column(width(grow=grow), height(grow=grow), Alignment.Start, justify=Alignment.Center, child_gap=6px, clip_x=true, name="Tab words",
                      name_row)
-  with_children!(words_col, tab_line(e, l.path, shows ? l.files : nothing; obj=o, marks=emarks))
+  line_words, place = isempty(l.path) ? ("", false) : tab_words(e, l.path; obj=o)
+  l.moves = shows && place
+  gone = place_moves(e, l)
+  branch = isempty(l.path) || !isempty(web_address(l.path)) ? nothing : tab_branch_of(emarks)
+  # With no branch after it, the line goes, and the name moves down to the middle of the tab, where a name with no
+  # line is. The line is as tall as its words' capitals and the room over and under them.
+  if branch === nothing && 0 < gone < 1
+    name_row.offset_y = (6px + skia_cap_height(Text("", size=12px, family=SANS)) + 2TAB_LINE_PAD) / 2 * gone
+  end
+  with_children!(words_col, tab_line(e, l.path, line_words, shows ? l.files : nothing; branch, gone))
   row = Row(width(grow=grow), height(grow=grow), padding(0px, 10px, 0px, 8px), child_gap=6px, clip=true, name="Tab",
     Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),
     # The line under the name loses its end, and not git's letter or the dots after it, when it's too long for the sidebar
@@ -1280,37 +1338,53 @@ describe(l::TabLabel) = begin
 end
 
 """
-What the line under the name of the tab of `path` says: the folder that its
-file is in, or the site of a page from a web server. A kind of folder can say
-something else there, like how many emails an inbox holds: see `tab_summary`.
-The tab of a repository's top folder has the repository's branch after it, so a
-long branch loses its end and doesn't push the tab's name out: see `tab_branch`.
-The counts of a file's changed lines are on the name's line: see `tab_tally`.
-In the tab of the file that shows, `folder` is the name of the folder that
-opens the folder's files: see `TabFiles`. A new tab has no line, so its name
-is in the middle.
+What the line under the name of the tab of `path` says, `words`: the folder
+that its file is in, or the site of a page from a web server. A kind of folder
+can say something else there, like how many emails an inbox holds: see
+`tab_words`. The tab of a repository's top folder has the repository's
+`branch` after it, so a long branch loses its end and doesn't push the tab's
+name out: see `tab_branch`. The counts of a file's changed lines are on the
+name's line: see `tab_tally`. In the tab of the file that shows, `folder` is
+the name of the folder that opens the folder's files: see `TabFiles`. `gone`
+says how far the words have moved down into the path over those files: see
+`place_moves`. While they move, a copy of them moves and these don't show, and
+once they're there, the line is only the branch. A new tab has no line, so its
+name is in the middle.
 """
 const TAB_LINE_PAD = 4px   # over and under the folder's name under a tab's name
 
-tab_line(e, path, folder=nothing; @nospecialize(obj=missing), @nospecialize(marks=missing)) = begin
+tab_line(e, path, words, folder=nothing; branch=nothing, gone=0.0) = begin
   isempty(path) && return ()
-  at = web_address(path)
-  words = isempty(at) ? something(obj === missing ? tab_said(e, path) : (obj isa FSObject ? fast_tab_summary(e, obj) : nothing), tab_place(path)) : Remote.trail(at)[1][1]
   # The words have the same room in every tab, so the name over them is in the same place
-  place = folder === nothing ? Box(padding(0px, TAB_LINE_PAD), label(words, 12px, color=colours.faint)) : (folder.words = words; folder)
-  branch = nothing
-  if isempty(at)
-    if marks === missing
-      branch = tab_branch(e, path)
-    else
-      for m in marks
-        m isa GitBranch && (branch = m; break)
-      end
-    end
+  place = folder === nothing ? Box(padding(0px, TAB_LINE_PAD), name="Tab place", label(words, 12px, color=colours.faint)) : (folder.words = words; folder)
+  b = branch === nothing ? nothing :
+    Row(Alignment.Center, child_gap=3px, Icon("git", size=10px, color=colours.faint), Box(label(branch.name, 12px, color=colours.faint)))
+  gone >= 1 && return b === nothing ? () : (Row(Alignment.Center, name="Tab branch", b),)
+  gone > 0 && (place = Box(opacity=0.0, place))
+  b === nothing && return (place,)
+  # The branch moves left into the room that the words leave, so it's where it stays once they've gone
+  gone > 0 && (b.offset_x = -(measure(Face(SANS, "", 12px, colours.faint, false), words) + 6px) * gone)
+  (Row(Alignment.Center, child_gap=6px, name="Tab branch", place, b),)
+end
+
+"""
+What the line under the name of the tab of `path` says, and true when that's
+where the file is: the folder that it's in, or the site of a page from a web
+server. It's false for what the kind of a folder says: see `tab_summary`.
+"""
+tab_words(e, path; @nospecialize(obj=missing)) = begin
+  at = web_address(path)
+  isempty(at) || return (Remote.trail(at)[1][1], true)
+  said = obj === missing ? tab_said(e, path) : (obj isa FSObject ? fast_tab_summary(e, obj) : nothing)
+  said === nothing ? (tab_place(path), true) : (said, false)
+end
+
+"The repository's branch in the marks of a tab's file or folder, or nothing: see `tab_branch`"
+tab_branch_of(marks) = begin
+  for m in marks
+    m isa GitBranch && return m
   end
-  branch === nothing && return (place,)
-  (Row(Alignment.Center, child_gap=6px, name="Tab branch", place,
-       Row(Alignment.Center, child_gap=3px, Icon("git", size=10px, color=colours.faint), Box(label(branch.name, 12px, color=colours.faint)))),)
+  nothing
 end
 
 """
@@ -1321,11 +1395,7 @@ it under the name: see `tab_line`.
 tab_branch(e, path) = begin
   (isempty(path) || isremote(path)) && return nothing
   o = tab_object(e, path)
-  o isa FSObject || return nothing
-  for m in entry_marks(e, o)
-    m isa GitBranch && return m
-  end
-  nothing
+  o isa FSObject ? tab_branch_of(entry_marks(e, o)) : nothing
 end
 
 "What the kind of the folder or the file at `path` says under the name of its tab, or nothing: see `tab_summary`"

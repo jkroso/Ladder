@@ -53,6 +53,12 @@ folder_name() = only(item.firstchild.files for item in K.tab_tree(e).children if
 name_at() = (r = rect(folder_name()); (r.left + 10px, r.top + r.height / 2))
 "The row of the tab of `name`"
 tab(name) = rect(only(item for item in K.tab_tree(e).children if basename(item.firstchild.path) == name))
+"A place in the middle of the row of the tab of the file that shows"
+row_at() = (r = tab(basename(e.buf.path)); (r.left + r.width / 2, r.top + r.height / 2))
+"The name in the row of the tab of the file that shows, as the last frame drew it"
+shown_name() = only(r for r in flat(tab(basename(e.buf.path))) if hasproperty(r.from, :name) && r.from.name == "Tab name")
+"The middle of the tab's row, under the room over its words and over the room under them, where a name with no line under it is"
+words_middle(row) = K.num(row.top + K.TAB_OVER + (row.height - K.TAB_OVER - K.TAB_UNDER) / 2)
 
 @testset "the tab of the file that shows holds the folder's files, closed at first" begin
   sidebar!()
@@ -80,6 +86,9 @@ tab(name) = rect(only(item for item in K.tab_tree(e).children if basename(item.f
   @test K.num(row.top) >= K.num(card.top) && K.num(row.top + row.height) <= K.num(path.top) < K.num(list.top)
   @test K.num(list.top + list.height) <= K.num(card.top + card.height) && K.num(list.left) >= K.num(card.left)
   @test K.tip(mark) == "Hide the folder's files"
+  # The path over the files says where the file is, so the tab doesn't say it too, and its name is in the middle
+  name = named("Tab name")
+  @test rect(mark) === nothing && abs(K.num(name.top + name.height / 2) - words_middle(row)) <= 1
   # A click on the folder at the end of the path closes them too, and the page stays
   last = only(n for n in values(e.nodes) if n isa K.TrailName && n.last && rect(n) !== nothing)
   @test last.path == dir
@@ -124,23 +133,49 @@ tabbed() = basename.(K.tab_paths(e))
   @test basename(e.buf.path) == "c.md"
 end
 
-@testset "the folder's name closes the files again, and ⌘⇧\\ opens them with the keyboard in the list" begin
+@testset "a click on the tab closes the files again, and ⌘⇧\\ opens them with the keyboard in the list" begin
+  # While they're open, the path over them names the folder, and the tab doesn't
+  @test rect(folder_name()) === nothing
+  click(row_at()); slid()
+  @test !K.state_of(e, K.TabsState).files && !listing()
   # The mouse over the folder's name is over its own tab, though the name was in another tab before
   at(name_at()); frames()
   item(name) = only(i for i in K.tab_tree(e).children if basename(i.firstchild.path) == name)
   @test K.Tree.hovered(item("c.md")) && !K.Tree.hovered(item("b.md"))
-  click(name_at()); slid()
-  @test !K.state_of(e, K.TabsState).files && !listing()
   key(Keys.backslash, Keys.cmd, Keys.shft); slid()
   @test K.state_of(e, K.TabsState).files && listing() && w.focus === K.file_tree(e)
   # ↓ moves down the list, and keeps the row in sight
   key(Keys.down)
   @test K.file_tree(e).focused !== file("c.md")
   # Closed, the files give the page the keyboard back
-  click(name_at()); slid()
+  click(row_at()); slid()
   @test !listing() && w.focus !== K.file_tree(e)
   click(name_at()); slid()
   @test listing()
+end
+
+@testset "as the files open, the folder's name under the tab's name moves down and becomes the path over them" begin
+  s = K.state_of(e, K.TabsState)
+  path, name_open = named("Folder"), shown_name()
+  click(row_at()); slid()
+  line, name_shut, row = rect(folder_name()), shown_name(), tab(basename(e.buf.path))
+  words = folder_name().words
+  # Held halfway through the slide open
+  K.toggle_tab_files!(e)
+  for _ in 1:3
+    s.files_from, s.files_at = 0.0, time() - K.SLIDE_TIME / 2
+    frames(1)
+  end
+  # A copy of the folder's name is on its way down to where the path is, and the tab's own one doesn't show
+  copies = [r for r in drawn() if r.from isa Text && r.from.content == words]
+  @test count(r -> K.num(line.top) + 8 < K.num(r.top) < K.num(path.top), copies) == 1
+  @test only(r for r in drawn() if r.from isa Container && r.from.name == "Folder").from.opacity == 0
+  # The name is on its way to the middle of the tab
+  name = shown_name()
+  @test K.num(name_shut.top) + 2 < K.num(name.top) < K.num(name_open.top) - 2
+  slid(); frames()
+  name = shown_name()
+  @test listing() && rect(folder_name()) === nothing && abs(K.num(name.top + name.height / 2) - words_middle(row)) <= 1
 end
 
 "The name of the folder at `path` in the path over the list, while it was drawn"

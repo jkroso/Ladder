@@ -433,14 +433,19 @@ end
   last::Bool = false  # the folder that the sidebar shows
 end
 
-"The folder at the top of the sidebar, as a trail of names"
-folder_trail(e, room) = begin
+"""
+The folder at the top of the sidebar, as a trail of names. With `acts` false
+the names are only words, which look the same and do nothing: the copy of the
+trail that moves into its place as a tab's files open is that: see `place_moves`.
+"""
+folder_trail(e, room; acts=true) = begin
   place = isremote(e.buf.path) ? (fs = Remote.folders(e.buf.path); isempty(fs) ? e.buf.path : fs[end]) : e.folder
   names = trail_names(place, room)
   arrow() = Box(padding(TRAIL_GAP, 0px), Icon("chevron-right", size=TRAIL_ARROW, color=colours.faint))
   parts = Any[]
   for (i, (n, at)) in enumerate(names)
     i > 1 && push!(parts, arrow())
+    acts || (push!(parts, trail_words(n, i == length(names))); continue)
     # Each name is kept, so it knows when the mouse is over it
     t = node!(() -> TrailName(), e, (:trail, i))
     t.path, t.name, t.last = at, n, i == length(names)
@@ -457,9 +462,11 @@ files that the path is over. The … does nothing.
 goes(t::TrailName) = !isempty(t.path)
 
 # The name that the mouse is over goes dark, and has a line under it, as a link does: see `draw_underline`
-describe(t::TrailName) =
-  Box(padding(TRAIL_PAD, 1px),
-    label(t.name, TRAIL_SIZE, color=t.last || goes(t) && ishovered(t) ? colours.ink : colours.dim, weight=t.last ? "Semibold" : ""))
+describe(t::TrailName) = trail_words(t.name, t.last, goes(t) && ishovered(t))
+
+"A name in the trail, dark while the mouse is over it, and in bold when it's the last one, the folder that the sidebar shows"
+trail_words(name, last, over=false) =
+  Box(padding(TRAIL_PAD, 1px), label(name, TRAIL_SIZE, color=last || over ? colours.ink : colours.dim, weight=last ? "Semibold" : ""))
 
 paint_key(t::TrailName, ui::ConcreteRect) = (goes(t) && ishovered(t), colours.ink)
 draw(ctx, size, ui::ConcreteRect, t::TrailName) = goes(t) && ishovered(t) ? draw_underline(ctx, ui.children[1], colours.ink) : nothing
