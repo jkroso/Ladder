@@ -1008,7 +1008,7 @@ end
 # click in them puts the caret there, and Return gives the keyboard back to
 # the field. The × at their right takes them away. The agent takes the next
 # of them when it has done. The arrow at their right gives them at once to an
-# agent that reads words while it works, as Claude Code does. When you stop
+# agent that reads words while it works, as Claude Code and Antigravity do. When you stop
 # the agent, and after a turn that went wrong, they stay till you give words
 # again or press Return in the empty field. What the window showed when you
 # gave the words goes with them. What you changed in a reply goes with the
@@ -1025,8 +1025,9 @@ at_rest(s::AgentSession) = !s.busy && !s.loading
 "True when the last turn of the session `s` went wrong, or its program stopped by itself: the last thing in it says so"
 ended_badly(s::AgentSession) = !isempty(s.items) && (it = last(s.items); it isa SessionNote && it.bad)
 
-"True when the agent of the session `s` takes words now: it's at rest, or its program reads words while it works, as Claude Code's does"
-gives_now(s::AgentSession) = !s.loading && (!s.busy || !(s.turns || speaks_acp(s)))
+"True when the agent of the session `s` takes words now: it's at rest, or its program reads words while it works, as Claude Code and Antigravity do"
+gives_now(s::AgentSession) = !s.loading && (!s.busy || !s.turns && (!speaks_acp(s) ||
+  acp_steers(s) && s.talk !== nothing && s.talk.ready && !any(it -> it isa AgentWants && it.answer == :none, s.items)))
 
 "The editor of the words `it` that wait in the pane `p`, kept while they wait: you change the words in it"
 waiting_editor(p::AgentPane, it::WordsWaiting) = get!(p.parts, (:waiting, objectid(it))) do

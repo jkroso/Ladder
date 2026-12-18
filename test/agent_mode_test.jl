@@ -220,23 +220,27 @@ sum() { printf '{"sessionUpdate":"%s","toolCallId":"call_4","name":"call_mcp_too
 model=gemini-4-neon-low
 sid=""
 prompt=""
+asking=""
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "HEARD"
   id=$(printf '%s' "$line" | sed -n 's/.*"id":"\(ladder-[0-9]*\)".*/\1/p')
   case "$line" in
   *'"id":"9"'*)
+    asking=""
     update "$(sum tool_call_update completed)"
     update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"It is 42."}}'
-    answer "$prompt" '{"stopReason":"end_turn"}' ;;
+    answer "$prompt" '{"stopReason":"end_turn"}'; prompt="" ;;
   *'"optionId":"allow"'*)
+    asking=""
     update "$(run tool_call_update completed)"
     update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"It ran."}}'
-    answer "$prompt" '{"stopReason":"end_turn"}' ;;
+    answer "$prompt" '{"stopReason":"end_turn"}'; prompt="" ;;
   *'"optionId":"deny"'*)
+    asking=""
     update "$(run tool_call_update failed)"
     update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I left it."}}'
-    answer "$prompt" '{"stopReason":"end_turn"}' ;;
-  *'"outcome":"cancelled"'*) ;;
+    answer "$prompt" '{"stopReason":"end_turn"}'; prompt="" ;;
+  *'"outcome":"cancelled"'*) asking="" ;;
   *'"initialize"'*)
     answer "$id" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.18"}}' ;;
   *'"session/list"'*)
@@ -274,15 +278,25 @@ while IFS= read -r line; do
     *'"modelId":"bad-model"'*) say '{"jsonrpc":"2.0","error":{"code":-32602,"message":"invalid model selection: model bad-model is not recognized\nAvailable models:\n  Gemini 4 Neon (High)"},"id":"'"$id"'"}' ;;
     *) model=$(printf '%s' "$line" | sed -n 's/.*"modelId":"\([^"]*\)".*/\1/p'); answer "$id" '{}' ;;
     esac ;;
-  *'"session/cancel"'*) answer "$prompt" '{"stopReason":"cancelled"}' ;;
+  *'"session/cancel"'*) asking=""; answer "$prompt" '{"stopReason":"cancelled"}'; prompt="" ;;
   *'"session/prompt"'*)
+    if [ -n "$prompt" ]; then
+      if [ -n "$asking" ]; then
+        say '{"jsonrpc":"2.0","error":{"code":-32603,"message":"the running prompt is waiting for a permission or question answer"},"id":"'"$id"'"}'
+        continue
+      fi
+      # As `agy acp` 1.6.0 does when a second prompt arrives mid-turn: the earlier prompt answers at once, and the new one owns the turn.
+      answer "$prompt" '{"stopReason":"end_turn"}'
+    fi
     prompt=$id
     case "$line" in
     *'run it'*)
+      asking=1
       update "$(run tool_call in_progress)"
       update "$(run tool_call_update pending)"
       say '{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"'"$sid"'","toolCall":'"$(run tool_call pending)"',"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":"7"}' ;;
     *'do a sum'*)
+      asking=1
       update "$(sum tool_call in_progress)"
       update "$(sum tool_call_update pending)"
       say '{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"'"$sid"'","toolCall":'"$(sum tool_call pending)"',"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":"9"}' ;;
@@ -302,9 +316,17 @@ while IFS= read -r line; do
       update '{"sessionUpdate":"tool_call_update","toolCallId":"c3","status":"in_progress","content":[],"rawOutput":{"type":"Bash","exit_code":0,"command":"ls -la"}}'
       update '{"sessionUpdate":"tool_call_update","toolCallId":"c3","status":"completed","content":[],"rawOutput":{"type":"Bash","exit_code":0,"command":"ls -la"}}'
       update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"It is 25 tall."}}'
-      answer "$id" '{"stopReason":"end_turn","_meta":{"sessionId":"grok-1","modelId":"grok-4.7"}}' ;;
+      answer "$id" '{"stopReason":"end_turn","_meta":{"sessionId":"grok-1","modelId":"grok-4.7"}}'; prompt="" ;;
     *'go slow'*)
-      update '{"sessionUpdate":"tool_call","toolCallId":"call_3","name":"view_file","status":"in_progress","kind":"read","title":"notes.md","rawInput":{"AbsolutePath":"/tmp/notes.md"}}' ;;
+      slow_call="call_3_$id"
+      update '{"sessionUpdate":"tool_call","toolCallId":"'"$slow_call"'","name":"view_file","status":"in_progress","kind":"read","title":"notes.md","rawInput":{"AbsolutePath":"/tmp/notes.md"}}' ;;
+    *'steer slow'*)
+      update '{"sessionUpdate":"tool_call_update","toolCallId":"'"$slow_call"'","name":"view_file","status":"completed","kind":"read","title":"notes.md","rawInput":{"AbsolutePath":"/tmp/notes.md"}}'
+      update '{"sessionUpdate":"tool_call","toolCallId":"call_5_'"$id"'","name":"view_file","status":"in_progress","kind":"read","title":"urgent.md","rawInput":{"AbsolutePath":"/tmp/urgent.md"}}' ;;
+    *'steer now'*)
+      update '{"sessionUpdate":"tool_call_update","toolCallId":"'"$slow_call"'","name":"view_file","status":"completed","kind":"read","title":"notes.md","rawInput":{"AbsolutePath":"/tmp/notes.md"}}'
+      update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Got it."}}'
+      answer "$id" '{"stopReason":"end_turn"}'; prompt="" ;;
     *)
       update '{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"The plan needs reading."}}'
       update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I will read"}}'
@@ -313,7 +335,7 @@ while IFS= read -r line; do
       update '{"sessionUpdate":"tool_call_update","toolCallId":"call_1","name":"view_file","status":"completed","kind":"read","title":"plan.md","rawInput":{"AbsolutePath":"/tmp/plan.md"}}'
       update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"It has paint."}}'
       update '{"sessionUpdate":"usage_update","used":12679,"size":1048576}'
-      answer "$id" '{"stopReason":"end_turn","usage":{"inputTokens":1}}' ;;
+      answer "$id" '{"stopReason":"end_turn","usage":{"inputTokens":1}}'; prompt="" ;;
     esac ;;
   esac
 done
@@ -1699,8 +1721,10 @@ try
     K.send_words!(pane)
     ok = until(() -> last(items()) isa K.AgentStep)
     @test ok && s.busy && length(s.waiting) == 1 && isempty(s.talk.held) && last(items()).words == "Reading notes.md"
-    # Antigravity's program takes words only between turns, so the words have no button that gives them now
-    @test !K.gives_now(s) && named("Take back") !== nothing && named("Give now") === nothing
+    # Antigravity takes words while it works once its session is ready, so the waiting words have the button that gives them now
+    frames(w, 3)
+    @test K.gives_now(s) && named("Take back") !== nothing && named("Give now") !== nothing
+    @test !K.gives_now(K.AgentSession(agent="Antigravity", busy=true, talk=K.AcpTalk(ready=false)))
     K.stop!(s)
     ok = until(() -> !s.busy)
     frames(w, 3)
@@ -1708,14 +1732,41 @@ try
     @test last(items()) isa K.SessionNote && last(items()).words == "You stopped Antigravity." && !last(items()).bad
     @test !any(l -> occursin("Later words", l), acp_lines()) && K.running(s)
     K.unwait!(pane, only(s.waiting))
-    # Stop while the agent asks cancels what it asked
+    # Clicking Give now sends the waiting words to Antigravity mid-turn; the earlier prompt answers at once,
+    # while the session stays busy until the urgent prompt ends, and later waiting words stay in the queue
+    pane.field.buf.lines = ["go slow"]
+    K.send_words!(pane)
+    ok = until(() -> last(items()) isa K.AgentStep && last(items()).words == "Reading notes.md")
+    pane.field.buf.lines = ["steer slow"]
+    K.send_words!(pane)
+    pane.field.buf.lines = ["steer now"]
+    K.send_words!(pane)
+    frames(w, 3)
+    @test ok && s.busy && [x.words for x in s.waiting] == ["steer slow", "steer now"]
+    click(K.pane_button(pane, :now, first(s.waiting)))
+    ok = until(() -> last(items()) isa K.AgentStep && last(items()).words == "Reading urgent.md")
+    frames(w, 3)
+    @test ok && s.busy && [x.words for x in s.waiting] == ["steer now"] && any(it -> it isa K.YouSaid && it.words == "steer slow", items())
+    click(K.pane_button(pane, :now, only(s.waiting)))
+    ok = until(() -> !s.busy && isempty(s.waiting))
+    @test ok && last(items()) isa K.AgentReply && last(items()).text == "Got it."
+    # While Antigravity waits for Allow or Refuse, Give now is hidden, and a racing mid-turn prompt error leaves the turn alive
     pane.field.buf.lines = ["Please run it"]
     K.send_words!(pane)
     ok = until(() -> last(items()) isa K.AgentWants)
     wants = last(items())
+    pane.field.buf.lines = ["Wait for permission"]
+    K.send_words!(pane)
+    frames(w, 3)
+    @test ok && !K.gives_now(s) && named("Take back") !== nothing && named("Give now") === nothing
+    K.acp_prompt!(s, K.acp_message("Race words"))
+    ok = until(() -> last(items()) isa K.SessionNote && last(items()).bad)
+    @test ok && s.busy && wants.answer == :none && occursin("permission", last(items()).words)
+    # Stop while the agent asks cancels what it asked
     K.stop!(s)
     ok = ok && until(() -> !s.busy)
     @test ok && wants.answer == :gone && any(l -> occursin("\"id\":\"7\"", l) && occursin("\"outcome\":\"cancelled\"", l), acp_lines())
+    K.unwait!(pane, only(s.waiting))
     # A program that starts again goes on with the session of its name
     K.close!(s)
     ok = until(() -> !K.running(s))
@@ -1771,6 +1822,18 @@ try
     K.model!(s, "grok-4.6")
     ok = until(() -> s.running == "grok-4.6")
     @test ok && occursin("\"method\":\"session/set_model\"", last(acp_lines())) && occursin("\"modelId\":\"grok-4.6\"", last(acp_lines()))
+    # Grok doesn't take words mid-turn, so waiting words have no button that gives them now
+    pane.field.buf.lines = ["go slow"]
+    K.send_words!(pane)
+    pane.field.buf.lines = ["Later for Grok"]
+    K.send_words!(pane)
+    ok = until(() -> last(items()) isa K.AgentStep && last(items()).words == "Reading notes.md")
+    frames(w, 3)
+    @test ok && s.busy && !K.gives_now(s) && named("Take back") !== nothing && named("Give now") === nothing
+    K.stop!(s)
+    ok = until(() -> !s.busy)
+    @test ok && length(s.waiting) == 1
+    K.unwait!(pane, only(s.waiting))
     # A program that starts again goes on with the session of its name, which keeps its rules
     K.close!(s)
     ok = until(() -> !K.running(s))

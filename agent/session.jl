@@ -36,7 +36,7 @@ export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, Ra
        session_brief, session_command, session_options, running, note!, start!, ended!, tell!, user_message,
        pictures_note, AGENT_PICTURE_KINDS, AGENT_PICTURE_MOST, picture_block, sendable_picture, model!,
        model_note!, close!, step_of, open_reply, agent_state, asks_you, take_line!, model_answer!, stream_event!, step_file,
-       tool_words, tool_icon, ACP_COMMAND, AcpTalk, ACP_OPTIONS, speaks_acp, by_turns, acp_call!, acp_reply!,
+       tool_words, tool_icon, ACP_COMMAND, AcpTalk, ACP_OPTIONS, speaks_acp, acp_steers, by_turns, acp_call!, acp_reply!,
        acp_start!, acp_session!, acp_model!, acp_ready!, acp_failed!, acp_prompt!, acp_message, acp_stop!,
        acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!,
        agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, page_picture, works_on!,
@@ -884,6 +884,9 @@ const ACP_OPTIONS = Dict("Antigravity" => ["acp"], "Grok" => ["agent", "stdio"])
 "True when the agent of the session `s` speaks ACP: Antigravity and Grok do"
 speaks_acp(s::AgentSession) = haskey(ACP_OPTIONS, agent_kind(s.agent).name)
 
+"True when the ACP program of the session `s` takes more words while a turn is under way: Antigravity does"
+acp_steers(s::AgentSession) = agent_kind(s.agent).name == "Antigravity"
+
 "True when the agent called `name` works by turns: see \"an agent that works by turns\". The programs of Claude Code, Antigravity and Grok stay for the session."
 by_turns(name::AbstractString) = !(agent_kind(name).name in ("Claude", "Antigravity", "Grok"))
 
@@ -943,13 +946,13 @@ acp_failed!(s::AgentSession, words) = (note!(s, words, true); close!(s))
 
 """
 Give the agent of the session `s` what you said: `message`, the parts of a
-message. It waits while the program gets the session, or while the agent
-works on what you said before.
+message. It waits while the program gets the session, or while an agent that
+doesn't take words mid-turn works on what you said before.
 """
 acp_prompt!(s::AgentSession, message) = begin
   t = s.talk
   t === nothing && return s
-  (t.ready && !(:prompt in values(t.calls))) || (push!(t.held, message); return s)
+  (t.ready && (acp_steers(s) || !(:prompt in values(t.calls)))) || (push!(t.held, message); return s)
   acp_call!(s, "session/prompt", Dict("sessionId" => s.id, "prompt" => message), :prompt)
   s
 end
@@ -1065,6 +1068,13 @@ acp_answer!(s::AgentSession, what, result, error) = begin
     end
     was === nothing && acp_ready!(s)
   elseif what == :prompt
+    if :prompt in values(s.talk.calls)
+      # Another prompt is still under way: Antigravity ends an earlier prompt with `end_turn` as soon as
+      # a new one arrives, so the turn stays busy until the last prompt answers. An error on a mid-turn
+      # prompt (like asking while a permission prompt waits) is still shown without settling the turn.
+      error === nothing || note!(s, why, true)
+      return s
+    end
     settle!(s)
     stop = json_field(result, "stopReason")
     if error !== nothing
