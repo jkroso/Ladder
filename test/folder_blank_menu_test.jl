@@ -51,7 +51,7 @@ under_rows() = (r = rect(t); (K.num(r.left) + 200, K.num(r.top) + K.num(r.height
 shown() = basename.(t.shown)
 renaming() = K.renaming(e, :table)
 
-const ITEMS = ["New Page", "New Folder", "New File", "New Terminal", "New Agent Session",
+const ITEMS = ["New Page", "New Folder", "New File", "New Symlink", "New Terminal", "New Agent Session",
                "Sort By  ›", "Show Hidden Files", "Copy Path", "Show in Finder", "Add to Favourites", "Theme  ›"]
 
 @testset "a right-click under the rows shows the menu of the folder" begin
@@ -137,6 +137,87 @@ end
   choose("New Folder")
   @test renaming() == file("Untitled 2")
   key(Keys.escape)
+end
+
+# A folder outside, for a link to lead to
+const elsewhere = mkpath(joinpath(dir, "elsewhere"))
+"The row of the link that's being made, under the other rows"
+link_row() = t.rows[(:item, K.making_link(e, :table))]
+"Delete the link called `name`, and read the folder again, so the table no longer shows it"
+unlink(name) = (rm(file(name)); t.read = 0.0; frames())
+
+@testset "New Symlink shows a row under the rows, with a field to type what the link leads to" begin
+  right_click(under_rows())
+  choose("New Symlink")
+  link = K.making_link(e, :table)
+  @test dirname(link) == folder && renaming() == link && w.focus === K.renamer(e)
+  # Nothing is on the disk yet, and the field is empty, with words that say what to type
+  @test !ispath(link) && !islink(link)
+  @test K.renamer(e).text == "" && occursin("web address", K.renamer(e).placeholder)
+  frames()
+  @test K.num(rect(link_row()).top) > maximum(K.num(rect(row(basename(p))).top) for p in t.shown)
+  # A click in its field leaves the field there
+  click(middle(link_row()))
+  @test renaming() == link
+  # A site's name is its address with https:// in front, and the link has the site's name
+  typed("julialang.org")
+  key(Keys.enter)
+  @test readlink(file("julialang.org")) == "https://julialang.org"
+  @test K.web_link(file("julialang.org")) == "https://julialang.org"
+  @test K.making_link(e, :table) == ""
+  # Then its name is selected in its row, all of it, since a link to a site has no ending
+  @test renaming() == file("julialang.org") && w.focus === K.renamer(e)
+  @test (K.renamer(e).anchor, K.renamer(e).cursor) == (0, length("julialang.org"))
+  frames()
+  @test "julialang.org" in shown()
+  typed("Julia")
+  key(Keys.enter)
+  @test renaming() == ""
+  @test readlink(file("Julia")) == "https://julialang.org"
+  @test !islink(file("julialang.org")) && !islink(file("Julia.org"))
+  @test e.buf.path == folder && w.focus === e
+  unlink("Julia")
+end
+
+@testset "New Symlink makes a link to a folder from its path, named as the folder" begin
+  right_click(under_rows())
+  choose("New Symlink")
+  typed(elsewhere * "/")
+  key(Keys.enter)
+  @test readlink(file("elsewhere")) == elsewhere
+  # Esc keeps the name that it has
+  @test renaming() == file("elsewhere")
+  key(Keys.escape)
+  @test renaming() == "" && isdir(file("elsewhere"))
+  frames()
+  @test "elsewhere" in shown()
+  unlink("elsewhere")
+  # A path that doesn't start with / or ~ is from the folder
+  right_click(under_rows())
+  choose("New Symlink")
+  typed("deck.md")
+  key(Keys.enter)
+  @test readlink(file("deck.md 2")) == file("deck.md")
+  key(Keys.escape)
+  unlink("deck.md 2")
+end
+
+@testset "esc makes no link, and nor does what leads nowhere" begin
+  right_click(under_rows())
+  choose("New Symlink")
+  link = K.making_link(e, :table)
+  key(Keys.escape)
+  @test renaming() == "" && K.making_link(e, :table) == "" && !islink(link)
+  right_click(under_rows())
+  choose("New Symlink")
+  link = K.making_link(e, :table)
+  typed("no such thing")
+  key(Keys.enter)
+  # A toast says why, and the field stays, to type it again
+  @test occursin("no such thing", first(something(K.said_result(e), ("", 0))))
+  @test K.making_link(e, :table) == link && !islink(link)
+  key(Keys.escape)
+  @test renaming() == "" && !islink(link)
 end
 
 @testset "Sort By sorts the rows, and has a tick by the way they're sorted now" begin

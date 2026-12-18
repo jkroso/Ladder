@@ -49,7 +49,7 @@ export search_text, search_shows, end_search!, table_scroll, FolderItem, FolderT
        unread_field, folder_filtered, folder_was, field_keys, clear_filters!, folder_head, folder_part!,
        close_folder_menu!, field_help, folder_item_row, size_cell, Favourite, go_to_favourite!,
        TableRow, table_band, chosen_rows, on_name, RowDrag, DragCard, rows_dragged, drag_over, drop_folder,
-       spring_target, spring_open!, row_drag_move!, SPRING_WAIT
+       spring_target, spring_open!, row_drag_move!, SPRING_WAIT, show_row!
 
 "A folder or a file in the table of a folder"
 @def struct FolderItem
@@ -532,7 +532,7 @@ a text field with its name is where the name was.
 """
 folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   o = it.object
-  name = entry_name(o)
+  name = o === nothing ? "" : entry_name(o)   # a link that's being made has no object yet
   renamed = renaming(e, :table) == it.path
   ink = ishidden(name) || ignored_shown(e, it.path) ? colours.dim : colours.ink
   hits = get(t.hits, it.path, nothing)
@@ -545,10 +545,10 @@ folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   length(t.rows) > max(4000, length(t.items) + 500) && empty!(t.rows)
   r = get!(() -> own!(t, TableRow(table=t, path=it.path)), t.rows, (:item, it.path))
   r.parts = (
-    Box(width(FOLDER_ICON_W), Icon(entry_icon(o), size=14px, color=colours.dim)),
+    Box(width(FOLDER_ICON_W), Icon(o === nothing ? "link-45deg" : entry_icon(o), size=14px, color=colours.dim)),
     with_children!(Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px, words), renamed ? () : entry_marks(e, o)),
     # Each at the right of its column, under its heading. A Box of their own keeps the words from filling the column.
-    Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(size_cell(it), 12px, color=colours.faint))),
+    Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(o === nothing ? "" : size_cell(it), 12px, color=colours.faint))),
     Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(!it.known ? "Reading…" : it.when > 0 ? Git.ago(it.when) : "", 12px, color=colours.faint))))
   r
 end
@@ -650,6 +650,9 @@ describe(t::FolderTable) = begin
       push!(row_nodes, folder_item_row(t, e, it))
     end
   end
+  # The row of a link that's being made, under the others, with the field to type what it leads to
+  link = link_row(t)
+  isempty(link) || push!(row_nodes, folder_item_row(t, e, FolderItem(path=link, kind="Link")))
   table = Column(width(grow=grow), Alignment.Start, name="Table")
   search_shows(t) && with_children!(table, (search_line(t, length(items)),))
   with_children!(table, (heads, Box(width(grow=grow), height(1px), background(colours.line))))
@@ -722,13 +725,16 @@ row_rect(t::FolderTable, path) = (r = get(t.rows, (:item, path), nothing); r ===
 "The path of the row of the table `t` that's at `pos`, a place in the window, or \"\" for none"
 row_at(t::FolderTable, pos) = begin
   x, y = num(pos[1]), num(pos[2])
+  on(path) = (r = row_rect(t, path); r !== nothing && num(r.top) <= y <= num(r.top) + num(r.height) && num(r.left) <= x <= num(r.left) + num(r.width))
   for path in t.shown
-    r = row_rect(t, path)
-    r === nothing && continue
-    num(r.top) <= y <= num(r.top) + num(r.height) && num(r.left) <= x <= num(r.left) + num(r.width) && return path
+    on(path) && return path
   end
-  ""
+  link = link_row(t)
+  !isempty(link) && on(link) ? link : ""
 end
+
+"The path of the link that's being made in the folder of the table `t`, whose row is under the others, or \"\""
+link_row(t::FolderTable) = (link = making_link(editor(t), :table); !isempty(link) && dirname(link) == t.path ? link : "")
 
 """
 True when `pos`, a place in the window, is on the icon or the name of the row
@@ -984,7 +990,8 @@ end
 # beside the page, shows the menu of the folder itself. New Page, New Folder
 # and New File make one in the folder, and its row shows its name as a text
 # field, to type the name it should have, as the Finder's New Folder does. The
-# folder's page stays. New Terminal and New Agent Session show the new one at
+# folder's page stays. New Symlink shows a row under the rows, with a field to
+# type what the link leads to: see "a new link" in window/file_menu.jl. New Terminal and New Agent Session show the new one at
 # once, as they do from the sidebar. The menu also sorts the rows, shows the
 # hidden files, copies the folder's path, shows it in the Finder and makes it
 # a favourite.
@@ -993,7 +1000,7 @@ end
 const TABLE_SORTS = ["Name" => (:name, false), "Kind" => (:kind, false), "Size" => (:size, true), "Date Modified" => (:when, true)]
 
 "The items of the menu of the folder of the table `t`, as `drawn_menu!` takes them. \"-\" is a line between two groups."
-table_menu(t::FolderTable) = Any["New Page", "New Folder", "New File", "New Terminal", "New Agent Session", "-",
+table_menu(t::FolderTable) = Any["New Page", "New Folder", "New File", "New Symlink", "New Terminal", "New Agent Session", "-",
                                  "Sort By" => first.(TABLE_SORTS), "Show Hidden Files", "-",
                                  "Copy Path", "Show in Finder", "-", favourite_item(t.path), theme_item(t.path)]
 
@@ -1011,6 +1018,7 @@ table_menu!(t::FolderTable, w) = begin
     name == "New Page" ? table_new!(t, :page) :
     name == "New Folder" ? table_new!(t, :folder) :
     name == "New File" ? table_new!(t, :file) :
+    name == "New Symlink" ? table_new!(t, :link) :
     name == "Sort By" ? table_sort!(t, j) :
     name == "Show Hidden Files" ? hidden!(e, !e.hidden) :
     file_act!(e, t.path, items[i], j)
@@ -1036,10 +1044,12 @@ end
 Make a new page, folder or file in the folder of the table `t`, as `kind`
 says: `:page`, `:folder` or `:file`. A page is Untitled.md. A file is Untitled,
 with no ending, so the name that's typed is all of its name, like data.csv.
-Its row shows its name as a text field, to type the name it should have.
+Its row shows its name as a text field, to type the name it should have. A
+`:link` isn't made yet: a row under the rows has a field to type what it leads to.
 """
 table_new!(t::FolderTable, kind::Symbol) = begin
   e = editor(t)
+  kind == :link && return (rename!(e, free_path(e, t.path, "Untitled"), at=:table, new=:link); nothing)
   path = free_path(e, t.path, "Untitled", kind == :page ? ".md" : "")
   try kind == :folder ? mkdir(path) : touch(path) catch; return end   # the disk said no
   # The table reads the folder at once, so the new row is there for its text field, and the sidebar lists it too

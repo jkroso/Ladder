@@ -122,7 +122,7 @@ const NAMED = Dict{String,String}(
   "Cut" => "cut", "Copy" => "copy", "Paste" => "paste", "Duplicate" => "duplicate", "Select All" => "select", "Clear Selection" => "clear",
   "Find…" => "find", "Delete" => "delete", "Move to Trash" => "delete", "Undo Changes" => "undo", "Undo" => "undo", "Put Back" => "undo", "Rename" => "edit", "Rename…" => "edit",
   "Export as HTML…" => "export", "Insert" => "insert", "Show as Slides" => "slides", "Learn Spelling" => "spell", "No Guesses Found" => "spell", "Print…" => "print",
-  "New Page" => "page_new", "New File" => "page_new", "New Folder" => "folder_new", "New Terminal" => "terminal", "New Agent Session" => "ask",
+  "New Page" => "page_new", "New File" => "page_new", "New Folder" => "folder_new", "New Symlink" => "link", "New Terminal" => "terminal", "New Agent Session" => "ask",
   "Open" => "open", "Open Link" => "open", "Open in New Window" => "window", "Show in Finder" => "folder", "Theme" => "drop", "Sort By" => "sort", "Clean Up" => "sort",
   "Change Wallpaper…" => "picture", "Ignore" => "eye_off", "Stop Ignoring" => "eye", "Show Hidden Files" => "eye", "Hide Hidden Files" => "eye_off",
   "Add to Favourites" => "star", "Remove from Favourites" => "star_off", "Add Comment" => "comment", "Run" => "run", "Run All" => "run_all",

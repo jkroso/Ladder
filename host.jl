@@ -28,7 +28,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        run_place, value_text, usual_module, own_units, remote_src, finding, todo_at, link_on,
        close_find!, took, keep_got!, get_page!, site_shows!, link_shows!, browser_path, page_online,
        changed_here, fetched, email_head!, email_shows, ismouse, file_menu!, page_html, new_page!,
-       build_editor, news_look, web_page_kind, rename!, renaming, copy_text!, renamer, right_w, side_inner, side_band,
+       build_editor, news_look, web_page_kind, rename!, renaming, making_link, copy_text!, renamer, right_w, side_inner, side_band,
        lens_shapes, theirs, right_opened, in_focus, right_view, commit_talk, ask_talk!, page_module,
        detail_view, type_brief, line_rect, declared, detail_wide, sandbox, coloured, show_method!,
        code_blocks, select_all!, add_block!, sources_tick!, from_pick_tick!, page_span, isword,
@@ -584,6 +584,9 @@ function rename! end
 
 "The path of the file that's being renamed in `at`, the `:sidebar` or the `:title`"
 function renaming end
+
+"The path that the link that's being made in `at` will have, while what it leads to is typed, or \"\""
+function making_link end
 
 "Put `text` on the clipboard"
 function copy_text! end

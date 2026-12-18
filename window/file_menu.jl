@@ -22,10 +22,10 @@
 @use "./toasts" toasts_moved!
 @use "./commands" exports...
 @use "./sidebar" items
-@use "../folders/folder_table" FolderTable
+@use "../folders/folder_table" FolderTable folder_items! show_row!
 
 export FOLDER_MENU, copy_path, duplicate!, finish_rename!, new_folder!, new_terminal!, repath,
-       stop_rename!, NewlyMade, Renaming
+       stop_rename!, NewlyMade, Renaming, link_target, link_name
 
 # --- the menu of a file ---------------------------------------------------------------------
 #
@@ -219,7 +219,8 @@ A path in the folder `dir` for something new called `base`, with the ending
 on after it, as the Finder does. A page that's open and not saved yet has its path.
 """
 free_path(e, dir, base, ending="") = begin
-  taken(p) = ispath(p) || haskey(e.buffers, p)
+  # A link to a web page leads to no file, so `ispath` doesn't see it
+  taken(p) = ispath(p) || islink(p) || haskey(e.buffers, p)
   path = joinpath(dir, base * ending)
   n = 2
   while taken(path)
@@ -285,7 +286,7 @@ end
 
 "What kind of new thing the file that's being renamed is, when it was made a moment ago to be given its name: see `rename!`"
 @def mutable struct NewlyMade
-  kind::Union{Nothing,Symbol} = nothing   # :page, :folder or :file, or nothing for a file that was there already
+  kind::Union{Nothing,Symbol} = nothing   # :page, :folder, :file or :link, or nothing for a file that was there already
 end
 
 "The file or the folder that's being renamed in a window"
@@ -300,13 +301,16 @@ field, in the sidebar, the top bar, a desktop or a folder's table, as `at` says.
 name, so the field has the whole name. The part of a file's name before its
 ending is selected, and all of a folder's name, since a folder has no ending.
 `new` is the kind of thing that it is when it was made a moment ago to be
-given its name, like :page.
+given its name, like :page. A :link isn't made yet: its field is empty, to
+type what it leads to. See "a new link".
 """
 rename!(e, path; at=:sidebar, new=nothing) = begin
   i = renamer(e)
   i.color = colours.ink
-  i.text = basename(path)
-  i.anchor, i.cursor = 0, length(isdir(path) ? i.text : title(path))
+  link = new == :link
+  i.text = link ? "" : basename(path)
+  i.placeholder = link ? "A web address, or the path of a file or a folder" : ""
+  i.anchor, i.cursor = 0, length(link || no_ending(path) ? i.text : title(path))
   r = state_of(e, Renaming)
   r.path = path
   r.at = at
@@ -317,6 +321,11 @@ end
 
 "The path of the file that's being renamed in `at`: the `:sidebar`, the `:title`, a `:desktop` or a folder's `:table`. It's \"\" when none is."
 renaming(e, at) = (r = state_of(e, Renaming); r.at == at ? something(r.path, "") : "")
+
+making_link(e, at) = state_of(e, NewlyMade).kind == :link ? renaming(e, at) : ""
+
+"True when the name of the file or the folder at `path` has no ending: a folder's, or a link's to a web page, like x.com"
+no_ending(path) = isdir(path) || web_link(path) !== nothing
 
 """
 Take the text field away. The keyboard goes back to the sidebar, or to the
@@ -336,6 +345,8 @@ rename_key!(e, K) = begin
   unmodified(e) || return nothing
   if K == Keys.escape
     stop_rename!(e)
+  elseif K == Keys.enter && state_of(e, NewlyMade).kind == :link
+    link_typed!(e)
   elseif K == Keys.enter && finish_rename!(e)
     stop_rename!(e)
   end
@@ -362,18 +373,95 @@ name is only part of the name. It's false when another file or folder has
 that name already, and then nothing changes.
 """
 finish_rename!(e) = begin
+  state_of(e, NewlyMade).kind == :link && return make_link!(e) !== false
   old = something(state_of(e, Renaming).path, "")
   name = String(strip(renamer(e).text))
   (isempty(old) || isempty(name) || occursin('/', name)) && return true
-  ending = isdir(old) ? "" : splitext(old)[2]
+  ending = no_ending(old) ? "" : splitext(old)[2]
   typed = ismarkdown(name) || lowercase(splitext(name)[2]) == lowercase(ending)
   new = joinpath(dirname(old), typed ? name : name * ending)
   new == old && return true
   # A Mac's disk takes Notes.md and notes.md to be one file, so a change of capitals isn't a clash
-  ispath(new) && lowercase(new) != lowercase(old) && return false
+  (ispath(new) || islink(new)) && lowercase(new) != lowercase(old) && return false
   # A page that was made a moment ago has no links to it yet, though pages can link to its name, Untitled
   move!(e, old, new, links=state_of(e, NewlyMade).kind === nothing)
   true
+end
+
+# --- a new link ---
+#
+# New Symlink, in the menu of a folder's page, shows a row under the rows of
+# its table, with a field to type what the link leads to: a web address, or the
+# path of a file or a folder. A path is from the folder, unless it starts at /
+# or ~. A site's name, like github.com, is the address https://github.com.
+# Return makes the link, and its name is selected, to type the name it should
+# have, as a new folder's is. Its name is the site's, like github.com, or the
+# name of the file or the folder. Esc makes no link. Neither does what's typed
+# when it's none of these: a toast says so, and the field stays.
+
+"""
+Return in the field of a new link makes the link, and then its name is
+selected in its row, to type the name it should have. When what's typed leads
+nowhere, the field stays.
+"""
+link_typed!(e) = begin
+  at = state_of(e, Renaming).at
+  made = make_link!(e)
+  made === false && return nothing
+  stop_rename!(e)
+  made isa String && rename!(e, made; at, new=:file)
+  nothing
+end
+
+"""
+Make the link that the field of a new link says it leads to, in the folder
+that it's made in. It's the path of the link, or nothing when nothing's typed,
+or false when what's typed leads nowhere, and then a toast says why.
+"""
+make_link!(e) = begin
+  at = something(state_of(e, Renaming).path, "")
+  typed = String(strip(renamer(e).text))
+  (isempty(at) || isempty(typed)) && return nothing
+  dir = dirname(at)
+  to = link_target(typed, dir)
+  if to === nothing
+    say_result!(e, "$typed isn't a web address, and no file or folder has that path.", title="No link made")
+    return false
+  end
+  path = free_path(e, dir, link_name(to))
+  try
+    symlink(to, path)
+  catch err
+    say_result!(e, sprint(showerror, err), title="No link made")
+    return false
+  end
+  # The table of its folder reads it at once, so the field of its name has a row to show in
+  t = get(e.nodes, (:folder_table, dir), nothing)
+  t isa FolderTable && (t.read = 0.0; folder_items!(e, t); show_row!(t, path))
+  list_files!(e)
+  path
+end
+
+"""
+What a link in the folder `dir` leads to when `typed` says so: a web address
+as it is, the path of a file or a folder that's there, or https:// and a site's
+name like github.com. It's nothing when `typed` is none of these.
+"""
+link_target(typed::AbstractString, dir) = begin
+  isremote(typed) && return String(typed)
+  path = normpath(joinpath(dir, expanduser(typed)))
+  if ispath(path)
+    path = rstrip(path, '/')
+    return isempty(path) ? "/" : String(path)
+  end
+  occursin(r"^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?([/?#]\S*)?$"i, typed) ? "https://" * typed : nothing
+end
+
+"The name that a new link to `to` has: the name of the site, without www., or the name of the file or the folder"
+link_name(to::AbstractString) = begin
+  m = isremote(to) ? match(r"^https?://(?:www\.)?([^/?#:@]+)"i, to) : nothing
+  name = m === nothing ? basename(to) : m[1]
+  isempty(name) ? "Untitled" : String(name)
 end
 
 "True when `p` is the path `at`, or the path of something in the folder at `at`"
@@ -396,7 +484,8 @@ is false. See "links that follow a rename".
 move!(e, old, new; links=true) = begin
   bring_all_back!(e, inside=old)   # a page that an agent works on behind the window goes there again under its new name
   found = links && ispath(old) ? links_into(e, old, new) : nothing
-  if ispath(old)
+  # A link to a web page leads to no file, so `ispath` doesn't see it, but it's on the disk
+  if ispath(old) || islink(old)
     try
       Base.Filesystem.rename(old, new)
     catch
