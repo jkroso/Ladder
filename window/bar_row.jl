@@ -98,7 +98,7 @@ describe(t::TopBar) = (inks = bar_inks(editor(t)); with_colours(() -> bar_row(t,
 
 # The ladder is in the bar's right end, so it and its menu have the right end's colours: dark over the outline in agent
 # mode. In the page's own toolbar it has the page's.
-ladder_colours(f, e) = with_colours(f, crumb_in_page(e) ? nothing : bar_inks(e)[3])
+ladder_colours(f, e) = (e = bar_editor(e); with_colours(f, crumb_in_page(e) ? nothing : bar_inks(e)[3]))
 
 """
 The right end of the top bar, on its own, while the page's card runs up to the

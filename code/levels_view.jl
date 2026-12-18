@@ -47,7 +47,7 @@
 @use "../files/webpage_view" html_page
 @use "../files/pictures" pdf_page
 
-export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!, email_levels, email_level!,
+export TakenPart, SHORT_NAMES, page_shows, ladder_colours, MODE_W, TITLE_ROOM, level_picture, mode_part, page_levels, ladder_of, bar_editor, LadderBar, mode_tall, FILE_LEVELS, PAGE_LEVELS, BLOCK_LEVELS, MD_LEVELS, MD_VIEWS, md_file, md_level!, email_levels, email_level!,
        LEVELS_KEY, OPENS_IN, level_part, whole_part, other_level, other_level!, next_way!, bar_hint, click_level, click!, caret_level, caret_level!, caret_levels, caret_tip, step_tip, part_to!, stop_tip, BYTE_WAYS, BYTES_AS, JSON_WAYS, TABLE_WAYS, BytesWay, bytes_as, level_views,
        page_block, in_block_lines, block_level!, shown_name, level_note, way_tip, tag_names, row_w, level_tag, ladder_part, tag_w,
        slide!, openness, drop!, short_name, menu_w, tag_reach, ladder_place, LadderHold, strip_shadow, tag_shadow, TAG_LINK, level_rung, rung_line, rails, RUNGS, LEVEL_ROW_H, RUNG_GAP, RAIL_END, go!, plain!, low, block_lang, block_span, page_level!,
@@ -185,6 +185,29 @@ page_levels(e, tall=28px) = begin
   only(m).tall = tall
   only(m)
 end
+
+"Whose top bar the ladder of an editor is in, when the editor isn't the window's own: see `ladder_of`"
+@def mutable struct LadderBar
+  of::Any = nothing   # the window's editor, or nothing for a ladder in its own editor's bar
+end
+
+"""
+The ladder of the page that the editor `sub` shows, for the top bar of the
+window of `e`, or nothing for a file with no levels. A page that shows a file
+in an editor of its own, like a list of files with the chosen one beside it,
+puts this among its buttons in the bar: see `page_actions`. The ladder and its
+menu are about the file that `sub` shows, and they have the colours of the bar
+of `e`.
+"""
+ladder_of(e, sub) = begin
+  m = mode_part(sub)
+  isempty(m) && return nothing
+  state_of(sub, LadderBar).of = e
+  only(m)
+end
+
+"The editor whose top bar has the ladder of `e`: `e` itself, but for the editor of a part of a window: see `ladder_of`"
+bar_editor(e) = something(state_of(e, LadderBar).of, e)
 
 # --- the menu of the levels ----------------------------------------------------------------------
 #
