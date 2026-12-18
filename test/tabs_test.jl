@@ -22,7 +22,7 @@ K.PLACE_FILE[] = joinpath(dir, "place")
 # A file that goes to the Trash here is only deleted
 K.trasher[] = p -> (rm(p, recursive=true); true)
 
-const (; frames, at, click, key, shot) = drive(moved=2)
+const (; frames, at, press, release, click, key, shot) = drive(moved=2)
 
 "A folder of its own with the pages `names` in it"
 folder(names...) = begin
@@ -106,6 +106,34 @@ end
   @test K.tab_tree(e).focused === tab(e, "a.md")
   click(w, middle(rect(tab(e, "b.md"))))
   @test basename(e.buf.path) == "b.md" && K.dirty(e.buf)
+  close(w)
+end
+
+@testset "a click anywhere on the tab of the file that shows opens the folder's files in it, and another closes them" begin
+  e, w, f = window("a.md", "b.md")
+  show!(e, w, f, "b.md")
+  s = K.state_of(e, K.TabsState)
+  slid() = (sleep(K.SLIDE_TIME); frames(w))
+  "A place on the row of the tab of `name` that's over its name, and one in the room at its left end"
+  on_name(name) = (r = rect(tab(e, name)); (K.num(r.left + r.width / 2), K.num(r.top) + 16))
+  corner(name) = (r = rect(tab(e, name)); (K.num(r.left) + 3, K.num(r.top) + 3))
+  @test basename(e.buf.path) == "b.md" && K.tab_holds_files(e) && !s.files
+  was = rect(tab(e, "b.md"))
+  click(w, on_name("b.md")); slid()
+  @test s.files && K.files_open(e) == 1 && basename(e.buf.path) == "b.md" && K.window_of(e).focus === e
+  @test rect(K.file_tree(e)) !== nothing && rect(tab(e, "b.md")).top == was.top
+  click(w, corner("b.md")); slid()
+  @test !s.files && K.files_open(e) == 0 && basename(e.buf.path) == "b.md"
+  # It acts when the mouse button comes up over the row. A press that leaves the row first does nothing.
+  press(w, on_name("b.md")); at(w, (600, 500)); release(w); slid()
+  @test !s.files
+  # A click on another tab shows its file, as it did, and leaves its files closed
+  click(w, on_name("a.md")); slid()
+  @test basename(e.buf.path) == "a.md" && !s.files
+  # A click on the tab's × closes the tab, and opens nothing
+  at(w, on_name("a.md"))
+  click(w, middle(rect(tab(e, "a.md").firstchild.close))); slid()
+  @test names(e) == ["b.md"] && basename(e.buf.path) == "b.md" && !s.files
   close(w)
 end
 
@@ -632,6 +660,18 @@ end
   @test 0.3full < gap() < 0.7full
   slid()
   @test gap() == 0 && K.files_open(e) == 1 && cut_on("c.md") == false && K.cutout(e).top == K.joined_rect(e).top
+  # After that, the files close and open under the tab that shows. No room opens under the tab that they left, at any
+  # point of either slide.
+  K.toggle_tab_files!(e); frames(w)
+  @test gap() == 0
+  slid()
+  @test !s.files && gap() == 0
+  K.toggle_tab_files!(e); frames(w)
+  @test s.files && K.files_open(e) < 0.2 && gap() == 0
+  s.files_at = time() - K.SLIDE_TIME / 2; frames(w)
+  @test 0.2 < K.files_open(e) < 0.8 && gap() == 0
+  slid()
+  @test K.files_open(e) == 1 && gap() == 0
   close(w)
 end
 
@@ -669,6 +709,25 @@ end
   K.open!(e, joinpath(f, "a.md")); frames(w); slid()
   @test K.tab_side(e) === nothing && near(beside()...)
   close(w)
+end
+
+@testset "the shade of a row that's selected, or that the mouse is over, isn't the page's colour beside the tab" begin
+  own, blue = convert(K.RGBA{Float64}, K.colours.bg), convert(K.RGBA{Float64}, K.colorant"rgb(20,40,70)")
+  shades = (convert(K.RGBA{Float64}, K.colours.hover), convert(K.RGBA{Float64}, K.colours.active))
+  ys = [10.0, 50.0, 90.0]
+  "What a box of the colour `c` that covers every point paints there, with a blue box in it over the middle point"
+  painted(c, shades) = begin
+    inner = K.ConcreteRect(top=40px, left=0px, width=100px, height=20px, from=K.Box(K.background(blue)))
+    box = K.ConcreteRect(top=0px, left=0px, width=100px, height=100px, from=K.Box(K.background(c)), children=[inner])
+    K.paint_points!(Union{Nothing,K.RGBA{Float64}}[own for _ in 0:3], box, 5.0, ys, nothing, -Inf, Inf, 1.0, shades)
+  end
+  # Any other colour is the page's, at each point and behind them all
+  @test painted(K.colorant"rgb(200,10,10)", shades)[[1, 3, 4]] == fill(convert(K.RGBA{Float64}, K.colorant"rgb(200,10,10)"), 3)
+  # A shade paints nothing, and the boxes in it still paint
+  for c in (K.colours.hover, K.colours.active)
+    @test painted(c, shades) == [own, blue, own, own]
+    @test painted(c, ())[1] == convert(K.RGBA{Float64}, c)
+  end
 end
 
 @testset "in agent mode the tab of the file that shows is a part of the agent's pane" begin

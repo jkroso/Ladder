@@ -32,7 +32,7 @@ export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_t
        tab_folder, tab_keys, tab_keys_shown, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
        news_tab, side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
-       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, close_html_node!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout, tab_side
+       TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, close_html_node!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout, tab_side, paint_points!
 
 const TAB_SUMMARY_HOOK = HookCache(Tuple{Any,Any})
 const FOLDER_VIEW_HOOK = HookCache(Tuple{Any,Any})
@@ -525,7 +525,9 @@ end
 """
 The name of the folder under the file's name in the tab of the file that
 shows. A click on it opens the folder's files inside the tab, and another
-click closes them. It's darker while they're open.
+click closes them, as a click anywhere on the tab's row does. So the mouse
+over it changes nothing in how it looks. It's darker while they're open, and
+its tooltip says what a click does.
 """
 @def mutable struct TabFiles <: SemanticUI
   words::String = ""   # the folder's name, as `tab_place` gives it, or what the folder's kind says: see `tab_line`
@@ -539,18 +541,20 @@ toggle_tab_files!(e) = begin
   s = state_of(e, TabsState)
   s.files_from, s.files_at = files_open(e), time()
   s.files = !s.files
+  # They open and close under this tab. They don't come from the tab that they left the last time another tab showed,
+  # so that tab has no room under it that slides shut: see `files_left`.
+  s.left_files = ""
   w = window_of(e)
   !s.files && w !== nothing && w.focus === file_tree(e) && focus(e)
   e
 end
 
-inputs(c::TabFiles) = (c.words, state_of(editor(c), TabsState).files, ishovered(c),
-                       colours.ink, colours.dim, colours.faint)
+inputs(c::TabFiles) = (c.words, state_of(editor(c), TabsState).files, colours.dim, colours.faint)
 
 describe(c::TabFiles) = begin
   open = state_of(editor(c), TabsState).files
   # Room over and under its words, so it's easy to click: a Text is only as tall as its capitals
-  Box(padding(0px, TAB_LINE_PAD), name="Folder files", label(c.words, 12px, color=ishovered(c) ? colours.ink : open ? colours.dim : colours.faint))
+  Box(padding(0px, TAB_LINE_PAD), name="Folder files", label(c.words, 12px, color=open ? colours.dim : colours.faint))
 end
 
 cursor(::TabFiles) = :hand
@@ -581,6 +585,20 @@ const TAB_UNDER = 6px
 @def mutable struct TabItem <: Tree.TreeItem end
 
 TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
+
+# A click anywhere on the row of the tab of the file that shows opens the folder's files inside the tab, or closes
+# them, as a click on the folder's name in the row does. It acts when the mouse button comes up over the row. The
+# page gets the keyboard, as it does from a click on any tab. A click on another tab goes on to the list, which
+# shows that tab's file.
+onkey(item::TabItem, ev::KeyPress{Keys.mouse_left}) = begin
+  e = editor(item.firstchild)
+  path = item.firstchild.path
+  (!isempty(path) && path == e.buf.path) || return nothing
+  click_starts!(item, ev)
+  focus(e)
+  handled
+end
+onkey(item::TabItem, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> toggle_tab_files!(editor(item.firstchild)), item, ev)
 
 # Tabs are always top-level ListTree items (depth 0), so TreeItem's custom draw never paints guides.
 paint_key_pure(::TabItem) = true
@@ -718,7 +736,10 @@ left edge, 1.5px into the page, from `top` to `bottom`, or nothing where it's
 the window's own colour. It's the colour of most of the points looked at
 there, or, where no colour has most, as beside a picture, the colour of the
 boxes behind all of them. The sidebar's own boxes, and what floats over the
-rest, are left out.
+rest, are left out. So is the shade of a row that's selected or that the mouse
+is over: it marks a state, and it isn't the page's colour. With it, the tab
+beside a list would change colour as the mouse moved over the list's first
+row, and again as the tab's card opened beside more rows.
 """
 laid_side(e, top, bottom) = begin
   w = window_of(e)
@@ -730,10 +751,12 @@ laid_side(e, top, bottom) = begin
   top, bottom = max(num(top), num(above_page(e))), num(bottom)
   bottom - top < 2 && return nothing
   ys = [top + (bottom - top) * (k - 0.5) / SIDE_POINTS for k in 1:SIDE_POINTS]
-  own = convert(RGBA{Float64}, (colours_over[] === nothing ? colours : PAGE_KEPT).bg)
+  palette = colours_over[] === nothing ? colours : PAGE_KEPT
+  own = convert(RGBA{Float64}, palette.bg)
+  shades = (convert(RGBA{Float64}, palette.hover), convert(RGBA{Float64}, palette.active))
   # The last of `seen` is behind all the points: it's painted only by what covers them all
   seen = Union{Nothing,RGBA{Float64}}[own for _ in 0:SIDE_POINTS]
-  paint_points!(seen, laid, x, ys, side, -Inf, Inf, 1.0)
+  paint_points!(seen, laid, x, ys, side, -Inf, Inf, 1.0, shades)
   bytes(c) = c === nothing ? nothing : (round(Int, 255c.r), round(Int, 255c.g), round(Int, 255c.b))
   seen_bytes = map(bytes, seen)
   most = nothing
@@ -752,8 +775,9 @@ A picture has no one colour, so a point under one is nothing till a box covers
 it. A scroll or a box that clips cuts off what's in it at its edges: `lo` and
 `hi` are how far down the window the boxes round `ui` let it paint. `skip` and
 what floats over the rest are left out. `fade` is how much of it they let through.
+A box whose colour is one of `shades` paints nothing, but the boxes in it do.
 """
-paint_points!(seen, ui::ConcreteRect, x, ys, skip, lo, hi, fade) = begin
+paint_points!(seen, ui::ConcreteRect, x, ys, skip, lo, hi, fade, shades=()) = begin
   ui === skip && return seen
   f = ui.from
   (f isa Container && !f.above && f.opacity > 0) || return seen
@@ -764,7 +788,7 @@ paint_points!(seen, ui::ConcreteRect, x, ys, skip, lo, hi, fade) = begin
   (to > ys[1] && from <= ys[end]) || return seen
   fade *= f.opacity
   c = convert(RGBA{Float64}, f.background.color)
-  a = f isa Wedge ? 0.0 : c.alpha * fade
+  a = f isa Wedge || c in shades ? 0.0 : c.alpha * fade
   if f isa Image || a > 0
     for k in eachindex(seen)
       covered = k > length(ys) ? from <= ys[1] && ys[end] < to : from <= ys[k] < to
@@ -780,7 +804,7 @@ paint_points!(seen, ui::ConcreteRect, x, ys, skip, lo, hi, fade) = begin
     lo, hi = from, to
   end
   for child in ui.children
-    child isa ConcreteRect && paint_points!(seen, child, x, ys, skip, lo, hi, fade)
+    child isa ConcreteRect && paint_points!(seen, child, x, ys, skip, lo, hi, fade, shades)
   end
   seen
 end
