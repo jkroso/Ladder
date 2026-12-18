@@ -756,8 +756,9 @@ end
     const BUILTIN_VERSIONS = Dict{Base.UUID,VersionNumber}(Base.UUID("11111111-2222-4333-8444-555555555555") => v"1.2.3")
     const source_map = Tuple{String,String}[]
     const packages = ["jkroso/Demo.jl"]
-    const Facts = (WELCOME_FILES=("welcome.md",), PROGRAM="ladder")
+    const Facts = (WELCOME_FILES=("welcome.md",), PROGRAM="ladder", skill_dir=dir -> joinpath(dir, "skills", "page"))
     const ladder_command = "#!/bin/sh\n"
+    const page_skill = Dict("SKILL.md" => "# Show a page\n")
     const SOURCE_FILES = Dict{String,String}()
     const code_files = Dict{String,String}()
     const pages_dir = Ref("")
@@ -787,6 +788,8 @@ end
     user_proj_path = joinpath(dir, "env", "Project.toml")
     @test isfile(builtin_proj_path)
     @test isfile(user_proj_path)
+    # The page skill's file is where Ladder tells each agent to read it
+    @test read(joinpath(dir, "skills", "page", "SKILL.md"), String) == "# Show a page\n"
     builtin_parsed = TOML.parsefile(builtin_proj_path)
     @test haskey(builtin_parsed["deps"], "Kip")
     user_text = read(user_proj_path, String)

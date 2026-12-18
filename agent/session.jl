@@ -25,13 +25,14 @@
 @use Dates: Dates
 @use Base64: base64encode
 @use "../base" exports...
+@use "../app/facts" => Facts
 @use "../files/webpage_view" html_shown html_part
 @use "../blocks/calc_async" calcs_run
 @use "./kinds" exports...
 @use "../markdown" Kind
 @use "github.com/jkroso/URI.jl/FS" => FS
 
-export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, TOOL_WAIT, PROGRAMS, ends_with_ladder!, end_programs!, BRIEF_SHOWS,
+export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, TOOL_WAIT, PROGRAMS, ends_with_ladder!, end_programs!, BRIEF_SHOWS, skill_file, of_skill, brief_more,
        session_brief, session_command, session_options, running, note!, start!, ended!, tell!, user_message,
        pictures_note, AGENT_PICTURE_KINDS, AGENT_PICTURE_MOST, picture_block, sendable_picture, model!,
        model_note!, close!, step_of, open_reply, agent_state, asks_you, take_line!, model_answer!, stream_event!, step_file,
@@ -204,7 +205,23 @@ const HELPER_TASKS = ("local_agent", "remote_agent", "local_workflow")
 const SESSION_COMMAND = Ref{Any}(nothing)
 
 "What every session is told of how Ladder shows the agent's words"
-const BRIEF_SHOWS = "Ladder draws what you say as a page, not as a terminal's text: Markdown with headings, lists, tables, to-do boxes, maths, `mermaid` diagrams and `chart` blocks. So answer as a short page, and use a table, a diagram or a chart where it says a thing better than words. A chart is a `chart` code block: a line `kind: bars`, `kind: lines` or `kind: pie`, an empty line, then rows with ` | ` between the cells, and the names of the columns in the first row. Ladder draws these kinds of Mermaid diagram and no others: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, pie, mindmap, erDiagram, gantt and timeline. Your answers can also have the parts of a page that run code, and they work as they do in a page. A sum in a line of text is a `!` and then Julia code between backticks, like !`area = 4m * 2.5m`: Ladder shows what it comes to, the user can drag a number in it, like the 4m, and each sum that uses its name follows. A number can have a unit of Units.jl, like m, kg, hr or USD. Write 70% as 0.7. A `sheet` block is a list of rows, each a name, `=`, and a number or a sum, like `Width = 4m`. A `ui` block holds Julia code that makes one of UI.jl's components, like `ProgressBar(value=0.7)`, and shows it. A block in a language that a Julia file of the folder you started in defines, like `progress` for progress.jl, shows what that file makes. A `julia` block shows as code and doesn't run. To ask the user a question, write an `ask` block: the question on its first lines, then `( ) answer` for each answer when the user picks one, or `[ ] answer` when they can pick many. In an `ask` block, a line like `Size: 48px (16px to 96px)` is a slider, and a line like `Colour: #e8632b` is a colour to pick. The user can change what you said: type in it, drag a number, choose an answer, move a slider or pick a colour. Ladder writes each change into your words. The user's next message then starts with what they changed since you last saw it, between <changes> and </changes>: a diff of each reply that changed, from what you last saw to what it says now. A message can be only that block, when the user sent their changes with no words. If you have a skill for Ladder's pages, it says more about what a page can show."
+const BRIEF_SHOWS = "Ladder draws what you say as a page, not as a terminal's text: Markdown with headings, lists, tables, to-do boxes, maths, `mermaid` diagrams and `chart` blocks. So answer as a short page, and use a table, a diagram or a chart where it says a thing better than words. A chart is a `chart` code block: a line `kind: bars`, `kind: lines` or `kind: pie`, an empty line, then rows with ` | ` between the cells, and the names of the columns in the first row. Ladder draws these kinds of Mermaid diagram and no others: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, pie, mindmap, erDiagram, gantt and timeline. Your answers can also have the parts of a page that run code, and they work as they do in a page. A sum in a line of text is a `!` and then Julia code between backticks, like !`area = 4m * 2.5m`: Ladder shows what it comes to, the user can drag a number in it, like the 4m, and each sum that uses its name follows. A number can have a unit of Units.jl, like m, kg, hr or USD. Write 70% as 0.7. A `sheet` block is a list of rows, each a name, `=`, and a number or a sum, like `Width = 4m`. A `ui` block holds Julia code that makes one of UI.jl's components, like `ProgressBar(value=0.7)`, and shows it. A block in a language that a Julia file of the folder you started in defines, like `progress` for progress.jl, shows what that file makes. A `julia` block shows as code and doesn't run. To ask the user a question, write an `ask` block: the question on its first lines, then `( ) answer` for each answer when the user picks one, or `[ ] answer` when they can pick many. In an `ask` block, a line like `Size: 48px (16px to 96px)` is a slider, and a line like `Colour: #e8632b` is a colour to pick. The user can change what you said: type in it, drag a number, choose an answer, move a slider or pick a colour. Ladder writes each change into your words. The user's next message then starts with what they changed since you last saw it, between <changes> and </changes>: a diff of each reply that changed, from what you last saw to what it says now. A message can be only that block, when the user sent their changes with no words."
+
+"""
+The file that says what a page can show, which every agent is told to read:
+the page skill's. Claude Code and Grok can also have it as a skill, but only
+when your settings of theirs name Ladder's plugin, and Codex and Antigravity
+have no such setting. The built app wrote the file into its own folder when it
+started. A run from Ladder's code reads the one in the code.
+"""
+skill_file() = joinpath(Base.in_sysimage(Base.PkgId(Kip)) ? Facts.skill_dir() : Facts.SKILL_DIR, "SKILL.md")
+Offer.SKILL[] = skill_file
+
+"True when `path` is one of the page skill's files, which an agent's program may read without asking"
+of_skill(path) = path isa AbstractString && startswith(normpath(path), joinpath(normpath(dirname(skill_file())), ""))
+
+"What every session is told of the file that says more of what a page can show"
+brief_more() = "The file `$(skill_file())` says more about what a page can show, from its heading \"What a page can have\" down: a 3D model that code makes, a map, a board, a calendar, a gallery and more, each with how to write it. Read that part of the file before you make such a thing in another way, like in an HTML file. The file's first part is about the `ladder` command, which is for an agent in a terminal: you are in Ladder already."
 
 """
 What the agent is told of where it is, on top of what it's always told: that
@@ -213,8 +230,8 @@ message. With `alone`, the session has the window to itself, and no page is
 beside it: see "a session's file".
 """
 session_brief(alone::Bool=false) = alone ? """
-You are in Ladder, a Markdown app on the user's Mac. The user's window shows this conversation and nothing else, in place of a terminal. $BRIEF_SHOWS A link to a file, like [notes.md](notes.md), opens that file in the user's window when the user clicks it. Paths in links are from the folder that you started in.""" : """
-You are in Ladder, a Markdown app on the user's Mac. The user's window shows a page, with this conversation beside it. $BRIEF_SHOWS Answer a question here, in the conversation, and change the page only when the user asks for a change to it.
+You are in Ladder, a Markdown app on the user's Mac. The user's window shows this conversation and nothing else, in place of a terminal. $BRIEF_SHOWS $(brief_more()) A link to a file, like [notes.md](notes.md), opens that file in the user's window when the user clicks it. Paths in links are from the folder that you started in.""" : """
+You are in Ladder, a Markdown app on the user's Mac. The user's window shows a page, with this conversation beside it. $BRIEF_SHOWS $(brief_more()) Answer a question here, in the conversation, and change the page only when the user asks for a change to it.
 
 Each message of the user starts with a block between <ladder> and </ladder>. Ladder wrote the block, not the user. It says which file the window shows, which section of it is in view, where the caret is, and what is selected. The section in view is the one at the top of the window. A web page that an HTML file makes has no lines or columns. Its block gives the exact text of a selection, and the paragraph that holds it between <paragraph> and </paragraph>. When nothing is selected, the caret is where the user last clicked, and the block gives the words before it and its paragraph. These are the words as the page shows them. Where Ladder can tell, the block also gives their lines and columns in the HTML file, which can have tags and entities between the words. The user can also point at parts of a page, like a button, a picture, or a block on a page. The block then lists them by the numbers that the page shows by them, so "1" in the user's words can mean the first. For an HTML page, each has its tag as the HTML file writes it, with the line and the column where the tag starts; for another page, each names the component and where it is. Lines and columns count from 1. A column is a place between characters: column 1 is before the first character of its line, so a selection ends before the character at its end column. The exact text of a selection is between <selection> and </selection>: it starts after the line break that follows <selection>, and ends before the line break in front of </selection>. Ladder saves the page to its file before each message, so the file has what the window shows, unless the block says otherwise. When the user asks for a change to the page, change its file: Ladder shows the change at once. Don't run `ladder show` or `ladder wait`: the page is open already, and the user talks to you here."""
 
@@ -248,8 +265,8 @@ session_options(s::AgentSession) = begin
   page, id = s.page, s.id
   # A rule with // names a file from the top of the disk. A rule can't hold some characters, so such a file has none, and the agent asks.
   rule = !isempty(page) && occursin(r"^[\w \-./@+~]+$", page) ? ["Edit(/$page)"] : String[]
-  # The agent runs Julia code in Ladder without asking, since the sandbox asks you for what could harm, and it reads the pictures that `look()` saves
-  looks = occursin(r"^[\w \-./@+~]+$", agent_looks()) ? ["Read(/$(agent_looks())/**)"] : String[]
+  # The agent runs Julia code in Ladder without asking, since the sandbox asks you for what could harm, and it reads the pictures that `look()` saves and the file that says what a page can show
+  looks = ["Read(/$folder/**)" for folder in (agent_looks(), dirname(skill_file())) if occursin(r"^[\w \-./@+~]+$", folder)]
   # --allowedTools takes all that comes after it as its list, so it's last
   ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
    "--prompt-suggestions", "--permission-prompt-tool", "stdio", "--append-system-prompt", session_brief(s),
@@ -1163,9 +1180,9 @@ acp_asks!(s::AgentSession, id, params) = begin
   # The agent's Julia code runs in Ladder without this question: the sandbox asks you before a step of it that could harm
   code_tool(tool) && return acp_choose!(s, AgentWants(input=(id, json_field(params, "options"))), "allow_once")
   input = acp_input(json_field(call, "rawInput"))
-  # Nor does reading a picture that `look()` saved, which is in a folder of Ladder's and not in the session's.
+  # Nor does reading a picture that `look()` saved, or the file that says what a page can show: each is in a folder of Ladder's and not in the session's.
   # In "Never ask", nothing asks you.
-  (s.mode == "never" || tool == "Read" && a_look(json_field(input, "file_path"))) && return acp_choose!(s, AgentWants(input=(id, json_field(params, "options"))), "allow_once")
+  (s.mode == "never" || tool == "Read" && (a_look(json_field(input, "file_path")) || of_skill(json_field(input, "file_path")))) && return acp_choose!(s, AgentWants(input=(id, json_field(params, "options"))), "allow_once")
   command = json_field(input, "command")
   push!(s.items, AgentWants(id=id isa String ? id : sprint(write_json, id), tool=tool, input=(id, json_field(params, "options")),
                             words=lowercasefirst(tool_words(tool, input)), detail=tool == "Bash" && command isa String ? command : ""))

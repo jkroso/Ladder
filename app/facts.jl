@@ -22,6 +22,8 @@ const ICON_FILE = joinpath(@__DIR__, "icon.png")
 const STARTER_FILE = joinpath(@__DIR__, "starter.c")
 const ENTITLEMENTS_FILE = joinpath(@__DIR__, "entitlements.plist")
 const CLI_FILE = joinpath(ROOT, "plugin", "bin", PROGRAM)
+"The folder of the page skill, whose SKILL.md says what a page can show. Ladder tells each agent to read that file."
+const SKILL_DIR = joinpath(ROOT, "plugin", "skills", "page")
 
 # The welcome pages, live-block code files and assets packed into the app
 const WELCOME_PAGES = (
@@ -100,6 +102,9 @@ zip_file(version) = joinpath(BUILD_DIR, "$APP_NAME-$version.zip")
 
 "The zip file for a Windows release of `version`"
 windows_zip_file(version) = joinpath(BUILD_DIR, "$APP_NAME-Windows-$version.zip")
+
+"The folder that the built app writes the page skill's files to, in `dir`, Ladder's folder for app data"
+skill_dir(dir=support_dir()) = joinpath(dir, "skills", "page")
 
 "Ladder's folder for app data (Application Support on macOS, AppData\\Local on Windows)"
 support_dir() = Sys.iswindows() ? joinpath(get(ENV, "LOCALAPPDATA", joinpath(homedir(), "AppData", "Local")), APP_NAME) :

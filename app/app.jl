@@ -207,6 +207,9 @@ const BUILTIN_VERSIONS = loaded_package_versions()
 "The text of the `ladder` command for the terminal, which shows a file or what a pipe sends: see plugin/bin/ladder"
 const ladder_command = read(Facts.CLI_FILE, String)
 
+"The text of each file of the page skill, by its name. The built app writes them to a folder, and Ladder tells each agent to read them: see `skill_file` in agent/session.jl"
+const page_skill = Dict(name => read(joinpath(Facts.SKILL_DIR, name), String) for name in readdir(Facts.SKILL_DIR))
+
 "SHA-256 stamp of all bundled sources, welcome pages, and CLI script; if dir/.unpacked matches, unpack skips all disk reads"
 const UNPACK_STAMP = begin
   ctx = SHA.SHA256_CTX()
@@ -222,6 +225,7 @@ const UNPACK_STAMP = begin
     SHA.update!(ctx, read(joinpath(PAGES, name))); SHA.update!(ctx, UInt8[0])
   end
   SHA.update!(ctx, codeunits(ladder_command))
+  foreach(name -> SHA.update!(ctx, codeunits(name * "\0" * page_skill[name] * "\0")), sort!(collect(keys(page_skill))))
   bytes2hex(SHA.digest!(ctx))
 end
 
@@ -342,6 +346,8 @@ unpack(dir) = begin
     command = joinpath(dir, "bin", Facts.PROGRAM)
     put(command, ladder_command)
     chmod(command, 0o755)
+    # The page skill's files, which say what a page can show, are where Ladder tells each agent to read them
+    foreach(name -> put(joinpath(Facts.skill_dir(dir), name), page_skill[name]), keys(page_skill))
     put(stamp, UNPACK_STAMP)
   end
   BUILTIN_PACKAGE_VERSIONS[] = BUILTIN_VERSIONS

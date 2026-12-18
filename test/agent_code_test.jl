@@ -221,6 +221,14 @@ else
       k = findfirst(==("--allowedTools"), options)
       @test "mcp__ladder__julia" in options[k+1:end] && "Read(/$(K.agent_looks())/**)" in options[k+1:end]
       @test occursin("You have a tool named julia", K.session_brief(s))
+      # Each agent is told of the file that says what a page can show, as not each one has the page skill, and reads it without asking
+      guide = K.skill_file()
+      @test isfile(guide) && occursin("## What a page can have", read(guide, String)) && occursin("A `result` code block", read(guide, String))
+      @test "Read(/$(dirname(guide))/**)" in options[k+1:end]
+      @test occursin("The file `$guide` says more about what a page can show", K.session_brief(s))
+      @test occursin("`$guide`", K.session_brief(K.AgentSession(agent="Codex", turns=true))) && occursin("`$guide`", K.session_brief(K.AgentSession(agent="Antigravity")))
+      @test K.of_skill(joinpath(dirname(guide), "sums.md")) && !K.of_skill(joinpath(dir, "SKILL.md")) && !K.of_skill(nothing)
+      @test occursin("`$guide`", Offer.guide(nothing))
       # An agent that works by turns is told of the tool too, and each turn's program gets the session's tool server as a setting of its own
       codex = K.AgentSession(agent="Codex", id="sess", turns=true)
       @test occursin("You have a tool named julia", K.session_brief(codex))

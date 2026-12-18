@@ -56,7 +56,8 @@ end
 
 "What `x` is and how an agent works with it, in a few sentences, or \"\" when Ladder has nothing to say of it"
 about(x) = ""
-about(::Nothing) = "The window shows text, or nothing that Ladder can say more of. Read and change its file with your own tools. A part of a page can bring functions of its own, like a 3D design that a `view` block shows: when the page has such a part, `guide(shown)` lists it, with its functions."
+about(::Nothing) = "The window shows text, or nothing that Ladder can say more of. Read and change its file with your own tools. A part of a page can bring functions of its own, like a 3D design that a `view` block shows: when the page has such a part, `guide(shown)` lists it, with its functions." *
+                   (SKILL[] === nothing ? "" : " The file `$(SKILL[]())` says what a page can show and how to write each kind of part, from its heading \"What a page can have\" down.")
 
 "What `x` is in a few words, like \"the SolidCraft design bracket.sc\", for the list of a page's parts"
 title(x) = ""
@@ -172,6 +173,9 @@ end
 
 "What gives the folder of the pictures that agents read, which an agent's program may read without asking. Set once the code of a session loads."
 const LOOKS = Ref{Any}(nothing)
+
+"What gives the file that says what a page can show: see `skill_file` in session.jl. Set once the code of a session loads."
+const SKILL = Ref{Any}(nothing)
 
 "What wakes the UI event loop when a background thread schedules work on the main thread. Set once the UI loads."
 const WAKE_MAIN = Ref{Any}(nothing)
