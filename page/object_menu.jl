@@ -22,7 +22,7 @@
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Player" toggle!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/STLViewer" reset!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/WorldView" => Worlds
-@use "../markdown" Kind Line WIDE_MARK wide_above only_id isdone opens_callout wikitarget front_matter fence_lang
+@use "../markdown" Kind Line WIDE_MARK wide_above only_id isdone opens_callout wikitarget front_matter fence_lang MATH
 @use "../base" exports...
 @use "../additions" exports...
 @use "../blocks/result_block" exports...
@@ -428,14 +428,23 @@ thing_name(b::Buffer, x::PageThing) =
   x.kind == "quote" ? (opens_callout(kinds(b)[x.first]) ? "Callout" : "Quote") :
   x.kind == "code" ? "Code" :
   x.kind == "picture" ? (transcludes(b, x.first) ? "Part" : "Picture") :
-  x.kind == "block" ? block_called(x.lang) :
+  x.kind == "block" ? block_called(b, x) :
   uppercasefirst(x.kind)
 
-"The name of a block in the language `lang`, as the Insert menu has it, like Chart"
-block_called(lang) = begin
-  for x in INSERTS
-    x isa Tuple && !isempty(x[2]) && fence_lang(x[2][1]) == lang && return x[1]
+"""
+The name of the block `x` of the page `b`, as the Insert menu has it, like
+Chart. A block that the Insert menu has no item for has the name that the
+sidebar gives it, like D2 Diagram, in the case of a menu's words.
+"""
+block_called(b::Buffer, x::PageThing) = begin
+  lang = x.lang
+  for y in INSERTS
+    y isa Tuple && !isempty(y[2]) && fence_lang(y[2][1]) == lang && return y[1]
   end
+  lang == MATH && return "Formula"
+  haskey(BLOCKS, lang) && return titlecase(in_latest(block_name, BLOCKS[lang]); strict=false)
+  # A block that a file defines has the name of its language
+  block_source(b, x.first) === nothing || return titlecase(replace(lang, '_' => ' '); strict=false)
   "Block"
 end
 

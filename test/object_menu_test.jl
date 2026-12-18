@@ -185,6 +185,22 @@ end
   again!()
 end
 
+@testset "Delete names a block that the Insert menu has no item for" begin
+  # In a folder of its own, so that this page and its file don't touch the page of the window
+  own = mktempdir()
+  write(joinpath(own, "progress.jl"), "progress(lines) = length(lines)\n")
+  text = "```d2\na -> b\n```\n\n```web\nhttps://example.com\n```\n\n```math\nx^2\n```\n\n```progress\n1\n```\n\n```chart\na: 1\n```\n"
+  b = K.Buffer(path=joinpath(own, "blocks.md"), lines=String.(split(text, '\n')))
+  # K.thing_name is the calendar's, which has the same name
+  called(fence) = parentmodule(K.PageThing).thing_name(b, K.thing_at(b, line_of(fence)))
+  line_of(fence) = findfirst(==(fence), b.lines)
+  @test called("```d2") == "D2 Diagram"
+  @test called("```web") == "View"
+  @test called("```math") == "Formula"
+  @test called("```progress") == "Progress"
+  @test called("```chart") == "Chart"
+end
+
 @testset "a value of the page's own type adds its items" begin
   i = line("dice = Dice")
   right_click(spot("Dice(6)")); choose("Run the Block")

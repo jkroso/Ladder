@@ -26,7 +26,7 @@ first_node(T) = first(v for v in values(e.nodes) if v isa T)
   spot = first((x, y) for y in 2:4:K.num(r.height), x in 4:8:200 if (at((K.num(r.left) + x, K.num(r.top) + y)); p = Browsers.point(b); p !== nothing && Browsers.link_at(b, p...) !== nothing))
   right_click((K.num(r.left) + spot[1], K.num(r.top) + spot[2]))
   @test words()[1:3] == ["Open Link", "Open Link in Browser", "Copy Link"]
-  @test "Reload" in words() && "Delete Block" in words()
+  @test "Reload" in words() && "Delete View" in words()
   K.close_menu!(w)
 
   d = first(v for (k, v) in e.nodes if k isa Tuple && k[1] == :diagram)
