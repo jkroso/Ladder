@@ -184,11 +184,14 @@ end
 Type `name` in place of the text from column `start` of line `i` to the caret,
 as the list of names does. In a wiki link, the ]] that ends the link comes too,
 unless the link has its end already. The caret goes past a ]] that's just after the name.
+A character that's typed by its name, like π for \\pi, takes the place of its name and
+the \\: see page/symbols.jl.
 """
 complete!(e, i, start, name) = begin
   b = e.buf
+  symbol = startswith(rest(b.lines[i], start), '\\')
   edit!(b, (i, start), b.caret, name)
-  kinds(b)[i].kind == Kind.code && return
+  (symbol || kinds(b)[i].kind == Kind.code) && return
   after = rest(b.lines[i], b.caret[2])
   ends, opens = findfirst("]]", after), findfirst("[[", after)
   if ends === nothing || (opens !== nothing && first(opens) < first(ends))

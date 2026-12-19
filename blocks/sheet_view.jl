@@ -18,7 +18,8 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw ui show_tooltip! register_font
 @use "github.com/jkroso/UI.jl/Interface/objc" sel
 @use "../files/pictures" natural
-@use "../markdown" Kind
+@use "../markdown" Kind MATH
+@use "../page/symbols" symbol_start symbols_for
 @use "../code/highlight" tokens
 @use "./sheet" SHEET Result NONE compile_names add_compiled! sheetcells parts uses tally known ident cases properties_at SHEET_PAGE
 @use "./calc_async" async_calc calc_slot! calc_run! safe_same
@@ -35,7 +36,7 @@ export SPREAD_Y, gridrows, cellnames, spreadgrid, spreadsheet, ring, spreadop!, 
        exprpieces, chip_w, result_x, sheet_case, sheetgrid, row_top, expr_x, cellflow, cellunder, rowunder,
        place, sheetseg, sheetlines, next_row!, sheet_tab!, erase_row!, isnamechar, offered,
        suggesting, suggestion, suggest_key!, suggestbox, LinkNotes, Suggesting, enter,
-       JustTyped, typed_here!, just_typed
+       JustTyped, typed_here!, just_typed, symbols_offered
 
 const SPREAD_Y = 5px   # above and below the text of a cell
 
@@ -870,6 +871,9 @@ offered(e) = begin
   selecting(b) && return nothing
   # The sheet of a SolidCraft design's parameters shows the design's own list of names: see cad/view.jl
   design_field_of(e) isa DesignSheet && return nothing
+  # After a \, the list has the characters that start with the name typed after it, and no names
+  found = symbols_offered(e)
+  found === nothing || return isempty(found[3]) ? nothing : found
   # A code block offers names too, and the name of a wiki link offers pages
   insheet(b, i) || return (found = code_offered(e); found === nothing ? wiki_offered(e) : found)
   cs = sheetcells(b.lines[i])
@@ -929,6 +933,50 @@ parts_offered(e, s, rows, names, i, lo, dot) = begin
   word = filter(p -> !(p in lead) && any(w -> startswith(w, typed), split(lowercase(p), '_', keepempty=false)), found)
   isempty(lead) && isempty(word) ? nothing : (i, dot, [lead; word])
 end
+
+"""
+The characters that the name typed before the caret could be the start of, as
+in Julia's REPL, like π for \\pi: the line, the column before the \\, and the
+characters. See page/symbols.jl. The list can be empty. It's nothing when no
+name with a \\ is before the caret, in a sheet, in code or in the words of a
+page. LaTeX, as in a formula, has no list, as its \\ starts its own names.
+"""
+symbols_offered(e) = begin
+  b = e.buf
+  i, col = b.caret
+  line = kinds(b)[i]
+  # The list shows only where the page can draw it: under the words of a line, or of a cell of a sheet
+  item(e, i).content isa Union{Sheet,Flow} || return nothing
+  lo = 0
+  if insheet(b, i)
+    cs = sheetcells(b.lines[i])
+    c = cs[nearest(cs, col)]
+    c.lo <= col <= c.limit || return nothing
+    lo = c.lo
+  elseif line.kind == Kind.code
+    line.lang in (MATH, HEX, BITS, "latex", "tex") && return nothing
+  elseif line.kind in (Kind.fence, Kind.table)
+    return nothing
+  end
+  chars = collect(b.lines[i])
+  start = symbol_start(chars, lo, col, prose=line.kind != Kind.code)
+  start === nothing && return nothing
+  typed = '\\' * lstrip(String(chars[start+1:col]), '\\')
+  (i, start, [v for (_, v) in symbols_for(typed)])
+end
+
+"""
+The name with a \\ of each of `found`, the characters that the list offers for
+the name that's typed from column `start` of line `i`
+"""
+symbol_names(b, i, start, found) = begin
+  chars = collect(b.lines[i])
+  named = Dict(v => k for (k, v) in symbols_for('\\' * lstrip(String(chars[start+1:b.caret[2]]), '\\')))
+  [get(named, v, "") for v in found]
+end
+
+"True when the list that starts at column `start` of line `i` is of characters, like π for \\pi"
+symbol_list(b, i, start) = (text = b.lines[i]; start < length(text) && text[nextind(text, 0, start + 1)] == '\\')
 
 "Which name of the list of names is chosen, and the list that esc hid. Each is kept with the place its list is for."
 @def mutable struct Suggesting
@@ -1013,7 +1061,8 @@ suggestbox(e) = begin
   if s isa Sheet
     r = findfirst(==(i), s.rows)
     r === nothing && return ()
-    f, dx = cellflow(s, r, length(s.cells[r]))
+    # The cell that the caret is in: a list of characters shows under a row's name too
+    f, dx = cellflow(s, r, nearest(s.cells[r], e.buf.caret[2]))
     k, x = spot(f, start)
     face = Face(SHEET_FONT, SHEET_WEIGHT, s.size, colours.ink, false)
     across, down = item_room(e, it)[1] + dx + x, row_top(s, r) + f.lh * k
@@ -1026,20 +1075,23 @@ suggestbox(e) = begin
   else
     return ()
   end
-  # In Julia code, each name has what it is at the right of its row, in a paler colour. A page has its folder there.
-  notes = !(s isa Flow) ? fill("", length(names)) :
+  # In Julia code, each name has what it is at the right of its row, in a paler colour. A page has its folder there,
+  # and a character its name, like \pi for π.
+  notes = symbol_list(e.buf, i, start) ? symbol_names(e.buf, i, start, names) :
+          !(s isa Flow) ? fill("", length(names)) :
           prose ? [get(state_of(e, LinkNotes).notes, n, "") for n in names] : name_notes(e, i, names)
   pale = Face(face, color=colours.dim)
   span(note) = sum(((part, f),) -> measure(f, part), runs(note, pale), init=0px)
-  needs(n, note) = measure(face, n) + (isempty(note) ? 0px : NOTE_GAP + span(note))
+  needs(n, note) = spared_width(n, face) + (isempty(note) ? 0px : NOTE_GAP + span(note))
+  # A character that the font lacks, like the 😄 of \:smile:, is in a font that has it
+  word(n) = (t = Text(n, size=face.size, family=face.family, subfamily=face.style, color=colours.ink, wrap=WrapMode.none);
+             hasall(face, n) ? t : Row(Alignment.Start, spared(n, face)...))
   wide = max(150px, maximum(map(needs, names, notes)) + 26px)
   list = Column(fixed(wide), Alignment.Start, padding(4px), radius(7px), background(colours.float), border(1px, :solid, colours.line), lifted,
     name="Names",
     [Row(width(grow=grow), height(face.size * 1.8), Alignment.Center, padding(8px, 0px), radius(4px),
          background(j == chosen ? colours.active : clear),
-       (isempty(note) ? (Text(n, size=face.size, family=face.family, subfamily=face.style, color=colours.ink, wrap=WrapMode.none),) :
-        (Box(Text(n, size=face.size, family=face.family, subfamily=face.style, color=colours.ink, wrap=WrapMode.none)),
-         Box(width(grow=grow), height(1px)), spared(note, pale)...))...)
+       (isempty(note) ? (word(n),) : (Box(word(n)), Box(width(grow=grow), height(1px)), spared(note, pale)...))...)
      for (j, (n, note)) in enumerate(zip(names, notes))]...)
   # A list that's too wide for the room at its right stays in the window
   left = clamp(text_left(e) + across - 9px, 8px, max(8px, window_size(e)[1] - 8px - wide))
