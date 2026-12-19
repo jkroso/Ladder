@@ -86,6 +86,10 @@ end
   type(e, w, " \\*not slanted*")
   @test e.buf.lines[1] == "Stars \\*not slanted*"
   @test drawn(e, 1) == "Stars *not slanted*"
+  # So does a \ before ~ or `, as in CommonMark
+  type(e, w, " \\~~not struck~~ \\`not code`")
+  @test e.buf.lines[1] == "Stars \\*not slanted* \\~~not struck~~ \\`not code`"
+  @test drawn(e, 1) == "Stars *not slanted* ~~not struck~~ `not code`"
   # An escaped \ that shows: what's typed after it reads as it always did
   e2, w2 = window("Path \\\\\n", name="escaped.md")
   @test drawn(e2, 1) == "Path \\"

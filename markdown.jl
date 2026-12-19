@@ -442,6 +442,16 @@ end
 
 isword(c::Char) = isletter(c) || isdigit(c)
 
+"""
+True when a \\ before `c` makes `c` plain, as CommonMark reads it: `c` is one
+of ASCII's marks, like *, \$, ` or @. A \\ before any other character, like a
+letter or a curly quote, is a \\.
+"""
+escapable(c::Char) = '!' <= c <= '/' || ':' <= c <= '@' || '[' <= c <= '`' || '{' <= c <= '~'
+
+"True when the character at `j` of `chars` has a \\ before it that makes it plain: an odd number of \\ come straight before it"
+escaped_at(chars, j) = (k = j - 1; while k >= 1 && chars[k] == '\\'; k -= 1 end; isodd(j - 1 - k))
+
 "The index where `delim` next starts in `chars[from:to]`, or 0"
 find(chars, delim::String, from, to) = begin
   n = length(delim)
@@ -453,8 +463,9 @@ end
 
 """
 Where the run that opens with `delim` at `i` closes, or 0 if it doesn't. The
-text between can't start or end with a space, and an _ inside a word like
-snake_case doesn't count.
+text between can't start or end with a space, an _ inside a word like
+snake_case doesn't count, and nor does a mark with a \\ before it, like the \\*
+of "*a \\* b*".
 """
 closer(chars, delim::String, i, to) = begin
   n = length(delim)
@@ -463,7 +474,7 @@ closer(chars, delim::String, i, to) = begin
   delim[1] == '_' && i > 1 && isword(chars[i-1]) && return 0
   j = start + 1
   while (j = find(chars, delim, j, to)) != 0
-    ok = !isspace(chars[j-1]) && !(delim[1] == '_' && j + n <= to && isword(chars[j+n]))
+    ok = !isspace(chars[j-1]) && !(delim[1] == '_' && j + n <= to && isword(chars[j+n])) && !escaped_at(chars, j)
     # A lone * can't close on the first star of a **
     # In ***both***, the ** closes on the last two stars
     ok && n == 2 && j + 2 <= to && chars[j+2] == delim[1] && return j + 1
@@ -624,7 +635,7 @@ function scan!(out, chars, from, to, style::Style, offset)
     c = chars[i]
     next = i < to ? chars[i+1] : '\0'
     delim, inner = "", style
-    if c == '\\' && i < to && ispunct(next)
+    if c == '\\' && i < to && escapable(next)
       emit(plain, i - 1); emit(i, i, markup=true)
       plain = i + 1
       i += 2
@@ -838,5 +849,5 @@ end
 "How many words are in a document"
 words(lines) = sum(text -> count(_ -> true, eachmatch(r"[\p{L}\p{N}][\p{L}\p{N}'’-]*", text)), lines, init=0)
 
-export Kind, Line, Span, Cell, classify, spans, link_text_end, link_end, link_address, PICTURE_ADDRESS, tablecells, isdivider, words, isdone, front_matter, matter_keys, after_matter, MATTER, TOML_MATTER, MATH, CALLOUTS, callout, opens_callout, wikilink, wikitarget, block_id, only_id
+export Kind, Line, Span, Cell, classify, spans, escapable, link_text_end, link_end, link_address, PICTURE_ADDRESS, tablecells, isdivider, words, isdone, front_matter, matter_keys, after_matter, MATTER, TOML_MATTER, MATH, CALLOUTS, callout, opens_callout, wikilink, wikitarget, block_id, only_id
 export COMMENT, opens_comment, closes_comment, fence_lang, fence_settings, WIDE_SETTING, WIDE_MARK, wide_above, widened

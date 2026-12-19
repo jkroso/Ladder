@@ -9,7 +9,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
 @use "./files/pictures" natural
 @use "./html" NOTE
-@use "./markdown" Kind Line Span Cell spans tablecells isdivider MATTER TOML_MATTER MATH only_id PICTURE_ADDRESS
+@use "./markdown" Kind Line Span Cell spans escapable tablecells isdivider MATTER TOML_MATTER MATH only_id PICTURE_ADDRESS
 @use "./markdown" COMMENT WIDE_MARK widened
 @use "./blocks/sheet" sheetcells parts shown
 @use "./blocks/spreadsheet" spreadcells
@@ -599,7 +599,7 @@ though the mark means nothing.
 const PAGE_MARKS = "\\`*_~=\$%{}[]()<>^!|#-+."
 
 "True when a \\ before `c` hides, as Markdown reads it, though `c` means nothing in a line of text"
-idle_mark(c::Char) = ispunct(c) && !(c in PAGE_MARKS)
+idle_mark(c::Char) = escapable(c) && !(c in PAGE_MARKS)
 
 """
 What goes into the text when `c` is typed at `p` as rich text: `c`, or `c`

@@ -3,7 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
-@use "../markdown" Kind classify link_text_end link_end
+@use "../markdown" Kind classify escapable link_text_end link_end
 @use "../blocks/sheet" parts known shown
 @use "../merge" changes combine
 @use "../base" exports...
@@ -71,7 +71,7 @@ named_links(lines) = begin
     while j <= n
       haskey(past, j) && (j = past[j]; continue)
       c, next = chars[j], j < n ? chars[j+1] : '\0'
-      if c == '\\' && ispunct(next)
+      if c == '\\' && escapable(next)
         j += 2
       elseif c == '`'
         k = findnext(==('`'), chars, j + 1)

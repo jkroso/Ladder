@@ -19,6 +19,8 @@
   # Code, a link to a heading of the same page, a footnote and a bracket after a \ aren't links to a file
   @test isempty(K.named_links(["`[[A]]` and [[#Head]] and [^1] and \\[[B]] and [x](#here)"]))
   @test isempty(K.named_links(["```", "[[A]] and [a](a.md)", "```"]))
+  # A ` after a \ starts no code, so the link after it is a link
+  @test [n for (_, _, _, n, _) in K.named_links(["\\`[[A]]\\`"])] == ["A"]
   # A table writes the | of a wiki link as \|
   @test [n for (_, _, _, n, _) in K.named_links(["| [[A\\|words]] | x |"])] == ["A"]
   # A place after a name moves with the name's end, and a place inside it goes to the new name's end
