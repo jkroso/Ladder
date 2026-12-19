@@ -89,13 +89,18 @@ open_design(path::AbstractString; changes=Dict{String,String}(), sandbox::Union{
     m.problem = sprint(showerror, err)
     return m
   end
-  Engines.call!(m.engine, "list_commands") do answer, problem
-    answer isa Vector || return
-    for c in answer
-      c isa JSON.Object && (m.commands[c["id"]] = c)
+  list_commands(args=JSON.Object("fields" => Any["id", "label", "icon"])) =
+    Engines.call!(m.engine, "list_commands", args) do answer, problem
+      if answer isa Vector
+        for c in answer
+          c isa JSON.Object && haskey(c, "id") && (m.commands[c["id"]] = c)
+        end
+        m.version += 1
+      elseif !isempty(args)
+        list_commands(JSON.Object())
+      end
     end
-    m.version += 1
-  end
+  list_commands()
   vary!(m, changes)
   refresh!(m)
   finalizer(close!, m)

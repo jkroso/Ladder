@@ -17,7 +17,7 @@
 
 "The item of the command `id`, or nothing when this SolidCraft has no such command"
 command(v, id; w=Views.window_of(v)) =
-  haskey(v.model.commands, id) ? MenuItem(String(v.model.commands[id]["label"]), () -> start!(v, id, w), icon=design_icon(command_icon(v, id)), keys=get(Views.KEYS_OF, id, "")) :
+  haskey(v.model.commands, id) ? MenuItem(Views.command_name(v, id), () -> start!(v, id, w), icon=design_icon(command_icon(v, id)), keys=get(Views.KEYS_OF, id, "")) :
   id == "parameters" ? MenuItem("Parameters", () -> start!(v, id, w), icon="sum") : nothing
 
 "The items of `list` that are there, with a line between two groups and none at the ends"

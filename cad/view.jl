@@ -1023,12 +1023,16 @@ end
 
 # --- the toolbar ---------------------------------------------------------------------
 
-"What the toolbar calls the command `id`"
-command_label(v::DesignView, id) = begin
-  haskey(Commands.SHORT, id) && return Commands.SHORT[id]
+"The full name of the command `id`, from SolidCraft's list or from `Commands.SHORT` / the id itself"
+command_name(v::DesignView, id) = begin
   c = get(v.model.commands, id, nothing)
-  c === nothing ? Commands.words(String(last(split(id, '.')))) : String(c["label"])
+  name = c === nothing ? nothing : get(c, "label", nothing)
+  name isa AbstractString && !isempty(name) ? String(name) :
+    haskey(Commands.SHORT, id) ? Commands.SHORT[id] : Commands.words(String(last(split(id, '.'))))
 end
+
+"What the toolbar calls the command `id`"
+command_label(v::DesignView, id) = haskey(Commands.SHORT, id) ? Commands.SHORT[id] : command_name(v, id)
 
 "The icon of the command `id`"
 command_icon(v::DesignView, id) = begin
@@ -1041,8 +1045,7 @@ end
 
 "What a command's tip says: its name, and the key that starts it"
 command_tip(v::DesignView, id) = begin
-  c = get(v.model.commands, id, nothing)
-  name = c === nothing ? command_label(v, id) : String(c["label"])
+  name = command_name(v, id)
   key = get(KEYS_OF, id, "")
   isempty(key) ? name : "$name ($key)"
 end
@@ -1069,8 +1072,9 @@ constraint_grid(v::DesignView) = begin
   t = theme(v)
   cell(id) = begin
     c = get(v.model.commands, id, nothing)
-    icon = c === nothing ? "feature" : String(c["icon"])
-    press!(v, (:tool, id); act=e -> start!(v, id, e.window), tip=c === nothing ? id : String(c["label"])) do hovered
+    icon = c === nothing ? nothing : get(c, "icon", nothing)
+    icon = icon isa AbstractString && !isempty(icon) ? String(icon) : "feature"
+    press!(v, (:tool, id); act=e -> start!(v, id, e.window), tip=c === nothing ? id : command_name(v, id)) do hovered
       Box(width(26px), height(26px), radius(5px), background(hovered ? t.hover : clear), border(1px, :solid, Ink.faded(t.line, 0.8)),
         Glyph(icon, size=17px, color=colorant"rgb(226,138,96)"))
     end
@@ -2100,10 +2104,16 @@ open_form!(v::DesignView, id) = begin
   # A command with no form of its own gets one from what SolidCraft says of its parameters
   if !haskey(Commands.SPECS, id) && !haskey(v.described, id)
     v.described[id] = nothing
-    Designs.Engines.call!(m.engine, "describe_command", JSON.Object("id" => id)) do answer, problem
-      v.described[id] = answer isa AbstractDict ? answer : false
-      v.form !== nothing && v.form.spec.command == id && isempty(v.form.shows) && open_form!(v, id)
-    end
+    describe_it(args=JSON.Object("id" => id, "schemas" => true)) =
+      Designs.Engines.call!(m.engine, "describe_command", args) do answer, problem
+        if !(answer isa AbstractDict) && haskey(args, "schemas")
+          describe_it(JSON.Object("id" => id))
+        else
+          v.described[id] = answer isa AbstractDict ? answer : false
+          v.form !== nothing && v.form.spec.command == id && isempty(v.form.shows) && open_form!(v, id)
+        end
+      end
+    describe_it()
   end
   spec = c === nothing ? Commands.SPECS[id] : Commands.spec(c, get(v.described, id, nothing))
   delete!(v.parts, :interference)

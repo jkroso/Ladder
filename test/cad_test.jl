@@ -13,6 +13,7 @@
 @use "../cad/design" => Models
 @use "../cad/engine" => Engines
 @use "../cad/view" => V
+@use "../cad/right_menu" => RightMenu
 
 @testset "JSON" begin
   @test JSON.parse_json("""{"a": [1, 2.5, null, true], "b": "x\\n\\u00e9"}""", JSON.Object) == JSON.Object("a" => Any[1.0, 2.5, nothing, true], "b" => "x\né")
@@ -591,6 +592,25 @@ end
   @test p3 !== p1 && p3.mass_g == 84.0
 end
 
+@testset "command labels and forms handle id-only catalog entries" begin
+  m = Models.Model("bare.sc")
+  m.commands["solid.fillet"] = JSON.Object("id" => "solid.fillet")
+  m.commands["sketch.create"] = JSON.Object("id" => "sketch.create")
+  v = V.DesignView(model=m)
+  @test V.command_label(v, "solid.fillet") == "Fillet"
+  @test V.command_tip(v, "solid.fillet") == "Fillet (F)"
+  @test V.command_icon(v, "solid.fillet") == "fillet"
+  @test V.command_tip(v, "sketch.create") == "New Sketch"
+  @test RightMenu.command(v, "solid.fillet").name == "Fillet"
+  # A form spec falls back to `described` for its help text and label when the catalog entry omits them
+  s = Commands.spec(JSON.Object("id" => "solid.thread"),
+    JSON.Object("label" => "Thread", "params" => "face: cylindrical",
+      "input" => JSON.Object("required" => Any["face"], "properties" => JSON.Object(
+        "face" => JSON.Object("type" => "array")))))
+  @test s.title == "Thread" && s.help == "face: cylindrical"
+  @test any(f -> f.key == "face" && f.kind == :face, s.fields)
+end
+
 if !Engines.available()
   @info "SolidCraft isn't on this Mac, so the finer-body check is skipped."
 else
@@ -616,6 +636,18 @@ else
       @test !isempty(slanting) && all(((a, b),) -> from_axis((a .+ b) ./ 2) > 1.9, slanting)
       @test length(rod.flat) == 3 && count(rod.flat) == 2 && length(rod.edges) == 2 && all(e -> e.closed, rod.edges)
       @test length(block.triangles) == 12 && length(block.flat) == 6 && length(block.edges) == 12
+      # SolidCraft's command catalog carries labels and icons, and describe_command returns parameter schemas
+      @test haskey(m.commands, "sketch.create") && get(m.commands["sketch.create"], "label", "") == "Create Sketch"
+      @test haskey(m.commands["sketch.create"], "icon")
+      v = V.DesignView(model=m)
+      @test V.command_tip(v, "sketch.create") == "Create Sketch"
+      @test V.command_tip(v, "solid.fillet") == "Fillet (F)"
+      @test RightMenu.command(v, "sketch.create").name == "Create Sketch"
+      V.open_form!(v, "solid.thread")
+      Models.settle!(m)
+      @test v.form !== nothing && v.form.spec.title == "Thread"
+      @test any(f -> f.key == "face" && f.kind == :face, v.form.spec.fields)
+      @test !isempty(v.form.spec.help)
     finally
       Models.close!(m)
     end

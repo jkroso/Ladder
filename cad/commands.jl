@@ -262,8 +262,14 @@ lists. `described` is what SolidCraft says of the command's parameters
 spec(c::AbstractDict, described=nothing) = begin
   id = String(c["id"])
   haskey(SPECS, id) && return SPECS[id]
-  title, icon = String(get(c, "label", id)), String(something(get(c, "icon", nothing), "feature"))
-  help = String(get(c, "params", ""))
+  raw_title = get(c, "label", nothing)
+  (raw_title === nothing || raw_title == "") && described isa AbstractDict && (raw_title = get(described, "label", nothing))
+  title = raw_title isa AbstractString && !isempty(raw_title) ? String(raw_title) : id
+  raw_icon = get(c, "icon", nothing)
+  icon = raw_icon isa AbstractString && !isempty(raw_icon) ? String(raw_icon) : "feature"
+  raw_help = get(c, "params", nothing)
+  (raw_help === nothing || raw_help == "") && described isa AbstractDict && (raw_help = get(described, "params", nothing))
+  help = raw_help isa AbstractString ? String(raw_help) : ""
   input = described isa AbstractDict ? get(described, "input", nothing) : nothing
   props = input isa AbstractDict ? get(input, "properties", nothing) : nothing
   if props isa AbstractDict && !isempty(props)

@@ -403,7 +403,11 @@ end
 
 commands(d::Held, about::AbstractString="") = begin
   if isempty(d.commands)
-    said = asked((d, then) -> Engines.call!(then, d.engine, "list_commands"), d)
+    said = try
+      asked((d, then) -> Engines.call!(then, d.engine, "list_commands", JSON.Object("compact" => true)), d)
+    catch
+      asked((d, then) -> Engines.call!(then, d.engine, "list_commands"), d)
+    end
     said isa Vector && (d.commands = said)
   end
   command_lines(d.commands, about)
