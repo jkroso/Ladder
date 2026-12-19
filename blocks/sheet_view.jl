@@ -964,7 +964,7 @@ suggest_key!(e, K) = begin
   if K == Keys.down || K == Keys.up
     state.at, state.chosen, state.hidden = (i, start), mod1(chosen + (K == Keys.down ? 1 : -1), length(names)), (0, 0)
   elseif K == Keys.enter || K == Keys.tab
-    complete!(e, i, start, names[chosen])
+    complete_each!(e, i, start, names[chosen])
   elseif K == Keys.escape
     state.at, state.chosen, state.hidden = (0, 0), 1, (i, start)
   else
@@ -972,6 +972,29 @@ suggest_key!(e, K) = begin
   end
   touch!(e)
   true
+end
+
+"""
+Type `name` at each caret, in place of what's typed of it, as `complete!` does.
+The list is for the main caret, whose name starts at column `start` of line
+`i`. The other carets typed the same characters, so each has them before it.
+A caret with other characters before it stays as it is, and so does a
+selection. When the main caret's characters start a word, so must the others':
+the cab of xcab ends a longer word, so that caret stays as it is too.
+"""
+complete_each!(e, i, start, name) = begin
+  b = e.buf
+  n = b.caret[2] - start
+  typed = lowercase(rest(head(b.lines[i], b.caret[2]), start))
+  joined = start > 0 && isnamechar(collect(b.lines[i])[start])
+  each_selection!(e) do
+    k, col = b.caret
+    (b.anchor == b.caret && col >= n) || return
+    chars = collect(b.lines[k])
+    lowercase(String(chars[col-n+1:col])) == typed || return
+    (joined || col == n || !isnamechar(chars[col-n])) || return
+    complete!(e, k, col - n, name)
+  end
 end
 
 "The folder of each page that the list of names offers for a link, by the name that the list shows, which the window keeps for the list: see `wiki_offered`"

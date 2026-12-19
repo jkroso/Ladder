@@ -169,3 +169,25 @@ end
   @test "Metres" in ask("mass in stock + m")
   @test "Metres" in ask("mass in stock / m")
 end
+
+@testset "with several carets, Return types the name at each" begin
+  fresh!()
+  K.edit!(b, (ROW, length(b.lines[ROW])), (ROW, length(b.lines[ROW])), "\nOther =\nThird = x")
+  rows = [ROW, ROW + 1, ROW + 2]
+  ends(r) = (r, length(b.lines[r]))
+  b.caret = b.anchor = ends(rows[1])
+  b.others = [(ends(r), ends(r)) for r in rows[2:end]]
+  K.keep_others!(b)
+  frames()
+  typed("big")
+  @test names() == ["Big shed"]
+  key(Keys.enter)
+  @test b.lines[rows] == ["Answer =Big shed", "Other =Big shed", "Third = xbig"]   # the big of xbig ends a longer word
+  @test length(K.others(b)) == 2   # the carets stay
+  key(Keys.z, Keys.cmd)
+  @test b.lines[rows] == ["Answer =big", "Other =big", "Third = xbig"]   # one ⌘Z takes back each name
+  # After a dot, each caret gets the part
+  typed(" + house.rooms.liv")
+  key(Keys.enter)
+  @test all(r -> endswith(b.lines[r], "house.rooms.living"), rows)
+end
