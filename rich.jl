@@ -25,7 +25,7 @@ export spread, sheet, spare_flows!, maths_line, has_maths, column_fold, column_a
        transcludes, html_block, block_is_whole, file_line, TEXT_KINDS, rich, alone, pictured, israw, by_runs,
        raw_part, marked_runs, closes_run, runs_at, richspans, unseen, wholes, first_stop, solid, free, part,
        comment_only, comment_fold, picked, step_over, settle_rich, stand!, caret_back!, markpairs, cutmask, richcut,
-       halves!, flow, laid, restyle!, table, tablerows, rowcells, within, cellat, nearest, settle,
+       halves!, as_typed, PAGE_MARKS, idle_mark, flow, laid, restyle!, table, tablerows, rowcells, within, cellat, nearest, settle,
        settle_cells, row_edge, cellpieces, cellspans!, celltexts, tableline, aligns, align, share_widths, grid, TABLE_GAP,
        cell_origin, cellcol, gridcell, unbroken, spare, PICTURE_LINE, incode, end_room, WIDE_MARK, widened,
        wide_code_at, wide_code_flow
@@ -185,8 +185,8 @@ end
 """
 The runs of line `i` that show their markup as one, each as the column where
 its markup starts and the column where it ends: bold words, a link, inline
-code, a formula, the number of a footnote, a comment, and markup that's alone,
-like the \\ before a *. A run inside another comes before it. Before them, the
+code, a formula, the number of a footnote, a comment, the \\ before a mark
+like *, with the mark, and markup that's alone. A run inside another comes before it. Before them, the
 column where the line's text starts after what starts the line, like the # of
 a heading, or 0 when nothing that starts the line is hidden in rich text.
 """
@@ -198,8 +198,11 @@ marked_runs(b::Buffer, i::Int) = begin
     s.markup || continue
     if !isempty(opened) && closes_run(ss[last(opened)].text, s.text)
       push!(out, (ss[pop!(opened)].col, s.col + length(s.text)))
-    elseif s.text == "\\" || occursin(r"^\s*\^", s.text)
-      # The \ before a character, and the name of a block at the end of its line, are runs by themselves
+    elseif s.text == "\\"
+      # The \ before a mark is a run with the mark, so it shows while the caret is just after the mark too
+      push!(out, (s.col, s.col + 2))
+    elseif occursin(r"^\s*\^", s.text)
+      # The name of a block at the end of its line is a run by itself
       push!(out, (s.col, s.col + length(s.text)))
     else
       push!(opened, k)
@@ -228,10 +231,11 @@ end
 """
 The spans of line `i` as rich text reads them: the text after what starts the
 line, or the text of each cell of a row of a table. `start` is the column
-where that text starts.
+where that text starts. With `text`, they're the spans of that text in the
+line's place, as it would read after a change.
 """
-richspans(b::Buffer, i::Int) = begin
-  text, line = b.lines[i], kinds(b)[i]
+richspans(b::Buffer, i::Int, text::AbstractString=b.lines[i]) = begin
+  line = kinds(b)[i]
   if line.kind in TEXT_KINDS
     note = line.kind == Kind.paragraph && startswith(text, "[^") ? match(NOTE, text) : nothing
     # Spaces that start a paragraph show as text, not hidden markup; only a footnote's prefix is hidden
@@ -584,6 +588,42 @@ halves!(b::Buffer) = begin
   b.caret = b.anchor = (i, col)
   around = [p for p in found if inside(p)[1] < col < inside(p)[2]]
   (join(ss[c].text for (_, c) in around), join(ss[o].text for (o, _) in reverse(around)))
+end
+
+"""
+The marks that mean something in a line of text. A \\ before one of them
+makes it plain, like \\* for a * that makes no words slanted. Markdown reads a
+\\ before any other mark, like @ or a quote, the same way, so that \\ hides,
+though the mark means nothing.
+"""
+const PAGE_MARKS = "\\`*_~=\$%{}[]()<>^!|#-+."
+
+"True when a \\ before `c` hides, as Markdown reads it, though `c` means nothing in a line of text"
+idle_mark(c::Char) = ispunct(c) && !(c in PAGE_MARKS)
+
+"""
+What goes into the text when `c` is typed at `p` as rich text: `c`, or `c`
+with a \\ before it, so that each \\ that you type shows. A \\ hides before a
+mark that means nothing, like @, and before a \\ that shows. So when `c` would
+hide a \\ that shows before the caret, or `c` is a \\ that would hide before
+such a mark, a second \\ goes before that \\, and Markdown reads the two as one
+\\ that shows. A \\ before a mark like * still hides and makes the mark plain:
+see `PAGE_MARKS`.
+"""
+as_typed(b::Buffer, p::Pos, c::Char) = begin
+  (rich(b) && (c == '\\' || idle_mark(c))) || return string(c)
+  i, col = p
+  text = b.lines[i]
+  _, was = richspans(b, i)
+  _, now = richspans(b, i, head(text, col) * c * rest(text, col))
+  held(ss, k) = findfirst(s -> s.col <= k < s.col + length(s.text), ss)
+  # True when column `k` is a \ that hides in the spans `ss`, or a character that shows in them
+  hides(ss, k) = (j = held(ss, k); j !== nothing && ss[j].markup && ss[j].text == "\\")
+  shows(ss, k) = (j = held(ss, k); j !== nothing && !(ss[j].markup || ss[j].comment))
+  next = col < length(text) ? text[nextind(text, 0, col + 1)] : '\0'
+  col > 0 && shows(was, col - 1) && hides(now, col - 1) && return "\\" * c
+  c == '\\' && hides(now, col) && (idle_mark(next) || (next == '\\' && shows(was, col))) && return "\\\\"
+  string(c)
 end
 
 "Lay out line `i` of the document"

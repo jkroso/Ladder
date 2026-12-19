@@ -54,6 +54,9 @@ type!(e, new; typing=false) = begin
   lo, hi = selection(b)
   # A third ` that opens a code block. Inside a block it would close that block instead.
   fence = new == "`" && lo == hi && kinds(b)[lo[1]].kind != Kind.code && strip(b.lines[lo[1]]) == "``" && lo[2] == length(b.lines[lo[1]])
+  # A \ that's typed on a page shows, as rich text: see `as_typed`. The words of a field, like those that go to
+  # an agent, go as they're typed.
+  typing && lo == hi && length(new) == 1 && (owner_of(e) === nothing || hosted(e) !== nothing) && (new = as_typed(b, lo, first(new)))
   if rich(b) && lo != hi
     # As rich text, the markup of text that's only partly selected stays, after what's typed
     from, to, kept = richcut(b, lo, hi, typed=!isempty(new))
