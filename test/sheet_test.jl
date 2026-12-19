@@ -157,3 +157,19 @@ const RUNS = Core.eval(Main, :(sheet_test_runs = Ref(0)))
   @test S.cases(rows; given, cache=page) == c && RUNS[] == 3 && !isempty(page)
   @test S.cases(rows; given, cache=page) == c && RUNS[] == 3
 end
+
+@testset "a row loads a file with @use" begin
+  # A file in the page's folder, loaded for the first time by the row that calls it
+  dir = mktempdir()
+  page = joinpath(dir, "idea.md")
+  write(page, "# Idea\n")
+  write(joinpath(dir, "solar.jl"), "double(x) = 2x\nstruct Sun; kwh; end\nsun(x) = Sun(x)\n")
+  rows = [("Panels", "4"), ("Model", "@use(\"./solar.jl\").sun(panels)"), ("Energy", "model.kwh * 2")]
+  out = Base.ScopedValues.with(() -> S.tally(rows), S.SHEET_PAGE => page)
+  @test endswith(out[2].text, "Sun(4)") && out[3].text == "8"
+  @test !any(r -> r.failed, out)
+  # A row that names a function of the file, after a row that loaded it
+  rows = [("", "@use \"./solar.jl\" double"), ("Twice", "double(21)")]
+  out = Base.ScopedValues.with(() -> S.tally(rows), S.SHEET_PAGE => page)
+  @test out[2].text == "42"
+end

@@ -20,7 +20,7 @@
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "../code/highlight" tokens
-@use "./sheet" SHEET Result NONE compile_names add_compiled! sheetcells parts uses tally known ident cases properties_at
+@use "./sheet" SHEET Result NONE compile_names add_compiled! sheetcells parts uses tally known ident cases properties_at SHEET_PAGE
 @use "./calc_async" async_calc calc_slot! calc_run! safe_same
 @use "./spreadsheet" SPREADSHEET spreadcells spreadtexts isformula letters answers moved
 @use "../html" escape
@@ -364,8 +364,9 @@ sheet_results(e, slot_key, texts, given, at) = begin
   slot = calc_slot!(e, (:sheet_calc, e.buf.path, slot_key))
   local_texts = copy(texts)
   local_given = copy(given)
+  file = String(e.buf.path)
   res, fresh = calc_run!(slot, (local_texts, local_given, at),
-                         () -> tally(local_texts; given=local_given, at, cache=Dict{Any,Any}()),
+                         () -> Base.ScopedValues.with(() -> tally(local_texts; given=local_given, at, cache=Dict{Any,Any}()), SHEET_PAGE => file),
                          e; fallback=() -> fill(NONE, length(local_texts)))
   if fresh
     e.flows[key] = res

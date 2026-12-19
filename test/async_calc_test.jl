@@ -144,3 +144,39 @@ end
     rm(dir; recursive=true, force=true)
   end
 end
+
+@testset "a row of a sheet loads a file of the page's folder with @use" begin
+  # Once with the sheet worked out in the frame, and once on a worker thread. Each has a file of its own,
+  # so the row loads it for the first time.
+  for async in (false, true)
+    dir = mktempdir()
+    page = joinpath(dir, "idea.md")
+    write(joinpath(dir, "solar.jl"), "double(x) = 2x\n")
+    write(page, """
+    # Idea
+
+    ```sheet
+    Panels = 21
+    Output = @use("./solar.jl").double(panels)
+    ```
+    """)
+    was_async = K.CALC_ASYNC[]
+    K.CALC_ASYNC[] = async
+    try
+      e = K.build_editor(page)
+      w = Window(e, size=(1000px, 700px))
+      (; frames) = drive(w)
+      frames(2)
+      @test K.wait_calcs!(e; timeout=10.0)
+      frames(2)
+      s_line = findfirst(==("```sheet"), e.buf.lines)
+      results = K.item(e, s_line + 1).content.results
+      @test results[2].text == "42"
+      @test !results[2].failed
+      close(w)
+    finally
+      K.CALC_ASYNC[] = was_async
+      rm(dir; recursive=true, force=true)
+    end
+  end
+end

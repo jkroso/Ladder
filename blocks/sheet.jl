@@ -536,13 +536,40 @@ the sandbox of a page from the web, which Ladder puts here around the work.
 """
 const RUN_ROW = Base.ScopedValues.ScopedValue{Any}(Core.eval)
 
-"Run the code `ex` of a row in the module `mod` of the sheet: see `RUN_ROW`"
-run_row(mod::Module, ex) = RUN_ROW[](mod, ex)
+"""
+The file of the page that the sheet is on, which Ladder puts here around the
+work. A row's `@use` reads a path like `./solar.jl` from that file's folder,
+as the page's own code does. It's "" for a sheet of no file, and Kip then
+reads the path from the folder that Ladder runs in.
+"""
+const SHEET_PAGE = Base.ScopedValues.ScopedValue{String}("")
 
-"A new module for the code of a sheet's rows, with the units"
+const USE = Symbol("@use")
+
+"""
+Run the code `ex` of a row in the module `mod` of the sheet: see `RUN_ROW`.
+Each `@use` in the code runs first, on its own, and the code then has the
+module that it gave. Julia can't call a function that's newer than the code
+that calls it, so `@use("./solar.jl").route_solar(…)` would go wrong the
+first time that it loads the file.
+"""
+run_row(mod::Module, ex) = RUN_ROW[](mod, used(mod, ex))
+
+"`ex` with each `@use` in it run in `mod` and changed to what it gives, as `run_row` says"
+used(mod::Module, ex) = ex
+used(mod::Module, ex::Expr) = begin
+  ex.head == :quote && return ex
+  ex.head == :macrocall && ex.args[1] === USE &&
+    return RUN_ROW[](mod, Expr(:macrocall, USE, LineNumberNode(1, Symbol(SHEET_PAGE[])), ex.args[3:end]...))
+  args = Any[used(mod, a) for a in ex.args]
+  all(i -> args[i] === ex.args[i], eachindex(args)) ? ex : Expr(ex.head, args...)
+end
+
+"A new module for the code of a sheet's rows, with the units and Kip's `@use`"
 sheet_module() = begin
   mod = Module(:Sheet)
-  Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits))))
+  Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits)),
+                      Expr(:const, Expr(:(=), USE, var"@use"))))
   mod
 end
 
@@ -888,4 +915,4 @@ run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
 end
 
 export SHEET, Result, NONE, Given, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
-       sheet_module, run_in_row, unknown, units, assign!, RUN_ROW
+       sheet_module, run_in_row, unknown, units, assign!, RUN_ROW, SHEET_PAGE

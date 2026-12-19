@@ -9,7 +9,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
 @use "../markdown" Line words
-@use "../blocks/sheet" SHEET parts RUN_ROW
+@use "../blocks/sheet" SHEET parts RUN_ROW SHEET_PAGE
 @use "../files/remote" => Remote
 @use "./guard" => Guard
 @use "../base" exports...
@@ -120,17 +120,18 @@ sandbox_of(m::Module, path::AbstractString, also=Module[]) = begin
 end
 
 """
-Work out a sheet of the page of `e` with `f`. The code of its rows runs in the
-sandbox when the page is from a site that you don't trust, in the sheet's own
-module, and a function of the page's module counts as the page's own.
+Work out a sheet of the page of `e` with `f`. A row's `@use` reads a path from
+the page's folder. The code of its rows runs in the sandbox when the page is
+from a site that you don't trust, in the sheet's own module, and a function of
+the page's module counts as the page's own.
 """
 sheet_work(f, e) = begin
-  path = e.buf.path
-  sandboxed(path) || return f()
+  path = String(e.buf.path)
+  sandboxed(path) || return Base.ScopedValues.with(f, SHEET_PAGE => path)
   site = sandbox_site(page_site(path))
   page = get(PAGE_MODULES, page_key(path), nothing)
   also = page === nothing ? Module[] : Module[page]
-  Base.ScopedValues.with(f, RUN_ROW => (mod, ex) -> Guard.run(Guard.Context(site, mod, also), ex))
+  Base.ScopedValues.with(f, SHEET_PAGE => path, RUN_ROW => (mod, ex) -> Guard.run(Guard.Context(site, mod, also), ex))
 end
 
 """
