@@ -73,11 +73,12 @@
 @use "./bar_hides" bar_back bar_shown bar_tick! hides_bar
 @use "./last_place" LAST_FRONT quit_place
 @use "./toasts" TOASTS
+@use "../notices" => Notices
 @use "../page/marked_things" point_tick!
 @use "./app_updates" update_tick!
 
 export WELCOME, STD_FRAME_TICKS, closes_to, current_folder, describe_window, leave_page!, window_body, window_over,
-       window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks
+       window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks, notice!, notices_tick!
 
 # --- the app -------------------------------------------------------------------------
 
@@ -692,7 +693,7 @@ inputs(e::Editor) = begin
   reusable_text(e) || return nothing
   page_object(e) === nothing || return nothing
   (length(FRAME_TICKS) == STD_FRAME_TICKS[] && isempty(inbox[]) && isempty(FOLDER_PAGES_DUE) &&
-   isempty(WEB_PAGES_DUE) && isempty(EACH_FRAME) && isempty(TOASTS) && isempty(fresh(e)) &&
+   isempty(WEB_PAGES_DUE) && isempty(EACH_FRAME) && isempty(TOASTS) && !Notices.waiting() && isempty(fresh(e)) &&
    isempty(GIT_RUNS) && isempty(state_of(e, CodeRuns).list) && isempty(terminals(e)) &&
    isempty(chats(e)) && length(BAR_PARTS) == STD_BAR_PARTS[] && !in_browser(b.path)) || return nothing
   (state_of(e, FindState).open || state_of(e, PageGlide).line != 0 || scrub_deferring(e) ||
@@ -772,6 +773,55 @@ hold!(e::Editor, ::Nothing) = (next_frame(e).hold = nothing; nothing)
 "True when `win` is the front window on screen (or an off-screen test window)."
 window_front(win) = isempty(win.glfw) || GLFW.GetWindowAttrib(win.glfw[1], GLFW.FOCUSED) != 0
 
+# --- notifications of the Mac --------------------------------------------------------
+#
+# Code from the startup page shows a notification of the Mac with `notice!`:
+# the banner at the top right of the screen, which then stays in the
+# Notification Centre. It gives the notification a kind, like :email, and an
+# id. A click on it brings Ladder to the front, and the window in front does
+# what `NOTICE_CLICKS` has for its kind, with its id. notices.jl asks the Mac.
+#
+#     Ladder.notice!(:email, path, "Sam Lee", "Roof quote", "Hi Jake, the quote is attached.")
+#     Ladder.NOTICE_CLICKS[:email] = (e, path) -> show_email!(e, path)
+
+"""
+Show a notification of the Mac that says `title`, `subtitle` and `text`. A
+click on it does what `NOTICE_CLICKS` has for `kind`, with `id`. Another
+notification with the same kind and id takes its place. The notifications
+with the same `group` stack together in the Notification Centre.
+"""
+notice!(kind::Symbol, id, title, subtitle="", text=""; group="") = Notices.post!(kind, id, title, subtitle, text; group=group)
+
+"""
+Do what the notifications that you clicked ask, in the window in front. When
+no window of Ladder is in front, the first window that has its turn does it,
+and comes to the front. The notifications that waited for the Mac to say
+whether Ladder may show them show, once it has said.
+"""
+notices_tick!(e) = begin
+  Notices.flush!()
+  win = window_of(e)
+  # A click waits for the code of the startup page, which says what a click on its notifications does
+  (win === nothing || STARTUP_LOADING[]) && return nothing
+  front = window_front(win)
+  for (kind, id) in Notices.clicked!(front)
+    f = get(NOTICE_CLICKS, kind, nothing)
+    f === nothing && continue
+    Base.invokelatest(f, e, id)
+    front || raise!(win)
+  end
+  nothing
+end
+
+"Bring the window `win` to the front, out of the Dock if it's there"
+raise!(win) = begin
+  isempty(win.glfw) && return nothing
+  GLFW.GetWindowAttrib(win.glfw[1], GLFW.ICONIFIED) != 0 && GLFW.RestoreWindow(win.glfw[1])
+  # GLFW.jl has no function for this
+  ccall((:glfwFocusWindow, GLFW.libglfw), Cvoid, (GLFW.Window,), win.glfw[1])
+  nothing
+end
+
 "True when focused editor `f` in `win` (whose root editor is `root`) displays a blinking caret."
 caret_blinks(f::Editor, root::Editor, win) = begin
   window_front(win) || return false
@@ -823,6 +873,7 @@ describe_window(e::Editor) = begin
   folder_pages_tick!(e)   # it can show a folder in the page: before all from zoom_tick! down that asks which file shows
   behind || startup_tick!(e)  # the toasts: after remote_tick!, whose toast it shows in this frame
   frame_ticks!(e)   # the work with no order, which each file added with `each_frame!`: before bar_tick!, as words of it can hang from the bar
+  behind || notices_tick!(e)   # a click on a notification of the Mac does what its kind says, which can show another file: before zoom_tick!
   # On a live window's very first frame (or while startup.md is still loading on
   # a worker thread), paint the page before running startup extensions' EACH_FRAME hooks.
   if !deferring && !STARTUP_LOADING[] && !isempty(EACH_FRAME)

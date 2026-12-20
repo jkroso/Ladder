@@ -1561,6 +1561,9 @@ end
 #
 #     Ladder.EACH_FRAME[:email] = e -> look_for_email(e)
 #
+# `notice!` shows a notification of the Mac, and `NOTICE_CLICKS` says what a
+# click on one of a kind does. See "notifications of the Mac" in windows.jl.
+#
 # Ladder has no table for a kind of block, a command or a key, because it has
 # those already: a kind of block goes in `BLOCKS`, `add_insert!` puts it in
 # the Insert menu, and `add_commands!` adds commands, with their keys, to the

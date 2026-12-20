@@ -41,7 +41,7 @@ process then have Ladder's own commands and menu.
 """
 forget() = begin
   foreach(t -> delete!(t, :notes), (K.EACH_FRAME, K.AT_QUIT, K.BAR_PARTS, K.BUTTONS, K.PAGE_TITLES, K.MATTER_TITLES, K.MATTER_CARDS,
-                                    K.PAGE_NAMES, K.FIELD_KEYS, K.SETTINGS_FOLDERS))
+                                    K.PAGE_NAMES, K.FIELD_KEYS, K.SETTINGS_FOLDERS, K.NOTICE_CLICKS))
   delete!(K.COMMANDS, :note_file)
   filter!(g -> first(g) != "Notes", K.COMMAND_GROUPS)
   filter!(a -> last(a).name != :note_file, K.ADDED_COMMANDS)
@@ -189,5 +189,27 @@ end
   @test K.issettings(s)
   K.open!(s, joinpath(dir, "page.md"))
   @test !K.issettings(s)
+  forget()
+end
+
+@testset "a notification of the Mac, and what a click on it does" begin
+  # No test asks the Mac to show a notification. A test sees what would show.
+  shown = []
+  K.Notices.poster[] = (args...) -> push!(shown, args)
+  two = joinpath(notes, "two.md")
+  K.notice!(:notes, two, "A note", "Two", "The second note.", group="notes")
+  @test shown == [(:notes, two, "A note", "Two", "The second note.", "notes")]
+  # A click on it does what the table has for its kind, in the window in front
+  clicked = []
+  K.NOTICE_CLICKS[:notes] = (o, id) -> (push!(clicked, (o, id)); K.open!(o, id))
+  K.Notices.click!(:notes, two)
+  frames()
+  @test clicked == [(e, two)] && e.buf.path == two && !K.Notices.waiting()
+  # A click on a kind that the table doesn't have does nothing
+  K.Notices.click!(:other, "x")
+  frames()
+  @test length(clicked) == 1 && !K.Notices.waiting()
+  K.open!(e, joinpath(notes, "one.md")); frames()
+  K.Notices.poster[] = (args...) -> nothing
   forget()
 end

@@ -33,7 +33,7 @@ export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top,
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
        GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, PlainCache, Rect, TranscriptButton,
        FileCheck, DesignSheet, FolderPage, SourceChooser, SearchView, SearchChoice, ChoiceMenu, ChoiceRow,
-       editors, EmailHead, EACH_FRAME, AT_QUIT, BAR_PARTS, STD_BAR_PARTS, BUTTONS, CATALOGUE, AgentKind, WebFolder, WebPage,
+       editors, EmailHead, EACH_FRAME, AT_QUIT, NOTICE_CLICKS, BAR_PARTS, STD_BAR_PARTS, BUTTONS, CATALOGUE, AgentKind, WebFolder, WebPage,
        PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
        Ties, ties, host!, shown_span, span!, WindowParts, window_parts, WindowModules, window_modules, BarSpace, bar_space,
        NextFrame, next_frame, one_more_frame!, ShownTheme, theme_shown,
@@ -1080,6 +1080,13 @@ const EACH_FRAME = SyncDict{Symbol,Any}()
 
 "What code does when Ladder quits, after its last window has closed: `f()`"
 const AT_QUIT = SyncDict{Symbol,Any}()
+
+"""
+What a click on a notification of the Mac does, by the kind of the
+notification, which `notice!` gave it: `f(e, id)`, with the id that `notice!`
+gave it, in the window of `e`. That window is the one in front.
+"""
+const NOTICE_CLICKS = SyncDict{Symbol,Any}()
 
 "More buttons for the right end of the top bar, for the page that shows: `f(e)` gives the nodes, or `()`"
 const BAR_PARTS = SyncDict{Symbol,Any}()

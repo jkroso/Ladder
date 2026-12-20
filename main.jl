@@ -366,6 +366,7 @@
 @use "./agent/for_agents" on_main
 @use "./agent/repl" => Repls
 @use "./pasteboard" => Pasteboard
+@use "./notices" => Notices
 @use "./blocks/takeoff" => Plans
 @use "./blocks/schedule" => Schedules
 @use "./blocks/chart" => Charts
