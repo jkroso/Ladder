@@ -4,7 +4,9 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl" px Column frame rect
+@use "github.com/jkroso/UI.jl" px Column frame rect scene
+@use "github.com/jkroso/UI.jl/Interface/draw" index_rects!
+@use "github.com/jkroso/URI.jl/FSPath" FSPath
 
 @testset "PAGE_ASYNC gating and budgets" begin
   @test K.LAYOUT_BUDGET[] == 0.012
@@ -149,6 +151,185 @@ end
     @test rect(box_sized).height == 120px
     @test rect(box_pos).height == 72px
   finally
+    close(w)
+  end
+end
+
+has_loading_box(w) = begin
+  index = IdDict{K.SemanticUI,K.ConcreteRect}()
+  index_rects!(index, scene(w))
+  any(x -> x isa K.LoadingBox, keys(index))
+end
+
+@testset "Async open!: fast path, slow path, and mid-load tab switch cancellation" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  fast = joinpath(dir, "fast.md")
+  slow = joinpath(dir, "slow.md")
+  slow1 = joinpath(dir, "slow1.md")
+  fast2 = joinpath(dir, "fast2.md")
+  write(warm, "# Warm\n")
+  write(fast, "# Fast Title\nBody line.\n")
+  write(slow, "# Slow Title\nLoaded asynchronously.\n")
+  write(slow1, "# Slow One\nShould be cancelled.\n")
+  write(fast2, "# Fast Two\nWinner.\n")
+
+  was_async = K.PAGE_ASYNC[]
+  was_reader = K.PAGE_READER[]
+  K.PAGE_ASYNC[] = true
+  e = K.build_editor(warm)
+  w = Window(e, size=(900px, 600px))
+  try
+    # Warm up frame/open! compilation before timing assertions
+    frame(w)
+    @test !K.page_pending(e)
+    @test e.buf.lines == ["# Warm", ""]
+
+    # 1. Fast local file open (< 15ms): real lines on frame 1, not pending
+    K.open!(e, fast)
+    @test !K.page_pending(e)
+    @test e.buf.path == fast
+    @test e.buf.lines[1] == "# Fast Title"
+    frame(w)
+    @test !has_loading_box(w)
+
+    # 2. Slow local file open: returns quickly, shows LoadingBox, then swaps in real buffer
+    K.PAGE_READER[] = p -> (p == slow && sleep(0.12); K.load(p))
+    t0 = time()
+    K.open!(e, slow)
+    dt_open = time() - t0
+    @test dt_open < 0.06
+    @test K.page_pending(e)
+    @test K.page_loading(e)
+    @test e.buf.path == slow
+    @test !haskey(e.buffers, slow)
+
+    t1 = time()
+    frame(w)
+    dt_frame = time() - t1
+    @test dt_frame < 0.06
+    @test has_loading_box(w)
+
+    @test K.wait_page_load!(e, () -> frame(w); timeout=5.0)
+    @test !K.page_pending(e)
+    @test !K.page_loading(e)
+    @test e.buf.path == slow
+    @test e.buf.lines[1] == "# Slow Title"
+    @test haskey(e.buffers, slow)
+    frame(w)
+    @test !has_loading_box(w)
+
+    # 3. Mid-load tab switch cancellation: slow1.md replaced by fast2.md
+    slow1_done = Ref(false)
+    K.PAGE_READER[] = p -> begin
+      if p == slow1
+        sleep(0.12)
+        b = K.load(p)
+        slow1_done[] = true
+        return b
+      end
+      K.load(p)
+    end
+    K.open!(e, slow1)
+    @test K.page_pending(e)
+    @test e.buf.path == slow1
+
+    K.open!(e, fast2)
+    @test !K.page_pending(e)
+    @test e.buf.path == fast2
+    @test e.buf.lines[1] == "# Fast Two"
+
+    # Wait until slow1's background worker has definitely completed
+    deadline = time() + 3.0
+    while !slow1_done[] && time() < deadline
+      sleep(0.01)
+    end
+    @test slow1_done[]
+    frame(w)
+    frame(w)
+    @test e.buf.path == fast2
+    @test e.buf.lines[1] == "# Fast Two"
+    @test !haskey(e.buffers, slow1)
+  finally
+    K.PAGE_READER[] = was_reader
+    K.PAGE_ASYNC[] = was_async
+    close(w)
+  end
+end
+
+@testset "Async list_files!: slow directory scan does not block open!" begin
+  dir1 = mktempdir()
+  dir2 = mktempdir()
+  f1 = joinpath(dir1, "one.md")
+  f2 = joinpath(dir2, "two.md")
+  f3 = joinpath(dir2, "three.md")
+  write(f1, "# One\n")
+  write(f2, "# Two\n")
+  write(f3, "# Three\n")
+
+  was_async = K.PAGE_ASYNC[]
+  was_list = K.LIST_READER[]
+  K.PAGE_ASYNC[] = true
+  e = K.build_editor(f1)
+  w = Window(e, size=(900px, 600px))
+  try
+    frame(w)
+    K.LIST_READER[] = (folder, hidden) -> (folder == dir2 && sleep(0.12); readdir(folder))
+
+    t0 = time()
+    K.open!(e, f2)
+    dt = time() - t0
+    @test dt < 0.06
+    @test K.page_loading(e)
+
+    @test K.wait_page_load!(e, () -> frame(w); timeout=5.0)
+    @test !K.page_loading(e)
+    @test f2 in e.listed
+    @test f3 in e.listed
+  finally
+    K.LIST_READER[] = was_list
+    K.PAGE_ASYNC[] = was_async
+    close(w)
+  end
+end
+
+@testset "Async .ladder folder page does not block frame(w)" begin
+  root = mktempdir()
+  sub = joinpath(root, "slow_folder")
+  mkpath(sub)
+  page = joinpath(root, "note.md")
+  write(page, "# Note\n")
+  was_async = K.PAGE_ASYNC[]
+  K.PAGE_ASYNC[] = true
+  e = K.build_editor(page)
+  w = Window(e, size=(900px, 600px))
+  try
+    # Warm up frame rendering before introducing the slow .ladder page
+    Base.invokelatest(frame, w)
+    write(joinpath(sub, ".ladder"), """
+      Slow folder kind.
+
+      ```julia
+      sleep(0.15)
+      Ladder.@def struct AsyncSlowDir <: Ladder.AbstractDirectory end
+      AsyncSlowDir
+      ```
+      """)
+    K.list_files!(e)
+    # First frame(w) should kick off async .ladder without blocking for 0.15s
+    t0 = time()
+    Base.invokelatest(frame, w)
+    dt = time() - t0
+    @test dt < 0.06
+    @test K.folder_pages_busy()
+
+    @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+    @test !K.folder_pages_busy()
+    @test haskey(K.FOLDER_PAGE_KINDS, sub)
+    d = Base.invokelatest(() -> K.FS.get(FSPath(sub)))
+    @test nameof(typeof(d)) == :AsyncSlowDir
+  finally
+    K.PAGE_ASYNC[] = was_async
     close(w)
   end
 end

@@ -38,6 +38,7 @@
 @use "./block_band" on_text
 @use "../files/bytes_view" byte_map_shows byte_map_room byte_map_over
 @use "./kpi_bar" kpi_room
+@use "./page_async" page_pending page_pending_view
 
 export blocktype, guide_under, nofile_view
 
@@ -607,6 +608,7 @@ shows over the text. Elsewhere the page leaves the mouse to what it's in.
 """
 cursor(p::Page) = begin
   e = editor(p)
+  page_pending(e) && return nothing
   w = window_of(e)
   (w === nothing || isempty(e.layout)) && return nothing
   dx, dy = w.mouse[1] - e.origin[1], w.mouse[2] - e.origin[2]
@@ -636,6 +638,7 @@ page_bottom(e, @nospecialize(o)) = nothing
 
 inputs(p::Page) = begin
   e = editor(p)
+  page_pending(e) && return nothing
   (!nofile(e) && e.buf.view in (:markdown, :code, :text) && page_object(e) === nothing &&
    page_cover(e) === nothing && !html_shown(e) && !term_shown(e) && !chat_shown(e) && !bytes_page(e.buf) &&
    !has_comments(e) && e.guide == 0 && page_foot(e) === nothing &&
@@ -647,6 +650,7 @@ end
 describe(p::Page) = begin
   e = editor(p)
   nofile(e) && return nofile_view(e)
+  page_pending(e) && return page_pending_view(e)
   # A kind of folder or of file can cover the page's whole space, as a desktop does with its wallpaper
   cover = page_cover(e)
   cover === nothing || return cover

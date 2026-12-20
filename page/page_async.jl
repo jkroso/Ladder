@@ -10,12 +10,13 @@
 @use "../shared" STARTUP_WAKE
 @use "../editor_type" hosted state_of
 @use "../folder_page" on_screen
-@use "../buffer" RUN_WAIT
+@use "../buffer" RUN_WAIT load
 @use "../blocks/calc_async" calcs_run
 
 export PAGE_ASYNC, page_async, LAYOUT_BUDGET, OPEN_INLINE_WAIT,
+       PAGE_READER, LIST_READER,
        PageLoadState, page_load_state, page_load_gen!, page_load_current,
-       page_pending, page_loading, PAGE_LOADING_HOOKS, wake_page!, wait_page_load!,
+       page_pending, page_pending_view, page_loading, PAGE_LOADING_HOOKS, wake_page!, wait_page_load!,
        LoadRing, LoadingBox
 
 """
@@ -32,6 +33,12 @@ const LAYOUT_BUDGET = Ref(0.012)
 
 "Inline fast-path wait (seconds) in `open!` / `list_files!` before showing a loading state."
 const OPEN_INLINE_WAIT = Ref(0.015)
+
+"Testable file reader used by async `open!` to load a local file into a `Buffer`."
+const PAGE_READER = Ref{Function}(load)
+
+"Optional testable hook `(folder, hidden) -> names_or_objects` for async `list_files!`."
+const LIST_READER = Ref{Any}(nothing)
 
 "True when page loading for editor `e` should run asynchronously."
 page_async(e) = begin
@@ -142,4 +149,11 @@ describe(b::LoadingBox) = begin
         Box(Text(b.label, size=13px, family=SANS, color=colours.dim, wrap=WrapMode.none)))
   Box(w, height(b.tall), Alignment.Center, padding(12px, 8px), radius(6px),
       border(1px, :solid, colours.line), background(colours.block), inner)
+end
+
+"Centered loading card shown while `e`'s active file is being read off the main thread."
+page_pending_view(e) = begin
+  label = isempty(e.buf.path) ? "Opening…" : "Opening $(basename(e.buf.path))…"
+  Box(width(grow=grow), height(grow=grow), Alignment.Center,
+      LoadingBox(label=label, tall=48px, wide=280px))
 end

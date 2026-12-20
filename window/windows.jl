@@ -78,6 +78,7 @@
 @use "../notices" => Notices
 @use "../page/marked_things" point_tick!
 @use "./app_updates" update_tick!
+@use "../page/page_async" page_async OPEN_INLINE_WAIT PAGE_READER LIST_READER PageLoadState page_load_state page_load_gen! page_load_current page_pending page_loading wake_page!
 
 export WELCOME, STD_FRAME_TICKS, closes_to, current_folder, describe_window, leave_page!, window_body, window_over,
        window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks, notice!, notice_kind!, notices_tick!, agents_done_tick!
@@ -207,15 +208,11 @@ end
 # A folder gets its kind from `FS.kinds`, by its path, or from a page of its
 # own, the file `.ladder` in it: see "a folder's own page".
 
-"""
-Read the sidebar's folder again: what it lists, and the object of each one.
-The objects are new each time, so a folder that code gave a kind since the
-last time has that kind now.
-"""
-list_files!(e) = begin
+const ENTRIES_HOOK = HookCache(Tuple{Any,AbstractDirectory})
+
+"Apply a directory `d` and its sorted `found` entries to editor `e`'s sidebar state on thread 1."
+apply_listed!(e, d, found::Vector{FSObject}) = begin
   empty!(e.entries)
-  d = isdir(e.folder) ? FS.get(FSPath(e.folder)) : nothing
-  found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
   d isa AbstractDirectory && invoke(setindex!, Tuple{Dict{String,FSObject}, Any, String}, e.entries, d, e.folder)
   e.listed = String[joinpath(e.folder, o.path.name) for o in found]
   e.files = String[]
@@ -227,6 +224,66 @@ list_files!(e) = begin
   end
   # The file finder lists the links to web pages with the folder's pages: see `finder_files`
   e.nodes[:web_links] = String[e.listed[i] for i in eachindex(found) if web_link(found[i]) !== nothing]
+end
+
+"Pure directory scan for plain directories, safe to execute on a background worker thread."
+scan_dir_entries(d::AbstractDirectory, hidden::Bool, ignored, trash::String, reader=nothing) = begin
+  dir = string(d.path)
+  shows(n) = hidden ? n != ".DS_Store" : !left_out(joinpath(dir, n), ignored) || n == trash
+  raw = reader === nothing ? (try readdir(dir) catch; String[] end) : reader(dir, hidden)
+  raw isa AbstractVector{<:FSObject} && return FSObject[o for o in raw]
+  names = raw === nothing ? (try readdir(dir) catch; String[] end) : String[String(x) for x in raw]
+  found = FSObject[]
+  for name in sort!(names, by=lowercase)
+    shows(name) || continue
+    # A link that leads nowhere, a socket, and a file that left since the folder was read have no object to list
+    o = try FS.child(d, name) catch; nothing end
+    o === nothing || push!(found, o)
+  end
+  [filter(isdir, found); filter(o -> isfile(o) || web_link(o) !== nothing, found)]
+end
+
+"""
+Read the sidebar's folder again: what it lists, and the object of each one.
+The objects are new each time, so a folder that code gave a kind since the
+last time has that kind now.
+"""
+list_files!(e) = begin
+  st = page_load_state(e)
+  lgen = (st.pending_list_gen += 1)
+  st.pending_list_task = nothing
+  st.pending_list_folder = ""
+  folder = String(e.folder)
+  if !isdir(folder)
+    return apply_listed!(e, nothing, FSObject[])
+  end
+  d = FS.get(FSPath(folder))
+  reader = LIST_READER[]
+  can_async = page_async(e) && d isa AbstractDirectory &&
+    (reader !== nothing || d isa FS.Directory || hook_is_default(ENTRIES_HOOK, entries, typeof(e), typeof(d)))
+  if can_async
+    hidden = e.hidden
+    ignored = Folders.ignored()
+    trash = Sys.isapple() && folder == homedir() ? basename(Trash.trash()) : ""
+    t = working!(Threads.@spawn begin
+      found = scan_dir_entries(d, hidden, ignored, trash, reader)
+      (d, found, lgen)
+    end)
+    timedwait(() -> istaskdone(t), OPEN_INLINE_WAIT[]; pollint=0.001)
+    if istaskdone(t)
+      res = try fetch(t) catch; (d, FSObject[], lgen) end
+      return apply_listed!(e, res[1], res[2])
+    else
+      haskey(e.entries, folder) || apply_listed!(e, d, FSObject[])
+      st.pending_list_folder = folder
+      st.pending_list_task = t
+      Threads.@spawn (try wait(t) catch end; wake_page!())
+      redraw_in!(e, 0.02)
+      return e.nodes[:web_links]
+    end
+  end
+  found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
+  apply_listed!(e, d, found)
 end
 
 """
@@ -242,18 +299,7 @@ has no other place for it.
 entries(e, d::AbstractDirectory) = begin
   dir = string(d.path)
   trash = Sys.isapple() && dir == homedir() ? basename(Trash.trash()) : ""
-  ignored = Folders.ignored()
-  shows(n) = e.hidden ? n != ".DS_Store" : !left_out(joinpath(dir, n), ignored) || n == trash
-  found = FSObject[]
-  # macOS doesn't let Ladder read some folders, like the Trash without Full Disk Access. Those list nothing.
-  names = try readdir(dir) catch; String[] end
-  for name in sort!(names, by=lowercase)
-    shows(name) || continue
-    # A link that leads nowhere, a socket, and a file that left since the folder was read have no object to list
-    o = try FS.child(d, name) catch; nothing end
-    o === nothing || push!(found, o)
-  end
-  [filter(isdir, found); filter(o -> isfile(o) || web_link(o) !== nothing, found)]
+  scan_dir_entries(d, e.hidden, Folders.ignored(), trash)
 end
 
 "The address of the web page that the link `o` leads to, or nothing when `o` isn't a link to one"
@@ -536,6 +582,64 @@ page_span(e) = begin
   (side, w - side - right_room(e) - right_beside(e))
 end
 
+"True when `path` can safely be read into a `Buffer` on a background worker thread."
+async_openable(path) =
+  isfile(path) && !in_browser(path) &&
+  (PAGE_READER[] !== load || ismarkdown(path) || lowercase(splitext(path)[2]) in CODE_FILES || foreign(path))
+
+"Invalidate any pending async file open for `e` and return the new generation number."
+cancel_pending_open!(e) = begin
+  gen = page_load_gen!(e)
+  st = page_load_state(e)
+  st.pending_path = ""
+  st.pending_task = nothing
+  st.pending_gen = 0
+  gen
+end
+
+"Poll pending async file opens and folder listings for `e` on thread 1."
+page_load_tick!(e) = begin
+  st = get(e.states, PageLoadState, nothing)
+  st isa PageLoadState || return nothing
+  t = st.pending_task
+  if t !== nothing
+    if istaskdone(t)
+      path, gen = st.pending_path, st.pending_gen
+      st.pending_path = ""
+      st.pending_task = nothing
+      st.pending_gen = 0
+      if page_load_current(e, path, gen)
+        b = try fetch(t) catch; Buffer(path=path) end
+        e.buffers[path] = b
+        e.buf = b
+        e.scroll.offset = b.offset
+        empty!(e.flows)
+        redraw_in!(e, 0)
+      end
+    else
+      redraw_in!(e, 0.02)
+    end
+  end
+  lt = st.pending_list_task
+  if lt !== nothing
+    if istaskdone(lt)
+      folder = st.pending_list_folder
+      st.pending_list_task = nothing
+      st.pending_list_folder = ""
+      if !get(e.nodes, :closed, false) && e.folder == folder
+        res = try fetch(lt) catch; nothing end
+        if res !== nothing && res[3] == st.pending_list_gen
+          apply_listed!(e, res[1], res[2])
+          redraw_in!(e, 0)
+        end
+      end
+    else
+      redraw_in!(e, 0.02)
+    end
+  end
+  nothing
+end
+
 """
 Show the file at `path`. A file that's already open keeps its changes. The
 file that leaves goes on the list that `go_back!` reads, unless `record` is false.
@@ -557,7 +661,31 @@ open!(e, path; record=true) = begin
   of = behind_of(e)
   of === nothing || return open!(of, path; record)
   leave_page!(e, path; record)
-  e.buf = page_buffer(e, path)
+  gen = cancel_pending_open!(e)
+  if page_async(e) && !haskey(e.buffers, path) && async_openable(path)
+    reader = PAGE_READER[]
+    t = working!(Threads.@spawn begin
+      b = reader(path)
+      kinds(b)
+      b
+    end)
+    timedwait(() -> istaskdone(t), OPEN_INLINE_WAIT[]; pollint=0.001)
+    if istaskdone(t)
+      b = try fetch(t) catch; Buffer(path=path) end
+      e.buffers[path] = b
+      e.buf = b
+    else
+      st = page_load_state(e)
+      st.pending_path = String(path)
+      st.pending_task = t
+      st.pending_gen = gen
+      e.buf = Buffer(path=path, fixed=true, reading=true)
+      Threads.@spawn (try wait(t) catch end; wake_page!())
+      redraw_in!(e, 0.02)
+    end
+  else
+    e.buf = page_buffer(e, path)
+  end
   add_tab!(e)   # the file stays open as a tab in the sidebar until ⌘W closes it
   no_new_tab!(e)   # a file that shows in a new tab takes the tab's place
   keep_recent!(e, path)
@@ -653,6 +781,7 @@ end
 "Show no file in the window: an empty page that nothing can be typed in"
 show_no_file!(e) = begin
   leave_page!(e, "")
+  cancel_pending_open!(e)
   e.buf = Buffer(fixed=true)
   e.scroll.offset = 0px
   e.popup = :none
@@ -674,6 +803,7 @@ const STD_FRAME_TICKS = Ref(0)
 inputs(e::Editor) = begin
   get(e.nodes, :closed, false) && return nothing
   behind_of(e) === nothing || return nothing
+  (page_loading(e) || folder_pages_busy()) && return nothing
   win = window_of(e)
   (win === nothing || win.animating || !isempty(popups(win))) && return nothing
   pal_key = if e.popup == :none
@@ -694,7 +824,7 @@ inputs(e::Editor) = begin
   isempty(b.others) || return nothing
   reusable_text(e) || return nothing
   page_object(e) === nothing || return nothing
-  (length(FRAME_TICKS) == STD_FRAME_TICKS[] && isempty(inbox[]) && isempty(FOLDER_PAGES_DUE) &&
+  (length(FRAME_TICKS) == STD_FRAME_TICKS[] && isempty(inbox[]) && folder_pages_empty() &&
    isempty(WEB_PAGES_DUE) && isempty(EACH_FRAME) && isempty(TOASTS) && !Notices.waiting() && isempty(fresh(e)) &&
    isempty(GIT_RUNS) && isempty(state_of(e, CodeRuns).list) && isempty(terminals(e)) &&
    isempty(chats(e)) && length(BAR_PARTS) == STD_BAR_PARTS[] && !in_browser(b.path)) || return nothing
@@ -740,7 +870,15 @@ describe(e::Editor) = begin
   behind_of(e) === nothing || return scene   # what follows is the window's, not a page's
   # A folder's page that waits runs when the frame is made, so that no part of a frame meets code that's
   # newer than the frame. The next frame is drawn with what the page loaded.
-  isempty(FOLDER_PAGES_DUE) || (run_folder_pages!(); epoch[] += 1)
+  if !folder_pages_empty()
+    if page_async(e) && Threads.nthreads(:default) >= 2
+      start_folder_pages_async!()
+      redraw_in!(e, 0.02)
+    else
+      run_folder_pages!()
+      epoch[] += 1
+    end
+  end
   # A web folder's page runs then too, once its site may run code. See "a web folder's own page".
   isempty(WEB_PAGES_DUE) || (run_web_folder_pages!(); epoch[] += 1)
   # An extension that finished cloning loads after the frame is made, so this frame never meets newer methods.
@@ -1071,7 +1209,8 @@ describe_window(e::Editor) = begin
   behind || receive!(e)   # a file that macOS asked for shows: before all that works on the page that shows
   await_default!(e)
   remote_tick!(e)   # a page from the web that came shows: before `refresh!`, and before all that works on the page that shows
-  moved = refresh!(e.buf)
+  page_load_tick!(e)   # swap in an async file read or folder listing before `refresh!`
+  moved = page_pending(e) ? nothing : refresh!(e.buf)
   moved === nothing || (stay!(e, moved); fresh!(e, moved))
   # The bars beside the lines that just changed fade, so the window is drawn again while they show
   isempty(fresh(e)) || redraw_in!(e, 1/30)
@@ -1277,6 +1416,16 @@ onclose(e::Editor, ::Window) = begin
   # It counts as closed from here on. The steps below can wait, as for a program to end, and an agent's code that asks
   # for its page or a picture meanwhile is told that the window is closed
   e.nodes[:closed], e.nodes[:place] = true, place
+  page_load_gen!(e)
+  st = get(e.states, PageLoadState, nothing)
+  if st isa PageLoadState
+    st.pending_path = ""
+    st.pending_task = nothing
+    st.pending_gen = 0
+    st.pending_list_task = nothing
+    st.pending_list_folder = ""
+    st.pending_list_gen += 1
+  end
   bring_all_back!(e)   # the pages that agents work on behind it close with it
   close_looks!(e)
   Base.filter!(o -> o !== e, editors)

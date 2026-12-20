@@ -7,7 +7,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in!
+@use "github.com/jkroso/UI.jl" epoch padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
 @use "./notes_page" => NotesPages NotesDirectory
 @use "./macfolders_page" => MacPages DownloadsDirectory TrashDirectory PicturesDirectory ScreenshotsDirectory mac_kind
@@ -25,9 +25,12 @@
 @use "../markdown" front_matter
 @use "../video/video_view" VideoDirectory
 @use "../image/image_view" ImageDirectory
+@use "../page/page_async" PAGE_LOADING_HOOKS wake_page!
 
 export ask_web_folders!, FOLDER_PAGE_KINDS, folder_page_lines, FOLDER_PAGE_STOPPED,
-       FOLDER_PAGES_DUE, FOLDER_PAGES_RAN, folder_pages_tick!, FOLDER_PAGES_WORLD, folder_pages!,
+       FOLDER_PAGES_DUE, FOLDER_PAGES_LOCK, FOLDER_PAGES_TASK, FOLDER_PAGES_DONE,
+       folder_pages_busy, folder_pages_empty, start_folder_pages_async!,
+       FOLDER_PAGES_RAN, folder_pages_tick!, FOLDER_PAGES_WORLD, folder_pages!,
        folder_shown!, found_kind, kind_from, kind_name, kind_page, kind_page_written, KindChoice,
        OWN_KINDS, page_kind, pages_callable, PLACE_KINDS, SITE_KINDS, run_folder_pages!, run_web_folder_pages!,
        show_folder_as!, site_answers, SITE_ANSWERS, SITE_ASKER, site_runs!, sites_file,
@@ -75,6 +78,15 @@ export ask_web_folders!, FOLDER_PAGE_KINDS, folder_page_lines, FOLDER_PAGE_STOPP
 const FOLDER_PAGE_KINDS = Dict{String,Tuple{Float64,Any}}()
 "The paths of the folders whose page waits to run, because it's new or it was saved again"
 const FOLDER_PAGES_DUE = String[]
+"Lock guarding `FOLDER_PAGE_KINDS`, `FOLDER_PAGES_DUE`, `FOLDER_PAGES_TASK`, and `FOLDER_PAGES_DONE`."
+const FOLDER_PAGES_LOCK = ReentrantLock()
+"Active background `.ladder` folder-page runner task, or `nothing`."
+const FOLDER_PAGES_TASK = Ref{Any}(nothing)
+"Completed background `.ladder` results `(path, mtime, kind, err_msg)` awaiting main-thread flush."
+const FOLDER_PAGES_DONE = Tuple{String,Float64,Any,Union{Nothing,String}}[]
+const FOLDER_PAGES_DONE_MODS = Tuple{String,Module}[]
+const FOLDER_PAGES_INFLIGHT = Dict{String,Float64}()
+const FOLDER_PAGES_UNTOAST = String[]
 "How many times the kind of a folder with a page can have changed. A window lists its folder again when this has grown."
 const FOLDER_PAGES_RAN = Ref(0)
 "What failed in a folder's page when it last ran, or \"\", and when"
@@ -84,6 +96,21 @@ const FOLDER_PAGES_WORLD = Ref{UInt}(0)
 
 "True when the code that asks started after the last page ran, so it can call what the pages loaded"
 pages_callable() = Base.tls_world_age() >= FOLDER_PAGES_WORLD[]
+
+"True while a background `.ladder` runner is active or completed results await flush on thread 1."
+folder_pages_busy() = lock(FOLDER_PAGES_LOCK) do
+  (FOLDER_PAGES_TASK[] !== nothing && !istaskdone(FOLDER_PAGES_TASK[])) || !isempty(FOLDER_PAGES_DONE)
+end
+
+"True when no `.ladder` folder pages are waiting to start."
+folder_pages_empty() = lock(() -> isempty(FOLDER_PAGES_DUE), FOLDER_PAGES_LOCK)
+
+folder_pages_hook(e) = folder_pages_busy()
+
+__init__() = begin
+  folder_pages_hook in PAGE_LOADING_HOOKS || push!(PAGE_LOADING_HOOKS, folder_pages_hook)
+  nothing
+end
 
 """
 The kind that the page of the folder at `path` gives the folder, or nothing
@@ -95,15 +122,35 @@ page, so to that code the folder is plain.
 page_kind(path::AbstractString) = begin
   # A folder that macOS doesn't let Ladder look in, like the Trash without Full Disk Access, has no page
   st = try stat(joinpath(path, FOLDER_PAGE)) catch; nothing end
-  kept = get(FOLDER_PAGE_KINDS, path, nothing)
-  if st === nothing || !isfile(st)
-    # The folder lost its page, so it's plain from now on, and a toast about the page goes
-    kept === nothing || (delete!(FOLDER_PAGE_KINDS, path); FOLDER_PAGES_RAN[] += 1; untoast!(path))
+  on_main = Threads.threadid() == 1
+  lost, queued, kept = lock(FOLDER_PAGES_LOCK) do
+    kept = get(FOLDER_PAGE_KINDS, path, nothing)
+    if st === nothing || !isfile(st)
+      if kept !== nothing
+        # The folder lost its page, so it's plain from now on, and a toast about the page goes
+        delete!(FOLDER_PAGE_KINDS, path)
+        delete!(FOLDER_PAGES_INFLIGHT, path)
+        FOLDER_PAGES_RAN[] += 1
+        on_main || push!(FOLDER_PAGES_UNTOAST, String(path))
+        return (true, false, nothing)
+      end
+      return (false, false, nothing)
+    end
+    mt = mtime(st)
+    inflight = get(FOLDER_PAGES_INFLIGHT, path, -1.0)
+    queued = false
+    if (kept === nothing || kept[1] != mt) && inflight != mt && !(path in FOLDER_PAGES_DUE)
+      push!(FOLDER_PAGES_DUE, String(path))
+      queued = true
+    end
+    (false, queued, kept)
+  end
+  if lost
+    on_main ? untoast!(path) : wake_page!()
     return nothing
   end
-  if (kept === nothing || kept[1] != mtime(st)) && !(path in FOLDER_PAGES_DUE)
-    push!(FOLDER_PAGES_DUE, path)
-    foreach(e -> redraw_in!(e, 0), editors)   # the page runs when a frame is made
+  if queued
+    on_main ? foreach(e -> redraw_in!(e, 0), editors) : wake_page!()
   end
   kept !== nothing && pages_callable() ? kept[2] : nothing
 end
@@ -124,6 +171,100 @@ end
 # A folder of no kind asks the page of each folder in it
 FS.kind(d::FS.Directory, path::FSPath) = folder_kind(path)
 
+"Apply any completed background `.ladder` results and pending toast removals on thread 1."
+flush_folder_pages!() = begin
+  done, mods, unt = lock(FOLDER_PAGES_LOCK) do
+    d = isempty(FOLDER_PAGES_DONE) ? nothing : copy(FOLDER_PAGES_DONE)
+    d === nothing || empty!(FOLDER_PAGES_DONE)
+    ms = isempty(FOLDER_PAGES_DONE_MODS) ? nothing : copy(FOLDER_PAGES_DONE_MODS)
+    ms === nothing || empty!(FOLDER_PAGES_DONE_MODS)
+    u = isempty(FOLDER_PAGES_UNTOAST) ? nothing : copy(FOLDER_PAGES_UNTOAST)
+    u === nothing || empty!(FOLDER_PAGES_UNTOAST)
+    (d, ms, u)
+  end
+  if unt !== nothing
+    for path in unt
+      untoast!(path)
+    end
+  end
+  if mods !== nothing
+    for (file, m) in mods
+      PAGE_MODULES[page_key(file)] = m
+    end
+  end
+  done === nothing && return false
+  for (path, at, kind, err_msg) in done
+    lock(FOLDER_PAGES_LOCK) do
+      FOLDER_PAGE_KINDS[path] = (at, kind)
+      get(FOLDER_PAGES_INFLIGHT, path, -1.0) == at && delete!(FOLDER_PAGES_INFLIGHT, path)
+    end
+    if err_msg === nothing
+      untoast!(path)
+    else
+      FOLDER_PAGE_STOPPED[] = ("The $FOLDER_PAGE page of $(basename(path)) stopped. " * err_msg, time())
+      toast!(path, "The $FOLDER_PAGE page of $(basename(path)) stopped", err_msg)
+    end
+  end
+  FOLDER_PAGES_RAN[] += 1
+  FOLDER_PAGES_WORLD[] = Base.get_world_counter()
+  epoch[] += 1
+  foreach(e -> redraw_in!(e, 0), editors)
+  true
+end
+
+"Start a serialized background worker to execute queued `.ladder` folder pages off thread 1."
+start_folder_pages_async!() = begin
+  lock(FOLDER_PAGES_LOCK) do
+    isempty(FOLDER_PAGES_DUE) && return nothing
+    t = FOLDER_PAGES_TASK[]
+    t !== nothing && !istaskdone(t) && return nothing
+    FOLDER_PAGES_TASK[] = working!(Threads.@spawn run_folder_pages_worker!())
+  end
+  nothing
+end
+
+run_folder_pages_worker!() = begin
+  try
+    while true
+      job = lock(FOLDER_PAGES_LOCK) do
+        while !isempty(FOLDER_PAGES_DUE)
+          path = popfirst!(FOLDER_PAGES_DUE)
+          file = joinpath(path, FOLDER_PAGE)
+          isfile(file) || continue
+          at = mtime(file)
+          FOLDER_PAGES_INFLIGHT[path] = at
+          return (path, file, at)
+        end
+        FOLDER_PAGES_TASK[] = nothing
+        nothing
+      end
+      job === nothing && break
+      path, file, at = job
+      m = nothing
+      kind, err_msg = try
+        m = Base.invokelatest(code_module, file)
+        value = Base.invokelatest(page_value, m, file)
+        value === nothing || (value isa Type && value <: AbstractDirectory) ||
+          error("The last `julia` block of the page gave $(Base.invokelatest(repr, value)), which isn't a kind of folder.")
+        (value, nothing)
+      catch err
+        (nothing, trouble(err))
+      end
+      lock(FOLDER_PAGES_LOCK) do
+        m === nothing || push!(FOLDER_PAGES_DONE_MODS, (file, m))
+        push!(FOLDER_PAGES_DONE, (path, at, kind, err_msg))
+      end
+      wake_page!()
+    end
+  catch
+    lock(FOLDER_PAGES_LOCK) do
+      FOLDER_PAGES_TASK[] = nothing
+    end
+    rethrow()
+  end
+  nothing
+end
+
 """
 Run the page of each folder that waits. The kind that a page gives is its
 folder's from now on. Code that was running before this can't call what the
@@ -131,8 +272,12 @@ pages loaded, so it goes on with `Base.invokelatest`, or leaves the folder to
 the next frame.
 """
 run_folder_pages!() = begin
-  while !isempty(FOLDER_PAGES_DUE)
-    path = popfirst!(FOLDER_PAGES_DUE)
+  flush_folder_pages!()
+  while true
+    path = lock(FOLDER_PAGES_LOCK) do
+      isempty(FOLDER_PAGES_DUE) ? nothing : popfirst!(FOLDER_PAGES_DUE)
+    end
+    path === nothing && break
     file = joinpath(path, FOLDER_PAGE)
     isfile(file) || continue
     at = mtime(file)
@@ -147,7 +292,10 @@ run_folder_pages!() = begin
       toast!(path, "The $FOLDER_PAGE page of $(basename(path)) stopped", trouble(err))
       nothing
     end
-    FOLDER_PAGE_KINDS[path] = (at, kind)
+    lock(FOLDER_PAGES_LOCK) do
+      FOLDER_PAGE_KINDS[path] = (at, kind)
+      delete!(FOLDER_PAGES_INFLIGHT, path)
+    end
   end
   FOLDER_PAGES_RAN[] += 1
   FOLDER_PAGES_WORLD[] = Base.get_world_counter()
@@ -164,7 +312,7 @@ folder_pages!(path::AbstractString) = begin
   # A folder is met only when the folders that it's in have their kinds, so each look can find one more page
   for _ in 1:length(splitpath(path))
     try FS.get(FSPath(path)) catch end
-    isempty(FOLDER_PAGES_DUE) && break
+    folder_pages_empty() && break
     run_folder_pages!()
   end
   nothing
@@ -189,12 +337,15 @@ end
 
 "List the sidebar's folder again when the kind of a folder with a page can have changed since the window last listed it"
 folder_pages_tick!(e) = begin
+  flush_folder_pages!()
   s = state_of(e, FolderPagesSeen)
-  (s.ran == FOLDER_PAGES_RAN[] || !pages_callable()) && return
-  s.ran = FOLDER_PAGES_RAN[]
-  list_files!(e)
-  find_object_again!(e)   # the folder that the page shows is found again too
-  show_opened!(e)   # a window that was opened on a folder shows it in the page, if its page said that its kind does
+  if s.ran != FOLDER_PAGES_RAN[] && pages_callable()
+    s.ran = FOLDER_PAGES_RAN[]
+    list_files!(e)
+    find_object_again!(e)   # the folder that the page shows is found again too
+    show_opened!(e)   # a window that was opened on a folder shows it in the page, if its page said that its kind does
+  end
+  folder_pages_busy() && redraw_in!(e, 0.02)
   nothing
 end
 
