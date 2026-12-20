@@ -30,6 +30,7 @@
 @use "../window/tabs" side_least
 @use "../window/fill_view" fill_wide
 @use "./caret_span" caret_span
+@use "./kpi_bar" kpi_room
 
 export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width
@@ -916,7 +917,8 @@ reveal!(e) = begin
     x > b.across + e.width - SIDE_ROOM && (b.across = x - e.width + SIDE_ROOM)
     scroll_sideways!(e, 0px)
   end
-  lo, hi = PAGE_TOP + top - 30px, PAGE_TOP + bottom + 40px
+  # The caret stays over the bar of the page's KPIs, which floats at the foot of the window
+  lo, hi = PAGE_TOP + top - 30px, PAGE_TOP + bottom + 40px + kpi_room(e)
   # A span taller than the window would bounce between its top and its bottom on each reveal
   e.scroll.viewport > 0px && (hi = min(hi, lo + e.scroll.viewport))
   scroll_into_view!(e.scroll, lo, hi)

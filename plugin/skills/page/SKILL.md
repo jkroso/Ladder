@@ -284,6 +284,7 @@ Litres = area * 2 / (16m^2 / litre) = 6litre
 ````
 
 - A row can use the rows of the sheets above it, a measure of a `takeoff` by its name, and a task of a `timelog`, which is the hours of that task.
+- A sheet whose opening line is ```` ```sheet kpi ```` holds the page's KPIs: the numbers that matter most, like `Speed` or `Ship itself >= battery mass`. Each row is a name from the page, an expression, or a name of its own with an expression. Put it at the end of the page. While it's off the screen, Ladder shows its rows in a bar at the foot of the window, with how much each one changed. Give a page one only when the user wants to watch some of its numbers while they change others.
 
 A `spreadsheet` is a grid. Column letters and row numbers name the cells, and a cell that starts with `=` is a formula.
 

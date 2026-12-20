@@ -47,6 +47,7 @@
 @use "./page_mouse" exports...
 @use "./page_menu" exports...
 @use "./transclusion" exports...
+@use "./kpi_bar" kpi_items kpi_sum_items
 
 export PageThing, thing_at, thing_lines, move_thing!, duplicate_thing!, delete_thing!, turn_into!, given_value, TURNS, file_items
 
@@ -276,6 +277,7 @@ run_groups(e, w) = begin
   from = giver_at(e, w.mouse)
   own = Any[MenuItem("Copy Value", () -> copy_text!(e, words))]
   from === nothing || push!(own, MenuItem("Go to Where It's Set", () -> go_to_giver!(e, from); icon="open"))
+  append!(own, kpi_sum_items(e, r.line, r.from))
   v = sum_value(e, r)
   v === nothing ? [own] : [thing_items(something(v), made_workspace(e)), own]
 end
@@ -416,7 +418,8 @@ sheet_items(e) = Any[
   MenuItem("Duplicate Row", () -> duplicate_lines!(e); icon="duplicate", keys=keys_for(e, :duplicate_line)),
   MenuItem("Move Row Up", () -> move_lines!(e, -1); icon="up", off=!insheet(e.buf, e.buf.caret[1] - 1), keys=keys_for(e, :line_up)),
   MenuItem("Move Row Down", () -> move_lines!(e, 1); icon="down", off=!insheet(e.buf, e.buf.caret[1] + 1), keys=keys_for(e, :line_down)),
-  MenuItem("Delete Row", () -> delete_lines!(e); keys=keys_for(e, :delete_line))]
+  MenuItem("Delete Row", () -> delete_lines!(e); keys=keys_for(e, :delete_line)),
+  kpi_items(e)...]
 
 "The shortcut of the command `name` as a menu shows it, like ⌘C, or \"\""
 keys_for(e, name::Symbol) = haskey(keys_now(e).of, name) ? String(strip(hint(e, name))) : ""

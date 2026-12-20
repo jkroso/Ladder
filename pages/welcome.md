@@ -420,6 +420,10 @@ So `Tiles = kitchen floor tiles / 0.36m^2` follows the outline that's drawn on t
 
 A sheet with long names or long expressions can be wider than the page, as a table can. Hold the mouse over the sheet, and click the button beside its top right corner. The names of the rows go out into the margin at the left. The line after them is at the left edge of the page's text. What each row comes to goes out into the margin at the right. So the expressions get the whole width of the text. Ladder writes the word `wide` after `sheet`, on the line that opens the block. Click the button again to make the sheet as wide as the page. A wide sheet stays wide when you drag it, or cut or copy it and paste it.
 
+A page can keep its most important numbers, its KPIs, in view. Write the word `kpi` after `sheet` on the line that opens a sheet, and give the sheet a row for each number, like `Speed` or `Days at sea`. A row can be a name that the page gives above it, any expression, or a name of its own with an expression. Put the sheet at the end of the page, since it uses the names of the parts above it. While the sheet isn't on the screen, its rows show in a bar at the foot of the window.
+
+After you change the page, each number that went up or down shows an arrow and how much, like ▲0.3, until your next change. The steps of one drag, or the letters of one word, are one change. A row that comes to true or false shows a tick, or a red cross. Click a number to go to where the page gives it its value. Click the arrow at the right end of the bar to see all of the rows, each with a small line of the values it has had since the page opened. To add a number, right-click a row of another sheet, or a sum that gives a name, and choose Add to KPIs. The first one makes the sheet at the end of the page.
+
 ## Sums in a line of text
 
 A sum can go in a line of text too. Write a `!` and then the sum between backticks, and the line shows what the sum comes to. Press ⌘E and click a line to see its sums.

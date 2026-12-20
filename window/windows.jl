@@ -52,6 +52,7 @@
 @use "../page/table_bar" exports...
 @use "../page/wide_table" exports...
 @use "../page/corner_buttons" corner_over
+@use "../page/kpi_bar" kpi_over
 @use "./page_as_app" exports...
 @use "./showed_before" exports...
 @use "../page/line_history" exports...
@@ -1219,7 +1220,7 @@ window_over(e) = begin
   e.popup in (:finder, :projects) || delete!(e.nodes, :finder_matches_cache)
   # The command palette has nothing behind it that dims the page, and it shows while it slides down after it closes
   popup = palette_shows(e) ? (palette(e),) : e.popup == :none ? () : (node!(Backdrop, e, :backdrop), finder(e))
-  (panel_edge(e)..., tablebar(e)..., wide_over(e)..., corner_over(e)..., put_back_over(e)..., outcome_over(e)..., callbox(e)..., suggestbox(e)..., findbar(e)..., sound_over(e)..., fill_over(e)..., ladder_over(e)..., lines_back_over(e)..., task_over(e)..., slides_over(e)..., takeoff_over(e)..., zoom_over(e)...,
+  (panel_edge(e)..., tablebar(e)..., wide_over(e)..., corner_over(e)..., put_back_over(e)..., outcome_over(e)..., callbox(e)..., suggestbox(e)..., findbar(e)..., kpi_over(e)..., sound_over(e)..., fill_over(e)..., ladder_over(e)..., lines_back_over(e)..., task_over(e)..., slides_over(e)..., takeoff_over(e)..., zoom_over(e)...,
    (screening(e) || bar_shown(e) == 0 ? () : (bar_back(e)..., node!(TopBar, e, :topbar), bar_end(e)...))...,   # a video that fills the screen is all that the window shows
    popup...)
 end

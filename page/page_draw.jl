@@ -37,6 +37,7 @@
 @use "../window/windows" page_cover
 @use "./block_band" on_text
 @use "../files/bytes_view" byte_map_shows byte_map_room byte_map_over
+@use "./kpi_bar" kpi_room
 
 export blocktype, guide_under, nofile_view
 
@@ -599,13 +600,14 @@ end
 """
 The room under the last line of the page. A code file scrolls on until its last
 lines are at the top of the window, so a box that opens under them has room to
-show. A kind of folder whose own page has no text to type at its end can have
+show. A page has room for the bar of its KPIs too, while it's open as a
+card. A kind of folder whose own page has no text to type at its end can have
 less: see `page_bottom(e, o)`.
 """
 const PAGE_BOTTOM_HOOK = HookCache(Tuple{Any,Any})
 
 page_bottom(e) = numbered(e.buf) ? max(PAGE_BOTTOM, e.scroll.viewport - CODE_END) :
-  (o = page_object(e); (o === nothing || hook_is_default(PAGE_BOTTOM_HOOK, page_bottom, typeof(e), typeof(o))) ? PAGE_BOTTOM : convert(px, something(Base.invokelatest(page_bottom, e, o), PAGE_BOTTOM)))
+  (o = page_object(e); (o === nothing || hook_is_default(PAGE_BOTTOM_HOOK, page_bottom, typeof(e), typeof(o))) ? max(PAGE_BOTTOM, kpi_room(e) + 40px) : convert(px, something(Base.invokelatest(page_bottom, e, o), PAGE_BOTTOM)))
 
 "The room under the page that `page_view` gives for `o`, or nothing for a page's own room"
 page_bottom(e, @nospecialize(o)) = nothing
